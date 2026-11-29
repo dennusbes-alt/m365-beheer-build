@@ -373,9 +373,19 @@ def user_create(c: Ctx, b: dict) -> dict:
         else:
             wacht.append(g)
     smb = list(b.get('shared') or [])
+    try:
+        postvak = {x['id'] for x in C.licenties(c) if x.get('mailbox')}
+        heeft_mail = heeft_lic and any(s in postvak for s in skus)
+    except ApiFout:
+        heeft_mail = heeft_lic
+    if (wacht or smb) and heeft_lic and not heeft_mail:   # bijv. alleen een Cloud PC- of Copilot-licentie: er komt nooit een postvak
+        c.L('Geen postvak: de gekozen licentie bevat geen Exchange. Distributielijsten en gedeelde postvakken overgeslagen.')
+        reden = 'overgeslagen, de gekozen licentie bevat geen Exchange-postvak (nodig: bijv. Exchange Online, Business Basic/Standard/Premium, E3/E5, A1/A3)'
+        problemen += [f"{g['name']}: {reden}" for g in wacht] + [f'Gedeeld postvak {sm}: {reden}' for sm in smb]
+        wacht, smb = [], []
     if wacht or smb:
         if heeft_lic and c.exo_ok:
-            c.L('Wachten tot de mailbox bestaat (kan enkele minuten duren)...')
+            c.L('Wachten tot het postvak bestaat (Microsoft maakt het aan na de licentie; meestal 1 tot 5 minuten, hooguit 10)...')
             if C.wacht_op_mailbox(c, upn):
                 for g in wacht:
                     try:
@@ -394,8 +404,8 @@ def user_create(c: Ctx, b: dict) -> dict:
                         c.L(f'FOUT {sm}: {e}')
                         problemen.append(f'Gedeeld postvak {sm}: {e}')
             else:
-                c.L('FOUT: mailbox na 10 minuten nog niet beschikbaar.')
-                problemen += [f"Nog toe te voegen: {g['name']}" for g in wacht] + [f'Gedeeld postvak nog toe te voegen: {sm}' for sm in smb]
+                c.L('Het postvak bestaat na 10 minuten nog niet; de gebruiker is wel aangemaakt.')
+                problemen += [f"{g['name']}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)" for g in wacht] + [f'Gedeeld postvak {sm}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)' for sm in smb]
         else:
             problemen += [f"Overgeslagen (geen mailbox/Exchange): {g['name']}" for g in wacht] + [f'Overgeslagen (geen mailbox/Exchange): {sm}' for sm in smb]
     return {'upn': upn, 'id': nieuw['id'], 'problems': problemen}

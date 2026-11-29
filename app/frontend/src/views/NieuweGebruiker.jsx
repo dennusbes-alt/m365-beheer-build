@@ -12,15 +12,19 @@ const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boole
 
 // Gemeenschappelijke instellingen: licenties, groepen, gedeelde postvakken (ook gebruikt bij bulk)
 function Instellingen({ data, info, skus, setSkus, groepen, setGroepen, shared, setShared, r, setR }) {
-  const skuItems = data.skus.map((s) => ({ v: s.id, l: s.name, s: s.kind === 'gratis' && s.total >= 1000 ? 'geen limiet' : `${s.free} vrij` }));
+  const skuItems = data.skus.map((s) => ({ v: s.id, l: s.name, s: `${s.kind === 'gratis' && s.total >= 1000 ? 'geen limiet' : `${s.free} vrij`}${s.mailbox ? ' · met postvak' : s.mailbox === false ? ' · geen postvak' : ''}` }));
+  const metPostvak = skus.some((id) => (data.skus.find((s) => s.id === id) || {}).mailbox !== false);
+  const mailGroepen = groepen.filter((id) => { const g = data.groepen.find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }).length;
   return (
     <>
       <Card title="Licenties" icon={KeyRound}>
         <CheckList items={skuItems} value={skus} onChange={setSkus} height={170} placeholder="Zoek licentie..." />
-        <div className="hint">Zonder licentie is er geen mailbox, dus ook geen distributielijsten en gedeelde postvakken.</div>
+        <div className="hint">Voor een postvak (en dus distributielijsten en gedeelde postvakken) is een licentie met Exchange nodig: bijv. Exchange Online, Business Basic, Standard of Premium, E3/E5, A1/A3.</div>
+        {skus.length > 0 && !metPostvak && <Msg kind="warn">De gekozen licentie bevat geen Exchange-postvak. Distributielijsten en gedeelde postvakken worden overgeslagen; kies er een licentie met postvak bij als dat wel nodig is.</Msg>}
       </Card>
       <Card title="Groepen" icon={Users}>
         <CheckList items={data.groepen.map((g) => ({ v: g.id, l: g.name, s: g.type + (g.mail ? ' · ' + g.mail : '') }))} value={groepen} onChange={setGroepen} />
+        {mailGroepen > 0 && !metPostvak && <Msg kind="warn">{mailGroepen} distributielijst(en) of e-mailgroep(en) gekozen: die worden overgeslagen zonder licentie met postvak.</Msg>}
       </Card>
       <Card title="Gedeelde postvakken" icon={Mailbox}>
         {info.exo === false ? <Msg kind="warn">Exchange Online is niet verbonden.</Msg> : (
@@ -35,7 +39,8 @@ function Instellingen({ data, info, skus, setSkus, groepen, setGroepen, shared, 
             {r.per && Object.keys(r.per).length > 0 && <div className="hint">Voor postvakken van de voorbeeldmedewerker worden dezelfde rechten gebruikt als bij die medewerker.</div>}
           </>
         )}
-        {!skus.length && shared.length > 0 && <Msg kind="warn">Zonder licentie worden de gedeelde postvakken overgeslagen.</Msg>}
+        {shared.length > 0 && !metPostvak && <Msg kind="warn">{skus.length ? 'De gekozen licentie bevat geen Exchange-postvak' : 'Zonder licentie is er geen postvak'}: de gedeelde postvakken worden overgeslagen.</Msg>}
+        {shared.length > 0 && metPostvak && <div className="hint">De rechten worden ingesteld zodra Microsoft het postvak heeft aangemaakt; de app wacht daarop (meestal 1 tot 5 minuten, hooguit 10).</div>}
       </Card>
     </>
   );
@@ -133,8 +138,10 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (pw.length < 8) return toast('Wachtwoord is te kort.', 'e');
     const upn = f.alias.trim() + '@' + dom;
     if (!await ask(`Gebruiker ${upn} aanmaken?\n\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}`, 'Aanmaken')) return;
+    const postvak = gemeen.skus.some((id) => ((data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
+    const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
     const d = await act('user.create', { ...f, ...gemeen, name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
-      { msg: 'Gebruiker aanmaken... (met licentie en postvakrechten kan het enkele minuten duren)' });
+      { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;
     clearCache('users', 'skus');
     setRes({ ...d, pw });

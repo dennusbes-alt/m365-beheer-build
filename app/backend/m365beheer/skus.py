@@ -77,3 +77,16 @@ def sku_info(part: str, totaal: int) -> dict:
     gratis = (totaal >= 1000 or re.search(r'(?i)gratis|proef|trial|lighthouse|windows store|virtu', naam) is not None
               or re.search(r'(?i)FREE|VIRAL|TRIAL|STORE|VIRTUALUSER', part) is not None)
     return {'name': naam, 'desc': uitleg, 'kind': 'gratis' if gratis else 'betaald'}
+
+
+# Licenties met een Exchange-postvak: servicePlans EXCHANGE_S_STANDARD/ENTERPRISE/DESKLESS/ESSENTIALS e.d. (niet FOUNDATION of
+# ARCHIVE: die geven geen postvak). Zonder servicePlans (bijv. testgegevens) op de skuPartNumber.
+_POSTVAK_PLAN = re.compile(r'^EXCHANGE_S_(STANDARD|ENTERPRISE|DESKLESS|ESSENTIALS|STANDARD_GOV|ENTERPRISE_GOV)|^EXCHANGE_B_STANDARD|^EXCHANGE_L_STANDARD', re.I)
+_POSTVAK_PART = re.compile(r'EXCHANGE(STANDARD|ENTERPRISE|DESKLESS|ESSENTIALS)|O365_BUSINESS_(ESSENTIALS|PREMIUM)|SPB|SMB_BUSINESS|SPE_E[35]|SPE_F1|ENTERPRISEPACK|'
+                          r'ENTERPRISEPREMIUM|STANDARDPACK|DESKLESSPACK|M365EDU_A[135]|STANDARDWOFFPACK|ENTERPRISEPACKPLUS|SPE_E3_USGOV|O365_W/O_TEAMS', re.I)
+
+
+def heeft_postvak(part: str, plannen: list | None) -> bool:
+    if plannen:
+        return any(_POSTVAK_PLAN.search(str(p.get('servicePlanName') or '')) for p in plannen if str(p.get('appliesTo') or 'User') == 'User')
+    return bool(_POSTVAK_PART.search(part or ''))

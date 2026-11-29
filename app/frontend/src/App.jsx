@@ -602,7 +602,7 @@ function UpdateBalk({ u, onLater }) {
 
 function Top({ user, info, onSwitch, onLogout, onAct, onHome, zoek, bel }) {
   return (
-    <header className="top">
+    <header className={`top${info ? ' metklant' : ''}`}>
       <div className="logo" onClick={onHome} role={onHome ? 'button' : undefined} title={onHome ? 'Naar het startscherm' : undefined}
         style={onHome ? { cursor: 'pointer' } : undefined}><img src={logo} alt="Justdata" /></div>
       <div className="apptitle"><b>Justdata beheer</b><span>Full service ICT beheer</span></div>
@@ -621,11 +621,11 @@ function Top({ user, info, onSwitch, onLogout, onAct, onHome, zoek, bel }) {
       )}
       <div className="spacer" />
       {bel}
-      {onAct && <button className="topbtn" onClick={onAct} title="Wat heb ik gedaan in deze sessie?"><History size={16} />Activiteit</button>}
+      {onAct && <button className="topbtn" onClick={onAct} title="Wat heb ik gedaan in deze sessie?"><History size={16} /><span className="lbl">Activiteit</span></button>}
       {user && (
         <div className="acct"><b>{user.name}</b>{user.upn}</div>
       )}
-      <button className="topbtn" onClick={onLogout} title="Afmelden"><LogOut size={16} />Afmelden</button>
+      <button className="topbtn" onClick={onLogout} title="Afmelden"><LogOut size={16} /><span className="lbl">Afmelden</span></button>
     </header>
   );
 }

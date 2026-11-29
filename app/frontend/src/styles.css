@@ -751,3 +751,24 @@ th.r, td.r { text-align: right }
 /* Timesheet: ticketnummer in een blok = ticket openen */
 .ts-ref { border: 0; background: rgba(255,255,255,.22); color: inherit; font: inherit; font-weight: 700; padding: 0 5px; border-radius: 5px; cursor: pointer; text-decoration: underline }
 .ts-ref:hover { background: rgba(255,255,255,.4) }
+
+/* ---------- alles binnen beeld (2.62.1) ----------
+   De bovenbalk mag nooit breder worden dan het venster (anders schoof de hele app opzij en moest je horizontaal scrollen).
+   Knoppen breken nooit af over meerdere regels; bij minder ruimte eerst de app-titel en het account weg, dan alleen iconen. */
+.shell { grid-template-columns: minmax(0, 1fr) }
+.top { min-width: 0; overflow: hidden }
+.top > * { flex-shrink: 0 }
+.top > .gzoek { flex-shrink: 1 }
+.top > .tswitch { flex-shrink: 0; min-width: 0 }
+.top > .spacer { flex-shrink: 1; min-width: 0 }
+.topbtn, .acct, .tswitch .tb, .tswitch .tl { white-space: nowrap }
+.top.metklant .tswitch { width: 330px; max-width: 330px }
+.top.metklant .gzoek { min-width: 150px }
+@media (max-width: 2000px) { .top.metklant { gap: 12px } .top.metklant .apptitle { display: none } .top.metklant .tswitch .tb kbd { display: none } .top.metklant .tswitch { width: 300px } }
+@media (max-width: 1750px) { .top.metklant .acct { display: none } .top.metklant .topbtn .lbl { display: none } }
+@media (max-width: 1350px) { .top .topbtn .lbl { display: none } .top.metklant .tswitch .tl, .top.metklant .tswitch .td { display: none } .top.metklant .tswitch { width: 250px } }
+@media (max-width: 1100px) { .top.metklant .gzoek kbd { display: none } .top.metklant .tswitch .tb { font-size: 0; gap: 0; padding: 7px 9px } .top.metklant .tswitch { width: 190px } }
+/* inhoud: kolommen en kaarten krimpen mee, lange teksten breken af */
+.cols > *, .cols2 > *, .card { min-width: 0 }
+.card { overflow-wrap: anywhere }
+main.main img, main.main video { max-width: 100% }

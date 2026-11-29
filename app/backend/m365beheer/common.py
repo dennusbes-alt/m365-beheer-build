@@ -7,7 +7,7 @@ from typing import Any
 
 from .clients import GB, ApiFout, achtergrond, parallel
 from .context import Ctx, VERS
-from .skus import sku_info
+from .skus import heeft_postvak, sku_info
 
 
 def heeft(waarde: Any, recht: str) -> bool:
@@ -141,7 +141,8 @@ def _licenties_ophalen(g) -> list[dict]:
         tot = int((s.get('prepaidUnits') or {}).get('enabled') or 0)
         geb = int(s.get('consumedUnits') or 0)
         l.append({'id': s['skuId'], 'part': s.get('skuPartNumber') or '', **sku_info(s.get('skuPartNumber') or '', tot),
-                  'total': tot, 'used': geb, 'free': tot - geb, 'status': s.get('capabilityStatus') or ''})
+                  'total': tot, 'used': geb, 'free': tot - geb, 'status': s.get('capabilityStatus') or '',
+                  'mailbox': heeft_postvak(s.get('skuPartNumber') or '', s.get('servicePlans'))})
     return sorted(l, key=lambda x: x['name'].lower())
 
 

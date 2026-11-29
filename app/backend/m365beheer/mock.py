@@ -18,10 +18,11 @@ KLANTEN = [
     {'id': 't-5555', 'name': 'Adviesbureau Meijer', 'domain': 'meijer-advies.nl', 'roles': [], 'end': '', 'days': None, 'missing': [], 'own': False, 'access': False, 'fixable': True},
 ]
 SKUS = [
-    {'id': 'sku-bp', 'part': 'SPB', 'name': 'Microsoft 365 Business Premium', 'desc': 'Business Standard plus beveiliging en apparaatbeheer (Intune, Defender).', 'kind': 'betaald', 'total': 25, 'used': 22, 'free': 3, 'status': 'Enabled'},
-    {'id': 'sku-bs', 'part': 'O365_BUSINESS_PREMIUM', 'name': 'Microsoft 365 Business Standard', 'desc': "Mail, Teams, OneDrive en Office-programma's (Word, Excel) op de pc.", 'kind': 'betaald', 'total': 5, 'used': 5, 'free': 0, 'status': 'Enabled'},
-    {'id': 'sku-ex', 'part': 'EXCHANGESTANDARD', 'name': 'Exchange Online (Plan 1)', 'desc': 'Alleen een mailbox van 50 GB.', 'kind': 'betaald', 'total': 2, 'used': 3, 'free': -1, 'status': 'Enabled'},
-    {'id': 'sku-pa', 'part': 'FLOW_FREE', 'name': 'Power Automate (gratis)', 'desc': 'Gratis versie voor automatische werkstromen.', 'kind': 'gratis', 'total': 10000, 'used': 4, 'free': 9996, 'status': 'Enabled'},
+    {'id': 'sku-bp', 'part': 'SPB', 'name': 'Microsoft 365 Business Premium', 'desc': 'Business Standard plus beveiliging en apparaatbeheer (Intune, Defender).', 'kind': 'betaald', 'total': 25, 'used': 22, 'free': 3, 'status': 'Enabled', 'mailbox': True},
+    {'id': 'sku-bs', 'part': 'O365_BUSINESS_PREMIUM', 'name': 'Microsoft 365 Business Standard', 'desc': "Mail, Teams, OneDrive en Office-programma's (Word, Excel) op de pc.", 'kind': 'betaald', 'total': 5, 'used': 5, 'free': 0, 'status': 'Enabled', 'mailbox': True},
+    {'id': 'sku-ex', 'part': 'EXCHANGESTANDARD', 'name': 'Exchange Online (Plan 1)', 'desc': 'Alleen een mailbox van 50 GB.', 'kind': 'betaald', 'total': 2, 'used': 3, 'free': -1, 'status': 'Enabled', 'mailbox': True},
+    {'id': 'sku-cpc', 'part': 'CPC_E_8C_32GB_512GB', 'name': 'Windows 365 Enterprise 8 vCPU (Cloud PC)', 'desc': 'Cloud PC, zonder postvak.', 'kind': 'betaald', 'total': 2, 'used': 1, 'free': 1, 'status': 'Enabled', 'mailbox': False},
+    {'id': 'sku-pa', 'part': 'FLOW_FREE', 'name': 'Power Automate (gratis)', 'desc': 'Gratis versie voor automatische werkstromen.', 'kind': 'gratis', 'total': 10000, 'used': 4, 'free': 9996, 'status': 'Enabled', 'mailbox': False},
 ]
 NAMEN = ['Anna de Vries', 'Bram Jansen', 'Chantal Bakker', 'Daan Visser', 'Eva Smit', 'Finn Meijer', 'Gijs de Boer', 'Hanna Mulder',
          'Ilse de Groot', 'Jesse Bos', 'Kim Vos', 'Lars Peters', 'Mila Hendriks', 'Noah van Dijk', 'Olivia Dekker', 'Pim Brouwer']
@@ -168,7 +169,15 @@ API['group.members'] = lambda c, b: (time.sleep(0.3), {'members': [{'id': 'u1', 
 API['user.mfa'] = lambda c, b: {'methods': [{'id': 'm1', 'type': 'microsoftAuthenticatorAuthenticationMethod', 'name': 'Microsoft Authenticator-app (iPhone 15)', 'supported': True},
                                             {'id': 'm2', 'type': 'phoneAuthenticationMethod', 'name': 'Telefoon (sms/bellen): +31 6 12345678', 'supported': True}]}
 API['user.sharedscan'] = lambda c, b: (time.sleep(0.5), {'results': [{'mail': x, 'full': x.startswith('info'), 'send': x.startswith('info')} for x in (b.get('mailboxes') or [s['mail'] for s in API['shared.list'](c, b)['shared']])]})[1]
-API['user.create'] = lambda c, b: (time.sleep(1.5), c.L(f"Gebruiker {b['alias']}@{b['domain']} aangemaakt."), {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': []})[2]
+def _mock_user_create(c, b):
+    time.sleep(1.5)
+    c.L(f"Gebruiker {b['alias']}@{b['domain']} aangemaakt.")
+    mail = any(x.get('mailbox') for x in SKUS if x['id'] in (b.get('skus') or []))
+    problemen = [] if mail or not b.get('shared') else [f'Gedeeld postvak {sm}: overgeslagen, de gekozen licentie bevat geen Exchange-postvak' for sm in b['shared']]
+    return {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': problemen}
+
+
+API['user.create'] = _mock_user_create
 API['offboard'] = lambda c, b: (time.sleep(1.2), c.L('Postvak is nu een gedeeld postvak.'), c.L('KLAAR: medewerker is uit dienst gemeld.'), {})[3]
 API['cal.get'] = lambda c, b: {'rights': [{'name': 'Standaard', 'key': 'Standaard', 'rights': 'AvailabilityOnly', 'special': True},
                                           {'name': 'Anoniem', 'key': 'Anoniem', 'rights': 'None', 'special': True},

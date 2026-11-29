@@ -25,7 +25,7 @@ export default function ActiefTicket() {
     return () => { window.removeEventListener('jd-actief', op); clearInterval(x); };
   }, []);
   const kies = async () => { const r = await openModal((close) => <TicketKiezen close={close} />, { wide: true }); if (r) zetActiefTicket(r); };
-  if (!t) return <button type="button" className="topbtn" onClick={kies} title="Optioneel: kies het ticket of de projecttaak waar je mee bezig bent; je acties in de app komen dan met tijd daarop"><Link2 size={15} /> Koppel aan ticket of taak</button>;
+  if (!t) return <button type="button" className="topbtn" onClick={kies} title="Optioneel: kies het ticket of de projecttaak waar je mee bezig bent; je acties in de app komen dan met tijd daarop"><Link2 size={15} /><span className="lbl"> Koppel aan ticket of taak</span></button>;
   const taak = t.soort === 'taak';
   return (
     <span className="topbtn actief-tk" title={`${t.title}${t.project ? ` · ${t.project}` : ''}${t.company ? ` · ${t.company}` : ''}`}>
