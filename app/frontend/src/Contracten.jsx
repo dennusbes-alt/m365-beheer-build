@@ -241,38 +241,54 @@ function LosseDiensten({ cfg, onChange }) {
 // ================================================================ contract samenstellen zoals de offertepagina (pakket, servers, DMARC, licenties)
 export const STANDAARD_CFG = { users: 5, hasServers: false, servers: 1, level: 'none', dmarc: false, domains: 1, licenses: {} };
 
-// Licenties = de Pax8-diensten in Autotask: per product een regel, per termijn (maand-maand / maand-jaar / jaar-jaar) een aantal.
-// Zet cfg.pax8 = [{serviceId, qty, price, name}]; de backend maakt er losse services van op het contract (ook naast een pakket).
+// Licenties = de Pax8-diensten in Autotask. Een lijst met gekozen licenties: eerst de licentie kiezen, dan de termijn
+// (maand-maand / maand-jaar / jaar-jaar) en het aantal. Zet cfg.pax8 = [{serviceId, productId, term, qty, price, name}];
+// de backend maakt er losse services van op het contract (ook naast een pakket).
 function Pax8Licenties({ px, cfg, onChange }) {
-  const [q, setQ] = useState('');
-  const [alle, setAlle] = useState(false);
+  const [kies, setKies] = useState('');
   const regels = cfg.pax8 || [];
-  const aantal = (sid) => (regels.find((r) => r.serviceId === sid) || {}).qty || 0;
-  const zet = (prod, t, w) => {
-    const qty = Math.max(0, parseInt(w, 10) || 0);
-    const rest = regels.filter((r) => r.serviceId !== t.serviceId);
-    onChange({ ...cfg, pax8: qty ? [...rest, { serviceId: t.serviceId, qty, price: t.sell || 0, name: `${prod.name} (${t.short})` }] : rest });
+  const product = (r) => px.products.find((x) => x.productId === r.productId) || px.products.find((x) => x.terms.some((t) => t.serviceId === r.serviceId));
+  const regel = (prod, t, qty) => ({ serviceId: t.serviceId, productId: prod.productId, term: t.term, qty, price: t.sell || 0, name: `${prod.name} (${t.short})` });
+  const zetRegels = (n) => onChange({ ...cfg, pax8: n });
+  const toevoegen = (pid) => {
+    const prod = px.products.find((x) => x.productId === pid);
+    if (!prod) return;
+    const t = prod.terms.find((y) => y.term === 'year') || prod.terms[0];
+    zetRegels([...regels, regel(prod, t, 1)]);
+    setKies('');
   };
-  const gekozen = new Set(regels.map((r) => r.serviceId));
-  const zoek = q.trim().toLowerCase();
-  const lijst = px.products.filter((x) => (zoek ? x.name.toLowerCase().includes(zoek) : alle || x.terms.some((t) => gekozen.has(t.serviceId)) || /business|exchange|e3|e5|f3|copilot|teams|visio|project|defender|intune|entra/i.test(x.name)));
-  const kort = ['maand-maand', 'maand-jaar', 'jaar-jaar'];
+  const totaal = regels.reduce((t, r) => t + (Number(r.price) || 0) * (r.qty || 0), 0);
   return (
     <>
-      <div className="hint" style={{ marginTop: 0 }}>Uit Pax8, zoals de diensten in Autotask staan. <b>maand-maand</b> = maandelijks opzegbaar, <b>maand-jaar</b> = jaarcontract per maand betaald, <b>jaar-jaar</b> = jaarcontract per jaar vooraf. Prijzen per maand.</div>
-      <div className="row" style={{ gap: 10, alignItems: 'center', margin: '4px 0 6px' }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek licentie..." style={{ width: 260 }} />
-        {!zoek && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /> Alle {px.products.length} producten</label>}
-      </div>
-      <table className="sm-lic"><thead><tr><th>Licentie</th>{kort.map((k) => <th key={k} colSpan={2} style={{ textAlign: 'center' }}>{k}</th>)}</tr></thead>
-        <tbody>{lijst.map((x) => (
-          <tr key={x.productId}><td>{x.name}</td>{kort.map((k) => {
-            const t = x.terms.find((y) => y.short === k);
-            return t ? [<td key={`${k}p`} style={{ textAlign: 'right' }}>{eur(t.sell)}</td>,
-              <td key={`${k}a`}><input type="number" min={0} value={aantal(t.serviceId)} onChange={(e) => zet(x, t, e.target.value)} style={{ width: 62 }} /></td>]
-              : [<td key={`${k}p`} className="hint" style={{ textAlign: 'right' }}>-</td>, <td key={`${k}a`} />];
-          })}</tr>))}</tbody></table>
-      {!lijst.length && <div className="hint">Niets gevonden.</div>}
+      <div className="hint" style={{ marginTop: 0 }}>Kies de licentie en daarna de termijn: <b>maand-maand</b> = maandelijks opzegbaar, <b>maand-jaar</b> = jaarcontract per maand betaald,
+        <b> jaar-jaar</b> = jaarcontract per jaar vooraf. Prijzen per maand, uit Pax8.</div>
+      {regels.length > 0 && <div style={{ display: 'grid', gap: 8, margin: '6px 0 8px' }}>
+        {regels.map((r, i) => {
+          const prod = product(r);
+          return (
+            <div key={`${r.serviceId}-${i}`} className="card" style={{ padding: '8px 10px', margin: 0 }}>
+              <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <b style={{ flex: '1 1 220px', minWidth: 0 }}>{prod ? prod.name : r.name}</b>
+                <span style={{ flex: 'none' }}>Aantal <input type="number" min={1} value={r.qty} style={{ width: 70 }}
+                  onChange={(e) => zetRegels(regels.map((y, j) => (j === i ? { ...y, qty: Math.max(1, parseInt(e.target.value, 10) || 1) } : y)))} /></span>
+                <span style={{ flex: 'none', minWidth: 90, textAlign: 'right' }}><b>{eur((Number(r.price) || 0) * r.qty)}</b> p/m</span>
+                <button className="linkknop" style={{ flex: 'none' }} onClick={() => zetRegels(regels.filter((_, j) => j !== i))}>weg</button>
+              </div>
+              {prod && <div className="btns" style={{ margin: '6px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Termijn:</span>
+                {['month', 'year', 'yearUpfront'].map((term) => {
+                  const t = prod.terms.find((y) => y.term === term);
+                  return t ? <button key={term} type="button" className={`btn s${r.serviceId === t.serviceId ? ' p' : ''}`}
+                    onClick={() => zetRegels(regels.map((y, j) => (j === i ? regel(prod, t, y.qty) : y)))}>{t.short} · {eur(t.sell)}</button> : null;
+                })}</div>}
+            </div>);
+        })}
+        <div className="hint" style={{ margin: 0, textAlign: 'right' }}>Licenties samen <b>{eur(totaal)}</b> per maand</div>
+      </div>}
+      <select value={kies} onChange={(e) => toevoegen(e.target.value)} style={{ maxWidth: 520 }}>
+        <option value="">{regels.length ? '+ Nog een licentie toevoegen...' : '+ Licentie toevoegen...'}</option>
+        {px.products.map((x) => { const pr = x.terms.map((t) => Number(t.sell)).filter((n) => n > 0);
+          return <option key={x.productId} value={x.productId}>{x.name}{pr.length ? ` · vanaf ${eur(Math.min(...pr))} p/m` : ''}</option>; })}
+      </select>
     </>);
 }
 

@@ -2526,3 +2526,14 @@ _HP8._req = _nep_pax8
 _HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
 API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
                                   'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw'})[1]
+
+
+def _px_term(sid, term, sell):
+    kort = {'month': 'maand-maand', 'year': 'maand-jaar', 'yearUpfront': 'jaar-jaar'}[term]
+    return {'term': term, 'label': kort, 'short': kort, 'serviceId': sid, 'serviceName': '', 'sell': sell, 'buy': round(sell * 0.85, 2)}
+
+
+API['px.keuze'] = lambda c, b: {'configured': True, 'products': [   # testgegevens: Pax8-licenties per termijn
+    {'productId': 'px-bp', 'name': 'Microsoft 365 Business Premium', 'terms': [_px_term(9001, 'month', 25.98), _px_term(9002, 'year', 21.65), _px_term(9003, 'yearUpfront', 20.57)]},
+    {'productId': 'px-bb', 'name': 'Microsoft 365 Business Basic', 'terms': [_px_term(9011, 'month', 6.84), _px_term(9012, 'year', 5.70)]},
+    {'productId': 'px-ex', 'name': 'Exchange Online (Plan 1)', 'terms': [_px_term(9021, 'month', 4.50), _px_term(9022, 'year', 3.75), _px_term(9023, 'yearUpfront', 3.56)]}]}
