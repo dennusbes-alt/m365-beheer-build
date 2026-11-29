@@ -33,8 +33,15 @@ export default function KlantDashboards() {
 
 function KlantDashboard({ id }) {
   const [d, setD] = useState(null);
-  const laad = (fresh) => api('kd.data', { id, fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
-  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 120000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const volgende = useRef(null);
+  const laad = (fresh) => {
+    clearTimeout(volgende.current);
+    return api('kd.data', { id, fresh: !!fresh }, { quiet: true, achter: !fresh }).then((r) => {
+      setD(r);
+      if (r.refreshing) volgende.current = setTimeout(() => laad(false), 2500);   // nieuwe stand komt op de achtergrond
+    }).catch((e) => setD((oud) => (oud && !oud.error ? oud : { error: e.message })));
+  };
+  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 120000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState('');
   if (!d) return <Loading text="Dashboard ophalen uit Autotask..." />;
@@ -50,7 +57,7 @@ function KlantDashboard({ id }) {
     <>
       <div className="headrow"><div><h2 style={{ margin: 0 }}>{d.name}</h2>
         <div className="hint" style={{ margin: 0 }}>{d.companies.length} onderdelen · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</div></div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
+        <Btn s icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn></div>
       <div className="db-tegels">
         <div className="db-tegel" style={{ cursor: 'default' }}><Sparkles size={20} /><b>{c.new}</b><span>Nieuwe tickets</span></div>
         <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat</small> : null}</div>

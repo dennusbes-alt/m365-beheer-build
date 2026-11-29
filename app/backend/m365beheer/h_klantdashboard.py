@@ -28,6 +28,10 @@ from .rechten import is_directie
 log = logging.getLogger('m365beheer')
 _lk = threading.Lock()
 _CACHE: dict = {}
+_BEZIG: set = set()      # dashboards die nu op de achtergrond worden bijgewerkt
+VERS_SEC = 60            # jonger: direct het bekende antwoord
+OUD_SEC = 1800           # tot 30 min: direct het bekende antwoord en op de achtergrond bijwerken
+DEEL_SEC = 600           # onderdelen (bedrijven) en blokuren veranderen weinig: 10 min onthouden
 
 
 def _stand(vers: bool = False) -> list:
@@ -47,6 +51,9 @@ def _mag(c: Ctx, d: dict) -> bool:
 def kd_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     zicht = [d for d in _stand() if _mag(c, d)]
+    for d in zicht[:3]:   # alvast ophalen, zodat het dashboard direct staat als je het opent
+        if d['id'] not in _CACHE:
+            _ververs(c, d)
     return {'dashboards': [{'id': d['id'], 'name': d.get('name') or '', 'parentId': d.get('parentId'), 'prefix': d.get('prefix') or '', 'extra': d.get('extra') or []} for d in zicht],
             'canEdit': is_directie(c.staat),
             'all': _stand() if is_directie(c.staat) else []}
@@ -81,8 +88,18 @@ def kd_opslaan(c: Ctx, b: dict) -> dict:
     return {'all': lijst}
 
 
-def _onderdelen(at, d: dict) -> list[dict]:
-    """Alle Autotask-bedrijven van het dashboard (hoofdbedrijf, onderliggende bedrijven, voorvoegsel, losse bedrijven)."""
+def _onderdelen(at, d: dict, vers: bool = False) -> list[dict]:
+    """Alle Autotask-bedrijven van het dashboard (hoofdbedrijf, onderliggende bedrijven, voorvoegsel, losse bedrijven); 10 min onthouden."""
+    sleutel = ('delen', d['id'], d.get('parentId'), d.get('prefix'), tuple(x['id'] for x in d.get('extra') or []))
+    item = _CACHE.get(sleutel)
+    if item and not vers and time.time() - item[0] < DEEL_SEC:
+        return item[1]
+    uit = _onderdelen_ophalen(at, d)
+    _CACHE[sleutel] = (time.time(), uit)
+    return uit
+
+
+def _onderdelen_ophalen(at, d: dict) -> list[dict]:
     gevonden: dict = {}
     if d.get('parentId') is not None:
         for x in at.query('Companies', [{'op': 'eq', 'field': 'id', 'value': d['parentId']}], ['id', 'companyName'], 1):
@@ -102,7 +119,17 @@ def _onderdelen(at, d: dict) -> list[dict]:
     return sorted([{'id': k, 'name': v} for k, v in gevonden.items()], key=lambda x: x['name'].lower())
 
 
-def _blokuren(at, ids: list[int]) -> list[dict]:
+def _blokuren(at, ids: list[int], vers: bool = False) -> list[dict]:
+    sleutel = ('blok', tuple(sorted(ids)))
+    item = _CACHE.get(sleutel)
+    if item and not vers and time.time() - item[0] < DEEL_SEC:
+        return item[1]
+    uit = _blokuren_ophalen(at, ids)
+    _CACHE[sleutel] = (time.time(), uit)
+    return uit
+
+
+def _blokuren_ophalen(at, ids: list[int]) -> list[dict]:
     """Alleen het lopende blokurencontract (Block Hours) per bedrijf: actief, looptijd rond vandaag, standaardcontract eerst.
     Oude jaren (ook als ze in Autotask nog actief staan) blijven weg. Met ingekocht / gebruikt / beschikbaar."""
     from .h_contracten import _actief
@@ -154,8 +181,6 @@ def _blokuren(at, ids: list[int]) -> list[dict]:
 
 @api('kd.data')
 def kd_data(c: Ctx, b: dict) -> dict:
-    from . import h_autotask as A
-    from .h_servicedesk import _tickets
     _zet_auth(c)
     d = next((x for x in _stand() if x['id'] == b.get('id')), None)
     if not d:
@@ -163,21 +188,58 @@ def kd_data(c: Ctx, b: dict) -> dict:
     if not _mag(c, d):
         raise ApiFout('Je hebt geen toegang tot dit dashboard.')
     item = _CACHE.get(d['id'])
-    if item and not b.get('fresh') and time.time() - item[0] < 60:
-        return item[1]
+    leeftijd = time.time() - item[0] if item else None
+    if item and not b.get('fresh') and leeftijd < VERS_SEC:
+        return {**item[1], 'refreshing': d['id'] in _BEZIG}
+    if item and leeftijd < OUD_SEC:   # direct tonen wat er is, de nieuwe stand komt op de achtergrond
+        _ververs(c, d, bool(b.get('fresh')))
+        return {**item[1], 'refreshing': True}
+    return _bereken(c, d, bool(b.get('fresh')))
+
+
+def _ververs(c: Ctx, d: dict, vers: bool = False) -> None:
+    with _lk:
+        if d['id'] in _BEZIG:
+            return
+        _BEZIG.add(d['id'])
+
+    def werk():
+        try:
+            _bereken(c, d, vers)
+        except Exception as e:  # noqa: BLE001
+            log.info('Klantdashboard %s bijwerken: %s', d.get('name'), e)
+        finally:
+            _BEZIG.discard(d['id'])
+    threading.Thread(target=werk, daemon=True, name='klantdashboard').start()
+
+
+def _bereken(c: Ctx, d: dict, vers: bool = False) -> dict:
+    from . import h_autotask as A
+    from .h_servicedesk import _tickets
+    begin = time.time()
     at = A._at()
-    delen = _onderdelen(at, d)
+    delen = _onderdelen(at, d, vers)
+    t_delen = time.time() - begin
     ids = [x['id'] for x in delen]
     if not ids:
         raise ApiFout('Er zijn (nog) geen Autotask-bedrijven bij dit dashboard gevonden.')
+    tijden = {}
 
     def tickets():
+        t0 = time.time()
         uit = []
         for i in range(0, len(ids), 100):
             uit += _tickets(at, [{'op': 'in', 'field': 'companyID', 'value': ids[i:i + 100]}], 500)
+        tijden['tickets'] = time.time() - t0
         return uit
+
+    def blokuren():
+        t0 = time.time()
+        r = _blokuren(at, ids, vers)
+        tijden['blokuren'] = time.time() - t0
+        return r
     with ThreadPoolExecutor(max_workers=2) as ex:
-        ft, fb = ex.submit(tickets), ex.submit(_blokuren, at, ids)
+        ft, fb = ex.submit(tickets), ex.submit(blokuren)
         tk = ft.result()
         try:
             blok = fb.result()
@@ -199,6 +261,8 @@ def kd_data(c: Ctx, b: dict) -> dict:
            'counts': {'new': len(nieuw), 'open': len(lopend), 'late': sum(1 for t in lopend if t['overdue']), 'long': len(lang)},
            'at': datetime.now().strftime('%H:%M')}
     _CACHE[d['id']] = (time.time(), uit)
+    log.info('Klantdashboard %s: %.1f s (onderdelen %.1f, tickets %.1f, blokuren %.1f; %d bedrijven, %d tickets)', d.get('name'), time.time() - begin, t_delen,
+             tijden.get('tickets', 0), tijden.get('blokuren', 0), len(ids), len(tk))
     return uit
 
 
