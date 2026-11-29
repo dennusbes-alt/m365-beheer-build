@@ -1,0 +1,419 @@
+// Bewaking > Datto EDR: meldingen (alerts) bekijken en afhandelen, en respons-acties op apparaten (isoleren, isolatie opheffen,
+// en de andere respons-extensies van de eigen EDR-omgeving). Iedereen bij Justdata (L1 en L2) ziet alles en mag alles.
+// Koppeling met Datto RMM op computernaam: vanuit een melding naar het apparaat (meekijken, componenten, bedrijf) en vanuit
+// Datto RMM naar de meldingen hier (EdrBlok, naarEdr in koppelingen.js).
+import { useEffect, useRef, useState } from 'react';
+import { Archive, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Laptop, Lock, MonitorPlay, MonitorSmartphone, RefreshCw, RotateCcw, ShieldAlert,
+  ShieldCheck, Ticket, Unlock, Zap } from 'lucide-react';
+import { act, api } from './api.js';
+import { ask, Msg, openModal, toast } from './overlays.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { doorgeven, openBedrijf, openTicket } from './store.jsx';
+import { naarDatto, naarEdr } from './koppelingen.js';
+
+const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
+const ERNST = [['critical', 'Kritiek'], ['high', 'Hoog'], ['medium', 'Middel'], ['low', 'Laag']];
+const ISOLEER = 'Host Isolation';
+const HERSTEL = 'Host Isolation Restore';
+const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
+export { naarEdr };
+
+// Respons-actie starten (bevestigen, uitvoeren, status volgen); geeft true als hij gestart is
+export async function responsActie(hostname, extensie, args = {}, ticketId = null) {
+  const isoleren = extensie === ISOLEER;
+  const tekst = isoleren
+    ? `${hostname} isoleren?\n\nHet apparaat houdt alleen nog verbinding met Datto EDR; de gebruiker kan niet meer bij internet, mail of de server. Gaat in bij de volgende check-in van de agent.`
+    : extensie === HERSTEL ? `Isolatie van ${hostname} opheffen? Het apparaat krijgt weer gewoon netwerktoegang.` : `Respons-actie '${extensie}' uitvoeren op ${hostname}?`;
+  if (!await ask(tekst, isoleren ? 'Isoleren' : 'Uitvoeren', isoleren)) return false;
+  const r = await act('edr.actie', { hostname, extension: extensie, args, ticketId }, { msg: `${extensie} op ${hostname}...` });
+  if (!r) return false;
+  toast(isoleren ? `${hostname} wordt geïsoleerd.` : extensie === HERSTEL ? `Isolatie van ${hostname} wordt opgeheven.` : `${extensie} gestart op ${hostname}.`, 'g');
+  if (r.task) volgTaak(r.task, `${extensie} op ${hostname}`);
+  return true;
+}
+
+function volgTaak(id, wat, n = 0) {
+  if (n > 20) return;
+  setTimeout(() => api('edr.taak', { id }, { quiet: true, achter: true }).then((t) => {
+    if (t.done || /complet|done|success|fail|error/i.test(t.status || '')) toast(`${wat}: ${t.status || 'klaar'}${t.message ? ` (${t.message})` : ''}`, /fail|error/i.test(t.status || '') ? 'e' : 'g');
+    else volgTaak(id, wat, n + 1);
+  }).catch(() => {}), 6000);
+}
+
+export default function Edr() {
+  const [weergave, setWeergave] = useState(() => (doorgeven.edrApparaat ? 'apparaten' : 'meldingen'));
+  const [apparaat, setApparaat] = useState(() => { const x = doorgeven.edrApparaat; delete doorgeven.edrApparaat; return x || null; });
+  useEffect(() => {   // vanuit Datto RMM: direct het apparaat in EDR
+    const z = (e) => { if (e.detail?.hostname) { setApparaat(e.detail.hostname); setWeergave('apparaten'); } };
+    window.addEventListener('jd-edr', z);
+    return () => window.removeEventListener('jd-edr', z);
+  }, []);
+  const kop = (
+    <div className="btns" style={{ margin: '0 0 10px' }}>
+      <Btn s v={weergave === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setWeergave('meldingen')}>Meldingen</Btn>
+      <Btn s v={weergave === 'apparaten' ? 'p' : ''} icon={Laptop} onClick={() => setWeergave('apparaten')}>Per klant en apparaat</Btn>
+    </div>);
+  return weergave === 'apparaten'
+    ? <Apparaten kop={kop} gekozen={apparaat} setGekozen={setApparaat} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />
+    : <Meldingen kop={kop} openApparaat={(h) => { setApparaat(h); setWeergave('apparaten'); }} />;
+}
+
+function Meldingen({ kop, openApparaat }) {
+  const [d, setD] = useState(null);
+  const [archief, setArchief] = useState(false);
+  const [ernst, setErnst] = useState('');
+  const [org, setOrg] = useState('');
+  const [q, setQ] = useState(() => { const x = doorgeven.edrZoek; delete doorgeven.edrZoek; return x || ''; });
+  const [sel, setSel] = useState([]);
+  const [open, setOpen] = useState(() => { const x = doorgeven.edrMelding; delete doorgeven.edrMelding; return x || null; });
+  const tm = useRef(null);
+  const laad = (fresh) => {
+    clearTimeout(tm.current);
+    return api('edr.alerts', { archived: archief, fresh: !!fresh }, { quiet: true, achter: !fresh })
+      .then((x) => setD(x)).catch((e) => setD((o) => o || { error: e.message, alerts: [] }))
+      .finally(() => { tm.current = setTimeout(() => { if (!document.hidden) laad(false); }, 60000); });   // live: elke minuut
+  };
+  useEffect(() => { setD(null); setSel([]); laad(false); return () => clearTimeout(tm.current); }, [archief]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <div className="klanten breed"><Loading text="Meldingen ophalen uit Datto EDR..." /></div>;
+  if (d.configured === false) return <div className="klanten breed"><h2>Datto EDR</h2><Msg kind="info">Datto EDR is nog niet gekoppeld. De app-beheerder doet dit onder Instellingen &gt; Datto EDR (adres van de omgeving + API-token).</Msg></div>;
+  const c = d.counts || {};
+  const lijst = (d.alerts || []).filter((a) => (!ernst || a.severity === ernst) && (!org || a.org === org)
+    && (!q || `${a.name} ${a.hostname} ${a.org} ${a.path} ${a.process} ${a.user}`.toLowerCase().includes(q.toLowerCase())));
+  const afhandelen = async (ids, undo = false) => {
+    const r = undo ? { note: '' } : await openModal((close) => <Afhandelen n={ids.length} close={close} />);
+    if (!r) return;
+    const x = await act('edr.afhandelen', { ids, undo, note: r.note }, { msg: undo ? 'Terugzetten...' : 'Meldingen afhandelen in Datto EDR...' });
+    if (x) { toast(`${x.ok} melding(en) ${undo ? 'weer open' : 'afgehandeld'}.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); setSel([]); if (ids.includes(open)) setOpen(null); laad(true); }
+  };
+  return (
+    <div className="klanten breed">
+      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
+          <div className="hint" style={{ margin: 0 }}>Meldingen van Datto EDR: beoordelen, afhandelen en reageren (isoleren e.d.). Bijgewerkt {d.at} · elke minuut live.</div></div>
+        <div className="btns">
+          <Btn s v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
+          <Btn s v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
+          <Btn s icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        </div>
+      </div>
+      {kop}
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      <div className="db-tegels">
+        {ERNST.map(([k, l]) => (
+          <button key={k} type="button" className={'db-tegel' + (k === 'critical' && c[k] ? ' rood' : '') + (ernst === k ? ' on' : '')} onClick={() => setErnst(ernst === k ? '' : k)}>
+            <ShieldAlert size={20} /><b>{c[k] || 0}</b><span>{l}</span></button>))}
+        <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.hosts || 0}</b><span>Apparaten met meldingen</span></div>
+        <div className={'db-tegel' + (c.isolated ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{c.isolated || 0}</b><span>Geïsoleerd</span></div>
+      </div>
+      <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
+        <div className="btns" style={{ alignItems: 'center' }}>
+          {(d.orgs || []).length > 1 && <select value={org} onChange={(e) => setOrg(e.target.value)} style={{ width: 'auto' }}>
+            <option value="">Alle klanten (EDR-locaties)</option>{d.orgs.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
+          {ernst && <Chip k={KLEUR[ernst]}>{ERNST.find(([k]) => k === ernst)[1]} <button className="linkknop" onClick={() => setErnst('')}>x</button></Chip>}
+        </div>
+        <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek melding, computer, klant, bestand, gebruiker..." /></div>
+      </div>
+      <div className="sd-twee">
+        <div>
+          <div className="sdq-bulk">
+            <AllesVink ids={lijst.map((a) => a.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
+            {sel.length > 0 && <><b>{sel.length} gekozen</b>
+              {archief ? <Btn s icon={RotateCcw} onClick={() => afhandelen(sel, true)}>Weer openzetten</Btn>
+                : <Btn s v="p" icon={CheckCircle2} onClick={() => afhandelen(sel)}>Afhandelen</Btn>}</>}
+          </div>
+          <div className="sdq-lijst">
+            {lijst.map((a) => (
+              <div key={a.id} className={'sdq-rij edr-rij' + (open === a.id ? ' gekozen' : '') + ` edr-${a.severity}`} onClick={() => setOpen(a.id)}>
+                <input type="checkbox" checked={sel.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((s) => (e.target.checked ? [...s, a.id] : s.filter((x) => x !== a.id)))} />
+                <div className="sdq-hoofd">
+                  <div className="sdq-titel"><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip> {a.name}</div>
+                  <div className="sdq-meta">
+                    <b>{a.hostname || 'onbekend apparaat'}</b>{a.org && <span>{a.org}</span>}<span>{a.created}</span>
+                    {a.isolated && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
+                    {a.rmm ? <Chip k="g" title={`In Datto RMM: ${a.rmm.site}`}><MonitorSmartphone size={11} /> Datto RMM</Chip> : <Chip k="mu" title="Geen apparaat met deze naam in Datto RMM">niet in RMM</Chip>}
+                  </div>
+                  {(a.path || a.process) && <div className="sdq-tekst" style={{ marginTop: 2 }}>{a.path || a.process}</div>}
+                </div>
+              </div>))}
+            {!lijst.length && <div className="hint" style={{ padding: 14 }}>{archief ? 'Geen afgehandelde meldingen in de laatste 30 dagen.' : (d.alerts || []).length ? 'Geen meldingen in deze selectie.' : 'Geen open meldingen. Mooi zo.'}</div>}
+          </div>
+        </div>
+        <div>{open ? <AlertDetail key={open} id={open} onKlaar={() => { setOpen(null); laad(true); }} onWijzig={() => laad(true)} openApparaat={openApparaat} />
+          : <div className="hint" style={{ padding: 20 }}><ShieldAlert size={16} /> Kies een melding voor de details en acties.</div>}</div>
+      </div>
+    </div>);
+}
+
+function Afhandelen({ n, tickets = [], close }) {
+  const [note, setNote] = useState('');
+  const [sluit, setSluit] = useState(() => tickets.filter((t) => t.match).map((t) => t.id));
+  const [min, setMin] = useState(15);
+  return (
+    <>
+      <h3><CheckCircle2 size={18} style={{ verticalAlign: -3 }} /> {n === 1 ? 'Melding afhandelen' : `${n} meldingen afhandelen`}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>De melding wordt in Datto EDR afgehandeld (gearchiveerd). Schrijf kort wat je hebt beoordeeld of gedaan.</div>
+      <label className="f">Wat is er gedaan / beoordeeld?</label>
+      <textarea rows={4} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Onschuldig: bekende tool van de klant. Of: proces beëindigd, bestand verwijderd, scan schoon." />
+      {tickets.length > 0 && <>
+        <label className="f">Autotask-tickets van deze melding ook afronden (Complete, oplossing = de tekst hierboven)</label>
+        {tickets.map((t) => <Check key={t.id} checked={sluit.includes(t.id)} onChange={(v) => setSluit((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))}>{`${t.number} ${t.title}${t.status ? ` (${t.status})` : ''}`}</Check>)}
+        {sluit.length > 0 && <div className="btns" style={{ alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Tijd per ticket</span>
+          <select value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 'auto' }}>{[15, 30, 45, 60, 90, 120].map((m) => <option key={m} value={m}>{m} min</option>)}</select></div>}
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={sluit.length > 0 && note.trim().length < 5} onClick={() => close({ note: note.trim(), closeTickets: sluit, minutes: min })}>Afhandelen</button></div>
+    </>);
+}
+
+function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
+  const [d, setD] = useState(null);
+  const [alles, setAlles] = useState(false);
+  const laad = () => api('edr.alert', { id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <div className="card" style={{ padding: 14 }}><Loading text="Melding ophalen..." /></div>;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const a = d.alert;
+  const g = d.agent || {};
+  const isolatie = !!g.isolated;
+  const kanIsoleren = (d.actions || []).some((e) => e.name === ISOLEER);
+  const kanHerstel = (d.actions || []).some((e) => e.name === HERSTEL);
+  const overige = (d.actions || []).filter((e) => e.name !== ISOLEER && e.name !== HERSTEL);
+  const ticketId = (d.tickets.find((t) => t.match) || d.tickets[0] || {}).id || null;
+  const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b style={{ wordBreak: 'break-all' }}>{w}</b></div> : null);
+  const afhandelen = async () => {
+    const r = await openModal((close) => <Afhandelen n={1} tickets={d.tickets} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('edr.afhandelen', { ids: [a.id], ...r, ticketId }, { msg: 'Melding afhandelen...' });
+    if (x && !x.errors.length) { toast(`Melding afgehandeld${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g'); onKlaar(); }
+    else if (x) toast(x.errors.join('; '), 'e');
+  };
+  const actie = async (naam, args = {}) => { if (await responsActie(a.hostname, naam, args, ticketId)) { laad(); onWijzig(); } };
+  const overig = async () => {
+    const r = await openModal((close) => <ActieKiezen lijst={overige} alert={a} close={close} />, { wide: true });
+    if (r) actie(r.name, r.args);
+  };
+  const meekijken = () => import('./Rmm.jsx').then((m) => m.meekijkenApparaat({ uid: d.rmm.uid, name: d.rmm.name }));
+  return (
+    <div className="card" style={{ padding: 14 }}>
+      <div className="headrow"><h3 style={{ margin: 0 }}>{a.name}</h3><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip></div>
+      <div className="hint">{a.created}{a.type ? ` · ${a.type}` : ''}{a.score != null ? ` · dreigingsscore ${a.score}` : ''}{a.archived ? ' · afgehandeld' : ''}</div>
+      {a.description && <div className="sdq-tekst" style={{ whiteSpace: 'pre-wrap' }}>{a.description}</div>}
+      <div style={{ marginTop: 8 }}>
+        {rij('Bestand / pad', a.path)}{rij('Proces', a.process)}{rij('Gebruiker', a.user)}{rij('SHA1', a.sha1)}
+      </div>
+
+      <div className="edr-blok">
+        <div className="headrow" style={{ margin: 0 }}><b><Laptop size={15} style={{ verticalAlign: -2 }} /> {a.hostname || 'Onbekend apparaat'}</b>
+          {isolatie ? <Chip k="r"><Lock size={11} /> geïsoleerd</Chip> : g.id ? <Chip k={g.active ? 'g' : 'mu'}>{g.active ? 'agent actief' : 'agent offline'}</Chip> : <Chip k="mu">geen agent gevonden</Chip>}</div>
+        <div style={{ marginTop: 4 }}>
+          {rij('Klant', d.company?.name || a.org || d.rmm?.site)}{rij('Besturingssysteem', g.os)}{rij('IP', g.ip)}{rij('Laatst gezien (EDR)', g.lastSeen)}
+          {rij('Datto RMM', d.rmm ? `${d.rmm.site} · ${d.rmm.online ? 'online' : 'offline'}` : 'niet gevonden in Datto RMM')}
+        </div>
+        <div className="btns" style={{ marginTop: 8 }}>
+          {!isolatie && kanIsoleren && <Btn s v="d" icon={Lock} onClick={() => actie(ISOLEER)}>Isoleren</Btn>}
+          {(isolatie || !kanIsoleren) && kanHerstel && <Btn s icon={Unlock} onClick={() => actie(HERSTEL)}>Isolatie opheffen</Btn>}
+          {overige.length > 0 && <Btn s icon={Zap} onClick={overig}>Andere respons-actie</Btn>}
+          {a.hostname && openApparaat && <Btn s icon={Laptop} onClick={() => openApparaat(a.hostname)}>Apparaat in EDR</Btn>}
+          {d.rmm && <Btn s icon={MonitorSmartphone} onClick={() => naarDatto(d.rmm.name)}>Openen in Datto RMM</Btn>}
+          {d.rmm && <Btn s icon={MonitorPlay} onClick={meekijken} disabled={!d.rmm.online}>Meekijken</Btn>}
+          {d.company && <Btn s icon={Building2} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
+        </div>
+      </div>
+
+      <div className="edr-blok">
+        <b><Ticket size={15} style={{ verticalAlign: -2 }} /> Autotask-tickets bij deze melding</b>
+        {d.tickets.length ? d.tickets.map((t) => (
+          <div key={t.id} className="db-regel" role="button" onClick={() => openTicket(t.id)}>
+            <span className="m"><b>{t.title}</b><small>{[t.number, t.status, t.created].filter(Boolean).join(' · ')}</small></span>{t.match && <Chip k="g">past</Chip>}</div>))
+          : <div className="hint" style={{ margin: '4px 0' }}>Geen open ticket met {a.hostname || 'dit apparaat'} in het onderwerp gevonden.</div>}
+      </div>
+
+      <div className="btns" style={{ marginTop: 12 }}>
+        {a.archived ? <Btn v="p" icon={RotateCcw} onClick={async () => { if (await act('edr.afhandelen', { ids: [a.id], undo: true }, { msg: 'Terugzetten...' })) { toast('Melding staat weer open.', 'g'); onKlaar(); } }}>Weer openzetten</Btn>
+          : <Btn v="p" icon={CheckCircle2} onClick={afhandelen}>Afhandelen</Btn>}
+        <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Openen in Datto EDR</Btn>
+      </div>
+      {d.fields?.length > 0 && <>
+        <button type="button" className="linkknop" style={{ marginTop: 10 }} onClick={() => setAlles(!alles)}>{alles ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Alle gegevens van Datto EDR</button>
+        {alles && <div className="edr-velden">{d.fields.map((f) => <div key={f.k} className="mk-rij"><span>{f.k}</span><b style={{ wordBreak: 'break-all', fontWeight: 500 }}>{f.v}</b></div>)}</div>}
+      </>}
+    </div>);
+}
+
+function ActieKiezen({ lijst, alert, close }) {
+  const [kies, setKies] = useState(null);
+  const [args, setArgs] = useState({});
+  const voorinvullen = (e) => {
+    const v = {};
+    (e.args || []).forEach((k) => { v[k] = /path|file|bestand/i.test(k) ? alert.path : /process|proces|pid/i.test(k) ? alert.process.split(' ')[0] : ''; });
+    setKies(e); setArgs(v);
+  };
+  return (
+    <>
+      <h3><Zap size={18} style={{ verticalAlign: -3 }} /> Respons-actie op {alert.hostname}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Dit zijn de respons-acties die in jullie Datto EDR-omgeving actief zijn.</div>
+      <div className="list" style={{ maxHeight: 300 }}>{lijst.map((e) => (
+        <div key={e.id} className={'li' + (kies?.id === e.id ? ' on' : '')} onClick={() => voorinvullen(e)}>
+          <ShieldCheck size={15} /><span className="m"><b>{e.name}</b>{e.description && <small>{e.description}</small>}</span></div>))}</div>
+      {kies && (kies.args || []).map((k) => (
+        <div key={k}><label className="f">{k}</label><input value={args[k] || ''} onChange={(ev) => setArgs({ ...args, [k]: ev.target.value })} style={{ width: '100%' }} /></div>))}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!kies} onClick={() => close({ name: kies.name, args })}>Uitvoeren</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- per klant (EDR-locatie) de apparaten, en één apparaat
+function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
+  const [d, setD] = useState(null);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(() => new Set());
+  const [alleenMeldingen, setAlleenMeldingen] = useState(false);
+  const laad = (fresh) => api('edr.apparaten', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] }));
+  useEffect(() => { laad(false); }, []);
+  if (!d) return <div className="klanten breed"><h2 style={{ margin: '0 0 8px' }}>Datto EDR</h2>{kop}<Loading text="Apparaten ophalen uit Datto EDR..." /></div>;
+  if (d.configured === false) return <div className="klanten breed"><h2>Datto EDR</h2><Msg kind="info">Datto EDR is nog niet gekoppeld (Instellingen &gt; Datto EDR).</Msg></div>;
+  const c = d.counts || {};
+  const lijst = (d.devices || []).filter((x) => (!alleenMeldingen || x.open || x.isolated) && (!q || `${x.hostname} ${x.klant} ${x.ip} ${x.os}`.toLowerCase().includes(q.toLowerCase())));
+  const groepen = {};
+  lijst.forEach((x) => { (groepen[x.klant] = groepen[x.klant] || []).push(x); });
+  const namen = Object.keys(groepen).sort((a, b) => ((groepen[b].some((x) => x.open) - groepen[a].some((x) => x.open)) || a.localeCompare(b, 'nl')));
+  const allesOpen = !!q.trim() || alleenMeldingen || namen.length <= 3;
+  const wissel = (n) => setOpen((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
+  return (
+    <div className="klanten breed">
+      <div className="headrow" style={{ marginBottom: 8 }}><div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
+        <div className="hint" style={{ margin: 0 }}>Per klant (locatie in Datto EDR) de apparaten met een EDR-agent. Bijgewerkt {d.at}.</div></div>
+        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
+      {kop}
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      <div className="db-tegels">
+        <div className="db-tegel" style={{ cursor: 'default' }}><Building2 size={20} /><b>{c.klanten || 0}</b><span>Klanten</span></div>
+        <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.devices || 0}</b><span>Apparaten</span>{c.offline ? <small>{c.offline} agent offline</small> : null}</div>
+        <button type="button" className={'db-tegel' + (c.withAlerts ? ' rood' : '') + (alleenMeldingen ? ' on' : '')} onClick={() => setAlleenMeldingen(!alleenMeldingen)}>
+          <ShieldAlert size={20} /><b>{c.withAlerts || 0}</b><span>Met open meldingen</span><small>{alleenMeldingen ? 'alleen deze getoond' : 'klik: alleen deze'}</small></button>
+        <div className={'db-tegel' + (c.isolated ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{c.isolated || 0}</b><span>Geïsoleerd</span></div>
+      </div>
+      <div className="sd-twee">
+        <div>
+          <SearchBox value={q} onChange={setQ} placeholder="Zoek computer, klant, IP of besturingssysteem..." />
+          <div className="mk-groepen" style={{ marginTop: 8 }}>
+            {namen.map((n) => {
+              const g = groepen[n];
+              const isOpen = allesOpen || open.has(n);
+              const meld = g.reduce((t, x) => t + x.open, 0);
+              return (
+                <div key={n} className="mk-groep">
+                  <button type="button" className="mk-kop" onClick={() => wissel(n)}>
+                    {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{n}</b>
+                    <span className="hint" style={{ margin: 0 }}>{g.length} apparaat/apparaten</span>
+                    {meld > 0 && <Chip k="r">{meld} melding(en)</Chip>}{g.some((x) => x.isolated) && <Chip k="r"><Lock size={11} /> isolatie</Chip>}
+                  </button>
+                  {isOpen && <div className="list" style={{ border: 0, borderRadius: 0, margin: 0 }}>{g.map((x) => (
+                    <div key={x.id || x.hostname} className={'li' + (gekozen && gekozen.toLowerCase() === x.hostname.toLowerCase() ? ' on' : '')} onClick={() => setGekozen(x.hostname)}>
+                      <Laptop size={15} /><span className="m"><b>{x.hostname}</b><div className="hint" style={{ margin: 0 }}>{[x.os, x.ip, x.lastSeen && `laatst ${x.lastSeen}`].filter(Boolean).join(' · ')}</div></span>
+                      {x.isolated && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
+                      {x.open > 0 && <Chip k={KLEUR[x.worst] || 'o'}>{x.open}</Chip>}
+                      {x.rmm ? <Chip k="g" title="Ook in Datto RMM">RMM</Chip> : null}
+                      {!x.active && <Chip k="mu">offline</Chip>}
+                    </div>))}</div>}
+                </div>);
+            })}
+            {!namen.length && <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>}
+          </div>
+        </div>
+        <div>{gekozen ? <ApparaatDetail key={gekozen} hostname={gekozen} naarMelding={naarMelding} onWijzig={() => laad(true)} />
+          : <div className="hint" style={{ padding: 20 }}><Laptop size={16} /> Kies een apparaat.</div>}</div>
+      </div>
+    </div>);
+}
+
+function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
+  const [d, setD] = useState(null);
+  const laad = () => api('edr.apparaat', { hostname, full: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, [hostname]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <div className="card" style={{ padding: 14 }}><Loading text="Apparaat ophalen..." /></div>;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const g = d.agent || {};
+  const naam = d.hostname || hostname;
+  const kanIsoleren = (d.actions || []).some((e) => e.name === ISOLEER);
+  const kanHerstel = (d.actions || []).some((e) => e.name === HERSTEL);
+  const overige = (d.actions || []).filter((e) => e.name !== ISOLEER && e.name !== HERSTEL);
+  const actie = async (n, args = {}) => { if (await responsActie(naam, n, args)) { laad(); onWijzig(); } };
+  const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);
+  const meekijken = () => import('./Rmm.jsx').then((m) => m.meekijkenApparaat({ uid: d.rmm.uid, name: d.rmm.name }));
+  return (
+    <div className="card" style={{ padding: 14 }}>
+      <div className="headrow"><h3 style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}><Laptop size={18} />{naam}</h3>
+        {g.isolated ? <Chip k="r"><Lock size={11} /> geïsoleerd</Chip> : g.id ? <Chip k={g.active ? 'g' : 'mu'}>{g.active ? 'agent actief' : 'agent offline'}</Chip> : <Chip k="mu">geen EDR-agent</Chip>}</div>
+      <div style={{ marginTop: 8 }}>
+        {rij('Klant (EDR-locatie)', d.klant)}{rij('Autotask-bedrijf', d.company?.name)}{rij('Besturingssysteem', g.os)}{rij('IP', g.ip)}
+        {rij('Laatst gezien (EDR)', g.lastSeen)}{rij('Agentversie', g.version)}
+        {rij('Datto RMM', d.rmm ? `${d.rmm.site} · ${d.rmm.online ? 'online' : 'offline'}` : 'niet gevonden in Datto RMM')}
+      </div>
+      <div className="btns" style={{ marginTop: 10 }}>
+        {d.rmm && <Btn s v="p" icon={MonitorSmartphone} onClick={() => naarDatto(d.rmm.name)}>Openen in Datto RMM</Btn>}
+        {d.rmm && <Btn s icon={MonitorPlay} disabled={!d.rmm.online} onClick={meekijken}>Meekijken</Btn>}
+        {d.company && <Btn s icon={Building2} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
+        {!g.isolated && kanIsoleren && g.id && <Btn s v="d" icon={Lock} onClick={() => actie(ISOLEER)}>Isoleren</Btn>}
+        {(g.isolated || !kanIsoleren) && kanHerstel && g.id && <Btn s icon={Unlock} onClick={() => actie(HERSTEL)}>Isolatie opheffen</Btn>}
+        {overige.length > 0 && g.id && <Btn s icon={Zap} onClick={async () => {
+          const r = await openModal((close) => <ActieKiezen lijst={overige} alert={{ hostname: naam, path: '', process: '' }} close={close} />, { wide: true });
+          if (r) actie(r.name, r.args);
+        }}>Andere respons-actie</Btn>}
+        <Btn s icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
+      </div>
+      <div className="edr-blok">
+        <b><ShieldAlert size={15} style={{ verticalAlign: -2 }} /> Open meldingen ({d.open})</b>
+        {d.alerts.length ? d.alerts.map((a) => (
+          <div key={a.id} className="db-regel" role="button" onClick={() => naarMelding(a.id)}>
+            <span className="m"><b>{a.name}</b><small>{[a.created, a.path || a.process].filter(Boolean).join(' · ')}</small></span><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip></div>))
+          : <div className="hint" style={{ margin: '4px 0' }}>Geen open meldingen voor dit apparaat.</div>}
+      </div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- in Datto RMM (apparaatdetail): EDR van dezelfde computer
+export function EdrBlok({ hostname }) {
+  const [d, setD] = useState(null);
+  const laad = () => api('edr.apparaat', { hostname }, { quiet: true }).then(setD).catch(() => setD(null));
+  useEffect(() => { setD(null); if (hostname) laad(); }, [hostname]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d || d.configured === false) return null;
+  const g = d.agent;
+  return (
+    <div className="edr-blok">
+      <div className="headrow" style={{ margin: 0 }}><b><ShieldAlert size={15} style={{ verticalAlign: -2 }} /> Datto EDR</b>
+        {!g ? <Chip k="mu">geen EDR-agent</Chip> : g.isolated ? <Chip k="r"><Lock size={11} /> geïsoleerd</Chip> : <Chip k={g.active ? 'g' : 'mu'}>{g.active ? 'agent actief' : 'agent offline'}</Chip>}</div>
+      {g && <div className="hint" style={{ margin: '2px 0' }}>Laatst gezien {g.lastSeen || '-'}{g.version ? ` · agent ${g.version}` : ''}</div>}
+      <div style={{ margin: '4px 0' }}>{d.open ? <Chip k={KLEUR[d.worst] || 'o'}>{d.open} open melding(en)</Chip> : <span className="hint" style={{ margin: 0 }}>Geen open meldingen.</span>}</div>
+      {d.alerts.slice(0, 3).map((a) => <div key={a.id} className="hint" style={{ margin: 0 }}>· {a.severityLabel}: {a.name} ({a.created})</div>)}
+      <div className="btns" style={{ marginTop: 6 }}>
+        <Btn s icon={ShieldAlert} onClick={() => naarEdr(hostname)}>Openen in Datto EDR</Btn>
+        {g && !g.isolated && <Btn s v="d" icon={Lock} onClick={async () => { if (await responsActie(g.hostname, ISOLEER)) laad(); }}>Isoleren</Btn>}
+        {g && g.isolated && <Btn s icon={Unlock} onClick={async () => { if (await responsActie(g.hostname, HERSTEL)) laad(); }}>Isolatie opheffen</Btn>}
+      </div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- koppeling (Instellingen, alleen app-beheerder)
+export function EdrKoppeling() {
+  const [s, setS] = useState(null);
+  const [v, setV] = useState({ url: '', token: '' });
+  const laad = () => api('edr.status', {}, { quiet: true }).then(setS).catch(() => setS({ configured: false }));
+  useEffect(() => { laad(); }, []);
+  if (!s) return <Loading />;
+  const bewaar = async () => { if (await act('edr.keys.set', v, { msg: 'Datto EDR-koppeling controleren...' })) { toast('Datto EDR gekoppeld.', 'g'); setV({ url: '', token: '' }); laad(); } };
+  const weg = async () => { if (await ask('Datto EDR ontkoppelen? Niemand ziet dan nog meldingen in de app.', 'Ontkoppelen', true) && await act('edr.keys.delete', {}, { msg: 'Ontkoppelen...' })) laad(); };
+  return (
+    <div className="card" style={{ padding: 18 }}>
+      <h3 style={{ marginTop: 0 }}><ShieldAlert size={18} /> Datto EDR</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Meldingen en respons-acties onder Bewaking &gt; Datto EDR, voor iedereen bij Justdata. Het API-token maak je in Datto EDR via je profiel &gt; Admin &gt; Users &amp; Tokens &gt; API Tokens (geldig een jaar; wordt één keer getoond). Adres = de adresbalk van jullie EDR-omgeving.</div>
+      {s.configured ? <div className="btns" style={{ alignItems: 'center' }}><Chip k="g">gekoppeld</Chip><span className="hint" style={{ margin: 0 }}>{s.url}</span>{s.admin && <Btn s onClick={weg}>Ontkoppelen</Btn>}</div>
+        : !s.admin ? <Msg kind="info">Alleen de app-beheerder kan Datto EDR koppelen.</Msg> : (
+          <div className="row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div><label className="f">Adres van de omgeving</label><input value={v.url} onChange={(e) => setV({ ...v, url: e.target.value })} placeholder="https://jouwbedrijf.infocyte.com" style={{ width: 300 }} /></div>
+            <div><label className="f">API-token</label><input type="password" value={v.token} onChange={(e) => setV({ ...v, token: e.target.value })} style={{ width: 300 }} autoComplete="off" /></div>
+            <Btn v="p" icon={CheckCircle2} disabled={!v.url || v.token.length < 20} onClick={bewaar}>Koppelen</Btn>
+          </div>)}
+    </div>);
+}

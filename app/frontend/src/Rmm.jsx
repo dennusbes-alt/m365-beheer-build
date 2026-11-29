@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365 } from './koppelingen.js';
+import { EdrBlok } from './Edr.jsx';
 import { doorgeven, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -316,6 +317,7 @@ export function Apparaten() {
               {x.portal && <Btn onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}
+            <EdrBlok hostname={x.name} />
           </div>)}
       </div>
     </div>);

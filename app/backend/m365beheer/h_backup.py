@@ -972,6 +972,11 @@ def vergeet_koppelingen() -> None:
     Justdata-koppelingen uit het geheugen wissen (een volgende login, bijv. van een andere organisatie, ziet niets)."""
     _AUTH.clear()
     _ROOT.clear()
+    try:
+        from . import h_edr
+        h_edr.vergeet()
+    except Exception:  # noqa: BLE001
+        pass
     g = GEDEELD
     with g.lock:
         g.site = g.lijst_id = ''

@@ -272,6 +272,8 @@ ACTIES = {
     'sd.wacht': ('id', lambda b, d, r: _log(r) + (f" Reden: {_kort(b.get('reason'), 200)}" if b.get('reason') else '')),
     'sd.hervat': ('id', lambda b, d, r: _log(r)),
     'sd.triage': ('ids', lambda b, d, r: _triage(b)),
+    'edr.afhandelen': ('ticketId', lambda b, d, r: _log(r)),
+    'edr.actie': ('ticketId', lambda b, d, r: _log(r)),
     'sd.escaleren': ('ids', lambda b, d, r: f"Geëscaleerd naar de tweede lijn. Reden: {_kort(b.get('reason'), 400)}"),
     'sd.terugnaarl1': ('id', lambda b, d, r: f"Terug naar de servicedesk (L1): {_kort(b.get('text'), 400)}"),
     'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
@@ -370,8 +372,8 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 # documentatie, Microsoft 365 zonder ticketbalk-keuze, ...) met tekst en tijd in dat ticket. Alleen in het geheugen (per sessie).
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
-KOPPEL = ('bd.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.')
-NIET_KOPPELEN = ('rmm.sessie', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+KOPPEL = ('bd.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.')
+NIET_KOPPELEN = ('rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys')
 
 

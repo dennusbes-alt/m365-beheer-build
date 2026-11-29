@@ -56,17 +56,13 @@ function KlantDashboard({ id }) {
         <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat</small> : null}</div>
         <div className="db-tegel" style={{ cursor: 'default' }}><Hourglass size={20} /><b>{c.long}</b><span>Langlopend (buiten SLA)</span></div>
         {d.blocks.map((b) => (
-          <div key={b.id} className={'db-tegel' + (b.left < 0 ? ' rood' : '')} style={{ cursor: 'default' }}><Clock size={20} /><b>{uur(b.left)}</b>
-            <span>Beschikbaar ({b.pct ?? 0}% gebruikt)</span><small>{uur(b.used)} van {uur(b.bought)}</small></div>))}
+          <div key={b.id} className={'db-tegel kd-blok' + (b.left < 0 ? ' rood' : '')} style={{ cursor: 'default' }} title={`${b.name} · ${datum(b.from)} t/m ${datum(b.to)}`}>
+            <Clock size={20} /><b>{uur(b.left)}</b><span>Blokuren beschikbaar</span>
+            <small>{uur(b.used)} van {uur(b.bought)} gebruikt ({b.pct ?? 0}%) · t/m {datum(b.to)}</small>
+            <div className="pr-balk" style={{ marginTop: 6 }}><i style={{ width: `${Math.min(100, b.pct || 0)}%`, background: (b.pct || 0) > 90 ? 'var(--rd)' : (b.pct || 0) > 75 ? 'var(--or)' : undefined }} /></div>
+          </div>))}
       </div>
-      {d.blocks.map((b) => (
-        <div key={b.id} className="card" style={{ padding: '10px 14px', marginBottom: 12 }}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><Clock size={16} /><b>{b.name}</b>
-            <span className="hint" style={{ margin: 0 }}>{datum(b.from)} t/m {datum(b.to)}</span>
-            <span style={{ marginLeft: 'auto' }}>Ingekocht <b>{uur(b.bought)}</b> · gebruikt <b>{uur(b.used)}</b> · nog beschikbaar <b style={{ color: b.left < 0 ? 'var(--rd)' : 'var(--gr)' }}>{uur(b.left)}</b></span></div>
-          <div className="pr-balk" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, b.pct || 0)}%`, background: (b.pct || 0) > 90 ? 'var(--rd)' : (b.pct || 0) > 75 ? 'var(--or)' : undefined }} /></div>
-        </div>))}
-      {!d.blocks.length && <div className="hint" style={{ marginBottom: 12 }}>Geen actief blokurencontract (Block Hours) gevonden bij deze organisatie.</div>}
+      {!d.blocks.length && <div className="hint" style={{ marginBottom: 12 }}>Geen lopend blokurencontract (Block Hours) gevonden bij deze organisatie.</div>}
       <div className="db-raster">
         <Blok titel="Nieuwe tickets" icon={Sparkles} lijst={f(d.new)} rij={rij} leeg="Geen nieuwe tickets." />
         <Blok titel="Lopende tickets (binnen de SLA)" icon={Ticket} lijst={f(d.open)} rij={rij} leeg="Geen lopende tickets." />

@@ -732,3 +732,15 @@ th.r, td.r { text-align: right }
 .sdq-rij.mon .sdq-titel { font-weight: 600 }
 .chip.pu, .chip-pu { background: #efe7fb; color: var(--pu) }
 .chip.b, .chip-b { background: #e3f3fb; color: var(--hd, #1b7ea9) }
+
+/* Klantdashboard: blokuren als één tegel met balk */
+.db-tegel.kd-blok { grid-column: span 2; min-width: 260px }
+.db-tegel.kd-blok .pr-balk { width: 100% }
+
+/* Datto EDR */
+.edr-blok { border: 1px solid var(--bd); border-radius: 10px; padding: 10px 12px; margin-top: 12px; background: var(--bg) }
+.edr-rij { cursor: pointer }
+.edr-rij.edr-critical { border-left: 4px solid var(--rd) !important }
+.edr-rij.edr-high { border-left: 4px solid var(--or) !important }
+.edr-velden { max-height: 320px; overflow: auto; margin-top: 6px; font-size: 12px }
+.db-tegel.on { outline: 2px solid var(--cy) }

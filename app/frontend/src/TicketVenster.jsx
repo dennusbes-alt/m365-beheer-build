@@ -5,8 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserPlus, X,
-} from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserPlus, X, Copy } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -183,6 +182,7 @@ function Tijdlijn({ d, t, opnieuw }) {
             <span className="hint" style={{ margin: 0 }}>{x.by}{x.customer ? ' (klant)' : ''} · {x.soort === 'tijd' ? x.start.slice(0, 10) : x.at}</span>
             {x.approved && <Chip k="mu">goedgekeurd</Chip>}
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+              {x.soort === 'notitie' && <Btn s icon={Copy} onClick={() => navigator.clipboard.writeText(x.text || '').then(() => toast('Gekopieerd: plak het in je bericht aan de klant.', 'g'))} title="Tekst kopiëren (bijv. inloggegevens naar de klant)">{/^Inloggegevens/.test(x.title || '') ? 'Kopiëren' : null}</Btn>}
               {x.soort === 'notitie' && !x.customer && <><Btn s icon={Pencil} onClick={() => bewerkNotitie(x)} title="Bewerken" /><Btn s icon={Trash2} onClick={() => weg(x)} title="Verwijderen" /></>}
               {x.soort === 'tijd' && x.canEdit && <><Btn s icon={Pencil} onClick={() => bewerkTijd(x)} title="Tijd of omschrijving corrigeren" /><Btn s icon={Trash2} onClick={() => wegTijd(x)} title="Verwijderen" /></>}
             </span>

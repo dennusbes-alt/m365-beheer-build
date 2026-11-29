@@ -157,7 +157,35 @@ def _post_item(at, tid: int, body: dict) -> int | None:
     return (r or {}).get('itemId')
 
 
-def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | None:
+def _intern(at) -> int | None:
+    """Zichtbaarheid 'alleen intern' van ticketnotities (op label), anders None (dan de standaard uit de instellingen)."""
+    try:
+        for p in at.picklists('TicketNotes').get('publish', []):
+            if __import__('re').search(r'internal only|alleen intern|^internal$', str(p.get('label') or ''), __import__('re').I):
+                return int(p['value'])
+    except (ApiFout, TypeError, ValueError):
+        pass
+    return None
+
+
+def inlog_notitie(at, ticket_id: int, inlog: dict, inst: dict) -> None:
+    """Inloggegevens van de nieuwe gebruiker als interne notitie op het ticket (om te kopiëren naar de klant). Nooit in het logboek."""
+    from . import h_autotask as A
+    regels = ['Inloggegevens nieuwe medewerker (intern; kopieer dit naar de klant):', '',
+              f"Naam: {inlog.get('naam') or ''}",
+              f"Gebruikersnaam: {inlog.get('upn') or ''}",
+              f"E-mailadres: {inlog.get('upn') or ''}"]
+    if inlog.get('password'):
+        regels.append(f"Tijdelijk wachtwoord: {inlog['password']}")
+        regels.append('Bij de eerste aanmelding moet het wachtwoord worden gewijzigd.' if inlog.get('force') else 'Wachtwoord hoeft bij de eerste aanmelding niet gewijzigd te worden.')
+    regels += ['', 'Aanmelden: https://www.office.com (of in Outlook / Teams met het e-mailadres hierboven).']
+    if inlog.get('licenses'):
+        regels.append(f"Licentie(s) toegewezen: {inlog['licenses']}")
+    vis = _intern(at)
+    A._notitie(at, int(ticket_id), f"Inloggegevens: {inlog.get('naam') or inlog.get('upn')}", '\n'.join(regels), {**inst, **({'publish': vis} if vis else {})})
+
+
+def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, inlog: dict | None = None) -> dict | None:
     """Afvinklijst aanmaken (ticket + checklist + beschrijving + IT Glue)."""
     from . import h_autotask as A
     klant = (A._klanten().get(tid) or {})
@@ -175,6 +203,12 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | No
         with A._wl:
             s['ticket'], s['mode'] = {'id': ticket['id'], 'number': ticket.get('number', ''), 'title': ticket.get('title', ''),
                                       'assignedResourceroleID': ticket.get('assignedResourceroleID')}, 'ticket'
+    if inlog:
+        try:
+            inlog_notitie(at, int(ticket['id']), inlog, inst)
+            log.info('Inloggegevens van %s als interne notitie op ticket %s', inlog.get('upn'), ticket.get('number', ''))
+        except ApiFout as e:
+            log.info('Inloggegevens niet op het ticket gezet (%s)', str(e)[:160])
     sjabloon = NIEUW if soort == 'nieuw' else UIT
     l = {'ticketId': int(ticket['id']), 'ticketNumber': ticket.get('number', ''), 'tid': tid, 'soort': soort, 'medewerker': medewerker,
          'company': klant.get('name') or '', 'org': (t_obj.naam if t_obj else '') or klant.get('name') or '', 'at': datetime.now().isoformat(timespec='minutes'),
@@ -204,8 +238,13 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | No
 
 def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> None:
     """Vanuit server.py na een geslaagde actie: bij nieuwe gebruiker of uit dienst de afvinklijst (achtergrond)."""
+    inlog = None
     if actie == 'user.create':
         soort, naam, gedaan = 'nieuw', str(body.get('name') or (data or {}).get('upn') or ''), _gedaan_nieuw(body, data or {})
+        upn = str((data or {}).get('upn') or (f"{body.get('alias')}@{body.get('domain')}" if body.get('alias') and body.get('domain') else '')).lower()
+        skus = [x for x in (body.get('skus') or ([body['sku']] if body.get('sku') else [])) if x]
+        inlog = {'naam': str(body.get('name') or ''), 'upn': upn, 'password': str(body.get('password') or ''), 'force': bool(body.get('force')),
+                 'licenses': len(skus)}
     elif actie == 'offboard' and not (data or {}).get('confirm'):
         soort, naam, gedaan = 'uit', '', _gedaan_uit(body)
         try:
@@ -218,7 +257,7 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
 
     def werk():
         try:
-            maak(staat, tid, soort, naam, gedaan)
+            maak(staat, tid, soort, naam, gedaan, inlog)
         except Exception as e:  # noqa: BLE001
             log.info('Afvinklijst %s %s: %s', soort, naam, e)
     threading.Thread(target=achtergrond_fn(werk), daemon=True).start()

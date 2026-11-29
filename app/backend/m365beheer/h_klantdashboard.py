@@ -103,17 +103,27 @@ def _onderdelen(at, d: dict) -> list[dict]:
 
 
 def _blokuren(at, ids: list[int]) -> list[dict]:
-    """Actieve blokurencontracten (Block Hours) van de onderdelen met ingekocht / gebruikt / beschikbaar voor de lopende periode."""
+    """Alleen het lopende blokurencontract (Block Hours) per bedrijf: actief, looptijd rond vandaag, standaardcontract eerst.
+    Oude jaren (ook als ze in Autotask nog actief staan) blijven weg. Met ingekocht / gebruikt / beschikbaar."""
     from .h_contracten import _actief
     typ = {str(p['value']): p['label'] for p in at.picklists('Contracts').get('contractType', [])}
     blok = {v for v, l in typ.items() if re.search(r'block|blok', l, re.I)}
     if not blok or not ids:
         return []
     k = at.query('Contracts', [{'op': 'in', 'field': 'companyID', 'value': ids[:200]}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
-                 ['id', 'contractName', 'contractType', 'companyID', 'startDate', 'endDate'], 200)
+                 ['id', 'contractName', 'contractType', 'companyID', 'startDate', 'endDate', 'isDefaultContract'], 200)
     vandaag = date.today().isoformat()
     uit = []
+    per_bedrijf: dict = {}
     for x in [x for x in k if str(x.get('contractType')) in blok]:
+        per_bedrijf.setdefault(x.get('companyID'), []).append(x)
+    gekozen = []
+    for lijst in per_bedrijf.values():
+        nu = [x for x in lijst if str(x.get('startDate') or '')[:10] <= vandaag <= (str(x.get('endDate') or '')[:10] or '9999')]
+        kandidaten = nu or [x for x in lijst if x.get('isDefaultContract')] or lijst
+        beste = [x for x in kandidaten if x.get('isDefaultContract')] or kandidaten   # standaardcontract eerst
+        gekozen.append(max(beste, key=lambda x: str(x.get('startDate') or '')))      # dan het meest recente
+    for x in gekozen:
         try:
             blokken = at.query('ContractBlocks', [{'op': 'eq', 'field': 'contractID', 'value': x['id']}], None, 200)
         except ApiFout as e:
@@ -137,7 +147,7 @@ def _blokuren(at, ids: list[int]) -> list[dict]:
         except ApiFout as e:
             log.info('Uren op blokcontract %s: %s', x['id'], e)
         gebruikt = round(gebruikt, 2)
-        uit.append({'id': x['id'], 'name': x.get('contractName') or '', 'from': begin, 'to': eind, 'bought': ingekocht, 'used': gebruikt,
+        uit.append({'id': x['id'], 'name': x.get('contractName') or '', 'from': begin, 'to': eind, 'bought': ingekocht, 'used': gebruikt, 'companyId': x.get('companyID'),
                     'left': round(ingekocht - gebruikt, 2), 'pct': round(gebruikt / ingekocht * 100) if ingekocht else None})
     return uit
 

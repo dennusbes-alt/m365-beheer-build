@@ -2408,3 +2408,71 @@ for _e in ('ServiceBundles', 'ServiceBundleServices', 'ContractServiceBundles', 
     _V.setdefault(_e, [])
 _V['Roles'] = [{'id': 1, 'name': 'Level I Support', 'hourlyRate': 85, 'isActive': True}, {'id': 2, 'name': 'Level II Support', 'hourlyRate': 110, 'isActive': True}]
 _KIND.update({'ServiceBundles': 'ContractServiceBundles', 'Rates': 'ContractRates'})
+
+
+
+# ---------- v2.58: Datto EDR (nagebootst) ----------
+from . import h_edr as _HEDR  # noqa: E402
+_HEDR._sleutels = lambda: {'url': 'https://voorbeeld.infocyte.com', 'token': 'x' * 30}
+_EDR_ALERTS = [
+    {'id': 'a1', 'name': 'Ransomware-gedrag: veel bestanden versleuteld', 'severity': 'critical', 'hostname': 'KOR-LT-001', 'organizationName': 'Bakkerij De Korenaar',
+     'path': 'C:\\Users\\anna\\AppData\\Local\\Temp\\upd.exe', 'processName': 'upd.exe', 'username': 'anna.devries', 'threatScore': 10, 'createdOn': '2026-11-29T08:12:00Z', 'archived': False, 'type': 'Ransomware'},
+    {'id': 'a2', 'name': 'Verdacht PowerShell-script (encoded command)', 'severity': 'high', 'hostname': 'DEWIT-SRV01', 'organizationName': 'Advocatenkantoor De Wit',
+     'processName': 'powershell.exe -enc JABzAD0A...', 'username': 'administrator', 'threatScore': 8, 'createdOn': '2026-11-29T07:40:00Z', 'archived': False, 'type': 'Process'},
+    {'id': 'a3', 'name': 'Onbekend programma met slechte reputatie', 'severity': 'medium', 'hostname': 'BOS-LT-007', 'organizationName': 'Installatiebedrijf Bos',
+     'path': 'C:\\Program Files\\FreeTool\\tool.exe', 'threatScore': 5, 'createdOn': '2026-11-28T15:02:00Z', 'archived': False, 'type': 'File'},
+    {'id': 'a4', 'name': 'Autostart-item toegevoegd', 'severity': 'low', 'hostname': 'KOR-PC-RECEPTIE', 'organizationName': 'Bakkerij De Korenaar',
+     'path': 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Helper', 'threatScore': 2, 'createdOn': '2026-11-27T10:20:00Z', 'archived': False, 'type': 'Autostart'},
+    {'id': 'a5', 'name': 'Oude melding: adware verwijderd', 'severity': 'low', 'hostname': 'BOS-LT-007', 'organizationName': 'Installatiebedrijf Bos',
+     'threatScore': 2, 'createdOn': '2026-11-20T10:20:00Z', 'archived': True, 'type': 'File'}]
+_EDR_AGENTS = [{'id': 'g1', 'hostname': 'KOR-LT-001', 'ipstring': '10.0.0.21', 'active': True, 'heartbeat': '2026-11-29T09:00:00Z', 'isolated': False, 'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'},
+               {'id': 'g2', 'hostname': 'DEWIT-SRV01', 'ipstring': '10.1.0.5', 'active': True, 'heartbeat': '2026-11-29T09:01:00Z', 'isolated': False, 'targetGroupId': 't2', 'locationId': 'l2', 'osVersion': 'Windows Server 2022'},
+               {'id': 'g3', 'hostname': 'BOS-LT-007', 'ipstring': '10.2.0.40', 'active': False, 'heartbeat': '2026-11-27T17:30:00Z', 'isolated': False, 'targetGroupId': 't3', 'locationId': 'l3', 'osVersion': 'Windows 10 Pro'},
+               {'id': 'g4', 'hostname': 'KOR-PC-RECEPTIE', 'ipstring': '10.0.0.30', 'active': True, 'heartbeat': '2026-11-29T08:55:00Z', 'isolated': False, 'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'}]
+_EDR_EXT = [{'id': 'e1', 'name': 'Host Isolation', 'type': 'response', 'description': 'Isoleert het apparaat van het netwerk (alleen nog verbinding met Datto EDR).'},
+            {'id': 'e2', 'name': 'Host Isolation Restore', 'type': 'response', 'description': 'Heft de netwerkisolatie op.'},
+            {'id': 'e3', 'name': 'Kill Process', 'type': 'response', 'description': 'Beeindigt een proces.', 'args': {'processName': ''}},
+            {'id': 'e4', 'name': 'Delete File', 'type': 'response', 'description': 'Verwijdert een bestand.', 'args': {'path': ''}},
+            {'id': 'e5', 'name': 'Collect Evidence', 'type': 'collection', 'description': 'Verzamelt gegevens.'}]
+
+
+def _nep_edr(methode, pad, sl=None, params=None, body=None):
+    import json as _j
+    flt = _j.loads((params or {}).get('filter') or '{}')
+    w = flt.get('where') or {}
+    if pad == '/explorer/swagger.json':
+        return {'paths': {'/Alerts': {}, '/Alerts/{id}': {}, '/Agents': {}, '/extensions': {}, '/targets/scan': {}}}
+    if pad == '/api/Version':
+        return {'version': '3.x (testmodus)'}
+    if pad == '/api/Alerts' and methode == 'GET':
+        uit = [a for a in _EDR_ALERTS if 'archived' not in w or a['archived'] == w['archived']]
+        return uit[int(flt.get('skip') or 0):][:int(flt.get('limit') or 1000)]
+    if pad.startswith('/api/Alerts/'):
+        aid = pad.split('/')[3]
+        a = next((x for x in _EDR_ALERTS if x['id'] == aid), None)
+        if methode == 'PATCH' and a:
+            a['archived'] = bool((body or {}).get('archived'))
+            return a
+        return a or {}
+    if pad == '/api/Agents':
+        return _EDR_AGENTS
+    if pad == '/api/Locations':
+        return [{'id': 'l1', 'name': 'Bakkerij De Korenaar'}, {'id': 'l2', 'name': 'Advocatenkantoor De Wit'}, {'id': 'l3', 'name': 'Installatiebedrijf Bos'}]
+    if pad == '/api/extensions':
+        return _EDR_EXT
+    if pad == '/api/Addresses':
+        return [{'targetId': 't1', 'hostname': 'x'}]
+    if pad == '/api/targets/scan':
+        ext = ((body or {}).get('options') or {}).get('extensions') or [{}]
+        g = next((x for x in _EDR_AGENTS if x['hostname'].lower() == str((body or {}).get('target')).lower()), None)
+        if g and ext[0].get('id') in ('e1', 'e2'):
+            g['isolated'] = ext[0]['id'] == 'e1'
+        return {'scanTaskId': 'taak-1'}
+    if pad.startswith('/api/usertasks/'):
+        return {'status': 'Completed', 'endedOn': '2026-11-29T09:05:00Z'}
+    raise ApiFout(f'(testmodus) Datto EDR kent {methode} {pad} niet', 404)
+
+
+_HEDR._req = _nep_edr
+_EDR_AGENTS.append({'id': 'g5', 'hostname': 'KOR-LT-002', 'ipstring': '10.0.0.22', 'active': True, 'heartbeat': '2026-11-29T09:02:00Z', 'isolated': False,
+                    'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'})

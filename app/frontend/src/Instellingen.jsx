@@ -1,6 +1,6 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
-import { Bot, LayoutDashboard, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
+import { Bot, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -11,11 +11,12 @@ import { Instellingen as SdInstellingen, KennisLog, MailInstellingen, UrenInstel
 import { BackupKoppelingen } from './Backup.jsx';
 import { KlantDashboardsInstellen } from './KlantDashboard.jsx';
 import { DmarcKoppeling } from './Dmarc.jsx';
+import { EdrKoppeling } from './Edr.jsx';
 
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 export default function Instellingen({ klanten }) {
@@ -41,6 +42,7 @@ export default function Instellingen({ klanten }) {
                     : deel === 'agenda' ? <AgendaKoppeling />
                       : deel === 'backup' ? <BackupKoppelingen />
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
+                      : deel === 'edr' ? <EdrKoppeling />
                         : <DmarcKoppeling />}
         </div>
       </div>

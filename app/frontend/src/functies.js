@@ -94,6 +94,7 @@ export const FUNCTIES = [
   { l: 'Timesheet (tijd boeken in je agenda)', v: 'start:servicedesk', t: 'timesheet', k: 'timesheet urenstaat uren tijd boeken agenda schema week dag blokken projecttijd algemene tijd overleg interne tijd', h: 'Tickets en taken naar je dag slepen' },
   { l: 'Facturatie (uren buiten contract)', v: 'start:facturatie', k: 'facturatie billing factuur facturen uurtje factuurtje exact goedkeuren ready to invoice nacalculatie', h: 'Goedkeuren, PDF, verwerkt in Exact' },
   { l: 'Back-upcontrole', v: 'start:backup', k: 'backup back-up controle afvinken datto unitrends saas protection', h: '' },
+  { l: 'Datto EDR (meldingen, isoleren, apparaten per klant)', v: 'start:edr', k: 'edr datto edr endpoint detection alert melding isoleren isolatie ransomware virus dreiging infocyte', h: '' },
   { l: 'E-mailbeveiliging (DMARC)', v: 'start:dmarc', k: 'dmarc spf dkim e-mailbeveiliging easydmarc rapport', h: '' },
   { l: 'Management en kwartaalrapportage', v: 'start:management', k: 'management directie rapportage kwartaal klantrapport pdf grafieken', h: '' },
   { l: 'Mijn dag (alles wat ik moet opvolgen)', v: 'start:dashboard', k: 'dashboard mijn dag startpagina opvolgen overzicht mijn werk vandaag te laat verlopen', h: 'Tickets, to-do, service calls, projecttaken, licenties, bestellingen' },
