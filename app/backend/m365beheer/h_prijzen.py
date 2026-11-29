@@ -51,6 +51,8 @@ STANDAARD = {
         'copilot': {'name': 'Microsoft 365 Copilot', 'yearly': {'perYear': 337.2, 'perMonth': 28.1}, 'flexible': {'perMonth': 29.51}}},
 }
 NIVEAUS = {'none': 'Basis pakket', 'extra': 'Extra Veilig', 'extraPlus': 'Extra Veilig++'}
+# Het pakket staat in Autotask als Service Bundle met de diensten van dat pakket eronder; aantal = gebruikers
+BUNDEL = {'none': 'Pakket Basis', 'extra': 'Pakket Veilig', 'extraPlus': 'Pakket Extra Veilig'}
 INBEGREPEN = {
     'none': {'org': ['Beheer & monitoring netwerkcomponenten', 'Documentatiesysteem', 'Jaarlijks basis alignement (Security)', 'Audit: Secure7',
                      'Back-up controle/strategie', 'Rapportage', 'Opvolging alerts'],
@@ -153,15 +155,21 @@ def bereken(m: dict, cfg: dict) -> dict:
     klein = n <= 2
     teller = n if klein else max(n, int(m['tiers'][st]['minUsers']))   # minimum aantal gebruikers per staffel
     regels = []
+    pakket = cfg.get('pakket', True) is not False   # False = geen pakket: Time & Materials (uurtje factuurtje) + losse diensten
 
-    def regel(sleutel, naam, aantal, prijs, eenheid):
+    def regel(sleutel, naam, aantal, prijs, eenheid, **extra):
         if aantal and prijs:
             regels.append({'key': sleutel, 'name': naam, 'qty': aantal, 'price': round(float(prijs), 2), 'unit': eenheid,
-                           'amount': round(float(prijs) * aantal, 2)})
+                           'amount': round(float(prijs) * aantal, 2), **extra})
+    if not pakket:
+        niveau = 'geen'
     org = m['base']['small'] / 3 * n if klein else m['base'][st]
+    if not pakket:
+        org = 0
     regel('base.org', 'Basis pakket - per organisatie', 1, org, 'organisatie')
-    regel('base.user', 'Basis pakket - per gebruiker', teller, m['perUser'][st], 'gebruiker')
-    regel('base.server', 'Basis pakket - per server', servers, m['perServer']['base'], 'server')
+    if pakket:
+        regel('base.user', 'Basis pakket - per gebruiker', teller, m['perUser'][st], 'gebruiker')
+        regel('base.server', 'Basis pakket - per server', servers, m['perServer']['base'], 'server')
     if niveau in ('extra', 'extraPlus'):
         p = m['extraVeilig'] if niveau == 'extra' else m['extraVeiligPlus']
         naam = NIVEAUS[niveau]
@@ -170,7 +178,7 @@ def bereken(m: dict, cfg: dict) -> dict:
         regel(f'{niveau}.user', f'{naam} - per gebruiker', teller, p['perUser'], 'gebruiker')
         regel(f'{niveau}.server', f'{naam} - per server', servers, p['perServer'], 'server')
     dmarc_setup = 0
-    if niveau == 'none' and cfg.get('dmarc'):
+    if niveau in ('none', 'geen') and cfg.get('dmarc'):
         dom = max(1, int(cfg.get('domains') or 1))
         regel('dmarc.first', 'EasyDMARC - eerste domein', 1, m['dmarcProtection']['monthly'], 'domein')
         regel('dmarc.extra', 'EasyDMARC - extra domein', dom - 1, m['dmarcProtection']['extraDomain'], 'domein')
@@ -179,9 +187,16 @@ def bereken(m: dict, cfg: dict) -> dict:
         sel = (cfg.get('licenses') or {}).get(k) or {}
         regel(f'lic.{k}.year', f"{lic['name']} (jaarcommitment)", int(sel.get('yearly') or 0), lic['yearly']['perMonth'], 'licentie')
         regel(f'lic.{k}.flex', f"{lic['name']} (maandelijks opzegbaar)", int(sel.get('flexible') or 0), lic['flexible']['perMonth'], 'licentie')
-    setup = round(float(m['setupCosts'][niveau]) * n + dmarc_setup, 2)
-    return {'lines': regels, 'monthly': round(sum(r['amount'] for r in regels), 2), 'setup': setup, 'setupPerUser': m['setupCosts'][niveau],
-            'dmarcSetup': dmarc_setup, 'tier': st, 'countedUsers': teller, 'level': niveau, 'levelName': NIVEAUS[niveau]}
+    for x in cfg.get('services') or []:   # losse diensten uit Autotask (bijv. back-up, firewallbeheer), aantal x prijs
+        try:
+            regel(f"svc.{int(x['id'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'stuk', serviceId=int(x['id']))
+        except (KeyError, TypeError, ValueError):
+            continue
+    per_gebr = float(m['setupCosts'][niveau]) if pakket else 0.0
+    setup = round(per_gebr * n + dmarc_setup, 2)
+    return {'lines': regels, 'monthly': round(sum(r['amount'] for r in regels), 2), 'setup': setup, 'setupPerUser': per_gebr,
+            'dmarcSetup': dmarc_setup, 'tier': st, 'countedUsers': teller, 'level': niveau, 'levelName': NIVEAUS.get(niveau, 'Geen pakket'),
+            'bundle': BUNDEL.get(niveau) if pakket else None, 'pakket': pakket}
 
 
 @api('sa.prijzen')
@@ -226,65 +241,178 @@ def _dienst(at, regel: dict, cache: dict) -> int:
     return sid
 
 
-@api('sa.contract.samenstellen')
-def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
-    """{companyId, companyName?, cfg, start, months}: Full Service-contract (standaardcontract) volgens het offertemodel."""
-    from . import h_autotask as A
-    from .h_contracten import _actief, _iso, _label, _post_kind, buiten_uren_codes, soort
-    _zet_auth(c)
-    if not is_sales(c.staat):
-        raise ApiFout('Contracten maken doen sales en de app-beheerder.')
-    if b.get('companyId') in (None, ''):
-        raise ApiFout('Kies de klant.')
-    company = int(b['companyId'])
-    m, bron = model()
-    calc = bereken(m, b.get('cfg') or {})
-    if not calc['lines']:
-        raise ApiFout('Er staat niets in het contract.')
-    at = A._at()
-    klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or str(b.get('companyName') or '').strip()
-    start = datetime.fromisoformat(str(b.get('start') or datetime.now().strftime('%Y-%m-01'))[:10]).replace(tzinfo=timezone.utc)
-    maanden = max(1, int(b.get('months') or 12))
-    body = {'companyID': company, 'contractName': f'Full Service - {klant}'.strip(' -')[:100], 'contractType': soort(at, 'full'), 'status': _actief(at),
-            'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=round(30.44 * maanden)) - timedelta(days=1)), 'isDefaultContract': True,
-            'timeReportingRequiresStartAndStopTimes': 0, 'setupFee': calc['setup'], 'contractPeriodType': _label(at, 'Contracts', 'contractPeriodType', r'month|maand'),
-            'description': (f"{calc['levelName']}, {int((b.get('cfg') or {}).get('users') or 1)} gebruiker(s). Samengesteld volgens {SITE}/offerte "
-                            f"(prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}, setup € {calc['setup']:.2f}.")[:2000]}
+def _bundel(at, naam: str, diensten: list[int], prijs: float) -> int:
+    """Service Bundle met deze naam (bijv. 'Pakket Basis'); ontbreekt hij, dan aanmaken. De diensten van het pakket hangen eronder
+    (ServiceBundleServices); ontbrekende diensten worden toegevoegd. Prijs op het contract = adjustedPrice per gebruiker."""
+    from .h_contracten import _label, _post_kind
+    r = at.query('ServiceBundles', [{'op': 'eq', 'field': 'name', 'value': naam}], ['id'], 1)
+    if r:
+        bid = r[0]['id']
+    else:
+        res = at.req('POST', 'ServiceBundles', {k: v for k, v in {'name': naam, 'description': 'Pakket van Justdata (offertemodel), per gebruiker per maand',
+                                                                    'unitPrice': round(prijs, 2), 'unitCost': 0, 'isActive': True,
+                                                                    'periodType': _label(at, 'ServiceBundles', 'periodType', r'month|maand') or
+                                                                    _label(at, 'Services', 'periodType', r'month|maand')}.items() if v is not None})
+        bid = (res or {}).get('itemId')
+        if not bid:
+            raise ApiFout(f'Service Bundle {naam} niet aangemaakt.')
+        log.info('Autotask Service Bundle aangemaakt: %s', naam)
+    try:
+        al = {x.get('serviceID') for x in at.query('ServiceBundleServices', [{'op': 'eq', 'field': 'serviceBundleID', 'value': bid}], ['serviceID'], 200)}
+    except ApiFout:
+        al = set()
+    for sid in diensten:
+        if sid not in al:
+            try:
+                _post_kind(at, 'ServiceBundles', bid, 'Services', 'ServiceBundleServices', {'serviceBundleID': bid, 'serviceID': sid})
+            except ApiFout as e:
+                log.info('Dienst %s aan bundel %s: %s', sid, naam, e)
+    return bid
+
+
+def _rollen_l1_l2(at) -> dict:
+    """Autotask-rollen voor Level 1 en Level 2 support (op naam), voor de uurtarieven van een Time & Materials-contract."""
+    uit = {}
+    try:
+        for r in at.query('Roles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'hourlyRate'], 200):
+            n = str(r.get('name') or '')
+            if re.search(r'(level|niveau|tier|lijn)\s*(1|i)\b|\bl1\b|eerste\s*lijn', n, re.I):
+                uit.setdefault('l1', r)
+            elif re.search(r'(level|niveau|tier|lijn)\s*(2|ii)\b|\bl2\b|tweede\s*lijn', n, re.I):
+                uit.setdefault('l2', r)
+    except ApiFout as e:
+        log.info('Rollen L1/L2: %s', e)
+    return uit
+
+
+def _diensten_op_contract(at, cid: int, regels: list[dict], start: datetime, fouten: list, cache: dict) -> int:
+    """Losse diensten op een Recurring Service-contract, elk met aantal (een nieuwe regel begint in Autotask met 0 eenheden)."""
+    from .h_contracten import _iso, _post_kind
+    gelukt = 0
+    for regel in regels:
+        try:
+            sid = regel.get('serviceId') or _dienst(at, regel, cache)
+            _post_kind(at, 'Contracts', cid, 'Services', 'ContractServices', {'contractID': cid, 'serviceID': sid, 'adjustedPrice': regel['price'],
+                                                                              'invoiceDescription': regel['name'][:1000]})
+            try:
+                at.req('POST', 'ContractServiceAdjustments', {'contractID': cid, 'serviceID': sid, 'effectiveDate': _iso(start), 'unitChange': regel['qty'],
+                                                              'adjustedUnitPrice': regel['price']})
+            except ApiFout as e:
+                fouten.append(f"{regel['name']}: aantal {regel['qty']} niet gezet ({str(e)[:100]}); controleer in Autotask")
+            gelukt += 1
+        except ApiFout as e:
+            fouten.append(f"{regel['name']}: {str(e)[:140]}")
+    return gelukt
+
+
+def _contract(at, company: int, naam: str, soort_: str, start: datetime, maanden: int, standaard: bool, setup: float, omschrijving: str) -> int:
+    from .h_contracten import _actief, _iso, _label, soort
+    typ = _label(at, 'Contracts', 'contractType', r'time\s*(and|&)\s*material|t\s*&\s*m', 1) if soort_ == 'tm' else soort(at, 'full')
+    body = {'companyID': company, 'contractName': naam[:100], 'contractType': typ, 'status': _actief(at),
+            'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=round(30.44 * maanden)) - timedelta(days=1)), 'isDefaultContract': standaard,
+            'timeReportingRequiresStartAndStopTimes': 0, 'description': omschrijving[:2000]}
+    if soort_ != 'tm':
+        body.update(setupFee=setup, contractPeriodType=_label(at, 'Contracts', 'contractPeriodType', r'month|maand'))
     r = at.req('POST', 'Contracts', {k: v for k, v in body.items() if v is not None})
     cid = (r or {}).get('itemId')
     if not cid:
         raise ApiFout('Autotask gaf geen contractnummer terug.')
-    fouten, diensten, gelukt = [], {}, 0
-    for regel in calc['lines']:
+    return cid
+
+
+@api('sa.diensten')
+def sa_diensten(c: Ctx, b: dict) -> dict:
+    """Actieve Autotask-diensten (Services) om los af te nemen, bijv. alleen EasyDMARC of back-up."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    r = A._at().query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 500)
+    return {'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice') or 0} for x in r], key=lambda x: x['name'].lower())}
+
+
+@api('sa.contract.samenstellen')
+def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
+    """{companyId, companyName?, cfg, start, months}.
+    Met pakket (cfg.pakket niet False): Recurring Service 'Full Service - Klantnaam' (standaardcontract) met het pakket als Service Bundle
+    ('Pakket Basis' / 'Pakket Veilig' / 'Pakket Extra Veilig', aantal = gebruikers, prijs per gebruiker = pakketbedrag / gebruikers) en
+    licenties en losse diensten als losse services met hun aantal; after hours / emergency uitgesloten.
+    Zonder pakket: Time & Materials-contract 'Time & Materials - Klantnaam' (standaardcontract, uurtje factuurtje, tarieven L1/L2 als
+    contracttarief) en, als er losse diensten zijn (bijv. alleen EasyDMARC, of EasyDMARC + Business Premium), een apart
+    Recurring Service-contract 'Diensten - Klantnaam' (geen standaardcontract) met die diensten."""
+    from . import h_autotask as A
+    from .h_contracten import _iso, _post_kind, buiten_uren_codes
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Contracten maken doen sales en de directie.')
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies de klant.')
+    company = int(b['companyId'])
+    m, bron = model()
+    cfg = b.get('cfg') or {}
+    calc = bereken(m, cfg)
+    at = A._at()
+    klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or str(b.get('companyName') or '').strip()
+    start = datetime.fromisoformat(str(b.get('start') or datetime.now().strftime('%Y-%m-01'))[:10]).replace(tzinfo=timezone.utc)
+    maanden = max(1, int(b.get('months') or 12))
+    n = max(1, int(cfg.get('users') or 1))
+    fouten, cache, gemaakt, uitgesloten = [], {}, [], []
+    pakketregels = [r for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus')]
+    losse = [r for r in calc['lines'] if r not in pakketregels]
+    if calc['pakket']:
+        if not pakketregels:
+            raise ApiFout('Er staat geen pakket in het contract.')
+        oms = (f"{calc['bundle']}, {n} gebruiker(s). Samengesteld volgens {SITE}/offerte (prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}, "
+               f"setup € {calc['setup']:.2f}.")
+        cid = _contract(at, company, f'Full Service - {klant}'.strip(' -'), 'full', start, maanden, True, calc['setup'], oms)
+        gemaakt.append({'id': cid, 'name': f'Full Service - {klant}', 'kind': 'full'})
+        totaal = sum(r['amount'] for r in pakketregels)
+        per_gebruiker = round(totaal / n, 2)
         try:
-            sid = _dienst(at, regel, diensten)
-            _post_kind(at, 'Contracts', cid, 'Services', 'ContractServices', {'contractID': cid, 'serviceID': sid, 'adjustedPrice': regel['price'],
-                                                                              'invoiceDescription': f"{regel['qty']} x {regel['name']}"[:1000]})
-            if regel['qty'] != 1:   # aantal (eenheden) via een aanpassing per ingangsdatum
+            diensten = [_dienst(at, r, cache) for r in pakketregels]
+            bid = _bundel(at, calc['bundle'], diensten, per_gebruiker)
+            _post_kind(at, 'Contracts', cid, 'ServiceBundles', 'ContractServiceBundles', {'contractID': cid, 'serviceBundleID': bid, 'adjustedPrice': per_gebruiker})
+            at.req('POST', 'ContractServiceBundleAdjustments', {'contractID': cid, 'serviceBundleID': bid, 'effectiveDate': _iso(start), 'unitChange': n,
+                                                                'adjustedUnitPrice': per_gebruiker})
+        except ApiFout as e:
+            fouten.append(f"{calc['bundle']}: {str(e)[:160]}")
+        _diensten_op_contract(at, cid, losse, start, fouten, cache)
+        for code in buiten_uren_codes(at):
+            try:
+                _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
+                uitgesloten.append(code['name'])
+            except ApiFout as e:
+                fouten.append(f"uitsluiten {code['name']}: {str(e)[:100]}")
+    else:
+        from .h_sdniveau import inrichting
+        inr = inrichting()
+        tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, maanden, True, 0,
+                       'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
+        gemaakt.append({'id': tm, 'name': f'Time & Materials - {klant}', 'kind': 'tm'})
+        rollen = _rollen_l1_l2(at)
+        for k in ('l1', 'l2'):
+            rol = rollen.get(k)
+            tarief = inr.get('tarief' + k.upper()) or (rol or {}).get('hourlyRate')
+            if rol and tarief:
                 try:
-                    at.req('POST', 'ContractServiceAdjustments', {'contractID': cid, 'serviceID': sid, 'effectiveDate': _iso(start), 'unitChange': regel['qty'],
-                                                                  'adjustedUnitPrice': regel['price']})
+                    _post_kind(at, 'Contracts', tm, 'Rates', 'ContractRates', {'contractID': tm, 'roleID': rol['id'], 'contractHourlyRate': float(tarief)})
                 except ApiFout as e:
-                    fouten.append(f"{regel['name']}: aantal {regel['qty']} niet gezet ({str(e)[:100]}); controleer in Autotask")
-            gelukt += 1
-        except ApiFout as e:
-            fouten.append(f"{regel['name']}: {str(e)[:140]}")
-    uitgesloten = []
-    for code in buiten_uren_codes(at):
-        try:
-            _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
-            uitgesloten.append(code['name'])
-        except ApiFout as e:
-            fouten.append(f"uitsluiten {code['name']}: {str(e)[:100]}")
+                    fouten.append(f"tarief {k.upper()}: {str(e)[:120]}")
+            elif not rol:
+                fouten.append(f"geen Autotask-rol voor {k.upper()} gevonden; het standaardtarief van de rol geldt")
+        if losse:
+            cid = _contract(at, company, f'Diensten - {klant}'.strip(' -'), 'full', start, maanden, False, calc['setup'],
+                            f"Losse diensten: {', '.join(r['name'] for r in losse)}. Maandbedrag € {calc['monthly']:.2f}.")
+            gemaakt.append({'id': cid, 'name': f'Diensten - {klant}', 'kind': 'services'})
+            _diensten_op_contract(at, cid, losse, start, fouten, cache)
     w = GEDEELD.lees_raw('contract-samenstelling', 60)
     try:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    d[str(cid)] = {'company': company, 'cfg': b.get('cfg') or {}, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
+    for x in gemaakt:
+        d[str(x['id'])] = {'company': company, 'cfg': cfg, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
     GEDEELD.schrijf_raw('contract-samenstelling', json.dumps(d, separators=(',', ':')))
-    c.L(f"Full Service-contract voor {klant}: {calc['levelName']}, € {calc['monthly']:.2f} per maand, setup € {calc['setup']:.2f} ({gelukt} onderdelen).")
-    return {'contract': {'id': cid, 'name': body['contractName']}, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
+    c.L(f"Contract(en) voor {klant}: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand" + (f", setup € {calc['setup']:.2f}" if calc['setup'] else '') + '.')
+    return {'contract': gemaakt[0], 'contracts': gemaakt, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
 
 
 def vergeet() -> None:

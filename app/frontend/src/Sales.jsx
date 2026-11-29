@@ -7,6 +7,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
+import { bedrijfVerwijderen } from './Bedrijven.jsx';
 
 const eur = (v) => `€ ${nl(v, 0)}`;
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -27,8 +28,19 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
     const tekst = { final: 'definitief maken (gewonnen)', lost: 'op verloren zetten', delete: 'verwijderen (in Autotask op Inactief; ze verdwijnen uit de lijst)' }[actie];
     if (!await ask(`${ids.length} kans(en) ${tekst}?`, 'Doorgaan')) return false;
     const x = await act('sa.status', { action: actie, ids }, { msg: 'Bijwerken in Autotask...' });
-    if (x) { toast(`${x.ok} kans(en) bijgewerkt.`, 'g'); setSel([]); laad(true); return true; }
+    if (x) {
+      toast(`${x.ok} kans(en) bijgewerkt.`, 'g'); setSel([]); laad(true);
+      if (actie === 'lost') await klantOpruimen(ids);
+      return true;
+    }
     return false;
+  };
+  // Verloren kans: de klant (vaak een prospect) meteen opruimen in Autotask en eventueel in Datto RMM
+  const klantOpruimen = async (ids) => {
+    const bedrijven = [...new Map((d.opportunities || []).filter((o) => ids.includes(o.id) && o.companyId != null).map((o) => [o.companyId, o.company])).entries()];
+    for (const [cid, naam] of bedrijven) {
+      if (await ask(`Kans verloren. Wil je ${naam} ook verwijderen uit Autotask (en eventueel Datto RMM)?`, 'Ja, klant verwijderen', true, 'Klant opruimen?')) await bedrijfVerwijderen(cid, naam);
+    }
   };
   const t = d.totals || {};
   const lijst = (d.opportunities || []).filter((o) => (toon === 'open' ? !o.final : toon === 'final' ? o.final && !o.project : toon === 'project' ? !!o.project : true))
@@ -44,7 +56,7 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
   };
   const verloren = async (o) => {
     if (!await ask(`"${o.title}" op verloren zetten?`, 'Verloren')) return;
-    if (await act('sa.verloren', { id: o.id }, { msg: 'Bijwerken...' })) { toast('Kans op verloren gezet.', 'g'); laad(true); }
+    if (await act('sa.verloren', { id: o.id }, { msg: 'Bijwerken...' })) { toast('Kans op verloren gezet.', 'g'); laad(true); await klantOpruimen([o.id]); }
   };
   const details = (o) => openModal((close) => <KansDetail o={o} mag={d.canStatus} close={close} />, { wide: true });
   const project = async (o) => {
@@ -348,12 +360,15 @@ function NieuweKlant({ naam, close }) {
         <span><b>Site aanmaken in Datto RMM</b>{rmm && !rmm.configured && <span className="hint" style={{ margin: 0 }}> (Datto RMM is nog niet gekoppeld: Servicedesk &gt; Instellingen)</span>}</span></label>
       <div style={{ marginTop: 8 }}><b>Dienstverlening</b></div>
       <div className="btns" style={{ marginTop: 4 }}>
-        <Btn s v={x.full ? 'p' : ''} onClick={() => setX({ ...x, full: true })}>Full Service-contractklant</Btn>
-        <Btn s v={!x.full ? 'p' : ''} onClick={() => setX({ ...x, full: false })}>Geen Full Service</Btn>
+        <Btn s v={x.full && cfg.pakket !== false ? 'p' : ''} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: true }); }}>Full Service (pakket)</Btn>
+        <Btn s v={x.full && cfg.pakket === false ? 'p' : ''} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: false }); }}>Geen pakket: uurtje factuurtje + losse diensten</Btn>
+        <Btn s v={!x.full ? 'p' : ''} onClick={() => setX({ ...x, full: false })}>Nog geen contract</Btn>
       </div>
       {x.full && (
         <div className="card" style={{ padding: 10, marginTop: 6 }}>
-          <div className="hint" style={{ marginTop: 0 }}>Recurring Service-contract <b>Full Service - {v.name.trim() || 'klantnaam'}</b> wordt het <b>standaardcontract</b> van de klant: alle servicedesktickets vallen eronder, behalve after hours / emergency.</div>
+          <div className="hint" style={{ marginTop: 0 }}>{cfg.pakket !== false
+            ? <>Recurring Service-contract <b>Full Service - {v.name.trim() || 'klantnaam'}</b> wordt het <b>standaardcontract</b>: alle servicedesktickets vallen eronder, behalve after hours / emergency. Het pakket komt als Service Bundle met het aantal gebruikers.</>
+            : <><b>Time &amp; Materials - {v.name.trim() || 'klantnaam'}</b> wordt het standaardcontract (uurtje factuurtje, tarief Level 1 en Level 2). Losse diensten (bijv. alleen EasyDMARC of een licentie) komen op een apart contract <b>Diensten - {v.name.trim() || 'klantnaam'}</b>.</>}</div>
           <Samensteller cfg={cfg} onChange={setCfg} periode={per} onPeriode={setPer} />
         </div>)}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
@@ -374,8 +389,8 @@ export async function nieuweKlantMaken(r, omschrijving = '') {
   }
   if (full) {
     const c = await act('sa.contract.samenstellen', { companyId: x.company.id, companyName: x.company.name, ...full }, { msg: 'Full Service-contract samenstellen in Autotask...' });
-    done.push(c ? { ok: !c.errors.length, t: `Full Service-contract (standaardcontract): ${c.calc.levelName}, € ${c.calc.monthly.toFixed(2)} per maand, setup € ${c.calc.setup.toFixed(2)}${c.excluded.length ? `, buiten het contract: ${c.excluded.join(', ')}` : ''}${c.errors.length ? `; let op: ${c.errors.join('; ')}` : ''}` }
-      : { ok: false, t: 'Full Service-contract niet aangemaakt (zie melding)' });
+    done.push(c ? { ok: !c.errors.length, t: `${c.contracts.map((k) => k.name).join(' en ')}: € ${c.calc.monthly.toFixed(2)} per maand${c.calc.setup ? `, setup € ${c.calc.setup.toFixed(2)}` : ''}${c.excluded.length ? `, buiten het contract: ${c.excluded.join(', ')}` : ''}${c.errors.length ? `; let op: ${c.errors.join('; ')}` : ''}` }
+      : { ok: false, t: 'Contract niet aangemaakt (zie melding)' });
   }
   toast(`Klant ${x.company.name} aangemaakt.`, 'g');
   return { ...x, done };
@@ -411,6 +426,8 @@ function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjec
         {o.project ? <Chip k="g">project {o.project.number}</Chip> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
         {d.canStatus && !o.final && <><Btn s icon={ThumbsDown} onClick={() => onBulk('lost')}>Verloren</Btn><Btn s icon={CheckCircle2} onClick={() => onBulk('final')}>Definitief</Btn></>}
         {d.canStatus && <Btn s icon={Trash2} onClick={() => onBulk('delete')}>Verwijderen</Btn>}
+        {d.canStatus && o.companyId && /lost|verloren/i.test(o.status || '') && <Btn s v="d" icon={Trash2} onClick={() => bedrijfVerwijderen(o.companyId, o.company)}
+          title="Verloren kans: de klant (prospect) opruimen in Autotask en eventueel in Datto RMM">Klant verwijderen</Btn>}
         {!o.project && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={onProjectMaken}>Project maken</Btn>}
         {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
       </div>

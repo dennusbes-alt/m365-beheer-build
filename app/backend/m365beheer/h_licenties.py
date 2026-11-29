@@ -7,8 +7,8 @@
 - Afronden (`lic.afronden`): kies het contract (standaard het standaard-servicedeskcontract van de klant) en de dienst (Service) of
   het pakket (Service Bundle), eventueel een nieuwe dienst met alleen naam en prijs. Het aantal gaat via ContractServiceAdjustments /
   ContractServiceBundleAdjustments (+N of -N vanaf vandaag). Notitie op het ticket, ticket hervat, de aanvrager krijgt een melding.
-NIET getest met een echte Autotask: of een nieuwe ContractService met 1 eenheid begint (de app gaat daarvan uit) en de veldnamen
-van de bundel-aanpassing.
+NIET getest met een echte Autotask: de veldnamen
+van de bundel-aanpassing. Een nieuwe ContractService begint met 0 eenheden (gezien in Autotask, v2.50).
 """
 from __future__ import annotations
 
@@ -243,8 +243,7 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
         body = {'contractID': cid, veld: item}
         if prijs is not None:
             body['adjustedPrice' if soort != 'bundle' else 'adjustedPrice'] = prijs
-        _post_kind(at, 'Contracts', cid, kind, ent, body)
-        wijziging = qty - 1   # een nieuwe regel begint met 1 eenheid
+        _post_kind(at, 'Contracts', cid, kind, ent, body)   # een nieuwe regel begint in Autotask met 0 eenheden: het hele aantal erbij
     if wijziging:
         at.req('POST', aanp, {'contractID': cid, veld: item, 'effectiveDate': _iso_nu(), 'unitChange': wijziging,
                               **({'adjustedUnitPrice': prijs} if prijs is not None else {})})

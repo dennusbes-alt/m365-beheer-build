@@ -2358,3 +2358,8 @@ from . import h_servicedesk as _HSD2  # noqa: E402
 API['sd.ticket'], API['sd.tijd'], API['sd.notitie'], API['sd.status'] = _HSD2.sd_ticket, _HSD2.sd_tijd, _HSD2.sd_notitie, _HSD2.sd_status
 from . import h_ticketlog as _HTL  # noqa: E402
 _HTL.BESTAND = 'ticketlog-testmodus.json'   # nooit de echte registratie van de app gebruiken
+# v2.50: pakket als Service Bundle, Time & Materials met tarieven (nep-Autotask)
+for _e in ('ServiceBundles', 'ServiceBundleServices', 'ContractServiceBundles', 'ContractServiceBundleAdjustments', 'ContractServiceAdjustments', 'ContractRates'):
+    _V.setdefault(_e, [])
+_V['Roles'] = [{'id': 1, 'name': 'Level I Support', 'hourlyRate': 85, 'isActive': True}, {'id': 2, 'name': 'Level II Support', 'hourlyRate': 110, 'isActive': True}]
+_KIND.update({'ServiceBundles': 'ContractServiceBundles', 'Rates': 'ContractRates'})

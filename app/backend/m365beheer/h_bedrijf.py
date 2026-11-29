@@ -291,3 +291,75 @@ def bd_contracten_opruimen(c: Ctx, b: dict) -> dict:
     ok = sum(1 for r in res if r['ok'])
     c.L(f'{ok} oud(e) contract(en) op inactief gezet.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
+
+
+@api('bd.verwijderen')
+def bd_verwijderen(c: Ctx, b: dict) -> dict:
+    """{id, datto: bool}: bedrijf opruimen (alleen de directie). Autotask kan bedrijven niet verwijderen via de API: contracten en
+    contactpersonen op inactief, het bedrijf op inactief (verdwijnt uit lijsten en zoeken). Met datto: ook de site in Datto RMM weg
+    (DELETE /api/v2/site/{uid}; weigert Datto dat, bijv. omdat er nog apparaten in staan, dan een melding met de link)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    cid = int(b['id'])
+    bd = at.req('GET', f'Companies/{cid}').get('item') or {}
+    if not bd:
+        raise ApiFout('Bedrijf niet gevonden.')
+    naam = bd.get('companyName') or str(cid)
+    gedaan, fouten = [], []
+    open_t = []
+    try:
+        from .h_servicedesk import _tickets
+        open_t = _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 50)
+    except ApiFout:
+        pass
+    if open_t and not b.get('force'):
+        raise ApiFout(f'{naam} heeft nog {len(open_t)} open ticket(s). Rond die eerst af (of bevestig dat het toch moet).')
+    inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+    k = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], ['id', 'status'], 300)
+    n_k = 0
+    for x in k:
+        if str(x.get('status')) != str(inactief):
+            try:
+                at.req('PATCH', 'Contracts', {'id': x['id'], 'status': inactief, 'isDefaultContract': False})
+                n_k += 1
+            except ApiFout as e:
+                fouten.append(f"contract {x['id']}: {str(e)[:120]}")
+    if n_k:
+        gedaan.append(f'{n_k} contract(en) op inactief')
+    n_c = 0
+    for x in at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}, {'op': 'eq', 'field': 'isActive', 'value': 1}], ['id'], 500):
+        try:
+            try:
+                at.req('PATCH', f'Companies/{cid}/Contacts', {'id': x['id'], 'isActive': 0})
+            except ApiFout as e:
+                if e.status not in (404, 405):
+                    raise
+                at.req('PATCH', 'Contacts', {'id': x['id'], 'isActive': 0})
+            n_c += 1
+        except ApiFout as e:
+            fouten.append(f"contactpersoon {x['id']}: {str(e)[:120]}")
+    if n_c:
+        gedaan.append(f'{n_c} contactperso(o)n(en) op inactief')
+    try:
+        at.req('PATCH', 'Companies', {'id': cid, 'isActive': False})
+        gedaan.append('bedrijf op inactief')
+    except ApiFout as e:
+        fouten.append(f'bedrijf: {str(e)[:160]}')
+    site = None
+    if b.get('datto'):
+        site = _site(cid, naam) or {}
+        if site.get('uid'):
+            from . import h_rmm as R
+            try:
+                R._req('DELETE', f"/api/v2/site/{site['uid']}")
+                R._APP_CACHE.pop('sites', None)
+                gedaan.append(f"site {site['name']} verwijderd uit Datto RMM")
+            except Exception as e:  # noqa: BLE001
+                fouten.append(f"Datto RMM weigert de site te verwijderen ({str(e)[:140]}). Verwijder hem in de Datto-portal"
+                              + (' (er staan nog apparaten in)' if site.get('devices') else '') + '.')
+        else:
+            gedaan.append('geen site in Datto RMM gevonden')
+    c.L(f"Bedrijf {naam} opgeruimd: {', '.join(gedaan)}" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
+    return {'done': gedaan, 'errors': fouten, 'siteUrl': (site or {}).get('url') or ''}

@@ -242,7 +242,13 @@ def sa_contract_full(c: Ctx, b: dict) -> dict:
 
 @api('sa.vasteprijs')
 def sa_vasteprijs(c: Ctx, b: dict) -> dict:
-    """Vaste prijs-ticket: {companyId, contactId?, title, description?, products: [{productId, qty}], hours, amount, assign: 'queue'|'me'}."""
+    """Vaste prijs-ticket: {companyId, contactId?, title, description?, hours, amount, assign: 'queue'|'me',
+    products: [{productId? | new: {brand, name, model, sku, cost, price}, qty, status: 'voorraad'|'bestellen'|'besteld', orderId?, supplier?}]}.
+    - new: product bestaat nog niet (sales schiet het vaak als eerste in): eerst aanmaken in Autotask.
+    - status: 'voorraad' = uit de voorraad (te weinig = rest op de bestellijst); 'bestellen' = op de bestellijst; 'besteld' = al besteld (onderweg).
+    - orderId: een bestaande bestelling (open of onderweg) wordt aan dit ticket gekoppeld (niet nog eens besteld).
+    Het product komt altijd op het ticket (charge). Is er iets te bestellen of onderweg, dan wacht het ticket op de leverancier."""
+    from datetime import datetime as _dt
     from . import h_autotask as A
     from . import h_voorraad as V
     _zet_auth(c)
@@ -252,11 +258,21 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     titel = str(b.get('title') or '').strip()
     if not company or not titel:
         raise ApiFout('Kies de klant en vul het onderwerp in (bijv. Nieuwe computer).')
-    regels = [x for x in (b.get('products') or []) if x.get('productId')]
-    prods = {p['id']: p for p in V.producten(at)}
-    voorraad = V._stand(True)['stock']
+    regels = [x for x in (b.get('products') or []) if x.get('productId') or x.get('new') or x.get('orderId')]
+    for x in regels:   # nieuwe producten eerst aanmaken
+        if x.get('new') and not x.get('productId'):
+            if not str((x['new'] or {}).get('name') or '').strip():
+                raise ApiFout('Vul de naam van het nieuwe product in.')
+            x['productId'] = V.nieuw_product(at, x['new'])
+            V._CACHE.pop('prod', None)
+            c.L(f"Nieuw product aangemaakt: {(str(x['new'].get('brand') or '') + ' ' + str(x['new'].get('name') or '')).strip()}.")
+    prods = {p['id']: p for p in V.producten(at, any(x.get('new') for x in regels))}
+    st0 = V._stand(True)
+    voorraad, orders = st0['stock'], {o['id']: o for o in st0['orders']}
     for x in regels:
-        if int(x['productId']) not in prods:
+        if x.get('orderId') and x['orderId'] not in orders:
+            raise ApiFout('Een gekozen bestelling staat niet meer op de lijst (ververs).')
+        if x.get('productId') and int(x['productId']) not in prods:
             raise ApiFout('Een gekozen product bestaat niet meer (ververs de lijst).')
     bedrag = float(b.get('amount') or 0)
     con = vast_contract(at, company, f'Vaste prijs - {titel}'[:100], bedrag, float(b.get('hours') or 0), omschrijving=str(b.get('description') or '')) if bedrag > 0 else None
@@ -264,19 +280,53 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     oms = (str(b.get('description') or '').strip() or titel) + (f"\n\nVaste prijs: € {bedrag:.2f} ({float(b.get('hours') or 0):g} uur)" if con else '')
     t = A._nieuw_ticket(at, company, titel[:250], oms, ik, inst, int(b['contactId']) if b.get('contactId') else None,
                         contract=con['id'] if con else None, zelf=b.get('assign') == 'me')
-    besteld, fouten = [], []
+    besteld, onderweg, gekoppeld, fouten = [], [], [], []
+    wachten = False
     for x in regels:
-        p, n = prods[int(x['productId'])], max(1, int(x.get('qty') or 1))
-        try:
-            V.ticket_product(at, t['id'], p, n)
-        except ApiFout as e:
-            fouten.append(f"{p['name']}: {str(e)[:120]}")
+        n = max(1, int(x.get('qty') or 1))
+        o = orders.get(x.get('orderId')) if x.get('orderId') else None
+        pid = int(x['productId']) if x.get('productId') else (o or {}).get('productId')
+        p = prods.get(int(pid)) if pid else None
+        if p:
+            try:
+                V.ticket_product(at, t['id'], p, n, voorraad=(x.get('status') or 'voorraad') == 'voorraad' and not o)
+            except ApiFout as e:
+                fouten.append(f"{p['name']}: {str(e)[:120]}")
+                continue
+        if o:   # bestaande bestelling (open of onderweg) voor dit ticket
+            with V._lock:
+                st = V._stand(True)
+                oo = next((y for y in st['orders'] if y['id'] == o['id']), None)
+                if oo:
+                    oo.update(ticketId=t['id'], ticketNumber=t['number'], ticketTitle=titel, charged=bool(p) or oo.get('charged'))
+                    V._bewaar(st)
+            gekoppeld.append(f"{(o.get('brand', '') + ' ' + o.get('name', '')).strip()} ({'onderweg' if o.get('status') == 'besteld' else 'te bestellen'})")
+            wachten = wachten or o.get('status') in ('open', 'besteld')
             continue
-        if voorraad.get(str(p['id']), 0) < n:   # niet (genoeg) op voorraad: meteen op de bestellijst voor dit ticket
-            V.vr_bestellen(c, {'productId': p['id'], 'qty': n - max(0, voorraad.get(str(p['id']), 0)), 'ticketId': t['id'], 'ticketNumber': t['number'],
+        status = x.get('status') or 'voorraad'
+        tekort = n if status in ('bestellen', 'besteld') else max(0, n - max(0, voorraad.get(str(p['id']), 0)))
+        if not tekort:
+            continue
+        r = V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'],
                                'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True})
+        wachten = True
+        if status == 'besteld':   # sales heeft het al besteld: meteen 'onderweg'
+            with V._lock:
+                st = V._stand(True)
+                oo = next((y for y in st['orders'] if y['id'] == r['order']['id']), None)
+                if oo:
+                    oo.update(status='besteld', orderedAt=_dt.now().isoformat(timespec='minutes'), orderedBy=ik['name'], supplier=str(x.get('supplier') or '')[:100] or None)
+                    V._bewaar(st)
+            onderweg.append(p['name'])
+        else:
             besteld.append(p['name'])
+    if wachten:
+        try:
+            from .h_wachten import wacht as _wacht
+            _wacht(at, t['id'], 'leverancier', 'Wacht op producten: ' + ', '.join(besteld + onderweg + gekoppeld), ik, inst)
+        except ApiFout as e:
+            fouten.append(f'ticket op wachten: {str(e)[:120]}')
     A.lijst_wissen(company)
     c.L(f"Vaste prijs-ticket {t['number']} aangemaakt: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '') + '.')
     from .h_servicedesk import _link
-    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'errors': fouten}
+    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'onTheWay': onderweg, 'linked': gekoppeld, 'errors': fouten}

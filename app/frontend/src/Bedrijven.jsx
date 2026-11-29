@@ -4,12 +4,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Building2, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 export const openBedrijf = (id) => id != null && window.dispatchEvent(new CustomEvent('jd-bedrijf', { detail: { id } }));
+// Bedrijf opruimen (directie): contracten, contactpersonen en het bedrijf op inactief (Autotask kan niet echt verwijderen),
+// optioneel ook de site in Datto RMM. Ook gebruikt bij een verloren kans in Sales. Geeft true als het gelukt is.
+export async function bedrijfVerwijderen(id, naam, heeftSite = true) {
+  const datto = heeftSite ? await openModal((close) => (
+    <>
+      <h3>{naam} verwijderen</h3>
+      <div className="pre">Autotask kan een bedrijf niet echt verwijderen: de app zet de contracten, contactpersonen en het bedrijf op inactief. Dan verdwijnt het uit alle lijsten en zoekresultaten.</div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn" onClick={() => close('nee')}>Alleen in Autotask</button>
+        <button className="btn d" onClick={() => close('ja')}>Ook de site in Datto RMM verwijderen</button></div>
+    </>)) : 'nee';
+  if (!datto) return false;
+  if (!await askType(`${naam} opruimen${datto === 'ja' ? ' en de site in Datto RMM verwijderen' : ''}?`, 'VERWIJDER', 'Verwijderen')) return false;
+  let r = await act('bd.verwijderen', { id, datto: datto === 'ja' }, { msg: 'Bedrijf opruimen...' });
+  if (!r) return false;
+  toast(`${naam}: ${r.done.join(', ')}.${r.errors.length ? ` Let op: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g');
+  if (r.errors.length && r.siteUrl) act('open.url', { url: r.siteUrl }, { nobusy: true, quiet: true });
+  return true;
+}
+
 const nlDatum = (d) => (d ? d.split('-').reverse().join('-') : '');
 
 // ---------------------------------------------------------------- startscherm > Klanten
@@ -105,7 +125,8 @@ function Gegevens({ d, laad }) {
           <div><label className="f">Soort</label><select value={typ} disabled={!d.canEdit} onChange={(e) => setTyp(e.target.value)} style={{ width: '100%' }}>{d.types.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
         </div>
         {d.canEdit && <div className="btns" style={{ marginTop: 10 }}><Btn s v="p" icon={Save} disabled={!gewijzigd} onClick={bewaar}>Opslaan</Btn>
-          <Btn s onClick={actief}>{b.active ? 'Op inactief zetten' : 'Weer actief maken'}</Btn></div>}
+          <Btn s onClick={actief}>{b.active ? 'Op inactief zetten' : 'Weer actief maken'}</Btn>
+          <Btn s v="d" icon={Trash2} onClick={async () => { if (await bedrijfVerwijderen(b.id, b.companyName, !!d.site?.uid)) laad(); }}>Bedrijf verwijderen</Btn></div>}
       </Card>
       <DattoKaart d={d} laad={laad} />
     </div>);
