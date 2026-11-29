@@ -222,7 +222,20 @@ def sa_prijzen(c: Ctx, b: dict) -> dict:
     m, bron = model(bool(b.get('fresh')))
     return {'source': bron, 'site': f'{SITE}/offerte', 'levels': NIVEAUS, 'included': INBEGREPEN,
             'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth'], 'upfront': (v.get('upfront') or {}).get('perMonth'), 'pax8': v.get('pax8')} for k, v in m['m365Licenses'].items()},
-            'calc': bereken(m, b.get('cfg') or {})}
+            'calc': _met_kaseya(bereken(m, b.get('cfg') or {}), b.get('cfg') or {})}
+
+
+def _met_kaseya(calc: dict, cfg: dict) -> dict:
+    """Kaseya-inkoop per maand van het gekozen pakket en de marge (alleen informatie voor Justdata, niet op de offerte)."""
+    try:
+        from .h_kaseya import kosten
+        if calc.get('pakket'):
+            k = kosten(calc['level'], calc['countedUsers'], max(0, int(cfg.get('servers') or 0)) if cfg.get('hasServers') else 0)
+            pakket = sum(r['amount'] for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus'))
+            calc['kaseya'] = {**k, 'packageMonthly': round(pakket, 2), 'margin': round(pakket - k['total'], 2)}
+    except Exception as e:  # noqa: BLE001
+        log.info('Kaseya-inkoop: %s', e)
+    return calc
 
 
 # ---------------------------------------------------------------- contract in Autotask
@@ -463,6 +476,8 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
         per_gebruiker = round(totaal / n, 2)
         try:
             diensten = [_dienst(at, r, cache) for r in pakketregels]
+            from .h_kaseya import producten as _kaseya   # Kaseya-producten van dit pakket horen ook onder de bundel
+            diensten += [int(p['serviceId']) for p in _kaseya() if calc['level'] in (p.get('packages') or []) and p.get('serviceId')]
             bid = _bundel(at, calc['bundle'], diensten, per_gebruiker)
             _post_kind(at, 'Contracts', cid, 'ServiceBundles', 'ContractServiceBundles', {'contractID': cid, 'serviceBundleID': bid, 'adjustedPrice': per_gebruiker})
             at.req('POST', 'ContractServiceBundleAdjustments', {'contractID': cid, 'serviceBundleID': bid, 'effectiveDate': _iso(start), 'unitChange': n,

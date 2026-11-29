@@ -328,6 +328,9 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
           </>;
         })()}
         <div className="sm-totaal"><span>Totaal per maand</span><b>{eur(c.monthly)}</b></div>
+        {pakket && c.kaseya && <div className="card" style={{ padding: '6px 10px', margin: '6px 0', background: 'var(--bg)' }}>
+          <div className="hint" style={{ margin: 0 }}><b>Intern (niet op de offerte):</b> Kaseya-inkoop in dit pakket {eur(c.kaseya.total)} p/m{c.kaseya.lines.length ? ` (${c.kaseya.lines.map((l) => `${l.qty}x ${l.name}`).join(', ')})` : ''} · marge op het pakket <b>{eur(c.kaseya.margin)}</b> p/m
+            {c.kaseya.missing.length > 0 && <> · nog geen inkoopprijs: {c.kaseya.missing.join(', ')} (Instellingen &gt; Kaseya-producten)</>}</div></div>}
         {c.setup > 0 && <div className="sm-regel"><span>Eenmalige setup ({c.setupPerUser ? `${cfg.users}x ${eur(c.setupPerUser)}` : ''}{c.dmarcSetup ? `${c.setupPerUser ? ' + ' : ''}DMARC ${eur(c.dmarcSetup)}` : ''})</span><b>{eur(c.setup)}</b></div>}
         {!pakket && <div className="hint">Contracten: <b>Time &amp; Materials</b> (standaardcontract, tarief Level 1 en Level 2 support){c.lines.length ? <> + <b>Diensten</b> (Recurring Service met de losse diensten)</> : ''}. Excl. btw.</div>}
         {pakket && <div className="hint">Excl. btw · staffel {c.tier === 'small' ? '1-10' : c.tier === 'medium' ? '11-50' : '51-150'} gebruikers{c.countedUsers > cfg.users ? ` (minimaal ${c.countedUsers} gebruikers gerekend)` : ''}</div>}

@@ -76,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|ks\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant

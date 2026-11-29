@@ -744,3 +744,6 @@ th.r, td.r { text-align: right }
 .edr-rij.edr-high { border-left: 4px solid var(--or) !important }
 .edr-velden { max-height: 320px; overflow: auto; margin-top: 6px; font-size: 12px }
 .db-tegel.on { outline: 2px solid var(--cy) }
+
+/* Pax8: per product de drie termijnen */
+.px-tabel tr.px-product td { background: var(--bg); border-top: 2px solid var(--bd); padding-top: 10px }

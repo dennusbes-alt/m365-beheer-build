@@ -40,7 +40,8 @@ _TOKEN: dict = {}
 _CACHE: dict = {}
 _GELOGD: set = set()
 _lock = threading.Lock()
-TERMEN = {'month': 'Maandelijks opzegbaar', 'year': 'Jaarcommitment (maandelijks betaald)', 'yearUpfront': 'Jaarcommitment (jaarlijks vooraf)'}
+TERMEN = {'month': 'Maand-maand (maandelijks opzegbaar)', 'year': 'Maand-jaar (jaarcontract, maandelijks gefactureerd)', 'yearUpfront': 'Jaar-jaar (jaarcontract, jaarlijks vooraf)'}
+KORT = {'month': 'maand-maand', 'year': 'maand-jaar', 'yearUpfront': 'jaar-jaar'}
 STANDAARD = {'autoServices': True, 'autoContracts': False, 'verkoop': 'srp', 'marge': 25}
 
 
@@ -251,6 +252,7 @@ def px_producten(c: Ctx, b: dict) -> dict:
 
 # ---------------------------------------------------------------- diensten koppelen
 _RUIS = {'microsoft', 'ms', '365', 'm365', 'o365', 'office', 'per', 'licentie', 'licenties', 'license', 'gebruiker', 'user', 'jaarcommitment', 'maandelijks', 'opzegbaar',
+         'new', 'commerce', 'experience', 'billing', 'billed', 'paid', 'commit', 'term',
          'nce', 'annual', 'monthly', 'jaar', 'maand', 'commitment', 'jaarlijks', 'vooraf', 'betaald', 'month', 'year', 'yearly', 'de', 'het', 'een', 'and', 'en', 'for', 'voor', 'with', 'met'}
 
 
@@ -259,12 +261,13 @@ def _woorden(t: str) -> set:
 
 
 def _term_uit_naam(n: str) -> str | None:
+    """Termijn uit een dienstnaam; bij twijfel (bijv. alleen 'Annual') geen keuze."""
     n = n.lower()
-    if re.search(r'vooraf|upfront|jaarlijks betaald|per jaar', n):
+    if re.search(r'jaar-jaar|vooraf|upfront|annual(ly)? (billing|billed|paid)|paid annually|billed annually|jaarlijks (betaald|gefactureerd)', n):
         return 'yearUpfront'
-    if re.search(r'jaar|annual|year|1y|12 m', n):
+    if re.search(r'maand-jaar|jaarcommitment|annual.{0,30}month|month.{0,30}annual|monthly billing|paid monthly|billed monthly.{0,20}(annual|year)', n):
         return 'year'
-    if re.search(r'maand|monthly|month|opzegbaar|flex', n):
+    if re.search(r'maand-maand|opzegbaar|monthly|maandelijks|month', n) and not re.search(r'annual|year|jaar', n):
         return 'month'
     return None
 
@@ -293,51 +296,158 @@ def _licentieachtig(n: str) -> bool:
     return bool(re.search(r'microsoft|365|exchange|teams|copilot|defender|entra|intune|visio|project|power ?bi|windows|azure|office|onedrive|sharepoint', n, re.I))
 
 
-@api('px.diensten')
-def px_diensten(c: Ctx, b: dict) -> dict:
-    """Autotask-diensten met hun Pax8-koppeling (of voorstel), Pax8-prijzen voor die termijn en wat er nu in Autotask staat."""
+def _alle_abonnementen() -> list[dict]:
+    """Alle lopende Pax8-abonnementen van alle klanten (30 min): welke producten en termijnen Justdata echt afneemt."""
+    item = _CACHE.get('abo_alle')
+    if item and time.time() - item[0] < 1800:
+        return item[1]
+    r = _alle('/subscriptions', {'status': 'Active'}, 60)
+    uit = []
+    for x in r:
+        ct = x.get('commitmentTerm') or {}
+        t = _termijn({'billingTerm': x.get('billingTerm'), 'commitmentTerm': ct.get('term') if isinstance(ct, dict) else ct})
+        uit.append({'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0), 'term': t, 'companyId': x.get('companyId')})
+    _CACHE['abo_alle'] = (time.time(), uit)
+    return uit
+
+
+_AT_DIENSTEN: dict = {}
+
+
+def _at_diensten(at, vers: bool = False) -> list[dict]:
+    if _AT_DIENSTEN.get('at') and not vers and time.time() - _AT_DIENSTEN['at'] < 300:
+        return _AT_DIENSTEN['lijst']
+    lijst = at.query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitCost', 'unitPrice'], 2000, 2000)
+    _AT_DIENSTEN.update(at=time.time(), lijst=lijst)
+    return lijst
+
+
+def _dienst_voorstel(product: str, term: str, diensten: list[dict], bezet: set) -> dict | None:
+    """Autotask-dienst met dezelfde naam als het Pax8-product en dezelfde termijn in de naam (anders geen voorstel)."""
+    pw = _woorden(product)
+    best = None
+    for d in diensten:
+        if d['id'] in bezet:
+            continue
+        dw = _woorden(d.get('name') or '')
+        if pw and pw <= dw and len(dw - pw) <= 2 and _term_uit_naam(d.get('name') or '') == term:
+            if not best or len(dw) < len(_woorden(best.get('name') or '')):
+                best = d
+    return best
+
+
+@api('px.licenties')
+def px_licenties(c: Ctx, b: dict) -> dict:
+    """Pax8-producten die Justdata afneemt (uit alle abonnementen + zelf toegevoegd + gekoppeld), per termijn (maand-maand,
+    maand-jaar, jaar-jaar) de inkoop- en verkoopprijs, het aantal bij klanten en de gekoppelde Autotask-dienst (of een voorstel)."""
     from . import h_autotask as A
     _zet_auth(c)
     if not _sleutels():
-        return {'configured': False, 'services': []}
+        return {'configured': False, 'products': []}
     at = A._at()
     k = _koppeling()
     inst = k['settings']
-    srv = at.query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitCost', 'unitPrice'], 2000, 2000)
-    try:
-        cat = _catalogus()
-    except ApiFout as e:
-        log.info('Pax8-catalogus: %s', e)
-        cat = []
-    rijen = []
-    for s in srv:
-        m = k['services'].get(str(s['id']))
-        voorstel = None
-        if not m and _licentieachtig(s.get('name') or ''):
-            p = _voorstel(s.get('name') or '', cat)
-            if p:
-                voorstel = {'productId': p['id'], 'productName': p['name'], 'term': _term_uit_naam(s.get('name') or '') or 'year'}
-        if not m and not voorstel and not b.get('all'):
-            continue
-        rijen.append({'id': s['id'], 'name': s.get('name') or '', 'cost': s.get('unitCost'), 'price': s.get('unitPrice'), 'map': m, 'suggest': voorstel})
-
-    def met_prijs(r):
-        x = r['map'] or r['suggest']
-        if not x:
-            return r
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_s = ex.submit(_alle_abonnementen)
+        f_d = ex.submit(_at_diensten, at, bool(b.get('fresh')))
         try:
-            pr = prijzen(x['productId']).get(x['term']) or {}
+            subs = f_s.result()
         except ApiFout as e:
-            return {**r, 'pax8Error': str(e)[:120]}
-        verkoop = _verkoop(pr, inst) if pr else None
-        inkoop = None if pr.get('buyMonth') is None else round(float(pr['buyMonth']), 2)
-        verschil = bool(pr) and ((inkoop is not None and abs(float(r['cost'] or 0) - inkoop) > 0.005) or (verkoop is not None and abs(float(r['price'] or 0) - verkoop) > 0.005))
-        return {**r, 'pax8': {'buy': inkoop, 'sell': verkoop, 'srp': pr.get('sellMonth'), 'found': bool(pr),
-                              'terms': sorted(prijzen(x['productId']).keys())}, 'differs': verschil}
+            subs = []
+            log.info('Pax8-abonnementen: %s', e)
+        diensten = f_d.result()
+    per_id = {d['id']: d for d in diensten}
+    producten: dict = {}
+    for x in subs:
+        p = producten.setdefault(x['productId'], {'id': x['productId'], 'name': x['product'], 'qty': {}, 'klanten': {}})
+        p['qty'][x['term']] = p['qty'].get(x['term'], 0) + x['qty']
+        p['klanten'].setdefault(x['term'], set()).add(x['companyId'])
+    for m in k['services'].values():
+        producten.setdefault(m['productId'], {'id': m['productId'], 'name': m.get('productName') or '', 'qty': {}, 'klanten': {}})
+    for x in k.get('extraProducts') or []:
+        producten.setdefault(x['id'], {'id': x['id'], 'name': x.get('name') or '', 'qty': {}, 'klanten': {}})
+    gekoppeld: dict = {}
+    for sid, m in k['services'].items():
+        gekoppeld.setdefault((m['productId'], m['term']), []).append(int(sid))
+    bezet = {int(sid) for sid in k['services']}
+
+    def maak(p):
+        try:
+            pr = prijzen(p['id'])
+        except ApiFout as e:
+            return {**p, 'error': str(e)[:140], 'terms': []}
+        rijen = []
+        for t in ('month', 'year', 'yearUpfront'):
+            if t not in pr and not p['qty'].get(t) and not gekoppeld.get((p['id'], t)):
+                continue
+            x = pr.get(t) or {}
+            inkoop = None if x.get('buyMonth') is None else round(float(x['buyMonth']), 2)
+            verkoop = _verkoop(x, inst) if x else None
+            sids = gekoppeld.get((p['id'], t), [])
+            dienst = per_id.get(sids[0]) if sids else None
+            voorstel = None if dienst else _dienst_voorstel(p['name'], t, diensten, bezet)
+            verschil = bool(dienst and x) and ((inkoop is not None and abs(float(dienst.get('unitCost') or 0) - inkoop) > 0.005)
+                                                or (verkoop is not None and abs(float(dienst.get('unitPrice') or 0) - verkoop) > 0.005))
+            rijen.append({'term': t, 'label': TERMEN[t], 'short': KORT[t], 'found': bool(x), 'buy': inkoop, 'sell': verkoop,
+                          'buyYear': x.get('buy') if t == 'yearUpfront' else None, 'sellYear': x.get('sell') if t == 'yearUpfront' else None,
+                          'qty': p['qty'].get(t, 0), 'customers': len(p['klanten'].get(t, set())),
+                          'service': {'id': dienst['id'], 'name': dienst.get('name') or '', 'cost': dienst.get('unitCost'), 'price': dienst.get('unitPrice')} if dienst else None,
+                          'suggest': {'id': voorstel['id'], 'name': voorstel.get('name') or ''} if voorstel else None, 'differs': verschil})
+        return {'id': p['id'], 'name': p['name'], 'terms': rijen, 'total': sum(p['qty'].values()), 'extra': any(x['id'] == p['id'] for x in k.get('extraProducts') or [])}
     with ThreadPoolExecutor(max_workers=6) as ex:
-        rijen = list(ex.map(met_prijs, rijen))
-    rijen.sort(key=lambda r: (not r['map'], not r.get('differs'), r['name'].lower()))
-    return {'configured': True, 'services': rijen, 'settings': inst, 'terms': TERMEN, 'canEdit': is_directie(c.staat), 'lastSync': GEDEELD.lees_raw('pax8-sync', 600) or ''}
+        lijst = list(ex.map(maak, producten.values()))
+    lijst.sort(key=lambda p: (-p['total'], p['name'].lower()))
+    licentie_diensten = [{'id': d['id'], 'name': d.get('name') or ''} for d in diensten if _licentieachtig(d.get('name') or '') or d['id'] in bezet]
+    return {'configured': True, 'products': lijst, 'services': sorted(licentie_diensten, key=lambda d: d['name'].lower()), 'settings': inst, 'terms': TERMEN,
+            'canEdit': is_directie(c.staat), 'lastSync': GEDEELD.lees_raw('pax8-sync', 600) or ''}
+
+
+@api('px.diensten')
+def px_diensten(c: Ctx, b: dict) -> dict:   # oude naam (eerdere versie van het scherm)
+    return px_licenties(c, b)
+
+
+@api('px.dienst.nieuw')
+def px_dienst_nieuw(c: Ctx, b: dict) -> dict:
+    """{productId, productName, term}: Autotask-dienst '<product> (maand-maand)' e.d. aanmaken met de Pax8-prijzen en koppelen."""
+    from . import h_autotask as A
+    from .h_prijzen import _dienst
+    _zet_auth(c)
+    _eis_directie(c)
+    term = b.get('term') if b.get('term') in TERMEN else 'year'
+    naam = f"{str(b.get('productName') or '').strip()} ({KORT[term]})"[:150]
+    pr = prijzen(str(b['productId'])).get(term) or {}
+    at = A._at()
+    k0 = _koppeling()
+    verkoop = _verkoop(pr, k0['settings']) if pr else 0
+    sid = _dienst(at, {'name': naam, 'price': verkoop or 0, 'unit': 'licentie'}, {})
+    if pr.get('buyMonth') is not None:
+        try:
+            at.req('PATCH', 'Services', {'id': sid, 'unitCost': round(float(pr['buyMonth']), 2), **({'unitPrice': verkoop} if verkoop else {})})
+        except ApiFout as e:
+            log.info('Inkoop nieuwe dienst %s: %s', naam, e)
+    with _lock:
+        k = _koppeling(True)
+        k['services'][str(sid)] = {'productId': str(b['productId']), 'productName': str(b.get('productName') or '')[:200], 'term': term}
+        _bewaar(k)
+    _AT_DIENSTEN.clear()
+    c.L(f'Autotask-dienst {naam} aangemaakt en gekoppeld aan Pax8.')
+    return {'id': sid, 'name': naam}
+
+
+@api('px.product.toevoegen')
+def px_product_toevoegen(c: Ctx, b: dict) -> dict:
+    """{id, name, remove?}: Pax8-product in de lijst zetten (ook zonder lopende abonnementen), of eruit halen."""
+    _zet_auth(c)
+    _eis_directie(c)
+    with _lock:
+        k = _koppeling(True)
+        lijst = [x for x in k.get('extraProducts') or [] if x['id'] != str(b['id'])]
+        if not b.get('remove'):
+            lijst.append({'id': str(b['id']), 'name': str(b.get('name') or '')[:200]})
+        k['extraProducts'] = lijst
+        _bewaar(k)
+    return {}
 
 
 def _eis_directie(c: Ctx) -> None:
@@ -357,6 +467,9 @@ def px_koppel(c: Ctx, b: dict) -> dict:
             if not x.get('productId'):
                 k['services'].pop(sid, None)
             else:
+                for oud, m in list(k['services'].items()):   # één dienst per product + termijn
+                    if oud != sid and m['productId'] == str(x['productId']) and m['term'] == x.get('term'):
+                        k['services'].pop(oud, None)
                 k['services'][sid] = {'productId': str(x['productId']), 'productName': str(x.get('productName') or '')[:200],
                                       'term': x.get('term') if x.get('term') in TERMEN else 'year'}
         _bewaar(k)

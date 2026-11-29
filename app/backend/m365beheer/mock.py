@@ -2508,7 +2508,8 @@ def _nep_pax8(methode, pad, params=None, body=None, sl=None):
                             {'billingTerm': 'Monthly', 'commitmentTerm': 'Monthly', 'commitmentTermInMonths': 1, 'rates': [{'partnerBuyRate': m_b, 'suggestedRetailPrice': m_s, 'startQuantityRange': 0}]},
                             {'billingTerm': 'Annual', 'commitmentTerm': '1-Year', 'commitmentTermInMonths': 12, 'rates': [{'partnerBuyRate': round(j_b * 12 * 0.95, 2), 'suggestedRetailPrice': round(j_s * 12 * 0.95, 2), 'startQuantityRange': 0}]}]}
     if pad == '/subscriptions':
-        return pg(_P8_ABO.get((params or {}).get('companyId'), []))
+        cid = (params or {}).get('companyId')
+        return pg(_P8_ABO.get(cid, []) if cid else [dict(x, companyId=k) for k, v in _P8_ABO.items() for x in v])
     raise ApiFout(f'(testmodus) Pax8 kent {pad} niet', 404)
 
 

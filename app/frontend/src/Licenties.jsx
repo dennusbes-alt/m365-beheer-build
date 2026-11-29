@@ -49,68 +49,96 @@ function Aanvraag({ t, teken, close }) {
 function Afronden({ x, close }) {
   const [o, setO] = useState(null);
   const [cid, setCid] = useState(null);
-  const [soort, setSoort] = useState('service');
-  const [item, setItem] = useState('');
+  const [dienst, setDienst] = useState('');        // licentie (Autotask-dienst), '' = geen
+  const [dQty, setDQty] = useState(x.qty);
   const [nieuw, setNieuw] = useState({ name: x.product, price: '', cost: '' });
-  const [qty, setQty] = useState(x.qty);
+  const [pakket, setPakket] = useState('');        // pakket (service bundle), '' = geen
+  const [pQty, setPQty] = useState(0);
   const [note, setNote] = useState('');
+  const [extra, setExtra] = useState([]);          // Kaseya per gebruiker
+  const teken = x.qty > 0 ? 1 : -1;
   const laad = (c) => api('lic.opties', { companyId: x.companyId, contractId: c || null, requestId: x.id, product: x.product }, { quiet: true }).then((r) => {
     setO(r); setCid(r.contractId);
-    if (r.suggest) { setSoort(r.suggest.kind); setItem(String(r.suggest.itemId)); }   // voorstel: de dienst die bij de licentie past
-  }).catch((e) => setO({ error: e.message }));
+    if (r.suggest && r.suggest.kind === 'service') setDienst(String(r.suggest.itemId));   // voorstel: de dienst die bij de licentie past
+    const opB = (r.onContract.bundles || [])[0];
+    if (x.newUser && x.qty > 0 && opB) { setPakket(String(opB.id)); setPQty(1); }        // nieuwe gebruiker: pakket +1
+    setExtra(x.newUser && x.qty > 0 ? (r.extraOptions || []).filter((y) => y.kind === 'service').map((y) => String(y.id)) : []);
+  }).catch((err) => setO({ error: err.message }));
   useEffect(() => { laad(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Loading text="Contract en diensten ophalen uit Autotask..." />;
   if (o.error) return <><Msg kind="warn">{o.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
-  const opC = soort === 'bundle' ? o.onContract.bundles : o.onContract.services;
-  const alle = soort === 'bundle' ? o.bundles : o.services;
-  const opIds = new Set(opC.map((s) => s.id));
-  const kan = soort === 'none' || (cid && (item === 'nieuw' ? nieuw.name.trim() && nieuw.price !== '' : item));
+  const opS = o.onContract.services, opB = o.onContract.bundles;
+  const opSIds = new Set(opS.map((y) => y.id)), opBIds = new Set(opB.map((y) => y.id));
+  const alleS = o.services, alleB = o.bundles;
+  const gekozenS = [...opS, ...alleS].find((y) => String(y.id) === String(dienst));
+  const gekozenB = [...opB, ...alleB].find((y) => String(y.id) === String(pakket));
+  const pax = gekozenS && gekozenS.pax8;
+  const kaseyaExtra = (o.extraOptions || []).filter((y) => y.kind === 'service');
+  const items = [
+    ...(dienst ? [{ kind: 'service', qty: parseInt(dQty, 10) || 0, ...(dienst === 'nieuw' ? { newService: { name: nieuw.name.trim(), price: Number(nieuw.price || 0), cost: Number(nieuw.cost || 0) } } : { itemId: +dienst }), name: gekozenS?.name }] : []),
+    ...(pakket ? [{ kind: 'bundle', itemId: +pakket, qty: parseInt(pQty, 10) || 0, name: gekozenB?.name }] : []),
+    ...kaseyaExtra.filter((y) => extra.includes(String(y.id))).map((y) => ({ kind: 'service', itemId: y.id, qty: teken, name: y.name })),
+  ].filter((y) => y.qty);
+  const kan = !items.length || (cid && !(dienst === 'nieuw' && (!nieuw.name.trim() || nieuw.price === '')));
+  const stand = (lijst, id, n) => { const g = lijst.find((y) => String(y.id) === String(id)); return g ? `Op dit contract: nu ${g.units ?? '?'}; wordt ${g.units != null ? g.units + (parseInt(n, 10) || 0) : '?'}.` : id && id !== 'nieuw' ? `Staat nog niet op dit contract: wordt toegevoegd met ${parseInt(n, 10) || 0}.` : ''; };
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Licentie besteld: afronden</h3>
       <div className="hint" style={{ marginTop: 0 }}>{wat(x)} voor <b>{x.company}</b>{x.ticketNumber ? ` · ticket ${x.ticketNumber}` : ''} · aangevraagd door {x.by}</div>
       <label className="f">Contract</label>
-      {o.contracts.length ? <select value={cid || ''} onChange={(e) => { setItem(''); setO(null); laad(+e.target.value); }}>
+      {o.contracts.length ? <select value={cid || ''} onChange={(ev) => { setDienst(''); setPakket(''); setO(null); laad(+ev.target.value); }}>
         {o.contracts.map((c) => <option key={c.id} value={c.id}>{c.name}{c.default ? ' (standaard servicedeskcontract)' : ''}</option>)}</select>
         : <Msg kind="warn">Deze klant heeft geen actief contract in Autotask.</Msg>}
-      <label className="f">Wat {x.qty > 0 ? 'plussen' : 'minnen'} op het contract?</label>
-      <div className="btns" style={{ margin: 0 }}>
-        <Btn s v={soort === 'service' ? 'p' : ''} onClick={() => { setSoort('service'); setItem(''); }}>Dienst (service)</Btn>
-        <Btn s v={soort === 'bundle' ? 'p' : ''} onClick={() => { setSoort('bundle'); setItem(''); }}>Pakket (service bundle)</Btn>
-        <Btn s v={soort === 'none' ? 'p' : ''} onClick={() => setSoort('none')}>Geen contractwijziging</Btn>
-      </div>
-      {soort !== 'none' && <>
-        <select value={item} onChange={(e) => setItem(e.target.value)} style={{ marginTop: 8 }}>
-          <option value="" disabled>Kies {soort === 'bundle' ? 'het pakket' : 'de dienst'}</option>
-          {opC.length > 0 && <optgroup label="Staat al op dit contract">{opC.map((s) => <option key={s.id} value={s.id}>{s.name}{s.units != null ? ` · nu ${s.units}` : ''}{s.price != null ? ` · € ${Number(s.price).toFixed(2)}` : ''}</option>)}</optgroup>}
-          <optgroup label={soort === 'bundle' ? 'Pakketten van Justdata' : (opC.length ? 'Andere' : 'Alle')}>{alle.filter((s) => !opIds.has(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}{s.pax8 ? ` · Pax8 ${s.pax8.termLabel}` : ''}{s.price != null ? ` (€ ${s.price})` : ''}</option>)}</optgroup>
-          {soort === 'service' && x.qty > 0 && <option value="nieuw">+ Nieuwe dienst aanmaken</option>}
+      <div className="hint" style={{ margin: '6px 0 0' }}>Zoals op de offerte: pakket (service bundle) + licenties (losse diensten). Kies wat er op het contract {x.qty > 0 ? 'bij' : 'af'} moet; laat leeg wat niet verandert.</div>
+
+      <label className="f">1. Licentie (losse dienst)</label>
+      <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+        <select value={dienst} onChange={(ev) => setDienst(ev.target.value)} style={{ flex: 1 }}>
+          <option value="">Geen licentie op het contract</option>
+          {opS.length > 0 && <optgroup label="Staat al op dit contract">{opS.map((y) => <option key={y.id} value={y.id}>{y.name}{y.units != null ? ` · nu ${y.units}` : ''}{y.price != null ? ` · € ${Number(y.price).toFixed(2)}` : ''}</option>)}</optgroup>}
+          {alleS.some((y) => y.pax8 && !opSIds.has(y.id)) && <optgroup label="Licenties (gekoppeld aan Pax8)">{alleS.filter((y) => y.pax8 && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name} · {y.pax8.termLabel}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
+          {alleS.some((y) => y.kaseya && !opSIds.has(y.id)) && <optgroup label="Kaseya-producten">{alleS.filter((y) => y.kaseya && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
+          <optgroup label="Overige diensten">{alleS.filter((y) => !y.pax8 && !y.kaseya && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>
+          {x.qty > 0 && <option value="nieuw">+ Nieuwe dienst aanmaken</option>}
         </select>
-        {soort === 'bundle' && o.bundleError && <div className="hint" style={{ margin: '4px 0 0', color: 'var(--rd)' }}>Pakket nog niet aangemaakt in Autotask: {o.bundleError}</div>}
-        {(() => { const g = opC.find((s) => String(s.id) === String(item)); return g ? <div className="hint" style={{ margin: '4px 0 0' }}>Op dit contract: nu {g.units ?? '?'} stuks{g.price != null ? ` à € ${Number(g.price).toFixed(2)}` : ''}; wordt {g.units != null ? g.units + (parseInt(qty, 10) || 0) : '?'}.{g.contains?.length ? ` Pakket bevat: ${g.contains.join(', ')}.` : ''}</div>
-          : item && item !== 'nieuw' ? <div className="hint" style={{ margin: '4px 0 0' }}>Staat nog niet op dit contract: wordt toegevoegd met {parseInt(qty, 10) || 0} stuks.</div> : null; })()}
-        {soort === 'service' && (() => { const g = [...opC, ...alle].find((s) => String(s.id) === String(item)); const p = g && g.pax8; return p ? (
-          <div className="card" style={{ padding: '6px 10px', marginTop: 6, background: 'var(--bg)' }}>
-            <b>Pax8:</b> {p.productName} · {p.termLabel} · inkoop € {p.buy != null ? Number(p.buy).toFixed(2) : '-'} · verkoop € {p.sell != null ? Number(p.sell).toFixed(2) : '-'} p/m
-            {p.pax8Qty != null && <> · bij deze klant in Pax8: <b>{p.pax8Qty}</b></>}
-            {[...opC, ...alle].some((s) => s.pax8 && s.pax8.productName === p.productName && s.pax8.term !== p.term) && <div className="hint" style={{ margin: 0 }}>Andere termijn? Kies in de lijst dezelfde licentie met {p.term === 'month' ? 'jaarcommitment' : 'maandelijks opzegbaar'}.</div>}
-          </div>) : null; })()}
-        {o.suggest && String(o.suggest.itemId) === String(item) && <div className="hint" style={{ margin: '2px 0 0' }}>Voorgesteld omdat de naam past bij {x.product}. Licenties zijn losse services naast het pakket.</div>}
-        {item === 'nieuw' && <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 220 }}><label className="f">Naam</label><input value={nieuw.name} onChange={(e) => setNieuw({ ...nieuw, name: e.target.value })} style={{ width: '100%' }} /></div>
-          <div><label className="f">Verkoopprijs p/m</label><input type="number" step="0.01" value={nieuw.price} onChange={(e) => setNieuw({ ...nieuw, price: e.target.value })} style={{ width: 130 }} /></div>
-          <div><label className="f">Inkoopprijs p/m</label><input type="number" step="0.01" value={nieuw.cost} onChange={(e) => setNieuw({ ...nieuw, cost: e.target.value })} style={{ width: 130 }} /></div>
-        </div>}
-        <label className="f">Aantal (+ erbij, - eraf)</label>
-        <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: 90 }} />
+        {dienst && <span>Aantal <input type="number" value={dQty} onChange={(ev) => setDQty(ev.target.value)} style={{ width: 80 }} /></span>}
+      </div>
+      {dienst && <div className="hint" style={{ margin: '4px 0 0' }}>{stand(opS, dienst, dQty)}{o.suggest && String(o.suggest.itemId) === String(dienst) ? ` Voorgesteld omdat de naam past bij ${x.product}.` : ''}</div>}
+      {pax && <div className="card" style={{ padding: '6px 10px', marginTop: 6, background: 'var(--bg)' }}>
+        <b>Pax8:</b> {pax.productName} · {pax.termLabel} · inkoop € {pax.buy != null ? Number(pax.buy).toFixed(2) : '-'} · verkoop € {pax.sell != null ? Number(pax.sell).toFixed(2) : '-'} p/m
+        {pax.pax8Qty != null && <> · bij deze klant in Pax8: <b>{pax.pax8Qty}</b></>}
+        {[...opS, ...alleS].some((y) => y.pax8 && y.pax8.productName === pax.productName && y.pax8.term !== pax.term) && <div className="hint" style={{ margin: 0 }}>Andere termijn (maand-maand / maand-jaar / jaar-jaar)? Kies dezelfde licentie met die termijn in de lijst.</div>}
+      </div>}
+      {dienst === 'nieuw' && <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 220 }}><label className="f">Naam</label><input value={nieuw.name} onChange={(ev) => setNieuw({ ...nieuw, name: ev.target.value })} style={{ width: '100%' }} /></div>
+        <div><label className="f">Verkoopprijs p/m</label><input type="number" step="0.01" value={nieuw.price} onChange={(ev) => setNieuw({ ...nieuw, price: ev.target.value })} style={{ width: 130 }} /></div>
+        <div><label className="f">Inkoopprijs p/m</label><input type="number" step="0.01" value={nieuw.cost} onChange={(ev) => setNieuw({ ...nieuw, cost: ev.target.value })} style={{ width: 130 }} /></div>
+      </div>}
+
+      <label className="f">2. Pakket (service bundle)</label>
+      <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+        <select value={pakket} onChange={(ev) => { setPakket(ev.target.value); if (ev.target.value && !parseInt(pQty, 10)) setPQty(teken); }} style={{ flex: 1 }}>
+          <option value="">Pakket niet aanpassen</option>
+          {opB.length > 0 && <optgroup label="Staat al op dit contract">{opB.map((y) => <option key={y.id} value={y.id}>{y.name}{y.units != null ? ` · nu ${y.units}` : ''}{y.price != null ? ` · € ${Number(y.price).toFixed(2)}` : ''}</option>)}</optgroup>}
+          <optgroup label="Pakketten van Justdata">{alleB.filter((y) => !opBIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>
+        </select>
+        {pakket && <span>Aantal <input type="number" value={pQty} onChange={(ev) => setPQty(ev.target.value)} style={{ width: 80 }} /></span>}
+      </div>
+      {pakket && <div className="hint" style={{ margin: '4px 0 0' }}>{stand(opB, pakket, pQty)}{gekozenB?.contains?.length ? ` Pakket bevat: ${gekozenB.contains.join(', ')}.` : ''}</div>}
+      {o.bundleError && <div className="hint" style={{ margin: '4px 0 0', color: 'var(--rd)' }}>Pakket nog niet aangemaakt in Autotask: {o.bundleError}</div>}
+
+      {kaseyaExtra.length > 0 && <>
+        <label className="f">3. Kaseya per gebruiker ({teken > 0 ? '+1' : '-1'})</label>
+        {kaseyaExtra.map((y) => (
+          <label key={y.id} className="chk"><input type="checkbox" checked={extra.includes(String(y.id))} onChange={(ev) => setExtra((l) => (ev.target.checked ? [...l, String(y.id)] : l.filter((z) => z !== String(y.id))))} />
+            <span>{y.name}{y.units != null ? ` (nu ${y.units})` : ''}</span></label>))}
       </>}
+
       <label className="f">Notitie op het ticket (optioneel)</label>
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. besteld met jaarcontract" style={{ width: '100%' }} />
-      <div className="hint">Afronden: notitie op het ticket op jouw naam, het ticket gaat verder (niet meer wachten op collega) en {x.by} krijgt een melding.</div>
+      <input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Bijv. besteld met jaarcontract" style={{ width: '100%' }} />
+      <div className="hint">{items.length ? `Op het contract: ${items.map((y) => `${y.qty > 0 ? '+' : ''}${y.qty} ${y.name || 'nieuwe dienst'}`).join(', ')}.` : 'Geen contractwijziging.'} Afronden: notitie op het ticket op jouw naam, het ticket gaat verder en {x.by} krijgt een melding.</div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!kan || !(parseInt(qty, 10) || 0)} onClick={() => close({ id: x.id, contractId: cid, kind: soort, qty: parseInt(qty, 10),
-          ...(item === 'nieuw' ? { newService: { name: nieuw.name.trim(), price: Number(nieuw.price || 0), cost: Number(nieuw.cost || 0) } } : { itemId: item ? +item : null }),
-          note: note.trim() })}>Afronden</button></div>
+        <button className="btn p" disabled={!kan} onClick={() => close({ id: x.id, contractId: cid, qty: x.qty, items, note: note.trim() })}>Afronden</button></div>
     </>);
 }
 

@@ -217,6 +217,9 @@ def lic_opties(c: Ctx, b: dict) -> dict:
         f_srv = ex.submit(_actieve_diensten, at)
         f_bun = ex.submit(bundels)
         contracten, diensten, pakketten = f_con.result(), f_srv.result(), f_bun.result()
+    from .h_kaseya import is_pakketonderdeel, service_ids as _kaseya
+    diensten = [x for x in diensten if not is_pakketonderdeel(x.get('name'))]   # 'Basis pakket - per gebruiker' e.d. horen alleen in de bundel
+    kaseya = _kaseya()
     contracten.sort(key=lambda x: (not x.get('isDefaultContract'), str(x.get('contractName') or '')))
     cid = int(b['contractId']) if b.get('contractId') else (contracten[0]['id'] if contracten else None)
     op_contract = {'services': [], 'bundles': []}
@@ -276,7 +279,12 @@ def lic_opties(c: Ctx, b: dict) -> dict:
             voorstel = {'kind': beste[1], 'itemId': beste[2]}
     return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
             'contractId': cid, 'onContract': op_contract, 'suggest': voorstel,
-            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'pax8': pax8.get(x['id'])} for x in diensten], key=lambda x: (not pax8.get(x['id']), x['name'].lower())),
+            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'pax8': pax8.get(x['id']), 'kaseya': x['id'] in kaseya} for x in diensten],
+                               key=lambda x: (not pax8.get(x['id']), x['kaseya'], x['name'].lower())),
+            # bij een nieuwe gebruiker: ook het pakket en de Kaseya-diensten per gebruiker op dit contract +1
+            'extraOptions': [{'kind': 'bundle', 'id': x['id'], 'name': x['name'], 'units': x.get('units')} for x in op_contract['bundles']]
+                            + [{'kind': 'service', 'id': x['id'], 'name': x['name'], 'units': x.get('units')} for x in op_contract['services']
+                               if x['id'] in kaseya and kaseya[x['id']].get('unit') == 'gebruiker'],
             'bundles': [{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in pakketten],
             'bundleError': __import__('m365beheer.h_prijzen', fromlist=['x']).pakket_fout()}   # volgorde Basis, Extra Veilig, Extra Veilig++
 
@@ -318,7 +326,7 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
 
 @api('lic.afronden')
 def lic_afronden(c: Ctx, b: dict) -> dict:
-    """{id, contractId, kind: service|bundle|none, itemId?, newService?: {name, price, cost}, qty, note}."""
+    """{id, contractId, kind: service|bundle|none, itemId?, newService?: {name, price, cost}, qty, note, extra?: [{kind, id, name}]}."""
     from . import h_autotask as A
     from .h_wachten import hervat, soort_van
     _zet_auth(c)
@@ -332,7 +340,33 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
     qty = int(b.get('qty') or o['qty'])
     soort = str(b.get('kind') or 'service')
     regel = ''
-    if soort != 'none':
+    if b.get('items') is not None:   # licentie (dienst) en/of pakket (bundle) en Kaseya, elk met eigen aantal
+        soort = 'none'
+        if not b.get('contractId') and b['items']:
+            raise ApiFout('Kies het contract.')
+        regels = []
+        for x in b['items']:
+            n = int(x.get('qty') or 0)
+            if not n:
+                continue
+            k = 'bundle' if x.get('kind') == 'bundle' else 'service'
+            if x.get('newService'):
+                ns = x['newService']
+                item = _nieuwe_dienst(at, str(ns.get('name') or '').strip()[:150], float(ns.get('price') or 0), float(ns.get('cost') or 0))
+            elif x.get('itemId'):
+                item = int(x['itemId'])
+            else:
+                continue
+            try:
+                wat = contract_aanpassen(at, int(b['contractId']), k, item, n)
+                naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+                regels.append(f"{n:+d} {naam_item} ({wat})")
+            except ApiFout as e:
+                regels.append(f"{x.get('name') or item}: niet aangepast ({str(e)[:120]})")
+        if regels:
+            con = (at.req('GET', f"Contracts/{int(b['contractId'])}").get('item') or {}).get('contractName') or str(b['contractId'])
+            regel = f"Contract '{con}' (vanaf vandaag): " + '; '.join(regels) + '.'
+    elif soort != 'none':
         if not b.get('contractId'):
             raise ApiFout('Kies het contract.')
         cid = int(b['contractId'])
@@ -350,6 +384,15 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
         naam_item = (at.req('GET', f"{'ServiceBundles' if soort == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
         con = (at.req('GET', f'Contracts/{cid}').get('item') or {}).get('contractName') or str(cid)
         regel = f"{qty:+d} {naam_item} op contract '{con}' ({wat}, vanaf vandaag)."
+    for x in b.get('extra') or []:   # nieuwe gebruiker: ook pakket / Kaseya per gebruiker
+        if not b.get('contractId') or not x.get('id'):
+            continue
+        n = 1 if qty > 0 else -1
+        try:
+            wat2 = contract_aanpassen(at, int(b['contractId']), 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['id']), n)
+            regel += f" {n:+d} {x.get('name') or x['id']} ({wat2})."
+        except ApiFout as e:
+            regel += f" {x.get('name') or x['id']}: niet aangepast ({str(e)[:100]})."
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, str(b.get('id')))

@@ -1,13 +1,12 @@
 // Pax8: actuele licentieprijzen (maand en jaar) gekoppeld aan de Autotask-diensten en per klant de Pax8-abonnementen naast het
 // contract. De app bestelt niets in Pax8. Instellingen > Pax8 (koppeling en diensten) en het bedrijfsvenster (per klant).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, Link2, RefreshCw, Search, Unlink } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, Link2, RefreshCw, Search } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
 
 const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
-const TERMEN_KORT = { month: 'maand', year: 'jaar', yearUpfront: 'jaar vooraf' };
 
 export function Pax8Koppeling() {
   const [s, setS] = useState(null);
@@ -33,31 +32,37 @@ export function Pax8Koppeling() {
 
 export function Pax8Diensten() {
   const [d, setD] = useState(null);
-  const [alles, setAlles] = useState(false);
   const [inst, setInst] = useState(null);
-  const laad = () => api('px.diensten', { all: alles }, { quiet: true }).then((r) => { setD(r); setInst(r.settings || null); }).catch((e) => setD({ error: e.message, services: [] }));
-  useEffect(() => { setD(null); laad(); }, [alles]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <Card title="Diensten en licenties" icon={ArrowRightLeft}><Loading text="Diensten en Pax8-prijzen ophalen..." /></Card>;
+  const [q, setQ] = useState('');
+  const laad = (fresh) => api('px.licenties', { fresh: !!fresh }, { quiet: true }).then((r) => { setD(r); setInst(r.settings || null); }).catch((e) => setD({ error: e.message, products: [] }));
+  useEffect(() => { laad(false); }, []);
+  if (!d) return <Card title="Licenties en prijzen (Pax8)" icon={ArrowRightLeft}><Loading text="Pax8-producten, prijzen en abonnementen ophalen..." /></Card>;
   if (d.configured === false) return null;
-  const voorstellen = d.services.filter((x) => !x.map && x.suggest);
-  const koppel = async (items) => { if (await act('px.koppel', { items }, { msg: 'Koppelen...' })) { toast('Opgeslagen.', 'g'); laad(); } };
-  const kies = async (x) => {
-    const r = await openModal((close) => <ProductKiezen x={x} close={close} />, { wide: true });
-    if (r) koppel([{ serviceId: x.id, ...r }]);
+  const koppel = async (items) => { if (await act('px.koppel', { items }, { msg: 'Koppelen...', quiet: true })) laad(); };
+  const nieuwe = async (p, t) => {
+    const r = await act('px.dienst.nieuw', { productId: p.id, productName: p.name, term: t.term }, { msg: 'Autotask-dienst aanmaken...' });
+    if (r) { toast(`Dienst ${r.name} aangemaakt en gekoppeld.`, 'g'); laad(true); }
   };
   const bijwerken = async (contracts, ids) => {
     if (contracts && !await ask('Ook de prijs op alle lopende contracten van klanten gelijkzetten aan Pax8? Dat verandert wat klanten vanaf nu betalen voor deze licenties.', 'Ook contracten', true)) return;
     const r = await act('px.bijwerken', { contracts, ids }, { msg: 'Prijzen overnemen uit Pax8...' });
-    if (r) { toast(`${r.services} dienst(en)${contracts ? ` en ${r.contracts} contractregel(s)` : ''} bijgewerkt.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(); }
+    if (r) { toast(`${r.services} dienst(en)${contracts ? ` en ${r.contracts} contractregel(s)` : ''} bijgewerkt.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(true); }
   };
   const zetInst = async (n) => { setInst(n); await act('px.instellingen', { settings: n }, { quiet: true, nobusy: true }); };
-  const afwijkend = d.services.filter((x) => x.map && x.differs).length;
+  const toevoegen = async () => {
+    const r = await openModal((close) => <ProductKiezen close={close} />, { wide: true });
+    if (r && await act('px.product.toevoegen', { id: r.productId, name: r.productName }, { quiet: true })) laad();
+  };
+  const voorstellen = d.products.flatMap((p) => p.terms.filter((t) => !t.service && t.suggest).map((t) => ({ serviceId: t.suggest.id, productId: p.id, productName: p.name, term: t.term })));
+  const afwijkend = d.products.reduce((n, p) => n + p.terms.filter((t) => t.differs).length, 0);
+  const lijst = d.products.filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
   return (
-    <Card title="Diensten en licenties (Pax8)" icon={ArrowRightLeft} right={<div className="btns">
-      <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn>
+    <Card title="Licenties en prijzen (Pax8)" icon={ArrowRightLeft} right={<div className="btns">
+      <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+      {d.canEdit && <Btn s onClick={toevoegen}>Pax8-product toevoegen</Btn>}
       {d.canEdit && <Btn s v="p" onClick={() => bijwerken(false)}>Prijzen nu overnemen</Btn>}
       {d.canEdit && <Btn s onClick={() => bijwerken(true)}>+ ook op lopende contracten</Btn>}</div>}>
-      <div className="hint" style={{ marginTop: 0 }}>Koppel elke licentiedienst in Autotask aan het Pax8-product en de termijn (maand of jaar). Daarna houdt de app inkoop- en verkoopprijs gelijk aan Pax8{d.lastSync ? ` (laatst ${d.lastSync})` : ''}, ook bij het samenstellen van contracten en bij licentie afronden.</div>
+      <div className="hint" style={{ marginTop: 0 }}>De Pax8-producten die jullie afnemen (uit de abonnementen van alle klanten), elk met de drie termijnen: <b>maand-maand</b> (maandelijks opzegbaar), <b>maand-jaar</b> (jaarcontract, maandelijks gefactureerd) en <b>jaar-jaar</b> (jaarcontract, jaarlijks vooraf; de goedkoopste). Koppel elke termijn aan een eigen Autotask-dienst of laat de app die aanmaken; daarna blijven inkoop en verkoop gelijk aan Pax8{d.lastSync ? ` (laatst ${d.lastSync})` : ''}.</div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.canEdit && inst && <div className="row" style={{ gap: 18, flexWrap: 'wrap', alignItems: 'center', margin: '6px 0 10px' }}>
         <Check checked={inst.autoServices} onChange={(v) => zetInst({ ...inst, autoServices: v })}>Elke dag automatisch de dienstprijzen bijwerken</Check>
@@ -66,40 +71,42 @@ export function Pax8Diensten() {
           <option value="srp">adviesprijs van Pax8</option><option value="marge">inkoop + marge</option></select></span>
         {inst.verkoop === 'marge' && <span><input type="number" value={inst.marge} onChange={(e) => setInst({ ...inst, marge: e.target.value })} onBlur={() => zetInst(inst)} style={{ width: 70 }} /> %</span>}
       </div>}
-      {d.canEdit && voorstellen.length > 0 && <Msg kind="info">{voorstellen.length} voorstel(len) op naam. <button className="linkknop" onClick={() => koppel(voorstellen.map((x) => ({ serviceId: x.id, ...x.suggest })))}>Alle voorstellen overnemen</button></Msg>}
-      {afwijkend > 0 && <Msg kind="warn">{afwijkend} gekoppelde dienst(en) wijken af van Pax8.</Msg>}
+      {d.canEdit && voorstellen.length > 0 && <Msg kind="info">{voorstellen.length} Autotask-dienst(en) gevonden met dezelfde naam en termijn. <button className="linkknop" onClick={() => koppel(voorstellen)}>Alle voorstellen koppelen</button></Msg>}
+      {afwijkend > 0 && <Msg kind="warn">{afwijkend} gekoppelde dienst(en) wijken af van Pax8: klik op Prijzen nu overnemen.</Msg>}
+      <div style={{ width: 320, margin: '4px 0 8px' }}><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product..." style={{ width: '100%' }} /></div>
       <div style={{ overflow: 'auto' }}>
-        <table className="vastkop">
-          <thead><tr><th>Dienst in Autotask</th><th>Pax8-product</th><th>Termijn</th><th>Inkoop Autotask / Pax8</th><th>Verkoop Autotask / Pax8</th><th /></tr></thead>
-          <tbody>{d.services.map((x) => {
-            const m = x.map || x.suggest;
-            return (
-              <tr key={x.id} style={x.differs ? { background: '#fff6e8' } : undefined}>
-                <td><b>{x.name}</b></td>
-                <td>{m ? <>{m.productName}{!x.map && <Chip k="o">voorstel</Chip>}</> : <span className="hint">niet gekoppeld</span>}{x.pax8Error && <div className="hint" style={{ color: 'var(--rd)' }}>{x.pax8Error}</div>}</td>
-                <td>{m && d.canEdit ? <select value={m.term} onChange={(e) => koppel([{ serviceId: x.id, productId: m.productId, productName: m.productName, term: e.target.value }])} style={{ width: 'auto' }}>
-                  {Object.entries(d.terms).map(([k, l]) => <option key={k} value={k} disabled={x.pax8 && !x.pax8.terms.includes(k)}>{l}</option>)}</select> : m ? d.terms[m.term] : ''}
-                  {x.pax8 && !x.pax8.found && <div className="hint" style={{ color: 'var(--rd)' }}>geen prijs voor deze termijn</div>}</td>
-                <td>{eur(x.cost)} / <b>{eur(x.pax8?.buy)}</b></td>
-                <td>{eur(x.price)} / <b>{eur(x.pax8?.sell)}</b></td>
+        <table className="vastkop px-tabel">
+          <thead><tr><th>Pax8-product / termijn</th><th>Inkoop p/m</th><th>Verkoop p/m</th><th>Bij klanten</th><th>Autotask-dienst</th><th /></tr></thead>
+          <tbody>{lijst.map((p) => [
+            <tr key={p.id} className="px-product"><td colSpan={6}><b>{p.name}</b>{p.total ? <span className="hint" style={{ margin: '0 0 0 8px' }}>{p.total} in gebruik</span> : null}
+              {p.error && <span className="hint" style={{ color: 'var(--rd)', marginLeft: 8 }}>{p.error}</span>}
+              {p.extra && d.canEdit && <button className="linkknop" style={{ marginLeft: 8 }} onClick={async () => { if (await act('px.product.toevoegen', { id: p.id, remove: true }, { quiet: true })) laad(); }}>uit de lijst</button>}</td></tr>,
+            ...p.terms.map((t) => (
+              <tr key={`${p.id}-${t.term}`} style={t.differs ? { background: '#fff6e8' } : undefined}>
+                <td style={{ paddingLeft: 22 }}>{t.label}{!t.found && <div className="hint" style={{ color: 'var(--rd)', margin: 0 }}>Pax8 heeft voor deze termijn geen prijs</div>}</td>
+                <td>{eur(t.buy)}{t.buyYear != null && <div className="hint" style={{ margin: 0 }}>{eur(t.buyYear)} per jaar</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.cost)}</div>}</td>
+                <td><b>{eur(t.sell)}</b>{t.sellYear != null && <div className="hint" style={{ margin: 0 }}>{eur(t.sellYear)} per jaar</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.price)}</div>}</td>
+                <td>{t.qty ? `${t.qty} (${t.customers} klant${t.customers === 1 ? '' : 'en'})` : '-'}</td>
+                <td>{d.canEdit ? (
+                  <select value={t.service ? t.service.id : ''} onChange={(e) => koppel([{ serviceId: e.target.value ? +e.target.value : (t.service || {}).id, productId: e.target.value ? p.id : null, productName: p.name, term: t.term }])} style={{ width: 300 }}>
+                    <option value="">{t.service ? 'Ontkoppelen' : 'Niet gekoppeld'}</option>
+                    {t.suggest && !t.service && <option value={t.suggest.id}>Voorstel: {t.suggest.name}</option>}
+                    {d.services.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>) : (t.service ? t.service.name : <span className="hint">niet gekoppeld</span>)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{d.canEdit && <>
-                  {!x.map && x.suggest && <Btn s v="p" onClick={() => koppel([{ serviceId: x.id, ...x.suggest }])}>Koppelen</Btn>}
-                  <Btn s icon={Search} onClick={() => kies(x)} title="Ander Pax8-product kiezen" />
-                  {x.map && x.differs && <Btn s onClick={() => bijwerken(false, [x.id])}>Overnemen</Btn>}
-                  {x.map && <Btn s icon={Unlink} onClick={() => koppel([{ serviceId: x.id, productId: null }])} title="Ontkoppelen" />}</>}</td>
-              </tr>);
-          })}</tbody>
+                  {!t.service && t.suggest && <Btn s v="p" onClick={() => koppel([{ serviceId: t.suggest.id, productId: p.id, productName: p.name, term: t.term }])}>Koppelen</Btn>}
+                  {!t.service && t.found && <Btn s onClick={() => nieuwe(p, t)} title={`Autotask-dienst '${p.name} (${t.short})' aanmaken met deze prijzen`}>Dienst aanmaken</Btn>}
+                  {t.service && t.differs && <Btn s onClick={() => bijwerken(false, [t.service.id])}>Overnemen</Btn>}</>}</td>
+              </tr>))])}</tbody>
         </table>
       </div>
-      {!d.services.length && <div className="hint">Nog geen gekoppelde diensten en geen voorstellen. <button className="linkknop" onClick={() => setAlles(true)}>Alle diensten tonen</button></div>}
-      {d.services.length > 0 && !alles && <button className="linkknop" onClick={() => setAlles(true)}>Ook diensten zonder voorstel tonen (om handmatig te koppelen)</button>}
+      {!d.products.length && <div className="hint">Geen lopende Pax8-abonnementen gevonden. Voeg producten toe met 'Pax8-product toevoegen'.</div>}
     </Card>);
 }
 
-function ProductKiezen({ x, close }) {
-  const [q, setQ] = useState(x.name.replace(/\(.*?\)/g, '').trim());
-  const [res, setRes] = useState(null);
-  const [term, setTerm] = useState((x.map || x.suggest || {}).term || 'year');
+function ProductKiezen({ close }) {
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState([]);
   const tm = useRef(null);
   useEffect(() => {
     clearTimeout(tm.current);
@@ -109,12 +116,11 @@ function ProductKiezen({ x, close }) {
   }, [q]);
   return (
     <>
-      <h3>Pax8-product voor: {x.name}</h3>
+      <h3>Pax8-product toevoegen</h3>
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek in Pax8 (naam, leverancier, SKU)..." /></div>
-      <div className="btns" style={{ margin: '8px 0' }}>Termijn: {['month', 'year', 'yearUpfront'].map((t) => <Btn key={t} s v={term === t ? 'p' : ''} onClick={() => setTerm(t)}>{TERMEN_KORT[t]}</Btn>)}</div>
-      {!res ? <Loading /> : <div className="list" style={{ maxHeight: 340 }}>{res.map((p) => (
-        <div key={p.id} className="li" onClick={() => close({ productId: p.id, productName: p.name, term })}><span className="m"><b>{p.name}</b><small>{[p.vendor, p.sku].filter(Boolean).join(' · ')}</small></span></div>))}
-        {!res.length && <div className="li empty">Niets gevonden.</div>}</div>}
+      <div className="list" style={{ maxHeight: 340, marginTop: 6 }}>{res.map((p) => (
+        <div key={p.id} className="li" onClick={() => close({ productId: p.id, productName: p.name })}><span className="m"><b>{p.name}</b><small>{[p.vendor, p.sku].filter(Boolean).join(' · ')}</small></span></div>))}
+        {q.trim().length >= 2 && !res.length && <div className="li empty">Niets gevonden.</div>}</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
     </>);
 }
