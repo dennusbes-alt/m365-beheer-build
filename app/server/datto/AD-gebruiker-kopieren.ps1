@@ -26,14 +26,14 @@ $achter = "$env:LastName".Trim()
 $sam = "$env:SamAccountName".Trim()
 $suffix = "$env:UpnSuffix".Trim()
 $weergave = "$env:DisplayName".Trim()
-if (-not $weergave) { $weergave = "$voor $achter" }
+if (-not $weergave -or $weergave -eq "-") { $weergave = "$voor $achter" }
 $wijzig = ("$env:ChangeAtLogon" -ne 'false')
 
 if (-not $tpl -or -not $voor -or -not $achter -or -not $sam -or -not $env:Password) {
     Schrijf "FOUT: TemplateUser, FirstName, LastName, SamAccountName en Password zijn verplicht."
     exit 1
 }
-if (-not $suffix) { $suffix = (Get-ADDomain).DNSRoot }
+if (-not $suffix -or $suffix -in @("auto", "-")) { $suffix = (Get-ADDomain).DNSRoot }
 
 if (Get-ADUser -Filter "SamAccountName -eq '$sam'" -ErrorAction SilentlyContinue) {
     Schrijf "FOUT: er bestaat al een gebruiker met de naam $sam."

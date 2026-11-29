@@ -88,6 +88,11 @@ STANDAARD_INSTELLINGEN = {
 
 
 # ---------------------------------------------------------------- Autotask-client
+# Maximaal 2 verzoeken tegelijk per app: Autotask staat er 3 per API-gebruiker toe ('thread threshold'), en meerdere collega's
+# gebruiken dezelfde API-gebruiker. De rest wacht kort op zijn beurt.
+AT_SLOT = threading.BoundedSemaphore(2)
+
+
 class Autotask:
     def __init__(self, gebruiker: str, geheim: str, code: str) -> None:
         self.h = {'Username': gebruiker, 'Secret': geheim, 'APIIntegrationcode': code, 'Content-Type': 'application/json', 'Accept': 'application/json'}
@@ -106,16 +111,17 @@ class Autotask:
 
     def req(self, methode: str, pad: str, body: Any = None) -> Any:
         url = pad if pad.startswith('http') else self.base + pad.lstrip('/')
-        for poging in range(4):
+        for poging in range(5):
             try:
-                r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
+                with AT_SLOT:   # Autotask staat per API-gebruiker maar 3 gelijktijdige verzoeken toe (collega's delen die gebruiker)
+                    r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
             except requests.exceptions.RequestException as e:
-                if poging == 3:
+                if poging == 4:
                     raise ApiFout(f'Autotask niet bereikbaar: {type(e).__name__}') from None
                 time.sleep(0.5 * (poging + 1))
                 continue
-            if r.status_code == 429 and poging < 3:
-                time.sleep(2 * (poging + 1))
+            if poging < 4 and (r.status_code == 429 or (r.status_code >= 500 and 'threshold' in r.text[:500].lower())):
+                time.sleep(1.5 * (poging + 1))   # drempel overschreden: even wachten en opnieuw
                 continue
             break
         if r.status_code == 401:
