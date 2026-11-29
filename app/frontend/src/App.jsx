@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import { CalendarCheck,
+import { Headset, CalendarCheck,
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
@@ -10,25 +10,28 @@ import { AppCtx, doorgeven, openTicket, resetCache, zetTab } from './store.jsx';
 import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
-import { Btn, Loading, Tabs } from './ui.jsx';
+import { Btn, GroepTabs, Loading, Tabs } from './ui.jsx';
 import Klanten from './Klanten.jsx';
-import Backup from './Backup.jsx';
-import Dmarc from './Dmarc.jsx';
-import Management from './Management.jsx';
-import Servicedesk, { ServicedeskIcon } from './Servicedesk.jsx';
-import Facturatie from './Facturatie.jsx';
-import Timesheet from './Timesheet.jsx';
-import Projecten from './Projecten.jsx';
-import Sales from './Sales.jsx';
-import Voorraad from './Voorraad.jsx';
-import Documentatie from './Documentatie.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
-import TicketVensterHost from './TicketVenster.jsx';
-import Bedrijven, { BedrijfVensterHost } from './Bedrijven.jsx';
+import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import Dashboard from './Dashboard.jsx';
-import { useMeldingen } from './ServicedeskL.jsx';
+import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
-import Instellingen from './Instellingen.jsx';
+
+// Startscherm-onderdelen: pas laden als je ze opent (snelle start); na het inloggen op de achtergrond alvast (START_IMPORTS)
+const START_IMPORTS = {
+  servicedesk: () => import('./Servicedesk.jsx'), bedrijven: () => import('./Bedrijven.jsx'), projecten: () => import('./Projecten.jsx'),
+  documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
+  dmarc: () => import('./Dmarc.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
+  facturatie: () => import('./Facturatie.jsx'), instellingen: () => import('./Instellingen.jsx'),
+};
+const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Sales, Management, Facturatie, Instellingen] =
+  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'sales', 'management', 'facturatie', 'instellingen'].map((k) => lazy(START_IMPORTS[k]));
+const ServicedeskIcon = Headset;
+export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
+  const doe = () => { Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf(); };
+  if (window.requestIdleCallback) window.requestIdleCallback(doe, { timeout: 4000 }); else setTimeout(doe, 2500);
+};
 
 // Schermen worden apart geladen (snellere start) en direct na het kiezen van een klant op de achtergrond voorgeladen
 const VIEW_IMPORTS = [
@@ -306,6 +309,28 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     return true;
   }, [info]);
 
+  // Koppeling: de Microsoft 365-klant openen op een scherm (users/apparaten/groepen), eventueel met een gezocht item
+  useEffect(() => {
+    const open = async (e) => {
+      const x = e.detail || {};
+      let tid = x.tid;
+      if (!tid && x.companyId != null) tid = (await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}))).tid;
+      let k = tid && (klanten || []).find((y) => y.id === tid);
+      if (!k && x.company) {   // geen koppeling: op naam (alle woorden van de kortste naam in de andere; & = en)
+        const w = (t) => new Set(String(t || '').toLowerCase().replace(/&/g, ' en ').match(/[a-z0-9]+/g)?.filter((v) => !['bv', 'b', 'v', 'nv', 'groep', 'group', 'de', 'het'].includes(v)) || []);
+        const past = (a, b) => { const p = w(a); const q = w(b); if (!p.size || !q.size) return false; const [kl, gr] = p.size <= q.size ? [p, q] : [q, p]; return [...kl].every((v) => gr.has(v)); };
+        const t = (klanten || []).filter((y) => past(x.company, y.name));
+        if (t.length === 1) [k] = t;
+      }
+      if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
+      if (x.zoek) doorgeven.zoek = x.zoek;
+      if (!info || info.tenantId !== k.id) { if (!await kies(k)) return; }
+      setView(x.view || 'users'); setGen((g) => g + 1); setFase('app');
+    };
+    window.addEventListener('jd-m365-open', open);
+    return () => window.removeEventListener('jd-m365-open', open);
+  }, [klanten, kies, info]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Vanuit een ticket (Nieuwe gebruiker): klant openen, de ticketbalk aan het ticket koppelen en Nieuwe gebruiker ingevuld openen
   useEffect(() => {
     const naar = async (e) => {
@@ -419,6 +444,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     if (x.ticketId) setTimeout(() => openTicket(x.ticketId), 50);
   };
   const centrum = useMeldingCentrum(justdata, naarMelding);
+  useEffect(() => { if (justdata) startVooraf(); }, [justdata]);
   // Mijn dag: naar een onderdeel (met eventueel servicedesk-tabblad of project)
   useEffect(() => {
     const ga = (e) => {
@@ -473,8 +499,15 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
-            <Tabs value={eerste} onChange={setEerste} tabs={[...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['bedrijven', 'Bedrijven', Building2], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
+            <GroepTabs value={eerste} onChange={setEerste} groepen={[
+              ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
+              ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
+              ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []],
+              ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : [])]],
+              ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3], ['instellingen', 'Instellingen', Settings]] : [])]],
+            ]} />
           </div>
+          <Suspense fallback={<Loading text="Openen..." />}>
           {!klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
             : eerste === 'dashboard' && justdata ? <Dashboard />
@@ -490,6 +523,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'instellingen' && justdata && directie ? <Instellingen klanten={klanten} />
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}
                 onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} />}
+          </Suspense>
         </div>
       </div>
     );

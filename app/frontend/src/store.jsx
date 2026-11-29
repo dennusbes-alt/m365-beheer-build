@@ -58,3 +58,5 @@ export const skuName = (skus, id) => (skus.find((s) => s.id === id) || { name: i
 
 // Ticketvenster openen (overal in de app): het venster luistert naar 'jd-ticket'
 export const openTicket = (id, extra = {}) => { if (id) window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id, ...extra } })); };
+
+export const openBedrijf = (id) => id != null && window.dispatchEvent(new CustomEvent('jd-bedrijf', { detail: { id } }));

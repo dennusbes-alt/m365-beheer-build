@@ -309,7 +309,9 @@ def _triage(b: dict) -> str:
     if b.get('resourceId'):
         try:
             ik = A._ik(at)
-            delen.append('Ticket opgepakt' if int(b['resourceId']) == ik['id'] else f"Toegewezen aan {_resnaam(at, b['resourceId'])}")
+            rid = int(str(b['resourceId']).split(':')[0])
+            m = next((x for x in A.medewerkers(at) if x['key'] == str(b['resourceId'])), None)
+            delen.append('Ticket opgepakt' if rid == ik['id'] and ':' not in str(b['resourceId']) else f"Toegewezen aan {m['name'] if m else _resnaam(at, rid)}")
         except ApiFout:
             delen.append('Toegewezen')
     if b.get('status') not in (None, ''):

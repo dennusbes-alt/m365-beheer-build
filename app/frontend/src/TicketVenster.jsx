@@ -21,33 +21,15 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
-import { openBedrijf } from './Bedrijven.jsx';
+import { openBedrijf } from './store.jsx';
+import { naarM365 } from './koppelingen.js';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
 const kort = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '');   // 'JJJJ-MM-DD UU:MM' -> 'DD-MM UU:MM'
 const WACHT = { leverancier: 'wacht op leverancier', derde: 'wacht op derde partij', collega: 'wacht op collega' };
 
-export default function TicketVensterHost() {
-  const [open, setOpen] = useState(null);
-  useEffect(() => {
-    const op = (e) => setOpen({ ...e.detail, k: Date.now() });
-    const dicht = () => setOpen(null);
-    window.addEventListener('jd-ticket', op);
-    window.addEventListener('jd-m365-nieuw', dicht);   // naar het Microsoft 365-scherm: venster dicht (komt terug via 'Terug naar het ticket')
-    return () => { window.removeEventListener('jd-ticket', op); window.removeEventListener('jd-m365-nieuw', dicht); };
-  }, []);
-  useEffect(() => {
-    if (!open) return undefined;
-    const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) setOpen(null); };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [open]);
-  if (!open) return null;
-  return <TicketVenster key={open.k} id={open.id} vers={open.vers} onClose={() => { setOpen(null); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); }} />;
-}
-
-function TicketVenster({ id, vers, onClose }) {
+export default function TicketVenster({ id, vers, onClose }) {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [gen, setGen] = useState(0);
@@ -273,13 +255,19 @@ function Gegevens({ d, t, wijzig }) {
           <Btn s icon={UserPlus} onClick={nieuwContact} title="Nieuwe contactpersoon aanmaken" />
           {t.contactId && <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres" />}
         </div>
-        {t.contact && <div className="hint" style={{ margin: '3px 0 0' }}>{[t.contact.mobile, t.contact.phone, t.contact.email].filter(Boolean).join(' · ')}</div>}</div>
+        {t.contact && <div className="hint" style={{ margin: '3px 0 0' }}>{[t.contact.mobile, t.contact.phone, t.contact.email].filter(Boolean).join(' · ')}
+          {t.contact.email && <> · <button className="linkknop" onClick={() => naarM365({ companyId: t.companyId, company: t.company, view: 'users', zoek: { soort: 'user', q: t.contact.email } })}>Microsoft 365-account</button></>}</div>}</div>
       <div className="tv-veld"><label>Behandelaar</label>
-        <select value={t.assignedId ?? ''} onChange={(e) => e.target.value && wijzig({ assignedId: +e.target.value }, 'Ticket toewijzen...')}>
-          {!t.assignedId && <option value="">Nog niemand</option>}
-          {t.assignedId && !d.resources.some((r) => r.id === t.assignedId) && <option value={t.assignedId}>{t.assigned}</option>}
-          {d.resources.map((r) => <option key={r.id} value={r.id}>{r.name}{r.id === d.me.id ? ' (ik)' : ''}</option>)}
-        </select>
+        {(() => {
+          // gedeelde resource (bijv. Servicedesk) staat er per rol (collega) in; API-gebruikers en inactieve accounts niet
+          const huidig = d.resources.find((r) => r.id === t.assignedId && (!r.shared || r.roleId === t.assignedRoleId)) || d.resources.find((r) => r.id === t.assignedId);
+          return (
+            <select value={huidig?.key ?? (t.assignedId ? `x${t.assignedId}` : '')} onChange={(e) => { const m = d.resources.find((r) => r.key === e.target.value); if (m) wijzig({ assignedId: m.id, roleId: m.roleId }, 'Ticket toewijzen...'); }}>
+              {!t.assignedId && <option value="">Nog niemand</option>}
+              {t.assignedId && !huidig && <option value={`x${t.assignedId}`}>{t.assigned}</option>}
+              {d.resources.map((r) => <option key={r.key} value={r.key}>{r.name}{r.id === d.me.id && !r.shared ? ' (ik)' : ''}</option>)}
+            </select>);
+        })()}
         {t.assignedId !== d.me.id && <button className="linkknop" onClick={() => wijzig({ assignedId: d.me.id }, 'Oppakken...')}>Zelf oppakken</button>}</div>
       {sel('Status', t.statusId, d.statuses, 'status')}
       {sel('Prioriteit', t.priorityId, d.priorities, 'priority')}

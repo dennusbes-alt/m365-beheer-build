@@ -53,8 +53,8 @@ def _mensen(at) -> list[dict]:
     item = _CACHE.get('mensen')
     if item and time.time() - item[0] < 900:
         return item[1]
-    r = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName'], 500)
-    uit = sorted([{'id': x['id'], 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip()} for x in r], key=lambda x: x['name'].lower())
+    from .h_autotask import echte_resources
+    uit = [{'id': x['id'], 'name': x['name']} for x in echte_resources(at)]   # actief, geen API-gebruikers
     _CACHE['mensen'] = (time.time(), uit)
     return uit
 

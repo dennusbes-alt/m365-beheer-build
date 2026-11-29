@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound } from 'lucide-react';
+import { naarDatto } from '../koppelingen.js';
+import { Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound , ExternalLink } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
@@ -23,6 +24,11 @@ export default function Apparaten() {
   const [sel, setSel] = useState(start ? start.id : null);
   const laad = async (fresh) => { const d = await act('dev.list', { fresh: !!fresh }, { msg: 'Apparaten ophalen...' }); setDevs(d ? d.devices : []); setVink([]); };
   useEffect(() => { laad(false); }, []);
+  useEffect(() => {   // vanuit een koppeling (bijv. Datto): één exacte treffer op naam direct openen
+    if (!devs || !start || start.id) return;
+    const t = devs.filter((x) => String(x.name || '').toLowerCase() === String(start.q || '').toLowerCase());
+    if (t.length === 1) setSel(t[0].id);
+  }, [devs]); // eslint-disable-line react-hooks/exhaustive-deps
   const oss = useMemo(() => [...new Set((devs || []).map((x) => x.os).filter(Boolean))].sort(), [devs]);
   const shown = useFilter(devs || [], q, (x) => [x.name, x.upn, x.user, x.serial, x.model]).filter((x) => (!os || x.os === os)
     && (!comp || (comp === 'other' ? !['compliant', 'noncompliant'].includes(x.comp.toLowerCase()) : x.comp.toLowerCase() === comp)));
@@ -88,6 +94,7 @@ function Detail({ id, item, onDeleted }) {
           </div>
           <div className="btns">
             <Btn v="p" icon={RefreshCw} onClick={() => act('dev.sync', { ids: [d.id] }, { msg: 'Synchronisatie starten...' })}>Synchroniseren</Btn>
+            <Btn icon={ExternalLink} onClick={() => naarDatto(d.name)} title="Hetzelfde apparaat in Datto RMM: meekijken, componenten, hernoemen, AV/patches">In Datto RMM</Btn>
             {/windows/i.test(d.os) && <Btn v="dl" icon={RotateCcw} onClick={() => apReset(d)}>Autopilot Reset</Btn>}
             <Btn v="dl" icon={Trash2} onClick={() => wis(d, onDeleted)}>Verwijderen</Btn>
           </div>

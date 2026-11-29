@@ -8,9 +8,10 @@ import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { FullService } from './Contracten.jsx';
+import { naarDatto, naarM365 } from './koppelingen.js';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
-export const openBedrijf = (id) => id != null && window.dispatchEvent(new CustomEvent('jd-bedrijf', { detail: { id } }));
+export { openBedrijf } from './store.jsx';
 // Bedrijf opruimen (directie): contracten, contactpersonen en het bedrijf op inactief (Autotask kan niet echt verwijderen),
 // optioneel ook de site in Datto RMM. Ook gebruikt bij een verloren kans in Sales. Geeft true als het gelukt is.
 export async function bedrijfVerwijderen(id, naam, heeftSite = true) {
@@ -56,20 +57,7 @@ export default function Bedrijven() {
 }
 
 // ---------------------------------------------------------------- bedrijfsvenster
-export function BedrijfVensterHost() {
-  const [open, setOpen] = useState(null);
-  useEffect(() => {
-    const op = (e) => setOpen({ id: e.detail.id, k: Date.now() });
-    window.addEventListener('jd-bedrijf', op);
-    const dicht = () => setOpen(null);
-    window.addEventListener('jd-ticket', dicht);   // een ticket openen vanuit het bedrijf: bedrijfsvenster dicht
-    return () => { window.removeEventListener('jd-bedrijf', op); window.removeEventListener('jd-ticket', dicht); };
-  }, []);
-  if (!open) return null;
-  return <BedrijfVenster key={open.k} id={open.id} onClose={() => setOpen(null)} />;
-}
-
-function BedrijfVenster({ id, onClose }) {
+export function BedrijfVenster({ id, onClose }) {
   const [d, setD] = useState(null);
   const [tab, setTab] = useState('gegevens');
   const [fout, setFout] = useState('');
@@ -93,7 +81,10 @@ function BedrijfVenster({ id, onClose }) {
             {d.site?.uid ? <Chip k="g"><Server size={11} /> Datto RMM: {d.site.name}</Chip> : d.site ? <Chip k="o"><Server size={11} /> niet in Datto RMM</Chip> : null}
           </div>
         </div>
-        <div className="btns"><Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn></div>
+        <div className="btns">
+          <Btn s icon={Users} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title="De Microsoft 365-omgeving van deze klant openen">Microsoft 365</Btn>
+          {d.site?.uid && <Btn s icon={Server} onClick={() => naarDatto(d.site.name)} title="Apparaten van deze klant in Datto RMM">Apparaten (Datto)</Btn>}
+          <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn></div>
       </div>
       <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
         <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Open tickets']].map(([k, l]) =>
@@ -171,7 +162,9 @@ function Contacten({ d, laad }) {
         <tbody>{zicht.map((c) => (
           <tr key={c.id} style={{ opacity: c.active ? 1 : 0.55, cursor: 'pointer' }} onClick={() => bewerk(c)}>
             <td><b>{c.name}</b>{c.primary && <Chip k="g">primair</Chip>}{!c.active && <Chip k="mu">inactief</Chip>}</td><td>{c.title}</td><td>{c.emailAddress}</td><td>{c.mobilePhone}</td>
-            <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td><Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
+            <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td style={{ whiteSpace: 'nowrap' }}>
+              {c.emailAddress && <Btn s icon={Users} onClick={(e) => { e.stopPropagation(); naarM365({ companyId: d.company.id, company: d.company.companyName, view: 'users', zoek: { soort: 'user', q: c.emailAddress } }); }} title="Microsoft 365-account van deze persoon" />}
+              <Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
       {!zicht.length && <div className="hint">Geen contactpersonen.</div>}
     </Card>);
 }

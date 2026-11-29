@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
+import { inAutotask } from '../KoppelVensters.jsx';
 import { AtSign, Ban, Cloud, ExternalLink, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
@@ -24,6 +25,12 @@ export default function Gebruikers() {
   const laad = (fresh) => getUsers(fresh).then(setUsers).catch(() => setUsers([]));
   useVers('users', setUsers);
   useEffect(() => { getSkus().catch(() => {}); laad(false); }, []);
+  useEffect(() => {   // vanuit een koppeling (bijv. Autotask-contactpersoon): één exacte treffer op e-mail of naam direct openen
+    if (!users || !start || start.id) return;
+    const z = String(start.q || '').toLowerCase();
+    const t = users.filter((x) => [x.upn, x.mail, x.name].some((w) => String(w || '').toLowerCase() === z));
+    if (t.length === 1) setSel(t[0].id);
+  }, [users]); // eslint-disable-line react-hooks/exhaustive-deps
   const [vink, setVink] = useState([]);
   const gefilterd = useFilter(users || [], q, (u) => [u.name, u.upn, u.title, u.dept]);
   const lijst = gefilterd.filter((u) => toon === 'alle' || (toon === 'gast' ? u.guest : toon === 'blok' ? !u.on : !u.lic.length && !u.guest));
@@ -105,6 +112,7 @@ function Detail({ id, onChanged }) {
             <div className="hint" style={{ margin: 0 }}>{u.upn} {u.on ? <Chip k="g">actief</Chip> : <Chip k="r">geblokkeerd</Chip>}{u.title && <> · {u.title}</>}</div>
           </div>
           <div className="btns">
+            <Btn icon={ExternalLink} onClick={() => inAutotask(u, info)} title="Contactpersoon in Autotask, met bedrijf en open tickets">In Autotask</Btn>
             <Btn icon={LogOut} onClick={revoke}>Sessies afmelden</Btn>
             <Btn v={u.on ? 'dl' : 'p'} icon={u.on ? Ban : Unlock} onClick={blok}>{u.on ? 'Aanmelden blokkeren' : 'Aanmelden toestaan'}</Btn>
           </div>

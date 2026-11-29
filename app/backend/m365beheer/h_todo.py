@@ -102,9 +102,13 @@ def _medewerkers(at) -> list[dict]:
     item = _CACHE.get('res')
     if item and time.time() - item[0] < 600:
         return item[1]
-    res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
-    lijst = sorted(({'id': r['id'], 'name': f"{r.get('firstName', '')} {r.get('lastName', '')}".strip(), 'email': (r.get('email') or '').lower()} for r in res),
-                   key=lambda x: x['name'].lower())
+    from .h_autotask import medewerkers
+    gezien, lijst = set(), []
+    for m in medewerkers(at):   # actief, geen API-gebruikers; een gedeelde resource één keer (to-do gaat naar de resource)
+        if m['id'] in gezien:
+            continue
+        gezien.add(m['id'])
+        lijst.append({'id': m['id'], 'name': m['name'].split(' (')[0] if m['shared'] else m['name'], 'email': m['email']})
     _CACHE['res'] = (time.time(), lijst)
     return lijst
 

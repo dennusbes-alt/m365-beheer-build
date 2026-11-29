@@ -310,13 +310,64 @@ def met_rol(doe, rollen: list):
                   '(projecttaken) en per queue (tickets).' + (f' Melding: {fout}' if fout else ''), getattr(fout, 'status', 0) or 0)
 
 
-def wijs_ticket_toe(at, tid: int, rid: int, extra: dict | None = None) -> None:
-    """Ticket toewijzen (met eventuele andere wijzigingen) met een geldige rol voor de queue van het ticket."""
+_MW: dict = {}
+
+
+def medewerkers(at) -> list[dict]:
+    """Echte medewerkers om te kiezen (10 min onthouden): actief, geen API-gebruikers. Een gedeelde resource met meerdere
+    servicedeskrollen (bijv. 'Servicedesk' met een rol per collega) staat er per rol in: key 'resource:rol', naam 'Resource (rol)'."""
+    item = _MW.get(id(at))
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    from .h_management import _in
+    res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email', 'licenseType', 'resourceType', 'isActive'], 1000)
+    pl = at.picklists('Resources')
+    api_lic = {str(p['value']) for p in pl.get('licenseType', []) if re.search(r'\bapi\b', str(p.get('label') or ''), re.I)}
+    api_typ = {str(p['value']) for p in pl.get('resourceType', []) if re.search(r'\bapi\b', str(p.get('label') or ''), re.I)}
+
+    def echt(r):
+        naam = f"{r.get('firstName') or ''} {r.get('lastName') or ''}"
+        if r.get('isActive') is False or str(r.get('licenseType')) in api_lic or str(r.get('resourceType')) in api_typ:
+            return False
+        return not re.search(r'\b(api|integration|integratie|koppeling)\b', naam, re.I)
+    res = [r for r in res if echt(r)]
+    try:
+        rr = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['resourceID', 'roleID', 'isDefault'], 3000)
+    except ApiFout:
+        rr = []
+    rollen = {x['id']: x.get('name') or '' for x in _in(at, 'Roles', {x.get('roleID') for x in rr}, ['id', 'name'])}
+    uit = []
+    for r in sorted(res, key=lambda x: f"{x.get('firstName') or ''} {x.get('lastName') or ''}".lower()):
+        naam = f"{r.get('firstName') or ''} {r.get('lastName') or ''}".strip()
+        eigen = [x for x in rr if x.get('resourceID') == r['id']]
+        if len(eigen) > 1:
+            for x in sorted(eigen, key=lambda x: rollen.get(x.get('roleID'), '')):
+                uit.append({'key': f"{r['id']}:{x['roleID']}", 'id': r['id'], 'roleId': x['roleID'], 'name': f"{naam} ({rollen.get(x['roleID'], 'rol').strip()})",
+                            'email': (r.get('email') or '').lower(), 'shared': True})
+        else:
+            uit.append({'key': str(r['id']), 'id': r['id'], 'roleId': eigen[0]['roleID'] if eigen else None, 'name': naam, 'email': (r.get('email') or '').lower(), 'shared': False})
+    _MW[id(at)] = (time.time(), uit)
+    return uit
+
+
+def echte_resources(at) -> list[dict]:
+    """Unieke echte medewerkers (actief, geen API-gebruikers): [{id, name, email}]."""
+    gezien, uit = set(), []
+    for m in medewerkers(at):
+        if m['id'] not in gezien:
+            gezien.add(m['id'])
+            uit.append({'id': m['id'], 'name': m['name'].split(' (')[0] if m['shared'] else m['name'], 'email': m['email']})
+    return uit
+
+
+def wijs_ticket_toe(at, tid: int, rid: int, extra: dict | None = None, rol=None) -> None:
+    """Ticket toewijzen (met eventuele andere wijzigingen) met een geldige rol voor de queue van het ticket. rol = gekozen rol
+    (bijv. de rol van een collega op een gedeelde servicedesk-resource); die gaat voor."""
     body = {'id': int(tid), 'assignedResourceID': int(rid), **(extra or {})}
 
     def doe(rol):
         return at.req('PATCH', 'Tickets', {**body, 'assignedResourceroleID': rol})
-    rollen = rollen_voor(at, rid, 'ticket', body.get('queueID'))
+    rollen = ([int(rol)] if rol else []) + [r for r in rollen_voor(at, rid, 'ticket', body.get('queueID')) if not rol or r != int(rol)]
     try:
         if not rollen:
             raise ApiFout('role')
@@ -1237,10 +1288,7 @@ def at_medewerkers(c: Ctx, b: dict) -> dict:
     eis_autotask(c)
     _zet_auth(c)
     at = _at()
-    res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
-    lijst = sorted([{'id': x['id'], 'name': f"{x.get('firstName', '')} {x.get('lastName', '')}".strip(), 'email': (x.get('email') or '').lower()} for x in res],
-                   key=lambda x: x['name'].lower())
-    return {'resources': lijst, 'mapping': _medewerkers()}
+    return {'resources': echte_resources(at), 'mapping': _medewerkers()}
 
 
 @api('at.medewerker.set')

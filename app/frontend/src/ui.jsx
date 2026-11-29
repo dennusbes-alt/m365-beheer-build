@@ -61,6 +61,21 @@ export function Tabs({ tabs, value, onChange }) {
   );
 }
 
+// Tabbladen in groepen (startscherm): kleine groepsnaam boven de tabbladen, groepen gescheiden door een lijn
+export function GroepTabs({ groepen, value, onChange }) {
+  const zicht = groepen.filter(([, t]) => t.length);
+  if (zicht.length < 2) return <Tabs tabs={zicht.flatMap(([, t]) => t)} value={value} onChange={onChange} />;
+  return (
+    <div className="gtabs" role="tablist">
+      {zicht.map(([g, tabs]) => (
+        <div key={g} className="gtab-groep">
+          <div className="gtab-naam">{g}</div>
+          <div className="gtab-rij">{tabs.map(([k, l, I]) => (
+            <button key={k} role="tab" className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{I && <I size={15} />}{l}</button>))}</div>
+        </div>))}
+    </div>);
+}
+
 export const Loading = ({ text = 'Laden...' }) => <div className="loading"><span className="spin" />{text}</div>;
 
 // Lange lijsten: maximaal zoveel rijen tekenen (duizenden DOM-elementen maken het scherm traag)

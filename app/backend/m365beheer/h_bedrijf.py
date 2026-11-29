@@ -366,3 +366,30 @@ def bd_verwijderen(c: Ctx, b: dict) -> dict:
             gedaan.append('geen site in Datto RMM gevonden')
     c.L(f"Bedrijf {naam} opgeruimd: {', '.join(gedaan)}" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
     return {'done': gedaan, 'errors': fouten, 'siteUrl': (site or {}).get('url') or ''}
+
+
+@api('bd.contact.zoek')
+def bd_contact_zoek(c: Ctx, b: dict) -> dict:
+    """{email, tid?}: Autotask-contactpersoon(en) bij een e-mailadres (Microsoft 365-gebruiker) met hun bedrijf en open tickets;
+    plus het Autotask-bedrijf dat aan de tenant gekoppeld is (om de contactpersoon aan te maken als hij nog niet bestaat)."""
+    from . import h_autotask as A
+    from .h_servicedesk import _tickets
+    from .h_management import _in
+    _zet_auth(c)
+    at = A._at()
+    mail = str(b.get('email') or '').strip().lower()
+    if not mail:
+        raise ApiFout('Geen e-mailadres.')
+    gevonden = at.query('Contacts', [{'op': 'eq', 'field': 'emailAddress', 'value': mail}], ['id', 'firstName', 'lastName', 'companyID', 'isActive', 'mobilePhone', 'phone', 'title'], 10)
+    bd = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {x.get('companyID') for x in gevonden} - {None}, ['id', 'companyName'])}
+    uit = []
+    for x in gevonden:
+        try:
+            tk = _tickets(at, [{'op': 'eq', 'field': 'contactID', 'value': x['id']}], 30)
+        except ApiFout:
+            tk = []
+        uit.append({'id': x['id'], 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(), 'active': bool(int(x.get('isActive') or 0)),
+                    'companyId': x.get('companyID'), 'company': bd.get(x.get('companyID'), ''), 'mobile': x.get('mobilePhone') or '', 'phone': x.get('phone') or '',
+                    'title': x.get('title') or '', 'tickets': [{k: t.get(k) for k in ('id', 'number', 'title', 'status', 'overdue', 'created')} for t in tk]})
+    kl = A._klanten().get(str(b.get('tid') or '')) if b.get('tid') else None
+    return {'contacts': uit, 'company': {'id': kl['companyId'], 'name': kl.get('name') or ''} if kl and kl.get('companyId') is not None else None}

@@ -103,7 +103,7 @@ def detail(c: Ctx, b: dict) -> dict:
                        'type': typ, 'kind': soort_van(typ), 'queueId': t.get('queueID'), 'queue': lab('queueID', t.get('queueID')),
                        'companyId': t.get('companyID'), 'company': bedrijf.get('companyName') or '', 'contactId': t.get('contactID'),
                        'contact': {'name': _naam(ct), 'email': ct.get('emailAddress') or '', 'phone': ct.get('phone') or '', 'mobile': ct.get('mobilePhone') or ''} if ct else None,
-                       'assignedId': t.get('assignedResourceID'), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
+                       'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                        'created': _fmt(t.get('createDate')), 'due': _fmt(t.get('dueDateTime')), 'resolution': t.get('resolution') or '',
                        'waiting': wacht.get(str(t.get('status')), ''), 'longRunning': str(tid) in langlopend(), 'checklist': tid in heeft_lijst([tid]),
                        'url': _link(at, tid), 'license': voor_tickets().get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2)},
@@ -115,8 +115,8 @@ def detail(c: Ctx, b: dict) -> dict:
 
 
 def _medewerkers(at) -> list[dict]:
-    from .h_todo import _medewerkers as m
-    return [{'id': r['id'], 'name': r['name']} for r in m(at)]
+    from .h_autotask import medewerkers
+    return [{'key': m['key'], 'id': m['id'], 'roleId': m['roleId'], 'name': m['name'], 'shared': m['shared']} for m in medewerkers(at)]
 
 
 @api('sd.ticket.wijzig')
@@ -168,15 +168,18 @@ def wijzig(c: Ctx, b: dict) -> dict:
     elif 'contactId' in b and (int(b['contactId']) if b.get('contactId') else None) != t.get('contactID'):
         body['contactID'] = int(b['contactId']) if b.get('contactId') else None
         wat.append(f"contactpersoon: {_contactnaam(at, body['contactID']) if body['contactID'] else 'geen'}")
-    toewijzen = b.get('assignedId') not in (None, '') and int(b['assignedId']) != t.get('assignedResourceID')
+    rol = int(b['roleId']) if b.get('roleId') not in (None, '') else None
+    from .h_autotask import rol_van
+    toewijzen = b.get('assignedId') not in (None, '') and (int(b['assignedId']) != t.get('assignedResourceID') or (rol and rol != rol_van(t)))
     if not body and not toewijzen:
         return {'changed': False}
     try:
         if toewijzen:
             rid = int(b['assignedId'])
             was = _resnaam(at, t.get('assignedResourceID')) if t.get('assignedResourceID') else ''
-            A.wijs_ticket_toe(at, tid, rid, {**body, **({'queueID': body.get('queueID')} if body.get('queueID') else {})})
-            wat.append(f"toegewezen aan {_resnaam(at, rid)}" + (f" (was {was})" if was else ''))
+            A.wijs_ticket_toe(at, tid, rid, {**body, **({'queueID': body.get('queueID')} if body.get('queueID') else {})}, rol)
+            mw = next((m for m in A.medewerkers(at) if m['id'] == rid and (not rol or m['roleId'] == rol)), None)
+            wat.append(f"toegewezen aan {mw['name'] if mw else _resnaam(at, rid)}" + (f" (was {was})" if was else ''))
         else:
             at.req('PATCH', 'Tickets', {'id': tid, **body})
     except ApiFout as e:

@@ -67,7 +67,7 @@ export function Queue({ level, rol, me, onAfronden }) {
     const goed = r && (r.results || []).filter((x) => x.ok).map((x) => x.id);
     if (r) openTicket((goed && goed[0]) || ids[0]);
   };
-  const toewijzen = (ids, rid) => rid && triage(ids, { resourceId: +rid }, 'Toegewezen');
+  const toewijzen = (ids, rid) => rid && triage(ids, { resourceId: rid }, 'Toegewezen');   // 'resource' of 'resource:rol'
   const prioriteit = (ids, p) => p && triage(ids, { priority: +p }, 'Prioriteit aangepast');
   const escaleren = async (tickets) => {
     const r = await openModal((close) => <Escaleren tickets={tickets} close={close} />, { wide: true });
@@ -426,41 +426,7 @@ export function Inrichting() {
 // ================================================================ Meldingen voor de triage (L1-verantwoordelijken)
 // Vraagt elke minuut op welke tickets nieuw en nog niet opgepakt zijn; nieuwe sinds de vorige keer geven een melding
 // (in de app, en als Windows/Mac-melding als dat mag) en een teller.
-export function useMeldingen(aan) {
-  const [stand, setStand] = useState({ tickets: [], nieuw: 0, orders: 0 });
-  const gezien = useRef(null);
-  const bestel = useRef(null);
-  useEffect(() => {
-    if (!aan) return undefined;
-    let t;
-    const vraag = async () => {
-      try {
-        const r = await api('sd.melding', {}, { quiet: true, achter: true });
-        if (r.orders != null) {   // sales: nieuwe aanvragen op de bestellijst
-          if (bestel.current != null && r.orders > bestel.current) toast(`Er is iets op de bestellijst gezet (${r.orders} te bestellen). Zie Voorraad.`, 'g');
-          bestel.current = r.orders;
-          setStand((s) => ({ ...s, orders: r.orders }));
-        }
-        if (r.lead === false) return;
-        const ids = new Set(r.tickets.map((x) => x.id));
-        if (gezien.current) {
-          const nieuw = r.tickets.filter((x) => !gezien.current.has(x.id));
-          nieuw.slice(0, 3).forEach((x) => {
-            toast(`Nieuw ticket in de servicedesk: ${x.number} ${x.title}${x.company ? ` (${x.company})` : ''}`, 'g');
-            try { if (window.Notification && Notification.permission === 'granted') new Notification('Nieuw servicedeskticket', { body: `${x.title}\n${x.company}` }); } catch { /* geen meldingen */ }
-          });
-        } else {
-          try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch { /* geen meldingen */ }
-        }
-        gezien.current = ids;
-        setStand((s) => ({ ...s, tickets: r.tickets, nieuw: r.tickets.length }));
-      } catch { /* stil */ } finally { t = setTimeout(vraag, 60000); }
-    };
-    vraag();
-    return () => clearTimeout(t);
-  }, [aan]);
-  return stand;
-}
+export { useMeldingen } from './useMeldingen.js';
 
 export const filterTeller = (n) => (n ? <span className="sdq-teller">{n > 99 ? '99+' : n}</span> : null);
 

@@ -136,7 +136,9 @@ def mensen(at) -> list[dict]:
     if item and time.time() - item[0] < 600:
         return item[1]
     from .h_management import _in
-    res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
+    from .h_autotask import medewerkers
+    echte = {m['id'] for m in medewerkers(at)}   # geen API-gebruikers of inactieve accounts
+    res = [r for r in at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 1000) if r['id'] in echte]
     try:
         rr = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['resourceID', 'roleID', 'isDefault'], 2000)
     except ApiFout:

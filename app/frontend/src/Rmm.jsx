@@ -6,6 +6,8 @@ import { Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink
 import { act, api } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, uitRmm, verplaatsen } from './DattoJobs.jsx';
+import { naarM365 } from './koppelingen.js';
+import { doorgeven, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 
@@ -244,7 +246,8 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
 
 // ---------------------------------------------------------------- tabblad Servicedesk > Apparaten
 export function Apparaten() {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => { const z = doorgeven.rmmZoek; delete doorgeven.rmmZoek; return z || ''; });   // vanuit een koppeling (Intune)
+  const [zoekNaam] = useState(q);
   const [d, setD] = useState(null);
   const [sel, setSel] = useState(null);
   const [det, setDet] = useState(null);
@@ -254,6 +257,11 @@ export function Apparaten() {
   const gekozenApp = () => (d?.devices || []).filter((x) => vink.has(x.uid));
   const laad = (fresh) => api('rmm.apparaten', { q, fresh: !!fresh, all: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] }));
   useEffect(() => { const t = setTimeout(() => laad(false), q ? 300 : 0); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // vanuit een koppeling: één exacte treffer op naam direct openen
+    if (!d || !zoekNaam || sel) return;
+    const t = (d.devices || []).filter((x) => String(x.name || '').toLowerCase() === zoekNaam.toLowerCase());
+    if (t.length === 1) setSel(t[0]);
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel) { setDet(null); api('rmm.apparaat', { uid: sel.uid }, { quiet: true }).then(setDet).catch(() => setDet({ device: sel, company: null })); } }, [sel]);
   if (d && d.configured === false) return <Msg kind="info">Datto RMM is nog niet gekoppeld. De app-beheerder doet dit onder Servicedesk &gt; Instellingen.</Msg>;
   const x = det?.device || sel;
@@ -290,6 +298,9 @@ export function Apparaten() {
             </div>
             <div className="btns" style={{ marginTop: 12 }}>
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
+              {det && <Btn icon={MonitorSmartphone} onClick={() => naarM365({ companyId: det.company?.id, company: det.company?.name || x.site, view: 'apparaten', zoek: { soort: 'device', q: x.name } })}
+                title="Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot">In Intune</Btn>}
+              {det?.company && <Btn icon={Building2} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
               {x.portal && <Btn onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}

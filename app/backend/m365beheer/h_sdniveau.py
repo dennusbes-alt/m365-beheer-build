@@ -192,10 +192,7 @@ def sd_inrichting(c: Ctx, b: dict) -> dict:
     eis_beheerder(c)
     at = A._at()
     pl = at.picklists('Tickets')
-    res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
-    return {'settings': inrichting(), 'queues': pl.get('queueID', []),
-            'resources': sorted([{'id': r['id'], 'name': f"{r.get('firstName') or ''} {r.get('lastName') or ''}".strip(), 'email': r.get('email') or ''}
-                                 for r in res], key=lambda r: r['name'].lower())}
+    return {'settings': inrichting(), 'queues': pl.get('queueID', []), 'resources': A.echte_resources(at)}
 
 
 @api('sd.inrichting.set')
@@ -268,8 +265,8 @@ def _leden(welke: str) -> list[dict]:
     item = _CACHE.get(sleutel)
     if item and time.time() - item[0] < 600:
         return item[1]
-    r = _in(A._at(), 'Resources', ids, ['id', 'firstName', 'lastName'])
-    uit = [{'id': x['id'], 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(), 'lead': x['id'] in i['l1Leads']} for x in r]
+    # per rol bij een gedeelde resource (bijv. Servicedesk met een rol per collega); geen API-gebruikers of inactieve accounts
+    uit = [{'id': m['key'], 'name': m['name'], 'lead': m['id'] in i['l1Leads']} for m in A.medewerkers(A._at()) if m['id'] in set(ids)]
     _CACHE[sleutel] = (time.time(), uit)
     return uit
 
@@ -294,9 +291,10 @@ def sd_triage(c: Ctx, b: dict) -> dict:
         raise ApiFout('Kies minstens één ticket.')
     at = A._at()
     patch: dict = {}
-    rid = None
-    if b.get('resourceId'):
-        rid = int(b['resourceId'])
+    rid, rol = None, None
+    if b.get('resourceId'):   # 'resource' of 'resource:rol' (gedeelde servicedesk-resource met een rol per collega)
+        deel = str(b['resourceId']).split(':')
+        rid, rol = int(deel[0]), (int(deel[1]) if len(deel) > 1 and deel[1] else None)
     for k, veld in (('priority', 'priority'), ('status', 'status')):
         if b.get(k) not in (None, ''):
             patch[veld] = int(b[k])
@@ -306,7 +304,7 @@ def sd_triage(c: Ctx, b: dict) -> dict:
     def een(tid):
         try:
             if rid:
-                A.wijs_ticket_toe(at, tid, rid, patch)
+                A.wijs_ticket_toe(at, tid, rid, patch, rol)
             else:
                 at.req('PATCH', 'Tickets', {'id': tid, **patch})
             return {'id': tid, 'ok': True}
@@ -342,7 +340,7 @@ def sd_escaleren(c: Ctx, b: dict) -> dict:
     def een(tid):
         try:
             if rid:
-                A.wijs_ticket_toe(at, tid, rid, patch)
+                A.wijs_ticket_toe(at, tid, rid, patch, rol)
             else:
                 at.req('PATCH', 'Tickets', {'id': tid, **patch})
             A._notitie(at, tid, f"Escalatie naar L2 door {ik['name']}", reden, inst)
