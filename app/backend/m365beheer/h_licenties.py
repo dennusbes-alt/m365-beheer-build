@@ -13,6 +13,7 @@ van de bundel-aanpassing. Een nieuwe ContractService begint met 0 eenheden (gezi
 from __future__ import annotations
 
 import json
+import re
 import logging
 import threading
 import uuid
@@ -181,37 +182,80 @@ def lic_oppakken(c: Ctx, b: dict) -> dict:
 
 @api('lic.opties')
 def lic_opties(c: Ctx, b: dict) -> dict:
-    """Contracten van de klant (standaard eerst) met hun diensten en pakketten, en alle actieve diensten en pakketten."""
+    """Contracten van de klant (standaard eerst) met de diensten en pakketten die er echt op staan (naam, prijs, huidig aantal,
+    inhoud van het pakket), alle actieve diensten en pakketten, en een voorstel: de dienst die het best bij de aangevraagde
+    licentie past (licenties zijn losse services naast het pakket)."""
     from . import h_autotask as A
+    from .h_bedrijf import _eenheden
     from .h_contracten import _actief
+    from .h_management import _in
     _zet_auth(c)
     _eis(c)
     at = A._at()
     company = int(b['companyId'])
     from concurrent.futures import ThreadPoolExecutor
+
+    def bundels():
+        try:
+            return at.query('ServiceBundles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+        except ApiFout:
+            return at.query('ServiceBundles', [{'op': 'gt', 'field': 'id', 'value': 0}], ['id', 'name', 'unitPrice'], 2000, 2000)
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_con = ex.submit(at.query, 'Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
                           ['id', 'contractName', 'isDefaultContract', 'contractType', 'endDate'], 100)
-        f_srv = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'unitCost'], 500)
-        f_bun = ex.submit(at.query, 'ServiceBundles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 500)
+        f_srv = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+        f_bun = ex.submit(bundels)
         contracten, diensten, pakketten = f_con.result(), f_srv.result(), f_bun.result()
     contracten.sort(key=lambda x: (not x.get('isDefaultContract'), str(x.get('contractName') or '')))
     cid = int(b['contractId']) if b.get('contractId') else (contracten[0]['id'] if contracten else None)
     op_contract = {'services': [], 'bundles': []}
     if cid:
-        namen_s = {s['id']: s.get('name') or '' for s in diensten}
-        namen_b = {s['id']: s.get('name') or '' for s in pakketten}
         try:
-            op_contract['services'] = [{'id': x['serviceID'], 'name': namen_s.get(x['serviceID'], f"Dienst {x['serviceID']}")}
-                                       for x in at.query('ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': cid}], ['id', 'serviceID'], 500)]
-            op_contract['bundles'] = [{'id': x['serviceBundleID'], 'name': namen_b.get(x['serviceBundleID'], f"Pakket {x['serviceBundleID']}")}
-                                      for x in at.query('ContractServiceBundles', [{'op': 'eq', 'field': 'contractID', 'value': cid}], ['id', 'serviceBundleID'], 500)]
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                fs = ex.submit(at.query, 'ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': cid}], None, 500)
+                fb = ex.submit(at.query, 'ContractServiceBundles', [{'op': 'eq', 'field': 'contractID', 'value': cid}], None, 500)
+                fu = ex.submit(_eenheden, at, cid)
+                cs, cb, eenheden = fs.result(), fb.result(), fu.result()
+            snamen = {x['id']: x.get('name') or '' for x in _in(at, 'Services', {x.get('serviceID') for x in cs} - {None}, ['id', 'name'])}
+            bnamen = {x['id']: x.get('name') or '' for x in _in(at, 'ServiceBundles', {x.get('serviceBundleID') for x in cb} - {None}, ['id', 'name'])}
+            inhoud = {}
+            if cb:
+                try:
+                    for x in at.query('ServiceBundleServices', [{'op': 'in', 'field': 'serviceBundleID', 'value': [y['serviceBundleID'] for y in cb]}], ['serviceBundleID', 'serviceID'], 500):
+                        inhoud.setdefault(x['serviceBundleID'], []).append(x['serviceID'])
+                    alle_ids = {i for v in inhoud.values() for i in v} - set(snamen)
+                    snamen.update({x['id']: x.get('name') or '' for x in _in(at, 'Services', alle_ids, ['id', 'name'])})
+                except ApiFout as e:
+                    log.info('Inhoud pakketten: %s', e)
+            prijs = lambda x: x.get('adjustedPrice') if x.get('adjustedPrice') is not None else x.get('unitPrice')  # noqa: E731
+            op_contract['services'] = [{'id': x['serviceID'], 'name': snamen.get(x['serviceID']) or f"Dienst {x['serviceID']}", 'price': prijs(x),
+                                        'units': eenheden.get(('s', x['serviceID']))} for x in cs if x.get('serviceID')]
+            op_contract['bundles'] = [{'id': x['serviceBundleID'], 'name': bnamen.get(x['serviceBundleID']) or f"Pakket {x['serviceBundleID']}", 'price': prijs(x),
+                                       'units': eenheden.get(('b', x['serviceBundleID'])),
+                                       'contains': [snamen.get(i, '') for i in inhoud.get(x['serviceBundleID'], []) if snamen.get(i)]} for x in cb if x.get('serviceBundleID')]
         except ApiFout as e:
             log.info('Diensten op contract %s: %s', cid, e)
+    # voorstel: de dienst waarvan de naam het best bij de licentie past (eerst wat al op het contract staat)
+    o = next((x for x in _stand() if x.get('id') == b.get('requestId')), None) if b.get('requestId') else None
+    product = str(b.get('product') or (o or {}).get('product') or '')
+    weg = {'microsoft', '365', 'm365', 'office', 'per', 'licentie', 'license', 'jaarcommitment', 'maandelijks', 'opzegbaar', 'gebruiker', 'user', 'de', 'het', 'een'}
+    woorden = lambda t: {w for w in re.findall(r'[a-z0-9]+', t.lower()) if w not in weg}  # noqa: E731
+    doel = woorden(product)
+    voorstel = None
+    if doel:
+        def score(n):
+            w = woorden(n)
+            return len(doel & w) / max(len(doel), 1) if w else 0
+        kandidaten = [(score(x['name']) + 0.2, 'service', x['id']) for x in op_contract['services']] + \
+                     [(score(x.get('name') or ''), 'service', x['id']) for x in diensten]
+        kandidaten = [k for k in kandidaten if k[0] >= 0.99 or (k[0] - 0.2 >= 0.99)]
+        if kandidaten:
+            beste = max(kandidaten, key=lambda k: k[0])
+            voorstel = {'kind': beste[1], 'itemId': beste[2]}
     return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
-            'contractId': cid, 'onContract': op_contract,
-            'services': sorted([{'id': s['id'], 'name': s.get('name') or '', 'price': s.get('unitPrice')} for s in diensten], key=lambda s: s['name'].lower()),
-            'bundles': sorted([{'id': s['id'], 'name': s.get('name') or '', 'price': s.get('unitPrice')} for s in pakketten], key=lambda s: s['name'].lower())}
+            'contractId': cid, 'onContract': op_contract, 'suggest': voorstel,
+            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in diensten], key=lambda x: x['name'].lower()),
+            'bundles': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in pakketten], key=lambda x: x['name'].lower())}
 
 
 def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:

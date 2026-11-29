@@ -54,7 +54,10 @@ function Afronden({ x, close }) {
   const [nieuw, setNieuw] = useState({ name: x.product, price: '', cost: '' });
   const [qty, setQty] = useState(x.qty);
   const [note, setNote] = useState('');
-  const laad = (c) => api('lic.opties', { companyId: x.companyId, contractId: c || null }, { quiet: true }).then((r) => { setO(r); setCid(r.contractId); }).catch((e) => setO({ error: e.message }));
+  const laad = (c) => api('lic.opties', { companyId: x.companyId, contractId: c || null, requestId: x.id, product: x.product }, { quiet: true }).then((r) => {
+    setO(r); setCid(r.contractId);
+    if (r.suggest) { setSoort(r.suggest.kind); setItem(String(r.suggest.itemId)); }   // voorstel: de dienst die bij de licentie past
+  }).catch((e) => setO({ error: e.message }));
   useEffect(() => { laad(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Loading text="Contract en diensten ophalen uit Autotask..." />;
   if (o.error) return <><Msg kind="warn">{o.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
@@ -79,10 +82,13 @@ function Afronden({ x, close }) {
       {soort !== 'none' && <>
         <select value={item} onChange={(e) => setItem(e.target.value)} style={{ marginTop: 8 }}>
           <option value="" disabled>Kies {soort === 'bundle' ? 'het pakket' : 'de dienst'}</option>
-          {opC.length > 0 && <optgroup label="Staat al op dit contract">{opC.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}
+          {opC.length > 0 && <optgroup label="Staat al op dit contract">{opC.map((s) => <option key={s.id} value={s.id}>{s.name}{s.units != null ? ` · nu ${s.units}` : ''}{s.price != null ? ` · € ${Number(s.price).toFixed(2)}` : ''}</option>)}</optgroup>}
           <optgroup label={opC.length ? 'Andere' : 'Alle'}>{alle.filter((s) => !opIds.has(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}{s.price != null ? ` (€ ${s.price})` : ''}</option>)}</optgroup>
           {soort === 'service' && x.qty > 0 && <option value="nieuw">+ Nieuwe dienst aanmaken</option>}
         </select>
+        {(() => { const g = opC.find((s) => String(s.id) === String(item)); return g ? <div className="hint" style={{ margin: '4px 0 0' }}>Op dit contract: nu {g.units ?? '?'} stuks{g.price != null ? ` à € ${Number(g.price).toFixed(2)}` : ''}; wordt {g.units != null ? g.units + (parseInt(qty, 10) || 0) : '?'}.{g.contains?.length ? ` Pakket bevat: ${g.contains.join(', ')}.` : ''}</div>
+          : item && item !== 'nieuw' ? <div className="hint" style={{ margin: '4px 0 0' }}>Staat nog niet op dit contract: wordt toegevoegd met {parseInt(qty, 10) || 0} stuks.</div> : null; })()}
+        {o.suggest && String(o.suggest.itemId) === String(item) && <div className="hint" style={{ margin: '2px 0 0' }}>Voorgesteld omdat de naam past bij {x.product}. Licenties zijn losse services naast het pakket.</div>}
         {item === 'nieuw' && <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 220 }}><label className="f">Naam</label><input value={nieuw.name} onChange={(e) => setNieuw({ ...nieuw, name: e.target.value })} style={{ width: '100%' }} /></div>
           <div><label className="f">Verkoopprijs p/m</label><input type="number" step="0.01" value={nieuw.price} onChange={(e) => setNieuw({ ...nieuw, price: e.target.value })} style={{ width: 130 }} /></div>
