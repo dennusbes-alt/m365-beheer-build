@@ -1,7 +1,8 @@
 // Licentieaanvragen (Pax8-abonnementen): aanvragen vanuit een ticket (+N of -N), de directie pakt op, bestelt in Pax8 en rondt af
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Hand, KeyRound, Minus, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle2, Hand, KeyRound, Minus, Plus, RefreshCw, Ticket, Trash2 } from 'lucide-react';
+import { doorgeven, openTicket } from './store.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -100,7 +101,7 @@ function Afronden({ x, close }) {
     </>);
 }
 
-function Rij({ x, d, laad }) {
+function Rij({ x, d, laad, focus }) {
   const status = x.status === 'open' ? <Chip k="r">Te bestellen</Chip> : x.status === 'opgepakt' ? <Chip k="o">Opgepakt door {x.pickedBy}</Chip>
     : <Chip k="g">{x.qty > 0 ? 'Besteld' : 'Afgezegd'} door {x.doneBy}</Chip>;
   const oppakken = async () => { if (await act('lic.oppakken', { id: x.id }, { msg: 'Oppakken...' })) { toast('Opgepakt; er staat een notitie op het ticket.', 'g'); laad(); } };
@@ -112,11 +113,12 @@ function Rij({ x, d, laad }) {
   };
   const weg = async () => { if (await ask(`Aanvraag ${wat(x)} intrekken?`, 'Intrekken') && await act('lic.weg', { id: x.id }, { msg: 'Intrekken...' })) laad(); };
   return (
-    <div className="li" style={{ cursor: 'default', alignItems: 'flex-start' }}>
-      <span className="m"><b>{wat(x)}</b> · {x.company}
+    <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#eef7fc' } : {}) }}>
+      <span className="m"><b>{wat(x)}</b> · {x.company}{x.newUser ? ` · nieuwe medewerker ${x.newUser.given} ${x.newUser.sur}` : ''}
         <div className="hint" style={{ margin: '3px 0 0' }}>{x.ticketNumber ? `Ticket ${x.ticketNumber} · ` : ''}aangevraagd door {x.by} op {x.at}{x.note ? ` · ${x.note}` : ''}</div>
         {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
+        {x.ticketId && <Btn s icon={Ticket} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
         {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>Licentie besteld</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}
@@ -126,6 +128,8 @@ function Rij({ x, d, laad }) {
 
 export default function Licenties() {
   const [d, setD] = useState(null);
+  const [focus] = useState(() => { const f = doorgeven.licentie; delete doorgeven.licentie; return f || null; });   // vanuit een melding
+  useEffect(() => { if (d && focus) setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }, [d, focus]);
   const laad = (fresh) => api('lic.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
   if (!d) return <Loading text="Licentieaanvragen ophalen..." />;
@@ -135,14 +139,14 @@ export default function Licenties() {
   return (
     <>
       <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op, bestel in Pax8 en rond af (het contract wordt aangepast).'
-          : 'Jouw licentieaanvragen. Aanvragen doe je bij een ticket met de knop Licentie.'}</div>
+        <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 en rond af (het contract wordt aangepast). Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
+          : 'Alle open licentieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket.'}</div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       </div>
       <Card title={`Open (${open.length})`} icon={KeyRound}>
-        {open.length ? <div className="list">{open.map((x) => <Rij key={x.id} x={x} d={d} laad={() => laad(true)} />)}</div> : <div className="hint" style={{ margin: 0 }}>Geen open aanvragen.</div>}
+        {open.length ? <div className="list">{open.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div> : <div className="hint" style={{ margin: 0 }}>Geen open aanvragen.</div>}
       </Card>
       {klaar.length > 0 && <><div style={{ height: 14 }} /><Card title="Afgerond (laatste 30 dagen)" icon={CheckCircle2}>
-        <div className="list">{klaar.map((x) => <Rij key={x.id} x={x} d={d} laad={() => laad(true)} />)}</div></Card></>}
+        <div className="list">{klaar.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div></Card></>}
     </>);
 }

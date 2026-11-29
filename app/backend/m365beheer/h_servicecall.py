@@ -68,7 +68,7 @@ def _app_token() -> str:
     from . import appid
     g = _geheim()
     if not g:
-        raise ApiFout('De agendakoppeling is nog niet ingericht (opzetten_app.py met het recht Calendars.ReadWrite).')
+        raise ApiFout('E-mail en agenda zijn nog niet ingericht (directie: Instellingen > E-mail > Nu inrichten).')
     with _lock:
         if _TOKEN.get('tot', 0) > time.time() + 120 and _TOKEN.get('s') == g['secret'][-6:]:
             return _TOKEN['t']
@@ -78,7 +78,7 @@ def _app_token() -> str:
         if r.status_code >= 400:
             fout = (r.json() if r.content else {}).get('error_description', '')[:160]
             log.info('Agenda: app-token geweigerd (%s)', r.status_code)
-            raise ApiFout(f'Agendakoppeling geweigerd door Microsoft ({r.status_code}). Draai opzetten_app.py opnieuw (geheim verlopen of recht ontbreekt). {fout}')
+            raise ApiFout(f'Agendakoppeling geweigerd door Microsoft ({r.status_code}). Richt e-mail en agenda opnieuw in (Instellingen > E-mail > Nu inrichten): geheim verlopen of recht ontbreekt. {fout}')
         j = r.json()
         _TOKEN.update(t=j['access_token'], tot=time.time() + int(j.get('expires_in') or 3600), s=g['secret'][-6:])
         return _TOKEN['t']

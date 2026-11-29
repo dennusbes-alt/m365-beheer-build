@@ -75,7 +75,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -370,6 +370,17 @@ def registreer(staat, tid: str, actie: str, regels: list[str]) -> None:
         return
     label, minuten = MINUTEN.get(actie, STANDAARD)
     tekst = ' '.join(r for r in regels if not r.startswith('FOUT')) or label
+    tk = s.get('ticket')
+    if s['mode'] == 'ticket' and tk and tk.get('soort') != 'taak' and tk.get('id'):
+        # Gewerkt vanuit een ticket (bijv. Nieuwe gebruiker): de Microsoft 365-acties komen in de ticketregistratie van dat ticket
+        # (één tijdregel per werksessie, per kwartier, met alle acties in gewone taal)
+        try:
+            from .h_ticketlog import voeg
+            voeg(tk['id'], f"Microsoft 365{(' (' + s['klant'] + ')') if s.get('klant') else ''} - {label}: {tekst}"[:1500], est=minuten,
+                 nummer=str(tk.get('number') or ''))
+            return
+        except Exception as e:  # noqa: BLE001 - terugval: gewone werkregistratie
+            log.info('Microsoft 365-actie naar ticketregistratie: %s', e)
     with _wl:
         if LICENTIE.search(f'{actie} {label} {tekst}'):
             s['licentie'] = True   # licentiewijziging: ticket gaat naar 'Ready to Invoice' (validatie en factuur)

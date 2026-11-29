@@ -6,7 +6,7 @@ Wat te factureren is (per maand, standaard de vorige maand: op 1 november = okto
   ook als het ticket nog openstaat (gemarkeerd). Is er in Autotask al een factuur van gemaakt of is het via Approve & Post
   geboekt (BillingItem bij de tijdregel), dan staat het er niet in: dat is buiten deze lijst om gefactureerd.
   Tijd op full-service-contracten (recurring service, vaste prijs, strippenkaart, retainer, per ticket) valt erbuiten.
-- Tickets met status 'Ready to Invoice' (bijv. licentiewijzigingen) staan erbij, ook als er geen uren op staan.
+- Tickets op 'Ready to Invoice' zonder uren (bijv. licentiewijzigingen) staan er niet in: licenties lopen via het contract.
 - Tarief: ingestelde L1/L2-tarieven (Servicedesk > Inrichting), anders het uurtarief van de rol in Autotask (Roles.hourlyRate).
 
 Proces: goedkeuren (wie/wanneer) -> in Exact verwerken -> 'Verwerkt in Exact' afvinken: de regels verdwijnen uit de lijst
@@ -229,12 +229,8 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                            'title': (m.get('contract') or {}).get('contractName') or m.get('title') or '', 'employee': '', 'level': '', 'role': '',
                            'notes': str(m.get('title') or ''), 'hours': 0, 'qty': 1, 'rate': round(float(m.get('amount') or 0), 2),
                            'amount': round(float(m.get('amount') or 0), 2), 'contract': (m.get('contract') or {}).get('contractName') or ''})
-    for tid in r['rti']:   # Ready to Invoice zonder (nieuwe) uren, bijv. een licentiewijziging
-        t = r['tickets'].get(tid)
-        if not t or tid in gedaan_t or not t.get('companyID'):
-            continue
-        k = klant(t['companyID'])
-        k['tickets'].setdefault(tid, {'id': tid, 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'rti': True, 'url': r['link'](tid)})
+    # Tickets op Ready to Invoice zonder uren (bijv. een licentiewijziging) horen hier NIET: Facturatie is alleen uurtje-factuurtje
+    # buiten contract (+ producten en vaste prijs). Licenties lopen via het contract (licentieaanvragen, h_licenties).
     uit = []
     for k in klanten.values():
         k['lines'].sort(key=lambda l: (l['date'], l['ref']))

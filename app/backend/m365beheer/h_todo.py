@@ -85,7 +85,7 @@ def link(geheim: str, todo_id: int, titel: str, voor: str) -> str:
 
 # ---------------------------------------------------------------- Autotask
 def _soorten(at) -> list[dict]:
-    return at.picklists('ToDos').get('actionType') or []
+    return at.picklists('CompanyToDos').get('actionType') or []
 
 
 def _soort_kiezen(at, soort: str):
@@ -139,13 +139,19 @@ def _nu() -> str:
 
 
 def afsluiten(at, todo_id: int, notitie: str, wie: str) -> None:
-    t = at.req('GET', f'ToDos/{int(todo_id)}').get('item') or {}
+    t = at.req('GET', f'CompanyToDos/{int(todo_id)}').get('item') or {}
     if not t:
         raise ApiFout('Deze to-do bestaat niet meer in Autotask.', 404)
     if t.get('completedDate'):
         return
     regel = f"\n\nAfgehandeld {datetime.now():%d-%m-%Y %H:%M} door {wie}" + (f": {notitie}" if notitie else '.')
-    at.req('PATCH', 'ToDos', {'id': int(todo_id), 'completedDate': _nu(), 'activityDescription': ((t.get('activityDescription') or '') + regel)[:32000]})
+    body = {'id': int(todo_id), 'completedDate': _nu(), 'activityDescription': ((t.get('activityDescription') or '') + regel)[:32000]}
+    try:   # Autotask REST: To-Do's zijn een child van Companies (entiteit CompanyToDos)
+        at.req('PATCH', f"Companies/{t.get('companyID')}/ToDos", body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        at.req('PATCH', 'CompanyToDos', body)
 
 
 def _sync(at) -> int:
@@ -191,8 +197,8 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
     ik = A._ik(at)
     _sync(at)
     sinds = (datetime.now(timezone.utc) - timedelta(days=14)).strftime('%Y-%m-%dT%H:%M:%SZ')
-    voor = at.query('ToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}], VELDEN, 200)
-    door = at.query('ToDos', [{'op': 'eq', 'field': 'creatorResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'assignedToResourceID', 'value': ik['id']},
+    voor = at.query('CompanyToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}], VELDEN, 200)
+    door = at.query('CompanyToDos', [{'op': 'eq', 'field': 'creatorResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'assignedToResourceID', 'value': ik['id']},
                               {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
     alles = _verrijk(at, voor + door)
     mijn = [x for x in alles if x['for'] == ik['id']]
@@ -219,7 +225,7 @@ def todo_melding(c: Ctx, b: dict) -> dict:
         _sync(at)
     except Exception as e:  # noqa: BLE001
         log.info('To-do-sync: %s', e)
-    voor = at.query('ToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}],
+    voor = at.query('CompanyToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}],
                     ['id', 'activityDescription', 'createDateTime', 'creatorResourceID'], 100)
     namen = {r['id']: r['name'] for r in _medewerkers(at)}
     uit = {'todos': [{'id': t['id'], 'text': (t.get('activityDescription') or '').split('\n')[0][:120], 'by': namen.get(t.get('creatorResourceID'), '')}
@@ -261,7 +267,12 @@ def todo_nieuw(c: Ctx, b: dict) -> dict:
         body['contactID'] = int(b['contactId'])
     if b.get('ticketId'):
         body['ticketID'] = int(b['ticketId'])
-    r = at.req('POST', 'ToDos', body)
+    try:   # Autotask REST: To-Do's zijn een child van Companies (entiteit CompanyToDos)
+        r = at.req('POST', f'Companies/{company}/ToDos', body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        r = at.req('POST', 'CompanyToDos', body)
     tid = r.get('itemId') if isinstance(r, dict) else None
     if not tid:
         raise ApiFout('Autotask gaf geen nummer terug voor de to-do.')
@@ -276,7 +287,12 @@ def todo_nieuw(c: Ctx, b: dict) -> dict:
     # tijd van formulier openen tot nu intern onder Justdata boeken
     geboekt = 0
     try:
-        geboekt = _intern_boeken(at, ik, inst, float(b.get('started') or 0), kop, ontvanger['name'], tekst)
+        if b.get('ticketId'):   # bij een ticket: de tijd komt in de ticketregistratie van dat ticket (server: h_ticketlog)
+            from .h_ticketlog import geopend
+            if b.get('started'):
+                geopend(int(b['ticketId']))
+        else:
+            geboekt = _intern_boeken(at, ik, inst, float(b.get('started') or 0), kop, ontvanger['name'], tekst)
     except Exception as e:  # noqa: BLE001 - de to-do zelf staat er al
         log.info('Interne tijd voor to-do niet geboekt: %s', e)
         mail = (mail + ' ' if mail else '') + f'De interne tijd is niet geboekt: {str(e)[:150]}'

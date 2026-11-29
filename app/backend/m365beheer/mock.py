@@ -2310,3 +2310,51 @@ API['meld.lijst'] = lambda c, b: {'items': [
     {'id': 'rc-1', 'kind': 'reactie', 'title': 'Reactie van de klant op T20261127.0002', 'text': 'Nieuwe medewerker per 1 december: account graag ook in Teams', 'at': '09:12', 'ticketId': 2, 'go': 'mijn'},
     {'id': 'lic-open-1', 'kind': 'licentie', 'title': 'Licentie aangevraagd: oppakken?', 'text': '+1 Microsoft 365 Business Premium voor Bakkerij De Korenaar', 'at': '08:50', 'go': 'licenties', 'urgent': True},
     {'id': 'vr-binnen-1', 'kind': 'voorraad', 'title': 'Je bestelling is binnen', 'text': '1x HP Monitor 24 inch', 'at': '08:10', 'go': 'voorraad'}]}
+# ---------- v2.49: ticketvenster en ticketregistratie (nep-Autotask uitgebreid; de echte h_ticket/h_ticketlog draaien erop) ----------
+for _t in _V['Tickets']:
+    _t.update({'description': f"Beschrijving van de melding: {_t['title']}.\nGraag vandaag nog bekijken.", 'status': 8, 'priority': 3, 'ticketType': 2,
+               'assignedResourceID': 30, 'contactID': 501, 'createDate': '2026-11-27T08:30:00Z', 'queueID': None})
+_V['Resources'] = [{'id': 30, 'firstName': 'Beheerder', 'lastName': 'Test', 'email': 'beheerder@voorbeeld.nl', 'isActive': True},
+                   {'id': 31, 'firstName': 'Collega', 'lastName': 'Test', 'email': 'collega@voorbeeld.nl', 'isActive': True}]
+_V['TicketNotes'] = [{'id': 7001, 'ticketID': 2, 'title': 'Reactie klant', 'description': 'Graag ook een account in Teams.', 'createDateTime': '2026-11-28T09:12:00Z', 'createdByContactID': 501},
+                     {'id': 7002, 'ticketID': 2, 'title': 'Werkzaamheden Beheerder Test', 'description': 'Gebeld met Sanne, gegevens doorgekregen.', 'createDateTime': '2026-11-28T09:30:00Z', 'creatorResourceID': 30}]
+_V['TimeEntries'] = [{'id': 8001, 'ticketID': 2, 'resourceID': 30, 'startDateTime': '2026-11-28T09:15:00Z', 'endDateTime': '2026-11-28T09:30:00Z', 'hoursWorked': 0.25,
+                      'summaryNotes': 'Ticket aangemaakt en de vraag vastgelegd.'}]
+_V['Contacts'] = _NEP_AT.contacten
+_V['CompanyToDos'] = []
+_V_PL['Tickets'].update({'ticketType': [{'value': 1, 'label': 'Service Request'}, {'value': 2, 'label': 'Incident'}, {'value': 4, 'label': 'Change Request'}],
+                         'priority': [{'value': 1, 'label': 'High'}, {'value': 2, 'label': 'Medium'}, {'value': 3, 'label': 'Low'}],
+                         'queueID': [{'value': 29682833, 'label': 'Level I Support'}, {'value': 29682834, 'label': 'Level II Support'}]})
+_V_PL['CompanyToDos'] = {'actionType': [{'value': 1, 'label': 'Phone Call'}, {'value': 2, 'label': 'General'}]}
+from datetime import datetime, timezone  # noqa: E402
+_oud_v_req2 = _NEP_AT.req
+
+
+def _v_req_kind(methode, pad, body=None):
+    """Child-URL's Tickets/{id}/Notes en Companies/{id}/ToDos."""
+    delen = pad.strip('/').split('/')
+    if len(delen) >= 3 and delen[2] in ('Notes', 'ToDos'):
+        ent = 'TicketNotes' if delen[2] == 'Notes' else 'CompanyToDos'
+        veld = 'ticketID' if ent == 'TicketNotes' else 'companyID'
+        if methode == 'POST':
+            _V_ID[0] += 1
+            _V[ent].append({**body, veld: int(delen[1]), 'id': _V_ID[0], 'createDateTime': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'creatorResourceID': 30})
+            return {'itemId': _V_ID[0]}
+        if methode == 'PATCH':
+            x = next((r for r in _V[ent] if r['id'] == body['id']), None)
+            if x:
+                x.update(body)
+            return {'itemId': body['id']}
+        if methode == 'GET' and len(delen) == 4:
+            return {'item': next((r for r in _V[ent] if r['id'] == int(delen[3])), None)}
+        if methode == 'DELETE' and len(delen) == 4:
+            raise ApiFout('Autotask: delete not allowed for TicketNotes (testmodus)', 405)
+    return _oud_v_req2(methode, pad, body)
+
+
+_NEP_AT.req = _v_req_kind
+# Echte ticketacties op de nep-Autotask, zodat de ticketregistratie (h_ticketlog) echt getest wordt
+from . import h_servicedesk as _HSD2  # noqa: E402
+API['sd.ticket'], API['sd.tijd'], API['sd.notitie'], API['sd.status'] = _HSD2.sd_ticket, _HSD2.sd_tijd, _HSD2.sd_notitie, _HSD2.sd_status
+from . import h_ticketlog as _HTL  # noqa: E402
+_HTL.BESTAND = 'ticketlog-testmodus.json'   # nooit de echte registratie van de app gebruiken

@@ -15,8 +15,9 @@ import { WachtChip, WachtKnop } from './Wachten.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
 import Licenties, { licentieAanvragen } from './Licenties.jsx';
 import { computerInstallatie, nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
-import { doorgeven } from './store.jsx';
+import { doorgeven, openTicket } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
+import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
 
@@ -85,6 +86,7 @@ function NieuwTicket({ o, itglue }) {
   const [kennis, setKennis] = useState([]);
   const [klaar, setKlaar] = useState(null);
   const tZoek = useRef(null); const tKennis = useRef(null);
+  const gestart = useRef(Date.now() / 1000);   // formulier geopend: begin van de registratie
 
   const zoeken = (q) => {
     setZoek(q); clearTimeout(tZoek.current);
@@ -108,9 +110,9 @@ function NieuwTicket({ o, itglue }) {
   };
   const [soort, setSoort] = useState('incident');
   const maak = async () => {
-    const r = await act('sd.ticket', { companyId: bedrijf.id, companyName: bedrijf.name, contactId: contact?.id || null, title: titel.trim(), description: tekst.trim(), soort },
-      { msg: 'Ticket aanmaken en een kwartier boeken...' });
-    if (r) { setKlaar(r.ticket); setTitel(''); setTekst(''); setContact(undefined); setKennis([]); setSoort('incident'); }
+    const r = await act('sd.ticket', { companyId: bedrijf.id, companyName: bedrijf.name, contactId: contact?.id || null, title: titel.trim(), description: tekst.trim(), soort, started: gestart.current },
+      { msg: 'Ticket aanmaken...' });
+    if (r) { setKlaar(r.ticket); setTitel(''); setTekst(''); setContact(undefined); setKennis([]); setSoort('incident'); gestart.current = Date.now() / 1000; openTicket(r.ticket.id); }
   };
   const lijst = gevonden || o.companies || [];
   const kan = bedrijf && contact !== undefined && titel.trim();
@@ -118,7 +120,7 @@ function NieuwTicket({ o, itglue }) {
   return (
     <div className="sd-twee">
       <div>
-        {klaar && <Msg kind="ok"><b>Ticket {klaar.number}</b> is aangemaakt op jouw naam en er is een kwartier geboekt.
+        {klaar && <Msg kind="ok"><b>Ticket {klaar.number}</b> is aangemaakt op jouw naam; de tijd loopt in het ticket. <button className="linkknop" onClick={() => openTicket(klaar.id)}>Ticket openen</button>
           {klaar.url && <> <button className="linkknop" onClick={() => open(klaar.url)}>Openen in Autotask</button></>}
           {' '}<button className="linkknop" onClick={() => productenOpTicket(klaar)}>Product toevoegen</button></Msg>}
         <Card title="Nieuw ticket" icon={Ticket}>
@@ -269,7 +271,7 @@ export function MailInstellingen() {
   return (
     <Card title="E-mail" icon={StickyNote}>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {!d.configured && <Msg kind="warn">De app mag nog geen e-mail versturen: draai eenmalig <b>opzetten_app.py</b> (rechten Calendars.ReadWrite en Mail.Send, toepassing).</Msg>}
+      <MailInrichten onKlaar={() => setD((x) => ({ ...x, configured: true }))} />
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Bestelmeldingen naar (sales)</label><input value={v.bestelTo} onChange={(e) => setV({ ...v, bestelTo: e.target.value })} placeholder="naam@bedrijf.nl" style={{ width: 280 }} /></div>
         <div><label className="f">Servicedeskpostvak (kopie en antwoordadres bij berichten aan klanten)</label><input value={v.klantCc} onChange={(e) => setV({ ...v, klantCc: e.target.value })} placeholder="support@bedrijf.nl" style={{ width: 300 }} /></div>
@@ -349,7 +351,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         {onKies && <input type="checkbox" checked={!!gekozen} onChange={(e) => onKies(e.target.checked)} title="Selecteren om meerdere tickets tegelijk af te ronden" style={{ marginTop: 4 }} />}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontWeight: 900, color: 'var(--navy)' }}>{t.title}</div>
+          <button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
           <div className="hint" style={{ margin: 0 }}>{t.number} · <b>{t.company}</b> · {t.created}{t.age != null ? ` (${t.age} d)` : ''}
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
           <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -363,6 +365,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         </div>
         <div className="btns">
           {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
+          <Btn s v="p" icon={Ticket} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
           <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
           <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
           <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
@@ -395,7 +398,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
 }
 
 // Advies: stappenplan in gewone taal (AI, met IT Glue en Microsoft-documentatie als bron) + passende IT Glue-documenten
-function Advies({ a, opnieuw, t }) {
+export function Advies({ a, opnieuw, t }) {
   if (a === 'laden') return <div style={{ marginTop: 10 }}><Loading text="Advies opstellen..." /></div>;
   const ai = a.ai;
   return (
@@ -424,8 +427,8 @@ function Advies({ a, opnieuw, t }) {
     </div>);
 }
 
-function TijdBoeken({ t, ai: aiAan, close }) {
-  const [min, setMin] = useState(15);
+export function TijdBoeken({ t, ai: aiAan, close, sessie }) {
+  const [min, setMin] = useState(sessie?.minutes || 15);
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
   const [informeer, setInformeer] = useState(false);   // ticketcontact per e-mail informeren (komt ook als notitie op het ticket)
@@ -443,6 +446,7 @@ function TijdBoeken({ t, ai: aiAan, close }) {
     <>
       <h3>Tijd boeken · {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.title} · {t.company}</div>
+      {sessie && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
       <label className="f">Tijd</label>
       <div className="btns" style={{ alignItems: 'center' }}>
         {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
@@ -469,7 +473,7 @@ function TijdBoeken({ t, ai: aiAan, close }) {
     </>);
 }
 
-function Notitie({ t, close }) {
+export function Notitie({ t, close }) {
   const [titel, setTitel] = useState('Notitie');
   const [tekst, setTekst] = useState('');
   return (
@@ -482,7 +486,7 @@ function Notitie({ t, close }) {
     </>);
 }
 
-function Vastleggen({ t, advies, close }) {
+export function Vastleggen({ t, advies, close }) {
   const [v, setV] = useState({ title: t.title, problem: t.description || '', solution: advies?.ai ? advies.ai.stappen.map((s, i) => `${i + 1}. ${s}`).join('\n') : '', keywords: '' });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
@@ -501,7 +505,7 @@ function Vastleggen({ t, advies, close }) {
 
 // Eén of meer tickets afronden: per ticket oplossing, tijd en Afgerond (Complete) of Klaar voor facturatie (Ready to Invoice).
 // Licentietickets staan standaard op facturatie. Geeft true als er iets is afgerond.
-async function afrondenTickets(tickets) {
+export async function afrondenTickets(tickets) {
   const r = await openModal((close) => <Afronden tickets={tickets} close={close} />, { wide: true });
   if (!r) return false;
   const x = await act('sd.afsluiten', { items: r }, { msg: `${r.length} ticket(s) afronden in Autotask...` });

@@ -77,7 +77,7 @@ def verstuur(van: str, aan: list[str], onderwerp: str, inhoud_html: str, cc: lis
         _graph('POST', f'/users/{van}/sendMail', {'message': bericht, 'saveToSentItems': True})
     except ApiFout as e:
         if e.status in (401, 403):
-            raise ApiFout('E-mail versturen mag de app nog niet: draai opzetten_app.py (recht Mail.Send). ' + str(e)[:120]) from None
+            raise ApiFout('E-mail versturen mag de app nog niet: laat de directie e-mail inrichten (Instellingen > E-mail > Nu inrichten). ' + str(e)[:120]) from None
         raise
     log.info('E-mail verstuurd: %s (aan %d ontvanger(s))', onderwerp[:80], len(aan))
 

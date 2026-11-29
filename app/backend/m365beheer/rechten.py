@@ -17,7 +17,7 @@ except ImportError:   # pragma: no cover
 
 # Koppelingen die alleen voor Justdata zijn (Datto, Unitrends/UniView, Autotask, EasyDMARC en de afvinklijst):
 # alleen bruikbaar als de ingelogde Microsoft-account thuishoort in de Justdata-tenant.
-JUSTDATA_ACTIES = ('bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.')
+JUSTDATA_ACTIES = ('bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.')
 JUSTDATA_MELDING = ('Back-up, e-mailbeveiliging en Autotask zijn alleen beschikbaar als je inlogt met een Justdata-account.')
 
 

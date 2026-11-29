@@ -103,14 +103,15 @@ def _licenties(c: Ctx, mail: str) -> list[dict]:
         wat = f"{x['qty']:+d} {x['product']} voor {x.get('company') or 'een klant'}"
         if dir_ and x.get('status') == 'open':
             uit.append({'id': f"lic-open-{x['id']}", 'kind': 'licentie', 'title': 'Licentie aangevraagd: oppakken?', 'text': f"{wat} (door {x.get('by')})",
-                        'at': x.get('at', '')[11:], 'go': 'licenties', 'urgent': True})
+                        'at': x.get('at', '')[11:], 'go': 'licenties', 'requestId': x['id'], 'urgent': True})
         if x.get('byMail') == mail and x.get('status') == 'opgepakt' and x.get('pickedMail') != mail:
             uit.append({'id': f"lic-op-{x['id']}", 'kind': 'licentie', 'title': f"{x.get('pickedBy')} heeft je licentieaanvraag opgepakt", 'text': wat,
-                        'at': (x.get('pickedAt') or '')[11:], 'go': 'licenties'})
+                        'at': (x.get('pickedAt') or '')[11:], 'go': 'mijn' if x.get('ticketId') else 'licenties', 'ticketId': x.get('ticketId'), 'requestId': x['id']})
         if x.get('byMail') == mail and x.get('status') == 'afgerond' and (x.get('doneTs') or 0) > grens and x.get('doneMail') != mail:
             uit.append({'id': f"lic-af-{x['id']}", 'kind': 'licentie', 'title': 'Licentie ' + ('besteld' if x['qty'] > 0 else 'afgezegd') + f" door {x.get('doneBy')}",
-                        'text': wat + (f" · ticket {x['ticketNumber']} kan weer verder" if x.get('ticketNumber') else ''), 'at': (x.get('doneAt') or '')[11:],
-                        'ticketId': x.get('ticketId'), 'go': 'mijn'})
+                        'text': wat + ((f" · maak nu {x['newUser'].get('given', '')} {x['newUser'].get('sur', '')} aan in ticket {x.get('ticketNumber', '')}" if x.get('newUser') and not x.get('userCreated')
+                                        else f" · ticket {x['ticketNumber']} kan weer verder") if x.get('ticketNumber') else ''), 'at': (x.get('doneAt') or '')[11:],
+                        'ticketId': x.get('ticketId'), 'requestId': x['id'], 'go': 'mijn' if x.get('ticketId') else 'licenties', 'urgent': bool(x.get('newUser'))})
     return uit
 
 
@@ -127,7 +128,7 @@ def _voorraad(naam: str) -> list[dict]:
                         'at': '', 'go': 'voorraad'})
         if o.get('status') == 'binnen' and (o.get('receivedAt') or '') >= grens and o.get('receivedBy') != naam:
             uit.append({'id': f"vr-binnen-{o['id']}", 'kind': 'voorraad', 'title': 'Je bestelling is binnen', 'text': wat + (f" · staat op ticket {o['ticketNumber']}" if o.get('ticketNumber') else ''),
-                        'at': (o.get('receivedAt') or '')[11:16], 'ticketId': o.get('ticketId'), 'go': 'mijn'})
+                        'at': (o.get('receivedAt') or '')[11:16], 'ticketId': o.get('ticketId'), 'go': 'mijn' if o.get('ticketId') else 'voorraad'})
     return uit
 
 

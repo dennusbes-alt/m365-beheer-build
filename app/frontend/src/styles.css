@@ -613,3 +613,49 @@ th.r, td.r { text-align: right }
 .pr-doc span { flex: 1 }
 .lv-item { display: flex; gap: 10px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--bd); cursor: pointer }
 .lv-item .af { text-decoration: line-through; color: var(--mu) }
+
+/* Ticketvenster (TicketVenster.jsx): groot, overzichtelijk, boven de app maar onder vensters (.modal 75) */
+.tv { position: fixed; inset: 0; z-index: 66; background: #f2f6f9; display: flex; flex-direction: column }
+.tv-kop { display: flex; gap: 14px; align-items: flex-start; padding: 14px 22px 10px; background: #fff; border-bottom: 1px solid var(--bd); box-shadow: 0 2px 8px rgba(0, 40, 80, .06) }
+.tv-nr { font-size: 13px; color: var(--mu) }
+.tv-titel { margin: 2px 0 0; font-size: 21px; font-weight: 900; color: var(--navy); cursor: text; line-height: 1.25 }
+.tv-titel .tv-pen { opacity: .35; vertical-align: middle }
+.tv-titel:hover .tv-pen { opacity: .9 }
+.tv-reg { padding: 7px 22px; font-size: 13px; color: var(--mu); background: #fff; border-bottom: 1px solid var(--bd); display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.tv-reg.aan { background: #eef7fc; color: #003f6b }
+.tv-reg.fout { background: #fff4e5; color: #8a4b00 }
+.tv-reg ul { flex-basis: 100%; margin: 4px 0 2px 20px; padding: 0 }
+.tv-body { flex: 1; overflow: auto; padding: 16px 22px 40px; display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 16px; align-items: start }
+.tv-links, .tv-rechts { display: grid; gap: 14px; min-width: 0 }
+@media (max-width: 1100px) { .tv-body { grid-template-columns: 1fr } }
+.tv-tekst { white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; color: var(--sl) }
+.tv-tekst.klein { font-size: 12.8px; margin-top: 4px }
+.tv-filter { display: inline-flex; background: var(--bg); border-radius: 99px; padding: 2px }
+.tv-filter button { border: 0; background: none; padding: 4px 11px; border-radius: 99px; font-size: 12.5px; cursor: pointer; color: var(--sl) }
+.tv-filter button.on { background: #fff; color: var(--navy); font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, .1) }
+.tv-item { border-left: 3px solid var(--bd2, #cfd8e3); padding: 8px 10px; margin-bottom: 8px; background: #fff; border-radius: 0 8px 8px 0 }
+.tv-item.tijd { border-left-color: var(--cy) }
+.tv-item.klant { border-left-color: #e0a100; background: #fffaf0 }
+.tv-item-kop { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.tv-veld { margin-bottom: 9px }
+.tv-veld > label { display: block; font-size: 12px; font-weight: 700; color: var(--mu); margin-bottom: 3px }
+.tv-veld select { width: 100% }
+.tv-groep { margin-bottom: 12px }
+.tv-groep-kop { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--mu); margin: 0 0 6px }
+.tv-actie { display: flex; width: 100%; gap: 10px; align-items: flex-start; text-align: left; padding: 9px 11px; margin-bottom: 6px; border: 1px solid var(--bd); background: #fff; border-radius: 10px; cursor: pointer; color: var(--sl) }
+.tv-actie:hover { border-color: var(--cy); background: #f5fbfe }
+.tv-actie svg { flex: none; color: var(--hd); margin-top: 1px }
+.tv-actie b { display: block; color: var(--navy); font-size: 14px }
+.tv-actie small { display: block; color: var(--mu); font-size: 12.3px; line-height: 1.35 }
+.tv-actie.p { border-color: var(--cy); background: #eef7fc }
+.tv-lic { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-left: 4px solid #e0a100 }
+.tv-lic.klaar { border-left-color: #1b8a55; background: #f0faf4 }
+.tv-open { border: 0; background: none; padding: 0; font: inherit; font-weight: 900; color: var(--navy); cursor: pointer; text-align: left }
+.tv-open:hover { text-decoration: underline; color: var(--hd) }
+.ng-keuze { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.ng-keuze button { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 12px; border: 2px solid var(--bd); border-radius: 10px; background: #fff; cursor: pointer; color: var(--sl) }
+.ng-keuze button.on { border-color: var(--cy); background: #eef7fc }
+.ng-keuze button svg { flex: none; color: var(--hd); margin-top: 2px }
+.ng-keuze b { display: block; color: var(--navy) }
+.ng-keuze small { display: block; color: var(--mu) }
+.tv-body > * { min-width: 0 }

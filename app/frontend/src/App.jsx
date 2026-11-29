@@ -6,7 +6,7 @@ import {
 import logo from './assets/logo.png';
 import { act, api, bye, ping, setTenant } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
-import { AppCtx, doorgeven, resetCache, zetTab } from './store.jsx';
+import { AppCtx, doorgeven, openTicket, resetCache, zetTab } from './store.jsx';
 import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
@@ -23,6 +23,8 @@ import Sales from './Sales.jsx';
 import Voorraad from './Voorraad.jsx';
 import Documentatie from './Documentatie.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
+import TicketVensterHost from './TicketVenster.jsx';
+import Bedrijven, { BedrijfVensterHost } from './Bedrijven.jsx';
 import { useMeldingen } from './ServicedeskL.jsx';
 import { TicketBalk } from './Autotask.jsx';
 import Instellingen from './Instellingen.jsx';
@@ -309,7 +311,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       const r = await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}));
       const k = r.tid && (klanten || []).find((y) => y.id === r.tid);
       if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
-      doorgeven.nieuweGebruiker = x.user;
+      doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null };
       if (!await kies(k)) return;
       if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id });
       setView('nieuw');
@@ -401,14 +403,18 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     <button className="topbtn bel" onClick={naarL1} title={`${meldingen.nieuw} nieuw(e) ticket(s) in de servicedesk nog niet opgepakt:\n${meldingen.tickets.slice(0, 6).map((t) => `${t.number} ${t.title}`).join('\n')}`}>
       <Bell size={16} /><span className="sdq-teller">{meldingen.nieuw > 99 ? '99+' : meldingen.nieuw}</span></button>) : null;
   // Meldingencentrum: klik = naar het juiste onderdeel (servicedesk-tabblad, ticket of voorraad)
+  // Melding aangeklikt: altijd precies naar het goede onderdeel. Hoort hij bij een ticket, dan opent dat ticket in het ticketvenster
+  // (op de achtergrond Servicedesk > Mijn tickets); licenties naar Servicedesk > Licenties (met die aanvraag), to-do's naar To-do's,
+  // bestellingen naar Voorraad. Nooit naar Facturatie: licenties lopen via het contract.
   const naarMelding = (x) => {
     setFase('klanten');
-    if (x.go === 'voorraad') { setEerste('voorraad'); return; }
-    const tab = x.go || 'mijn';
+    if (x.go === 'voorraad' && !x.ticketId) { setEerste('voorraad'); return; }
+    const tab = x.go === 'licenties' || x.go === 'todo' ? x.go : 'mijn';
     zetTab('servicedesk', tab); try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ }
-    if (x.ticketId && tab === 'mijn') doorgeven.ticket = x.ticketId;
+    if (x.requestId) doorgeven.licentie = x.requestId;
     setEerste('servicedesk');
-    setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab, ticket: tab === 'mijn' ? x.ticketId : null } })), 0);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab, ticket: null, licentie: x.requestId || null } })), 0);
+    if (x.ticketId) setTimeout(() => openTicket(x.ticketId), 50);
   };
   const centrum = useMeldingCentrum(justdata, naarMelding);
   const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
@@ -418,7 +424,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { technisch: true, servicedesk: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
+  const startMag = { technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -452,10 +458,11 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
-            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
+            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['bedrijven', 'Bedrijven', Building2], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
           </div>
           {!klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
+            : eerste === 'bedrijven' && justdata ? <Bedrijven />
             : eerste === 'backup' && justdata ? <Backup />
             : eerste === 'dmarc' && justdata ? <Dmarc />
             : eerste === 'management' && justdata && directie ? <Management klanten={klanten} />
@@ -507,6 +514,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   return (
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
+      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /></>}
       <Overlays />
     </AppCtx.Provider>
   );

@@ -55,3 +55,6 @@ export const getUsers = (fresh) => cached('users', (f, q) => api('users', { fres
 export const getSkus = (fresh) => cached('skus', (f, q) => api('skus', { fresh: f }, { msg: 'Licenties ophalen...', quiet: q, achter: q }).then((d) => d.skus), fresh);
 export const getShared = (fresh) => cached('shared', (f, q) => api('shared.list', { fresh: f }, { msg: 'Gedeelde postvakken ophalen...', quiet: q, achter: q }).then((d) => d.shared), fresh);
 export const skuName = (skus, id) => (skus.find((s) => s.id === id) || { name: id }).name;
+
+// Ticketvenster openen (overal in de app): het venster luistert naar 'jd-ticket'
+export const openTicket = (id, extra = {}) => { if (id) window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id, ...extra } })); };

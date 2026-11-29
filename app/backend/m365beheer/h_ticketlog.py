@@ -1,0 +1,359 @@
+"""Ticketregistratie: elke actie op of voor een ticket wordt vastgelegd als duidelijke tekst + tijd in dat ticket.
+
+Werkwijze (eis Justdata, altijd en consequent):
+- Per medewerker per ticket loopt een werksessie. Elke actie (notitie, status, toewijzen, wachten, licentie, product, service call,
+  meekijken, Microsoft 365-acties vanuit het ticket, ...) komt er met tijdstip en omschrijving in.
+- De sessie begint bij het openen van het ticketvenster (als daarna binnen 20 minuten iets gebeurt) of bij de eerste actie, en
+  loopt door zolang er binnen 20 minuten (`STIL`) een volgende actie is.
+- Tijd = van begin tot de laatste actie, per 15 minuten naar boven, minimaal 15 (binnen 15 minuten = 15, 25 minuten bezig = 30).
+  Schatting per actie (bijv. Microsoft 365-acties) telt als ondergrens.
+- In Autotask staat per sessie precies één tijdregel op jouw naam (start = begin sessie) met alle acties als omschrijving.
+  Bij elke volgende actie wordt dezelfde tijdregel bijgewerkt (PATCH). Lukt dat even niet, dan probeert de bewaker het elke minuut
+  opnieuw; er gaat niets verloren (ook niet na herstarten van de app: de stand staat lokaal in ticketlog.json, zonder gevoelige gegevens).
+- Handmatig tijd boeken / afronden / meekijken boeken neemt de lopende sessie op (`opnemen`): één tijdregel, nooit dubbel.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+from . import lokaal
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import _zet_auth
+
+log = logging.getLogger('m365beheer')
+STIL = 20 * 60          # zo lang na de laatste actie loopt de sessie nog door
+_S: dict[str, dict] = {}   # ticket-id -> sessie {tid, nummer, start, last, items[{t, tekst, est}], tijd {id,start}, dirty, fout}
+_OPEN: dict[str, float] = {}
+_lk = threading.RLock()
+_tlk: dict[str, threading.Lock] = {}
+_gestart = {'b': False}
+BESTAND = 'ticketlog.json'
+
+
+def _laad() -> None:
+    if _S:
+        return
+    try:
+        for k, s in (lokaal.lees(BESTAND, {}) or {}).items():
+            if isinstance(s, dict) and s.get('items'):
+                _S[str(k)] = s
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _bewaar() -> None:
+    try:
+        with _lk:
+            lokaal.schrijf(BESTAND, {k: {**s, 'dirty': bool(s.get('dirty'))} for k, s in _S.items()})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _slot(tid: str) -> threading.Lock:
+    with _lk:
+        return _tlk.setdefault(tid, threading.Lock())
+
+
+def minuten(s: dict) -> int:
+    from .h_autotask import _afgerond
+    span = max(0.0, (s['last'] - s['start']) / 60)
+    return _afgerond(max(span, sum(float(i.get('est') or 0) for i in s['items']), 1))
+
+
+def _tekst(s: dict, naam: str = '') -> str:
+    van = datetime.fromtimestamp(s['start']).strftime('%H:%M')
+    tot = datetime.fromtimestamp(s['last']).strftime('%H:%M')
+    regels = [f"Werkzaamheden{(' ' + naam) if naam else ''} ({datetime.fromtimestamp(s['start']):%d-%m-%Y} {van}-{tot}):"]
+    for i in s['items']:
+        regels.append(f"- {datetime.fromtimestamp(i['t']):%H:%M} {i['tekst']}")
+    return '\n'.join(regels)[:31000]
+
+
+def stand(tid) -> dict | None:
+    """Lopende registratie van een ticket (voor het ticketvenster en het tijd-boeken-venster)."""
+    _laad()
+    with _lk:
+        s = _S.get(str(tid))
+        if not s or time.time() - s['last'] > STIL:
+            return None
+        return {'start': datetime.fromtimestamp(s['start']).strftime('%H:%M'), 'minutes': minuten(s), 'count': len(s['items']),
+                'items': [{'at': datetime.fromtimestamp(i['t']).strftime('%H:%M'), 'text': i['tekst']} for i in s['items']],
+                'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or ''}
+
+
+def geopend(tid) -> None:
+    _OPEN[str(tid)] = time.time()
+
+
+def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False) -> None:
+    """Actie toevoegen aan de sessie van dit ticket en de tijdregel in Autotask bijwerken (op de achtergrond, of direct met wacht)."""
+    if not tid or not tekst:
+        return
+    _laad()
+    _start_bewaker()
+    k, nu = str(int(tid)), time.time()
+    oud = None
+    with _lk:
+        s = _S.get(k)
+        if s and nu - s['last'] > STIL:
+            oud = _S.pop(k)
+            s = None
+        if not s:
+            o = _OPEN.get(k)
+            begin = o if o and 0 <= nu - o <= STIL else nu
+            s = _S[k] = {'tid': k, 'nummer': nummer, 'start': begin, 'last': nu, 'items': [], 'tijd': None, 'dirty': True, 'fout': ''}
+        if nummer:
+            s['nummer'] = nummer
+        laatste = s['items'][-1] if s['items'] else None
+        if not (laatste and laatste['tekst'] == tekst and nu - laatste['t'] < 5):   # dubbele melding van dezelfde klik
+            s['items'].append({'t': nu, 'tekst': tekst[:1500], 'est': est})
+        s['last'], s['dirty'] = nu, True
+    _bewaar()
+    if oud and oud.get('dirty'):
+        _flush_veilig(oud)
+    if wacht:
+        _flush(s)
+    else:
+        from .clients import ACHTER_POOL
+        ACHTER_POOL.submit(_flush_veilig, s)
+
+
+def _flush_veilig(s: dict) -> None:
+    try:
+        _flush(s)
+    except Exception as e:  # noqa: BLE001 - de bewaker probeert het opnieuw
+        log.info('Ticketregistratie %s: %s', s.get('nummer') or s.get('tid'), e)
+
+
+def _flush(s: dict) -> None:
+    from . import h_autotask as A
+    with _slot(s['tid']):
+        if not s.get('dirty'):
+            return
+        with _lk:
+            s['dirty'] = False
+            mins, tekst = minuten(s), None
+        try:
+            at = A._at()
+            ik, inst = A._ik(at), A._instellingen()
+            tekst = _tekst(s, ik['name'])
+            start = datetime.fromtimestamp(s['start'], timezone.utc).replace(microsecond=0)
+            t = {'id': int(s['tid'])}
+            if not s.get('tijd'):
+                try:
+                    tk = at.req('GET', f"Tickets/{int(s['tid'])}").get('item') or {}
+                    t['assignedResourceroleID'] = A.rol_van(tk) if tk.get('assignedResourceID') == ik['id'] else None
+                    s['nummer'] = s.get('nummer') or tk.get('ticketNumber') or ''
+                except ApiFout:
+                    pass
+            s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start)
+            s['fout'] = ''
+            log.info('Ticketregistratie %s: %d actie(s), %d min', s.get('nummer') or s['tid'], len(s['items']), mins)
+        except Exception as e:
+            with _lk:
+                s['dirty'], s['fout'] = True, str(e)[:300]
+            raise
+        finally:
+            _bewaar()
+
+
+def opnemen(tid) -> dict | None:
+    """Voor handmatig boeken (tijd boeken, afronden, meekijken): de lopende sessie stopt en de app-tijdregel verdwijnt; de
+    handmatige tijdregel neemt alle acties op. Geeft {start (datetime), minutes, text} terug, of None."""
+    _laad()
+    k = str(int(tid))
+    with _lk:
+        s = _S.get(k)
+        if not s:
+            return None
+        if time.time() - s['last'] > STIL:
+            if s.get('dirty'):
+                _S.pop(k, None)
+                _flush_veilig(s)   # oude sessie gewoon afmaken
+            else:
+                _S.pop(k, None)
+            _bewaar()
+            return None
+        _S.pop(k, None)
+    with _slot(k):
+        if (s.get('tijd') or {}).get('id'):
+            from . import h_autotask as A
+            try:
+                A._at().req('DELETE', f"TimeEntries/{s['tijd']['id']}")
+            except ApiFout as e:   # weghalen lukt niet: tijdregel laten staan en de handmatige erna laten beginnen (nooit dubbel)
+                log.info('App-tijdregel %s opnemen: %s', s['tijd']['id'], e)
+                _bewaar()
+                return {'start': None, 'after': datetime.fromtimestamp(s['start'], timezone.utc) + timedelta(minutes=minuten(s)),
+                        'minutes': 0, 'text': '', 'kept': True}
+    _bewaar()
+    regels = '\n'.join(f"- {datetime.fromtimestamp(i['t']):%H:%M} {i['tekst']}" for i in s['items'])
+    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Acties in Justdata beheer:\n' + regels}
+
+
+def loskoppelen(tid, time_id) -> None:
+    """Een medewerker past de tijdregel van de lopende sessie zelf aan of verwijdert hem: die sessie is dan klaar (de app
+    overschrijft de correctie niet); volgende acties beginnen een nieuwe registratie."""
+    if not tid:
+        return
+    _laad()
+    with _lk:
+        s = _S.get(str(int(tid)))
+        if s and (s.get('tijd') or {}).get('id') == int(time_id):
+            _S.pop(str(int(tid)), None)
+    _bewaar()
+
+
+def _bewaker_lus() -> None:
+    while True:
+        time.sleep(60)
+        try:
+            with _lk:
+                lijst = list(_S.values())
+            for s in lijst:
+                if s.get('dirty'):
+                    _flush_veilig(s)
+                if not s.get('dirty') and time.time() - s['last'] > STIL:
+                    with _lk:
+                        if _S.get(s['tid']) is s:
+                            _S.pop(s['tid'], None)
+                    _bewaar()
+            for k, t in list(_OPEN.items()):
+                if time.time() - t > 4 * 3600:
+                    _OPEN.pop(k, None)
+        except Exception as e:  # noqa: BLE001
+            log.info('Ticketregistratie-bewaker: %s', e)
+
+
+def _start_bewaker() -> None:
+    with _lk:
+        if _gestart['b']:
+            return
+        _gestart['b'] = True
+    threading.Thread(target=_bewaker_lus, daemon=True, name='ticketlog').start()
+
+
+# ---------------------------------------------------------------- welke acties horen bij een ticket, en welke tekst
+def _ids(b: dict, sleutel: str = 'id') -> list:
+    if b.get('ids'):
+        return [i for i in b['ids'] if i]
+    if b.get('items'):
+        return [x.get('id') for x in b['items'] if isinstance(x, dict) and x.get('id')]
+    return [b.get(sleutel)] if b.get(sleutel) else []
+
+
+def _kort(t, n: int = 300) -> str:
+    t = ' '.join(str(t or '').split())
+    return t if len(t) <= n else t[:n - 1] + '…'
+
+
+def _log(regels: list[str]) -> str:
+    import re
+    t = ' '.join(r for r in regels if r and not r.startswith('FOUT'))
+    t = re.sub(r'(van |aan |op )?ticket T\d{8}\.\d+:?\s*', '', t, flags=re.I).strip()   # het ticketnummer staat al in het ticket
+    return t[:1].upper() + t[1:] if t else ''
+
+
+# actie -> (sleutel voor het ticket-id, tekst(b, d, regels)[, alleen in een lopende registratie])
+ACTIES = {
+    'sd.notitie': ('id', lambda b, d, r: f"Notitie toegevoegd: {_kort(b.get('title'), 80)} - {_kort(b.get('text'))}"),
+    'sd.notitie.wijzig': ('ticketId', lambda b, d, r: f"Notitie gecorrigeerd: {_kort(b.get('title'), 80)}", True),
+    'sd.notitie.weg': ('ticketId', lambda b, d, r: 'Notitie verwijderd (vergissing gecorrigeerd).', True),
+    'sd.tijd.wijzig': ('ticketId', lambda b, d, r: 'Eerdere tijdregel gecorrigeerd.', True),
+    'sd.tijd.weg': ('ticketId', lambda b, d, r: 'Eerdere tijdregel verwijderd (vergissing gecorrigeerd).', True),
+    'sd.ticket.wijzig': ('id', lambda b, d, r: _log(r) or 'Ticketgegevens bijgewerkt.'),
+    'sd.status': ('id', lambda b, d, r: _log(r)),
+    'sd.soort': ('ids', lambda b, d, r: _log(r)),
+    'sd.wacht': ('id', lambda b, d, r: _log(r) + (f" Reden: {_kort(b.get('reason'), 200)}" if b.get('reason') else '')),
+    'sd.hervat': ('id', lambda b, d, r: _log(r)),
+    'sd.triage': ('ids', lambda b, d, r: _triage(b)),
+    'sd.escaleren': ('ids', lambda b, d, r: f"Geëscaleerd naar de tweede lijn. Reden: {_kort(b.get('reason'), 400)}"),
+    'sd.terugnaarl1': ('id', lambda b, d, r: f"Terug naar de servicedesk (L1): {_kort(b.get('text'), 400)}"),
+    'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
+    'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
+    'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
+    'lic.aanvragen': ('ticketId', lambda b, d, r: f"Licentie aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
+    'lic.oppakken': ('ticketId', lambda b, d, r: f"Licentieaanvraag opgepakt (Pax8): {(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}."),
+    'lic.afronden': ('ticketId', lambda b, d, r: f"Licentie {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in Pax8 en verwerkt: "
+                     f"{(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}. {(d.get('request') or {}).get('result', '')}"),
+    'lic.weg': ('ticketId', lambda b, d, r: _log(r)),
+    'vr.ticket.product': ('ticketId', lambda b, d, r: _log(r) or 'Product op het ticket gezet.'),
+    'vr.ticket.product.weg': ('ticketId', lambda b, d, r: _log(r) or 'Product van het ticket gehaald.'),
+    'vr.bestellen': ('ticketId', lambda b, d, r: _log(r) or 'Product laten bestellen.'),
+    'sc.nieuw': ('ticketId', lambda b, d, r: _log(r)),
+    'sc.wijzig': ('ticketId', lambda b, d, r: _log(r)),
+    'sc.verwijder': ('ticketId', lambda b, d, r: _log(r)),
+    'omg.servergebruiker': ('ticketId', lambda b, d, r: f"Servergebruiker aanmaken gestart (Datto RMM): {b.get('firstName', '')} {b.get('lastName', '')} ({b.get('sam', '')}), kopie van {b.get('template', '')}."),
+    'omg.installatie': ('ticketId', lambda b, d, r: f"Computerinstallatie gestart (Datto RMM) op {b.get('deviceName', '')}."),
+    'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
+    'adv.ticket': ('id', lambda b, d, r: 'Oplossing opgezocht (advies en bekende oplossingen bekeken).'),
+    'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),
+    'ig.vastleggen': ('ticketId', lambda b, d, r: f"Oplossing vastgelegd in IT Glue: {_kort(b.get('title'), 120)}"),
+    'rmm.sessie.start': ('ticketId', lambda b, d, r: f"Meekijken gestart (Datto RMM web remote){(' op ' + str(b.get('device'))) if b.get('device') else ''}."),
+}
+
+
+def _triage(b: dict) -> str:
+    """Oppakken / toewijzen / prioriteit uit de queue in gewone taal."""
+    from . import h_autotask as A
+    from .h_ticket import _resnaam
+    at = A._at()
+    pl = at.picklists('Tickets')
+    lab = lambda veld, w: next((p['label'] for p in pl.get(veld, []) if str(p['value']) == str(w)), str(w))  # noqa: E731
+    delen = []
+    if b.get('resourceId'):
+        try:
+            ik = A._ik(at)
+            delen.append('Ticket opgepakt' if int(b['resourceId']) == ik['id'] else f"Toegewezen aan {_resnaam(at, b['resourceId'])}")
+        except ApiFout:
+            delen.append('Toegewezen')
+    if b.get('status') not in (None, ''):
+        delen.append(f"status {lab('status', b['status'])}")
+    if b.get('priority') not in (None, ''):
+        delen.append(f"prioriteit {lab('priority', b['priority'])}")
+    return (', '.join(delen) or 'Ticket bijgewerkt') + '.'
+
+
+def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
+    """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen)."""
+    reg = ACTIES.get(naam)
+    if not reg:
+        return
+    sleutel, fn = reg[0], reg[1]
+    alleen_lopend = len(reg) > 2 and reg[2]   # correcties: alleen in een lopende registratie, starten zelf geen nieuwe tijd
+    ids = _ids(b, 'id') if sleutel in ('id', 'ids') else ([b.get(sleutel)] if b.get(sleutel) else [])
+    if not ids:   # ticket staat in het antwoord (bijv. een licentieaanvraag die bij een ticket hoort)
+        v = (d or {}).get(sleutel) or ((d or {}).get('request') or {}).get(sleutel)
+        ids = [v] if v else []
+    if not ids:
+        return
+    try:
+        tekst = fn(b, d or {}, regels or []).strip()
+    except Exception:  # noqa: BLE001
+        tekst = _log(regels)
+    if not tekst:
+        return
+    for i in ids:
+        try:
+            if alleen_lopend and not stand(int(i)):
+                continue
+            voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''))
+        except (TypeError, ValueError):
+            continue
+
+
+@api('tl.open')
+def tl_open(c: Ctx, b: dict) -> dict:
+    """Ticketvenster geopend: begin van de werksessie als er daarna binnen 20 minuten iets gebeurt."""
+    if b.get('id'):
+        geopend(int(b['id']))
+    return {'session': stand(b.get('id'))}
+
+
+@api('tl.stand')
+def tl_stand(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    return {'session': stand(b.get('id'))}

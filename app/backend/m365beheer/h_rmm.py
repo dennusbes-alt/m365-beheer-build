@@ -213,7 +213,7 @@ def _vorm(d: dict) -> dict:
             'type': soort.get('category') or soort.get('type') or _v(d, 'deviceClass', standaard=''), 'ip': _v(d, 'intIpAddress', 'internalIp', standaard=''),
             'extIp': _v(d, 'extIpAddress', 'externalIp', standaard=''), 'av': av.get('antivirusProduct') or av.get('antivirusStatus') or '',
             'avStatus': av.get('antivirusStatus') or '', 'patch': pm.get('patchStatus') or '', 'reboot': bool(_v(d, 'rebootRequired', standaard=False)),
-            'portal': _v(d, 'portalUrl', standaard=''), 'remote': _v(d, 'webRemoteUrl', 'remoteUrl', standaard='')}
+            'portal': _v(d, 'portalUrl', standaard=''), 'remote': _v(d, 'webRemoteUrl', 'remoteUrl', standaard=''), 'domain': _v(d, 'domain', standaard='')}
 
 
 def _laatst(w) -> str:
@@ -447,6 +447,15 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = at.req('GET', f"Tickets/{s['ticketId']}").get('item') or {'id': s['ticketId']}
+    from .h_ticketlog import opnemen
+    sessie = opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
+    if sessie and sessie.get('start'):
+        from datetime import timezone
+        eind = datetime.fromisoformat(s['end']).astimezone(timezone.utc)
+        begin = min(start.astimezone(timezone.utc), sessie['start'])
+        minuten = max((eind - begin).total_seconds() / 60, float(sessie['minutes']) if sessie['start'] >= start.astimezone(timezone.utc) else 0)
+        start = begin
+        tekst = f"{tekst}\n\n{sessie['text']}"
     A._tijdregel(at, {'id': s['ticketId'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, A._afgerond(minuten), tekst[:7900], inst, start=start)
     sluit = str(b.get('close') or '')
     if sluit in ('complete', 'invoice'):

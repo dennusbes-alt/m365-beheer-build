@@ -48,22 +48,66 @@ def componenten_inst(vers: bool = False) -> dict:
         return {}
 
 
+def auto_servers() -> dict:
+    """Domeincontrollers automatisch uit Datto RMM (10 min onthouden): per site de server met 'DC' in de naam; heeft een klant maar
+    één server, dan is dat de domeincontroller (alles-in-één). Bedrijf = Autotask-koppeling van de site (anders op naam).
+    Domein: het Datto-veld 'domain' als dat een volledige naam is; anders leeg = het script bepaalt het op de DC zelf (Get-ADDomain)."""
+    item = _CACHE.get('auto')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    from . import h_rmm as R
+    uit: dict = {}
+    try:
+        if R._sleutels() is None:
+            return {}
+        per_site: dict = {}
+        for d in R._apparaten():
+            if re.search(r'server', f"{d.get('type') or ''} {d.get('os') or ''}", re.I):
+                per_site.setdefault(d.get('siteUid') or d.get('site'), []).append(d)
+        for su, lijst in per_site.items():
+            dcs = sorted([d for d in lijst if re.search(r'dc', d.get('name') or '', re.I)], key=lambda d: (not d.get('online'), d.get('name') or ''))
+            kies = dcs[0] if dcs else (lijst[0] if len(lijst) == 1 else None)
+            if not kies:
+                continue
+            bd = R._bedrijf(kies.get('siteUid') or '', kies.get('site') or '')
+            if not bd:
+                continue
+            dom = str(kies.get('domain') or '').strip().lower()
+            uit[str(bd['id'])] = {'deviceUid': kies['uid'], 'deviceName': kies['name'], 'domain': dom if '.' in dom else '', 'template': '', 'auto': True,
+                                  'reason': 'server met DC in de naam' if dcs else 'enige server van de klant (alles-in-één)'}
+        log.info('Domeincontrollers automatisch herkend: %d klant(en)', len(uit))
+    except Exception as e:  # noqa: BLE001
+        log.info('Domeincontrollers herkennen: %s', e)
+    _CACHE['auto'] = (time.time(), uit)
+    return uit
+
+
 def voor_bedrijf(company) -> dict:
-    return omgevingen().get(str(company)) or {}
+    """Instellingen van de klant; zonder handmatig ingestelde domeincontroller de automatisch herkende uit Datto RMM."""
+    o = dict(omgevingen().get(str(company)) or {})
+    if not (o.get('server') or {}).get('deviceUid'):
+        a = auto_servers().get(str(company))
+        if a:
+            o['server'] = a
+    return o
 
 
 @api('omg.lijst')
 def omg_lijst(c: Ctx, b: dict) -> dict:
     """Licht: welke bedrijven hebben servergebruikers en/of computerinstallatie (voor de knoppen bij een ticket)."""
     _zet_auth(c)
-    o = omgevingen()
+    o = {k: dict(v) for k, v in omgevingen().items()}
+    for k, a in auto_servers().items():   # automatisch herkende domeincontrollers (handmatige instelling gaat voor)
+        if not (o.get(k, {}).get('server') or {}).get('deviceUid'):
+            o.setdefault(k, {})['server'] = a
     return {'server': [k for k, v in o.items() if (v.get('server') or {}).get('deviceUid')],
             'detail': {k: {'domain': (v.get('server') or {}).get('domain', ''), 'template': (v.get('server') or {}).get('template', ''),
                            'dc': (v.get('server') or {}).get('deviceName', ''), 'sync': bool((v.get('server') or {}).get('sync')),
+                           'auto': bool((v.get('server') or {}).get('auto')), 'reason': (v.get('server') or {}).get('reason', ''),
                            'install': [x['name'] for x in (v.get('install') or {}).get('components') or []],
                            'installLabel': (v.get('install') or {}).get('label') or 'Computerinstallatie'} for k, v in o.items()},
             'install': [k for k, v in o.items() if (v.get('install') or {}).get('components')],
-            'adComponent': bool(componenten_inst().get('adKopie'))}
+            'adComponent': bool(ad_component())}
 
 
 @api('omg.instellingen')
@@ -182,6 +226,27 @@ def _notitie(ticket_id, titel: str, tekst: str) -> None:
         log.info('Notitie bij Datto-job: %s', e)
 
 
+def ad_component() -> str:
+    """uid van het component 'AD-gebruiker kopieren': gekozen in Instellingen, anders automatisch op naam in de ComStore."""
+    comp = (componenten_inst().get('adKopie') or {}).get('uid')
+    if comp:
+        return comp
+    item = _CACHE.get('adcomp')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    from . import h_rmm as R
+    uid = ''
+    try:
+        for x in R._alles('/api/v2/account/components', 'components', 20):
+            if re.search(r'ad[- ]?gebruiker\s*kopi', str(x.get('name') or ''), re.I):
+                uid = x.get('uid') or x.get('componentUid') or ''
+                break
+    except Exception as e:  # noqa: BLE001
+        log.info('Datto-component zoeken: %s', e)
+    _CACHE['adcomp'] = (time.time(), uid)
+    return uid
+
+
 @api('omg.servergebruiker')
 def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     """{companyId, ticketId?, ticketNumber?, template, firstName, lastName, sam, password, displayName?}: AD-gebruiker als kopie maken op de DC."""
@@ -191,9 +256,10 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     s = o.get('server') or {}
     if not s.get('deviceUid'):
         raise ApiFout('Voor deze klant is geen domeincontroller ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
-    comp = (componenten_inst().get('adKopie') or {}).get('uid')
+    comp = ad_component()
     if not comp:
-        raise ApiFout("Het Datto-component 'AD-gebruiker kopieren' is nog niet gekozen (Instellingen > Datto RMM).")
+        raise ApiFout("Het Datto-component 'AD-gebruiker kopieren' staat nog niet in de Datto ComStore. Maak het eenmalig aan met het script "
+                      "AD-gebruiker-kopieren.ps1 (of kies het bij Instellingen > Datto RMM).")
     voor, achter = str(b.get('firstName') or '').strip(), str(b.get('lastName') or '').strip()
     sam = str(b.get('sam') or '').strip()
     tpl = str(b.get('template') or s.get('template') or '').strip()
@@ -215,10 +281,10 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     job = _quickjob(s['deviceUid'], f"Servergebruiker {sam} (kopie van {tpl})" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), comp,
                     {'TemplateUser': tpl, 'FirstName': voor, 'LastName': achter, 'SamAccountName': sam, 'Password': pw, 'UpnSuffix': s.get('domain') or '',
                      'DisplayName': weergave, 'ChangeAtLogon': 'true'})
-    _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}@{s.get('domain')} (kopie van {tpl}) op {s.get('deviceName')}",
+    _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}{('@' + s['domain']) if s.get('domain') else ''} (kopie van {tpl}) op {s.get('deviceName')}",
                          'door': wie, 'notitie': False}
     c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
-    return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain')}
+    return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server'}
 
 
 @api('omg.installatie')

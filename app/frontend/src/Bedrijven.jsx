@@ -1,0 +1,256 @@
+// Klanten (startscherm) en het bedrijfsvenster: alle gegevens per bedrijf, contactpersonen, contracten (met diensten en aantallen),
+// open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
+// bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Building2, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
+import { openTicket } from './store.jsx';
+
+const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
+export const openBedrijf = (id) => id != null && window.dispatchEvent(new CustomEvent('jd-bedrijf', { detail: { id } }));
+const nlDatum = (d) => (d ? d.split('-').reverse().join('-') : '');
+
+// ---------------------------------------------------------------- startscherm > Klanten
+export default function Bedrijven() {
+  const [q, setQ] = useState('');
+  const [d, setD] = useState(null);
+  const tm = useRef(null);
+  const laad = (zoek) => api('bd.lijst', { q: zoek }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, companies: [] }));
+  useEffect(() => { laad(''); }, []);
+  const zoek = (v) => { setQ(v); clearTimeout(tm.current); tm.current = setTimeout(() => laad(v.trim()), 300); };
+  return (
+    <div className="klanten breed">
+      <div className="headrow"><div><h2 style={{ margin: 0 }}>Klanten</h2>
+        <div className="hint" style={{ margin: 0 }}>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ''}</div></div>
+        <Btn s icon={RefreshCw} onClick={() => laad(q.trim())}>Vernieuwen</Btn></div>
+      <div className="ts-zoek" style={{ margin: '10px 0' }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
+      {!d ? <Loading text="Bedrijven ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : (
+        <div className="list">{d.companies.map((b) => (
+          <div key={b.id} className="li" onClick={() => openBedrijf(b.id)}><Building2 size={16} />
+            <span className="m"><b>{b.name}</b><small>{[b.type, b.city, b.phone].filter(Boolean).join(' · ')}</small></span>{!b.active && <Chip k="mu">inactief</Chip>}</div>))}
+          {!d.companies.length && <div className="li empty">Niets gevonden.</div>}</div>)}
+    </div>);
+}
+
+// ---------------------------------------------------------------- bedrijfsvenster
+export function BedrijfVensterHost() {
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    const op = (e) => setOpen({ id: e.detail.id, k: Date.now() });
+    window.addEventListener('jd-bedrijf', op);
+    const dicht = () => setOpen(null);
+    window.addEventListener('jd-ticket', dicht);   // een ticket openen vanuit het bedrijf: bedrijfsvenster dicht
+    return () => { window.removeEventListener('jd-bedrijf', op); window.removeEventListener('jd-ticket', dicht); };
+  }, []);
+  if (!open) return null;
+  return <BedrijfVenster key={open.k} id={open.id} onClose={() => setOpen(null)} />;
+}
+
+function BedrijfVenster({ id, onClose }) {
+  const [d, setD] = useState(null);
+  const [tab, setTab] = useState('gegevens');
+  const [fout, setFout] = useState('');
+  const laad = () => api('bd.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose]);
+  if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
+  const b = d.company;
+  const oud = d.contracts.filter((k) => k.old);
+  return (
+    <div className="tv" style={{ zIndex: 67 }}>
+      <div className="tv-kop">
+        <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
+          <h2 className="tv-titel" style={{ cursor: 'default' }}>{b.companyName}</h2>
+          <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
+            {!b.active && <Chip k="mu">inactief</Chip>}<Chip k="mu">{d.contacts.filter((c) => c.active).length} contactpersonen</Chip>
+            <Chip k="mu">{d.contracts.filter((k) => k.active).length} actieve contracten</Chip>{oud.length > 0 && <Chip k="o">{oud.length} verlopen contract(en)</Chip>}
+            <Chip k="mu">{d.tickets.length} open tickets</Chip>
+            {d.site?.uid ? <Chip k="g"><Server size={11} /> Datto RMM: {d.site.name}</Chip> : d.site ? <Chip k="o"><Server size={11} /> niet in Datto RMM</Chip> : null}
+          </div>
+        </div>
+        <div className="btns"><Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" /></div>
+      </div>
+      <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
+        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Open tickets']].map(([k, l]) =>
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+      </div>
+      <div className="tv-body" style={{ gridTemplateColumns: '1fr' }}>
+        {tab === 'gegevens' ? <Gegevens d={d} laad={laad} />
+          : tab === 'contacten' ? <Contacten d={d} laad={laad} />
+            : tab === 'contracten' ? <Contracten d={d} laad={laad} />
+              : <Tickets d={d} />}
+      </div>
+    </div>);
+}
+
+const VELDEN = [['companyName', 'Bedrijfsnaam'], ['phone', 'Telefoon'], ['webAddress', 'Website'], ['address1', 'Adres'], ['address2', 'Adres (2)'],
+  ['postalCode', 'Postcode'], ['city', 'Plaats'], ['companyNumber', 'Klantnummer'], ['taxID', 'Btw-nummer'], ['fax', 'Fax']];
+
+function Gegevens({ d, laad }) {
+  const b = d.company;
+  const [v, setV] = useState(() => Object.fromEntries(VELDEN.map(([k]) => [k, b[k] || ''])));
+  const [typ, setTyp] = useState(b.typeId ?? '');
+  const gewijzigd = VELDEN.some(([k]) => (v[k] || '') !== (b[k] || '')) || String(typ) !== String(b.typeId ?? '');
+  const bewaar = async () => { const r = await act('bd.opslaan', { id: b.id, fields: v, typeId: typ }, { msg: 'Opslaan in Autotask...' }); if (r) { toast(r.changed ? 'Bedrijf bijgewerkt.' : 'Niets gewijzigd.', 'g'); laad(); } };
+  const actief = async () => { if (await ask(b.active ? `${b.companyName} op inactief zetten?` : `${b.companyName} weer actief maken?`) && await act('bd.opslaan', { id: b.id, active: !b.active }, { msg: 'Opslaan...' })) laad(); };
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(260px, 340px)', gap: 16, alignItems: 'start', minWidth: 0 }}>
+      <Card title="Bedrijfsgegevens" icon={Building2} right={!d.canEdit && <Chip k="mu"><Lock size={11} /> alleen inzien</Chip>}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '4px 14px' }}>
+          {VELDEN.map(([k, l]) => <div key={k}><label className="f">{l}</label><input value={v[k]} disabled={!d.canEdit} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} /></div>)}
+          <div><label className="f">Soort</label><select value={typ} disabled={!d.canEdit} onChange={(e) => setTyp(e.target.value)} style={{ width: '100%' }}>{d.types.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
+        </div>
+        {d.canEdit && <div className="btns" style={{ marginTop: 10 }}><Btn s v="p" icon={Save} disabled={!gewijzigd} onClick={bewaar}>Opslaan</Btn>
+          <Btn s onClick={actief}>{b.active ? 'Op inactief zetten' : 'Weer actief maken'}</Btn></div>}
+      </Card>
+      <DattoKaart d={d} laad={laad} />
+    </div>);
+}
+
+function DattoKaart({ d, laad }) {
+  const s = d.site;
+  const maak = async () => {
+    if (!await ask(`Site '${d.company.companyName}' aanmaken in Datto RMM?`, 'Aanmaken')) return;
+    const r = await act('rmm.site.nieuw', { name: d.company.companyName, notes: 'Aangemaakt vanuit Justdata beheer (bedrijfsvenster)' }, { msg: 'Site aanmaken in Datto RMM...' });
+    if (r) { toast(r.exists ? 'Deze site bestond al in Datto RMM.' : 'Site aangemaakt in Datto RMM. Koppel hem in Datto aan het Autotask-bedrijf (PSA-koppeling).', 'g'); laad(); }
+  };
+  return (
+    <Card title="Datto RMM" icon={Server}>
+      {s === null ? <div className="hint" style={{ margin: 0 }}>Datto RMM is nog niet gekoppeld (Instellingen &gt; Datto RMM).</div>
+        : s?.error ? <Msg kind="warn">{s.error}</Msg>
+          : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</>
+            : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf heeft nog geen site in Datto RMM.</div>
+              {d.canEdit ? <Btn s v="p" icon={Plus} onClick={maak}>Aanmaken in Datto RMM</Btn> : <div className="hint" style={{ margin: 0 }}>De directie kan de site aanmaken.</div>}</>}
+    </Card>);
+}
+
+// ---------------------------------------------------------------- contactpersonen (iedereen mag bewerken)
+const CVELDEN = [['firstName', 'Voornaam'], ['lastName', 'Achternaam'], ['title', 'Functie'], ['emailAddress', 'E-mail'], ['mobilePhone', 'Mobiel'], ['phone', 'Telefoon'],
+  ['extension', 'Toestel'], ['alternatePhone', 'Ander nummer'], ['emailAddress2', 'Tweede e-mail'], ['roomNumber', 'Kamer']];
+
+function Contacten({ d, laad }) {
+  const [alle, setAlle] = useState(false);
+  const bewerk = async (c) => {
+    const r = await openModal((close) => <ContactBewerken c={c} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('bd.contact.opslaan', { companyId: d.company.id, id: c?.id, fields: r.fields, active: r.active }, { msg: 'Opslaan in Autotask...' });
+    if (x) { toast(c ? 'Contactpersoon bijgewerkt.' : 'Contactpersoon aangemaakt.', 'g'); laad(); }
+  };
+  const zicht = d.contacts.filter((c) => alle || c.active);
+  return (
+    <Card title={`Contactpersonen (${d.contacts.filter((c) => c.active).length} actief)`} icon={Users}
+      right={<div className="btns" style={{ margin: 0 }}><label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
+        <Btn s v="p" icon={UserPlus} onClick={() => bewerk(null)}>Nieuwe contactpersoon</Btn></div>}>
+      <table style={{ width: '100%' }}><thead><tr><th>Naam</th><th>Functie</th><th>E-mail</th><th>Mobiel</th><th>Telefoon</th><th /></tr></thead>
+        <tbody>{zicht.map((c) => (
+          <tr key={c.id} style={{ opacity: c.active ? 1 : 0.55, cursor: 'pointer' }} onClick={() => bewerk(c)}>
+            <td><b>{c.name}</b>{c.primary && <Chip k="g">primair</Chip>}{!c.active && <Chip k="mu">inactief</Chip>}</td><td>{c.title}</td><td>{c.emailAddress}</td><td>{c.mobilePhone}</td>
+            <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td><Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
+      {!zicht.length && <div className="hint">Geen contactpersonen.</div>}
+    </Card>);
+}
+
+function ContactBewerken({ c, close }) {
+  const [v, setV] = useState(() => Object.fromEntries(CVELDEN.map(([k]) => [k, c?.[k] || ''])));
+  const [actief, setActief] = useState(c ? c.active : true);
+  return (
+    <>
+      <h3>{c ? c.name : 'Nieuwe contactpersoon'}</h3>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 12px' }}>
+        {CVELDEN.map(([k, l]) => <div key={k}><label className="f">{l}</label><input value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} autoFocus={k === 'firstName'} /></div>)}
+      </div>
+      {c && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={actief} onChange={(e) => setActief(e.target.checked)} /><span>Actief (uit dienst = uitvinken)</span></label>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim()} onClick={() => close({ fields: v, active: actief })}>Opslaan</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- contracten (directie bewerkt, de rest ziet)
+function Contracten({ d, laad }) {
+  const [sel, setSel] = useState([]);
+  const [alle, setAlle] = useState(false);
+  const zicht = d.contracts.filter((k) => alle || k.active);
+  const opruimen = async (ids) => {
+    if (!ids.length || !await ask(`${ids.length} contract(en) op inactief zetten? (Autotask kan contracten niet verwijderen; inactief = opgeruimd en niet meer te kiezen.)`, 'Opruimen', true)) return;
+    const r = await act('bd.contracten.opruimen', { ids }, { msg: 'Contracten opruimen...' });
+    if (r) { toast(r.failed ? `${r.ok} opgeruimd, ${r.failed} niet: ${r.results.filter((x) => !x.ok).map((x) => x.error).join('; ')}` : `${r.ok} contract(en) opgeruimd.`, r.failed ? 'e' : 'g'); setSel([]); laad(); }
+  };
+  const oud = d.contracts.filter((k) => k.old).map((k) => k.id);
+  return (
+    <Card title="Contracten" icon={FileText} right={<div className="btns" style={{ margin: 0 }}>
+      <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
+      {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
+      {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}</div>}>
+      {d.canEdit && zicht.length > 1 && <AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} />}
+      <div className="list">{zicht.map((k) => (
+        <div key={k.id} className="li" onClick={() => openModal((close) => <ContractVenster id={k.id} close={close} />, { wide: true }).then(laad)} style={{ opacity: k.active ? 1 : 0.55 }}>
+          {d.canEdit && <input type="checkbox" checked={sel.includes(k.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, k.id] : sel.filter((x) => x !== k.id))} />}
+          <FileText size={16} />
+          <span className="m"><b>{k.name}</b><small>{[k.type, k.start && `${nlDatum(k.start)} t/m ${nlDatum(k.end) || 'doorlopend'}`, k.number].filter(Boolean).join(' · ')}</small></span>
+          {k.default && <Chip k="g">standaard</Chip>}{k.old && <Chip k="o">verlopen</Chip>}<Chip k={k.active ? '' : 'mu'}>{k.status}</Chip></div>))}
+        {!zicht.length && <div className="li empty">Geen contracten.</div>}</div>
+    </Card>);
+}
+
+function ContractVenster({ id, close }) {
+  const [d, setD] = useState(null);
+  const [v, setV] = useState(null);
+  const laad = () => api('bd.contract', { id }, { quiet: true }).then((r) => { setD(r); setV({ ...r.contract }); }).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Loading text="Contract openen..." />;
+  if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
+  const k = d.contract;
+  const ro = !d.canEdit;
+  const z = (veld) => (e) => setV({ ...v, [veld]: e.target.value });
+  const bewaar = async () => {
+    const r = await act('bd.contract.opslaan', { id, fields: { contractName: v.contractName, description: v.description, startDate: v.startDate, endDate: v.endDate, contractNumber: v.contractNumber,
+      purchaseOrderNumber: v.purchaseOrderNumber, setupFee: v.setupFee, estimatedRevenue: v.estimatedRevenue, estimatedHours: v.estimatedHours }, status: v.statusId, default: v.default }, { msg: 'Contract opslaan...' });
+    if (r) { toast(r.changed ? 'Contract bijgewerkt.' : 'Niets gewijzigd.', 'g'); laad(); }
+  };
+  const aantal = async (s, delta) => {
+    if (!await ask(`${delta > 0 ? '+' : ''}${delta} ${s.name} op dit contract (vanaf vandaag)?`)) return;
+    const r = await act('bd.contract.aantal', { contractId: id, kind: s.kind, itemId: s.itemId, delta }, { msg: 'Aantal aanpassen...' });
+    if (r) { toast(`Aantal aangepast (${r.result}).`, 'g'); laad(); }
+  };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />{k.contractName}{ro && <Chip k="mu"><Lock size={11} /> alleen inzien</Chip>}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{k.type} · {k.status}{k.default ? ' · standaardcontract (nieuwe tickets komen hierop)' : ''}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '2px 12px' }}>
+        <div style={{ gridColumn: '1 / -1' }}><label className="f">Naam</label><input value={v.contractName} disabled={ro} onChange={z('contractName')} style={{ width: '100%' }} /></div>
+        <div><label className="f">Begin</label><input type="date" value={v.startDate} disabled={ro} onChange={z('startDate')} /></div>
+        <div><label className="f">Einde</label><input type="date" value={v.endDate} disabled={ro} onChange={z('endDate')} /></div>
+        <div><label className="f">Status</label><select value={v.statusId ?? ''} disabled={ro} onChange={z('statusId')}>{d.statuses.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>
+        <div><label className="f">Contractnummer</label><input value={v.contractNumber} disabled={ro} onChange={z('contractNumber')} /></div>
+        <div><label className="f">Inkoopordernummer</label><input value={v.purchaseOrderNumber} disabled={ro} onChange={z('purchaseOrderNumber')} /></div>
+        <div><label className="f">Setupkosten (EUR)</label><input type="number" value={v.setupFee ?? ''} disabled={ro} onChange={z('setupFee')} /></div>
+        <div><label className="f">Verwachte omzet (EUR)</label><input type="number" value={v.estimatedRevenue ?? ''} disabled={ro} onChange={z('estimatedRevenue')} /></div>
+        <div><label className="f">Verwachte uren</label><input type="number" value={v.estimatedHours ?? ''} disabled={ro} onChange={z('estimatedHours')} /></div>
+        <div style={{ gridColumn: '1 / -1' }}><label className="f">Omschrijving</label><textarea rows={3} value={v.description} disabled={ro} onChange={z('description')} style={{ width: '100%' }} /></div>
+      </div>
+      {!ro && <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={!!v.default} onChange={(e) => setV({ ...v, default: e.target.checked })} /><span>Standaardcontract voor tickets</span></label>}
+      <label className="f" style={{ marginTop: 12 }}>Diensten en pakketten</label>
+      {!d.services.length ? <div className="hint">Geen diensten op dit contract.</div> : (
+        <table style={{ width: '100%' }}><thead><tr><th>Dienst / pakket</th><th>Prijs per eenheid</th><th>Aantal nu</th>{!ro && <th />}</tr></thead>
+          <tbody>{d.services.map((s) => (
+            <tr key={`${s.kind}${s.id}`}><td><b>{s.name}</b>{s.kind === 'bundle' && <Chip k="mu">pakket</Chip>}{s.text && <div className="hint" style={{ margin: 0 }}>{s.text}</div>}</td>
+              <td>{s.price != null ? `€ ${Number(s.price).toFixed(2)}` : ''}</td><td>{s.units ?? '?'}</td>
+              {!ro && <td><div className="btns" style={{ margin: 0 }}><Btn s icon={Plus} onClick={() => aantal(s, 1)} title="+1" /><Btn s icon={Minus} onClick={() => aantal(s, -1)} title="-1" /></div></td>}</tr>))}</tbody></table>)}
+      <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>{!ro && <button className="btn p" onClick={bewaar}><Save size={14} /> Opslaan</button>}</div>
+    </>);
+}
+
+function Tickets({ d }) {
+  return (
+    <Card title={`Open tickets (${d.tickets.length})`} icon={Ticket}>
+      <div className="list">{d.tickets.map((t) => (
+        <div key={t.id} className="li" onClick={() => openTicket(t.id)}><Ticket size={15} />
+          <span className="m"><b>{t.title}</b><small>{[t.number, t.status, t.assigned || 'nog niemand', t.created].filter(Boolean).join(' · ')}</small></span>
+          {t.overdue && <Chip k="r">over de deadline</Chip>}</div>))}
+        {!d.tickets.length && <div className="li empty">Geen open tickets.</div>}</div>
+    </Card>);
+}

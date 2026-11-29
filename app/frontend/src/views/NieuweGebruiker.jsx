@@ -4,7 +4,7 @@ import { FolderLock, ClipboardPaste, Copy, KeyRound, Mailbox, Plus, RefreshCw, T
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
-import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp } from '../store.jsx';
+import { clearCache, doorgeven, getShared, getSkus, getUsers, openTicket, useApp } from '../store.jsx';
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
 
 const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
@@ -138,11 +138,13 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (!d) return;
     clearCache('users', 'skus');
     setRes({ ...d, pw });
+    if (vooraf?.licId) act('lic.gebruiker.klaar', { id: vooraf.licId }, { quiet: true, nobusy: true });
   };
   if (res) {
     return (
       <Card>
-        <Msg kind="ok"><b>{res.upn}</b> is aangemaakt.</Msg>
+        <Msg kind="ok"><b>{res.upn}</b> is aangemaakt.{vooraf?.ticket ? ` Alles wat je hebt gedaan staat met tijd in ticket ${vooraf.ticket.number}.` : ''}</Msg>
+        {vooraf?.ticket && <div className="btns" style={{ marginBottom: 8 }}><Btn v="p" icon={UserPlus} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn></div>}
         <label className="f">Tijdelijk wachtwoord</label>
         <div className="row"><div className="pw">{res.pw}</div>
           <div className="n"><Btn icon={Copy} onClick={() => navigator.clipboard.writeText(`${res.upn}\n${res.pw}`).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e'))}>Inloggegevens kopiëren</Btn></div></div>

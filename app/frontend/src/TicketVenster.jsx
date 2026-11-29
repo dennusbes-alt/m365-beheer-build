@@ -1,0 +1,474 @@
+// Ticketvenster: één ticket groot en overzichtelijk. Links het ticket zelf (onderwerp, beschrijving, tijdlijn met notities en tijd,
+// alles te corrigeren), rechts de gegevens (klant, contactpersoon, behandelaar, status ...) en alle acties per onderwerp met uitleg.
+// Openen: openTicket(id) uit store.jsx (tickets aanklikken, na een nieuw ticket, vanuit meldingen).
+// Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserPlus, X,
+} from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
+import { ContactSnel, contactInfo } from './Contact.jsx';
+import { WachtKnop } from './Wachten.jsx';
+import { nieuweTodo } from './Todo.jsx';
+import { licentieAanvragen } from './Licenties.jsx';
+import { computerInstallatie, nieuweGebruiker, omgevingenVergeten, useOmgevingen } from './TicketActies.jsx';
+import { productenOpTicket } from './Voorraad.jsx';
+import { serviceCall } from './Planning.jsx';
+import { meekijkenTicket } from './Rmm.jsx';
+import { langlopendZetten } from './ServicedeskL.jsx';
+import { openBedrijf } from './Bedrijven.jsx';
+
+const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
+const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
+const kort = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '');   // 'JJJJ-MM-DD UU:MM' -> 'DD-MM UU:MM'
+const WACHT = { leverancier: 'wacht op leverancier', derde: 'wacht op derde partij', collega: 'wacht op collega' };
+
+export default function TicketVensterHost() {
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    const op = (e) => setOpen({ ...e.detail, k: Date.now() });
+    const dicht = () => setOpen(null);
+    window.addEventListener('jd-ticket', op);
+    window.addEventListener('jd-m365-nieuw', dicht);   // naar het Microsoft 365-scherm: venster dicht (komt terug via 'Terug naar het ticket')
+    return () => { window.removeEventListener('jd-ticket', op); window.removeEventListener('jd-m365-nieuw', dicht); };
+  }, []);
+  useEffect(() => {
+    if (!open) return undefined;
+    const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) setOpen(null); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [open]);
+  if (!open) return null;
+  return <TicketVenster key={open.k} id={open.id} vers={open.vers} onClose={() => { setOpen(null); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); }} />;
+}
+
+function TicketVenster({ id, vers, onClose }) {
+  const [d, setD] = useState(null);
+  const [fout, setFout] = useState('');
+  const [gen, setGen] = useState(0);
+  const omg = useOmgevingen();
+  const laad = () => api('sd.ticket.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  useEffect(() => { if (!vers) api('tl.open', { id }, { quiet: true }).catch(() => {}); laad(); }, [gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const x = setInterval(() => api('tl.stand', { id }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, session: r.session } : o))).catch(() => {}), 20000); return () => clearInterval(x); }, [id]);
+  const ververs = () => setGen((g) => g + 1);
+  const klaar = (ok) => { if (ok !== false) setTimeout(ververs, 400); };
+  if (!d) {
+    return (
+      <div className="tv"><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
+        <div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Ticket openen..." />}</div></div>);
+  }
+  const t = d.ticket;
+  const tk = { ...t };   // vorm die de bestaande acties verwachten
+  const wijzig = async (body, msg = 'Opslaan in Autotask...') => {
+    const r = await act('sd.ticket.wijzig', { id: t.id, ...body }, { msg });
+    if (r) { if (r.changed) toast(`Bijgewerkt: ${r.what.join('; ')}.`, 'g'); ververs(); }
+    return r;
+  };
+  return (
+    <div className="tv">
+      <div className="tv-kop">
+        <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="tv-nr">{t.number} · <button type="button" className="tv-open" style={{ fontWeight: 700 }} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
+          <Titel t={t} wijzig={wijzig} />
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+            {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
+            {t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}{t.type && <Chip k="mu">{t.type}</Chip>}
+            {t.longRunning && <Chip k="mu">langlopend</Chip>}<LicChip l={t.license} />
+            <Chip k="mu">{t.hours} uur geboekt</Chip>
+          </div>
+        </div>
+        <div className="btns">
+          <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
+          {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
+          <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" />
+        </div>
+      </div>
+      <Registratie s={d.session} />
+      <div className="tv-body">
+        <div className="tv-links">
+          <LicentieKaart t={tk} l={t.license} omg={omg} />
+          <Beschrijving t={t} wijzig={wijzig} />
+          <HoeOplossen t={tk} />
+          <Tijdlijn d={d} t={t} opnieuw={ververs} />
+        </div>
+        <div className="tv-rechts">
+          <Gegevens d={d} t={t} wijzig={wijzig} />
+          <Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />
+        </div>
+      </div>
+    </div>);
+}
+
+function LicChip({ l }) {
+  if (!l) return null;
+  if (l.status === 'open') return <Chip k="o" title={`Aangevraagd door ${l.by}`}><KeyRound size={11} /> licentie aangevraagd, nog niet opgepakt</Chip>;
+  if (l.status === 'opgepakt') return <Chip k="o" title={l.pickedAt}><KeyRound size={11} /> licentie wordt opgepakt door {l.pickedBy}</Chip>;
+  return <Chip k="g" title={l.doneAt}><KeyRound size={11} /> licentie {l.qty > 0 ? 'besteld' : 'afgezegd'} door {l.doneBy}</Chip>;
+}
+
+// Lopende registratie: wat er in dit ticket wordt geboekt
+function Registratie({ s }) {
+  const [uit, setUit] = useState(false);
+  if (!s) return <div className="tv-reg"><Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam.</div>;
+  return (
+    <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
+      <Clock size={14} /> <b>Registratie loopt</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
+      <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
+      {uit && <ul>{s.items.map((x, i) => <li key={i}><b>{x.at}</b> {x.text}</li>)}</ul>}
+    </div>);
+}
+
+function Titel({ t, wijzig }) {
+  const [e, setE] = useState(null);
+  if (e === null) return <h2 className="tv-titel" onClick={() => setE(t.title)} title="Klik om het onderwerp te wijzigen">{t.title} <Pencil size={14} className="tv-pen" /></h2>;
+  return (
+    <div className="btns" style={{ margin: '4px 0' }}>
+      <input value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ flex: 1, minWidth: 300, fontSize: 16, fontWeight: 700 }}
+        onKeyDown={async (x) => { if (x.key === 'Enter' && e.trim() && await wijzig({ title: e.trim() })) setE(null); if (x.key === 'Escape') setE(null); }} />
+      <Btn s v="p" icon={Save} disabled={!e.trim()} onClick={async () => { if (await wijzig({ title: e.trim() })) setE(null); }}>Opslaan</Btn>
+      <Btn s onClick={() => setE(null)}>Annuleren</Btn>
+    </div>);
+}
+
+function Beschrijving({ t, wijzig }) {
+  const [e, setE] = useState(null);
+  return (
+    <Card title="Beschrijving" icon={StickyNote} right={e === null && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
+      {e === null ? <div className="tv-tekst">{t.description || <span className="hint">Geen beschrijving.</span>}</div> : <>
+        <textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} />
+        <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={async () => { if (await wijzig({ description: e })) setE(null); }}>Opslaan</Btn>
+          <Btn s onClick={() => setE(null)}>Annuleren</Btn></div>
+      </>}
+      {t.resolution && <div style={{ marginTop: 10 }}><b>Oplossing</b><div className="tv-tekst">{t.resolution}</div></div>}
+    </Card>);
+}
+
+function HoeOplossen({ t }) {
+  const [a, setA] = useState(null);
+  const hoe = async (fresh) => {
+    setA('laden');
+    try { setA(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh }, { quiet: true })); } catch (e) { toast(e.message, 'e'); setA(null); }
+  };
+  return (
+    <Card title="Hoe los ik dit op?" icon={Lightbulb} right={a ? <Btn s onClick={() => setA(null)}>Sluiten</Btn> : <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>Advies en bekende oplossingen</Btn>}>
+      {!a ? <div className="hint" style={{ margin: 0 }}>Zoekt in IT Glue (oplossingen van deze klant en interne kennis) en geeft een stappenplan.</div> : <Advies a={a} t={t} opnieuw={() => hoe(true)} />}
+    </Card>);
+}
+
+// ---------------------------------------------------------------- tijdlijn: notities en tijdregels, met corrigeren
+function Tijdlijn({ d, t, opnieuw }) {
+  const [filter, setFilter] = useState('alles');
+  const items = [
+    ...d.notes.map((n) => ({ ...n, soort: 'notitie' })),
+    ...d.times.map((x) => ({ ...x, soort: 'tijd', at: x.start })),
+  ].sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
+  const zicht = items.filter((x) => filter === 'alles' || x.soort === filter);
+  const bewerkNotitie = async (n) => {
+    const r = await openModal((close) => <NotitieBewerken n={n} close={close} />, { wide: true });
+    if (r && await act('sd.notitie.wijzig', { ticketId: t.id, noteId: n.id, ...r }, { msg: 'Notitie bijwerken...' })) { toast('Notitie bijgewerkt.', 'g'); opnieuw(); }
+  };
+  const weg = async (n) => {
+    if (!await ask(`Notitie '${n.title}' verwijderen?`, 'Verwijderen', true)) return;
+    const r = await act('sd.notitie.weg', { ticketId: t.id, noteId: n.id }, { msg: 'Notitie verwijderen...' });
+    if (r) { toast(r.deleted ? 'Notitie verwijderd.' : 'Notitie verwijderd (leeggemaakt en verborgen; Autotask staat echt verwijderen niet toe).', 'g'); opnieuw(); }
+  };
+  const bewerkTijd = async (x) => {
+    const r = await openModal((close) => <TijdBewerken x={x} close={close} />, { wide: true });
+    if (r && await act('sd.tijd.wijzig', { ticketId: t.id, timeId: x.id, ...r }, { msg: 'Tijdregel bijwerken...' })) { toast('Tijdregel bijgewerkt.', 'g'); opnieuw(); }
+  };
+  const wegTijd = async (x) => {
+    if (!await ask(`Tijdregel van ${x.start} (${x.minutes} min, ${x.by}) verwijderen?`, 'Verwijderen', true)) return;
+    if (await act('sd.tijd.weg', { ticketId: t.id, timeId: x.id }, { msg: 'Tijdregel verwijderen...' })) { toast('Tijdregel verwijderd.', 'g'); opnieuw(); }
+  };
+  return (
+    <Card title={`Tijdlijn (${d.notes.length} notities, ${d.times.length} tijdregels)`} icon={ListChecks}
+      right={<div className="tv-filter">{[['alles', 'Alles'], ['notitie', 'Notities'], ['tijd', 'Tijd']].map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>}>
+      {!zicht.length && <div className="hint">Nog niets.</div>}
+      {zicht.map((x) => (
+        <div key={`${x.soort}${x.id}`} className={'tv-item ' + x.soort + (x.customer ? ' klant' : '')}>
+          <div className="tv-item-kop">
+            {x.soort === 'tijd' ? <Clock size={14} /> : x.customer ? <Mail size={14} /> : <StickyNote size={14} />}
+            <b>{x.soort === 'tijd' ? `${x.minutes} min${x.end ? ` (${x.start.slice(11)}-${x.end})` : ''}` : x.title || 'Notitie'}</b>
+            <span className="hint" style={{ margin: 0 }}>{x.by}{x.customer ? ' (klant)' : ''} · {x.soort === 'tijd' ? x.start.slice(0, 10) : x.at}</span>
+            {x.approved && <Chip k="mu">goedgekeurd</Chip>}
+            <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+              {x.soort === 'notitie' && !x.customer && <><Btn s icon={Pencil} onClick={() => bewerkNotitie(x)} title="Bewerken" /><Btn s icon={Trash2} onClick={() => weg(x)} title="Verwijderen" /></>}
+              {x.soort === 'tijd' && x.canEdit && <><Btn s icon={Pencil} onClick={() => bewerkTijd(x)} title="Tijd of omschrijving corrigeren" /><Btn s icon={Trash2} onClick={() => wegTijd(x)} title="Verwijderen" /></>}
+            </span>
+          </div>
+          {x.text && <Uitklap tekst={x.text} />}
+        </div>))}
+    </Card>);
+}
+
+function Uitklap({ tekst }) {
+  const [uit, setUit] = useState(false);
+  const lang = tekst.length > 420 || tekst.split('\n').length > 7;
+  return <div className="tv-tekst klein">{uit || !lang ? tekst : `${tekst.split('\n').slice(0, 7).join('\n').slice(0, 420)}…`}
+    {lang && <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? ' minder' : ' meer'}</button>}</div>;
+}
+
+function NotitieBewerken({ n, close }) {
+  const [v, setV] = useState({ title: n.title, text: n.text });
+  return (
+    <>
+      <h3>Notitie bewerken</h3>
+      <label className="f">Titel</label><input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} style={{ width: '100%' }} />
+      <label className="f">Notitie</label><textarea rows={10} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} autoFocus />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!v.text.trim()} onClick={() => close(v)}>Opslaan</button></div>
+    </>);
+}
+
+function TijdBewerken({ x, close }) {
+  const [v, setV] = useState({ minutes: x.minutes, text: x.text, start: x.startIso });
+  return (
+    <>
+      <h3>Tijdregel corrigeren</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{x.by} · {x.start}</div>
+      <div className="row" style={{ gap: 10 }}>
+        <div><label className="f">Begin</label><input type="datetime-local" value={v.start} onChange={(e) => setV({ ...v, start: e.target.value })} /></div>
+        <div><label className="f">Minuten</label><input type="number" min={1} max={1440} value={v.minutes} onChange={(e) => setV({ ...v, minutes: +e.target.value })} style={{ width: 100 }} /></div>
+      </div>
+      <label className="f">Wat is er gedaan?</label><textarea rows={8} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!v.minutes || v.text.trim().length < 3} onClick={() => close(v)}>Opslaan</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- gegevens (rechts boven)
+function Gegevens({ d, t, wijzig }) {
+  const [contacten, setContacten] = useState(null);
+  const [klantZoek, setKlantZoek] = useState(false);
+  useEffect(() => {
+    if (t.companyId == null) return;
+    api('at.contacten', { companyId: t.companyId, companyName: t.company }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => setContacten([]));
+  }, [t.companyId, t.company]);
+  const nieuwContact = async () => {
+    const c = await openModal((close) => <><h3>Nieuwe contactpersoon</h3><ContactSnel bedrijf={{ id: t.companyId, name: t.company }} onKlaar={close} onAnnuleer={() => close(null)} /></>);
+    if (c) await wijzig({ contactId: c.id });
+  };
+  const sel = (label, waarde, opties, veld, leeg) => (
+    <div className="tv-veld"><label>{label}</label>
+      <select value={waarde ?? ''} onChange={(e) => wijzig({ [veld]: e.target.value === '' ? null : +e.target.value })}>
+        {leeg && <option value="">{leeg}</option>}
+        {opties.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select></div>);
+  return (
+    <Card title="Gegevens" icon={Settings}>
+      <div className="tv-veld"><label>Klant</label>
+        <div className="btns" style={{ margin: 0 }}><button type="button" className="tv-open" style={{ flex: 1 }} onClick={() => openBedrijf(t.companyId)} title="Bedrijf openen: gegevens, contactpersonen, contracten">{t.company}</button><Btn s onClick={() => setKlantZoek(true)} title="Het ticket staat bij de verkeerde klant">Wijzigen</Btn></div></div>
+      {klantZoek && <KlantWijzigen t={t} wijzig={wijzig} sluit={() => setKlantZoek(false)} />}
+      <div className="tv-veld"><label>Contactpersoon</label>
+        <div className="btns" style={{ margin: 0 }}>
+          <select value={t.contactId ?? ''} onChange={(e) => wijzig({ contactId: e.target.value ? +e.target.value : null })} style={{ flex: 1, minWidth: 0 }}>
+            <option value="">Geen contactpersoon</option>
+            {t.contactId && !(contacten || []).some((c) => c.id === t.contactId) && <option value={t.contactId}>{t.contact?.name || 'Huidige'}</option>}
+            {(contacten || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}
+          </select>
+          <Btn s icon={UserPlus} onClick={nieuwContact} title="Nieuwe contactpersoon aanmaken" />
+          {t.contactId && <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres" />}
+        </div>
+        {t.contact && <div className="hint" style={{ margin: '3px 0 0' }}>{[t.contact.mobile, t.contact.phone, t.contact.email].filter(Boolean).join(' · ')}</div>}</div>
+      <div className="tv-veld"><label>Behandelaar</label>
+        <select value={t.assignedId ?? ''} onChange={(e) => e.target.value && wijzig({ assignedId: +e.target.value }, 'Ticket toewijzen...')}>
+          {!t.assignedId && <option value="">Nog niemand</option>}
+          {t.assignedId && !d.resources.some((r) => r.id === t.assignedId) && <option value={t.assignedId}>{t.assigned}</option>}
+          {d.resources.map((r) => <option key={r.id} value={r.id}>{r.name}{r.id === d.me.id ? ' (ik)' : ''}</option>)}
+        </select>
+        {t.assignedId !== d.me.id && <button className="linkknop" onClick={() => wijzig({ assignedId: d.me.id }, 'Oppakken...')}>Zelf oppakken</button>}</div>
+      {sel('Status', t.statusId, d.statuses, 'status')}
+      {sel('Prioriteit', t.priorityId, d.priorities, 'priority')}
+      <div className="tv-veld"><label>Soort</label>
+        <select value={t.kind && t.kind !== 'problem' ? t.kind : ''} onChange={(e) => wijzig({ soort: e.target.value })}>
+          {(!t.kind || t.kind === 'problem') && <option value="" disabled>{t.type || 'Soort'}</option>}
+          {SOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select></div>
+      {sel('Queue', t.queueId, d.queues, 'queueId', 'Geen queue')}
+    </Card>);
+}
+
+function KlantWijzigen({ t, wijzig, sluit }) {
+  const [q, setQ] = useState('');
+  const [lijst, setLijst] = useState([]);
+  const [bedrijf, setBedrijf] = useState(null);
+  const [contacten, setContacten] = useState(null);
+  const tm = useRef(null);
+  const zoek = (v) => {
+    setQ(v); clearTimeout(tm.current);
+    if (v.trim().length < 2) { setLijst([]); return; }
+    tm.current = setTimeout(() => api('sd.bedrijven', { q: v }, { quiet: true }).then((r) => setLijst(r.companies || [])).catch(() => {}), 300);
+  };
+  const kies = (b) => { setBedrijf(b); setContacten(null); api('at.contacten', { companyId: b.id, companyName: b.name }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => setContacten([])); };
+  return (
+    <div className="card" style={{ padding: 10, margin: '0 0 10px', background: 'var(--bg)' }}>
+      {!bedrijf ? <>
+        <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek de juiste klant..." /></div>
+        <div className="list" style={{ maxHeight: 200, marginTop: 6 }}>{lijst.map((b) => <div key={b.id} className="li" onClick={() => kies(b)}><span className="m"><b>{b.name}</b></span></div>)}
+          {!lijst.length && <div className="li empty">Typ minstens twee letters.</div>}</div>
+      </> : <>
+        <div>Nieuwe klant: <b>{bedrijf.name}</b> <button className="linkknop" onClick={() => setBedrijf(null)}>andere</button></div>
+        <label className="f">Contactpersoon bij {bedrijf.name}</label>
+        {!contacten ? <Loading text="Contactpersonen ophalen..." /> : (
+          <div className="list" style={{ maxHeight: 200 }}>
+            <div className="li" onClick={async () => { if (await wijzig({ companyId: bedrijf.id, contactId: null }, 'Klant wijzigen...')) sluit(); }}><span className="m"><b>Geen contactpersoon</b></span></div>
+            {contacten.map((c) => <div key={c.id} className="li" onClick={async () => { if (await wijzig({ companyId: bedrijf.id, contactId: c.id }, 'Klant wijzigen...')) sluit(); }}>
+              <span className="m"><b>{c.name}</b><small>{c.email}</small></span></div>)}
+          </div>)}
+        <div className="hint">Contract en locatie gaan mee naar de nieuwe klant (standaardcontract).</div>
+      </>}
+      <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={sluit}>Annuleren</Btn></div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- acties (rechts), per onderwerp met uitleg
+function Actie({ icon: I, titel, uitleg, onClick, v, children }) {
+  return (
+    <button type="button" className={'tv-actie' + (v === 'p' ? ' p' : '')} onClick={onClick}>
+      <I size={18} /><span><b>{titel}</b><small>{uitleg}</small></span>{children}
+    </button>);
+}
+
+function Groep({ titel, children }) {
+  return <div className="tv-groep"><div className="tv-groep-kop">{titel}</div>{children}</div>;
+}
+
+function Acties({ d, t, omg, klaar }) {
+  const cfg = (omg?.detail || {})[String(t.companyId)] || {};
+  const heeftServer = (omg?.server || []).includes(String(t.companyId));
+  const heeftInstall = (omg?.install || []).includes(String(t.companyId));
+  const tijd = async () => {
+    const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={d.session} />, { wide: true });
+    if (!r) return;
+    const x = await act('sd.tijd', { id: t.id, ...r }, { msg: 'Tijd boeken in Autotask...' });
+    if (x) { toast(`${t.number}: ${x.done.join(', ')}.`, 'g'); klaar(); }
+  };
+  const notitie = async () => {
+    const r = await openModal((close) => <Notitie t={t} close={close} />);
+    if (r && await act('sd.notitie', { id: t.id, ticketNumber: t.number, ...r }, { msg: 'Notitie toevoegen...' })) { toast('Notitie toegevoegd.', 'g'); klaar(); }
+  };
+  const informeer = async () => {
+    const r = await openModal((close) => <Informeren t={t} close={close} />, { wide: true });
+    if (r && await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: r }, { msg: 'E-mail versturen...' })) { toast('Klant geïnformeerd (ook als notitie op het ticket).', 'g'); klaar(); }
+  };
+  const vastleggen = async () => {
+    const r = await openModal((close) => <Vastleggen t={t} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('ig.vastleggen', { ...r, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
+    if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.`, 'g'); klaar(); }
+  };
+  return (
+    <Card title="Wat wil je doen?" icon={CheckCircle2}>
+      <Groep titel="Contact met de klant">
+        <Actie icon={Mail} titel="Klant informeren" uitleg="E-mail aan de contactpersoon (komt ook als notitie op het ticket)" onClick={informeer} />
+        <Actie icon={ContactIcoon} titel="Contactgegevens" uitleg="Telefoon, mobiel, e-mail en adres" onClick={() => contactInfo(t)} />
+        <Actie icon={ListTodo} titel="To-do of terugbelverzoek" uitleg="Voor een collega, met e-mail" onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' }).then(klaar)} />
+        <Actie icon={CalendarPlus} titel="Service call inplannen" uitleg="Afspraak in Autotask en in de Outlook-agenda" onClick={() => serviceCall(t).then(klaar)} />
+      </Groep>
+      <Groep titel="Werken aan het ticket">
+        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" onClick={() => meekijkenTicket(t).then(klaar)} />
+        <Actie icon={StickyNote} titel="Notitie toevoegen" uitleg="Interne notitie in het ticket" onClick={notitie} />
+        <Actie icon={Clock} titel="Tijd boeken" uitleg="Werk buiten de app (bijv. telefoon); de lopende registratie wordt opgenomen" onClick={tijd} />
+        <Actie icon={BookOpen} titel="Oplossing vastleggen" uitleg="Als werkinstructie in IT Glue (wordt eerst nagelezen)" onClick={vastleggen} />
+      </Groep>
+      <Groep titel="Klantomgeving">
+        <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"
+          onClick={() => nieuweGebruiker(t, omg).then(klaar)} />
+        {heeftServer && <Actie icon={Server} titel="Serveraccount aanmaken" uitleg={`Kopie van een bestaande gebruiker op ${cfg.dc}${cfg.domain ? ` (${cfg.domain})` : ''}, via Datto RMM${cfg.auto ? ' (domeincontroller automatisch herkend)' : ''}`} onClick={() => nieuweGebruiker(t, omg, { alleenServer: true }).then(klaar)} />}
+        {heeftInstall && <Actie icon={MonitorDown} titel={cfg.installLabel || 'Computerinstallatie'} uitleg={`Via Datto RMM op een gekozen pc: ${cfg.install.join(', ')}`} onClick={() => computerInstallatie(t, omg).then(klaar)} />}
+        {!heeftServer && !heeftInstall && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}
+      </Groep>
+      <Groep titel="Bestellen">
+        <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
+        <Actie icon={PackagePlus} titel="Voorraad / bestellen" uitleg="Product van de voorraad op het ticket, of laten bestellen" onClick={() => productenOpTicket(t).then(klaar)} />
+      </Groep>
+      <Groep titel="Status en afronden">
+        <div className="btns" style={{ margin: '2px 0 6px' }}>
+          <WachtKnop t={t} onKlaar={klaar} />
+          <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }}
+            title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
+          {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
+        </div>
+        <Actie icon={CheckCircle2} titel="Afronden" uitleg="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice" v="p" onClick={async () => { if (await afrondenTickets([t])) klaar(); }} />
+      </Groep>
+    </Card>);
+}
+
+function Informeren({ t, close }) {
+  const [v, setV] = useState('');
+  return (
+    <>
+      <h3>Klant informeren · {t.number}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}. Antwoorden komen via het servicedeskpostvak in het ticket.</div>
+      {!t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
+      <textarea rows={7} value={v} onChange={(e) => setV(e.target.value)} autoFocus style={{ width: '100%' }} placeholder="Bijv. We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch." />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !t.contactId} onClick={() => close(v.trim())}>Versturen</button></div>
+    </>);
+}
+
+// Nog niets ingericht voor deze klant: servers in Datto tonen en (directie) direct de domeincontroller instellen
+function OmgevingInrichten({ t, omg, directie }) {
+  const [open, setOpen] = useState(false);
+  const [servers, setServers] = useState(null);
+  const [v, setV] = useState({ uid: '', domain: '', template: '', sync: false });
+  useEffect(() => {
+    if (!open) return;
+    api('rmm.siteapparaten', { companyId: t.companyId, companyName: t.company, servers: true }, { quiet: true })
+      .then((r) => { const s = (r.devices || []).filter((x) => /server/i.test(`${x.type} ${x.os}`)); setServers(s); const dc = s.find((x) => /dc|ad\b|domain/i.test(x.name)) || s[0];
+        if (dc) setV((o) => ({ ...o, uid: dc.uid, domain: o.domain || (dc.user && dc.user.includes('\\') ? `${dc.user.split('\\')[0].toLowerCase()}.local` : '') })); })
+      .catch((e) => { toast(e.message, 'e'); setServers([]); });
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bewaar = async () => {
+    const s = servers.find((x) => x.uid === v.uid);
+    if (await act('omg.opslaan', { companyId: t.companyId, name: t.company, server: { deviceUid: s.uid, deviceName: s.name, domain: v.domain.trim(), template: v.template.trim(), sync: v.sync } }, { msg: 'Opslaan...' })) {
+      toast(`Serveraccounts voor ${t.company} ingesteld op ${s.name}.`, 'g'); omgevingenVergeten(); setOpen(false);
+      window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id: t.id, vers: true } }));
+    }
+  };
+  if (!open) {
+    return <div className="hint" style={{ margin: '2px 0 4px' }}>Voor {t.company} zijn nog geen serveraccounts of computerinstallatie ingesteld.
+      {directie ? <> <button className="linkknop" onClick={() => setOpen(true)}>Nu instellen</button></> : ' Vraag de directie dit in te stellen (Instellingen > Datto RMM).'}</div>;
+  }
+  return (
+    <div className="card" style={{ padding: 10, background: 'var(--bg)' }}>
+      <b>Serveraccounts voor {t.company}</b>
+      {!servers ? <Loading text="Servers zoeken in Datto RMM..." /> : !servers.length ? <Msg kind="warn">Geen servers gevonden bij deze klant in Datto RMM (geen serveromgeving, of de site is niet gekoppeld). Computerinstallatie stel je in bij Instellingen &gt; Datto RMM.</Msg> : <>
+        <label className="f">Domeincontroller</label>
+        <select value={v.uid} onChange={(e) => setV({ ...v, uid: e.target.value })}>{servers.map((s) => <option key={s.uid} value={s.uid}>{s.name} ({s.os}{s.online ? '' : ', offline'})</option>)}</select>
+        <div className="row" style={{ gap: 8 }}>
+          <div><label className="f">Domein</label><input value={v.domain} onChange={(e) => setV({ ...v, domain: e.target.value })} placeholder="klant.local" /></div>
+          <div><label className="f">Standaard kopie van (optioneel)</label><input value={v.template} onChange={(e) => setV({ ...v, template: e.target.value })} placeholder="bijv. j.jansen" /></div>
+        </div>
+        <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={v.sync} onChange={(e) => setV({ ...v, sync: e.target.checked })} /><span>Synchroniseert met Microsoft 365 (Entra Connect)</span></label>
+        {!omg?.adComponent && <Msg kind="warn">Kies ook eenmalig het Datto-component 'AD-gebruiker kopieren' bij Instellingen &gt; Datto RMM; anders kan de app de job niet starten.</Msg>}
+        <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} disabled={!v.uid || !v.domain.trim()} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => setOpen(false)}>Annuleren</Btn></div>
+      </>}
+    </div>);
+}
+
+// Licentie besteld voor een nieuwe medewerker: verder met aanmaken
+function LicentieKaart({ t, l, omg }) {
+  if (!l) return null;
+  const nu = l.newUser;
+  if (l.status === 'afgerond' && nu && !l.userCreated && l.qty > 0) {
+    return (
+      <div className="card tv-lic klaar">
+        <KeyRound size={20} />
+        <div style={{ flex: 1 }}><b>De licentie is besteld door {l.doneBy} ({kort(l.doneAt)}). Je kunt {nu.given} {nu.sur} nu aanmaken.</b>
+          <div className="hint" style={{ margin: 0 }}>{l.qty} x {l.product}. De gegevens van de aanvraag zijn al ingevuld.</div></div>
+        <Btn v="p" icon={UserPlus} onClick={() => nieuweGebruiker(t, omg, { vooraf: nu, licId: l.id, besteld: true })}>Gebruiker nu aanmaken</Btn>
+      </div>);
+  }
+  if (l.status === 'afgerond') return null;
+  return (
+    <div className="card tv-lic">
+      <KeyRound size={20} />
+      <div style={{ flex: 1 }}>
+        <b>{l.status === 'open' ? `Licentie aangevraagd door ${l.by}: wacht op de directie` : `${l.pickedBy} is bezig met de bestelling (opgepakt ${kort(l.pickedAt)})`}</b>
+        <div className="hint" style={{ margin: 0 }}>{l.qty > 0 ? '+' : ''}{l.qty} {l.product}{nu ? ` voor ${nu.given} ${nu.sur}` : ''}. {nu ? 'Na de bestelling krijg je een melding en kun je de gebruiker hier aanmaken.' : ''}</div>
+      </div>
+    </div>);
+}

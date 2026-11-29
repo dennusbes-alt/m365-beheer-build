@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, RefreshCw,
   ShieldCheck, Target, ThumbsDown, ThumbsUp, UserCheck, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
+import { openTicket } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
@@ -57,8 +58,15 @@ export function Queue({ level, rol, me, onAfronden }) {
   const triage = async (ids, body, wat) => {
     const r = await act('sd.triage', { ids, ...body }, { msg: `${wat}...` });
     if (r) { toast(r.failed ? `${r.ok} gelukt, ${r.failed} niet: ${r.results.filter((x) => !x.ok).map((x) => x.error).join('; ')}` : `${wat}: ${r.ok} ticket(s).`, r.failed ? 'e' : 'g'); klaar(); }
+    return r;
   };
-  const oppakken = (ids) => mijnId && triage(ids, { resourceId: mijnId, status: inProgress(pl) }, 'Opgepakt');
+  // Oppakken = aan mij + In Progress, en het ticket meteen openen zodat je direct alle acties hebt
+  const oppakken = async (ids) => {
+    if (!mijnId) return;
+    const r = await triage(ids, { resourceId: mijnId, status: inProgress(pl) }, 'Opgepakt');
+    const goed = r && (r.results || []).filter((x) => x.ok).map((x) => x.id);
+    if (r) openTicket((goed && goed[0]) || ids[0]);
+  };
   const toewijzen = (ids, rid) => rid && triage(ids, { resourceId: +rid }, 'Toegewezen');
   const prioriteit = (ids, p) => p && triage(ids, { priority: +p }, 'Prioriteit aangepast');
   const escaleren = async (tickets) => {
@@ -122,7 +130,7 @@ export function Queue({ level, rol, me, onAfronden }) {
           <div key={t.id} className={'sdq-rij' + (t.overdue ? ' laat' : '') + (sel.includes(t.id) ? ' gekozen' : '')}>
             <input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} />}{t.title}</div>
+              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} />}<button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
               <div className="sdq-meta">
                 <span>{t.number}</span><b>{t.company}</b>
                 <span className={(t.isNew || t.unassigned) && t.hours > (d.triageMin || 15) / 60 ? 'rood' : ''}><Clock size={12} /> {duur(t.hours)}</span>
@@ -257,7 +265,7 @@ export function Changes() {
           <div key={t.id} className={'sdq-rij' + (sel.includes(t.id) ? ' gekozen' : '') + (t.myVote != null ? ' grijs' : '')}>
             <input type="checkbox" disabled={t.myVote != null} checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel">{t.title}</div>
+              <div className="sdq-titel"><button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
               <div className="sdq-meta">
                 <span>{t.number}</span><b>{t.company}</b><span>{t.created}</span>
                 <Chip k={/partial|gedeelt/i.test(t.approval) ? 'o' : 'mu'}>{t.approval || 'wacht op besluit'}</Chip>

@@ -68,13 +68,13 @@ def _iso_nu() -> str:
 
 @api('lic.lijst')
 def lic_lijst(c: Ctx, b: dict) -> dict:
-    """Iedereen: eigen aanvragen; directie: alles (open, opgepakt en afgerond in de laatste 30 dagen)."""
+    """Iedereen: alle open en opgepakte aanvragen (met wie) en de eigen afgeronde; directie: alles (laatste 30 dagen)."""
     _zet_auth(c)
     ik = _mail(c)
     grens = datetime.now().timestamp() - 30 * 86400
     lijst = [x for x in _stand(bool(b.get('fresh'))) if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
-    if not is_directie(c.staat):
-        lijst = [x for x in lijst if x.get('byMail') == ik]
+    if not is_directie(c.staat):   # iedereen ziet wat open staat en wie het al oppakt; afgeronde alleen de eigen aanvragen
+        lijst = [x for x in lijst if x.get('status') != 'afgerond' or x.get('byMail') == ik]
     lijst.sort(key=lambda x: ({'open': 0, 'opgepakt': 1}.get(x.get('status'), 2), x.get('at') or ''))
     return {'requests': lijst, 'canOrder': is_directie(c.staat), 'me': ik}
 
@@ -102,6 +102,9 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
          'companyId': int(b['companyId']), 'company': str(b.get('companyName') or '')[:100], 'product': product[:150], 'qty': qty,
          'note': str(b.get('note') or '').strip()[:500], 'ticketId': int(b['ticketId']) if b.get('ticketId') else None,
          'ticketNumber': str(b.get('ticketNumber') or ''), 'status': 'open'}
+    nu_ = b.get('newUser')
+    if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
+        o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
     with _lock:
         lijst = _stand(True)
         lijst.append(o)
@@ -119,6 +122,29 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
             wacht_fout = str(e)
     c.L(f"Licentie aangevraagd: {qty:+d} {product} ({o['company']}).")
     return {'request': o, 'waitError': wacht_fout}
+
+
+def voor_tickets() -> dict:
+    """{ticketId: laatste aanvraag} voor de ticketlijst en het ticketvenster (iedereen ziet of hij al wordt opgepakt en door wie)."""
+    uit = {}
+    for x in sorted(_stand(), key=lambda x: x.get('at') or ''):
+        if x.get('ticketId'):
+            uit[int(x['ticketId'])] = {'id': x['id'], 'status': x.get('status'), 'product': x.get('product'), 'qty': x.get('qty'), 'by': x.get('by'),
+                                       'pickedBy': x.get('pickedBy') or '', 'pickedAt': x.get('pickedAt') or '', 'doneBy': x.get('doneBy') or '',
+                                       'doneAt': x.get('doneAt') or '', 'newUser': x.get('newUser'), 'userCreated': bool(x.get('userCreated'))}
+    return uit
+
+
+@api('lic.gebruiker.klaar')
+def lic_gebruiker_klaar(c: Ctx, b: dict) -> dict:
+    """{id}: de nieuwe gebruiker na de bestelling is aangemaakt (de knop 'Gebruiker aanmaken' verdwijnt)."""
+    _zet_auth(c)
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, str(b.get('id')))
+        o['userCreated'] = True
+        _bewaar(lijst)
+    return {}
 
 
 def _zoek(lijst: list, rid: str) -> dict:

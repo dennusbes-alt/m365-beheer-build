@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarCheck2, CalendarClock, CalendarPlus, CalendarX2, Save } from 'lucide-react';
 import { act, api } from './api.js';
+import MailInrichten from './MailInrichten.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
@@ -55,7 +56,7 @@ function ServiceCall({ t, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Komt in Autotask en in de Outlook-agenda van de collega. Ligt hij in de toekomst, dan gaat het ticket op Gepland. Wordt het ticket afgerond, dan ook de service call.</div>
       {!o ? <Loading text="Collega's ophalen..." /> : <>
         {o.error && <Msg kind="warn">{o.error}</Msg>}
-        {!o.calendar && <Msg kind="warn">De agendakoppeling is nog niet ingericht: de service call komt wel in Autotask, maar nog niet in Outlook (app-beheerder: opzetten_app.py).</Msg>}
+        {!o.calendar && <Msg kind="warn">De agendakoppeling is nog niet ingericht: de service call komt wel in Autotask, maar nog niet in Outlook (directie: Instellingen &gt; Agenda &gt; Nu inrichten).</Msg>}
         {lijst && lijst.length > 0 && (
           <div className="card" style={{ padding: 10, marginBottom: 10 }}>
             <b>Ingepland</b>
@@ -102,8 +103,8 @@ export function AgendaKoppeling() {
   return (
     <Card title="Agenda (service calls)" icon={CalendarClock}>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {d.configured ? <div className="hint" style={{ marginTop: 0 }}>Agendakoppeling actief{d.until ? ` (geheim geldig tot ${d.until.slice(0, 10).split('-').reverse().join('-')})` : ''}.</div>
-        : <Msg kind="warn">Nog niet ingericht. Draai eenmalig <b>opzetten_app.py</b> als Global Administrator: dat geeft de app het recht Calendars.ReadWrite (toepassing) en zet het geheim in de verborgen lijst.</Msg>}
+      <MailInrichten onKlaar={laad} />
+      {d.configured && d.until && <div className="hint" style={{ marginTop: 0 }}>Geheim geldig tot {d.until.slice(0, 10).split('-').reverse().join('-')}.</div>}
       <div className="hint">Standaard komt een service call in de agenda van het e-mailadres van de Autotask-resource. Heeft een (gedeelde) resource meerdere rollen, dan staat elke rol apart: vul daar het adres van de collega in.</div>
       <table style={{ width: '100%' }}><thead><tr><th>Medewerker (rol)</th><th>Agenda</th><th /></tr></thead>
         <tbody>{d.people.map((p) => (

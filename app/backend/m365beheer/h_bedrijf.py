@@ -1,0 +1,293 @@
+"""Bedrijven beheren (startscherm > Klanten, en het bedrijfsvenster vanuit een ticket): alle gegevens per bedrijf.
+
+- Iedereen met een Justdata-login ziet alles: bedrijfsgegevens, contactpersonen, contracten (met diensten en pakketten), open tickets,
+  de Datto RMM-site. Contactpersonen aanmaken/bewerken/(de)activeren mag iedereen (dat hoort bij het servicedeskwerk).
+- Alleen de directie (rechten.DIRECTIE) bewerkt het bedrijf zelf en de contracten: gegevens, status, standaardcontract, einddatum,
+  aantallen van diensten/pakketten (ContractServiceAdjustments, via h_licenties.contract_aanpassen), oude contracten opruimen
+  (status Inactive; Autotask kan contracten niet verwijderen) en de site in Datto RMM aanmaken.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import _zet_auth
+from .rechten import is_directie
+
+log = logging.getLogger('m365beheer')
+MELDING = 'Het bedrijf en de contracten bewerken kan alleen de directie; jij kunt ze wel inzien.'
+BEDRIJF_VELDEN = ['companyName', 'phone', 'fax', 'webAddress', 'address1', 'address2', 'postalCode', 'city', 'state', 'companyNumber', 'taxID',
+                  'additionalAddressInformation']
+CONTACT_VELDEN = ['firstName', 'lastName', 'title', 'emailAddress', 'emailAddress2', 'phone', 'extension', 'mobilePhone', 'alternatePhone', 'roomNumber']
+CONTRACT_VELDEN = ['contractName', 'description', 'startDate', 'endDate', 'contractNumber', 'purchaseOrderNumber', 'setupFee', 'estimatedRevenue', 'estimatedHours']
+
+
+def _eis(c: Ctx) -> None:
+    if not is_directie(c.staat):
+        raise ApiFout(MELDING)
+
+
+def _lab(at, ent: str, veld: str) -> dict:
+    return {str(p['value']): p['label'] for p in at.picklists(ent).get(veld, [])}
+
+
+def _dag(v) -> str:
+    return str(v or '')[:10]
+
+
+@api('bd.lijst')
+def bd_lijst(c: Ctx, b: dict) -> dict:
+    """Bedrijven zoeken (naam), standaard de actieve klanten. Met aantal open tickets niet (te zwaar); dat staat in het venster."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    q = str(b.get('q') or '').strip()
+    f = [{'op': 'eq', 'field': 'isActive', 'value': True}] if not b.get('inactive') else []
+    if q:
+        f.append({'op': 'contains', 'field': 'companyName', 'value': q})
+    r = at.query('Companies', f, ['id', 'companyName', 'companyType', 'phone', 'city', 'isActive', 'webAddress'], 500 if not q else 100)
+    typ = _lab(at, 'Companies', 'companyType')
+    r.sort(key=lambda x: str(x.get('companyName') or '').lower())
+    return {'companies': [{'id': x['id'], 'name': x.get('companyName') or '', 'type': typ.get(str(x.get('companyType')), ''), 'phone': x.get('phone') or '',
+                           'city': x.get('city') or '', 'active': bool(x.get('isActive', True)), 'web': x.get('webAddress') or ''} for x in r],
+            'canEdit': is_directie(c.staat)}
+
+
+def _site(company_id: int, naam: str) -> dict | None:
+    try:
+        from . import h_rmm as R
+        if R._sleutels() is None:
+            return None
+        for s in R._sites().values():
+            cid = s.get('autotaskCompanyId', s.get('psaCompanyId'))
+            if (cid not in (None, '') and int(cid) == int(company_id)) or str(s.get('name') or '').strip().lower() == naam.strip().lower():
+                return {'uid': s.get('uid'), 'name': s.get('name'), 'url': s.get('portalUrl') or '', 'devices': (s.get('devicesStatus') or {}).get('numberOfDevices')}
+    except Exception as e:  # noqa: BLE001
+        log.info('Datto-site bij bedrijf: %s', e)
+        return {'error': str(e)[:150]}
+    return {}
+
+
+@api('bd.detail')
+def bd_detail(c: Ctx, b: dict) -> dict:
+    from . import h_autotask as A
+    from .h_servicedesk import _tickets
+    _zet_auth(c)
+    at = A._at()
+    cid = int(b['id'])
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        fb = ex.submit(lambda: at.req('GET', f'Companies/{cid}').get('item') or {})
+        fc = ex.submit(at.query, 'Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], None, 500)
+        fk = ex.submit(at.query, 'Contracts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], None, 300)
+        ft = ex.submit(lambda: _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 200))
+        bd = fb.result()
+        if not bd:
+            raise ApiFout('Bedrijf niet gevonden.')
+        fs = ex.submit(_site, cid, bd.get('companyName') or '')
+        contacten, contracten = fc.result(), fk.result()
+        try:
+            tickets = ft.result()
+        except ApiFout as e:
+            log.info('Tickets bij bedrijf: %s', e)
+            tickets = []
+        site = fs.result()
+    typ, ctyp, cst = _lab(at, 'Companies', 'companyType'), _lab(at, 'Contracts', 'contractType'), _lab(at, 'Contracts', 'status')
+    vandaag = date.today().isoformat()
+    k = []
+    for x in contracten:
+        st = cst.get(str(x.get('status')), '')
+        eind = _dag(x.get('endDate'))
+        actief = bool(re.fullmatch(r'\s*(active|actief)\s*', st, re.I)) or str(x.get('status')) == '1'
+        k.append({'id': x['id'], 'name': x.get('contractName') or '', 'type': ctyp.get(str(x.get('contractType')), ''), 'status': st, 'active': actief,
+                  'start': _dag(x.get('startDate')), 'end': eind, 'default': bool(x.get('isDefaultContract')),
+                  'old': bool(actief and eind and eind < vandaag), 'number': x.get('contractNumber') or ''})
+    k.sort(key=lambda x: (not x['active'], not x['default'], x['end'] or '9999'), reverse=False)
+    return {'company': {'id': cid, 'active': bool(bd.get('isActive', True)), 'type': typ.get(str(bd.get('companyType')), ''), 'typeId': bd.get('companyType'),
+                        **{v: bd.get(v) or '' for v in BEDRIJF_VELDEN}},
+            'contacts': sorted([{'id': x['id'], 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(), 'active': bool(int(x.get('isActive') or 0)),
+                                 'primary': bool(x.get('primaryContact')), **{v: x.get(v) or '' for v in CONTACT_VELDEN}} for x in contacten],
+                               key=lambda x: (not x['active'], not x['primary'], x['name'].lower())),
+            'contracts': k, 'tickets': tickets[:100], 'site': site, 'types': [{'value': p['value'], 'label': p['label']} for p in at.picklists('Companies').get('companyType', [])],
+            'canEdit': is_directie(c.staat)}
+
+
+@api('bd.opslaan')
+def bd_opslaan(c: Ctx, b: dict) -> dict:
+    """{id, fields: {...}, active?}: bedrijfsgegevens (alleen de directie)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    cid = int(b['id'])
+    oud = at.req('GET', f'Companies/{cid}').get('item') or {}
+    body = {k: str(v).strip() for k, v in (b.get('fields') or {}).items() if k in BEDRIJF_VELDEN and str(v or '').strip() != str(oud.get(k) or '').strip()}
+    if 'companyName' in body and len(body['companyName']) < 2:
+        raise ApiFout('De bedrijfsnaam mag niet leeg zijn.')
+    if b.get('typeId') not in (None, '') and str(b['typeId']) != str(oud.get('companyType')):
+        body['companyType'] = int(b['typeId'])
+    if 'active' in b and bool(b['active']) != bool(oud.get('isActive', True)):
+        body['isActive'] = bool(b['active'])
+    if not body:
+        return {'changed': False}
+    at.req('PATCH', 'Companies', {'id': cid, **body})
+    c.L(f"Bedrijf {oud.get('companyName')}: bijgewerkt ({', '.join(body)}).")
+    return {'changed': True}
+
+
+@api('bd.contact.opslaan')
+def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
+    """{companyId, id?, fields, active?}: contactpersoon wijzigen of aanmaken (iedereen)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    cid = int(b['companyId'])
+    velden = {k: str(v).strip() for k, v in (b.get('fields') or {}).items() if k in CONTACT_VELDEN}
+    if b.get('id'):
+        oud = at.req('GET', f"Contacts/{int(b['id'])}").get('item') or {}
+        body = {k: v for k, v in velden.items() if v != str(oud.get(k) or '').strip()}
+        if 'active' in b and bool(b['active']) != bool(int(oud.get('isActive') or 0)):
+            body['isActive'] = 1 if b['active'] else 0
+        if not body:
+            return {'changed': False}
+        if body.get('firstName') == '' or body.get('lastName') == '':
+            raise ApiFout('Voor- en achternaam mogen niet leeg zijn.')
+        try:
+            at.req('PATCH', f'Companies/{cid}/Contacts', {'id': int(b['id']), **body})
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            at.req('PATCH', 'Contacts', {'id': int(b['id']), **body})
+        c.L(f"Contactpersoon {oud.get('firstName', '')} {oud.get('lastName', '')} bijgewerkt.")
+        return {'changed': True, 'id': int(b['id'])}
+    if not velden.get('firstName') or not velden.get('lastName'):
+        raise ApiFout('Vul voor- en achternaam in.')
+    body = {**{k: v for k, v in velden.items() if v}, 'companyID': cid, 'isActive': 1}
+    try:
+        r = at.req('POST', f'Companies/{cid}/Contacts', body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        r = at.req('POST', 'Contacts', body)
+    c.L(f"Contactpersoon {velden['firstName']} {velden['lastName']} aangemaakt.")
+    return {'changed': True, 'id': r.get('itemId') if isinstance(r, dict) else None}
+
+
+@api('bd.contract')
+def bd_contract(c: Ctx, b: dict) -> dict:
+    """Contract met diensten en pakketten (en de aantallen per eenheid)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    kid = int(b['id'])
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        fk = ex.submit(lambda: at.req('GET', f'Contracts/{kid}').get('item') or {})
+        fs = ex.submit(at.query, 'ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 500)
+        fb = ex.submit(at.query, 'ContractServiceBundles', [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 500)
+        k, ds, ps = fk.result(), fs.result(), fb.result()
+    if not k:
+        raise ApiFout('Contract niet gevonden.')
+    from .h_management import _in
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        fn = ex.submit(_in, at, 'Services', {x.get('serviceID') for x in ds} - {None}, ['id', 'name', 'unitPrice'])
+        fp = ex.submit(_in, at, 'ServiceBundles', {x.get('serviceBundleID') for x in ps} - {None}, ['id', 'name', 'unitPrice'])
+        fu = ex.submit(_eenheden, at, kid)
+        namen = {x['id']: x for x in fn.result()}
+        pnamen = {x['id']: x for x in fp.result()}
+        eenheden = fu.result()
+    ctyp, cst = _lab(at, 'Contracts', 'contractType'), _lab(at, 'Contracts', 'status')
+    return {'contract': {'id': kid, 'companyId': k.get('companyID'), 'type': ctyp.get(str(k.get('contractType')), ''), 'statusId': k.get('status'),
+                         'status': cst.get(str(k.get('status')), ''), 'default': bool(k.get('isDefaultContract')), **{v: k.get(v) if v in ('setupFee', 'estimatedRevenue', 'estimatedHours') else _dag(k.get(v)) if v.endswith('Date') else (k.get(v) or '') for v in CONTRACT_VELDEN}},
+            'services': [{'id': x['id'], 'itemId': x.get('serviceID'), 'kind': 'service', 'name': (namen.get(x.get('serviceID')) or {}).get('name') or f"Dienst {x.get('serviceID')}",
+                          'price': x.get('adjustedPrice') if x.get('adjustedPrice') is not None else x.get('unitPrice'), 'units': eenheden.get(('s', x.get('serviceID'))),
+                          'text': x.get('invoiceDescription') or ''} for x in ds]
+            + [{'id': x['id'], 'itemId': x.get('serviceBundleID'), 'kind': 'bundle', 'name': (pnamen.get(x.get('serviceBundleID')) or {}).get('name') or f"Pakket {x.get('serviceBundleID')}",
+                'price': x.get('adjustedPrice') if x.get('adjustedPrice') is not None else x.get('unitPrice'), 'units': eenheden.get(('b', x.get('serviceBundleID'))),
+                'text': x.get('invoiceDescription') or ''} for x in ps],
+            'statuses': [{'value': p['value'], 'label': p['label']} for p in at.picklists('Contracts').get('status', [])],
+            'canEdit': is_directie(c.staat)}
+
+
+def _eenheden(at, kid: int) -> dict:
+    """Huidig aantal eenheden per dienst/pakket (ContractServiceUnits / ContractServiceBundleUnits van vandaag). Lukt dat niet: leeg."""
+    uit, vandaag = {}, date.today().isoformat()
+    for ent, veld, s in (('ContractServiceUnits', 'serviceID', 's'), ('ContractServiceBundleUnits', 'serviceBundleID', 'b')):
+        try:
+            for u in at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 2000):
+                if _dag(u.get('startDate')) <= vandaag <= (_dag(u.get('endDate')) or '9999'):
+                    sleutel = (s, u.get(veld))
+                    uit[sleutel] = (uit.get(sleutel) or 0) + int(u.get('units') or 0)
+        except ApiFout as e:
+            log.info('%s: %s', ent, str(e)[:120])
+    return uit
+
+
+@api('bd.contract.opslaan')
+def bd_contract_opslaan(c: Ctx, b: dict) -> dict:
+    """{id, fields, status?, default?}: contract wijzigen (alleen de directie)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    kid = int(b['id'])
+    oud = at.req('GET', f'Contracts/{kid}').get('item') or {}
+    body = {}
+    for k, v in (b.get('fields') or {}).items():
+        if k not in CONTRACT_VELDEN:
+            continue
+        if k in ('setupFee', 'estimatedRevenue', 'estimatedHours'):
+            v = float(v or 0)
+            if float(oud.get(k) or 0) != v:
+                body[k] = v
+        elif k.endswith('Date'):
+            if v and _dag(oud.get(k)) != str(v)[:10]:
+                body[k] = f'{str(v)[:10]}T00:00:00Z'
+        elif str(v or '').strip() != str(oud.get(k) or '').strip():
+            body[k] = str(v or '').strip()
+    if b.get('status') not in (None, '') and str(b['status']) != str(oud.get('status')):
+        body['status'] = int(b['status'])
+    if 'default' in b and bool(b['default']) != bool(oud.get('isDefaultContract')):
+        body['isDefaultContract'] = bool(b['default'])
+    if not body:
+        return {'changed': False}
+    at.req('PATCH', 'Contracts', {'id': kid, **body})
+    c.L(f"Contract {oud.get('contractName')}: bijgewerkt ({', '.join(body)}).")
+    return {'changed': True}
+
+
+@api('bd.contract.aantal')
+def bd_contract_aantal(c: Ctx, b: dict) -> dict:
+    """{contractId, kind: service|bundle, itemId, delta}: aantal eenheden plussen/minnen vanaf vandaag (alleen de directie)."""
+    from . import h_autotask as A
+    from .h_licenties import contract_aanpassen
+    _zet_auth(c)
+    _eis(c)
+    delta = int(b.get('delta') or 0)
+    if not delta:
+        raise ApiFout('Vul in hoeveel erbij of eraf.')
+    wat = contract_aanpassen(A._at(), int(b['contractId']), 'bundle' if b.get('kind') == 'bundle' else 'service', int(b['itemId']), delta)
+    c.L(f"Contract {b['contractId']}: {delta:+d} eenheden ({wat}).")
+    return {'result': wat}
+
+
+@api('bd.contracten.opruimen')
+def bd_contracten_opruimen(c: Ctx, b: dict) -> dict:
+    """{ids}: oude contracten op Inactive zetten (Autotask kan contracten niet verwijderen). Alleen de directie."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+    res = []
+    for i in [int(x) for x in b.get('ids') or []]:
+        try:
+            at.req('PATCH', 'Contracts', {'id': i, 'status': inactief, 'isDefaultContract': False})
+            res.append({'id': i, 'ok': True})
+        except ApiFout as e:
+            res.append({'id': i, 'ok': False, 'error': str(e)[:200]})
+    ok = sum(1 for r in res if r['ok'])
+    c.L(f'{ok} oud(e) contract(en) op inactief gezet.')
+    return {'results': res, 'ok': ok, 'failed': len(res) - ok}

@@ -93,6 +93,8 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     lang = langlopend()
     from .h_afvinklijst import heeft_lijst
     lijsten = heeft_lijst([t['id'] for t in r])
+    from .h_licenties import voor_tickets
+    lic = voor_tickets()
     from .h_wachten import statussen as _wachtstatussen
     wacht = {str(w['value']): k for k, w in _wachtstatussen(at).items() if w}   # wachten op leverancier/derde/collega: niet 'te laat'
     uit = []
@@ -107,7 +109,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'assignedId': t.get('assignedResourceID'), 'age': (nu - c).days if c else None,
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
-                    'waiting': wacht.get(str(t.get('status')), ''),
+                    'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten})
     uit.sort(key=lambda x: (not x['overdue'], -(x['age'] or 0)))
     return uit
@@ -232,10 +234,12 @@ def sd_ticket(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Tickettype bij nieuw ticket: %s', e)
     geboekt = True
-    try:
-        A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, 15,
-                     f'Ticket aangemaakt en de vraag vastgelegd: {titel}'[:500], inst)
-    except ApiFout as e:
+    try:   # begin van de ticketregistratie (kwartier; latere acties binnen 20 minuten komen in dezelfde tijdregel)
+        from .h_ticketlog import geopend, voeg
+        if b.get('started'):
+            geopend(t['id'])
+        voeg(t['id'], f'Ticket aangemaakt en de vraag vastgelegd: {titel}'[:500], nummer=t.get('number') or '', wacht=True)
+    except Exception as e:  # noqa: BLE001
         geboekt = False
         log.info('Kwartier boeken bij nieuw ticket: %s', e)
         c.L(f'Let op: het kwartier kon niet worden geboekt ({e}).')
@@ -367,8 +371,7 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         try:
             t = _ticket(at, x['id'])
             tekst = str(x['text']).strip()
-            A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')},
-                         ik, int(x['minutes']), tekst, inst)
+            _handmatig(at, t, ik, int(x['minutes']), tekst, inst)
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
             return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end']}
         except ApiFout as e:
@@ -397,8 +400,8 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
-    A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten, tekst, inst)
-    gedaan = [f'{minuten} minuten geboekt']
+    samen = _handmatig(at, t, ik, minuten, tekst, inst)
+    gedaan = [f'{minuten} minuten geboekt' + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
     if b.get('note'):
         A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst)
         gedaan.append('notitie toegevoegd')
@@ -410,6 +413,26 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     _CACHE.clear()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
     return {'done': gedaan}
+
+
+def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict) -> int:
+    """Handmatige tijdregel. Loopt er een ticketregistratie (acties in de app), dan wordt die opgenomen: één tijdregel vanaf het
+    begin van de sessie, met jouw omschrijving + de acties. Nooit dubbel. Geeft de minuten van de opgenomen sessie terug (0 = geen)."""
+    from . import h_autotask as A
+    from .h_ticketlog import opnemen
+    from datetime import timedelta
+    s = opnemen(t['id'])
+    start = None
+    if s and s.get('start'):
+        start = s['start']
+        if start + timedelta(minutes=minuten) > datetime.now(timezone.utc) + timedelta(minutes=1):
+            start = None   # handmatige tijd langer dan de sessie: gewoon tot nu
+        tekst = f"{tekst}\n\n{s['text']}"
+    elif s and s.get('after'):   # app-tijdregel bleef staan: de handmatige begint erna
+        start = s['after']
+    A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
+                 tekst[:31000], inst, start=start)
+    return int(s['minutes']) if s and s.get('start') else 0
 
 
 def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict) -> str:
@@ -492,7 +515,8 @@ def sd_status(c: Ctx, b: dict) -> dict:
     t = _ticket(at, b['id'])
     at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])})
     _CACHE.clear()
-    c.L(f"Status van ticket {t.get('ticketNumber')} gewijzigd.")
+    lab = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}
+    c.L(f"Status gewijzigd: {lab.get(str(t.get('status')), '-')} -> {lab.get(str(b['status']), b['status'])}.")
     return {}
 
 
