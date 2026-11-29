@@ -1,0 +1,164 @@
+// Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
+import { useEffect, useState } from 'react';
+import { Bot, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, ask, toast } from './overlays.jsx';
+import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
+import AutotaskInstellingen from './Autotask.jsx';
+import { Inrichting, RmmKoppeling } from './ServicedeskL.jsx';
+import { AgendaKoppeling } from './Planning.jsx';
+import { Instellingen as SdInstellingen, KennisLog, MailInstellingen, UrenInstellingen } from './Servicedesk.jsx';
+import { BackupKoppelingen } from './Backup.jsx';
+import { DmarcKoppeling } from './Dmarc.jsx';
+
+const DELEN = [
+  ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
+  ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck],
+];
+
+export default function Instellingen({ klanten }) {
+  const [deel, setDeel] = useState(() => { try { return localStorage.getItem('inst.deel') || 'autotask'; } catch { return 'autotask'; } });
+  const kies = (d) => { setDeel(d); try { localStorage.setItem('inst.deel', d); } catch { /* geen opslag */ } };
+  return (
+    <div className="klanten breed">
+      <h2 style={{ margin: '0 0 4px' }}>Instellingen</h2>
+      <div className="hint" style={{ margin: '0 0 12px' }}>Koppelingen en instellingen voor iedereen bij Justdata. Alleen de directie kan dit zien en wijzigen.</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '230px 1fr', gap: 16, alignItems: 'start' }}>
+        <div className="card" style={{ padding: 6, position: 'sticky', top: 8 }}>
+          {DELEN.map(([k, l, I]) => (
+            <button key={k} type="button" onClick={() => kies(k)} className="li" style={{ width: '100%', border: 0, gap: 8, cursor: 'pointer', borderRadius: 8, justifyContent: 'flex-start', textAlign: 'left',
+              background: deel === k ? '#e6f3fa' : 'transparent', color: deel === k ? '#003f6b' : '#323841', fontWeight: deel === k ? 700 : 400 }}>
+              <I size={16} />{l}</button>))}
+        </div>
+        <div style={{ minWidth: 0 }}>
+          {deel === 'autotask' ? <AutotaskInstellingen klanten={klanten} />
+            : deel === 'servicedesk' ? <><Inrichting /><div style={{ height: 14 }} /><UrenInstellingen /></>
+              : deel === 'rmm' ? <><RmmKoppeling /><div style={{ height: 14 }} /><Omgevingen /></>
+                : deel === 'kennis' ? <><SdOpties /><div style={{ height: 14 }} /><KennisLog /></>
+                  : deel === 'mail' ? <MailInstellingen />
+                    : deel === 'agenda' ? <AgendaKoppeling />
+                      : deel === 'backup' ? <BackupKoppelingen />
+                        : <DmarcKoppeling />}
+        </div>
+      </div>
+    </div>);
+}
+
+// IT Glue, AI en tweede lijn (bestaand blok uit de servicedesk; heeft de servicedeskopties nodig)
+function SdOpties() {
+  const [o, setO] = useState(null);
+  const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message }));
+  useEffect(() => { laad(); }, []);
+  if (!o) return <Loading />;
+  if (o.error) return <Msg kind="warn">{o.error}</Msg>;
+  return <SdInstellingen o={o} onKlaar={laad} />;
+}
+
+// ================================================================ Datto RMM: componenten en klantomgevingen
+function Omgevingen() {
+  const [d, setD] = useState(null);
+  const [comps, setComps] = useState(null);
+  const [bewerk, setBewerk] = useState(null);
+  const laad = () => api('omg.instellingen', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => {
+    laad();
+    api('rmm.componenten', {}, { quiet: true }).then((r) => setComps(r.components)).catch((e) => setComps({ error: e.message }));
+  }, []);
+  if (!d) return <Loading text="Klantomgevingen ophalen..." />;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const ad = d.components?.adKopie;
+  const zetAd = async (uid) => {
+    const k = (comps || []).find((x) => x.uid === uid);
+    const r = await act('omg.componenten.set', { adKopie: k ? { uid: k.uid, name: k.name } : null }, { msg: 'Opslaan...' });
+    if (r) { setD({ ...d, components: r.components }); toast('Opgeslagen.', 'g'); }
+  };
+  const lijst = Object.entries(d.customers || {}).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+  return (
+    <>
+      <Card title="Component voor servergebruikers" icon={Server}>
+        <div className="hint" style={{ marginTop: 0 }}>Het Datto-component dat een AD-gebruiker kopieert op de domeincontroller. Maak het één keer aan in Datto RMM
+          (Components &gt; New &gt; PowerShell) met het script <b>app\server\datto\AD-gebruiker-kopieren.ps1</b> (ook in Scripts\Datto) en de variabelen TemplateUser, FirstName, LastName,
+          SamAccountName, Password, UpnSuffix, DisplayName en ChangeAtLogon.</div>
+        {Array.isArray(comps) ? (
+          <select value={ad?.uid || ''} onChange={(e) => zetAd(e.target.value)} style={{ minWidth: 320, width: 'auto' }}>
+            <option value="">Kies het component...</option>{comps.map((k) => <option key={k.uid} value={k.uid}>{k.name}</option>)}</select>)
+          : comps?.error ? <Msg kind="warn">{comps.error}</Msg> : <Loading text="Componenten ophalen uit Datto RMM..." />}
+        {ad && Array.isArray(comps) && (() => { const k = comps.find((x) => x.uid === ad.uid); const mis = k ? ['TemplateUser', 'FirstName', 'LastName', 'SamAccountName', 'Password', 'UpnSuffix'].filter((v) => !(k.variables || []).includes(v)) : [];
+          return mis.length ? <Msg kind="warn">Dit component mist de variabele(n): {mis.join(', ')}.</Msg> : null; })()}
+      </Card>
+      <div style={{ height: 14 }} />
+      <Card title="Klantomgevingen" icon={MonitorSmartphone} right={<Btn s v="p" icon={Plus} onClick={() => setBewerk({ nieuw: true })}>Klant toevoegen</Btn>}>
+        <div className="hint" style={{ marginTop: 0 }}>Per klant: de domeincontroller voor <b>servergebruikers</b> (knop Nieuwe gebruiker bij een ticket) en de
+          onderdelen van de <b>computerinstallatie</b> (bijv. Coligo, Office en een printerscript).</div>
+        {bewerk && <KlantBewerken x={bewerk} comps={Array.isArray(comps) ? comps : []} onKlaar={(r) => { setBewerk(null); if (r) setD({ ...d, customers: r.customers }); }} />}
+        {!lijst.length && !bewerk && <div className="hint">Nog geen klanten ingesteld.</div>}
+        <div className="list" style={{ marginTop: 6 }}>{lijst.map(([cid, x]) => (
+          <div key={cid} className="li" style={{ cursor: 'default', alignItems: 'flex-start' }}>
+            <span className="m"><b>{x.name}</b>
+              <small style={{ display: 'block' }}>{x.server?.deviceUid ? `Servergebruikers: ${x.server.deviceName} · ${x.server.domain}${x.server.template ? ` · kopie van ${x.server.template}` : ''}${x.server.sync ? ' · Entra Connect' : ''}` : 'Geen servergebruikers'}</small>
+              <small style={{ display: 'block' }}>{x.install?.components?.length ? `${x.install.label}: ${x.install.components.map((k) => k.name).join(', ')}` : 'Geen computerinstallatie'}</small></span>
+            <span className="btns" style={{ margin: 0 }}><Btn s icon={Pencil} onClick={() => setBewerk({ companyId: +cid, ...x })}>Wijzigen</Btn>
+              <Btn s icon={Trash2} onClick={async () => { if (await ask(`Instellingen van ${x.name} verwijderen?`, 'Verwijderen', true)) { const r = await act('omg.opslaan', { companyId: +cid, remove: true }); if (r) setD({ ...d, customers: r.customers }); } }} /></span>
+          </div>))}</div>
+      </Card>
+    </>);
+}
+
+function KlantBewerken({ x, comps, onKlaar }) {
+  const [klant, setKlant] = useState(x.nieuw ? null : { id: x.companyId, name: x.name });
+  const [zoek, setZoek] = useState('');
+  const [gevonden, setGevonden] = useState(null);
+  const [apparaten, setApparaten] = useState(null);
+  const [s, setS] = useState({ deviceUid: x.server?.deviceUid || '', deviceName: x.server?.deviceName || '', domain: x.server?.domain || '', template: x.server?.template || '', sync: !!x.server?.sync });
+  const [inst, setInst] = useState({ label: x.install?.label || 'Computerinstallatie', components: x.install?.components || [] });
+  const [filter, setFilter] = useState('');
+  useEffect(() => {
+    if (zoek.trim().length < 2) { setGevonden(null); return undefined; }
+    const t = setTimeout(() => api('sd.bedrijven', { q: zoek.trim() }, { quiet: true }).then((r) => setGevonden(r.companies)).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [zoek]);
+  useEffect(() => {
+    if (!klant) return;
+    setApparaten(null);
+    api('rmm.siteapparaten', { companyId: klant.id, companyName: klant.name, servers: true }, { quiet: true }).then((r) => setApparaten(r.devices)).catch(() => setApparaten([]));
+  }, [klant]);
+  const opslaan = async () => {
+    const r = await act('omg.opslaan', { companyId: klant.id, name: klant.name, server: s.deviceUid ? s : {}, install: inst }, { msg: 'Opslaan...' });
+    if (r) { toast('Opgeslagen.', 'g'); onKlaar(r); }
+  };
+  const aan = new Set(inst.components.map((k) => k.uid));
+  const zichtComps = comps.filter((k) => !filter.trim() || k.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  return (
+    <div className="card" style={{ padding: 12, margin: '8px 0', border: '1px solid #cfe3ef' }}>
+      <label className="f">Klant (Autotask-bedrijf)</label>
+      {klant ? <div className="btns" style={{ alignItems: 'center', margin: 0 }}><b>{klant.name}</b>{x.nieuw && <button className="linkknop" onClick={() => setKlant(null)}>andere klant</button>}</div> : <>
+        <div className="ts-zoek"><Search size={14} /><input autoFocus value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoek het bedrijf..." /></div>
+        {gevonden && <div className="list" style={{ maxHeight: 180 }}>{gevonden.map((b) => <div key={b.id} className="li" onClick={() => { setKlant(b); setGevonden(null); }}><b>{b.name}</b></div>)}</div>}</>}
+      {klant && <>
+        <h4 style={{ margin: '14px 0 4px' }}><Server size={14} /> Servergebruikers</h4>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div><label className="f">Domeincontroller (Datto-apparaat)</label>
+            {!apparaten ? <Loading text="Apparaten ophalen..." /> : (
+              <select value={s.deviceUid} onChange={(e) => { const a = apparaten.find((y) => y.uid === e.target.value); setS({ ...s, deviceUid: e.target.value, deviceName: a?.name || '' }); }} style={{ minWidth: 240 }}>
+                <option value="">Geen (geen servergebruikers)</option>
+                {apparaten.map((a) => <option key={a.uid} value={a.uid}>{a.name}{a.os ? ` · ${a.os}` : ''}</option>)}</select>)}</div>
+          <div><label className="f">AD-domein</label><input value={s.domain} onChange={(e) => setS({ ...s, domain: e.target.value })} placeholder="bijv. klant.local" style={{ width: 200 }} /></div>
+          <div><label className="f">Standaard kopie van (optioneel)</label><input value={s.template} onChange={(e) => setS({ ...s, template: e.target.value })} placeholder="bijv. sjabloon.gebruiker" style={{ width: 200 }} /></div>
+        </div>
+        <Check checked={s.sync} onChange={(v) => setS({ ...s, sync: v })}>Deze klant synchroniseert AD naar Microsoft 365 (Entra Connect): dan geen apart cloudaccount aanmaken</Check>
+        <h4 style={{ margin: '14px 0 4px' }}><MonitorSmartphone size={14} /> Computerinstallatie</h4>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div><label className="f">Naam van de knop</label><input value={inst.label} onChange={(e) => setInst({ ...inst, label: e.target.value })} style={{ width: 220 }} /></div>
+          <div style={{ flex: 1, minWidth: 200 }}><label className="f">Componenten (in deze volgorde)</label><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Zoek component..." style={{ width: '100%' }} /></div>
+        </div>
+        {inst.components.length > 0 && <div className="btns" style={{ margin: '6px 0' }}>{inst.components.map((k, i) => <Chip key={k.uid} k="g">{i + 1}. {k.name}</Chip>)}</div>}
+        <div className="list" style={{ maxHeight: 200 }}>{zichtComps.map((k) => (
+          <label key={k.uid} className="li" style={{ cursor: 'pointer' }}><input type="checkbox" checked={aan.has(k.uid)}
+            onChange={(e) => setInst({ ...inst, components: e.target.checked ? [...inst.components, { uid: k.uid, name: k.name }] : inst.components.filter((y) => y.uid !== k.uid) })} />
+            <span className="m"><b>{k.name}</b>{k.description && <small>{k.description}</small>}</span></label>))}
+          {!comps.length && <div className="li empty">Geen componenten gevonden (is Datto RMM gekoppeld?).</div>}</div>
+      </>}
+      <div className="foot"><button className="btn" onClick={() => onKlaar(null)}>Annuleren</button><button className="btn p" disabled={!klant} onClick={opslaan}><Save size={14} /> Opslaan</button></div>
+    </div>);
+}

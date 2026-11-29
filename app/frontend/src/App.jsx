@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
-  ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo,
+  ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, ping, setTenant } from './api.js';
@@ -24,7 +24,8 @@ import Voorraad from './Voorraad.jsx';
 import Documentatie from './Documentatie.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
 import { useMeldingen } from './ServicedeskL.jsx';
-import AutotaskInstellingen, { TicketBalk } from './Autotask.jsx';
+import { TicketBalk } from './Autotask.jsx';
+import Instellingen from './Instellingen.jsx';
 
 // Schermen worden apart geladen (snellere start) en direct na het kiezen van een klant op de achtergrond voorgeladen
 const VIEW_IMPORTS = [
@@ -301,6 +302,23 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     return true;
   }, [info]);
 
+  // Vanuit een ticket (Nieuwe gebruiker): klant openen, de ticketbalk aan het ticket koppelen en Nieuwe gebruiker ingevuld openen
+  useEffect(() => {
+    const naar = async (e) => {
+      const x = e.detail || {};
+      const r = await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}));
+      const k = r.tid && (klanten || []).find((y) => y.id === r.tid);
+      if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
+      doorgeven.nieuweGebruiker = x.user;
+      if (!await kies(k)) return;
+      if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id });
+      setView('nieuw');
+      setFase('app');
+    };
+    window.addEventListener('jd-m365-nieuw', naar);
+    return () => window.removeEventListener('jd-m365-nieuw', naar);
+  }, [klanten, kies]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Exchange wordt na het openen op de achtergrond gecontroleerd: status ophalen zodra die bekend is
   useEffect(() => {
     // Niet verbonden: elke 20 s opnieuw (de backend probeert de verbinding dan zelf te herstellen)
@@ -372,7 +390,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   // Zoekbalk bovenin: schermen van de klant (alleen als er een klant open is), tabbladen van het startscherm, klanten, gegevens, tickets
   const starttabs = [['technisch', 'Microsoft 365 beheer (klantenoverzicht)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
     ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []),
-    ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['autotask', 'Autotask', Ticket]] : [])];
+    ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])];
   // Bel bovenin: nieuwe tickets in de servicedeskqueue die nog niemand heeft opgepakt (triage)
   const naarL1 = () => { zetTab('servicedesk', 'l1'); try { localStorage.setItem('sd.tab', 'l1'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
   // Sales: producten die besteld moeten worden (bestellijst Voorraad)
@@ -400,7 +418,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { technisch: true, servicedesk: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, autotask: justdata && directie };
+  const startMag = { technisch: true, servicedesk: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -434,7 +452,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
-            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['autotask', 'Autotask', Ticket]] : [])]} />
+            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
           </div>
           {!klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
@@ -446,7 +464,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'projecten' && justdata ? <Projecten key={projectGen} />
             : eerste === 'voorraad' && justdata ? <Voorraad />
             : eerste === 'sales' && justdata && sales ? <Sales beheerder={appBeheer} onVoorraad={() => setEerste('voorraad')} onProject={(id) => { doorgeven.project = id; setProjectGen((g) => g + 1); setEerste('projecten'); }} />
-            : eerste === 'autotask' && justdata && directie ? <AutotaskInstellingen klanten={klanten} />
+            : eerste === 'instellingen' && justdata && directie ? <Instellingen klanten={klanten} />
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}
                 onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} />}
         </div>

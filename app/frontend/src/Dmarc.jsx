@@ -66,7 +66,7 @@ export default function Dmarc() {
 
   if (!d) return <div className="klanten"><Loading text="E-mailbeveiliging openen..." /></div>;
   if (!d.configured || instellen) {
-    if (!d.admin) return <div className="klanten"><Msg kind="info">E-mailbeveiliging is nog niet gekoppeld aan EasyDMARC. De app-beheerder stelt dit één keer in voor iedereen.</Msg></div>;
+    if (!d.admin || !instellen) return <div className="klanten"><Msg kind="info">E-mailbeveiliging is nog niet gekoppeld aan EasyDMARC. De directie koppelt dit bij Instellingen &gt; E-mailbeveiliging.</Msg></div>;
     return <div className="klanten"><Koppeling ingesteld={d.configured} onKlaar={() => { setInstellen(false); laad(true); }} onTerug={d.configured ? () => setInstellen(false) : null} /></div>;
   }
   const alle = d.orgs || [];
@@ -92,7 +92,6 @@ export default function Dmarc() {
           <select value={dagen} onChange={(e) => { setDagen(+e.target.value); laad(true, +e.target.value); }} style={{ width: 'auto' }}>
             {[7, 30, 90].map((n) => <option key={n} value={n}>Laatste {n} dagen</option>)}</select>
           <Btn s onClick={export_}>CSV</Btn>
-          {d.admin && <Btn s icon={Settings} onClick={() => setInstellen(true)}>Koppeling</Btn>}
           <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn>
         </div>
       </div>
@@ -181,6 +180,14 @@ function Domein({ x, dagen }) {
         </div>)}
     </div>
   );
+}
+
+// Instellingen > E-mailbeveiliging
+export function DmarcKoppeling() {
+  const [d, setD] = useState(null);
+  const laad = () => api('dm.status', {}, { quiet: true }).then(setD).catch(() => setD({}));
+  useEffect(() => { laad(); }, []);
+  return d ? <Koppeling ingesteld={!!d.configured} onKlaar={laad} onTerug={null} /> : <Loading text="Koppeling ophalen..." />;
 }
 
 function Koppeling({ ingesteld, onKlaar, onTerug }) {

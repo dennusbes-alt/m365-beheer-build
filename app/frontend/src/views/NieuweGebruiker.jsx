@@ -111,9 +111,12 @@ export default function NieuweGebruiker() {
 
 function Een({ info, props, gemeen, kopieer, reset }) {
   const app = useApp();
-  const [f, setF] = useState(LEEG);
+  // Vanuit een ticket (Nieuwe gebruiker): naam, functie, mobiel en eventueel hetzelfde tijdelijke wachtwoord als de servergebruiker
+  const [vooraf] = useState(() => { const x = doorgeven.nieuweGebruiker; delete doorgeven.nieuweGebruiker; return x || null; });
+  const [f, setF] = useState(() => (vooraf ? { ...LEEG, given: vooraf.given || '', sur: vooraf.sur || '', name: [vooraf.given, vooraf.sur].filter(Boolean).join(' '),
+    alias: aliasVan(vooraf.given, vooraf.sur), title: vooraf.title || '', mobile: vooraf.mobile || '' } : LEEG));
   const [dom, setDom] = useState(info.defaultDomain);
-  const [pw, setPw] = useState(genPw);
+  const [pw, setPw] = useState(() => (vooraf && vooraf.pw) || genPw());
   const [hand, setHand] = useState({ name: false, alias: false });
   const [res, setRes] = useState(null);
   const zet = (k) => (v) => setF((x) => {

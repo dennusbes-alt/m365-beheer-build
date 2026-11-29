@@ -110,8 +110,8 @@ export default function Backup() {
 
   if (!keys || !d) return <div className="klanten"><Loading text="Back-up openen..." /></div>;
   const geenSleutels = !keys.some((k) => k.set);
-  if (geenSleutels && !admin) return <div className="klanten"><Msg kind="info">Het back-upoverzicht is nog niet gekoppeld aan Datto of Unitrends. De app-beheerder stelt dit één keer in voor iedereen.</Msg></div>;
-  if (geenSleutels || (instellen && admin)) return <div className="klanten"><Instellen keys={keys} onKlaar={() => { setInstellen(false); laadKeys(); laad(true); }} onTerug={geenSleutels ? null : () => setInstellen(false)} /></div>;
+  if (geenSleutels) return <div className="klanten"><Msg kind="info">Het back-upoverzicht is nog niet gekoppeld aan Datto of Unitrends. De directie koppelt dit bij Instellingen &gt; Back-up.</Msg></div>;
+  if (instellen && admin) return <div className="klanten"><Instellen keys={keys} onKlaar={() => { setInstellen(false); laadKeys(); laad(true); }} onTerug={geenSleutels ? null : () => setInstellen(false)} /></div>;
 
   const klanten = d.customers;
   const vandaagGedaan = (k) => laatste[sleutel(k.name)] && new Date(laatste[sleutel(k.name)].at).toDateString() === vandaagStr();
@@ -162,7 +162,6 @@ export default function Backup() {
           {kies.length > 0 && <><Btn v="p" icon={ClipboardCheck} onClick={() => afvinken(kies)}>{kies.length} afvinken (OK)</Btn>
             <Btn s onClick={() => afvinken(kies, true)}>Met afwijking...</Btn></>}
           <Btn s onClick={export_}>CSV</Btn>
-          {admin && <Btn s icon={Settings} onClick={() => setInstellen(true)}>Koppelingen</Btn>}
           <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn>
         </div>
       </div>
@@ -268,6 +267,14 @@ function Afvinken({ namen, close }) {
         <button className="btn p" onClick={() => close({ result: uitkomst, note })}>Afvinken</button></div>
     </>
   );
+}
+
+// Instellingen > Back-up: de koppelingen (Datto, Unitrends) los van het overzicht
+export function BackupKoppelingen() {
+  const [keys, setKeys] = useState(null);
+  const laad = () => api('bk.keys.status', {}, { quiet: true }).then((x) => setKeys(x.sources)).catch(() => setKeys([]));
+  useEffect(() => { laad(); }, []);
+  return keys ? <Instellen keys={keys} onKlaar={laad} onTerug={null} /> : <Loading text="Koppelingen ophalen..." />;
 }
 
 function Instellen({ keys, onKlaar, onTerug }) {

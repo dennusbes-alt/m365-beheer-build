@@ -17,7 +17,7 @@ except ImportError:   # pragma: no cover
 
 # Koppelingen die alleen voor Justdata zijn (Datto, Unitrends/UniView, Autotask, EasyDMARC en de afvinklijst):
 # alleen bruikbaar als de ingelogde Microsoft-account thuishoort in de Justdata-tenant.
-JUSTDATA_ACTIES = ('bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.')
+JUSTDATA_ACTIES = ('bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.')
 JUSTDATA_MELDING = ('Back-up, e-mailbeveiliging en Autotask zijn alleen beschikbaar als je inlogt met een Justdata-account.')
 
 
@@ -41,13 +41,14 @@ BEHEERDERS = {
 
 
 def is_beheerder(staat) -> bool:
+    """Instellingen en alle koppelingen (startscherm > Instellingen): sinds v2.48 de vier van DIRECTIE (DIRECTIE staat hieronder)."""
     if not is_justdata(staat):
         return False
     try:
         mail = str((staat.auth.account or {}).get('username') or '').strip().lower()
     except Exception:  # noqa: BLE001
         return False
-    return bool(mail) and hashlib.sha256(mail.encode('utf-8')).hexdigest() in BEHEERDERS
+    return bool(mail) and hashlib.sha256(mail.encode('utf-8')).hexdigest() in DIRECTIE
 
 
 # Directie: alleen deze logins zien het tabblad Management (alle mg.-acties). Ook hier alleen SHA-256 van het adres.
@@ -113,7 +114,7 @@ def eis_autotask(c: Ctx) -> None:
 
 def eis_beheerder(c: Ctx) -> None:
     if not is_beheerder(c.staat):
-        raise ApiFout('Alleen de app-beheerder mag koppelingen en instellingen wijzigen.')
+        raise ApiFout('Instellingen en koppelingen zijn alleen voor de directie.')
 
 
 @api('app.rol')

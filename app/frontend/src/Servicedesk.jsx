@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, BarChart3, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { ArrowUpFromLine, BarChart3, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, Tabs } from './ui.jsx';
@@ -14,6 +14,7 @@ import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtChip, WachtKnop } from './Wachten.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
 import Licenties, { licentieAanvragen } from './Licenties.jsx';
+import { computerInstallatie, nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
 import { doorgeven } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
@@ -43,8 +44,7 @@ export default function Servicedesk() {
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
     ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
-    ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : []),
-    ...(o.admin ? [['instellingen', 'Instellingen', Settings]] : [])];
+    ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
   const standaard = rol.niveau === 'l2' ? 'l2' : rol.ingericht ? 'l1' : 'nieuw';
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
@@ -67,8 +67,7 @@ export default function Servicedesk() {
                     : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />
                       : actief === 'monitor' ? <Monitoring />
-                        : actief === 'instellingen' && o.admin ? <><Inrichting /><RmmKoppeling /><div style={{ height: 14 }} /><AgendaKoppeling /><div style={{ height: 14 }} /><MailInstellingen /><div style={{ height: 14 }} /><UrenInstellingen /><div style={{ height: 14 }} /><KennisLog /><div style={{ height: 14 }} /><Instellingen o={o} onKlaar={laad} /></>
-                          : <NieuwTicket o={o} itglue={o.itglue} />}
+                        : <NieuwTicket o={o} itglue={o.itglue} />}
           </div>
         </>)}
     </div>);
@@ -243,7 +242,7 @@ function KennisUitleg({ k, t, close }) {
 }
 
 // Servicedesk > Instellingen: contracturen per collega (timesheet)
-function UrenInstellingen() {
+export function UrenInstellingen() {
   const [d, setD] = useState(null);
   const [v, setV] = useState({ mail: '', hours: '' });
   useEffect(() => { api('ts.uren', {}, { quiet: true }).then(setD).catch(() => setD(null)); }, []);
@@ -260,7 +259,7 @@ function UrenInstellingen() {
 }
 
 // Servicedesk > Instellingen: e-mail (bestelmeldingen aan sales, kopie/antwoordadres bij berichten aan klanten)
-function MailInstellingen() {
+export function MailInstellingen() {
   const [d, setD] = useState(null);
   const [v, setV] = useState({ bestelTo: '', klantCc: '' });
   useEffect(() => { api('mail.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ bestelTo: r.bestelTo, klantCc: r.klantCc }); }).catch((e) => setD({ error: e.message })); }, []);
@@ -281,7 +280,7 @@ function MailInstellingen() {
 }
 
 // Servicedesk > Instellingen: wat de automatische kennisopbouw met afgeronde tickets deed (alles gelogd)
-function KennisLog() {
+export function KennisLog() {
   const [d, setD] = useState(null);
   useEffect(() => { api('kennis.log', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, entries: [] })); }, []);
   if (!d) return null;
@@ -318,6 +317,8 @@ function Kennis({ lijst, compact, t }) {
 
 // ---------------------------------------------------------------- Mijn tickets
 function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }) {
+  const omg = useOmgevingen();
+  const omgK = (omg?.detail || {})[String(t.companyId)];
   const [uit, setUit] = useState(false);
   const afronden = async () => { if (await afrondenTickets([t])) onGewijzigd && onGewijzigd(); };
   const [advies, setAdvies] = useState(null);   // null = dicht, 'laden', of het advies
@@ -364,11 +365,13 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
           <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
           <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
+          <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
+          {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => computerInstallatie(t, omg)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
           <WachtKnop t={t} onKlaar={onGewijzigd} />
           <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
           <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
-          <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Product uit de voorraad op dit ticket (of laten bestellen)">Product</Btn>
+          <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Zoek in de voorraad, zet een product op dit ticket of laat het bestellen">Voorraad / bestellen</Btn>
           {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
           <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
           <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de tijd wordt geboekt">Meekijken</Btn>
@@ -609,7 +612,7 @@ function EersteLijn({ admin, itglue, ai, naarInstellingen }) {
   };
   useEffect(() => { laad(false); return () => clearTimeout(timer.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Tickets van de tweede lijn nalopen..." />;
-  if (d.needSetup) return <Msg kind="info">Stel eerst in wie bij de tweede lijn hoort. {admin ? <button className="linkknop" onClick={naarInstellingen}>Tweede lijn instellen</button> : 'Dat doet de app-beheerder.'}</Msg>;
+  if (d.needSetup) return <Msg kind="info">Stel eerst in wie bij de tweede lijn hoort. {admin ? 'Dat doet de directie bij Instellingen > IT Glue, AI en tweede lijn.' : 'Dat doet de directie bij Instellingen.'}</Msg>;
   return (
     <>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -618,7 +621,7 @@ function EersteLijn({ admin, itglue, ai, naarInstellingen }) {
         <div className="hint" style={{ margin: 0 }}>{d.tickets.length} van {d.checked} open tickets bij de tweede lijn (of zonder behandelaar) kan de eerste lijn waarschijnlijk zelf oppakken
           {d.ai ? ' (beoordeeld door AI en IT Glue).' : ' (op basis van IT Glue).'} Klik op "Hoe los ik dit op?" voor een stappenplan in gewone taal.
           {d.triageBusy && <b> De AI is de tickets nog aan het beoordelen...</b>}
-          {!d.ai && admin && <> <button className="linkknop" onClick={naarInstellingen}>AI-advies aanzetten</button></>}</div>
+          {!d.ai && admin && <> AI-advies zet je aan bij Instellingen.</>}</div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       </div>
       <div style={{ display: 'grid', gap: 10 }}>{d.tickets.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} eersteLijn onGewijzigd={() => laad(true)} />)}</div>
@@ -627,7 +630,7 @@ function EersteLijn({ admin, itglue, ai, naarInstellingen }) {
 }
 
 // ---------------------------------------------------------------- Instellingen (alleen app-beheerder)
-function Instellingen({ o, onKlaar }) {
+export function Instellingen({ o, onKlaar }) {
   const [sleutel, setSleutel] = useState('');
   const [ig, setIg] = useState(null);
   const [res, setRes] = useState(null);

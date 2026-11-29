@@ -1,0 +1,331 @@
+"""Klantomgevingen en Datto RMM-jobs vanuit een ticket.
+
+- Per klant (Autotask-bedrijf), gedeeld 'klant-omgevingen': servergebruikers (domeincontroller = Datto-apparaat, AD-domein,
+  standaard voorbeeldgebruiker) en computerinstallatie (lijst Datto-componenten die na elkaar op een gekozen apparaat draaien,
+  bijv. Coligo, Office en een printerscript). Instellen alleen in Instellingen (directie).
+- Algemeen (gedeeld 'rmm-componenten'): het Datto-component 'AD-gebruiker kopieren' (script in Scripts/Datto/), dat de app
+  met variabelen start op de domeincontroller: TemplateUser, FirstName, LastName, SamAccountName, Password, UpnSuffix,
+  DisplayName, ChangeAtLogon. Het wachtwoord gaat als variabele mee: Datto toont jobvariabelen in de jobgeschiedenis, daarom
+  altijd 'wachtwoord wijzigen bij eerste aanmelding' en een tijdelijk wachtwoord.
+- Datto RMM API: GET /api/v2/account/components, PUT /api/v2/device/{uid}/quickjob {jobName, jobComponent{componentUid, variables}},
+  GET /api/v2/job/{uid}, GET /api/v2/job/{uid}/results/{deviceUid} (+ /stdout, /stderr).
+NIET getest met een echte Datto-omgeving: controleer bij de eerste job de vorm van de resultaten (logboek 'Datto-job').
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+from datetime import datetime
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import eis_beheerder
+
+log = logging.getLogger('m365beheer')
+_lock = threading.Lock()
+_JOBS: dict[str, dict] = {}   # jobUid -> {device, ticketId, wat, notitie_gedaan}
+_CACHE: dict = {}
+
+
+# ---------------------------------------------------------------- gedeelde instellingen
+def omgevingen(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('klant-omgevingen', 0 if vers else 120)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def componenten_inst(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('rmm-componenten', 0 if vers else 120)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def voor_bedrijf(company) -> dict:
+    return omgevingen().get(str(company)) or {}
+
+
+@api('omg.lijst')
+def omg_lijst(c: Ctx, b: dict) -> dict:
+    """Licht: welke bedrijven hebben servergebruikers en/of computerinstallatie (voor de knoppen bij een ticket)."""
+    _zet_auth(c)
+    o = omgevingen()
+    return {'server': [k for k, v in o.items() if (v.get('server') or {}).get('deviceUid')],
+            'detail': {k: {'domain': (v.get('server') or {}).get('domain', ''), 'template': (v.get('server') or {}).get('template', ''),
+                           'dc': (v.get('server') or {}).get('deviceName', ''), 'sync': bool((v.get('server') or {}).get('sync')),
+                           'install': [x['name'] for x in (v.get('install') or {}).get('components') or []],
+                           'installLabel': (v.get('install') or {}).get('label') or 'Computerinstallatie'} for k, v in o.items()},
+            'install': [k for k, v in o.items() if (v.get('install') or {}).get('components')],
+            'adComponent': bool(componenten_inst().get('adKopie'))}
+
+
+@api('omg.instellingen')
+def omg_instellingen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    eis_beheerder(c)
+    return {'customers': omgevingen(True), 'components': componenten_inst(True)}
+
+
+@api('omg.opslaan')
+def omg_opslaan(c: Ctx, b: dict) -> dict:
+    """{companyId, name, server?: {deviceUid, deviceName, domain, template}, install?: {components: [{uid, name}]}} of {remove: true}."""
+    _zet_auth(c)
+    eis_beheerder(c)
+    cid = str(int(b['companyId']))
+    with _lock:
+        d = omgevingen(True)
+        if b.get('remove'):
+            d.pop(cid, None)
+        else:
+            x = d.get(cid) or {}
+            x['name'] = str(b.get('name') or x.get('name') or '')[:120]
+            if 'server' in b:
+                s = b.get('server') or {}
+                dom = str(s.get('domain') or '').strip().lower()
+                if s.get('deviceUid') and not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', dom):
+                    raise ApiFout('Vul het AD-domein in, bijv. klant.local.')
+                x['server'] = {'deviceUid': str(s.get('deviceUid') or ''), 'deviceName': str(s.get('deviceName') or '')[:100], 'domain': dom,
+                               'template': str(s.get('template') or '').strip()[:64], 'sync': bool(s.get('sync'))} if s.get('deviceUid') else {}
+            if 'install' in b:
+                comps = [{'uid': str(k['uid']), 'name': str(k.get('name') or '')[:120]} for k in ((b.get('install') or {}).get('components') or []) if k.get('uid')]
+                x['install'] = {'components': comps, 'label': str((b.get('install') or {}).get('label') or 'Computerinstallatie')[:60]} if comps else {}
+            d[cid] = x
+        GEDEELD.schrijf_raw('klant-omgevingen', json.dumps(d))
+        GEDEELD.cache.pop('raw:klant-omgevingen', None)
+    c.L('Klantomgeving opgeslagen.')
+    return {'customers': d}
+
+
+@api('omg.componenten.set')
+def omg_componenten_set(c: Ctx, b: dict) -> dict:
+    """{adKopie: {uid, name}}: het Datto-component voor 'AD-gebruiker kopieren'."""
+    _zet_auth(c)
+    eis_beheerder(c)
+    d = componenten_inst(True)
+    k = b.get('adKopie') or {}
+    d['adKopie'] = {'uid': str(k['uid']), 'name': str(k.get('name') or '')} if k.get('uid') else None
+    GEDEELD.schrijf_raw('rmm-componenten', json.dumps(d))
+    GEDEELD.cache.pop('raw:rmm-componenten', None)
+    c.L('Datto-componenten opgeslagen.')
+    return {'components': d}
+
+
+@api('rmm.componenten')
+def rmm_componenten(c: Ctx, b: dict) -> dict:
+    """Alle componenten uit de Datto-ComStore van het account (naam, uid, variabelen)."""
+    from . import h_rmm as R
+    _zet_auth(c)
+    eis_beheerder(c)
+    item = _CACHE.get('comp')
+    if item and time.time() - item[0] < 300 and not b.get('fresh'):
+        return item[1]
+    ruw = R._alles('/api/v2/account/components', 'components', 20)
+    if ruw:
+        R._log_velden('component', ruw[0])
+    uit = {'components': sorted([{'uid': x.get('uid') or x.get('componentUid') or '', 'name': x.get('name') or '', 'description': (x.get('description') or '')[:200],
+                                  'variables': [v.get('name') for v in (x.get('variables') or []) if v.get('name')]} for x in ruw], key=lambda x: x['name'].lower())}
+    _CACHE['comp'] = (time.time(), uit)
+    return uit
+
+
+@api('rmm.siteapparaten')
+def rmm_siteapparaten(c: Ctx, b: dict) -> dict:
+    """Apparaten van een bedrijf (Datto-site gekoppeld aan het Autotask-bedrijf, anders op naam), voor het kiezen van de DC of een pc."""
+    from . import h_rmm as R
+    _zet_auth(c)
+    company, naam = b.get('companyId'), str(b.get('companyName') or '')
+    lijst = R._apparaten(bool(b.get('fresh')))
+    gekoppeld = []
+    for d in lijst:
+        try:
+            bd = R._bedrijf(d['siteUid'], d['site'])
+        except Exception:  # noqa: BLE001
+            bd = None
+        if bd and company not in (None, '') and int(bd['id']) == int(company):
+            gekoppeld.append(d)
+    if not gekoppeld and naam:
+        plat = re.sub(r'[^a-z0-9]', '', naam.lower())[:12]
+        gekoppeld = [d for d in lijst if plat and plat in re.sub(r'[^a-z0-9]', '', d['site'].lower())]
+    gekoppeld.sort(key=lambda d: (not re.search(r'server', str(d.get('type') or '') + str(d.get('os') or ''), re.I) if b.get('servers') else False,
+                                  not d['online'], d['name'].lower()))
+    return {'devices': [{'uid': d['uid'], 'name': d['name'], 'site': d['site'], 'os': d['os'], 'online': d['online'], 'user': d['user'],
+                         'type': d.get('type') or '', 'lastSeen': R._laatst(d['lastSeen'])} for d in gekoppeld[:400]]}
+
+
+# ---------------------------------------------------------------- jobs
+def _quickjob(device_uid: str, naam: str, comp_uid: str, variabelen: dict) -> dict:
+    from . import h_rmm as R
+    body = {'jobName': naam[:120], 'jobComponent': {'componentUid': comp_uid, 'variables': [{'name': k, 'value': str(v)} for k, v in variabelen.items()]}}
+    r = R._req('PUT', f'/api/v2/device/{device_uid}/quickjob', json=body)
+    job = r.get('job') if isinstance(r, dict) else None
+    job = job or r
+    uid = (job or {}).get('uid') or (job or {}).get('jobUid')
+    if not uid:
+        log.info('Datto-job antwoord zonder uid: %s', str(r)[:300])
+        raise ApiFout('Datto RMM heeft de job niet gestart (geen job-id terug).')
+    log.info('Datto-job gestart: %s op %s (%s)', naam, device_uid, uid)
+    return {'uid': uid, 'name': naam}
+
+
+def _notitie(ticket_id, titel: str, tekst: str) -> None:
+    from . import h_autotask as A
+    try:
+        A._notitie(A._at(), int(ticket_id), titel, tekst, A._instellingen())
+    except ApiFout as e:
+        log.info('Notitie bij Datto-job: %s', e)
+
+
+@api('omg.servergebruiker')
+def omg_servergebruiker(c: Ctx, b: dict) -> dict:
+    """{companyId, ticketId?, ticketNumber?, template, firstName, lastName, sam, password, displayName?}: AD-gebruiker als kopie maken op de DC."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    o = voor_bedrijf(b.get('companyId'))
+    s = o.get('server') or {}
+    if not s.get('deviceUid'):
+        raise ApiFout('Voor deze klant is geen domeincontroller ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
+    comp = (componenten_inst().get('adKopie') or {}).get('uid')
+    if not comp:
+        raise ApiFout("Het Datto-component 'AD-gebruiker kopieren' is nog niet gekozen (Instellingen > Datto RMM).")
+    voor, achter = str(b.get('firstName') or '').strip(), str(b.get('lastName') or '').strip()
+    sam = str(b.get('sam') or '').strip()
+    tpl = str(b.get('template') or s.get('template') or '').strip()
+    pw = str(b.get('password') or '')
+    if not voor or not achter:
+        raise ApiFout('Vul voornaam en achternaam in.')
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,20}', sam):
+        raise ApiFout('De gebruikersnaam (sAMAccountName) mag maximaal 20 tekens zijn: letters, cijfers, punt, streepje of liggend streepje.')
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', tpl):
+        raise ApiFout('Vul de voorbeeldgebruiker in (de gebruiker waarvan een kopie wordt gemaakt).')
+    if len(pw) < 10:
+        raise ApiFout('Het tijdelijke wachtwoord moet minimaal 10 tekens zijn.')
+    weergave = str(b.get('displayName') or f'{voor} {achter}').strip()
+    wie = ''
+    try:
+        wie = A._ik(A._at())['name']
+    except ApiFout:
+        pass
+    job = _quickjob(s['deviceUid'], f"Servergebruiker {sam} (kopie van {tpl})" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), comp,
+                    {'TemplateUser': tpl, 'FirstName': voor, 'LastName': achter, 'SamAccountName': sam, 'Password': pw, 'UpnSuffix': s.get('domain') or '',
+                     'DisplayName': weergave, 'ChangeAtLogon': 'true'})
+    _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}@{s.get('domain')} (kopie van {tpl}) op {s.get('deviceName')}",
+                         'door': wie, 'notitie': False}
+    c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
+    return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain')}
+
+
+@api('omg.installatie')
+def omg_installatie(c: Ctx, b: dict) -> dict:
+    """{companyId, deviceUid, deviceName, ticketId?, ticketNumber?, components?: [uid]}: de installatiecomponenten van de klant op een pc."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    o = voor_bedrijf(b.get('companyId'))
+    comps = (o.get('install') or {}).get('components') or []
+    if b.get('components'):
+        comps = [k for k in comps if k['uid'] in set(b['components'])]
+    elif b.get('componentNames') is not None:   # interface: aangevinkte onderdelen op naam
+        comps = [k for k in comps if k['name'] in set(b['componentNames'])]
+    if not comps:
+        raise ApiFout('Voor deze klant is geen computerinstallatie ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
+    if not b.get('deviceUid'):
+        raise ApiFout('Kies het apparaat.')
+    wie = ''
+    try:
+        wie = A._ik(A._at())['name']
+    except ApiFout:
+        pass
+    jobs, fouten = [], []
+    for k in comps:   # Datto zet quickjobs per apparaat in de wachtrij: ze draaien na elkaar
+        try:
+            j = _quickjob(b['deviceUid'], f"{k['name']} - {b.get('deviceName') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], {})
+            _JOBS[j['uid']] = {'device': b['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {b.get('deviceName')}", 'door': wie, 'notitie': False}
+            jobs.append({**j, 'component': k['name']})
+        except ApiFout as e:
+            fouten.append(f"{k['name']}: {str(e)[:150]}")
+    if b.get('ticketId') and jobs:
+        _notitie(b['ticketId'], f"Computerinstallatie gestart - {wie}",
+                 f"Datto RMM-jobs gestart op {b.get('deviceName')}:\n" + '\n'.join(f"- {j['component']}" for j in jobs) + ('\n\nNiet gestart:\n' + '\n'.join(fouten) if fouten else ''))
+    c.L(f"Computerinstallatie op {b.get('deviceName')}: {len(jobs)} job(s) gestart.")
+    return {'jobs': jobs, 'errors': fouten}
+
+
+def _resultaat(job_uid: str, device_uid: str) -> dict:
+    from . import h_rmm as R
+    j = R._req('GET', f'/api/v2/job/{job_uid}')
+    status = str((j.get('job') or j).get('status') or '').lower()
+    uit = {'status': status, 'ok': None, 'output': ''}
+    try:
+        r = R._req('GET', f'/api/v2/job/{job_uid}/results/{device_uid}')
+        if r and not _CACHE.get('res-log'):
+            _CACHE['res-log'] = True
+            log.info('Datto-job resultaat (velden): %s', sorted(r.keys()) if isinstance(r, dict) else type(r))
+        comps = r.get('componentResults') or []
+        dep = str(r.get('jobDeploymentStatus') or '').lower()
+        if comps:
+            cs = [str(x.get('componentStatus') or '').lower() for x in comps]
+            if all(s for s in cs):
+                uit['ok'] = all(s in ('success', 'succeeded', 'completed', 'ok') for s in cs)
+        if dep in ('success', 'succeeded'):
+            uit['ok'] = True if uit['ok'] is None else uit['ok']
+        elif dep in ('failure', 'failed', 'error', 'expired'):
+            uit['ok'] = False
+        if status in ('completed', 'expired', 'failed') or uit['ok'] is not None:
+            for soort in ('stdout', 'stderr'):
+                try:
+                    t = R._req('GET', f'/api/v2/job/{job_uid}/results/{device_uid}/{soort}')
+                    regels = t if isinstance(t, list) else (t.get('items') or t.get(soort) or [])
+                    tekst = '\n'.join(str(x.get('stdData') or x.get('data') or x) if isinstance(x, dict) else str(x) for x in regels).strip()
+                    if tekst:
+                        uit['output'] += (f'[{soort}]\n' if soort == 'stderr' else '') + tekst[-3000:] + '\n'
+                except ApiFout:
+                    pass
+    except ApiFout as e:
+        if e.status != 404:   # nog geen resultaat: de job wacht op het apparaat
+            log.info('Datto-jobresultaat %s: %s', job_uid, e)
+    return uit
+
+
+@api('omg.job')
+def omg_job(c: Ctx, b: dict) -> dict:
+    """{jobs: [{uid}]}: status per job; bij een afgeronde job met ticket komt de uitkomst eenmalig als notitie op het ticket."""
+    _zet_auth(c)
+    uit = []
+    for j in (b.get('jobs') or [])[:10]:
+        info = _JOBS.get(j.get('uid')) or {'device': j.get('device')}
+        if not info.get('device'):
+            continue
+        r = _resultaat(j['uid'], info['device'])
+        klaar = r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
+        if klaar and info.get('ticketId') and not info.get('notitie'):
+            info['notitie'] = True
+            gelukt = r['ok'] is not False
+            _notitie(info['ticketId'], f"{'Gelukt' if gelukt else 'Mislukt'}: {info['wat']}"[:250],
+                     f"Datto RMM-job {'gelukt' if gelukt else 'mislukt'} ({datetime.now():%d-%m-%Y %H:%M}), gestart door {info.get('door') or 'Justdata beheer'}: {info['wat']}."
+                     + (f"\n\nUitvoer:\n{_zonder_geheim(r['output'])[-2500:]}" if r['output'] else ''))
+        uit.append({'uid': j['uid'], **r, 'output': _zonder_geheim(r['output']), 'done': klaar})
+    return {'jobs': uit}
+
+
+def _zonder_geheim(t: str) -> str:
+    return re.sub(r'(?i)(password|wachtwoord)\s*[:=]\s*\S+', r'\1: ****', t or '')
+
+
+@api('omg.tenant')
+def omg_tenant(c: Ctx, b: dict) -> dict:
+    """Microsoft 365-tenant bij een Autotask-bedrijf (klantkoppeling uit de ticketbalk), voor 'Microsoft 365-account' vanuit een ticket."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    cid = b.get('companyId')
+    if cid in (None, ''):
+        return {'tid': None}
+    for tid, k in A._klanten().items():
+        if k.get('companyId') is not None and int(k['companyId']) == int(cid):
+            return {'tid': tid, 'name': k.get('tenant') or k.get('name') or ''}
+    return {'tid': None}
