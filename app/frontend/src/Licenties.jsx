@@ -99,6 +99,27 @@ function Aanvraag({ t, teken, close }) {
     </>);
 }
 
+// Microsoft-licenties staan in Autotask per termijn als aparte dienst ('Business Premium (maand-jaar)' e.d.). In keuzelijsten
+// tonen we het product een keer; de termijn kies je daarna (maand-maand / maand-jaar / jaar-jaar).
+const TERM_RE = /\s*\((maand-maand|maand-jaar|jaar-jaar|jaarcommitment[^)]*|maandelijks opzegbaar)\)\s*$/i;
+const TERM_UIT_NAAM = (n) => { const m = String(n || '').match(TERM_RE); if (!m) return ''; const t = m[1].toLowerCase();
+  return t.startsWith('jaarcommitment') ? (t.includes('vooraf') ? 'jaar-jaar' : 'maand-jaar') : t === 'maandelijks opzegbaar' ? 'maand-maand' : t; };
+const VOLGORDE = { 'maand-maand': 0, 'maand-jaar': 1, 'jaar-jaar': 2 };
+export function licentieGroepen(diensten) {
+  const per = new Map();
+  for (const y of diensten) {
+    const kort = y.pax8?.short || TERM_UIT_NAAM(y.name);
+    if (!y.pax8 && !kort) continue;
+    const naam = y.pax8?.productName || String(y.name).replace(TERM_RE, '');
+    const key = y.pax8 ? `p:${y.pax8.productId}` : `n:${naam.toLowerCase()}`;
+    if (!per.has(key)) per.set(key, { key, name: naam, terms: [] });
+    per.get(key).terms.push({ ...y, short: kort || 'termijn onbekend' });
+  }
+  const uit = [...per.values()];
+  uit.forEach((g) => g.terms.sort((a, b) => (VOLGORDE[a.short] ?? 9) - (VOLGORDE[b.short] ?? 9)));
+  return uit.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function Afronden({ x, close }) {
   const [o, setO] = useState(null);
   const [cid, setCid] = useState(null);           // contract-id of 'nieuw-tm'
@@ -113,7 +134,8 @@ function Afronden({ x, close }) {
     setO(r);
     setCid(c === 'nieuw-tm' || !r.contracts.length ? 'nieuw-tm' : r.contractId);
     const sug = r.suggest && r.suggest.kind === 'service' ? String(r.suggest.itemId) : '';
-    setLics([{ dienst: sug, qty: x.qty, nieuw: { name: x.product, price: '', cost: '' } }]);
+    const gSug = sug && licentieGroepen(r.services).find((g) => g.terms.some((t) => String(t.id) === sug));
+    setLics([{ dienst: sug, groep: gSug ? gSug.key : '', qty: x.qty, nieuw: { name: x.product, price: '', cost: '' } }]);
     const opB = (r.onContract.bundles || [])[0];
     if (x.newUser && x.qty > 0 && opB) { setPakket(String(opB.id)); setPQty(1); } else { setPakket(''); setPQty(0); }
     setExtra(x.newUser && x.qty > 0 ? (r.extraOptions || []).filter((y) => y.kind === 'service').map((y) => String(y.id)) : []);
@@ -141,15 +163,28 @@ function Afronden({ x, close }) {
   const kan = !items.length || (cid && !lics.some((l) => l.dienst === 'nieuw' && (!l.nieuw.name.trim() || l.nieuw.price === '')));
   const stand = (lijst, id, n) => { const g = lijst.find((y) => String(y.id) === String(id)); return g ? `Op dit contract: nu ${g.units ?? '?'}; wordt ${g.units != null ? g.units + (parseInt(n, 10) || 0) : '?'}.` : id && id !== 'nieuw' ? `Staat nog niet op dit contract: wordt toegevoegd met ${parseInt(n, 10) || 0}.` : ''; };
   const zetLic = (i, w) => setLics((l) => l.map((y, j) => (j === i ? { ...y, ...w } : y)));
+  // licenties per product (de termijn kies je daarna); diensten op het contract staan in dezelfde groep (met 'nu N')
+  const groepen = licentieGroepen([...opS, ...alleS.filter((y) => !opSIds.has(y.id) && !y.kaseya && (y.logical || y.pax8))])
+    .map((g) => ({ ...g, terms: g.terms.map((t) => ({ ...t, op: opS.find((y) => y.id === t.id) })) }));
+  const inGroep = new Set(groepen.flatMap((g) => g.terms.map((t) => t.id)));
+  const groepOp = groepen.filter((g) => g.terms.some((t) => t.op)), groepRest = groepen.filter((g) => !g.terms.some((t) => t.op));
+  const vanaf = (g) => { const p = g.terms.map((t) => Number(t.price ?? t.pax8?.sell)).filter((n) => n > 0); return p.length ? ` · vanaf € ${Math.min(...p).toFixed(2)} p/m` : ''; };
   const dienstOpties = (
     <>
-      {opS.length > 0 && <optgroup label="Staat al op dit contract">{opS.map((y) => <option key={y.id} value={y.id}>{y.name}{y.units != null ? ` · nu ${y.units}` : ''}{y.price != null ? ` · € ${Number(y.price).toFixed(2)}` : ''}</option>)}</optgroup>}
-      {alleS.some((y) => y.pax8 && !opSIds.has(y.id)) && <optgroup label="Licenties (gekoppeld aan Pax8)">{alleS.filter((y) => y.pax8 && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name} · {y.pax8.termLabel}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
-      {alleS.some((y) => y.kaseya && !opSIds.has(y.id)) && <optgroup label="Kaseya-producten">{alleS.filter((y) => y.kaseya && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
-      {alleS.some((y) => !y.pax8 && !y.kaseya && y.logical && !opSIds.has(y.id)) && <optgroup label="Licenties (nog niet aan Pax8 gekoppeld)">{alleS.filter((y) => !y.pax8 && !y.kaseya && y.logical && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
-      {overig && <optgroup label="Overige Autotask-diensten">{alleS.filter((y) => !y.logical && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
+      {(groepOp.length > 0 || opS.some((y) => !inGroep.has(y.id))) && <optgroup label="Staat al op dit contract">
+        {groepOp.map((g) => <option key={g.key} value={g.key}>{g.name} · nu {g.terms.filter((t) => t.op).map((t) => `${t.op.units ?? '?'} ${t.short}`).join(', ')}</option>)}
+        {opS.filter((y) => !inGroep.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.units != null ? ` · nu ${y.units}` : ''}{y.price != null ? ` · € ${Number(y.price).toFixed(2)}` : ''}</option>)}</optgroup>}
+      {groepRest.length > 0 && <optgroup label="Licenties (kies daarna de termijn)">{groepRest.map((g) => <option key={g.key} value={g.key}>{g.name}{vanaf(g)}</option>)}</optgroup>}
+      {alleS.some((y) => y.kaseya && !opSIds.has(y.id)) && <optgroup label="Kaseya-diensten">{alleS.filter((y) => y.kaseya && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
+      {overig && <optgroup label="Overige Autotask-diensten">{alleS.filter((y) => !y.logical && !y.kaseya && !inGroep.has(y.id) && !opSIds.has(y.id)).map((y) => <option key={y.id} value={y.id}>{y.name}{y.price != null ? ` (€ ${y.price})` : ''}</option>)}</optgroup>}
       {x.qty > 0 && <option value="nieuw">+ Nieuwe dienst aanmaken</option>}
     </>);
+  const kiesRegel = (i, w) => {   // product gekozen: termijn van de aanvraag, anders die al op het contract staat, anders maand-jaar
+    const g = groepen.find((y) => y.key === w);
+    if (!g) { zetLic(i, { dienst: w, groep: '' }); return; }
+    const t = g.terms.find((y) => y.pax8?.term && y.pax8.term === x.term) || g.terms.find((y) => y.op) || g.terms.find((y) => y.short === 'maand-jaar') || g.terms[0];
+    zetLic(i, { groep: g.key, dienst: String(t.id) });
+  };
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Licentie besteld: afronden</h3>
@@ -176,23 +211,26 @@ function Afronden({ x, close }) {
       {o.bundleError && <div className="hint" style={{ margin: '4px 0 0', color: 'var(--rd)' }}>Pakket nog niet aangemaakt in Autotask: {o.bundleError}</div>}
 
       <label className="f">2. Losse licenties {pakket ? '(naast het pakket, bijv. Basis + Business Premium)' : ''}</label>
-      {lics.map((l, i) => { const g = vind(l.dienst); const pax = g && g.pax8; return (
+      {lics.map((l, i) => { const g = vind(l.dienst); const pax = g && g.pax8; const gr = groepen.find((y) => y.key === l.groep); return (
         <div key={i} style={{ marginBottom: 6 }}>
           <div className="row" style={{ gap: 10, alignItems: 'center' }}>
-            <select value={l.dienst} onChange={(ev) => zetLic(i, { dienst: ev.target.value })} style={{ flex: 1 }}>
+            <select value={l.groep || l.dienst} onChange={(ev) => kiesRegel(i, ev.target.value)} style={{ flex: 1 }}>
               <option value="">{i === 0 ? 'Geen losse licentie' : 'Kies de licentie'}</option>{dienstOpties}</select>
             {l.dienst && <span>Aantal <input type="number" value={l.qty} onChange={(ev) => zetLic(i, { qty: ev.target.value })} style={{ width: 80 }} /></span>}
             {lics.length > 1 && <button className="linkknop" onClick={() => setLics(lics.filter((_, j) => j !== i))}>weg</button>}
           </div>
+          {gr && <div className="btns" style={{ margin: '5px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Termijn:</span>
+            {gr.terms.map((t) => <button key={t.id} type="button" className={`btn s${String(t.id) === String(l.dienst) ? ' p' : ''}`} onClick={() => zetLic(i, { dienst: String(t.id) })}
+              title={t.name}>{t.short}{Number(t.price ?? t.pax8?.sell) ? ` · € ${Number(t.price ?? t.pax8?.sell).toFixed(2)}` : ''}{t.op ? ` · nu ${t.op.units ?? '?'}` : ''}</button>)}</div>}
           {l.dienst && l.dienst !== 'nieuw' && <div className="hint" style={{ margin: '3px 0 0' }}>{stand(opS, l.dienst, l.qty)}{i === 0 && o.suggest && String(o.suggest.itemId) === String(l.dienst) ? ` Voorgesteld omdat de naam past bij ${x.product}.` : ''}</div>}
-          {pax && <div className="hint" style={{ margin: '2px 0 0' }}><b>Pax8:</b> {pax.productName} · {pax.termLabel} · inkoop € {pax.buy != null ? Number(pax.buy).toFixed(2) : '-'} · verkoop € {pax.sell != null ? Number(pax.sell).toFixed(2) : '-'} p/m{pax.pax8Qty != null ? ` · bij deze klant in Pax8: ${pax.pax8Qty}` : ''}</div>}
+          {pax && <div className="hint" style={{ margin: '2px 0 0' }}><b>Pax8:</b> {pax.termLabel}{pax.buy != null ? ` · inkoop € ${Number(pax.buy).toFixed(2)}` : ''} · verkoop € {Number(pax.sell ?? g.price ?? 0).toFixed(2)} p/m{pax.pax8Qty != null ? ` · bij deze klant in Pax8: ${pax.pax8Qty}` : ''}</div>}
           {l.dienst === 'nieuw' && <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 220 }}><label className="f">Naam</label><input value={l.nieuw.name} onChange={(ev) => zetLic(i, { nieuw: { ...l.nieuw, name: ev.target.value } })} style={{ width: '100%' }} /></div>
             <div><label className="f">Verkoopprijs p/m</label><input type="number" step="0.01" value={l.nieuw.price} onChange={(ev) => zetLic(i, { nieuw: { ...l.nieuw, price: ev.target.value } })} style={{ width: 130 }} /></div>
             <div><label className="f">Inkoopprijs p/m</label><input type="number" step="0.01" value={l.nieuw.cost} onChange={(ev) => zetLic(i, { nieuw: { ...l.nieuw, cost: ev.target.value } })} style={{ width: 130 }} /></div>
           </div>}
         </div>); })}
-      <div className="btns" style={{ margin: 0, alignItems: 'center' }}><button className="linkknop" onClick={() => setLics([...lics, { dienst: '', qty: teken, nieuw: { name: '', price: '', cost: '' } }])}>+ Losse licentie toevoegen</button>
+      <div className="btns" style={{ margin: 0, alignItems: 'center' }}><button className="linkknop" onClick={() => setLics([...lics, { dienst: '', groep: '', qty: teken, nieuw: { name: '', price: '', cost: '' } }])}>+ Losse licentie toevoegen</button>
         <label className="chk" style={{ marginLeft: 'auto' }}><input type="checkbox" checked={overig} onChange={(ev) => setOverig(ev.target.checked)} /><span>Ook overige Autotask-diensten tonen</span></label></div>
 
       {kaseyaExtra.length > 0 && <>

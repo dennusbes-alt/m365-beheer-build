@@ -223,7 +223,13 @@ def lic_opties(c: Ctx, b: dict) -> dict:
     from .h_kaseya import is_pakketonderdeel, service_ids as _kaseya
     diensten = [x for x in diensten if not is_pakketonderdeel(x.get('name'))]   # 'Basis pakket - per gebruiker' e.d. horen alleen in de bundel
     kaseya = _kaseya()
+    # licenties en diensten komen nooit op een Fixed Price-contract (vaste prijs = alleen het werk en eventueel voorraadproducten op
+    # het ticket): alleen Recurring Service of Time & Materials, het standaard-servicedeskcontract eerst
+    typ0 = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
+    contracten = [x for x in contracten if not re.search(r'fixed|vaste\s*prijs|block|blok|retainer|per\s*ticket', typ0.get(str(x.get('contractType')), ''), re.I)]
     contracten.sort(key=lambda x: (not x.get('isDefaultContract'), str(x.get('contractName') or '')))
+    if b.get('contractId') and not any(str(x['id']) == str(b['contractId']) for x in contracten):
+        b = {**b, 'contractId': None}
     cid = int(b['contractId']) if b.get('contractId') else (contracten[0]['id'] if contracten else None)
     op_contract = {'services': [], 'bundles': []}
     if cid:
@@ -313,6 +319,14 @@ def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:
 def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
     """+N/-N eenheden van een dienst of pakket op het contract (vanaf vandaag). Staat hij er nog niet op, dan erbij (bij +N)."""
     from .h_contracten import _post_kind
+    try:   # nooit diensten of licenties op een Fixed Price-contract (alleen Recurring Service of Time & Materials)
+        con = at.req('GET', f'Contracts/{int(cid)}').get('item') or {}
+        lab = next((str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', []) if str(p['value']) == str(con.get('contractType'))), '')
+    except ApiFout:
+        lab = ''
+    if re.search(r'fixed|vaste\s*prijs', lab, re.I):
+        raise ApiFout(f"'{con.get('contractName') or 'Dit contract'}' is een Fixed Price-contract. Licenties en diensten horen op het standaard-servicedeskcontract "
+                      '(Recurring Service of Time & Materials), nooit op een vaste prijs.')
     if soort == 'bundle':
         ent, veld, kind, aanp = 'ContractServiceBundles', 'serviceBundleID', 'ServiceBundles', 'ContractServiceBundleAdjustments'
         prijs = (at.req('GET', f'ServiceBundles/{item}').get('item') or {}).get('unitPrice')

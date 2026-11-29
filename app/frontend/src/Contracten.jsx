@@ -135,6 +135,8 @@ function VastePrijs({ close }) {
         <Btn s v={v.assign === 'queue' ? 'p' : ''} onClick={() => setV({ ...v, assign: 'queue' })}>In de servicedeskqueue</Btn>
         <Btn s v={v.assign === 'me' ? 'p' : ''} onClick={() => setV({ ...v, assign: 'me' })}>Op mijn naam</Btn>
       </div>
+      <div className="hint">Een gewoon ticket (geen project){v.assign === 'queue' ? ', status New in de L1-queue: de servicedesk pakt het op' : ', op jouw naam (In Progress)'}.
+        {Number(bedrag || 0) > 0 ? ' Met de vaste prijs maakt de app een Fixed Price-contract (met mijlpaal) en koppelt dat aan het ticket.' : ' Vul een vaste prijs in, dan komt er een Fixed Price-contract aan het ticket.'}</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
           hours: Number(v.hours || 0), amount: Number(bedrag || 0), assign: v.assign,

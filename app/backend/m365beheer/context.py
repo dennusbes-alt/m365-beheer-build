@@ -19,11 +19,12 @@ VERS_ACHTER = 300   # zolang na het verlopen mag het bekende antwoord nog direct
 
 
 class Tenant:
-    def __init__(self, auth: Auth, tid: str, naam: str = '', stil: bool = False):
+    def __init__(self, auth: Auth, tid: str, naam: str = '', stil: bool = False, geen_browser: bool = False):
         self.id = tid
         self.naam = naam
         self.stil = stil   # True = op de achtergrond openen: nooit een browserlogin starten
-        self.graph = Graph(lambda: auth.token(tid, 'graph', interactief=not self.stil))
+        self.geen_browser = geen_browser   # True = wel toegang regelen en koppelen (automatisch), maar nooit een browserlogin
+        self.graph = Graph(lambda: auth.token(tid, 'graph', interactief=not (self.stil or self.geen_browser)))
         self._auth = auth
         self.exo: Exchange | None = None
         self.exo_fout = ''
@@ -189,7 +190,7 @@ class Tenant:
         """Token ophalen. Is de app bij deze klant nog niet toegestaan, dan automatisch koppelen (nooit in de
         stille achtergrondmodus: koppelen is een wijziging in de klant-tenant en gebeurt alleen als jij de klant kiest)."""
         try:
-            self._auth.token(self.id, soort, interactief=not self.stil)
+            self._auth.token(self.id, soort, interactief=not (self.stil or self.geen_browser))
         except KoppelingNodig:
             if self.stil:
                 raise
@@ -218,7 +219,7 @@ class Tenant:
             self._auth.token(self.id, soort, interactief=False)
 
     def _exo_controleren(self) -> None:
-        stil = self.stil   # vastleggen: een achtergrondcontrole mag nooit een browserlogin openen
+        stil = self.stil or self.geen_browser   # vastleggen: een achtergrondcontrole mag nooit een browserlogin openen
         try:
             anker = next((d['id'] for d in self.domeinen if d['initial']), self.standaard_domein)
             exo = Exchange(self.id, lambda: self._auth.token(self.id, 'exo', interactief=not stil), anker)
@@ -254,7 +255,7 @@ class Tenant:
                     time.sleep(10)
                     self._auth.vergeet(self.id)
             # Daarna mag Exchange (bij gebruik) wel om inloggen vragen als het token verloopt
-            exo._token = lambda: self._auth.token(self.id, 'exo', interactief=not self.stil)
+            exo._token = lambda: self._auth.token(self.id, 'exo', interactief=not (self.stil or self.geen_browser))
             self.exo, self.exo_fout = exo, ''
         except Exception as e:  # Exchange is optioneel: de rest werkt dan nog wel
             self.exo, self.exo_fout = None, str(e)

@@ -347,8 +347,11 @@ def _start_klus(s, doel: list) -> None:
         try:
             with s._slot(k['id']):
                 if k['id'] not in s.tenants:
-                    t = Tenant(s.auth, k['id'], k['name'])
-                    t.openen()   # regelt toewijzing en koppeling indien nodig
+                    # toewijzing (AdminAgents) en koppeling regelen gaat via Partner Center; nooit een browserlogin bij de klant
+                    # openen (die geeft 'account bestaat niet in tenant ...' zolang de GDAP-toegang er nog niet is)
+                    t = Tenant(s.auth, k['id'], k['name'], geen_browser=True)
+                    t.openen()
+                    t.geen_browser = False   # vanaf nu mag een actie van de gebruiker wel om inloggen vragen
                     with s.lock:
                         s.tenants[k['id']] = t
             k['access'] = True

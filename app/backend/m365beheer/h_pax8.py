@@ -955,7 +955,7 @@ def voor_diensten(service_ids: list[int], pax8_company: str | None = None) -> di
             pr = prijzen(m['productId']).get(m['term']) or {}
         except ApiFout:
             pr = {}
-        uit[int(sid)] = {'productName': m.get('productName'), 'term': m['term'], 'termLabel': TERMEN.get(m['term'], m['term']),
+        uit[int(sid)] = {'productId': m['productId'], 'productName': m.get('productName'), 'term': m['term'], 'termLabel': TERMEN.get(m['term'], m['term']), 'short': KORT.get(m['term'], m['term']),
                          'buy': None if pr.get('buyMonth') is None else round(float(pr['buyMonth']), 2), 'sell': _verkoop(pr, inst) if pr else None,
                          'pax8Qty': sum(s['qty'] for s in subs if s['productId'] == m['productId'] and s['term'] == m['term']) if subs else None}
     return uit

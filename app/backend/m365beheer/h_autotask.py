@@ -552,7 +552,9 @@ def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik:
             w = lijst[0]['value']
         return w
     body = {'companyID': company, 'title': titel, 'description': omschrijving[:7900],
-            'status': std('status', True, ('in progress', 'in behandeling', 'bezig')) or 1,
+            # op jouw naam: In Progress; in de L1-queue (zelf=False, bijv. vaste prijs vanuit Sales): New, zodat L1 het oppakt
+            'status': (next((p['value'] for p in pl.get('status', []) if str(p.get('label') or '').strip().lower() in ('new', 'nieuw')), None) if not zelf else None)
+                      or std('status', True, ('in progress', 'in behandeling', 'bezig')) or 1,
             'priority': std('priority', True, ('low', 'laag', 'p4', 'p4 - low')),
             'queueID': inst.get('queueID') or _l1_queue(), 'issueType': inst.get('issueType'), 'subIssueType': inst.get('subIssueType'), 'source': std('source'),
             'ticketCategory': inst.get('ticketCategory'), 'dueDateTime': (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),

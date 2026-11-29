@@ -56,7 +56,8 @@ SCOPES = {
 }
 
 # Foutcodes die betekenen: de app is in deze klant-tenant nog niet toegestaan -> automatisch koppelen
-KOPPELING_CODES = ('AADSTS90099', 'AADSTS650052', 'AADSTS700016', 'AADSTS65001', 'AADSTS90094', 'AADSTS500011')
+# AADSTS50020 = account bestaat niet in de klant-tenant: GDAP-toegang (AdminAgents) ontbreekt nog; eerst toegang regelen, geen browser
+KOPPELING_CODES = ('AADSTS90099', 'AADSTS650052', 'AADSTS700016', 'AADSTS65001', 'AADSTS90094', 'AADSTS500011', 'AADSTS50020')
 
 SUCCES_HTML = ('<html><head><meta charset="utf-8"><title>Ingelogd</title></head>'
                '<body style="font-family:Segoe UI,Helvetica,sans-serif;background:#f2f6f9;color:#003f6b;text-align:center;padding-top:80px">'
