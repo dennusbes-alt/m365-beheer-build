@@ -10,7 +10,7 @@ import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_intune, h_spmappen, h_ca, h_management, h_klantrapport, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_projecten, h_rmm, h_voorraad, h_todo, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers,  # noqa: F401  (registreert de API)
+from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_intune, h_spmappen, h_ca, h_management, h_klantrapport, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_projecten, h_rmm, h_voorraad, h_todo, h_wachten, h_licenties, h_meldingen, h_apparatenrapport, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers,  # noqa: F401  (registreert de API)
                h_domeinen, h_gebruikers_bulk, h_groepen, h_automatisering, h_health, h_huisstijl, h_migratie, h_sessie, h_sharepoint, klussen, voorkeuren)
 from .server import App, bewaak_browser
 from .updater import UPDATER

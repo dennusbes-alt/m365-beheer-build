@@ -9,6 +9,7 @@ import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { contactInfo } from './Contact.jsx';
+import { WachtChip, WachtKnop } from './Wachten.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 
@@ -126,7 +127,7 @@ export function Queue({ level, rol, me, onAfronden }) {
                 <span className={(t.isNew || t.unassigned) && t.hours > (d.triageMin || 15) / 60 ? 'rood' : ''}><Clock size={12} /> {duur(t.hours)}</span>
                 {t.isNew && <Chip k="o">nieuw</Chip>}
                 {t.priority && <Chip k={hoog(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
-                {t.status && !t.isNew && <Chip>{t.status}</Chip>}
+                {t.status && !t.isNew && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />
                 {t.overdue && <Chip k="r">over de deadline</Chip>}
                 {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
                 {t.unassigned ? <Chip k="o">niemand</Chip> : <span><UserCheck size={12} /> {t.assigned}</span>}
@@ -142,6 +143,7 @@ export function Queue({ level, rol, me, onAfronden }) {
               {level === 'l1' ? <Btn s icon={ArrowUpFromLine} onClick={() => escaleren([t])} title="Naar L2 met reden">L2</Btn>
                 : <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">L1</Btn>}
               <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend: geen incident, buiten de SLA'} v={t.longRunning ? 'p' : ''} />
+              <WachtKnop t={t} klein onKlaar={klaar} />
               <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Contactgegevens" />
               <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Product uit de voorraad op dit ticket (of laten bestellen)" />
               <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)" />
@@ -415,29 +417,13 @@ export function Inrichting() {
 // Vraagt elke minuut op welke tickets nieuw en nog niet opgepakt zijn; nieuwe sinds de vorige keer geven een melding
 // (in de app, en als Windows/Mac-melding als dat mag) en een teller.
 export function useMeldingen(aan) {
-  const [stand, setStand] = useState({ tickets: [], nieuw: 0, orders: 0, todos: [] });
+  const [stand, setStand] = useState({ tickets: [], nieuw: 0, orders: 0 });
   const gezien = useRef(null);
   const bestel = useRef(null);
-  const todoGezien = useRef(null);
   useEffect(() => {
     if (!aan) return undefined;
     let t;
-    const todos = async () => {   // to-do's voor mij (terugbelverzoeken e.d.); verwerkt ook afhandelingen via de e-mailknop
-      try {
-        const r = await api('sd.todo.melding', {}, { quiet: true, achter: true });
-        const lijst = r.todos || [];
-        if (todoGezien.current) {
-          lijst.filter((x) => !todoGezien.current.has(x.id)).slice(0, 3).forEach((x) => {
-            toast(`Nieuwe to-do${x.by ? ` van ${x.by}` : ''}: ${x.text}`, 'g');
-            try { if (window.Notification && Notification.permission === 'granted') new Notification('Nieuwe to-do', { body: x.text }); } catch { /* geen meldingen */ }
-          });
-        }
-        todoGezien.current = new Set(lijst.map((x) => x.id));
-        setStand((s) => ({ ...s, todos: lijst }));
-      } catch { /* stil */ }
-    };
     const vraag = async () => {
-      todos();
       try {
         const r = await api('sd.melding', {}, { quiet: true, achter: true });
         if (r.orders != null) {   // sales: nieuwe aanvragen op de bestellijst

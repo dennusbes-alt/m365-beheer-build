@@ -93,6 +93,8 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     lang = langlopend()
     from .h_afvinklijst import heeft_lijst
     lijsten = heeft_lijst([t['id'] for t in r])
+    from .h_wachten import statussen as _wachtstatussen
+    wacht = {str(w['value']): k for k, w in _wachtstatussen(at).items() if w}   # wachten op leverancier/derde/collega: niet 'te laat'
     uit = []
     for t in r:
         c = _tijd(t.get('createDate'))
@@ -104,7 +106,8 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'priority': pr.get(str(t.get('priority')), ''), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                     'assignedId': t.get('assignedResourceID'), 'age': (nu - c).days if c else None,
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
-                    if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang,
+                    if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
+                    'waiting': wacht.get(str(t.get('status')), ''),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten})
     uit.sort(key=lambda x: (not x['overdue'], -(x['age'] or 0)))
     return uit

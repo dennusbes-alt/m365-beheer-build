@@ -2302,3 +2302,11 @@ _HRMM._req = _nep_rmm2
 
 # v2.42: tickettypes in de nep-Autotask
 _V_PL['Tickets']['ticketType'] = [{'value': 1, 'label': 'Service Request'}, {'value': 2, 'label': 'Incident'}, {'value': 3, 'label': 'Problem'}, {'value': 4, 'label': 'Change Request'}]
+
+# Meldingencentrum (testmodus): voorbeeldmeldingen om het springen naar het juiste onderdeel te testen
+API['meld.lijst'] = lambda c, b: {'items': [
+    {'id': 'sc-1', 'kind': 'servicecall', 'title': 'Service call begint over 12 min', 'text': 'Printer werkplaats', 'at': '10:30', 'ticketId': 4, 'go': 'mijn', 'urgent': True},
+    {'id': 'todo-1', 'kind': 'todo', 'title': 'To-do voor jou van Collega Test', 'text': 'Terugbellen: Jan (06 12345678)', 'at': '', 'go': 'todo', 'urgent': True},
+    {'id': 'rc-1', 'kind': 'reactie', 'title': 'Reactie van de klant op T20261127.0002', 'text': 'Nieuwe medewerker per 1 december: account graag ook in Teams', 'at': '09:12', 'ticketId': 2, 'go': 'mijn'},
+    {'id': 'lic-open-1', 'kind': 'licentie', 'title': 'Licentie aangevraagd: oppakken?', 'text': '+1 Microsoft 365 Business Premium voor Bakkerij De Korenaar', 'at': '08:50', 'go': 'licenties', 'urgent': True},
+    {'id': 'vr-binnen-1', 'kind': 'voorraad', 'title': 'Je bestelling is binnen', 'text': '1x HP Monitor 24 inch', 'at': '08:10', 'go': 'voorraad'}]}

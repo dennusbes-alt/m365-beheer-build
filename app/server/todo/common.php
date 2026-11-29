@@ -1,5 +1,5 @@
 <?php
-// Gedeeld door afhandelen.php en api.php. Gegevens staan buiten de webroot (map todo-data naast htdocs).
+// Gedeeld door afhandelen.php en api.php. Gegevens staan buiten de webroot (htdocs/todo-data, naast de map van de site).
 // Er staan hier geen Autotask-sleutels: de server onthoudt alleen welke to-do's via de e-mailknop zijn afgehandeld.
 declare(strict_types=1);
 
@@ -7,7 +7,7 @@ const TODO_MAX_NOTITIE = 500;
 const TODO_GESLOTEN_DAGEN = 45;
 
 function todo_map(): string {
-    $m = dirname(__DIR__, 3) . '/todo-data';
+    $m = dirname(__DIR__, 2) . '/todo-data';   // htdocs/todo-data: naast de webroot, niet via het web bereikbaar
     if (!is_dir($m)) { @mkdir($m, 0770, true); }
     return $m;
 }

@@ -261,7 +261,7 @@ function ContactStap({ info, onKies, onTerug, terugTekst = 'Terug' }) {
     else if (q.trim()) { const w = q.trim().split(/\s+/); d.firstName = w[0]; d.lastName = w.slice(1).join(' '); }
     setNieuw(d);
   };
-  const mailOk = nieuw && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(nieuw.email.trim());
+  const mailOk = nieuw && (!nieuw.email.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(nieuw.email.trim()));
   const maak = async () => {
     setBezig(true);
     const r = await act('at.contact.nieuw', nieuw, { msg: 'Contactpersoon aanmaken in Autotask...' });
@@ -278,8 +278,8 @@ function ContactStap({ info, onKies, onTerug, terugTekst = 'Terug' }) {
         <div className="grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           {veld('firstName', 'Voornaam', 'text', { autoFocus: true })}
           {veld('lastName', 'Achternaam')}
-          {veld('email', 'E-mailadres', 'email')}
-          {veld('phone', 'Telefoonnummer (optioneel)', 'tel')}
+          {veld('phone', 'Telefoon of 06-nummer (optioneel)', 'tel')}
+          {veld('email', 'E-mailadres (optioneel)', 'email')}
         </div>
         <div className="foot">
           <button className="btn" onClick={() => setNieuw(null)}>Terug</button>

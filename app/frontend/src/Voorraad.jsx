@@ -54,7 +54,7 @@ export default function Voorraad() {
     const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} />, { wide: true });
     if (!r) return;
     const x = await act('vr.binnen', { id: o.id, ...r }, { msg: 'Op voorraad zetten...' });
-    if (x) { toast(x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : 'Binnen en op voorraad gezet.', 'g'); laad(true); }
+    if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
   };
   const bestellingWeg = async (o) => {
     if (!await ask(`${naam(o)} van de bestellijst halen?`, 'Weghalen')) return;
@@ -197,7 +197,7 @@ function AantalVenster({ p, close }) {
 
 // Op de bestellijst: een bestaand product (p) of iets nieuws; optioneel voor een ticket
 export function BestelVenster({ p, ticket, close, standaard }) {
-  const [v, setV] = useState({ brand: p?.brand || '', name: p?.name || standaard || '', qty: 1, note: '' });
+  const [v, setV] = useState({ brand: p?.brand || '', name: p?.name || standaard || '', qty: 1, note: '', wait: true });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
     <>
@@ -212,9 +212,11 @@ export function BestelVenster({ p, ticket, close, standaard }) {
         <div><label className="f">Aantal</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} /></div>
         <div style={{ flex: 1, minWidth: 240 }}><label className="f">Opmerking (optioneel)</label><input value={v.note} onChange={z('note')} placeholder="Bijv. liefst voor vrijdag, of een link naar de leverancier" style={{ width: '100%' }} /></div>
       </div>
+      {ticket && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={v.wait} onChange={(e) => setV({ ...v, wait: e.target.checked })} />
+        <span>Ticket {ticket.number} op <b>Wachten op leverancier</b> zetten (SLA staat stil tot het binnen is)</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!p && !v.name.trim()} onClick={() => close({ productId: p?.id || null, brand: v.brand.trim(), name: v.name.trim(), qty: Math.max(1, parseInt(v.qty, 10) || 1),
-          note: v.note.trim(), ticketId: ticket?.id || null, ticketNumber: ticket?.number || null, company: ticket?.company || null })}>Op de bestellijst</button></div>
+          note: v.note.trim(), ticketId: ticket?.id || null, ticketNumber: ticket?.number || null, company: ticket?.company || null, wait: !!ticket && v.wait })}>Op de bestellijst</button></div>
     </>);
 }
 
@@ -222,6 +224,7 @@ function BinnenVenster({ o, producten, close }) {
   const bestaand = o.productId ? producten.find((p) => p.id === o.productId) : null;
   const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : '');
   const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: '', price: '' });
+  const [hervat, setHervat] = useState(true);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const nieuw = !koppel;
   return (
@@ -247,9 +250,11 @@ function BinnenVenster({ o, producten, close }) {
           <div className="hint">Het product komt in Autotask (zodat het op tickets en de factuur kan).</div>
         </>}
       </>}
+      {o.ticketNumber && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={hervat} onChange={(e) => setHervat(e.target.checked)} />
+        <span>Ticket {o.ticketNumber} <b>hervatten</b> (wachten op leverancier is voorbij)</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={nieuw && !bestaand && (!v.name.trim() || v.price === '')}
-          onClick={() => close({ qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), cost: Number(v.cost || 0), price: Number(v.price || 0) }) })}>
+          onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), cost: Number(v.cost || 0), price: Number(v.price || 0) }) })}>
           <CheckCircle2 size={14} /> Binnen melden</button></div>
     </>);
 }

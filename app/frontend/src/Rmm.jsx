@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
+import { ContactSnel } from './Contact.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 
@@ -117,6 +118,7 @@ function TicketKiezen({ d, close }) {
   const [nieuw, setNieuw] = useState(false);
   const [contacten, setContacten] = useState([]);
   const [v, setV] = useState({ contactId: '', title: '', description: '' });
+  const [nieuwContact, setNieuwContact] = useState(false);
   useEffect(() => {
     if (!bedrijf) return;
     api('at.tickets', { companyId: bedrijf.id, fresh: true }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch(() => setTickets([]));
@@ -146,8 +148,12 @@ function TicketKiezen({ d, close }) {
         <div className="card" style={{ padding: 12, marginTop: 10 }}>
           <b>Nieuw ticket</b>
           <label className="f">Contactpersoon</label>
-          <select value={v.contactId} onChange={(e) => setV({ ...v, contactId: e.target.value })} style={{ width: 'auto', minWidth: 260 }}>
-            <option value="">Geen</option>{contacten.map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}</select>
+          {nieuwContact ? <ContactSnel bedrijf={bedrijf} onAnnuleer={() => setNieuwContact(false)}
+            onKlaar={(c) => { setContacten((l) => [c, ...l.filter((x) => x.id !== c.id)]); setV((w) => ({ ...w, contactId: String(c.id) })); setNieuwContact(false); }} />
+            : <div className="btns" style={{ alignItems: 'center', margin: 0 }}>
+              <select value={v.contactId} onChange={(e) => setV({ ...v, contactId: e.target.value })} style={{ width: 'auto', minWidth: 260 }}>
+                <option value="">Geen</option>{contacten.map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}</select>
+              <Btn s icon={UserPlus} onClick={() => setNieuwContact(true)}>Nieuwe contactpersoon</Btn></div>}
           <label className="f">Onderwerp</label><input autoFocus value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} style={{ width: '100%' }} placeholder="Bijv. Printer installeren via meekijken" />
           <label className="f">Korte beschrijving</label><textarea rows={3} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} />
           <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={() => setNieuw(false)}>Terug</Btn><Btn s v="p" icon={Ticket} disabled={!v.title.trim()} onClick={maak}>Ticket aanmaken en meekijken</Btn></div>

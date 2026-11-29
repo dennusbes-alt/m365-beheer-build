@@ -195,8 +195,8 @@ def publiceren(args) -> None:
     s.upload(HIER / 'frontend' / 'src' / 'assets' / 'logo.png', f'{WEBROOT}/download/logo.png')
     s.ssh(f'chmod 775 {WEBROOT}/updates {WEBROOT}/updates/* {WEBROOT}/download && chmod 664 {WEBROOT}/download/*')
     print('Installers en downloadpagina bijgewerkt.')
-    # 3b. To-do-pagina's (knop Afgehandeld in de e-mail); gegevens in todo-data naast htdocs, buiten de webroot
-    s.ssh(f'mkdir -p {WEBROOT}/todo htdocs/../todo-data && chmod 770 htdocs/../todo-data')
+    # 3b. To-do-pagina's (knop Afgehandeld in de e-mail); gegevens in htdocs/todo-data, buiten de webroot
+    s.ssh(f'mkdir -p {WEBROOT}/todo htdocs/todo-data && chmod 770 htdocs/todo-data')
     for p in sorted((HIER / 'server' / 'todo').glob('*.php')):
         s.upload(p, f'{WEBROOT}/todo/{p.name}')
     s.ssh(f'chmod 775 {WEBROOT}/todo && chmod 664 {WEBROOT}/todo/*.php')

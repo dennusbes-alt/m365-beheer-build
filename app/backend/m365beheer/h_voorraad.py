@@ -340,7 +340,15 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
         st['orders'].append(o)
         _bewaar(st)
     c.L(f"Op de bestellijst: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}" + (f" (ticket {o['ticketNumber']})" if o['ticketNumber'] else '') + '.')
-    return {'order': _vorm_order(o), 'mail': _bestelmail(c, o)}
+    wacht = ''
+    if o['ticketId'] and b.get('wait'):   # ticket op 'Wachten op leverancier' (SLA stil) tot het product binnen is
+        from .h_wachten import wacht as _wacht
+        try:
+            at = A._at()
+            _wacht(at, int(o['ticketId']), 'leverancier', f"Besteld: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}", A._ik(at), A._instellingen())
+        except ApiFout as e:
+            wacht = str(e)
+    return {'order': _vorm_order(o), 'mail': _bestelmail(c, o), 'waitError': wacht}
 
 
 @api('vr.bestelmail')
@@ -451,7 +459,17 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
             log.info('Binnengekomen product op ticket zetten: %s', e)
             c.L(f"Let op: op voorraad gezet, maar niet op ticket {o.get('ticketNumber')} ({e}).")
     c.L(f"Binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else ', op voorraad') + '.')
-    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket}
+    hervat = ''
+    if o.get('ticketId') and b.get('resume'):   # ticket wachtte op dit product: weer oppakken
+        from .h_wachten import hervat as _hervat, soort_van
+        try:
+            t = at.req('GET', f"Tickets/{int(o['ticketId'])}").get('item') or {}
+            if soort_van(at, t.get('status')):
+                hervat = _hervat(at, int(o['ticketId']), f"Product binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}. Het ticket kan weer verder.",
+                                 A._ik(at), A._instellingen())
+        except ApiFout as e:
+            log.info('Ticket hervatten na binnenkomst: %s', e)
+    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'resumed': hervat}
 
 
 @api('vr.bestelling.weg')

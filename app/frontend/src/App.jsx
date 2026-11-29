@@ -7,6 +7,7 @@ import logo from './assets/logo.png';
 import { act, api, bye, ping, setTenant } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
 import { AppCtx, doorgeven, resetCache, zetTab } from './store.jsx';
+import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
 import { Btn, Loading, Tabs } from './ui.jsx';
@@ -381,10 +382,18 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const belTickets = justdata && meldingen.nieuw > 0 ? (
     <button className="topbtn bel" onClick={naarL1} title={`${meldingen.nieuw} nieuw(e) ticket(s) in de servicedesk nog niet opgepakt:\n${meldingen.tickets.slice(0, 6).map((t) => `${t.number} ${t.title}`).join('\n')}`}>
       <Bell size={16} /><span className="sdq-teller">{meldingen.nieuw > 99 ? '99+' : meldingen.nieuw}</span></button>) : null;
-  const naarTodo = () => { zetTab('servicedesk', 'todo'); try { localStorage.setItem('sd.tab', 'todo'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
-  const belTodo = justdata && meldingen.todos.length > 0 ? (
-    <button className="topbtn bel" onClick={naarTodo} title={`${meldingen.todos.length} open to-do('s) voor jou:\n${meldingen.todos.slice(0, 6).map((t) => `${t.text}${t.by ? ` (van ${t.by})` : ''}`).join('\n')}`}>
-      <ListTodo size={16} /><span className="sdq-teller">{meldingen.todos.length > 99 ? '99+' : meldingen.todos.length}</span></button>) : null;
+  // Meldingencentrum: klik = naar het juiste onderdeel (servicedesk-tabblad, ticket of voorraad)
+  const naarMelding = (x) => {
+    setFase('klanten');
+    if (x.go === 'voorraad') { setEerste('voorraad'); return; }
+    const tab = x.go || 'mijn';
+    zetTab('servicedesk', tab); try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ }
+    if (x.ticketId && tab === 'mijn') doorgeven.ticket = x.ticketId;
+    setEerste('servicedesk');
+    setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab, ticket: tab === 'mijn' ? x.ticketId : null } })), 0);
+  };
+  const centrum = useMeldingCentrum(justdata, naarMelding);
+  const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
   const bel = belTickets || belBestel || belTodo ? <>{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),

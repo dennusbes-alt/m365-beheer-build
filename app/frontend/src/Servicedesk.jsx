@@ -10,8 +10,11 @@ import { EIND, EindKeuze } from './Autotask.jsx';
 import { startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
-import { contactInfo } from './Contact.jsx';
+import { ContactSnel, contactInfo } from './Contact.jsx';
+import { WachtChip, WachtKnop } from './Wachten.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
+import Licenties, { licentieAanvragen } from './Licenties.jsx';
+import { doorgeven } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
@@ -25,13 +28,20 @@ export default function Servicedesk() {
   const setTab = (t) => { setTabState(t); try { localStorage.setItem('sd.tab', t); } catch { /* geen opslag */ } };
   const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
   useEffect(() => { laad(); }, []);
+  // Vanuit een melding: naar een tabblad (en eventueel een ticket) springen, ook als de servicedesk al open is
+  const [gen, setGen] = useState(0);
+  useEffect(() => {
+    const naar = (e) => { if (e.detail?.ticket) doorgeven.ticket = e.detail.ticket; if (e.detail?.tab) setTab(e.detail.tab); setGen((g) => g + 1); };
+    window.addEventListener('jd-naar', naar);
+    return () => window.removeEventListener('jd-naar', naar);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!o?.aiPending) return undefined; const t = setTimeout(laad, 3000); return () => clearTimeout(t); }, [o]); // AI wordt op de achtergrond gecontroleerd
   if (!o) return <div className="klanten breed"><Loading text="Servicedesk openen..." /></div>;
   const rol = o.rol || { niveau: '', monitor: false, changes: false, ingericht: false };
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : []),
     ...(o.admin ? [['instellingen', 'Instellingen', Settings]] : [])];
@@ -50,8 +60,9 @@ export default function Servicedesk() {
           <div style={{ marginTop: 14 }}>
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
-                : actief === 'mijn' ? <MijnTickets itglue={o.itglue} ai={o.ai} />
-                  : actief === 'todo' ? <Todos />
+                : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} />
+                  : actief === 'todo' ? <Todos key={gen} />
+                  : actief === 'licenties' ? <Licenties key={gen} />
                   : actief === 'timesheet' ? <Timesheet />
                     : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />
@@ -93,10 +104,8 @@ function NieuwTicket({ o, itglue }) {
     return () => clearTimeout(tKennis.current);
   }, [titel, tekst, bedrijf, itglue]);
   const nieuwContact = async () => {
-    const r = await openModal((close) => <ContactNieuw close={close} />);
-    if (!r) return;
-    const x = await act('at.contact.nieuw', { ...r, companyId: bedrijf.id, companyName: bedrijf.name }, { msg: 'Contactpersoon aanmaken...' });
-    if (x) { setContact(x.contact); setContacten((l) => [x.contact, ...(l || []).filter((c) => c.id !== x.contact.id)]); }
+    const c = await openModal((close) => <><h3>Nieuwe contactpersoon</h3><ContactSnel bedrijf={bedrijf} onKlaar={close} onAnnuleer={() => close(null)} /></>);
+    if (c) { setContact(c); setContacten((l) => [c, ...(l || []).filter((x) => x.id !== c.id)]); }
   };
   const [soort, setSoort] = useState('incident');
   const maak = async () => {
@@ -164,21 +173,6 @@ function NieuwTicket({ o, itglue }) {
     </div>);
 }
 
-function ContactNieuw({ close }) {
-  const [v, setV] = useState({ firstName: '', lastName: '', email: '', phone: '' });
-  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
-  return (
-    <>
-      <h3>Nieuwe contactpersoon</h3>
-      <div className="row"><div><label className="f">Voornaam</label><input value={v.firstName} onChange={z('firstName')} autoFocus /></div>
-        <div><label className="f">Achternaam</label><input value={v.lastName} onChange={z('lastName')} /></div></div>
-      <label className="f">E-mailadres</label><input type="text" inputMode="email" value={v.email} onChange={z('email')} />
-      <label className="f">Telefoonnummer (optioneel)</label><input type="text" inputMode="tel" value={v.phone} onChange={z('phone')} />
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim() || !v.email.includes('@')} onClick={() => close(v)}>Aanmaken</button></div>
-    </>);
-}
-
 // ---------------------------------------------------------------- Kennis (IT Glue)
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
 
@@ -205,6 +199,10 @@ function Afvinklijst({ t, close }) {
         {d.items.map((x, i) => (
           <label key={i} className="lv-item"><input type="checkbox" checked={x.done} onChange={(e) => vink(i, e.target.checked)} /><span className={x.done ? 'af' : ''}>{x.tekst}</span></label>))}
         {d.igUrl && <div style={{ marginTop: 8 }}><button className="linkknop" onClick={() => open(d.igUrl)}><ExternalLink size={12} /> Afvinklijst in IT Glue</button></div>}
+        <div className="btns" style={{ marginTop: 10 }}>
+          {d.soort === 'nieuw' ? <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1)}>Licentie aanvragen (Pax8)</Btn>
+            : <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, -1)} title="Vraag de directie om de licentie(s) in Pax8 af te zeggen en het contract te minnen">Licentie -1 aanvragen (Pax8)</Btn>}
+        </div>
       </>}
       <div className="foot"><button className="btn p" onClick={() => close()}>Klaar</button></div>
     </>);
@@ -355,7 +353,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
           <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             <SoortKeuze t={t} onGewijzigd={onGewijzigd} />
-            {t.status && <Chip>{t.status}</Chip>}{t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
+            {t.status && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />{t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
             {t.overdue && <Chip k="r">over de deadline</Chip>}
             {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
             {tr && (tr.eersteLijn ? <Chip k="g" title={tr.reden}>eerste lijn kan dit · ±{tr.minuten} min</Chip> : <Chip k="mu" title={tr.reden}>tweede lijn</Chip>)}
@@ -366,6 +364,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
           <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
           <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
+          <WachtKnop t={t} onKlaar={onGewijzigd} />
+          <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
           <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
           <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Product uit de voorraad op dit ticket (of laten bestellen)">Product</Btn>
@@ -549,6 +549,7 @@ function MijnTickets({ itglue, ai }) {
   const [fout, setFout] = useState('');
   const [filter, setFilter] = useState('alle');
   const [sel, setSel] = useState([]);
+  const [focus, setFocus] = useState(() => { const x = doorgeven.ticket; doorgeven.ticket = null; return x || null; });
   const laad = (fresh) => { setFout(''); api('sd.mijn', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => { setFout(e.message); setD({ tickets: [] }); }); };
   useEffect(() => { laad(false); }, []);
   if (!d) return <Loading text={itglue ? 'Je open tickets ophalen en oplossingen zoeken in IT Glue...' : 'Je open tickets ophalen...'} />;
@@ -556,16 +557,18 @@ function MijnTickets({ itglue, ai }) {
   // Per klant: hoeveel van jouw open tickets van welke klant zijn (klik = filteren)
   const perKlant = Object.entries(d.tickets.reduce((m, t) => { m[t.company || '(onbekend)'] = (m[t.company || '(onbekend)'] || 0) + 1; return m; }, {}))
     .sort((a, b) => b[1] - a[1]);
-  const lijst = d.tickets.filter((t) => (filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
+  const lijst = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
     : filter.startsWith('klant:') ? (t.company || '(onbekend)') === filter.slice(6) : true));
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
+      {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
       <div className="headrow" style={{ marginBottom: 10 }}>
         <div className="btns">
           <Btn s v={filter === 'alle' ? 'p' : ''} onClick={() => setFilter('alle')}>Alle ({d.tickets.length})</Btn>
           {itglue && <Btn s v={filter === 'kennis' ? 'p' : ''} icon={Lightbulb} onClick={() => setFilter('kennis')}>Met oplossing ({met})</Btn>}
           <Btn s v={filter === 'laat' ? 'p' : ''} onClick={() => setFilter('laat')}>Over de deadline ({d.tickets.filter((t) => t.overdue).length})</Btn>
+          {d.tickets.some((t) => t.waiting) && <Btn s v={filter === 'wacht' ? 'p' : ''} onClick={() => setFilter('wacht')}>Wacht ({d.tickets.filter((t) => t.waiting).length})</Btn>}
           {d.tickets.some((t) => t.longRunning) && <Btn s v={filter === 'lang' ? 'p' : ''} icon={Hourglass} onClick={() => setFilter('lang')}>Langlopend ({d.tickets.filter((t) => t.longRunning).length})</Btn>}
         </div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>

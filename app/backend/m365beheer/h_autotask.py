@@ -75,7 +75,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -1102,27 +1102,34 @@ def at_contacten(c: Ctx, b: dict) -> dict:
 
 @api('at.contact.nieuw')
 def at_contact_nieuw(c: Ctx, b: dict) -> dict:
-    """Nieuwe contactpersoon bij het gekoppelde Autotask-bedrijf (voornaam, achternaam, e-mail; telefoon optioneel).
-    Bestaat het e-mailadres al bij dit bedrijf, dan wordt die contactpersoon gebruikt (geen dubbele)."""
+    """Nieuwe contactpersoon bij het Autotask-bedrijf: voornaam en achternaam verplicht; e-mail, telefoon en mobiel optioneel
+    (niet iedereen die belt geeft een e-mailadres). Bestaat het e-mailadres al bij dit bedrijf, dan wordt die contactpersoon gebruikt."""
     _zet_auth(c)
     kl = ({'companyId': int(b['companyId']), 'name': str(b.get('companyName') or '')} if _heeft_bedrijf(b) else _klanten().get(c.tid))   # Servicedesk: elk bedrijf
     if not kl:
         raise ApiFout('Koppel deze klant eerst aan een Autotask-bedrijf.')
-    voor, achter, mail, tel = (str(b.get(k) or '').strip() for k in ('firstName', 'lastName', 'email', 'phone'))
+    voor, achter, mail, tel, mobiel = (str(b.get(k) or '').strip() for k in ('firstName', 'lastName', 'email', 'phone', 'mobile'))
     if not voor or not achter:
         raise ApiFout('Vul voornaam en achternaam in.')
-    if not _MAIL.match(mail):
-        raise ApiFout('Vul een geldig e-mailadres in.')
+    if mail and not _MAIL.match(mail):
+        raise ApiFout('Het e-mailadres klopt niet (of laat het leeg).')
+    if tel and not mobiel and re.match(r'^(\+?316|00316|06)', re.sub(r'[\s-]', '', tel)):   # 06-nummer = mobiel
+        tel, mobiel = '', tel
     at = _at()
-    bestaand = at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': kl['companyId']}, {'op': 'eq', 'field': 'emailAddress', 'value': mail}],
-                        _CONTACTVELDEN, 5)
-    if bestaand:
-        x = _contact_uit(bestaand[0])
-        c.L(f"Contactpersoon {x['name']} bestond al bij {kl.get('name') or 'dit bedrijf'}; die wordt gebruikt.")
-        return {'contact': x, 'existed': True}
-    body = {'companyID': kl['companyId'], 'firstName': voor[:50], 'lastName': achter[:50], 'emailAddress': mail[:254], 'isActive': 1}
+    if mail:
+        bestaand = at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': kl['companyId']}, {'op': 'eq', 'field': 'emailAddress', 'value': mail}],
+                            _CONTACTVELDEN, 5)
+        if bestaand:
+            x = _contact_uit(bestaand[0])
+            c.L(f"Contactpersoon {x['name']} bestond al bij {kl.get('name') or 'dit bedrijf'}; die wordt gebruikt.")
+            return {'contact': x, 'existed': True}
+    body = {'companyID': kl['companyId'], 'firstName': voor[:50], 'lastName': achter[:50], 'isActive': 1}
+    if mail:
+        body['emailAddress'] = mail[:254]
     if tel:
         body['phone'] = tel[:25]
+    if mobiel:
+        body['mobilePhone'] = mobiel[:25]
     try:
         r = at.req('POST', f"Companies/{kl['companyId']}/Contacts", body)
     except ApiFout as e:
@@ -1132,7 +1139,7 @@ def at_contact_nieuw(c: Ctx, b: dict) -> dict:
             raise
     nid = r.get('itemId') or (r.get('item') or {}).get('id')
     lijst_wissen(kl['companyId'], ('c',))
-    x = {'id': nid, 'name': f'{voor} {achter}', 'email': mail, 'phone': tel, 'title': ''}
+    x = {'id': nid, 'name': f'{voor} {achter}', 'email': mail, 'phone': tel or mobiel, 'title': ''}
     c.L(f"Contactpersoon {x['name']} aangemaakt bij {kl.get('name') or 'het Autotask-bedrijf'}.")
     return {'contact': x, 'existed': False}
 

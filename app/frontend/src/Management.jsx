@@ -1,9 +1,10 @@
 // Management (alleen directie): organisatiebrede inzichten en per klant een kwartaalrapportage in gewone taal.
 // Eigen uitstraling (hero + grafieken uit Grafiek.jsx); export naar PDF (organisatie of klant) en CSV.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Building2, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
+import { AlertTriangle, BarChart3, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
   RefreshCw, Search, Ticket, Users } from 'lucide-react';
 import { act, api } from './api.js';
+import MgApparaten from './MgApparaten.jsx';
 import { toast } from './overlays.jsx';
 import { Btn, Loading, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, PALET, Spark, Staven, nl } from './Grafiek.jsx';
@@ -55,6 +56,7 @@ const Tabs = ({ tab, setTab }) => (
   <div className="mg-tabs">
     <button type="button" className={tab === 'org' ? 'aan' : ''} onClick={() => setTab('org')}><BarChart3 size={15} />Organisatie</button>
     <button type="button" className={tab === 'klant' ? 'aan' : ''} onClick={() => setTab('klant')}><Building2 size={15} />Klantrapportage</button>
+    <button type="button" className={tab === 'apparaten' ? 'aan' : ''} onClick={() => setTab('apparaten')}><MonitorSmartphone size={15} />Apparaten</button>
   </div>);
 
 export default function Management({ klanten }) {
@@ -62,7 +64,7 @@ export default function Management({ klanten }) {
   const setTab = (t) => { setTabState(t); zet('mg.tab', t); };
   return (
     <div className="mg">
-      {tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
+      {tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
     </div>);
 }
 
