@@ -659,3 +659,7 @@ th.r, td.r { text-align: right }
 .ng-keuze b { display: block; color: var(--navy) }
 .ng-keuze small { display: block; color: var(--mu) }
 .tv-body > * { min-width: 0 }
+
+/* Elk venster een zichtbare sluitknop (niet alleen Escape) */
+.modal-x { position: sticky; top: 0; float: right; margin: -8px -10px 4px 10px; z-index: 3; display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--bd); background: #fff; color: var(--sl); border-radius: 8px; padding: 5px 10px; font-size: 13px; font-weight: 700; cursor: pointer }
+.modal-x:hover { border-color: var(--cy); color: var(--navy) }

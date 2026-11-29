@@ -287,6 +287,8 @@ ACTIES = {
     'sc.wijzig': ('ticketId', lambda b, d, r: _log(r)),
     'sc.verwijder': ('ticketId', lambda b, d, r: _log(r)),
     'omg.servergebruiker': ('ticketId', lambda b, d, r: f"Servergebruiker aanmaken gestart (Datto RMM): {b.get('firstName', '')} {b.get('lastName', '')} ({b.get('sam', '')}), kopie van {b.get('template', '')}."),
+    'rmm.job.start': ('ticketId', lambda b, d, r: _log(r)),
+    'rmm.hernoemen': ('ticketId', lambda b, d, r: _log(r)),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Computerinstallatie gestart (Datto RMM) op {b.get('deviceName', '')}."),
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
     'adv.ticket': ('id', lambda b, d, r: 'Oplossing opgezocht (advies en bekende oplossingen bekeken).'),

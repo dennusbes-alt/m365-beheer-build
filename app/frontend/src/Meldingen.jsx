@@ -7,18 +7,23 @@ import { api } from './api.js';
 import { toast } from './overlays.jsx';
 
 const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass };
-const SLEUTEL = 'meld.gezien';
-const leesGezien = () => { try { return new Set(JSON.parse(localStorage.getItem(SLEUTEL) || '[]')); } catch { return new Set(); } };
-const bewaarGezien = (s) => { try { localStorage.setItem(SLEUTEL, JSON.stringify([...s].slice(-800))); } catch { /* geen opslag */ } };
+// Gelezen meldingen staan in de app zelf (meld.gezien, lokaal bestand per gebruiker): localStorage is na een herstart leeg,
+// omdat de app elke keer op een andere poort draait.
+let _gezien = new Set();
+const leesGezien = () => _gezien;
+const bewaarGezien = (ids) => { ids.forEach((i) => _gezien.add(i)); api('meld.gezien', { ids }, { quiet: true, achter: true }).catch(() => {}); };
 
 export function useMeldingCentrum(aan, naar) {
   const [items, setItems] = useState([]);
-  const [gezien, setGezien] = useState(leesGezien);
+  const [gezien, setGezien] = useState(() => new Set());
   const getoond = useRef(null);
   useEffect(() => {
     if (!aan) return undefined;
     let t;
     const vraag = async () => {
+      if (!getoond.current) {   // eerste keer: eerst de bewaarde 'gelezen' ophalen, anders komen gelezen meldingen terug als nieuw
+        try { const g = await api('meld.gezien', {}, { quiet: true, achter: true }); _gezien = new Set(g.ids || []); setGezien(new Set(_gezien)); } catch { /* stil */ }
+      }
       try {
         const r = await api('meld.lijst', {}, { quiet: true, achter: true });
         const lijst = r.items || [];
@@ -39,14 +44,13 @@ export function useMeldingCentrum(aan, naar) {
         }
         getoond.current = ids;
         setItems(lijst);
-        // gezien-lijst opschonen: alleen ids die nog bestaan bewaren
-        setGezien((g) => { const n = new Set([...g].filter((i) => ids.has(i))); bewaarGezien(n); return n; });
+        setGezien(new Set(_gezien));
       } catch { /* stil */ } finally { t = setTimeout(vraag, 60000); }
     };
     vraag();
     return () => clearTimeout(t);
   }, [aan]); // eslint-disable-line react-hooks/exhaustive-deps
-  const markeer = (ids) => setGezien((g) => { const n = new Set([...g, ...ids]); bewaarGezien(n); return n; });
+  const markeer = (ids) => { bewaarGezien(ids); setGezien(new Set(_gezien)); };
   return { items, ongezien: items.filter((x) => !gezien.has(x.id)), gezien, markeer };
 }
 

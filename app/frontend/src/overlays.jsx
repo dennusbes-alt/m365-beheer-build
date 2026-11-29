@@ -91,7 +91,9 @@ export function Overlays() {
       </div>
       {s.modal && (
         <div className={'modal' + (s.modal.wide ? ' wide' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) s.modal.close(undefined); }}>
-          <div ref={ref} role="dialog" aria-modal="true">{s.modal.render(s.modal.close)}</div>
+          <div ref={ref} role="dialog" aria-modal="true">
+            <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>
+            {s.modal.render(s.modal.close)}</div>
         </div>
       )}
       {s.werk.length > 0 && (

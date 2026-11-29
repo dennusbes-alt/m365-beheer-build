@@ -297,7 +297,7 @@ def bd_contracten_opruimen(c: Ctx, b: dict) -> dict:
 def bd_verwijderen(c: Ctx, b: dict) -> dict:
     """{id, datto: bool}: bedrijf opruimen (alleen de directie). Autotask kan bedrijven niet verwijderen via de API: contracten en
     contactpersonen op inactief, het bedrijf op inactief (verdwijnt uit lijsten en zoeken). Met datto: ook de site in Datto RMM weg
-    (DELETE /api/v2/site/{uid}; weigert Datto dat, bijv. omdat er nog apparaten in staan, dan een melding met de link)."""
+    (de Datto-API kan geen sites verwijderen: de site wordt gemarkeerd als 'VERWIJDEREN - naam' en de portal opent)."""
     from . import h_autotask as A
     _zet_auth(c)
     _eis(c)
@@ -352,13 +352,16 @@ def bd_verwijderen(c: Ctx, b: dict) -> dict:
         site = _site(cid, naam) or {}
         if site.get('uid'):
             from . import h_rmm as R
+            # De Datto RMM API kan geen sites verwijderen: markeren (naam begint met VERWIJDEREN) en de portal openen
             try:
-                R._req('DELETE', f"/api/v2/site/{site['uid']}")
+                if not str(site.get('name') or '').startswith('VERWIJDEREN'):
+                    R._req('POST', f"/api/v2/site/{site['uid']}", json={'name': f"VERWIJDEREN - {site['name']}"[:100],
+                                                                         'description': 'Opgeruimd in Justdata beheer: verwijder deze site in de Datto-portal.'})
                 R._APP_CACHE.pop('sites', None)
-                gedaan.append(f"site {site['name']} verwijderd uit Datto RMM")
+                gedaan.append(f"site {site['name']} gemarkeerd als 'VERWIJDEREN' in Datto RMM (verwijderen kan alleen in de portal)")
+                fouten.append('Verwijder de site nu in de Datto-portal (die opent vanzelf)' + (f" ({site.get('devices')} apparaten erin)" if site.get('devices') else '') + '.')
             except Exception as e:  # noqa: BLE001
-                fouten.append(f"Datto RMM weigert de site te verwijderen ({str(e)[:140]}). Verwijder hem in de Datto-portal"
-                              + (' (er staan nog apparaten in)' if site.get('devices') else '') + '.')
+                fouten.append(f"Datto RMM: site niet gemarkeerd ({str(e)[:140]}). Verwijder hem in de Datto-portal.")
         else:
             gedaan.append('geen site in Datto RMM gevonden')
     c.L(f"Bedrijf {naam} opgeruimd: {', '.join(gedaan)}" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')

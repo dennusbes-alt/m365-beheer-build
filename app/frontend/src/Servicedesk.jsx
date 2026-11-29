@@ -14,7 +14,8 @@ import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtChip, WachtKnop } from './Wachten.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
 import Licenties, { licentieAanvragen } from './Licenties.jsx';
-import { computerInstallatie, nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
+import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
+import { componentUitvoeren } from './DattoJobs.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
 import MailInrichten from './MailInrichten.jsx';
@@ -369,7 +370,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
           <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
           <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
-          {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => computerInstallatie(t, omg)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
+          {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
           <WachtKnop t={t} onKlaar={onGewijzigd} />
           <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
           <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>

@@ -17,10 +17,10 @@ export async function bedrijfVerwijderen(id, naam, heeftSite = true) {
   const datto = heeftSite ? await openModal((close) => (
     <>
       <h3>{naam} verwijderen</h3>
-      <div className="pre">Autotask kan een bedrijf niet echt verwijderen: de app zet de contracten, contactpersonen en het bedrijf op inactief. Dan verdwijnt het uit alle lijsten en zoekresultaten.</div>
+      <div className="pre">Autotask kan een bedrijf niet echt verwijderen: de app zet de contracten, contactpersonen en het bedrijf op inactief. Dan verdwijnt het uit alle lijsten en zoekresultaten.{'\n\n'}Datto RMM kan sites niet via de API verwijderen: de app zet 'VERWIJDEREN' voor de naam en opent de portal, waar je hem met één klik verwijdert.</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn" onClick={() => close('nee')}>Alleen in Autotask</button>
-        <button className="btn d" onClick={() => close('ja')}>Ook de site in Datto RMM verwijderen</button></div>
+        <button className="btn d" onClick={() => close('ja')}>Ook de Datto RMM-site opruimen</button></div>
     </>)) : 'nee';
   if (!datto) return false;
   if (!await askType(`${naam} opruimen${datto === 'ja' ? ' en de site in Datto RMM verwijderen' : ''}?`, 'VERWIJDER', 'Verwijderen')) return false;
@@ -93,7 +93,7 @@ function BedrijfVenster({ id, onClose }) {
             {d.site?.uid ? <Chip k="g"><Server size={11} /> Datto RMM: {d.site.name}</Chip> : d.site ? <Chip k="o"><Server size={11} /> niet in Datto RMM</Chip> : null}
           </div>
         </div>
-        <div className="btns"><Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" /></div>
+        <div className="btns"><Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn></div>
       </div>
       <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
         <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Open tickets']].map(([k, l]) =>

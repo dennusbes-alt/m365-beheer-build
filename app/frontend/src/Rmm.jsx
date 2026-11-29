@@ -2,9 +2,10 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useRef, useState } from 'react';
-import { Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
 import { ContactSnel } from './Contact.jsx';
+import { componentUitvoeren, hernoemen, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 
@@ -194,11 +195,12 @@ function ApparaatKiezen({ t, close }) {
     </>);
 }
 
-function ApparaatLijst({ lijst, onKies, gekozen, kaal }) {
+function ApparaatLijst({ lijst, onKies, gekozen, kaal, vink, onVink }) {
   if (!lijst.length) return <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>;
   return (
     <div className="list" style={kaal ? { border: 0, borderRadius: 0, margin: 0 } : { maxHeight: 420, marginTop: 6 }}>{lijst.map((x) => (
       <div key={x.uid} className={`li${gekozen === x.uid ? ' on' : ''}`} onClick={() => onKies(x)}>
+        {onVink && <input type="checkbox" checked={vink.has(x.uid)} onClick={(e) => e.stopPropagation()} onChange={() => onVink([x.uid])} title="Selecteren (hernoemen of component uitvoeren voor meerdere tegelijk)" />}
         {x.type && /server/i.test(x.type) ? <Server size={15} /> : <Laptop size={15} />}
         <span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{[x.user, kaal ? '' : x.site, x.os].filter(Boolean).join(' · ')}</div></span>
         {x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu" title={x.lastSeen ? `Laatst gezien ${x.lastSeen}` : ''}><WifiOff size={11} /> offline</Chip>}
@@ -206,7 +208,7 @@ function ApparaatLijst({ lijst, onKies, gekozen, kaal }) {
 }
 
 // Per klant (Datto-site) uitklapbaar; bij zoeken klappen de klanten met treffers vanzelf open
-function ApparaatGroepen({ lijst, zoekt, onKies, gekozen }) {
+function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
   const [open, setOpen] = useState(() => new Set());
   const groepen = {};
   lijst.forEach((x) => { (groepen[x.site || 'Zonder klant'] = groepen[x.site || 'Zonder klant'] || []).push(x); });
@@ -226,11 +228,14 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen }) {
           return (
             <div key={n} className="mk-groep">
               <button type="button" className="mk-kop" onClick={() => wissel(n)}>
-                {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<Building2 size={15} /><b>{n}</b>
+                {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                {onVink && <input type="checkbox" checked={g.every((x) => vink.has(x.uid))} onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => onVink(g.map((x) => x.uid), e.target.checked)} title="Alle apparaten van deze klant selecteren" />}
+                <Building2 size={15} /><b>{n}</b>
                 <span className="hint" style={{ margin: '0 0 0 auto' }}>{g.length} apparaat/apparaten</span>
                 <Chip k={aan ? 'g' : 'mu'}>{aan} online</Chip>
               </button>
-              {isOpen && <ApparaatLijst lijst={g} onKies={onKies} gekozen={gekozen} kaal />}
+              {isOpen && <ApparaatLijst lijst={g} onKies={onKies} gekozen={gekozen} kaal vink={vink} onVink={onVink} />}
             </div>);
         })}
       </div>
@@ -243,6 +248,10 @@ export function Apparaten() {
   const [d, setD] = useState(null);
   const [sel, setSel] = useState(null);
   const [det, setDet] = useState(null);
+  const [vink, setVink] = useState(() => new Set());
+  // onVink(ids): wisselen; onVink(ids, true/false): alles aan/uit (per klant)
+  const onVink = (ids, aan) => setVink((v) => { const n = new Set(v); ids.forEach((i) => { const zet = aan === undefined ? !n.has(i) : aan; if (zet) n.add(i); else n.delete(i); }); return n; });
+  const gekozenApp = () => (d?.devices || []).filter((x) => vink.has(x.uid));
   const laad = (fresh) => api('rmm.apparaten', { q, fresh: !!fresh, all: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] }));
   useEffect(() => { const t = setTimeout(() => laad(false), q ? 300 : 0); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel) { setDet(null); api('rmm.apparaat', { uid: sel.uid }, { quiet: true }).then(setDet).catch(() => setDet({ device: sel, company: null })); } }, [sel]);
@@ -256,9 +265,16 @@ export function Apparaten() {
           <div style={{ flex: 1 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op computernaam, ingelogde gebruiker, klant of IP..." autoFocus /></div>
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }} title="Vernieuwen" />
         </div>
+        {vink.size > 0 && <div className="btns" style={{ alignItems: 'center', margin: '8px 0', padding: '6px 10px', background: 'var(--acl)', borderRadius: 8 }}>
+          <b>{vink.size} geselecteerd</b>
+          <Btn s v="p" icon={Pencil} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
+          <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
+          <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
+          <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Uit RMM halen</Btn>
+          <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
         {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : <>
           {d.error && <Msg kind="warn">{d.error}</Msg>}
-          <ApparaatGroepen lijst={d.devices} zoekt={!!q.trim()} onKies={setSel} gekozen={sel?.uid} />
+          <ApparaatGroepen lijst={d.devices} zoekt={!!q.trim()} onKies={setSel} gekozen={sel?.uid} vink={vink} onVink={onVink} />
         </>}
       </div>
       <div>
@@ -274,6 +290,8 @@ export function Apparaten() {
             </div>
             <div className="btns" style={{ marginTop: 12 }}>
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
+              <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
+              <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
               {x.portal && <Btn onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}

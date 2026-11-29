@@ -470,3 +470,70 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
     c.L(f"Meekijken op {s['device']}: {A._afgerond(minuten)} minuten geboekt op ticket {s['ticketNumber']}" +
         (', ticket afgerond.' if sluit in ('complete', 'invoice') else ', ticket blijft open.'))
     return {'minutes': A._afgerond(minuten), 'closed': sluit in ('complete', 'invoice')}
+
+
+# ================================================================ bulkacties op apparaten (v2.52)
+# De Datto RMM API (OpenAPI van het platform, /api/v3/api-docs/Datto-RMM) kent GEEN verwijderen van apparaten of sites.
+# Wel: apparaat naar een andere site verplaatsen (PUT /v2/device/{uid}/site/{siteUid}) en een site aanmaken/bijwerken.
+# 'Uit RMM halen' = naar de site 'Te verwijderen (Justdata beheer)' verplaatsen; daar verwijder je ze in de portal in één keer.
+OPRUIM_SITE = 'Te verwijderen (Justdata beheer)'
+
+
+@api('rmm.sites')
+def rmm_sites(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    return {'sites': sorted([{'uid': s.get('uid'), 'name': s.get('name') or '', 'devices': (s.get('devicesStatus') or {}).get('numberOfDevices')}
+                             for s in _sites().values() if s.get('uid')], key=lambda x: x['name'].lower())}
+
+
+def _verplaats(uids: list[str], site_uid: str) -> tuple[int, list[str]]:
+    ok, fouten = 0, []
+    for u in uids[:200]:
+        try:
+            _req('PUT', f'/api/v2/device/{u}/site/{site_uid}')
+            ok += 1
+        except Exception as e:  # noqa: BLE001
+            fouten.append(f'{u}: {str(e)[:120]}')
+    _APP_CACHE.pop('dev', None)
+    _APP_CACHE.pop('sites', None)
+    return ok, fouten
+
+
+@api('rmm.verplaatsen')
+def rmm_verplaatsen(c: Ctx, b: dict) -> dict:
+    """{uids, siteUid}: apparaten naar een andere klant (site) in Datto RMM."""
+    _zet_auth(c)
+    uids = [str(u) for u in (b.get('uids') or []) if u]
+    if not uids or not b.get('siteUid'):
+        raise ApiFout('Kies de apparaten en de klant (site).')
+    site = _sites().get(b['siteUid']) or {}
+    ok, fouten = _verplaats(uids, str(b['siteUid']))
+    c.L(f"{ok} apparaat/apparaten verplaatst naar {site.get('name') or 'de site'} in Datto RMM" + (f'; {len(fouten)} niet' if fouten else '') + '.')
+    return {'ok': ok, 'errors': fouten}
+
+
+def opruim_site() -> dict:
+    s = next((x for x in _sites().values() if (x.get('name') or '').strip().lower() == OPRUIM_SITE.lower()), None)
+    if s:
+        return s
+    s = _req('PUT', '/api/v2/site', json={'name': OPRUIM_SITE, 'description': 'Apparaten die uit Datto RMM weg moeten (verwijder ze hier in de portal).',
+                                            'notes': 'Aangemaakt door Justdata beheer', 'onDemand': False, 'splashtopAutoInstall': False})
+    _APP_CACHE.pop('sites', None)
+    return s or {}
+
+
+@api('rmm.opruimen')
+def rmm_opruimen(c: Ctx, b: dict) -> dict:
+    """{uids}: apparaten 'uit RMM halen': naar de site 'Te verwijderen (Justdata beheer)'; verwijderen kan alleen in de portal."""
+    _zet_auth(c)
+    if not (is_beheerder(c.staat) or is_sales(c.staat)):
+        raise ApiFout('Apparaten uit Datto RMM halen kan alleen de directie.')
+    uids = [str(u) for u in (b.get('uids') or []) if u]
+    if not uids:
+        raise ApiFout('Kies de apparaten.')
+    s = opruim_site()
+    if not s.get('uid'):
+        raise ApiFout('De site om op te ruimen kon niet worden aangemaakt in Datto RMM.')
+    ok, fouten = _verplaats(uids, s['uid'])
+    c.L(f'{ok} apparaat/apparaten naar {OPRUIM_SITE} verplaatst (verwijderen in de Datto-portal).')
+    return {'ok': ok, 'errors': fouten, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': s.get('portalUrl') or ''}}

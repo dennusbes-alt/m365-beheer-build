@@ -195,3 +195,21 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
 
 def vergeet() -> None:
     _CACHE.clear()
+
+
+# ---------------------------------------------------------------- gelezen (lokaal bewaard: de app draait elke keer op een andere poort,
+# dus localStorage van de webweergave is na een herstart leeg)
+@api('meld.gezien')
+def meld_gezien(c: Ctx, b: dict) -> dict:
+    """{ids?: [...]} toevoegen; geeft altijd de bewaarde gelezen ids terug (max. 1000, nieuwste)."""
+    from . import lokaal
+    from .h_mail import afzender
+    sleutel = (afzender(c.staat) or 'anoniem').lower()
+    d = lokaal.lees('meldingen-gezien.json', {}) or {}
+    lijst = list(d.get(sleutel) or [])
+    nieuw = [str(i) for i in (b.get('ids') or []) if str(i) not in lijst]
+    if nieuw:
+        lijst = (lijst + nieuw)[-1000:]
+        d[sleutel] = lijst
+        lokaal.schrijf('meldingen-gezien.json', d)
+    return {'ids': lijst}

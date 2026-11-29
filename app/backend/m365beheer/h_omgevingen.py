@@ -96,6 +96,7 @@ def voor_bedrijf(company) -> dict:
 def omg_lijst(c: Ctx, b: dict) -> dict:
     """Licht: welke bedrijven hebben servergebruikers en/of computerinstallatie (voor de knoppen bij een ticket)."""
     _zet_auth(c)
+    _ad = ad_component()
     o = {k: dict(v) for k, v in omgevingen().items()}
     for k, a in auto_servers().items():   # automatisch herkende domeincontrollers (handmatige instelling gaat voor)
         if not (o.get(k, {}).get('server') or {}).get('deviceUid'):
@@ -104,9 +105,9 @@ def omg_lijst(c: Ctx, b: dict) -> dict:
             'detail': {k: {'domain': (v.get('server') or {}).get('domain', ''), 'template': (v.get('server') or {}).get('template', ''),
                            'dc': (v.get('server') or {}).get('deviceName', ''), 'sync': bool((v.get('server') or {}).get('sync')),
                            'auto': bool((v.get('server') or {}).get('auto')), 'reason': (v.get('server') or {}).get('reason', ''),
-                           'install': [x['name'] for x in (v.get('install') or {}).get('components') or []],
+                           'install': [x['name'] for x in (v.get('install') or {}).get('components') or [] if x.get('uid') != _ad],
                            'installLabel': (v.get('install') or {}).get('label') or 'Computerinstallatie'} for k, v in o.items()},
-            'install': [k for k, v in o.items() if (v.get('install') or {}).get('components')],
+            'install': [k for k, v in o.items() if [x for x in (v.get('install') or {}).get('components') or [] if x.get('uid') != _ad]],
             'adComponent': bool(ad_component())}
 
 
@@ -361,7 +362,7 @@ def omg_job(c: Ctx, b: dict) -> dict:
     """{jobs: [{uid}]}: status per job; bij een afgeronde job met ticket komt de uitkomst eenmalig als notitie op het ticket."""
     _zet_auth(c)
     uit = []
-    for j in (b.get('jobs') or [])[:10]:
+    for j in (b.get('jobs') or [])[:60]:
         info = _JOBS.get(j.get('uid')) or {'device': j.get('device')}
         if not info.get('device'):
             continue
@@ -393,3 +394,111 @@ def omg_tenant(c: Ctx, b: dict) -> dict:
         if k.get('companyId') is not None and int(k['companyId']) == int(cid):
             return {'tid': tid, 'name': k.get('tenant') or k.get('name') or ''}
     return {'tid': None}
+
+
+# ---------------------------------------------------------------- willekeurig component uitvoeren, computers hernoemen
+def _componentenlijst(vers: bool = False) -> list[dict]:
+    from . import h_rmm as R
+    item = _CACHE.get('comp')
+    if item and time.time() - item[0] < 300 and not vers:
+        return item[1]['components']
+    ruw = R._alles('/api/v2/account/components', 'components', 20)
+    uit = {'components': sorted([{'uid': x.get('uid') or x.get('componentUid') or '', 'name': x.get('name') or '', 'description': (x.get('description') or '')[:200],
+                                  'variables': [v.get('name') for v in (x.get('variables') or []) if v.get('name')]} for x in ruw], key=lambda x: x['name'].lower())}
+    _CACHE['comp'] = (time.time(), uit)
+    return uit['components']
+
+
+@api('rmm.componenten.lijst')
+def rmm_componenten_lijst(c: Ctx, b: dict) -> dict:
+    """Componenten uit de Datto ComStore voor iedereen (uitvoeren op een computer); het AD-component staat er niet bij."""
+    _zet_auth(c)
+    ad = ad_component()
+    return {'components': [x for x in _componentenlijst(bool(b.get('fresh'))) if x['uid'] != ad]}
+
+
+def _wie() -> str:
+    from . import h_autotask as A
+    try:
+        return A._ik(A._at())['name']
+    except ApiFout:
+        return ''
+
+
+@api('rmm.job.start')
+def rmm_job_start(c: Ctx, b: dict) -> dict:
+    """{devices: [{uid, name}], components: [{uid, name}], variables?: {naam: waarde}, ticketId?, ticketNumber?}: per apparaat elk
+    component als quickjob (Datto zet ze per apparaat in de wachtrij: ze draaien na elkaar). Uitkomst als notitie op het ticket."""
+    _zet_auth(c)
+    apparaten = [d for d in (b.get('devices') or []) if d.get('uid')][:100]
+    comps = [k for k in (b.get('components') or []) if k.get('uid')][:10]
+    if not apparaten:
+        raise ApiFout('Kies minstens één computer.')
+    if not comps:
+        raise ApiFout('Kies minstens één component.')
+    var = {str(k): str(v) for k, v in (b.get('variables') or {}).items() if str(k).strip()}
+    wie = _wie()
+    jobs, fouten = [], []
+    for d in apparaten:
+        for k in comps:
+            try:
+                j = _quickjob(d['uid'], f"{k['name']} - {d.get('name') or ''}" + (f" - {b.get('ticketNumber')}" if b.get('ticketNumber') else ''), k['uid'], var)
+                _JOBS[j['uid']] = {'device': d['uid'], 'ticketId': b.get('ticketId'), 'wat': f"{k['name']} op {d.get('name')}", 'door': wie, 'notitie': False}
+                jobs.append({**j, 'component': f"{k['name']} op {d.get('name')}", 'device': d['uid']})
+            except ApiFout as e:
+                fouten.append(f"{k['name']} op {d.get('name')}: {str(e)[:150]}")
+    if b.get('ticketId') and jobs:
+        _notitie(b['ticketId'], f"Datto-jobs gestart - {wie}",
+                 'Datto RMM-jobs gestart:\n' + '\n'.join(f"- {j['component']}" for j in jobs) + ('\n\nNiet gestart:\n' + '\n'.join(fouten) if fouten else ''))
+    c.L(f"Datto: {', '.join(k['name'] for k in comps)} gestart op {len(apparaten)} computer(s) ({len(jobs)} job(s)).")
+    return {'jobs': jobs, 'errors': fouten}
+
+
+def hernoem_component() -> str:
+    """uid van het component 'Computer hernoemen' (op naam in de ComStore, 10 min onthouden)."""
+    item = _CACHE.get('hernoem')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    uid = ''
+    try:
+        for x in _componentenlijst():
+            if re.search(r'computer\s*hernoem|rename\s*computer', x['name'], re.I):
+                uid = x['uid']
+                break
+    except Exception as e:  # noqa: BLE001
+        log.info('Component Computer hernoemen zoeken: %s', e)
+    _CACHE['hernoem'] = (time.time(), uid)
+    return uid
+
+
+@api('rmm.hernoemen')
+def rmm_hernoemen(c: Ctx, b: dict) -> dict:
+    """{items: [{uid, name, newName}], domainUser?, domainPassword?, ticketId?}: computers hernoemen via het component
+    'Computer hernoemen' (zonder herstart; de gebruiker herstart zelf)."""
+    _zet_auth(c)
+    comp = hernoem_component()
+    if not comp:
+        raise ApiFout("Het Datto-component 'Computer hernoemen' staat nog niet in de ComStore. Maak het eenmalig aan met het script Computer-hernoemen.ps1.")
+    items = [x for x in (b.get('items') or []) if x.get('uid') and str(x.get('newName') or '').strip()][:100]
+    if not items:
+        raise ApiFout('Vul bij minstens één computer de nieuwe naam in.')
+    namen = [str(x['newName']).strip().upper() for x in items]
+    for n in namen:
+        if len(n) > 15 or not re.fullmatch(r'[A-Z0-9-]+', n) or n.isdigit() or n.startswith('-'):
+            raise ApiFout(f"'{n}' is geen geldige computernaam: maximaal 15 tekens, letters, cijfers en streepje, niet alleen cijfers.")
+    if len(set(namen)) != len(namen):
+        raise ApiFout('Twee computers krijgen dezelfde naam.')
+    var = {'NewName': ''}
+    if str(b.get('domainUser') or '').strip():
+        var.update(DomainUser=str(b['domainUser']).strip(), DomainPassword=str(b.get('domainPassword') or ''))
+    wie = _wie()
+    jobs, fouten = [], []
+    for x, n in zip(items, namen):
+        try:
+            j = _quickjob(x['uid'], f"Hernoemen {x.get('name') or ''} -> {n}", comp, {**var, 'NewName': n})
+            _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': f"Hernoemen {x.get('name')} naar {n}", 'door': wie, 'notitie': False}
+            jobs.append({**j, 'component': f"{x.get('name')} -> {n}", 'device': x['uid']})
+        except ApiFout as e:
+            fouten.append(f"{x.get('name')}: {str(e)[:150]}")
+    c.L(f"Hernoemen gestart voor {len(jobs)} computer(s): " + ', '.join(f"{x.get('name')} -> {n}" for x, n in zip(items, namen)) + '.')
+    return {'jobs': jobs, 'errors': fouten}

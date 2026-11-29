@@ -15,7 +15,8 @@ import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { nieuweTodo } from './Todo.jsx';
 import { licentieAanvragen } from './Licenties.jsx';
-import { computerInstallatie, nieuweGebruiker, omgevingenVergeten, useOmgevingen } from './TicketActies.jsx';
+import { nieuweGebruiker, omgevingenVergeten, useOmgevingen } from './TicketActies.jsx';
+import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
@@ -85,7 +86,7 @@ function TicketVenster({ id, vers, onClose }) {
         <div className="btns">
           <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
           {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
-          <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" />
+          <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn>
         </div>
       </div>
       <Registratie s={d.session} />
@@ -378,8 +379,9 @@ function Acties({ d, t, omg, klaar }) {
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"
           onClick={() => nieuweGebruiker(t, omg).then(klaar)} />
         {heeftServer && <Actie icon={Server} titel="Serveraccount aanmaken" uitleg={`Kopie van een bestaande gebruiker op ${cfg.dc}${cfg.domain ? ` (${cfg.domain})` : ''}, via Datto RMM${cfg.auto ? ' (domeincontroller automatisch herkend)' : ''}`} onClick={() => nieuweGebruiker(t, omg, { alleenServer: true }).then(klaar)} />}
-        {heeftInstall && <Actie icon={MonitorDown} titel={cfg.installLabel || 'Computerinstallatie'} uitleg={`Via Datto RMM op een gekozen pc: ${cfg.install.join(', ')}`} onClick={() => computerInstallatie(t, omg).then(klaar)} />}
-        {!heeftServer && !heeftInstall && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}
+        <Actie icon={MonitorDown} titel="Datto-component uitvoeren" uitleg={heeftInstall ? `Op gekozen computer(s), bijv. de vaste set ${cfg.installLabel ? `'${cfg.installLabel}' ` : ''}van deze klant: ${cfg.install.join(', ')}` : 'Een of meer componenten (bijv. Office, printer) op gekozen computer(s) via Datto RMM'}
+          onClick={() => componentUitvoeren(t, [], heeftInstall ? cfg.install : [], heeftInstall ? cfg.installLabel : '').then(klaar)} />
+        {!heeftServer && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}
       </Groep>
       <Groep titel="Bestellen">
         <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
