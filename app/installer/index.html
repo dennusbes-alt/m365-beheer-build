@@ -15,6 +15,7 @@ main{max-width:980px;margin:0 auto;padding:30px 16px 60px}
 h1{color:var(--navy);font-size:28px;margin:0 0 6px}.sub{color:var(--mu);margin:0 0 26px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.grid{grid-template-columns:1fr}}
 .card{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:22px;box-shadow:0 1px 3px rgba(0,63,107,.06)}
+.card.breed{grid-column:1/-1}
 .card.jij{border:2px solid var(--cy);box-shadow:0 6px 24px rgba(0,174,239,.15)}
 .card h2{margin:0 0 4px;color:var(--navy);font-size:20px;display:flex;align-items:center;gap:10px}
 .tag{font-size:11px;font-weight:700;background:var(--acl);color:#00608a;border-radius:99px;padding:2px 9px}
@@ -61,15 +62,28 @@ footer{color:var(--mu);font-size:12.5px;text-align:center;margin-top:30px}
       <div class="hint">Liever zonder die eenmalige melding? Plak deze regel in <b>Terminal</b>:</div>
       <div class="code"><code>curl -fsSL https://m365admin.justsecure.nl/download/install-mac.sh | bash</code><button class="btn s" data-copy>Kopieer</button></div>
     </section>
+    <section class="card breed" id="android">
+      <h2>Justdata Servicedesk voor Android <span class="tag" hidden>jouw telefoon</span></h2>
+      <div class="ver" id="vandroid">Versie wordt opgehaald...</div>
+      <a class="btn" id="apk" href="Justdata-Servicedesk.apk" download>APK downloaden</a>
+      <ol>
+        <li>Open deze pagina op je Android-telefoon en tik op <b>APK downloaden</b>.</li>
+        <li>Open het gedownloade bestand. Vraagt Android of de browser apps mag installeren? Kies <b>Instellingen</b>, zet <b>Toestaan van deze bron</b> aan en ga terug.</li>
+        <li>Tik op <b>Installeren</b>. Waarschuwt Play Protect? Kies <b>Meer details &gt; Toch installeren</b> (de app staat niet in de Play Store).</li>
+        <li>Open <b>Justdata Servicedesk</b> en log in met je Justdata-account. Een nieuwe versie installeer je op dezelfde manier over de oude heen.</li>
+      </ol>
+      <div class="hint">Tickets zoeken en aanmaken, tijd boeken en eenvoudig gebruikersbeheer bij klanten. Alleen voor medewerkers van Justdata.</div>
+    </section>
   </div>
   <footer>Justdata BV · Full service ICT beheer · Er wordt niets opgeslagen: bij afsluiten ben je automatisch afgemeld.</footer>
 </main>
 <script>
 (function () {
-  var mac = /Mac/i.test(navigator.platform || navigator.userAgent);
-  var jij = document.getElementById(mac ? 'mac' : 'win');
+  var android = /Android/i.test(navigator.userAgent);
+  var mac = !android && /Mac/i.test(navigator.platform || navigator.userAgent);
+  var jij = document.getElementById(android ? 'android' : mac ? 'mac' : 'win');
   jij.classList.add('jij'); jij.querySelector('.tag').hidden = false;
-  if (mac) jij.parentNode.insertBefore(jij, jij.parentNode.firstChild);
+  if (mac || android) jij.parentNode.insertBefore(jij, jij.parentNode.firstChild);
   function versie(kanaal, el) {
     fetch('../updates/' + kanaal + '/latest.json?t=' + Date.now(), { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
@@ -82,10 +96,12 @@ footer{color:var(--mu);font-size:12.5px;text-align:center;margin-top:30px}
         if (kanaal === 'mac' && m.dmg && m.dmg.file && dmg) dmg.href = m.dmg.file;
         var msi = document.getElementById('msi');
         if (kanaal === 'windows' && m.msi && m.msi.file && msi) { msi.href = m.msi.file; document.getElementById('msiblok').hidden = false; }
+        var apk = document.getElementById('apk');
+        if (kanaal === 'android' && m.file && apk) apk.href = m.file;
       })
       .catch(function () { document.getElementById(el).textContent = 'Nog geen versie beschikbaar.'; });
   }
-  versie('windows', 'vwin'); versie('mac', 'vmac');
+  versie('windows', 'vwin'); versie('mac', 'vmac'); versie('android', 'vandroid');
   document.querySelectorAll('[data-copy]').forEach(function (b) {
     b.onclick = function () {
       var t = b.previousElementSibling.textContent;

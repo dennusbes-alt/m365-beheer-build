@@ -37,7 +37,7 @@ def _stand(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'stock': {str(k): int(v) for k, v in (d.get('stock') or {}).items()}, 'orders': d.get('orders') or []}
+    return {'stock': {str(k): int(v) for k, v in (d.get('stock') or {}).items()}, 'orders': d.get('orders') or [], 'hidden': d.get('hidden') or []}
 
 
 def _bewaar(d: dict) -> None:
@@ -114,7 +114,7 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     st = _stand(bool(b.get('fresh')))
-    prods = [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh')))]
+    prods = [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
     orders = sorted((_vorm_order(o) for o in st['orders']), key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2), o.get('at') or ''))
     open_ = [o for o in orders if o['status'] == 'open']
     return {'products': prods, 'orders': orders, 'canEdit': is_sales(c.staat),
@@ -174,9 +174,17 @@ def vr_product_weg(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     _eis_beheer(c)
-    A._at().req('PATCH', 'Products', {'id': int(b['id']), 'isActive': False})
+    verberg = False
+    try:
+        A._at().req('PATCH', 'Products', {'id': int(b['id']), 'isActive': False})
+    except ApiFout as e:
+        if 'system product' not in str(e).lower():   # systeemproducten zijn in Autotask niet te wijzigen: alleen hier verbergen
+            raise
+        verberg = True
     with _lock:
         st = _stand(True)
+        if verberg:
+            st['hidden'] = sorted(set(st['hidden']) | {int(b['id'])})
         st['stock'].pop(str(int(b['id'])), None)
         _bewaar(st)
     _CACHE.pop('prod', None)
@@ -255,7 +263,7 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
     return {'charges': [{'id': x['id'], 'name': x.get('name') or '', 'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),
                          'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
                          'billable': x.get('isBillableToCompany') is not False, 'billed': bool(x.get('isBilled'))} for x in ch],
-            'products': [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at)], 'orders': open_}
+            'products': [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_}
 
 
 @api('vr.ticket.product')
@@ -332,18 +340,31 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
         st['orders'].append(o)
         _bewaar(st)
     c.L(f"Op de bestellijst: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}" + (f" (ticket {o['ticketNumber']})" if o['ticketNumber'] else '') + '.')
-    _bestelmail(c, o)
-    return {'order': _vorm_order(o)}
+    return {'order': _vorm_order(o), 'mail': _bestelmail(c, o)}
 
 
-def _bestelmail(c: Ctx, o: dict) -> None:
-    """Melding aan sales per e-mail (adres in Instellingen > E-mail), op de achtergrond; mislukt = alleen gelogd."""
+@api('vr.bestelmail')
+def vr_bestelmail(c: Ctx, b: dict) -> dict:
+    """De melding van een bestelling (opnieuw) mailen, bijv. nadat het adres of het recht is ingesteld."""
+    _zet_auth(c)
+    o = next((x for x in _stand()['orders'] if x['id'] == b.get('id')), None)
+    if not o:
+        raise ApiFout('Deze bestelling staat niet meer op de lijst.')
+    fout = _bestelmail(c, o)
+    if fout:
+        raise ApiFout(fout)
+    c.L('Bestelmelding verstuurd.')
+    return {}
+
+
+def _bestelmail(c: Ctx, o: dict) -> str:
+    """Melding aan sales per e-mail. Geeft '' als hij verstuurd is, anders waarom niet (de bestelling staat dan wel op de lijst)."""
     from . import h_mail as M
     naar = M.instellingen().get('bestelTo')
     van = M.afzender(c.staat)
-    if not naar or not van:
-        return
-    from .clients import achtergrond_fn
+    if not naar:
+        log.info('Bestelmail niet verstuurd: geen adres ingesteld')
+        return 'Er is geen e-mail verstuurd: er is nog geen adres ingesteld (Servicedesk > Instellingen > E-mail > Bestelmeldingen naar).'
     wat = (str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()
     link = ''
     if o.get('ticketId'):
@@ -359,12 +380,12 @@ def _bestelmail(c: Ctx, o: dict) -> None:
                       o.get('note') or '', ('Ticket openen in Autotask', link) if link else None,
                       'Zet de bestelling in Justdata beheer > Voorraad op Besteld; wie hem ontvangt, meldt hem daar als binnen.')
 
-    def werk():
-        try:
-            M.verstuur(van, [naar], f"Bestelaanvraag: {o.get('qty') or 1}x {wat}" + (f" ({o['ticketNumber']})" if o.get('ticketNumber') else ''), inhoud)
-        except Exception as e:  # noqa: BLE001
-            log.info('Bestelmail niet verstuurd: %s', e)
-    threading.Thread(target=achtergrond_fn(werk), daemon=True).start()
+    try:
+        M.verstuur(van, [naar], f"Bestelaanvraag: {o.get('qty') or 1}x {wat}" + (f" ({o['ticketNumber']})" if o.get('ticketNumber') else ''), inhoud)
+        return ''
+    except Exception as e:  # noqa: BLE001 - de bestelling zelf is al opgeslagen
+        log.info('Bestelmail niet verstuurd: %s', e)
+        return f'Er is geen e-mail verstuurd: {str(e)[:200]}'
 
 
 @api('vr.besteld')

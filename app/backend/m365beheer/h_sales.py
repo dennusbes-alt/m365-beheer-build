@@ -133,7 +133,7 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
                                             'weighted': round(sum(o['amount'] * o['probability'] / 100 for o in open_l), 2),
                                             'won': sum(1 for o in uit if o['final']), 'wonAmount': round(sum(o['amount'] for o in uit if o['final']), 2),
                                             'noProject': sum(1 for o in uit if o['final'] and not o['project'])},
-           'canEdit': is_sales(c.staat), 'canStatus': is_sales(c.staat), 'canProject': is_beheerder(c.staat), 'at': datetime.now().strftime('%H:%M')}
+           'canEdit': is_sales(c.staat), 'canStatus': is_sales(c.staat), 'canProject': is_sales(c.staat), 'at': datetime.now().strftime('%H:%M')}
     _CACHE['ov'] = (time.time(), res)
     return res
 
@@ -165,7 +165,7 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
         body['id'] = int(b['id'])
         methode = 'PATCH'
     else:
-        body.update(ownerResourceID=ik['id'], status=st['active'], useQuoteTotals=False)
+        body.update(ownerResourceID=ik['id'], status=st['active'], useQuoteTotals=False, startDate=datetime.now().strftime('%Y-%m-%dT00:00:00Z'))
         methode = 'POST'
     try:
         r = at.req(methode, 'Opportunities', body)

@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, BarChart3, BookOpen, CalendarClock, CalendarPlus, Hourglass, MonitorPlay, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { ArrowUpFromLine, BarChart3, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, Tabs } from './ui.jsx';
@@ -10,6 +10,8 @@ import { EIND, EindKeuze } from './Autotask.jsx';
 import { startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
+import { contactInfo } from './Contact.jsx';
+import Todos, { nieuweTodo } from './Todo.jsx';
 import Timesheet from './Timesheet.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
@@ -29,7 +31,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : []),
     ...(o.admin ? [['instellingen', 'Instellingen', Settings]] : [])];
@@ -49,11 +51,12 @@ export default function Servicedesk() {
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
                 : actief === 'mijn' ? <MijnTickets itglue={o.itglue} ai={o.ai} />
+                  : actief === 'todo' ? <Todos />
                   : actief === 'timesheet' ? <Timesheet />
                     : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />
                       : actief === 'monitor' ? <Monitoring />
-                        : actief === 'instellingen' && o.admin ? <><Inrichting /><RmmKoppeling /><div style={{ height: 14 }} /><AgendaKoppeling /><div style={{ height: 14 }} /><MailInstellingen /><div style={{ height: 14 }} /><KennisLog /><div style={{ height: 14 }} /><Instellingen o={o} onKlaar={laad} /></>
+                        : actief === 'instellingen' && o.admin ? <><Inrichting /><RmmKoppeling /><div style={{ height: 14 }} /><AgendaKoppeling /><div style={{ height: 14 }} /><MailInstellingen /><div style={{ height: 14 }} /><UrenInstellingen /><div style={{ height: 14 }} /><KennisLog /><div style={{ height: 14 }} /><Instellingen o={o} onKlaar={laad} /></>
                           : <NieuwTicket o={o} itglue={o.itglue} />}
           </div>
         </>)}
@@ -241,6 +244,23 @@ function KennisUitleg({ k, t, close }) {
     </>);
 }
 
+// Servicedesk > Instellingen: contracturen per collega (timesheet)
+function UrenInstellingen() {
+  const [d, setD] = useState(null);
+  const [v, setV] = useState({ mail: '', hours: '' });
+  useEffect(() => { api('ts.uren', {}, { quiet: true }).then(setD).catch(() => setD(null)); }, []);
+  if (!d) return null;
+  const bewaar = async (x) => { const r = await act('ts.uren.set', x, { msg: 'Opslaan...' }); if (r) { setD(r); setV({ mail: '', hours: '' }); } };
+  return (
+    <Card title="Contracturen (timesheet)" icon={CalendarClock}>
+      <div className="hint" style={{ marginTop: 0 }}>Uren per week per collega. De afgesproken uren staan al ingebouwd; wat je hier invult gaat voor. Zonder uren toont de timesheet geen &quot;nog te boeken&quot;. Weekend telt nooit als verplicht.</div>
+      {Object.entries(d.hours).map(([m, u]) => <div key={m} className="mk-rij" style={{ alignItems: 'center' }}><span>{m}</span><span><b>{u} uur</b> <Btn s onClick={() => bewaar({ mail: m, hours: '' })}>Weghalen</Btn></span></div>)}
+      <div className="btns" style={{ marginTop: 8 }}><input value={v.mail} onChange={(e) => setV({ ...v, mail: e.target.value })} placeholder="naam@bedrijf.nl" style={{ width: 240 }} />
+        <input type="number" min={0} max={60} value={v.hours} onChange={(e) => setV({ ...v, hours: e.target.value })} placeholder="uren" style={{ width: 90 }} />
+        <Btn s v="p" disabled={!v.mail || v.hours === ''} onClick={() => bewaar(v)}>Opslaan</Btn></div>
+    </Card>);
+}
+
 // Servicedesk > Instellingen: e-mail (bestelmeldingen aan sales, kopie/antwoordadres bij berichten aan klanten)
 function MailInstellingen() {
   const [d, setD] = useState(null);
@@ -344,6 +364,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         </div>
         <div className="btns">
           {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
+          <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
+          <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
           <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
           <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Product uit de voorraad op dit ticket (of laten bestellen)">Product</Btn>

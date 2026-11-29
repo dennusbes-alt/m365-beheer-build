@@ -19,3 +19,6 @@ __pycache__/
 # Oude PowerShell-versie (alleen als zip bewaard)
 *.zip
 vorige versie/
+
+# Android-app heeft een eigen (privé) repository
+android/

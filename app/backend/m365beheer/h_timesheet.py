@@ -8,6 +8,9 @@ meer als de timesheet is ingediend/goedgekeurd of de regel gefactureerd is. Tijd
 """
 from __future__ import annotations
 
+import re
+import json
+import hashlib
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -90,7 +93,62 @@ def ts_periode(c: Ctx, b: dict) -> dict:
     van, tot = _utc(b['from']), _utc(b['to'])
     if (tot - van).days > 8:
         raise ApiFout('Maximaal een week tegelijk.')
-    return {'entries': ophalen(at, ik, van, tot), 'me': ik['name']}
+    return {'entries': ophalen(at, ik, van, tot), 'me': ik['name'], 'norm': norm(c.staat)}
+
+
+# Contracturen per week: instelling (gedeeld 'timesheet-uren', e-mailadres -> uren), anders deze standaard (SHA-256 van het adres,
+# zoals in rechten.py). Onbekend = geen norm. Zaterdag en zondag zijn nooit verplicht (after hours).
+UREN = {'62b36bcb8a45b1bbb8bcadef2283a06babcbfd2d59a13b83648aa503bbdef002': 40, 'b9ffabb8f0405dc58fb97ac8528e221baa343b85c169fcd9572ac620609c7be6': 40,
+        '00dd8bbe1570115a1a577a8274c2909ea6914f59c39887b4b3705fdaff07c59d': 24,
+        'be59ed5322b9d24d4cc99b4b6107027aa58bc9f5c58b2190ff46041c04b24ea1': 32,
+        '4c44ed497afad05a857897144a53fecf251f79293003f171643f764acd1f7520': 24,}
+
+
+def _uren() -> dict:
+    from .h_backup import GEDEELD
+    w = GEDEELD.lees_raw('timesheet-uren', 120)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def norm(staat) -> float | None:
+    mail = str((staat.auth.account or {}).get('username') or '').strip().lower()
+    u = _uren().get(mail)
+    return u if u is not None else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
+
+
+@api('ts.uren')
+def ts_uren(c: Ctx, b: dict) -> dict:
+    from .rechten import eis_beheerder
+    _zet_auth(c)
+    eis_beheerder(c)
+    return {'hours': _uren()}
+
+
+@api('ts.uren.set')
+def ts_uren_set(c: Ctx, b: dict) -> dict:
+    """{mail, hours}: contracturen per week van een collega; hours leeg = terug naar de standaard."""
+    from .h_backup import GEDEELD
+    from .rechten import eis_beheerder
+    _zet_auth(c)
+    eis_beheerder(c)
+    mail = str(b.get('mail') or '').strip().lower()
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):
+        raise ApiFout('Vul een geldig e-mailadres in.')
+    w = GEDEELD.lees_raw('timesheet-uren', 0)
+    d = json.loads(w) if w else {}
+    if b.get('hours') in (None, ''):
+        d.pop(mail, None)
+    else:
+        u = float(b['hours'])
+        if not 0 <= u <= 60:
+            raise ApiFout('Vul 0 tot 60 uur per week in.')
+        d[mail] = u
+    GEDEELD.schrijf_raw('timesheet-uren', json.dumps(d))
+    c.L('Contracturen opgeslagen.')
+    return {'hours': d}
 
 
 @api('ts.bronnen')

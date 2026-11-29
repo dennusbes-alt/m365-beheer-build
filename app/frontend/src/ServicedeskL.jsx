@@ -1,13 +1,14 @@
 // Servicedesk in twee niveaus: L1 (servicedesk, triage) en L2 (escalaties), change approvals en monitoring.
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, ExternalLink, Gauge, Hand, Hourglass, MonitorPlay, PackagePlus, RefreshCw,
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, MonitorPlay, PackagePlus, RefreshCw,
   ShieldCheck, Target, ThumbsDown, ThumbsUp, UserCheck, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
+import { contactInfo } from './Contact.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 
@@ -141,6 +142,7 @@ export function Queue({ level, rol, me, onAfronden }) {
               {level === 'l1' ? <Btn s icon={ArrowUpFromLine} onClick={() => escaleren([t])} title="Naar L2 met reden">L2</Btn>
                 : <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">L1</Btn>}
               <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend: geen incident, buiten de SLA'} v={t.longRunning ? 'p' : ''} />
+              <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Contactgegevens" />
               <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Product uit de voorraad op dit ticket (of laten bestellen)" />
               <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)" />
               <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken (Datto RMM web remote)" />
@@ -413,13 +415,29 @@ export function Inrichting() {
 // Vraagt elke minuut op welke tickets nieuw en nog niet opgepakt zijn; nieuwe sinds de vorige keer geven een melding
 // (in de app, en als Windows/Mac-melding als dat mag) en een teller.
 export function useMeldingen(aan) {
-  const [stand, setStand] = useState({ tickets: [], nieuw: 0, orders: 0 });
+  const [stand, setStand] = useState({ tickets: [], nieuw: 0, orders: 0, todos: [] });
   const gezien = useRef(null);
   const bestel = useRef(null);
+  const todoGezien = useRef(null);
   useEffect(() => {
     if (!aan) return undefined;
     let t;
+    const todos = async () => {   // to-do's voor mij (terugbelverzoeken e.d.); verwerkt ook afhandelingen via de e-mailknop
+      try {
+        const r = await api('sd.todo.melding', {}, { quiet: true, achter: true });
+        const lijst = r.todos || [];
+        if (todoGezien.current) {
+          lijst.filter((x) => !todoGezien.current.has(x.id)).slice(0, 3).forEach((x) => {
+            toast(`Nieuwe to-do${x.by ? ` van ${x.by}` : ''}: ${x.text}`, 'g');
+            try { if (window.Notification && Notification.permission === 'granted') new Notification('Nieuwe to-do', { body: x.text }); } catch { /* geen meldingen */ }
+          });
+        }
+        todoGezien.current = new Set(lijst.map((x) => x.id));
+        setStand((s) => ({ ...s, todos: lijst }));
+      } catch { /* stil */ }
+    };
     const vraag = async () => {
+      todos();
       try {
         const r = await api('sd.melding', {}, { quiet: true, achter: true });
         if (r.orders != null) {   // sales: nieuwe aanvragen op de bestellijst

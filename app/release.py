@@ -195,8 +195,14 @@ def publiceren(args) -> None:
     s.upload(HIER / 'frontend' / 'src' / 'assets' / 'logo.png', f'{WEBROOT}/download/logo.png')
     s.ssh(f'chmod 775 {WEBROOT}/updates {WEBROOT}/updates/* {WEBROOT}/download && chmod 664 {WEBROOT}/download/*')
     print('Installers en downloadpagina bijgewerkt.')
+    # 3b. To-do-pagina's (knop Afgehandeld in de e-mail); gegevens in todo-data naast htdocs, buiten de webroot
+    s.ssh(f'mkdir -p {WEBROOT}/todo htdocs/../todo-data && chmod 770 htdocs/../todo-data')
+    for p in sorted((HIER / 'server' / 'todo').glob('*.php')):
+        s.upload(p, f'{WEBROOT}/todo/{p.name}')
+    s.ssh(f'chmod 775 {WEBROOT}/todo && chmod 664 {WEBROOT}/todo/*.php')
+    print("To-do-pagina's bijgewerkt.")
     # 4. Controle via de webserver
-    for pad in ['download/', *(f"updates/{p}/latest.json" for p in sorted({i['platform'] for i in klaar}))]:
+    for pad in ['download/', 'todo/afhandelen.php',*(f"updates/{p}/latest.json" for p in sorted({i['platform'] for i in klaar}))]:
         print(f'  https://{DOMEIN}/{pad} -> HTTP {s.controleer(pad)}')
     # 5. Git-tag
     # (git kan op deze pc vastlopen: dan niet blijven wachten; de release staat al online, de tag kan later)

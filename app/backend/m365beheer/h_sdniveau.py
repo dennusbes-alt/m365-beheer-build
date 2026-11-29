@@ -424,8 +424,8 @@ def sd_melding(c: Ctx, b: dict) -> dict:
 
 def _bestellingen(c: Ctx) -> dict:
     """Sales ziet in de bel hoeveel er besteld moet worden (bestellijst Voorraad)."""
-    from .rechten import is_sales
-    if not is_sales(c.staat):
+    from .rechten import is_besteller
+    if not is_besteller(c.staat):
         return {}
     from .h_voorraad import te_bestellen
     return {'orders': te_bestellen()}

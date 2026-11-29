@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from .clients import ApiFout
 from .context import Ctx, api
 from .h_backup import _zet_auth
-from .rechten import is_beheerder
+from .rechten import is_sales
 
 log = logging.getLogger('m365beheer')
 _CACHE: dict = {}
@@ -345,8 +345,8 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_sales import statussen
     _zet_auth(c)
-    if not is_beheerder(c.staat):
-        raise ApiFout('Alleen de app-beheerder maakt projecten van saleskansen.')
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales maakt projecten van saleskansen.')
     at = A._at()
     kans = at.req('GET', f"Opportunities/{int(b['opportunityId'])}").get('item') or {}
     if not kans:

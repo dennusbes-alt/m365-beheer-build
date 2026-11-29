@@ -32,6 +32,7 @@ export default function Timesheet() {
   const [entries, setEntries] = useState(null);
   const [fout, setFout] = useState('');
   const [bronnen, setBronnen] = useState(null);
+  const [norm, setNorm] = useState(null);   // contracturen per week (null = onbekend: geen 'nog te boeken')
   // Week: altijd ma-zo ophalen; het weekend alleen tonen als je een weekenddag kiest of er weekendtijd staat
   const week = useMemo(() => (modus === 'week' ? [0, 1, 2, 3, 4, 5, 6].map((i) => plusDagen(maandag(datum), i)) : [dagStart(datum)]), [modus, datum]);
   const dagen = useMemo(() => {
@@ -45,7 +46,7 @@ export default function Timesheet() {
     const tot = plusDagen(week[week.length - 1], 1);
     try {
       const r = await api('ts.periode', { from: van.toISOString(), to: tot.toISOString() }, { quiet: true });
-      setEntries(r.entries); setFout('');
+      setEntries(r.entries); setNorm(r.norm ?? null); setFout('');
     } catch (e) { setFout(e.message); setEntries([]); }
   };
   useEffect(() => { setEntries(null); laad(); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -126,6 +127,11 @@ export default function Timesheet() {
         </div>
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
+      {modus === 'week' && entries && norm > 0 && (() => {
+        const ma = [0, 1, 2, 3, 4].reduce((s, i) => s + totaal(week[i]), 0);
+        const we = totaal(week[5]) + totaal(week[6]);
+        return <div className="hint" style={{ margin: '0 0 8px' }}>Deze week <b>{uren(ma)}</b> van {uren(norm)} uur{ma < norm ? <> · nog <b>{uren(norm - ma)}</b></> : ' · vol'}{we > 0 ? ` · weekend ${uren(we)} (after hours, extra)` : ''}</div>;
+      })()}
       <div className="ts-raam">
         <Zijbalk bronnen={bronnen} onKlik={(b) => { const n = new Date(); const s = dagStart(dagen[0]); s.setHours(n.getHours(), naarKwartier(n.getMinutes())); nieuw(b, s); }} />
         <div className="ts-schema">
@@ -133,10 +139,12 @@ export default function Timesheet() {
             <div />
             {dagen.map((d) => {
               const t = totaal(d);
+              const weekend = [0, 6].includes(d.getDay());   // weekend is after hours en nooit verplicht
+              const doel = !weekend && norm >= 40 ? norm / 5 : 0;   // deeltijd: werkdagen verschillen, dus alleen een weektotaal
               return (
                 <div key={d.toISOString()} className={'ts-kop' + (zelfdeDag(d, new Date()) ? ' vandaag' : '')}>
                   <b>{modus === 'week' ? `${DAGNAAM[d.getDay()]} ${d.getDate()}-${d.getMonth() + 1}` : datumNl(d)}</b>
-                  <span className={t >= 8 ? 'vol' : ''}>{uren(t)} uur{t < 8 ? ` · nog ${uren(8 - t)}` : ''}</span>
+                  <span className={!doel || t >= doel ? 'vol' : ''}>{uren(t)} uur{weekend && t > 0 ? ' · after hours' : doel && t < doel ? ` · nog ${uren(doel - t)}` : ''}</span>
                 </div>);
             })}
           </div>

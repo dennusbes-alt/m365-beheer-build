@@ -78,7 +78,7 @@ def _mail_hash(staat) -> str:
 
 
 # Facturatie (uren buiten full-service-contracten goedkeuren, factuurspecificatie, verwerkt in Exact): app-beheerder + één directielid.
-FACTURATIE = BEHEERDERS | {'c36616a4d9ecec6997ff24c28829bfa31fc5518ceec0960e8904f75ac4a2fdba'}
+FACTURATIE = DIRECTIE   # v2.45: de vier van DIRECTIE hebben Sales, Management, Facturatie en Autotask; de rest alle andere onderdelen
 FACTURATIE_MELDING = 'Facturatie is alleen beschikbaar voor de mensen die de facturen goedkeuren.'
 
 
@@ -88,7 +88,8 @@ def is_facturatie(staat) -> bool:
 
 # Sales: kansen invoeren en definitief maken (één directielid); inzien ook voor de app-beheerder, die er een project van maakt.
 SALES_INVOEREN = {'c36616a4d9ecec6997ff24c28829bfa31fc5518ceec0960e8904f75ac4a2fdba'}
-SALES_INZIEN = SALES_INVOEREN | BEHEERDERS
+SALES_INZIEN = DIRECTIE
+BESTELLERS = SALES_INVOEREN | BEHEERDERS   # krijgen de melding dat er iets besteld moet worden
 SALES_MELDING = 'Sales is alleen beschikbaar voor wie kansen invoert of er projecten van maakt.'
 
 
@@ -97,7 +98,17 @@ def is_sales(staat) -> bool:
 
 
 def mag_sales_invoeren(staat) -> bool:
-    return is_justdata(staat) and _mail_hash(staat) in SALES_INVOEREN
+    return is_sales(staat)
+
+
+def is_besteller(staat) -> bool:
+    return is_justdata(staat) and _mail_hash(staat) in BESTELLERS
+
+
+def eis_autotask(c: Ctx) -> None:
+    """Tabblad Autotask (instellingen, medewerkers, sleutels): de vier van DIRECTIE. Andere koppelingen blijven van de app-beheerder."""
+    if not is_directie(c.staat):
+        raise ApiFout('Het onderdeel Autotask is alleen beschikbaar voor de directie.')
 
 
 def eis_beheerder(c: Ctx) -> None:

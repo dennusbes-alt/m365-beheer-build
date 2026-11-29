@@ -29,7 +29,7 @@ import requests
 
 from .clients import ApiFout, achtergrond_fn
 from .context import Ctx, api
-from .rechten import eis_beheerder, eis_justdata, is_beheerder, is_justdata
+from .rechten import eis_autotask, eis_justdata, is_directie, is_justdata
 from .h_backup import GEDEELD, _zet_auth, _AUTH
 
 log = logging.getLogger('m365beheer')
@@ -254,7 +254,7 @@ def _ik(at: Autotask) -> dict:
 
 # ---------------------------------------------------------------- rollen
 _ROLLEN: dict = {}
-ROLFOUT = re.compile(r'\brole\b', re.I)
+ROLFOUT = re.compile(r'\brole(id)?\b|resourceroleid', re.I)   # 'Resource and Role combination', 'This roleID is not valid'
 CODEFOUT = re.compile(r'billing\s*code|work\s*type|allocation\s*code', re.I)
 
 
@@ -771,7 +771,7 @@ def _sessie_uit(s: dict) -> dict:
 def at_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     gekoppeld = _sleutel() is not None
-    uit = {'admin': is_beheerder(c.staat), 'configured': gekoppeld, 'settings': _instellingen(), 'customers': _klanten(), 'booked': _GEBOEKT[:20], 'me': None, 'error': ''}
+    uit = {'admin': is_directie(c.staat), 'configured': gekoppeld, 'settings': _instellingen(), 'customers': _klanten(), 'booked': _GEBOEKT[:20], 'me': None, 'error': ''}
     if gekoppeld and b.get('me'):
         try:
             uit['me'] = _ik(_at())
@@ -788,7 +788,7 @@ def at_status(c: Ctx, b: dict) -> dict:
 
 @api('at.keys.set')
 def at_keys_set(c: Ctx, b: dict) -> dict:
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     g, geheim, code = (str(b.get(k) or '').strip() for k in ('user', 'secret', 'code'))
     if not (g and geheim and code):
@@ -804,7 +804,7 @@ def at_keys_set(c: Ctx, b: dict) -> dict:
 
 @api('at.keys.delete')
 def at_keys_delete(c: Ctx, b: dict) -> dict:
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     GEDEELD.schrijf_raw('backup-autotask', None)
     GEDEELD.cache.pop('autotask', None)
@@ -816,7 +816,7 @@ def at_keys_delete(c: Ctx, b: dict) -> dict:
 @api('at.opties')
 def at_opties(c: Ctx, b: dict) -> dict:
     """Keuzelijsten voor de instellingen (uit Autotask zelf)."""
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     at = _at()
     t = at.picklists('Tickets')
@@ -829,7 +829,7 @@ def at_opties(c: Ctx, b: dict) -> dict:
 
 @api('at.settings.save')
 def at_settings_save(c: Ctx, b: dict) -> dict:
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     inst = {k: b['settings'].get(k) for k in STANDAARD_INSTELLINGEN if k in (b.get('settings') or {})}
     GEDEELD.schrijf_raw('autotask-instellingen', json.dumps(inst))
@@ -1210,7 +1210,7 @@ def at_boek(c: Ctx, b: dict) -> dict:
 @api('at.medewerkers')
 def at_medewerkers(c: Ctx, b: dict) -> dict:
     """Actieve Autotask-medewerkers (voor de keuzelijst) en de huidige koppelingen login -> medewerker."""
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     at = _at()
     res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
@@ -1221,7 +1221,7 @@ def at_medewerkers(c: Ctx, b: dict) -> dict:
 
 @api('at.medewerker.set')
 def at_medewerker_set(c: Ctx, b: dict) -> dict:
-    eis_beheerder(c)
+    eis_autotask(c)
     _zet_auth(c)
     mail = str(b.get('email') or '').strip().lower()
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):

@@ -5,7 +5,7 @@ import { Msg, ask, toast } from '../overlays.jsx';
 import { clearCache, getUsers, useApp } from '../store.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
 
-const START = { archief: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
+const START = { debtt: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
 
 export default function UitDienst() {
   const { info } = useApp();
@@ -19,7 +19,7 @@ export default function UitDienst() {
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };
-    if (k === 'archief' && v) Object.assign(n, { ren: true, pre: '_Archief_ ', shared: true, licenses: true, revoke: true });
+    if (k === 'debtt' && v) Object.assign(n, { ren: true, pre: '_Archief_ ', shared: true, licenses: true, revoke: true });
     return n;
   });
 
@@ -73,7 +73,7 @@ export default function UitDienst() {
         </div>
         <div>
           <Card title="2. Wat moet er gebeuren?" icon={ClipboardCheck}>
-            <Check checked={o.archief} onChange={z('archief')}><b>Werkwijze archief gebruiken?</b><div className="hint" style={{ margin: 0 }}>Zet _Archief_ voor de naam, maakt er een gedeeld postvak van, haalt de licentie eraf en meldt alle sessies af.</div></Check>
+            <Check checked={o.debtt} onChange={z('debtt')}><b>Is dit een medewerker van Debtt?</b><div className="hint" style={{ margin: 0 }}>Zet _Archief_ voor de naam, maakt er een gedeeld postvak van, haalt de licentie eraf en meldt alle sessies af.</div></Check>
             <Check checked={o.ren} onChange={z('ren')}>Gebruiker hernoemen (tekst voor de weergavenaam zetten)</Check>
             {o.ren && <input type="text" value={o.pre} onChange={(e) => z('pre')(e.target.value)} style={{ margin: '0 0 8px 26px', width: 'calc(100% - 26px)' }} />}
             <Check checked={o.shared} onChange={z('shared')} disabled={info.exo === false}><b>Postvak omzetten naar gedeeld postvak</b><div className="hint" style={{ margin: 0 }}>Gebeurt voor het verwijderen van de licentie. Zonder omzetten verdwijnt het postvak na 30 dagen.</div></Check>

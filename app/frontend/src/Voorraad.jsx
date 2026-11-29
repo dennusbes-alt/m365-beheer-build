@@ -1,7 +1,7 @@
 // Voorraad: producten (merk, product, inkoop- en verkoopprijs) uit Autotask met het aantal op voorraad, de bestellijst
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
+import { CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -44,7 +44,8 @@ export default function Voorraad() {
   };
   const bestellen = async (p) => {
     const r = await openModal((close) => <BestelVenster p={p} close={close} />);
-    if (r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten...' })) { toast('Op de bestellijst gezet.', 'g'); laad(true); }
+    const x = r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten en sales mailen...' });
+    if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.', x.mail ? 'e' : 'g'); laad(true); }
   };
   const besteld = async (ids, undo) => {
     if (await act('vr.besteld', { ids, undo: !!undo }, { msg: 'Bijwerken...' })) { setSel([]); laad(true); }
@@ -102,6 +103,7 @@ export default function Voorraad() {
               <div className="btns" style={{ margin: 0 }}>
                 {d.canEdit && o.status === 'open' && <Btn s v="p" icon={Truck} onClick={() => besteld([o.id])}>Besteld</Btn>}
                 {d.canEdit && o.status === 'besteld' && <Btn s icon={Undo2} onClick={() => besteld([o.id], true)} title="Terug naar te bestellen" />}
+                {o.status === 'open' && <Btn s icon={Mail} onClick={async () => { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail ingelicht.', 'g'); }} title="Sales (opnieuw) per e-mail inlichten" />}
                 <Btn s icon={PackageCheck} onClick={() => ontvangen(o)} title="Binnengekomen (bijv. met de post): op voorraad en zo nodig op het ticket">Binnen</Btn>
                 <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Van de bestellijst halen" />
               </div>
@@ -273,7 +275,8 @@ function TicketProducten({ t, close }) {
   };
   const bestellen = async (r) => {
     setBestel(null);
-    if (r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten...' })) { toast('Op de bestellijst gezet. Sales bestelt het; als het binnen is komt het op dit ticket.', 'g'); laad(); }
+    const x = r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten en sales mailen...' });
+    if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht. Als het binnen is komt het op dit ticket.', x.mail ? 'e' : 'g'); laad(); }
   };
   const weg = async (ch) => {
     if (!await ask(`${ch.name} van het ticket halen? Het gaat terug op voorraad.`, 'Weghalen')) return;

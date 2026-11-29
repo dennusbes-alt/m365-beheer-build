@@ -433,6 +433,40 @@ def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict)
     return f'{naam or adres} per e-mail geïnformeerd'
 
 
+@api('sd.contact')
+def sd_contact(c: Ctx, b: dict) -> dict:
+    """Contactpersoon en klant bij een ticket: telefoon, mobiel, e-mail, adres en locatie."""
+    from . import h_autotask as A
+    from concurrent.futures import ThreadPoolExecutor
+    _zet_auth(c)
+    at = A._at()
+    t = at.req('GET', f"Tickets/{int(b['id'])}").get('item') or {}
+    if not t:
+        raise ApiFout('Ticket niet gevonden.')
+
+    def een(ent, i):
+        if i is None:
+            return {}
+        try:
+            return at.req('GET', f'{ent}/{i}').get('item') or {}
+        except ApiFout as e:
+            log.info('Contactgegevens %s: %s', ent, str(e)[:120])
+            return {}
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_c, f_b = ex.submit(een, 'Contacts', t.get('contactID')), ex.submit(een, 'Companies', t.get('companyID'))
+        ct, bd = f_c.result(), f_b.result()
+        loc = een('CompanyLocations', t.get('companyLocationID') if t.get('companyLocationID') is not None else ct.get('companyLocationID'))
+    s = lambda d, *k: next((str(d[x]).strip() for x in k if d.get(x) not in (None, '')), '')  # noqa: E731
+    adres = lambda d: ', '.join(x for x in (s(d, 'address1', 'addressLine'), s(d, 'address2', 'addressLine1'),  # noqa: E731
+                                            f"{s(d, 'postalCode', 'zipCode')} {s(d, 'city')}".strip()) if x)
+    toestel = f" (toestel {s(ct, 'extension')})" if s(ct, 'extension') else ''
+    return {'contact': {'name': f"{s(ct, 'firstName')} {s(ct, 'lastName')}".strip(), 'title': s(ct, 'title'), 'email': s(ct, 'emailAddress'),
+                        'email2': s(ct, 'emailAddress2'), 'mobile': s(ct, 'mobilePhone'), 'phone': s(ct, 'phone') + (toestel if s(ct, 'phone') else ''),
+                        'phone2': s(ct, 'alternatePhone'), 'address': adres(ct), 'room': s(ct, 'roomNumber')} if ct else None,
+            'company': {'name': s(bd, 'companyName'), 'phone': s(bd, 'phone'), 'web': s(bd, 'webAddress'), 'address': adres(bd)},
+            'location': {'name': s(loc, 'name'), 'phone': s(loc, 'phone'), 'address': adres(loc), 'room': s(loc, 'roomNumber')} if loc else None}
+
+
 @api('sd.notitie')
 def sd_notitie(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
-  ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen,
+  ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo,
 } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, ping, setTenant } from './api.js';
@@ -369,9 +369,9 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const balk = update && !update.required ? <UpdateBalk u={update} onLater={() => setUpdate(null)} /> : null;
 
   // Zoekbalk bovenin: schermen van de klant (alleen als er een klant open is), tabbladen van het startscherm, klanten, gegevens, tickets
-  const starttabs = [['technisch', 'Klantenoverzicht (technisch beheer)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
+  const starttabs = [['technisch', 'Microsoft 365 beheer (klantenoverzicht)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
     ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []),
-    ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(appBeheer ? [['autotask', 'Autotask', Ticket]] : [])];
+    ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['autotask', 'Autotask', Ticket]] : [])];
   // Bel bovenin: nieuwe tickets in de servicedeskqueue die nog niemand heeft opgepakt (triage)
   const naarL1 = () => { zetTab('servicedesk', 'l1'); try { localStorage.setItem('sd.tab', 'l1'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
   // Sales: producten die besteld moeten worden (bestellijst Voorraad)
@@ -381,13 +381,17 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const belTickets = justdata && meldingen.nieuw > 0 ? (
     <button className="topbtn bel" onClick={naarL1} title={`${meldingen.nieuw} nieuw(e) ticket(s) in de servicedesk nog niet opgepakt:\n${meldingen.tickets.slice(0, 6).map((t) => `${t.number} ${t.title}`).join('\n')}`}>
       <Bell size={16} /><span className="sdq-teller">{meldingen.nieuw > 99 ? '99+' : meldingen.nieuw}</span></button>) : null;
-  const bel = belTickets || belBestel ? <>{belBestel}{belTickets}</> : null;
+  const naarTodo = () => { zetTab('servicedesk', 'todo'); try { localStorage.setItem('sd.tab', 'todo'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
+  const belTodo = justdata && meldingen.todos.length > 0 ? (
+    <button className="topbtn bel" onClick={naarTodo} title={`${meldingen.todos.length} open to-do('s) voor jou:\n${meldingen.todos.slice(0, 6).map((t) => `${t.text}${t.by ? ` (van ${t.by})` : ''}`).join('\n')}`}>
+      <ListTodo size={16} /><span className="sdq-teller">{meldingen.todos.length > 99 ? '99+' : meldingen.todos.length}</span></button>) : null;
+  const bel = belTickets || belBestel || belTodo ? <>{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { technisch: true, servicedesk: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing };
+  const startMag = { technisch: true, servicedesk: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, autotask: justdata && directie };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -421,7 +425,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
-            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Technisch beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(appBeheer ? [['autotask', 'Autotask', Ticket]] : [])]} />
+            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['autotask', 'Autotask', Ticket]] : [])]} />
           </div>
           {!klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
@@ -433,7 +437,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'projecten' && justdata ? <Projecten key={projectGen} />
             : eerste === 'voorraad' && justdata ? <Voorraad />
             : eerste === 'sales' && justdata && sales ? <Sales beheerder={appBeheer} onVoorraad={() => setEerste('voorraad')} onProject={(id) => { doorgeven.project = id; setProjectGen((g) => g + 1); setEerste('projecten'); }} />
-            : eerste === 'autotask' && appBeheer ? <AutotaskInstellingen klanten={klanten} />
+            : eerste === 'autotask' && justdata && directie ? <AutotaskInstellingen klanten={klanten} />
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}
                 onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} />}
         </div>

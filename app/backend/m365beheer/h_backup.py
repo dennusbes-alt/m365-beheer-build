@@ -980,7 +980,7 @@ def vergeet_koppelingen() -> None:
         d.clear()
     with _job_lock:
         _JOB.update(bezig=False, start=0.0, eind=0.0, bronnen={})
-    for naam in ('h_dmarc', 'h_autotask', 'h_itglue', 'h_advies', 'h_servicecall', 'h_rmm', 'h_voorraad', 'h_sales'):
+    for naam in ('h_dmarc', 'h_autotask', 'h_itglue', 'h_advies', 'h_servicecall', 'h_rmm', 'h_voorraad', 'h_sales', 'h_todo'):
         try:
             import importlib
             importlib.import_module(f'.{naam}', __package__).vergeet()
