@@ -340,10 +340,11 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       const r = await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}));
       const k = r.tid && (klanten || []).find((y) => y.id === r.tid);
       if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
-      doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null };
+      if (x.view === 'uit') doorgeven.uitDienst = { ...x.user, ticket: x.ticket || null };
+      else doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null };
       if (!await kies(k)) return;
       if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id });
-      setView('nieuw');
+      setView(x.view === 'uit' ? 'uit' : 'nieuw'); setGen((g) => g + 1);
       setFase('app');
     };
     window.addEventListener('jd-m365-nieuw', naar);

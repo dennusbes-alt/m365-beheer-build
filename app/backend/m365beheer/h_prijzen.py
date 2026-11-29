@@ -203,6 +203,11 @@ def bereken(m: dict, cfg: dict) -> dict:
         regel(f'lic.{k}.flex', f"{lic['name']} (maandelijks opzegbaar)", int(sel.get('flexible') or 0), lic['flexible']['perMonth'], 'licentie')
         if lic.get('upfront'):   # jaarcontract, jaarlijks vooraf betaald (alleen met Pax8-prijzen)
             regel(f'lic.{k}.upfront', f"{lic['name']} (jaarcommitment, jaarlijks vooraf)", int(sel.get('upfront') or 0), lic['upfront']['perMonth'], 'licentie')
+    for x in cfg.get('pax8') or []:   # licenties = de Pax8-diensten in Autotask (product + termijn), elk een eigen service op het contract
+        try:
+            regel(f"lic.px.{int(x['serviceId'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'licentie', serviceId=int(x['serviceId']))
+        except (KeyError, TypeError, ValueError):
+            continue
     for x in cfg.get('services') or []:   # losse diensten uit Autotask (bijv. back-up, firewallbeheer), aantal x prijs
         try:
             regel(f"svc.{int(x['id'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'stuk', serviceId=int(x['id']))
@@ -232,7 +237,8 @@ def _met_kaseya(calc: dict, cfg: dict) -> dict:
         if calc.get('pakket'):
             k = kosten(calc['level'], calc['countedUsers'], max(0, int(cfg.get('servers') or 0)) if cfg.get('hasServers') else 0)
             pakket = sum(r['amount'] for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus'))
-            calc['kaseya'] = {**k, 'packageMonthly': round(pakket, 2), 'margin': round(pakket - k['total'], 2)}
+            if k['lines'] or k['missing']:
+                calc['kaseya'] = {**k, 'packageMonthly': round(pakket, 2), 'margin': round(pakket - k['total'], 2)}
     except Exception as e:  # noqa: BLE001
         log.info('Kaseya-inkoop: %s', e)
     return calc
@@ -433,8 +439,16 @@ def sa_diensten(c: Ctx, b: dict) -> dict:
     """Actieve Autotask-diensten (Services) om los af te nemen, bijv. alleen EasyDMARC of back-up."""
     from . import h_autotask as A
     _zet_auth(c)
-    r = A._at().query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 500)
-    return {'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice') or 0} for x in r], key=lambda x: x['name'].lower())}
+    from .h_kaseya import is_pakketonderdeel, service_ids
+    from .h_pax8 import _koppeling, _licentieachtig, _sleutels, app_dienst
+    r = A._at().query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+    gekoppeld = {int(s) for s in _koppeling()['services']} if _sleutels() else set()
+    kaseya = service_ids()
+    # licenties kies je bij 'Licenties' (Pax8); hier de overige diensten, Kaseya-producten en geen losse onzinlicenties of pakketonderdelen
+    lijst = [x for x in r if not is_pakketonderdeel(x.get('name')) and x['id'] not in gekoppeld
+             and (x['id'] in kaseya or not _licentieachtig(x.get('name') or '') or (not _sleutels() and app_dienst(x.get('name'))))]
+    return {'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice') or 0, 'kaseya': x['id'] in kaseya} for x in lijst],
+                               key=lambda x: (not x['kaseya'], x['name'].lower()))}
 
 
 @api('sa.contract.samenstellen')

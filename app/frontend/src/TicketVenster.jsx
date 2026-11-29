@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserPlus, X, Copy } from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -14,7 +14,7 @@ import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { nieuweTodo } from './Todo.jsx';
 import { licentieAanvragen } from './Licenties.jsx';
-import { nieuweGebruiker, omgevingenVergeten, useOmgevingen } from './TicketActies.jsx';
+import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
@@ -369,6 +369,8 @@ function Acties({ d, t, omg, klaar }) {
       <Groep titel="Klantomgeving">
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"
           onClick={() => nieuweGebruiker(t, omg).then(klaar)} />
+        <Actie icon={UserMinus} titel="Medewerker uit dienst" uitleg={heeftServer ? `Licentie opzeggen (Pax8), serveraccount uitschakelen op ${cfg.dc} en Microsoft 365 uit dienst` : 'Licentie opzeggen (Pax8) en Microsoft 365 uit dienst'}
+          onClick={() => uitDienst(t, omg).then(klaar)} />
         {heeftServer && <Actie icon={Server} titel="Serveraccount aanmaken" uitleg={`Kopie van een bestaande gebruiker op ${cfg.dc}${cfg.domain ? ` (${cfg.domain})` : ''}, via Datto RMM${cfg.auto ? ' (domeincontroller automatisch herkend)' : ''}`} onClick={() => nieuweGebruiker(t, omg, { alleenServer: true }).then(klaar)} />}
         <Actie icon={MonitorDown} titel="Datto-component uitvoeren" uitleg={heeftInstall ? `Op gekozen computer(s), bijv. de vaste set ${cfg.installLabel ? `'${cfg.installLabel}' ` : ''}van deze klant: ${cfg.install.join(', ')}` : 'Een of meer componenten (bijv. Office, printer) op gekozen computer(s) via Datto RMM'}
           onClick={() => componentUitvoeren(t, [], heeftInstall ? cfg.install : [], heeftInstall ? cfg.installLabel : '').then(klaar)} />
@@ -376,6 +378,7 @@ function Acties({ d, t, omg, klaar }) {
       </Groep>
       <Groep titel="Bestellen">
         <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
+        <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={PackagePlus} titel="Voorraad / bestellen" uitleg="Product van de voorraad op het ticket, of laten bestellen" onClick={() => productenOpTicket(t).then(klaar)} />
       </Groep>
       <Groep titel="Status en afronden">

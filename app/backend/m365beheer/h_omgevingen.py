@@ -285,6 +285,49 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server'}
 
 
+def uit_component() -> str:
+    """uid van het component 'AD-gebruiker uitschakelen' (op naam in de ComStore, 10 min onthouden)."""
+    item = _CACHE.get('aduit')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    uid = ''
+    try:
+        for x in _componentenlijst():
+            if re.search(r'ad[- ]?gebruiker\s*uitschakel|disable\s*ad\s*user', x['name'], re.I):
+                uid = x['uid']
+                break
+    except Exception as e:  # noqa: BLE001
+        log.info('Component AD-gebruiker uitschakelen zoeken: %s', e)
+    _CACHE['aduit'] = (time.time(), uid)
+    return uid
+
+
+@api('omg.serveruitschakelen')
+def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
+    """{companyId, ticketId?, ticketNumber?, sam, name?, resetPassword?, removeGroups?}: AD-account van een medewerker die uit dienst
+    gaat uitschakelen op de domeincontroller (Datto-job 'AD-gebruiker uitschakelen'; niet verwijderen, dus terug te draaien)."""
+    _zet_auth(c)
+    o = voor_bedrijf(b.get('companyId'))
+    s = o.get('server') or {}
+    if not s.get('deviceUid'):
+        raise ApiFout('Voor deze klant is geen domeincontroller ingesteld (Instellingen > Datto RMM > Klantomgevingen).')
+    comp = uit_component()
+    if not comp:
+        raise ApiFout("Het Datto-component 'AD-gebruiker uitschakelen' staat nog niet in de Datto ComStore. Maak het eenmalig aan met het script "
+                      "AD-gebruiker-uitschakelen.ps1 (server/datto).")
+    sam = str(b.get('sam') or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,20}', sam):
+        raise ApiFout('Vul de gebruikersnaam op de server in (sAMAccountName, maximaal 20 tekens: letters, cijfers, punt, streepje).')
+    nr = str(b.get('ticketNumber') or '').strip()
+    oms = f"Uit dienst {time.strftime('%d-%m-%Y')}" + (f' (ticket {nr})' if nr else '')
+    job = _quickjob(s['deviceUid'], f"Uit dienst: AD-account {sam} uitschakelen" + (f' - {nr}' if nr else ''), comp,
+                    {'SamAccountName': sam, 'Description': oms, 'ResetPassword': 'false' if b.get('resetPassword') is False else 'true',
+                     'RemoveGroups': 'true' if b.get('removeGroups') else 'false'})
+    _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"AD-account {sam} uitgeschakeld op {s.get('deviceName')}", 'door': _wie(), 'notitie': False}
+    c.L(f"AD-account {sam} uitschakelen aangevraagd op {s.get('deviceName')} (Datto-job).")
+    return {'job': job, 'device': s.get('deviceName')}
+
+
 @api('omg.installatie')
 def omg_installatie(c: Ctx, b: dict) -> dict:
     """{companyId, deviceUid, deviceName, ticketId?, ticketNumber?, components?: [uid]}: de installatiecomponenten van de klant op een pc."""

@@ -1,19 +1,14 @@
-"""Kaseya-producten (Kaseya 365 User, losse Datto RMM / EDR, SaaS Alerts, BullPhish ID, RocketCyber SOC, ...): wat Justdata bij
-Kaseya afneemt, met inkoopprijs, en in welke pakketten het zit. Kaseya heeft geen openbare API voor prijzen/facturen: de directie
-beheert de lijst in de app (Instellingen > Kaseya-producten; gedeeld 'kaseya-producten').
+"""Losse Kaseya-diensten: wat een klant zonder pakket (of naast het pakket) los kan afnemen. Vaste lijst (keuze Justdata):
+Datto RMM (losse agent), Datto EDR (antivirus en EDR), Inky (e-mailbeveiliging) en Alleen back-up (Microsoft 365 / SaaS of endpoint).
+In de pakketten Basis / Extra Veilig / Extra Veilig++ zit Kaseya al (Kaseya 365); daar hoort deze lijst niet bij.
 
-- Per product: naam, eenheid (gebruiker / server / apparaat / organisatie), inkoop en verkoop per maand, wat erin zit, en in welke
-  pakketten (Basis / Extra Veilig / Extra Veilig++) het valt. Voorstel (`VOORSTEL`) afgeleid van wat de pakketten nu aanbieden
-  (h_prijzen.INBEGREPEN): Basis = Kaseya 365 User; Extra Veilig(++) = Kaseya 365 User + de extra producten.
-- Elk product is een Autotask-dienst 'Kaseya - <naam>' (unitCost = inkoop, unitPrice = verkoop): los op een contract te zetten
-  (Time & Materials / losse diensten, bijv. alleen Datto RMM + EDR), en onder de Service Bundle van de pakketten waar het in zit
-  (`pakketten_bijwerken`), zodat de inkoop per pakket zichtbaar is.
-- Samenstellen: `kosten(level, users, servers)` = Kaseya-inkoop per maand van het pakket (marge in de samensteller).
-- Kaseya-factuur inlezen (`ks.factuur`): de Excel-export van de factuur (XML Spreadsheet 2003, werkblad 'Details'). Regels
-  'Invoice' = wat Justdata betaalt (product, aantal, tarief, totaal); regels 'Usage' = verbruik per klant (License Usage).
-  Daaruit: productenlijst + inkoopprijs (tarief per eenheid) automatisch bijgewerkt, eigen kosten van Justdata (MSP Enablement,
-  support) apart, en kosten per klant (verbruik x tarief van hetzelfde product, anders het gemiddelde tarief van de categorie).
-  Alleen de samenvatting wordt gedeeld bewaard ('kaseya-factuur'), niet het bestand.
+- Instellingen > Kaseya (directie): per dienst inkoop en verkoop per eenheid per maand; opslaan maakt/werkt de Autotask-dienst bij
+  (vaste naam, unitCost/unitPrice). Gedeeld 'kaseya-los' {key: {cost, price, serviceId}}.
+- Bedrijfsvenster > Contracten > 'Kaseya-diensten' (`ks.contract`): aanvinken welke diensten de klant krijgt, aantal per dienst.
+  Het aantal wordt voorgesteld uit de andere koppelingen (`ks.telling`): Datto RMM-apparaten van de site, Datto EDR-agents van de
+  locatie, Datto SaaS Protection-gebruikers en Datto Endpoint/BCDR-agents uit het back-upoverzicht, en voor Inky de Microsoft-
+  postvaklicenties van de klant in Pax8. Op het contract = verschil met wat er nu staat. Zonder contract eerst Time & Materials.
+- Kaseya-factuur inlezen (`ks.factuur`) blijft in de backend bestaan, maar staat niet meer in de interface.
 """
 from __future__ import annotations
 
@@ -21,7 +16,7 @@ import json
 import logging
 import re
 import threading
-import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from .clients import ApiFout
 from .context import Ctx, api
@@ -32,96 +27,91 @@ log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
 EENHEDEN = {'gebruiker': 'per gebruiker', 'server': 'per server', 'apparaat': 'per apparaat', 'organisatie': 'per organisatie'}
 PAKKETTEN = {'none': 'Basis', 'extra': 'Extra Veilig', 'extraPlus': 'Extra Veilig++'}
-VOORSTEL = [
-    {'name': 'Kaseya 365 User', 'unit': 'gebruiker', 'packages': ['none', 'extra', 'extraPlus'],
-     'includes': 'Datto RMM (monitoring, updates, remote ondersteuning), Datto AV, Datto EDR, ransomware detection'},
-    {'name': 'SaaS Alerts', 'unit': 'gebruiker', 'packages': ['extra', 'extraPlus'], 'includes': 'Bewaking Microsoft 365-accounts (verdachte aanmeldingen)'},
-    {'name': 'BullPhish ID', 'unit': 'gebruiker', 'packages': ['extra', 'extraPlus'], 'includes': 'Security awareness training en phishingsimulaties'},
-    {'name': 'Datto EDR server', 'unit': 'server', 'packages': ['extra', 'extraPlus'], 'includes': 'Endpoint Detection and Response op servers'},
-    {'name': 'VulScan', 'unit': 'organisatie', 'packages': ['extra', 'extraPlus'], 'includes': 'Vulnerability scanner'},
-    {'name': 'RocketCyber Managed SOC', 'unit': 'gebruiker', 'packages': ['extraPlus'], 'includes': 'Managed SOC (gebruikers en servers)'},
-    {'name': 'Passly', 'unit': 'gebruiker', 'packages': ['extraPlus'], 'includes': 'Password manager'},
-    {'name': 'Datto RMM', 'unit': 'apparaat', 'packages': [], 'includes': 'Los: monitoring en beheer per apparaat (klanten zonder pakket)'},
-    {'name': 'Datto EDR', 'unit': 'apparaat', 'packages': [], 'includes': 'Los: Endpoint Detection and Response per apparaat (klanten zonder pakket)'},
+# De losse diensten; 'group' bundelt de twee back-upsoorten tot een keuze in de interface
+LOS = [
+    {'key': 'rmm', 'name': 'Datto RMM - losse agent', 'unit': 'apparaat', 'group': 'Datto RMM',
+     'includes': 'Monitoring, updates (patchbeheer) en remote ondersteuning per apparaat', 'source': 'Datto RMM: apparaten van de site'},
+    {'key': 'edr', 'name': 'Datto EDR - antivirus en EDR', 'unit': 'apparaat', 'group': 'Datto EDR',
+     'includes': 'Datto AV en Endpoint Detection and Response per apparaat', 'source': 'Datto EDR: agents van de locatie'},
+    {'key': 'inky', 'name': 'Inky - e-mailbeveiliging', 'unit': 'gebruiker', 'group': 'Inky',
+     'includes': 'Phishing- en e-mailbeveiliging per postvak', 'source': 'Pax8: Microsoft-licenties met postvak'},
+    {'key': 'backup-saas', 'name': 'Alleen back-up - Microsoft 365 (SaaS)', 'unit': 'gebruiker', 'group': 'Alleen back-up',
+     'includes': 'Back-up van Exchange, OneDrive, SharePoint en Teams per gebruiker (Datto SaaS Protection)', 'source': 'Datto SaaS Protection: gebruikers'},
+    {'key': 'backup-endpoint', 'name': 'Alleen back-up - endpoint', 'unit': 'apparaat', 'group': 'Alleen back-up',
+     'includes': 'Back-up van een computer of server (Datto Endpoint Backup / BCDR)', 'source': 'Datto Endpoint Backup / BCDR: agents'},
 ]
+_POSTVAK = re.compile(r'business (basic|standard|premium)|office 365 e[135]|microsoft 365 e[35]|microsoft 365 f[13]|exchange online|\bf3\b|\be3\b|\be5\b', re.I)
+
+
+def _stand(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('kaseya-los', 0 if vers else 120)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
 
 
 def producten(vers: bool = False) -> list[dict]:
-    w = GEDEELD.lees_raw('kaseya-producten', 0 if vers else 120)
-    try:
-        lijst = json.loads(w) if w else None
-    except ValueError:
-        lijst = None
-    if lijst is None:   # nog niet ingericht: het voorstel (nog zonder prijzen en zonder Autotask-dienst)
-        return [{**p, 'id': f'v{i}', 'cost': None, 'price': None, 'serviceId': None, 'suggested': True} for i, p in enumerate(VOORSTEL)]
-    return lijst
+    """De losse diensten met prijzen en Autotask-dienst. 'packages' is altijd leeg (pakketten hebben Kaseya 365 zelf)."""
+    st = _stand(vers)
+    return [{**p, 'id': p['key'], 'packages': [], 'cost': (st.get(p['key']) or {}).get('cost'), 'price': (st.get(p['key']) or {}).get('price'),
+             'serviceId': (st.get(p['key']) or {}).get('serviceId')} for p in LOS]
 
 
 def dienstnaam(p: dict) -> str:
-    return f"Kaseya - {p['name']}"[:150]
+    return p['name'][:150]
 
 
 def service_ids() -> dict:
-    """{serviceId: product} van de Kaseya-producten met een Autotask-dienst."""
+    """{serviceId: product} van de losse Kaseya-diensten met een Autotask-dienst."""
     return {int(p['serviceId']): p for p in producten() if p.get('serviceId')}
 
 
 def kosten(level: str, users: int, servers: int) -> dict:
-    """Kaseya-inkoop per maand van een pakket: {total, lines: [{name, qty, cost, amount}], missing: [namen zonder inkoopprijs]}."""
-    lines, missing = [], []
-    for p in producten():
-        if level not in (p.get('packages') or []):
-            continue
-        qty = {'gebruiker': users, 'server': servers, 'organisatie': 1, 'apparaat': users}.get(p.get('unit'), users)
-        if not qty:
-            continue
-        if p.get('cost') in (None, ''):
-            missing.append(p['name'])
-            continue
-        lines.append({'name': p['name'], 'qty': qty, 'cost': float(p['cost']), 'amount': round(float(p['cost']) * qty, 2)})
-    return {'total': round(sum(x['amount'] for x in lines), 2), 'lines': lines, 'missing': missing}
+    """Pakketten bevatten geen losse Kaseya-diensten: geen aparte Kaseya-inkoop in de samensteller."""
+    return {'total': 0, 'lines': [], 'missing': []}
 
 
 @api('ks.lijst')
 def ks_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    lijst = producten()
-    return {'products': lijst, 'units': EENHEDEN, 'packages': PAKKETTEN, 'suggested': any(p.get('suggested') for p in lijst), 'canEdit': is_directie(c.staat)}
+    return {'products': producten(), 'units': EENHEDEN, 'canEdit': is_directie(c.staat)}
 
 
 @api('ks.opslaan')
 def ks_opslaan(c: Ctx, b: dict) -> dict:
-    """{products: [...]}: lijst opslaan (directie). Elk product krijgt/houdt een Autotask-dienst 'Kaseya - naam' met inkoop en verkoop."""
+    """{products: [{id, cost, price}]}: prijzen opslaan (directie); per dienst de Autotask-dienst aanmaken of bijwerken."""
     from . import h_autotask as A
     from .h_prijzen import _dienst
     _zet_auth(c)
     if not is_directie(c.staat):
-        raise ApiFout('Kaseya-producten beheren doet de directie.')
+        raise ApiFout('Kaseya-diensten beheren doet de directie.')
     at = A._at()
-    uit, fouten, cache = [], [], {}
-    for x in b.get('products') or []:
-        naam = str(x.get('name') or '').strip()
-        if len(naam) < 2:
-            continue
-        p = {'id': x.get('id') if x.get('id') and not str(x.get('id')).startswith('v') else uuid.uuid4().hex[:8], 'name': naam[:100],
-             'unit': x.get('unit') if x.get('unit') in EENHEDEN else 'gebruiker', 'packages': [k for k in (x.get('packages') or []) if k in PAKKETTEN],
-             'includes': str(x.get('includes') or '')[:400], 'cost': _getal(x.get('cost')), 'price': _getal(x.get('price')), 'serviceId': x.get('serviceId')}
-        try:
-            if not p['serviceId']:
-                p['serviceId'] = _dienst(at, {'name': dienstnaam(p), 'price': p['price'] or 0, 'unit': p['unit']}, cache)
-            body = {'id': int(p['serviceId']), 'name': dienstnaam(p)}
-            if p['cost'] is not None:
-                body['unitCost'] = p['cost']
-            if p['price'] is not None:
-                body['unitPrice'] = p['price']
-            at.req('PATCH', 'Services', body)
-        except ApiFout as e:
-            fouten.append(f'{naam}: {str(e)[:120]}')
-        uit.append(p)
+    invoer = {str(x.get('id')): x for x in b.get('products') or []}
     with _lock:
-        GEDEELD.schrijf_raw('kaseya-producten', json.dumps(uit, separators=(',', ':')))
-    c.L(f'Kaseya-producten opgeslagen ({len(uit)}).')
-    return {'products': uit, 'errors': fouten}
+        st = _stand(True)
+        fouten, cache = [], {}
+        for p in LOS:
+            x = invoer.get(p['key'])
+            if x is None:
+                continue
+            r = st.setdefault(p['key'], {})
+            r['cost'], r['price'] = _getal(x.get('cost')), _getal(x.get('price'))
+            try:
+                if not r.get('serviceId'):
+                    bestaand = at.query('Services', [{'op': 'eq', 'field': 'name', 'value': dienstnaam(p)}], ['id'], 1)
+                    r['serviceId'] = bestaand[0]['id'] if bestaand else _dienst(at, {'name': dienstnaam(p), 'price': r['price'] or 0, 'unit': p['unit']}, cache)
+                body = {'id': int(r['serviceId']), 'name': dienstnaam(p), 'isActive': True}
+                if r['cost'] is not None:
+                    body['unitCost'] = r['cost']
+                if r['price'] is not None:
+                    body['unitPrice'] = r['price']
+                at.req('PATCH', 'Services', body)
+            except ApiFout as e:
+                fouten.append(f"{p['name']}: {str(e)[:120]}")
+        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+    c.L('Losse Kaseya-diensten opgeslagen.')
+    return {'products': producten(), 'errors': fouten}
 
 
 def _getal(w):
@@ -132,54 +122,174 @@ def _getal(w):
 
 
 def pakketten_bijwerken(at) -> dict:
-    """Kaseya-diensten onder de Service Bundles van de pakketten waar ze in zitten (ServiceBundleServices)."""
-    from .h_contracten import _post_kind
-    from .h_prijzen import pakketten
-    bundels = {x['level']: x['id'] for x in pakketten(at) if x.get('level')}
-    n, fouten = 0, []
-    for level, bid in bundels.items():
-        try:
-            al = {x.get('serviceID') for x in at.query('ServiceBundleServices', [{'op': 'eq', 'field': 'serviceBundleID', 'value': bid}], ['serviceID'], 200)}
-        except ApiFout:
-            al = set()
-        for p in producten():
-            if level in (p.get('packages') or []) and p.get('serviceId') and int(p['serviceId']) not in al:
-                try:
-                    _post_kind(at, 'ServiceBundles', bid, 'Services', 'ServiceBundleServices', {'serviceBundleID': bid, 'serviceID': int(p['serviceId'])})
-                    n += 1
-                except ApiFout as e:
-                    fouten.append(f"{PAKKETTEN[level]} / {p['name']}: {str(e)[:100]}")
-    return {'added': n, 'errors': fouten}
+    """Niet meer van toepassing: losse Kaseya-diensten horen niet onder de pakketten."""
+    return {'added': 0, 'errors': []}
 
 
 @api('ks.pakketten')
 def ks_pakketten(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    return pakketten_bijwerken(None)
+
+
+# ---------------------------------------------------------------- aantallen per klant uit de andere koppelingen
+def _tel_rmm(cid: int, naam: str) -> dict:
+    from . import h_rmm
+    from .h_rmm import zelfde_naam
+    if not h_rmm._sleutels():
+        return {'qty': None, 'note': 'Datto RMM niet gekoppeld'}
+    sites = h_rmm._sites()
+    hun = set()
+    for uid, s in sites.items():
+        at_id = s.get('autotaskCompanyId', s.get('psaCompanyId'))
+        if (at_id not in (None, '') and str(at_id) == str(cid)) or (at_id in (None, '') and zelfde_naam(s.get('name') or '', naam)):
+            hun.add(uid)
+    if not hun:
+        return {'qty': None, 'note': 'geen Datto RMM-site bij deze klant gevonden'}
+    n = sum(1 for d in h_rmm._apparaten() if d.get('siteUid') in hun)
+    return {'qty': n, 'note': f"{n} apparaat/apparaten in Datto RMM ({', '.join(sorted(str(sites[u].get('name') or '') for u in hun))})"}
+
+
+def _tel_edr(naam: str) -> dict:
+    from . import h_edr
+    from .h_rmm import zelfde_naam
+    if not h_edr._sleutels():
+        return {'qty': None, 'note': 'Datto EDR niet gekoppeld'}
+    loc, rmm = h_edr._locaties(), h_edr._rmm_kaart()
+    n = sum(1 for g in h_edr._agents() if g.get('active') and zelfde_naam(h_edr._klant(g, rmm.get(h_edr._host(g.get('hostname'))), loc), naam))
+    return {'qty': n or None, 'note': f'{n} actieve agent(s) in Datto EDR' if n else 'geen EDR-agents bij deze klant gevonden'}
+
+
+def _tel_backup(c: Ctx, naam: str) -> tuple[dict, dict]:
+    from . import h_backup
+    from .h_rmm import zelfde_naam
+    st = h_backup.bk_overzicht(c, {})
+    if not st.get('configured'):
+        leeg = {'qty': None, 'note': 'back-up niet gekoppeld'}
+        return leeg, leeg
+    items = [it for k in st.get('customers') or [] if zelfde_naam(k.get('name') or '', naam) for it in k.get('items') or []]
+    if st.get('busy') and not items:
+        bezig = {'qty': None, 'note': 'back-upoverzicht wordt nog opgehaald; probeer het zo opnieuw'}
+        return bezig, bezig
+    ep = [it for it in items if it.get('source') == 'Datto Endpoint Backup' or (it.get('source') == 'Datto BCDR' and it.get('kind') == 'Agent')]
+    eind = {'qty': len(ep) or None, 'note': f'{len(ep)} agent(s) in Datto Endpoint Backup / BCDR' if ep else 'geen endpoint-back-up bij deze klant gevonden'}
+    sids = sorted({str(it['saasId']) for it in items if it.get('saasId')})
+    gebruikers = 0
+    for sid in sids:
+        try:
+            gebruikers += (h_backup.bk_saas_seats(c, {'id': sid}).get('perType') or {}).get('Gebruiker', 0)
+        except ApiFout as e:
+            log.info('Kaseya-telling SaaS %s: %s', sid, e)
+    saas = {'qty': gebruikers or None,
+            'note': f'{gebruikers} gebruiker(s) in Datto SaaS Protection' if gebruikers else ('SaaS Protection gevonden, maar geen gebruikers geteld' if sids else 'geen SaaS-back-up bij deze klant gevonden')}
+    return saas, eind
+
+
+def _tel_inky(cid: int, naam: str) -> dict:
+    from . import h_pax8
+    if not h_pax8._sleutels():
+        return {'qty': None, 'note': 'Pax8 niet gekoppeld'}
+    pb = h_pax8.pax8_bedrijf(cid, naam)
+    if not pb:
+        return {'qty': None, 'note': 'klant niet gevonden in Pax8'}
+    abo = [a for a in h_pax8.abonnementen(str(pb['id'])) if _POSTVAK.search(a.get('product') or '')]
+    n = sum(a['qty'] for a in abo)
+    return {'qty': n or None, 'note': f"{n} postvak(ken) volgens Pax8 ({', '.join(sorted({a['product'] for a in abo}))[:120]})" if n else 'geen Microsoft-postvaklicenties in Pax8'}
+
+
+@api('ks.telling')
+def ks_telling(c: Ctx, b: dict) -> dict:
+    """{companyId, companyName, contractId?}: per losse dienst het aantal volgens de koppelingen en het aantal op het contract."""
     from . import h_autotask as A
     _zet_auth(c)
-    if not is_directie(c.staat):
-        raise ApiFout('Dit doet de directie.')
-    r = pakketten_bijwerken(A._at())
-    c.L(f"Kaseya-diensten onder de pakketten gezet: {r['added']} toegevoegd.")
-    return r
+    cid, naam = int(b.get('companyId') or 0), str(b.get('companyName') or '').strip()
+
+    def veilig(fn, *a):
+        try:
+            return fn(*a)
+        except Exception as e:  # noqa: BLE001  (een koppeling die faalt houdt de rest niet tegen)
+            log.info('Kaseya-telling %s: %s', fn.__name__, e)
+            return {'qty': None, 'note': f'niet gelukt: {str(e)[:80]}'}
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_rmm, f_edr, f_inky = ex.submit(veilig, _tel_rmm, cid, naam), ex.submit(veilig, _tel_edr, naam), ex.submit(veilig, _tel_inky, cid, naam)
+        try:
+            saas, eind = _tel_backup(c, naam)
+        except Exception as e:  # noqa: BLE001
+            log.info('Kaseya-telling back-up: %s', e)
+            saas = eind = {'qty': None, 'note': f'niet gelukt: {str(e)[:80]}'}
+        tel = {'rmm': f_rmm.result(), 'edr': f_edr.result(), 'inky': f_inky.result(), 'backup-saas': saas, 'backup-endpoint': eind}
+    op = {}
+    if b.get('contractId') not in (None, '', 'nieuw-tm'):
+        try:
+            from .h_bedrijf import _eenheden
+            at = A._at()
+            ids = {int(p['serviceId']): p['key'] for p in producten() if p.get('serviceId')}
+            for cs in at.query('ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': int(b['contractId'])}], ['id', 'serviceID'], 200):
+                if cs.get('serviceID') in ids:
+                    op[ids[cs['serviceID']]] = _eenheden(at, cs['id'])
+        except Exception as e:  # noqa: BLE001
+            log.info('Kaseya-telling contract: %s', e)
+    return {'counts': tel, 'onContract': op}
 
 
 @api('ks.contract')
 def ks_contract(c: Ctx, b: dict) -> dict:
-    """{contractId, productId, qty}: Kaseya-product los op een contract (of aantal +/-), directie."""
+    """{companyId, companyName, contractId | 'nieuw-tm', items: [{productId, qty}]} (of los productId + qty): losse Kaseya-diensten
+    op een contract (aantal +/-), directie. Geen contract: eerst Time & Materials. Weigert T&M de dienst, dan op 'Diensten - klant'."""
     from . import h_autotask as A
     from .h_licenties import contract_aanpassen
+    from .h_prijzen import diensten_contract, tm_contract
     _zet_auth(c)
     if not is_directie(c.staat):
         raise ApiFout('Contracten aanpassen doet de directie.')
-    p = next((x for x in producten() if x['id'] == b.get('productId')), None)
-    if not p or not p.get('serviceId'):
-        raise ApiFout('Dit Kaseya-product heeft nog geen Autotask-dienst; sla de Kaseya-producten eerst op (Instellingen).')
-    qty = int(b.get('qty') or 0)
-    if not qty:
-        raise ApiFout('Vul het aantal in.')
-    wat = contract_aanpassen(A._at(), int(b['contractId']), 'service', int(p['serviceId']), qty)
-    c.L(f"Kaseya {p['name']} {'+' if qty > 0 else ''}{qty} op het contract ({wat}).")
-    return {'result': wat}
+    items = b.get('items') or ([{'productId': b.get('productId'), 'qty': b.get('qty')}] if b.get('productId') else [])
+    prods = {p['id']: p for p in producten()}
+    werk = []
+    for x in items:
+        p = prods.get(str(x.get('productId')))
+        qty = int(x.get('qty') or 0)
+        if not p or not qty:
+            continue
+        if not p.get('serviceId'):
+            raise ApiFout(f"{p['name']} heeft nog geen Autotask-dienst; sla eerst de prijzen op (Instellingen > Kaseya).")
+        werk.append((p, qty))
+    if not werk:
+        raise ApiFout('Vink minstens een dienst aan met een aantal.')
+    at = A._at()
+    klant = str(b.get('companyName') or '').strip()
+    extra = ''
+    if str(b.get('contractId')) == 'nieuw-tm':
+        if b.get('companyId') in (None, ''):
+            raise ApiFout('Kies de klant.')
+        cid = tm_contract(at, int(b['companyId']), klant)
+        extra = 'nieuw Time & Materials-contract aangemaakt; '
+    elif b.get('contractId'):
+        cid = int(b['contractId'])
+    else:
+        raise ApiFout('Kies het contract.')
+    uit, fouten, dc = [], [], None
+    for p, qty in werk:
+        try:
+            try:
+                wat = contract_aanpassen(at, cid if dc is None else dc, 'service', int(p['serviceId']), qty)
+            except ApiFout as e:
+                if dc is not None:
+                    raise
+                con = at.req('GET', f'Contracts/{cid}').get('item') or {}
+                typ = next((str(q.get('label') or '') for q in at.picklists('Contracts').get('contractType', []) if str(q['value']) == str(con.get('contractType'))), '')
+                if not re.search(r'time|material|t\s*&\s*m', typ, re.I):
+                    raise
+                dc = diensten_contract(at, int(con.get('companyID') or b['companyId']), klant)   # T&M kent in Autotask geen diensten
+                log.info('Kaseya %s: T&M weigerde de dienst (%s), op het dienstencontract gezet', p['name'], str(e)[:80])
+                wat = contract_aanpassen(at, dc, 'service', int(p['serviceId']), qty) + f" op 'Diensten - {klant}'"
+            uit.append(f"{p['name']} {'+' if qty > 0 else ''}{qty} ({wat})")
+        except ApiFout as e:
+            fouten.append(f"{p['name']}: {str(e)[:120]}")
+    if uit:
+        c.L(f"Losse Kaseya-diensten op het contract: {extra}{'; '.join(uit)}.")
+    if fouten and not uit:
+        raise ApiFout('; '.join(fouten))
+    return {'result': extra + '; '.join(uit), 'errors': fouten}
 
 
 def is_pakketonderdeel(naam: str) -> bool:

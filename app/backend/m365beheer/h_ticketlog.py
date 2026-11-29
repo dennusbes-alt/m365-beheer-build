@@ -279,7 +279,7 @@ ACTIES = {
     'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
-    'lic.aanvragen': ('ticketId', lambda b, d, r: f"Licentie aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
+    'lic.aanvragen': ('ticketId', lambda b, d, r: f"Licentie {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
     'lic.oppakken': ('ticketId', lambda b, d, r: f"Licentieaanvraag opgepakt (Pax8): {(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}."),
     'lic.afronden': ('ticketId', lambda b, d, r: f"Licentie {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in Pax8 en verwerkt: "
                      f"{(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}. {(d.get('request') or {}).get('result', '')}"),
@@ -293,6 +293,8 @@ ACTIES = {
     'omg.servergebruiker': ('ticketId', lambda b, d, r: f"Servergebruiker aanmaken gestart (Datto RMM): {b.get('firstName', '')} {b.get('lastName', '')} ({b.get('sam', '')}), kopie van {b.get('template', '')}."),
     'rmm.job.start': ('ticketId', lambda b, d, r: _log(r)),
     'rmm.hernoemen': ('ticketId', lambda b, d, r: _log(r)),
+    'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Uit dienst: AD-account {b.get('sam', '')} uitschakelen gestart (Datto RMM)"
+                               f"{', uit alle groepen' if b.get('removeGroups') else ''}."),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Computerinstallatie gestart (Datto RMM) op {b.get('deviceName', '')}."),
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
     'adv.ticket': ('id', lambda b, d, r: 'Oplossing opgezocht (advies en bekende oplossingen bekeken).'),

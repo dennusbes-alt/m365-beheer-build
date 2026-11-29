@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, LogOut, Mailbox, UserMinus, UserRound } from 'lucide-react';
+import { ClipboardCheck, LogOut, Mailbox, Ticket, UserMinus, UserRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
-import { clearCache, getUsers, useApp } from '../store.jsx';
+import { clearCache, doorgeven, getUsers, openTicket, useApp } from '../store.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
 
 const START = { debtt: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
@@ -15,7 +15,17 @@ export default function UitDienst() {
   const [acc, setAcc] = useState([]);
   const [r, setR] = useState({ full: true, send: true, auto: true });
   const [klaar, setKlaar] = useState('');
+  const [vooraf] = useState(() => { const x = doorgeven.uitDienst; delete doorgeven.uitDienst; return x || null; });   // vanuit een ticket
   useEffect(() => { getUsers().then(setUsers).catch(() => setUsers([])); }, []);
+  useEffect(() => {   // medewerker uit het ticket alvast kiezen (e-mailadres, anders een unieke naam)
+    if (!users || !vooraf || sel) return;
+    const mail = String(vooraf.email || '').toLowerCase();
+    const naam = String(vooraf.name || '').toLowerCase();
+    const opMail = mail && users.find((u) => String(u.upn || '').toLowerCase() === mail || String(u.mail || '').toLowerCase() === mail);
+    const opNaam = naam ? users.filter((u) => String(u.name || '').toLowerCase() === naam) : [];
+    if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
+  }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const terug = vooraf?.ticket && <Btn v={klaar ? 'p' : ''} icon={Ticket} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };
@@ -55,7 +65,10 @@ export default function UitDienst() {
     <>
       <h2>Medewerker uit dienst</h2>
       <p className="sub">Kies de medewerker en wat er moet gebeuren. Alles gebeurt in de juiste volgorde: eerst het postvak omzetten, dan pas de licentie eraf.</p>
-      {klaar && <Msg kind="ok"><b>{klaar}</b> is uit dienst gemeld. Bekijk de details in "Activiteit" rechtsboven.</Msg>}
+      {vooraf?.ticket && !klaar && <Msg kind="info">Vanuit ticket {vooraf.ticket.number}{vooraf.name ? ` (${vooraf.name})` : ''}: wat je hier doet komt met tijd op dat ticket.{!sel && vooraf.name ? ' Kies de medewerker in de lijst.' : ''}
+        <div className="btns" style={{ marginTop: 6 }}>{terug}</div></Msg>}
+      {klaar && <Msg kind="ok"><b>{klaar}</b> is uit dienst gemeld. Bekijk de details in "Activiteit" rechtsboven.{vooraf?.ticket ? ` Alles staat met tijd in ticket ${vooraf.ticket.number}.` : ''}
+        {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}</Msg>}
       <div className="cols">
         <div>
           <Card title="1. Medewerker" icon={UserRound}>

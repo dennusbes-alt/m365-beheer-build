@@ -102,6 +102,9 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
          'companyId': int(b['companyId']), 'company': str(b.get('companyName') or '')[:100], 'product': product[:150], 'qty': qty,
          'note': str(b.get('note') or '').strip()[:500], 'ticketId': int(b['ticketId']) if b.get('ticketId') else None,
          'ticketNumber': str(b.get('ticketNumber') or ''), 'status': 'open'}
+    if b.get('serviceId'):   # gekozen uit de Pax8-licenties: product, termijn en de Autotask-dienst liggen vast
+        o.update(serviceId=int(b['serviceId']), productId=str(b.get('productId') or ''), term=str(b.get('term') or ''),
+                 termLabel=str(b.get('termLabel') or '')[:80])
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
         o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
@@ -114,7 +117,7 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
     if o['ticketId']:
         inst = A._instellingen()
         try:
-            if qty > 0:   # nieuwe licentie: medewerker wacht op de bestelling
+            if qty > 0 or b.get('wait'):   # nieuwe licentie (of opzeggen bij uit dienst): het ticket wacht tot de directie het in Pax8 heeft gedaan
                 wacht(at, o['ticketId'], 'collega', tekst, ik, inst)
             else:
                 A._notitie(at, o['ticketId'], f"Licentieaanvraag {qty:+d} - {ik['name']}", tekst, inst)
@@ -267,12 +270,15 @@ def lic_opties(c: Ctx, b: dict) -> dict:
     woorden = lambda t: {w for w in re.findall(r'[a-z0-9]+', t.lower()) if w not in weg}  # noqa: E731
     doel = woorden(product)
     voorstel = None
-    if doel:
+    if o and o.get('serviceId') and any(x['id'] == int(o['serviceId']) for x in diensten + op_contract['services']):
+        voorstel = {'kind': 'service', 'itemId': int(o['serviceId']), 'exact': True}   # aangevraagd met precies deze Pax8-dienst
+    elif doel:
         def score(n):
             w = woorden(n)
             return len(doel & w) / max(len(doel), 1) if w else 0
+        from .h_pax8 import app_dienst
         kandidaten = [(score(x['name']) + 0.2, 'service', x['id']) for x in op_contract['services']] + \
-                     [(score(x.get('name') or ''), 'service', x['id']) for x in diensten]
+                     [(score(x.get('name') or ''), 'service', x['id']) for x in diensten if app_dienst(x.get('name')) or pax8.get(x['id'])]   # alleen logische licentiediensten
         kandidaten = [k for k in kandidaten if k[0] >= 0.99 or (k[0] - 0.2 >= 0.99)]
         if kandidaten:
             beste = max(kandidaten, key=lambda k: k[0])
@@ -426,7 +432,7 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
         try:
             t = at.req('GET', f"Tickets/{o['ticketId']}").get('item') or {}
             if soort_van(at, t.get('status')) == 'collega':
-                hervat_label = hervat(at, o['ticketId'], notitie + '\nHet ticket kan weer verder (bijv. de gebruiker aanmaken).', ik, inst)
+                hervat_label = hervat(at, o['ticketId'], notitie + ('\nHet ticket kan weer verder (bijv. de gebruiker aanmaken).' if o['qty'] > 0 else '\nDe licentie is opgezegd; het ticket kan worden afgerond.'), ik, inst)
             else:
                 A._notitie(at, o['ticketId'], f"Licentie verwerkt - {ik['name']}", notitie, inst)
         except ApiFout as e:

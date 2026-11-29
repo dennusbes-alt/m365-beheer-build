@@ -1,11 +1,12 @@
 // Acties vanuit een ticket: nieuwe gebruiker (servergebruiker via Datto op de domeincontroller + Microsoft 365-account + licentie)
 // en computerinstallatie (Datto-componenten van de klant op een gekozen pc). Instellen per klant: Instellingen > Datto RMM.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, MonitorDown, Package, Play, RefreshCw, Search, Server, UserPlus, XCircle } from 'lucide-react';
+import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
+import { LicentieKeuze, licKlaar, licVelden } from './Licenties.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -53,6 +54,89 @@ function JobStatus({ jobs }) {
     </div>);
 }
 
+// ================================================================ Medewerker uit dienst
+// Andersom hetzelfde als een nieuwe medewerker: licentie opzeggen (de directie doet het in Pax8; het ticket wacht en blijft op jouw naam),
+// serveraccount uitschakelen (Datto-job op de domeincontroller) en daarna het Microsoft 365-scherm 'Medewerker uit dienst' (ingevuld).
+// Alles wat je doet komt met tijd in de registratie van dit ticket; vanuit Microsoft 365 kom je met 'Terug naar ticket' terug.
+export const uitDienst = (t, omg) => openModal((close) => <UitDienstVenster t={t} omg={omg} close={close} />, { wide: true });
+
+function UitDienstVenster({ t, omg, close }) {
+  const cfg = (omg?.detail || {})[String(t.companyId)] || {};
+  const heeftServer = (omg?.server || []).includes(String(t.companyId));
+  const [v, setV] = useState({ given: '', sur: '', email: '' });
+  const [doen, setDoen] = useState({ lic: true, server: heeftServer, m365: true });
+  const [lic, setLic] = useState({ product: '', qty: 1 });
+  const [srv, setSrv] = useState({ sam: '', hand: false, groups: false });
+  const [bezig, setBezig] = useState(false);
+  const [jobs, setJobs] = useState(null);
+  const [klaar, setKlaar] = useState(null);
+  const z = (k) => (e) => { const n = { ...v, [k]: e.target.value }; setV(n); if (!srv.hand && (k === 'given' || k === 'sur')) setSrv((x) => ({ ...x, sam: n.given && n.sur ? sam(n.given, n.sur) : '' })); };
+  const naam = `${v.given.trim()} ${v.sur.trim()}`.trim();
+  const naarM365 = () => {
+    window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { view: 'uit', companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title },
+      user: { name: naam, email: v.email.trim() } } }));
+    close(true);
+  };
+  const kan = naam && !bezig && (doen.lic || doen.server || doen.m365) && (!doen.lic || licKlaar(lic)) && (!doen.server || srv.sam);
+  const start = async () => {
+    setBezig(true);
+    const gedaan = [];
+    try {
+      if (doen.server) {
+        const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups },
+          { msg: 'Datto-job starten op de domeincontroller...' });
+        if (r) { setJobs([{ ...r.job, component: `AD-account ${srv.sam} uitschakelen op ${r.device}` }]); gedaan.push('server'); }
+      }
+      if (doen.lic) {
+        const r = await act('lic.aanvragen', { ...licVelden(lic), qty: -(Math.abs(+lic.qty) || 1), wait: true, note: `Uit dienst: ${naam}`, ticketId: t.id,
+          ticketNumber: t.number, companyId: t.companyId, companyName: t.company }, { msg: 'Opzegging doorgeven aan de directie...' });
+        if (r) gedaan.push('lic');
+      }
+    } finally { setBezig(false); }
+    if (!doen.server && !doen.lic && doen.m365) { naarM365(); return; }
+    setKlaar(gedaan);
+  };
+  if (klaar) return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Uit dienst: {naam}</h3>
+      {klaar.includes('lic') && <Msg kind="ok">Opzegging doorgegeven ({Math.abs(+lic.qty) || 1}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). De directie zegt het op in Pax8 en past het contract aan;
+        dat wordt als tijd op dit ticket geboekt voor de directie. Het ticket wacht zolang op collega en blijft op jouw naam. Zodra het verwerkt is krijg je een melding en kun je het ticket afronden.</Msg>}
+      {jobs && <JobStatus jobs={jobs} />}
+      {doen.m365 && <Msg kind="info">Nu nog Microsoft 365: postvak omzetten naar gedeeld, aanmelden blokkeren, sessies afmelden, groepen en licenties eraf. Het scherm opent ingevuld; daarna kom je met 'Terug naar ticket' hier terug.</Msg>}
+      <div className="foot"><button className="btn" onClick={() => close(true)}>Terug naar ticket</button>
+        {doen.m365 && <Btn v="p" icon={Cloud} onClick={naarM365}>Microsoft 365 uit dienst openen</Btn>}</div>
+    </>);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Medewerker uit dienst</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. Alles wat je hier en in Microsoft 365 doet, komt met tijd op dit ticket.</div>
+      <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1.4, minWidth: 220 }}><label className="f">E-mailadres (optioneel)</label><input value={v.email} onChange={z('email')} placeholder="Om de medewerker in Microsoft 365 direct te kiezen" style={{ width: '100%' }} /></div>
+      </div>
+      <div className="card" style={{ padding: 10, marginTop: 10 }}>
+        <Check checked={doen.lic} onChange={(x) => setDoen({ ...doen, lic: x })}><b><KeyRound size={14} /> Licentie opzeggen (Pax8)</b><div className="hint" style={{ margin: 0 }}>De directie zegt op en past het contract aan; het ticket wacht zolang op collega.</div></Check>
+        {doen.lic && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px' }}>
+          <div style={{ flex: 1, minWidth: 240 }}><label className="f">Welke licentie?</label><LicentieKeuze value={lic} onChange={(x) => setLic({ ...x, qty: lic.qty })} /></div>
+          <div><label className="f">Aantal eraf</label><input type="number" min={1} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>
+        </div>}
+      </div>
+      {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
+        <Check checked={doen.server} onChange={(x) => setDoen({ ...doen, server: x })}><b><Server size={14} /> Serveraccount uitschakelen</b><div className="hint" style={{ margin: 0 }}>AD-account op {cfg.dc || 'de domeincontroller'} uitschakelen via Datto RMM (niet verwijderen, dus terug te draaien), met een willekeurig nieuw wachtwoord.</div></Check>
+        {doen.server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px', alignItems: 'flex-end' }}>
+          <div><label className="f">Gebruikersnaam op de server</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.trim(), hand: true })} style={{ width: 220 }} /></div>
+          <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
+        </div>}
+      </div>}
+      <div className="card" style={{ padding: 10, marginTop: 8 }}>
+        <Check checked={doen.m365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</div></Check>
+      </div>
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <Btn v="p" icon={UserMinus} disabled={!kan} onClick={start}>{bezig ? 'Bezig...' : doen.lic || doen.server ? 'Uitvoeren' : 'Microsoft 365 openen'}</Btn></div>
+    </>);
+}
+
 // ================================================================ Nieuwe gebruiker
 // Logische volgorde: is er een licentie? Nee = eerst alleen de bestelling doorgeven (en eventueel hardware en het serveraccount);
 // na het bestellen komt er een melding en staat in het ticket 'Gebruiker nu aanmaken'. Ja = direct het Microsoft 365-scherm (ingevuld).
@@ -69,7 +153,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const [server, setServer] = useState(heeftServer && (opts.alleenServer || !(opts.besteld && vo.server)));
   const [m365, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
   const [srv, setSrv] = useState({ template: cfg.template || '', sam: vo.given ? sam(vo.given, vo.sur || '') : '', samHand: false, pw: genPw() });
-  const [lic, setLic] = useState({ product: 'Microsoft 365 Business Premium', qty: 1 });
+  const [lic, setLic] = useState({ product: '', qty: 1 });
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
   const [klaar, setKlaar] = useState(null);
@@ -92,7 +176,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
     const gedaan = [];
     if (server && await serverStarten()) gedaan.push('server');
     if (licKeuze === 'bestellen') {
-      const r = await act('lic.aanvragen', { product: lic.product.trim(), qty: +lic.qty || 1, note: `Nieuwe gebruiker ${v.given.trim()} ${v.sur.trim()}`, ticketId: t.id,
+      const r = await act('lic.aanvragen', { ...licVelden(lic), qty: +lic.qty || 1, note: `Nieuwe gebruiker ${v.given.trim()} ${v.sur.trim()}`, ticketId: t.id,
         ticketNumber: t.number, companyId: t.companyId, companyName: t.company, newUser: { ...v, server: gedaan.includes('server'), m365 } }, { msg: 'Bestelling doorgeven...' });
       if (r) gedaan.push('lic');
     }
@@ -101,7 +185,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
     setKlaar(gedaan);
   };
   const knop = licKeuze === 'bestellen' ? 'Bestelling doorgeven' : licKeuze === 'vrij' && m365 && !server ? 'Microsoft 365-account aanmaken' : server ? 'Serveraccount aanmaken' : 'Verder';
-  const kan = naam && serverOk && !bezig && (licKeuze === 'bestellen' ? lic.product.trim() : licKeuze === 'geen' ? server : licKeuze === 'vrij' ? (server || m365) : false);
+  const kan = naam && serverOk && !bezig && (licKeuze === 'bestellen' ? licKlaar(lic) : licKeuze === 'geen' ? server : licKeuze === 'vrij' ? (server || m365) : false);
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserPlus size={18} />{opts.alleenServer ? 'Serveraccount aanmaken' : 'Nieuwe gebruiker'}</h3>
@@ -109,7 +193,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
       {klaar ? <>
         {jobs && <><b>Serveraccount</b><JobStatus jobs={jobs} /></>}
         {klaar.includes('server') && <Msg kind="info">Tijdelijk wachtwoord voor {srv.sam}: <b style={{ userSelect: 'text', fontFamily: 'monospace' }}>{srv.pw}</b> (wijzigen bij de eerste aanmelding).</Msg>}
-        {klaar.includes('lic') && <Msg kind="ok">Bestelling doorgegeven ({lic.qty}x {lic.product}). Het ticket wacht op de directie. Zodra de licentie besteld is krijg je een melding;
+        {klaar.includes('lic') && <Msg kind="ok">Bestelling doorgegeven ({lic.qty}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). Het ticket wacht op de directie. Zodra de licentie besteld is krijg je een melding;
           open dan het ticket en klik op <b>Gebruiker nu aanmaken</b> (alles staat dan al ingevuld).</Msg>}
         {cfg.sync && klaar.includes('server') && <Msg kind="info">Deze klant synchroniseert met Microsoft 365 (Entra Connect): het Microsoft 365-account verschijnt na de synchronisatie vanzelf. Wijs daarna de licentie toe.</Msg>}
         <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>
@@ -156,7 +240,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           {licKeuze === 'bestellen' && <div className="card" style={{ padding: 10, marginTop: 8 }}>
             <b><KeyRound size={14} /> Licentie bestellen (Pax8)</b>
             <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-              <div style={{ flex: 1, minWidth: 240 }}><label className="f">Licentie</label><input value={lic.product} onChange={(e) => setLic({ ...lic, product: e.target.value })} style={{ width: '100%' }} /></div>
+              <div style={{ flex: 1, minWidth: 240 }}><label className="f">Licentie</label><LicentieKeuze value={lic} onChange={(x) => setLic({ ...x, qty: lic.qty })} /></div>
               <div><label className="f">Aantal</label><input type="number" min={1} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>
             </div>
             <div className="hint">De directie bestelt in Pax8 en past het contract aan; het ticket wacht zolang op collega. Iedereen ziet in het ticket wie de bestelling oppakt.</div>

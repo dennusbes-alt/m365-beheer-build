@@ -1,21 +1,12 @@
-// Kaseya-producten: wat Justdata bij Kaseya afneemt (inkoop), in welke pakketten het zit en los op contracten (bijv. alleen
-// Datto RMM + EDR bij een klant zonder pakket). Instellingen > Kaseya-producten (directie) en het bedrijfsvenster (Contracten).
+// Losse Kaseya-diensten: Datto RMM (losse agent), Datto EDR (antivirus en EDR), Inky (e-mailbeveiliging) en Alleen back-up
+// (Microsoft 365 / SaaS of endpoint). Instellingen > Kaseya (prijzen, directie) en het bedrijfsvenster (op het contract zetten).
 import { useEffect, useState } from 'react';
-import { Building2, FileUp, Layers, Plus, Save, Trash2 } from 'lucide-react';
+import { Layers, RefreshCw, Save } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
-import { openBedrijf } from './store.jsx';
+import { Btn, Card, Loading } from './ui.jsx';
 
 const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
-
-// Kaseya-factuur (Excel-export van de factuur, .xls) inlezen: producten, inkoopprijzen en kosten per klant
-async function factuurInlezen(file) {
-  const data = await file.text();
-  const r = await act('ks.factuur', { name: file.name, data }, { msg: 'Kaseya-factuur inlezen...' });
-  if (r) toast(`Factuur ${r.summary.invoice} ingelezen: ${r.updated} product(en) bijgewerkt, ${r.added} nieuw, ${r.summary.customers.length} klant(en) met verbruik.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 2).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g');
-  return r;
-}
 
 export function KaseyaProducten() {
   const [d, setD] = useState(null);
@@ -25,107 +16,114 @@ export function KaseyaProducten() {
   if (!d) return <Loading />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   const zet = (i, k, w) => setRijen((r) => r.map((x, j) => (j === i ? { ...x, [k]: w } : x)));
-  const pak = (i, p, aan) => setRijen((r) => r.map((x, j) => (j === i ? { ...x, packages: aan ? [...new Set([...(x.packages || []), p])] : (x.packages || []).filter((y) => y !== p) } : x)));
   const opslaan = async () => {
-    const r = await act('ks.opslaan', { products: rijen }, { msg: 'Kaseya-producten opslaan en Autotask-diensten bijwerken...' });
+    const r = await act('ks.opslaan', { products: rijen.map((x) => ({ id: x.id, cost: x.cost, price: x.price })) }, { msg: 'Prijzen opslaan en Autotask-diensten bijwerken...' });
     if (r) { toast(`Opgeslagen.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(); }
   };
-  const bundels = async () => {
-    const r = await act('ks.pakketten', {}, { msg: 'Kaseya-diensten onder de pakketten zetten...' });
-    if (r) toast(`${r.added} Kaseya-dienst(en) toegevoegd aan de pakketten.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g');
-  };
   return (
-    <Card title="Kaseya-producten" icon={Layers} right={d.canEdit && <div className="btns">
-      <label className="btn s p" style={{ cursor: 'pointer' }} title="Excel-export van de laatste Kaseya-factuur (.xls)"><FileUp size={14} /> Kaseya-factuur inlezen
-        <input type="file" accept=".xls,.xml" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f && await factuurInlezen(f)) laad(); }} /></label>
-      <Btn s icon={Plus} onClick={() => setRijen([...rijen, { name: '', unit: 'gebruiker', packages: [], includes: '', cost: '', price: '' }])}>Product</Btn>
-      <Btn s v="p" icon={Save} onClick={opslaan}>Opslaan</Btn>
-      <Btn s onClick={bundels} title="Kaseya-diensten onder de Service Bundles Basis / Extra Veilig / Extra Veilig++ zetten">Pakketten in Autotask bijwerken</Btn></div>}>
-      <div className="hint" style={{ marginTop: 0 }}>Wat Justdata bij Kaseya afneemt, met de inkoopprijs per maand. Kaseya heeft geen API voor facturen: lees elke maand de Excel-export van de factuur in (knop rechtsboven); dan worden producten en inkoopprijzen vanzelf bijgewerkt. Vink aan in welke pakketten een product zit; de rest kun je los op een contract zetten (bijv. alleen Datto RMM + EDR voor een klant zonder pakket). Elk product wordt een Autotask-dienst 'Kaseya - naam'.</div>
-      {d.suggested && <Msg kind="info">Dit is een voorstel op basis van wat de pakketten nu aanbieden. Sneller en zonder fouten: lees de Kaseya-factuur in; dan staan alle producten met de echte inkoopprijs erin.</Msg>}
-      <div style={{ overflow: 'auto' }}>
-        <table className="vastkop vr-stuk">
-          <thead><tr><th>Product</th><th>Op factuur</th><th>Eenheid</th><th>Inkoop p/m</th><th>Verkoop p/m (los)</th>{Object.values(d.packages).map((p) => <th key={p}>{p}</th>)}<th>Wat zit erin</th><th /></tr></thead>
-          <tbody>{rijen.map((x, i) => (
-            <tr key={x.id || i}>
-              <td><input value={x.name} onChange={(e) => zet(i, 'name', e.target.value)} style={{ width: 230 }} disabled={!d.canEdit} />{x.category && <div className="hint" style={{ margin: 0 }}>{x.category}</div>}</td>
-              <td style={{ whiteSpace: 'nowrap' }}>{x.onInvoice ? <>{x.invoiceQty}x · {eur(x.invoiceTotal)}{x.renewal ? <div className="hint" style={{ margin: 0 }}>loopt tot {x.renewal}</div> : null}</> : x.onInvoice === false ? <Chip k="o">niet op laatste factuur</Chip> : '-'}</td>
-              <td><select value={x.unit} onChange={(e) => zet(i, 'unit', e.target.value)} disabled={!d.canEdit} style={{ width: 'auto' }}>{Object.entries(d.units).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-              <td><input type="number" step="0.01" value={x.cost ?? ''} onChange={(e) => zet(i, 'cost', e.target.value)} style={{ width: 80 }} disabled={!d.canEdit} /></td>
-              <td><input type="number" step="0.01" value={x.price ?? ''} onChange={(e) => zet(i, 'price', e.target.value)} style={{ width: 80 }} disabled={!d.canEdit} /></td>
-              {Object.keys(d.packages).map((p) => <td key={p} style={{ textAlign: 'center' }}><input type="checkbox" checked={(x.packages || []).includes(p)} onChange={(e) => pak(i, p, e.target.checked)} disabled={!d.canEdit} /></td>)}
-              <td><input value={x.includes || ''} onChange={(e) => zet(i, 'includes', e.target.value)} style={{ width: 260 }} disabled={!d.canEdit} /></td>
-              <td>{d.canEdit && <Btn s icon={Trash2} onClick={() => setRijen(rijen.filter((_, j) => j !== i))} title="Weghalen uit de lijst" />}</td>
-            </tr>))}</tbody>
-        </table>
-      </div>
+    <Card title="Losse Kaseya-diensten" icon={Layers} right={d.canEdit && <Btn s v="p" icon={Save} onClick={opslaan}>Opslaan</Btn>}>
+      <div className="hint" style={{ marginTop: 0 }}>Wat een klant los kan afnemen, zonder pakket of naast het pakket. In de pakketten Basis, Extra Veilig en Extra Veilig++ zit Kaseya al; die staan hier niet.
+        Vul de inkoop en verkoop per eenheid per maand in. Bij opslaan maakt de app per dienst een Autotask-dienst met deze naam aan, of werkt die bij.
+        Op een contract zetten doe je in het bedrijfsvenster (Contracten &gt; Kaseya-diensten). De aantallen komen daar uit Datto RMM, Datto EDR, de back-up en Pax8.</div>
+      <table className="vastkop">
+        <thead><tr><th>Dienst</th><th>Eenheid</th><th>Inkoop p/m</th><th>Verkoop p/m</th><th>Marge</th><th>Aantal komt uit</th><th>Autotask</th></tr></thead>
+        <tbody>{rijen.map((x, i) => {
+          const marge = x.cost !== '' && x.cost != null && x.price !== '' && x.price != null ? Number(x.price) - Number(x.cost) : null;
+          return (
+            <tr key={x.id}>
+              <td><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{x.includes}</div></td>
+              <td>{d.units[x.unit]}</td>
+              <td><input type="number" step="0.01" value={x.cost ?? ''} onChange={(e) => zet(i, 'cost', e.target.value)} style={{ width: 90 }} disabled={!d.canEdit} /></td>
+              <td><input type="number" step="0.01" value={x.price ?? ''} onChange={(e) => zet(i, 'price', e.target.value)} style={{ width: 90 }} disabled={!d.canEdit} /></td>
+              <td>{marge == null ? '-' : <span style={{ color: marge < 0 ? 'var(--err)' : undefined }}>{eur(marge)}</span>}</td>
+              <td className="hint">{x.source}</td>
+              <td>{x.serviceId ? 'dienst bestaat' : <span className="hint">nog aanmaken (opslaan)</span>}</td>
+            </tr>);
+        })}</tbody>
+      </table>
     </Card>);
 }
 
-// Bedrijfsvenster > Contracten: een Kaseya-product los op een contract zetten (of het aantal aanpassen)
-export async function kaseyaOpContract(contracten) {
-  const r = await openModal((close) => <OpContract contracten={contracten} close={close} />, { wide: true });
+// Bedrijfsvenster > Contracten: losse Kaseya-diensten aanvinken en op een contract zetten (aantal volgens de koppelingen)
+export async function kaseyaOpContract(contracten, bedrijf = {}) {
+  const r = await openModal((close) => <OpContract contracten={contracten} bedrijf={bedrijf} close={close} />, { wide: true });
   if (!r) return false;
-  const x = await act('ks.contract', r, { msg: 'Contract aanpassen...' });
-  if (x) toast(`Kaseya-product ${x.result}.`, 'g');
+  const x = await act('ks.contract', { ...r, companyId: bedrijf.id, companyName: bedrijf.name }, { msg: r.contractId === 'nieuw-tm' ? 'Time & Materials-contract aanmaken en diensten toevoegen...' : 'Contract aanpassen...' });
+  if (x) toast(`Op het contract: ${x.result}.${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors?.length ? 'e' : 'g');
   return !!x;
 }
 
-function OpContract({ contracten, close }) {
+function OpContract({ contracten, bedrijf, close }) {
   const [d, setD] = useState(null);
-  const [v, setV] = useState({ contractId: (contracten.find((k) => k.default) || contracten[0] || {}).id || '', productId: '', qty: 1 });
+  const [tel, setTel] = useState(null);
+  const [contractId, setContractId] = useState((contracten.find((k) => k.default) || contracten[0] || {}).id || 'nieuw-tm');
+  const [keuze, setKeuze] = useState({});   // key -> {aan, qty}
+  const [backup, setBackup] = useState('backup-saas');
   useEffect(() => { api('ks.lijst', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, products: [] })); }, []);
+  const tellen = () => {
+    setTel(null);
+    api('ks.telling', { companyId: bedrijf.id, companyName: bedrijf.name, contractId }, { quiet: true }).then(setTel).catch((e) => setTel({ error: e.message, counts: {}, onContract: {} }));
+  };
+  useEffect(tellen, [contractId]);
+  useEffect(() => {   // voorstel: aantal volgens de koppeling minus wat al op het contract staat
+    if (!tel || !d) return;
+    const n = {};
+    for (const p of d.products) {
+      const t = (tel.counts || {})[p.id] || {};
+      const op = (tel.onContract || {})[p.id] || 0;
+      const verschil = t.qty != null ? t.qty - op : 0;
+      n[p.id] = { aan: (keuze[p.id] || {}).aan ?? false, qty: (keuze[p.id] || {}).qty ?? (verschil || (op ? 0 : 1)) };
+    }
+    setKeuze(n);
+    if ((tel.counts?.['backup-endpoint']?.qty || 0) > 0 && !(tel.counts?.['backup-saas']?.qty)) setBackup('backup-endpoint');
+  }, [tel, d]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading />;
-  const p = d.products.find((x) => x.id === v.productId);
+  const zonderDienst = d.products.filter((p) => !p.serviceId);
+  const zichtbaar = d.products.filter((p) => !p.id.startsWith('backup-') || p.id === backup);
+  const gekozen = zichtbaar.filter((p) => keuze[p.id]?.aan && (parseInt(keuze[p.id].qty, 10) || 0));
+  const zet = (k, w) => setKeuze({ ...keuze, [k]: { ...(keuze[k] || {}), ...w } });
+  const totaal = gekozen.reduce((t, p) => t + (Number(p.price) || 0) * (parseInt(keuze[p.id].qty, 10) || 0), 0);
+  const rij = (p) => {
+    const t = (tel?.counts || {})[p.id] || {};
+    const op = (tel?.onContract || {})[p.id];
+    const k = keuze[p.id] || {};
+    return (
+      <tr key={p.id}>
+        <td><label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+          <input type="checkbox" checked={!!k.aan} disabled={!p.serviceId} onChange={(e) => zet(p.id, { aan: e.target.checked })} />
+          <span><b>{p.group === 'Alleen back-up' ? 'Alleen back-up' : p.name}</b><span className="hint" style={{ display: 'block', margin: 0 }}>{p.includes}</span></span></label>
+          {p.group === 'Alleen back-up' && <div className="btns" style={{ margin: '4px 0 0 24px' }}>
+            {d.products.filter((x) => x.group === 'Alleen back-up').map((x) => <button key={x.id} type="button" className={`btn s${backup === x.id ? ' p' : ''}`} onClick={() => setBackup(x.id)}>
+              {x.id === 'backup-saas' ? 'Microsoft 365 (SaaS)' : 'Endpoint (computer/server)'}</button>)}</div>}</td>
+        <td className="hint">{tel ? (t.qty != null ? <b style={{ color: 'var(--text)' }}>{t.qty}</b> : '-') : <Loading />}{tel && <div style={{ margin: 0 }}>{t.note}</div>}</td>
+        <td>{op != null ? op : contractId === 'nieuw-tm' ? '-' : 0}</td>
+        <td><input type="number" value={k.qty ?? ''} onChange={(e) => zet(p.id, { qty: e.target.value, aan: true })} style={{ width: 80 }} disabled={!p.serviceId} /></td>
+        <td>{eur(p.price)} {d.units[p.unit]}</td>
+      </tr>);
+  };
   return (
     <>
-      <h3><Layers size={18} style={{ verticalAlign: -3 }} /> Kaseya-product op het contract</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Bijv. alleen Datto RMM + EDR voor een klant zonder pakket, of een extra Kaseya-product naast het pakket. Min-aantal haalt eraf.</div>
+      <h3><Layers size={18} style={{ verticalAlign: -3 }} /> Losse Kaseya-diensten voor {bedrijf.name}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Vink aan wat de klant los afneemt. Het aantal is een voorstel uit Datto RMM, Datto EDR, de back-up en Pax8, min wat al op het contract staat. Een min-aantal haalt eraf.</div>
       <label className="f">Contract</label>
-      <select value={v.contractId} onChange={(e) => setV({ ...v, contractId: +e.target.value })}>{contracten.map((k) => <option key={k.id} value={k.id}>{k.name}{k.default ? ' (standaard)' : ''}</option>)}</select>
-      <label className="f">Kaseya-product</label>
-      <select value={v.productId} onChange={(e) => setV({ ...v, productId: e.target.value })}>
-        <option value="">Kies...</option>{d.products.filter((x) => x.serviceId).map((x) => <option key={x.id} value={x.id}>{x.name} ({d.units[x.unit]}{x.price != null ? `, € ${Number(x.price).toFixed(2)}` : ''})</option>)}</select>
-      {!d.products.some((x) => x.serviceId) && <Msg kind="warn">Sla eerst de Kaseya-producten op (Instellingen &gt; Kaseya-producten); dan bestaan de Autotask-diensten.</Msg>}
-      {p && p.includes && <div className="hint">{p.includes}</div>}
-      <label className="f">Aantal (+ erbij, - eraf)</label><input type="number" value={v.qty} onChange={(e) => setV({ ...v, qty: e.target.value })} style={{ width: 90 }} />
+      <select value={contractId} onChange={(e) => setContractId(e.target.value === 'nieuw-tm' ? 'nieuw-tm' : +e.target.value)}>
+        {contracten.map((k) => <option key={k.id} value={k.id}>{k.name}{k.type ? ` (${k.type})` : ''}{k.default ? ' · standaard' : ''}</option>)}
+        <option value="nieuw-tm">+ Nieuw Time &amp; Materials-contract aanmaken</option></select>
+      {contractId === 'nieuw-tm' && <div className="hint">{contracten.length ? '' : 'Deze klant heeft nog geen contract. '}De app maakt een Time &amp; Materials-contract (standaardcontract, tarief L1/L2) en zet de diensten daar los op.</div>}
+      {zonderDienst.length > 0 && <Msg kind="warn">Nog geen Autotask-dienst voor: {zonderDienst.map((p) => p.name).join(', ')}. Vul de prijzen in bij Instellingen &gt; Kaseya en sla op.</Msg>}
+      {tel?.error && <Msg kind="warn">Aantallen ophalen lukte niet: {tel.error}</Msg>}
+      <table className="vastkop" style={{ marginTop: 8 }}>
+        <thead><tr><th>Dienst</th><th>Volgens koppeling</th><th>Op contract</th><th>Erbij (+) / eraf (-)</th><th>Prijs</th></tr></thead>
+        <tbody>{zichtbaar.map(rij)}</tbody>
+      </table>
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
+        <Btn s icon={RefreshCw} onClick={tellen}>Aantallen opnieuw ophalen</Btn>
+        {gekozen.length > 0 && <span>Verandering per maand: <b>{eur(totaal)}</b></span>}
+      </div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!v.contractId || !v.productId || !(parseInt(v.qty, 10) || 0)} onClick={() => close({ ...v, qty: parseInt(v.qty, 10) })}>Op het contract</button></div>
+        <button className="btn p" disabled={!gekozen.length} onClick={() => close({ contractId, items: gekozen.map((p) => ({ productId: p.id, qty: parseInt(keuze[p.id].qty, 10) })) })}>Op het contract</button></div>
     </>);
 }
 
-
-// Kosten per klant uit de laatst ingelezen Kaseya-factuur (verbruik x tarief), met het Autotask-bedrijf
-export function KaseyaKlanten() {
-  const [d, setD] = useState(null);
-  const [q, setQ] = useState('');
-  useEffect(() => { api('ks.klanten', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); }, []);
-  if (!d) return null;
-  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
-  const s = d.summary;
-  if (!s) return null;
-  const lijst = s.customers.filter((k) => !q || k.org.toLowerCase().includes(q.toLowerCase()));
-  const perKlant = s.customers.reduce((t, k) => t + k.total, 0);
-  return (
-    <Card title={`Kaseya-kosten per klant (factuur ${s.invoice}, ${s.date})`} icon={Building2}>
-      <div className="row" style={{ gap: 18, flexWrap: 'wrap', margin: '0 0 8px' }}>
-        <span>Factuur totaal <b>{eur(s.total)}</b></span><span>Toe te wijzen aan klanten <b>{eur(perKlant)}</b></span>
-        <span>Eigen kosten Justdata (MSP Enablement, support) <b>{eur(s.internal)}</b></span>
-        <span>Niet per klant uitgesplitst door Kaseya <b>{eur(s.total - s.internal - perKlant)}</b></span>
-      </div>
-      <div className="hint" style={{ marginTop: 0 }}>Per klant het verbruik uit de factuur maal het tarief van dat product (staat er geen eigen tarief bij, dan het gemiddelde van de categorie). Gebruik dit om te controleren of het verbruik goed is doorbelast in het contract.</div>
-      <div style={{ width: 300, margin: '4px 0 8px' }}><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." style={{ width: '100%' }} /></div>
-      <div style={{ overflow: 'auto', maxHeight: 520 }}>
-        <table className="vastkop">
-          <thead><tr><th>Klant (Kaseya)</th><th>Autotask-bedrijf</th><th>Verbruik</th><th>Kosten p/m</th></tr></thead>
-          <tbody>{lijst.map((k) => (
-            <tr key={k.org}>
-              <td><b>{k.org}</b></td>
-              <td>{k.company ? <button className="linkknop" onClick={() => openBedrijf(k.company.id)}>{k.company.name}</button> : <span className="hint">niet gevonden</span>}</td>
-              <td>{k.items.map((x) => <div key={x.item} className="hint" style={{ margin: 0 }}>{x.usage}x {x.item} ({eur(x.rate)})</div>)}</td>
-              <td><b>{eur(k.total)}</b></td>
-            </tr>))}</tbody>
-        </table>
-      </div>
-    </Card>);
-}
+// Oude kaart (kosten per klant uit de Kaseya-factuur) wordt niet meer getoond
+export function KaseyaKlanten() { return null; }

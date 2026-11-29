@@ -239,8 +239,45 @@ function LosseDiensten({ cfg, onChange }) {
 // ================================================================ contract samenstellen zoals de offertepagina (pakket, servers, DMARC, licenties)
 export const STANDAARD_CFG = { users: 5, hasServers: false, servers: 1, level: 'none', dmarc: false, domains: 1, licenses: {} };
 
+// Licenties = de Pax8-diensten in Autotask: per product een regel, per termijn (maand-maand / maand-jaar / jaar-jaar) een aantal.
+// Zet cfg.pax8 = [{serviceId, qty, price, name}]; de backend maakt er losse services van op het contract (ook naast een pakket).
+function Pax8Licenties({ px, cfg, onChange }) {
+  const [q, setQ] = useState('');
+  const [alle, setAlle] = useState(false);
+  const regels = cfg.pax8 || [];
+  const aantal = (sid) => (regels.find((r) => r.serviceId === sid) || {}).qty || 0;
+  const zet = (prod, t, w) => {
+    const qty = Math.max(0, parseInt(w, 10) || 0);
+    const rest = regels.filter((r) => r.serviceId !== t.serviceId);
+    onChange({ ...cfg, pax8: qty ? [...rest, { serviceId: t.serviceId, qty, price: t.sell || 0, name: `${prod.name} (${t.short})` }] : rest });
+  };
+  const gekozen = new Set(regels.map((r) => r.serviceId));
+  const zoek = q.trim().toLowerCase();
+  const lijst = px.products.filter((x) => (zoek ? x.name.toLowerCase().includes(zoek) : alle || x.terms.some((t) => gekozen.has(t.serviceId)) || /business|exchange|e3|e5|f3|copilot|teams|visio|project|defender|intune|entra/i.test(x.name)));
+  const kort = ['maand-maand', 'maand-jaar', 'jaar-jaar'];
+  return (
+    <>
+      <div className="hint" style={{ marginTop: 0 }}>Uit Pax8, zoals de diensten in Autotask staan. <b>maand-maand</b> = maandelijks opzegbaar, <b>maand-jaar</b> = jaarcontract per maand betaald, <b>jaar-jaar</b> = jaarcontract per jaar vooraf. Prijzen per maand.</div>
+      <div className="row" style={{ gap: 10, alignItems: 'center', margin: '4px 0 6px' }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek licentie..." style={{ width: 260 }} />
+        {!zoek && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /> Alle {px.products.length} producten</label>}
+      </div>
+      <table className="sm-lic"><thead><tr><th>Licentie</th>{kort.map((k) => <th key={k} colSpan={2} style={{ textAlign: 'center' }}>{k}</th>)}</tr></thead>
+        <tbody>{lijst.map((x) => (
+          <tr key={x.productId}><td>{x.name}</td>{kort.map((k) => {
+            const t = x.terms.find((y) => y.short === k);
+            return t ? [<td key={`${k}p`} style={{ textAlign: 'right' }}>{eur(t.sell)}</td>,
+              <td key={`${k}a`}><input type="number" min={0} value={aantal(t.serviceId)} onChange={(e) => zet(x, t, e.target.value)} style={{ width: 62 }} /></td>]
+              : [<td key={`${k}p`} className="hint" style={{ textAlign: 'right' }}>-</td>, <td key={`${k}a`} />];
+          })}</tr>))}</tbody></table>
+      {!lijst.length && <div className="hint">Niets gevonden.</div>}
+    </>);
+}
+
 export function Samensteller({ cfg, onChange, periode, onPeriode }) {
   const [p, setP] = useState(null);
+  const [px, setPx] = useState(null);
+  useEffect(() => { api('px.keuze', {}, { quiet: true }).then(setPx).catch(() => setPx({ products: [] })); }, []);
   const t = useRef(null);
   useEffect(() => {
     clearTimeout(t.current);
@@ -252,6 +289,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
   const lic = (k, soort, w) => onChange({ ...cfg, licenses: { ...cfg.licenses, [k]: { ...(cfg.licenses[k] || {}), [soort]: Math.max(0, parseInt(w, 10) || 0) } } });
   if (!p) return <Loading text="Prijzen van de offertepagina ophalen..." />;
   const c = p.calc || { lines: [] };
+  const pax8Lic = px && px.products.length > 0;
   const inbegrepen = p.included?.[cfg.level] || {};
   return (
     <div className="sm-raster">
@@ -286,6 +324,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
         {!pakket && <LosseDiensten cfg={cfg} onChange={onChange} />}
         <div className="sm-stap" style={{ marginTop: 14 }}><span>2</span> Licenties <em>altijd los van het pakket, elk een eigen service met een eigen aantal</em></div>
         <div className="hint" style={{ marginTop: 0 }}>Niet gekoppeld aan het aantal gebruikers: bijv. <b>Exchange Online</b> voor een gedeeld postvak of een extra licentie voor één persoon. Vul per licentie het aantal in.</div>
+        {pax8Lic ? <Pax8Licenties px={px} cfg={cfg} onChange={onChange} /> : <>
         {Object.values(p.licenses).some((l) => l.pax8) && <div className="hint" style={{ marginTop: 0 }}>Prijzen van Pax8 (actueel). Jaar vooraf = jaarcontract, jaarlijks vooruit betaald: de goedkoopste.</div>}
         <table className="sm-lic"><thead><tr><th>Licentie</th><th style={{ textAlign: 'right' }}>Jaar, maandelijks (p/m)</th><th>Aantal</th>
           {Object.values(p.licenses).some((l) => l.upfront) && <><th style={{ textAlign: 'right' }}>Jaar vooraf (p/m)</th><th>Aantal</th></>}
@@ -296,7 +335,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
               {Object.values(p.licenses).some((x) => x.upfront) && <><td style={{ textAlign: 'right' }}>{l.upfront != null ? eur(l.upfront) : '-'}</td>
                 <td>{l.upfront != null && <input type="number" min={0} value={cfg.licenses[k]?.upfront || 0} onChange={(e) => lic(k, 'upfront', e.target.value)} style={{ width: 70 }} />}</td></>}
               <td style={{ textAlign: 'right' }}>{eur(l.flex)}</td>
-              <td><input type="number" min={0} value={cfg.licenses[k]?.flexible || 0} onChange={(e) => lic(k, 'flexible', e.target.value)} style={{ width: 70 }} /></td></tr>))}</tbody></table>
+              <td><input type="number" min={0} value={cfg.licenses[k]?.flexible || 0} onChange={(e) => lic(k, 'flexible', e.target.value)} style={{ width: 70 }} /></td></tr>))}</tbody></table></>}
         {pakket && <><div className="sm-stap" style={{ marginTop: 14 }}><span>3</span> Losse diensten <em>naast het pakket (optioneel)</em></div><LosseDiensten cfg={cfg} onChange={onChange} /></>}
         {periode && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Start contract</label><input type="date" value={periode.start} onChange={(e) => onPeriode({ ...periode, start: e.target.value })} style={{ width: 160 }} /></div>

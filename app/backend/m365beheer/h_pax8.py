@@ -192,18 +192,100 @@ def _catalogus() -> list[dict]:
     return uit
 
 
+_JAAR = re.compile(r'(1|one|een)[- ]?(year|yr|jaar)|annual|yearly|12[- ]?(month|maand|m\b)|\bp1y\b|\b1y\b|jaar', re.I)
+
+
 def _termijn(p: dict) -> str:
-    bt = str(p.get('billingTerm') or '')
-    ct = str(p.get('commitmentTerm') or '').lower()
+    """Termijn van een prijs of abonnement: 'month' (maand-maand), 'year' (maand-jaar), 'yearUpfront' (jaar-jaar)."""
+    bt = str(p.get('billingTerm') or '').strip().lower()
+    ct = str(p.get('commitmentTerm') or '').strip().lower()
     mnd = p.get('commitmentTermInMonths')
-    if bt == 'Annual':
+    if bt in ('annual', 'annually', 'yearly', '1-year', 'year'):
         return 'yearUpfront'
-    if bt == 'Monthly':
-        if mnd == 12 or re.search(r'1[- ]?year|annual|12', ct):
+    if bt in ('monthly', 'month'):
+        try:
+            if mnd is not None and int(mnd) >= 12:
+                return 'year'
+        except (TypeError, ValueError):
+            pass
+        if _JAAR.search(ct):
             return 'year'
-        if not ct or mnd in (None, 0, 1) or 'month' in ct:
-            return 'month'
+        return 'month'
     return f'{bt}:{ct}'
+
+
+_SUB_GELOGD: dict = {}
+
+
+def _commitment_termen(pid: str) -> dict:
+    """{commitmentId: termijntekst} van een product (GET /products/{id}/dependencies), 12 uur onthouden."""
+    sleutel = ('dep', pid)
+    item = _CACHE.get(sleutel)
+    if item and time.time() - item[0] < 43200:
+        return item[1]
+    uit = {}
+    try:
+        j = _req('GET', f'/products/{pid}/dependencies') or {}
+        for x in (j.get('commitmentDependencies') or []) if isinstance(j, dict) else []:
+            if x.get('id'):
+                uit[str(x['id'])] = str(x.get('term') or '')
+    except ApiFout as e:
+        log.info('Pax8-verbintenissen van %s: %s', pid, e)
+    _CACHE[sleutel] = (time.time(), uit)
+    return uit
+
+
+def sub_termijn(x: dict) -> str:
+    """Termijn van een Pax8-abonnement, robuust: commitmentTerm als tekst of object (term / name / id), anders de verbintenis bij
+    het product (dependencies), anders de looptijd (start - einde van de verbintenis >= 300 dagen = jaarcontract)."""
+    bt = x.get('billingTerm')
+    ct = x.get('commitmentTerm')
+    tekst = ''
+    cid = ''
+    if isinstance(ct, dict):
+        tekst = str(ct.get('term') or ct.get('name') or ct.get('commitmentTerm') or '')
+        cid = str(ct.get('id') or '')
+        if not tekst and ct.get('termInMonths'):
+            tekst = f"{ct.get('termInMonths')} month"
+    elif ct:
+        tekst = str(ct)
+    if not tekst and (x.get('commitmentTermId') or cid) and x.get('productId'):
+        tekst = _commitment_termen(str(x['productId'])).get(str(x.get('commitmentTermId') or cid), '')
+    if not tekst:   # looptijd van de verbintenis
+        from datetime import date
+        eind = str(((ct.get('endDate') if isinstance(ct, dict) else None) or x.get('commitmentEndDate') or x.get('endDate') or ''))[:10]
+        begin = str(x.get('startDate') or x.get('billingStart') or x.get('createdDate') or '')[:10]
+        try:
+            if eind and begin and (date.fromisoformat(eind) - date.fromisoformat(begin)).days >= 300:
+                tekst = '1-Year'
+        except ValueError:
+            pass
+    t = _termijn({'billingTerm': bt, 'commitmentTerm': tekst})
+    if not tekst and t == 'month' and x.get('productId'):   # geen termijn in de lijst: de prijs van het abonnement vergelijken met de Pax8-prijzen
+        try:
+            pr = prijzen(str(x['productId']))
+            qty = float(x.get('quantity') or 0) or 1.0
+            kand = []
+            for w in (x.get('partnerCost'), x.get('price')):
+                if w in (None, ''):
+                    continue
+                for per_stuk in (float(w), float(w) / qty):
+                    for term, r in pr.items():
+                        for veld in ('buyMonth', 'sellMonth', 'buy', 'sell'):
+                            if r.get(veld):
+                                kand.append((abs(per_stuk - float(r[veld])) / float(r[veld]), term))
+            if kand:
+                afw, beste = min(kand)
+                if afw < 0.02:
+                    t = beste
+        except (ApiFout, TypeError, ValueError, ZeroDivisionError):
+            pass
+    sleutel = (str(bt), type(ct).__name__, str(sorted(ct.keys())) if isinstance(ct, dict) else str(ct)[:30])
+    if len(_SUB_GELOGD) < 12 and sleutel not in _SUB_GELOGD:   # hoe Pax8 de termijn teruggeeft (zonder namen of aantallen)
+        _SUB_GELOGD[sleutel] = t
+        log.info('Pax8-abonnement termijn: billingTerm=%r commitmentTerm=%s -> %s; velden %s', bt,
+                 (ct if not isinstance(ct, dict) else {k: ct.get(k) for k in ct if k not in ('id',)}), t, sorted(x.keys()))
+    return t
 
 
 def prijzen(pid: str, vers: bool = False) -> dict:
@@ -304,8 +386,7 @@ def _alle_abonnementen() -> list[dict]:
     r = _alle('/subscriptions', {'status': 'Active'}, 60)
     uit = []
     for x in r:
-        ct = x.get('commitmentTerm') or {}
-        t = _termijn({'billingTerm': x.get('billingTerm'), 'commitmentTerm': ct.get('term') if isinstance(ct, dict) else ct})
+        t = sub_termijn(x)
         uit.append({'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0), 'term': t, 'companyId': x.get('companyId')})
     _CACHE['abo_alle'] = (time.time(), uit)
     return uit
@@ -517,6 +598,36 @@ def px_opruimen(c: Ctx, b: dict) -> dict:
     _AT_DIENSTEN.clear()
     c.L(f'{n} oude/onjuiste licentiedienst(en) in Autotask op inactief gezet.')
     return {'done': n, 'errors': fouten}
+
+
+def keuzes(at) -> list[dict]:
+    """De licenties zoals ze nu in Autotask staan: per Pax8-product de gekoppelde (actieve) diensten per termijn, met prijzen.
+    Gebruikt door licentie aanvragen, licentie afronden, contract samenstellen (Sales) en het bedrijfsvenster."""
+    if not _sleutels():
+        return []
+    k = _koppeling()
+    actief = {d['id']: d for d in _at_diensten(at)}
+    per: dict = {}
+    for sid, m in k['services'].items():
+        d = actief.get(int(sid))
+        if not d:   # dienst verwijderd of inactief in Autotask
+            continue
+        per.setdefault(m['productId'], {'productId': m['productId'], 'name': m.get('productName') or '', 'terms': []})['terms'].append(
+            {'term': m['term'], 'label': TERMEN.get(m['term'], m['term']), 'short': KORT.get(m['term'], m['term']), 'serviceId': d['id'],
+             'serviceName': d.get('name') or '', 'sell': d.get('unitPrice'), 'buy': d.get('unitCost')})
+    volgorde = {'month': 0, 'year': 1, 'yearUpfront': 2}
+    for p in per.values():
+        p['terms'].sort(key=lambda t: volgorde.get(t['term'], 9))
+    return sorted(per.values(), key=lambda p: p['name'].lower())
+
+
+@api('px.keuze')
+def px_keuze(c: Ctx, b: dict) -> dict:
+    from . import h_autotask as A
+    _zet_auth(c)
+    if not _sleutels():
+        return {'configured': False, 'products': []}
+    return {'configured': True, 'products': keuzes(A._at())}
 
 
 @api('px.product.toevoegen')
@@ -738,7 +849,7 @@ def abonnementen(pax8_id: str) -> list[dict]:
         if str(x.get('status') or '') in ('Cancelled', 'Converted'):
             continue
         ct = x.get('commitmentTerm') or {}
-        t = _termijn({'billingTerm': x.get('billingTerm'), 'commitmentTerm': ct.get('term') if isinstance(ct, dict) else ct})
+        t = sub_termijn(x)
         uit.append({'id': x.get('id'), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
                     'term': t, 'termLabel': TERMEN.get(t, t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
                     'end': str((ct or {}).get('endDate') or x.get('endDate') or '')[:10] if isinstance(ct, dict) else str(x.get('endDate') or '')[:10]})

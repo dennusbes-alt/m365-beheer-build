@@ -209,7 +209,7 @@ function Contracten({ d, laad }) {
       {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
       {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}
-      {d.canEdit && d.contracts.some((k) => k.active) && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active).map((k) => ({ id: k.id, name: k.name, default: k.default })))) laad(); }}>Kaseya-product</Btn>}</div>}>
+      {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
       {nieuw && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />

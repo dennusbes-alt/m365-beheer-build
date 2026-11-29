@@ -7,7 +7,59 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
-const wat = (x) => `${x.qty > 0 ? '+' : ''}${x.qty} ${x.product}`;
+const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}`;
+const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
+
+let _keuzes = null;
+function useKeuzes() {   // Pax8-licenties zoals ze in Autotask staan (product + termijn = dienst), een keer per venster opgehaald
+  const [k, setK] = useState(_keuzes);
+  useEffect(() => {
+    let weg = false;
+    api('px.keuze', {}, { quiet: true }).then((r) => { _keuzes = r || { products: [] }; if (!weg) setK(_keuzes); }).catch(() => { if (!weg) setK({ products: [] }); });
+    return () => { weg = true; };
+  }, []);
+  return k;
+}
+
+// Licentie kiezen: Pax8-product + termijn (maand-maand / maand-jaar / jaar-jaar) = precies een Autotask-dienst.
+// value/onChange: {product, serviceId, productId, term, termLabel}. Zonder Pax8-koppeling of 'Ander product': vrije tekst.
+export function LicentieKeuze({ value, onChange, autoFocus }) {
+  const k = useKeuzes();
+  const prods = (k && k.products) || [];
+  const [vrij, setVrij] = useState(false);
+  if (!k) return <div className="hint" style={{ margin: 0 }}><Loading /> Licenties ophalen...</div>;
+  if (!prods.length || vrij) return (
+    <div>
+      <input value={value.product || ''} onChange={(e) => onChange({ product: e.target.value })} autoFocus={autoFocus} placeholder="Bijv. Microsoft 365 Business Premium" style={{ width: '100%' }} />
+      {prods.length > 0 && <div className="hint" style={{ margin: '3px 0 0' }}><a href="#" onClick={(e) => { e.preventDefault(); setVrij(false); onChange({ product: '' }); }}>Terug naar de lijst met licenties</a></div>}
+    </div>);
+  const p = prods.find((x) => x.productId === value.productId);
+  const kiesProduct = (pid) => {
+    if (pid === '__vrij') { setVrij(true); onChange({ product: '' }); return; }
+    const q = prods.find((x) => x.productId === pid);
+    if (!q) { onChange({ product: '' }); return; }
+    const t = q.terms.find((x) => x.term === value.term) || q.terms.find((x) => x.term === 'year') || q.terms[0];
+    onChange({ product: q.name, productId: q.productId, serviceId: t.serviceId, term: t.term, termLabel: t.short });
+  };
+  return (
+    <div>
+      <select value={value.productId || ''} onChange={(e) => kiesProduct(e.target.value)} autoFocus={autoFocus} style={{ width: '100%' }}>
+        <option value="">Kies de licentie...</option>
+        {prods.map((x) => <option key={x.productId} value={x.productId}>{x.name}</option>)}
+        <option value="__vrij">Ander product (zelf invullen)</option>
+      </select>
+      {p && <div className="seg" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+        {p.terms.map((t) => <button key={t.term} type="button" className={`btn s${value.term === t.term ? ' p' : ''}`}
+          onClick={() => onChange({ ...value, serviceId: t.serviceId, term: t.term, termLabel: t.short })} title={t.serviceName}>
+          {t.short}{t.sell != null ? ` · ${eur(t.sell)} p/m` : ''}</button>)}
+      </div>}
+      {p && <div className="hint" style={{ margin: '3px 0 0' }}>{(p.terms.find((t) => t.term === value.term) || {}).label || ''}. Maand-maand = maandelijks opzegbaar; maand-jaar = jaarcontract, per maand betaald; jaar-jaar = jaarcontract, per jaar vooraf.</div>}
+    </div>);
+}
+
+const licKlaar = (v) => !!(v.serviceId || (v.product || '').trim());
+const licVelden = (v) => ({ product: (v.product || '').trim(), ...(v.serviceId ? { serviceId: v.serviceId, productId: v.productId, term: v.term, termLabel: v.termLabel } : {}) });
+export { licKlaar, licVelden };
 
 // Vanuit een ticket of afvinklijst: {id, number, companyId, company}; teken +1 (nieuw) of -1 (uit dienst)
 export async function licentieAanvragen(t, teken = 1) {
@@ -22,6 +74,7 @@ export async function licentieAanvragen(t, teken = 1) {
 
 function Aanvraag({ t, teken, close }) {
   const [v, setV] = useState({ product: '', qty: teken < 0 ? -1 : 1, note: '' });
+  const [l, setL] = useState({ product: '' });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const n = parseInt(v.qty, 10) || 0;
   return (
@@ -29,7 +82,7 @@ function Aanvraag({ t, teken, close }) {
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />{teken < 0 ? 'Licentie(s) afzeggen aanvragen' : 'Licentie aanvragen'}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. De directie bestelt het in Pax8 en past het contract aan.</div>
       <label className="f">Welke licentie?</label>
-      <input value={v.product} onChange={z('product')} autoFocus placeholder="Bijv. Microsoft 365 Business Premium" style={{ width: '100%' }} />
+      <LicentieKeuze value={l} onChange={setL} autoFocus />
       <label className="f">Aantal</label>
       <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
         <Btn s icon={Minus} onClick={() => setV({ ...v, qty: n - 1 === 0 ? -1 : n - 1 })} />
@@ -41,7 +94,7 @@ function Aanvraag({ t, teken, close }) {
       <input value={v.note} onChange={z('note')} placeholder="Bijv. voor nieuwe medewerker Jan, per maandag" style={{ width: '100%' }} />
       {n > 0 && t.id && <div className="hint">Het ticket gaat op <b>Wachten op collega</b> tot de licentie besteld is; dan gaat het vanzelf weer verder.</div>}
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!v.product.trim() || !n} onClick={() => close({ product: v.product.trim(), qty: n, note: v.note.trim(), ticketId: t.id || null,
+        <button className="btn p" disabled={!licKlaar(l) || !n} onClick={() => close({ ...licVelden(l), qty: n, note: v.note.trim(), ticketId: t.id || null,
           ticketNumber: t.number || '', companyId: t.companyId, companyName: t.company || '' })}>Aanvragen</button></div>
     </>);
 }
