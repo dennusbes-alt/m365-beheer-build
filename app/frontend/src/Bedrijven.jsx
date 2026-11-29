@@ -10,6 +10,7 @@ import { doorgeven, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
 import { naarDatto, naarM365 } from './koppelingen.js';
+import { Pax8Klant } from './Pax8.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 export { openBedrijf };   // ook hier zelf gebruikt (import hieronder)
@@ -207,6 +208,7 @@ function Contracten({ d, laad }) {
       {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
       {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}</div>}>
+      <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
       {nieuw && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}

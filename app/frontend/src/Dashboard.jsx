@@ -63,7 +63,7 @@ export default function Dashboard() {
   const volgende = useRef(null);
   const laad = (fresh) => {
     clearTimeout(volgende.current);
-    return api('dash.mijn', { fresh: !!fresh }, { quiet: true, achter: !fresh }).then((r) => {
+    return api('dash.mijn', { fresh: !!fresh }, { quiet: true, achter: !fresh && !!d }).then((r) => {
       setD((oud) => (oud && !oud.error && r.pending?.length ? { ...oud, ...r } : r));
       if (r.refreshing) volgende.current = setTimeout(() => laad(false), 600);   // onderdelen komen nog binnen
     }).catch((e) => setD((oud) => (oud && !oud.error ? oud : { error: e.message })));

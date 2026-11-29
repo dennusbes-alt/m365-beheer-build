@@ -952,8 +952,9 @@ def opwarmen(staat) -> None:
             taken.append(lambda: (h_autotask._instellingen(), h_autotask._klanten(), h_autotask._ik(h_autotask._at())))
             def mijn_dag():   # startpagina alvast ophalen (dash.mijn start de onderdelen op de achtergrond)
                 from .context import API as _API, Ctx as _Ctx
-                _API['dash.mijn'](_Ctx(staat, 'dash.mijn'), {})
+                _API['dash.mijn'](_Ctx(staat, 'dash.mijn'), {'warm': True})
             taken.insert(0, mijn_dag)
+            taken.append(lambda: (__import__('m365beheer.h_pax8', fromlist=['x']).opwarmen(), __import__('m365beheer.h_pax8', fromlist=['x']).auto_bijwerken()))
             for ent in ('Tickets', 'Projects', 'Tasks'):   # keuzelijsten (statussen e.d.): één keer per sessie
                 taken.append(lambda ent=ent: h_autotask._at().picklists(ent))
     except Exception:  # noqa: BLE001

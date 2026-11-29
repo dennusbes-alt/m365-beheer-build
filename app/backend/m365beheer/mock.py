@@ -2145,7 +2145,7 @@ _V = {
     'BillingCodes': [{'id': 29682801, 'name': 'Remote support', 'useType': 1, 'isActive': True}, {'id': 29682810, 'name': 'After Hours Support', 'useType': 1, 'isActive': True},
                      {'id': 29682811, 'name': 'Emergency (spoed)', 'useType': 1, 'isActive': True}, {'id': 29682820, 'name': 'Hardware', 'useType': 2, 'isActive': True},
                      {'id': 29682830, 'name': 'Milestone', 'useType': 4, 'isActive': True}],
-    'Services': [{'id': 601, 'name': 'Full Service per werkplek', 'unitPrice': 49.5, 'isActive': True}, {'id': 602, 'name': 'Microsoft 365 beheer', 'unitPrice': 12.0, 'isActive': True}],
+    'Services': [{'id': 601, 'name': 'Full Service per werkplek', 'unitPrice': 49.5, 'isActive': True}, {'id': 602, 'name': 'Microsoft 365 beheer', 'unitPrice': 12.0, 'isActive': True}, {'id': 611, 'name': 'Microsoft Business Premium (jaarcommitment)', 'unitPrice': 21.65, 'unitCost': 17.0, 'isActive': True}, {'id': 612, 'name': 'Microsoft Business Premium (maandelijks opzegbaar)', 'unitPrice': 24.75, 'unitCost': 20.0, 'isActive': True}, {'id': 613, 'name': 'Exchange Online Plan 1 (maandelijks opzegbaar)', 'unitPrice': 4.5, 'unitCost': 3.5, 'isActive': True}],
     'Tickets': [{'id': i, 'ticketNumber': f'T20261127.{i:04d}', 'title': t, 'companyID': 101} for i, t in
                 [(1, 'Outlook start niet op bij receptie'), (2, 'Nieuwe medewerker per 1 december'), (3, 'Offerte nieuwe firewall'), (4, 'Printer op de werkplaats drukt niet meer af'),
                  (5, 'VPN werkt niet thuis'), (6, 'Migratie fileserver naar SharePoint'), (7, 'Wachtwoord vergeten')]],
@@ -2476,3 +2476,43 @@ def _nep_edr(methode, pad, sl=None, params=None, body=None):
 _HEDR._req = _nep_edr
 _EDR_AGENTS.append({'id': 'g5', 'hostname': 'KOR-LT-002', 'ipstring': '10.0.0.22', 'active': True, 'heartbeat': '2026-11-29T09:02:00Z', 'isolated': False,
                     'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'})
+
+
+
+# ---------- v2.59: Pax8 en ontbrekende klanten (nagebootst) ----------
+from . import h_pax8 as _HP8, h_gdapnieuw as _HGN  # noqa: E402
+_HP8._sleutels = lambda: {'id': 'x', 'secret': 'y'}
+_P8_PROD = [{'id': 'p-bp', 'name': 'Microsoft 365 Business Premium', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LCHC'},
+            {'id': 'p-bs', 'name': 'Microsoft 365 Business Standard', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LDPB'},
+            {'id': 'p-ex1', 'name': 'Exchange Online (Plan 1)', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LH16'}]
+_P8_PRIJS = {'p-bp': (17.6, 22.0, 21.12, 26.4), 'p-bs': (10.4, 13.0, 12.48, 15.6), 'p-ex1': (3.2, 4.0, 3.84, 4.8)}
+_P8_BEDR = [{'id': 'c1', 'name': 'Bakkerij De Korenaar B.V.', 'website': 'korenaar.nl'}, {'id': 'c2', 'name': 'Advocatenkantoor De Wit', 'website': ''},
+            {'id': 'c3', 'name': 'Tandartspraktijk Glimlach', 'website': 'glimlach.nl'}, {'id': 'c4', 'name': 'Sportvereniging De Rakkers', 'website': ''}]
+_P8_ABO = {'c1': [{'id': 's1', 'productId': 'p-bp', 'productName': 'Microsoft 365 Business Premium', 'quantity': 12, 'billingTerm': 'Monthly',
+                   'commitmentTerm': {'term': '1-Year', 'endDate': '2027-03-01'}, 'price': 22.0, 'partnerCost': 17.6, 'status': 'Active'},
+                  {'id': 's2', 'productId': 'p-ex1', 'productName': 'Exchange Online (Plan 1)', 'quantity': 3, 'billingTerm': 'Monthly',
+                   'commitmentTerm': {'term': 'Monthly'}, 'price': 4.8, 'partnerCost': 3.84, 'status': 'Active'}]}
+
+
+def _nep_pax8(methode, pad, params=None, body=None, sl=None):
+    pg = lambda l: {'content': l, 'page': {'size': 200, 'totalElements': len(l), 'totalPages': 1, 'number': 0}}  # noqa: E731
+    if pad == '/companies':
+        return pg(_P8_BEDR)
+    if pad == '/products':
+        q = str((params or {}).get('search') or '').lower()
+        return pg([x for x in _P8_PROD if not q or q in x['name'].lower()])
+    if pad.startswith('/products/') and pad.endswith('/pricing'):
+        pid = pad.split('/')[2]
+        j_b, j_s, m_b, m_s = _P8_PRIJS.get(pid, (1, 2, 1.2, 2.4))
+        return {'content': [{'billingTerm': 'Monthly', 'commitmentTerm': '1-Year', 'commitmentTermInMonths': 12, 'rates': [{'partnerBuyRate': j_b, 'suggestedRetailPrice': j_s, 'startQuantityRange': 0}]},
+                            {'billingTerm': 'Monthly', 'commitmentTerm': 'Monthly', 'commitmentTermInMonths': 1, 'rates': [{'partnerBuyRate': m_b, 'suggestedRetailPrice': m_s, 'startQuantityRange': 0}]},
+                            {'billingTerm': 'Annual', 'commitmentTerm': '1-Year', 'commitmentTermInMonths': 12, 'rates': [{'partnerBuyRate': round(j_b * 12 * 0.95, 2), 'suggestedRetailPrice': round(j_s * 12 * 0.95, 2), 'startQuantityRange': 0}]}]}
+    if pad == '/subscriptions':
+        return pg(_P8_ABO.get((params or {}).get('companyId'), []))
+    raise ApiFout(f'(testmodus) Pax8 kent {pad} niet', 404)
+
+
+_HP8._req = _nep_pax8
+_HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
+API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
+                                  'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw'})[1]

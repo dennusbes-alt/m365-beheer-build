@@ -180,6 +180,19 @@ def lic_oppakken(c: Ctx, b: dict) -> dict:
     return {'request': o}
 
 
+_DIENSTEN: dict = {}
+
+
+def _actieve_diensten(at) -> list[dict]:
+    """Alle actieve Autotask-diensten (tot 2000), 10 min onthouden: veranderen zelden en de opvraging kost enkele seconden."""
+    import time as _t
+    if _DIENSTEN.get('at') and _t.time() - _DIENSTEN['at'] < 600:
+        return _DIENSTEN['lijst']
+    lijst = at.query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+    _DIENSTEN.update(at=_t.time(), lijst=lijst)
+    return lijst
+
+
 @api('lic.opties')
 def lic_opties(c: Ctx, b: dict) -> dict:
     """Contracten van de klant (standaard eerst) met de diensten en pakketten die er echt op staan (naam, prijs, huidig aantal,
@@ -201,7 +214,7 @@ def lic_opties(c: Ctx, b: dict) -> dict:
     with ThreadPoolExecutor(max_workers=3) as ex:
         f_con = ex.submit(at.query, 'Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
                           ['id', 'contractName', 'isDefaultContract', 'contractType', 'endDate'], 100)
-        f_srv = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+        f_srv = ex.submit(_actieve_diensten, at)
         f_bun = ex.submit(bundels)
         contracten, diensten, pakketten = f_con.result(), f_srv.result(), f_bun.result()
     contracten.sort(key=lambda x: (not x.get('isDefaultContract'), str(x.get('contractName') or '')))
@@ -233,6 +246,17 @@ def lic_opties(c: Ctx, b: dict) -> dict:
                                        'contains': [snamen.get(i, '') for i in inhoud.get(x['serviceBundleID'], []) if snamen.get(i)]} for x in cb if x.get('serviceBundleID')]
         except ApiFout as e:
             log.info('Diensten op contract %s: %s', cid, e)
+    pax8 = {}
+    try:
+        from . import h_pax8
+        if h_pax8._sleutels():
+            naam = next(iter(_in(at, 'Companies', {company}, ['id', 'companyName'])), {}).get('companyName') or ''
+            p8 = h_pax8.pax8_bedrijf(company, naam)
+            pax8 = h_pax8.voor_diensten([x['id'] for x in op_contract['services']] + [x['id'] for x in diensten], p8['id'] if p8 else None)
+            for x in op_contract['services']:
+                x['pax8'] = pax8.get(x['id'])
+    except Exception as e:  # noqa: BLE001 - Pax8 is een aanvulling
+        log.info('Pax8 bij licentie afronden: %s', e)
     # voorstel: de dienst waarvan de naam het best bij de licentie past (eerst wat al op het contract staat)
     o = next((x for x in _stand() if x.get('id') == b.get('requestId')), None) if b.get('requestId') else None
     product = str(b.get('product') or (o or {}).get('product') or '')
@@ -252,8 +276,9 @@ def lic_opties(c: Ctx, b: dict) -> dict:
             voorstel = {'kind': beste[1], 'itemId': beste[2]}
     return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
             'contractId': cid, 'onContract': op_contract, 'suggest': voorstel,
-            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in diensten], key=lambda x: x['name'].lower()),
-            'bundles': [{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in pakketten]}   # volgorde Basis, Extra Veilig, Extra Veilig++
+            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'pax8': pax8.get(x['id'])} for x in diensten], key=lambda x: (not pax8.get(x['id']), x['name'].lower())),
+            'bundles': [{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in pakketten],
+            'bundleError': __import__('m365beheer.h_prijzen', fromlist=['x']).pakket_fout()}   # volgorde Basis, Extra Veilig, Extra Veilig++
 
 
 def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:

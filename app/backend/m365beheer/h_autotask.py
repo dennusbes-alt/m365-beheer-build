@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
+import contextlib
 import json
 import logging
 import math
@@ -75,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -91,6 +92,9 @@ STANDAARD_INSTELLINGEN = {
 # Maximaal 2 verzoeken tegelijk per app: Autotask staat er 3 per API-gebruiker toe ('thread threshold'), en meerdere collega's
 # gebruiken dezelfde API-gebruiker. De rest wacht kort op zijn beurt.
 AT_SLOT = threading.BoundedSemaphore(2)
+# Achtergrondwerk (meldingen, Mijn dag, klantdashboards, live verversen, opwarmen) krijgt hooguit één van de twee plekken:
+# een klik van de medewerker hoeft dan nooit achter het achtergrondwerk in de rij te staan.
+AT_ACHTER = threading.BoundedSemaphore(1)
 
 
 class Autotask:
@@ -113,8 +117,10 @@ class Autotask:
         url = pad if pad.startswith('http') else self.base + pad.lstrip('/')
         for poging in range(5):
             try:
-                with AT_SLOT:   # Autotask staat per API-gebruiker maar 3 gelijktijdige verzoeken toe (collega's delen die gebruiker)
-                    r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
+                from .clients import is_achtergrond
+                with (AT_ACHTER if is_achtergrond() else contextlib.nullcontext()):
+                    with AT_SLOT:   # Autotask staat per API-gebruiker maar 3 gelijktijdige verzoeken toe (collega's delen die gebruiker)
+                        r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
             except requests.exceptions.RequestException as e:
                 if poging == 4:
                     raise ApiFout(f'Autotask niet bereikbaar: {type(e).__name__}') from None

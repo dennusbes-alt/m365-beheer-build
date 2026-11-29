@@ -31,7 +31,8 @@ _CACHE: dict = {}
 _BEZIG: set = set()      # dashboards die nu op de achtergrond worden bijgewerkt
 VERS_SEC = 60            # jonger: direct het bekende antwoord
 OUD_SEC = 1800           # tot 30 min: direct het bekende antwoord en op de achtergrond bijwerken
-DEEL_SEC = 600           # onderdelen (bedrijven) en blokuren veranderen weinig: 10 min onthouden
+DEEL_SEC = 600           # blokuren: 10 min onthouden
+DELEN_SEC = 3600         # welke bedrijven bij het dashboard horen verandert zelden: 1 uur
 
 
 def _stand(vers: bool = False) -> list:
@@ -92,7 +93,7 @@ def _onderdelen(at, d: dict, vers: bool = False) -> list[dict]:
     """Alle Autotask-bedrijven van het dashboard (hoofdbedrijf, onderliggende bedrijven, voorvoegsel, losse bedrijven); 10 min onthouden."""
     sleutel = ('delen', d['id'], d.get('parentId'), d.get('prefix'), tuple(x['id'] for x in d.get('extra') or []))
     item = _CACHE.get(sleutel)
-    if item and not vers and time.time() - item[0] < DEEL_SEC:
+    if item and not vers and time.time() - item[0] < DELEN_SEC:
         return item[1]
     uit = _onderdelen_ophalen(at, d)
     _CACHE[sleutel] = (time.time(), uit)
@@ -194,6 +195,12 @@ def kd_data(c: Ctx, b: dict) -> dict:
     if item and leeftijd < OUD_SEC:   # direct tonen wat er is, de nieuwe stand komt op de achtergrond
         _ververs(c, d, bool(b.get('fresh')))
         return {**item[1], 'refreshing': True}
+    if d['id'] in _BEZIG:   # wordt al uitgerekend (bijv. alvast door kd.lijst): daarop wachten in plaats van dubbel
+        eind = time.time() + 45
+        while d['id'] in _BEZIG and time.time() < eind:
+            time.sleep(0.1)
+        if d['id'] in _CACHE:
+            return _CACHE[d['id']][1]
     return _bereken(c, d, bool(b.get('fresh')))
 
 
@@ -204,8 +211,10 @@ def _ververs(c: Ctx, d: dict, vers: bool = False) -> None:
         _BEZIG.add(d['id'])
 
     def werk():
+        from .clients import achtergrond
         try:
-            _bereken(c, d, vers)
+            with achtergrond():
+                _bereken(c, d, vers)
         except Exception as e:  # noqa: BLE001
             log.info('Klantdashboard %s bijwerken: %s', d.get('name'), e)
         finally:

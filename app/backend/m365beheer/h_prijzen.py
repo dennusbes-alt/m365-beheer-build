@@ -125,7 +125,7 @@ def model(vers: bool = False) -> tuple[dict, str]:
     with _lock:
         item = _CACHE.get('m')
         if item and not vers and time.time() - item[0] < 3600:
-            return item[1], item[2]
+            return _met_pax8(item[1], item[2])
         try:
             m, bron = _van_site(), 'site'
             try:
@@ -141,7 +141,19 @@ def model(vers: bool = False) -> tuple[dict, str]:
             except Exception:  # noqa: BLE001
                 m, bron = STANDAARD, 'standaard'
         _CACHE['m'] = (time.time(), m, bron)
-        return m, bron
+        return _met_pax8(m, bron)
+
+
+def _met_pax8(m: dict, bron: str) -> tuple[dict, str]:
+    """Microsoft 365-licenties met de actuele Pax8-prijzen (maand, jaar maandelijks, jaar vooraf); elke keer uit de Pax8-caches."""
+    try:
+        from .h_pax8 import licentieprijzen
+        m2 = licentieprijzen(m)
+        if any(v.get('pax8') for v in (m2.get('m365Licenses') or {}).values()):
+            return m2, bron + ' + Pax8'
+    except Exception as e:  # noqa: BLE001
+        log.info('Pax8-licentieprijzen: %s', e)
+    return m, bron
 
 
 # ---------------------------------------------------------------- berekening (zoals de offertepagina)
@@ -189,6 +201,8 @@ def bereken(m: dict, cfg: dict) -> dict:
         sel = (cfg.get('licenses') or {}).get(k) or {}
         regel(f'lic.{k}.year', f"{lic['name']} (jaarcommitment)", int(sel.get('yearly') or 0), lic['yearly']['perMonth'], 'licentie')
         regel(f'lic.{k}.flex', f"{lic['name']} (maandelijks opzegbaar)", int(sel.get('flexible') or 0), lic['flexible']['perMonth'], 'licentie')
+        if lic.get('upfront'):   # jaarcontract, jaarlijks vooraf betaald (alleen met Pax8-prijzen)
+            regel(f'lic.{k}.upfront', f"{lic['name']} (jaarcommitment, jaarlijks vooraf)", int(sel.get('upfront') or 0), lic['upfront']['perMonth'], 'licentie')
     for x in cfg.get('services') or []:   # losse diensten uit Autotask (bijv. back-up, firewallbeheer), aantal x prijs
         try:
             regel(f"svc.{int(x['id'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'stuk', serviceId=int(x['id']))
@@ -207,11 +221,44 @@ def sa_prijzen(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     m, bron = model(bool(b.get('fresh')))
     return {'source': bron, 'site': f'{SITE}/offerte', 'levels': NIVEAUS, 'included': INBEGREPEN,
-            'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth']} for k, v in m['m365Licenses'].items()},
+            'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth'], 'upfront': (v.get('upfront') or {}).get('perMonth'), 'pax8': v.get('pax8')} for k, v in m['m365Licenses'].items()},
             'calc': bereken(m, b.get('cfg') or {})}
 
 
 # ---------------------------------------------------------------- contract in Autotask
+_WERKSOORT: dict = {}
+
+
+def _werksoort(at):
+    """Werksoort (billingCodeID) voor nieuwe diensten en Service Bundles (Autotask eist die): de werksoort van bestaande actieve
+    diensten, anders een actieve werksoort van een recurring/service-soort. 1 uur onthouden."""
+    import time as _t
+    if _WERKSOORT.get('at') and _t.time() - _WERKSOORT['at'] < 3600:
+        return _WERKSOORT['id']
+    code = None
+    try:
+        r = at.query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'billingCodeID'], 50)
+        tel: dict = {}
+        for x in r:
+            if x.get('billingCodeID'):
+                tel[x['billingCodeID']] = tel.get(x['billingCodeID'], 0) + 1
+        code = max(tel, key=tel.get) if tel else None
+    except ApiFout as e:
+        log.info('Werksoort van diensten: %s', e)
+    if code is None:
+        from .h_sales import getal
+        try:
+            soort = next((getal(p['value']) for p in at.picklists('BillingCodes').get('useType', []) if re.search(r'recurring|service|dienst', str(p.get('label') or ''), re.I)), None)
+            if soort is not None:
+                cr = at.query('BillingCodes', [{'op': 'eq', 'field': 'useType', 'value': soort}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id'], 1)
+                code = cr[0]['id'] if cr else None
+        except ApiFout as e:
+            log.info('Werksoort zoeken: %s', e)
+    _WERKSOORT.update(at=_t.time(), id=code)
+    log.info('Werksoort voor nieuwe diensten/pakketten: %s', code)
+    return code
+
+
 def _dienst(at, regel: dict, cache: dict) -> int:
     """Autotask-dienst (Service) met de vaste naam van dit onderdeel; ontbreekt hij, dan aanmaken."""
     naam = regel['name'][:150]
@@ -222,16 +269,8 @@ def _dienst(at, regel: dict, cache: dict) -> int:
         cache[naam] = r[0]['id']
         return r[0]['id']
     from .h_contracten import _label
-    from .h_sales import getal
     periode = _label(at, 'Services', 'periodType', r'month|maand')
-    code = None
-    soort = next((getal(p['value']) for p in at.picklists('BillingCodes').get('useType', []) if re.search(r'recurring|service|dienst', str(p.get('label') or ''), re.I)), None)
-    if soort is not None:
-        try:
-            cr = at.query('BillingCodes', [{'op': 'eq', 'field': 'useType', 'value': soort}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id'], 1)
-            code = cr[0]['id'] if cr else None
-        except ApiFout:
-            pass
+    code = _werksoort(at)
     body = {'name': naam, 'description': f"Aangemaakt door Microsoft 365 beheer (offertemodel), per {regel['unit']}", 'unitPrice': regel['price'], 'unitCost': 0,
             'periodType': periode, 'isActive': True, 'billingCodeID': code}
     res = at.req('POST', 'Services', {k: v for k, v in body.items() if v is not None})
@@ -264,7 +303,7 @@ def _bundel(at, naam: str, diensten: list[int], prijs: float) -> int:
         bid = r[0]['id']
     else:
         res = at.req('POST', 'ServiceBundles', {k: v for k, v in {'name': naam, 'description': 'Pakket van Justdata (offertemodel), per gebruiker per maand',
-                                                                    'unitPrice': round(prijs, 2), 'unitCost': 0, 'isActive': True,
+                                                                    'unitPrice': round(prijs, 2), 'unitCost': 0, 'isActive': True, 'billingCodeID': _werksoort(at),
                                                                     'periodType': _label(at, 'ServiceBundles', 'periodType', r'month|maand') or
                                                                     _label(at, 'Services', 'periodType', r'month|maand')}.items() if v is not None})
         bid = (res or {}).get('itemId')
@@ -288,29 +327,42 @@ _PAKKETTEN: dict = {}
 
 
 def pakketten(at) -> list[dict]:
-    """De drie pakketten van Justdata als Service Bundle (Basis, Extra Veilig, Extra Veilig++); ontbreekt er een, dan wordt hij
-    aangemaakt met de diensten van dat pakket (prijs per gebruiker volgens het offertemodel, staffel tot 10 gebruikers).
-    10 minuten onthouden."""
+    """De drie pakketten van Justdata als Service Bundle (Basis, Extra Veilig, Extra Veilig++). Eén opvraging op naam; ontbreekt
+    er een, dan wordt hij één keer aangemaakt met de diensten van dat pakket (prijs per gebruiker volgens het offertemodel).
+    Gelukt: 1 uur onthouden; mislukt: 15 min (dan niet bij elke opening opnieuw proberen; fout in `pakket_fout()`)."""
     import time as _t
-    if _PAKKETTEN.get('at') and _t.time() - _PAKKETTEN['at'] < 600:
+    if _PAKKETTEN.get('at') and _t.time() - _PAKKETTEN['at'] < (900 if _PAKKETTEN.get('fout') else 3600):
         return _PAKKETTEN['lijst']
-    m, _ = model()
-    uit, cache = [], {}
+    namen = list(BUNDEL.values())
+    try:
+        bestaat = {x.get('name'): x for x in at.query('ServiceBundles', [{'op': 'in', 'field': 'name', 'value': namen}], ['id', 'name', 'unitPrice', 'isActive'], 20)}
+    except ApiFout as e:
+        log.info('Pakketten opzoeken: %s', e)
+        bestaat = {}
+    uit, fout, cache = [], '', {}
+    m = None
     for niveau, naam in BUNDEL.items():
+        x = bestaat.get(naam)
+        if x:
+            uit.append({'id': x['id'], 'name': naam, 'price': x.get('unitPrice'), 'level': niveau})
+            continue
         try:
+            if m is None:
+                m, _ = model()
             calc = bereken(m, {'users': 5, 'servers': 1, 'hasServers': True, 'level': niveau, 'pakket': True})
             regels = [r for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus')]
             per = round(sum(r['amount'] for r in regels if not r['key'].endswith('.server')) / 5, 2)
-            bestaat = at.query('ServiceBundles', [{'op': 'eq', 'field': 'name', 'value': naam}], ['id', 'unitPrice'], 1)
-            if bestaat:
-                uit.append({'id': bestaat[0]['id'], 'name': naam, 'price': bestaat[0].get('unitPrice'), 'level': niveau})
-                continue
             bid = _bundel(at, naam, [_dienst(at, r, cache) for r in regels], per)
             uit.append({'id': bid, 'name': naam, 'price': per, 'level': niveau})
         except ApiFout as e:
+            fout = f'{naam}: {str(e)[:160]}'
             log.info('Pakket %s klaarzetten in Autotask: %s', naam, e)
-    _PAKKETTEN.update(at=_t.time(), lijst=uit)
+    _PAKKETTEN.update(at=_t.time(), lijst=uit, fout=fout)
     return uit
+
+
+def pakket_fout() -> str:
+    return _PAKKETTEN.get('fout') or ''
 
 
 def _rollen_l1_l2(at) -> dict:

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, Star, X } from 'lucide-react';
 import { act } from './api.js';
+import { nieuweGdap, Ontbrekend } from './GdapNieuw.jsx';
 import { Avatar, Btn, Chip, SearchBox, cx, datum } from './ui.jsx';
 
 const FILTERS = [
@@ -98,8 +99,9 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
               <ShieldAlert size={12} />Geen toegang: wordt automatisch geregeld</Chip>
           )}
           {k.access === false && !k.fixable && !k.pending && (
-            <Chip k="r" title="De GDAP-relatie met deze klant bevat geen Application Administrator of Cloud Application Administrator. Maak in het partnerportaal een nieuwe relatie met die rol en laat de klant hem goedkeuren.">
-              <ShieldAlert size={12} />Geen toegang: nieuwe GDAP-relatie nodig</Chip>
+            <button type="button" className="chip r" style={{ cursor: 'pointer', border: 0 }} onClick={(e) => { e.stopPropagation(); nieuweGdap({ name: k.name, tenantId: k.id }).then((ok) => { if (ok && onRefresh) onRefresh(); }); }}
+              title="De huidige GDAP-relatie bevat niet de rollen die nodig zijn. Klik: de app maakt een nieuwe relatie aan met de juiste rollen en geeft de goedkeuringslink voor de klant.">
+              <ShieldAlert size={12} />Geen toegang: nieuwe GDAP-relatie aanmaken</button>
           )}
           {k.missing && k.missing.length > 0 && (
             <Chip k="o" title={'Ontbrekende GDAP-rollen voor: ' + k.missing.join(', ')}><ShieldAlert size={12} />Beperkt: {k.missing.join(', ')}</Chip>
@@ -180,6 +182,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           <div><b>Bij {klus.fouten.length} klant(en) lukte het niet:</b>{klus.fouten.slice(0, 8).map((f) => <div key={f.name}>{f.name}: {f.error}</div>)}</div>
         </div>
       )}
+      <Ontbrekend />
       {inhoud}
     </div>
   );

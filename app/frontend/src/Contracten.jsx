@@ -286,10 +286,15 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
         {!pakket && <LosseDiensten cfg={cfg} onChange={onChange} />}
         <div className="sm-stap" style={{ marginTop: 14 }}><span>2</span> Licenties <em>altijd los van het pakket, elk een eigen service met een eigen aantal</em></div>
         <div className="hint" style={{ marginTop: 0 }}>Niet gekoppeld aan het aantal gebruikers: bijv. <b>Exchange Online</b> voor een gedeeld postvak of een extra licentie voor één persoon. Vul per licentie het aantal in.</div>
-        <table className="sm-lic"><thead><tr><th>Licentie</th><th style={{ textAlign: 'right' }}>Jaar (p/m)</th><th>Aantal</th><th style={{ textAlign: 'right' }}>Maand (p/m)</th><th>Aantal</th></tr></thead>
+        {Object.values(p.licenses).some((l) => l.pax8) && <div className="hint" style={{ marginTop: 0 }}>Prijzen van Pax8 (actueel). Jaar vooraf = jaarcontract, jaarlijks vooruit betaald: de goedkoopste.</div>}
+        <table className="sm-lic"><thead><tr><th>Licentie</th><th style={{ textAlign: 'right' }}>Jaar, maandelijks (p/m)</th><th>Aantal</th>
+          {Object.values(p.licenses).some((l) => l.upfront) && <><th style={{ textAlign: 'right' }}>Jaar vooraf (p/m)</th><th>Aantal</th></>}
+          <th style={{ textAlign: 'right' }}>Maand (p/m)</th><th>Aantal</th></tr></thead>
           <tbody>{Object.entries(p.licenses).map(([k, l]) => (
             <tr key={k}><td>{l.name}</td><td style={{ textAlign: 'right' }}>{eur(l.year)}</td>
               <td><input type="number" min={0} value={cfg.licenses[k]?.yearly || 0} onChange={(e) => lic(k, 'yearly', e.target.value)} style={{ width: 70 }} /></td>
+              {Object.values(p.licenses).some((x) => x.upfront) && <><td style={{ textAlign: 'right' }}>{l.upfront != null ? eur(l.upfront) : '-'}</td>
+                <td>{l.upfront != null && <input type="number" min={0} value={cfg.licenses[k]?.upfront || 0} onChange={(e) => lic(k, 'upfront', e.target.value)} style={{ width: 70 }} />}</td></>}
               <td style={{ textAlign: 'right' }}>{eur(l.flex)}</td>
               <td><input type="number" min={0} value={cfg.licenses[k]?.flexible || 0} onChange={(e) => lic(k, 'flexible', e.target.value)} style={{ width: 70 }} /></td></tr>))}</tbody></table>
         {pakket && <><div className="sm-stap" style={{ marginTop: 14 }}><span>3</span> Losse diensten <em>naast het pakket (optioneel)</em></div><LosseDiensten cfg={cfg} onChange={onChange} /></>}

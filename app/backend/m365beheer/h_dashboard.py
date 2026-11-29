@@ -142,7 +142,7 @@ def _tellers(uit: dict) -> dict:
             'tasksLate': sum(1 for x in uit.get('tasks') or [] if x.get('late'))}
 
 
-def _start(c, at, ik, sleutel):
+def _start(c, at, ik, sleutel, achter: bool = False):
     """Alle onderdelen tegelijk op de achtergrond; elk onderdeel komt in de stand zodra het klaar is (het scherm vult zich vanzelf)."""
     import threading
     delen = {'tickets': lambda: _tickets(at, ik), 'todos': lambda: _todos(c, at, ik), 'calls': lambda: _servicecalls(at, ik), 'tasks': lambda: _taken(at, ik),
@@ -152,8 +152,10 @@ def _start(c, at, ik, sleutel):
     _JOBS[sleutel] = job
 
     def een(k, f):
+        from .clients import achtergrond
         try:
-            job['parts'][k] = f()
+            with (achtergrond() if achter else __import__('contextlib').nullcontext()):   # eerste keer openen: voorrang; bijwerken: achtergrond
+                job['parts'][k] = f()
         except Exception as e:  # noqa: BLE001 - één onderdeel mag de rest niet tegenhouden
             log.info('Mijn dag %s: %s', k, e)
             job['parts'][k] = {} if k in ('licenses', 'orders') else []
@@ -189,7 +191,8 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
     with _SLOT:
         job = _JOBS.get(sleutel)
         if job is None and (b.get('fresh') or not item or leeftijd >= VERS_SEC):
-            job = _start(c, at, ik, sleutel)
+            from .clients import is_achtergrond
+            job = _start(c, at, ik, sleutel, achter=bool(item) or (is_achtergrond() and not b.get('warm')))   # opwarmen na inloggen = wat je zo meteen ziet: voorrang
     if job is None:
         return _CACHE[sleutel][1]
     oud = item[1] if item and leeftijd < OUD_SEC else {}

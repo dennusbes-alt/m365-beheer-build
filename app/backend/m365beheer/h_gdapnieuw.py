@@ -1,0 +1,165 @@
+"""Klanten die in de app ontbreken, en een nieuwe GDAP-relatie aanmaken (de oplossing die in de praktijk werkt).
+
+- `gdap.ontbrekend`: klanten die wel in Pax8 staan (actief) maar niet in het klantenoverzicht van de app (geen GDAP-relatie, of
+  die is verlopen/beëindigd), plus klanten met alleen een verlopen relatie. Koppeling op naam (h_rmm.zelfde_naam) of domein.
+- `gdap.nieuw {name, tenantId?}` (directie): nieuwe GDAP-relatie vanuit de Justdata-tenant met de rollen die de app nodig heeft
+  (`ROLLEN`, zonder Global Administrator zodat de relatie automatisch verlengd kan worden: 730 dagen + steeds 180 dagen),
+  direct klaargezet voor goedkeuring (requests: lockForApproval). De klant (Global Administrator) opent de goedkeuringslink;
+  daarna regelt de app de toegang zelf bij het openen van de klant (toegangstoewijzing AdminAgents + koppeling).
+NIET getest met een echte partner-tenant: vereist de rol Admin Agent in de Justdata-tenant en het recht
+DelegatedAdminRelationship.ReadWrite.All.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from datetime import datetime
+
+from .clients import ApiFout, Graph
+from .context import Ctx, api
+from .gdap import REL, STATUS_NL, goedkeuringslink
+from .rechten import is_directie
+
+log = logging.getLogger('m365beheer')
+_CACHE: dict = {}
+
+# Rollen in een nieuwe relatie (roleDefinitionId = template-id van de Entra-rol). Geen Global Administrator: dan kan Microsoft
+# de relatie automatisch verlengen. Dekt alle onderdelen van de app (gebruikers, Exchange, SharePoint, Teams, Intune, beveiliging,
+# voorwaardelijke toegang, domeinen, huisstijl, licenties, rapportage en het koppelen van de app).
+ROLLEN = {
+    'fe930be7-5e62-47db-91af-98c3a49a38b1': 'User Administrator',
+    '29232cdf-9323-42fd-ade2-1d097af3e4de': 'Exchange Administrator',
+    'f28a1f50-f6e7-4571-818b-6a12f2af6b6c': 'SharePoint Administrator',
+    '69091246-20e8-4a56-aa4d-066075b2a7a8': 'Teams Administrator',
+    '3a2c62db-5318-420d-8d74-23affee5d9d5': 'Intune Administrator',
+    '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3': 'Application Administrator',
+    '158c047a-c907-4556-b7ef-446551a6b5f7': 'Cloud Application Administrator',
+    '194ae4cb-b126-40b2-bd5b-6091b380977d': 'Security Administrator',
+    'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9': 'Conditional Access Administrator',
+    'c4e39bd9-1100-46d3-8c65-fb160da0071f': 'Authentication Administrator',
+    '0526716b-113d-4c15-b2c8-68e3c22b9f80': 'Authentication Policy Administrator',
+    '729827e3-9c14-49f7-bb1b-9608f156bbb8': 'Helpdesk Administrator',
+    '4d6ac14f-3453-41d0-bef9-a3e0c569773a': 'License Administrator',
+    'fdd7a751-b60b-444a-984c-02652fe8fa1c': 'Groups Administrator',
+    '88d8e3e3-8f55-4a1e-953a-9b9898b8876b': 'Directory Readers',
+    'f2ef992c-3afb-46b9-b7cf-a126ee74c451': 'Global Reader',
+    '8329153b-31d0-4727-b945-745eb3bc5f31': 'Domain Name Administrator',
+    '92ed04bf-c94a-4b82-9729-b799a7a4c178': 'Organizational Branding Administrator',
+    'f023fd81-a637-4b56-95fd-791ac0226033': 'Service Support Administrator',
+    '4a5d8f65-41da-4de4-8968-e035b65339cf': 'Reports Reader',
+    '17315797-102d-40b4-93e0-432062caca18': 'Compliance Administrator',
+    '7698a772-787b-4ac8-901f-60d6b08affd2': 'Cloud Device Administrator',
+    '11451d60-acb2-45eb-a7d6-43d0f0125c13': 'Windows 365 Administrator',
+    '5d6b6bb7-de71-4623-b4af-96380a352509': 'Security Reader',
+}
+
+
+def _partner(c: Ctx) -> Graph:
+    a = c.staat.auth
+    return Graph(lambda: a.token(a.home_tenant, 'partner'))
+
+
+def _relaties(c: Ctx, vers: bool = False) -> list[dict]:
+    item = _CACHE.get('rels')
+    if item and not vers and time.time() - item[0] < 300:
+        return item[1]
+    p = _partner(c)
+    r = p.all_of('/tenantRelationships/delegatedAdminRelationships?$top=300', REL)
+    _CACHE['rels'] = (time.time(), r)
+    return r
+
+
+def _plat(t: str) -> str:
+    return re.sub(r'[^a-z0-9]', '', str(t or '').lower())
+
+
+@api('gdap.ontbrekend')
+def gdap_ontbrekend(c: Ctx, b: dict) -> dict:
+    """Klanten die in Pax8 staan of alleen een verlopen relatie hebben, maar in de app geen (actieve) toegang hebben."""
+    from . import h_pax8
+    from .h_rmm import zelfde_naam
+    if c.staat.klanten is None:   # klantenoverzicht nog niet geladen
+        from .context import API
+        lijst = API['customers'](c, {}).get('customers') or []
+    else:
+        lijst = c.staat.klanten
+    app = [k for k in lijst if not k.get('own')]
+    namen = [k['name'] for k in app]
+    domeinen = {_plat(k.get('domain', '').split('.')[0]) for k in app if k.get('domain')}
+    bekend = {k['id'] for k in app}
+    uit = []
+    # 1. relaties die verlopen of beëindigd zijn, zonder actieve of nieuwe relatie
+    try:
+        rels = _relaties(c, bool(b.get('fresh')))
+    except ApiFout as e:
+        rels = []
+        log.info('GDAP-relaties lezen: %s', e)
+    loopt = {(r.get('customer') or {}).get('tenantId') for r in rels if r.get('status') in ('active', 'created', 'approvalPending', 'activating')}
+    verlopen: dict = {}
+    for r in rels:
+        tid = (r.get('customer') or {}).get('tenantId')
+        if r.get('status') in ('expired', 'terminated') and tid and tid not in loopt:
+            oud = verlopen.get(tid)
+            if not oud or str(r.get('endDateTime') or '') > str(oud.get('endDateTime') or ''):
+                verlopen[tid] = r
+    for tid, r in verlopen.items():
+        uit.append({'key': f't{tid}', 'name': (r.get('customer') or {}).get('displayName') or tid, 'tenantId': tid, 'source': 'verlopen',
+                    'reason': f"GDAP-relatie {STATUS_NL.get(r.get('status'), r.get('status'))} op {str(r.get('endDateTime') or '')[:10]}; zonder nieuwe relatie geen toegang.",
+                    'inApp': tid in bekend})
+    # 2. klanten in Pax8 die niet in de app staan
+    pax8_fout = ''
+    if h_pax8._sleutels():
+        try:
+            for x in h_pax8._bedrijven():
+                site = _plat(re.sub(r'^https?://(www\.)?', '', x.get('website') or '').split('.')[0]) if x.get('website') else ''
+                if any(zelfde_naam(x['name'], n) for n in namen) or (site and site in domeinen):
+                    continue
+                if any(zelfde_naam(x['name'], u['name']) for u in uit):
+                    continue
+                uit.append({'key': f"p{x['id']}", 'name': x['name'], 'tenantId': None, 'source': 'pax8', 'pax8Id': x['id'],
+                            'reason': 'Staat in Pax8, maar er is geen GDAP-relatie met deze klant (dus geen toegang vanuit de app).', 'inApp': False})
+        except ApiFout as e:
+            pax8_fout = str(e)[:200]
+    uit.sort(key=lambda x: (x['source'] != 'verlopen', x['name'].lower()))
+    return {'missing': uit, 'pax8': bool(h_pax8._sleutels()), 'pax8Error': pax8_fout, 'appCount': len(app), 'canCreate': is_directie(c.staat),
+            'roles': sorted(ROLLEN.values())}
+
+
+@api('gdap.nieuw')
+def gdap_nieuw(c: Ctx, b: dict) -> dict:
+    """{name, tenantId?}: nieuwe GDAP-relatie, klaar voor goedkeuring; geeft de goedkeuringslink voor de klant."""
+    if not is_directie(c.staat):
+        raise ApiFout('Een nieuwe GDAP-relatie aanmaken doet de directie.')
+    naam = str(b.get('name') or '').strip()
+    if len(naam) < 2:
+        raise ApiFout('Geef de naam van de klant.')
+    p = _partner(c)
+    kort = re.sub(r'[^A-Za-z0-9 ._-]', '', naam)[:28].strip() or 'Klant'
+    body = {'displayName': f"Justdata {kort} {datetime.now().strftime('%Y%m%d%H%M')}"[:50], 'duration': 'P730D', 'autoExtendDuration': 'P180D',
+            'accessDetails': {'unifiedRoles': [{'roleDefinitionId': r} for r in ROLLEN]}}
+    if b.get('tenantId'):
+        body['customer'] = {'tenantId': str(b['tenantId'])}
+    try:
+        rel = p.post(REL, body)
+    except ApiFout as e:
+        if 'autoextend' in str(e).lower():   # sommige tenants staan automatisch verlengen niet toe: zonder opnieuw
+            body.pop('autoExtendDuration', None)
+            rel = p.post(REL, body)
+        else:
+            raise
+    rid = rel.get('id')
+    if not rid:
+        raise ApiFout('Microsoft gaf geen relatie terug.')
+    for poging in range(5):   # de relatie moet eerst 'created' zijn voordat hij klaargezet kan worden
+        try:
+            p.post(f'{REL}/{rid}/requests', {'action': 'lockForApproval'})
+            break
+        except ApiFout as e:
+            if poging == 4:
+                raise ApiFout(f'Relatie aangemaakt, maar niet klaargezet voor goedkeuring: {e}') from e
+            time.sleep(2)
+    _CACHE.clear()
+    link = goedkeuringslink(rid)
+    c.L(f'Nieuwe GDAP-relatie voor {naam} aangemaakt ({len(ROLLEN)} rollen, 730 dagen); goedkeuringslink klaar.')
+    return {'id': rid, 'link': link, 'name': body['displayName']}
