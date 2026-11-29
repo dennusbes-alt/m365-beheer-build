@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, Tabs } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
@@ -18,6 +18,7 @@ import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
+import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import KlantDashboards from './KlantDashboard.jsx';
 import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
@@ -33,7 +34,7 @@ export default function Servicedesk() {
   const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
   useEffect(() => { laad(); }, []);
   const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien
-  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKd((r.dashboards || []).length > 0)).catch(() => {}); }, []);
+  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKd((r.dashboards || []).length > 0 || !!r.canEdit)).catch(() => {}); }, []);   // directie: ook zonder dashboard (om in te richten)
   // Vanuit een melding: naar een tabblad (en eventueel een ticket) springen, ook als de servicedesk al open is
   const [gen, setGen] = useState(0);
   useEffect(() => {
@@ -558,6 +559,8 @@ function Afronden({ tickets, close }) {
 }
 
 function MijnTickets({ itglue, ai }) {
+  const [sortering, setSortering] = useSortering('mijn', 'aandacht');
+  const [zq, setZq] = useState('');
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [filter, setFilter] = useState('alle');
@@ -570,8 +573,9 @@ function MijnTickets({ itglue, ai }) {
   // Per klant: hoeveel van jouw open tickets van welke klant zijn (klik = filteren)
   const perKlant = Object.entries(d.tickets.reduce((m, t) => { m[t.company || '(onbekend)'] = (m[t.company || '(onbekend)'] || 0) + 1; return m; }, {}))
     .sort((a, b) => b[1] - a[1]);
-  const lijst = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
+  const lijst0 = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
     : filter.startsWith('klant:') ? (t.company || '(onbekend)') === filter.slice(6) : true));
+  const lijst = sorteerTickets(zq ? lijst0.filter((t) => `${t.number} ${t.title} ${t.company} ${t.description || ''}`.toLowerCase().includes(zq.toLowerCase())) : lijst0, sortering);
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
@@ -585,7 +589,10 @@ function MijnTickets({ itglue, ai }) {
           {d.tickets.some((t) => t.longRunning) && <Btn s v={filter === 'lang' ? 'p' : ''} icon={Hourglass} onClick={() => setFilter('lang')}>Langlopend ({d.tickets.filter((t) => t.longRunning).length})</Btn>}
         </div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <SorteerKeuze value={sortering} onChange={setSortering} />
+        <div style={{ width: 280 }}><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp of klant..." /></div>
       </div>
+      <TicketZoekAlles q={zq} bekend={d.tickets.map((t) => t.id)} />
       {perKlant.length > 1 && (
         <div className="sd-klanten">
           <span className="hint" style={{ margin: 0 }}>Per klant:</span>

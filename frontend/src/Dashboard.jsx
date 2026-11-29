@@ -1,7 +1,7 @@
 // Mijn dag: persoonlijk dashboard (startpagina). Alles wat jij moet opvolgen: tickets, to-do's, service calls, projecttaken,
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Hourglass, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
+import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -29,6 +29,31 @@ function Regel({ rood, oranje, onClick, titel, sub, rechts }) {
   return (
     <div className={'db-regel' + (rood ? ' rood' : oranje ? ' oranje' : '')} onClick={onClick} role={onClick ? 'button' : undefined}>
       <span className="m"><b>{titel}</b>{sub && <small>{sub}</small>}</span>{rechts}
+    </div>);
+}
+
+const uren = (h) => `${Math.round((h || 0) * 10) / 10} uur`;
+const naarKlant = (id) => { doorgeven.klantdashboard = id; try { localStorage.setItem('kd.id', id); } catch { /* geen opslag */ } naar('servicedesk', { sd: 'klant' }); };
+
+// Klantdashboard op Mijn dag (alleen bij wie in 'Op Mijn dag tonen bij' staat)
+function KlantBlok({ k }) {
+  if (k.error) return <Msg kind="warn">Klantdashboard {k.name}: {k.error}</Msg>;
+  const c = k.counts || {};
+  const lijst = [...(k.late || []), ...(k.new || []).filter((x) => !(k.late || []).some((y) => y.id === x.id))];
+  return (
+    <div className="card db-blok" style={{ marginBottom: 14 }}>
+      <div className="db-kop"><LayoutDashboard size={17} /><b>{k.name}</b>
+        <span style={{ marginLeft: 'auto' }}><button className="linkknop" onClick={() => naarKlant(k.id)}>hele dashboard openen</button></span></div>
+      <div className="db-tegels" style={{ marginBottom: 6 }}>
+        <Tegel icon={Ticket} n={c.new || 0} label="Nieuwe tickets" onClick={() => naarKlant(k.id)} />
+        <Tegel icon={Ticket} n={c.open || 0} label="Lopend (binnen SLA)" sub={c.late ? `${c.late} te laat` : ''} rood={c.late > 0} onClick={() => naarKlant(k.id)} />
+        <Tegel icon={Hourglass} n={c.long || 0} label="Langlopend (buiten SLA)" onClick={() => naarKlant(k.id)} />
+        {(k.blocks || []).map((b) => <Tegel key={b.id} icon={Clock} n={uren(b.left)} label={`Blokuren beschikbaar (${b.pct ?? 0}% gebruikt)`} sub={`${uren(b.used)} van ${uren(b.bought)}`} rood={b.left < 0} onClick={() => naarKlant(k.id)} />)}
+      </div>
+      {lijst.slice(0, 8).map((x) => (
+        <Regel key={x.id} rood={x.overdue} onClick={() => openTicket(x.id)} titel={x.title}
+          sub={[x.number, x.company, x.status, x.assigned || 'nog niemand'].filter(Boolean).join(' · ')}
+          rechts={x.overdue ? <Chip k="r"><AlertTriangle size={11} /> te laat</Chip> : <Chip k="g">nieuw</Chip>} />))}
     </div>);
 }
 
@@ -63,6 +88,7 @@ export default function Dashboard() {
         <Tegel icon={Package} n={(ord.toOrder || []).length + (ord.orderedByMe || []).length} label="Bestellingen" sub={(ord.toOrder || []).length ? `${ord.toOrder.length} te bestellen` : (ord.orderedByMe || []).length ? `${ord.orderedByMe.length} nog binnen melden` : ''} rood={(ord.toOrder || []).length > 0} onClick={() => naar('voorraad')} />
       </div>
 
+      {(d.klant || []).map((k) => <KlantBlok key={k.id} k={k} />)}
       <div className="db-raster">
         <Blok icon={Ticket} titel="Mijn tickets" n={t.length} actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'mijn' })}>alle</button>}>
           {t.slice(0, 12).map((x) => (

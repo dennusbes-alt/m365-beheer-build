@@ -706,3 +706,14 @@ th.r, td.r { text-align: right }
 .actief-tk { display: inline-flex; padding: 0 !important; overflow: hidden; background: var(--cy) !important; border-color: var(--cy) !important }
 .actief-tk button { border: 0; background: none; color: #fff; font-weight: 800; padding: 6px 9px; cursor: pointer; display: inline-flex; gap: 5px; align-items: center }
 .actief-tk button + button { border-left: 1px solid rgba(255, 255, 255, .35); padding: 6px 7px }
+
+.sort-keuze { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--bd); border-radius: 8px; padding: 0 0 0 8px; background: #fff; color: var(--mu) }
+.sort-keuze select { border: 0; background: none; padding: 6px 8px 6px 2px; width: auto; font-weight: 700; color: var(--navy) }
+
+/* Queue (L1/L2): knoppen met tekst onder de ticketgegevens */
+.sdq-rij { flex-wrap: wrap }
+.sdq-acties { width: 100%; justify-content: flex-start; flex-wrap: wrap; margin-top: 6px }
+
+/* Snelknop nieuw ticket bovenin: altijd met tekst, ook in een smal venster */
+.top .topbtn.snel-tk { background: #fff; color: var(--hd, #1b7ea9); border-color: #fff; font-size: 13px; gap: 5px; padding: 6px 10px }
+.top .topbtn.snel-tk:hover { background: #e9f7fd }

@@ -17,7 +17,11 @@ export default function KlantDashboards() {
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then(setL).catch((e) => setL({ error: e.message, dashboards: [] })); }, []);
   if (!l) return <Loading text="Klantdashboards ophalen..." />;
   if (l.error) return <Msg kind="warn">{l.error}</Msg>;
-  if (!l.dashboards.length) return <Msg kind="info">Er is nog geen klantdashboard ingericht{l.canEdit ? ' (Instellingen > Klantdashboards).' : '; vraag de directie dit in te richten.'}</Msg>;
+  if (!l.dashboards.length) {
+    return l.canEdit ? <><Msg kind="info">Er is nog geen klantdashboard. Richt het hier in (kan ook later via Instellingen &gt; Klantdashboards).</Msg>
+      <KlantDashboardsInstellen onKlaar={() => api('kd.lijst', {}, { quiet: true }).then(setL)} /></>
+      : <Msg kind="info">Er is nog geen klantdashboard ingericht; vraag de directie dit in te richten.</Msg>;
+  }
   const actief = l.dashboards.some((d) => d.id === id) ? id : l.dashboards[0].id;
   const kies = (x) => { setId(x); try { localStorage.setItem('kd.id', x); } catch { /* geen opslag */ } };
   return (
@@ -94,7 +98,7 @@ function Blok({ titel, icon: I, lijst, rij, leeg, uitleg }) {
 }
 
 // ---------------------------------------------------------------- Instellingen > Klantdashboards (directie)
-export function KlantDashboardsInstellen() {
+export function KlantDashboardsInstellen({ onKlaar }) {
   const [l, setL] = useState(null);
   const [bewerk, setBewerk] = useState(null);
   const laad = () => api('kd.lijst', {}, { quiet: true }).then(setL).catch((e) => setL({ error: e.message, all: [] }));
@@ -102,12 +106,12 @@ export function KlantDashboardsInstellen() {
   if (!l) return <Loading />;
   const weg = async (x) => { if (await ask(`Klantdashboard '${x.name}' verwijderen?`, 'Verwijderen', true) && await act('kd.opslaan', { id: x.id, remove: true }, { msg: 'Verwijderen...' })) laad(); };
   return (
-    <Card title="Klantdashboards" icon={LayoutDashboard} right={!bewerk && <Btn s v="p" icon={Plus} onClick={() => setBewerk({ name: '', parentId: null, parentName: '', prefix: '', extra: [], viewers: [] })}>Dashboard toevoegen</Btn>}>
+    <Card title="Klantdashboards" icon={LayoutDashboard} right={!bewerk && <Btn s v="p" icon={Plus} onClick={() => setBewerk({ name: '', parentId: null, parentName: '', prefix: '', extra: [], viewers: [], pinned: [] })}>Dashboard toevoegen</Btn>}>
       <div className="hint" style={{ marginTop: 0 }}>Eén overzicht voor een organisatie met meerdere Autotask-bedrijven (bijv. een scholenkoepel met de scholen). Te zien onder Servicedesk &gt; Klantdashboard en in het bedrijfsvenster. De directie ziet alle dashboards; voeg andere collega's toe als kijker.</div>
       {l.error && <Msg kind="warn">{l.error}</Msg>}
-      {bewerk ? <Bewerken v={bewerk} close={(ok) => { setBewerk(null); if (ok) laad(); }} /> : (l.all || []).map((x) => (
+      {bewerk ? <Bewerken v={bewerk} close={(ok) => { setBewerk(null); if (ok) { laad(); if (onKlaar) onKlaar(); } }} /> : (l.all || []).map((x) => (
         <div key={x.id} className="card" style={{ padding: 10, marginTop: 8, display: 'flex', gap: 10, alignItems: 'center' }}>
-          <span style={{ flex: 1 }}><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{[x.parentName && `hoofdbedrijf ${x.parentName} (en onderliggende)`, x.prefix && `bedrijven die beginnen met '${x.prefix}'`, x.extra?.length && `${x.extra.length} losse bedrijven`, x.viewers?.length && `kijkers: ${x.viewers.join(', ')}`].filter(Boolean).join(' · ')}</div></span>
+          <span style={{ flex: 1 }}><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{[x.parentName && `hoofdbedrijf ${x.parentName} (en onderliggende)`, x.prefix && `bedrijven die beginnen met '${x.prefix}'`, x.extra?.length && `${x.extra.length} losse bedrijven`, x.viewers?.length && `kijkers: ${x.viewers.join(', ')}`, x.pinned?.length && `op Mijn dag bij: ${x.pinned.join(', ')}`].filter(Boolean).join(' · ')}</div></span>
           <Btn s onClick={() => setBewerk({ ...x })}>Wijzigen</Btn><Btn s icon={Trash2} onClick={() => weg(x)} /></div>))}
     </Card>);
 }
@@ -118,6 +122,7 @@ function Bewerken({ v: start, close }) {
   const [lijst, setLijst] = useState([]);
   const [doel, setDoel] = useState('parent');   // waar het gezochte bedrijf heen gaat: hoofdbedrijf of los
   const [mail, setMail] = useState('');
+  const [pin, setPin] = useState('');
   const tm = useRef(null);
   const zoek = (x) => { setQ(x); clearTimeout(tm.current); if (x.trim().length < 2) { setLijst([]); return; } tm.current = setTimeout(() => api('sd.bedrijven', { q: x }, { quiet: true }).then((r) => setLijst(r.companies || [])).catch(() => {}), 300); };
   const kies = (b) => { if (doel === 'parent') setV({ ...v, parentId: b.id, parentName: b.name, name: v.name || b.name }); else setV({ ...v, extra: [...(v.extra || []).filter((x) => x.id !== b.id), { id: b.id, name: b.name }] }); setQ(''); setLijst([]); };
@@ -138,6 +143,11 @@ function Bewerken({ v: start, close }) {
       <div className="btns" style={{ margin: 0 }}><input value={mail} onChange={(e) => setMail(e.target.value)} placeholder="collega@justdata.nl" style={{ width: 260 }} />
         <Btn s disabled={!mail.includes('@')} onClick={() => { setV({ ...v, viewers: [...new Set([...(v.viewers || []), mail.trim().toLowerCase()])] }); setMail(''); }}>Toevoegen</Btn></div>
       {(v.viewers || []).map((m) => <Chip key={m}>{m} <button className="linkknop" onClick={() => setV({ ...v, viewers: v.viewers.filter((x) => x !== m) })}><X size={11} /></button></Chip>)}
+      <label className="f">Op Mijn dag tonen bij (e-mailadres)</label>
+      <div className="hint" style={{ margin: 0 }}>Dit dashboard staat dan als blok op de startpagina Mijn dag van deze collega('s); anderen zien het daar niet.</div>
+      <div className="btns" style={{ margin: 0 }}><input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="collega@justdata.nl" style={{ width: 260 }} />
+        <Btn s disabled={!pin.includes('@')} onClick={() => { setV({ ...v, pinned: [...new Set([...(v.pinned || []), pin.trim().toLowerCase()])] }); setPin(''); }}>Toevoegen</Btn></div>
+      {(v.pinned || []).map((m) => <Chip key={m}>{m} <button className="linkknop" onClick={() => setV({ ...v, pinned: v.pinned.filter((x) => x !== m) })}><X size={11} /></button></Chip>)}
       <div className="btns" style={{ marginTop: 10 }}><Btn s v="p" icon={Save} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => close(false)}>Annuleren</Btn></div>
     </div>);
 }

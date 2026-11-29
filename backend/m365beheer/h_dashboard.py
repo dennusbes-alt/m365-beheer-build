@@ -141,7 +141,7 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
     if item and not b.get('fresh') and time.time() - item[0] < 45:
         return item[1]
     delen = {'tickets': lambda: _tickets(at, ik), 'todos': lambda: _todos(c, at, ik), 'calls': lambda: _servicecalls(at, ik), 'tasks': lambda: _taken(at, ik),
-             'licenses': lambda: _licenties(c, ik), 'orders': lambda: _bestellingen(c, ik)}
+             'licenses': lambda: _licenties(c, ik), 'orders': lambda: _bestellingen(c, ik), 'klant': lambda: __import__('m365beheer.h_klantdashboard', fromlist=['x']).op_mijn_dag(c)}
     uit: dict = {'me': ik['name'], 'at': datetime.now().strftime('%H:%M'), 'errors': {}}
     with ThreadPoolExecutor(max_workers=3) as ex:   # Autotask: max. 3 tegelijk per API-gebruiker
         fut = {k: ex.submit(f) for k, f in delen.items()}
@@ -150,7 +150,7 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
                 uit[k] = f.result()
             except Exception as e:  # noqa: BLE001 - één onderdeel mag de rest niet tegenhouden
                 log.info('Mijn dag %s: %s', k, e)
-                uit[k] = [] if k not in ('licenses', 'orders') else {}
+                uit[k] = {} if k in ('licenses', 'orders') else []
                 uit['errors'][k] = str(e)[:160]
     t = uit.get('tickets') or []
     uit['counts'] = {'tickets': len(t), 'late': sum(1 for x in t if x.get('overdue')), 'waiting': sum(1 for x in t if x.get('waiting')),

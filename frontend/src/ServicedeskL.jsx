@@ -1,10 +1,11 @@
 // Servicedesk in twee niveaus: L1 (servicedesk, triage) en L2 (escalaties), change approvals en monitoring.
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, RefreshCw,
+import { Ticket as TicketIcoon, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, RefreshCw,
   ShieldCheck, Target, ThumbsDown, ThumbsUp, UserCheck, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { openTicket } from './store.jsx';
+import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
@@ -47,11 +48,13 @@ export function Queue({ level, rol, me, onAfronden }) {
     api('sd.statussen', {}, { quiet: true }).then(setPl).catch(() => {});
     return () => clearTimeout(timer.current);
   }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [sortering, setSortering] = useSortering(`queue-${level}`, 'aandacht');
   if (!d) return <Loading text={level === 'l1' ? 'Servicedeskqueue ophalen...' : 'Escalaties ophalen...'} />;
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
-  const lijst = d.tickets.filter((t) => (f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
+  const gefilterd = d.tickets.filter((t) => (f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
     .filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.assigned}`.toLowerCase().includes(q.toLowerCase()));
+  const lijst = sortering === 'queue' ? gefilterd : sorteerTickets(gefilterd, sortering);   // 'queue' = triagevolgorde van de server
   const gekozen = d.tickets.filter((t) => sel.includes(t.id));
   const klaar = () => { setSel([]); laad(true); };
 
@@ -99,12 +102,14 @@ export function Queue({ level, rol, me, onAfronden }) {
             <Btn key={k} s v={f === k ? 'p' : ''} onClick={() => setF(k)}>{l}</Btn>))}
         </div>
         <div className="btns" style={{ alignItems: 'center' }}>
-          <div style={{ width: 240 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek ticket, klant, behandelaar..." /></div>
+          <SorteerKeuze value={sortering} onChange={setSortering} />
+          <div style={{ width: 300 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek ticketnummer, onderwerp, klant, behandelaar..." /></div>
           <span className="hint" style={{ margin: 0 }}>live · {d.at}</span>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
         </div>
       </div>
 
+      <TicketZoekAlles q={q} bekend={d.tickets.map((t) => t.id)} />
       {/* Bulkbalk */}
       <div className="sdq-bulk">
         <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
@@ -149,17 +154,18 @@ export function Queue({ level, rol, me, onAfronden }) {
                 <option value="">Toewijzen...</option>
                 {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
-              {level === 'l1' ? <Btn s icon={ArrowUpFromLine} onClick={() => escaleren([t])} title="Naar L2 met reden">L2</Btn>
-                : <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">L1</Btn>}
-              <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend: geen incident, buiten de SLA'} v={t.longRunning ? 'p' : ''} />
-              <WachtKnop t={t} klein onKlaar={klaar} />
-              <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Contactgegevens" />
-              <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Voorraad zoeken, product op dit ticket of laten bestellen" />
-              <Btn s icon={KeyRound} onClick={async () => { if (await licentieAanvragen(t, 1)) klaar(); }} title="Licentie (Pax8) aanvragen" />
-              <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)" />
-              <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken (Datto RMM web remote)" />
-              <Btn s icon={CheckCircle2} onClick={() => afronden([t])} title="Oplossing, tijd en Complete / Ready to Invoice" />
-              {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask" />}
+              {level === 'l1' ? <Btn s icon={ArrowUpFromLine} onClick={() => escaleren([t])} title="Naar L2 met reden">Naar L2</Btn>
+                : <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">Terug naar L1</Btn>}
+              <Btn s v="p" icon={TicketIcoon} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+              <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres">Contact</Btn>
+              <WachtKnop t={t} onKlaar={klaar} />
+              <Btn s icon={KeyRound} onClick={async () => { if (await licentieAanvragen(t, 1)) klaar(); }} title="Licentie (Pax8) aanvragen">Licentie</Btn>
+              <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Voorraad zoeken, product op dit ticket of laten bestellen">Voorraad / bestellen</Btn>
+              <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
+              <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken (Datto RMM web remote)">Meekijken</Btn>
+              <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend: geen incident, buiten de SLA'} v={t.longRunning ? 'p' : ''}>{t.longRunning ? 'Langlopend' : 'Langlopend maken'}</Btn>
+              <Btn s icon={CheckCircle2} onClick={() => afronden([t])} title="Oplossing, tijd en Complete / Ready to Invoice">Afronden</Btn>
+              {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask">Autotask</Btn>}
             </div>
           </div>))}
         {!lijst.length && <div className="hint" style={{ padding: 14 }}>{d.tickets.length ? 'Geen tickets in deze selectie.' : 'De queue is leeg. Mooi werk!'}</div>}

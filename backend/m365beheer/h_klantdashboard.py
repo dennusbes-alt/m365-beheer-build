@@ -71,7 +71,8 @@ def kd_opslaan(c: Ctx, b: dict) -> dict:
             d = next((x for x in lijst if x['id'] == b.get('id')), None) or {'id': uuid.uuid4().hex[:8]}
             d.update(name=naam[:80], parentId=int(b['parentId']) if b.get('parentId') not in (None, '') else None, parentName=str(b.get('parentName') or '')[:120],
                      prefix=str(b.get('prefix') or '').strip()[:40], extra=[{'id': int(x['id']), 'name': str(x.get('name') or '')[:120]} for x in (b.get('extra') or []) if x.get('id') is not None],
-                     viewers=sorted({str(m).strip().lower() for m in (b.get('viewers') or []) if '@' in str(m)}))
+                     viewers=sorted({str(m).strip().lower() for m in (b.get('viewers') or []) if '@' in str(m)}),
+                     pinned=sorted({str(m).strip().lower() for m in (b.get('pinned') or []) if '@' in str(m)}))
             if d not in lijst:
                 lijst.append(d)
         GEDEELD.schrijf_raw('klantdashboards', json.dumps(lijst, separators=(',', ':')))
@@ -188,4 +189,20 @@ def kd_data(c: Ctx, b: dict) -> dict:
            'counts': {'new': len(nieuw), 'open': len(lopend), 'late': sum(1 for t in lopend if t['overdue']), 'long': len(lang)},
            'at': datetime.now().strftime('%H:%M')}
     _CACHE[d['id']] = (time.time(), uit)
+    return uit
+
+
+def op_mijn_dag(c: Ctx) -> list[dict]:
+    """Klantdashboards die op de Mijn dag van deze medewerker staan ('Op Mijn dag tonen bij'), als korte samenvatting."""
+    from .h_mail import afzender
+    mail = (afzender(c.staat) or '').lower()
+    uit = []
+    for d in _stand():
+        if mail and mail in {str(m).lower() for m in d.get('pinned') or []}:
+            try:
+                x = kd_data(c, {'id': d['id']})
+                uit.append({'id': d['id'], 'name': x['name'], 'counts': x['counts'], 'blocks': x['blocks'],
+                            'late': [t for t in x['open'] if t.get('overdue')][:5], 'new': x['new'][:5]})
+            except ApiFout as e:
+                uit.append({'id': d['id'], 'name': d.get('name') or '', 'error': str(e)[:160]})
     return uit

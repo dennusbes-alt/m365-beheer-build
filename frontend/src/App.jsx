@@ -16,6 +16,7 @@ import { MeekijkBalk } from './Rmm.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import Dashboard from './Dashboard.jsx';
 import ActiefTicket from './ActiefTicket.jsx';
+import SnelTicketKnop from './SnelTicket.jsx';
 import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
 
@@ -460,7 +461,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     return () => window.removeEventListener('jd-start', ga);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
-  const bel = justdata || belTickets || belBestel || belTodo ? <>{justdata && <ActiefTicket />}{belTodo}{belBestel}{belTickets}</> : null;
+  const bel = justdata || belTickets || belBestel || belTodo ? <>{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),

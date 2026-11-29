@@ -6,13 +6,13 @@ import { ArrowLeft, LayoutDashboard, Building2, CheckCircle2, ExternalLink, File
 import { act, api } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
-import { doorgeven, openTicket } from './store.jsx';
+import { doorgeven, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
 import { naarDatto, naarM365 } from './koppelingen.js';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
-export { openBedrijf } from './store.jsx';
+export { openBedrijf };   // ook hier zelf gebruikt (import hieronder)
 // Bedrijf opruimen (directie): contracten, contactpersonen en het bedrijf op inactief (Autotask kan niet echt verwijderen),
 // optioneel ook de site in Datto RMM. Ook gebruikt bij een verloren kans in Sales. Geeft true als het gelukt is.
 export async function bedrijfVerwijderen(id, naam, heeftSite = true) {
