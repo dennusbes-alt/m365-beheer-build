@@ -193,9 +193,8 @@ def rmm_siteapparaten(c: Ctx, b: dict) -> dict:
             bd = None
         if bd and company not in (None, '') and int(bd['id']) == int(company):
             gekoppeld.append(d)
-    if not gekoppeld and naam:
-        plat = re.sub(r'[^a-z0-9]', '', naam.lower())[:12]
-        gekoppeld = [d for d in lijst if plat and plat in re.sub(r'[^a-z0-9]', '', d['site'].lower())]
+    if not gekoppeld and naam:   # geen koppeling in Datto: op naam (ook bij een andere schrijfwijze, zie h_rmm.zelfde_naam)
+        gekoppeld = [d for d in lijst if R.zelfde_naam(naam, d['site'])]
     gekoppeld.sort(key=lambda d: (not re.search(r'server', str(d.get('type') or '') + str(d.get('os') or ''), re.I) if b.get('servers') else False,
                                   not d['online'], d['name'].lower()))
     return {'devices': [{'uid': d['uid'], 'name': d['name'], 'site': d['site'], 'os': d['os'], 'online': d['online'], 'user': d['user'],

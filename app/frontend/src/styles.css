@@ -663,3 +663,27 @@ th.r, td.r { text-align: right }
 /* Elk venster een zichtbare sluitknop (niet alleen Escape) */
 .modal-x { position: sticky; top: 0; float: right; margin: -8px -10px 4px 10px; z-index: 3; display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--bd); background: #fff; color: var(--sl); border-radius: 8px; padding: 5px 10px; font-size: 13px; font-weight: 700; cursor: pointer }
 .modal-x:hover { border-color: var(--cy); color: var(--navy) }
+
+/* Mijn dag (Dashboard.jsx) */
+.db-tegels { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 14px 0 }
+.db-tegel { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; padding: 12px 14px; border: 1px solid var(--bd); border-radius: 12px; background: #fff; cursor: pointer; color: var(--sl) }
+.db-tegel:hover { border-color: var(--cy) }
+.db-tegel svg { grid-row: 1 / span 2; color: var(--hd) }
+.db-tegel b { font-size: 24px; color: var(--navy); line-height: 1 }
+.db-tegel span { grid-column: 2; font-size: 13px; font-weight: 700 }
+.db-tegel small { grid-column: 2; font-size: 12px; color: var(--mu) }
+.db-tegel.rood { border-color: #e8a29a; background: #fff5f4 }
+.db-tegel.rood svg, .db-tegel.rood small { color: #b42318 }
+.db-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; align-items: start }
+.db-blok { padding: 12px 14px }
+.db-kop { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; color: var(--navy) }
+.db-kop svg { color: var(--hd) }
+.db-sub { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--mu); margin: 8px 0 2px }
+.db-regel { display: flex; gap: 8px; align-items: center; padding: 7px 8px; border-radius: 8px; border-left: 3px solid transparent; cursor: default }
+.db-regel[role=button] { cursor: pointer }
+.db-regel[role=button]:hover { background: var(--bg) }
+.db-regel .m { flex: 1; min-width: 0 }
+.db-regel .m b { display: block; font-size: 13.5px; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.db-regel .m small { display: block; font-size: 12px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.db-regel.rood { border-left-color: #d92d20; background: #fff8f7 }
+.db-regel.oranje { border-left-color: #e0a100 }

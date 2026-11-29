@@ -128,7 +128,7 @@ function KlantBewerken({ x, comps, onKlaar }) {
     if (r) { toast('Opgeslagen.', 'g'); onKlaar(r); }
   };
   const aan = new Set(inst.components.map((k) => k.uid));
-  const zichtComps = comps.filter((k) => !filter.trim() || k.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const zichtComps = comps.filter((k) => !/ad[- ]?gebruiker\s*kopi|computer\s*hernoem/i.test(k.name)).filter((k) => !filter.trim() || k.name.toLowerCase().includes(filter.trim().toLowerCase()));   // serveraccount en hernoemen hebben eigen knoppen
   return (
     <div className="card" style={{ padding: 12, margin: '8px 0', border: '1px solid #cfe3ef' }}>
       <label className="f">Klant (Autotask-bedrijf)</label>

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import {
+import { CalendarCheck,
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
@@ -25,6 +25,7 @@ import Documentatie from './Documentatie.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
 import TicketVensterHost from './TicketVenster.jsx';
 import Bedrijven, { BedrijfVensterHost } from './Bedrijven.jsx';
+import Dashboard from './Dashboard.jsx';
 import { useMeldingen } from './ServicedeskL.jsx';
 import { TicketBalk } from './Autotask.jsx';
 import Instellingen from './Instellingen.jsx';
@@ -191,7 +192,8 @@ export default function App() {
   const [projectGen, setProjectGen] = useState(0);   // opnieuw openen van Projecten met een gekozen project (vanuit Sales)
   // Meldingen van nieuwe servicedesktickets (alleen voor de triage-verantwoordelijken; de backend zegt of je dat bent)
   const meldingen = useMeldingen(justdata);
-  const [eerste, setEersteState] = useState(() => { try { const v = localStorage.getItem('m365-eerste'); return v && v !== 'administratie' ? v : 'technisch'; } catch { return 'technisch'; } });
+  const [eerste0, setEersteState] = useState('dashboard');   // start altijd op Mijn dag (persoonlijk dashboard)
+  const eerste = eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
   const setEerste = (v) => { setEersteState(v); try { localStorage.setItem('m365-eerste', v); } catch { /* geen opslag */ } };
   const [info, setInfo] = useState(null);
   const [view, setView] = useState('users');
@@ -417,6 +419,19 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     if (x.ticketId) setTimeout(() => openTicket(x.ticketId), 50);
   };
   const centrum = useMeldingCentrum(justdata, naarMelding);
+  // Mijn dag: naar een onderdeel (met eventueel servicedesk-tabblad of project)
+  useEffect(() => {
+    const ga = (e) => {
+      const x = e.detail || {};
+      setFase('klanten');
+      if (x.sd) { zetTab('servicedesk', x.sd); try { localStorage.setItem('sd.tab', x.sd); } catch { /* geen opslag */ } }
+      if (x.project) { doorgeven.project = x.project; setProjectGen((g) => g + 1); }
+      setEerste(x.tab);
+      if (x.sd) setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: x.sd } })), 0);
+    };
+    window.addEventListener('jd-start', ga);
+    return () => window.removeEventListener('jd-start', ga);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
   const bel = belTickets || belBestel || belTodo ? <>{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
@@ -424,7 +439,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
+  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -458,10 +473,11 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
-            <Tabs value={eerste} onChange={setEerste} tabs={[['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['bedrijven', 'Bedrijven', Building2], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
+            <Tabs value={eerste} onChange={setEerste} tabs={[...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['bedrijven', 'Bedrijven', Building2], ['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && directie ? [['instellingen', 'Instellingen', Settings]] : [])]} />
           </div>
           {!klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
+            : eerste === 'dashboard' && justdata ? <Dashboard />
             : eerste === 'bedrijven' && justdata ? <Bedrijven />
             : eerste === 'backup' && justdata ? <Backup />
             : eerste === 'dmarc' && justdata ? <Dmarc />

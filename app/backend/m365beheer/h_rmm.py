@@ -237,6 +237,24 @@ def _sites() -> dict:
     return uit
 
 
+_RUIS = {'bv', 'b', 'v', 'nv', 'vof', 'holding', 'groep', 'group', 'de', 'het', 'the'}
+
+
+def naam_woorden(t: str) -> set[str]:
+    """Betekenisvolle woorden van een bedrijfsnaam: & = en, zonder B.V./groep/lidwoorden, kleine letters."""
+    t = re.sub(r'\band\b', ' en ', str(t or '').lower().replace('&', ' en ').replace('+', ' en '))
+    return {w for w in re.findall(r'[a-z0-9]+', t) if w not in _RUIS}
+
+
+def zelfde_naam(a: str, b: str) -> bool:
+    """'Jansen en Zn' = 'Jansen & Zn Installatie', 'Bakker groep' = 'Bakker Groep B.V.': alle woorden van de kortste naam staan in de andere."""
+    x, y = naam_woorden(a), naam_woorden(b)
+    if not x or not y:
+        return False
+    k, l_ = (x, y) if len(x) <= len(y) else (y, x)
+    return k <= l_
+
+
 def _bedrijf(site_uid: str, site_naam: str) -> dict | None:
     """Autotask-bedrijf bij een Datto-site (bedrijfstoewijzing in Datto RMM), anders op naam."""
     from . import h_autotask as A
@@ -251,6 +269,14 @@ def _bedrijf(site_uid: str, site_naam: str) -> dict | None:
     at = A._at()
     r = at.query('Companies', [{'op': 'eq', 'field': 'companyName', 'value': naam}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 2) \
         or at.query('Companies', [{'op': 'beginsWith', 'field': 'companyName', 'value': naam[:30]}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 2)
+    if len(r) != 1:   # andere schrijfwijze (bijv. 'Jansen en Zn' = 'Jansen & Zn Installatie'): op het langste woord zoeken en woorden vergelijken
+        w = sorted(naam_woorden(naam), key=len, reverse=True)
+        if w:
+            try:
+                kand = at.query('Companies', [{'op': 'contains', 'field': 'companyName', 'value': w[0]}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 50)
+            except ApiFout:
+                kand = []
+            r = [x for x in kand if zelfde_naam(naam, x.get('companyName') or '')]
     b = {'id': r[0]['id'], 'name': r[0].get('companyName') or naam} if len(r) == 1 else None
     _APP_CACHE[sleutel] = b
     return b
