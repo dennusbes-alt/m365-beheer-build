@@ -48,7 +48,7 @@ export default function Groepen() {
       <h2>Groepen en postvakken</h2>
       <p className="sub">Microsoft 365-groepen, beveiligingsgroepen, distributielijsten en gedeelde postvakken beheren, aanmaken en verwijderen. Vink items aan om er meerdere tegelijk te verwijderen.</p>
       {vink.length > 0 && (
-        <div className="updbalk">
+        <div className="updbalk bulkbalk">
           <UsersRound size={18} style={{ flex: 'none' }} />
           <div style={{ flex: 1 }}><b>{vink.length} geselecteerd</b></div>
           <Btn s v="dl" icon={Trash2} onClick={bulkWeg}>Verwijderen</Btn>

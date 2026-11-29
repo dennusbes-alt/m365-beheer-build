@@ -2,11 +2,12 @@
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Building2, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { ArrowLeft, LayoutDashboard, Building2, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
-import { openTicket } from './store.jsx';
+import { doorgeven, openTicket } from './store.jsx';
+import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
 import { naarDatto, naarM365 } from './koppelingen.js';
 
@@ -62,6 +63,8 @@ export function BedrijfVenster({ id, onClose }) {
   const [tab, setTab] = useState('gegevens');
   const [fout, setFout] = useState('');
   const laad = () => api('bd.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  const [kds, setKds] = useState([]);
+  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKds(r.dashboards || [])).catch(() => {}); }, []);
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose]);
   if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
@@ -82,6 +85,8 @@ export function BedrijfVenster({ id, onClose }) {
           </div>
         </div>
         <div className="btns">
+          {(() => { const k = dashboardVoor(kds, b); return k ? <Btn s v="p" icon={LayoutDashboard} onClick={() => { doorgeven.klantdashboard = k.id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'klant' } })); onClose(); }}
+            title="Overzicht van de hele organisatie: tickets en blokuren">Klantdashboard {k.name}</Btn> : null; })()}
           <Btn s icon={Users} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title="De Microsoft 365-omgeving van deze klant openen">Microsoft 365</Btn>
           {d.site?.uid && <Btn s icon={Server} onClick={() => naarDatto(d.site.name)} title="Apparaten van deze klant in Datto RMM">Apparaten (Datto)</Btn>}
           <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn></div>

@@ -544,3 +544,104 @@ def te_bestellen() -> int:
 
 def vergeet() -> None:
     _CACHE.clear()
+
+
+# ---------------------------------------------------------------- bulk: toevoegen, wijzigen, verwijderen (sales + directie)
+@api('vr.product.bulknieuw')
+def vr_product_bulknieuw(c: Ctx, b: dict) -> dict:
+    """{items: [{brand, name, model, sku, cost, price, stock}]}: meerdere producten tegelijk aanmaken in Autotask (+ aantal op voorraad)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis_beheer(c)
+    at = A._at()
+    items = [x for x in (b.get('items') or []) if str(x.get('name') or '').strip()][:200]
+    if not items:
+        raise ApiFout('Vul minstens één product in (naam is verplicht).')
+    ok, fouten = [], []
+    for x in items:
+        try:
+            pid = nieuw_product(at, x)
+            ok.append({'id': pid, 'stock': max(0, int(x.get('stock') or 0))})
+        except ApiFout as e:
+            fouten.append(f"{x.get('name')}: {str(e)[:140]}")
+    if ok:
+        with _lock:
+            st = _stand(True)
+            for o in ok:
+                if o['stock']:
+                    st['stock'][str(o['id'])] = o['stock']
+            _bewaar(st)
+    _CACHE.pop('prod', None)
+    c.L(f"{len(ok)} product(en) toegevoegd" + (f", {len(fouten)} niet" if fouten else '') + '.')
+    return {'ok': len(ok), 'errors': fouten}
+
+
+@api('vr.product.bulkwijzig')
+def vr_product_bulkwijzig(c: Ctx, b: dict) -> dict:
+    """{ids, brand?, cost?, price?, pricePct?, stock?}: alleen de ingevulde velden voor alle gekozen producten.
+    pricePct = verkoopprijs = inkoop x (1 + pct/100) per product."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis_beheer(c)
+    at = A._at()
+    ids = [int(i) for i in (b.get('ids') or [])][:500]
+    if not ids:
+        raise ApiFout('Kies de producten.')
+    prods = {p['id']: p for p in producten(at, True)}
+    ok, fouten = 0, []
+    for i in ids:
+        body = {'id': i}
+        if str(b.get('brand') or '').strip():
+            body['manufacturerName'] = str(b['brand']).strip()[:100]
+        if b.get('cost') not in (None, ''):
+            body['unitCost'] = round(float(b['cost']), 2)
+        if b.get('price') not in (None, ''):
+            body['unitPrice'] = round(float(b['price']), 2)
+        elif b.get('pricePct') not in (None, ''):
+            kost = body.get('unitCost', (prods.get(i) or {}).get('cost') or 0)
+            body['unitPrice'] = round(float(kost) * (1 + float(b['pricePct']) / 100), 2)
+        try:
+            if len(body) > 1:
+                at.req('PATCH', 'Products', body)
+            ok += 1
+        except ApiFout as e:
+            fouten.append(f"{(prods.get(i) or {}).get('name') or i}: {str(e)[:120]}")
+    if b.get('stock') not in (None, ''):
+        with _lock:
+            st = _stand(True)
+            for i in ids:
+                st['stock'][str(i)] = max(0, int(b['stock']))
+            _bewaar(st)
+    _CACHE.pop('prod', None)
+    c.L(f"{ok} product(en) bijgewerkt" + (f", {len(fouten)} niet" if fouten else '') + '.')
+    return {'ok': ok, 'errors': fouten}
+
+
+@api('vr.product.bulkweg')
+def vr_product_bulkweg(c: Ctx, b: dict) -> dict:
+    """{ids}: meerdere producten uit de voorraadlijst (Autotask: inactief; systeemproducten alleen verborgen)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis_beheer(c)
+    at = A._at()
+    ids = [int(i) for i in (b.get('ids') or [])][:500]
+    verberg, ok, fouten = [], 0, []
+    for i in ids:
+        try:
+            at.req('PATCH', 'Products', {'id': i, 'isActive': False})
+            ok += 1
+        except ApiFout as e:
+            if 'system product' in str(e).lower():
+                verberg.append(i)
+                ok += 1
+            else:
+                fouten.append(f'{i}: {str(e)[:120]}')
+    with _lock:
+        st = _stand(True)
+        st['hidden'] = sorted(set(st['hidden']) | set(verberg))
+        for i in ids:
+            st['stock'].pop(str(i), None)
+        _bewaar(st)
+    _CACHE.pop('prod', None)
+    c.L(f"{ok} product(en) uit de voorraadlijst gehaald" + (f", {len(fouten)} niet" if fouten else '') + '.')
+    return {'ok': ok, 'errors': fouten}

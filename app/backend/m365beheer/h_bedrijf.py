@@ -106,7 +106,7 @@ def bd_detail(c: Ctx, b: dict) -> dict:
                   'start': _dag(x.get('startDate')), 'end': eind, 'default': bool(x.get('isDefaultContract')),
                   'old': bool(actief and eind and eind < vandaag), 'number': x.get('contractNumber') or ''})
     k.sort(key=lambda x: (not x['active'], not x['default'], x['end'] or '9999'), reverse=False)
-    return {'company': {'id': cid, 'active': bool(bd.get('isActive', True)), 'type': typ.get(str(bd.get('companyType')), ''), 'typeId': bd.get('companyType'),
+    return {'company': {'id': cid, 'active': bool(bd.get('isActive', True)), 'type': typ.get(str(bd.get('companyType')), ''), 'typeId': bd.get('companyType'), 'parentId': bd.get('parentCompanyID'),
                         **{v: bd.get(v) or '' for v in BEDRIJF_VELDEN}},
             'contacts': sorted([{'id': x['id'], 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(), 'active': bool(int(x.get('isActive') or 0)),
                                  'primary': bool(x.get('primaryContact')), **{v: x.get(v) or '' for v in CONTACT_VELDEN}} for x in contacten],

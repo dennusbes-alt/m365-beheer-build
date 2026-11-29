@@ -75,7 +75,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -427,6 +427,11 @@ def registreer(staat, tid: str, actie: str, regels: list[str]) -> None:
         return
     label, minuten = MINUTEN.get(actie, STANDAARD)
     tekst = ' '.join(r for r in regels if not r.startswith('FOUT')) or label
+    if s['mode'] is None:   # in de ticketbalk nog niets gekozen: het ticket van 'Koppel aan ticket' bovenin (als dat er is)
+        from .h_ticketlog import actief as _actief_ticket
+        g = _actief_ticket()
+        if g:
+            s['mode'], s['ticket'] = 'ticket', {'id': int(g['id']), 'number': g.get('number') or '', 'title': g.get('title') or '', **({'soort': 'taak'} if g.get('soort') == 'taak' else {})}
     tk = s.get('ticket')
     if s['mode'] == 'ticket' and tk and tk.get('soort') != 'taak' and tk.get('id'):
         # Gewerkt vanuit een ticket (bijv. Nieuwe gebruiker): de Microsoft 365-acties komen in de ticketregistratie van dat ticket

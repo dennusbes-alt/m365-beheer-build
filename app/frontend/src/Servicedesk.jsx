@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, BarChart3, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, Tabs } from './ui.jsx';
@@ -18,6 +18,7 @@ import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
+import KlantDashboards from './KlantDashboard.jsx';
 import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
@@ -31,6 +32,8 @@ export default function Servicedesk() {
   const setTab = (t) => { setTabState(t); try { localStorage.setItem('sd.tab', t); } catch { /* geen opslag */ } };
   const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
   useEffect(() => { laad(); }, []);
+  const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien
+  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKd((r.dashboards || []).length > 0)).catch(() => {}); }, []);
   // Vanuit een melding: naar een tabblad (en eventueel een ticket) springen, ook als de servicedesk al open is
   const [gen, setGen] = useState(0);
   useEffect(() => {
@@ -45,6 +48,7 @@ export default function Servicedesk() {
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
     ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
+    ...(kd ? [['klant', 'Klantdashboard', LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
   const standaard = rol.niveau === 'l2' ? 'l2' : rol.ingericht ? 'l1' : 'nieuw';
@@ -65,6 +69,7 @@ export default function Servicedesk() {
                 : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} />
                   : actief === 'todo' ? <Todos key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
+                  : actief === 'klant' ? <KlantDashboards key={gen} />
                   : actief === 'timesheet' ? <Timesheet />
                     : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />

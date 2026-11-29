@@ -106,5 +106,6 @@ export const FUNCTIES = [
   { l: 'Datto-component uitvoeren (bijv. installatie)', v: 'start:servicedesk', t: 'apparaten', k: 'component job script uitvoeren installeren software office printer coligo quickjob datto', h: 'Apparaten aanvinken > Datto-component uitvoeren' },
   { l: 'Apparaat naar andere klant / uit RMM halen', v: 'start:servicedesk', t: 'apparaten', k: 'verplaatsen site andere klant verwijderen uit rmm opruimen datto', h: 'Apparaten aanvinken' },
   { l: 'E-mail en agenda inrichten (Mail.Send)', v: 'start:instellingen', k: 'mail e-mail agenda inrichten mail.send calendars opzetten_app toestemming', h: 'Instellingen > E-mail > Nu inrichten' },
+  { l: 'Klantdashboard (organisatie met onderdelen, blokuren)', v: 'start:servicedesk', t: 'klant', k: 'klantdashboard dashboard scholen koepel organisatie blokuren uren ingekocht gebruikt beschikbaar langlopend sla', h: 'Servicedesk > Klantdashboard' },
   { l: 'Klantenoverzicht', v: 'start:technisch', k: 'klanten overzicht gdap toegang regelen klant kiezen', h: '' },
 ];

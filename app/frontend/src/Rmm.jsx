@@ -273,7 +273,7 @@ export function Apparaten() {
           <div style={{ flex: 1 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op computernaam, ingelogde gebruiker, klant of IP..." autoFocus /></div>
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }} title="Vernieuwen" />
         </div>
-        {vink.size > 0 && <div className="btns" style={{ alignItems: 'center', margin: '8px 0', padding: '6px 10px', background: 'var(--acl)', borderRadius: 8 }}>
+        {vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center', margin: '8px 0', background: 'var(--acl)' }}>
           <b>{vink.size} geselecteerd</b>
           <Btn s v="p" icon={Pencil} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>

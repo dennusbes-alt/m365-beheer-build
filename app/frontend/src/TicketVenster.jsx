@@ -4,7 +4,7 @@
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
+  ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
   Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserPlus, X,
 } from 'lucide-react';
 import { act, api } from './api.js';
@@ -23,6 +23,7 @@ import { meekijkenTicket } from './Rmm.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
+import { zetActiefTicket } from './ActiefTicket.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
@@ -66,6 +67,8 @@ export default function TicketVenster({ id, vers, onClose }) {
           </div>
         </div>
         <div className="btns">
+          <Btn s icon={Link2} onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId })}
+            title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>
           <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
           {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
           <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn>

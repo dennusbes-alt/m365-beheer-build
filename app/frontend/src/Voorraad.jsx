@@ -17,6 +17,7 @@ export default function Voorraad() {
   const [q, setQ] = useState('');
   const [toon, setToon] = useState('alle');
   const [sel, setSel] = useState([]);
+  const [psel, setPsel] = useState([]);   // gekozen producten (bulk)
   const laad = (fresh) => api('vr.overzicht', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
@@ -45,7 +46,7 @@ export default function Voorraad() {
   };
   const bestellen = async (p) => {
     const r = await openModal((close) => <BestelVenster p={p} close={close} />);
-    const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || voor || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
+    const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
     if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.', x.mail ? 'e' : 'g'); laad(true); }
   };
   const besteld = async (ids, undo) => {
@@ -56,6 +57,23 @@ export default function Voorraad() {
     if (!r) return;
     const x = await act('vr.binnen', { id: o.id, ...r }, { msg: 'Op voorraad zetten...' });
     if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
+  };
+  const bulkNieuw = async () => {
+    const r = await openModal((close) => <BulkNieuw close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('vr.product.bulknieuw', { items: r }, { msg: `${r.length} product(en) toevoegen in Autotask...` });
+    if (x) { toast(`${x.ok} product(en) toegevoegd.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); laad(true); }
+  };
+  const bulkWijzig = async () => {
+    const r = await openModal((close) => <BulkWijzig n={psel.length} close={close} />);
+    if (!r) return;
+    const x = await act('vr.product.bulkwijzig', { ids: psel, ...r }, { msg: 'Producten bijwerken in Autotask...' });
+    if (x) { toast(`${x.ok} product(en) bijgewerkt.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); setPsel([]); laad(true); }
+  };
+  const bulkWeg = async () => {
+    if (!await ask(`${psel.length} product(en) uit de voorraadlijst halen?\n\nAutotask kan producten niet verwijderen; ze worden inactief.`, 'Weghalen', true)) return;
+    const x = await act('vr.product.bulkweg', { ids: psel }, { msg: 'Producten weghalen...' });
+    if (x) { toast(`${x.ok} product(en) weggehaald.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); setPsel([]); laad(true); }
   };
   const bestellingWeg = async (o) => {
     if (!await ask(`${naam(o)} van de bestellijst halen?`, 'Weghalen')) return;
@@ -69,6 +87,7 @@ export default function Voorraad() {
           <div><h2>Voorraad</h2><div className="mg-sub">Producten uit Autotask, aantallen op voorraad en wat er besteld moet worden</div></div>
           <div className="mg-acties">
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
+            {d.canEdit && <Btn icon={Plus} onClick={bulkNieuw} title="Meerdere producten tegelijk, ook plakken uit Excel">Meerdere producten toevoegen</Btn>}
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
           </div>
@@ -116,11 +135,19 @@ export default function Voorraad() {
           <div className="btns">{[['alle', `Alle (${d.products.length})`], ['op', 'Op voorraad'], ['leeg', 'Niet op voorraad']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}</div>
           <div style={{ width: 280 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek merk, product of artikelnummer..." /></div>
         </div>
+        {d.canEdit && <div className="sdq-bulk">
+          <AllesVink ids={lijst.map((p) => p.id)} value={psel} onChange={setPsel} label={`Alles selecteren (${lijst.length})`} />
+          {psel.length > 0 && <><b>{psel.length} gekozen</b>
+            <Btn s v="p" icon={Pencil} onClick={bulkWijzig}>Bewerken</Btn>
+            <Btn s v="d" icon={Trash2} onClick={bulkWeg}>Weghalen</Btn>
+            <button className="linkknop" onClick={() => setPsel([])}>selectie wissen</button></>}
+        </div>}
         <table style={{ width: '100%' }}>
-          <thead><tr><th>Merk</th><th>Product</th><th>Type / artikelnr.</th><th style={{ textAlign: 'right' }}>Inkoop</th><th style={{ textAlign: 'right' }}>Verkoop</th>
+          <thead><tr>{d.canEdit && <th style={{ width: 28 }} />}<th>Merk</th><th>Product</th><th>Type / artikelnr.</th><th style={{ textAlign: 'right' }}>Inkoop</th><th style={{ textAlign: 'right' }}>Verkoop</th>
             <th style={{ textAlign: 'right' }}>Marge</th><th style={{ textAlign: 'center' }}>Op voorraad</th><th style={{ textAlign: 'right' }}>Acties</th></tr></thead>
           <tbody>{lijst.map((p) => (
-            <tr key={p.id}>
+            <tr key={p.id} style={psel.includes(p.id) ? { background: '#eef7fc' } : undefined}>
+              {d.canEdit && <td><input type="checkbox" checked={psel.includes(p.id)} onChange={(e) => setPsel(e.target.checked ? [...psel, p.id] : psel.filter((x) => x !== p.id))} /></td>}
               <td>{p.brand || '-'}</td>
               <td><b>{p.name}</b>{p.description && <div className="hint" style={{ margin: 0, maxWidth: 320, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.description}</div>}</td>
               <td>{[p.model, p.sku].filter(Boolean).join(' · ') || '-'}</td>
@@ -282,7 +309,7 @@ function TicketProducten({ t, close }) {
   };
   const bestellen = async (r) => {
     setBestel(null);
-    const x = r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten en sales mailen...' });
+    const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || voor || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
     if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht. Als het binnen is komt het op dit ticket.', x.mail ? 'e' : 'g'); laad(); }
   };
   const weg = async (ch) => {
@@ -338,5 +365,58 @@ function TicketProducten({ t, close }) {
           </>}
       </>}
       <div className="foot"><button className="btn p" onClick={() => close(gewijzigd)}>Klaar</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- bulk: meerdere producten toevoegen (ook plakken uit Excel) en wijzigen
+const LEGE_REGEL = { brand: '', name: '', model: '', cost: '', price: '', stock: '' };
+
+function BulkNieuw({ close }) {
+  const [regels, setRegels] = useState([{ ...LEGE_REGEL }, { ...LEGE_REGEL }, { ...LEGE_REGEL }]);
+  const [plak, setPlak] = useState('');
+  const zet = (i, k, w) => setRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
+  const getal = (t) => String(t || '').replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+  const verwerk = () => {   // kolommen: merk, product, type/artikelnr., inkoop, verkoop, aantal (tab of ;)
+    const nieuw = plak.split(/\r?\n/).map((l) => l.split(/\t|;/)).filter((k) => k.some((x) => x.trim()))
+      .map((k) => ({ brand: (k[0] || '').trim(), name: (k[1] || '').trim(), model: (k[2] || '').trim(), cost: getal(k[3]), price: getal(k[4]), stock: getal(k[5]) }))
+      .filter((r) => r.name && !/^product$/i.test(r.name));
+    if (nieuw.length) { setRegels([...regels.filter((r) => r.name.trim()), ...nieuw]); setPlak(''); toast(`${nieuw.length} regel(s) overgenomen.`, 'g'); }
+  };
+  const ok = regels.filter((r) => r.name.trim());
+  return (
+    <>
+      <h3>Meerdere producten toevoegen</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Vul de regels in, of plak uit Excel (kolommen: merk, product, type/artikelnr., inkoop, verkoop, aantal op voorraad). Lege regels tellen niet mee.</div>
+      <table style={{ width: '100%' }}><thead><tr><th>Merk</th><th>Product *</th><th>Type / artikelnr.</th><th>Inkoop</th><th>Verkoop</th><th>Op voorraad</th><th /></tr></thead>
+        <tbody>{regels.map((r, i) => (
+          <tr key={i}>{['brand', 'name', 'model', 'cost', 'price', 'stock'].map((k) => (
+            <td key={k}><input value={r[k]} type={['cost', 'price', 'stock'].includes(k) ? 'number' : 'text'} step="0.01" onChange={(e) => zet(i, k, e.target.value)} style={{ width: k === 'name' ? 220 : ['cost', 'price', 'stock'].includes(k) ? 80 : 120 }} /></td>))}
+            <td><Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} /></td></tr>))}</tbody></table>
+      <div className="btns" style={{ marginTop: 6 }}><Btn s icon={Plus} onClick={() => setRegels([...regels, { ...LEGE_REGEL }])}>Regel erbij</Btn></div>
+      <label className="f">Plakken uit Excel</label>
+      <textarea rows={4} value={plak} onChange={(e) => setPlak(e.target.value)} placeholder={'HP\tEliteBook 840 G11\t840G11\t950\t1299\t2'} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+      <div className="btns" style={{ marginTop: 4 }}><Btn s disabled={!plak.trim()} onClick={verwerk}>Overnemen in de regels</Btn></div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!ok.length} onClick={() => close(ok.map((r) => ({ ...r, cost: Number(r.cost || 0), price: Number(r.price || 0), stock: parseInt(r.stock, 10) || 0 })))}>{ok.length} product(en) toevoegen</button></div>
+    </>);
+}
+
+function BulkWijzig({ n, close }) {
+  const [v, setV] = useState({ brand: '', cost: '', price: '', pricePct: '', stock: '' });
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const iets = Object.values(v).some((x) => String(x).trim() !== '');
+  return (
+    <>
+      <h3>{n} product(en) bewerken</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Alleen wat je invult wordt aangepast; lege velden blijven zoals ze zijn.</div>
+      <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div><label className="f">Merk</label><input value={v.brand} onChange={z('brand')} style={{ width: 160 }} /></div>
+        <div><label className="f">Inkoopprijs</label><input type="number" step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 110 }} /></div>
+        <div><label className="f">Verkoopprijs</label><input type="number" step="0.01" value={v.price} onChange={z('price')} style={{ width: 110 }} /></div>
+        <div><label className="f">of marge op inkoop (%)</label><input type="number" step="1" value={v.pricePct} onChange={z('pricePct')} disabled={v.price !== ''} style={{ width: 110 }} placeholder="bijv. 30" /></div>
+        <div><label className="f">Op voorraad (aantal)</label><input type="number" min={0} value={v.stock} onChange={z('stock')} style={{ width: 110 }} /></div>
+      </div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!iets} onClick={() => close(Object.fromEntries(Object.entries(v).filter(([, x]) => String(x).trim() !== '')))}>Toepassen</button></div>
     </>);
 }

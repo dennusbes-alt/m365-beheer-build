@@ -1,0 +1,81 @@
+// 'Koppel aan ticket' bovenin de app (overal, optioneel): kies het ticket waar je mee bezig bent; alles wat je daarna in de app
+// doet zonder eigen ticket komt met tekst en tijd in dat ticket (backend h_ticketlog.koppel_actie). Uitzetten = het kruisje.
+import { useEffect, useRef, useState } from 'react';
+import { BriefcaseBusiness, Link2, Search, Ticket, X } from 'lucide-react';
+import { act, api } from './api.js';
+import { openModal, toast } from './overlays.jsx';
+import { Chip, Loading } from './ui.jsx';
+import { openTicket } from './store.jsx';
+
+export const zetActiefTicket = async (t) => {
+  const r = await act('tl.actief.set', { ticket: t }, { quiet: true, nobusy: true });
+  window.dispatchEvent(new CustomEvent('jd-actief', { detail: r?.ticket || null }));
+  if (t && r) toast(t.soort === 'taak' ? `Je werkt nu aan de projecttaak '${t.title}': acties in de app komen met tijd op deze taak.` : `Je werkt nu aan ${t.number}: acties in de app komen met tijd in dit ticket.`, 'g');
+};
+
+export default function ActiefTicket() {
+  const [t, setT] = useState(null);
+  const [s, setS] = useState(null);
+  useEffect(() => {
+    const laad = () => api('tl.actief', {}, { quiet: true, achter: true }).then((r) => { setT(r.ticket); setS(r.session); }).catch(() => {});
+    laad();
+    const op = (e) => { setT(e.detail); laad(); };
+    window.addEventListener('jd-actief', op);
+    const x = setInterval(laad, 30000);
+    return () => { window.removeEventListener('jd-actief', op); clearInterval(x); };
+  }, []);
+  const kies = async () => { const r = await openModal((close) => <TicketKiezen close={close} />, { wide: true }); if (r) zetActiefTicket(r); };
+  if (!t) return <button type="button" className="topbtn" onClick={kies} title="Optioneel: kies het ticket of de projecttaak waar je mee bezig bent; je acties in de app komen dan met tijd daarop"><Link2 size={15} /> Koppel aan ticket of taak</button>;
+  const taak = t.soort === 'taak';
+  return (
+    <span className="topbtn actief-tk" title={`${t.title}${t.project ? ` · ${t.project}` : ''}${t.company ? ` · ${t.company}` : ''}`}>
+      <button type="button" onClick={() => (taak ? window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: t.projectId } })) : openTicket(t.id))}>
+        {taak ? <BriefcaseBusiness size={14} /> : <Ticket size={14} />} {taak ? String(t.title).slice(0, 24) : t.number}{s ? ` · ${s.minutes} min` : ''}</button>
+      <button type="button" onClick={() => zetActiefTicket(null)} title="Ontkoppelen"><X size={13} /></button>
+    </span>);
+}
+
+function TicketKiezen({ close }) {
+  const [soort, setSoort] = useState('ticket');
+  const [taken, setTaken] = useState(null);
+  useEffect(() => { if (soort === 'taak' && !taken) api('dash.mijn', {}, { quiet: true }).then((r) => setTaken(r.tasks || [])).catch(() => setTaken([])); }, [soort]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [mijn, setMijn] = useState(null);
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState(null);
+  const tm = useRef(null);
+  useEffect(() => { api('sd.mijn', {}, { quiet: true }).then((r) => setMijn(r.tickets || [])).catch(() => setMijn([])); }, []);
+  useEffect(() => {
+    clearTimeout(tm.current);
+    if (q.trim().length < 3) { setRes(null); return undefined; }
+    tm.current = setTimeout(() => api('sd.zoek', { q: q.trim() }, { quiet: true }).then((r) => setRes(r.tickets || [])).catch(() => setRes([])), 350);
+    return () => clearTimeout(tm.current);
+  }, [q]);
+  const lijst = res || mijn;
+  return (
+    <>
+      <h3>Waar werk je aan?</h3>
+      <div className="tv-filter" style={{ marginBottom: 8 }}><button className={soort === 'ticket' ? 'on' : ''} onClick={() => setSoort('ticket')}>Ticket</button><button className={soort === 'taak' ? 'on' : ''} onClick={() => setSoort('taak')}>Projecttaak</button></div>
+      {soort === 'taak' ? <>
+        <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter op taak, project of klant..." /></div>
+        {!taken ? <Loading text="Je projecttaken ophalen..." /> : (
+          <div className="list" style={{ maxHeight: 360, marginTop: 6 }}>
+            {taken.filter((x) => !q || `${x.title} ${x.project} ${x.company}`.toLowerCase().includes(q.toLowerCase())).map((x) => (
+              <div key={x.id} className="li" onClick={() => close({ id: x.id, soort: 'taak', number: x.number, title: x.title, project: x.project, projectId: x.projectId, company: x.company })}>
+                <BriefcaseBusiness size={15} /><span className="m"><b>{x.title}</b><small>{[x.project, x.company, x.end && `einde ${x.end}`].filter(Boolean).join(' · ')}</small></span>{x.late && <Chip k="r">te laat</Chip>}</div>))}
+            {!taken.length && <div className="li empty">Geen open projecttaken op jouw naam.</div>}
+          </div>)}
+      </> : <>
+      <div className="hint" style={{ marginTop: 0 }}>Optioneel. Wat je daarna in de app doet zonder eigen ticket (bijv. bij Bedrijven, Voorraad, Datto of Microsoft 365) komt met tekst en tijd in dit ticket of op deze projecttaak, per kwartier. Ontkoppelen kan altijd met het kruisje bovenin.</div>
+      <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek ticketnummer of onderwerp (ook van collega's)..." /></div>
+      {!lijst ? <Loading text="Je tickets ophalen..." /> : (
+        <div className="list" style={{ maxHeight: 360, marginTop: 6 }}>
+          {!res && <div className="hint" style={{ margin: '4px 8px' }}>Mijn open tickets</div>}
+          {lijst.map((t) => (
+            <div key={t.id} className="li" onClick={() => close({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId, soort: 'ticket' })}>
+              <Ticket size={15} /><span className="m"><b>{t.title}</b><small>{[t.number, t.company, t.status].filter(Boolean).join(' · ')}</small></span></div>))}
+          {!lijst.length && <div className="li empty">Geen tickets gevonden.</div>}
+        </div>)}
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
+    </>);
+}

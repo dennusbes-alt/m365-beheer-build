@@ -89,13 +89,14 @@ def geopend(tid) -> None:
     _OPEN[str(tid)] = time.time()
 
 
-def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False) -> None:
-    """Actie toevoegen aan de sessie van dit ticket en de tijdregel in Autotask bijwerken (op de achtergrond, of direct met wacht)."""
+def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False, soort: str = 'ticket') -> None:
+    """Actie toevoegen aan de sessie van dit ticket (of projecttaak: soort 'taak') en de tijdregel in Autotask bijwerken
+    (op de achtergrond, of direct met wacht)."""
     if not tid or not tekst:
         return
     _laad()
     _start_bewaker()
-    k, nu = str(int(tid)), time.time()
+    k, nu = (f'taak:{int(tid)}' if soort == 'taak' else str(int(tid))), time.time()
     oud = None
     with _lk:
         s = _S.get(k)
@@ -105,7 +106,7 @@ def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False)
         if not s:
             o = _OPEN.get(k)
             begin = o if o and 0 <= nu - o <= STIL else nu
-            s = _S[k] = {'tid': k, 'nummer': nummer, 'start': begin, 'last': nu, 'items': [], 'tijd': None, 'dirty': True, 'fout': ''}
+            s = _S[k] = {'tid': k, 'nid': int(tid), 'soort': soort, 'nummer': nummer, 'start': begin, 'last': nu, 'items': [], 'tijd': None, 'dirty': True, 'fout': ''}
         if nummer:
             s['nummer'] = nummer
         laatste = s['items'][-1] if s['items'] else None
@@ -142,10 +143,11 @@ def _flush(s: dict) -> None:
             ik, inst = A._ik(at), A._instellingen()
             tekst = _tekst(s, ik['name'])
             start = datetime.fromtimestamp(s['start'], timezone.utc).replace(microsecond=0)
-            t = {'id': int(s['tid'])}
-            if not s.get('tijd'):
+            taak = s.get('soort') == 'taak'
+            t = {'id': int(s.get('nid') or s['tid']), **({'soort': 'taak'} if taak else {})}
+            if not s.get('tijd') and not taak:
                 try:
-                    tk = at.req('GET', f"Tickets/{int(s['tid'])}").get('item') or {}
+                    tk = at.req('GET', f"Tickets/{t['id']}").get('item') or {}
                     t['assignedResourceroleID'] = A.rol_van(tk) if tk.get('assignedResourceID') == ik['id'] else None
                     s['nummer'] = s.get('nummer') or tk.get('ticketNumber') or ''
                 except ApiFout:
@@ -361,3 +363,45 @@ def tl_open(c: Ctx, b: dict) -> dict:
 def tl_stand(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     return {'session': stand(b.get('id'))}
+
+
+# ---------------------------------------------------------------- 'Koppel aan ticket' (bovenin de app, optioneel)
+# Kiest de medewerker een ticket, dan komen alle acties in de app die zelf geen ticket hebben (bedrijven, voorraad, Datto,
+# documentatie, Microsoft 365 zonder ticketbalk-keuze, ...) met tekst en tijd in dat ticket. Alleen in het geheugen (per sessie).
+_ACTIEF: dict = {'ticket': None}
+# Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
+KOPPEL = ('bd.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.')
+NIET_KOPPELEN = ('rmm.sessie', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+                 'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys')
+
+
+def actief() -> dict | None:
+    return _ACTIEF.get('ticket')
+
+
+def koppel_actie(naam: str, b: dict, regels: list[str]) -> None:
+    """Server: na een geslaagde actie die niet zelf bij een ticket hoort en niet in ACTIES staat."""
+    t = actief()
+    if not t or naam in ACTIES or not naam.startswith(KOPPEL) or naam.startswith(NIET_KOPPELEN):
+        return
+    if any(b.get(k) for k in ('ticketId', 'ticket_id')):   # actie heeft al een eigen ticket
+        return
+    tekst = _log(regels)
+    if tekst:
+        voeg(int(t['id']), tekst[:1500], nummer=str(t.get('number') or ''), soort='taak' if t.get('soort') == 'taak' else 'ticket')
+
+
+@api('tl.actief.set')
+def tl_actief_set(c: Ctx, b: dict) -> dict:
+    """{ticket: {id, number, title, company} | null}"""
+    t = b.get('ticket')
+    _ACTIEF['ticket'] = {k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'soort', 'project', 'projectId')} if isinstance(t, dict) and t.get('id') else None
+    if _ACTIEF['ticket'] and _ACTIEF['ticket'].get('soort') != 'taak':
+        geopend(int(_ACTIEF['ticket']['id']))
+    return tl_actief(c, {})
+
+
+@api('tl.actief')
+def tl_actief(c: Ctx, b: dict) -> dict:
+    t = actief()
+    return {'ticket': t, 'session': stand(f"taak:{t['id']}" if t and t.get('soort') == 'taak' else t['id']) if t else None}

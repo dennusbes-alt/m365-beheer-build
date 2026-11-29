@@ -431,7 +431,7 @@ function BulkBalk({ ids, users, onKlaar, onLeeg }) {
     await toonKlus(await act('users.bulkonedrive', { ids }, { msg: 'Starten...' }), { kolommen: [['status', 'Status'], ['url', 'OneDrive'], ['gebruikt', 'Gebruikt']], csv: 'onedrive.csv' });
   };
   return (
-    <div className="updbalk">
+    <div className="updbalk bulkbalk">
       <Users size={18} style={{ flex: 'none' }} />
       <div style={{ flex: 1 }}><b>{n} geselecteerd</b></div>
       <Btn s icon={KeyRound} onClick={licenties}>Licenties</Btn>

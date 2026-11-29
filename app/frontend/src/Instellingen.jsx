@@ -1,6 +1,6 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
-import { Bot, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
+import { Bot, LayoutDashboard, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -9,12 +9,13 @@ import { Inrichting, RmmKoppeling } from './ServicedeskL.jsx';
 import { AgendaKoppeling } from './Planning.jsx';
 import { Instellingen as SdInstellingen, KennisLog, MailInstellingen, UrenInstellingen } from './Servicedesk.jsx';
 import { BackupKoppelingen } from './Backup.jsx';
+import { KlantDashboardsInstellen } from './KlantDashboard.jsx';
 import { DmarcKoppeling } from './Dmarc.jsx';
 
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 export default function Instellingen({ klanten }) {
@@ -39,6 +40,7 @@ export default function Instellingen({ klanten }) {
                   : deel === 'mail' ? <MailInstellingen />
                     : deel === 'agenda' ? <AgendaKoppeling />
                       : deel === 'backup' ? <BackupKoppelingen />
+                      : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                         : <DmarcKoppeling />}
         </div>
       </div>

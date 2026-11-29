@@ -697,3 +697,12 @@ th.r, td.r { text-align: right }
 .gtab-rij button { border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; background: none; padding: 7px 11px 9px; font-weight: 700; color: var(--mu); cursor: pointer; display: flex; gap: 7px; align-items: center; white-space: nowrap }
 .gtab-rij button:hover { color: var(--navy) }
 .gtab-rij button.on { border-color: var(--cy); color: var(--navy) }
+
+/* Bulkacties blijven altijd in beeld bij scrollen (alle lijsten met selecteren) */
+.sdq-bulk, .bulkbalk { position: sticky; top: 0; z-index: 12; box-shadow: 0 4px 10px -6px rgba(0, 40, 80, .35) }
+.bulkbalk { background: #fff }
+
+/* 'Koppel aan ticket' bovenin */
+.actief-tk { display: inline-flex; padding: 0 !important; overflow: hidden; background: var(--cy) !important; border-color: var(--cy) !important }
+.actief-tk button { border: 0; background: none; color: #fff; font-weight: 800; padding: 6px 9px; cursor: pointer; display: inline-flex; gap: 5px; align-items: center }
+.actief-tk button + button { border-left: 1px solid rgba(255, 255, 255, .35); padding: 6px 7px }
