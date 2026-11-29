@@ -1,0 +1,215 @@
+"""Meldingen in de app (bel bovenin + bureaubladmelding): alles wat voor jou nu aandacht vraagt, op één plek.
+
+Elke minuut (`meld.lijst`, licht, 25 s hergebruik) per medewerker:
+- To-do voor jou (h_todo).
+- Service call van jou begint binnen 30 minuten (of is net begonnen).
+- Reactie van de klant op een open ticket van jou (TicketNotes van een contactpersoon, laatste 24 uur).
+- Ticket net aan jou toegewezen (laatste 8 uur, door iemand anders).
+- Licenties: nieuwe aanvraag (directie), aanvraag opgepakt / besteld (de aanvrager).
+- Voorraad: product dat jij liet bestellen is besteld of binnen.
+- Ticket dat jij liet wachten op een derde partij of leverancier wacht al 5 werkdagen of langer (even navragen).
+Elke melding heeft een vast id; de interface onthoudt welke je al gezien hebt.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import _zet_auth
+
+log = logging.getLogger('m365beheer')
+_CACHE: dict = {}
+
+
+def _z(d: datetime) -> str:
+    return d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _tijd(s) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(s).replace('Z', '+00:00'))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _servicecalls(at, ik: dict) -> list[dict]:
+    nu = datetime.now(timezone.utc)
+    calls = at.query('ServiceCalls', [{'op': 'gte', 'field': 'startDateTime', 'value': _z(nu - timedelta(minutes=10))},
+                                      {'op': 'lte', 'field': 'startDateTime', 'value': _z(nu + timedelta(minutes=30))}],
+                     ['id', 'startDateTime', 'description', 'isComplete', 'companyID'], 100)
+    calls = [x for x in calls if not x.get('isComplete')]
+    if not calls:
+        return []
+    sct = at.query('ServiceCallTickets', [{'op': 'in', 'field': 'serviceCallID', 'value': [x['id'] for x in calls]}], ['id', 'serviceCallID', 'ticketID'], 200)
+    if not sct:
+        return []
+    res = at.query('ServiceCallTicketResources', [{'op': 'in', 'field': 'serviceCallTicketID', 'value': [x['id'] for x in sct]}], ['serviceCallTicketID', 'resourceID'], 200)
+    mijn = {r['serviceCallTicketID'] for r in res if r.get('resourceID') == ik['id']}
+    per_call = {x['id']: x for x in calls}
+    uit = []
+    for s in sct:
+        if s['id'] not in mijn:
+            continue
+        cl = per_call.get(s['serviceCallID']) or {}
+        st = _tijd(cl.get('startDateTime'))
+        minuten = int((st - nu).total_seconds() // 60) if st else 0
+        uit.append({'id': f"sc-{cl.get('id')}", 'kind': 'servicecall', 'title': 'Service call begint ' + (f'over {minuten} min' if minuten > 0 else 'nu'),
+                    'text': (cl.get('description') or '').split('\n')[0][:140], 'at': st.astimezone().strftime('%H:%M') if st else '',
+                    'ticketId': s.get('ticketID'), 'go': 'mijn', 'urgent': True})
+    return uit
+
+
+def _reacties(at, ik: dict, klaar: set) -> list[dict]:
+    mijn = at.query('Tickets', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}] + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar],
+                    ['id', 'ticketNumber', 'title'], 300)
+    if not mijn:
+        return []
+    per = {t['id']: t for t in mijn}
+    sinds = _z(datetime.now(timezone.utc) - timedelta(hours=24))
+    uit = []
+    for i in range(0, len(mijn), 200):
+        notities = at.query('TicketNotes', [{'op': 'in', 'field': 'ticketID', 'value': [t['id'] for t in mijn[i:i + 200]]},
+                                            {'op': 'gte', 'field': 'createDateTime', 'value': sinds}, {'op': 'exist', 'field': 'createdByContactID'}],
+                            ['id', 'ticketID', 'title', 'description', 'createDateTime', 'createdByContactID'], 200)
+        for n in notities:
+            t = per.get(n.get('ticketID')) or {}
+            d = _tijd(n.get('createDateTime'))
+            uit.append({'id': f"rc-{n['id']}", 'kind': 'reactie', 'title': f"Reactie van de klant op {t.get('ticketNumber', '')}",
+                        'text': f"{t.get('title', '')}: {(n.get('description') or n.get('title') or '').strip()[:140]}", 'at': d.astimezone().strftime('%d-%m %H:%M') if d else '',
+                        'ticketId': n.get('ticketID'), 'go': 'mijn'})
+    return uit
+
+
+def _toegewezen(at, ik: dict, klaar: set) -> list[dict]:
+    sinds = _z(datetime.now(timezone.utc) - timedelta(hours=8))
+    r = at.query('Tickets', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}, {'op': 'gte', 'field': 'lastActivityDate', 'value': sinds}]
+                 + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id', 'ticketNumber', 'title', 'createDate', 'lastActivityDate', 'creatorResourceID'], 50)
+    # Alleen tickets die je niet zelf hebt aangemaakt (anders is het geen nieuws)
+    return [{'id': f"tk-{t['id']}", 'kind': 'ticket', 'title': f"Ticket {t.get('ticketNumber', '')} staat op jouw naam", 'text': t.get('title') or '',
+             'at': '', 'ticketId': t['id'], 'go': 'mijn'} for t in r if t.get('creatorResourceID') != ik['id']]
+
+
+def _licenties(c: Ctx, mail: str) -> list[dict]:
+    from .h_licenties import alle
+    from .rechten import is_directie
+    uit, dir_ = [], is_directie(c.staat)
+    grens = datetime.now().timestamp() - 7 * 86400
+    for x in alle():
+        wat = f"{x['qty']:+d} {x['product']} voor {x.get('company') or 'een klant'}"
+        if dir_ and x.get('status') == 'open':
+            uit.append({'id': f"lic-open-{x['id']}", 'kind': 'licentie', 'title': 'Licentie aangevraagd: oppakken?', 'text': f"{wat} (door {x.get('by')})",
+                        'at': x.get('at', '')[11:], 'go': 'licenties', 'requestId': x['id'], 'urgent': True})
+        if x.get('byMail') == mail and x.get('status') == 'opgepakt' and x.get('pickedMail') != mail:
+            uit.append({'id': f"lic-op-{x['id']}", 'kind': 'licentie', 'title': f"{x.get('pickedBy')} heeft je licentieaanvraag opgepakt", 'text': wat,
+                        'at': (x.get('pickedAt') or '')[11:], 'go': 'mijn' if x.get('ticketId') else 'licenties', 'ticketId': x.get('ticketId'), 'requestId': x['id']})
+        if x.get('byMail') == mail and x.get('status') == 'afgerond' and (x.get('doneTs') or 0) > grens and x.get('doneMail') != mail:
+            uit.append({'id': f"lic-af-{x['id']}", 'kind': 'licentie', 'title': 'Licentie ' + ('besteld' if x['qty'] > 0 else 'afgezegd') + f" door {x.get('doneBy')}",
+                        'text': wat + ((f" · maak nu {x['newUser'].get('given', '')} {x['newUser'].get('sur', '')} aan in ticket {x.get('ticketNumber', '')}" if x.get('newUser') and not x.get('userCreated')
+                                        else f" · ticket {x['ticketNumber']} kan weer verder") if x.get('ticketNumber') else ''), 'at': (x.get('doneAt') or '')[11:],
+                        'ticketId': x.get('ticketId'), 'requestId': x['id'], 'go': 'mijn' if x.get('ticketId') else 'licenties', 'urgent': bool(x.get('newUser'))})
+    return uit
+
+
+def _voorraad(naam: str) -> list[dict]:
+    from .h_voorraad import _stand
+    uit = []
+    grens = (datetime.now() - timedelta(days=3)).isoformat(timespec='minutes')
+    for o in _stand()['orders']:
+        if o.get('by') != naam:
+            continue
+        wat = f"{o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}"
+        if o.get('status') == 'besteld' and (o.get('orderedAt') or o.get('at') or '') >= grens:
+            uit.append({'id': f"vr-besteld-{o['id']}", 'kind': 'voorraad', 'title': 'Je bestelling is besteld', 'text': wat + (f" (ticket {o['ticketNumber']})" if o.get('ticketNumber') else ''),
+                        'at': '', 'go': 'voorraad'})
+        if o.get('status') == 'binnen' and (o.get('receivedAt') or '') >= grens and o.get('receivedBy') != naam:
+            uit.append({'id': f"vr-binnen-{o['id']}", 'kind': 'voorraad', 'title': 'Je bestelling is binnen', 'text': wat + (f" · staat op ticket {o['ticketNumber']}" if o.get('ticketNumber') else ''),
+                        'at': (o.get('receivedAt') or '')[11:16], 'ticketId': o.get('ticketId'), 'go': 'mijn' if o.get('ticketId') else 'voorraad'})
+    return uit
+
+
+def _wachten(naam: str) -> list[dict]:
+    from .h_wachten import SOORTEN, _stand
+    uit = []
+    for tid, w in _stand().items():
+        if w.get('by') != naam or w.get('soort') == 'collega':
+            continue
+        try:
+            sinds = datetime.strptime(w['at'], '%d-%m-%Y %H:%M')
+        except (KeyError, ValueError):
+            continue
+        werkdagen = sum(1 for i in range((datetime.now() - sinds).days) if (sinds + timedelta(days=i + 1)).weekday() < 5)
+        if werkdagen >= 5:
+            uit.append({'id': f"wacht-{tid}-{datetime.now():%Y%W}", 'kind': 'wachten', 'title': f"Ticket wacht al {werkdagen} werkdagen",
+                        'text': f"{SOORTEN.get(w['soort'], ('Wachten',))[0]}" + (f": {w['reden']}" if w.get('reden') else '') + '. Even navragen?',
+                        'at': w['at'][:5], 'ticketId': int(tid), 'go': 'mijn'})
+    return uit
+
+
+@api('meld.lijst')
+def meld_lijst(c: Ctx, b: dict) -> dict:
+    from . import h_autotask as A
+    from .h_mail import afzender
+    _zet_auth(c)
+    if A._sleutel() is None:
+        return {'items': []}
+    from .h_reactiemail import start as _reactiemail
+    _reactiemail()   # klantreacties -> e-mail aan de behandelaar (op de achtergrond, eens per 2 minuten)
+    item = _CACHE.get('lijst')
+    if item and time.time() - item[0] < 25:
+        return item[1]
+    at = A._at()
+    try:
+        ik = A._ik(at)
+    except ApiFout:
+        return {'items': []}
+    mail = afzender(c.staat)
+    klaar = A._klaar(at, 'Tickets')
+
+    def veilig(fn, *a):
+        try:
+            return fn(*a)
+        except Exception as e:  # noqa: BLE001 - één bron die faalt mag de rest niet tegenhouden
+            log.info('Meldingen (%s): %s', getattr(fn, '__name__', fn), str(e)[:160])
+            return []
+
+    def todos():
+        from .h_todo import todo_melding
+        return [{'id': f"todo-{x['id']}", 'kind': 'todo', 'title': f"To-do voor jou{(' van ' + x['by']) if x.get('by') else ''}", 'text': x['text'], 'at': '',
+                 'go': 'todo', 'urgent': True} for x in todo_melding(c, {}).get('todos', [])]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        delen = [ex.submit(veilig, todos), ex.submit(veilig, _servicecalls, at, ik), ex.submit(veilig, _reacties, at, ik, klaar),
+                 ex.submit(veilig, _toegewezen, at, ik, klaar)]
+        items = [x for f in delen for x in f.result()]
+    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name'])
+    volgorde = {'servicecall': 0, 'todo': 1, 'licentie': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
+    uit = {'items': items}
+    _CACHE['lijst'] = (time.time(), uit)
+    return uit
+
+
+def vergeet() -> None:
+    _CACHE.clear()
+
+
+# ---------------------------------------------------------------- gelezen (lokaal bewaard: de app draait elke keer op een andere poort,
+# dus localStorage van de webweergave is na een herstart leeg)
+@api('meld.gezien')
+def meld_gezien(c: Ctx, b: dict) -> dict:
+    """{ids?: [...]} toevoegen; geeft altijd de bewaarde gelezen ids terug (max. 1000, nieuwste)."""
+    from . import lokaal
+    from .h_mail import afzender
+    sleutel = (afzender(c.staat) or 'anoniem').lower()
+    d = lokaal.lees('meldingen-gezien.json', {}) or {}
+    lijst = list(d.get(sleutel) or [])
+    nieuw = [str(i) for i in (b.get('ids') or []) if str(i) not in lijst]
+    if nieuw:
+        lijst = (lijst + nieuw)[-1000:]
+        d[sleutel] = lijst
+        lokaal.schrijf('meldingen-gezien.json', d)
+    return {'ids': lijst}

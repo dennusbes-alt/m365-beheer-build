@@ -1,0 +1,362 @@
+"""Licentieaanvragen (Pax8-abonnementen, geen voorraad): een medewerker vraagt vanuit een ticket +N of -N licenties aan
+(bijv. nieuwe gebruiker, of uit dienst). Alleen de directie (rechten.DIRECTIE) bestelt in Pax8, pakt een aanvraag op en rondt hem af.
+
+- Aanvragen (`lic.aanvragen`): komt op de lijst (gedeeld 'licentie-aanvragen'); bij +N gaat het ticket op 'Wachten op collega'
+  (h_wachten) met een notitie. De directie krijgt een melding (h_meldingen).
+- Oppakken (`lic.oppakken`): notitie op het ticket "opgepakt door ..."; de aanvrager krijgt een melding.
+- Afronden (`lic.afronden`): kies het contract (standaard het standaard-servicedeskcontract van de klant) en de dienst (Service) of
+  het pakket (Service Bundle), eventueel een nieuwe dienst met alleen naam en prijs. Het aantal gaat via ContractServiceAdjustments /
+  ContractServiceBundleAdjustments (+N of -N vanaf vandaag). Notitie op het ticket, ticket hervat, de aanvrager krijgt een melding.
+NIET getest met een echte Autotask: de veldnamen
+van de bundel-aanpassing. Een nieuwe ContractService begint met 0 eenheden (gezien in Autotask, v2.50).
+"""
+from __future__ import annotations
+
+import json
+import re
+import logging
+import threading
+import uuid
+from datetime import datetime, timezone
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import is_directie
+
+log = logging.getLogger('m365beheer')
+_lock = threading.Lock()
+MELDING = 'Licenties bestellen en afronden doet de directie.'
+
+
+def _stand(vers: bool = False) -> list:
+    w = GEDEELD.lees_raw('licentie-aanvragen', 0 if vers else 30)
+    try:
+        return json.loads(w) if w else []
+    except ValueError:
+        return []
+
+
+def _bewaar(lijst: list) -> None:
+    # afgeronde aanvragen 60 dagen bewaren (voor meldingen en terugzoeken)
+    grens = datetime.now().timestamp() - 60 * 86400
+    lijst = [x for x in lijst if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
+    GEDEELD.schrijf_raw('licentie-aanvragen', json.dumps(lijst))
+
+
+def _mail(c: Ctx) -> str:
+    from .h_mail import afzender
+    return afzender(c.staat)
+
+
+def open_aanvragen() -> list:
+    return [x for x in _stand() if x.get('status') in ('open', 'opgepakt')]
+
+
+def alle() -> list:
+    return _stand()
+
+
+def _eis(c: Ctx) -> None:
+    if not is_directie(c.staat):
+        raise ApiFout(MELDING)
+
+
+def _iso_nu() -> str:
+    return datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+@api('lic.lijst')
+def lic_lijst(c: Ctx, b: dict) -> dict:
+    """Iedereen: alle open en opgepakte aanvragen (met wie) en de eigen afgeronde; directie: alles (laatste 30 dagen)."""
+    _zet_auth(c)
+    ik = _mail(c)
+    grens = datetime.now().timestamp() - 30 * 86400
+    lijst = [x for x in _stand(bool(b.get('fresh'))) if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
+    if not is_directie(c.staat):   # iedereen ziet wat open staat en wie het al oppakt; afgeronde alleen de eigen aanvragen
+        lijst = [x for x in lijst if x.get('status') != 'afgerond' or x.get('byMail') == ik]
+    lijst.sort(key=lambda x: ({'open': 0, 'opgepakt': 1}.get(x.get('status'), 2), x.get('at') or ''))
+    return {'requests': lijst, 'canOrder': is_directie(c.staat), 'me': ik}
+
+
+@api('lic.aanvragen')
+def lic_aanvragen(c: Ctx, b: dict) -> dict:
+    """{ticketId?, ticketNumber?, companyId, companyName, product, qty (+N of -N), note}."""
+    from . import h_autotask as A
+    from .h_wachten import wacht
+    _zet_auth(c)
+    product = str(b.get('product') or '').strip()
+    try:
+        qty = int(b.get('qty') or 0)
+    except (TypeError, ValueError):
+        qty = 0
+    if not product:
+        raise ApiFout('Vul in welke licentie het is (bijv. Microsoft 365 Business Premium).')
+    if qty == 0 or abs(qty) > 500:
+        raise ApiFout('Vul het aantal in: bijv. 1 (erbij) of -1 (eraf).')
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies de klant.')
+    at = A._at()
+    ik = A._ik(at)
+    o = {'id': uuid.uuid4().hex[:10], 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'byMail': _mail(c), 'byId': ik['id'],
+         'companyId': int(b['companyId']), 'company': str(b.get('companyName') or '')[:100], 'product': product[:150], 'qty': qty,
+         'note': str(b.get('note') or '').strip()[:500], 'ticketId': int(b['ticketId']) if b.get('ticketId') else None,
+         'ticketNumber': str(b.get('ticketNumber') or ''), 'status': 'open'}
+    nu_ = b.get('newUser')
+    if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
+        o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
+    with _lock:
+        lijst = _stand(True)
+        lijst.append(o)
+        _bewaar(lijst)
+    tekst = f"Licentieaanvraag: {qty:+d} {product} voor {o['company']} (aangevraagd door {ik['name']})." + (f"\nOpmerking: {o['note']}" if o['note'] else '')
+    wacht_fout = ''
+    if o['ticketId']:
+        inst = A._instellingen()
+        try:
+            if qty > 0:   # nieuwe licentie: medewerker wacht op de bestelling
+                wacht(at, o['ticketId'], 'collega', tekst, ik, inst)
+            else:
+                A._notitie(at, o['ticketId'], f"Licentieaanvraag {qty:+d} - {ik['name']}", tekst, inst)
+        except ApiFout as e:
+            wacht_fout = str(e)
+    c.L(f"Licentie aangevraagd: {qty:+d} {product} ({o['company']}).")
+    return {'request': o, 'waitError': wacht_fout}
+
+
+def voor_tickets() -> dict:
+    """{ticketId: laatste aanvraag} voor de ticketlijst en het ticketvenster (iedereen ziet of hij al wordt opgepakt en door wie)."""
+    uit = {}
+    for x in sorted(_stand(), key=lambda x: x.get('at') or ''):
+        if x.get('ticketId'):
+            uit[int(x['ticketId'])] = {'id': x['id'], 'status': x.get('status'), 'product': x.get('product'), 'qty': x.get('qty'), 'by': x.get('by'),
+                                       'pickedBy': x.get('pickedBy') or '', 'pickedAt': x.get('pickedAt') or '', 'doneBy': x.get('doneBy') or '',
+                                       'doneAt': x.get('doneAt') or '', 'newUser': x.get('newUser'), 'userCreated': bool(x.get('userCreated'))}
+    return uit
+
+
+@api('lic.gebruiker.klaar')
+def lic_gebruiker_klaar(c: Ctx, b: dict) -> dict:
+    """{id}: de nieuwe gebruiker na de bestelling is aangemaakt (de knop 'Gebruiker aanmaken' verdwijnt)."""
+    _zet_auth(c)
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, str(b.get('id')))
+        o['userCreated'] = True
+        _bewaar(lijst)
+    return {}
+
+
+def _zoek(lijst: list, rid: str) -> dict:
+    o = next((x for x in lijst if x['id'] == rid), None)
+    if not o:
+        raise ApiFout('Deze aanvraag bestaat niet meer.')
+    return o
+
+
+@api('lic.oppakken')
+def lic_oppakken(c: Ctx, b: dict) -> dict:
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    ik = A._ik(at)
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, str(b.get('id')))
+        if o['status'] == 'afgerond':
+            raise ApiFout('Deze aanvraag is al afgerond.')
+        if o['status'] == 'opgepakt' and o.get('pickedMail') != _mail(c) and not b.get('force'):
+            raise ApiFout(f"{o.get('pickedBy')} heeft deze aanvraag al opgepakt.")
+        o.update(status='opgepakt', pickedBy=ik['name'], pickedMail=_mail(c), pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
+        _bewaar(lijst)
+    if o.get('ticketId'):
+        try:
+            A._notitie(at, o['ticketId'], f"Licentieaanvraag opgepakt - {ik['name']}",
+                       f"{ik['name']} heeft de licentieaanvraag ({o['qty']:+d} {o['product']}) opgepakt en bestelt/verwerkt hem in Pax8.", A._instellingen())
+        except ApiFout as e:
+            log.info('Notitie licentie oppakken: %s', e)
+    c.L(f"Licentieaanvraag opgepakt: {o['qty']:+d} {o['product']} ({o['company']}).")
+    return {'request': o}
+
+
+@api('lic.opties')
+def lic_opties(c: Ctx, b: dict) -> dict:
+    """Contracten van de klant (standaard eerst) met de diensten en pakketten die er echt op staan (naam, prijs, huidig aantal,
+    inhoud van het pakket), alle actieve diensten en pakketten, en een voorstel: de dienst die het best bij de aangevraagde
+    licentie past (licenties zijn losse services naast het pakket)."""
+    from . import h_autotask as A
+    from .h_bedrijf import _eenheden
+    from .h_contracten import _actief
+    from .h_management import _in
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    company = int(b['companyId'])
+    from concurrent.futures import ThreadPoolExecutor
+
+    def bundels():   # alleen de pakketten van Justdata: Basis, Extra Veilig, Extra Veilig++ (ontbrekende worden aangemaakt)
+        from .h_prijzen import pakketten
+        return [{'id': x['id'], 'name': x['name'], 'unitPrice': x.get('price')} for x in pakketten(at)]
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_con = ex.submit(at.query, 'Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
+                          ['id', 'contractName', 'isDefaultContract', 'contractType', 'endDate'], 100)
+        f_srv = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 2000, 2000)
+        f_bun = ex.submit(bundels)
+        contracten, diensten, pakketten = f_con.result(), f_srv.result(), f_bun.result()
+    contracten.sort(key=lambda x: (not x.get('isDefaultContract'), str(x.get('contractName') or '')))
+    cid = int(b['contractId']) if b.get('contractId') else (contracten[0]['id'] if contracten else None)
+    op_contract = {'services': [], 'bundles': []}
+    if cid:
+        try:
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                fs = ex.submit(at.query, 'ContractServices', [{'op': 'eq', 'field': 'contractID', 'value': cid}], None, 500)
+                fb = ex.submit(at.query, 'ContractServiceBundles', [{'op': 'eq', 'field': 'contractID', 'value': cid}], None, 500)
+                fu = ex.submit(_eenheden, at, cid)
+                cs, cb, eenheden = fs.result(), fb.result(), fu.result()
+            snamen = {x['id']: x.get('name') or '' for x in _in(at, 'Services', {x.get('serviceID') for x in cs} - {None}, ['id', 'name'])}
+            bnamen = {x['id']: x.get('name') or '' for x in _in(at, 'ServiceBundles', {x.get('serviceBundleID') for x in cb} - {None}, ['id', 'name'])}
+            inhoud = {}
+            if cb:
+                try:
+                    for x in at.query('ServiceBundleServices', [{'op': 'in', 'field': 'serviceBundleID', 'value': [y['serviceBundleID'] for y in cb]}], ['serviceBundleID', 'serviceID'], 500):
+                        inhoud.setdefault(x['serviceBundleID'], []).append(x['serviceID'])
+                    alle_ids = {i for v in inhoud.values() for i in v} - set(snamen)
+                    snamen.update({x['id']: x.get('name') or '' for x in _in(at, 'Services', alle_ids, ['id', 'name'])})
+                except ApiFout as e:
+                    log.info('Inhoud pakketten: %s', e)
+            prijs = lambda x: x.get('adjustedPrice') if x.get('adjustedPrice') is not None else x.get('unitPrice')  # noqa: E731
+            op_contract['services'] = [{'id': x['serviceID'], 'name': snamen.get(x['serviceID']) or f"Dienst {x['serviceID']}", 'price': prijs(x),
+                                        'units': eenheden.get(('s', x['serviceID']))} for x in cs if x.get('serviceID')]
+            op_contract['bundles'] = [{'id': x['serviceBundleID'], 'name': bnamen.get(x['serviceBundleID']) or f"Pakket {x['serviceBundleID']}", 'price': prijs(x),
+                                       'units': eenheden.get(('b', x['serviceBundleID'])),
+                                       'contains': [snamen.get(i, '') for i in inhoud.get(x['serviceBundleID'], []) if snamen.get(i)]} for x in cb if x.get('serviceBundleID')]
+        except ApiFout as e:
+            log.info('Diensten op contract %s: %s', cid, e)
+    # voorstel: de dienst waarvan de naam het best bij de licentie past (eerst wat al op het contract staat)
+    o = next((x for x in _stand() if x.get('id') == b.get('requestId')), None) if b.get('requestId') else None
+    product = str(b.get('product') or (o or {}).get('product') or '')
+    weg = {'microsoft', '365', 'm365', 'office', 'per', 'licentie', 'license', 'jaarcommitment', 'maandelijks', 'opzegbaar', 'gebruiker', 'user', 'de', 'het', 'een'}
+    woorden = lambda t: {w for w in re.findall(r'[a-z0-9]+', t.lower()) if w not in weg}  # noqa: E731
+    doel = woorden(product)
+    voorstel = None
+    if doel:
+        def score(n):
+            w = woorden(n)
+            return len(doel & w) / max(len(doel), 1) if w else 0
+        kandidaten = [(score(x['name']) + 0.2, 'service', x['id']) for x in op_contract['services']] + \
+                     [(score(x.get('name') or ''), 'service', x['id']) for x in diensten]
+        kandidaten = [k for k in kandidaten if k[0] >= 0.99 or (k[0] - 0.2 >= 0.99)]
+        if kandidaten:
+            beste = max(kandidaten, key=lambda k: k[0])
+            voorstel = {'kind': beste[1], 'itemId': beste[2]}
+    return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
+            'contractId': cid, 'onContract': op_contract, 'suggest': voorstel,
+            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in diensten], key=lambda x: x['name'].lower()),
+            'bundles': [{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in pakketten]}   # volgorde Basis, Extra Veilig, Extra Veilig++
+
+
+def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:
+    from .h_prijzen import _dienst
+    sid = _dienst(at, {'name': naam, 'price': prijs, 'unit': 'licentie'}, {})
+    if kost:
+        try:
+            at.req('PATCH', 'Services', {'id': sid, 'unitCost': kost})
+        except ApiFout as e:
+            log.info('Inkoopprijs dienst %s: %s', naam, e)
+    return sid
+
+
+def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
+    """+N/-N eenheden van een dienst of pakket op het contract (vanaf vandaag). Staat hij er nog niet op, dan erbij (bij +N)."""
+    from .h_contracten import _post_kind
+    if soort == 'bundle':
+        ent, veld, kind, aanp = 'ContractServiceBundles', 'serviceBundleID', 'ServiceBundles', 'ContractServiceBundleAdjustments'
+        prijs = (at.req('GET', f'ServiceBundles/{item}').get('item') or {}).get('unitPrice')
+    else:
+        ent, veld, kind, aanp = 'ContractServices', 'serviceID', 'Services', 'ContractServiceAdjustments'
+        prijs = (at.req('GET', f'Services/{item}').get('item') or {}).get('unitPrice')
+    bestaat = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': cid}, {'op': 'eq', 'field': veld, 'value': item}], ['id'], 1)
+    wijziging = qty
+    if not bestaat:
+        if qty < 0:
+            raise ApiFout('Deze dienst of dit pakket staat niet op het contract; er kan dus niets af.')
+        body = {'contractID': cid, veld: item}
+        if prijs is not None:
+            body['adjustedPrice' if soort != 'bundle' else 'adjustedPrice'] = prijs
+        _post_kind(at, 'Contracts', cid, kind, ent, body)   # een nieuwe regel begint in Autotask met 0 eenheden: het hele aantal erbij
+    if wijziging:
+        at.req('POST', aanp, {'contractID': cid, veld: item, 'effectiveDate': _iso_nu(), 'unitChange': wijziging,
+                              **({'adjustedUnitPrice': prijs} if prijs is not None else {})})
+    return 'toegevoegd aan het contract' if not bestaat else 'aantal aangepast'
+
+
+@api('lic.afronden')
+def lic_afronden(c: Ctx, b: dict) -> dict:
+    """{id, contractId, kind: service|bundle|none, itemId?, newService?: {name, price, cost}, qty, note}."""
+    from . import h_autotask as A
+    from .h_wachten import hervat, soort_van
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    ik, inst = A._ik(at), A._instellingen()
+    lijst = _stand(True)
+    o = _zoek(lijst, str(b.get('id')))
+    if o['status'] == 'afgerond':
+        raise ApiFout('Deze aanvraag is al afgerond.')
+    qty = int(b.get('qty') or o['qty'])
+    soort = str(b.get('kind') or 'service')
+    regel = ''
+    if soort != 'none':
+        if not b.get('contractId'):
+            raise ApiFout('Kies het contract.')
+        cid = int(b['contractId'])
+        nieuw = b.get('newService') or None
+        if soort == 'service' and nieuw:
+            naam = str(nieuw.get('name') or '').strip()
+            if not naam:
+                raise ApiFout('Vul de naam van de nieuwe dienst in.')
+            item = _nieuwe_dienst(at, naam[:150], float(nieuw.get('price') or 0), float(nieuw.get('cost') or 0))
+        elif b.get('itemId'):
+            item = int(b['itemId'])
+        else:
+            raise ApiFout('Kies de dienst of het pakket.')
+        wat = contract_aanpassen(at, cid, soort, item, qty)
+        naam_item = (at.req('GET', f"{'ServiceBundles' if soort == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+        con = (at.req('GET', f'Contracts/{cid}').get('item') or {}).get('contractName') or str(cid)
+        regel = f"{qty:+d} {naam_item} op contract '{con}' ({wat}, vanaf vandaag)."
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, str(b.get('id')))
+        o.update(status='afgerond', doneBy=ik['name'], doneMail=_mail(c), doneAt=datetime.now().strftime('%Y-%m-%d %H:%M'),
+                 doneTs=datetime.now().timestamp(), result=regel or 'Afgerond zonder contractwijziging.', pickedBy=o.get('pickedBy') or ik['name'])
+        _bewaar(lijst)
+    hervat_label = ''
+    if o.get('ticketId'):
+        notitie = (f"Licentie {'besteld' if o['qty'] > 0 else 'afgezegd'} in Pax8 en verwerkt door {ik['name']}: {o['qty']:+d} {o['product']}."
+                   + (f"\nContract: {regel}" if regel else '') + (f"\n{str(b.get('note')).strip()}" if b.get('note') else ''))
+        try:
+            t = at.req('GET', f"Tickets/{o['ticketId']}").get('item') or {}
+            if soort_van(at, t.get('status')) == 'collega':
+                hervat_label = hervat(at, o['ticketId'], notitie + '\nHet ticket kan weer verder (bijv. de gebruiker aanmaken).', ik, inst)
+            else:
+                A._notitie(at, o['ticketId'], f"Licentie verwerkt - {ik['name']}", notitie, inst)
+        except ApiFout as e:
+            log.info('Ticket bij licentie afronden: %s', e)
+    c.L(f"Licentieaanvraag afgerond: {o['qty']:+d} {o['product']} ({o['company']})" + (f"; {regel}" if regel else '') + '.')
+    return {'request': o, 'resumed': hervat_label}
+
+
+@api('lic.weg')
+def lic_weg(c: Ctx, b: dict) -> dict:
+    """Aanvraag intrekken (aanvrager zelf of directie)."""
+    _zet_auth(c)
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, str(b.get('id')))
+        if o.get('byMail') != _mail(c) and not is_directie(c.staat):
+            raise ApiFout('Alleen de aanvrager of de directie kan deze aanvraag intrekken.')
+        lijst = [x for x in lijst if x['id'] != o['id']]
+        _bewaar(lijst)
+    c.L(f"Licentieaanvraag ingetrokken: {o['qty']:+d} {o['product']}.")
+    return {}

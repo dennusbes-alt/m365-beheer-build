@@ -1,0 +1,167 @@
+// To-do's (Autotask ToDos): terugbelverzoeken en losse vragen zonder ticket voor een collega (bijv. directie).
+// Aanmaken stuurt de ontvanger een e-mail met een knop 'Afgehandeld' (zonder inloggen) en boekt de tijd intern onder Justdata.
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, openModal, toast } from './overlays.jsx';
+import { Btn, Card, Chip, Loading } from './ui.jsx';
+
+const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+const lokaal = (d) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
+
+// Nieuwe to-do (ook vanuit een ticket: {ticketId, ticketNumber, companyId, companyName})
+export async function nieuweTodo(vooraf = {}) {
+  const r = await openModal((close) => <NieuweTodo vooraf={vooraf} close={close} />);
+  if (!r) return false;
+  const x = await act('sd.todo.nieuw', r, { msg: 'To-do aanmaken, e-mail versturen en tijd boeken...' });
+  if (!x) return false;
+  const geboekt = x.minutes ? ` ${x.minutes} min intern geboekt.` : '';
+  toast(x.mail ? `To-do aangemaakt.${geboekt} ${x.mail}` : `To-do aangemaakt en per e-mail doorgegeven.${geboekt}`, x.mail ? 'e' : 'g');
+  return true;
+}
+
+function NieuweTodo({ vooraf, close }) {
+  const [o, setO] = useState(null);
+  const [v, setV] = useState({ for: '', kind: 'bellen', caller: '', phone: '', text: '', when: lokaal(new Date()) });
+  const [bedrijf, setBedrijf] = useState(vooraf.companyId != null ? { id: vooraf.companyId, name: vooraf.companyName || '' } : null);
+  const [zoek, setZoek] = useState('');
+  const [gevonden, setGevonden] = useState(null);
+  const [contacten, setContacten] = useState(null);
+  const [contact, setContact] = useState(null);
+  const tZoek = useRef(null);
+  useEffect(() => { api('sd.todo.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message })); }, []);
+  useEffect(() => {
+    if (!bedrijf) { setContacten(null); return; }
+    api('at.contacten', { companyId: bedrijf.id, companyName: bedrijf.name }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => setContacten([]));
+  }, [bedrijf]);
+  const zoeken = (q) => {
+    setZoek(q); clearTimeout(tZoek.current);
+    if (q.trim().length < 2) { setGevonden(null); return; }
+    tZoek.current = setTimeout(() => api('sd.bedrijven', { q }, { quiet: true }).then((r) => setGevonden(r.companies)).catch(() => {}), 300);
+  };
+  const kiesContact = (id) => {
+    const c = (contacten || []).find((x) => String(x.id) === id) || null;
+    setContact(c);
+    if (c) setV((w) => ({ ...w, caller: w.caller || c.name, phone: w.phone || c.phone }));
+  };
+  const zet = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const kan = o && !o.error && v.for && (v.text.trim() || v.caller.trim());
+  const opslaan = () => close({ ...v, for: Number(v.for), when: new Date(v.when).toISOString(), started: o.started,
+    companyId: bedrijf ? bedrijf.id : null, companyName: bedrijf ? bedrijf.name : '', contactId: contact ? contact.id : null,
+    ticketId: vooraf.ticketId || null, ticketNumber: vooraf.ticketNumber || '' });
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ListTodo size={18} />Nieuwe to-do</h3>
+      {vooraf.ticketNumber && <div className="hint" style={{ marginTop: 0 }}><Ticket size={13} /> Bij ticket {vooraf.ticketNumber}</div>}
+      {!o ? <Loading text="Collega's ophalen..." /> : o.error ? <Msg kind="warn">{o.error}</Msg> : <>
+        <label className="f">Voor wie</label>
+        <select value={v.for} onChange={zet('for')} autoFocus>
+          <option value="" disabled>Kies een collega</option>
+          {o.resources.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <label className="f">Soort</label>
+        <div className="btns" style={{ margin: 0 }}>
+          <Btn s v={v.kind === 'bellen' ? 'p' : ''} icon={Phone} onClick={() => setV({ ...v, kind: 'bellen' })}>Terugbelverzoek</Btn>
+          <Btn s v={v.kind === 'vraag' ? 'p' : ''} icon={ListTodo} onClick={() => setV({ ...v, kind: 'vraag' })}>Vraag / overig</Btn>
+        </div>
+        <label className="f">Klant (optioneel)</label>
+        {bedrijf ? (
+          <div className="li on" style={{ cursor: 'default' }}><span className="m"><b>{bedrijf.name}</b></span>
+            {!vooraf.companyId && <Btn s onClick={() => { setBedrijf(null); setContact(null); }}>Wijzigen</Btn>}</div>
+        ) : (<>
+          <div style={{ position: 'relative' }}>
+            <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--mu)' }} />
+            <input value={zoek} onChange={(e) => zoeken(e.target.value)} placeholder="Zoek klant (leeg = intern, Justdata)" style={{ paddingLeft: 32, width: '100%' }} />
+          </div>
+          {gevonden && <div className="list" style={{ maxHeight: 160 }}>
+            {gevonden.map((b) => <div key={b.id} className="li" onClick={() => { setBedrijf(b); setGevonden(null); setZoek(''); }}><span className="m"><b>{b.name}</b></span></div>)}
+            {!gevonden.length && <div className="li empty">Niets gevonden.</div>}
+          </div>}
+        </>)}
+        {bedrijf && <>
+          <label className="f">Contactpersoon (optioneel)</label>
+          {!contacten ? <Loading text="Contactpersonen ophalen..." /> : (
+            <select value={contact ? String(contact.id) : ''} onChange={(e) => kiesContact(e.target.value)}>
+              <option value="">Geen / onbekend</option>
+              {contacten.map((c) => <option key={c.id} value={String(c.id)}>{c.name}{c.phone ? ` (${c.phone})` : ''}</option>)}
+            </select>)}
+        </>}
+        <div className="btns" style={{ margin: 0, gap: 10 }}>
+          <div style={{ flex: 1 }}><label className="f">{v.kind === 'bellen' ? 'Wie terugbellen' : 'Van wie'}</label><input value={v.caller} onChange={zet('caller')} placeholder="Naam" style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1 }}><label className="f">Telefoonnummer</label><input value={v.phone} onChange={zet('phone')} placeholder="06..." style={{ width: '100%' }} /></div>
+        </div>
+        <label className="f">Waar gaat het over</label>
+        <textarea value={v.text} onChange={zet('text')} rows={4} placeholder="Bijv. vraag over de offerte, wil graag vandaag nog gebeld worden" style={{ width: '100%' }} />
+        <label className="f">Wanneer</label>
+        <input type="datetime-local" value={v.when} onChange={zet('when')} />
+        <div className="hint">{o.resources.find((r) => String(r.id) === String(v.for))?.name || 'De collega'} krijgt een e-mail met een knop Afgehandeld (zonder inloggen). De tijd vanaf het openen van dit venster wordt intern onder Justdata geboekt.</div>
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button><button className="btn p" disabled={!kan} onClick={opslaan}>To-do aanmaken</button></div>
+    </>);
+}
+
+async function afhandelen(t) {
+  const note = await openModal((close) => <Afhandelen t={t} close={close} />);
+  if (note == null) return false;
+  if (!await act('sd.todo.klaar', { id: t.id, note }, { msg: 'To-do afsluiten in Autotask...' })) return false;
+  toast('To-do afgehandeld.', 'g');
+  return true;
+}
+
+function Afhandelen({ t, close }) {
+  const [n, setN] = useState('');
+  return (
+    <>
+      <h3>To-do afhandelen</h3>
+      <div className="hint" style={{ marginTop: 0, whiteSpace: 'pre-line' }}>{t.text.split('\n\nAangemaakt door')[0]}</div>
+      <label className="f">Notitie (optioneel)</label>
+      <textarea value={n} onChange={(e) => setN(e.target.value)} rows={3} placeholder="Bijv. teruggebeld, offerte wordt aangepast" style={{ width: '100%' }} autoFocus />
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button><button className="btn p" onClick={() => close(n)}>Afgehandeld</button></div>
+    </>);
+}
+
+function Kaart({ t, mijn, onKlaar }) {
+  const [kop, ...rest] = t.text.split('\n\nAangemaakt door')[0].split('\n');
+  const c = t.contact || {};
+  return (
+    <div className="li" style={{ cursor: 'default', alignItems: 'flex-start' }}>
+      <span className="m">
+        <b>{kop}</b>
+        {rest.length > 0 && <div style={{ whiteSpace: 'pre-line', marginTop: 2 }}>{rest.join('\n')}</div>}
+        <div className="hint" style={{ margin: '4px 0 0' }}>
+          {mijn ? `Van ${t.byName || 'onbekend'}` : `Voor ${t.forName}`} Â· {tijd(t.start)}{t.company ? ` Â· ${t.company}` : ''}
+          {c.name ? ` Â· ${c.name}` : ''}{c.mobile || c.phone ? ` Â· ${c.mobile || c.phone}` : ''}
+        </div>
+      </span>
+      <span className="btns" style={{ margin: 0 }}>
+        {t.done ? <Chip k="g">Afgehandeld {tijd(t.done)}</Chip>
+          : mijn ? <Btn s v="p" icon={CheckCircle2} onClick={async () => { if (await afhandelen(t)) onKlaar(); }}>Afgehandeld</Btn>
+            : <Chip k="o">Open</Chip>}
+      </span>
+    </div>);
+}
+
+export default function Todos() {
+  const [d, setD] = useState(null);
+  const laad = () => api('sd.todo.lijst', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); const t = setInterval(laad, 60000); return () => clearInterval(t); }, []);
+  if (!d) return <Loading text="To-do's ophalen uit Autotask..." />;
+  return (
+    <>
+      <div className="btns" style={{ marginTop: 0 }}>
+        <Btn v="p" icon={Plus} onClick={async () => { if (await nieuweTodo()) laad(); }}>Nieuwe to-do</Btn>
+        <Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn>
+      </div>
+      {d.error ? <Msg kind="warn">{d.error}</Msg> : <>
+        <Card title={`Voor mij (${d.mine.length})`} icon={ListTodo}>
+          {d.mine.length ? <div className="list">{d.mine.map((t) => <Kaart key={t.id} t={t} mijn onKlaar={laad} />)}</div>
+            : <div className="hint" style={{ margin: 0 }}>Geen open to-do&apos;s voor jou.</div>}
+        </Card>
+        <div style={{ height: 14 }} />
+        <Card title="Door mij gemaakt (laatste 14 dagen)" icon={Phone}>
+          {d.byMe.length ? <div className="list">{d.byMe.map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
+            : <div className="hint" style={{ margin: 0 }}>Je hebt nog geen to-do&apos;s voor collega&apos;s gemaakt.</div>}
+        </Card>
+      </>}
+    </>);
+}

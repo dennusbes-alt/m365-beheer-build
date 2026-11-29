@@ -1,0 +1,349 @@
+"""Documentatie (startscherm > Documentatie) en automatische projectdocumentatie in IT Glue (v2.43, 'doc.').
+
+- Overzicht: de IT Glue-index (h_itglue: kennistypes, eigen types en Documents) per klant, zoeken, lezen. Eigen types van de app
+  (Werkinstructie, Projectdocumentatie) zijn te bewerken, aan te maken en te verwijderen; overige documenten openen in IT Glue.
+- Projectdocumentatie: per project vier documenten in IT Glue bij de klant (eigen type 'Projectdocumentatie (Justdata beheer)'):
+  Functioneel ontwerp, Technisch ontwerp, Beheerdocumentatie, Projectverslag. Bron: projectgegevens, aanlevering van sales,
+  fasen, taken (omschrijving, status), notities en tijdregels per taak. De AI schrijft ze (alleen op basis van die gegevens,
+  open punten als 'nog aan te vullen'); zonder AI alleen het projectverslag uit de gegevens zelf.
+- Automatisch: na een afgeronde taak, een nieuwe notitie, een statuswijziging of een nieuw project wordt de documentatie van dat
+  project ingepland (5 minuten na de laatste wijziging, zodat meerdere wijzigingen samen één keer gaan). Bijwerken = dezelfde
+  IT Glue-items bijwerken (gedeeld 'project-docs': projectId -> {soort: assetId}). Alles gelogd.
+NIET getest met een echte IT Glue (aanmaken van het eigen type, PATCH/DELETE van flexible assets).
+"""
+from __future__ import annotations
+
+import html
+import json
+import logging
+import re
+import threading
+import time
+from datetime import datetime
+
+from .clients import ApiFout, achtergrond_fn
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+
+log = logging.getLogger('m365beheer')
+PROJECT_TYPE = 'Projectdocumentatie (Justdata beheer)'
+SOORTEN = ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
+_lock = threading.Lock()
+_TIMERS: dict = {}
+_TYPE: dict = {}
+
+
+# ---------------------------------------------------------------- IT Glue: eigen type voor projectdocumentatie
+def _project_type() -> str:
+    from . import h_itglue as IG
+    if _TYPE.get('id'):
+        return _TYPE['id']
+    for t in IG._alle('/flexible_asset_types'):
+        if (t.get('attributes') or {}).get('name') == PROJECT_TYPE:
+            _TYPE['id'] = t['id']
+            return t['id']
+    velden = [('Titel', 'Text', True, True), ('Project', 'Text', True, True), ('Soort', 'Text', True, True), ('Inhoud', 'Textbox', True, False),
+              ('Bijgewerkt', 'Text', False, True)]
+    body = {'data': {'type': 'flexible_asset_types', 'attributes': {
+        'name': PROJECT_TYPE, 'description': 'Projectdocumentatie, automatisch opgebouwd uit Autotask-projecten door Justdata beheer.',
+        'icon': 'folder-open', 'show-in-menu': True, 'enabled': True},
+        'relationships': {'flexible_asset_fields': {'data': [
+            {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}
+            for i, (n, k, req, lijst) in enumerate(velden)]}}}}
+    r = IG._req('POST', '/flexible_asset_types', body=body)
+    _TYPE['id'] = (r.get('data') or {}).get('id')
+    log.info('IT Glue: type %s aangemaakt', PROJECT_TYPE)
+    return _TYPE['id']
+
+
+def _html(tekst: str) -> str:
+    """Eenvoudige opmaak (koppen met #, opsommingen met - of 1.) naar HTML voor IT Glue."""
+    uit, lijst = [], None
+    for regel in (tekst or '').splitlines():
+        r = regel.rstrip()
+        m = re.match(r'^(#{1,3})\s+(.*)', r)
+        li = re.match(r'^\s*(?:[-*]|\d+[.)])\s+(.*)', r)
+        if lijst and not li:
+            uit.append(f'</{lijst}>')
+            lijst = None
+        if m:
+            uit.append(f'<h{len(m.group(1)) + 1}>{html.escape(m.group(2))}</h{len(m.group(1)) + 1}>')
+        elif li:
+            soort = 'ol' if re.match(r'^\s*\d', r) else 'ul'
+            if lijst != soort:
+                if lijst:
+                    uit.append(f'</{lijst}>')
+                uit.append(f'<{soort}>')
+                lijst = soort
+            uit.append(f'<li>{html.escape(li.group(1))}</li>')
+        elif r.strip():
+            uit.append(f'<p>{html.escape(r)}</p>')
+    if lijst:
+        uit.append(f'</{lijst}>')
+    return ''.join(uit)
+
+
+def _docs_stand(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('project-docs', 0 if vers else 60)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def _docs_bewaar(d: dict) -> None:
+    GEDEELD.schrijf_raw('project-docs', json.dumps(d, separators=(',', ':')))
+
+
+def _asset_opslaan(org_id, titel: str, project: str, soort: str, inhoud_html: str, asset_id=None) -> dict:
+    from . import h_itglue as IG
+    traits = {'titel': titel[:250], 'project': project[:250], 'soort': soort, 'inhoud': inhoud_html, 'bijgewerkt': datetime.now().strftime('%d-%m-%Y %H:%M')}
+    if asset_id:
+        try:
+            r = IG._req('PATCH', f'/flexible_assets/{asset_id}', body={'data': {'type': 'flexible-assets', 'attributes': {'traits': traits}}})
+            d = r.get('data') or {}
+            return {'id': d.get('id') or asset_id, 'url': (d.get('attributes') or {}).get('resource-url') or ''}
+        except ApiFout as e:
+            if e.status not in (404,):
+                raise
+    r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
+        'organization-id': org_id, 'flexible-asset-type-id': _project_type(), 'traits': traits}}})
+    d = r.get('data') or {}
+    return {'id': d.get('id'), 'url': (d.get('attributes') or {}).get('resource-url') or ''}
+
+
+# ---------------------------------------------------------------- projectgegevens verzamelen
+def _project_gegevens(at, pid: int) -> dict:
+    from .h_management import _in
+    p = at.req('GET', f'Projects/{int(pid)}').get('item') or {}
+    if not p:
+        raise ApiFout('Project niet gevonden.')
+    klant = (at.req('GET', f"Companies/{p['companyID']}").get('item') or {}).get('companyName') or '' if p.get('companyID') is not None else ''
+    try:
+        fasen = at.query('Phases', [{'op': 'eq', 'field': 'projectID', 'value': int(pid)}], ['id', 'title', 'description', 'startDate', 'dueDate'], 200)
+    except ApiFout:
+        fasen = []
+    taken = at.query('Tasks', [{'op': 'eq', 'field': 'projectID', 'value': int(pid)}],
+                     ['id', 'title', 'description', 'status', 'phaseID', 'assignedResourceID', 'completedDateTime', 'estimatedHours'], 1000)
+    st = {str(x['value']): x['label'] for x in at.picklists('Tasks').get('status', [])}
+    try:
+        notities = at.query('ProjectNotes', [{'op': 'eq', 'field': 'projectID', 'value': int(pid)}], ['title', 'description', 'createDateTime'], 300)
+    except ApiFout:
+        notities = []
+    try:
+        tijd = at.query('TimeEntries', [{'op': 'in', 'field': 'taskID', 'value': [t['id'] for t in taken][:500]}], ['taskID', 'summaryNotes', 'dateWorked', 'hoursWorked'], 3000) if taken else []
+    except ApiFout:
+        tijd = []
+    mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in _in(at, 'Resources', {t.get('assignedResourceID') for t in taken}, ['id', 'firstName', 'lastName'])}
+    per_taak: dict = {}
+    for x in tijd:
+        if (x.get('summaryNotes') or '').strip():
+            per_taak.setdefault(x['taskID'], []).append(f"{str(x.get('dateWorked'))[:10]}: {x['summaryNotes'].strip()[:400]}")
+    fasenaam = {f['id']: f.get('title') or '' for f in fasen}
+    kans = ''
+    if p.get('opportunityID'):
+        try:
+            kans = (at.req('GET', f"Opportunities/{p['opportunityID']}").get('item') or {}).get('description') or ''
+        except ApiFout:
+            pass
+    return {'id': p['id'], 'naam': p.get('projectName') or '', 'nummer': p.get('projectNumber') or '', 'klant': klant, 'omschrijving': p.get('description') or '',
+            'sales': kans, 'start': str(p.get('startDateTime') or '')[:10], 'eind': str(p.get('endDateTime') or '')[:10],
+            'fasen': [{'titel': f.get('title') or '', 'omschrijving': f.get('description') or ''} for f in fasen],
+            'taken': [{'titel': t.get('title') or '', 'omschrijving': (t.get('description') or '')[:1500], 'status': st.get(str(t.get('status')), ''),
+                       'fase': fasenaam.get(t.get('phaseID'), ''), 'wie': mensen.get(t.get('assignedResourceID'), ''), 'gereed': str(t.get('completedDateTime') or '')[:10],
+                       'werk': per_taak.get(t['id'], [])[-8:]} for t in taken],
+            'notities': [f"{str(n.get('createDateTime'))[:10]} {n.get('title') or ''}: {(n.get('description') or '')[:800]}" for n in notities][-40:]}
+
+
+DOC_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['functioneelOntwerp', 'technischOntwerp', 'beheerdocumentatie', 'projectverslag'],
+    'properties': {
+        'functioneelOntwerp': {'type': 'string', 'description': 'Doel, scope, wensen/eisen van de klant, gebruikers, afspraken en wat buiten scope valt. '
+                                                                 'Koppen met #, opsommingen met -.'},
+        'technischOntwerp': {'type': 'string', 'description': 'Technische inrichting: systemen, configuratie, licenties, beveiliging, migratie-aanpak, '
+                                                              'keuzes en waarom. Koppen met #, opsommingen met -.'},
+        'beheerdocumentatie': {'type': 'string', 'description': 'Hoe de opgeleverde omgeving beheerd wordt: wat waar staat, terugkerende taken, '
+                                                                'aandachtspunten, contactpersonen (rollen, geen wachtwoorden). Koppen met #.'},
+        'projectverslag': {'type': 'string', 'description': 'Verloop per fase: wat is gedaan, status, open punten, risico\'s, volgende stappen. Koppen met #.'},
+    }}
+
+
+def _verslag_zonder_ai(g: dict) -> str:
+    regels = [f"# {g['naam']}", f"Klant: {g['klant']} · periode {g['start']} t/m {g['eind']}", '', '# Omschrijving', g['omschrijving'] or g['sales'] or '-', '']
+    for f in g['fasen'] or [{'titel': 'Taken', 'omschrijving': ''}]:
+        regels.append(f"# {f['titel']}")
+        for t in [t for t in g['taken'] if t['fase'] == f['titel'] or not g['fasen']]:
+            regels.append(f"- {t['titel']} ({t['status'] or 'open'}{', ' + t['wie'] if t['wie'] else ''})")
+    if g['notities']:
+        regels += ['', '# Notities'] + [f'- {n}' for n in g['notities'][-15:]]
+    return '\n'.join(regels)
+
+
+def bouw(at, pid: int, door: str = 'automatisch') -> dict:
+    """Projectdocumentatie van één project opbouwen/bijwerken in IT Glue."""
+    from . import h_advies as AD
+    from . import h_itglue as IG
+    g = _project_gegevens(at, pid)
+    org = IG._organisatie(g['klant']) if g['klant'] else None
+    if not org:
+        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{g['klant']}' (naam moet gelijk zijn aan die in Autotask).")
+    teksten = {}
+    if AD.beschikbaar():
+        prompt = (f"Projectgegevens uit Autotask (JSON):\n{AD.schoon(json.dumps(g, ensure_ascii=False), 24000)}\n\n"
+                  'Schrijf de projectdocumentatie voor IT Glue in het Nederlands, zakelijk en concreet. Gebruik ALLEEN deze gegevens; '
+                  'wat ontbreekt markeer je als "nog aan te vullen" in plaats van te verzinnen. Geen wachtwoorden of persoonlijke gegevens.')
+        a = AD._vraag(prompt, DOC_SCHEMA, 'medium', 16000)
+        teksten = {'Functioneel ontwerp': a['functioneelOntwerp'], 'Technisch ontwerp': a['technischOntwerp'],
+                   'Beheerdocumentatie': a['beheerdocumentatie'], 'Projectverslag': a['projectverslag']}
+    else:
+        teksten = {'Projectverslag': _verslag_zonder_ai(g)}
+    stand = _docs_stand()
+    eigen = stand.get(str(pid)) or {}
+    uit = []
+    for soort, tekst in teksten.items():
+        r = _asset_opslaan(org['id'], f"{g['naam']} - {soort}", f"{g['nummer']} {g['naam']}".strip(), soort, _html(tekst), eigen.get(soort))
+        eigen[soort] = r['id']
+        uit.append({'soort': soort, 'url': r['url']})
+    stand = _docs_stand(True)
+    stand[str(pid)] = {**eigen, '_at': datetime.now().isoformat(timespec='minutes'), '_door': door, '_naam': g['naam'], '_klant': g['klant']}
+    _docs_bewaar(stand)
+    with IG._lock:
+        if IG._INDEX['t']:
+            IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1   # index op de achtergrond verversen
+    log.info('Projectdocumentatie %s (%s): %s bijgewerkt in IT Glue (%s)', g['naam'], g['klant'], ', '.join(teksten), door)
+    return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': len(teksten) > 1}
+
+
+def plan(pid: int, reden: str) -> None:
+    """Na een wijziging aan een project: over 5 minuten de documentatie bijwerken (wijzigingen samen één keer)."""
+    from . import h_autotask as A
+    from . import h_itglue as IG
+    if IG._sleutel() is None:
+        return
+    with _lock:
+        oud = _TIMERS.pop(int(pid), None)
+        if oud:
+            oud.cancel()
+
+        def werk():
+            _TIMERS.pop(int(pid), None)
+            try:
+                bouw(A._at(), int(pid), f'automatisch ({reden})')
+            except Exception as e:  # noqa: BLE001
+                log.info('Projectdocumentatie %s automatisch: %s', pid, e)
+        t = threading.Timer(300, achtergrond_fn(werk))
+        t.daemon = True
+        _TIMERS[int(pid)] = t
+        t.start()
+    log.info('Projectdocumentatie %s ingepland (%s)', pid, reden)
+
+
+@api('doc.project')
+def doc_project(c: Ctx, b: dict) -> dict:
+    from . import h_autotask as A
+    _zet_auth(c)
+    r = bouw(A._at(), int(b['projectId']), 'handmatig')
+    c.L(f"Projectdocumentatie {r['project']} bijgewerkt in IT Glue ({', '.join(d['soort'] for d in r['docs'])}).")
+    return r
+
+
+@api('doc.project.stand')
+def doc_project_stand(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    e = _docs_stand().get(str(int(b['projectId']))) or {}
+    return {'at': e.get('_at', ''), 'by': e.get('_door', ''), 'docs': [k for k in e if not k.startswith('_')], 'planned': int(b['projectId']) in _TIMERS}
+
+
+# ---------------------------------------------------------------- documentatie-overzicht en beheer
+EIGEN = {'werkinstructie': 'Werkinstructie (M365 beheer)', 'project': PROJECT_TYPE}
+
+
+@api('doc.overzicht')
+def doc_overzicht(c: Ctx, b: dict) -> dict:
+    """Klanten met aantallen, en de documenten van één klant (of zoekresultaten over alles)."""
+    from . import h_itglue as IG
+    _zet_auth(c)
+    if IG._sleutel() is None:
+        return {'configured': False}
+    klaar = IG.index_achtergrond()
+    docs = IG._INDEX.get('docs') or []
+    per_org: dict = {}
+    for d in docs:
+        per_org[d['org'] or 'Algemeen'] = per_org.get(d['org'] or 'Algemeen', 0) + 1
+    q = str(b.get('q') or '').strip().lower()
+    org = str(b.get('org') or '')
+    lijst = [d for d in docs if (not org or (d['org'] or 'Algemeen') == org) and (not q or q in f"{d['title']} {d['text']}".lower())] if (org or q) else []
+    vorm = lambda d: {'id': d['id'], 'title': d['title'], 'org': d['org'] or 'Algemeen', 'type': d['type'], 'updated': d['updated'], 'url': d['url'],  # noqa: E731
+                      'own': d['type'] in EIGEN.values(), 'snippet': re.sub(r'\s+', ' ', d['text'])[:160]}
+    return {'configured': True, 'loading': not klaar, 'orgs': sorted(({'name': k, 'count': v} for k, v in per_org.items()), key=lambda x: x['name'].lower()),
+            'docs': [vorm(d) for d in sorted(lijst, key=lambda d: (d['type'], d['title'].lower()))[:500]], 'total': len(docs)}
+
+
+@api('doc.lees')
+def doc_lees(c: Ctx, b: dict) -> dict:
+    from . import h_itglue as IG
+    _zet_auth(c)
+    d = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None)
+    if not d:
+        raise ApiFout('Document niet gevonden (vernieuw de lijst).')
+    uit = {'id': d['id'], 'title': d['title'], 'org': d['org'], 'type': d['type'], 'url': d['url'], 'updated': d['updated'], 'own': d['type'] in EIGEN.values(),
+           'text': d['text'], 'fields': None}
+    if uit['own']:   # eigen type: alle velden (volledig, niet ingekort) om te bewerken
+        a = (IG._req('GET', f"/flexible_assets/{d['id']}").get('data') or {}).get('attributes') or {}
+        tr = a.get('traits') or {}
+        uit['fields'] = {k: html.unescape(re.sub(r'<br\s*/?>', '\n', re.sub(r'</(p|li|h\d)>', '\n', str(v or '')))).replace('\xa0', ' ') for k, v in tr.items()}
+        uit['fields'] = {k: re.sub(r'<[^>]+>', '', v).strip() for k, v in uit['fields'].items()}
+    return uit
+
+
+@api('doc.opslaan')
+def doc_opslaan(c: Ctx, b: dict) -> dict:
+    """Eigen documenten: nieuw (werkinstructie bij een klant) of bijwerken (werkinstructie of projectdocument)."""
+    from . import h_itglue as IG
+    _zet_auth(c)
+    v = dict(b.get('fields') or {})
+    oud0 = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None) if b.get('id') else None
+    if not b.get('id') or (oud0 and oud0['type'] == EIGEN['werkinstructie']):   # werkinstructies (kennis) altijd eerst nalezen
+        from . import h_advies as AD
+        from .h_kennis import nalezen
+        if not AD.beschikbaar():
+            raise ApiFout('Opslaan kan nu niet: werkinstructies worden eerst nagelezen (inhoud, duidelijkheid, spelling) en de AI is niet beschikbaar.')
+        n = nalezen(str(v.get('titel') or ''), str(v.get('vraag-of-probleem') or ''), str(v.get('oplossing') or ''), str(v.get('trefwoorden') or ''))
+        if not n.get('goedgekeurd'):
+            raise ApiFout(f"Niet opgeslagen: bij het nalezen afgekeurd. {n.get('opmerkingen') or ''}")
+        v.update({'titel': n['titel'] or v.get('titel'), 'vraag-of-probleem': n['probleem'] or v.get('vraag-of-probleem'),
+                  'oplossing': n['oplossing'] or v.get('oplossing'), 'trefwoorden': n['trefwoorden'] or v.get('trefwoorden')})
+    if b.get('id'):
+        oud = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b['id'])), None)
+        if not oud or oud['type'] not in EIGEN.values():
+            raise ApiFout('Alleen documenten die de app zelf maakt zijn hier te bewerken; open de andere in IT Glue.')
+        tekstvelden = {'oplossing', 'vraag-of-probleem', 'inhoud'}
+        traits = {k: (_html(val) if k in tekstvelden else str(val)[:250]) for k, val in v.items() if val is not None}
+        if oud['type'] == PROJECT_TYPE:
+            traits['bijgewerkt'] = datetime.now().strftime('%d-%m-%Y %H:%M') + ' (handmatig)'
+        IG._req('PATCH', f"/flexible_assets/{b['id']}", body={'data': {'type': 'flexible-assets', 'attributes': {'traits': traits}}})
+        c.L(f"Documentatie bijgewerkt in IT Glue: {v.get('titel') or oud['title']}.")
+        r = {'id': b['id']}
+    else:
+        if not str(v.get('titel') or '').strip() or not str(v.get('oplossing') or '').strip():
+            raise ApiFout('Vul titel en oplossing/inhoud in.')
+        r = IG.vastleggen(str(b.get('org') or ''), str(v['titel']), str(v.get('vraag-of-probleem') or ''), str(v['oplossing']), str(v.get('ticket') or ''), str(v.get('trefwoorden') or ''))
+        c.L(f"Werkinstructie '{v['titel']}' gemaakt in IT Glue bij {r['org']}.")
+    with IG._lock:
+        IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
+    IG.index_achtergrond()
+    return r
+
+
+@api('doc.verwijder')
+def doc_verwijder(c: Ctx, b: dict) -> dict:
+    from . import h_itglue as IG
+    _zet_auth(c)
+    d = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None)
+    if not d or d['type'] not in EIGEN.values():
+        raise ApiFout('Alleen documenten die de app zelf maakt zijn hier te verwijderen.')
+    IG._req('DELETE', f"/flexible_assets/{d['id']}")
+    with IG._lock:
+        IG._INDEX['docs'] = [x for x in IG._INDEX['docs'] if str(x['id']) != str(d['id'])]
+    c.L(f"Document '{d['title']}' verwijderd uit IT Glue.")
+    return {}
