@@ -60,6 +60,9 @@ export function Pax8Diensten() {
     <Card title="Licenties en prijzen (Pax8)" icon={ArrowRightLeft} right={<div className="btns">
       <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       {d.canEdit && <Btn s onClick={toevoegen}>Pax8-product toevoegen</Btn>}
+      {d.canEdit && <Btn s v="p" onClick={async () => { const r = await act('px.alles.aanmaken', {}, { msg: 'Diensten aanmaken en koppelen in Autotask...' }); if (r) { toast(`${r.done} dienst(en) aangemaakt of gekoppeld.${r.errors.length ? ` Niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); laad(true); } }}
+        title="Voor elk product en elke termijn de ontbrekende Autotask-dienst aanmaken met de Pax8-prijzen">Alles aanmaken in Autotask</Btn>}
+      {d.canEdit && <Btn s onClick={async () => { if (await opruimen()) laad(true); }} title="Oude testdiensten van Pax8 en losse licentiediensten die nergens bij horen op inactief zetten">Opruimen</Btn>}
       {d.canEdit && <Btn s v="p" onClick={() => bijwerken(false)}>Prijzen nu overnemen</Btn>}
       {d.canEdit && <Btn s onClick={() => bijwerken(true)}>+ ook op lopende contracten</Btn>}</div>}>
       <div className="hint" style={{ marginTop: 0 }}>De Pax8-producten die jullie afnemen (uit de abonnementen van alle klanten), elk met de drie termijnen: <b>maand-maand</b> (maandelijks opzegbaar), <b>maand-jaar</b> (jaarcontract, maandelijks gefactureerd) en <b>jaar-jaar</b> (jaarcontract, jaarlijks vooraf; de goedkoopste). Koppel elke termijn aan een eigen Autotask-dienst of laat de app die aanmaken; daarna blijven inkoop en verkoop gelijk aan Pax8{d.lastSync ? ` (laatst ${d.lastSync})` : ''}.</div>
@@ -102,6 +105,33 @@ export function Pax8Diensten() {
       </div>
       {!d.products.length && <div className="hint">Geen lopende Pax8-abonnementen gevonden. Voeg producten toe met 'Pax8-product toevoegen'.</div>}
     </Card>);
+}
+
+async function opruimen() {
+  const r = await api('px.opruimen', {}, { quiet: true });
+  const lijst = (r && r.candidates) || [];
+  if (!lijst.length) { toast('Niets op te ruimen: alle licentiediensten in Autotask horen bij de afspraak.', 'g'); return false; }
+  const ids = await openModal((close) => <Opruimen lijst={lijst} close={close} />, { wide: true });
+  if (!ids || !ids.length) return false;
+  const x = await act('px.opruimen', { doen: true, ids }, { msg: 'Op inactief zetten in Autotask...' });
+  if (x) toast(`${x.done} dienst(en) op inactief gezet.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g');
+  return !!x;
+}
+
+function Opruimen({ lijst, close }) {
+  const vrij = lijst.filter((x) => !x.onContract);
+  const [sel, setSel] = useState(vrij.map((x) => x.id));
+  return (
+    <>
+      <h3>Licentiediensten opruimen</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Deze Autotask-diensten lijken op licenties, maar zijn niet aan Pax8 gekoppeld en volgen niet de afspraak (bijv. oude testsyncs van Pax8). Ze gaan op <b>inactief</b> (omkeerbaar in Autotask) en verdwijnen uit de app. Diensten die nog op een lopend contract staan worden niet aangeraakt.</div>
+      <div className="list" style={{ maxHeight: 380 }}>{lijst.map((x) => (
+        <label key={x.id} className="li" style={{ cursor: x.onContract ? 'default' : 'pointer' }}>
+          <input type="checkbox" disabled={x.onContract} checked={sel.includes(x.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, x.id] : s.filter((y) => y !== x.id)))} />
+          <span className="m"><b>{x.name}</b>{x.onContract && <small>staat nog op een lopend contract: blijft staan</small>}</span></label>))}</div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!sel.length} onClick={() => close(sel)}>{sel.length} op inactief zetten</button></div>
+    </>);
 }
 
 function ProductKiezen({ close }) {

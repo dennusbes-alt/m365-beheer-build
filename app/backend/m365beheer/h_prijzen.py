@@ -525,5 +525,38 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     return {'contract': gemaakt[0], 'contracts': gemaakt, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
 
 
+def tm_contract(at, company: int, klant: str) -> int:
+    """Nieuw Time & Materials-contract (standaardcontract) met de tarieven Level 1 / Level 2, voor een klant zonder contract."""
+    from .h_contracten import _post_kind
+    from .h_sdniveau import inrichting
+    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, 12, True, 0,
+                   'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
+    inr = inrichting()
+    rollen = _rollen_l1_l2(at)
+    for k in ('l1', 'l2'):
+        rol = rollen.get(k)
+        tarief = inr.get('tarief' + k.upper()) or (rol or {}).get('hourlyRate')
+        if rol and tarief:
+            try:
+                _post_kind(at, 'Contracts', tm, 'Rates', 'ContractRates', {'contractID': tm, 'roleID': rol['id'], 'contractHourlyRate': float(tarief)})
+            except ApiFout as e:
+                log.info('Tarief %s op T&M-contract: %s', k, e)
+    log.info('Time & Materials-contract aangemaakt voor %s', klant)
+    return tm
+
+
+def diensten_contract(at, company: int, klant: str) -> int:
+    """Het Recurring Service-contract 'Diensten - klant' voor losse diensten naast Time & Materials (bestaand of nieuw)."""
+    from .h_contracten import _actief
+    naam = f'Diensten - {klant}'.strip(' -')
+    r = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)},
+                               {'op': 'eq', 'field': 'contractName', 'value': naam}], ['id'], 1)
+    if r:
+        return r[0]['id']
+    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return _contract(at, company, naam, 'full', start, 12, False, 0, 'Losse diensten (licenties en producten) naast Time & Materials.')
+
+
 def vergeet() -> None:
     _CACHE.clear()

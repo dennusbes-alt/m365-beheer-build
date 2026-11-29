@@ -277,9 +277,13 @@ def lic_opties(c: Ctx, b: dict) -> dict:
         if kandidaten:
             beste = max(kandidaten, key=lambda k: k[0])
             voorstel = {'kind': beste[1], 'itemId': beste[2]}
-    return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in contracten],
+    typ = {str(q['value']): str(q.get('label') or '') for q in at.picklists('Contracts').get('contractType', [])}
+    soort_c = lambda x: 'tm' if re.search(r'time|material|t\s*&\s*m|nacalc', typ.get(str(x.get('contractType')), ''), re.I) else ('full' if re.search(r'recurring|service|dienst', typ.get(str(x.get('contractType')), ''), re.I) else 'other')  # noqa: E731
+    return {'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract')), 'kind': soort_c(x),
+                           'typeLabel': typ.get(str(x.get('contractType')), '')} for x in contracten],
             'contractId': cid, 'onContract': op_contract, 'suggest': voorstel,
-            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'pax8': pax8.get(x['id']), 'kaseya': x['id'] in kaseya} for x in diensten],
+            'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'pax8': pax8.get(x['id']), 'kaseya': x['id'] in kaseya,
+                                 'logical': bool(pax8.get(x['id'])) or x['id'] in kaseya or __import__('m365beheer.h_pax8', fromlist=['x']).app_dienst(x.get('name'))} for x in diensten],
                                key=lambda x: (not pax8.get(x['id']), x['kaseya'], x['name'].lower())),
             # bij een nieuwe gebruiker: ook het pakket en de Kaseya-diensten per gebruiker op dit contract +1
             'extraOptions': [{'kind': 'bundle', 'id': x['id'], 'name': x['name'], 'units': x.get('units')} for x in op_contract['bundles']]
@@ -345,6 +349,14 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
         if not b.get('contractId') and b['items']:
             raise ApiFout('Kies het contract.')
         regels = []
+        from .h_prijzen import diensten_contract, tm_contract
+        klant = o.get('company') or ''
+        if str(b.get('contractId')) == 'nieuw-tm' and b['items']:   # klant zonder contract: eerst een Time & Materials-contract
+            b['contractId'] = tm_contract(at, int(o['companyId']), klant)
+            regels.append('nieuw Time & Materials-contract aangemaakt')
+        con_item = (at.req('GET', f"Contracts/{int(b['contractId'])}").get('item') or {}) if b['items'] and b.get('contractId') else {}
+        typ_label = next((str(q.get('label') or '') for q in at.picklists('Contracts').get('contractType', []) if str(q['value']) == str(con_item.get('contractType'))), '')
+        is_tm = bool(re.search(r'time|material|t\s*&\s*m', typ_label, re.I))
         for x in b['items']:
             n = int(x.get('qty') or 0)
             if not n:
@@ -357,12 +369,20 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
                 item = int(x['itemId'])
             else:
                 continue
+            naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
             try:
                 wat = contract_aanpassen(at, int(b['contractId']), k, item, n)
-                naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
                 regels.append(f"{n:+d} {naam_item} ({wat})")
             except ApiFout as e:
-                regels.append(f"{x.get('name') or item}: niet aangepast ({str(e)[:120]})")
+                if is_tm and k == 'service':   # Autotask staat diensten niet toe op een T&M-contract: naar 'Diensten - klant'
+                    try:
+                        dc = diensten_contract(at, int(o['companyId']), klant)
+                        wat = contract_aanpassen(at, dc, k, item, n)
+                        regels.append(f"{n:+d} {naam_item} op 'Diensten - {klant}' naast Time & Materials ({wat})")
+                        continue
+                    except ApiFout as e2:
+                        e = e2
+                regels.append(f"{naam_item}: niet aangepast ({str(e)[:120]})")
         if regels:
             con = (at.req('GET', f"Contracts/{int(b['contractId'])}").get('item') or {}).get('contractName') or str(b['contractId'])
             regel = f"Contract '{con}' (vanaf vandaag): " + '; '.join(regels) + '.'

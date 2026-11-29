@@ -322,12 +322,20 @@ def _at_diensten(at, vers: bool = False) -> list[dict]:
     return lijst
 
 
+APP_NAAM = re.compile(r'\((maand-maand|maand-jaar|jaar-jaar|jaarcommitment(, jaarlijks vooraf)?|maandelijks opzegbaar)\)\s*$', re.I)
+
+
+def app_dienst(naam: str) -> bool:
+    """Licentiedienst volgens de afspraak ('<product> (maand-maand)' / '(maand-jaar)' / '(jaar-jaar)', of uit het offertemodel)."""
+    return bool(APP_NAAM.search(str(naam or '')))
+
+
 def _dienst_voorstel(product: str, term: str, diensten: list[dict], bezet: set) -> dict | None:
     """Autotask-dienst met dezelfde naam als het Pax8-product en dezelfde termijn in de naam (anders geen voorstel)."""
     pw = _woorden(product)
     best = None
     for d in diensten:
-        if d['id'] in bezet:
+        if d['id'] in bezet or not app_dienst(d.get('name')):
             continue
         dw = _woorden(d.get('name') or '')
         if pw and pw <= dw and len(dw - pw) <= 2 and _term_uit_naam(d.get('name') or '') == term:
@@ -397,7 +405,7 @@ def px_licenties(c: Ctx, b: dict) -> dict:
     with ThreadPoolExecutor(max_workers=6) as ex:
         lijst = list(ex.map(maak, producten.values()))
     lijst.sort(key=lambda p: (-p['total'], p['name'].lower()))
-    licentie_diensten = [{'id': d['id'], 'name': d.get('name') or ''} for d in diensten if _licentieachtig(d.get('name') or '') or d['id'] in bezet]
+    licentie_diensten = [{'id': d['id'], 'name': d.get('name') or ''} for d in diensten if app_dienst(d.get('name')) or d['id'] in bezet]   # alleen logische opties
     return {'configured': True, 'products': lijst, 'services': sorted(licentie_diensten, key=lambda d: d['name'].lower()), 'settings': inst, 'terms': TERMEN,
             'canEdit': is_directie(c.staat), 'lastSync': GEDEELD.lees_raw('pax8-sync', 600) or ''}
 
@@ -411,13 +419,20 @@ def px_diensten(c: Ctx, b: dict) -> dict:   # oude naam (eerdere versie van het 
 def px_dienst_nieuw(c: Ctx, b: dict) -> dict:
     """{productId, productName, term}: Autotask-dienst '<product> (maand-maand)' e.d. aanmaken met de Pax8-prijzen en koppelen."""
     from . import h_autotask as A
-    from .h_prijzen import _dienst
     _zet_auth(c)
     _eis_directie(c)
-    term = b.get('term') if b.get('term') in TERMEN else 'year'
+    r = dienst_aanmaken(A._at(), str(b['productId']), str(b.get('productName') or ''), b.get('term'))
+    c.L(f"Autotask-dienst {r['name']} aangemaakt en gekoppeld aan Pax8.")
+    return r
+
+
+def dienst_aanmaken(at, product_id: str, product_naam: str, term: str) -> dict:
+    """Autotask-dienst '<product> (maand-maand|maand-jaar|jaar-jaar)' met de Pax8-prijzen, en koppelen."""
+    from .h_prijzen import _dienst
+    b = {'productId': product_id, 'productName': product_naam}
+    term = term if term in TERMEN else 'year'
     naam = f"{str(b.get('productName') or '').strip()} ({KORT[term]})"[:150]
     pr = prijzen(str(b['productId'])).get(term) or {}
-    at = A._at()
     k0 = _koppeling()
     verkoop = _verkoop(pr, k0['settings']) if pr else 0
     sid = _dienst(at, {'name': naam, 'price': verkoop or 0, 'unit': 'licentie'}, {})
@@ -431,8 +446,77 @@ def px_dienst_nieuw(c: Ctx, b: dict) -> dict:
         k['services'][str(sid)] = {'productId': str(b['productId']), 'productName': str(b.get('productName') or '')[:200], 'term': term}
         _bewaar(k)
     _AT_DIENSTEN.clear()
-    c.L(f'Autotask-dienst {naam} aangemaakt en gekoppeld aan Pax8.')
+    log.info('Pax8: Autotask-dienst %s aangemaakt en gekoppeld', naam)
     return {'id': sid, 'name': naam}
+
+
+@api('px.alles.aanmaken')
+def px_alles_aanmaken(c: Ctx, b: dict) -> dict:
+    """Voor elk Pax8-product in de lijst en elke termijn met een Pax8-prijs: ontbrekende Autotask-dienst '<product> (maand-maand)'
+    e.d. aanmaken met de Pax8-prijzen en koppelen (directie). Bestaande koppelingen blijven."""
+    _zet_auth(c)
+    _eis_directie(c)
+    lijst = px_licenties(c, {'fresh': True}).get('products') or []
+    gemaakt, fouten = 0, []
+    for prod in lijst:
+        for t in prod['terms']:
+            if t['service'] or not t['found']:
+                continue
+            try:
+                if t.get('suggest'):
+                    px_koppel(c, {'items': [{'serviceId': t['suggest']['id'], 'productId': prod['id'], 'productName': prod['name'], 'term': t['term']}]})
+                else:
+                    px_dienst_nieuw(c, {'productId': prod['id'], 'productName': prod['name'], 'term': t['term']})
+                gemaakt += 1
+            except ApiFout as e:
+                fouten.append(f"{prod['name']} ({t['short']}): {str(e)[:100]}")
+    c.L(f'Pax8: {gemaakt} Autotask-dienst(en) aangemaakt of gekoppeld.')
+    return {'done': gemaakt, 'errors': fouten}
+
+
+def _onzin(at) -> list[dict]:
+    """Licentieachtige Autotask-diensten die niets met de afspraak te maken hebben: niet gekoppeld aan Pax8, niet volgens het
+    naampatroon van de app, geen Kaseya-dienst, geen pakketonderdeel en op geen enkel lopend contract."""
+    from .h_contracten import _actief
+    from .h_kaseya import is_pakketonderdeel, service_ids
+    k = _koppeling()
+    bezet = {int(sid) for sid in k['services']} | set(service_ids())
+    kand = [d for d in _at_diensten(at, True) if d['id'] not in bezet and _licentieachtig(d.get('name') or '')
+            and not app_dienst(d.get('name')) and not is_pakketonderdeel(d.get('name')) and not str(d.get('name') or '').startswith('Kaseya - ')]
+    if not kand:
+        return []
+    actief = {x['id'] for x in at.query('Contracts', [{'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 5000, 5000)}
+    gebruikt = set()
+    for i in range(0, len(kand), 200):
+        for x in at.query('ContractServices', [{'op': 'in', 'field': 'serviceID', 'value': [d['id'] for d in kand[i:i + 200]]}], ['serviceID', 'contractID'], 5000, 5000):
+            if x.get('contractID') in actief:
+                gebruikt.add(x.get('serviceID'))
+    return [{'id': d['id'], 'name': d.get('name') or '', 'onContract': d['id'] in gebruikt} for d in kand]
+
+
+@api('px.opruimen')
+def px_opruimen(c: Ctx, b: dict) -> dict:
+    """{doen?, ids?}: zonder 'doen' alleen de lijst (wat zou worden opgeruimd); met 'doen' de gekozen diensten op inactief in
+    Autotask (omkeerbaar; Autotask kan diensten niet verwijderen). Diensten die nog op een lopend contract staan worden overgeslagen."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis_directie(c)
+    at = A._at()
+    lijst = _onzin(at)
+    if not b.get('doen'):
+        return {'candidates': lijst}
+    ids = {int(i) for i in b.get('ids') or []}
+    n, fouten = 0, []
+    for d in lijst:
+        if d['id'] in ids and not d['onContract']:
+            try:
+                at.req('PATCH', 'Services', {'id': d['id'], 'isActive': False})
+                n += 1
+            except ApiFout as e:
+                fouten.append(f"{d['name']}: {str(e)[:100]}")
+    _AT_DIENSTEN.clear()
+    c.L(f'{n} oude/onjuiste licentiedienst(en) in Autotask op inactief gezet.')
+    return {'done': n, 'errors': fouten}
 
 
 @api('px.product.toevoegen')
@@ -447,7 +531,17 @@ def px_product_toevoegen(c: Ctx, b: dict) -> dict:
             lijst.append({'id': str(b['id']), 'name': str(b.get('name') or '')[:200]})
         k['extraProducts'] = lijst
         _bewaar(k)
-    return {}
+    gemaakt = []
+    if not b.get('remove'):   # meteen per termijn een Autotask-dienst, zodat hij overal te kiezen is
+        from . import h_autotask as A
+        at = A._at()
+        al = {m['term'] for m in _koppeling()['services'].values() if m['productId'] == str(b['id'])}
+        for t in [t for t in ('month', 'year', 'yearUpfront') if t in prijzen(str(b['id'])) and t not in al]:
+            try:
+                gemaakt.append(dienst_aanmaken(at, str(b['id']), str(b.get('name') or ''), t)['name'])
+            except ApiFout as e:
+                log.info('Pax8-product toevoegen, dienst %s: %s', t, e)
+    return {'created': gemaakt}
 
 
 def _eis_directie(c: Ctx) -> None:
@@ -561,7 +655,7 @@ def auto_bijwerken() -> None:
     if not _sleutels() or A._sleutel() is None:
         return
     k = _koppeling()
-    if not k['settings'].get('autoServices') or not k['services']:
+    if not k['settings'].get('autoServices'):
         return
     laatst = GEDEELD.lees_raw('pax8-sync', 600) or ''
     try:
@@ -570,9 +664,41 @@ def auto_bijwerken() -> None:
     except ValueError:
         pass
     try:
-        bijwerken(A._at(), bool(k['settings'].get('autoContracts')))
+        at = A._at()
+        nieuw_aanmaken(at)
+        bijwerken(at, bool(k['settings'].get('autoContracts')))
     except Exception as e:  # noqa: BLE001
         log.info('Pax8 automatisch bijwerken: %s', e)
+
+
+def nieuw_aanmaken(at) -> int:
+    """Pax8-producten die bij klanten lopen maar nog geen Autotask-dienst hebben: voor die termijn de dienst aanmaken en koppelen."""
+    k = _koppeling()
+    gekoppeld = {(m['productId'], m['term']) for m in k['services'].values()}
+    namen = {d.get('name') for d in _at_diensten(at, True)}
+    n = 0
+    gedaan = set()
+    for x in _alle_abonnementen():
+        sleutel = (x['productId'], x['term'])
+        if sleutel in gekoppeld or sleutel in gedaan or x['term'] not in TERMEN:
+            continue
+        gedaan.add(sleutel)
+        if f"{x['product']} ({KORT[x['term']]})"[:150] in namen:   # bestaat al (zelfde naam): alleen koppelen
+            sid = next(d['id'] for d in _at_diensten(at) if d.get('name') == f"{x['product']} ({KORT[x['term']]})"[:150])
+            with _lock:
+                kk = _koppeling(True)
+                kk['services'][str(sid)] = {'productId': x['productId'], 'productName': x['product'], 'term': x['term']}
+                _bewaar(kk)
+        else:
+            try:
+                dienst_aanmaken(at, x['productId'], x['product'], x['term'])
+            except ApiFout as e:
+                log.info('Pax8: dienst voor %s (%s) niet aangemaakt: %s', x['product'], x['term'], e)
+                continue
+        n += 1
+    if n:
+        log.info('Pax8: %d nieuwe product/termijn(en) als Autotask-dienst aangemaakt of gekoppeld', n)
+    return n
 
 
 # ---------------------------------------------------------------- per klant: Pax8-abonnementen naast het Autotask-contract

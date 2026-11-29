@@ -1,6 +1,7 @@
 """Inloggen, klantenoverzicht (GDAP) en wisselen van klant."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,8 @@ from .clients import ACHTER_POOL, POOL, ApiFout, Graph, parallel, achtergrond_fn
 from .common import voorladen
 from .gdap import KOPPEL_ROLLEN, STATUS_NL, effectieve_rollen, goedkeuringslink
 from .context import Ctx, Tenant, api
+
+log = logging.getLogger('m365beheer')
 
 AGENDA_ROLLEN = [
     ('Owner', 'Eigenaar - alles, ook rechten beheren'),
@@ -228,6 +231,7 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
     bekend = {k['id'] for k in s.klanten}
     recent = [i for i in (lokaal.lees('voorkeuren.json', {}) or {}).get('recent', []) if i in bekend]
     s.vooraf_openen(recent)
+    auto_toegang(s)   # na goedkeuring van een GDAP-relatie: AdminAgents en koppeling vanzelf regelen
     return s.klanten, ''
 
 
@@ -287,6 +291,40 @@ _KLUS: dict = {'bezig': False, 'totaal': 0, 'klaar': 0, 'ok': [], 'fouten': []}
 _klus_lock = threading.Lock()
 
 
+_GEPROBEERD: set = set()     # klanten waarvoor de app deze sessie al automatisch toegang probeerde te regelen
+_WACHTER: dict = {'loopt': False}
+
+
+def auto_toegang(s) -> None:
+    """Automatisch (op de achtergrond, eens per klant per sessie): bij klanten met een actieve GDAP-relatie maar zonder toegang de
+    groep AdminAgents toewijzen aan alle rollen van de relatie (behalve Global Administrator) en de app koppelen. Daarnaast elke
+    10 minuten het klantenoverzicht verversen zolang er relaties op goedkeuring wachten, zodat dit direct na goedkeuring gebeurt."""
+    try:
+        if not s.auth.ingelogd:
+            return
+        doel = [k for k in (s.klanten or []) if not k.get('own') and not k.get('access') and k.get('fixable') and k['id'] not in _GEPROBEERD]
+        if doel and not _KLUS['bezig']:
+            _GEPROBEERD.update(k['id'] for k in doel)
+            log.info('GDAP: automatisch toegang regelen voor %d klant(en)', len(doel))
+            _start_klus(s, doel)
+        if not _WACHTER['loopt'] and any((k.get('pending') or {}).get('status') in ('approvalPending', 'activating') for k in (s.klanten or [])):
+            _WACHTER['loopt'] = True
+
+            def wacht() -> None:
+                try:
+                    while s.auth.ingelogd and any((k.get('pending') or {}).get('status') in ('approvalPending', 'activating') for k in (s.klanten or [])):
+                        time.sleep(600)
+                        try:
+                            _start_klanten(s, opnieuw=True)   # opnieuw ophalen; goedgekeurd = actief -> auto_toegang
+                        except Exception as e:  # noqa: BLE001
+                            log.info('GDAP-wachter: %s', e)
+                finally:
+                    _WACHTER['loopt'] = False
+            threading.Thread(target=wacht, daemon=True, name='gdap-wachter').start()
+    except Exception as e:  # noqa: BLE001 - mag het klantenoverzicht nooit hinderen
+        log.info('Automatisch toegang regelen: %s', e)
+
+
 @api('gdap.alles')
 def gdap_alles(c: Ctx, b: dict) -> dict:
     """Voor alle klanten zonder toegang: GDAP-toewijzing (AdminAgents) en app-koppeling regelen."""
@@ -295,6 +333,14 @@ def gdap_alles(c: Ctx, b: dict) -> dict:
         if _KLUS['bezig']:
             return dict(_KLUS)
         doel = [k for k in (s.klanten or []) if not k.get('own') and not k.get('access') and k.get('fixable')]
+    _start_klus(s, doel)
+    return dict(_KLUS)
+
+
+def _start_klus(s, doel: list) -> None:
+    with _klus_lock:
+        if _KLUS['bezig']:
+            return
         _KLUS.update(bezig=True, totaal=len(doel), klaar=0, ok=[], fouten=[])
 
     def een(k: dict) -> None:
@@ -311,7 +357,7 @@ def gdap_alles(c: Ctx, b: dict) -> dict:
             _KLUS['fouten'].append({'name': k['name'], 'error': str(e)[:300]})
         finally:
             _KLUS['klaar'] += 1
-            c.staat.activiteit.add(k['name'], 'gdap.alles', ('Toegang geregeld' if k.get('access') else 'FOUT: toegang niet geregeld'))
+            s.activiteit.add(k['name'], 'gdap.alles', ('Toegang geregeld' if k.get('access') else 'FOUT: toegang niet geregeld'))
 
     def alles() -> None:
         try:
@@ -322,7 +368,6 @@ def gdap_alles(c: Ctx, b: dict) -> dict:
             if s.klanten:
                 lokaal.schrijf(_cachebestand(s), {'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'customers': s.klanten})
     threading.Thread(target=alles, daemon=True, name='gdap-alles').start()
-    return dict(_KLUS)
 
 
 @api('gdap.status')

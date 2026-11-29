@@ -8,6 +8,13 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { EindKeuze } from './Autotask.jsx';
+import { doorgeven, openTicket } from './store.jsx';
+
+// vanuit een tijdregel naar het ticket (ticketvenster) of het project
+const openBron = (e) => {
+  if (e.kind === 'ticket' && e.refId) openTicket(e.refId);
+  else if (e.kind === 'taak' && e.projectId) { doorgeven.project = e.projectId; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: e.projectId } })); }
+};
 
 const PX = 56;            // pixels per uur
 const KW = PX / 4;        // pixels per kwartier
@@ -238,7 +245,9 @@ function Raster({ dagen, vanUur, totUur, entries, onDrop, onWijzig, onBewerk }) 
               <div key={e.id} className={'ts-blok' + (sleep && sleep.id === e.id ? ' sleept' : '') + (e.locked ? ' slot' : '')}
                 style={{ top, height: h, background: KLEUR[e.kind] }} onPointerDown={(ev) => begin(ev, e, 'schuif')}
                 title={`${hhmm(vs)}-${hhmm(ve)} · ${e.title}${e.company ? ' · ' + e.company : ''}${e.notes ? '\n' + e.notes : ''}`}>
-                <div className="ts-blok-t">{e.locked && <Lock size={11} />}<b>{hhmm(vs)}-{hhmm(ve)}</b> {e.ref && <span>{e.ref}</span>}</div>
+                <div className="ts-blok-t">{e.locked && <Lock size={11} />}<b>{hhmm(vs)}-{hhmm(ve)}</b> {e.ref && ((e.kind === 'ticket' && e.refId) || (e.kind === 'taak' && e.projectId)
+                  ? <button type="button" className="ts-ref" onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); openBron(e); }} title={e.kind === 'ticket' ? 'Ticket openen' : 'Project openen'}>{e.ref}</button>
+                  : <span>{e.ref}</span>)}</div>
                 {h > 26 && <div className="ts-blok-n">{e.title}{e.company ? ` · ${e.company}` : ''}</div>}
                 {h > 44 && e.notes && <div className="ts-blok-o">{e.notes}</div>}
                 {!e.locked && <div className="ts-rek" onPointerDown={(ev) => begin(ev, e, 'rek')} title="Sleep om langer of korter te maken" />}
@@ -335,7 +344,9 @@ function Blok({ bron, start, minuten, bestaand, close }) {
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={soort === 'algemeen' ? 'Bijv. teamoverleg' : 'Bijv. Outlook-profiel opnieuw aangemaakt, werkt weer'} />
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
-        {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })}><ExternalLink size={15} /> Ticket</button>}
+        {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
+        {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
+        {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim() })}>{bestaand ? 'Opslaan' : 'Boeken'}</button>
       </div>

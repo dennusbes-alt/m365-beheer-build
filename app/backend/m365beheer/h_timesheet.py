@@ -79,7 +79,7 @@ def ophalen(at, ik: dict, van: datetime, tot: datetime) -> list[dict]:
                     'title': (t or {}).get('title') or (tk or {}).get('title') or codes.get(x.get('internalBillingCodeID'), 'Algemene tijd'),
                     'ref': (t or {}).get('ticketNumber') or ((p or {}).get('projectName') or ''),
                     'company': bedr.get((t or {}).get('companyID') or (p or {}).get('companyID'), ''),
-                    'url': _link(at, t['id']) if t else ''})
+                    'url': _link(at, t['id']) if t else '', 'projectId': (tk or {}).get('projectID')})
     return sorted(uit, key=lambda e: e['start'])
 
 

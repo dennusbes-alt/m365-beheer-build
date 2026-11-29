@@ -500,7 +500,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         {justdata && <MeekijkBalk />}
         <div style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
-          <div className={'klanten tabkop' + (eerste !== 'technisch' ? ' breed' : '')}>
+          <div className="klanten tabkop breed">{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
             <GroepTabs value={eerste} onChange={setEerste} groepen={[
               ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
               ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],

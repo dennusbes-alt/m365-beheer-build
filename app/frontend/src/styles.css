@@ -747,3 +747,7 @@ th.r, td.r { text-align: right }
 
 /* Pax8: per product de drie termijnen */
 .px-tabel tr.px-product td { background: var(--bg); border-top: 2px solid var(--bd); padding-top: 10px }
+
+/* Timesheet: ticketnummer in een blok = ticket openen */
+.ts-ref { border: 0; background: rgba(255,255,255,.22); color: inherit; font: inherit; font-weight: 700; padding: 0 5px; border-radius: 5px; cursor: pointer; text-decoration: underline }
+.ts-ref:hover { background: rgba(255,255,255,.4) }

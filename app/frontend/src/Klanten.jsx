@@ -20,6 +20,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
   const [fav, setFav] = useState([]);
   const [recent, setRecent] = useState([]);
   const [kb, setKb] = useState(0);
+  const [gen, setGen] = useState(0);   // Vernieuwen: ook de ontbrekende klanten opnieuw
   const lijstRef = useRef(null);
 
   useEffect(() => {
@@ -122,7 +123,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
     <>
       <div className="kzoek">
         <SearchBox value={q} onChange={setQ} placeholder="Zoek klant op naam, domein of tenant-ID..." autoFocus onKeyDown={toets} />
-        {onRefresh && <Btn icon={RefreshCw} onClick={onRefresh} title="Lijst opnieuw ophalen uit het partnerportaal">Vernieuwen</Btn>}
+        {onRefresh && <Btn icon={RefreshCw} onClick={() => { setGen((g) => g + 1); onRefresh(); }} title="Lijst opnieuw ophalen uit het partnerportaal">Vernieuwen</Btn>}
       </div>
       <div className="filters">
         {FILTERS.map(([k, l]) => (
@@ -182,7 +183,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           <div><b>Bij {klus.fouten.length} klant(en) lukte het niet:</b>{klus.fouten.slice(0, 8).map((f) => <div key={f.name}>{f.name}: {f.error}</div>)}</div>
         </div>
       )}
-      <Ontbrekend />
+      <Ontbrekend gen={gen} />
       {inhoud}
     </div>
   );

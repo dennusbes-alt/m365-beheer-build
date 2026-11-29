@@ -13,7 +13,7 @@ import { KlantDashboardsInstellen } from './KlantDashboard.jsx';
 import { DmarcKoppeling } from './Dmarc.jsx';
 import { EdrKoppeling } from './Edr.jsx';
 import { Pax8Diensten, Pax8Koppeling } from './Pax8.jsx';
-import { KaseyaProducten } from './Kaseya.jsx';
+import { KaseyaKlanten, KaseyaProducten } from './Kaseya.jsx';
 
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
@@ -45,7 +45,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'backup' ? <BackupKoppelingen />
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                       : deel === 'edr' ? <EdrKoppeling />
-                      : deel === 'kaseya' ? <KaseyaProducten />
+                      : deel === 'kaseya' ? <><KaseyaProducten /><div style={{ height: 14 }} /><KaseyaKlanten /></>
                       : deel === 'pax8' ? <><Pax8Koppeling /><div style={{ height: 14 }} /><Pax8Diensten /></>
                         : <DmarcKoppeling />}
         </div>

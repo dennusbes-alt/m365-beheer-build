@@ -16,7 +16,10 @@ import re
 import time
 from datetime import datetime
 
+import json
+
 from .clients import ApiFout, Graph
+from .h_backup import GEDEELD
 from .context import Ctx, api
 from .gdap import REL, STATUS_NL, goedkeuringslink
 from .rechten import is_directie
@@ -91,7 +94,7 @@ def gdap_ontbrekend(c: Ctx, b: dict) -> dict:
     uit = []
     # 1. relaties die verlopen of beëindigd zijn, zonder actieve of nieuwe relatie
     try:
-        rels = _relaties(c, bool(b.get('fresh')))
+        rels = _relaties(c, bool(b.get('fresh')))   # Vernieuwen in het klantenoverzicht: vers
     except ApiFout as e:
         rels = []
         log.info('GDAP-relaties lezen: %s', e)
@@ -111,18 +114,28 @@ def gdap_ontbrekend(c: Ctx, b: dict) -> dict:
     pax8_fout = ''
     if h_pax8._sleutels():
         try:
+            ms = {a['companyId'] for a in h_pax8._alle_abonnementen()   # alleen klanten met een Microsoft-abonnement hebben GDAP nodig
+                  if re.search(r'microsoft|365|exchange|teams|copilot|entra|intune|defender|visio|project|power ?bi|windows', a.get('product') or '', re.I)}
             for x in h_pax8._bedrijven():
+                if ms and x['id'] not in ms:
+                    continue
                 site = _plat(re.sub(r'^https?://(www\.)?', '', x.get('website') or '').split('.')[0]) if x.get('website') else ''
                 if any(zelfde_naam(x['name'], n) for n in namen) or (site and site in domeinen):
                     continue
                 if any(zelfde_naam(x['name'], u['name']) for u in uit):
                     continue
                 uit.append({'key': f"p{x['id']}", 'name': x['name'], 'tenantId': None, 'source': 'pax8', 'pax8Id': x['id'],
-                            'reason': 'Staat in Pax8, maar er is geen GDAP-relatie met deze klant (dus geen toegang vanuit de app).', 'inApp': False})
+                            'reason': 'Neemt Microsoft-licenties af via Pax8, maar er is geen GDAP-relatie met deze klant (dus geen toegang vanuit de app).', 'inApp': False})
         except ApiFout as e:
             pax8_fout = str(e)[:200]
+    try:   # door de directie verborgen ('geen klant meer')
+        verborgen = set(json.loads(GEDEELD.lees_raw('gdap-verborgen', 120) or '[]'))
+    except (ValueError, ApiFout):
+        verborgen = set()
+    n_verborgen = sum(1 for x in uit if x['key'] in verborgen)
+    uit = [x for x in uit if x['key'] not in verborgen]
     uit.sort(key=lambda x: (x['source'] != 'verlopen', x['name'].lower()))
-    return {'missing': uit, 'pax8': bool(h_pax8._sleutels()), 'pax8Error': pax8_fout, 'appCount': len(app), 'canCreate': is_directie(c.staat),
+    return {'missing': uit, 'hidden': n_verborgen, 'pax8': bool(h_pax8._sleutels()), 'pax8Error': pax8_fout, 'appCount': len(app), 'canCreate': is_directie(c.staat),
             'roles': sorted(ROLLEN.values())}
 
 
@@ -163,3 +176,18 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
     link = goedkeuringslink(rid)
     c.L(f'Nieuwe GDAP-relatie voor {naam} aangemaakt ({len(ROLLEN)} rollen, 730 dagen); goedkeuringslink klaar.')
     return {'id': rid, 'link': link, 'name': body['displayName']}
+
+
+@api('gdap.verberg')
+def gdap_verberg(c: Ctx, b: dict) -> dict:
+    """{keys, undo?}: ontbrekende klanten verbergen ('geen klant meer'), gedeeld (directie)."""
+    if not is_directie(c.staat):
+        raise ApiFout('Dit doet de directie.')
+    try:
+        lijst = set(json.loads(GEDEELD.lees_raw('gdap-verborgen', 0) or '[]'))
+    except ValueError:
+        lijst = set()
+    keys = {str(k) for k in b.get('keys') or []}
+    lijst = (lijst - keys) if b.get('undo') else (lijst | keys)
+    GEDEELD.schrijf_raw('gdap-verborgen', json.dumps(sorted(lijst)))
+    return {'hidden': len(lijst)}

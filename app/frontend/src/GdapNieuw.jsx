@@ -36,11 +36,11 @@ function Link({ r, naam, close }) {
 }
 
 // Onder het klantenoverzicht: wie ontbreekt er, en waarom
-export function Ontbrekend() {
+export function Ontbrekend({ gen = 0 }) {
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(false);
   const laad = (fresh) => api('gdap.ontbrekend', { fresh: !!fresh }, { quiet: true, achter: true }).then(setD).catch(() => setD(null));
-  useEffect(() => { laad(false); }, []);
+  useEffect(() => { laad(gen > 0); }, [gen]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d || !d.missing?.length) return null;
   const pax8 = d.missing.filter((x) => x.source === 'pax8').length;
   const verlopen = d.missing.filter((x) => x.source === 'verlopen').length;
@@ -58,8 +58,10 @@ export function Ontbrekend() {
             <span className="m"><b>{x.name}</b><small>{x.reason}</small></span>
             <Chip k={x.source === 'pax8' ? 'b' : 'o'}>{x.source === 'pax8' ? 'Pax8' : 'verlopen'}</Chip>
             {d.canCreate && <Btn s v="p" icon={ShieldPlus} onClick={async () => { if (await nieuweGdap({ name: x.name, tenantId: x.tenantId })) laad(true); }}>Nieuwe GDAP-relatie</Btn>}
+            {d.canCreate && <Btn s onClick={async () => { if (await act('gdap.verberg', { keys: [x.key] }, { quiet: true })) laad(true); }} title="Geen klant meer van Justdata: niet meer tonen (voor iedereen)">Geen klant meer</Btn>}
           </div>))}</div>
         {!d.canCreate && <div className="hint">Een nieuwe GDAP-relatie aanmaken doet de directie.</div>}
+        {d.hidden > 0 && <div className="hint">{d.hidden} klant(en) verborgen als 'geen klant meer'.</div>}
       </>}
     </div>);
 }
