@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
+import { FullService } from './Contracten.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 export const openBedrijf = (id) => id != null && window.dispatchEvent(new CustomEvent('jd-bedrijf', { detail: { id } }));
@@ -194,6 +195,7 @@ function ContactBewerken({ c, close }) {
 function Contracten({ d, laad }) {
   const [sel, setSel] = useState([]);
   const [alle, setAlle] = useState(false);
+  const [nieuw, setNieuw] = useState(null);   // 'full' | 'tm'
   const zicht = d.contracts.filter((k) => alle || k.active);
   const opruimen = async (ids) => {
     if (!ids.length || !await ask(`${ids.length} contract(en) op inactief zetten? (Autotask kan contracten niet verwijderen; inactief = opgeruimd en niet meer te kiezen.)`, 'Opruimen', true)) return;
@@ -205,7 +207,11 @@ function Contracten({ d, laad }) {
     <Card title="Contracten" icon={FileText} right={<div className="btns" style={{ margin: 0 }}>
       <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
       {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
-      {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}</div>}>
+      {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}
+      {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}</div>}>
+      {nieuw && <div style={{ marginBottom: 12 }}>
+        <FullService key={nieuw} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
+      </div>}
       {d.canEdit && zicht.length > 1 && <AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} />}
       <div className="list">{zicht.map((k) => (
         <div key={k.id} className="li" onClick={() => openModal((close) => <ContractVenster id={k.id} close={close} />, { wide: true }).then(laad)} style={{ opacity: k.active ? 1 : 0.55 }}>

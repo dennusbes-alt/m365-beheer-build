@@ -73,7 +73,6 @@ def wacht(at, tid: int, soort: str, reden: str, ik: dict, inst: dict) -> str:
         at.req('PATCH', 'Tickets', {'id': int(tid), 'status': st['value']})
         d[str(tid)] = {'soort': soort, 'vorige': vorige, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik['name'], 'reden': reden[:300]}
         GEDEELD.schrijf_raw('servicedesk-wachten', json.dumps(d))
-        GEDEELD.cache.pop('raw:servicedesk-wachten', None)
     try:
         A._notitie(at, int(tid), f"{st['label']} - {ik['name']}", f"{naam}." + (f"\nReden: {reden}" if reden else ''), inst)
     except ApiFout as e:
@@ -96,7 +95,6 @@ def hervat(at, tid: int, notitie: str, ik: dict, inst: dict) -> str:
             raise ApiFout('Er is geen status om naar terug te gaan (In Progress) gevonden in Autotask.')
         at.req('PATCH', 'Tickets', {'id': int(tid), 'status': vorige})
         GEDEELD.schrijf_raw('servicedesk-wachten', json.dumps(d))
-        GEDEELD.cache.pop('raw:servicedesk-wachten', None)
     label = next((p['label'] for p in pl if str(p['value']) == str(vorige)), str(vorige))
     try:
         A._notitie(at, int(tid), f"Hervat - {ik['name']}", (notitie or 'Het wachten is voorbij; het ticket wordt weer opgepakt.') +

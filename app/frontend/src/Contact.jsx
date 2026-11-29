@@ -60,3 +60,27 @@ export function ContactSnel({ bedrijf, onKlaar, onAnnuleer, start = '' }) {
         <Btn s v="p" icon={UserPlus} disabled={bezig || !v.firstName.trim() || !v.lastName.trim() || !mailOk} onClick={maak}>Aanmaken en kiezen</Btn></div>
     </div>);
 }
+
+// Product toewijzen aan een gebruiker (contactpersoon) van het bedrijf; bestaat die nog niet, dan hier aanmaken (inline, geen tweede venster)
+export function GebruikerKiezen({ companyId, company, value, onChange, label = 'Voor welke gebruiker (optioneel)' }) {
+  const [lijst, setLijst] = useState(null);
+  const [nieuw, setNieuw] = useState(false);
+  useEffect(() => {
+    if (companyId == null) { setLijst([]); return; }
+    api('at.contacten', { companyId, companyName: company }, { quiet: true }).then((r) => setLijst(r.contacts || [])).catch(() => setLijst([]));
+  }, [companyId, company]);
+  if (companyId == null) return null;
+  return (
+    <div style={{ marginTop: 6 }}>
+      {label && <label className="f">{label}</label>}
+      {nieuw ? <ContactSnel bedrijf={{ id: companyId, name: company }} onAnnuleer={() => setNieuw(false)}
+        onKlaar={(c) => { setLijst((l) => [c, ...(l || [])]); onChange(c.id); setNieuw(false); }} /> : (
+        <div className="btns" style={{ margin: 0 }}>
+          <select value={value || ''} onChange={(e) => onChange(e.target.value ? +e.target.value : null)} style={{ minWidth: 240 }}>
+            <option value="">{lijst === null ? 'Ophalen...' : 'Niet aan een gebruiker toewijzen'}</option>
+            {(lijst || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}
+          </select>
+          <Btn s icon={UserPlus} onClick={() => setNieuw(true)}>Nieuwe gebruiker</Btn>
+        </div>)}
+    </div>);
+}

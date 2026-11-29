@@ -112,7 +112,6 @@ def rmm_keys_set(c: Ctx, b: dict) -> dict:
     _token(sl, vers=True)                      # controleren voordat het wordt opgeslagen
     _req('GET', '/api/v2/account', sl)
     GEDEELD.schrijf_raw('datto-rmm', json.dumps(sl))
-    GEDEELD.cache.pop('raw:datto-rmm', None)
     c.L('Datto RMM gekoppeld (gedeeld).')
     return {'configured': True}
 
@@ -122,7 +121,6 @@ def rmm_keys_delete(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     eis_beheerder(c)
     GEDEELD.schrijf_raw('datto-rmm', None)
-    GEDEELD.cache.pop('raw:datto-rmm', None)
     _TOKEN.clear()
     return {'configured': False}
 

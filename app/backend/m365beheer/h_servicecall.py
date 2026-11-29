@@ -107,8 +107,8 @@ def _afspraak(mail: str, t: dict, start: datetime, eind: datetime, tekst: str, w
 
 
 # ---------------------------------------------------------------- gedeelde stand
-def _koppeling() -> dict:
-    w = GEDEELD.lees_raw('agenda-koppeling', 300)
+def _koppeling(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('agenda-koppeling', 0 if vers else 300)
     try:
         return json.loads(w) if w else {}
     except ValueError:
@@ -127,7 +127,6 @@ def _calls_bewaar(d: dict) -> None:
     grens = (datetime.now() - timedelta(days=120)).isoformat()
     d = {k: v for k, v in d.items() if v.get('at', '') >= grens}
     GEDEELD.schrijf_raw('servicecalls', json.dumps(d, separators=(',', ':')))
-    GEDEELD.cache.pop('raw:servicecalls', None)
 
 
 # ---------------------------------------------------------------- medewerkers (resource + rol)
@@ -357,7 +356,7 @@ def sc_agenda_koppel(c: Ctx, b: dict) -> dict:
     """{key ('resource' of 'resource:rol'), mail}: in welke agenda deze medewerker/rol komt. Leeg = standaard (e-mail van de resource)."""
     _zet_auth(c)
     eis_beheerder(c)
-    k = _koppeling()
+    k = _koppeling(True)   # vers lezen vóór schrijven (anders overschrijf je wat net is opgeslagen)
     mail = str(b.get('mail') or '').strip().lower()
     if mail and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[a-z]{2,}', mail):
         raise ApiFout('Vul een geldig e-mailadres in.')
@@ -366,7 +365,6 @@ def sc_agenda_koppel(c: Ctx, b: dict) -> dict:
     else:
         k.pop(str(b['key']), None)
     GEDEELD.schrijf_raw('agenda-koppeling', json.dumps(k))
-    GEDEELD.cache.pop('raw:agenda-koppeling', None)
     _CACHE.pop('mensen', None)
     c.L('Agendakoppeling bijgewerkt.')
     return {}

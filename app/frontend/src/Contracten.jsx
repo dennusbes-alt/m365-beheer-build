@@ -6,6 +6,7 @@ import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { eur } from './Voorraad.jsx';
+import { GebruikerKiezen } from './Contact.jsx';
 
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
 
@@ -93,6 +94,7 @@ function VastePrijs({ close }) {
           </select>}
           {r.status === 'besteld' && !r.order && <input value={r.supplier || ''} onChange={(e) => zet(i, { supplier: e.target.value })} placeholder="Leverancier (optioneel)" style={{ width: 170 }} />}
           <Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} />
+          {klant && <div style={{ flexBasis: '100%', paddingLeft: 78 }}><GebruikerKiezen companyId={klant.id} company={klant.name} value={r.contactId} onChange={(cid) => zet(i, { contactId: cid })} label="" /></div>}
         </div>))}
       {prods === null ? <Loading text="Voorraad ophalen..." /> : (
         <div style={{ position: 'relative' }}>
@@ -136,7 +138,7 @@ function VastePrijs({ close }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
           hours: Number(v.hours || 0), amount: Number(bedrag || 0), assign: v.assign,
-          products: regels.map((r) => ({ productId: r.p?.id || null, new: r.nieuw || null, orderId: r.order?.id || null, qty: Math.max(1, parseInt(r.qty, 10) || 1), status: r.status, supplier: r.supplier || '' })) })}>
+          products: regels.map((r) => ({ productId: r.p?.id || null, new: r.nieuw || null, orderId: r.order?.id || null, qty: Math.max(1, parseInt(r.qty, 10) || 1), status: r.status, supplier: r.supplier || '', contactId: r.contactId || null })) })}>
           <Ticket size={14} /> Aanmaken</button></div>
     </>);
 }
@@ -193,7 +195,7 @@ function VastProject({ o, close }) {
     </div>);
 }
 
-function FullService({ o, uitgesloten, close, pakket = true }) {
+export function FullService({ o, uitgesloten = [], close, pakket = true }) {
   const eerste = new Date(); eerste.setDate(1);
   const [cfg, setCfg] = useState({ ...STANDAARD_CFG, pakket });
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
@@ -305,7 +307,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
           const regel = (l) => <div key={l.key} className="sm-regel"><span>{l.unit === 'organisatie' ? '' : `${l.qty}x `}{l.name.replace(/^(Basis pakket|Extra Veilig\+\+|Extra Veilig|EasyDMARC) - /, '')}{l.unit === 'licentie' ? '' : ` (${eur(l.price)})`}</span><b>{eur(l.amount)}</b></div>;
           return <>
             <div className="sm-titel">{pakket ? (c.bundle || 'Pakket Basis') : 'Geen pakket'}{namen.length ? ` + ${namen.join(' + ')}` : ''}</div>
-            <div className="sm-kop">{pakket ? <>Pakket: {c.bundle} <span className="hint" style={{ margin: 0 }}>(Service Bundle, {cfg.users} gebruiker(s))</span></> : 'Support: uurtje factuurtje (Time & Materials, tarief L1 / L2)'}</div>
+            <div className="sm-kop">{pakket ? <>{c.bundle} <span className="hint" style={{ margin: 0 }}>(Service Bundle, {cfg.users} gebruiker(s))</span></> : 'Support: uurtje factuurtje (Time & Materials, tarief L1 / L2)'}</div>
             {pakketR.filter((l) => l.key.startsWith('base.')).length > 0 && <div className="hint" style={{ margin: '2px 0 0' }}>Basis pakket</div>}
             {pakketR.filter((l) => l.key.startsWith('base.')).map(regel)}
             {pakketR.filter((l) => /^extra/.test(l.key)).length > 0 && <div className="hint" style={{ margin: '4px 0 0' }}>{c.levelName} (bovenop Basis)</div>}

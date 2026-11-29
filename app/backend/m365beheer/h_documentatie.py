@@ -93,7 +93,6 @@ def _docs_stand(vers: bool = False) -> dict:
 
 def _docs_bewaar(d: dict) -> None:
     GEDEELD.schrijf_raw('project-docs', json.dumps(d, separators=(',', ':')))
-    GEDEELD.cache.pop('raw:project-docs', None)
 
 
 def _asset_opslaan(org_id, titel: str, project: str, soort: str, inhoud_html: str, asset_id=None) -> dict:

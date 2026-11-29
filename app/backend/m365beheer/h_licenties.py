@@ -41,7 +41,6 @@ def _bewaar(lijst: list) -> None:
     grens = datetime.now().timestamp() - 60 * 86400
     lijst = [x for x in lijst if x.get('status') != 'afgerond' or (x.get('doneTs') or 0) > grens]
     GEDEELD.schrijf_raw('licentie-aanvragen', json.dumps(lijst))
-    GEDEELD.cache.pop('raw:licentie-aanvragen', None)
 
 
 def _mail(c: Ctx) -> str:

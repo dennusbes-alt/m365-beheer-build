@@ -175,7 +175,6 @@ def sd_langlopend(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             fouten.append(f'{tid}: {str(e)[:150]}')
     GEDEELD.schrijf_raw('servicedesk-langlopend', json.dumps(st))
-    GEDEELD.cache.pop('raw:servicedesk-langlopend', None)
     _CACHE.clear()
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
@@ -212,7 +211,6 @@ def sd_inrichting_set(c: Ctx, b: dict) -> dict:
     if nieuw['l1Queue'] and nieuw['l1Queue'] == nieuw['l2Queue']:
         raise ApiFout('Kies voor L1 en L2 een verschillende queue.')
     GEDEELD.schrijf_raw('servicedesk-inrichting', json.dumps(nieuw))
-    GEDEELD.cache.pop('raw:servicedesk-inrichting', None)
     _CACHE.clear()
     c.L('Inrichting servicedesk (L1/L2) opgeslagen voor iedereen.')
     return {'settings': inrichting()}

@@ -59,7 +59,6 @@ def _bewaar(d: dict) -> None:
     grens = datetime.now().timestamp() - 90 * 86400
     d = {k: v for k, v in d.items() if not (all(i['done'] for i in v['items']) and datetime.fromisoformat(v['at']).timestamp() < grens)}
     GEDEELD.schrijf_raw('afvinklijsten', json.dumps(d, separators=(',', ':')))
-    GEDEELD.cache.pop('raw:afvinklijsten', None)
 
 
 def _gedaan_nieuw(b: dict, res: dict) -> set:

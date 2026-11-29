@@ -46,7 +46,6 @@ def _noteer(regel: dict) -> None:
         lijst = [regel] + [x for x in _log(True) if x.get('ticketId') != regel.get('ticketId')]
         try:
             GEDEELD.schrijf_raw('kennis-log', json.dumps(lijst[:300], separators=(',', ':')))
-            GEDEELD.cache.pop('raw:kennis-log', None)
         except Exception as e:  # noqa: BLE001
             log.info('Kennis-log bewaren: %s', e)
 

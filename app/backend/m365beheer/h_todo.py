@@ -51,7 +51,6 @@ def _geheim(maken: bool = False) -> str:
         if not r.get('ok'):
             raise ApiFout('De to-do-server heeft al een ander geheim. Laat de app-beheerder het geheim op de server resetten.')
         GEDEELD.schrijf_raw('todo-geheim', nieuw)
-        GEDEELD.cache.pop('raw:todo-geheim', None)
         log.info('To-do-geheim ingesteld op de server')
         return nieuw
 

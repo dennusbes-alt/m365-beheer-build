@@ -142,7 +142,6 @@ def omg_opslaan(c: Ctx, b: dict) -> dict:
                 x['install'] = {'components': comps, 'label': str((b.get('install') or {}).get('label') or 'Computerinstallatie')[:60]} if comps else {}
             d[cid] = x
         GEDEELD.schrijf_raw('klant-omgevingen', json.dumps(d))
-        GEDEELD.cache.pop('raw:klant-omgevingen', None)
     c.L('Klantomgeving opgeslagen.')
     return {'customers': d}
 
@@ -156,7 +155,6 @@ def omg_componenten_set(c: Ctx, b: dict) -> dict:
     k = b.get('adKopie') or {}
     d['adKopie'] = {'uid': str(k['uid']), 'name': str(k.get('name') or '')} if k.get('uid') else None
     GEDEELD.schrijf_raw('rmm-componenten', json.dumps(d))
-    GEDEELD.cache.pop('raw:rmm-componenten', None)
     c.L('Datto-componenten opgeslagen.')
     return {'components': d}
 

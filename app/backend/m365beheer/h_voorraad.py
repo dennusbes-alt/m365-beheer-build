@@ -44,7 +44,6 @@ def _bewaar(d: dict) -> None:
     grens = datetime.now().timestamp() - 120 * 86400   # binnengekomen bestellingen 4 maanden bewaren
     d['orders'] = [o for o in d['orders'] if o.get('status') != 'binnen' or _ts(o.get('receivedAt')) >= grens]
     GEDEELD.schrijf_raw('voorraad', json.dumps(d, separators=(',', ':')))
-    GEDEELD.cache.pop('raw:voorraad', None)
     _CACHE.clear()
 
 
@@ -105,7 +104,7 @@ def producten(at, vers: bool = False) -> list[dict]:
 
 def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
-                                  'status', 'orderedAt', 'orderedBy', 'supplier', 'receivedAt', 'receivedBy', 'charged')}
+                                  'status', 'orderedAt', 'orderedBy', 'supplier', 'receivedAt', 'receivedBy', 'charged', 'contactId')}
 
 
 @api('vr.overzicht')
@@ -235,6 +234,37 @@ def ticket_product(at, ticket_id: int, product: dict, aantal: float, prijs: floa
     return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2)}
 
 
+def toewijzen(at, ticket_id, product: dict, contact_id, aantal: int = 1, company=None) -> int:
+    """Product aan een gebruiker (contactpersoon) van het bedrijf toewijzen: per stuk een Configuration Item in Autotask
+    (companyID, productID, contactID, installDate, actief). Zo is te zien welke medewerker van de klant welk apparaat heeft."""
+    if not contact_id:
+        return 0
+    if company is None and ticket_id:
+        company = (at.req('GET', f'Tickets/{int(ticket_id)}').get('item') or {}).get('companyID')
+    if company is None:
+        return 0
+    n = 0
+    for _ in range(max(1, min(int(aantal or 1), 25))):
+        body = {'companyID': int(company), 'productID': int(product['id']), 'contactID': int(contact_id), 'isActive': True,
+                'installDate': datetime.now(timezone.utc).strftime('%Y-%m-%dT00:00:00Z'),
+                'referenceTitle': f"{product.get('brand') or ''} {product.get('name') or ''}".strip()[:200] or None}
+        try:
+            at.req('POST', 'ConfigurationItems', {k: v for k, v in body.items() if v is not None})
+            n += 1
+        except ApiFout as e:
+            log.info('Configuration Item aanmaken: %s', e)
+            raise ApiFout(f'Toewijzen aan de gebruiker is niet gelukt (Configuration Item): {str(e)[:160]}') from None
+    return n
+
+
+def _contactnaam(at, cid) -> str:
+    try:
+        x = at.req('GET', f'Contacts/{int(cid)}').get('item') or {}
+        return f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip()
+    except ApiFout:
+        return ''
+
+
 def _ticket_info(at, tid: int) -> dict:
     t = at.req('GET', f'Tickets/{int(tid)}').get('item') or {}
     if not t:
@@ -280,8 +310,15 @@ def vr_ticket_product(c: Ctx, b: dict) -> dict:
     if op < aantal and not b.get('force'):
         raise ApiFout(f"Er {'is' if op == 1 else 'zijn'} er nog {op} op voorraad. Zet de rest op de bestellijst, of voeg het toch toe als het er wel is.")
     r = ticket_product(at, int(b['ticketId']), p, aantal, float(b['price']) if b.get('price') not in (None, '') else None)
-    c.L(f"{aantal}x {p['brand']} {p['name']} op ticket {b.get('ticketNumber') or b['ticketId']} gezet (€ {r['amount']:.2f}).")
-    return r
+    wie = ''
+    if b.get('contactId'):
+        try:
+            toewijzen(at, int(b['ticketId']), p, int(b['contactId']), aantal)
+            wie = _contactnaam(at, b['contactId'])
+        except ApiFout as e:
+            r['assignError'] = str(e)
+    c.L(f"{aantal}x {p['brand']} {p['name']} op ticket {b.get('ticketNumber') or b['ticketId']} gezet (€ {r['amount']:.2f})" + (f", toegewezen aan {wie}" if wie else '') + '.')
+    return {**r, 'assigned': wie}
 
 
 @api('vr.ticket.product.weg')
@@ -334,7 +371,8 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
          'brand': (p or {}).get('brand') or str(b.get('brand') or '').strip()[:100], 'name': (p or {}).get('name') or naam[:200],
          'qty': max(1, int(b.get('qty') or 1)), 'note': str(b.get('note') or '').strip()[:500], 'productId': (p or {}).get('id'),
          'ticketId': (t or {}).get('id'), 'ticketNumber': (t or {}).get('number'), 'ticketTitle': (t or {}).get('title'),
-         'company': (t or {}).get('company') or str(b.get('company') or '')[:100], 'status': 'open', 'charged': bool(b.get('charged'))}
+         'company': (t or {}).get('company') or str(b.get('company') or '')[:100], 'status': 'open', 'charged': bool(b.get('charged')),
+         'contactId': int(b['contactId']) if b.get('contactId') else None}
     with _lock:
         st = _stand(True)
         st['orders'].append(o)
@@ -458,6 +496,12 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Binnengekomen product op ticket zetten: %s', e)
             c.L(f"Let op: op voorraad gezet, maar niet op ticket {o.get('ticketNumber')} ({e}).")
+    if o.get('contactId') and o.get('ticketId') and (op_ticket or al_op_ticket):   # binnen = uitgeleverd: aan de gebruiker toewijzen
+        try:
+            toewijzen(at, int(o['ticketId']), p, int(o['contactId']), aantal)
+            c.L(f"Toegewezen aan {_contactnaam(at, o['contactId'])} (Configuration Item).")
+        except ApiFout as e:
+            c.L(f"Let op: {e}")
     c.L(f"Binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else ', op voorraad') + '.')
     hervat = ''
     if o.get('ticketId') and b.get('resume'):   # ticket wachtte op dit product: weer oppakken

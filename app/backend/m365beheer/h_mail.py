@@ -101,7 +101,6 @@ def mail_instellingen_set(c: Ctx, b: dict) -> dict:
             raise ApiFout(f'Ongeldig e-mailadres: {v}')
         d[k] = v
     GEDEELD.schrijf_raw('mail-instellingen', json.dumps(d))
-    GEDEELD.cache.pop('raw:mail-instellingen', None)
     c.L('E-mailinstellingen opgeslagen.')
     return d
 

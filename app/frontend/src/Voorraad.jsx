@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
 import { act, api } from './api.js';
+import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
@@ -44,7 +45,7 @@ export default function Voorraad() {
   };
   const bestellen = async (p) => {
     const r = await openModal((close) => <BestelVenster p={p} close={close} />);
-    const x = r && await act('vr.bestellen', r, { msg: 'Op de bestellijst zetten en sales mailen...' });
+    const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || voor || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
     if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.', x.mail ? 'e' : 'g'); laad(true); }
   };
   const besteld = async (ids, undo) => {
@@ -270,13 +271,14 @@ function TicketProducten({ t, close }) {
   const [kies, setKies] = useState(null);   // {p, qty, price}
   const [bestel, setBestel] = useState(null);
   const [gewijzigd, setGewijzigd] = useState(false);
+  const [voor, setVoor] = useState(t.contactId || null);   // gebruiker bij de klant (Configuration Item in Autotask)
   const laad = () => api('vr.ticket', { ticketId: t.id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, charges: [], products: [], orders: [] }));
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = (d?.products || []).filter((p) => !q || `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.toLowerCase())).slice(0, 40);
   const toevoegen = async (force) => {
     const x = await act('vr.ticket.product', { ticketId: t.id, ticketNumber: t.number, productId: kies.p.id, qty: Math.max(1, parseInt(kies.qty, 10) || 1),
-      price: kies.price === '' ? null : Number(kies.price), force: !!force }, { msg: 'Product op het ticket zetten...' });
-    if (x) { toast(`${naam(kies.p)} op het ticket gezet (${eur(x.amount)}).`, 'g'); setKies(null); setQ(''); setGewijzigd(true); laad(); }
+      price: kies.price === '' ? null : Number(kies.price), force: !!force, contactId: voor || null }, { msg: 'Product op het ticket zetten...' });
+    if (x) { toast(`${naam(kies.p)} op het ticket gezet (${eur(x.amount)})${x.assigned ? `, toegewezen aan ${x.assigned}` : ''}.${x.assignError ? ` ${x.assignError}` : ''}`, x.assignError ? 'e' : 'g'); setKies(null); setQ(''); setGewijzigd(true); laad(); }
   };
   const bestellen = async (r) => {
     setBestel(null);
@@ -315,6 +317,7 @@ function TicketProducten({ t, close }) {
                 <div><label className="f">Verkoopprijs per stuk</label><input type="number" step="0.01" value={kies.price} onChange={(e) => setKies({ ...kies, price: e.target.value })} style={{ width: 140 }} /></div>
                 <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>Samen <b>{eur((parseInt(kies.qty, 10) || 1) * Number(kies.price || 0))}</b></div>
               </div>
+              <GebruikerKiezen companyId={t.companyId} company={t.company} value={voor} onChange={setVoor} />
               {tekort && <Msg kind="warn">Niet genoeg op voorraad. Zet het op de bestellijst (het komt dan vanzelf op dit ticket als het binnen is), of voeg het toch toe als het er wel ligt.</Msg>}
               <div className="btns" style={{ marginTop: 8 }}>
                 <Btn s onClick={() => setKies(null)}>Terug</Btn>

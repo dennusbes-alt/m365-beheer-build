@@ -157,6 +157,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if A._sleutel() is None:
         return {'items': []}
+    from .h_reactiemail import start as _reactiemail
+    _reactiemail()   # klantreacties -> e-mail aan de behandelaar (op de achtergrond, eens per 2 minuten)
     item = _CACHE.get('lijst')
     if item and time.time() - item[0] < 25:
         return item[1]

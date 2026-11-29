@@ -48,7 +48,6 @@ def _bewaar(d: dict) -> None:
     grens = (datetime.now() - timedelta(days=400)).isoformat()
     d['verwerkt'] = [v for v in d['verwerkt'] if v.get('at', '') >= grens]   # ouder dan ruim een jaar valt buiten elke periode
     GEDEELD.schrijf_raw('facturatie', json.dumps(d, separators=(',', ':')))
-    GEDEELD.cache.pop('raw:facturatie', None)
     _CACHE.clear()
 
 

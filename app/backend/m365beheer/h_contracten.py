@@ -187,7 +187,6 @@ def sa_contract_vast(c: Ctx, b: dict) -> dict:
         k = _koppelingen(True)
         k[str(kid)] = {'contractId': con['id'], 'at': datetime.now().isoformat(timespec='minutes')}
         GEDEELD.schrijf_raw('sales-contracten', json.dumps(k, separators=(',', ':')))
-        GEDEELD.cache.pop('raw:sales-contracten', None)
         p = at.query('Projects', [{'op': 'eq', 'field': 'opportunityID', 'value': kid}], ['id', 'projectName'], 1)
         if p:
             at.req('PATCH', 'Projects', {'id': p[0]['id'], 'contractID': con['id']})
@@ -299,15 +298,22 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
                 oo = next((y for y in st['orders'] if y['id'] == o['id']), None)
                 if oo:
                     oo.update(ticketId=t['id'], ticketNumber=t['number'], ticketTitle=titel, charged=bool(p) or oo.get('charged'))
+                    if x.get('contactId'):
+                        oo['contactId'] = int(x['contactId'])
                     V._bewaar(st)
             gekoppeld.append(f"{(o.get('brand', '') + ' ' + o.get('name', '')).strip()} ({'onderweg' if o.get('status') == 'besteld' else 'te bestellen'})")
             wachten = wachten or o.get('status') in ('open', 'besteld')
             continue
         status = x.get('status') or 'voorraad'
         tekort = n if status in ('bestellen', 'besteld') else max(0, n - max(0, voorraad.get(str(p['id']), 0)))
+        if x.get('contactId') and n - tekort > 0:   # wat uit de voorraad komt: meteen aan de gebruiker toewijzen
+            try:
+                V.toewijzen(at, t['id'], p, int(x['contactId']), n - tekort, company)
+            except ApiFout as e:
+                fouten.append(str(e)[:160])
         if not tekort:
             continue
-        r = V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'],
+        r = V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'], 'contactId': x.get('contactId'),
                                'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True})
         wachten = True
         if status == 'besteld':   # sales heeft het al besteld: meteen 'onderweg'
