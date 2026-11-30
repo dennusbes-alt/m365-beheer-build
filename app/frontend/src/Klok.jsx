@@ -32,7 +32,7 @@ export async function klokBijSluiten(soort, id, label = '') {
   const r = await klokActie(soort, id, 'pauze');
   const sec = r?.klok?.seconds ?? null;
   if (sec == null) return 'weg';
-  if (sec < 60) { await klokActie(soort, id, 'reset'); return 'weg'; }
+  if (sec < 60) return 'bewaar';   // net even open: niets vragen, de timer blijft op pauze staan (bovenin zichtbaar, weggooien met het kruisje)
   const { openModal } = await import('./overlays.jsx');
   return openModal((close) => (<>
     <h3>Tijd op {label || (soort === 'taak' ? 'deze taak' : 'dit ticket')}: {fmtKlok(sec)}</h3>

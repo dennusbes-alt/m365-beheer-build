@@ -419,10 +419,7 @@ def _niveau_rol(at, ik: dict, niveau) -> int | None:
         if niveau == 'l1':
             raise ApiFout('Boeken als Level 1 lukt niet: in Autotask is geen rol Level 1 gevonden (Admin > Rollen).')
         return None
-    if niveau == 'l1' and rol not in set(rollen_voor(at, ik['id'], 'ticket')):
-        raise ApiFout(f"Boeken als Level 1 lukt niet: {ik.get('name') or 'deze medewerker'} heeft in Autotask de rol '{nr['l1'].get('name')}' niet. "
-                      'Voeg die rol toe bij de medewerker (Resources > Service Desk Roles / Roles), dan kan Level 2 ook tegen het Level 1-tarief boeken.')
-    return rol
+    return rol   # of de medewerker de rol mag gebruiken, beslist Autotask; bij weigering volgt een duidelijke melding (_tijdregel)
 
 
 def tijd_post(at, body: dict, obj: dict | None = None) -> dict:
@@ -595,7 +592,13 @@ def at_niveau(c: Ctx, b: dict) -> dict:
         i = inrichting()
     except Exception:  # noqa: BLE001
         i = {}
-    return {'l2': n['l2'], 'canL1': n['canL1'], 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
+    # Level 2 = de rol Level 2 in Autotask OF lid van de Level 2-groep in de inrichting (bij een gedeelde servicedesk-resource
+    # met een rol per collega ziet de app de rol niet altijd terug)
+    in_l2 = int(ik['id']) in {int(str(x).split(':')[0]) for x in (i.get('l2') or []) if str(x).split(':')[0].isdigit()}
+    if not n['l2'] or not n['canL1']:
+        log.info('Niveau %s: rollen gevonden %s, Level 1-rol %s, Level 2-rol %s, in L2-groep %s', ik.get('name'), sorted(rollen_voor(at, int(ik['id']), 'ticket')),
+                 (n['l1Role'] or {}).get('id'), (n['l2Role'] or {}).get('id'), in_l2)
+    return {'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
             'rateL1': i.get('tariefL1') or (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': i.get('tariefL2') or (n['l2Role'] or {}).get('hourlyRate')}
 
 
