@@ -104,6 +104,7 @@ export const FUNCTIES = [
   { l: 'Contract aanmaken (Full Service of uurtje factuurtje)', v: 'start:bedrijven', k: 'contract aanmaken full service service bundle pakket time materials t&m uurtje factuurtje losse diensten', h: 'Open het bedrijf > Contracten > Nieuw contract' },
   { l: 'Bedrijf verwijderen / opruimen', v: 'start:bedrijven', k: 'bedrijf verwijderen opruimen inactief datto site', h: 'Open het bedrijf > Gegevens' },
   { l: 'Computer hernoemen (Datto RMM)', v: 'start:servicedesk', t: 'apparaten', k: 'hernoemen rename computernaam apparaat naam wijzigen datto bulk', h: 'Apparaten aanvinken > Hernoemen' },
+  { l: 'Wachtwoord lokaal account justdata resetten (Datto RMM)', v: 'start:servicedesk', t: 'apparaten', k: 'justdata wachtwoord reset lokaal beheeraccount admin administrator verlopen account aanmaken datto', h: 'Apparaten > apparaat > Wachtwoord justdata resetten' },
   { l: 'Datto-component uitvoeren (bijv. installatie)', v: 'start:servicedesk', t: 'apparaten', k: 'component job script uitvoeren installeren software office printer coligo quickjob datto', h: 'Apparaten aanvinken > Datto-component uitvoeren' },
   { l: 'Apparaat naar andere klant / uit RMM halen', v: 'start:servicedesk', t: 'apparaten', k: 'verplaatsen site andere klant verwijderen uit rmm opruimen datto', h: 'Apparaten aanvinken' },
   { l: 'E-mail en agenda inrichten (Mail.Send)', v: 'start:instellingen', k: 'mail e-mail agenda inrichten mail.send calendars opzetten_app toestemming', h: 'Instellingen > E-mail > Nu inrichten' },

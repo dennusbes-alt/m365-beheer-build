@@ -499,7 +499,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       <div className="shell">
         <Top user={user} info={null} onLogout={afmelden} onHome={() => setEerste('technisch')} zoek={zoek} bel={bel} />
         {justdata && <MeekijkBalk />}
-        <div style={{ overflow: 'auto' }}>
+        <div className="shell-inhoud" style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className="klanten tabkop breed">{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
             <GroepTabs value={eerste} onChange={setEerste} groepen={[

@@ -183,3 +183,43 @@ export function genPw() {
 }
 
 export const normAlias = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9-]/g, '');
+
+// Dashboard past in één scherm: zet --db-max op het raster = de hoogte die er per rij kaarten overblijft tot onderaan het venster.
+// De lijsten scrollen dan binnen hun kaart en de pagina zelf hoeft niet te scrollen.
+export function useVulHoogte() {
+  const [el, ref] = useState(null);   // callback-ref: het raster verschijnt pas na het laden
+  useEffect(() => {
+    if (!el) return undefined;
+    let raf = 0;
+    const meet = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (!el.isConnected) return;
+        const box = el.getBoundingClientRect();
+        const kols = Math.max(1, getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
+        const rijen = Math.max(1, Math.ceil(el.children.length / kols));
+        // scrollende ouder (inhoud onder de bovenbalk): alles wat onder het raster staat (bijv. padding) gaat er ook af
+        let bak = el.parentElement;
+        while (bak && bak !== document.body && !/(auto|scroll)/.test(getComputedStyle(bak).overflowY)) bak = bak.parentElement;
+        const bb = bak && bak !== document.body ? bak.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        let onder = Math.max(0, ...[...el.children].map((k) => parseFloat(getComputedStyle(k).marginBottom) || 0)) + (parseFloat(getComputedStyle(el).marginBottom) || 0);   // marges + padding/rand onderaan van alle ouders tot en met de scrollende bak
+        for (let x = el.parentElement; x && x !== document.body; x = x.parentElement) {
+          const cs = getComputedStyle(x);
+          onder += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+          if (x === bak) break;
+        }
+        const rest = Math.min(window.innerHeight, bb.bottom) - box.top - onder - 4 - 14 * (rijen - 1);
+        el.style.setProperty('--db-max', `${Math.max(220, Math.floor(rest / rijen))}px`);
+      });
+    };
+    meet();
+    const ro = new ResizeObserver(meet);
+    ro.observe(el);
+    if (el.parentElement) ro.observe(el.parentElement);
+    const mo = new MutationObserver(meet);
+    mo.observe(el, { childList: true });
+    window.addEventListener('resize', meet);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); mo.disconnect(); window.removeEventListener('resize', meet); };
+  }, [el]);
+  return ref;
+}

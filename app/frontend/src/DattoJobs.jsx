@@ -2,7 +2,7 @@
 // nieuwe computer), en computers hernoemen (component 'Computer hernoemen', zonder herstart). Vanuit een ticket en vanuit
 // Servicedesk > Apparaten (meerdere apparaten tegelijk, per klant).
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, HardDrive, Loader2, Pencil, Play, Search, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, Eye, EyeOff, HardDrive, KeyRound, Loader2, Pencil, Play, RefreshCw, Search, UserPlus, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
@@ -159,6 +159,101 @@ function Hernoemen({ apparaten, t, close }) {
           <div><label className="f">Wachtwoord</label><input type="password" value={dom.pw} onChange={(e) => setDom({ ...dom, pw: e.target.value })} autoComplete="off" /></div></div>}
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
           <button className="btn p" disabled={!ingevuld.length || fout} onClick={start}><Pencil size={14} /> {ingevuld.length} computer(s) hernoemen</button></div>
+      </>}
+    </>);
+}
+
+// ---------------------------------------------------------------- lokaal beheeraccount 'justdata': wachtwoord resetten of aanmaken
+// Component 'Lokaal account justdata' (server/datto/Lokaal-account-justdata.ps1). Eerst resetten; meldt de job dat het account
+// niet bestaat (missing), dan vraagt het venster of het moet worden aangemaakt (zelfde wachtwoord).
+export const justdataAccount = (apparaten, t = null) => openModal((close) => <JustdataAccount apparaten={apparaten} t={t} close={close} />, { wide: apparaten.length > 1 });
+
+const TEKENS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!#%+=?@';
+function maakWachtwoord(n = 16) {
+  const r = new Uint32Array(n);
+  crypto.getRandomValues(r);
+  let w = Array.from(r, (x) => TEKENS[x % TEKENS.length]).join('');
+  if (!/[A-Z]/.test(w) || !/[a-z]/.test(w) || !/[0-9]/.test(w) || !/[^A-Za-z0-9]/.test(w)) w = maakWachtwoord(n);   // altijd complex
+  return w;
+}
+
+function JustdataAccount({ apparaten, t, close }) {
+  const [pw, setPw] = useState(() => maakWachtwoord());
+  const [zie, setZie] = useState(true);
+  const [jobs, setJobs] = useState([]);   // [{uid, device, deviceName, create}]
+  const [st, setSt] = useState({});
+  const [bezig, setBezig] = useState(false);
+  const tm = useRef(null);
+  const windows = apparaten.filter((d) => !d.os || /windows/i.test(d.os));
+  const overig = apparaten.filter((d) => d.os && !/windows/i.test(d.os));
+  const sterk = pw.length >= 12 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /[0-9]/.test(pw);
+  useEffect(() => {
+    clearTimeout(tm.current);
+    if (!jobs.length) return undefined;
+    const vraag = async () => {
+      try {
+        const r = await api('omg.job', { jobs: jobs.map((j) => ({ uid: j.uid, device: j.device })) }, { quiet: true });
+        setSt((oud) => ({ ...oud, ...Object.fromEntries(r.jobs.map((x) => [x.uid, x])) }));
+        if (r.jobs.some((x) => !x.done)) tm.current = setTimeout(vraag, 6000);
+      } catch { tm.current = setTimeout(vraag, 12000); }
+    };
+    vraag();
+    return () => clearTimeout(tm.current);
+  }, [jobs]);
+  const start = async (lijst, create) => {
+    setBezig(true);
+    const r = await act('rmm.justdata', { items: lijst.map((d) => ({ uid: d.uid, name: d.name })), password: pw, create, ticketId: t?.id },
+      { msg: create ? 'Account justdata laten aanmaken via Datto...' : 'Wachtwoord justdata resetten via Datto...' });
+    setBezig(false);
+    if (!r) return;
+    if (r.errors.length) toast(`Niet gestart: ${r.errors.join('; ')}`, 'e');
+    const nieuw = r.jobs.map((j) => ({ ...j, create }));
+    setJobs((oud) => [...oud.filter((o) => !nieuw.some((n) => n.device === o.device)), ...nieuw]);
+  };
+  const kopieer = () => navigator.clipboard?.writeText(pw).then(() => toast('Wachtwoord gekopieerd.', 'g'), () => toast('Kopiëren lukte niet.', 'e'));
+  const ontbreekt = jobs.filter((j) => !j.create && st[j.uid]?.missing);
+  const naam = (j) => j.deviceName || apparaten.find((d) => d.uid === j.device)?.name || '';
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />Wachtwoord account justdata resetten{apparaten.length > 1 ? ` (${apparaten.length} computers)` : `: ${apparaten[0]?.name}`}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Het lokale beheeraccount <b>justdata</b> krijgt dit wachtwoord, wordt aangezet en ontgrendeld, het wachtwoord verloopt niet meer en het account is lid van Administrators. Via het Datto-component <b>Lokaal account justdata</b>; offline computers voeren het uit zodra ze online komen.</div>
+      {!jobs.length ? <>
+        <label className="f">Nieuw wachtwoord</label>
+        <div className="btns" style={{ margin: 0, flexWrap: 'nowrap' }}>
+          <input type={zie ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="off" spellCheck={false} style={{ flex: 1, fontFamily: 'Consolas, monospace' }} />
+          <Btn s icon={zie ? EyeOff : Eye} onClick={() => setZie(!zie)} title={zie ? 'Verbergen' : 'Tonen'} />
+          <Btn s icon={Copy} onClick={kopieer}>Kopiëren</Btn>
+          <Btn s icon={RefreshCw} onClick={() => setPw(maakWachtwoord())}>Nieuw</Btn></div>
+        {!sterk && <Msg kind="warn">Minimaal 12 tekens met hoofdletter, kleine letter en cijfer (anders weigert Windows het vaak).</Msg>}
+        <div className="hint">Bewaar het wachtwoord waar jullie het beheeraccount vastleggen (bijv. IT Glue). De app slaat het nergens op; het gaat alleen als variabele naar de Datto-job.</div>
+        {overig.length > 0 && <Msg kind="info">Niet voor {overig.map((d) => d.name).join(', ')}: dit werkt alleen op Windows.</Msg>}
+        <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+          <button className="btn p" disabled={!windows.length || !sterk || bezig} onClick={() => start(windows, false)}><KeyRound size={14} /> {windows.length === 1 ? 'Wachtwoord resetten' : `Resetten op ${windows.length} computers`}</button></div>
+      </> : <>
+        <div style={{ display: 'grid', gap: 6, marginTop: 8, maxHeight: 360, overflow: 'auto' }}>
+          {jobs.map((j) => {
+            const s = st[j.uid];
+            const klaar = s?.done;
+            const mis = s?.missing && !j.create;
+            const icoon = !klaar ? <Loader2 size={15} className="draai" /> : mis ? <UserPlus size={15} color="#a86400" /> : s.ok === false ? <XCircle size={15} color="#c0392b" /> : <CheckCircle2 size={15} color="#1b8a55" />;
+            const tekst = !s ? 'gestart' : !klaar ? (s.status || 'wacht op de computer') : mis ? 'account bestaat niet' : s.ok === false ? 'mislukt' : j.create ? 'aangemaakt' : 'wachtwoord ingesteld';
+            return (
+              <div key={j.uid} className="card" style={{ padding: 8 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{icoon}<b>{naam(j)}</b><span className="hint" style={{ margin: 0 }}>{j.create ? 'account aanmaken' : 'wachtwoord resetten'}</span>
+                  <Chip k={!klaar ? 'mu' : mis ? 'o' : s.ok === false ? 'r' : 'g'}>{tekst}</Chip></div>
+                {klaar && s.output && <details style={{ marginTop: 4 }} open={s.ok === false}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Uitvoer</summary>
+                  <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, maxHeight: 160, overflow: 'auto', margin: '4px 0 0' }}>{s.output.replace(/^KLAAR\s*$/m, '').trim()}</pre></details>}
+              </div>);
+          })}
+        </div>
+        {ontbreekt.length > 0 && <Msg kind="warn">
+          <b>Het account justdata bestaat nog niet</b> op {ontbreekt.map(naam).join(', ')}. Aanmaken als lokaal beheerder (lid van Administrators) met hetzelfde wachtwoord?
+          <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={UserPlus} disabled={bezig} onClick={() => start(ontbreekt.map((j) => ({ uid: j.device, name: naam(j) })), true)}>Account justdata aanmaken{ontbreekt.length > 1 ? ` (${ontbreekt.length})` : ''}</Btn></div>
+        </Msg>}
+        <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Wachtwoord:</span><code style={{ fontSize: 13 }}>{zie ? pw : '••••••••••••'}</code>
+          <Btn s icon={zie ? EyeOff : Eye} onClick={() => setZie(!zie)} /><Btn s icon={Copy} onClick={kopieer}>Kopiëren</Btn></div>
+        <div className="hint" style={{ margin: '6px 0 0' }}>Je kunt dit venster sluiten; de jobs lopen door in Datto. Bij een ticket komt de uitkomst als notitie op het ticket (zonder wachtwoord).</div>
+        <div className="foot"><button className="btn p" onClick={() => close(true)}>Sluiten</button></div>
       </>}
     </>);
 }

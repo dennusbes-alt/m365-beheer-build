@@ -2,10 +2,10 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useRef, useState } from 'react';
-import { Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
 import { ContactSnel } from './Contact.jsx';
-import { componentUitvoeren, hernoemen, uitRmm, verplaatsen } from './DattoJobs.jsx';
+import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
 import { doorgeven, openBedrijf } from './store.jsx';
@@ -288,6 +288,7 @@ export function Apparaten() {
           <b>{vink.size} geselecteerd</b>
           <Btn s v="p" icon={Pencil} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
+          <Btn s icon={KeyRound} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
           <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
           <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Uit RMM halen</Btn>
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
@@ -313,6 +314,8 @@ export function Apparaten() {
                 title="Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot">In Intune</Btn>}
               {det?.company && <Btn icon={Building2} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
+              <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
+                title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
               {x.portal && <Btn onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}
             </div>

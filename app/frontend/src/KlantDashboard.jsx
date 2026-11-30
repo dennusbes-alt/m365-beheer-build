@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, RefreshCw, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, openBedrijf, openTicket } from './store.jsx';
 
 const uur = (n) => `${Number(n || 0).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} uur`;
@@ -44,6 +44,7 @@ function KlantDashboard({ id }) {
   useEffect(() => { laad(false); const t = setInterval(() => laad(false), 120000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState('');
+  const vul = useVulHoogte();
   if (!d) return <Loading text="Dashboard ophalen uit Autotask..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   const c = d.counts;
@@ -56,7 +57,7 @@ function KlantDashboard({ id }) {
   return (
     <>
       <div className="headrow"><div><h2 style={{ margin: 0 }}>{d.name}</h2>
-        <div className="hint" style={{ margin: 0 }}>{d.companies.length} onderdelen · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</div></div>
+        <div className="hint" style={{ margin: 0 }}>{d.companies.length} locaties · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</div></div>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn></div>
       <div className="db-tegels">
         <div className="db-tegel" style={{ cursor: 'default' }}><Sparkles size={20} /><b>{c.new}</b><span>Nieuwe tickets</span></div>
@@ -70,21 +71,23 @@ function KlantDashboard({ id }) {
           </div>))}
       </div>
       {!d.blocks.length && <div className="hint" style={{ marginBottom: 12 }}>Geen lopend blokurencontract (Block Hours) gevonden bij deze organisatie.</div>}
-      <div className="db-raster">
+      <div className="db-raster vul kd" ref={vul}>
         <Blok titel="Nieuwe tickets" icon={Sparkles} lijst={f(d.new)} rij={rij} leeg="Geen nieuwe tickets." />
         <Blok titel="Lopende tickets (binnen de SLA)" icon={Ticket} lijst={f(d.open)} rij={rij} leeg="Geen lopende tickets." />
         <Blok titel="Langlopend (buiten de SLA)" icon={Hourglass} lijst={f(d.long)} rij={rij} leeg="Geen langlopende tickets."
           uitleg="Bijv. reparaties of projecten: tellen niet mee voor de SLA en staan hier apart, zodat de gewone tickets overzichtelijk blijven." />
         <div className="card db-blok">
-          <div className="db-kop"><Building2 size={17} /><b>Per onderdeel</b></div>
+          <div className="db-kop"><Building2 size={17} /><b>Per locatie</b><Chip k="mu">{d.companies.length}</Chip></div>
+          <div className="db-body">
           {d.perCompany.map((p) => (
             <div key={p.name} className={'db-regel' + (filter === p.name ? ' oranje' : '')} role="button" onClick={() => setFilter(filter === p.name ? '' : p.name)}>
               <span className="m"><b>{p.name || 'Onbekend'}</b><small>{p.open} open{p.late ? ` · ${p.late} te laat` : ''}{p.long ? ` · ${p.long} langlopend` : ''}</small></span>
               {p.late > 0 && <Chip k="r">{p.late}</Chip>}</div>))}
           {!d.perCompany.length && <div className="hint">Geen open tickets.</div>}
-          <div className="hint" style={{ marginTop: 6 }}>Klik op een onderdeel om alleen de tickets daarvan te tonen.</div>
-          <details style={{ marginTop: 6 }}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Alle {d.companies.length} onderdelen</summary>
+          <div className="hint" style={{ marginTop: 6 }}>Klik op een locatie om alleen de tickets daarvan te tonen.</div>
+          <details style={{ marginTop: 6 }}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Alle {d.companies.length} locaties</summary>
             {d.companies.map((x) => <div key={x.id} className="db-regel" role="button" onClick={() => openBedrijf(x.id)}><span className="m"><b>{x.name}</b></span></div>)}</details>
+          </div>
         </div>
       </div>
     </>);

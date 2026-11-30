@@ -2537,3 +2537,44 @@ API['px.keuze'] = lambda c, b: {'configured': True, 'products': [   # testgegeve
     {'productId': 'px-bp', 'name': 'Microsoft 365 Business Premium', 'terms': [_px_term(9001, 'month', 25.98), _px_term(9002, 'year', 21.65), _px_term(9003, 'yearUpfront', 20.57)]},
     {'productId': 'px-bb', 'name': 'Microsoft 365 Business Basic', 'terms': [_px_term(9011, 'month', 6.84), _px_term(9012, 'year', 5.70)]},
     {'productId': 'px-ex', 'name': 'Exchange Online (Plan 1)', 'terms': [_px_term(9021, 'month', 4.50), _px_term(9022, 'year', 3.75), _px_term(9023, 'yearUpfront', 3.56)]}]}
+
+
+# v2.64: lokaal account justdata (testmodus): de eerste gekozen computer heeft nog geen account
+_JD_JOBS: dict = {}
+
+
+def _mock_justdata(c, b):
+    if len(str(b.get('password') or '')) < 12:
+        raise ApiFout('Het wachtwoord moet minimaal 12 tekens zijn.')
+    jobs = []
+    for i, x in enumerate((b.get('items') or [])[:100]):
+        uid = f"mockjd-{len(_JD_JOBS) + 1}"
+        _JD_JOBS[uid] = {'t': time.time(), 'missing': i == 0 and not b.get('create'), 'create': bool(b.get('create')), 'name': x.get('name')}
+        jobs.append({'uid': uid, 'name': x.get('name'), 'component': x.get('name'), 'device': x['uid'], 'deviceName': x.get('name')})
+    c.L(f"(testmodus) Lokaal account justdata: {'aanmaken' if b.get('create') else 'wachtwoord resetten'} op {len(jobs)} computer(s).")
+    return {'jobs': jobs, 'errors': []}
+
+
+_oud_omg_job = API.get('omg.job')
+
+
+def _mock_omg_job(c, b):
+    eigen = [j for j in (b.get('jobs') or []) if str(j.get('uid', '')).startswith('mockjd-')]
+    rest = [j for j in (b.get('jobs') or []) if j not in eigen]
+    uit = (_oud_omg_job(c, {**b, 'jobs': rest})['jobs'] if rest and _oud_omg_job else [])
+    for j in eigen:
+        x = _JD_JOBS.get(j['uid']) or {}
+        klaar = time.time() - x.get('t', 0) > 4
+        out = ''
+        if klaar:
+            out = (f"ACCOUNT ONTBREEKT: het lokale account justdata bestaat niet op {x.get('name')}.\nKLAAR" if x.get('missing')
+                   else f"Lokaal account justdata aangemaakt op {x.get('name')} en lid gemaakt van Administrators. Het wachtwoord verloopt niet.\nKLAAR" if x.get('create')
+                   else f"Wachtwoord van het lokale account justdata opnieuw ingesteld op {x.get('name')}. Het account staat aan, is lid van Administrators en het wachtwoord verloopt niet meer.\nKLAAR")
+        uit.append({'uid': j['uid'], 'status': 'completed' if klaar else 'active', 'ok': True if klaar else None, 'output': out, 'done': klaar,
+                    **({'missing': True} if klaar and x.get('missing') else {})})
+    return {'jobs': uit}
+
+
+API['rmm.justdata'] = _mock_justdata
+API['omg.job'] = _mock_omg_job
+

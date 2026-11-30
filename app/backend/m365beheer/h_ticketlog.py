@@ -295,6 +295,7 @@ ACTIES = {
                             f"met dezelfde rechten als {b.get('template', '')}. De inloggegevens staan in de notitie 'Inloggegevens serveraccount'."),
     'rmm.job.start': ('ticketId', lambda b, d, r: _log(r)),
     'rmm.hernoemen': ('ticketId', lambda b, d, r: _log(r)),
+    'rmm.justdata': ('ticketId', lambda b, d, r: _log(r)),
     'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Het serveraccount {b.get('sam', '')} van de medewerker die uit dienst gaat uitgeschakeld"
                                f"{' en uit alle groepen gehaald' if b.get('removeGroups') else ''}."),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Programma's en instellingen op de computer {b.get('deviceName', '')} geïnstalleerd (op afstand)."),

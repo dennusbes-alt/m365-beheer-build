@@ -424,6 +424,9 @@ def omg_job(c: Ctx, b: dict) -> dict:
             continue
         r = _resultaat(j['uid'], info['device'])
         klaar = r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
+        if info.get('soort') == 'justdata' and 'ACCOUNT ONTBREEKT' in (r['output'] or ''):
+            r['missing'] = True   # het lokale account bestaat niet: de interface vraagt of het moet worden aangemaakt
+            info['wat'] = f"Lokaal account justdata bestaat niet op {info.get('name') or 'de computer'} (nog niet aangemaakt)"
         if klaar and info.get('ticketId') and not info.get('notitie'):
             info['notitie'] = True
             gelukt = r['ok'] is not False
@@ -520,6 +523,58 @@ def rmm_job_start(c: Ctx, b: dict) -> dict:
         _notitie(b['ticketId'], f"Datto-jobs gestart - {wie}",
                  'Datto RMM-jobs gestart:\n' + '\n'.join(f"- {j['component']}" for j in jobs) + ('\n\nNiet gestart:\n' + '\n'.join(fouten) if fouten else ''))
     c.L(f"Datto: {', '.join(k['name'] for k in comps)} gestart op {len(apparaten)} computer(s) ({len(jobs)} job(s)).")
+    return {'jobs': jobs, 'errors': fouten}
+
+
+def justdata_component() -> str:
+    """uid van het component 'Lokaal account justdata' (op naam in de ComStore, 10 min onthouden)."""
+    item = _CACHE.get('justdata')
+    if item and time.time() - item[0] < 600 and item[1]:
+        return item[1]
+    uid = ''
+    try:
+        for x in _componentenlijst():
+            if re.search(r'lokaal\s*account\s*justdata|justdata\s*(wachtwoord|account|beheeraccount)', x['name'], re.I):
+                uid = x['uid']
+                break
+    except Exception as e:  # noqa: BLE001
+        log.info('Component Lokaal account justdata zoeken: %s', e)
+    _CACHE['justdata'] = (time.time(), uid)
+    return uid
+
+
+@api('rmm.justdata')
+def rmm_justdata(c: Ctx, b: dict) -> dict:
+    """{items: [{uid, name}], password, create?, ticketId?}: wachtwoord van het lokale beheeraccount 'justdata' opnieuw instellen
+    (component 'Lokaal account justdata'). Bestaat het account niet, dan meldt de job dat (omg.job: missing) en kan de interface
+    het met create=true laten aanmaken. Het wachtwoord gaat alleen als jobvariabele naar Datto en komt nooit in een logboek."""
+    _zet_auth(c)
+    comp = justdata_component()
+    if not comp:   # net aangemaakt in de ComStore? lijst opnieuw ophalen
+        _CACHE.pop('comp', None)
+        comp = justdata_component()
+    if not comp:
+        raise ApiFout("Het Datto-component 'Lokaal account justdata' staat nog niet in de ComStore. Maak het eenmalig aan met het script "
+                      "Lokaal-account-justdata.ps1 (server/datto) met de variabelen Password en CreateIfMissing.")
+    pw = str(b.get('password') or '')
+    if len(pw) < 12:
+        raise ApiFout('Het wachtwoord moet minimaal 12 tekens zijn.')
+    items = [x for x in (b.get('items') or []) if x.get('uid')][:100]
+    if not items:
+        raise ApiFout('Kies minstens één computer.')
+    maak = bool(b.get('create'))
+    wie = _wie()
+    jobs, fouten = [], []
+    for x in items:
+        try:
+            j = _quickjob(x['uid'], f"{'Account justdata aanmaken' if maak else 'Wachtwoord justdata resetten'} - {x.get('name') or ''}", comp,
+                          {'Password': pw, 'CreateIfMissing': 'true' if maak else 'false'})
+            wat = f"Lokaal account justdata {'aangemaakt' if maak else 'wachtwoord opnieuw ingesteld'} op {x.get('name')}"
+            _JOBS[j['uid']] = {'device': x['uid'], 'ticketId': b.get('ticketId'), 'wat': wat, 'door': wie, 'notitie': False, 'soort': 'justdata', 'name': x.get('name')}
+            jobs.append({**j, 'component': f"{x.get('name')}: {'account aanmaken' if maak else 'wachtwoord resetten'}", 'device': x['uid'], 'deviceName': x.get('name')})
+        except ApiFout as e:
+            fouten.append(f"{x.get('name')}: {str(e)[:150]}")
+    c.L(f"Lokaal account justdata: {'aanmaken' if maak else 'wachtwoord resetten'} gestart op {len(jobs)} computer(s).")
     return {'jobs': jobs, 'errors': fouten}
 
 

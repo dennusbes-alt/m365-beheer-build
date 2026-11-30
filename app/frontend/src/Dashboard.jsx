@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
-import { Btn, Chip, Loading } from './ui.jsx';
+import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
@@ -61,6 +61,7 @@ function KlantBlok({ k }) {
 export default function Dashboard() {
   const [d, setD] = useState(null);
   const volgende = useRef(null);
+  const vul = useVulHoogte();
   const laad = (fresh) => {
     clearTimeout(volgende.current);
     return api('dash.mijn', { fresh: !!fresh }, { quiet: true, achter: !fresh && !!d }).then((r) => {
@@ -97,7 +98,7 @@ export default function Dashboard() {
       </div>
 
       {(d.klant || []).map((k) => <KlantBlok key={k.id} k={k} />)}
-      <div className="db-raster">
+      <div className="db-raster vul" ref={vul}>
         <Blok icon={Ticket} titel="Mijn tickets" n={t.length} laadt={(d.pending || []).includes('tickets')} actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'mijn' })}>alle</button>}>
           {t.slice(0, 12).map((x) => (
             <Regel key={x.id} rood={x.overdue} onClick={() => openTicket(x.id)} titel={x.title}
