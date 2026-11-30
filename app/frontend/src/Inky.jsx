@@ -227,7 +227,7 @@ function Gemeld({ periode, klant, setGemeldN }) {
         ...sorted.map((r) => [dtm(r.created), r.team, r.title, r.sender, r.reporters.join(' '), r.labels.join(' '), r.severity, r.status, r.resolution])])}>CSV</Btn></div>}>
       {!d.canAct && <Msg kind="info">De INKY-sleutel mag gemelde e-mails alleen bekijken (recht reported_mail.execute ontbreekt), dus afhandelen kan hier niet.</Msg>}
       {d.canAct && gekozen.length > 0 && (
-        <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', padding: 8, background: 'var(--bg)', borderRadius: 8 }}>
+        <div className="sdq-bulk">
           <b>{gekozen.length} gekozen:</b>
           <Btn s v="dl" icon={ShieldAlert} onClick={() => bulk('remediate', 'phish')}>Phishing</Btn>
           <Btn s icon={Ban} onClick={() => bulk('remediate', 'spam')}>Spam</Btn>

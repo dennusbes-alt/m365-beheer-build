@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Headset, CalendarCheck,
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
@@ -180,6 +180,26 @@ function Activiteit({ onClose }) {
 }
 
 export default function App() {
+  // Bulkbalken (na aanvinken) plakken onder de vaste tabbladenbalk van het startscherm: hoogte als CSS-variabele --kop-h
+  const kopRef = useRef(null);
+  useEffect(() => {
+    let raf = 0; let vorige = -1; let gevolgd = null;
+    const meet = () => {
+      raf = 0;
+      const el = kopRef.current && kopRef.current.isConnected ? kopRef.current : null;
+      if (el && el !== gevolgd) { ro.observe(el); gevolgd = el; }
+      const h = el ? el.offsetHeight : 0;
+      if (h !== vorige) { vorige = h; document.documentElement.style.setProperty('--kop-h', `${h}px`); }
+    };
+    const zet = () => { if (!raf) raf = requestAnimationFrame(meet); };   // hooguit één keer per beeld, alleen bij verandering
+    const ro = new ResizeObserver(zet);
+    const mo = new MutationObserver(zet);
+    mo.observe(document.getElementById('root') || document.body, { childList: true });
+    const x = setInterval(zet, 1500);   // de tabbladenbalk komt en gaat met het startscherm (licht: alleen meten)
+    zet();
+    return () => { ro.disconnect(); mo.disconnect(); clearInterval(x); cancelAnimationFrame(raf); };
+  }, []);
+
   const [fase, setFase] = useState('boot');   // boot | login | klanten | app
   const [user, setUser] = useState(null);
   const [klanten, setKlanten] = useState(null);
@@ -506,7 +526,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         {justdata && <MeekijkBalk />}
         <div className="shell-inhoud" style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
-          <div className="klanten tabkop breed">{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
+          <div className="klanten tabkop breed" ref={kopRef}>{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
             <GroepTabs value={eerste} onChange={setEerste} groepen={[
               ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
               ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],

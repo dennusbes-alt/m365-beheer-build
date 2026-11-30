@@ -970,3 +970,9 @@ td { border-bottom-color: #e8eff4 }
 .niv button:disabled { opacity: .45; cursor: not-allowed }
 .niv.k button { padding: 2px 9px; font-size: 12px }
 
+/* v2.70: bulkbalken (na aanvinken) blijven in beeld tijdens scrollen, net onder de vaste tabbladenbalk */
+.sdq-bulk, .bulkbalk, .bd-bulk { position: sticky; top: var(--kop-h, 0px); z-index: 14; background: #eaf6fc; border: 1px solid #cfe6f3; box-shadow: 0 6px 16px -8px rgba(0, 40, 80, .35) }
+.body .sdq-bulk, .body .bulkbalk, .body .bd-bulk, .tv .sdq-bulk, .modal .sdq-bulk { top: 0 }
+.bk-week { display: inline-flex; gap: 3px; vertical-align: middle }
+.bk-week i { display: inline-block; width: 11px; height: 16px; border-radius: 3px }
+

@@ -590,8 +590,13 @@ def at_niveau(c: Ctx, b: dict) -> dict:
     at = _at()
     ik = _ik(at)
     n = niveau_van(at, ik['id'])
+    try:
+        from .h_sdniveau import inrichting
+        i = inrichting()
+    except Exception:  # noqa: BLE001
+        i = {}
     return {'l2': n['l2'], 'canL1': n['canL1'], 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
-            'rateL1': (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': (n['l2Role'] or {}).get('hourlyRate')}
+            'rateL1': i.get('tariefL1') or (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': i.get('tariefL2') or (n['l2Role'] or {}).get('hourlyRate')}
 
 
 def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik: dict, inst: dict, contact: int | None = None,

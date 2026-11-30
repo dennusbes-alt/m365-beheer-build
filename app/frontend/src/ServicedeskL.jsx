@@ -431,8 +431,9 @@ export function Inrichting() {
       <label className="f">L2: specialisten (escalaties)</label>{lijst('l2')}
       <label className="f">Change-goedkeurders (naast de app-beheerder)</label>{lijst('approvers')}
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
-        <div><label className="f">Tarief L1 per uur (€, leeg = tarief van de rol)</label><input type="number" min={0} value={s.tariefL1 ?? ''} onChange={z('tariefL1')} style={{ width: 160 }} /></div>
-        <div><label className="f">Tarief L2 per uur (€)</label><input type="number" min={0} value={s.tariefL2 ?? ''} onChange={z('tariefL2')} style={{ width: 160 }} /></div>
+        <div style={{ flexBasis: '100%' }}><TarievenAutotask /></div>
+        <div><label className="f">Tarief L1 per uur (€ ex btw, standaard 75)</label><input type="number" min={0} value={s.tariefL1 ?? ''} onChange={z('tariefL1')} style={{ width: 160 }} /></div>
+        <div><label className="f">Tarief L2 per uur (€ ex btw, standaard 127,50)</label><input type="number" min={0} value={s.tariefL2 ?? ''} onChange={z('tariefL2')} style={{ width: 160 }} /></div>
         <div><label className="f">Doel: % door L1</label><input type="number" min={50} max={100} value={s.doelL1} onChange={z('doelL1')} style={{ width: 110 }} /></div>
         <div><label className="f">Max. % escalaties</label><input type="number" min={0} max={100} value={s.escalatieMax} onChange={z('escalatieMax')} style={{ width: 110 }} /></div>
         <div><label className="f">Triage binnen (min)</label><input type="number" min={1} max={480} value={s.triageMin} onChange={z('triageMin')} style={{ width: 110 }} /></div>
@@ -470,3 +471,23 @@ export function RmmKoppeling() {
         </div>)}
     </div>);
 }
+
+// Uurtarieven van de app naast die van de rollen in Autotask; met één klik gelijkzetten in Autotask
+function TarievenAutotask() {
+  const [d, setD] = useState(null);
+  const laad = () => api('sd.tarieven', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, []);
+  if (!d) return <div className="hint">Tarieven in Autotask controleren...</div>;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const anders = d.rates.filter((r) => !r.same);
+  const eur = (v) => (v == null ? '-' : `€ ${Number(v).toFixed(2).replace('.', ',')}`);
+  return (
+    <div className="card" style={{ padding: 10, margin: '4px 0', boxShadow: 'none' }}>
+      <b>Uurtarieven</b> <span className="hint" style={{ margin: 0 }}>(ex btw; gelden voor tijd, facturatie, contracten en management)</span>
+      <table style={{ marginTop: 4 }}><tbody>{d.rates.map((r) => (
+        <tr key={r.level}><td>{r.label}</td><td><b>{eur(r.app)}</b> in de app</td><td>{r.role ? `${eur(r.autotask)} bij rol '${r.role}' in Autotask` : 'geen rol gevonden in Autotask'}</td>
+          <td>{r.same ? <span style={{ color: 'var(--gr)' }}>gelijk</span> : <span style={{ color: 'var(--or)' }}>verschilt</span>}</td></tr>))}</tbody></table>
+      {anders.length > 0 && <Btn s v="p" onClick={async () => { if (await act('sd.tarieven', { zetten: true }, { msg: 'Tarieven bijwerken in Autotask...' })) { toast('Uurtarief van de rollen in Autotask bijgewerkt.', 'g'); laad(); } }}>Autotask gelijkzetten aan de app</Btn>}
+    </div>);
+}
+

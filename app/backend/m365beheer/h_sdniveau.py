@@ -31,7 +31,7 @@ STANDAARD = {
     'l1Queue': None, 'l2Queue': None,
     'monQueue': None,                       # queue met monitoring-alerts (bijv. 'Monitoring'): apart in de L1-triage, lagere prioriteit
     'l1': [], 'l1Leads': [], 'l2': [], 'approvers': [],
-    'tariefL1': None, 'tariefL2': None,     # leeg = uurtarief van de rol in Autotask
+    'tariefL1': 75.0, 'tariefL2': 127.5,    # uurtarief ex btw (afspraak Justdata): Level 1 support EUR 75, Level 2 support EUR 127,50
     'doelL1': 85,                           # % tickets afgehandeld door L1 (doel 80-90%)
     'triageMin': 15,                        # nieuw ticket moet binnen zoveel minuten opgepakt zijn
     'escalatieMax': 15,                     # % escalaties naar L2
@@ -86,6 +86,9 @@ def inrichting() -> dict:
     except ValueError:
         d = {}
     uit = {**STANDAARD, **d}
+    for k in ('tariefL1', 'tariefL2'):   # niet (meer) ingevuld: de afgesproken tarieven
+        if uit.get(k) in (None, '', 0):
+            uit[k] = STANDAARD[k]
     for k in ('l1', 'l1Leads', 'l2', 'approvers'):
         uit[k] = [int(x) for x in uit.get(k) or [] if str(x).lstrip('-').isdigit()]
     # Niet ingesteld: overnemen uit Autotask (queues op naam, leden uit de queue)
@@ -748,3 +751,31 @@ def sd_kpi(c: Ctx, b: dict) -> dict:
 def _wk(d: datetime) -> str:
     j, w, _ = d.astimezone().isocalendar()
     return f'{j}-W{w:02d}'
+
+
+@api('sd.tarieven')
+def sd_tarieven(c: Ctx, b: dict) -> dict:
+    """De uurtarieven van de app (inrichting) naast het uurtarief van de rollen Level 1/Level 2 in Autotask. Met {zetten: true}
+    (app-beheerder) worden de rollen in Autotask op de tarieven van de app gezet, zodat Autotask zelf ook goed rekent."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    i = inrichting()
+    rollen = A.niveau_rollen(at)
+    uit, gedaan = [], []
+    for k, label in (('l1', 'Level 1 support'), ('l2', 'Level 2 support')):
+        rol = rollen.get(k) or {}
+        app_t = float(i['tarief' + k.upper()])
+        at_t = rol.get('hourlyRate')
+        if b.get('zetten') and rol.get('id') and (at_t is None or abs(float(at_t) - app_t) > 0.005):
+            eis_beheerder(c)
+            at.req('PATCH', 'Roles', {'id': rol['id'], 'hourlyRate': app_t})
+            gedaan.append(f"{rol.get('name')}: EUR {app_t:.2f}")
+            at_t = app_t
+        uit.append({'level': k, 'label': label, 'app': app_t, 'role': rol.get('name') or '', 'autotask': at_t,
+                    'same': at_t is not None and abs(float(at_t) - app_t) < 0.005})
+    if gedaan:
+        A._NIV.clear()
+        c.L('Uurtarief van de rollen in Autotask bijgewerkt: ' + ', '.join(gedaan) + '.')
+    return {'rates': uit, 'done': gedaan}
+

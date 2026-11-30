@@ -403,6 +403,21 @@ def _datto_alle(pad: str, params: dict | None = None) -> list[dict]:
     return uit
 
 
+def _week(punten: list, nu: datetime) -> list[dict]:
+    """Afgelopen 7 dagen per dag: 'ok' (minstens één geslaagde back-up), 'err' (alleen mislukt), 'warn' (gedeeltelijk) of '' (niets)."""
+    dagen = {(nu - timedelta(days=i)).astimezone().date().isoformat(): [] for i in range(6, -1, -1)}
+    for t, k in punten:
+        if t:
+            d = t.astimezone().date().isoformat()
+            if d in dagen:
+                dagen[d].append(k)
+    uit = []
+    for d, ks in dagen.items():
+        s = 'ok' if 'ok' in ks else 'warn' if 'warn' in ks else 'err' if 'err' in ks else ''
+        uit.append({'d': d, 's': s, 'n': len(ks)})
+    return uit
+
+
 def _bcdr(nu: datetime) -> list[dict]:
     apparaten = [d for d in _datto_alle('/bcdr/device', {'showHiddenDevices': 0}) if not d.get('hidden')]
     if apparaten:
@@ -435,6 +450,10 @@ def _bcdr(nu: datetime) -> list[dict]:
             if backups:
                 _velden_loggen('BCDR-backup', backups[0])
             laatste_ok, laatste, fout = None, None, ''
+            punten = []
+            for bk in backups:
+                st0 = (bk.get('backup') or {}).get('status') if isinstance(bk.get('backup'), dict) else bk.get('status')
+                punten.append((_tijd(bk.get('timestamp')), _klasse(st0)))
             for bk in sorted(backups, key=lambda x: _tijd(x.get('timestamp')) or datetime.min.replace(tzinfo=timezone.utc), reverse=True):
                 t = _tijd(bk.get('timestamp'))
                 st = (bk.get('backup') or {}).get('status') if isinstance(bk.get('backup'), dict) else bk.get('status')
@@ -453,7 +472,7 @@ def _bcdr(nu: datetime) -> list[dict]:
                            'kind': 'Share' if str(a.get('type', '')).lower() == 'share' else 'Agent', 'device': naam,
                            'last': laatste.isoformat() if laatste else '', 'lastOk': laatste_ok.isoformat() if laatste_ok else '',
                            'offsite': (_tijd(_veld(a, 'latestOffsite', 'lastOffsite')) or None) and _tijd(_veld(a, 'latestOffsite', 'lastOffsite')).isoformat(),
-                           'status': status, 'message': melding})
+                           'status': status, 'message': melding, 'week': _week(punten, nu), 'serial': serie, 'restore': 'bcdr'})
         return regels
     with ThreadPoolExecutor(max_workers=3) as ex:
         return [x for l in ex.map(per, apparaten) for x in l]
@@ -492,9 +511,11 @@ def _dtc(nu: datetime) -> list[dict]:
         status, melding = _beoordeel(laatste_ok, nu, fout, gepauzeerd)
         if status == 'ok' and a.get('screenshotSuccess') is False:
             status, melding = 'warn', 'Screenshotverificatie mislukt.'
+        punten = [(_tijd(_veld(h, 'timestamp', 'endTime', 'startTime', 'time')), _klasse(_veld(h, 'status', 'state', 'result', 'backupStatus', standaard=''))) for h in hist]
         uit.append({'source': 'Datto Endpoint Backup', 'customer': _veld(a, 'organizationName', 'clientName', 'customerName', 'companyName', standaard='(onbekende klant)'),
                     'name': _veld(a, 'hostname', 'name', 'agentName', standaard='?'), 'kind': 'Endpoint',
-                    'last': laatste_ok.isoformat() if laatste_ok else '', 'lastOk': laatste_ok.isoformat() if laatste_ok else '', 'status': status, 'message': melding})
+                    'last': laatste_ok.isoformat() if laatste_ok else '', 'lastOk': laatste_ok.isoformat() if laatste_ok else '', 'status': status, 'message': melding,
+                    'week': _week(punten, nu), 'restore': 'dtc'})
     return uit
 
 
@@ -521,9 +542,11 @@ def _saas(nu: datetime) -> list[dict]:
     def per(d: dict) -> list[dict]:
         sid = _veld(d, 'saasCustomerId', 'customerId', 'id')
         klant = _veld(d, 'organizationName', 'saasCustomerName', 'customerName', 'domain', standaard='(onbekende klant)')
+        _SAAS_INFO[str(sid)] = {'domain': str(_veld(d, 'domain', standaard='') or '').lower(), 'sub': _veld(d, 'externalSubscriptionId', 'subscriptionId', standaard=''),
+                                'customer': klant}
         product = _veld(d, 'productType', 'product', standaard='SaaS')
         try:
-            j = _datto_get(f'/saas/{sid}/applications', {'daysUntil': 3})
+            j = _datto_get(f'/saas/{sid}/applications', {'daysUntil': 7})
         except ApiFout as e:
             return [{'source': 'Datto SaaS Protection', 'customer': klant, 'name': str(product), 'kind': 'SaaS', 'last': '', 'lastOk': '',
                      'status': 'unknown', 'message': f'Status kon niet worden gelezen: {e}'}]
@@ -549,7 +572,14 @@ def _saas(nu: datetime) -> list[dict]:
             if k == 'ok' and totaal and perfect is not None and perfect < totaal:
                 k = 'warn'
             eind = _tijd(_veld(laatste, 'endTime', 'startTime'))
+
+            def klasse_dag(h):
+                kk = _klasse(_veld(h, 'status', 'result', standaard=''))
+                tt, pp = h.get('activeServiceCount') or h.get('totalServiceCount'), h.get('activeServiceWithPerfectBackupCount')
+                return 'warn' if kk == 'ok' and tt and pp is not None and pp < tt else kk
+            punten = [(_tijd(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date')), klasse_dag(h)) for h in hist]
             regels.append({'source': 'Datto SaaS Protection', 'customer': klant, 'name': f'{product} - {app}', 'kind': 'SaaS', 'saasId': sid,
+                           'week': _week(punten, nu), 'restore': 'saas',
                            'seats': {'total': totaal, 'perfect': perfect, 'withBackup': met},
                            'last': eind.isoformat() if eind else str(_veld(laatste, 'timeWindow', standaard='')),
                            'lastOk': eind.isoformat() if eind and k == 'ok' else '',
@@ -562,6 +592,7 @@ def _saas(nu: datetime) -> list[dict]:
         return [x for l in ex.map(per, domeinen) for x in l]
 
 
+_SAAS_INFO: dict = {}   # saasCustomerId -> {domain, sub (externalSubscriptionId), customer}
 SEAT_SOORTEN = [('User', 'Gebruiker'), ('SharedMailbox', 'Gedeeld postvak'), ('Site', 'SharePoint-site'), ('TeamSite', 'Teamsite'), ('Team', 'Team')]
 _SEATS: dict = {}
 
@@ -579,15 +610,88 @@ def _seat(s: dict, soort: str, label: str, nu: datetime) -> dict:
     melding = fout
     if re.search(r'pause', staat, re.I):
         k, melding = 'paused', 'Back-up staat op pauze.'
-    elif re.search(r'unprotect|inactive|archiv|unlicens', staat, re.I):
-        k, melding = 'warn', f'Niet beschermd ({staat}).'
+    elif re.search(r'archiv', staat, re.I):
+        k, melding = 'archived', 'Gearchiveerd: gegevens bewaard, geen nieuwe back-ups (bijv. uit dienst).'
+    elif re.search(r'unprotect|inactive|unlicens', staat, re.I):
+        k, melding = 'unprotected', 'Niet beschermd.'
     elif laatste and k in ('ok', 'unknown'):
         k2, m2 = _beoordeel(laatste, nu, fout)
         k, melding = k2, m2 or melding
     if k in ('err', 'warn') and not melding and bst:
         melding = f'Laatste back-up: {bst}.'
     return {'name': str(naam), 'address': str(adres) if adres != naam else '', 'type': soort, 'typeLabel': label, 'state': staat,
-            'status': k, 'message': melding, 'last': laatste.isoformat() if laatste else ''}
+            'status': k, 'message': melding, 'last': laatste.isoformat() if laatste else '', 'remoteId': str(_veld(s, 'remoteId', 'id', 'seatId', standaard='') or '')}
+
+
+def _gelicentieerd(c: Ctx, sid: str, seats: list[dict]) -> tuple[set, str]:
+    """E-mailadressen met een Microsoft 365-licentie bij de klant van deze SaaS-klant (tenant via het domein, 15 min onthouden)."""
+    info = _SAAS_INFO.get(str(sid)) or {}
+    doms = {info.get('domain') or ''} | {str(s['address'] or s['name']).split('@')[-1].lower() for s in seats if '@' in str(s['address'] or s['name'])}
+    doms.discard('')
+    tid = ''
+    for k in (getattr(c.staat, 'klanten', None) or []):
+        if not k.get('own') and str(k.get('domain') or '').lower() in doms:
+            tid = k['id']
+            break
+    if not tid:
+        for t in list((getattr(c.staat, 'tenants', None) or {}).values()):
+            if any(str(d['id']).lower() in doms for d in (getattr(t, 'domeinen', None) or [])):
+                tid = t.id
+                break
+    if not tid:
+        return set(), ''
+    item = _LIC.get(tid)
+    if item and time.time() - item[0] < 900:
+        return item[1], tid
+    a = c.staat.auth
+    try:
+        g = Graph(lambda: a.token(tid, 'graph', interactief=False))
+        users = g.all('/users?$select=userPrincipalName,mail,proxyAddresses,assignedLicenses,accountEnabled&$top=999')
+    except Exception as e:  # noqa: BLE001 - geen toegang: dan zonder licentiecontrole
+        log.info('Licenties voor SaaS-controle (%s): %s', tid, str(e)[:150])
+        return set(), ''
+    met = set()
+    for u in users:
+        if u.get('assignedLicenses') and u.get('accountEnabled', True):
+            for x in [u.get('userPrincipalName'), u.get('mail')] + [p[5:] for p in (u.get('proxyAddresses') or []) if str(p).lower().startswith('smtp:')]:
+                if x:
+                    met.add(str(x).lower())
+    _LIC[tid] = (time.time(), met)
+    return met, tid
+
+
+_LIC: dict = {}
+SEAT_ACTIE = {'activeren': ('License', 'beschermd (actief)'), 'archiveren': ('Unlicense', 'gearchiveerd'), 'pauzeren': ('Pause', 'gepauzeerd')}
+
+
+@api('bk.saas.seat')
+def bk_saas_seat(c: Ctx, b: dict) -> dict:
+    """{id (saasCustomerId), type (User/SharedMailbox/Site/TeamSite/Team), ids: [remoteId], actie: activeren|archiveren|pauzeren}:
+    seats in Datto SaaS Protection beschermen, archiveren of pauzeren (Datto bulkSeatChange; let op: actief kost een licentie)."""
+    _zet_auth(c)
+    sid = str(b.get('id') or '')
+    actie = SEAT_ACTIE.get(b.get('actie'))
+    ids = [str(x) for x in (b.get('ids') or []) if str(x)][:500]
+    if not sid or not actie or not ids:
+        raise ApiFout('Kies de onderdelen en wat er moet gebeuren.')
+    sub = (_SAAS_INFO.get(sid) or {}).get('sub')
+    if not sub:
+        for d in _datto_alle('/saas/domains'):
+            if str(_veld(d, 'saasCustomerId', 'customerId', 'id')) == sid:
+                sub = _veld(d, 'externalSubscriptionId', 'subscriptionId', standaard='')
+                break
+    if not sub:
+        raise ApiFout('Het Datto-abonnement van deze klant is niet gevonden (externalSubscriptionId).')
+    sl = _sleutels('datto')
+    body = {'seat_type': str(b.get('type') or 'User'), 'action_type': actie[0], 'ids': ids}
+    with _DATTO_SLOT:
+        r = _DATTO_SESSIE.put(f'{DATTO}/saas/{sid}/{sub}/bulkSeatChange', json=body, auth=sl, headers={'Accept': 'application/json'}, timeout=60)
+    if r.status_code >= 400:
+        log.info('Datto bulkSeatChange %s: %s %s', sid, r.status_code, r.text[:300])
+        raise ApiFout(f'Datto weigert de wijziging ({r.status_code}): {r.text[:200]}', r.status_code)
+    _SEATS.pop(sid, None)
+    c.L(f"Datto SaaS Protection: {len(ids)} onderdeel/onderdelen {actie[1]}.")
+    return {'ok': len(ids)}
 
 
 @api('bk.saas.seats')
@@ -616,12 +720,20 @@ def bk_saas_seats(c: Ctx, b: dict) -> dict:
     with ThreadPoolExecutor(max_workers=3) as ex:
         res = list(ex.map(soort, SEAT_SOORTEN))
     seats = [s for l, _ in res for s in l]
-    volgorde = {'err': 0, 'warn': 1, 'paused': 2, 'unknown': 3, 'ok': 4}
+    met_lic, tid = _gelicentieerd(c, sid, [s for s in seats if s['type'] in ('User', 'SharedMailbox')]) if seats else (set(), '')
+    for s in seats:
+        if s['status'] == 'unprotected' and s['type'] == 'User':
+            adres = str(s['address'] or s['name']).lower()
+            if adres in met_lic:
+                s.update(status='err', licensed=True, message='Niet beschermd, maar heeft wel een Microsoft 365-licentie: beveiligen (actief) of archiveren als de medewerker uit dienst is.')
+            elif tid:
+                s['message'] = 'Niet beschermd (geen Microsoft 365-licentie): geen actie nodig.'
+    volgorde = {'err': 0, 'warn': 1, 'paused': 2, 'unprotected': 3, 'unknown': 4, 'archived': 5, 'ok': 6}
     seats.sort(key=lambda s: (volgorde.get(s['status'], 3), s['typeLabel'], s['name'].lower()))
     tel = {k: sum(1 for s in seats if s['status'] == k) for k in volgorde}
     per = {label: sum(1 for s in seats if s['typeLabel'] == label) for _, label in SEAT_SOORTEN}
     r = {'seats': seats, 'counts': tel, 'perType': {k: v for k, v in per.items() if v}, 'errors': [f for _, f in res if f],
-         'statusKnown': any(s['status'] != 'unknown' for s in seats)}
+         'statusKnown': any(s['status'] not in ('unknown', 'archived', 'unprotected') for s in seats), 'licenseChecked': bool(tid)}
     _SEATS[sid] = {'t': time.time(), 'r': r}
     return r
 
@@ -890,8 +1002,11 @@ def bk_toewijzen(c: Ctx, b: dict) -> dict:
     klant = str(b.get('customer') or '').strip()[:120]
     if not sleutels:
         raise ApiFout('Kies eerst een of meer onderdelen.')
-    GEDEELD.cache.pop('raw:backup-toewijzing', None)
-    m = toewijzingen()
+    w = GEDEELD.lees_raw('backup-toewijzing', 0)   # echt vers: een collega kan net iets hebben toegewezen
+    try:
+        m = json.loads(w) if w else {}
+    except ValueError:
+        m = {}
     for k in sleutels:
         if klant:
             m[k] = klant
@@ -899,7 +1014,7 @@ def bk_toewijzen(c: Ctx, b: dict) -> dict:
             m.pop(k, None)
     toewijzingen_opslaan(m)
     c.L(f'{len(sleutels)} onderdeel/onderdelen toegewezen aan {klant}.' if klant else f'Toewijzing van {len(sleutels)} onderdeel/onderdelen opgeheven.')
-    return {}
+    return {'state': _stand()}   # meteen de nieuwe indeling: het onderdeel staat direct onder de klant
 
 
 @api('bk.controles')
@@ -1001,3 +1116,66 @@ def vergeet_koppelingen() -> None:
             importlib.import_module(f'.{naam}', __package__).vergeet()
         except Exception as e:  # noqa: BLE001
             log.info('Wissen %s: %s', naam, e)
+
+
+# ---------------------------------------------------------------- Restore (v2.70)
+# De Datto-API's (BCDR, Endpoint Backup, SaaS Protection) hebben geen restore-functie: terugzetten gebeurt in de Datto-portal.
+# De app regelt de rest: ticket (actief, bestaand of snel nieuw), notitie en tijdregistratie vanaf de start tot 'Klaar', en
+# opent de juiste portal-pagina. Adressen per soort instelbaar (gedeeld 'backup-portal'), {serial} / {saas} / {naam} worden ingevuld.
+PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/', 'dtc': 'https://portal.dattobackup.com/', 'saas': 'https://portal.dattobackup.com/'}
+
+
+def _portal() -> dict:
+    try:
+        return {**PORTAL_STD, **json.loads(GEDEELD.lees_raw('backup-portal', 600) or '{}')}
+    except (ValueError, ApiFout):
+        return dict(PORTAL_STD)
+
+
+@api('bk.portal')
+def bk_portal(c: Ctx, b: dict) -> dict:
+    """Lezen of (app-beheerder) instellen: adressen van de Datto-portal per soort, met {serial}, {saas}, {naam}."""
+    _zet_auth(c)
+    if b.get('set') is not None:
+        from .rechten import eis_beheerder
+        eis_beheerder(c)
+        d = {k: str(v).strip() for k, v in (b.get('set') or {}).items() if k in PORTAL_STD and str(v or '').startswith('https://')}
+        GEDEELD.schrijf_raw('backup-portal', json.dumps(d) if d else None)
+        c.L('Adressen Datto-portal (restore) opgeslagen.')
+    return {'portal': _portal()}
+
+
+@api('bk.restore.start')
+def bk_restore_start(c: Ctx, b: dict) -> dict:
+    """{item: {source, name, customer, kind, serial?, saasId?, restore}, what, scope, ticketId?, ticketNumber?, new?: {companyId, companyName, title}}:
+    restore vastleggen op een ticket (bestaand of nieuw), de registratie start (tijd tot 'Klaar') en het portal-adres terug."""
+    from . import h_autotask as A
+    from .h_ticketlog import voeg
+    _zet_auth(c)
+    it = b.get('item') or {}
+    wat = str(b.get('what') or '').strip()
+    scope = str(b.get('scope') or '').strip()
+    naam = str(it.get('name') or '')
+    tekst = f"Restore gestart ({it.get('source') or 'back-up'}): {naam}" + (f" - {scope}" if scope else '') + (f". Wat: {wat}" if wat else '') + '.'
+    ticket = None
+    if b.get('new'):
+        from .h_servicedesk import sd_ticket
+        n = b['new']
+        r = sd_ticket(c, {'companyId': n.get('companyId'), 'companyName': n.get('companyName'), 'title': str(n.get('title') or f'Restore {naam}')[:250],
+                          'description': tekst, 'started': True})
+        ticket = {'id': r['ticket']['id'], 'number': r['ticket'].get('number') or '', 'title': r['ticket'].get('title') or '', 'company': n.get('companyName') or ''}
+    elif b.get('ticketId'):
+        ticket = {'id': int(b['ticketId']), 'number': str(b.get('ticketNumber') or ''), 'title': str(b.get('ticketTitle') or ''), 'company': str(it.get('customer') or '')}
+    if ticket:
+        try:
+            at = A._at()
+            A._notitie(at, int(ticket['id']), f'Restore gestart: {naam}'[:250], tekst + '\nTerugzetten gebeurt in de Datto-portal; de tijd loopt in de app tot je op Klaar klikt.', A._instellingen())
+        except ApiFout as e:
+            log.info('Notitie bij restore: %s', e)
+        voeg(int(ticket['id']), tekst[:1500], nummer=ticket.get('number') or '', wacht=True)
+    url = _portal().get(it.get('restore') or 'bcdr') or PORTAL_STD['bcdr']
+    from urllib.parse import quote
+    url = url.replace('{serial}', quote(str(it.get('serial') or ''))).replace('{saas}', quote(str(it.get('saasId') or ''))).replace('{naam}', quote(naam))
+    c.L(tekst + (f" Ticket {ticket.get('number') or ticket['id']}." if ticket else ''))
+    return {'ticket': ticket, 'url': url}
+

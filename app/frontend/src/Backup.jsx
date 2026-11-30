@@ -1,12 +1,77 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Settings, ShieldCheck, UserCheck, Undo2 } from 'lucide-react';
+import { Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
+import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, csv, dt } from './ui.jsx';
 
-const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'] };
+const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
+const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d5dee6' };
+// Afgelopen 7 dagen als blokjes (groen = geslaagd, oranje = gedeeltelijk, rood = mislukt, grijs = geen back-up)
+export const Week = ({ w }) => (!w || !w.length ? <span className="hint" style={{ margin: 0 }}>-</span> : (
+  <span className="bk-week">{w.map((d) => <i key={d.d} style={{ background: DAGKLEUR[d.s] }} title={`${d.d.split('-').reverse().join('-')}: ${d.s === 'ok' ? 'geslaagd' : d.s === 'warn' ? 'gedeeltelijk' : d.s === 'err' ? 'mislukt' : 'geen back-up'}${d.n ? ` (${d.n}x)` : ''}`} />)}</span>));
+const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
+
+// Restore: terugzetten gebeurt in de Datto-portal (geen API); de app legt het vast op een ticket (actief, bestaand of snel nieuw)
+// en de tijd loopt tot 'Klaar: tijd boeken'.
+export async function restoreStarten(item) {
+  const r = await openModal((close) => <RestoreStart item={item} close={close} />, { wide: true });
+  if (!r) return;
+  const x = await act('bk.restore.start', { item, ...r }, { msg: 'Restore vastleggen...' });
+  if (!x) return;
+  if (x.ticket) await zetActiefTicket({ id: x.ticket.id, number: x.ticket.number, title: x.ticket.title, company: x.ticket.company });
+  if (x.url) openUrl(x.url);
+  toast(`Restore gestart${x.ticket ? ` op ${x.ticket.number || 'het ticket'}` : ''}. De Datto-portal opent; de tijd loopt tot je rechtsonder op 'Klaar: tijd boeken' klikt.`, 'g');
+}
+
+function RestoreStart({ item, close }) {
+  const [wat, setWat] = useState('');
+  const [scope, setScope] = useState(item.restore === 'saas' ? 'Bestanden of mails' : 'Bestanden en mappen');
+  const [keus, setKeus] = useState('nieuw');
+  const [actief, setActief] = useState(null);
+  const [gekozen, setGekozen] = useState(null);
+  const [kiezen, setKiezen] = useState(false);
+  const [bedrijven, setBedrijven] = useState(null);
+  const [bedrijf, setBedrijf] = useState(null);
+  useEffect(() => {
+    api('tl.actief', {}, { quiet: true }).then((r) => { if (r.ticket && r.ticket.soort !== 'taak') { setActief(r.ticket); setKeus('actief'); } }).catch(() => {});
+    api('sd.bedrijven', { q: String(item.customer || '').split(/[ .]/)[0] }, { quiet: true }).then((r) => {
+      const l = r.companies || []; setBedrijven(l);
+      setBedrijf(l.find((b) => b.name.toLowerCase() === String(item.customer || '').toLowerCase()) || (l.length === 1 ? l[0] : null));
+    }).catch(() => setBedrijven([]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (kiezen) return <TicketKiezen titel="Restore koppelen aan ticket" uitleg="Op dit ticket komt een notitie en de tijd van de restore." close={(x) => { if (x) { setGekozen(x); setKeus('ander'); } setKiezen(false); }} />;
+  const SC = item.restore === 'saas' ? ['Bestanden of mails', 'Hele mailbox', 'Hele OneDrive', 'SharePoint-site of bibliotheek', 'Teams-gegevens'] : ['Bestanden en mappen', 'Volledig volume', 'Virtuele machine (instant)', 'Bare metal (hele computer)'];
+  const ok = (keus === 'actief' && actief) || (keus === 'ander' && gekozen) || (keus === 'nieuw' && bedrijf) || keus === 'geen';
+  const opslaan = () => close({
+    what: wat.trim(), scope,
+    ...(keus === 'actief' ? { ticketId: actief.id, ticketNumber: actief.number, ticketTitle: actief.title } : {}),
+    ...(keus === 'ander' ? { ticketId: gekozen.id, ticketNumber: gekozen.number, ticketTitle: gekozen.title } : {}),
+    ...(keus === 'nieuw' ? { new: { companyId: bedrijf.id, companyName: bedrijf.name, title: `Restore: ${item.name}${wat.trim() ? ` (${wat.trim().slice(0, 60)})` : ''}` } } : {}),
+  });
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><History size={18} />Restore: {item.name}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{item.source}{item.customer ? ` · ${item.customer}` : ''}. Terugzetten doe je in de Datto-portal (de Datto-API kan zelf geen restore starten); de app legt het vast op het ticket en houdt de tijd bij tot je klaar bent.</div>
+      <div className="row">
+        <div><label className="f">Wat terugzetten</label><select value={scope} onChange={(e) => setScope(e.target.value)}>{SC.map((s) => <option key={s}>{s}</option>)}</select></div>
+        <div style={{ flex: 2 }}><label className="f">Omschrijving (optioneel)</label><input value={wat} onChange={(e) => setWat(e.target.value)} placeholder="bijv. map Offertes 2026 van gisteren 17:00" /></div>
+      </div>
+      <label className="f">Ticket</label>
+      <div style={{ display: 'grid', gap: 6 }}>
+        {actief && <label className="chk"><input type="radio" checked={keus === 'actief'} onChange={() => setKeus('actief')} /><span>Actief ticket: <b>{actief.number}</b> {actief.title}</span></label>}
+        <label className="chk"><input type="radio" checked={keus === 'nieuw'} onChange={() => setKeus('nieuw')} /><span>Nieuw ticket bij
+          {bedrijven == null ? ' ...' : <select value={bedrijf?.id || ''} onChange={(e) => setBedrijf(bedrijven.find((b) => String(b.id) === e.target.value) || null)} style={{ width: 'auto', marginLeft: 6 }}>
+            <option value="">Kies de klant</option>{bedrijven.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}</span></label>
+        <label className="chk"><input type="radio" checked={keus === 'ander'} onChange={() => setKiezen(true)} /><span>Bestaand ticket{gekozen ? `: ${gekozen.number} ${gekozen.title}` : ' kiezen...'}</span></label>
+        <label className="chk"><input type="radio" checked={keus === 'geen'} onChange={() => setKeus('geen')} /><span>Zonder ticket (alleen de portal openen)</span></label>
+      </div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!ok} onClick={opslaan}><History size={14} /> Restore starten</button></div>
+    </>);
+}
 const UITKOMST = { OK: 'g', 'Actie nodig': 'o', Opgelost: 'g' };
 const KLEUR = { ...UITKOMST, 'Ticket aangemaakt': 'o' };   // oudere afvinkingen
 const vandaagStr = () => new Date().toDateString();
@@ -21,18 +86,34 @@ const Tegel = ({ label, n, kleur, sub, on, onClick }) => (
 const tijd = (s) => (s ? (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('-') : dt(s)) : '-');
 
 // Datto SaaS Protection per gebruiker, gedeeld postvak, SharePoint-site en team; wat misgaat staat bovenaan
-function SaasSeats({ id }) {
+function SaasSeats({ id, klant }) {
   const [r, setR] = useState(null);
   const [fout, setFout] = useState('');
   const [soort, setSoort] = useState('');
   const [q, setQ] = useState('');
   const [alles, setAlles] = useState(false);
+  const [stat, setStat] = useState('');
+  const [kies, setKies] = useState([]);
   const laad = (fresh) => { setFout(''); api('bk.saas.seats', { id, fresh: !!fresh }, { quiet: true, nobusy: true }).then(setR).catch((e) => { setFout(e.message); setR({ seats: [], counts: {}, perType: {}, errors: [] }); }); };
   useEffect(() => { laad(false); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r) return <div className="hint" style={{ marginTop: 10 }}>SaaS Protection per gebruiker, site en team ophalen...</div>;
   const zoek = q.trim().toLowerCase();
-  const lijst = r.seats.filter((s) => (!soort || s.typeLabel === soort) && (!zoek || (s.name + ' ' + s.address).toLowerCase().includes(zoek)));
-  const problemen = lijst.filter((s) => s.status !== 'ok' && s.status !== 'unknown');
+  const lijst = r.seats.filter((s) => (!soort || s.typeLabel === soort) && (!zoek || (s.name + ' ' + s.address).toLowerCase().includes(zoek))
+    && (!stat || (stat === 'aandacht' ? ['err', 'warn'].includes(s.status) : stat === 'actief' ? ['ok', 'unknown'].includes(s.status) : s.status === stat)));
+  const problemen = lijst.filter((s) => ['err', 'warn'].includes(s.status));
+  const sl = (s) => `${s.type}|${s.remoteId}`;
+  const gekozen = r.seats.filter((s) => kies.includes(sl(s)));
+  const seatActie = async (lijst2, actie) => {
+    const per = {};
+    lijst2.forEach((s) => { (per[s.type] = per[s.type] || []).push(s.remoteId); });
+    const wat = { activeren: 'beschermen (actief; kost per gebruiker een SaaS-licentie)', archiveren: 'archiveren (gegevens blijven bewaard, geen nieuwe back-ups)', pauzeren: 'pauzeren' }[actie];
+    if (!await ask(`${lijst2.length} onderdeel/onderdelen ${wat}?\n\n${lijst2.slice(0, 10).map((s) => s.name).join('\n')}${lijst2.length > 10 ? `\n... en ${lijst2.length - 10} meer` : ''}`, 'Doorgaan')) return;
+    for (const [type, ids] of Object.entries(per)) {
+      if (!await act('bk.saas.seat', { id, type, ids, actie }, { msg: 'Wijzigen in Datto SaaS Protection...' })) return;
+    }
+    toast(`${lijst2.length} onderdeel/onderdelen bijgewerkt in Datto.`, 'g');
+    setKies([]); setR(null); laad(true);
+  };
   const toon = alles || lijst.length <= 30 ? lijst : [...problemen, ...lijst.filter((s) => !problemen.includes(s))].slice(0, Math.max(30, problemen.length));
   const n = r.counts || {};
   return (
@@ -43,7 +124,12 @@ function SaasSeats({ id }) {
         {(n.warn || 0) > 0 && <Chip k="o">{n.warn} waarschuwing</Chip>}
         {(n.paused || 0) > 0 && <Chip k="mu">{n.paused} op pauze</Chip>}
         {(n.ok || 0) > 0 && <Chip k="g">{n.ok} goed</Chip>}
+        {(n.archived || 0) > 0 && <Chip k="mu">{n.archived} gearchiveerd</Chip>}
+        {(n.unprotected || 0) > 0 && <Chip k="mu">{n.unprotected} niet beschermd</Chip>}
         <span className="spacer" />
+        <select value={stat} onChange={(e) => setStat(e.target.value)} style={{ width: 'auto' }}>
+          <option value="">Alle statussen</option><option value="aandacht">Aandacht nodig</option><option value="actief">Beschermd</option>
+          <option value="unprotected">Niet beschermd</option><option value="archived">Gearchiveerd</option><option value="paused">Gepauzeerd</option></select>
         <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}>
           <option value="">Alle soorten ({r.seats.length})</option>
           {Object.entries(r.perType || {}).map(([k, v]) => <option key={k} value={k}>{k} ({v})</option>)}
@@ -53,17 +139,30 @@ function SaasSeats({ id }) {
       </div>
       {fout && <Msg k="e">{fout}</Msg>}
       {(r.errors || []).map((e) => <Msg key={e} k="w">{e}</Msg>)}
+      {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal (bijv. uit dienst). Per gebruiker geeft Datto geen dagelijkse geschiedenis; die zie je per onderdeel (Exchange, OneDrive, SharePoint, Teams) in de kolom Afgelopen week hierboven.</div>}
+      {gekozen.length > 0 && <div className="sdq-bulk"><b>{gekozen.length} gekozen</b>
+        <Btn s v="p" icon={ShieldPlus} onClick={() => seatActie(gekozen, 'activeren')}>Beschermen (actief)</Btn>
+        <Btn s icon={Archive} onClick={() => seatActie(gekozen, 'archiveren')}>Archiveren</Btn>
+        <Btn s icon={Pause} onClick={() => seatActie(gekozen, 'pauzeren')}>Pauzeren</Btn>
+        <Btn s onClick={() => setKies([])}>Wissen</Btn></div>}
       {!r.statusKnown && r.seats.length > 0 && <div className="hint">Datto geeft voor deze klant geen back-upstatus per onderdeel door; je ziet wel welke onderdelen beschermd, gepauzeerd of niet beschermd zijn. Het totaal hierboven (x van y volledig) komt van Datto zelf.</div>}
       {r.seats.length === 0 && !fout ? <div className="hint">Geen gebruikers, sites of teams gevonden in SaaS Protection.</div> : (
         <table>
-          <thead><tr><th>Soort</th><th>Naam</th><th>Status</th><th>Laatste back-up</th><th>Melding</th></tr></thead>
+          <thead><tr><th style={{ width: 28 }}><input type="checkbox" checked={toon.length > 0 && toon.every((s) => kies.includes(sl(s)))} onChange={(e) => setKies(e.target.checked ? toon.filter((s) => s.remoteId).map(sl) : [])} /></th>
+            <th>Soort</th><th>Naam</th><th>Status</th><th>Laatste back-up</th><th>Melding</th><th /></tr></thead>
           <tbody>{toon.map((s, i) => (
             <tr key={i} style={s.status === 'err' ? { background: 'rgba(220,53,69,.06)' } : undefined}>
+              <td>{s.remoteId && <input type="checkbox" checked={kies.includes(sl(s))} onChange={(e) => setKies((x) => (e.target.checked ? [...x, sl(s)] : x.filter((y) => y !== sl(s))))} />}</td>
               <td><small>{s.typeLabel}</small></td>
               <td><b>{s.name}</b>{s.address && <><br /><small className="hint">{s.address}</small></>}</td>
               <td><Chip k={ST[s.status]?.[1]}>{s.status === 'unknown' ? (s.state || 'Beschermd') : ST[s.status]?.[0] || s.status}</Chip></td>
               <td><small>{tijd(s.last)}</small></td>
               <td><small>{s.message}</small></td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {(['unprotected', 'archived', 'paused'].includes(s.status) || s.licensed) && s.remoteId && <Btn s v={s.licensed ? 'p' : ''} icon={ShieldPlus} onClick={() => seatActie([s], 'activeren')} title="Beschermen in Datto SaaS Protection">Beschermen</Btn>}
+                {s.licensed && <Btn s icon={Archive} onClick={() => seatActie([s], 'archiveren')} title="Medewerker uit dienst: archiveren">Archiveren</Btn>}
+                {!['unprotected'].includes(s.status) && <Btn s icon={History} onClick={() => restoreStarten({ source: 'Datto SaaS Protection', name: s.name + (s.address ? ` (${s.address})` : ''), customer: klant || '', kind: s.typeLabel, saasId: id, restore: 'saas' })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}
+              </td>
             </tr>))}</tbody>
         </table>)}
       {toon.length < lijst.length && <Btn s onClick={() => setAlles(true)}>Alle {lijst.length} tonen</Btn>}
@@ -137,9 +236,15 @@ export default function Backup() {
   const toewijzen = async (sleutels, naam) => {
     const klant = naam != null ? naam : await openModal((close) => <Toewijzen aantal={sleutels.length} namen={klanten.map((k) => k.name)} close={close} />);
     if (klant == null) return;
-    await act('bk.toewijzen', { keys: sleutels, customer: klant }, { msg: klant ? 'Toewijzen...' : 'Toewijzing opheffen...' });
+    const r = await act('bk.toewijzen', { keys: sleutels, customer: klant }, { msg: klant ? 'Toewijzen...' : 'Toewijzing opheffen...' });
+    if (!r) return;
     setKiesItem([]);
-    laad(false);
+    if (klant) {
+      const doel = klanten.find((k) => sleutel(k.name) === sleutel(klant))?.name || klant;
+      setOpen((o) => ({ ...o, [doel]: true }));
+      toast(`${sleutels.length} onderdeel/onderdelen staan nu onder ${doel} (in Datto blijft alles hetzelfde).`, 'g');
+    } else toast('Toewijzing opgeheven: weer onder de klant zoals in Datto.', 'g');
+    if (r.state && r.state.customers?.length) setD(r.state); else laad(false);
   };
   const export_ = () => csv(`backup-overzicht-${new Date().toISOString().slice(0, 10)}.csv`, [
     ['Klant', 'Bron', 'Onderdeel', 'Soort', 'Status', 'Laatste geslaagde back-up', 'Laatste poging', 'Melding', 'Laatste controle', 'Door', 'Uitkomst'],
@@ -150,6 +255,9 @@ export default function Backup() {
 
   return (
     <div className="klanten breed">
+      {kies.length > 0 && <div className="sdq-bulk"><b>{kies.length} klant(en) gekozen</b>
+        <Btn s v="p" icon={ClipboardCheck} onClick={() => afvinken(kies)}>Afvinken (OK)</Btn><Btn s onClick={() => afvinken(kies, true)}>Met afwijking...</Btn>
+        <Btn s onClick={() => setKies([])}>Wissen</Btn></div>}
       <div className="headrow" style={{ marginBottom: 6 }}>
         <div className="m"><h2 style={{ margin: 0 }}>Back-up</h2>
           <div className="hint" style={{ margin: 0 }}>{d.busy ? 'Bezig met ophalen...' : `Bijgewerkt om ${d.at}`} · afvinklijst {opslag === 'sharepoint' ? 'gedeeld in SharePoint' : 'op deze computer'}</div>
@@ -159,8 +267,6 @@ export default function Backup() {
               {k.replace('Datto ', '')}{v.status === 'klaar' ? ` · ${v.count} · ${v.sec}s` : v.status === 'fout' ? ' · fout' : ''}</Chip>))}
             {admin && !keys.find((x) => x.key === 'unitrends')?.set && <Chip k="mu" title="Koppel UniView via Koppelingen">Unitrends: niet gekoppeld</Chip>}</div></div>
         <div className="btns">
-          {kies.length > 0 && <><Btn v="p" icon={ClipboardCheck} onClick={() => afvinken(kies)}>{kies.length} afvinken (OK)</Btn>
-            <Btn s onClick={() => afvinken(kies, true)}>Met afwijking...</Btn></>}
           <Btn s onClick={export_}>CSV</Btn>
           <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn>
         </div>
@@ -205,7 +311,7 @@ export default function Backup() {
                       const gekozen = eigen.filter((x) => kiesItem.includes(x));
                       const terug = k.items.filter((i) => i.origin && kiesItem.includes(i.key)).map((i) => i.key);
                       return (
-                        <div className="btns" style={{ margin: '4px 0 8px', alignItems: 'center', minHeight: 32 }}>
+                        <div className={`btns${gekozen.length || terug.length ? ' sdq-bulk' : ''}`} style={{ margin: '4px 0 8px', alignItems: 'center', minHeight: 32 }}>
                           <small className="hint" style={{ margin: 0 }}>Staan hier apparaten van meerdere klanten? Selecteer ze en wijs ze toe aan de juiste klant; dat geldt daarna voor iedereen.</small>
                           {gekozen.length > 0 && <Btn s v="p" icon={UserCheck} onClick={() => toewijzen(gekozen)}>{gekozen.length} toewijzen aan klant...</Btn>}
                           {terug.length > 0 && <Btn s icon={Undo2} onClick={() => toewijzen(terug, '')}>{terug.length} terugzetten</Btn>}
@@ -214,15 +320,16 @@ export default function Backup() {
                     <table>
                       <thead><tr><th style={{ width: 28 }}><input type="checkbox" title="Alles selecteren" checked={k.items.length > 0 && k.items.every((i) => kiesItem.includes(i.key))}
                         onChange={(e) => setKiesItem((x) => (e.target.checked ? [...new Set([...x, ...k.items.map((i) => i.key)])] : x.filter((y) => !k.items.some((i) => i.key === y))))} /></th>
-                        <th>Bron</th><th>Onderdeel</th><th>Status</th><th>Laatste geslaagd</th><th>Laatste poging</th><th>Melding</th></tr></thead>
+                        <th>Bron</th><th>Onderdeel</th><th>Status</th><th>Afgelopen week</th><th>Laatste geslaagd</th><th>Laatste poging</th><th>Melding</th><th /></tr></thead>
                       <tbody>{k.items.map((i, n) => (
                         <tr key={n}><td><input type="checkbox" checked={kiesItem.includes(i.key)} onChange={(e) => setKiesItem((x) => (e.target.checked ? [...x, i.key] : x.filter((y) => y !== i.key)))} /></td>
                           <td><small>{i.source}</small></td><td><b>{i.name}</b>{i.device && <><br /><small className="hint">{i.device}</small></>}
                           {i.origin && <><br /><small className="hint">toegewezen (in Datto: {i.origin})</small></>}</td>
-                          <td><Chip k={ST[i.status]?.[1]}>{ST[i.status]?.[0] || i.status}</Chip></td><td><small>{tijd(i.lastOk)}</small></td><td><small>{tijd(i.last)}</small></td>
-                          <td><small>{i.message}</small></td></tr>))}</tbody>
+                          <td><Chip k={ST[i.status]?.[1]}>{ST[i.status]?.[0] || i.status}</Chip></td><td><Week w={i.week} /></td><td><small>{tijd(i.lastOk)}</small></td><td><small>{tijd(i.last)}</small></td>
+                          <td><small>{i.message}</small></td>
+                          <td>{i.restore && i.kind !== 'Appliance' && <Btn s icon={History} onClick={() => restoreStarten({ ...i, customer: k.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}</td></tr>))}</tbody>
                     </table>
-                    {[...new Set(k.items.filter((i) => i.saasId).map((i) => String(i.saasId)))].map((sid) => <SaasSeats key={sid} id={sid} />)}
+                    {[...new Set(k.items.filter((i) => i.saasId).map((i) => String(i.saasId)))].map((sid) => <SaasSeats key={sid} id={sid} klant={k.name} />)}
                     {c && c.note && <div className="hint">Laatste opmerking ({c.by}): {c.note}</div>}
                   </td></tr>
                 )}

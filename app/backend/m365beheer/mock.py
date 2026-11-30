@@ -2887,3 +2887,40 @@ API['omg.lijst'] = lambda c, b: {'server': ['101'], 'install': [], 'adComponent'
 # ---------- v2.69: Level 1 / Level 2 (testmodus: de testbeheerder heeft de rol Level 2 en ook Level 1) ----------
 API['at.niveau'] = lambda c, b: {'l2': True, 'canL1': True, 'l1': 'Level I Support', 'l2Name': 'Level II Support', 'rateL1': 85, 'rateL2': 110}
 
+
+
+# ---------- v2.70: SaaS-seats (gearchiveerd, niet beschermd met licentie), seat-acties, restore (nagebootst) ----------
+_SEAT_EXTRA = {'User': [('Erik Oud', 'erik@korenaar.nl', 'Archived'), ('Fleur Nieuw', 'fleur@korenaar.nl', 'Unprotected'), ('Gast Account', 'gast@korenaar.nl', 'Unprotected')]}
+_bk_seats_oud = _bk_seats
+
+
+def _bk_seats2(pad, params=None):
+    r = _bk_seats_oud(pad, params)
+    if pad.endswith('/seats'):
+        for i, (n, m, s) in enumerate(_SEAT_EXTRA.get((params or {}).get('seatType'), [])):
+            r.append({'name': n, 'mainId': m, 'seatState': s, 'remoteId': f'x{i}', 'seatType': params.get('seatType')})
+    return r
+
+
+_HBK._datto_alle = _bk_seats2
+_HBK._gelicentieerd = lambda c, sid, seats: ({'fleur@korenaar.nl', 'anna@korenaar.nl', 'bram@korenaar.nl'}, 'tenant-korenaar')
+
+
+def _mock_seat_actie(c, b):
+    nieuw = {'activeren': 'Active', 'archiveren': 'Archived', 'pauzeren': 'Paused'}[b['actie']]
+    for lijst in _SEAT_EXTRA.values():
+        for i, x in enumerate(lijst):
+            if f'x{i}' in b['ids']:
+                lijst[i] = (x[0], x[1], nieuw)
+    _HBK._SEATS.clear()
+    c.L(f"(testmodus) {len(b['ids'])} seat(s): {b['actie']}")
+    return {'ok': len(b['ids'])}
+
+
+API['bk.saas.seat'] = _mock_seat_actie
+API['bk.restore.start'] = lambda c, b: (c.L(f"(testmodus) Restore gestart: {(b.get('item') or {}).get('name')}"),
+                                        {'ticket': {'id': b.get('ticketId') or 1, 'number': b.get('ticketNumber') or 'T20261130.0099', 'title': (b.get('new') or {}).get('title') or 'Restore',
+                                                    'company': (b.get('item') or {}).get('customer') or ''}, 'url': 'https://portal.dattobackup.com/'})[1]
+API['sd.tarieven'] = lambda c, b: {'rates': [{'level': 'l1', 'label': 'Level 1 support', 'app': 75.0, 'role': 'Level I Support', 'autotask': 75.0 if b.get('zetten') else 85.0, 'same': bool(b.get('zetten'))},
+                                              {'level': 'l2', 'label': 'Level 2 support', 'app': 127.5, 'role': 'Level II Support', 'autotask': 127.5, 'same': True}], 'done': []}
+API['at.niveau'] = lambda c, b: {'l2': True, 'canL1': True, 'l1': 'Level I Support', 'l2Name': 'Level II Support', 'rateL1': 75.0, 'rateL2': 127.5}

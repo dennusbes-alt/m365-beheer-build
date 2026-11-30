@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -148,12 +149,19 @@ def main() -> None:
             def bewaar(**kw) -> None:
                 st.update(kw)
                 venster_stand_bewaren(st)
-            venster.events.maximized += lambda: (stand.update(max=True, min=False), bewaar(max=True))
-            venster.events.minimized += lambda: stand.update(min=True)
-            venster.events.restored += lambda: (stand.update(min=False, max=False), bewaar(max=False))
-            venster.events.resized += lambda w, h: (not stand['max'] and not stand['min']) and bewaar(w=int(w), h=int(h))
-            # Bij maximaliseren meldt Windows kort een positie als -7,-7: die is geen echte vensterpositie
-            venster.events.moved += lambda x, y: (not stand['max'] and not stand['min'] and not (x < 0 and y < 0)) and bewaar(x=int(x), y=int(y))
+            if sys.platform == 'win32':
+                # Geen pywebview-events of venster-aanroepen vanuit andere threads: dat kon vastlopen (deadlock GIL/GUI-thread,
+                # 'reageert niet' na het inloggen). Vensterstand en naar voren halen gaan via de Win32-API (venster_win).
+                from . import venster_win
+                venster_win.stand_bewaken(TITEL, bewaar)
+                app.naar_voren = lambda: threading.Thread(target=venster_win.naar_voren, args=(TITEL,), daemon=True).start()
+            else:
+                venster.events.maximized += lambda: (stand.update(max=True, min=False), bewaar(max=True))
+                venster.events.minimized += lambda: stand.update(min=True)
+                venster.events.restored += lambda: (stand.update(min=False, max=False), bewaar(max=False))
+                venster.events.resized += lambda w, h: (not stand['max'] and not stand['min']) and bewaar(w=int(w), h=int(h))
+                # Bij maximaliseren meldt Windows kort een positie als -7,-7: die is geen echte vensterpositie
+                venster.events.moved += lambda x, y: (not stand['max'] and not stand['min'] and not (x < 0 and y < 0)) and bewaar(x=int(x), y=int(y))
 
             def naar_voren() -> None:
                 # Alleen naar voren halen; grootte en (gemaximaliseerde) stand blijven zoals de gebruiker ze heeft ingesteld
@@ -166,7 +174,8 @@ def main() -> None:
                     venster.on_top = False
                 except Exception:
                     pass
-            app.naar_voren = naar_voren
+            if sys.platform != 'win32':
+                app.naar_voren = naar_voren
 
             def meekijkvenster(url: str, titel: str, bij_sluiten):
                 # Web remote (Datto RMM) in een eigen venster: sluiten = sessie klaar (tijd wordt geboekt).
