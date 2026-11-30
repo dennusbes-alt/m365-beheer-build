@@ -526,7 +526,7 @@ function DnsTab({ klant, console: con }) {
     try { setD(await api('ik.dmarc', { teamId: klant || null, fresh: !!fresh }, { quiet: true })); } catch (e) { toast(e.message, 'e'); setD({ teams: [] }); }
   };
   useEffect(() => { laad(false); }, [klant]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rijen = useMemo(() => (d?.teams || []).flatMap((t) => t.domains.map((x) => ({ ...x, team: t.name, lvl: { err: 0, warn: 1, ok: 2 }[x.status] })))
+  const rijen = useMemo(() => (d?.teams || []).flatMap((t) => t.domains.map((x) => ({ ...x, team: t.name, link: t.link, lvl: { err: 0, warn: 1, ok: 2 }[x.status] })))
     .filter((x) => !q || `${x.domain} ${x.team}`.toLowerCase().includes(q.toLowerCase())), [d, q]);
   const [sorted, Th] = useSort(rijen, 'lvl', 1);
   return (
@@ -534,10 +534,10 @@ function DnsTab({ klant, console: con }) {
       <Btn s icon={RefreshCw} onClick={() => laad(true)}>Opnieuw controleren</Btn>
       {d && <Btn s onClick={() => csv('inky-dmarc-dns.csv', [['Klant', 'Domein', 'Status', 'DMARC-beleid', 'DMARC-record', 'Rapportadressen (rua)', 'SPF', 'DKIM', 'MX', 'Problemen'],
         ...sorted.map((x) => [x.team, x.domain, ST[x.status][0], POL[x.policy]?.[0] || x.policy, x.dmarc, x.rua.join(' '), x.spf, x.dkim ? 'ja' : 'nee', x.mx.join(' '), x.problems.map((p) => p.text).join(' | ')])])}>CSV</Btn>}</div>}>
-      <Msg kind="info">De DMARC-monitoring (rapporten) van INKY zit niet in de INKY API. Hier zie je live uit DNS hoe DMARC, SPF en DKIM staan voor de domeinen die in INKY per klant beschermd worden. De DMARC-rapporten zelf bekijk je in de INKY-console{con ? <> (<a href="#" onClick={(e) => { e.preventDefault(); openUrl(con); }}>openen</a>)</> : ''}.</Msg>
+      <div className="hint" style={{ marginTop: 0 }}>Live uit DNS: hoe DMARC, SPF en DKIM staan voor de domeinen die INKY per klant beschermt. De DMARC-rapporten van INKY open je per klant met <b>DMARC in INKY</b>{d && !d.direct ? <> (opent nu de INKY-console; de app-beheerder kan bij Instellingen &gt; E-mailbeveiliging de directe pagina per klant instellen)</> : ''}.</div>
       {!d ? <Loading text="DNS controleren..." /> : <>
         <table className="vastkop">
-          <thead><tr>{!klant && <Th k="team">Klant</Th>}<Th k="domain">Domein</Th><Th k="lvl">Status</Th><Th k="policy">DMARC</Th><th>Rapporten naar (rua)</th><Th k={(x) => (x.spf ? 1 : 0)}>SPF</Th><Th k={(x) => (x.dkim ? 1 : 0)}>DKIM</Th><th>Wat moet er gebeuren</th></tr></thead>
+          <thead><tr>{!klant && <Th k="team">Klant</Th>}<Th k="domain">Domein</Th><Th k="lvl">Status</Th><Th k="policy">DMARC</Th><th>Rapporten naar (rua)</th><Th k={(x) => (x.spf ? 1 : 0)}>SPF</Th><Th k={(x) => (x.dkim ? 1 : 0)}>DKIM</Th><th>Wat moet er gebeuren</th><th /></tr></thead>
           <tbody>{sorted.map((x) => (
             <tr key={`${x.team}${x.domain}`}>
               {!klant && <td><small>{x.team}</small></td>}
@@ -548,6 +548,7 @@ function DnsTab({ klant, console: con }) {
               <td>{x.spf ? <span title={x.spf}><CheckCircle2 size={15} color="var(--gr)" /></span> : <XCircle size={15} color="var(--rd)" />}</td>
               <td>{x.dkim ? <CheckCircle2 size={15} color="var(--gr)" /> : <AlertTriangle size={15} color="var(--or)" />}</td>
               <td><small>{x.problems.filter((p) => p.level !== 'info').map((p) => p.text).join(' ') || <span className="hint">-</span>}</small></td>
+              <td>{x.link && <Btn s icon={ExternalLink} onClick={() => openUrl(x.link)} title={`DMARC-rapporten van ${x.team} in de INKY-console`}>DMARC in INKY</Btn>}</td>
             </tr>))}</tbody>
         </table>
         {!rijen.length && <div className="hint">Geen domeinen gevonden in INKY{klant ? ' bij deze klant' : ''}.</div>}
@@ -580,7 +581,25 @@ export function InkyKoppeling() {
         <div style={{ maxWidth: 160 }}><label className="f">Regio</label><select value={regio} onChange={(e) => setRegio(e.target.value)}><option value="eu">EU (app.eu.inkyphishfence.com)</option><option value="us">US</option></select></div>
         <div><label className="f">API-sleutel</label><input type="password" autoComplete="off" value={sleutel} onChange={(e) => setSleutel(e.target.value)} placeholder={d.configured ? '(ongewijzigd)' : 'inky_ext_...'} /></div>
       </div>
+      {d.configured && <DmarcLinkInstellen huidig={d.dmarcUrl} onKlaar={laad} />}
       <div className="btns" style={{ marginTop: 10 }}><Btn v="p" disabled={!sleutel.trim()} onClick={opslaan}>{d.configured ? 'Vervangen' : 'Testen en koppelen'}</Btn>
         {d.configured && <Btn v="dl" onClick={async () => { if (await ask('INKY-koppeling verwijderen voor iedereen?', 'Verwijderen', true)) { await act('ik.keys.delete', {}); laad(); } }}>Verwijderen</Btn>}</div>
     </Card>);
 }
+
+function DmarcLinkInstellen({ huidig, onKlaar }) {
+  const [url, setUrl] = useState('');
+  const opslaan = async (leeg) => {
+    const r = await act('ik.dmarc.link', { url: leeg ? '' : url.trim() }, { msg: 'Opslaan...' });
+    if (r) { toast(leeg ? 'Directe DMARC-link weggehaald.' : 'Ingesteld: elke klant opent nu direct op zijn eigen DMARC-pagina in INKY.', 'g'); setUrl(''); onKlaar(); }
+  };
+  return (
+    <div style={{ marginTop: 10 }}>
+      <label className="f">Directe link naar de DMARC-pagina per klant</label>
+      <div className="hint" style={{ marginTop: 0 }}>Open in de INKY-console de DMARC-pagina van één willekeurige klant, kopieer het adres uit de adresbalk en plak het hier. De app herkent het team-ID en maakt er een link voor elke klant van.
+        {huidig ? <><br />Nu: <code style={{ fontSize: 11.5 }}>{huidig}</code></> : ''}</div>
+      <div className="btns" style={{ margin: 0 }}><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://app.eu.inkyphishfence.com/..." style={{ flex: 1 }} />
+        <Btn s v="p" disabled={!url.trim()} onClick={() => opslaan(false)}>Instellen</Btn>{huidig && <Btn s onClick={() => opslaan(true)}>Weghalen</Btn>}</div>
+    </div>);
+}
+

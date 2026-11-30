@@ -316,6 +316,92 @@ def uit_component() -> str:
     return uid
 
 
+# ---------------------------------------------------------------- AD-gebruikers als keuzelijst (v2.67)
+_ADL: dict = {}   # companyId -> {'t', 'users', 'dc'} of {'job', 'device', 'start'}
+AD_LIJST_TTL = 1800
+
+
+def lijst_component() -> str:
+    """uid van het component 'AD-gebruikers lijst' (op naam in de ComStore, 10 min onthouden)."""
+    item = _CACHE.get('adlijst')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    uid = ''
+    try:
+        for x in _componentenlijst():
+            if re.search(r'ad[- ]?gebruikers\s*(lijst|ophalen|overzicht)', x['name'], re.I):
+                uid = x['uid']
+                break
+    except Exception as e:  # noqa: BLE001
+        log.info('Component AD-gebruikers lijst zoeken: %s', e)
+    _CACHE['adlijst'] = (time.time(), uid)
+    return uid
+
+
+def _stdout_volledig(job_uid: str, device_uid: str) -> str:
+    from . import h_rmm as R
+    t = R._req('GET', f'/api/v2/job/{job_uid}/results/{device_uid}/stdout')
+    regels = t if isinstance(t, list) else (t.get('items') or t.get('stdout') or [])
+    return '\n'.join(str(x.get('stdData') or x.get('data') or x) if isinstance(x, dict) else str(x) for x in regels)
+
+
+def _ad_regels(tekst: str) -> list[dict]:
+    uit, gezien = [], set()
+    for r in str(tekst or '').splitlines():
+        if not r.startswith('ADU|'):
+            continue
+        d = (r[4:].split('|') + [''] * 6)[:6]
+        sam = d[0].strip()
+        if not sam or sam.lower() in gezien:
+            continue
+        gezien.add(sam.lower())
+        uit.append({'sam': sam, 'name': d[1].strip() or sam, 'upn': d[2].strip(), 'ou': d[3].strip(), 'last': d[4].strip(), 'title': d[5].strip()})
+    return sorted(uit, key=lambda x: x['name'].lower())
+
+
+@api('omg.adusers')
+def omg_adusers(c: Ctx, b: dict) -> dict:
+    """{companyId, fresh?}: echte AD-gebruikers (ingeschakeld, in de eigen OU's; geen systeem-, test- of serviceaccounts) van de
+    domeincontroller van de klant, via één Datto-job; 30 minuten onthouden zodat de server niet steeds wordt belast.
+    Geeft {busy} zolang de job loopt (de interface vraagt elke paar seconden opnieuw)."""
+    _zet_auth(c)
+    cid = str(b.get('companyId') or '')
+    s = (voor_bedrijf(cid).get('server') or {}) if cid else {}
+    if not s.get('deviceUid'):
+        return {'available': False, 'reason': 'Voor deze klant is geen domeincontroller bekend.'}
+    with _lock:
+        x = _ADL.get(cid)
+        if x and x.get('users') is not None and not b.get('fresh') and time.time() - x['t'] < AD_LIJST_TTL:
+            return {'available': True, 'users': x['users'], 'dc': x['dc'], 'at': datetime.fromtimestamp(x['t']).strftime('%H:%M')}
+        lopend = x if x and x.get('job') else None
+    if lopend and time.time() - lopend['start'] < 600:
+        r = _resultaat(lopend['job'], lopend['device'])
+        klaar = r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
+        if not klaar:
+            return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': int(time.time() - lopend['start'])}
+        try:
+            tekst = _stdout_volledig(lopend['job'], lopend['device'])
+        except ApiFout:
+            tekst = r['output']
+        users = _ad_regels(tekst)
+        if not users and (r['ok'] is False or 'FOUT' in tekst):
+            with _lock:
+                _ADL.pop(cid, None)
+            fout = next((l for l in tekst.splitlines() if l.startswith('FOUT')), 'de job is niet gelukt')
+            return {'available': True, 'error': f"Gebruikers ophalen op {s.get('deviceName')} lukte niet: {fout[:200]}"}
+        with _lock:
+            _ADL[cid] = {'t': time.time(), 'users': users, 'dc': s.get('deviceName')}
+        log.info('AD-gebruikers van %s: %d (via %s)', cid, len(users), s.get('deviceName'))
+        return {'available': True, 'users': users, 'dc': s.get('deviceName'), 'at': datetime.now().strftime('%H:%M')}
+    comp = lijst_component()
+    if not comp:
+        return {'available': False, 'reason': "Het Datto-component 'AD-gebruikers lijst' staat nog niet in de Datto ComStore (script server/datto/AD-gebruikers-lijst.ps1)."}
+    job = _quickjob(s['deviceUid'], 'AD-gebruikers lijst (alleen lezen)', comp, {})
+    with _lock:
+        _ADL[cid] = {'job': job['uid'], 'device': s['deviceUid'], 'start': time.time()}
+    return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': 0}
+
+
 @api('omg.serveruitschakelen')
 def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
     """{companyId, ticketId?, ticketNumber?, sam, name?, resetPassword?, removeGroups?}: AD-account van een medewerker die uit dienst

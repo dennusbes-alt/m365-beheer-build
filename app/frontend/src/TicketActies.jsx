@@ -58,6 +58,53 @@ function JobStatus({ jobs }) {
 // Andersom hetzelfde als een nieuwe medewerker: licentie opzeggen (de directie doet het in Pax8; het ticket wacht en blijft op jouw naam),
 // serveraccount uitschakelen (Datto-job op de domeincontroller) en daarna het Microsoft 365-scherm 'Medewerker uit dienst' (ingevuld).
 // Alles wat je doet komt met tijd in de registratie van dit ticket; vanuit Microsoft 365 kom je met 'Terug naar ticket' terug.
+// Keuzelijst met de echte AD-gebruikers van de klant (Datto-job 'AD-gebruikers lijst' op de DC, 30 min onthouden).
+// Typen mag altijd; de lijst filtert mee. naam: bij precies één gebruiker met die naam wordt hij vanzelf gekozen (onAuto).
+export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeholder = 'Kies of typ de gebruikersnaam', width = 260 }) {
+  const [d, setD] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [ou, setOu] = useState('');
+  const tm = useRef(null);
+  const auto = useRef(false);
+  const laad = (fresh = false) => api('omg.adusers', { companyId, fresh }, { quiet: true }).then((r) => {
+    setD(r);
+    if (r.busy) tm.current = setTimeout(() => laad(false), 4000);
+  }).catch((e) => setD({ error: e.message }));
+  useEffect(() => { if (companyId != null) laad(false); return () => clearTimeout(tm.current); }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const users = d?.users || [];
+  const ous = [...new Set(users.map((u) => u.ou).filter(Boolean))].sort();
+  useEffect(() => {
+    if (!onAuto || !users.length || !naam.trim()) return;
+    const n = naam.trim().toLowerCase();
+    const hit = users.filter((u) => u.name.toLowerCase() === n);
+    if (hit.length === 1 && (!auto.current || auto.current !== hit[0].sam)) { auto.current = hit[0].sam; onAuto(hit[0]); }
+  }, [d, naam]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zoek = String(value || '').toLowerCase();
+  const passend = users.filter((u) => (!ou || u.ou === ou) && (!zoek || `${u.name} ${u.sam} ${u.upn} ${u.title}`.toLowerCase().includes(zoek))).slice(0, 80);
+  const gekozen = users.find((u) => u.sam.toLowerCase() === zoek);
+  return (
+    <div style={{ position: 'relative', width }}>
+      <input value={value} onChange={(e) => { onChange(e.target.value.trim(), null); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)}
+        placeholder={d?.busy ? 'Lijst ophalen van de server...' : placeholder} style={{ width: '100%' }} />
+      <div className="hint" style={{ margin: '2px 0 0', fontSize: 11.5 }}>
+        {d?.busy ? <><span className="spin" style={{ width: 10, height: 10 }} /> Gebruikers ophalen op {d.dc} via Datto (± 1 minuut, daarna 30 min onthouden)</>
+          : d?.error ? <span style={{ color: 'var(--rd)' }}>{d.error} Typ de gebruikersnaam zelf.</span>
+            : d?.available === false ? `${d.reason} Typ de gebruikersnaam zelf.`
+              : users.length ? <>{gekozen ? <b>{gekozen.name}</b> : `${users.length} AD-gebruikers`}{gekozen?.ou ? ` · ${gekozen.ou}` : ''} · <a href="#" onMouseDown={(e) => { e.preventDefault(); setD({ ...d, busy: true }); laad(true); }}>vernieuwen</a></> : ''}
+      </div>
+      {open && users.length > 0 && (
+        <div className="ad-lijst">
+          {ous.length > 1 && <select value={ou} onMouseDown={(e) => e.stopPropagation()} onChange={(e) => setOu(e.target.value)} style={{ width: '100%', marginBottom: 4 }}>
+            <option value="">Alle OU's ({users.length})</option>{ous.map((o) => <option key={o} value={o}>{o} ({users.filter((u) => u.ou === o).length})</option>)}</select>}
+          {passend.map((u) => (
+            <div key={u.sam} className="ad-rij" onMouseDown={(e) => { e.preventDefault(); onChange(u.sam, u); setOpen(false); }}>
+              <b>{u.name}</b> <span className="hint" style={{ margin: 0 }}>{u.sam}</span>
+              <small>{[u.title, u.ou, u.last && `laatst aangemeld ${u.last.split('-').reverse().join('-')}`].filter(Boolean).join(' · ')}</small></div>))}
+          {!passend.length && <div className="hint" style={{ padding: 6 }}>Geen gebruiker gevonden met "{value}".</div>}
+        </div>)}
+    </div>);
+}
+
 export const uitDienst = (t, omg) => openModal((close) => <UitDienstVenster t={t} omg={omg} close={close} />, { wide: true });
 
 function UitDienstVenster({ t, omg, close }) {
@@ -125,7 +172,9 @@ function UitDienstVenster({ t, omg, close }) {
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.server} onChange={(x) => setDoen({ ...doen, server: x })}><b><Server size={14} /> Serveraccount uitschakelen</b><div className="hint" style={{ margin: 0 }}>AD-account op {cfg.dc || 'de domeincontroller'} uitschakelen via Datto RMM (niet verwijderen, dus terug te draaien), met een willekeurig nieuw wachtwoord.</div></Check>
         {doen.server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px', alignItems: 'flex-end' }}>
-          <div><label className="f">Gebruikersnaam op de server</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.trim(), hand: true })} style={{ width: 220 }} /></div>
+          <div><label className="f">Gebruiker op de server</label><AdKiezer companyId={t.companyId} value={srv.sam} naam={naam}
+            onChange={(x, u) => { setSrv({ ...srv, sam: x, hand: true }); if (u && !v.email && u.upn) setV((o) => ({ ...o, email: u.upn })); }}
+            onAuto={(u) => { if (!srv.hand) setSrv((o) => ({ ...o, sam: u.sam })); if (u.upn) setV((o) => (o.email ? o : { ...o, email: u.upn })); }} /></div>
           <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
         </div>}
       </div>}
@@ -222,7 +271,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
               {heeftServer ? <> op {cfg.dc}{cfg.domain ? ` (${cfg.domain})` : ''}{cfg.auto ? <span className="hint" style={{ margin: 0 }}> · automatisch herkend in Datto ({cfg.reason})</span> : null}</> : null}</Check>
             {!heeftServer && <div className="hint" style={{ margin: '2px 0 0' }}>Voor deze klant is geen domeincontroller ingesteld (geen serveromgeving, of nog niet ingericht: ticketvenster &gt; Klantomgeving &gt; Nu instellen).</div>}
             {server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-              <div><label className="f">Kopie van (gebruikersnaam)</label><input value={srv.template} onChange={(e) => setSrv({ ...srv, template: e.target.value })} placeholder="bijv. j.jansen" style={{ width: 180 }} /></div>
+              <div><label className="f">Kopie van (bestaande collega)</label><AdKiezer companyId={t.companyId} value={srv.template} onChange={(x) => setSrv({ ...srv, template: x })} placeholder="Kies een collega met dezelfde rechten" width={260} /></div>
               <div><label className="f">Nieuwe gebruikersnaam</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.slice(0, 20), samHand: true })} style={{ width: 180 }} /></div>
               <div><label className="f">Tijdelijk wachtwoord</label><div className="btns" style={{ margin: 0 }}><input value={srv.pw} onChange={(e) => setSrv({ ...srv, pw: e.target.value })} style={{ width: 170, fontFamily: 'monospace' }} />
                 <Btn s icon={RefreshCw} onClick={() => setSrv({ ...srv, pw: genPw() })} title="Nieuw wachtwoord" /></div></div>

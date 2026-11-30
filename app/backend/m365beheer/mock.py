@@ -2859,3 +2859,27 @@ def _bd_bulk(c, b):
 
 API['bd.lijst'] = _bd_lijst
 API['bd.bulk'] = _bd_bulk
+
+
+# ---------- v2.67: AD-gebruikers van de domeincontroller (nagebootst; de echte uitvoer-verwerking draait erop) ----------
+from . import h_omgevingen as _HOMG  # noqa: E402
+_AD_START: dict = {}
+
+
+def _mock_adusers(c, b):
+    cid = str(b.get('companyId') or '')
+    if b.get('fresh') or cid not in _AD_START:
+        _AD_START[cid] = time.time()
+    if time.time() - _AD_START[cid] < 5:
+        return {'available': True, 'busy': True, 'dc': 'KOR-DC01', 'since': int(time.time() - _AD_START[cid])}
+    uitvoer = '\n'.join(['ADU|s.voorbeeld|Sanne Voorbeeld|s.voorbeeld@korenaar.nl|Korenaar/Gebruikers|2026-11-29|Office manager',
+                         'ADU|p.test|Pieter Test|p.test@korenaar.nl|Korenaar/Gebruikers|2026-11-28|Bakker',
+                         'ADU|j.jansen|Jan Jansen|j.jansen@korenaar.nl|Korenaar/Gebruikers/Winkel|2026-11-27|Verkoop',
+                         'ADU|a.devries|Anna de Vries|a.devries@korenaar.nl|Korenaar/Gebruikers/Winkel|2026-11-20|Verkoop', 'AANTAL 4', 'KLAAR'])
+    return {'available': True, 'users': _HOMG._ad_regels(uitvoer), 'dc': 'KOR-DC01', 'at': time.strftime('%H:%M')}
+
+
+API['omg.adusers'] = _mock_adusers
+API['omg.lijst'] = lambda c, b: {'server': ['101'], 'install': [], 'adComponent': True,
+                                 'detail': {'101': {'domain': 'korenaar.local', 'template': '', 'dc': 'KOR-DC01', 'sync': False, 'auto': True, 'reason': 'server met DC in de naam',
+                                                    'install': [], 'installLabel': 'Computerinstallatie'}}}

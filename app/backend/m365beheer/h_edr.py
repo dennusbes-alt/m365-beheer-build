@@ -608,3 +608,29 @@ def edr_apparaat(c: Ctx, b: dict) -> dict:
     return {'configured': True, 'agent': g, 'alerts': open_[:50], 'open': len(open_), 'hostname': (g or {}).get('hostname') or b.get('hostname'),
             'worst': next((s for s in ERNST if any(a['severity'] == s for a in open_)), None), 'rmm': r, 'company': bedrijf,
             'klant': _klant(g or {}, r, _locaties()) if g or r else '', 'actions': _respons_extensies() if b.get('full') else [], 'url': _sleutels()['url']}
+
+
+@api('edr.in_tekst')
+def edr_in_tekst(c: Ctx, b: dict) -> dict:
+    """{text}: welke Datto EDR-apparaten (hostnamen) in de tekst van een ticket staan, met hun open meldingen en isolatie.
+    Voor 'Openen in Datto EDR' vanuit een ticket (bijv. een ticket uit een EDR-melding). Licht: lijsten 5 min / 45 s onthouden."""
+    _zet_auth(c)
+    if not _sleutels():
+        return {'configured': False, 'devices': []}
+    tekst = str(b.get('text') or '')[:20000].upper()
+    woorden = set(re.findall(r'[A-Z0-9][A-Z0-9._-]{2,}', tekst))
+    korter = {w.split('.')[0] for w in woorden}
+    try:
+        agents = _agents()
+        alerts = _alerts()
+    except ApiFout as e:
+        return {'configured': True, 'devices': [], 'error': str(e)[:200]}
+    uit = []
+    for g in agents:
+        h = g['hostname'].upper()
+        if len(h) >= 4 and (h in woorden or h.split('.')[0] in korter):
+            open_ = [a for a in alerts if a['hostname'].upper().split('.')[0] == h.split('.')[0]]
+            uit.append({'hostname': g['hostname'], 'isolated': g['isolated'], 'active': g['active'], 'os': g['os'],
+                        'alerts': len(open_), 'worst': next((e for e in ERNST if any(a['severity'] == e for a in open_)), '')})
+    return {'configured': True, 'devices': uit[:10]}
+

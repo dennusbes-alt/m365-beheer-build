@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy } from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -21,7 +21,7 @@ import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
 import { openBedrijf } from './store.jsx';
-import { naarM365 } from './koppelingen.js';
+import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
@@ -83,6 +83,7 @@ export default function TicketVenster({ id, vers, onClose }) {
         </div>
         <div className="tv-rechts">
           <Gegevens d={d} t={t} wijzig={wijzig} />
+          <Koppelingen t={t} />
           <Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />
         </div>
       </div>
@@ -259,7 +260,7 @@ function Gegevens({ d, t, wijzig }) {
           {t.contactId && <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres" />}
         </div>
         {t.contact && <div className="hint" style={{ margin: '3px 0 0' }}>{[t.contact.mobile, t.contact.phone, t.contact.email].filter(Boolean).join(' · ')}
-          {t.contact.email && <> · <button className="linkknop" onClick={() => naarM365({ companyId: t.companyId, company: t.company, view: 'users', zoek: { soort: 'user', q: t.contact.email } })}>Microsoft 365-account</button></>}</div>}</div>
+          {t.contact.email && <> · <button className="linkknop" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => naarM365({ companyId: t.companyId, company: t.company, email: t.contact.email, view: 'users', zoek: { soort: 'user', q: t.contact.email } }))}>Microsoft 365-account</button></>}</div>}</div>
       <div className="tv-veld"><label>Behandelaar</label>
         {(() => {
           // gedeelde resource (bijv. Servicedesk) staat er per rol (collega) in; API-gebruikers en inactieve accounts niet
@@ -361,7 +362,7 @@ function Acties({ d, t, omg, klaar }) {
         <Actie icon={CalendarPlus} titel="Service call inplannen" uitleg="Afspraak in Autotask en in de Outlook-agenda" onClick={() => serviceCall(t).then(klaar)} />
       </Groep>
       <Groep titel="Werken aan het ticket">
-        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" onClick={() => meekijkenTicket(t).then(klaar)} />
+        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => meekijkenTicket(t)).then(klaar)} />
         <Actie icon={StickyNote} titel="Notitie toevoegen" uitleg="Interne notitie in het ticket" onClick={notitie} />
         <Actie icon={Clock} titel="Tijd boeken" uitleg="Werk buiten de app (bijv. telefoon); de lopende registratie wordt opgenomen" onClick={tijd} />
         <Actie icon={BookOpen} titel="Oplossing vastleggen" uitleg="Als werkinstructie in IT Glue (wordt eerst nagelezen)" onClick={vastleggen} />
@@ -468,3 +469,42 @@ function LicentieKaart({ t, l, omg }) {
       </div>
     </div>);
 }
+
+// Vanuit het ticket naar de juiste plek: Microsoft 365 van het bedrijf (tenant via de koppeling Autotask-bedrijf, anders op naam of
+// het e-maildomein van de contactpersoon), de contactpersoon in Microsoft 365 (direct de gebruiker) en apparaten uit de tickettekst in
+// Datto EDR / Datto RMM. Het ticket wordt eerst je actieve ticket: wat je daar doet komt met tijd op dit ticket.
+function Koppelingen({ t }) {
+  const [tenant, setTenant] = useState(undefined);
+  const [edr, setEdr] = useState(null);
+  useEffect(() => {
+    if (t.companyId != null) api('omg.tenant', { companyId: t.companyId }, { quiet: true }).then(setTenant).catch(() => setTenant({ tid: null }));
+    api('edr.in_tekst', { text: `${t.title}\n${t.description || ''}` }, { quiet: true }).then(setEdr).catch(() => setEdr(null));
+  }, [t.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const actief = () => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId });
+  const m365 = async (zoek) => { await actief(); naarM365({ companyId: t.companyId, company: t.company, email: t.contact?.email || '', view: 'users', ...(zoek ? { zoek } : {}) }); };
+  const mail = t.contact?.email || '';
+  const apparaten = edr?.devices || [];
+  return (
+    <Card title="Direct naar" icon={Link2}>
+      <div className="tv-koppel">
+        <div className="hint" style={{ margin: 0 }}>Microsoft 365{tenant?.tid ? <> · gekoppeld aan <b>{tenant.name}</b></> : tenant ? ' · nog niet gekoppeld: de app zoekt op naam en e-maildomein' : ''}</div>
+        <div className="btns" style={{ margin: 0 }}>
+          <Btn s icon={Cloud} onClick={() => m365(null)} title={`Microsoft 365 van ${t.company} openen`}>{t.company}</Btn>
+          {mail && <Btn s v="p" icon={User} onClick={() => m365({ soort: 'user', q: mail })} title={`${mail} direct openen in Microsoft 365`}>{t.contact?.name || mail}</Btn>}
+        </div>
+        {!mail && t.contactId == null && <div className="hint" style={{ margin: 0 }}>Kies een contactpersoon om direct naar de gebruiker in Microsoft 365 te gaan.</div>}
+        {apparaten.length > 0 && <>
+          <div className="hint" style={{ margin: '6px 0 0' }}>Apparaat in dit ticket</div>
+          {apparaten.map((a) => (
+            <div key={a.hostname} className="btns" style={{ margin: 0, alignItems: 'center' }}>
+              <b style={{ fontSize: 13 }}>{a.hostname}</b>
+              {a.isolated && <Chip k="r">geïsoleerd</Chip>}{a.alerts > 0 && <Chip k={a.worst === 'critical' || a.worst === 'high' ? 'r' : 'o'}>{a.alerts} open melding{a.alerts === 1 ? '' : 'en'}</Chip>}
+              <Btn s icon={ShieldAlert} onClick={async () => { await actief(); naarEdr(a.hostname); }} title="Meldingen afhandelen en respons-acties (isoleren e.d.) in Datto EDR">Datto EDR</Btn>
+              <Btn s icon={Monitor} onClick={async () => { await actief(); naarDatto(a.hostname); }} title="Het apparaat in Datto RMM (meekijken, componenten)">Datto RMM</Btn>
+            </div>))}
+        </>}
+        <div className="hint" style={{ margin: '4px 0 0', fontSize: 11.5 }}>Het ticket wordt je actieve ticket: wat je daar doet komt met tijd op dit ticket. Terug via het ticket bovenin.</div>
+      </div>
+    </Card>);
+}
+

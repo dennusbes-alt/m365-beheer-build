@@ -435,7 +435,7 @@ export function Advies({ a, opnieuw, t }) {
     </div>);
 }
 
-export function TijdBoeken({ t, ai: aiAan, close, sessie }) {
+export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
   const [min, setMin] = useState(sessie?.minutes || 15);
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
@@ -460,7 +460,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie }) {
         {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
         <input type="number" min={1} max={600} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
       </div>
-      <label className="f">Wat heb je gedaan?</label>
+      <label className="f">Wat heb je gedaan?{vrij ? ' (optioneel)' : ''}</label>
       <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
         placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus />
       <div className="btns" style={{ marginTop: 6 }}>
@@ -477,7 +477,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie }) {
         {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
       </select>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!min || tekst.trim().length < 5} onClick={() => close({ minutes: min, text: tekst.trim(), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim() })}>Boeken</button></div>
+        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim() })}>Boeken</button></div>
     </>);
 }
 

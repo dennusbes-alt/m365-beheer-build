@@ -262,7 +262,7 @@ def _iso(d: date, eind: bool = False) -> str:
 def ik_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     sl = _sleutels()
-    uit = {'configured': bool(sl), 'admin': is_beheerder(c.staat), 'region': sl['region'] if sl else ''}
+    uit = {'configured': bool(sl), 'admin': is_beheerder(c.staat), 'region': sl['region'] if sl else '', 'dmarcUrl': (sl or {}).get('dmarcUrl', '')}
     if sl and b.get('details'):
         try:
             me = _me(vers=bool(b.get('fresh')))
@@ -774,6 +774,51 @@ def _dns_domein(dom: str) -> dict:
             'problems': [{'level': e, 'text': t} for e, t in problemen]}
 
 
+def _dmarc_link(tid: str) -> str:
+    """Directe link naar de DMARC-pagina van een team in de INKY-console. Sjabloon uit een voorbeeldadres dat de beheerder
+    eenmalig plakt (Instellingen); zonder sjabloon de console zelf."""
+    sl = _sleutels() or {}
+    sj = sl.get('dmarcUrl') or ''
+    if sj:
+        from urllib.parse import quote
+        return sj.replace('{team}', quote(str(tid), safe='')).replace('{team_raw}', str(tid).lstrip('$'))
+    return CONSOLE.get(sl.get('region', 'eu'), '')
+
+
+@api('ik.dmarc.link')
+def ik_dmarc_link(c: Ctx, b: dict) -> dict:
+    """{url}: voorbeeldadres van de DMARC-pagina van één klant in de INKY-console (uit de adresbalk). De app zoekt welk team-ID
+    erin staat en maakt er een sjabloon van, zodat elke klant direct op zijn eigen DMARC-pagina opent. Leeg = weghalen."""
+    _zet_auth(c)
+    eis_beheerder(c)
+    sl = _sleutels()
+    if not sl:
+        raise ApiFout('Koppel eerst INKY.')
+    url = str(b.get('url') or '').strip()
+    if url:
+        from urllib.parse import quote, unquote
+        if not re.match(r'^https://app(\.eu)?\.inkyphishfence\.com/', url):
+            raise ApiFout('Plak het adres uit de INKY-console (begint met https://app.eu.inkyphishfence.com/).')
+        sj = ''
+        for t in sorted(_teams(), key=lambda x: -len(x['id'])):
+            for vorm, plek in ((quote(t['id'], safe=''), '{team}'), (t['id'], '{team}'), (t['id'].lstrip('$'), '{team_raw}')):
+                if vorm and vorm in url:
+                    sj = url.replace(vorm, plek)
+                    break
+            if sj:
+                break
+        if not sj and unquote(url) != url:
+            return ik_dmarc_link(c, {'url': unquote(url)})
+        if not sj:
+            raise ApiFout('In dit adres staat geen team-ID van een klant. Open in INKY de DMARC-pagina van één klant en kopieer dan het adres.')
+        sl['dmarcUrl'] = sj
+    else:
+        sl.pop('dmarcUrl', None)
+    GEDEELD.schrijf_raw('inky', json.dumps(sl))
+    c.L('INKY: directe link naar de DMARC-pagina per klant ' + ('ingesteld.' if url else 'weggehaald.'))
+    return {'template': sl.get('dmarcUrl') or ''}
+
+
 @api('ik.dmarc')
 def ik_dmarc(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
@@ -783,11 +828,14 @@ def ik_dmarc(c: Ctx, b: dict) -> dict:
             _CACHE.pop(('dns', b.get('teamId') or ''), None)
 
     def haal():
-        doms = sorted({d for t in teams for d in t['domains']})
+        # .onmicrosoft.com kan geen eigen DMARC/SPF hebben (beheert Microsoft): niet controleren
+        doms = sorted({d for t in teams for d in t['domains'] if not d.endswith('.onmicrosoft.com')})
         with ThreadPoolExecutor(max_workers=8) as ex:
             r = dict(zip(doms, ex.map(achtergrond_fn(_dns_domein), doms)))
         return [{'id': t['id'], 'name': t['name'], 'domains': [r[d] for d in t['domains'] if d in r]} for t in teams]
-    return {'teams': _bewaar(('dns', b.get('teamId') or ''), 900, haal), 'at': datetime.now().strftime('%H:%M')}
+    uit = _bewaar(('dns', b.get('teamId') or ''), 900, haal)
+    sj = bool((_sleutels() or {}).get('dmarcUrl'))
+    return {'teams': [{**t, 'link': _dmarc_link(t['id'])} for t in uit], 'direct': sj, 'at': datetime.now().strftime('%H:%M')}
 
 
 # ---------------------------------------------------------------- rapport (PDF)

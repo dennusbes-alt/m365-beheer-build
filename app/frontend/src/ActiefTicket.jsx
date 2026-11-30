@@ -1,7 +1,7 @@
 // 'Koppel aan ticket' bovenin de app (overal, optioneel): kies het ticket waar je mee bezig bent; alles wat je daarna in de app
 // doet zonder eigen ticket komt met tekst en tijd in dat ticket (backend h_ticketlog.koppel_actie). Uitzetten = het kruisje.
 import { useEffect, useRef, useState } from 'react';
-import { BriefcaseBusiness, Link2, Search, Ticket, X } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, CheckCircle2, Link2, Search, Ticket, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { openModal, toast } from './overlays.jsx';
 import { Chip, Loading } from './ui.jsx';
@@ -79,3 +79,47 @@ export function TicketKiezen({ close, titel = 'Waar werk je aan?', uitleg = null
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
     </>);
 }
+
+// Zwevende balk zolang je met een actief ticket elders in de app werkt (bijv. na meekijken, Microsoft 365 of Datto EDR vanuit het
+// ticket): 'Terug naar ticket' of 'Klaar': tijd boeken met optioneel wat je gedaan hebt en een status (bijv. opgelost).
+export function TerugNaarTicket() {
+  const [t, setT] = useState(null);
+  const [s, setS] = useState(null);
+  const [venster, setVenster] = useState(false);
+  const [klein, setKlein] = useState(false);
+  useEffect(() => {
+    const laad = () => api('tl.actief', {}, { quiet: true, achter: true }).then((r) => { setT(r.ticket); setS(r.session); }).catch(() => {});
+    laad();
+    const op = (e) => { setT(e.detail); setKlein(false); laad(); };
+    const open = () => setVenster(true);
+    const dicht = () => setVenster(false);
+    window.addEventListener('jd-actief', op);
+    window.addEventListener('jd-ticket', open);
+    window.addEventListener('jd-ticket-dicht', dicht);
+    ['jd-start', 'jd-m365-open', 'jd-m365-nieuw'].forEach((n) => window.addEventListener(n, dicht));
+    const x = setInterval(laad, 30000);
+    return () => { window.removeEventListener('jd-actief', op); window.removeEventListener('jd-ticket', open); window.removeEventListener('jd-ticket-dicht', dicht);
+      ['jd-start', 'jd-m365-open', 'jd-m365-nieuw'].forEach((n) => window.removeEventListener(n, dicht)); clearInterval(x); };
+  }, []);
+  if (!t || t.soort === 'taak' || venster) return null;
+  const klaar = async () => {
+    const { TijdBoeken } = await import('./Servicedesk.jsx');
+    const r = await openModal((close) => <TijdBoeken t={t} ai vrij close={close} sessie={s} />, { wide: true });
+    if (!r) return;
+    const x = await act('sd.tijd', { id: t.id, ...r }, { msg: 'Tijd boeken in Autotask...' });
+    if (!x) return;
+    toast(`${t.number}: ${x.done.join(', ')}.`, 'g');
+    await zetActiefTicket(null);
+  };
+  if (klein) return <button type="button" className="terug-tk klein" onClick={() => setKlein(false)} title={`Je werkt aan ${t.number}`}><Ticket size={14} /> {t.number}</button>;
+  return (
+    <div className="terug-tk">
+      <Ticket size={16} style={{ flex: 'none' }} />
+      <div style={{ minWidth: 0 }}><b>Je werkt aan {t.number}</b>{s ? <span className="hint" style={{ margin: 0 }}> · {s.minutes} min{s.count ? `, ${s.count} actie(s)` : ''}</span> : ''}
+        <div className="hint" style={{ margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 360 }}>{t.title}{t.company ? ` · ${t.company}` : ''}</div></div>
+      <button type="button" className="btn s" onClick={() => openTicket(t.id)}><ArrowLeft size={14} /> Terug naar ticket</button>
+      <button type="button" className="btn s p" onClick={klaar}><CheckCircle2 size={14} /> Klaar: tijd boeken</button>
+      <button type="button" className="linkknop" onClick={() => setKlein(true)} title="Kleiner maken"><X size={14} /></button>
+    </div>);
+}
+

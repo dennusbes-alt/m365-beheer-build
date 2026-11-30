@@ -15,7 +15,7 @@ import Klanten from './Klanten.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import Dashboard from './Dashboard.jsx';
-import ActiefTicket from './ActiefTicket.jsx';
+import ActiefTicket, { TerugNaarTicket } from './ActiefTicket.jsx';
 import SnelTicketKnop from './SnelTicket.jsx';
 import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
@@ -324,6 +324,11 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         const t = (klanten || []).filter((y) => past(x.company, y.name));
         if (t.length === 1) [k] = t;
       }
+      if (!k && x.email && x.email.includes('@')) {   // op het e-maildomein van de contactpersoon (standaarddomein van de tenant)
+        const dom = x.email.split('@')[1].toLowerCase();
+        const t = (klanten || []).filter((y) => !y.own && String(y.domain || '').toLowerCase() === dom);
+        if (t.length === 1) [k] = t;
+      }
       if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
       if (x.zoek) doorgeven.zoek = x.zoek;
       if (!info || info.tenantId !== k.id) { if (!await kies(k)) return; }
@@ -568,7 +573,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   return (
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
-      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /></>}
+      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><TerugNaarTicket /></>}
       <Overlays />
     </AppCtx.Provider>
   );

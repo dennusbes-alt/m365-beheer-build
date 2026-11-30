@@ -846,3 +846,21 @@ html:has(.shell), body:has(.shell) { overflow: hidden }
 .bd-bulk { margin: 0 0 10px; padding: 8px 10px; background: var(--acl, #e6f6fd); border-radius: 8px; position: sticky; top: 0; z-index: 5 }
 .list .li.on { background: rgba(0, 174, 239, .08) }
 
+
+/* v2.67: keuzelijst AD-gebruikers */
+.ad-lijst { position: absolute; z-index: 30; left: 0; right: -120px; top: 38px; max-height: 300px; overflow: auto; background: #fff; border: 1px solid var(--line, #dfe6ee); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 6px }
+.ad-rij { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px }
+.ad-rij:hover { background: var(--bg) }
+.ad-rij small { display: block; color: var(--mu); font-size: 11.5px }
+
+/* v2.67: ticket bij een smal venster: rechterkolom blijft zichtbaar (smaller), pas onder 900 px eronder en dan bovenaan */
+.tv-kop { flex-wrap: wrap }
+.tv-kop > .btns { flex-wrap: wrap }
+@media (max-width: 1400px) { .tv-body { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px) } }
+@media (max-width: 1100px) { .tv-body { grid-template-columns: minmax(0, 1fr) 320px; padding: 12px 12px 30px; gap: 12px } }
+@media (max-width: 900px) { .tv-body { grid-template-columns: minmax(0, 1fr) } .tv-rechts { order: -1 } }
+.tv-koppel { display: grid; gap: 6px }
+.terug-tk { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; gap: 10px; align-items: center; background: #fff; border: 1px solid var(--cy);
+  border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 40, 80, .18); padding: 10px 12px; max-width: calc(100vw - 36px); font-size: 13.5px }
+.terug-tk.klein { padding: 6px 10px; cursor: pointer; font-weight: 700; color: var(--navy) }
+
