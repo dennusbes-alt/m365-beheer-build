@@ -65,6 +65,7 @@ export function MeldingenKnop({ centrum, naar }) {
   }, [open]);
   const { items, ongezien, gezien, markeer } = centrum;
   const n = ongezien.length;
+  const [oud, setOud] = useState(false);   // gelezen meldingen verdwijnen uit de lijst; hier weer zichtbaar te maken
   const ga = (x) => { markeer([x.id]); setOpen(false); naar(x); };
   return (
     <div ref={ref} style={{ position: 'relative', display: 'inline-flex' }}>
@@ -75,7 +76,7 @@ export function MeldingenKnop({ centrum, naar }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 6px', gap: 8 }}><b style={{ fontSize: 15, color: 'var(--hd, #003f6b)' }}>Meldingen</b>
             <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{n > 0 && <button className="linkknop" onClick={() => markeer(items.map((x) => x.id))}><Check size={12} /> Alles gelezen</button>}
               <button className="linkknop" onClick={() => setOpen(false)} title="Sluiten"><X size={14} /></button></span></div>
-          {!items.length ? <div className="hint" style={{ margin: 4 }}>Geen meldingen. Alles bij!</div> : items.map((x) => {
+          {!ongezien.length && !oud ? <div className="hint" style={{ margin: 4 }}>Geen nieuwe meldingen. Alles bij!</div> : (oud ? items : ongezien).map((x) => {
             const I = ICOON[x.kind] || BellRing;
             const nieuw = !gezien.has(x.id);
             return (
@@ -86,6 +87,7 @@ export function MeldingenKnop({ centrum, naar }) {
                 {x.at && <small style={{ flex: 'none', color: '#8a97a5' }}>{x.at}</small>}
               </button>);
           })}
+          {items.length > ongezien.length && <button className="linkknop" style={{ marginTop: 6 }} onClick={() => setOud(!oud)}>{oud ? 'Alleen nieuwe meldingen' : `Gelezen meldingen tonen (${items.length - ongezien.length})`}</button>}
         </div>)}
     </div>);
 }
