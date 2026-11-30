@@ -27,6 +27,8 @@ from .h_backup import GEDEELD, _zet_auth
 
 log = logging.getLogger('m365beheer')
 PROJECT_TYPE = 'Projectdocumentatie (Justdata beheer)'
+DOC_TYPE = 'Documentatie (Justdata beheer)'
+DOC_SOORTEN = ['Netwerkdocumentatie', 'Opleverdocument', 'Configuratie', 'Handleiding', 'Overig']
 SOORTEN = ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
 _lock = threading.Lock()
 _TIMERS: dict = {}
@@ -255,7 +257,8 @@ def doc_project_stand(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- documentatie-overzicht en beheer
-EIGEN = {'werkinstructie': 'Werkinstructie (M365 beheer)', 'project': PROJECT_TYPE}
+EIGEN = {'werkinstructie': 'Werkinstructie (M365 beheer)', 'project': PROJECT_TYPE, 'document': DOC_TYPE}
+AFVINK = 'Afvinklijst medewerker (Justdata beheer)'
 
 
 @api('doc.overzicht')
@@ -279,21 +282,160 @@ def doc_overzicht(c: Ctx, b: dict) -> dict:
             'docs': [vorm(d) for d in sorted(lijst, key=lambda d: (d['type'], d['title'].lower()))[:500]], 'total': len(docs)}
 
 
+LABELS = {'titel': 'Titel', 'vraag-of-probleem': 'Vraag of probleem', 'oplossing': 'Oplossing', 'ticket': 'Ticket', 'trefwoorden': 'Trefwoorden',
+          'project': 'Project', 'soort': 'Soort', 'inhoud': 'Inhoud', 'bijgewerkt': 'Bijgewerkt', 'medewerker': 'Medewerker', 'status': 'Status',
+          'afvinklijst': 'Afvinklijst', 'koppeling': 'Gekoppeld aan'}
+
+
+def _label(k: str) -> str:
+    return LABELS.get(k) or str(k).replace('-', ' ').replace('_', ' ').strip().capitalize()
+
+
+def _waarde(v):
+    """Trait-waarde: tekst/HTML, een lijst gekoppelde items ({values: [{name}]}) of iets anders."""
+    if isinstance(v, dict) and isinstance(v.get('values'), list):
+        return ', '.join(str(x.get('name') or '') for x in v['values'] if isinstance(x, dict))
+    if isinstance(v, bool):
+        return 'ja' if v else 'nee'
+    if isinstance(v, (list, dict)):
+        return ''
+    return str(v if v is not None else '')
+
+
+def _document_inhoud(d: dict) -> str:
+    """Inhoud van een IT Glue Document live ophalen (secties of HTML)."""
+    from . import h_docweergave as DW
+    from . import h_itglue as IG
+    did = str(d['id'])[1:]
+    for pad in (f"/organizations/{d.get('orgId')}/relationships/documents/{did}", f'/documents/{did}'):
+        try:
+            a = (IG._req('GET', pad).get('data') or {}).get('attributes') or {}
+        except ApiFout:
+            continue
+        h = DW.document_html(a.get('content'))
+        if DW.tekst(h):
+            return h
+    try:   # nieuwere documenten: losse secties
+        secties = IG._alle(f'/documents/{did}/relationships/sections', None, 500)
+        h = DW.document_html(secties)
+        if DW.tekst(h):
+            return h
+    except ApiFout:
+        pass
+    return DW.veilig(d.get('text') or '')
+
+
 @api('doc.lees')
 def doc_lees(c: Ctx, b: dict) -> dict:
+    """Document netjes leesbaar: korte velden als gegevens bovenaan, tekstvelden (HTML) als opgemaakte secties."""
+    from . import h_docweergave as DW
     from . import h_itglue as IG
     _zet_auth(c)
     d = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None)
     if not d:
         raise ApiFout('Document niet gevonden (vernieuw de lijst).')
     uit = {'id': d['id'], 'title': d['title'], 'org': d['org'], 'type': d['type'], 'url': d['url'], 'updated': d['updated'], 'own': d['type'] in EIGEN.values(),
-           'text': d['text'], 'fields': None}
-    if uit['own']:   # eigen type: alle velden (volledig, niet ingekort) om te bewerken
+           'text': d['text'], 'fields': None, 'meta': [], 'sections': []}
+    if str(d['id']).startswith('d'):
+        uit['sections'] = [{'label': '', 'html': _document_inhoud(d)}]
+        return uit
+    try:
         a = (IG._req('GET', f"/flexible_assets/{d['id']}").get('data') or {}).get('attributes') or {}
-        tr = a.get('traits') or {}
-        uit['fields'] = {k: html.unescape(re.sub(r'<br\s*/?>', '\n', re.sub(r'</(p|li|h\d)>', '\n', str(v or '')))).replace('\xa0', ' ') for k, v in tr.items()}
-        uit['fields'] = {k: re.sub(r'<[^>]+>', '', v).strip() for k, v in uit['fields'].items()}
+    except ApiFout as e:
+        log.info('Document %s lezen: %s', d['id'], e)
+        uit['sections'] = [{'label': '', 'html': DW.veilig(d['text'])}]
+        return uit
+    tr = a.get('traits') or {}
+    for k, v in tr.items():
+        w = _waarde(v)
+        if not w.strip() or k in ('titel', 'name'):
+            continue
+        lang = len(w) > 140 or bool(re.search(r'<(p|ul|ol|li|br|h\d|table|div)\b', w, re.I)) or k in ('afvinklijst', 'inhoud', 'oplossing', 'vraag-of-probleem')
+        if lang:
+            uit['sections'].append({'label': _label(k), 'html': DW.veilig(w)})
+        else:
+            uit['meta'].append({'label': _label(k), 'value': DW.tekst(w)})
+    if uit['own']:   # eigen type: alle velden (volledig) als eenvoudige opmaak om te bewerken
+        uit['fields'] = {k: DW.naar_opmaak(_waarde(v)) for k, v in tr.items() if not isinstance(v, (list, dict)) or isinstance(v, dict) and 'values' in v}
     return uit
+
+
+def _doc_type() -> str:
+    from . import h_itglue as IG
+    if _TYPE.get('doc'):
+        return _TYPE['doc']
+    for t in IG._alle('/flexible_asset_types'):
+        if (t.get('attributes') or {}).get('name') == DOC_TYPE:
+            _TYPE['doc'] = t['id']
+            return t['id']
+    velden = [('Titel', 'Text', True, True), ('Soort', 'Text', True, True), ('Inhoud', 'Textbox', True, False), ('Gekoppeld aan', 'Text', False, True),
+              ('Bijgewerkt', 'Text', False, True)]
+    body = {'data': {'type': 'flexible_asset_types', 'attributes': {
+        'name': DOC_TYPE, 'description': 'Documentatie bij een klant (netwerk, oplevering, configuratie), vastgelegd vanuit Justdata beheer.',
+        'icon': 'file-text', 'show-in-menu': True, 'enabled': True},
+        'relationships': {'flexible_asset_fields': {'data': [
+            {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}
+            for i, (n, k, req, lijst) in enumerate(velden)]}}}}
+    r = IG._req('POST', '/flexible_asset_types', body=body)
+    _TYPE['doc'] = (r.get('data') or {}).get('id')
+    log.info('IT Glue: type %s aangemaakt', DOC_TYPE)
+    return _TYPE['doc']
+
+
+def _zonder_lege_punten(t: str) -> str:
+    """Niet ingevulde sjabloonregels ('- Vast IP-adres:', '- ', '1. ') en koppen zonder inhoud weghalen."""
+    regels = [r for r in t.splitlines() if not re.match(r'^\s*(?:[-*]|\d+[.)])\s*(?:[^:]{0,60}:)?\s*$', r)]
+    uit = []
+    for i, r in enumerate(regels):
+        if re.match(r'^#{1,3}\s', r):
+            volgende = next((x for x in regels[i + 1:] if x.strip()), '')
+            if not volgende or re.match(r'^#{1,3}\s', volgende) and len(re.match(r'^(#+)', volgende).group(1)) <= len(re.match(r'^(#+)', r).group(1)):
+                continue
+        uit.append(r)
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(uit)).strip()
+
+
+@api('doc.nieuw')
+def doc_nieuw(c: Ctx, b: dict) -> dict:
+    """Los document (netwerkdocumentatie, opleverdocument, ...) bij een klant in IT Glue, optioneel gekoppeld aan een ticket of
+    projecttaak (dan komt er een notitie met de link op dat ticket/die taak)."""
+    from . import h_itglue as IG
+    _zet_auth(c)
+    titel, inhoud = str(b.get('title') or '').strip(), str(b.get('content') or '').strip()
+    soort = str(b.get('kind') or 'Overig')[:100]
+    if not titel or not inhoud:
+        raise ApiFout('Vul een titel en de inhoud in.')
+    inhoud = _zonder_lege_punten(inhoud)
+    org = IG._organisatie(str(b.get('org') or ''))
+    if not org:
+        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{b.get('org')}'.")
+    k = b.get('link') or None
+    koppeling = ''
+    if k:
+        koppeling = (f"Ticket {k.get('number') or k.get('id')}" if k.get('soort') != 'taak' else f"Projecttaak {k.get('title') or k.get('id')}"
+                     + (f" ({k['project']})" if k.get('project') else ''))
+    traits = {'titel': titel[:250], 'soort': soort, 'inhoud': _html(inhoud), 'gekoppeld-aan': koppeling[:250],
+              'bijgewerkt': f"{datetime.now():%d-%m-%Y %H:%M}"}
+    r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
+        'organization-id': org['id'], 'flexible-asset-type-id': _doc_type(), 'traits': traits}}})
+    d = r.get('data') or {}
+    url = (d.get('attributes') or {}).get('resource-url') or ''
+    c.L(f"{soort} '{titel}' vastgelegd in IT Glue bij {org['name']}.")
+    notitie = ''
+    if k and k.get('id'):
+        try:
+            from . import h_autotask as A
+            A._notitie(A._at(), int(k['id']), f'Documentatie vastgelegd: {titel}'[:250],
+                       f"{soort} '{titel}' is vastgelegd in IT Glue bij {org['name']}." + (f'\n{url}' if url else ''), A._instellingen(),
+                       soort='taak' if k.get('soort') == 'taak' else 'ticket')
+            notitie = koppeling
+        except Exception as e:  # noqa: BLE001
+            log.info('Notitie bij documentatie niet gelukt: %s', e)
+            notitie = f'niet gelukt: {str(e)[:120]}'
+    with IG._lock:
+        IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
+    IG.index_achtergrond()
+    return {'id': d.get('id'), 'url': url, 'org': org['name'], 'note': notitie}
 
 
 @api('doc.opslaan')
@@ -317,9 +459,9 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
         oud = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b['id'])), None)
         if not oud or oud['type'] not in EIGEN.values():
             raise ApiFout('Alleen documenten die de app zelf maakt zijn hier te bewerken; open de andere in IT Glue.')
-        tekstvelden = {'oplossing', 'vraag-of-probleem', 'inhoud'}
+        tekstvelden = {'oplossing', 'vraag-of-probleem', 'inhoud', 'afvinklijst'}
         traits = {k: (_html(val) if k in tekstvelden else str(val)[:250]) for k, val in v.items() if val is not None}
-        if oud['type'] == PROJECT_TYPE:
+        if oud['type'] in (PROJECT_TYPE, DOC_TYPE):
             traits['bijgewerkt'] = datetime.now().strftime('%d-%m-%Y %H:%M') + ' (handmatig)'
         IG._req('PATCH', f"/flexible_assets/{b['id']}", body={'data': {'type': 'flexible-assets', 'attributes': {'traits': traits}}})
         c.L(f"Documentatie bijgewerkt in IT Glue: {v.get('titel') or oud['title']}.")

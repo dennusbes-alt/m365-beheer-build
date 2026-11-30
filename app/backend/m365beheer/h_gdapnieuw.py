@@ -141,16 +141,22 @@ def gdap_ontbrekend(c: Ctx, b: dict) -> dict:
 
 @api('gdap.nieuw')
 def gdap_nieuw(c: Ctx, b: dict) -> dict:
-    """{name, tenantId?}: nieuwe GDAP-relatie, klaar voor goedkeuring; geeft de goedkeuringslink voor de klant."""
+    """{name, tenantId?, soort?}: nieuwe GDAP-relatie, klaar voor goedkeuring; geeft de goedkeuringslink voor de klant.
+    soort 'definitief' (standaard): 730 dagen en daarna steeds 180 dagen automatisch verlengd. 'tijdelijk' (proefmeting,
+    tijdelijke toegang): 90 dagen (3 maanden), niet verlengd. Beide met dezelfde rollen; na goedkeuring wijst de app de groep
+    AdminAgents vanzelf toe (h_sessie.auto_toegang, wachter elke 10 minuten zolang er relaties op goedkeuring wachten)."""
     if not is_directie(c.staat):
         raise ApiFout('Een nieuwe GDAP-relatie aanmaken doet de directie.')
     naam = str(b.get('name') or '').strip()
     if len(naam) < 2:
         raise ApiFout('Geef de naam van de klant.')
     p = _partner(c)
-    kort = re.sub(r'[^A-Za-z0-9 ._-]', '', naam)[:28].strip() or 'Klant'
-    body = {'displayName': f"Justdata {kort} {datetime.now().strftime('%Y%m%d%H%M')}"[:50], 'duration': 'P730D', 'autoExtendDuration': 'P180D',
-            'accessDetails': {'unifiedRoles': [{'roleDefinitionId': r} for r in ROLLEN]}}
+    tijdelijk = b.get('soort') == 'tijdelijk'
+    kort = re.sub(r'[^A-Za-z0-9 ._-]', '', naam)[:(22 if tijdelijk else 28)].strip() or 'Klant'
+    body = {'displayName': f"Justdata {'tijdelijk ' if tijdelijk else ''}{kort} {datetime.now().strftime('%Y%m%d%H%M')}"[:50],
+            'duration': 'P90D' if tijdelijk else 'P730D', 'accessDetails': {'unifiedRoles': [{'roleDefinitionId': r} for r in ROLLEN]}}
+    if not tijdelijk:
+        body['autoExtendDuration'] = "P180D"
     if b.get('tenantId'):
         body['customer'] = {'tenantId': str(b['tenantId'])}
     try:
@@ -174,8 +180,10 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
             time.sleep(2)
     _CACHE.clear()
     link = goedkeuringslink(rid)
-    c.L(f'Nieuwe GDAP-relatie voor {naam} aangemaakt ({len(ROLLEN)} rollen, 730 dagen); goedkeuringslink klaar.')
-    return {'id': rid, 'link': link, 'name': body['displayName']}
+    c.L(f"Nieuwe {'tijdelijke ' if tijdelijk else ''}GDAP-relatie voor {naam} aangemaakt ({len(ROLLEN)} rollen, "
+        f"{'90 dagen, niet verlengd' if tijdelijk else '730 dagen, automatisch verlengd'}); goedkeuringslink klaar.")
+    return {'id': rid, 'link': link, 'name': body['displayName'], 'soort': 'tijdelijk' if tijdelijk else 'definitief', 'days': 90 if tijdelijk else 730,
+            'autoExtend': 'autoExtendDuration' in body}
 
 
 @api('gdap.verberg')

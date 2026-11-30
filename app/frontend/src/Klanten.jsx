@@ -1,8 +1,8 @@
 // Klantenoverzicht: eerste scherm na inloggen, en (compact) het wisselvenster.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, Star, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, ShieldPlus, Star, X } from 'lucide-react';
 import { act } from './api.js';
-import { nieuweGdap, Ontbrekend } from './GdapNieuw.jsx';
+import { nieuweGdap, onboarding, Ontbrekend } from './GdapNieuw.jsx';
 import { Avatar, Btn, Chip, SearchBox, cx, datum } from './ui.jsx';
 
 const FILTERS = [
@@ -14,7 +14,7 @@ const FILTERS = [
   ['geen', 'Geen toegang'],
 ];
 
-export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, onClose, onOverzicht, compact, user, ververst, onRegelAlles, klus }) {
+export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, onClose, onOverzicht, compact, user, ververst, onRegelAlles, klus, magOnboarden, sales }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('alle');
   const [fav, setFav] = useState([]);
@@ -161,6 +161,8 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           </p>
         </div>
         {onTerug && <Btn icon={ArrowLeft} onClick={onTerug}>Terug naar huidige klant</Btn>}
+        {magOnboarden && <Btn v="p" icon={ShieldPlus} onClick={async () => { if (await onboarding({ sales })) { setGen((g) => g + 1); onRefresh?.(); } }}
+          title="GDAP-link voor een nieuwe klant (definitief, 2 jaar en automatisch verlengd) of tijdelijke toegang (3 maanden)">Onboardinglink</Btn>}
       </div>
       {klus && klus.bezig ? (
         <div className="updbalk" style={{ marginTop: 16 }}>

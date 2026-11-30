@@ -812,3 +812,33 @@ html:has(.shell), body:has(.shell) { overflow: hidden }
 .db-raster.kd { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)) }
 @media (min-width: 1500px) { .db-raster.kd { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
 .kd .db-tegels { margin: 10px 0 }
+
+/* v2.65: documentatie leesbaar (IT Glue-inhoud als opgemaakt document) */
+.dc-meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 4px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 13.5px }
+.dc-meta > span { color: var(--mu) }
+.dc-doc { margin-top: 10px; max-height: calc(100vh - 330px); overflow: auto; font-size: 14.5px; line-height: 1.6; color: var(--tx, #1d2b3a); padding: 4px 4px 4px 2px }
+.dc-doc section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #e3e9ef) }
+.dc-doc .dc-label { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--mu) }
+.dc-doc h1, .dc-doc h2, .dc-doc h3, .dc-doc h4 { color: var(--navy); margin: 16px 0 6px; line-height: 1.3 }
+.dc-doc h2 { font-size: 18px } .dc-doc h3 { font-size: 16px } .dc-doc h4 { font-size: 14.5px }
+.dc-doc > section > div > :first-child, .dc-doc > div > :first-child { margin-top: 0 }
+.dc-doc p { margin: 0 0 8px }
+.dc-doc ul, .dc-doc ol { margin: 0 0 10px; padding-left: 22px }
+.dc-doc li { margin: 2px 0 }
+.dc-doc a { color: var(--hd); text-decoration: underline }
+.dc-doc table { border-collapse: collapse; margin: 6px 0 12px; width: auto; max-width: 100% }
+.dc-doc th, .dc-doc td { border: 1px solid var(--line, #dfe6ee); padding: 5px 9px; text-align: left; vertical-align: top }
+.dc-doc th { background: var(--bg) }
+.dc-doc pre, .dc-doc code { font-family: Consolas, monospace; font-size: 12.5px; background: var(--bg); border-radius: 4px }
+.dc-doc pre { padding: 8px 10px; white-space: pre-wrap }
+.dc-doc blockquote { margin: 6px 0; padding: 4px 12px; border-left: 3px solid var(--cy); color: var(--mu) }
+.dc-doc li.dc-vink { list-style: none; position: relative; margin-left: -20px; padding: 4px 0 4px 28px }
+.dc-doc li.dc-vink::before { content: ''; position: absolute; left: 0; top: 6px; width: 16px; height: 16px; border: 2px solid #b9c6d3; border-radius: 4px; background: #fff }
+.dc-doc li.dc-vink.ok::before { background: var(--gr); border-color: var(--gr) }
+.dc-doc li.dc-vink.ok::after { content: ''; position: absolute; left: 6px; top: 8px; width: 4px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+.dc-doc li.dc-vink.ok { color: var(--mu) }
+.dc-doc .dc-stap { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--hd); background: var(--bg); border-radius: 0 6px 6px 0 }
+.dc-doc .dc-stap > b { display: block; color: var(--navy); margin-bottom: 2px }
+.dc-doc .dc-afb { color: var(--mu); font-style: italic; font-size: 13px }
+.dc-keuze { display: flex; gap: 12px; align-items: flex-start; margin: 0; color: var(--navy) }
+

@@ -333,13 +333,13 @@ function KansDetail({ o, mag, close, inline }) {
 }
 
 // Nieuwe klant (altijd type Customer) met primaire contactpersoon, vanuit een saleskans
-function NieuweKlant({ naam, close }) {
+export function NieuweKlant({ naam, close, rmmStandaard = true }) {
   const [v, setV] = useState({ name: naam || '', phone: '', address: '', postalCode: '', city: '', web: '', firstName: '', lastName: '', email: '', contactPhone: '', title: '' });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   // Direct mee regelen: site in Datto RMM en (optioneel) Full Service-contract als standaardcontract voor tickets
   const [rmm, setRmm] = useState(null);       // {configured}
   const eerste = new Date(); eerste.setDate(1);
-  const [x, setX] = useState({ rmm: true, full: false });
+  const [x, setX] = useState({ rmm: rmmStandaard, full: false });
   const [cfg, setCfg] = useState(STANDAARD_CFG);
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
   useEffect(() => { api('rmm.status', {}, { quiet: true }).then((s) => setRmm({ configured: !!s.configured })).catch(() => setRmm({ configured: false })); }, []);

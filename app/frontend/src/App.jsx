@@ -526,7 +526,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'sales' && justdata && sales ? <Sales beheerder={appBeheer} onVoorraad={() => setEerste('voorraad')} onProject={(id) => { doorgeven.project = id; setProjectGen((g) => g + 1); setEerste('projecten'); }} />
             : eerste === 'instellingen' && justdata && appBeheer ? <Instellingen klanten={klanten} />
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}
-                onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} />}
+                onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} magOnboarden={justdata && directie} sales={justdata && sales} />}
           </Suspense>
         </div>
       </div>

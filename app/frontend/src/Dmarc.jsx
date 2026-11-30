@@ -1,10 +1,12 @@
 // E-mailbeveiliging (DMARC via EasyDMARC): alle klanten en domeinen in één overzicht, problemen in gewone taal,
 // falende afzenders per domein en een PDF-rapportage per klant.
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, FileText, KeyRound, MailCheck, RefreshCw, Settings, Users } from 'lucide-react';
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronRight, FileText, KeyRound, MailCheck, RefreshCw, Settings, ShieldCheck, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
+
+const Inky = lazy(() => import('./Inky.jsx'));
 
 const ST = { ok: ['In orde', 'g'], warn: ['Aandacht', 'o'], err: ['Actie nodig', 'r'] };
 const REC = { valid: ['In orde', 'g'], warning: ['Waarschuwing', 'o'], 'no-record': ['Ontbreekt', 'r'], unknown: ['Onbekend', 'mu'] };
@@ -44,7 +46,20 @@ const balk = (v) => (v == null ? <span className="hint">-</span> : (
     <span className="bar" style={{ width: 70, minWidth: 70 }}><i style={{ width: `${v}%`, background: v >= 95 ? 'var(--gr)' : v >= 80 ? 'var(--or)' : 'var(--rd)' }} /></span>
     <b style={{ fontSize: 12.5 }}>{v}%</b></span>));
 
-export default function Dmarc() {
+// E-mailbeveiliging: tabblad EasyDMARC (uitgaand: DMARC) en INKY (inkomend: spam/phishing)
+export default function EmailBeveiliging() {
+  const [tab, setTab] = useState(() => localStorage.getItem('m365.mailbev') || 'easydmarc');
+  const kies = (k) => { setTab(k); localStorage.setItem('m365.mailbev', k); };
+  return (
+    <div className="klanten breed">
+      <Tabs value={tab} onChange={kies} tabs={[['easydmarc', 'EasyDMARC (uitgaand)', MailCheck], ['inky', 'INKY (inkomend)', ShieldCheck]]} />
+      <div style={{ marginTop: 10 }}>
+        {tab === 'inky' ? <Suspense fallback={<Loading text="INKY openen..." />}><Inky /></Suspense> : <Dmarc />}
+      </div>
+    </div>);
+}
+
+function Dmarc() {
   const [d, setD] = useState(null);
   const [dagen, setDagen] = useState(30);
   const [filter, setFilter] = useState('alle');
@@ -64,10 +79,10 @@ export default function Dmarc() {
   const orgs = useMemo(() => (d && d.orgs ? d.orgs.filter((o) => (filter === 'err' ? o.status === 'err' : filter === 'warn' ? o.status !== 'ok' : filter === 'ok' ? o.status === 'ok' : true))
     .filter((o) => !q || `${o.name} ${o.domains.map((x) => x.domain).join(' ')}`.toLowerCase().includes(q.toLowerCase())) : []), [d, filter, q]);
 
-  if (!d) return <div className="klanten"><Loading text="E-mailbeveiliging openen..." /></div>;
+  if (!d) return <Loading text="E-mailbeveiliging openen..." />;
   if (!d.configured || instellen) {
-    if (!d.admin || !instellen) return <div className="klanten"><Msg kind="info">E-mailbeveiliging is nog niet gekoppeld aan EasyDMARC. De directie koppelt dit bij Instellingen &gt; E-mailbeveiliging.</Msg></div>;
-    return <div className="klanten"><Koppeling ingesteld={d.configured} onKlaar={() => { setInstellen(false); laad(true); }} onTerug={d.configured ? () => setInstellen(false) : null} /></div>;
+    if (!d.admin || !instellen) return <div><Msg kind="info">E-mailbeveiliging is nog niet gekoppeld aan EasyDMARC. De directie koppelt dit bij Instellingen &gt; E-mailbeveiliging.</Msg></div>;
+    return <div><Koppeling ingesteld={d.configured} onKlaar={() => { setInstellen(false); laad(true); }} onTerug={d.configured ? () => setInstellen(false) : null} /></div>;
   }
   const alle = d.orgs || [];
   const doms = alle.flatMap((o) => o.domains);
@@ -84,7 +99,7 @@ export default function Dmarc() {
       x.problems.map((p) => p.text).join(' | ')]))]);
 
   return (
-    <div className="klanten breed">
+    <div>
       <div className="headrow" style={{ marginBottom: 6 }}>
         <div className="m"><h2 style={{ margin: 0 }}>E-mailbeveiliging (DMARC)</h2>
           <div className="hint" style={{ margin: 0 }}>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · bron: EasyDMARC · laatste {d.days} dagen</div></div>

@@ -11,6 +11,7 @@ import { Instellingen as SdInstellingen, KennisLog, MailInstellingen, UrenInstel
 import { BackupKoppelingen } from './Backup.jsx';
 import { KlantDashboardsInstellen } from './KlantDashboard.jsx';
 import { DmarcKoppeling } from './Dmarc.jsx';
+import { InkyKoppeling } from './Inky.jsx';
 import { EdrKoppeling } from './Edr.jsx';
 import { Pax8Diensten, Pax8Koppeling } from './Pax8.jsx';
 import { KaseyaKlanten, KaseyaProducten } from './Kaseya.jsx';
@@ -47,7 +48,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'edr' ? <EdrKoppeling />
                       : deel === 'kaseya' ? <KaseyaProducten />
                       : deel === 'pax8' ? <><Pax8Koppeling /><div style={{ height: 14 }} /><Pax8Diensten /></>
-                        : <DmarcKoppeling />}
+                        : <><DmarcKoppeling /><div style={{ height: 14 }} /><InkyKoppeling /></>}
         </div>
       </div>
     </div>);

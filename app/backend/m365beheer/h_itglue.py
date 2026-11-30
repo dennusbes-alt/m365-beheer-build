@@ -147,8 +147,9 @@ def _tekst(traits: dict) -> str:
 
 
 def ophalen_index() -> dict:
+    from . import h_docweergave as DW
     """Alle kennisdocumenten uit IT Glue (los te vervangen in de testmodus)."""
-    eigen = {EIGEN_TYPE, 'Projectdocumentatie (Justdata beheer)', 'Afvinklijst medewerker (Justdata beheer)'}
+    eigen = {EIGEN_TYPE, 'Projectdocumentatie (Justdata beheer)', 'Afvinklijst medewerker (Justdata beheer)', 'Documentatie (Justdata beheer)'}
     types = [t for t in _alle('/flexible_asset_types') if KENNIS.search(str((t.get('attributes') or {}).get('name') or ''))
              or (t.get('attributes') or {}).get('name') in eigen]
     docs = []
@@ -159,7 +160,8 @@ def ophalen_index() -> dict:
             titel = at.get('name') or tr.get('titel') or tr.get('name') or 'Zonder titel'
             docs.append({'id': a['id'], 'title': str(titel)[:200], 'org': at.get('organization-name') or '', 'orgId': at.get('organization-id'),
                          'type': (t.get('attributes') or {}).get('name') or '', 'url': at.get('resource-url') or '',
-                         'text': html.unescape(re.sub(r'<[^>]+>', ' ', _tekst(tr)))[:6000], 'updated': (at.get('updated-at') or '')[:10]})
+                         'text': html.unescape(re.sub(r'<[^>]+>', ' ', _tekst(tr)))[:6000], 'updated': (at.get('updated-at') or '')[:10],
+                         'soort': str(tr.get('soort') or '') if isinstance(tr.get('soort'), str) else ''})
     orgs = [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in _alle('/organizations')]
 
     # IT Glue Documents (de meeste kennis staat daar): per organisatie alle niet-gearchiveerde documenten, ook in mappen.
@@ -177,7 +179,7 @@ def ophalen_index() -> dict:
                 at = d.get('attributes') or {}
                 docs.append({'id': f"d{d['id']}", 'title': str(at.get('name') or 'Zonder titel')[:200], 'org': at.get('organization-name') or o['name'],
                              'orgId': o['id'], 'type': 'Document', 'url': at.get('resource-url') or '',
-                             'text': html.unescape(re.sub(r'<[^>]+>', ' ', str(at.get('content') or '')))[:6000], 'updated': (at.get('updated-at') or '')[:10]})
+                             'text': DW.tekst(DW.document_html(at.get('content')))[:6000], 'updated': (at.get('updated-at') or '')[:10]})
     return {'docs': docs, 'orgs': orgs}
 
 

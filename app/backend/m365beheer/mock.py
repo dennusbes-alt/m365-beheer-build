@@ -2525,7 +2525,8 @@ def _nep_pax8(methode, pad, params=None, body=None, sl=None):
 _HP8._req = _nep_pax8
 _HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
 API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
-                                  'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw'})[1]
+                                  'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw',
+                                  'soort': b.get('soort') or 'definitief', 'days': 90 if b.get('soort') == 'tijdelijk' else 730, 'autoExtend': b.get('soort') != 'tijdelijk'})[1]
 
 
 def _px_term(sid, term, sell):
@@ -2577,4 +2578,249 @@ def _mock_omg_job(c, b):
 
 API['rmm.justdata'] = _mock_justdata
 API['omg.job'] = _mock_omg_job
+
+
+# ---------- v2.65: INKY (nagebootste API; de echte h_inky-logica draait erop) ----------
+from . import h_inky as _HIK  # noqa: E402
+import random as _rnd  # noqa: E402
+import re  # noqa: E402
+_HIK._sleutels = lambda: {'region': 'eu', 'key': 'inky_ext_testmodus0000000000000000'}
+_IK_TEAMS = [{'team_id': '$org1', 'kind': 'org', 'parent_teamid': None, 'team_label': 'Justdata', 'disabled': False, 'domains': []},
+             {'team_id': 't-kor', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Bakkerij De Korenaar', 'disabled': False, 'domains': ['korenaar.nl']},
+             {'team_id': 't-wit', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Advocatenkantoor De Wit', 'disabled': False, 'domains': ['dewit-advocaten.nl']},
+             {'team_id': 't-bos', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Installatiebedrijf Bos', 'disabled': False, 'domains': ['bos-installatie.nl', 'bosinstallatie.nl']},
+             {'team_id': 't-glim', 'kind': 'team', 'parent_teamid': '$org1', 'team_label': 'Tandartspraktijk Glimlach', 'disabled': False, 'domains': ['glimlach.nl']}]
+_IK_REDENEN = [('brand_impersonation', 'Nagemaakt merk (bijv. Microsoft of bank)'), ('spam_content', 'Spam-inhoud'), ('first_time_sender', 'Eerste keer deze afzender'),
+               ('lookalike_domain', 'Domein lijkt op een bekend domein'), ('graymail', 'Nieuwsbrief/marketing'), ('suspicious_link', 'Verdachte link')]
+_IK_ONDERW = ['Uw mailbox is bijna vol', 'Factuur 2026-1188 openstaand', 'DocuSign: document ter ondertekening', 'Nieuwsbrief november', 'Re: offerte',
+              'Wachtwoord verloopt vandaag', 'Uw pakket kon niet worden bezorgd', 'Teams: gemiste berichten', 'Betaalverzoek', 'Uitnodiging webinar']
+_IK_AFZ = ['support@micros0ft-security.com', 'noreply@docusign.net', 'info@nieuwsbrief-shop.nl', 'facturen@leverancier.nl', 'admin@postnl-bezorging.info',
+           'jan@partnerbedrijf.nl', 'no-reply@teams-melding.co', 'boekhouding@korenaar.nl']
+
+
+def _ik_berichten(tid):
+    r = _rnd.Random(tid)
+    uit = []
+    teams = [t['team_id'] for t in _IK_TEAMS[1:]] if tid.startswith('$') else [tid]
+    nu = time.time()
+    for i in range(60):
+        t = r.choice(teams)
+        lvl = r.choices(['neutral', 'caution', 'danger'], [6, 3, 1])[0]
+        afz = r.choice(_IK_AFZ)
+        red = [] if lvl == 'neutral' else [dict(zip(('code', 'label'), r.choice(_IK_REDENEN)))]
+        dom = next(x['domains'][0] for x in _IK_TEAMS if x['team_id'] == t)
+        uit.append({'team_id': t, 'mailbox': f"{r.choice(['anna', 'piet', 'info', 'balie'])}@{dom}", 'rfc822_message_id': f'<m{i}.{t}@mock>',
+                    'received_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(nu - i * 3600 * 5 - r.randint(0, 3000))),
+                    'subject': r.choice(_IK_ONDERW), 'sender': {'email': afz, 'display_name': afz.split('@')[0].title(), 'domain': afz.split('@')[1]},
+                    'recipients': [f'anna@{dom}'], 'threat_level': lvl, 'reasons': red,
+                    'delivery_target': {'neutral': 'inbox', 'caution': r.choice(['inbox', 'junk']), 'danger': r.choice(['admin_quarantine', 'junk'])}[lvl],
+                    'result_category': {'neutral': 'neutral', 'caution': r.choice(['caution-spam', 'caution-non-spam']), 'danger': r.choice(['danger', 'danger-hi'])}[lvl],
+                    'direction': 'inbound', 'has_attachments': r.random() < .3, 'link_count': r.randint(0, 6), 'reports': {'open': 1 if i in (3, 7) else 0, 'confirmed': 0, 'rejected': 0}})
+    return uit
+
+
+_IK_REC = {}
+
+
+def _ik_records():
+    if not _IK_REC:
+        r = _rnd.Random(5)
+        for i in range(9):
+            t = _IK_TEAMS[1 + i % 4]
+            lab = r.choice(['phish', 'spam', 'safe'])
+            st = 'closed' if i > 5 else 'open'
+            rid = f'rec-{i}'
+            _IK_REC[rid] = {'id': rid, 'team_id': t['team_id'], 'title': r.choice(_IK_ONDERW), 'status': st, 'severity': r.choice(['low', 'medium', 'high']),
+                            'priority': 'normal', 'queue_route': {'phish': 'false_negative_phishing', 'spam': 'false_negative_spam', 'safe': 'false_positive_phishing'}[lab],
+                            'record_type': 'classification_review', 'resolution': 'resolved' if st == 'closed' else None, 'resolution_summary': None,
+                            'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - i * 86400 * 2 - 3600)),
+                            'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - i * 86400)), 'item_count': 1,
+                            'items': [{'id': f'it-{i}', 'source_type': 'user_report', 'rfc822_message_id': f'<m{i}@mock>', 'sender': r.choice(_IK_AFZ), 'direction': 'inbound',
+                                       'status': 'resolved' if st == 'closed' else 'open', 'created_at': '', 'reports': [
+                                           {'id': 100 + i, 'label': lab, 'status': 'confirmed' if st == 'closed' else 'open', 'contact_email': f"{r.choice(['anna', 'piet'])}@{t['domains'][0]}",
+                                            'comment': 'Vertrouw ik niet' if lab != 'safe' else 'Dit is gewoon onze leverancier', 'reported_at': ''}]}]}
+    return _IK_REC
+
+
+_IK_LIJST = {'allow': [{'id': 'a1', 'team_id': 't-kor', 'shape': 'sender', 'sender': 'facturen@leverancier.nl', 'result_type': 'first_time_sender', 'result_type_label': 'First-time sender',
+                        'enabled': True, 'inherited': False, 'updated_at': '2026-11-02T10:00:00Z', 'updated_by': 'beheer@justdata.nl'}],
+             'block': [{'id': 'b1', 'team_id': 't-wit', 'shape': 'sender', 'from_domain': 'postnl-bezorging.info', 'result_type': 'blocked_sender', 'result_type_label': 'Blocked sender',
+                        'enabled': True, 'inherited': False, 'updated_at': '2026-11-20T09:00:00Z'}]}
+
+
+def _nep_inky(methode, pad, params=None, body=None, sl=None):
+    q = {}
+    for k, v in (_HIK._params(params) or []):
+        q.setdefault(k, v)
+    if pad == '/v1/me':
+        return {'teamid': '$org1', 'key_name': 'Justdata app (testmodus)', 'scope_type': 'org', 'status': 'active', 'expires_at': '2027-11-30T00:00:00Z',
+                'permissions': {'messages': ['read'], 'statistics': ['read'], 'reported_mail': ['read', 'execute'], 'allow_list': ['read', 'create', 'modify', 'delete'],
+                                'block_list': ['read', 'create', 'modify', 'delete']}}
+    if pad == '/v1/teams':
+        return {'teams': _IK_TEAMS, 'pagination': {'next_cursor': None}}
+    m = re.match(r'^/beta/teams/([^/]+)/statistics(/reasons|/result_categories)?$', pad)
+    if m:
+        r = _rnd.Random(m.group(1))
+        van, tot = _HIK._dag(q['since'], None), _HIK._dag(q['until'], None)
+        dagen = [(van + _HIK.timedelta(days=i)).isoformat() for i in range((tot - van).days + 1)]
+        if not m.group(2):
+            return {'days': [{'date': d, 'neutral': r.randint(80, 300), 'caution': r.randint(5, 40), 'danger': r.randint(0, 4)} for d in dagen]}
+        if m.group(2) == '/reasons':
+            return {'reasons': [{'date': d, 'reason': c, 'label': l, 'count': r.randint(0, 9)} for d in dagen for c, l in _IK_REDENEN]}
+        return {'result_categories': [{'date': d, 'result_category': c, 'count': r.randint(0, 200 if c == 'neutral' else 20)}
+                                      for d in dagen for c in ('neutral', 'caution-non-spam', 'caution-spam', 'caution-hi-spam', 'danger', 'danger-hi')]}
+    m = re.match(r'^/beta/teams/([^/]+)/messages$', pad)
+    if m:
+        ms = _ik_berichten(m.group(1))
+        for k in ('threat_level', 'delivery_target', 'result_category'):
+            if q.get(k):
+                ms = [x for x in ms if x[k] == q[k]]
+        if q.get('sender'):
+            ms = [x for x in ms if x['sender']['email'] == q['sender']]
+        if q.get('from_domain'):
+            ms = [x for x in ms if x['sender']['domain'] == q['from_domain']]
+        if q.get('recipient'):
+            ms = [x for x in ms if q['recipient'] in x['recipients'] or x['mailbox'] == q['recipient']]
+        if q.get('rfc822_message_id'):
+            ms = [x for x in _ik_berichten('$org1') if x['rfc822_message_id'] == q['rfc822_message_id']]
+        if q.get('reported') == 'true':
+            ms = [x for x in ms if x['reports']['open']]
+        ms = [x for x in ms if q['since'] <= x['received_at'] <= q['until']]
+        start = int(q.get('cursor') or 0)
+        n = int(q.get('limit') or 25)
+        deel = ms[start:start + n]
+        if q.get('detail') == 'true':
+            deel = [{**x, 'links': [{'url': 'https://login-micros0ft.com/verify', 'domain': 'login-micros0ft.com'}], 'total_links': 1,
+                     'attachments': [{'filename': 'factuur.pdf.html', 'content_type': 'text/html', 'size': 18200, 'sha256': 'ab12' * 16}] if x['has_attachments'] else [],
+                     'reply_to': [{'email': 'betaling@gmail.com'}], 'cc': [], 'sender_ip': '185.0.2.44', 'sender_country_name': 'Rusland', 'helo': 'mail.example.ru',
+                     'envelope_from': x['sender']['email'], 'known_external_sender': False, 'origin': 'external', 'provider_signals': {'spf': 'fail', 'dkim': 'none', 'dmarc': 'fail'}} for x in deel]
+        return {'messages': deel, 'pagination': {'next_cursor': str(start + n) if start + n < len(ms) else None, 'limit': n}}
+    if pad == '/beta/reported_mail' or re.match(r'^/beta/teams/[^/]+/reported_mail$', pad):
+        tid = pad.split('/')[3] if pad.startswith('/beta/teams/') else None
+        rs = [x for x in _ik_records().values() if (not tid or x['team_id'] == tid)]
+        if q.get('created_since'):
+            rs = [x for x in rs if x['status'] != 'closed' and x['created_at'] >= q['created_since']]
+        if q.get('severity'):
+            rs = [x for x in rs if x['severity'] == q['severity']]
+        return {'records': rs, 'pagination': {'next_cursor': None}, 'poll_from': '2026-11-30T00:00:00Z'}
+    m = re.match(r'^/beta/teams/([^/]+)/reported_mail/([^/:]+)(.*)$', pad)
+    if m:
+        rec = _ik_records().get(m.group(2))
+        if not rec:
+            raise ApiFout('Niet gevonden in INKY', 404)
+        rest = m.group(3)
+        if rest == '':
+            return rec
+        if rest == ':remediate':
+            rec.update(status='closed', resolution='resolved')
+            for it in rec['items']:
+                it['status'] = 'resolved'
+                for rp in it['reports']:
+                    rp['status'] = 'confirmed' if (body or {}).get('verdict') == rp['label'] else 'rejected'
+            return {'items_resolved': 1, 'reports_confirmed': 1, 'reports_rejected': 0, 'record': rec}
+        if rest.endswith('/actions'):
+            it = rec['items'][0]
+            return {'actions': [{'action_id': 'blk-sender', 'list': 'block', 'result_type': 'blocked_sender', 'description': f"Afzender {it['sender']} blokkeren", 'already_exists': False,
+                                 'criteria': {'from_email': it['sender']}},
+                                {'action_id': 'blk-domain', 'list': 'block', 'result_type': 'blocked_sender', 'description': f"Domein {it['sender'].split('@')[1]} blokkeren", 'already_exists': False,
+                                 'criteria': {'from_domain': it['sender'].split('@')[1]}},
+                                {'action_id': 'allow-sender', 'list': 'allow', 'result_type': 'first_time_sender', 'description': f"Afzender {it['sender']} toestaan (eerste keer afzender)",
+                                 'already_exists': False, 'privileged': False, 'criteria': {'sender': it['sender']}}]}
+        if rest.endswith('/actions:apply'):
+            return {'list': 'block' if (body or {}).get('action_id', '').startswith('blk') else 'allow', 'entry_id': 'nieuw-1'}
+        if rest.endswith(':review'):
+            for it in rec['items']:
+                for rp in it['reports']:
+                    rp['status'] = body['status']
+            return rec
+        if rest.endswith(':remediate'):
+            rec.update(status='closed', resolution='resolved')
+            return {'items_resolved': 1, 'record_closed': True, 'record': rec}
+    if pad in ('/beta/reported_mail:remediate', '/beta/reported_mail:dismiss'):
+        for t in body['targets']:
+            rec = _ik_records().get(t['record_id'])
+            if rec:
+                rec.update(status='closed', resolution='resolved' if pad.endswith('remediate') else 'no_action')
+        return {'summary': {'requested': len(body['targets']), 'ok': len(body['targets']), 'denied': 0, 'errors': 0}, 'results': []}
+    if pad == '/beta/result_types':
+        return {'result_types': [{'code': 'blocked_sender', 'label': 'Blocked sender', 'lists': ['block'], 'shape': 'sender'},
+                                 {'code': 'spam_content', 'label': 'Spam content', 'lists': ['allow', 'block'], 'shape': 'sender'},
+                                 {'code': 'first_time_sender', 'label': 'First-time sender', 'lists': ['allow'], 'shape': 'sender'},
+                                 {'code': 'graymail', 'label': 'Graymail', 'lists': ['allow', 'block'], 'shape': 'sender'},
+                                 {'code': 'lookalike_domain', 'label': 'Lookalike domain', 'lists': ['allow'], 'shape': 'domain'}]}
+    m = re.match(r'^/beta/(?:teams/([^/]+)/)?(allow|block)_list(?:/([^/]+))?$', pad)
+    if m:
+        tid, soort, eid = m.groups()
+        lijst = _IK_LIJST[soort]
+        if methode == 'GET':
+            return {f'{soort}_list': [x for x in lijst if not tid or x['team_id'] == tid], 'pagination': {'next_cursor': None}}
+        if methode == 'POST':
+            x = {'id': f'{soort[0]}{len(lijst) + 1}', 'team_id': tid, 'shape': 'sender', 'enabled': True, 'inherited': False, 'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                 'result_type_label': body['result_type'], **body}
+            lijst.append(x)
+            return x
+        x = next((y for y in lijst if y['id'] == eid), None)
+        if methode == 'DELETE' and x:
+            lijst.remove(x)
+            return {}
+        if methode == 'PATCH' and x:
+            x.update(body or {})
+            return x
+    raise ApiFout(f'(testmodus) INKY kent {methode} {pad} niet', 404)
+
+
+_HIK._req = _nep_inky
+
+
+# ---------- v2.65: IT Glue-documenten lezen (secties, afvinklijst) en nieuw document ----------
+_IG_SECTIES = str([{'document_id': 77, 'sort': 0, 'id': 1, 'resource_type': 'Document::Heading', 'resource': {'content': 'Client portal requests instellen', 'level': 2}},
+                   {'document_id': 77, 'sort': 1, 'id': 2, 'resource_type': 'Document::Text', 'resource': {'content': '<p>Hallo collega,</p><p>Zo stel je het in:</p><ul><li>Ga naar <b>Admin &gt; Features</b></li><li>Zet <i>Client Portal</i> aan</li></ul><script>alert(1)</script>'}},
+                   {'document_id': 77, 'sort': 2, 'id': 3, 'resource_type': 'Document::Step', 'resource': {'content': '<p>Kies het formulier en sla op.</p>'}},
+                   {'document_id': 77, 'sort': 3, 'id': 4, 'resource_type': 'Document::Gallery', 'resource': {}}])
+_IG_ASSETS = {
+    '201': {'name': 'Nieuwe medewerker: test455', 'traits': {'titel': 'Nieuwe medewerker: test455', 'medewerker': 'test455', 'soort': 'Nieuwe medewerker', 'ticket': 'T20261128.0023',
+                                                          'status': '2/12 gedaan', 'afvinklijst': '<ul><li>&#9745; Account aangemaakt in Microsoft 365</li><li>&#9745; Licentie(s) toegewezen</li><li>&#9744; Groepen en Teams toegevoegd</li><li>&#9744; MFA ingesteld en getest</li></ul>'}},
+}
+_ig_index_oud = _ig_index
+
+
+def _ig_index2():
+    r = _ig_index_oud()
+    r['docs'] += [{'id': 'd77', 'title': 'Autotask instellen client portal requests', 'org': 'Justdata', 'orgId': '3', 'type': 'Document', 'url': 'https://voorbeeld.eu.itglue.com/3/docs/77',
+                   'text': _HIG.__dict__.get('_x', '') or 'Client portal requests instellen Hallo collega', 'updated': '2025-09-18'},
+                  {'id': '201', 'title': 'Nieuwe medewerker: test455', 'org': 'Justdata', 'orgId': '3', 'type': 'Afvinklijst medewerker (Justdata beheer)',
+                   'url': 'https://voorbeeld.eu.itglue.com/3/assets/201', 'text': 'Account aangemaakt Licentie(s) toegewezen', 'updated': '2026-11-28'}]
+    for k, a in _IG_ASSETS.items():
+        if k.startswith('n'):
+            r['docs'].append({'id': k, 'title': a['name'], 'org': a['org'], 'orgId': '1', 'type': 'Documentatie (Justdata beheer)', 'url': '', 'text': a['traits']['inhoud'], 'updated': '2026-11-30'})
+    return r
+
+
+def _nep_ig_req(methode, pad, params=None, body=None, sleutel=None):
+    if methode == 'GET' and pad.startswith('/flexible_assets/'):
+        a = _IG_ASSETS.get(pad.split('/')[2])
+        if not a:
+            raise ApiFout('niet gevonden', 404)
+        return {'data': {'id': pad.split('/')[2], 'attributes': {'name': a['name'], 'traits': a['traits']}}}
+    if methode == 'GET' and '/relationships/documents/' in pad:
+        return {'data': {'id': '77', 'attributes': {'name': 'Autotask instellen client portal requests', 'content': _IG_SECTIES}}}
+    if pad == '/flexible_asset_types' and methode == 'GET':
+        return {'data': [{'id': 'ft9', 'attributes': {'name': 'Documentatie (Justdata beheer)'}}]}
+    if pad == '/flexible_assets' and methode == 'POST':
+        at = body['data']['attributes']
+        k = f'n{len(_IG_ASSETS) + 1}'
+        org = next((o['name'] for o in _ig_index_oud()['orgs'] if o['id'] == at['organization-id']), '')
+        _IG_ASSETS[k] = {'name': at['traits']['titel'], 'org': org, 'traits': at['traits']}
+        return {'data': {'id': k, 'attributes': {'resource-url': f'https://voorbeeld.eu.itglue.com/1/assets/{k}'}}}
+    if methode == 'PATCH' and pad.startswith('/flexible_assets/'):
+        a = _IG_ASSETS.get(pad.split('/')[2])
+        if a:
+            a['traits'].update(body['data']['attributes']['traits'])
+        return {'data': {'id': pad.split('/')[2]}}
+    raise ApiFout(f'(testmodus) IT Glue kent {methode} {pad} niet', 404)
+
+
+_HIG.ophalen_index = _ig_index2
+_HIG._req = _nep_ig_req
+_HIG._alle = lambda pad, params=None, max_=20000: (_nep_ig_req('GET', pad).get('data') or [])
 

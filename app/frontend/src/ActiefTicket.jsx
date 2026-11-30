@@ -35,7 +35,7 @@ export default function ActiefTicket() {
     </span>);
 }
 
-function TicketKiezen({ close }) {
+export function TicketKiezen({ close, titel = 'Waar werk je aan?', uitleg = null }) {
   const [soort, setSoort] = useState('ticket');
   const [taken, setTaken] = useState(null);
   useEffect(() => { if (soort === 'taak' && !taken) api('dash.mijn', {}, { quiet: true }).then((r) => setTaken(r.tasks || [])).catch(() => setTaken([])); }, [soort]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -53,7 +53,7 @@ function TicketKiezen({ close }) {
   const lijst = res || mijn;
   return (
     <>
-      <h3>Waar werk je aan?</h3>
+      <h3>{titel}</h3>
       <div className="tv-filter" style={{ marginBottom: 8 }}><button className={soort === 'ticket' ? 'on' : ''} onClick={() => setSoort('ticket')}>Ticket</button><button className={soort === 'taak' ? 'on' : ''} onClick={() => setSoort('taak')}>Projecttaak</button></div>
       {soort === 'taak' ? <>
         <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter op taak, project of klant..." /></div>
@@ -65,7 +65,7 @@ function TicketKiezen({ close }) {
             {!taken.length && <div className="li empty">Geen open projecttaken op jouw naam.</div>}
           </div>)}
       </> : <>
-      <div className="hint" style={{ marginTop: 0 }}>Optioneel. Wat je daarna in de app doet zonder eigen ticket (bijv. bij Bedrijven, Voorraad, Datto of Microsoft 365) komt met tekst en tijd in dit ticket of op deze projecttaak, per kwartier. Ontkoppelen kan altijd met het kruisje bovenin.</div>
+      {uitleg ? <div className="hint" style={{ marginTop: 0 }}>{uitleg}</div> : <div className="hint" style={{ marginTop: 0 }}>Optioneel. Wat je daarna in de app doet zonder eigen ticket (bijv. bij Bedrijven, Voorraad, Datto of Microsoft 365) komt met tekst en tijd in dit ticket of op deze projecttaak, per kwartier. Ontkoppelen kan altijd met het kruisje bovenin.</div>}
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek ticketnummer of onderwerp (ook van collega's)..." /></div>
       {!lijst ? <Loading text="Je tickets ophalen..." /> : (
         <div className="list" style={{ maxHeight: 360, marginTop: 6 }}>

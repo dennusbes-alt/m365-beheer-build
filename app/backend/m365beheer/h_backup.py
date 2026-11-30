@@ -978,6 +978,11 @@ def vergeet_koppelingen() -> None:
         h_edr.vergeet()
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import h_inky
+        h_inky.vergeet()
+    except Exception:  # noqa: BLE001
+        pass
     g = GEDEELD
     with g.lock:
         g.site = g.lijst_id = ''
