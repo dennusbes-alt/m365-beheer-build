@@ -7,6 +7,10 @@ Wat te factureren is (per maand, standaard de vorige maand: op 1 november = okto
   geboekt (BillingItem bij de tijdregel), dan staat het er niet in: dat is buiten deze lijst om gefactureerd.
   Tijd op full-service-contracten (recurring service, vaste prijs, strippenkaart, retainer, per ticket) valt erbuiten.
 - Tickets op 'Ready to Invoice' zonder uren (bijv. licentiewijzigingen) staan er niet in: licenties lopen via het contract.
+- v2.73.2 (eis Justdata): Facturatie is ALLEEN uurtje-factuurtje (Time & Materials of geen contract) en producten die op een
+  ticket geleverd zijn (TicketCharges met een product). Licenties (Pax8, Kaseya), Full Service-pakketten (Service Bundles),
+  diensten op contracten en vaste prijzen (mijlpalen) gaan via een eigen koppeling naar Exact en komen hier NOOIT in. In
+  Autotask staan ze wel met de juiste prijs op het contract. Projecturen: ook het contract van het project telt.
 - Tarief: ingestelde L1/L2-tarieven (Servicedesk > Inrichting), anders het uurtarief van de rol in Autotask (Roles.hourlyRate).
 
 Proces: goedkeuren (wie/wanneer) -> in Exact verwerken -> 'Verwerkt in Exact' afvinken: de regels verdwijnen uit de lijst
@@ -122,14 +126,15 @@ def ophalen(van: str, tot: str) -> dict:
             log.info('Facturatie: ContractMilestones niet opgehaald (%s)', e)
             return []
     with ThreadPoolExecutor(max_workers=5) as ex:
-        f_kosten, f_mijl = ex.submit(kosten), ex.submit(mijlpalen)
+        f_kosten = ex.submit(kosten)
+        f_mijl = None   # vaste prijs (mijlpalen) gaat via Exact, niet via Facturatie
         f_tijd = ex.submit(at.query, 'TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': begin}, {'op': 'lt', 'field': 'dateWorked', 'value': tot},
                                                      {'op': 'eq', 'field': 'isNonBillable', 'value': False}],
                            ['id', 'ticketID', 'taskID', 'resourceID', 'roleID', 'dateWorked', 'hoursWorked', 'hoursToBill', 'summaryNotes', 'contractID'], 10000, 10000)
         f_rti = ex.submit(lambda: at.query('Tickets', [{'op': 'eq', 'field': 'status', 'value': eind['invoice']}], ['id', 'ticketNumber', 'title', 'companyID', 'status'], 1000)
                           if eind['invoice'] is not None else [])
         alle_tijd, rti = f_tijd.result(), f_rti.result()
-        charges, mijl = f_kosten.result(), f_mijl.result()
+        charges, mijl = [c for c in f_kosten.result() if c.get('productID')], []   # alleen geleverde producten
     gb = geboekt([x['id'] for x in alle_tijd])
     tijd = [x for x in alle_tijd if not gb or x['id'] not in gb]
     al_geboekt = round(sum(float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0) for x in alle_tijd if gb and x['id'] in gb), 1)
@@ -154,7 +159,10 @@ def ophalen(van: str, tot: str) -> dict:
     extra = {t.get('contractID') for t in tickets.values() if t.get('contractID')} - set(contracten)
     if extra:
         contracten.update({x['id']: x for x in _in(at, 'Contracts', extra, ['id', 'contractType', 'contractName'])})
-    projecten = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken.values()}, ['id', 'projectName', 'companyID'])}
+    projecten = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken.values()}, ['id', 'projectName', 'companyID', 'contractID'])}
+    extra_p = {p.get('contractID') for p in projecten.values() if p.get('contractID')} - set(contracten)
+    if extra_p:
+        contracten.update({x['id']: x for x in _in(at, 'Contracts', extra_p, ['id', 'contractType', 'contractName'])})
     bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in tickets.values()} | {p.get('companyID') for p in projecten.values()}
                                                                    | {v.get('companyID') for v in vaste.values()},
                                                                    ['id', 'companyName'])}
@@ -188,7 +196,10 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         if x['id'] in gedaan:
             continue
         t = r['tickets'].get(x.get('ticketID'))
-        cid_con = x.get('contractID') or (t or {}).get('contractID')   # tijdregel zonder contract: dan het contract van het ticket
+        taak0 = r['taken'].get(x.get('taskID'))
+        proj0 = r['projecten'].get((taak0 or {}).get('projectID'))
+        # tijdregel zonder contract: dan het contract van het ticket of van het project
+        cid_con = x.get('contractID') or (t or {}).get('contractID') or (proj0 or {}).get('contractID')
         con = r['contracten'].get(cid_con)
         if cid_con and (not con or con.get('contractType') not in r['tm']):
             continue   # Full Service (of ander/onbekend contract): uren vallen binnen het contract, nooit factureren
@@ -227,7 +238,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                            'open': open_t(t)})
         k['tickets'][t['id']] = k['tickets'].get(t['id']) or {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '',
                                                               'rti': t['id'] in r['rti'], 'url': r['link'](t['id'])}
-    for m in r.get('mijlpalen') or []:   # vaste prijs (contractmijlpaal): het afgesproken bedrag, uren vallen eronder
+    for m in []:   # vaste prijs (mijlpalen) gaat via Exact (v2.73.2), nooit via Facturatie
         lid = f"m{m['id']}"
         cid = (m.get('contract') or {}).get('companyID')
         if lid in gedaan or not cid:
