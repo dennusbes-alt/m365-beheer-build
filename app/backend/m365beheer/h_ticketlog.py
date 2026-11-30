@@ -597,3 +597,15 @@ def tl_klokken(c: Ctx, b: dict) -> dict:
         ks = list(_K)
     return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time()}
 
+
+def pauzeer_alles() -> None:
+    """App gaat dicht: lopende timers op pauze (de tijd blijft als concept bewaard)."""
+    _klok_laad()
+    nu = time.time()
+    with _lk:
+        for v in _K.values():
+            if v.get('run'):
+                v['acc'] = float(v.get('acc') or 0) + nu - v['run']
+                v['run'] = None
+    _klok_bewaar()
+

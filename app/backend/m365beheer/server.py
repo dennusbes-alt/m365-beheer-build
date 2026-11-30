@@ -88,6 +88,11 @@ class App:
 
     def afsluiten(self) -> None:
         try:
+            from .h_ticketlog import pauzeer_alles
+            pauzeer_alles()         # timers niet laten doortellen terwijl de app dicht is
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             self.staat.reset()      # tokens wissen = afgemeld
         finally:
             if self.httpd:

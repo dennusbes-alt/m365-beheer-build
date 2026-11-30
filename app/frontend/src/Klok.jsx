@@ -26,6 +26,24 @@ export async function klokActie(soort, id, actie, extra = {}) {
 }
 // Na boeken: timer weg (de backend zet hem zelf ook terug)
 export const klokGeboekt = (soort, id) => { zetStand(sleutel(soort, id), null); window.dispatchEvent(new CustomEvent('jd-klok')); };
+// Venster dicht: korter dan een minuut = alleen gekeken (weg); anders kiezen: nu boeken, bewaren als concept of weggooien.
+// Geeft 'boek' | 'bewaar' | 'weg' | null (annuleren) terug.
+export async function klokBijSluiten(soort, id, label = '') {
+  const r = await klokActie(soort, id, 'pauze');
+  const sec = r?.klok?.seconds ?? null;
+  if (sec == null) return 'weg';
+  if (sec < 60) { await klokActie(soort, id, 'reset'); return 'weg'; }
+  const { openModal } = await import('./overlays.jsx');
+  return openModal((close) => (<>
+    <h3>Tijd op {label || (soort === 'taak' ? 'deze taak' : 'dit ticket')}: {fmtKlok(sec)}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>De timer staat op pauze. Boek de tijd nu (afgerond op het kwartier), bewaar hem als concept om later verder te gaan, of gooi hem weg als je er niet echt aan gewerkt hebt.</div>
+    <div className="foot"><button className="btn" onClick={() => close(null)}>Terug naar {soort === 'taak' ? 'de taak' : 'het ticket'}</button>
+      <button className="btn" onClick={async () => { await klokActie(soort, id, 'reset'); close('weg'); }}>Weggooien</button>
+      <button className="btn" onClick={() => close('bewaar')}>Bewaren (later boeken)</button>
+      <button className="btn p" onClick={() => close('boek')}><CheckCircle2 size={14} /> Nu boeken</button></div>
+  </>));
+}
+
 // Timer weggooien zonder te boeken (bijv. per ongeluk gestart)
 export async function klokWeg(soort, id, label = '') {
   if (!await ask(`Timer${label ? ` van ${label}` : ''} weggooien zonder te boeken?`, 'Weggooien', true)) return;
