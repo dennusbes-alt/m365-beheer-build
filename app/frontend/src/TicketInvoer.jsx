@@ -1,0 +1,150 @@
+// Ticket: invoervak bovenaan (wisselknoppen: notitie, tijd, klant informeren, to-do, service call, oplossing vastleggen, afronden)
+// en 'Nog af te handelen' (open service calls en to-do's van dit ticket). Zo hoef je niet te scrollen naar de acties.
+import { useEffect, useState } from 'react';
+import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, ListTodo, Mail, Send, StickyNote } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, toast } from './overlays.jsx';
+import { Btn, Card, Chip } from './ui.jsx';
+import { serviceCall } from './Planning.jsx';
+
+const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
+  ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
+const pad = (n) => String(n).padStart(2, '0');
+const nuLokaal = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const PLACEHOLDER = {
+  notitie: 'Interne notitie, bijv. wat je hebt gecontroleerd of afgesproken...',
+  tijd: 'Wat heb je gedaan? Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer',
+  klant: 'Bericht aan de klant, bijv.: We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch.',
+  todo: 'Wat moet de collega doen? Bijv.: graag terugbellen over de nieuwe laptop',
+  call: 'Wat gaat er gebeuren bij de afspraak? Bijv.: laptop installeren op locatie',
+  oplossing: 'De oplossing in stappen, zodat een collega het de volgende keer zelf kan:\n1. ...\n2. ...\n3. Controleren: ...',
+  afronden: 'De oplossing (komt in het ticket en als omschrijving bij de tijd)',
+};
+
+export function Invoer({ d, t, klaar, acties }) {
+  const [modus, setModus] = useState('notitie');
+  const [tekst, setTekst] = useState('');
+  const [x, setX] = useState({});
+  const [opties, setOpties] = useState({});
+  const [bezig, setBezig] = useState(false);
+  const zet = (k, v) => setX((o) => ({ ...o, [k]: v }));
+  const kies = (m) => {
+    setModus(m);
+    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || d.session?.minutes || 15, end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
+    if (m === 'tijd' && !opties.statussen) api('sd.statussen', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, statussen: r.statuses }))).catch(() => {});
+    if (m === 'todo' && !opties.todo) {
+      api('sd.todo.opties', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, todo: r }))).catch((e) => setOpties((o) => ({ ...o, todo: { error: e.message } })));
+      setX((o) => ({ kind: 'bellen', when: nuLokaal(), ...o }));
+    }
+    if (m === 'call' && !opties.call) {
+      api('sc.opties', {}, { quiet: true }).then((r) => { setOpties((o) => ({ ...o, call: r })); setX((o) => ({ ...o, who: o.who || r.me || '' })); })
+        .catch((e) => setOpties((o) => ({ ...o, call: { error: e.message, people: [] } })));
+      const m2 = new Date(); m2.setDate(m2.getDate() + 1);
+      setX((o) => ({ datum: `${m2.getFullYear()}-${pad(m2.getMonth() + 1)}-${pad(m2.getDate())}`, van: '09:00', tot: '10:00', ...o }));
+    }
+    if (m === 'oplossing') setX((o) => ({ titel: o.titel || t.title, ...o }));
+  };
+  const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
+  const kan = !bezig && !leeg && (modus !== 'klant' || t.contactId) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
+    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || (x.min > 0 && tekst.trim().length >= 3));
+  const verstuur = async () => {
+    setBezig(true);
+    let r = null;
+    const tk = tekst.trim();
+    try {
+      if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
+      if (modus === 'tijd') {
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null }, { msg: 'Tijd boeken in Autotask...' });
+        if (r) toast(`${t.number}: ${r.done.join(', ')}.`, 'g');
+      }
+      if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
+      if (modus === 'todo') {
+        r = await act('sd.todo.nieuw', { for: Number(x.for), kind: x.kind || 'bellen', text: tk, caller: t.contact?.name || '', phone: t.contact?.mobile || t.contact?.phone || '',
+          when: new Date(x.when).toISOString(), started: opties.todo?.started, companyId: t.companyId ?? null, companyName: t.company || '', contactId: t.contactId || null,
+          ticketId: t.id, ticketNumber: t.number }, { msg: 'To-do aanmaken en doorgeven...' });
+      }
+      if (modus === 'call') r = await act('sc.nieuw', { ticketId: t.id, who: x.who, start: `${x.datum}T${x.van}`, end: `${x.datum}T${x.tot}`, description: tk }, { msg: 'Service call inplannen...' });
+      if (modus === 'oplossing') {
+        r = await act('ig.vastleggen', { title: (x.titel || t.title).trim(), problem: t.description || '', solution: tk, keywords: (x.trefwoorden || '').trim(), company: t.company,
+          ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Nalezen en vastleggen in IT Glue...' });
+        if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
+      }
+      if (modus === 'afronden') {
+        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete' }] }, { msg: 'Ticket afronden in Autotask...' });
+        if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
+      }
+    } finally { setBezig(false); }
+    if (!r) return;
+    if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
+    setTekst('');
+    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '' }));
+    klaar();
+  };
+  const knop = { notitie: 'Notitie toevoegen', tijd: 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
+  return (
+    <Card title="Wat wil je doen?" icon={CheckCircle2}>
+      <div className="tv-modi">{MODI.map(([k, l, I]) => <button key={k} type="button" className={modus === k ? 'on' : ''} onClick={() => kies(k)}><I size={14} />{l}</button>)}</div>
+      {modus === 'notitie' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel (optioneel)" style={{ width: '100%', marginBottom: 6 }} />}
+      {modus === 'oplossing' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel van de werkinstructie" style={{ width: '100%', marginBottom: 6 }} />}
+      {modus === 'klant' && <div className="hint" style={{ margin: '0 0 6px' }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}; komt ook als notitie op het ticket. Antwoorden komen via het servicedeskpostvak in het ticket.</div>}
+      {modus === 'klant' && !t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
+      <textarea rows={modus === 'oplossing' ? 6 : 4} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={PLACEHOLDER[modus] + (modus === 'tijd' ? ' (optioneel)' : '')} style={{ width: '100%' }} />
+      <div className="tv-invoer-opties">
+        {(modus === 'tijd' || modus === 'afronden') && <>
+          <span className="hint" style={{ margin: 0 }}>Tijd</span>
+          {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+          <input type="number" min={1} max={600} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
+          {d.session && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
+        </>}
+        {modus === 'tijd' && <>
+          <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={!!x.note} onChange={(e) => zet('note', e.target.checked)} /><span>ook als notitie</span></label>
+          <select value={x.status || ''} onChange={(e) => zet('status', e.target.value)} style={{ width: 'auto' }}>
+            <option value="">Status niet wijzigen</option>{(opties.statussen || []).map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}</select>
+        </>}
+        {modus === 'afronden' && <select value={x.end || 'complete'} onChange={(e) => zet('end', e.target.value)} style={{ width: 'auto' }}>
+          <option value="complete">Afgerond (Complete)</option><option value="invoice">Klaar voor facturatie (Ready to Invoice)</option></select>}
+        {modus === 'todo' && (opties.todo?.error ? <Msg kind="warn">{opties.todo.error}</Msg> : <>
+          <select value={x.for || ''} onChange={(e) => zet('for', e.target.value)} style={{ width: 'auto', minWidth: 180 }}>
+            <option value="" disabled>Voor wie?</option>{(opties.todo?.resources || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+          <select value={x.kind || 'bellen'} onChange={(e) => zet('kind', e.target.value)} style={{ width: 'auto' }}><option value="bellen">Terugbellen</option><option value="vraag">Vraag / taak</option></select>
+          <input type="datetime-local" value={x.when || ''} onChange={(e) => zet('when', e.target.value)} style={{ width: 'auto' }} />
+        </>)}
+        {modus === 'call' && (opties.call?.error ? <Msg kind="warn">{opties.call.error}</Msg> : <>
+          <select value={x.who || ''} onChange={(e) => zet('who', e.target.value)} style={{ width: 'auto', minWidth: 170 }}>
+            <option value="" disabled>Wie?</option>{(opties.call?.people || []).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select>
+          <input type="date" value={x.datum || ''} onChange={(e) => zet('datum', e.target.value)} style={{ width: 'auto' }} />
+          <input type="time" value={x.van || ''} onChange={(e) => zet('van', e.target.value)} style={{ width: 'auto' }} /><span className="hint" style={{ margin: 0 }}>tot</span>
+          <input type="time" value={x.tot || ''} onChange={(e) => zet('tot', e.target.value)} style={{ width: 'auto' }} />
+          <Btn s onClick={() => serviceCall(t).then(klaar)} title="Bestaande service calls van dit ticket bekijken of verplaatsen">Alle service calls</Btn>
+        </>)}
+        {modus === 'oplossing' && <input value={x.trefwoorden || ''} onChange={(e) => zet('trefwoorden', e.target.value)} placeholder="Trefwoorden (optioneel)" style={{ width: 220 }} />}
+        <span style={{ marginLeft: 'auto' }} />
+        <Btn v="p" icon={modus === 'klant' ? Send : modus === 'oplossing' ? Lightbulb : CheckCircle2} disabled={!kan} onClick={verstuur}>{bezig ? 'Bezig...' : knop}</Btn>
+      </div>
+      {modus === 'oplossing' && <div className="hint" style={{ margin: '4px 0 0' }}>Wordt een werkinstructie bij {t.company}; eerst nagelezen op inhoud en spelling.</div>}
+      {acties && <div className="tv-meer">{acties}</div>}
+    </Card>);
+}
+
+// Open service calls en to-do's van dit ticket: wat er nog moet gebeuren
+export function OpenPunten({ t, gen, klaar }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { api('sd.ticket.open', { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD(null)); }, [t.id, gen]);
+  if (!d || (!d.calls.length && !d.todos.length)) return null;
+  const todoKlaar = async (x) => { if (await act('sd.todo.klaar', { id: x.id, note: '' }, { msg: 'To-do afhandelen...' })) { toast('To-do afgehandeld.', 'g'); klaar(); } };
+  return (
+    <Card title={`Nog af te handelen (${d.calls.length + d.todos.length})`} icon={CalendarClock} className="tv-open-punten">
+      {d.calls.map((c) => (
+        <div key={`c${c.id}`} className="tv-punt">
+          <CalendarPlus size={15} /><div style={{ flex: 1, minWidth: 0 }}><b>Service call {c.start}{c.end ? ` - ${String(c.end).slice(-5)}` : ''}</b>{c.who && <Chip k="b">{c.who}</Chip>}
+            <div className="hint" style={{ margin: 0 }}>{c.description}</div></div>
+          <Btn s onClick={() => serviceCall(t).then(klaar)}>Bekijken / verplaatsen</Btn>
+        </div>))}
+      {d.todos.map((x) => (
+        <div key={`t${x.id}`} className="tv-punt">
+          <ListTodo size={15} /><div style={{ flex: 1, minWidth: 0 }}><b>To-do voor {x.forName || 'collega'}</b>{x.start && <span className="hint" style={{ margin: 0 }}> · {String(x.start).slice(0, 16).replace('T', ' ')}</span>}
+            <div className="hint" style={{ margin: 0 }}>{x.text.split('\n')[0]}</div></div>
+          <Btn s icon={CheckCircle2} onClick={() => todoKlaar(x)}>Afgehandeld</Btn>
+        </div>))}
+    </Card>);
+}

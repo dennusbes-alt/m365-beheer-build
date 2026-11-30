@@ -415,3 +415,24 @@ def todo_klaar(c: Ctx, b: dict) -> dict:
 def vergeet() -> None:
     _CACHE.clear()
     _STAND['sync'] = 0.0
+
+
+@api('sd.ticket.open')
+def ticket_open(c: Ctx, b: dict) -> dict:
+    """{ticketId}: wat er bij dit ticket nog moet gebeuren: open to-do's (CompanyToDos met dit ticket) en geplande service calls."""
+    from . import h_autotask as A
+    from .h_servicecall import sc_lijst
+    _zet_auth(c)
+    at = A._at()
+    tid = int(b['ticketId'])
+    try:
+        todos = _verrijk(at, at.query('CompanyToDos', [{'op': 'eq', 'field': 'ticketID', 'value': tid}, {'op': 'notExist', 'field': 'completedDate'}], VELDEN, 100))
+    except ApiFout as e:
+        log.info("Open to-do's bij ticket: %s", e)
+        todos = []
+    try:
+        calls = [x for x in sc_lijst(c, {'ticketId': tid})['calls'] if not x['done']]
+    except ApiFout as e:
+        log.info('Service calls bij ticket: %s', e)
+        calls = []
+    return {'todos': sorted(todos, key=lambda t: t['start'] or t['created']), 'calls': calls}

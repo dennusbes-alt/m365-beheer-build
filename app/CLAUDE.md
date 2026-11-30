@@ -660,3 +660,8 @@ Logboek: `m365-beheer-app-log.txt` in de gebruikersmap.
 - Ticketvenster smal: rechterkolom blijft naast de inhoud (380 px onder 1400, 320 px onder 1100), pas onder 900 px eronder en dan bovenaan; kopbalk wrapt.
 - INKY DMARC & DNS: per klant knop 'DMARC in INKY'. Directe pagina: de app-beheerder plakt eenmalig (Instellingen > E-mailbeveiliging > INKY) het adres van de DMARC-pagina van één klant; `ik.dmarc.link` herkent het team-ID en maakt er een sjabloon van ({team}); zonder sjabloon opent de console. *.onmicrosoft.com wordt niet meer gecontroleerd.
 
+## v2.68: ticket met invoervak, nog af te handelen, contact compact; huisstijl Justdata overal
+
+- Ticketvenster: links Beschrijving, Hoe los ik dit op?, dan 'Wat wil je doen?' (`TicketInvoer.jsx` `Invoer`): één tekstvak met wisselknoppen Notitie / Tijd boeken / Klant informeren / To-do / Service call / Oplossing vastleggen / Afronden (per soort de juiste extra velden; zelfde API's: sd.notitie, sd.tijd, sd.contact.mail, sd.todo.nieuw, sc.nieuw, ig.vastleggen, sd.afsluiten). Daaronder de overige acties compact per groep (meekijken, klantomgeving, bestellen, status). Dan 'Nog af te handelen' (`OpenPunten`, `sd.ticket.open`: open CompanyToDos met dit ticket en niet afgeronde service calls; to-do afhandelen, service call bekijken/verplaatsen) en de tijdlijn. Rechts Gegevens (contactgegevens compact en altijd zichtbaar: bellen, e-mail kopiëren, adres en meer) en Direct naar.
+- Huisstijl (einde styles.css, 'v2.68'): achtergrondverloop, kaartkoppen met lijn en icoon in blauw blokje, primaire knoppen in verloop cyaan->blauw, tabelkoppen lichtblauw met rij-hover, tabbladen, tegels met cyaan bovenrand, ticketkop in navy->blauw verloop met witte tekst, invoerknoppen als pillen, open punten oranje.
+

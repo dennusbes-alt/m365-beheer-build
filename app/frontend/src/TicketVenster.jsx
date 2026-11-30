@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor } from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -23,6 +23,7 @@ import { langlopendZetten } from './ServicedeskL.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
+import { Invoer, OpenPunten } from './TicketInvoer.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
@@ -79,12 +80,13 @@ export default function TicketVenster({ id, vers, onClose }) {
           <LicentieKaart t={tk} l={t.license} omg={omg} />
           <Beschrijving t={t} wijzig={wijzig} />
           <HoeOplossen t={tk} />
+          <Invoer d={d} t={tk} klaar={klaar} acties={<Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />} />
+          <OpenPunten t={t} gen={gen} klaar={klaar} />
           <Tijdlijn d={d} t={t} opnieuw={ververs} />
         </div>
         <div className="tv-rechts">
           <Gegevens d={d} t={t} wijzig={wijzig} />
           <Koppelingen t={t} />
-          <Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />
         </div>
       </div>
     </div>);
@@ -259,8 +261,14 @@ function Gegevens({ d, t, wijzig }) {
           <Btn s icon={UserPlus} onClick={nieuwContact} title="Nieuwe contactpersoon aanmaken" />
           {t.contactId && <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres" />}
         </div>
-        {t.contact && <div className="hint" style={{ margin: '3px 0 0' }}>{[t.contact.mobile, t.contact.phone, t.contact.email].filter(Boolean).join(' · ')}
-          {t.contact.email && <> · <button className="linkknop" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => naarM365({ companyId: t.companyId, company: t.company, email: t.contact.email, view: 'users', zoek: { soort: 'user', q: t.contact.email } }))}>Microsoft 365-account</button></>}</div>}</div>
+        {t.contact && (
+          <div className="tv-contact">
+            {t.contact.mobile && <a href={`tel:${t.contact.mobile.replace(/[^0-9+]/g, '')}`} title="Bellen (mobiel)"><Smartphone size={13} /> {t.contact.mobile}</a>}
+            {t.contact.phone && <a href={`tel:${t.contact.phone.replace(/[^0-9+]/g, '')}`} title="Bellen"><Phone size={13} /> {t.contact.phone}</a>}
+            {t.contact.email && <a href="#" onClick={(e) => { e.preventDefault(); navigator.clipboard.writeText(t.contact.email).then(() => toast('E-mailadres gekopieerd.', 'g')); }} title="E-mailadres kopiëren"><Mail size={13} /> {t.contact.email}</a>}
+            {!t.contact.mobile && !t.contact.phone && !t.contact.email && <span className="hint" style={{ margin: 0 }}>Geen telefoon of e-mail bekend.</span>}
+            <button className="linkknop" onClick={() => contactInfo(t)}>adres en meer</button>
+          </div>)}</div>
       <div className="tv-veld"><label>Behandelaar</label>
         {(() => {
           // gedeelde resource (bijv. Servicedesk) staat er per rol (collega) in; API-gebruikers en inactieve accounts niet
@@ -320,13 +328,13 @@ function KlantWijzigen({ t, wijzig, sluit }) {
 // ---------------------------------------------------------------- acties (rechts), per onderwerp met uitleg
 function Actie({ icon: I, titel, uitleg, onClick, v, children }) {
   return (
-    <button type="button" className={'tv-actie' + (v === 'p' ? ' p' : '')} onClick={onClick}>
-      <I size={18} /><span><b>{titel}</b><small>{uitleg}</small></span>{children}
+    <button type="button" className={'tv-actie-k' + (v === 'p' ? ' p' : '')} onClick={onClick} title={uitleg}>
+      <I size={15} /><span>{titel}</span>{children}
     </button>);
 }
 
 function Groep({ titel, children }) {
-  return <div className="tv-groep"><div className="tv-groep-kop">{titel}</div>{children}</div>;
+  return <div className="tv-groep-k"><div className="tv-groep-kop">{titel}</div><div className="tv-groep-rij">{children}</div></div>;
 }
 
 function Acties({ d, t, omg, klaar }) {
@@ -354,18 +362,9 @@ function Acties({ d, t, omg, klaar }) {
     if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.`, 'g'); klaar(); }
   };
   return (
-    <Card title="Wat wil je doen?" icon={CheckCircle2}>
-      <Groep titel="Contact met de klant">
-        <Actie icon={Mail} titel="Klant informeren" uitleg="E-mail aan de contactpersoon (komt ook als notitie op het ticket)" onClick={informeer} />
-        <Actie icon={ContactIcoon} titel="Contactgegevens" uitleg="Telefoon, mobiel, e-mail en adres" onClick={() => contactInfo(t)} />
-        <Actie icon={ListTodo} titel="To-do of terugbelverzoek" uitleg="Voor een collega, met e-mail" onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' }).then(klaar)} />
-        <Actie icon={CalendarPlus} titel="Service call inplannen" uitleg="Afspraak in Autotask en in de Outlook-agenda" onClick={() => serviceCall(t).then(klaar)} />
-      </Groep>
+    <>
       <Groep titel="Werken aan het ticket">
-        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => meekijkenTicket(t)).then(klaar)} />
-        <Actie icon={StickyNote} titel="Notitie toevoegen" uitleg="Interne notitie in het ticket" onClick={notitie} />
-        <Actie icon={Clock} titel="Tijd boeken" uitleg="Werk buiten de app (bijv. telefoon); de lopende registratie wordt opgenomen" onClick={tijd} />
-        <Actie icon={BookOpen} titel="Oplossing vastleggen" uitleg="Als werkinstructie in IT Glue (wordt eerst nagelezen)" onClick={vastleggen} />
+        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => meekijkenTicket(t)).then(klaar)} />
       </Groep>
       <Groep titel="Klantomgeving">
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"
@@ -389,9 +388,8 @@ function Acties({ d, t, omg, klaar }) {
             title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
           {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
         </div>
-        <Actie icon={CheckCircle2} titel="Afronden" uitleg="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice" v="p" onClick={async () => { if (await afrondenTickets([t])) klaar(); }} />
       </Groep>
-    </Card>);
+    </>);
 }
 
 function Informeren({ t, close }) {
