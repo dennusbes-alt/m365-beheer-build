@@ -36,6 +36,21 @@ $ids = array_values(array_filter(array_map('intval', (array)($b['ids'] ?? [])), 
 if ($actie === 'klaar') {
     antwoord(['ok' => true, 'klaar' => todo_stand(fn($d) => [$d, (object)$d['klaar']])]);
 }
+// Declaraties (declaratie.php): id's zijn hex-teksten
+$dids = array_values(array_filter(array_map('strval', (array)($b['dids'] ?? [])), fn($x) => (bool)preg_match('/^[0-9a-f]{8,32}$/', $x)));
+if ($actie === 'dklaar') {
+    antwoord(['ok' => true, 'dklaar' => todo_stand(function ($d) { $d += ['dkl' => [], 'dgesl' => []]; return [$d, (object)$d['dkl']]; })]);
+}
+if ($actie === 'dbevestigd' || $actie === 'dgesloten') {
+    todo_stand(function ($d) use ($dids) {
+        $d += ['dkl' => [], 'dgesl' => []];
+        foreach ($dids as $x) { unset($d['dkl'][$x]); $d['dgesl'][$x] = time(); }
+        $grens = time() - 120 * 86400;
+        foreach ($d['dgesl'] as $x => $tijd) { if ($tijd < $grens) { unset($d['dgesl'][$x]); } }
+        return [$d, null];
+    });
+    antwoord(['ok' => true]);
+}
 if ($actie === 'bevestigd' || $actie === 'gesloten') {
     todo_stand(function ($d) use ($ids) {
         foreach ($ids as $i) { unset($d['klaar'][(string)$i]); $d['gesloten'][(string)$i] = time(); }

@@ -1,0 +1,384 @@
+"""Declaraties (v2.74, 'dc.'): iedere medewerker met een Justdata-login declareert kosten (bijv. parkeren, een kabel voor een klant)
+met een korte omschrijving en optioneel bijlagen. De administratie handelt ze af of wijst ze af (met reden).
+
+- Indienen (`dc.nieuw`): bijlagen naar de documentbibliotheek van de Justdata-rootsite (map 'Justdata beheer/Declaraties/<jaar>/<id>'),
+  de declaratie in GEDEELD 'declaraties'. Daarna een e-mail (namens de medewerker, Mail.Send van de app-registratie) aan de
+  administratie met de tekst, de bijlagen (tot 3 MB in de mail, altijd ook als link) en twee knoppen: 'Declaratie afgehandeld' en
+  'Afwijzen'. De knoppen werken zonder inloggen: ondertekende links naar /todo/declaratie.php (zelfde geheim en server als de
+  to-do-knop; GET toont alleen de declaratie, pas de knop (POST) handelt af; afwijzen vraagt een reden).
+- De app (elke collega met de app open, elke minuut, `sync`) haalt afhandelingen van de server op, zet de status in GEDEELD en
+  bevestigt. Afgewezen = e-mail aan de medewerker (namens de administratie) met de reden.
+- In de app (`dc.lijst`, `dc.afhandelen`, `dc.afwijzen`): de administratie en de directie zien alle declaraties; de rest alleen
+  de eigen. Wie de administratie is, staat in GEDEELD 'declaratie-instellingen' (e-mailadressen, in te stellen door de directie
+  bij Instellingen); geen namen of adressen in de code.
+- De administratie heeft geen Autotask-account nodig: in de app ziet zij alleen Facturatie en Declaraties.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+import secrets
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _root_site, _zet_auth
+from .rechten import is_directie, is_justdata
+
+log = logging.getLogger('m365beheer')
+MAP = 'Justdata beheer/Declaraties'
+MAX_BESTAND = 25 * 1024 * 1024
+MAX_IN_MAIL = 3 * 1024 * 1024
+GELDIG_DAGEN = 60
+ADRES = re.compile(r'^[^@\s]+@[^@\s]+\.[a-z]{2,}$', re.I)
+_lock = threading.Lock()
+_SYNC = {'t': 0.0, 'loop': False}
+
+
+# ---------------------------------------------------------------- wie is de administratie
+def instellingen() -> dict:
+    w = GEDEELD.lees_raw('declaratie-instellingen', 300)
+    try:
+        d = json.loads(w) if w else {}
+    except ValueError:
+        d = {}
+    return {'administratie': [a for a in (d.get('administratie') or []) if ADRES.match(str(a))]}
+
+
+def mijn_adres(staat) -> str:
+    try:
+        return str((staat.auth.account or {}).get('username') or '').strip().lower()
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+def mijn_naam(staat) -> str:
+    try:
+        return str((staat.auth.account or {}).get('name') or '').strip() or mijn_adres(staat)
+    except Exception:  # noqa: BLE001
+        return mijn_adres(staat)
+
+
+def is_administratie(staat) -> bool:
+    if not is_justdata(staat):
+        return False
+    try:
+        return mijn_adres(staat) in {a.lower() for a in instellingen()['administratie']}
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _mag_afhandelen(c: Ctx) -> None:
+    if not (is_administratie(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Declaraties afhandelen doet de administratie.')
+
+
+# ---------------------------------------------------------------- opslag
+def _lees(vers: bool = False) -> list[dict]:
+    w = GEDEELD.lees_raw('declaraties', 0 if vers else 60)
+    try:
+        return json.loads(w) if w else []
+    except ValueError:
+        return []
+
+
+def _schrijf(lijst: list[dict]) -> None:
+    grens = time.time() - 2 * 365 * 86400   # 2 jaar bewaren
+    lijst = [x for x in lijst if x.get('ts', 0) > grens or x.get('status') == 'open'][-1500:]
+    GEDEELD.schrijf_raw('declaraties', json.dumps(lijst, ensure_ascii=False, separators=(',', ':')))
+
+
+def _wijzig(did: str, fn) -> dict | None:
+    """Vers lezen, één declaratie aanpassen (fn geeft False = niets doen), opslaan. Geeft de declaratie terug."""
+    with _lock:
+        lijst = _lees(True)
+        d = next((x for x in lijst if x.get('id') == did), None)
+        if not d or fn(d) is False:
+            return None
+        _schrijf(lijst)
+        return d
+
+
+# ---------------------------------------------------------------- bijlagen in SharePoint (Justdata-rootsite)
+def _graph():
+    g = GEDEELD._g()
+    return g, _root_site(g)
+
+
+def _upload(g, site: str, pad: str, data: bytes) -> dict:
+    from .clients import GB
+    kop = {'Authorization': 'Bearer ' + g._token()}
+    url = f"{GB}/sites/{site}/drive/root:/{quote(pad)}"
+    if len(data) <= 4 * 1024 * 1024:
+        r = g.s.put(url + ':/content', data=data, headers={**kop, 'Content-Type': 'application/octet-stream'}, timeout=120)
+        if r.status_code >= 400:
+            raise ApiFout(f'Bijlage opslaan mislukt ({r.status_code}): {r.text[:200]}', r.status_code)
+        return r.json()
+    s = g.s.post(url + ':/createUploadSession', json={'item': {'@microsoft.graph.conflictBehavior': 'rename'}}, headers=kop, timeout=60)
+    if s.status_code >= 400:
+        raise ApiFout(f'Bijlage opslaan mislukt ({s.status_code}): {s.text[:200]}', s.status_code)
+    up, stuk, r = s.json()['uploadUrl'], 5 * 1024 * 1024, None
+    for i in range(0, len(data), stuk):
+        deel = data[i:i + stuk]
+        r = g.s.put(up, data=deel, headers={'Content-Range': f'bytes {i}-{i + len(deel) - 1}/{len(data)}'}, timeout=180)
+        if r.status_code >= 400:
+            raise ApiFout(f'Bijlage opslaan mislukt ({r.status_code}): {r.text[:200]}', r.status_code)
+    return r.json()
+
+
+def _veilige_naam(n: str) -> str:
+    n = re.sub(r'[\\/:*?"<>|#%\x00-\x1f]+', '_', str(n or 'bijlage')).strip(' .') or 'bijlage'
+    return n[:120]
+
+
+# ---------------------------------------------------------------- e-mail met knoppen
+def _links(d: dict) -> tuple[str, str]:
+    from . import h_todo as T
+    g = T._geheim(True)
+    exp = int(time.time()) + GELDIG_DAGEN * 86400
+    t, v = d['text'][:120], d.get('byName', '')[:120]
+    s = T._teken(g, f"d|{d['id']}|{exp}|{t}|{v}")
+    basis = T.SERVER + 'declaratie.php?' + urlencode({'i': d['id'], 'e': exp, 't': t, 'v': v, 's': s})
+    return basis + '&a=klaar', basis + '&a=afwijzen'
+
+
+def _bedrag(d: dict) -> str:
+    return f"EUR {float(d['amount']):.2f}".replace('.', ',') if d.get('amount') not in (None, '') else ''
+
+
+def _mail_administratie(d: dict, bijlagen: list[dict]) -> str:
+    from .h_mail import KLEUR, opmaak, verstuur
+    aan = instellingen()['administratie']
+    if not aan:
+        return 'Er is nog geen administratie ingesteld (Instellingen > Declaraties); de declaratie staat wel in de app.'
+    klaar, af = _links(d)
+    html = opmaak(f"Declaratie van {d.get('byName') or d['by']}", 'Er is een declaratie ingediend in Justdata beheer.',
+                  [('Van', d.get('byName') or d['by']), ('Datum', d.get('date') or ''), ('Bedrag', _bedrag(d)),
+                   ('Bijlagen', ', '.join(f['name'] for f in d.get('files') or []) or 'geen')],
+                  tekst=d['text'], link=('Declaratie afgehandeld', klaar))
+    import html as _h
+    extra = (f'<p style="margin:10px 0 0"><a href="{_h.escape(af)}" style="background:#ffffff;color:#b42318;text-decoration:none;padding:9px 16px;'
+             f'border-radius:6px;font-weight:bold;font-size:14px;display:inline-block;border:1px solid #b42318">Afwijzen (met reden)</a></p>')
+    links = ''.join(f'<li><a href="{_h.escape(f["url"])}" style="color:{KLEUR}">{_h.escape(f["name"])}</a></li>' for f in d.get('files') or [] if f.get('url'))
+    if links:
+        extra += f'<p style="margin:14px 0 4px;font-size:13px;color:#6b7785">Bijlagen ook in SharePoint:</p><ul style="margin:0;font-size:13px">{links}</ul>'
+    html = html.replace('</td></tr><tr><td style="padding:14px 24px;background:#f7f9fb', extra + '</td></tr><tr><td style="padding:14px 24px;background:#f7f9fb', 1)
+    try:
+        verstuur(d['by'], aan, f"Declaratie: {d['text'][:80]}", html, bijlagen=bijlagen)
+    except ApiFout as e:
+        return f'De e-mail aan de administratie is niet verstuurd: {str(e)[:200]}'
+    return ''
+
+
+def _mail_afgewezen(d: dict) -> str:
+    from .h_mail import opmaak, verstuur
+    adm = instellingen()['administratie']
+    van = (d.get('doneByMail') or (adm[0] if adm else '')).lower()
+    if not van:
+        return 'geen afzender'
+    html = opmaak('Je declaratie is afgewezen', f"{d.get('doneBy') or 'De administratie'} heeft je declaratie afgewezen.",
+                  [('Declaratie', d['text'][:200]), ('Datum', d.get('date') or ''), ('Bedrag', _bedrag(d))],
+                  tekst=f"Reden: {d.get('reason') or '-'}")
+    try:
+        verstuur(van, [d['by']], f"Declaratie afgewezen: {d['text'][:70]}", html)
+    except ApiFout as e:
+        log.info('Mail afgewezen declaratie: %s', e)
+        return str(e)[:200]
+    return ''
+
+
+# ---------------------------------------------------------------- API
+def _vorm(d: dict, ik: str) -> dict:
+    return {**{k: d.get(k) for k in ('id', 'by', 'byName', 'at', 'date', 'text', 'amount', 'status', 'doneBy', 'doneAt', 'reason', 'note', 'via', 'mailError')},
+            'files': [{'name': f.get('name'), 'size': f.get('size'), 'idx': i} for i, f in enumerate(d.get('files') or [])], 'mine': d.get('by') == ik}
+
+
+@api('dc.nieuw')
+def dc_nieuw(c: Ctx, b: dict) -> dict:
+    """{text, amount?, date?, files: [{name, type, data (base64)}]}: declaratie indienen."""
+    _zet_auth(c)
+    ik = mijn_adres(c.staat)
+    tekst = str(b.get('text') or '').strip()
+    if len(tekst) < 3:
+        raise ApiFout('Schrijf kort wat je declareert (bijv. parkeren bij klant X, kabel gekocht voor klant Y).')
+    bedrag = None
+    if str(b.get('amount') or '').strip():
+        try:
+            bedrag = round(float(str(b['amount']).replace(',', '.')), 2)
+        except ValueError:
+            raise ApiFout('Het bedrag is geen getal.') from None
+    datum = str(b.get('date') or '')[:10] or datetime.now().strftime('%Y-%m-%d')
+    bestanden = [f for f in (b.get('files') or []) if isinstance(f, dict) and f.get('data')][:10]
+    did = secrets.token_hex(6)
+    d = {'id': did, 'by': ik, 'byName': mijn_naam(c.staat), 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'ts': time.time(), 'date': datum,
+         'text': tekst[:4000], 'amount': bedrag, 'status': 'open', 'files': []}
+    bijlagen, in_mail = [], 0
+    if bestanden:
+        g, site = _graph()
+        for f in bestanden:
+            data = base64.b64decode(str(f['data']).split(',')[-1])
+            if len(data) > MAX_BESTAND:
+                raise ApiFout(f"{f.get('name')}: te groot (max. 25 MB).")
+            naam = _veilige_naam(f.get('name'))
+            item = _upload(g, site, f"{MAP}/{datum[:4]}/{did}/{naam}", data)
+            d['files'].append({'name': naam, 'size': len(data), 'item': item.get('id'), 'drive': (item.get('parentReference') or {}).get('driveId'),
+                               'url': item.get('webUrl') or ''})
+            if in_mail + len(data) <= MAX_IN_MAIL:
+                in_mail += len(data)
+                bijlagen.append({'name': naam, 'type': f.get('type') or 'application/octet-stream', 'data': base64.b64encode(data).decode()})
+    with _lock:
+        lijst = _lees(True)
+        lijst.append(d)
+        _schrijf(lijst)
+    fout = _mail_administratie(d, bijlagen)
+    if fout:
+        _wijzig(did, lambda x: x.update(mailError=fout))
+    c.L(f"Declaratie ingediend: {tekst[:80]}{(' (' + _bedrag(d) + ')') if bedrag is not None else ''}, {len(d['files'])} bijlage(n).")
+    return {'declaration': _vorm(d, ik), 'mailError': fout}
+
+
+@api('dc.lijst')
+def dc_lijst(c: Ctx, b: dict) -> dict:
+    """Eigen declaraties; de administratie en directie zien alles (met filter status)."""
+    _zet_auth(c)
+    start_sync(c.staat)
+    ik = mijn_adres(c.staat)
+    alles = is_administratie(c.staat) or is_directie(c.staat)
+    lijst = [x for x in _lees(bool(b.get('fresh'))) if alles or x.get('by') == ik]
+    lijst.sort(key=lambda x: x.get('ts', 0), reverse=True)
+    return {'declarations': [_vorm(x, ik) for x in lijst], 'all': alles, 'admin': is_administratie(c.staat),
+            'configured': bool(instellingen()['administratie']), 'open': sum(1 for x in lijst if x.get('status') == 'open')}
+
+
+def _afronden(c: Ctx, did: str, status: str, reden: str = '', notitie: str = '') -> dict:
+    wie, mail = mijn_naam(c.staat), mijn_adres(c.staat)
+
+    def zet(d):
+        if d.get('status') != 'open':
+            raise ApiFout('Deze declaratie is al ' + ('afgehandeld.' if d.get('status') == 'afgehandeld' else 'afgewezen.'))
+        d.update(status=status, doneBy=wie, doneByMail=mail, doneAt=datetime.now().strftime('%d-%m-%Y %H:%M'), reason=reden or None, note=notitie or None, via='app')
+    d = _wijzig(did, zet)
+    if not d:
+        raise ApiFout('Declaratie niet gevonden.')
+    from . import h_todo as T
+    T._post({'actie': 'dgesloten', 'dids': [did]})   # de knoppen in de e-mail tonen dan 'al afgehandeld'
+    fout = _mail_afgewezen(d) if status == 'afgewezen' else ''
+    return {'declaration': _vorm(d, mijn_adres(c.staat)), 'mailError': fout}
+
+
+@api('dc.afhandelen')
+def dc_afhandelen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    _mag_afhandelen(c)
+    r = _afronden(c, str(b['id']), 'afgehandeld', notitie=str(b.get('note') or '').strip()[:500])
+    c.L('Declaratie afgehandeld.')
+    return r
+
+
+@api('dc.afwijzen')
+def dc_afwijzen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    _mag_afhandelen(c)
+    reden = str(b.get('reason') or '').strip()
+    if len(reden) < 3:
+        raise ApiFout('Geef een reden op; de medewerker krijgt die in een e-mail.')
+    r = _afronden(c, str(b['id']), 'afgewezen', reden=reden[:1000])
+    c.L('Declaratie afgewezen; de medewerker krijgt een e-mail met de reden.')
+    return r
+
+
+@api('dc.bijlage')
+def dc_bijlage(c: Ctx, b: dict) -> dict:
+    """{id, idx}: bijlage downloaden naar Downloads/Declaraties en openen (alleen eigen declaraties of administratie/directie)."""
+    _zet_auth(c)
+    d = next((x for x in _lees() if x.get('id') == str(b.get('id'))), None)
+    if not d:
+        raise ApiFout('Declaratie niet gevonden.')
+    if d.get('by') != mijn_adres(c.staat) and not (is_administratie(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Dit is niet jouw declaratie.')
+    f = (d.get('files') or [])[int(b.get('idx') or 0)]
+    from .clients import GB
+    g, _site = _graph()
+    r = g.s.get(f"{GB}/drives/{f['drive']}/items/{f['item']}/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=120)
+    if r.status_code >= 400:
+        raise ApiFout(f'Bijlage ophalen mislukt ({r.status_code}).', r.status_code)
+    map_ = Path.home() / 'Downloads' / 'Declaraties'
+    map_.mkdir(parents=True, exist_ok=True)
+    pad = map_ / f"{d.get('date', '')}-{d['id']}-{_veilige_naam(f['name'])}"
+    pad.write_bytes(r.content)
+    from .h_rapport import _openen
+    _openen(pad)
+    return {'path': str(pad)}
+
+
+@api('dc.instellingen')
+def dc_instellingen(c: Ctx, b: dict) -> dict:
+    """Lezen of (directie) instellen: e-mailadres(sen) van de administratie die declaraties afhandelt."""
+    _zet_auth(c)
+    if b.get('set') is not None:
+        if not is_directie(c.staat):
+            raise ApiFout('Dit stelt de directie in.')
+        adressen = [a.strip().lower() for a in re.split(r'[,;\s]+', str(b['set'] or '')) if a.strip()]
+        fout = [a for a in adressen if not ADRES.match(a)]
+        if fout:
+            raise ApiFout(f"Ongeldig e-mailadres: {', '.join(fout)}")
+        GEDEELD.schrijf_raw('declaratie-instellingen', json.dumps({'administratie': adressen}))
+        c.L('Administratie voor declaraties ingesteld.')
+    return instellingen()
+
+
+# ---------------------------------------------------------------- afhandelingen via de e-mailknoppen ophalen
+def sync(staat) -> int:
+    from . import h_todo as T
+    if time.time() - _SYNC['t'] < 55:
+        return 0
+    _SYNC['t'] = time.time()
+    r = T._post({'actie': 'dklaar'})
+    items = (r or {}).get('dklaar') or {}
+    if not r.get('ok') or not items:
+        return 0
+    adm = instellingen()['administratie']
+    klaar = []
+    for did, v in items.items():
+        st = 'afgewezen' if v.get('status') == 'afgewezen' else 'afgehandeld'
+
+        def zet(d, v=v, st=st):
+            if d.get('status') != 'open':
+                return False
+            d.update(status=st, doneBy='Administratie', doneByMail=(adm[0] if adm else ''), doneAt=datetime.fromtimestamp(int(v.get('at') or time.time())).strftime('%d-%m-%Y %H:%M'),
+                     reason=(v.get('tekst') or None) if st == 'afgewezen' else None, note=(v.get('tekst') or None) if st == 'afgehandeld' else None, via='e-mail')
+        try:
+            d = _wijzig(str(did), zet)
+            if d and st == 'afgewezen':
+                _mail_afgewezen(d)
+            klaar.append(str(did))
+        except ApiFout as e:
+            log.info('Declaratie %s bijwerken: %s', did, e)
+    if klaar:
+        T._post({'actie': 'dbevestigd', 'dids': klaar})
+        log.info('Declaraties via e-mail afgehandeld: %d', len(klaar))
+    return len(klaar)
+
+
+def start_sync(staat) -> None:
+    """Achtergrondlus (elke minuut) zolang de app open is met een Justdata-login."""
+    with _lock:
+        if _SYNC['loop'] or not is_justdata(staat):
+            return
+        _SYNC['loop'] = True
+
+    def lus():
+        while True:
+            try:
+                if is_justdata(staat):
+                    sync(staat)
+            except Exception as e:  # noqa: BLE001
+                log.info('Declaraties synchroniseren: %s', e)
+            time.sleep(60)
+    threading.Thread(target=lus, daemon=True, name='declaraties').start()

@@ -62,7 +62,9 @@ def opmaak(titel: str, inleiding: str, regels: list[tuple[str, str]] | None = No
             f'</table></td></tr></table></body></html>')
 
 
-def verstuur(van: str, aan: list[str], onderwerp: str, inhoud_html: str, cc: list[str] | None = None, antwoord: str = '') -> None:
+def verstuur(van: str, aan: list[str], onderwerp: str, inhoud_html: str, cc: list[str] | None = None, antwoord: str = '',
+             bijlagen: list[dict] | None = None) -> None:
+    """bijlagen: [{name, type, data (base64)}], samen max. ~3 MB (grens van sendMail)."""
     from .h_servicecall import _graph
     aan = [a for a in aan if a and ADRES.match(a)]
     if not van or not aan:
@@ -73,6 +75,9 @@ def verstuur(van: str, aan: list[str], onderwerp: str, inhoud_html: str, cc: lis
         bericht['ccRecipients'] = [{'emailAddress': {'address': a}} for a in cc if a and ADRES.match(a) and a.lower() not in {x.lower() for x in aan}]
     if antwoord and ADRES.match(antwoord):
         bericht['replyTo'] = [{'emailAddress': {'address': antwoord}}]
+    if bijlagen:
+        bericht['attachments'] = [{'@odata.type': '#microsoft.graph.fileAttachment', 'name': x['name'], 'contentType': x.get('type') or 'application/octet-stream',
+                                   'contentBytes': x['data']} for x in bijlagen]
     try:
         _graph('POST', f'/users/{van}/sendMail', {'message': bericht, 'saveToSentItems': True})
     except ApiFout as e:

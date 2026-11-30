@@ -17,6 +17,7 @@ import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters
 import Dashboard from './Dashboard.jsx';
 import ActiefTicket, { TerugNaarTicket } from './ActiefTicket.jsx';
 import SnelTicketKnop from './SnelTicket.jsx';
+import { DeclareerKnop } from './DeclareerKnop.jsx';
 import { KlokBalk } from './Klok.jsx';
 import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
@@ -26,10 +27,10 @@ const START_IMPORTS = {
   servicedesk: () => import('./Servicedesk.jsx'), bedrijven: () => import('./Bedrijven.jsx'), projecten: () => import('./Projecten.jsx'),
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
   dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
-  facturatie: () => import('./Facturatie.jsx'), instellingen: () => import('./Instellingen.jsx'),
+  facturatie: () => import('./Facturatie.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'),
 };
-const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Sales, Management, Facturatie, Instellingen] =
-  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'sales', 'management', 'facturatie', 'instellingen'].map((k) => lazy(START_IMPORTS[k]));
+const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Sales, Management, Facturatie, Instellingen, Declaraties] =
+  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
   const doe = () => { Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf(); };
@@ -210,16 +211,19 @@ export default function App() {
   const [directie, setDirectie] = useState(false);   // Management alleen voor de directie
   const [billing, setBilling] = useState(false);     // Facturatie alleen voor wie facturen goedkeurt
   const [sales, setSales] = useState(false);         // Sales: invoeren (sales) of inzien + project maken (beheerder)
+  const [administratie, setAdministratie] = useState(false);   // declaraties afhandelen
+  const [alleenAdm, setAlleenAdm] = useState(false);           // de administratie zonder Autotask: alleen Facturatie en Declaraties
   useEffect(() => {
-    if (!user) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); return; }
-    api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales)); })
+    if (!user) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setAdministratie(false); setAlleenAdm(false); return; }
+    api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales));
+      setAdministratie(!!(x && x.administratie)); setAlleenAdm(!!(x && x.alleenAdministratie)); if (x && x.alleenAdministratie) setEersteState('declaraties'); })
       .catch(() => { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); });
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
   const [projectGen, setProjectGen] = useState(0);   // opnieuw openen van Projecten met een gekozen project (vanuit Sales)
   // Meldingen van nieuwe servicedesktickets (alleen voor de triage-verantwoordelijken; de backend zegt of je dat bent)
   const meldingen = useMeldingen(justdata);
   const [eerste0, setEersteState] = useState('dashboard');   // start altijd op Mijn dag (persoonlijk dashboard)
-  const eerste = eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
+  const eerste = alleenAdm ? (eerste0 === 'facturatie' ? 'facturatie' : 'declaraties') : eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
   const setEerste = (v) => { setEersteState(v); try { localStorage.setItem('m365-eerste', v); } catch { /* geen opslag */ } };
   const [info, setInfo] = useState(null);
   const [view, setView] = useState('users');
@@ -499,14 +503,15 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     window.addEventListener('jd-start', ga);
     return () => window.removeEventListener('jd-start', ga);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
-  const bel = justdata || belTickets || belBestel || belTodo ? <>{justdata && <KlokBalk />}{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{belTodo}{belBestel}{belTickets}</> : null;
+  const belTodo = justdata && !alleenAdm ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
+  const bel = alleenAdm ? <DeclareerKnop /> : justdata || belTickets || belBestel || belTodo
+    ? <>{justdata && <KlokBalk />}{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{justdata && <DeclareerKnop />}{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie };
+  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -540,16 +545,18 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div className="shell-inhoud" style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className="klanten tabkop breed" ref={kopRef}>{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
-            <GroepTabs value={eerste} onChange={setEerste} groepen={[
+            <GroepTabs value={eerste} onChange={setEerste} groepen={alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
               ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
               ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
               ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert]] : []],
-              ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : [])]],
+              ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
               ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
             ]} />
           </div>
           <Suspense fallback={<Loading text="Openen..." />}>
-          {!klanten ? <Loading text="Klanten ophalen..." />
+          {alleenAdm ? (eerste === 'facturatie' ? <Facturatie /> : <Declaraties />)
+            : eerste === 'declaraties' && justdata && (administratie || directie) ? <Declaraties />
+            : !klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
             : eerste === 'dashboard' && justdata ? <Dashboard />
             : eerste === 'bedrijven' && justdata ? <Bedrijven />

@@ -17,7 +17,7 @@ except ImportError:   # pragma: no cover
 
 # Koppelingen die alleen voor Justdata zijn (Datto, Unitrends/UniView, Autotask, EasyDMARC en de afvinklijst):
 # alleen bruikbaar als de ingelogde Microsoft-account thuishoort in de Justdata-tenant.
-JUSTDATA_ACTIES = ('bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'px.', 'ks.', 'ik.')
+JUSTDATA_ACTIES = ('dc.', 'bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'px.', 'ks.', 'ik.')
 JUSTDATA_MELDING = ('Back-up, e-mailbeveiliging en Autotask zijn alleen beschikbaar als je inlogt met een Justdata-account.')
 
 
@@ -83,8 +83,17 @@ FACTURATIE = DIRECTIE   # v2.45: de vier van DIRECTIE hebben Sales, Management, 
 FACTURATIE_MELDING = 'Facturatie is alleen beschikbaar voor de mensen die de facturen goedkeuren.'
 
 
+def is_administratie(staat) -> bool:
+    """De administratie (declaraties afhandelen, Facturatie); e-mailadres(sen) in GEDEELD 'declaratie-instellingen'."""
+    try:
+        from .h_declaratie import is_administratie as _adm
+        return _adm(staat)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def is_facturatie(staat) -> bool:
-    return is_justdata(staat) and _mail_hash(staat) in FACTURATIE
+    return is_justdata(staat) and (_mail_hash(staat) in FACTURATIE or is_administratie(staat))
 
 
 # Sales: kansen invoeren en definitief maken (één directielid); inzien ook voor de app-beheerder, die er een project van maakt.
@@ -119,5 +128,7 @@ def eis_beheerder(c: Ctx) -> None:
 
 @api('app.rol')
 def app_rol(c: Ctx, b: dict) -> dict:
+    adm = is_administratie(c.staat)
     return {'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
+            'administratie': adm, 'alleenAdministratie': bool(adm and not is_directie(c.staat)),
             'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat)}

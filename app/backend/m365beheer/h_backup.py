@@ -1099,6 +1099,11 @@ def opwarmen(staat) -> None:
         return
     if not GEDEELD.alles_lezen():
         return
+    try:
+        from .h_declaratie import start_sync
+        start_sync(staat)   # declaraties die via de e-mailknoppen zijn afgehandeld ophalen (elke minuut)
+    except Exception:  # noqa: BLE001
+        pass
     c = SimpleNamespace(staat=staat)
     taken = [lambda: CONTROLES.lijst(c, 45)]
     if _taken():

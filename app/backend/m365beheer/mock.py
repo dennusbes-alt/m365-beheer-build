@@ -3006,3 +3006,16 @@ def _sd_detail(c, b):
 
 
 API['sd.ticket.detail'] = _sd_detail
+
+
+# ---------- v2.74: declaraties in testmodus (geen echte SharePoint, e-mail of server) ----------
+from . import h_declaratie as _HDC, h_mail as _HML, h_todo as _HTD
+_RAW['declaratie-instellingen'] = _json.dumps({'administratie': ['administratie@voorbeeld.nl']})
+_HDC._graph = lambda: (None, 'site')
+_HDC._upload = lambda g, site, pad, data: {'id': f'item-{len(data)}', 'webUrl': 'https://voorbeeld.invalid/' + pad, 'parentReference': {'driveId': 'drive-test'}}
+_HML.verstuur = lambda van, aan, onderwerp, inhoud, cc=None, antwoord='', bijlagen=None: _LOG_MAIL.append({'van': van, 'aan': aan, 'onderwerp': onderwerp, 'bijlagen': len(bijlagen or [])})
+_LOG_MAIL: list = []
+_HTD._post = lambda body, ondertekend=True: {'ok': True, 'dklaar': {}}
+_HTD._geheim = lambda maken=False: 'a' * 64
+API['dc.testmails'] = lambda c, b: {'mails': _LOG_MAIL[-10:]}
+
