@@ -205,11 +205,13 @@ def sa_verloren(c: Ctx, b: dict) -> dict:
     st = statussen(at)
     if not st['lost']:
         raise ApiFout("Autotask kent geen status 'Lost'.")
-    for kid in b.get('ids') or [b['id']]:
-        at.req('PATCH', 'Opportunities', {'id': int(kid), 'status': min(st['lost'])})
+    ids = [int(k) for k in (b.get('ids') or [b['id']])]
+    for kid in ids:
+        at.req('PATCH', 'Opportunities', {'id': kid, 'status': min(st['lost'])})
+    opgeruimd, niet = _opruimen_na_verlies(c, at, ids, st)
     _CACHE.clear()
-    c.L('Saleskans(en) op verloren gezet.')
-    return {}
+    c.L('Saleskans(en) op verloren gezet.' + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
+    return {'cleaned': opgeruimd, 'kept': niet}
 
 
 @api('sa.status')
@@ -248,9 +250,45 @@ def sa_status(c: Ctx, b: dict) -> dict:
         if fouten:
             _CACHE.clear()
             raise ApiFout('; '.join(fouten[:3]))
+    opgeruimd, niet = [], []
+    if wat == 'lost' and b.get('cleanup', True):
+        opgeruimd, niet = _opruimen_na_verlies(c, at, ids, st)
     _CACHE.clear()
-    c.L(f"{len(ids)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd (inactief)'}.")
-    return {'ok': len(ids)}
+    c.L(f"{len(ids)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd (inactief)'}."
+        + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
+    return {'ok': len(ids), 'cleaned': opgeruimd, 'kept': niet}
+
+
+def _opruimen_na_verlies(c: Ctx, at, ids: list[int], st: dict) -> tuple[list[str], list[str]]:
+    """Kans verloren: was het een nieuwe klant die alleen voor deze kans bestond (geen andere lopende of gewonnen kansen, geen actief
+    contract, geen open tickets), dan het bedrijf (en contactpersonen) op inactief in Autotask en de lege site in Datto RMM opruimen.
+    Bestaande klanten blijven gewoon staan."""
+    from .h_bedrijf import bd_verwijderen
+    from .h_contracten import _actief
+    gedaan, bewaard = [], []
+    kansen = at.query('Opportunities', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'companyID'], len(ids) + 5)
+    for cid in sorted({k.get('companyID') for k in kansen if k.get('companyID')}):
+        try:
+            naam = (at.req('GET', f'Companies/{int(cid)}').get('item') or {}).get('companyName') or str(cid)
+            if int(cid) == int(A_intern(at)):
+                continue
+            weg = set(st.get('lost') or []) | {getal(p.get('value')) for p in _pl(at, 'status') if re.search(r'inactive|inactief', str(p.get('label') or ''), re.I)}
+            andere = [k for k in at.query('Opportunities', [{'op': 'eq', 'field': 'companyID', 'value': int(cid)}], ['id', 'status'], 100)
+                      if k['id'] not in ids and getal(k.get('status')) not in weg]
+            contracten = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': int(cid)}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 5)
+            if andere or contracten:
+                bewaard.append(f"{naam} blijft actief ({'andere kansen' if andere else 'heeft een actief contract'})")
+                continue
+            r = bd_verwijderen(c, {'id': int(cid), 'datto': True})   # weigert bij open tickets
+            gedaan.append(f"{naam}: {', '.join(r.get('done') or [])}")
+        except ApiFout as e:
+            bewaard.append(f"{cid}: niet opgeruimd ({str(e)[:140]})")
+    return gedaan, bewaard
+
+
+def A_intern(at) -> int:
+    from . import h_autotask as A
+    return int(A._instellingen().get('internCompanyID') or 0)
 
 
 # ---------------------------------------------------------------- notities bij een kans (CompanyNotes met opportunityID)

@@ -280,7 +280,8 @@ ACTIES = {
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
     'lic.aanvragen': ('ticketId', lambda b, d, r: f"Licentie {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
-    'lic.oppakken': ('ticketId', lambda b, d, r: f"Licentieaanvraag opgepakt (Pax8): {(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}."),
+    'lic.oppakken': ('ticketId', lambda b, d, r: f"Licentie{'' if (d.get('request') or {}).get('qty', 0) > 0 else ' opzegging'} in behandeling genomen: "
+                     f"{abs((d.get('request') or {}).get('qty', 0))}x {(d.get('request') or {}).get('product', '')}."),
     'lic.afronden': ('ticketId', lambda b, d, r: f"Licentie {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in Pax8 en verwerkt: "
                      f"{(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}. {(d.get('request') or {}).get('result', '')}"),
     'lic.weg': ('ticketId', lambda b, d, r: _log(r)),
@@ -290,17 +291,18 @@ ACTIES = {
     'sc.nieuw': ('ticketId', lambda b, d, r: _log(r)),
     'sc.wijzig': ('ticketId', lambda b, d, r: _log(r)),
     'sc.verwijder': ('ticketId', lambda b, d, r: _log(r)),
-    'omg.servergebruiker': ('ticketId', lambda b, d, r: f"Servergebruiker aanmaken gestart (Datto RMM): {b.get('firstName', '')} {b.get('lastName', '')} ({b.get('sam', '')}), kopie van {b.get('template', '')}."),
+    'omg.servergebruiker': ('ticketId', lambda b, d, r: f"Serveraccount aangemaakt voor {b.get('firstName', '')} {b.get('lastName', '')} (gebruikersnaam {b.get('sam', '')}), "
+                            f"met dezelfde rechten als {b.get('template', '')}. De inloggegevens staan in de notitie 'Inloggegevens serveraccount'."),
     'rmm.job.start': ('ticketId', lambda b, d, r: _log(r)),
     'rmm.hernoemen': ('ticketId', lambda b, d, r: _log(r)),
-    'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Uit dienst: AD-account {b.get('sam', '')} uitschakelen gestart (Datto RMM)"
-                               f"{', uit alle groepen' if b.get('removeGroups') else ''}."),
-    'omg.installatie': ('ticketId', lambda b, d, r: f"Computerinstallatie gestart (Datto RMM) op {b.get('deviceName', '')}."),
+    'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Het serveraccount {b.get('sam', '')} van de medewerker die uit dienst gaat uitgeschakeld"
+                               f"{' en uit alle groepen gehaald' if b.get('removeGroups') else ''}."),
+    'omg.installatie': ('ticketId', lambda b, d, r: f"Programma's en instellingen op de computer {b.get('deviceName', '')} geïnstalleerd (op afstand)."),
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
-    'adv.ticket': ('id', lambda b, d, r: 'Oplossing opgezocht (advies en bekende oplossingen bekeken).'),
+    'adv.ticket': ('id', lambda b, d, r: 'Uitgezocht hoe het probleem op te lossen is.'),
     'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),
     'ig.vastleggen': ('ticketId', lambda b, d, r: f"Oplossing vastgelegd in IT Glue: {_kort(b.get('title'), 120)}"),
-    'rmm.sessie.start': ('ticketId', lambda b, d, r: f"Meekijken gestart (Datto RMM web remote){(' op ' + str(b.get('device'))) if b.get('device') else ''}."),
+    'rmm.sessie.start': ('ticketId', lambda b, d, r: f"Op afstand meegekeken{(' op de computer ' + str(b.get('device'))) if b.get('device') else ''}."),
 }
 
 

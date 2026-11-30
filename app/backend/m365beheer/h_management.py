@@ -185,7 +185,8 @@ def at_statistiek(dagen: int) -> dict:
                 'within1': round(sum(1 for d in door if d <= 1) * 100 / len(door)) if door else None,
                 'hours': round(uren, 1), 'billable': round(fact, 1), 'billablePct': round(fact * 100 / uren) if uren else None,
                 'customers': len([r for r in klanten if not r['internal'] and (r['created'] or r['hours'])])},
-        'weeks': weken_l[-14:], 'customers': klanten, 'employees': medewerkers, 'openAge': leeftijd,
+        # klantlijsten zonder het eigen bedrijf (interne uren) en zonder tickets/uren zonder bedrijf (API-afhandelingen): niet interessant
+        'weeks': weken_l[-14:], 'customers': [r for r in klanten if not r['internal'] and r['id'] is not None], 'employees': medewerkers, 'openAge': leeftijd,
         'priorities': tel(open_, 'priority', prio), 'queues': tel(nieuw, 'queueID', queue),
     }
 
@@ -368,6 +369,31 @@ def mg_overzicht(c: Ctx, b: dict) -> dict:
 def mg_licenties(c: Ctx, b: dict) -> dict:
     """Licentieoverzicht van alle klanten (op de achtergrond) starten; zelfde klus als Administratie."""
     return API['adm.start'](c, {'customers': b.get('customers') or []})
+
+
+@api('mg.deel.pdf')
+def mg_deel_pdf(c: Ctx, b: dict) -> dict:
+    """{title, subtitle, unit?, bars: [[label, waarde]], columns: [[naam, 'L'|'R']], rows: [[...]]}: een los managementonderdeel als PDF."""
+    from .h_management_pdf import maak_deel_pdf
+    from .h_rapport import _openen
+    from pathlib import Path
+    import re as _re
+    titel = str(b.get('title') or 'Management')[:120]
+    map_ = Path.home() / 'Downloads'
+    if not map_.is_dir():
+        map_ = Path.home()
+    naam = _re.sub(r'[^A-Za-z0-9 _-]+', '', titel).strip().replace(' ', '-') or 'Management'
+    pad = map_ / f'{naam}-{datetime.now():%Y-%m-%d}.pdf'
+    n = 2
+    while pad.exists():
+        pad = pad.with_name(f'{naam}-{datetime.now():%Y-%m-%d}-{n}.pdf')
+        n += 1
+    door = (c.staat.beheerder or {}).get('name') or ''
+    pad.write_bytes(maak_deel_pdf(titel, str(b.get('subtitle') or ''), b.get('bars') or [], str(b.get('unit') or ''),
+                                  b.get('columns') or [], b.get('rows') or [], door))
+    c.L(f'{titel} opgeslagen als PDF: {pad}')
+    _openen(pad)
+    return {'path': str(pad)}
 
 
 @api('mg.pdf')

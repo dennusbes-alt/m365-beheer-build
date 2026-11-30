@@ -22,7 +22,7 @@ function Blok({ icon: I, titel, n, children, leeg, actie, laadt }) {
   return (
     <div className="card db-blok">
       <div className="db-kop"><I size={17} /><b>{titel}</b>{n != null && <Chip k="mu">{n}</Chip>}<span style={{ marginLeft: 'auto' }}>{actie}</span></div>
-      {children && (Array.isArray(children) ? children.length : true) ? children : <div className="hint" style={{ margin: '4px 0' }}>{leeg || 'Niets, mooi zo.'}</div>}
+      {children && (Array.isArray(children) ? children.length : true) ? <div className="db-body">{children}</div> : <div className="hint" style={{ margin: '4px 0' }}>{leeg || 'Niets, mooi zo.'}</div>}
     </div>);
 }
 

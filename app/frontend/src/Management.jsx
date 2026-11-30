@@ -23,9 +23,11 @@ const duur = (h) => {
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
 const zet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* geen opslag */ } };
 
-const Kaart = ({ icon: I, titel, uitleg, extra, children, style }) => (
+// pdf: () => {subtitle?, unit?, bars, columns, rows}: knop 'PDF' om alleen dit onderdeel te exporteren
+const deelPdf = (titel, x) => act('mg.deel.pdf', { title: titel, subtitle: 'Justdata', ...x }, { msg: 'PDF maken...' });
+const Kaart = ({ icon: I, titel, uitleg, extra, children, style, pdf }) => (
   <div className="mg-kaart" style={style}>
-    {titel && <h3><span>{I && <I size={17} />}{titel}</span>{extra}</h3>}
+    {titel && <h3><span>{I && <I size={17} />}{titel}</span>{pdf ? <span className="btns" style={{ margin: 0 }}>{extra}<Btn s icon={FileText} onClick={() => deelPdf(titel, pdf())} title="Dit onderdeel als PDF">PDF</Btn></span> : extra}</h3>}
     {uitleg && <p className="mg-uitleg">{uitleg}</p>}
     {!uitleg && titel && <div style={{ height: 10 }} />}
     {children}
@@ -66,6 +68,46 @@ export default function Management({ klanten }) {
     <div className="mg">
       {tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
     </div>);
+}
+
+// Een onderdeel met een eigen periode (bijv. uren per medewerker per week of per maand) en een eigen PDF.
+// keuzes: [[label, dagen]]; data(at) -> {bars, columns, rows, unit} voor de PDF; children(at) tekent het onderdeel.
+const PERIODE_NAAM = { 7: 'afgelopen week', 30: 'afgelopen maand', 90: 'afgelopen kwartaal', 180: 'afgelopen half jaar', 365: 'afgelopen jaar' };
+function PeriodeKaart({ icon, titel, uitleg, keuzes, basis, basisDagen, klantenLijst, pdf, children }) {
+  const sleutel = `mg.p.${titel}`;
+  const [dg, setDg] = useState(() => +lees(sleutel, 0) || 0);   // 0 = de periode bovenaan
+  const [at, setAt] = useState(null);
+  const tm = useRef(null);
+  const dagen = dg || basisDagen;
+  useEffect(() => {
+    clearTimeout(tm.current);
+    if (!dg || dg === basisDagen) { setAt(null); return undefined; }
+    let weg = false;
+    const vraag = async () => {
+      try {
+        const x = await api('mg.overzicht', { days: dg, customers: klantenLijst() }, { quiet: true });
+        if (weg) return;
+        if (x.autotask?.data) setAt(x.autotask.data);
+        if (x.autotask?.busy || !x.autotask?.data) tm.current = setTimeout(vraag, 2000);
+      } catch { /* bovenste periode blijft staan */ }
+    };
+    vraag();
+    return () => { weg = true; clearTimeout(tm.current); };
+  }, [dg, basisDagen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const data = (dg && dg !== basisDagen) ? at : basis;
+  const kies = (v) => { setDg(v); zet(sleutel, v); };
+  const naarPdf = () => {
+    if (!data) return;
+    const x = pdf(data);
+    act('mg.deel.pdf', { title: titel, subtitle: `Justdata · ${PERIODE_NAAM[dagen] || `laatste ${dagen} dagen`}`, ...x }, { msg: 'PDF maken...' });
+  };
+  return (
+    <Kaart icon={icon} titel={titel} uitleg={uitleg ? `${uitleg} Periode: ${PERIODE_NAAM[dagen] || `laatste ${dagen} dagen`}.` : `Periode: ${PERIODE_NAAM[dagen] || `laatste ${dagen} dagen`}.`}
+      extra={<span className="btns" style={{ margin: 0 }}>
+        <span className="mg-periode">{keuzes.map(([l, v]) => <button key={v} type="button" className={dagen === v ? 'aan' : ''} onClick={() => kies(v)}>{l}</button>)}</span>
+        <Btn s icon={FileText} onClick={naarPdf} disabled={!data} title="Dit onderdeel als PDF">PDF</Btn></span>}>
+      {data ? children(data) : <Loading text="Cijfers voor deze periode ophalen..." />}
+    </Kaart>);
 }
 
 // ================================================================ Organisatie
@@ -136,29 +178,46 @@ function Organisatie({ klanten, tabs }) {
       {!at ? <Kaart>{ats.busy ? <Loading text="Servicedeskcijfers ophalen uit Autotask..." /> : <Niet>{ats.error || (ats.configured ? 'Nog geen cijfers.' : 'Autotask is niet gekoppeld.')}</Niet>}</Kaart> : (
         <>
           <Kaart icon={Ticket} titel="Binnengekomen en afgerond per week" uitleg="Groeit de werkvoorraad, of houden we het bij? Beweeg over de grafiek voor de aantallen."
+            pdf={() => ({ subtitle: `Justdata · laatste ${at.days} dagen`, columns: [['Week', 'L'], ['Binnengekomen', 'R'], ['Afgerond', 'R'], ['Uren', 'R']], rows: wk.map((w) => [w.label, nl(w.created), nl(w.completed), nl(w.hours, 1)]) })}
             extra={<span className="hint" style={{ margin: 0 }}>doorlooptijd (mediaan) {at.kpi.leadMedian != null ? `${nl(at.kpi.leadMedian, 1)} dagen` : '-'} · {pc(at.kpi.within1)} binnen 1 dag</span>}>
             <Lijn labels={wk.map((w) => w.label)} reeksen={[{ naam: 'Binnengekomen', kleur: 'hd', waarden: wk.map((w) => w.created) }, { naam: 'Afgerond', kleur: 'gr', waarden: wk.map((w) => w.completed) }]} />
           </Kaart>
           <div className="mg-raster-2">
-            <Kaart icon={Clock} titel="Uren per week" uitleg="Alle geregistreerde uren (tickets en projecten).">
+            <Kaart icon={Clock} titel="Uren per week" uitleg="Alle geregistreerde uren (tickets en projecten)."
+              pdf={() => ({ subtitle: `Justdata · laatste ${at.days} dagen`, unit: ' u', bars: wk.map((w) => [w.label, w.hours]), columns: [['Week', 'L'], ['Uren', 'R']], rows: wk.map((w) => [w.label, nl(w.hours, 1)]) })}>
               <Kolommen labels={wk.map((w) => w.label)} reeksen={[{ naam: 'Uren', kleur: 'navy', waarden: wk.map((w) => w.hours) }]} eenheid="" dec={1} hoogte={210} waarden={wk.length <= 8} />
             </Kaart>
-            <Kaart icon={Gauge} titel="Leeftijd van de open tickets" uitleg={`${nl(at.kpi.open)} tickets staan open.`}>
+            <Kaart icon={Gauge} titel="Leeftijd van de open tickets" uitleg={`${nl(at.kpi.open)} tickets staan open.`}
+              pdf={() => ({ subtitle: `Justdata · stand ${d.at}`, bars: Object.entries(at.openAge), columns: [['Leeftijd', 'L'], ['Open tickets', 'R']], rows: Object.entries(at.openAge).map(([l, n]) => [l, nl(n)]) })}>
               <Donut delen={Object.entries(at.openAge).map(([l, n], i) => [l, n, ['gr', 'hd', 'or', 'rd'][i]])} midden={nl(at.kpi.open)} sub="open" />
             </Kaart>
           </div>
           <div className="mg-raster-2">
-            <Kaart icon={Building2} titel="Meeste uren per klant"><Staven rijen={at.customers.filter((c) => c.hours).slice(0, 10).map((c) => [c.name, c.hours])} eenheid=" u" dec={1} /></Kaart>
-            <Kaart icon={Ticket} titel="Meeste tickets per klant"><Staven rijen={[...at.customers].filter((c) => c.created).sort((a, b) => b.created - a.created).slice(0, 10).map((c) => [c.name, c.created])} kleur="cy" /></Kaart>
+            <PeriodeKaart icon={Building2} titel="Meeste uren per klant" uitleg="Geregistreerde uren per klant (zonder interne uren)." keuzes={[['Maand', 30], ['Kwartaal', 90], ['Jaar', 365]]}
+              basis={at} basisDagen={dagen} klantenLijst={lijst}
+              pdf={(a) => { const r = a.customers.filter((c) => c.hours); return { unit: ' u', bars: r.slice(0, 15).map((c) => [c.name, c.hours]), columns: [['Klant', 'L'], ['Uren', 'R'], ['Facturabel', 'R'], ['Tickets', 'R']], rows: r.map((c) => [c.name, nl(c.hours, 1), nl(c.billable, 1), nl(c.created)]) }; }}>
+              {(a) => <Staven rijen={a.customers.filter((c) => c.hours).slice(0, 10).map((c) => [c.name, c.hours])} eenheid=" u" dec={1} />}
+            </PeriodeKaart>
+            <PeriodeKaart icon={Ticket} titel="Meeste tickets per klant" uitleg="Nieuwe tickets per klant (zonder interne tickets)." keuzes={[['Maand', 30], ['Kwartaal', 90], ['Jaar', 365]]}
+              basis={at} basisDagen={dagen} klantenLijst={lijst}
+              pdf={(a) => { const r = [...a.customers].filter((c) => c.created).sort((x, y) => y.created - x.created); return { bars: r.slice(0, 15).map((c) => [c.name, c.created]), columns: [['Klant', 'L'], ['Nieuw', 'R'], ['Afgerond', 'R'], ['Open', 'R']], rows: r.map((c) => [c.name, nl(c.created), nl(c.completed), nl(c.open)]) }; }}>
+              {(a) => <Staven rijen={[...a.customers].filter((c) => c.created).sort((x, y) => y.created - x.created).slice(0, 10).map((c) => [c.name, c.created])} kleur="cy" />}
+            </PeriodeKaart>
           </div>
           <div className="mg-raster-2">
-            <Kaart icon={Users} titel="Uren per medewerker" uitleg="Geregistreerde en facturabele uren, en afgeronde tickets.">
-              <Kolommen labels={at.employees.map((m) => m.name.split(' ')[0])} reeksen={[{ naam: 'Uren', kleur: 'navy', waarden: at.employees.map((m) => m.hours) },
-                { naam: 'Facturabel', kleur: 'cy', waarden: at.employees.map((m) => m.billable) }]} dec={1} hoogte={210} waarden={at.employees.length <= 6} />
-              <Tabel koppen={[['Medewerker'], ['Uren', 1], ['Facturabel', 1], ['% facturabel', 1], ['Afgerond', 1]]}
-                rijen={at.employees.map((m) => [m.name, nl(m.hours, 1), nl(m.billable, 1), pc(m.billablePct), nl(m.completed)])} />
-            </Kaart>
-            <Kaart icon={BarChart3} titel="Verdeling" uitleg="Open tickets per prioriteit en nieuwe tickets per wachtrij.">
+            <PeriodeKaart icon={Users} titel="Uren per medewerker" uitleg="Per medewerker: alle geregistreerde uren in de periode (tickets, projecten en intern), hoeveel daarvan facturabel is, en het aantal tickets dat hij of zij afrondde."
+              keuzes={[['Week', 7], ['Maand', 30], ['Kwartaal', 90]]} basis={at} basisDagen={dagen} klantenLijst={lijst}
+              pdf={(a) => ({ unit: ' u', bars: a.employees.map((m) => [m.name, m.hours]), columns: [['Medewerker', 'L'], ['Uren', 'R'], ['Facturabel', 'R'], ['% facturabel', 'R'], ['Afgerond', 'R']],
+                rows: a.employees.map((m) => [m.name, nl(m.hours, 1), nl(m.billable, 1), pc(m.billablePct), nl(m.completed)]) })}>
+              {(a) => <>
+                <Kolommen labels={a.employees.map((m) => m.name.split(' ')[0])} reeksen={[{ naam: 'Uren', kleur: 'navy', waarden: a.employees.map((m) => m.hours) },
+                  { naam: 'Facturabel', kleur: 'cy', waarden: a.employees.map((m) => m.billable) }]} dec={1} hoogte={210} waarden={a.employees.length <= 6} />
+                <Tabel koppen={[['Medewerker'], ['Uren', 1], ['Facturabel', 1], ['% facturabel', 1], ['Tickets afgerond', 1]]}
+                  rijen={a.employees.map((m) => [m.name, nl(m.hours, 1), nl(m.billable, 1), pc(m.billablePct), nl(m.completed)])} /></>}
+            </PeriodeKaart>
+            <Kaart icon={BarChart3} titel="Verdeling" uitleg="Open tickets per prioriteit en nieuwe tickets per wachtrij."
+              pdf={() => ({ subtitle: `Justdata · laatste ${at.days} dagen`, bars: at.priorities.map((x) => [`Prioriteit ${x.label}`, x.count]),
+                columns: [['Soort', 'L'], ['Wat', 'L'], ['Aantal', 'R']], rows: [...at.priorities.map((x) => ['Open per prioriteit', x.label, nl(x.count)]), ...at.queues.map((q) => ['Nieuw per wachtrij', q.label, nl(q.count)])] })}>
               <Donut delen={at.priorities.slice(0, 6).map((p, i) => [p.label, p.count, ['mu2', 'hd', 'or', 'rd', 'navy', 'cy'][i % 6]])} midden={nl(at.kpi.open)} sub="open" maat={150} />
               <div style={{ height: 14 }} />
               <Staven rijen={at.queues.slice(0, 6).map((q) => [q.label, q.count])} kleur="hd" />
@@ -168,7 +227,9 @@ function Organisatie({ klanten, tabs }) {
 
       <Sectie sub={bk.at ? `stand ${bk.at}` : ''}>Back-up en e-mailbeveiliging</Sectie>
       <div className="mg-raster-2">
-        <Kaart icon={DatabaseBackup} titel="Back-up" uitleg="Geslaagd = een geslaagde back-up in de laatste 26 uur.">
+        <Kaart icon={DatabaseBackup} titel="Back-up" uitleg="Geslaagd = een geslaagde back-up in de laatste 26 uur."
+          pdf={bk.kpi ? () => ({ subtitle: `Justdata · stand ${bk.at || d.at}`, columns: [['Klant', 'L'], ['Status', 'L'], ['Geslaagd', 'R'], ['Waarschuwing', 'R'], ['Mislukt', 'R']],
+            rows: bk.customers.map((c) => [c.name, ST[c.status]?.[0] || c.status, nl(c.ok || 0), nl(c.warn || 0), nl(c.err || 0)]) }) : null}>
           {!bk.kpi ? <Niet>{bk.configured === false ? 'Er is geen back-upkoppeling (Datto/Unitrends) ingesteld.' : 'Back-upgegevens ophalen...'}</Niet> : (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -188,7 +249,9 @@ function Organisatie({ klanten, tabs }) {
               </div>
             </>)}
         </Kaart>
-        <Kaart icon={MailCheck} titel="E-mailbeveiliging" uitleg={em.days ? `DMARC over de laatste ${em.days} dagen.` : ''}>
+        <Kaart icon={MailCheck} titel="E-mailbeveiliging" uitleg={em.days ? `DMARC over de laatste ${em.days} dagen.` : ''}
+          pdf={em.kpi ? () => ({ subtitle: `Justdata · laatste ${em.days || 30} dagen`, bars: em.customers.map((c) => [c.name, c.volume]), columns: [['Klant', 'L'], ['Status', 'L'], ['Berichten', 'R'], ['Geslaagd', 'R']],
+            rows: em.customers.map((c) => [c.name, ST[c.status]?.[0] || c.status, nl(c.volume), pc(c.pct)]) }) : null}>
           {!em.kpi ? <Niet>{em.configured === false ? 'Er is geen EasyDMARC-koppeling ingesteld.' : 'Gegevens ophalen...'}</Niet> : (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -206,7 +269,9 @@ function Organisatie({ klanten, tabs }) {
 
       <Sectie>Microsoft 365</Sectie>
       <div className="mg-raster-2">
-        <Kaart icon={KeyRound} titel="Licenties" uitleg="Ingekochte licenties van alle klanten en hoe ze gebruikt worden.">
+        <Kaart icon={KeyRound} titel="Licenties" uitleg="Ingekochte licenties van alle klanten en hoe ze gebruikt worden."
+          pdf={lic.loaded ? () => ({ subtitle: 'Justdata · Microsoft 365-licenties van alle klanten', bars: lic.perCustomer.filter((c) => c.saving).map((c) => [c.name, c.saving]),
+            columns: [['Klant', 'L'], ['Mogelijk overbodig', 'R']], rows: lic.perCustomer.filter((c) => c.saving).map((c) => [c.name, nl(c.saving)]) }) : null}>
           {!lic.loaded ? (lic.busy ? <Loading text="Licenties van alle klanten ophalen..." /> : (
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
               <Niet>Het licentieoverzicht van alle klanten is nog niet opgehaald (duurt even, alleen lezen).</Niet>
@@ -219,7 +284,9 @@ function Organisatie({ klanten, tabs }) {
               <Staven rijen={lic.perCustomer.filter((c) => c.saving).slice(0, 8).map((c) => [c.name, c.saving])} kleur="or" leeg="Geen overbodige licenties gevonden." />
             </>)}
         </Kaart>
-        <Kaart icon={Building2} titel="GDAP en verlengingen">
+        <Kaart icon={Building2} titel="GDAP en verlengingen"
+          pdf={() => ({ subtitle: `Justdata · ${nl(gd.access)} van ${nl(gd.customers)} klanten met toegang`, columns: [['Klant', 'L'], ['Wat', 'L'], ['Wanneer', 'R']],
+            rows: [...gd.expiring.map((x) => [x.name, 'GDAP-relatie verloopt', `over ${x.days} dagen`]), ...(lic.loaded ? lic.renewals.map((x) => [x.customer, `Verlenging ${x.name}`, x.date]) : [])] })}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <Meter pct={gd.customers ? Math.round((gd.access * 1000) / gd.customers) / 10 : null} label={`${nl(gd.access)} van ${nl(gd.customers)} klanten met toegang`} drempels={[95, 80]} />
             <div style={{ flex: 1, minWidth: 200, fontSize: 13 }}>

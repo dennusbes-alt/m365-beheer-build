@@ -342,6 +342,13 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
   const actie = async (n, args = {}) => { if (await responsActie(naam, n, args)) { laad(); onWijzig(); } };
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);
   const meekijken = () => import('./Rmm.jsx').then((m) => m.meekijkenApparaat({ uid: d.rmm.uid, name: d.rmm.name }));
+  const afhandelen = async (ids) => {   // meldingen van dit apparaat direct afhandelen (zonder eerst naar Meldingen te gaan)
+    const r = await openModal((close) => <Afhandelen n={ids.length} tickets={d.tickets || []} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('edr.afhandelen', { ids, ...r }, { msg: ids.length > 1 ? `${ids.length} meldingen afhandelen...` : 'Melding afhandelen...' });
+    if (x && !x.errors.length) { toast(`${ids.length > 1 ? `${ids.length} meldingen` : 'Melding'} afgehandeld${x.tickets?.ok ? ` en ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g'); laad(); onWijzig(); }
+    else if (x) toast(x.errors.join('; '), 'e');
+  };
   return (
     <div className="card" style={{ padding: 14 }}>
       <div className="headrow"><h3 style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}><Laptop size={18} />{naam}</h3>
@@ -364,10 +371,14 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
         <Btn s icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
       </div>
       <div className="edr-blok">
-        <b><ShieldAlert size={15} style={{ verticalAlign: -2 }} /> Open meldingen ({d.open})</b>
+        <div className="headrow" style={{ margin: 0 }}><b><ShieldAlert size={15} style={{ verticalAlign: -2 }} /> Open meldingen ({d.open})</b>
+          {d.alerts.length > 1 && <Btn s v="p" icon={CheckCircle2} onClick={() => afhandelen(d.alerts.map((a) => a.id))}>Alle {d.alerts.length} afhandelen</Btn>}</div>
         {d.alerts.length ? d.alerts.map((a) => (
-          <div key={a.id} className="db-regel" role="button" onClick={() => naarMelding(a.id)}>
-            <span className="m"><b>{a.name}</b><small>{[a.created, a.path || a.process].filter(Boolean).join(' · ')}</small></span><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip></div>))
+          <div key={a.id} className="db-regel">
+            <span className="m" role="button" style={{ cursor: 'pointer' }} onClick={() => naarMelding(a.id)} title="Melding openen (details, tickets, respons-acties)">
+              <b>{a.name}</b><small>{[a.created, a.path || a.process].filter(Boolean).join(' · ')}</small></span>
+            <Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip>
+            <Btn s icon={CheckCircle2} onClick={() => afhandelen([a.id])}>Afhandelen</Btn></div>))
           : <div className="hint" style={{ margin: '4px 0' }}>Geen open meldingen voor dit apparaat.</div>}
       </div>
     </div>);

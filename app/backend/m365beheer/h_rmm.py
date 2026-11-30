@@ -251,6 +251,11 @@ def zelfde_naam(a: str, b: str) -> bool:
     x, y = naam_woorden(a), naam_woorden(b)
     if not x or not y:
         return False
+    # aan elkaar of los geschreven: 'Jansenzorg B.V.' = 'Jansen Zorg B.V.', 'BakkerTechniek' = 'Bakker techniek'
+    za = ''.join(w for w in re.findall(r'[a-z0-9]+', re.sub(r'\band\b', ' en ', str(a or '').lower().replace('&', ' en '))) if w not in _RUIS)
+    zb = ''.join(w for w in re.findall(r'[a-z0-9]+', re.sub(r'\band\b', ' en ', str(b or '').lower().replace('&', ' en '))) if w not in _RUIS)
+    if za and za == zb:
+        return True
     k, l_ = (x, y) if len(x) <= len(y) else (y, x)
     return k <= l_
 

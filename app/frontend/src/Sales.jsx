@@ -26,21 +26,16 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
   if (!d) return <div className="mg klanten breed"><Loading text="Saleskansen ophalen uit Autotask..." /></div>;
   const bulk = async (actie, ids) => {
     const tekst = { final: 'definitief maken (gewonnen)', lost: 'op verloren zetten', delete: 'verwijderen (in Autotask op Inactief; ze verdwijnen uit de lijst)' }[actie];
-    if (!await ask(`${ids.length} kans(en) ${tekst}?`, 'Doorgaan')) return false;
-    const x = await act('sa.status', { action: actie, ids }, { msg: 'Bijwerken in Autotask...' });
+    const uitleg = actie === 'lost' ? '\n\nWas het een nieuwe klant die alleen voor deze kans bestond (geen andere kansen, geen actief contract, geen open tickets), '
+      + 'dan zet de app het bedrijf en de contactpersonen in Autotask op inactief en ruimt de lege site in Datto RMM op. Bestaande klanten blijven staan.' : '';
+    if (!await ask(`${ids.length} kans(en) ${tekst}?${uitleg}`, actie === 'lost' ? 'Verloren' : 'Doorgaan', actie === 'lost')) return false;
+    const x = await act('sa.status', { action: actie, ids }, { msg: actie === 'lost' ? 'Op verloren zetten en opruimen...' : 'Bijwerken in Autotask...' });
     if (x) {
-      toast(`${x.ok} kans(en) bijgewerkt.`, 'g'); setSel([]); laad(true);
-      if (actie === 'lost') await klantOpruimen(ids);
+      toast(`${x.ok} kans(en) bijgewerkt.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g');
+      setSel([]); laad(true);
       return true;
     }
     return false;
-  };
-  // Verloren kans: de klant (vaak een prospect) meteen opruimen in Autotask en eventueel in Datto RMM
-  const klantOpruimen = async (ids) => {
-    const bedrijven = [...new Map((d.opportunities || []).filter((o) => ids.includes(o.id) && o.companyId != null).map((o) => [o.companyId, o.company])).entries()];
-    for (const [cid, naam] of bedrijven) {
-      if (await ask(`Kans verloren. Wil je ${naam} ook verwijderen uit Autotask (en eventueel Datto RMM)?`, 'Ja, klant verwijderen', true, 'Klant opruimen?')) await bedrijfVerwijderen(cid, naam);
-    }
   };
   const t = d.totals || {};
   const lijst = (d.opportunities || []).filter((o) => (toon === 'open' ? !o.final : toon === 'final' ? o.final && !o.project : toon === 'project' ? !!o.project : true))
@@ -55,8 +50,11 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
     if (await act('sa.definitief', { id: o.id }, { msg: 'Definitief maken...' })) { toast('Kans is definitief. Het project kan nu worden aangemaakt.', 'g'); laad(true); }
   };
   const verloren = async (o) => {
-    if (!await ask(`"${o.title}" op verloren zetten?`, 'Verloren')) return;
-    if (await act('sa.verloren', { id: o.id }, { msg: 'Bijwerken...' })) { toast('Kans op verloren gezet.', 'g'); laad(true); await klantOpruimen([o.id]); }
+    if (!await ask(`"${o.title}" op verloren zetten?
+
+Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het bedrijf in Autotask op inactief en ruimt de lege site in Datto RMM op.`, 'Verloren', true)) return;
+    const x = await act('sa.verloren', { id: o.id }, { msg: 'Op verloren zetten en opruimen...' });
+    if (x) { toast(`Kans op verloren gezet.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g'); laad(true); }
   };
   const details = (o) => openModal((close) => <KansDetail o={o} mag={d.canStatus} close={close} />, { wide: true });
   const project = async (o) => {
@@ -133,6 +131,7 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
                 <div className="btns" style={{ justifyContent: 'flex-end', margin: 0 }}>
                   <Btn s icon={Pencil} onClick={() => setOpen(o.id)}>Openen</Btn>
                   {d.canStatus && !o.final && <Btn s icon={CheckCircle2} onClick={() => definitief(o)}>Definitief</Btn>}
+                  {d.canStatus && !o.final && <Btn s icon={ThumbsDown} onClick={() => bulk('lost', [o.id])} title="Kans verloren: op verloren zetten (nieuwe klant wordt opgeruimd)">Verloren</Btn>}
                   {!o.project && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={() => project(o)}
                     title={o.final ? 'Klantproject maken' : 'Definitief maken en er meteen een klantproject van maken'}>Project maken</Btn>}
                   {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Project</Btn>}

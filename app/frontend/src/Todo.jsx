@@ -129,8 +129,8 @@ function Kaart({ t, mijn, onKlaar }) {
         <b>{kop}</b>
         {rest.length > 0 && <div style={{ whiteSpace: 'pre-line', marginTop: 2 }}>{rest.join('\n')}</div>}
         <div className="hint" style={{ margin: '4px 0 0' }}>
-          {mijn ? `Van ${t.byName || 'onbekend'}` : `Voor ${t.forName}`} Â· {tijd(t.start)}{t.company ? ` Â· ${t.company}` : ''}
-          {c.name ? ` Â· ${c.name}` : ''}{c.mobile || c.phone ? ` Â· ${c.mobile || c.phone}` : ''}
+          {mijn ? `Van ${t.byName || 'onbekend'}` : `Voor ${t.forName}`} · {tijd(t.start)}{t.company ? ` · ${t.company}` : ''}
+          {c.name ? ` · ${c.name}` : ''}{c.mobile || c.phone ? ` · ${c.mobile || c.phone}` : ''}
         </div>
       </span>
       <span className="btns" style={{ margin: 0 }}>
@@ -158,8 +158,8 @@ export default function Todos() {
             : <div className="hint" style={{ margin: 0 }}>Geen open to-do&apos;s voor jou.</div>}
         </Card>
         <div style={{ height: 14 }} />
-        <Card title="Door mij gemaakt (laatste 14 dagen)" icon={Phone}>
-          {d.byMe.length ? <div className="list">{d.byMe.map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
+        <Card title={`Door mij gemaakt: ${d.byMe.filter((t) => !t.done).length} open, ${d.byMe.filter((t) => t.done).length} afgehandeld (laatste 14 dagen)`} icon={Phone}>
+          {d.byMe.length ? <div className="list">{[...d.byMe].sort((a, b) => (!!a.done - !!b.done)).map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
             : <div className="hint" style={{ margin: 0 }}>Je hebt nog geen to-do&apos;s voor collega&apos;s gemaakt.</div>}
         </Card>
       </>}

@@ -137,6 +137,28 @@ def _verrijk(at, todos: list[dict]) -> list[dict]:
     return [_vorm(t, namen, bedr, contacten) for t in todos]
 
 
+def _gemaakt_lees() -> dict:
+    """{resourceId: [{id, at}]}: to-do's die via de app zijn gemaakt. Autotask vult creatorResourceID niet altijd in als de
+    API-gebruiker de to-do aanmaakt; daarom houdt de app zelf bij wie hem maakte (gedeeld, 45 dagen)."""
+    from .h_backup import GEDEELD
+    try:
+        return json.loads(GEDEELD.lees_raw('todo-gemaakt', 60) or '{}')
+    except (ValueError, ApiFout):
+        return {}
+
+
+def _gemaakt_bewaar(rid: int, tid: int) -> None:
+    from .h_backup import GEDEELD
+    try:
+        d = json.loads(GEDEELD.lees_raw('todo-gemaakt', 0) or '{}')
+    except ValueError:
+        d = {}
+    grens = time.time() - 45 * 86400
+    lijst = [x for x in d.get(str(rid), []) if x.get('at', 0) > grens and x.get('id') != tid] + [{'id': int(tid), 'at': time.time()}]
+    d[str(rid)] = lijst[-300:]
+    GEDEELD.schrijf_raw('todo-gemaakt', json.dumps(d, separators=(',', ':')))
+
+
 def _nu() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -201,9 +223,32 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
     _sync(at)
     sinds = (datetime.now(timezone.utc) - timedelta(days=14)).strftime('%Y-%m-%dT%H:%M:%SZ')
     voor = at.query('CompanyToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}], VELDEN, 200)
-    door = at.query('CompanyToDos', [{'op': 'eq', 'field': 'creatorResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'assignedToResourceID', 'value': ik['id']},
-                              {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
+    try:
+        door = at.query('CompanyToDos', [{'op': 'eq', 'field': 'creatorResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'assignedToResourceID', 'value': ik['id']},
+                                  {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
+    except ApiFout as e:
+        log.info("To-do's door mij (creatorResourceID): %s", e)
+        door = []
+    try:   # eerder via de app gemaakt: de omschrijving eindigt op 'Aangemaakt door <naam> via Justdata beheer.'
+        door += at.query('CompanyToDos', [{'op': 'contains', 'field': 'activityDescription', 'value': f"Aangemaakt door {ik['name']} via Justdata beheer"},
+                                          {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
+    except ApiFout as e:
+        log.info("To-do's door mij (omschrijving): %s", e)
+    ids = [x['id'] for x in _gemaakt_lees().get(str(ik['id']), [])]   # zelf bijgehouden: ook als Autotask de maker niet invult
+    door = list({t['id']: t for t in door}.values())
+    al = {t['id'] for t in door}
+    for i in range(0, len(ids), 200):
+        blok = [x for x in ids[i:i + 200] if x not in al]
+        if blok:
+            try:
+                door += at.query('CompanyToDos', [{'op': 'in', 'field': 'id', 'value': blok}], VELDEN, 200)
+            except ApiFout as e:
+                log.info("To-do's door mij (ids): %s", e)
+    door = [t for t in door if t.get('assignedToResourceID') != ik['id']]
     alles = _verrijk(at, voor + door)
+    for x in alles:
+        if not x['byName'] and x['for'] != ik['id']:
+            x['byName'] = ik['name']
     mijn = [x for x in alles if x['for'] == ik['id']]
     return {'mine': sorted(mijn, key=lambda x: x['start']), 'byMe': sorted([x for x in alles if x['for'] != ik['id']], key=lambda x: x['created'], reverse=True),
             'me': ik['name']}
@@ -280,6 +325,10 @@ def todo_nieuw(c: Ctx, b: dict) -> dict:
     if not tid:
         raise ApiFout('Autotask gaf geen nummer terug voor de to-do.')
     _CACHE.pop('mijn', None)
+    try:
+        _gemaakt_bewaar(ik['id'], int(tid))
+    except Exception as e:  # noqa: BLE001
+        log.info('To-do bijhouden voor de maker: %s', e)
     c.L(f"To-do voor {ontvanger['name']}: {kop}.")
 
     # e-mail aan de ontvanger (niet als je hem voor jezelf maakt)

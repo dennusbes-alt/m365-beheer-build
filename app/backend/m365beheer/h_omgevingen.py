@@ -281,6 +281,20 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
                      'DisplayName': weergave, 'ChangeAtLogon': 'true'})
     _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}{('@' + s['domain']) if s.get('domain') else ''} (kopie van {tpl}) op {s.get('deviceName')}",
                          'door': wie, 'notitie': False}
+    if b.get('ticketId'):
+        try:
+            from .h_afvinklijst import _intern
+            at = A._at()
+            dom = s.get('domain') or ''
+            regels = ['Inloggegevens serveraccount (intern; kopieer dit naar de klant):', '', f'Naam: {weergave}',
+                      f"Gebruikersnaam: {sam}" + (f" (of {sam}@{dom})" if dom else ''), f'Tijdelijk wachtwoord: {pw}',
+                      'Bij de eerste aanmelding moet het wachtwoord worden gewijzigd.', '',
+                      f"Aanmelden op de computers in het domein{(' ' + dom) if dom else ''}. Het account wordt aangemaakt via Datto RMM op {s.get('deviceName')} "
+                      f"als kopie van {tpl}; of het gelukt is staat in de volgende notitie."]
+            vis = _intern(at)
+            A._notitie(at, int(b['ticketId']), f'Inloggegevens serveraccount: {weergave}', '\n'.join(regels), {**A._instellingen(), **({'publish': vis} if vis else {})})
+        except Exception as e:  # noqa: BLE001 - nooit het wachtwoord loggen
+            log.info('Inloggegevens serveraccount als notitie: %s', type(e).__name__)
     c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
     return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server'}
 
@@ -413,11 +427,24 @@ def omg_job(c: Ctx, b: dict) -> dict:
         if klaar and info.get('ticketId') and not info.get('notitie'):
             info['notitie'] = True
             gelukt = r['ok'] is not False
-            _notitie(info['ticketId'], f"{'Gelukt' if gelukt else 'Mislukt'}: {info['wat']}"[:250],
-                     f"Datto RMM-job {'gelukt' if gelukt else 'mislukt'} ({datetime.now():%d-%m-%Y %H:%M}), gestart door {info.get('door') or 'Justdata beheer'}: {info['wat']}."
-                     + (f"\n\nUitvoer:\n{_zonder_geheim(r['output'])[-2500:]}" if r['output'] else ''))
+            uitkomst = _leesbaar(_zonder_geheim(r['output']))
+            _notitie(info['ticketId'], (info['wat'] if gelukt else f"Niet gelukt: {info['wat']}")[:250],
+                     (f"{info['wat']}." if gelukt else f"Dit is niet gelukt: {info['wat']}.")
+                     + f"\nUitgevoerd op de computer via Datto RMM door {info.get('door') or 'Justdata beheer'} op {datetime.now():%d-%m-%Y} om {datetime.now():%H:%M}."
+                     + (f"\n\nWat er is gebeurd:\n{uitkomst[-2500:]}" if uitkomst else ''))
         uit.append({'uid': j['uid'], **r, 'output': _zonder_geheim(r['output']), 'done': klaar})
     return {'jobs': uit}
+
+
+def _leesbaar(t: str) -> str:
+    """Uitvoer van een Datto-script voor de tijdlijn: zonder technische regels (KLAAR, [stderr], Datto-metadata, None)."""
+    uit = []
+    for r in str(t or '').splitlines():
+        x = r.strip()
+        if not x or x in ('KLAAR', '[stderr]', 'None') or x.startswith("{'componentUid'") or x.startswith('{"componentUid"') or "'stdData'" in x:
+            continue
+        uit.append('- ' + x[5:].strip() if x.startswith('FOUT:') else '- ' + x)
+    return '\n'.join(uit)
 
 
 def _zonder_geheim(t: str) -> str:

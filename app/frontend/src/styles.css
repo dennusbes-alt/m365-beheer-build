@@ -772,3 +772,30 @@ th.r, td.r { text-align: right }
 .cols > *, .cols2 > *, .card { min-width: 0 }
 .card { overflow-wrap: anywhere }
 main.main img, main.main video { max-width: 100% }
+
+/* ---------- 2.63: tabbladen op een rij over de hele breedte, minder hoog; laden = draaiend Justdata-logo ---------- */
+.klanten.tabkop.breed { max-width: none; padding: 8px 24px 0 }
+.klanten.tabkop + .klanten { padding-top: 14px }
+.gtabs { flex-wrap: wrap; row-gap: 6px }
+.gtab-groep { padding: 0 6px 0 0; margin-right: 6px }
+.gtab-naam { font-size: 9.5px; padding: 0 9px 0; line-height: 1.3 }
+.gtab-rij { gap: 0 }
+.gtab-rij button { padding: 4px 9px 7px; font-size: 14px; gap: 6px }
+.spin { width: 26px; height: 26px; border: 0; border-radius: 0; background: url('./assets/icoon.png') center / contain no-repeat; animation: rot 1.1s linear infinite }
+.spin.lg { width: 44px; height: 44px; border-width: 0 }
+.ververst .spin { width: 14px; height: 14px; border-width: 0 }
+
+/* Mijn dag en klantdashboard: lange lijsten scrollen binnen hun kaart, zodat de rest van het scherm zonder scrollen zichtbaar is */
+.db-body { max-height: max(240px, calc(100vh - 470px)); overflow-y: auto; margin-right: -6px; padding-right: 6px; overscroll-behavior: contain }
+/* Timesheet: blokken klikbaar (geen 'pak'-handje), korte blokken tonen tijd + ticketnummer; vensterknoppen breken af in plaats van buiten beeld */
+.ts-blok { cursor: pointer; padding: 1px 7px 4px }
+.ts-blok-t { line-height: 16px }
+.ts-blok.sleept { cursor: grabbing }
+.modal .foot { flex-wrap: wrap }
+.ts-ref { background: #fff; color: var(--navy); text-decoration: none; line-height: 14px; padding: 0 6px }
+.ts-ref:hover { background: var(--acl, #e6f6fd) }
+
+/* Management: periodekeuze per onderdeel */
+.mg-periode { display: inline-flex; border: 1px solid var(--bd); border-radius: 8px; overflow: hidden }
+.mg-periode button { border: 0; background: #fff; padding: 4px 10px; font-weight: 700; font-size: 12.5px; color: var(--mu); cursor: pointer }
+.mg-periode button.aan { background: var(--cy); color: #fff }

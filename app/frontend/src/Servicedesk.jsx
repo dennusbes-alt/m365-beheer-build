@@ -33,8 +33,9 @@ export default function Servicedesk() {
   const setTab = (t) => { setTabState(t); try { localStorage.setItem('sd.tab', t); } catch { /* geen opslag */ } };
   const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
   useEffect(() => { laad(); }, []);
-  const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien
-  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKd((r.dashboards || []).length > 0 || !!r.canEdit)).catch(() => {}); }, []);   // directie: ook zonder dashboard (om in te richten)
+  const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien: false of de naam voor het tabblad
+  useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => { const l = r.dashboards || [];   // een dashboard: het tabblad heet zoals de klant (bijv. de organisatie zelf)
+    setKd(l.length === 1 ? l[0].name : l.length > 1 ? 'Klantdashboards' : r.canEdit ? 'Klantdashboard' : false); }).catch(() => {}); }, []);   // directie: ook zonder dashboard (om in te richten)
   // Vanuit een melding: naar een tabblad (en eventueel een ticket) springen, ook als de servicedesk al open is
   const [gen, setGen] = useState(0);
   useEffect(() => {
@@ -49,7 +50,7 @@ export default function Servicedesk() {
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
     ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
-    ...(kd ? [['klant', 'Klantdashboard', LayoutDashboard]] : []),
+    ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
   const standaard = rol.niveau === 'l2' ? 'l2' : rol.ingericht ? 'l1' : 'nieuw';

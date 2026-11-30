@@ -20,6 +20,7 @@ from .clients import ApiFout
 from .context import API, Ctx, api
 
 log = logging.getLogger('m365beheer')
+_KLANTLIJST: dict = {}   # alle actieve Autotask-klanten voor de kwartaalrapportage (30 min)
 
 MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 DAGEN = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag']
@@ -357,12 +358,23 @@ def mg_kwartalen(c: Ctx, b: dict) -> dict:
         r = at.query('Companies', [{'op': 'contains', 'field': 'companyName', 'value': q}, {'op': 'eq', 'field': 'isActive', 'value': True}],
                      ['id', 'companyName'], 25)
         bedrijven = [{'id': x['id'], 'name': x.get('companyName') or ''} for x in r]
-    else:
-        gezien: dict = {}
-        for v in A._klanten().values():
-            if v.get('companyId') is not None:
-                gezien.setdefault(int(v['companyId']), {'id': int(v['companyId']), 'name': v.get('name') or v.get('tenant') or f"Bedrijf {v['companyId']}"})
-        bedrijven = sorted(gezien.values(), key=lambda x: x['name'].lower())
+    else:   # alle actieve klanten in Autotask (soort Customer), niet alleen die aan een Microsoft 365-tenant gekoppeld zijn; 30 min onthouden
+        import time as _t
+        oud = _KLANTLIJST.get('l')
+        if oud and _t.time() - oud[0] < 1800:
+            bedrijven = oud[1]
+        else:
+            at = A._at()
+            klant = [p['value'] for p in at.picklists('Companies').get('companyType', []) if re.search(r'customer|klant', str(p.get('label') or ''), re.I)]
+            flt = [{'op': 'eq', 'field': 'isActive', 'value': True}] + ([{'op': 'in', 'field': 'companyType', 'value': klant}] if klant else [])
+            intern = int(A._instellingen().get('internCompanyID') or 0)
+            r = at.query('Companies', flt, ['id', 'companyName'], 3000, 3000)
+            gezien = {int(x['id']): {'id': int(x['id']), 'name': x.get('companyName') or ''} for x in r if int(x['id']) != intern and x.get('companyName')}
+            for v in A._klanten().values():   # gekoppelde klanten altijd erbij (ook als het soort afwijkt)
+                if v.get('companyId') is not None and int(v['companyId']) != intern:
+                    gezien.setdefault(int(v['companyId']), {'id': int(v['companyId']), 'name': v.get('name') or v.get('tenant') or f"Bedrijf {v['companyId']}"})
+            bedrijven = sorted(gezien.values(), key=lambda x: x['name'].lower())
+            _KLANTLIJST['l'] = (_t.time(), bedrijven)
     return {'configured': True, 'quarters': kwartalen(), 'companies': bedrijven}
 
 

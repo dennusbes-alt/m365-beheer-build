@@ -16,7 +16,7 @@ const openBron = (e) => {
   else if (e.kind === 'taak' && e.projectId) { doorgeven.project = e.projectId; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: e.projectId } })); }
 };
 
-const PX = 56;            // pixels per uur
+const PX = 72;            // pixels per uur (15 min = 18 px: tijd en ticketnummer blijven leesbaar en klikbaar)
 const KW = PX / 4;        // pixels per kwartier
 const DAGNAAM = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
 const KLEUR = { ticket: 'var(--hd)', taak: 'var(--navy)', algemeen: '#7a8796' };
@@ -244,7 +244,7 @@ function Raster({ dagen, vanUur, totUur, entries, onDrop, onWijzig, onBewerk }) 
             return (
               <div key={e.id} className={'ts-blok' + (sleep && sleep.id === e.id ? ' sleept' : '') + (e.locked ? ' slot' : '')}
                 style={{ top, height: h, background: KLEUR[e.kind] }} onPointerDown={(ev) => begin(ev, e, 'schuif')}
-                title={`${hhmm(vs)}-${hhmm(ve)} · ${e.title}${e.company ? ' · ' + e.company : ''}${e.notes ? '\n' + e.notes : ''}`}>
+                title={`${hhmm(vs)}-${hhmm(ve)} · ${e.title}${e.company ? ' · ' + e.company : ''}${e.notes ? '\n' + e.notes : ''}\n\nKlik: tijd aanpassen · klik op het nummer: ${e.kind === 'taak' ? 'project' : 'ticket'} openen · slepen: verschuiven`}>
                 <div className="ts-blok-t">{e.locked && <Lock size={11} />}<b>{hhmm(vs)}-{hhmm(ve)}</b> {e.ref && ((e.kind === 'ticket' && e.refId) || (e.kind === 'taak' && e.projectId)
                   ? <button type="button" className="ts-ref" onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); openBron(e); }} title={e.kind === 'ticket' ? 'Ticket openen' : 'Project openen'}>{e.ref}</button>
                   : <span>{e.ref}</span>)}</div>

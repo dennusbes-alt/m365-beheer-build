@@ -96,7 +96,9 @@ def producten(at, vers: bool = False) -> list[dict]:
     r = at.query('Products', [{'op': 'eq', 'field': 'isActive', 'value': True}], VELDEN, 3000, 3000)
     uit = [{'id': p['id'], 'brand': p.get('manufacturerName') or '', 'name': p.get('name') or '', 'model': p.get('manufacturerProductName') or '',
             'sku': p.get('sKU') or '', 'cost': float(p.get('unitCost') or 0), 'price': float(p.get('unitPrice') or 0),
-            'description': p.get('description') or ''} for p in r]
+            'description': p.get('description') or ''} for p in r
+           # systeemproducten van Autotask ('Equipment', 'None', zonder merk/prijs) zijn niet te verwijderen en voor niemand nuttig: niet tonen
+           if not (str(p.get('name') or '').strip().lower() in ('equipment', 'none', '') and not p.get('manufacturerName') and not p.get('unitPrice'))]
     uit.sort(key=lambda p: (p['brand'].lower(), p['name'].lower()))
     _CACHE['prod'] = (time.time(), uit)
     return uit

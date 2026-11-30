@@ -95,8 +95,7 @@ function Blok({ titel, icon: I, lijst, rij, leeg, uitleg }) {
     <div className="card db-blok">
       <div className="db-kop"><I size={17} /><b>{titel}</b><Chip k="mu">{lijst.length}</Chip></div>
       {uitleg && <div className="hint" style={{ margin: '0 0 6px' }}>{uitleg}</div>}
-      {lijst.length ? lijst.slice(0, 40).map(rij) : <div className="hint">{leeg}</div>}
-      {lijst.length > 40 && <div className="hint">+ {lijst.length - 40} meer</div>}
+      {lijst.length ? <div className="db-body">{lijst.map(rij)}</div> : <div className="hint">{leeg}</div>}
     </div>);
 }
 

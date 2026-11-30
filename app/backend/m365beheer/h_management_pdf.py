@@ -511,3 +511,94 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
           'aangemeld (alleen betaalde licenties). Doorlooptijd = tijd tussen aanmaken en afronden van een ticket. Facturabel = uren die niet als '
           'niet-facturabel zijn geregistreerd.', 8.5, GRIJS, h=4.4)
     return bytes(p.output())
+
+
+def maak_deel_pdf(titel: str, sub: str, staven: list, eenheid: str, koppen: list, rijen: list, door: str = '') -> bytes:
+    """Een los onderdeel van Management als nette PDF: kop in huisstijl, staafdiagram (optioneel) en tabel."""
+    from fpdf import FPDF
+    nu = datetime.now()
+
+    class Deel(FPDF):
+        def footer(self):
+            self.set_y(-13)
+            self.set_draw_color(*RAND)
+            self.line(20, self.get_y() - 1, 190, self.get_y() - 1)
+            self.set_font('Lato', '', 8)
+            self.set_text_color(*GRIJS)
+            self.cell(85, 6, f'Justdata  |  {titel}  |  vertrouwelijk')
+            self.cell(85, 6, f'{_nl_datum(nu)}  |  Pagina {self.page_no()} van {{nb}}', align='R')
+
+    p = Deel(format='A4')
+    p.set_auto_page_break(True, margin=18)
+    p.set_margins(20, 18, 20)
+    for stijl, bestand in (('', 'Regular'), ('B', 'Bold'), ('I', 'Regular'), ('BI', 'Bold')):
+        p.add_font('Lato', stijl, str(MAP / f'Lato-{bestand}.ttf'))
+    p.add_font('LatoBlack', '', str(MAP / 'Lato-Black.ttf'))
+    p.alias_nb_pages()
+    p.add_page()
+    B = p.epw
+    p.set_fill_color(*NAVY)
+    p.rect(0, 0, 210, 34, 'F')
+    try:
+        p.image(str(MAP / 'logo.png'), 20, 9, h=14)
+    except Exception:  # noqa: BLE001
+        pass
+    p.set_xy(20, 40)
+    p.set_font('LatoBlack', '', 20)
+    p.set_text_color(*NAVY)
+    p.multi_cell(B, 9, titel, new_x='LMARGIN', new_y='NEXT')
+    p.set_font('Lato', '', 10)
+    p.set_text_color(*GRIJS)
+    p.multi_cell(B, 5.5, (sub + '  |  ' if sub else '') + f"opgesteld {_nl_datum(nu)}" + (f' door {door}' if door else ''), new_x='LMARGIN', new_y='NEXT')
+    p.ln(6)
+    waarden = [(str(l), float(v or 0)) for l, v in staven if v is not None][:15]
+    if waarden:
+        hoogste = max(v for _, v in waarden) or 1
+        lw, bw = 60, B - 60 - 22
+        for l, v in waarden:
+            if p.get_y() + 8 > p.h - 20:
+                p.add_page()
+            y = p.get_y()
+            p.set_font('Lato', '', 9)
+            p.set_text_color(*LEI)
+            s = l
+            while p.get_string_width(s) > lw - 3 and len(s) > 3:
+                s = s[:-2]
+            p.cell(lw, 6, s if s == l else s[:-1] + '…')
+            p.set_fill_color(*LICHT)
+            p.rect(20 + lw, y + 1.2, bw, 3.8, 'F')
+            p.set_fill_color(*BLAUW)
+            p.rect(20 + lw, y + 1.2, max(0.6, bw * v / hoogste), 3.8, 'F')
+            p.set_xy(20 + lw + bw, y)
+            p.set_font('Lato', 'B', 9)
+            p.cell(22, 6, f"{_nl(v, 1 if v % 1 else 0)}{eenheid}", align='R', new_x='LMARGIN', new_y='NEXT')
+            p.ln(1.5)
+        p.ln(5)
+    if koppen and rijen:
+        n = len(koppen)
+        eerste = 0.34 if n > 2 else 0.6
+        fr = [eerste] + [(1 - eerste) / (n - 1)] * (n - 1) if n > 1 else [1.0]
+        ws = [B * f for f in fr]
+
+        def kopregel():
+            p.set_font('Lato', 'B', 8.5)
+            p.set_fill_color(*NAVY)
+            p.set_text_color(*WIT)
+            for (t, al), w in zip(koppen, ws):
+                p.cell(w, 7, ('  ' + str(t)) if al != 'R' else str(t) + '  ', fill=True, align='R' if al == 'R' else 'L')
+            p.ln(7)
+        kopregel()
+        for i, r in enumerate(rijen):
+            if p.get_y() + 6.5 > p.h - 20:
+                p.add_page()
+                kopregel()
+            p.set_fill_color(*(LICHT if i % 2 else WIT))
+            p.set_text_color(*LEI)
+            p.set_font('Lato', '', 8.5)
+            for (t, al), w, v in zip(koppen, ws, r):
+                s = str(v if v is not None else '')
+                while p.get_string_width(s) > w - 4 and len(s) > 3:
+                    s = s[:-2]
+                p.cell(w, 6.5, ('  ' + s) if al != 'R' else s + '  ', fill=True, align='R' if al == 'R' else 'L')
+            p.ln(6.5)
+    return bytes(p.output())
