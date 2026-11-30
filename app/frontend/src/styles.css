@@ -1083,4 +1083,11 @@ th.sorteer:hover { color: var(--hd) }
 .tv-reg { flex-wrap: wrap; row-gap: 6px }
 .klok-knop.weg { background: none; color: var(--mu); min-width: 20px; padding: 0 2px }
 .klok-knop.weg:hover { color: var(--rd); background: #fdecea }
+/* v2.72.1: dashboardkaarten weer leesbaar: titel en klant over de volle breedte, snelle acties klein op een eigen regel */
+.qd-mini { grid-template-columns: minmax(0, 1fr) !important; row-gap: 2px }
+.qd-mini .qd-mini-t, .qd-mini .hint { grid-column: 1 !important; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.qd-mini .qd-mini-knop { grid-column: 1 !important; grid-row: auto !important; justify-content: flex-end; margin-top: 2px }
+.qd-mini .qd-mini-knop .snelacties { flex-wrap: nowrap; gap: 4px }
+.qd-mini .qd-mini-knop .btn.s { padding: 3px 8px; font-size: 12px; min-height: 0 }
+.qd-mini .qd-mini-knop .btn.s svg { width: 12px; height: 12px }
 
