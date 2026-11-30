@@ -137,7 +137,7 @@ function Registratie({ s, t, id, zet, boek }) {
     <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={keuze} onChange={kies} compact /></span></div>;
   return (
     <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
-      {klok}<b>Registratie loopt</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
+      {klok}<b>Automatische registratie</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> (per kwartier) {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
       {s.warning && <span style={{ color: 'var(--or)' }}> · {s.warning}</span>}
       <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
       <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={s.niveau || keuze} onChange={kies} compact /></span>

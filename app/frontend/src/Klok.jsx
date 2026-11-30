@@ -62,12 +62,11 @@ export function TijdKlok({ soort = 'ticket', id, label = '', extra = {}, sessie 
   const x = STAND[k];
   const loopt = !!x?.klok.running;
   useTik(true);
-  let sec = seconden(k);
-  const viaRegistratie = sec == null && sessie?.startTs;
-  if (viaRegistratie) sec = Date.now() / 1000 - sessie.startTs;
+  const sec = seconden(k);
+  const viaRegistratie = sec == null && !!sessie;   // geen timer: niets laten tikken (de registratie staat ernaast, per kwartier)
   return (
-    <span className={`klok${loopt ? ' loopt' : x ? ' pauze' : viaRegistratie ? ' reg' : ''}`}>
-      <span className="klok-tijd" title={loopt ? 'Timer loopt' : x ? 'Timer staat op pauze' : viaRegistratie ? `Registratie loopt sinds ${sessie.start}` : 'Nog geen timer'}>{fmtKlok(sec || 0)}</span>
+    <span className={`klok${loopt ? ' loopt' : x ? ' pauze' : ' uit'}`}>
+      <span className="klok-tijd" title={loopt ? 'Timer loopt' : x ? 'Timer staat op pauze' : 'Timer staat uit: klik op de groene knop om te starten'}>{fmtKlok(sec || 0)}</span>
       {loopt
         ? <button type="button" className="klok-knop pauze" onClick={() => klokActie(soort, id, 'pauze')} title="Pauzeren (tijd staat stil, later hervatten)"><Pause size={13} /></button>
         : <button type="button" className="klok-knop start" onClick={() => klokActie(soort, id, 'start', { label, ...extra })} title={x ? 'Hervatten' : 'Tijd registreren starten'}><Play size={13} /></button>}

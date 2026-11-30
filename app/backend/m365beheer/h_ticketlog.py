@@ -419,7 +419,7 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
 KOPPEL = ('bd.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.')
-NIET_KOPPELEN = ('rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+NIET_KOPPELEN = ('sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys')
 
 
@@ -433,6 +433,9 @@ def koppel_actie(naam: str, b: dict, regels: list[str]) -> None:
     if not t or naam in ACTIES or not naam.startswith(KOPPEL) or naam.startswith(NIET_KOPPELEN):
         return
     if any(b.get(k) for k in ('ticketId', 'ticket_id')):   # actie heeft al een eigen ticket
+        return
+    # servicedeskacties op een of meer tickets (id/ids/items) horen bij die tickets zelf, nooit bij het gekoppelde ticket
+    if naam.startswith(('sd.', 'tl.', 'lic.', 'sc.')) and (b.get('id') or b.get('ids') or b.get('items')):
         return
     tekst = _log(regels)
     if tekst:

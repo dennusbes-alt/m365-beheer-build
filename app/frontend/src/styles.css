@@ -1090,4 +1090,5 @@ th.sorteer:hover { color: var(--hd) }
 .qd-mini .qd-mini-knop .snelacties { flex-wrap: nowrap; gap: 4px }
 .qd-mini .qd-mini-knop .btn.s { padding: 3px 8px; font-size: 12px; min-height: 0 }
 .qd-mini .qd-mini-knop .btn.s svg { width: 12px; height: 12px }
+.klok.uit .klok-tijd { color: #9aa7b3 }
 
