@@ -1,0 +1,31 @@
+// Level 2-medewerkers kunnen twee petten op hebben: werk tegen het Level 1-tarief (bijv. een wachtwoord resetten als niemand anders
+// beschikbaar is) of tegen het Level 2-tarief. Alleen zichtbaar voor medewerkers met de rol Level 2 in Autotask (at.niveau).
+import { useEffect, useState } from 'react';
+import { api } from './api.js';
+
+let _n = null; let _p = null;
+export function useNiveau() {
+  const [n, setN] = useState(_n);
+  useEffect(() => {
+    if (_n) return;
+    _p = _p || api('at.niveau', {}, { quiet: true, achter: true }).then((r) => { _n = r; return r; }).catch(() => { _n = { l2: false }; return _n; });
+    _p.then(setN);
+  }, []);
+  return n;
+}
+
+const eur = (v) => (v ? ` · € ${Number(v).toFixed(0)}/u` : '');
+
+// value: 'l1' | 'l2' | '' (= gewone rol, voor Level 2 = Level 2)
+export function NiveauKeuze({ value, onChange, compact = false, uitleg = true }) {
+  const n = useNiveau();
+  if (!n || !n.l2) return null;
+  const v = value || 'l2';
+  return (
+    <span className={`niv${compact ? ' k' : ''}`} title="Level 2 kan ook Level 1-werk doen (bijv. een wachtwoord resetten als niemand anders beschikbaar is): dan boek je tegen het Level 1-tarief.">
+      {!compact && <span className="hint" style={{ margin: 0 }}>Boeken als</span>}
+      <button type="button" className={v === 'l1' ? 'on' : ''} onClick={() => onChange('l1')} disabled={!n.canL1}>Level 1{eur(n.rateL1)}</button>
+      <button type="button" className={v === 'l2' ? 'on' : ''} onClick={() => onChange('l2')}>Level 2{eur(n.rateL2)}</button>
+      {uitleg && !n.canL1 && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}>(rol {n.l1} ontbreekt bij jou in Autotask)</span>}
+    </span>);
+}

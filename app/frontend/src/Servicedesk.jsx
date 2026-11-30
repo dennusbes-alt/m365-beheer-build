@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
+import { NiveauKeuze } from './Niveau.jsx';
 import { startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
@@ -437,6 +438,7 @@ export function Advies({ a, opnieuw, t }) {
 
 export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
   const [min, setMin] = useState(sessie?.minutes || 15);
+  const [niveau, setNiveau] = useState(sessie?.niveau || '');
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
   const [informeer, setInformeer] = useState(false);   // ticketcontact per e-mail informeren (komt ook als notitie op het ticket)
@@ -460,6 +462,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
         {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
         <input type="number" min={1} max={600} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
       </div>
+      <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <label className="f">Wat heb je gedaan?{vrij ? ' (optioneel)' : ''}</label>
       <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
         placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus />
@@ -477,7 +480,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
         {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
       </select>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim() })}>Boeken</button></div>
+        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null })}>Boeken</button></div>
     </>);
 }
 
@@ -528,6 +531,7 @@ function Afronden({ tickets, close }) {
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
   const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 600);
+  const [niveau, setNiveau] = useState('');
   return (
     <>
       <h3>{tickets.length === 1 ? `Ticket afronden · ${tickets[0].number}` : `${tickets.length} tickets afronden`}</h3>
@@ -553,8 +557,9 @@ function Afronden({ tickets, close }) {
             </div>
           </div>))}
       </div>
+      <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map((x) => ({ ...x, text: x.text.trim() })))}>
+        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map((x) => ({ ...x, text: x.text.trim(), niveau: niveau || null })))}>
           {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button></div>
     </>);
 }

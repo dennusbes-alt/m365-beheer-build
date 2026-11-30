@@ -962,3 +962,11 @@ td { border-bottom-color: #e8eff4 }
 .db-kop { padding-bottom: 8px; border-bottom: 1px solid #e6eef4; margin-bottom: 8px }
 .db-kop > svg:first-child { color: var(--hd) }
 .gtab-rij button.on { background: linear-gradient(180deg, rgba(0, 174, 239, .1), transparent) }
+
+/* v2.69: Level 1 / Level 2 kiezen bij tijd (Level 2-medewerkers) */
+.niv { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap }
+.niv button { border: 1px solid #cfe0ea; background: #fff; color: var(--navy); border-radius: 99px; padding: 4px 11px; font-weight: 700; font-size: 12.5px; cursor: pointer }
+.niv button.on { background: linear-gradient(135deg, #10b6f2, var(--hd)); color: #fff; border-color: transparent }
+.niv button:disabled { opacity: .45; cursor: not-allowed }
+.niv.k button { padding: 2px 9px; font-size: 12px }
+

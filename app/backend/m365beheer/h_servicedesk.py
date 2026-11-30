@@ -371,7 +371,7 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         try:
             t = _ticket(at, x['id'])
             tekst = str(x['text']).strip()
-            _handmatig(at, t, ik, int(x['minutes']), tekst, inst)
+            _handmatig(at, t, ik, int(x['minutes']), tekst, inst, x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None)
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
             return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end']}
         except ApiFout as e:
@@ -400,8 +400,9 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
-    samen = _handmatig(at, t, ik, minuten, tekst, inst)
-    gedaan = [f'{minuten} minuten geboekt' + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
+    niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
+    samen = _handmatig(at, t, ik, minuten, tekst, inst, niv)
+    gedaan = [f'{minuten} minuten geboekt' + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
     if b.get('note'):
         A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst)
         gedaan.append('notitie toegevoegd')
@@ -415,7 +416,7 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     return {'done': gedaan}
 
 
-def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict) -> int:
+def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None) -> int:
     """Handmatige tijdregel. Loopt er een ticketregistratie (acties in de app), dan wordt die opgenomen: één tijdregel vanaf het
     begin van de sessie, met jouw omschrijving + de acties. Nooit dubbel. Geeft de minuten van de opgenomen sessie terug (0 = geen)."""
     from . import h_autotask as A
@@ -430,8 +431,13 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict) -> i
         tekst = f"{tekst}\n\n{s['text']}"
     elif s and s.get('after'):   # app-tijdregel bleef staan: de handmatige begint erna
         start = s['after']
+    if not niveau and s and s.get('niveau'):   # bijv. een sessie met licentiewerk: Level 1
+        niveau = s['niveau']
+    if not niveau:   # gekozen in de registratiebalk voordat er een sessie liep
+        from .h_ticketlog import _NIVEAU_KEUZE
+        niveau = _NIVEAU_KEUZE.get(str(int(t['id'])))
     A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
-                 tekst[:31000], inst, start=start)
+                 tekst[:31000], inst, start=start, niveau=niveau)
     return int(s['minutes']) if s and s.get('start') else 0
 
 

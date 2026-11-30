@@ -2883,3 +2883,7 @@ API['omg.adusers'] = _mock_adusers
 API['omg.lijst'] = lambda c, b: {'server': ['101'], 'install': [], 'adComponent': True,
                                  'detail': {'101': {'domain': 'korenaar.local', 'template': '', 'dc': 'KOR-DC01', 'sync': False, 'auto': True, 'reason': 'server met DC in de naam',
                                                     'install': [], 'installLabel': 'Computerinstallatie'}}}
+
+# ---------- v2.69: Level 1 / Level 2 (testmodus: de testbeheerder heeft de rol Level 2 en ook Level 1) ----------
+API['at.niveau'] = lambda c, b: {'l2': True, 'canL1': True, 'l1': 'Level I Support', 'l2Name': 'Level II Support', 'rateL1': 85, 'rateL2': 110}
+

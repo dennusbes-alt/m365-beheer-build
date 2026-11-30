@@ -24,6 +24,7 @@ import { openBedrijf } from './store.jsx';
 import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
+import { NiveauKeuze } from './Niveau.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
@@ -74,7 +75,7 @@ export default function TicketVenster({ id, vers, onClose }) {
           <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn>
         </div>
       </div>
-      <Registratie s={d.session} />
+      <Registratie s={d.session} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} />
       <div className="tv-body">
         <div className="tv-links">
           <LicentieKaart t={tk} l={t.license} omg={omg} />
@@ -100,13 +101,22 @@ function LicChip({ l }) {
 }
 
 // Lopende registratie: wat er in dit ticket wordt geboekt
-function Registratie({ s }) {
+function Registratie({ s, id, zet }) {
   const [uit, setUit] = useState(false);
-  if (!s) return <div className="tv-reg"><Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam.</div>;
+  const [keuze, setKeuze] = useState('');
+  const kies = async (v) => {
+    setKeuze(v);
+    const r = await act('tl.niveau', { id, niveau: v }, { quiet: true, nobusy: true });
+    if (r) { if (r.session) zet(r.session); toast(`Deze registratie wordt geboekt als ${v === 'l1' ? 'Level 1' : 'Level 2'}.`, 'g'); }
+  };
+  if (!s) return <div className="tv-reg"><Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam.
+    <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={keuze} onChange={kies} compact /></span></div>;
   return (
     <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
       <Clock size={14} /> <b>Registratie loopt</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
+      {s.warning && <span style={{ color: 'var(--or)' }}> · {s.warning}</span>}
       <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
+      <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={s.niveau || keuze} onChange={kies} compact /></span>
       {uit && <ul>{s.items.map((x, i) => <li key={i}><b>{x.at}</b> {x.text}</li>)}</ul>}
     </div>);
 }

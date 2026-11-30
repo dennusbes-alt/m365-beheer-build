@@ -82,14 +82,14 @@ def stand(tid) -> dict | None:
             return None
         return {'start': datetime.fromtimestamp(s['start']).strftime('%H:%M'), 'minutes': minuten(s), 'count': len(s['items']),
                 'items': [{'at': datetime.fromtimestamp(i['t']).strftime('%H:%M'), 'text': i['tekst']} for i in s['items']],
-                'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or ''}
+                'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or '', 'niveau': s.get('niveau') or '', 'warning': s.get('let') or ''}
 
 
 def geopend(tid) -> None:
     _OPEN[str(tid)] = time.time()
 
 
-def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False, soort: str = 'ticket') -> None:
+def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False, soort: str = 'ticket', niveau: str | None = None) -> None:
     """Actie toevoegen aan de sessie van dit ticket (of projecttaak: soort 'taak') en de tijdregel in Autotask bijwerken
     (op de achtergrond, of direct met wacht)."""
     if not tid or not tekst:
@@ -109,6 +109,10 @@ def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False,
             s = _S[k] = {'tid': k, 'nid': int(tid), 'soort': soort, 'nummer': nummer, 'start': begin, 'last': nu, 'items': [], 'tijd': None, 'dirty': True, 'fout': ''}
         if nummer:
             s['nummer'] = nummer
+        if niveau and not s.get('niveauVast'):   # licentiewerk: Level 1 (tenzij de medewerker zelf een niveau koos)
+            s['niveau'] = niveau
+        elif not s.get('niveau') and _NIVEAU_KEUZE.get(k):
+            s['niveau'] = _NIVEAU_KEUZE[k]
         laatste = s['items'][-1] if s['items'] else None
         if not (laatste and laatste['tekst'] == tekst and nu - laatste['t'] < 5):   # dubbele melding van dezelfde klik
             s['items'].append({'t': nu, 'tekst': tekst[:1500], 'est': est})
@@ -152,7 +156,16 @@ def _flush(s: dict) -> None:
                     s['nummer'] = s.get('nummer') or tk.get('ticketNumber') or ''
                 except ApiFout:
                     pass
-            s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start)
+            try:
+                s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start, niveau=s.get('niveau'))
+                s['let'] = ''
+            except ApiFout as e:
+                if not s.get('niveau') or 'Level 1' not in str(e) or s.get('niveauVast'):
+                    raise
+                # automatisch Level 1 (licentiewerk) lukt niet: toch boeken met de gewone rol, met een duidelijke melding
+                s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start)
+                s['let'] = str(e)[:300]
+                log.info('Ticketregistratie %s: Level 1 niet mogelijk, gewone rol gebruikt: %s', s.get('nummer') or s['tid'], e)
             s['fout'] = ''
             log.info('Ticketregistratie %s: %d actie(s), %d min', s.get('nummer') or s['tid'], len(s['items']), mins)
         except Exception as e:
@@ -193,7 +206,7 @@ def opnemen(tid) -> dict | None:
                         'minutes': 0, 'text': '', 'kept': True}
     _bewaar()
     regels = '\n'.join(f"- {datetime.fromtimestamp(i['t']):%H:%M} {i['tekst']}" for i in s['items'])
-    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Acties in Justdata beheer:\n' + regels}
+    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Acties in Justdata beheer:\n' + regels, 'niveau': s.get('niveau') or ''}
 
 
 def loskoppelen(tid, time_id) -> None:
@@ -353,9 +366,29 @@ def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
         try:
             if alleen_lopend and not stand(int(i)):
                 continue
-            voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''))
+            # licenties aanschaffen/opzeggen is geen specialistisch werk: altijd het Level 1-tarief
+            voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''), niveau='l1' if naam.startswith('lic.') else None)
         except (TypeError, ValueError):
             continue
+
+
+_NIVEAU_KEUZE: dict = {}   # ticket -> 'l1'/'l2' zoals de medewerker het koos (ook als er nog geen sessie loopt)
+
+
+@api('tl.niveau')
+def tl_niveau(c: Ctx, b: dict) -> dict:
+    """{id, niveau: 'l1'|'l2'}: de lopende registratie van dit ticket boeken als Level 1 of Level 2 (Level 2-medewerkers)."""
+    _zet_auth(c)
+    niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
+    k = str(int(b['id']))
+    _NIVEAU_KEUZE[k] = niv
+    with _lk:
+        s = _S.get(k)
+        if s:
+            s['niveau'], s['niveauVast'], s['dirty'] = niv, True, True
+    if s:
+        _flush(s)   # meteen in Autotask (fout = melding in de interface)
+    return {'session': stand(k), 'niveau': niv}
 
 
 @api('tl.open')

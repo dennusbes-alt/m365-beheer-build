@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from .clients import ApiFout

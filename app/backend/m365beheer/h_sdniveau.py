@@ -357,6 +357,7 @@ def sd_escaleren(c: Ctx, b: dict) -> dict:
     inst = A._instellingen()
     patch = {'queueID': int(i['l2Queue'])}
     rid = int(b['resourceId']) if b.get('resourceId') else None
+    rol = int(b['roleId']) if b.get('roleId') else None   # gedeelde resource: rol van de gekozen collega
 
     def een(tid):
         try:

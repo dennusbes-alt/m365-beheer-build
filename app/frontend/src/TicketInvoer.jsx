@@ -6,6 +6,7 @@ import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
+import { NiveauKeuze } from './Niveau.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -54,7 +55,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) toast(`${t.number}: ${r.done.join(', ')}.`, 'g');
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -70,7 +71,7 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
       }
       if (modus === 'afronden') {
-        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete' }] }, { msg: 'Ticket afronden in Autotask...' });
+        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null }] }, { msg: 'Ticket afronden in Autotask...' });
         if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
     } finally { setBezig(false); }
@@ -95,6 +96,7 @@ export function Invoer({ d, t, klaar, acties }) {
           {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
           <input type="number" min={1} max={600} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
           {d.session && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
+          <NiveauKeuze value={x.niveau || d.session?.niveau || ''} onChange={(v) => zet('niveau', v)} compact />
         </>}
         {modus === 'tijd' && <>
           <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={!!x.note} onChange={(e) => zet('note', e.target.checked)} /><span>ook als notitie</span></label>

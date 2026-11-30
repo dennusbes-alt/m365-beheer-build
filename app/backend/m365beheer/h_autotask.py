@@ -386,6 +386,45 @@ def wijs_ticket_toe(at, tid: int, rid: int, extra: dict | None = None, rol=None)
         met_rol(doe, eigen + [r for r in rollen_voor(at, rid, 'ticket', body.get('queueID') or t.get('queueID'))])
 
 
+# ---------------------------------------------------------------- Level 1 / Level 2 (twee petten voor Level 2-medewerkers)
+_NIV: dict = {}
+
+
+def niveau_rollen(at) -> dict:
+    """{'l1': {id, name, hourlyRate}, 'l2': {...}}: de Autotask-rollen Level 1 en Level 2 (op naam, 1 uur onthouden)."""
+    item = _NIV.get('rollen')
+    if item and time.time() - item[0] < 3600:
+        return item[1]
+    from .h_prijzen import _rollen_l1_l2
+    r = _rollen_l1_l2(at)
+    _NIV['rollen'] = (time.time(), r)
+    return r
+
+
+def niveau_van(at, rid: int) -> dict:
+    """Heeft deze medewerker de rol Level 2 (dan kan hij kiezen tussen Level 1- en Level 2-tarief) en mag hij als Level 1 boeken?"""
+    nr = niveau_rollen(at)
+    eigen = set(rollen_voor(at, int(rid), 'ticket'))
+    l1, l2 = (nr.get('l1') or {}).get('id'), (nr.get('l2') or {}).get('id')
+    return {'l2': bool(l2 and l2 in eigen), 'canL1': bool(l1 and l1 in eigen), 'l1Role': nr.get('l1'), 'l2Role': nr.get('l2')}
+
+
+def _niveau_rol(at, ik: dict, niveau) -> int | None:
+    """Rol bij het gekozen niveau, of None (= de gewone rol). Level 1 kiezen terwijl de medewerker die rol in Autotask niet heeft: duidelijke fout."""
+    if niveau not in ('l1', 'l2'):
+        return None
+    nr = niveau_rollen(at)
+    rol = (nr.get(niveau) or {}).get('id')
+    if not rol:
+        if niveau == 'l1':
+            raise ApiFout('Boeken als Level 1 lukt niet: in Autotask is geen rol Level 1 gevonden (Admin > Rollen).')
+        return None
+    if niveau == 'l1' and rol not in set(rollen_voor(at, ik['id'], 'ticket')):
+        raise ApiFout(f"Boeken als Level 1 lukt niet: {ik.get('name') or 'deze medewerker'} heeft in Autotask de rol '{nr['l1'].get('name')}' niet. "
+                      'Voeg die rol toe bij de medewerker (Resources > Service Desk Roles / Roles), dan kan Level 2 ook tegen het Level 1-tarief boeken.')
+    return rol
+
+
 def tijd_post(at, body: dict, obj: dict | None = None) -> dict:
     """TimeEntry aanmaken; keurt Autotask de rol af, dan de rol van het ticket/de taak en de andere rollen van de medewerker."""
     try:
@@ -510,14 +549,16 @@ def _iso(d: datetime) -> str:
 
 
 def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting: str, inst: dict, billing=None,
-               bestaand: dict | None = None, start: datetime | None = None) -> dict:
-    """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug."""
+               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None) -> dict:
+    """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
+    niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = de gewone rol van de medewerker."""
+    rol = _niveau_rol(at, ik, niveau)
     if bestaand and bestaand.get('id'):
         start = datetime.fromisoformat(bestaand['start'])
         try:
             at.req('PATCH', 'TimeEntries', {'id': bestaand['id'], 'endDateTime': _iso(start + timedelta(minutes=minuten)),
-                                             'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000]})
-            return bestaand
+                                             'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000], **({'roleID': rol} if rol else {})})
+            return {**bestaand, 'niveau': niveau}
         except ApiFout as e:
             log.info('Tijdregel bijwerken niet gelukt (%s), nieuwe tijdregel', e)
     if start is not None:
@@ -525,12 +566,32 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     else:
         eind = datetime.now(timezone.utc).replace(microsecond=0)
         start = eind - timedelta(minutes=minuten)
-    body = {('taskID' if ticket.get('soort') == 'taak' else 'ticketID'): ticket['id'], 'resourceID': ik['id'], 'roleID': ik['role'], 'startDateTime': _iso(start),
+    body = {('taskID' if ticket.get('soort') == 'taak' else 'ticketID'): ticket['id'], 'resourceID': ik['id'], 'roleID': rol or ik['role'], 'startDateTime': _iso(start),
             'endDateTime': _iso(eind), 'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000]}
     if billing or inst.get('billingCodeID'):
         body['billingCodeID'] = billing or inst.get('billingCodeID')
-    r = tijd_post(at, body, ticket)
-    return {'id': r.get('itemId') if isinstance(r, dict) else None, 'start': start.isoformat()}
+    if rol:   # gekozen niveau: precies die rol, niet stil terugvallen op een andere (dan klopt het tarief niet)
+        try:
+            r = at.req('POST', 'TimeEntries', body)
+        except ApiFout as e:
+            if ROLFOUT.search(str(e)):
+                raise ApiFout(f"Autotask accepteert de rol {'Level 1' if niveau == 'l1' else 'Level 2'} hier niet voor {ik.get('name') or 'deze medewerker'} "
+                              f'(controleer de rollen per queue bij de medewerker). Melding: {str(e)[:160]}', e.status) from None
+            raise
+    else:
+        r = tijd_post(at, body, ticket)
+    return {'id': r.get('itemId') if isinstance(r, dict) else None, 'start': start.isoformat(), 'niveau': niveau}
+
+
+@api('at.niveau')
+def at_niveau(c: Ctx, b: dict) -> dict:
+    """Voor de interface: mag ik kiezen tussen Level 1- en Level 2-tarief (alleen medewerkers met de rol Level 2)?"""
+    _zet_auth(c)
+    at = _at()
+    ik = _ik(at)
+    n = niveau_van(at, ik['id'])
+    return {'l2': n['l2'], 'canL1': n['canL1'], 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
+            'rateL1': (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': (n['l2Role'] or {}).get('hourlyRate')}
 
 
 def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik: dict, inst: dict, contact: int | None = None,
