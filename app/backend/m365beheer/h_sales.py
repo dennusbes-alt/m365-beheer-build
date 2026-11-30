@@ -140,7 +140,8 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
 
 @api('sa.opslaan')
 def sa_opslaan(c: Ctx, b: dict) -> dict:
-    """Nieuwe kans of wijzigen. Bedrag = totaal (eenmalig + maandbedrag x looptijd); kosten optioneel."""
+    """Nieuwe kans of wijzigen. Bedrag = de eenmalige projectprijs (bijv. migratie); maandabonnementen komen niet op de kans maar op
+    het Full Service- of Time & Materials-contract van de klant (na definitief). Kosten optioneel."""
     from . import h_autotask as A
     _zet_auth(c)
     _eis_invoeren(c)
@@ -187,12 +188,20 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
 
 @api('sa.definitief')
 def sa_definitief(c: Ctx, b: dict) -> dict:
-    """Kans gewonnen = definitief: status op Closed/Won en closedDate vandaag. Daarna kan er een project van gemaakt worden."""
+    """{id, amount?}: kans gewonnen = definitief met het definitieve (eenmalige) bedrag: status op Closed/Won, closedDate vandaag.
+    Daarna: klant + contract (Full Service of Time & Materials) en eventueel een project."""
     from . import h_autotask as A
     _zet_auth(c)
     _eis_status(c)
-    maak_definitief(A._at(), int(b['id']))
-    c.L('Saleskans definitief gemaakt (gewonnen).')
+    at = A._at()
+    if b.get('amount') not in (None, ''):
+        bedrag = round(float(b['amount']), 2)
+        try:
+            at.req('PATCH', 'Opportunities', {'id': int(b['id']), 'amount': bedrag, 'onetimeRevenue': bedrag})
+        except ApiFout:
+            at.req('PATCH', 'Opportunities', {'id': int(b['id']), 'amount': bedrag})
+    maak_definitief(at, int(b['id']))
+    c.L('Saleskans definitief gemaakt (gewonnen)' + (f" voor € {float(b['amount']):.2f}" if b.get('amount') not in (None, '') else '') + '.')
     return {}
 
 

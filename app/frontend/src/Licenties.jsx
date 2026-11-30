@@ -2,7 +2,7 @@
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Hand, KeyRound, Minus, Plus, RefreshCw, Ticket, Trash2 } from 'lucide-react';
-import { doorgeven, openTicket } from './store.jsx';
+import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -269,7 +269,7 @@ function Rij({ x, d, laad, focus }) {
         <div className="hint" style={{ margin: '3px 0 0' }}>{x.ticketNumber ? `Ticket ${x.ticketNumber} · ` : ''}aangevraagd door {x.by} op {x.at}{x.note ? ` · ${x.note}` : ''}</div>
         {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
-        {x.ticketId && <Btn s icon={Ticket} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
+        {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
         {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>Licentie besteld</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}

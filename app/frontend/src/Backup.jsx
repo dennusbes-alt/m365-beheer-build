@@ -23,7 +23,56 @@ export async function restoreStarten(item) {
   if (!x) return;
   if (x.ticket) await zetActiefTicket({ id: x.ticket.id, number: x.ticket.number, title: x.ticket.title, company: x.ticket.company });
   if (x.url) openUrl(x.url);
-  toast(`Restore gestart${x.ticket ? ` op ${x.ticket.number || 'het ticket'}` : ''}. De Datto-portal opent; de tijd loopt tot je rechtsonder op 'Klaar: tijd boeken' klikt.`, 'g');
+  if (x.ticket) { const { klokActie } = await import('./Klok.jsx'); klokActie('ticket', x.ticket.id, 'start', { label: `${x.ticket.number || ''} Restore ${item.name}`.trim() }); }
+  openModal((close) => <RestoreHulp item={item} x={x} scope={r.scope} close={close} />, { wide: true });
+}
+
+const KOPIE = (t) => { navigator.clipboard?.writeText(String(t || '')).then(() => toast('Gekopieerd.', 'g')).catch(() => {}); };
+const STAPPEN = {
+  saas: (it, scope) => [
+    'De Datto SaaS Protection-portal is geopend in je browser (log in als dat gevraagd wordt).',
+    `Kies de klant${it.customer ? ` (${it.customer})` : ''} en zoek ${it.address || it.name}.`,
+    `Kies de dienst: ${it.seatType === 'SharedMailbox' ? 'Exchange (gedeeld postvak)' : it.seatType === 'Site' || it.seatType === 'TeamSite' ? 'SharePoint' : it.seatType === 'Team' ? 'Teams' : scope === 'Hele OneDrive' ? 'OneDrive' : 'Exchange (mail) of OneDrive (bestanden)'}.`,
+    'Kies het herstelpunt (datum en tijd van de back-up) en selecteer de mails, mappen of bestanden.',
+    "Klik Restore: Datto zet het terug in een nieuwe map met datum ('Restored ...'), er wordt niets overschreven. Of Export om te downloaden.",
+    'Controleer bij de gebruiker of alles terug is en boek daarna de tijd (timer loopt in het ticket).'],
+  bcdr: (it, scope) => [
+    'De Datto-partnerportal (BCDR) is geopend in je browser.',
+    `Zoek het toestel${it.serial ? ` met serienummer ${it.serial}` : ''} en open het (Device web UI via de portal).`,
+    `Ga naar Restore en kies ${scope === 'Virtuele machine (instant)' ? 'Virtualization (lokaal of in de Datto Cloud)' : scope === 'Bare metal (hele computer)' ? 'Bare Metal Restore (opstart-USB)' : scope === 'Volledig volume' ? 'Volume Restore' : 'File Restore'} voor ${it.name}.`,
+    'Kies het herstelpunt en klik Start Restore / Mount.',
+    'Bestanden: open ze via de browser of de gedeelde map en zet ze terug. Daarna de restore in de portal weer opruimen (Remove/Unmount).',
+    'Boek de tijd (de timer loopt in het ticket).'],
+  dtc: (it) => [
+    'De Datto-portal is geopend in je browser.',
+    `Zoek de computer ${it.name} (Endpoint Backup) en kies Restore.`,
+    'Kies File Restore (bestanden en mappen) of Bare Metal (hele computer) en daarna het herstelpunt.',
+    'Selecteer wat terug moet en start de restore; de bestanden komen terug op de computer of als download.',
+    'Boek de tijd (de timer loopt in het ticket).'],
+  unitrends: (it) => [
+    'UniView is geopend in je browser.',
+    `Ga naar Assets en zoek ${it.name}.`,
+    'Kies Recover > File-level (of Bare Metal / Instant Recovery voor een hele machine) en kies het herstelpunt.',
+    'Selecteer de bestanden en kies terugzetten naar de oorspronkelijke plek of een andere map; volg de voortgang bij Recovery Operations.',
+    'Boek de tijd (de timer loopt in het ticket).'],
+};
+
+function RestoreHulp({ item, x, scope, close }) {
+  const stappen = (STAPPEN[x.kind] || STAPPEN.bcdr)(item, scope);
+  const naarTicket = () => { close(); window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id: x.ticket.id } })); };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><History size={18} />Restore: {item.name}</h3>
+      <Msg kind="info">De Datto/Unitrends-API kan zelf geen restore starten: dat gaat in de portal. De app heeft {x.ticket ? <>het vastgelegd op <b>{x.ticket.number || 'het ticket'}</b> en de timer gestart</> : 'de portal geopend (zonder ticket)'}.</Msg>
+      <ol className="bk-stappen">{stappen.map((s, i) => <li key={i}>{s}</li>)}</ol>
+      <div className="btns" style={{ marginTop: 6 }}>
+        <Btn s onClick={() => KOPIE(item.address || item.name)}>Naam kopiëren</Btn>
+        {item.serial && <Btn s onClick={() => KOPIE(item.serial)}>Serienummer kopiëren</Btn>}
+        {x.url && <Btn s onClick={() => openUrl(x.url)}>Portal opnieuw openen</Btn>}
+      </div>
+      <div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button>
+        {x.ticket && <button className="btn p" onClick={naarTicket}><Ticket size={14} /> Naar het ticket (tijd boeken)</button>}</div>
+    </>);
 }
 
 function RestoreStart({ item, close }) {
@@ -43,7 +92,7 @@ function RestoreStart({ item, close }) {
     }).catch(() => setBedrijven([]));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (kiezen) return <TicketKiezen titel="Restore koppelen aan ticket" uitleg="Op dit ticket komt een notitie en de tijd van de restore." close={(x) => { if (x) { setGekozen(x); setKeus('ander'); } setKiezen(false); }} />;
-  const SC = item.restore === 'saas' ? ['Bestanden of mails', 'Hele mailbox', 'Hele OneDrive', 'SharePoint-site of bibliotheek', 'Teams-gegevens'] : ['Bestanden en mappen', 'Volledig volume', 'Virtuele machine (instant)', 'Bare metal (hele computer)'];
+  const SC = item.restore === 'unitrends' ? ['Bestanden en mappen', 'Volledig volume', 'Instant Recovery (virtuele machine)', 'Bare metal (hele computer)'] : item.restore === 'saas' ? ['Bestanden of mails', 'Hele mailbox', 'Hele OneDrive', 'SharePoint-site of bibliotheek', 'Teams-gegevens'] : ['Bestanden en mappen', 'Volledig volume', 'Virtuele machine (instant)', 'Bare metal (hele computer)'];
   const ok = (keus === 'actief' && actief) || (keus === 'ander' && gekozen) || (keus === 'nieuw' && bedrijf) || keus === 'geen';
   const opslaan = () => close({
     what: wat.trim(), scope,
@@ -54,7 +103,7 @@ function RestoreStart({ item, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><History size={18} />Restore: {item.name}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{item.source}{item.customer ? ` · ${item.customer}` : ''}. Terugzetten doe je in de Datto-portal (de Datto-API kan zelf geen restore starten); de app legt het vast op het ticket en houdt de tijd bij tot je klaar bent.</div>
+      <div className="hint" style={{ marginTop: 0 }}>{item.source}{item.customer ? ` · ${item.customer}` : ''}. Terugzetten gebeurt in de portal van {item.restore === 'unitrends' ? 'Unitrends (UniView)' : 'Datto'}: de API kan zelf geen restore starten. De app opent de juiste portal, laat stap voor stap zien wat je doet, legt het vast op het ticket en start de timer. Zonder ticket opent alleen de portal.</div>
       <div className="row">
         <div><label className="f">Wat terugzetten</label><select value={scope} onChange={(e) => setScope(e.target.value)}>{SC.map((s) => <option key={s}>{s}</option>)}</select></div>
         <div style={{ flex: 2 }}><label className="f">Omschrijving (optioneel)</label><input value={wat} onChange={(e) => setWat(e.target.value)} placeholder="bijv. map Offertes 2026 van gisteren 17:00" /></div>
@@ -68,9 +117,28 @@ function RestoreStart({ item, close }) {
         <label className="chk"><input type="radio" checked={keus === 'ander'} onChange={() => setKiezen(true)} /><span>Bestaand ticket{gekozen ? `: ${gekozen.number} ${gekozen.title}` : ' kiezen...'}</span></label>
         <label className="chk"><input type="radio" checked={keus === 'geen'} onChange={() => setKeus('geen')} /><span>Zonder ticket (alleen de portal openen)</span></label>
       </div>
+      <PortalAdres soort={item.restore || 'bcdr'} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={opslaan}><History size={14} /> Restore starten</button></div>
+        <button className="btn p" disabled={!ok} onClick={opslaan}><History size={14} /> {keus === 'geen' ? 'Portal openen' : 'Restore starten'}</button></div>
     </>);
+}
+
+// Welk portal-adres opent (per soort); de app-beheerder kan het aanpassen naar de exacte pagina ({serial}, {saas}, {naam})
+function PortalAdres({ soort }) {
+  const [p, setP] = useState(null);
+  const [admin, setAdmin] = useState(false);
+  const [v, setV] = useState('');
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    api('bk.portal', {}, { quiet: true }).then((r) => { setP(r.portal); setV(r.portal[soort] || ''); }).catch(() => {});
+    api('bk.keys.status', {}, { quiet: true }).then((x) => setAdmin(!!x.admin)).catch(() => {});
+  }, [soort]);
+  if (!p) return null;
+  const bewaar = async () => { const r = await act('bk.portal', { set: { ...p, [soort]: v.trim() } }, { msg: 'Opslaan...' }); if (r) { setP(r.portal); setOpen(false); toast('Portal-adres opgeslagen voor iedereen.', 'g'); } };
+  return (
+    <div className="hint" style={{ marginTop: 10 }}>Opent: <code>{p[soort]}</code>{admin && !open && <> · <button type="button" className="linkknop" onClick={() => setOpen(true)}>aanpassen</button></>}
+      {open && <div className="btns" style={{ marginTop: 4 }}><input value={v} onChange={(e) => setV(e.target.value)} style={{ flex: 1, minWidth: 320 }} placeholder="https://... ({serial}, {saas} of {naam} worden ingevuld)" />
+        <Btn s v="p" disabled={!v.trim().startsWith('https://')} onClick={bewaar}>Opslaan</Btn><Btn s onClick={() => setOpen(false)}>Annuleren</Btn></div>}</div>);
 }
 const UITKOMST = { OK: 'g', 'Actie nodig': 'o', Opgelost: 'g' };
 const KLEUR = { ...UITKOMST, 'Ticket aangemaakt': 'o' };   // oudere afvinkingen
@@ -139,7 +207,7 @@ function SaasSeats({ id, klant }) {
       </div>
       {fout && <Msg k="e">{fout}</Msg>}
       {(r.errors || []).map((e) => <Msg key={e} k="w">{e}</Msg>)}
-      {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal (bijv. uit dienst). Per gebruiker geeft Datto geen dagelijkse geschiedenis; die zie je per onderdeel (Exchange, OneDrive, SharePoint, Teams) in de kolom Afgelopen week hierboven.</div>}
+      {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal (bijv. uit dienst). Datto geeft geen resultaat per gebruiker: actieve onderdelen tonen de status en de week van hun dienst (gebruiker = Exchange + OneDrive, gedeeld postvak = Exchange, site = SharePoint, team = Teams).</div>}
       {gekozen.length > 0 && <div className="sdq-bulk"><b>{gekozen.length} gekozen</b>
         <Btn s v="p" icon={ShieldPlus} onClick={() => seatActie(gekozen, 'activeren')}>Beschermen (actief)</Btn>
         <Btn s icon={Archive} onClick={() => seatActie(gekozen, 'archiveren')}>Archiveren</Btn>
@@ -149,19 +217,20 @@ function SaasSeats({ id, klant }) {
       {r.seats.length === 0 && !fout ? <div className="hint">Geen gebruikers, sites of teams gevonden in SaaS Protection.</div> : (
         <table>
           <thead><tr><th style={{ width: 28 }}><input type="checkbox" checked={toon.length > 0 && toon.every((s) => kies.includes(sl(s)))} onChange={(e) => setKies(e.target.checked ? toon.filter((s) => s.remoteId).map(sl) : [])} /></th>
-            <th>Soort</th><th>Naam</th><th>Status</th><th>Laatste back-up</th><th>Melding</th><th /></tr></thead>
+            <th>Soort</th><th>Naam</th><th>Status</th><th>Afgelopen week</th><th>Laatste back-up</th><th>Melding</th><th /></tr></thead>
           <tbody>{toon.map((s, i) => (
             <tr key={i} style={s.status === 'err' ? { background: 'rgba(220,53,69,.06)' } : undefined}>
               <td>{s.remoteId && <input type="checkbox" checked={kies.includes(sl(s))} onChange={(e) => setKies((x) => (e.target.checked ? [...x, sl(s)] : x.filter((y) => y !== sl(s))))} />}</td>
               <td><small>{s.typeLabel}</small></td>
               <td><b>{s.name}</b>{s.address && <><br /><small className="hint">{s.address}</small></>}</td>
               <td><Chip k={ST[s.status]?.[1]}>{s.status === 'unknown' ? (s.state || 'Beschermd') : ST[s.status]?.[0] || s.status}</Chip></td>
+              <td title={s.viaService ? `Resultaat van ${s.viaService} (Datto geeft geen resultaat per gebruiker)` : ''}><Week w={s.week} /></td>
               <td><small>{tijd(s.last)}</small></td>
               <td><small>{s.message}</small></td>
               <td style={{ whiteSpace: 'nowrap' }}>
                 {(['unprotected', 'archived', 'paused'].includes(s.status) || s.licensed) && s.remoteId && <Btn s v={s.licensed ? 'p' : ''} icon={ShieldPlus} onClick={() => seatActie([s], 'activeren')} title="Beschermen in Datto SaaS Protection">Beschermen</Btn>}
                 {s.licensed && <Btn s icon={Archive} onClick={() => seatActie([s], 'archiveren')} title="Medewerker uit dienst: archiveren">Archiveren</Btn>}
-                {!['unprotected'].includes(s.status) && <Btn s icon={History} onClick={() => restoreStarten({ source: 'Datto SaaS Protection', name: s.name + (s.address ? ` (${s.address})` : ''), customer: klant || '', kind: s.typeLabel, saasId: id, restore: 'saas' })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}
+                {!['unprotected'].includes(s.status) && <Btn s icon={History} onClick={() => restoreStarten({ source: 'Datto SaaS Protection', name: s.name + (s.address ? ` (${s.address})` : ''), customer: klant || '', kind: s.typeLabel, saasId: id, restore: 'saas', seatType: s.type, address: s.address || s.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}
               </td>
             </tr>))}</tbody>
         </table>)}

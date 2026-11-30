@@ -4,9 +4,9 @@ import { Headset, CalendarCheck,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
 import logo from './assets/logo.png';
-import { act, api, bye, ping, setTenant } from './api.js';
+import { act, api, bye, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
-import { AppCtx, doorgeven, openTicket, resetCache, zetTab } from './store.jsx';
+import { AppCtx, doorgeven, openBedrijf, openTicket, resetCache, zetTab } from './store.jsx';
 import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
@@ -17,6 +17,7 @@ import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters
 import Dashboard from './Dashboard.jsx';
 import ActiefTicket, { TerugNaarTicket } from './ActiefTicket.jsx';
 import SnelTicketKnop from './SnelTicket.jsx';
+import { KlokBalk } from './Klok.jsx';
 import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
 
@@ -228,6 +229,18 @@ export default function App() {
   const [update, setUpdate] = useState(null);
   const [ververst, setVerversen] = useState(false);
 
+  useEffect(() => {   // tweede venster (middenklik): direct de gevraagde klantkaart / het ticket openen
+    if (!justdata || fase === 'login' || fase === 'boot') return undefined;
+    const o = startOpen();
+    if (!o) return undefined;
+    const [soort, a, b] = o.split(':');
+    const t = setTimeout(() => {
+      if (soort === 'bedrijf') openBedrijf(+a, b);
+      else if (soort === 'ticket') openTicket(+a);
+      else if (soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: +a, taskId: +b } }));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [justdata, fase]);
   useEffect(() => {
     const t = setInterval(ping, 5000);
     addEventListener('pagehide', bye);
@@ -487,7 +500,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     return () => window.removeEventListener('jd-start', ga);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const belTodo = justdata ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
-  const bel = justdata || belTickets || belBestel || belTodo ? <>{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{belTodo}{belBestel}{belTickets}</> : null;
+  const bel = justdata || belTickets || belBestel || belTodo ? <>{justdata && <KlokBalk />}{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),

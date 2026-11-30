@@ -756,7 +756,7 @@ th.r, td.r { text-align: right }
    De bovenbalk mag nooit breder worden dan het venster (anders schoof de hele app opzij en moest je horizontaal scrollen).
    Knoppen breken nooit af over meerdere regels; bij minder ruimte eerst de app-titel en het account weg, dan alleen iconen. */
 .shell { grid-template-columns: minmax(0, 1fr) }
-.top { min-width: 0; overflow: hidden }
+.top { min-width: 0; overflow-x: clip; overflow-y: visible; position: relative }   /* clip: zoekresultaten mogen onder de balk uitsteken */
 .top > * { flex-shrink: 0 }
 .top > .gzoek { flex-shrink: 1 }
 .top > .tswitch { flex-shrink: 0; min-width: 0 }
@@ -1001,7 +1001,7 @@ td { border-bottom-color: #e8eff4 }
 .qd-mini:last-child { border-bottom: 0 }
 .qd-mini .qd-mini-t { grid-column: 1; text-align: left; border: 0; background: none; padding: 0; font-weight: 700; color: var(--navy); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .qd-mini .hint { grid-column: 1; font-size: 11.5px }
-.qd-mini .btn { grid-column: 2; grid-row: 1 / span 2 }
+.qd-mini .qd-mini-knop { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; align-items: center }
 .qd-mini.rood { box-shadow: inset 3px 0 #c0392b; padding-left: 8px }
 .qd-balkrij { display: grid; grid-template-columns: 130px 1fr 34px auto; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 5px 2px; cursor: pointer; text-align: left; border-radius: 6px; color: var(--sl) }
 .qd-balkrij:hover { background: #f2f8fb }
@@ -1018,4 +1018,67 @@ td { border-bottom-color: #e8eff4 }
 .qd-legenda i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px }
 .qd-lijstkop { display: flex; gap: 8px; align-items: center; color: var(--navy); margin: 6px 0 4px; font-size: 16px }
 .qd-lijstkop svg { color: var(--hd) }
+.qd-wijs { width: auto; max-width: 130px; padding: 4px 6px; font-size: 12.5px; border-radius: 8px; border: 1px solid #c9d8e4; background: #fff; color: var(--navy); cursor: pointer }
+.tv-wanneer { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap }
+
+/* v2.72: klantkaart tickets en sorteren */
+th.sorteer { cursor: pointer; user-select: none; white-space: nowrap }
+th.sorteer:hover { color: var(--hd) }
+.chipknop { border: 0; background: none; padding: 0; cursor: pointer }
+.chipknop:hover .chip { filter: brightness(.95); text-decoration: underline }
+.bd-tk-som { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 8px; background: var(--acl); border-radius: 10px; color: var(--navy); font-size: 13px }
+.bd-tk-som span { display: inline-flex; gap: 4px; align-items: center }
+.bd-tk-tabel { max-height: 62vh; overflow: auto; border: 1px solid var(--bd); border-radius: 10px }
+.bd-tk-tabel tr:hover td { background: #f2f8fb }
+.bd-tk-tabel tr.bd-tk-leeg td:first-child { box-shadow: inset 3px 0 var(--or) }
+.bd-tk-titel { color: var(--navy) }
+
+/* v2.72: timer (ticket, projecttaak, bovenin) */
+.klok { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border-radius: 999px; background: #fff; border: 1px solid #cfdde8; color: var(--navy); flex: none }
+.klok .klok-tijd { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-weight: 800; font-size: 14px; letter-spacing: .5px; min-width: 70px; text-align: center }
+.klok.loopt { border-color: #2e9e5b; box-shadow: 0 0 0 3px rgba(46, 158, 91, .12) }
+.klok.loopt .klok-tijd { color: #1f7a44 }
+.klok.pauze { border-color: #f0a020 }
+.klok.pauze .klok-tijd { color: #a86a00 }
+.klok.reg .klok-tijd { color: var(--hd) }
+.klok-knop { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; min-width: 26px; padding: 0 6px; border-radius: 999px; border: 0; cursor: pointer; font-weight: 700; font-size: 12px }
+.klok-knop.start { background: #2e9e5b; color: #fff }
+.klok-knop.start:hover { background: #24834a }
+.klok-knop.pauze { background: #f0a020; color: #fff }
+.klok-knop.pauze:hover { background: #d48b10 }
+.klok-knop.boek { background: var(--acl); color: var(--navy) }
+.klok-knop.boek:hover { background: #d4ecf8 }
+.tv-reg .klok { margin-right: 8px }
+.klokbalk { display: inline-flex; gap: 6px; align-items: center }
+.klok.kltop { background: rgba(255, 255, 255, .95); padding: 2px 3px 2px 4px }
+.klok.kltop .klok-tijd { font-size: 13px; min-width: 62px }
+.klok.kltop .klok-knop { height: 22px; min-width: 22px; padding: 0 4px }
+.klok-label { display: inline-flex; gap: 4px; align-items: center; border: 0; background: none; color: var(--navy); cursor: pointer; font-weight: 700; font-size: 12px; max-width: 160px; overflow: hidden; white-space: nowrap; padding: 0 2px }
+.klok-label .lbl { overflow: hidden; text-overflow: ellipsis }
+.klok.kltop.meer { padding: 4px 10px; font-weight: 700 }
+@media (max-width: 1500px) { .klok-label .lbl { display: none } }
+
+/* v2.72: snelle acties (oppakken, toewijzen, escaleren) */
+.snelacties { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.btn.esc { background: #fff4e5; border-color: #f0a020; color: #8a5600 }
+.btn.esc:hover { background: #ffe8c7 }
+.wijs { position: relative; display: inline-flex }
+.wijs-menu { position: absolute; z-index: 400; top: calc(100% + 4px); right: 0; min-width: 220px; max-height: 340px; overflow: auto; background: #fff; border: 1px solid #cfdde8;
+  border-radius: 10px; box-shadow: 0 12px 30px rgba(0, 63, 107, .2); padding: 4px }
+.wijs-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 7px; cursor: pointer; color: var(--navy); font-size: 13px }
+.wijs-menu button:hover { background: var(--acl) }
+.wijs-menu button.nu { font-weight: 800 }
+.wijs-menu small { color: var(--mu) }
+.wijs-groep { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--mu); padding: 6px 10px 2px }
+.wijs-zoek { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid #eef3f7; margin-bottom: 2px }
+.wijs-zoek input { border: 0; outline: 0; flex: 1; padding: 4px 0 }
+.qd-mini .qd-mini-knop .snelacties { flex-wrap: nowrap }
+.gz-res { z-index: 500 }
+.bk-stappen { margin: 10px 0 4px 18px; padding: 0; display: grid; gap: 6px; color: var(--sl) }
+.bk-stappen li { line-height: 1.45 }
+/* v2.72: kop van ticket-/taakvenster: knoppen gaan naar een eigen regel in plaats van de titel te pletten */
+.tv-kop { flex-wrap: wrap; row-gap: 8px }
+.tv-kop > div:nth-child(2) { min-width: min(420px, 60%) !important }
+.tv-kop > .btns { flex-wrap: wrap; justify-content: flex-end; margin-left: auto }
+.tv-reg { flex-wrap: wrap; row-gap: 6px }
 

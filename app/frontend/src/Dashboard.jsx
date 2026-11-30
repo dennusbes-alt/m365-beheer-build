@@ -5,7 +5,7 @@ import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, H
 import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
-import { doorgeven, openTicket } from './store.jsx';
+import { doorgeven, naast, openTicket } from './store.jsx';
 
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
 const naar = (tab, extra = {}) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab, ...extra } }));
@@ -52,7 +52,7 @@ function KlantBlok({ k }) {
         {(k.blocks || []).map((b) => <Tegel key={b.id} icon={Clock} n={uren(b.left)} label={`Blokuren beschikbaar (${b.pct ?? 0}% gebruikt)`} sub={`${uren(b.used)} van ${uren(b.bought)}`} rood={b.left < 0} onClick={() => naarKlant(k.id)} />)}
       </div>
       {lijst.slice(0, 8).map((x) => (
-        <Regel key={x.id} rood={x.overdue} onClick={() => openTicket(x.id)} titel={x.title}
+        <Regel key={x.id} rood={x.overdue} {...naast('ticket', x.id)} onClick={() => openTicket(x.id)} titel={x.title}
           sub={[x.number, x.company, x.status, x.assigned || 'nog niemand'].filter(Boolean).join(' · ')}
           rechts={x.overdue ? <Chip k="r"><AlertTriangle size={11} /> te laat</Chip> : <Chip k="g">nieuw</Chip>} />))}
     </div>);
@@ -101,7 +101,7 @@ export default function Dashboard() {
       <div className="db-raster vul" ref={vul}>
         <Blok icon={Ticket} titel="Mijn tickets" n={t.length} laadt={(d.pending || []).includes('tickets')} actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'mijn' })}>alle</button>}>
           {t.slice(0, 12).map((x) => (
-            <Regel key={x.id} rood={x.overdue} onClick={() => openTicket(x.id)} titel={x.title}
+            <Regel key={x.id} rood={x.overdue} {...naast('ticket', x.id)} onClick={() => openTicket(x.id)} titel={x.title}
               sub={[x.number, x.company, x.status, x.due && `deadline ${x.due}`].filter(Boolean).join(' · ')}
               rechts={<>{x.overdue && <Chip k="r"><AlertTriangle size={11} /> te laat</Chip>}{x.waiting && <Chip k="o"><Hourglass size={11} /> wacht</Chip>}{x.isNew && <Chip k="g">nieuw</Chip>}</>} />))}
           {t.length > 12 && <div className="hint">+ {t.length - 12} meer</div>}

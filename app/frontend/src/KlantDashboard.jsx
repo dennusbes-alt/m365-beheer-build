@@ -6,7 +6,7 @@ import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, Refr
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
-import { doorgeven, openBedrijf, openTicket } from './store.jsx';
+import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 
 const uur = (n) => `${Number(n || 0).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} uur`;
 const datum = (d) => (d ? d.split('-').reverse().join('-') : '');
@@ -50,7 +50,7 @@ function KlantDashboard({ id }) {
   const c = d.counts;
   const f = (lijst) => (filter ? lijst.filter((t) => t.company === filter) : lijst);
   const rij = (t) => (
-    <div key={t.id} className={'db-regel' + (t.overdue ? ' rood' : '')} role="button" onClick={() => openTicket(t.id)}>
+    <div key={t.id} className={'db-regel' + (t.overdue ? ' rood' : '')} role="button" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)}>
       <span className="m"><b>{t.title}</b><small>{[t.number, t.company, t.status, t.assigned || 'nog niemand', t.created && `${t.age} d`].filter(Boolean).join(' · ')}</small></span>
       {t.overdue && <Chip k="r"><AlertTriangle size={11} /> te laat</Chip>}{t.waiting && <Chip k="o">wacht</Chip>}
     </div>);
@@ -86,7 +86,7 @@ function KlantDashboard({ id }) {
           {!d.perCompany.length && <div className="hint">Geen open tickets.</div>}
           <div className="hint" style={{ marginTop: 6 }}>Klik op een locatie om alleen de tickets daarvan te tonen.</div>
           <details style={{ marginTop: 6 }}><summary className="hint" style={{ cursor: 'pointer', margin: 0 }}>Alle {d.companies.length} locaties</summary>
-            {d.companies.map((x) => <div key={x.id} className="db-regel" role="button" onClick={() => openBedrijf(x.id)}><span className="m"><b>{x.name}</b></span></div>)}</details>
+            {d.companies.map((x) => <div key={x.id} className="db-regel" role="button" {...naast('bedrijf', x.id)} onClick={() => openBedrijf(x.id)}><span className="m"><b>{x.name}</b></span></div>)}</details>
           </div>
         </div>
       </div>

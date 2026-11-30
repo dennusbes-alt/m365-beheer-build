@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react';
 import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, Clock, Flame, Hand, Hourglass, Inbox, ListChecks, Timer, UserCheck, UserX, Users, X } from 'lucide-react';
 import { openModal } from './overlays.jsx';
 import { AllesVink, Btn, Chip, SearchBox, csv } from './ui.jsx';
-import { openTicket } from './store.jsx';
+import { naast, openTicket } from './store.jsx';
+import { SnelActies } from './SnelActies.jsx';
 import { nl } from './Grafiek.jsx';
 
 const hoog = (p) => /crit|high|hoog|urgent|p1|p2/i.test(p || '');
@@ -31,7 +32,7 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const echt = tickets.filter((t) => !t.monitoring);
   const mon = tickets.filter((t) => t.monitoring);
   const triageMin = d.triageMin || 15;
-  const nieuw = echt.filter((t) => t.isNew || t.unassigned);
+  const nieuw = echt.filter((t) => t.isNew || t.unassigned || t.escalated);   // L2: nieuw, geëscaleerd en nog open
   const triageLaat = nieuw.filter((t) => t.hours > triageMin / 60);
   const laat = echt.filter((t) => t.overdue);
   const prio = echt.filter((t) => hoog(t.priority));
@@ -53,7 +54,7 @@ export function QueueDashboard({ level, d, ander, acties }) {
   return (
     <div className="qd">
       <div className="qd-tegels">
-        <QTegel icon={Inbox} l={L1 ? 'Nieuw / niet opgepakt' : 'Niet toegewezen'} n={nieuw.length} k={nieuw.length ? 'or' : 'gr'} sub={triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min` : 'alles binnen de tijd'} onClick={() => toon(L1 ? 'Nieuwe tickets' : 'Niet toegewezen escalaties', nieuw, { sort: 'hours', richting: -1 })} />
+        <QTegel icon={Inbox} l={L1 ? 'Nieuw / niet opgepakt' : 'Op te pakken'} n={nieuw.length} k={nieuw.length ? 'or' : 'gr'} sub={L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min` : 'alles binnen de tijd') : `nieuw, geëscaleerd en nog open${echt.filter((t) => t.escalated).length ? ` · ${echt.filter((t) => t.escalated).length} geëscaleerd` : ''}`} onClick={() => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 })} />
         {L1 && <QTegel icon={Timer} l={`Triage > ${triageMin} min`} n={triageLaat.length} k={triageLaat.length ? 'rd' : 'gr'} sub="nog niemand op gezet" onClick={() => toon(`Triage te laat (> ${triageMin} min)`, triageLaat, { sort: 'hours', richting: -1 })} />}
         <QTegel icon={AlertTriangle} l="Over de deadline" n={laat.length} k={laat.length ? 'rd' : 'gr'} sub="SLA verlopen" onClick={() => toon('Over de deadline', laat)} />
         <QTegel icon={Flame} l="Hoge prioriteit" n={prio.length} k={prio.length ? 'rd' : 'gr'} sub={`${prio.filter((t) => t.unassigned).length} zonder behandelaar`} onClick={() => toon('Hoge prioriteit', prio)} />
@@ -64,7 +65,7 @@ export function QueueDashboard({ level, d, ander, acties }) {
 
       <div className="qd-raster">
         <div className="card qd-kaart">
-          <h3><Inbox size={17} /><span style={{ flex: 1 }}>{L1 ? 'Nieuwe tickets' : 'Nog niet toegewezen'}</span><Btn s onClick={() => toon(L1 ? 'Nieuwe tickets' : 'Niet toegewezen escalaties', nieuw, { sort: 'hours', richting: -1 })}>Alles ({nieuw.length})</Btn></h3>
+          <h3><Inbox size={17} /><span style={{ flex: 1 }}>{L1 ? 'Nieuwe tickets' : 'Op te pakken'}</span><Btn s onClick={() => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 })}>Alles ({nieuw.length})</Btn></h3>
           {!nieuw.length && <div className="hint">Niets op te pakken. Mooi zo.</div>}
           {[...nieuw].sort((a, b) => b.hours - a.hours).slice(0, 6).map((t) => <MiniRij key={t.id} t={t} rood={t.hours > triageMin / 60} acties={acties} />)}
         </div>
@@ -122,10 +123,21 @@ const QTegel = ({ icon: I, l, n, k, sub, onClick }) => (
 function MiniRij({ t, rood, acties }) {
   return (
     <div className={`qd-mini${rood ? ' rood' : ''}`}>
-      <button type="button" className="qd-mini-t" onClick={() => openTicket(t.id)} title="Ticket openen">{hoog(t.priority) && <AlertTriangle size={12} style={{ color: 'var(--rd)' }} />} {t.title}</button>
-      <span className="hint" style={{ margin: 0 }}>{t.company} · {duur(t.hours)}{t.overdue ? ' · te laat' : ''}</span>
-      {acties?.oppakken && (t.isNew || t.unassigned) && <Btn s icon={Hand} onClick={() => acties.oppakken([t.id])} title="Aan mij toewijzen en openen">Oppakken</Btn>}
+      <button type="button" className="qd-mini-t" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{hoog(t.priority) && <AlertTriangle size={12} style={{ color: 'var(--rd)' }} />} {t.title}</button>
+      <span className="hint" style={{ margin: 0 }}>{t.company} · {duur(t.hours)}{t.escalated ? ' · geëscaleerd' : ''}{t.overdue ? ' · te laat' : ''}</span>
+      <span className="qd-mini-knop"><SnelActies t={t} klaar={acties?.klaar} compact escaleren={!!acties?.escaleren} /></span>
     </div>);
+}
+
+// Snel toewijzen aan een collega (één keuze in de lijst, zonder het ticket te openen)
+function Toewijzen({ t, acties }) {
+  if (!acties?.toewijzen || !acties.members?.length) return null;
+  return (
+    <select className="qd-wijs" value="" title="Toewijzen aan een collega" aria-label="Toewijzen aan"
+      onChange={(e) => { const v = e.target.value; if (v) acties.toewijzen([t.id], v); }}>
+      <option value="">{t.unassigned ? 'Toewijzen...' : 'Ander...'}</option>
+      {acties.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+    </select>);
 }
 
 function Personen({ groepen, onKies }) {
@@ -184,18 +196,19 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
       <div style={{ maxHeight: '62vh', overflow: 'auto' }}>
         <table className="vastkop">
           <thead><tr><th style={{ width: 28 }}><AllesVink ids={rijen.map((t) => t.id)} value={sel} onChange={setSel} label="" /></th>
-            {KOLOM.map(([k, l]) => <th key={k} className="tegelklik" onClick={() => setS(([ok, r]) => [k, ok === k ? -r : (k === 'hours' ? -1 : 1)])}>{l}{s[0] === k ? (s[1] > 0 ? ' ▲' : ' ▼') : ''}</th>)}</tr></thead>
+            {KOLOM.map(([k, l]) => <th key={k} className="tegelklik" onClick={() => setS(([ok, r]) => [k, ok === k ? -r : (k === 'hours' ? -1 : 1)])}>{l}{s[0] === k ? (s[1] > 0 ? ' ▲' : ' ▼') : ''}</th>)}<th>Snel</th></tr></thead>
           <tbody>{rijen.map((t) => (
             <tr key={t.id} style={t.overdue ? { background: 'rgba(192,57,43,.05)' } : undefined}>
               <td><input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => setSel((x) => (e.target.checked ? [...x, t.id] : x.filter((y) => y !== t.id)))} /></td>
               <td><small>{t.number}</small></td>
-              <td><button type="button" className="tv-open" onClick={() => { close(null); openTicket(t.id); }}>{t.title}</button>
+              <td><button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => { close(null); openTicket(t.id); }}>{t.title}</button>
                 {t.monitoring && <Chip k="pu">monitoring</Chip>}{t.longRunning && <Chip k="mu">langlopend</Chip>}</td>
               <td><small>{t.company}</small></td>
               <td>{t.unassigned ? <Chip k="o">niemand</Chip> : <small>{t.assigned}</small>}</td>
               <td><small>{t.waiting ? 'wacht' : t.status}</small>{t.overdue && <Chip k="r">te laat</Chip>}</td>
               <td>{t.priority && <Chip k={hoog(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}</td>
               <td><small>{duur(t.hours)}</small></td>
+              <td><SnelActies t={t} klaar={acties?.klaar} compact escaleren={level === 'l1'} openen={false} /></td>
             </tr>))}</tbody>
         </table>
         {!rijen.length && <div className="hint" style={{ padding: 10 }}>Niets gevonden.</div>}

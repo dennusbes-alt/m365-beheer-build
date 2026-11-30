@@ -8,7 +8,7 @@ import { Archive, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLi
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
-import { doorgeven, openBedrijf, openTicket } from './store.jsx';
+import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
 
 const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
@@ -217,14 +217,14 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
           {a.hostname && openApparaat && <Btn s icon={Laptop} onClick={() => openApparaat(a.hostname)}>Apparaat in EDR</Btn>}
           {d.rmm && <Btn s icon={MonitorSmartphone} onClick={() => naarDatto(d.rmm.name)}>Openen in Datto RMM</Btn>}
           {d.rmm && <Btn s icon={MonitorPlay} onClick={meekijken} disabled={!d.rmm.online}>Meekijken</Btn>}
-          {d.company && <Btn s icon={Building2} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
+          {d.company && <Btn s icon={Building2} {...naast('bedrijf', d.company.id)} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
         </div>
       </div>
 
       <div className="edr-blok">
         <b><Ticket size={15} style={{ verticalAlign: -2 }} /> Autotask-tickets bij deze melding</b>
         {d.tickets.length ? d.tickets.map((t) => (
-          <div key={t.id} className="db-regel" role="button" onClick={() => openTicket(t.id)}>
+          <div key={t.id} className="db-regel" role="button" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)}>
             <span className="m"><b>{t.title}</b><small>{[t.number, t.status, t.created].filter(Boolean).join(' · ')}</small></span>{t.match && <Chip k="g">past</Chip>}</div>))
           : <div className="hint" style={{ margin: '4px 0' }}>Geen open ticket met {a.hostname || 'dit apparaat'} in het onderwerp gevonden.</div>}
       </div>
@@ -361,7 +361,7 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
       <div className="btns" style={{ marginTop: 10 }}>
         {d.rmm && <Btn s v="p" icon={MonitorSmartphone} onClick={() => naarDatto(d.rmm.name)}>Openen in Datto RMM</Btn>}
         {d.rmm && <Btn s icon={MonitorPlay} disabled={!d.rmm.online} onClick={meekijken}>Meekijken</Btn>}
-        {d.company && <Btn s icon={Building2} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
+        {d.company && <Btn s icon={Building2} {...naast('bedrijf', d.company.id)} onClick={() => openBedrijf(d.company.id)}>Bedrijf</Btn>}
         {!g.isolated && kanIsoleren && g.id && <Btn s v="d" icon={Lock} onClick={() => actie(ISOLEER)}>Isoleren</Btn>}
         {(g.isolated || !kanIsoleren) && kanHerstel && g.id && <Btn s icon={Unlock} onClick={() => actie(HERSTEL)}>Isolatie opheffen</Btn>}
         {overige.length > 0 && g.id && <Btn s icon={Zap} onClick={async () => {

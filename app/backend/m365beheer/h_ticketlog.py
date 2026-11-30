@@ -60,8 +60,16 @@ def _slot(tid: str) -> threading.Lock:
 
 def minuten(s: dict) -> int:
     from .h_autotask import _afgerond
+    k = klok_sec(s['tid'])
+    if k is not None:   # de medewerker gebruikt de timer (start/pauze): die tijd telt, pauzes niet
+        return _afgerond(max(k / 60, 1))
     span = max(0.0, (s['last'] - s['start']) / 60)
     return _afgerond(max(span, sum(float(i.get('est') or 0) for i in s['items']), 1))
+
+
+def _verlopen(s: dict, nu: float | None = None) -> bool:
+    """Sessie voorbij: 20 min niets gedaan en geen timer (een lopende of gepauzeerde timer houdt de sessie open)."""
+    return klok_sec(s['tid']) is None and (nu or time.time()) - s['last'] > STIL
 
 
 def _tekst(s: dict, naam: str = '') -> str:
@@ -78,9 +86,9 @@ def stand(tid) -> dict | None:
     _laad()
     with _lk:
         s = _S.get(str(tid))
-        if not s or time.time() - s['last'] > STIL:
+        if not s or _verlopen(s):
             return None
-        return {'start': datetime.fromtimestamp(s['start']).strftime('%H:%M'), 'minutes': minuten(s), 'count': len(s['items']),
+        return {'start': datetime.fromtimestamp(s['start']).strftime('%H:%M'), 'startTs': s['start'], 'minutes': minuten(s), 'count': len(s['items']),
                 'items': [{'at': datetime.fromtimestamp(i['t']).strftime('%H:%M'), 'text': i['tekst']} for i in s['items']],
                 'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or '', 'niveau': s.get('niveau') or '', 'warning': s.get('let') or ''}
 
@@ -100,7 +108,7 @@ def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False,
     oud = None
     with _lk:
         s = _S.get(k)
-        if s and nu - s['last'] > STIL:
+        if s and _verlopen(s, nu):
             oud = _S.pop(k)
             s = None
         if not s:
@@ -176,7 +184,7 @@ def _flush(s: dict) -> None:
             _bewaar()
 
 
-def opnemen(tid) -> dict | None:
+def opnemen(tid) -> dict | None:  # noqa: C901
     """Voor handmatig boeken (tijd boeken, afronden, meekijken): de lopende sessie stopt en de app-tijdregel verdwijnt; de
     handmatige tijdregel neemt alle acties op. Geeft {start (datetime), minutes, text} terug, of None."""
     _laad()
@@ -185,7 +193,7 @@ def opnemen(tid) -> dict | None:
         s = _S.get(k)
         if not s:
             return None
-        if time.time() - s['last'] > STIL:
+        if _verlopen(s):
             if s.get('dirty'):
                 _S.pop(k, None)
                 _flush_veilig(s)   # oude sessie gewoon afmaken
@@ -231,7 +239,7 @@ def _bewaker_lus() -> None:
             for s in lijst:
                 if s.get('dirty'):
                     _flush_veilig(s)
-                if not s.get('dirty') and time.time() - s['last'] > STIL:
+                if not s.get('dirty') and _verlopen(s):
                     with _lk:
                         if _S.get(s['tid']) is s:
                             _S.pop(s['tid'], None)
@@ -445,3 +453,105 @@ def tl_actief_set(c: Ctx, b: dict) -> dict:
 def tl_actief(c: Ctx, b: dict) -> dict:
     t = actief()
     return {'ticket': t, 'session': stand(f"taak:{t['id']}" if t and t.get('soort') == 'taak' else t['id']) if t else None}
+
+
+# ---------------------------------------------------------------- timer (start / pauze / boeken) per ticket en projecttaak
+# Zichtbaar in het ticket(venster), het taakvenster en bovenin. Loopt de timer (of staat hij op pauze), dan is dat de tijd die
+# geboekt wordt (ook in de automatische registratie); pauzes tellen niet. Na boeken begint hij opnieuw. Lokaal bewaard (klokken.json).
+KLOK_BESTAND = 'klokken.json'
+_K: dict[str, dict] = {}
+_k_geladen = {'b': False}
+
+
+def _klok_sleutel(soort: str, i) -> str:
+    return f'taak:{int(i)}' if soort == 'taak' else str(int(i))
+
+
+def _klok_laad() -> None:
+    if _k_geladen['b']:
+        return
+    _k_geladen['b'] = True
+    try:
+        for k, v in (lokaal.lees(KLOK_BESTAND, {}) or {}).items():
+            if isinstance(v, dict):
+                _K[str(k)] = v
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _klok_bewaar() -> None:
+    try:
+        with _lk:
+            lokaal.schrijf(KLOK_BESTAND, dict(_K))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def klok_sec(k: str) -> float | None:
+    _klok_laad()
+    v = _K.get(str(k))
+    if not v:
+        return None
+    return float(v.get('acc') or 0) + (time.time() - v['run'] if v.get('run') else 0)
+
+
+def _klok_uit(k: str) -> dict | None:
+    v = _K.get(k)
+    if not v:
+        return None
+    sec = klok_sec(k) or 0
+    from .h_autotask import _afgerond
+    return {'key': k, 'soort': 'taak' if k.startswith('taak:') else 'ticket', 'id': int(k.split(':')[-1]), 'running': bool(v.get('run')),
+            'seconds': round(sec), 'minutes': _afgerond(max(sec / 60, 1)), 'first': v.get('first'), 'label': v.get('label') or '',
+            'projectId': v.get('projectId'), 'nu': time.time()}
+
+
+def klok_reset(soort: str, i) -> None:
+    _klok_laad()
+    with _lk:
+        _K.pop(_klok_sleutel(soort, i), None)
+    _klok_bewaar()
+
+
+@api('tl.klok')
+def tl_klok(c: Ctx, b: dict) -> dict:
+    """{soort: 'ticket'|'taak', id, actie: 'start'|'pauze'|'stand'|'reset', label?, projectId?}"""
+    _klok_laad()
+    soort = 'taak' if b.get('soort') == 'taak' else 'ticket'
+    k = _klok_sleutel(soort, b['id'])
+    actie = b.get('actie') or 'stand'
+    nu = time.time()
+    with _lk:
+        v = _K.get(k)
+        if actie == 'start':
+            if not v:
+                s = _S.get(k)
+                vooraf = (nu - s['start']) if s and not _verlopen(s, nu) else 0   # registratie liep al: die tijd telt mee
+                v = _K[k] = {'acc': max(0.0, vooraf), 'run': None, 'first': (s['start'] if vooraf else nu)}
+            if not v.get('run'):
+                v['run'] = nu
+            for x in ('label', 'projectId'):
+                if b.get(x):
+                    v[x] = b[x]
+        elif actie == 'pauze' and v and v.get('run'):
+            v['acc'] = float(v.get('acc') or 0) + nu - v['run']
+            v['run'] = None
+        elif actie == 'reset':
+            _K.pop(k, None)
+    if actie in ('start', 'pauze', 'reset'):
+        _klok_bewaar()
+        s = _S.get(k)
+        if s and actie != 'reset':
+            with _lk:
+                s['dirty'] = True   # tijdregel van de registratie volgt de timer
+    return {'klok': _klok_uit(k), 'session': stand(k)}
+
+
+@api('tl.klokken')
+def tl_klokken(c: Ctx, b: dict) -> dict:
+    """Alle timers (voor de balk bovenin): lopend en op pauze."""
+    _klok_laad()
+    with _lk:
+        ks = list(_K)
+    return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time()}
+

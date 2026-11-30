@@ -102,6 +102,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
         c = _tijd(t.get('createDate'))
         uit.append({'longRunning': str(t['id']) in lang, 'queueId': t.get('queueID'), 'queue': qu.get(str(t.get('queueID')), ''), 'statusId': t.get('status'), 'priorityId': t.get('priority'),
                     'isNew': bool(re.fullmatch(r'\s*(new|nieuw)\s*', st.get(str(t.get('status')), ''), re.I)), 'unassigned': not t.get('assignedResourceID'),
+                    'escalated': bool(re.search(r'escal|geëscal|geescal', st.get(str(t.get('status')), ''), re.I)),
                     'hours': round((nu - c).total_seconds() / 3600, 1) if c else None,
                     'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': re.sub(r'\n\s*\n+', '\n', (t.get('description') or '').strip())[:1500],   # lege regels (mailhandtekeningen) eruit
                     'company': bedrijven.get(t.get('companyID'), ''), 'companyId': t.get('companyID'), 'status': st.get(str(t.get('status')), ''),
@@ -356,8 +357,9 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
     for x in items:
         if len(str(x.get('text') or '').strip()) < 5:
             raise ApiFout('Vul bij elk ticket de oplossing in.')
-        if not 0 < int(x.get('minutes') or 0) <= 600:
-            raise ApiFout('Vul bij elk ticket de tijd in (1 tot 600 minuten).')
+        if not 0 < int(x.get('minutes') or 0) <= 960:
+            raise ApiFout('Vul bij elk ticket de tijd in (1 tot 960 minuten).')
+        x['_start'] = _start_lokaal(x.get('start'), int(x.get('minutes') or 0))
         if x.get('end') not in ('complete', 'invoice'):
             raise ApiFout('Kies bij elk ticket Complete of Ready to Invoice.')
     at = A._at()
@@ -371,7 +373,12 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         try:
             t = _ticket(at, x['id'])
             tekst = str(x['text']).strip()
-            _handmatig(at, t, ik, int(x['minutes']), tekst, inst, x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None)
+            niv = x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None
+            if x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
+                A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, int(x['minutes']),
+                             tekst[:31000], inst, start=x['_start'], niveau=niv)
+            else:
+                _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv)
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
             return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end']}
         except ApiFout as e:
@@ -393,16 +400,26 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     minuten, tekst = int(b.get('minutes') or 0), str(b.get('text') or '').strip()
-    if minuten <= 0 or minuten > 600:
-        raise ApiFout('Vul de tijd in minuten in (1 tot 600).')
+    if minuten <= 0 or minuten > 960:
+        raise ApiFout('Vul de tijd in minuten in (1 tot 960).')
     if len(tekst) < 5:
         raise ApiFout('Schrijf kort wat je hebt gedaan.')
+    start = _start_lokaal(b.get('start'), minuten)   # achteraf boeken: datum + begintijd (lokale tijd), anders tot nu
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
-    samen = _handmatig(at, t, ik, minuten, tekst, inst, niv)
-    gedaan = [f'{minuten} minuten geboekt' + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
+    if start is not None:   # losse tijdregel op die datum; een lopende registratie (vandaag) blijft gewoon doorlopen
+        A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
+                     tekst[:31000], inst, start=start, niveau=niv)
+        samen = 0
+    else:
+        samen = _handmatig(at, t, ik, minuten, tekst, inst, niv)
+    wanneer = f" op {start.astimezone().strftime('%d-%m-%Y %H:%M')}" if start is not None else ''
+    gedaan = [f'{minuten} minuten geboekt{wanneer}' + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
+    if b.get('klok') or start is None:   # geboekt: de timer van dit ticket begint opnieuw
+        from .h_ticketlog import klok_reset
+        klok_reset('ticket', t['id'])
     if b.get('note'):
         A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst)
         gedaan.append('notitie toegevoegd')
@@ -414,6 +431,24 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     _CACHE.clear()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
     return {'done': gedaan}
+
+
+def _start_lokaal(waarde, minuten: int):
+    """'JJJJ-MM-DDTHH:MM' (lokale tijd van de pc) -> UTC-datetime; leeg = None (dan tot nu). Niet in de toekomst, niet ouder dan een jaar."""
+    from datetime import timedelta
+    if not waarde:
+        return None
+    try:
+        s = datetime.fromisoformat(str(waarde)[:16])
+    except ValueError:
+        raise ApiFout('Ongeldige datum of tijd.') from None
+    s = (s.replace(tzinfo=None).astimezone() if s.tzinfo is None else s).astimezone(timezone.utc)
+    nu = datetime.now(timezone.utc)
+    if s + timedelta(minutes=minuten) > nu + timedelta(minutes=5):
+        raise ApiFout('De tijd ligt (deels) in de toekomst: kies een eerder begin of minder minuten.')
+    if s < nu - timedelta(days=366):
+        raise ApiFout('Tijd boeken kan tot een jaar terug.')
+    return s
 
 
 def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None) -> int:
@@ -438,6 +473,8 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, nive
         niveau = _NIVEAU_KEUZE.get(str(int(t['id'])))
     A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
                  tekst[:31000], inst, start=start, niveau=niveau)
+    from .h_ticketlog import klok_reset
+    klok_reset('ticket', t['id'])   # geboekt: de timer van dit ticket begint opnieuw
     return int(s['minutes']) if s and s.get('start') else 0
 
 

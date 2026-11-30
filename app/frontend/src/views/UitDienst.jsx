@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ClipboardCheck, LogOut, Mailbox, Ticket, UserMinus, UserRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
-import { clearCache, doorgeven, getUsers, openTicket, useApp } from '../store.jsx';
+import { clearCache, doorgeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
 
 const START = { debtt: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
@@ -25,7 +25,7 @@ export default function UitDienst() {
     const opNaam = naam ? users.filter((u) => String(u.name || '').toLowerCase() === naam) : [];
     if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
   }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const terug = vooraf?.ticket && <Btn v={klaar ? 'p' : ''} icon={Ticket} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
+  const terug = vooraf?.ticket && <Btn v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };

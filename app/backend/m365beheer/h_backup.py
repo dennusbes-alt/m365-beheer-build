@@ -694,6 +694,53 @@ def bk_saas_seat(c: Ctx, b: dict) -> dict:
     return {'ok': len(ids)}
 
 
+# Datto geeft per gebruiker geen back-upresultaat (velden per seat: billable, dateAdded, mainId, name, remoteId, seatState, seatType).
+# Per dienst (Exchange, OneDrive, SharePoint, Teams) wel, per dag. Actieve onderdelen krijgen daarom de status en de week van de
+# dienst(en) waar ze in zitten: gebruiker = Exchange + OneDrive, gedeeld postvak = Exchange, site = SharePoint, team = Teams.
+DIENST_VAN = {'User': r'exchange|mail|onedrive', 'SharedMailbox': r'exchange|mail', 'Site': r'sharepoint|site', 'TeamSite': r'sharepoint|site', 'Team': r'teams'}
+_RANG = {'err': 3, 'warn': 2, 'ok': 1, '': 0}
+
+
+def _dienst_status(sid: str, seats: list[dict], nu: datetime) -> None:
+    try:
+        j = _datto_get(f'/saas/{sid}/applications', {'daysUntil': 7})
+    except ApiFout as e:
+        log.info('SaaS-diensten voor seats (%s): %s', sid, e)
+        return
+    diensten = []
+    for app, hist in _historie(j):
+        hist = [h for h in hist if isinstance(h, dict)]
+
+        def klasse_dag(h):
+            kk = _klasse(_veld(h, 'status', 'result', standaard=''))
+            tt, pp = h.get('activeServiceCount') or h.get('totalServiceCount'), h.get('activeServiceWithPerfectBackupCount')
+            return 'warn' if kk == 'ok' and tt and pp is not None and pp < tt else kk
+        punten = [(_tijd(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date')), klasse_dag(h)) for h in hist]
+        laatste = sorted(hist, key=lambda h: str(_veld(h, 'endTime', 'startTime', 'timeWindow', 'date', standaard='')))[-1] if hist else {}
+        eind = _tijd(_veld(laatste, 'endTime', 'startTime')) if laatste else None
+        diensten.append({'app': str(app), 'week': _week(punten, nu), 'status': klasse_dag(laatste) if laatste else 'unknown', 'last': eind})
+    if not diensten:
+        return
+    for s in seats:
+        if s['status'] not in ('ok', 'unknown'):   # pauze, gearchiveerd, niet beschermd: geen dienststatus
+            continue
+        bij = [d for d in diensten if re.search(DIENST_VAN.get(s['type'], r'^$'), d['app'], re.I)]
+        if not bij:
+            continue
+        dagen: dict = {}
+        for d in bij:
+            for x in d['week'] or []:
+                o = dagen.get(x['d'])
+                if not o or _RANG.get(x['s'], 0) > _RANG.get(o['s'], 0):
+                    dagen[x['d']] = dict(x)
+        st = max((d['status'] for d in bij), key=lambda k: _RANG.get(k, 0))
+        laatst = max((d['last'] for d in bij if d['last']), default=None)
+        namen = ' + '.join(d['app'] for d in bij)
+        s.update(week=[dagen[k] for k in sorted(dagen)], viaService=namen, last=s['last'] or (laatst.isoformat() if laatst else ''),
+                 status=st if st in ('ok', 'warn', 'err') else s['status'],
+                 message=s['message'] or ('' if st == 'ok' else f'{namen}: laatste back-up {"gedeeltelijk" if st == "warn" else "mislukt"} (resultaat van de dienst; Datto geeft geen resultaat per gebruiker).'))
+
+
 @api('bk.saas.seats')
 def bk_saas_seats(c: Ctx, b: dict) -> dict:
     """SaaS Protection per gebruiker, gedeeld postvak, SharePoint-site en team; problemen bovenaan. 5 min in het geheugen."""
@@ -728,6 +775,7 @@ def bk_saas_seats(c: Ctx, b: dict) -> dict:
                 s.update(status='err', licensed=True, message='Niet beschermd, maar heeft wel een Microsoft 365-licentie: beveiligen (actief) of archiveren als de medewerker uit dienst is.')
             elif tid:
                 s['message'] = 'Niet beschermd (geen Microsoft 365-licentie): geen actie nodig.'
+    _dienst_status(sid, seats, nu)
     volgorde = {'err': 0, 'warn': 1, 'paused': 2, 'unprotected': 3, 'unknown': 4, 'archived': 5, 'ok': 6}
     seats.sort(key=lambda s: (volgorde.get(s['status'], 3), s['typeLabel'], s['name'].lower()))
     tel = {k: sum(1 for s in seats if s['status'] == k) for k in volgorde}
@@ -802,7 +850,7 @@ def _unitrends(nu: datetime) -> list[dict]:
             status, melding = 'unknown', 'Geen back-up in de afgelopen 7 dagen gevonden (mogelijk niet beveiligd).'
         uit.append({'source': 'Unitrends', 'customer': namen.get(s.get('customer_id'), '(onbekende klant)'), 'name': s.get('name') or s.get('asset_tag') or '?',
                     'kind': s.get('type') or 'Asset', 'last': (_tijd(lb.get('start_time')) or '') and _tijd(lb.get('start_time')).isoformat(),
-                    'lastOk': ok_t.isoformat() if ok_t else '', 'status': status, 'message': melding})
+                    'lastOk': ok_t.isoformat() if ok_t else '', 'status': status, 'message': melding, 'restore': 'unitrends'})
     return uit
 
 
@@ -1122,7 +1170,8 @@ def vergeet_koppelingen() -> None:
 # De Datto-API's (BCDR, Endpoint Backup, SaaS Protection) hebben geen restore-functie: terugzetten gebeurt in de Datto-portal.
 # De app regelt de rest: ticket (actief, bestaand of snel nieuw), notitie en tijdregistratie vanaf de start tot 'Klaar', en
 # opent de juiste portal-pagina. Adressen per soort instelbaar (gedeeld 'backup-portal'), {serial} / {saas} / {naam} worden ingevuld.
-PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/', 'dtc': 'https://portal.dattobackup.com/', 'saas': 'https://portal.dattobackup.com/'}
+PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/continuity/devices', 'dtc': 'https://portal.dattobackup.com/', 'saas': 'https://saasprotection.datto.com/',
+              'unitrends': 'https://login.backup.net/'}
 
 
 def _portal() -> dict:
@@ -1177,5 +1226,5 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
     from urllib.parse import quote
     url = url.replace('{serial}', quote(str(it.get('serial') or ''))).replace('{saas}', quote(str(it.get('saasId') or ''))).replace('{naam}', quote(naam))
     c.L(tekst + (f" Ticket {ticket.get('number') or ticket['id']}." if ticket else ''))
-    return {'ticket': ticket, 'url': url}
+    return {'ticket': ticket, 'url': url, 'kind': it.get('restore') or 'bcdr'}
 

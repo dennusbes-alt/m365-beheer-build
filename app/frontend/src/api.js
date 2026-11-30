@@ -7,7 +7,34 @@ try {
   if (TOKEN) sessionStorage.setItem('m365t', TOKEN);
   else TOKEN = sessionStorage.getItem('m365t') || '';
 } catch { /* opslag niet beschikbaar */ }
-if (q.get('t')) history.replaceState(null, '', location.pathname);
+// '#open=bedrijf:123' (tweede venster via middenklik): eenmalig uitlezen, daarna uit de adresbalk
+const OPEN = (() => { const m = /[#&]open=([^&]+)/.exec(location.hash); return m ? decodeURIComponent(m[1]) : ''; })();
+let openGebruikt = false;
+export const startOpen = () => { if (openGebruikt) return ''; openGebruikt = true; return OPEN; };
+if (q.get('t') || OPEN) history.replaceState(null, '', location.pathname);
+
+// Middenklik of Ctrl+klik op een link naar een detailpagina (data-naast="bedrijf:123" / "ticket:456"): in een tweede venster van
+// dezelfde app (zelfde login). Lukt dat niet (browsermodus), dan een tabblad op hetzelfde adres.
+export async function nieuwVenster(open) {
+  const r = await fetch('/api/venster', { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ open }) })
+    .then((x) => x.json()).catch(() => null);
+  if (r?.opened) { toast('Geopend in een nieuw venster.', 'g'); return; }
+  window.open(`${location.origin}/?t=${encodeURIComponent(TOKEN)}#open=${encodeURIComponent(open)}`, '_blank');
+}
+if (typeof document !== 'undefined') {
+  const doel = (e) => (e.target instanceof Element ? e.target.closest('[data-naast]') : null);
+  document.addEventListener('mousedown', (e) => { if (e.button === 1 && doel(e)) e.preventDefault(); }, true);   // geen schuifcursor
+  document.addEventListener('auxclick', (e) => {
+    const el = e.button === 1 && doel(e);
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation(); nieuwVenster(el.dataset.naast);
+  }, true);
+  document.addEventListener('click', (e) => {
+    const el = (e.ctrlKey || e.metaKey) && doel(e);
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation(); nieuwVenster(el.dataset.naast);
+  }, true);
+}
 
 let TENANT = '';
 export const setTenant = (t) => { TENANT = t || ''; };

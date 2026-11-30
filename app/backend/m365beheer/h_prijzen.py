@@ -499,6 +499,7 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             fouten.append(f"{calc['bundle']}: {str(e)[:160]}")
         _diensten_op_contract(at, cid, losse, start, fouten, cache)
+        tarieven_op_contract(at, cid, fouten)   # L1 75 / L2 127,50 ook op Full Service (uitgesloten werk); uren binnen het contract worden nooit gefactureerd
         for code in buiten_uren_codes(at):
             try:
                 _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
@@ -511,17 +512,7 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
         tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, maanden, True, 0,
                        'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
         gemaakt.append({'id': tm, 'name': f'Time & Materials - {klant}', 'kind': 'tm'})
-        rollen = _rollen_l1_l2(at)
-        for k in ('l1', 'l2'):
-            rol = rollen.get(k)
-            tarief = inr.get('tarief' + k.upper()) or (rol or {}).get('hourlyRate')
-            if rol and tarief:
-                try:
-                    _post_kind(at, 'Contracts', tm, 'Rates', 'ContractRates', {'contractID': tm, 'roleID': rol['id'], 'contractHourlyRate': float(tarief)})
-                except ApiFout as e:
-                    fouten.append(f"tarief {k.upper()}: {str(e)[:120]}")
-            elif not rol:
-                fouten.append(f"geen Autotask-rol voor {k.upper()} gevonden; het standaardtarief van de rol geldt")
+        tarieven_op_contract(at, tm, fouten)
         if losse:
             cid = _contract(at, company, f'Diensten - {klant}'.strip(' -'), 'full', start, maanden, False, calc['setup'],
                             f"Losse diensten: {', '.join(r['name'] for r in losse)}. Maandbedrag € {calc['monthly']:.2f}.")
@@ -539,6 +530,28 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     return {'contract': gemaakt[0], 'contracts': gemaakt, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
 
 
+# Vaste tarieven van Justdata (excl. btw), op ELK nieuw contract (Full Service en Time & Materials): Level 1 support EUR 75,
+# Level 2 support EUR 127,50. Bij Full Service vallen de uren binnen het contract (nooit gefactureerd); de tarieven gelden daar
+# voor uitgesloten werk (after hours / spoed). Time & Materials en tickets zonder contract: uurtje factuurtje tegen deze tarieven.
+TARIEF_VAST = {'l1': 75.0, 'l2': 127.5}
+
+
+def tarieven_op_contract(at, cid: int, fouten: list | None = None) -> None:
+    from .h_contracten import _post_kind
+    rollen = _rollen_l1_l2(at)
+    for k in ('l1', 'l2'):
+        rol = rollen.get(k)
+        if not rol:
+            (fouten if fouten is not None else []).append(f"geen Autotask-rol voor {k.upper()} gevonden; het standaardtarief van de rol geldt")
+            continue
+        try:
+            _post_kind(at, 'Contracts', cid, 'Rates', 'ContractRates', {'contractID': cid, 'roleID': rol['id'], 'contractHourlyRate': TARIEF_VAST[k]})
+        except ApiFout as e:
+            if fouten is not None:
+                fouten.append(f"tarief {k.upper()}: {str(e)[:120]}")
+            log.info('Tarief %s op contract %s: %s', k, cid, e)
+
+
 def tm_contract(at, company: int, klant: str) -> int:
     """Nieuw Time & Materials-contract (standaardcontract) met de tarieven Level 1 / Level 2, voor een klant zonder contract."""
     from .h_contracten import _post_kind
@@ -546,16 +559,7 @@ def tm_contract(at, company: int, klant: str) -> int:
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, 12, True, 0,
                    'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
-    inr = inrichting()
-    rollen = _rollen_l1_l2(at)
-    for k in ('l1', 'l2'):
-        rol = rollen.get(k)
-        tarief = inr.get('tarief' + k.upper()) or (rol or {}).get('hourlyRate')
-        if rol and tarief:
-            try:
-                _post_kind(at, 'Contracts', tm, 'Rates', 'ContractRates', {'contractID': tm, 'roleID': rol['id'], 'contractHourlyRate': float(tarief)})
-            except ApiFout as e:
-                log.info('Tarief %s op T&M-contract: %s', k, e)
+    tarieven_op_contract(at, tm)
     log.info('Time & Materials-contract aangemaakt voor %s', klant)
     return tm
 

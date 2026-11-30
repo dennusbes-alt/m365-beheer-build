@@ -5,8 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, Minus } from 'lucide-react';
-import { act, api } from './api.js';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, Minus, AppWindow } from 'lucide-react';
+import { act, api, nieuwVenster } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
@@ -20,11 +20,25 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
-import { openBedrijf } from './store.jsx';
+import { naast, openBedrijf } from './store.jsx';
 import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
+import { TijdKlok, klokGeboekt } from './Klok.jsx';
+import { SnelActies } from './SnelActies.jsx';
+
+// Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
+export async function boekTicketTijd(t, sessie, minuten = null, klaar = null) {
+  const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={sessie} minuten={minuten} />, { wide: true });
+  if (!r) return false;
+  const x = await act('sd.tijd', { id: t.id, ...r, klok: !!minuten }, { msg: 'Tijd boeken in Autotask...' });
+  if (!x) return false;
+  toast(`${t.number}: ${x.done.join(', ')}.`, 'g');
+  klokGeboekt('ticket', t.id);
+  if (klaar) klaar();
+  return true;
+}
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['change', 'Wijziging']];
@@ -41,6 +55,11 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   useEffect(() => { const x = setInterval(() => api('tl.stand', { id }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, session: r.session } : o))).catch(() => {}), 20000); return () => clearInterval(x); }, [id]);
   const ververs = () => setGen((g) => g + 1);
   const klaar = (ok) => { if (ok !== false) setTimeout(ververs, 400); };
+  useEffect(() => {   // 'Boeken' bij de timer bovenin
+    const op = (e) => { if (e.detail?.key === String(id) && d?.ticket) boekTicketTijd(d.ticket, d.session, null, ververs); };
+    window.addEventListener('jd-klok-boek', op);
+    return () => window.removeEventListener('jd-klok-boek', op);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) {
     return (
       <div className="tv"><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
@@ -59,7 +78,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
       <div className="tv-kop">
         <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="tv-nr">{t.number} · <button type="button" className="tv-open" style={{ fontWeight: 700 }} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
+          <div className="tv-nr">{t.number} · <button type="button" className="tv-open" style={{ fontWeight: 700 }} {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
           <Titel t={t} wijzig={wijzig} />
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
             {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
@@ -69,15 +88,17 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           </div>
         </div>
         <div className="btns">
+          <SnelActies t={t} klaar={ververs} openen={false} />
           <Btn s icon={Link2} onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId })}
             title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>
           <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
           {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
+          <Btn s icon={AppWindow} onClick={() => nieuwVenster(`ticket:${t.id}`)} title="Dit ticket in een nieuw venster (zelfde login); hier kun je verder met iets anders" />
           {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): het ticket blijft onderin staan, klik erop om het weer groot te maken">Minimaliseren</Btn>}
           <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
         </div>
       </div>
-      <Registratie s={d.session} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} />
+      <Registratie s={d.session} t={t} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} boek={(m) => boekTicketTijd(t, d.session, m, ververs)} />
       <div className="tv-body">
         <div className="tv-links">
           <LicentieKaart t={tk} l={t.license} omg={omg} />
@@ -103,7 +124,8 @@ function LicChip({ l }) {
 }
 
 // Lopende registratie: wat er in dit ticket wordt geboekt
-function Registratie({ s, id, zet }) {
+function Registratie({ s, t, id, zet, boek }) {
+  const klok = <TijdKlok soort="ticket" id={id} label={`${t.number} ${t.title}`.trim()} sessie={s} onBoek={boek} />;
   const [uit, setUit] = useState(false);
   const [keuze, setKeuze] = useState('');
   const kies = async (v) => {
@@ -111,11 +133,11 @@ function Registratie({ s, id, zet }) {
     const r = await act('tl.niveau', { id, niveau: v }, { quiet: true, nobusy: true });
     if (r) { if (r.session) zet(r.session); toast(`Deze registratie wordt geboekt als ${v === 'l1' ? 'Level 1' : 'Level 2'}.`, 'g'); }
   };
-  if (!s) return <div className="tv-reg"><Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam.
+  if (!s) return <div className="tv-reg">{klok}<Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam. Start de timer voor werk buiten de app.
     <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={keuze} onChange={kies} compact /></span></div>;
   return (
     <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
-      <Clock size={14} /> <b>Registratie loopt</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
+      {klok}<b>Registratie loopt</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
       {s.warning && <span style={{ color: 'var(--or)' }}> · {s.warning}</span>}
       <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
       <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={s.niveau || keuze} onChange={kies} compact /></span>
@@ -261,7 +283,7 @@ function Gegevens({ d, t, wijzig }) {
   return (
     <Card title="Gegevens" icon={Settings}>
       <div className="tv-veld"><label>Klant</label>
-        <div className="btns" style={{ margin: 0 }}><button type="button" className="tv-open" style={{ flex: 1 }} onClick={() => openBedrijf(t.companyId)} title="Bedrijf openen: gegevens, contactpersonen, contracten">{t.company}</button><Btn s onClick={() => setKlantZoek(true)} title="Het ticket staat bij de verkeerde klant">Wijzigen</Btn></div></div>
+        <div className="btns" style={{ margin: 0 }}><button type="button" className="tv-open" style={{ flex: 1 }} {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)} title="Bedrijf openen: gegevens, contactpersonen, contracten">{t.company}</button><Btn s onClick={() => setKlantZoek(true)} title="Het ticket staat bij de verkeerde klant">Wijzigen</Btn></div></div>
       {klantZoek && <KlantWijzigen t={t} wijzig={wijzig} sluit={() => setKlantZoek(false)} />}
       <div className="tv-veld"><label>Contactpersoon</label>
         <div className="btns" style={{ margin: 0 }}>
@@ -353,12 +375,7 @@ function Acties({ d, t, omg, klaar }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
   const heeftInstall = (omg?.install || []).includes(String(t.companyId));
-  const tijd = async () => {
-    const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={d.session} />, { wide: true });
-    if (!r) return;
-    const x = await act('sd.tijd', { id: t.id, ...r }, { msg: 'Tijd boeken in Autotask...' });
-    if (x) { toast(`${t.number}: ${x.done.join(', ')}.`, 'g'); klaar(); }
-  };
+  const tijd = () => boekTicketTijd(t, d.session, null, klaar);
   const notitie = async () => {
     const r = await openModal((close) => <Notitie t={t} close={close} />);
     if (r && await act('sd.notitie', { id: t.id, ticketNumber: t.number, ...r }, { msg: 'Notitie toevoegen...' })) { toast('Notitie toegevoegd.', 'g'); klaar(); }

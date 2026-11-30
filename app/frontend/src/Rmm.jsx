@@ -4,11 +4,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
+import { Wanneer } from './TicketInvoer.jsx';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
-import { doorgeven, openBedrijf } from './store.jsx';
+import { doorgeven, naast, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 
@@ -64,11 +65,12 @@ export function MeekijkBalk() {
 
 function SessieBoeken({ r, close }) {
   const s = r.session;
+  const [wanneer, setWanneer] = useState({ min: Math.max(15, Math.ceil((r.minutes || s.minutes || 15) / 15) * 15) });
   const [tekst, setTekst] = useState('');
   const [sluit, setSluit] = useState('');
   const [oplossing, setOplossing] = useState('');
   const boek = async () => {
-    const x = await act('rmm.sessie.boek', { id: s.id, description: tekst.trim(), close: sluit, resolution: oplossing.trim() }, { msg: 'Tijd boeken in Autotask...' });
+    const x = await act('rmm.sessie.boek', { id: s.id, description: tekst.trim(), close: sluit, resolution: oplossing.trim(), ...(wanneer.eerder && wanneer.begin ? { start: wanneer.begin, minutes: +wanneer.min || null } : {}) }, { msg: 'Tijd boeken in Autotask...' });
     if (x) { toast(`${x.minutes} minuten geboekt op ticket ${s.ticketNumber}${x.closed ? ' en het ticket is afgerond' : '; het ticket blijft open'}.`, 'g'); close(true); }
   };
   return (
@@ -77,6 +79,9 @@ function SessieBoeken({ r, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{s.device} · ticket <b>{s.ticketNumber}</b> {s.title}{s.company ? ` · ${s.company}` : ''}<br />
         Duur {Math.round(r.minutes)} min, geboekt als <b>{r.rounded} minuten</b> (per kwartier naar boven).</div>
       <label className="f">Wat is er gedaan? (komt bij de tijd)</label>
+      <label className="f">Wanneer</label>
+      <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={wanneer} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
+        {wanneer.eerder && <><input type="number" min={15} step={15} value={wanneer.min} onChange={(e) => setWanneer((o) => ({ ...o, min: e.target.value }))} style={{ width: 80 }} /><span className="hint" style={{ margin: 0 }}>minuten</span></>}</div>
       <textarea rows={5} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. Outlook-profiel opnieuw aangemaakt en gecontroleerd met de gebruiker." />
       <label className="f">Mag het ticket worden afgesloten?</label>
       <div className="btns">
@@ -312,7 +317,7 @@ export function Apparaten() {
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
               {det && <Btn icon={MonitorSmartphone} onClick={() => naarM365({ companyId: det.company?.id, company: det.company?.name || x.site, view: 'apparaten', zoek: { soort: 'device', q: x.name } })}
                 title="Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot">In Intune</Btn>}
-              {det?.company && <Btn icon={Building2} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
+              {det?.company && <Btn icon={Building2} {...naast('bedrijf', det.company.id)} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
               <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
                 title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { api } from './api.js';
-import { openTicket } from './store.jsx';
+import { naast, openTicket } from './store.jsx';
 
 export const SORTERINGEN = [
   ['aandacht', 'Eerst aandacht (te laat, prioriteit)'],
@@ -65,7 +65,7 @@ export function TicketZoekAlles({ q, bekend = [] }) {
     <div className="card" style={{ padding: '8px 12px', margin: '8px 0' }}>
       <div className="hint" style={{ margin: '0 0 4px' }}>Ook gevonden in Autotask (andere of afgeronde tickets):</div>
       {extra.map((t) => (
-        <div key={t.id} className="db-regel" role="button" onClick={() => openTicket(t.id)}>
+        <div key={t.id} className="db-regel" role="button" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)}>
           <span className="m"><b>{t.title}</b><small>{[t.number, t.company, t.status, t.assigned].filter(Boolean).join(' · ')}</small></span></div>))}
     </div>);
 }

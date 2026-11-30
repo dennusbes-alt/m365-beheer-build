@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, Fragment } from 'react';
 import { Activity, Ticket as TicketIcoon, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, RefreshCw,
   ShieldCheck, Target, ThumbsDown, ThumbsUp, UserCheck, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
-import { openTicket } from './store.jsx';
+import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
@@ -16,6 +16,7 @@ import { licentieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { QueueDashboard } from './QueueDashboard.jsx';
+import { SnelActies, escalerenTickets } from './SnelActies.jsx';
 
 const pc = (v) => (v == null ? '-' : `${String(v).replace('.', ',')}%`);
 const duur = (h) => {
@@ -56,7 +57,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
-  const gefilterd = d.tickets.filter((t) => (f === 'mon' ? t.monitoring : f === 'echt' ? !t.monitoring : f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
+  const gefilterd = d.tickets.filter((t) => (f === 'mon' ? t.monitoring : f === 'echt' ? !t.monitoring : f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned || t.escalated) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
     .filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.assigned}`.toLowerCase().includes(q.toLowerCase()));
   const gesorteerd = sortering === 'queue' ? gefilterd : sorteerTickets(gefilterd, sortering);   // 'queue' = triagevolgorde van de server
   // Echte tickets altijd boven de monitoring-alerts (die hebben minder haast); binnen elke groep de gekozen sortering
@@ -80,18 +81,13 @@ export function Queue({ level, rol, me, onAfronden }) {
   };
   const toewijzen = (ids, rid) => rid && triage(ids, { resourceId: rid }, 'Toegewezen');   // 'resource' of 'resource:rol'
   const prioriteit = (ids, p) => p && triage(ids, { priority: +p }, 'Prioriteit aangepast');
-  const escaleren = async (tickets) => {
-    const r = await openModal((close) => <Escaleren tickets={tickets} close={close} />, { wide: true });
-    if (!r) return;
-    const x = await act('sd.escaleren', { ids: tickets.map((t) => t.id), ...r }, { msg: 'Escaleren naar L2...' });
-    if (x) { toast(`${x.ok} ticket(s) naar L2.`, 'g'); klaar(); }
-  };
+  const escaleren = async (tickets) => { if (await escalerenTickets(tickets)) klaar(); };
   const terug = async (t) => {
     const r = await openModal((close) => <Tekstvenster titel={`Terug naar de servicedesk · ${t.number}`} label="Instructie voor L1 (wat moeten ze doen?)" knop="Terug naar L1" close={close} />);
     if (r && await act('sd.terugnaarl1', { id: t.id, text: r }, { msg: 'Terugzetten naar L1...' })) { toast('Ticket staat weer bij de servicedesk.', 'g'); klaar(); }
   };
   const afronden = async (tickets) => { if (await onAfronden(tickets)) klaar(); };
-  const acties = { oppakken: mijnId ? oppakken : null, toewijzen, prioriteit, escaleren: level === 'l1' ? escaleren : null, afronden, members: d.members || [], priorities: pl.priorities };
+  const acties = { oppakken: mijnId ? oppakken : null, toewijzen, prioriteit, escaleren: level === 'l1' ? escaleren : null, afronden, members: d.members || [], priorities: pl.priorities, klaar };
 
   return (
     <>
@@ -100,7 +96,7 @@ export function Queue({ level, rol, me, onAfronden }) {
       <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Triage: alle tickets van de servicedesk' : 'Alle escalaties'}</h3>
       <div className="headrow" style={{ margin: '12px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns">
-          {[['triage', level === 'l1' ? 'Triage' : 'Niet toegewezen'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
+          {[['triage', level === 'l1' ? 'Triage' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
             ['mij', 'Van mij'], ['laat', 'Over de deadline']].map(([k, l]) => (
             <Btn key={k} s v={f === k ? 'p' : ''} onClick={() => setF(k)}>{l}</Btn>))}
         </div>
@@ -140,15 +136,15 @@ export function Queue({ level, rol, me, onAfronden }) {
           <div className={'sdq-rij' + (t.monitoring ? ' mon' : '') + (t.overdue ? ' laat' : '') + (sel.includes(t.id) ? ' gekozen' : '')}>
             <input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} />}<button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
+              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} />}<button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
               <div className="sdq-meta">
                 {t.monitoring ? <Chip k="pu" title="Uit de monitoring-queue (automatische melding)"><Activity size={11} /> monitoring</Chip>
                   : heeftMon && <Chip k="b" title="Echt ticket van een klant: eerst toewijzen">ticket</Chip>}
                 <span>{t.number}</span><b>{t.company}</b>
                 <span className={(t.isNew || t.unassigned) && t.hours > (d.triageMin || 15) / 60 ? 'rood' : ''}><Clock size={12} /> {duur(t.hours)}</span>
-                {t.isNew && <Chip k="o">nieuw</Chip>}
+                {t.isNew && <Chip k="o">nieuw</Chip>}{t.escalated && <Chip k="o"><ArrowUpFromLine size={11} /> geëscaleerd</Chip>}
                 {t.priority && <Chip k={hoog(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
-                {t.status && !t.isNew && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />
+                {t.status && !t.isNew && !t.escalated && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />
                 {t.overdue && <Chip k="r">over de deadline</Chip>}
                 {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
                 {t.unassigned ? <Chip k="o">niemand</Chip> : <span><UserCheck size={12} /> {t.assigned}</span>}
@@ -156,14 +152,9 @@ export function Queue({ level, rol, me, onAfronden }) {
               {open === t.id && t.description && <div className="sdq-tekst">{t.description}</div>}
             </div>
             <div className="btns sdq-acties">
-              {mijnId && t.assignedId !== mijnId && <Btn s v="p" icon={Hand} onClick={() => oppakken([t.id])} title="Aan mij toewijzen en op In Progress">Oppakken</Btn>}
-              <select defaultValue="" onChange={(e) => { toewijzen([t.id], e.target.value); e.target.value = ''; }} title="Toewijzen" style={{ width: 120 }}>
-                <option value="">Toewijzen...</option>
-                {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-              {level === 'l1' ? <Btn s icon={ArrowUpFromLine} onClick={() => escaleren([t])} title="Naar L2 met reden">Naar L2</Btn>
-                : <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">Terug naar L1</Btn>}
-              <Btn s v="p" icon={TicketIcoon} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+              <SnelActies t={t} klaar={klaar} escaleren={level === 'l1'} />
+              {level === 'l2' && <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">Terug naar L1</Btn>}
+              <Btn s v="p" icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
               <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres">Contact</Btn>
               <WachtKnop t={t} onKlaar={klaar} />
               <Btn s icon={KeyRound} onClick={async () => { if (await licentieAanvragen(t, 1)) klaar(); }} title="Licentie (Pax8) aanvragen">Licentie</Btn>
@@ -278,7 +269,7 @@ export function Changes() {
           <div key={t.id} className={'sdq-rij' + (sel.includes(t.id) ? ' gekozen' : '') + (t.myVote != null ? ' grijs' : '')}>
             <input type="checkbox" disabled={t.myVote != null} checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel"><button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
+              <div className="sdq-titel"><button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
               <div className="sdq-meta">
                 <span>{t.number}</span><b>{t.company}</b><span>{t.created}</span>
                 <Chip k={/partial|gedeelt/i.test(t.approval) ? 'o' : 'mu'}>{t.approval || 'wacht op besluit'}</Chip>

@@ -7,6 +7,7 @@ import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
+import { klokGeboekt, klokMinuten } from './Klok.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -31,7 +32,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const zet = (k, v) => setX((o) => ({ ...o, [k]: v }));
   const kies = (m) => {
     setModus(m);
-    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || d.session?.minutes || 15, end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
+    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id) || d.session?.minutes || 15, end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
     if (m === 'tijd' && !opties.statussen) api('sd.statussen', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, statussen: r.statuses }))).catch(() => {});
     if (m === 'todo' && !opties.todo) {
       api('sd.todo.opties', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, todo: r }))).catch((e) => setOpties((o) => ({ ...o, todo: { error: e.message } })));
@@ -55,8 +56,8 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null }, { msg: 'Tijd boeken in Autotask...' });
-        if (r) toast(`${t.number}: ${r.done.join(', ')}.`, 'g');
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
       if (modus === 'todo') {
@@ -71,14 +72,15 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
       }
       if (modus === 'afronden') {
-        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null }] }, { msg: 'Ticket afronden in Autotask...' });
+        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
+        if (r && !r.failed) klokGeboekt('ticket', t.id);
         if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
     } finally { setBezig(false); }
     if (!r) return;
     if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '' }));
+    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '', eerder: false }));
     klaar();
   };
   const knop = { notitie: 'Notitie toevoegen', tijd: 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
@@ -94,8 +96,9 @@ export function Invoer({ d, t, klaar, acties }) {
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>
           {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
-          <input type="number" min={1} max={600} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
-          {d.session && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
+          <input type="number" min={1} max={960} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
+          <Wanneer x={x} zet={zet} />
+          {d.session && !x.eerder && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
           <NiveauKeuze value={x.niveau || d.session?.niveau || ''} onChange={(v) => zet('niveau', v)} compact />
         </>}
         {modus === 'tijd' && <>
@@ -127,6 +130,22 @@ export function Invoer({ d, t, klaar, acties }) {
       {acties && <div className="tv-meer">{acties}</div>}
     </Card>);
 }
+
+// Wanneer was het? Standaard 'tot nu'; 'Andere datum/tijd' = achteraf boeken met datum en begintijd (bijv. 9-11 13:00).
+export function Wanneer({ x, zet }) {
+  const vandaag = nuLokaal().slice(0, 10);
+  return (
+    <span className="tv-wanneer">
+      <select value={x.eerder ? 'ja' : ''} onChange={(e) => { const ja = e.target.value === 'ja'; zet('eerder', ja); if (ja && !x.begin) zet('begin', `${vandaag}T09:00`); }} style={{ width: 'auto' }} title="Wanneer heb je dit gedaan?">
+        <option value="">Tot nu</option><option value="ja">Andere datum / tijd</option></select>
+      {x.eerder && <>
+        <input type="date" value={(x.begin || '').slice(0, 10)} max={vandaag} onChange={(e) => zet('begin', `${e.target.value}T${(x.begin || 'T09:00').slice(11, 16) || '09:00'}`)} style={{ width: 'auto' }} aria-label="Datum" />
+        <input type="time" step={900} value={(x.begin || '').slice(11, 16)} onChange={(e) => zet('begin', `${(x.begin || vandaag).slice(0, 10)}T${e.target.value}`)} style={{ width: 'auto' }} aria-label="Begintijd" />
+        {x.begin && x.min > 0 && <span className="hint" style={{ margin: 0 }}>tot {eindTijd(x.begin, x.min)}</span>}
+      </>}
+    </span>);
+}
+const eindTijd = (begin, min) => { const d = new Date(begin); d.setMinutes(d.getMinutes() + +min); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 // Open service calls en to-do's van dit ticket: wat er nog moet gebeuren
 export function OpenPunten({ t, gen, klaar }) {

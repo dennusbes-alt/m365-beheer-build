@@ -257,6 +257,9 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         raise ApiFout('Onbekende soort tijd.')
     r = A.tijd_post(at, body)
     _wis(ik['id'])
+    if soort in ('ticket', 'taak') and b.get('klok'):   # geboekt vanuit de timer: die begint opnieuw
+        from .h_ticketlog import klok_reset
+        klok_reset(soort, b['refId'])
     c.L(f"Tijd geboekt: {uren:.2f} uur ({soort}).".replace('.', ',', 1))
     return {'id': (r or {}).get('itemId')}
 

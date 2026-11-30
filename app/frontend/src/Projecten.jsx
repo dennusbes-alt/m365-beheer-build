@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api } from './api.js';
+import { Wanneer } from './TicketInvoer.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
@@ -82,17 +83,7 @@ function Project({ id, terug }) {
   const statusKlaar = (d.taskStatuses.find((s) => s.value === 5) || {}).value ?? 5;
   const bezig = (d.taskStatuses.find((s) => /in progress|bezig|in behandeling/i.test(s.label)) || {}).value;
   const wijzig = async (t, body, wat) => { if (await act('pr.taak', { projectId: p.id, id: t.id, ...body }, { msg: `${wat}...` })) { toast(`${wat}: ${t.title}`, 'g'); laad(); } };
-  const tijd = async (t) => {
-    const r = await openModal((close) => <TijdTaak t={t} close={close} />);
-    if (!r) return;
-    const eind = new Date();
-    eind.setMinutes(Math.ceil(eind.getMinutes() / 15) * 15, 0, 0);
-    const start = new Date(eind.getTime() - r.minutes * 60000);
-    if (await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text }, { msg: 'Tijd boeken...' })) {
-      if (r.klaar) await act('pr.taak', { projectId: p.id, id: t.id, status: statusKlaar }, { quiet: true });
-      toast(`${r.minutes} min geboekt op ${t.title}${r.klaar ? ' en afgerond' : ''}.`, 'g'); laad();
-    }
-  };
+  const tijd = async (t) => { if (await boekTaakTijd(p.id, t, statusKlaar)) laad(); };
   const nieuweTaak = async (fase) => {
     const r = await openModal((close) => <TaakVenster fase={fase} fasen={d.phases} people={d.people} close={close} />, { wide: true });
     if (r && await act('pr.taak.nieuw', { projectId: p.id, ...r }, { msg: 'Taak toevoegen...' })) { toast('Taak toegevoegd.', 'g'); laad(); }
@@ -190,21 +181,41 @@ function Project({ id, terug }) {
     </div>);
 }
 
-export function TijdTaak({ t, close }) {
-  const [min, setMin] = useState(30);
+// Tijd boeken op een projecttaak (Projecten en het taakvenster): tot nu, of op een andere datum/tijd
+export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null) {
+  const r = await openModal((close) => <TijdTaak t={t} close={close} minuten={minuten} />);
+  if (!r) return false;
+  let start; let eind;
+  if (r.begin) { start = new Date(r.begin); eind = new Date(start.getTime() + r.minutes * 60000); } else {
+    eind = new Date();
+    eind.setMinutes(Math.ceil(eind.getMinutes() / 15) * 15, 0, 0);
+    start = new Date(eind.getTime() - r.minutes * 60000);
+  }
+  if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: !r.begin }, { msg: 'Tijd boeken...' })) return false;
+  if (!r.begin) { const { klokGeboekt } = await import('./Klok.jsx'); klokGeboekt('taak', t.id); }
+  if (r.klaar) await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { quiet: true });
+  toast(`${r.minutes} min geboekt op ${t.title}${r.begin ? ` (${start.toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ''}${r.klaar ? ' en afgerond' : ''}.`, 'g');
+  return true;
+}
+
+export function TijdTaak({ t, close, minuten = null }) {
+  const [min, setMin] = useState(minuten || 30);
+  const [wanneer, setWanneer] = useState({});
   const [tekst, setTekst] = useState('');
   const [af, setAf] = useState(false);
   return (
     <>
       <h3>Tijd boeken · {t.title}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>De tijd wordt geboekt tot nu (afgerond op het kwartier). Andere tijden? Gebruik de Timesheet.</div>
+      <div className="hint" style={{ marginTop: 0 }}>{minuten ? `Tijd uit de timer: ${minuten} min (afgerond op het kwartier). ` : ''}Standaard tot nu (afgerond op het kwartier); kies een andere datum en begintijd als je achteraf boekt.</div>
       <div className="btns" style={{ alignItems: 'center' }}>{[15, 30, 45, 60, 90, 120, 240].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
         <input type="number" min={15} step={15} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> min</div>
+      <label className="f">Wanneer</label>
+      <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} /></div>
       <label className="f">Wat heb je gedaan?</label>
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} />
       <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={af} onChange={(e) => setAf(e.target.checked)} /><span>Taak daarna afronden</span></label>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={min < 1 || tekst.trim().length < 3} onClick={() => close({ minutes: min, text: tekst.trim(), klaar: af })}><CheckCircle2 size={15} /> Boeken</button></div>
+        <button className="btn p" disabled={min < 1 || tekst.trim().length < 3} onClick={() => close({ minutes: min, text: tekst.trim(), klaar: af, begin: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}><CheckCircle2 size={15} /> Boeken</button></div>
     </>);
 }
 

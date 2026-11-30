@@ -8,7 +8,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { EindKeuze } from './Autotask.jsx';
-import { doorgeven, openTicket } from './store.jsx';
+import { doorgeven, naast, openTicket } from './store.jsx';
 
 // vanuit een tijdregel naar het ticket (ticketvenster) of het project
 const openBron = (e) => {
@@ -344,7 +344,7 @@ function Blok({ bron, start, minuten, bestaand, close }) {
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={soort === 'algemeen' ? 'Bijv. teamoverleg' : 'Bijv. Outlook-profiel opnieuw aangemaakt, werkt weer'} />
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
-        {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
+        {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" {...naast('ticket', bestaand.refId)} onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
         {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
         {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>

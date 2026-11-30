@@ -1,7 +1,7 @@
 // Lichte hosts voor het ticket- en bedrijfsvenster: de vensters zelf (met alle acties) worden pas geladen als je er een opent,
 // zodat de app snel start. Openen: openTicket(id) / openBedrijf(id) (events 'jd-ticket' / 'jd-bedrijf').
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BriefcaseBusiness, Ticket } from 'lucide-react';
+import { BriefcaseBusiness, Building2, Ticket } from 'lucide-react';
 import { Loading } from './ui.jsx';
 
 const TicketVenster = lazy(() => import('./TicketVenster.jsx'));
@@ -16,28 +16,30 @@ const Wacht = () => <div className="tv"><div className="tv-body"><Loading text="
 // het venster in plaats van het te sluiten, zodat de informatie bij de hand blijft. Esc = minimaliseren.
 const MAX_VENSTERS = 8;
 export function TicketVensterHost() {
-  const [lijst, setLijst] = useState([]);   // [{key, soort: 'ticket'|'taak', id, projectId, vers, k, label}]
+  const [lijst, setLijst] = useState([]);   // [{key, soort: 'ticket'|'taak'|'bedrijf', id, projectId, vers, k, label, tab}]
   const [actief, setActief] = useState(null);
   useEffect(() => {
     const open = (soort) => (e) => {
       const x = e.detail || {};
-      const key = soort === 'ticket' ? `t${x.id}` : `k${x.taskId}`;
-      if (!x.id && !x.taskId) return;
+      const key = soort === 'ticket' ? `t${x.id}` : soort === 'bedrijf' ? `b${x.id}` : `k${x.taskId}`;
+      if ((x.id == null || x.id === '') && !x.taskId) return;
       setLijst((l) => {
         const bestaand = l.find((v) => v.key === key);
-        if (bestaand) return l.map((v) => (v.key === key ? { ...v, vers: x.vers, k: x.vers ? Date.now() : v.k } : v));
-        const nieuw = { key, soort, id: x.id, taskId: x.taskId, projectId: x.projectId, vers: x.vers, k: Date.now(), label: x.label || '' };
+        if (bestaand) return l.map((v) => (v.key === key ? { ...v, vers: x.vers, tab: x.tab || v.tab, k: x.vers || (x.tab && x.tab !== v.tab) ? Date.now() : v.k } : v));
+        const nieuw = { key, soort, id: x.id, taskId: x.taskId, projectId: x.projectId, vers: x.vers, k: Date.now(), label: x.label || '', tab: x.tab };
         return [...l, nieuw].slice(-MAX_VENSTERS);
       });
       setActief(key);
     };
     const opTicket = open('ticket');
     const opTaak = open('taak');
+    const opBedrijf = open('bedrijf');
     const min = () => setActief(null);
     window.addEventListener('jd-ticket', opTicket);
     window.addEventListener('jd-taak', opTaak);
+    window.addEventListener('jd-bedrijf', opBedrijf);
     ['jd-m365-nieuw', 'jd-m365-open', 'jd-start', 'jd-venster-min'].forEach((n) => window.addEventListener(n, min));
-    return () => { window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak);
+    return () => { window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak); window.removeEventListener('jd-bedrijf', opBedrijf);
       ['jd-m365-nieuw', 'jd-m365-open', 'jd-start', 'jd-venster-min'].forEach((n) => window.removeEventListener(n, min)); };
   }, []);
   useEffect(() => {
@@ -51,8 +53,8 @@ export function TicketVensterHost() {
     setLijst((l) => l.filter((v) => v.key !== key));
     if (actief === key) { setActief(null); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); }
   };
-  const groot = (v) => window.dispatchEvent(new CustomEvent(v.soort === 'ticket' ? 'jd-ticket' : 'jd-taak', { detail: { id: v.id, taskId: v.taskId, projectId: v.projectId } }));
-  const label = (key, info) => setLijst((l) => l.map((v) => (v.key === key ? { ...v, label: `${info.number ? `${info.number} · ` : ''}${info.title || ''}` } : v)));
+  const groot = (v) => window.dispatchEvent(new CustomEvent(v.soort === 'ticket' ? 'jd-ticket' : v.soort === 'bedrijf' ? 'jd-bedrijf' : 'jd-taak', { detail: { id: v.id, taskId: v.taskId, projectId: v.projectId } }));
+  const label = (key, info) => setLijst((l) => l.map((v) => (v.key === key && v.label !== `${info.number ? `${info.number} · ` : ''}${info.title || ''}` ? { ...v, label: `${info.number ? `${info.number} · ` : ''}${info.title || ''}` } : v)));
   const klein = lijst.filter((v) => v.key !== actief);
   return (
     <>
@@ -61,14 +63,16 @@ export function TicketVensterHost() {
           <Suspense fallback={<Wacht />}>
             {v.soort === 'ticket'
               ? <TicketVenster key={v.k} id={v.id} vers={v.vers} onClose={() => sluit(v.key)} onMin={minimaliseer} onInfo={(i) => label(v.key, i)} />
-              : <TaakVenster key={v.k} projectId={v.projectId} taskId={v.taskId} onClose={() => sluit(v.key)} onMin={minimaliseer} onInfo={(i) => label(v.key, i)} />}
+              : v.soort === 'bedrijf'
+                ? <BedrijfVenster key={v.k} id={v.id} tab={v.tab} onClose={() => sluit(v.key)} onMin={minimaliseer} onInfo={(i) => label(v.key, i)} />
+                : <TaakVenster key={v.k} projectId={v.projectId} taskId={v.taskId} onClose={() => sluit(v.key)} onMin={minimaliseer} onInfo={(i) => label(v.key, i)} />}
           </Suspense>
         </div>))}
       {klein.length > 0 && (
         <div className="vensterdock" role="toolbar" aria-label="Geminimaliseerde vensters">
           {klein.map((v) => (
             <span key={v.key} className={`vd-item ${v.soort}`}>
-              <button type="button" onClick={() => groot(v)} title="Weer groot maken">{v.soort === 'ticket' ? <Ticket size={13} style={{ verticalAlign: -2 }} /> : <BriefcaseBusiness size={13} style={{ verticalAlign: -2 }} />} {v.label || (v.soort === 'ticket' ? 'Ticket' : 'Projecttaak')}</button>
+              <button type="button" onClick={() => groot(v)} title="Weer groot maken">{v.soort === 'ticket' ? <Ticket size={13} style={{ verticalAlign: -2 }} /> : v.soort === 'bedrijf' ? <Building2 size={13} style={{ verticalAlign: -2 }} /> : <BriefcaseBusiness size={13} style={{ verticalAlign: -2 }} />} {v.label || (v.soort === 'ticket' ? 'Ticket' : v.soort === 'bedrijf' ? 'Klant' : 'Projecttaak')}</button>
               <button type="button" className="vd-x" onClick={() => sluit(v.key)} title="Sluiten">×</button>
             </span>))}
         </div>)}
@@ -77,10 +81,12 @@ export function TicketVensterHost() {
 
 export const openTaak = (projectId, taskId, label = '') => { if (taskId) window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId, taskId, label } })); };
 
-export function BedrijfVensterHost() {
+export function BedrijfVensterHost() { return null; }   // v2.72: bedrijf is een venster in TicketVensterHost (minimaliseren onderin)
+
+export function BedrijfVensterHostOud() {
   const [open, setOpen] = useState(null);
   useEffect(() => {
-    const op = (e) => setOpen({ id: e.detail.id, k: Date.now() });
+    const op = (e) => setOpen({ id: e.detail.id, tab: e.detail.tab, k: Date.now() });
     const dicht = () => setOpen(null);
     window.addEventListener('jd-bedrijf', op);
     window.addEventListener('jd-ticket', dicht);   // een ticket openen vanuit het bedrijf: bedrijfsvenster dicht
@@ -89,5 +95,5 @@ export function BedrijfVensterHost() {
     return () => { window.removeEventListener('jd-bedrijf', op); window.removeEventListener('jd-ticket', dicht); window.removeEventListener('jd-m365-open', dicht); window.removeEventListener('jd-start', dicht); };
   }, []);
   if (!open) return null;
-  return <Suspense fallback={<Wacht />}><BedrijfVenster key={open.k} id={open.id} onClose={() => setOpen(null)} /></Suspense>;
+  return <Suspense fallback={<Wacht />}><BedrijfVenster key={open.k} id={open.id} tab={open.tab} onClose={() => setOpen(null)} /></Suspense>;
 }

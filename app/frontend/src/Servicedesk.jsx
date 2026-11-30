@@ -4,11 +4,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
+import { SnelActies } from './SnelActies.jsx';
+import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
-import { startTab } from './store.jsx';
+import { naast, startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
@@ -360,7 +362,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         {onKies && <input type="checkbox" checked={!!gekozen} onChange={(e) => onKies(e.target.checked)} title="Selecteren om meerdere tickets tegelijk af te ronden" style={{ marginTop: 4 }} />}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <button type="button" className="tv-open" onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
+          <button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
           <div className="hint" style={{ margin: 0 }}>{t.number} · <b>{t.company}</b> · {t.created}{t.age != null ? ` (${t.age} d)` : ''}
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
           <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -374,7 +376,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         </div>
         <div className="btns">
           {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
-          <Btn s v="p" icon={Ticket} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+          <Btn s v="p" icon={Ticket} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+          <SnelActies t={t} klaar={onGewijzigd} openen={false} />
           <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
           <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
           <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
@@ -436,8 +439,9 @@ export function Advies({ a, opnieuw, t }) {
     </div>);
 }
 
-export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
-  const [min, setMin] = useState(sessie?.minutes || 15);
+export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten = null }) {
+  const [min, setMin] = useState(minuten || sessie?.minutes || 15);
+  const [wanneer, setWanneer] = useState({});   // {eerder, begin}: achteraf boeken op een andere datum/tijd
   const [niveau, setNiveau] = useState(sessie?.niveau || '');
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
@@ -456,12 +460,16 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
     <>
       <h3>Tijd boeken · {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.title} · {t.company}</div>
-      {sessie && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
+      {minuten && <Msg kind="info">Tijd uit de timer: {minuten} min (afgerond op het kwartier). Pas het aan als dat nodig is.</Msg>}
+      {sessie && !minuten && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
       <label className="f">Tijd</label>
       <div className="btns" style={{ alignItems: 'center' }}>
         {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
-        <input type="number" min={1} max={600} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
+        <input type="number" min={1} max={960} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
       </div>
+      <label className="f">Wanneer</label>
+      <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
+        {wanneer.eerder && sessie && <span className="hint" style={{ margin: 0 }}>De lopende registratie van vandaag blijft apart doorlopen.</span>}</div>
       <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <label className="f">Wat heb je gedaan?{vrij ? ' (optioneel)' : ''}</label>
       <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
@@ -480,7 +488,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false }) {
         {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
       </select>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null })}>Boeken</button></div>
+        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
     </>);
 }
 
@@ -530,7 +538,7 @@ function Afronden({ tickets, close }) {
   const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: 15, text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
-  const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 600);
+  const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 960);
   const [niveau, setNiveau] = useState('');
   return (
     <>
@@ -551,7 +559,8 @@ function Afronden({ tickets, close }) {
               placeholder="Oplossing, bijv.: licentie Business Premium toegevoegd voor nieuwe medewerker" />
             <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
               {[15, 30, 45, 60].map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
-              <input type="number" min={1} max={600} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
+              <input type="number" min={1} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
+              <Wanneer x={{ eerder: rijen[i].eerder, begin: rijen[i].begin, min: rijen[i].minutes }} zet={(k, v) => zet(i, k, v)} />
               <span style={{ width: 12 }} />
               <EindKeuze value={rijen[i].end} onChange={(v) => zet(i, 'end', v)} />
             </div>
@@ -559,7 +568,7 @@ function Afronden({ tickets, close }) {
       </div>
       <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map((x) => ({ ...x, text: x.text.trim(), niveau: niveau || null })))}>
+        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, ...x }) => ({ ...x, text: x.text.trim(), niveau: niveau || null, start: eerder && begin ? begin : null })))}>
           {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button></div>
     </>);
 }

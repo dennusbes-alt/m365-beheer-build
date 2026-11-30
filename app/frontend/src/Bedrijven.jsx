@@ -2,11 +2,12 @@
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppWindow, Clock, UserCheck } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, nieuwVenster } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
-import { doorgeven, openBedrijf, openTicket } from './store.jsx';
+import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
 import { naarDatto, naarM365 } from './koppelingen.js';
@@ -36,6 +37,34 @@ export async function bedrijfVerwijderen(id, naam, heeftSite = true) {
 }
 
 const nlDatum = (d) => (d ? d.split('-').reverse().join('-') : '');
+// Datum/tijd uit Autotask (UTC) in lokale tijd
+const opDatum = (d, tijd = false) => {
+  if (!d) return '';
+  const x = new Date(/Z$|[+-]\d\d:?\d\d$/.test(d) ? d : `${d}Z`);
+  if (Number.isNaN(x.getTime())) return String(d).slice(0, 10);
+  return tijd ? x.toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : x.toLocaleDateString('nl-NL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+const uren = (h) => (h ? `${String(Math.round(h * 100) / 100).replace('.', ',')} u` : '');
+
+// Sorteren op elke kolom: klik op de kolomkop (nog eens = andersom); lege waarden altijd onderaan.
+function useSort(start, richting = 1) {
+  const [s, setS] = useState([start, richting]);
+  const th = (k, l, eerst = 1, st) => (
+    <th className="sorteer" style={st} onClick={() => setS(([a, r]) => [k, a === k ? -r : eerst])} title="Klik om te sorteren">{l}{s[0] === k ? (s[1] > 0 ? ' ▲' : ' ▼') : ''}</th>);
+  const sorteer = (lijst, get = (x, k) => x[k]) => [...lijst].sort((a, b) => {
+    const [k, r] = s;
+    const va = get(a, k); const vb = get(b, k);
+    const la = va == null || va === '' || va === false; const lb = vb == null || vb === '' || vb === false;
+    if (la || lb) return la && lb ? 0 : la ? 1 : -1;
+    return (typeof va === 'number' && typeof vb === 'number' ? va - vb : typeof va === 'boolean' ? 0 : String(va).localeCompare(String(vb), 'nl', { numeric: true, sensitivity: 'base' })) * r;
+  });
+  return { th, sorteer, s, setS };
+}
+const SorteerSelect = ({ opties, s, setS }) => (
+  <select value={`${s[0]}|${s[1]}`} onChange={(e) => { const [k, r] = e.target.value.split('|'); setS([k, +r]); }} style={{ width: 'auto' }} title="Sorteren">
+    {!opties.some(([k, r]) => `${k}|${r}` === `${s[0]}|${s[1]}`) && <option value={`${s[0]}|${s[1]}`}>Sorteer: kolom {s[1] > 0 ? 'oplopend' : 'aflopend'}</option>}
+    {opties.map(([k, r, l]) => <option key={`${k}|${r}`} value={`${k}|${r}`}>Sorteer: {l}</option>)}
+  </select>);
 
 // ---------------------------------------------------------------- startscherm > Klanten
 export default function Bedrijven() {
@@ -52,7 +81,10 @@ export default function Bedrijven() {
   const zoek = (v) => { setQ(v); clearTimeout(tm.current); tm.current = setTimeout(() => laad(v.trim()), 300); };
   const lijst = useMemo(() => [...(d?.companies || [])].sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, 'nl')
     : sort === 'city' ? (a.city || 'zzz').localeCompare(b.city || 'zzz', 'nl') || a.name.localeCompare(b.name, 'nl')
-      : sort === 'last' ? String(b.last).localeCompare(String(a.last)) : String(b.created).localeCompare(String(a.created)))), [d, sort]);
+      : sort === 'last' ? String(b.last).localeCompare(String(a.last)) : sort === 'lastOud' ? String(a.last || '9').localeCompare(String(b.last || '9'))
+        : sort === 'type' ? (a.type || 'zzz').localeCompare(b.type || 'zzz', 'nl') || a.name.localeCompare(b.name, 'nl')
+          : sort === 'nameZa' ? b.name.localeCompare(a.name, 'nl') : sort === 'oud' ? String(a.created).localeCompare(String(b.created))
+            : String(b.created).localeCompare(String(a.created)))), [d, sort]);
   const gekozen = lijst.filter((b) => kies.includes(b.id));
   const wissel = (id) => setKies((k) => (k.includes(id) ? k.filter((x) => x !== id) : [...k, id]));
   const bulk = async (actie, extra = {}) => {
@@ -101,7 +133,8 @@ export default function Bedrijven() {
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
         <select value={status} onChange={(e) => kies_('status', e.target.value)} style={{ width: 'auto' }}><option value="actief">Actief</option><option value="inactief">Inactief</option><option value="alle">Actief en inactief</option></select>
         <select value={type} onChange={(e) => kies_('type', e.target.value)} style={{ width: 'auto' }}><option value="">Alle typen</option>{(d?.types || []).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select>
-        <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ width: 'auto' }}><option value="name">Sorteer: naam</option><option value="city">Sorteer: plaats</option><option value="last">Sorteer: laatste activiteit</option><option value="created">Sorteer: nieuwste eerst</option></select>
+        <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ width: 'auto' }}><option value="name">Sorteer: naam A-Z</option><option value="nameZa">Sorteer: naam Z-A</option><option value="city">Sorteer: plaats</option><option value="type">Sorteer: type</option>
+          <option value="last">Sorteer: laatste activiteit (recent eerst)</option><option value="lastOud">Sorteer: langst geen activiteit</option><option value="created">Sorteer: nieuwste klant eerst</option><option value="oud">Sorteer: oudste klant eerst</option></select>
       </div>
       {d?.canEdit && gekozen.length > 0 && (
         <div className="btns bd-bulk" style={{ alignItems: 'center' }}>
@@ -116,7 +149,7 @@ export default function Bedrijven() {
         <div className="hint" style={{ margin: '0 0 6px', display: 'flex', gap: 12, alignItems: 'center' }}>{lijst.length} bedrijven
           {d.canEdit && <AllesVink ids={lijst.map((b) => b.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />}</div>
         <div className="list">{lijst.map((b) => (
-          <div key={b.id} className={`li${kies.includes(b.id) ? ' on' : ''}`} onClick={() => openBedrijf(b.id)}>
+          <div key={b.id} className={`li${kies.includes(b.id) ? ' on' : ''}`} {...naast('bedrijf', b.id)} onClick={() => openBedrijf(b.id)}>
             {d.canEdit && <input type="checkbox" checked={kies.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={() => wissel(b.id)} style={{ flex: 'none' }} />}
             <Building2 size={16} />
             <span className="m"><b>{b.name}</b><small>{[b.type, b.city, b.phone, b.last && `laatste activiteit ${nlDatum(b.last)}`].filter(Boolean).join(' · ')}</small></span>
@@ -153,15 +186,16 @@ function Opruimen({ n, namen, close }) {
 }
 
 // ---------------------------------------------------------------- bedrijfsvenster
-export function BedrijfVenster({ id, onClose }) {
+export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   const [d, setD] = useState(null);
-  const [tab, setTab] = useState('gegevens');
+  const [tab, setTab] = useState(['gegevens', 'contacten', 'contracten', 'tickets'].includes(tab0) ? tab0 : 'gegevens');
   const [fout, setFout] = useState('');
   const laad = () => api('bd.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   const [kds, setKds] = useState([]);
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKds(r.dashboards || [])).catch(() => {}); }, []);
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose]);
+  useEffect(() => { if (onMin) return undefined; const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose, onMin]);
+  useEffect(() => { if (d?.company && onInfo) onInfo({ number: '', title: d.company.companyName }); }, [d?.company?.companyName]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
   const b = d.company;
   const oud = d.contracts.filter((k) => k.old);
@@ -173,9 +207,9 @@ export function BedrijfVenster({ id, onClose }) {
           <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
           <h2 className="tv-titel" style={{ cursor: 'default' }}>{b.companyName}</h2>
           <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
-            {!b.active && <Chip k="mu">inactief</Chip>}<Chip k="mu">{d.contacts.filter((c) => c.active).length} contactpersonen</Chip>
-            <Chip k="mu">{d.contracts.filter((k) => k.active).length} actieve contracten</Chip>{oud.length > 0 && <Chip k="o">{oud.length} verlopen contract(en)</Chip>}
-            <Chip k="mu">{d.tickets.length} open tickets</Chip>
+            {!b.active && <Chip k="mu">inactief</Chip>}<button type="button" className="chipknop" onClick={() => setTab('contacten')}><Chip k="mu">{d.contacts.filter((c) => c.active).length} contactpersonen</Chip></button>
+            <button type="button" className="chipknop" onClick={() => setTab('contracten')}><Chip k="mu">{d.contracts.filter((k) => k.active).length} actieve contracten</Chip></button>{oud.length > 0 && <Chip k="o">{oud.length} verlopen contract(en)</Chip>}
+            <button type="button" className="chipknop" onClick={() => setTab('tickets')}><Chip k="mu">{d.tickets.length} open tickets</Chip></button>
             {d.site?.uid ? <Chip k="g"><Server size={11} /> Datto RMM: {d.site.name}</Chip> : d.site ? <Chip k="o"><Server size={11} /> niet in Datto RMM</Chip> : null}
           </div>
         </div>
@@ -184,10 +218,13 @@ export function BedrijfVenster({ id, onClose }) {
             title="Overzicht van de hele organisatie: tickets en blokuren">Klantdashboard {k.name}</Btn> : null; })()}
           <Btn s icon={Users} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title="De Microsoft 365-omgeving van deze klant openen">Microsoft 365</Btn>
           {d.site?.uid && <Btn s icon={Server} onClick={() => naarDatto(d.site.name)} title="Apparaten van deze klant in Datto RMM">Apparaten (Datto)</Btn>}
-          <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" /><Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn></div>
+          <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" />
+          <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
+          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
+          <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn></div>
       </div>
       <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
-        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Open tickets']].map(([k, l]) =>
+        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Tickets']].map(([k, l]) =>
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       </div>
       <div className="tv-body" style={{ gridTemplateColumns: '1fr' }}>
@@ -253,15 +290,23 @@ function Contacten({ d, laad }) {
     const x = await act('bd.contact.opslaan', { companyId: d.company.id, id: c?.id, fields: r.fields, active: r.active }, { msg: 'Opslaan in Autotask...' });
     if (x) { toast(c ? 'Contactpersoon bijgewerkt.' : 'Contactpersoon aangemaakt.', 'g'); laad(); }
   };
-  const zicht = d.contacts.filter((c) => alle || c.active);
+  const [q, setQ] = useState('');
+  const so = useSort('standaard');
+  const zicht = so.sorteer(d.contacts.filter((c) => (alle || c.active) && (!q || `${c.name} ${c.title} ${c.emailAddress} ${c.mobilePhone} ${c.phone}`.toLowerCase().includes(q.toLowerCase()))),
+    (c, k) => (k === 'standaard' ? `${c.active ? 0 : 1}${c.primary ? 0 : 1}${c.name.toLowerCase()}` : k === 'telefoon' ? (c.phone || c.mobilePhone) : k === 'actief' ? (c.active ? 0 : 1) : k === 'primair' ? (c.primary ? 0 : 1) : c[k]));
   return (
     <Card title={`Contactpersonen (${d.contacts.filter((c) => c.active).length} actief)`} icon={Users}
       right={<div className="btns" style={{ margin: 0 }}><label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
         <Btn s v="p" icon={UserPlus} onClick={() => bewerk(null)}>Nieuwe contactpersoon</Btn></div>}>
-      <table style={{ width: '100%' }}><thead><tr><th>Naam</th><th>Functie</th><th>E-mail</th><th>Mobiel</th><th>Telefoon</th><th /></tr></thead>
+      <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op naam, functie, e-mail of telefoon..." /></div>
+        <SorteerSelect s={so.s} setS={so.setS} opties={[['standaard', 1, 'primair en actief eerst'], ['firstName', 1, 'voornaam A-Z'], ['firstName', -1, 'voornaam Z-A'], ['lastName', 1, 'achternaam A-Z'], ['lastName', -1, 'achternaam Z-A'],
+          ['title', 1, 'functie'], ['emailAddress', 1, 'e-mail'], ['telefoon', 1, 'telefoon'], ['actief', -1, 'inactief eerst']]} />
+        <span className="hint" style={{ margin: 0, whiteSpace: 'nowrap' }}>{zicht.length} getoond</span></div>
+      <table style={{ width: '100%' }}><thead><tr>{so.th('firstName', 'Naam')}{so.th('lastName', 'Achternaam')}{so.th('title', 'Functie')}{so.th('emailAddress', 'E-mail')}{so.th('mobilePhone', 'Mobiel')}{so.th('telefoon', 'Telefoon')}<th /></tr></thead>
         <tbody>{zicht.map((c) => (
           <tr key={c.id} style={{ opacity: c.active ? 1 : 0.55, cursor: 'pointer' }} onClick={() => bewerk(c)}>
-            <td><b>{c.name}</b>{c.primary && <Chip k="g">primair</Chip>}{!c.active && <Chip k="mu">inactief</Chip>}</td><td>{c.title}</td><td>{c.emailAddress}</td><td>{c.mobilePhone}</td>
+            <td><b>{c.firstName || c.name}</b>{c.primary && <Chip k="g">primair</Chip>}{!c.active && <Chip k="mu">inactief</Chip>}</td><td>{c.lastName}</td><td>{c.title}</td><td>{c.emailAddress}</td><td>{c.mobilePhone}</td>
             <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td style={{ whiteSpace: 'nowrap' }}>
               {c.emailAddress && <Btn s icon={Users} onClick={(e) => { e.stopPropagation(); naarM365({ companyId: d.company.id, company: d.company.companyName, view: 'users', zoek: { soort: 'user', q: c.emailAddress } }); }} title="Microsoft 365-account van deze persoon" />}
               <Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
@@ -289,7 +334,12 @@ function Contracten({ d, laad }) {
   const [sel, setSel] = useState([]);
   const [alle, setAlle] = useState(false);
   const [nieuw, setNieuw] = useState(null);   // 'full' | 'tm'
-  const zicht = d.contracts.filter((k) => alle || k.active);
+  const [q, setQ] = useState('');
+  const [soort, setSoort] = useState('');
+  const so = useSort('standaard');
+  const soorten = [...new Set(d.contracts.map((k) => k.type).filter(Boolean))].sort();
+  const zicht = so.sorteer(d.contracts.filter((k) => (alle || k.active) && (!soort || k.type === soort) && (!q || `${k.name} ${k.type} ${k.number} ${k.status}`.toLowerCase().includes(q.toLowerCase()))),
+    (k, veld) => (veld === 'standaard' ? `${k.active ? 0 : 1}${k.default ? 0 : 1}${k.end || '9999'}` : veld === 'default' ? (k.default ? 0 : 1) : veld === 'end' ? (k.end || '9999-12-31') : k[veld]));
   const opruimen = async (ids) => {
     if (!ids.length || !await ask(`${ids.length} contract(en) op inactief zetten? (Autotask kan contracten niet verwijderen; inactief = opgeruimd en niet meer te kiezen.)`, 'Opruimen', true)) return;
     const r = await act('bd.contracten.opruimen', { ids }, { msg: 'Contracten opruimen...' });
@@ -307,14 +357,19 @@ function Contracten({ d, laad }) {
       {nieuw && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}
-      {d.canEdit && zicht.length > 1 && <AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} />}
-      <div className="list">{zicht.map((k) => (
-        <div key={k.id} className="li" onClick={() => openModal((close) => <ContractVenster id={k.id} close={close} />, { wide: true }).then(laad)} style={{ opacity: k.active ? 1 : 0.55 }}>
-          {d.canEdit && <input type="checkbox" checked={sel.includes(k.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, k.id] : sel.filter((x) => x !== k.id))} />}
-          <FileText size={16} />
-          <span className="m"><b>{k.name}</b><small>{[k.type, k.start && `${nlDatum(k.start)} t/m ${nlDatum(k.end) || 'doorlopend'}`, k.number].filter(Boolean).join(' · ')}</small></span>
-          {k.default && <Chip k="g">standaard</Chip>}{k.old && <Chip k="o">verlopen</Chip>}<Chip k={k.active ? '' : 'mu'}>{k.status}</Chip></div>))}
-        {!zicht.length && <div className="li empty">Geen contracten.</div>}</div>
+      <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op contractnaam, soort of nummer..." /></div>
+        {soorten.length > 1 && <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Alle soorten</option>{soorten.map((x) => <option key={x}>{x}</option>)}</select>}
+        <SorteerSelect s={so.s} setS={so.setS} opties={[['standaard', 1, 'actief en standaard eerst'], ['name', 1, 'naam A-Z'], ['name', -1, 'naam Z-A'], ['type', 1, 'soort'], ['status', 1, 'status'],
+          ['start', -1, 'nieuwste begin eerst'], ['start', 1, 'oudste begin eerst'], ['end', 1, 'loopt het eerst af'], ['end', -1, 'loopt het laatst af'], ['number', 1, 'contractnummer']]} /></div>
+      <table style={{ width: '100%' }}><thead><tr>{d.canEdit && <th style={{ width: 28 }}><AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} label="" /></th>}
+        {so.th('name', 'Contract')}{so.th('type', 'Soort')}{so.th('status', 'Status')}{so.th('start', 'Begin', -1)}{so.th('end', 'Einde')}{so.th('number', 'Nummer')}{so.th('default', 'Standaard')}</tr></thead>
+        <tbody>{zicht.map((k) => (
+          <tr key={k.id} onClick={() => openModal((close) => <ContractVenster id={k.id} close={close} />, { wide: true }).then(laad)} style={{ opacity: k.active ? 1 : 0.55, cursor: 'pointer' }}>
+            {d.canEdit && <td><input type="checkbox" checked={sel.includes(k.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, k.id] : sel.filter((x) => x !== k.id))} /></td>}
+            <td><b>{k.name}</b>{k.old && <Chip k="o">verlopen</Chip>}</td><td>{k.type}</td><td><Chip k={k.active ? '' : 'mu'}>{k.status}</Chip></td>
+            <td>{nlDatum(k.start)}</td><td>{nlDatum(k.end) || 'doorlopend'}</td><td>{k.number}</td><td>{k.default && <Chip k="g">standaard</Chip>}</td></tr>))}</tbody></table>
+      {!zicht.length && <div className="hint">Geen contracten{q || soort ? ' die passen bij je zoekopdracht' : ''}.</div>}
     </Card>);
 }
 
@@ -362,17 +417,153 @@ function ContractVenster({ id, close }) {
             <tr key={`${s.kind}${s.id}`}><td><b>{s.name}</b>{s.kind === 'bundle' && <Chip k="mu">pakket</Chip>}{s.text && <div className="hint" style={{ margin: 0 }}>{s.text}</div>}</td>
               <td>{s.price != null ? `€ ${Number(s.price).toFixed(2)}` : ''}</td><td>{s.units ?? '?'}</td>
               {!ro && <td><div className="btns" style={{ margin: 0 }}><Btn s icon={Plus} onClick={() => aantal(s, 1)} title="+1" /><Btn s icon={Minus} onClick={() => aantal(s, -1)} title="-1" /></div></td>}</tr>))}</tbody></table>)}
+      {!ro && <DienstToevoegen contractId={id} klaar={laad} />}
       <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>{!ro && <button className="btn p" onClick={bewaar}><Save size={14} /> Opslaan</button>}</div>
     </>);
 }
 
-function Tickets({ d }) {
+// Diensten (bijv. licenties, EasyDMARC, Kaseya) en pakketten (Service Bundles: Basis, Extra Veilig, ...) op dit contract zetten
+function DienstToevoegen({ contractId, klaar }) {
+  const [open, setOpen] = useState(false);
+  const [cat, setCat] = useState(null);
+  const [q, setQ] = useState('');
+  const [soort, setSoort] = useState('');
+  const [mand, setMand] = useState([]);   // [{kind, itemId, name, qty, price}]
+  const [onderdelen, setOnderdelen] = useState(false);
+  useEffect(() => { if (open && !cat) api('bd.contract.catalogus', {}, { quiet: true }).then(setCat).catch((e) => setCat({ items: [], error: e.message })); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return <div className="btns" style={{ marginTop: 10 }}><Btn s v="p" icon={Plus} onClick={() => setOpen(true)}>Dienst of pakket toevoegen</Btn></div>;
+  const ql = q.trim().toLowerCase();
+  const lijst = (cat?.items || []).filter((x) => (!soort || x.kind === soort) && (onderdelen || !x.part) && (!ql || x.name.toLowerCase().includes(ql))).slice(0, 80);
+  const inMand = (x) => mand.some((m) => m.kind === x.kind && m.itemId === x.id);
+  const zet = (x) => setMand((m) => (inMand(x) ? m.filter((y) => !(y.kind === x.kind && y.itemId === x.id)) : [...m, { kind: x.kind, itemId: x.id, name: x.name, qty: 1, price: x.price ?? '' }]));
+  const wijzig = (i, k, v) => setMand((m) => m.map((y, j) => (j === i ? { ...y, [k]: v } : y)));
+  const totaal = mand.reduce((n, m) => n + (Number(m.qty) || 0) * (Number(m.price) || 0), 0);
+  const opslaan = async () => {
+    const r = await act('bd.contract.toevoegen', { contractId, items: mand.map((m) => ({ ...m, qty: +m.qty, price: m.price === '' ? null : +m.price })) }, { msg: 'Op het contract zetten in Autotask...' });
+    if (!r) return;
+    const fout = r.results.filter((x) => !x.ok);
+    toast(fout.length ? `${r.ok} gelukt; niet: ${fout.map((x) => `${x.name} (${x.error})`).join('; ')}` : `${r.ok} dienst(en)/pakket(ten) op het contract gezet.`, fout.length ? 'e' : 'g');
+    setMand(fout.map((x) => mand.find((m) => m.name === x.name)).filter(Boolean));
+    klaar();
+  };
   return (
-    <Card title={`Open tickets (${d.tickets.length})`} icon={Ticket}>
-      <div className="list">{d.tickets.map((t) => (
-        <div key={t.id} className="li" onClick={() => openTicket(t.id)}><Ticket size={15} />
-          <span className="m"><b>{t.title}</b><small>{[t.number, t.status, t.assigned || 'nog niemand', t.created].filter(Boolean).join(' · ')}</small></span>
-          {t.overdue && <Chip k="r">over de deadline</Chip>}</div>))}
-        {!d.tickets.length && <div className="li empty">Geen open tickets.</div>}</div>
+    <div className="card" style={{ marginTop: 12, padding: 12 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}><b style={{ flex: 1 }}>Dienst of pakket toevoegen</b><Btn s icon={X} onClick={() => { setOpen(false); setMand([]); }}>Sluiten</Btn></div>
+      <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek dienst of pakket, bijv. Business Premium, Extra Veilig, EasyDMARC..." /></div>
+        <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Diensten en pakketten</option><option value="bundle">Alleen pakketten (Service Bundles)</option><option value="service">Alleen diensten (Services)</option></select>
+        <label className="chk" style={{ margin: 0, whiteSpace: 'nowrap' }}><input type="checkbox" checked={onderdelen} onChange={(e) => setOnderdelen(e.target.checked)} /><span>ook pakketonderdelen</span></label>
+      </div>
+      {!cat ? <Loading text="Diensten en pakketten ophalen..." /> : cat.error ? <Msg kind="warn">{cat.error}</Msg> : (
+        <div className="list" style={{ maxHeight: 220 }}>{lijst.map((x) => (
+          <div key={`${x.kind}${x.id}`} className={`li${inMand(x) ? ' on' : ''}`} onClick={() => zet(x)}>
+            <input type="checkbox" readOnly checked={inMand(x)} style={{ flex: 'none' }} />
+            <span className="m"><b>{x.name}</b><small>{x.kind === 'bundle' ? 'Pakket (Service Bundle)' : 'Dienst'}{x.price != null ? ` · € ${Number(x.price).toFixed(2).replace('.', ',')} per eenheid` : ''}</small></span>
+            {x.kind === 'bundle' && <Chip k="b">pakket</Chip>}</div>))}
+          {!lijst.length && <div className="li empty">Niets gevonden.</div>}</div>)}
+      {mand.length > 0 && <>
+        <table style={{ width: '100%', marginTop: 8 }}><thead><tr><th>Op het contract</th><th style={{ width: 90 }}>Aantal</th><th style={{ width: 130 }}>Prijs per eenheid</th><th style={{ width: 110, textAlign: 'right' }}>Per periode</th><th /></tr></thead>
+          <tbody>{mand.map((m, i) => (
+            <tr key={`${m.kind}${m.itemId}`}><td><b>{m.name}</b>{m.kind === 'bundle' && <Chip k="b">pakket</Chip>}</td>
+              <td><input type="number" min={1} value={m.qty} onChange={(e) => wijzig(i, 'qty', e.target.value)} style={{ width: 70 }} /></td>
+              <td><input type="number" step="0.01" value={m.price} onChange={(e) => wijzig(i, 'price', e.target.value)} style={{ width: 110 }} /></td>
+              <td style={{ textAlign: 'right' }}>€ {((Number(m.qty) || 0) * (Number(m.price) || 0)).toFixed(2).replace('.', ',')}</td>
+              <td><Btn s icon={X} onClick={() => setMand((x) => x.filter((_, j) => j !== i))} title="Weghalen" /></td></tr>))}</tbody></table>
+        <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}><span className="hint" style={{ margin: 0, flex: 1 }}>Staat het er al op, dan komt het aantal erbij (vanaf vandaag). Totaal € {totaal.toFixed(2).replace('.', ',')} per periode.</span>
+          <Btn s v="p" icon={Plus} disabled={mand.some((m) => !(+m.qty >= 1))} onClick={opslaan}>Op het contract zetten ({mand.length})</Btn></div>
+      </>}
+    </div>);
+}
+
+const STATUS_KEUZE = [['open', 'Open'], ['klaar', 'Afgerond / gesloten'], ['alle', 'Alle']];
+const TIJD_KEUZE = [['', 'Alle tijd'], ['geen', 'Zonder geboekte tijd'], ['nietmij', 'Zonder mijn tijd'], ['mij', 'Met mijn tijd'], ['wel', 'Met geboekte tijd']];
+const PERIODE = { 90: 'laatste 3 maanden', 365: 'laatste jaar', 1095: 'laatste 3 jaar', 0: 'alles' };
+const PER_PAGINA = 100;
+
+function Tickets({ d }) {
+  const cid = d.company.id;
+  const [status, setStatus] = useState('open');
+  const [dagen, setDagen] = useState(90);
+  const [q, setQ] = useState('');
+  const [zoekServer, setZoekServer] = useState('');
+  const [r, setR] = useState(null);
+  const [bezig, setBezig] = useState(false);
+  const [tijd, setTijd] = useState('');
+  const [wie, setWie] = useState('');
+  const [soort, setSoort] = useState('');
+  const [prio, setPrio] = useState('');
+  const [toon, setToon] = useState(PER_PAGINA);
+  const so = useSort('created', -1);
+  const tm = useRef(null);
+  useEffect(() => {
+    let weg = false;
+    setBezig(true);
+    api('bd.tickets', { id: cid, status, dagen, q: zoekServer }, { quiet: true })
+      .then((x) => { if (!weg) { setR(x); setToon(PER_PAGINA); } }).catch((e) => !weg && setR({ error: e.message, tickets: [] })).finally(() => !weg && setBezig(false));
+    return () => { weg = true; };
+  }, [cid, status, dagen, zoekServer]);
+  const zoek = (v) => { setQ(v); clearTimeout(tm.current); tm.current = setTimeout(() => setZoekServer(v.trim().length >= 3 ? v.trim() : ''), 450); };
+  const alle = r?.tickets || [];
+  const ql = q.trim().toLowerCase();
+  const lijst = so.sorteer(alle.filter((t) => (!ql || `${t.number} ${t.title} ${t.contact} ${t.assigned}`.toLowerCase().includes(ql))
+    && (!tijd || (tijd === 'geen' ? !t.hours : tijd === 'nietmij' ? !t.mine : tijd === 'mij' ? t.mine > 0 : t.hours > 0))
+    && (!wie || (wie === '-' ? !t.assigned : t.assigned === wie)) && (!soort || t.type === soort) && (!prio || t.priority === prio)),
+  (t, k) => (k === 'geenTijd' ? (t.hours ? 1 : 0) : k === 'activiteit' ? (t.last || t.created) : t[k]));
+  const mensen = [...new Set(alle.map((t) => t.assigned).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
+  const soorten = [...new Set(alle.map((t) => t.type).filter(Boolean))].sort();
+  const prios = [...new Set(alle.map((t) => t.priority).filter(Boolean))];
+  const som = (k) => lijst.reduce((n, t) => n + (t[k] || 0), 0);
+  const zonder = lijst.filter((t) => !t.hours).length;
+  const export_ = () => csv(`tickets-${d.company.companyName.replace(/[^\w-]+/g, '-')}.csv`, [['Ticket', 'Onderwerp', 'Status', 'Soort', 'Prioriteit', 'Aangemaakt', 'Afgerond', 'Laatste activiteit', 'Behandelaar', 'Contactpersoon', 'Uren totaal', 'Mijn uren', 'Wie boekte'],
+    ...lijst.map((t) => [t.number, t.title, t.status, t.type, t.priority, opDatum(t.created, true), opDatum(t.completed, true), opDatum(t.last, true), t.assigned, t.contact, String(t.hours || 0).replace('.', ','), String(t.mine || 0).replace('.', ','), (t.workers || []).join(', ')])]);
+  return (
+    <Card title={`Tickets van ${d.company.companyName}`} icon={Ticket}
+      right={<div className="btns" style={{ margin: 0 }}><Btn s icon={Download} onClick={export_} disabled={!lijst.length}>CSV</Btn></div>}>
+      <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center' }}>
+        <div className="tv-filter" style={{ margin: 0 }}>{STATUS_KEUZE.map(([k, l]) => <button key={k} className={status === k ? 'on' : ''} onClick={() => { setStatus(k); setDagen(90); }}>{l}{k === 'open' ? ` (${d.tickets.length})` : ''}</button>)}</div>
+        <div className="ts-zoek" style={{ margin: 0, flex: 1, minWidth: 220 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op ticketnummer of onderwerp (vanaf 3 tekens in alle tickets)..." /></div>
+      </div>
+      <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center' }}>
+        <select value={tijd} onChange={(e) => setTijd(e.target.value)} style={{ width: 'auto' }}>{TIJD_KEUZE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <select value={wie} onChange={(e) => setWie(e.target.value)} style={{ width: 'auto' }}><option value="">Alle behandelaars</option><option value="-">Zonder behandelaar</option>{mensen.map((m) => <option key={m}>{m}</option>)}</select>
+        {soorten.length > 1 && <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Alle soorten</option>{soorten.map((x) => <option key={x}>{x}</option>)}</select>}
+        {prios.length > 1 && <select value={prio} onChange={(e) => setPrio(e.target.value)} style={{ width: 'auto' }}><option value="">Alle prioriteiten</option>{prios.map((x) => <option key={x}>{x}</option>)}</select>}
+        <SorteerSelect s={so.s} setS={so.setS} opties={[['created', -1, 'nieuwste eerst'], ['created', 1, 'oudste eerst'], ['activiteit', -1, 'laatste activiteit'], ['completed', -1, 'laatst afgerond'],
+          ['hours', -1, 'meeste uren'], ['hours', 1, 'minste uren'], ['geenTijd', 1, 'zonder tijd eerst'], ['mine', -1, 'mijn uren (meeste)'], ['number', -1, 'ticketnummer'], ['title', 1, 'onderwerp A-Z'],
+          ['status', 1, 'status'], ['assigned', 1, 'behandelaar'], ['contact', 1, 'contactpersoon'], ['priority', 1, 'prioriteit'], ['type', 1, 'soort']]} />
+        {(tijd || wie || soort || prio) && <Btn s icon={X} onClick={() => { setTijd(''); setWie(''); setSoort(''); setPrio(''); }}>Filters wissen</Btn>}
+      </div>
+      {r?.error && <Msg kind="warn">{r.error}</Msg>}
+      {!r ? <Loading text="Tickets ophalen..." /> : <>
+        <div className="bd-tk-som">
+          <span><b>{lijst.length}</b> ticket(s){status !== 'open' && !zoekServer ? ` · ${PERIODE[dagen] ?? `${dagen} dagen`}` : ''}{bezig ? ' · bijwerken...' : ''}</span>
+          <span><Clock size={13} /> <b>{uren(som('hours')) || '0 u'}</b> geboekt</span>
+          {r.me && <span><UserCheck size={13} /> <b>{uren(som('mine')) || '0 u'}</b> door jou</span>}
+          {zonder > 0 && <button type="button" className="chipknop" onClick={() => setTijd(tijd === 'geen' ? '' : 'geen')} title="Alleen tickets zonder geboekte tijd tonen"><Chip k="o">{zonder} zonder tijd</Chip></button>}
+          {r.vol && <Chip k="o">maximaal 500 per keer: zoek of filter om de rest te zien</Chip>}
+        </div>
+        <div className="bd-tk-tabel">
+          <table className="vastkop" style={{ width: '100%' }}>
+            <thead><tr>{so.th('number', 'Ticket', -1)}{so.th('title', 'Onderwerp')}{so.th('status', 'Status')}{so.th('created', 'Aangemaakt', -1)}{so.th('completed', 'Afgerond', -1)}
+              {so.th('assigned', 'Behandelaar')}{so.th('contact', 'Contact')}{so.th('hours', 'Uren', -1, { textAlign: 'right' })}{r.me && so.th('mine', 'Mijn uren', -1, { textAlign: 'right' })}</tr></thead>
+            <tbody>{lijst.slice(0, toon).map((t) => (
+              <tr key={t.id} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} style={{ cursor: 'pointer' }} className={!t.hours ? 'bd-tk-leeg' : ''}>
+                <td><small>{t.number}</small></td>
+                <td><b className="bd-tk-titel">{t.title}</b>{t.type && <small className="hint" style={{ margin: 0, display: 'block' }}>{[t.type, t.priority].filter(Boolean).join(' · ')}</small>}</td>
+                <td><Chip k={t.done ? 'g' : /new|nieuw/i.test(t.status) ? 'o' : ''}>{t.status || '?'}</Chip></td>
+                <td><small>{opDatum(t.created)}</small></td><td><small>{opDatum(t.completed)}</small></td>
+                <td><small>{t.assigned || <i className="hint" style={{ margin: 0 }}>niemand</i>}</small></td><td><small>{t.contact}</small></td>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} title={(t.workers || []).length ? `Geboekt door: ${t.workers.join(', ')}` : 'Nog geen tijd geboekt'}>{t.hours ? <b>{uren(t.hours)}</b> : <Chip k="o">geen tijd</Chip>}</td>
+                {r.me && <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{t.mine ? <b style={{ color: 'var(--hd)' }}>{uren(t.mine)}</b> : <span className="hint" style={{ margin: 0 }}>-</span>}</td>}
+              </tr>))}</tbody>
+          </table>
+          {!lijst.length && !bezig && <div className="hint" style={{ padding: 10 }}>{alle.length ? 'Geen tickets met deze filters.' : status === 'open' ? 'Geen open tickets.' : `Geen tickets in de ${PERIODE[dagen] || 'gekozen periode'}.`}</div>}
+        </div>
+        <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}>
+          {lijst.length > toon && <Btn s onClick={() => setToon((n) => n + PER_PAGINA)}>Volgende {Math.min(PER_PAGINA, lijst.length - toon)} tonen ({toon} van {lijst.length})</Btn>}
+          {r.volgende != null && !zoekServer && <Btn s icon={RefreshCw} disabled={bezig} onClick={() => setDagen(r.volgende)}>Oudere tickets laden ({PERIODE[r.volgende]})</Btn>}
+          <span className="hint" style={{ margin: 0 }}>Middenklik of Ctrl+klik op een ticket = openen in een nieuw venster.</span>
+        </div>
+      </>}
     </Card>);
 }

@@ -137,7 +137,7 @@ def ophalen(van: str, tot: str) -> dict:
     tm = {p['value'] for p in cpl if re.search(r'time.*material|tijd.*materia|nacalculatie', str(p.get('label') or ''), re.I)} or {1}
     with ThreadPoolExecutor(max_workers=5) as ex:
         f_c = ex.submit(_in, at, 'Contracts', {x.get('contractID') for x in tijd}, ['id', 'contractType', 'contractName'])
-        f_t = ex.submit(_in, at, 'Tickets', {x.get('ticketID') for x in tijd} | {x.get('ticketID') for x in charges}, ['id', 'ticketNumber', 'title', 'companyID', 'status'])
+        f_t = ex.submit(_in, at, 'Tickets', {x.get('ticketID') for x in tijd} | {x.get('ticketID') for x in charges}, ['id', 'ticketNumber', 'title', 'companyID', 'status', 'contractID'])
         f_mc = ex.submit(_in, at, 'Contracts', {m.get('contractID') for m in mijl}, ['id', 'contractName', 'companyID'])
         f_k = ex.submit(_in, at, 'Tasks', {x.get('taskID') for x in tijd}, ['id', 'title', 'projectID'])
         f_m = ex.submit(_in, at, 'Resources', {x.get('resourceID') for x in tijd}, ['id', 'firstName', 'lastName'])
@@ -149,6 +149,11 @@ def ophalen(van: str, tot: str) -> dict:
         rollen = {x['id']: x for x in f_r.result()}
         vaste = {x['id']: x for x in f_mc.result()}
     tickets.update({t['id']: t for t in rti})
+    # contract van het ticket (tijdregels zonder eigen contractID): ook die moeten bekend zijn, anders zou tijd op een
+    # Full Service-ticket alsnog gefactureerd worden
+    extra = {t.get('contractID') for t in tickets.values() if t.get('contractID')} - set(contracten)
+    if extra:
+        contracten.update({x['id']: x for x in _in(at, 'Contracts', extra, ['id', 'contractType', 'contractName'])})
     projecten = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken.values()}, ['id', 'projectName', 'companyID'])}
     bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in tickets.values()} | {p.get('companyID') for p in projecten.values()}
                                                                    | {v.get('companyID') for v in vaste.values()},
@@ -182,18 +187,22 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
     for x in r['tijd']:
         if x['id'] in gedaan:
             continue
-        con = r['contracten'].get(x.get('contractID'))
-        if x.get('contractID') and (not con or con.get('contractType') not in r['tm']):
-            continue   # tijd op een full-service-contract (of onbekend contract): niet apart factureren
         t = r['tickets'].get(x.get('ticketID'))
+        cid_con = x.get('contractID') or (t or {}).get('contractID')   # tijdregel zonder contract: dan het contract van het ticket
+        con = r['contracten'].get(cid_con)
+        if cid_con and (not con or con.get('contractType') not in r['tm']):
+            continue   # Full Service (of ander/onbekend contract): uren vallen binnen het contract, nooit factureren
+        # alleen Time & Materials of geen contract: uurtje factuurtje
         taak = r['taken'].get(x.get('taskID'))
         proj = r['projecten'].get((taak or {}).get('projectID'))
         cid = (t or {}).get('companyID') or (proj or {}).get('companyID')
         if not cid:
             continue
         uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
-        n = niveau(x.get('resourceID'))
         rol = r['rollen'].get(x.get('roleID')) or {}
+        # niveau volgt de rol op de tijdregel (Level 2-medewerkers boeken ook als Level 1), anders de medewerker
+        rn = str(rol.get('name') or '')
+        n = 'l1' if re.search(r'(level|niveau|tier)\s*(1|i|one|een)\b|\bl1\b', rn, re.I) else 'l2' if re.search(r'(level|niveau|tier)\s*(2|ii|two|twee)\b|\bl2\b', rn, re.I) else niveau(x.get('resourceID'))
         tarief = (inr['tariefL1'] if n in ('l1', 'l1lead') else inr['tariefL2'] if n == 'l2' else None) or float(rol.get('hourlyRate') or 0)
         k = klant(cid)
         k['lines'].append({'id': x['id'], 'date': str(x.get('dateWorked') or '')[:10], 'ticketId': x.get('ticketID'),

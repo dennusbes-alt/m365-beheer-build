@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -99,6 +100,37 @@ def snelkoppelingen_herstellen() -> None:
     threading.Thread(target=run, daemon=True, name='snelkoppelingen').start()
 
 
+def _instantie_pad() -> Path:
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Justdata' / 'M365Beheer-instantie.json'
+
+
+def instantie_vastleggen(app) -> None:
+    """Poort en een eenmalige sleutel van deze lopende app in het eigen gebruikersprofiel (geen tokens): een tweede start van de
+    app vraagt hiermee een nieuw venster in deze sessie, in plaats van een nieuwe app waarin je opnieuw moet inloggen."""
+    try:
+        p = _instantie_pad()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({'port': app.port, 'key': app.instantie_sleutel, 'pid': os.getpid()}), encoding='utf-8')
+    except OSError as e:
+        logging.getLogger('m365beheer').info('Instantie vastleggen: %s', e)
+
+
+def andere_instantie() -> bool:
+    """True als er al een app draait die een nieuw venster heeft geopend."""
+    import urllib.request
+    try:
+        d = json.loads(_instantie_pad().read_text(encoding='utf-8'))
+        req = urllib.request.Request(f"http://127.0.0.1:{int(d['port'])}/api/_instantie", data=b'{}', method='POST',
+                                     headers={'X-Instantie': str(d['key']), 'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            ok = r.status == 200
+        if ok:
+            logging.getLogger('m365beheer').info('App draaide al: nieuw venster geopend in de lopende app.')
+        return ok
+    except Exception:  # noqa: BLE001 - geen lopende app (of oude stand): gewoon starten
+        return False
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=TITEL)
     ap.add_argument('--browser', action='store_true', help='Open in de standaardbrowser in plaats van een eigen venster')
@@ -119,6 +151,8 @@ def main() -> None:
     if args.mock or os.environ.get('M365_MOCK'):
         from . import mock  # noqa: F401  (vervangt de API door testgegevens)
 
+    if sys.platform == 'win32' and not args.dev and not args.browser and andere_instantie():
+        return   # de app draaide al: daar is een nieuw venster geopend (zelfde login), deze start stopt
     app = App(bron_pad(), token=os.environ.get('M365_TOKEN') if args.dev else None)
     url = app.start(8765 if args.dev else 0)
     logging.getLogger('m365beheer').info('Versie %s gestart op poort %s', __version__, app.port)
@@ -208,6 +242,18 @@ def main() -> None:
                 return w
             from . import h_rmm
             h_rmm.VENSTER = meekijkvenster
+            teller = {'n': 1}
+
+            def nieuw_venster(hash_: str = '') -> bool:
+                # Tweede (derde, ...) venster van dezelfde app: zelfde Python-proces, dus dezelfde login (tokens alleen in het
+                # geheugen hier). Het adres heeft het sessietoken, net als het hoofdvenster; niets gaat buiten deze pc.
+                teller['n'] += 1
+                webview.create_window(f"{TITEL} ({teller['n']})", url + (f'#{hash_}' if hash_ else ''), width=1280, height=840,
+                                      min_size=(900, 600), background_color='#f2f6f9')
+                return True
+            app.nieuw_venster = nieuw_venster
+            if sys.platform == 'win32':
+                instantie_vastleggen(app)
 
             def stoppen() -> None:   # na het starten van een update: afmelden en venster sluiten
                 app.afsluiten()

@@ -4,7 +4,7 @@ import { Building2, Ticket } from 'lucide-react';
 import { api } from './api.js';
 import { Msg, openModal } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
-import { openBedrijf, openTicket } from './store.jsx';
+import { naast, openBedrijf, openTicket } from './store.jsx';
 import { ContactSnel } from './Contact.jsx';
 
 export const inAutotask = (u, info) => openModal((close) => <InAutotask u={u} info={info} close={close} />, { wide: true });
@@ -28,11 +28,11 @@ function InAutotask({ u, info, close }) {
           <div key={c.id} className="card" style={{ padding: 12, marginTop: 8 }}>
             <div className="headrow" style={{ margin: 0 }}>
               <div><b>{c.name}</b>{!c.active && <Chip k="mu">inactief</Chip>}<div className="hint" style={{ margin: 0 }}>{[c.title, c.company, c.mobile || c.phone].filter(Boolean).join(' · ')}</div></div>
-              {c.companyId != null && <Btn s icon={Building2} onClick={() => ga(() => openBedrijf(c.companyId))}>Bedrijf openen</Btn>}
+              {c.companyId != null && <Btn s icon={Building2} {...naast('bedrijf', c.companyId)} onClick={() => ga(() => openBedrijf(c.companyId))}>Bedrijf openen</Btn>}
             </div>
             <div className="hint" style={{ margin: '8px 0 4px' }}>{c.tickets.length ? `Open tickets (${c.tickets.length})` : 'Geen open tickets.'}</div>
             <div className="list">{c.tickets.map((t) => (
-              <div key={t.id} className="li" onClick={() => ga(() => openTicket(t.id))}><Ticket size={15} />
+              <div key={t.id} className="li" {...naast('ticket', t.id)} onClick={() => ga(() => openTicket(t.id))}><Ticket size={15} />
                 <span className="m"><b>{t.title}</b><small>{[t.number, t.status, t.created].filter(Boolean).join(' · ')}</small></span>{t.overdue && <Chip k="r">te laat</Chip>}</div>))}</div>
           </div>))}
       </>}

@@ -480,11 +480,17 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
         raise ApiFout('Beschrijf wat er is gedaan.')
     start = datetime.fromisoformat(s['start']).astimezone()
     minuten = (datetime.fromisoformat(s['end']) - datetime.fromisoformat(s['start'])).total_seconds() / 60
+    if b.get('minutes'):
+        minuten = max(1, min(960, int(b['minutes'])))
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = at.req('GET', f"Tickets/{s['ticketId']}").get('item') or {'id': s['ticketId']}
     from .h_ticketlog import opnemen
-    sessie = opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
+    from .h_servicedesk import _start_lokaal
+    eigen = _start_lokaal(b.get('start'), int(minuten)) if b.get('start') else None
+    sessie = None if eigen else opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
+    if eigen:
+        start = eigen
     if sessie and sessie.get('start'):
         from datetime import timezone
         eind = datetime.fromisoformat(s['end']).astimezone(timezone.utc)

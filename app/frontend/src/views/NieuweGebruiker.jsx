@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { startTab } from '../store.jsx';
+import { naast, startTab } from '../store.jsx';
 import { FolderLock, ClipboardPaste, Copy, KeyRound, Mailbox, Plus, RefreshCw, Trash2, UserPlus, Users, UsersRound, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
@@ -151,7 +151,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     return (
       <Card>
         <Msg kind="ok"><b>{res.upn}</b> is aangemaakt.{vooraf?.ticket ? ` Alles wat je hebt gedaan staat met tijd in ticket ${vooraf.ticket.number}.` : ''}</Msg>
-        {vooraf?.ticket && <div className="btns" style={{ marginBottom: 8 }}><Btn v="p" icon={UserPlus} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn></div>}
+        {vooraf?.ticket && <div className="btns" style={{ marginBottom: 8 }}><Btn v="p" icon={UserPlus} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn></div>}
         <label className="f">Tijdelijk wachtwoord</label>
         <div className="row"><div className="pw">{res.pw}</div>
           <div className="n"><Btn icon={Copy} onClick={() => navigator.clipboard.writeText(`${res.upn}\n${res.pw}`).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e'))}>Inloggegevens kopiëren</Btn></div></div>

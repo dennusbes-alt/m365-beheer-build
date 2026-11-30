@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import mimetypes
 import os
@@ -66,6 +67,10 @@ class App:
         self.bye_op: float | None = None
         self.stop = threading.Event()
         self.naar_voren: Callable[[], None] | None = None
+        # Tweede venster in DEZELFDE app (zelfde Python-proces, dus dezelfde login): gezet door main.py (pywebview).
+        # Zonder eigen venster (browser/dev) opent de interface zelf een tabblad op hetzelfde adres.
+        self.nieuw_venster: Callable[[str], bool] | None = None
+        self.instantie_sleutel = secrets.token_urlsafe(32)   # alleen voor 'tweede start = venster in de lopende app' (main.py)
         self.httpd: ThreadingHTTPServer | None = None
         self.port = 0
 
@@ -241,9 +246,18 @@ class Handler(BaseHTTPRequestHandler):
         self._stuur(200, type_, bestand.read_bytes(), extra)
 
     def do_POST(self) -> None:  # noqa: N802
+        pad = urlparse(self.path).path
+        if pad == '/api/_instantie':   # de app werd nog een keer gestart (bijv. Shift+klik op de taakbalk): venster in deze sessie
+            sleutel = self.headers.get('X-Instantie') or ''
+            if not self._host_ok() or not secrets.compare_digest(sleutel, self.app.instantie_sleutel) or not self.app.nieuw_venster:
+                return self._weiger()
+            try:
+                self.app.nieuw_venster('')
+            except Exception as e:  # noqa: BLE001
+                log.info('Nieuw venster (tweede start): %s', e)
+            return self._json({'ok': True})
         if not self._host_ok() or self.headers.get('X-Token') != self.app.token:
             return self._weiger()
-        pad = urlparse(self.path).path
         if not pad.startswith('/api/'):
             return self._weiger()
         naam = pad[5:]
@@ -254,6 +268,22 @@ class Handler(BaseHTTPRequestHandler):
         if naam == 'bye':
             self.app.bye_op = time.time()
             return self._json({'ok': True})
+        if naam == 'venster':   # middenklik / Ctrl+klik: klantkaart, ticket e.d. in een tweede venster van dezelfde app
+            lengte = int(self.headers.get('Content-Length') or 0)
+            try:
+                body = json.loads(self.rfile.read(lengte) or b'{}') if lengte else {}
+            except ValueError:
+                body = {}
+            doel = str((body or {}).get('open') or '')
+            if not re.fullmatch(r'[a-z]+(:[A-Za-z0-9_-]+){0,3}', doel):
+                doel = ''
+            if self.app.nieuw_venster:
+                try:
+                    self.app.nieuw_venster(f'open={doel}' if doel else '')
+                    return self._json({'ok': True, 'opened': True})
+                except Exception as e:  # noqa: BLE001
+                    log.info('Nieuw venster: %s', e)
+            return self._json({'ok': True, 'opened': False})
         if naam == 'quit':
             self._json({'ok': True})
             self.app.afsluiten()

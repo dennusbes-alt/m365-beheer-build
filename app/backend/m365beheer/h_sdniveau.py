@@ -240,7 +240,7 @@ def _sorteer_triage(lijst: list[dict]) -> list[dict]:
     hoog = lambda t: bool(re.search(r'crit|high|hoog|urgent|p1|p2', str(t.get('priority')), re.I))  # noqa: E731
     # Langlopende tickets (reparaties e.d.) achteraan: die vragen geen triage
     # Echte tickets (van klanten) altijd vóór monitoring-alerts: die eerst toewijzen
-    return sorted(lijst, key=lambda t: (bool(t.get('monitoring')), bool(t.get('longRunning')), not (t.get('isNew') or t.get('unassigned')), not t.get('overdue'), not hoog(t), -(t.get('hours') or 0)))
+    return sorted(lijst, key=lambda t: (bool(t.get('monitoring')), bool(t.get('longRunning')), not (t.get('isNew') or t.get('unassigned') or t.get('escalated')), not t.get('overdue'), not hoog(t), -(t.get('hours') or 0)))
 
 
 @api('sd.queue')
@@ -270,6 +270,7 @@ def sd_queue(c: Ctx, b: dict) -> dict:
     echt = [t for t in lijst if not t.get('monitoring')]
     mon = [t for t in lijst if t.get('monitoring')]
     tel = {'open': len(echt), 'new': sum(1 for t in echt if t.get('isNew')), 'unassigned': sum(1 for t in echt if t.get('unassigned')),
+           'escalated': sum(1 for t in echt if t.get('escalated')),
            'overdue': sum(1 for t in echt if t.get('overdue')),
            'triageLate': sum(1 for t in echt if (t.get('isNew') or t.get('unassigned')) and (t.get('hours') or 0) > grens),
            'monitoring': len(mon), 'monitoringOpen': sum(1 for t in mon if t.get('isNew') or t.get('unassigned'))}
@@ -343,6 +344,29 @@ def sd_triage(c: Ctx, b: dict) -> dict:
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
 
+def escalatie_status(at):
+    """Statuswaarde 'Escalated' / 'Geëscaleerd' uit de Autotask-picklist (None als die er niet is)."""
+    return next((p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'escal|geëscal|geescal', str(p.get('label') or ''), re.I)), None)
+
+
+@api('sd.snel')
+def sd_snel(c: Ctx, b: dict) -> dict:
+    """Voor de snelle acties bij elk ticket (Oppakken, Toewijzen, Escaleren): wie ben ik, medewerkers L1 en L2, queues en statussen."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    i = inrichting()
+    at = A._at()
+    try:
+        ik = A._ik(at)
+        me = {'id': ik['id'], 'name': ik['name']}
+    except ApiFout:
+        me = None
+    st = at.picklists('Tickets').get('status', [])
+    bezig = next((p['value'] for p in st if re.search(r'in progress|in behandeling|bezig', str(p.get('label') or ''), re.I)), None)
+    return {'me': me, 'l1Queue': i.get('l1Queue'), 'l2Queue': i.get('l2Queue'), 'l1': _leden('l1') if i.get('l1Queue') else [],
+            'l2': _leden('l2') if i.get('l2Queue') else [], 'inProgress': bezig, 'escalated': escalatie_status(at)}
+
+
 @api('sd.escaleren')
 def sd_escaleren(c: Ctx, b: dict) -> dict:
     """Naar L2: queue wijzigen, notitie met de reden (wat L1 al geprobeerd heeft) en optioneel direct aan een L2-collega."""
@@ -359,15 +383,25 @@ def sd_escaleren(c: Ctx, b: dict) -> dict:
     ik = A._ik(at)
     inst = A._instellingen()
     patch = {'queueID': int(i['l2Queue'])}
-    rid = int(b['resourceId']) if b.get('resourceId') else None
-    rol = int(b['roleId']) if b.get('roleId') else None   # gedeelde resource: rol van de gekozen collega
+    st_esc = escalatie_status(at)
+    if st_esc is not None:   # status 'Escalated': L2 ziet het onder 'Op te pakken'
+        patch['status'] = st_esc
+    rid, rol = None, None
+    if b.get('resourceId'):   # 'resource' of 'resource:rol' (gedeelde servicedesk-resource met een rol per collega)
+        deel = str(b['resourceId']).split(':')
+        rid, rol = int(deel[0]), (int(deel[1]) if len(deel) > 1 and deel[1] else None)
+    if b.get('roleId'):
+        rol = int(b['roleId'])
 
     def een(tid):
         try:
             if rid:
                 A.wijs_ticket_toe(at, tid, rid, patch, rol)
             else:
-                at.req('PATCH', 'Tickets', {'id': tid, **patch})
+                try:   # nog niemand bij L2: behandelaar eraf, dan staat het bij L2 als 'op te pakken'
+                    at.req('PATCH', 'Tickets', {'id': tid, **patch, 'assignedResourceID': None, 'assignedResourceRoleID': None})
+                except ApiFout:
+                    at.req('PATCH', 'Tickets', {'id': tid, **patch})
             A._notitie(at, tid, f"Escalatie naar L2 door {ik['name']}", reden, inst)
             return {'id': tid, 'ok': True}
         except ApiFout as e:

@@ -167,6 +167,85 @@ def bd_detail(c: Ctx, b: dict) -> dict:
             'canEdit': is_directie(c.staat)}
 
 
+_TK_VELDEN = ['id', 'ticketNumber', 'title', 'status', 'priority', 'createDate', 'completedDate', 'lastActivityDate', 'dueDateTime',
+              'assignedResourceID', 'contactID', 'ticketType', 'queueID']
+STAPPEN = [90, 365, 3 * 365, 0]   # stapsgewijs laden: 3 maanden, 1 jaar, 3 jaar, alles (0)
+
+
+@api('bd.tickets')
+def bd_tickets(c: Ctx, b: dict) -> dict:
+    """{id, status: 'open' | 'klaar' | 'alle', dagen?, q?}: alle tickets van een bedrijf (ook afgerond en gesloten) met geboekte tijd
+    (totaal en eigen uren). Open tickets altijd allemaal; afgeronde/alle stapsgewijs op aanmaakdatum (dagen 90, 365, 1095, 0 = alles,
+    max. 500 per keer). Zoeken op ticketnummer (T2026...) of woord in de titel doorzoekt de hele periode."""
+    from datetime import datetime, timedelta, timezone
+    from . import h_autotask as A
+    from .h_management import _in
+    _zet_auth(c)
+    at = A._at()
+    cid = int(b['id'])
+    status = b.get('status') or 'open'
+    q = str(b.get('q') or '').strip()
+    dagen = int(b.get('dagen') if b.get('dagen') is not None else 90)
+    inst = A._instellingen()
+    klaar = A._klaar(at, 'Tickets') | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
+    pl = at.picklists('Tickets')
+    klaar |= {p['value'] for p in pl.get('status', []) if re.search(r'invoic|factur|billing|bill\b|closed|gesloten|cancel|geannuleerd', str(p.get('label') or ''), re.I)}
+    f = [{'op': 'eq', 'field': 'companyID', 'value': cid}]
+    if status == 'open':
+        f += [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar]
+    elif status == 'klaar':
+        f.append({'op': 'in', 'field': 'status', 'value': sorted(klaar, key=str)})
+    if q:
+        if re.fullmatch(r'T\d{8}\.\d+', q, re.I):
+            f.append({'op': 'eq', 'field': 'ticketNumber', 'value': q.upper()})
+        else:
+            f.append({'op': 'contains', 'field': 'title', 'value': q})
+    begrensd = status != 'open' and not q and dagen > 0
+    if begrensd:
+        vanaf = (datetime.now(timezone.utc) - timedelta(days=dagen)).strftime('%Y-%m-%dT00:00:00Z')
+        f.append({'op': 'gte', 'field': 'createDate', 'value': vanaf})
+    r = at.query('Tickets', f, _TK_VELDEN, 500, 500)
+    ids = [t['id'] for t in r]
+    # geboekte tijd per ticket (alle tijdregels, in blokken van 200)
+    tijd: dict = {}
+    eigen: dict = {}
+    try:
+        ik = A._ik(at)['id']
+    except ApiFout:
+        ik = None
+    blokken = [ids[i:i + 200] for i in range(0, len(ids), 200)]
+    haal = lambda bl: at.query('TimeEntries', [{'op': 'in', 'field': 'ticketID', 'value': bl}], ['id', 'ticketID', 'resourceID', 'hoursWorked'], 500, 5000)  # noqa: E731
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        regels = [x for deel in ex.map(haal, blokken) for x in deel] if blokken else []
+        fm = ex.submit(_in, at, 'Resources', {t.get('assignedResourceID') for t in r} | {x.get('resourceID') for x in regels}, ['id', 'firstName', 'lastName'])
+        fc = ex.submit(_in, at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName'])
+        mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in fm.result()}
+        contacten = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in fc.result()}
+    wie: dict = {}
+    for x in regels:
+        u = float(x.get('hoursWorked') or 0)
+        tijd[x['ticketID']] = tijd.get(x['ticketID'], 0) + u
+        wie.setdefault(x['ticketID'], set()).add(mensen.get(x.get('resourceID'), ''))
+        if ik is not None and x.get('resourceID') == ik:
+            eigen[x['ticketID']] = eigen.get(x['ticketID'], 0) + u
+    lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
+    st, pr, ts, qu = lab('status'), lab('priority'), lab('ticketType'), lab('queueID')
+    klaar_s = {str(w) for w in klaar}
+    uit = []
+    for t in r:
+        uit.append({'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'status': st.get(str(t.get('status')), ''),
+                    'done': str(t.get('status')) in klaar_s, 'priority': pr.get(str(t.get('priority')), ''), 'type': ts.get(str(t.get('ticketType')), ''),
+                    'queue': qu.get(str(t.get('queueID')), ''), 'created': str(t.get('createDate') or ''), 'completed': str(t.get('completedDate') or ''),
+                    'last': str(t.get('lastActivityDate') or ''), 'due': str(t.get('dueDateTime') or ''),
+                    'assigned': mensen.get(t.get('assignedResourceID'), ''), 'assignedId': t.get('assignedResourceID'),
+                    'contact': contacten.get(t.get('contactID'), ''), 'hours': round(tijd.get(t['id'], 0), 2), 'mine': round(eigen.get(t['id'], 0), 2),
+                    'workers': sorted(w for w in wie.get(t['id'], set()) if w)})
+    uit.sort(key=lambda x: x['created'], reverse=True)
+    i = STAPPEN.index(dagen) if dagen in STAPPEN else 0
+    return {'tickets': uit, 'dagen': dagen, 'volgende': STAPPEN[i + 1] if begrensd and i + 1 < len(STAPPEN) else None,
+            'vol': len(r) >= 500, 'me': ik is not None, 'totalHours': round(sum(tijd.values()), 2), 'myHours': round(sum(eigen.values()), 2)}
+
+
 @api('bd.opslaan')
 def bd_opslaan(c: Ctx, b: dict) -> dict:
     """{id, fields: {...}, active?}: bedrijfsgegevens (alleen de directie)."""
@@ -445,3 +524,59 @@ def bd_contact_zoek(c: Ctx, b: dict) -> dict:
                     'title': x.get('title') or '', 'tickets': [{k: t.get(k) for k in ('id', 'number', 'title', 'status', 'overdue', 'created')} for t in tk]})
     kl = A._klanten().get(str(b.get('tid') or '')) if b.get('tid') else None
     return {'contacts': uit, 'company': {'id': kl['companyId'], 'name': kl.get('name') or ''} if kl and kl.get('companyId') is not None else None}
+
+
+# ---------------------------------------------------------------- diensten en pakketten op een bestaand contract (v2.72)
+_CAT: dict = {}
+
+
+@api('bd.contract.catalogus')
+def bd_contract_catalogus(c: Ctx, b: dict) -> dict:
+    """Actieve diensten (Services) en pakketten (Service Bundles) om op een contract te zetten (10 min onthouden)."""
+    import time as _t
+    from . import h_autotask as A
+    _zet_auth(c)
+    if _CAT.get('at') and _t.time() - _CAT['at'] < 600 and not b.get('fresh'):
+        return _CAT['r']
+    at = A._at()
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fs = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'unitCost', 'description'], 2000, 2000)
+        fb = ex.submit(at.query, 'ServiceBundles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'description'], 500, 500)
+        diensten, bundels = fs.result(), fb.result()
+    try:
+        from .h_kaseya import is_pakketonderdeel
+    except ImportError:  # pragma: no cover
+        is_pakketonderdeel = lambda n: False  # noqa: E731
+    r = {'items': sorted([{'kind': 'service', 'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'cost': x.get('unitCost'),
+                           'part': bool(is_pakketonderdeel(x.get('name')))} for x in diensten]
+                         + [{'kind': 'bundle', 'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in bundels],
+                         key=lambda x: (x['kind'] != 'bundle', x['name'].lower())), 'canEdit': is_directie(c.staat)}
+    _CAT.update(at=_t.time(), r=r)
+    return r
+
+
+@api('bd.contract.toevoegen')
+def bd_contract_toevoegen(c: Ctx, b: dict) -> dict:
+    """{contractId, items: [{kind: service|bundle, itemId, qty, price?}]}: diensten en pakketten op een bestaand contract
+    (of het aantal erbij als ze er al op staan). Alleen de directie."""
+    from . import h_autotask as A
+    from .h_licenties import contract_aanpassen
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    cid = int(b['contractId'])
+    res = []
+    for x in (b.get('items') or [])[:50]:
+        naam = str(x.get('name') or x.get('itemId'))
+        try:
+            qty = int(x.get('qty') or 1)
+            if qty < 1:
+                raise ApiFout('Aantal moet minstens 1 zijn.')
+            uit = contract_aanpassen(at, cid, 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['itemId']), qty, x.get('price'))
+            res.append({'name': naam, 'ok': True, 'text': f'{qty}x {uit}'})
+        except (ApiFout, ValueError, KeyError) as e:
+            res.append({'name': naam, 'ok': False, 'error': str(e)[:200]})
+    ok = sum(1 for r in res if r['ok'])
+    c.L(f'Contract {cid}: {ok} van {len(res)} dienst(en)/pakket(ten) toegevoegd of aangevuld.')
+    return {'results': res, 'ok': ok, 'failed': len(res) - ok}
+

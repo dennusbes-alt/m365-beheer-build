@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
-import { ContractKaart, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
+import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 
 const eur = (v) => `€ ${nl(v, 0)}`;
@@ -45,9 +45,23 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
     const r = await openModal((close) => <KansVenster o={o} opt={opt} close={close} />, { wide: true });
     if (r && await act('sa.opslaan', r, { msg: o ? 'Kans opslaan...' : 'Kans invoeren in Autotask...' })) { toast(o ? 'Kans bijgewerkt.' : 'Kans ingevoerd.', 'g'); laad(true); }
   };
+  // Definitief: definitief (eenmalig) bedrag, daarna het contract voor de maandabonnementen (Full Service of Time & Materials)
   const definitief = async (o) => {
-    if (!await ask(`"${o.title}" (${o.company}, ${eur(o.amount)}) definitief maken?\n\nDe kans gaat in Autotask op gewonnen (Closed) en daarna kan er een klantproject van worden gemaakt.`, 'Definitief maken')) return;
-    if (await act('sa.definitief', { id: o.id }, { msg: 'Definitief maken...' })) { toast('Kans is definitief. Het project kan nu worden aangemaakt.', 'g'); laad(true); }
+    const r = await openModal((close) => <DefinitiefVenster o={o} close={close} />, { wide: true });
+    if (!r) return false;
+    if (!await act('sa.definitief', { id: o.id, amount: r.amount }, { msg: 'Definitief maken...' })) return false;
+    toast(`Kans definitief voor ${eur(r.amount)}.`, 'g');
+    laad(true);
+    if (r.contract === 'full' || r.contract === 'tm') {
+      await openModal((close) => (<>
+        <h3>{r.contract === 'full' ? 'Full Service-contract' : 'Time & Materials-contract'} · {o.company}</h3>
+        <div className="hint" style={{ marginTop: 0 }}>Maandabonnementen (pakket, licenties, losse diensten) komen op dit contract. Tarieven altijd: Level 1 € 75, Level 2 € 127,50 per uur (excl. btw).
+          {r.contract === 'full' ? ' Uren binnen Full Service worden nooit gefactureerd.' : ' Uurtje factuurtje: de uren komen in Facturatie.'}</div>
+        <FullService o={{ companyId: o.companyId, company: o.company }} pakket={r.contract === 'full'} close={(ok) => close(ok)} />
+      </>), { wide: true });
+    }
+    if (r.project) project({ ...o, final: true });
+    return true;
   };
   const verloren = async (o) => {
     if (!await ask(`"${o.title}" op verloren zetten?
@@ -58,7 +72,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
   };
   const details = (o) => openModal((close) => <KansDetail o={o} mag={d.canStatus} close={close} />, { wide: true });
   const project = async (o) => {
-    if (!o.final && !await ask(`"${o.title}" is nog niet definitief. Eerst definitief maken (gewonnen) en dan het project aanmaken?`, 'Definitief + project')) return;
+    if (!o.final) { await definitief({ ...o, _naarProject: true }); return; }
     const r = await openModal((close) => <ProjectVenster o={o} close={close} />, { wide: true });
     if (!r) return;
     const x = await act('pr.vankans', { opportunityId: o.id, ...r }, { msg: r.templateId ? 'Project aanmaken en fasen/taken uit het template kopiëren...' : 'Project aanmaken...' });
@@ -72,7 +86,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
   const geopend = open && (d.opportunities || []).find((o) => o.id === open);
   if (geopend) {
     return <KansPagina o={geopend} opt={opt} d={d} beheerder={beheerder} onTerug={() => setOpen(null)} onOpslaan={() => laad(true)}
-      onBulk={async (a) => { if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
+      onBulk={async (a) => { if (a === 'final') { await definitief(geopend); return; } if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
   }
 
   return (
@@ -168,7 +182,7 @@ function KansVenster({ o, opt, close }) {
       .then((r) => setContacten((oud) => [...(r.contacts || []), ...oud.filter((c) => c.id && !(r.contacts || []).some((x) => x.id === c.id))]))
       .catch(() => {});
   }, [v.companyId]);
-  const totaal = o ? Number(v.amount || 0) : Number(v.onetime || 0) + Number(v.monthly || 0) * Number(v.months || 0);
+  const totaal = o ? Number(v.amount || 0) : Number(v.onetime || 0);
   const ok = v.title.trim().length >= 3 && v.companyId && totaal >= 0;
   return (
     <>
@@ -198,30 +212,51 @@ function KansVenster({ o, opt, close }) {
         </select></>}
       <label className="f">Titel (wat wordt er verkocht?)</label>
       <input value={v.title} onChange={z('title')} placeholder="Bijv. Nieuwe inrichting Microsoft 365 + IMAP-migratie" style={{ width: '100%' }} />
-      {o ? (
-        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <div><label className="f">Bedrag (totaal, excl. btw)</label><input type="number" value={v.amount} onChange={z('amount')} style={{ width: 160 }} /></div>
-          <div><label className="f">Kosten</label><input type="number" value={v.cost} onChange={z('cost')} style={{ width: 140 }} /></div>
-        </div>) : (
-        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <div><label className="f">Eenmalig (excl. btw)</label><input type="number" value={v.onetime} onChange={z('onetime')} style={{ width: 150 }} placeholder="bijv. projectwerk" /></div>
-          <div><label className="f">Per maand</label><input type="number" value={v.monthly} onChange={z('monthly')} style={{ width: 130 }} placeholder="bijv. licenties" /></div>
-          <div><label className="f">Looptijd (maanden)</label><input type="number" value={v.months} onChange={z('months')} style={{ width: 120 }} /></div>
-          <div><label className="f">Kosten (optioneel)</label><input type="number" value={v.cost} onChange={z('cost')} style={{ width: 130 }} /></div>
-          <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}><b>Totaal {eur(totaal)}</b></div>
-        </div>)}
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div><label className="f">Eenmalige projectprijs (excl. btw)</label><input type="number" min={0} step="0.01" value={o ? v.amount : v.onetime} onChange={z(o ? 'amount' : 'onetime')} style={{ width: 190 }} placeholder="bijv. migratie, inrichting" /></div>
+        <div><label className="f">Kosten (optioneel)</label><input type="number" min={0} step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 150 }} placeholder="inkoop / uren derden" /></div>
+        {Number(v.cost) > 0 && totaal > 0 && <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }} className="hint">marge {eur(totaal - Number(v.cost))} ({Math.round(((totaal - Number(v.cost)) / totaal) * 100)}%)</div>}
+      </div>
+      <div className="hint" style={{ marginTop: 4 }}>Maandabonnementen (pakket, licenties) horen niet op de kans: die komen na Definitief op het Full Service- of Time &amp; Materials-contract van de klant (Level 1 € 75, Level 2 € 127,50 per uur).</div>
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Slagingskans (%)</label><input type="number" min={0} max={100} value={v.probability} onChange={z('probability')} style={{ width: 110 }} /></div>
         <div><label className="f">Verwachte afsluitdatum</label><input type="date" value={v.close} onChange={z('close')} style={{ width: 170 }} /></div>
         <div><label className="f">Fase</label><select value={v.stage || ''} onChange={z('stage')} style={{ width: 'auto', minWidth: 180 }}>
           <option value="">Standaard</option>{(opt?.stages || []).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>
+        {(opt?.sources || []).length > 0 && <div><label className="f">Bron</label><select value={v.source || ''} onChange={z('source')} style={{ width: 'auto', minWidth: 160 }}>
+          <option value="">-</option>{opt.sources.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>}
+        {(opt?.ratings || []).length > 0 && <div><label className="f">Beoordeling</label><select value={v.rating || ''} onChange={z('rating')} style={{ width: 'auto', minWidth: 140 }}>
+          <option value="">-</option>{opt.ratings.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>}
       </div>
       <label className="f">Aanlevering voor het project (wat is er afgesproken, scope, wensen, contactmomenten)</label>
       <textarea rows={5} value={v.description} onChange={z('description')} placeholder="Dit wordt de projectomschrijving als er een project van wordt gemaakt." />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ ...(o ? { id: o.id, amount: Number(v.amount || 0) } : { onetime: Number(v.onetime || 0), monthly: Number(v.monthly || 0), months: Number(v.months || 0) }),
+        <button className="btn p" disabled={!ok} onClick={() => close({ ...(o ? { id: o.id, amount: Number(v.amount || 0) } : { onetime: Number(v.onetime || 0) }), source: v.source ? +v.source : null, rating: v.rating ? +v.rating : null,
           title: v.title.trim(), companyId: v.companyId, contactId: v.contactId ? +v.contactId : null, cost: Number(v.cost || 0), probability: Number(v.probability || 0),
           close: v.close || null, stage: v.stage ? +v.stage : null, description: v.description })}>{o ? 'Opslaan' : 'Invoeren'}</button></div>
+    </>);
+}
+
+// Definitief maken: definitief eenmalig bedrag + wat er daarna moet gebeuren (contract voor de maandabonnementen, project)
+function DefinitiefVenster({ o, close }) {
+  const [bedrag, setBedrag] = useState(o.amount || 0);
+  const [contract, setContract] = useState('full');
+  const [proj, setProj] = useState(!!o._naarProject);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Definitief: {o.title}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{o.company}. De kans gaat in Autotask op gewonnen (Closed) met het definitieve bedrag.</div>
+      <label className="f">Definitieve eenmalige projectprijs (excl. btw)</label>
+      <input type="number" min={0} step="0.01" value={bedrag} onChange={(e) => setBedrag(e.target.value)} style={{ width: 200 }} autoFocus />
+      <label className="f">Maandabonnementen van de klant (pakket, licenties)</label>
+      <div style={{ display: 'grid', gap: 6 }}>
+        <label className="chk"><input type="radio" checked={contract === 'full'} onChange={() => setContract('full')} /><span><b>Full Service-contract samenstellen</b>: pakket + licenties per maand, uren vallen binnen het contract (nooit gefactureerd)</span></label>
+        <label className="chk"><input type="radio" checked={contract === 'tm'} onChange={() => setContract('tm')} /><span><b>Time &amp; Materials-contract</b>: uurtje factuurtje (Level 1 € 75, Level 2 € 127,50), licenties los erop</span></label>
+        <label className="chk"><input type="radio" checked={contract === 'bestaand'} onChange={() => setContract('bestaand')} /><span>De klant heeft al een contract (niets aanmaken)</span></label>
+      </div>
+      <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={proj} onChange={(e) => setProj(e.target.checked)} /><span>Daarna meteen het project aanmaken (bijv. de migratie)</span></label>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={bedrag === '' || Number(bedrag) < 0} onClick={() => close({ amount: Number(bedrag), contract, project: proj })}><CheckCircle2 size={14} /> Definitief maken</button></div>
     </>);
 }
 

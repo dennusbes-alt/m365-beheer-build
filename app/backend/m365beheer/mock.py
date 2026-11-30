@@ -1655,7 +1655,7 @@ def _sdq(queue, max_=300):
     t = lambda i, titel, bedrijf, wid, uur, st='New', prio='Medium', q=29682833, due=24: {  # noqa: E731
         'id': i, 'number': f'T20261128.{i:04d}', 'title': titel, 'description': 'Melding via e-mail van de klant.', 'company': bedrijf, 'companyId': 101,
         'status': st, 'statusId': 1 if st == 'New' else 8, 'priority': prio, 'priorityId': 2, 'assigned': _SD_MENSEN.get(wid, ''), 'assignedId': wid,
-        'unassigned': wid is None, 'isNew': st == 'New', 'hours': uur, 'age': int(uur // 24), 'queueId': q,
+        'unassigned': wid is None, 'isNew': st == 'New', 'escalated': st == 'Escalated', 'hours': uur, 'age': int(uur // 24), 'queueId': q,
         'queue': 'Servicedesk (L1)' if q == 29682833 else 'Escalatie (L2)', 'created': (nu - timedelta(hours=uur)).astimezone().strftime('%d-%m-%Y'),
         'due': '', 'overdue': uur > due, 'url': ''}
     l1 = [t(101, 'Wachtwoord vergeten, kan niet inloggen', 'Bakkerij De Korenaar', None, 0.2, prio='High'),
@@ -1666,7 +1666,8 @@ def _sdq(queue, max_=300):
           t(106, 'Teams-vergadering geen geluid', 'Stichting Zorgpunt', 30, 5, st='In Progress')]
     l2 = [t(201, 'Intune: laptops schrijven niet in', 'Stichting Zorgpunt', 31, 30, st='In Progress', q=29682834),
           t(202, 'Firewall: VPN-tunnel valt weg', 'Advocatenkantoor De Wit', None, 4, q=29682834, prio='High'),
-          t(203, 'Migratie fileserver naar SharePoint', 'Installatiebedrijf Bos', 32, 120, st='In Progress', q=29682834, due=72)]
+          t(203, 'Migratie fileserver naar SharePoint', 'Installatiebedrijf Bos', 32, 120, st='In Progress', q=29682834, due=72),
+          t(204, 'Exchange: mail naar externe domeinen vertraagd', 'Bakkerij De Korenaar', None, 1.2, st='Escalated', q=29682834)]
     mon = [t(301, 'Datto RMM: schijf C: bijna vol op DEWIT-WS04', 'Advocatenkantoor De Wit', None, 0.4, q=29682835),
            t(302, 'Datto RMM: Windows-updates mislukt op BOS-LT07', 'Installatiebedrijf Bos', None, 2, q=29682835, prio='Low'),
            t(303, 'Datto RMM: apparaat offline > 24 uur (KOR-PC02)', 'Bakkerij De Korenaar', None, 26, q=29682835, prio='Low')]
@@ -1689,6 +1690,8 @@ def _sd_wijzig(wat):
 
 
 API['sd.triage'] = _sd_wijzig('Triage')
+API['sd.snel'] = lambda c, b: {'me': {'id': 30, 'name': 'Beheerder Test'}, 'l1Queue': 29682833, 'l2Queue': 29682834, 'l1': _HSDN._leden('l1'), 'l2': _HSDN._leden('l2'),
+                               'inProgress': 8, 'escalated': 9}
 API['sd.escaleren'] = lambda c, b: (_sd_wijzig('Geëscaleerd naar L2')(c, b) if len(str(b.get('reason') or '').strip()) >= 10
                                     else (_ for _ in ()).throw(ApiFout('Schrijf kort waarom het naar L2 moet en wat je al hebt geprobeerd.')))
 API['sd.terugnaarl1'] = _sd_wijzig('Terug naar L1')
@@ -2861,6 +2864,67 @@ API['bd.lijst'] = _bd_lijst
 API['bd.bulk'] = _bd_bulk
 
 
+def _bd_detail(c, b):
+    x = next((y for y in _BD if y['id'] == int(b['id'])), _BD[0])
+    return {'company': {'id': x['id'], 'active': x['active'], 'type': 'Customer', 'typeId': x['typeId'], 'companyName': x['name'], 'city': x['city'], 'phone': x['phone'],
+                        'webAddress': '', 'address1': 'Voorbeeldstraat 1', 'postalCode': '8200 AA'},
+            'contacts': [{'id': 501, 'name': 'Sanne Voorbeeld', 'firstName': 'Sanne', 'lastName': 'Voorbeeld', 'active': True, 'primary': True, 'emailAddress': 'sanne@voorbeeld.nl', 'title': 'Directeur', 'mobilePhone': '0612345678', 'phone': ''},
+                         {'id': 502, 'name': 'Pieter Test', 'firstName': 'Pieter', 'lastName': 'Test', 'active': True, 'primary': False, 'emailAddress': 'pieter@voorbeeld.nl', 'title': 'Office manager', 'mobilePhone': '', 'phone': '0320123456'},
+                         {'id': 503, 'name': 'Anna Oud', 'firstName': 'Anna', 'lastName': 'Oud', 'active': False, 'primary': False, 'emailAddress': '', 'title': '', 'mobilePhone': '', 'phone': ''}],
+            'contracts': [{'id': 1, 'name': 'Full Service - ' + x['name'], 'type': 'Recurring Service', 'status': 'Active', 'active': True, 'start': '2025-01-01', 'end': '2026-12-31', 'default': True, 'old': False, 'number': 'C-1'},
+                          {'id': 2, 'name': 'Time & Materials', 'type': 'Time & Materials', 'status': 'Active', 'active': True, 'start': '2023-01-01', 'end': '2024-12-31', 'default': False, 'old': True, 'number': ''},
+                          {'id': 3, 'name': 'Blokuren 2022', 'type': 'Block Hours', 'status': 'Inactive', 'active': False, 'start': '2022-01-01', 'end': '2022-12-31', 'default': False, 'old': False, 'number': ''}],
+            'tickets': [t for t in _bd_tk(x['id']) if not t['done']], 'site': {}, 'types': _BD_TYPES, 'canEdit': True}
+
+
+def _bd_tk(cid):
+    import random as _r
+    g = _r.Random(cid)
+    st = [('New', False), ('In Progress', False), ('Waiting Customer', False), ('Complete', True), ('Complete', True), ('Ready to Invoice', True)]
+    wie = ['Beheerder Test', 'Servicedesk Medewerker', 'Collega Test', '']
+    uit = []
+    for i in range(140):
+        s, klaar = st[g.randrange(len(st))] if i > 3 else st[i % 3]
+        dag = __import__('datetime').date(2026, 11, 29) - __import__('datetime').timedelta(days=i * 5 + g.randrange(4))
+        uren = 0 if g.random() < 0.25 else round(g.choice([0.25, 0.5, 0.75, 1, 1.5, 2, 3]), 2)
+        mine = uren if g.random() < 0.4 else 0
+        uit.append({'id': 7000 + cid * 1000 + i, 'number': f"T{dag.strftime('%Y%m%d')}.{g.randrange(1, 99):04d}", 'title': g.choice(['Outlook start niet', 'Nieuwe medewerker', 'Printer offline', 'Wachtwoord vergeten', 'Teams-telefonie', 'Laptop traag', 'Licentie aanvragen', 'VPN werkt niet']),
+                    'status': s, 'done': klaar, 'priority': g.choice(['Low', 'Medium', 'High']), 'type': g.choice(['Incident', 'Service Request']), 'queue': 'Level I Support',
+                    'created': dag.isoformat() + 'T09:00:00', 'completed': (dag.isoformat() + 'T15:00:00') if klaar else '', 'last': dag.isoformat() + 'T15:00:00', 'due': '',
+                    'assigned': g.choice(wie), 'assignedId': 30, 'contact': g.choice(['Sanne Voorbeeld', 'Pieter Test', '']), 'hours': uren, 'mine': mine,
+                    'workers': ['Beheerder Test'] if mine else (['Collega Test'] if uren else []), 'overdue': False})
+    return uit
+
+
+def _bd_tickets(c, b):
+    time.sleep(0.4)
+    alle = _bd_tk(int(b['id']))
+    st, q, dagen = b.get('status') or 'open', str(b.get('q') or '').lower(), int(b.get('dagen') if b.get('dagen') is not None else 90)
+    r = [t for t in alle if (st == 'alle' or t['done'] == (st == 'klaar')) and (not q or q in (t['number'] + ' ' + t['title']).lower())]
+    begrensd = st != 'open' and not q and dagen > 0
+    if begrensd:
+        grens = (__import__('datetime').date(2026, 11, 30) - __import__('datetime').timedelta(days=dagen)).isoformat()
+        r = [t for t in r if t['created'] >= grens]
+    stappen = [90, 365, 1095, 0]
+    i = stappen.index(dagen) if dagen in stappen else 0
+    return {'tickets': r, 'dagen': dagen, 'volgende': stappen[i + 1] if begrensd and i + 1 < len(stappen) else None, 'vol': False, 'me': True,
+            'totalHours': round(sum(t['hours'] for t in r), 2), 'myHours': round(sum(t['mine'] for t in r), 2)}
+
+
+API['bd.detail'] = _bd_detail
+API['bd.contract'] = lambda c, b: {'contract': {'id': b['id'], 'contractName': 'Full Service - Bakkerij De Korenaar B.V.', 'type': 'Recurring Service', 'status': 'Active', 'statusId': 1,
+                                                 'default': True, 'startDate': '2026-01-01', 'endDate': '2026-12-31', 'contractNumber': '', 'purchaseOrderNumber': '', 'setupFee': 0,
+                                                 'estimatedRevenue': 0, 'estimatedHours': 0, 'description': ''},
+                                    'statuses': [{'value': 1, 'label': 'Active'}, {'value': 0, 'label': 'Inactive'}], 'canEdit': True,
+                                    'services': [{'kind': 'bundle', 'id': 1, 'itemId': 11, 'name': 'Extra Veilig', 'price': 39.5, 'units': 12, 'text': ''}]}
+API['bd.contract.catalogus'] = lambda c, b: {'canEdit': True, 'items': [{'kind': 'bundle', 'id': 11, 'name': 'Basis', 'price': 24.5}, {'kind': 'bundle', 'id': 12, 'name': 'Extra Veilig', 'price': 39.5},
+    {'kind': 'bundle', 'id': 13, 'name': 'Extra Veilig++', 'price': 54.5}, {'kind': 'service', 'id': 21, 'name': 'Microsoft 365 Business Premium (maand-jaar)', 'price': 22.1},
+    {'kind': 'service', 'id': 22, 'name': 'Exchange Online (Plan 1) (maand-jaar)', 'price': 4.2}, {'kind': 'service', 'id': 23, 'name': 'EasyDMARC - extra domein', 'price': 6.0},
+    {'kind': 'service', 'id': 24, 'name': 'Basis pakket - per gebruiker', 'price': 24.5, 'part': True}]}
+API['bd.contract.toevoegen'] = lambda c, b: (c.L(f"(testmodus) {len(b.get('items') or [])} op contract"), {'results': [{'name': x.get('name'), 'ok': True, 'text': f"{x.get('qty')}x toegevoegd aan het contract"} for x in b.get('items') or []], 'ok': len(b.get('items') or []), 'failed': 0})[1]
+API['bd.tickets'] = _bd_tickets
+
+
 # ---------- v2.67: AD-gebruikers van de domeincontroller (nagebootst; de echte uitvoer-verwerking draait erop) ----------
 from . import h_omgevingen as _HOMG  # noqa: E402
 _AD_START: dict = {}
@@ -2924,3 +2988,20 @@ API['bk.restore.start'] = lambda c, b: (c.L(f"(testmodus) Restore gestart: {(b.g
 API['sd.tarieven'] = lambda c, b: {'rates': [{'level': 'l1', 'label': 'Level 1 support', 'app': 75.0, 'role': 'Level I Support', 'autotask': 75.0 if b.get('zetten') else 85.0, 'same': bool(b.get('zetten'))},
                                               {'level': 'l2', 'label': 'Level 2 support', 'app': 127.5, 'role': 'Level II Support', 'autotask': 127.5, 'same': True}], 'done': []}
 API['at.niveau'] = lambda c, b: {'l2': True, 'canL1': True, 'l1': 'Level I Support', 'l2Name': 'Level II Support', 'rateL1': 75.0, 'rateL2': 127.5}
+
+
+# ---------- v2.72: ticketvenster in testmodus (timer, snelle acties) ----------
+def _sd_detail(c, b):
+    from .h_ticketlog import stand
+    tid = int(b['id'])
+    alle = {t['id']: t for q in (29682833, 29682834) for t in _sdq(q)}
+    t = alle.get(tid) or alle[101]
+    return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Sanne Voorbeeld', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
+                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5},
+            'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True,
+            'statuses': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 9, 'label': 'Escalated'}, {'value': 5, 'label': 'Complete'}],
+            'priorities': [{'value': 2, 'label': 'Medium'}], 'queues': [{'value': 29682833, 'label': 'Servicedesk (L1)'}, {'value': 29682834, 'label': 'Escalatie (L2)'}],
+            'resources': [{'key': str(k), 'id': k, 'roleId': None, 'name': v, 'shared': False} for k, v in _SD_MENSEN.items()]}
+
+
+API['sd.ticket.detail'] = _sd_detail

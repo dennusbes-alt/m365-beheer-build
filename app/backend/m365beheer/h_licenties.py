@@ -316,7 +316,7 @@ def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:
     return sid
 
 
-def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
+def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast=None) -> str:
     """+N/-N eenheden van een dienst of pakket op het contract (vanaf vandaag). Staat hij er nog niet op, dan erbij (bij +N)."""
     from .h_contracten import _post_kind
     try:   # nooit diensten of licenties op een Fixed Price-contract (alleen Recurring Service of Time & Materials)
@@ -333,6 +333,8 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int) -> str:
     else:
         ent, veld, kind, aanp = 'ContractServices', 'serviceID', 'Services', 'ContractServiceAdjustments'
         prijs = (at.req('GET', f'Services/{item}').get('item') or {}).get('unitPrice')
+    if prijs_vast not in (None, ''):   # afwijkende prijs voor deze klant
+        prijs = float(prijs_vast)
     bestaat = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': cid}, {'op': 'eq', 'field': veld, 'value': item}], ['id'], 1)
     wijziging = qty
     if not bestaat:
