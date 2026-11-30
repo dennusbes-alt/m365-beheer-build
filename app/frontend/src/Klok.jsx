@@ -2,9 +2,9 @@
 // Zichtbaar in het ticketvenster, het taakvenster en bovenin de app (KlokBalk). De stand staat in de backend (h_ticketlog, tl.klok),
 // zodat de automatische registratie dezelfde tijd boekt; pauzes tellen niet.
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, CheckCircle2, Pause, Play, Ticket } from 'lucide-react';
+import { BriefcaseBusiness, CheckCircle2, Pause, Play, Ticket, X } from 'lucide-react';
 import { api } from './api.js';
-import { toast } from './overlays.jsx';
+import { ask, toast } from './overlays.jsx';
 
 const STAND = {};   // sleutel ('123' of 'taak:5') -> {klok, ontvangen}
 const luister = new Set();
@@ -26,6 +26,11 @@ export async function klokActie(soort, id, actie, extra = {}) {
 }
 // Na boeken: timer weg (de backend zet hem zelf ook terug)
 export const klokGeboekt = (soort, id) => { zetStand(sleutel(soort, id), null); window.dispatchEvent(new CustomEvent('jd-klok')); };
+// Timer weggooien zonder te boeken (bijv. per ongeluk gestart)
+export async function klokWeg(soort, id, label = '') {
+  if (!await ask(`Timer${label ? ` van ${label}` : ''} weggooien zonder te boeken?`, 'Weggooien', true)) return;
+  await klokActie(soort, id, 'reset');
+}
 
 let laatsteLijst = 0;
 async function ververs(force) {
@@ -67,6 +72,7 @@ export function TijdKlok({ soort = 'ticket', id, label = '', extra = {}, sessie 
         ? <button type="button" className="klok-knop pauze" onClick={() => klokActie(soort, id, 'pauze')} title="Pauzeren (tijd staat stil, later hervatten)"><Pause size={13} /></button>
         : <button type="button" className="klok-knop start" onClick={() => klokActie(soort, id, 'start', { label, ...extra })} title={x ? 'Hervatten' : 'Tijd registreren starten'}><Play size={13} /></button>}
       {onBoek && (x || viaRegistratie) && <button type="button" className="klok-knop boek" onClick={() => onBoek(klokMinuten(soort, id) || sessie?.minutes || 15)} title="Tijd boeken (afgerond op het kwartier)"><CheckCircle2 size={13} /> Boeken</button>}
+      {x && <button type="button" className="klok-knop weg" onClick={() => klokWeg(soort, id, label)} title="Timer weggooien (niets boeken)"><X size={12} /></button>}
     </span>);
 }
 
@@ -98,6 +104,7 @@ export function KlokBalk() {
             ? <button type="button" className="klok-knop pauze" onClick={() => klokActie(k.soort, k.id, 'pauze')} title="Pauzeren"><Pause size={12} /></button>
             : <button type="button" className="klok-knop start" onClick={() => klokActie(k.soort, k.id, 'start')} title="Hervatten"><Play size={12} /></button>}
           <button type="button" className="klok-knop boek" onClick={() => open(k, true)} title="Tijd boeken"><CheckCircle2 size={12} /></button>
+          <button type="button" className="klok-knop weg" onClick={() => klokWeg(k.soort, k.id, k.label)} title="Timer weggooien (niets boeken)"><X size={11} /></button>
         </span>))}
       {lijst.length > 3 && <span className="klok kltop meer">+{lijst.length - 3}</span>}
     </span>);

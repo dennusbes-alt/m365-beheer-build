@@ -1081,4 +1081,6 @@ th.sorteer:hover { color: var(--hd) }
 .tv-kop > div:nth-child(2) { min-width: min(420px, 60%) !important }
 .tv-kop > .btns { flex-wrap: wrap; justify-content: flex-end; margin-left: auto }
 .tv-reg { flex-wrap: wrap; row-gap: 6px }
+.klok-knop.weg { background: none; color: var(--mu); min-width: 20px; padding: 0 2px }
+.klok-knop.weg:hover { color: var(--rd); background: #fdecea }
 

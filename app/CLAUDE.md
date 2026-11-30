@@ -703,4 +703,4 @@ Logboek: `m365-beheer-app-log.txt` in de gebruikersmap.
 - Andere datum/tijd overal waar tijd geboekt wordt: tijd boeken (invoervak en venster), afronden (invoervak en `sd.afsluiten` per ticket `start`), meekijken (`rmm.sessie.boek {start, minutes}`), projecttaken (`boekTaakTijd`). Timesheet had het al.
 - Saleskans: alleen de eenmalige projectprijs (bijv. migratie) + kosten, bron, beoordeling; geen 'per maand' meer. Definitief (`DefinitiefVenster`, `sa.definitief {amount}`): definitief bedrag, daarna Full Service- of Time & Materials-contract samenstellen (FullService uit Contracten.jsx) en optioneel het project.
 - Tarieven: `h_prijzen.TARIEF_VAST` (Level 1 75, Level 2 127,50) via `tarieven_op_contract` op ELK nieuw contract (Full Service, Time & Materials, tm_contract). Facturatie: alleen Time & Materials of geen contract; een tijdregel zonder contractID valt onder het contract van het ticket (Full Service = nooit factureren). Tarief volgt de rol op de tijdregel (Level 1/2), anders de medewerker.
-
+- v2.72.1: timers in testmodus in `klokken-testmodus.json` (een test-timer stond in de echte app); timer weggooien zonder boeken (kruisje, `klokWeg`).
