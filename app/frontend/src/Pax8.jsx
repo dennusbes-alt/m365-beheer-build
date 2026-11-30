@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
 
-const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
+const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2).replace('.', ',')}`);
 
 export function Pax8Koppeling() {
   const [s, setS] = useState(null);

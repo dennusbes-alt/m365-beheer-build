@@ -14,7 +14,7 @@ export function useNiveau() {
   return n;
 }
 
-const eur = (v) => (v ? ` · € ${Number(v).toFixed(0)}/u` : '');
+const eur = (v) => (v ? ` · € ${Number(v) % 1 ? Number(v).toFixed(2).replace('.', ',') : Number(v).toFixed(0)}/u` : '');   // € 75/u, € 127,50/u
 
 // value: 'l1' | 'l2' | '' (= gewone rol, voor Level 2 = Level 2)
 export function NiveauKeuze({ value, onChange, compact = false, uitleg = true }) {

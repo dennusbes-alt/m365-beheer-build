@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Loading } from './ui.jsx';
 
-const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
+const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2).replace('.', ',')}`);
 
 export function KaseyaProducten() {
   const [d, setD] = useState(null);

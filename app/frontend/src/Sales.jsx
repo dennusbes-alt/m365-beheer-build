@@ -9,7 +9,7 @@ import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 
-const eur = (v) => `€ ${nl(v, 0)}`;
+const eur = (v) => `€ ${nl(v, Number(v) % 1 ? 2 : 0)}`;   // centen tonen als ze er zijn (bijv. € 127,50)
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 
 export default function Sales({ beheerder, onProject, onVoorraad }) {

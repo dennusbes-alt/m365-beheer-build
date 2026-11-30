@@ -8,7 +8,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
 const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}`;
-const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2)}`);
+const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2).replace('.', ',')}`);
 
 let _keuzes = null;
 function useKeuzes() {   // Pax8-licenties zoals ze in Autotask staan (product + termijn = dienst), een keer per venster opgehaald
