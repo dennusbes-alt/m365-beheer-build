@@ -2824,3 +2824,38 @@ _HIG.ophalen_index = _ig_index2
 _HIG._req = _nep_ig_req
 _HIG._alle = lambda pad, params=None, max_=20000: (_nep_ig_req('GET', pad).get('data') or [])
 
+
+
+# ---------- v2.66: Bedrijven in bulk (nagebootst) ----------
+_BD_TYPES = [{'value': 1, 'label': 'Customer'}, {'value': 2, 'label': 'Lead'}, {'value': 3, 'label': 'Prospect'}, {'value': 9, 'label': 'Former Customer'}]
+_BD = [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.', 'typeId': 1, 'city': 'Lelystad', 'phone': '0320 123456', 'active': True, 'last': '2026-11-28', 'created': '2021-03-01'},
+       {'id': 102, 'name': 'Advocatenkantoor De Wit', 'typeId': 1, 'city': 'Almere', 'phone': '036 1234567', 'active': True, 'last': '2026-11-20', 'created': '2022-05-12'},
+       {'id': 103, 'name': 'Installatiebedrijf Bos', 'typeId': 1, 'city': 'Dronten', 'phone': '0321 112233', 'active': True, 'last': '2026-10-02', 'created': '2020-01-15'},
+       {'id': 104, 'name': 'Tandartspraktijk Glimlach', 'typeId': 3, 'city': 'Lelystad', 'phone': '', 'active': True, 'last': '2026-06-01', 'created': '2026-05-30'},
+       {'id': 105, 'name': 'Oud Bedrijf B.V.', 'typeId': 9, 'city': 'Zwolle', 'phone': '', 'active': False, 'last': '2024-02-01', 'created': '2018-01-01'}]
+
+
+def _bd_lijst(c, b):
+    st, ty, q = b.get('status') or 'actief', b.get('type'), str(b.get('q') or '').lower()
+    r = [x for x in _BD if (st == 'alle' or x['active'] == (st == 'actief')) and (ty in (None, '') or str(x['typeId']) == str(ty)) and q in x['name'].lower()]
+    lab = {t['value']: t['label'] for t in _BD_TYPES}
+    return {'companies': [{**x, 'type': lab.get(x['typeId'], ''), 'web': ''} for x in r], 'types': _BD_TYPES, 'canEdit': True}
+
+
+def _bd_bulk(c, b):
+    res = []
+    for i in b['ids']:
+        x = next(y for y in _BD if y['id'] == i)
+        if b['actie'] in ('inactief', 'actief'):
+            x['active'] = b['actie'] == 'actief'
+        elif b['actie'] == 'type':
+            x['typeId'] = int(b['typeId'])
+        elif b['actie'] == 'opruimen':
+            x['active'] = False
+        res.append({'id': i, 'name': x['name'], 'ok': True})
+    c.L(f"(testmodus) Bedrijven {b['actie']}: {len(res)}")
+    return {'results': res, 'ok': len(res), 'failed': 0}
+
+
+API['bd.lijst'] = _bd_lijst
+API['bd.bulk'] = _bd_bulk

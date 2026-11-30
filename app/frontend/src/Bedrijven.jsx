@@ -1,11 +1,11 @@
 // Klanten (startscherm) en het bedrijfsvenster: alle gegevens per bedrijf, contactpersonen, contracten (met diensten en aantallen),
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, LayoutDashboard, Building2, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
+import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { doorgeven, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
@@ -41,22 +41,115 @@ const nlDatum = (d) => (d ? d.split('-').reverse().join('-') : '');
 export default function Bedrijven() {
   const [q, setQ] = useState('');
   const [d, setD] = useState(null);
+  const [status, setStatus] = useState('actief');
+  const [type, setType] = useState('');
+  const [sort, setSort] = useState('name');
+  const [kies, setKies] = useState([]);
   const tm = useRef(null);
-  const laad = (zoek) => api('bd.lijst', { q: zoek }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, companies: [] }));
-  useEffect(() => { laad(''); }, []);
+  const laad = (zoek = q.trim(), st = status, ty = type) => api('bd.lijst', { q: zoek, status: st, type: ty }, { quiet: true })
+    .then((r) => { setD(r); setKies((k) => k.filter((i) => r.companies.some((x) => x.id === i))); }).catch((e) => setD({ error: e.message, companies: [] }));
+  useEffect(() => { laad(''); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const zoek = (v) => { setQ(v); clearTimeout(tm.current); tm.current = setTimeout(() => laad(v.trim()), 300); };
+  const lijst = useMemo(() => [...(d?.companies || [])].sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, 'nl')
+    : sort === 'city' ? (a.city || 'zzz').localeCompare(b.city || 'zzz', 'nl') || a.name.localeCompare(b.name, 'nl')
+      : sort === 'last' ? String(b.last).localeCompare(String(a.last)) : String(b.created).localeCompare(String(a.created)))), [d, sort]);
+  const gekozen = lijst.filter((b) => kies.includes(b.id));
+  const wissel = (id) => setKies((k) => (k.includes(id) ? k.filter((x) => x !== id) : [...k, id]));
+  const bulk = async (actie, extra = {}) => {
+    const n = gekozen.length;
+    const namen = gekozen.slice(0, 8).map((b) => b.name).join(', ') + (n > 8 ? ` en ${n - 8} meer` : '');
+    let opts = extra;
+    if (actie === 'inactief' && !await ask(`${n} bedrijf/bedrijven op inactief zetten?\n\n${namen}\n\nAlleen het bedrijf: contracten en contactpersonen blijven staan. Weer actief maken kan altijd (filter Inactief).`, 'Inactief maken')) return;
+    if (actie === 'actief' && !await ask(`${n} bedrijf/bedrijven weer actief maken?\n\n${namen}`, 'Actief maken')) return;
+    if (actie === 'type') {
+      const t = await openModal((close) => <TypeKiezen types={d.types} n={n} close={close} />);
+      if (t == null) return;
+      opts = { typeId: t };
+    }
+    if (actie === 'opruimen') {
+      const k = await openModal((close) => <Opruimen n={n} namen={namen} close={close} />);
+      if (!k) return;
+      opts = k;
+    }
+    if (actie === 'site' && !await ask(`Site in Datto RMM aanmaken voor ${n} bedrijf/bedrijven (als die er nog niet is)?\n\n${namen}`, 'Aanmaken')) return;
+    const r = await act('bd.bulk', { ids: gekozen.map((b) => b.id), actie, ...opts }, { msg: `${n} bedrijf/bedrijven bijwerken in Autotask...` });
+    if (!r) return;
+    const fout = r.results.filter((x) => !x.ok);
+    toast(`${r.ok} van ${r.results.length} gelukt${fout.length ? `; niet: ${fout.slice(0, 4).map((x) => `${x.name} (${x.error})`).join('; ')}` : ''}.`, fout.length ? 'e' : 'g');
+    const warn = r.results.filter((x) => x.warn);
+    if (warn.length) toast(warn.map((x) => `${x.name}: ${x.warn}`).join(' · '), 'e');
+    setKies(fout.map((x) => x.id));
+    laad();
+  };
+  const nieuw = async () => {
+    const { NieuweKlant, nieuweKlantMaken } = await import('./Sales.jsx');
+    const k = await openModal((close) => <NieuweKlant naam={q.trim()} close={close} />, { wide: true });
+    if (!k) return;
+    const x = await nieuweKlantMaken(k, 'Aangemaakt vanuit Bedrijven');
+    if (x) { laad(); openBedrijf(x.company.id); }
+  };
+  const export_ = () => csv(`bedrijven-${new Date().toISOString().slice(0, 10)}.csv`, [['Bedrijf', 'Type', 'Plaats', 'Telefoon', 'Website', 'Actief', 'Laatste activiteit', 'Aangemaakt'],
+    ...(gekozen.length ? gekozen : lijst).map((b) => [b.name, b.type, b.city, b.phone, b.web, b.active ? 'ja' : 'nee', b.last, b.created])]);
+  const kies_ = (k, v) => { if (k === 'status') { setStatus(v); laad(q.trim(), v, type); } else { setType(v); laad(q.trim(), status, v); } };
   return (
     <div className="klanten breed">
-      <div className="headrow"><div><h2 style={{ margin: 0 }}>Klanten</h2>
-        <div className="hint" style={{ margin: 0 }}>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ''}</div></div>
-        <Btn s icon={RefreshCw} onClick={() => laad(q.trim())}>Vernieuwen</Btn></div>
-      <div className="ts-zoek" style={{ margin: '10px 0' }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
-      {!d ? <Loading text="Bedrijven ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : (
-        <div className="list">{d.companies.map((b) => (
-          <div key={b.id} className="li" onClick={() => openBedrijf(b.id)}><Building2 size={16} />
-            <span className="m"><b>{b.name}</b><small>{[b.type, b.city, b.phone].filter(Boolean).join(' · ')}</small></span>{!b.active && <Chip k="mu">inactief</Chip>}</div>))}
-          {!d.companies.length && <div className="li empty">Niets gevonden.</div>}</div>)}
+      <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Klanten</h2>
+        <div className="hint" style={{ margin: 0 }}>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ' Vink bedrijven aan voor acties in één keer.'}</div></div>
+        <div className="btns">{d?.canEdit && <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw bedrijf</Btn>}
+          <Btn s icon={Download} onClick={export_}>CSV</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div></div>
+      <div className="btns" style={{ margin: '10px 0', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
+        <select value={status} onChange={(e) => kies_('status', e.target.value)} style={{ width: 'auto' }}><option value="actief">Actief</option><option value="inactief">Inactief</option><option value="alle">Actief en inactief</option></select>
+        <select value={type} onChange={(e) => kies_('type', e.target.value)} style={{ width: 'auto' }}><option value="">Alle typen</option>{(d?.types || []).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select>
+        <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ width: 'auto' }}><option value="name">Sorteer: naam</option><option value="city">Sorteer: plaats</option><option value="last">Sorteer: laatste activiteit</option><option value="created">Sorteer: nieuwste eerst</option></select>
+      </div>
+      {d?.canEdit && gekozen.length > 0 && (
+        <div className="btns bd-bulk" style={{ alignItems: 'center' }}>
+          <b>{gekozen.length} gekozen:</b>
+          {gekozen.some((b) => b.active) && <Btn s icon={Archive} onClick={() => bulk('inactief')}>Inactief maken</Btn>}
+          {gekozen.some((b) => !b.active) && <Btn s icon={RotateCcw} onClick={() => bulk('actief')}>Weer actief</Btn>}
+          <Btn s icon={Tags} onClick={() => bulk('type')}>Type wijzigen</Btn>
+          <Btn s icon={Server} onClick={() => bulk('site')}>Datto RMM-site aanmaken</Btn>
+          <Btn s v="dl" icon={Trash2} onClick={() => bulk('opruimen')}>Opruimen (geen klant meer)</Btn>
+          <Btn s icon={X} onClick={() => setKies([])}>Wissen</Btn></div>)}
+      {!d ? <Loading text="Bedrijven ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
+        <div className="hint" style={{ margin: '0 0 6px', display: 'flex', gap: 12, alignItems: 'center' }}>{lijst.length} bedrijven
+          {d.canEdit && <AllesVink ids={lijst.map((b) => b.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />}</div>
+        <div className="list">{lijst.map((b) => (
+          <div key={b.id} className={`li${kies.includes(b.id) ? ' on' : ''}`} onClick={() => openBedrijf(b.id)}>
+            {d.canEdit && <input type="checkbox" checked={kies.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={() => wissel(b.id)} style={{ flex: 'none' }} />}
+            <Building2 size={16} />
+            <span className="m"><b>{b.name}</b><small>{[b.type, b.city, b.phone, b.last && `laatste activiteit ${nlDatum(b.last)}`].filter(Boolean).join(' · ')}</small></span>
+            {!b.active && <Chip k="mu">inactief</Chip>}</div>))}
+          {!lijst.length && <div className="li empty">Niets gevonden.</div>}</div></>}
     </div>);
+}
+
+function TypeKiezen({ types, n, close }) {
+  const [t, setT] = useState('');
+  return (
+    <>
+      <h3>Type wijzigen ({n} bedrijf/bedrijven)</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Bijvoorbeeld van Prospect naar Customer, of naar Former Customer / Cancellation als het geen klant meer is.</div>
+      <select value={t} onChange={(e) => setT(e.target.value)}><option value="">Kies het nieuwe type...</option>{types.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={t === ''} onClick={() => close(t)}>Wijzigen</button></div>
+    </>);
+}
+
+function Opruimen({ n, namen, close }) {
+  const [datto, setDatto] = useState(false);
+  const [force, setForce] = useState(false);
+  const [woord, setWoord] = useState('');
+  return (
+    <>
+      <h3>{n} bedrijf/bedrijven opruimen</h3>
+      <div className="pre">{namen}{'\n\n'}Contracten, contactpersonen en het bedrijf gaan op inactief (Autotask kan bedrijven niet echt verwijderen). Bedrijven met open tickets worden overgeslagen, tenzij je dat hieronder aanzet.</div>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={datto} onChange={(e) => setDatto(e.target.checked)} /> Ook de site in Datto RMM opruimen (markeren als VERWIJDEREN)</label>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Ook als er nog open tickets zijn</label>
+      <label className="f">Typ OPRUIMEN om te bevestigen</label><input value={woord} onChange={(e) => setWoord(e.target.value)} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn d" disabled={woord.trim().toUpperCase() !== 'OPRUIMEN'} onClick={() => close({ datto, force })}>Opruimen</button></div>
+    </>);
 }
 
 // ---------------------------------------------------------------- bedrijfsvenster

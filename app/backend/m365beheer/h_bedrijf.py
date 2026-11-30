@@ -41,20 +41,72 @@ def _dag(v) -> str:
 
 @api('bd.lijst')
 def bd_lijst(c: Ctx, b: dict) -> dict:
-    """Bedrijven zoeken (naam), standaard de actieve klanten. Met aantal open tickets niet (te zwaar); dat staat in het venster."""
+    """Bedrijven zoeken (naam), standaard de actieve. status: 'actief' (standaard) | 'inactief' | 'alle'; type: companyType-waarde."""
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
     q = str(b.get('q') or '').strip()
-    f = [{'op': 'eq', 'field': 'isActive', 'value': True}] if not b.get('inactive') else []
+    st = b.get('status') or ('alle' if b.get('inactive') else 'actief')
+    f = [{'op': 'eq', 'field': 'isActive', 'value': st == 'actief'}] if st in ('actief', 'inactief') else []
+    if b.get('type') not in (None, ''):
+        f.append({'op': 'eq', 'field': 'companyType', 'value': int(b['type'])})
     if q:
         f.append({'op': 'contains', 'field': 'companyName', 'value': q})
-    r = at.query('Companies', f, ['id', 'companyName', 'companyType', 'phone', 'city', 'isActive', 'webAddress'], 500 if not q else 100)
+    if not f:
+        f = [{'op': 'gte', 'field': 'id', 'value': 0}]
+    r = at.query('Companies', f, ['id', 'companyName', 'companyType', 'phone', 'city', 'isActive', 'webAddress', 'lastActivityDate', 'createDate'], 3000 if not q else 300)
     typ = _lab(at, 'Companies', 'companyType')
     r.sort(key=lambda x: str(x.get('companyName') or '').lower())
-    return {'companies': [{'id': x['id'], 'name': x.get('companyName') or '', 'type': typ.get(str(x.get('companyType')), ''), 'phone': x.get('phone') or '',
-                           'city': x.get('city') or '', 'active': bool(x.get('isActive', True)), 'web': x.get('webAddress') or ''} for x in r],
+    return {'companies': [{'id': x['id'], 'name': x.get('companyName') or '', 'type': typ.get(str(x.get('companyType')), ''), 'typeId': x.get('companyType'),
+                           'phone': x.get('phone') or '', 'city': x.get('city') or '', 'active': bool(x.get('isActive', True)), 'web': x.get('webAddress') or '',
+                           'last': _dag(x.get('lastActivityDate')), 'created': _dag(x.get('createDate'))} for x in r],
+            'types': [{'value': p['value'], 'label': p['label']} for p in at.picklists('Companies').get('companyType', [])],
             'canEdit': is_directie(c.staat)}
+
+
+@api('bd.bulk')
+def bd_bulk(c: Ctx, b: dict) -> dict:
+    """{ids, actie, typeId?, datto?, force?}: meerdere bedrijven tegelijk (alleen de directie).
+    actie 'inactief' (alleen het bedrijf), 'actief' (weer actief), 'type' (bedrijfstype, bijv. Former Customer), 'opruimen'
+    (contracten, contactpersonen en bedrijf op inactief, zoals bd.verwijderen; met open tickets overgeslagen tenzij force),
+    'site' (site in Datto RMM aanmaken als die er nog niet is)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    ids = [int(x) for x in (b.get('ids') or [])][:500]
+    actie = b.get('actie')
+    if not ids:
+        raise ApiFout('Kies minstens één bedrijf.')
+    if actie == 'type' and b.get('typeId') in (None, ''):
+        raise ApiFout('Kies het nieuwe bedrijfstype.')
+    namen = {x['id']: x.get('companyName') or str(x['id']) for x in at.query('Companies', [{'op': 'in', 'field': 'id', 'value': ids}], ['id', 'companyName'], len(ids) + 10)}
+
+    def een(i: int) -> dict:
+        naam = namen.get(i, str(i))
+        try:
+            if actie in ('inactief', 'actief'):
+                at.req('PATCH', 'Companies', {'id': i, 'isActive': actie == 'actief'})
+                return {'id': i, 'name': naam, 'ok': True}
+            if actie == 'type':
+                at.req('PATCH', 'Companies', {'id': i, 'companyType': int(b['typeId'])})
+                return {'id': i, 'name': naam, 'ok': True}
+            if actie == 'opruimen':
+                r = bd_verwijderen(c, {'id': i, 'datto': bool(b.get('datto')), 'force': bool(b.get('force'))})
+                return {'id': i, 'name': naam, 'ok': True, 'text': ', '.join(r['done']), 'warn': '; '.join(r['errors'])}
+            if actie == 'site':
+                from .h_rmm import rmm_site_nieuw
+                r = rmm_site_nieuw(c, {'name': naam, 'notes': 'Aangemaakt vanuit Justdata beheer (Bedrijven, bulk)'})
+                return {'id': i, 'name': naam, 'ok': True, 'text': 'bestond al' if r.get('exists') else 'site aangemaakt'}
+            raise ApiFout('Onbekende actie.')
+        except ApiFout as e:
+            return {'id': i, 'name': naam, 'ok': False, 'error': str(e)[:200]}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        res = list(ex.map(een, ids))
+    ok = sum(1 for r in res if r['ok'])
+    wat = {'inactief': 'op inactief gezet', 'actief': 'weer actief gemaakt', 'type': 'van type gewijzigd', 'opruimen': 'opgeruimd', 'site': 'site in Datto RMM'}.get(actie, actie)
+    c.L(f"Bedrijven {wat}: {ok} van {len(res)}" + (f" (niet gelukt: {', '.join(r['name'] for r in res if not r['ok'])})" if ok < len(res) else '') + '.')
+    return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
 
 def _site(company_id: int, naam: str) -> dict | None:
