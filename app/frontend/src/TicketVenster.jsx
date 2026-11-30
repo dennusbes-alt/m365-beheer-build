@@ -133,11 +133,13 @@ function Registratie({ s, t, id, zet, boek }) {
     const r = await act('tl.niveau', { id, niveau: v }, { quiet: true, nobusy: true });
     if (r) { if (r.session) zet(r.session); toast(`Deze registratie wordt geboekt als ${v === 'l1' ? 'Level 1' : 'Level 2'}.`, 'g'); }
   };
-  if (!s) return <div className="tv-reg">{klok}<Clock size={14} /> Alles wat je in dit ticket doet, wordt automatisch vastgelegd en per kwartier geboekt op jouw naam. Start de timer voor werk buiten de app.
+  if (!s) return <div className="tv-reg">{klok}<span>Start de timer als je aan dit ticket werkt. Meekijken, Datto, EDR en andere activiteiten starten hem vanzelf. Er wordt pas tijd geboekt als jij op <b>Boeken</b> klikt.</span>
     <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={keuze} onChange={kies} compact /></span></div>;
   return (
     <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
-      {klok}<b>Automatische registratie</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> (per kwartier) {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}
+      {klok}{s.concept
+        ? <span><b>Concept</b> · {s.count} handeling(en) sinds {s.start}{s.timer ? ` · timer: ${s.minutes} min (per kwartier)` : ' · nog geen tijd'} · <b>wordt pas geboekt als je op Boeken klikt</b></span>
+        : <><b>Registratie</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> (per kwartier) {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}</>}
       {s.warning && <span style={{ color: 'var(--or)' }}> · {s.warning}</span>}
       <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
       <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={s.niveau || keuze} onChange={kies} compact /></span>

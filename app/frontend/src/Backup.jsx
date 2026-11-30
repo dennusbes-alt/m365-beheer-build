@@ -70,8 +70,9 @@ function RestoreHulp({ item, x, scope, close }) {
         {item.serial && <Btn s onClick={() => KOPIE(item.serial)}>Serienummer kopiëren</Btn>}
         {x.url && <Btn s onClick={() => openUrl(x.url)}>Portal opnieuw openen</Btn>}
       </div>
-      <div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button>
-        {x.ticket && <button className="btn p" onClick={naarTicket}><Ticket size={14} /> Naar het ticket (tijd boeken)</button>}</div>
+      <div className="foot"><button className="btn" onClick={() => close()}>{x.ticket ? 'Sluiten (timer loopt door)' : 'Sluiten'}</button>
+        {x.ticket && <button className="btn" onClick={async () => { const { klokActie } = await import('./Klok.jsx'); await klokActie('ticket', x.ticket.id, 'pauze'); close(); toast('Restore klaar; timer op pauze. De tijd blijft als concept op het ticket staan.', 'g'); }}>Klaar, verder werken</button>}
+        {x.ticket && <button className="btn p" onClick={() => { naarTicket(); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-klok-boek', { detail: { key: String(x.ticket.id) } })), 900); }}><Ticket size={14} /> Klaar: nu boeken</button>}</div>
     </>);
 }
 

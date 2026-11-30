@@ -459,10 +459,7 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, nive
     from datetime import timedelta
     s = opnemen(t['id'])
     start = None
-    if s and s.get('start'):
-        start = s['start']
-        if start + timedelta(minutes=minuten) > datetime.now(timezone.utc) + timedelta(minutes=1):
-            start = None   # handmatige tijd langer dan de sessie: gewoon tot nu
+    if s and s.get('text'):   # het concept (handelingen) komt in de omschrijving; de tijdregel eindigt nu
         tekst = f"{tekst}\n\n{s['text']}"
     elif s and s.get('after'):   # app-tijdregel bleef staan: de handmatige begint erna
         start = s['after']

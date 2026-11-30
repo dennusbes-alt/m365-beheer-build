@@ -91,7 +91,8 @@ function SessieBoeken({ r, close }) {
       </div>
       {sluit && <><label className="f">Oplossing (voor de klant)</label>
         <textarea rows={3} value={oplossing} onChange={(e) => setOplossing(e.target.value)} placeholder="Leeg = de omschrijving hierboven" /></>}
-      <div className="foot"><button className="btn" onClick={() => close(false)}>Later</button>
+      <div className="hint" style={{ marginTop: 8 }}>Nog meer te doen op dit ticket? Kies <b>Verder werken</b>: de tijd blijft als concept op het ticket staan (timer op pauze) en je boekt alles in één keer als je klaar bent.</div>
+      <div className="foot"><button className="btn" onClick={() => close(false)}>Verder werken (later boeken)</button>
         <button className="btn p" disabled={!tekst.trim()} onClick={boek}>Tijd boeken</button></div>
     </>);
 }

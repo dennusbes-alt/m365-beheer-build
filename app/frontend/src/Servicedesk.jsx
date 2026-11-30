@@ -461,7 +461,8 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       <h3>Tijd boeken · {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.title} · {t.company}</div>
       {minuten && <Msg kind="info">Tijd uit de timer: {minuten} min (afgerond op het kwartier). Pas het aan als dat nodig is.</Msg>}
-      {sessie && !minuten && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
+      {sessie && sessie.concept && !minuten && <Msg kind="info">Concept op dit ticket: {sessie.count} handeling(en) sinds {sessie.start}. Die komen in de omschrijving; vul de tijd in die je eraan gewerkt hebt.</Msg>}
+      {sessie && !sessie.concept && !minuten && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
       <label className="f">Tijd</label>
       <div className="btns" style={{ alignItems: 'center' }}>
         {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}

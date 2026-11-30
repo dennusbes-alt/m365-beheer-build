@@ -706,3 +706,9 @@ Logboek: `m365-beheer-app-log.txt` in de gebruikersmap.
 - v2.72.1: timers in testmodus in `klokken-testmodus.json` (een test-timer stond in de echte app); timer weggooien zonder boeken (kruisje, `klokWeg`).
 - v2.72.2: L1/L2-dashboardkaarten: snelle acties op een eigen regel (titel weer leesbaar); meldingen: aangeklikt/gelezen verdwijnt uit de lijst ('Gelezen meldingen tonen' om ze terug te zien).
 - v2.72.3: dubbele tijd: `koppel_actie` (Koppel aan ticket) nam ook sd.tijd/sd.afsluiten en andere ticketacties met id/ids/items op als actie op het gekoppelde ticket (extra 15 min). Nu nooit (NIET_KOPPELEN + id-controle). Timer tikt alleen als hij echt loopt; zonder timer grijs 00:00:00 met startknop.
+
+## v2.73: tijdregistratie als concept (nauwkeurig, nooit vanzelf naar Autotask)
+
+- Kleine handelingen in een ticket (ACTIES: notitie, status, toewijzen, oppakken, escaleren, wachten, ...) zijn regels in het concept, GEEN tijd: `minuten()` = timer, anders 0 (alleen oude automatische tijdregels van vorige versies rekenen nog met de span). `voeg` schrijft niets meer naar Autotask (alleen een bestaande oude tijdregel wordt bijgewerkt). Concept blijft 8 uur (`STIL`) of zolang er een timer is.
+- Activiteiten met begin en einde (`ACTIVITEIT` in h_ticketlog: meekijken, serveraccount, installatie, Datto-component, hernoemen, lokaal account, EDR) starten de timer van het ticket (`activiteit_start`). Meekijken klaar (`rmm.sessie.stop`) = timer op pauze; boeken neemt de langste van meekijkduur en timer (eind = einde sessie), daarna timer weg. Restore: 'Klaar: nu boeken' of 'Klaar, verder werken' (pauze). 'Je werkt aan'-balk: Klaar: tijd boeken of Pauzeren.
+- Boeken (`_handmatig`): eind = nu, concepttekst in de omschrijving, timer weg. Back-upcontrole en Microsoft 365-beheer via de ticketbalk (`registreer`) houden hun eigen begin/einde.

@@ -1,4 +1,14 @@
-"""Ticketregistratie: elke actie op of voor een ticket wordt vastgelegd als duidelijke tekst + tijd in dat ticket.
+"""Ticketregistratie (v2.73: concept, nooit vanzelf tijd naar Autotask).
+
+- Kleine handelingen (notitie, status, toewijzen, oppakken, escaleren, wachten, ...) zijn GEEN tijd: ze komen als regel in het
+  concept van het ticket en later in de omschrijving van de tijdregel.
+- Activiteiten met een echt begin en einde (meekijken, restore, serveraccount, Datto-component, installatie, hernoemen, EDR-acties)
+  starten de timer van het ticket (`ACTIVITEIT`). De timer telt exact (pauzes niet).
+- Pas bij Boeken (tijd boeken, afronden, meekijken boeken) wordt er één tijdregel gemaakt: timer afgerond op het kwartier (min. 15),
+  alle regels als omschrijving. Het concept blijft lokaal bewaard (ticketlog.json + klokken.json) tot het geboekt is.
+- Oude tijdregels die vorige versies automatisch maakten, worden nog bijgewerkt/opgenomen (legacy `tijd`).
+
+Oorspronkelijke werkwijze (tot v2.72):
 
 Werkwijze (eis Justdata, altijd en consequent):
 - Per medewerker per ticket loopt een werksessie. Elke actie (notitie, status, toewijzen, wachten, licentie, product, service call,
@@ -25,7 +35,7 @@ from .context import Ctx, api
 from .h_backup import _zet_auth
 
 log = logging.getLogger('m365beheer')
-STIL = 20 * 60          # zo lang na de laatste actie loopt de sessie nog door
+STIL = 8 * 3600         # zo lang blijft een concept zonder timer bewaard (daarna geldt het als vergeten)
 _S: dict[str, dict] = {}   # ticket-id -> sessie {tid, nummer, start, last, items[{t, tekst, est}], tijd {id,start}, dirty, fout}
 _OPEN: dict[str, float] = {}
 _lk = threading.RLock()
@@ -61,10 +71,12 @@ def _slot(tid: str) -> threading.Lock:
 def minuten(s: dict) -> int:
     from .h_autotask import _afgerond
     k = klok_sec(s['tid'])
-    if k is not None:   # de medewerker gebruikt de timer (start/pauze): die tijd telt, pauzes niet
+    if k is not None:   # de timer telt (start/pauze, of gestart door een activiteit); pauzes niet
         return _afgerond(max(k / 60, 1))
-    span = max(0.0, (s['last'] - s['start']) / 60)
-    return _afgerond(max(span, sum(float(i.get('est') or 0) for i in s['items']), 1))
+    if (s.get('tijd') or {}).get('id'):   # oude versie: er staat al een automatische tijdregel (die niet stil laten verkleinen)
+        span = max(0.0, (s['last'] - s['start']) / 60)
+        return _afgerond(max(span, sum(float(i.get('est') or 0) for i in s['items']), 1))
+    return 0   # alleen handelingen, geen tijd: niets vanzelf boeken
 
 
 def _verlopen(s: dict, nu: float | None = None) -> bool:
@@ -90,7 +102,8 @@ def stand(tid) -> dict | None:
             return None
         return {'start': datetime.fromtimestamp(s['start']).strftime('%H:%M'), 'startTs': s['start'], 'minutes': minuten(s), 'count': len(s['items']),
                 'items': [{'at': datetime.fromtimestamp(i['t']).strftime('%H:%M'), 'text': i['tekst']} for i in s['items']],
-                'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or '', 'niveau': s.get('niveau') or '', 'warning': s.get('let') or ''}
+                'saved': bool((s.get('tijd') or {}).get('id')) and not s.get('dirty'), 'error': s.get('fout') or '', 'niveau': s.get('niveau') or '', 'warning': s.get('let') or '',
+                'concept': not (s.get('tijd') or {}).get('id'), 'timer': klok_sec(s['tid']) is not None}
 
 
 def geopend(tid) -> None:
@@ -126,11 +139,9 @@ def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False,
             s['items'].append({'t': nu, 'tekst': tekst[:1500], 'est': est})
         s['last'], s['dirty'] = nu, True
     _bewaar()
-    if oud and oud.get('dirty'):
+    if oud and oud.get('dirty') and (oud.get('tijd') or {}).get('id'):
         _flush_veilig(oud)
-    if wacht:
-        _flush(s)
-    else:
+    if (s.get('tijd') or {}).get('id'):   # alleen een oude, al bestaande automatische tijdregel bijwerken
         from .clients import ACHTER_POOL
         ACHTER_POOL.submit(_flush_veilig, s)
 
@@ -237,9 +248,9 @@ def _bewaker_lus() -> None:
             with _lk:
                 lijst = list(_S.values())
             for s in lijst:
-                if s.get('dirty'):
+                if s.get('dirty') and (s.get('tijd') or {}).get('id'):   # alleen oude automatische tijdregels
                     _flush_veilig(s)
-                if not s.get('dirty') and _verlopen(s):
+                if _verlopen(s) and not (s.get('dirty') and (s.get('tijd') or {}).get('id')):
                     with _lk:
                         if _S.get(s['tid']) is s:
                             _S.pop(s['tid'], None)
@@ -351,8 +362,36 @@ def _triage(b: dict) -> str:
     return (', '.join(delen) or 'Ticket bijgewerkt') + '.'
 
 
+# Activiteiten met een echt begin en einde: de timer van het ticket gaat lopen (exacte tijd; klaar = boeken of verder werken)
+ACTIVITEIT = {'rmm.sessie.start': 'Meekijken', 'omg.servergebruiker': 'Serveraccount', 'omg.serveruitschakelen': 'Serveraccount uitschakelen',
+              'omg.installatie': 'Installatie op afstand', 'rmm.job.start': 'Datto-component', 'rmm.hernoemen': 'Computer hernoemen',
+              'rmm.justdata': 'Lokaal account', 'edr.actie': 'EDR-actie', 'edr.afhandelen': 'EDR-melding afhandelen'}
+
+
+def activiteit_start(tid, label: str, nummer: str = '') -> None:
+    """Timer van het ticket starten (of laten doorlopen) voor een activiteit."""
+    _klok_laad()
+    k = str(int(tid))
+    nu = time.time()
+    with _lk:
+        v = _K.get(k)
+        if not v:
+            v = _K[k] = {'acc': 0.0, 'run': None, 'first': nu, 'label': f'{nummer} {label}'.strip()}
+        if not v.get('run'):
+            v['run'] = nu
+        v.setdefault('label', f'{nummer} {label}'.strip())
+    _klok_bewaar()
+
+
 def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
     """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen)."""
+    if naam in ACTIVITEIT:
+        tk = b.get('ticketId') or (d or {}).get('ticketId') or ((d or {}).get('session') or {}).get('ticketId')
+        if tk and not b.get('noTicket'):
+            try:
+                activiteit_start(int(tk), ACTIVITEIT[naam], str(b.get('ticketNumber') or ''))
+            except (TypeError, ValueError):
+                pass
     reg = ACTIES.get(naam)
     if not reg:
         return

@@ -457,6 +457,12 @@ def rmm_sessie_stop(c: Ctx, b: dict) -> dict:
     s = _SESSIES.get(str(b.get('id')))
     if s and not s['end']:
         s['end'] = datetime.now().isoformat(timespec='seconds')
+    if s and s.get('ticketId') and not s.get('noTicket'):   # activiteit klaar: timer op pauze (boeken of verder werken)
+        from .h_ticketlog import tl_klok
+        try:
+            tl_klok(c, {'soort': 'ticket', 'id': s['ticketId'], 'actie': 'pauze'})
+        except Exception:  # noqa: BLE001
+            pass
     return rmm_sessie(c, b)
 
 
@@ -491,14 +497,19 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
     sessie = None if eigen else opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
     if eigen:
         start = eigen
-    if sessie and sessie.get('start'):
-        from datetime import timezone
-        eind = datetime.fromisoformat(s['end']).astimezone(timezone.utc)
-        begin = min(start.astimezone(timezone.utc), sessie['start'])
-        minuten = max((eind - begin).total_seconds() / 60, float(sessie['minutes']) if sessie['start'] >= start.astimezone(timezone.utc) else 0)
-        start = begin
+    if not eigen:
+        # exact: de duur van het meekijken, of de timer van het ticket als die langer liep (bijv. ook werk voor/na het meekijken)
+        from datetime import timedelta
+        from .h_ticketlog import klok_sec
+        k = klok_sec(str(int(s['ticketId'])))
+        if k is not None:
+            minuten = max(minuten, k / 60)
+        start = datetime.fromisoformat(s['end']).astimezone() - timedelta(minutes=minuten)
+    if sessie and sessie.get('text'):
         tekst = f"{tekst}\n\n{sessie['text']}"
     A._tijdregel(at, {'id': s['ticketId'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, A._afgerond(minuten), tekst[:7900], inst, start=start)
+    from .h_ticketlog import klok_reset
+    klok_reset('ticket', s['ticketId'])   # geboekt: timer van dit ticket weg
     sluit = str(b.get('close') or '')
     if sluit in ('complete', 'invoice'):
         w = A.eindstatussen(at, inst)[sluit]

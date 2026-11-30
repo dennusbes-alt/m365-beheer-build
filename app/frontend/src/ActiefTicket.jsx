@@ -104,9 +104,11 @@ export function TerugNaarTicket() {
   if (!t || t.soort === 'taak' || venster) return null;
   const klaar = async () => {
     const { TijdBoeken } = await import('./Servicedesk.jsx');
-    const r = await openModal((close) => <TijdBoeken t={t} ai vrij close={close} sessie={s} />, { wide: true });
+    const { klokMinuten, klokGeboekt } = await import('./Klok.jsx');
+    const r = await openModal((close) => <TijdBoeken t={t} ai vrij close={close} sessie={s} minuten={klokMinuten('ticket', t.id)} />, { wide: true });
     if (!r) return;
-    const x = await act('sd.tijd', { id: t.id, ...r }, { msg: 'Tijd boeken in Autotask...' });
+    const x = await act('sd.tijd', { id: t.id, ...r, klok: true }, { msg: 'Tijd boeken in Autotask...' });
+    if (x) klokGeboekt('ticket', t.id);
     if (!x) return;
     toast(`${t.number}: ${x.done.join(', ')}.`, 'g');
     await zetActiefTicket(null);
@@ -119,6 +121,7 @@ export function TerugNaarTicket() {
         <div className="hint" style={{ margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 360 }}>{t.title}{t.company ? ` · ${t.company}` : ''}</div></div>
       <button type="button" className="btn s" onClick={() => openTicket(t.id)}><ArrowLeft size={14} /> Terug naar ticket</button>
       <button type="button" className="btn s p" onClick={klaar}><CheckCircle2 size={14} /> Klaar: tijd boeken</button>
+      <button type="button" className="btn s" onClick={async () => { const { klokActie } = await import('./Klok.jsx'); await klokActie('ticket', t.id, 'pauze'); toast('Timer op pauze; de tijd blijft als concept op het ticket staan.', 'g'); }} title="Timer pauzeren en later verder">Pauzeren</button>
       <button type="button" className="linkknop" onClick={() => setKlein(true)} title="Kleiner maken"><X size={14} /></button>
     </div>);
 }
