@@ -23,6 +23,11 @@ export function TicketVensterHost() {
   useEffect(() => {
     const open = (soort) => (e) => {
       const x = e.detail || {};
+      if (window.__jdNaast && !x.vers) {   // Ctrl-klik (of middenklik) op een ticket, taak of klant: in een nieuw venster van de app
+        window.__jdNaast = false;
+        const doel = soort === 'taak' ? `taak:${x.projectId}:${x.taskId}` : `${soort}:${x.id}${x.tab ? `:${x.tab}` : ''}`;
+        if (window.__jdNieuwVenster) { window.__jdNieuwVenster(doel); return; }
+      }
       const key = soort === 'ticket' ? `t${x.id}` : soort === 'bedrijf' ? `b${x.id}` : `k${x.taskId}`;
       if ((x.id == null || x.id === '') && !x.taskId) return;
       setLijst((l) => {
@@ -37,13 +42,15 @@ export function TicketVensterHost() {
     const opTicket = open('ticket');
     const opTaak = open('taak');
     const opBedrijf = open('bedrijf');
-    const min = () => setActief(null);
+    const min = () => setActief(null);   // zelf minimaliseren: timer op pauze
+    const weg = () => { doorlopen.current = true; setActief(null); };   // actie vanuit het ticket (Microsoft 365, Datto, EDR, ...): je werkt nog aan het ticket, timer loopt door
     window.addEventListener('jd-ticket', opTicket);
     window.addEventListener('jd-taak', opTaak);
     window.addEventListener('jd-bedrijf', opBedrijf);
-    ['jd-m365-nieuw', 'jd-m365-open', 'jd-start', 'jd-venster-min'].forEach((n) => window.addEventListener(n, min));
+    ['jd-m365-nieuw', 'jd-m365-open', 'jd-start'].forEach((n) => window.addEventListener(n, weg));
+    window.addEventListener('jd-venster-min', min);
     return () => { window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak); window.removeEventListener('jd-bedrijf', opBedrijf);
-      ['jd-m365-nieuw', 'jd-m365-open', 'jd-start', 'jd-venster-min'].forEach((n) => window.removeEventListener(n, min)); };
+      ['jd-m365-nieuw', 'jd-m365-open', 'jd-start'].forEach((n) => window.removeEventListener(n, weg)); window.removeEventListener('jd-venster-min', min); };
   }, []);
   useEffect(() => {
     if (!actief) return undefined;
@@ -54,12 +61,21 @@ export function TicketVensterHost() {
   const minimaliseer = () => { setActief(null); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); };
   // Timer: het ticket of de taak op de voorgrond telt mee (indicatief, exact per seconde); geminimaliseerd of een ander venster = pauze
   const vorig = useRef(null);
+  const doorlopen = useRef(false);   // venster weg door een actie vanuit het ticket: timer niet pauzeren
+  const loopt = useRef(null);        // dat venster (timer loopt door tot je een ander ticket/taak opent of hem zelf pauzeert)
   const klokVan = (v) => (v && (v.soort === 'ticket' || v.soort === 'taak') ? [v.soort, v.soort === 'ticket' ? v.id : v.taskId] : null);
   useEffect(() => {
     const nu = lijst.find((v) => v.key === actief) || null;
     const oud = vorig.current;
-    if (oud && (!nu || oud.key !== nu.key) && lijst.some((v) => v.key === oud.key)) { const k = klokVan(oud); if (k) klokActie(k[0], k[1], 'pauze'); }
-    if (nu) { const k = klokVan(nu); if (k) klokActie(k[0], k[1], 'start', { label: nu.label || (nu.soort === 'ticket' ? `Ticket ${nu.id}` : 'Projecttaak'), ...(nu.soort === 'taak' ? { projectId: nu.projectId } : {}) }); }
+    const pauze = (v) => { const k = klokVan(v); if (k) klokActie(k[0], k[1], 'pauze'); };
+    if (oud && (!nu || oud.key !== nu.key) && lijst.some((v) => v.key === oud.key)) {
+      if (!nu && doorlopen.current && klokVan(oud)) loopt.current = oud;   // je werkt elders verder aan dit ticket
+      else pauze(oud);
+    }
+    doorlopen.current = false;
+    if (nu && loopt.current && loopt.current.key !== nu.key) { pauze(loopt.current); loopt.current = null; }   // ander ticket/taak open: de vorige op pauze
+    if (nu && loopt.current && loopt.current.key === nu.key) loopt.current = null;
+    if (nu) { const k = klokVan(nu); if (k) klokActie(k[0], k[1], 'start', { ...(nu.label ? { label: nu.label } : {}), ...(nu.soort === 'taak' ? { projectId: nu.projectId } : {}) }); }
     vorig.current = nu;
   }, [actief, opnieuw]); // eslint-disable-line react-hooks/exhaustive-deps
   const sluit = async (key) => {
@@ -79,7 +95,12 @@ export function TicketVensterHost() {
     if (actief === key) { setActief(null); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); }
   };
   const groot = (v) => window.dispatchEvent(new CustomEvent(v.soort === 'ticket' ? 'jd-ticket' : v.soort === 'bedrijf' ? 'jd-bedrijf' : 'jd-taak', { detail: { id: v.id, taskId: v.taskId, projectId: v.projectId } }));
-  const label = (key, info) => setLijst((l) => l.map((v) => (v.key === key && v.label !== `${info.number ? `${info.number} · ` : ''}${info.title || ''}` ? { ...v, label: `${info.number ? `${info.number} · ` : ''}${info.title || ''}` } : v)));
+  const label = (key, info) => {
+    const tekst = `${info.number ? `${info.number} · ` : ''}${info.title || ''}`;
+    const v = lijst.find((x) => x.key === key);
+    if (v && v.label !== tekst) { const k = klokVan(v); if (k) klokActie(k[0], k[1], 'stand', { label: tekst }); }
+    setLijst((l) => l.map((x) => (x.key === key && x.label !== tekst ? { ...x, label: tekst } : x)));
+  };
   const klein = lijst.filter((v) => v.key !== actief);
   return (
     <>

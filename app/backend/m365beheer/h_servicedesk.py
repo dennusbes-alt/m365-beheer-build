@@ -73,6 +73,11 @@ def sd_soort(c: Ctx, b: dict) -> dict:
     return {'ok': len(ids) - len(fout), 'errors': fout}
 
 
+def _is_mon(queue) -> bool:
+    from .h_ticket import _is_monitoring
+    return _is_monitoring(queue)
+
+
 def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     """Open tickets (status niet afgerond) met namen erbij."""
     from . import h_autotask as A
@@ -103,6 +108,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
         uit.append({'longRunning': str(t['id']) in lang, 'queueId': t.get('queueID'), 'queue': qu.get(str(t.get('queueID')), ''), 'statusId': t.get('status'), 'priorityId': t.get('priority'),
                     'isNew': bool(re.fullmatch(r'\s*(new|nieuw)\s*', st.get(str(t.get('status')), ''), re.I)), 'unassigned': not t.get('assignedResourceID'),
                     'escalated': bool(re.search(r'escal|geëscal|geescal', st.get(str(t.get('status')), ''), re.I)),
+                    'monitoring': _is_mon(t.get('queueID')),
                     'hours': round((nu - c).total_seconds() / 3600, 1) if c else None,
                     'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': re.sub(r'\n\s*\n+', '\n', (t.get('description') or '').strip())[:1500],   # lege regels (mailhandtekeningen) eruit
                     'company': bedrijven.get(t.get('companyID'), ''), 'companyId': t.get('companyID'), 'status': st.get(str(t.get('status')), ''),

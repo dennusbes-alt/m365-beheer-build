@@ -505,7 +505,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const belTodo = justdata && !alleenAdm ? <MeldingenKnop centrum={centrum} naar={naarMelding} /> : null;
   const bel = alleenAdm ? <DeclareerKnop /> : justdata || belTickets || belBestel || belTodo
-    ? <>{justdata && <KlokBalk />}{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{justdata && <DeclareerKnop />}{belTodo}{belBestel}{belTickets}</> : null;
+    ? <>{justdata && <SnelTicketKnop />}{justdata && <ActiefTicket />}{justdata && <DeclareerKnop />}{belTodo}{belBestel}{belTickets}</> : null;
   const schermen = [
     ...starttabs.map(([k, l, I]) => ({ key: 'start-' + k, label: l, group: 'Startscherm', icon: I, run: () => { setEerste(k); setFase('klanten'); } })),
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
@@ -541,7 +541,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     inhoud = (
       <div className="shell">
         <Top user={user} info={null} onLogout={afmelden} onHome={() => setEerste('technisch')} zoek={zoek} bel={bel} />
-        {justdata && <MeekijkBalk />}
+        {justdata && !alleenAdm && <KlokBalk strip />}{justdata && <MeekijkBalk />}
         <div className="shell-inhoud" style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className="klanten tabkop breed" ref={kopRef}>{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
@@ -581,7 +581,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     inhoud = (
       <div className="shell">
         <Top user={user} info={info} onSwitch={wissel} onLogout={afmelden} onAct={() => setActOpen(true)} onHome={() => setFase('klanten')} zoek={zoek} bel={bel} />
-        {justdata && <MeekijkBalk />}
+        {justdata && !alleenAdm && <KlokBalk strip />}{justdata && <MeekijkBalk />}
         <div className="body">
           <aside className="nav">
             <button onClick={() => setFase('klanten')}><LayoutGrid size={18} />Klantenoverzicht</button>

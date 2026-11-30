@@ -125,7 +125,7 @@ function LicChip({ l }) {
 
 // Lopende registratie: wat er in dit ticket wordt geboekt
 function Registratie({ s, t, id, zet, boek }) {
-  const klok = <TijdKlok soort="ticket" id={id} label={`${t.number} ${t.title}`.trim()} sessie={s} onBoek={boek} />;
+  const klok = <TijdKlok soort="ticket" id={id} label={`${t.number} · ${t.title}`.trim()} sessie={s} onBoek={boek} exact={!!t.monitoring} />;
   const [uit, setUit] = useState(false);
   const [keuze, setKeuze] = useState('');
   const kies = async (v) => {

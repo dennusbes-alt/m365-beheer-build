@@ -580,21 +580,62 @@ def tl_klok(c: Ctx, b: dict) -> dict:
             v['run'] = None
         elif actie == 'reset':
             _K.pop(k, None)
-    if actie in ('start', 'pauze', 'reset'):
+        if actie != 'reset' and v and b.get('label') and v.get('label') != b['label']:
+            v['label'] = str(b['label'])[:200]
+            if actie == 'stand':
+                actie = 'label'   # wel opslaan
+    if actie in ('start', 'pauze', 'reset', 'label'):
         _klok_bewaar()
         s = _S.get(k)
-        if s and actie != 'reset':
+        if s and actie in ('start', 'pauze'):
             with _lk:
                 s['dirty'] = True   # tijdregel van de registratie volgt de timer
     return {'klok': _klok_uit(k), 'session': stand(k)}
 
 
+def _goed_label(v: dict) -> bool:
+    import re
+    lab = str(v.get('label') or '').strip()
+    return bool(lab) and not re.fullmatch(r'(Ticket|Projecttaak|Taak)\s*\d*', lab)
+
+
+def _labels_aanvullen(ks: list[str]) -> None:
+    """Timers zonder (goed) label: ticketnummer + onderwerp of de taaknaam uit Autotask (max. 5 per keer)."""
+    from . import h_autotask as A
+    if not A._sleutel():
+        return
+    gedaan = 0
+    for k in ks:
+        v = _K.get(k)
+        if not v or _goed_label(v) or gedaan >= 5:
+            continue
+        gedaan += 1
+        try:
+            at = A._at()
+            if k.startswith('taak:'):
+                t = at.req('GET', f"Tasks/{int(k.split(':')[1])}").get('item') or {}
+                lab = t.get('title') or ''
+                if t.get('projectID'):
+                    v.setdefault('projectId', t['projectID'])
+            else:
+                t = at.req('GET', f'Tickets/{int(k)}').get('item') or {}
+                lab = f"{t.get('ticketNumber') or ''} · {t.get('title') or ''}".strip(' ·')
+            if lab:
+                v['label'] = lab[:200]
+        except Exception as e:  # noqa: BLE001
+            log.info('Timerlabel %s: %s', k, e)
+    if gedaan:
+        _klok_bewaar()
+
+
 @api('tl.klokken')
 def tl_klokken(c: Ctx, b: dict) -> dict:
     """Alle timers (voor de balk bovenin): lopend en op pauze."""
+    _zet_auth(c)
     _klok_laad()
     with _lk:
         ks = list(_K)
+    _labels_aanvullen(ks)
     return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time()}
 
 

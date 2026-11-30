@@ -1,8 +1,9 @@
 // Dashboard boven de L1-queue (triage) en de L2-queue (escalaties), v2.71: alles wat je moet weten in één oogopslag en elk
 // onderdeel klikbaar naar een groot overzicht (sorteren, filteren, selecteren en bulkacties).
-import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, Clock, Flame, Hand, Hourglass, Inbox, ListChecks, Timer, UserCheck, UserX, Users, X } from 'lucide-react';
-import { openModal } from './overlays.jsx';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, Clock, EyeOff, Flame, Hand, Hourglass, Inbox, ListChecks, Timer, UserCheck, UserX, Users, X } from 'lucide-react';
+import { openModal, toast } from './overlays.jsx';
+import { act } from './api.js';
 import { AllesVink, Btn, Chip, SearchBox, csv } from './ui.jsx';
 import { naast, openTicket } from './store.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -20,15 +21,23 @@ function perPersoon(tickets, leden) {
   const m = {};
   (leden || []).forEach((x) => { m[x.id] = { id: x.id, name: x.name, items: [] }; });
   tickets.forEach((t) => {
-    const k = t.unassigned || !t.assignedId ? 'niemand' : t.assignedId;
-    if (!m[k]) m[k] = { id: k, name: k === 'niemand' ? 'Niemand' : (t.assigned || 'Collega'), items: [] };
+    if (t.unassigned || !t.assignedId) return;   // niet toegewezen is geen persoon: die staan bij 'Nieuw / op te pakken'
+    const k = t.assignedId;
+    if (!m[k]) m[k] = { id: k, name: t.assigned || 'Collega', items: [] };
     m[k].items.push(t);
   });
-  return Object.values(m).sort((a, b) => (a.id === 'niemand' ? -1 : b.id === 'niemand' ? 1 : b.items.length - a.items.length));
+  return Object.values(m).sort((a, b) => b.items.length - a.items.length);
 }
 
 export function QueueDashboard({ level, d, ander, acties }) {
-  const tickets = d.tickets || [];
+  const [verborgen, setVerborgen] = useState(d.hidden || {});
+  useEffect(() => { setVerborgen(d.hidden || {}); }, [d.hidden]);
+  const zichtbaar = (t) => !verborgen[String(t.companyId)];
+  const tickets = (d.tickets || []).filter(zichtbaar);   // bedrijven die geen klant meer zijn tellen niet mee
+  const verberg = async (cid, naam, aan = true) => {
+    const r = await act('sd.verberg', { companyId: cid, name: naam, on: aan }, { msg: aan ? 'Verbergen...' : 'Weer tonen...' });
+    if (r) { setVerborgen(r.hidden || {}); toast(aan ? `${naam} wordt niet meer getoond in het dashboard.` : `${naam} is weer zichtbaar.`, 'g'); }
+  };
   const echt = tickets.filter((t) => !t.monitoring);
   const mon = tickets.filter((t) => t.monitoring);
   const triageMin = d.triageMin || 15;
@@ -41,12 +50,12 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const kritiek = echt.filter((t) => t.overdue || (hoog(t.priority) && (t.isNew || t.unassigned)) || ((t.isNew || t.unassigned) && t.hours > triageMin / 60));
   const toon = (titel, lijst, opts = {}) => overzicht({ titel, lijst, level: opts.level || level, acties, ...opts });
   const eigen = perPersoon(echt, d.members);
-  const andere = ander ? perPersoon((ander.tickets || []).filter((t) => !t.monitoring), ander.members) : null;
+  const andere = ander ? perPersoon((ander.tickets || []).filter((t) => !t.monitoring && zichtbaar(t)), ander.members) : null;
   const perKlant = useMemo(() => {
     const m = {};
     echt.forEach((t) => { (m[t.company || '(geen klant)'] = m[t.company || '(geen klant)'] || []).push(t); });
     return Object.entries(m).sort((a, b) => b[1].length - a[1].length);
-  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, verborgen]); // eslint-disable-line react-hooks/exhaustive-deps
   const leeftijd = LEEFTIJD.map(([l, a, b]) => [l, echt.filter((t) => t.hours >= a && t.hours < b)]);
   const maxL = Math.max(1, ...leeftijd.map(([, x]) => x.length));
   const L1 = level === 'l1';
@@ -106,10 +115,15 @@ export function QueueDashboard({ level, d, ander, acties }) {
         <div className="card qd-kaart">
           <h3><UserCheck size={17} /><span style={{ flex: 1 }}>Meeste tickets per klant</span></h3>
           {perKlant.slice(0, 7).map(([k, l]) => (
-            <button key={k} type="button" className="qd-balkrij" onClick={() => toon(`Open tickets ${k}`, l)}>
-              <span className="qd-naam">{k}</span><span className="qd-balk"><i style={{ width: `${(l.length * 100) / Math.max(1, perKlant[0][1].length)}%` }} /></span>
-              <b>{l.length}</b>{l.some((t) => t.overdue) && <Chip k="r">{l.filter((t) => t.overdue).length} te laat</Chip>}</button>))}
+            <div key={k} className="qd-klantrij">
+              <button type="button" className="qd-balkrij" onClick={() => toon(`Open tickets ${k}`, l)}>
+                <span className="qd-naam">{k}</span><span className="qd-balk"><i style={{ width: `${(l.length * 100) / Math.max(1, perKlant[0][1].length)}%` }} /></span>
+                <b>{l.length}</b>{l.some((t) => t.overdue) && <Chip k="r">{l.filter((t) => t.overdue).length} te laat</Chip>}</button>
+              {l[0]?.companyId != null && <button type="button" className="qd-verberg" onClick={() => verberg(l[0].companyId, k)} title="Geen klant meer? Niet meer tonen in het dashboard (voor iedereen)"><EyeOff size={13} /></button>}
+            </div>))}
           {!perKlant.length && <div className="hint">Geen open tickets.</div>}
+          {Object.keys(verborgen).length > 0 && <div className="hint" style={{ marginTop: 6 }}>Verborgen: {Object.entries(verborgen).map(([id, naam], i) => (
+            <span key={id}>{i ? ', ' : ''}{naam} <button type="button" className="linkknop" onClick={() => verberg(id, naam, false)}>tonen</button></span>))}</div>}
         </div>
       </div>
     </div>);

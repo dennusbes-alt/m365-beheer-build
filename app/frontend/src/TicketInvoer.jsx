@@ -7,7 +7,7 @@ import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
-import { klokGeboekt, klokMinuten } from './Klok.jsx';
+import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -32,7 +32,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const zet = (k, v) => setX((o) => ({ ...o, [k]: v }));
   const kies = (m) => {
     setModus(m);
-    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id) || d.session?.minutes || 15, end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
+    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id, !!t.monitoring) || d.session?.minutes || (t.monitoring ? 5 : 15), end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
     if (m === 'tijd' && !opties.statussen) api('sd.statussen', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, statussen: r.statuses }))).catch(() => {});
     if (m === 'todo' && !opties.todo) {
       api('sd.todo.opties', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, todo: r }))).catch((e) => setOpties((o) => ({ ...o, todo: { error: e.message } })));
@@ -95,7 +95,8 @@ export function Invoer({ d, t, klaar, acties }) {
       <div className="tv-invoer-opties">
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>
-          {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+          {(t.monitoring ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+          {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
           <input type="number" min={1} max={960} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
           <Wanneer x={x} zet={zet} />
           {d.session && !x.eerder && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}

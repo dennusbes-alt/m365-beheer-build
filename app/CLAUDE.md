@@ -723,3 +723,12 @@ Logboek: `m365-beheer-app-log.txt` in de gebruikersmap.
 - Administratie = e-mailadres(sen) in GEDEELD 'declaratie-instellingen' (`dc.instellingen`, alleen de directie, in het onderdeel Declaraties). `rechten.is_administratie`; `is_facturatie` geldt ook voor de administratie. `app.rol` geeft `administratie` en `alleenAdministratie` (administratie die geen directie is): die ziet alleen Facturatie en Declaraties (geen Autotask-account nodig), bovenin alleen 'Declareren'.
 - NIET getest met echte SharePoint/Exchange: upload naar de documentbibliotheek (Sites.ReadWrite.All gedelegeerd), sendMail met bijlagen, en Facturatie zonder eigen Autotask-resource.
 - v2.74.1: tarieven overal met centen (Level 2 = € 127,50, was afgerond op € 128 in de niveauknop); Sales, Kaseya, Licenties en Pax8 met komma.
+- v2.74.2: bovenin niet meer dubbel: heeft het gekoppelde ticket ('Hieraan werk ik') een timer, dan verdwijnt de blauwe balk en krijgt die timer een koppelicoon (vooraan; klik = ontkoppelen). Timer krijgt ticketnummer + onderwerp zodra het ticket geladen is (`tl.klok` werkt het label bij).
+
+## v2.75: timers betrouwbaar, bovenbalk, dashboard, nieuw venster overal, monitoring per minuut
+
+- Timers: label altijd ticketnummer + onderwerp of taaknaam (`_labels_aanvullen` in tl.klokken haalt het uit Autotask; nooit meer 'Ticket 70960'). Actie vanuit het ticket (jd-start / jd-m365-*: Datto, Microsoft 365, EDR) = timer loopt door (`doorlopen`/`loopt` in Vensters); pas bij een ander ticket/taak of zelf minimaliseren op pauze. De 'Je werkt aan'-balk toont de echte timer met Pauzeren/Hervatten.
+- Bovenbalk: `.top` wrapt (niets buiten beeld); timers op een eigen strook onder de bovenbalk (`KlokBalk strip`), het gekoppelde ticket vooraan met koppelicoon.
+- L1/L2-dashboard: 'Niemand' is geen persoon (niet toegewezen staat bij Nieuw / op te pakken). Bedrijven verbergen (oogje bij 'Meeste tickets per klant', `sd.verberg`, GEDEELD 'dashboard-verborgen', voor iedereen; geen namen in de code); verborgen bedrijven tellen in het dashboard niet mee.
+- Ctrl-klik op elk ticket, elke taak of klant = nieuw venster (`window.__jdNaast` in api.js, opgevangen in TicketVensterHost); middenklik waar `data-naast` staat (nu ook taken in Projecten en Mijn dag, tickets op Mijn dag).
+- Monitoring-alerts (queue = monQueue): tijd tot op de minuut (`monitoring` in sd.ticket.detail en de ticketlijsten; snelknoppen 1/2/5/10/15/30 min in Tijd boeken, Afronden en het invoervak; timer `exact`). Alle andere tickets blijven per kwartier.

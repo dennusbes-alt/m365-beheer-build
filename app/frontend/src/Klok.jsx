@@ -2,8 +2,8 @@
 // Zichtbaar in het ticketvenster, het taakvenster en bovenin de app (KlokBalk). De stand staat in de backend (h_ticketlog, tl.klok),
 // zodat de automatische registratie dezelfde tijd boekt; pauzes tellen niet.
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, CheckCircle2, Pause, Play, Ticket, X } from 'lucide-react';
-import { api } from './api.js';
+import { BriefcaseBusiness, CheckCircle2, Link2, Pause, Play, Ticket, X } from 'lucide-react';
+import { act, api } from './api.js';
 import { ask, toast } from './overlays.jsx';
 
 const STAND = {};   // sleutel ('123' of 'taak:5') -> {klok, ontvangen}
@@ -13,7 +13,9 @@ const sleutel = (soort, id) => (soort === 'taak' ? `taak:${id}` : String(id));
 const zetStand = (k, klok) => { if (klok) STAND[k] = { klok, ontvangen: Date.now() / 1000 }; else delete STAND[k]; meld(); };
 
 export const seconden = (k) => { const x = STAND[k]; if (!x) return null; return x.klok.seconds + (x.klok.running ? Date.now() / 1000 - x.ontvangen : 0); };
-export const klokMinuten = (soort, id) => { const s = seconden(sleutel(soort, id)); return s == null ? null : Math.max(15, Math.ceil(s / 60 / 15) * 15); };
+// Per kwartier naar boven (min. 15); monitoring-alerts (exact) tot op de minuut naar boven (min. 1)
+export const klokMinuten = (soort, id, exact = false) => { const s = seconden(sleutel(soort, id)); if (s == null) return null; return exact ? Math.max(1, Math.ceil(s / 60)) : Math.max(15, Math.ceil(s / 60 / 15) * 15); };
+export const MON_MIN = [1, 2, 5, 10, 15, 30];   // snelknoppen bij monitoring-alerts
 export const fmtKlok = (s) => { const t = Math.max(0, Math.floor(s)); const p = (n) => String(n).padStart(2, '0'); return `${p(Math.floor(t / 3600))}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`; };
 
 export async function klokActie(soort, id, actie, extra = {}) {
@@ -74,7 +76,7 @@ function useTik(aan) {
 }
 
 // In het ticket / de taak: timer + start/pauze + Boeken. sessie = lopende automatische registratie (telt dan al mee).
-export function TijdKlok({ soort = 'ticket', id, label = '', extra = {}, sessie = null, onBoek }) {
+export function TijdKlok({ soort = 'ticket', id, label = '', extra = {}, sessie = null, onBoek, exact = false }) {
   const k = sleutel(soort, id);
   useEffect(() => { ververs(true); }, [k]);
   const x = STAND[k];
@@ -88,34 +90,63 @@ export function TijdKlok({ soort = 'ticket', id, label = '', extra = {}, sessie 
       {loopt
         ? <button type="button" className="klok-knop pauze" onClick={() => klokActie(soort, id, 'pauze')} title="Pauzeren (tijd staat stil, later hervatten)"><Pause size={13} /></button>
         : <button type="button" className="klok-knop start" onClick={() => klokActie(soort, id, 'start', { label, ...extra })} title={x ? 'Hervatten' : 'Tijd registreren starten'}><Play size={13} /></button>}
-      {onBoek && (x || viaRegistratie) && <button type="button" className="klok-knop boek" onClick={() => onBoek(klokMinuten(soort, id) || sessie?.minutes || 15)} title="Tijd boeken (afgerond op het kwartier)"><CheckCircle2 size={13} /> Boeken</button>}
+      {onBoek && (x || viaRegistratie) && <button type="button" className="klok-knop boek" onClick={() => onBoek(klokMinuten(soort, id, exact) || sessie?.minutes || (exact ? 5 : 15))} title={exact ? 'Tijd boeken (monitoring-alert: tot op de minuut)' : 'Tijd boeken (afgerond op het kwartier)'}><CheckCircle2 size={13} /> Boeken</button>}
       {x && <button type="button" className="klok-knop weg" onClick={() => klokWeg(soort, id, label)} title="Timer weggooien (niets boeken)"><X size={12} /></button>}
     </span>);
 }
 
 // Bovenin de app: alle timers (lopend en op pauze), klik = ticket of taak openen, Boeken opent het boekvenster daar.
-export function KlokBalk() {
+// Stand van één timer (voor de 'Je werkt aan'-balk): {running, sec} of null; tikt elke seconde mee
+export function useKlok(soort, id) {
+  const k = id ? sleutel(soort, id) : null;
+  const x = k ? STAND[k] : null;
+  useTik(!!x?.klok.running);
+  useEffect(() => { if (k) ververs(false); }, [k]);
+  return x ? { running: x.klok.running, sec: seconden(k) || 0 } : null;
+}
+
+// Gekoppeld ticket of taak ('Hieraan werk ik' / Koppel aan ticket): sleutel zoals bij de timers
+let ACTIEF = null;
+export const actiefSleutel = () => ACTIEF;
+export const heeftKlok = (k) => !!(k && STAND[k]);
+const zetActief = (t) => { ACTIEF = t ? (t.soort === 'taak' ? `taak:${t.id}` : String(t.id)) : null; meld(); };
+export function useActiefKlok() {   // voor de blauwe balk: verbergen als het gekoppelde ticket al als timer bovenin staat
+  const [, setN] = useState(0);
+  useEffect(() => { const f = () => setN((n) => n + 1); luister.add(f); return () => luister.delete(f); }, []);
+  return heeftKlok(ACTIEF);
+}
+
+export function KlokBalk({ strip = false }) {
+  const [alle, setAlle] = useState(false);
   useEffect(() => {
     ververs(true);
+    const actief = () => api('tl.actief', {}, { quiet: true, achter: true }).then((r) => zetActief(r.ticket)).catch(() => {});
+    actief();
     const x = setInterval(() => ververs(false), 20000);
     const op = () => ververs(true);
+    const opActief = (e) => zetActief(e.detail || null);
     window.addEventListener('jd-klok', op);
-    return () => { clearInterval(x); window.removeEventListener('jd-klok', op); };
+    window.addEventListener('jd-actief', opActief);
+    return () => { clearInterval(x); window.removeEventListener('jd-klok', op); window.removeEventListener('jd-actief', opActief); };
   }, []);
-  const lijst = Object.values(STAND).map((x) => x.klok);
+  const lijst = Object.values(STAND).map((x) => x.klok).sort((a, b) => (b.key === ACTIEF) - (a.key === ACTIEF));
+  const ontkoppel = async () => { const r = await act('tl.actief.set', { ticket: null }, { quiet: true, nobusy: true }); if (r) window.dispatchEvent(new CustomEvent('jd-actief', { detail: null })); };
   useTik(lijst.some((k) => k.running));
   if (!lijst.length) return null;
+  const toon = alle ? lijst : lijst.slice(0, 3);
   const open = (k, boek) => {
     if (k.soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: k.projectId, taskId: k.id, label: k.label } }));
     else window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id: k.id } }));
     if (boek) setTimeout(() => window.dispatchEvent(new CustomEvent('jd-klok-boek', { detail: { key: k.key } })), 700);
   };
   return (
-    <span className="klokbalk">
-      {lijst.slice(0, 3).map((k) => (
-        <span key={k.key} className={`klok kltop${k.running ? ' loopt' : ' pauze'}`}>
+    <span className={`klokbalk${strip ? ' strip' : ''}`}>
+      {strip && <span className="klokstrip-kop">Timers</span>}
+      {(strip ? lijst : toon).map((k) => (
+        <span key={k.key} className={`klok kltop${k.running ? ' loopt' : ' pauze'}${k.key === ACTIEF ? ' gekoppeld' : ''}`}>
+          {k.key === ACTIEF && <button type="button" className="klok-knop koppel" onClick={ontkoppel} title="Hieraan werk je: acties in de app zonder eigen ticket komen hierop. Klik om te ontkoppelen."><Link2 size={12} /></button>}
           <button type="button" className="klok-label" onClick={() => open(k)} title={`${k.label || (k.soort === 'taak' ? 'Projecttaak' : 'Ticket')} openen`}>
-            {k.soort === 'taak' ? <BriefcaseBusiness size={13} /> : <Ticket size={13} />}<span className="lbl">{String(k.label || '').slice(0, 22)}</span></button>
+            {k.soort === 'taak' ? <BriefcaseBusiness size={13} /> : <Ticket size={13} />}<span className="lbl">{String(k.label || (k.soort === 'taak' ? 'Projecttaak' : 'Ticket')).slice(0, 34)}</span></button>
           <span className="klok-tijd">{fmtKlok(seconden(k.key) || 0)}</span>
           {k.running
             ? <button type="button" className="klok-knop pauze" onClick={() => klokActie(k.soort, k.id, 'pauze')} title="Pauzeren"><Pause size={12} /></button>
@@ -123,6 +154,6 @@ export function KlokBalk() {
           <button type="button" className="klok-knop boek" onClick={() => open(k, true)} title="Tijd boeken"><CheckCircle2 size={12} /></button>
           <button type="button" className="klok-knop weg" onClick={() => klokWeg(k.soort, k.id, k.label)} title="Timer weggooien (niets boeken)"><X size={11} /></button>
         </span>))}
-      {lijst.length > 3 && <span className="klok kltop meer">+{lijst.length - 3}</span>}
+      {!strip && lijst.length > 3 && <button type="button" className="klok kltop meer" onClick={() => setAlle(!alle)}>{alle ? 'minder' : `+${lijst.length - 3}`}</button>}
     </span>);
 }

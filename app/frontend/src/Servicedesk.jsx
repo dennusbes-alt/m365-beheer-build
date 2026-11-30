@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
+import { MON_MIN } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -440,7 +441,8 @@ export function Advies({ a, opnieuw, t }) {
 }
 
 export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten = null }) {
-  const [min, setMin] = useState(minuten || sessie?.minutes || 15);
+  const mon = !!t.monitoring;   // monitoring-alert: echte tijd tot op de minuut (geen kwartier)
+  const [min, setMin] = useState(minuten || sessie?.minutes || (mon ? 5 : 15));
   const [wanneer, setWanneer] = useState({});   // {eerder, begin}: achteraf boeken op een andere datum/tijd
   const [niveau, setNiveau] = useState(sessie?.niveau || '');
   const [tekst, setTekst] = useState('');
@@ -465,9 +467,10 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       {sessie && !sessie.concept && !minuten && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
       <label className="f">Tijd</label>
       <div className="btns" style={{ alignItems: 'center' }}>
-        {[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+        {(mon ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
         <input type="number" min={1} max={960} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
       </div>
+      {mon && <div className="hint" style={{ margin: '4px 0 0' }}>Monitoring-alert: boek de echte tijd, tot op de minuut (geen afronding op een kwartier).</div>}
       <label className="f">Wanneer</label>
       <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
         {wanneer.eerder && sessie && <span className="hint" style={{ margin: 0 }}>De lopende registratie van vandaag blijft apart doorlopen.</span>}</div>
@@ -536,7 +539,8 @@ export async function afrondenTickets(tickets) {
 }
 
 function Afronden({ tickets, close }) {
-  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: 15, text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
+  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: t.monitoring ? 5 : 15, text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
+  const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
   const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 960);
@@ -548,7 +552,7 @@ function Afronden({ tickets, close }) {
       {tickets.length > 1 && (
         <div className="btns" style={{ alignItems: 'center', margin: '8px 0' }}>
           <span className="hint" style={{ margin: 0 }}>Voor alle tickets:</span>
-          {[15, 30, 60].map((m) => <Btn key={m} s onClick={() => alle('minutes', m)}>{m} min</Btn>)}
+          {(heeftMon ? [1, 2, 5, 15, 30] : [15, 30, 60]).map((m) => <Btn key={m} s onClick={() => alle('minutes', m)}>{m} min</Btn>)}
           {EIND.map(([k, l]) => <Btn key={k} s onClick={() => alle('end', k)}>{l}</Btn>)}
         </div>)}
       <div style={{ display: 'grid', gap: 10, maxHeight: '60vh', overflow: 'auto' }}>
@@ -559,7 +563,8 @@ function Afronden({ tickets, close }) {
             <textarea rows={2} style={{ width: '100%' }} value={rijen[i].text} onChange={(e) => zet(i, 'text', e.target.value)} autoFocus={i === 0}
               placeholder="Oplossing, bijv.: licentie Business Premium toegevoegd voor nieuwe medewerker" />
             <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
-              {[15, 30, 45, 60].map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
+              {(t.monitoring ? MON_MIN : [15, 30, 45, 60]).map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
+              {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
               <input type="number" min={1} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
               <Wanneer x={{ eerder: rijen[i].eerder, begin: rijen[i].begin, min: rijen[i].minutes }} zet={(k, v) => zet(i, k, v)} />
               <span style={{ width: 12 }} />

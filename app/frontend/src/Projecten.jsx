@@ -151,7 +151,7 @@ function Project({ id, terug }) {
             <div key={t.id} className={'sdq-rij' + (t.late ? ' laat' : '') + (t.done ? ' grijs' : '')}>
               <input type="checkbox" checked={t.done} title={t.done ? 'Afgerond' : 'Afronden'} onChange={(e) => wijzig(t, { status: e.target.checked ? statusKlaar : (bezig || 1) }, e.target.checked ? 'Afgerond' : 'Heropend')} />
               <div className="sdq-hoofd">
-                <div className="sdq-titel"><button type="button" className="tv-open" onClick={() => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: p.id, taskId: t.id, label: t.title } }))} title="Taak openen als venster">{t.title}</button></div>
+                <div className="sdq-titel"><button type="button" className="tv-open" data-naast={`taak:${p.id}:${t.id}`} onClick={() => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: p.id, taskId: t.id, label: t.title } }))} title="Klik = openen · middenklik of Ctrl+klik = in een nieuw venster">{t.title}</button></div>
                 <div className="sdq-meta">
                   {t.status && <Chip k={t.done ? 'g' : ''}>{t.status}</Chip>}
                   {t.assigned ? <span><UserCheck size={12} /> {t.assigned}</span> : <Chip k="o">niemand</Chip>}

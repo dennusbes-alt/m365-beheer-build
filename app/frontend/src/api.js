@@ -30,10 +30,16 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); e.stopPropagation(); nieuwVenster(el.dataset.naast);
   }, true);
   document.addEventListener('click', (e) => {
-    const el = (e.ctrlKey || e.metaKey) && doel(e);
-    if (!el) return;
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const el = doel(e);
+    if (!el) {   // geen gemarkeerde link: opent deze klik een ticket, taak of klant, dan in een nieuw venster (Vensters.jsx)
+      window.__jdNaast = true;
+      setTimeout(() => { window.__jdNaast = false; }, 0);
+      return;
+    }
     e.preventDefault(); e.stopPropagation(); nieuwVenster(el.dataset.naast);
   }, true);
+  window.__jdNieuwVenster = (open) => nieuwVenster(open);
 }
 
 let TENANT = '';

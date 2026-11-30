@@ -1102,4 +1102,21 @@ th.sorteer:hover { color: var(--hd) }
 .dc-mijn { display: grid; gap: 4px; font-size: 13px; max-height: 160px; overflow: auto }
 .dc-bijl { display: inline-flex; gap: 4px; align-items: center; border: 1px solid #cfdde8; background: #fff; border-radius: 6px; padding: 2px 7px; margin: 0 4px 4px 0; cursor: pointer; font-size: 12px; color: var(--navy) }
 .dc-bijl:hover { background: var(--acl) }
+.klok.kltop.gekoppeld { box-shadow: 0 0 0 2px #00aeef }
+.klok-knop.koppel { background: #00aeef; color: #fff; min-width: 22px }
+.klok-knop.koppel:hover { background: #d92d20 }
+
+/* v2.75: bovenbalk loopt nooit meer buiten beeld; timers op een eigen strook eronder */
+.top { flex-wrap: wrap; row-gap: 8px; overflow-x: visible }
+.top > * { min-width: 0 }
+.klokbalk.strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 20px; background: #15688c; border-top: 1px solid rgba(255,255,255,.12) }
+.klokbalk.strip .klok.kltop { background: #fff }
+.klokbalk.strip .klok-label .lbl { display: inline !important; max-width: 320px }
+.klokstrip-kop { color: rgba(255,255,255,.75); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; margin-right: 4px }
+button.klok.kltop.meer { cursor: pointer; border: 0 }
+.qd-klantrij { display: flex; align-items: center; gap: 4px }
+.qd-klantrij .qd-balkrij { flex: 1; min-width: 0 }
+.qd-verberg { border: 0; background: none; color: var(--mu); cursor: pointer; padding: 4px; border-radius: 6px; opacity: .5 }
+.qd-klantrij:hover .qd-verberg { opacity: 1 }
+.qd-verberg:hover { color: var(--rd); background: #fdecea }
 

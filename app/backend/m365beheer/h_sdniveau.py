@@ -275,7 +275,37 @@ def sd_queue(c: Ctx, b: dict) -> dict:
            'triageLate': sum(1 for t in echt if (t.get('isNew') or t.get('unassigned')) and (t.get('hours') or 0) > grens),
            'monitoring': len(mon), 'monitoringOpen': sum(1 for t in mon if t.get('isNew') or t.get('unassigned'))}
     return {'tickets': lijst, 'counts': tel, 'level': welke, 'triageMin': i['triageMin'], 'at': datetime.now().strftime('%H:%M'),
-            'members': _leden(welke)}
+            'members': _leden(welke), 'hidden': verborgen()}
+
+
+def verborgen() -> dict:
+    """Bedrijven die niet (meer) in het dashboard horen, bijv. een verkocht bedrijf: {companyId: naam} (GEDEELD 'dashboard-verborgen')."""
+    try:
+        w = GEDEELD.lees_raw('dashboard-verborgen', 300)
+        return json.loads(w) if w else {}
+    except (ValueError, ApiFout):
+        return {}
+
+
+@api('sd.verberg')
+def sd_verberg(c: Ctx, b: dict) -> dict:
+    """{companyId, name, on}: een bedrijf in het L1/L2-dashboard verbergen of weer tonen (voor iedereen)."""
+    _zet_auth(c)
+    cid = str(b.get('companyId') or '').strip()
+    if not cid:
+        raise ApiFout('Geen bedrijf opgegeven.')
+    w = GEDEELD.lees_raw('dashboard-verborgen', 0)
+    try:
+        d = json.loads(w) if w else {}
+    except ValueError:
+        d = {}
+    if b.get('on', True):
+        d[cid] = str(b.get('name') or cid)[:120]
+    else:
+        d.pop(cid, None)
+    GEDEELD.schrijf_raw('dashboard-verborgen', json.dumps(d, ensure_ascii=False))
+    c.L(f"{b.get('name') or cid} {'verborgen in' if b.get('on', True) else 'weer zichtbaar in'} het servicedeskdashboard.")
+    return {'hidden': d}
 
 
 def _leden(welke: str) -> list[dict]:

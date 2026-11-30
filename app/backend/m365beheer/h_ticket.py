@@ -100,7 +100,7 @@ def detail(c: Ctx, b: dict) -> dict:
     typ = lab('ticketType', t.get('ticketType'))
     return {'ticket': {'id': tid, 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': t.get('description') or '',
                        'statusId': t.get('status'), 'status': lab('status', t.get('status')), 'priorityId': t.get('priority'), 'priority': lab('priority', t.get('priority')),
-                       'type': typ, 'kind': soort_van(typ), 'queueId': t.get('queueID'), 'queue': lab('queueID', t.get('queueID')),
+                       'type': typ, 'kind': soort_van(typ), 'queueId': t.get('queueID'), 'queue': lab('queueID', t.get('queueID')), 'monitoring': _is_monitoring(t.get('queueID')),
                        'companyId': t.get('companyID'), 'company': bedrijf.get('companyName') or '', 'contactId': t.get('contactID'),
                        'contact': {'name': _naam(ct), 'email': ct.get('emailAddress') or '', 'phone': ct.get('phone') or '', 'mobile': ct.get('mobilePhone') or ''} if ct else None,
                        'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
@@ -117,6 +117,16 @@ def detail(c: Ctx, b: dict) -> dict:
 def _medewerkers(at) -> list[dict]:
     from .h_autotask import medewerkers
     return [{'key': m['key'], 'id': m['id'], 'roleId': m['roleId'], 'name': m['name'], 'shared': m['shared']} for m in medewerkers(at)]
+
+
+def _is_monitoring(queue) -> bool:
+    """Monitoring-alerts (queue = monitoring-queue van de inrichting): tijd wordt tot op de minuut geboekt, niet per kwartier."""
+    try:
+        from .h_sdniveau import inrichting
+        mq = inrichting().get('monQueue')
+        return bool(mq) and str(queue) == str(mq)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 @api('sd.ticket.wijzig')
