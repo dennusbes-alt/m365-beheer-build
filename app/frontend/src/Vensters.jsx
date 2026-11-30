@@ -19,6 +19,7 @@ const MAX_VENSTERS = 8;
 export function TicketVensterHost() {
   const [lijst, setLijst] = useState([]);   // [{key, soort: 'ticket'|'taak'|'bedrijf', id, projectId, vers, k, label, tab}]
   const [actief, setActief] = useState(null);
+  const [opnieuw, setOpnieuw] = useState(0);
   useEffect(() => {
     const open = (soort) => (e) => {
       const x = e.detail || {};
@@ -31,6 +32,7 @@ export function TicketVensterHost() {
         return [...l, nieuw].slice(-MAX_VENSTERS);
       });
       setActief(key);
+      setOpnieuw((x) => x + 1);   // ook hetzelfde venster opnieuw geopend: timer weer laten lopen (bijv. na weggooien)
     };
     const opTicket = open('ticket');
     const opTaak = open('taak');
@@ -57,9 +59,9 @@ export function TicketVensterHost() {
     const nu = lijst.find((v) => v.key === actief) || null;
     const oud = vorig.current;
     if (oud && (!nu || oud.key !== nu.key) && lijst.some((v) => v.key === oud.key)) { const k = klokVan(oud); if (k) klokActie(k[0], k[1], 'pauze'); }
-    if (nu && (!oud || oud.key !== nu.key)) { const k = klokVan(nu); if (k) klokActie(k[0], k[1], 'start', { label: nu.label || (nu.soort === 'ticket' ? `Ticket ${nu.id}` : 'Projecttaak'), ...(nu.soort === 'taak' ? { projectId: nu.projectId } : {}) }); }
+    if (nu) { const k = klokVan(nu); if (k) klokActie(k[0], k[1], 'start', { label: nu.label || (nu.soort === 'ticket' ? `Ticket ${nu.id}` : 'Projecttaak'), ...(nu.soort === 'taak' ? { projectId: nu.projectId } : {}) }); }
     vorig.current = nu;
-  }, [actief]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [actief, opnieuw]); // eslint-disable-line react-hooks/exhaustive-deps
   const sluit = async (key) => {
     const v = lijst.find((x) => x.key === key);
     const k = klokVan(v);
