@@ -125,7 +125,7 @@ export default function Dashboard() {
 
         <Blok icon={BriefcaseBusiness} titel="Mijn projecttaken" laadt={(d.pending || []).includes('tasks')} n={(d.tasks || []).length} leeg="Geen open projecttaken.">
           {(d.tasks || []).slice(0, 12).map((x) => (
-            <Regel key={x.id} rood={x.late} oranje={x.soon} onClick={() => { doorgeven.project = x.projectId; naar('projecten', { project: x.projectId }); }} titel={x.title}
+            <Regel key={x.id} rood={x.late} oranje={x.soon} onClick={() => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: x.projectId, taskId: x.id, label: x.title } }))} titel={x.title}
               sub={[x.project, x.company, x.status, x.end && `einde ${x.end}`].filter(Boolean).join(' · ')}
               rechts={x.late ? <Chip k="r"><AlertTriangle size={11} /> te laat</Chip> : x.soon ? <Chip k="o">binnenkort</Chip> : null} />))}
         </Blok>

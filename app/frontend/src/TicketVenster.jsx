@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone } from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, Minus } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -31,7 +31,7 @@ const SOORTEN = [['incident', 'Incident'], ['service', 'Service Request'], ['cha
 const kort = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '');   // 'JJJJ-MM-DD UU:MM' -> 'DD-MM UU:MM'
 const WACHT = { leverancier: 'wacht op leverancier', derde: 'wacht op derde partij', collega: 'wacht op collega' };
 
-export default function TicketVenster({ id, vers, onClose }) {
+export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [gen, setGen] = useState(0);
@@ -47,6 +47,7 @@ export default function TicketVenster({ id, vers, onClose }) {
         <div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Ticket openen..." />}</div></div>);
   }
   const t = d.ticket;
+  if (onInfo && t && TicketVenster._gemeld !== `${id}|${t.title}`) { TicketVenster._gemeld = `${id}|${t.title}`; setTimeout(() => onInfo({ number: t.number, title: t.title }), 0); }
   const tk = { ...t };   // vorm die de bestaande acties verwachten
   const wijzig = async (body, msg = 'Opslaan in Autotask...') => {
     const r = await act('sd.ticket.wijzig', { id: t.id, ...body }, { msg });
@@ -72,7 +73,8 @@ export default function TicketVenster({ id, vers, onClose }) {
             title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>
           <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
           {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
-          <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)">Sluiten</Btn>
+          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): het ticket blijft onderin staan, klik erop om het weer groot te maken">Minimaliseren</Btn>}
+          <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
         </div>
       </div>
       <Registratie s={d.session} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} />

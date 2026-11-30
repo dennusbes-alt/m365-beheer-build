@@ -976,3 +976,46 @@ td { border-bottom-color: #e8eff4 }
 .bk-week { display: inline-flex; gap: 3px; vertical-align: middle }
 .bk-week i { display: inline-block; width: 11px; height: 16px; border-radius: 3px }
 
+/* v2.71: geminimaliseerde ticket- en taakvensters onderin */
+.vensterdock { position: fixed; left: 14px; bottom: 14px; z-index: 65; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100vw - 480px) }
+.vd-item { display: inline-flex; align-items: center; background: linear-gradient(120deg, var(--navy), var(--hd)); color: #fff; border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 40, 80, .3); overflow: hidden }
+.vd-item.taak { background: linear-gradient(120deg, #3b424d, #5d6b7a) }
+.vd-item button { border: 0; background: none; color: #fff; font-weight: 700; font-size: 12.8px; padding: 7px 10px; cursor: pointer; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vd-item button:hover { background: rgba(255, 255, 255, .15) }
+.vd-item .vd-x { padding: 7px 9px; font-size: 15px; border-left: 1px solid rgba(255, 255, 255, .25) }
+@media (max-width: 900px) { .vensterdock { max-width: calc(100vw - 28px); bottom: 70px } }
+
+/* v2.71: L1/L2-dashboard boven de queue */
+.qd-tegels { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px }
+.qd-tegel { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto; column-gap: 8px; text-align: left; padding: 11px 13px; border: 1px solid #d7e3ec;
+  border-top: 3px solid var(--cy); border-radius: 12px; background: #fff; cursor: pointer; color: var(--sl); box-shadow: 0 1px 2px rgba(0, 63, 107, .05); transition: .12s }
+.qd-tegel:hover { box-shadow: 0 6px 16px rgba(0, 174, 239, .18); transform: translateY(-1px) }
+.qd-tegel > svg { grid-row: 1 / span 3; color: var(--hd); background: var(--acl); border-radius: 9px; padding: 7px; width: 34px; height: 34px }
+.qd-tegel .l { font-size: 12.5px; font-weight: 700 }
+.qd-tegel .n { font-size: 26px; font-weight: 900; color: var(--navy); line-height: 1.1 }
+.qd-tegel .s { font-size: 11.5px; color: var(--mu) }
+.qd-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-bottom: 14px }
+.qd-kaart { margin: 0; padding: 14px 16px }
+.qd-kaart > h3 { font-size: 14.5px }
+.qd-mini { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; padding: 6px 0; border-bottom: 1px solid #eef3f7 }
+.qd-mini:last-child { border-bottom: 0 }
+.qd-mini .qd-mini-t { grid-column: 1; text-align: left; border: 0; background: none; padding: 0; font-weight: 700; color: var(--navy); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.qd-mini .hint { grid-column: 1; font-size: 11.5px }
+.qd-mini .btn { grid-column: 2; grid-row: 1 / span 2 }
+.qd-mini.rood { box-shadow: inset 3px 0 #c0392b; padding-left: 8px }
+.qd-balkrij { display: grid; grid-template-columns: 130px 1fr 34px auto; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 5px 2px; cursor: pointer; text-align: left; border-radius: 6px; color: var(--sl) }
+.qd-balkrij:hover { background: #f2f8fb }
+.qd-balkrij.niemand .qd-naam { color: var(--or); font-weight: 700 }
+.qd-naam { font-size: 12.8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.qd-balk { height: 12px; background: #edf2f6; border-radius: 6px; overflow: hidden; display: block }
+.qd-balk i { display: block; height: 100%; background: linear-gradient(90deg, var(--cy), var(--hd)); border-radius: 6px }
+.qd-balk.gestapeld { display: flex; background: none; gap: 1px }
+.qd-balk.gestapeld i { border-radius: 0 }
+.qd-balk.gestapeld i:first-child { border-radius: 6px 0 0 6px }
+.qd-balk.gestapeld i:last-child { border-radius: 0 6px 6px 0 }
+.qd-balkrij b { font-size: 13px; color: var(--navy); text-align: right }
+.qd-legenda { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--mu); margin-bottom: 4px }
+.qd-legenda i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px }
+.qd-lijstkop { display: flex; gap: 8px; align-items: center; color: var(--navy); margin: 6px 0 4px; font-size: 16px }
+.qd-lijstkop svg { color: var(--hd) }
+

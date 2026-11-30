@@ -15,6 +15,7 @@ import { WachtChip, WachtKnop } from './Wachten.jsx';
 import { licentieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
+import { QueueDashboard } from './QueueDashboard.jsx';
 
 const pc = (v) => (v == null ? '-' : `${String(v).replace('.', ',')}%`);
 const duur = (h) => {
@@ -36,11 +37,13 @@ export function Queue({ level, rol, me, onAfronden }) {
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(null);
   const [pl, setPl] = useState({ priorities: [], statuses: [] });
+  const [ander, setAnder] = useState(null);   // de andere queue (L1-dashboard toont ook L2 per persoon en andersom)
   const timer = useRef(null);
   const laad = (fresh) => {
     clearTimeout(timer.current);
     api('sd.queue', { level, fresh: !!fresh }, { quiet: true, achter: !fresh })
       .then((x) => { setD(x); setFout(''); }).catch((e) => { setFout(e.message); setD((o) => o || { tickets: [] }); })
+      .then(() => api('sd.queue', { level: level === 'l1' ? 'l2' : 'l1' }, { quiet: true, achter: true }).then((x) => setAnder(x.needSetup ? null : x)).catch(() => {}))
       .finally(() => { timer.current = setTimeout(() => { if (!document.hidden) laad(false); }, 30000); });   // live: elke 30 s
   };
   useEffect(() => {
@@ -88,20 +91,13 @@ export function Queue({ level, rol, me, onAfronden }) {
     if (r && await act('sd.terugnaarl1', { id: t.id, text: r }, { msg: 'Terugzetten naar L1...' })) { toast('Ticket staat weer bij de servicedesk.', 'g'); klaar(); }
   };
   const afronden = async (tickets) => { if (await onAfronden(tickets)) klaar(); };
-  const c = d.counts;
+  const acties = { oppakken: mijnId ? oppakken : null, toewijzen, prioriteit, escaleren: level === 'l1' ? escaleren : null, afronden, members: d.members || [], priorities: pl.priorities };
 
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <div className="sdq-tegels">
-        <Tegel l="Open" n={c.open} />
-        <Tegel l={level === 'l1' ? 'Nieuw / niet opgepakt' : 'Niet toegewezen'} n={c.unassigned + (level === 'l1' ? c.new - Math.min(c.new, c.unassigned) : 0)} k={c.unassigned ? 'or' : 'gr'}
-          on={f === 'triage'} onClick={() => setF('triage')} />
-        {level === 'l1' && <Tegel l={`Triage > ${d.triageMin} min`} n={c.triageLate} k={c.triageLate ? 'rd' : 'gr'} sub="nog niet opgepakt" />}
-        <Tegel l="Over de deadline" n={c.overdue} k={c.overdue ? 'rd' : 'gr'} on={f === 'laat'} onClick={() => setF('laat')} />
-        <Tegel l="Van mij" n={d.tickets.filter((t) => t.assignedId === mijnId).length} on={f === 'mij'} onClick={() => setF('mij')} />
-        {heeftMon && <Tegel l="Monitoring-alerts" n={c.monitoring || 0} k="pu" sub={`${c.monitoringOpen || 0} niet opgepakt · lagere prioriteit`} on={f === 'mon'} onClick={() => setF('mon')} />}
-      </div>
+      <QueueDashboard level={level} d={d} ander={ander} acties={acties} />
+      <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Triage: alle tickets van de servicedesk' : 'Alle escalaties'}</h3>
       <div className="headrow" style={{ margin: '12px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns">
           {[['triage', level === 'l1' ? 'Triage' : 'Niet toegewezen'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
