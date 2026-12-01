@@ -1,9 +1,10 @@
 // Projecten: actieve projecten met voortgang; per project de fasen en taken. Taken oppakken, toewijzen, status wijzigen,
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
 import { useEffect, useState } from 'react';
-import { Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
+import { Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
+import { BuitenContract } from './Niveau.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
@@ -15,10 +16,76 @@ const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
 
 export default function Projecten() {
   const [open, setOpen] = useState(() => { const z = doorgeven.project; delete doorgeven.project; return z || null; });
-  return open ? <Project id={open} terug={() => setOpen(null)} /> : <Lijst onOpen={setOpen} />;
+  const [tpl, setTpl] = useState(false);
+  if (tpl && !open) return <Templates terug={() => setTpl(false)} onOpen={setOpen} />;
+  return open ? <Project id={open} template={tpl} terug={() => setOpen(null)} /> : <Lijst onOpen={setOpen} onTemplates={() => setTpl(true)} />;
 }
 
-function Lijst({ onOpen }) {
+// Projecttemplates: de drie onboardingtemplates per pakket en eigen templates. Openen = fasen en taken aanpassen; gebruiken = project maken.
+function Templates({ terug, onOpen }) {
+  const [d, setD] = useState(null);
+  const laad = () => api('pr.template.lijst', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, templates: [], standard: [] }));
+  useEffect(() => { laad(); }, []);
+  if (!d) return <div className="klanten breed"><Loading text="Templates ophalen uit Autotask..." /></div>;
+  const std = (d.standard || []).map((s) => ({ ...s, t: d.templates.find((x) => x.name.trim().toLowerCase() === s.name.toLowerCase()) }));
+  const eigen = d.templates.filter((x) => !std.some((s) => s.t === x));
+  const ontbreekt = std.filter((s) => !s.t || s.t.std);
+  const klaarzetten = async (keys) => {
+    const r = await act('pr.template.standaard', keys ? { keys } : {}, { msg: 'Onboardingtemplates aanmaken in Autotask (fasen en taken)...' });
+    if (r) { toast(r.errors.length ? `${r.created} aangemaakt; niet alles gelukt: ${r.errors.join('; ')}` : `${r.created} onboardingtemplate(s) staan klaar.`, r.errors.length ? 'e' : 'g'); laad(); }
+  };
+  const nieuw = async (van = '', naam = '') => {
+    const r = await openModal((close) => <TemplateVenster templates={d.templates} van={van} naam={naam} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('pr.template.nieuw', r, { msg: 'Template aanmaken in Autotask...' });
+    if (x) { toast(`Template ${r.name} aangemaakt met ${x.phases} fase(n) en ${x.tasks} taak/taken.`, 'g'); laad(); onOpen(x.id); }
+  };
+  const gebruik = async (t) => { const r = await nieuwProject(t.id); if (r) { terug(); onOpen(r); } };
+  const weg = async (t) => { if (await afsluiten([t.id], 'inactive')) laad(); };
+  return (
+    <div className="klanten breed">
+      <Btn s icon={ArrowLeft} onClick={terug}>Alle projecten</Btn>
+      <div className="headrow" style={{ margin: '10px 0', flexWrap: 'wrap', gap: 8 }}>
+        <div className="m"><h2 style={{ margin: 0 }}>Projecttemplates</h2><div className="hint" style={{ margin: 0 }}>Vaste fasen en taken voor projecten, opgeslagen als templateproject in Autotask. Een project maken van een template kopieert alles met de juiste datums.</div></div>
+        {d.canEdit && <div className="btns"><Btn s v="p" icon={Plus} onClick={() => nieuw()}>Nieuw template</Btn>
+          {ontbreekt.length > 0 && <Btn s icon={FolderPlus} onClick={() => klaarzetten()}>Onboardingtemplates klaarzetten ({ontbreekt.length})</Btn>}</div>}
+      </div>
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      <h3 style={{ margin: '14px 0 0' }}>Onboarding per pakket</h3>
+      <div className="tp-raster">{std.map((s) => (
+        <div key={s.key} className="tp-kaart"><b>{s.name}</b>
+          <div className="hint" style={{ margin: 0 }}>{{ none: 'Alles van Basis: beheer en monitoring, updates, antivirus en EDR, back-up, MFA en documentatie.', extra: 'Alles van Basis, plus Intune, voorwaardelijke toegang, DMARC, SaaS Alerts, awareness en vulnerability scan.', extraPlus: 'Alles van Extra Veilig, plus UniFi-firewall, Managed SOC, password manager en pentest.' }[s.key]}</div>
+          <div className="sdq-meta"><span>{s.phases} fasen</span><span>{s.tasks} taken</span><span>{nl(s.hours, 1)} uur</span>{s.t && !s.t.std ? <Chip k="g">in Autotask</Chip> : <Chip k="o">nog niet aangemaakt</Chip>}</div>
+          <div className="btns">{s.t && !s.t.std ? <><Btn s v="p" onClick={() => gebruik(s.t)}>Project maken</Btn><Btn s onClick={() => onOpen(s.t.id)}>Openen en aanpassen</Btn></>
+            : d.canEdit && <Btn s v="p" onClick={() => klaarzetten([s.key])}>Klaarzetten in Autotask</Btn>}</div>
+        </div>))}</div>
+      <h3 style={{ margin: 0 }}>Eigen templates ({eigen.length})</h3>
+      <div className="tp-raster">{eigen.map((t) => (
+        <div key={t.id} className="tp-kaart"><b>{t.name}</b><div className="hint" style={{ margin: 0 }}>{t.description}</div>
+          <div className="btns"><Btn s v="p" onClick={() => gebruik(t)}>Project maken</Btn><Btn s onClick={() => onOpen(t.id)}>Openen en aanpassen</Btn>
+            {d.canEdit && <Btn s onClick={() => nieuw(String(t.id), `${t.name} (kopie)`)}>Kopie</Btn>}{d.canEdit && <Btn s icon={Archive} onClick={() => weg(t)} title="Op inactief: verdwijnt uit de lijst">Weghalen</Btn>}</div>
+        </div>))}
+        {!eigen.length && <div className="hint">Nog geen eigen templates.</div>}</div>
+    </div>);
+}
+
+function TemplateVenster({ templates, van: van0, naam: naam0, close }) {
+  const [v, setV] = useState({ name: naam0, description: '', van: van0 });
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  return (
+    <>
+      <h3>Nieuw projecttemplate</h3>
+      <label className="f">Naam</label><input autoFocus value={v.name} onChange={z('name')} style={{ width: '100%' }} placeholder="Bijv. Migratie Exchange naar Microsoft 365" />
+      <label className="f">Beginnen met</label>
+      <select value={v.van} onChange={z('van')} style={{ width: 'auto', minWidth: 320 }}><option value="">Leeg template (daarna zelf fasen en taken toevoegen)</option>
+        {templates.map((t) => <option key={t.id} value={t.id}>Kopie van: {t.name}</option>)}</select>
+      <label className="f">Omschrijving (optioneel)</label><textarea rows={3} value={v.description} onChange={z('description')} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={v.name.trim().length < 3} onClick={() => close({ ...v, name: v.name.trim() })}>Template aanmaken</button></div>
+    </>);
+}
+
+function Lijst({ onOpen, onTemplates }) {
   const [d, setD] = useState(null);
   const [toon, setToon] = useState(() => { try { return localStorage.getItem('pr.toon') || 'mijn'; } catch { return 'mijn'; } });
   const [q, setQ] = useState('');
@@ -34,6 +101,7 @@ function Lijst({ onOpen }) {
       <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
         <div className="m"><h2 style={{ margin: 0 }}>Projecten</h2><div className="hint" style={{ margin: 0 }}>Actieve projecten en projecttaken: oppakken, toewijzen, status wijzigen en tijd boeken. Stand {d.at}.</div></div>
         <div className="btns"><Btn s v="p" icon={Plus} onClick={async () => { const r = await nieuwProject(); if (r) onOpen(r); }}>Nieuw project</Btn>
+          <Btn s icon={LayoutTemplate} onClick={onTemplates}>Templates</Btn>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
       </div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -70,7 +138,7 @@ function Lijst({ onOpen }) {
     </div>);
 }
 
-function Project({ id, terug }) {
+function Project({ id, terug, template = false }) {
   const [d, setD] = useState(null);
   const [toon, setToon] = useState('open');
   const [me, setMe] = useState(null);
@@ -114,7 +182,8 @@ function Project({ id, terug }) {
 
   return (
     <div className="klanten breed">
-      <Btn s icon={ArrowLeft} onClick={terug}>Alle projecten</Btn>
+      <Btn s icon={ArrowLeft} onClick={terug}>{template ? 'Alle templates' : 'Alle projecten'}</Btn>
+      {template && <Msg kind="info">Dit is een <b>template</b>: fasen en taken die je hier toevoegt of verwijdert, zitten in elk volgend project dat je van dit template maakt. Tijd boeken kan hier niet.</Msg>}
       <div className="pr-hero">
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2 style={{ margin: 0 }}>{p.name}</h2>
@@ -137,7 +206,7 @@ function Project({ id, terug }) {
           {p.url && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: p.url }, { nobusy: true, quiet: true })} title="Openen in Autotask" />}
         </div>
       </div>
-      <ProjectDocumentatie projectId={p.id} />
+      {!template && <ProjectDocumentatie projectId={p.id} />}
       {p.description && <div className="pr-omschrijving">{p.description}</div>}
       <div className="btns" style={{ margin: '10px 0' }}>
         {[['open', 'Open taken'], ['mijn', 'Mijn taken'], ['alle', 'Alle taken']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}
@@ -168,7 +237,7 @@ function Project({ id, terug }) {
                 <select value={t.assignedId || ''} onChange={(e) => wijzig(t, { assignedId: e.target.value ? +e.target.value : null }, 'Toegewezen')} style={{ width: 140 }} title="Toewijzen">
                   <option value="">Niemand</option>{d.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
-                <Btn s icon={Clock} onClick={() => tijd(t)}>Tijd</Btn>
+                {!template && <Btn s icon={Clock} onClick={() => tijd(t)}>Tijd</Btn>}
                 <Btn s icon={Trash2} onClick={() => taakWeg(t)} title="Taak verwijderen">Verwijderen</Btn>
               </div>
             </div>))}
@@ -191,7 +260,7 @@ export async function boekTaakTijd(projectId, t, statusKlaar, minuten = null) {
     eind.setMinutes(Math.ceil(eind.getMinutes() / 15) * 15, 0, 0);
     start = new Date(eind.getTime() - r.minutes * 60000);
   }
-  if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: !r.begin }, { msg: 'Tijd boeken...' })) return false;
+  if (!await act('ts.nieuw', { kind: 'taak', refId: t.id, start: start.toISOString(), end: eind.toISOString(), notes: r.text, klok: !r.begin, outside: r.outside || false }, { msg: 'Tijd boeken...' })) return false;
   if (!r.begin) { const { klokGeboekt } = await import('./Klok.jsx'); klokGeboekt('taak', t.id); }
   if (r.klaar) await act('pr.taak', { projectId, id: t.id, status: statusKlaar }, { quiet: true });
   toast(`${r.minutes} min geboekt op ${t.title}${r.begin ? ` (${start.toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ''}${r.klaar ? ' en afgerond' : ''}.`, 'g');
@@ -203,6 +272,7 @@ export function TijdTaak({ t, close, minuten = null }) {
   const [wanneer, setWanneer] = useState({});
   const [tekst, setTekst] = useState('');
   const [af, setAf] = useState(false);
+  const [buiten, setBuiten] = useState(false);
   return (
     <>
       <h3>Tijd boeken · {t.title}</h3>
@@ -213,9 +283,10 @@ export function TijdTaak({ t, close, minuten = null }) {
       <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} /></div>
       <label className="f">Wat heb je gedaan?</label>
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} />
+      <BuitenContract value={buiten} onChange={setBuiten} taak />
       <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={af} onChange={(e) => setAf(e.target.checked)} /><span>Taak daarna afronden</span></label>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={min < 1 || tekst.trim().length < 3} onClick={() => close({ minutes: min, text: tekst.trim(), klaar: af, begin: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}><CheckCircle2 size={15} /> Boeken</button></div>
+        <button className="btn p" disabled={min < 1 || tekst.trim().length < 3} onClick={() => close({ minutes: min, text: tekst.trim(), klaar: af, outside: buiten, begin: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}><CheckCircle2 size={15} /> Boeken</button></div>
     </>);
 }
 
@@ -232,8 +303,8 @@ async function afsluiten(ids, mode) {
   return x.ok > 0;
 }
 
-async function nieuwProject() {
-  const r = await openModal((close) => <ProjectVenster close={close} />, { wide: true });
+async function nieuwProject(templateId = '') {
+  const r = await openModal((close) => <ProjectVenster close={close} templateId={templateId} />, { wide: true });
   if (!r) return null;
   const x = await act('pr.nieuw', r, { msg: 'Project aanmaken in Autotask...' });
   if (!x) return null;
@@ -241,10 +312,10 @@ async function nieuwProject() {
   return x.id;
 }
 
-function ProjectVenster({ close }) {
+function ProjectVenster({ close, templateId = '' }) {
   const vandaag = new Date().toISOString().slice(0, 10);
   const over = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
-  const [v, setV] = useState({ name: '', kind: 'client', start: vandaag, end: over, leadId: '', description: '', templateId: '' });
+  const [v, setV] = useState({ name: '', kind: 'client', start: vandaag, end: over, leadId: '', description: '', templateId: templateId ? String(templateId) : '' });
   const [bedrijf, setBedrijf] = useState(null);
   const [q, setQ] = useState('');
   const [lijst, setLijst] = useState([]);
@@ -275,7 +346,7 @@ function ProjectVenster({ close }) {
         <div><label className="f">Projectleider</label><select value={v.leadId} onChange={z('leadId')} style={{ width: 'auto', minWidth: 180 }}>
           <option value="">Ik</option>{(opties.people || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
         {(opties.templates || []).length > 0 && <div><label className="f">Fasen en taken uit template (optioneel)</label><select value={v.templateId} onChange={z('templateId')} style={{ width: 'auto', minWidth: 220 }}>
-          <option value="">Leeg project</option>{opties.templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
+          <option value="">Leeg project</option>{opties.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.std ? ' (wordt aangemaakt)' : ''}</option>)}</select></div>}
       </div>
       <label className="f">Omschrijving (optioneel)</label><textarea rows={3} value={v.description} onChange={z('description')} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>

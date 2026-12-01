@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderKanban, Users, Building2, Check as CheckIcon, ChevronLeft, ChevronRight, Clock, Link2, ListChecks, RefreshCw, Search, Settings, SkipForward, Ticket, Trash2, User, UserPlus, UserX, Wand, X } from 'lucide-react';
 import { act, api } from './api.js';
+import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
 
@@ -49,11 +50,17 @@ export function TicketBalk({ info }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(laad, 8000);
   };
-  useEffect(() => { laad(); return () => clearTimeout(timer.current); }, [info.tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    laad();
+    const op = () => laad();   // timer geboekt of weggegooid: de balk volgt
+    window.addEventListener('jd-actief', op);
+    window.addEventListener('jd-klok-geboekt', op);
+    return () => { clearTimeout(timer.current); window.removeEventListener('jd-actief', op); window.removeEventListener('jd-klok-geboekt', op); };
+  }, [info.tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!st || !st.configured || !st.session) return null;
   const s = st.session;
   const open = s.items.filter((i) => !i.skip);
-  const kiezen = async () => { if (await openModal((close) => <TicketKiezen info={info} st={st} close={close} />, { wide: true })) laad(); };
+  const kiezen = async () => { if (await openModal((close) => <TicketKiezen info={info} st={st} close={close} />, { wide: true })) { laad(); window.dispatchEvent(new CustomEvent('jd-klok')); } };
   const werklog = async () => { if ((await openModal((close) => <Werklog close={close} />, { wide: true })) === 'boeken') return boeken(); laad(); };
   // Contactpersoon kiezen/wijzigen; geeft false bij annuleren
   const contactKiezen = async () => {
@@ -76,7 +83,20 @@ export function TicketBalk({ info }) {
     laad();
   };
   // Boeken en het ticket meteen afronden: Complete (incident) of Ready to Invoice (licentiewijziging, voor de factuur)
+  const tk = s.mode === 'ticket' && s.ticket ? { ...s.ticket, company: info.tenant } : null;   // gekozen ticket of taak: alles loopt via zijn timer
+  const taak = tk?.soort === 'taak';
+  const boekTk = async () => {
+    if (!taak) { await boekTimer(tk, laad); return; }
+    const { boekTaakTijd } = await import('./Projecten.jsx');
+    const { klokMinuten } = await import('./Klok.jsx');
+    if (await boekTaakTijd(tk.projectId, tk, 5, klokMinuten('taak', tk.id))) laad();
+  };
   const afronden = async () => {
+    if (tk && !taak) {
+      const { afrondenTickets } = await import('./Servicedesk.jsx');
+      if (await afrondenTickets([{ ...tk, description: s.licentie ? 'licentie' : '' }])) { klokGeboekt('ticket', tk.id); laad(); }
+      return;
+    }
     if (s.mode === 'auto' && !s.ticket && !s.contactGekozen && !(await contactKiezen())) return;
     const k = await openModal((close) => <Afronden licentie={s.licentie} close={close} />);
     if (!k) return;
@@ -96,7 +116,7 @@ export function TicketBalk({ info }) {
       ? <><FolderKanban size={16} /><span className="tb-t"><b>{s.ticket.project || 'Project'}</b> · taak: {s.ticket.title}</span></>
       : <><Ticket size={16} /><span className="tb-t"><b>{s.ticket.number}</b> {s.ticket.title}</span></>;
   } else if (s.mode === 'auto') {
-    inhoud = <><Wand size={16} /><span className="tb-t"><b>Automatisch ticket</b>{s.ticket ? ` · ${s.ticket.number}` : ' · wordt aangemaakt bij het boeken'}</span></>;
+    inhoud = <><Wand size={16} /><span className="tb-t"><b>Automatisch ticket</b>{s.ticket ? ` · ${s.ticket.number}` : ' · wordt bij je eerste handeling aangemaakt'}</span></>;
   } else if (s.mode === 'skip') {
     inhoud = <><SkipForward size={16} /><span className="tb-t">Niet registreren in Autotask</span></>;
   } else {
@@ -106,6 +126,7 @@ export function TicketBalk({ info }) {
   return (
     <div className={'ticketbalk' + (aandacht ? ' let' : '') + (s.mode === 'skip' ? ' uit' : '')}>
       {inhoud}
+      {tk && <TijdKlok soort={taak ? 'taak' : 'ticket'} id={tk.id} label={taak ? tk.title : `${tk.number} · ${tk.title}`} extra={taak ? { projectId: tk.projectId } : {}} onBoek={boekTk} />}
       {contactChip}
       {s.mode !== 'skip' && open.length > 0 && (
         <button className="tb-chip" onClick={werklog} title="Werklog bekijken en aanpassen">
@@ -180,7 +201,7 @@ function TicketKiezen({ info, st, close }) {
           <div className="hint" style={{ marginTop: 0 }}><Building2 size={13} style={{ verticalAlign: -2 }} /> Autotask-bedrijf: <b>{bedrijf.name}</b>{' '}
             <button className="linkknop" onClick={() => setBedrijf(null)}>wijzigen</button></div>
           <div className="keuzes">
-            <button className="keuze" onClick={() => setStap('contact')}><Wand size={20} /><b>Automatisch nieuw ticket</b><small>Bij het boeken maakt de app een ticket met een passend onderwerp, op jouw naam. Je kiest eerst de contactpersoon.</small></button>
+            <button className="keuze" onClick={() => setStap('contact')}><Wand size={20} /><b>Automatisch nieuw ticket</b><small>Bij je eerste handeling maakt de app een ticket met een passend onderwerp, op jouw naam, en loopt de timer van dat ticket. Je kiest eerst de contactpersoon.</small></button>
             <button className="keuze" onClick={() => modus('skip')}><SkipForward size={20} /><b>Niet registreren</b><small>Regulier beheer zonder ticket; er wordt niets gelogd.</small></button>
           </div>
           <div className="tabs" style={{ marginTop: 14 }}>
@@ -228,7 +249,7 @@ function TicketKiezen({ info, st, close }) {
               </div>
             </>
           )}
-          <div className="hint">Acties en tijd worden geboekt op het gekozen ticket of de projecttaak, op jouw naam (per kwartier naar boven).</div>
+          <div className="hint">Het gekozen ticket of de taak wordt waar je aan werkt: de timer loopt en je handelingen komen erin. Boeken doe je met de timer (bovenin of in deze balk).</div>
         </>
       )}
       <div className="foot"><button className="btn" onClick={() => close(false)}>Sluiten</button></div>

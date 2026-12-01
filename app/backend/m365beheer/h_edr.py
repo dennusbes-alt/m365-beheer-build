@@ -632,5 +632,12 @@ def edr_in_tekst(c: Ctx, b: dict) -> dict:
             open_ = [a for a in alerts if a['hostname'].upper().split('.')[0] == h.split('.')[0]]
             uit.append({'hostname': g['hostname'], 'isolated': g['isolated'], 'active': g['active'], 'os': g['os'],
                         'alerts': len(open_), 'worst': next((e for e in ERNST if any(a['severity'] == e for a in open_)), '')})
+    try:   # staat het apparaat ook in Datto RMM? (anders is de knop grijs)
+        from . import h_rmm as R
+        namen = {str(d['name']).upper().split('.')[0] for d in R._apparaten()} if R._sleutels() else set()
+        for x in uit:
+            x['rmm'] = x['hostname'].upper().split('.')[0] in namen
+    except Exception as e:  # noqa: BLE001 - niet te controleren: knop gewoon bruikbaar
+        log.info('EDR/RMM: %s', e)
     return {'configured': True, 'devices': uit[:10]}
 

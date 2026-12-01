@@ -22,6 +22,7 @@ export async function klokActie(soort, id, actie, extra = {}) {
   try {
     const r = await api('tl.klok', { soort, id, actie, ...extra }, { quiet: true });
     zetStand(sleutel(soort, id), r.klok);
+    if ('actief' in r) volgActief(r.actief);
     window.dispatchEvent(new CustomEvent('jd-klok'));
     return r;
   } catch (e) { toast(e.message, 'e'); return null; }
@@ -52,12 +53,22 @@ export async function klokWeg(soort, id, label = '') {
   await klokActie(soort, id, 'reset');
 }
 
+// De koppeling ('hieraan werk ik') hoort bij de timer: is de timer weg, dan is overal in de app de koppeling los
+let vorigActief;
+function volgActief(t) {
+  const k = t ? `${t.soort || 'ticket'}:${t.id}` : '';
+  zetActief(t || null);
+  if (vorigActief !== undefined && vorigActief !== k) window.dispatchEvent(new CustomEvent('jd-actief', { detail: t || null }));
+  vorigActief = k;
+}
+
 let laatsteLijst = 0;
 async function ververs(force) {
   if (!force && Date.now() - laatsteLijst < 4000) return;
   laatsteLijst = Date.now();
   try {
     const r = await api('tl.klokken', {}, { quiet: true, achter: true });
+    if ('actief' in r) volgActief(r.actief);
     if ((r.idlePaused || []).length) toast(`Timer op pauze gezet: ${r.idleMin} minuten geen activiteit in de app. De tijd telt tot je laatste activiteit; hervat met de groene knop.`, 'e');
     const nu = new Set((r.klokken || []).map((k) => k.key));
     Object.keys(STAND).forEach((k) => { if (!nu.has(k)) delete STAND[k]; });
@@ -190,6 +201,13 @@ export function useActiefKlok() {   // voor de blauwe balk: verbergen als het ge
   const [, setN] = useState(0);
   useEffect(() => { const f = () => setN((n) => n + 1); luister.add(f); return () => luister.delete(f); }, []);
   return heeftKlok(ACTIEF);
+}
+
+// Tijd boeken of afronden vanaf een timer of de ticketbalk, zonder eerst het ticketvenster te openen
+export async function boekTimer(t, klaar) {
+  const { boekTicketTijd } = await import('./TicketVenster.jsx');
+  const s = await api('tl.stand', { id: t.id }, { quiet: true }).then((r) => r.session).catch(() => null);
+  return boekTicketTijd(t, s, klokMinuten('ticket', t.id), klaar);
 }
 
 export function KlokBalk({ strip = false }) {

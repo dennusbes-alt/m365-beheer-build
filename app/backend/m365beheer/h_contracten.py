@@ -74,7 +74,7 @@ def _post_kind(at, ouder: str, oid: int, kind: str, los: str, body: dict) -> dic
 
 
 def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start: datetime | None = None, maanden: int = 3,
-                  omschrijving: str = '') -> dict:
+                  omschrijving: str = '', kans: int | None = None) -> dict:
     """Fixed Price-contract met één mijlpaal (de vaste prijs). Nooit het standaardcontract."""
     if bedrag <= 0:
         raise ApiFout('Vul de vaste prijs in.')
@@ -83,10 +83,20 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
             'startDate': _iso(start), 'endDate': _iso(start + timedelta(days=31 * max(1, maanden))), 'isDefaultContract': False,
             'timeReportingRequiresStartAndStopTimes': 0, 'estimatedHours': round(float(uren or 0), 2), 'estimatedRevenue': round(float(bedrag), 2),
             'estimatedCost': 0, 'description': omschrijving[:2000] or None}
-    r = at.req('POST', 'Contracts', {k: v for k, v in body.items() if v is not None})
+    body = {k: v for k, v in body.items() if v is not None}
+    try:
+        r = at.req('POST', 'Contracts', {**body, **({'opportunityID': int(kans)} if kans else {})})
+    except ApiFout as e:
+        if not kans or 'opportunity' not in str(e).lower():
+            raise
+        r = at.req('POST', 'Contracts', body)
     cid = (r or {}).get('itemId')
     if not cid:
         raise ApiFout('Autotask gaf geen contractnummer terug.')
+    if kans:
+        k = _koppelingen(True)
+        k[str(int(kans))] = {'contractId': cid, 'at': datetime.now().isoformat(timespec='minutes')}
+        GEDEELD.schrijf_raw('sales-contracten', json.dumps(k, separators=(',', ':')))
     from .h_prijzen import tarieven_op_contract
     tarieven_op_contract(at, int(cid))   # tarief per rol (L2 127,50, overige 75), zoals op elk contract waar Autotask dat toestaat
     mijl = {'contractID': cid, 'title': naam[:100], 'amount': round(float(bedrag), 2), 'dateDue': _iso(start), 'isInitialPayment': True,
@@ -137,6 +147,45 @@ def contract_van_kans(kid: int) -> int | None:
     return (_koppelingen().get(str(kid)) or {}).get('contractId')
 
 
+def enig_standaard(at, company: int, cid: int, fouten: list | None = None) -> list[str]:
+    """Dit contract is het enige standaardcontract van de klant: bij andere actieve contracten gaat het vinkje eraf. Geeft hun namen terug."""
+    from . import h_tarieven
+    h_tarieven._SC.clear()
+    af = []
+    try:
+        for x in at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': int(company)}, {'op': 'eq', 'field': 'isDefaultContract', 'value': True}],
+                          ['id', 'contractName', 'isDefaultContract'], 50):
+            if x['id'] != cid:
+                at.req('PATCH', 'Contracts', {'id': x['id'], 'isDefaultContract': False})
+                af.append(x.get('contractName') or str(x['id']))
+        k = (at.req('GET', f'Contracts/{int(cid)}') or {}).get('item') or {}
+        if not k.get('isDefaultContract'):
+            at.req('PATCH', 'Contracts', {'id': cid, 'isDefaultContract': True})
+    except ApiFout as e:
+        log.info('Standaardcontract: %s', e)
+        if fouten is not None:
+            fouten.append(f'standaardcontract: {str(e)[:140]}')
+    return af
+
+
+def vast_van_kans(at, kid: int) -> dict:
+    """Vaste prijs-contract dat al bij deze saleskans hoort (linked), ook als het ergens anders in de app of in Autotask is gemaakt:
+    via de koppeling van de app, de kans op het contract, of dezelfde titel. others = overige actieve vaste prijs-contracten van de klant."""
+    kans = (at.req('GET', f'Opportunities/{int(kid)}') or {}).get('item') or {}
+    vast = contract_van_kans(int(kid))
+    if kans.get('companyID') is None:
+        return {'linked': {'id': vast, 'name': 'Vaste prijs', 'amount': 0, 'start': ''} if vast else None, 'others': []}
+    r = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': kans['companyID']}, {'op': 'eq', 'field': 'status', 'value': _actief(at)},
+                               {'op': 'eq', 'field': 'contractType', 'value': soort(at, 'fixed')}],
+                 ['id', 'contractName', 'estimatedRevenue', 'opportunityID', 'startDate'], 200)
+    vorm = lambda x: {'id': x['id'], 'name': x.get('contractName') or '', 'amount': float(x.get('estimatedRevenue') or 0), 'start': str(x.get('startDate') or '')[:10]}  # noqa: E731
+    titel = str(kans.get('title') or '').strip().lower()
+    hit = next((x for x in r if x['id'] == vast), None) or next((x for x in r if x.get('opportunityID') == int(kid)), None) \
+        or next((x for x in r if len(titel) >= 4 and str(x.get('contractName') or '').strip().lower() in (titel, f'vaste prijs - {titel}')), None)
+    return {'linked': vorm(hit) if hit else ({'id': vast, 'name': 'Vaste prijs', 'amount': 0, 'start': ''} if vast else None),
+            'others': [vorm(x) for x in r if x is not hit]}
+
+
 @api('sa.contract.opties')
 def sa_contract_opties(c: Ctx, b: dict) -> dict:
     """Keuzes voor de snelle invoer: diensten (voor Full Service), after hours-codes, en de contracten van de klant."""
@@ -161,9 +210,10 @@ def sa_contract_opties(c: Ctx, b: dict) -> dict:
         uit['contracts'] = [{'id': x['id'], 'name': x.get('contractName') or '', 'type': types.get(str(x.get('contractType')), ''),
                              'start': str(x.get('startDate') or '')[:10], 'end': str(x.get('endDate') or '')[:10], 'default': bool(x.get('isDefaultContract')),
                              'amount': float(x.get('estimatedRevenue') or 0)} for x in r]
+        uit['defaultContract'] = next((x['name'] for x in uit['contracts'] if x['default']), '')
         uit['fullService'] = any(re.search(r'recurring', x['type'], re.I) and x['default'] for x in uit['contracts'])
     if b.get('opportunityId'):
-        uit['projectContract'] = contract_van_kans(int(b['opportunityId']))
+        uit['projectContract'] = (vast_van_kans(at, int(b['opportunityId']))['linked'] or {}).get('id')
     from .h_sdniveau import inrichting
     uit['rate'] = inrichting().get('tariefL2') or inrichting().get('tariefL1')
     return uit
@@ -180,15 +230,16 @@ def sa_contract_vast(c: Ctx, b: dict) -> dict:
     if not company:
         raise ApiFout('Kies de klant.')
     naam = str(b.get('name') or 'Vaste prijs').strip()
+    if b.get('opportunityId'):
+        al = vast_van_kans(at, int(b['opportunityId']))['linked']
+        if al:
+            raise ApiFout(f"Bij deze kans is al een vaste prijs vastgelegd ({al['name']}).")
     con = vast_contract(at, company, naam, float(b.get('amount') or 0), float(b.get('hours') or 0),
                         datetime.fromisoformat(str(b['start'])[:10]).replace(tzinfo=timezone.utc) if b.get('start') else None,
-                        int(b.get('months') or 3), str(b.get('description') or ''))
+                        int(b.get('months') or 3), str(b.get('description') or ''), kans=int(b['opportunityId']) if b.get('opportunityId') else None)
     project = None
     if b.get('opportunityId'):
         kid = int(b['opportunityId'])
-        k = _koppelingen(True)
-        k[str(kid)] = {'contractId': con['id'], 'at': datetime.now().isoformat(timespec='minutes')}
-        GEDEELD.schrijf_raw('sales-contracten', json.dumps(k, separators=(',', ':')))
         p = at.query('Projects', [{'op': 'eq', 'field': 'opportunityID', 'value': kid}], ['id', 'projectName'], 1)
         if p:
             at.req('PATCH', 'Projects', {'id': p[0]['id'], 'contractID': con['id']})

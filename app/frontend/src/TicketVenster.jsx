@@ -21,7 +21,7 @@ import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
 import { naast, openBedrijf } from './store.jsx';
-import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
+import { naarDatto, naarEdr, naarM365, useM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
@@ -61,13 +61,14 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
     window.addEventListener('jd-klok-boek', op);
     return () => window.removeEventListener('jd-klok-boek', op);
   }); // eslint-disable-line react-hooks/exhaustive-deps
+  // naam doorgeven aan het venster en de timer (elk venster opnieuw, ook na sluiten en weer openen)
+  useEffect(() => { if (onInfo && d?.ticket) onInfo({ number: d.ticket.number, title: d.ticket.title }); }, [d?.ticket?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) {
     return (
       <div className="tv"><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
         <div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Ticket openen..." />}</div></div>);
   }
   const t = d.ticket;
-  if (onInfo && t && TicketVenster._gemeld !== `${id}|${t.title}`) { TicketVenster._gemeld = `${id}|${t.title}`; setTimeout(() => onInfo({ number: t.number, title: t.title }), 0); }
   const tk = { ...t };   // vorm die de bestaande acties verwachten
   const wijzig = async (body, msg = 'Opslaan in Autotask...') => {
     const r = await act('sd.ticket.wijzig', { id: t.id, ...body }, { msg });
@@ -505,10 +506,9 @@ function LicentieKaart({ t, l, omg }) {
 // het e-maildomein van de contactpersoon), de contactpersoon in Microsoft 365 (direct de gebruiker) en apparaten uit de tickettekst in
 // Datto EDR / Datto RMM. Het ticket wordt eerst je actieve ticket: wat je daar doet komt met tijd op dit ticket.
 function Koppelingen({ t }) {
-  const [tenant, setTenant] = useState(undefined);
+  const tenant = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email || '' });   // klant en gebruiker bestaan? anders grijze knoppen
   const [edr, setEdr] = useState(null);
   useEffect(() => {
-    if (t.companyId != null) api('omg.tenant', { companyId: t.companyId }, { quiet: true }).then(setTenant).catch(() => setTenant({ tid: null }));
     api('edr.in_tekst', { text: `${t.title}\n${t.description || ''}` }, { quiet: true }).then(setEdr).catch(() => setEdr(null));
   }, [t.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const actief = () => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId });
@@ -518,11 +518,12 @@ function Koppelingen({ t }) {
   return (
     <Card title="Direct naar" icon={Link2}>
       <div className="tv-koppel">
-        <div className="hint" style={{ margin: 0 }}>Microsoft 365{tenant?.tid ? <> · gekoppeld aan <b>{tenant.name}</b></> : tenant ? ' · nog niet gekoppeld: de app zoekt op naam en e-maildomein' : ''}</div>
+        <div className="hint" style={{ margin: 0 }}>Microsoft 365{tenant === undefined ? ' · controleren...' : tenant.ok && tenant.name ? <> · <b>{tenant.name}</b></> : ''}</div>
         <div className="btns" style={{ margin: 0 }}>
-          <Btn s icon={Cloud} onClick={() => m365(null)} title={`Microsoft 365 van ${t.company} openen`}>{t.company}</Btn>
-          {mail && <Btn s v="p" icon={User} onClick={() => m365({ soort: 'user', q: mail })} title={`${mail} direct openen in Microsoft 365`}>{t.contact?.name || mail}</Btn>}
+          <Btn s icon={Cloud} disabled={!tenant?.ok} onClick={() => m365(null)} title={tenant?.ok ? `Microsoft 365 van ${t.company} openen` : tenant?.reason || 'Controleren...'}>{t.company}</Btn>
+          {mail && <Btn s v={tenant?.userOk ? 'p' : ''} icon={User} disabled={!tenant?.userOk} onClick={() => m365({ soort: 'user', q: mail })} title={tenant?.userOk ? `${mail} direct openen in Microsoft 365` : tenant?.reason || 'Controleren...'}>{t.contact?.name || mail}</Btn>}
         </div>
+        {tenant && tenant.reason && <div className="hint" style={{ margin: 0 }}>{tenant.reason}</div>}
         {!mail && t.contactId == null && <div className="hint" style={{ margin: 0 }}>Kies een contactpersoon om direct naar de gebruiker in Microsoft 365 te gaan.</div>}
         {apparaten.length > 0 && <>
           <div className="hint" style={{ margin: '6px 0 0' }}>Apparaat in dit ticket</div>
@@ -531,10 +532,10 @@ function Koppelingen({ t }) {
               <b style={{ fontSize: 13 }}>{a.hostname}</b>
               {a.isolated && <Chip k="r">geïsoleerd</Chip>}{a.alerts > 0 && <Chip k={a.worst === 'critical' || a.worst === 'high' ? 'r' : 'o'}>{a.alerts} open melding{a.alerts === 1 ? '' : 'en'}</Chip>}
               <Btn s icon={ShieldAlert} onClick={async () => { await actief(); naarEdr(a.hostname); }} title="Meldingen afhandelen en respons-acties (isoleren e.d.) in Datto EDR">Datto EDR</Btn>
-              <Btn s icon={Monitor} onClick={async () => { await actief(); naarDatto(a.hostname); }} title="Het apparaat in Datto RMM (meekijken, componenten)">Datto RMM</Btn>
+              <Btn s icon={Monitor} disabled={a.rmm === false} onClick={async () => { await actief(); naarDatto(a.hostname); }} title={a.rmm === false ? 'Dit apparaat staat niet in Datto RMM' : 'Het apparaat in Datto RMM (meekijken, componenten)'}>Datto RMM</Btn>
             </div>))}
         </>}
-        <div className="hint" style={{ margin: '4px 0 0', fontSize: 11.5 }}>Het ticket wordt je actieve ticket: wat je daar doet komt met tijd op dit ticket. Terug via het ticket bovenin.</div>
+        <div className="hint" style={{ margin: '4px 0 0', fontSize: 11.5 }}>De timer van dit ticket loopt door: wat je daar doet komt in dit ticket. Terug via de timer bovenin.</div>
       </div>
     </Card>);
 }

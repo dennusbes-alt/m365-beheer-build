@@ -1,7 +1,8 @@
 // Lichte hosts voor het ticket- en bedrijfsvenster: de vensters zelf (met alle acties) worden pas geladen als je er een opent,
 // zodat de app snel start. Openen: openTicket(id) / openBedrijf(id) (events 'jd-ticket' / 'jd-bedrijf').
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { klokActie, klokBijSluiten } from './Klok.jsx';
+import { act } from './api.js';
+import { actiefSleutel, klokActie, klokBijSluiten } from './Klok.jsx';
 import { AppWindow, BriefcaseBusiness, Building2, Copy, Maximize2, Minus, PanelLeft, PanelRight, Ticket, X } from 'lucide-react';
 import { Loading } from './ui.jsx';
 
@@ -188,6 +189,9 @@ export function TicketVensterHost() {
       }
     }
     if (vorig.current && vorig.current.key === key) vorig.current = null;
+    if (loopt.current && loopt.current.key === key) loopt.current = null;
+    // venster dicht = je werkt er niet meer aan: ook een koppeling ('hieraan werk ik') gaat eraf; een bewaarde timer blijft bovenin op pauze
+    if (k && actiefSleutel() === (k[0] === 'taak' ? `taak:${k[1]}` : String(k[1]))) act('tl.actief.set', { ticket: null }, { quiet: true, nobusy: true }).then(() => window.dispatchEvent(new CustomEvent('jd-actief', { detail: null })));
     const l = lijstRef.current;
     setLijst((x) => x.filter((y) => y.key !== key));
     setVolgorde((o) => o.filter((y) => y !== key));

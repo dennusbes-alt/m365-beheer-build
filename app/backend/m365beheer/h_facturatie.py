@@ -201,6 +201,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         return klanten.setdefault(cid, {'id': cid, 'name': r['bedrijven'].get(cid, f'Bedrijf {cid}'), 'lines': [], 'tickets': {}})
     klaar_t = r.get('klaarT')   # statussen 'afgerond' van tickets (alleen om 'ticket nog open' te tonen)
     open_t = lambda t: bool(t and klaar_t is not None and t.get('status') not in klaar_t)  # noqa: E731
+    from .h_tarieven import is_na_uren, na_uren_tarief
     for x in r['tijd']:
         if x['id'] in gedaan:
             continue
@@ -220,7 +221,8 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         cid = (t or {}).get('companyID') or (proj or {}).get('companyID')
         if not cid:
             continue
-        if not x.get('contractID') and t and not t.get('contractID') and cid in (r.get('gedekt') or set()):
+        na_uren = is_na_uren(x.get('summaryNotes'))   # after hours / emergency: buiten elk contract, eigen tarief
+        if not na_uren and not x.get('contractID') and t and not t.get('contractID') and cid in (r.get('gedekt') or set()):
             continue   # hele ticket zonder contract bij een Full Service-klant (vergeten): valt onder het contract, nooit factureren
         uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
         notities = re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500]
@@ -236,8 +238,10 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         rn = str(rol.get('name') or '')
         n = 'l1' if re.search(r'(level|niveau|tier)\s*(1|i|one|een)\b|\bl1\b', rn, re.I) else 'l2' if re.search(r'(level|niveau|tier)\s*(2|ii|two|twee)\b|\bl2\b', rn, re.I) else niveau(x.get('resourceID'))
         tarief = (inr['tariefL1'] if n in ('l1', 'l1lead') else inr['tariefL2'] if n == 'l2' else None) or float(rol.get('hourlyRate') or 0)
+        if na_uren:
+            tarief = na_uren_tarief()
         k = klant(cid)
-        k['lines'].append({'id': x['id'], 'date': str(x.get('dateWorked') or '')[:10], 'ticketId': x.get('ticketID'),
+        k['lines'].append({'id': x['id'], 'afterHours': na_uren, 'date': str(x.get('dateWorked') or '')[:10], 'ticketId': x.get('ticketID'),
                            'ref': (t or {}).get('ticketNumber') or ((proj or {}).get('projectName') or ''), 'title': (t or {}).get('title') or (taak or {}).get('title') or '',
                            'employee': r['mensen'].get(x.get('resourceID'), ''), 'level': 'L1' if n in ('l1', 'l1lead') else 'L2' if n == 'l2' else '',
                            'role': rol.get('name') or '', 'notes': notities, 'resourceId': x.get('resourceID'),

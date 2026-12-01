@@ -42,14 +42,18 @@ export function NiveauKeuze({ value, onChange, compact = false, uitleg = true })
     </span>);
 }
 
-// Buiten het contract (v2.79.4): bij een Full Service-klant valt tijd onder het contract (niet gefactureerd). Valt dit werk buiten de
-// contractafspraken, vink dit aan: de tijdregel krijgt in Autotask GEEN contract en wordt gefactureerd tegen het tarief van de rol
-// (Level 1 EUR 75 / Level 2 EUR 127,50); het ticket blijft op zijn contract.
-export function BuitenContract({ value, onChange, compact = false }) {
+// Binnen of buiten het contract (v2.80). Normaal = onder het contract van het ticket. Buiten het contract = wordt gefactureerd tegen het
+// tarief Level 1 / Level 2. After hours / emergency = eigen werktype in Autotask (valt buiten elk contract) en het after hours-tarief
+// (EUR 127,50, aanpasbaar in de inrichting). Waarde: false | true (buiten) | 'after'.
+export function BuitenContract({ value, onChange, compact = false, taak = false }) {
+  const n = useNiveau();
+  const w = value === 'after' ? 'after' : value ? 'buiten' : '';
+  const K = ({ k, v, l, t }) => <button type="button" className={(w === k ? 'on' : '') + (k ? ' let' : '')} onClick={() => onChange(v)} title={t}>{l}</button>;
   return (
-    <label className={`chk buitencontract${value ? ' aan' : ''}`} style={{ margin: compact ? 0 : '8px 0 0' }}
-      title="Alleen voor werk dat buiten de contractafspraken valt: bij Full Service-klanten wordt deze tijd dan wel gefactureerd (tarief Level 1 / Level 2). Bij klanten zonder Full Service verandert er niets.">
-      <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
-      <span>{compact ? 'buiten contract (factureren)' : 'Buiten het contract: dit werk valt niet onder de afspraken en wordt gefactureerd (ook bij Full Service)'}</span>
-    </label>);
+    <span className={`niv werk${compact ? ' k' : ''}`} style={compact ? undefined : { marginTop: 8, display: 'inline-flex' }}>
+      {!compact && <span className="hint" style={{ margin: 0 }}>Soort werk</span>}
+      <K k="" v={false} l="Normaal" t="Valt onder het contract van het ticket (bij uurtje factuurtje: gewoon gefactureerd)" />
+      {!taak && <K k="buiten" v l="Buiten contract" t="Werk dat niet onder de contractafspraken valt: wordt gefactureerd, ook bij Full Service (tarief Level 1 / Level 2)" />}
+      <K k="after" v="after" l={`After hours / emergency${eur(n?.rateAfter || 127.5)}`} t="Buiten kantoortijd of spoed: valt altijd buiten het contract en wordt gefactureerd tegen het after hours-tarief" />
+    </span>);
 }

@@ -33,7 +33,8 @@ STANDAARD = {
     'l1': [], 'l1Leads': [], 'l2': [], 'approvers': [],
     'l2Keuze': [],                          # Level 1 (standaard EUR 75) die ook als Level 2 mag boeken (EUR 127,50)
     'l2Rollen': [],                         # rollen (id) van Level 2-collega's zonder eigen resource (werken via een gedeelde resource)
-    'tariefL1': 75.0, 'tariefL2': 127.5,    # uurtarief ex btw (afspraak Justdata): Level 1 support EUR 75, Level 2 support EUR 127,50
+    'tariefL1': 75.0, 'tariefL2': 127.5, 'tariefAfter': 127.5,   # after = after hours / emergency, buiten contract
+       # uurtarief ex btw (afspraak Justdata): Level 1 support EUR 75, Level 2 support EUR 127,50
     'doelL1': 85,                           # % tickets afgehandeld door L1 (doel 80-90%)
     'triageMin': 15,                        # nieuw ticket moet binnen zoveel minuten opgepakt zijn
     'escalatieMax': 15,                     # % escalaties naar L2
@@ -88,7 +89,7 @@ def inrichting() -> dict:
     except ValueError:
         d = {}
     uit = {**STANDAARD, **d}
-    for k in ('tariefL1', 'tariefL2'):   # niet (meer) ingevuld: de afgesproken tarieven
+    for k in ('tariefL1', 'tariefL2', 'tariefAfter'):   # niet (meer) ingevuld: de afgesproken tarieven
         if uit.get(k) in (None, '', 0):
             uit[k] = STANDAARD[k]
     for k in ('l1', 'l1Leads', 'l2', 'approvers', 'l2Keuze', 'l2Rollen'):
@@ -214,7 +215,7 @@ def sd_inrichting_set(c: Ctx, b: dict) -> dict:
     eis_beheerder(c)
     s = b.get('settings') or {}
     nieuw = {k: s.get(k, STANDAARD[k]) for k in STANDAARD}
-    for k in ('tariefL1', 'tariefL2'):
+    for k in ('tariefL1', 'tariefL2', 'tariefAfter'):
         nieuw[k] = float(nieuw[k]) if nieuw[k] not in (None, '') else None
     for k in ('doelL1', 'triageMin', 'escalatieMax'):
         nieuw[k] = int(nieuw[k] or STANDAARD[k])

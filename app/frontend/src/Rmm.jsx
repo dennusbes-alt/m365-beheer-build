@@ -5,10 +5,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
+import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
-import { naarM365 } from './koppelingen.js';
+import { naarM365, useM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
+import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -69,8 +71,10 @@ function SessieBoeken({ r, close }) {
   const [tekst, setTekst] = useState('');
   const [sluit, setSluit] = useState('');
   const [oplossing, setOplossing] = useState('');
+  const [buiten, setBuiten] = useState(false);
+  const [niveau, setNiveau] = useState('');
   const boek = async () => {
-    const x = await act('rmm.sessie.boek', { id: s.id, description: tekst.trim(), close: sluit, resolution: oplossing.trim(), ...(wanneer.eerder && wanneer.begin ? { start: wanneer.begin, minutes: +wanneer.min || null } : {}) }, { msg: 'Tijd boeken in Autotask...' });
+    const x = await act('rmm.sessie.boek', { id: s.id, description: tekst.trim(), close: sluit, resolution: oplossing.trim(), outside: buiten, niveau: niveau || null, ...(wanneer.eerder && wanneer.begin ? { start: wanneer.begin, minutes: +wanneer.min || null } : {}) }, { msg: 'Tijd boeken in Autotask...' });
     if (x) { toast(`${x.minutes} minuten geboekt op ticket ${s.ticketNumber}${x.closed ? ' en het ticket is afgerond' : '; het ticket blijft open'}.`, 'g'); close(true); }
   };
   return (
@@ -82,6 +86,7 @@ function SessieBoeken({ r, close }) {
       <label className="f">Wanneer</label>
       <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={wanneer} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
         {wanneer.eerder && <><input type="number" min={15} step={15} value={wanneer.min} onChange={(e) => setWanneer((o) => ({ ...o, min: e.target.value }))} style={{ width: 80 }} /><span className="hint" style={{ margin: 0 }}>minuten</span></>}</div>
+      <div style={{ margin: '8px 0', display: 'flex', gap: 14, flexWrap: 'wrap' }}><NiveauKeuze value={niveau} onChange={setNiveau} /><BuitenContract value={buiten} onChange={setBuiten} compact /></div>
       <textarea rows={5} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. Outlook-profiel opnieuw aangemaakt en gecontroleerd met de gebruiker." />
       <label className="f">Mag het ticket worden afgesloten?</label>
       <div className="btns">
@@ -190,27 +195,19 @@ function TicketKiezen({ d, close }) {
 
 // ---------------------------------------------------------------- meekijken vanuit een ticket: eerst het apparaat
 export async function meekijkenTicket(t) {
-  const dev = await openModal((close) => <ApparaatKiezen t={t} close={close} />, { wide: true });
+  const dev = await openModal((close) => <ApparaatKiezen t={t} close={close} />, { xl: true });
   if (dev) await start(dev, t);
 }
 
 function ApparaatKiezen({ t, close }) {
-  const [q, setQ] = useState('');
-  const [d, setD] = useState(null);
-  useEffect(() => {
-    const x = setTimeout(() => api('rmm.apparaten', { q, company: t.company }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] })), q ? 300 : 0);
-    return () => clearTimeout(x);
-  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [x, setX] = useState(null);
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><MonitorPlay size={18} />Meekijken voor ticket {t.number}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Zoek de computer op naam of op de ingelogde gebruiker.</div>
-      <SearchBox value={q} onChange={setQ} placeholder="Computernaam of gebruiker..." autoFocus />
-      {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : d.configured === false ? <Msg kind="warn">Datto RMM is nog niet gekoppeld (app-beheerder: Servicedesk &gt; Instellingen).</Msg> : <>
-        {d.error && <Msg kind="warn">{d.error}</Msg>}
-        <ApparaatLijst lijst={d.devices} onKies={close} />
-      </>}
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
+      <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Kies de computer; de timer van het ticket loopt mee.</div>
+      <ApparaatKiezer companyId={t.companyId ?? null} company={t.company} value={x} onChange={setX} onKies={close} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!x} onClick={() => close(x)}><MonitorPlay size={15} /> {x ? `Meekijken op ${x.name}` : 'Meekijken'}{x && !x.online ? ' (offline)' : ''}</button></div>
     </>);
 }
 
@@ -259,6 +256,13 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
         })}
       </div>
     </>);
+}
+
+// Alleen bruikbaar als de klant en het apparaat in Microsoft 365 staan; anders grijs met de reden
+function IntuneKnop({ x, bedrijf }) {
+  const m = useM365({ companyId: bedrijf?.id, company: bedrijf?.name || x.site, device: x.name });
+  return <Btn icon={MonitorSmartphone} disabled={!m?.deviceOk} onClick={() => naarM365({ companyId: bedrijf?.id, company: bedrijf?.name || x.site, view: 'apparaten', zoek: { soort: 'device', q: x.name } })}
+    title={m?.deviceOk ? 'Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot' : m?.reason || 'Controleren...'}>In Intune</Btn>;
 }
 
 // ---------------------------------------------------------------- tabblad Servicedesk > Apparaten
@@ -316,8 +320,7 @@ export function Apparaten() {
             </div>
             <div className="btns" style={{ marginTop: 12 }}>
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
-              {det && <Btn icon={MonitorSmartphone} onClick={() => naarM365({ companyId: det.company?.id, company: det.company?.name || x.site, view: 'apparaten', zoek: { soort: 'device', q: x.name } })}
-                title="Hetzelfde apparaat in Intune (Microsoft 365): BitLocker, compliance, wissen, Autopilot">In Intune</Btn>}
+              {det && <IntuneKnop x={x} bedrijf={det.company} />}
               {det?.company && <Btn icon={Building2} {...naast('bedrijf', det.company.id)} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
               <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}

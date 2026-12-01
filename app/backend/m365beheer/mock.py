@@ -3063,3 +3063,68 @@ def _fa_nul_filter(van, tot):
 
 _HFA.ophalen = _fa_nul_filter
 
+
+# ---------- v2.80: templates, licenties van de klant, Microsoft 365-controle, contractkopie (testmodus) ----------
+from . import h_projecttemplates as _HPT  # noqa: E402
+_TPL: list = [{'id': 60, 'name': 'Beveiliging op orde', 'description': 'Eigen template (testmodus)'}]
+
+
+def _tpl_lijst(c, b):
+    std = [next((t for t in _TPL if t['name'] == n), {'id': f'std:{k}', 'name': n, 'std': True, 'description': ''}) for k, n in _HPT.NAMEN.items()]
+    return {'templates': std + [t for t in _TPL if t not in std], 'canEdit': True,
+            'standard': [{'key': k, 'name': n, 'phases': len(_HPT.inhoud(k)), 'tasks': sum(len(f['tasks']) for f in _HPT.inhoud(k)),
+                          'hours': sum(t['hours'] for f in _HPT.inhoud(k) for t in f['tasks'])} for k, n in _HPT.NAMEN.items()]}
+
+
+API['pr.template.lijst'] = _tpl_lijst
+API['pr.templates'] = lambda c, b: {**_tpl_lijst(c, b), 'people': [{'id': k, 'name': v} for k, v in _SD_MENSEN.items()], 'fixedContract': b.get('opportunityId') == 401,
+                                    'fixed': {'linked': {'id': 1, 'name': 'Vaste prijs - Migratie', 'amount': 2500} if b.get('opportunityId') == 401 else None,
+                                              'others': [{'id': 2, 'name': 'Vaste prijs - Firewall', 'amount': 900}]}}
+
+
+def _tpl_maak(c, naam, niveau=None):
+    r = _pr_nieuw(c, {'name': naam, 'companyId': 0, 'start': '2026-12-01', 'end': '2027-01-15'})
+    fasen = _HPT.inhoud(niveau) if niveau else []
+    for i, f in enumerate(fasen):
+        fid = 1000 + r['id'] * 20 + i
+        _PR_FASEN.append({'id': fid, 'p': r['id'], 'title': f['title'], 'end': '2026-12-20'})
+        for t in f['tasks']:
+            _PR_TAKEN.append({'id': 50000 + len(_PR_TAKEN), 'p': r['id'], 'title': t['title'], 'phaseId': fid, 'statusId': 1, 'assignedId': None, 'estimated': t['hours'], 'worked': 0, 'end': '2026-12-20'})
+    _TPL.append({'id': r['id'], 'name': naam, 'description': ''})
+    return {'id': r['id'], 'name': naam, 'phases': len(fasen), 'tasks': sum(len(f['tasks']) for f in fasen), 'errors': []}
+
+
+def _tpl_std(c, b):
+    l = [_tpl_maak(c, _HPT.NAMEN[k], k) for k in (b.get('keys') or _HPT.VOLGORDE) if not any(t['name'] == _HPT.NAMEN[k] for t in _TPL)]
+    return {'results': l, 'created': len(l), 'errors': []}
+
+
+API['pr.template.standaard'] = _tpl_std
+API['pr.template.nieuw'] = lambda c, b: _tpl_maak(c, b['name'], str(b.get('van'))[4:] if str(b.get('van')).startswith('std:') else None)
+_BP = {'product': 'Microsoft 365 Business Premium', 'productId': 'bp', 'termLabel': '', 'total': 10, 'used': 9, 'free': 1, 'source': 'pax8'}
+API['lic.klant'] = lambda c, b: {'licenses': [
+    {**_BP, 'key': 'a', 'term': 'year', 'short': 'maand-jaar', 'qty': 8, 'end': '2027-03-12', 'serviceId': 611, 'pending': 0},
+    {**_BP, 'key': 'b', 'term': 'month', 'short': 'maand-maand', 'qty': 2, 'end': '', 'serviceId': 612, 'pending': 1},
+    {'key': 'ms', 'source': 'microsoft', 'product': 'Exchange Online (Plan 1)', 'productId': '', 'term': '', 'short': '', 'termLabel': '', 'qty': 3, 'end': '2027-01-01', 'serviceId': None,
+     'total': 3, 'used': 3, 'free': 0, 'pending': 0}], 'messages': [], 'at': time.strftime('%H:%M'), 'microsoft': True, 'pax8': True}
+
+
+def _m365_mock(c, b):
+    if 'Wit' in str(b.get('company')):
+        return {'tid': None, 'reason': f"{b['company']} staat niet in Microsoft 365 beheer (geen GDAP-relatie), of is nog niet gekoppeld."}
+    weg = 'pieter' in str(b.get('email'))
+    return {'tid': b.get('tid') or next((k['id'] for k in (c.staat.klanten or []) if not k.get('own')), 't1'), 'name': 'Bakkerij De Korenaar', 'access': True,
+            'user': None if not b.get('email') else not weg, 'device': True, 'reason': f"{b['email']} bestaat niet (meer) in Microsoft 365 van Bakkerij De Korenaar." if weg else ''}
+
+
+API['omg.m365'] = _m365_mock
+API['bd.contract.kopie.info'] = lambda c, b: {
+    'contract': {'id': 1, 'companyId': 101, 'type': 'Recurring Service', 'default': True, 'contractName': 'Full Service - Bakkerij De Korenaar', 'startDate': '2025-12-01', 'endDate': '2026-11-30', 'setupFee': 500},
+    'services': [{'id': 1, 'itemId': 62, 'kind': 'bundle', 'name': 'Extra Veilig', 'price': 55.5, 'units': 12, 'text': ''},
+                 {'id': 2, 'itemId': 611, 'kind': 'service', 'name': 'Microsoft 365 Business Premium (maand-jaar)', 'price': 21.65, 'units': 12, 'text': 'Licentie'},
+                 {'id': 3, 'itemId': 612, 'kind': 'service', 'name': 'EasyDMARC - extra domein', 'price': 19.5, 'units': 0, 'text': ''}],
+    'others': [{'key': 'ContractExclusionBillingCodes', 'label': 'Uitgesloten werktypen (bijv. after hours / emergency)', 'count': 2}], 'milestones': [], 'blocks': [], 'months': 12,
+    'start': '2026-12-01', 'end': '2027-11-30', 'expired': True, 'otherDefault': '', 'canEdit': True}
+API['bd.contract.kopie'] = lambda c, b: {'id': 9, 'name': b['name'], 'done': [f"{x['qty']}x {x['name']}" for x in b['items']], 'errors': [],
+                                         'wasDefault': ['Full Service - Bakkerij De Korenaar'] if b['default'] else []}
+

@@ -105,6 +105,14 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
     if b.get('serviceId'):   # gekozen uit de Pax8-licenties: product, termijn en de Autotask-dienst liggen vast
         o.update(serviceId=int(b['serviceId']), productId=str(b.get('productId') or ''), term=str(b.get('term') or ''),
                  termLabel=str(b.get('termLabel') or '')[:80])
+    ab = b.get('subscription')
+    if isinstance(ab, dict) and qty < 0:   # opzeggen: precies dit abonnement (voor wie het in Pax8 doet)
+        o['subscription'] = {k_: ab.get(k_) for k_ in ('key', 'source', 'qty', 'used', 'free', 'end')}
+        if not o.get('productId') and ab.get('productId'):
+            o.update(productId=str(ab['productId']), term=str(ab.get('term') or ''), termLabel=str(ab.get('termLabel') or '')[:80])
+        info = [f"nu {ab.get('qty')} stuks"] + ([f"{ab.get('used')} in gebruik, {ab.get('free')} vrij"] if ab.get('used') is not None else []) \
+            + ([f"loopt tot {'-'.join(reversed(str(ab['end'])[:10].split('-')))}"] if ab.get('end') else [])
+        o['note'] = (o['note'] + (' · ' if o['note'] else '') + f"Abonnement: {str(ab.get('termLabel') or 'vorm onbekend')} ({', '.join(info)}).")[:500]
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
         o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
@@ -125,6 +133,108 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
             wacht_fout = str(e)
     c.L(f"Licentie aangevraagd: {qty:+d} {product} ({o['company']}).")
     return {'request': o, 'waitError': wacht_fout}
+
+
+_STOP = {'microsoft', 'new', 'commerce', 'experience', 'nce', 'the', 'voor', 'for', 'per', 'annual', 'monthly', 'maand', 'jaar', 'subscription', 'abonnement', 'license', 'licentie',
+         'corporate', 'csp', 'legacy', 'commercial'}
+
+
+def _kern(naam: str) -> frozenset:
+    """Betekenisvolle woorden van een licentienaam, zodat Pax8- en Microsoft-namen te vergelijken zijn ('Plan 1' = 'P1', zonder [..])."""
+    t = re.sub(r'\[[^\]]*\]', ' ', str(naam or '').lower()).replace('(', ' ').replace(')', ' ')
+    t = re.sub(r'\bplan\s*(\d)', r'p\1', t)
+    t = re.sub(r'\boffice 365\b|\bmicrosoft 365\b|\bm365\b|\bo365\b', ' ', t)
+    return frozenset(w for w in re.findall(r'[a-z0-9+]+', t) if w not in _STOP)
+
+
+def _ms_licenties(staat, tid: str) -> dict:
+    from .common import _licenties_ophalen
+    from .h_omgevingen import graph_stil
+    g = graph_stil(staat, tid)
+    skus = [x for x in _licenties_ophalen(g) if x['total'] > 0 and x['total'] < 10000]   # gratis/proef met duizenden plekken niet
+    try:
+        subs = g.all('/directory/subscriptions')
+    except Exception as e:  # noqa: BLE001 - alleen de abonnementsdata ontbreken dan
+        log.info('Abonnementen van Microsoft: %s', str(e)[:120])
+        subs = []
+    return {'skus': skus, 'subs': subs}
+
+
+@api('lic.klant')
+def lic_klant(c: Ctx, b: dict) -> dict:
+    """{companyId, company, email?, fresh?}: de licenties die deze klant nu echt heeft, om te kunnen opzeggen zonder Pax8: per abonnement de
+    vorm (maand-maand / maand-jaar / jaar-jaar), aantal, looptijd en hoeveel er in Microsoft 365 in gebruik en vrij zijn."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import h_pax8 as P
+    from .h_omgevingen import tenant_van
+    _zet_auth(c)
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies de klant.')
+    cid, naam = int(b['companyId']), str(b.get('company') or '')
+    meld = []
+
+    def pax8():
+        if not P._sleutels():
+            return None
+        p8 = P.pax8_bedrijf(cid, naam)
+        return P.abonnementen(p8['id'], bool(b.get('fresh'))) if p8 else None
+    k = tenant_van(c.staat, cid, naam, str(b.get('email') or ''))
+
+    def ms():
+        return _ms_licenties(c.staat, k['id']) if k and k.get('access') is not False else None
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fp, fm = ex.submit(pax8), ex.submit(ms)
+        try:
+            p8 = fp.result()
+        except Exception as e:  # noqa: BLE001
+            p8 = None
+            log.info('Licenties bij klant (Pax8): %s', e)
+        try:
+            m = fm.result()
+        except Exception as e:  # noqa: BLE001
+            m = None
+            log.info('Licenties bij klant (Microsoft): %s', e)
+    skus = (m or {}).get('skus') or []
+    per_kern = {_kern(x['name']): x for x in skus}
+    open_ = {}   # al aangevraagde opzeggingen die nog niet verwerkt zijn
+    for x in open_aanvragen():
+        if x.get('companyId') == cid and (x.get('qty') or 0) < 0:
+            sl = (str(x.get('productId') or ''), str(x.get('term') or ''))
+            open_[sl] = open_.get(sl, 0) - x['qty']
+    diensten = {}
+    try:
+        for sid, w in P._koppeling()['services'].items():
+            diensten.setdefault((w['productId'], w['term']), int(sid))
+    except Exception:  # noqa: BLE001
+        pass
+    rijen, gebruikt = [], set()
+    for x in p8 or []:
+        if x['qty'] <= 0:
+            continue
+        sku = per_kern.get(_kern(x['product']))
+        if sku:
+            gebruikt.add(sku['id'])
+        rijen.append({'key': str(x['id']), 'source': 'pax8', 'product': re.sub(r'\s*\[[^\]]*\]', '', x['product']).strip(), 'productId': x['productId'], 'term': x['term'], 'short': P.KORT.get(x['term'], ''),
+                      'termLabel': x['termLabel'], 'qty': x['qty'], 'end': x['end'], 'serviceId': diensten.get((x['productId'], x['term'])),
+                      'total': sku['total'] if sku else None, 'used': sku['used'] if sku else None, 'free': sku['free'] if sku else None,
+                      'pending': open_.get((str(x['productId']), x['term']), 0)})
+    for sku in skus:   # wel in Microsoft 365, niet gevonden in Pax8
+        if sku['id'] in gebruikt or sku['total'] <= 0:
+            continue
+        subs = [z for z in (m or {}).get('subs') or [] if z.get('skuId') == sku['id'] and not z.get('isTrial') and str(z.get('status') or '') in ('Enabled', 'Warning')]
+        if (m or {}).get('subs') and not subs:
+            continue   # gratis of proef: niets op te zeggen
+        eind = min((str(z.get('nextLifecycleDateTime') or '')[:10] for z in subs if z.get('nextLifecycleDateTime')), default='')
+        rijen.append({'key': f"ms:{sku['id']}", 'source': 'microsoft', 'product': sku['name'], 'productId': '', 'term': '', 'short': '', 'termLabel': '', 'qty': sku['total'], 'end': eind,
+                      'serviceId': None, 'total': sku['total'], 'used': sku['used'], 'free': sku['free'], 'pending': 0})
+    if p8 is None:
+        meld.append('Pax8 is voor deze klant niet te lezen: de vorm (maand of jaar) staat er daarom niet bij; de directie ziet die bij het opzeggen.' if P._sleutels() else 'Pax8 is niet gekoppeld.')
+    if not k:
+        meld.append('Deze klant staat niet in Microsoft 365 beheer: in gebruik en vrij zijn niet te zien.')
+    elif m is None:
+        meld.append(f"Microsoft 365 van {k.get('name') or naam} is nu niet te lezen: in gebruik en vrij zijn niet te zien.")
+    rijen.sort(key=lambda x: (x['product'].lower(), x['term']))
+    return {'licenses': rijen, 'messages': meld, 'at': datetime.now().strftime('%H:%M'), 'microsoft': m is not None, 'pax8': p8 is not None}
 
 
 def voor_tickets() -> dict:

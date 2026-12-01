@@ -184,6 +184,8 @@ def rmm_siteapparaten(c: Ctx, b: dict) -> dict:
     from . import h_rmm as R
     _zet_auth(c)
     company, naam = b.get('companyId'), str(b.get('companyName') or '')
+    if not R._sleutels():
+        return {'configured': False, 'devices': []}
     lijst = R._apparaten(bool(b.get('fresh')))
     gekoppeld = []
     for d in lijst:
@@ -197,8 +199,8 @@ def rmm_siteapparaten(c: Ctx, b: dict) -> dict:
         gekoppeld = [d for d in lijst if R.zelfde_naam(naam, d['site'])]
     gekoppeld.sort(key=lambda d: (not re.search(r'server', str(d.get('type') or '') + str(d.get('os') or ''), re.I) if b.get('servers') else False,
                                   not d['online'], d['name'].lower()))
-    return {'devices': [{'uid': d['uid'], 'name': d['name'], 'site': d['site'], 'os': d['os'], 'online': d['online'], 'user': d['user'],
-                         'type': d.get('type') or '', 'lastSeen': R._laatst(d['lastSeen'])} for d in gekoppeld[:400]]}
+    return {'devices': [{k: d.get(k) for k in ('uid', 'name', 'site', 'siteUid', 'os', 'online', 'user', 'ip', 'extIp', 'av', 'avStatus', 'patch', 'reboot', 'description', 'domain', 'portal')}
+                        | {'type': d.get('type') or '', 'lastSeen': R._laatst(d['lastSeen'])} for d in gekoppeld[:2000]]}
 
 
 # ---------------------------------------------------------------- jobs
@@ -552,6 +554,85 @@ def omg_tenant(c: Ctx, b: dict) -> dict:
         if k.get('companyId') is not None and int(k['companyId']) == int(cid):
             return {'tid': tid, 'name': k.get('tenant') or k.get('name') or ''}
     return {'tid': None}
+
+
+def tenant_van(staat, company_id=None, naam: str = '', email: str = '', tid: str = '') -> dict | None:
+    """Microsoft 365-klant (uit het klantenoverzicht) bij een Autotask-bedrijf: koppeling, anders unieke naam, anders e-maildomein."""
+    from . import h_autotask as A
+    from .h_rmm import zelfde_naam
+    klanten = [k for k in (getattr(staat, 'klanten', None) or [])]
+    per_id = {k['id']: k for k in klanten}
+    if tid:
+        return per_id.get(tid)
+    if company_id not in (None, ''):
+        for t, k in A._klanten().items():
+            if k.get('companyId') is not None and int(k['companyId']) == int(company_id):
+                if t in per_id:
+                    return per_id[t]
+    if naam:
+        l = [k for k in klanten if zelfde_naam(naam, k.get('name') or '')]
+        if len(l) == 1:
+            return l[0]
+    if '@' in (email or ''):
+        dom = email.split('@')[1].lower()
+        l = [k for k in klanten if not k.get('own') and str(k.get('domain') or '').lower() == dom]
+        if len(l) == 1:
+            return l[0]
+    return None
+
+
+def graph_stil(staat, tid: str):
+    """Graph bij een klant zonder ooit een browserlogin te openen (achtergrondcontrole)."""
+    from .clients import Graph
+    return Graph(lambda: staat.auth.token(tid, 'graph', interactief=False))
+
+
+_M365: dict = {}
+
+
+@api('omg.m365')
+def omg_m365(c: Ctx, b: dict) -> dict:
+    """{companyId?, company?, email?, device?, tid?}: kan de app hier naartoe? Voor knoppen die anders een foutmelding zouden geven:
+    tenant (gevonden), access, user/device (True/False/None = niet te controleren) en de reden in gewone taal. 10 min onthouden."""
+    _zet_auth(c)
+    if not (getattr(c.staat, 'klanten', None) or []):
+        return {'tid': None, 'loading': True, 'reason': 'Het klantenoverzicht van Microsoft 365 wordt nog opgehaald.'}
+    mail, dev = str(b.get('email') or '').strip().lower(), str(b.get('device') or '').strip()
+    k = tenant_van(c.staat, b.get('companyId'), str(b.get('company') or ''), mail, str(b.get('tid') or ''))
+    naam = str(b.get('company') or 'Dit bedrijf')
+    if not k:
+        return {'tid': None, 'reason': f'{naam} staat niet in Microsoft 365 beheer (geen GDAP-relatie), of is nog niet gekoppeld.'}
+    uit = {'tid': k['id'], 'name': k.get('name') or '', 'access': k.get('access') is not False, 'user': None, 'device': None, 'reason': ''}
+    if k.get('access') is False:
+        uit['reason'] = f"Geen toegang tot Microsoft 365 van {uit['name']} (GDAP)."
+        return uit
+    if not mail and not dev:
+        return uit
+    sl = (k['id'], mail, dev.lower())
+    item = _M365.get(sl)
+    if item and time.time() - item[0] < 600 and not b.get('fresh'):
+        return {**uit, **item[1]}
+    extra: dict = {}
+    from urllib.parse import quote
+    try:
+        g = graph_stil(c.staat, k['id'])
+        if mail:
+            q = mail.replace("'", "''")
+            r = g.get(f"/users?$filter={quote(f"userPrincipalName eq '{q}' or mail eq '{q}' or proxyAddresses/any(p:p eq 'smtp:{q}')")}&$select=id,userPrincipalName&$top=1")
+            extra['user'] = bool((r or {}).get('value'))
+            if not extra['user']:
+                extra['reason'] = f"{mail} bestaat niet (meer) in Microsoft 365 van {uit['name']}."
+        if dev:
+            q = dev.replace("'", "''")
+            r = g.get(f"/devices?$filter={quote(f"displayName eq '{q}'")}&$select=id&$top=1")
+            extra['device'] = bool((r or {}).get('value'))
+            if not extra['device']:
+                extra['reason'] = f"{dev} staat niet in Microsoft 365 van {uit['name']}."
+        _M365[sl] = (time.time(), extra)
+    except Exception as e:  # noqa: BLE001 - niet te controleren: de knop blijft gewoon bruikbaar
+        log.info('Microsoft 365-controle %s: %s', uit['name'], str(e)[:160])
+        _M365[sl] = (time.time() - 540, {})   # over een minuut opnieuw proberen
+    return {**uit, **extra}
 
 
 # ---------------------------------------------------------------- willekeurig component uitvoeren, computers hernoemen

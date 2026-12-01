@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
+import json
 import logging
 import re
 import time
@@ -18,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout
 from .context import Ctx, api
-from .h_backup import _zet_auth
+from .h_backup import GEDEELD, _zet_auth
 from .rechten import is_beheerder, is_sales, mag_sales_invoeren
 
 log = logging.getLogger('m365beheer')
@@ -105,7 +106,8 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
         f_o = ex.submit(at.query, 'Opportunities', [{'op': 'eq', 'field': 'status', 'value': st['active']}], velden, 1000) if st['active'] is not None else None
         f_w = ex.submit(at.query, 'Opportunities', [{'op': 'in', 'field': 'status', 'value': sorted(st['wonAll'])}, {'op': 'gte', 'field': 'closedDate', 'value': jaar}],
                         velden, 1000) if st['wonAll'] else None
-        alle = (f_o.result() if f_o else []) + (f_w.result() if f_w else [])
+        weg = _verborgen()
+        alle = [o for o in (f_o.result() if f_o else []) + (f_w.result() if f_w else []) if o['id'] not in weg]
         f_p = ex.submit(at.query, 'Projects', [{'op': 'in', 'field': 'opportunityID', 'value': [o['id'] for o in alle]}],
                         ['id', 'projectName', 'opportunityID', 'projectNumber'], 1000) if alle else None
         f_b = ex.submit(_in, at, 'Companies', {o.get('companyID') for o in alle}, ['id', 'companyName'])
@@ -223,10 +225,21 @@ def sa_verloren(c: Ctx, b: dict) -> dict:
     return {'cleaned': opgeruimd, 'kept': niet}
 
 
+def _verborgen(vers: bool = False) -> set:
+    try:
+        return {int(x) for x in json.loads(GEDEELD.lees_raw('sales-verborgen', 0 if vers else 60) or '[]')}
+    except (ValueError, TypeError):
+        return set()
+
+
+def _verberg(ids: list[int]) -> None:
+    GEDEELD.schrijf_raw('sales-verborgen', json.dumps(sorted(_verborgen(True) | set(ids))[-3000:]))
+
+
 @api('sa.status')
 def sa_status(c: Ctx, b: dict) -> dict:
     """Meerdere kansen tegelijk: definitief, verloren of verwijderen. Autotask kan kansen niet verwijderen via de API:
-    'verwijderen' zet de status op Inactive (de kans verdwijnt uit het overzicht)."""
+    'verwijderen' zet de status op Inactive (of, als Autotask die niet kent, op verloren) en verbergt de kans in de app."""
     from . import h_autotask as A
     _zet_auth(c)
     _eis_status(c)
@@ -242,8 +255,8 @@ def sa_status(c: Ctx, b: dict) -> dict:
     else:
         if wat == 'delete':
             waarde = _waarde(_pl(at, 'status'), re.compile(r'inactive|inactief|niet actief', re.I))
-            if waarde is None:
-                raise ApiFout("Autotask kent geen status 'Inactive' om de kans te verwijderen.")
+            if waarde is None and st['lost']:   # Autotask kent geen Inactive voor kansen: op verloren (zonder opruimen) en in de app verborgen
+                waarde = min(st['lost'])
         elif wat == 'lost':
             if not st['lost']:
                 raise ApiFout("Autotask kent geen status 'Lost'.")
@@ -252,10 +265,17 @@ def sa_status(c: Ctx, b: dict) -> dict:
             raise ApiFout('Onbekende actie.')
         fouten = []
         for kid in ids:
+            if wat == 'delete' and waarde is None:
+                break
             try:
-                at.req('PATCH', 'Opportunities', {'id': kid, 'status': waarde})
+                at.req('PATCH', 'Opportunities', {'id': kid, 'status': waarde, **({'probability': 0} if wat == 'delete' else {})})
             except ApiFout as e:
+                if wat == 'delete':   # verwijderen lukt altijd: wat Autotask niet wijzigt, verbergt de app
+                    log.info('Kans %s verwijderen in Autotask: %s', kid, e)
+                    continue
                 fouten.append(str(e)[:150])
+        if wat == 'delete':
+            _verberg(ids)
         if fouten:
             _CACHE.clear()
             raise ApiFout('; '.join(fouten[:3]))
@@ -263,7 +283,7 @@ def sa_status(c: Ctx, b: dict) -> dict:
     if wat == 'lost' and b.get('cleanup', True):
         opgeruimd, niet = _opruimen_na_verlies(c, at, ids, st)
     _CACHE.clear()
-    c.L(f"{len(ids)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd (inactief)'}."
+    c.L(f"{len(ids)} saleskans(en): {'definitief' if wat == 'final' else 'verloren' if wat == 'lost' else 'verwijderd'}."
         + (f" Opgeruimd: {'; '.join(opgeruimd)}." if opgeruimd else ''))
     return {'ok': len(ids), 'cleaned': opgeruimd, 'kept': niet}
 
@@ -283,7 +303,7 @@ def _opruimen_na_verlies(c: Ctx, at, ids: list[int], st: dict) -> tuple[list[str
                 continue
             weg = set(st.get('lost') or []) | {getal(p.get('value')) for p in _pl(at, 'status') if re.search(r'inactive|inactief', str(p.get('label') or ''), re.I)}
             andere = [k for k in at.query('Opportunities', [{'op': 'eq', 'field': 'companyID', 'value': int(cid)}], ['id', 'status'], 100)
-                      if k['id'] not in ids and getal(k.get('status')) not in weg]
+                      if k['id'] not in ids and k['id'] not in _verborgen() and getal(k.get('status')) not in weg]
             contracten = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': int(cid)}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 5)
             if andere or contracten:
                 bewaard.append(f"{naam} blijft actief ({'andere kansen' if andere else 'heeft een actief contract'})")

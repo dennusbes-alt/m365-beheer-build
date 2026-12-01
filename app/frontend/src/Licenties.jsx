@@ -61,15 +61,102 @@ const licKlaar = (v) => !!(v.serviceId || (v.product || '').trim());
 const licVelden = (v) => ({ product: (v.product || '').trim(), ...(v.serviceId ? { serviceId: v.serviceId, productId: v.productId, term: v.term, termLabel: v.termLabel } : {}) });
 export { licKlaar, licVelden };
 
+const dmj = (d) => String(d || '').slice(0, 10).split('-').reverse().join('-');
+
+// Opzeggen: alle licenties die de klant nu heeft (Pax8 + Microsoft 365), per abonnement met vorm, aantal, in gebruik, vrij en looptijd.
+// Klikken = kiezen. value/onChange: {row, qty}. onLeeg(true) = niets gevonden (dan vrije invoer).
+export function LicentieOpzegKeuze({ t, value, onChange }) {
+  const [d, setD] = useState(null);
+  const [vrij, setVrij] = useState(false);
+  const laad = (fresh) => { setD(null); api('lic.klant', { companyId: t.companyId, company: t.company || '', email: t.contact?.email || '', fresh }, { quiet: true }).then(setD).catch((e) => setD({ licenses: [], messages: [e.message] })); };
+  useEffect(() => { laad(true); }, [t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Loading text={`Licenties van ${t.company || 'de klant'} ophalen uit Microsoft 365 en Pax8...`} />;
+  const groepen = [...new Set(d.licenses.map((x) => x.product))];
+  if (vrij || !d.licenses.length) return (
+    <div>
+      {(d.messages || []).map((m) => <Msg key={m} kind="warn">{m}</Msg>)}
+      {!d.licenses.length && <div className="hint" style={{ marginTop: 0 }}>Er zijn geen licenties van deze klant gevonden. Vul in welke licentie eraf moet.</div>}
+      <LicentieKeuze value={value.vrij || { product: '' }} onChange={(x) => onChange({ row: null, vrij: x, qty: value.qty || 1 })} autoFocus />
+      {d.licenses.length > 0 && <button type="button" className="linkknop" onClick={() => { setVrij(false); onChange({ row: null, qty: 1 }); }}>Terug naar de licenties van de klant</button>}
+    </div>);
+  const kies = (x) => onChange({ row: x, qty: 1 });
+  return (
+    <div className="lo">
+      <div className="lo-kop"><span>Klik op de licentie die eraf moet. Stand van nu ({d.at}).</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
+      {groepen.map((g) => {
+        const l = d.licenses.filter((x) => x.product === g);
+        const een = l[0];
+        return (
+          <div key={g} className="lo-groep">
+            <div className="lo-naam"><b>{g}</b>
+              {een.used != null ? <span><Chip k="mu">{een.used} in gebruik</Chip><Chip k={een.free > 0 ? 'g' : 'o'}>{een.free > 0 ? `${een.free} vrij` : 'geen vrij'}</Chip></span>
+                : <span className="hint" style={{ margin: 0 }}>gebruik niet te zien</span>}</div>
+            {l.map((x) => (
+              <button key={x.key} type="button" className={'lo-rij' + (value.row?.key === x.key ? ' on' : '')} onClick={() => kies(x)}>
+                <span className="lo-vink">{value.row?.key === x.key ? <CheckCircle2 size={17} /> : <i />}</span>
+                <span className="lo-aantal"><b>{x.qty}</b> stuks</span>
+                <span className="lo-vorm"><b>{x.short || 'vorm onbekend'}</b><small>{{ month: 'maandelijks opzegbaar', year: 'jaarcontract, per maand betaald', yearUpfront: 'jaarcontract, per jaar vooraf' }[x.term] || 'de directie ziet de vorm in Pax8'}</small></span>
+                <span className="lo-eind">{x.end ? <>loopt tot<br /><b>{dmj(x.end)}</b></> : ''}</span>
+                {x.pending > 0 && <Chip k="o">{x.pending} al aangevraagd</Chip>}
+              </button>))}
+          </div>);
+      })}
+      {(d.messages || []).map((m) => <div key={m} className="hint">{m}</div>)}
+      <button type="button" className="linkknop" onClick={() => { setVrij(true); onChange({ row: null, vrij: { product: '' }, qty: 1 }); }}>Staat de licentie er niet bij?</button>
+    </div>);
+}
+// Uitleg bij de keuze: wat gebeurt er, en waar moet je op letten
+export function LicentieOpzegUitleg({ v }) {
+  const x = v.row;
+  if (!x) return null;
+  const over = x.free != null && (Number(v.qty) || 0) > x.free;
+  return (
+    <>
+      {over && <Msg kind="warn">Er {x.free === 1 ? 'is' : 'zijn'} maar {x.free} van deze licentie vrij. Haal de licentie eerst bij de medewerker weg in Microsoft 365 (en klik op Vernieuwen), anders kan hij er niet af.</Msg>}
+      {(x.term === 'year' || x.term === 'yearUpfront') && <Msg kind="info">Dit is een jaarcontract{x.end ? ` tot ${dmj(x.end)}` : ''}: eraf kan meestal pas aan het einde van het contractjaar. Geef dat door aan de klant.</Msg>}
+    </>);
+}
+export const opzegKlaar = (v) => (v.row ? (Number(v.qty) || 0) >= 1 && Number(v.qty) <= v.row.qty : !!(v.vrij && licKlaar(v.vrij)));
+export const opzegVelden = (v) => (v.row
+  ? { product: `${v.row.product}`, ...(v.row.serviceId ? { serviceId: v.row.serviceId, productId: v.row.productId, term: v.row.term, termLabel: v.row.short } : {}), subscription: { ...v.row, termLabel: v.row.short } }
+  : licVelden(v.vrij || {}));
+
 // Vanuit een ticket of afvinklijst: {id, number, companyId, company}; teken +1 (nieuw) of -1 (uit dienst)
 export async function licentieAanvragen(t, teken = 1) {
-  const r = await openModal((close) => <Aanvraag t={t} teken={teken} close={close} />);
+  const r = teken < 0 ? await openModal((close) => <Opzeggen t={t} close={close} />, { wide: true }) : await openModal((close) => <Aanvraag t={t} teken={teken} close={close} />);
   if (!r) return false;
   const x = await act('lic.aanvragen', r, { msg: 'Licentie aanvragen...' });
   if (!x) return false;
   toast(x.waitError ? `Aangevraagd. ${x.waitError}` : r.qty > 0 ? 'Licentie aangevraagd; het ticket wacht op de bestelling (wachten op collega).'
     : 'Aanvraag om licenties af te zeggen is doorgegeven aan de directie.', x.waitError ? 'e' : 'g');
   return true;
+}
+
+function Opzeggen({ t, close }) {
+  const [v, setV] = useState({ row: null, qty: 1 });
+  const [note, setNote] = useState('');
+  const n = Math.max(1, parseInt(v.qty, 10) || 1);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />Licentie opzeggen</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. Je ziet wat de klant nu heeft; de directie zegt het op in Pax8 en past het contract aan.</div>
+      <LicentieOpzegKeuze t={t} value={v} onChange={setV} />
+      {(v.row || v.vrij) && <>
+        <label className="f">Hoeveel moeten eraf?</label>
+        <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
+          <Btn s icon={Minus} onClick={() => setV({ ...v, qty: Math.max(1, n - 1) })} />
+          <input type="number" min={1} max={v.row?.qty} value={v.qty} onChange={(e) => setV({ ...v, qty: e.target.value })} style={{ width: 80, textAlign: 'center' }} />
+          <Btn s icon={Plus} onClick={() => setV({ ...v, qty: Math.min(v.row?.qty || 500, n + 1) })} />
+          {v.row && <span className="hint" style={{ margin: 0 }}>van {v.row.qty}: daarna nog {Math.max(0, v.row.qty - n)}</span>}
+        </div>
+        <LicentieOpzegUitleg v={v} />
+        <label className="f">Opmerking (optioneel)</label>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Jan de Vries uit dienst per 31 december" style={{ width: '100%' }} />
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <button className="btn p" disabled={!opzegKlaar(v)} onClick={() => close({ ...opzegVelden(v), qty: -n, note: note.trim(), ticketId: t.id || null, ticketNumber: t.number || '', companyId: t.companyId,
+          companyName: t.company || '' })}>Opzegging doorgeven{v.row ? ` (${n}x)` : ''}</button></div>
+    </>);
 }
 
 function Aanvraag({ t, teken, close }) {

@@ -6,6 +6,7 @@ import { CheckCircle2, Copy, Eye, EyeOff, HardDrive, KeyRound, Loader2, Pencil, 
 import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
+import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 
 export function JobStatus({ jobs }) {
   const [st, setSt] = useState({});
@@ -41,7 +42,7 @@ export function JobStatus({ jobs }) {
 // ---------------------------------------------------------------- component(en) uitvoeren
 // t (ticket, optioneel): {id, number, companyId, company}; apparaten: vooraf gekozen [{uid, name, site}]; preset: componentnamen van de klant
 export const componentUitvoeren = (t = null, apparaten = [], preset = [], label = '') =>
-  openModal((close) => <ComponentUitvoeren t={t} vooraf={apparaten} preset={preset} label={label} close={close} />, { wide: true });
+  openModal((close) => <ComponentUitvoeren t={t} vooraf={apparaten} preset={preset} label={label} close={close} />, { xl: true });
 
 function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
   const [comps, setComps] = useState(null);
@@ -70,7 +71,7 @@ function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{t ? `Ticket ${t.number} · ${t.company}. ` : ''}Kies de computer(s) en de component(en). Per computer draaien ze na elkaar.</div>
       {jobs ? <><JobStatus jobs={jobs} /><div className="foot"><button className="btn p" onClick={() => close(true)}>Sluiten</button></div></> : <>
         <label className="f">1. Computers ({devs.length} gekozen)</label>
-        <ApparatenKiezen companyId={t?.companyId} company={t?.company} value={devs} onChange={setDevs} />
+        <ApparaatKiezer meer companyId={t?.companyId ?? null} company={t?.company} value={devs} onChange={setDevs} hoogte="34vh" />
         <label className="f" style={{ marginTop: 12 }}>2. Component(en)</label>
         {preset.length > 0 && <div className="hint" style={{ marginTop: 0 }}>Vaste set voor deze klant: {preset.join(', ')} (staan al aangevinkt).</div>}
         {kies.map((c) => <div key={c.uid} className="btns" style={{ margin: '2px 0' }}><Chip k="g">{c.name}</Chip><button className="linkknop" onClick={() => setKies(kies.filter((k) => k.uid !== c.uid))}>weghalen</button></div>)}
@@ -88,40 +89,6 @@ function ComponentUitvoeren({ t, vooraf, preset, label, close }) {
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
           <button className="btn p" disabled={!devs.length || !kies.length} onClick={start}><Play size={14} /> Uitvoeren op {devs.length} computer(s)</button></div>
       </>}
-    </>);
-}
-
-// Computers kiezen: eerst die van de klant (als bekend), zoeken in alle klanten kan ook
-function ApparatenKiezen({ companyId, company, value, onChange }) {
-  const [lijst, setLijst] = useState(null);
-  const [q, setQ] = useState('');
-  const [alle, setAlle] = useState(companyId == null);
-  useEffect(() => {
-    if (!alle && companyId != null) {
-      api('rmm.siteapparaten', { companyId, companyName: company }, { quiet: true }).then((r) => setLijst(r.devices)).catch(() => setLijst([]));
-      return undefined;
-    }
-    const x = setTimeout(() => api('rmm.apparaten', { q, all: true }, { quiet: true }).then((r) => setLijst(r.devices || [])).catch(() => setLijst([])), q ? 300 : 0);
-    return () => clearTimeout(x);
-  }, [alle, q]); // eslint-disable-line react-hooks/exhaustive-deps
-  const zicht = (lijst || []).filter((d) => !q.trim() || `${d.name} ${d.user} ${d.site}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 200);
-  const aan = (d) => value.some((x) => x.uid === d.uid);
-  const wissel = (d) => onChange(aan(d) ? value.filter((x) => x.uid !== d.uid) : [...value, d]);
-  return (
-    <>
-      <div className="btns" style={{ margin: 0 }}>
-        <div className="ts-zoek" style={{ flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op computernaam of gebruiker..." /></div>
-        {companyId != null && <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => { setAlle(e.target.checked); setLijst(null); }} /><span>Alle klanten</span></label>}
-      </div>
-      {!lijst ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : (
-        <div className="list" style={{ maxHeight: 240, marginTop: 6 }}>
-          {zicht.length > 1 && <div className="li" style={{ cursor: 'default' }}><AllesVink ids={zicht.map((d) => d.uid)} value={value.map((d) => d.uid)} onChange={(ids) => onChange([...value.filter((d) => !zicht.some((z) => z.uid === d.uid)), ...zicht.filter((d) => ids.includes(d.uid))])} /></div>}
-          {zicht.map((d) => (
-            <label key={d.uid} className="li" style={{ cursor: 'pointer' }}><input type="checkbox" checked={aan(d)} onChange={() => wissel(d)} />
-              <HardDrive size={15} style={{ color: d.online ? '#1b8a55' : '#8a97a5' }} />
-              <span className="m"><b>{d.name}</b><small>{[d.user, alle ? d.site : '', d.os, d.online ? 'online' : `offline${d.lastSeen ? `, laatst ${d.lastSeen}` : ''}`].filter(Boolean).join(' · ')}</small></span></label>))}
-          {!zicht.length && <div className="li empty">Geen apparaten gevonden.</div>}
-        </div>)}
     </>);
 }
 

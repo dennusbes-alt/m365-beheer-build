@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
-import { MON_MIN } from './Klok.jsx';
+import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -537,11 +537,12 @@ export async function afrondenTickets(tickets) {
   if (!x) return false;
   if (x.failed) toast(`${x.ok} afgerond, ${x.failed} niet gelukt: ${x.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300)}`, 'e');
   else toast(`${x.ok} ticket(s) afgerond, met oplossing en tijd.`, 'g');
+  x.results.filter((y) => y.ok).forEach((y) => klokGeboekt('ticket', y.id));
   return x.ok > 0;
 }
 
 function Afronden({ tickets, close }) {
-  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: t.monitoring ? 5 : 15, text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
+  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));

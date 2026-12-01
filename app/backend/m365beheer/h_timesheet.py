@@ -243,6 +243,11 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     start, eind, uren = _tijden(b)
     tekst = str(b.get('notes') or '').strip()
     soort = b.get('kind')
+    from .h_tarieven import buiten_keuze, na_uren_code, na_uren_klaar, na_uren_post, na_uren_tekst
+    buiten = buiten_keuze(b.get('outside'))
+    na_uren = buiten == 'after' and soort in ('ticket', 'taak')
+    if na_uren and len(tekst) >= 3:
+        tekst = na_uren_tekst(tekst)
     body = {'resourceID': ik['id'], 'roleID': ik['role'], 'startDateTime': _iso(start), 'endDateTime': _iso(eind), 'hoursWorked': uren, 'summaryNotes': tekst[:31000]}
     if soort in ('ticket', 'taak'):
         if len(tekst) < 3:
@@ -251,6 +256,8 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         inst = A._instellingen()
         if inst.get('billingCodeID'):
             body['billingCodeID'] = inst['billingCodeID']
+        if na_uren and na_uren_code(at):
+            body['billingCodeID'] = na_uren_code(at)
     elif soort == 'algemeen':
         body.update(internalBillingCodeID=int(b['refId']), isNonBillable=True)   # rol = altijd de standaardrol van de medewerker
     else:
@@ -260,14 +267,16 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         try:
             from .h_tarieven import contract_voor_ticket
             cid_ = contract_voor_ticket(at, int(b['refId']))
-            if b.get('outside'):
+            if buiten and not (na_uren and na_uren_code(at)):
                 body['contractID'] = None
             elif cid_:
                 body['contractID'] = cid_
         except ApiFout as e:
             log.info('Contract voor tijdregel (timesheet): %s', e)
-    r = A.tijd_post(at, body, None, niet)
-    if soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
+    r = na_uren_post(at, body, ik, lambda b_: A.tijd_post(at, b_, None, niet)) if na_uren else A.tijd_post(at, body, None, niet)
+    if na_uren and (r or {}).get('itemId'):
+        na_uren_klaar(at, int(r['itemId']))
+    elif soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
         from .h_tarieven import buiten_contract_klaar
         buiten_contract_klaar(at, int(r['itemId']))
     _wis(ik['id'])

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, FolderKanban, GripVertical, Lock, Plus, RefreshCw,
   Search, Ticket, Trash2 } from 'lucide-react';
+import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
@@ -77,7 +78,7 @@ export default function Timesheet() {
   const nieuw = async (bron, start, minuten = 30) => {
     const r = await openModal((close) => <Blok bron={bron} start={start} minuten={minuten} close={close} />);
     if (!r) return;
-    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes }, { msg: 'Tijd boeken in Autotask...' });
+    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null }, { msg: 'Tijd boeken in Autotask...' });
     if (x) { toast(`Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}`, 'g'); laad(); }
   };
   const wijzig = async (e, start, end) => {
@@ -322,6 +323,8 @@ function Blok({ bron, start, minuten, bestaand, close }) {
   const [van, setVan] = useState(hhmm(s0));
   const [tot, setTot] = useState(hhmm(e0));
   const [tekst, setTekst] = useState(bestaand ? bestaand.notes : '');
+  const [buiten, setBuiten] = useState(false);
+  const [niveau, setNiveau] = useState('');
   const soort = bestaand ? bestaand.kind : bron.kind;
   const titel = bestaand ? bestaand.title : bron.title;
   const zetTijd = (basis, t) => { const [h, m] = t.split(':').map(Number); const d = new Date(basis); d.setHours(h, m, 0, 0); return d; };
@@ -342,13 +345,14 @@ function Blok({ bron, start, minuten, bestaand, close }) {
       <div className="btns" style={{ marginTop: 6 }}>{[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={duur === m ? 'p' : ''} onClick={() => snel(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}</div>
       <label className="f">Wat heb je gedaan?{soort === 'algemeen' ? ' (optioneel)' : ''}</label>
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={soort === 'algemeen' ? 'Bijv. teamoverleg' : 'Bijv. Outlook-profiel opnieuw aangemaakt, werkt weer'} />
+      {!bestaand && soort !== 'algemeen' && <div style={{ marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap' }}>{soort === 'ticket' && <NiveauKeuze value={niveau} onChange={setNiveau} />}<BuitenContract value={buiten} onChange={setBuiten} taak={soort === 'taak'} /></div>}
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
         {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" {...naast('ticket', bestaand.refId)} onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
         {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
         {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim() })}>{bestaand ? 'Opslaan' : 'Boeken'}</button>
+        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau })}>{bestaand ? 'Opslaan' : 'Boeken'}</button>
       </div>
     </>);
 }

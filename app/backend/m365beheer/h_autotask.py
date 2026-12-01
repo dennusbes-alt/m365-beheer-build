@@ -560,22 +560,73 @@ def registreer(staat, tid: str, actie: str, regels: list[str]) -> None:
         if g:
             s['mode'], s['ticket'] = 'ticket', {'id': int(g['id']), 'number': g.get('number') or '', 'title': g.get('title') or '', **({'soort': 'taak'} if g.get('soort') == 'taak' else {})}
     tk = s.get('ticket')
-    if s['mode'] == 'ticket' and tk and tk.get('soort') != 'taak' and tk.get('id'):
+    if LICENTIE.search(f'{actie} {label} {tekst}'):
+        s['licentie'] = True   # licentiewijziging: ticket gaat naar 'Ready to Invoice' (validatie en factuur)
+    if s['mode'] == 'ticket' and tk and tk.get('id'):
         # Gewerkt vanuit een ticket (bijv. Nieuwe gebruiker): de Microsoft 365-acties komen in de ticketregistratie van dat ticket
         # (één tijdregel per werksessie, per kwartier, met alle acties in gewone taal)
         try:
-            from .h_ticketlog import voeg
+            from .h_ticketlog import activiteit_start, voeg
+            taak_ = tk.get('soort') == 'taak'
+            activiteit_start(tk['id'], nummer='' if taak_ else str(tk.get('number') or ''), soort='taak' if taak_ else 'ticket', titel=str(tk.get('title') or ''),
+                             project=tk.get('projectId'))   # de tijd loopt via de timer van dit ticket
             voeg(tk['id'], f"Microsoft 365{(' (' + s['klant'] + ')') if s.get('klant') else ''} - {label}: {tekst}"[:1500], est=minuten,
-                 nummer=str(tk.get('number') or ''))
+                 nummer=str(tk.get('number') or ''), soort='taak' if taak_ else 'ticket')
             return
         except Exception as e:  # noqa: BLE001 - terugval: gewone werkregistratie
             log.info('Microsoft 365-actie naar ticketregistratie: %s', e)
     with _wl:
-        if LICENTIE.search(f'{actie} {label} {tekst}'):
-            s['licentie'] = True   # licentiewijziging: ticket gaat naar 'Ready to Invoice' (validatie en factuur)
         s['items'].append({'id': f'{time.time():.6f}', 'ts': datetime.now(timezone.utc).isoformat(), 'actie': actie, 'label': label,
                            'tekst': tekst[:600], 'minuten': minuten, 'skip': False})
         s['laatst'] = time.time()
+    if s['mode'] == 'auto' and 'contact' in s:
+        threading.Thread(target=_auto_ticket, args=(tid,), daemon=True, name='autoticket').start()
+
+
+_auto_lock = threading.Lock()
+
+
+def _auto_ticket(tid: str) -> None:
+    """'Automatisch nieuw ticket': bij de eerste handeling het ticket maken; daarna loopt alles via de timer van dat ticket (nooit een
+    aparte registratie naast de timer). Lukt het niet, dan blijven de handelingen in de werklog staan met de melding."""
+    with _auto_lock:
+        s = _SESSIES.get(tid)
+        if not s or s['mode'] != 'auto' or s.get('ticket') or not [i for i in s['items'] if not i['skip']]:
+            return
+        try:
+            kl = _klanten().get(tid)
+            if not kl:
+                raise ApiFout(f"Koppel {s['klant'] or 'deze klant'} eerst aan een Autotask-bedrijf (ticketbalk > Ticket).")
+            at = _at()
+            ik, inst = _ik(at), _instellingen()
+            with _wl:
+                items = [i for i in s['items'] if not i['skip']]
+            t = _nieuw_ticket(at, kl['companyId'], _titel(items, s['klant']), _notitie_tekst(items, ik['name']), ik, inst, (s.get('contact') or {}).get('id'))
+            from .h_ticketlog import activiteit_start, voeg
+            eerste = datetime.fromisoformat(items[0]['ts']).timestamp()
+            activiteit_start(t['id'], nummer=t.get('number') or '', titel=t.get('title') or '', vooraf=max(0.0, time.time() - eerste))
+            for i in items:
+                voeg(t['id'], f"Microsoft 365 ({s['klant']}) - {i['label']}: {i['tekst']}"[:1500], nummer=t.get('number') or '')
+            with _wl:
+                s.update(mode='ticket', ticket={**t, 'door_app': True, 'soort': 'ticket'}, fout='')
+                rest = [i for i in s['items'] if i not in items and not i['skip']]   # handelingen die er tijdens het aanmaken bij kwamen
+                s['items'] = []
+            for i in rest:
+                voeg(t['id'], f"Microsoft 365 ({s['klant']}) - {i['label']}: {i['tekst']}"[:1500], nummer=t.get('number') or '')
+        except Exception as e:  # noqa: BLE001
+            log.info('Automatisch ticket: %s', e)
+            with _wl:
+                s['fout'] = str(e)[:300]
+
+
+def sessie_los(soort: str, i: int) -> None:
+    """Ticketbalk bij een klant loskoppelen van dit ticket/deze taak (timer weggegooid of ticket afgerond)."""
+    with _wl:
+        for s in _SESSIES.values():
+            t = s.get('ticket')
+            if t and int(t.get('id') or 0) == int(i) and ('taak' if t.get('soort') == 'taak' else 'ticket') == soort and not s['items']:
+                s.update(mode=None, ticket=None, vorig=None, licentie=False)
+                s.pop('contact', None)
 
 
 def _afgerond(min_: float, inst: dict | None = None) -> int:
@@ -631,7 +682,7 @@ def _iso(d: datetime) -> str:
 
 
 def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting: str, inst: dict, billing=None,
-               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten: bool = False) -> dict:
+               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten=False) -> dict:
     """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
     niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = het standaardniveau van de medewerker
     (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
@@ -653,13 +704,17 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     else:
         eind = datetime.now(timezone.utc).replace(microsecond=0)
         start = eind - timedelta(minutes=minuten)
+    na_uren = buiten == 'after'
+    if na_uren:   # after hours / emergency: eigen werktype (valt buiten het contract) en het after hours-tarief
+        from .h_tarieven import na_uren_code, na_uren_tekst
+        samenvatting, billing = na_uren_tekst(samenvatting), na_uren_code(at) or billing
     body = {('taskID' if ticket.get('soort') == 'taak' else 'ticketID'): ticket['id'], 'resourceID': ik['id'], 'roleID': rol or ik['role'], 'startDateTime': _iso(start),
             'endDateTime': _iso(eind), 'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000]}
     if ticket.get('soort') != 'taak':
         try:
             from .h_tarieven import contract_voor_ticket
             cid_ = contract_voor_ticket(at, int(ticket['id']), ticket)   # het ticket staat altijd op zijn contract
-            if buiten:
+            if buiten and not (na_uren and billing):
                 body['contractID'] = None   # buiten het contract: tijdregel zonder contract = gefactureerd tegen het roltarief
             elif cid_:
                 body['contractID'] = cid_
@@ -667,7 +722,10 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
             log.info('Contract voor tijdregel op ticket %s: %s', ticket.get('id'), e)
     if billing or inst.get('billingCodeID'):
         body['billingCodeID'] = billing or inst.get('billingCodeID')
-    if rol and not gekozen and ticket.get('soort') != 'taak':   # standaardniveau: die rol eerst; weigert Autotask hem hier, dan een andere eigen rol (nooit Level 2 voor Level 1)
+    if na_uren:
+        from .h_tarieven import na_uren_post
+        r = na_uren_post(at, body, ik, lambda b_: tijd_post(at, b_, ticket))
+    elif rol and not gekozen and ticket.get('soort') != 'taak':   # standaardniveau: die rol eerst; weigert Autotask hem hier, dan een andere eigen rol (nooit Level 2 voor Level 1)
         r = tijd_post(at, body, ticket, niet)
     elif rol:   # gekozen niveau: precies die rol, niet stil terugvallen op een andere (dan klopt het tarief niet)
         try:
@@ -680,7 +738,10 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     else:
         r = tijd_post(at, body, ticket, niet)
     nieuw_id = r.get('itemId') if isinstance(r, dict) else None
-    if buiten and nieuw_id and ticket.get('soort') != 'taak':
+    if na_uren and nieuw_id:
+        from .h_tarieven import na_uren_klaar
+        na_uren_klaar(at, int(nieuw_id))
+    elif buiten and nieuw_id and ticket.get('soort') != 'taak':
         from .h_tarieven import buiten_contract_klaar
         buiten_contract_klaar(at, int(nieuw_id))
     return {'id': nieuw_id, 'start': start.isoformat(), 'niveau': niveau}
@@ -711,7 +772,7 @@ def _at_niveau(at, ik: dict) -> dict:
         log.info('Niveau %s: rollen gevonden %s, Level 1-rol %s, Level 2-rol %s, in L2-groep %s', ik.get('name'), sorted(rollen_voor(at, int(ik['id']), 'ticket')),
                  (n['l1Role'] or {}).get('id'), (n['l2Role'] or {}).get('id'), in_l2)
     return {'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'canL2': bool(m.get('canL2')), 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
-            'rateL1': i.get('tariefL1') or (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': i.get('tariefL2') or (n['l2Role'] or {}).get('hourlyRate')}
+            'rateAfter': i.get('tariefAfter') or 127.5, 'rateL1': i.get('tariefL1') or (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': i.get('tariefL2') or (n['l2Role'] or {}).get('hourlyRate')}
 
 
 def _nieuw_ticket(at: Autotask, company: int, titel: str, omschrijving: str, ik: dict, inst: dict, contact: int | None = None,
@@ -1311,7 +1372,7 @@ def at_sessie_set(c: Ctx, b: dict) -> dict:
             if not t.get('id'):
                 raise ApiFout('Kies een ticket of projecttaak.')
             s['ticket'] = {'id': int(t['id']), 'number': t.get('number', ''), 'title': t.get('title', ''), 'assignedResourceroleID': t.get('assignedResourceroleID'),
-                           'soort': 'taak' if t.get('soort') == 'taak' else 'ticket', 'project': t.get('project', '')}
+                           'soort': 'taak' if t.get('soort') == 'taak' else 'ticket', 'project': t.get('project', ''), 'projectId': t.get('projectId')}
         elif mode == 'auto':
             s['ticket'] = None
             if 'contact' in b:
@@ -1321,6 +1382,18 @@ def at_sessie_set(c: Ctx, b: dict) -> dict:
             s['items'] = []
         if mode != 'auto':
             s.pop('contact', None)
+    if mode == 'ticket' and is_justdata(c.staat):   # het gekozen ticket = waar je aan werkt: zelfde timer en koppeling als overal in de app
+        from .h_ticketlog import tl_actief_set, voeg
+        k_ = s['ticket']
+        tl_actief_set(c, {'ticket': {'id': k_['id'], 'number': k_['number'], 'title': k_['title'], 'soort': k_['soort'], 'project': k_['project'],
+                                     'projectId': k_.get('projectId'), 'company': s['klant']}})
+        with _wl:
+            wachtend = [i for i in s['items'] if not i['skip']]
+            s['items'] = []
+        for i in wachtend:   # wat al gedaan was voordat het ticket gekozen werd
+            voeg(k_['id'], f"Microsoft 365 ({s['klant']}) - {i['label']}: {i['tekst']}"[:1500], nummer=k_['number'], soort=k_['soort'])
+    elif mode == 'auto' and 'contact' in s and s['items']:
+        threading.Thread(target=_auto_ticket, args=(c.tid,), daemon=True, name='autoticket').start()
     return _sessie_uit(s)
 
 
@@ -1417,6 +1490,8 @@ def at_sessie_contact(c: Ctx, b: dict) -> dict:
     with _wl:
         s['contact'] = contact
         t = s.get('ticket')
+    if s['mode'] == 'auto' and not t and s['items']:
+        threading.Thread(target=_auto_ticket, args=(c.tid,), daemon=True, name='autoticket').start()
     if t and t.get('door_app') and t.get('soort') != 'taak':
         _zet_auth(c)
         try:

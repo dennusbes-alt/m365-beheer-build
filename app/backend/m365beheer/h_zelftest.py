@@ -38,6 +38,7 @@ ENTITEITEN = {
     'TaskNotes': 'cq', 'ServiceCalls': 'cudq', 'ServiceCallTickets': 'cq', 'ServiceCallTicketResources': 'cq', 'Resources': 'q',
     'Roles': 'q', 'ResourceRoles': 'q', 'ResourceServiceDeskRoles': 'q', 'ResourceRoleQueues': 'q', 'ResourceRoleDepartments': 'q',
     'BillingCodes': 'q', 'BillingItems': 'q',
+    'Departments': 'q', 'ContractExclusionRoles': 'cq', 'ContractRoleCosts': 'cq', 'ContractBillingRules': 'cq', 'ContractBlocks': 'cq', 'ContractServiceUnits': 'q', 'ContractServiceBundleUnits': 'q',
 }
 # velden die de app wijzigt (mogen niet alleen-lezen zijn)
 VELDEN = {

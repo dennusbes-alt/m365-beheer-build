@@ -1,17 +1,18 @@
 // 'Koppel aan ticket' bovenin de app (overal, optioneel): kies het ticket waar je mee bezig bent; alles wat je daarna in de app
 // doet zonder eigen ticket komt met tekst en tijd in dat ticket (backend h_ticketlog.koppel_actie). Uitzetten = het kruisje.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BriefcaseBusiness, CheckCircle2, Link2, Search, Ticket, X } from 'lucide-react';
+import { BriefcaseBusiness, Link2, Search, Ticket, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { openModal, toast } from './overlays.jsx';
 import { Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
-import { fmtKlok, klokActie, useActiefKlok, useKlok } from './Klok.jsx';
+import { useActiefKlok } from './Klok.jsx';
 
 export const zetActiefTicket = async (t) => {
   const r = await act('tl.actief.set', { ticket: t }, { quiet: true, nobusy: true });
   window.dispatchEvent(new CustomEvent('jd-actief', { detail: r?.ticket || null }));
-  if (t && r) toast(t.soort === 'taak' ? `Je werkt nu aan de projecttaak '${t.title}': acties in de app komen met tijd op deze taak.` : `Je werkt nu aan ${t.number}: acties in de app komen met tijd in dit ticket.`, 'g');
+  window.dispatchEvent(new CustomEvent('jd-klok'));   // koppelen = de timer van dat ticket loopt
+  if (t && r) toast(t.soort === 'taak' ? `Je werkt nu aan de projecttaak '${t.title}': de timer loopt; acties in de app komen op deze taak.` : `Je werkt nu aan ${t.number}: de timer loopt; acties in de app komen in dit ticket.`, 'g');
 };
 
 export default function ActiefTicket() {
@@ -68,7 +69,7 @@ export function TicketKiezen({ close, titel = 'Waar werk je aan?', uitleg = null
             {!taken.length && <div className="li empty">Geen open projecttaken op jouw naam.</div>}
           </div>)}
       </> : <>
-      {uitleg ? <div className="hint" style={{ marginTop: 0 }}>{uitleg}</div> : <div className="hint" style={{ marginTop: 0 }}>Optioneel. Wat je daarna in de app doet zonder eigen ticket (bijv. bij Bedrijven, Voorraad, Datto of Microsoft 365) komt met tekst en tijd in dit ticket of op deze projecttaak, per kwartier. Ontkoppelen kan altijd met het kruisje bovenin.</div>}
+      {uitleg ? <div className="hint" style={{ marginTop: 0 }}>{uitleg}</div> : <div className="hint" style={{ marginTop: 0 }}>Optioneel. Wat je daarna in de app doet zonder eigen ticket (bijv. bij Bedrijven, Voorraad, Datto of Microsoft 365) komt in dit ticket of op deze projecttaak. De timer van het ticket (bovenin) loopt mee en is de enige tijdregistratie: boeken, pauzeren of weggooien doe je daar.</div>}
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek ticketnummer of onderwerp (ook van collega's)..." /></div>
       {!lijst ? <Loading text="Je tickets ophalen..." /> : (
         <div className="list" style={{ maxHeight: 360, marginTop: 6 }}>
@@ -82,54 +83,3 @@ export function TicketKiezen({ close, titel = 'Waar werk je aan?', uitleg = null
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
     </>);
 }
-
-// Zwevende balk zolang je met een actief ticket elders in de app werkt (bijv. na meekijken, Microsoft 365 of Datto EDR vanuit het
-// ticket): 'Terug naar ticket' of 'Klaar': tijd boeken met optioneel wat je gedaan hebt en een status (bijv. opgelost).
-export function TerugNaarTicket() {
-  const [t, setT] = useState(null);
-  const [s, setS] = useState(null);
-  const [venster, setVenster] = useState(false);
-  const [klein, setKlein] = useState(false);
-  useEffect(() => {
-    const laad = () => api('tl.actief', {}, { quiet: true, achter: true }).then((r) => { setT(r.ticket); setS(r.session); }).catch(() => {});
-    laad();
-    const op = (e) => { setT(e.detail); setKlein(false); laad(); };
-    const open = () => setVenster(true);
-    const dicht = () => setVenster(false);
-    window.addEventListener('jd-actief', op);
-    window.addEventListener('jd-ticket', open);
-    window.addEventListener('jd-ticket-dicht', dicht);
-    ['jd-start', 'jd-m365-open', 'jd-m365-nieuw'].forEach((n) => window.addEventListener(n, dicht));
-    const x = setInterval(laad, 30000);
-    return () => { window.removeEventListener('jd-actief', op); window.removeEventListener('jd-ticket', open); window.removeEventListener('jd-ticket-dicht', dicht);
-      ['jd-start', 'jd-m365-open', 'jd-m365-nieuw'].forEach((n) => window.removeEventListener(n, dicht)); clearInterval(x); };
-  }, []);
-  const klok = useKlok('ticket', t?.id);
-  if (!t || t.soort === 'taak' || venster) return null;
-  const klaar = async () => {
-    const { TijdBoeken } = await import('./Servicedesk.jsx');
-    const { klokMinuten, klokGeboekt } = await import('./Klok.jsx');
-    const r = await openModal((close) => <TijdBoeken t={t} ai vrij close={close} sessie={s} minuten={klokMinuten('ticket', t.id)} />, { wide: true });
-    if (!r) return;
-    const x = await act('sd.tijd', { id: t.id, ...r, klok: true }, { msg: 'Tijd boeken in Autotask...' });
-    if (x) klokGeboekt('ticket', t.id);
-    if (!x) return;
-    toast(`${t.number}: ${x.done.join(', ')}.`, 'g');
-    await zetActiefTicket(null);
-  };
-  if (klein) return <button type="button" className="terug-tk klein" onClick={() => setKlein(false)} title={`Je werkt aan ${t.number}`}><Ticket size={14} /> {t.number}</button>;
-  return (
-    <div className="terug-tk">
-      <Ticket size={16} style={{ flex: 'none' }} />
-      <div style={{ minWidth: 0 }}><b>Je werkt aan {t.number}</b>{s ? <span className="hint" style={{ margin: 0 }}> · {s.minutes} min{s.count ? `, ${s.count} actie(s)` : ''}</span> : ''}
-        <div className="hint" style={{ margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 360 }}>{t.title}{t.company ? ` · ${t.company}` : ''}</div></div>
-      <button type="button" className="btn s" onClick={() => openTicket(t.id)}><ArrowLeft size={14} /> Terug naar ticket</button>
-      <button type="button" className="btn s p" onClick={klaar}><CheckCircle2 size={14} /> Klaar: tijd boeken</button>
-      {klok && <span className={`klok kltop${klok.running ? ' loopt' : ' pauze'}`} style={{ marginLeft: 4 }}><span className="klok-tijd">{fmtKlok(klok.sec)}</span></span>}
-      {klok?.running
-        ? <button type="button" className="btn s" onClick={() => klokActie('ticket', t.id, 'pauze')} title="Timer pauzeren en later verder">Pauzeren</button>
-        : <button type="button" className="btn s" onClick={() => klokActie('ticket', t.id, 'start')} title="Timer (weer) laten lopen">{klok ? 'Hervatten' : 'Timer starten'}</button>}
-      <button type="button" className="linkknop" onClick={() => setKlein(true)} title="Kleiner maken"><X size={14} /></button>
-    </div>);
-}
-

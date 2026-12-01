@@ -173,19 +173,118 @@ def _patch_taak(at, pid: int, body: dict) -> None:
         at.req('PATCH', 'Tasks', body)
 
 
-def _wijs_taak(at, doe, rollen: list):
-    """Taak met een medewerker: geldige rol (via de afdeling) en, als Autotask erom vraagt, het werktype uit de instellingen."""
+def _werktype(at, pid: int | None = None):
+    """Werktype (Work Type) voor een projecttaak; Autotask eist dat zodra er een medewerker op staat. Eerst de instelling, dan wat de
+    andere taken (van dit project) gebruiken, anders een gewoon actief werktype (nooit after hours / spoed)."""
     from . import h_autotask as A
-
-    def met_code(rol):
+    code = A._instellingen().get('billingCodeID')
+    if code:
+        return code
+    sl = f'werktype:{pid or 0}'
+    if sl in _CACHE and time.time() - _CACHE[sl][0] < 1800:
+        return _CACHE[sl][1]
+    from collections import Counter
+    from .h_contracten import BUITEN_UREN
+    namen = {}
+    try:
+        wt = next((p['value'] for p in at.picklists('BillingCodes').get('useType', []) if re.search(r'work\s*type|werksoort|werktype', str(p.get('label') or ''), re.I)), 1)
+        namen = {x['id']: x.get('name') or '' for x in at.query('BillingCodes', [{'op': 'eq', 'field': 'useType', 'value': wt}, {'op': 'eq', 'field': 'isActive', 'value': True}],
+                                                                ['id', 'name'], 500) if not BUITEN_UREN.search(str(x.get('name') or ''))}
+    except ApiFout as e:
+        log.info('Werktypen ophalen: %s', e)
+    uit = None
+    for f in ([[{'op': 'eq', 'field': 'projectID', 'value': pid}]] if pid else []) + [[{'op': 'exist', 'field': 'billingCodeID'}]]:
         try:
-            return doe({'assignedResourceroleID': rol})
+            tel = Counter(x['billingCodeID'] for x in at.query('Tasks', f, ['id', 'billingCodeID'], 300) if x.get('billingCodeID') in namen)
+        except ApiFout:
+            tel = None
+        if tel:
+            uit = tel.most_common(1)[0][0]
+            break
+    if uit is None and namen:
+        uit = next((i for i, n in namen.items() if re.search(r'remote|support|project|consult|regular|normal|regulier', n, re.I)), next(iter(namen)))
+    _CACHE[sl] = (time.time(), uit)
+    return uit
+
+
+def _afdelingen(at) -> list:
+    if 'afd' in _CACHE and time.time() - _CACHE['afd'][0] < 1800:
+        return _CACHE['afd'][1]
+    try:
+        l = [x['id'] for x in at.query('Departments', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'name'], 50)]
+    except ApiFout as e:
+        log.info('Afdelingen ophalen: %s', e)
+        l = []
+    _CACHE['afd'] = (time.time(), l)
+    return l
+
+
+def _plekken(at, rid: int, voorkeur=None) -> list[tuple]:
+    """(afdeling, rol) waarop deze medewerker een taak mag hebben: afdeling van de taak eerst, dan zijn standaardafdeling."""
+    from . import h_autotask as A
+    A.rollen_voor(at, rid, 'taak')   # vult de rollen van deze medewerker
+    _, rr, dep, _sd = A._ROLLEN[(id(at), int(rid))]
+    combos = [(x['departmentID'], x['roleID'], not x.get('isDefault')) for x in dep + rr if x.get('departmentID')]
+    combos.sort(key=lambda x: (x[0] != voorkeur, x[2]))
+    uit = list(dict.fromkeys((d, r) for d, r, _ in combos))
+    rollen = A.rollen_voor(at, rid, 'taak', voorkeur)
+    afd = list(dict.fromkeys(([voorkeur] if voorkeur else []) + [d for d, _ in uit] + _afdelingen(at)))
+    uit += [(d, r) for d in afd[:4] for r in rollen[:4]]   # geen rol per afdeling bekend: gewone rollen met een bestaande afdeling
+    return list(dict.fromkeys(uit))[:14]
+
+
+PLEKFOUT = re.compile(r'department|afdeling', re.I)
+
+
+def _wijs_taak(at, doe, rid: int, taak: dict | None = None, pid: int | None = None):
+    """Taak met een medewerker: Autotask eist een werktype, een afdeling en een rol die de medewerker op die afdeling heeft. De app
+    probeert zijn afdelingen/rollen op volgorde; alleen bij een afkeuring daarvan (er is dan niets opgeslagen) de volgende."""
+    from . import h_autotask as A
+    taak = taak or {}
+    code = taak.get('billingCodeID') or _werktype(at, pid)
+    eigen = [(taak.get('departmentID'), A.rol_van(taak))] if taak.get('assignedResourceID') == rid and A.rol_van(taak) else []
+    fout = None
+    if not code:
+        raise ApiFout('Autotask eist een werktype (Work Type) op een taak met een medewerker, maar er is er geen gevonden. Stel het in bij Instellingen > Autotask.')
+    for afd, rol in eigen + _plekken(at, rid, taak.get('departmentID')):
+        x = {'assignedResourceroleID': rol, 'departmentID': afd, 'billingCodeID': code}
+        try:
+            return doe({k: w for k, w in x.items() if w is not None})
         except ApiFout as e:
-            code = A._instellingen().get('billingCodeID')
-            if not A.CODEFOUT.search(str(e)) or not code:
+            if not (A.ROLFOUT.search(str(e)) or PLEKFOUT.search(str(e))):
                 raise
-            return doe({'assignedResourceroleID': rol, 'billingCodeID': code})
-    return A.met_rol(met_code, rollen)
+            fout = e
+    raise ApiFout('Autotask accepteert deze medewerker niet op de taak. Geef de medewerker in Autotask een afdeling met een rol (Admin > Resources > Associations > Departments).'
+                  + (f' Melding: {fout}' if fout else ''), getattr(fout, 'status', 0) or 0)
+
+
+def _post_taak(at, pid: int, body: dict) -> int | None:
+    body = {k: w for k, w in {**body, 'projectID': pid}.items() if w is not None}
+    try:
+        return (at.req('POST', f'Projects/{pid}/Tasks', body) or {}).get('itemId')
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        return (at.req('POST', 'Tasks', body) or {}).get('itemId')
+
+
+def _post_fase(at, pid: int, body: dict) -> int | None:
+    body = {k: w for k, w in {**body, 'projectID': pid}.items() if w is not None}
+    try:
+        return (at.req('POST', f'Projects/{pid}/Phases', body) or {}).get('itemId')
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        return (at.req('POST', 'Phases', body) or {}).get('itemId')
+
+
+def _taak_basis(at) -> dict:
+    """Verplichte velden van een nieuwe taak: status New en taaksoort Fixed Work."""
+    tst = at.picklists('Tasks')
+    status = next((p['value'] for p in tst.get('status', []) if re.fullmatch(r'\s*(new|nieuw)\s*', str(p.get('label') or ''), re.I)), 1)
+    soort = next((p['value'] for p in tst.get('taskType', []) if re.search(r'fixed\s*work|vast\s*werk', str(p.get('label') or ''), re.I)),
+                 (tst.get('taskType') or [{'value': 1}])[0]['value'])
+    return {'status': status, 'taskType': soort}
 
 
 @api('pr.taak')
@@ -216,8 +315,7 @@ def pr_taak(c: Ctx, b: dict) -> dict:
         try:
             if rid:
                 taak = at.req('GET', f'Tasks/{int(tid)}').get('item') or {}
-                eigen = [A.rol_van(taak)] if taak.get('assignedResourceID') == rid else []
-                _wijs_taak(at, lambda x, t_=int(tid): _patch_taak(at, pid, {'id': t_, **body, **x}), eigen + A.rollen_voor(at, rid, 'taak', taak.get('departmentID')))
+                _wijs_taak(at, lambda x, t_=int(tid): _patch_taak(at, pid, {'id': t_, **body, **x}), rid, taak, pid)
             else:
                 _patch_taak(at, pid, {'id': int(tid), **body})
         except ApiFout as e:
@@ -243,28 +341,14 @@ def pr_taak_nieuw(c: Ctx, b: dict) -> dict:
     titel = str(b.get('title') or '').strip()
     if len(titel) < 3:
         raise ApiFout('Geef de taak een titel.')
-    tst = at.picklists('Tasks')
-    status = next((p['value'] for p in tst.get('status', []) if re.fullmatch(r'\s*(new|nieuw)\s*', str(p.get('label') or ''), re.I)), 1)
-    soort = next((p['value'] for p in tst.get('taskType', []) if re.search(r'fixed\s*work|vast\s*werk', str(p.get('label') or ''), re.I)),
-                 (tst.get('taskType') or [{'value': 1}])[0]['value'])
-    body = {'projectID': pid, 'title': titel[:255], 'status': status, 'taskType': soort, 'description': str(b.get('description') or '')[:7900] or None,
+    body = {'projectID': pid, 'title': titel[:255], **_taak_basis(at), 'description': str(b.get('description') or '')[:7900] or None,
             'estimatedHours': float(b['estimated']) if b.get('estimated') else None, 'phaseID': int(b['phaseId']) if b.get('phaseId') else None,
             'endDateTime': str(b['end'])[:10] + 'T17:00:00Z' if b.get('end') else None}
     if b.get('assignedId'):
-        body['assignedResourceID'] = int(b['assignedId'])
-        inst = A._instellingen()
-        if inst.get('billingCodeID'):
-            body['billingCodeID'] = inst['billingCodeID']
-    body = {k: v for k, v in body.items() if v is not None}
-
-    def post(x):
-        try:
-            return at.req('POST', f'Projects/{pid}/Tasks', {**body, **x})
-        except ApiFout as e:
-            if e.status not in (404, 405):
-                raise
-            return at.req('POST', 'Tasks', {**body, **x})
-    r = _wijs_taak(at, post, A.rollen_voor(at, int(b['assignedId']), 'taak')) if b.get('assignedId') else post({})
+        rid = int(b['assignedId'])
+        nid = _wijs_taak(at, lambda x: _post_taak(at, pid, {**body, 'assignedResourceID': rid, **x}), rid, None, pid)
+    else:
+        nid = _post_taak(at, pid, body)
     _CACHE.pop('ov', None)
     c.L(f'Projecttaak toegevoegd: {titel}.')
     try:
@@ -272,7 +356,7 @@ def pr_taak_nieuw(c: Ctx, b: dict) -> dict:
         plan(pid, 'taak toegevoegd')
     except Exception:  # noqa: BLE001 - documentatie mag een wijziging nooit hinderen
         pass
-    return {'id': (r or {}).get('itemId')}
+    return {'id': nid}
 
 
 @api('pr.status')
@@ -332,14 +416,10 @@ def pr_templates(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
-    from .h_contracten import contract_van_kans
-    vast = bool(contract_van_kans(int(b['opportunityId']))) if b.get('opportunityId') else False   # sales legde al een vaste prijs vast
-    tp = _projecttype(at, r'template|sjabloon')
-    if tp is None:
-        return {'templates': [], 'people': _mensen(at), 'fixedContract': vast}
-    r = at.query('Projects', [{'op': 'eq', 'field': 'projectType', 'value': tp}], ['id', 'projectName', 'description'], 300)
-    return {'templates': sorted([{'id': x['id'], 'name': x.get('projectName') or '', 'description': (x.get('description') or '')[:200]} for x in r], key=lambda x: x['name'].lower()),
-            'people': _mensen(at), 'fixedContract': vast}
+    from .h_contracten import vast_van_kans
+    from .h_projecttemplates import keuzes
+    vast = vast_van_kans(at, int(b['opportunityId'])) if b.get('opportunityId') else {'linked': None, 'others': []}   # sales legde al een vaste prijs vast
+    return {'templates': keuzes(at), 'people': _mensen(at), 'fixedContract': bool(vast['linked']), 'fixed': vast}
 
 
 @api('pr.vankans')
@@ -375,13 +455,18 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
             'opportunityID': kans['id'], 'description': (str(b.get('description') or '') or str(kans.get('description') or ''))[:7900] or None}
     if b.get('leadId'):
         body['projectLeadResourceID'] = int(b['leadId'])
-    from .h_contracten import contract_van_kans, vast_contract
-    if contract_van_kans(kans['id']):   # vaste prijs (bijv. migratie) die sales bij de kans vastlegde
-        body['contractID'] = contract_van_kans(kans['id'])
+    from .h_contracten import vast_contract, vast_van_kans
+    vast = vast_van_kans(at, kans['id'])
+    if vast['linked']:   # vaste prijs (bijv. migratie) die al bij de kans is vastgelegd: nooit nog een keer
+        body['contractID'] = vast['linked']['id']
+    elif b.get('contractId'):   # bestaand vaste prijs-contract van de klant
+        if int(b['contractId']) not in {x['id'] for x in vast['others']}:
+            raise ApiFout('Dit vaste prijs-contract hoort niet (meer) bij de klant.')
+        body['contractID'] = int(b['contractId'])
     elif b.get('fixedAmount') and float(b['fixedAmount']) > 0:   # vaste prijs gekozen in 'Project maken': Fixed Price-contract voor dit project
         maanden = max(1, round((eind - start).days / 30) + 1)
         con = vast_contract(at, kans['companyID'], f'Vaste prijs - {naam}'[:100], float(b['fixedAmount']), float(b.get('fixedHours') or 0), start, maanden,
-                            str(b.get('description') or kans.get('description') or ''))
+                            str(b.get('description') or kans.get('description') or ''), kans=kans['id'])
         body['contractID'] = con['id']
     body = {k: v for k, v in body.items() if v is not None}
     r = at.req('POST', 'Projects', body)
@@ -391,7 +476,8 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     fasen_n = taken_n = 0
     fouten = []
     if b.get('templateId'):
-        fasen_n, taken_n, fouten = _kopieer(at, int(b['templateId']), int(pid), start)
+        from .h_projecttemplates import template_id
+        fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
     _CACHE.pop('ov', None)
     from . import h_sales
     h_sales.vergeet()
@@ -413,6 +499,17 @@ def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:
     taken = at.query('Tasks', [{'op': 'eq', 'field': 'projectID', 'value': tid}],
                      ['id', 'title', 'description', 'phaseID', 'estimatedHours', 'startDateTime', 'endDateTime', 'taskType', 'departmentID', 'billingCodeID',
                       'priorityLabel', 'isVisibleInClientPortal'], 2000)
+    fasen = [f for f in fasen if not str(f.get('title') or '').startswith(WEG)]
+    taken = [t for t in taken if not str(t.get('title') or '').startswith(WEG)]
+    laatste = max([x for x in [_tijd(f.get('dueDate')) for f in fasen] + [_tijd(t.get('endDateTime')) for t in taken] if x], default=None)
+    project = at.req('GET', f'Projects/{pid}').get('item') or {}
+    eind = _tijd(project.get('endDateTime'))
+    if laatste and eind and laatste + schuif > eind:   # Autotask: het project eindigt nooit voor de laatste fase of taak
+        try:
+            at.req('PATCH', 'Projects', {'id': pid, 'endDateTime': _iso((laatste + schuif).replace(hour=17, minute=0))})
+        except ApiFout as e:
+            log.info('Einddatum project %s: %s', pid, e)
+    basis = _taak_basis(at)
     tst = at.picklists('Tasks')
     nieuw_status = next((p['value'] for p in tst.get('status', []) if re.fullmatch(r'\s*(new|nieuw)\s*', str(p.get('label') or ''), re.I)), 1)
     verschuif = lambda s: _iso(_tijd(s) + schuif) if _tijd(s) else None  # noqa: E731
@@ -442,7 +539,7 @@ def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:
     n_taken = 0
     for t in taken:
         body = {'projectID': pid, 'title': t.get('title') or 'Taak', 'description': t.get('description') or None, 'status': nieuw_status,
-                'taskType': t.get('taskType'), 'estimatedHours': t.get('estimatedHours'), 'phaseID': kaart.get(t.get('phaseID')),
+                'taskType': t.get('taskType') or basis['taskType'], 'estimatedHours': t.get('estimatedHours'), 'phaseID': kaart.get(t.get('phaseID')),
                 'startDateTime': verschuif(t.get('startDateTime')), 'endDateTime': verschuif(t.get('endDateTime')), 'departmentID': t.get('departmentID'),
                 'billingCodeID': t.get('billingCodeID'), 'isVisibleInClientPortal': t.get('isVisibleInClientPortal')}
         body = {k: v for k, v in body.items() if v is not None}
@@ -503,7 +600,8 @@ def pr_nieuw(c: Ctx, b: dict) -> dict:
     fasen_n = taken_n = 0
     fouten: list = []
     if b.get('templateId'):
-        fasen_n, taken_n, fouten = _kopieer(at, int(b['templateId']), int(pid), start)
+        from .h_projecttemplates import template_id
+        fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
     _CACHE.pop('ov', None)
     c.L(f"Project '{naam}' aangemaakt" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
     try:

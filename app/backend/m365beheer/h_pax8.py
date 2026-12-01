@@ -836,10 +836,10 @@ def pax8_bedrijf(at_id: int, naam: str) -> dict | None:
     return kand[0] if len(kand) == 1 else None
 
 
-def abonnementen(pax8_id: str) -> list[dict]:
+def abonnementen(pax8_id: str, vers: bool = False) -> list[dict]:
     sleutel = ('abo', pax8_id)
     item = _CACHE.get(sleutel)
-    if item and time.time() - item[0] < 300:
+    if item and time.time() - item[0] < 300 and not (vers and time.time() - item[0] > 15):
         return item[1]
     r = _alle('/subscriptions', {'companyId': pax8_id}, 10)
     if r:
@@ -850,7 +850,7 @@ def abonnementen(pax8_id: str) -> list[dict]:
             continue
         ct = x.get('commitmentTerm') or {}
         t = sub_termijn(x)
-        uit.append({'id': x.get('id'), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
+        uit.append({'id': x.get('id'), 'vendorId': str(x.get('vendorSubscriptionId') or ''), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
                     'term': t, 'termLabel': TERMEN.get(t, t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
                     'end': str((ct or {}).get('endDate') or x.get('endDate') or '')[:10] if isinstance(ct, dict) else str(x.get('endDate') or '')[:10]})
     _CACHE[sleutel] = (time.time(), uit)

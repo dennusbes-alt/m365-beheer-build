@@ -66,7 +66,8 @@ export default function Inky() {
   const [per, setPer] = useState('30');
   const [eigen, setEigen] = useState(() => periodeVan('30'));
   const [tab, setTab] = useState('overzicht');
-  const [gemeldN, setGemeldN] = useState(null);
+  const [gemeld, setGemeldLijst] = useState(null);   // open gemelde e-mails van alle klanten in de periode
+  const [gemeldKlant, setGemeldKlant] = useState({});   // aantal zoals de lijst van die klant het toont
   const periode = useMemo(() => periodeVan(per, eigen), [per, eigen]);
   useEffect(() => {
     api('ik.status', {}, { quiet: true }).then((s) => {
@@ -74,6 +75,10 @@ export default function Inky() {
       if (s.configured) api('ik.teams', {}, { quiet: true }).then((r) => setTeams(r.teams)).catch((e) => toast(e.message, 'e'));
     }).catch(() => setSt({ configured: false }));
   }, []);
+  const laadGemeld = () => api('ik.gemeld', { ...periode }, { quiet: true }).then((g) => { setGemeldLijst(g.records); setGemeldKlant({}); }).catch(() => setGemeldLijst([]));
+  useEffect(() => { if (st?.configured) { setGemeldLijst(null); laadGemeld(); } }, [st?.configured, periode.since, periode.until]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openLijst = (gemeld || []).filter((r) => r.status !== 'closed');
+  const gemeldN = gemeld == null ? null : klant ? gemeldKlant[klant] ?? openLijst.filter((r) => r.teamId === klant).length : openLijst.length;
   if (!st) return <Loading text="INKY openen..." />;
   if (!st.configured) return <Msg kind="info">INKY is nog niet gekoppeld. De app-beheerder koppelt dit bij Instellingen &gt; E-mailbeveiliging (INKY API-sleutel).</Msg>;
   const rapport = () => act('ik.rapport', { teamId: klant || null, ...periode }, { msg: `INKY-rapport ${klant ? teams.find((t) => t.id === klant)?.name : 'alle klanten'} opstellen...` });
@@ -96,11 +101,11 @@ export default function Inky() {
           {st.console && <Btn s icon={ExternalLink} onClick={() => openUrl(st.console)}>INKY-console</Btn>}
         </div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[['overzicht', 'Overzicht', ShieldCheck], ['gemeld', `Gemelde e-mails${gemeldN ? ` (${gemeldN})` : ''}`, Flag],
+      <Tabs value={tab} onChange={setTab} tabs={[['overzicht', 'Overzicht', ShieldCheck], ['gemeld', `Gemelde e-mails${gemeldN != null ? ` (${gemeldN})` : ''}`, Flag],
         ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['dmarc', 'DMARC & DNS', Globe]]} />
       <div style={{ marginTop: 10 }}>
-        {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={setTab} setGemeldN={setGemeldN} />}
-        {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setGemeldN={setGemeldN} />}
+        {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={setTab} gemeld={gemeld} />}
+        {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setAantal={(n) => (klant ? setGemeldKlant((o) => ({ ...o, [klant]: n })) : null)} naWijziging={laadGemeld} />}
         {tab === 'berichten' && <Berichten periode={periode} klant={klant} teams={teams} />}
         {tab === 'lijsten' && <Lijsten klant={klant} teams={teams} />}
         {tab === 'dmarc' && <DnsTab klant={klant} console={st.console} />}
@@ -109,9 +114,8 @@ export default function Inky() {
 }
 
 // ---------------------------------------------------------------- overzicht
-function Overzicht({ periode, klant, setKlant, naar, setGemeldN }) {
+function Overzicht({ periode, klant, setKlant, naar, gemeld }) {
   const [d, setD] = useState(null);
-  const [gemeld, setGemeld] = useState(null);
   const tm = useRef(null);
   const laad = async (fresh) => {
     clearTimeout(tm.current);
@@ -123,7 +127,6 @@ function Overzicht({ periode, klant, setKlant, naar, setGemeldN }) {
   };
   useEffect(() => {
     laad(false);
-    api('ik.gemeld', { ...periode }, { quiet: true }).then((g) => { setGemeld(g.records); setGemeldN(g.records.filter((r) => r.status !== 'closed').length); }).catch(() => setGemeld([]));
     return () => clearTimeout(tm.current);
   }, [periode.since, periode.until]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = useMemo(() => { const m = {}; (gemeld || []).filter((r) => r.status !== 'closed').forEach((r) => { m[r.teamId] = (m[r.teamId] || 0) + 1; }); return m; }, [gemeld]);
@@ -184,7 +187,7 @@ function Overzicht({ periode, klant, setKlant, naar, setGemeldN }) {
 }
 
 // ---------------------------------------------------------------- gemelde e-mails
-function Gemeld({ periode, klant, setGemeldN }) {
+function Gemeld({ periode, klant, setAantal, naWijziging }) {
   const [d, setD] = useState(null);
   const [toon, setToon] = useState('open');
   const [ernst, setErnst] = useState('');
@@ -195,7 +198,7 @@ function Gemeld({ periode, klant, setGemeldN }) {
     try {
       const x = await api('ik.gemeld', { ...periode, teamId: klant || null, severity: ernst || null, closed: toon !== 'open', fresh: !!fresh }, { quiet: true });
       setD(x);
-      if (!klant && toon === 'open') setGemeldN(x.records.filter((r) => r.status !== 'closed').length);
+      if (toon === 'open' && !ernst) setAantal(x.records.filter((r) => r.status !== 'closed').length);
     } catch (e) { toast(e.message, 'e'); setD((o) => o || { records: [] }); }
   };
   useEffect(() => { setD(null); laad(false); }, [periode.since, periode.until, klant, ernst, toon]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -214,6 +217,7 @@ function Gemeld({ periode, klant, setGemeldN }) {
     if (!r) return;
     toast(r.message || `${r.ok} afgehandeld${r.errors?.length ? `, ${r.errors.length} niet: ${r.errors.join('; ')}` : ''}.`, r.errors?.length ? 'e' : 'g');
     setKies({});
+    naWijziging();
     laad(true);
   };
   if (!d) return <Loading text="Gemelde e-mails ophalen bij INKY..." />;

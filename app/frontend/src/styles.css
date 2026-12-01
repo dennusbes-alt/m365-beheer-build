@@ -1175,3 +1175,47 @@ tr.fa-kies > td { background: #eaf6fc }
 .buitencontract.aan span { color: #8a4b00; font-weight: 700 }
 .buitencontract.aan { background: #fff4e5; border-radius: 6px; padding: 2px 6px }
 
+/* v2.80: apparaten kiezen, licentie opzeggen, soort werk, contractkeuze */
+.modal.xl { padding: 4vh 16px 16px }
+.modal.xl > div { width: min(1320px, 100%); max-height: 92vh }
+.ak-balk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 }
+.ak-zoek { flex: 1 1 300px }
+.ak-balk select { width: auto }
+.ak-twee { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start }
+.ak-twee.det { grid-template-columns: minmax(0, 1fr) 320px }
+.ak-lijst { overflow: auto; border: 1px solid var(--bd); border-radius: 12px; background: #fff; min-height: 180px }
+.ak-lijst table { width: 100%; border-collapse: collapse; font-size: 13px }
+.ak-lijst thead th { position: sticky; top: 0; z-index: 2; background: #eaf4fa; text-align: left; padding: 8px 10px; white-space: nowrap; cursor: pointer }
+.ak-lijst td { padding: 7px 10px; border-top: 1px solid #edf2f6; vertical-align: middle }
+.ak-lijst tbody tr { cursor: pointer }
+.ak-lijst tbody tr:hover td { background: #f4fafd }
+.ak-lijst tr.on td { background: #dff2fc }
+.ak-lijst tr.uit td { color: var(--mu) }
+.ak-lijst td small { display: block; color: var(--mu) }
+.ak-naam { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap }
+.ak-klant td { background: #f6f9fb; position: sticky; top: 34px; z-index: 1 }
+.ak-klant td > * { vertical-align: middle; margin-right: 6px }
+.ak-klant td span { color: var(--mu) }
+.ak-det { overflow: auto; border: 1px solid var(--bd); border-radius: 12px; padding: 12px 14px; background: #fbfdfe }
+.ak-dn { display: inline-flex; gap: 6px; align-items: center; color: var(--navy) }
+@media (max-width: 1000px) { .ak-twee.det { grid-template-columns: minmax(0, 1fr) } }
+.lo { display: grid; gap: 8px; margin-top: 6px }
+.lo-kop { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--mu); font-size: 13px }
+.lo-groep { border: 1px solid var(--bd); border-radius: 12px; overflow: hidden }
+.lo-naam { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; background: #f1f7fb; padding: 8px 12px; color: var(--navy) }
+.lo-rij { display: grid; grid-template-columns: 24px 90px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0; border-top: 1px solid #edf2f6; background: #fff; padding: 9px 12px; cursor: pointer; font: inherit; color: inherit }
+.lo-rij:hover { background: #f4fafd }
+.lo-rij.on { background: #dff2fc; box-shadow: inset 3px 0 0 var(--cy) }
+.lo-vink i { display: block; width: 15px; height: 15px; border: 2px solid #b9cbd8; border-radius: 50% }
+.lo-vink svg { color: var(--hd) }
+.lo-aantal b { font-size: 17px; color: var(--navy) }
+.lo-vorm small { display: block; color: var(--mu) }
+.lo-eind { font-size: 12.5px; color: var(--mu); text-align: right }
+.niv.werk button.let.on { background: linear-gradient(135deg, #f5a623, #d97706) }
+.std-keuze { border: 1px solid var(--bd); border-radius: 12px; padding: 10px 12px; margin-top: 10px; background: #f8fbfd }
+.std-keuze label { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; cursor: pointer }
+.std-keuze input[type=radio] { margin-top: 3px; width: auto }
+.btn:disabled { opacity: .45; cursor: not-allowed; filter: grayscale(.6) }
+.tp-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin: 10px 0 18px }
+.tp-kaart { border: 1px solid var(--bd); border-radius: 14px; background: #fff; padding: 14px; display: flex; flex-direction: column; gap: 6px; border-top: 3px solid var(--cy) }
+.tp-kaart .btns { margin-top: auto }

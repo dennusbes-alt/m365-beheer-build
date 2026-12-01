@@ -264,7 +264,7 @@ function ProjectVenster({ o, close }) {
   const [t, setT] = useState(null);
   const vandaag = new Date().toISOString().slice(0, 10);
   const [v, setV] = useState({ name: o.title, templateId: '', start: vandaag, end: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), leadId: '', description: o.description || '',
-    vast: false, amount: '', hours: '' });
+    vast: false, contractId: null, amount: '', hours: '' });
   useEffect(() => { api('pr.templates', { opportunityId: o.id }, { quiet: true }).then(setT).catch((e) => setT({ templates: [], people: [], error: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
@@ -276,9 +276,8 @@ function ProjectVenster({ o, close }) {
         <label className="f">Projectnaam</label><input value={v.name} onChange={z('name')} style={{ width: '100%' }} />
         <label className="f">Template (fasen en taken worden gekopieerd)</label>
         <select value={v.templateId} onChange={z('templateId')} style={{ width: 'auto', minWidth: 320 }}>
-          <option value="">Geen template (leeg project)</option>{t.templates.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          <option value="">Geen template (leeg project)</option>{t.templates.map((x) => <option key={x.id} value={x.id}>{x.name}{x.std ? ' (wordt aangemaakt)' : ''}</option>)}
         </select>
-        {!t.templates.length && <div className="hint">Geen templateprojecten gevonden in Autotask (projecttype Template).</div>}
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Start</label><input type="date" value={v.start} onChange={z('start')} style={{ width: 170 }} /></div>
           <div><label className="f">Gepland klaar</label><input type="date" value={v.end} onChange={z('end')} style={{ width: 170 }} /></div>
@@ -288,10 +287,11 @@ function ProjectVenster({ o, close }) {
         <label className="f">Projectomschrijving (aanlevering van sales)</label>
         <textarea rows={5} value={v.description} onChange={z('description')} />
         <label className="f"><b>Contract voor dit project</b></label>
-        {t.fixedContract ? <Msg kind="ok">Sales heeft al een vaste prijs vastgelegd; het project krijgt dat contract.</Msg> : <>
+        {t.fixedContract ? <Msg kind="ok">De vaste prijs is al vastgelegd: <b>{t.fixed?.linked?.name}</b>{t.fixed?.linked?.amount ? ` (${eur(t.fixed.linked.amount)})` : ''}. Het project krijgt dat contract; je hoeft hier niets te kiezen.</Msg> : <>
           <div className="btns">
-            <Btn s v={!v.vast ? 'p' : ''} onClick={() => setV({ ...v, vast: false })}>Geen (uren volgens nacalculatie)</Btn>
-            <Btn s v={v.vast ? 'p' : ''} onClick={() => setV({ ...v, vast: true })}>Vaste prijs (fixed price-contract)</Btn>
+            <Btn s v={!v.vast && !v.contractId ? 'p' : ''} onClick={() => setV({ ...v, vast: false, contractId: null })}>Geen (uren volgens nacalculatie)</Btn>
+            {(t.fixed?.others || []).map((k) => <Btn key={k.id} s v={v.contractId === k.id ? 'p' : ''} onClick={() => setV({ ...v, vast: false, contractId: k.id })} title="Bestaand vaste prijs-contract van deze klant">{k.name}{k.amount ? ` (${eur(k.amount)})` : ''}</Btn>)}
+            <Btn s v={v.vast ? 'p' : ''} onClick={() => setV({ ...v, vast: true, contractId: null })}>Nieuwe vaste prijs (fixed price-contract)</Btn>
           </div>
           {v.vast && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
             <div><label className="f">Vaste prijs (excl. btw)</label><input type="number" step="0.01" autoFocus value={v.amount} onChange={z('amount')} style={{ width: 160 }} placeholder="bijv. migratieprijs" /></div>
@@ -302,8 +302,8 @@ function ProjectVenster({ o, close }) {
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!t || !v.name.trim() || !v.start || !v.end || v.end < v.start || (v.vast && !(Number(v.amount) > 0))}
-          onClick={() => close({ name: v.name.trim(), templateId: v.templateId ? +v.templateId : null, start: v.start, end: v.end, leadId: v.leadId ? +v.leadId : null, description: v.description,
-            fixedAmount: v.vast ? Number(v.amount) : null, fixedHours: v.vast ? Number(v.hours || 0) : null })}>Project maken</button></div>
+          onClick={() => close({ name: v.name.trim(), templateId: v.templateId || null, start: v.start, end: v.end, leadId: v.leadId ? +v.leadId : null, description: v.description,
+            contractId: v.contractId || null, fixedAmount: v.vast ? Number(v.amount) : null, fixedHours: v.vast ? Number(v.hours || 0) : null })}>Project maken</button></div>
     </>);
 }
 

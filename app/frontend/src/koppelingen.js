@@ -4,6 +4,8 @@
 // - naarM365({companyId | tid, view, zoek}): de Microsoft 365-klant openen op een scherm (users / apparaten / groepen), met zoek
 //   {soort: 'user' | 'device' | 'group', q, id?}: bij één exacte treffer opent het item direct
 // - openTicket / openBedrijf (store.jsx): ticket- en bedrijfsvenster
+import { useEffect, useState } from 'react';
+import { api } from './api.js';
 import { doorgeven } from './store.jsx';
 
 export const naarDatto = (naam) => {
@@ -18,3 +20,27 @@ export const naarEdr = (hostname) => {   // Bewaking > Datto EDR met dit apparaa
 };
 
 export const naarM365 = (x) => window.dispatchEvent(new CustomEvent('jd-m365-open', { detail: x }));
+
+// Kan de app hier naartoe? {companyId?, company?, email?, device?, tid?} -> undefined (nog bezig) of {ok, userOk, deviceOk, name, reason}.
+// Voor knoppen: niet beschikbaar = grijs met de reden erbij, in plaats van een foutmelding na het klikken.
+const _m365 = new Map();
+export function useM365(x) {
+  const sl = JSON.stringify([x.companyId ?? null, x.company || '', x.email || '', x.device || '', x.tid || '']);
+  const [r, setR] = useState(() => { const i = _m365.get(sl); return i && Date.now() - i.t < 300000 ? i.r : undefined; });
+  useEffect(() => {
+    const i = _m365.get(sl);
+    if (i && Date.now() - i.t < 300000) { setR(i.r); return undefined; }
+    if (x.companyId == null && !x.company && !x.tid) { setR({ ok: false, userOk: false, deviceOk: false, name: '', reason: 'Geen bedrijf gekozen.' }); return undefined; }
+    setR(undefined);
+    let weg = false; let tm = null; let n = 0;
+    const vraag = () => api('omg.m365', { companyId: x.companyId ?? null, company: x.company || '', email: x.email || '', device: x.device || '', tid: x.tid || '' }, { quiet: true, achter: true }).then((d) => {
+      if (weg) return;
+      if (d.loading && n < 12) { n += 1; tm = setTimeout(vraag, 5000); return; }   // klantenoverzicht wordt nog opgehaald
+      const u = { ok: !!d.tid && d.access !== false, userOk: !!d.tid && d.access !== false && d.user !== false, deviceOk: !!d.tid && d.access !== false && d.device !== false, name: d.name || '', reason: d.reason || '' };
+      _m365.set(sl, { t: Date.now(), r: u }); setR(u);
+    }).catch(() => { if (!weg) setR({ ok: true, userOk: true, deviceOk: true, name: '', reason: '' }); });
+    vraag();
+    return () => { weg = true; clearTimeout(tm); };
+  }, [sl]); // eslint-disable-line react-hooks/exhaustive-deps
+  return r;
+}

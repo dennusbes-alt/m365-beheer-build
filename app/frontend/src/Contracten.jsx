@@ -197,20 +197,39 @@ function VastProject({ o, close }) {
     </div>);
 }
 
-export function FullService({ o, uitgesloten = [], close, pakket = true }) {
+// Wordt dit het standaardcontract van de servicedesk? huidig = naam van het huidige standaardcontract ('' = geen)
+export function StandaardKeuze({ value, onChange, huidig }) {
+  return (
+    <div className="std-keuze">
+      <b>Standaardcontract van de servicedesk</b>
+      <div className="hint" style={{ margin: '2px 0 4px' }}>{huidig ? <>Nu komen tickets en tijd op <b>{huidig}</b></> : 'Deze klant heeft nog geen standaardcontract.'}</div>
+      <label><input type="radio" checked={value === true} onChange={() => onChange(true)} /><span><b>Ja, dit wordt het standaardcontract</b><div className="hint" style={{ margin: 0 }}>Nieuwe tickets en tijd komen op dit contract.{huidig ? ` ${huidig} blijft bestaan, maar is niet meer het standaardcontract.` : ''}</div></span></label>
+      <label><input type="radio" checked={value === false} onChange={() => onChange(false)} /><span><b>Nee, extra contract naast het standaardcontract</b><div className="hint" style={{ margin: 0 }}>{huidig ? `Tickets en tijd blijven op ${huidig.replace(/\.$/, '')}.` : 'Let op: tickets van deze klant hebben dan geen contract.'}</div></span></label>
+    </div>);
+}
+
+export function FullService({ o, uitgesloten = [], close, pakket = true, huidig: huidig0 = null }) {
+  const [huidig, setHuidig] = useState(huidig0);
+  const [std, setStd] = useState(huidig0 ? null : huidig0 === '' ? true : null);   // is er al een standaardcontract, dan bewust kiezen
+  const [naam2, setNaam2] = useState('');
+  useEffect(() => { if (huidig0 === null) api('sa.contract.opties', { companyId: o.companyId }, { quiet: true }).then((r) => { setHuidig(r.defaultContract || ''); if (!r.defaultContract) setStd(true); }).catch(() => { setHuidig(''); setStd(true); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const eerste = new Date(); eerste.setDate(1);
   const [cfg, setCfg] = useState({ ...STANDAARD_CFG, pakket });
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
   const maak = async () => {
-    const x = await act('sa.contract.samenstellen', { companyId: o.companyId, companyName: o.company, cfg, ...per }, { msg: 'Contract samenstellen in Autotask...' });
-    if (x) { toast(`Aangemaakt: ${x.contracts.map((k) => k.name).join(' en ')} (${eur(x.calc.monthly)} per maand)${x.excluded.length ? `; buiten het contract: ${x.excluded.join(', ')}` : ''}.${x.errors.length ? ` Let op: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); close(true); }
+    const x = await act('sa.contract.samenstellen', { companyId: o.companyId, companyName: o.company, cfg, ...per, default: !!std, name: naam2.trim() }, { msg: 'Contract samenstellen in Autotask...' });
+    if (x) { toast(`Aangemaakt: ${x.contracts.map((k) => k.name + (k.default ? ' (standaardcontract)' : '')).join(' en ')} (${eur(x.calc.monthly)} per maand)${x.excluded.length ? `; buiten het contract: ${x.excluded.join(', ')}` : ''}.${x.errors.length ? ` Let op: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); close(true); }
   };
   return (
     <div className="card" style={{ padding: 12, marginTop: 8 }}>
       <b>Contract samenstellen voor {o.company}</b>
-      <div className="hint" style={{ marginTop: 2 }}>Met pakket: <b>Full Service - {o.company}</b> als standaardcontract (alles behalve after hours / emergency{uitgesloten.length ? `: ${uitgesloten.map((u) => u.name).join(', ')}` : ''}), het pakket als Service Bundle. Geen pakket: <b>Time &amp; Materials</b> (uurtje factuurtje) met losse diensten apart.</div>
+      <div className="hint" style={{ marginTop: 2 }}>Met pakket: <b>Full Service - {o.company}</b> (alles behalve after hours / emergency{uitgesloten.length ? `: ${uitgesloten.map((u) => u.name).join(', ')}` : ''}), het pakket als Service Bundle. Geen pakket: <b>Time &amp; Materials</b> (uurtje factuurtje) met losse diensten apart.</div>
       <Samensteller cfg={cfg} onChange={setCfg} periode={per} onPeriode={setPer} />
-      <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={() => close(false)}>Annuleren</Btn><Btn s v="p" onClick={maak}>Contract maken</Btn></div>
+      {huidig !== null && <StandaardKeuze value={std} onChange={setStd} huidig={huidig} />}
+      <label className="f">Naam van het contract (leeg = {cfg.pakket !== false ? 'Full Service' : 'Time & Materials'} - {o.company})</label>
+      <input value={naam2} onChange={(e) => setNaam2(e.target.value)} style={{ width: '100%', maxWidth: 520 }} />
+      <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={() => close(false)}>Annuleren</Btn><Btn s v="p" disabled={std === null} onClick={maak}>Contract maken{std ? ' (standaardcontract)' : std === false ? ' (extra contract)' : ''}</Btn>
+        {std === null && huidig !== null && <span className="hint" style={{ margin: 0 }}>Kies eerst of dit het standaardcontract wordt.</span>}</div>
     </div>);
 }
 
@@ -396,7 +415,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
           <div key={k} style={{ marginBottom: 6 }}><div className="hint" style={{ margin: 0 }}>{{ org: 'Per organisatie', user: 'Per gebruiker', server: 'Per server' }[k]}</div>
             {inbegrepen[k].map((x) => <div key={x} className="sm-incl">✓ {x}</div>)}</div>))}
         {cfg.level !== 'none' && <div className="hint">Plus alles uit het Basis pakket.</div>}
-        <div className="hint">After hours / emergency vallen buiten het contract.</div></>}
+        <div className="hint">After hours / emergency vallen buiten het contract en kies je bij tijd boeken (Soort werk).</div></>}
       </div>
     </div>);
 }

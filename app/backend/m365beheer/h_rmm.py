@@ -492,6 +492,7 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
     ik, inst = A._ik(at), A._instellingen()
     t = at.req('GET', f"Tickets/{s['ticketId']}").get('item') or {'id': s['ticketId']}
     from .h_ticketlog import opnemen
+    from .h_tarieven import buiten_keuze, buiten_label
     from .h_servicedesk import _start_lokaal
     eigen = _start_lokaal(b.get('start'), int(minuten)) if b.get('start') else None
     sessie = None if eigen else opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
@@ -507,7 +508,8 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
         start = datetime.fromisoformat(s['end']).astimezone() - timedelta(minutes=minuten)
     if sessie and sessie.get('text'):
         tekst = f"{tekst}\n\n{sessie['text']}"
-    A._tijdregel(at, {'id': s['ticketId'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, A._afgerond(minuten), tekst[:7900], inst, start=start)
+    A._tijdregel(at, {'id': s['ticketId'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, A._afgerond(minuten), tekst[:7900], inst, start=start,
+                 buiten=buiten_keuze(b.get('outside')), niveau=b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None)
     from .h_ticketlog import klok_reset
     klok_reset('ticket', s['ticketId'])   # geboekt: timer van dit ticket weg
     sluit = str(b.get('close') or '')
@@ -519,10 +521,12 @@ def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
         if str(b.get('resolution') or '').strip():
             body['resolution'] = str(b['resolution']).strip()[:7900]
         at.req('PATCH', 'Tickets', body)
+        from .h_ticketlog import los
+        los(str(int(s['ticketId'])), True)
     _SESSIES.pop(s['id'], None)
     if t.get('companyID'):
         A.lijst_wissen(t['companyID'], ('t',))
-    c.L(f"Meekijken op {s['device']}: {A._afgerond(minuten)} minuten geboekt op ticket {s['ticketNumber']}" +
+    c.L(f"Meekijken op {s['device']}: {A._afgerond(minuten)} minuten geboekt{buiten_label(b.get('outside'))} op ticket {s['ticketNumber']}" +
         (', ticket afgerond.' if sluit in ('complete', 'invoice') else ', ticket blijft open.'))
     return {'minutes': A._afgerond(minuten), 'closed': sluit in ('complete', 'invoice')}
 

@@ -29,7 +29,7 @@ export function werk(msg) {
 export function openModal(render, opts = {}) {
   return new Promise((resolve) => {
     const close = (v) => { set({ modal: null }); resolve(v); };
-    set({ modal: { render, close, wide: opts.wide } });
+    set({ modal: { render, close, wide: opts.wide, xl: opts.xl } });
   });
 }
 export const closeModal = () => st.modal && st.modal.close(undefined);
@@ -90,7 +90,7 @@ export function Overlays() {
         })}
       </div>
       {s.modal && (
-        <div className={'modal' + (s.modal.wide ? ' wide' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) s.modal.close(undefined); }}>
+        <div className={'modal' + (s.modal.xl ? ' xl' : s.modal.wide ? ' wide' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) s.modal.close(undefined); }}>
           <div ref={ref} role="dialog" aria-modal="true">
             <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>
             {s.modal.render(s.modal.close)}</div>

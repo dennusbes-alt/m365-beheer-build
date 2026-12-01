@@ -477,6 +477,8 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or str(b.get('companyName') or '').strip()
     start = datetime.fromisoformat(str(b.get('start') or datetime.now().strftime('%Y-%m-01'))[:10]).replace(tzinfo=timezone.utc)
     maanden = max(1, int(b.get('months') or 12))
+    std = bool(b.get('default', True))   # wordt dit het standaardcontract van de servicedesk (nieuwe tickets en tijd)?
+    eigen_naam = str(b.get('name') or '').strip()[:100]
     n = max(1, int(cfg.get('users') or 1))
     fouten, cache, gemaakt, uitgesloten = [], {}, [], []
     pakketregels = [r for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus')]
@@ -486,8 +488,9 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
             raise ApiFout('Er staat geen pakket in het contract.')
         oms = (f"{calc['bundle']}, {n} gebruiker(s). Samengesteld volgens {SITE}/offerte (prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}, "
                f"setup € {calc['setup']:.2f}.")
-        cid = _contract(at, company, f'Full Service - {klant}'.strip(' -'), 'full', start, maanden, True, calc['setup'], oms)
-        gemaakt.append({'id': cid, 'name': f'Full Service - {klant}', 'kind': 'full'})
+        naam = eigen_naam or f'Full Service - {klant}'.strip(' -')
+        cid = _contract(at, company, naam, 'full', start, maanden, std, calc['setup'], oms)
+        gemaakt.append({'id': cid, 'name': naam, 'kind': 'full', 'default': std})
         totaal = sum(r['amount'] for r in pakketregels)
         per_gebruiker = round(totaal / n, 2)
         try:
@@ -511,16 +514,20 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     else:
         from .h_sdniveau import inrichting
         inr = inrichting()
-        tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, maanden, True, 0,
+        naam = eigen_naam or f'Time & Materials - {klant}'.strip(' -')
+        tm = _contract(at, company, naam, 'tm', start, maanden, std, 0,
                        'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
-        gemaakt.append({'id': tm, 'name': f'Time & Materials - {klant}', 'kind': 'tm'})
+        gemaakt.append({'id': tm, 'name': naam, 'kind': 'tm', 'default': std})
         tarieven_op_contract(at, tm, fouten)
         if losse:
             cid = _contract(at, company, f'Diensten - {klant}'.strip(' -'), 'full', start, maanden, False, calc['setup'],
                             f"Losse diensten: {', '.join(r['name'] for r in losse)}. Maandbedrag € {calc['monthly']:.2f}.")
             gemaakt.append({'id': cid, 'name': f'Diensten - {klant}', 'kind': 'services'})
             _diensten_op_contract(at, cid, losse, start, fouten, cache)
-    w = GEDEELD.lees_raw('contract-samenstelling', 60)
+    from .h_contracten import enig_standaard
+    if std:
+        enig_standaard(at, company, gemaakt[0]['id'], fouten)
+    w = GEDEELD.lees_raw('contract-samenstelling', 0)
     try:
         d = json.loads(w) if w else {}
     except ValueError:

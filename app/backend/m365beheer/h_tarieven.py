@@ -282,3 +282,71 @@ def weer_factureerbaar(at, entry_id: int) -> None:
         raise ApiFout(f"Autotask zet tijdregel {entry_id} niet terug op factureerbaar (werksoort {e.get('billingCodeID')}, contract {e.get('contractID')}). "
                       'Zet het in Autotask zelf terug of boek de tijd opnieuw.')
 
+
+# ---------------------------------------------------------------- after hours / emergency (v2.80)
+# Valt buiten elk contract en kost EUR 127,50 (instelbaar: inrichting 'tariefAfter'). De tijdregel krijgt het werktype after hours uit
+# Autotask (staat als uitsluiting op Full Service-contracten: Autotask haalt hem dan zelf van het contract, of zet hem op het
+# uitsluitingscontract), de rol Level II als dat bij de medewerker mag, en de omschrijving begint met NA_UREN (herkenning in Facturatie).
+NA_UREN = 'After hours / emergency: '
+
+
+def na_uren_tekst(t: str) -> str:
+    return t if str(t or '').startswith(NA_UREN) else NA_UREN + str(t or '')
+
+
+def is_na_uren(t) -> bool:
+    return str(t or '').strip().startswith(NA_UREN.strip())
+
+
+def na_uren_code(at) -> int | None:
+    item = _C.get('nu')
+    if item and time.time() - item[0] < 1800:
+        return item[1]
+    from .h_contracten import buiten_uren_codes
+    try:
+        codes = buiten_uren_codes(at)
+    except ApiFout as e:
+        log.info('After hours-werktype: %s', e)
+        return None
+    code = next((x['id'] for x in codes if re.search(r'after', x['name'], re.I)), codes[0]['id'] if codes else None)
+    _C['nu'] = (time.time(), code)
+    return code
+
+
+def na_uren_tarief() -> float:
+    from .h_sdniveau import inrichting
+    return float(inrichting().get('tariefAfter') or 127.5)
+
+
+def na_uren_post(at, body: dict, ik: dict, gewoon) -> dict:
+    """Level 1-medewerker: eerst met de rol Level II (EUR 127,50 in Autotask), behalve op een gedeelde resource (daar zegt de rol wie het
+    werk deed). Weigert Autotask dat, dan de eigen rol. Level 2 heeft zijn eigen rol al op dat tarief."""
+    from . import h_autotask as A
+    try:
+        gedeeld = any(m['id'] == ik['id'] and m['shared'] for m in A.medewerkers(at))
+        rol = (A.niveau_rollen(at).get('l2') or {}).get('id')
+        if rol and not gedeeld and not A.mijn_niveau(at, ik)['l2']:
+            return at.req('POST', 'TimeEntries', {**body, 'roleID': rol})
+    except ApiFout as e:
+        if not A.ROLFOUT.search(str(e)):
+            raise
+        log.info('After hours met rol Level II niet toegestaan: %s', str(e)[:160])
+    return gewoon(body)
+
+
+def na_uren_klaar(at, entry_id: int) -> None:
+    """Staat de tijdregel toch nog onder een contract dat de uren dekt (Full Service), dan eraf; een uitsluitingscontract blijft staan."""
+    e = (at.req('GET', f'TimeEntries/{int(entry_id)}') or {}).get('item') or {}
+    cid = e.get('contractID')
+    if cid and any(c['id'] == cid and c['covered'] for c in standaard_contracten(at).values()):
+        buiten_contract_klaar(at, entry_id)
+
+
+def buiten_keuze(w):
+    """Waarde uit de interface: 'after' = after hours / emergency, True = buiten het contract, anders False."""
+    return 'after' if w == 'after' else bool(w)
+
+
+def buiten_label(w) -> str:
+    k = buiten_keuze(w)
+    return f' als after hours / emergency (€ {na_uren_tarief():.2f} per uur, buiten het contract)'.replace('.', ',', 1) if k == 'after' else ' buiten het contract (wordt gefactureerd)' if k else ''

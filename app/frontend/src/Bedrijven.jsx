@@ -2,7 +2,7 @@
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, Clock, UserCheck } from 'lucide-react';
+import { Copy, AppWindow, Clock, UserCheck } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
@@ -10,7 +10,8 @@ import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
-import { naarDatto, naarM365 } from './koppelingen.js';
+import { contractKopie } from './ContractKopie.jsx';
+import { naarDatto, naarM365, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
 
@@ -192,6 +193,7 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   const [fout, setFout] = useState('');
   const laad = () => api('bd.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   const [kds, setKds] = useState([]);
+  const m365 = useM365({ companyId: id, company: d?.company?.companyName || '' });
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKds(r.dashboards || [])).catch(() => {}); }, []);
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (onMin) return undefined; const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose, onMin]);
@@ -216,8 +218,8 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
         <div className="btns">
           {(() => { const k = dashboardVoor(kds, b); return k ? <Btn s v="p" icon={LayoutDashboard} onClick={() => { doorgeven.klantdashboard = k.id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'klant' } })); onClose(); }}
             title="Overzicht van de hele organisatie: tickets en blokuren">Klantdashboard {k.name}</Btn> : null; })()}
-          <Btn s icon={Users} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title="De Microsoft 365-omgeving van deze klant openen">Microsoft 365</Btn>
-          {d.site?.uid && <Btn s icon={Server} onClick={() => naarDatto(d.site.name)} title="Apparaten van deze klant in Datto RMM">Apparaten (Datto)</Btn>}
+          <Btn s icon={Users} disabled={!m365?.ok} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title={m365?.ok ? 'De Microsoft 365-omgeving van deze klant openen' : m365?.reason || 'Controleren...'}>Microsoft 365</Btn>
+          {d.site && <Btn s icon={Server} disabled={!d.site.uid} onClick={() => naarDatto(d.site.name)} title={d.site.uid ? 'Apparaten van deze klant in Datto RMM' : 'Deze klant staat niet in Datto RMM'}>Apparaten (Datto)</Btn>}
           <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" />
           <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
           {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
@@ -308,10 +310,21 @@ function Contacten({ d, laad }) {
           <tr key={c.id} style={{ opacity: c.active ? 1 : 0.55, cursor: 'pointer' }} onClick={() => bewerk(c)}>
             <td><b>{c.firstName || c.name}</b>{c.primary && <Chip k="g">primair</Chip>}{!c.active && <Chip k="mu">inactief</Chip>}</td><td>{c.lastName}</td><td>{c.title}</td><td>{c.emailAddress}</td><td>{c.mobilePhone}</td>
             <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td style={{ whiteSpace: 'nowrap' }}>
-              {c.emailAddress && <Btn s icon={Users} onClick={(e) => { e.stopPropagation(); naarM365({ companyId: d.company.id, company: d.company.companyName, view: 'users', zoek: { soort: 'user', q: c.emailAddress } }); }} title="Microsoft 365-account van deze persoon" />}
+              {c.emailAddress && <AccountKnop bedrijf={d.company} mail={c.emailAddress} />}
               <Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
       {!zicht.length && <div className="hint">Geen contactpersonen.</div>}
     </Card>);
+}
+
+// Microsoft 365-account van een contactpersoon: gecontroleerd zodra je de knop aanwijst; bestaat het niet, dan grijs met de reden
+function AccountKnop({ bedrijf, mail }) {
+  const klant = useM365({ companyId: bedrijf.id, company: bedrijf.companyName });
+  const [r, setR] = useState(null);
+  const vraag = () => (r ? Promise.resolve(r) : api('omg.m365', { companyId: bedrijf.id, company: bedrijf.companyName, email: mail }, { quiet: true }).then((x) => { setR(x); return x; }).catch(() => ({ tid: 'x' })));
+  const uit = !klant?.ok || r?.user === false;
+  return <span onMouseEnter={() => klant?.ok && vraag()} onClick={(e) => e.stopPropagation()}><Btn s icon={Users} disabled={uit}
+    onClick={async () => { const x = await vraag(); if (x.tid && x.user !== false) naarM365({ companyId: bedrijf.id, company: bedrijf.companyName, view: 'users', zoek: { soort: 'user', q: mail } }); }}
+    title={uit ? (r?.user === false ? r.reason : klant?.reason) || 'Controleren...' : 'Microsoft 365-account van deze persoon'} /></span>;
 }
 
 function ContactBewerken({ c, close }) {
@@ -354,7 +367,7 @@ function Contracten({ d, laad }) {
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
       {nieuw && <div style={{ marginBottom: 12 }}>
-        <FullService key={nieuw} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
+        <FullService key={nieuw} huidig={d.contracts.find((k) => k.active && k.default)?.name || ''} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}
       <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op contractnaam, soort of nummer..." /></div>
@@ -363,12 +376,13 @@ function Contracten({ d, laad }) {
           ['start', -1, 'nieuwste begin eerst'], ['start', 1, 'oudste begin eerst'], ['end', 1, 'loopt het eerst af'], ['end', -1, 'loopt het laatst af'], ['number', 1, 'contractnummer']]} /></div>
       {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn><Btn s onClick={() => setSel([])}>Wissen</Btn></div>}
       <table style={{ width: '100%' }}><thead><tr>{d.canEdit && <th style={{ width: 28 }}><AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} label="" /></th>}
-        {so.th('name', 'Contract')}{so.th('type', 'Soort')}{so.th('status', 'Status')}{so.th('start', 'Begin', -1)}{so.th('end', 'Einde')}{so.th('number', 'Nummer')}{so.th('default', 'Standaard')}</tr></thead>
+        {so.th('name', 'Contract')}{so.th('type', 'Soort')}{so.th('status', 'Status')}{so.th('start', 'Begin', -1)}{so.th('end', 'Einde')}{so.th('number', 'Nummer')}{so.th('default', 'Standaard')}{d.canEdit && <th />}</tr></thead>
         <tbody>{zicht.map((k) => (
           <tr key={k.id} onClick={() => openModal((close) => <ContractVenster id={k.id} close={close} />, { wide: true }).then(laad)} style={{ opacity: k.active ? 1 : 0.55, cursor: 'pointer' }}>
             {d.canEdit && <td><input type="checkbox" checked={sel.includes(k.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, k.id] : sel.filter((x) => x !== k.id))} /></td>}
             <td><b>{k.name}</b>{k.old && <Chip k="o">verlopen</Chip>}</td><td>{k.type}</td><td><Chip k={k.active ? '' : 'mu'}>{k.status}</Chip></td>
-            <td>{nlDatum(k.start)}</td><td>{nlDatum(k.end) || 'doorlopend'}</td><td>{k.number}</td><td>{k.default && <Chip k="g">standaard</Chip>}</td></tr>))}</tbody></table>
+            <td>{nlDatum(k.start)}</td><td>{nlDatum(k.end) || 'doorlopend'}</td><td>{k.number}</td><td>{k.default && <Chip k="g" title="Nieuwe tickets en tijd komen op dit contract">standaard</Chip>}</td>
+            {d.canEdit && <td onClick={(e) => e.stopPropagation()}><Btn s icon={Copy} v={k.old ? 'p' : ''} onClick={async () => { if (await contractKopie(k.id)) laad(); }} title="Nieuw contract met alles van dit contract: diensten, pakketten, aantallen, prijzen, uitsluitingen en tarieven">{k.old ? 'Verlengen' : 'Kopie'}</Btn></td>}</tr>))}</tbody></table>
       {!zicht.length && <div className="hint">Geen contracten{q || soort ? ' die passen bij je zoekopdracht' : ''}.</div>}
     </Card>);
 }
@@ -409,7 +423,7 @@ function ContractVenster({ id, close }) {
         <div><label className="f">Verwachte uren</label><input type="number" value={v.estimatedHours ?? ''} disabled={ro} onChange={z('estimatedHours')} /></div>
         <div style={{ gridColumn: '1 / -1' }}><label className="f">Omschrijving</label><textarea rows={3} value={v.description} disabled={ro} onChange={z('description')} style={{ width: '100%' }} /></div>
       </div>
-      {!ro && <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={!!v.default} onChange={(e) => setV({ ...v, default: e.target.checked })} /><span>Standaardcontract voor tickets</span></label>}
+      {!ro && <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={!!v.default} onChange={(e) => setV({ ...v, default: e.target.checked })} /><span><b>Standaardcontract van de servicedesk</b>: nieuwe tickets en tijd komen hierop (bij een ander contract van deze klant gaat het vinkje eraf)</span></label>}
       <label className="f" style={{ marginTop: 12 }}>Diensten en pakketten</label>
       {!d.services.length ? <div className="hint">Geen diensten op dit contract.</div> : (
         <table style={{ width: '100%' }}><thead><tr><th>Dienst / pakket</th><th>Prijs per eenheid</th><th>Aantal nu</th>{!ro && <th />}</tr></thead>
@@ -418,7 +432,7 @@ function ContractVenster({ id, close }) {
               <td>{s.price != null ? `€ ${Number(s.price).toFixed(2)}` : ''}</td><td>{s.units ?? '?'}</td>
               {!ro && <td><div className="btns" style={{ margin: 0 }}><Btn s icon={Plus} onClick={() => aantal(s, 1)} title="+1" /><Btn s icon={Minus} onClick={() => aantal(s, -1)} title="-1" /></div></td>}</tr>))}</tbody></table>)}
       {!ro && <DienstToevoegen contractId={id} klaar={laad} />}
-      <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>{!ro && <button className="btn p" onClick={bewaar}><Save size={14} /> Opslaan</button>}</div>
+      <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>{!ro && <button className="btn" onClick={() => { close(true); setTimeout(() => contractKopie(id), 60); }}><Copy size={14} /> Kopie / verlengen</button>}{!ro && <button className="btn p" onClick={bewaar}><Save size={14} /> Opslaan</button>}</div>
     </>);
 }
 

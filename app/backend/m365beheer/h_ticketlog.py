@@ -363,33 +363,71 @@ def _triage(b: dict) -> str:
 
 
 # Activiteiten met een echt begin en einde: de timer van het ticket gaat lopen (exacte tijd; klaar = boeken of verder werken)
-ACTIVITEIT = {'rmm.sessie.start': 'Meekijken', 'omg.servergebruiker': 'Serveraccount', 'omg.serveruitschakelen': 'Serveraccount uitschakelen',
+ACT_TIMER = {'rmm.sessie.start': 'Meekijken', 'omg.servergebruiker': 'Serveraccount', 'omg.serveruitschakelen': 'Serveraccount uitschakelen',
               'omg.installatie': 'Installatie op afstand', 'rmm.job.start': 'Datto-component', 'rmm.hernoemen': 'Computer hernoemen',
               'rmm.justdata': 'Lokaal account', 'edr.actie': 'EDR-actie', 'edr.afhandelen': 'EDR-melding afhandelen'}
 
 
-def activiteit_start(tid, label: str, nummer: str = '') -> None:
-    """Timer van het ticket starten (of laten doorlopen) voor een activiteit."""
+_LABELS: dict[str, str] = {}   # timersleutel -> 'T... · onderwerp' (of taaknaam), zodat een nieuwe timer meteen het juiste label heeft
+
+
+def _alleen(k: str, nu: float) -> None:
+    """Er loopt altijd hooguit een timer: je werkt aan een ding tegelijk, dus nooit dubbele tijd. (Binnen _lk aanroepen.)"""
+    for k2, w in _K.items():
+        if k2 != k and w.get('run'):
+            w['acc'] = float(w.get('acc') or 0) + max(0.0, nu - float(w['run']))
+            w['run'], w['last'] = None, nu
+
+
+def activiteit_start(tid, label: str = '', nummer: str = '', soort: str = 'ticket', titel: str = '', project=None, vooraf: float = 0) -> None:
+    """Timer van het ticket (of de taak) starten of laten doorlopen: alles wat de app automatisch registreert, loopt via deze timer."""
     _klok_laad()
-    k = str(int(tid))
+    k = _klok_sleutel(soort, tid)
     nu = time.time()
+    lab = f'{nummer} · {titel}'.strip(' ·') if titel else _LABELS.get(k, '')
     with _lk:
+        ACTIVITEIT['t'] = nu
         v = _K.get(k)
         if not v:
-            v = _K[k] = {'acc': 0.0, 'run': None, 'first': nu, 'label': f'{nummer} {label}'.strip()}
+            v = _K[k] = {'acc': max(0.0, float(vooraf)), 'run': None, 'first': nu - max(0.0, float(vooraf)), 'label': ''}
+        _alleen(k, nu)
         if not v.get('run'):
             v['run'] = nu
-        v.setdefault('label', f'{nummer} {label}'.strip())
+        v['last'] = nu
+        if lab:
+            v['label'] = _LABELS[k] = lab[:200]
+        elif nummer and not v.get('label'):
+            v['label'] = nummer
+        if project:
+            v['projectId'] = project
+    _LABEL_GEPROBEERD.discard(k)
     _klok_bewaar()
+
+
+def los(k: str, alles: bool = False) -> None:
+    """Timer weg (geboekt of weggegooid) = klaar met dit ticket: koppeling bovenin los en, bij weggooien, ook het concept. Zo blijft
+    nergens in de app nog 'je werkt aan ...' staan."""
+    t = _ACTIEF.get('ticket')
+    if t and _klok_sleutel('taak' if t.get('soort') == 'taak' else 'ticket', t['id']) == k:
+        _ACTIEF['ticket'] = None
+    _OPEN.pop(k, None)
+    if alles:
+        with _lk:
+            s = _S.get(k)
+            if s and not (s.get('tijd') or {}).get('id'):
+                _S.pop(k, None)
+        _bewaar()
+        from .h_autotask import sessie_los
+        sessie_los('taak' if k.startswith('taak:') else 'ticket', int(k.split(':')[-1]))
 
 
 def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
     """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen)."""
-    if naam in ACTIVITEIT:
+    if naam in ACT_TIMER:
         tk = b.get('ticketId') or (d or {}).get('ticketId') or ((d or {}).get('session') or {}).get('ticketId')
         if tk and not b.get('noTicket'):
             try:
-                activiteit_start(int(tk), ACTIVITEIT[naam], str(b.get('ticketNumber') or ''))
+                activiteit_start(int(tk), ACT_TIMER[naam], str(b.get('ticketNumber') or ''))
             except (TypeError, ValueError):
                 pass
     reg = ACTIES.get(naam)
@@ -478,7 +516,9 @@ def koppel_actie(naam: str, b: dict, regels: list[str]) -> None:
         return
     tekst = _log(regels)
     if tekst:
-        voeg(int(t['id']), tekst[:1500], nummer=str(t.get('number') or ''), soort='taak' if t.get('soort') == 'taak' else 'ticket')
+        soort = 'taak' if t.get('soort') == 'taak' else 'ticket'
+        voeg(int(t['id']), tekst[:1500], nummer=str(t.get('number') or ''), soort=soort)
+        activiteit_start(int(t['id']), nummer=str(t.get('number') or '') if soort == 'ticket' else '', soort=soort, titel=str(t.get('title') or ''), project=t.get('projectId'))
 
 
 @api('tl.actief.set')
@@ -486,8 +526,12 @@ def tl_actief_set(c: Ctx, b: dict) -> dict:
     """{ticket: {id, number, title, company} | null}"""
     t = b.get('ticket')
     _ACTIEF['ticket'] = {k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'soort', 'project', 'projectId')} if isinstance(t, dict) and t.get('id') else None
-    if _ACTIEF['ticket'] and _ACTIEF['ticket'].get('soort') != 'taak':
-        geopend(int(_ACTIEF['ticket']['id']))
+    a = _ACTIEF['ticket']
+    if a:
+        if a.get('soort') != 'taak':
+            geopend(int(a['id']))
+        activiteit_start(int(a['id']), nummer=str(a.get('number') or '') if a.get('soort') != 'taak' else '', soort='taak' if a.get('soort') == 'taak' else 'ticket',
+                         titel=str(a.get('title') or ''), project=a.get('projectId'))
     return tl_actief(c, {})
 
 
@@ -557,6 +601,7 @@ def klok_reset(soort: str, i) -> None:
     with _lk:
         _K.pop(_klok_sleutel(soort, i), None)
     _klok_bewaar()
+    los(_klok_sleutel(soort, i))
 
 
 @api('tl.klok')
@@ -572,9 +617,9 @@ def tl_klok(c: Ctx, b: dict) -> dict:
         if actie == 'start':
             ACTIVITEIT['t'] = nu
             if not v:
-                s = _S.get(k)
-                vooraf = (nu - s['start']) if s and not _verlopen(s, nu) else 0   # registratie liep al: die tijd telt mee
-                v = _K[k] = {'acc': max(0.0, vooraf), 'run': None, 'first': (s['start'] if vooraf else nu)}
+                v = _K[k] = {'acc': 0.0, 'run': None, 'first': nu, 'label': _LABELS.get(k, '')}   # begint altijd op nul (handelingen zijn geen tijd)
+                _LABEL_GEPROBEERD.discard(k)
+            _alleen(k, nu)
             if not v.get('run'):
                 v['run'] = nu
             for x in ('label', 'projectId'):
@@ -585,6 +630,8 @@ def tl_klok(c: Ctx, b: dict) -> dict:
             v['run'] = None
         elif actie == 'reset':
             _K.pop(k, None)
+        if b.get('label') and _goed_label({'label': b['label']}):
+            _LABELS[k] = str(b['label'])[:200]
         if actie in ('start', 'pauze') and v:
             v['last'] = nu
         if actie != 'reset' and v and b.get('label') and v.get('label') != b['label']:
@@ -593,11 +640,13 @@ def tl_klok(c: Ctx, b: dict) -> dict:
                 actie = 'label'   # wel opslaan
     if actie in ('start', 'pauze', 'reset', 'label'):
         _klok_bewaar()
+        if actie == 'reset':
+            los(k, True)
         s = _S.get(k)
         if s and actie in ('start', 'pauze'):
             with _lk:
                 s['dirty'] = True   # tijdregel van de registratie volgt de timer
-    return {'klok': _klok_uit(k), 'session': stand(k)}
+    return {'klok': _klok_uit(k), 'session': stand(k), 'actief': actief()}
 
 
 def _goed_label(v: dict) -> bool:
@@ -680,7 +729,7 @@ def _labels_ophalen(ks: list[str]) -> None:
                 t = at.req('GET', f'Tickets/{int(k)}').get('item') or {}
                 lab = f"{t.get('ticketNumber') or ''} · {t.get('title') or ''}".strip(' ·')
             if lab:
-                v['label'] = lab[:200]
+                v['label'] = _LABELS[k] = lab[:200]
         except Exception as e:  # noqa: BLE001
             log.info('Timerlabel %s: %s', k, e)
     if gedaan:
@@ -703,7 +752,7 @@ def tl_klokken(c: Ctx, b: dict) -> dict:
         _SYNC_HB['t'] = nu
         _klok_bewaar()
     _labels_aanvullen(ks)
-    return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time(), 'idlePaused': idle, 'idleMin': INACTIEF // 60}
+    return {'actief': actief(), 'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time(), 'idlePaused': idle, 'idleMin': INACTIEF // 60}
 
 
 AFSLUITEN = {'vraag': 0.0, 'ok': False, 'poll': 0.0, 'gepauzeerd': []}

@@ -15,7 +15,7 @@ import Klanten from './Klanten.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import Dashboard from './Dashboard.jsx';
-import ActiefTicket, { TerugNaarTicket } from './ActiefTicket.jsx';
+import ActiefTicket from './ActiefTicket.jsx';
 import SnelTicketKnop from './SnelTicket.jsx';
 import { DeclareerKnop } from './DeclareerKnop.jsx';
 import { KlokBalk } from './Klok.jsx';
@@ -365,7 +365,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     const open = async (e) => {
       const x = e.detail || {};
       let tid = x.tid;
-      if (!tid && x.companyId != null) tid = (await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}))).tid;
+      if (!tid) tid = (await api('omg.m365', { companyId: x.companyId ?? null, company: x.company || '', email: x.email || '' }, { quiet: true }).catch(() => ({}))).tid;
       let k = tid && (klanten || []).find((y) => y.id === tid);
       if (!k && x.company) {   // geen koppeling: op naam (alle woorden van de kortste naam in de andere; & = en)
         const w = (t) => new Set(String(t || '').toLowerCase().replace(/&/g, ' en ').match(/[a-z0-9]+/g)?.filter((v) => !['bv', 'b', 'v', 'nv', 'groep', 'group', 'de', 'het'].includes(v)) || []);
@@ -378,7 +378,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         const t = (klanten || []).filter((y) => !y.own && String(y.domain || '').toLowerCase() === dom);
         if (t.length === 1) [k] = t;
       }
-      if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
+      if (!k) { toast(`${x.company || 'Dit bedrijf'} staat niet in Microsoft 365 beheer, of is nog niet gekoppeld.`); return; }
       if (x.zoek) doorgeven.zoek = x.zoek;
       if (!info || info.tenantId !== k.id) { if (!await kies(k)) return; }
       setView(x.view || 'users'); setGen((g) => g + 1); setFase('app');
@@ -391,13 +391,13 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   useEffect(() => {
     const naar = async (e) => {
       const x = e.detail || {};
-      const r = await api('omg.tenant', { companyId: x.companyId }, { quiet: true }).catch(() => ({}));
+      const r = await api('omg.m365', { companyId: x.companyId, company: x.company || '', email: x.email || '' }, { quiet: true }).catch(() => ({}));
       const k = r.tid && (klanten || []).find((y) => y.id === r.tid);
-      if (!k) { toast(`${x.company || 'Dit bedrijf'} is nog niet aan een Microsoft 365-klant gekoppeld. Open de klant één keer en koppel hem in de ticketbalk aan het Autotask-bedrijf.`, 'e'); return; }
+      if (!k) { toast(`${x.company || 'Dit bedrijf'} staat niet in Microsoft 365 beheer, of is nog niet gekoppeld.`); return; }
       if (x.view === 'uit') doorgeven.uitDienst = { ...x.user, ticket: x.ticket || null };
       else doorgeven.nieuweGebruiker = { ...x.user, ticket: x.ticket || null, licId: x.licId || null };
       if (!await kies(k)) return;
-      if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id });
+      if (x.ticket) act('at.sessie.set', { mode: 'ticket', ticket: x.ticket }, { quiet: true, nobusy: true, tenant: k.id }).then(() => window.dispatchEvent(new CustomEvent('jd-klok')));
       setView(x.view === 'uit' ? 'uit' : 'nieuw'); setGen((g) => g + 1);
       setFase('app');
     };
@@ -626,7 +626,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   return (
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
-      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><TerugNaarTicket /></>}
+      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /></>}
       <Overlays />
     </AppCtx.Provider>
   );

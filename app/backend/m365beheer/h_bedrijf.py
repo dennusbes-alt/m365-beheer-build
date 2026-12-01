@@ -385,6 +385,12 @@ def bd_contract_opslaan(c: Ctx, b: dict) -> dict:
     if not body:
         return {'changed': False}
     at.req('PATCH', 'Contracts', {'id': kid, **body})
+    if 'isDefaultContract' in body:
+        from . import h_tarieven
+        h_tarieven._SC.clear()
+        if body['isDefaultContract']:
+            from .h_contracten import enig_standaard
+            enig_standaard(at, int(oud['companyID']), kid)
     c.L(f"Contract {oud.get('contractName')}: bijgewerkt ({', '.join(body)}).")
     return {'changed': True}
 
@@ -580,3 +586,205 @@ def bd_contract_toevoegen(c: Ctx, b: dict) -> dict:
     c.L(f'Contract {cid}: {ok} van {len(res)} dienst(en)/pakket(ten) toegevoegd of aangevuld.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
+
+# ---------------------------------------------------------------- contract kopieren / verlengen (v2.80)
+# Verlopen of aflopend contract overzetten naar een nieuw contract: eigenschappen, diensten, pakketten (met aantal en prijs), uitsluitingen,
+# tarieven per rol, facturatieregels en de rest van wat bij het contract hoort. Het oude contract blijft ongewijzigd staan (op verzoek inactief).
+KOPIE_VELDEN = ['companyID', 'contractName', 'contractType', 'contractCategory', 'contractPeriodType', 'description', 'billingPreference', 'billToCompanyID', 'billToCompanyContactID',
+                'contactID', 'contactName', 'setupFee', 'setupFeeBillingCodeID', 'serviceLevelAgreementID', 'purchaseOrderNumber', 'timeReportingRequiresStartAndStopTimes', 'isCompliant',
+                'organizationalLevelAssociationID', 'estimatedCost', 'estimatedHours', 'estimatedRevenue', 'overageBillingRate', 'contractExclusionSetID', 'userDefinedFields']
+# entiteit -> (child-url, label, velden die overgaan)
+KOPIE_KIND = {
+    'ContractExclusionBillingCodes': ('ExclusionBillingCodes', 'Uitgesloten werktypen (bijv. after hours / emergency)', ['billingCodeID']),
+    'ContractExclusionRoles': ('ExclusionRoles', 'Uitgesloten rollen', ['roleID']),
+    'ContractRates': ('Rates', 'Tarieven per rol', ['roleID', 'contractHourlyRate']),
+    'ContractRoleCosts': ('RoleCosts', 'Kosten per rol', ['resourceID', 'roleID', 'rate']),
+    'ContractBlockHourFactors': ('BlockHourFactors', 'Uurfactoren (blokuren)', ['roleID', 'blockHourMultiplier']),
+    'ContractBillingRules': ('BillingRules', 'Facturatieregels', ['createChargesAsBillable', 'determineUnits', 'dailyProratedCost', 'dailyProratedPrice', 'executionMethod', 'includeItemsInChargeDescription',
+                                                                  'invoiceDescription', 'isActive', 'isDailyProrationEnabled', 'maximumUnits', 'minimumUnits', 'productID']),
+}
+
+
+def _laatste_eenheden(at, kid: int) -> dict:
+    """Aantal per dienst/pakket: wat nu geldt, of (verlopen contract) wat er in de laatste periode op stond."""
+    nu = _eenheden(at, kid)
+    laatst: dict = {}
+    for ent, veld, s in (('ContractServiceUnits', 'serviceID', 's'), ('ContractServiceBundleUnits', 'serviceBundleID', 'b')):
+        try:
+            for u in at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 5000, 5000):
+                laatst.setdefault((s, u.get(veld)), []).append((_dag(u.get('startDate')), int(u.get('units') or 0)))
+        except ApiFout as e:
+            log.info('%s: %s', ent, str(e)[:120])
+    uit = {}
+    for k, l in laatst.items():
+        d = max(x[0] for x in l)
+        uit[k] = sum(x[1] for x in l if x[0] == d)
+    return {**uit, **nu}
+
+
+def _kopie_stand(at, kid: int) -> dict:
+    r = {}
+
+    def haal(ent):
+        try:
+            return ent, at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': kid}], None, 1000, 2000)
+        except ApiFout as e:
+            log.info('Contractkopie %s: %s', ent, str(e)[:120])
+            return ent, []
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for ent, l in ex.map(haal, list(KOPIE_KIND) + ['ContractMilestones', 'ContractBlocks']):
+            r[ent] = l
+    return r
+
+
+def _volgende(dag: str, maanden: int) -> str:
+    """Zelfde dag, N maanden later, min een dag (einddatum van een looptijd)."""
+    import calendar
+    d = date.fromisoformat(dag)
+    m = d.month - 1 + maanden
+    j, m = d.year + m // 12, m % 12 + 1
+    return date.fromordinal(date(j, m, min(d.day, calendar.monthrange(j, m)[1])).toordinal() - 1).isoformat()
+
+
+@api('bd.contract.kopie.info')
+def bd_contract_kopie_info(c: Ctx, b: dict) -> dict:
+    """{id}: wat er overgaat naar het nieuwe contract, met voorstel voor naam, begin, einde, aantallen en standaardcontract."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    kid = int(b['id'])
+    d = bd_contract(c, {'id': kid})
+    eenh = _laatste_eenheden(at, kid)
+    kind = _kopie_stand(at, kid)
+    k = d['contract']
+    vandaag = date.today()
+    begin, eind = k.get('startDate') or vandaag.isoformat(), k.get('endDate') or ''
+    maanden = 12
+    if eind:
+        x, y = date.fromisoformat(begin), date.fromordinal(date.fromisoformat(eind).toordinal() + 1)
+        maanden = max(1, min(120, (y.year - x.year) * 12 + y.month - x.month))
+    start = date.fromordinal(date.fromisoformat(eind).toordinal() + 1) if eind else vandaag
+    ander = [x for x in at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': k['companyId']}, {'op': 'eq', 'field': 'isDefaultContract', 'value': True}],
+                                 ['id', 'contractName', 'status'], 20) if x['id'] != kid]
+    return {'contract': k, 'services': [{**s, 'units': eenh.get(('b' if s['kind'] == 'bundle' else 's', s['itemId']), s.get('units'))} for s in d['services']],
+            'others': [{'key': e, 'label': KOPIE_KIND[e][1], 'count': len(kind[e])} for e in KOPIE_KIND if kind[e]],
+            'milestones': [{'id': m['id'], 'title': m.get('title') or '', 'amount': float(m.get('amount') or 0), 'due': _dag(m.get('dateDue'))} for m in kind['ContractMilestones']],
+            'blocks': sorted([{'id': x['id'], 'hours': float(x.get('hours') or 0), 'rate': float(x.get('hourlyRate') or 0), 'start': _dag(x.get('startDate') or x.get('dateBegin')),
+                               'end': _dag(x.get('endDate') or x.get('dateEnd'))} for x in kind['ContractBlocks']], key=lambda x: x['start'], reverse=True)[:1],
+            'months': maanden, 'start': start.isoformat(), 'end': _volgende(start.isoformat(), maanden), 'expired': bool(eind and eind < vandaag.isoformat()),
+            'otherDefault': ander[0].get('contractName') if ander else '', 'canEdit': is_directie(c.staat)}
+
+
+@api('bd.contract.kopie')
+def bd_contract_kopie(c: Ctx, b: dict) -> dict:
+    """{id, name, start, end, default, setup: bool, closeOld: bool, items: [{kind, itemId, qty, price, text}], others: [entiteit], milestones: [{title, amount}], blocks: [{hours, rate}]}"""
+    from . import h_autotask as A
+    from .h_contracten import _actief, _post_kind, enig_standaard, soort
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    kid = int(b['id'])
+    oud = (at.req('GET', f'Contracts/{kid}') or {}).get('item') or {}
+    if not oud:
+        raise ApiFout('Contract niet gevonden.')
+    naam, start, eind = str(b.get('name') or '').strip(), str(b.get('start') or '')[:10], str(b.get('end') or '')[:10]
+    if len(naam) < 2 or not start or not eind or eind <= start:
+        raise ApiFout('Vul de naam, de begindatum en een latere einddatum in.')
+    if at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': oud['companyID']}, {'op': 'eq', 'field': 'contractName', 'value': naam},
+                              {'op': 'eq', 'field': 'startDate', 'value': f'{start}T00:00:00Z'}], ['id'], 1):
+        raise ApiFout('Er bestaat al een contract met deze naam en begindatum bij deze klant.')
+    typ = _lab(at, 'Contracts', 'contractType').get(str(oud.get('contractType')), '')
+    recurring = bool(re.search(r'recurring|terugkerend', typ, re.I))
+    body = {k: oud.get(k) for k in KOPIE_VELDEN if oud.get(k) not in (None, [], '')}
+    body.update(contractName=naam[:100], startDate=f'{start}T00:00:00Z', endDate=f'{eind}T00:00:00Z', status=_actief(at), isDefaultContract=bool(b.get('default')))
+    body.setdefault('timeReportingRequiresStartAndStopTimes', 0)
+    if recurring:   # Recurring Service kent deze velden niet
+        for v_ in ('estimatedCost', 'estimatedHours', 'estimatedRevenue'):
+            body.pop(v_, None)
+        body['setupFee'] = float(oud.get('setupFee') or 0) if b.get('setup') else 0
+    else:
+        for v_ in ('estimatedCost', 'estimatedHours', 'estimatedRevenue'):
+            body.setdefault(v_, 0)
+        body.pop('contractPeriodType', None)
+        if not b.get('setup'):
+            body.pop('setupFee', None)
+            body.pop('setupFeeBillingCodeID', None)
+    minder: list = []
+    optioneel = ['userDefinedFields', 'contractExclusionSetID', 'organizationalLevelAssociationID', 'billToCompanyContactID', 'billToCompanyID', 'contactID', 'contactName',
+                 'serviceLevelAgreementID', 'setupFeeBillingCodeID', 'contractCategory', 'overageBillingRate', 'isCompliant', 'billingPreference']
+    nid = None
+    for _ in range(len(optioneel) + 1):
+        try:
+            nid = (at.req('POST', 'Contracts', body) or {}).get('itemId')
+            break
+        except ApiFout as e:   # een optionele eigenschap die Autotask hier niet (meer) accepteert (bijv. inactieve contactpersoon): zonder, en melden
+            f = next((x for x in optioneel if x in body and re.search(rf'\b{x}\b', str(e), re.I)), None)
+            if not f:
+                raise
+            body.pop(f)
+            minder.append(f)
+    if not nid:
+        raise ApiFout('Autotask gaf geen contractnummer terug.')
+    nid = int(nid)
+    fouten = [f'eigenschap {x} niet overgenomen' for x in minder]
+    gedaan = []
+    for x in b.get('items') or []:
+        qty = int(x.get('qty') or 0)
+        if qty < 1:
+            continue
+        bundel = x.get('kind') == 'bundle'
+        ent, veld, kind, aanp = (('ContractServiceBundles', 'serviceBundleID', 'ServiceBundles', 'ContractServiceBundleAdjustments') if bundel
+                                 else ('ContractServices', 'serviceID', 'Services', 'ContractServiceAdjustments'))
+        prijs = float(x['price']) if x.get('price') not in (None, '') else None
+        regel = {'contractID': nid, veld: int(x['itemId']), 'adjustedPrice': prijs, 'invoiceDescription': str(x.get('text') or '')[:1000] or None}
+        try:
+            _post_kind(at, 'Contracts', nid, kind, ent, {k: w for k, w in regel.items() if w is not None})
+            at.req('POST', aanp, {'contractID': nid, veld: int(x['itemId']), 'effectiveDate': f'{start}T00:00:00Z', 'unitChange': qty,
+                                  **({'adjustedUnitPrice': prijs} if prijs is not None else {})})
+            gedaan.append(f"{qty}x {x.get('name') or x['itemId']}")
+        except ApiFout as e:
+            fouten.append(f"{x.get('name') or x['itemId']}: {str(e)[:160]}")
+    stand = _kopie_stand(at, kid)
+    for ent in b.get('others') or []:
+        if ent not in KOPIE_KIND:
+            continue
+        child, label, velden = KOPIE_KIND[ent]
+        goed = 0
+        for r in stand.get(ent) or []:
+            try:
+                _post_kind(at, 'Contracts', nid, child, ent, {'contractID': nid, **{k: r.get(k) for k in velden if r.get(k) is not None}})
+                goed += 1
+            except ApiFout as e:
+                if not re.search(r'already|duplicate|bestaat', str(e), re.I):
+                    fouten.append(f'{label}: {str(e)[:120]}')
+        if goed:
+            gedaan.append(f'{goed}x {label.lower()}')
+    for m in b.get('milestones') or []:
+        bron = next((x for x in stand['ContractMilestones'] if x['id'] == m.get('id')), {})
+        st = at.picklists('ContractMilestones').get('status', [])
+        rij = {'contractID': nid, 'title': str(m.get('title') or 'Mijlpaal')[:100], 'amount': float(m.get('amount') or 0), 'dateDue': f'{start}T00:00:00Z', 'isInitialPayment': bool(bron.get('isInitialPayment')),
+               'billingCodeID': bron.get('billingCodeID'), 'status': next((p['value'] for p in st if not re.search(r'billed|gefactureerd', str(p.get('label') or ''), re.I)), st[0]['value'] if st else 1)}
+        try:
+            _post_kind(at, 'Contracts', nid, 'Milestones', 'ContractMilestones', {k: w for k, w in rij.items() if w is not None})
+            gedaan.append(f"mijlpaal {rij['title']}")
+        except ApiFout as e:
+            fouten.append(f"mijlpaal {rij['title']}: {str(e)[:120]}")
+    for x in b.get('blocks') or []:
+        bron = next((y for y in stand['ContractBlocks'] if y['id'] == x.get('id')), {})
+        rij = {'contractID': nid, 'hours': float(x.get('hours') or 0), 'hourlyRate': float(x.get('rate') or 0), 'startDate': f'{start}T00:00:00Z', 'endDate': f'{eind}T00:00:00Z',
+               'datePurchased': f'{start}T00:00:00Z', 'status': bron.get('status', 1), 'isPaid': False}
+        try:
+            _post_kind(at, 'Contracts', nid, 'Blocks', 'ContractBlocks', rij)
+            gedaan.append(f"blok van {rij['hours']:g} uur")
+        except ApiFout as e:
+            fouten.append(f'urenblok: {str(e)[:120]}')
+    af = enig_standaard(at, int(oud['companyID']), nid, fouten) if b.get('default') else []
+    if b.get('closeOld'):
+        inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+        try:
+            at.req('PATCH', 'Contracts', {'id': kid, 'status': inactief, 'isDefaultContract': False})
+        except ApiFout as e:
+            fouten.append(f'oude contract op inactief: {str(e)[:120]}')
+    c.L(f"Contract '{oud.get('contractName')}' overgezet naar '{naam}' ({start} t/m {eind}): {', '.join(gedaan) or 'alleen de eigenschappen'}"
+        + (f"; standaardcontract (was: {', '.join(af)})" if af else '; standaardcontract' if b.get('default') else '') + '.')
+    return {'id': nid, 'name': naam, 'done': gedaan, 'errors': fouten, 'wasDefault': af}

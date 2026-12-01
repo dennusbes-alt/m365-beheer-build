@@ -423,6 +423,7 @@ export function Inrichting() {
         <div style={{ flexBasis: '100%' }}><TarievenAutotask /></div>
         <div><label className="f">Tarief L1 per uur (€ ex btw, standaard 75)</label><input type="number" min={0} value={s.tariefL1 ?? ''} onChange={z('tariefL1')} style={{ width: 160 }} /></div>
         <div><label className="f">Tarief L2 per uur (€ ex btw, standaard 127,50)</label><input type="number" min={0} value={s.tariefL2 ?? ''} onChange={z('tariefL2')} style={{ width: 160 }} /></div>
+        <div><label className="f">Tarief after hours / emergency (€ ex btw)</label><input type="number" min={0} step="0.5" value={s.tariefAfter ?? ''} onChange={z('tariefAfter')} style={{ width: 160 }} /></div>
         <div><label className="f">Doel: % door L1</label><input type="number" min={50} max={100} value={s.doelL1} onChange={z('doelL1')} style={{ width: 110 }} /></div>
         <div><label className="f">Max. % escalaties</label><input type="number" min={0} max={100} value={s.escalatieMax} onChange={z('escalatieMax')} style={{ width: 110 }} /></div>
         <div><label className="f">Triage binnen (min)</label><input type="number" min={1} max={480} value={s.triageMin} onChange={z('triageMin')} style={{ width: 110 }} /></div>

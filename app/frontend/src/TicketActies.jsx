@@ -6,7 +6,9 @@ import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
-import { LicentieKeuze, licKlaar, licVelden } from './Licenties.jsx';
+import { LicentieKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
+import { ApparaatKiezer } from './Apparaatkiezer.jsx';
+import { useM365 } from './koppelingen.js';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -112,7 +114,9 @@ function UitDienstVenster({ t, omg, close }) {
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
   const [v, setV] = useState({ given: '', sur: '', email: '' });
   const [doen, setDoen] = useState({ lic: true, server: heeftServer, m365: true });
-  const [lic, setLic] = useState({ product: '', qty: 1 });
+  const [lic, setLic] = useState({ row: null, qty: 1 });
+  const m365 = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
+  const kanM365 = m365 === undefined || m365.ok;
   const [srv, setSrv] = useState({ sam: '', hand: false, groups: false });
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
@@ -124,7 +128,7 @@ function UitDienstVenster({ t, omg, close }) {
       user: { name: naam, email: v.email.trim() } } }));
     close(true);
   };
-  const kan = naam && !bezig && (doen.lic || doen.server || doen.m365) && (!doen.lic || licKlaar(lic)) && (!doen.server || srv.sam);
+  const kan = naam && !bezig && (doen.lic || doen.server || (doen.m365 && kanM365)) && (!doen.lic || opzegKlaar(lic)) && (!doen.server || srv.sam);
   const start = async () => {
     setBezig(true);
     const gedaan = [];
@@ -135,23 +139,23 @@ function UitDienstVenster({ t, omg, close }) {
         if (r) { setJobs([{ ...r.job, component: `AD-account ${srv.sam} uitschakelen op ${r.device}` }]); gedaan.push('server'); }
       }
       if (doen.lic) {
-        const r = await act('lic.aanvragen', { ...licVelden(lic), qty: -(Math.abs(+lic.qty) || 1), wait: true, note: `Uit dienst: ${naam}`, ticketId: t.id,
+        const r = await act('lic.aanvragen', { ...opzegVelden(lic), qty: -(Math.abs(+lic.qty) || 1), wait: true, note: `Uit dienst: ${naam}`, ticketId: t.id,
           ticketNumber: t.number, companyId: t.companyId, companyName: t.company }, { msg: 'Opzegging doorgeven aan de directie...' });
         if (r) gedaan.push('lic');
       }
     } finally { setBezig(false); }
-    if (!doen.server && !doen.lic && doen.m365) { naarM365(); return; }
+    if (!doen.server && !doen.lic && doen.m365 && kanM365) { naarM365(); return; }
     setKlaar(gedaan);
   };
   if (klaar) return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Uit dienst: {naam}</h3>
-      {klaar.includes('lic') && <Msg kind="ok">Opzegging doorgegeven ({Math.abs(+lic.qty) || 1}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). De directie zegt het op in Pax8 en past het contract aan;
+      {klaar.includes('lic') && <Msg kind="ok">Opzegging doorgegeven ({Math.abs(+lic.qty) || 1}x {lic.row?.product || lic.vrij?.product}{lic.row?.short ? `, ${lic.row.short}` : ''}). De directie zegt het op in Pax8 en past het contract aan;
         dat wordt als tijd op dit ticket geboekt voor de directie. Het ticket wacht zolang op collega en blijft op jouw naam. Zodra het verwerkt is krijg je een melding en kun je het ticket afronden.</Msg>}
       {jobs && <JobStatus jobs={jobs} />}
-      {doen.m365 && <Msg kind="info">Nu nog Microsoft 365: postvak omzetten naar gedeeld, aanmelden blokkeren, sessies afmelden, groepen en licenties eraf. Het scherm opent ingevuld; daarna kom je met 'Terug naar ticket' hier terug.</Msg>}
+      {doen.m365 && kanM365 && <Msg kind="info">Nu nog Microsoft 365: postvak omzetten naar gedeeld, aanmelden blokkeren, sessies afmelden, groepen en licenties eraf. Het scherm opent ingevuld; daarna kom je via de timer bovenin weer bij dit ticket.</Msg>}
       <div className="foot"><button className="btn" onClick={() => close(true)}>Terug naar ticket</button>
-        {doen.m365 && <Btn v="p" icon={Cloud} onClick={naarM365}>Microsoft 365 uit dienst openen</Btn>}</div>
+        {doen.m365 && kanM365 && <Btn v="p" icon={Cloud} onClick={naarM365}>Microsoft 365 uit dienst openen</Btn>}</div>
     </>);
   return (
     <>
@@ -164,9 +168,11 @@ function UitDienstVenster({ t, omg, close }) {
       </div>
       <div className="card" style={{ padding: 10, marginTop: 10 }}>
         <Check checked={doen.lic} onChange={(x) => setDoen({ ...doen, lic: x })}><b><KeyRound size={14} /> Licentie opzeggen (Pax8)</b><div className="hint" style={{ margin: 0 }}>De directie zegt op en past het contract aan; het ticket wacht zolang op collega.</div></Check>
-        {doen.lic && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px' }}>
-          <div style={{ flex: 1, minWidth: 240 }}><label className="f">Welke licentie?</label><LicentieKeuze value={lic} onChange={(x) => setLic({ ...x, qty: lic.qty })} /></div>
-          <div><label className="f">Aantal eraf</label><input type="number" min={1} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>
+        {doen.lic && <div style={{ margin: '6px 0 0' }}>
+          <LicentieOpzegKeuze t={t} value={lic} onChange={setLic} />
+          {(lic.row || lic.vrij) && <div className="btns" style={{ margin: '6px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Aantal eraf</span>
+            <input type="number" min={1} max={lic.row?.qty} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>}
+          <LicentieOpzegUitleg v={lic} />
         </div>}
       </div>
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
@@ -179,7 +185,7 @@ function UitDienstVenster({ t, omg, close }) {
         </div>}
       </div>}
       <div className="card" style={{ padding: 10, marginTop: 8 }}>
-        <Check checked={doen.m365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</div></Check>
+        <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>
       </div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <Btn v="p" icon={UserMinus} disabled={!kan} onClick={start}>{bezig ? 'Bezig...' : doen.lic || doen.server ? 'Uitvoeren' : 'Microsoft 365 openen'}</Btn></div>
@@ -200,7 +206,10 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', mobile: vo.mobile || '', title: vo.title || '' });
   const [licKeuze, setLicKeuze] = useState(opts.alleenServer ? 'geen' : opts.besteld ? 'vrij' : '');   // '' = nog kiezen, 'vrij' of 'bestellen'
   const [server, setServer] = useState(heeftServer && (opts.alleenServer || !(opts.besteld && vo.server)));
-  const [m365, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
+  const [m365W, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
+  const bestaat = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
+  const kanM365 = bestaat === undefined || bestaat.ok;
+  const m365 = m365W && kanM365;
   const [srv, setSrv] = useState({ template: cfg.template || '', sam: vo.given ? sam(vo.given, vo.sur || '') : '', samHand: false, pw: genPw() });
   const [lic, setLic] = useState({ product: '', qty: 1 });
   const [bezig, setBezig] = useState(false);
@@ -280,8 +289,8 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           </div>
 
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, opacity: licKeuze === 'bestellen' ? 0.6 : 1 }}>
-            <Check checked={m365 && licKeuze !== 'bestellen'} onChange={(x) => licKeuze !== 'bestellen' && setM365(x)}><Cloud size={14} /> <b>Microsoft 365-account</b></Check>
-            <div className="hint" style={{ margin: '2px 0 0' }}>{licKeuze === 'bestellen' ? 'Kan pas als de licentie besteld is. Je krijgt een melding; daarna staat in het ticket de knop "Gebruiker nu aanmaken".'
+            <Check checked={m365 && licKeuze !== 'bestellen'} disabled={!kanM365} onChange={(x) => licKeuze !== 'bestellen' && setM365(x)}><Cloud size={14} /> <b>Microsoft 365-account</b></Check>
+            <div className="hint" style={{ margin: '2px 0 0' }}>{!kanM365 ? bestaat.reason : licKeuze === 'bestellen' ? 'Kan pas als de licentie besteld is. Je krijgt een melding; daarna staat in het ticket de knop "Gebruiker nu aanmaken".'
               : cfg.sync ? 'Let op: deze klant synchroniseert AD met Microsoft 365. Maak hier alleen een account als het een cloud-only gebruiker is.'
                 : 'Opent direct het scherm Nieuwe gebruiker van de klant, al ingevuld. Alles wat je daar doet komt met tijd in dit ticket.'}</div>
           </div>}
@@ -304,17 +313,13 @@ function NieuweGebruiker({ t, omg, opts, close }) {
 }
 
 // ================================================================ Computerinstallatie
-export const computerInstallatie = (t, omg) => openModal((close) => <Installatie t={t} omg={omg} close={close} />, { wide: true });
+export const computerInstallatie = (t, omg) => openModal((close) => <Installatie t={t} omg={omg} close={close} />, { xl: true });
 
 function Installatie({ t, omg, close }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
-  const [lijst, setLijst] = useState(null);
-  const [q, setQ] = useState('');
   const [dev, setDev] = useState(null);
   const [comps, setComps] = useState(cfg.install || []);
   const [jobs, setJobs] = useState(null);
-  useEffect(() => { api('rmm.siteapparaten', { companyId: t.companyId, companyName: t.company }, { quiet: true }).then((r) => setLijst(r.devices)).catch((e) => { toast(e.message, 'e'); setLijst([]); }); }, [t.companyId, t.company]);
-  const zicht = (lijst || []).filter((d) => !q.trim() || `${d.name} ${d.user} ${d.os}`.toLowerCase().includes(q.trim().toLowerCase()));
   const start = async () => {
     const r = await act('omg.installatie', { companyId: t.companyId, deviceUid: dev.uid, deviceName: dev.name, ticketId: t.id, ticketNumber: t.number,
       componentNames: comps }, { msg: 'Datto-jobs starten...' });
@@ -328,13 +333,7 @@ function Installatie({ t, omg, close }) {
         <label className="f">Apparaat (uit Datto RMM)</label>
         {dev ? <div className="li on" style={{ cursor: 'default' }}><HardDrive size={15} /><span className="m"><b>{dev.name}</b><small>{[dev.user, dev.os, dev.online ? 'online' : `offline, laatst ${dev.lastSeen}`].filter(Boolean).join(' · ')}</small></span>
           <Btn s onClick={() => setDev(null)}>Ander apparaat</Btn></div> : <>
-          <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op naam of gebruiker..." /></div>
-          {!lijst ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : (
-            <div className="list" style={{ maxHeight: 280, marginTop: 6 }}>
-              {zicht.map((d) => <div key={d.uid} className="li" onClick={() => setDev(d)}><HardDrive size={15} style={{ color: d.online ? '#1b8a55' : '#8a97a5' }} />
-                <span className="m"><b>{d.name}</b><small>{[d.user, d.os, d.online ? 'online' : `offline, laatst ${d.lastSeen}`].filter(Boolean).join(' · ')}</small></span></div>)}
-              {!zicht.length && <div className="li empty">Geen apparaten gevonden voor deze klant in Datto RMM.</div>}
-            </div>)}
+          <ApparaatKiezer companyId={t.companyId} company={t.company} value={null} onChange={setDev} hoogte="40vh" />
         </>}
         <label className="f">Wat installeren</label>
         {(cfg.install || []).map((n) => <Check key={n} checked={comps.includes(n)} onChange={(x) => setComps(x ? [...comps, n] : comps.filter((y) => y !== n))}>{n}</Check>)}
