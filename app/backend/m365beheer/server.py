@@ -261,6 +261,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 log.info('Nieuw venster (tweede start): %s', e)
             return self._json({'ok': True})
+        if pad in ('/api/_zelftest', '/api/_zelftest_stand'):   # verborgen zelftest (h_zelftest): alleen met de lokale instantiesleutel
+            sleutel = self.headers.get('X-Instantie') or ''
+            if not self._host_ok() or not secrets.compare_digest(sleutel, self.app.instantie_sleutel):
+                return self._weiger()
+            from . import h_zelftest
+            if pad == '/api/_zelftest_stand':
+                return self._json({'ok': True, 'data': h_zelftest.stand()})
+            h_zelftest.start(self.app.staat, schrijf=self.headers.get('X-Schrijf') == '1')
+            return self._json({'ok': True, 'started': True})
         if not self._host_ok() or self.headers.get('X-Token') != self.app.token:
             return self._weiger()
         if not pad.startswith('/api/'):

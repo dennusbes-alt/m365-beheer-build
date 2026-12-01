@@ -194,6 +194,7 @@ def sd_zoek(c: Ctx, b: dict) -> dict:
 
     def tickets():
         r = at.query('Tickets', flt, ['id', 'ticketNumber', 'title', 'status', 'companyID', 'createDate'], 8, 8)
+        r = [t for t in r if not str(t.get('title') or '').startswith('Zelftest Justdata beheer')]   # intern testticket van de zelftest: nooit tonen
         from .h_management import _in
         bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])}
         st = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}
