@@ -22,6 +22,9 @@ def _norm(s) -> str:
     return re.sub(r'[^a-z0-9]+', ' ', str(s or '').lower()).strip()
 
 
+EXTRA_L2: dict = {'res': set(), 'rol': set()}   # zelftest-plan: groepen die nog worden opgeslagen
+
+
 def rol_tarieven(at, vers: bool = False) -> dict:
     """{roleID: {'rate': 75|127.5, 'niveau': 'l1'|'l2', 'name', 'now'}} voor alle actieve rollen (10 min onthouden)."""
     item = _C.get('rt')
@@ -34,8 +37,8 @@ def rol_tarieven(at, vers: bool = False) -> dict:
     nr = A.niveau_rollen(at)
     l1rol, l2rol = (nr.get('l1') or {}).get('id'), (nr.get('l2') or {}).get('id')
     leden = [str(x).split(':') for x in inrichting().get('l2') or []]
-    l2_res = {int(d[0]) for d in leden if d[0].isdigit()}
-    l2_rol_ids = {int(d[1]) for d in leden if len(d) > 1 and d[1].isdigit()}
+    l2_res = {int(d[0]) for d in leden if d[0].isdigit()} | EXTRA_L2['res']
+    l2_rol_ids = {int(d[1]) for d in leden if len(d) > 1 and d[1].isdigit()} | {int(x) for x in inrichting().get('l2Rollen') or []} | EXTRA_L2['rol']
     namen = set()
     if l2_res:
         for r in at.query('Resources', [{'op': 'in', 'field': 'id', 'value': sorted(l2_res)}], ['id', 'firstName', 'lastName'], 200):

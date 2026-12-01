@@ -207,14 +207,26 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None, l
     def l2groep():
         if not l2_namen:
             return 'geen namen opgegeven'
-        ids = []
+        ids, rol_ids = [], []
+        alle_rollen = None
         for naam in l2_namen:
             delen = [x for x in naam.split() if x]
             r = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}, {'op': 'eq', 'field': 'firstName', 'value': delen[0]}], ['id', 'firstName', 'lastName'], 20)
             r = [x for x in r if all(d.lower() in f"{x.get('firstName')} {x.get('lastName')}".lower() for d in delen)]
-            if len(r) != 1:
+            if len(r) == 1:
+                ids.append(r[0]['id'])
+                continue
+            if r:
                 raise ApiFout(f'{naam}: {len(r)} medewerkers gevonden')
-            ids.append(r[0]['id'])
+            # geen eigen resource: een collega op een gedeelde resource, herkenbaar aan zijn rol (rolnaam = naam)
+            if alle_rollen is None:
+                alle_rollen = [x for x in at.query('Roles', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'name', 'isActive'], 500) if x.get('isActive')]
+            rr = [x for x in alle_rollen if str(x.get('name') or '').strip().lower() == naam.strip().lower()]
+            if len(rr) != 1:
+                raise ApiFout(f'{naam}: geen medewerker en {len(rr)} rollen met die naam')
+            rol_ids.append(rr[0]['id'])
+        TF.EXTRA_L2['res'], TF.EXTRA_L2['rol'] = set(ids), set(rol_ids)
+        TF._C.clear()
         if toepassen:
             import json
             from .h_backup import GEDEELD
@@ -222,12 +234,13 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None, l
             if not d.get('l2'):
                 d['l2'] = inrichting().get('l2') or []
             d['l2'] = sorted(set(d['l2']) | set(ids))
+            d['l2Rollen'] = sorted(set(d.get('l2Rollen') or []) | set(rol_ids))
             for k in ('l1', 'l1Leads', 'l2Keuze'):
                 d[k] = [x for x in d.get(k) or [] if x not in ids]
             GEDEELD.schrijf_raw('servicedesk-inrichting', json.dumps(d))
             SDC.clear()
             TF._C.clear()
-        return f'Level 2-groep: {ids}'
+        return f'Level 2-groep: medewerkers {ids}, rollen {rol_ids}'
     _stap(res, G, 'Level 2-groep (standaard Level 2)', l2groep)
     if toepassen:
         _stap(res, G, 'Back-up van alle oude tarieven', lambda: f'{TF.backup(at)} tarief/tarieven bewaard')
