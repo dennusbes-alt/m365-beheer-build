@@ -439,10 +439,8 @@ def fa_nul(c: Ctx, b: dict) -> dict:
                 try:
                     at.req('PATCH', 'TimeEntries', {'id': int(l['id']), 'isNonBillable': True})
                     hoe = 'nonbillable'
-                except ApiFout as e:
-                    log.info('Tijdregel %s niet-factureerbaar maken: %s; nu te factureren uren op 0', l['id'], str(e)[:160])
-                    at.req('PATCH', 'TimeEntries', {'id': int(l['id']), 'hoursToBill': 0})
-                    hoe = 'zero'
+                except ApiFout as e:   # te factureren uren (hoursToBill) zijn alleen-lezen in Autotask: niet-factureerbaar is de enige weg
+                    raise ApiFout(f'Autotask weigert deze tijdregel te wijzigen (meestal: de timesheet is al ingediend of de tijd is al geboekt). {str(e)[:160]}', e.status) from None
             ok += 1
             log_.append({'id': l['id'], 'how': hoe, 'ticketId': l.get('ticketId'), 'company': l['company'], 'ref': l.get('ref'), 'title': l.get('title'),
                          'employee': l.get('employee'), 'hours': l.get('hours'), 'amount': l.get('amount'), 'reason': reden, 'by': _wie(c),

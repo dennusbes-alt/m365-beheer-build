@@ -397,8 +397,42 @@ def niveau_rollen(at) -> dict:
         return item[1]
     from .h_prijzen import _rollen_l1_l2
     r = _rollen_l1_l2(at)
+    if not (r.get('l1') and r.get('l2')):
+        r = {**_niveau_uit_groepen(at, r), **{k: v for k, v in r.items() if v}}
     _NIV['rollen'] = (time.time(), r)
     return r
+
+
+def _niveau_uit_groepen(at, bekend: dict) -> dict:
+    """Rol niet op naam te herkennen (bijv. een eigen naam voor Level 2): de standaard-servicedeskrol die de meeste mensen in die groep
+    van de inrichting hebben (L2-groep -> Level 2, L1-groep -> Level 1), nooit de rol van het andere niveau."""
+    from collections import Counter
+    try:
+        from .h_sdniveau import inrichting
+        i = inrichting()
+    except Exception:  # noqa: BLE001
+        return {}
+    uit = {}
+    for niv, groep in (('l2', i.get('l2') or []), ('l1', (i.get('l1') or []) + (i.get('l1Leads') or []))):
+        if bekend.get(niv):
+            continue
+        ids = [int(str(x).split(':')[0]) for x in groep if str(x).split(':')[0].isdigit()]
+        if not ids:
+            continue
+        try:
+            rr = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': ids[:200]}, {'op': 'eq', 'field': 'isDefault', 'value': True}],
+                          ['resourceID', 'roleID', 'isDefault', 'isActive'], 500)
+        except ApiFout as e:
+            log.info('Niveaurol uit groep %s: %s', niv, e)
+            continue
+        ander = {(bekend.get('l1') or {}).get('id'), (uit.get('l2') or {}).get('id'), (bekend.get('l2') or {}).get('id')} - {None}
+        telling = Counter(x['roleID'] for x in rr if x.get('roleID') and x.get('isActive', True) and x['roleID'] not in ander)
+        if telling:
+            rid = telling.most_common(1)[0][0]
+            rol = (at.req('GET', f'Roles/{rid}') or {}).get('item') or {'id': rid}
+            uit[niv] = {'id': rol.get('id'), 'name': rol.get('name') or f'Rol {rid}', 'hourlyRate': rol.get('hourlyRate')}
+            log.info('Niveaurol %s afgeleid uit de groep in de inrichting: %s (%s)', niv, uit[niv]['name'], rid)
+    return uit
 
 
 def niveau_van(at, rid: int) -> dict:

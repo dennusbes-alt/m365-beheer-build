@@ -31,17 +31,17 @@ TITEL = 'Zelftest Justdata beheer (niet verwijderen, wordt door de app gebruikt)
 ENTITEITEN = {
     'Tickets': 'cuq', 'TicketNotes': 'cq', 'TicketSecondaryResources': 'cdq', 'TimeEntries': 'cudq', 'TicketCharges': 'cudq',
     'TicketChecklistItems': 'cudq', 'TicketChangeRequestApprovals': 'cq', 'Contacts': 'cuq', 'Companies': 'cuq', 'CompanyToDos': 'cuq',
-    'CompanyNotes': 'cuq', 'Contracts': 'cuq', 'ContractServices': 'cuq', 'ContractServiceBundles': 'cuq', 'ContractServiceAdjustments': 'cq',
-    'ContractServiceBundleAdjustments': 'cq', 'ContractRates': 'cq', 'ContractExclusionBillingCodes': 'cq', 'ContractBlocks': 'q',
+    'CompanyNotes': 'cuq', 'Contracts': 'cuq', 'ContractServices': 'cuq', 'ContractServiceBundles': 'cuq', 'ContractServiceAdjustments': 'c',
+    'ContractServiceBundleAdjustments': 'c', 'ContractRates': 'cq', 'ContractExclusionBillingCodes': 'cq', 'ContractBlocks': 'q',
     'ContractMilestones': 'cq', 'Services': 'cuq', 'ServiceBundles': 'cuq', 'ServiceBundleServices': 'cq', 'Products': 'cuq',
-    'ConfigurationItems': 'cq', 'Opportunities': 'cuq', 'Projects': 'cuq', 'Tasks': 'cudq', 'Phases': 'cq', 'ProjectNotes': 'cq',
+    'ConfigurationItems': 'cq', 'Opportunities': 'cuq', 'Projects': 'cuq', 'Tasks': 'cuq', 'Phases': 'cq', 'ProjectNotes': 'cq',
     'TaskNotes': 'cq', 'ServiceCalls': 'cudq', 'ServiceCallTickets': 'cq', 'ServiceCallTicketResources': 'cq', 'Resources': 'q',
     'Roles': 'q', 'ResourceRoles': 'q', 'ResourceServiceDeskRoles': 'q', 'ResourceRoleQueues': 'q', 'ResourceRoleDepartments': 'q',
     'BillingCodes': 'q', 'BillingItems': 'q',
 }
 # velden die de app wijzigt (mogen niet alleen-lezen zijn)
 VELDEN = {
-    'TimeEntries': ['isNonBillable', 'hoursToBill', 'roleID', 'summaryNotes', 'hoursWorked', 'startDateTime', 'endDateTime'],
+    'TimeEntries': ['isNonBillable', 'roleID', 'summaryNotes', 'hoursWorked', 'startDateTime', 'endDateTime'],   # hoursToBill is alleen-lezen (de app wijzigt het niet)
     'Tickets': ['assignedResourceID', 'assignedResourceRoleID', 'status', 'priority', 'queueID', 'ticketType', 'contactID', 'title',
                 'description', 'companyID', 'contractID', 'resolution', 'serviceLevelAgreementID'],
     'TicketCharges': ['isBillableToCompany', 'unitQuantity', 'unitPrice'],
@@ -50,7 +50,7 @@ VELDEN = {
     'CompanyToDos': ['completedDate', 'activityDescription'],
     'Opportunities': ['status', 'closedDate', 'probability', 'amount', 'description'],
     'Tasks': ['status', 'assignedResourceID', 'estimatedHours', 'endDateTime'],
-    'ContractServices': ['adjustedPrice', 'invoiceDescription'],
+    'ContractServices': ['invoiceDescription'],   # adjustedPrice staat niet in de veldenlijst maar is volgens Autotask het schrijfbare prijsveld
     'Services': ['unitCost', 'unitPrice', 'isActive'],
 }
 
@@ -68,9 +68,34 @@ def _stap(res: list, groep: str, naam: str, fn) -> object:
         return None
 
 
+INFO: dict = {}
+DIAG_VELDEN = ('ContractServices', 'ContractServiceBundles', 'ContractServiceAdjustments', 'ContractServiceBundleAdjustments', 'TimeEntries', 'TicketSecondaryResources')
+
+
+def _diagnose(at) -> None:
+    """Volledige rol- en veldnamen voor het nalopen (niet in de stappen, apart in 'info')."""
+    try:
+        INFO['rollen'] = [{'id': r.get('id'), 'name': r.get('name'), 'rate': r.get('hourlyRate'), 'active': r.get('isActive')}
+                          for r in at.query('Roles', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'name', 'hourlyRate', 'isActive'], 300)]
+    except ApiFout as e:
+        INFO['rollen'] = str(e)
+    for ent in ('Roles', 'ResourceServiceDeskRoles', 'ResourceRoles', 'ResourceRoleQueues'):
+        try:
+            INFO[f'mag {ent}'] = {k: v for k, v in ((at.req('GET', f'{ent}/entityInformation') or {}).get('info') or {}).items() if k.startswith('can')}
+        except ApiFout as e:
+            INFO[f'mag {ent}'] = str(e)
+    for ent in DIAG_VELDEN:
+        try:
+            INFO[f'velden {ent}'] = [f"{f['name']}{' (ro)' if f.get('isReadOnly') else ''}{' (verplicht)' if f.get('isRequired') else ''}"
+                                     for f in (at.req('GET', f'{ent}/entityInformation/fields') or {}).get('fields') or []]
+        except ApiFout as e:
+            INFO[f'velden {ent}'] = str(e)
+
+
 def _autotask_lees(res: list) -> None:
     from . import h_autotask as A
     at = A._at()
+    _diagnose(at)
     for ent, nodig in ENTITEITEN.items():
         def kijk(ent=ent, nodig=nodig):
             info = (at.req('GET', f'{ent}/entityInformation') or {}).get('info') or {}
@@ -124,6 +149,64 @@ def _zelftest_ticket(at) -> int:
     return tid
 
 
+def _herstel(res: list) -> None:
+    """Autotask rechtzetten waar de app van afhangt:
+    - Level 2-medewerkers (L2-groep van de inrichting) moeten ook de rol Level 1 hebben (servicedeskrol), anders kunnen ze niet tegen
+      het Level 1-tarief boeken;
+    - uurtarief van de rollen: Level 1 € 75, Level 2 € 127,50 (vaste tarieven Justdata)."""
+    from . import h_autotask as A
+    from .h_prijzen import TARIEF_VAST
+    from .h_sdniveau import inrichting
+    at = A._at()
+    G = 'Autotask (herstel)'
+    A._NIV.clear()
+    nr = A.niveau_rollen(at)
+    l1, l2 = (nr.get('l1') or {}).get('id'), (nr.get('l2') or {}).get('id')
+
+    def l1_rol_bij_l2():
+        if not l1:
+            raise ApiFout('geen Level 1-rol gevonden')
+        ids = [int(str(x).split(':')[0]) for x in inrichting().get('l2') or [] if str(x).split(':')[0].isdigit()]
+        if not ids:
+            return 'geen Level 2-medewerkers in de inrichting'
+        bestaand = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': ids}], ['id', 'resourceID', 'roleID', 'isActive', 'isDefault'], 500)
+        gedaan, al = [], []
+        for rid in sorted(set(ids)):
+            eigen = [x for x in bestaand if x.get('resourceID') == rid and x.get('roleID') == l1]
+            if eigen and all(x.get('isActive', True) for x in eigen):
+                al.append(rid)
+                continue
+            if eigen:
+                at.req('PATCH', f'Resources/{rid}/ServiceDeskRoles', {'id': eigen[0]['id'], 'isActive': True})
+            else:
+                try:
+                    at.req('POST', f'Resources/{rid}/ServiceDeskRoles', {'resourceID': rid, 'roleID': l1, 'isActive': True, 'isDefault': False})
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('POST', 'ResourceServiceDeskRoles', {'resourceID': rid, 'roleID': l1, 'isActive': True, 'isDefault': False})
+            gedaan.append(rid)
+        A._ROLLEN.clear()
+        return f'Level 1-rol toegevoegd bij {len(gedaan)} medewerker(s) {gedaan}; al goed: {len(al)}'
+    _stap(res, G, 'Level 1-rol bij Level 2-medewerkers', l1_rol_bij_l2)
+
+    def tarieven():
+        uit = []
+        for niv, rol in (('l1', l1), ('l2', l2)):
+            if not rol:
+                uit.append(f'{niv}: geen rol')
+                continue
+            r = (at.req('GET', f'Roles/{rol}') or {}).get('item') or {}
+            if abs(float(r.get('hourlyRate') or 0) - TARIEF_VAST[niv]) > 0.004:
+                at.req('PATCH', 'Roles', {'id': rol, 'hourlyRate': TARIEF_VAST[niv]})
+                uit.append(f"{r.get('name')}: {r.get('hourlyRate')} -> {TARIEF_VAST[niv]}")
+            else:
+                uit.append(f"{r.get('name')}: al {TARIEF_VAST[niv]}")
+        A._NIV.clear()
+        return '; '.join(uit)
+    _stap(res, G, 'Uurtarief Level 1 / Level 2', tarieven)
+
+
 def _autotask_schrijf(res: list) -> None:
     from . import h_autotask as A, h_tweede as T
     at = A._at()
@@ -162,12 +245,16 @@ def _autotask_schrijf(res: list) -> None:
                 raise ApiFout(f"rol {e.get('roleID')} in plaats van {verwacht} ({niveau})")
             return f"tijdregel {r['id']} met rol {e.get('roleID')}"
         return doe
+    eind = A.eindstatussen(at)['complete']
+    open_ = next((p['value'] for p in at.picklists('Tickets').get('status', []) if str(p.get('label') or '').strip().lower() in ('in progress', 'in behandeling')), None)
+    if open_ is not None:
+        _stap(res, G, 'Testticket even open (voor tijd)', lambda: at.req('PATCH', 'Tickets', {'id': tid, 'status': open_}) and 'ok')
     info = A.mijn_niveau(at, ik)
     if info['l2']:
         _stap(res, G, 'Tijd boeken als Level 2 (standaard)', tijd(None, l2))
     else:
         _stap(res, G, 'Tijd boeken als Level 1 (standaard)', tijd(None, l1))
-    if info['l2'] and info['canL1']:
+    if info['l2']:
         _stap(res, G, 'Tijd boeken als Level 1 (gekozen)', tijd('l1', l1))
 
     def nul():
@@ -182,9 +269,7 @@ def _autotask_schrijf(res: list) -> None:
         e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
         if e.get('isNonBillable'):
             raise ApiFout('terugzetten niet gelukt')
-        at.req('PATCH', 'TimeEntries', {'id': i, 'hoursToBill': 0})
-        e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
-        return f"niet-factureerbaar en terug gelukt; hoursToBill 0 -> {e.get('hoursToBill')}"
+        return 'niet-factureerbaar en terug gelukt'
     _stap(res, G, 'Facturatie: niet factureren (€ 0) en terug', nul)
 
     def opruimen():
@@ -194,6 +279,8 @@ def _autotask_schrijf(res: list) -> None:
             weg.append(i)
         return f'{len(weg)} testtijdregel(s) verwijderd'
     _stap(res, G, 'Testtijd opruimen', opruimen)
+    if open_ is not None:
+        _stap(res, G, 'Testticket weer afgerond', lambda: at.req('PATCH', 'Tickets', {'id': tid, 'status': eind}) and 'ok')
 
     def checklist():
         try:
@@ -254,11 +341,12 @@ def draai(staat, schrijf: bool = False) -> dict:
             _stap(res, 'Autotask (lezen)', 'Verbinding', lambda: 'ok' if __import__('m365beheer.h_autotask', fromlist=['_at'])._at() else '')
             _autotask_lees(res)
             if schrijf:
+                _herstel(res)
                 _autotask_schrijf(res)
             _anderen(res)
     finally:
         _BEZIG['b'] = False
-    uit = {'at': datetime.now().isoformat(timespec='seconds'), 'schrijf': schrijf, 'sec': round(time.time() - t0, 1), 'ok': all(r['ok'] for r in res),
+    uit = {'info': dict(INFO), 'at': datetime.now().isoformat(timespec='seconds'), 'schrijf': schrijf, 'sec': round(time.time() - t0, 1), 'ok': all(r['ok'] for r in res),
            'fout': [r for r in res if not r['ok']], 'stappen': res}
     try:
         from . import __version__
