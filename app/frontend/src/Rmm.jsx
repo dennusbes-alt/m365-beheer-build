@@ -201,7 +201,7 @@ function ApparaatLijst({ lijst, onKies, gekozen, kaal, vink, onVink }) {
     <div className="list" style={kaal ? { border: 0, borderRadius: 0, margin: 0 } : { maxHeight: 420, marginTop: 6 }}>{lijst.map((x) => (
       <div key={x.uid} className={`li${gekozen === x.uid ? ' on' : ''}`} onClick={() => onKies(x)}>
         {onVink && <input type="checkbox" checked={vink.has(x.uid)} onClick={(e) => e.stopPropagation()} onChange={() => onVink([x.uid])} title="Selecteren (hernoemen of component uitvoeren voor meerdere tegelijk)" />}
-        {x.type && /server/i.test(x.type) ? <Server size={15} /> : <Laptop size={15} />}
+        <span className={`mk-dev${x.online ? ' aan' : ''}`}>{x.type && /server/i.test(x.type) ? <Server size={15} /> : <Laptop size={15} />}</span>
         <span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{[x.user, kaal ? '' : x.site, x.os].filter(Boolean).join(' · ')}</div></span>
         {x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu" title={x.lastSeen ? `Laatst gezien ${x.lastSeen}` : ''}><WifiOff size={11} /> offline</Chip>}
       </div>))}</div>);
@@ -218,7 +218,7 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
   if (!lijst.length) return <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>;
   return (
     <>
-      <div className="hint">{namen.length} klant(en) · {lijst.length} apparaat/apparaten{zoekt ? ' gevonden' : ''}
+      <div className="hint mk-telling">{namen.length} klant(en) · {lijst.length} apparaat/apparaten{zoekt ? ' gevonden' : ''}
         {!allesOpen && <> · <button className="linkknop" onClick={() => setOpen(open.size ? new Set() : new Set(namen))}>{open.size ? 'alles inklappen' : 'alles uitklappen'}</button></>}</div>
       <div className="mk-groepen">
         {namen.map((n) => {
@@ -231,9 +231,8 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
                 {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                 {onVink && <input type="checkbox" checked={g.every((x) => vink.has(x.uid))} onClick={(e) => e.stopPropagation()}
                   onChange={(e) => onVink(g.map((x) => x.uid), e.target.checked)} title="Alle apparaten van deze klant selecteren" />}
-                <Building2 size={15} /><b>{n}</b>
-                <span className="hint" style={{ margin: '0 0 0 auto' }}>{g.length} apparaat/apparaten</span>
-                <Chip k={aan ? 'g' : 'mu'}>{aan} online</Chip>
+                <span className="mk-badge"><Building2 size={14} /></span><b className="mk-naam">{n}</b>
+                <span className="mk-teller"><span className="mk-online"><i style={{ width: `${(aan * 100) / g.length}%` }} /></span>{aan}/{g.length} online</span>
               </button>
               {isOpen && <ApparaatLijst lijst={g} onKies={onKies} gekozen={gekozen} kaal vink={vink} onVink={onVink} />}
             </div>);
@@ -257,6 +256,7 @@ export function Apparaten() {
   const [sel, setSel] = useState(null);
   const [det, setDet] = useState(null);
   const [vink, setVink] = useState(() => new Set());
+  const [f, setF] = useState('alle');   // tegelfilter: alle, online, offline, server, herstart
   // onVink(ids): wisselen; onVink(ids, true/false): alles aan/uit (per klant)
   const onVink = (ids, aan) => setVink((v) => { const n = new Set(v); ids.forEach((i) => { const zet = aan === undefined ? !n.has(i) : aan; if (zet) n.add(i); else n.delete(i); }); return n; });
   const gekozenApp = () => (d?.devices || []).filter((x) => vink.has(x.uid));
@@ -271,13 +271,36 @@ export function Apparaten() {
   if (d && d.configured === false) return <Msg kind="info">Datto RMM is nog niet gekoppeld. De app-beheerder doet dit onder Servicedesk &gt; Instellingen.</Msg>;
   const x = det?.device || sel;
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);
+  const alle = d?.devices || [];
+  const isServer = (y) => /server/i.test(y.type || '') || /server/i.test(y.os || '');
+  const FILTER = { alle: () => true, online: (y) => y.online, offline: (y) => !y.online, server: isServer, herstart: (y) => y.reboot };
+  const getoond = alle.filter(FILTER[f]);
+  const tel = (k) => alle.filter(FILTER[k]).length;
+  const klanten = new Set(alle.map((y) => y.site || '')).size;
+  const tegel = (k, I, l, sub, kleur) => (
+    <button type="button" className={`qd-tegel mt-tegel${f === k ? ' on' : ''}`} onClick={() => setF(f === k ? 'alle' : k)} title="Klik om te filteren">
+      <I size={18} /><span className="l">{l}</span><span className="n" style={kleur && tel(k) ? { color: `var(--${kleur})` } : undefined}>{d ? tel(k) : '…'}</span><span className="s">{sub}</span></button>);
   return (
-    <div className="sd-twee">
-      <div>
-        <div className="btns" style={{ alignItems: 'center' }}>
-          <div style={{ flex: 1 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op computernaam, ingelogde gebruiker, klant of IP..." autoFocus /></div>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }} title="Vernieuwen" />
+    <>
+      <div className="mt-hero">
+        <div className="mt-hero-tekst">
+          <h2>Apparaten</h2>
+          <div className="mt-hero-sub">Datto RMM{d ? ` · ${klanten} klant(en) · ${alle.length} apparaten · ${tel('online')} online` : ' · ophalen...'}</div>
         </div>
+        <div className="mt-hero-acties">
+          <div className="mt-zoek breed"><SearchBox value={q} onChange={setQ} placeholder="Zoek op computernaam, ingelogde gebruiker, klant of IP..." autoFocus /></div>
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        </div>
+      </div>
+      <div className="qd-tegels mt-tegels">
+        {tegel('alle', MonitorSmartphone, 'Alle apparaten', q ? 'met deze zoekterm' : 'in Datto RMM')}
+        {tegel('online', Wifi, 'Online', 'nu bereikbaar', 'gr')}
+        {tegel('offline', WifiOff, 'Offline', 'niet bereikbaar')}
+        {tegel('server', Server, 'Servers', 'RDP en IT Glue-wachtwoorden')}
+        {tegel('herstart', RotateCcw, 'Herstart nodig', 'volgens Datto', 'or')}
+      </div>
+    <div className="sd-twee ap-twee">
+      <div>
         {vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center', margin: '8px 0', background: 'var(--acl)' }}>
           <b>{vink.size} geselecteerd</b>
           <Btn s v="p" icon={Pencil} onClick={() => hernoemen(gekozenApp())}>Hernoemen</Btn>
@@ -288,34 +311,47 @@ export function Apparaten() {
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
         {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : <>
           {d.error && <Msg kind="warn">{d.error}</Msg>}
-          <ApparaatGroepen lijst={d.devices} zoekt={!!q.trim()} onKies={setSel} gekozen={sel?.uid} vink={vink} onVink={onVink} />
+          <ApparaatGroepen lijst={getoond} zoekt={!!q.trim() || f !== 'alle'} onKies={setSel} gekozen={sel?.uid} vink={vink} onVink={onVink} />
         </>}
       </div>
-      <div>
-        {!x ? <div className="hint" style={{ padding: 20 }}><MonitorSmartphone size={16} /> Kies een apparaat voor de details.</div> : (
-          <div className="card" style={{ padding: 14 }}>
-            <div className="headrow"><h3 style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}>{x.type && /server/i.test(x.type) ? <Server size={18} /> : <Laptop size={18} />}{x.name}</h3>
-              {x.online ? <Chip k="g">online</Chip> : <Chip k="mu">offline</Chip>}</div>
-            {x.description && <div className="hint">{x.description}</div>}
-            <div style={{ marginTop: 8 }}>
+      <div className="ap-zij">
+        {!x ? <div className="ap-leeg"><MonitorSmartphone size={30} /><b>Kies een apparaat</b><span>Details, meekijken, console, RDP en beheer verschijnen hier.</span></div> : (
+          <div className="ap-detail">
+            <div className={`ap-detail-kop${x.online ? ' aan' : ''}`}>
+              <span className="ap-ikoon">{isServer(x) ? <Server size={20} /> : <Laptop size={20} />}</span>
+              <div style={{ minWidth: 0, flex: 1 }}><h3>{x.name}</h3><div className="ap-detail-sub">{[x.site, x.user].filter(Boolean).join(' · ')}</div></div>
+              <span className={`ap-stand${x.online ? ' aan' : ''}`}>{x.online ? <><Wifi size={12} /> online</> : <><WifiOff size={12} /> offline</>}</span>
+            </div>
+            <div className="ap-detail-body">
+            {x.description && <div className="hint" style={{ marginTop: 0 }}>{x.description}</div>}
+            <div>
               {rij('Ingelogde gebruiker', x.user)}{rij('Klant (Datto-site)', x.site)}{rij('Autotask-bedrijf', det?.company?.name || (det ? 'niet gekoppeld' : '...'))}
               {rij('Besturingssysteem', x.os)}{rij('Soort', x.type)}{rij('Intern IP', x.ip)}{rij('Extern IP', x.extIp)}{rij('Laatst gezien', x.lastSeen)}
               {rij('Antivirus', [x.av, x.avStatus && x.avStatus !== x.av ? x.avStatus : ''].filter(Boolean).join(' · '))}{rij('Patches', x.patch)}{rij('Herstart nodig', x.reboot ? 'ja' : '')}
             </div>
-            <div className="btns" style={{ marginTop: 12 }}>
+            <div className="ap-groep-l">Op afstand</div>
+            <div className="btns">
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
+              <ConsoleKnoppen x={x} />
+            </div>
+            <div className="ap-groep-l">Koppelingen</div>
+            <div className="btns">
               {det && <IntuneKnop x={x} bedrijf={det.company} />}
               {det?.company && <Btn icon={Building2} {...naast('bedrijf', det.company.id)} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
-              <ConsoleKnoppen x={x} />
+              {x.portal && <Btn icon={ExternalLink} onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}
+            </div>
+            <div className="ap-groep-l">Beheer</div>
+            <div className="btns">
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
               <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
                 title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
-              {x.portal && <Btn onClick={() => act('open.url', { url: x.portal }, { nobusy: true, quiet: true })}>Openen in Datto RMM</Btn>}
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}
             <EdrBlok hostname={x.name} />
+            </div>
           </div>)}
       </div>
-    </div>);
+    </div>
+    </>);
 }

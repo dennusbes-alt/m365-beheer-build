@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, BarChart3, Building2, Inbox, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -359,14 +359,14 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
   };
   const tr = t.triage;
   return (
-    <div className="card" style={{ padding: '12px 14px', borderLeft: `4px solid var(--${t.overdue ? 'rd' : (t.knowledge || []).length || tr?.eersteLijn ? 'gr' : 'bd2'})` }}>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+    <div className={`tk${t.overdue ? ' laat' : (t.knowledge || []).length || tr?.eersteLijn ? ' kennis' : ''}${gekozen ? ' gekozen' : ''}`}>
+      <div className="tk-kop">
         {onKies && <input type="checkbox" checked={!!gekozen} onChange={(e) => onKies(e.target.checked)} title="Selecteren om meerdere tickets tegelijk af te ronden" style={{ marginTop: 4 }} />}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
-          <div className="hint" style={{ margin: 0 }}>{t.number} · <b>{t.company}</b> · {t.created}{t.age != null ? ` (${t.age} d)` : ''}
+          <button type="button" className="tv-open tk-titel" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
+          <div className="tk-meta"><span className="tk-nr">{t.number}</span><b>{t.company}</b><span>{t.created}{t.age != null ? ` (${t.age} d)` : ''}</span>
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
-          <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          <div className="tk-chips">
             <SoortKeuze t={t} onGewijzigd={onGewijzigd} />
             {t.status && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />{t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
             {t.overdue && <Chip k="r">over de deadline</Chip>}
@@ -375,38 +375,38 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           </div>
           {tr?.reden && <div className="hint" style={{ margin: '3px 0 0' }}>{tr.reden}</div>}
         </div>
-        <div className="btns">
-          {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
-          <Btn s v="p" icon={Ticket} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
-          <SnelActies t={t} klaar={onGewijzigd} openen={false} />
-          <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
-          <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
-          <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
-          {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
-          <WachtKnop t={t} onKlaar={onGewijzigd} />
-          <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
-          <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
-          <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
-          <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Zoek in de voorraad, zet een product op dit ticket of laat het bestellen">Voorraad / bestellen</Btn>
-          {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
-          <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
-          <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de tijd wordt geboekt">Meekijken</Btn>
-          <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }}
-            title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
-          {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond (Complete) of Klaar voor facturatie (Ready to Invoice)">Afronden</Btn>}
-          {t.url && <Btn s icon={ExternalLink} onClick={() => open(t.url)} title="Openen in Autotask" />}
-          {itglue && <Btn s icon={BookOpen} onClick={vastleggen} title="Oplossing vastleggen in IT Glue">IT Glue</Btn>}
-        </div>
       </div>
       {advies && <Advies a={advies} t={t} opnieuw={() => hoe(true)} />}
-      {t.description && <div style={{ fontSize: 12.5, marginTop: 6, color: 'var(--sl)', whiteSpace: 'pre-wrap' }}>{uit ? t.description : t.description.split('\n').slice(0, 3).join('\n').slice(0, 220)}
+      {t.description && <div className="tk-oms">{uit ? t.description : t.description.split('\n').slice(0, 3).join('\n').slice(0, 220)}
         {(t.description.length > 220 || t.description.split('\n').length > 3) && <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? ' minder' : ' … meer'}</button>}</div>}
       {(t.knowledge || []).length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gr)', display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+        <div className="tk-kennis">
+          <div className="tk-kennis-kop">
             <Lightbulb size={14} />{eersteLijn ? 'Hiermee kan de eerste lijn dit oppakken:' : 'Zo is dit eerder opgelost (IT Glue):'}</div>
           <Kennis lijst={t.knowledge} compact={eersteLijn} t={t} />
         </div>)}
+      <div className="btns tk-acties">
+        {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
+        <Btn s v="p" icon={Ticket} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+        <SnelActies t={t} klaar={onGewijzigd} openen={false} />
+        <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
+        <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
+        <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
+        {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
+        <WachtKnop t={t} onKlaar={onGewijzigd} />
+        <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
+        <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
+        <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
+        <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Zoek in de voorraad, zet een product op dit ticket of laat het bestellen">Voorraad / bestellen</Btn>
+        {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
+        <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
+        <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de timer van het ticket loopt mee">Meekijken</Btn>
+        <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }}
+          title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
+        {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond (Complete) of Klaar voor facturatie (Ready to Invoice)">Afronden</Btn>}
+        {t.url && <Btn s icon={ExternalLink} onClick={() => open(t.url)} title="Openen in Autotask" />}
+        {itglue && <Btn s icon={BookOpen} onClick={vastleggen} title="Oplossing vastleggen in IT Glue">IT Glue</Btn>}
+      </div>
     </div>);
 }
 
@@ -602,44 +602,56 @@ function MijnTickets({ itglue, ai }) {
   const lijst0 = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
     : filter.startsWith('klant:') ? (t.company || '(onbekend)') === filter.slice(6) : true));
   const lijst = sorteerTickets(zq ? lijst0.filter((t) => `${t.number} ${t.title} ${t.company} ${t.description || ''}`.toLowerCase().includes(zq.toLowerCase())) : lijst0, sortering);
+  const n = (f) => d.tickets.filter(f).length;
+  const laat = n((t) => t.overdue);
+  const tegel = (k, I, l, aantal, sub, kleur) => (
+    <button type="button" className={`qd-tegel mt-tegel${filter === k ? ' on' : ''}`} onClick={() => setFilter(filter === k && k !== 'alle' ? 'alle' : k)} title="Klik om te filteren">
+      <I size={18} /><span className="l">{l}</span><span className="n" style={kleur && aantal ? { color: `var(--${kleur})` } : undefined}>{aantal}</span><span className="s">{sub}</span></button>);
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
-      <div className="headrow" style={{ marginBottom: 10 }}>
-        <div className="btns">
-          <Btn s v={filter === 'alle' ? 'p' : ''} onClick={() => setFilter('alle')}>Alle ({d.tickets.length})</Btn>
-          {itglue && <Btn s v={filter === 'kennis' ? 'p' : ''} icon={Lightbulb} onClick={() => setFilter('kennis')}>Met oplossing ({met})</Btn>}
-          <Btn s v={filter === 'laat' ? 'p' : ''} onClick={() => setFilter('laat')}>Over de deadline ({d.tickets.filter((t) => t.overdue).length})</Btn>
-          {d.tickets.some((t) => t.waiting) && <Btn s v={filter === 'wacht' ? 'p' : ''} onClick={() => setFilter('wacht')}>Wacht ({d.tickets.filter((t) => t.waiting).length})</Btn>}
-          {d.tickets.some((t) => t.longRunning) && <Btn s v={filter === 'lang' ? 'p' : ''} icon={Hourglass} onClick={() => setFilter('lang')}>Langlopend ({d.tickets.filter((t) => t.longRunning).length})</Btn>}
+      <div className="mt-hero">
+        <div className="mt-hero-tekst">
+          <h2>Mijn tickets</h2>
+          <div className="mt-hero-sub">{d.tickets.length} open op jouw naam{laat ? ` · ${laat} over de deadline` : ' · alles binnen de deadline'}{perKlant.length ? ` · ${perKlant.length} klant(en)` : ''}</div>
         </div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        <SorteerKeuze value={sortering} onChange={setSortering} />
-        <div style={{ width: 280 }}><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp of klant..." /></div>
+        <div className="mt-hero-acties">
+          <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp of klant..." /></div>
+          <SorteerKeuze value={sortering} onChange={setSortering} />
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        </div>
+      </div>
+      {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
+      <div className="qd-tegels mt-tegels">
+        {tegel('alle', Inbox, 'Alle open tickets', d.tickets.length, 'op jouw naam')}
+        {tegel('laat', AlertTriangle, 'Over de deadline', laat, laat ? 'eerst oppakken' : 'niets te laat', 'rd')}
+        {itglue && tegel('kennis', Lightbulb, 'Met oplossing', met, 'eerder opgelost in IT Glue', 'gr')}
+        {tegel('wacht', Hourglass, 'Wacht', n((t) => t.waiting), 'op klant, leverancier of collega')}
+        {tegel('lang', Clock, 'Langlopend', n((t) => t.longRunning), 'buiten de SLA')}
       </div>
       <TicketZoekAlles q={zq} bekend={d.tickets.map((t) => t.id)} />
       {perKlant.length > 1 && (
-        <div className="sd-klanten">
-          <span className="hint" style={{ margin: 0 }}>Per klant:</span>
-          {perKlant.map(([k, n]) => (
+        <div className="sd-klanten mt-klanten">
+          <span className="mt-klanten-l"><Building2 size={14} /> Per klant</span>
+          {perKlant.map(([k, aantal]) => (
             <button key={k} type="button" className={'sd-klant' + (filter === `klant:${k}` ? ' on' : '')} onClick={() => setFilter(filter === `klant:${k}` ? 'alle' : `klant:${k}`)}
-              title={`${Math.round((n * 100) / d.tickets.length)}% van je open tickets`}>
-              {k} <b>{n}</b><small>{Math.round((n * 100) / d.tickets.length)}%</small></button>))}
+              title={`${Math.round((aantal * 100) / d.tickets.length)}% van je open tickets`}>
+              {k} <b>{aantal}</b><small>{Math.round((aantal * 100) / d.tickets.length)}%</small></button>))}
         </div>)}
       {!itglue && <Msg kind="info">Koppel IT Glue (app-beheerder) om bij elk ticket te zien hoe het eerder is opgelost.</Msg>}
       {itglue && d.tickets.some((t) => t.knowledgeLoading) && <Msg kind="info">De kennis uit IT Glue wordt op de achtergrond geladen; klik straks op Vernieuwen voor de oplossingen. "Hoe los ik dit op?" werkt al.</Msg>}
       {lijst.length > 0 && (
-        <div className="btns" style={{ alignItems: 'center', margin: '0 0 8px', minHeight: 32 }}>
-          <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label="Alle tickets selecteren" />
+        <div className="mt-selectie">
+          <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alle ${lijst.length} tickets selecteren`} />
+          {filter !== 'alle' && <span className="mt-filter">Filter: <b>{filter.startsWith('klant:') ? filter.slice(6) : { laat: 'over de deadline', kennis: 'met oplossing', wacht: 'wacht', lang: 'langlopend' }[filter]}</b> <button className="linkknop" onClick={() => setFilter('alle')}>alles tonen</button></span>}
           {sel.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={async () => {
             if (await afrondenTickets(d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); }
           }}>{sel.length} ticket(s) afronden</Btn>}
           {sel.length > 0 && <Btn s onClick={() => setSel([])}>Wissen</Btn>}
         </div>)}
-      <div style={{ display: 'grid', gap: 10 }}>{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
+      <div className="mt-lijst">{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
         gekozen={sel.includes(t.id)} onKies={(v) => setSel((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))} />)}</div>
-      {!lijst.length && <div className="hint">{d.tickets.length ? 'Geen tickets in deze selectie.' : 'Je hebt geen open tickets. Lekker bezig!'}</div>}
+      {!lijst.length && <div className="mt-leeg">{d.tickets.length ? 'Geen tickets in deze selectie.' : 'Je hebt geen open tickets. Lekker bezig!'}</div>}
     </>);
 }
 

@@ -1316,3 +1316,90 @@ tr.fa-kies > td { background: #eaf6fc }
 .rdp-balk i { width: 9px; height: 9px; border-radius: 50%; background: #f5a623 } .rdp-balk i.aan { background: #35d07f } .rdp-balk button { border: 0; border-radius: 99px; background: rgba(255, 255, 255, .18); color: #fff; font: inherit; font-weight: 700; padding: 5px 13px; cursor: pointer; display: flex; align-items: center } .rdp-balk button:hover { background: rgba(255, 255, 255, .32) }
 
 .rdp-ww .li em { font-style: normal; font-size: 11.5px; font-weight: 700; background: #35a86b; color: #fff; border-radius: 99px; padding: 2px 9px }
+
+/* ================================================================ v2.84: Mijn tickets en Apparaten in huisstijl
+   Zelfde bouwstenen als de L1/L2-dashboards en Management: kopband met verloop, tegels, kaarten met badge-iconen. */
+.mt-hero { position: relative; overflow: hidden; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 4px 0 14px; border-radius: 16px; padding: 18px 22px; color: #fff;
+  background: radial-gradient(circle at 95% -30%, rgba(0, 174, 239, .55), transparent 45%), linear-gradient(120deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%); box-shadow: 0 10px 30px rgba(0, 63, 107, .2) }
+.mt-hero::after { content: ""; position: absolute; right: -50px; bottom: -110px; width: 260px; height: 260px; border-radius: 50%; border: 32px solid rgba(255, 255, 255, .06); pointer-events: none }
+.mt-hero h2 { margin: 0; font-size: 22px; font-weight: 900; color: #fff; letter-spacing: -.2px }
+.mt-hero-sub { color: rgba(255, 255, 255, .8); font-size: 13px; margin-top: 2px }
+.mt-hero-tekst { position: relative; z-index: 1 }
+.mt-hero-acties { position: relative; z-index: 1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.mt-hero-acties .btn { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .35); color: #fff }
+.mt-hero-acties .btn:hover { background: rgba(255, 255, 255, .24) }
+.mt-hero-acties select { background-color: #fff; border-color: transparent; color: var(--navy); font-weight: 700 }
+.mt-zoek { width: 300px; max-width: 100% }
+.mt-zoek.breed { width: 420px }
+.mt-zoek input { border-color: transparent !important; box-shadow: 0 2px 8px rgba(0, 30, 60, .18) }
+.mt-tegels { margin-bottom: 12px }
+.qd-tegel.mt-tegel { background: var(--card); border-radius: 12px; cursor: pointer; transition: box-shadow .15s, transform .15s, border-color .15s }
+.qd-tegel.mt-tegel.on { border-color: var(--cy); background: linear-gradient(180deg, #eaf7fd, #fff); box-shadow: 0 0 0 2px rgba(0, 174, 239, .25), 0 6px 16px rgba(0, 174, 239, .15) }
+.qd-tegel.mt-tegel.on > svg { color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)) }
+.mt-klanten { background: var(--card); border: 1px solid #d7e3ec; border-radius: 12px; padding: 9px 12px; box-shadow: 0 1px 2px rgba(0, 63, 107, .05) }
+.mt-klanten-l { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 900; color: var(--navy); text-transform: uppercase; letter-spacing: .4px; margin-right: 4px }
+.mt-klanten .sd-klant { background: #f3f8fb; border-color: #dbe8f0 }
+.mt-klanten .sd-klant:hover { border-color: var(--cy) }
+.mt-klanten .sd-klant.on { background: var(--hd); border-color: var(--hd) }
+.mt-selectie { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 34px; margin: 2px 2px 8px; font-size: 13px }
+.mt-filter { color: var(--mu) }
+.mt-lijst { display: grid; gap: 12px }
+.mt-leeg { padding: 30px; text-align: center; color: var(--mu); background: var(--card); border: 1px dashed var(--bd2); border-radius: 12px }
+
+/* ticketkaart */
+.tk { position: relative; background: var(--card); border: 1px solid #d7e3ec; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 6px 18px rgba(0, 63, 107, .05); transition: box-shadow .15s, border-color .15s }
+.tk::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, var(--cy), var(--hd)) }
+.tk.laat::before { background: linear-gradient(180deg, #e05a4b, var(--rd)) }
+.tk.kennis::before { background: linear-gradient(180deg, #3cc283, var(--gr)) }
+.tk:hover { box-shadow: 0 2px 4px rgba(0, 63, 107, .06), 0 10px 26px rgba(0, 63, 107, .1) }
+.tk.gekozen { border-color: var(--cy); box-shadow: 0 0 0 2px rgba(0, 174, 239, .25) }
+.tk-kop { display: flex; gap: 12px; align-items: flex-start; padding: 13px 16px 10px 20px; background: linear-gradient(180deg, #f4f9fc, #fff) }
+.tk.laat .tk-kop { background: linear-gradient(180deg, #fdf1ef, #fff) }
+.tk-kop > input[type=checkbox] { margin-top: 5px }
+.tk-titel { font-size: 15.5px; font-weight: 900; color: var(--navy); text-align: left; line-height: 1.3 }
+.tk-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--mu); margin-top: 3px }
+.tk-meta b { color: var(--sl) }
+.tk-nr { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; background: #e8f1f7; color: var(--navy); border-radius: 6px; padding: 1px 7px; font-weight: 700 }
+.tk-chips { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px }
+.tk-oms { font-size: 12.8px; color: var(--sl); white-space: pre-wrap; padding: 0 16px 10px 20px }
+.tk-kennis { margin: 0 16px 10px 20px; padding: 10px 12px; border-radius: 10px; background: var(--grl); border: 1px solid #c9ead8 }
+.tk-kennis-kop { font-size: 12.5px; font-weight: 800; color: var(--gr); display: flex; gap: 6px; align-items: center; margin-bottom: 6px }
+.tk > .card { margin: 0 16px 10px 20px }
+.btns.tk-acties { margin: 0; padding: 9px 14px 10px 20px; gap: 6px; border-top: 1px solid #e6eef4; background: #f7fafc }
+.tk-acties .btn { background: #fff }
+.tk-acties .btn.p { background: linear-gradient(135deg, var(--cy), var(--hd)); border-color: var(--hd); color: #fff }
+
+/* apparaten */
+.ap-twee { align-items: start }
+.ap-zij { position: sticky; top: 8px }
+.mk-telling { margin: 0 2px 4px }
+.mk-groepen { gap: 8px }
+.mk-groep { border-color: #d7e3ec; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 63, 107, .05) }
+.mk-kop { padding: 10px 13px; background: linear-gradient(180deg, #f6fafd, #fff) }
+.mk-kop:hover { background: #eaf6fc }
+.mk-badge { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)); flex: none }
+.mk-naam { color: var(--navy); font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mk-teller { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mu); white-space: nowrap }
+.mk-online { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: #e6edf2; overflow: hidden }
+.mk-online i { display: block; height: 100%; background: linear-gradient(90deg, #3cc283, var(--gr)) }
+.mk-dev { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: #edf2f6; color: var(--mu2); flex: none }
+.mk-dev.aan { background: var(--acl); color: var(--hd) }
+.mk-groep .li { padding: 8px 13px }
+.ap-leeg { display: grid; justify-items: center; gap: 6px; text-align: center; padding: 40px 24px; color: var(--mu); background: var(--card); border: 1px dashed var(--bd2); border-radius: 14px }
+.ap-leeg svg { color: var(--hd); background: var(--acl); border-radius: 14px; padding: 10px; width: 52px; height: 52px }
+.ap-leeg b { color: var(--navy); font-size: 15px }
+.ap-detail { background: var(--card); border: 1px solid #d7e3ec; border-radius: 14px; overflow: hidden; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 8px 24px rgba(0, 63, 107, .08) }
+.ap-detail-kop { display: flex; gap: 12px; align-items: center; padding: 14px 16px; color: #fff; background: linear-gradient(120deg, #3b424d, #5d6b7a) }
+.ap-detail-kop.aan { background: radial-gradient(circle at 100% -40%, rgba(0, 174, 239, .55), transparent 50%), linear-gradient(120deg, var(--navy), var(--hd)) }
+.ap-detail-kop h3 { margin: 0; color: #fff; font-size: 18px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ap-detail-sub { font-size: 12.5px; color: rgba(255, 255, 255, .8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ap-ikoon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 11px; background: rgba(255, 255, 255, .16); flex: none }
+.ap-stand { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 99px; background: rgba(255, 255, 255, .16); white-space: nowrap }
+.ap-stand.aan { background: #35a86b }
+.ap-detail-body { padding: 12px 16px 14px }
+.ap-detail-body .mk-rij { padding: 6px 0; border-bottom-color: #eef3f7 }
+.ap-detail-body .mk-rij b { text-align: right; color: var(--sl) }
+.ap-groep-l { margin: 14px 0 6px; font-size: 11.5px; font-weight: 900; color: var(--navy); text-transform: uppercase; letter-spacing: .5px; display: flex; align-items: center; gap: 8px }
+.ap-groep-l::after { content: ""; flex: 1; height: 1px; background: #e6eef4 }
+.ap-detail-body .btns { gap: 6px }
+@media (max-width: 900px) { .ap-zij { position: static } .mt-zoek, .mt-zoek.breed { width: 100% } }
