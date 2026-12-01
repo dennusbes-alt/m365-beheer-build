@@ -1260,3 +1260,10 @@ tr.fa-kies > td { background: #eaf6fc }
 .con-wacht span:last-child { max-width: 480px }
 .con-fout { margin-top: 12px; background: rgba(255, 107, 94, .15); border-left: 3px solid #ff6b5e; border-radius: 6px; padding: 9px 13px; color: #ffd0cb }
 .con-voet { padding: 6px 14px; font-size: 12px; color: #7fa6bd; background: #0f2a3d }
+
+/* Inloggegevens op het ticket (InlogMelding) */
+.inlogmeld { position: fixed; right: 16px; bottom: 60px; z-index: 900; width: min(400px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; }
+.inlogmeld .im { display: flex; gap: 10px; align-items: flex-start; background: #fff; color: #323841; border-radius: 10px; border-left: 4px solid #1b7ea9; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 63, 107, .22); font-size: 13px; }
+.inlogmeld .im.ok { border-left-color: var(--gr); } .inlogmeld .im.fout { border-left-color: var(--rd); }
+.inlogmeld .im a { cursor: pointer; color: #1b7ea9; font-weight: 700; } .inlogmeld .im > svg { flex: none; margin-top: 2px; }
+.inlogmeld .imx { background: none; border: 0; cursor: pointer; color: #6b7480; padding: 2px; }

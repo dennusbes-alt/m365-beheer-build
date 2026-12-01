@@ -85,7 +85,11 @@ export async function api(name, body, opts = {}) {
   return stil(uitvoeren(name, body, opts));
 }
 
+// Acties die een account kunnen aanmaken: InlogMelding toont of de inloggegevens op het ticket staan
+const INLOG = /^(user\.create|users\.bulkcreate|omg\.servergebruiker|auto\.(start|uitvoeren|run))/;
+
 async function uitvoeren(name, body, opts) {
+  if (INLOG.test(name)) window.dispatchEvent(new Event('jd-inlog'));
   const tenant = opts.tenant ?? TENANT;
   if (LEZEN.has(name) && !opts.busy) opts = { ...opts, nobusy: true };
   const blok = !opts.nobusy && (opts.blokkeer || BLOKKEER.has(name));

@@ -346,6 +346,8 @@ def user_create(c: Ctx, b: dict) -> dict:
             p[v] = b[k]
     nieuw = c.g.post('/users', p)
     c.L(f'Gebruiker {upn} aangemaakt.')
+    from .h_inlog import nieuw_m365   # meteen op het ticket, niet pas na het wachten op het postvak
+    inlog = nieuw_m365(c, upn, b, len([s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]))
     u = {'id': nieuw['id'], 'userPrincipalName': upn}
     heeft_lic = False
     skus = [s for s in (b.get('skus') or ([b['sku']] if b.get('sku') else [])) if s]
@@ -408,7 +410,7 @@ def user_create(c: Ctx, b: dict) -> dict:
                 problemen += [f"{g['name']}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)" for g in wacht] + [f'Gedeeld postvak {sm}: nog niet toegevoegd, het postvak bestond na 10 minuten nog niet (later toevoegen via Gebruikers beheren)' for sm in smb]
         else:
             problemen += [f"Overgeslagen (geen mailbox/Exchange): {g['name']}" for g in wacht] + [f'Overgeslagen (geen mailbox/Exchange): {sm}' for sm in smb]
-    return {'upn': upn, 'id': nieuw['id'], 'problems': problemen}
+    return {'upn': upn, 'id': nieuw['id'], 'problems': problemen, 'inlog': inlog}
 
 
 def _bytes(tekst: str) -> float:

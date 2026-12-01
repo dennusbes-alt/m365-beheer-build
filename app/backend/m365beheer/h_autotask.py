@@ -642,6 +642,8 @@ def _auto_ticket(tid: str) -> None:
                 voeg(t['id'], f"Microsoft 365 ({s['klant']}) - {i['label']}: {i['tekst']}"[:1500], nummer=t.get('number') or '')
             with _wl:
                 s.update(mode='ticket', ticket={**t, 'door_app': True, 'soort': 'ticket'}, fout='')
+                from .h_inlog import lever
+                lever(tid, s['ticket'])
                 rest = [i for i in s['items'] if i not in items and not i['skip']]   # handelingen die er tijdens het aanmaken bij kwamen
                 s['items'] = []
             for i in rest:
@@ -1415,6 +1417,9 @@ def at_sessie_set(c: Ctx, b: dict) -> dict:
             s['items'] = []
         if mode != 'auto':
             s.pop('contact', None)
+    if mode == 'ticket':
+        from .h_inlog import lever
+        lever(c.tid, s['ticket'])
     if mode == 'ticket' and is_justdata(c.staat):   # het gekozen ticket = waar je aan werkt: zelfde timer en koppeling als overal in de app
         from .h_ticketlog import tl_actief_set, voeg
         k_ = s['ticket']

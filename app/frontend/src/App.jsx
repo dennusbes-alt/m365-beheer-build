@@ -13,6 +13,7 @@ import { FUNCTIES } from './functies.js';
 import { Btn, GroepTabs, Loading, Tabs } from './ui.jsx';
 import Klanten from './Klanten.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
+import { InlogMelding } from './InlogMelding.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import Dashboard from './Dashboard.jsx';
 import ActiefTicket from './ActiefTicket.jsx';
@@ -626,7 +627,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   return (
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
-      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /></>}
+      {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><InlogMelding /></>}
       <Overlays />
     </AppCtx.Provider>
   );

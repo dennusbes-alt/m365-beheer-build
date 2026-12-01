@@ -174,7 +174,8 @@ def _mock_user_create(c, b):
     c.L(f"Gebruiker {b['alias']}@{b['domain']} aangemaakt.")
     mail = any(x.get('mailbox') for x in SKUS if x['id'] in (b.get('skus') or []))
     problemen = [] if mail or not b.get('shared') else [f'Gedeeld postvak {sm}: overgeslagen, de gekozen licentie bevat geen Exchange-postvak' for sm in b['shared']]
-    return {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': problemen}
+    from .h_inlog import nieuw_m365
+    return {'upn': f"{b['alias']}@{b['domain']}", 'id': 'nieuw', 'problems': problemen, 'inlog': nieuw_m365(c, f"{b['alias']}@{b['domain']}", b, len(b.get('skus') or []))}
 
 
 API['user.create'] = _mock_user_create
@@ -1089,12 +1090,15 @@ class _NepAutotask:
 
     projecten: list = []
     taken: list = []
+    notities: list = []
     _STATUS = [{'value': 1, 'label': 'New'}, {'value': 2, 'label': 'In Progress'}, {'value': 5, 'label': 'Complete'}]
 
     def picklists(self, entiteit):
         return {'status': [dict(s, default=False, parent=None) for s in self._STATUS]} if entiteit in ('Projects', 'Tasks') else {}
 
     def query(self, entiteit, filters, velden=None, max_=500, limiet=2000):
+        if entiteit in ('TicketNotes', 'TaskNotes'):
+            return [n for n in self.notities if all(str(n.get(f['field'])) == str(f['value']) for f in filters)]
         bron = {'Contacts': self.contacten, 'Projects': self.projecten, 'Tasks': self.taken}.get(entiteit)
         if bron is None:
             return []
@@ -1112,6 +1116,9 @@ class _NepAutotask:
 
     def req(self, methode, pad, body=None):
         time.sleep(0.3)
+        if methode == 'POST' and pad.endswith('/Notes'):
+            self.notities.append({**body, 'id': 7000 + len(self.notities)})
+            return {'itemId': self.notities[-1]['id']}
         if methode == 'POST' and pad.endswith('Contacts'):
             nid = 500 + len(self.contacten) + 1
             self.contacten.append({**body, 'id': nid})

@@ -283,22 +283,10 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
                      'DisplayName': weergave, 'ChangeAtLogon': 'true'})
     _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"Servergebruiker {sam}{('@' + s['domain']) if s.get('domain') else ''} (kopie van {tpl}) op {s.get('deviceName')}",
                          'door': wie, 'notitie': False}
-    if b.get('ticketId'):
-        try:
-            from .h_afvinklijst import _intern
-            at = A._at()
-            dom = s.get('domain') or ''
-            regels = ['Inloggegevens serveraccount (intern; kopieer dit naar de klant):', '', f'Naam: {weergave}',
-                      f"Gebruikersnaam: {sam}" + (f" (of {sam}@{dom})" if dom else ''), f'Tijdelijk wachtwoord: {pw}',
-                      'Bij de eerste aanmelding moet het wachtwoord worden gewijzigd.', '',
-                      f"Aanmelden op de computers in het domein{(' ' + dom) if dom else ''}. Het account wordt aangemaakt via Datto RMM op {s.get('deviceName')} "
-                      f"als kopie van {tpl}; of het gelukt is staat in de volgende notitie."]
-            vis = _intern(at)
-            A._notitie(at, int(b['ticketId']), f'Inloggegevens serveraccount: {weergave}', '\n'.join(regels), {**A._instellingen(), **({'publish': vis} if vis else {})})
-        except Exception as e:  # noqa: BLE001 - nooit het wachtwoord loggen
-            log.info('Inloggegevens serveraccount als notitie: %s', type(e).__name__)
+    from .h_inlog import nieuw_server
+    inlog = nieuw_server(b.get('ticketId'), str(b.get('ticketNumber') or ''), weergave, sam, pw, s.get('domain') or '', str(s.get('deviceName') or ''), tpl)
     c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
-    return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server'}
+    return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server', 'inlog': inlog}
 
 
 def uit_component() -> str:

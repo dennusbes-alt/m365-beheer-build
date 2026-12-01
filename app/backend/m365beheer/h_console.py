@@ -328,6 +328,15 @@ def con_status(c: Ctx, b: dict) -> dict:
     return {'allowed': m, 'ready': not reden, 'reason': reden, 'directie': is_directie(c.staat), 'who': wie()}
 
 
+@api('con.script')
+def con_script(c: Ctx, b: dict) -> dict:
+    """Het script voor het Datto-component (om te kopiëren)."""
+    import sys
+    from pathlib import Path
+    basis = Path(getattr(sys, '_MEIPASS', '')) / 'm365beheer' / 'datto' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'server' / 'datto'
+    return {'text': (basis / 'Justdata-console.ps1').read_text(encoding='utf-8-sig')}
+
+
 @api('con.rechten.set')
 def con_rechten_set(c: Ctx, b: dict) -> dict:
     _zet_auth(c)

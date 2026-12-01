@@ -1,5 +1,6 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
+import { consoleVergeten } from './consoleKnop.js';
 import { ArrowRightLeft, Bot, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
@@ -130,7 +131,9 @@ function ConsoleInstellen() {
       <select value={s.who} onChange={async (e) => { const r = await act('con.rechten.set', { who: e.target.value }); if (r) setS({ ...s, who: r.who }); }} style={{ width: 'auto', minWidth: 280 }}>
         <option value="directie">Alleen de directie</option><option value="l2">Directie en Level 2</option><option value="iedereen">Alle Justdata-medewerkers</option></select>
       <div className="hint">De console werkt als SYSTEM: volledige beheerrechten op de computer van de klant. Elke sessie hoort bij een ticket en de opdrachten komen als interne notitie op dat ticket.</div>
-      <Btn s onClick={() => laad(true)}>Opnieuw controleren</Btn>
+      <div className="btns">
+        <Btn s v={s.ready ? '' : 'p'} onClick={async () => { const r = await act('con.script', {}); if (r) navigator.clipboard.writeText(r.text).then(() => toast('Script gekopieerd: plak het in het Datto-component.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e')); }}>Script kopiëren</Btn>
+        <Btn s onClick={() => laad(true).then(consoleVergeten)}>Opnieuw controleren</Btn></div>
     </Card>);
 }
 

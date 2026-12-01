@@ -197,6 +197,8 @@ def b_gebruiker_aanmaken(c: Ctx, p: dict) -> dict:
         raise ApiFout(f'Er bestaat al een gebruiker met adres {upn}.')
     u = c.g.post('/users', body)
     c.L(f'Gebruiker {upn} aangemaakt.')
+    from .h_inlog import nieuw_m365
+    nieuw_m365(c, upn, {'name': naam, 'password': ww, 'force': _ja(p.get('wijzigen', True))}, 0)
     c.t.weg('users')
     return {'upn': upn, 'id': u['id'], 'wachtwoord': ww, 'naam': naam}
 
