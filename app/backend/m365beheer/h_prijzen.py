@@ -545,6 +545,9 @@ def tarieven_op_contract(at, cid: int, fouten: list | None = None) -> None:
         label = next((str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', []) if str(p.get('value')) == typ), '')
         if re.search(r'recurring|block|blok|terugkerend', label, re.I):
             return
+        from .h_tarieven import EIGEN_TARIEF
+        if EIGEN_TARIEF.search(str(((at.req('GET', f'Contracts/{int(cid)}') or {}).get('item') or {}).get('contractName') or '')):
+            return   # after hours / spoed: eigen tarieven
         contract_tarieven(at, int(cid), True)
     except ApiFout as e:
         if fouten is not None:

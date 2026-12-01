@@ -149,7 +149,7 @@ def _zelftest_ticket(at) -> int:
     return tid
 
 
-def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None) -> None:
+def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None, l2_namen: list[str] | None = None) -> None:
     """Tariefinrichting in Autotask (besluit Justdata 01-12-2026), zie h_tarieven. Stappen:
     1. rol 'Level II Engineer' (EUR 127,50) aanmaken als die er niet is (voor wie van Level 1 naar Level 2 mag wisselen);
     2. wie mag wisselen (namen alleen via de aanroep) in de inrichting zetten ('l2Keuze');
@@ -172,9 +172,10 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None) -
             return 'wordt aangemaakt: Level II Engineer (127,50)'
         l1 = nr.get('l1') or {}
         basis = (at.req('GET', f"Roles/{l1['id']}") or {}).get('item') or {} if l1.get('id') else {}
-        body = {'name': 'Level II Engineer', 'hourlyRate': TARIEF_VAST['l2'], 'isActive': True,
-                **{k: basis.get(k) for k in ('roleType', 'hourlyFactor', 'description', 'quoteItemDefaultTaxCategoryId') if basis.get(k) is not None}}
-        body['description'] = 'Level 2 support (EUR 127,50): voor wie van Level 1 naar Level 2 wisselt. Aangemaakt door Justdata beheer.'
+        body = {'name': 'Level II Engineer', 'hourlyRate': TARIEF_VAST['l2'], 'hourlyFactor': float(basis.get('hourlyFactor') or 1), 'isActive': True,
+                'description': 'Level 2 support (EUR 127,50), voor wisselen van Level 1 naar Level 2. Justdata beheer.'[:200]}
+        if basis.get('quoteItemDefaultTaxCategoryId') is not None:
+            body['quoteItemDefaultTaxCategoryId'] = basis['quoteItemDefaultTaxCategoryId']
         r = at.req('POST', 'Roles', body)
         A._NIV.clear()
         return f"aangemaakt: Level II Engineer ({(r or {}).get('itemId')})"
@@ -203,6 +204,34 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None) -
         return f'mag wisselen naar Level 2: {gevonden}'
     _stap(res, G, 'Wie mag wisselen naar Level 2', keuze)
 
+    def l2groep():
+        if not l2_namen:
+            return 'geen namen opgegeven'
+        ids = []
+        for naam in l2_namen:
+            delen = [x for x in naam.split() if x]
+            r = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}, {'op': 'eq', 'field': 'firstName', 'value': delen[0]}], ['id', 'firstName', 'lastName'], 20)
+            r = [x for x in r if all(d.lower() in f"{x.get('firstName')} {x.get('lastName')}".lower() for d in delen)]
+            if len(r) != 1:
+                raise ApiFout(f'{naam}: {len(r)} medewerkers gevonden')
+            ids.append(r[0]['id'])
+        if toepassen:
+            import json
+            from .h_backup import GEDEELD
+            d = json.loads(GEDEELD.lees_raw('servicedesk-inrichting', 0) or '{}')
+            if not d.get('l2'):
+                d['l2'] = inrichting().get('l2') or []
+            d['l2'] = sorted(set(d['l2']) | set(ids))
+            for k in ('l1', 'l1Leads', 'l2Keuze'):
+                d[k] = [x for x in d.get(k) or [] if x not in ids]
+            GEDEELD.schrijf_raw('servicedesk-inrichting', json.dumps(d))
+            SDC.clear()
+            TF._C.clear()
+        return f'Level 2-groep: {ids}'
+    _stap(res, G, 'Level 2-groep (standaard Level 2)', l2groep)
+    if toepassen:
+        _stap(res, G, 'Back-up van alle oude tarieven', lambda: f'{TF.backup(at)} tarief/tarieven bewaard')
+
     def tarieven():
         regels = TF.rollen_rechtzetten(at, toepassen)
         INFO['tarieven'] = regels
@@ -217,34 +246,23 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None) -
         plan = [(rid, (nr.get('l1') or {}).get('id')) for rid in inr.get('l2') or []] + [(rid, (nr.get('l2') or {}).get('id')) for rid in inr.get('l2Keuze') or []]
         if toepassen and keuze_namen and not inr.get('l2Keuze'):
             raise ApiFout('l2Keuze nog leeg na opslaan')
-        queues = [q for q in (inr.get('l1Queue'), inr.get('l2Queue'), inr.get('monQueue')) if q]
         res_ids = sorted({r for r, _ in plan})
-        sd = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': res_ids}], ['resourceID', 'roleID'], 1000) if res_ids else []
-        rq = at.query('ResourceRoleQueues', [{'op': 'in', 'field': 'resourceID', 'value': res_ids}], ['resourceID', 'roleID', 'queueID'], 1000) if res_ids else []
+        sd = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': res_ids}], ['resourceID', 'roleID', 'isActive'], 1000) if res_ids else []
         gedaan = []
         for rid, rol in plan:
             if not rol:
                 gedaan.append(f'{rid}: rol ontbreekt (eerst aanmaken)')
                 continue
-            if not any(x.get('resourceID') == rid and x.get('roleID') == rol for x in sd):
-                if toepassen:
-                    try:
-                        at.req('POST', f'Resources/{rid}/ServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
-                    except ApiFout as e:
-                        if e.status not in (404, 405):
-                            raise
-                        at.req('POST', 'ResourceServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
-                gedaan.append(f'{rid}: servicedeskrol {rol}')
-            for q in queues:
-                if not any(x.get('resourceID') == rid and x.get('roleID') == rol and str(x.get('queueID')) == str(q) for x in rq):
-                    if toepassen:
-                        try:
-                            at.req('POST', f'Resources/{rid}/RoleQueues', {'resourceID': rid, 'roleID': rol, 'queueID': int(q), 'isActive': True})
-                        except ApiFout as e:
-                            if e.status not in (404, 405):
-                                raise
-                            at.req('POST', 'ResourceRoleQueues', {'resourceID': rid, 'roleID': rol, 'queueID': int(q), 'isActive': True})
-                    gedaan.append(f'{rid}: rol {rol} op queue {q}')
+            if any(x.get('resourceID') == rid and x.get('roleID') == rol for x in sd):
+                continue
+            if toepassen:
+                try:
+                    at.req('POST', f'Resources/{rid}/ServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('POST', 'ResourceServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
+            gedaan.append(f'{rid}: servicedeskrol {rol}')
         A._ROLLEN.clear()
         INFO['extra-rollen'] = gedaan
         return f'{len(gedaan)} toevoeging(en)' + ('' if toepassen else ' (plan)')
@@ -414,7 +432,7 @@ def _anderen(res: list) -> None:
     _stap(res, G, 'Pax8', of_overslaan(lambda: 'verbinding ok' if h_pax8._req('GET', '/companies', params={'page': 0, 'size': 1}) is not None else 'leeg'))
 
 
-def draai(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None) -> dict:
+def draai(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None, l2: list | None = None) -> dict:
     from .h_backup import _AUTH
     from .rechten import is_justdata
     if not is_justdata(staat):
@@ -431,10 +449,10 @@ def draai(staat, schrijf: bool = False, herstel: str | None = None, keuze: list 
             _stap(res, 'Autotask (lezen)', 'Verbinding', lambda: 'ok' if __import__('m365beheer.h_autotask', fromlist=['_at'])._at() else '')
             _autotask_lees(res)
             if herstel == 'plan' and not schrijf:
-                _herstel(res, False, keuze)
+                _herstel(res, False, keuze, l2)
             if schrijf:
                 if herstel in ('plan', 'ja'):
-                    _herstel(res, herstel == 'ja', keuze)
+                    _herstel(res, herstel == 'ja', keuze, l2)
                 _autotask_schrijf(res)
             _anderen(res)
     finally:
@@ -453,8 +471,8 @@ def draai(staat, schrijf: bool = False, herstel: str | None = None, keuze: list 
     return uit
 
 
-def start(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None) -> None:
-    threading.Thread(target=lambda: draai(staat, schrijf, herstel, keuze), daemon=True, name='zelftest').start()
+def start(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None, l2: list | None = None) -> None:
+    threading.Thread(target=lambda: draai(staat, schrijf, herstel, keuze, l2), daemon=True, name='zelftest').start()
 
 
 def stand() -> dict:

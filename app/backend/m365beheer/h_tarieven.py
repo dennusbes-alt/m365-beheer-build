@@ -15,6 +15,7 @@ from .clients import ApiFout
 
 log = logging.getLogger('m365beheer')
 _C: dict = {}
+EIGEN_TARIEF = re.compile(r'after\s*hours|emergency|spoed|nood|avond|weekend|toeslag', re.I)   # contracten met eigen (hogere) tarieven
 
 
 def _norm(s) -> str:
@@ -48,6 +49,30 @@ def rol_tarieven(at, vers: bool = False) -> dict:
         uit[r['id']] = {'rate': TARIEF_VAST[niv], 'niveau': niv, 'name': r.get('name') or '', 'now': float(r.get('hourlyRate') or 0)}
     _C['rt'] = (time.time(), uit)
     return uit
+
+
+def backup(at) -> int:
+    """Oude roltarieven en contracttarieven bewaren (GEDEELD 'tarieven-backup', alleen de eerste keer per dag) zodat alles terug kan."""
+    import json
+    from datetime import datetime
+    from .h_backup import GEDEELD
+    dag = datetime.now().strftime('%Y-%m-%d')
+    try:
+        oud = json.loads(GEDEELD.lees_raw('tarieven-backup', 0) or '{}')
+    except ValueError:
+        oud = {}
+    if oud.get('dag') == dag:
+        return 0
+    rollen = {r['id']: r.get('hourlyRate') for r in at.query('Roles', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'hourlyRate'], 500)}
+    contracten = {}
+    for c in tm_contracten(at):
+        try:
+            contracten[c['id']] = {x['roleID']: x.get('contractHourlyRate') for x in at.query('ContractRates', [{'op': 'eq', 'field': 'contractID', 'value': c['id']}],
+                                                                                              ['roleID', 'contractHourlyRate'], 1000)}
+        except ApiFout:
+            pass
+    GEDEELD.schrijf_raw('tarieven-backup', json.dumps({'dag': dag, 'rollen': rollen, 'contracten': contracten}))
+    return len(rollen) + sum(len(v) for v in contracten.values())
 
 
 def rollen_rechtzetten(at, toepassen: bool) -> list[str]:
@@ -110,6 +135,9 @@ def tm_contracten(at) -> list[dict]:
 def alle_contracten_rechtzetten(at, toepassen: bool) -> list[str]:
     regels = []
     for c in tm_contracten(at):
+        if EIGEN_TARIEF.search(str(c.get('contractName') or '')):
+            regels.append(f"{c.get('contractName')}: overgeslagen (eigen tarieven)")
+            continue
         try:
             r = contract_tarieven(at, c['id'], toepassen)
             if r:
