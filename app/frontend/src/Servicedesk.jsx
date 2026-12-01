@@ -554,7 +554,7 @@ function Afronden({ tickets, close }) {
           <span className="hint" style={{ margin: 0 }}>Voor alle tickets:</span>
           {(heeftMon ? [1, 2, 5, 15, 30] : [15, 30, 60]).map((m) => <Btn key={m} s onClick={() => alle('minutes', m)}>{m} min</Btn>)}
           {EIND.map(([k, l]) => <Btn key={k} s onClick={() => alle('end', k)}>{l}</Btn>)}
-          {niv?.l2 && <><Btn s onClick={() => alle('niveau', 'l1')} disabled={!niv.canL1}>Alle Level 1</Btn><Btn s onClick={() => alle('niveau', 'l2')}>Alle Level 2</Btn></>}
+          {(niv?.l2 || niv?.canL2) && <><Btn s onClick={() => alle('niveau', 'l1')}>Alle Level 1</Btn><Btn s onClick={() => alle('niveau', 'l2')}>Alle Level 2</Btn></>}
         </div>)}
       <div style={{ display: 'grid', gap: 10, maxHeight: '60vh', overflow: 'auto' }}>
         {tickets.map((t, i) => (

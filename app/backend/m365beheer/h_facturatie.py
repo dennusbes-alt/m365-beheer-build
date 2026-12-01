@@ -310,6 +310,12 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
     if not klanten:
         raise ApiFout('Deze klant(en) staan niet (meer) in de lijst. Ververs het overzicht.')
     wie, nu = _wie(c), datetime.now().isoformat(timespec='minutes')
+    # Autotask: goedkeuring (Billing Approval) op de tijdregels; posten (Approve and Post) kan Autotask niet via de API
+    from . import h_autotask as A
+    from .h_tarieven import tijd_goedkeuren
+    at = A._at()
+    tijd_ids = [l['id'] for k in klanten for l in k['lines'] if l.get('kind') not in ('product', 'fixed') and str(l['id']).isdigit()]
+    at_res = tijd_goedkeuren(at, tijd_ids, A._ik(at), intrekken=bool(b.get('undo'))) if tijd_ids else {'ok': 0, 'errors': []}
     with _lock:
         st = _stand(True)
         for k in klanten:
@@ -323,7 +329,9 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
         c.L(f"Facturatie {k['name']}: " + ('goedkeuring ingetrokken.' if b.get('undo') else f"goedgekeurd (€ {k['total']:.2f} incl. btw)."))
     else:
         c.L(f"Facturatie: {len(klanten)} klanten " + ('goedkeuring ingetrokken.' if b.get('undo') else f"goedgekeurd (€ {sum(k['total'] for k in klanten):.2f} incl. btw)."))
-    return {'ok': len(klanten)}
+    c.L(f"Autotask: {at_res['ok']} tijdregel(s) " + ('goedkeuring ingetrokken' if b.get('undo') else 'goedgekeurd (klaar om te posten in Autotask: Approve and Post)')
+        + (f"; {len(at_res['errors'])} niet gelukt" if at_res['errors'] else '') + '.')
+    return {'ok': len(klanten), 'autotask': at_res}
 
 
 @api('fa.verwerkt')
@@ -348,15 +356,28 @@ def fa_verwerkt(c: Ctx, b: dict) -> dict:
         raise ApiFout('Keur de factuur eerst goed (er is iets gewijzigd sinds de goedkeuring, of nog niet goedgekeurd).')
     rti = [t['id'] for t in k['tickets'] if t['rti']]
     gesloten, fout = 0, []
-    if b.get('closeTickets', True) and rti:
-        at = A._at()
-        compleet = A.eindstatussen(at)['complete']
-        for tid in rti:
+    at = A._at()
+    compleet = A.eindstatussen(at)['complete']
+    # Autotask: op elk ticket van deze factuur een notitie 'Gefactureerd in Exact' en het ticket op Complete (keuze Justdata)
+    ref = str(b.get('ref') or '').strip()
+    per_ticket: dict = {}
+    for l in k['lines']:
+        if l.get('ticketId'):
+            per_ticket.setdefault(l['ticketId'], []).append(l)
+    for t in k['tickets']:
+        ls = per_ticket.get(t['id'], [])
+        tekst = (f"Gefactureerd in Exact{(' - factuur ' + ref) if ref else ''} op {datetime.now():%d-%m-%Y} door {_wie(c)}.\n"
+                 f"Periode: {d['period']['label']}. Op deze factuur: {sum(x['hours'] for x in ls):.2f} uur, EUR {sum(x['amount'] for x in ls):.2f} excl. btw.")
+        try:
+            A._notitie(at, int(t['id']), 'Gefactureerd in Exact' + (f' ({ref})' if ref else ''), tekst, A._instellingen())
+        except ApiFout as e:
+            fout.append(f"notitie {t.get('number') or t['id']}: {str(e)[:120]}")
+        if b.get('closeTickets', True):
             try:
-                at.req('PATCH', 'Tickets', {'id': tid, 'status': compleet})
+                at.req('PATCH', 'Tickets', {'id': t['id'], 'status': compleet})
                 gesloten += 1
             except ApiFout as e:
-                fout.append(f'{tid}: {str(e)[:120]}')
+                fout.append(f"{t.get('number') or t['id']}: {str(e)[:120]}")
     with _lock:
         st = _stand(True)
         st['verwerkt'].append({'id': uuid.uuid4().hex[:10], 'company': k['id'], 'name': k['name'], 'ids': k['ids'], 'tickets': [t['id'] for t in k['tickets']],

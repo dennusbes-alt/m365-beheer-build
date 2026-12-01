@@ -149,107 +149,112 @@ def _zelftest_ticket(at) -> int:
     return tid
 
 
-def _herstel(res: list, toepassen: bool) -> None:
-    """Tariefinrichting in Autotask (besluit Justdata 01-12-2026: tarief op de persoonsrol):
-    - persoonsrol van iedereen in de L1-groep van de inrichting: uurtarief EUR 75; in de L2-groep: EUR 127,50 (L2 gaat voor);
-      persoonsrol = de rol uit de inrichting ('resource:rol'), anders de standaard-servicedeskrol van die resource;
-    - 'Level I Engineer' (de Level 1-rol): EUR 75; Level 2-medewerkers krijgen die rol erbij (servicedeskrol, en per queue) zodat ze
-      tegen het Level 1-tarief kunnen boeken;
-    - rollen van mensen in geen van beide groepen blijven ongemoeid (lijst in de uitkomst).
-    toepassen=False: alleen het plan (niets wijzigen)."""
-    from . import h_autotask as A
+def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None) -> None:
+    """Tariefinrichting in Autotask (besluit Justdata 01-12-2026), zie h_tarieven. Stappen:
+    1. rol 'Level II Engineer' (EUR 127,50) aanmaken als die er niet is (voor wie van Level 1 naar Level 2 mag wisselen);
+    2. wie mag wisselen (namen alleen via de aanroep) in de inrichting zetten ('l2Keuze');
+    3. uurtarief van elke actieve rol: L2-groep 127,50, iedereen anders 75, Level I 75, Level II 127,50;
+    4. L2-groep krijgt Level I erbij, 'mag wisselen' krijgt Level II erbij (servicedeskrol en per queue);
+    5. ContractRates op alle actieve Time & Materials-contracten gelijk aan de roltarieven.
+    toepassen=False: alleen het plan."""
+    from . import h_autotask as A, h_tarieven as TF
     from .h_prijzen import TARIEF_VAST
-    from .h_sdniveau import inrichting
+    from .h_sdniveau import _CACHE as SDC, inrichting
     at = A._at()
     G = 'Autotask (tarieven' + (')' if toepassen else ', plan)')
     A._NIV.clear()
-    l1rol = (A.niveau_rollen(at).get('l1') or {}).get('id')
-    inr = inrichting()
 
-    def leden(*groepen):
-        uit = []
-        for g in groepen:
-            for x in inr.get(g) or []:
-                d = str(x).split(':')
-                if d[0].isdigit():
-                    uit.append((int(d[0]), int(d[1]) if len(d) > 1 and d[1].isdigit() else None))
-        return uit
-    l1, l2 = leden('l1', 'l1Leads'), leden('l2')
-    alle_res = sorted({r for r, _ in l1 + l2})
-    sd = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': alle_res}], ['id', 'resourceID', 'roleID', 'isDefault', 'isActive'], 1000) if alle_res else []
-    rollen = {r['id']: r for r in at.query('Roles', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'name', 'hourlyRate', 'isActive'], 500)}
+    def level2():
+        nr = A.niveau_rollen(at)
+        if nr.get('l2'):
+            return f"bestaat: {nr['l2'].get('name')} ({nr['l2'].get('id')})"
+        if not toepassen:
+            return 'wordt aangemaakt: Level II Engineer (127,50)'
+        l1 = nr.get('l1') or {}
+        basis = (at.req('GET', f"Roles/{l1['id']}") or {}).get('item') or {} if l1.get('id') else {}
+        body = {'name': 'Level II Engineer', 'hourlyRate': TARIEF_VAST['l2'], 'isActive': True,
+                **{k: basis.get(k) for k in ('roleType', 'hourlyFactor', 'description', 'quoteItemDefaultTaxCategoryId') if basis.get(k) is not None}}
+        body['description'] = 'Level 2 support (EUR 127,50): voor wie van Level 1 naar Level 2 wisselt. Aangemaakt door Justdata beheer.'
+        r = at.req('POST', 'Roles', body)
+        A._NIV.clear()
+        return f"aangemaakt: Level II Engineer ({(r or {}).get('itemId')})"
+    _stap(res, G, 'Rol Level II Engineer', level2)
 
-    def persoonsrol(rid, rol):
-        if rol:
-            return rol
-        eigen = [x for x in sd if x.get('resourceID') == rid and x.get('isActive', True) and x.get('roleID') != l1rol]
-        std = [x for x in eigen if x.get('isDefault')]
-        return (std or eigen or [{}])[0].get('roleID') if len(eigen) == 1 or std else None
-    doel: dict = {}
-    onzeker = []
-    for niv, lijst in (('l1', l1), ('l2', l2)):
-        for rid, rol in lijst:
-            p = persoonsrol(rid, rol)
-            if not p:
-                onzeker.append(f'resource {rid}: geen eenduidige persoonsrol')
+    def keuze():
+        if not keuze_namen:
+            return 'geen namen opgegeven'
+        gevonden = []
+        for naam in keuze_namen:
+            delen = [x for x in naam.split() if x]
+            if not delen:
                 continue
-            if doel.get(p) != 'l2':
-                doel[p] = niv
-    if l1rol:
-        doel[l1rol] = 'l1'
+            r = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}, {'op': 'eq', 'field': 'firstName', 'value': delen[0]}], ['id', 'firstName', 'lastName'], 20)
+            r = [x for x in r if all(d.lower() in f"{x.get('firstName')} {x.get('lastName')}".lower() for d in delen)]
+            if len(r) != 1:
+                raise ApiFout(f'{naam}: {len(r)} medewerkers gevonden')
+            gevonden.append(r[0]['id'])
+        if toepassen:
+            import json
+            from .h_backup import GEDEELD
+            d = json.loads(GEDEELD.lees_raw('servicedesk-inrichting', 0) or '{}')
+            d['l2Keuze'] = sorted(set(d.get('l2Keuze') or []) | set(gevonden))
+            GEDEELD.schrijf_raw('servicedesk-inrichting', json.dumps(d))
+            SDC.clear()
+        return f'mag wisselen naar Level 2: {gevonden}'
+    _stap(res, G, 'Wie mag wisselen naar Level 2', keuze)
 
     def tarieven():
-        regels = []
-        for rol, niv in sorted(doel.items(), key=lambda x: str((rollen.get(x[0]) or {}).get('name'))):
-            r = rollen.get(rol) or {}
-            nu, wordt = float(r.get('hourlyRate') or 0), TARIEF_VAST[niv]
-            if abs(nu - wordt) <= 0.004:
-                regels.append(f"{r.get('name') or rol}: al {wordt}")
-                continue
-            if toepassen:
-                at.req('PATCH', 'Roles', {'id': rol, 'hourlyRate': wordt})
-                na = float(((at.req('GET', f'Roles/{rol}') or {}).get('item') or {}).get('hourlyRate') or 0)
-                if abs(na - wordt) > 0.004:
-                    raise ApiFout(f"{r.get('name')}: tarief bleef {na}")
-            regels.append(f"{r.get('name') or rol} ({niv.upper()}): {nu} -> {wordt}")
-        INFO['tarieven'] = regels + onzeker
-        INFO['ongemoeid'] = sorted({str(r.get('name')) for k, r in rollen.items() if r.get('isActive') and k not in doel})
-        return f'{len(regels)} rol(len) nagelopen' + (f'; {len(onzeker)} onzeker' if onzeker else '')
-    _stap(res, G, 'Uurtarief per rol (L1 75, L2 127,50)', tarieven)
+        regels = TF.rollen_rechtzetten(at, toepassen)
+        INFO['tarieven'] = regels
+        INFO['rollen-na'] = {x['name']: x['rate'] for x in TF.rol_tarieven(at, True).values()}
+        return f'{len(regels)} rol(len) ' + ('gewijzigd' if toepassen else 'te wijzigen')
+    _stap(res, G, 'Uurtarief per rol (L2-groep 127,50, overige 75)', tarieven)
 
-    def l1_bij_l2():
-        if not l1rol:
-            raise ApiFout('geen Level 1-rol gevonden')
+    def extra_rollen():
+        A._NIV.clear()
+        nr = A.niveau_rollen(at)
+        inr = inrichting()
+        plan = [(rid, (nr.get('l1') or {}).get('id')) for rid in inr.get('l2') or []] + [(rid, (nr.get('l2') or {}).get('id')) for rid in inr.get('l2Keuze') or []]
+        if toepassen and keuze_namen and not inr.get('l2Keuze'):
+            raise ApiFout('l2Keuze nog leeg na opslaan')
         queues = [q for q in (inr.get('l1Queue'), inr.get('l2Queue'), inr.get('monQueue')) if q]
-        try:
-            rq = at.query('ResourceRoleQueues', [{'op': 'in', 'field': 'resourceID', 'value': sorted({r for r, _ in l2})}], ['id', 'resourceID', 'roleID', 'queueID', 'isActive'], 1000)
-        except ApiFout:
-            rq = []
+        res_ids = sorted({r for r, _ in plan})
+        sd = at.query('ResourceServiceDeskRoles', [{'op': 'in', 'field': 'resourceID', 'value': res_ids}], ['resourceID', 'roleID'], 1000) if res_ids else []
+        rq = at.query('ResourceRoleQueues', [{'op': 'in', 'field': 'resourceID', 'value': res_ids}], ['resourceID', 'roleID', 'queueID'], 1000) if res_ids else []
         gedaan = []
-        for rid in sorted({r for r, _ in l2}):
-            if not any(x.get('resourceID') == rid and x.get('roleID') == l1rol for x in sd):
+        for rid, rol in plan:
+            if not rol:
+                gedaan.append(f'{rid}: rol ontbreekt (eerst aanmaken)')
+                continue
+            if not any(x.get('resourceID') == rid and x.get('roleID') == rol for x in sd):
                 if toepassen:
                     try:
-                        at.req('POST', f'Resources/{rid}/ServiceDeskRoles', {'resourceID': rid, 'roleID': l1rol, 'isActive': True, 'isDefault': False})
+                        at.req('POST', f'Resources/{rid}/ServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
                     except ApiFout as e:
                         if e.status not in (404, 405):
                             raise
-                        at.req('POST', 'ResourceServiceDeskRoles', {'resourceID': rid, 'roleID': l1rol, 'isActive': True, 'isDefault': False})
-                gedaan.append(f'{rid}: servicedeskrol Level 1')
+                        at.req('POST', 'ResourceServiceDeskRoles', {'resourceID': rid, 'roleID': rol, 'isActive': True, 'isDefault': False})
+                gedaan.append(f'{rid}: servicedeskrol {rol}')
             for q in queues:
-                if not any(x.get('resourceID') == rid and x.get('roleID') == l1rol and str(x.get('queueID')) == str(q) for x in rq):
+                if not any(x.get('resourceID') == rid and x.get('roleID') == rol and str(x.get('queueID')) == str(q) for x in rq):
                     if toepassen:
                         try:
-                            at.req('POST', f'Resources/{rid}/RoleQueues', {'resourceID': rid, 'roleID': l1rol, 'queueID': int(q), 'isActive': True})
+                            at.req('POST', f'Resources/{rid}/RoleQueues', {'resourceID': rid, 'roleID': rol, 'queueID': int(q), 'isActive': True})
                         except ApiFout as e:
                             if e.status not in (404, 405):
                                 raise
-                            at.req('POST', 'ResourceRoleQueues', {'resourceID': rid, 'roleID': l1rol, 'queueID': int(q), 'isActive': True})
-                    gedaan.append(f'{rid}: Level 1 op queue {q}')
+                            at.req('POST', 'ResourceRoleQueues', {'resourceID': rid, 'roleID': rol, 'queueID': int(q), 'isActive': True})
+                    gedaan.append(f'{rid}: rol {rol} op queue {q}')
         A._ROLLEN.clear()
-        INFO['l1-bij-l2'] = gedaan
+        INFO['extra-rollen'] = gedaan
         return f'{len(gedaan)} toevoeging(en)' + ('' if toepassen else ' (plan)')
-    _stap(res, G, 'Level 1-rol bij Level 2-medewerkers (ook per queue)', l1_bij_l2)
+    _stap(res, G, 'Wisselrollen (Level I bij L2, Level II bij wie mag wisselen)', extra_rollen)
+
+    def contracten():
+        regels = TF.alle_contracten_rechtzetten(at, toepassen)
+        INFO['contracten'] = regels
+        return f'{len(regels)} Time & Materials-contract(en) ' + ('bijgewerkt' if toepassen else 'bij te werken')
+    _stap(res, G, 'Contracttarieven op alle Time & Materials-contracten', contracten)
     A._NIV.clear()
 
 
@@ -315,6 +320,48 @@ def _autotask_schrijf(res: list) -> None:
         return 'niet-factureerbaar en terug gelukt'
     _stap(res, G, 'Facturatie: niet factureren (€ 0) en terug', nul)
 
+    def goedkeuren():
+        from .h_tarieven import tijd_goedkeuren
+        if not gemaakt:
+            raise ApiFout('geen testtijdregel')
+        i = gemaakt[0]
+        r = tijd_goedkeuren(at, [i], ik)
+        if r['errors']:
+            raise ApiFout('; '.join(r['errors']))
+        e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
+        if not e.get('billingApprovalDateTime') or e.get('billingApprovalResourceID') != ik['id']:
+            raise ApiFout(f"goedkeuring niet zichtbaar: {e.get('billingApprovalDateTime')} / {e.get('billingApprovalResourceID')}")
+        r = tijd_goedkeuren(at, [i], ik, intrekken=True)
+        if r['errors']:
+            raise ApiFout('intrekken: ' + '; '.join(r['errors']))
+        e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
+        if e.get('billingApprovalDateTime'):
+            raise ApiFout('intrekken niet zichtbaar')
+        return 'goedkeuring (Billing Approval) gezet en ingetrokken'
+    _stap(res, G, 'Facturatie: goedkeuren in Autotask en intrekken', goedkeuren)
+
+    def contract():
+        import json as _j
+        from .h_prijzen import _contract
+        from .h_tarieven import contract_tarieven, rol_tarieven
+        d = _j.loads(GEDEELD.lees_raw('zelftest', 0) or '{}')
+        cid = d.get('contractId')
+        if cid and not (at.req('GET', f'Contracts/{int(cid)}') or {}).get('item'):
+            cid = None
+        if not cid:
+            from datetime import timezone
+            cid = _contract(at, int(A._instellingen().get('internCompanyID') or 0), 'Zelftest Justdata beheer (Time & Materials, niet gebruiken)', 'tm',
+                            datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0), 12, False, 0,
+                            'Gebruikt door Justdata beheer om de contracttarieven te controleren. Niet gebruiken voor tickets.')
+            d['contractId'] = cid
+            GEDEELD.schrijf_raw('zelftest', _j.dumps(d))
+        contract_tarieven(at, int(cid), True)
+        rest = contract_tarieven(at, int(cid), False)
+        if rest:
+            raise ApiFout(f'na bijwerken nog {len(rest)} afwijkend: {rest[:3]}')
+        return f'contract {cid}: {len(rol_tarieven(at))} roltarieven goed'
+    _stap(res, G, 'Contracttarieven op een Time & Materials-contract', contract)
+
     def opruimen():
         weg = []
         for i in gemaakt:
@@ -367,7 +414,7 @@ def _anderen(res: list) -> None:
     _stap(res, G, 'Pax8', of_overslaan(lambda: 'verbinding ok' if h_pax8._req('GET', '/companies', params={'page': 0, 'size': 1}) is not None else 'leeg'))
 
 
-def draai(staat, schrijf: bool = False, herstel: str | None = None) -> dict:
+def draai(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None) -> dict:
     from .h_backup import _AUTH
     from .rechten import is_justdata
     if not is_justdata(staat):
@@ -384,10 +431,10 @@ def draai(staat, schrijf: bool = False, herstel: str | None = None) -> dict:
             _stap(res, 'Autotask (lezen)', 'Verbinding', lambda: 'ok' if __import__('m365beheer.h_autotask', fromlist=['_at'])._at() else '')
             _autotask_lees(res)
             if herstel == 'plan' and not schrijf:
-                _herstel(res, False)
+                _herstel(res, False, keuze)
             if schrijf:
                 if herstel in ('plan', 'ja'):
-                    _herstel(res, herstel == 'ja')
+                    _herstel(res, herstel == 'ja', keuze)
                 _autotask_schrijf(res)
             _anderen(res)
     finally:
@@ -406,8 +453,8 @@ def draai(staat, schrijf: bool = False, herstel: str | None = None) -> dict:
     return uit
 
 
-def start(staat, schrijf: bool = False, herstel: str | None = None) -> None:
-    threading.Thread(target=lambda: draai(staat, schrijf, herstel), daemon=True, name='zelftest').start()
+def start(staat, schrijf: bool = False, herstel: str | None = None, keuze: list | None = None) -> None:
+    threading.Thread(target=lambda: draai(staat, schrijf, herstel, keuze), daemon=True, name='zelftest').start()
 
 
 def stand() -> dict:

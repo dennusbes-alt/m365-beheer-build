@@ -1,0 +1,145 @@
+"""Uurtarieven in Autotask (v2.79, besluit Justdata 01-12-2026). Eén plek voor rollen, contracten en tijdregels.
+
+Bij Justdata zijn de Autotask-rollen per persoon (rolnaam = naam van de medewerker; ook op gedeelde resources laat de rol zien wie
+het werk deed). Regel: Level 2 (de L2-groep in Servicedesk > Instellingen > inrichting) = EUR 127,50, iedereen anders = EUR 75 (Level 1),
+de rol 'Level I Engineer' = EUR 75 (Level 2 die Level 1-werk boekt). Dezelfde tarieven staan als ContractRates op elk Time & Materials-
+contract (een contracttarief gaat in Autotask voor het roltarief). Recurring Service- en Block Hour-contracten kennen geen ContractRates.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+
+from .clients import ApiFout
+
+log = logging.getLogger('m365beheer')
+_C: dict = {}
+
+
+def _norm(s) -> str:
+    return re.sub(r'[^a-z0-9]+', ' ', str(s or '').lower()).strip()
+
+
+def rol_tarieven(at, vers: bool = False) -> dict:
+    """{roleID: {'rate': 75|127.5, 'niveau': 'l1'|'l2', 'name', 'now'}} voor alle actieve rollen (10 min onthouden)."""
+    item = _C.get('rt')
+    if item and not vers and time.time() - item[0] < 600:
+        return item[1]
+    from .h_prijzen import TARIEF_VAST
+    from .h_sdniveau import inrichting
+    from . import h_autotask as A
+    rollen = [r for r in at.query('Roles', [{'op': 'gte', 'field': 'id', 'value': 0}], ['id', 'name', 'hourlyRate', 'isActive'], 500) if r.get('isActive')]
+    nr = A.niveau_rollen(at)
+    l1rol, l2rol = (nr.get('l1') or {}).get('id'), (nr.get('l2') or {}).get('id')
+    leden = [str(x).split(':') for x in inrichting().get('l2') or []]
+    l2_res = {int(d[0]) for d in leden if d[0].isdigit()}
+    l2_rol_ids = {int(d[1]) for d in leden if len(d) > 1 and d[1].isdigit()}
+    namen = set()
+    if l2_res:
+        for r in at.query('Resources', [{'op': 'in', 'field': 'id', 'value': sorted(l2_res)}], ['id', 'firstName', 'lastName'], 200):
+            v, a = _norm(r.get('firstName')), _norm(r.get('lastName'))
+            namen |= {v, f'{v} {a}'.strip()} - {''}
+    uit = {}
+    for r in rollen:
+        n = _norm(r.get('name'))
+        l2 = r['id'] == l2rol or (r['id'] != l1rol and (r['id'] in l2_rol_ids or n in namen or any(n.startswith(x + ' ') for x in namen if ' ' not in x)))
+        niv = 'l2' if l2 else 'l1'
+        uit[r['id']] = {'rate': TARIEF_VAST[niv], 'niveau': niv, 'name': r.get('name') or '', 'now': float(r.get('hourlyRate') or 0)}
+    _C['rt'] = (time.time(), uit)
+    return uit
+
+
+def rollen_rechtzetten(at, toepassen: bool) -> list[str]:
+    """Uurtarief van elke actieve rol volgens de regel. Geeft de wijzigingen (of het plan) terug."""
+    regels = []
+    for rid, x in sorted(rol_tarieven(at, True).items(), key=lambda kv: kv[1]['name'].lower()):
+        if abs(x['now'] - x['rate']) <= 0.004:
+            continue
+        if toepassen:
+            at.req('PATCH', 'Roles', {'id': rid, 'hourlyRate': x['rate']})
+            na = float(((at.req('GET', f'Roles/{rid}') or {}).get('item') or {}).get('hourlyRate') or 0)
+            if abs(na - x['rate']) > 0.004:
+                raise ApiFout(f"{x['name']}: tarief bleef {na}")
+        regels.append(f"{x['name']} ({x['niveau'].upper()}): {x['now']} -> {x['rate']}")
+    _C.pop('rt', None)
+    return regels
+
+
+def contract_tarieven(at, cid: int, toepassen: bool = True) -> list[str]:
+    """ContractRates op een (Time & Materials-)contract gelijkzetten aan de roltarieven: ontbrekende rollen erbij, afwijkende bijgewerkt."""
+    doel = rol_tarieven(at)
+    try:
+        bestaand = {x['roleID']: x for x in at.query('ContractRates', [{'op': 'eq', 'field': 'contractID', 'value': int(cid)}], ['id', 'roleID', 'contractHourlyRate'], 1000)}
+    except ApiFout as e:
+        log.info('ContractRates contract %s: %s', cid, e)
+        bestaand = {}
+    regels = []
+    for rid, x in doel.items():
+        b = bestaand.get(rid)
+        if b and abs(float(b.get('contractHourlyRate') or 0) - x['rate']) <= 0.004:
+            continue
+        if toepassen:
+            if b:
+                try:
+                    at.req('PATCH', f'Contracts/{int(cid)}/Rates', {'id': b['id'], 'contractHourlyRate': x['rate']})
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('PATCH', 'ContractRates', {'id': b['id'], 'contractHourlyRate': x['rate']})
+            else:
+                from .h_contracten import _post_kind
+                _post_kind(at, 'Contracts', int(cid), 'Rates', 'ContractRates', {'contractID': int(cid), 'roleID': rid, 'contractHourlyRate': x['rate']})
+        regels.append(f"{x['name']}: {(b or {}).get('contractHourlyRate', '-')} -> {x['rate']}")
+    return regels
+
+
+def tm_contracten(at) -> list[dict]:
+    """Alle actieve Time & Materials-contracten (contractType op label)."""
+    from .h_contracten import _actief
+    tm = {p['value'] for p in at.picklists('Contracts').get('contractType', []) if re.search(r'time\s*(and|&)\s*material|t\s*&\s*m|nacalculatie', str(p.get('label') or ''), re.I)}
+    if not tm:
+        return []
+    uit = []
+    for t in tm:
+        uit += at.query('Contracts', [{'op': 'eq', 'field': 'contractType', 'value': t}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
+                        ['id', 'contractName', 'companyID'], 2000, 5000)
+    return uit
+
+
+def alle_contracten_rechtzetten(at, toepassen: bool) -> list[str]:
+    regels = []
+    for c in tm_contracten(at):
+        try:
+            r = contract_tarieven(at, c['id'], toepassen)
+            if r:
+                regels.append(f"{c.get('contractName')}: {len(r)} tarief/tarieven" + ('' if toepassen else ' (plan)'))
+        except ApiFout as e:
+            regels.append(f"{c.get('contractName')}: FOUT {str(e)[:120]}")
+    return regels
+
+
+# ---------------------------------------------------------------- facturatie -> Autotask
+def tijd_goedkeuren(at, ids: list[int], ik: dict, intrekken: bool = False) -> dict:
+    """Goedkeuring (Billing Approval) op tijdregels in Autotask: BillingItemApprovalLevels + billingApprovalDateTime/ResourceID op de
+    tijdregel. Posten (Approve and Post) kan Autotask niet via de API: dat blijft één klik in Autotask. Intrekken = beide velden leeg."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    nu = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+
+    def een(i):
+        try:
+            if intrekken:
+                at.req('PATCH', 'TimeEntries', {'id': int(i), 'billingApprovalDateTime': None, 'billingApprovalResourceID': None})
+            else:
+                try:
+                    at.req('POST', 'BillingItemApprovalLevels', {'timeEntryID': int(i), 'approvalResourceID': int(ik['id']), 'approvalLevel': 1, 'approvalDateTime': nu})
+                except ApiFout as e:
+                    log.info('Goedkeuringsniveau tijdregel %s: %s', i, str(e)[:160])
+                at.req('PATCH', 'TimeEntries', {'id': int(i), 'billingApprovalDateTime': nu, 'billingApprovalResourceID': int(ik['id'])})
+            return None
+        except ApiFout as e:
+            return f'{i}: {str(e)[:160]}'
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fouten = [f for f in ex.map(een, [i for i in ids if str(i).isdigit()]) if f]
+    return {'ok': len([i for i in ids if str(i).isdigit()]) - len(fouten), 'errors': fouten}

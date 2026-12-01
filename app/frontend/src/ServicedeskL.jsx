@@ -415,8 +415,9 @@ export function Inrichting() {
       </div>
       <label className="f">L1: verantwoordelijk voor triage (krijgen meldingen van nieuwe tickets)</label>{lijst('l1Leads')}
       <label className="f">L1: ondersteuning servicedesk</label>{lijst('l1')}
-      <label className="f">L2: specialisten (escalaties)</label>{lijst('l2')}
-      <Msg kind="info">Tarief bij tijd boeken: <b>L2</b> boekt standaard tegen het Level 2-tarief en kan per tijdregel kiezen voor Level 1 (bijv. een wachtwoord resetten). <b>L1</b> boekt altijd tegen het Level 1-tarief. Dat geldt ook als iemand meewerkt als tweede behandelaar op het ticket van een collega: de rol van de behandelaar telt dan niet. Wie in L2 staat bepaalt dus het tarief; pas het hier aan.</Msg>
+      <label className="f">L2: specialisten (escalaties) · standaard Level 2-tarief, kunnen wisselen naar Level 1</label>{lijst('l2')}
+      <label className="f">Level 1 die ook als Level 2 mag boeken · standaard Level 1-tarief, kunnen wisselen naar Level 2</label>{lijst('l2Keuze')}
+      <Msg kind="info">Tarief bij tijd boeken: <b>L2</b> boekt standaard tegen het Level 2-tarief en kan per tijdregel kiezen voor Level 1 (bijv. een wachtwoord resetten). <b>Level 1 die ook als Level 2 mag boeken</b> boekt standaard Level 1 en kan kiezen voor Level 2. Iedereen anders boekt altijd tegen het Level 1-tarief. In Autotask: persoonsrol L2 € 127,50, alle andere € 75, rollen 'Level I Engineer' (€ 75) en 'Level II Engineer' (€ 127,50) voor het wisselen. Dat geldt ook als iemand meewerkt als tweede behandelaar op het ticket van een collega: de rol van de behandelaar telt dan niet. Wie in L2 staat bepaalt dus het tarief; pas het hier aan.</Msg>
       <label className="f">Change-goedkeurders (naast de app-beheerder)</label>{lijst('approvers')}
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
         <div style={{ flexBasis: '100%' }}><TarievenAutotask /></div>

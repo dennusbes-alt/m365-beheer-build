@@ -31,6 +31,7 @@ STANDAARD = {
     'l1Queue': None, 'l2Queue': None,
     'monQueue': None,                       # queue met monitoring-alerts (bijv. 'Monitoring'): apart in de L1-triage, lagere prioriteit
     'l1': [], 'l1Leads': [], 'l2': [], 'approvers': [],
+    'l2Keuze': [],                          # Level 1 (standaard EUR 75) die ook als Level 2 mag boeken (EUR 127,50)
     'tariefL1': 75.0, 'tariefL2': 127.5,    # uurtarief ex btw (afspraak Justdata): Level 1 support EUR 75, Level 2 support EUR 127,50
     'doelL1': 85,                           # % tickets afgehandeld door L1 (doel 80-90%)
     'triageMin': 15,                        # nieuw ticket moet binnen zoveel minuten opgepakt zijn
@@ -89,7 +90,7 @@ def inrichting() -> dict:
     for k in ('tariefL1', 'tariefL2'):   # niet (meer) ingevuld: de afgesproken tarieven
         if uit.get(k) in (None, '', 0):
             uit[k] = STANDAARD[k]
-    for k in ('l1', 'l1Leads', 'l2', 'approvers'):
+    for k in ('l1', 'l1Leads', 'l2', 'approvers', 'l2Keuze'):
         uit[k] = [int(x) for x in uit.get(k) or [] if str(x).lstrip('-').isdigit()]
     # Niet ingesteld: overnemen uit Autotask (queues op naam, leden uit de queue)
     h = _herken() if not (uit['l1Queue'] and uit['l2Queue'] and uit['monQueue'] and (uit['l1'] or uit['l1Leads']) and uit['l2']) else {}

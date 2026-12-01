@@ -22,6 +22,15 @@ const eur = (v) => (v ? ` · € ${Number(v) % 1 ? Number(v).toFixed(2).replace(
 export function NiveauKeuze({ value, onChange, compact = false, uitleg = true }) {
   const n = useNiveau();
   if (!n) return null;
+  if (n.canL2 && !n.l2) {   // Level 1 die ook als Level 2 mag boeken: standaard Level 1
+    const w = value || 'l1';
+    return (
+      <span className={`niv${compact ? ' k' : ''}`} title="Je boekt standaard tegen het Level 1-tarief; voor Level 2-werk kies je Level 2.">
+        {!compact && <span className="hint" style={{ margin: 0 }}>Boeken als</span>}
+        <button type="button" className={w === 'l1' ? 'on' : ''} onClick={() => onChange('l1')}>Level 1{eur(n.rateL1)}</button>
+        <button type="button" className={w === 'l2' ? 'on' : ''} onClick={() => onChange('l2')}>Level 2{eur(n.rateL2)}</button>
+      </span>);
+  }
   if (!n.l2) return <span className={`niv${compact ? ' k' : ''}`} title="Level 1-medewerkers boeken altijd tegen het Level 1-tarief."><span className="hint" style={{ margin: 0 }}>{compact ? '' : 'Boeken als '}Level 1{eur(n.rateL1)}</span></span>;
   const v = value || 'l2';
   return (

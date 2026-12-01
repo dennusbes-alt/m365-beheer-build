@@ -537,19 +537,19 @@ TARIEF_VAST = {'l1': 75.0, 'l2': 127.5}
 
 
 def tarieven_op_contract(at, cid: int, fouten: list | None = None) -> None:
-    from .h_contracten import _post_kind
-    rollen = _rollen_l1_l2(at)
-    for k in ('l1', 'l2'):
-        rol = rollen.get(k)
-        if not rol:
-            (fouten if fouten is not None else []).append(f"geen Autotask-rol voor {k.upper()} gevonden; het standaardtarief van de rol geldt")
-            continue
-        try:
-            _post_kind(at, 'Contracts', cid, 'Rates', 'ContractRates', {'contractID': cid, 'roleID': rol['id'], 'contractHourlyRate': TARIEF_VAST[k]})
-        except ApiFout as e:
-            if fouten is not None:
-                fouten.append(f"tarief {k.upper()}: {str(e)[:120]}")
-            log.info('Tarief %s op contract %s: %s', k, cid, e)
+    """Contracttarieven per rol (v2.79, h_tarieven): Level 2 EUR 127,50, iedereen anders EUR 75. Alleen Time & Materials / vaste prijs
+    (Autotask staat ContractRates niet toe op Recurring Service of Block Hours)."""
+    from .h_tarieven import contract_tarieven
+    try:
+        typ = str(((at.req('GET', f'Contracts/{int(cid)}') or {}).get('item') or {}).get('contractType'))
+        label = next((str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', []) if str(p.get('value')) == typ), '')
+        if re.search(r'recurring|block|blok|terugkerend', label, re.I):
+            return
+        contract_tarieven(at, int(cid), True)
+    except ApiFout as e:
+        if fouten is not None:
+            fouten.append(f'tarieven per rol: {str(e)[:160]}')
+        log.info('Tarieven op contract %s: %s', cid, e)
 
 
 def tm_contract(at, company: int, klant: str) -> int:

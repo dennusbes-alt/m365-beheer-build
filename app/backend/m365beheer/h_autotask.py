@@ -454,7 +454,9 @@ def mijn_niveau(at, ik: dict) -> dict:
     except Exception:  # noqa: BLE001
         i = {}
     in_l2 = int(ik['id']) in {int(str(x).split(':')[0]) for x in (i.get('l2') or []) if str(x).split(':')[0].isdigit()}
-    return {**n, 'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'inL2': in_l2, 'inrichting': i}
+    keuze = not in_l2 and int(ik['id']) in {int(x) for x in (i.get('l2Keuze') or []) if str(x).isdigit()}
+    return {**n, 'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'inL2': in_l2, 'inrichting': i,
+            'canL2': bool(keuze and n['l2Role'])}
 
 
 def niveau_kies(at, ik: dict, niveau) -> tuple:
@@ -468,12 +470,14 @@ def niveau_kies(at, ik: dict, niveau) -> tuple:
         # standaard: de eigen rol van de medewerker (bij Justdata per persoon: wie het werk deed + het tarief van die rol)
         return ('l2' if info['l2'] else 'l1'), None, False
     if niveau == 'l2':
-        # Level 2 = de eigen rol, tenzij er echt een rol Level 2 bestaat; een Level 1-medewerker boekt nooit als Level 2
-        if not info['l2']:
-            return 'l1', None, False
-        rol = (niveau_rollen(at).get('l2') or {}).get('id')
-        return 'l2', rol, bool(rol)
-    return 'l1', _niveau_rol(at, ik, 'l1'), True
+        if info['l2']:            # Level 2: de eigen (persoons)rol is het Level 2-tarief
+            return 'l2', None, False
+        if info.get('canL2'):     # Level 1 die mag wisselen: de rol Level II Engineer (EUR 127,50)
+            return 'l2', (niveau_rollen(at).get('l2') or {}).get('id'), True
+        return 'l1', None, False  # alle anderen: nooit Level 2
+    if info['l2']:                # Level 2 die Level 1-werk boekt: de rol Level I Engineer (EUR 75)
+        return 'l1', _niveau_rol(at, ik, 'l1'), True
+    return 'l1', None, False      # Level 1: de eigen rol is het Level 1-tarief
 
 
 def _niveau_rol(at, ik: dict, niveau) -> int | None:
@@ -633,7 +637,8 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
     niveau, rol, gekozen = niveau_kies(at, ik, niveau)
     l2_rol = (niveau_rollen(at).get('l2') or {}).get('id')
-    niet = {l2_rol} if l2_rol and niveau == 'l1' and not mijn_niveau(at, ik)['l2'] else set()
+    _m = mijn_niveau(at, ik)
+    niet = {l2_rol} if l2_rol and niveau == 'l1' and not _m['l2'] else set()
     if bestaand and bestaand.get('id'):
         start = datetime.fromisoformat(bestaand['start'])
         try:
@@ -678,7 +683,7 @@ def at_niveau(c: Ctx, b: dict) -> dict:
     if not n['l2'] or not n['canL1']:
         log.info('Niveau %s: rollen gevonden %s, Level 1-rol %s, Level 2-rol %s, in L2-groep %s', ik.get('name'), sorted(rollen_voor(at, int(ik['id']), 'ticket')),
                  (n['l1Role'] or {}).get('id'), (n['l2Role'] or {}).get('id'), in_l2)
-    return {'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
+    return {'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'canL2': bool(m.get('canL2')), 'l1': (n['l1Role'] or {}).get('name') or 'Level 1', 'l2Name': (n['l2Role'] or {}).get('name') or 'Level 2',
             'rateL1': i.get('tariefL1') or (n['l1Role'] or {}).get('hourlyRate'), 'rateL2': i.get('tariefL2') or (n['l2Role'] or {}).get('hourlyRate')}
 
 
