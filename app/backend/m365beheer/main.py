@@ -48,20 +48,58 @@ def logging_instellen() -> None:
     lg.addHandler(logging.NullHandler())
 
 
-def venster_stand() -> dict:
-    """Laatst gebruikte venstergrootte en -positie (alleen weergave-instellingen, geen accountgegevens)."""
+def schermen() -> list[tuple[int, int, int, int]]:
+    """Alle schermen (x, y, breedte, hoogte) in dezelfde coördinaten als de vensters. Leeg als dat niet lukt."""
+    try:
+        import webview
+        return [(int(s.x), int(s.y), int(s.width), int(s.height)) for s in webview.screens if s.width > 0 and s.height > 0]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def scherm_bij(lijst: list, x=None, y=None):
+    """Het scherm waar punt (x, y) op ligt; anders het hoofdscherm (dat 0,0 bevat), anders het eerste."""
+    if x is not None and y is not None:
+        for s in lijst:
+            if s[0] <= x < s[0] + s[2] and s[1] <= y < s[1] + s[3]:
+                return s
+    return next((s for s in lijst if s[0] <= 0 < s[0] + s[2] and s[1] <= 0 < s[1] + s[3]), lijst[0] if lijst else None)
+
+
+def binnen_scherm(lijst: list, w: int, h: int, x=None, y=None, cascade: int = 0, scherm=None) -> dict:
+    """Grootte en positie voor een venster dat altijd op één scherm past (twee schermen: nooit over beide uitgerekt).
+    Zonder geldige positie: gecentreerd op het scherm (met een kleine verschuiving per extra venster)."""
+    s = scherm or scherm_bij(lijst, None if x is None else x + 80, None if y is None else y + 15)   # de titelbalk moet op een scherm liggen
+    if not s:
+        return {'w': w, 'h': h, 'x': x, 'y': y}
+    w, h = min(w, max(VENSTER_MIN[0], s[2] - 16)), min(h, max(VENSTER_MIN[1], s[3] - 48))
+    op_scherm = x is not None and s[0] <= x + 80 < s[0] + s[2] and s[1] <= y + 15 < s[1] + s[3]
+    if not op_scherm:
+        x, y = s[0] + (s[2] - w) // 2 + cascade, s[1] + max(0, (s[3] - h) // 2 - 20) + cascade
+    x = max(s[0], min(x, s[0] + s[2] - w))   # helemaal op dit scherm, niet half op het andere
+    y = max(s[1], min(y, s[1] + s[3] - h - 40))
+    return {'w': w, 'h': h, 'x': x, 'y': y}
+
+
+def venster_stand(lijst: list | None = None) -> dict:
+    """Laatst gebruikte venstergrootte en -positie (alleen weergave-instellingen, geen accountgegevens), gecontroleerd tegen de
+    schermen van nu: een losgekoppeld scherm of een venster dat over twee schermen was uitgerekt komt netjes op één scherm."""
     from . import lokaal
     st = {'w': 1440, 'h': 920}
     try:
         d = lokaal.lees('venster.json', {}) or {}
         if int(d.get('w', 0)) >= 1024 and int(d.get('h', 0)) >= 680:
             st.update(w=int(d['w']), h=int(d['h']))
-        # Positie alleen als die zinnig is (bijv. niet op een inmiddels losgekoppeld scherm ver buiten beeld)
-        if d.get('x') is not None and -200 < int(d['x']) < 6000 and -50 < int(d.get('y', 0)) < 4000:
-            st.update(x=int(d['x']), y=int(d['y']))
+        if d.get('x') is not None:
+            st.update(x=int(d['x']), y=int(d.get('y', 0)))
         st['max'] = bool(d.get('max'))
     except (TypeError, ValueError):
         pass
+    if lijst:
+        st.update(binnen_scherm(lijst, st['w'], st['h'], st.get('x'), st.get('y')))
+    elif st.get('x') is not None and not (-4000 < st['x'] < 8000 and -100 < st['y'] < 5000):
+        st.pop('x', None)
+        st.pop('y', None)
     return st
 
 
@@ -177,7 +215,8 @@ def main() -> None:
             import webview
             webview.settings['ALLOW_DOWNLOADS'] = True
             # Venster zoals de gebruiker het de vorige keer had (grootte, positie, gemaximaliseerd)
-            st = venster_stand()
+            scherm_lijst = schermen()
+            st = venster_stand(scherm_lijst)
             venster = webview.create_window(TITEL, url + '&hoofd=1', width=st['w'], height=st['h'], x=st.get('x'), y=st.get('y'),
                                             maximized=bool(st.get('max')), min_size=VENSTER_MIN, background_color='#f2f6f9')
             stand = {'min': False, 'max': bool(st.get('max'))}
@@ -229,13 +268,18 @@ def main() -> None:
             if sys.platform != 'win32':
                 app.naar_voren = naar_voren
 
+            def _hoofd_scherm():
+                # Nieuwe vensters openen gecentreerd op het scherm van het hoofdvenster (laatst bekende plek); daarna vrij naar het andere scherm te slepen
+                return scherm_bij(scherm_lijst, (st.get('x') or 0) + 80, (st.get('y') or 0) + 15)
+
             def meekijkvenster(url: str, titel: str, bij_sluiten):
                 # Web remote (Datto RMM) in een eigen venster: sluiten = sessie klaar (tijd wordt geboekt).
                 # Datto vraagt eerst om in te loggen en stuurt daarna naar de algemene startpagina: dan zelf terug naar
                 # web remote van dit apparaat (tot de web remote-pagina één keer geladen is, max. 4 keer).
                 import re as _re
                 from urllib.parse import urlsplit
-                w = webview.create_window(titel, url, width=1366, height=860, min_size=VENSTER_MIN, background_color='#ffffff')
+                pos = binnen_scherm(scherm_lijst, 1366, 860, cascade=40, scherm=_hoofd_scherm()) if scherm_lijst else {'w': 1366, 'h': 860, 'x': None, 'y': None}
+                w = webview.create_window(titel, url, width=pos['w'], height=pos['h'], x=pos['x'], y=pos['y'], min_size=VENSTER_MIN, background_color='#ffffff')
                 doel = urlsplit(url)
                 stand = {'ok': False, 'n': 0}
 
@@ -266,7 +310,8 @@ def main() -> None:
                 # Tweede (derde, ...) venster van dezelfde app: zelfde Python-proces, dus dezelfde login (tokens alleen in het
                 # geheugen hier). Het adres heeft het sessietoken, net als het hoofdvenster; niets gaat buiten deze pc.
                 teller['n'] += 1
-                webview.create_window(f"{TITEL} ({teller['n']})", url + (f'#{hash_}' if hash_ else ''), width=1280, height=840,
+                pos = binnen_scherm(scherm_lijst, 1280, 840, cascade=30 * ((teller['n'] - 2) % 6), scherm=_hoofd_scherm()) if scherm_lijst else {'w': 1280, 'h': 840, 'x': None, 'y': None}
+                webview.create_window(f"{TITEL} ({teller['n']})", url + (f'#{hash_}' if hash_ else ''), width=pos['w'], height=pos['h'], x=pos['x'], y=pos['y'],
                                       min_size=VENSTER_MIN, background_color='#f2f6f9')
                 return True
             app.nieuw_venster = nieuw_venster

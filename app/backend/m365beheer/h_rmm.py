@@ -192,12 +192,13 @@ _DEV_SLOT = __import__('threading').Lock()
 
 
 def _apparaten(vers: bool = False) -> list[dict]:
-    """Alle apparaten. Tot 2 minuten oud: direct; tot een uur oud: direct en op de achtergrond verversen; anders ophalen."""
+    """Alle apparaten. Tot 2 minuten oud: direct; tot 8 uur oud: direct en op de achtergrond verversen (v2.86: was een uur, daarna
+    wachtte elke eerste klik 15-30 s op Datto); anders ophalen."""
     item = _APP_CACHE.get('dev')
     oud = time.time() - item[0] if item else None
     if item and not vers and oud < 120:
         return item[1]
-    if item and not vers and oud < 3600:
+    if item and not vers and oud < 8 * 3600:
         if not _APP_CACHE.get('devBezig'):
             _APP_CACHE['devBezig'] = True
             import threading
@@ -252,9 +253,30 @@ def _laatst(w) -> str:
 
 
 def _sites() -> dict:
+    """Datto-sites. Tot 15 min oud: direct; tot 8 uur oud: direct en op de achtergrond verversen; anders ophalen."""
     item = _APP_CACHE.get('sites')
     if item and time.time() - item[0] < 900:
         return item[1]
+    if item and time.time() - item[0] < 8 * 3600:
+        if not _APP_CACHE.get('sitesBezig'):
+            _APP_CACHE['sitesBezig'] = True
+            import threading
+
+            def stil() -> None:
+                from .clients import achtergrond
+                try:
+                    with achtergrond():
+                        _sites_ophalen()
+                except Exception as e:  # noqa: BLE001
+                    log.info('Sites verversen: %s', str(e)[:120])
+                finally:
+                    _APP_CACHE['sitesBezig'] = False
+            threading.Thread(target=stil, daemon=True, name='sites').start()
+        return item[1]
+    return _sites_ophalen()
+
+
+def _sites_ophalen() -> dict:
     ruw = _alles('/api/v2/account/sites', 'sites', 20)
     if ruw:
         _log_velden('site', ruw[0])

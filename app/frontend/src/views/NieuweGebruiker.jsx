@@ -138,8 +138,8 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (pw.length < 8) return toast('Wachtwoord is te kort.', 'e');
     const upn = f.alias.trim() + '@' + dom;
     if (!await ask(`Gebruiker ${upn} aanmaken?\n\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}`, 'Aanmaken')) return;
-    const postvak = gemeen.skus.some((id) => ((data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
-    const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
+    const postvak = gemeen.skus.some((id) => ((props.data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
+    const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (props.data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
     const d = await act('user.create', { ...f, ...gemeen, name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;

@@ -32,7 +32,7 @@ ENTITEITEN = {
     'Tickets': 'cuq', 'TicketNotes': 'cq', 'TicketSecondaryResources': 'cdq', 'TimeEntries': 'cudq', 'TicketCharges': 'cudq',
     'TicketChecklistItems': 'cudq', 'TicketChangeRequestApprovals': 'cq', 'Contacts': 'cuq', 'Companies': 'cuq', 'CompanyToDos': 'cuq',
     'CompanyNotes': 'cuq', 'Contracts': 'cuq', 'ContractServices': 'cuq', 'ContractServiceBundles': 'cuq', 'ContractServiceAdjustments': 'c',
-    'ContractServiceBundleAdjustments': 'c', 'ContractRates': 'cq', 'ContractExclusionBillingCodes': 'cq', 'ContractBlocks': 'q',
+    'ContractServiceBundleAdjustments': 'c', 'ContractRates': 'cq', 'ContractExclusionBillingCodes': 'cq',
     'ContractMilestones': 'cq', 'Services': 'cuq', 'ServiceBundles': 'cuq', 'ServiceBundleServices': 'cq', 'Products': 'cuq',
     'ConfigurationItems': 'cq', 'Opportunities': 'cuq', 'Projects': 'cuq', 'Tasks': 'cuq', 'Phases': 'cq', 'ProjectNotes': 'cq',
     'TaskNotes': 'cq', 'ServiceCalls': 'cudq', 'ServiceCallTickets': 'cq', 'ServiceCallTicketResources': 'cq', 'Resources': 'q',
