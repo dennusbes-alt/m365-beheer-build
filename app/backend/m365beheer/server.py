@@ -268,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import h_zelftest
             if pad == '/api/_zelftest_stand':
                 return self._json({'ok': True, 'data': h_zelftest.stand()})
-            h_zelftest.start(self.app.staat, schrijf=self.headers.get('X-Schrijf') == '1')
+            h_zelftest.start(self.app.staat, schrijf=self.headers.get('X-Schrijf') == '1', herstel=(self.headers.get('X-Herstel') or None) if self.headers.get('X-Herstel') in ('plan', 'ja') else None)
             return self._json({'ok': True, 'started': True})
         if not self._host_ok() or self.headers.get('X-Token') != self.app.token:
             return self._weiger()
