@@ -6,6 +6,9 @@
 //   send   {s, t, r, q, m}   bericht q van rol r ('a' = app, 'd' = computer)
 //   recv   {s, t, r, n, w}   berichten van de ANDERE kant vanaf nummer n; wacht hooguit w seconden (max 8)
 //   end    {s, t, r}         sessie en alle berichten weg
+// Bestanden (v2.82), versleutelde stukken als binaire inhoud; gegevens in headers (X-Console: actie.s.token.rol.overdracht.stuk):
+//   wis    alle stukken van deze overdracht weg
+//   put    stuk bewaren (429 = eerst ophalen)      get   stuk van de ANDERE kant (204 = er nog niet); X-Weg: stukken die binnen zijn
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
@@ -14,7 +17,9 @@ header('X-Robots-Tag: noindex, nofollow');
 
 const MAX_BODY = 262144;      // tekens per aanvraag
 const MAX_BERICHTEN = 200;    // nog niet opgehaald, per richting
-const MAX_SESSIES = 25;
+const MAX_SESSIES = 60;
+const MAX_STUK = 1200000;     // bytes per stuk van een bestand
+const MAX_STUKKEN = 28;       // nog niet opgehaald, per richting
 const DUUR = 7500;            // seconden: daarna altijd weg
 
 function uit(array $d, int $code = 200): void { http_response_code($code); echo json_encode($d); exit; }
@@ -35,6 +40,50 @@ function nummers(string $map, string $r): array {
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { uit(['ok' => false], 405); }
+$kop = (string)($_SERVER['HTTP_X_CONSOLE'] ?? '');
+if ($kop !== '') {
+    if (!preg_match('/^(put|get|wis)\.([0-9a-f]{32})\.([0-9a-f]{64})\.([ad])\.([0-9a-f]{16})\.(\d{1,7})$/', $kop, $k)) { uit(['ok' => false], 400); }
+    [, $a, $s, $tok, $r, $x, $i] = $k;
+    $map = basis() . '/' . $s;
+    $meta = is_file($map . '/meta.json') ? json_decode((string)file_get_contents($map . '/meta.json'), true) : null;
+    if (!is_array($meta) || !hash_equals((string)$meta[$r], hash('sha256', $tok))) { uit(['ok' => false, 'weg' => true], 404); }
+    if (time() - (int)$meta['t'] > DUUR) { weg($map); uit(['ok' => false, 'weg' => true], 404); }
+    $naam = fn(string $rol, int $n): string => sprintf('%s/%s-%s-%07d.s', $map, $rol, $x, $n);
+    if ($a === 'wis') {   // overdracht klaar of gestopt: alle stukken weg
+        foreach (glob($map . '/?-' . $x . '-*.s') ?: [] as $f) { @unlink($f); }
+        uit(['ok' => true]);
+    }
+    if ($a === 'put') {
+        $doel = $naam($r, (int)$i);
+        if (is_file($doel)) { uit(['ok' => true]); }
+        if (count(glob($map . '/' . $r . '-*.s') ?: []) >= MAX_STUKKEN || @disk_free_space($map) < 2000000000) { uit(['ok' => false, 'vol' => true], 429); }
+        $m = (string)file_get_contents('php://input', false, null, 0, MAX_STUK + 1);
+        if ($m === '' || strlen($m) > MAX_STUK) { uit(['ok' => false], 413); }
+        $tmp = $map . '/tmp' . bin2hex(random_bytes(6));
+        if (@file_put_contents($tmp, $m) !== strlen($m) || !@rename($tmp, $doel)) { @unlink($tmp); uit(['ok' => false], 500); }
+        uit(['ok' => true]);
+    }
+    $ander = $r === 'a' ? 'd' : 'a';
+    if (preg_match('/^\d{1,7}(,\d{1,7}){0,63}$/', (string)($_SERVER['HTTP_X_WEG'] ?? ''))) {
+        foreach (explode(',', (string)$_SERVER['HTTP_X_WEG']) as $w) { @unlink($naam($ander, (int)$w)); }
+    }
+    $f = $naam($ander, (int)$i);
+    $tot = microtime(true) + 6;
+    $slaap = ($_SERVER['HTTP_X_SNEL'] ?? '') === '1' ? 8000 : 40000;   // extern bureaublad: snel reageren
+    while (true) {
+        clearstatcache();
+        if (is_file($f)) { break; }
+        if (!is_dir($map)) { uit(['ok' => false, 'weg' => true], 404); }
+        if (microtime(true) >= $tot || connection_aborted()) { http_response_code(204); exit; }
+        usleep($slaap);
+    }
+    $m = (string)@file_get_contents($f);
+    if ($m === '') { http_response_code(204); exit; }
+    header('Content-Type: application/octet-stream');
+    header('Content-Length: ' . strlen($m));
+    echo $m;
+    exit;
+}
 $ruw = (string)file_get_contents('php://input', false, null, 0, MAX_BODY + 1);
 if (strlen($ruw) > MAX_BODY) { uit(['ok' => false], 413); }
 $b = json_decode($ruw, true);

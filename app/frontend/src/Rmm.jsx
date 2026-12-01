@@ -2,7 +2,7 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useRef, useState } from 'react';
-import { SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
@@ -130,7 +130,7 @@ export function ConsoleKnoppen({ x }) {
   const mac = !!x.os && !/windows/i.test(x.os);
   const uit = !s.ready || mac || !x.online;
   const reden = mac ? 'Alleen voor Windows-computers' : !s.ready ? s.reason : !x.online ? 'Het apparaat is offline' : '';
-  return <>{[['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal]].map(([k, l, I]) => <Btn key={k} icon={I} disabled={uit} onClick={() => consoleApparaat(x, k)} title={reden || `${l} als beheerder (SYSTEM) op deze computer, in een venster van de app`}>{l}</Btn>)}</>;
+  return <>{[['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal], ['best', 'Bestanden', FolderOpen], ['rdp', 'Extern bureaublad', MonitorUp]].map(([k, l, I]) => <Btn key={k} icon={I} disabled={uit} onClick={() => consoleApparaat(x, k)} title={reden || (k === 'rdp' ? 'Extern bureaublad (RDP) naar deze server, in een Justdata-venster' : k === 'best' ? 'Verkenner van deze computer in de app: bladeren, uploaden en downloaden' : `${l} als beheerder (SYSTEM) op deze computer, in een venster van de app`)}>{k === 'rdp' ? 'RDP' : l}</Btn>)}</>;
 }
 
 async function start(device, ticket) {
@@ -228,7 +228,7 @@ function ApparaatKiezen({ t, close, console: con = false }) {
       <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Kies de computer; de timer van het ticket loopt mee.</div>
       <ApparaatKiezer companyId={t.companyId ?? null} company={t.company} value={x} onChange={setX} onKies={con ? null : close} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        {con && [['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal]].map(([k, l, I]) => <button key={k} className="btn p" disabled={!x || !x.online || mac} title={mac ? 'Alleen voor Windows-computers' : x && !x.online ? 'Het apparaat is offline' : ''} onClick={() => close({ dev: x, shell: k })}><I size={15} /> {l}</button>)}
+        {con && [['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal], ['best', 'Bestanden', FolderOpen], ['rdp', 'Extern bureaublad', MonitorUp]].map(([k, l, I]) => <button key={k} className="btn p" disabled={!x || !x.online || mac} title={mac ? 'Alleen voor Windows-computers' : x && !x.online ? 'Het apparaat is offline' : ''} onClick={() => close({ dev: x, shell: k })}><I size={15} /> {l}</button>)}
         {!con && <button className="btn p" disabled={!x} onClick={() => close(x)}><MonitorPlay size={15} /> {x ? `Meekijken op ${x.name}` : 'Meekijken'}{x && !x.online ? ' (offline)' : ''}</button>}</div>
     </>);
 }

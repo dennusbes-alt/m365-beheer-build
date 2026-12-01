@@ -105,7 +105,7 @@ export function TicketVensterHost() {
           return l.map((v) => (v.key === key ? { ...v, vers: x.vers, tab: x.tab || v.tab, k: x.vers || (x.tab && x.tab !== v.tab) ? Date.now() : v.k,
             stand: v.stand === 'min' ? (v.vorige && v.vorige !== 'min' ? v.vorige : beginStand(l.filter((y) => y.key !== key))) : v.stand } : v));
         }
-        const stand = soort === 'console' && beginStand(l) === 'max' ? 'vrij' : beginStand(l);
+        const stand = soort === 'console' && x.shell !== 'best' && beginStand(l) === 'max' ? 'vrij' : beginStand(l);
         const nieuw = { key, soort, ...(soort === 'console' ? { uid: x.uid, cname: x.name, shell: x.shell, ticket: x.ticket } : {}), id: x.id, taskId: x.taskId, projectId: x.projectId, vers: x.vers, k: Date.now(), label: x.label || (soort === 'console' ? `Console ${x.name}` : ''), tab: x.tab, stand, vorige: stand, g: beginVrij(l.length) };
         const r = [...l, nieuw];
         while (r.length > MAX_VENSTERS) { const i = r.findIndex((y) => y.soort !== 'console'); r.splice(i < 0 ? 0 : i, 1); }

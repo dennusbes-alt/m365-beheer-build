@@ -87,7 +87,7 @@ class Kanaal:
             raise ApiFout('De computer kon zich niet bewijzen; de sessie is gestopt.')
         ander = ec.EllipticCurvePublicNumbers(int.from_bytes(pub[:32], 'big'), int.from_bytes(pub[32:], 'big'), ec.SECP256R1()).public_key()
         g = hashlib.sha256(self._priv.exchange(ec.ECDH(), ander)).digest()
-        self.k = {n: _mac(g, n.encode() + bind) for n in ('app-enc', 'app-mac', 'dev-enc', 'dev-mac')}
+        self.k = {n: _mac(g, n.encode() + bind) for n in ('app-enc', 'app-mac', 'dev-enc', 'dev-mac', 'app-fenc', 'app-fmac', 'dev-fenc', 'dev-fmac')}
         self._priv = None   # niet meer nodig
 
     def dicht(self, o: dict) -> tuple[int, str]:
@@ -262,6 +262,8 @@ def _lus(s: dict) -> None:
                             s['info'] = {k: str(o.get(k) or '')[:120] for k in ('host', 'user', 'os', 'ps')}
                             _erbij(s, 'hallo', **s['info'])
                         elif t in ('out', 'prompt', 'klaar'):
+                            if t == 'prompt':
+                                s['psbezig'] = False
                             _erbij(s, t, 'cmd' if o.get('s') == 'cmd' else 'ps', str(o.get('x') or ''))
                         elif t == 'einde':
                             return _einde(s, str(o.get('x') or 'de computer heeft de sessie beëindigd'))
@@ -280,6 +282,9 @@ def _lus(s: dict) -> None:
 
 def _sluit(s: dict, reden: str) -> None:
     if s['stand'] == 'open':
+        if s.get('best'):
+            from .h_verkenner import sluit
+            sluit(s)
         try:
             _stuur(s, {'t': 'bye'})
             time.sleep(0.6)   # de computer krijgt de tijd om het op te halen voordat de sessie op de server verdwijnt
@@ -297,8 +302,8 @@ def _verslag(s: dict, reden: str) -> None:
     tijd = lambda t: datetime.fromtimestamp(t).strftime('%H:%M:%S')  # noqa: E731
     regels = [f"Console geopend door {s['wie']} op {s['device']}" + (f" ({s['info'].get('host')}, als {s['info'].get('user')})" if s.get('info') else ''),
               f"{datetime.fromtimestamp(s['begin']):%d-%m-%Y} {tijd(s['begin'])} tot {tijd(s['einde'])}. Einde: {reden}.", '',
-              'Uitgevoerde opdrachten:' if s['opdrachten'] else 'Er zijn geen opdrachten uitgevoerd.']
-    regels += [f"- {tijd(t)} {'CMD' if sh == 'cmd' else 'PowerShell'}: {zonder_geheimen(x)}" for t, sh, x in s['opdrachten']]
+              'Uitgevoerde opdrachten en bestandsacties:' if s['opdrachten'] else 'Er zijn geen opdrachten uitgevoerd.']
+    regels += [f"- {tijd(t)} {({'cmd': 'CMD', 'best': 'Bestanden'}).get(sh, 'PowerShell')}: {x if sh == 'best' else zonder_geheimen(x)}" for t, sh, x in s['opdrachten']]
     try:
         at = A._at()
         vis = _intern(at)
@@ -378,7 +383,7 @@ def con_start(c: Ctx, b: dict) -> dict:
     s = {'id': secrets.token_hex(8), 'sid': sid, 'token': secrets.token_hex(32), 'relay': RELAY, 'http': requests.Session(), 'kan': Kanaal(sid), 'uid': uid, 'device': str(b.get('name') or 'computer')[:80],
          'ticketId': int(b['ticketId']) if b.get('ticketId') else None, 'ticketNumber': str(b.get('ticketNumber') or ''), 'company': str(b.get('company') or ''), 'wie': naam,
          'stand': 'wacht', 'begin': time.time(), 'gezien': time.time(), 'gestuurd': 0.0, 'regels': [], 'nr': 0, 'teken': 0, 'opdrachten': [], 'info': {},
-         'cv': threading.Condition(), 'zend': threading.RLock()}
+         'cv': threading.Condition(), 'zend': threading.RLock(), 'bestlk': threading.Lock(), 'psbezig': True}
     td = secrets.token_hex(32)
     _aanmelden(s, hashlib.sha256(td.encode()).hexdigest())
     try:
@@ -428,6 +433,8 @@ def con_invoer(c: Ctx, b: dict) -> dict:
     if tekst.strip():
         s['opdrachten'].append((time.time(), shell, tekst.strip()[:4000]))
     regels = [tekst] if shell == 'ps' else tekst.replace('\r\n', '\n').split('\n')
+    if shell == 'ps' and tekst.strip():
+        s['psbezig'] = True
     for r in regels:
         _stuur(s, {'t': 'run', 's': shell, 'x': r})
     return {}

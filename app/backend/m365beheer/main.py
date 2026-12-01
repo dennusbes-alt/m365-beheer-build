@@ -12,7 +12,7 @@ import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_inky, h_intune, h_spmappen, h_ca, h_management, h_klantrapport, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_projecten, h_projecttemplates, h_console, h_inlog, h_rmm, h_voorraad, h_todo, h_ticketlog, h_ticket, h_appinrichting, h_bedrijf, h_reactiemail, h_dashboard, h_klantdashboard, h_edr, h_pax8, h_gdapnieuw, h_kaseya, h_wachten, h_licenties, h_meldingen, h_apparatenrapport, h_omgevingen, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_declaratie, h_tweede, h_zelftest, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers,  # noqa: F401  (registreert de API)
+from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_inky, h_intune, h_spmappen, h_ca, h_management, h_klantrapport, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_projecten, h_projecttemplates, h_console, h_verkenner, h_rdp, h_inlog, h_rmm, h_voorraad, h_todo, h_ticketlog, h_ticket, h_appinrichting, h_bedrijf, h_reactiemail, h_dashboard, h_klantdashboard, h_edr, h_pax8, h_gdapnieuw, h_kaseya, h_wachten, h_licenties, h_meldingen, h_apparatenrapport, h_omgevingen, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_declaratie, h_tweede, h_zelftest, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers,  # noqa: F401  (registreert de API)
                h_domeinen, h_gebruikers_bulk, h_groepen, h_automatisering, h_health, h_huisstijl, h_migratie, h_sessie, h_sharepoint, klussen, voorkeuren)
 from .server import App, bewaak_browser
 from .updater import UPDATER
@@ -168,13 +168,12 @@ def main() -> None:
 
     if not args.browser:
         try:
-            # Snelheid web remote (Datto) in het meekijkvenster: GPU-rendering altijd aan (ook als de driver op de
-            # blokkadelijst van Chromium staat) en geen afremmen van vensters die niet vooraan staan. WebView2 leest dit
-            # bij het starten; de opties van pywebview zelf staan er ook in (mocht de omgevingsvariabele voorgaan).
+            # Een venster dat je niet ziet (geminimaliseerd of achter een ander venster) tekent niet en krijgt geen voorrang (v2.82): met de
+            # vroegere opties (GPU altijd aan, nooit afremmen) werden Windows Verkenner en de taakbalk traag zolang de app open stond.
+            # Alleen timers blijven normaal lopen, anders komen meldingen te laat.
             os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', ' '.join([
-                '--disable-features=ElasticOverscroll,CalculateNativeWinOcclusion', '--allow-file-access-from-files',
-                '--enable-gpu-rasterization', '--enable-zero-copy', '--ignore-gpu-blocklist', '--enable-accelerated-video-decode',
-                '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']))
+                '--disable-features=ElasticOverscroll', '--allow-file-access-from-files', '--enable-accelerated-video-decode',
+                '--disable-background-timer-throttling']))
             import webview
             webview.settings['ALLOW_DOWNLOADS'] = True
             # Venster zoals de gebruiker het de vorige keer had (grootte, positie, gemaximaliseerd)

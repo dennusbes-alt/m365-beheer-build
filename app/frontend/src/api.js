@@ -59,7 +59,7 @@ function toonLog(l) {
 
 // Gegevens ophalen blokkeert het scherm niet (de schermen tonen zelf een laadindicator);
 // alleen acties die iets wijzigen tonen het wachtvenster.
-const LEZEN = new Set(['users', 'skus', 'shared.list', 'user.get', 'user.groups', 'user.mfa', 'user.sharedscan', 'groups.list',
+const LEZEN = new Set(['con.best', 'con.best.stand', 'con.best.stuk', 'con.best.op', 'con.best.neer', 'con.best.stop', 'con.best.tonen', 'con.rdp.info', 'con.rdp.start', 'con.rdp.stand', 'con.rdp.stop', 'con.stroom', 'users', 'skus', 'shared.list', 'user.get', 'user.groups', 'user.mfa', 'user.sharedscan', 'groups.list',
   'group.members', 'cal.get', 'inactive', 'dev.list', 'dev.get', 'dev.groups', 'dev.bitlocker', 'customers', 'info', 'activity',
   'prefs.get', 'update.status', 'auth.status', 'tenant.prefetch', 'gdap.status', 'job.status', 'user.template', 'user.onedrive',
   'auth.methods', 'auth.sspr', 'trace.search', 'trace.detail', 'rules.list', 'connectors.list', 'threat.list', 'threat.get', 'dkim.list',

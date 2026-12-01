@@ -57,9 +57,10 @@ def naar_voren(titel: str) -> None:
     try:
         if _user32.IsIconic(h):
             _user32.ShowWindow(h, 9)   # SW_RESTORE (gemaximaliseerd blijft gemaximaliseerd)
-        # Windows staat voorgrond alleen toe vanuit de actieve toepassing: met een korte ALT-tik mag het wel
-        _user32.keybd_event(0x12, 0, 0, 0)
-        _user32.keybd_event(0x12, 0, 2, 0)
+        # Windows staat voorgrond alleen toe na invoer: een toets zonder betekenis (0xE8). Geen ALT: die zette het menu van het actieve
+        # venster (bijv. Windows Verkenner) aan, waardoor dat venster leek vast te lopen.
+        _user32.keybd_event(0xE8, 0, 0, 0)
+        _user32.keybd_event(0xE8, 0, 2, 0)
         _user32.SetForegroundWindow(h)
     except Exception as e:  # noqa: BLE001
         log.info('Venster naar voren: %s', e)

@@ -401,7 +401,7 @@ function Acties({ d, t, omg, klaar }) {
     <>
       <Groep titel="Werken aan het ticket">
         <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(klaar); }} />
-        {con && (con.allowed || con.directie) && <Actie icon={SquareTerminal} titel="PowerShell / CMD" uitleg={con.ready ? 'Interactieve PowerShell of CMD als beheerder op een computer van de klant, in een venster van de app' : con.reason} uit={!con.ready} onClick={() => consoleTicket(t)} />}
+        {con && (con.allowed || con.directie) && <Actie icon={SquareTerminal} titel="PowerShell / CMD / Bestanden / RDP" uitleg={con.ready ? 'PowerShell, CMD of de verkenner (uploaden en downloaden) of extern bureaublad op een computer van de klant, in een venster van de app' : con.reason} uit={!con.ready} onClick={() => consoleTicket(t)} />}
       </Groep>
       <Groep titel="Klantomgeving">
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"

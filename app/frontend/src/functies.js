@@ -82,6 +82,7 @@ export const FUNCTIES = [
   { l: "Monitoring servicedesk (KPI's)", v: 'start:servicedesk', t: 'monitor', k: 'kpi monitoring dashboard l1 percentage escalatiepercentage doorlooptijd sla prestaties rapportage', h: 'Servicedesk' },
   { l: 'Inrichting servicedesk (L1/L2, queues, tarieven)', v: 'start:instellingen', k: 'inrichting l1 l2 queue tarief instellingen niveaus doelen', h: 'Servicedesk > Instellingen' },
   { l: 'Console: PowerShell en CMD op een computer', v: 'start:servicedesk', k: 'powershell cmd console terminal shell opdrachtprompt command agent browser', h: 'Servicedesk > Apparaten > computer, of vanuit een ticket' },
+  { l: 'Verkenner: bestanden op een computer (uploaden en downloaden)', v: 'start:servicedesk', k: 'bestanden verkenner explorer upload download map kopieren file manager agent browser', h: 'Servicedesk > Apparaten > computer, of vanuit een ticket' },
   { l: 'Projecten en projecttaken', v: 'start:projecten', k: 'project projecten projecttaak taken fase planning voortgang projecttijd projectleider klantproject', h: 'Taken oppakken, status, tijd boeken' },
   { l: 'Apparaten zoeken (Datto RMM)', v: 'start:servicedesk', t: 'apparaten', k: 'apparaat apparaten computer pc laptop rmm datto ingelogd gebruiker meekijken remote web remote overnemen', h: 'Op naam of ingelogde gebruiker, meekijken' },
   { l: 'Service call inplannen', v: 'start:servicedesk', t: 'mijn', k: 'service call afspraak agenda inplannen gepland planned outlook bezoek', h: 'Vanuit een ticket: knop Service call' },
