@@ -187,16 +187,16 @@ def rmm_siteapparaten(c: Ctx, b: dict) -> dict:
     if not R._sleutels():
         return {'configured': False, 'devices': []}
     lijst = R._apparaten(bool(b.get('fresh')))
-    gekoppeld = []
-    for d in lijst:
-        try:
-            bd = R._bedrijf(d['siteUid'], d['site'])
-        except Exception:  # noqa: BLE001
-            bd = None
-        if bd and company not in (None, '') and int(bd['id']) == int(company):
-            gekoppeld.append(d)
+    # Alleen de sites van dit bedrijf zoeken: de koppeling in Datto, anders de naam. Geen Autotask-aanvragen (was 26 s: per Datto-klant een).
+    sites = {s_['uid']: s_ for s_ in R._sites().values() if s_.get('uid')}
+    cid = None if company in (None, '') else int(company)
+    nr = lambda s_: s_.get('autotaskCompanyId', s_.get('psaCompanyId'))  # noqa: E731
+    mijn = {u for u, s_ in sites.items() if cid is not None and nr(s_) not in (None, '') and int(nr(s_)) == cid}
+    gekoppeld = [d for d in lijst if d['siteUid'] in mijn]
     if not gekoppeld and naam:   # geen koppeling in Datto: op naam (ook bij een andere schrijfwijze, zie h_rmm.zelfde_naam)
-        gekoppeld = [d for d in lijst if R.zelfde_naam(naam, d['site'])]
+        namen = {d['site'] for d in lijst if nr(sites.get(d['siteUid']) or {}) in (None, '')}
+        goed = {n for n in namen if R.zelfde_naam(naam, n)}
+        gekoppeld = [d for d in lijst if d['site'] in goed]
     gekoppeld.sort(key=lambda d: (not re.search(r'server', str(d.get('type') or '') + str(d.get('os') or ''), re.I) if b.get('servers') else False,
                                   not d['online'], d['name'].lower()))
     return {'devices': [{k: d.get(k) for k in ('uid', 'name', 'site', 'siteUid', 'os', 'online', 'user', 'ip', 'extIp', 'av', 'avStatus', 'patch', 'reboot', 'description', 'domain', 'portal')}

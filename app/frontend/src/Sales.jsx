@@ -2,7 +2,7 @@
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
 import { useEffect, useRef, useState } from 'react';
 import { Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
@@ -20,7 +20,7 @@ export default function Sales({ beheerder, onProject, onVoorraad }) {
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(null);   // id van de opengeklikte kans
   const [bestel, setBestel] = useState(null);   // aantal te bestellen producten (bestellijst Voorraad)
-  const laad = (fresh) => api('sa.overzicht', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
+  const laad = (fresh) => lees('sa.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
   useEffect(() => { api('vr.overzicht', {}, { quiet: true }).then((r) => setBestel(r.totals?.toOrder || 0)).catch(() => {}); }, []);
   useEffect(() => { laad(false); api('sa.opties', {}, { quiet: true }).then(setOpt).catch(() => setOpt({ stages: [], ratings: [], sources: [], canEdit: false })); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Saleskansen ophalen uit Autotask..." /></div>;

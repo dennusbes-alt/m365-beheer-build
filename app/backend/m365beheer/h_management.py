@@ -9,7 +9,7 @@ Alles alleen in het geheugen; PDF via h_management_pdf. Alleen met een Justdata-
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 
 import logging
 import statistics
@@ -46,7 +46,7 @@ def _in(at, entiteit: str, ids, velden: list) -> list[dict]:
         rest = []
         for i in ids:
             item = _NAMEN.get((id(at), entiteit, i))
-            if item and nu - item[0] < 600:
+            if item and nu - item[0] < 3600:
                 uit.append(item[1])
             else:
                 rest.append(i)
@@ -416,3 +416,38 @@ def mg_pdf(c: Ctx, b: dict) -> dict:
     c.L(f'Managementrapportage opgeslagen: {pad}')
     _openen(pad)
     return {'path': str(pad)}
+
+
+_BEDRIJVEN: dict = {}
+_BEDR_SLOT = __import__('threading').Lock()
+
+
+def alle_bedrijven(at, vers: bool = False) -> dict:
+    """{id: naam} van alle actieve bedrijven in Autotask: een keer ophalen (na het inloggen al), een uur geldig en op de achtergrond ververst.
+    Alle namen in lijsten en de koppeling met Datto komen hieruit, zonder steeds Autotask te vragen."""
+    item = _BEDRIJVEN.get(id(at))
+    if item and not vers and time.time() - item[0] < 3600:
+        return item[1]
+    if item and not vers:   # verouderd: nu de bekende lijst, verversen op de achtergrond
+        _BEDRIJVEN[id(at)] = (time.time() - 3000, item[1])
+        import threading
+
+        def werk():
+            from .clients import achtergrond
+            with achtergrond():
+                try:
+                    alle_bedrijven(at, True)
+                except Exception as e:  # noqa: BLE001
+                    log.info('Bedrijven verversen: %s', str(e)[:120])
+        threading.Thread(target=werk, daemon=True, name='bedrijven').start()
+        return item[1]
+    with _BEDR_SLOT:
+        item = _BEDRIJVEN.get(id(at))
+        if item and not vers:
+            return item[1]
+        r = at.query('Companies', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 20000, 20000)
+        nu = time.time()
+        for x in r:
+            _NAMEN[(id(at), 'Companies', x['id'])] = (nu, x)
+        _BEDRIJVEN[id(at)] = (nu, {x['id']: x.get('companyName') or '' for x in r})
+    return _BEDRIJVEN[id(at)][1]

@@ -9,7 +9,7 @@ NIET getest met een echte Autotask (statuswaarden, description-veld).
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 
 import json
 import logging

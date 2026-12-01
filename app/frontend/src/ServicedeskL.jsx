@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, Fragment } from 'react';
 import { Activity, Ticket as TicketIcoon, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CheckCircle2, Clock, CalendarPlus, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, RefreshCw,
   ShieldCheck, Target, ThumbsDown, ThumbsUp, UserCheck, Users, X } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
@@ -40,12 +40,14 @@ export function Queue({ level, rol, me, onAfronden }) {
   const [pl, setPl] = useState({ priorities: [], statuses: [] });
   const [ander, setAnder] = useState(null);   // de andere queue (L1-dashboard toont ook L2 per persoon en andersom)
   const timer = useRef(null);
+  const ronde = useRef(0);
   const laad = (fresh) => {
     clearTimeout(timer.current);
-    api('sd.queue', { level, fresh: !!fresh }, { quiet: true, achter: !fresh })
-      .then((x) => { setD(x); setFout(''); }).catch((e) => { setFout(e.message); setD((o) => o || { tickets: [] }); })
-      .then(() => api('sd.queue', { level: level === 'l1' ? 'l2' : 'l1' }, { quiet: true, achter: true }).then((x) => setAnder(x.needSetup ? null : x)).catch(() => {}))
-      .finally(() => { timer.current = setTimeout(() => { if (!document.hidden) laad(false); }, 30000); });   // live: elke 30 s
+    ronde.current += 1;
+    lees('sd.queue', { level, fresh: !!fresh }, (x) => { setD(x); setFout(''); }, { achter: ronde.current > 1 && !fresh })
+      .catch((e) => { setFout(e.message); setD((o) => o || { tickets: [] }); })
+      .then(() => (ronde.current % 5 !== 1 ? null : api('sd.queue', { level: level === 'l1' ? 'l2' : 'l1' }, { quiet: true, achter: true }).then((x) => setAnder(x.needSetup ? null : x)).catch(() => {})))   // andere queue: alleen af en toe
+      .finally(() => { timer.current = setTimeout(() => { laad(false); }, rust(45000)); });   // live: elke 45 s, verborgen of niet in gebruik veel minder vaak
   };
   useEffect(() => {
     laad(false);

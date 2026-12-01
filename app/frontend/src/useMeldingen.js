@@ -1,6 +1,6 @@
 // Meldingen van nieuwe servicedesktickets (L1-queue) en de bestellijst: licht, staat los zodat de app snel start.
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api.js';
+import { api, rust } from './api.js';
 import { toast } from './overlays.jsx';
 
 export function useMeldingen(aan) {
@@ -31,7 +31,7 @@ export function useMeldingen(aan) {
         }
         gezien.current = ids;
         setStand((s) => ({ ...s, tickets: r.tickets, nieuw: r.tickets.length }));
-      } catch { /* stil */ } finally { t = setTimeout(vraag, 60000); }
+      } catch { /* stil */ } finally { t = setTimeout(vraag, rust(60000)); }
     };
     vraag();
     return () => clearTimeout(t);

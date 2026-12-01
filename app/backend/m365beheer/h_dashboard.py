@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout

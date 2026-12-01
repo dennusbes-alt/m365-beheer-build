@@ -3,11 +3,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { act } from './api.js';
 import { actiefSleutel, klokActie, klokBijSluiten } from './Klok.jsx';
-import { AppWindow, BriefcaseBusiness, Building2, Copy, Maximize2, Minus, PanelLeft, PanelRight, Ticket, X } from 'lucide-react';
+import { ask } from './overlays.jsx';
+import { SquareTerminal, AppWindow, BriefcaseBusiness, Building2, Copy, Maximize2, Minus, PanelLeft, PanelRight, Ticket, X } from 'lucide-react';
 import { Loading } from './ui.jsx';
 
 const TicketVenster = lazy(() => import('./TicketVenster.jsx'));
 const TaakVenster = lazy(() => import('./TaakVenster.jsx'));
+const ConsoleVenster = lazy(() => import('./ConsoleVenster.jsx'));
 const BedrijfVenster = lazy(() => import('./Bedrijven.jsx').then((m) => ({ default: m.BedrijfVenster })));
 export const vensterVooraf = () => { import('./TicketVenster.jsx'); import('./Bedrijven.jsx'); };
 
@@ -21,7 +23,7 @@ const Wacht = () => <div className="tv"><div className="tv-body"><Loading text="
 // alleen gemaximaliseerde vensters: wat naast de app staat blijft staan. Het venster op de voorgrond telt voor de timer.
 const MAX_VENSTERS = 8;
 const ZICHTBAAR = (v) => v.stand !== 'min';
-const icoon = (soort, n = 13) => (soort === 'ticket' ? <Ticket size={n} /> : soort === 'bedrijf' ? <Building2 size={n} /> : <BriefcaseBusiness size={n} />);
+const icoon = (soort, n = 13) => (soort === 'console' ? <SquareTerminal size={n} /> : soort === 'ticket' ? <Ticket size={n} /> : soort === 'bedrijf' ? <Building2 size={n} /> : <BriefcaseBusiness size={n} />);
 const naam = (v) => v.label || (v.soort === 'ticket' ? 'Ticket' : v.soort === 'bedrijf' ? 'Klant' : 'Projecttaak');
 const doelVan = (v) => (v.soort === 'taak' ? `taak:${v.projectId}:${v.taskId}` : `${v.soort}:${v.id}${v.tab ? `:${v.tab}` : ''}`);
 // Nieuw venster: staat er al een links (of rechts), dan komt dit ernaast; anders gemaximaliseerd
@@ -67,7 +69,7 @@ function Frame({ v, voor, z, onFocus, onStand, onGeo, onMin, onClose, children }
           <K s="vrij" I={Copy} t="Zwevend venster: verslepen aan deze balk, bijschalen aan de hoek rechtsonder" />
           <K s="max" I={Maximize2} t="Maximaliseren (dubbelklik op de balk)" />
           <button type="button" onClick={onMin} title="Minimaliseren (Esc): onderin terug te vinden"><Minus size={14} /></button>
-          <button type="button" onClick={() => window.__jdNieuwVenster && window.__jdNieuwVenster(doelVan(v))} title="In een nieuw venster van de app (ook: Ctrl+klik of middenklik); zelfde login"><AppWindow size={14} /></button>
+          {v.soort !== 'console' && <button type="button" onClick={() => window.__jdNieuwVenster && window.__jdNieuwVenster(doelVan(v))} title="In een nieuw venster van de app (ook: Ctrl+klik of middenklik); zelfde login"><AppWindow size={14} /></button>}
           <button type="button" className="vf-x" onClick={onClose} title="Sluiten"><X size={15} /></button>
         </span>
       </div>
@@ -90,22 +92,24 @@ export function TicketVensterHost() {
   useEffect(() => {
     const open = (soort) => (e) => {
       const x = e.detail || {};
-      if (window.__jdNaast && !x.vers) {   // Ctrl-klik (of middenklik) op een ticket, taak of klant: in een nieuw venster van de app
+      if (window.__jdNaast && !x.vers && soort !== 'console') {   // Ctrl-klik (of middenklik) op een ticket, taak of klant: in een nieuw venster van de app
         window.__jdNaast = false;
         const doel = soort === 'taak' ? `taak:${x.projectId}:${x.taskId}` : `${soort}:${x.id}${x.tab ? `:${x.tab}` : ''}`;
         if (window.__jdNieuwVenster) { window.__jdNieuwVenster(doel); return; }
       }
-      const key = soort === 'ticket' ? `t${x.id}` : soort === 'bedrijf' ? `b${x.id}` : `k${x.taskId}`;
-      if ((x.id == null || x.id === '') && !x.taskId) return;
+      const key = soort === 'console' ? `c${x.uid}` : soort === 'ticket' ? `t${x.id}` : soort === 'bedrijf' ? `b${x.id}` : `k${x.taskId}`;
+      if ((x.id == null || x.id === '') && !x.taskId && !x.uid) return;
       setLijst((l) => {
         const bestaand = l.find((v) => v.key === key);
         if (bestaand) {
           return l.map((v) => (v.key === key ? { ...v, vers: x.vers, tab: x.tab || v.tab, k: x.vers || (x.tab && x.tab !== v.tab) ? Date.now() : v.k,
             stand: v.stand === 'min' ? (v.vorige && v.vorige !== 'min' ? v.vorige : beginStand(l.filter((y) => y.key !== key))) : v.stand } : v));
         }
-        const stand = beginStand(l);
-        const nieuw = { key, soort, id: x.id, taskId: x.taskId, projectId: x.projectId, vers: x.vers, k: Date.now(), label: x.label || '', tab: x.tab, stand, vorige: stand, g: beginVrij(l.length) };
-        return [...l, nieuw].slice(-MAX_VENSTERS);
+        const stand = soort === 'console' && beginStand(l) === 'max' ? 'vrij' : beginStand(l);
+        const nieuw = { key, soort, ...(soort === 'console' ? { uid: x.uid, cname: x.name, shell: x.shell, ticket: x.ticket } : {}), id: x.id, taskId: x.taskId, projectId: x.projectId, vers: x.vers, k: Date.now(), label: x.label || (soort === 'console' ? `Console ${x.name}` : ''), tab: x.tab, stand, vorige: stand, g: beginVrij(l.length) };
+        const r = [...l, nieuw];
+        while (r.length > MAX_VENSTERS) { const i = r.findIndex((y) => y.soort !== 'console'); r.splice(i < 0 ? 0 : i, 1); }
+        return r;
       });
       naarVoren(key);
       setActief(key);
@@ -114,6 +118,8 @@ export function TicketVensterHost() {
     const opTicket = open('ticket');
     const opTaak = open('taak');
     const opBedrijf = open('bedrijf');
+    const opConsole = open('console');
+    window.addEventListener('jd-console', opConsole);
     const min = () => { const a = actiefRef.current; if (a) minimaliseer(a); };
     // actie vanuit een venster naar een ander onderdeel (Microsoft 365, Datto, EDR, ...): gemaximaliseerde vensters gaan onderin,
     // vensters die naast de app staan blijven staan; je werkt nog aan het ticket, de timer loopt door
@@ -129,7 +135,7 @@ export function TicketVensterHost() {
     window.addEventListener('jd-bedrijf', opBedrijf);
     ['jd-m365-nieuw', 'jd-m365-open', 'jd-start'].forEach((n) => window.addEventListener(n, weg));
     window.addEventListener('jd-venster-min', min);
-    return () => { window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak); window.removeEventListener('jd-bedrijf', opBedrijf);
+    return () => { window.removeEventListener('jd-console', opConsole); window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak); window.removeEventListener('jd-bedrijf', opBedrijf);
       ['jd-m365-nieuw', 'jd-m365-open', 'jd-start'].forEach((n) => window.removeEventListener(n, weg)); window.removeEventListener('jd-venster-min', min); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -179,6 +185,7 @@ export function TicketVensterHost() {
   const sluit = async (key) => {
     const v = lijstRef.current.find((x) => x.key === key);
     const k = klokVan(v);
+    if (v && v.soort === 'console' && !await ask(`Console op ${v.cname} sluiten? De sessie op de computer stopt meteen, ook een opdracht die nog loopt.`, 'Sluiten')) return;
     if (k) {
       const keus = await klokBijSluiten(k[0], k[1], v.label);
       if (keus === null) { focus(key); return; }   // terug naar het ticket
@@ -197,7 +204,7 @@ export function TicketVensterHost() {
     setVolgorde((o) => o.filter((y) => y !== key));
     if (actiefRef.current === key) { setActief(bovenste(l, key)); window.dispatchEvent(new CustomEvent('jd-ticket-dicht')); }
   };
-  const groot = (v) => window.dispatchEvent(new CustomEvent(v.soort === 'ticket' ? 'jd-ticket' : v.soort === 'bedrijf' ? 'jd-bedrijf' : 'jd-taak', { detail: { id: v.id, taskId: v.taskId, projectId: v.projectId } }));
+  const groot = (v) => window.dispatchEvent(v.soort === 'console' ? new CustomEvent('jd-console', { detail: { uid: v.uid, name: v.cname } }) : new CustomEvent(v.soort === 'ticket' ? 'jd-ticket' : v.soort === 'bedrijf' ? 'jd-bedrijf' : 'jd-taak', { detail: { id: v.id, taskId: v.taskId, projectId: v.projectId } }));
   const label = (key, info) => {
     const tekst = `${info.number ? `${info.number} · ` : ''}${info.title || ''}`;
     const v = lijstRef.current.find((x) => x.key === key);
@@ -212,7 +219,8 @@ export function TicketVensterHost() {
         <Frame key={v.key} v={v} voor={v.key === actief} z={zIndex(v.key)} onFocus={() => focus(v.key)} onStand={(s) => zetStand(v.key, s)} onGeo={(g) => zetGeo(v.key, g)}
           onMin={() => minimaliseer(v.key)} onClose={() => sluit(v.key)}>
           <Suspense fallback={<Wacht />}>
-            {v.soort === 'ticket'
+            {v.soort === 'console' ? <ConsoleVenster key={v.k} uid={v.uid} name={v.cname} shell={v.shell} ticket={v.ticket} onClose={() => sluit(v.key)} onMin={() => minimaliseer(v.key)} onInfo={(i) => label(v.key, i)} />
+              : v.soort === 'ticket'
               ? <TicketVenster key={v.k} id={v.id} vers={v.vers} onClose={() => sluit(v.key)} onMin={() => minimaliseer(v.key)} onInfo={(i) => label(v.key, i)} />
               : v.soort === 'bedrijf'
                 ? <BedrijfVenster key={v.k} id={v.id} tab={v.tab} onClose={() => sluit(v.key)} onMin={() => minimaliseer(v.key)} onInfo={(i) => label(v.key, i)} />
@@ -223,7 +231,7 @@ export function TicketVensterHost() {
         <div className="vensterdock" role="toolbar" aria-label="Geminimaliseerde vensters">
           {klein.map((v) => (
             <span key={v.key} className={`vd-item ${v.soort}`}>
-              <button type="button" data-naast={doelVan(v)} onClick={() => groot(v)} title="Terugzetten (Ctrl+klik of middenklik: in een nieuw venster)">{icoon(v.soort)} {naam(v)}</button>
+              <button type="button" data-naast={v.soort === 'console' ? undefined : doelVan(v)} onClick={() => groot(v)} title="Terugzetten (Ctrl+klik of middenklik: in een nieuw venster)">{icoon(v.soort)} {naam(v)}</button>
               <button type="button" className="vd-x" onClick={() => sluit(v.key)} title="Sluiten">×</button>
             </span>))}
         </div>)}

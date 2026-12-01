@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import __version__, lokaal

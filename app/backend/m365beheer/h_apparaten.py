@@ -177,7 +177,7 @@ def dev_delete(c: Ctx, b: dict) -> dict:
 @api('dev.deletemany')
 def dev_deletemany(c: Ctx, b: dict) -> dict:
     """Meerdere apparaten tegelijk uit Intune verwijderen (optioneel ook uit Entra ID en Autopilot), vier tegelijk."""
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     ids = [str(i) for i in b.get('ids') or [] if i]
     if not ids:
         raise ApiFout('Kies eerst de apparaten.')

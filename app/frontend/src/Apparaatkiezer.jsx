@@ -1,9 +1,9 @@
 // Apparaten kiezen (v2.80), overal hetzelfde en net zo compleet als Servicedesk > Apparaten: per klant gegroepeerd, met apparaatinformatie,
 // zoeken, filteren en sorteren op elke kolom. Gebruikt bij meekijken vanuit een ticket of snelle actie, Datto-componenten en installaties.
 // - een: klik = kiezen (details rechts), dubbelklik = meteen doorgaan;  meer: aanvinken, ook per klant en alles tegelijk.
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, Laptop, RefreshCw, Server, Wifi, WifiOff } from 'lucide-react';
-import { api } from './api.js';
+import { lees } from './api.js';
 import { Msg } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { EdrBlok } from './Edr.jsx';
@@ -20,6 +20,7 @@ const datumSleutel = (s) => { const m = String(s || '').match(/^(\d\d)-(\d\d)-(\
 export function ApparaatKiezer({ companyId, company, meer = false, value, onChange, onKies, hoogte = '56vh' }) {
   const [alle, setAlle] = useState(companyId == null && !company);
   const [d, setD] = useState(null);
+  const beurt = useRef(0);
   const [q, setQ] = useState('');
   const [soort, setSoort] = useState('');
   const [status, setStatus] = useState('');
@@ -27,8 +28,10 @@ export function ApparaatKiezer({ companyId, company, meer = false, value, onChan
   const [dicht, setDicht] = useState(() => new Set());
   const laad = (fresh) => {
     setD(null);
-    (alle ? api('rmm.apparaten', { all: true, fresh }, { quiet: true }) : api('rmm.siteapparaten', { companyId, companyName: company, fresh }, { quiet: true }))
-      .then(setD).catch((e) => setD({ error: e.message, devices: [] }));
+    const n = (beurt.current += 1);
+    const zet = (x) => { if (beurt.current === n) setD(x); };
+    (alle ? lees('rmm.apparaten', { all: true, fresh: !!fresh }, zet) : lees('rmm.siteapparaten', { companyId, companyName: company, fresh: !!fresh }, zet))
+      .catch((e) => setD({ error: e.message, devices: [] }));
   };
   useEffect(() => { laad(false); }, [alle, companyId, company]); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = d?.devices || [];

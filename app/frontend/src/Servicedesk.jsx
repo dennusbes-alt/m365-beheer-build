@@ -3,7 +3,7 @@
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, BarChart3, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees as leesDirect } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
@@ -592,7 +592,7 @@ function MijnTickets({ itglue, ai }) {
   const [filter, setFilter] = useState('alle');
   const [sel, setSel] = useState([]);
   const [focus, setFocus] = useState(() => { const x = doorgeven.ticket; doorgeven.ticket = null; return x || null; });
-  const laad = (fresh) => { setFout(''); api('sd.mijn', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => { setFout(e.message); setD({ tickets: [] }); }); };
+  const laad = (fresh) => { setFout(''); leesDirect('sd.mijn', { fresh: !!fresh }, (x) => setD(x)).catch((e) => { setFout(e.message); setD({ tickets: [] }); }); };
   useEffect(() => { laad(false); }, []);
   if (!d) return <Loading text={itglue ? 'Je open tickets ophalen en oplossingen zoeken in IT Glue...' : 'Je open tickets ophalen...'} />;
   const met = d.tickets.filter((t) => (t.knowledge || []).length).length;

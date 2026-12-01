@@ -53,7 +53,22 @@ SNEL = {'dom.list', 'health.overview', 'health.messages', 'mig.batches', 'mig.en
 LEES = SNEL | {'info', 'activity', 'job.status', 'tenant.progress', 'gdap.status', 'update.status', 'auth.status', 'ping', 'prefs.get',
                'customers', 'adm.status', 'tenant.prefetch', 'user.get', 'user.groups', 'user.mfa', 'user.sharedscan', 'group.members',
                'cal.get', 'dev.get', 'dev.groups', 'dev.bitlocker', 'trace.search', 'trace.detail', 'threat.get', 'dkim.get', 'dom.get',
-               'mig.users', 'mig.check', 'health.issue', 'auto.status', 'auto.lijst', 'auto.blokken', 'user.template', 'user.onedrive', 'dev.bitlocker.zoek', 'mig.endpoint.test', 'ar.get', 'ret.mailbox', 'fwd.get', 'rd.nen.pdf', 'bk.keys.status', 'bk.overzicht', 'bk.controles', 'dm.overzicht', 'dm.afzenders', 'dm.status', 'omg.m365', 'lic.klant', 'bd.contract.kopie.info', 'pr.template.lijst', 'app.rol', 'at.status', 'at.opties', 'at.bedrijven', 'at.tickets', 'at.taken', 'at.contacten', 'mg.overzicht', 'sd.opties', 'sd.bedrijven', 'sd.mijn', 'sd.zoek', 'bk.saas.seats', 'sd.queue', 'sd.melding', 'sd.changes', 'sd.kpi', 'sd.inrichting', 'fa.overzicht', 'fa.pdf', 'ts.periode', 'ts.bronnen', 'ts.projecten', 'sa.opties', 'sa.overzicht', 'sa.notities', 'sa.contract.opties', 'sa.prijzen', 'vr.overzicht', 'vr.ticket', 'sc.opties', 'sc.lijst', 'sc.agenda', 'kennis.log', 'adv.kennis', 'doc.overzicht', 'doc.lees', 'doc.project.stand', 'lijst.ticket', 'mail.instellingen', 'rmm.apparaten', 'rmm.apparaat', 'rmm.sessie', 'rmm.status', 'pr.overzicht', 'pr.project', 'pr.templates', 'sd.zoek','sd.eerstelijn', 'sd.resources', 'ig.status', 'ig.zoek', 'adv.status', 'adv.ticket', 'sd.statussen', 'sd.contact', 'ts.uren', 'sd.todo.opties', 'sd.todo.lijst', 'sd.todo.melding', 'sd.wacht.opties', 'lic.lijst', 'lic.opties', 'meld.lijst', 'mg.apparaten.status', 'omg.lijst', 'tl.open', 'tl.stand', 'tl.actief', 'kd.lijst', 'kd.data', 'bd.contact.zoek', 'dash.mijn', 'rmm.sites', 'rmm.componenten.lijst', 'edr.status', 'edr.alerts', 'edr.alert', 'edr.taak', 'edr.apparaat', 'edr.apparaten', 'px.status', 'px.diensten', 'px.licenties', 'px.producten', 'px.klant', 'gdap.ontbrekend', 'ks.lijst', 'ks.telling', 'ks.klanten', 'px.opruimen', 'px.keuze', 'meld.gezien', 'sa.diensten', 'bd.lijst', 'bd.detail', 'bd.contract', 'app.mail.status', 'sd.ticket.detail', 'sd.ticket.keuzes', 'omg.instellingen', 'omg.job', 'omg.tenant', 'rmm.componenten', 'rmm.siteapparaten', 'spm.klantstatus', 'spm.toegangskaart', 'mg.kwartalen', 'mg.klant', 'at.bk.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'at.medewerkers', 'in.profiles', 'in.profile.status', 'in.apps', 'in.app.status', 'in.store.search', 'in.enroll', 'in.android.qr', 'ca.list', 'ca.apps'}
+               'mig.users', 'mig.check', 'health.issue', 'auto.status', 'auto.lijst', 'auto.blokken', 'user.template', 'user.onedrive', 'dev.bitlocker.zoek', 'mig.endpoint.test', 'ar.get', 'ret.mailbox', 'fwd.get', 'rd.nen.pdf', 'bk.keys.status', 'bk.overzicht', 'bk.controles', 'dm.overzicht', 'dm.afzenders', 'dm.status', 'con.status', 'con.stroom', 'omg.m365', 'lic.klant', 'bd.contract.kopie.info', 'pr.template.lijst', 'app.rol', 'at.status', 'at.opties', 'at.bedrijven', 'at.tickets', 'at.taken', 'at.contacten', 'mg.overzicht', 'sd.opties', 'sd.bedrijven', 'sd.mijn', 'sd.zoek', 'bk.saas.seats', 'sd.queue', 'sd.melding', 'sd.changes', 'sd.kpi', 'sd.inrichting', 'fa.overzicht', 'fa.pdf', 'ts.periode', 'ts.bronnen', 'ts.projecten', 'sa.opties', 'sa.overzicht', 'sa.notities', 'sa.contract.opties', 'sa.prijzen', 'vr.overzicht', 'vr.ticket', 'sc.opties', 'sc.lijst', 'sc.agenda', 'kennis.log', 'adv.kennis', 'doc.overzicht', 'doc.lees', 'doc.project.stand', 'lijst.ticket', 'mail.instellingen', 'rmm.apparaten', 'rmm.apparaat', 'rmm.sessie', 'rmm.status', 'pr.overzicht', 'pr.project', 'pr.templates', 'sd.zoek','sd.eerstelijn', 'sd.resources', 'ig.status', 'ig.zoek', 'adv.status', 'adv.ticket', 'sd.statussen', 'sd.contact', 'ts.uren', 'sd.todo.opties', 'sd.todo.lijst', 'sd.todo.melding', 'sd.wacht.opties', 'lic.lijst', 'lic.opties', 'meld.lijst', 'mg.apparaten.status', 'omg.lijst', 'tl.open', 'tl.stand', 'tl.actief', 'kd.lijst', 'kd.data', 'bd.contact.zoek', 'dash.mijn', 'rmm.sites', 'rmm.componenten.lijst', 'edr.status', 'edr.alerts', 'edr.alert', 'edr.taak', 'edr.apparaat', 'edr.apparaten', 'px.status', 'px.diensten', 'px.licenties', 'px.producten', 'px.klant', 'gdap.ontbrekend', 'ks.lijst', 'ks.telling', 'ks.klanten', 'px.opruimen', 'px.keuze', 'meld.gezien', 'sa.diensten', 'bd.lijst', 'bd.detail', 'bd.contract', 'app.mail.status', 'sd.ticket.detail', 'sd.ticket.keuzes', 'omg.instellingen', 'omg.job', 'omg.tenant', 'rmm.componenten', 'rmm.siteapparaten', 'spm.klantstatus', 'spm.toegangskaart', 'mg.kwartalen', 'mg.klant', 'at.bk.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'at.medewerkers', 'in.profiles', 'in.profile.status', 'in.apps', 'in.app.status', 'in.store.search', 'in.enroll', 'in.android.qr', 'ca.list', 'ca.apps'}
+
+
+# Direct tonen, daarna verversen: van deze leesacties onthoudt de server het laatste antwoord (alleen in het geheugen). Tot VERS_S oud telt
+# het als actueel; tot een half uur oud gaat het meteen terug met stale=True en wordt het op de achtergrond ververst (de interface haalt dat
+# zelf op met _vers). Na een wijziging in hetzelfde onderdeel wordt altijd vers opgehaald: je ziet nooit je eigen wijziging niet.
+VERS_S, OUD_S = 12, 1800
+DIRECT = {'sd.queue', 'sd.mijn', 'sd.ticket.detail', 'sd.ticket.open', 'sd.tweede', 'sd.statussen', 'sd.snel', 'sd.todo.lijst', 'sd.changes', 'pr.overzicht', 'pr.project', 'pr.templates',
+          'pr.template.lijst', 'ts.bronnen', 'ts.periode', 'sa.overzicht', 'bd.detail', 'bd.contract', 'bd.lijst', 'omg.lijst', 'rmm.siteapparaten', 'rmm.apparaten', 'sc.opties', 'lic.lijst',
+          'kd.lijst', 'vr.overzicht', 'sd.todo.opties', 'sa.contract.opties', 'px.keuze'}
+# wijziging met dit voorvoegsel -> onderdelen waarvan het onthouden antwoord niet meer geldt
+RAAKT = {'sd.': ('sd.', 'bd.detail'), 'at.': ('sd.', 'bd.detail'), 'lic.': ('sd.', 'lic.', 'bd.'), 'vr.': ('vr.', 'sd.', 'sa.contract'), 'sc.': ('sd.', 'sc.'), 'lijst.': ('sd.',), 'pr.': ('pr.', 'sa.', 'ts.'),
+         'ts.': ('ts.', 'pr.', 'sd.'), 'bd.': ('bd.', 'sa.', 'sd.'), 'sa.': ('sa.', 'bd.', 'pr.'), 'ks.': ('bd.', 'sa.'), 'px.': ('bd.', 'sa.', 'px.'), 'rmm.verplaatsen': ('rmm.', 'sd.', 'omg.'), 'rmm.opruimen': ('rmm.', 'sd.', 'omg.'), 'rmm.ticket': ('sd.',), 'rmm.sessie.boek': ('sd.',), 'omg.': ('omg.', 'sd.', 'rmm.'),
+         'kd.': ('kd.',), 'ig.': ('sd.mijn',), 'mail.': ('sd.',), 'fa.': ('sd.', 'ts.'), 'bk.': ('sd.',)}
+_LEESACHTIG = re.compile(r'(\.|^)(lijst|overzicht|status|statussen|opties|detail|zoek|melding|stand|info|keuze|catalogus|contacten|tickets|taken|bedrijven|niveau|sessie|job|klant|diensten|prijzen|contact|notities|'
+                         r'open|snel|queue|mijn|kpi|tweede|medewerkers|apparaat|apparaten|siteapparaten|telling|adusers|m365|tenant|bronnen|periode|projecten|project|templates|advies|tarieven|componenten\.lijst)$')
 
 
 class App:
@@ -63,6 +78,8 @@ class App:
         self.staat = Staat()
         self._snel: dict = {}
         self._snel_lock = threading.Lock()
+        self._direct: dict = {}          # sleutel -> {t, res, fut}
+        self._gewijzigd: dict = {}       # onderdeel -> tijdstip laatste wijziging
         self.laatste_ping = time.time()
         self.bye_op: float | None = None
         self.stop = threading.Event()
@@ -93,6 +110,11 @@ class App:
         except Exception:  # noqa: BLE001
             pass
         try:
+            from .h_console import sluit_alles
+            sluit_alles()           # consoles op computers van klanten nooit open laten staan
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             self.staat.reset()      # tokens wissen = afgemeld
         finally:
             if self.httpd:
@@ -102,11 +124,74 @@ class App:
     def uitvoeren(self, naam: str, body: dict, tid: str) -> dict:
         if naam in SNEL:
             return self._snel_uitvoeren(naam, body, tid)
+        if naam in DIRECT:
+            return self._direct_uitvoeren(naam, body, tid)
         if naam not in LEES:   # wijziging: antwoorden van deze klant niet meer hergebruiken
             with self._snel_lock:
                 for k in [k for k in self._snel if k[0] == tid]:
                     self._snel.pop(k, None)
-        return self._uitvoeren(naam, body, tid)
+        if naam.startswith('auth.'):
+            self.direct_wissen()   # inloggen/afmelden: niets van een vorige login
+        res = self._uitvoeren(naam, body, tid)
+        self._raak(naam)
+        return res
+
+    def _raak(self, naam: str) -> None:
+        """Na een wijziging: onthouden antwoorden van de geraakte onderdelen gelden niet meer."""
+        if naam not in ('sd.status', 'pr.status', 'sa.status') and (naam in LEES or naam in DIRECT or _LEESACHTIG.search(naam)):
+            return
+        nu = time.time()
+        for voor, doel in RAAKT.items():
+            if naam.startswith(voor):
+                with self._snel_lock:
+                    for d in doel:
+                        self._gewijzigd[d] = nu
+                return
+
+    def _direct_uitvoeren(self, naam: str, body: dict, tid: str) -> dict:
+        body = dict(body or {})
+        wacht, vers = bool(body.pop('_vers', False)), bool(body.get('fresh'))
+        schoon = {k: w for k, w in body.items() if k != 'fresh'}
+        k = (tid, naam, json.dumps(schoon, sort_keys=True))
+        nu = time.time()
+        with self._snel_lock:
+            item = self._direct.get(k)
+            geldig = item and item.get('res') and item['t'] > max([t for d, t in self._gewijzigd.items() if naam.startswith(d)], default=0)
+            fut = item.get('fut') if item else None
+            if geldig and not vers and not wacht and nu - item['t'] < VERS_S:
+                return item['res']
+            if geldig and not vers and not wacht and nu - item['t'] < OUD_S:
+                return {**item['res'], 'stale': True}
+            if geldig and wacht and nu - item['t'] < VERS_S:
+                return item['res']
+            eigen = fut is None or (vers and not wacht) or item.get('start', 0) < max([t for d, t in self._gewijzigd.items() if naam.startswith(d)], default=0)
+            if eigen:
+                fut = Future()
+                self._direct[k] = {**(item or {}), 'fut': fut, 'start': nu}
+                if len(self._direct) > 400:   # oudste weg
+                    for o in sorted(self._direct, key=lambda x: self._direct[x].get('t', nu))[:100]:
+                        if o != k:
+                            self._direct.pop(o, None)
+        if not eigen:
+            return fut.result()
+        try:
+            # verversen van wat al bekend is: binnenlaag ook vers; eerste keer gewoon (dan mag de binnenlaag zijn eigen geheugen gebruiken)
+            res = self._uitvoeren(naam, {**schoon, **({'fresh': True} if vers or (item and item.get('res')) else {})}, tid)
+        except BaseException as e:  # noqa: BLE001
+            res = {'ok': False, 'error': str(e), 'log': []}
+        with self._snel_lock:
+            cur = self._direct.get(k)
+            if res.get('ok'):
+                if cur is None or cur.get('fut') is fut:
+                    self._direct[k] = {'t': nu, 'res': {**res, 'log': []}, 'fut': None}
+            elif cur and cur.get('fut') is fut:
+                cur['fut'] = None
+        fut.set_result(res)
+        return res
+
+    def direct_wissen(self) -> None:
+        with self._snel_lock:
+            self._direct.clear()
 
     def _snel_uitvoeren(self, naam: str, body: dict, tid: str) -> dict:
         vers = bool(body.get('fresh'))
@@ -153,7 +238,7 @@ class App:
             data = fn(c, body) or {}
             res = {'ok': True, 'data': data, 'log': c.log}
             ms = (time.perf_counter() - begin) * 1000
-            if ms > 800 and naam not in ('auth.login', 'update.status'):
+            if ms > 800 and naam not in ('auth.login', 'update.status', 'con.stroom'):
                 log.info('Actie %s duurde %.0f ms', naam, ms)
         except Exception as e:  # noqa: BLE001 - alles netjes terug naar de interface
             log.error('FOUT (%s): %s\n%s', naam, e, traceback.format_exc())

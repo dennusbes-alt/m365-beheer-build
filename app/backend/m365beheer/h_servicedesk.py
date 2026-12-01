@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from .clients import ApiFout, achtergrond_fn
@@ -513,7 +513,7 @@ def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict)
 def sd_contact(c: Ctx, b: dict) -> dict:
     """Contactpersoon en klant bij een ticket: telefoon, mobiel, e-mail, adres en locatie."""
     from . import h_autotask as A
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     _zet_auth(c)
     at = A._at()
     t = at.req('GET', f"Tickets/{int(b['id'])}").get('item') or {}

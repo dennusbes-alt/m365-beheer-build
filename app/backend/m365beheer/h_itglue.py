@@ -172,7 +172,7 @@ def ophalen_index() -> dict:
         except ApiFout as e:
             log.info('IT Glue-documenten van %s: %s', o['name'], e)
             return []
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=4) as ex:   # IT Glue staat ongeveer 10 aanvragen per seconde toe
         for o, lijst in zip(orgs, ex.map(docs_van, orgs)):
             for d in lijst:

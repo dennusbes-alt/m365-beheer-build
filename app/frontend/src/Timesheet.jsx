@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, FolderKanban, GripVertical, Lock, Plus, RefreshCw,
   Search, Ticket, Trash2 } from 'lucide-react';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
-import { act, api } from './api.js';
+import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { EindKeuze } from './Autotask.jsx';
@@ -58,7 +58,7 @@ export default function Timesheet() {
     } catch (e) { setFout(e.message); setEntries([]); }
   };
   useEffect(() => { setEntries(null); laad(); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { api('ts.bronnen', {}, { quiet: true }).then(setBronnen).catch((e) => setBronnen({ tickets: [], tasks: [], codes: [], error: e.message })); }, []);
+  useEffect(() => { leesDirect('ts.bronnen', {}, (x) => setBronnen(x)).catch((e) => setBronnen({ tickets: [], tasks: [], codes: [], error: e.message })); }, []);
 
   // Hele dag in het schema (00-24); bij openen scrollt het naar de werkdag (07:00) of, vandaag, naar een uur voor nu
   const vanUur = 0, totUur = 24;

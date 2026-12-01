@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import html
 import re
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from .clients import ApiFout

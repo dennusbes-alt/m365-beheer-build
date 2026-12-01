@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, AppWindow, Clock, UserCheck } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
-import { act, api, nieuwVenster } from './api.js';
+import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
@@ -191,7 +191,7 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   const [d, setD] = useState(null);
   const [tab, setTab] = useState(['gegevens', 'contacten', 'contracten', 'tickets'].includes(tab0) ? tab0 : 'gegevens');
   const [fout, setFout] = useState('');
-  const laad = () => api('bd.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  const laad = () => lees('bd.detail', { id }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   const [kds, setKds] = useState([]);
   const m365 = useM365({ companyId: id, company: d?.company?.companyName || '' });
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKds(r.dashboards || [])).catch(() => {}); }, []);

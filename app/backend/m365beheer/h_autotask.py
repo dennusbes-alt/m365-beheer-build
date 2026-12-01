@@ -13,7 +13,7 @@ APIIntegrationcode. Koppeling en instellingen staan gedeeld (verborgen SharePoin
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 
 import contextlib
 import json
@@ -76,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|ks\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|ks\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -89,19 +89,45 @@ STANDAARD_INSTELLINGEN = {
 
 
 # ---------------------------------------------------------------- Autotask-client
-# Maximaal 2 verzoeken tegelijk per app: Autotask staat er 3 per API-gebruiker toe ('thread threshold'), en meerdere collega's
-# gebruiken dezelfde API-gebruiker. De rest wacht kort op zijn beurt.
-AT_SLOT = threading.BoundedSemaphore(2)
-# Achtergrondwerk (meldingen, Mijn dag, klantdashboards, live verversen, opwarmen) krijgt hooguit één van de twee plekken:
-# een klik van de medewerker hoeft dan nooit achter het achtergrondwerk in de rij te staan.
-AT_ACHTER = threading.BoundedSemaphore(1)
+# Autotask staat 3 gelijktijdige verzoeken toe PER soort gegeven (Tickets, Contacts, ...) en per integratiecode; collega's delen die code.
+# De app gebruikt er hooguit 2 per soort (achtergrondwerk 1), en in totaal hooguit 12. Verschillende soorten wachten niet op elkaar.
+AT_TOTAAL = threading.BoundedSemaphore(12)
+_AT_SLOTEN: dict = {}
+_at_sl = threading.Lock()
+
+
+def _at_slot(pad: str, achter: bool) -> threading.BoundedSemaphore:
+    p = pad.split('/v1.0/')[-1] if pad.startswith('http') else pad
+    k = (p.strip('/').split('/')[0].split('?')[0].lower(), achter)
+    with _at_sl:
+        return _AT_SLOTEN.setdefault(k, threading.BoundedSemaphore(1 if achter else 2))
+
+
+# Uurlimiet: 10.000 aanvragen per uur voor alle collega's samen; vanaf 50% vertraagt Autotask elke aanvraag met 0,5 s, vanaf 75% met 1 s.
+DRUK = {'pct': 0.0, 't': 0.0, 'n': 0}
+
+
+def druk_meten(at) -> float:
+    """Hoeveel van de uurlimiet is gebruikt (0-100), hooguit eens per 5 minuten opgevraagd. Druk = de app ververst zelf minder vaak."""
+    if time.time() - DRUK['t'] < 300:
+        return DRUK['pct']
+    DRUK['t'] = time.time()
+    try:
+        r = at.req('GET', 'ThresholdInformation')
+        tot, nu = float(r.get('externalRequestThreshold') or 10000), float(r.get('currentTimeframeRequestCount') or 0)
+        DRUK['pct'] = round(100 * nu / max(1, tot), 1)
+        log.info('Autotask-verbruik: %.0f van %.0f aanvragen dit uur (%.0f%%); deze app sinds de vorige meting: %d', nu, tot, DRUK['pct'], DRUK['n'])
+        DRUK['n'] = 0
+    except Exception as e:  # noqa: BLE001
+        log.info('Autotask-verbruik niet te meten: %s', str(e)[:120])
+    return DRUK['pct']
 
 
 class Autotask:
     def __init__(self, gebruiker: str, geheim: str, code: str) -> None:
         self.h = {'Username': gebruiker, 'Secret': geheim, 'APIIntegrationcode': code, 'Content-Type': 'application/json', 'Accept': 'application/json'}
         self.s = requests.Session()
-        self.s.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=12))
+        self.s.mount('https://', requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=16))
         r = self.s.get(ZONE, params={'user': gebruiker}, timeout=30)
         if r.status_code >= 400 or not r.content:
             raise ApiFout(f'Autotask-zone niet gevonden voor deze API-gebruiker ({r.status_code}).')
@@ -118,16 +144,23 @@ class Autotask:
         for poging in range(5):
             try:
                 from .clients import is_achtergrond
-                with (AT_ACHTER if is_achtergrond() else contextlib.nullcontext()):
-                    with AT_SLOT:   # Autotask staat per API-gebruiker maar 3 gelijktijdige verzoeken toe (collega's delen die gebruiker)
-                        r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
+                achter_, t0 = is_achtergrond(), time.perf_counter()
+                with (_at_slot(pad, True) if achter_ else contextlib.nullcontext()):
+                    with _at_slot(pad, False):
+                        with AT_TOTAAL:
+                            t1 = time.perf_counter()
+                            r = self.s.request(methode, url, json=body, headers=self.h, timeout=60)
+                DRUK['n'] += 1
+                t2 = time.perf_counter()
+                if t2 - t0 > 1.5:
+                    log.info('Traag: Autotask %s %s %d ms (waarvan %d ms gewacht)%s', methode, pad.split('/v1.0/')[-1][:50], (t2 - t0) * 1000, (t1 - t0) * 1000, ' [achtergrond]' if achter_ else '')
             except requests.exceptions.RequestException as e:
                 if poging == 4:
                     raise ApiFout(f'Autotask niet bereikbaar: {type(e).__name__}') from None
                 time.sleep(0.5 * (poging + 1))
                 continue
             if poging < 4 and (r.status_code == 429 or (r.status_code >= 500 and 'threshold' in r.text[:500].lower())):
-                time.sleep(1.5 * (poging + 1))   # drempel overschreden: even wachten en opnieuw
+                time.sleep(0.4 * (poging + 1))   # drempel overschreden: even wachten en opnieuw
                 continue
             break
         if r.status_code == 401:
@@ -245,7 +278,7 @@ def _ik(at: Autotask) -> dict:
     (bijv. meerdere logins op één gedeelde servicedesk-medewerker), anders op e-mailadres. Met zijn standaard servicedeskrol."""
     a = _AUTH.get('auth')
     mail = str(((a.account or {}) if a else {}).get('username') or '').lower()
-    if _AT.get('me', {}).get('mail') == mail and _AT['me'].get('id') and time.time() - _AT['me'].get('t', 0) < 300:
+    if _AT.get('me', {}).get('mail') == mail and _AT['me'].get('id') and time.time() - _AT['me'].get('t', 0) < 3600:
         return _AT['me']
     if not mail:
         raise ApiFout('Niet aangemeld.')
@@ -280,7 +313,7 @@ def rollen_voor(at, rid: int, soort: str, plek=None) -> list:
     departmentID, standaardafdeling eerst); tickets: de servicedeskrollen en rollen via een queue. plek = afdeling/queue."""
     sleutel = (id(at), int(rid))
     item = _ROLLEN.get(sleutel)
-    if not item or time.time() - item[0] > 600:
+    if not item or time.time() - item[0] > 3600:
         def haal(ent):
             try:
                 return at.query(ent, [{'op': 'eq', 'field': 'resourceID', 'value': int(rid)}], None, 200)

@@ -154,7 +154,7 @@ def alle_contracten_rechtzetten(at, toepassen: bool) -> list[str]:
 def tijd_goedkeuren(at, ids: list[int], ik: dict, intrekken: bool = False) -> dict:
     """Goedkeuring (Billing Approval) op tijdregels in Autotask: BillingItemApprovalLevels + billingApprovalDateTime/ResourceID op de
     tijdregel. Posten (Approve and Post) kan Autotask niet via de API: dat blijft één klik in Autotask. Intrekken = beide velden leeg."""
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     from datetime import datetime, timezone
     nu = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 

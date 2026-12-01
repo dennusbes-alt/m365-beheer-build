@@ -7,7 +7,7 @@ Retentiebeleid van Microsoft Purview (Security & Compliance) valt hier buiten.
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 
 from .clients import ApiFout, parallel
 from .context import Ctx, api, VERS

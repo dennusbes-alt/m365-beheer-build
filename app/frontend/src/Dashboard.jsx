@@ -2,7 +2,7 @@
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
@@ -69,7 +69,7 @@ export default function Dashboard() {
       if (r.refreshing) volgende.current = setTimeout(() => laad(false), 600);   // onderdelen komen nog binnen
     }).catch((e) => setD((oud) => (oud && !oud.error ? oud : { error: e.message })));
   };
-  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 90000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []);
+  useEffect(() => { laad(false); const t = setInterval(() => { if (rust(1) === 1) laad(false); }, 90000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []);
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []);
   if (!d) return <div className="klanten breed"><Loading text="Jouw dag ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;

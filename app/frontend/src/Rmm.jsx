@@ -2,8 +2,8 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useRef, useState } from 'react';
-import { Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
-import { act, api } from './api.js';
+import { SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { ContactSnel } from './Contact.jsx';
@@ -11,6 +11,7 @@ import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } f
 import { naarM365, useM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
+import { openConsole, useConsole } from './consoleKnop.js';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -113,6 +114,25 @@ export function BrowserKeuze() {
       <input type="checkbox" checked={aan} onChange={(e) => { setAan(e.target.checked); zetInBrowser(e.target.checked); }} /> Altijd in mijn browser openen (sneller)</label>);
 }
 
+// Console (PowerShell / CMD) op een computer: vanaf een apparaat eerst het ticket, vanaf een ticket eerst het apparaat
+export async function consoleApparaat(device, shell) {
+  const d = await api('rmm.apparaat', { uid: device.uid }, { quiet: true }).catch(() => ({ device, company: null }));
+  const ticket = await openModal((close) => <TicketKiezen d={d} close={close} wat="Console" />, { wide: true });
+  if (ticket) openConsole(d.device || device, shell, ticket.geen ? null : ticket);
+}
+export async function consoleTicket(t) {
+  const r = await openModal((close) => <ApparaatKiezen t={t} close={close} console />, { xl: true });
+  if (r) openConsole(r.dev, r.shell, { id: t.id, number: t.number, title: t.title, company: t.company });
+}
+export function ConsoleKnoppen({ x }) {
+  const s = useConsole();
+  if (!s || (!s.allowed && !s.directie)) return null;
+  const mac = !!x.os && !/windows/i.test(x.os);
+  const uit = !s.ready || mac || !x.online;
+  const reden = mac ? 'Alleen voor Windows-computers' : !s.ready ? s.reason : !x.online ? 'Het apparaat is offline' : '';
+  return <>{[['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal]].map(([k, l, I]) => <Btn key={k} icon={I} disabled={uit} onClick={() => consoleApparaat(x, k)} title={reden || `${l} als beheerder (SYSTEM) op deze computer, in een venster van de app`}>{l}</Btn>)}</>;
+}
+
 async function start(device, ticket) {
   const x = await act('rmm.sessie.start', ticket.geen
     ? { uid: device.uid, name: device.name, noTicket: true, company: ticket.company || '', browser: false }
@@ -131,7 +151,7 @@ export async function meekijkenApparaat(device) {
   if (ticket) await start(d.device || device, ticket);
 }
 
-function TicketKiezen({ d, close }) {
+function TicketKiezen({ d, close, wat = 'Meekijken' }) {
   const [bedrijf, setBedrijf] = useState(d.company);
   const [zoek, setZoek] = useState('');
   const [bedrijven, setBedrijven] = useState([]);
@@ -159,7 +179,7 @@ function TicketKiezen({ d, close }) {
   const dev = d.device || {};
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><MonitorPlay size={18} />Meekijken op {dev.name}</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><MonitorPlay size={18} />{wat} op {dev.name}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{dev.user ? `Ingelogd: ${dev.user} · ` : ''}{dev.site}. Kies het ticket waarop de tijd komt.</div>
       <label className="f">Bedrijf</label>
       {bedrijf ? <div className="btns" style={{ alignItems: 'center' }}><b>{bedrijf.name}</b>{d.company && <Chip k="g">uit Datto RMM</Chip>}
@@ -179,7 +199,7 @@ function TicketKiezen({ d, close }) {
               <Btn s icon={UserPlus} onClick={() => setNieuwContact(true)}>Nieuwe contactpersoon</Btn></div>}
           <label className="f">Onderwerp</label><input autoFocus value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} style={{ width: '100%' }} placeholder="Bijv. Printer installeren via meekijken" />
           <label className="f">Korte beschrijving</label><textarea rows={3} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} />
-          <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={() => setNieuw(false)}>Terug</Btn><Btn s v="p" icon={Ticket} disabled={!v.title.trim()} onClick={maak}>Ticket aanmaken en meekijken</Btn></div>
+          <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={() => setNieuw(false)}>Terug</Btn><Btn s v="p" icon={Ticket} disabled={!v.title.trim()} onClick={maak}>Ticket aanmaken en {wat === 'Meekijken' ? 'meekijken' : 'console openen'}</Btn></div>
         </div>) : <>
         <div className="headrow" style={{ margin: '12px 0 6px' }}><b>Bestaand ticket</b><Btn s v="p" icon={UserPlus} onClick={() => setNieuw(true)}>Nieuw ticket</Btn></div>
         {!tickets ? <Loading text="Open tickets ophalen..." /> : tickets.length ? (
@@ -189,7 +209,7 @@ function TicketKiezen({ d, close }) {
       </>)}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {directie && <button className="btn" onClick={() => close({ geen: true, company: bedrijf?.name || dev.site || '' })}
-          title="Alleen de directie: meekijken zonder ticket; er wordt geen tijd geboekt">Zonder ticket meekijken</button>}</div>
+          title="Alleen de directie: meekijken zonder ticket; er wordt geen tijd geboekt">{wat === 'Meekijken' ? 'Zonder ticket meekijken' : 'Zonder ticket openen'}</button>}</div>
     </>);
 }
 
@@ -199,15 +219,17 @@ export async function meekijkenTicket(t) {
   if (dev) await start(dev, t);
 }
 
-function ApparaatKiezen({ t, close }) {
+function ApparaatKiezen({ t, close, console: con = false }) {
   const [x, setX] = useState(null);
+  const mac = x && x.os && !/windows/i.test(x.os);
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><MonitorPlay size={18} />Meekijken voor ticket {t.number}</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{con ? <SquareTerminal size={18} /> : <MonitorPlay size={18} />}{con ? 'Console' : 'Meekijken'} voor ticket {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Kies de computer; de timer van het ticket loopt mee.</div>
-      <ApparaatKiezer companyId={t.companyId ?? null} company={t.company} value={x} onChange={setX} onKies={close} />
+      <ApparaatKiezer companyId={t.companyId ?? null} company={t.company} value={x} onChange={setX} onKies={con ? null : close} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!x} onClick={() => close(x)}><MonitorPlay size={15} /> {x ? `Meekijken op ${x.name}` : 'Meekijken'}{x && !x.online ? ' (offline)' : ''}</button></div>
+        {con && [['ps', 'PowerShell', Terminal], ['cmd', 'CMD', SquareTerminal]].map(([k, l, I]) => <button key={k} className="btn p" disabled={!x || !x.online || mac} title={mac ? 'Alleen voor Windows-computers' : x && !x.online ? 'Het apparaat is offline' : ''} onClick={() => close({ dev: x, shell: k })}><I size={15} /> {l}</button>)}
+        {!con && <button className="btn p" disabled={!x} onClick={() => close(x)}><MonitorPlay size={15} /> {x ? `Meekijken op ${x.name}` : 'Meekijken'}{x && !x.online ? ' (offline)' : ''}</button>}</div>
     </>);
 }
 
@@ -276,7 +298,7 @@ export function Apparaten() {
   // onVink(ids): wisselen; onVink(ids, true/false): alles aan/uit (per klant)
   const onVink = (ids, aan) => setVink((v) => { const n = new Set(v); ids.forEach((i) => { const zet = aan === undefined ? !n.has(i) : aan; if (zet) n.add(i); else n.delete(i); }); return n; });
   const gekozenApp = () => (d?.devices || []).filter((x) => vink.has(x.uid));
-  const laad = (fresh) => api('rmm.apparaten', { q, fresh: !!fresh, all: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] }));
+  const laad = (fresh) => lees('rmm.apparaten', { q, fresh: !!fresh, all: true }, (x) => setD(x)).catch((e) => setD({ error: e.message, devices: [] }));
   useEffect(() => { const t = setTimeout(() => laad(false), q ? 300 : 0); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {   // vanuit een koppeling: één exacte treffer op naam direct openen
     if (!d || !zoekNaam || sel) return;
@@ -322,6 +344,7 @@ export function Apparaten() {
               <Btn v="p" icon={MonitorPlay} disabled={!det} onClick={() => meekijkenApparaat(x)} title={x.online ? 'Web remote: meekijken op deze computer' : 'Het apparaat is offline'}>Meekijken (web remote)</Btn>
               {det && <IntuneKnop x={x} bedrijf={det.company} />}
               {det?.company && <Btn icon={Building2} {...naast('bedrijf', det.company.id)} onClick={() => openBedrijf(det.company.id)}>Bedrijf</Btn>}
+              <ConsoleKnoppen x={x} />
               <Btn icon={Pencil} onClick={() => hernoemen([x])}>Hernoemen</Btn>
               <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
                 title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>

@@ -19,7 +19,7 @@ import re
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1123,6 +1123,15 @@ def opwarmen(staat) -> None:
                 _API['dash.mijn'](_Ctx(staat, 'dash.mijn'), {'warm': True})
             taken.insert(0, mijn_dag)
             taken.append(lambda: (__import__('m365beheer.h_pax8', fromlist=['x']).opwarmen(), __import__('m365beheer.h_pax8', fromlist=['x']).auto_bijwerken()))
+            def vooraf():   # bedrijfsnamen, apparaten en eigen tickets: daarna openen die schermen direct
+                from . import h_management, h_omgevingen, h_rmm
+                h_management.alle_bedrijven(h_autotask._at())
+                if h_rmm._sleutels():
+                    h_rmm._sites()
+                    h_rmm._apparaten()
+                    h_omgevingen.auto_servers()
+                h_autotask.druk_meten(h_autotask._at())
+            taken.insert(0, vooraf)
             for ent in ('Tickets', 'Projects', 'Tasks'):   # keuzelijsten (statussen e.d.): één keer per sessie
                 taken.append(lambda ent=ent: h_autotask._at().picklists(ent))
     except Exception:  # noqa: BLE001
@@ -1139,6 +1148,11 @@ def opwarmen(staat) -> None:
 def vergeet_koppelingen() -> None:
     """Bij afmelden en vóór elke nieuwe login: alle sleutels, tokens en opgehaalde gegevens van de
     Justdata-koppelingen uit het geheugen wissen (een volgende login, bijv. van een andere organisatie, ziet niets)."""
+    try:
+        from . import h_console
+        h_console.sluit_alles('afgemeld')   # eerst, zolang de koppelingen er nog zijn (verslag op het ticket)
+    except Exception:  # noqa: BLE001
+        pass
     _AUTH.clear()
     _ROOT.clear()
     try:

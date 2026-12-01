@@ -4,9 +4,9 @@
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
+  SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
   Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, Minus, AppWindow } from 'lucide-react';
-import { act, api, nieuwVenster } from './api.js';
+import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
@@ -18,7 +18,8 @@ import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from '.
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
-import { meekijkenTicket } from './Rmm.jsx';
+import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
+import { useConsole } from './consoleKnop.js';
 import { langlopendZetten } from './ServicedeskL.jsx';
 import { naast, openBedrijf } from './store.jsx';
 import { naarDatto, naarEdr, naarM365, useM365 } from './koppelingen.js';
@@ -51,7 +52,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   const [fout, setFout] = useState('');
   const [gen, setGen] = useState(0);
   const omg = useOmgevingen();
-  const laad = () => api('sd.ticket.detail', { id }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  const laad = () => lees('sd.ticket.detail', { id }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   useEffect(() => { if (!vers) api('tl.open', { id }, { quiet: true }).catch(() => {}); laad(); }, [gen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const x = setInterval(() => api('tl.stand', { id }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, session: r.session } : o))).catch(() => {}), 20000); return () => clearInterval(x); }, [id]);
   const ververs = () => setGen((g) => g + 1);
@@ -365,9 +366,9 @@ function KlantWijzigen({ t, wijzig, sluit }) {
 }
 
 // ---------------------------------------------------------------- acties (rechts), per onderwerp met uitleg
-function Actie({ icon: I, titel, uitleg, onClick, v, children }) {
+function Actie({ icon: I, titel, uitleg, onClick, v, children, uit = false }) {
   return (
-    <button type="button" className={'tv-actie-k' + (v === 'p' ? ' p' : '')} onClick={onClick} title={uitleg}>
+    <button type="button" className={'tv-actie-k' + (v === 'p' ? ' p' : '')} disabled={uit} style={uit ? { opacity: 0.45, cursor: 'not-allowed' } : undefined} onClick={onClick} title={uitleg}>
       <I size={15} /><span>{titel}</span>{children}
     </button>);
 }
@@ -377,6 +378,7 @@ function Groep({ titel, children }) {
 }
 
 function Acties({ d, t, omg, klaar }) {
+  const con = useConsole();
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
   const heeftInstall = (omg?.install || []).includes(String(t.companyId));
@@ -398,7 +400,8 @@ function Acties({ d, t, omg, klaar }) {
   return (
     <>
       <Groep titel="Werken aan het ticket">
-        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }).then(() => meekijkenTicket(t)).then(klaar)} />
+        <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(klaar); }} />
+        {con && (con.allowed || con.directie) && <Actie icon={SquareTerminal} titel="PowerShell / CMD" uitleg={con.ready ? 'Interactieve PowerShell of CMD als beheerder op een computer van de klant, in een venster van de app' : con.reason} uit={!con.ready} onClick={() => consoleTicket(t)} />}
       </Groep>
       <Groep titel="Klantomgeving">
         <Actie icon={UserPlus} titel="Nieuwe gebruiker" uitleg={heeftServer ? `Serveraccount op ${cfg.dc}, Microsoft 365-account en licentie (bestellen of direct aanmaken)` : 'Microsoft 365-account en licentie (bestellen of direct aanmaken)'} v="p"

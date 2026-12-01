@@ -17,7 +17,7 @@ import logging
 import re
 import statistics
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout
@@ -257,7 +257,7 @@ def sd_queue(c: Ctx, b: dict) -> dict:
         return {'needSetup': True, 'tickets': []}
     sleutel = ('q', welke)
     item = _CACHE.get(sleutel)
-    if item and not b.get('fresh') and time.time() - item[0] < 30:
+    if item and not b.get('fresh') and time.time() - item[0] < 20:
         lijst = item[1]
     else:
         mq = i.get('monQueue') if welke == 'l1' else None
@@ -477,7 +477,7 @@ def sd_melding(c: Ctx, b: dict) -> dict:
     if not i['l1Queue']:
         return {'tickets': [], 'mine': [], **_bestellingen(c)}
     item = _CACHE.get('melding')
-    if item and time.time() - item[0] < 25:
+    if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return {**item[1], **_bestellingen(c)}
     at = A._at()
     klaar = A._klaar(at, 'Tickets')

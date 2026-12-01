@@ -1,0 +1,131 @@
+// Justdata console (v2.81): interactieve PowerShell en CMD (als SYSTEM) op een computer, in een venster van de app. De app praat versleuteld
+// met het Datto-component op de computer (backend h_console). Venster dicht = sessie op de computer stopt.
+import { useEffect, useRef, useState } from 'react';
+import { ClipboardCopy, Eraser, Minus, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X } from 'lucide-react';
+import { act, api } from './api.js';
+import { toast } from './overlays.jsx';
+import { Btn } from './ui.jsx';
+import { openTicket } from './store.jsx';
+
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x07/g;   // eslint-disable-line no-control-regex
+// Uitvoer achter elkaar: losse \r (voortgang) overschrijft de regel, \b wist een teken
+function plak(oud, x) {
+  const t = oud + x.replace(ANSI, '').replace(/\r+\n/g, '\n');
+  if (!/[\r\b]/.test(t)) return t;
+  return t.split('\n').map((r) => { let u = r.endsWith('\r') ? r.slice(0, -1) : r; u = u.slice(u.lastIndexOf('\r') + 1); while (/[^\b]\b/.test(u)) u = u.replace(/[^\b]\b/, ''); return u; }).join('\n');
+}
+const MAX = 400000;   // tekens op het scherm per shell
+const geschiedenis = { ps: [], cmd: [] };   // alleen in het geheugen, nooit op schijf
+
+export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClose, onMin, onInfo }) {
+  const [id, setId] = useState(null);
+  const [fout, setFout] = useState('');
+  const [st, setSt] = useState({ state: 'start', info: {} });
+  const [shell, setShell] = useState(shell0 === 'cmd' ? 'cmd' : 'ps');
+  const [t, setT] = useState({ ps: '', cmd: '' });
+  const [prompt, setPrompt] = useState('PS> ');
+  const [bezig, setBezig] = useState(false);   // PowerShell-opdracht loopt
+  const [cmdAan, setCmdAan] = useState(false);
+  const [regel, setRegel] = useState('');
+  const [zoek, setZoek] = useState(null);
+  const [sec, setSec] = useState(0);
+  const pos = useRef({ ps: -1, cmd: -1, concept: '' });
+  const inv = useRef(null); const scherm = useRef(null); const volg = useRef(true); const idRef = useRef(null); const weg = useRef(false);
+  const erbij = (s, x) => setT((o) => { const n = plak(o[s], x); return { ...o, [s]: n.length > MAX ? n.slice(-MAX) : n }; });
+  useEffect(() => {
+    if (onInfo) onInfo({ number: '', title: `Console ${name}` });
+    let na = 0;
+    const stroom = async () => {
+      let mis = 0;
+      while (!weg.current) {
+        try {
+          const r = await api('con.stroom', { id: idRef.current, na }, { quiet: true, nobusy: true });   // eslint-disable-line no-await-in-loop
+          mis = 0; na = r.last;
+          if (weg.current) return;
+          for (const l of r.lines) {
+            if (l.t === 'out') erbij(l.s, l.x);
+            else if (l.t === 'prompt') { setPrompt(l.x); setBezig(false); }
+            else if (l.t === 'klaar') { setCmdAan(false); erbij('cmd', '\n[CMD is afgesloten. Typ een opdracht om opnieuw te beginnen.]\n'); } else if (l.t === 'einde') setFout(`Sessie beëindigd: ${l.x}.`);
+            else if (l.t === 'melding') toast(l.x, 'e');
+          }
+          setSt({ state: r.state, info: r.info });
+          if (r.state === 'klaar') return;
+        } catch { mis += 1; if (mis > 5) { setFout('De verbinding met de console is weg.'); setSt((o) => ({ ...o, state: 'klaar' })); return; } await new Promise((k) => setTimeout(k, 600)); }   // eslint-disable-line no-await-in-loop
+      }
+    };
+    api('con.start', { uid, name, ticketId: ticket?.id || null, ticketNumber: ticket?.number || '', company: ticket?.company || '' }, { quiet: true, nobusy: true }).then((r) => {
+      if (weg.current) { api('con.sluit', { id: r.id }, { quiet: true, nobusy: true }).catch(() => {}); return; }
+      idRef.current = r.id; setId(r.id); window.dispatchEvent(new CustomEvent('jd-klok')); stroom();
+    }).catch((e) => { setFout(e.message); setSt({ state: 'klaar', info: {} }); });
+    const k = setInterval(() => setSec((x) => x + 1), 1000);
+    return () => { weg.current = true; clearInterval(k); if (idRef.current) api('con.sluit', { id: idRef.current }, { quiet: true, nobusy: true }).catch(() => {}); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const open = st.state === 'open';
+  useEffect(() => {   // CMD pas starten als je hem opent
+    if (open && shell === 'cmd' && !cmdAan) { setCmdAan(true); act('con.invoer', { id, shell: 'cmd', open: true }, { nobusy: true }); }
+    if (open) inv.current?.focus();
+  }, [open, shell]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (volg.current && scherm.current) scherm.current.scrollTop = scherm.current.scrollHeight; }, [t, shell, regel, prompt, bezig]);
+  const stop = () => act('con.stop', { id, shell }, { nobusy: true });
+  const voer = async () => {
+    const x = regel; const g = geschiedenis[shell];
+    if (!open || (shell === 'ps' && bezig)) return;
+    setRegel(''); volg.current = true; pos.current[shell] = -1;
+    if (x.trim() && g[g.length - 1] !== x) { g.push(x); if (g.length > 300) g.shift(); }
+    if (/^\s*(cls|clear|clear-host)\s*$/i.test(x)) { setT((o) => ({ ...o, [shell]: '' })); if (shell === 'cmd') act('con.invoer', { id, shell, text: '' }, { nobusy: true }); return; }
+    if (shell === 'ps') {
+      erbij('ps', `${prompt}${x.replace(/\n/g, '\n>> ')}\n`);
+      if (!x.trim()) return;
+      if (/^\s*exit\s*$/i.test(x)) { onClose(); return; }
+      setBezig(true);
+      if (!await act('con.invoer', { id, shell, text: x }, { nobusy: true })) setBezig(false);
+    } else act('con.invoer', { id, shell, text: x }, { nobusy: true });   // cmd toont de regel zelf
+  };
+  const toets = (e) => {
+    e.stopPropagation();   // Esc en sneltoetsen van de app niet vanuit de console
+    const g = geschiedenis[shell]; const p = pos.current;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); voer(); } else if (e.ctrlKey && e.key.toLowerCase() === 'c' && !window.getSelection().toString() && inv.current.selectionStart === inv.current.selectionEnd) { e.preventDefault(); setRegel(''); stop(); } else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); setT((o) => ({ ...o, [shell]: '' })); } else if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); setZoek(''); } else if (e.key === 'Escape') setRegel('');
+    else if (e.key === 'ArrowUp' && !regel.slice(0, inv.current.selectionStart).includes('\n') && g.length) {
+      e.preventDefault(); if (p[shell] === -1) { p.concept = regel; p[shell] = g.length; } p[shell] = Math.max(0, p[shell] - 1); setRegel(g[p[shell]]);
+    } else if (e.key === 'ArrowDown' && p[shell] !== -1 && !regel.slice(inv.current.selectionEnd).includes('\n')) {
+      e.preventDefault(); p[shell] += 1; if (p[shell] >= g.length) { p[shell] = -1; setRegel(p.concept); } else setRegel(g[p[shell]]);
+    } else if (e.key === 'Tab') { e.preventDefault(); const i = inv.current.selectionStart; setRegel(regel.slice(0, i) + '    ' + regel.slice(inv.current.selectionEnd)); }
+  };
+  const tekst = t[shell];
+  const treffers = zoek && zoek.length > 1 ? tekst.toLowerCase().split(zoek.toLowerCase()).length - 1 : 0;
+  const delen = () => { if (!zoek || zoek.length < 2 || !treffers) return tekst; const u = []; const l = tekst.toLowerCase(); const z = zoek.toLowerCase(); let i = 0; let n = l.indexOf(z); while (n >= 0 && u.length < 2000) { u.push(tekst.slice(i, n), <mark key={n}>{tekst.slice(n, n + z.length)}</mark>); i = n + z.length; n = l.indexOf(z, i); } u.push(tekst.slice(i)); return u; };
+  const mm = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  return (
+    <div className="con">
+      <div className="con-kop">
+        <span className="con-ic"><SquareTerminal size={20} /></span>
+        <div className="con-naam"><b>{st.info.host || name}</b><small>{open ? <>{st.info.user} · {st.info.os}</> : st.state === 'klaar' ? 'niet verbonden' : 'verbinden...'}{ticket?.number ? <> · <button type="button" onClick={() => openTicket(ticket.id)}>{ticket.number}</button></> : ticket?.geen || !ticket?.id ? ' · zonder ticket' : ''}</small></div>
+        <span className={`con-stand ${st.state}`}><i />{open ? 'verbonden' : st.state === 'klaar' ? 'gesloten' : 'wacht op de computer'}</span>
+        <span className="con-veilig" title="Versleuteld van de app tot de computer; de server ertussen kan niet meelezen of opdrachten geven"><ShieldCheck size={14} /> versleuteld</span>
+        <div className="btns">
+          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren: de sessie loopt door" />}
+          <Btn s icon={X} onClick={onClose}>Sluiten</Btn></div>
+      </div>
+      <div className="con-tabs">
+        <button type="button" className={shell === 'ps' ? 'on' : ''} onClick={() => setShell('ps')}><Terminal size={14} /> PowerShell{bezig ? <i className="con-loopt" /> : null}</button>
+        <button type="button" className={shell === 'cmd' ? 'on' : ''} onClick={() => setShell('cmd')}><SquareTerminal size={14} /> CMD</button>
+        <span className="con-acties">
+          {zoek !== null && <span className="con-zoek"><Search size={13} /><input autoFocus value={zoek} onChange={(e) => setZoek(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setZoek(null); inv.current?.focus(); } }} placeholder="Zoeken in de uitvoer" /><em>{treffers || ''}</em><button type="button" onClick={() => setZoek(null)}><X size={12} /></button></span>}
+          {zoek === null && <button type="button" onClick={() => setZoek('')} title="Zoeken (Ctrl+F)"><Search size={14} /></button>}
+          <button type="button" onClick={() => navigator.clipboard.writeText(tekst).then(() => toast('Uitvoer gekopieerd.', 'g'))} title="Alle uitvoer kopiëren"><ClipboardCopy size={14} /></button>
+          <button type="button" onClick={() => setT((o) => ({ ...o, [shell]: '' }))} title="Scherm leegmaken (Ctrl+L)"><Eraser size={14} /></button>
+          <button type="button" className="con-stop" disabled={!open} onClick={stop} title="Lopende opdracht stoppen (Ctrl+C)"><OctagonX size={14} /> Stop</button>
+        </span>
+      </div>
+      <div className="con-scherm" ref={scherm} onScroll={(e) => { const el = e.currentTarget; volg.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+        onMouseUp={() => { if (!window.getSelection().toString()) inv.current?.focus(); }}>
+        {!open && st.state !== 'klaar' && <div className="con-wacht"><span className="spin" /><b>Wachten tot {name} zich meldt</b><span>Datto start het component op de computer. Hoe snel dat gaat bepaalt Datto ({mm}). Is de computer offline of bezig met een andere job, dan duurt het langer.</span></div>}
+        {open && shell === 'ps' && !tekst && <div className="con-hint">PowerShell {st.info.ps} als {st.info.user}. Variabelen, map en modules blijven bewaard. Shift+Enter = nieuwe regel, pijltje omhoog = eerdere opdracht, Ctrl+C = stoppen.</div>}
+        <pre>{delen()}{open && <span className="con-inv">{shell === 'ps' ? <span className="con-prompt">{bezig ? '' : prompt}</span> : null}
+          {shell === 'ps' && bezig ? <span className="con-cursor" /> : <textarea ref={inv} value={regel} rows={Math.max(1, regel.split('\n').length)} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label="Opdracht"
+            onChange={(e) => setRegel(e.target.value)} onKeyDown={toets} />}</span>}</pre>
+        {fout && <div className="con-fout">{fout}</div>}
+      </div>
+      <div className="con-voet">Opdrachten komen als interne notitie op het ticket. Herkende wachtwoorden worden weggelaten, maar dat is niet waterdicht: typ liever geen wachtwoorden in een opdracht.</div>
+    </div>);
+}

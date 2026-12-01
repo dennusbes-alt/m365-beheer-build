@@ -2,7 +2,7 @@
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -18,7 +18,7 @@ export default function Voorraad() {
   const [toon, setToon] = useState('alle');
   const [sel, setSel] = useState([]);
   const [psel, setPsel] = useState([]);   // gekozen producten (bulk)
-  const laad = (fresh) => api('vr.overzicht', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
+  const laad = (fresh) => lees('vr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
   const t = d.totals || {};

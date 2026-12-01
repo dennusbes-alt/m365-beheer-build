@@ -17,7 +17,7 @@ import re
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from .clients import ApiFout

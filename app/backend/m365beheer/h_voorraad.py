@@ -579,7 +579,7 @@ def vr_product_bulknieuw(c: Ctx, b: dict) -> dict:
 
 
 def _per_stuk(c, at, items: list) -> dict:
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     prods = {p['id']: p for p in producten(at, True)}
     velden = {'brand': ('manufacturerName', 100), 'name': ('name', 100), 'model': ('manufacturerProductName', 100), 'sku': ('sKU', 50)}
     ok, fouten, voorraad = [], [], {}

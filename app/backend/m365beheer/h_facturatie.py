@@ -87,7 +87,7 @@ def ophalen(van: str, tot: str) -> dict:
     """Ruwe gegevens uit Autotask voor één maand [van, tot) (los te vervangen in de testmodus)."""
     from . import h_autotask as A
     from .h_management import _in
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     at = A._at()
     begin = van
     eind = A.eindstatussen(at)

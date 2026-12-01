@@ -320,3 +320,20 @@ class Exchange:
 def hashtabel(**kw: Any) -> dict:
     """Parameter van PowerShell-type hashtable (bijv. EmailAddresses @{Add=...})."""
     return {'@odata.type': '#Exchange.GenericHashTable', **kw}
+
+
+from concurrent.futures import ThreadPoolExecutor as _Draden  # noqa: E402
+
+
+class Draden(_Draden):
+    """ThreadPoolExecutor die de stand 'achtergrond' doorgeeft. Zonder dat telde het werk van een automatische verversing in zijn eigen
+    draden als een klik, en stond een echte klik daarachter in de rij."""
+
+    def submit(self, fn, /, *a, **k):
+        if not is_achtergrond():
+            return super().submit(fn, *a, **k)
+
+        def stil():
+            with achtergrond():
+                return fn(*a, **k)
+        return super().submit(stil)

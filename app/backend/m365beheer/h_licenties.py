@@ -164,7 +164,7 @@ def _ms_licenties(staat, tid: str) -> dict:
 def lic_klant(c: Ctx, b: dict) -> dict:
     """{companyId, company, email?, fresh?}: de licenties die deze klant nu echt heeft, om te kunnen opzeggen zonder Pax8: per abonnement de
     vorm (maand-maand / maand-jaar / jaar-jaar), aantal, looptijd en hoeveel er in Microsoft 365 in gebruik en vrij zijn."""
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
     from . import h_pax8 as P
     from .h_omgevingen import tenant_van
     _zet_auth(c)
@@ -319,7 +319,7 @@ def lic_opties(c: Ctx, b: dict) -> dict:
     _eis(c)
     at = A._at()
     company = int(b['companyId'])
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
 
     def bundels():   # alleen de pakketten van Justdata: Basis, Extra Veilig, Extra Veilig++ (ontbrekende worden aangemaakt)
         from .h_prijzen import pakketten

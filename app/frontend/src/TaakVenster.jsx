@@ -2,7 +2,7 @@
 // Blijft open terwijl je elders in de app werkt; minimaliseren naar de balk onderin en weer groot maken.
 import { useEffect, useState } from 'react';
 import { AppWindow, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, Hand, Link2, Minus, RefreshCw, StickyNote, UserCheck, X } from 'lucide-react';
-import { act, api, nieuwVenster } from './api.js';
+import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
@@ -16,7 +16,7 @@ export default function TaakVenster({ projectId, taskId, onClose, onMin, onInfo 
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [me, setMe] = useState(null);
-  const laad = () => api('pr.project', { id: projectId }, { quiet: true }).then((r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
+  const laad = () => lees('pr.project', { id: projectId }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   useEffect(() => { laad(); api('pr.overzicht', {}, { quiet: true }).then((x) => setMe(x.me)).catch(() => {}); }, [projectId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = d?.tasks?.find((x) => String(x.id) === String(taskId));
   useEffect(() => {   // 'Boeken' bij de timer bovenin

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Hand, KeyRound, Minus, Plus, RefreshCw, Ticket, Trash2 } from 'lucide-react';
 import { doorgeven, naast, openTicket } from './store.jsx';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
@@ -368,7 +368,7 @@ export default function Licenties() {
   const [d, setD] = useState(null);
   const [focus] = useState(() => { const f = doorgeven.licentie; delete doorgeven.licentie; return f || null; });   // vanuit een melding
   useEffect(() => { if (d && focus) setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }, [d, focus]);
-  const laad = (fresh) => api('lic.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  const laad = (fresh) => lees('lic.lijst', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
   if (!d) return <Loading text="Licentieaanvragen ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;

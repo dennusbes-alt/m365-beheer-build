@@ -335,6 +335,7 @@ ACTIES = {
     'adv.ticket': ('id', lambda b, d, r: 'Uitgezocht hoe het probleem op te lossen is.'),
     'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),
     'ig.vastleggen': ('ticketId', lambda b, d, r: f"Oplossing vastgelegd in IT Glue: {_kort(b.get('title'), 120)}"),
+    'con.start': ('ticketId', lambda b, d, r: f"Op afstand gewerkt via de console op de computer {b.get('name', '')}."),
     'rmm.sessie.start': ('ticketId', lambda b, d, r: f"Op afstand meegekeken{(' op de computer ' + str(b.get('device'))) if b.get('device') else ''}."),
 }
 
@@ -363,7 +364,7 @@ def _triage(b: dict) -> str:
 
 
 # Activiteiten met een echt begin en einde: de timer van het ticket gaat lopen (exacte tijd; klaar = boeken of verder werken)
-ACT_TIMER = {'rmm.sessie.start': 'Meekijken', 'omg.servergebruiker': 'Serveraccount', 'omg.serveruitschakelen': 'Serveraccount uitschakelen',
+ACT_TIMER = {'con.start': 'Console', 'rmm.sessie.start': 'Meekijken', 'omg.servergebruiker': 'Serveraccount', 'omg.serveruitschakelen': 'Serveraccount uitschakelen',
               'omg.installatie': 'Installatie op afstand', 'rmm.job.start': 'Datto-component', 'rmm.hernoemen': 'Computer hernoemen',
               'rmm.justdata': 'Lokaal account', 'edr.actie': 'EDR-actie', 'edr.afhandelen': 'EDR-melding afhandelen'}
 
@@ -663,7 +664,8 @@ INACTIEF = 20 * 60                # zo lang niets gedaan in de app: lopende time
 def _meekijken_loopt() -> bool:
     try:
         from .h_rmm import _SESSIES
-        return any(not s.get('end') for s in _SESSIES.values())
+        from .h_console import _S as _consoles
+        return any(not s.get('end') for s in _SESSIES.values()) or any(s['stand'] == 'open' and s['opdrachten'] and time.time() - s['opdrachten'][-1][0] < 600 for s in list(_consoles.values()))
     except Exception:  # noqa: BLE001
         return False
 

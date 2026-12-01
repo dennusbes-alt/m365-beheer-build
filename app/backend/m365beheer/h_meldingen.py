@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout
@@ -160,9 +160,10 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
     from .h_reactiemail import start as _reactiemail
     _reactiemail()   # klantreacties -> e-mail aan de behandelaar (op de achtergrond, eens per 2 minuten)
     item = _CACHE.get('lijst')
-    if item and time.time() - item[0] < 25:
+    if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return item[1]
     at = A._at()
+    A.druk_meten(at)
     try:
         ik = A._ik(at)
     except ApiFout:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout
@@ -228,11 +228,12 @@ def _plekken(at, rid: int, voorkeur=None) -> list[tuple]:
     combos.sort(key=lambda x: (x[0] != voorkeur, x[2]))
     uit = list(dict.fromkeys((d, r) for d, r, _ in combos))
     rollen = A.rollen_voor(at, rid, 'taak', voorkeur)
-    afd = list(dict.fromkeys(([voorkeur] if voorkeur else []) + [d for d, _ in uit] + _afdelingen(at)))
+    afd = list(dict.fromkeys(([voorkeur] if voorkeur else []) + [d for d, _ in uit] + ([] if uit else _afdelingen(at))))
     uit += [(d, r) for d in afd[:4] for r in rollen[:4]]   # geen rol per afdeling bekend: gewone rollen met een bestaande afdeling
     return list(dict.fromkeys(uit))[:14]
 
 
+_GOED: dict = {}   # medewerker -> (afdeling, rol) die Autotask accepteerde
 PLEKFOUT = re.compile(r'department|afdeling', re.I)
 
 
@@ -241,15 +242,23 @@ def _wijs_taak(at, doe, rid: int, taak: dict | None = None, pid: int | None = No
     probeert zijn afdelingen/rollen op volgorde; alleen bij een afkeuring daarvan (er is dan niets opgeslagen) de volgende."""
     from . import h_autotask as A
     taak = taak or {}
-    code = taak.get('billingCodeID') or _werktype(at, pid)
+    with ThreadPoolExecutor(max_workers=3) as ex:   # werktype, rollen en afdelingen tegelijk opzoeken (daarna uit het geheugen)
+        f_c = ex.submit(lambda: taak.get('billingCodeID') or _werktype(at, pid))
+        f_r = ex.submit(A.rollen_voor, at, rid, 'taak')
+        code = f_c.result()
+        f_r.result()
     eigen = [(taak.get('departmentID'), A.rol_van(taak))] if taak.get('assignedResourceID') == rid and A.rol_van(taak) else []
     fout = None
     if not code:
         raise ApiFout('Autotask eist een werktype (Work Type) op een taak met een medewerker, maar er is er geen gevonden. Stel het in bij Instellingen > Autotask.')
-    for afd, rol in eigen + _plekken(at, rid, taak.get('departmentID')):
+    goed = _GOED.get(rid)
+    volgorde = list(dict.fromkeys(eigen + ([goed] if goed else []) + _plekken(at, rid, taak.get('departmentID'))))
+    for afd, rol in volgorde:
         x = {'assignedResourceroleID': rol, 'departmentID': afd, 'billingCodeID': code}
         try:
-            return doe({k: w for k, w in x.items() if w is not None})
+            r = doe({k: w for k, w in x.items() if w is not None})
+            _GOED[rid] = (afd, rol)   # volgende keer meteen goed
+            return r
         except ApiFout as e:
             if not (A.ROLFOUT.search(str(e)) or PLEKFOUT.search(str(e))):
                 raise

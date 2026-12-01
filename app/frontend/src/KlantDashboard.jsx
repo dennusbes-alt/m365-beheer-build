@@ -3,7 +3,7 @@
 // (buiten de SLA, apart), per onderdeel, en het blokurencontract (ingekocht, gebruikt, beschikbaar). Inrichten: Instellingen.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, RefreshCw, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, rust } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
@@ -41,7 +41,7 @@ function KlantDashboard({ id }) {
       if (r.refreshing) volgende.current = setTimeout(() => laad(false), 2500);   // nieuwe stand komt op de achtergrond
     }).catch((e) => setD((oud) => (oud && !oud.error ? oud : { error: e.message })));
   };
-  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 120000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { laad(false); const t = setInterval(() => { if (rust(1) === 1) laad(false); }, 120000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState('');
   const vul = useVulHoogte();

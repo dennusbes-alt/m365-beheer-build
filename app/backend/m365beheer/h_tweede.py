@@ -8,7 +8,7 @@ rol op deze queue, dan de andere rollen van de medewerker (nooit Level 2 voor ee
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from .clients import Draden as ThreadPoolExecutor
 
 from .clients import ApiFout
 from .context import Ctx, api

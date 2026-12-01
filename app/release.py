@@ -201,6 +201,11 @@ def publiceren(args) -> None:
         s.upload(p, f'{WEBROOT}/todo/{p.name}')
     s.ssh(f'chmod 775 {WEBROOT}/todo && chmod 664 {WEBROOT}/todo/*.php')
     print("To-do-pagina's bijgewerkt.")
+    # 3c. Doorgeefluik van de console; gegevens in htdocs/console-data, buiten de webroot
+    s.ssh(f'mkdir -p {WEBROOT}/console htdocs/console-data && chmod 770 htdocs/console-data')
+    s.upload(HIER / 'server' / 'console' / 'relay.php', f'{WEBROOT}/console/relay.php')
+    s.ssh(f'chmod 775 {WEBROOT}/console && chmod 664 {WEBROOT}/console/relay.php')
+    print('Doorgeefluik van de console bijgewerkt.')
     # 4. Controle via de webserver
     for pad in ['download/', 'todo/afhandelen.php',*(f"updates/{p}/latest.json" for p in sorted({i['platform'] for i in klaar}))]:
         print(f'  https://{DOMEIN}/{pad} -> HTTP {s.controleer(pad)}')

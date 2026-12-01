@@ -97,6 +97,8 @@ function Omgevingen() {
           return mis.length ? <Msg kind="warn">Dit component mist de variabele(n): {mis.join(', ')}.</Msg> : null; })()}
       </Card>
       <div style={{ height: 14 }} />
+      <ConsoleInstellen />
+      <div style={{ height: 14 }} />
       <Card title="Klantomgevingen" icon={MonitorSmartphone} right={<Btn s v="p" icon={Plus} onClick={() => setBewerk({ nieuw: true })}>Klant toevoegen</Btn>}>
         <div className="hint" style={{ marginTop: 0 }}>Per klant: de domeincontroller voor <b>servergebruikers</b> (knop Nieuwe gebruiker bij een ticket) en de
           onderdelen van de <b>computerinstallatie</b> (bijv. Coligo, Office en een printerscript).</div>
@@ -112,6 +114,24 @@ function Omgevingen() {
           </div>))}</div>
       </Card>
     </>);
+}
+
+// Console (PowerShell / CMD op computers): staat het component er, en wie mag het gebruiken
+function ConsoleInstellen() {
+  const [s, setS] = useState(null);
+  const laad = (fresh) => api('con.status', { fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS({ ready: false, reason: 'Niet te controleren.', who: 'directie' }));
+  useEffect(() => { laad(true); }, []);
+  if (!s) return <Loading text="Console controleren..." />;
+  return (
+    <Card title="Console (PowerShell en CMD)" icon={MonitorSmartphone}>
+      {s.ready ? <Msg kind="ok">Het component Justdata console staat klaar in Datto.</Msg> : <Msg kind="warn">{s.reason} Maak het eenmalig aan in Datto RMM: Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell, naam precies <b>Justdata console</b>, script
+        <b> Justdata-console.ps1</b>, timeout <b>7500</b> seconden en de variabelen (String, standaardwaarde -): <b>ConsoleRelay, ConsoleSession, ConsoleToken, ConsoleBoot, ConsoleKey</b>.</Msg>}
+      <label className="f">Wie mag de console gebruiken?</label>
+      <select value={s.who} onChange={async (e) => { const r = await act('con.rechten.set', { who: e.target.value }); if (r) setS({ ...s, who: r.who }); }} style={{ width: 'auto', minWidth: 280 }}>
+        <option value="directie">Alleen de directie</option><option value="l2">Directie en Level 2</option><option value="iedereen">Alle Justdata-medewerkers</option></select>
+      <div className="hint">De console werkt als SYSTEM: volledige beheerrechten op de computer van de klant. Elke sessie hoort bij een ticket en de opdrachten komen als interne notitie op dat ticket.</div>
+      <Btn s onClick={() => laad(true)}>Opnieuw controleren</Btn>
+    </Card>);
 }
 
 function KlantBewerken({ x, comps, onKlaar }) {

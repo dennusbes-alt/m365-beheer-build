@@ -108,6 +108,9 @@ async function uitvoeren(name, body, opts) {
     }
     toonLog(j.log);
     if (!j.ok) throw Object.assign(new Error(j.error || 'Onbekende fout'), { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
+    if (j.stale && opts.onVers) {   // bekend antwoord direct getoond; het verse antwoord erachteraan (achtergrond)
+      uitvoeren(name, { ...(body || {}), _vers: true }, { quiet: true, nobusy: true, achter: true, tenant }).then((d) => opts.onVers(d)).catch(() => {});
+    }
     return j.data;
   } catch (e) {
     if (!opts.quiet && !e.stale) toast(e.message === 'Failed to fetch' ? 'De verbinding met het programma is verbroken.' : e.message || String(e), 'e');
@@ -121,9 +124,27 @@ async function uitvoeren(name, body, opts) {
 // Zelfde als api(), maar geeft null terug bij een fout (melding is al getoond).
 export const act = async (name, body, opts) => { try { return await api(name, body, opts); } catch { return null; } };
 
+// Lezen met direct beeld: zet(bekend antwoord) meteen en zet(vers antwoord) zodra dat er is. Voor lijsten en details.
+export const lees = (name, body, zet, opts = {}) => api(name, body, { quiet: true, ...opts, onVers: (d) => zet(d, true) }).then((d) => zet(d, false));
+
+// Verversen dat niemand ziet kost Autotask-aanvragen van alle collega's: app verborgen of even niet gebruikt = veel minder vaak
+let laatstGebruikt = Date.now();
+export const rust = (ms) => (document.hidden || Date.now() - laatstGebruikt > 5 * 60000 ? ms * 5 : ms);
+// Ticket aanwijzen = alvast ophalen, zodat klikken direct is
+let aangewezen = null;
+if (typeof window !== 'undefined') window.addEventListener('pointerover', (e) => {
+  const el = e.target?.closest?.('[data-naast^="ticket:"]');
+  const id = el?.dataset.naast.split(':')[1];
+  if (!id || aangewezen?.id === id) return;
+  clearTimeout(aangewezen?.t);
+  aangewezen = { id, t: setTimeout(() => api('sd.ticket.detail', { id: Number(id) }, { quiet: true, achter: true }).catch(() => {}), 140) };
+  el.addEventListener('pointerleave', () => { clearTimeout(aangewezen?.t); aangewezen = null; }, { once: true });
+}, { passive: true });
+
 // Activiteit (muis, toets, klik, scroll) melden voor de timers: zonder activiteit gaan lopende timers na een tijd op pauze
 let laatsteActiviteit = 0;
 const meldActiviteit = () => {
+  laatstGebruikt = Date.now();
   const nu = Date.now();
   if (nu - laatsteActiviteit < 30000) return;
   laatsteActiviteit = nu;

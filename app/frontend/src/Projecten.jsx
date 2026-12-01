@@ -2,7 +2,7 @@
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
 import { useEffect, useState } from 'react';
 import { Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
@@ -90,7 +90,7 @@ function Lijst({ onOpen, onTemplates }) {
   const [toon, setToon] = useState(() => { try { return localStorage.getItem('pr.toon') || 'mijn'; } catch { return 'mijn'; } });
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
-  const laad = (fresh) => api('pr.overzicht', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, projects: [], mine: [] }));
+  const laad = (fresh) => lees('pr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, projects: [], mine: [] }));
   useEffect(() => { laad(false); }, []);
   const kies = (k) => { setToon(k); try { localStorage.setItem('pr.toon', k); } catch { /* geen opslag */ } };
   if (!d) return <div className="klanten breed"><Loading text="Projecten ophalen uit Autotask..." /></div>;
@@ -142,7 +142,7 @@ function Project({ id, terug, template = false }) {
   const [d, setD] = useState(null);
   const [toon, setToon] = useState('open');
   const [me, setMe] = useState(null);
-  const laad = () => api('pr.project', { id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  const laad = () => lees('pr.project', { id }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); api('pr.overzicht', {}, { quiet: true }).then((x) => setMe(x.me)).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Project ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Btn s icon={ArrowLeft} onClick={terug}>Terug</Btn><Msg kind="warn">{d.error}</Msg></div>;

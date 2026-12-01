@@ -188,16 +188,42 @@ def _alles(pad: str, sleutel: str, max_pag: int = 60) -> list[dict]:
     return uit
 
 
+_DEV_SLOT = __import__('threading').Lock()
+
+
 def _apparaten(vers: bool = False) -> list[dict]:
+    """Alle apparaten. Tot 2 minuten oud: direct; tot een uur oud: direct en op de achtergrond verversen; anders ophalen."""
     item = _APP_CACHE.get('dev')
-    if item and not vers and time.time() - item[0] < 300:
+    oud = time.time() - item[0] if item else None
+    if item and not vers and oud < 120:
         return item[1]
-    ruw = _alles('/api/v2/account/devices', 'devices')
-    if ruw:
-        _log_velden('apparaat', ruw[0])
-    uit = [_vorm(d) for d in ruw]
-    _APP_CACHE['dev'] = (time.time(), uit)
-    return uit
+    if item and not vers and oud < 3600:
+        if not _APP_CACHE.get('devBezig'):
+            _APP_CACHE['devBezig'] = True
+            import threading
+            threading.Thread(target=_apparaten_stil, daemon=True, name='apparaten').start()
+        return item[1]
+    with _DEV_SLOT:
+        n = _APP_CACHE.get('dev')
+        if n and n is not item:   # een ander verzoek haalde ze net op
+            return n[1]
+        ruw = _alles('/api/v2/account/devices', 'devices')
+        if ruw:
+            _log_velden('apparaat', ruw[0])
+        uit = [_vorm(d) for d in ruw]
+        _APP_CACHE['dev'] = (time.time(), uit)
+        return uit
+
+
+def _apparaten_stil() -> None:
+    from .clients import achtergrond
+    try:
+        with achtergrond():
+            _apparaten(True)
+    except Exception as e:  # noqa: BLE001
+        log.info('Apparaten verversen: %s', str(e)[:120])
+    finally:
+        _APP_CACHE['devBezig'] = False
 
 
 def _vorm(d: dict) -> dict:
@@ -271,18 +297,13 @@ def _bedrijf(site_uid: str, site_naam: str) -> dict | None:
     sleutel = ('bedrijf', naam.lower())
     if sleutel in _APP_CACHE:
         return _APP_CACHE[sleutel]
-    at = A._at()
-    r = at.query('Companies', [{'op': 'eq', 'field': 'companyName', 'value': naam}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 2) \
-        or at.query('Companies', [{'op': 'beginsWith', 'field': 'companyName', 'value': naam[:30]}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 2)
-    if len(r) != 1:   # andere schrijfwijze (bijv. 'Jansen en Zn' = 'Jansen & Zn Installatie'): op het langste woord zoeken en woorden vergelijken
-        w = sorted(naam_woorden(naam), key=len, reverse=True)
-        if w:
-            try:
-                kand = at.query('Companies', [{'op': 'contains', 'field': 'companyName', 'value': w[0]}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 50)
-            except ApiFout:
-                kand = []
-            r = [x for x in kand if zelfde_naam(naam, x.get('companyName') or '')]
-    b = {'id': r[0]['id'], 'name': r[0].get('companyName') or naam} if len(r) == 1 else None
+    from .h_management import alle_bedrijven
+    alle = alle_bedrijven(A._at())   # uit het geheugen: nooit een Autotask-aanvraag per klant
+    laag = naam.strip().lower()
+    r = [(i, n) for i, n in alle.items() if n.strip().lower() == laag] or [(i, n) for i, n in alle.items() if n.lower().startswith(laag[:30])]
+    if len(r) != 1:   # andere schrijfwijze (bijv. 'Jansen en Zn' = 'Jansen & Zn Installatie')
+        r = [(i, n) for i, n in alle.items() if zelfde_naam(naam, n)]
+    b = {'id': r[0][0], 'name': r[0][1] or naam} if len(r) == 1 else None
     _APP_CACHE[sleutel] = b
     return b
 

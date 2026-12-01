@@ -3,7 +3,7 @@
 // (Level 2 standaard Level 2, Level 1 altijd Level 1); dat regelt de backend.
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, Users, X } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
 import { snelOpties } from './SnelActies.jsx';
@@ -54,7 +54,7 @@ export function MeewerkenKnop({ t, klaar, compact = false }) {
 export function TweedeBehandelaars({ ticketId, assignedId, resources = [], me }) {
   const [l, setL] = useState(null);
   const [kiezen, setKiezen] = useState(false);
-  const laad = () => api('sd.tweede', { id: ticketId }, { quiet: true }).then((r) => setL(r.items || [])).catch(() => setL([]));
+  const laad = () => lees('sd.tweede', { id: ticketId }, (r) => setL(r.items || [])).catch(() => setL([]));
   useEffect(() => { laad(); }, [ticketId]); // eslint-disable-line react-hooks/exhaustive-deps
   const erbij = async (m) => { const r = await meewerken([ticketId], m); if (r && r.items) setL(r.items); else if (r) laad(); setKiezen(false); };
   const weg = async (x) => { const r = await act('sd.tweede.weg', { id: ticketId, itemId: x.id }, { msg: 'Weghalen...' }); if (r) setL(r.items || []); };

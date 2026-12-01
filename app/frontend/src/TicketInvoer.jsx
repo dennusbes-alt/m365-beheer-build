@@ -2,7 +2,7 @@
 // en 'Nog af te handelen' (open service calls en to-do's van dit ticket). Zo hoef je niet te scrollen naar de acties.
 import { useEffect, useState } from 'react';
 import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, ListTodo, Mail, Send, StickyNote } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, lees } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
@@ -152,7 +152,7 @@ const eindTijd = (begin, min) => { const d = new Date(begin); d.setMinutes(d.get
 // Open service calls en to-do's van dit ticket: wat er nog moet gebeuren
 export function OpenPunten({ t, gen, klaar }) {
   const [d, setD] = useState(null);
-  useEffect(() => { api('sd.ticket.open', { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD(null)); }, [t.id, gen]);
+  useEffect(() => { lees('sd.ticket.open', { ticketId: t.id }, (x) => setD(x)).catch(() => setD(null)); }, [t.id, gen]);
   if (!d || (!d.calls.length && !d.todos.length)) return null;
   const todoKlaar = async (x) => { if (await act('sd.todo.klaar', { id: x.id, note: '' }, { msg: 'To-do afhandelen...' })) { toast('To-do afgehandeld.', 'g'); klaar(); } };
   return (

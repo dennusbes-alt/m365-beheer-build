@@ -3,7 +3,7 @@
 // Nieuwe meldingen geven ook een toast en een bureaubladmelding. Gezien = onthouden in localStorage.
 import { useEffect, useRef, useState } from 'react';
 import { BellRing, CalendarClock, Check, Hourglass, KeyRound, ListTodo, MessageSquareReply, Package, Ticket, X } from 'lucide-react';
-import { api } from './api.js';
+import { api, rust } from './api.js';
 import { toast } from './overlays.jsx';
 
 const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass };
@@ -45,7 +45,7 @@ export function useMeldingCentrum(aan, naar) {
         getoond.current = ids;
         setItems(lijst);
         setGezien(new Set(_gezien));
-      } catch { /* stil */ } finally { t = setTimeout(vraag, 60000); }
+      } catch { /* stil */ } finally { t = setTimeout(vraag, rust(60000)); }
     };
     vraag();
     return () => clearTimeout(t);

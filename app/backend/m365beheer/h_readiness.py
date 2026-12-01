@@ -79,7 +79,7 @@ def _feiten(c: Ctx) -> dict:
         'auth': lambda: g.get('/policies/authorizationPolicy'),
     }
     # Eigen threads (niet de gedeelde POOL): de onderdelen gebruiken zelf ook parallel(), zo blijft het maximaal 2 niveaus diep
-    from concurrent.futures import ThreadPoolExecutor
+    from .clients import Draden as ThreadPoolExecutor
 
     def veilig(fn):
         try:
