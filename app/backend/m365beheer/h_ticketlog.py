@@ -599,15 +599,37 @@ def _goed_label(v: dict) -> bool:
     return bool(lab) and not re.fullmatch(r'(Ticket|Projecttaak|Taak)\s*\d*', lab)
 
 
+_LABEL_GEPROBEERD: set = set()
+_LABEL_BEZIG = {'b': False}
+
+
 def _labels_aanvullen(ks: list[str]) -> None:
-    """Timers zonder (goed) label: ticketnummer + onderwerp of de taaknaam uit Autotask (max. 5 per keer)."""
+    """Timers zonder (goed) label: ticketnummer + onderwerp of de taaknaam uit Autotask. Eén poging per timer per sessie, in een
+    eigen draad en als achtergrondwerk (Autotask laat maar een paar verzoeken tegelijk toe: dit mag een klik nooit ophouden)."""
+    todo = [k for k in ks if k not in _LABEL_GEPROBEERD and _K.get(k) and not _goed_label(_K[k])]
+    if not todo or _LABEL_BEZIG['b']:
+        return
+    _LABEL_BEZIG['b'] = True
+    _LABEL_GEPROBEERD.update(todo)
+
+    def werk():
+        try:
+            from .clients import achtergrond
+            with achtergrond():
+                _labels_ophalen(todo)
+        finally:
+            _LABEL_BEZIG['b'] = False
+    threading.Thread(target=werk, daemon=True, name='timerlabels').start()
+
+
+def _labels_ophalen(ks: list[str]) -> None:
     from . import h_autotask as A
     if not A._sleutel():
         return
     gedaan = 0
     for k in ks:
         v = _K.get(k)
-        if not v or _goed_label(v) or gedaan >= 5:
+        if not v or _goed_label(v):
             continue
         gedaan += 1
         try:

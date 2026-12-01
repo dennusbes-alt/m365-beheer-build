@@ -1107,8 +1107,7 @@ th.sorteer:hover { color: var(--hd) }
 .klok-knop.koppel:hover { background: #d92d20 }
 
 /* v2.75: bovenbalk loopt nooit meer buiten beeld; timers op een eigen strook eronder */
-.top { flex-wrap: wrap; row-gap: 8px; overflow-x: visible }
-.top > * { min-width: 0 }
+.top { flex-wrap: nowrap; overflow-x: clip }
 .klokbalk.strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 20px; background: #15688c; border-top: 1px solid rgba(255,255,255,.12) }
 .klokbalk.strip .klok.kltop { background: #fff }
 .klokbalk.strip .klok-label .lbl { display: inline !important; max-width: 320px }
@@ -1119,4 +1118,7 @@ button.klok.kltop.meer { cursor: pointer; border: 0 }
 .qd-verberg { border: 0; background: none; color: var(--mu); cursor: pointer; padding: 4px; border-radius: 6px; opacity: .5 }
 .qd-klantrij:hover .qd-verberg { opacity: 1 }
 .qd-verberg:hover { color: var(--rd); background: #fdecea }
+/* v2.75.1: bovenbalk krimpt in plaats van af te breken: zoekbalk smaller, knopteksten weg als het krap wordt (titel in de tooltip) */
+.top > .gzoek { flex: 1 1 300px; min-width: 150px; max-width: 460px }
+@media (max-width: 1500px) { .top .topbtn .lbl { display: none } .top .apptitle { display: none } }
 
