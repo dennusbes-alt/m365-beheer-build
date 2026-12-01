@@ -1175,15 +1175,57 @@ def vergeet_koppelingen() -> None:
 # De Datto-API's (BCDR, Endpoint Backup, SaaS Protection) hebben geen restore-functie: terugzetten gebeurt in de Datto-portal.
 # De app regelt de rest: ticket (actief, bestaand of snel nieuw), notitie en tijdregistratie vanaf de start tot 'Klaar', en
 # opent de juiste portal-pagina. Adressen per soort instelbaar (gedeeld 'backup-portal'), {serial} / {saas} / {naam} worden ingevuld.
-PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/continuity/devices', 'dtc': 'https://portal.dattobackup.com/', 'saas': 'https://saasprotection.datto.com/',
-              'unitrends': 'https://login.backup.net/'}
+# v2.75.4 (keuze Justdata): BCDR en Endpoint naar de apparaatstatus in de Datto-portal, Unitrends naar het UniView-dashboard
+# van Justdata, SaaS Protection per klant naar de eigen restore-pagina (backupify, per klant een andere server; staat niet in de
+# API, dus eenmalig per klant geplakt en gedeeld bewaard in 'saas-restore' {saasCustomerId: url}). Geen algemene pagina's meer.
+PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/device/status/combined', 'dtc': 'https://portal.dattobackup.com/device/status/combined',
+              'saas': '', 'unitrends': 'https://justdatanl.backup.net/app/dbp/dashboard'}
+_PORTAL_OUD = {'https://portal.dattobackup.com/continuity/devices', 'https://portal.dattobackup.com/', 'https://saasprotection.datto.com/',
+               'https://login.backup.net/'}
 
 
 def _portal() -> dict:
     try:
-        return {**PORTAL_STD, **json.loads(GEDEELD.lees_raw('backup-portal', 600) or '{}')}
+        eigen = json.loads(GEDEELD.lees_raw('backup-portal', 600) or '{}')
     except (ValueError, ApiFout):
-        return dict(PORTAL_STD)
+        eigen = {}
+    return {**PORTAL_STD, **{k: v for k, v in eigen.items() if k != 'saas' and v and v not in _PORTAL_OUD}}
+
+
+def _saas_links() -> dict:
+    try:
+        return json.loads(GEDEELD.lees_raw('saas-restore', 600) or '{}') or {}
+    except (ValueError, ApiFout):
+        return {}
+
+
+def saas_link_schoon(url: str, sid: str) -> str:
+    """https://<server>.backupify.com/<saasCustomerId>/... -> https://<server>.backupify.com/<id>/o365 (moet bij deze klant horen)."""
+    from urllib.parse import urlsplit
+    u = urlsplit(str(url or '').strip())
+    delen = [d for d in u.path.split('/') if d]
+    if u.scheme != 'https' or not u.hostname or not u.hostname.endswith('.backupify.com') or not delen or not delen[0].isdigit():
+        raise ApiFout('Dit is geen restore-link van Datto SaaS Protection. Die ziet eruit als https://...backupify.com/<nummer>/o365')
+    if sid and delen[0] != str(sid) and delen[0] in _SAAS_INFO:   # aantoonbaar de link van een andere klant
+        raise ApiFout(f'Deze link hoort bij klantnummer {delen[0]}, maar deze klant heeft in Datto SaaS Protection nummer {sid}. Open de juiste klant en kopieer die link.')
+    return f'https://{u.hostname}/{delen[0]}/{delen[1] if len(delen) > 1 and re.fullmatch(r"[a-z0-9]+", delen[1]) else "o365"}'
+
+
+@api('bk.saas.link')
+def bk_saas_link(c: Ctx, b: dict) -> dict:
+    """{saasId, url?}: restore-pagina van een klant in Datto SaaS Protection lezen of (iedereen bij Justdata) eenmalig vastleggen."""
+    _zet_auth(c)
+    sid = str(b.get('saasId') or '').strip()
+    if not sid:
+        raise ApiFout('Geen klantnummer van Datto SaaS Protection.')
+    if b.get('url'):
+        url = saas_link_schoon(b['url'], sid)
+        d = json.loads(GEDEELD.lees_raw('saas-restore', 0) or '{}') or {}
+        d[sid] = url
+        GEDEELD.schrijf_raw('saas-restore', json.dumps(d))
+        c.L(f'Restore-pagina Datto SaaS Protection vastgelegd voor klantnummer {sid}.')
+        return {'url': url}
+    return {'url': _saas_links().get(sid) or ''}
 
 
 @api('bk.portal')
@@ -1207,6 +1249,8 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
     from .h_ticketlog import voeg
     _zet_auth(c)
     it = b.get('item') or {}
+    if (it.get('restore') or '') == 'saas' and not _saas_links().get(str(it.get('saasId') or '')):
+        raise ApiFout('De restore-pagina van deze klant in Datto SaaS Protection is nog niet bekend. Plak hem eerst in het restorevenster.')
     wat = str(b.get('what') or '').strip()
     scope = str(b.get('scope') or '').strip()
     naam = str(it.get('name') or '')
@@ -1227,7 +1271,12 @@ def bk_restore_start(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Notitie bij restore: %s', e)
         voeg(int(ticket['id']), tekst[:1500], nummer=ticket.get('number') or '', wacht=True)
-    url = _portal().get(it.get('restore') or 'bcdr') or PORTAL_STD['bcdr']
+    if (it.get('restore') or '') == 'saas':
+        url = _saas_links().get(str(it.get('saasId') or ''))
+        if not url:
+            raise ApiFout('De restore-pagina van deze klant in Datto SaaS Protection is nog niet bekend. Plak hem eerst in het restorevenster.')
+    else:
+        url = _portal().get(it.get('restore') or 'bcdr') or PORTAL_STD['bcdr']
     from urllib.parse import quote
     url = url.replace('{serial}', quote(str(it.get('serial') or ''))).replace('{saas}', quote(str(it.get('saasId') or ''))).replace('{naam}', quote(naam))
     c.L(tekst + (f" Ticket {ticket.get('number') or ticket['id']}." if ticket else ''))

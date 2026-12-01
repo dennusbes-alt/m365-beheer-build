@@ -30,27 +30,27 @@ export async function restoreStarten(item) {
 const KOPIE = (t) => { navigator.clipboard?.writeText(String(t || '')).then(() => toast('Gekopieerd.', 'g')).catch(() => {}); };
 const STAPPEN = {
   saas: (it, scope) => [
-    'De Datto SaaS Protection-portal is geopend in je browser (log in als dat gevraagd wordt).',
-    `Kies de klant${it.customer ? ` (${it.customer})` : ''} en zoek ${it.address || it.name}.`,
+    `De restore-pagina van ${it.customer || 'de klant'} in Datto SaaS Protection is geopend in je browser (log in als dat gevraagd wordt).`,
+    `Zoek ${it.address || it.name}.`,
     `Kies de dienst: ${it.seatType === 'SharedMailbox' ? 'Exchange (gedeeld postvak)' : it.seatType === 'Site' || it.seatType === 'TeamSite' ? 'SharePoint' : it.seatType === 'Team' ? 'Teams' : scope === 'Hele OneDrive' ? 'OneDrive' : 'Exchange (mail) of OneDrive (bestanden)'}.`,
     'Kies het herstelpunt (datum en tijd van de back-up) en selecteer de mails, mappen of bestanden.',
     "Klik Restore: Datto zet het terug in een nieuwe map met datum ('Restored ...'), er wordt niets overschreven. Of Export om te downloaden.",
     'Controleer bij de gebruiker of alles terug is en boek daarna de tijd (timer loopt in het ticket).'],
   bcdr: (it, scope) => [
-    'De Datto-partnerportal (BCDR) is geopend in je browser.',
+    'De Datto-portal is geopend op de apparaatstatus (Device Status) in je browser.',
     `Zoek het toestel${it.serial ? ` met serienummer ${it.serial}` : ''} en open het (Device web UI via de portal).`,
     `Ga naar Restore en kies ${scope === 'Virtuele machine (instant)' ? 'Virtualization (lokaal of in de Datto Cloud)' : scope === 'Bare metal (hele computer)' ? 'Bare Metal Restore (opstart-USB)' : scope === 'Volledig volume' ? 'Volume Restore' : 'File Restore'} voor ${it.name}.`,
     'Kies het herstelpunt en klik Start Restore / Mount.',
     'Bestanden: open ze via de browser of de gedeelde map en zet ze terug. Daarna de restore in de portal weer opruimen (Remove/Unmount).',
     'Boek de tijd (de timer loopt in het ticket).'],
   dtc: (it) => [
-    'De Datto-portal is geopend in je browser.',
+    'De Datto-portal is geopend op de apparaatstatus (Device Status) in je browser.',
     `Zoek de computer ${it.name} (Endpoint Backup) en kies Restore.`,
     'Kies File Restore (bestanden en mappen) of Bare Metal (hele computer) en daarna het herstelpunt.',
     'Selecteer wat terug moet en start de restore; de bestanden komen terug op de computer of als download.',
     'Boek de tijd (de timer loopt in het ticket).'],
   unitrends: (it) => [
-    'UniView is geopend in je browser.',
+    'Het UniView-dashboard van Justdata is geopend in je browser (hier voer je de restore uit).',
     `Ga naar Assets en zoek ${it.name}.`,
     'Kies Recover > File-level (of Bare Metal / Instant Recovery voor een hele machine) en kies het herstelpunt.',
     'Selecteer de bestanden en kies terugzetten naar de oorspronkelijke plek of een andere map; volg de voortgang bij Recovery Operations.',
@@ -85,6 +85,16 @@ function RestoreStart({ item, close }) {
   const [kiezen, setKiezen] = useState(false);
   const [bedrijven, setBedrijven] = useState(null);
   const [bedrijf, setBedrijf] = useState(null);
+  const saas = item.restore === 'saas';
+  const [link, setLink] = useState(null);   // restore-pagina van deze klant (SaaS)
+  const [plak, setPlak] = useState('');
+  const [linkFout, setLinkFout] = useState('');
+  const [wijzig, setWijzig] = useState(false);
+  useEffect(() => { if (saas && item.saasId) api('bk.saas.link', { saasId: item.saasId }, { quiet: true }).then((r) => setLink(r.url || '')).catch(() => setLink('')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const linkBewaren = async () => {
+    setLinkFout('');
+    try { const r = await api('bk.saas.link', { saasId: item.saasId, url: plak.trim() }, { quiet: true }); setLink(r.url); setPlak(''); setWijzig(false); toast('Restore-pagina van deze klant bewaard (voor iedereen).', 'g'); } catch (e) { setLinkFout(e.message); }
+  };
   useEffect(() => {
     api('tl.actief', {}, { quiet: true }).then((r) => { if (r.ticket && r.ticket.soort !== 'taak') { setActief(r.ticket); setKeus('actief'); } }).catch(() => {});
     api('sd.bedrijven', { q: String(item.customer || '').split(/[ .]/)[0] }, { quiet: true }).then((r) => {
@@ -94,7 +104,7 @@ function RestoreStart({ item, close }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (kiezen) return <TicketKiezen titel="Restore koppelen aan ticket" uitleg="Op dit ticket komt een notitie en de tijd van de restore." close={(x) => { if (x) { setGekozen(x); setKeus('ander'); } setKiezen(false); }} />;
   const SC = item.restore === 'unitrends' ? ['Bestanden en mappen', 'Volledig volume', 'Instant Recovery (virtuele machine)', 'Bare metal (hele computer)'] : item.restore === 'saas' ? ['Bestanden of mails', 'Hele mailbox', 'Hele OneDrive', 'SharePoint-site of bibliotheek', 'Teams-gegevens'] : ['Bestanden en mappen', 'Volledig volume', 'Virtuele machine (instant)', 'Bare metal (hele computer)'];
-  const ok = (keus === 'actief' && actief) || (keus === 'ander' && gekozen) || (keus === 'nieuw' && bedrijf) || keus === 'geen';
+  const ok = ((keus === 'actief' && actief) || (keus === 'ander' && gekozen) || (keus === 'nieuw' && bedrijf) || keus === 'geen') && (!saas || (link && !wijzig));
   const opslaan = () => close({
     what: wat.trim(), scope,
     ...(keus === 'actief' ? { ticketId: actief.id, ticketNumber: actief.number, ticketTitle: actief.title } : {}),
@@ -118,7 +128,17 @@ function RestoreStart({ item, close }) {
         <label className="chk"><input type="radio" checked={keus === 'ander'} onChange={() => setKiezen(true)} /><span>Bestaand ticket{gekozen ? `: ${gekozen.number} ${gekozen.title}` : ' kiezen...'}</span></label>
         <label className="chk"><input type="radio" checked={keus === 'geen'} onChange={() => setKeus('geen')} /><span>Zonder ticket (alleen de portal openen)</span></label>
       </div>
-      <PortalAdres soort={item.restore || 'bcdr'} />
+      {saas ? (
+        <div style={{ marginTop: 10 }}>
+          {link && !wijzig && <div className="hint">Opent de restore-pagina van deze klant: <code>{link}</code> · <button type="button" className="linkknop" onClick={() => { setWijzig(true); setPlak(link); }}>wijzigen</button></div>}
+          {link === null && <div className="hint">Restore-pagina van deze klant opzoeken...</div>}
+          {(link === '' || wijzig) && <>
+            <Msg kind="warn">De restore-pagina van {item.customer || 'deze klant'} is nog niet bekend (Datto geeft die niet via de API; elke klant staat op een eigen server). Eenmalig: open de klant in de Datto SaaS Protection-portal, kopieer het adres uit de adresbalk (zoals <code>https://....backupify.com/{item.saasId || 'nummer'}/o365</code>) en plak het hier. Daarna opent de app voor iedereen direct deze pagina.</Msg>
+            <div className="btns"><input value={plak} onChange={(e) => setPlak(e.target.value)} placeholder={`https://....backupify.com/${item.saasId || ''}/o365`} style={{ flex: 1, minWidth: 320 }} />
+              <Btn s v="p" disabled={!plak.trim()} onClick={linkBewaren}>Bewaren</Btn>{wijzig && <Btn s onClick={() => { setWijzig(false); setLinkFout(''); }}>Annuleren</Btn>}</div>
+            {linkFout && <Msg kind="err">{linkFout}</Msg>}
+          </>}
+        </div>) : <PortalAdres soort={item.restore || 'bcdr'} />}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={opslaan}><History size={14} /> {keus === 'geen' ? 'Portal openen' : 'Restore starten'}</button></div>
     </>);
