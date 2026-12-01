@@ -8,6 +8,24 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { doorgeven } from './store.jsx';
 
+// Autotask-naam per Microsoft-tenant (klantkoppeling): zoeken op de Autotask-naam vindt ook een tenant die in Microsoft anders heet
+let atNamen = { t: 0, n: {}, p: null };
+export function vergeetAtNamen() { atNamen = { t: 0, n: {}, p: null }; }
+export function useAtNamen() {
+  const [n, setN] = useState(atNamen.n);
+  useEffect(() => {
+    let weg = false;
+    if (Date.now() - atNamen.t > 300000) {
+      atNamen.p = atNamen.p || api('at.klantnamen', {}, { quiet: true, nobusy: true, tenant: '' })
+        .then((r) => { atNamen = { t: Date.now(), n: r?.names || {}, p: null }; return atNamen.n; })
+        .catch(() => { atNamen.p = null; return atNamen.n; });
+      atNamen.p.then((x) => { if (!weg) setN(x); });
+    }
+    return () => { weg = true; };
+  }, []);
+  return n;
+}
+
 export const naarDatto = (naam) => {
   doorgeven.rmmZoek = String(naam || '');
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'apparaten' } }));

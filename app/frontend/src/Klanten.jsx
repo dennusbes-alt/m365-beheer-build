@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, ShieldPlus, Star, X } from 'lucide-react';
 import { act } from './api.js';
+import { useAtNamen } from './koppelingen.js';
 import { nieuweGdap, onboarding, Ontbrekend } from './GdapNieuw.jsx';
 import { Avatar, Btn, Chip, SearchBox, cx, datum } from './ui.jsx';
 
@@ -20,6 +21,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
   const [fav, setFav] = useState([]);
   const [recent, setRecent] = useState([]);
   const [kb, setKb] = useState(0);
+  const atNaam = useAtNamen();
   const [gen, setGen] = useState(0);   // Vernieuwen: ook de ontbrekende klanten opnieuw
   const lijstRef = useRef(null);
 
@@ -40,7 +42,8 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
 
   const lijst = useMemo(() => {
     const t = q.trim().toLowerCase();
-    let l = klanten.filter((k) => !t || k.name.toLowerCase().includes(t) || (k.domain || '').toLowerCase().includes(t) || k.id.toLowerCase().startsWith(t));
+    let l = klanten.filter((k) => !t || k.name.toLowerCase().includes(t) || (k.domain || '').toLowerCase().includes(t) || k.id.toLowerCase().startsWith(t)
+      || (atNaam[k.id] || '').toLowerCase().includes(t));   // ook op de naam in Autotask (klantkoppeling)
     if (filter === 'fav') l = l.filter((k) => favSet.has(k.id));
     if (filter === 'recent') l = recent.map((id) => l.find((k) => k.id === id)).filter(Boolean);
     if (filter === 'verloopt') l = l.filter((k) => k.days != null && k.days <= 30);
@@ -51,7 +54,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
       l = [...l].sort((a, b) => (b.own - a.own) || (favSet.has(b.id) - favSet.has(a.id)) || a.name.localeCompare(b.name, 'nl'));
     }
     return l;
-  }, [klanten, q, filter, favSet, recent]);
+  }, [klanten, q, filter, favSet, recent, atNaam]);
 
   useEffect(() => { setKb(0); }, [q, filter]);
   // Aangewezen klant (muis of pijltjestoetsen) na een korte pauze alvast stil openen: klikken gaat dan sneller
@@ -88,7 +91,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         <Avatar name={k.name} sq size={compact ? 36 : 42} />
         <div className="m">
           <b>{k.name}{k.own && <Chip k="mu"><Home size={11} />eigen tenant</Chip>}{k.id === huidig && <Chip k="g">huidige klant</Chip>}</b>
-          <small>{k.domain || k.id}</small>
+          <small>{k.domain || k.id}{atNaam[k.id] && atNaam[k.id].toLowerCase() !== k.name.toLowerCase() && <> · in Autotask: <b>{atNaam[k.id]}</b></>}</small>
         </div>
         <div className="meta">
           {k.access === false && k.pending && !k.fixable && (

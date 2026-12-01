@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, LayoutGrid, MonitorSmartphone, Search, Ticket, User, UsersRound } from 'lucide-react';
 import { act } from './api.js';
+import { useAtNamen } from './koppelingen.js';
 import { getUsers, openBedrijf, openTicket } from './store.jsx';
 
 // Zoekbalk bovenin: alles direct vinden. Schermen en klanten zoeken in het geheugen (meteen), gegevens van de open klant
@@ -19,6 +20,7 @@ const SOORT = {
 };
 
 export default function Zoeken({ schermen, functies = [], klanten, klant, justdata, onKlant, onOpen }) {
+  const atNaam = useAtNamen();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [actief, setActief] = useState(0);
@@ -74,8 +76,8 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
     if (f.length) uit.push(['Functies', f.map((x) => ({ key: 'f' + x.key, icon: x.icon || LayoutGrid, label: x.label, sub: x.sub, run: x.run }))]);
     const s = schermen.filter((x) => past(z, x.label, x.group) && !f.some((y) => y.label === x.label)).slice(0, MAX);
     if (s.length) uit.push(['Schermen', s.map((x) => ({ key: 's' + x.key, icon: x.icon || LayoutGrid, label: x.label, sub: x.group, run: x.run }))]);
-    const k = (klanten || []).filter((x) => past(z, x.name, x.domain, 'klant')).slice(0, MAX);
-    if (k.length) uit.push(['Klanten', k.map((x) => ({ key: 'k' + x.id, icon: Building2, label: x.name, sub: x.domain, run: () => onKlant(x) }))]);
+    const k = (klanten || []).filter((x) => past(z, x.name, x.domain, atNaam[x.id] || '', 'klant')).slice(0, MAX);
+    if (k.length) uit.push(['Klanten', k.map((x) => ({ key: 'k' + x.id, icon: Building2, label: x.name, sub: [x.domain, atNaam[x.id] && atNaam[x.id] !== x.name ? `Autotask: ${atNaam[x.id]}` : ''].filter(Boolean).join(' · '), run: () => onKlant(x) }))]);
     if (tid) {
       const naam = klant.tenant;
       const u = (data.users || []).filter((x) => past(z, x.name, x.upn, x.title, x.dept, SOORT.user)).slice(0, MAX);
@@ -95,7 +97,7 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
       if (m.length) uit.push(['Bedrijven', m.map(({ c, kl }) => ({ key: 'c' + c.id, icon: Building2, label: c.name, sub: kl ? 'Klantkaart (ook Microsoft 365)' : 'Klantkaart', run: () => openBedrijf(c.id) }))]);
     }
     return uit;
-  }, [q, schermen, functies, klanten, tid, data, at, justdata]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, schermen, functies, klanten, tid, data, at, justdata, atNaam]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const plat = groepen.flatMap(([, l]) => l).filter((x) => x.run);
   useEffect(() => { setActief(0); }, [q]);

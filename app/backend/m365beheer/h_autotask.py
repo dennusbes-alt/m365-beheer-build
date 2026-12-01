@@ -1246,6 +1246,16 @@ def at_bedrijven(c: Ctx, b: dict) -> dict:
     return {'companies': [{'id': x['id'], 'name': x.get('companyName', ''), 'web': x.get('webAddress') or ''} for x in r]}
 
 
+@api('at.klantnamen')
+def at_klantnamen(c: Ctx, b: dict) -> dict:
+    """{tid: Autotask-naam} uit de klantkoppeling: zoeken op de Autotask-naam vindt ook de Microsoft-klant (bijv. een handelsnaam
+    die in Microsoft anders heet). Alleen gekoppelde klanten."""
+    from .rechten import is_justdata
+    if not is_justdata(c.staat):
+        return {'names': {}}
+    return {'names': {t: str(k.get('name') or '') for t, k in _klanten().items() if k.get('name')}}
+
+
 @api('at.klant.set')
 def at_klant_set(c: Ctx, b: dict) -> dict:
     _zet_auth(c)

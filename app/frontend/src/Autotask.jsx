@@ -1,6 +1,7 @@
 // Autotask: ticketbalk (per klant), werklog en de instellingen (tabblad op het startscherm).
 import { useEffect, useRef, useState } from 'react';
 import { FolderKanban, Users, Building2, Check as CheckIcon, ChevronLeft, ChevronRight, Clock, Link2, ListChecks, RefreshCw, Search, Settings, SkipForward, Ticket, Trash2, User, UserPlus, UserX, Wand, X } from 'lucide-react';
+import { vergeetAtNamen } from './koppelingen.js';
 import { act, api } from './api.js';
 import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -348,6 +349,7 @@ function BedrijfKoppelen({ info, onGekoppeld, tid, tenantName, domain }) {
   };
   useEffect(() => { zoek(''); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const kies = async (b) => {
+    vergeetAtNamen();
     if (await act('at.klant.set', { tid: tid || info.tenantId, companyId: b.id, name: b.name, tenantName: tenantName || info.tenant }, { msg: 'Koppelen...' })) onGekoppeld({ companyId: b.id, name: b.name });
   };
   return (
@@ -510,7 +512,7 @@ export default function AutotaskInstellingen({ klanten }) {
               <tr key={x.id}><td><b>{x.name}</b><br /><small className="hint">{x.domain}</small></td>
                 <td>{gekoppeld[x.id] ? <Chip k="g">{gekoppeld[x.id].name}</Chip> : <Chip k="mu">niet gekoppeld</Chip>}</td>
                 <td><div className="btns"><Btn s onClick={() => koppelKlant(x)}>{gekoppeld[x.id] ? 'Wijzigen' : 'Koppelen'}</Btn>
-                  {gekoppeld[x.id] && <Btn s v="dl" icon={X} onClick={async () => { await act('at.klant.set', { tid: x.id, companyId: null }); laad(); }} title="Ontkoppelen" />}</div></td></tr>))}</tbody></table>
+                  {gekoppeld[x.id] && <Btn s v="dl" icon={X} onClick={async () => { await act('at.klant.set', { tid: x.id, companyId: null }); vergeetAtNamen(); laad(); }} title="Ontkoppelen" />}</div></td></tr>))}</tbody></table>
         </Card>
       )}
 
