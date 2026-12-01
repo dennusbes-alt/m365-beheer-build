@@ -18,7 +18,7 @@ verborgen += collect_submodules('keyring.backends') + (collect_submodules('win32
 a = Analysis(
     ['backend/run.py'],
     pathex=['backend'],
-    datas=[('frontend/dist', 'web'), ('backend/m365beheer/rapport', 'm365beheer/rapport'), ('server/datto/Justdata-console.ps1', 'm365beheer/datto'), ('backend/m365beheer/console/verkenner.ps1', 'm365beheer/console'), ('backend/m365beheer/console/rdp.ps1', 'm365beheer/console')],
+    datas=[('frontend/dist', 'web'), ('backend/m365beheer/rapport', 'm365beheer/rapport'), ('server/datto/Justdata-console.ps1', 'm365beheer/datto'), ('backend/m365beheer/console/verkenner.ps1', 'm365beheer/console'), ('backend/m365beheer/console/rdp.ps1', 'm365beheer/console'), ('assets/icoon.ico', 'm365beheer/console')],
     hiddenimports=verborgen,
     excludes=['tkinter', 'pydoc', 'lib2to3', 'xmlrpc', 'm365beheer.mock'],
     noarchive=False,

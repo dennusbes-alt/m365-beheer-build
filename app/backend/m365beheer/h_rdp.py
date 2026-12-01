@@ -249,7 +249,8 @@ def con_rdp_start(c: Ctx, b: dict) -> dict:
     try:
         if os.name == 'nt' and b.get('app') != 'windows':
             ps = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-            cmd = [ps, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', str(_map() / 'rdp.ps1'), '-poort', str(poort), '-naam', naam, '-klembord', '1' if klem else '0', '-vol', '1' if vol else '0']
+            cmd = [ps, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', str(_map() / 'rdp.ps1'), '-poort', str(poort), '-naam', naam, '-klembord', '1' if klem else '0', '-vol', '1' if vol else '0',
+                   '-ikoon', str(_map() / 'icoon.ico' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'assets' / 'icoon.ico')]
             r['proc'] = subprocess.Popen(cmd + (['-gebruiker', user] if user else []), creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             regels = [f'full address:s:127.0.0.1:{poort}', 'prompt for credentials:i:1', 'authentication level:i:0', 'enablecredsspsupport:i:1', f'redirectclipboard:i:{int(klem)}', 'redirectprinters:i:0', 'drivestoredirect:s:', 'audiomode:i:2',
@@ -276,6 +277,19 @@ def con_rdp_stand(c: Ctx, b: dict) -> dict:
     s['gezien'] = time.time()
     r = (s.get('best') or {}).get('rdp')
     return {'open': bool(r and not r['stop']), 'verbonden': bool(r and r['verb'] > 0), 'in': r['in'] if r else 0, 'uit': r['uit'] if r else 0, 'fout': r['fout'] if r else '', 'mac': sys.platform == 'darwin'}
+
+
+@api('con.rdp.tonen')
+def con_rdp_tonen(c: Ctx, b: dict) -> dict:
+    """{id}: het RDP-venster terughalen (geminimaliseerd, achter andere vensters of buiten beeld)."""
+    s = H._sessie(c, b)
+    r = (s.get('best') or {}).get('rdp')
+    if not r or r['stop'] or r['proc'] is None:
+        raise ApiFout('Er is geen extern bureaublad open.')
+    from . import venster_win
+    if not venster_win.proces_tonen(r['proc'].pid):
+        raise ApiFout('Het RDP-venster is nog aan het openen. Probeer het zo nog eens.')
+    return {}
 
 
 @api('con.rdp.stop')

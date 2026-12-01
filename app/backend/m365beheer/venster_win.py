@@ -66,6 +66,38 @@ def naar_voren(titel: str) -> None:
         log.info('Venster naar voren: %s', e)
 
 
+def proces_tonen(pid: int, titel: str = '') -> bool:
+    """Venster van een ander proces (bijv. extern bureaublad) terughalen: herstellen, op een scherm zetten en naar voren."""
+    gevonden: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def per(hwnd, _):
+        p = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == pid and _user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(300)
+            _user32.InternalGetWindowText(hwnd, buf, 300)   # stuurt geen bericht: nooit wachten op een bezig venster
+            if buf.value and (not titel or titel in buf.value):
+                gevonden.append(hwnd)
+        return True
+    _user32.EnumWindows(per, 0)
+    for h in gevonden[:1]:
+        if _user32.IsIconic(h):
+            _user32.ShowWindowAsync(h, 9)
+        r = wintypes.RECT()
+        _user32.GetWindowRect(h, ctypes.byref(r))
+        balk = wintypes.RECT(r.left + 60, r.top + 4, r.right - 60, r.top + 40)   # de balk moet te pakken zijn
+        _user32.MonitorFromRect.restype = ctypes.c_void_p
+        if not _user32.IsIconic(h) and not _user32.MonitorFromRect(ctypes.byref(balk), 0):
+            _user32.SetWindowPos(wintypes.HWND(h), wintypes.HWND(0), 80, 60, 0, 0, 0x4001 | 0x0004)   # NOSIZE | ASYNC | NOZORDER
+        _user32.keybd_event(0xE8, 0, 0, 0)
+        _user32.keybd_event(0xE8, 0, 2, 0)
+        for waar in (-1, -2):   # even bovenop, daarna gewoon
+            _user32.SetWindowPos(wintypes.HWND(h), wintypes.HWND(waar), 0, 0, 0, 0, 0x4003)
+        _user32.SetForegroundWindow(h)
+    return bool(gevonden)
+
+
 class _WP(ctypes.Structure):
     _fields_ = [('length', wintypes.UINT), ('flags', wintypes.UINT), ('showCmd', wintypes.UINT), ('ptMin', wintypes.POINT),
                 ('ptMax', wintypes.POINT), ('rc', wintypes.RECT)]

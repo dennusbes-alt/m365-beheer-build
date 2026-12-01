@@ -1,6 +1,6 @@
 # Justdata extern bureaublad (Windows): venster in huisstijl rond het RDP-onderdeel van Windows. Eigen proces: de app (en Windows Verkenner)
 # wachten er nooit op. Verbindt alleen met de lokale tunnel van de app. Windows vraagt zelf om de inloggegevens; de app ziet ze niet.
-param([int]$poort, [string]$naam, [string]$gebruiker, [string]$klembord = '1', [string]$vol = '0')
+param([int]$poort, [string]$naam, [string]$gebruiker, [string]$klembord = '1', [string]$vol = '0', [string]$ikoon = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, Microsoft.CSharp, System.Core -TypeDefinition @'
@@ -8,7 +8,8 @@ using System; using System.Drawing; using System.Runtime.InteropServices; using 
 public class RdpAx : AxHost { public RdpAx() : base("a0c63c30-f08d-4ab4-907c-34905d770c7d") { } public object O { get { return GetOcx(); } } }
 public class RdpVenster : Form {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    public static void Dpi() { SetProcessDPIAware(); }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+    public static void Dpi() { SetCurrentProcessExplicitAppUserModelID("Justdata.ExternBureaublad"); SetProcessDPIAware(); }
     RdpAx ax = new RdpAx(); Panel kop = new Panel(), vak = new Panel(); Label stand = new Label(), naamL = new Label(); Timer t = new Timer(), maat = new Timer();
     int poort; string gebruiker; bool klem, was, vol, beginVol; FormWindowState vs; FormBorderStyle vb; int b0, h0; string laatste = "";
     Button Knop(string x, int w, EventHandler h) { var k = new Button { Text = x, Width = w, Height = 32, Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(0, 63, 107), Font = new Font("Segoe UI", 9f, FontStyle.Bold), TabStop = false }; k.FlatAppearance.BorderSize = 0; k.Click += h; return k; }
@@ -19,7 +20,7 @@ public class RdpVenster : Form {
         naamL.Text = n; naamL.AutoSize = true; naamL.Dock = DockStyle.Left; naamL.ForeColor = Color.White; naamL.Font = new Font("Segoe UI", 13f, FontStyle.Bold); naamL.Padding = new Padding(0, 2, 14, 0);
         stand.AutoSize = true; stand.Dock = DockStyle.Left; stand.ForeColor = Color.FromArgb(214, 240, 252); stand.Font = new Font("Segoe UI", 9.5f); stand.Padding = new Padding(0, 8, 0, 0); stand.Text = "verbinden...";
         kop.Controls.Add(stand); kop.Controls.Add(naamL);
-        kop.Controls.Add(Knop("Ctrl+Alt+Del", 110, (a, e) => { try { ax.Focus(); SendKeys.Send("^%{END}"); } catch { } })); kop.Controls.Add(Knop("Opnieuw", 90, (a, e) => Verbind())); kop.Controls.Add(Knop("Volledig scherm", 130, (a, e) => Vol(!vol))); kop.Controls.Add(Knop("Sluiten", 90, (a, e) => Close()));
+        kop.Controls.Add(Knop("Ctrl+Alt+Del", 110, (a, e) => { try { ax.Focus(); SendKeys.Send("^%{END}"); } catch { } })); kop.Controls.Add(Knop("Opnieuw", 90, (a, e) => Verbind())); kop.Controls.Add(Knop("Volledig scherm", 130, (a, e) => Vol(!vol))); kop.Controls.Add(Knop("Minimaliseren", 115, (a, e) => WindowState = FormWindowState.Minimized)); kop.Controls.Add(Knop("Sluiten", 90, (a, e) => Close()));
         vak.Dock = DockStyle.Fill; ((System.ComponentModel.ISupportInitialize)ax).BeginInit(); ax.Dock = DockStyle.Fill; vak.Controls.Add(ax); Controls.Add(vak); Controls.Add(kop); ((System.ComponentModel.ISupportInitialize)ax).EndInit();
         Shown += (a, e) => { if (beginVol) Vol(true); Verbind(); }; t.Interval = 500; t.Tick += (a, e) => Tik(); t.Start(); maat.Interval = 700; maat.Tick += (a, e) => { maat.Stop(); Maat(); };
         vak.Resize += (a, e) => { maat.Stop(); maat.Start(); }; FormClosing += (a, e) => { t.Stop(); try { dynamic o = ax.O; if ((int)o.Connected != 0) o.Disconnect(); } catch { } };
@@ -36,4 +37,6 @@ public class RdpVenster : Form {
 '@
 [RdpVenster]::Dpi()
 [System.Windows.Forms.Application]::EnableVisualStyles()
-[System.Windows.Forms.Application]::Run((New-Object RdpVenster ($poort, $naam, $gebruiker, ($klembord -eq '1'), ($vol -eq '1'))))
+$v = New-Object RdpVenster ($poort, $naam, $gebruiker, ($klembord -eq '1'), ($vol -eq '1'))
+if ($ikoon -and (Test-Path -LiteralPath $ikoon)) { $v.Icon = New-Object System.Drawing.Icon $ikoon }
+[System.Windows.Forms.Application]::Run($v)

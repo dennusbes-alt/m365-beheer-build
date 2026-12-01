@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, ExternalLink, LayoutGrid, MonitorSmartphone, Search, Ticket, User, UsersRound } from 'lucide-react';
+import { Building2, LayoutGrid, MonitorSmartphone, Search, Ticket, User, UsersRound } from 'lucide-react';
 import { act } from './api.js';
-import { getUsers } from './store.jsx';
+import { getUsers, openBedrijf, openTicket } from './store.jsx';
 
 // Zoekbalk bovenin: alles direct vinden. Schermen en klanten zoeken in het geheugen (meteen), gegevens van de open klant
 // komen uit de bestaande caches (gebruikers, groepen, apparaten), Autotask-tickets en -bedrijven via sd.zoek (na even wachten).
@@ -86,14 +86,13 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
       if (d.length) uit.push([`Apparaten bij ${naam}`, d.map((x) => ({ key: 'd' + x.id, icon: MonitorSmartphone, label: x.name, sub: [x.user || x.upn, x.serial].filter(Boolean).join(' · '), run: () => onOpen('apparaten', { soort: 'device', id: x.id, q: x.name }) }))]);
     }
     if (justdata && at.tickets.length) {
-      uit.push(['Tickets in Autotask', at.tickets.map((x) => ({ key: 't' + x.id, icon: Ticket, label: `${x.number} ${x.title}`, sub: [x.company, x.status].filter(Boolean).join(' · '), ext: true,
-        run: () => x.url && act('open.url', { url: x.url }, { nobusy: true, quiet: true }) }))]);
+      uit.push(['Tickets', at.tickets.map((x) => ({ key: 't' + x.id, icon: Ticket, label: `${x.number} ${x.title}`, sub: [x.company, x.status].filter(Boolean).join(' · '), run: () => openTicket(x.id) }))]);   // altijd in de app, nooit naar Autotask
     }
     if (justdata && at.companies.length) {
       // Autotask-bedrijf dat ook een Microsoft-klant is: die openen; anders alleen tonen
       const extra = at.companies.filter((c) => !k.some((x) => bedrijf(x.name) === bedrijf(c.name)));
       const m = extra.map((c) => ({ c, kl: (klanten || []).find((x) => bedrijf(x.name) === bedrijf(c.name)) }));
-      if (m.length) uit.push(['Bedrijven in Autotask', m.map(({ c, kl }) => ({ key: 'c' + c.id, icon: Building2, label: c.name, sub: kl ? 'Klant openen' : 'Geen Microsoft 365-koppeling', run: kl ? () => onKlant(kl) : null }))]);
+      if (m.length) uit.push(['Bedrijven', m.map(({ c, kl }) => ({ key: 'c' + c.id, icon: Building2, label: c.name, sub: kl ? 'Klantkaart (ook Microsoft 365)' : 'Klantkaart', run: () => openBedrijf(c.id) }))]);
     }
     return uit;
   }, [q, schermen, functies, klanten, tid, data, at, justdata]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -128,7 +127,6 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
                     onMouseEnter={() => i >= 0 && setActief(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => kies(x)}>
                     <I size={16} style={{ flex: 'none' }} />
                     <span className="gz-t"><b>{x.label}</b>{x.sub && <small>{x.sub}</small>}</span>
-                    {x.ext && <ExternalLink size={13} style={{ flex: 'none', opacity: 0.6 }} />}
                   </button>
                 );
               })}
