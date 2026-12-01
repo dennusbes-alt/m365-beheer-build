@@ -397,8 +397,8 @@ def niveau_rollen(at) -> dict:
         return item[1]
     from .h_prijzen import _rollen_l1_l2
     r = _rollen_l1_l2(at)
-    if not (r.get('l1') and r.get('l2')):
-        r = {**_niveau_uit_groepen(at, r), **{k: v for k, v in r.items() if v}}
+    # Geen afleiden uit de groepen (zelftest 01-12-2026): bij Justdata zijn de servicedeskrollen per persoon (ook op gedeelde
+    # resources: de rol bepaalt wie het werk deed), dus een 'meest voorkomende rol' is de rol van één collega.
     _NIV['rollen'] = (time.time(), r)
     return r
 
@@ -465,16 +465,15 @@ def niveau_kies(at, ik: dict, niveau) -> tuple:
     info = mijn_niveau(at, ik)
     gekozen = niveau in ('l1', 'l2')
     if not gekozen:
-        niveau = 'l2' if info['l2'] else 'l1'
-    elif niveau == 'l2' and not info['l2']:
-        niveau, gekozen = 'l1', False
-    try:
-        rol = _niveau_rol(at, ik, niveau)
-    except ApiFout:
-        if gekozen:
-            raise
-        rol = None
-    return niveau, rol, gekozen
+        # standaard: de eigen rol van de medewerker (bij Justdata per persoon: wie het werk deed + het tarief van die rol)
+        return ('l2' if info['l2'] else 'l1'), None, False
+    if niveau == 'l2':
+        # Level 2 = de eigen rol, tenzij er echt een rol Level 2 bestaat; een Level 1-medewerker boekt nooit als Level 2
+        if not info['l2']:
+            return 'l1', None, False
+        rol = (niveau_rollen(at).get('l2') or {}).get('id')
+        return 'l2', rol, bool(rol)
+    return 'l1', _niveau_rol(at, ik, 'l1'), True
 
 
 def _niveau_rol(at, ik: dict, niveau) -> int | None:

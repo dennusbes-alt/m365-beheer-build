@@ -69,6 +69,7 @@ def _stap(res: list, groep: str, naam: str, fn) -> object:
 
 
 INFO: dict = {}
+HERSTEL_AAN = False   # rollen/tarieven rechtzetten: pas na een besluit over de tariefinrichting in Autotask (rollen zijn per persoon)
 DIAG_VELDEN = ('ContractServices', 'ContractServiceBundles', 'ContractServiceAdjustments', 'ContractServiceBundleAdjustments', 'TimeEntries', 'TicketSecondaryResources')
 
 
@@ -250,10 +251,7 @@ def _autotask_schrijf(res: list) -> None:
     if open_ is not None:
         _stap(res, G, 'Testticket even open (voor tijd)', lambda: at.req('PATCH', 'Tickets', {'id': tid, 'status': open_}) and 'ok')
     info = A.mijn_niveau(at, ik)
-    if info['l2']:
-        _stap(res, G, 'Tijd boeken als Level 2 (standaard)', tijd(None, l2))
-    else:
-        _stap(res, G, 'Tijd boeken als Level 1 (standaard)', tijd(None, l1))
+    _stap(res, G, 'Tijd boeken (standaard: eigen rol)', tijd(None, ik['role']))
     if info['l2']:
         _stap(res, G, 'Tijd boeken als Level 1 (gekozen)', tijd('l1', l1))
 
@@ -341,7 +339,8 @@ def draai(staat, schrijf: bool = False) -> dict:
             _stap(res, 'Autotask (lezen)', 'Verbinding', lambda: 'ok' if __import__('m365beheer.h_autotask', fromlist=['_at'])._at() else '')
             _autotask_lees(res)
             if schrijf:
-                _herstel(res)
+                if HERSTEL_AAN:
+                    _herstel(res)
                 _autotask_schrijf(res)
             _anderen(res)
     finally:
