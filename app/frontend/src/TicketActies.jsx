@@ -172,7 +172,7 @@ function UitDienstVenster({ t, omg, close }) {
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.server} onChange={(x) => setDoen({ ...doen, server: x })}><b><Server size={14} /> Serveraccount uitschakelen</b><div className="hint" style={{ margin: 0 }}>AD-account op {cfg.dc || 'de domeincontroller'} uitschakelen via Datto RMM (niet verwijderen, dus terug te draaien), met een willekeurig nieuw wachtwoord.</div></Check>
         {doen.server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px', alignItems: 'flex-end' }}>
-          <div><label className="f">Gebruiker op de server</label><AdKiezer companyId={t.companyId} value={srv.sam} naam={naam}
+          <div style={{ flex: '0 0 auto' }}><label className="f">Gebruiker op de server</label><AdKiezer companyId={t.companyId} value={srv.sam} naam={naam}
             onChange={(x, u) => { setSrv({ ...srv, sam: x, hand: true }); if (u && !v.email && u.upn) setV((o) => ({ ...o, email: u.upn })); }}
             onAuto={(u) => { if (!srv.hand) setSrv((o) => ({ ...o, sam: u.sam })); if (u.upn) setV((o) => (o.email ? o : { ...o, email: u.upn })); }} /></div>
           <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
@@ -271,9 +271,9 @@ function NieuweGebruiker({ t, omg, opts, close }) {
               {heeftServer ? <> op {cfg.dc}{cfg.domain ? ` (${cfg.domain})` : ''}{cfg.auto ? <span className="hint" style={{ margin: 0 }}> · automatisch herkend in Datto ({cfg.reason})</span> : null}</> : null}</Check>
             {!heeftServer && <div className="hint" style={{ margin: '2px 0 0' }}>Voor deze klant is geen domeincontroller ingesteld (geen serveromgeving, of nog niet ingericht: ticketvenster &gt; Klantomgeving &gt; Nu instellen).</div>}
             {server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-              <div><label className="f">Kopie van (bestaande collega)</label><AdKiezer companyId={t.companyId} value={srv.template} onChange={(x) => setSrv({ ...srv, template: x })} placeholder="Kies een collega met dezelfde rechten" width={260} /></div>
-              <div><label className="f">Nieuwe gebruikersnaam</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.slice(0, 20), samHand: true })} style={{ width: 180 }} /></div>
-              <div><label className="f">Tijdelijk wachtwoord</label><div className="btns" style={{ margin: 0 }}><input value={srv.pw} onChange={(e) => setSrv({ ...srv, pw: e.target.value })} style={{ width: 170, fontFamily: 'monospace' }} />
+              <div style={{ flex: '0 0 auto' }}><label className="f">Kopie van (bestaande collega)</label><AdKiezer companyId={t.companyId} value={srv.template} onChange={(x) => setSrv({ ...srv, template: x })} placeholder="Kies een collega met dezelfde rechten" width={260} /></div>
+              <div style={{ flex: '0 0 auto' }}><label className="f">Nieuwe gebruikersnaam</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.slice(0, 20), samHand: true })} style={{ width: 180 }} /></div>
+              <div style={{ flex: '0 0 auto' }}><label className="f">Tijdelijk wachtwoord</label><div className="btns" style={{ margin: 0 }}><input value={srv.pw} onChange={(e) => setSrv({ ...srv, pw: e.target.value })} style={{ width: 170, fontFamily: 'monospace' }} />
                 <Btn s icon={RefreshCw} onClick={() => setSrv({ ...srv, pw: genPw() })} title="Nieuw wachtwoord" /></div></div>
             </div>}
             {server && <div className="hint">Een kopie zoals in Active Directory: zelfde OU, groepen, afdeling, aanmeldscript en basismap. UPN: {srv.sam || '...'}@{cfg.domain || '(domein van de server)'}.</div>}
