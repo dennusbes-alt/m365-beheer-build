@@ -226,6 +226,7 @@ def contracten_rechtzetten(at, toepassen: bool, dagen: int = 120) -> list[str]:
     regels = []
     tickets = at.query('Tickets', [{'op': 'notExist', 'field': 'contractID'}, {'op': 'in', 'field': 'companyID', 'value': list(std)[:500]}],
                        ['id', 'ticketNumber', 'companyID', 'status'], 5000, 10000)
+    zonder = {t['id'] for t in tickets}   # alleen tijd op deze tickets is 'vergeten'; zonder contract op een ticket MET contract = bewust buiten contract
     for t in tickets:
         if str(t.get('status')) in {str(x) for x in klaar}:
             continue
@@ -245,7 +246,7 @@ def contracten_rechtzetten(at, toepassen: bool, dagen: int = 120) -> list[str]:
         for x in tijd:
             t = tk.get(x['ticketID']) or {}
             c = std.get(t.get('companyID'))
-            if not c or x['id'] in geboekt:
+            if not c or x['id'] in geboekt or x['ticketID'] not in zonder:
                 continue
             if toepassen:
                 try:
@@ -255,4 +256,15 @@ def contracten_rechtzetten(at, toepassen: bool, dagen: int = 120) -> list[str]:
                     continue
             regels.append(f"tijdregel {x['id']} ({t.get('ticketNumber')}): {c['name']}")
     return regels
+
+
+def buiten_contract_klaar(at, entry_id: int) -> None:
+    """Buiten het contract (keuze Justdata): de tijdregel heeft GEEN contract (Autotask factureert hem dan tegen het tarief van de rol).
+    Vult Autotask zelf het contract van het ticket in, dan wordt het leeggemaakt en gecontroleerd."""
+    e = (at.req('GET', f'TimeEntries/{int(entry_id)}') or {}).get('item') or {}
+    if e.get('contractID'):
+        at.req('PATCH', 'TimeEntries', {'id': int(entry_id), 'contractID': None})
+        e = (at.req('GET', f'TimeEntries/{int(entry_id)}') or {}).get('item') or {}
+        if e.get('contractID'):
+            raise ApiFout('Autotask zet het contract van het ticket op deze tijdregel; buiten het contract boeken lukt zo niet.')
 

@@ -383,9 +383,9 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             niv = x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None
             if x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
                 A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, int(x['minutes']),
-                             tekst[:31000], inst, start=x['_start'], niveau=niv)
+                             tekst[:31000], inst, start=x['_start'], niveau=niv, buiten=bool(x.get('outside')))
             else:
-                _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv)
+                _handmatig(at, t, ik, int(x['minutes']), tekst, inst, niv, buiten=bool(x.get('outside')))
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
             return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end']}
         except ApiFout as e:
@@ -418,12 +418,12 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
     if start is not None:   # losse tijdregel op die datum; een lopende registratie (vandaag) blijft gewoon doorlopen
         A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
-                     tekst[:31000], inst, start=start, niveau=niv)
+                     tekst[:31000], inst, start=start, niveau=niv, buiten=bool(b.get('outside')))
         samen = 0
     else:
-        samen = _handmatig(at, t, ik, minuten, tekst, inst, niv)
+        samen = _handmatig(at, t, ik, minuten, tekst, inst, niv, buiten=bool(b.get('outside')))
     wanneer = f" op {start.astimezone().strftime('%d-%m-%Y %H:%M')}" if start is not None else ''
-    gedaan = [f'{minuten} minuten geboekt{wanneer}' + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
+    gedaan = [f'{minuten} minuten geboekt{wanneer}' + (' buiten het contract (wordt gefactureerd)' if b.get('outside') else '') + (' als Level 1' if niv == 'l1' else ' als Level 2' if niv == 'l2' else '') + (f' (inclusief de lopende registratie van {samen} min)' if samen else '')]
     if b.get('klok') or start is None:   # geboekt: de timer van dit ticket begint opnieuw
         from .h_ticketlog import klok_reset
         klok_reset('ticket', t['id'])
@@ -458,7 +458,7 @@ def _start_lokaal(waarde, minuten: int):
     return s
 
 
-def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None) -> int:
+def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, niveau: str | None = None, buiten: bool = False) -> int:
     """Handmatige tijdregel. Loopt er een ticketregistratie (acties in de app), dan wordt die opgenomen: één tijdregel vanaf het
     begin van de sessie, met jouw omschrijving + de acties. Nooit dubbel. Geeft de minuten van de opgenomen sessie terug (0 = geen)."""
     from . import h_autotask as A
@@ -476,7 +476,7 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, nive
         from .h_ticketlog import _NIVEAU_KEUZE
         niveau = _NIVEAU_KEUZE.get(str(int(t['id'])))
     A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,
-                 tekst[:31000], inst, start=start, niveau=niveau)
+                 tekst[:31000], inst, start=start, niveau=niveau, buiten=buiten)
     from .h_ticketlog import klok_reset
     klok_reset('ticket', t['id'])   # geboekt: de timer van dit ticket begint opnieuw
     return int(s['minutes']) if s and s.get('start') else 0

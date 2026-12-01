@@ -260,11 +260,16 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         try:
             from .h_tarieven import contract_voor_ticket
             cid_ = contract_voor_ticket(at, int(b['refId']))
-            if cid_:
+            if b.get('outside'):
+                body['contractID'] = None
+            elif cid_:
                 body['contractID'] = cid_
         except ApiFout as e:
             log.info('Contract voor tijdregel (timesheet): %s', e)
     r = A.tijd_post(at, body, None, niet)
+    if soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
+        from .h_tarieven import buiten_contract_klaar
+        buiten_contract_klaar(at, int(r['itemId']))
     _wis(ik['id'])
     if soort in ('ticket', 'taak') and b.get('klok'):   # geboekt vanuit de timer: die begint opnieuw
         from .h_ticketlog import klok_reset

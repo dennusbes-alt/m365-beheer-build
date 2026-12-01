@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
-import { NiveauKeuze } from './Niveau.jsx';
+import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
@@ -56,7 +56,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -72,7 +72,7 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
       }
       if (modus === 'afronden') {
-        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
+        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
         if (r && !r.failed) klokGeboekt('ticket', t.id);
         if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
@@ -80,7 +80,7 @@ export function Invoer({ d, t, klaar, acties }) {
     if (!r) return;
     if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '', eerder: false }));
+    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '', eerder: false, outside: false }));
     klaar();
   };
   const knop = { notitie: 'Notitie toevoegen', tijd: 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
@@ -101,6 +101,7 @@ export function Invoer({ d, t, klaar, acties }) {
           <Wanneer x={x} zet={zet} />
           {d.session && !x.eerder && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
           <NiveauKeuze value={x.niveau || d.session?.niveau || ''} onChange={(v) => zet('niveau', v)} compact />
+          <BuitenContract value={!!x.outside} onChange={(v) => zet('outside', v)} compact />
         </>}
         {modus === 'tijd' && <>
           <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={!!x.note} onChange={(e) => zet('note', e.target.checked)} /><span>ook als notitie</span></label>

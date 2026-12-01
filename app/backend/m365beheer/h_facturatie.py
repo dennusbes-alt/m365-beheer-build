@@ -207,8 +207,10 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         t = r['tickets'].get(x.get('ticketID'))
         taak0 = r['taken'].get(x.get('taskID'))
         proj0 = r['projecten'].get((taak0 or {}).get('projectID'))
-        # tijdregel zonder contract: dan het contract van het ticket of van het project
-        cid_con = x.get('contractID') or (t or {}).get('contractID') or (proj0 or {}).get('contractID')
+        # tijdregel zonder contract: dan het contract van het ticket of van het project; maar een tijdregel zonder contract op een ticket
+        # met een Full Service-contract is bewust 'buiten het contract' geboekt: factureren tegen het tarief per rol
+        buiten = not x.get('contractID') and t and t.get('contractID')
+        cid_con = None if buiten else (x.get('contractID') or (t or {}).get('contractID') or (proj0 or {}).get('contractID'))
         con = r['contracten'].get(cid_con)
         if cid_con and (not con or con.get('contractType') not in r['tm']):
             continue   # Full Service (of ander/onbekend contract): uren vallen binnen het contract, nooit factureren
@@ -218,8 +220,8 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         cid = (t or {}).get('companyID') or (proj or {}).get('companyID')
         if not cid:
             continue
-        if not cid_con and t and cid in (r.get('gedekt') or set()):
-            continue   # ticket zonder contract bij een Full Service-klant: valt onder het contract, nooit factureren
+        if not x.get('contractID') and t and not t.get('contractID') and cid in (r.get('gedekt') or set()):
+            continue   # hele ticket zonder contract bij een Full Service-klant (vergeten): valt onder het contract, nooit factureren
         uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
         notities = re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500]
         ak = st['afgekeurd'].get(str(x['id']))

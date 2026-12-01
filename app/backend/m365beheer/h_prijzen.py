@@ -555,13 +555,15 @@ def tarieven_op_contract(at, cid: int, fouten: list | None = None) -> None:
         log.info('Tarieven op contract %s: %s', cid, e)
 
 
-def tm_contract(at, company: int, klant: str) -> int:
-    """Nieuw Time & Materials-contract (standaardcontract) met de tarieven Level 1 / Level 2, voor een klant zonder contract."""
+def tm_contract(at, company: int, klant: str, standaard: bool = True) -> int:
+    """Nieuw Time & Materials-contract met de tarieven per rol. standaard=True: het standaardcontract (klant zonder contract);
+    False: naast Full Service, voor werk buiten het contract (h_tarieven.buiten_contract)."""
     from .h_contracten import _post_kind
     from .h_sdniveau import inrichting
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, 12, True, 0,
-                   'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')
+    tm = _contract(at, company, f'Time & Materials - {klant}'.strip(' -'), 'tm', start, 12, standaard, 0,
+                   'Ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief per rol (Level 1 / Level 2).' if standaard else
+                   'Werk buiten het Full Service-contract (uurtje factuurtje), tarief per rol (Level 1 / Level 2).')
     tarieven_op_contract(at, tm)
     log.info('Time & Materials-contract aangemaakt voor %s', klant)
     return tm

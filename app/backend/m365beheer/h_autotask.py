@@ -631,7 +631,7 @@ def _iso(d: datetime) -> str:
 
 
 def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting: str, inst: dict, billing=None,
-               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None) -> dict:
+               bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None, buiten: bool = False) -> dict:
     """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
     niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = het standaardniveau van de medewerker
     (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
@@ -642,8 +642,9 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     if bestaand and bestaand.get('id'):
         start = datetime.fromisoformat(bestaand['start'])
         try:
+            extra_ = {'contractID': None} if buiten and ticket.get('soort') != 'taak' else {}
             at.req('PATCH', 'TimeEntries', {'id': bestaand['id'], 'endDateTime': _iso(start + timedelta(minutes=minuten)),
-                                             'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000], **({'roleID': rol} if rol else {})})
+                                             'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000], **({'roleID': rol} if rol else {}), **extra_})
             return {**bestaand, 'niveau': niveau}
         except ApiFout as e:
             log.info('Tijdregel bijwerken niet gelukt (%s), nieuwe tijdregel', e)
@@ -657,8 +658,10 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     if ticket.get('soort') != 'taak':
         try:
             from .h_tarieven import contract_voor_ticket
-            cid_ = contract_voor_ticket(at, int(ticket['id']), ticket)
-            if cid_:
+            cid_ = contract_voor_ticket(at, int(ticket['id']), ticket)   # het ticket staat altijd op zijn contract
+            if buiten:
+                body['contractID'] = None   # buiten het contract: tijdregel zonder contract = gefactureerd tegen het roltarief
+            elif cid_:
                 body['contractID'] = cid_
         except ApiFout as e:
             log.info('Contract voor tijdregel op ticket %s: %s', ticket.get('id'), e)
@@ -676,7 +679,11 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
             raise
     else:
         r = tijd_post(at, body, ticket, niet)
-    return {'id': r.get('itemId') if isinstance(r, dict) else None, 'start': start.isoformat(), 'niveau': niveau}
+    nieuw_id = r.get('itemId') if isinstance(r, dict) else None
+    if buiten and nieuw_id and ticket.get('soort') != 'taak':
+        from .h_tarieven import buiten_contract_klaar
+        buiten_contract_klaar(at, int(nieuw_id))
+    return {'id': nieuw_id, 'start': start.isoformat(), 'niveau': niveau}
 
 
 _NIV_UIT: dict = {}

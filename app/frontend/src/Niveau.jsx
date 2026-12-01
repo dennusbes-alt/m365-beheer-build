@@ -41,3 +41,15 @@ export function NiveauKeuze({ value, onChange, compact = false, uitleg = true })
       {uitleg && !n.canL1 && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}>(rol {n.l1} ontbreekt bij jou in Autotask)</span>}
     </span>);
 }
+
+// Buiten het contract (v2.79.4): bij een Full Service-klant valt tijd onder het contract (niet gefactureerd). Valt dit werk buiten de
+// contractafspraken, vink dit aan: de tijdregel krijgt in Autotask GEEN contract en wordt gefactureerd tegen het tarief van de rol
+// (Level 1 EUR 75 / Level 2 EUR 127,50); het ticket blijft op zijn contract.
+export function BuitenContract({ value, onChange, compact = false }) {
+  return (
+    <label className={`chk buitencontract${value ? ' aan' : ''}`} style={{ margin: compact ? 0 : '8px 0 0' }}
+      title="Alleen voor werk dat buiten de contractafspraken valt: bij Full Service-klanten wordt deze tijd dan wel gefactureerd (tarief Level 1 / Level 2). Bij klanten zonder Full Service verandert er niets.">
+      <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+      <span>{compact ? 'buiten contract (factureren)' : 'Buiten het contract: dit werk valt niet onder de afspraken en wordt gefactureerd (ook bij Full Service)'}</span>
+    </label>);
+}

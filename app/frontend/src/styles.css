@@ -1172,4 +1172,6 @@ tr.bulkrij-th > th { position: sticky; top: var(--kop-h, 0px); z-index: 13; back
   .top > .gzoek { order: 20; flex: 1 1 100% !important; max-width: none !important }
 }
 tr.fa-kies > td { background: #eaf6fc }
+.buitencontract.aan span { color: #8a4b00; font-weight: 700 }
+.buitencontract.aan { background: #fff4e5; border-radius: 6px; padding: 2px 6px }
 

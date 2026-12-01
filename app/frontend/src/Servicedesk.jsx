@@ -10,7 +10,7 @@ import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
-import { NiveauKeuze, useNiveau } from './Niveau.jsx';
+import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
 import { naast, startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
@@ -445,6 +445,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
   const [min, setMin] = useState(minuten || sessie?.minutes || (mon ? 5 : 15));
   const [wanneer, setWanneer] = useState({});   // {eerder, begin}: achteraf boeken op een andere datum/tijd
   const [niveau, setNiveau] = useState(sessie?.niveau || '');
+  const [buiten, setBuiten] = useState(false);
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
   const [informeer, setInformeer] = useState(false);   // ticketcontact per e-mail informeren (komt ook als notitie op het ticket)
@@ -475,6 +476,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
         {wanneer.eerder && sessie && <span className="hint" style={{ margin: 0 }}>De lopende registratie van vandaag blijft apart doorlopen.</span>}</div>
       <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
+      <BuitenContract value={buiten} onChange={setBuiten} />
       <label className="f">Wat heb je gedaan?{vrij ? ' (optioneel)' : ''}</label>
       <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
         placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus />
@@ -492,7 +494,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
         {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
       </select>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
+        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, outside: buiten, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
     </>);
 }
 
@@ -571,7 +573,8 @@ function Afronden({ tickets, close }) {
               <span style={{ width: 12 }} />
               <EindKeuze value={rijen[i].end} onChange={(v) => zet(i, 'end', v)} />
             </div>
-            <div style={{ marginTop: 6 }}><NiveauKeuze value={rijen[i].niveau || ''} onChange={(v) => zet(i, 'niveau', v)} /></div>
+            <div style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}><NiveauKeuze value={rijen[i].niveau || ''} onChange={(v) => zet(i, 'niveau', v)} />
+              <BuitenContract value={!!rijen[i].outside} onChange={(v) => zet(i, 'outside', v)} compact /></div>
           </div>))}
       </div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
