@@ -58,7 +58,7 @@ export default function Voorwaardelijk() {
           <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
           <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: d.portal }, { quiet: true })}>Entra-beheercentrum</Btn>
         </div></div>
-      <Tabs value={tab} onChange={setTab} tabs={[['beleid', `Beleid (${d.policies.length})`, ShieldCheck], ['locaties', `Benoemde locaties (${d.locations.length})`, MapPin]]} />
+      <Tabs value={tab} onChange={setTab} scherm="ca" tabs={[['beleid', `Beleid (${d.policies.length})`, ShieldCheck], ['locaties', `Benoemde locaties (${d.locations.length})`, MapPin]]} />
       {fout && <Msg kind="err">{fout}</Msg>}
       {tab === 'beleid' ? <Beleid d={d} laad={laad} /> : <Locaties d={d} laad={laad} />}
     </>

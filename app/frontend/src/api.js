@@ -14,6 +14,7 @@ try {
 const OPEN = (() => { const m = /[#&]open=([^&]+)/.exec(location.hash); return m ? decodeURIComponent(m[1]) : ''; })();
 let openGebruikt = false;
 export const startOpen = () => { if (openGebruikt) return ''; openGebruikt = true; return OPEN; };
+export const kijkOpen = () => (openGebruikt ? '' : OPEN);
 if (q.get('t') || OPEN) history.replaceState(null, '', location.pathname);
 
 // Middenklik of Ctrl+klik op een link naar een detailpagina (data-naast="bedrijf:123" / "ticket:456"): in een tweede venster van

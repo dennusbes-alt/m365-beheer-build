@@ -27,7 +27,7 @@ export default function Archief() {
     <>
       <h2>Archief en retentie</h2>
       <p className="sub">Online archief en retentiebeleid per postvak, en het beheer van retentiebeleid en retentietags (zoals in Exchange: bijv. "na 2 jaar naar het archief").</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['postvakken', `Postvakken (${d.mailboxes.length})`, Users], ['beleid', `Retentiebeleid (${d.policies.length})`, Archive],
+      <Tabs value={tab} onChange={setTab} scherm="archief" tabs={[['postvakken', `Postvakken (${d.mailboxes.length})`, Users], ['beleid', `Retentiebeleid (${d.policies.length})`, Archive],
         ['tags', `Retentietags (${d.tags.length})`, Tags]]} />
       {tab === 'postvakken' && <Postvakken d={d} herlaad={() => laad(true)} />}
       {tab === 'beleid' && <Beleid d={d} herlaad={() => laad(true)} />}

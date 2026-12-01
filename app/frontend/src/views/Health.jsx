@@ -25,7 +25,7 @@ export default function Health() {
     <>
       <h2>Servicestatus</h2>
       <p className="sub">Actuele storingen en meldingen van Microsoft 365 bij deze klant, en aangekondigde wijzigingen uit het Berichtencentrum. Status, diensten en kopjes staan in het Nederlands; de toelichting van Microsoft is Engels.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['nu', 'Actueel', Activity], ['berichten', 'Berichtencentrum', Megaphone]]} />
+      <Tabs value={tab} onChange={setTab} scherm="health" tabs={[['nu', 'Actueel', Activity], ['berichten', 'Berichtencentrum', Megaphone]]} />
       {tab === 'nu' ? <Actueel /> : <Berichten />}
     </>
   );

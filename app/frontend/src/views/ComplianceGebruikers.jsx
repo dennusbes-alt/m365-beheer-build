@@ -71,7 +71,7 @@ export default function ComplianceGebruikers() {
         {d.source === 'methoden' && <div className="hint">Het MFA-registratierapport vraagt Entra ID P1; de methoden zijn daarom per gebruiker opgevraagd (maximaal 600).</div>}
       </Card>
 
-      <Tabs value={tab} onChange={setTab} tabs={[['mfa', 'MFA per gebruiker', KeyRound], ['admins', `Beheerders (${d.admins.length})`, UserCog],
+      <Tabs value={tab} onChange={setTab} scherm="cgebruikers" tabs={[['mfa', 'MFA per gebruiker', KeyRound], ['admins', `Beheerders (${d.admins.length})`, UserCog],
         ['ca', `Beleid (${d.ca.policies.length})`, ShieldCheck], ['fwd', `Doorsturen (${d.forwarding ? d.forwarding.list.length : '-'})`, Forward], ['guests', `Gasten (${d.guests.length})`, UserRound]]} />
 
       {tab === 'mfa' && (

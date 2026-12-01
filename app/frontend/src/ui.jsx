@@ -51,27 +51,32 @@ export const Check = ({ checked, onChange, children, disabled, className }) => (
   </label>
 );
 
-export function Tabs({ tabs, value, onChange }) {
+// Ctrl+klik of middenklik op een tabblad = dit onderdeel (en tabblad) in een nieuw venster van de app (api.js, data-naast).
+// naast(k) geeft het doel zelf; anders de huidige plek (window.__jdPlek, gezet in App.jsx) plus 'scherm.tabblad' als het scherm
+// zijn tabblad via startTab(scherm, ...) leest.
+export const naastDoel = (scherm, k) => { const p = (typeof window !== 'undefined' && window.__jdPlek) || ''; if (!p) return undefined; return scherm ? `${p}:${scherm}.${k}` : p; };
+const NAAST_TIP = 'Ctrl+klik of middenklik: in een nieuw venster';
+export function Tabs({ tabs, value, onChange, naast, scherm }) {
   return (
     <div className="tabs" role="tablist">
       {tabs.map(([k, l, I]) => (
-        <button key={k} role="tab" className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{I && <I size={15} />}{l}</button>
+        <button key={k} role="tab" className={value === k ? 'on' : ''} onClick={() => onChange(k)} data-naast={naast ? naast(k) : naastDoel(scherm, k)} title={NAAST_TIP}>{I && <I size={15} />}{l}</button>
       ))}
     </div>
   );
 }
 
 // Tabbladen in groepen (startscherm): kleine groepsnaam boven de tabbladen, groepen gescheiden door een lijn
-export function GroepTabs({ groepen, value, onChange }) {
+export function GroepTabs({ groepen, value, onChange, naast }) {
   const zicht = groepen.filter(([, t]) => t.length);
-  if (zicht.length < 2) return <Tabs tabs={zicht.flatMap(([, t]) => t)} value={value} onChange={onChange} />;
+  if (zicht.length < 2) return <Tabs tabs={zicht.flatMap(([, t]) => t)} value={value} onChange={onChange} naast={naast} />;
   return (
     <div className="gtabs" role="tablist">
       {zicht.map(([g, tabs]) => (
         <div key={g} className="gtab-groep">
           <div className="gtab-naam">{g}</div>
           <div className="gtab-rij">{tabs.map(([k, l, I]) => (
-            <button key={k} role="tab" className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{I && <I size={15} />}{l}</button>))}</div>
+            <button key={k} role="tab" className={value === k ? 'on' : ''} onClick={() => onChange(k)} data-naast={naast ? naast(k) : undefined} title={NAAST_TIP}>{I && <I size={15} />}{l}</button>))}</div>
         </div>))}
     </div>);
 }

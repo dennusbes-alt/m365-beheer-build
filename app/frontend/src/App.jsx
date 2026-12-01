@@ -4,7 +4,7 @@ import { Headset, CalendarCheck,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
 import logo from './assets/logo.png';
-import { act, api, bye, ping, setTenant, startOpen } from './api.js';
+import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
 import { AppCtx, doorgeven, openBedrijf, openTicket, resetCache, zetTab } from './store.jsx';
 import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
@@ -233,17 +233,29 @@ export default function App() {
   const [update, setUpdate] = useState(null);
   const [ververst, setVerversen] = useState(false);
 
+  const wachtM365 = useRef(null);   // tweede venster op een Microsoft 365-scherm: openen zodra het klantenoverzicht er is
+  const [m365Gen, setM365Gen] = useState(0);
+  useEffect(() => {
+    if (!wachtM365.current || !klanten) return undefined;
+    const x = wachtM365.current; wachtM365.current = null;
+    const t = setTimeout(() => window.dispatchEvent(new CustomEvent('jd-m365-open', { detail: x })), 150);
+    return () => clearTimeout(t);
+  }, [klanten, m365Gen]);
   useEffect(() => {   // tweede venster (middenklik): direct de gevraagde klantkaart / het ticket openen
-    if (!justdata || fase === 'login' || fase === 'boot') return undefined;
+    if (fase === 'login' || fase === 'boot') return undefined;
+    const p = kijkOpen();
+    if (!p || (!justdata && !p.startsWith('m365:'))) return undefined;   // Justdata-onderdelen pas als de rol bekend is
     const o = startOpen();
-    if (!o) return undefined;
-    const [soort, a, b] = o.split(':');
-    const t = setTimeout(() => {
+    const [soort, a, b, c] = o.split(':');
+    const sub = (x) => { if (!x || !x.includes('.')) return null; const [sch, tab] = x.split('.'); zetTab(sch, tab); if (sch === 'servicedesk') { try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ } } return [sch, tab]; };
+    setTimeout(() => {   // niet afbreken als de rol net binnenkomt: het doel is al uitgelezen
       if (soort === 'bedrijf') openBedrijf(+a, b);
       else if (soort === 'ticket') openTicket(+a);
       else if (soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: +a, taskId: +b } }));
+      else if (soort === 'start') { const s = sub(b); window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: a, sd: s && s[0] === 'servicedesk' ? s[1] : undefined } })); }
+      else if (soort === 'm365') { sub(c); wachtM365.current = { tid: a, view: b }; setM365Gen((g) => g + 1); }
     }, 400);
-    return () => clearTimeout(t);
+    return undefined;
   }, [justdata, fase]);
   useEffect(() => {
     const t = setInterval(ping, 5000);
@@ -534,6 +546,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       onOpen={(v, z) => { doorgeven.zoek = z; setView(v); setGen((g) => g + 1); setFase('app'); }} />
   );
 
+  if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
   let inhoud;
   if (fase === 'boot') inhoud = <div className="splash"><Loading text="Starten..." /></div>;
   else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase('klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;
@@ -545,7 +558,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         <div className="shell-inhoud" style={{ overflow: 'auto' }}>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <div className="klanten tabkop breed" ref={kopRef}>{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
-            <GroepTabs value={eerste} onChange={setEerste} groepen={alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
+            <GroepTabs value={eerste} onChange={setEerste} naast={(k) => `start:${k}`} groepen={alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
               ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
               ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
               ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert]] : []],
@@ -584,12 +597,12 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
         {justdata && !alleenAdm && <KlokBalk strip />}{justdata && <MeekijkBalk />}
         <div className="body">
           <aside className="nav">
-            <button onClick={() => setFase('klanten')}><LayoutGrid size={18} />Klantenoverzicht</button>
+            <button onClick={() => setFase('klanten')} data-naast="start:technisch" title="Ctrl+klik of middenklik: in een nieuw venster"><LayoutGrid size={18} />Klantenoverzicht</button>
             {MENU.map(([g, items]) => (
               <div key={g}>
                 <div className="grp">{g}</div>
                 {items.map(([k, l, I]) => (
-                  <button key={k} className={view === k ? 'on' : ''} onMouseEnter={() => vooraf(k)} onClick={() => setView(k)}><I size={18} />{l}</button>
+                  <button key={k} className={view === k ? 'on' : ''} onMouseEnter={() => vooraf(k)} onClick={() => setView(k)} data-naast={`m365:${info.tenantId}:${k}`} title="Ctrl+klik of middenklik: in een nieuw venster"><I size={18} />{l}</button>
                 ))}
               </div>
             ))}

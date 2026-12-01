@@ -14,7 +14,7 @@ export default function Exchange() {
     <>
       <h2>Exchange</h2>
       <p className="sub">Berichten traceren, e-mailstroomregels en connectors beheren.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['trace', 'Message trace', Route], ['regels', 'Regels', Workflow], ['connectors', 'Connectors', Cable]]} />
+      <Tabs value={tab} onChange={setTab} scherm="exchange" tabs={[['trace', 'Message trace', Route], ['regels', 'Regels', Workflow], ['connectors', 'Connectors', Cable]]} />
       {tab === 'trace' ? <Trace /> : tab === 'regels' ? <Regels /> : <Connectors />}
     </>
   );

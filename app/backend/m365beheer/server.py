@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 body = {}
             doel = str((body or {}).get('open') or '')
-            if not re.fullmatch(r'[a-z]+(:[A-Za-z0-9_-]+){0,3}', doel):
+            if not re.fullmatch(r'[a-z0-9]+(:[A-Za-z0-9_.-]+){0,4}', doel):
                 doel = ''
             if self.app.nieuw_venster:
                 try:

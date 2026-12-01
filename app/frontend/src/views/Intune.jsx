@@ -260,7 +260,7 @@ export function Inschrijving() {
         <p className="sub">Hoe apparaten in Intune komen: automatische inschrijving, beperkingen, Windows Hello for Business, inschrijvingsstatuspagina en Android Enterprise.</p></div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); ververs(); }}>Vernieuwen</Btn></div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <Tabs value={tab} onChange={setTab} tabs={[['windows', 'Windows', Laptop], ['hello', 'Windows Hello', Fingerprint], ['android', 'Android', Smartphone], ['beperking', 'Beperkingen', ShieldCheck]]} />
+      <Tabs value={tab} onChange={setTab} scherm="iinschrijving" tabs={[['windows', 'Windows', Laptop], ['hello', 'Windows Hello', Fingerprint], ['android', 'Android', Smartphone], ['beperking', 'Beperkingen', ShieldCheck]]} />
       {tab === 'windows' && <><Mdm d={d} ververs={ververs} />{d.esp.map((e) => <Esp key={e.id} e={e} ververs={ververs} />)}</>}
       {tab === 'hello' && (d.whfb ? <Hello w={d.whfb} ververs={ververs} /> : <Msg kind="info">Windows Hello for Business-instelling niet gevonden bij deze klant.</Msg>)}
       {tab === 'android' && <Android d={d} ververs={ververs} />}

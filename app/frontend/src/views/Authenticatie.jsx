@@ -11,7 +11,7 @@ export default function Authenticatie() {
     <>
       <h2>Authenticatiemethoden</h2>
       <p className="sub">Welke manieren van inloggen en MFA zijn toegestaan, voor wie, en selfservice-wachtwoordherstel.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['beleid', 'Beleid (methoden)', ShieldCheck], ['sspr', 'Wachtwoord herstellen', KeyRound]]} />
+      <Tabs value={tab} onChange={setTab} scherm="auth" tabs={[['beleid', 'Beleid (methoden)', ShieldCheck], ['sspr', 'Wachtwoord herstellen', KeyRound]]} />
       {tab === 'beleid' ? <Beleid /> : <Sspr />}
     </>
   );

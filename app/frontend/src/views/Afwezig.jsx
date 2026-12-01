@@ -25,7 +25,7 @@ export default function Afwezig() {
     <>
       <h2>Afwezigheid en doorsturen</h2>
       <p className="sub">Stel per gebruiker of gedeeld postvak een automatisch antwoord in (direct, gepland of uit) of stuur de e-mail door naar een ander adres.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['instellen', 'Automatisch antwoord', CalendarClock], ['overzicht', 'Wie heeft het aan?', ListChecks], ['doorsturen', 'Doorsturen', Forward]]} />
+      <Tabs value={tab} onChange={setTab} scherm="afwezig" tabs={[['instellen', 'Automatisch antwoord', CalendarClock], ['overzicht', 'Wie heeft het aan?', ListChecks], ['doorsturen', 'Doorsturen', Forward]]} />
       {tab === 'instellen' ? <Instellen /> : tab === 'doorsturen' ? <Doorsturen /> : <Overzicht kies={() => setTab('instellen')} />}
     </>
   );

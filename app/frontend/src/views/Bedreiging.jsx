@@ -14,7 +14,7 @@ export default function Bedreiging() {
     <>
       <h2>Bedreigingsbeheer</h2>
       <p className="sub">Anti-spam- en anti-phishingbeleid en DKIM-ondertekening per domein.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['spam', 'Anti-spam', ShieldAlert], ['phish', 'Anti-phishing', Fish], ['dkim', 'DKIM', KeyRound]]} />
+      <Tabs value={tab} onChange={setTab} scherm="bedreiging" tabs={[['spam', 'Anti-spam', ShieldAlert], ['phish', 'Anti-phishing', Fish], ['dkim', 'DKIM', KeyRound]]} />
       {tab === 'dkim' ? <Dkim /> : <Beleid key={tab} kind={tab} />}
     </>
   );

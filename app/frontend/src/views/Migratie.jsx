@@ -32,7 +32,7 @@ export default function Migratie() {
     <>
       <h2>Migratie</h2>
       <p className="sub">Postvakken naar Microsoft 365 verhuizen vanaf IMAP, Google Workspace of Exchange on-premises. Zelfde mogelijkheden als de migratiebatches in PowerShell en het Exchange-beheercentrum.</p>
-      <Tabs value={tab} onChange={setTab} tabs={[['batches', 'Migraties', Truck], ['nieuw', 'Nieuwe migratie', Plus], ['verbindingen', 'Verbindingen', Plug]]} />
+      <Tabs value={tab} onChange={setTab} scherm="migratie" tabs={[['batches', 'Migraties', Truck], ['nieuw', 'Nieuwe migratie', Plus], ['verbindingen', 'Verbindingen', Plug]]} />
       {tab === 'batches' && <Batches key={nieuw} onNieuw={() => setTab('nieuw')} />}
       {tab === 'nieuw' && <Nieuw onKlaar={() => { setNieuw((n) => n + 1); setTab('batches'); }} />}
       {tab === 'verbindingen' && <Verbindingen />}

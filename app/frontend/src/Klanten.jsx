@@ -81,7 +81,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
   const rij = (k, i) => {
     const verloopt = k.days != null && k.days <= 30;
     return (
-      <div key={k.id} className={cx('krow', i === kb && 'kb', k.id === huidig && 'cur')} onClick={() => onPick(k)} onMouseMove={() => setKb(i)}>
+      <div key={k.id} className={cx('krow', i === kb && 'kb', k.id === huidig && 'cur')} data-naast={`m365:${k.id}:users`} onClick={() => onPick(k)} onMouseMove={() => setKb(i)}>
         <button className={cx('star', favSet.has(k.id) && 'on')} onClick={(e) => ster(e, k)} title={favSet.has(k.id) ? 'Uit favorieten' : 'Favoriet maken'}>
           <Star size={17} fill={favSet.has(k.id) ? 'currentColor' : 'none'} />
         </button>

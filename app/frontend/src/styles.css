@@ -977,7 +977,7 @@ td { border-bottom-color: #e8eff4 }
 .bk-week i { display: inline-block; width: 11px; height: 16px; border-radius: 3px }
 
 /* v2.71: geminimaliseerde ticket- en taakvensters onderin */
-.vensterdock { position: fixed; left: 14px; bottom: 14px; z-index: 65; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100vw - 480px) }
+.vensterdock { position: fixed; left: 14px; bottom: 14px; z-index: 74; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100vw - 480px) }
 .vd-item { display: inline-flex; align-items: center; background: linear-gradient(120deg, var(--navy), var(--hd)); color: #fff; border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 40, 80, .3); overflow: hidden }
 .vd-item.taak { background: linear-gradient(120deg, #3b424d, #5d6b7a) }
 .vd-item button { border: 0; background: none; color: #fff; font-weight: 700; font-size: 12.8px; padding: 7px 10px; cursor: pointer; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -1122,4 +1122,26 @@ button.klok.kltop.meer { cursor: pointer; border: 0 }
 .top > .gzoek { flex: 1 1 300px; min-width: 150px; max-width: 460px }
 @media (max-width: 1500px) { .top .topbtn .lbl { display: none } .top .apptitle { display: none } }
 .klok.kltop.meer.eerder { background: #fff4e5; color: #8a5600; font-weight: 700; font-size: 12px; padding: 5px 10px }
+/* v2.76 vensters: links / rechts / zwevend / gemaximaliseerd / geminimaliseerd */
+.vframe { position: fixed; display: flex; flex-direction: column; background: #f2f6f9; box-shadow: 0 10px 40px rgba(0, 30, 60, .35); overflow: hidden }
+.vframe.max { inset: 0 }
+.vframe.links { top: 0; bottom: 0; left: 0; width: 50vw; border-right: 2px solid #0e2f4a }
+.vframe.rechts { top: 0; bottom: 0; right: 0; width: 50vw; border-left: 2px solid #0e2f4a }
+.vframe.vrij { border-radius: 10px; border: 1px solid #0e2f4a; min-width: 420px; min-height: 320px }
+.vframe.min { display: none }
+.vf-balk { flex: none; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; background: #3b4b5c; color: #fff; user-select: none; font-size: 12.8px }
+.vframe.voor .vf-balk { background: #0e2f4a }
+.vframe.vrij .vf-balk { cursor: move }
+.vf-titel { flex: 1; min-width: 0; display: flex; gap: 7px; align-items: center; font-weight: 700 }
+.vf-titel span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vf-knoppen { display: flex; gap: 2px; flex: none }
+.vf-knoppen button { border: 0; background: none; color: rgba(255, 255, 255, .85); width: 30px; height: 26px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center }
+.vf-knoppen button:hover { background: rgba(255, 255, 255, .16); color: #fff }
+.vf-knoppen button.on { background: rgba(0, 174, 239, .45); color: #fff }
+.vf-knoppen .vf-x:hover { background: #d9443a }
+.vf-in { position: relative; flex: 1; min-height: 0; container-type: inline-size }
+.vf-in > .tv, .vf-in .tv { position: absolute !important; inset: 0 !important; z-index: auto !important }
+.vf-hoek { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, rgba(14, 47, 74, .55) 50%) }
+body.vf-sleept, body.vf-sleept * { user-select: none !important; cursor: grabbing }
+@container (max-width: 980px) { .tv-body { grid-template-columns: minmax(0, 1fr) } .tv-kop { padding: 10px 14px 8px } .tv-titel { font-size: 18px } }
 

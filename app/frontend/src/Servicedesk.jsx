@@ -68,7 +68,7 @@ export default function Servicedesk() {
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
-          <Tabs value={actief} onChange={setTab} tabs={tabs} />
+          <Tabs value={actief} onChange={setTab} tabs={tabs} scherm="servicedesk" />
           <div style={{ marginTop: 14 }}>
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />

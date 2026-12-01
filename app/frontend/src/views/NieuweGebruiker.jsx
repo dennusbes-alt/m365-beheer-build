@@ -100,7 +100,7 @@ export default function NieuweGebruiker() {
     <>
       <h2>Nieuwe gebruiker</h2>
       <p className="sub">Account aanmaken met licenties, groepen en gedeelde postvakken. Gebruik een bestaande medewerker als voorbeeld, of maak meerdere gebruikers tegelijk aan.</p>
-      <Tabs value={modus} onChange={setModus} tabs={[['een', 'Eén gebruiker', UserPlus], ['bulk', 'Meerdere gebruikers (bulk)', UsersRound]]} />
+      <Tabs value={modus} onChange={setModus} scherm="nieuw" tabs={[['een', 'Eén gebruiker', UserPlus], ['bulk', 'Meerdere gebruikers (bulk)', UsersRound]]} />
       {voorbeeld && (
         <div className="updbalk">
           <Copy size={18} style={{ flex: 'none' }} />
