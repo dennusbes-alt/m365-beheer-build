@@ -163,7 +163,7 @@ function DGroepen({ d }) {
             {!r.groups.length && <tr><td colSpan={4} className="hint">Dit apparaat zit in geen enkele groep.</td></tr>}
           </tbody>
         </table>
-        {vink.length > 0 && <div style={{ marginTop: 10 }}><Btn v="d" s icon={Trash2} onClick={() => weg(vink)}>Uit {vink.length} groep(en) verwijderen</Btn></div>}
+        {vink.length > 0 && <div className="sdq-bulk" style={{ marginTop: 10 }}><Btn v="d" s icon={Trash2} onClick={() => weg(vink)}>Uit {vink.length} groep(en) verwijderen</Btn></div>}
         <div className="hint">Dynamische groepen vullen zichzelf op basis van een regel; daaruit verwijder je een apparaat door de regel aan te passen.</div>
       </div>
       <div>

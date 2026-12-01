@@ -79,10 +79,10 @@ export default function SecureScore() {
       {!d.exo && <Msg kind="warn">Exchange Online is niet verbonden: acties voor e-mail kunnen niet direct worden toegepast.</Msg>}
 
       <Card title="Acties" icon={ShieldCheck} right={<div className="btns">
-        {kies.length > 0 && <Btn s v="p" icon={Zap} onClick={() => toepassen(d.actions.filter((a) => kies.includes(a.id)))}>{kies.length} geselecteerd toepassen</Btn>}
         <Btn s onClick={export_}>CSV</Btn>
         <Btn s icon={ExternalLink} onClick={() => portaal(d.portal)}>Microsoft Defender</Btn>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>}>
+        {kies.length > 0 && <div className="sdq-bulk"><b>{kies.length} gekozen</b><Btn s v="p" icon={Zap} onClick={() => toepassen(d.actions.filter((a) => kies.includes(a.id)))}>{kies.length} geselecteerd toepassen</Btn><Btn s onClick={() => setKies([])}>Wissen</Btn></div>}
         <Tabs value={filter} onChange={setFilter} tabs={[['open', `Open (${d.actions.filter((a) => !a.done && a.state === 'Default').length})`, AlertTriangle],
           ['fix', `Direct toe te passen (${openActies.filter((a) => a.fix && a.fix.possible).length})`, Wand],
           ['done', `Voltooid (${d.actions.filter((a) => a.done).length})`, CheckCircle2],

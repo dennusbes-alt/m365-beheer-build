@@ -93,6 +93,17 @@ export function AllesVink({ ids, value, onChange, label = 'Alles selecteren', st
   const ref = useRef(null);
   const aan = ids.filter((i) => value.includes(i)).length;
   useEffect(() => { if (ref.current) ref.current.indeterminate = aan > 0 && aan < ids.length; }, [aan, ids.length]);
+  // v2.77.1: bulkbalk altijd in beeld (afspraak): de rij met dit vinkje en de bulkknoppen wordt plakkend zodra er iets gekozen is.
+  // Niet als die rij zelf de lijst bevat (bijv. een keuzelijst in een venster) of een tabelkop is (die wordt als geheel plakkend).
+  useEffect(() => {
+    const p = ref.current?.closest('label')?.parentElement;
+    if (!p) return undefined;
+    const th = p.closest('th');
+    const doel = th ? th.closest('tr') : (p.querySelector('table, ul, .li, .list, .card') ? null : p);
+    if (!doel) return undefined;
+    doel.classList.toggle(th ? 'bulkrij-th' : 'bulkrij', aan > 0);
+    return () => doel.classList.remove('bulkrij', 'bulkrij-th');
+  }, [aan]);
   if (ids.length < 2) return null;
   return (
     <label className="allesvink" style={style}>

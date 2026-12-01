@@ -350,7 +350,6 @@ function Contracten({ d, laad }) {
     <Card title="Contracten" icon={FileText} right={<div className="btns" style={{ margin: 0 }}>
       <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
       {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
-      {d.canEdit && sel.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn>}
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
@@ -362,6 +361,7 @@ function Contracten({ d, laad }) {
         {soorten.length > 1 && <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Alle soorten</option>{soorten.map((x) => <option key={x}>{x}</option>)}</select>}
         <SorteerSelect s={so.s} setS={so.setS} opties={[['standaard', 1, 'actief en standaard eerst'], ['name', 1, 'naam A-Z'], ['name', -1, 'naam Z-A'], ['type', 1, 'soort'], ['status', 1, 'status'],
           ['start', -1, 'nieuwste begin eerst'], ['start', 1, 'oudste begin eerst'], ['end', 1, 'loopt het eerst af'], ['end', -1, 'loopt het laatst af'], ['number', 1, 'contractnummer']]} /></div>
+      {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn><Btn s onClick={() => setSel([])}>Wissen</Btn></div>}
       <table style={{ width: '100%' }}><thead><tr>{d.canEdit && <th style={{ width: 28 }}><AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} label="" /></th>}
         {so.th('name', 'Contract')}{so.th('type', 'Soort')}{so.th('status', 'Status')}{so.th('start', 'Begin', -1)}{so.th('end', 'Einde')}{so.th('number', 'Nummer')}{so.th('default', 'Standaard')}</tr></thead>
         <tbody>{zicht.map((k) => (

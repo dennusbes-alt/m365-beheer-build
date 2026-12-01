@@ -1161,4 +1161,9 @@ body.vf-sleept, body.vf-sleept * { user-select: none !important; cursor: grabbin
 .wijs-voet { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border-top: 1px solid #eef3f7; margin-top: 4px; position: sticky; bottom: 0; background: #fff }
 .wijs-menu { min-width: 280px }
 .wijs-menu.links { left: 0; right: auto }
+/* v2.77.1: elke bulkbalk blijft in beeld zodra er iets geselecteerd is (rij van AllesVink, of de tabelkop) */
+.bulkrij { position: sticky; top: var(--kop-h, 0px); z-index: 14; background: #eaf6fc; border: 1px solid #cfe6f3; border-radius: 10px; padding: 6px 10px; box-shadow: 0 6px 16px -8px rgba(0, 40, 80, .35) }
+.body .bulkrij, .tv .bulkrij, .modal .bulkrij, .vf-in .bulkrij { top: 0 }
+tr.bulkrij-th > th { position: sticky; top: var(--kop-h, 0px); z-index: 13; background: #eaf6fc }
+.body tr.bulkrij-th > th, .tv tr.bulkrij-th > th, .modal tr.bulkrij-th > th { top: 0 }
 

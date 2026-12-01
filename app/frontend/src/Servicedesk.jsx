@@ -10,7 +10,7 @@ import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
-import { NiveauKeuze } from './Niveau.jsx';
+import { NiveauKeuze, useNiveau } from './Niveau.jsx';
 import { naast, startTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
@@ -544,7 +544,7 @@ function Afronden({ tickets, close }) {
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
   const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 960);
-  const [niveau, setNiveau] = useState('');
+  const niv = useNiveau();   // Level 2: per ticket kiezen (standaard Level 2); Level 1: altijd Level 1
   return (
     <>
       <h3>{tickets.length === 1 ? `Ticket afronden · ${tickets[0].number}` : `${tickets.length} tickets afronden`}</h3>
@@ -554,6 +554,7 @@ function Afronden({ tickets, close }) {
           <span className="hint" style={{ margin: 0 }}>Voor alle tickets:</span>
           {(heeftMon ? [1, 2, 5, 15, 30] : [15, 30, 60]).map((m) => <Btn key={m} s onClick={() => alle('minutes', m)}>{m} min</Btn>)}
           {EIND.map(([k, l]) => <Btn key={k} s onClick={() => alle('end', k)}>{l}</Btn>)}
+          {niv?.l2 && <><Btn s onClick={() => alle('niveau', 'l1')} disabled={!niv.canL1}>Alle Level 1</Btn><Btn s onClick={() => alle('niveau', 'l2')}>Alle Level 2</Btn></>}
         </div>)}
       <div style={{ display: 'grid', gap: 10, maxHeight: '60vh', overflow: 'auto' }}>
         {tickets.map((t, i) => (
@@ -570,11 +571,11 @@ function Afronden({ tickets, close }) {
               <span style={{ width: 12 }} />
               <EindKeuze value={rijen[i].end} onChange={(v) => zet(i, 'end', v)} />
             </div>
+            <div style={{ marginTop: 6 }}><NiveauKeuze value={rijen[i].niveau || ''} onChange={(v) => zet(i, 'niveau', v)} /></div>
           </div>))}
       </div>
-      <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, ...x }) => ({ ...x, text: x.text.trim(), niveau: niveau || null, start: eerder && begin ? begin : null })))}>
+        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, ...x }) => ({ ...x, text: x.text.trim(), niveau: x.niveau || null, start: eerder && begin ? begin : null })))}>
           {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button></div>
     </>);
 }
@@ -630,6 +631,7 @@ function MijnTickets({ itglue, ai }) {
           {sel.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={async () => {
             if (await afrondenTickets(d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); }
           }}>{sel.length} ticket(s) afronden</Btn>}
+          {sel.length > 0 && <Btn s onClick={() => setSel([])}>Wissen</Btn>}
         </div>)}
       <div style={{ display: 'grid', gap: 10 }}>{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
         gekozen={sel.includes(t.id)} onKies={(v) => setSel((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))} />)}</div>

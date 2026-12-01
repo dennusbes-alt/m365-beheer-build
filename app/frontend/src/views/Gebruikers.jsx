@@ -521,8 +521,9 @@ function PostvakRechten({ u, info }) {
         <>
           <div className="headrow" style={{ margin: '6px 0' }}>
             <b>Wie heeft toegang ({d.length})</b>
-            <span className="btns">{vink.length > 0 && <Btn s v="d" icon={Trash2} onClick={weg}>{vink.length} intrekken</Btn>}<Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></span>
+            <span className="btns"><Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></span>
           </div>
+          {vink.length > 0 && <div className="sdq-bulk"><b>{vink.length} gekozen</b><Btn s v="d" icon={Trash2} onClick={weg}>{vink.length} intrekken</Btn><Btn s onClick={() => setVink([])}>Wissen</Btn></div>}
           {!d.length ? <div className="hint">Niemand anders heeft rechten op dit postvak.</div> : (
             <table>
               <thead><tr><th style={{ width: 30 }}><AllesVink ids={d.map((m) => m.id)} value={vink} onChange={setVink} label="" style={{ margin: 0 }} /></th><th>Wie</th><th>Volledige toegang</th><th>Verzenden als</th><th>Verzenden namens</th><th>Automapping</th><th /></tr></thead>
