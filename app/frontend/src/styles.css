@@ -1121,4 +1121,5 @@ button.klok.kltop.meer { cursor: pointer; border: 0 }
 /* v2.75.1: bovenbalk krimpt in plaats van af te breken: zoekbalk smaller, knopteksten weg als het krap wordt (titel in de tooltip) */
 .top > .gzoek { flex: 1 1 300px; min-width: 150px; max-width: 460px }
 @media (max-width: 1500px) { .top .topbtn .lbl { display: none } .top .apptitle { display: none } }
+.klok.kltop.meer.eerder { background: #fff4e5; color: #8a5600; font-weight: 700; font-size: 12px; padding: 5px 10px }
 

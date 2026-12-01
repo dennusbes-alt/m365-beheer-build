@@ -516,6 +516,11 @@ def _klok_laad() -> None:
     try:
         for k, v in (lokaal.lees(KLOK_BESTAND, {}) or {}).items():
             if isinstance(v, dict):
+                if v.get('run'):   # liep nog bij het afsluiten (vastgelopen of hard gestopt): pauze, alleen tijd tot het laatste teken van leven
+                    eind = max(float(v.get('hb') or 0), float(v.get('last') or 0), float(v['run']))
+                    v['acc'] = float(v.get('acc') or 0) + max(0.0, eind - float(v['run']))
+                    v['run'] = None
+                    v['last'] = eind
                 _K[str(k)] = v
     except Exception:  # noqa: BLE001
         pass
@@ -545,7 +550,7 @@ def _klok_uit(k: str) -> dict | None:
     from .h_autotask import _afgerond
     return {'key': k, 'soort': 'taak' if k.startswith('taak:') else 'ticket', 'id': int(k.split(':')[-1]), 'running': bool(v.get('run')),
             'seconds': round(sec), 'minutes': _afgerond(max(sec / 60, 1)), 'first': v.get('first'), 'label': v.get('label') or '',
-            'projectId': v.get('projectId'), 'nu': time.time()}
+            'projectId': v.get('projectId'), 'nu': time.time(), 'last': v.get('last') or v.get('run') or v.get('first')}
 
 
 def klok_reset(soort: str, i) -> None:
@@ -566,6 +571,7 @@ def tl_klok(c: Ctx, b: dict) -> dict:
     with _lk:
         v = _K.get(k)
         if actie == 'start':
+            ACTIVITEIT['t'] = nu
             if not v:
                 s = _S.get(k)
                 vooraf = (nu - s['start']) if s and not _verlopen(s, nu) else 0   # registratie liep al: die tijd telt mee
@@ -580,6 +586,8 @@ def tl_klok(c: Ctx, b: dict) -> dict:
             v['run'] = None
         elif actie == 'reset':
             _K.pop(k, None)
+        if actie in ('start', 'pauze') and v:
+            v['last'] = nu
         if actie != 'reset' and v and b.get('label') and v.get('label') != b['label']:
             v['label'] = str(b['label'])[:200]
             if actie == 'stand':
@@ -599,6 +607,36 @@ def _goed_label(v: dict) -> bool:
     return bool(lab) and not re.fullmatch(r'(Ticket|Projecttaak|Taak)\s*\d*', lab)
 
 
+_SYNC_HB = {'t': 0.0}
+ACTIVITEIT = {'t': time.time()}   # laatste muis/toets in de app (server 'activiteit')
+INACTIEF = 20 * 60                # zo lang niets gedaan in de app: lopende timers op pauze (tijd telt tot de laatste activiteit)
+
+
+def _meekijken_loopt() -> bool:
+    try:
+        from .h_rmm import _SESSIES
+        return any(not s.get('end') for s in _SESSIES.values())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _inactief_pauzeren(nu: float) -> list[str]:
+    """Niets gedaan in de app (INACTIEF): lopende timers op pauze, tijd tot de laatste activiteit. Niet tijdens meekijken."""
+    tot = ACTIVITEIT['t']
+    if nu - tot < INACTIEF or _meekijken_loopt():
+        return []
+    gepauzeerd = []
+    with _lk:
+        for k, v in _K.items():
+            if v.get('run'):
+                v['acc'] = float(v.get('acc') or 0) + max(0.0, tot - float(v['run']))
+                v['run'] = None
+                v['last'] = tot
+                gepauzeerd.append(v.get('label') or k)
+    if gepauzeerd:
+        _klok_bewaar()
+        log.info('Timers gepauzeerd na %d min zonder activiteit: %d', INACTIEF // 60, len(gepauzeerd))
+    return gepauzeerd
 _LABEL_GEPROBEERD: set = set()
 _LABEL_BEZIG = {'b': False}
 
@@ -655,10 +693,18 @@ def tl_klokken(c: Ctx, b: dict) -> dict:
     """Alle timers (voor de balk bovenin): lopend en op pauze."""
     _zet_auth(c)
     _klok_laad()
+    nu = time.time()
+    idle = _inactief_pauzeren(nu)
     with _lk:
         ks = list(_K)
+        for v in _K.values():
+            if v.get('run'):
+                v['hb'] = nu
+    if any(_K[k].get('run') for k in ks if k in _K) and nu - _SYNC_HB['t'] > 60:   # hooguit eens per minuut naar schijf
+        _SYNC_HB['t'] = nu
+        _klok_bewaar()
     _labels_aanvullen(ks)
-    return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time()}
+    return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time(), 'idlePaused': idle, 'idleMin': INACTIEF // 60}
 
 
 def pauzeer_alles() -> None:

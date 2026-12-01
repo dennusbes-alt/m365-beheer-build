@@ -117,6 +117,16 @@ async function uitvoeren(name, body, opts) {
 // Zelfde als api(), maar geeft null terug bij een fout (melding is al getoond).
 export const act = async (name, body, opts) => { try { return await api(name, body, opts); } catch { return null; } };
 
+// Activiteit (muis, toets, klik, scroll) melden voor de timers: zonder activiteit gaan lopende timers na een tijd op pauze
+let laatsteActiviteit = 0;
+const meldActiviteit = () => {
+  const nu = Date.now();
+  if (nu - laatsteActiviteit < 30000) return;
+  laatsteActiviteit = nu;
+  fetch('/api/activiteit', { method: 'POST', headers: { 'X-Token': TOKEN } }).catch(() => {});
+};
+if (typeof window !== 'undefined') ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((n) => window.addEventListener(n, meldActiviteit, { passive: true, capture: true }));
+
 export function ping() {
   fetch('/api/ping', { method: 'POST', headers: { 'X-Token': TOKEN } }).catch(() => {});
 }

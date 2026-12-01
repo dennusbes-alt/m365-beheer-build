@@ -58,9 +58,16 @@ async function ververs(force) {
   laatsteLijst = Date.now();
   try {
     const r = await api('tl.klokken', {}, { quiet: true, achter: true });
+    if ((r.idlePaused || []).length) toast(`Timer op pauze gezet: ${r.idleMin} minuten geen activiteit in de app. De tijd telt tot je laatste activiteit; hervat met de groene knop.`, 'e');
     const nu = new Set((r.klokken || []).map((k) => k.key));
     Object.keys(STAND).forEach((k) => { if (!nu.has(k)) delete STAND[k]; });
-    (r.klokken || []).forEach((k) => { STAND[k.key] = { klok: k, ontvangen: Date.now() / 1000 }; });
+    const vandaag = new Date(); vandaag.setHours(0, 0, 0, 0);
+    const grens = vandaag.getTime() / 1000;
+    for (const k of r.klokken || []) {
+      const oud = !k.running && (k.last || 0) < grens;
+      if (oud && k.seconds < 60) { api('tl.klok', { soort: k.soort, id: k.id, actie: 'reset' }, { quiet: true, achter: true }).catch(() => {}); delete STAND[k.key]; continue; }   // gisteren even geopend: weg
+      STAND[k.key] = { klok: { ...k, oud }, ontvangen: Date.now() / 1000 };
+    }
     meld();
   } catch { /* geen Justdata-login of even niet bereikbaar */ }
 }
@@ -105,6 +112,23 @@ export function useKlok(soort, id) {
   return x ? { running: x.klok.running, sec: seconden(k) || 0 } : null;
 }
 
+// Timers van een eerdere dag: per stuk boeken of weggooien (een nieuwe dag begint leeg)
+async function eerderTonen(lijst, open) {
+  const { openModal } = await import('./overlays.jsx');
+  openModal((close) => (<>
+    <h3>Nog te boeken van eerder</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Deze timers zijn van een eerdere dag en nog niet geboekt. Boek ze (op de juiste datum via Wanneer) of gooi ze weg als je er niet echt aan gewerkt hebt.</div>
+    <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>{lijst.map((k) => (
+      <div key={k.key} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <span style={{ flex: 1, minWidth: 0 }}><b>{k.label || (k.soort === 'taak' ? 'Projecttaak' : 'Ticket')}</b>
+          <span className="hint" style={{ margin: 0 }}> · {new Date((k.last || 0) * 1000).toLocaleDateString('nl-NL')} · {fmtKlok(k.seconds)}</span></span>
+        <button type="button" className="btn s p" onClick={() => { close(); open(k, true); }}>Boeken</button>
+        <button type="button" className="btn s" onClick={async () => { await klokActie(k.soort, k.id, 'reset'); close(); }}>Weggooien</button>
+      </div>))}</div>
+    <div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div>
+  </>));
+}
+
 // Gekoppeld ticket of taak ('Hieraan werk ik' / Koppel aan ticket): sleutel zoals bij de timers
 let ACTIEF = null;
 export const actiefSleutel = () => ACTIEF;
@@ -129,10 +153,12 @@ export function KlokBalk({ strip = false }) {
     window.addEventListener('jd-actief', opActief);
     return () => { clearInterval(x); window.removeEventListener('jd-klok', op); window.removeEventListener('jd-actief', opActief); };
   }, []);
-  const lijst = Object.values(STAND).map((x) => x.klok).sort((a, b) => (b.key === ACTIEF) - (a.key === ACTIEF));
+  const alleKlokken = Object.values(STAND).map((x) => x.klok);
+  const eerder = alleKlokken.filter((k) => k.oud);   // van een eerdere dag en nog niet geboekt
+  const lijst = alleKlokken.filter((k) => !k.oud).sort((a, b) => (b.key === ACTIEF) - (a.key === ACTIEF));
   const ontkoppel = async () => { const r = await act('tl.actief.set', { ticket: null }, { quiet: true, nobusy: true }); if (r) window.dispatchEvent(new CustomEvent('jd-actief', { detail: null })); };
   useTik(lijst.some((k) => k.running));
-  if (!lijst.length) return null;
+  if (!lijst.length && !eerder.length) return null;
   const toon = alle ? lijst : lijst.slice(0, 3);
   const open = (k, boek) => {
     if (k.soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: k.projectId, taskId: k.id, label: k.label } }));
@@ -155,5 +181,6 @@ export function KlokBalk({ strip = false }) {
           <button type="button" className="klok-knop weg" onClick={() => klokWeg(k.soort, k.id, k.label)} title="Timer weggooien (niets boeken)"><X size={11} /></button>
         </span>))}
       {!strip && lijst.length > 3 && <button type="button" className="klok kltop meer" onClick={() => setAlle(!alle)}>{alle ? 'minder' : `+${lijst.length - 3}`}</button>}
+      {eerder.length > 0 && <button type="button" className="klok kltop meer eerder" onClick={() => eerderTonen(eerder, open)} title="Timers van een eerdere dag die nog niet geboekt zijn">Nog te boeken van eerder ({eerder.length})</button>}
     </span>);
 }

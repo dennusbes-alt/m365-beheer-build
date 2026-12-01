@@ -270,6 +270,10 @@ class Handler(BaseHTTPRequestHandler):
         if naam == 'ping':
             self.app.bye_op = None
             return self._json({'ok': True})
+        if naam == 'activiteit':   # muis of toetsenbord in een venster van de app (voor de timers: geen activiteit = pauze)
+            from . import h_ticketlog
+            h_ticketlog.ACTIVITEIT['t'] = time.time()
+            return self._json({'ok': True})
         if naam == 'bye':
             self.app.bye_op = time.time()
             return self._json({'ok': True})
