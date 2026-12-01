@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { openModal, toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
 import { openTicket } from './store.jsx';
+import { MeewerkenKnop } from './Tweede.jsx';
 
 let OPT = null;
 let OPT_BELOFTE = null;
@@ -58,6 +59,7 @@ export function SnelActies({ t, klaar, openen = true, compact = false, escaleren
     <span className={`snelacties${compact ? ' compact' : ''}`} onClick={(e) => e.stopPropagation()}>
       {!mijn && <Btn s v="p" icon={Hand} onClick={async () => na(await oppakkenTickets([t.id], { openen }))} title="Aan mij toewijzen, op In Progress en openen">Oppakken</Btn>}
       <ToewijzenKnop o={o} t={t} onKies={async (m) => na(await toewijzenTickets([t.id], m.id, m.name))} compact={compact} />
+      <MeewerkenKnop t={t} klaar={klaar} compact={compact} />
       {escaleren && kanEscaleren(t, o) && <Btn s v="esc" icon={ArrowUpFromLine} onClick={async () => na(await escalerenTickets([t]))} title="Naar Level 2, met de reden als notitie (status Escalated)">{compact ? 'Escaleren' : 'Escaleren naar L2'}</Btn>}
     </span>);
 }

@@ -25,6 +25,7 @@ import { naarDatto, naarEdr, naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
 import { NiveauKeuze } from './Niveau.jsx';
+import { TweedeBehandelaars } from './Tweede.jsx';
 import { TijdKlok, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 
@@ -317,6 +318,7 @@ function Gegevens({ d, t, wijzig }) {
             </select>);
         })()}
         {t.assignedId !== d.me.id && <button className="linkknop" onClick={() => wijzig({ assignedId: d.me.id }, 'Oppakken...')}>Zelf oppakken</button>}</div>
+      <TweedeBehandelaars ticketId={t.id} assignedId={t.assignedId} resources={d.resources} me={d.me.id} />
       {sel('Status', t.statusId, d.statuses, 'status')}
       {sel('Prioriteit', t.priorityId, d.priorities, 'priority')}
       <div className="tv-veld"><label>Soort</label>

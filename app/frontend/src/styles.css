@@ -1144,4 +1144,13 @@ button.klok.kltop.meer { cursor: pointer; border: 0 }
 .vf-hoek { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, rgba(14, 47, 74, .55) 50%) }
 body.vf-sleept, body.vf-sleept * { user-select: none !important; cursor: grabbing }
 @container (max-width: 980px) { .tv-body { grid-template-columns: minmax(0, 1fr) } .tv-kop { padding: 10px 14px 8px } .tv-titel { font-size: 18px } }
+/* v2.77 tweede behandelaars */
+.tb-lijst { display: flex; flex-wrap: wrap; gap: 6px }
+.tb-chip { display: inline-flex; align-items: center; gap: 4px }
+.tb-chip button { border: 0; background: none; padding: 0 0 0 2px; cursor: pointer; color: inherit; opacity: .6; display: inline-flex }
+.tb-chip button:hover { opacity: 1; color: #d9443a }
+.wijs-menu button:disabled { opacity: .45; cursor: default }
+/* v2.77: vier snelle acties (met Meewerken): in kaarten links uitlijnen en zo nodig afbreken, nooit buiten de kaart */
+.qd-mini .qd-mini-knop { justify-content: flex-start !important }
+.qd-mini .qd-mini-knop .snelacties { flex-wrap: wrap !important; row-gap: 4px }
 

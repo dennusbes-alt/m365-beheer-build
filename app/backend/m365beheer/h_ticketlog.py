@@ -182,7 +182,7 @@ def _flush(s: dict) -> None:
                 if not s.get('niveau') or 'Level 1' not in str(e) or s.get('niveauVast'):
                     raise
                 # automatisch Level 1 (licentiewerk) lukt niet: toch boeken met de gewone rol, met een duidelijke melding
-                s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start)
+                s['tijd'] = A._tijdregel(at, t, ik, mins, tekst, inst, bestaand=s.get('tijd'), start=start, niveau='eigen')
                 s['let'] = str(e)[:300]
                 log.info('Ticketregistratie %s: Level 1 niet mogelijk, gewone rol gebruikt: %s', s.get('nummer') or s['tid'], e)
             s['fout'] = ''

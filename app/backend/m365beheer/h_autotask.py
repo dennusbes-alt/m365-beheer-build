@@ -409,6 +409,40 @@ def niveau_van(at, rid: int) -> dict:
     return {'l2': bool(l2 and l2 in eigen), 'canL1': bool(l1 and l1 in eigen), 'l1Role': nr.get('l1'), 'l2Role': nr.get('l2')}
 
 
+def mijn_niveau(at, ik: dict) -> dict:
+    """{l2, canL1, l1Role, l2Role} voor een medewerker. Level 2 = de rol Level 2 in Autotask OF lid van de Level 2-groep in de
+    inrichting (bij een gedeelde servicedesk-resource met een rol per collega ziet de app de rol niet altijd terug).
+    Level 2 boekt standaard tegen het Level 2-tarief en kan per tijdregel Level 1 kiezen; Level 1 boekt altijd tegen Level 1."""
+    n = niveau_van(at, int(ik['id']))
+    try:
+        from .h_sdniveau import inrichting
+        i = inrichting()
+    except Exception:  # noqa: BLE001
+        i = {}
+    in_l2 = int(ik['id']) in {int(str(x).split(':')[0]) for x in (i.get('l2') or []) if str(x).split(':')[0].isdigit()}
+    return {**n, 'l2': bool(n['l2'] or in_l2), 'canL1': bool(n['canL1'] or (in_l2 and n['l1Role'])), 'inL2': in_l2, 'inrichting': i}
+
+
+def niveau_kies(at, ik: dict, niveau) -> tuple:
+    """(niveau, rol, gekozen): niveau 'l1'/'l2' gekozen of None = standaard van de medewerker (Level 2 -> l2, anders l1).
+    Een Level 1-medewerker boekt nooit tegen Level 2. 'eigen' = oude werking (gewone rol van de medewerker, geen niveau)."""
+    if niveau == 'eigen':
+        return None, None, False
+    info = mijn_niveau(at, ik)
+    gekozen = niveau in ('l1', 'l2')
+    if not gekozen:
+        niveau = 'l2' if info['l2'] else 'l1'
+    elif niveau == 'l2' and not info['l2']:
+        niveau, gekozen = 'l1', False
+    try:
+        rol = _niveau_rol(at, ik, niveau)
+    except ApiFout:
+        if gekozen:
+            raise
+        rol = None
+    return niveau, rol, gekozen
+
+
 def _niveau_rol(at, ik: dict, niveau) -> int | None:
     """Rol bij het gekozen niveau, of None (= de gewone rol). Level 1 kiezen terwijl de medewerker die rol in Autotask niet heeft: duidelijke fout."""
     if niveau not in ('l1', 'l2'):
@@ -422,8 +456,9 @@ def _niveau_rol(at, ik: dict, niveau) -> int | None:
     return rol   # of de medewerker de rol mag gebruiken, beslist Autotask; bij weigering volgt een duidelijke melding (_tijdregel)
 
 
-def tijd_post(at, body: dict, obj: dict | None = None) -> dict:
-    """TimeEntry aanmaken; keurt Autotask de rol af, dan de rol van het ticket/de taak en de andere rollen van de medewerker."""
+def tijd_post(at, body: dict, obj: dict | None = None, niet: set | None = None) -> dict:
+    """TimeEntry aanmaken; keurt Autotask de rol af, dan de rol van het ticket/de taak en de andere rollen van de medewerker.
+    niet = rollen die nooit mogen (bijv. Level 2 voor een Level 1-medewerker: anders klopt het tarief niet)."""
     try:
         return at.req('POST', 'TimeEntries', body)
     except ApiFout as e:
@@ -432,8 +467,21 @@ def tijd_post(at, body: dict, obj: dict | None = None) -> dict:
     soort = 'taak' if body.get('taskID') else 'ticket'
     if not rol_van(obj or {}):
         obj = at.req('GET', f"{'Tasks' if soort == 'taak' else 'Tickets'}/{body.get('taskID') or body.get('ticketID')}").get('item') or {}
-    rollen = [rol_van(obj)] + rollen_voor(at, body['resourceID'], soort, obj.get('departmentID' if soort == 'taak' else 'queueID'))
-    return met_rol(lambda rol: at.req('POST', 'TimeEntries', {**body, 'roleID': rol}), [r for r in rollen if r != body.get('roleID')])
+    # de rol van het ticket alleen als jij de behandelaar bent (anders is het de rol van een collega, bijv. Level 1 bij een tweede behandelaar)
+    eigen = [rol_van(obj)] if obj.get('assignedResourceID') in (None, body.get('resourceID')) else []
+    rollen = eigen + rollen_voor(at, body['resourceID'], soort, obj.get('departmentID' if soort == 'taak' else 'queueID'))
+    return met_rol(lambda rol: at.req('POST', 'TimeEntries', {**body, 'roleID': rol}), [r for r in rollen if r != body.get('roleID') and r not in (niet or set())])
+
+
+def niveau_body(at, ik: dict, body: dict, niveau=None) -> set:
+    """Tijdregel op een ticket: roleID = de rol van het niveau (standaard van de medewerker). Geeft de verboden rollen terug voor tijd_post."""
+    if not body.get('ticketID'):
+        return set()
+    niv, rol, _ = niveau_kies(at, ik, niveau)
+    if rol:
+        body['roleID'] = rol
+    l2 = (niveau_rollen(at).get('l2') or {}).get('id')
+    return {l2} if niv == 'l1' and l2 and not mijn_niveau(at, ik)['l2'] else set()
 
 
 # ---------------------------------------------------------------- Werkregistratie (in het geheugen, per klant)
@@ -548,8 +596,11 @@ def _iso(d: datetime) -> str:
 def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting: str, inst: dict, billing=None,
                bestaand: dict | None = None, start: datetime | None = None, niveau: str | None = None) -> dict:
     """Tijdregel maken, of de tijdregel van deze werksessie bijwerken (zelfde start, nieuwe duur per kwartier). Geeft {id, start} terug.
-    niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = de gewone rol van de medewerker."""
-    rol = _niveau_rol(at, ik, niveau)
+    niveau 'l1' / 'l2': boeken met de rol (dus het tarief) Level 1 of Level 2; None = het standaardniveau van de medewerker
+    (Level 2 -> Level 2, anders Level 1; nooit de rol van een collega op het ticket); 'eigen' = de gewone rol (oude werking)."""
+    niveau, rol, gekozen = niveau_kies(at, ik, niveau)
+    l2_rol = (niveau_rollen(at).get('l2') or {}).get('id')
+    niet = {l2_rol} if l2_rol and niveau == 'l1' and not mijn_niveau(at, ik)['l2'] else set()
     if bestaand and bestaand.get('id'):
         start = datetime.fromisoformat(bestaand['start'])
         try:
@@ -567,7 +618,9 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
             'endDateTime': _iso(eind), 'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000]}
     if billing or inst.get('billingCodeID'):
         body['billingCodeID'] = billing or inst.get('billingCodeID')
-    if rol:   # gekozen niveau: precies die rol, niet stil terugvallen op een andere (dan klopt het tarief niet)
+    if rol and not gekozen and ticket.get('soort') != 'taak':   # standaardniveau: die rol eerst; weigert Autotask hem hier, dan een andere eigen rol (nooit Level 2 voor Level 1)
+        r = tijd_post(at, body, ticket, niet)
+    elif rol:   # gekozen niveau: precies die rol, niet stil terugvallen op een andere (dan klopt het tarief niet)
         try:
             r = at.req('POST', 'TimeEntries', body)
         except ApiFout as e:
@@ -576,7 +629,7 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
                               f'(controleer de rollen per queue bij de medewerker). Melding: {str(e)[:160]}', e.status) from None
             raise
     else:
-        r = tijd_post(at, body, ticket)
+        r = tijd_post(at, body, ticket, niet)
     return {'id': r.get('itemId') if isinstance(r, dict) else None, 'start': start.isoformat(), 'niveau': niveau}
 
 
@@ -587,14 +640,8 @@ def at_niveau(c: Ctx, b: dict) -> dict:
     at = _at()
     ik = _ik(at)
     n = niveau_van(at, ik['id'])
-    try:
-        from .h_sdniveau import inrichting
-        i = inrichting()
-    except Exception:  # noqa: BLE001
-        i = {}
-    # Level 2 = de rol Level 2 in Autotask OF lid van de Level 2-groep in de inrichting (bij een gedeelde servicedesk-resource
-    # met een rol per collega ziet de app de rol niet altijd terug)
-    in_l2 = int(ik['id']) in {int(str(x).split(':')[0]) for x in (i.get('l2') or []) if str(x).split(':')[0].isdigit()}
+    m = mijn_niveau(at, ik)
+    i, in_l2 = m['inrichting'], m['inL2']
     if not n['l2'] or not n['canL1']:
         log.info('Niveau %s: rollen gevonden %s, Level 1-rol %s, Level 2-rol %s, in L2-groep %s', ik.get('name'), sorted(rollen_voor(at, int(ik['id']), 'ticket')),
                  (n['l1Role'] or {}).get('id'), (n['l2Role'] or {}).get('id'), in_l2)

@@ -1,3 +1,5 @@
+// v2.77: elke tijdregel krijgt de rol van het niveau (dus het juiste tarief), ook als tweede behandelaar op een ticket van een collega.
+// Level 1 boekt altijd tegen Level 1 (vast label); Level 2 standaard tegen Level 2 en kan per tijdregel Level 1 kiezen.
 // Level 2-medewerkers kunnen twee petten op hebben: werk tegen het Level 1-tarief (bijv. een wachtwoord resetten als niemand anders
 // beschikbaar is) of tegen het Level 2-tarief. Alleen zichtbaar voor medewerkers met de rol Level 2 in Autotask (at.niveau).
 import { useEffect, useState } from 'react';
@@ -19,7 +21,8 @@ const eur = (v) => (v ? ` · € ${Number(v) % 1 ? Number(v).toFixed(2).replace(
 // value: 'l1' | 'l2' | '' (= gewone rol, voor Level 2 = Level 2)
 export function NiveauKeuze({ value, onChange, compact = false, uitleg = true }) {
   const n = useNiveau();
-  if (!n || !n.l2) return null;
+  if (!n) return null;
+  if (!n.l2) return <span className={`niv${compact ? ' k' : ''}`} title="Level 1-medewerkers boeken altijd tegen het Level 1-tarief."><span className="hint" style={{ margin: 0 }}>{compact ? '' : 'Boeken als '}Level 1{eur(n.rateL1)}</span></span>;
   const v = value || 'l2';
   return (
     <span className={`niv${compact ? ' k' : ''}`} title="Level 2 kan ook Level 1-werk doen (bijv. een wachtwoord resetten als niemand anders beschikbaar is): dan boek je tegen het Level 1-tarief.">

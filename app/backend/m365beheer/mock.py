@@ -3020,3 +3020,31 @@ _HTD._geheim = lambda maken=False: 'a' * 64
 API['dc.testmails'] = lambda c, b: {'mails': _LOG_MAIL[-10:]}
 _HDC.deel_met_administratie = lambda g=None, site='', adressen=None: ''
 
+
+# ---------- Tweede behandelaars (v2.77): in het geheugen ----------
+_TWEEDE: dict = {}
+_TW_NAAM = {30: 'Beheerder Test', 31: 'Servicedesk Medewerker', 32: 'Collega Test'}
+
+
+def _tw_lijst(tid):
+    return [{'id': i, 'resourceId': r, 'roleId': 22, 'name': _TW_NAAM.get(r, f'Medewerker {r}'), 'role': 'Level 2 Support'} for i, r in _TWEEDE.get(int(tid), [])]
+
+
+def _tw_add(c, b):
+    rid = int(str(b.get('resourceId') or 30).split(':')[0])
+    ids = [int(i) for i in (b.get('ids') or [b.get('id')]) if i]
+    uit = []
+    for t in ids:
+        l = _TWEEDE.setdefault(t, [])
+        al = any(r == rid for _, r in l)
+        if not al:
+            l.append((len(l) + 1000 + t, rid))
+        uit.append({'id': t, 'ok': True, 'already': al})
+    c.L(f'Tweede behandelaar toegevoegd aan {len(ids)} ticket(s) (testmodus).')
+    return {'results': uit, 'ok': len(uit), 'failed': 0, 'items': _tw_lijst(ids[0]) if len(ids) == 1 else None}
+
+
+API['sd.tweede'] = lambda c, b: {'items': _tw_lijst(b['id']), 'me': 30}
+API['sd.tweede.add'] = _tw_add
+API['sd.tweede.weg'] = lambda c, b: (_TWEEDE.__setitem__(int(b['id']), [x for x in _TWEEDE.get(int(b['id']), []) if x[0] != int(b['itemId'])]), {'items': _tw_lijst(b['id'])})[1]
+

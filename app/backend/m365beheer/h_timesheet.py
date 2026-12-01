@@ -255,7 +255,8 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
         body.update(internalBillingCodeID=int(b['refId']), isNonBillable=True)   # rol = altijd de standaardrol van de medewerker
     else:
         raise ApiFout('Onbekende soort tijd.')
-    r = A.tijd_post(at, body)
+    niet = A.niveau_body(at, ik, body, b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None) if soort == 'ticket' else set()
+    r = A.tijd_post(at, body, None, niet)
     _wis(ik['id'])
     if soort in ('ticket', 'taak') and b.get('klok'):   # geboekt vanuit de timer: die begint opnieuw
         from .h_ticketlog import klok_reset
