@@ -8,6 +8,7 @@ niet. Verloop staat in het verslag op het ticket.
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import os
 import queue
@@ -359,7 +360,7 @@ def con_rdp_wachtwoorden(c: Ctx, b: dict) -> dict:
     host = str(s['info'].get('host') or s['device']).lower()
     dom, wie = _ingelogd(dev, host)
     alles, rot = _lijst(str(org['id']))
-    aan = {str(x) for x in ((GEDEELD.lees_raw('rdp-itglue', 60) or {}).get(str(org['id'])) or [])}
+    aan = {str(x) for x in (_aangewezen(60).get(str(org['id'])) or [])}
     l = [dict(x) for x in alles if x['id'] in rot or x['id'] in aan]
     for x in l:
         x['login'] = _aanmeldnaam(x['user'], dom)
@@ -379,6 +380,16 @@ def con_rdp_wachtwoorden(c: Ctx, b: dict) -> dict:
     return {'items': l[:100], 'reason': reden, 'org': org['name'], 'directie': d, 'all': [{k: x[k] for k in ('id', 'name', 'user', 'category', 'resource')} for x in alles if x['user']][:500] if d else []}
 
 
+def _aangewezen(ttl: int) -> dict:
+    """Door de directie aangewezen IT Glue-wachtwoorden per organisatie: {orgId: [ids]}. Gedeelde opslag bewaart tekst (JSON)."""
+    from .h_backup import GEDEELD
+    try:
+        d = json.loads(GEDEELD.lees_raw('rdp-itglue', ttl) or '{}')
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
 @api('con.rdp.aanwijzen')
 def con_rdp_aanwijzen(c: Ctx, b: dict) -> dict:
     """{id, ids}: (directie) welke IT Glue-wachtwoorden van deze klant bij RDP te kiezen zijn, voor als IT Glue de rotatie niet meldt."""
@@ -390,9 +401,9 @@ def con_rdp_aanwijzen(c: Ctx, b: dict) -> dict:
     org, mag = v.get('wworg') or ('', set())
     if not org:
         raise ApiFout('Controleer eerst opnieuw.')
-    d = dict(GEDEELD.lees_raw('rdp-itglue', 0) or {})
+    d = _aangewezen(0)
     d[org] = sorted({str(x) for x in b.get('ids') or []} & mag)
-    GEDEELD.schrijf_raw('rdp-itglue', d)
+    GEDEELD.schrijf_raw('rdp-itglue', json.dumps({k: v for k, v in d.items() if v}, separators=(',', ':')) or None)
     return {'n': len(d[org])}
 
 
