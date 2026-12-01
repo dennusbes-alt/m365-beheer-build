@@ -10,7 +10,7 @@ export function useNiveau() {
   const [n, setN] = useState(_n);
   useEffect(() => {
     if (_n) return;
-    _p = _p || api('at.niveau', {}, { quiet: true, achter: true }).then((r) => { _n = r; return r; }).catch(() => { _n = { l2: false }; return _n; });
+    _p = _p || api('at.niveau', {}, { quiet: true }).then((r) => { _n = r; return r; }).catch(() => { _n = { l2: false }; return _n; });
     _p.then(setN);
   }, []);
   return n;

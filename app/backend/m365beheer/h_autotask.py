@@ -671,12 +671,24 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
     return {'id': r.get('itemId') if isinstance(r, dict) else None, 'start': start.isoformat(), 'niveau': niveau}
 
 
+_NIV_UIT: dict = {}
+
+
 @api('at.niveau')
 def at_niveau(c: Ctx, b: dict) -> dict:
-    """Voor de interface: mag ik kiezen tussen Level 1- en Level 2-tarief (alleen medewerkers met de rol Level 2)?"""
+    """Voor de interface: mag ik kiezen tussen Level 1- en Level 2-tarief? (5 min per medewerker onthouden: het venster moet het direct weten)"""
     _zet_auth(c)
     at = _at()
     ik = _ik(at)
+    item = _NIV_UIT.get(ik['id'])
+    if item and time.time() - item[0] < 300 and not b.get('fresh'):
+        return item[1]
+    uit = _at_niveau(at, ik)
+    _NIV_UIT[ik['id']] = (time.time(), uit)
+    return uit
+
+
+def _at_niveau(at, ik: dict) -> dict:
     n = niveau_van(at, ik['id'])
     m = mijn_niveau(at, ik)
     i, in_l2 = m['inrichting'], m['inL2']
