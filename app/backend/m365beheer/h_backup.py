@@ -1175,10 +1175,10 @@ def vergeet_koppelingen() -> None:
 # De Datto-API's (BCDR, Endpoint Backup, SaaS Protection) hebben geen restore-functie: terugzetten gebeurt in de Datto-portal.
 # De app regelt de rest: ticket (actief, bestaand of snel nieuw), notitie en tijdregistratie vanaf de start tot 'Klaar', en
 # opent de juiste portal-pagina. Adressen per soort instelbaar (gedeeld 'backup-portal'), {serial} / {saas} / {naam} worden ingevuld.
-# v2.75.4 (keuze Justdata): BCDR en Endpoint naar de apparaatstatus in de Datto-portal, Unitrends naar het UniView-dashboard
+# v2.75.4/5 (keuze Justdata): BCDR naar de apparaatstatus in de Datto-portal, Endpoint Backup (v1) naar status/endpoint-backup, Unitrends naar het UniView-dashboard
 # van Justdata, SaaS Protection per klant naar de eigen restore-pagina (backupify, per klant een andere server; staat niet in de
 # API, dus eenmalig per klant geplakt en gedeeld bewaard in 'saas-restore' {saasCustomerId: url}). Geen algemene pagina's meer.
-PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/device/status/combined', 'dtc': 'https://portal.dattobackup.com/device/status/combined',
+PORTAL_STD = {'bcdr': 'https://portal.dattobackup.com/device/status/combined', 'dtc': 'https://portal.dattobackup.com/status/endpoint-backup',
               'saas': '', 'unitrends': 'https://justdatanl.backup.net/app/dbp/dashboard'}
 _PORTAL_OUD = {'https://portal.dattobackup.com/continuity/devices', 'https://portal.dattobackup.com/', 'https://saasprotection.datto.com/',
                'https://login.backup.net/'}

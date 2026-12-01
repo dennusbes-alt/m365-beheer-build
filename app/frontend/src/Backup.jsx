@@ -44,8 +44,8 @@ const STAPPEN = {
     'Bestanden: open ze via de browser of de gedeelde map en zet ze terug. Daarna de restore in de portal weer opruimen (Remove/Unmount).',
     'Boek de tijd (de timer loopt in het ticket).'],
   dtc: (it) => [
-    'De Datto-portal is geopend op de apparaatstatus (Device Status) in je browser.',
-    `Zoek de computer ${it.name} (Endpoint Backup) en kies Restore.`,
+    'De Datto-portal is geopend op de status van Endpoint Backup in je browser.',
+    `Zoek de computer ${it.name} en kies Restore.`,
     'Kies File Restore (bestanden en mappen) of Bare Metal (hele computer) en daarna het herstelpunt.',
     'Selecteer wat terug moet en start de restore; de bestanden komen terug op de computer of als download.',
     'Boek de tijd (de timer loopt in het ticket).'],
