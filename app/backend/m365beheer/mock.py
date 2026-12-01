@@ -3018,4 +3018,5 @@ _LOG_MAIL: list = []
 _HTD._post = lambda body, ondertekend=True: {'ok': True, 'dklaar': {}}
 _HTD._geheim = lambda maken=False: 'a' * 64
 API['dc.testmails'] = lambda c, b: {'mails': _LOG_MAIL[-10:]}
+_HDC.deel_met_administratie = lambda g=None, site='', adressen=None: ''
 

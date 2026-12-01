@@ -132,6 +132,38 @@ def _upload(g, site: str, pad: str, data: bytes) -> dict:
     return r.json()
 
 
+def deel_met_administratie(g=None, site: str = '', adressen: list | None = None) -> str:
+    """De administratie leesrechten geven op de map met declaraties (alle bijlagen erin erven die rechten), zodat de links in de
+    e-mail en in SharePoint direct openen. Alleen deze map; de rest van de Justdata-site blijft voor haar afgeschermd.
+    Geeft een foutmelding terug (of '')."""
+    adressen = [a for a in (adressen if adressen is not None else instellingen()['administratie']) if ADRES.match(str(a))]
+    if not adressen:
+        return ''
+    try:
+        if g is None:
+            g, site = _graph()
+        from urllib.parse import quote as _q
+        try:
+            map_ = g.get(f"/sites/{site}/drive/root:/{_q(MAP)}?$select=id,parentReference")
+        except ApiFout as e:
+            if e.status != 404:
+                raise
+            ouder, naam = MAP.rsplit('/', 1)
+            try:
+                p = g.get(f"/sites/{site}/drive/root:/{_q(ouder)}?$select=id")
+            except ApiFout:
+                p = g.post(f'/sites/{site}/drive/root/children', {'name': ouder, 'folder': {}, '@microsoft.graph.conflictBehavior': 'replace'})
+            map_ = g.post(f"/sites/{site}/drive/items/{p['id']}/children", {'name': naam, 'folder': {}, '@microsoft.graph.conflictBehavior': 'replace'})
+        drive = (map_.get('parentReference') or {}).get('driveId') or g.get(f'/sites/{site}/drive?$select=id')['id']
+        g.post(f"/drives/{drive}/items/{map_['id']}/invite", {'recipients': [{'email': a} for a in adressen], 'roles': ['read'],
+                                                                 'requireSignIn': True, 'sendInvitation': False})
+        log.info('Declaraties: leesrechten op de map voor %d adres(sen)', len(adressen))
+        return ''
+    except Exception as e:  # noqa: BLE001 - delen mag een declaratie nooit tegenhouden
+        log.info('Declaraties delen met de administratie: %s', e)
+        return str(e)[:200]
+
+
 def _veilige_naam(n: str) -> str:
     n = re.sub(r'[\\/:*?"<>|#%\x00-\x1f]+', '_', str(n or 'bijlage')).strip(' .') or 'bijlage'
     return n[:120]
@@ -236,6 +268,8 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
         lijst = _lees(True)
         lijst.append(d)
         _schrijf(lijst)
+    if d['files']:
+        deel_met_administratie(g, site)   # zodat de administratie de bijlagen (ook via de links) kan openen
     fout = _mail_administratie(d, bijlagen)
     if fout:
         _wijzig(did, lambda x: x.update(mailError=fout))
@@ -329,6 +363,9 @@ def dc_instellingen(c: Ctx, b: dict) -> dict:
         if fout:
             raise ApiFout(f"Ongeldig e-mailadres: {', '.join(fout)}")
         GEDEELD.schrijf_raw('declaratie-instellingen', json.dumps({'administratie': adressen}))
+        fout = deel_met_administratie(adressen=adressen)
+        if fout:
+            c.L(f'Let op: leesrechten op de map met bijlagen niet gezet ({fout}).')
         c.L('Administratie voor declaraties ingesteld.')
     return instellingen()
 
@@ -374,6 +411,11 @@ def start_sync(staat) -> None:
         _SYNC['loop'] = True
 
     def lus():
+        try:   # één keer per sessie: leesrechten op de map (ook voor bijlagen van vóór deze versie)
+            if is_justdata(staat):
+                deel_met_administratie()
+        except Exception as e:  # noqa: BLE001
+            log.info('Declaraties delen: %s', e)
         while True:
             try:
                 if is_justdata(staat):
