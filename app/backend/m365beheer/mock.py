@@ -3048,3 +3048,18 @@ API['sd.tweede'] = lambda c, b: {'items': _tw_lijst(b['id']), 'me': 30}
 API['sd.tweede.add'] = _tw_add
 API['sd.tweede.weg'] = lambda c, b: (_TWEEDE.__setitem__(int(b['id']), [x for x in _TWEEDE.get(int(b['id']), []) if x[0] != int(b['itemId'])]), {'items': _tw_lijst(b['id'])})[1]
 
+
+# ---------- Facturatie corrigeren (v2.77.3): 'niet factureren' laat de regel in de testgegevens ook verdwijnen ----------
+_fa_oph0 = _HFA.ophalen
+
+
+def _fa_nul_filter(van, tot):
+    r = _fa_oph0(van, tot)
+    weg = {str(v['id']) for v in _HFA._stand()['nul']}
+    r['tijd'] = [x for x in r['tijd'] if str(x['id']) not in weg]
+    r['charges'] = [x for x in r.get('charges') or [] if f"p{x['id']}" not in weg]
+    return r
+
+
+_HFA.ophalen = _fa_nul_filter
+

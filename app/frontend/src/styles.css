@@ -1171,4 +1171,5 @@ tr.bulkrij-th > th { position: sticky; top: var(--kop-h, 0px); z-index: 13; back
   .top { flex-wrap: wrap !important; row-gap: 6px; overflow-x: visible }
   .top > .gzoek { order: 20; flex: 1 1 100% !important; max-width: none !important }
 }
+tr.fa-kies > td { background: #eaf6fc }
 

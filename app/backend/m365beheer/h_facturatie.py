@@ -45,12 +45,14 @@ def _stand(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'verwerkt': d.get('verwerkt') or [], 'goedgekeurd': d.get('goedgekeurd') or {}}
+    return {'verwerkt': d.get('verwerkt') or [], 'goedgekeurd': d.get('goedgekeurd') or {}, 'afgekeurd': d.get('afgekeurd') or {}, 'nul': d.get('nul') or []}
 
 
 def _bewaar(d: dict) -> None:
     grens = (datetime.now() - timedelta(days=400)).isoformat()
     d['verwerkt'] = [v for v in d['verwerkt'] if v.get('at', '') >= grens]   # ouder dan ruim een jaar valt buiten elke periode
+    d['nul'] = [v for v in d.get('nul') or [] if v.get('at', '') >= grens][-500:]
+    d['afgekeurd'] = {k: v for k, v in (d.get('afgekeurd') or {}).items() if v.get('at', '') >= grens}
     GEDEELD.schrijf_raw('facturatie', json.dumps(d, separators=(',', ':')))
     _CACHE.clear()
 
@@ -187,6 +189,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
     gedaan_t = {i for v in st['verwerkt'] for i in v.get('tickets') or []}
     inr = inrichting()
     klanten: dict = {}
+    afgekeurd: list = []   # afgekeurd en (nog) niet gecorrigeerd: niet op de factuur
 
     def klant(cid):
         return klanten.setdefault(cid, {'id': cid, 'name': r['bedrijven'].get(cid, f'Bedrijf {cid}'), 'lines': [], 'tickets': {}})
@@ -210,6 +213,14 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         if not cid:
             continue
         uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
+        notities = re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500]
+        ak = st['afgekeurd'].get(str(x['id']))
+        gecorrigeerd = False
+        if ak:
+            if round(uren, 2) == ak.get('hours') and notities == ak.get('notes'):
+                afgekeurd.append({**ak, 'id': x['id'], 'company': r['bedrijven'].get((t or {}).get('companyID') or (proj0 or {}).get('companyID'), '')})
+                continue
+            gecorrigeerd = True   # de medewerker heeft tijd of omschrijving aangepast: terug in de lijst, gemarkeerd
         rol = r['rollen'].get(x.get('roleID')) or {}
         # niveau volgt de rol op de tijdregel (Level 2-medewerkers boeken ook als Level 1), anders de medewerker
         rn = str(rol.get('name') or '')
@@ -219,9 +230,10 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         k['lines'].append({'id': x['id'], 'date': str(x.get('dateWorked') or '')[:10], 'ticketId': x.get('ticketID'),
                            'ref': (t or {}).get('ticketNumber') or ((proj or {}).get('projectName') or ''), 'title': (t or {}).get('title') or (taak or {}).get('title') or '',
                            'employee': r['mensen'].get(x.get('resourceID'), ''), 'level': 'L1' if n in ('l1', 'l1lead') else 'L2' if n == 'l2' else '',
-                           'role': rol.get('name') or '', 'notes': re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500],
+                           'role': rol.get('name') or '', 'notes': notities, 'resourceId': x.get('resourceID'),
                            'hours': round(uren, 2), 'rate': round(tarief, 2), 'amount': round(uren * tarief, 2),
-                           'contract': (con or {}).get('contractName') or '', 'open': open_t(t)})
+                           'contract': (con or {}).get('contractName') or '', 'open': open_t(t),
+                           **({'corrected': True, 'rejectReason': ak.get('reason') or ''} if gecorrigeerd else {})})
         if t:
             k['tickets'][t['id']] = {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'rti': t['id'] in r['rti'],
                                      'url': r['link'](t['id'])}
@@ -267,7 +279,9 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                       'hours': round(sum(k['hours'] for k in uit), 1), 'approved': sum(1 for k in uit if k['approved'] and not k['approved']['changed'])},
            'history': [{k: v for k, v in b.items() if k not in ('ids',)} for b in sorted(st['verwerkt'], key=lambda b: b.get('at', ''), reverse=True)[:30]],
            'invoiceStatus': r['eind']['invoice'] is not None, 'postedHours': r.get('alGeboekt', 0), 'postedKnown': r.get('geboektBekend', True),
-           'rtiTotal': sum(1 for k in uit for t in k['tickets'] if t['rti'])}
+           'rtiTotal': sum(1 for k in uit for t in k['tickets'] if t['rti']),
+           'rejected': sorted(afgekeurd, key=lambda a: (a.get('employee') or '', a.get('date') or '')),
+           'writtenOff': [v for v in reversed(st['nul']) if v.get('period') == p['code']][:100]}
     _CACHE[sleutel] = (time.time(), res)
     return res
 
@@ -288,25 +302,47 @@ def _klant(c: Ctx, b: dict) -> tuple[dict, dict]:
 
 @api('fa.goedkeuren')
 def fa_goedkeuren(c: Ctx, b: dict) -> dict:
-    """Goedkeuren (of goedkeuring intrekken) van wat er nu voor een klant klaarstaat."""
+    """Goedkeuren (of goedkeuring intrekken) van wat er nu voor een klant klaarstaat; companyIds = meerdere klanten tegelijk."""
     _zet_auth(c)
-    d, k = _klant(c, b)
+    ids = [str(i) for i in (b.get('companyIds') or [b.get('companyId')]) if i is not None]
+    d = overzicht(b.get('period'), False)
+    klanten = [k for k in d['customers'] if str(k['id']) in ids]
+    if not klanten:
+        raise ApiFout('Deze klant(en) staan niet (meer) in de lijst. Ververs het overzicht.')
+    wie, nu = _wie(c), datetime.now().isoformat(timespec='minutes')
     with _lock:
         st = _stand(True)
-        if b.get('undo'):
-            st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}", None)
-        else:
-            st['goedgekeurd'][f"{k['id']}@{d['period']['code']}"] = {'ids': k['ids'], 'by': _wie(c), 'at': datetime.now().isoformat(timespec='minutes'), 'total': k['total']}
+        for k in klanten:
+            if b.get('undo'):
+                st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}", None)
+            else:
+                st['goedgekeurd'][f"{k['id']}@{d['period']['code']}"] = {'ids': k['ids'], 'by': wie, 'at': nu, 'total': k['total']}
         _bewaar(st)
-    c.L(f"Facturatie {k['name']}: " + ('goedkeuring ingetrokken.' if b.get('undo') else f"goedgekeurd (€ {k['total']:.2f} incl. btw)."))
-    return {}
+    if len(klanten) == 1:
+        k = klanten[0]
+        c.L(f"Facturatie {k['name']}: " + ('goedkeuring ingetrokken.' if b.get('undo') else f"goedgekeurd (€ {k['total']:.2f} incl. btw)."))
+    else:
+        c.L(f"Facturatie: {len(klanten)} klanten " + ('goedkeuring ingetrokken.' if b.get('undo') else f"goedgekeurd (€ {sum(k['total'] for k in klanten):.2f} incl. btw)."))
+    return {'ok': len(klanten)}
 
 
 @api('fa.verwerkt')
 def fa_verwerkt(c: Ctx, b: dict) -> dict:
-    """Verwerkt in Exact: regels uit de lijst en (optioneel) de Ready-to-Invoice-tickets van deze klant op Complete."""
+    """Verwerkt in Exact: regels uit de lijst en (optioneel) de Ready-to-Invoice-tickets van deze klant op Complete.
+    companyIds = meerdere (goedgekeurde) klanten tegelijk."""
     from . import h_autotask as A
     _zet_auth(c)
+    if b.get('companyIds'):
+        ok, fout, gesloten = 0, [], 0
+        for cid in b['companyIds']:
+            try:
+                r = fa_verwerkt(c, {**{k: v for k, v in b.items() if k != 'companyIds'}, 'companyId': cid, 'ref': ''})
+                ok += 1
+                gesloten += r.get('closed') or 0
+                fout += r.get('errors') or []
+            except ApiFout as e:
+                fout.append(f'{cid}: {str(e)[:160]}')
+        return {'ok': ok, 'closed': gesloten, 'errors': fout}
     d, k = _klant(c, b)
     if not k['approved'] or k['approved']['changed']:
         raise ApiFout('Keur de factuur eerst goed (er is iets gewijzigd sinds de goedkeuring, of nog niet goedgekeurd).')
@@ -366,3 +402,159 @@ def fa_pdf(c: Ctx, b: dict) -> dict:
     c.L(f'Factuurspecificatie opgeslagen: {pad}')
     _openen(pad)
     return {'path': str(pad)}
+
+# ---------------------------------------------------------------- Corrigeren (v2.77.3): niet factureren (€ 0) of afkeuren, per regel of in bulk
+def _regels(b: dict) -> tuple[dict, list[dict]]:
+    """De gekozen regels uit het overzicht van die maand (ids als getal of 'p..'), met de klant erbij."""
+    d = overzicht(b.get('period'), False)
+    gekozen = {str(i) for i in b.get('ids') or []}
+    uit = [{**l, 'companyId': k['id'], 'company': k['name']} for k in d['customers'] for l in k['lines'] if str(l['id']) in gekozen]
+    if not uit:
+        raise ApiFout('Geen van deze regels staat (nog) in de lijst. Ververs het overzicht.')
+    return d, uit
+
+
+@api('fa.nul')
+def fa_nul(c: Ctx, b: dict) -> dict:
+    """{period, ids, reason}: niet factureren. Uren: in Autotask op niet-factureerbaar (isNonBillable; lukt dat niet, dan te
+    factureren uren op 0). Producten: niet meer factureerbaar aan de klant. Terug te draaien via fa.nul.terug."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    d, regels = _regels(b)
+    reden = str(b.get('reason') or '').strip()[:300]
+    at = A._at()
+    ok, fout, log_ = 0, [], []
+    for l in regels:
+        try:
+            if l.get('kind') == 'product':
+                cid = int(str(l['id'])[1:])
+                try:
+                    at.req('PATCH', f"Tickets/{int(l['ticketId'])}/Charges", {'id': cid, 'isBillableToCompany': False})
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('PATCH', 'TicketCharges', {'id': cid, 'isBillableToCompany': False})
+                hoe = 'product'
+            else:
+                try:
+                    at.req('PATCH', 'TimeEntries', {'id': int(l['id']), 'isNonBillable': True})
+                    hoe = 'nonbillable'
+                except ApiFout as e:
+                    log.info('Tijdregel %s niet-factureerbaar maken: %s; nu te factureren uren op 0', l['id'], str(e)[:160])
+                    at.req('PATCH', 'TimeEntries', {'id': int(l['id']), 'hoursToBill': 0})
+                    hoe = 'zero'
+            ok += 1
+            log_.append({'id': l['id'], 'how': hoe, 'ticketId': l.get('ticketId'), 'company': l['company'], 'ref': l.get('ref'), 'title': l.get('title'),
+                         'employee': l.get('employee'), 'hours': l.get('hours'), 'amount': l.get('amount'), 'reason': reden, 'by': _wie(c),
+                         'at': datetime.now().isoformat(timespec='minutes'), 'period': d['period']['code']})
+        except ApiFout as e:
+            fout.append(f"{l.get('ref') or l['id']}: {str(e)[:160]}")
+    with _lock:
+        st = _stand(True)
+        st['nul'].extend(log_)
+        for x in log_:
+            st['afgekeurd'].pop(str(x['id']), None)
+        _bewaar(st)
+    c.L(f'Facturatie: {ok} regel(s) niet gefactureerd (€ 0)' + (f'; {len(fout)} niet gelukt' if fout else '') + '.')
+    return {'ok': ok, 'failed': len(fout), 'errors': fout}
+
+
+@api('fa.nul.terug')
+def fa_nul_terug(c: Ctx, b: dict) -> dict:
+    """{id}: 'niet factureren' terugdraaien (weer factureerbaar)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    with _lock:
+        st = _stand(True)
+        x = next((v for v in reversed(st['nul']) if str(v.get('id')) == str(b.get('id'))), None)
+    if not x:
+        raise ApiFout('Niet gevonden.')
+    at = A._at()
+    if x['how'] == 'product':
+        cid = int(str(x['id'])[1:])
+        try:
+            at.req('PATCH', f"Tickets/{int(x['ticketId'])}/Charges", {'id': cid, 'isBillableToCompany': True})
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            at.req('PATCH', 'TicketCharges', {'id': cid, 'isBillableToCompany': True})
+    elif x['how'] == 'zero':
+        at.req('PATCH', 'TimeEntries', {'id': int(x['id']), 'hoursToBill': float(x.get('hours') or 0)})
+    else:
+        at.req('PATCH', 'TimeEntries', {'id': int(x['id']), 'isNonBillable': False})
+    with _lock:
+        st = _stand(True)
+        st['nul'] = [v for v in st['nul'] if str(v.get('id')) != str(x['id'])]
+        _bewaar(st)
+    c.L(f"Facturatie: {x.get('ref') or x['id']} weer factureerbaar.")
+    return {}
+
+
+@api('fa.afkeuren')
+def fa_afkeuren(c: Ctx, b: dict) -> dict:
+    """{period, ids, reason, mail}: afkeuren (inhoud onduidelijk of klopt niet). De regels gaan van de factuur af tot de medewerker
+    tijd of omschrijving aanpast (dan komen ze vanzelf terug, gemarkeerd) of tot je het afkeuren intrekt. Met mail: elke medewerker
+    krijgt een e-mail met zijn regels en de reden."""
+    _zet_auth(c)
+    d, regels = _regels(b)
+    reden = str(b.get('reason') or '').strip()
+    if len(reden) < 5:
+        raise ApiFout('Schrijf kort waarom (komt in de e-mail aan de medewerker).')
+    regels = [l for l in regels if l.get('kind') != 'product']
+    if not regels:
+        raise ApiFout('Alleen tijdregels kunnen worden afgekeurd (een product haal je eraf met Niet factureren).')
+    nu = datetime.now().isoformat(timespec='minutes')
+    wie = _wie(c)
+    with _lock:
+        st = _stand(True)
+        for l in regels:
+            st['afgekeurd'][str(l['id'])] = {'hours': l['hours'], 'notes': l.get('notes') or '', 'reason': reden[:500], 'by': wie, 'at': nu, 'date': l.get('date'),
+                                             'ref': l.get('ref'), 'title': l.get('title'), 'employee': l.get('employee'), 'resourceId': l.get('resourceId'),
+                                             'ticketId': l.get('ticketId'), 'amount': l.get('amount'), 'period': d['period']['code']}
+        _bewaar(st)
+    gemaild, mailfout = 0, []
+    if b.get('mail', True):
+        gemaild, mailfout = _mail_afgekeurd(c, regels, reden, d['period']['label'])
+    c.L(f'Facturatie: {len(regels)} tijdregel(s) afgekeurd' + (f', {gemaild} medewerker(s) gemaild' if gemaild else '') + '.')
+    return {'ok': len(regels), 'mailed': gemaild, 'mailErrors': mailfout}
+
+
+def _mail_afgekeurd(c: Ctx, regels: list[dict], reden: str, maand: str) -> tuple[int, list[str]]:
+    from . import h_autotask as A
+    from .h_mail import afzender, opmaak, verstuur
+    from .h_servicedesk import _link
+    at = A._at()
+    van = afzender(c.staat)
+    per: dict = {}
+    for l in regels:
+        if l.get('resourceId'):
+            per.setdefault(l['resourceId'], []).append(l)
+    n, fout = 0, []
+    for rid, ls in per.items():
+        try:
+            mail = str((at.req('GET', f'Resources/{int(rid)}').get('item') or {}).get('email') or '').strip()
+            if not mail:
+                raise ApiFout('geen e-mailadres in Autotask')
+            tekst = '\n'.join(f"{x.get('date') or ''} · {x.get('ref') or ''} {x.get('title') or ''} · {x.get('hours')} uur: {x.get('notes') or '(geen omschrijving)'}" for x in ls)
+            link = _link(at, ls[0]['ticketId']) if ls[0].get('ticketId') else ''
+            html_ = opmaak(f'Tijdregistratie afgekeurd ({maand})', f'{len(ls)} tijdregel(s) van jou zijn afgekeurd voor de factuur van {maand}. '
+                           'Pas de tijd of de omschrijving aan in Autotask of in Justdata beheer (Timesheet of het ticket); daarna komt de regel vanzelf terug in de facturatie.',
+                           [('Reden', reden), ('Afgekeurd door', _wie(c))], tekst, ('Ticket openen', link) if len(ls) == 1 and link else None)
+            verstuur(van, [mail], f'Tijdregistratie afgekeurd: {len(ls)} regel(s) ({maand})', html_)
+            n += 1
+        except ApiFout as e:
+            fout.append(f"{ls[0].get('employee') or rid}: {str(e)[:120]}")
+    return n, fout
+
+
+@api('fa.afkeuren.terug')
+def fa_afkeuren_terug(c: Ctx, b: dict) -> dict:
+    """{ids}: afkeuren intrekken (de regels komen terug in de lijst)."""
+    _zet_auth(c)
+    with _lock:
+        st = _stand(True)
+        n = sum(1 for i in b.get('ids') or [] if st['afgekeurd'].pop(str(i), None))
+        _bewaar(st)
+    c.L(f'Facturatie: afkeuren ingetrokken voor {n} regel(s).')
+    return {'ok': n}
+
