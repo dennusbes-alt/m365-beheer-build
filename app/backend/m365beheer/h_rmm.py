@@ -393,6 +393,9 @@ def rmm_sessie_start(c: Ctx, b: dict) -> dict:
     s = {'id': sid, 'uid': d['uid'], 'device': d.get('name'), 'ticketId': None if zonder else int(b['ticketId']), 'ticketNumber': '' if zonder else str(b.get('ticketNumber') or ''), 'noTicket': zonder,
          'title': str(b.get('title') or ''), 'company': str(b.get('company') or ''), 'start': datetime.now().isoformat(timespec='seconds'), 'end': None,
          'window': VENSTER is not None}
+    if not zonder:   # liep er al een timer op dit ticket? Dan blijft die altijd staan, ook bij een heel korte sessie
+        from .h_ticketlog import klok_sec, _klok_sleutel
+        s['klokVooraf'] = klok_sec(_klok_sleutel('ticket', int(b['ticketId']))) is not None
     _SESSIES[sid] = s
     try:   # altijd de actuele web remote-link van dit apparaat (webRemoteUrl), niet de algemene portal
         vers = _vorm(_req('GET', f"/api/v2/device/{d['uid']}"))
@@ -470,86 +473,53 @@ def rmm_sessie_browser(c: Ctx, b: dict) -> dict:
     return {'session': s}
 
 
-@api('rmm.sessie.stop')
-def rmm_sessie_stop(c: Ctx, b: dict) -> dict:
-    """Handmatig klaar (geen eigen venster, of venster bleef open)."""
+def _afsluiten(c: Ctx, s: dict) -> dict:
+    """Sessie klaar (Klaar in de balk of venster dicht). Tijd boeken gaat ALTIJD via de timer van het ticket (de enige tijdregistratie):
+    de timer gaat op pauze en de medewerker boekt hem in de timerstrook. Korter dan een minuut en er liep vooraf geen timer
+    (bijv. venster meteen dicht, niet bij Datto ingelogd): timer weg, er is niets te boeken. Daarna is de sessie overal weg."""
     from datetime import datetime
-    _zet_auth(c)
-    s = _SESSIES.get(str(b.get('id')))
-    if s and not s['end']:
-        s['end'] = datetime.now().isoformat(timespec='seconds')
-    if s and s.get('ticketId') and not s.get('noTicket'):   # activiteit klaar: timer op pauze (boeken of verder werken)
-        from .h_ticketlog import tl_klok
-        try:
-            tl_klok(c, {'soort': 'ticket', 'id': s['ticketId'], 'actie': 'pauze'})
-        except Exception:  # noqa: BLE001
-            pass
-    return rmm_sessie(c, b)
-
-
-@api('rmm.sessie.boek')
-def rmm_sessie_boek(c: Ctx, b: dict) -> dict:
-    """{id, description, close: 'complete'|'invoice'|'' , resolution}: tijd van de sessie op het ticket (per kwartier naar boven),
-    daarna afronden of open laten voor opvolging."""
-    from datetime import datetime
-    from . import h_autotask as A
-    _zet_auth(c)
-    s = _SESSIES.get(str(b.get('id')))
-    if not s:
-        raise ApiFout('Deze meekijksessie is niet (meer) bekend.')
+    from .h_ticketlog import tl_klok
     if not s['end']:
         s['end'] = datetime.now().isoformat(timespec='seconds')
-    if s.get('noTicket'):   # directie zonder ticket: niets te boeken
-        _SESSIES.pop(s['id'], None)
-        return {'minutes': 0, 'closed': False, 'noTicket': True}
-    tekst = str(b.get('description') or '').strip()
-    if not tekst:
-        raise ApiFout('Beschrijf wat er is gedaan.')
-    start = datetime.fromisoformat(s['start']).astimezone()
-    minuten = (datetime.fromisoformat(s['end']) - datetime.fromisoformat(s['start'])).total_seconds() / 60
-    if b.get('minutes'):
-        minuten = max(1, min(960, int(b['minutes'])))
-    at = A._at()
-    ik, inst = A._ik(at), A._instellingen()
-    t = at.req('GET', f"Tickets/{s['ticketId']}").get('item') or {'id': s['ticketId']}
-    from .h_ticketlog import opnemen
-    from .h_tarieven import buiten_keuze, buiten_label
-    from .h_servicedesk import _start_lokaal
-    eigen = _start_lokaal(b.get('start'), int(minuten)) if b.get('start') else None
-    sessie = None if eigen else opnemen(s['ticketId'])   # acties in de app tijdens/rond het meekijken komen in dezelfde tijdregel (nooit dubbel)
-    if eigen:
-        start = eigen
-    if not eigen:
-        # exact: de duur van het meekijken, of de timer van het ticket als die langer liep (bijv. ook werk voor/na het meekijken)
-        from datetime import timedelta
-        from .h_ticketlog import klok_sec
-        k = klok_sec(str(int(s['ticketId'])))
-        if k is not None:
-            minuten = max(minuten, k / 60)
-        start = datetime.fromisoformat(s['end']).astimezone() - timedelta(minutes=minuten)
-    if sessie and sessie.get('text'):
-        tekst = f"{tekst}\n\n{sessie['text']}"
-    A._tijdregel(at, {'id': s['ticketId'], 'assignedResourceroleID': t.get('assignedResourceroleID')}, ik, A._afgerond(minuten), tekst[:7900], inst, start=start,
-                 buiten=buiten_keuze(b.get('outside')), niveau=b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None)
-    from .h_ticketlog import klok_reset
-    klok_reset('ticket', s['ticketId'])   # geboekt: timer van dit ticket weg
-    sluit = str(b.get('close') or '')
-    if sluit in ('complete', 'invoice'):
-        w = A.eindstatussen(at, inst)[sluit]
-        if w is None:
-            raise ApiFout('Tijd is geboekt, maar Autotask kent die eindstatus niet; rond het ticket af in Autotask.')
-        body = {'id': s['ticketId'], 'status': w}
-        if str(b.get('resolution') or '').strip():
-            body['resolution'] = str(b['resolution']).strip()[:7900]
-        at.req('PATCH', 'Tickets', body)
-        from .h_ticketlog import los
-        los(str(int(s['ticketId'])), True)
     _SESSIES.pop(s['id'], None)
-    if t.get('companyID'):
-        A.lijst_wissen(t['companyID'], ('t',))
-    c.L(f"Meekijken op {s['device']}: {A._afgerond(minuten)} minuten geboekt{buiten_label(b.get('outside'))} op ticket {s['ticketNumber']}" +
-        (', ticket afgerond.' if sluit in ('complete', 'invoice') else ', ticket blijft open.'))
-    return {'minutes': A._afgerond(minuten), 'closed': sluit in ('complete', 'invoice')}
+    w = _VENSTERS.pop(s['id'], None)
+    if w is not None:
+        try:
+            w.destroy()
+        except Exception:  # noqa: BLE001 - al dicht
+            pass
+    sec = (datetime.fromisoformat(s['end']) - datetime.fromisoformat(s['start'])).total_seconds()
+    timer = ''
+    if s.get('ticketId') and not s.get('noTicket'):
+        weg = sec < 60 and not s.get('klokVooraf')
+        try:
+            tl_klok(c, {'soort': 'ticket', 'id': s['ticketId'], 'actie': 'reset' if weg else 'pauze'})
+            timer = 'weg' if weg else 'pauze'
+        except Exception as e:  # noqa: BLE001
+            log.info('Meekijken klaar: timer %s: %s', s.get('ticketNumber'), e)
+    c.L(f"Meekijken op {s.get('device')} klaar na {round(sec / 60)} min" + (f" (ticket {s['ticketNumber']}, tijd op de timer)." if timer == 'pauze' else '.'))
+    return {'id': s['id'], 'device': s.get('device'), 'ticketNumber': s.get('ticketNumber') or '', 'noTicket': bool(s.get('noTicket')),
+            'minutes': round(sec / 60, 1), 'timer': timer}
+
+
+@api('rmm.sessies')
+def rmm_sessies(c: Ctx, b: dict) -> dict:
+    """Lopende meekijksessies voor de balk onderin. Sessies waarvan het venster dicht is, worden hier afgesloten (timer op pauze) en
+    eenmalig in 'klaar' teruggegeven. Bron is altijd de backend: na herladen van de interface klopt de balk dus vanzelf."""
+    from datetime import datetime
+    klaar = [_afsluiten(c, s) for s in list(_SESSIES.values()) if s['end']]
+    nu = datetime.now()
+    return {'items': [{**s, 'minutes': round((nu - datetime.fromisoformat(s['start'])).total_seconds() / 60, 1)} for s in _SESSIES.values()],
+            'klaar': klaar}
+
+
+@api('rmm.sessie.stop')
+def rmm_sessie_stop(c: Ctx, b: dict) -> dict:
+    """Klaar met meekijken (knop in de balk): sessie weg, timer van het ticket op pauze."""
+    s = _SESSIES.get(str(b.get('id')))
+    if not s:
+        return {'klaar': None}
+    return {'klaar': _afsluiten(c, s)}
 
 
 # ================================================================ bulkacties op apparaten (v2.52)
@@ -614,6 +584,56 @@ def rmm_opruimen(c: Ctx, b: dict) -> dict:
     s = opruim_site()
     if not s.get('uid'):
         raise ApiFout('De site om op te ruimen kon niet worden aangemaakt in Datto RMM.')
-    ok, fouten = _verplaats(uids, s['uid'])
-    c.L(f'{ok} apparaat/apparaten naar {OPRUIM_SITE} verplaatst (verwijderen in de Datto-portal).')
-    return {'ok': ok, 'errors': fouten, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': s.get('portalUrl') or ''}}
+    al = {}
+    for u in uids[:50]:
+        try:
+            al[u] = _req('GET', f'/api/v2/device/{u}')
+        except ApiFout:
+            pass
+    mee = [u for u in uids if str((al.get(u) or {}).get('siteUid') or '') != str(s['uid'])]   # wat er al staat hoeft niet verplaatst
+    ok, fouten = _verplaats(mee, s['uid']) if mee else (0, [])
+    url = str((al.get(uids[0]) or {}).get('portalUrl') or '') if len(uids) == 1 else ''
+    url = url or str(s.get('portalUrl') or '')
+    _WEG.update(url=url, w=None)
+    c.L(f'{len(uids) - len(fouten)} apparaat/apparaten klaar om definitief te verwijderen in Datto RMM.')
+    return {'ok': ok + len(uids) - len(mee), 'errors': fouten, 'site': {'uid': s.get('uid'), 'name': s.get('name') or OPRUIM_SITE, 'url': url}, 'window': VENSTER is not None}
+
+
+_WEG: dict = {'url': '', 'w': None}
+
+
+@api('rmm.weg.open')
+def rmm_weg_open(c: Ctx, b: dict) -> dict:
+    """De Datto-pagina van het apparaat (of de opruimsite) in een venster van de app: daar verwijderen. Datto heeft er geen API voor."""
+    _zet_auth(c)
+    if not (is_beheerder(c.staat) or is_sales(c.staat)):
+        raise ApiFout('Apparaten uit Datto RMM halen kan alleen de directie.')
+    if not _WEG['url'].startswith('https://'):
+        raise ApiFout('Datto gaf geen adres van de pagina terug.')
+    if VENSTER is None:
+        return {'url': _WEG['url']}
+    if _WEG['w'] is None:
+        def dicht() -> None:
+            _WEG['w'] = None
+        _WEG['w'] = VENSTER(_WEG['url'], 'Datto RMM: apparaat verwijderen', dicht)
+    return {}
+
+
+@api('rmm.weg.stand')
+def rmm_weg_stand(c: Ctx, b: dict) -> dict:
+    """{uids}: welke zijn nu echt weg uit Datto RMM?"""
+    _zet_auth(c)
+    weg = []
+    for u in [str(x) for x in b.get('uids') or []][:50]:
+        try:
+            if _req('GET', f'/api/v2/device/{u}').get('deleted') is True:
+                weg.append(u)
+        except ApiFout as e:
+            if e.status == 404:
+                weg.append(u)
+            elif e.status == 429:
+                break
+    if weg:
+        _APP_CACHE.pop('dev', None)
+        _APP_CACHE.pop('sites', None)
+    return {'gone': weg}

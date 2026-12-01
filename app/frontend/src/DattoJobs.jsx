@@ -248,11 +248,35 @@ function Verplaatsen({ apparaten, close }) {
     </>);
 }
 
+// Definitief verwijderen: Datto heeft er geen API voor. De Datto-pagina opent in een venster van de app; de app kijkt zelf of het gelukt is.
+function WegVenster({ apparaten, close }) {
+  const [weg, setWeg] = useState([]);
+  const [open, setOpen] = useState(false);
+  const wegR = useRef([]);
+  const kijk = async () => {
+    const rest = apparaten.filter((d) => !wegR.current.includes(d.uid)).map((d) => d.uid);
+    if (!rest.length) return;
+    const r = await api('rmm.weg.stand', { uids: rest }, { quiet: true, nobusy: true }).catch(() => null);
+    if (r?.gone.length) { wegR.current = [...wegR.current, ...r.gone]; setWeg(wegR.current); }
+  };
+  useEffect(() => { if (!open) return undefined; const t = setInterval(kijk, 5000); return () => clearInterval(t); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const klaar = weg.length >= apparaten.length;
+  useEffect(() => { if (klaar) { toast(`${apparaten.length === 1 ? apparaten[0].name : `${apparaten.length} apparaten`} definitief verwijderd uit Datto RMM.`, 'g'); const t = setTimeout(() => close(true), 1200); return () => clearTimeout(t); } return undefined; }, [klaar]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openen = async () => { const r = await act('rmm.weg.open', {}); if (!r) return; setOpen(true); if (r.url) act('open.url', { url: r.url }, { nobusy: true, quiet: true }); };
+  return (
+    <>
+      <h3>Definitief verwijderen uit Datto RMM</h3>
+      <div className="list" style={{ maxHeight: 220 }}>{apparaten.map((d) => <div key={d.uid} className="li" style={{ cursor: 'default' }}>{weg.includes(d.uid) ? <CheckCircle2 size={16} color="var(--gr)" /> : <HardDrive size={16} />}<span className="m"><b>{d.name}</b><small>{weg.includes(d.uid) ? 'verwijderd' : open ? 'wacht tot je hem in Datto verwijdert' : 'klaar om te verwijderen'}</small></span></div>)}</div>
+      <Msg kind="info">{apparaten.length === 1 ? 'Datto opent bij dit apparaat. Kies daar Actions en dan Delete Device(s).' : 'Datto opent bij de site Te verwijderen. Selecteer daar deze apparaten en kies Delete Device(s).'} De app ziet vanzelf wanneer het klaar is. Datto laat deze laatste klik niet door een andere app doen.</Msg>
+      <div className="foot"><button type="button" className="btn" onClick={() => close(weg.length > 0 || true)}>Sluiten</button>{open && !klaar && <button type="button" className="btn" onClick={kijk}><RefreshCw size={14} /> Nu controleren</button>}{!klaar && <button type="button" className="btn p" autoFocus onClick={openen}>{open ? 'Datto nogmaals openen' : 'Openen en verwijderen'}</button>}</div>
+    </>);
+}
+
 export async function uitRmm(apparaten) {
-  if (!await askType(`${apparaten.length} apparaat/apparaten uit Datto RMM halen?\n\n${apparaten.map((d) => d.name).join(', ')}\n\nDatto kan apparaten niet via de API verwijderen: ze gaan naar de site 'Te verwijderen (Justdata beheer)' en de portal opent daar, zodat je ze in één keer verwijdert.`, 'VERWIJDER', 'Uit RMM halen')) return false;
-  const r = await act('rmm.opruimen', { uids: apparaten.map((d) => d.uid) }, { msg: 'Apparaten verplaatsen naar Te verwijderen...' });
+  if (!await askType(`${apparaten.length} apparaat/apparaten definitief verwijderen uit Datto RMM?\n\n${apparaten.map((d) => d.name).join(', ')}\n\nDit is niet terug te draaien: de geschiedenis van het apparaat in Datto gaat mee weg.`, 'VERWIJDER', 'Doorgaan')) return false;
+  const r = await act('rmm.opruimen', { uids: apparaten.map((d) => d.uid) }, { msg: 'Klaarzetten in Datto RMM...' });
   if (!r) return false;
-  toast(`${r.ok} apparaat/apparaten staan klaar in '${r.site.name}'. Verwijder ze daar in de Datto-portal.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g');
-  if (r.site.url) act('open.url', { url: r.site.url }, { nobusy: true, quiet: true });
+  if (r.errors.length) toast(`Niet gelukt: ${r.errors.join('; ')}`, 'e');
+  await openModal((close) => <WegVenster apparaten={apparaten} close={close} />, { wide: true });
   return true;
 }

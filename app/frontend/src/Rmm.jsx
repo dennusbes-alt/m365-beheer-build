@@ -1,11 +1,9 @@
 // Datto RMM: apparaten zoeken (ook op de ingelogde gebruiker), basisinformatie, en meekijken via web remote.
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
-import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, Clock, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api, lees } from './api.js';
-import { Wanneer } from './TicketInvoer.jsx';
-import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365, useM365 } from './koppelingen.js';
@@ -17,90 +15,54 @@ import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 
 // ---------------------------------------------------------------- lopende sessies (balk onderin, ook als je verder werkt)
-const sessies = new Map();
+// Alleen LOPENDE sessies; de backend is de bron (rmm.sessies). Klaar (knop of venster dicht) = sessie weg en de tijd staat op de timer
+// van het ticket (de enige tijdregistratie): boeken gaat via de timerstrook bovenin, nooit via een eigen venster.
+let lijstNu = [];
 const luisteraars = new Set();
-const meld = () => luisteraars.forEach((f) => f([...sessies.values()]));
+const meld = (l) => { lijstNu = l; luisteraars.forEach((f) => f(l)); };
 
-function sessieGestart(s) { sessies.set(s.id, { ...s, min: 0 }); meld(); }
+function klaarMelding(k) {
+  if (!k) return;
+  if (k.noTicket) toast(`Meekijken op ${k.device} beëindigd (zonder ticket, geen tijd).`, 'g');
+  else if (k.timer === 'weg') toast(`Meekijken op ${k.device} beëindigd na minder dan een minuut: er is geen tijd te boeken.`, 'g');
+  else toast(`Meekijken op ${k.device} klaar. De tijd staat op de timer van ticket ${k.ticketNumber} (op pauze): boek hem bovenin of werk verder.`, 'g');
+}
+
+async function verversSessies() {
+  try {
+    const r = await api('rmm.sessies', {}, { quiet: true, achter: true, nobusy: true });
+    (r.klaar || []).forEach(klaarMelding);
+    meld(r.items || []);
+  } catch { /* backend even niet bereikbaar: volgende keer */ }
+}
+
+function sessieGestart(s) { meld([...lijstNu.filter((x) => x.id !== s.id), { ...s, minutes: 0 }]); }
 
 export function MeekijkBalk() {
-  const [lijst, setLijst] = useState([...sessies.values()]);
-  const bezig = useRef(new Set());
-  useEffect(() => { luisteraars.add(setLijst); return () => luisteraars.delete(setLijst); }, []);
+  const [lijst, setLijst] = useState(lijstNu);
+  useEffect(() => { luisteraars.add(setLijst); verversSessies(); return () => luisteraars.delete(setLijst); }, []);
   useEffect(() => {
     if (!lijst.length) return undefined;
-    const t = setInterval(async () => {
-      for (const s of [...sessies.values()]) {
-        try {
-          const r = await api('rmm.sessie', { id: s.id }, { quiet: true, achter: true });
-          sessies.set(s.id, { ...s, min: r.minutes });
-          if (r.ended && !bezig.current.has(s.id) && !s.later) { bezig.current.add(s.id); afronden(s.id); }
-          if (r.ended) sessies.set(s.id, { ...sessies.get(s.id), ended: true });
-        } catch { sessies.delete(s.id); }
-      }
-      meld();
-    }, 3000);
+    const t = setInterval(verversSessies, 3000);
     return () => clearInterval(t);
   }, [lijst.length]);
-  const afronden = async (id) => {
+  const klaar = async (id) => {
+    meld(lijstNu.filter((x) => x.id !== id));   // direct uit beeld
     const r = await act('rmm.sessie.stop', { id }, { nobusy: true, quiet: true });
-    if (!r) { bezig.current.delete(id); return; }
-    if (r.session?.noTicket) {   // directie zonder ticket: geen tijd te boeken
-      await act('rmm.sessie.boek', { id }, { nobusy: true, quiet: true });
-      sessies.delete(id); meld(); toast(`Meekijken op ${r.session.device} beëindigd (zonder ticket, geen tijd geboekt).`, 'g'); return;
-    }
-    const klaar = await openModal((close) => <SessieBoeken r={r} close={close} />, { wide: true });
-    if (klaar) { sessies.delete(id); meld(); } else { sessies.set(id, { ...sessies.get(id), later: true, ended: true }); bezig.current.delete(id); meld(); }   // Later: in de balk laten staan, niet opnieuw vragen
+    klaarMelding(r?.klaar);
   };
   if (!lijst.length) return null;
   return (
     <div className="mk-balk">
       {lijst.map((s) => (
         <div key={s.id} className="mk-sessie">
-          <MonitorPlay size={16} /><span><b>{s.ended ? 'Meekijken klaar' : 'Meekijken'}</b> {s.device} · {s.noTicket ? 'zonder ticket' : `ticket ${s.ticketNumber}`} · {Math.floor(s.min || 0)} min{s.later ? ' · tijd nog boeken' : ''}</span>
-          {s.window && !s.ended && <Btn s icon={ExternalLink} onClick={async () => { const r = await act('rmm.sessie.browser', { id: s.id }, { nobusy: true, quiet: true }); if (r) { sessies.set(s.id, { ...sessies.get(s.id), window: false }); meld(); toast('Verder in je browser. Klik hier op Klaar als je klaar bent.', 'g'); } }}
+          <MonitorPlay size={16} /><span><b>Meekijken</b> {s.device} · {s.noTicket ? 'zonder ticket' : `ticket ${s.ticketNumber} (tijd loopt op de timer)`} · {Math.floor(s.minutes || 0)} min</span>
+          {s.window && <Btn s icon={ExternalLink} onClick={async () => { const r = await act('rmm.sessie.browser', { id: s.id }, { nobusy: true, quiet: true }); if (r) { meld(lijstNu.map((x) => (x.id === s.id ? { ...x, window: false } : x))); toast('Verder in je browser. Klik hier op Klaar als je klaar bent.', 'g'); } }}
             title="Web remote in Edge/Chrome openen: veel vloeiender; de tijd loopt door">In browser openen</Btn>}
-          {!s.ended && <Btn s icon={RotateCcw} onClick={() => act('rmm.sessie.opnieuw', { id: s.id }, { nobusy: true, quiet: true })} title="Web remote van deze pc opnieuw openen (bijv. na inloggen bij Datto)">Web remote opnieuw</Btn>}
-          <Btn s v="p" icon={CheckCircle2} onClick={() => { bezig.current.add(s.id); afronden(s.id); }}>{s.ended ? 'Tijd boeken' : 'Klaar'}</Btn>
+          <Btn s icon={RotateCcw} onClick={() => act('rmm.sessie.opnieuw', { id: s.id }, { nobusy: true, quiet: true })} title="Web remote van deze pc opnieuw openen (bijv. na inloggen bij Datto)">Web remote opnieuw</Btn>
+          <Btn s v="p" icon={CheckCircle2} onClick={() => klaar(s.id)} title="Meekijken beëindigen; de tijd staat op de timer van het ticket">Klaar</Btn>
         </div>))}
     </div>);
-}
-
-function SessieBoeken({ r, close }) {
-  const s = r.session;
-  const [wanneer, setWanneer] = useState({ min: Math.max(15, Math.ceil((r.minutes || s.minutes || 15) / 15) * 15) });
-  const [tekst, setTekst] = useState('');
-  const [sluit, setSluit] = useState('');
-  const [oplossing, setOplossing] = useState('');
-  const [buiten, setBuiten] = useState(false);
-  const [niveau, setNiveau] = useState('');
-  const boek = async () => {
-    const x = await act('rmm.sessie.boek', { id: s.id, description: tekst.trim(), close: sluit, resolution: oplossing.trim(), outside: buiten, niveau: niveau || null, ...(wanneer.eerder && wanneer.begin ? { start: wanneer.begin, minutes: +wanneer.min || null } : {}) }, { msg: 'Tijd boeken in Autotask...' });
-    if (x) { toast(`${x.minutes} minuten geboekt op ticket ${s.ticketNumber}${x.closed ? ' en het ticket is afgerond' : '; het ticket blijft open'}.`, 'g'); close(true); }
-  };
-  return (
-    <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Clock size={18} />Meekijken klaar: wat heb je gedaan?</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{s.device} · ticket <b>{s.ticketNumber}</b> {s.title}{s.company ? ` · ${s.company}` : ''}<br />
-        Duur {Math.round(r.minutes)} min, geboekt als <b>{r.rounded} minuten</b> (per kwartier naar boven).</div>
-      <label className="f">Wat is er gedaan? (komt bij de tijd)</label>
-      <label className="f">Wanneer</label>
-      <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={wanneer} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} />
-        {wanneer.eerder && <><input type="number" min={15} step={15} value={wanneer.min} onChange={(e) => setWanneer((o) => ({ ...o, min: e.target.value }))} style={{ width: 80 }} /><span className="hint" style={{ margin: 0 }}>minuten</span></>}</div>
-      <div style={{ margin: '8px 0', display: 'flex', gap: 14, flexWrap: 'wrap' }}><NiveauKeuze value={niveau} onChange={setNiveau} /><BuitenContract value={buiten} onChange={setBuiten} compact /></div>
-      <textarea rows={5} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. Outlook-profiel opnieuw aangemaakt en gecontroleerd met de gebruiker." />
-      <label className="f">Mag het ticket worden afgesloten?</label>
-      <div className="btns">
-        <Btn s v={sluit === 'complete' ? 'p' : ''} onClick={() => setSluit('complete')}>Ja, afronden (Complete)</Btn>
-        <Btn s v={sluit === 'invoice' ? 'p' : ''} onClick={() => setSluit('invoice')}>Ja, klaar voor facturatie</Btn>
-        <Btn s v={sluit === '' ? 'p' : ''} onClick={() => setSluit('')}>Nee, open laten (opvolgen)</Btn>
-      </div>
-      {sluit && <><label className="f">Oplossing (voor de klant)</label>
-        <textarea rows={3} value={oplossing} onChange={(e) => setOplossing(e.target.value)} placeholder="Leeg = de omschrijving hierboven" /></>}
-      <div className="hint" style={{ marginTop: 8 }}>Nog meer te doen op dit ticket? Kies <b>Verder werken</b>: de tijd blijft als concept op het ticket staan (timer op pauze) en je boekt alles in één keer als je klaar bent.</div>
-      <div className="foot"><button className="btn" onClick={() => close(false)}>Verder werken (later boeken)</button>
-        <button className="btn p" disabled={!tekst.trim()} onClick={boek}>Tijd boeken</button></div>
-    </>);
 }
 
 // Voorkeur per computer: web remote in de eigen browser (sneller) of in een venster van de app
@@ -322,7 +284,7 @@ export function Apparaten() {
           <Btn s icon={Play} onClick={() => componentUitvoeren(null, gekozenApp())}>Datto-component uitvoeren</Btn>
           <Btn s icon={KeyRound} onClick={() => justdataAccount(gekozenApp())}>Wachtwoord justdata resetten</Btn>
           <Btn s icon={Building2} onClick={async () => { if (await verplaatsen(gekozenApp())) { setVink(new Set()); laad(true); } }}>Naar andere klant</Btn>
-          <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Uit RMM halen</Btn>
+          <Btn s v="d" icon={Trash2} onClick={async () => { if (await uitRmm(gekozenApp())) { setVink(new Set()); laad(true); } }}>Definitief verwijderen</Btn>
           <button className="linkknop" onClick={() => setVink(new Set())}>selectie wissen</button></div>}
         {!d ? <Loading text="Apparaten ophalen uit Datto RMM..." /> : <>
           {d.error && <Msg kind="warn">{d.error}</Msg>}

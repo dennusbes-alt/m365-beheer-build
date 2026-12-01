@@ -7,6 +7,7 @@ niet. Verloop staat in het verslag op het ticket.
 """
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import queue
@@ -225,7 +226,202 @@ def _luister(v: dict, r: dict) -> None:
 def con_rdp_info(c: Ctx, b: dict) -> dict:
     """{id}: staat RDP aan op deze computer, en wie is er aangemeld?"""
     _, v = V._v(c, b)
-    return V._doe(v, {'a': 'rdp'}, 40)
+    r = V._doe(v, {'a': 'rdp'}, 40)
+    v['server'] = bool(r.get('server'))
+    return r
+
+
+# ---------------------------------------------------------------- roterende wachtwoorden uit IT Glue (v2.83)
+# Alleen wachtwoorden die IT Glue zelf roteert (include=rotatable_password), alleen van de klant van deze server, alleen bij servers. De lijst bevat
+# nooit het wachtwoord; dat wordt pas bij Verbinden opgehaald en gaat via stdin naar het RDP-venster: nooit naar de interface, opdrachtregel,
+# schijf of het logboek. IT Glue legt de opvraging vast.
+def _organisatie(s: dict) -> tuple[dict | None, str, dict]:
+    from . import h_itglue as I, h_rmm as R
+    d = next((x for x in R._apparaten() if x['uid'] == s['uid']), None) or R._vorm(R._req('GET', f"/api/v2/device/{s['uid']}"))
+    namen = [d.get('site') or '']
+    try:
+        bedr = R._bedrijf(d['siteUid'], d['site'])
+        namen.insert(0, (bedr or {}).get('name') or '')
+    except ApiFout:
+        pass
+    namen = list(dict.fromkeys(x for x in namen if x))
+    for n in namen:
+        o = I._organisatie(n)
+        if o:
+            return o, n, d
+    orgs = [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in I._alle('/organizations')]   # andere schrijfwijze: alleen bij precies een treffer
+    for n in namen:
+        l = [o for o in orgs if R.zelfde_naam(o['name'], n)]
+        if len(l) == 1:
+            return l[0], n, d
+    return None, namen[0] if namen else '', d
+
+
+BS = '\\'
+
+
+def _kale_naam(u: str) -> str:
+    """'DOMEIN<bs>naam', 'naam@domein.local' en 'naam' -> 'naam' (kleine letters)."""
+    u = str(u or '').strip().lower()
+    return u.split(BS)[-1].split('@')[0].strip()
+
+
+def _ingelogd(dev: dict, host: str) -> tuple[str, str]:
+    """(domein, gebruikersnaam) van de laatst ingelogde gebruiker volgens Datto RMM, bijv. ('DOMEIN', 'beheerder').
+    Domein gelijk aan de computernaam of WORKGROUP = lokaal account: '.'."""
+    u = str((dev or {}).get('user') or '').strip()
+    dom = u.split(BS)[0].strip() if BS in u else str((dev or {}).get('domain') or '').strip()
+    if dom and dom.lower() in ('workgroup', host.lower(), host.split('.')[0].lower()):
+        dom = '.'
+    return dom, _kale_naam(u)
+
+
+def _aanmeldnaam(user: str, dom: str) -> str:
+    """Naam voor het RDP-venster: met een domein of @ ongewijzigd, anders DOMEIN<bs>naam (of .<bs>naam bij een lokaal account)."""
+    user = str(user or '').strip()
+    if not user or BS in user or '@' in user or not dom:
+        return user
+    return dom + BS + user
+
+
+def _is_roterend(x: dict, inbegrepen: set) -> bool:
+    for bron in (x.get('relationships') or {}, x.get('attributes') or {}):
+        for k, w in bron.items():
+            if re.search(r'rotat', k, re.I):
+                w = w.get('data') if isinstance(w, dict) and 'data' in w else w
+                if w and not (isinstance(w, dict) and 'data' not in w and set(w) <= {'links', 'meta'}):
+                    return True
+    return str(x.get('id')) in inbegrepen
+
+
+def _kort(x: dict) -> dict:
+    a = x.get('attributes') or {}
+    return {'id': str(x['id']), 'name': str(a.get('name') or ''), 'user': str(a.get('username') or ''), 'category': str(a.get('password-category-name') or ''), 'resource': str(a.get('cached-resource-name') or ''),
+            'updated': str(a.get('password-updated-at') or a.get('updated-at') or '')[:16].replace('T', ' ')}
+
+
+_GELOGD: set = set()
+
+
+def _lijst(org: str) -> tuple[list[dict], set]:
+    """Alle wachtwoordnamen van de klant (nooit de wachtwoorden) en welke daarvan roteren."""
+    from . import h_itglue as I
+    from concurrent.futures import ThreadPoolExecutor
+    alles, inb, met_rel, pag = [], set(), False, 1
+    while pag <= 20:
+        d = I._req('GET', f'/organizations/{int(org)}/relationships/passwords', params={'include': 'rotatable_password', 'page[size]': 200, 'page[number]': pag})
+        for y in d.get('included') or []:
+            if re.search(r'rotat', str(y.get('type')), re.I):
+                ya = y.get('attributes') or {}
+                inb |= {str(ya[k]) for k in ('password-id', 'password_id') if ya.get(k)}
+        for x in d.get('data') or []:
+            if str((x.get('attributes') or {}).get('organization-id') or org) == str(org):
+                alles.append(x)
+                met_rel = met_rel or any(re.search(r'rotat', k, re.I) for k in (x.get('relationships') or {}))
+        if not ((d.get('meta') or {}).get('next-page') or (d.get('links') or {}).get('next')):
+            break
+        pag += 1
+    rot = {str(x['id']) for x in alles if _is_roterend(x, inb)}
+    if alles and not rot and not met_rel:   # de lijst zegt niets over rotatie: per wachtwoord navragen (uitdrukkelijk zonder het wachtwoord)
+        def een(x: dict) -> str:
+            try:
+                e = I._req('GET', f"/organizations/{int(org)}/relationships/passwords/{x['id']}", params={'include': 'rotatable_password', 'show_password': 'false'})
+                if 'velden' not in _GELOGD:
+                    _GELOGD.add('velden')
+                    q = e.get('data') or {}
+                    log.info('IT Glue-wachtwoord: velden %s, relaties %s, included %s', sorted(q.get('attributes') or {}), sorted(q.get('relationships') or {}), sorted({str(z.get('type')) for z in e.get('included') or []}))
+                if _is_roterend(e.get('data') or {}, set()) or any(re.search(r'rotat', str(z.get('type')), re.I) for z in e.get('included') or []):
+                    return str(x['id'])
+            except ApiFout:
+                pass
+            return ''
+        kand = [x for x in alles if (x.get('attributes') or {}).get('username')][:60]
+        with ThreadPoolExecutor(4) as ex:
+            rot = {y for y in ex.map(een, kand) if y}
+    log.info('IT Glue-wachtwoorden: %s in de lijst, %s roterend, relatie in lijst %s', len(alles), len(rot), met_rel)
+    return [_kort(x) for x in alles], rot
+
+
+@api('con.rdp.wachtwoorden')
+def con_rdp_wachtwoorden(c: Ctx, b: dict) -> dict:
+    """{id}: roterende wachtwoorden van deze klant in IT Glue (zonder het wachtwoord zelf), en altijd de reden als er niets is."""
+    from . import h_itglue as I
+    from .h_backup import GEDEELD
+    from .rechten import is_directie
+    s, v = V._v(c, b)
+    if not v.get('server'):
+        return {'items': [], 'reason': ''}
+    if not I._sleutel():
+        return {'items': [], 'reason': 'IT Glue is niet gekoppeld (Instellingen).'}
+    org, naam, dev = _organisatie(s)
+    if not org:
+        return {'items': [], 'reason': f"Geen IT Glue-organisatie gevonden met de naam '{naam}'. Maak de naam in IT Glue gelijk aan die in Autotask of Datto."}
+    host = str(s['info'].get('host') or s['device']).lower()
+    dom, wie = _ingelogd(dev, host)
+    alles, rot = _lijst(str(org['id']))
+    aan = {str(x) for x in ((GEDEELD.lees_raw('rdp-itglue', 60) or {}).get(str(org['id'])) or [])}
+    l = [dict(x) for x in alles if x['id'] in rot or x['id'] in aan]
+    for x in l:
+        x['login'] = _aanmeldnaam(x['user'], dom)
+        x['match'] = (bool(wie) and _kale_naam(x['user']) == wie) or (bool(host) and host in f"{x['name']} {x['resource']}".lower())
+        x['chosen'] = x['id'] not in rot
+    l.sort(key=lambda x: (not x['match'], x['name'].lower()))
+    v['ww'] = {x['id']: {**x, 'org': str(org['id'])} for x in l}
+    d = is_directie(c.staat)
+    v['wworg'] = (str(org['id']), {x['id'] for x in alles})
+    reden = '' if l else (f"IT Glue geeft geen wachtwoorden van {org['name']} terug. Waarschijnlijk mist de API-sleutel 'Password Access' (Account > Settings > API Keys)." if not alles
+                          else f"IT Glue geeft {len(alles)} wachtwoord(en) van {org['name']}, maar meldt bij geen daarvan dat het roteert.")
+    gekozen = {y['id'] for y in l}
+    bijna = [x for x in alles if wie and _kale_naam(x['user']) == wie and x['id'] not in gekozen]
+    if bijna:   # wel een wachtwoord voor de ingelogde gebruiker, maar IT Glue meldt geen rotatie: nooit zomaar tonen (Keeper is leidend)
+        reden = (reden + ' ' if reden else '') + (f"Er staat wel een IT Glue-wachtwoord voor {wie} ('{bijna[0]['name']}'), maar IT Glue meldt niet dat het roteert. "
+                                                  + ('Is het een roterend serverwachtwoord, wijs het dan aan met de link hieronder.' if is_directie(c.staat) else 'De directie kan het aanwijzen.'))
+    return {'items': l[:100], 'reason': reden, 'org': org['name'], 'directie': d, 'all': [{k: x[k] for k in ('id', 'name', 'user', 'category', 'resource')} for x in alles if x['user']][:500] if d else []}
+
+
+@api('con.rdp.aanwijzen')
+def con_rdp_aanwijzen(c: Ctx, b: dict) -> dict:
+    """{id, ids}: (directie) welke IT Glue-wachtwoorden van deze klant bij RDP te kiezen zijn, voor als IT Glue de rotatie niet meldt."""
+    from .h_backup import GEDEELD
+    from .rechten import is_directie
+    _, v = V._v(c, b)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie wijst wachtwoorden aan.')
+    org, mag = v.get('wworg') or ('', set())
+    if not org:
+        raise ApiFout('Controleer eerst opnieuw.')
+    d = dict(GEDEELD.lees_raw('rdp-itglue', 0) or {})
+    d[org] = sorted({str(x) for x in b.get('ids') or []} & mag)
+    GEDEELD.schrijf_raw('rdp-itglue', d)
+    return {'n': len(d[org])}
+
+
+def _geheim(v: dict, i: str) -> str:
+    """Het actuele wachtwoord, pas op het moment van verbinden (het kan intussen geroteerd zijn)."""
+    from . import h_itglue as I
+    x = (v.get('ww') or {}).get(i)
+    if not x or not v.get('server'):
+        raise ApiFout('Kies het wachtwoord opnieuw.')
+    d = I._req('GET', f"/organizations/{int(x['org'])}/relationships/passwords/{int(i)}", params={'show_password': 'true'})
+    w = ((d.get('data') or {}).get('attributes') or {}).get('password')
+    if not w:
+        raise ApiFout("IT Glue geeft het wachtwoord niet vrij. Zet bij de API-sleutel in IT Glue (Account > Settings > API Keys) 'Password Access' aan.")
+    return str(w)
+
+
+def _mac_klembord(w: str) -> None:
+    """Mac: Windows App neemt geen wachtwoord aan. Plakken (Cmd+V); na 45 seconden weer van het klembord, als het er nog op staat."""
+    subprocess.run(['/usr/bin/pbcopy'], input=w.encode(), timeout=10, check=False)
+
+    def weg() -> None:
+        try:
+            if subprocess.run(['/usr/bin/pbpaste'], capture_output=True, timeout=10).stdout == w.encode():
+                subprocess.run(['/usr/bin/pbcopy'], input=b'', timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    t = threading.Timer(45, weg)
+    t.daemon = True
+    t.start()
 
 
 @api('con.rdp.start')
@@ -237,6 +433,10 @@ def con_rdp_start(c: Ctx, b: dict) -> dict:
     if r and not r['stop']:
         raise ApiFout('Er staat al een extern bureaublad open op deze computer.')
     user = re.sub(r'[\r\n"\x00]', '', str(b.get('user') or '')).strip()[:200]
+    x_ = (v.get('ww') or {}).get(str(b.get('ww'))) if b.get('ww') else None
+    geheim = _geheim(v, str(b['ww'])) if b.get('ww') else ''
+    if x_ and not user:
+        user = re.sub(r'[\r\n"\x00]', '', x_.get('login') or x_['user']).strip()[:200]
     naam = re.sub(r'[^\w .\-]', '', str(s['info'].get('host') or s['device']))[:60] or 'Server'
     sok = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if os.name == 'nt':
@@ -247,11 +447,15 @@ def con_rdp_start(c: Ctx, b: dict) -> dict:
     r = v['rdp'] = {'sok': sok, 'stop': False, 'proc': None, 'bestand': '', 'in': 0, 'uit': 0, 'verb': 0, 'fout': '', 'begin': time.time()}
     klem, vol = bool(b.get('klembord', True)), bool(b.get('vol'))
     try:
-        if os.name == 'nt' and b.get('app') != 'windows':
+        if os.name == 'nt' and (geheim or b.get('app') != 'windows'):
             ps = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
             cmd = [ps, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', str(_map() / 'rdp.ps1'), '-poort', str(poort), '-naam', naam, '-klembord', '1' if klem else '0', '-vol', '1' if vol else '0',
                    '-ikoon', str(_map() / 'icoon.ico' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'assets' / 'icoon.ico')]
-            r['proc'] = subprocess.Popen(cmd + (['-gebruiker', user] if user else []), creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r['proc'] = subprocess.Popen(cmd + (['-gebruiker', user] if user else []) + (['-aanmelden', '1'] if geheim else []), creationflags=0x08000000, stdin=subprocess.PIPE if geheim else subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if geheim:   # via stdin: niet zichtbaar in de opdrachtregel of de omgeving
+                r['proc'].stdin.write(base64.b64encode(geheim.encode()) + b'\n')
+                r['proc'].stdin.close()
         else:
             regels = [f'full address:s:127.0.0.1:{poort}', 'prompt for credentials:i:1', 'authentication level:i:0', 'enablecredsspsupport:i:1', f'redirectclipboard:i:{int(klem)}', 'redirectprinters:i:0', 'drivestoredirect:s:', 'audiomode:i:2',
                       f'screen mode id:i:{2 if vol else 1}', 'smart sizing:i:1', 'dynamic resolution:i:1', 'session bpp:i:16', 'connection type:i:2', 'disable wallpaper:i:1'] + ([f'username:s:{user}'] if user else [])
@@ -262,13 +466,16 @@ def con_rdp_start(c: Ctx, b: dict) -> dict:
                 r['proc'] = subprocess.Popen([os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'mstsc.exe'), r['bestand']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif subprocess.run(['/usr/bin/open', r['bestand']], capture_output=True, timeout=20).returncode:
                 raise ApiFout('Er is geen RDP-app op deze Mac. Installeer "Windows App" uit de App Store en probeer het opnieuw.')
+            elif geheim:
+                _mac_klembord(geheim)
     except (OSError, subprocess.SubprocessError, ApiFout) as e:
         r['stop'] = True
         sok.close()
         raise e if isinstance(e, ApiFout) else ApiFout('Het RDP-venster kon niet gestart worden.') from None
-    V._verslag(v, f'extern bureaublad (RDP) geopend{f" als {user}" if user else ""}')
+    V._verslag(v, f'extern bureaublad (RDP) geopend{f" als {user}" if user else ""}' + (f" met het roterende IT Glue-wachtwoord '{x_['name']}'" if x_ else ''))
+    geheim = ''
     threading.Thread(target=_luister, args=(v, r), daemon=True, name='rdp-luister').start()
-    return {'started': True}
+    return {'started': True, 'copied': bool(x_) and sys.platform == 'darwin'}
 
 
 @api('con.rdp.stand')

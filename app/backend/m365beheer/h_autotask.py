@@ -123,6 +123,9 @@ def druk_meten(at) -> float:
     return DRUK['pct']
 
 
+TERUGKEREND = re.compile(r'recurring service contract', re.I)
+
+
 class Autotask:
     def __init__(self, gebruiker: str, geheim: str, code: str) -> None:
         self.h = {'Username': gebruiker, 'Secret': geheim, 'APIIntegrationcode': code, 'Content-Type': 'application/json', 'Accept': 'application/json'}
@@ -171,7 +174,10 @@ class Autotask:
             j = {}
         if r.status_code >= 400:
             fouten = j.get('errors') if isinstance(j, dict) else None
-            raise ApiFout('Autotask: ' + ('; '.join(dict.fromkeys(map(str, fouten))) if fouten else f'{r.status_code} {r.text[:200]}'), r.status_code)
+            tekst = '; '.join(dict.fromkeys(map(str, fouten))) if fouten else f'{r.status_code} {r.text[:200]}'
+            if pad == 'TimeEntries' and methode in ('POST', 'PATCH') and isinstance(body, dict) and 'contractID' in body and TERUGKEREND.search(tekst):
+                return self._tijd_zonder_contract(methode, body, tekst)
+            raise ApiFout('Autotask: ' + tekst, r.status_code)
         if methode == 'PATCH' and pad == 'Tickets' and isinstance(body, dict) and body.get('status') is not None and body.get('id'):
             for haak in NA_STATUS:   # bijv. service calls afronden als het ticket is afgerond
                 try:
@@ -179,6 +185,25 @@ class Autotask:
                 except Exception as e:  # noqa: BLE001
                     log.info('Na statuswijziging ticket %s: %s', body.get('id'), e)
         return j
+
+    def _tijd_zonder_contract(self, methode: str, body: dict, tekst: str) -> Any:
+        """Autotask weigert contractID op een tijdregel van een terugkerend servicecontract (Full Service) met 'This time entry is for a
+        recurring Service Contract...'. Het ticket staat al op dat contract, dus Autotask zet het zelf: opnieuw zonder contractID.
+        Eerst controleren of de regel toch is aangemaakt (nooit dubbel boeken)."""
+        log.info('Tijdregel: Autotask weigert contractID %s (terugkerend servicecontract); opnieuw zonder contract', body.get('contractID'))
+        if methode == 'POST' and body.get('startDateTime') and (body.get('ticketID') or body.get('taskID')):
+            veld = 'ticketID' if body.get('ticketID') else 'taskID'
+            try:
+                al = self.query('TimeEntries', [{'op': 'eq', 'field': veld, 'value': body[veld]}, {'op': 'eq', 'field': 'resourceID', 'value': body.get('resourceID')},
+                                               {'op': 'eq', 'field': 'startDateTime', 'value': body['startDateTime']}], ['id'], 5, 5)
+            except ApiFout:
+                al = []
+            if al:
+                return {'itemId': al[0]['id']}
+        rest = {k: v for k, v in body.items() if k != 'contractID'}
+        if methode == 'PATCH' and len(rest) <= 1:
+            return {'itemId': body.get('id')}
+        return self.req(methode, 'TimeEntries', rest)
 
     def query(self, entiteit: str, filters: list, velden: list | None = None, max_: int = 500, limiet: int = 2000) -> list[dict]:
         body: dict = {'filter': filters, 'MaxRecords': min(max_, 500)}
