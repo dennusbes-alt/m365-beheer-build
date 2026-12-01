@@ -268,3 +268,17 @@ def buiten_contract_klaar(at, entry_id: int) -> None:
         if e.get('contractID'):
             raise ApiFout('Autotask zet het contract van het ticket op deze tijdregel; buiten het contract boeken lukt zo niet.')
 
+
+def weer_factureerbaar(at, entry_id: int) -> None:
+    """isNonBillable terug op False. Autotask negeerde dat in de zelftest; tweede poging met showOnInvoice, daarna een duidelijke melding."""
+    at.req('PATCH', 'TimeEntries', {'id': int(entry_id), 'isNonBillable': False})
+    e = (at.req('GET', f'TimeEntries/{int(entry_id)}') or {}).get('item') or {}
+    if not e.get('isNonBillable'):
+        return
+    at.req('PATCH', 'TimeEntries', {'id': int(entry_id), 'isNonBillable': False, 'showOnInvoice': True})
+    e = (at.req('GET', f'TimeEntries/{int(entry_id)}') or {}).get('item') or {}
+    if e.get('isNonBillable'):
+        log.info('Tijdregel %s blijft niet-factureerbaar: %s', entry_id, {k: e.get(k) for k in ('isNonBillable', 'showOnInvoice', 'billingCodeID', 'contractID', 'roleID', 'billingApprovalDateTime')})
+        raise ApiFout(f"Autotask zet tijdregel {entry_id} niet terug op factureerbaar (werksoort {e.get('billingCodeID')}, contract {e.get('contractID')}). "
+                      'Zet het in Autotask zelf terug of boek de tijd opnieuw.')
+

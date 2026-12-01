@@ -510,7 +510,8 @@ def fa_nul_terug(c: Ctx, b: dict) -> dict:
     elif x['how'] == 'zero':
         at.req('PATCH', 'TimeEntries', {'id': int(x['id']), 'hoursToBill': float(x.get('hours') or 0)})
     else:
-        at.req('PATCH', 'TimeEntries', {'id': int(x['id']), 'isNonBillable': False})
+        from .h_tarieven import weer_factureerbaar
+        weer_factureerbaar(at, int(x['id']))
     with _lock:
         st = _stand(True)
         st['nul'] = [v for v in st['nul'] if str(v.get('id')) != str(x['id'])]

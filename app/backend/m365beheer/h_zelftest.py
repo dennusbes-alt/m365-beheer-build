@@ -350,10 +350,8 @@ def _autotask_schrijf(res: list) -> None:
         e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
         if not e.get('isNonBillable'):
             raise ApiFout(f'isNonBillable bleef {e.get("isNonBillable")}')
-        at.req('PATCH', 'TimeEntries', {'id': i, 'isNonBillable': False})
-        e = (at.req('GET', f'TimeEntries/{i}') or {}).get('item') or {}
-        if e.get('isNonBillable'):
-            raise ApiFout('terugzetten niet gelukt')
+        from .h_tarieven import weer_factureerbaar
+        weer_factureerbaar(at, i)
         return 'niet-factureerbaar en terug gelukt'
     _stap(res, G, 'Facturatie: niet factureren (€ 0) en terug', nul)
 

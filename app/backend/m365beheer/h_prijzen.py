@@ -427,6 +427,8 @@ def _contract(at, company: int, naam: str, soort_: str, start: datetime, maanden
             'timeReportingRequiresStartAndStopTimes': 0, 'description': omschrijving[:2000]}
     if soort_ != 'tm':
         body.update(setupFee=setup, contractPeriodType=_label(at, 'Contracts', 'contractPeriodType', r'month|maand'))
+    else:   # Autotask eist bij Time & Materials een schatting (zelftest 01-12-2026)
+        body.update(estimatedRevenue=0, estimatedCost=0, estimatedHours=0)
     r = at.req('POST', 'Contracts', {k: v for k, v in body.items() if v is not None})
     cid = (r or {}).get('itemId')
     if not cid:
