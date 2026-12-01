@@ -236,6 +236,26 @@ def ticket_product(at, ticket_id: int, product: dict, aantal: float, prijs: floa
     return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2)}
 
 
+def ticket_kosten(at, ticket_id: int, naam: str, aantal: float, prijs: float, kostprijs: float) -> dict:
+    """Losse kosten op het ticket zonder product (bijv. een kabel die een medewerker zelf kocht): TicketCharge op de Material Cost Code,
+    factureerbaar aan de klant. Niets van de voorraad (v2.85, declaraties)."""
+    code = _materiaalcode(at)
+    body = {'ticketID': int(ticket_id), 'name': str(naam or 'Kosten').strip()[:100], 'unitQuantity': float(aantal), 'unitPrice': round(float(prijs), 2),
+            'unitCost': round(float(kostprijs), 2), 'datePurchased': datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
+            'isBillableToCompany': True, 'billingCodeID': code,
+            'chargeType': _pl_waarde(at, 'TicketCharges', 'chargeType', r'operat|bill|customer|klant'),
+            'costType': _pl_waarde(at, 'TicketCharges', 'costType', r'bill|customer|operat|klant')}
+    body = {k: v for k, v in body.items() if v is not None}
+    try:
+        r = at.req('POST', f'Tickets/{int(ticket_id)}/Charges', body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        r = at.req('POST', 'TicketCharges', body)
+    _CACHE.pop(('charges', int(ticket_id)), None)
+    return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2)}
+
+
 def toewijzen(at, ticket_id, product: dict, contact_id, aantal: int = 1, company=None) -> int:
     """Product aan een gebruiker (contactpersoon) van het bedrijf toewijzen: per stuk een Configuration Item in Autotask
     (companyID, productID, contactID, installDate, actief). Zo is te zien welke medewerker van de klant welk apparaat heeft."""

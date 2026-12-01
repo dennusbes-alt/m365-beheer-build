@@ -3135,3 +3135,112 @@ API['bd.contract.kopie.info'] = lambda c, b: {
 API['bd.contract.kopie'] = lambda c, b: {'id': 9, 'name': b['name'], 'done': [f"{x['qty']}x {x['name']}" for x in b['items']], 'errors': [],
                                          'wasDefault': ['Full Service - Bakkerij De Korenaar'] if b['default'] else []}
 
+
+
+# v2.85 (testmodus): samenvoegen en problems. Eén testproblem (401) met twee incidenten; alles in het geheugen.
+_PB = {'problems': {401: {'id': 401, 'number': 'T20261128.0401', 'title': 'Printers vallen uit na Windows-update', 'company': 'Installatiebedrijf Bos', 'companyId': 101,
+                          'status': 'In Progress', 'priority': 'High', 'assigned': 'Tweede Lijn A', 'assignedId': 31, 'hours': 30, 'age': 1, 'kind': 'problem', 'url': ''}},
+       'links': {103: 401, 4: 401}, 'dicht': set()}
+_SDQ_OUD = _HSDN._queue_tickets
+
+
+def _sdq_pb(queue, max_=300):
+    uit = []
+    for t in _SDQ_OUD(queue, max_):
+        if t['id'] in _PB['dicht']:
+            continue
+        uit.append({**t, 'problemId': _PB['links'].get(t['id']), 'kind': t.get('kind') or 'incident'})
+    return uit
+
+
+def _pb_lijst():
+    return [{**p, 'incidentsOpen': sum(1 for i, q in _PB['links'].items() if q == p['id'] and i not in _PB['dicht'])} for p in _PB['problems'].values() if p['id'] not in _PB['dicht']]
+
+
+_HSDN._queue_tickets = _sdq_pb
+_HSDN._problemen = _pb_lijst
+_SD_DETAIL_OUD = API['sd.ticket.detail']
+
+
+def _sd_detail_pb(c, b):
+    tid = int(b['id'])
+    if tid in _PB['problems']:
+        p = _PB['problems'][tid]
+        d = _SD_DETAIL_OUD(c, {'id': 101})
+        open_ = sum(1 for i, q in _PB['links'].items() if q == tid and i not in _PB['dicht'])
+        d['ticket'] = {**d['ticket'], **p, 'type': 'Problem', 'kind': 'problem', 'incidents': {'total': sum(1 for q in _PB['links'].values() if q == tid), 'open': open_}}
+        return d
+    d = _SD_DETAIL_OUD(c, b)
+    q = _PB['links'].get(tid)
+    if q:
+        p = _PB['problems'][q]
+        d['ticket']['problem'] = {'id': q, 'number': p['number'], 'title': p['title']}
+    return d
+
+
+API['sd.ticket.detail'] = _sd_detail_pb
+
+
+def _pb_kandidaten(c, b):
+    tid = int(b['id'])
+    alle = [t for q in (29682833, 29682834) for t in _sdq_pb(q)]
+    return {'tickets': [t for t in alle if t['id'] != tid], 'problems': _pb_lijst(), 'self': {}}
+
+
+def _pb_merge(c, b):
+    time.sleep(0.6)
+    ids = [int(i) for i in b.get('ids') or []]
+    _PB['dicht'].update(ids)
+    c.L(f"(testmodus) {len(ids)} ticket(s) samengevoegd in {b['targetId']}.")
+    return {'target': {'id': int(b['targetId']), 'number': f"T20261128.{int(b['targetId']):04d}"},
+            'merged': [{'id': i, 'number': f'T20261128.{i:04d}', 'title': '', 'notes': 1, 'times': 1, 'timesKept': 0, 'files': 0, 'filesKept': 0} for i in ids]}
+
+
+def _pb_nieuw(c, b):
+    time.sleep(0.6)
+    ids = [int(i) for i in b.get('ids') or []]
+    al = [i for i in ids if i in _PB['links']]
+    if al and not b.get('move'):
+        raise ApiFout(f"T20261128.{al[0]:04d} hoort al bij een problem. Een incident hoort bij hooguit één problem; kies 'verplaatsen' om het aan het nieuwe problem te hangen.", 409)
+    pid = 400 + len(_PB['problems']) + 1
+    _PB['problems'][pid] = {'id': pid, 'number': f'T20261128.{pid:04d}', 'title': b.get('title') or 'Problem', 'company': 'Bakkerij De Korenaar', 'companyId': 101,
+                            'status': 'New', 'priority': 'Medium', 'assigned': '', 'assignedId': None, 'hours': 0.1, 'age': 0, 'kind': 'problem', 'url': ''}
+    for i in ids:
+        _PB['links'][i] = pid
+    return {'problem': {'id': pid, 'number': _PB['problems'][pid]['number'], 'title': b.get('title')}, 'linked': [f'T20261128.{i:04d}' for i in ids]}
+
+
+def _pb_koppel(c, b):
+    time.sleep(0.4)
+    pid = int(b['problemId'])
+    ids = [int(i) for i in b.get('ids') or []]
+    al = [i for i in ids if _PB['links'].get(i) not in (None, pid)]
+    if al and not b.get('move'):
+        raise ApiFout(f"T20261128.{al[0]:04d} hoort al bij een ander problem. Kies 'verplaatsen' om het hierheen te verhuizen.", 409)
+    for i in ids:
+        _PB['links'][i] = pid
+    return {'linked': [f'T20261128.{i:04d}' for i in ids], 'problem': {'id': pid, 'number': _PB['problems'][pid]['number']}}
+
+
+def _pb_incidenten(c, b):
+    pid = int(b['id'])
+    alle = {t['id']: t for q in (29682833, 29682834) for t in _SDQ_OUD(q)}
+    return {'incidents': [{'id': i, 'number': f'T20261128.{i:04d}', 'title': (alle.get(i) or {}).get('title', 'Incident'), 'company': (alle.get(i) or {}).get('company', ''),
+                           'status': 'Complete' if i in _PB['dicht'] else 'In Progress', 'done': i in _PB['dicht'], 'created': '2026-11-28'} for i, q in _PB['links'].items() if q == pid]}
+
+
+def _pb_afronden(c, b):
+    pid = int(b['id'])
+    klaar = [i for i, q in _PB['links'].items() if q == pid and i not in _PB['dicht']] if b.get('incidents') else []
+    _PB['dicht'].update(klaar + [pid])
+    return {'closed': [f'T20261128.{i:04d}' for i in klaar]}
+
+
+API['sd.merge.kandidaten'] = _pb_kandidaten
+API['sd.merge'] = _pb_merge
+API['sd.problem.lijst'] = lambda c, b: {'problems': _pb_lijst()}
+API['sd.problem.nieuw'] = _pb_nieuw
+API['sd.problem.koppel'] = _pb_koppel
+API['sd.problem.los'] = lambda c, b: ([_PB['links'].pop(int(i), None) for i in b.get('ids') or []], {'unlinked': b.get('ids') or []})[1]
+API['sd.problem.incidenten'] = _pb_incidenten
+API['sd.problem.afronden'] = _pb_afronden

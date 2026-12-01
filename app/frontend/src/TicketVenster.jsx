@@ -5,8 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, Minus, AppWindow } from 'lucide-react';
-import { act, api, nieuwVenster, lees } from './api.js';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt } from 'lucide-react';
+import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
@@ -19,9 +19,10 @@ import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { serviceCall } from './Planning.jsx';
 import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
+import { ProblemChip, ProblemKaart, problemMaken, samenvoegen } from './Problem.jsx';
 import { useConsole } from './consoleKnop.js';
 import { langlopendZetten } from './ServicedeskL.jsx';
-import { naast, openBedrijf } from './store.jsx';
+import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr, naarM365, useM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
@@ -87,17 +88,17 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
             {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
             {t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}{t.type && <Chip k="mu">{t.type}</Chip>}
             {t.longRunning && <Chip k="mu">langlopend</Chip>}<LicChip l={t.license} />
-            <Chip k="mu">{t.hours} uur geboekt</Chip>
+            <Chip k="mu">{t.hours} uur geboekt</Chip><ProblemChip t={t} />
           </div>
         </div>
         <div className="btns">
+          <Btn v="p tv-meekijk" icon={MonitorPlay} onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(ververs); }}
+            title="Meekijken op de computer van de klant (Datto RMM web remote); de timer van dit ticket loopt mee">Meekijken</Btn>
           <SnelActies t={t} klaar={ververs} openen={false} />
           <Btn s icon={Link2} onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId })}
             title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>
           <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
           {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
-          <Btn s icon={AppWindow} onClick={() => nieuwVenster(`ticket:${t.id}`)} title="Dit ticket in een nieuw venster (zelfde login); hier kun je verder met iets anders" />
-          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): het ticket blijft onderin staan, klik erop om het weer groot te maken">Minimaliseren</Btn>}
           <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
         </div>
       </div>
@@ -106,6 +107,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
         <div className="tv-links">
           <LicentieKaart t={tk} l={t.license} omg={omg} />
           <Beschrijving t={t} wijzig={wijzig} />
+          <ProblemKaart t={t} klaar={klaar} />
           <HoeOplossen t={tk} />
           <Invoer d={d} t={tk} klaar={klaar} acties={<Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />} />
           <OpenPunten t={t} gen={gen} klaar={klaar} />
@@ -377,7 +379,7 @@ function Groep({ titel, children }) {
   return <div className="tv-groep-k"><div className="tv-groep-kop">{titel}</div><div className="tv-groep-rij">{children}</div></div>;
 }
 
-function Acties({ d, t, omg, klaar }) {
+function Acties({ d, t, omg, klaar, onClose }) {
   const con = useConsole();
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
@@ -413,10 +415,19 @@ function Acties({ d, t, omg, klaar }) {
           onClick={() => componentUitvoeren(t, [], heeftInstall ? cfg.install : [], heeftInstall ? cfg.installLabel : '').then(klaar)} />
         {!heeftServer && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}
       </Groep>
+      {t.kind !== 'change' && <Groep titel="Samenvoegen en problems">
+        {t.kind !== 'problem' && <Actie icon={GitMerge} titel="Samenvoegen" uitleg="Dubbele meldingen over hetzelfde onderwerp samenvoegen in één ticket (zoals Merge in Autotask)"
+          onClick={() => samenvoegen(t).then((x) => { if (!x) return; if (x.target.id !== t.id) { openTicket(x.target.id); if (onClose) onClose(); } else klaar(); })} />}
+        {t.kind !== 'problem' && <Actie icon={Puzzle} titel={t.problem?.id ? 'Ander problem' : 'Problem maken of koppelen'} uitleg="Komt het terug of hebben meer meldingen dezelfde oorzaak? Maak er een problem van (tweede lijn) of koppel aan een bestaand problem"
+          onClick={() => problemMaken([t]).then((x) => x && klaar())} />}
+        {t.kind === 'problem' && <div className="hint" style={{ margin: '2px 0 6px' }}>Dit is een problem: koppel incidenten en rond af in de kaart 'Incidenten van dit problem'.</div>}
+      </Groep>}
       <Groep titel="Bestellen">
         <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
         <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={PackagePlus} titel="Voorraad / bestellen" uitleg="Product van de voorraad op het ticket, of laten bestellen" onClick={() => productenOpTicket(t).then(klaar)} />
+        <Actie icon={Receipt} titel="Zelf gekocht (declaratie)" uitleg="Iets voor deze klant gekocht, bijv. een kabel in de winkel? Zet je declaratie als kosten op dit ticket (optioneel)"
+          onClick={async () => { const m = await import('./Declaraties.jsx'); if (await m.gekochtVoorTicket({ id: t.id, number: t.number, title: t.title, company: t.company })) klaar(); }} />
       </Groep>
       <Groep titel="Status en afronden">
         <div className="btns" style={{ margin: '2px 0 6px' }}>

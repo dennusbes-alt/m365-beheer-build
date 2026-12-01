@@ -227,7 +227,7 @@ def _mail_afgewezen(d: dict) -> str:
 
 # ---------------------------------------------------------------- API
 def _vorm(d: dict, ik: str) -> dict:
-    return {**{k: d.get(k) for k in ('id', 'by', 'byName', 'at', 'date', 'text', 'amount', 'status', 'doneBy', 'doneAt', 'reason', 'note', 'via', 'mailError')},
+    return {**{k: d.get(k) for k in ('id', 'by', 'byName', 'at', 'date', 'text', 'amount', 'status', 'doneBy', 'doneAt', 'reason', 'note', 'via', 'mailError', 'ticket', 'charged')},
             'files': [{'name': f.get('name'), 'size': f.get('size'), 'idx': i} for i, f in enumerate(d.get('files') or [])], 'mine': d.get('by') == ik}
 
 
@@ -250,6 +250,9 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
     did = secrets.token_hex(6)
     d = {'id': did, 'by': ik, 'byName': mijn_naam(c.staat), 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'ts': time.time(), 'date': datum,
          'text': tekst[:4000], 'amount': bedrag, 'status': 'open', 'files': []}
+    tk = b.get('ticket') if isinstance(b.get('ticket'), dict) else None
+    if tk and tk.get('id'):   # optioneel: voor welk ticket (doorbelasten kan later, bij afhandeling)
+        d['ticket'] = {'id': int(tk['id']), 'number': str(tk.get('number') or '')[:30], 'title': str(tk.get('title') or '')[:200], 'company': str(tk.get('company') or '')[:200]}
     bijlagen, in_mail = [], 0
     if bestanden:
         g, site = _graph()
@@ -275,6 +278,89 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
         _wijzig(did, lambda x: x.update(mailError=fout))
     c.L(f"Declaratie ingediend: {tekst[:80]}{(' (' + _bedrag(d) + ')') if bedrag is not None else ''}, {len(d['files'])} bijlage(n).")
     return {'declaration': _vorm(d, ik), 'mailError': fout}
+
+
+@api('dc.product')
+def dc_product(c: Ctx, b: dict) -> dict:
+    """{id, ticketId, ticketNumber?, productId? | name, qty, cost, price}: gekochte spullen van een declaratie als kosten op het ticket van
+    de klant (factureerbaar). Bestaand product of losse kosten; nooit van de voorraad. Mag de indiener zelf, of de administratie/directie."""
+    from . import h_autotask as A
+    from .h_voorraad import producten, ticket_kosten, ticket_product
+    _zet_auth(c)
+    ik = mijn_adres(c.staat)
+    did = str(b['id'])
+    d = next((x for x in _lees(True) if x.get('id') == did), None)
+    if not d:
+        raise ApiFout('Declaratie niet gevonden.')
+    if d.get('by') != ik and not (is_administratie(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Alleen de indiener of de administratie kan deze declaratie doorbelasten.')
+    if d.get('charged'):
+        raise ApiFout(f"Deze declaratie staat al op ticket {d['charged'].get('number') or d['charged'].get('ticketId')}.")
+    if d.get('status') == 'afgewezen':
+        raise ApiFout('Een afgewezen declaratie kan niet worden doorbelast.')
+    tid = int(b['ticketId'])
+    aantal = max(1.0, float(b.get('qty') or 1))
+    try:
+        kost = round(float(str(b.get('cost') or 0).replace(',', '.')), 2)
+        prijs = round(float(str(b.get('price') or 0).replace(',', '.')), 2)
+    except ValueError:
+        raise ApiFout('Inkoop- en verkoopprijs moeten getallen zijn.') from None
+    if prijs <= 0:
+        raise ApiFout('Vul de verkoopprijs in (wat de klant betaalt, per stuk).')
+    at = A._at()
+    if b.get('productId'):
+        p = next((x for x in producten(at) if x['id'] == int(b['productId'])), None)
+        if not p:
+            raise ApiFout('Product niet gevonden (ververs de lijst).')
+        r = ticket_product(at, tid, {**p, 'cost': kost}, aantal, prijs, voorraad=False)
+        naam = f"{p.get('brand') or ''} {p.get('name') or ''}".strip()
+    else:
+        naam = str(b.get('name') or '').strip() or d.get('text', '')[:100]
+        r = ticket_kosten(at, tid, naam, aantal, prijs, kost)
+    t = at.req('GET', f'Tickets/{tid}').get('item') or {}
+    nummer = t.get('ticketNumber') or str(b.get('ticketNumber') or tid)
+    try:
+        from .h_inlog import _post
+        _post(at, {'id': tid}, f'Gekocht door {d.get("byName") or "medewerker"}: {naam}'[:250],
+              f"{aantal:g}x {naam} gekocht door {d.get('byName') or 'een medewerker'} op {d.get('date')} (declaratie: {d.get('text', '')[:300]}).\n"
+              f"Inkoop € {kost:.2f} per stuk, aan de klant € {prijs:.2f} per stuk. De bon staat bij de declaratie.")
+    except ApiFout as e:
+        log.info('Notitie bij doorbelaste declaratie: %s', e)
+    gezet = {'ticketId': tid, 'number': nummer, 'name': naam[:100], 'qty': aantal, 'price': prijs, 'cost': kost, 'amount': r['amount'], 'chargeId': r.get('id'),
+             'by': mijn_naam(c.staat), 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
+    _wijzig(did, lambda x: x.update(charged=gezet))
+    c.L(f"Declaratie als kosten op ticket {nummer}: {aantal:g}x {naam} (€ {r['amount']:.2f} aan de klant).")
+    return {'charged': gezet}
+
+
+@api('dc.product.weg')
+def dc_product_weg(c: Ctx, b: dict) -> dict:
+    """{id}: doorbelasting terugdraaien zolang Autotask de kosten nog niet heeft gefactureerd."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    ik = mijn_adres(c.staat)
+    did = str(b['id'])
+    d = next((x for x in _lees(True) if x.get('id') == did), None)
+    if not d or not d.get('charged'):
+        raise ApiFout('Deze declaratie staat niet op een ticket.')
+    if d.get('by') != ik and not (is_administratie(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Alleen de indiener of de administratie kan dit terugdraaien.')
+    cid = d['charged'].get('chargeId')
+    if cid:
+        at = A._at()
+        ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'id', 'value': int(cid)}], ['id', 'isBilled'], 1)
+        if ch and ch[0].get('isBilled'):
+            raise ApiFout('Deze kosten zijn al gefactureerd; terugdraaien kan alleen in Autotask (creditfactuur).')
+        if ch:
+            try:
+                at.req('DELETE', f"Tickets/{int(d['charged']['ticketId'])}/Charges/{int(cid)}")
+            except ApiFout as e:
+                if e.status not in (404, 405):
+                    raise
+                at.req('DELETE', f'TicketCharges/{int(cid)}')
+    _wijzig(did, lambda x: x.pop('charged', None))
+    c.L(f"Doorbelasting van declaratie teruggedraaid (ticket {d['charged'].get('number')}).")
+    return {}
 
 
 @api('dc.lijst')

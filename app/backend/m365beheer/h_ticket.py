@@ -106,12 +106,23 @@ def detail(c: Ctx, b: dict) -> dict:
                        'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                        'created': _fmt(t.get('createDate')), 'due': _fmt(t.get('dueDateTime')), 'resolution': t.get('resolution') or '',
                        'waiting': wacht.get(str(t.get('status')), ''), 'longRunning': str(tid) in langlopend(), 'checklist': tid in heeft_lijst([tid]),
-                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2)},
+                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
+                       **_probleem(at, t)},
             'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie,
             'statuses': [{'value': p['value'], 'label': p['label']} for p in pl.get('status', []) if p.get('isActive', True)],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', []) if p.get('isActive', True)],
             'queues': [{'value': p['value'], 'label': p['label']} for p in pl.get('queueID', []) if p.get('isActive', True)],
             'resources': _medewerkers(at)}
+
+
+def _probleem(at, t: dict) -> dict:
+    """Problem waar dit incident bij hoort, of het aantal incidenten van dit problem (v2.85)."""
+    from .h_problem import koppeling
+    try:
+        return koppeling(at, t)
+    except ApiFout as e:
+        log.info('Problemkoppeling ticket %s: %s', t.get('id'), str(e)[:120])
+        return {}
 
 
 def _medewerkers(at) -> list[dict]:

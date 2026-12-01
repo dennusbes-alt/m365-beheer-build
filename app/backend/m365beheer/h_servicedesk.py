@@ -25,7 +25,7 @@ from .rechten import eis_beheerder, is_beheerder
 log = logging.getLogger('m365beheer')
 
 _TV = ['id', 'ticketNumber', 'title', 'description', 'status', 'priority', 'companyID', 'contactID', 'assignedResourceID', 'ticketType',
-       'createDate', 'lastActivityDate', 'dueDateTime', 'queueID']
+       'createDate', 'lastActivityDate', 'dueDateTime', 'queueID', 'problemTicketID']
 _CACHE: dict = {}
 VERS = 60
 
@@ -118,7 +118,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
                     'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']),
-                    'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten})
+                    'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID')})
     uit.sort(key=lambda x: (not x['overdue'], -(x['age'] or 0)))
     return uit
 

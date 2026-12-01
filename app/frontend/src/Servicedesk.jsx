@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, BarChart3, Building2, Inbox, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, BarChart3, Building2, GitMerge, Inbox, Puzzle, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -27,6 +27,7 @@ import KlantDashboards from './KlantDashboard.jsx';
 import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
+import { problemMaken, samenvoegen } from './Problem.jsx';
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
@@ -370,6 +371,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
             <SoortKeuze t={t} onGewijzigd={onGewijzigd} />
             {t.status && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />{t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
             {t.overdue && <Chip k="r">over de deadline</Chip>}
+            {t.kind === 'problem' && <Chip k="pu" title="Problem: oorzaak achter meerdere incidenten"><Puzzle size={11} /> problem</Chip>}
+            {t.problemId && <button type="button" className="chip pu" style={{ cursor: 'pointer', border: 0 }} onClick={() => openTicket(t.problemId)} title="Hoort bij een problem: openen"><Puzzle size={11} /> bij problem</button>}
             {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
             {tr && (tr.eersteLijn ? <Chip k="g" title={tr.reden}>eerste lijn kan dit · ±{tr.minuten} min</Chip> : <Chip k="mu" title={tr.reden}>tweede lijn</Chip>)}
           </div>
@@ -647,6 +650,10 @@ function MijnTickets({ itglue, ai }) {
           {sel.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={async () => {
             if (await afrondenTickets(d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); }
           }}>{sel.length} ticket(s) afronden</Btn>}
+          {sel.length > 1 && <Btn s icon={GitMerge} onClick={async () => { if (await samenvoegen(null, d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); } }}
+            title="Dubbele meldingen over hetzelfde onderwerp samenvoegen (zelfde klant)">Samenvoegen</Btn>}
+          {sel.length > 0 && <Btn s icon={Puzzle} onClick={async () => { if (await problemMaken(d.tickets.filter((t) => sel.includes(t.id)), false)) { setSel([]); laad(true); } }}
+            title="Dezelfde oorzaak: problem maken of aan een bestaand problem koppelen">Problem</Btn>}
           {sel.length > 0 && <Btn s onClick={() => setSel([])}>Wissen</Btn>}
         </div>)}
       <div className="mt-lijst">{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}

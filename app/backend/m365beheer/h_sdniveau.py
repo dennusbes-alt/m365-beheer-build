@@ -278,7 +278,18 @@ def sd_queue(c: Ctx, b: dict) -> dict:
            'triageLate': sum(1 for t in echt if (t.get('isNew') or t.get('unassigned')) and (t.get('hours') or 0) > grens),
            'monitoring': len(mon), 'monitoringOpen': sum(1 for t in mon if t.get('isNew') or t.get('unassigned'))}
     return {'tickets': lijst, 'counts': tel, 'level': welke, 'triageMin': i['triageMin'], 'at': datetime.now().strftime('%H:%M'),
-            'members': _leden(welke), 'hidden': verborgen()}
+            'members': _leden(welke), 'hidden': verborgen(), 'problems': _problemen()}
+
+
+def _problemen() -> list[dict]:
+    """Open problems (alle queues) met het aantal open incidenten, voor het dashboard (v2.85)."""
+    from . import h_autotask as A
+    from .h_problem import open_problemen
+    try:
+        return open_problemen(A._at())
+    except ApiFout as e:
+        log.info('Problems voor het dashboard: %s', str(e)[:120])
+        return []
 
 
 def verborgen() -> dict:
