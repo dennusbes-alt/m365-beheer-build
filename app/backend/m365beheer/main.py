@@ -20,6 +20,9 @@ from .updater import UPDATER
 TITEL = 'Justdata beheer'
 
 
+# v2.77.2: klein genoeg voor Windows-snap (Win+pijltjes, snap-indelingen, kwart scherm op een laptop); de interface past zich aan.
+VENSTER_MIN = (520, 420)
+
 def bron_pad() -> Path:
     """Map met de gebouwde interface (ook binnen een PyInstaller-bundel)."""
     basis = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent.parent))
@@ -177,7 +180,7 @@ def main() -> None:
             # Venster zoals de gebruiker het de vorige keer had (grootte, positie, gemaximaliseerd)
             st = venster_stand()
             venster = webview.create_window(TITEL, url + '&hoofd=1', width=st['w'], height=st['h'], x=st.get('x'), y=st.get('y'),
-                                            maximized=bool(st.get('max')), min_size=(1024, 680), background_color='#f2f6f9')
+                                            maximized=bool(st.get('max')), min_size=VENSTER_MIN, background_color='#f2f6f9')
             stand = {'min': False, 'max': bool(st.get('max'))}
 
             def bij_afsluiten():   # timers open: eerst in de app vragen (boeken of weggooien), daarna sluit de app zelf
@@ -233,7 +236,7 @@ def main() -> None:
                 # web remote van dit apparaat (tot de web remote-pagina één keer geladen is, max. 4 keer).
                 import re as _re
                 from urllib.parse import urlsplit
-                w = webview.create_window(titel, url, width=1366, height=860, min_size=(900, 600), background_color='#ffffff')
+                w = webview.create_window(titel, url, width=1366, height=860, min_size=VENSTER_MIN, background_color='#ffffff')
                 doel = urlsplit(url)
                 stand = {'ok': False, 'n': 0}
 
@@ -265,7 +268,7 @@ def main() -> None:
                 # geheugen hier). Het adres heeft het sessietoken, net als het hoofdvenster; niets gaat buiten deze pc.
                 teller['n'] += 1
                 webview.create_window(f"{TITEL} ({teller['n']})", url + (f'#{hash_}' if hash_ else ''), width=1280, height=840,
-                                      min_size=(900, 600), background_color='#f2f6f9')
+                                      min_size=VENSTER_MIN, background_color='#f2f6f9')
                 return True
             app.nieuw_venster = nieuw_venster
             if sys.platform == 'win32':

@@ -1166,4 +1166,9 @@ body.vf-sleept, body.vf-sleept * { user-select: none !important; cursor: grabbin
 .body .bulkrij, .tv .bulkrij, .modal .bulkrij, .vf-in .bulkrij { top: 0 }
 tr.bulkrij-th > th { position: sticky; top: var(--kop-h, 0px); z-index: 13; background: #eaf6fc }
 .body tr.bulkrij-th > th, .tv tr.bulkrij-th > th, .modal tr.bulkrij-th > th { top: 0 }
+/* v2.77.2: smal venster (Windows-snap, kwart scherm): bovenbalk over twee regels, zoekbalk eronder over de volle breedte, niets buiten beeld */
+@media (max-width: 900px) {
+  .top { flex-wrap: wrap !important; row-gap: 6px; overflow-x: visible }
+  .top > .gzoek { order: 20; flex: 1 1 100% !important; max-width: none !important }
+}
 
