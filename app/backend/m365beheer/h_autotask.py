@@ -654,6 +654,14 @@ def _tijdregel(at: Autotask, ticket: dict, ik: dict, minuten: int, samenvatting:
         start = eind - timedelta(minutes=minuten)
     body = {('taskID' if ticket.get('soort') == 'taak' else 'ticketID'): ticket['id'], 'resourceID': ik['id'], 'roleID': rol or ik['role'], 'startDateTime': _iso(start),
             'endDateTime': _iso(eind), 'hoursWorked': round(minuten / 60, 2), 'summaryNotes': samenvatting[:31000]}
+    if ticket.get('soort') != 'taak':
+        try:
+            from .h_tarieven import contract_voor_ticket
+            cid_ = contract_voor_ticket(at, int(ticket['id']), ticket)
+            if cid_:
+                body['contractID'] = cid_
+        except ApiFout as e:
+            log.info('Contract voor tijdregel op ticket %s: %s', ticket.get('id'), e)
     if billing or inst.get('billingCodeID'):
         body['billingCodeID'] = billing or inst.get('billingCodeID')
     if rol and not gekozen and ticket.get('soort') != 'taak':   # standaardniveau: die rol eerst; weigert Autotask hem hier, dan een andere eigen rol (nooit Level 2 voor Level 1)

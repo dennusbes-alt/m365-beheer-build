@@ -169,7 +169,13 @@ def ophalen(van: str, tot: str) -> dict:
                                                                    | {v.get('companyID') for v in vaste.values()},
                                                                    ['id', 'companyName'])}
     from .h_servicedesk import _link
-    return {'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
+    try:
+        from .h_tarieven import standaard_contracten
+        gedekt = {k for k, v in standaard_contracten(at).items() if v['covered']}
+    except ApiFout as e:
+        log.info('Facturatie: standaardcontracten niet opgehaald (%s)', e)
+        gedekt = set()
+    return {'gedekt': gedekt, 'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
             'bedrijven': bedrijven, 'mensen': mensen, 'rollen': rollen, 'link': lambda tid: _link(at, tid), 'eind': eind,
             'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges,
             'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}} for m in mijl],
@@ -212,6 +218,8 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         cid = (t or {}).get('companyID') or (proj or {}).get('companyID')
         if not cid:
             continue
+        if not cid_con and t and cid in (r.get('gedekt') or set()):
+            continue   # ticket zonder contract bij een Full Service-klant: valt onder het contract, nooit factureren
         uren = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
         notities = re.sub(r'\s+', ' ', str(x.get('summaryNotes') or '')).strip()[:500]
         ak = st['afgekeurd'].get(str(x['id']))

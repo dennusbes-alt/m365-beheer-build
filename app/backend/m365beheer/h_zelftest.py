@@ -286,6 +286,12 @@ def _herstel(res: list, toepassen: bool, keuze_namen: list[str] | None = None, l
         INFO['contracten'] = regels
         return f'{len(regels)} Time & Materials-contract(en) ' + ('bijgewerkt' if toepassen else 'bij te werken')
     _stap(res, G, 'Contracttarieven op alle Time & Materials-contracten', contracten)
+
+    def gedekt():
+        regels = TF.contracten_rechtzetten(at, toepassen)
+        INFO['full-service-contract'] = regels[:300]
+        return f'{len(regels)} ticket(s)/tijdregel(s) onder het Full Service-contract ' + ('gezet' if toepassen else 'te zetten')
+    _stap(res, G, 'Full Service: open tickets en tijd onder het contract', gedekt)
     A._NIV.clear()
 
 

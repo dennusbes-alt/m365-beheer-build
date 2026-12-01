@@ -87,6 +87,8 @@ def vast_contract(at, company: int, naam: str, bedrag: float, uren: float, start
     cid = (r or {}).get('itemId')
     if not cid:
         raise ApiFout('Autotask gaf geen contractnummer terug.')
+    from .h_prijzen import tarieven_op_contract
+    tarieven_op_contract(at, int(cid))   # tarief per rol (L2 127,50, overige 75), zoals op elk contract waar Autotask dat toestaat
     mijl = {'contractID': cid, 'title': naam[:100], 'amount': round(float(bedrag), 2), 'dateDue': _iso(start), 'isInitialPayment': True,
             'status': _label(at, 'ContractMilestones', 'status', r'ready|bill|klaar|factur', None)}
     code = _code(at, r'milestone|mijlpaal')

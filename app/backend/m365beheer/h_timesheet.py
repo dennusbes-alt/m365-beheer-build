@@ -256,6 +256,14 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     else:
         raise ApiFout('Onbekende soort tijd.')
     niet = A.niveau_body(at, ik, body, b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None) if soort == 'ticket' else set()
+    if soort == 'ticket':
+        try:
+            from .h_tarieven import contract_voor_ticket
+            cid_ = contract_voor_ticket(at, int(b['refId']))
+            if cid_:
+                body['contractID'] = cid_
+        except ApiFout as e:
+            log.info('Contract voor tijdregel (timesheet): %s', e)
     r = A.tijd_post(at, body, None, niet)
     _wis(ik['id'])
     if soort in ('ticket', 'taak') and b.get('klok'):   # geboekt vanuit de timer: die begint opnieuw

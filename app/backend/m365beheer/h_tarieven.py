@@ -125,7 +125,7 @@ def contract_tarieven(at, cid: int, toepassen: bool = True) -> list[str]:
 def tm_contracten(at) -> list[dict]:
     """Alle actieve Time & Materials-contracten (contractType op label)."""
     from .h_contracten import _actief
-    tm = {p['value'] for p in at.picklists('Contracts').get('contractType', []) if re.search(r'time\s*(and|&)\s*material|t\s*&\s*m|nacalculatie', str(p.get('label') or ''), re.I)}
+    tm = {p['value'] for p in at.picklists('Contracts').get('contractType', []) if re.search(r'time\s*(and|&)\s*material|t\s*&\s*m|nacalculatie|fixed\s*price|vaste\s*prijs', str(p.get('label') or ''), re.I)}
     if not tm:
         return []
     uit = []
@@ -174,3 +174,85 @@ def tijd_goedkeuren(at, ids: list[int], ik: dict, intrekken: bool = False) -> di
     with ThreadPoolExecutor(max_workers=2) as ex:
         fouten = [f for f in ex.map(een, [i for i in ids if str(i).isdigit()]) if f]
     return {'ok': len([i for i in ids if str(i).isdigit()]) - len(fouten), 'errors': fouten}
+
+
+# ---------------------------------------------------------------- contract op ticket en tijd (Full Service = onder contract, nooit facturatie)
+_SC: dict = {}
+COVERED = re.compile(r'recurring|terugkerend|full\s*service|block|blok|retainer', re.I)
+
+
+def standaard_contracten(at) -> dict:
+    """{companyID: {id, name, type, covered}}: het actieve standaardcontract per klant (10 min). covered = uren vallen onder het contract
+    (Recurring Service / Full Service, Block Hours, Retainer): nooit uurtje-factuurtje."""
+    item = _SC.get('d')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    from .h_contracten import _actief
+    labels = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
+    uit = {}
+    for c in at.query('Contracts', [{'op': 'eq', 'field': 'isDefaultContract', 'value': True}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
+                      ['id', 'companyID', 'contractType', 'contractName'], 5000, 10000):
+        lab = labels.get(str(c.get('contractType')), '')
+        uit[c.get('companyID')] = {'id': c['id'], 'name': c.get('contractName') or '', 'type': lab, 'covered': bool(COVERED.search(lab))}
+    _SC['d'] = (time.time(), uit)
+    return uit
+
+
+def contract_voor_ticket(at, tid: int, ticket: dict | None = None) -> int | None:
+    """Contract van het ticket; heeft het ticket er geen, dan het standaardcontract van de klant (en dat komt ook op het ticket)."""
+    t = ticket if ticket and 'contractID' in ticket and 'companyID' in ticket else ((at.req('GET', f'Tickets/{int(tid)}') or {}).get('item') or {})
+    if t.get('contractID'):
+        return int(t['contractID'])
+    std = standaard_contracten(at).get(t.get('companyID'))
+    if not std:
+        return None
+    try:
+        at.req('PATCH', 'Tickets', {'id': int(tid), 'contractID': std['id']})
+        log.info('Ticket %s had geen contract: standaardcontract %s gezet', tid, std['name'])
+    except ApiFout as e:
+        log.info('Contract op ticket %s zetten: %s', tid, e)
+    return std['id']
+
+
+def contracten_rechtzetten(at, toepassen: bool, dagen: int = 120) -> list[str]:
+    """Open tickets en nog niet geboekte tijdregels zonder contract bij klanten met een standaardcontract dat de uren dekt (Full Service):
+    het contract erop, zodat Autotask ze onder het contract wegboekt (Approve and Post: niet gefactureerd)."""
+    from datetime import datetime, timedelta, timezone
+    from . import h_autotask as A
+    std = {k: v for k, v in standaard_contracten(at).items() if v['covered']}
+    if not std:
+        return ['geen klanten met een Full Service-standaardcontract']
+    klaar = A._klaar(at, 'Tickets')
+    regels = []
+    tickets = at.query('Tickets', [{'op': 'notExist', 'field': 'contractID'}, {'op': 'in', 'field': 'companyID', 'value': list(std)[:500]}],
+                       ['id', 'ticketNumber', 'companyID', 'status'], 5000, 10000)
+    for t in tickets:
+        if str(t.get('status')) in {str(x) for x in klaar}:
+            continue
+        if toepassen:
+            at.req('PATCH', 'Tickets', {'id': t['id'], 'contractID': std[t['companyID']]['id']})
+        regels.append(f"ticket {t.get('ticketNumber')}: {std[t['companyID']]['name']}")
+    sinds = (datetime.now(timezone.utc) - timedelta(days=dagen)).strftime('%Y-%m-%dT00:00:00Z')
+    tijd = at.query('TimeEntries', [{'op': 'notExist', 'field': 'contractID'}, {'op': 'gte', 'field': 'dateWorked', 'value': sinds}, {'op': 'exist', 'field': 'ticketID'}],
+                    ['id', 'ticketID'], 10000, 20000)
+    if tijd:
+        from .h_management import _in
+        tk = {x['id']: x for x in _in(at, 'Tickets', {x['ticketID'] for x in tijd}, ['id', 'companyID', 'ticketNumber'])}
+        try:
+            geboekt = {x['timeEntryID'] for x in at.query('BillingItems', [{'op': 'in', 'field': 'timeEntryID', 'value': [x['id'] for x in tijd][:500]}], ['timeEntryID'], 5000)}
+        except ApiFout:
+            geboekt = set()
+        for x in tijd:
+            t = tk.get(x['ticketID']) or {}
+            c = std.get(t.get('companyID'))
+            if not c or x['id'] in geboekt:
+                continue
+            if toepassen:
+                try:
+                    at.req('PATCH', 'TimeEntries', {'id': x['id'], 'contractID': c['id']})
+                except ApiFout as e:
+                    regels.append(f"tijdregel {x['id']} ({t.get('ticketNumber')}): FOUT {str(e)[:100]}")
+                    continue
+            regels.append(f"tijdregel {x['id']} ({t.get('ticketNumber')}): {c['name']}")
+    return regels
+
