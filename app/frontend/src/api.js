@@ -3,6 +3,9 @@ import { busy, toast, werk } from './overlays.jsx';
 
 const q = new URLSearchParams(location.search);
 let TOKEN = q.get('t') || '';
+// Hoofdvenster van de app (niet de extra vensters): alleen dat vraagt bij afsluiten naar de timers
+if (q.get('hoofd') === '1') { try { sessionStorage.setItem('jd.hoofd', '1'); } catch { /* */ } }
+export const HOOFD = (() => { try { return sessionStorage.getItem('jd.hoofd') === '1'; } catch { return false; } })();
 try {
   if (TOKEN) sessionStorage.setItem('m365t', TOKEN);
   else TOKEN = sessionStorage.getItem('m365t') || '';
@@ -126,6 +129,8 @@ const meldActiviteit = () => {
   fetch('/api/activiteit', { method: 'POST', headers: { 'X-Token': TOKEN } }).catch(() => {});
 };
 if (typeof window !== 'undefined') ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((n) => window.addEventListener(n, meldActiviteit, { passive: true, capture: true }));
+
+export const TOKEN_HDR = () => ({ 'X-Token': TOKEN });
 
 export function ping() {
   fetch('/api/ping', { method: 'POST', headers: { 'X-Token': TOKEN } }).catch(() => {});

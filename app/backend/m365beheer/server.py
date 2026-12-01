@@ -274,6 +274,20 @@ class Handler(BaseHTTPRequestHandler):
             from . import h_ticketlog
             h_ticketlog.ACTIVITEIT['t'] = time.time()
             return self._json({'ok': True})
+        if naam == 'afsluitvraag':   # hoofdvenster vraagt elke seconde of de gebruiker de app wil sluiten (en er timers lopen)
+            from . import h_ticketlog
+            a = h_ticketlog.AFSLUITEN
+            a['poll'] = time.time()
+            vraag, a['vraag'] = a['vraag'], 0.0
+            return self._json({'ok': True, 'vraag': bool(vraag), 'gepauzeerd': a['gepauzeerd'] if vraag else []})
+        if naam == 'afsluitenok':   # alles geboekt of weggegooid: nu echt sluiten
+            from . import h_ticketlog
+            h_ticketlog.AFSLUITEN['ok'] = True
+            self._json({'ok': True})
+            sluit = getattr(self.app, 'sluit_venster', None)
+            if sluit:
+                threading.Timer(0.3, sluit).start()
+            return
         if naam == 'bye':
             self.app.bye_op = time.time()
             return self._json({'ok': True})

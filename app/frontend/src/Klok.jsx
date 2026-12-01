@@ -3,7 +3,7 @@
 // zodat de automatische registratie dezelfde tijd boekt; pauzes tellen niet.
 import { useEffect, useState } from 'react';
 import { BriefcaseBusiness, CheckCircle2, Link2, Pause, Play, Ticket, X } from 'lucide-react';
-import { act, api } from './api.js';
+import { act, api, HOOFD, TOKEN_HDR } from './api.js';
 import { ask, toast } from './overlays.jsx';
 
 const STAND = {};   // sleutel ('123' of 'taak:5') -> {klok, ontvangen}
@@ -27,7 +27,7 @@ export async function klokActie(soort, id, actie, extra = {}) {
   } catch (e) { toast(e.message, 'e'); return null; }
 }
 // Na boeken: timer weg (de backend zet hem zelf ook terug)
-export const klokGeboekt = (soort, id) => { zetStand(sleutel(soort, id), null); window.dispatchEvent(new CustomEvent('jd-klok')); };
+export const klokGeboekt = (soort, id) => { zetStand(sleutel(soort, id), null); window.dispatchEvent(new CustomEvent('jd-klok')); window.dispatchEvent(new CustomEvent('jd-klok-geboekt')); };
 // Venster dicht: korter dan een minuut = alleen gekeken (weg); anders kiezen: nu boeken, bewaren als concept of weggooien.
 // Geeft 'boek' | 'bewaar' | 'weg' | null (annuleren) terug.
 export async function klokBijSluiten(soort, id, label = '') {
@@ -129,6 +129,58 @@ async function eerderTonen(lijst, open) {
   </>));
 }
 
+// Ticket of taak van een timer openen (boek = daar meteen het boekvenster)
+function openKlok(k, boek) {
+  if (k.soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: k.projectId, taskId: k.id, label: k.label } }));
+  else window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id: k.id } }));
+  if (boek) setTimeout(() => window.dispatchEvent(new CustomEvent('jd-klok-boek', { detail: { key: k.key } })), 700);
+}
+
+// Afsluiten met open timers (v2.75.3): zelfde keuze als bij een ticket sluiten, per timer boeken of weggooien; daarna sluit de app.
+// De app start altijd zonder timers.
+const AFS = { open: false, bezig: false, gepauzeerd: [] };
+const afsluitenOk = () => fetch('/api/afsluitenok', { method: 'POST', headers: TOKEN_HDR() }).catch(() => {});
+function AfsluitLijst({ close }) {
+  useTik(true);
+  const lijst = Object.values(STAND).map((x) => x.klok).filter((k) => (seconden(k.key) || 0) >= 60);
+  useEffect(() => { if (!lijst.length) close('klaar'); }, [lijst.length]);
+  const [bezig, setBezig] = useState(false);
+  const allesWeg = async () => { setBezig(true); for (const k of lijst) await klokActie(k.soort, k.id, 'reset'); close('klaar'); };
+  return (<>
+    <h3>App afsluiten: er staat nog tijd open</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Wil je deze tijd boeken? Boek per ticket of taak (afgerond op het kwartier, datum en tijd aan te passen via Wanneer), of gooi de timer weg als het ten onrechte was. De timers staan op pauze zolang je hier kiest. Daarna sluit de app; bij het starten begin je weer leeg.</div>
+    <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>{lijst.map((k) => (
+      <div key={k.key} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        {k.soort === 'taak' ? <BriefcaseBusiness size={14} /> : <Ticket size={14} />}
+        <span style={{ flex: 1, minWidth: 0 }}><b>{k.label || (k.soort === 'taak' ? 'Projecttaak' : 'Ticket')}</b>
+          <span className="hint" style={{ margin: 0 }}> · {fmtKlok(seconden(k.key) || 0)} · {klokMinuten(k.soort, k.id)} min</span></span>
+        <button type="button" className="btn s p" disabled={bezig} onClick={() => close({ boek: k })}><CheckCircle2 size={13} /> Boeken</button>
+        <button type="button" className="btn s" disabled={bezig} onClick={() => klokActie(k.soort, k.id, 'reset')}>Weggooien</button>
+      </div>))}</div>
+    <div className="foot">
+      <button className="btn" disabled={bezig} onClick={() => close(null)}>Niet afsluiten, terug naar de app</button>
+      <button className="btn" disabled={bezig} onClick={allesWeg}>Alles weggooien en afsluiten</button>
+    </div>
+  </>);
+}
+async function afsluitVraag() {
+  if (AFS.open) return;
+  AFS.open = true; AFS.bezig = true;
+  await ververs(true);
+  const { openModal } = await import('./overlays.jsx');
+  const keus = await openModal((close) => <AfsluitLijst close={close} />);
+  AFS.open = false;
+  if (keus === 'klaar') { afsluitenOk(); return; }
+  if (keus && keus.boek) { openKlok(keus.boek, true); return; }   // na het boeken komt de vraag vanzelf terug (jd-klok-geboekt)
+  AFS.bezig = false;   // terug naar de app: wat liep, loopt weer
+  for (const key of AFS.gepauzeerd) { const x = STAND[key]?.klok; if (x) await klokActie(x.soort, x.id, 'start'); }
+  AFS.gepauzeerd = [];
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('jd-klok-geboekt', () => { if (AFS.bezig && !AFS.open) setTimeout(afsluitVraag, 900); });
+  window.__jdAfsluitVraag = afsluitVraag;   // testen in de testmodus (browser heeft geen venster om te sluiten)
+}
+
 // Gekoppeld ticket of taak ('Hieraan werk ik' / Koppel aan ticket): sleutel zoals bij de timers
 let ACTIEF = null;
 export const actiefSleutel = () => ACTIEF;
@@ -147,11 +199,17 @@ export function KlokBalk({ strip = false }) {
     const actief = () => api('tl.actief', {}, { quiet: true, achter: true }).then((r) => zetActief(r.ticket)).catch(() => {});
     actief();
     const x = setInterval(() => ververs(false), 20000);
+    // Hoofdvenster: elke seconde vragen of de gebruiker de app wil sluiten (het venster houdt dat tegen zolang er tijd open staat)
+    const y = HOOFD ? setInterval(() => {
+      fetch('/api/afsluitvraag', { method: 'POST', headers: TOKEN_HDR() }).then((r) => r.json()).then((r) => {
+        if (r.vraag) { AFS.gepauzeerd = r.gepauzeerd || []; afsluitVraag(); }
+      }).catch(() => {});
+    }, 1000) : null;
     const op = () => ververs(true);
     const opActief = (e) => zetActief(e.detail || null);
     window.addEventListener('jd-klok', op);
     window.addEventListener('jd-actief', opActief);
-    return () => { clearInterval(x); window.removeEventListener('jd-klok', op); window.removeEventListener('jd-actief', opActief); };
+    return () => { clearInterval(x); if (y) clearInterval(y); window.removeEventListener('jd-klok', op); window.removeEventListener('jd-actief', opActief); };
   }, []);
   const alleKlokken = Object.values(STAND).map((x) => x.klok);
   const eerder = alleKlokken.filter((k) => k.oud);   // van een eerdere dag en nog niet geboekt
@@ -160,11 +218,7 @@ export function KlokBalk({ strip = false }) {
   useTik(lijst.some((k) => k.running));
   if (!lijst.length && !eerder.length) return null;
   const toon = alle ? lijst : lijst.slice(0, 3);
-  const open = (k, boek) => {
-    if (k.soort === 'taak') window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: k.projectId, taskId: k.id, label: k.label } }));
-    else window.dispatchEvent(new CustomEvent('jd-ticket', { detail: { id: k.id } }));
-    if (boek) setTimeout(() => window.dispatchEvent(new CustomEvent('jd-klok-boek', { detail: { key: k.key } })), 700);
-  };
+  const open = openKlok;
   return (
     <span className={`klokbalk${strip ? ' strip' : ''}`}>
       {strip && <span className="klokstrip-kop">Timers</span>}

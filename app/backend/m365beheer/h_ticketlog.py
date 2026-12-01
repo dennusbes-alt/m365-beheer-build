@@ -513,15 +513,14 @@ def _klok_laad() -> None:
     if _k_geladen['b']:
         return
     _k_geladen['b'] = True
+    # Keuze Justdata: de app start altijd zonder timers. Bij afsluiten vraagt de app eerst per timer: boeken of weggooien.
+    # Wat er toch nog staat (app vastgelopen of hard gestopt) gaat alleen naar het logboek.
     try:
-        for k, v in (lokaal.lees(KLOK_BESTAND, {}) or {}).items():
-            if isinstance(v, dict):
-                if v.get('run'):   # liep nog bij het afsluiten (vastgelopen of hard gestopt): pauze, alleen tijd tot het laatste teken van leven
-                    eind = max(float(v.get('hb') or 0), float(v.get('last') or 0), float(v['run']))
-                    v['acc'] = float(v.get('acc') or 0) + max(0.0, eind - float(v['run']))
-                    v['run'] = None
-                    v['last'] = eind
-                _K[str(k)] = v
+        oud = [v for v in (lokaal.lees(KLOK_BESTAND, {}) or {}).values() if isinstance(v, dict)]
+        if oud:
+            log.info('App gestart zonder timers; %d timer(s) van de vorige keer niet overgenomen: %s', len(oud),
+                     '; '.join(f"{v.get('label') or '?'} ({round(float(v.get('acc') or 0) / 60)} min)" for v in oud)[:600])
+            lokaal.schrijf(KLOK_BESTAND, {})
     except Exception:  # noqa: BLE001
         pass
 
@@ -705,6 +704,27 @@ def tl_klokken(c: Ctx, b: dict) -> dict:
         _klok_bewaar()
     _labels_aanvullen(ks)
     return {'klokken': [x for x in (_klok_uit(k) for k in ks) if x], 'nu': time.time(), 'idlePaused': idle, 'idleMin': INACTIEF // 60}
+
+
+AFSLUITEN = {'vraag': 0.0, 'ok': False, 'poll': 0.0, 'gepauzeerd': []}
+
+
+def afsluiten_vragen() -> bool:
+    """Hoofdvenster wil dicht (GUI-draad, moet snel zijn). True = tegenhouden: de app vraagt eerst per timer boeken of weggooien.
+    Nooit tegenhouden als de interface niet meer vraagt (vastgelopen) of als het afsluiten al bevestigd is."""
+    if AFSLUITEN['ok'] or time.time() - AFSLUITEN['poll'] > 6:
+        return False
+    _klok_laad()
+    with _lk:
+        open_ = [k for k in _K if (klok_sec(k) or 0) >= 60]
+        lopend = [k for k, v in _K.items() if v.get('run')]
+    if not open_:
+        return False
+    if lopend:
+        AFSLUITEN['gepauzeerd'] = lopend
+    pauzeer_alles()
+    AFSLUITEN['vraag'] = time.time()
+    return True
 
 
 def pauzeer_alles() -> None:

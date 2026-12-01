@@ -176,9 +176,25 @@ def main() -> None:
             webview.settings['ALLOW_DOWNLOADS'] = True
             # Venster zoals de gebruiker het de vorige keer had (grootte, positie, gemaximaliseerd)
             st = venster_stand()
-            venster = webview.create_window(TITEL, url, width=st['w'], height=st['h'], x=st.get('x'), y=st.get('y'),
+            venster = webview.create_window(TITEL, url + '&hoofd=1', width=st['w'], height=st['h'], x=st.get('x'), y=st.get('y'),
                                             maximized=bool(st.get('max')), min_size=(1024, 680), background_color='#f2f6f9')
             stand = {'min': False, 'max': bool(st.get('max'))}
+
+            def bij_afsluiten():   # timers open: eerst in de app vragen (boeken of weggooien), daarna sluit de app zelf
+                try:
+                    from .h_ticketlog import afsluiten_vragen
+                    return False if afsluiten_vragen() else None
+                except Exception:  # noqa: BLE001
+                    return None
+            venster.events.closing += bij_afsluiten
+
+            def sluit_venster() -> None:
+                try:
+                    venster.destroy()
+                except Exception:  # noqa: BLE001
+                    app.afsluiten()
+                    os._exit(0)
+            app.sluit_venster = sluit_venster
 
             def bewaar(**kw) -> None:
                 st.update(kw)
@@ -256,6 +272,8 @@ def main() -> None:
                 instantie_vastleggen(app)
 
             def stoppen() -> None:   # na het starten van een update: afmelden en venster sluiten
+                from .h_ticketlog import AFSLUITEN
+                AFSLUITEN['ok'] = True
                 app.afsluiten()
                 try:
                     venster.destroy()
