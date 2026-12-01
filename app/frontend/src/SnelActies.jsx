@@ -2,12 +2,12 @@
 // Oppakken (aan mij + In Progress), Toewijzen (lijst met medewerkers L1 en L2) en Escaleren (alleen Level 1 -> Level 2: status
 // Escalated, queue L2, notitie met de reden; zonder gekozen L2-collega staat het bij L2 onder 'Op te pakken').
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, ChevronDown, Hand, Search, UserPlus } from 'lucide-react';
+import { ArrowUpFromLine, Check, ChevronDown, Hand, Search, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { openModal, toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
 import { openTicket } from './store.jsx';
-import { MeewerkenKnop } from './Tweede.jsx';
+import { MeewerkenKnop, meewerken } from './Tweede.jsx';
 
 let OPT = null;
 let OPT_BELOFTE = null;
@@ -64,13 +64,30 @@ export function SnelActies({ t, klaar, openen = true, compact = false, escaleren
     </span>);
 }
 
-// Toewijzen: knop met een lijst (L1 en L2 apart, zoeken bij veel namen)
+// Toewijzen: knop met een lijst (L1 en L2 apart, zoeken bij veel namen). Klik op een naam = direct behandelaar.
+// v2.77: per naam ook 'mee' aanvinken = tweede behandelaar (optioneel); dan in één stap behandelaar + meewerkenden toewijzen.
 export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toewijzen' }) {
   const eigen = useOpties();
   const o = o0 || eigen;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [links, setLinks] = useState(false);
+  const [hoofd, setHoofd] = useState(null);   // gekozen behandelaar (als er ook meewerkenden gekozen worden)
+  const [mee, setMee] = useState([]);         // tweede behandelaars
   const ref = useRef(null);
+  const kanMee = !!t?.id;
+  const rid = (m) => String(m.id).split(':')[0];
+  const toggleMee = (m) => { setMee((l) => (l.some((x) => x.id === m.id) ? l.filter((x) => x.id !== m.id) : [...l, m])); if (hoofd && rid(hoofd) === rid(m)) setHoofd(null); };
+  const klikNaam = (m) => {
+    if (!mee.length) { setOpen(false); onKies(m); return; }   // gewone snelle toewijzing
+    setHoofd(hoofd && hoofd.id === m.id ? null : m); setMee((l) => l.filter((x) => rid(x) !== rid(m)));
+  };
+  const uitvoeren = async () => {
+    setOpen(false);
+    if (hoofd) await onKies(hoofd);
+    for (const m of mee) await meewerken([t.id], m);   // eslint-disable-line no-await-in-loop
+    setHoofd(null); setMee([]);
+  };
   useEffect(() => {
     if (!open) return undefined;
     const weg = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -85,17 +102,32 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
   const totaal = (o?.l1?.length || 0) + (o?.l2?.length || 0);
   return (
     <span className="wijs" ref={ref}>
-      <Btn s icon={UserPlus} onClick={() => setOpen(!open)} title="Toewijzen aan een collega" disabled={!o}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
+      <Btn s icon={UserPlus} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} title="Toewijzen aan een collega" disabled={!o}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
       {open && (
-        <div className="wijs-menu" role="menu">
+        <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {totaal > 8 && <div className="wijs-zoek"><Search size={13} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek collega..." /></div>}
           {groepen.map(([g, l]) => l.length > 0 && (
             <div key={g}><div className="wijs-groep">{g}</div>
-              {l.map((m) => (
-                <button key={`${g}${m.id}`} type="button" role="menuitem" className={String(t?.assignedId) === String(String(m.id).split(':')[0]) ? 'nu' : ''}
-                  onClick={() => { setOpen(false); onKies(m); }}>{m.name}{m.lead ? <small> · triage</small> : null}{o?.me && String(m.id).split(':')[0] === String(o.me.id) ? <small> · ik</small> : null}</button>))}
+              {l.map((m) => {
+                const isMee = mee.some((x) => x.id === m.id);
+                const isHoofd = hoofd && hoofd.id === m.id;
+                return (
+                  <div key={`${g}${m.id}`} className="wijs-rij">
+                    <button type="button" role="menuitem" className={`${String(t?.assignedId) === rid(m) ? 'nu' : ''}${isHoofd ? ' kies' : ''}`}
+                      onClick={() => klikNaam(m)} title={mee.length ? 'Als behandelaar kiezen' : 'Direct toewijzen als behandelaar'}>
+                      {isHoofd && <Check size={12} style={{ marginRight: 4, verticalAlign: -1 }} />}{m.name}{m.lead ? <small> · triage</small> : null}{o?.me && rid(m) === String(o.me.id) ? <small> · ik</small> : null}</button>
+                    {kanMee && <button type="button" className={`wijs-mee${isMee ? ' on' : ''}`} disabled={String(t?.assignedId) === rid(m) && !hoofd} onClick={() => toggleMee(m)}
+                      title="Ook (of alleen) als tweede behandelaar: werkt mee aan het ticket (optioneel)"><Users size={12} /> mee</button>}
+                  </div>);
+              })}
             </div>))}
           {!totaal && <div className="hint" style={{ padding: 8 }}>Geen medewerkers in de inrichting (Servicedesk &gt; Instellingen).</div>}
+          {kanMee && mee.length > 0 && (
+            <div className="wijs-voet">
+              <div className="hint" style={{ margin: 0 }}>Behandelaar: <b>{hoofd ? hoofd.name : 'blijft zoals hij is'}</b>{hoofd ? '' : ' (klik een naam om te kiezen)'}<br />Tweede behandelaar{mee.length > 1 ? 's' : ''}: <b>{mee.map((m) => m.name).join(', ')}</b></div>
+              <Btn s v="p" onClick={uitvoeren}>Toewijzen</Btn>
+            </div>)}
+          {kanMee && !mee.length && <div className="hint" style={{ padding: '4px 10px 6px', margin: 0 }}>Klik een naam = behandelaar. Vink 'mee' aan voor tweede behandelaars (optioneel).</div>}
         </div>)}
     </span>);
 }

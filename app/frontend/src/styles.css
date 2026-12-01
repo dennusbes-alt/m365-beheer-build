@@ -1153,4 +1153,12 @@ body.vf-sleept, body.vf-sleept * { user-select: none !important; cursor: grabbin
 /* v2.77: vier snelle acties (met Meewerken): in kaarten links uitlijnen en zo nodig afbreken, nooit buiten de kaart */
 .qd-mini .qd-mini-knop { justify-content: flex-start !important }
 .qd-mini .qd-mini-knop .snelacties { flex-wrap: wrap !important; row-gap: 4px }
+.wijs-rij { display: flex; align-items: center; gap: 4px }
+.wijs-rij > button[role=menuitem] { flex: 1 }
+.wijs-menu .wijs-mee { width: auto; flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 4px 7px; font-size: 11.5px; color: var(--mu); border: 1px solid #dbe6ee; border-radius: 99px }
+.wijs-menu .wijs-mee.on { background: var(--hd); color: #fff; border-color: transparent }
+.wijs-menu button.kies { background: var(--acl); font-weight: 800 }
+.wijs-voet { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border-top: 1px solid #eef3f7; margin-top: 4px; position: sticky; bottom: 0; background: #fff }
+.wijs-menu { min-width: 280px }
+.wijs-menu.links { left: 0; right: auto }
 

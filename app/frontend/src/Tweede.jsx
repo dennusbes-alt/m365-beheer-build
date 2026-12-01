@@ -22,6 +22,7 @@ export function MeewerkenKnop({ t, klaar, compact = false }) {
   const [o, setO] = useState(null);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [links, setLinks] = useState(false);
   const ref = useRef(null);
   useEffect(() => { snelOpties().then(setO); }, []);
   useEffect(() => {
@@ -36,9 +37,9 @@ export function MeewerkenKnop({ t, klaar, compact = false }) {
   const mijn = o?.me && String(t.assignedId) === String(o.me.id);
   return (
     <span className="wijs" ref={ref}>
-      <Btn s icon={Users} onClick={() => setOpen(!open)} disabled={!o} title="Meewerken zonder het ticket over te nemen: jezelf of een collega als tweede behandelaar (secondary resource)">{compact ? 'Meewerken' : 'Meewerken'}<ChevronDown size={12} style={{ marginLeft: 2 }} /></Btn>
+      <Btn s icon={Users} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} disabled={!o} title="Meewerken zonder het ticket over te nemen: jezelf of een collega als tweede behandelaar (secondary resource)">{compact ? 'Meewerken' : 'Meewerken'}<ChevronDown size={12} style={{ marginLeft: 2 }} /></Btn>
       {open && (
-        <div className="wijs-menu" role="menu">
+        <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {!mijn && <><div className="wijs-groep">Ikzelf</div><button type="button" role="menuitem" onClick={() => kies(null)}><b>Ik werk mee</b> <small>· tweede behandelaar</small></button></>}
           <div className="wijs-zoek"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Collega als tweede behandelaar..." /></div>
           {groepen.map(([g, l]) => l.length > 0 && (
