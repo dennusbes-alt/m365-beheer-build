@@ -1,11 +1,12 @@
 // Cross-tenant mailboxmigratie (v2.89): van Microsoft 365 naar Microsoft 365, als stappenplan. Backend: h_crosstenant.py.
 // Werkt vanuit de doelklant. Bron = andere klant (GDAP: de app doet alles) of een vreemde tenant (toestemmingslink en script om op te sturen).
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Building2, CheckCircle2, Circle, ClipboardCopy, Copy, ExternalLink, FileUp, Mail, Play, RefreshCw, Send, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, toast } from '../overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from '../ui.jsx';
 
+const PostvakKopie = lazy(() => import('./MigratiePostvakKopie.jsx'));
 const kopieer = (t, wat) => navigator.clipboard.writeText(t).then(() => toast(`${wat} gekopieerd.`, 'g'));
 
 export default function MigratieTenant({ naarMigraties }) {
@@ -23,8 +24,8 @@ function BronKiezen({ onKies }) {
   return <>
     <div className="ct-uitleg">
       <div className="ct-stroom"><span><Building2 size={18} /> Bron (oude omgeving)</span><ArrowRight size={18} /><span className="doel"><Building2 size={18} /> Deze klant (nieuwe omgeving)</span></div>
-      <p>Postvakken verhuizen van de ene Microsoft 365-omgeving naar de andere: alle mail, agenda, contacten en het archief, zonder PST-bestanden. Gebruikers houden hun gegevens; Outlook ziet het als hetzelfde postvak.</p>
-      <p className="hint" style={{ margin: 0 }}>Microsoft vraagt per gebruiker de licentie <b>Cross-Tenant User Data Migration</b> (via Pax8/CSP, in bron of doel). Je opent deze pagina bij de <b>doelklant</b>.</p>
+      <p>Postvakken van de ene Microsoft 365-omgeving naar de andere: mail met alle mappen, agenda's en contactpersonen, zonder PST-bestanden. Twee manieren: <b>kopiëren</b> (geen licentie nodig, synchroniseren tot de overstap) of de <b>verhuizing door Microsoft</b> (het hele postvak, vraagt een licentie per gebruiker).</p>
+      <p className="hint" style={{ margin: 0 }}>Je opent deze pagina bij de <b>doelklant</b>. Ook een organisatie zonder GDAP kan bron zijn: hun globale beheerder geeft via een link toestemming.</p>
     </div>
     <h3 style={{ marginTop: 14 }}>Waar komen de postvakken vandaan?</h3>
     <div className="ct-twee">
@@ -51,6 +52,8 @@ function Stappen({ bron, wissel, naarMigraties }) {
   const [s, setS] = useState(null);
   const [fout, setFout] = useState('');
   const [fase, setFase] = useState('voorbereiden');
+  const [methode, setMethode] = useState(() => sessionStorage.getItem('ct.methode') || '');
+  const kiesMethode = (m) => { setMethode(m); try { sessionStorage.setItem('ct.methode', m); } catch { /* geen opslag */ } };
   const laad = () => { setFout(''); return api('ct.status', { source: bron }, { quiet: true }).then(setS).catch((e) => setFout(e.message)); };
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const doe = async (stap) => { const r = await act('ct.prepare', { source: bron, step: stap }, { msg: 'Bezig (dit kan een minuut duren)...' }); if (r) { toast(r.done.join(', ') + '.', 'g'); laad(); } };
@@ -59,9 +62,19 @@ function Stappen({ bron, wissel, naarMigraties }) {
   const st = s.steps;
   const klaar = { app: st.app && st.doelToestemming, bron: st.bronToestemming && st.bronRelatie, doel: st.doelRelatie && st.eindpunt };
   const allesKlaar = klaar.app && klaar.doel && (klaar.bron || (!s.source.access && st.eindpunt));
+  const geenLic = s.license.target === false && s.license.source !== true;
+  const m = methode || (geenLic ? 'kopie' : 'microsoft');
   return <>
     <Kop bron={bron} s={s} wissel={wissel} laad={laad} />
-    {s.license.target === false && s.license.source !== true && <Msg kind="warn">De licentie Cross-Tenant User Data Migration is in geen van beide omgevingen gevonden. Microsoft weigert de verhuizing zonder; bestel hem per gebruiker (bron of doel).</Msg>}
+    <div className="up-wie ct-methode">
+      <button type="button" className={m === 'kopie' ? 'on' : ''} onClick={() => kiesMethode('kopie')}><Mail size={16} /><b>Kopiëren (zonder licentie)</b>
+        <small>Mail met alle mappen, agenda's en contactpersonen via Microsoft Graph. Synchroniseren tot de overstap. Geen extra kosten.</small></button>
+      <button type="button" className={m === 'microsoft' ? 'on' : ''} onClick={() => kiesMethode('microsoft')}><Truck size={16} /><b>Verhuizing door Microsoft</b>
+        <small>Het hele postvak inclusief archief en alle instellingen. Vraagt per gebruiker de licentie Cross-Tenant User Data Migration.{geenLic ? ' Niet gevonden in bron of doel.' : ''}</small></button>
+    </div>
+    {m === 'kopie' && <Suspense fallback={<Loading />}><PostvakKopie bron={bron} /></Suspense>}
+    {m === 'microsoft' && geenLic && <Msg kind="warn">De licentie Cross-Tenant User Data Migration is in geen van beide omgevingen gevonden; Microsoft weigert de verhuizing zonder. Bestel hem per gebruiker (bron of doel) of kies <b>Kopiëren (zonder licentie)</b>.</Msg>}
+    {m === 'microsoft' && <>
     <div className="ct-fases">
       <button type="button" className={fase === 'voorbereiden' ? 'on' : ''} onClick={() => setFase('voorbereiden')}><span>1</span>Voorbereiden{allesKlaar && <CheckCircle2 size={14} />}</button>
       <button type="button" className={fase === 'postvakken' ? 'on' : ''} disabled={!allesKlaar} onClick={() => setFase('postvakken')}><span>2</span>Postvakken klaarzetten</button>
@@ -90,6 +103,7 @@ function Stappen({ bron, wissel, naarMigraties }) {
     </div>}
     {fase === 'postvakken' && <Postvakken bron={bron} s={s} verder={() => setFase('migreren')} />}
     {fase === 'migreren' && <Migreren bron={bron} s={s} naarMigraties={naarMigraties} />}
+    </>}
   </>;
 }
 

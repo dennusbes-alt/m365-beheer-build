@@ -27,7 +27,8 @@ DOEL = 'Justdata migratie (tijdelijk)'
 OUDE_NAMEN = ('Justdata Drive-migratie',)
 BRON = 'Justdata migratie bron (alleen lezen)'
 DOEL_ROLLEN = ('Files.ReadWrite.All', 'Sites.ReadWrite.All', 'User.Read.All', 'Mail.ReadWrite', 'Calendars.ReadWrite', 'Contacts.ReadWrite')
-BRON_ROLLEN = ('Files.Read.All', 'Sites.Read.All', 'User.Read.All')
+BRON_BESTANDEN = ('Files.Read.All', 'Sites.Read.All', 'User.Read.All')
+BRON_ROLLEN = BRON_BESTANDEN + ('Mail.Read', 'Calendars.Read', 'Contacts.Read')   # ook postvakken kopiëren (h_postvakkopie)
 STUK = 10 * 1024 * 1024   # veelvoud van 320 KiB (eis van OneDrive)
 S = requests.Session()
 S.mount('https://', requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=64))
@@ -37,6 +38,41 @@ _lk = threading.Lock()
 def _graph_rollen(c: Ctx) -> tuple[str, dict]:
     g = c.g.all(f"/servicePrincipals?$filter=appId eq '{GRAPH_APP}'&$select=id,appRoles")[0]
     return g['id'], {r.get('value'): r['id'] for r in g.get('appRoles') or []}
+
+
+def sp_maak(g, app_id: str) -> str:
+    """Service principal (Enterprise-app) voor een app-ID; bestaat hij al, dan die. Een net aangemaakte app is pas na een paar seconden
+    overal bekend ('does not reference a valid application object'): dan even wachten en opnieuw (getest met een echte tenant)."""
+    laatste = None
+    for poging in range(12):
+        l = g.all(f"/servicePrincipals?$filter=appId eq '{app_id}'&$select=id")
+        if l:
+            return l[0]['id']
+        try:
+            return g.post('/servicePrincipals', {'appId': app_id})['id']
+        except ApiFout as e:
+            laatste = e
+            t = str(e).lower()
+            if 'valid application' not in t and 'does not exist' not in t and 'not found' not in t and e.status not in (400, 404):
+                raise
+            time.sleep(min(10, 2 + poging * 2))
+    raise laatste or ApiFout('De Enterprise-app kon niet worden aangemaakt.')
+
+
+def na_aanmaak(fn):
+    """Iets doen met een net aangemaakt object (app, service principal): Microsoft kent het de eerste seconden nog niet overal
+    ('does not exist or one of its queried reference-property objects are not present'). Dan even wachten en opnieuw."""
+    laatste = None
+    for poging in range(12):
+        try:
+            return fn()
+        except ApiFout as e:
+            t = str(e).lower()
+            if not any(w in t for w in ('does not exist', 'not present', 'valid application', 'valid reference')) and e.status != 404:
+                raise
+            laatste = e
+            time.sleep(min(10, 2 + poging * 2))
+    raise laatste
 
 
 def app_zoek(c: Ctx, bron: bool = False) -> dict | None:
@@ -77,12 +113,12 @@ def app_maak(c: Ctx, bron: bool = False) -> dict:
                 c.g.patch(f"/applications/{app['id']}", {'displayName': DOEL})
     if not bron:
         sp = c.g.all(f"/servicePrincipals?$filter=appId eq '{app['appId']}'&$select=id")
-        sp_id = sp[0]['id'] if sp else c.g.post('/servicePrincipals', {'appId': app['appId']})['id']
+        sp_id = sp[0]['id'] if sp else sp_maak(c.g, app['appId'])
         al = toestemming(c, app['appId'])
         for r in nodig:
             if r not in al:
                 try:
-                    c.g.post(f'/servicePrincipals/{gid}/appRoleAssignedTo', {'principalId': sp_id, 'resourceId': gid, 'appRoleId': rollen[r]})
+                    na_aanmaak(lambda r=r: c.g.post(f'/servicePrincipals/{gid}/appRoleAssignedTo', {'principalId': sp_id, 'resourceId': gid, 'appRoleId': rollen[r]}))
                 except ApiFout:
                     pass   # Graph-toepassingsrechten: alleen een globale beheerder (link)
     return app

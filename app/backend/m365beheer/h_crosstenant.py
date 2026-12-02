@@ -26,6 +26,7 @@ import requests
 
 from .clients import ApiFout, parallel
 from .context import Ctx, Tenant, api
+from .h_migapp import na_aanmaak, sp_maak
 from .h_migratie import _bytes_varianten, _cred_varianten, _run_met
 
 log = logging.getLogger('m365beheer')
@@ -120,10 +121,10 @@ def _toestemming(ctx: Ctx, app_id: str) -> bool:
 
 def _geef_toestemming(ctx: Ctx, app_id: str) -> None:
     sp = ctx.g.all(f"/servicePrincipals?$filter=appId eq '{app_id}'&$select=id")
-    sp_id = sp[0]['id'] if sp else ctx.g.post('/servicePrincipals', {'appId': app_id})['id']
+    sp_id = sp[0]['id'] if sp else sp_maak(ctx.g, app_id)
     exo, rol = _exo_rol(ctx)
     if not _toestemming(ctx, app_id):
-        ctx.g.post(f'/servicePrincipals/{exo}/appRoleAssignedTo', {'principalId': sp_id, 'resourceId': exo, 'appRoleId': rol})
+        na_aanmaak(lambda: ctx.g.post(f'/servicePrincipals/{exo}/appRoleAssignedTo', {'principalId': sp_id, 'resourceId': exo, 'appRoleId': rol}))
 
 
 def _orgrel(ctx: Ctx, ander_tid: str) -> dict | None:

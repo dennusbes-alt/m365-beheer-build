@@ -1690,3 +1690,8 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .pst-mrij.uit { opacity: .55 } .pst-mrij.uit i { font-style: normal; color: #8a4b00 }
 .pst-mappen .linkknop { margin: 6px 10px }
 @media (max-width: 760px) { .pst-mrij { grid-template-columns: 1fr 14px 1fr 50px } }
+
+/* v2.90 postvakken kopiëren zonder licentie */
+.up-wie { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) }
+.ct-methode { margin: 4px 0 14px } .ct-methode button { padding: 14px 16px } .ct-methode button b { font-size: 15px }
+.ap-blok label.ck { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; color: #33505f; margin-right: 14px; cursor: pointer }

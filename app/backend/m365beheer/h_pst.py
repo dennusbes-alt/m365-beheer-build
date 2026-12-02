@@ -537,15 +537,21 @@ def _kindmap(tok, basis: str, ouder_id: str, naam: str, soort: str) -> str:
     """Bestaande submap met deze naam, anders aanmaken. soort: mail|contacten."""
     pad = 'mailFolders' if soort == 'mail' else 'contactFolders'
     naam_q = naam.replace("'", "''")
-    l = M.alle(tok, f"{basis}/{pad}/{ouder_id}/childFolders?$filter=displayName eq '{naam_q}'&$select=id,displayName")
+    lijst = f'{basis}/{pad}/{ouder_id}/childFolders' if ouder_id else f'{basis}/{pad}'   # contacten: '' = de standaardmap Contactpersonen
+    l = M.alle(tok, f"{lijst}?$filter=displayName eq '{naam_q}'&$select=id,displayName")
     if l:
         return l[0]['id']
-    r = M.graph(tok, 'POST', f'{basis}/{pad}/{ouder_id}/childFolders', json={'displayName': naam[:255]})
+    r = M.graph(tok, 'POST', lijst, json={'displayName': naam[:255]})
     if r.status_code == 409:   # tegelijk aangemaakt
-        l = M.alle(tok, f"{basis}/{pad}/{ouder_id}/childFolders?$filter=displayName eq '{naam_q}'&$select=id")
+        l = M.alle(tok, f"{lijst}?$filter=displayName eq '{naam_q}'&$select=id")
         if l:
             return l[0]['id']
     return _json(r, f"Map '{naam}' maken")['id']
+
+
+def contact_url(basis: str, fid: str) -> str:
+    """Contactpersonen in een map; fid '' = de standaardmap Contactpersonen."""
+    return f'{basis}/contactFolders/{fid}/contacts' if fid else f'{basis}/contacts'
 
 
 def _agenda(tok, basis: str, naam: str) -> str:
@@ -570,7 +576,7 @@ def _bestaand(tok, basis: str, soort: str, fid: str) -> set:
         for e in M.alle(tok, f'{basis}/calendars/{fid}/events?$top=999&$select=subject,start'):
             uit.add(f"{(e.get('subject') or '').lower()}|{((e.get('start') or {}).get('dateTime') or '')[:16]}")
     elif soort == 'contacten':
-        for x in M.alle(tok, f'{basis}/contactFolders/{fid}/contacts?$top=999&$select=displayName,emailAddresses'):
+        for x in M.alle(tok, f'{contact_url(basis, fid)}?$top=999&$select=displayName,emailAddresses'):
             uit.add(f"{(x.get('displayName') or '').lower()}|{((x.get('emailAddresses') or [{}])[0] or {}).get('address', '').lower()}")
     return uit
 
@@ -660,9 +666,9 @@ def _pst(job: dict, it: dict) -> None:
                         fid = _agenda(tok, basis, m['path'].replace('/', ' - '))
                 elif soort == 'contacten':
                     if m['depth'] == 0:
-                        fid = _json(M.graph(tok, 'GET', f'{basis}/mailFolders/contacts?$select=id'), 'Contactpersonen')['id']   # standaardmap Contactpersonen
+                        fid = ''   # standaardmap Contactpersonen (Graph kent geen vaste naam 'contacts' voor contactmappen; getest)
                         if m['target'] != 'contacts':
-                            fid = _kindmap(tok, basis, fid, m['name'], 'contacten')
+                            fid = _kindmap(tok, basis, '', m['name'], 'contacten')
                     else:
                         fid = _kindmap(tok, basis, doel[m['parentPath']][1], m['name'], 'contacten')
                 else:
@@ -717,7 +723,7 @@ def _pst(job: dict, it: dict) -> None:
                     if soort == 'mail':
                         werk.put(lambda x=x, fid=fid, p=m['path']: _zet_bericht(job, it, basis, fid, p, x))
                     else:
-                        url = f'{basis}/calendars/{fid}/events' if soort == 'agenda' else f'{basis}/contactFolders/{fid}/contacts'
+                        url = f'{basis}/calendars/{fid}/events' if soort == 'agenda' else contact_url(basis, fid)
 
                         def zet(x=x, url=url, p=m['path']):
                             try:

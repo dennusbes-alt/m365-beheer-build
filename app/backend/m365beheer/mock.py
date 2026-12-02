@@ -3570,6 +3570,31 @@ API['fk.start'] = _fk_start
 API['fk.job'] = lambda c, b: {'job': _FKJ.get('job')}
 API['fk.stop'] = lambda c, b: (_FKJ.get('job') and _FKJ['job'].update(state='gestopt'), {})[1]
 
+_PKJ: dict = {}
+_PKR = ['User.Read.All', 'Mail.Read', 'Calendars.Read', 'Contacts.Read']
+API['pk.status'] = lambda c, b: {'source': {'id': 'bron', 'name': (b.get('source') or {}).get('name') or 'Bron'}, 'target': {'id': 't', 'name': 'Justdata BV'},
+                                 'doel': {**_ma_status(), 'missing': []}, 'job': _PKJ.get('job'),
+                                 'bron': {'app': _FKB['app'], 'appId': 'lees', 'consented': _PKR if _FKB['app'] else [], 'missing': [] if _FKB['app'] else _PKR, 'error': '',
+                                          'consentUrl': 'https://login.microsoftonline.com/bron/adminconsent'}}
+API['pk.sources'] = lambda c, b: {'users': [{'id': 'bu1', 'name': 'Anna de Vries', 'upn': 'anna@oudbedrijf.nl', 'enabled': True}, {'id': 'bu2', 'name': 'Jan Smit', 'upn': 'jan@oudbedrijf.nl', 'enabled': True}],
+                                  'targetUsers': [{'id': 'du1', 'name': 'Anna de Vries', 'upn': 'anna.devries@justdata.nl', 'mail': 'anna.devries@justdata.nl'}, {'id': 'du2', 'name': 'Bram Jansen', 'upn': 'bram.jansen@justdata.nl', 'mail': ''}],
+                                  'userMap': {'bu1': 'du1'}}
+API['pk.count'] = lambda c, b: {'folders': [{'path': 'Postvak IN', 'count': 4210}, {'path': 'Postvak IN/Klanten', 'count': 312}, {'path': 'Verzonden items', 'count': 1980}, {'path': 'Archief', 'count': 640}], 'total': 7142}
+
+
+def _pk_start(c, b):
+    items = [dict(x, state='bezig' if i == 0 else 'wacht', folder='Postvak IN/Klanten' if i == 0 else '', total=7142 if i == 0 else 0, done=5120 if i == 0 else 0, skipped=0, failed=2 if i == 0 else 0,
+                  bytes=1_300_000_000 if i == 0 else 0) for i, x in enumerate(b.get('items') or [])]
+    _PKJ['job'] = {'state': 'bezig', 'started': '02-12 14:30', 'ended': '', 'current': f'{len(items)} postvak(ken)', 'round': 1, 'repeat': b.get('repeat') or 0, 'next': '', 'items': items,
+                   'options': b.get('options') or {}, 'errors': [{'source': items[0]['label'], 'folder': 'Postvak IN', 'item': 'Factuur 2024', 'error': 'Bijlage groter dan 150 MB'}] if items else [],
+                   'totals': {'total': 7142, 'done': 5120, 'skipped': 0, 'failed': 2, 'bytes': 1_300_000_000}}
+    return {'job': _PKJ['job']}
+
+
+API['pk.start'] = _pk_start
+API['pk.job'] = lambda c, b: {'job': _PKJ.get('job')}
+API['pk.stop'] = lambda c, b: (_PKJ.get('job') and _PKJ['job'].update(state='gestopt'), {})[1]
+
 _PSTJ: dict = {}
 _PST_MAPPEN = [
     {'path': 'Postvak IN', 'name': 'Postvak IN', 'depth': 0, 'kind': 'mail', 'count': 4210, 'target': 'inbox', 'skip': False, 'reason': '', 'parentPath': ''},

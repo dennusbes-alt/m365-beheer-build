@@ -15,7 +15,7 @@ export default function MigratieBestanden() {
   return bron ? <Stappen bron={bron} wissel={() => kies(null)} /> : <Bron onKies={kies} />;
 }
 
-function Bron({ onKies }) {
+export function Bron({ onKies }) {
   const [k, setK] = useState(null);
   const [q, setQ] = useState('');
   const [dom, setDom] = useState('');
@@ -39,7 +39,7 @@ function Bron({ onKies }) {
   </>;
 }
 
-function AppKaart({ nr, titel, uitleg, st, rollen, maak, weg, laad, wie }) {
+export function AppKaart({ nr, titel, uitleg, st, rollen, maak, weg, laad, wie }) {
   const ok = st.app && !st.missing.length;
   return <div className={`ct-stap${ok ? ' klaar' : ''}`}><span className="ct-nr">{ok ? <CheckCircle2 size={20} /> : nr}</span><div className="ct-inhoud">
     <b>{titel}</b><span className="hint" style={{ margin: 0 }}>{uitleg}</span>
@@ -47,7 +47,7 @@ function AppKaart({ nr, titel, uitleg, st, rollen, maak, weg, laad, wie }) {
     {st.error && <div className="hint" style={{ color: 'var(--rd)' }}>{st.error}</div>}
     {st.app && st.missing.length > 0 && <div className="ct-handmatig"><Msg kind="warn">Toestemming nodig van een <b>globale beheerder van {wie}</b>. Open de link en log in met zo'n account, of stuur de link door.</Msg>
       <div className="btns"><Btn s icon={ExternalLink} onClick={() => act('open.url', { url: st.consentUrl }, { quiet: true })}>Link openen</Btn><Btn s icon={Copy} onClick={() => kopieer(st.consentUrl, 'Toestemmingslink')}>Link kopiëren</Btn><Btn s icon={RefreshCw} onClick={laad}>Opnieuw controleren</Btn></div></div>}
-  </div>{!st.app ? <Btn v="p" icon={Play} onClick={maak}>Aanmaken</Btn> : <Btn s v="dl" icon={Trash2} title="Na de migratie verwijderen" onClick={weg} />}</div>;
+  </div>{!st.app ? <Btn v="p" icon={Play} onClick={maak}>Aanmaken</Btn> : weg && <Btn s v="dl" icon={Trash2} title="Na de migratie verwijderen" onClick={weg} />}</div>;
 }
 
 function Stappen({ bron, wissel }) {
@@ -73,7 +73,7 @@ function Stappen({ bron, wissel }) {
   </>;
 }
 
-function Kop({ s, wissel, laad }) {
+export function Kop({ s, wissel, laad }) {
   return <div className="ct-kop"><span className="ct-tenant"><small>Van</small><b>{s.source.name}</b></span><ArrowRight size={20} /><span className="ct-tenant doel"><small>Naar</small><b>{s.target.name}</b></span>
     <span style={{ flex: 1 }} /><Btn s icon={RefreshCw} onClick={laad}>Controleren</Btn><Btn s onClick={wissel}>Andere bron</Btn></div>;
 }

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from .clients import ApiFout, parallel
 from .context import Ctx, VERS, api
+from .h_migapp import na_aanmaak, sp_maak
 
 log = logging.getLogger('m365beheer')
 GRAPH_APP = '00000003-0000-0000-c000-000000000000'
@@ -301,7 +302,7 @@ def apps_reg_create(c: Ctx, b: dict) -> dict:
     sp_id = ''
     if b.get('sp', True):
         try:
-            sp_id = c.g.post('/servicePrincipals', {'appId': a['appId']}).get('id', '')
+            sp_id = sp_maak(c.g, a['appId'])
         except ApiFout as e:
             log.info('Service principal bij nieuwe app: %s', str(e)[:150])
     c.L(f"App-registratie '{naam}' aangemaakt (app-ID {a.get('appId')}).")
@@ -492,7 +493,7 @@ def _sp_voor(c: Ctx, app_id: str) -> str:
     l = c.g.all(f"/servicePrincipals?$filter=appId eq '{app_id}'&$select=id")
     if l:
         return l[0]['id']
-    return c.g.post('/servicePrincipals', {'appId': app_id})['id']
+    return sp_maak(c.g, app_id)
 
 
 @api('apps.consent.grant')
@@ -519,7 +520,7 @@ def apps_consent_grant(c: Ctx, b: dict) -> dict:
                     nieuw = sorted(set((l[0].get('scope') or '').split()) | set(scopes))
                     c.g.patch(f"/oauth2PermissionGrants/{l[0]['id']}", {'scope': ' '.join(nieuw)})
                 else:
-                    c.g.post('/oauth2PermissionGrants', {'clientId': sp, 'consentType': 'AllPrincipals', 'resourceId': res['id'], 'scope': ' '.join(scopes)})
+                    na_aanmaak(lambda: c.g.post('/oauth2PermissionGrants', {'clientId': sp, 'consentType': 'AllPrincipals', 'resourceId': res['id'], 'scope': ' '.join(scopes)}))
                 gelukt += [f'{s} ({res["name"]})' for s in scopes]
             except ApiFout as e:
                 mislukt.append(f"gedelegeerd {', '.join(scopes)} ({res['name']}): {str(e)[:120]}")
@@ -533,7 +534,7 @@ def apps_consent_grant(c: Ctx, b: dict) -> dict:
                 continue
             naam = (res['roles'].get(x['id']) or {}).get('value') or x['id']
             try:
-                c.g.post(f"/servicePrincipals/{res['id']}/appRoleAssignedTo", {'principalId': sp, 'resourceId': res['id'], 'appRoleId': x['id']})
+                na_aanmaak(lambda x=x: c.g.post(f"/servicePrincipals/{res['id']}/appRoleAssignedTo", {'principalId': sp, 'resourceId': res['id'], 'appRoleId': x['id']}))
                 gelukt.append(f'{naam} ({res["name"]}, toepassing)')
             except ApiFout as e:
                 mislukt.append(f"{naam} ({res['name']}, toepassing): {'alleen een globale beheerder mag dit geven' if e.status == 403 else str(e)[:120]}")

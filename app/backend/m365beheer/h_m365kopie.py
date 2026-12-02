@@ -62,7 +62,7 @@ def fk_status(c: Ctx, b: dict) -> dict:
     tid, naam = _bron_tid(c, b)
     doel = M.status(c)
     bapp = M.app_zoek(c, bron=True)
-    bron = {'app': bool(bapp), 'appId': (bapp or {}).get('appId') or '', 'consented': [], 'missing': list(M.BRON_ROLLEN), 'error': '',
+    bron = {'app': bool(bapp), 'appId': (bapp or {}).get('appId') or '', 'consented': [], 'missing': list(M.BRON_BESTANDEN), 'error': '',
             'consentUrl': M.toestemmingslink(tid, bapp['appId']) if bapp else ''}
     if bapp:
         try:
@@ -77,8 +77,8 @@ def fk_status(c: Ctx, b: dict) -> dict:
                     time.sleep(4)   # nieuw geheim: even wachten
             else:
                 rollen = tok.rollen()
-            bron['consented'] = [r for r in M.BRON_ROLLEN if r in rollen]
-            bron['missing'] = [r for r in M.BRON_ROLLEN if r not in rollen]
+            bron['consented'] = [r for r in M.BRON_BESTANDEN if r in rollen]
+            bron['missing'] = [r for r in M.BRON_BESTANDEN if r not in rollen]
         except ApiFout as e:
             bron['error'] = str(e)[:250]
     job = _JOBS.get(c.t.id)
@@ -159,10 +159,10 @@ def _uit(job: dict) -> dict:
         return {k: job[k] for k in ('state', 'started', 'ended', 'items', 'errors', 'current', 'round', 'repeat', 'next')} | {'totals': tot}
 
 
-def _lijst(tok, drive: str, stop) -> tuple[list[dict], list[str]]:
+def _lijst(tok, drive: str, stop, start: str = 'root') -> tuple[list[dict], list[str]]:
     """Alle bestanden (met pad) en alle mappen van een drive, map voor map."""
     bestanden, mappen = [], []
-    rij = [('root', '')]
+    rij = [(start or 'root', '')]
     while rij and not stop():
         iid, pad = rij.pop()
         url = f'/drives/{drive}/items/{iid}/children?$top=999&$select=id,name,size,file,folder,package,fileSystemInfo'
