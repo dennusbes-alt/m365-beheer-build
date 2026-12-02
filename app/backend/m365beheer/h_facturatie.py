@@ -179,7 +179,10 @@ def ophalen(van: str, tot: str) -> dict:
             'bedrijven': bedrijven, 'mensen': mensen, 'rollen': rollen, 'link': lambda tid: _link(at, tid), 'eind': eind,
             'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges,
             'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}} for m in mijl],
-            'klaarT': A._klaar(at, 'Tickets') | ({A._instellingen()['statusKlaar']} if A._instellingen().get('statusKlaar') else set())}
+            # als tekst: Autotask geeft keuzelijstwaarden als '5' en de status van een ticket als 5 (anders stond elk ticket op 'nog open');
+            # Ready to Invoice is ook afgerond (alleen nog factureren)
+            'klaarT': {str(w) for w in A._klaar(at, 'Tickets') | ({A._instellingen()['statusKlaar']} if A._instellingen().get('statusKlaar') else set())
+                       | ({eind['invoice']} if eind.get('invoice') is not None else set()) | ({eind['complete']} if eind.get('complete') is not None else set())}}
 
 
 def overzicht(code: str | None, vers: bool = False) -> dict:
@@ -200,7 +203,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
     def klant(cid):
         return klanten.setdefault(cid, {'id': cid, 'name': r['bedrijven'].get(cid, f'Bedrijf {cid}'), 'lines': [], 'tickets': {}})
     klaar_t = r.get('klaarT')   # statussen 'afgerond' van tickets (alleen om 'ticket nog open' te tonen)
-    open_t = lambda t: bool(t and klaar_t is not None and t.get('status') not in klaar_t)  # noqa: E731
+    open_t = lambda t: bool(t and klaar_t is not None and str(t.get('status')) not in {str(w) for w in klaar_t})  # noqa: E731
     from .h_tarieven import is_na_uren, na_uren_tarief
     for x in r['tijd']:
         if x['id'] in gedaan:
@@ -257,10 +260,13 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         if lid in gedaan or not t or not t.get('companyID'):
             continue
         bedrag = round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2)
+        # ook bij een Full Service / Recurring Service-contract: het product (bijv. een HDMI-kabel) wordt gefactureerd, de uren niet
+        con_t = (r['contracten'].get(t.get('contractID')) or {}).get('contractName') or '' if t.get('contractID') else ''
         k = klant(t['companyID'])
         k['lines'].append({'id': lid, 'kind': 'product', 'date': str(x.get('datePurchased') or '')[:10], 'ticketId': t['id'], 'ref': t.get('ticketNumber') or '',
                            'title': t.get('title') or '', 'employee': '', 'level': '', 'role': '', 'notes': f"Product: {x.get('name') or ''}",
-                           'hours': 0, 'qty': float(x.get('unitQuantity') or 0), 'rate': round(float(x.get('unitPrice') or 0), 2), 'amount': bedrag, 'contract': '',
+                           'hours': 0, 'qty': float(x.get('unitQuantity') or 0), 'rate': round(float(x.get('unitPrice') or 0), 2), 'amount': bedrag, 'contract': con_t,
+                           **({'productOnContract': True} if con_t else {}),
                            'open': open_t(t)})
         k['tickets'][t['id']] = k['tickets'].get(t['id']) or {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '',
                                                               'rti': t['id'] in r['rti'], 'url': r['link'](t['id'])}

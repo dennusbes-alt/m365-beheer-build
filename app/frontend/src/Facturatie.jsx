@@ -201,6 +201,7 @@ export default function Facturatie() {
                         <tr key={l.id} className={lSel.includes(l.id) ? 'fa-kies' : ''}>
                           <td><input type="checkbox" checked={lSel.includes(l.id)} onChange={(e) => setLSel((s) => (e.target.checked ? [...s, l.id] : s.filter((x) => x !== l.id)))} /></td>
                           <td>{datum(l.date)}</td><td>{l.ref}</td><td><b>{l.title}</b>{l.open && <> <Chip k="o" title="Het ticket staat nog open in Autotask">ticket nog open</Chip></>}
+                            {l.productOnContract && <> <Chip k="b" title={`Het ticket valt onder ${l.contract}: de uren zitten in het contract, het product wordt wel gefactureerd`}>product · uren onder contract</Chip></>}
                             {l.corrected && <> <Chip k="g" title={`Eerder afgekeurd: ${l.rejectReason || ''}`}>gecorrigeerd na afkeuren</Chip></>}{l.notes && <div className="hint" style={{ margin: 0 }}>{l.notes}</div>}</td>
                           <td>{l.employee}{l.level && <> <Chip k={l.level === 'L1' ? 'g' : ''}>{l.level}</Chip></>}</td>
                           <td style={{ textAlign: 'right' }}>{l.kind === 'product' ? `${nl(l.qty, 0)} st` : l.kind === 'fixed' ? 'vast' : nl(l.hours, 2)}</td><td style={{ textAlign: 'right' }}>{l.rate ? eur(l.rate) : <Chip k="o">geen tarief</Chip>}</td>

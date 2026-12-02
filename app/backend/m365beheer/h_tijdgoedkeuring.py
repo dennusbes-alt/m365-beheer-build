@@ -68,7 +68,8 @@ def instellingen() -> dict:
     except ValueError:
         d = {}
     return {'default': d.get('default'), 'rules': {str(k): v for k, v in (d.get('rules') or {}).items()}, 'free': [int(x) for x in d.get('free') or []],
-            'since': d.get('since') or ''}   # eerste week met tijdgoedkeuring: eerdere weken tellen nooit als 'niet ingediend'
+            'since': d.get('since') or '',   # eerste week met tijdgoedkeuring: eerdere weken tellen nooit als 'niet ingediend'
+            'hidden': [int(x) for x in d.get('hidden') or []]}   # niet in het urenoverzicht (bijv. een gedeelde servicedesk-resource)
 
 
 def _stand(vers: bool = False) -> dict:
@@ -278,7 +279,12 @@ def tg_lijst(c: Ctx, b: dict) -> dict:
     ik = A._ik(at)
     mensen = _mijn_mensen(at, ik['id'])
     if AUTOTASK_LEIDEND:
-        return _overzicht(at, mensen, is_directie(c.staat))
+        # directie: ook iedereen (alle echte medewerkers); aantal weken 4-12
+        alle = bool(b.get('all')) and is_directie(c.staat)
+        verborgen = set(instellingen()['hidden'])
+        lijst = [r for r in _namen(at).values() if r['id'] not in verborgen] if alle else [r for r in mensen if r['id'] not in verborgen]
+        return {**_overzicht(at, lijst, is_directie(c.staat), max(4, min(12, int(b.get('weeks') or 4)))), 'isApprover': bool(mensen) or alle, 'all': alle,
+                'hiddenCount': len(verborgen)}
     st = _stand(bool(b.get('fresh')))
     deze = week_van(datetime.now())
     wacht, laat, klaar = [], [], []
@@ -300,24 +306,31 @@ def tg_lijst(c: Ctx, b: dict) -> dict:
             'isApprover': bool(mensen), 'canSetup': is_directie(c.staat)}
 
 
-def _overzicht(at, mensen: list, directie: bool) -> dict:
-    """Uren per medewerker per week (deze en de 3 vorige weken, vanaf het schone begin), een opvraging voor iedereen samen."""
+def _overzicht(at, mensen: list, directie: bool, n_weken: int = 4) -> dict:
+    """Uren per medewerker per week (deze en de vorige weken), met factureerbaar en aantal dagen; een opvraging voor iedereen samen.
+    Ook weken voor het schone begin (alleen ter inzage; die tellen niet voor de goedkeuring)."""
     deze = week_van(datetime.now())
     sinds = instellingen()['since'] or deze
-    weken = [w for w in (week_van(datetime.now() - timedelta(weeks=n)) for n in range(3, -1, -1)) if w >= sinds]
+    weken = [week_van(datetime.now() - timedelta(weeks=n)) for n in range(n_weken - 1, -1, -1)]
     uren: dict = {}
+    fact: dict = {}
+    dagen: dict = {}
     if mensen and weken:
         van = week_grenzen(weken[0])[0].astimezone(timezone.utc)
         try:
             r = at.query('TimeEntries', [{'op': 'in', 'field': 'resourceID', 'value': [m['id'] for m in mensen]},
                                          {'op': 'gte', 'field': 'dateWorked', 'value': van.strftime('%Y-%m-%dT%H:%M:%SZ')}],
-                         ['resourceID', 'dateWorked', 'startDateTime', 'hoursWorked'], 10000, 10000)
+                         ['resourceID', 'dateWorked', 'startDateTime', 'hoursWorked', 'isNonBillable'], 10000, 10000)
         except ApiFout as e:
             log.info('Uren per week: %s', e)
             r = []
         for x in r:
             wk = week_van(x.get('startDateTime') or x.get('dateWorked'))
-            uren[(x['resourceID'], wk)] = uren.get((x['resourceID'], wk), 0) + float(x.get('hoursWorked') or 0)
+            k = (x['resourceID'], wk)
+            uren[k] = uren.get(k, 0) + float(x.get('hoursWorked') or 0)
+            if x.get('isNonBillable') is False:
+                fact[k] = fact.get(k, 0) + float(x.get('hoursWorked') or 0)
+            dagen.setdefault(k, set()).add(str(x.get('startDateTime') or x.get('dateWorked') or '')[:10])
     from .h_timesheet import UREN, _uren
     import hashlib
     eigen = _uren()
@@ -325,7 +338,9 @@ def _overzicht(at, mensen: list, directie: bool) -> dict:
     for m in sorted(mensen, key=lambda m: m['name'].lower()):
         mail = (m.get('email') or '').lower()
         norm = eigen.get(mail) if mail in eigen else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
-        rijen.append({'id': m['id'], 'name': m['name'], 'norm': norm, 'weeks': [{'week': w, 'hours': round(uren.get((m['id'], w), 0), 2), 'current': w == deze} for w in weken]})
+        rijen.append({'id': m['id'], 'name': m['name'], 'norm': norm, 'free': goedkeurder_van(m['id']) is None,
+                      'weeks': [{'week': w, 'hours': round(uren.get((m['id'], w), 0), 2), 'billable': round(fact.get((m['id'], w), 0), 2),
+                                 'days': len(dagen.get((m['id'], w)) or ()), 'current': w == deze, 'beforeStart': w < sinds} for w in weken]})
     return {'mode': 'autotask', 'people': rijen, 'weeks': weken, 'setup': ingericht(), 'isApprover': bool(mensen), 'canSetup': directie,
             'autotaskUrl': getattr(at, 'web', '') or '', 'since': sinds}
 
@@ -418,7 +433,14 @@ def tg_instellingen(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
-    return {**instellingen(), 'people': [{'id': r['id'], 'name': r['name']} for r in sorted(_namen(at).values(), key=lambda r: r['name'].lower())],
+    from .h_timesheet import UREN, _uren
+    import hashlib
+    eigen = _uren()
+    def norm(r):
+        mail = (r.get('email') or '').lower()
+        return eigen.get(mail) if mail in eigen else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
+    return {**instellingen(), 'people': [{'id': r['id'], 'name': r['name'], 'hours': norm(r), 'hasMail': bool(r.get('email'))}
+                                         for r in sorted(_namen(at).values(), key=lambda r: r['name'].lower())],
             'canEdit': is_directie(c.staat)}
 
 
@@ -431,7 +453,22 @@ def tg_instellingen_set(c: Ctx, b: dict) -> dict:
     d = {'default': int(b['default']) if str(b.get('default') or '').isdigit() else None,
          'rules': {str(int(k)): int(v) for k, v in (b.get('rules') or {}).items() if str(k).isdigit() and str(v).isdigit() and int(k) != int(v)},
          'free': sorted({int(x) for x in b.get('free') or [] if str(x).isdigit()}),
-         'since': week_van(datetime.now()) if b.get('restart') else (instellingen()['since'] or week_van(datetime.now()))}
+         'since': week_van(datetime.now()) if b.get('restart') else (instellingen()['since'] or week_van(datetime.now())),
+         'hidden': sorted({int(x) for x in (b['hidden'] if 'hidden' in b else instellingen()['hidden']) or [] if str(x).isdigit()})}
+    if isinstance(b.get('hours'), dict):   # contracturen per medewerker (resourceId -> uren; leeg = standaard), gedeeld met de Timesheet
+        from . import h_autotask as A
+        namen = _namen(A._at())
+        w = GEDEELD.lees_raw('timesheet-uren', 0)
+        uren = json.loads(w) if w else {}
+        for rid, u in b['hours'].items():
+            mail = ((namen.get(int(rid)) or {}).get('email') or '').strip().lower() if str(rid).isdigit() else ''
+            if not mail:
+                continue
+            if u in (None, ''):
+                uren.pop(mail, None)
+            elif 0 <= float(u) <= 60:
+                uren[mail] = float(u)
+        GEDEELD.schrijf_raw('timesheet-uren', json.dumps(uren))
     if b.get('restart'):   # schoon beginnen: de oude stand van de app (ingediend/goedgekeurd in de app) vervalt
         GEDEELD.schrijf_raw('tijd-goedkeuring', json.dumps({'weeks': {}}))
     GEDEELD.schrijf_raw('tijd-goedkeurders', json.dumps(d))

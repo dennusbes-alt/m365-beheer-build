@@ -493,7 +493,6 @@ def sd_melding(c: Ctx, b: dict) -> dict:
     at = A._at()
     klaar = A._klaar(at, 'Tickets')
     velden = ['id', 'ticketNumber', 'title', 'companyID', 'createDate', 'status', 'assignedResourceID', 'priority']
-    sinds = (datetime.now(timezone.utc) - timedelta(days=14)).strftime('%Y-%m-%dT%H:%M:%SZ')
     def mijn_recent():
         try:
             ik = A._ik(at)
@@ -502,16 +501,21 @@ def sd_melding(c: Ctx, b: dict) -> dict:
                             + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], velden, 50)
         except ApiFout:
             return []
+    # Nieuwe tickets = precies wat de L1-queue als 'nieuw of nog niemand' toont (zelfde lijst als sd.queue, zonder monitoring-alerts
+    # en langlopende tickets); eerder telde dit een eigen opvraging (14 dagen, alleen zonder behandelaar) en kon het afwijken.
     with ThreadPoolExecutor(max_workers=2) as ex:
         f_mijn = ex.submit(mijn_recent)
-        nieuw = at.query('Tickets', [{'op': 'eq', 'field': 'queueID', 'value': int(i['l1Queue'])}, {'op': 'notExist', 'field': 'assignedResourceID'},
-                                     {'op': 'gte', 'field': 'createDate', 'value': sinds}] + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], velden, 100)
+        q = _CACHE.get(('q', 'l1'))
+        lijst = q[1] if q and time.time() - q[0] < 45 else _queue_tickets(i['l1Queue'])
+        nieuw = [t for t in lijst if not t.get('monitoring') and not t.get('longRunning') and (t.get('isNew') or t.get('unassigned'))]
         mijn = f_mijn.result()
     from .h_management import _in
-    bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in nieuw + mijn}, ['id', 'companyName'])}
+    bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in mijn}, ['id', 'companyName'])}
     vorm = lambda t: {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': bedr.get(t.get('companyID'), ''),  # noqa: E731
                       'created': t.get('createDate') or ''}
-    uit = {'tickets': [vorm(t) for t in sorted(nieuw, key=lambda t: str(t.get('createDate')), reverse=True)], 'mine': [vorm(t) for t in mijn],
+    q_vorm = lambda t: {'id': t['id'], 'number': t['number'], 'title': t['title'], 'company': t['company'], 'priority': t.get('priority') or '',  # noqa: E731
+                        'isNew': t.get('isNew'), 'unassigned': t.get('unassigned'), 'hours': t.get('hours'), 'contact': t.get('contact') or ''}
+    uit = {'tickets': [q_vorm(t) for t in sorted(nieuw, key=lambda t: t.get('hours') or 0)], 'mine': [vorm(t) for t in mijn],
            'lead': False}
     try:
         uit['lead'] = niveau(A._ik(at)['id']) in ('l1lead', 'l1')

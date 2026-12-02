@@ -36,6 +36,10 @@ import { SnelActies } from './SnelActies.jsx';
 export async function boekTicketTijd(t, sessie, minuten = null, klaar = null) {
   const r = await openModal((close) => <TijdBoeken t={t} ai close={close} sessie={sessie} minuten={minuten} />, { wide: true });
   if (!r) return false;
+  if (r.skip) {   // niets boeken (mededeling): timer weg, concept vervalt
+    if (!await act('tl.klok', { soort: 'ticket', id: t.id, actie: 'reset' }, { quiet: true, nobusy: true })) return false;
+    toast(`${t.number}: niets geboekt, timer weg.`, 'g'); klokGeboekt('ticket', t.id); if (klaar) klaar(); return true;
+  }
   const x = await act('sd.tijd', { id: t.id, ...r, klok: !!minuten }, { msg: 'Tijd boeken in Autotask...' });
   if (!x) return false;
   toast(`${t.number}: ${x.done.join(', ')}.`, 'g');

@@ -508,7 +508,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
         {wanneer.eerder && sessie && <span className="hint" style={{ margin: 0 }}>De lopende registratie van vandaag blijft apart doorlopen.</span>}</div>
       <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <BuitenContract value={buiten} onChange={setBuiten} />
-      <label className="f">Wat heb je gedaan?{vrij ? ' (optioneel)' : ''}</label>
+      <label className="f">Wat heb je gedaan? <span className="hint" style={{ margin: 0, fontWeight: 400 }}>(optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie of de oplossing)</span></label>
       <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
         placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus />
       <div className="btns" style={{ marginTop: 6 }}>
@@ -525,7 +525,8 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
         {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
       </select>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!min || (!vrij && tekst.trim().length < 5)} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : `Werkzaamheden via Justdata beheer${sessie?.count ? ` (${sessie.count} actie(s) vastgelegd op het ticket)` : ''}`), note: notitie, outside: buiten, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
+        {minuten != null && <button className="btn" style={{ marginRight: 'auto' }} onClick={() => close({ skip: true })} title="Geen tijd boeken, bijv. bij een mededeling: de timer gaat weg">Niets boeken</button>}
+        <button className="btn p" disabled={!min} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
     </>);
 }
 
@@ -577,12 +578,12 @@ function Afronden({ tickets, close }) {
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
-  const ok = rijen.every((x) => x.text.trim().length >= 5 && x.minutes > 0 && x.minutes <= 960);
+  const ok = rijen.every((x) => x.minutes >= 0 && x.minutes <= 960);
   const niv = useNiveau();   // Level 2: per ticket kiezen (standaard Level 2); Level 1: altijd Level 1
   return (
     <>
       <h3>{tickets.length === 1 ? `Ticket afronden · ${tickets[0].number}` : `${tickets.length} tickets afronden`}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Per ticket: wat is de oplossing, hoeveel tijd, en hoe rond je af. Licentie erbij of eraf = <b>Klaar voor facturatie</b> (de administratie valideert en factureert); een incident of vraag = <b>Afgerond</b>.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Per ticket: de oplossing (leeg = wat al in het ticket staat), hoeveel tijd (een mededeling: Geen tijd), en hoe rond je af. Licentie erbij of eraf = <b>Klaar voor facturatie</b> (de administratie valideert en factureert); een incident of vraag = <b>Afgerond</b>.</div>
       {tickets.length > 1 && (
         <div className="btns" style={{ alignItems: 'center', margin: '8px 0' }}>
           <span className="hint" style={{ margin: 0 }}>Voor alle tickets:</span>
@@ -596,11 +597,12 @@ function Afronden({ tickets, close }) {
             <div style={{ fontWeight: 700, color: 'var(--navy)' }}>{t.number} · {t.title}</div>
             <div className="hint" style={{ margin: '0 0 6px' }}>{t.company}</div>
             <textarea rows={2} style={{ width: '100%' }} value={rijen[i].text} onChange={(e) => zet(i, 'text', e.target.value)} autoFocus={i === 0}
-              placeholder="Oplossing, bijv.: licentie Business Premium toegevoegd voor nieuwe medewerker" />
+              placeholder="Oplossing (optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie)" />
             <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
               {(t.monitoring ? MON_MIN : [15, 30, 45, 60]).map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
+              <Btn s v={rijen[i].minutes === 0 ? 'p' : ''} onClick={() => zet(i, 'minutes', 0)} title="Bijv. een mededeling of opzegging die alleen doorgegeven hoeft te worden">Geen tijd</Btn>
               {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
-              <input type="number" min={1} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
+              <input type="number" min={0} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
               <Wanneer x={{ eerder: rijen[i].eerder, begin: rijen[i].begin, min: rijen[i].minutes }} zet={(k, v) => zet(i, k, v)} />
               <span style={{ width: 12 }} />
               <EindKeuze value={rijen[i].end} onChange={(v) => zet(i, 'end', v)} />

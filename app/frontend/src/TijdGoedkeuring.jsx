@@ -2,7 +2,7 @@
 // en keurt goed of af (met reden; de medewerker krijgt een mail). Pas na goedkeuring gaat de tijd verder: Approve & Post in Autotask
 // en Goedkeuren in Facturatie. Directie: inrichten wie wie goedkeurt, en herstellen van tijd die te vroeg was goedgekeurd.
 import { useEffect, useState } from 'react';
-import { CalendarCheck, CheckCircle2, ChevronDown, ChevronRight, RefreshCw, Settings, ShieldAlert, XCircle } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, Settings, ShieldAlert, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -34,6 +34,31 @@ function WeekDetail({ x }) {
         {!d.entries.length && <div className="hint">Geen tijd geboekt in deze week.</div>}
       </div>
     </div>);
+}
+
+// Timesheet van een medewerker: een week met per dag de uren en alle tijdregels; bladeren per week
+const weekPlus = (w, n) => {   // 'JJJJ-Www' + n weken (ISO-week)
+  const j = +w.slice(0, 4); const k = +w.slice(6);
+  const jan4 = new Date(Date.UTC(j, 0, 4));
+  const ma = new Date(jan4); ma.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7) + (k - 1 + n) * 7);
+  const do_ = new Date(ma); do_.setUTCDate(ma.getUTCDate() + 3);   // de donderdag bepaalt het jaar
+  const y = do_.getUTCFullYear(); const j4 = new Date(Date.UTC(y, 0, 4));
+  const ma1 = new Date(j4); ma1.setUTCDate(j4.getUTCDate() - ((j4.getUTCDay() + 6) % 7));
+  return `${y}-W${String(1 + Math.round((ma - ma1) / 604800000)).padStart(2, '0')}`;
+};
+function Timesheet({ p, week: w0, close }) {
+  const [week, setWeek] = useState(w0);
+  return (
+    <>
+      <div className="tg-ts-kop">
+        <h3 style={{ margin: 0 }}>Timesheet {p.name}</h3>
+        <span className="tg-ts-nav"><Btn s icon={ChevronLeft} onClick={() => setWeek(weekPlus(week, -1))} title="Vorige week" /><b>Week {nr(week)}</b>
+          <Btn s icon={ChevronRight} onClick={() => setWeek(weekPlus(week, 1))} title="Volgende week" /></span>
+      </div>
+      {p.norm ? <div className="hint" style={{ marginTop: 4 }}>Contracturen: {p.norm} uur per week{p.free ? ' · geen goedkeuring nodig' : ''}</div> : null}
+      <WeekDetail key={week} x={{ resourceId: p.id, week }} />
+      <div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div>
+    </>);
 }
 
 function Afkeuren({ x, close }) {
@@ -78,7 +103,7 @@ function Inrichten({ close }) {
   const [d, setD] = useState(null);
   const [v, setV] = useState(null);
   const [schoon, setSchoon] = useState(false);
-  useEffect(() => { api('tg.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ default: r.default ? String(r.default) : '', rules: { ...r.rules }, free: r.free.map(String) }); }).catch((e) => setD({ error: e.message })); }, []);
+  useEffect(() => { api('tg.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ default: r.default ? String(r.default) : '', rules: { ...r.rules }, free: r.free.map(String), hidden: (r.hidden || []).map(String), hours: {} }); }).catch((e) => setD({ error: e.message })); }, []);
   if (!d) return <Loading text="Medewerkers ophalen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
   const naam = (id) => (d.people.find((p) => String(p.id) === String(id)) || {}).name || id;
@@ -94,7 +119,7 @@ function Inrichten({ close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Settings size={18} />Tijdgoedkeuring inrichten</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Kies wie standaard de tijd van iedereen goedkeurt, en per medewerker een uitzondering: een andere goedkeurder, of 'geen goedkeuring nodig' (bijv. de directeur).</div>
+      <div className="hint" style={{ marginTop: 0 }}>Kies wie standaard de tijd van iedereen goedkeurt, en per medewerker: tonen in het urenoverzicht (vinkje; bijv. een gedeelde servicedesk-account niet), de contracturen per week en een andere goedkeurder of 'geen goedkeuring nodig' (bijv. de directeur).</div>
       <label className="f">Standaard goedkeurder (voor iedereen)</label>
       <select value={v.default} onChange={(e) => setV({ ...v, default: e.target.value })}>
         <option value="">Kies...</option>{d.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
@@ -103,8 +128,14 @@ function Inrichten({ close }) {
         {d.people.map((p) => {
           const k = keuze(p);
           const eigen = String(p.id) === String(v.default) && !k;
+          const verborgen = v.hidden.includes(String(p.id));
+          const uren = v.hours[p.id] !== undefined ? v.hours[p.id] : (p.hours ?? '');
           return (
-            <div key={p.id} className="tg-inricht-rij"><span>{p.name}</span>
+            <div key={p.id} className={`tg-inricht-rij${verborgen ? ' uit' : ''}`}>
+              <label className="chk" style={{ margin: 0 }} title="In het urenoverzicht tonen"><input type="checkbox" checked={!verborgen}
+                onChange={(e) => setV({ ...v, hidden: e.target.checked ? v.hidden.filter((x) => x !== String(p.id)) : [...v.hidden, String(p.id)] })} /><span>{p.name}</span></label>
+              <span className="tg-uren-in" title={p.hasMail ? 'Contracturen per week (leeg = geen norm)' : 'Geen e-mailadres in Autotask: contracturen niet in te stellen'}>
+                <input type="number" min={0} max={60} step={1} value={uren} disabled={!p.hasMail} onChange={(e) => setV({ ...v, hours: { ...v.hours, [p.id]: e.target.value } })} placeholder="-" /><small>uur/wk</small></span>
               <select value={k} onChange={(e) => zet(p, e.target.value)}>
                 <option value="">{v.default ? `Standaard (${naam(v.default)})` : 'Standaard'}</option>
                 <option value="vrij">Geen goedkeuring nodig</option>
@@ -116,7 +147,7 @@ function Inrichten({ close }) {
       </div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <label className="chk" style={{ marginRight: 'auto' }}><input type="checkbox" checked={schoon} onChange={(e) => setSchoon(e.target.checked)} /><span>Schoon beginnen vanaf deze week (oudere weken tellen nergens meer mee)</span></label>
-        <button className="btn p" disabled={!d.canEdit || !v.default} onClick={async () => { if (await act('tg.instellingen.set', { default: v.default, rules: v.rules, free: v.free, restart: schoon }, { msg: 'Opslaan...' })) { toast(schoon ? 'Opgeslagen; schoon begin vanaf deze week.' : 'Tijdgoedkeuring opgeslagen.', 'g'); close(true); } }}>Opslaan</button></div>
+        <button className="btn p" disabled={!d.canEdit || !v.default} onClick={async () => { if (await act('tg.instellingen.set', { default: v.default, rules: v.rules, free: v.free, hidden: v.hidden, hours: v.hours, restart: schoon }, { msg: 'Opslaan...' })) { toast(schoon ? 'Opgeslagen; schoon begin vanaf deze week.' : 'Tijdgoedkeuring opgeslagen.', 'g'); close(true); } }}>Opslaan</button></div>
     </>);
 }
 
@@ -153,7 +184,7 @@ function Herstel({ close }) {
 
 // Autotask is leidend: medewerkers dienen hun timesheet in Autotask in, de goedkeurder keurt daar goed. Hier: wie keurt wie goed,
 // de geboekte uren per week (zodat je ziet of een week compleet is) en de stappen in Autotask.
-function AutotaskOverzicht({ d, laad }) {
+function AutotaskOverzicht({ d, laad, opt, setOpt }) {
   const open = () => d.autotaskUrl && act('open.url', { url: d.autotaskUrl }, { nobusy: true, quiet: true });
   return (
     <>
@@ -173,13 +204,29 @@ function AutotaskOverzicht({ d, laad }) {
         <div><b>2. Goedkeurder</b><span>Autotask &gt; My &gt; Waiting My Approval &gt; Timesheets: Approve, of Reject met reden (de medewerker krijgt een mail).</span></div>
         <div><b>3. Boeken</b><span>Pas na goedkeuring: Approve &amp; Post in Autotask en Goedkeuren in Facturatie. Ingediende of geboekte tijd is in Autotask niet meer te wijzigen.</span></div>
       </div>
-      {d.isApprover && <Card title="Geboekte uren per week" icon={CalendarCheck}>
-        <div className="hint" style={{ marginTop: 0 }}>Zo zie je voor het goedkeuren of een week compleet is. Rood = minder dan de contracturen (deze week telt nog niet).</div>
-        <div style={{ overflowX: 'auto' }}><table className="tg-uren-tbl">
-          <thead><tr><th>Medewerker</th><th className="r">Contracturen</th>{d.weeks.map((w) => <th key={w} className="r">Week {+w.slice(6)}</th>)}</tr></thead>
-          <tbody>{d.people.map((p) => <tr key={p.id}><td><b>{p.name}</b></td><td className="r">{p.norm ?? '-'}</td>
-            {p.weeks.map((w) => <td key={w.week} className={`r${p.norm && !w.current && w.hours < p.norm ? ' rood' : ''}`}>{uur(w.hours)}</td>)}</tr>)}</tbody>
+      {d.isApprover && <Card title={d.all ? 'Timesheets van iedereen' : 'Timesheets van jouw medewerkers'} icon={CalendarCheck}
+        right={<span className="tg-opties">
+          {d.canSetup && <span className="seg"><button type="button" className={!opt.all ? 'on' : ''} onClick={() => setOpt({ ...opt, all: false })}>Mijn medewerkers</button>
+            <button type="button" className={opt.all ? 'on' : ''} onClick={() => setOpt({ ...opt, all: true })}>Iedereen</button></span>}
+          <span className="seg">{[4, 8, 12].map((n) => <button key={n} type="button" className={opt.weeks === n ? 'on' : ''} onClick={() => setOpt({ ...opt, weeks: n })}>{n} weken</button>)}</span>
+        </span>}>
+        <div className="hint" style={{ marginTop: 0 }}>Klik op een naam of een week voor de timesheet: uren per dag en alle tijdregels. Rood = minder dan de contracturen (deze week telt nog niet); grijs = voor het schone begin.{d.hiddenCount ? ` ${d.hiddenCount} medewerker(s) verborgen (Inrichten).` : ''}</div>
+        <div style={{ overflowX: 'auto' }}><table className="tg-uren-tbl tg-klik">
+          <thead><tr><th>Medewerker</th><th className="r">Contract</th>{d.weeks.map((w) => <th key={w} className="r">Week {+w.slice(6)}</th>)}<th className="r">Gemiddeld</th><th className="r">Factureerbaar</th></tr></thead>
+          <tbody>{d.people.map((p) => {
+            const tel = p.weeks.filter((w) => !w.current);
+            const gem = tel.length ? tel.reduce((a, w) => a + w.hours, 0) / tel.length : 0;
+            const tot = p.weeks.reduce((a, w) => a + w.hours, 0); const fb = p.weeks.reduce((a, w) => a + (w.billable || 0), 0);
+            const open = (week) => openModal((close) => <Timesheet p={p} week={week} close={close} />, { wide: true });
+            return (
+              <tr key={p.id}><td><button type="button" className="linkknop" onClick={() => open(d.weeks[d.weeks.length - 1])}><b>{p.name}</b></button>{p.free && <> <Chip k="mu">geen goedkeuring</Chip></>}</td>
+                <td className="r">{p.norm ?? '-'}</td>
+                {p.weeks.map((w) => <td key={w.week} className={`r${p.norm && !w.current && !w.beforeStart && w.hours < p.norm ? ' rood' : ''}${w.beforeStart ? ' grijs' : ''}`}>
+                  <button type="button" className="tg-cel" onClick={() => open(w.week)} title={`${w.days} dag(en) · factureerbaar ${uur(w.billable)}`}>{uur(w.hours)}</button></td>)}
+                <td className="r">{uur(gem)}</td><td className="r">{tot ? `${Math.round((fb / tot) * 100)}%` : '-'}</td></tr>);
+          })}</tbody>
         </table></div>
+        {!d.people.length && <div className="hint">Geen medewerkers om te tonen.</div>}
       </Card>}
       {d.setup && !d.isApprover && <Msg kind="info">Jij keurt geen timesheets van collega's goed.</Msg>}
       {d.canSetup && <Card title="Eenmalig in Autotask instellen" icon={Settings}>
@@ -195,11 +242,12 @@ function AutotaskOverzicht({ d, laad }) {
 export default function TijdGoedkeuring() {
   const [d, setD] = useState(null);
   const [vink, setVink] = useState(new Set());
-  const laad = (fresh) => api('tg.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
-  useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
+  const [opt, setOpt] = useState(() => { try { return { weeks: 4, all: false, ...JSON.parse(localStorage.getItem('tg.opt') || '{}') }; } catch { return { weeks: 4, all: false }; } });
+  const laad = (fresh) => api('tg.lijst', { fresh: !!fresh, weeks: opt.weeks, all: opt.all }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { try { localStorage.setItem('tg.opt', JSON.stringify(opt)); } catch { /* geen opslag */ } laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, [opt]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Timesheets ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
-  if (d.mode === 'autotask') return <AutotaskOverzicht d={d} laad={laad} />;
+  if (d.mode === 'autotask') return <AutotaskOverzicht d={d} laad={laad} opt={opt} setOpt={setOpt} />;
   const sleutel = (x) => `${x.resourceId}@${x.week}`;
   const alles = async () => {
     const items = d.waiting.filter((x) => vink.has(sleutel(x))).map((x) => ({ resourceId: x.resourceId, week: x.week }));

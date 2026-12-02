@@ -20,7 +20,7 @@ const PLACEHOLDER = {
   todo: 'Wat moet de collega doen? Bijv.: graag terugbellen over de nieuwe laptop',
   call: 'Wat gaat er gebeuren bij de afspraak? Bijv.: laptop installeren op locatie',
   oplossing: 'De oplossing in stappen, zodat een collega het de volgende keer zelf kan:\n1. ...\n2. ...\n3. Controleren: ...',
-  afronden: 'De oplossing (komt in het ticket en als omschrijving bij de tijd)',
+  afronden: 'De oplossing (optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie)',
 };
 
 export function Invoer({ d, t, klaar, acties }) {
@@ -48,7 +48,7 @@ export function Invoer({ d, t, klaar, acties }) {
   };
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
   const kan = !bezig && !leeg && (modus !== 'klant' || t.contactId) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
-    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || (x.min > 0 && tekst.trim().length >= 3));
+    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0);
   const verstuur = async () => {
     setBezig(true);
     let r = null;
@@ -56,7 +56,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : `${tk ? `${tk} ` : ''}(werkzaamheden via Justdata beheer)`.trim(), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -96,8 +96,9 @@ export function Invoer({ d, t, klaar, acties }) {
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>
           {(t.monitoring ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+          {modus === 'afronden' && <Btn s v={x.min === 0 ? 'p' : ''} onClick={() => zet('min', 0)} title="Bijv. een mededeling of opzegging: alleen afronden, geen tijd">Geen tijd</Btn>}
           {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
-          <input type="number" min={1} max={960} value={x.min || ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
+          <input type="number" min={0} max={960} value={x.min ?? ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
           <Wanneer x={x} zet={zet} />
           {d.session && !x.eerder && <span className="hint" style={{ margin: 0 }}>registratie loopt: {d.session.minutes} min (wordt meegenomen)</span>}
           <NiveauKeuze value={x.niveau || d.session?.niveau || ''} onChange={(v) => zet('niveau', v)} compact />

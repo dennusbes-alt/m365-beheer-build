@@ -394,6 +394,24 @@ def sd_statussen(c: Ctx, b: dict) -> dict:
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', [])], 'end': A.eindstatussen(at)}
 
 
+def al_beschreven(at, t: dict) -> str:
+    """Wat er al in het ticket staat (feedback: bij afronden of tijd boeken niet nog eens hetzelfde typen): de oplossing, anders
+    de nieuwste notitie, anders de beschrijving; anders 'Afgehandeld: <onderwerp>'."""
+    if len(str(t.get('resolution') or '').strip()) >= 5:
+        return str(t['resolution']).strip()
+    try:
+        n = at.query('TicketNotes', [{'op': 'eq', 'field': 'ticketID', 'value': t['id']}], ['id', 'title', 'description', 'createDateTime'], 200)
+        n = [x for x in n if len(str(x.get('description') or '').strip()) >= 5 and not str(x.get('title') or '').startswith('(verwijderd)')]
+        if n:
+            x = max(n, key=lambda x: str(x.get('createDateTime') or ''))
+            return re.sub(r'\n{3,}', '\n\n', str(x['description']).strip())
+    except ApiFout as e:
+        log.info('Notities voor de omschrijving niet opgehaald: %s', e)
+    if len(str(t.get('description') or '').strip()) >= 5:
+        return str(t['description']).strip()[:2000]
+    return f"Afgehandeld: {t.get('title') or 'ticket'}"
+
+
 @api('sd.afsluiten')
 def sd_afsluiten(c: Ctx, b: dict) -> dict:
     """Meerdere tickets in één keer afronden. Per ticket: oplossing (in het ticket), tijd op jouw naam (met de oplossing als
@@ -404,10 +422,9 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
     if not items:
         raise ApiFout('Kies minstens één ticket.')
     for x in items:
-        if len(str(x.get('text') or '').strip()) < 5:
-            raise ApiFout('Vul bij elk ticket de oplossing in.')
-        if not 0 < int(x.get('minutes') or 0) <= 960:
-            raise ApiFout('Vul bij elk ticket de tijd in (1 tot 960 minuten).')
+        # oplossing leeg = wat al in het ticket staat (al_beschreven); 0 minuten = geen tijd (bijv. een mededeling)
+        if not 0 <= int(x.get('minutes') or 0) <= 960:
+            raise ApiFout('Vul bij elk ticket de tijd in (0 tot 960 minuten).')
         x['_start'] = _start_lokaal(x.get('start'), int(x.get('minutes') or 0))
         if x.get('end') not in ('complete', 'invoice'):
             raise ApiFout('Kies bij elk ticket Complete of Ready to Invoice.')
@@ -421,9 +438,14 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
     def een(x):
         try:
             t = _ticket(at, x['id'])
-            tekst = str(x['text']).strip()
+            tekst = str(x.get('text') or '').strip()
+            if len(tekst) < 5:
+                tekst = al_beschreven(at, t)
             niv = x.get('niveau') if x.get('niveau') in ('l1', 'l2') else None
-            if x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
+            if not int(x.get('minutes') or 0):   # geen tijd: alleen afronden; een concept-registratie vervalt
+                from .h_ticketlog import los as _los
+                _los(str(int(t['id'])), True)
+            elif x.get('_start') is not None:   # achteraf: losse tijdregel op die datum/tijd
                 A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, int(x['minutes']),
                              tekst[:31000], inst, start=x['_start'], niveau=niv, buiten=buiten_keuze(x.get('outside')))
             else:
@@ -440,7 +462,8 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
     goed = [r for r in res if r['ok']]
     if goed:
         n_inv = sum(1 for r in goed if r['end'] == 'invoice')
-        c.L(f"{len(goed)} ticket(s) afgerond ({len(goed) - n_inv} Complete, {n_inv} Ready to Invoice), met oplossing en tijd: "
+        c.L(f"{len(goed)} ticket(s) afgerond ({len(goed) - n_inv} Complete, {n_inv} Ready to Invoice), met oplossing"
+            + (' en tijd' if any(int(x.get('minutes') or 0) for x in items) else '') + ': '
             + ', '.join(r['number'] for r in goed if r['number']) + '.')
     return {'results': res, 'ok': len(goed), 'failed': len(res) - len(goed)}
 
@@ -453,12 +476,12 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     minuten, tekst = int(b.get('minutes') or 0), str(b.get('text') or '').strip()
     if minuten <= 0 or minuten > 960:
         raise ApiFout('Vul de tijd in minuten in (1 tot 960).')
-    if len(tekst) < 5:
-        raise ApiFout('Schrijf kort wat je hebt gedaan.')
     start = _start_lokaal(b.get('start'), minuten)   # achteraf boeken: datum + begintijd (lokale tijd), anders tot nu
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
+    if len(tekst) < 5:   # niets ingevuld: wat al in het ticket staat (niet nog eens typen)
+        tekst = al_beschreven(at, t)
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
     if start is not None:   # losse tijdregel op die datum; een lopende registratie (vandaag) blijft gewoon doorlopen
         A._tijdregel(at, {'id': t['id'], 'assignedResourceroleID': t.get('assignedResourceRoleID') or t.get('assignedResourceroleID')}, ik, minuten,

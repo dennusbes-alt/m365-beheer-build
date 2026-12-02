@@ -1053,8 +1053,8 @@ API['at.boek'] = _at_boek_sluit
 def _sd_afsluiten(c, b):
     items = b.get('items') or []
     for x in items:
-        if len(str(x.get('text') or '').strip()) < 5 or x.get('end') not in ('complete', 'invoice'):
-            raise ApiFout('Vul bij elk ticket de oplossing in en kies Afgerond of Klaar voor facturatie.')
+        if x.get('end') not in ('complete', 'invoice') or not 0 <= int(x.get('minutes') or 0) <= 960:   # oplossing leeg = uit het ticket, 0 min = geen tijd
+            raise ApiFout('Kies bij elk ticket Afgerond of Klaar voor facturatie.')
     time.sleep(0.8)
     res = [{'id': x['id'], 'number': f"T20261127.{int(x['id']):04d}", 'ok': True, 'end': x['end']} for x in items]
     c.L(f"(testmodus) {len(res)} ticket(s) afgerond: " + ', '.join(f"{r['number']} {'Ready to Invoice' if r['end'] == 'invoice' else 'Complete'}" for r in res))
@@ -1714,9 +1714,9 @@ API['sd.snel'] = lambda c, b: {'me': {'id': 30, 'name': 'Beheerder Test'}, 'l1Qu
 API['sd.escaleren'] = lambda c, b: (_sd_wijzig('Geëscaleerd naar L2')(c, b) if len(str(b.get('reason') or '').strip()) >= 10
                                     else (_ for _ in ()).throw(ApiFout('Schrijf kort waarom het naar L2 moet en wat je al hebt geprobeerd.')))
 API['sd.terugnaarl1'] = _sd_wijzig('Terug naar L1')
-API['sd.melding'] = lambda c, b: {'tickets': [{'id': 101, 'number': 'T20261128.0101', 'title': 'Wachtwoord vergeten, kan niet inloggen', 'company': 'Bakkerij De Korenaar', 'created': ''},
-                                              {'id': 102, 'number': 'T20261128.0102', 'title': 'Outlook vraagt steeds om wachtwoord', 'company': 'Advocatenkantoor De Wit', 'created': ''},
-                                              {'id': 105, 'number': 'T20261128.0105', 'title': 'Datto: back-up mislukt op SRV-APP01', 'company': 'Bakkerij De Korenaar', 'created': ''}]
+API['sd.melding'] = lambda c, b: {'tickets': [{'id': 101, 'number': 'T20261128.0101', 'title': 'Wachtwoord vergeten, kan niet inloggen', 'company': 'Bakkerij De Korenaar', 'created': '', 'isNew': True, 'unassigned': True, 'hours': 0.4, 'contact': 'Sanne Voorbeeld'},
+                                              {'id': 102, 'number': 'T20261128.0102', 'title': 'Outlook vraagt steeds om wachtwoord', 'company': 'Advocatenkantoor De Wit', 'created': '', 'isNew': False, 'unassigned': True, 'hours': 3.2},
+                                              {'id': 105, 'number': 'T20261128.0105', 'title': 'Datto: back-up mislukt op SRV-APP01', 'company': 'Bakkerij De Korenaar', 'created': '', 'isNew': True, 'unassigned': True, 'hours': 26}]
                                   + ([{'id': 900 + int(time.time() // 120) % 50, 'number': f'T20261128.{900 + int(time.time() // 120) % 50:04d}', 'title': 'Nieuwe melding (testmodus)',
                                        'company': 'Stichting Zorgpunt', 'created': ''}] if int(time.time() // 120) % 2 else []),
                                   'mine': [], 'lead': True}
