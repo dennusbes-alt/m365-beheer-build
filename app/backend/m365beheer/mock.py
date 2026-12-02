@@ -2475,7 +2475,7 @@ _EDR_EXT = [{'id': 'e1', 'name': 'Host Isolation', 'type': 'response', 'descript
             {'id': 'e5', 'name': 'Collect Evidence', 'type': 'collection', 'description': 'Verzamelt gegevens.'}]
 
 
-def _nep_edr(methode, pad, sl=None, params=None, body=None):
+def _nep_edr(methode, pad, sl=None, params=None, body=None, **_kw):
     import json as _j
     flt = _j.loads((params or {}).get('filter') or '{}')
     w = flt.get('where') or {}
@@ -2529,7 +2529,7 @@ _EDR_POL = [
 _nep_edr_oud = _nep_edr
 
 
-def _nep_edr2(methode, pad, sl=None, params=None, body=None):
+def _nep_edr2(methode, pad, sl=None, params=None, body=None, **_kw):
     if pad == '/explorer/swagger.json':
         lic = {'parameters': [{'in': 'body', 'name': 'data', 'schema': {'$ref': '#/definitions/LicenseChange'}}]}
         return {'basePath': '/api', 'definitions': {'LicenseChange': {'properties': {'agentIds': {'type': 'array'}, 'licenseTypes': {'type': 'array', 'items': {'enum': ['EDR', 'AV']}}}}},

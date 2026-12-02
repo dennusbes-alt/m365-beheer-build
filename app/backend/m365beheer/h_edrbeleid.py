@@ -30,23 +30,35 @@ EXCL_SOORTEN = {'bestand': 'Bestand', 'map': 'Map', 'proces': 'Proces', 'hash': 
 
 
 # ---------------------------------------------------------------- de API van de eigen omgeving (swagger)
+_DOC_LOCK = __import__('threading').Lock()
+
+
 def _doc() -> dict:
+    """De API-beschrijving (swagger) van de omgeving. Bij Justdata is die groot en traag (time-out na 60 s): hij wordt daarom alleen
+    op de achtergrond gelezen (één keer, ruime tijdslimiet) en wie hem nodig heeft krijgt wat er al is (anders leeg)."""
     item = _CACHE.get('doc')
-    if item and time.time() - item[0] < 3600:
+    if item and time.time() - item[0] < (6 * 3600 if item[1] else 900):
         return item[1]
-    try:
-        d = E._req('GET', '/explorer/swagger.json') or {}
-    except ApiFout as e:
-        log.info('Datto EDR swagger niet gelezen: %s', e)
-        d = {}
-    if d and 'api' not in E._GELOGD:
-        E._GELOGD.add('api')
-        p = d.get('paths') or {}
-        log.info('Datto EDR API: %d paden; licenties/policies/exclusions/organisaties: %s', len(p),
-                 sorted(f"{m.upper()} {k}" for k, v in p.items() if re.search(r'licen|polic|exclu|suppress|organi|assign', k, re.I)
-                        for m in (v or {}) if m in ('get', 'post', 'put', 'patch', 'delete'))[:120])
-    _CACHE['doc'] = (time.time(), d)
-    return d
+    if _DOC_LOCK.acquire(blocking=False):
+        def lees():
+            t = time.time()
+            try:
+                d = E._req('GET', '/explorer/swagger.json', timeout=(10, 240), pogingen=1) or {}
+                d = d if isinstance(d, dict) else {}
+                log.info('Datto EDR swagger gelezen in %.1f s', time.time() - t)
+            except ApiFout as e:
+                log.info('Datto EDR swagger niet gelezen (%.1f s): %s', time.time() - t, e)
+                d = {}
+            if d and 'api' not in E._GELOGD:
+                E._GELOGD.add('api')
+                p = d.get('paths') or {}
+                log.info('Datto EDR API: %d paden; licenties/policies/exclusions/organisaties/locaties: %s', len(p),
+                         sorted(f"{m.upper()} {k}" for k, v in p.items() if re.search(r'licen|polic|exclu|suppress|organi|assign|locat', k, re.I)
+                                for m in (v or {}) if m in ('get', 'post', 'put', 'patch', 'delete'))[:200])
+            _CACHE['doc'] = (time.time(), d)
+            _DOC_LOCK.release()
+        __import__('threading').Thread(target=lees, daemon=True).start()
+    return (item or (0, {}))[1]
 
 
 def _basis(d: dict) -> str:
@@ -194,19 +206,37 @@ def _beleid_pad() -> str | None:
     return '/api/Policies' if not _doc() else None
 
 
+_BEKEND = ('/api/Policies', '/api/policies', '/api/Policy', '/api/policy')
+
+
 def _ruw_beleid(vers: bool = False) -> list[dict]:
+    """Eerst de gangbare paden direct (snel, zonder op swagger te wachten); pas als die niet bestaan de API-beschrijving."""
     item = _CACHE.get('beleid')
     if item and not vers and time.time() - item[0] < 60:
         return item[1]
-    pad = _beleid_pad()
-    if not pad:
-        raise ApiFout('Jullie Datto EDR-omgeving biedt via de API geen policies aan (geen pad met "polic" in swagger).')
-    r = E._alle(pad, None, None, 3000)
-    if r:
-        E._log_velden('policy', r[0])
-    _CACHE['beleid'] = (time.time(), r)
-    _CACHE['beleidpad'] = pad
-    return r
+    t = time.time()
+    fouten = []
+    kand = ([_CACHE['beleidpad']] if _CACHE.get('beleidpad') else []) + [p for p in _BEKEND if p != _CACHE.get('beleidpad')]
+    for i, pad in enumerate(kand + ['swagger']):
+        if pad == 'swagger':
+            pad = _beleid_pad()
+            if not pad or pad in kand:
+                break
+        try:
+            r = E._alle(pad, None, None, 3000, timeout=(5, 30), pogingen=1)
+        except ApiFout as e:
+            fouten.append(f'{pad}: {str(e)[:120]}')
+            if not re.match(r'Datto EDR (400|404)', str(e)):
+                break   # geen 'bestaat niet' maar een andere fout (time-out, rechten): niet de hele lijst langs
+            continue
+        if r:
+            E._log_velden('policy', r[0])
+        log.info('Datto EDR policies: %d via %s in %.1f s', len(r), pad, time.time() - t)
+        _CACHE['beleid'] = (time.time(), r)
+        _CACHE['beleidpad'] = pad
+        return r
+    log.info('Datto EDR policies niet opgehaald (%.1f s): %s', time.time() - t, ' | '.join(fouten))
+    raise ApiFout('Policies niet opgehaald uit Datto EDR: ' + (' | '.join(fouten[:3]) or 'de omgeving biedt via de API geen policies aan.'))
 
 
 def _organisaties() -> dict:
@@ -215,9 +245,9 @@ def _organisaties() -> dict:
     if item and time.time() - item[0] < 600:
         return item[1]
     uit: dict = {}
-    for pad in [o[1] for o in _ops(r'^/organi[sz]ations?$', ('get',))] or ['/api/Organizations']:
+    for pad in ['/api/Organizations', '/api/organizations']:
         try:
-            r = E._req('GET', pad, params=E._flt(limit=1000))
+            r = E._req('GET', pad, params=E._flt(limit=1000), timeout=(5, 20), pogingen=1)
         except ApiFout:
             continue
         for x in r if isinstance(r, list) else (r.get('data') or []):
@@ -236,7 +266,7 @@ def _locaties_ruw() -> list[dict]:
     r: list = []
     for pad in ('/api/Locations', '/api/locations', '/api/targets'):
         try:
-            j = E._req('GET', pad, params=E._flt(limit=1000))
+            j = E._req('GET', pad, params=E._flt(limit=1000), timeout=(5, 20), pogingen=1)
             r = j if isinstance(j, list) else (j.get('data') or [])
             if r:
                 break
@@ -246,22 +276,91 @@ def _locaties_ruw() -> list[dict]:
     return r
 
 
-def _toewijzingen() -> list[dict]:
-    """Aparte toewijzingen (policy -> organisatie/locatie) als de omgeving die als eigen lijst heeft."""
-    item = _CACHE.get('toew')
-    if item and time.time() - item[0] < 60:
-        return item[1]
-    uit: list = []
-    for m, pad, sw in _ops(r'polic\w*assign|assign\w*polic|polic\w*target|target\w*polic', ('get',)):
-        if '{' in sw:
+_LOC_REL = ('/api/Locations/{id}/policies', '/api/locations/{id}/policies', '/api/targets/{id}/policies', '/api/Locations/{id}/policyAssignments',
+            '/api/targets/{id}/policyAssignments', '/api/Locations/{id}/assignedPolicies')
+_ORG_REL = ('/api/Organizations/{id}/policies', '/api/organizations/{id}/policies', '/api/Organizations/{id}/policyAssignments')
+_POL_REL = ('/api/Policies/{id}/locations', '/api/Policies/{id}/targets', '/api/Policies/{id}/targetGroups', '/api/Policies/{id}/assignments')
+_LIJST = ('/api/PolicyAssignments', '/api/policyAssignments', '/api/LocationPolicies', '/api/PolicyLocations', '/api/TargetPolicies', '/api/PolicyTargets')
+
+
+def _probeer(pad: str):
+    try:
+        j = E._req('GET', pad, params=E._flt(limit=1000), timeout=(5, 15), pogingen=1)
+        return j if isinstance(j, list) else (j.get('data') if isinstance(j, dict) and isinstance(j.get('data'), list) else None)
+    except ApiFout:
+        return None
+
+
+def _pid(x) -> str:
+    return str(E._v(x, 'policyId', 'policy.id', 'id', standaard='') if isinstance(x, dict) else x)
+
+
+def _per(relaties: tuple, ids: list[str], soort: str) -> list[dict]:
+    """Relatie per locatie/organisatie: de eerste route die bij de eerste id een lijst geeft, dan voor alle id's (4 tegelijk)."""
+    if not ids:
+        return []
+    werkend = E._WERKT.get(f'rel-{soort}')
+    for rel in ([werkend] if werkend else []) + [r for r in relaties if r != werkend]:
+        eerste = _probeer(rel.replace('{id}', ids[0]))
+        if eerste is None:
             continue
-        try:
-            uit = E._alle(pad, None, None, 5000)
-            if uit:
-                E._log_velden('policy-toewijzing', uit[0])
-                break
-        except ApiFout as e:
-            log.info('Datto EDR toewijzingen %s: %s', pad, e)
+        if E._WERKT.get(f'rel-{soort}') != rel:
+            E._WERKT[f'rel-{soort}'] = rel
+            log.info('Datto EDR policies per %s via %s (voorbeeld: %s)', soort, rel, sorted(eerste[0].keys())[:20] if eerste and isinstance(eerste[0], dict) else eerste[:3])
+        from .clients import Draden
+        with Draden(max_workers=4) as ex:
+            res = list(ex.map(lambda i: (i, _probeer(rel.replace('{id}', i)) or []), ids[1:]))
+        uit = []
+        for i, lijst in [(ids[0], eerste)] + res:
+            veld = 'organizationId' if soort == 'organisatie' else 'locationId'
+            uit += [{'policyId': _pid(x), veld: i} for x in lijst if _pid(x)]
+        return uit
+    return []
+
+
+def _toewijzingen(policies: list[dict] | None = None, locs: list[dict] | None = None, orgs: dict | None = None) -> list[dict]:
+    """Welke policy bij welke locatie (bij Justdata = de klanten onder 'Default RMM Organization') of organisatie hoort. De policies
+    zelf hebben geen toewijzingsveld; Datto EDR houdt dat bij als relatie. Gangbare routes, de werkende onthouden; 10 min."""
+    item = _CACHE.get('toew')
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    t = time.time()
+    uit: list = []
+    for pad in _LIJST:   # een aparte lijst met alle toewijzingen
+        r = _probeer(pad)
+        if r:
+            E._log_velden('policy-toewijzing', r[0])
+            uit = [{'policyId': _pid(x), 'locationId': str(E._v(x, 'locationId', 'targetGroupId', 'targetId', standaard='') or ''),
+                    'organizationId': str(E._v(x, 'organizationId', 'orgId', standaard='') or '')} for x in r]
+            break
+    if not uit:
+        uit = _per(_LOC_REL, [str(x['id']) for x in locs or [] if x.get('id') is not None], 'locatie') \
+              + _per(_ORG_REL, list(orgs or {}), 'organisatie')
+    if not uit and policies:   # andersom: per policy de locaties
+        for rel in _POL_REL:
+            eerste = _probeer(rel.replace('{id}', str(policies[0]['id'])))
+            if eerste is None:
+                continue
+            log.info('Datto EDR locaties per policy via %s', rel)
+            for pol in policies:
+                for x in (_probeer(rel.replace('{id}', str(pol['id']))) or []):
+                    lid = str(E._v(x, 'id', 'locationId', 'targetGroupId', standaard='') if isinstance(x, dict) else x)
+                    uit.append({'policyId': str(pol['id']), 'locationId': lid})
+            break
+    if not uit:
+        doc = _doc()   # de API-beschrijving (als die op de achtergrond al binnen is)
+        for m, pad, sw in _ops(r'polic\w*assign|assign\w*polic|polic\w*target|target\w*polic|locat\w*polic', ('get',)) if doc else []:
+            if '{' not in sw:
+                r = _probeer(pad)
+                if r:
+                    uit = [{'policyId': _pid(x), 'locationId': str(E._v(x, 'locationId', 'targetGroupId', standaard='') or '')} for x in r]
+                    break
+        if 'geen-toew' not in E._GELOGD:
+            E._GELOGD.add('geen-toew')
+            log.info('Datto EDR: koppeling policy -> locatie nog niet gevonden; data-velden policy %s, locatie %s',
+                     sorted(((policies or [{}])[0].get('data') or {}).keys())[:25] if isinstance((policies or [{}])[0].get('data'), dict) else type((policies or [{}])[0].get('data')).__name__,
+                     sorted(((locs or [{}])[0].get('data') or {}).keys())[:25] if isinstance((locs or [{}])[0].get('data'), dict) else type((locs or [{}])[0].get('data')).__name__)
+    log.info('Datto EDR toewijzingen: %d in %.1f s', len(uit), time.time() - t)
     _CACHE['toew'] = (time.time(), uit)
     return uit
 
@@ -277,12 +376,12 @@ def _ids(w) -> list[str]:
 
 
 def _soort(p: dict) -> str:
-    t = ' '.join(str(E._v(p, k, standaard='') or '') for k in ('type', 'policyType', 'kind', 'category', 'product', 'name'))
+    t = ' '.join(str(E._v(p, k, standaard='') or '') for k in ('typeName', 'type', 'policyType', 'kind', 'category', 'product', 'name'))
     for r_, l in ((r'ransom', 'Ransomware Detection'), (r'defender', 'Microsoft Defender'), (r'automat|response', 'Automated Response'),
                   (r'antivirus|\bav\b|datto ?av|epp', 'Datto AV'), (r'edr|detect|hunt', 'Datto EDR')):
         if re.search(r_, t, re.I):
             return l
-    return str(E._v(p, 'type', 'policyType', standaard='') or 'Policy')
+    return str(E._v(p, 'typeName', 'type', 'policyType', standaard='') or 'Policy')
 
 
 def _excl_lijsten(p, pad: str = '') -> list[tuple[str, list]]:
@@ -308,8 +407,10 @@ def _vorm_beleid(p: dict, loc_naam: dict, loc_org: dict, orgs: dict, toew: list)
             loc_ids += _ids(E._v(t, 'locationId', 'targetGroupId', 'targetId', standaard=None))
     aan = E._v(p, 'enabled', 'active', 'isEnabled', 'isActive', standaard=None)
     aan = True if aan is None else bool(aan) and not re.search(r'disab|inactive|uit', str(E._v(p, 'status', standaard='')), re.I)
+    if p.get('disabled') is True:
+        aan = False
     # toegewezen aan locaties (bij Justdata = klanten): die tonen; alleen aan een organisatie: de organisatie (niet allebei, anders dubbel)
-    klanten = sorted({loc_naam[i] for i in loc_ids if i in loc_naam}) or sorted({orgs.get(i, f'Organisatie {i}') for i in org_ids})
+    klanten = sorted({loc_naam[i] for i in loc_ids if i in loc_naam}) or sorted({f"{orgs.get(i, f'Organisatie {i}')} · alle locaties" for i in org_ids})
     excl = sum(len(l) for _, l in _excl_lijsten(p))
     return {'id': pid, 'name': str(E._v(p, 'name', 'title', standaard='Policy')), 'type': _soort(p), 'enabled': aan,
             'description': str(E._v(p, 'description', standaard='') or '')[:300],
@@ -324,27 +425,39 @@ def edr_beleid_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not E._sleutels():
         return {'configured': False, 'groups': []}
-    ruw = _ruw_beleid(bool(b.get('fresh')))
-    locs, orgs, toew = _locaties_ruw(), _organisaties(), _toewijzingen()
+    t = time.time()
+    from .clients import Draden
+    with Draden(max_workers=3) as ex:
+        f_l, f_o = ex.submit(_locaties_ruw), ex.submit(_organisaties)
+        ruw = _ruw_beleid(bool(b.get('fresh')))
+        locs, orgs = f_l.result(), f_o.result()
+    heeft = any(E._v(p, 'organizationId', 'orgId', 'organizationIds', 'organizations', 'locationId', 'locationIds', 'locations', 'targetGroupId',
+                     'targetGroupIds', 'targets', 'targetIds', standaard=None) is not None for p in ruw)
+    toew = [] if heeft else _toewijzingen(ruw, locs, orgs)
+    log.info('Datto EDR policylijst klaar in %.1f s (%d policies, %d locaties, %d organisaties)', time.time() - t, len(ruw), len(locs), len(orgs))
     loc_naam = {str(x['id']): str(x.get('name') or x['id']) for x in locs if x.get('id') is not None}
     loc_org = {str(x['id']): str(x.get('organizationId')) for x in locs if x.get('id') is not None and x.get('organizationId') is not None}
     lijst = [_vorm_beleid(p, loc_naam, loc_org, orgs, toew) for p in ruw]
     groepen: dict = {}
+    zonder = not any(p['assignedTo'] for p in lijst)   # koppeling policy -> locatie (nog) onbekend: dan per soort
     for p in lijst:
-        namen = p['assignedTo'] or (['Alle organisaties'] if p['global'] else ['Niet toegewezen'])
+        namen = [p['type']] if zonder else (p['assignedTo'] or (['Standaard (nieuwe locaties)'] if p['global'] else ['Niet toegewezen']))
         for n in namen:
             groepen.setdefault(n, []).append(p)
     uit = [{'name': n, 'policies': sorted(v, key=lambda p: (not p['enabled'], p['type'], p['name'].lower())),
-            'active': sum(1 for p in v if p['enabled'])} for n, v in groepen.items()]
-    uit.sort(key=lambda g: (g['name'] in ('Niet toegewezen',), g['name'] != 'Alle organisaties', g['name'].lower()))
+            'active': sum(1 for p in v if p['enabled']), 'org': '· alle locaties' in n} for n, v in groepen.items()]
+    # eerst organisatiebrede policies (gelden voor alle klanten), dan de klanten op naam, 'Niet toegewezen' achteraan
+    uit.sort(key=lambda g: (g['name'] == 'Niet toegewezen', not g['org'], g['name'].lower()))
     return {'configured': True, 'groups': uit, 'policies': lijst, 'count': len(lijst), 'at': time.strftime('%H:%M'),
-            'path': _CACHE.get('beleidpad') or ''}
+            'path': _CACHE.get('beleidpad') or '', 'unassigned': zonder, 'locations': len(loc_naam)}
 
 
 def _een(pid: str) -> tuple[str, dict]:
-    pad = _CACHE.get('beleidpad') or _beleid_pad() or '/api/Policies'
+    if not _CACHE.get('beleidpad'):
+        _ruw_beleid()   # bepaalt het werkende pad (snel, zonder swagger)
+    pad = _CACHE.get('beleidpad') or '/api/Policies'
     try:
-        p = E._req('GET', f'{pad}/{pid}')
+        p = E._req('GET', f'{pad}/{pid}', timeout=(5, 30), pogingen=2)
     except ApiFout:
         p = next((x for x in _ruw_beleid(True) if str(x.get('id')) == str(pid)), None)
     if not p:

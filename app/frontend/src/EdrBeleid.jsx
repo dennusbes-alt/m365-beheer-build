@@ -197,11 +197,12 @@ export function Policies({ kop }) {
   return (
     <div className="klanten breed">
       <div className="headrow" style={{ marginBottom: 8 }}><div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
-        <div className="hint" style={{ margin: 0 }}>Per organisatie (klant) de policies. Klik op een policy om hem te bewerken. {d.count} policies, bijgewerkt {d.at}.</div></div>
+        <div className="hint" style={{ margin: 0 }}>Per klant (locatie in Datto EDR) de policies; organisatiebrede policies gelden voor alle klanten. Klik op een policy om hem te bewerken. {d.count} policies, bijgewerkt {d.at}.</div></div>
         <Btn s v="p" icon={ShieldOff} onClick={snel}>Snel een exclusion</Btn>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {d.unassigned && <Msg kind="info">Welke policy bij welke klant (locatie) hoort, kon nog niet worden opgehaald uit Datto EDR. De policies staan daarom per soort. Bewerken en exclusions maken werkt wel.</Msg>}
       <div className="btns" style={{ alignItems: 'center', marginBottom: 8 }}>
         <SearchBox value={q} onChange={setQ} placeholder="Zoek organisatie of policy..." />
         <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={alleen} onChange={(e) => setAlleen(e.target.checked)} /><span>Alleen actieve policies</span></label>
@@ -212,7 +213,7 @@ export function Policies({ kop }) {
           return (
             <div key={g.name} className="mk-groep">
               <button type="button" className="mk-kop" onClick={() => setDicht((s) => { const t = new Set(s); if (t.has(g.name)) t.delete(g.name); else t.add(g.name); return t; })}>
-                {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{g.name}</b><span className="hint" style={{ margin: 0 }}>{g.active} actief</span></button>
+                {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{g.name}</b>{g.org && <Chip k="b">geldt voor alle klanten</Chip>}<span className="hint" style={{ margin: 0 }}>{g.active} actief</span></button>
               {isOpen && <div className="edrp-lijst">{g.policies.map((p) => (
                 <button key={p.id} type="button" className={`edrp-pol${p.enabled ? '' : ' uit'}`} onClick={() => open(p.id)}>
                   <ShieldCheck size={16} /><span className="m"><b>{p.name}</b><small>{[p.type, p.exclusions ? `${p.exclusions} exclusion(s)` : '', p.updated && `gewijzigd ${p.updated}`].filter(Boolean).join(' · ')}</small></span>

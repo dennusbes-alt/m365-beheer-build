@@ -65,20 +65,20 @@ def _url(u: str) -> str:
     return u
 
 
-def _req(methode: str, pad: str, sl: dict | None = None, params: dict | None = None, body=None):
+def _req(methode: str, pad: str, sl: dict | None = None, params: dict | None = None, body=None, timeout: float = 60, pogingen: int = 3):
     sl = sl or _sleutels()
     if not sl:
         raise ApiFout('Datto EDR is nog niet gekoppeld (Instellingen > Datto EDR).')
-    for poging in range(3):
+    for poging in range(pogingen):
         try:
-            r = _S.request(methode, sl['url'] + pad, params=params, json=body, timeout=60,
+            r = _S.request(methode, sl['url'] + pad, params=params, json=body, timeout=timeout,
                            headers={'Authorization': sl['token'], 'Accept': 'application/json'})
         except requests.RequestException as e:
-            if poging < 2:
+            if poging < pogingen - 1:
                 time.sleep(1 + poging)
                 continue
             raise ApiFout(f'Datto EDR is niet bereikbaar ({str(e)[:120]}).') from e
-        if r.status_code == 429 and poging < 2:
+        if r.status_code == 429 and poging < pogingen - 1:
             time.sleep(2 + poging * 2)
             continue
         break
@@ -262,6 +262,9 @@ def lic_van(g: dict) -> dict:
                     uit = {'edr': 'edr' in soorten, 'av': 'av' in soorten}
     if uit['av'] is None and isinstance(g.get('dattoAvEnabled'), bool):
         uit['av'] = g['dattoAvEnabled']
+    # Echte omgeving (02-12-2026) heeft geen licentieveld op de agent: een 'authorized' agent verbruikt de EDR-licentie (Infocyte-model)
+    if uit['edr'] is None and isinstance(g.get('authorized'), bool):
+        uit['edr'] = g['authorized']
     if gevonden and 'licentie' not in _GELOGD:
         _GELOGD.add('licentie')
         log.info('Datto EDR-agent licentievelden: %s', [(k, str(w)[:120]) for k, w in gevonden][:6])
@@ -281,12 +284,16 @@ def _vorm_agent(g: dict) -> dict:
             'location': str(_v(g, 'locationName', 'location.name', 'targetGroupName', standaard='') or '')}
 
 
-def _alle(pad: str, where: dict | None, order: str | None, max_: int = 5000) -> list[dict]:
-    uit, skip = [], 0
+def _alle(pad: str, where: dict | None, order: str | None, max_: int = 5000, timeout: float = 60, pogingen: int = 3) -> list[dict]:
+    uit, skip, gezien = [], 0, set()
     while skip < max_:
-        j = _req('GET', pad, params=_flt(where=where or None, order=order, limit=1000, skip=skip))
-        rij = j if isinstance(j, list) else (j.get('data') or j.get('items') or [])
-        uit += rij
+        j = _req('GET', pad, params=_flt(where=where or None, order=order, limit=1000, skip=skip), timeout=timeout, pogingen=pogingen)
+        rij = j if isinstance(j, list) else (j.get('data') or j.get('items') or []) if isinstance(j, dict) else []
+        nieuw = [x for x in rij if not isinstance(x, dict) or x.get('id') is None or x['id'] not in gezien]
+        if rij and not nieuw:   # de API negeert skip en geeft steeds dezelfde lijst: klaar
+            break
+        gezien |= {x['id'] for x in nieuw if isinstance(x, dict) and x.get('id') is not None}
+        uit += nieuw
         if len(rij) < 1000:
             break
         skip += 1000
@@ -316,6 +323,11 @@ def _agents(vers: bool = False) -> list[dict]:
     ruw = _alle('/api/Agents', None, None, 20000)
     if ruw:
         _log_velden('agent', ruw[0])
+        if 'agent-lic' not in _GELOGD:   # één keer: hoe de licenties er in deze omgeving uitzien (geen namen, alleen tellingen en vorm)
+            _GELOGD.add('agent-lic')
+            tel = lambda k: {str(w): sum(1 for g in ruw if g.get(k) is w) for w in (True, False, None)}  # noqa: E731
+            vorm = {k: (sorted(ruw[0][k].keys())[:30] if isinstance(ruw[0].get(k), dict) else type(ruw[0].get(k)).__name__) for k in ('data', 'eppData', 'rwdInfo')}
+            log.info('Datto EDR-agents (%d): authorized %s, dattoAvEnabled %s; vorm %s', len(ruw), tel('authorized'), tel('dattoAvEnabled'), vorm)
     uit = [_vorm_agent(g) for g in ruw]
     _CACHE['agents'] = (time.time(), uit)
     return uit
@@ -620,6 +632,9 @@ def edr_apparaten(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if not _sleutels():
         return {'configured': False, 'devices': []}
+    if 'api' not in _GELOGD:   # de API-beschrijving van deze omgeving één keer op de achtergrond lezen en loggen (licentie-/policypaden)
+        from . import h_edrbeleid
+        threading.Thread(target=lambda: h_edrbeleid._doc(), daemon=True).start()
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_g = ex.submit(_agents, bool(b.get('fresh')))
         f_a = ex.submit(_alerts)
