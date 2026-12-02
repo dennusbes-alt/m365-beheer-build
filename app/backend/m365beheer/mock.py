@@ -2515,6 +2515,53 @@ def _nep_edr(methode, pad, sl=None, params=None, body=None):
 _HEDR._req = _nep_edr
 _EDR_AGENTS.append({'id': 'g5', 'hostname': 'KOR-LT-002', 'ipstring': '10.0.0.22', 'active': True, 'heartbeat': '2026-11-29T09:02:00Z', 'isolated': False,
                     'targetGroupId': 't1', 'locationId': 'l1', 'osVersion': 'Windows 11 Pro'})
+# v2.93.6: licenties (EDR/AV) en policies met exclusions (nagebootst, in de vorm die de app uit swagger afleidt)
+for _g, _l in zip(_EDR_AGENTS, (['EDR', 'AV'], ['EDR', 'AV'], ['EDR'], [], ['EDR', 'AV'])):
+    _g['licenses'] = list(_l)
+_EDR_POL = [
+    {'id': 'p1', 'name': 'Datto AV - standaard', 'type': 'datto-av', 'enabled': True, 'organizationId': 'o1', 'locationIds': ['l1', 'l2'],
+     'settings': {'realTimeProtection': True, 'scanArchives': False, 'quarantine': True, 'scheduledScan': 'weekly',
+                  'exclusions': [{'type': 'folder', 'path': 'C:\\Program Files\\Exact\\', 'comment': 'Exact Online sync'}, {'type': 'process', 'path': 'C:\\Program Files\\Backup\\agent.exe'}]}},
+    {'id': 'p2', 'name': 'Datto EDR - detectie', 'type': 'edr', 'enabled': True, 'organizationId': 'o1', 'locationIds': ['l1', 'l2', 'l3'],
+     'settings': {'scanInterval': 24, 'collectForensics': True}},
+    {'id': 'p3', 'name': 'Ransomware Detection', 'type': 'ransomware', 'enabled': True, 'organizationId': 'o1', 'locationIds': ['l1'], 'settings': {'rollback': True, 'exclusions': []}},
+    {'id': 'p4', 'name': 'Datto AV - Bos (test)', 'type': 'datto-av', 'enabled': False, 'organizationId': 'o1', 'locationIds': ['l3'], 'settings': {'realTimeProtection': True, 'exclusions': []}}]
+_nep_edr_oud = _nep_edr
+
+
+def _nep_edr2(methode, pad, sl=None, params=None, body=None):
+    if pad == '/explorer/swagger.json':
+        lic = {'parameters': [{'in': 'body', 'name': 'data', 'schema': {'$ref': '#/definitions/LicenseChange'}}]}
+        return {'basePath': '/api', 'definitions': {'LicenseChange': {'properties': {'agentIds': {'type': 'array'}, 'licenseTypes': {'type': 'array', 'items': {'enum': ['EDR', 'AV']}}}}},
+                'paths': {'/Alerts': {'get': {}}, '/Agents': {'get': {}}, '/extensions': {'get': {}}, '/targets/scan': {'post': {}}, '/Organizations': {'get': {}},
+                          '/Agents/assignLicense': {'post': lic}, '/Agents/unassignLicense': {'post': lic}, '/Policies': {'get': {}}, '/Policies/{id}': {'get': {}, 'patch': {}}}}
+    if pad in ('/api/Agents/assignLicense', '/api/Agents/unassignLicense'):
+        for g in _EDR_AGENTS:
+            if g['id'] in (body or {}).get('agentIds', []):
+                for t in (body or {}).get('licenseTypes', []):
+                    if pad.endswith('/assignLicense') and t not in g['licenses']:
+                        g['licenses'].append(t)
+                    if pad.endswith('/unassignLicense') and t in g['licenses']:
+                        g['licenses'].remove(t)
+        return {'count': len((body or {}).get('agentIds', []))}
+    if pad == '/api/Organizations':
+        return [{'id': 'o1', 'name': 'Justdata (RMM)'}]
+    if pad == '/api/Locations':
+        return [{'id': 'l1', 'name': 'Bakkerij De Korenaar', 'organizationId': 'o1'}, {'id': 'l2', 'name': 'Advocatenkantoor De Wit', 'organizationId': 'o1'},
+                {'id': 'l3', 'name': 'Installatiebedrijf Bos', 'organizationId': 'o1'}]
+    if pad == '/api/Policies':
+        return [dict(p) for p in _EDR_POL]
+    if pad.startswith('/api/Policies/'):
+        p = next((x for x in _EDR_POL if x['id'] == pad.split('/')[3]), None)
+        if not p:
+            raise ApiFout('(testmodus) policy niet gevonden', 404)
+        if methode == 'PATCH':
+            p.update(body or {})
+        return __import__('copy').deepcopy(p)
+    return _nep_edr_oud(methode, pad, sl, params, body)
+
+
+_HEDR._req = _nep_edr2
 
 
 

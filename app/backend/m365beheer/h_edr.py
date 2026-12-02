@@ -215,8 +215,62 @@ def _vorm_alert(a: dict) -> dict:
             'description': str(_v(a, 'description', 'details', 'summary', standaard='') or '')[:4000]}
 
 
+def _lic_soort(t: str) -> str | None:
+    t = str(t or '').lower()
+    if re.search(r'antivirus|\bav\b|datto ?av|\bepp\b|anti-virus', t):
+        return 'av'
+    if re.search(r'\bedr\b|detection|hunt|response|ransom|defender', t):
+        return 'edr'
+    return None
+
+
+def lic_van(g: dict) -> dict:
+    """Welke van de twee licenties (EDR en AV) een agent heeft: {'edr': True/False/None, 'av': ...}; None = niet af te leiden.
+    Zoekt velden met 'licen' in de naam (ook in data/eppData), anders AV via dattoAvEnabled. De echte vorm wordt gelogd."""
+    uit: dict = {'edr': None, 'av': None}
+    gevonden = []
+
+    def zoek(d, diepte=0):
+        if not isinstance(d, dict) or diepte > 2:
+            return
+        for k, w in d.items():
+            if re.search(r'licen', str(k), re.I):
+                gevonden.append((k, w))
+            elif isinstance(w, dict):
+                zoek(w, diepte + 1)
+    zoek(g)
+    for k, w in gevonden:
+        if isinstance(w, bool):   # bijv. edrLicensed / avLicense: true
+            s = _lic_soort(k)
+            if s:
+                uit[s] = w
+        elif isinstance(w, (list, tuple)):   # bijv. licenses: ['EDR', 'AV'] of [{type: 'EDR'}]
+            namen = [str(x if not isinstance(x, dict) else _v(x, 'type', 'name', 'product', 'licenseType', 'application', standaard='')) for x in w]
+            soorten = {_lic_soort(n) for n in namen} - {None}
+            uit = {'edr': 'edr' in soorten, 'av': 'av' in soorten}
+        elif isinstance(w, dict):   # bijv. licenses: {edr: true, av: false}
+            for kk, ww in w.items():
+                s = _lic_soort(kk)
+                if s and isinstance(ww, (bool, int)):
+                    uit[s] = bool(ww)
+        elif isinstance(w, str) and w:   # bijv. license: 'EDR, AV' of 'Unlicensed'
+            if re.search(r'unlicen|none|geen', w, re.I):
+                uit = {'edr': False, 'av': False}
+            else:
+                soorten = {_lic_soort(x) for x in re.split(r'[,;/+&]| and ', w)} - {None}
+                if soorten:
+                    uit = {'edr': 'edr' in soorten, 'av': 'av' in soorten}
+    if uit['av'] is None and isinstance(g.get('dattoAvEnabled'), bool):
+        uit['av'] = g['dattoAvEnabled']
+    if gevonden and 'licentie' not in _GELOGD:
+        _GELOGD.add('licentie')
+        log.info('Datto EDR-agent licentievelden: %s', [(k, str(w)[:120]) for k, w in gevonden][:6])
+    return uit
+
+
 def _vorm_agent(g: dict) -> dict:
     return {'id': str(_v(g, 'id', standaard='')), 'hostname': str(_v(g, 'hostname', 'hostName', 'name', standaard='') or ''),
+            'licenses': lic_van(g),
             'ip': str(_v(g, 'ipstring', 'ip', 'ipAddress', standaard='') or ''), 'os': str(_v(g, 'osVersion', 'os', 'operatingSystem', standaard='') or ''),
             'active': bool(_v(g, 'active', standaard=True)), 'lastSeen': _tijd(_v(g, 'heartbeat', 'lastSeen', 'lastCheckIn', standaard='')),
             'isolated': bool(_v(g, 'isolated', 'isIsolated', 'networkIsolated', 'hostIsolated', standaard=False)),

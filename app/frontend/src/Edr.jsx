@@ -4,12 +4,13 @@
 // Datto RMM naar de meldingen hier (EdrBlok, naarEdr in koppelingen.js).
 import { useEffect, useRef, useState } from 'react';
 import { Archive, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Laptop, Lock, MonitorPlay, MonitorSmartphone, RefreshCw, RotateCcw, ShieldAlert,
-  ShieldCheck, Ticket, Unlock, Zap } from 'lucide-react';
+  ShieldCheck, ShieldOff, Ticket, Unlock, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
+import { ExclusieMaken, LicChips, Policies, licentiesWijzigen } from './EdrBeleid.jsx';
 
 const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
 const ERNST = [['critical', 'Kritiek'], ['high', 'Hoog'], ['medium', 'Middel'], ['low', 'Laag']];
@@ -52,7 +53,9 @@ export default function Edr() {
     <div className="btns" style={{ margin: '0 0 10px' }}>
       <Btn s v={weergave === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setWeergave('meldingen')}>Meldingen</Btn>
       <Btn s v={weergave === 'apparaten' ? 'p' : ''} icon={Laptop} onClick={() => setWeergave('apparaten')}>Per klant en apparaat</Btn>
+      <Btn s v={weergave === 'policies' ? 'p' : ''} icon={ShieldCheck} onClick={() => setWeergave('policies')}>Policies en exclusions</Btn>
     </div>);
+  if (weergave === 'policies') return <Policies kop={kop} />;
   return weergave === 'apparaten'
     ? <Apparaten kop={kop} gekozen={apparaat} setGekozen={setApparaat} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />
     : <Meldingen kop={kop} openApparaat={(h) => { setApparaat(h); setWeergave('apparaten'); }} />;
@@ -214,6 +217,7 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
           {!isolatie && kanIsoleren && <Btn s v="d" icon={Lock} onClick={() => actie(ISOLEER)}>Isoleren</Btn>}
           {(isolatie || !kanIsoleren) && kanHerstel && <Btn s icon={Unlock} onClick={() => actie(HERSTEL)}>Isolatie opheffen</Btn>}
           {overige.length > 0 && <Btn s icon={Zap} onClick={overig}>Andere respons-actie</Btn>}
+          <Btn s icon={ShieldOff} onClick={() => openModal((close) => <ExclusieMaken hostname={a.hostname} alert={a} close={close} />, { wide: true })} title="Vals alarm: Datto AV dit bestand, proces of deze hash voortaan laten overslaan">Exclusion maken</Btn>
           {a.hostname && openApparaat && <Btn s icon={Laptop} onClick={() => openApparaat(a.hostname)}>Apparaat in EDR</Btn>}
           {d.rmm && <Btn s icon={MonitorSmartphone} onClick={() => naarDatto(d.rmm.name)}>Openen in Datto RMM</Btn>}
           {d.rmm && <Btn s icon={MonitorPlay} onClick={meekijken} disabled={!d.rmm.online}>Meekijken</Btn>}
@@ -269,12 +273,15 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(() => new Set());
   const [alleenMeldingen, setAlleenMeldingen] = useState(false);
+  const [sel, setSel] = useState([]);
+  const [licFilter, setLicFilter] = useState('');
   const laad = (fresh) => api('edr.apparaten', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, devices: [] }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="klanten breed"><h2 style={{ margin: '0 0 8px' }}>Datto EDR</h2>{kop}<Loading text="Apparaten ophalen uit Datto EDR..." /></div>;
   if (d.configured === false) return <div className="klanten breed"><h2>Datto EDR</h2><Msg kind="info">Datto EDR is nog niet gekoppeld (Instellingen &gt; Datto EDR).</Msg></div>;
   const c = d.counts || {};
-  const lijst = (d.devices || []).filter((x) => (!alleenMeldingen || x.open || x.isolated) && (!q || `${x.hostname} ${x.klant} ${x.ip} ${x.os}`.toLowerCase().includes(q.toLowerCase())));
+  const licOk = (x) => !licFilter || (licFilter === 'geen' ? x.licenses && !x.licenses.edr && !x.licenses.av : licFilter === 'zonderav' ? x.licenses?.av === false : x.licenses?.edr === false);
+  const lijst = (d.devices || []).filter((x) => (!alleenMeldingen || x.open || x.isolated) && licOk(x) && (!q || `${x.hostname} ${x.klant} ${x.ip} ${x.os}`.toLowerCase().includes(q.toLowerCase())));
   const groepen = {};
   lijst.forEach((x) => { (groepen[x.klant] = groepen[x.klant] || []).push(x); });
   const namen = Object.keys(groepen).sort((a, b) => ((groepen[b].some((x) => x.open) - groepen[a].some((x) => x.open)) || a.localeCompare(b, 'nl')));
@@ -297,6 +304,17 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
       <div className="sd-twee">
         <div>
           <SearchBox value={q} onChange={setQ} placeholder="Zoek computer, klant, IP of besturingssysteem..." />
+          <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
+            <span className="hint" style={{ margin: 0 }}>Licentie:</span>
+            {[['', 'alle'], ['zonderedr', 'zonder EDR'], ['zonderav', 'zonder AV'], ['geen', 'zonder licentie']].map(([k, l]) => <Btn key={k} s v={licFilter === k ? 'p' : ''} onClick={() => setLicFilter(k)}>{l}</Btn>)}
+          </div>
+          <div className="btns sdq-bulk" style={{ alignItems: 'center', marginTop: 6 }}>
+            <AllesVink ids={lijst.filter((x) => x.id).map((x) => x.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
+            {sel.length > 0 && <><b>{sel.length} gekozen</b>
+              <Btn s v="p" icon={ShieldCheck} onClick={async () => { if (await licentiesWijzigen(sel, true)) { setSel([]); laad(true); } }}>Licentie toevoegen</Btn>
+              <Btn s icon={ShieldOff} onClick={async () => { if (await licentiesWijzigen(sel, false)) { setSel([]); laad(true); } }}>Licentie weghalen</Btn>
+              <button className="linkknop" onClick={() => setSel([])}>selectie wissen</button></>}
+          </div>
           <div className="mk-groepen" style={{ marginTop: 8 }}>
             {namen.map((n) => {
               const g = groepen[n];
@@ -305,13 +323,17 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
               return (
                 <div key={n} className="mk-groep">
                   <button type="button" className="mk-kop" onClick={() => wissel(n)}>
+                    <input type="checkbox" title="Alle apparaten van deze klant selecteren" checked={g.every((x) => sel.includes(x.id))} onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => { const ids = g.map((x) => x.id).filter(Boolean); setSel((s) => (e.target.checked ? [...new Set([...s, ...ids])] : s.filter((x) => !ids.includes(x)))); }} />
                     {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{n}</b>
                     <span className="hint" style={{ margin: 0 }}>{g.length} apparaat/apparaten</span>
                     {meld > 0 && <Chip k="r">{meld} melding(en)</Chip>}{g.some((x) => x.isolated) && <Chip k="r"><Lock size={11} /> isolatie</Chip>}
                   </button>
                   {isOpen && <div className="list" style={{ border: 0, borderRadius: 0, margin: 0 }}>{g.map((x) => (
                     <div key={x.id || x.hostname} className={'li' + (gekozen && gekozen.toLowerCase() === x.hostname.toLowerCase() ? ' on' : '')} onClick={() => setGekozen(x.hostname)}>
+                      <input type="checkbox" checked={sel.includes(x.id)} disabled={!x.id} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((s) => (e.target.checked ? [...s, x.id] : s.filter((y) => y !== x.id)))} />
                       <Laptop size={15} /><span className="m"><b>{x.hostname}</b><div className="hint" style={{ margin: 0 }}>{[x.os, x.ip, x.lastSeen && `laatst ${x.lastSeen}`].filter(Boolean).join(' · ')}</div></span>
+                      <LicChips l={x.licenses} />
                       {x.isolated && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
                       {x.open > 0 && <Chip k={KLEUR[x.worst] || 'o'}>{x.open}</Chip>}
                       {x.rmm ? <Chip k="g" title="Ook in Datto RMM">RMM</Chip> : null}
@@ -356,6 +378,7 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
       <div style={{ marginTop: 8 }}>
         {rij('Klant (EDR-locatie)', d.klant)}{rij('Autotask-bedrijf', d.company?.name)}{rij('Besturingssysteem', g.os)}{rij('IP', g.ip)}
         {rij('Laatst gezien (EDR)', g.lastSeen)}{rij('Agentversie', g.version)}
+        {g.id && <div className="mk-rij"><span>Licenties</span><b><LicChips l={g.licenses} />{g.licenses && g.licenses.edr == null && g.licenses.av == null && <span className="hint" style={{ margin: 0 }}>niet af te leiden</span>}</b></div>}
         {rij('Datto RMM', d.rmm ? `${d.rmm.site} · ${d.rmm.online ? 'online' : 'offline'}` : 'niet gevonden in Datto RMM')}
       </div>
       <div className="btns" style={{ marginTop: 10 }}>
@@ -368,6 +391,9 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
           const r = await openModal((close) => <ActieKiezen lijst={overige} alert={{ hostname: naam, path: '', process: '' }} close={close} />, { wide: true });
           if (r) actie(r.name, r.args);
         }}>Andere respons-actie</Btn>}
+        {g.id && <Btn s icon={ShieldCheck} onClick={async () => { if (await licentiesWijzigen([g.id], true)) { laad(); onWijzig(); } }}>Licentie toevoegen</Btn>}
+        {g.id && <Btn s icon={ShieldOff} onClick={async () => { if (await licentiesWijzigen([g.id], false)) { laad(); onWijzig(); } }}>Licentie weghalen</Btn>}
+        {g.id && <Btn s icon={ShieldOff} onClick={() => openModal((close) => <ExclusieMaken hostname={naam} close={close} />, { wide: true })}>Exclusion maken</Btn>}
         <Btn s icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
       </div>
       <div className="edr-blok">
