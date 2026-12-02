@@ -134,3 +134,27 @@ export const FUNCTIES = [
   { l: 'Klantdashboard (organisatie met onderdelen, blokuren)', v: 'start:servicedesk', t: 'klant', k: 'klantdashboard dashboard scholen koepel organisatie blokuren uren ingekocht gebruikt beschikbaar langlopend sla', h: 'Servicedesk > Klantdashboard' },
   { l: 'Klantenoverzicht', v: 'start:technisch', k: 'klanten overzicht gdap toegang regelen klant kiezen', h: '' },
 ];
+
+
+// Voor het AI-advies bij een ticket: welke functies de app heeft (nummer | wat | waar), zodat de AI kan zeggen waar je het in de app doet.
+const START_NAAM = { servicedesk: 'Servicedesk', instellingen: 'Instellingen', management: 'Management', voorraad: 'Voorraad', sales: 'Sales', facturatie: 'Facturatie',
+  backup: 'Back-up', dmarc: 'E-mailbeveiliging', documentatie: 'Documentatie', bedrijven: 'Bedrijven', projecten: 'Projecten', edr: 'Datto EDR' };
+export const functiesVoorAi = () => FUNCTIES.map((f, nr) => ({ nr, l: f.l, w: f.v.startsWith('start:') ? (START_NAAM[f.v.slice(6)] || f.v.slice(6)) : 'Microsoft 365 van de klant' }));
+
+// Een functie openen vanuit een ticket: Microsoft 365-functies bij de klant van het ticket, andere op het startscherm (met tabblad)
+export function openFunctie(nr, t, zetTab, naarM365) {
+  const f = FUNCTIES[nr];
+  if (!f) return false;
+  if (f.v.startsWith('start:')) {
+    const s = f.v.slice(6);
+    if (f.t) zetTab(s, f.t);
+    window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: s, sd: s === 'servicedesk' ? f.t : undefined } }));
+    return true;
+  }
+  if (f.t) zetTab(f.v, f.t);
+  if (f.d) zetTab(f.v === 'apparaten' ? 'dev-detail' : 'users-detail', f.d);
+  // functie bij één gebruiker (wachtwoord, MFA, licentie ...): meteen de contactpersoon van het ticket opzoeken (exacte treffer opent direct)
+  const mail = t?.contact?.email || '';
+  naarM365({ companyId: t?.companyId ?? null, company: t?.company || '', email: mail, view: f.v, ...(f.v === 'users' && f.d && mail ? { zoek: { soort: 'user', q: mail } } : {}) });
+  return true;
+}

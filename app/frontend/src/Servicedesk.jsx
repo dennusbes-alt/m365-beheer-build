@@ -1,6 +1,8 @@
 // Servicedesk: snel een ticket maken (met een kwartier tijd), je eigen open tickets met oplossingen uit IT Glue,
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
+import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
+import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpFromLine, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect } from './api.js';
@@ -11,7 +13,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
-import { naast, startTab } from './store.jsx';
+import { naast, startTab, zetTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
@@ -362,7 +364,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
   const hoe = async (fresh) => {
     if (advies && !fresh) { setAdvies(null); return; }
     setAdvies('laden');
-    try { setAdvies(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh }, { quiet: true })); } catch (e) { toast(e.message, 'e'); setAdvies(null); }
+    try { setAdvies(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh, functions: functiesVoorAi() }, { quiet: true })); } catch (e) { toast(e.message, 'e'); setAdvies(null); }
   };
   const tr = t.triage;
   return (
@@ -421,6 +423,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
 }
 
 // Advies: stappenplan in gewone taal (AI, met IT Glue en Microsoft-documentatie als bron) + passende IT Glue-documenten
+const zonderNr = (s) => String(s || '').replace(/^\s*(stap\s*)?\d+\s*[.):-]\s*/i, '');   // de AI zette soms zelf '1.' voor de stap
+
 export function Advies({ a, opnieuw, t }) {
   if (a === 'laden') return <div style={{ marginTop: 10 }}><Loading text="Advies opstellen..." /></div>;
   const ai = a.ai;
@@ -430,6 +434,7 @@ export function Advies({ a, opnieuw, t }) {
         <div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
             <b style={{ color: 'var(--navy)' }}>Zo pak je het aan</b>
+            {ai.soort && <Chip k={ai.soort === 'storing' ? 'r' : 'b'}>{{ storing: 'storing', wens: 'wens / wijziging', vraag: 'vraag' }[ai.soort]}</Chip>}
             {ai.eersteLijn ? <Chip k="g">eerste lijn kan dit</Chip> : <Chip k="o">liever tweede lijn</Chip>}
             {ai.tijdInschatting ? <Chip k="mu">±{ai.tijdInschatting} min</Chip> : null}
             <button className="linkknop" style={{ marginLeft: 'auto' }} onClick={opnieuw}>opnieuw</button>
@@ -438,8 +443,24 @@ export function Advies({ a, opnieuw, t }) {
           {ai.uitleg && <div style={{ fontSize: 13, marginTop: 6, background: 'var(--card)', borderRadius: 8, padding: '8px 10px' }}><b>Waarom dit gebeurt:</b> {ai.uitleg}</div>}
           {ai.vragenAanKlant?.length > 0 && <><div style={{ fontWeight: 700, fontSize: 13, marginTop: 8 }}>Vraag eerst aan de klant</div>
             <ul style={{ margin: '2px 0 0 18px', fontSize: 13 }}>{ai.vragenAanKlant.map((v) => <li key={v}>{v}</li>)}</ul></>}
-          <div style={{ fontWeight: 700, fontSize: 13, marginTop: 8 }}>Stappen</div>
-          <ol style={{ margin: '2px 0 0 20px', fontSize: 13.5, lineHeight: 1.5 }}>{ai.stappen.map((s, i) => <li key={i}>{s}</li>)}</ol>
+          {ai.inDeApp?.length > 0 && <div className="adv-app">
+            <div className="adv-kop"><Sparkles size={14} /> Doe het direct in Justdata beheer</div>
+            <div className="adv-app-knoppen">{ai.inDeApp.filter((x) => FUNCTIES[x.nr]).map((x) => (
+              <button key={x.nr} type="button" className="adv-app-knop" onClick={() => openFunctie(x.nr, t, zetTab, naarM365)} title={FUNCTIES[x.nr].h || ''}>
+                <b>{FUNCTIES[x.nr].l}</b><small>{x.waarom}</small></button>))}</div>
+          </div>}
+          {ai.oorzaken?.length > 0 && <>
+            <div style={{ fontWeight: 700, fontSize: 13, marginTop: 8 }}>Mogelijke oorzaken (waarschijnlijkste eerst)</div>
+            <div className="adv-oorzaken">{ai.oorzaken.map((o, i) => (
+              <details key={i} className="adv-oorzaak" open={i === 0}>
+                <summary><span className="nr">{i + 1}</span>{o.oorzaak}</summary>
+                <div className="adv-controle"><b>Zo controleer je het:</b> {o.controleren}</div>
+                {o.oplossen?.length > 0 && <><b className="adv-sub">Zo los je het op:</b>
+                  <ol>{o.oplossen.map((s, j) => <li key={j}>{zonderNr(s)}</li>)}</ol></>}
+              </details>))}</div>
+          </>}
+          <div style={{ fontWeight: 700, fontSize: 13, marginTop: 8 }}>{ai.soort === 'storing' ? 'Aanpak stap voor stap' : 'Stappen'}</div>
+          <ol style={{ margin: '2px 0 0 20px', fontSize: 13.5, lineHeight: 1.5 }}>{ai.stappen.map((s, i) => <li key={i}>{zonderNr(s)}</li>)}</ol>
           <div style={{ fontSize: 13, marginTop: 8 }}><b>Klaar als:</b> {ai.controle}</div>
           <div style={{ fontSize: 13 }}><b>Doorzetten naar de tweede lijn als:</b> {ai.escalerenAls}</div>
           {!ai.eersteLijn && ai.waarom && <div className="hint" style={{ margin: '4px 0 0' }}>{ai.waarom}</div>}

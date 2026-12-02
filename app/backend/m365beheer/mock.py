@@ -1626,7 +1626,19 @@ def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000):
                              'minuten': 30} for i in ids]}
     if 'tekst' in schema.get('properties', {}):
         return {'tekst': 'Outlook-profiel van de gebruiker opnieuw aangemaakt en het OST-bestand verwijderd. Outlook start weer normaal en de mailbox is volledig gesynchroniseerd.'}
-    return {'samenvatting': 'Outlook blijft hangen bij het laden van het profiel, waarschijnlijk door een beschadigd profiel of OST-bestand.',
+    # functies van de app uit de prompt (nr | wat | waar), zoals de echte AI ze krijgt
+    fn = {r.split(' | ')[1]: int(r.split(' | ')[0]) for r in prompt.split('\n') if r[:1].isdigit() and r.count(' | ') == 2}
+    app = [{'nr': fn[l], 'waarom': w} for l, w in (('Licentie toewijzen of weghalen', 'Controleer of de gebruiker een licentie met Exchange heeft.'),
+           ('Alle sessies afmelden', 'Meld overal af, zodat Outlook opnieuw aanmeldt.'),
+           ('Wie heeft toegang tot dit postvak?', 'Te veel gekoppelde postvakken maken Outlook traag.')) if l in fn]
+    return {'soort': 'storing', 'inDeApp': app,
+            'oorzaken': [{'oorzaak': 'Beschadigd Outlook-profiel of OST-bestand', 'controleren': 'Start Outlook in veilige modus (outlook.exe /safe) en daarna webmail. Werkt webmail wel en Outlook niet, dan zit het op de computer.',
+                          'oplossen': ['Sluit Outlook.', 'Configuratiescherm > E-mail > Profielen weergeven > Toevoegen: maak een nieuw profiel.', 'Zet het nieuwe profiel als standaard en start Outlook.']},
+                         {'oorzaak': 'Een invoegtoepassing laat Outlook vastlopen', 'controleren': 'Start Outlook wel in veilige modus? Dan is het vrijwel zeker een invoegtoepassing.',
+                          'oplossen': ['Bestand > Opties > Invoegtoepassingen > Ga naar.', 'Zet alles uit, start opnieuw en zet ze een voor een weer aan.']},
+                         {'oorzaak': 'Licentie of aanmelding klopt niet', 'controleren': 'Justdata beheer > Gebruikers > de gebruiker > Licenties: staat er een licentie met Exchange Online op?',
+                          'oplossen': ['Wijs de juiste licentie toe.', 'Laat de gebruiker afmelden en opnieuw aanmelden in Outlook.']}],
+            'samenvatting': 'Outlook blijft hangen bij het laden van het profiel, waarschijnlijk door een beschadigd profiel of OST-bestand.',
             'eersteLijn': True, 'waarom': 'Standaardprobleem met een bekende oplossing; er gaat geen data verloren.',
             'vragenAanKlant': ['Sinds wanneer gebeurt dit?', 'Werkt webmail (outlook.office.com) wel?'],
             'stappen': ['Vraag de gebruiker Outlook af te sluiten.', 'Start Outlook in veilige modus: Windows-toets + R, typ outlook.exe /safe en druk op Enter.',

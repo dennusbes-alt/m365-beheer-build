@@ -2,6 +2,7 @@
 // alles te corrigeren), rechts de gegevens (klant, contactpersoon, behandelaar, status ...) en alle acties per onderwerp met uitleg.
 // Openen: openTicket(id) uit store.jsx (tickets aanklikken, na een nieuw ticket, vanuit meldingen).
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
+import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
@@ -181,7 +182,7 @@ function HoeOplossen({ t }) {
   const [a, setA] = useState(null);
   const hoe = async (fresh, stil) => {
     setA('laden');
-    try { setA(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh }, { quiet: true })); } catch (e) { if (!stil) toast(e.message, 'e'); setA(null); }
+    try { setA(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh, functions: functiesVoorAi() }, { quiet: true })); } catch (e) { if (!stil) toast(e.message, 'e'); setA(null); }
   };
   // Oplossingen direct aanbieden (voor iedereen) als de AI werkt: het advies wordt per ticket een uur onthouden, dus opnieuw openen kost niets
   useEffect(() => {

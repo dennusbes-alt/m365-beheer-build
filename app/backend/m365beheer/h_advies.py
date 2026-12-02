@@ -270,17 +270,30 @@ def _vraag(prompt: str, schema: dict, effort: str = 'medium', max_tokens: int = 
 
 ADVIES_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
-    'required': ['samenvatting', 'eersteLijn', 'waarom', 'vragenAanKlant', 'stappen', 'controle', 'escalerenAls', 'tijdInschatting', 'uitleg'],
+    'required': ['soort', 'samenvatting', 'eersteLijn', 'waarom', 'vragenAanKlant', 'oorzaken', 'stappen', 'controle', 'escalerenAls', 'tijdInschatting', 'uitleg', 'inDeApp'],
     'properties': {
+        'soort': {'type': 'string', 'enum': ['storing', 'wens', 'vraag'], 'description': 'storing = iets werkte en werkt nu niet (incident); wens = iets nieuws of een wijziging; vraag = uitleg/hoe-vraag.'},
         'samenvatting': {'type': 'string', 'description': 'Wat is er aan de hand, in één of twee zinnen gewone taal.'},
+        'oorzaken': {'type': 'array', 'description': 'Alleen bij een storing (anders leeg): de 2-4 meest waarschijnlijke oorzaken, de waarschijnlijkste eerst. Per oorzaak hoe je het '
+                     'controleert en hoe je het oplost, zo concreet dat een eerstelijnsmedewerker het kan doen.',
+                     'items': {'type': 'object', 'additionalProperties': False, 'required': ['oorzaak', 'controleren', 'oplossen'],
+                               'properties': {'oorzaak': {'type': 'string', 'description': 'Mogelijke oorzaak, kort.'},
+                                              'controleren': {'type': 'string', 'description': 'Hoe je ziet of dit het is: waar je kijkt (exact pad: scherm > tabblad > veld) of wat je de gebruiker laat doen.'},
+                                              'oplossen': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Concrete stappen als dit de oorzaak is (zonder nummers ervoor).'}}}},
         'eersteLijn': {'type': 'boolean', 'description': 'Kan een eerstelijnsmedewerker dit veilig zelf oplossen?'},
         'waarom': {'type': 'string', 'description': 'Korte reden waarom wel/niet eerste lijn.'},
         'vragenAanKlant': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Wat je eerst aan de klant vraagt (0-4 vragen).'},
-        'stappen': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Genummerde, concrete stappen in gewone taal (3-10).'},
+        'stappen': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Concrete stappen in gewone taal (3-10), in volgorde; ZONDER nummers ervoor (de app nummert zelf). '
+                    'Bij een storing: eerst snel uitsluiten (bijv. opnieuw aanmelden, andere browser/apparaat, herstarten), dan de oorzaken langslopen.'},
         'controle': {'type': 'string', 'description': 'Hoe weet je dat het is opgelost?'},
         'escalerenAls': {'type': 'string', 'description': 'Wanneer doorzetten naar de tweede lijn.'},
         'tijdInschatting': {'type': 'integer', 'description': 'Geschatte tijd in minuten (veelvoud van 15).'},
         'uitleg': {'type': 'string', 'description': 'Waarom dit gebeurt en waarom de oplossing werkt, in 2-4 zinnen gewone taal, toegespitst op dit ticket.'},
+        'inDeApp': {'type': 'array', 'description': 'De 0-4 functies van Justdata beheer (uit de meegegeven lijst) waarmee de medewerker dit direct in de app kan doen, het nuttigste eerst. '
+                    'Alleen nummers uit de lijst; niets verzinnen.',
+                    'items': {'type': 'object', 'additionalProperties': False, 'required': ['nr', 'waarom'],
+                              'properties': {'nr': {'type': 'integer', 'description': 'Nummer van de functie uit de lijst.'},
+                                             'waarom': {'type': 'string', 'description': 'Wat je daar doet voor dit ticket, max. 15 woorden.'}}}},
     }}
 
 
@@ -289,7 +302,10 @@ def adv_ticket(c: Ctx, b: dict) -> dict:
     """Advies voor één ticket: IT Glue + Microsoft Learn + (als ingesteld) AI-stappenplan. 1 uur bewaard per ticket."""
     _zet_auth(c)
     tid, titel, tekst, klant = b.get('id'), str(b.get('title') or ''), str(b.get('description') or ''), str(b.get('company') or '')
-    s = ('t', tid, titel)
+    # functies van de app (uit functies.js, door de interface meegegeven): nummer | wat | waar, zodat de AI kan zeggen waar je het in de app doet
+    functies = '\n'.join(f"{int(f.get('nr'))} | {str(f.get('l') or '')[:90]} | {str(f.get('w') or '')[:40]}" for f in (b.get('functions') or [])[:220]
+                          if isinstance(f, dict) and str(f.get('nr', '')).isdigit())
+    s = ('t2', tid, titel)
     with _lock:
         item = _CACHE.get(s)
     if item and not b.get('fresh') and time.time() - item[0] < 3600:
@@ -309,7 +325,14 @@ def adv_ticket(c: Ctx, b: dict) -> dict:
                   f'Achtergrond (onze IT Glue-documentatie en Microsoft-documentatie; gebruik alleen wat echt over dit probleem gaat):\n{context or "(geen)"}\n\n'
                   'Beschrijft een IT Glue-document dit probleem, volg dan die bekende oplossing (eigen kennis van Justdata gaat voor). '
                   'Maak een stappenplan voor een eerstelijnsmedewerker. Leg alles zelf uit in gewone taal, concreet voor dit ticket; '
-                  'verwijs NIET naar artikelen of websites. Noem IT Glue alleen als daar klantspecifieke informatie staat die nodig is. Houd het kort en praktisch.')
+                  'verwijs NIET naar artikelen of websites. Noem IT Glue alleen als daar klantspecifieke informatie staat die nodig is. Houd het kort en praktisch.\n\n'
+                  'Is het een STORING (iets werkte en werkt niet meer): geef echt probleemoplossend advies. Begin met snel uitsluiten, geef dan per waarschijnlijke '
+                  'oorzaak hoe je het controleert (exact waar je kijkt: welk beheercentrum, scherm, tabblad of instelling, of welke vraag/test bij de gebruiker) '
+                  'en hoe je het oplost. Denk aan de gebruikelijke oorzaken in Microsoft 365, Intune en Windows (licentie, wachtwoord/MFA, '
+                  'aanmeldblokkade, postvak vol, regels/doorsturen, synchronisatie, cache/profiel, updates, netwerk/DNS, rechten).\n\n'
+                  + (f'Dit kan de medewerker direct in Justdata beheer doen (nummer | functie | waar):\n{functies}\n'
+                     'Noem in de stappen waar het kan de functie van Justdata beheer in plaats van het Microsoft-beheercentrum, en zet de nuttigste in inDeApp.'
+                     if functies else ''))
         try:
             uit['ai'] = _vraag(prompt, ADVIES_SCHEMA, 'medium')
         except ApiFout as e:
