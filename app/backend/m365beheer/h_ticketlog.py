@@ -497,7 +497,7 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
 KOPPEL = ('bd.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.')
-NIET_KOPPELEN = ('sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
+NIET_KOPPELEN = ('omg.adusers', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys')
 
 

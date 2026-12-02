@@ -60,7 +60,8 @@ function JobStatus({ jobs }) {
 // Andersom hetzelfde als een nieuwe medewerker: licentie opzeggen (de directie doet het in Pax8; het ticket wacht en blijft op jouw naam),
 // serveraccount uitschakelen (Datto-job op de domeincontroller) en daarna het Microsoft 365-scherm 'Medewerker uit dienst' (ingevuld).
 // Alles wat je doet komt met tijd in de registratie van dit ticket; vanuit Microsoft 365 kom je met 'Terug naar ticket' terug.
-// Keuzelijst met de echte AD-gebruikers van de klant (Datto-job 'AD-gebruikers lijst' op de DC, 30 min onthouden).
+// Keuzelijst met de echte AD-gebruikers van de klant (Datto-job 'AD-gebruikers lijst' op de DC). v2.87: gedeeld bewaard en altijd direct;
+// ververst op de achtergrond. Alleen de allereerste keer per klant wacht je op de server.
 // Typen mag altijd; de lijst filtert mee. naam: bij precies één gebruiker met die naam wordt hij vanzelf gekozen (onAuto).
 export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeholder = 'Kies of typ de gebruikersnaam', width = 260 }) {
   const [d, setD] = useState(null);
@@ -70,7 +71,7 @@ export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeh
   const auto = useRef(false);
   const laad = (fresh = false) => api('omg.adusers', { companyId, fresh }, { quiet: true }).then((r) => {
     setD(r);
-    if (r.busy) tm.current = setTimeout(() => laad(false), 4000);
+    if (r.busy || r.refreshing) tm.current = setTimeout(() => laad(false), r.busy ? 3000 : 6000);
   }).catch((e) => setD({ error: e.message }));
   useEffect(() => { if (companyId != null) laad(false); return () => clearTimeout(tm.current); }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   const users = d?.users || [];
@@ -89,10 +90,10 @@ export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeh
       <input value={value} onChange={(e) => { onChange(e.target.value.trim(), null); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)}
         placeholder={d?.busy ? 'Lijst ophalen van de server...' : placeholder} style={{ width: '100%' }} />
       <div className="hint" style={{ margin: '2px 0 0', fontSize: 11.5 }}>
-        {d?.busy ? <><span className="spin" style={{ width: 10, height: 10 }} /> Gebruikers ophalen op {d.dc} via Datto (± 1 minuut, daarna 30 min onthouden)</>
+        {d?.busy ? <><span className="spin" style={{ width: 10, height: 10 }} /> Gebruikers eenmalig ophalen op {d.dc} via Datto (daarna direct beschikbaar, ook voor collega's)</>
           : d?.error ? <span style={{ color: 'var(--rd)' }}>{d.error} Typ de gebruikersnaam zelf.</span>
             : d?.available === false ? `${d.reason} Typ de gebruikersnaam zelf.`
-              : users.length ? <>{gekozen ? <b>{gekozen.name}</b> : `${users.length} AD-gebruikers`}{gekozen?.ou ? ` · ${gekozen.ou}` : ''} · <a href="#" onMouseDown={(e) => { e.preventDefault(); setD({ ...d, busy: true }); laad(true); }}>vernieuwen</a></> : ''}
+              : users.length ? <>{gekozen ? <b>{gekozen.name}</b> : `${users.length} AD-gebruikers${d.refreshing ? ' · wordt ververst' : ''}`}{gekozen?.ou ? ` · ${gekozen.ou}` : ''} · <a href="#" onMouseDown={(e) => { e.preventDefault(); setD({ ...d, busy: true }); laad(true); }}>vernieuwen</a></> : ''}
       </div>
       {open && users.length > 0 && (
         <div className="ad-lijst">

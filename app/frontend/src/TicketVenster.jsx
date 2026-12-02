@@ -384,6 +384,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
   const heeftInstall = (omg?.install || []).includes(String(t.companyId));
+  // Klant met een domeincontroller: AD-gebruikers alvast op de achtergrond ophalen (Nieuwe gebruiker / Uit dienst zijn dan direct klaar)
+  useEffect(() => { if (heeftServer) api('omg.adusers', { companyId: t.companyId, vooraf: true }, { quiet: true, nobusy: true }).catch(() => {}); }, [heeftServer, t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   const tijd = () => boekTicketTijd(t, d.session, null, klaar);
   const notitie = async () => {
     const r = await openModal((close) => <Notitie t={t} close={close} />);

@@ -1319,9 +1319,9 @@ tr.fa-kies > td { background: #eaf6fc }
 
 /* ================================================================ v2.84: Mijn tickets en Apparaten in huisstijl
    Zelfde bouwstenen als de L1/L2-dashboards en Management: kopband met verloop, tegels, kaarten met badge-iconen. */
-.mt-hero { position: relative; overflow: hidden; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 4px 0 14px; border-radius: 16px; padding: 18px 22px; color: #fff;
+.mt-hero { position: relative; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 4px 0 14px; border-radius: 16px; padding: 18px 22px; color: #fff;
   background: radial-gradient(circle at 95% -30%, rgba(0, 174, 239, .55), transparent 45%), linear-gradient(120deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%); box-shadow: 0 10px 30px rgba(0, 63, 107, .2) }
-.mt-hero::after { content: ""; position: absolute; right: -50px; bottom: -110px; width: 260px; height: 260px; border-radius: 50%; border: 32px solid rgba(255, 255, 255, .06); pointer-events: none }
+.mt-hero { background: radial-gradient(circle at calc(100% + 10px) calc(100% + 40px), transparent 96px, rgba(255, 255, 255, .06) 97px, rgba(255, 255, 255, .06) 128px, transparent 129px), radial-gradient(circle at 95% -30%, rgba(0, 174, 239, .55), transparent 45%), linear-gradient(120deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%) }
 .mt-hero h2 { margin: 0; font-size: 22px; font-weight: 900; color: #fff; letter-spacing: -.2px }
 .mt-hero-sub { color: rgba(255, 255, 255, .8); font-size: 13px; margin-top: 2px }
 .mt-hero-tekst { position: relative; z-index: 1 }
@@ -1419,3 +1419,84 @@ tr.fa-kies > td { background: #eaf6fc }
 .dc-ticket { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0 2px; padding: 8px 12px; border: 1px dashed #d4c6ec; border-radius: 10px; background: #faf7fd; font-size: 13px }
 .dc-ticket-l { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; color: var(--navy) }
 .dc-ticket-l small { font-weight: 400; color: var(--mu) }
+
+/* ================================================================ v2.87: huisstijl overal (paginakop, tegels, lijsten, vensters, tabellen)
+   Eén samenhangend blok: elke pagina krijgt dezelfde kopband als Sales/Voorraad/Management, tegels en lijsten zien er overal hetzelfde uit.
+   Invoervelden in de kopband hebben ALTIJD donkere tekst op wit (geen witte tekst op wit). */
+:root { --bg: #ecf2f7 }
+body { background: radial-gradient(1200px 380px at 85% -120px, rgba(0, 174, 239, .10), transparent 70%), var(--bg) }
+
+/* --- paginakop: de bovenste titelrij van een pagina (niet in vensters, niet als er tabbladen direct onder staan zoals bij Servicedesk) */
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) {
+  position: relative; margin: 0 0 16px; padding: 18px 22px; border-radius: 16px; color: #fff; row-gap: 10px;   /* geen overflow:hidden: uitklapmenu's in de kop mogen nooit worden afgesneden */
+  background: radial-gradient(circle at calc(100% + 10px) calc(100% + 40px), transparent 96px, rgba(255, 255, 255, .06) 97px, rgba(255, 255, 255, .06) 128px, transparent 129px),
+    radial-gradient(circle at 95% -30%, rgba(0, 174, 239, .55), transparent 45%), linear-gradient(120deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%);
+  box-shadow: 0 10px 30px rgba(0, 63, 107, .2) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) > * { position: relative; z-index: 1 }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) h2 { color: #fff; margin: 0; padding-bottom: 0; font-size: 24px; font-weight: 900; letter-spacing: -.2px }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) h2::after { display: none }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.hint, .sub, p, small) { color: rgba(255, 255, 255, .84) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.hint, .sub, p) :is(b, strong) { color: #fff }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.linkknop, a) { color: #fff; text-decoration: underline }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .btn:not(.p) { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .38); color: #fff }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .btn:not(.p):hover { background: rgba(255, 255, 255, .26) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .btn.p { background: #fff; color: var(--navy); border-color: #fff }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .btn svg { color: currentColor }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(input, select, textarea) { background-color: #fff; color: var(--tx); border-color: transparent }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(input, textarea)::placeholder { color: var(--mu2); opacity: 1 }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) select option { color: var(--tx) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .chip { background: rgba(255, 255, 255, .92) }
+
+/* --- tegels: overal zoals de L1/L2-dashboards (icoon in een badge, cyaan bovenrand, licht verloop) */
+.db-tegel { border-color: #d7e3ec; border-top: 3px solid var(--cy); background: linear-gradient(180deg, #fff 0%, #f3f9fd 100%); box-shadow: 0 1px 2px rgba(0, 63, 107, .05); transition: box-shadow .12s, transform .12s }
+.db-tegel:hover { box-shadow: 0 6px 16px rgba(0, 174, 239, .18); transform: translateY(-1px) }
+.db-tegel > svg { background: var(--acl); border-radius: 9px; padding: 7px; width: 34px; height: 34px; box-sizing: border-box }
+.db-tegel.rood { border-top-color: var(--rd); background: linear-gradient(180deg, #fff7f6 0%, #ffeceb 100%) }
+.db-tegel.rood > svg { background: #fde3e0 }
+.db-tegel.on { outline: 2px solid var(--cy); background: linear-gradient(180deg, #eaf7fd, #fff) }
+.tegels > .card { border-color: #d7e3ec; border-top: 3px solid var(--cy); border-radius: 12px; background: linear-gradient(180deg, #fff 0%, #f3f9fd 100%); box-shadow: 0 1px 2px rgba(0, 63, 107, .05) }
+.tegels > .card.tegelklik:hover { transform: translateY(-1px) }
+
+/* --- lijsten: icoon in een badge, duidelijke rand, rustig hover */
+.list { border-color: #d7e3ec; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 4px 14px rgba(0, 63, 107, .04) }
+.list .li > svg:first-child, .list .li > input + svg { box-sizing: content-box; width: 16px; height: 16px; padding: 6px; border-radius: 8px; background: var(--acl); color: var(--hd); flex: none }
+.list .li:hover { background: linear-gradient(90deg, #eef8fd, #fff 70%) }
+.list .li.grey > svg:first-child { background: #edf2f6; color: var(--mu2) }
+
+/* --- kaarten: projecten, EDR-meldingen, documentatie */
+.pr-kaart { border-color: #d7e3ec; border-radius: 14px; background: linear-gradient(180deg, #f3f9fd 0, #fff 70px); box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 6px 18px rgba(0, 63, 107, .05) }
+.pr-kaart.laat { background: linear-gradient(180deg, #fdf1ef 0, #fff 70px) }
+.edr-rij { background: linear-gradient(90deg, #f4f9fc, #fff 45%) }
+.edr-rij.edr-critical { background: linear-gradient(90deg, #fdeeec, #fff 45%) }
+.edr-rij.edr-high { background: linear-gradient(90deg, #fff4e3, #fff 45%) }
+.dc-raster > .card { border-top: 3px solid var(--cy) }
+
+/* --- tabellen: getinte kopregel */
+thead th { background: #f3f8fb; color: var(--navy) }
+
+/* --- vensters (modals): huisstijlbalk bovenin, titelicoon in een badge */
+.modal > div { background: linear-gradient(90deg, var(--navy), var(--hd) 60%, var(--cy)) top / 100% 5px no-repeat, #fff; padding-top: 26px }
+.modal > div > h3:first-of-type > svg:first-child { box-sizing: content-box; padding: 5px; border-radius: 8px; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)); flex: none }
+
+/* --- tabbladen bovenaan een pagina */
+.klanten > .tabs, .klanten.tabkop .tabs { border-bottom-color: #d7e3ec }
+
+/* v2.87: ticketkaart snijdt niets meer af (de menu's Toewijzen en Meewerken vielen weg); gekleurde zijrand als gewone rand */
+.tk { overflow: visible; border-left: 5px solid var(--hd) }
+.tk::before { display: none }
+.tk.laat { border-left-color: var(--rd) }
+.tk.kennis { border-left-color: var(--gr) }
+.tk-kop { border-radius: 9px 13px 0 0; padding-left: 16px }
+.btns.tk-acties { border-radius: 0 0 13px 9px; padding-left: 16px }
+.tk-oms { padding-left: 16px }
+.tk-kennis, .tk > .card { margin-left: 16px }
+
+/* v2.87: schermen binnen een Microsoft 365-klant: titel + uitleg samen als dezelfde kopband */
+.page > h2:first-of-type { margin: 0; padding: 18px 22px 6px; color: #fff; font-size: 24px; font-weight: 900; letter-spacing: -.2px;
+  background: linear-gradient(90deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%); border-radius: 16px 16px 0 0 }
+.page > h2:first-of-type:not(:has(+ p.sub)) { border-radius: 16px; padding-bottom: 18px; margin-bottom: 16px; box-shadow: 0 10px 30px rgba(0, 63, 107, .2) }
+.page > h2:first-of-type + p.sub { margin: 0 0 16px; padding: 0 22px 18px; color: rgba(255, 255, 255, .84); border-radius: 0 0 16px 16px;
+  background: linear-gradient(90deg, #003f6b 0%, #0b5d8c 55%, #1b7ea9 100%); box-shadow: 0 10px 30px rgba(0, 63, 107, .2) }
+.page > h2:first-of-type + p.sub :is(b, strong) { color: #fff }
+.page > h2:first-of-type + p.sub :is(a, .linkknop) { color: #fff; text-decoration: underline }
+.page > h2:first-of-type svg { color: #fff }

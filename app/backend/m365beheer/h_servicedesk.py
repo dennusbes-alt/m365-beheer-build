@@ -88,9 +88,17 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     klaar |= {p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'invoic|factur|billing|bill\b', str(p.get('label') or ''), re.I)}
     r = at.query('Tickets', filters + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], _TV, max_, max_)
     from .h_management import _in
-    bedrijven = {b['id']: b.get('companyName') or '' for b in _in(at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])}
-    mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip()
-              for m in _in(at, 'Resources', {t.get('assignedResourceID') for t in r}, ['id', 'firstName', 'lastName'])}
+    with ThreadPoolExecutor(max_workers=3) as ex:   # bedrijven, medewerkers en contactpersonen tegelijk (v2.87: contact erbij, zoeken op contactpersoon)
+        f_b = ex.submit(_in, at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])
+        f_m = ex.submit(_in, at, 'Resources', {t.get('assignedResourceID') for t in r}, ['id', 'firstName', 'lastName'])
+        f_c = ex.submit(_in, at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName', 'emailAddress'])
+        bedrijven = {x['id']: x.get('companyName') or '' for x in f_b.result()}
+        mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in f_m.result()}
+        try:
+            contacten = {x['id']: x for x in f_c.result()}
+        except ApiFout as e:
+            log.info('Contactpersonen bij tickets: %s', str(e)[:120])
+            contacten = {}
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
     st, pr, qu, ts = lab('status'), lab('priority'), lab('queueID'), lab('ticketType')
@@ -118,7 +126,9 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
                     'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']),
-                    'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID')})
+                    'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID'),
+                    'contact': f"{(contacten.get(t.get('contactID')) or {}).get('firstName') or ''} {(contacten.get(t.get('contactID')) or {}).get('lastName') or ''}".strip(),
+                    'contactEmail': (contacten.get(t.get('contactID')) or {}).get('emailAddress') or ''})
     uit.sort(key=lambda x: (not x['overdue'], -(x['age'] or 0)))
     return uit
 
@@ -182,7 +192,7 @@ def sd_bedrijven(c: Ctx, b: dict) -> dict:
 
 @api('sd.zoek')
 def sd_zoek(c: Ctx, b: dict) -> dict:
-    """Zoekbalk bovenin: tickets op nummer of onderwerp (ook afgeronde) en Autotask-bedrijven, max. 8 per soort."""
+    """Zoekbalk bovenin: tickets op nummer, onderwerp of contactpersoon (ook afgeronde) en Autotask-bedrijven, max. 8 per soort."""
     from . import h_autotask as A
     _zet_auth(c)
     q = str(b.get('q') or '').strip()
@@ -193,15 +203,46 @@ def sd_zoek(c: Ctx, b: dict) -> dict:
     flt = ([{'op': 'eq', 'field': 'ticketNumber', 'value': q.upper() if q[0] in 'tT' else 'T' + q}] if nummer
            else [{'op': 'contains', 'field': 'title', 'value': q}])
 
+    velden = ['id', 'ticketNumber', 'title', 'status', 'companyID', 'createDate', 'contactID']
+
+    def via_contact() -> list[dict]:
+        """Tickets van contactpersonen met deze naam of dit e-mailadres (je weet de klant niet altijd). Nieuwste eerst."""
+        if nummer:
+            return []
+        woorden = q.split()
+        if '@' in q:
+            cf = [{'op': 'contains', 'field': 'emailAddress', 'value': q}]
+        elif len(woorden) >= 2:
+            cf = [{'op': 'contains', 'field': 'firstName', 'value': woorden[0]}, {'op': 'contains', 'field': 'lastName', 'value': ' '.join(woorden[1:])}]
+        else:
+            cf = [{'op': 'or', 'items': [{'op': 'contains', 'field': 'firstName', 'value': q}, {'op': 'contains', 'field': 'lastName', 'value': q},
+                                         {'op': 'contains', 'field': 'emailAddress', 'value': q}]}]
+        ids = [x['id'] for x in at.query('Contacts', cf, ['id'], 25, 25)]
+        if not ids:
+            return []
+        r = at.query('Tickets', [{'op': 'in', 'field': 'contactID', 'value': ids}], velden, 60, 60)
+        r.sort(key=lambda t: str(t.get('createDate') or ''), reverse=True)
+        return r[:8]
+
     def tickets():
-        r = at.query('Tickets', flt, ['id', 'ticketNumber', 'title', 'status', 'companyID', 'createDate'], 8, 8)
+        with ThreadPoolExecutor(max_workers=2) as ex2:
+            f1, f2 = ex2.submit(at.query, 'Tickets', flt, velden, 8, 8), ex2.submit(via_contact)
+            r = f1.result()
+            try:
+                extra = f2.result()
+            except ApiFout as e:
+                log.info('Zoeken op contactpersoon: %s', str(e)[:120])
+                extra = []
+        gezien = {t['id'] for t in r}
+        r += [t for t in extra if t['id'] not in gezien]
         r = [t for t in r if not str(t.get('title') or '').startswith('Zelftest Justdata beheer')]   # intern testticket van de zelftest: nooit tonen
         from .h_management import _in
         bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])}
+        cts = {x['id']: f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip() for x in _in(at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName'])}
         st = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}
         r.sort(key=lambda t: str(t.get('createDate') or ''), reverse=True)
         return [{'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'status': st.get(str(t.get('status')), ''),
-                 'company': bedrijven.get(t.get('companyID'), ''), 'url': _link(at, t['id'])} for t in r]
+                 'company': bedrijven.get(t.get('companyID'), ''), 'contact': cts.get(t.get('contactID'), ''), 'url': _link(at, t['id'])} for t in r[:12]]
 
     def bedrijven():
         if nummer:

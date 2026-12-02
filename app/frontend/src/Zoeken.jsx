@@ -88,7 +88,7 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
       if (d.length) uit.push([`Apparaten bij ${naam}`, d.map((x) => ({ key: 'd' + x.id, icon: MonitorSmartphone, label: x.name, sub: [x.user || x.upn, x.serial].filter(Boolean).join(' · '), run: () => onOpen('apparaten', { soort: 'device', id: x.id, q: x.name }) }))]);
     }
     if (justdata && at.tickets.length) {
-      uit.push(['Tickets', at.tickets.map((x) => ({ key: 't' + x.id, icon: Ticket, label: `${x.number} ${x.title}`, sub: [x.company, x.status].filter(Boolean).join(' · '), run: () => openTicket(x.id) }))]);   // altijd in de app, nooit naar Autotask
+      uit.push(['Tickets', at.tickets.map((x) => ({ key: 't' + x.id, icon: Ticket, label: `${x.number} ${x.title}`, sub: [x.company, x.contact, x.status].filter(Boolean).join(' · '), run: () => openTicket(x.id) }))]);   // altijd in de app, nooit naar Autotask
     }
     if (justdata && at.companies.length) {
       // Autotask-bedrijf dat ook een Microsoft-klant is: die openen; anders alleen tonen

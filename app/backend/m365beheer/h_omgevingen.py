@@ -307,8 +307,94 @@ def uit_component() -> str:
 
 
 # ---------------------------------------------------------------- AD-gebruikers als keuzelijst (v2.67)
-_ADL: dict = {}   # companyId -> {'t', 'users', 'dc'} of {'job', 'device', 'start'}
-AD_LIJST_TTL = 1800
+_ADL: dict = {}   # companyId -> {'t', 'users', 'dc'} (bekende lijst) en/of 'job': {'uid', 'device', 'start'} (lopende ophaling)
+AD_LIJST_TTL = 6 * 3600   # v2.87: daarna direct de bekende lijst en op de achtergrond verversen (was: 30 min, daarna minutenlang wachten)
+AD_JOB_MAX = 600
+
+
+def _ad_gedeeld(cid: str) -> dict | None:
+    """Lijst uit de gedeelde opslag van Justdata (één collega haalt op, iedereen heeft hem direct, ook na een herstart)."""
+    try:
+        w = GEDEELD.lees_raw(f'ad-gebruikers-{cid}', 600)
+        d = json.loads(w) if w else None
+        return d if isinstance(d, dict) and isinstance(d.get('users'), list) else None
+    except (ValueError, ApiFout):
+        return None
+
+
+def _ad_bewaar(cid: str, users: list, dc: str) -> None:
+    with _lock:
+        x = _ADL.setdefault(cid, {})
+        x.update(t=time.time(), users=users, dc=dc)
+        x.pop('job', None)
+    try:
+        GEDEELD.schrijf_raw(f'ad-gebruikers-{cid}', json.dumps({'t': time.time(), 'users': users, 'dc': dc}, ensure_ascii=False, separators=(',', ':')))
+    except ApiFout as e:
+        log.info('AD-gebruikers gedeeld bewaren: %s', str(e)[:120])
+
+
+def _ad_job_klaar(cid: str, s: dict) -> dict | None:
+    """Kijkt of de lopende Datto-job klaar is; zo ja: lijst bewaren. Geeft {'users'} of {'error'} of None (nog bezig)."""
+    with _lock:
+        job = (_ADL.get(cid) or {}).get('job')
+    if not job:
+        return None
+    if time.time() - job['start'] > AD_JOB_MAX:
+        with _lock:
+            (_ADL.get(cid) or {}).pop('job', None)
+        return {'error': f"{s.get('deviceName')} gaf binnen 10 minuten geen antwoord (offline of Datto-agent bezig)."}
+    r = _resultaat(job['uid'], job['device'])
+    if not (r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')):
+        return None
+    try:
+        tekst = _stdout_volledig(job['uid'], job['device'])
+    except ApiFout:
+        tekst = r['output']
+    users = _ad_regels(tekst)
+    if not users and (r['ok'] is False or 'FOUT' in tekst):
+        with _lock:
+            (_ADL.get(cid) or {}).pop('job', None)
+        fout = next((l for l in tekst.splitlines() if l.startswith('FOUT')), 'de job is niet gelukt')
+        return {'error': f"Gebruikers ophalen op {s.get('deviceName')} lukte niet: {fout[:200]}"}
+    _ad_bewaar(cid, users, s.get('deviceName') or '')
+    log.info('AD-gebruikers van %s: %d (via %s)', cid, len(users), s.get('deviceName'))
+    return {'users': users}
+
+
+def _ad_start(cid: str, s: dict, achtergrond: bool) -> str:
+    """Start de Datto-job (als er nog geen loopt). Achtergrond: een eigen draad kijkt tot hij klaar is en bewaart de lijst,
+    ook als niemand meer kijkt. Geeft '' of de reden waarom het niet kan."""
+    comp = lijst_component()
+    if not comp:
+        return "Het Datto-component 'AD-gebruikers lijst' staat nog niet in de Datto ComStore (script server/datto/AD-gebruikers-lijst.ps1)."
+    with _lock:
+        x = _ADL.setdefault(cid, {})
+        if x.get('job') and time.time() - x['job']['start'] < AD_JOB_MAX:
+            return ''
+        x['job'] = {'uid': '', 'device': s['deviceUid'], 'start': time.time()}
+    try:
+        job = _quickjob(s['deviceUid'], 'AD-gebruikers lijst (alleen lezen)', comp, {})
+    except ApiFout:
+        with _lock:
+            _ADL[cid].pop('job', None)
+        raise
+    with _lock:
+        _ADL[cid]['job']['uid'] = job['uid']
+    if achtergrond:
+        def volg() -> None:
+            from .clients import achtergrond as _achter
+            try:
+                with _achter():
+                    while True:
+                        time.sleep(5)
+                        if _ad_job_klaar(cid, s) is not None:
+                            return
+            except Exception as e:  # noqa: BLE001
+                log.info('AD-gebruikers op de achtergrond (%s): %s', cid, str(e)[:160])
+                with _lock:
+                    (_ADL.get(cid) or {}).pop('job', None)
+        threading.Thread(target=volg, daemon=True, name=f'ad-{cid}').start()
+    return ''
 
 
 def lijst_component() -> str:
@@ -351,45 +437,49 @@ def _ad_regels(tekst: str) -> list[dict]:
 
 @api('omg.adusers')
 def omg_adusers(c: Ctx, b: dict) -> dict:
-    """{companyId, fresh?}: echte AD-gebruikers (ingeschakeld, in de eigen OU's; geen systeem-, test- of serviceaccounts) van de
-    domeincontroller van de klant, via één Datto-job; 30 minuten onthouden zodat de server niet steeds wordt belast.
-    Geeft {busy} zolang de job loopt (de interface vraagt elke paar seconden opnieuw)."""
+    """{companyId, fresh?, vooraf?}: echte AD-gebruikers (ingeschakeld, in de eigen OU's; geen systeem-, test- of serviceaccounts) van de
+    domeincontroller van de klant, via een Datto-job. v2.87: de lijst staat gedeeld (alle collega's, ook na een herstart) en komt altijd direct;
+    is hij ouder dan 6 uur, dan wordt hij op de achtergrond ververst. Alleen als er nog nooit een lijst was: {busy} (de interface vraagt
+    elke paar seconden opnieuw). vooraf: alvast ophalen (bij het openen van een ticket), nooit wachten."""
     _zet_auth(c)
     cid = str(b.get('companyId') or '')
     s = (voor_bedrijf(cid).get('server') or {}) if cid else {}
     if not s.get('deviceUid'):
         return {'available': False, 'reason': 'Voor deze klant is geen domeincontroller bekend.'}
     with _lock:
-        x = _ADL.get(cid)
-        if x and x.get('users') is not None and not b.get('fresh') and time.time() - x['t'] < AD_LIJST_TTL:
-            return {'available': True, 'users': x['users'], 'dc': x['dc'], 'at': datetime.fromtimestamp(x['t']).strftime('%H:%M')}
-        lopend = x if x and x.get('job') else None
-    if lopend and time.time() - lopend['start'] < 600:
-        r = _resultaat(lopend['job'], lopend['device'])
-        klaar = r['ok'] is not None or r['status'] in ('completed', 'expired', 'failed')
-        if not klaar:
-            return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': int(time.time() - lopend['start'])}
-        try:
-            tekst = _stdout_volledig(lopend['job'], lopend['device'])
-        except ApiFout:
-            tekst = r['output']
-        users = _ad_regels(tekst)
-        if not users and (r['ok'] is False or 'FOUT' in tekst):
+        x = dict(_ADL.get(cid) or {})
+    if x.get('users') is None:   # niets in het geheugen: misschien al gedeeld door een collega
+        g = _ad_gedeeld(cid)
+        if g:
             with _lock:
-                _ADL.pop(cid, None)
-            fout = next((l for l in tekst.splitlines() if l.startswith('FOUT')), 'de job is niet gelukt')
-            return {'available': True, 'error': f"Gebruikers ophalen op {s.get('deviceName')} lukte niet: {fout[:200]}"}
+                _ADL.setdefault(cid, {}).update(t=float(g.get('t') or 0), users=g['users'], dc=g.get('dc') or s.get('deviceName'))
+            x = dict(_ADL[cid])
+    if x.get('job') and x['job'].get('uid'):   # loopt er een ophaling (door deze app)? Dan kijken of hij klaar is
+        r = _ad_job_klaar(cid, s)
+        if r and r.get('error') and x.get('users') is None:
+            return {'available': True, 'error': r['error']}
         with _lock:
-            _ADL[cid] = {'t': time.time(), 'users': users, 'dc': s.get('deviceName')}
-        log.info('AD-gebruikers van %s: %d (via %s)', cid, len(users), s.get('deviceName'))
-        return {'available': True, 'users': users, 'dc': s.get('deviceName'), 'at': datetime.now().strftime('%H:%M')}
-    comp = lijst_component()
-    if not comp:
-        return {'available': False, 'reason': "Het Datto-component 'AD-gebruikers lijst' staat nog niet in de Datto ComStore (script server/datto/AD-gebruikers-lijst.ps1)."}
-    job = _quickjob(s['deviceUid'], 'AD-gebruikers lijst (alleen lezen)', comp, {})
-    with _lock:
-        _ADL[cid] = {'job': job['uid'], 'device': s['deviceUid'], 'start': time.time()}
-    return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': 0}
+            x = dict(_ADL.get(cid) or {})
+    oud = x.get('users') is not None and time.time() - float(x.get('t') or 0) > AD_LIJST_TTL
+    if x.get('users') is not None and not b.get('fresh'):
+        if oud and not x.get('job'):
+            try:
+                _ad_start(cid, s, achtergrond=True)
+            except ApiFout as e:
+                log.info('AD-gebruikers verversen (%s): %s', cid, str(e)[:120])
+        return {'available': True, 'users': x['users'], 'dc': x.get('dc') or s.get('deviceName'), 'at': datetime.fromtimestamp(float(x.get('t') or 0)).strftime('%d-%m %H:%M'),
+                'refreshing': bool((_ADL.get(cid) or {}).get('job'))}
+    # geen lijst (of 'opnieuw ophalen'): job starten
+    if not x.get('job'):
+        reden = _ad_start(cid, s, achtergrond=bool(b.get('vooraf')) or x.get('users') is not None)
+        if reden:
+            return {'available': False, 'reason': reden}
+    if b.get('vooraf'):
+        return {'available': True, 'started': True}
+    if x.get('users') is not None:   # opnieuw ophalen gevraagd: de bekende lijst blijft zichtbaar
+        return {'available': True, 'users': x['users'], 'dc': x.get('dc') or s.get('deviceName'), 'at': datetime.fromtimestamp(float(x.get('t') or 0)).strftime('%d-%m %H:%M'), 'refreshing': True}
+    job = (_ADL.get(cid) or {}).get('job') or {}
+    return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': int(time.time() - job.get('start', time.time()))}
 
 
 @api('omg.serveruitschakelen')

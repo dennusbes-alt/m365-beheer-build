@@ -201,7 +201,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
   const [s, setS] = useState([sort, richting]);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
-  const rijen = lijst.filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.assigned} ${t.status}`.toLowerCase().includes(q.toLowerCase()))
+  const rijen = lijst.filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned} ${t.status}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => { const [k, r] = s; const va = a[k] ?? ''; const vb = b[k] ?? ''; return (typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'nl')) * r; });
   const doe = async (fn) => { const r = await fn(); if (r !== false) close(true); };
   const ids = sel;
@@ -210,7 +210,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ListChecks size={18} />{titel} <Chip>{lijst.length}</Chip></h3>
       <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center' }}>
-        <div style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek ticket, klant, behandelaar..." /></div>
+        <div style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek ticket, klant, contactpersoon, behandelaar..." /></div>
         <Btn s onClick={() => csv(`${titel.replace(/[^\w-]+/g, '-')}.csv`, [KOLOM.map(([, l]) => l), ...rijen.map((t) => KOLOM.map(([k]) => (k === 'hours' ? duur(t.hours) : t[k] ?? '')))])}>CSV</Btn>
       </div>
       {sel.length > 0 && acties && (

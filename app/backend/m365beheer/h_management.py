@@ -67,7 +67,7 @@ def _in(at, entiteit: str, ids, velden: list) -> list[dict]:
     return uit + nieuw
 
 
-NAAMVELDEN = {'Companies': {'id', 'companyName'}, 'Resources': {'id', 'firstName', 'lastName'}}
+NAAMVELDEN = {'Companies': {'id', 'companyName'}, 'Resources': {'id', 'firstName', 'lastName'}, 'Contacts': {'id', 'firstName', 'lastName', 'emailAddress'}}
 _NAMEN: dict = {}
 
 

@@ -60,7 +60,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
   const gefilterd = d.tickets.filter((t) => (f === 'mon' ? t.monitoring : f === 'echt' ? !t.monitoring : f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned || t.escalated) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
-    .filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.assigned}`.toLowerCase().includes(q.toLowerCase()));
+    .filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned}`.toLowerCase().includes(q.toLowerCase()));
   const gesorteerd = sortering === 'queue' ? gefilterd : sorteerTickets(gefilterd, sortering);   // 'queue' = triagevolgorde van de server
   // Echte tickets altijd boven de monitoring-alerts (die hebben minder haast); binnen elke groep de gekozen sortering
   const lijst = [...gesorteerd.filter((t) => !t.monitoring), ...gesorteerd.filter((t) => t.monitoring)];

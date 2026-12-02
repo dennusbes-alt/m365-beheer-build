@@ -365,7 +365,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         {onKies && <input type="checkbox" checked={!!gekozen} onChange={(e) => onKies(e.target.checked)} title="Selecteren om meerdere tickets tegelijk af te ronden" style={{ marginTop: 4 }} />}
         <div style={{ minWidth: 0, flex: 1 }}>
           <button type="button" className="tv-open tk-titel" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen (alles bekijken, bewerken en alle acties)">{t.title}</button>
-          <div className="tk-meta"><span className="tk-nr">{t.number}</span><b>{t.company}</b><span>{t.created}{t.age != null ? ` (${t.age} d)` : ''}</span>
+          <div className="tk-meta"><span className="tk-nr">{t.number}</span><b>{t.company}</b>{t.contact && <span title={t.contactEmail || ''}>{t.contact}</span>}<span>{t.created}{t.age != null ? ` (${t.age} d)` : ''}</span>
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
           <div className="tk-chips">
             <SoortKeuze t={t} onGewijzigd={onGewijzigd} />
@@ -604,7 +604,7 @@ function MijnTickets({ itglue, ai }) {
     .sort((a, b) => b[1] - a[1]);
   const lijst0 = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
     : filter.startsWith('klant:') ? (t.company || '(onbekend)') === filter.slice(6) : true));
-  const lijst = sorteerTickets(zq ? lijst0.filter((t) => `${t.number} ${t.title} ${t.company} ${t.description || ''}`.toLowerCase().includes(zq.toLowerCase())) : lijst0, sortering);
+  const lijst = sorteerTickets(zq ? lijst0.filter((t) => `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.description || ''}`.toLowerCase().includes(zq.toLowerCase())) : lijst0, sortering);
   const n = (f) => d.tickets.filter(f).length;
   const laat = n((t) => t.overdue);
   const tegel = (k, I, l, aantal, sub, kleur) => (
@@ -619,7 +619,7 @@ function MijnTickets({ itglue, ai }) {
           <div className="mt-hero-sub">{d.tickets.length} open op jouw naam{laat ? ` · ${laat} over de deadline` : ' · alles binnen de deadline'}{perKlant.length ? ` · ${perKlant.length} klant(en)` : ''}</div>
         </div>
         <div className="mt-hero-acties">
-          <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp of klant..." /></div>
+          <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp, klant of contactpersoon..." /></div>
           <SorteerKeuze value={sortering} onChange={setSortering} />
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
         </div>
