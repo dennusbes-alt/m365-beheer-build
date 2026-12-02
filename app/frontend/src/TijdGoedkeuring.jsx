@@ -77,6 +77,7 @@ function Rij({ x, vink, onVink, laad, magBesluiten }) {
 function Inrichten({ close }) {
   const [d, setD] = useState(null);
   const [v, setV] = useState(null);
+  const [schoon, setSchoon] = useState(false);
   useEffect(() => { api('tg.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ default: r.default ? String(r.default) : '', rules: { ...r.rules }, free: r.free.map(String) }); }).catch((e) => setD({ error: e.message })); }, []);
   if (!d) return <Loading text="Medewerkers ophalen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
@@ -114,7 +115,8 @@ function Inrichten({ close }) {
         })}
       </div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!d.canEdit || !v.default} onClick={async () => { if (await act('tg.instellingen.set', { default: v.default, rules: v.rules, free: v.free }, { msg: 'Opslaan...' })) { toast('Tijdgoedkeuring opgeslagen.', 'g'); close(true); } }}>Opslaan</button></div>
+        <label className="chk" style={{ marginRight: 'auto' }}><input type="checkbox" checked={schoon} onChange={(e) => setSchoon(e.target.checked)} /><span>Schoon beginnen vanaf deze week (oudere weken tellen nergens meer mee)</span></label>
+        <button className="btn p" disabled={!d.canEdit || !v.default} onClick={async () => { if (await act('tg.instellingen.set', { default: v.default, rules: v.rules, free: v.free, restart: schoon }, { msg: 'Opslaan...' })) { toast(schoon ? 'Opgeslagen; schoon begin vanaf deze week.' : 'Tijdgoedkeuring opgeslagen.', 'g'); close(true); } }}>Opslaan</button></div>
     </>);
 }
 
@@ -149,6 +151,47 @@ function Herstel({ close }) {
     </>);
 }
 
+// Autotask is leidend: medewerkers dienen hun timesheet in Autotask in, de goedkeurder keurt daar goed. Hier: wie keurt wie goed,
+// de geboekte uren per week (zodat je ziet of een week compleet is) en de stappen in Autotask.
+function AutotaskOverzicht({ d, laad }) {
+  const open = () => d.autotaskUrl && act('open.url', { url: d.autotaskUrl }, { nobusy: true, quiet: true });
+  return (
+    <>
+      <div className="mt-hero" style={{ marginTop: 0 }}>
+        <div className="mt-hero-tekst"><h2>Tijd goedkeuren in Autotask</h2>
+          <div className="mt-hero-sub">Medewerkers dienen hun timesheet in Autotask in; jij keurt hem daar goed. Pas daarna wordt de tijd geboekt (Approve &amp; Post).{d.since ? ` Schoon begin vanaf week ${+d.since.slice(6)}.` : ''}</div></div>
+        <div className="mt-hero-acties">
+          {d.autotaskUrl && <Btn s v="p" onClick={open}>Goedkeuren in Autotask</Btn>}
+          <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
+          {d.canSetup && <Btn s icon={Settings} onClick={async () => { if (await openModal((close) => <Inrichten close={close} />, { wide: true })) laad(true); }}>Inrichten</Btn>}
+          {d.canSetup && <Btn s icon={ShieldAlert} onClick={() => openModal((close) => <Herstel close={close} />, { wide: true })}>Te vroeg goedgekeurd herstellen</Btn>}
+        </div>
+      </div>
+      {!d.setup && <Msg kind="info">Nog niet ingericht wie wie goedkeurt.{d.canSetup ? ' Klik op Inrichten.' : ' De directie richt dit in.'}</Msg>}
+      <div className="tg-stappen">
+        <div><b>1. Medewerker</b><span>Boekt zijn tijd (app of Autotask) en dient aan het eind van de week zijn timesheet in: Autotask &gt; Timesheets &gt; de week &gt; Submit.</span></div>
+        <div><b>2. Goedkeurder</b><span>Autotask &gt; My &gt; Waiting My Approval &gt; Timesheets: Approve, of Reject met reden (de medewerker krijgt een mail).</span></div>
+        <div><b>3. Boeken</b><span>Pas na goedkeuring: Approve &amp; Post in Autotask en Goedkeuren in Facturatie. Ingediende of geboekte tijd is in Autotask niet meer te wijzigen.</span></div>
+      </div>
+      {d.isApprover && <Card title="Geboekte uren per week" icon={CalendarCheck}>
+        <div className="hint" style={{ marginTop: 0 }}>Zo zie je voor het goedkeuren of een week compleet is. Rood = minder dan de contracturen (deze week telt nog niet).</div>
+        <div style={{ overflowX: 'auto' }}><table className="tg-uren-tbl">
+          <thead><tr><th>Medewerker</th><th className="r">Contracturen</th>{d.weeks.map((w) => <th key={w} className="r">Week {+w.slice(6)}</th>)}</tr></thead>
+          <tbody>{d.people.map((p) => <tr key={p.id}><td><b>{p.name}</b></td><td className="r">{p.norm ?? '-'}</td>
+            {p.weeks.map((w) => <td key={w.week} className={`r${p.norm && !w.current && w.hours < p.norm ? ' rood' : ''}`}>{uur(w.hours)}</td>)}</tr>)}</tbody>
+        </table></div>
+      </Card>}
+      {d.setup && !d.isApprover && <Msg kind="info">Jij keurt geen timesheets van collega's goed.</Msg>}
+      {d.canSetup && <Card title="Eenmalig in Autotask instellen" icon={Settings}>
+        <ul className="tg-instel">
+          <li>Per medewerker de timesheet-goedkeurder: Admin &gt; Resources &gt; medewerker &gt; tabblad Approvers (Timesheet Approvers). Zet hier dezelfde verdeling als bij Inrichten.</li>
+          <li>Wie geen timesheet hoeft in te dienen (de directeur): Resources &gt; medewerker &gt; Security &gt; 'Resource is not required to Submit Timesheets'.</li>
+          <li>De goedkeurders hebben de permissie 'Timesheet approvers' nodig (security level).</li>
+        </ul>
+      </Card>}
+    </>);
+}
+
 export default function TijdGoedkeuring() {
   const [d, setD] = useState(null);
   const [vink, setVink] = useState(new Set());
@@ -156,6 +199,7 @@ export default function TijdGoedkeuring() {
   useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
   if (!d) return <Loading text="Timesheets ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  if (d.mode === 'autotask') return <AutotaskOverzicht d={d} laad={laad} />;
   const sleutel = (x) => `${x.resourceId}@${x.week}`;
   const alles = async () => {
     const items = d.waiting.filter((x) => vink.has(sleutel(x))).map((x) => ({ resourceId: x.resourceId, week: x.week }));

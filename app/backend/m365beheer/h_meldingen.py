@@ -152,8 +152,14 @@ def _wachten(naam: str) -> list[dict]:
 
 def _tijd(ik: dict) -> list[dict]:
     """Tijdgoedkeuring: weken die op mij wachten (goedkeurder) en mijn afgekeurde weken."""
-    from .h_tijdgoedkeuring import _stand, goedkeurder_van, ingericht
+    from .h_tijdgoedkeuring import AUTOTASK_LEIDEND, _stand, goedkeurder_van, ingericht, week_van
     if not ingericht():
+        return []
+    if AUTOTASK_LEIDEND:   # vrijdag en in het weekend: herinnering om de timesheet in Autotask in te dienen
+        nu = datetime.now()
+        if nu.weekday() >= 4 and goedkeurder_van(ik['id']):
+            return [{'id': f"tg-in-{week_van(nu)}", 'kind': 'tijd', 'title': 'Timesheet indienen in Autotask',
+                     'text': f"Week {int(week_van(nu)[6:])}: dien je timesheet in Autotask in (Timesheets > Submit), dan kan hij worden goedgekeurd.", 'at': '', 'go': 'timesheet'}]
         return []
     uit, wacht = [], []
     for k, w in _stand()['weeks'].items():

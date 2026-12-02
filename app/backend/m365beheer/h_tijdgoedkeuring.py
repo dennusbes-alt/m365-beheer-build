@@ -25,6 +25,10 @@ from .h_backup import GEDEELD, _zet_auth
 from .rechten import is_directie
 
 log = logging.getLogger('m365beheer')
+# Keuze Justdata (02-12-2026): indienen en goedkeuren gebeurt in Autotask zelf (Timesheets). De app vergrendelt dan niets en houdt
+# Facturatie niet tegen (Autotask kan niet laten zien of een timesheet is ingediend of goedgekeurd: geen API, geen veld op TimeEntries).
+# De app herinnert, toont de uren per week en opent Autotask. Schoon begin: weken voor 'since' tellen nergens mee.
+AUTOTASK_LEIDEND = True
 _lock = threading.Lock()
 STATUS = {'concept': 'Nog niet ingediend', 'ingediend': 'Ingediend, wacht op goedkeuring', 'goedgekeurd': 'Goedgekeurd', 'afgekeurd': 'Afgekeurd: aanpassen en opnieuw indienen',
           'vrij': 'Geen goedkeuring nodig'}
@@ -108,7 +112,7 @@ def status(rid, week: str) -> str:
 
 def slot(rid, datum) -> str:
     """Lege tekst = mag gewijzigd worden; anders de reden waarom niet (week ingediend of goedgekeurd)."""
-    if rid is None or not datum or not ingericht():
+    if AUTOTASK_LEIDEND or rid is None or not datum or not ingericht():
         return ''
     wk = week_van(datum)
     s = status(rid, wk)
@@ -128,9 +132,12 @@ def eis_open(rid, datum) -> None:
 def goedgekeurd(rid, datum) -> bool:
     """Voor Facturatie / Approve & Post: tijd mag verder als de week is goedgekeurd of de medewerker geen goedkeuring nodig heeft.
     Zolang de goedkeuring niet is ingericht, blijft alles zoals het was (True)."""
-    if not ingericht() or rid is None or not datum:
+    if AUTOTASK_LEIDEND or not ingericht() or rid is None or not datum:
         return True
-    return status(rid, week_van(datum)) in ('goedgekeurd', 'vrij')
+    wk = week_van(datum)
+    if wk < (instellingen()['since'] or ''):   # schoon begin: oudere weken tellen niet
+        return True
+    return status(rid, wk) in ('goedgekeurd', 'vrij')
 
 
 def geboekt(at, ids) -> set:
@@ -200,6 +207,10 @@ def tg_mijn(c: Ctx, b: dict) -> dict:
             sw = status(ik['id'], wk)
             if sw in ('concept', 'afgekeurd'):
                 open_.append({'week': wk, 'status': sw})
+    if AUTOTASK_LEIDEND:
+        regels = _week_regels(at, ik['id'], week)
+        return {'week': week, 'mode': 'autotask', 'setup': ingericht(), 'needsApproval': bool(g), 'approver': (namen.get(g) or {}).get('name') or '' if g else '',
+                **_samenvatting(regels, week), 'autotaskUrl': getattr(at, 'web', '') or ''}
     return {'week': week, 'status': s, 'label': STATUS[s], 'setup': ingericht(), 'approver': (namen.get(g) or {}).get('name') or '' if g else '',
             'needsApproval': bool(g), 'submittedAt': w.get('submittedAt'), 'approvedBy': w.get('approvedBy'), 'approvedAt': w.get('approvedAt'),
             'reason': w.get('reason') or '', 'hours': w.get('hours'), 'openWeeks': open_}
@@ -266,6 +277,8 @@ def tg_lijst(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik = A._ik(at)
     mensen = _mijn_mensen(at, ik['id'])
+    if AUTOTASK_LEIDEND:
+        return _overzicht(at, mensen, is_directie(c.staat))
     st = _stand(bool(b.get('fresh')))
     deze = week_van(datetime.now())
     wacht, laat, klaar = [], [], []
@@ -285,6 +298,36 @@ def tg_lijst(c: Ctx, b: dict) -> dict:
     klaar.sort(key=lambda x: (x['week'], x['name']), reverse=True)
     return {'waiting': wacht, 'late': laat, 'done': klaar[:40], 'people': [{'id': r['id'], 'name': r['name']} for r in mensen], 'setup': ingericht(),
             'isApprover': bool(mensen), 'canSetup': is_directie(c.staat)}
+
+
+def _overzicht(at, mensen: list, directie: bool) -> dict:
+    """Uren per medewerker per week (deze en de 3 vorige weken, vanaf het schone begin), een opvraging voor iedereen samen."""
+    deze = week_van(datetime.now())
+    sinds = instellingen()['since'] or deze
+    weken = [w for w in (week_van(datetime.now() - timedelta(weeks=n)) for n in range(3, -1, -1)) if w >= sinds]
+    uren: dict = {}
+    if mensen and weken:
+        van = week_grenzen(weken[0])[0].astimezone(timezone.utc)
+        try:
+            r = at.query('TimeEntries', [{'op': 'in', 'field': 'resourceID', 'value': [m['id'] for m in mensen]},
+                                         {'op': 'gte', 'field': 'dateWorked', 'value': van.strftime('%Y-%m-%dT%H:%M:%SZ')}],
+                         ['resourceID', 'dateWorked', 'startDateTime', 'hoursWorked'], 10000, 10000)
+        except ApiFout as e:
+            log.info('Uren per week: %s', e)
+            r = []
+        for x in r:
+            wk = week_van(x.get('startDateTime') or x.get('dateWorked'))
+            uren[(x['resourceID'], wk)] = uren.get((x['resourceID'], wk), 0) + float(x.get('hoursWorked') or 0)
+    from .h_timesheet import UREN, _uren
+    import hashlib
+    eigen = _uren()
+    rijen = []
+    for m in sorted(mensen, key=lambda m: m['name'].lower()):
+        mail = (m.get('email') or '').lower()
+        norm = eigen.get(mail) if mail in eigen else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
+        rijen.append({'id': m['id'], 'name': m['name'], 'norm': norm, 'weeks': [{'week': w, 'hours': round(uren.get((m['id'], w), 0), 2), 'current': w == deze} for w in weken]})
+    return {'mode': 'autotask', 'people': rijen, 'weeks': weken, 'setup': ingericht(), 'isApprover': bool(mensen), 'canSetup': directie,
+            'autotaskUrl': getattr(at, 'web', '') or '', 'since': sinds}
 
 
 @api('tg.week')
@@ -388,7 +431,9 @@ def tg_instellingen_set(c: Ctx, b: dict) -> dict:
     d = {'default': int(b['default']) if str(b.get('default') or '').isdigit() else None,
          'rules': {str(int(k)): int(v) for k, v in (b.get('rules') or {}).items() if str(k).isdigit() and str(v).isdigit() and int(k) != int(v)},
          'free': sorted({int(x) for x in b.get('free') or [] if str(x).isdigit()}),
-         'since': instellingen()['since'] or week_van(datetime.now())}
+         'since': week_van(datetime.now()) if b.get('restart') else (instellingen()['since'] or week_van(datetime.now()))}
+    if b.get('restart'):   # schoon beginnen: de oude stand van de app (ingediend/goedgekeurd in de app) vervalt
+        GEDEELD.schrijf_raw('tijd-goedkeuring', json.dumps({'weeks': {}}))
     GEDEELD.schrijf_raw('tijd-goedkeurders', json.dumps(d))
     c.L('Tijdgoedkeuring ingesteld.')
     return instellingen()
@@ -416,8 +461,8 @@ def tg_herstel(c: Ctx, b: dict) -> dict:
     terug, vast = [], []
     for x in r:
         d = x.get('startDateTime') or x.get('dateWorked')
-        if goedgekeurd(x.get('resourceID'), d) and ingericht():
-            continue   # week is goedgekeurd: dan klopt het
+        if not AUTOTASK_LEIDEND and goedgekeurd(x.get('resourceID'), d) and ingericht():
+            continue   # week is in de app goedgekeurd: dan klopt het (bij Autotask leidend: alles tonen, de directie beslist)
         item = {'id': x['id'], 'name': (namen.get(x.get('resourceID')) or {}).get('name') or str(x.get('resourceID')), 'date': str(d or '')[:10],
                 'hours': float(x.get('hoursWorked') or 0), 'notes': str(x.get('summaryNotes') or '')[:120]}
         (vast if x['id'] in geb else terug).append(item)

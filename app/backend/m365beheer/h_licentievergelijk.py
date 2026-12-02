@@ -63,6 +63,21 @@ def _ophalen() -> dict:
     p8_bedrijven = P._bedrijven() if P._sleutels() else []
     p8_abos = P._alle_abonnementen() if P._sleutels() else []
     k = P._koppeling()
+    _STAND['stap'] = 'Pax8-prijzen ophalen...'
+    prijzen: dict = {}
+    inst = k.get('settings') or {}
+
+    def prijs(pid):
+        try:
+            pr = P.prijzen(str(pid))
+            return pid, {t: {'buy': (v or {}).get('buyMonth'), 'sell': P._verkoop(v, inst) if v else None} for t, v in pr.items()}
+        except Exception as e:  # noqa: BLE001 - prijzen zijn een aanvulling
+            log.info('Pax8-prijs %s: %s', pid, str(e)[:120])
+            return pid, {}
+    from .clients import Draden
+    with Draden(max_workers=4) as ex:
+        for pid, pr in ex.map(prijs, sorted({s['productId'] for s in p8_abos if s.get('productId')})):
+            prijzen[pid] = pr
     _STAND['stap'] = 'Contracten in Autotask ophalen...'
     diensten = {int(sid): m for sid, m in k['services'].items()}
     eenheden: list[dict] = []
@@ -85,7 +100,7 @@ def _ophalen() -> dict:
     return {'p8Companies': p8_bedrijven, 'p8Subs': p8_abos, 'services': diensten,
             'units': [{**u, 'companyId': contracten[u['contractID']]['companyID'], 'contract': contracten[u['contractID']].get('contractName') or ''}
                       for u in eenheden if u['contractID'] in contracten and str(contracten[u['contractID']].get('status')) == actief],
-            'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels()), 'contracts': per_klant}
+            'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels()), 'contracts': per_klant, 'prices': prijzen}
 
 
 def _start(c: Ctx, vers: bool) -> None:
@@ -214,8 +229,16 @@ def _vergelijk(c: Ctx) -> list[dict]:
             kern = _kern(s['name'])
             key = next((pk for pk, kk in kernen.items() if kk and kern and (kk == kern or kk <= kern or kern <= kk)), None) or f"ms:{s['sku']}"
             p = product(k, key, s['name'])
-            p['ms'] = {'bought': (p['ms'] or {}).get('bought', 0) + int(s['bought']), 'assigned': (p['ms'] or {}).get('assigned', 0) + int(s['assigned']),
-                       'free': (p['ms'] or {}).get('free', 0) + int(s['free']), 'name': s['name']}
+            o = p['ms'] or {}
+            wie = [{'name': u.get('name') or u.get('upn') or '', 'upn': u.get('upn') or '', 'use': u.get('use'), 'days': u.get('days')}
+                   for u in s.get('users') or [] if u.get('use') in ('uit', 'ongebruikt')]
+            p['ms'] = {'bought': o.get('bought', 0) + int(s['bought']), 'assigned': o.get('assigned', 0) + int(s['assigned']),
+                       'free': o.get('free', 0) + int(s['free']), 'name': s['name'], 'disabled': o.get('disabled', 0) + int(s.get('uit') or 0),
+                       'unused': o.get('unused', 0) + int(s.get('ongebruikt') or 0), 'inactive': o.get('inactive', 0) + int(s.get('inactief') or 0),
+                       'active': o.get('active', 0) + int(s.get('actief') or 0) + int(s.get('nieuw') or 0),
+                       'renew': min([x for x in (o.get('renew'), str(s.get('renew') or '')[:10]) if x], default=''),
+                       'trial': o.get('trial') or bool(s.get('trial')), 'warning': o.get('warning') or s.get('status') in ('Warning', 'Suspended', 'LockedOut'),
+                       'who': (o.get('who') or []) + wie}
     # verschillen per licentie
     open_taken = {(t['companyId'], t['key'], t.get('term') or ''): t for t in _taken() if not t.get('done')}
     uit = []
@@ -238,9 +261,30 @@ def _vergelijk(c: Ctx) -> list[dict]:
                 verschil.append({'kind': 'tekort', 'text': f"{p['ms']['assigned'] - p['ms']['bought']} meer toegewezen dan ingekocht"})
             if p['ms'] and p['ms']['free'] > 0:
                 verschil.append({'kind': 'vrij', 'text': f"{p['ms']['free']} vrij in Microsoft (niet toegewezen)"})
-            echt = [v for v in verschil if v['kind'] not in ('vrij',)]
+            pr = (d.get('prices') or {}).get(p['key'][2:]) or {}
+            kost = round(sum(n * float((pr.get(t) or {}).get('buy') or 0) for t, n in p['pax8'].items()), 2)
+            verkoop = round(sum(n * float((pr.get(t) or {}).get('sell') or 0) for t, n in p['pax8'].items()), 2)
+            ms_ = p['ms'] or {}
+            # betaald in Pax8, maar niet (echt) gebruikt in Microsoft: vrij + uitgeschakelde gebruikers + 90 dagen niet aangemeld
+            verspild = min(p['pax8Total'], int(ms_.get('free', 0)) + int(ms_.get('disabled', 0)) + int(ms_.get('unused', 0))) if ms_ and p['pax8Total'] else 0
+            per_stuk = kost / p['pax8Total'] if p['pax8Total'] else 0
+            if verspild:
+                verschil.append({'kind': 'ongebruikt', 'text': f"{verspild} betaald in Pax8 maar niet gebruikt ({ms_.get('free', 0)} vrij, {ms_.get('disabled', 0)} uitgeschakeld, "
+                                                                  f"{ms_.get('unused', 0)} > 90 dagen niet aangemeld)" + (f", € {verspild * per_stuk:.2f} p/m" if per_stuk else '')})
+            vandaag = date.today()
+            verlengt = ms_.get('renew') or ''
+            dagen = (date.fromisoformat(verlengt) - vandaag).days if verlengt else None
+            jaar = any(t_ in ('year', 'yearUpfront') for t_ in p['pax8'])
+            if dagen is not None and 0 <= dagen <= 45 and jaar:
+                verschil.append({'kind': 'verlenging', 'text': f"Jaarlicentie verlengt over {dagen} dag(en) ({'-'.join(reversed(verlengt.split('-')))}): nu nog aanpassen"})
+            if ms_.get('trial'):
+                verschil.append({'kind': 'proef', 'text': 'Proefabonnement in Microsoft'})
+            if ms_.get('warning'):
+                verschil.append({'kind': 'waarschuwing', 'text': 'Microsoft meldt een waarschuwing of blokkade op dit abonnement (betaling/verlenging)'})
+            echt = [v for v in verschil if v['kind'] not in ('vrij', 'ongebruikt', 'verlenging', 'proef')]
             rijen.append({**{x: p[x] for x in ('key', 'name', 'pax8Total', 'atTotal', 'ms')}, 'terms': regels, 'issues': verschil, 'ok': not echt,
-                          'pax8Product': p['key'][2:] if p['key'].startswith('p:') else None})
+                          'pax8Product': p['key'][2:] if p['key'].startswith('p:') else None, 'cost': kost, 'sell': verkoop, 'waste': verspild,
+                          'wasteCost': round(verspild * per_stuk, 2), 'renewDays': dagen if jaar else None, 'renew': verlengt})
         rijen.sort(key=lambda r: (r['ok'], r['name'].lower()))
         if not rijen:
             continue
@@ -252,7 +296,15 @@ def _vergelijk(c: Ctx) -> list[dict]:
         uit.append({**{x: k[x] for x in ('id', 'name', 'tenantId', 'pax8Id')}, 'pax8Name': p8_namen.get(k['pax8Id'], ''),
                     'contracts': cons, 'contractProposal': voorstel, 'hasTm': any(x['kind'] == 'tm' for x in cons), 'msState': k.get('msState', 'geen'),
                     'msError': k.get('msError', ''), 'products': rijen, 'issues': sum(1 for r in rijen if not r['ok']),
-                    'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms')})
+                    'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms'),
+                    'onlyMs': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'alleen-ms'),
+                    'shortage': sum(max(0, (r['ms'] or {}).get('assigned', 0) - (r['ms'] or {}).get('bought', 0)) for r in rijen),
+                    'waste': sum(r['waste'] for r in rijen), 'wasteCost': round(sum(r['wasteCost'] for r in rijen), 2),
+                    'cost': round(sum(r['cost'] for r in rijen), 2), 'sell': round(sum(r['sell'] for r in rijen), 2),
+                    'pax8Licenses': sum(r['pax8Total'] for r in rijen), 'msAssigned': sum((r['ms'] or {}).get('assigned', 0) for r in rijen),
+                    'msBought': sum((r['ms'] or {}).get('bought', 0) for r in rijen),
+                    'renewSoon': min([r['renewDays'] for r in rijen if r['renewDays'] is not None and 0 <= r['renewDays'] <= 45], default=None),
+                    'needsContract': bool(voorstel is None and any(t['pax8'] != t['at'] and not t['contractId'] for r in rijen for t in r['terms']))})
     uit.sort(key=lambda k: (not k['issues'], k['name'].lower()))
     _STAND['zonderKlant'] = sorted({str(x) for x in zonder_klant})
     return uit
@@ -274,7 +326,16 @@ def mg_lic_vergelijk(c: Ctx, b: dict) -> dict:
             'totals': {'customers': len(klanten), 'withIssues': sum(1 for k in klanten if k['issues']), 'atDiff': sum(k['atDiff'] for k in klanten),
                        'pax8Diff': sum(k['pax8Diff'] for k in klanten), 'pax8': sum(p['pax8Total'] for k in klanten for p in k['products']),
                        'at': sum(p['atTotal'] for k in klanten for p in k['products']),
-                       'ms': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'])}}
+                       'ms': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products']),
+                       'msPax8': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'] if p['pax8Product']),
+                       'msAssigned': sum(k['msAssigned'] for k in klanten),
+                       'onlyMs': sum(1 for k in klanten if k['onlyMs']), 'onlyMsLicenses': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'] if not p['pax8Product']),
+                       'shortage': sum(k['shortage'] for k in klanten), 'shortageCustomers': sum(1 for k in klanten if k['shortage']),
+                       'waste': sum(k['waste'] for k in klanten), 'wasteCost': round(sum(k['wasteCost'] for k in klanten), 2), 'wasteCustomers': sum(1 for k in klanten if k['waste']),
+                       'needsContract': sum(1 for k in klanten if k['needsContract']), 'renewSoon': sum(1 for k in klanten if k['renewSoon'] is not None),
+                       'msError': sum(1 for k in klanten if k['msState'] == 'fout'), 'noMs': sum(1 for k in klanten if k['msState'] == 'geen'),
+                       'cost': round(sum(k['cost'] for k in klanten), 2), 'sell': round(sum(k['sell'] for k in klanten), 2),
+                       'atCustomers': sum(1 for k in klanten if k['atDiff'])}}
 
 
 # ---------------------------------------------------------------- corrigeren

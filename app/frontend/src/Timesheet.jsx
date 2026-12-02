@@ -190,6 +190,14 @@ function WeekBalk({ datum, onWissel, onGewijzigd }) {
   useEffect(() => { laad(false); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!s || !s.setup || !s.needsApproval) return null;
   const nr = +week.slice(6);
+  if (s.mode === 'autotask') {   // indienen gebeurt in Autotask zelf; de app herinnert en opent Autotask
+    return (
+      <div className="tg-balk">
+        <div className="m"><b>Week {nr}: {String(s.hours ?? 0).replace('.', ',')} uur geboekt</b>
+          <small>Klaar met je week? Dien je timesheet in <b>in Autotask</b> (Timesheets &gt; mijn timesheet van deze week &gt; Submit). {s.approver || 'De goedkeurder'} keurt hem daar goed; daarna kan de tijd geboekt worden (Approve &amp; Post).</small></div>
+        {s.autotaskUrl && <Btn s v="p" onClick={() => act('open.url', { url: s.autotaskUrl }, { nobusy: true, quiet: true })}>Autotask openen</Btn>}
+      </div>);
+  }
   const indienen = async () => {
     if (!await ask(`Week ${nr} indienen bij ${s.approver || 'de goedkeurder'}? Daarna kun je de tijd van die week niet meer wijzigen (tot je hem intrekt).`, 'Indienen')) return;
     const r = await act('tg.indienen', { week }, { msg: 'Week indienen...' });

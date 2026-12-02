@@ -3735,6 +3735,7 @@ def _lv_ophalen():
                       {'contractID': 801, 'serviceID': 7003, 'units': 2, 'companyId': 101, 'contract': 'Full Service - Bakkerij De Korenaar'},
                       ],
             'atCompanies': {101: 'Bakkerij De Korenaar B.V.', 102: 'Incassobureau Noord', 103: 'Tandartspraktijk Smit'},
+            'prices': {'bp': {'year': {'buy': 18.6, 'sell': 22.6}, 'month': {'buy': 22.3, 'sell': 27.1}}, 'bb': {'year': {'buy': 5.0, 'sell': 6.2}}},
             'contracts': {101: [{'id': 801, 'name': 'Full Service - Bakkerij De Korenaar', 'default': True, 'kind': 'full'}],
                           102: [{'id': 810, 'name': 'Time & Materials - Incassobureau Noord', 'default': True, 'kind': 'tm'}]}}
 

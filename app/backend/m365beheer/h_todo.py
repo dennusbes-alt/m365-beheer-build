@@ -17,6 +17,7 @@ import hmac
 import json
 import logging
 import secrets
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -171,12 +172,23 @@ def afsluiten(at, todo_id: int, notitie: str, wie: str) -> None:
         return
     regel = f"\n\nAfgehandeld {datetime.now():%d-%m-%Y %H:%M} door {wie}" + (f": {notitie}" if notitie else '.')
     body = {'id': int(todo_id), 'completedDate': _nu(), 'activityDescription': ((t.get('activityDescription') or '') + regel)[:32000]}
-    try:   # Autotask REST: To-Do's zijn een child van Companies (entiteit CompanyToDos)
-        at.req('PATCH', f"Companies/{t.get('companyID')}/ToDos", body)
+
+    def stuur(b_):
+        try:   # Autotask REST: To-Do's zijn een child van Companies (entiteit CompanyToDos)
+            at.req('PATCH', f"Companies/{t.get('companyID')}/ToDos", b_)
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            at.req('PATCH', 'CompanyToDos', b_)
+    try:
+        stuur(body)
     except ApiFout as e:
-        if e.status not in (404, 405):
+        # Autotask controleert de hele to-do: is de contactpersoon intussen gedeactiveerd of verwijderd, dan weigert hij elke wijziging
+        # ('Reference value on field: contactID of type: Contact does not exist or is invalid'). Dan de contactpersoon leegmaken.
+        if not (t.get('contactID') and re.search(r'contactid', str(e), re.I)):
             raise
-        at.req('PATCH', 'CompanyToDos', body)
+        log.info('To-do %s: contactpersoon %s ongeldig, leeggemaakt bij afhandelen', todo_id, t.get('contactID'))
+        stuur({**body, 'contactID': None, 'activityDescription': (body['activityDescription'] + ' (De contactpersoon bestaat niet meer in Autotask.)')[:32000]})
 
 
 def _sync(at) -> int:
