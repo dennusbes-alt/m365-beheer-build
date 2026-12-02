@@ -74,7 +74,7 @@ export function MeldingenKnop({ centrum, naar }) {
       {open && (
         <div className="card" style={{ position: 'fixed', right: 12, top: 58, width: 'min(420px, calc(100vw - 24px))', maxHeight: 'calc(100vh - 80px)', overflow: 'auto', zIndex: 60, padding: 10, background: '#fff', color: '#323841', boxShadow: '0 8px 28px rgba(0,0,0,.18)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 6px', gap: 8 }}><b style={{ fontSize: 15, color: 'var(--hd, #003f6b)' }}>Meldingen</b>
-            <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{n > 0 && <button className="linkknop" onClick={() => markeer(items.map((x) => x.id))}><Check size={12} /> Alles gelezen</button>}
+            <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{n > 0 && <button className="linkknop" onClick={() => { markeer(items.map((x) => x.id)); setOpen(false); setOud(false); }}><Check size={12} /> Alles gelezen</button>}
               <button className="linkknop" onClick={() => setOpen(false)} title="Sluiten"><X size={14} /></button></span></div>
           {!ongezien.length && !oud ? <div className="hint" style={{ margin: 4 }}>Geen nieuwe meldingen. Alles bij!</div> : (oud ? items : ongezien).map((x) => {
             const I = ICOON[x.kind] || BellRing;

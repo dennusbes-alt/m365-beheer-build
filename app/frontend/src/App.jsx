@@ -1,8 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Headset, CalendarCheck, Printer, FileKey2, Blocks,
-  ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
-  ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
-} from 'lucide-react';
+import { Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, Inbox } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -495,8 +492,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     <button className="topbtn bel" onClick={() => { setEerste('voorraad'); setFase('klanten'); }} title={`${meldingen.orders} product(en) te bestellen (bestellijst Voorraad)`}>
       <Package size={16} /><span className="sdq-teller">{meldingen.orders > 99 ? '99+' : meldingen.orders}</span></button>) : null;
   const belTickets = justdata && meldingen.nieuw > 0 ? (
-    <button className="topbtn bel" onClick={naarL1} title={`${meldingen.nieuw} nieuw(e) ticket(s) in de servicedesk nog niet opgepakt:\n${meldingen.tickets.slice(0, 6).map((t) => `${t.number} ${t.title}`).join('\n')}`}>
-      <Bell size={16} /><span className="sdq-teller">{meldingen.nieuw > 99 ? '99+' : meldingen.nieuw}</span></button>) : null;
+    <button className="topbtn queue-knop" onClick={naarL1} title={`${meldingen.nieuw} nieuw(e) ticket(s) in de servicedesk die nog niemand heeft opgepakt:\n${meldingen.tickets.slice(0, 6).map((t) => `${t.number} ${t.title}`).join('\n')}\n\nKlik om naar de servicedesk-queue te gaan.`}>
+      <Inbox size={16} /><b>{meldingen.nieuw > 99 ? '99+' : meldingen.nieuw}</b><span className="queue-tekst">nieuw in de queue</span></button>) : null;
   // Meldingencentrum: klik = naar het juiste onderdeel (servicedesk-tabblad, ticket of voorraad)
   // Melding aangeklikt: altijd precies naar het goede onderdeel. Hoort hij bij een ticket, dan opent dat ticket in het ticketvenster
   // (op de achtergrond Servicedesk > Mijn tickets); licenties naar Servicedesk > Licenties (met die aanvraag), to-do's naar To-do's,
