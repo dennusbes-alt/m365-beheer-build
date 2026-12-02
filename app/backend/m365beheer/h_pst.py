@@ -235,7 +235,7 @@ def pst_kies(c: Ctx, b: dict) -> dict:
     if not w:
         raise ApiFout('Kiezen kan hier niet; vul het pad van het PST-bestand in.')
     soort = getattr(getattr(webview, 'FileDialog', None), 'OPEN', None) or webview.OPEN_DIALOG
-    paden = w.create_file_dialog(soort, allow_multiple=True, file_types=('Outlook-gegevensbestand (*.pst)', 'Alle bestanden (*.*)')) or []
+    paden = w.create_file_dialog(soort, allow_multiple=True, file_types=('Outlook gegevensbestand (*.pst)', 'Alle bestanden (*.*)')) or []
     return {'files': [{'path': p, 'name': os.path.basename(p), 'size': os.path.getsize(p)} for p in paden if os.path.isfile(p)]}
 
 
