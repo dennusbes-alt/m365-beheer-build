@@ -174,7 +174,7 @@ def bereken(m: dict, cfg: dict) -> dict:
     def regel(sleutel, naam, aantal, prijs, eenheid, **extra):
         if aantal and prijs:
             regels.append({'key': sleutel, 'name': naam, 'qty': aantal, 'price': round(float(prijs), 2), 'unit': eenheid,
-                           'amount': round(float(prijs) * aantal, 2), **extra})
+                           'amount': round(float(prijs) * aantal, 2), **extra})   # extra period='year': jaarprijs (jaar-jaar), telt niet in het maandbedrag
     if not pakket:
         niveau = 'geen'
     org = m['base']['small'] / 3 * n if klein else m['base'][st]
@@ -202,10 +202,11 @@ def bereken(m: dict, cfg: dict) -> dict:
         regel(f'lic.{k}.year', f"{lic['name']} (jaarcommitment)", int(sel.get('yearly') or 0), lic['yearly']['perMonth'], 'licentie')
         regel(f'lic.{k}.flex', f"{lic['name']} (maandelijks opzegbaar)", int(sel.get('flexible') or 0), lic['flexible']['perMonth'], 'licentie')
         if lic.get('upfront'):   # jaarcontract, jaarlijks vooraf betaald (alleen met Pax8-prijzen)
-            regel(f'lic.{k}.upfront', f"{lic['name']} (jaarcommitment, jaarlijks vooraf)", int(sel.get('upfront') or 0), lic['upfront']['perMonth'], 'licentie')
+            regel(f'lic.{k}.upfront', f"{lic['name']} (jaarcommitment, jaarlijks vooraf)", int(sel.get('upfront') or 0), lic['upfront']['perYear'], 'licentie', period='year')
     for x in cfg.get('pax8') or []:   # licenties = de Pax8-diensten in Autotask (product + termijn), elk een eigen service op het contract
         try:
-            regel(f"lic.px.{int(x['serviceId'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'licentie', serviceId=int(x['serviceId']))
+            regel(f"lic.px.{int(x['serviceId'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'licentie', serviceId=int(x['serviceId']),
+                  **({'period': 'year'} if x.get('term') == 'yearUpfront' else {}))
         except (KeyError, TypeError, ValueError):
             continue
     for x in cfg.get('services') or []:   # losse diensten uit Autotask (bijv. back-up, firewallbeheer), aantal x prijs
@@ -215,7 +216,8 @@ def bereken(m: dict, cfg: dict) -> dict:
             continue
     per_gebr = float(m['setupCosts'][niveau]) if pakket else 0.0
     setup = round(per_gebr * n + dmarc_setup, 2)
-    return {'lines': regels, 'monthly': round(sum(r['amount'] for r in regels), 2), 'setup': setup, 'setupPerUser': per_gebr,
+    return {'lines': regels, 'monthly': round(sum(r['amount'] for r in regels if r.get('period') != 'year'), 2),
+            'yearly': round(sum(r['amount'] for r in regels if r.get('period') == 'year'), 2), 'setup': setup, 'setupPerUser': per_gebr,
             'dmarcSetup': dmarc_setup, 'tier': st, 'countedUsers': teller, 'level': niveau, 'levelName': NIVEAUS.get(niveau, 'Geen pakket'),
             'bundle': BUNDEL.get(niveau) if pakket else None, 'pakket': pakket}
 
@@ -226,7 +228,7 @@ def sa_prijzen(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     m, bron = model(bool(b.get('fresh')))
     return {'source': bron, 'site': f'{SITE}/offerte', 'levels': NIVEAUS, 'included': INBEGREPEN,
-            'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth'], 'upfront': (v.get('upfront') or {}).get('perMonth'), 'pax8': v.get('pax8')} for k, v in m['m365Licenses'].items()},
+            'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth'], 'upfront': (v.get('upfront') or {}).get('perYear'), 'pax8': v.get('pax8')} for k, v in m['m365Licenses'].items()},
             'calc': _met_kaseya(bereken(m, b.get('cfg') or {}), b.get('cfg') or {})}
 
 
@@ -288,7 +290,7 @@ def _dienst(at, regel: dict, cache: dict) -> int:
         cache[naam] = r[0]['id']
         return r[0]['id']
     from .h_contracten import _label
-    periode = _label(at, 'Services', 'periodType', r'month|maand')
+    periode = (_label(at, 'Services', 'periodType', r'year|annual|jaar') if regel.get('period') == 'year' else None) or _label(at, 'Services', 'periodType', r'month|maand')
     code = _werksoort(at)
     body = {'name': naam, 'description': f"Aangemaakt door Microsoft 365 beheer (offertemodel), per {regel['unit']}", 'unitPrice': regel['price'], 'unitCost': 0,
             'periodType': periode, 'isActive': True, 'billingCodeID': code}
@@ -486,7 +488,7 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     if calc['pakket']:
         if not pakketregels:
             raise ApiFout('Er staat geen pakket in het contract.')
-        oms = (f"{calc['bundle']}, {n} gebruiker(s). Samengesteld volgens {SITE}/offerte (prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}, "
+        oms = (f"{calc['bundle']}, {n} gebruiker(s). Samengesteld volgens {SITE}/offerte (prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}{(' + per jaar vooraf € ' + format(calc['yearly'], '.2f')) if calc.get('yearly') else ''}, "
                f"setup € {calc['setup']:.2f}.")
         naam = eigen_naam or f'Full Service - {klant}'.strip(' -')
         cid = _contract(at, company, naam, 'full', start, maanden, std, calc['setup'], oms)
@@ -519,7 +521,7 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
         tarieven_op_contract(at, tm, fouten)
         if losse:
             cid = _contract(at, company, f'Diensten - {klant}'.strip(' -'), 'full', start, maanden, False, calc['setup'],
-                            f"Losse diensten: {', '.join(r['name'] for r in losse)}. Maandbedrag € {calc['monthly']:.2f}.")
+                            f"Losse diensten: {', '.join(r['name'] for r in losse)}. Maandbedrag € {calc['monthly']:.2f}{(' + per jaar vooraf € ' + format(calc['yearly'], '.2f')) if calc.get('yearly') else ''}.")
             gemaakt.append({'id': cid, 'name': f'Diensten - {klant}', 'kind': 'services'})
             _diensten_op_contract(at, cid, losse, start, fouten, cache)
     from .h_contracten import enig_standaard

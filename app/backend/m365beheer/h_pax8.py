@@ -314,6 +314,26 @@ def prijzen(pid: str, vers: bool = False) -> dict:
     return uit
 
 
+def per_jaar(term: str) -> bool:
+    """Jaar-jaar (jaarcontract, jaarlijks vooraf) wordt per jaar gefactureerd: in Autotask een jaarprijs en periode 'Yearly' (keuze Justdata)."""
+    return term == 'yearUpfront'
+
+
+def _verkoop_jaar(pr: dict, inst: dict) -> float | None:
+    if inst.get('verkoop') == 'marge' and pr.get('buy') is not None:
+        return round(float(pr['buy']) * (1 + float(inst.get('marge') or 0) / 100), 2)
+    return None if pr.get('sell') is None else round(float(pr['sell']), 2)
+
+
+def at_prijzen(pr: dict, term: str, inst: dict) -> tuple:
+    """(inkoop, verkoop) zoals ze op de Autotask-dienst horen: per jaar bij jaar-jaar, anders per maand."""
+    if not pr:
+        return None, None
+    if per_jaar(term):
+        return (None if pr.get('buy') is None else round(float(pr['buy']), 2)), _verkoop_jaar(pr, inst)
+    return (None if pr.get('buyMonth') is None else round(float(pr['buyMonth']), 2)), _verkoop(pr, inst)
+
+
 def _verkoop(pr: dict, inst: dict) -> float | None:
     if inst.get('verkoop') == 'marge' and pr.get('buyMonth') is not None:
         return round(float(pr['buyMonth']) * (1 + float(inst.get('marge') or 0) / 100), 2)
@@ -470,15 +490,15 @@ def px_licenties(c: Ctx, b: dict) -> dict:
             if t not in pr and not p['qty'].get(t) and not gekoppeld.get((p['id'], t)):
                 continue
             x = pr.get(t) or {}
-            inkoop = None if x.get('buyMonth') is None else round(float(x['buyMonth']), 2)
-            verkoop = _verkoop(x, inst) if x else None
+            inkoop, verkoop = at_prijzen(x, t, inst)   # jaar-jaar: per jaar (zo staat het ook in Autotask)
             sids = gekoppeld.get((p['id'], t), [])
             dienst = per_id.get(sids[0]) if sids else None
             voorstel = None if dienst else _dienst_voorstel(p['name'], t, diensten, bezet)
             verschil = bool(dienst and x) and ((inkoop is not None and abs(float(dienst.get('unitCost') or 0) - inkoop) > 0.005)
                                                 or (verkoop is not None and abs(float(dienst.get('unitPrice') or 0) - verkoop) > 0.005))
             rijen.append({'term': t, 'label': TERMEN[t], 'short': KORT[t], 'found': bool(x), 'buy': inkoop, 'sell': verkoop,
-                          'buyYear': x.get('buy') if t == 'yearUpfront' else None, 'sellYear': x.get('sell') if t == 'yearUpfront' else None,
+                          'perYear': per_jaar(t), 'buyMonth': None if x.get('buyMonth') is None else round(float(x['buyMonth']), 2),
+                          'sellMonth': _verkoop(x, inst) if x else None,
                           'qty': p['qty'].get(t, 0), 'customers': len(p['klanten'].get(t, set())),
                           'service': {'id': dienst['id'], 'name': dienst.get('name') or '', 'cost': dienst.get('unitCost'), 'price': dienst.get('unitPrice')} if dienst else None,
                           'suggest': {'id': voorstel['id'], 'name': voorstel.get('name') or ''} if voorstel else None, 'differs': verschil})
@@ -515,11 +535,11 @@ def dienst_aanmaken(at, product_id: str, product_naam: str, term: str) -> dict:
     naam = f"{str(b.get('productName') or '').strip()} ({KORT[term]})"[:150]
     pr = prijzen(str(b['productId'])).get(term) or {}
     k0 = _koppeling()
-    verkoop = _verkoop(pr, k0['settings']) if pr else 0
-    sid = _dienst(at, {'name': naam, 'price': verkoop or 0, 'unit': 'licentie'}, {})
-    if pr.get('buyMonth') is not None:
+    inkoop, verkoop = at_prijzen(pr, term, k0['settings'])
+    sid = _dienst(at, {'name': naam, 'price': verkoop or 0, 'unit': 'licentie', 'period': 'year' if per_jaar(term) else 'month'}, {})
+    if inkoop is not None:
         try:
-            at.req('PATCH', 'Services', {'id': sid, 'unitCost': round(float(pr['buyMonth']), 2), **({'unitPrice': verkoop} if verkoop else {})})
+            at.req('PATCH', 'Services', {'id': sid, 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop else {})})
         except ApiFout as e:
             log.info('Inkoop nieuwe dienst %s: %s', naam, e)
     with _lock:
@@ -614,7 +634,7 @@ def keuzes(at) -> list[dict]:
             continue
         per.setdefault(m['productId'], {'productId': m['productId'], 'name': m.get('productName') or '', 'terms': []})['terms'].append(
             {'term': m['term'], 'label': TERMEN.get(m['term'], m['term']), 'short': KORT.get(m['term'], m['term']), 'serviceId': d['id'],
-             'serviceName': d.get('name') or '', 'sell': d.get('unitPrice'), 'buy': d.get('unitCost')})
+             'serviceName': d.get('name') or '', 'sell': d.get('unitPrice'), 'buy': d.get('unitCost'), 'perYear': per_jaar(m['term'])})
     volgorde = {'month': 0, 'year': 1, 'yearUpfront': 2}
     for p in per.values():
         p['terms'].sort(key=lambda t: volgorde.get(t['term'], 9))
@@ -703,7 +723,9 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
     doel = {sid: m for sid, m in k['services'].items() if not ids or int(sid) in {int(i) for i in ids}}
     if not doel:
         return {'services': 0, 'contracts': 0, 'errors': []}
-    srv = {str(s['id']): s for s in at.query('Services', [{'op': 'in', 'field': 'id', 'value': [int(i) for i in doel][:500]}], ['id', 'name', 'unitCost', 'unitPrice'], 500)}
+    srv = {str(s['id']): s for s in at.query('Services', [{'op': 'in', 'field': 'id', 'value': [int(i) for i in doel][:500]}], ['id', 'name', 'unitCost', 'unitPrice', 'periodType'], 500)}
+    from .h_contracten import _label
+    jaarlijks = _label(at, 'Services', 'periodType', r'year|annual|jaar')
     fouten, n_srv, n_con = [], 0, 0
     nieuw: dict = {}
     for sid, m in doel.items():
@@ -715,15 +737,24 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
         if not pr:
             fouten.append(f"{m.get('productName')}: geen Pax8-prijs voor {TERMEN.get(m['term'], m['term'])}")
             continue
-        inkoop = round(float(pr.get('buyMonth') or 0), 2)
-        verkoop = _verkoop(pr, inst)
+        inkoop, verkoop = at_prijzen(pr, m['term'], inst)   # jaar-jaar: jaarprijs
+        inkoop = inkoop or 0
         nieuw[int(sid)] = verkoop
         s = srv.get(sid) or {}
-        if abs(float(s.get('unitCost') or 0) - inkoop) > 0.005 or (verkoop is not None and abs(float(s.get('unitPrice') or 0) - verkoop) > 0.005):
+        periode = {'periodType': jaarlijks} if per_jaar(m['term']) and jaarlijks is not None and str(s.get('periodType')) != str(jaarlijks) else {}
+        if periode or abs(float(s.get('unitCost') or 0) - inkoop) > 0.005 or (verkoop is not None and abs(float(s.get('unitPrice') or 0) - verkoop) > 0.005):
             try:
-                at.req('PATCH', 'Services', {'id': int(sid), 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop is not None else {})})
+                at.req('PATCH', 'Services', {'id': int(sid), 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop is not None else {}), **periode})
                 n_srv += 1
             except ApiFout as e:
+                if periode:   # periode mag Autotask soms niet meer wijzigen: dan in elk geval de jaarprijs
+                    try:
+                        at.req('PATCH', 'Services', {'id': int(sid), 'unitCost': inkoop, **({'unitPrice': verkoop} if verkoop is not None else {})})
+                        n_srv += 1
+                        fouten.append(f"{s.get('name') or sid}: jaarprijs gezet, maar de periode (Yearly) kon niet worden aangepast: {str(e)[:80]}")
+                        continue
+                    except ApiFout as e2:
+                        e = e2
                 fouten.append(f"{s.get('name') or sid}: {str(e)[:100]}")
     if contracten and nieuw:
         from .h_contracten import _actief
@@ -745,7 +776,8 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
                 n_con += 1
             except ApiFout as e:
                 fouten.append(f"contract {x['contractID']}: {str(e)[:100]}")
-    GEDEELD.schrijf_raw('pax8-sync', datetime.now().strftime('%d-%m-%Y %H:%M'))
+    if not ids:   # alleen een volledige update telt als de dagelijkse Pax8-sync (de jaar-jaar-controle werkt een deel bij)
+        GEDEELD.schrijf_raw('pax8-sync', datetime.now().strftime('%d-%m-%Y %H:%M'))
     log.info('Pax8 prijzen bijgewerkt: %d dienst(en), %d contractregel(s), %d fout(en)', n_srv, n_con, len(fouten))
     return {'services': n_srv, 'contracts': n_con, 'errors': fouten[:30]}
 
@@ -766,6 +798,18 @@ def auto_bijwerken() -> None:
     if not _sleutels() or A._sleutel() is None:
         return
     k = _koppeling()
+    jaar = [int(s) for s, m in k['services'].items() if per_jaar(m.get('term'))]
+    vandaag = datetime.now().strftime('%d-%m-%Y')
+    if jaar and (GEDEELD.lees_raw('pax8-jaarprijs', 600) or '')[:10] != vandaag:
+        # Elke dag (v2.93.1): jaar-jaar-diensten horen met een jaarprijs en periode Yearly in Autotask, en de prijs op ALLE lopende
+        # contracten (ook als 'contracten bijwerken' uit staat). Zo worden ook contracten rechtgezet die eerder (of door een oudere
+        # app-versie van een collega) met de maandprijs zijn aangemaakt of gesynchroniseerd. Alleen verschillen worden aangepast.
+        try:
+            r = bijwerken(A._at(), True, jaar)
+            GEDEELD.schrijf_raw('pax8-jaarprijs', datetime.now().strftime('%d-%m-%Y %H:%M'))
+            log.info('Pax8 jaar-jaar naar jaarprijs: %s', r)
+        except Exception as e:  # noqa: BLE001 - volgende keer opnieuw
+            log.info('Pax8 jaar-jaar naar jaarprijs: %s', e)
     if not k['settings'].get('autoServices'):
         return
     laatst = GEDEELD.lees_raw('pax8-sync', 600) or ''
@@ -956,7 +1000,7 @@ def voor_diensten(service_ids: list[int], pax8_company: str | None = None) -> di
         except ApiFout:
             pr = {}
         uit[int(sid)] = {'productId': m['productId'], 'productName': m.get('productName'), 'term': m['term'], 'termLabel': TERMEN.get(m['term'], m['term']), 'short': KORT.get(m['term'], m['term']),
-                         'buy': None if pr.get('buyMonth') is None else round(float(pr['buyMonth']), 2), 'sell': _verkoop(pr, inst) if pr else None,
+                         'buy': at_prijzen(pr, m['term'], inst)[0], 'sell': at_prijzen(pr, m['term'], inst)[1], 'perYear': per_jaar(m['term']),
                          'pax8Qty': sum(s['qty'] for s in subs if s['productId'] == m['productId'] and s['term'] == m['term']) if subs else None}
     return uit
 
@@ -988,9 +1032,9 @@ def licentieprijzen(m: dict) -> dict:
                 lic['yearly']['perYear'] = round(lic['yearly']['perMonth'] * 12, 2)
             if pr.get('month') and _verkoop(pr['month'], inst) is not None:
                 lic['flexible']['perMonth'] = _verkoop(pr['month'], inst)
-            if pr.get('yearUpfront') and _verkoop(pr['yearUpfront'], inst) is not None:   # jaarcontract, jaarlijks vooraf betaald (goedkoopst)
-                pm = _verkoop(pr['yearUpfront'], inst)
-                lic['upfront'] = {'perMonth': pm, 'perYear': round(pm * 12, 2)}
+            if pr.get('yearUpfront') and _verkoop_jaar(pr['yearUpfront'], inst) is not None:   # jaarcontract, jaarlijks vooraf betaald (goedkoopst)
+                pj = _verkoop_jaar(pr['yearUpfront'], inst)
+                lic['upfront'] = {'perYear': pj, 'perMonth': round(pj / 12, 2)}
             lic['pax8'] = p['name']
         return uit
     except Exception as e:  # noqa: BLE001 - prijzen van Pax8 zijn een aanvulling

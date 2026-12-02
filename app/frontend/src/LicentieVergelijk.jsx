@@ -91,7 +91,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
         </div>
         <div className="lv-tabel-wrap"><table className="lv-tabel">
           <thead><tr><th>Licentie</th><th>Termijn</th><th className="r">Pax8</th><th className="r">Microsoft<br /><small>ingekocht / in gebruik</small></th><th>Gebruik in Microsoft</th>
-            <th className="r">Autotask<br /><small>(de app)</small></th><th className="r">Inkoop<br /><small>p/m</small></th><th>Verschil</th><th>Goed aantal</th></tr></thead>
+            <th className="r">Autotask<br /><small>(de app)</small></th><th className="r">Inkoop<br /><small>p/m (jaar-jaar omgerekend)</small></th><th>Verschil</th><th>Goed aantal</th></tr></thead>
           <tbody>{k.products.map((p) => {
             const rijen = p.terms.length ? p.terms : [{ term: '-', short: '-', pax8: 0, at: 0, none: true }];
             return (
@@ -112,7 +112,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
                       <small>{p.ms.active || 0} actief{p.ms.inactive ? ` · ${p.ms.inactive} 30-90 d stil` : ''}{p.ms.unused ? ` · ${p.ms.unused} >90 d stil` : ''}{p.ms.disabled ? ` · ${p.ms.disabled} uitgeschakeld` : ''}{p.ms.free ? ` · ${p.ms.free} vrij` : ''}</small>
                       <Wie who={p.ms.who} /></> : null}</td>}
                     <td className={`r${verschilAt ? ' rood' : ''}`}><b>{t.none ? '-' : t.at}</b></td>
-                    {i === 0 && <td rowSpan={rijen.length} className="r">{p.cost ? eur(p.cost) : '-'}{p.wasteCost ? <div className="hint" style={{ margin: 0, color: 'var(--or)' }}>{eur(p.wasteCost)} ongebruikt</div> : null}</td>}
+                    {i === 0 && <td rowSpan={rijen.length} className="r">{p.cost ? eur(p.cost) : '-'}{p.costYear ? <div className="hint" style={{ margin: 0 }}>waarvan jaar-jaar: {eur(p.costYear)} per jaar</div> : null}{p.wasteCost ? <div className="hint" style={{ margin: 0, color: 'var(--or)' }}>{eur(p.wasteCost)} ongebruikt</div> : null}</td>}
                     {i === 0 && <td rowSpan={rijen.length}>{p.issues.length ? p.issues.map((x, j) => <div key={j} className="lv-issue"><Chip k={SOORT[x.kind]?.[1] || 'mu'}>{SOORT[x.kind]?.[0] || x.kind}</Chip> {x.text}</div>)
                       : <Chip k="g"><CheckCircle2 size={11} /> gelijk</Chip>}</td>}
                     <td>{t.none || !p.pax8Product ? <span className="hint" style={{ margin: 0 }}>{p.pax8Product ? '' : 'eerst in Pax8 bestellen'}</span> : <div className="lv-doel">

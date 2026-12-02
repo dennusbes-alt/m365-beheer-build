@@ -70,7 +70,8 @@ def _ophalen() -> dict:
     def prijs(pid):
         try:
             pr = P.prijzen(str(pid))
-            return pid, {t: {'buy': (v or {}).get('buyMonth'), 'sell': P._verkoop(v, inst) if v else None} for t, v in pr.items()}
+            return pid, {t: {'buy': (v or {}).get('buyMonth'), 'sell': P._verkoop(v, inst) if v else None,   # per maand (jaar-jaar omgerekend, voor de maandtotalen)
+                             'buyYear': (v or {}).get('buy') if P.per_jaar(t) else None} for t, v in pr.items()}
         except Exception as e:  # noqa: BLE001 - prijzen zijn een aanvulling
             log.info('Pax8-prijs %s: %s', pid, str(e)[:120])
             return pid, {}
@@ -264,6 +265,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
             pr = (d.get('prices') or {}).get(p['key'][2:]) or {}
             kost = round(sum(n * float((pr.get(t) or {}).get('buy') or 0) for t, n in p['pax8'].items()), 2)
             verkoop = round(sum(n * float((pr.get(t) or {}).get('sell') or 0) for t, n in p['pax8'].items()), 2)
+            kost_jaar = round(sum(n * float((pr.get(t) or {}).get('buyYear') or 0) for t, n in p['pax8'].items() if t == 'yearUpfront'), 2)   # jaar-jaar: per jaar vooraf
             ms_ = p['ms'] or {}
             # betaald in Pax8, maar niet (echt) gebruikt in Microsoft: vrij + uitgeschakelde gebruikers + 90 dagen niet aangemeld
             verspild = min(p['pax8Total'], int(ms_.get('free', 0)) + int(ms_.get('disabled', 0)) + int(ms_.get('unused', 0))) if ms_ and p['pax8Total'] else 0
@@ -284,7 +286,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
             echt = [v for v in verschil if v['kind'] not in ('vrij', 'ongebruikt', 'verlenging', 'proef')]
             rijen.append({**{x: p[x] for x in ('key', 'name', 'pax8Total', 'atTotal', 'ms')}, 'terms': regels, 'issues': verschil, 'ok': not echt,
                           'pax8Product': p['key'][2:] if p['key'].startswith('p:') else None, 'cost': kost, 'sell': verkoop, 'waste': verspild,
-                          'wasteCost': round(verspild * per_stuk, 2), 'renewDays': dagen if jaar else None, 'renew': verlengt})
+                          'wasteCost': round(verspild * per_stuk, 2), 'renewDays': dagen if jaar else None, 'renew': verlengt, 'costYear': kost_jaar})
         rijen.sort(key=lambda r: (r['ok'], r['name'].lower()))
         if not rijen:
             continue

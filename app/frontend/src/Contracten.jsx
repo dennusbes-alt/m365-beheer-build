@@ -267,7 +267,7 @@ function Pax8Licenties({ px, cfg, onChange }) {
   const [kies, setKies] = useState('');
   const regels = cfg.pax8 || [];
   const product = (r) => px.products.find((x) => x.productId === r.productId) || px.products.find((x) => x.terms.some((t) => t.serviceId === r.serviceId));
-  const regel = (prod, t, qty) => ({ serviceId: t.serviceId, productId: prod.productId, term: t.term, qty, price: t.sell || 0, name: `${prod.name} (${t.short})` });
+  const regel = (prod, t, qty) => ({ serviceId: t.serviceId, productId: prod.productId, term: t.term, qty, price: t.sell || 0, name: `${prod.name} (${t.short})`, perYear: !!t.perYear });
   const zetRegels = (n) => onChange({ ...cfg, pax8: n });
   const toevoegen = (pid) => {
     const prod = px.products.find((x) => x.productId === pid);
@@ -276,11 +276,12 @@ function Pax8Licenties({ px, cfg, onChange }) {
     zetRegels([...regels, regel(prod, t, 1)]);
     setKies('');
   };
-  const totaal = regels.reduce((t, r) => t + (Number(r.price) || 0) * (r.qty || 0), 0);
+  const totaal = regels.filter((r) => r.term !== 'yearUpfront').reduce((t, r) => t + (Number(r.price) || 0) * (r.qty || 0), 0);
+  const perJaar = regels.filter((r) => r.term === 'yearUpfront').reduce((t, r) => t + (Number(r.price) || 0) * (r.qty || 0), 0);
   return (
     <>
       <div className="hint" style={{ marginTop: 0 }}>Kies de licentie en daarna de termijn: <b>maand-maand</b> = maandelijks opzegbaar, <b>maand-jaar</b> = jaarcontract per maand betaald,
-        <b> jaar-jaar</b> = jaarcontract per jaar vooraf. Prijzen per maand, uit Pax8.</div>
+        <b> jaar-jaar</b> = jaarcontract per jaar vooraf (prijs per jaar). Prijzen uit Pax8.</div>
       {regels.length > 0 && <div style={{ display: 'grid', gap: 8, margin: '6px 0 8px' }}>
         {regels.map((r, i) => {
           const prod = product(r);
@@ -290,23 +291,24 @@ function Pax8Licenties({ px, cfg, onChange }) {
                 <b style={{ flex: '1 1 220px', minWidth: 0 }}>{prod ? prod.name : r.name}</b>
                 <span style={{ flex: 'none' }}>Aantal <input type="number" min={1} value={r.qty} style={{ width: 70 }}
                   onChange={(e) => zetRegels(regels.map((y, j) => (j === i ? { ...y, qty: Math.max(1, parseInt(e.target.value, 10) || 1) } : y)))} /></span>
-                <span style={{ flex: 'none', minWidth: 90, textAlign: 'right' }}><b>{eur((Number(r.price) || 0) * r.qty)}</b> p/m</span>
+                <span style={{ flex: 'none', minWidth: 90, textAlign: 'right' }}><b>{eur((Number(r.price) || 0) * r.qty)}</b> {r.term === 'yearUpfront' ? 'per jaar' : 'p/m'}</span>
                 <button className="linkknop" style={{ flex: 'none' }} onClick={() => zetRegels(regels.filter((_, j) => j !== i))}>weg</button>
               </div>
               {prod && <div className="btns" style={{ margin: '6px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Termijn:</span>
                 {['month', 'year', 'yearUpfront'].map((term) => {
                   const t = prod.terms.find((y) => y.term === term);
                   return t ? <button key={term} type="button" className={`btn s${r.serviceId === t.serviceId ? ' p' : ''}`}
-                    onClick={() => zetRegels(regels.map((y, j) => (j === i ? regel(prod, t, y.qty) : y)))}>{t.short} · {eur(t.sell)}</button> : null;
+                    onClick={() => zetRegels(regels.map((y, j) => (j === i ? regel(prod, t, y.qty) : y)))}>{t.short} · {eur(t.sell)}{t.perYear ? ' per jaar' : ' p/m'}</button> : null;
                 })}</div>}
             </div>);
         })}
-        <div className="hint" style={{ margin: 0, textAlign: 'right' }}>Licenties samen <b>{eur(totaal)}</b> per maand</div>
+        <div className="hint" style={{ margin: 0, textAlign: 'right' }}>Licenties samen <b>{eur(totaal)}</b> per maand{perJaar ? <> + <b>{eur(perJaar)}</b> per jaar (jaar-jaar, jaarlijks vooraf)</> : null}</div>
       </div>}
       <select value={kies} onChange={(e) => toevoegen(e.target.value)} style={{ maxWidth: 520 }}>
         <option value="">{regels.length ? '+ Nog een licentie toevoegen...' : '+ Licentie toevoegen...'}</option>
         {px.products.map((x) => { const pr = x.terms.map((t) => Number(t.sell)).filter((n) => n > 0);
-          return <option key={x.productId} value={x.productId}>{x.name}{pr.length ? ` · vanaf ${eur(Math.min(...pr))} p/m` : ''}</option>; })}
+          const pm = x.terms.map((t) => Number(t.sell) / (t.perYear ? 12 : 1)).filter((n) => n > 0);
+          return <option key={x.productId} value={x.productId}>{x.name}{pm.length ? ` · vanaf ${eur(Math.min(...pm))} p/m` : pr.length ? '' : ''}</option>; })}
       </select>
     </>);
 }
@@ -364,7 +366,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
         {pax8Lic ? <Pax8Licenties px={px} cfg={cfg} onChange={onChange} /> : <>
         {Object.values(p.licenses).some((l) => l.pax8) && <div className="hint" style={{ marginTop: 0 }}>Prijzen van Pax8 (actueel). Jaar vooraf = jaarcontract, jaarlijks vooruit betaald: de goedkoopste.</div>}
         <table className="sm-lic"><thead><tr><th>Licentie</th><th style={{ textAlign: 'right' }}>Jaar, maandelijks (p/m)</th><th>Aantal</th>
-          {Object.values(p.licenses).some((l) => l.upfront) && <><th style={{ textAlign: 'right' }}>Jaar vooraf (p/m)</th><th>Aantal</th></>}
+          {Object.values(p.licenses).some((l) => l.upfront) && <><th style={{ textAlign: 'right' }}>Jaar vooraf (per jaar)</th><th>Aantal</th></>}
           <th style={{ textAlign: 'right' }}>Maand (p/m)</th><th>Aantal</th></tr></thead>
           <tbody>{Object.entries(p.licenses).map(([k, l]) => (
             <tr key={k}><td>{l.name}</td><td style={{ textAlign: 'right' }}>{eur(l.year)}</td>
@@ -399,11 +401,12 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
             {pakketR.filter((l) => l.key.startsWith('svc.')).map((l) => <div key={l.key} className="sm-regel"><span>{l.qty}x {l.name} ({eur(l.price)})</span><b>{eur(l.amount)}</b></div>)}
             {pakketR.length > 0 && <div className="sm-regel sub"><span>Subtotaal {pakket ? 'pakket' : 'diensten'}</span><b>{eur(som(pakketR))}</b></div>}
             <div className="sm-kop" style={{ marginTop: 8 }}>Licenties (los)</div>
-            {prod.length ? prod.map((l) => <div key={l.key} className="sm-regel"><span>{l.qty}x {l.name} ({eur(l.price)})</span><b>{eur(l.amount)}</b></div>) : <div className="hint" style={{ margin: 0 }}>Geen licenties gekozen</div>}
-            {prod.length > 0 && <div className="sm-regel sub"><span>Subtotaal producten</span><b>{eur(som(prod))}</b></div>}
+            {prod.length ? prod.map((l) => <div key={l.key} className="sm-regel"><span>{l.qty}x {l.name} ({eur(l.price)}{l.period === 'year' ? ' per jaar' : ''})</span><b>{eur(l.amount)}{l.period === 'year' ? ' /jaar' : ''}</b></div>) : <div className="hint" style={{ margin: 0 }}>Geen licenties gekozen</div>}
+            {prod.some((l) => l.period !== 'year') && <div className="sm-regel sub"><span>Subtotaal producten per maand</span><b>{eur(som(prod.filter((l) => l.period !== 'year')))}</b></div>}
           </>;
         })()}
         <div className="sm-totaal"><span>Totaal per maand</span><b>{eur(c.monthly)}</b></div>
+        {c.yearly > 0 && <div className="sm-totaal" style={{ marginTop: 4 }}><span>Per jaar vooraf (jaar-jaar-licenties)</span><b>{eur(c.yearly)}</b></div>}
         {pakket && c.kaseya && <div className="card" style={{ padding: '6px 10px', margin: '6px 0', background: 'var(--bg)' }}>
           <div className="hint" style={{ margin: 0 }}><b>Intern (niet op de offerte):</b> Kaseya-inkoop in dit pakket {eur(c.kaseya.total)} p/m{c.kaseya.lines.length ? ` (${c.kaseya.lines.map((l) => `${l.qty}x ${l.name}`).join(', ')})` : ''} · marge op het pakket <b>{eur(c.kaseya.margin)}</b> p/m
             {c.kaseya.missing.length > 0 && <> · nog geen inkoopprijs: {c.kaseya.missing.join(', ')} (Instellingen &gt; Kaseya-producten)</>}</div></div>}

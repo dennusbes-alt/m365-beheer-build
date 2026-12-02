@@ -191,7 +191,7 @@ export function LicentieKeuze({ value, onChange, autoFocus }) {
       {p && <div className="seg" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
         {p.terms.map((t) => <button key={t.term} type="button" className={`btn s${value.term === t.term ? ' p' : ''}`}
           onClick={() => onChange({ ...value, serviceId: t.serviceId, term: t.term, termLabel: t.short })} title={t.serviceName}>
-          {t.short}{t.sell != null ? ` · ${eur(t.sell)} p/m` : ''}</button>)}
+          {t.short}{t.sell != null ? ` · ${eur(t.sell)} ${t.perYear ? 'per jaar' : 'p/m'}` : ''}</button>)}
       </div>}
       {p && <div className="hint" style={{ margin: '3px 0 0' }}>{(p.terms.find((t) => t.term === value.term) || {}).label || ''}. Maand-maand = maandelijks opzegbaar; maand-jaar = jaarcontract, per maand betaald; jaar-jaar = jaarcontract, per jaar vooraf.</div>}
     </div>);
@@ -378,7 +378,7 @@ function Afronden({ x, close }) {
   const vind = (id) => [...opS, ...alleS].find((y) => String(y.id) === String(id));
   const gekozenB = [...opB, ...alleB].find((y) => String(y.id) === String(pakket));
   const kaseyaExtra = nieuwTm ? [] : (o.extraOptions || []).filter((y) => y.kind === 'service');
-  const prijs = (y) => (y ? Number(y.price ?? y.pax8?.sell ?? 0) : 0);
+  const prijs = (y) => (y ? Number(y.price ?? y.pax8?.sell ?? 0) / (y.pax8?.perYear ? 12 : 1) : 0);   // per maand (jaar-jaar omgerekend)
   const items = [
     ...(pakket ? [{ kind: 'bundle', itemId: +pakket, qty: parseInt(pQty, 10) || 0, name: gekozenB?.name, price: prijs(gekozenB) }] : []),
     ...lics.filter((l) => l.dienst).map((l) => (l.dienst === 'nieuw'
@@ -395,7 +395,7 @@ function Afronden({ x, close }) {
     .map((g) => ({ ...g, terms: g.terms.map((t) => ({ ...t, op: opS.find((y) => y.id === t.id) })) }));
   const inGroep = new Set(groepen.flatMap((g) => g.terms.map((t) => t.id)));
   const groepOp = groepen.filter((g) => g.terms.some((t) => t.op)), groepRest = groepen.filter((g) => !g.terms.some((t) => t.op));
-  const vanaf = (g) => { const p = g.terms.map((t) => Number(t.price ?? t.pax8?.sell)).filter((n) => n > 0); return p.length ? ` · vanaf € ${Math.min(...p).toFixed(2)} p/m` : ''; };
+  const vanaf = (g) => { const p = g.terms.map((t) => (t.pax8?.perYear ? Number(t.price ?? t.pax8?.sell) / 12 : Number(t.price ?? t.pax8?.sell))).filter((n) => n > 0); return p.length ? ` · vanaf € ${Math.min(...p).toFixed(2)} p/m` : ''; };
   const dienstOpties = (
     <>
       {(groepOp.length > 0 || opS.some((y) => !inGroep.has(y.id))) && <optgroup label="Staat al op dit contract">
@@ -448,9 +448,9 @@ function Afronden({ x, close }) {
           </div>
           {gr && <div className="btns" style={{ margin: '5px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Termijn:</span>
             {gr.terms.map((t) => <button key={t.id} type="button" className={`btn s${String(t.id) === String(l.dienst) ? ' p' : ''}`} onClick={() => zetLic(i, { dienst: String(t.id) })}
-              title={t.name}>{t.short}{Number(t.price ?? t.pax8?.sell) ? ` · € ${Number(t.price ?? t.pax8?.sell).toFixed(2)}` : ''}{t.op ? ` · nu ${t.op.units ?? '?'}` : ''}</button>)}</div>}
+              title={t.name}>{t.short}{Number(t.price ?? t.pax8?.sell) ? ` · € ${Number(t.price ?? t.pax8?.sell).toFixed(2)}${t.pax8?.perYear ? ' per jaar' : ' p/m'}` : ''}{t.op ? ` · nu ${t.op.units ?? '?'}` : ''}</button>)}</div>}
           {l.dienst && l.dienst !== 'nieuw' && <div className="hint" style={{ margin: '3px 0 0' }}>{stand(opS, l.dienst, l.qty)}{i === 0 && o.suggest && String(o.suggest.itemId) === String(l.dienst) ? ` Voorgesteld omdat de naam past bij ${x.product}.` : ''}</div>}
-          {pax && <div className="hint" style={{ margin: '2px 0 0' }}><b>Pax8:</b> {pax.termLabel}{pax.buy != null ? ` · inkoop € ${Number(pax.buy).toFixed(2)}` : ''} · verkoop € {Number(pax.sell ?? g.price ?? 0).toFixed(2)} p/m{pax.pax8Qty != null ? ` · bij deze klant in Pax8: ${pax.pax8Qty}` : ''}</div>}
+          {pax && <div className="hint" style={{ margin: '2px 0 0' }}><b>Pax8:</b> {pax.termLabel}{pax.buy != null ? ` · inkoop € ${Number(pax.buy).toFixed(2)}` : ''} · verkoop € {Number(pax.sell ?? g.price ?? 0).toFixed(2)} {pax.perYear ? 'per jaar (jaarlijks vooraf)' : 'p/m'}{pax.pax8Qty != null ? ` · bij deze klant in Pax8: ${pax.pax8Qty}` : ''}</div>}
           {l.dienst === 'nieuw' && <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 220 }}><label className="f">Naam</label><input value={l.nieuw.name} onChange={(ev) => zetLic(i, { nieuw: { ...l.nieuw, name: ev.target.value } })} style={{ width: '100%' }} /></div>
             <div><label className="f">Verkoopprijs p/m</label><input type="number" step="0.01" value={l.nieuw.price} onChange={(ev) => zetLic(i, { nieuw: { ...l.nieuw, price: ev.target.value } })} style={{ width: 130 }} /></div>

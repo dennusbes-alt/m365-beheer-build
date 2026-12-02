@@ -79,7 +79,7 @@ export function Pax8Diensten() {
       <div style={{ width: 320, margin: '4px 0 8px' }}><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product..." style={{ width: '100%' }} /></div>
       <div style={{ overflow: 'auto' }}>
         <table className="vastkop px-tabel">
-          <thead><tr><th>Pax8-product / termijn</th><th>Inkoop p/m</th><th>Verkoop p/m</th><th>Bij klanten</th><th>Autotask-dienst</th><th /></tr></thead>
+          <thead><tr><th>Pax8-product / termijn</th><th>Inkoop</th><th>Verkoop</th><th>Bij klanten</th><th>Autotask-dienst</th><th /></tr></thead>
           <tbody>{lijst.map((p) => [
             <tr key={p.id} className="px-product"><td colSpan={6}><b>{p.name}</b>{p.total ? <span className="hint" style={{ margin: '0 0 0 8px' }}>{p.total} in gebruik</span> : null}
               {p.error && <span className="hint" style={{ color: 'var(--rd)', marginLeft: 8 }}>{p.error}</span>}
@@ -87,8 +87,8 @@ export function Pax8Diensten() {
             ...p.terms.map((t) => (
               <tr key={`${p.id}-${t.term}`} style={t.differs ? { background: '#fff6e8' } : undefined}>
                 <td style={{ paddingLeft: 22 }}>{t.label}{!t.found && <div className="hint" style={{ color: 'var(--rd)', margin: 0 }}>Pax8 heeft voor deze termijn geen prijs</div>}</td>
-                <td>{eur(t.buy)}{t.buyYear != null && <div className="hint" style={{ margin: 0 }}>{eur(t.buyYear)} per jaar</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.cost)}</div>}</td>
-                <td><b>{eur(t.sell)}</b>{t.sellYear != null && <div className="hint" style={{ margin: 0 }}>{eur(t.sellYear)} per jaar</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.price)}</div>}</td>
+                <td>{eur(t.buy)} {t.perYear ? 'per jaar' : 'p/m'}{t.perYear && t.buyMonth != null && <div className="hint" style={{ margin: 0 }}>omgerekend {eur(t.buyMonth)} p/m</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.cost)}</div>}</td>
+                <td><b>{eur(t.sell)}</b> {t.perYear ? 'per jaar' : 'p/m'}{t.perYear && t.sellMonth != null && <div className="hint" style={{ margin: 0 }}>omgerekend {eur(t.sellMonth)} p/m</div>}{t.service && <div className="hint" style={{ margin: 0 }}>Autotask {eur(t.service.price)}</div>}</td>
                 <td>{t.qty ? `${t.qty} (${t.customers} klant${t.customers === 1 ? '' : 'en'})` : '-'}</td>
                 <td>{d.canEdit ? (
                   <select value={t.service ? t.service.id : ''} onChange={(e) => koppel([{ serviceId: e.target.value ? +e.target.value : (t.service || {}).id, productId: e.target.value ? p.id : null, productName: p.name, term: t.term }])} style={{ width: 300 }}>
