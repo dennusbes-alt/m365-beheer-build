@@ -42,6 +42,15 @@ def _dag(s) -> str:
     return str(s or '')[:10]
 
 
+def _soort_contract(label: str) -> str:
+    """'full' (Recurring Service: hier mogen licenties op), 'tm' (Time & Materials: Autotask staat er GEEN diensten op), 'other' (vaste prijs, blokuren)."""
+    if re.search(r'time|material|t\s*&\s*m|nacalc', label, re.I):
+        return 'tm'
+    if re.search(r'fixed|vaste\s*prijs|block|blok|retainer|per\s*ticket', label, re.I):
+        return 'other'
+    return 'full' if re.search(r'recurring|service|dienst|terugkerend', label, re.I) else 'other'
+
+
 # ---------------------------------------------------------------- ophalen (Pax8 + Autotask), op de achtergrond
 def _ophalen() -> dict:
     """Pax8-abonnementen en Autotask-eenheden van alle klanten (los te vervangen in de testmodus)."""
@@ -65,11 +74,18 @@ def _ophalen() -> dict:
                 eenheden.append(u)
     contracten = {x['id']: x for x in _in(at, 'Contracts', {u['contractID'] for u in eenheden}, ['id', 'companyID', 'contractName', 'status', 'isDefaultContract'])}
     actief = str(_actief(at))
+    _STAND['stap'] = 'Lopende contracten ophalen...'
+    typ = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
+    lopend = at.query('Contracts', [{'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id', 'companyID', 'contractName', 'isDefaultContract', 'contractType'], 10000, 10000)
+    per_klant: dict = {}
+    for x in lopend:
+        per_klant.setdefault(x.get('companyID'), []).append({'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract')),
+                                                             'kind': _soort_contract(typ.get(str(x.get('contractType')), ''))})
     bedrijven = alle_bedrijven(at)
     return {'p8Companies': p8_bedrijven, 'p8Subs': p8_abos, 'services': diensten,
             'units': [{**u, 'companyId': contracten[u['contractID']]['companyID'], 'contract': contracten[u['contractID']].get('contractName') or ''}
                       for u in eenheden if u['contractID'] in contracten and str(contracten[u['contractID']].get('status')) == actief],
-            'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels())}
+            'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels()), 'contracts': per_klant}
 
 
 def _start(c: Ctx, vers: bool) -> None:
@@ -228,7 +244,13 @@ def _vergelijk(c: Ctx) -> list[dict]:
         rijen.sort(key=lambda r: (r['ok'], r['name'].lower()))
         if not rijen:
             continue
-        uit.append({**{x: k[x] for x in ('id', 'name', 'tenantId', 'pax8Id')}, 'pax8Name': p8_namen.get(k['pax8Id'], ''), 'msState': k.get('msState', 'geen'),
+        cons = (d.get('contracts') or {}).get(k['id']) or []
+        rec = [x for x in cons if x['kind'] == 'full']
+        op = {t_['contractId'] for r in rijen for t_ in r['terms'] if t_.get('contractId')}
+        voorstel = next((x['id'] for x in rec if x['id'] in op), None) or next((x['id'] for x in rec if x['default']), None) \
+            or (rec[0]['id'] if len(rec) == 1 else None)
+        uit.append({**{x: k[x] for x in ('id', 'name', 'tenantId', 'pax8Id')}, 'pax8Name': p8_namen.get(k['pax8Id'], ''),
+                    'contracts': cons, 'contractProposal': voorstel, 'hasTm': any(x['kind'] == 'tm' for x in cons), 'msState': k.get('msState', 'geen'),
                     'msError': k.get('msError', ''), 'products': rijen, 'issues': sum(1 for r in rijen if not r['ok']),
                     'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms')})
     uit.sort(key=lambda k: (not k['issues'], k['name'].lower()))
@@ -256,23 +278,66 @@ def mg_lic_vergelijk(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- corrigeren
-def _doelcontract(at, company: int) -> int:
-    """Standaardcontract van de klant (geen vaste prijs/blokuren); anders het eerste lopende Recurring Service- of T&M-contract."""
-    from .h_contracten import _actief
+def _doelcontract(at, company: int, klant: str, keuze: dict | None, regels: list) -> int:
+    """Het Recurring Service-contract waar de licenties op komen, volgens de keuze van de directie:
+    - {'mode': 'contract', 'id'}: een bestaand contract. Is het Time & Materials, dan op 'Diensten - klant' ernaast (Autotask staat geen
+      diensten op T&M toe: 'Unable to create a ContractService with a contractID that is not of type Recurring Service').
+    - {'mode': 'tm'}: klant is uurtje factuurtje: Time & Materials-contract (bestaand of nieuw, met de tarieven) + de licenties op het
+      Recurring Service-contract 'Diensten - klant' ernaast (bestaand of nieuw).
+    - {'mode': 'full'}: het Full Service-contract ontbrak of stond niet goed: nieuw 'Full Service - klant' (standaardcontract) en de licenties daarop.
+    Geen keuze: het enige of standaard Recurring Service-contract; anders een melding dat de directie moet kiezen."""
+    from .h_contracten import _actief, _post_kind, buiten_uren_codes, enig_standaard
+    from .h_prijzen import _contract, diensten_contract, tm_contract
+    from datetime import timezone
+    typ = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
     r = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
                  ['id', 'contractName', 'isDefaultContract', 'contractType'], 50)
-    typ = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
-    r = [x for x in r if not re.search(r'fixed|vaste\s*prijs|block|blok|retainer|per\s*ticket', typ.get(str(x.get('contractType')), ''), re.I)]
-    r.sort(key=lambda x: not x.get('isDefaultContract'))
-    if not r:
-        raise ApiFout('Deze klant heeft geen lopend contract voor licenties. Maak eerst een contract (bedrijfsvenster > Contracten).')
-    return r[0]['id']
+    for x in r:
+        x['kind'] = _soort_contract(typ.get(str(x.get('contractType')), ''))
+    mode = (keuze or {}).get('mode')
+    if mode == 'contract':
+        x = next((y for y in r if str(y['id']) == str(keuze.get('id'))), None)
+        if not x:
+            raise ApiFout('Het gekozen contract loopt niet (meer). Ververs het overzicht.')
+        if x['kind'] == 'tm':
+            cid = diensten_contract(at, company, klant)
+            regels.append(f"licenties op 'Diensten - {klant}' naast Time & Materials")
+            return cid
+        if x['kind'] != 'full':
+            raise ApiFout(f"'{x.get('contractName')}' is geen Recurring Service-contract (vaste prijs of blokuren): daar horen geen licenties op.")
+        return x['id']
+    if mode == 'tm':
+        if not any(y['kind'] == 'tm' for y in r):
+            tm_contract(at, company, klant, standaard=not any(y.get('isDefaultContract') for y in r))
+            regels.append(f"Time & Materials-contract aangemaakt voor {klant}")
+        cid = diensten_contract(at, company, klant)
+        regels.append(f"licenties op 'Diensten - {klant}' (losse licenties naast Time & Materials)")
+        return cid
+    if mode == 'full':
+        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        naam = f'Full Service - {klant}'.strip(' -')
+        if any(y.get('contractName') == naam for y in r):
+            naam = f"{naam} (vanaf {datetime.now():%d-%m-%Y})"
+        cid = _contract(at, company, naam, 'full', start, 12, True, 0, 'Full Service-contract (aangemaakt vanuit Management > Licenties). Licenties en diensten via de app.')
+        for code in buiten_uren_codes(at):
+            try:
+                _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
+            except ApiFout as e:
+                log.info('Uitsluiting %s: %s', code['name'], e)
+        enig_standaard(at, company, cid)
+        regels.append(f"contract '{naam}' aangemaakt (standaardcontract)")
+        return cid
+    rec = [y for y in r if y['kind'] == 'full']
+    rec.sort(key=lambda y: not y.get('isDefaultContract'))
+    if len(rec) == 1 or (rec and rec[0].get('isDefaultContract')):
+        return rec[0]['id']
+    raise ApiFout('kies eerst waar de licenties in Autotask komen (uurtje factuurtje met losse licenties, of Full Service-contract aanmaken)')
 
 
 @api('mg.lic.corrigeer')
 def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
-    """{companyId, company, items: [{key, name, pax8Product, term, target, at, pax8, serviceId?, contractId?}]} (directie).
-    Autotask wordt gelijk gezet aan target (automatisch); wijkt Pax8 af van target, dan komt er een taak 'In Pax8 aanpassen'."""
+    """{companyId, company, contract?: {mode: contract|tm|full, id?}, items: [{key, name, pax8Product, term, target, at, pax8, serviceId?, contractId?}]}
+    (directie). Autotask wordt gelijk gezet aan target (automatisch); wijkt Pax8 af van target, dan komt er een taak 'In Pax8 aanpassen'."""
     from . import h_autotask as A
     from . import h_pax8 as P
     from .h_licenties import contract_aanpassen
@@ -281,7 +346,7 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
     at = A._at()
     company = int(b['companyId'])
     klantnaam = str(b.get('company') or '')
-    regels, fouten, taken = [], [], []
+    regels, fouten, taken, contractregels = [], [], [], []
     doel = None
     for x in b.get('items') or []:
         try:
@@ -302,8 +367,12 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
                         if not x.get('pax8Product'):
                             raise ApiFout('geen Pax8-product: kan geen Autotask-dienst kiezen')
                         sid = P.dienst_aanmaken(at, str(x['pax8Product']), str(x.get('name') or ''), x.get('term') or 'year')['id']
-                kid = x.get('contractId') or doel or _doelcontract(at, company)
-                doel = doel or (kid if not x.get('contractId') else None)
+                if x.get('contractId'):   # staat al op een contract: daar het aantal aanpassen
+                    kid = x['contractId']
+                else:
+                    if doel is None:
+                        doel = _doelcontract(at, company, klantnaam, b.get('contract'), contractregels)
+                    kid = doel
                 contract_aanpassen(at, int(kid), 'service', int(sid), delta)
                 regels.append(f"{naam}: Autotask {int(x.get('at') or 0)} -> {target}")
             except ApiFout as e:
@@ -327,9 +396,9 @@ def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
     if regels:   # vers ophalen bij de volgende vergelijking (Autotask is veranderd)
         _STAND['data'] = None
         P._CACHE.clear()
-    c.L(f"Licenties {klantnaam} gecorrigeerd: " + ('; '.join(regels) if regels else 'Autotask klopte al') + (f"; {len(taken)} taak/taken voor Pax8" if taken else '')
+    c.L(f"Licenties {klantnaam} gecorrigeerd: " + ('; '.join(contractregels + regels) if regels else 'Autotask klopte al') + (f"; {len(taken)} taak/taken voor Pax8" if taken else '')
         + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
-    return {'autotask': regels, 'pax8Tasks': len(taken), 'errors': fouten}
+    return {'autotask': regels, 'contract': contractregels, 'pax8Tasks': len(taken), 'errors': fouten}
 
 
 @api('mg.lic.alles')
@@ -340,7 +409,7 @@ def mg_lic_alles(c: Ctx, b: dict) -> dict:
     if not _STAND['data']:
         raise ApiFout('De vergelijking is nog niet opgehaald.')
     kies = {int(i) for i in b.get('companyIds') or [] if str(i).isdigit()}
-    ok, fouten = 0, []
+    ok, fouten, keuze_nodig = 0, [], []  # ok = aantal klanten
     for k in _vergelijk(c):
         if kies and k['id'] not in kies:
             continue
@@ -348,10 +417,17 @@ def mg_lic_alles(c: Ctx, b: dict) -> dict:
                   'serviceId': t['serviceId'], 'contractId': t['contractId']} for p in k['products'] if p['pax8Product'] for t in p['terms'] if t['pax8'] != t['at']]
         if not items:
             continue
-        r = mg_lic_corrigeer(c, {'companyId': k['id'], 'company': k['name'], 'items': items})
-        ok += len(r['autotask'])
+        nieuw = [x for x in items if not x['contractId']]
+        keuze = {'mode': 'contract', 'id': k['contractProposal']} if k['contractProposal'] else ({'mode': b['mode']} if b.get('mode') in ('tm', 'full') else None)
+        if nieuw and not keuze:
+            keuze_nodig.append(k['name'])
+            items = [x for x in items if x['contractId']]
+            if not items:
+                continue
+        r = mg_lic_corrigeer(c, {'companyId': k['id'], 'company': k['name'], 'items': items, 'contract': keuze})
+        ok += 1 if r['autotask'] else 0
         fouten += [f"{k['name']}: {f}" for f in r['errors']]
-    return {'ok': ok, 'errors': fouten}
+    return {'ok': ok, 'errors': fouten, 'needsChoice': keuze_nodig}
 
 
 @api('mg.lic.taak')

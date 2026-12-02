@@ -3733,12 +3733,13 @@ def _lv_ophalen():
                          7003: {'productId': 'bb', 'productName': 'Microsoft 365 Business Basic', 'term': 'year'}},
             'units': [{'contractID': 801, 'serviceID': 7001, 'units': 7, 'companyId': 101, 'contract': 'Full Service - Bakkerij De Korenaar'},
                       {'contractID': 801, 'serviceID': 7003, 'units': 2, 'companyId': 101, 'contract': 'Full Service - Bakkerij De Korenaar'},
-                      {'contractID': 802, 'serviceID': 7001, 'units': 12, 'companyId': 102, 'contract': 'Full Service - Incassobureau Noord'},
-                      {'contractID': 802, 'serviceID': 7003, 'units': 2, 'companyId': 102, 'contract': 'Full Service - Incassobureau Noord'}],
-            'atCompanies': {101: 'Bakkerij De Korenaar B.V.', 102: 'Incassobureau Noord', 103: 'Tandartspraktijk Smit'}}
+                      ],
+            'atCompanies': {101: 'Bakkerij De Korenaar B.V.', 102: 'Incassobureau Noord', 103: 'Tandartspraktijk Smit'},
+            'contracts': {101: [{'id': 801, 'name': 'Full Service - Bakkerij De Korenaar', 'default': True, 'kind': 'full'}],
+                          102: [{'id': 810, 'name': 'Time & Materials - Incassobureau Noord', 'default': True, 'kind': 'tm'}]}}
 
 
 _HLV._ophalen = _lv_ophalen
-_HLV._doelcontract = lambda at, company: 800 + company % 100
+_HLV._doelcontract = lambda at, company, klant, keuze, regels: (regels.append(f"(testmodus) contractkeuze {keuze}"), 800 + company % 100)[1]
 import m365beheer.h_licenties as _HLC  # noqa: E402
 _HLC.contract_aanpassen = lambda at, cid, soort, item, qty, prijs_vast=None: 'aantal aangepast (testmodus)'

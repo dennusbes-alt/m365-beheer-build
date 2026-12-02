@@ -16,14 +16,20 @@ function Klant({ k, open, onOpen, onKlaar }) {
   const start = () => Object.fromEntries(k.products.flatMap((p) => p.terms.map((t) => [`${p.key}|${t.term}`, String(t.pax8)])));
   const [doel, setDoel] = useState(start);
   useEffect(() => { setDoel(start()); }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Waar komen nieuwe licenties in Autotask: bestaand Recurring Service-contract, uurtje factuurtje (T&M + 'Diensten - klant') of Full Service aanmaken
+  const [con, setCon] = useState(() => (k.contractProposal ? `c:${k.contractProposal}` : ''));
+  useEffect(() => { setCon(k.contractProposal ? `c:${k.contractProposal}` : ''); }, [k]);
+  const keuze = con.startsWith('c:') ? { mode: 'contract', id: +con.slice(2) } : con ? { mode: con } : null;
   const regels = k.products.flatMap((p) => p.terms.map((t) => ({ p, t, d: doel[`${p.key}|${t.term}`] })));
   const wijzig = regels.filter(({ t, d }) => d !== '' && !Number.isNaN(+d) && (+d !== t.at || +d !== t.pax8));
+  const nieuwOpContract = wijzig.some(({ t, d }) => +d !== t.at && !t.contractId);   // licentie staat nog op geen enkel contract
+  const rec = (k.contracts || []).filter((x) => x.kind === 'full'), tm = (k.contracts || []).filter((x) => x.kind === 'tm');
   const corrigeer = async () => {
     const items = wijzig.map(({ p, t, d }) => ({ key: p.key, name: p.name, pax8Product: p.pax8Product, term: t.term, target: +d, at: t.at, pax8: t.pax8, serviceId: t.serviceId, contractId: t.contractId }));
     const at = items.filter((x) => x.target !== x.at).length, p8 = items.filter((x) => x.target !== x.pax8).length;
     if (!await ask(`${k.name}: ${at ? `${at} aantal(len) in Autotask aanpassen (automatisch)` : ''}${at && p8 ? ' en ' : ''}${p8 ? `${p8} taak/taken voor Pax8 maken (doe je zelf in Pax8)` : ''}?`, 'Corrigeren')) return;
-    const r = await act('mg.lic.corrigeer', { companyId: k.id, company: k.name, items }, { msg: 'Corrigeren in Autotask...' });
-    if (r) { toast(`${k.name}: ${r.autotask.length} aangepast in Autotask${r.pax8Tasks ? `, ${r.pax8Tasks} taak voor Pax8` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); onKlaar(); }
+    const r = await act('mg.lic.corrigeer', { companyId: k.id, company: k.name, items, contract: keuze }, { msg: 'Corrigeren in Autotask...' });
+    if (r) { toast(`${k.name}: ${r.contract?.length ? `${r.contract.join('; ')}; ` : ''}${r.autotask.length} aangepast in Autotask${r.pax8Tasks ? `, ${r.pax8Tasks} taak voor Pax8` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); onKlaar(); }
   };
   return (
     <div className={`lv-klant${k.issues ? ' fout' : ''}`}>
@@ -33,6 +39,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
         <span className="lv-chips">
           {k.issues ? <Chip k="r">{k.issues} licentie(s) met verschil</Chip> : <Chip k="g"><CheckCircle2 size={11} /> klopt</Chip>}
           {!k.pax8Id && <Chip k="mu">niet in Pax8</Chip>}
+          {k.atDiff > 0 && !k.contractProposal && <Chip k="o">contract kiezen</Chip>}
           {k.msState === 'geen' && <Chip k="mu">geen Microsoft-koppeling</Chip>}
           {k.msState === 'laden' && <Chip k="mu">Microsoft laden...</Chip>}
           {k.msState === 'fout' && <Chip k="o" title={k.msError}>Microsoft niet te lezen</Chip>}
@@ -67,8 +74,19 @@ function Klant({ k, open, onOpen, onKlaar }) {
               })}</Fragment>);
           })}</tbody>
         </table></div>
+        {nieuwOpContract && <div className={`lv-contract${keuze ? '' : ' leeg'}`}>
+          <b>Waar komen de licenties in Autotask?</b>
+          <div className="lv-opties">
+            {rec.map((x) => <label key={x.id}><input type="radio" checked={con === `c:${x.id}`} onChange={() => setCon(`c:${x.id}`)} />
+              <span><b>{x.name}</b><small>bestaand Recurring Service-contract{x.default ? ' · standaardcontract' : ''}</small></span></label>)}
+            <label><input type="radio" checked={con === 'tm'} onChange={() => setCon('tm')} />
+              <span><b>Uurtje factuurtje met losse licenties</b><small>{tm.length ? `Time & Materials staat er al (${tm[0].name})` : 'Time & Materials-contract wordt aangemaakt (tarieven L1/L2)'}; de licenties komen op 'Diensten - {k.name}' ernaast (Autotask staat geen licenties direct op Time & Materials toe)</small></span></label>
+            <label><input type="radio" checked={con === 'full'} onChange={() => setCon('full')} />
+              <span><b>Full Service-contract aanmaken</b><small>Het contract ontbrak of stond niet goed: nieuw 'Full Service - {k.name}' als standaardcontract, met de licenties erop</small></span></label>
+          </div>
+        </div>}
         <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}>
-          <Btn s v="p" icon={Wand2} disabled={!wijzig.length} onClick={corrigeer}>{wijzig.length ? `Corrigeren (${wijzig.length})` : 'Alles klopt met de gekozen aantallen'}</Btn>
+          <Btn s v="p" icon={Wand2} disabled={!wijzig.length || (nieuwOpContract && !keuze)} onClick={corrigeer}>{wijzig.length ? `Corrigeren (${wijzig.length})` : 'Alles klopt met de gekozen aantallen'}</Btn>
           <span className="hint" style={{ margin: 0 }}>Autotask wordt automatisch aangepast (contract van de klant, vanaf vandaag). Wijkt Pax8 af van het goede aantal, dan komt er een taak om het in Pax8 te doen.</span>
           <button type="button" className="linkknop" style={{ marginLeft: 'auto' }} onClick={() => openBedrijf(k.id)}>Bedrijf openen</button>
         </div>
@@ -90,11 +108,13 @@ export default function LicentieVergelijk({ tabs }) {
   }, [d]);
   const lijst = useMemo(() => (d?.customers || []).filter((k) => (!q || k.name.toLowerCase().includes(q.toLowerCase())) &&
     (filter === 'alle' || (filter === 'verschil' && k.issues) || (filter === 'at' && k.atDiff) || (filter === 'pax8' && k.pax8Diff))), [d, q, filter]);
+  const [zonder, setZonder] = useState('');   // klanten zonder Recurring Service-contract: '' = overslaan, 'tm' of 'full'
   const alles = async () => {
     const n = (d?.customers || []).filter((k) => k.atDiff).length;
-    if (!await ask(`Bij ${n} klant(en) Autotask gelijk zetten aan Pax8 (alle verschillen Autotask ≠ Pax8)? Dit past de aantallen op de contracten aan vanaf vandaag.`, 'Gelijk zetten')) return;
-    const r = await act('mg.lic.alles', {}, { msg: 'Autotask gelijk zetten aan Pax8...' });
-    if (r) { toast(`${r.ok} aantal(len) aangepast in Autotask${r.errors.length ? `; niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); setD(null); laad(true); }
+    const z = (d?.customers || []).filter((k) => k.atDiff && !k.contractProposal).length;
+    if (!await ask(`Bij ${n} klant(en) Autotask gelijk zetten aan Pax8? Dit past de aantallen op de contracten aan vanaf vandaag.${z ? ` ${z} klant(en) zonder Recurring Service-contract: ${zonder === 'tm' ? 'uurtje factuurtje (Time & Materials + Diensten-contract)' : zonder === 'full' ? 'Full Service-contract aanmaken' : 'overslaan (kies per klant)'}.` : ''}`, 'Gelijk zetten')) return;
+    const r = await act('mg.lic.alles', { mode: zonder || null }, { msg: 'Autotask gelijk zetten aan Pax8...' });
+    if (r) { toast(`${r.ok} klant(en) aangepast in Autotask${r.needsChoice?.length ? `; ${r.needsChoice.length} overgeslagen (kies het contract per klant)` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); setD(null); laad(true); }
   };
   const taak = async (t) => { if (await act('mg.lic.taak', { id: t.id, done: true }, { msg: 'Afvinken...' })) { toast('Afgevinkt; Pax8 wordt opnieuw opgehaald.', 'g'); laad(true); } };
   const exporteer = () => csv(`licentievergelijking-${new Date().toISOString().slice(0, 10)}.csv`, [['Klant', 'Licentie', 'Termijn', 'Pax8', 'Microsoft ingekocht', 'Microsoft in gebruik', 'Autotask', 'Verschillen'],
@@ -128,6 +148,8 @@ export default function LicentieVergelijk({ tabs }) {
           <select value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 'auto' }}>
             <option value="verschil">Alleen klanten met verschillen</option><option value="at">Autotask ≠ Pax8</option><option value="pax8">Pax8 ≠ Microsoft</option><option value="alle">Alle klanten</option></select>
           <Btn s onClick={() => setOpen(new Set(open.size ? [] : lijst.map((k) => k.id)))}>{open.size ? 'Alles inklappen' : 'Alles uitklappen'}</Btn>
+          {tot.atDiff > 0 && <select value={zonder} onChange={(e) => setZonder(e.target.value)} style={{ width: 'auto' }} title="Wat doet 'Autotask overal gelijk aan Pax8' bij klanten zonder Recurring Service-contract?">
+            <option value="">Zonder contract: overslaan</option><option value="tm">Zonder contract: uurtje factuurtje (T&amp;M)</option><option value="full">Zonder contract: Full Service aanmaken</option></select>}
           {tot.atDiff > 0 && <Btn s v="p" icon={Wand2} onClick={alles}>Autotask overal gelijk aan Pax8</Btn>}
           <Btn s icon={Download} onClick={exporteer}>CSV</Btn>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>

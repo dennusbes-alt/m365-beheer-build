@@ -1773,3 +1773,7 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .lv-tabel .r { text-align: right; white-space: nowrap } .lv-tabel td.rood { background: #fff1ef; color: var(--rd) } .lv-tabel td.oranje { background: #fff7ea }
 .lv-issue { margin-bottom: 3px; font-size: 12.5px } .lv-doel { display: flex; gap: 6px; align-items: center; flex-wrap: wrap } .lv-doel input { width: 70px; text-align: center }
 .lv-taak { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid #f0f4f7 } .lv-taak span { flex: 1 } .lv-taak small { display: block; color: #6b7b87 }
+.lv-contract { margin-top: 10px; border: 1px solid #cfe3f0; background: #f4fafd; border-radius: 10px; padding: 10px 12px } .lv-contract.leeg { border-color: var(--or); background: #fff8ec }
+.lv-contract > b { color: var(--navy) } .lv-opties { display: flex; flex-direction: column; gap: 6px; margin-top: 6px }
+.lv-opties label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer } .lv-opties label input { margin-top: 3px }
+.lv-opties span { display: flex; flex-direction: column } .lv-opties small { color: #6b7b87 }
