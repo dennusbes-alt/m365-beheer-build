@@ -563,7 +563,9 @@ def _bestaand(tok, basis: str, soort: str, fid: str) -> set:
                "&$expand=singleValueExtendedProperties($filter=id eq 'String 0x1035')")
         for m in M.alle(tok, url):
             mid = next((x.get('value') for x in m.get('singleValueExtendedProperties') or []), '')
-            uit.add(mid.lower() if mid else f"{(m.get('subject') or '').lower()}|{(m.get('receivedDateTime') or '')[:19]}Z")
+            if mid:   # Exchange geeft een geïmporteerd bericht zonder eigen ID er zelf een: beide sleutels bewaren
+                uit.add(mid.lower())
+            uit.add(f"{(m.get('subject') or '').lower()}|{(m.get('receivedDateTime') or '')[:19]}Z")
     elif soort == 'agenda':
         for e in M.alle(tok, f'{basis}/calendars/{fid}/events?$top=999&$select=subject,start'):
             uit.add(f"{(e.get('subject') or '').lower()}|{((e.get('start') or {}).get('dateTime') or '')[:16]}")
