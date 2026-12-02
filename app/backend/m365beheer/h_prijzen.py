@@ -512,8 +512,6 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 fouten.append(f"uitsluiten {code['name']}: {str(e)[:100]}")
     else:
-        from .h_sdniveau import inrichting
-        inr = inrichting()
         naam = eigen_naam or f'Time & Materials - {klant}'.strip(' -')
         tm = _contract(at, company, naam, 'tm', start, maanden, std, 0,
                        'Geen pakket: ondersteuning op basis van nacalculatie (uurtje factuurtje), tarief Level 1 en Level 2 support.')

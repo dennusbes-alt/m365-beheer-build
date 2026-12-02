@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Headset, CalendarCheck,
+import { Headset, CalendarCheck, Printer, FileKey2, Blocks,
   ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone,
   ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings,
 } from 'lucide-react';
@@ -63,6 +63,13 @@ const Inschrijving = lazy(() => intune().then((m) => ({ default: m.Inschrijving 
 const caImport = () => import('./views/Voorwaardelijk.jsx');
 VIEW_IMPORTS.push(caImport);
 const Voorwaardelijk = lazy(caImport);
+const printImport = () => import('./views/Printen.jsx');
+VIEW_IMPORTS.push(printImport);
+const Printen = lazy(printImport);
+const appsImport = () => import('./views/Apps.jsx');
+VIEW_IMPORTS.push(appsImport);
+const AppRegistraties = lazy(() => appsImport().then((m) => ({ default: m.AppRegistraties })));
+const EnterpriseApps = lazy(() => appsImport().then((m) => ({ default: m.EnterpriseApps })));
 
 const MENU = [
   ['Gebruikers', [
@@ -75,6 +82,8 @@ const MENU = [
     ['opruim', 'Inactieve gebruikers', Sparkles, Opruimen],
     ['auth', 'Authenticatiemethoden', Fingerprint, Authenticatie],
     ['ca', 'Voorwaardelijke toegang', ShieldCheck, Voorwaardelijk],
+    ['appreg', 'App-registraties', FileKey2, AppRegistraties],
+    ['entapps', 'Enterprise-apps', Blocks, EnterpriseApps],
     ['domeinen', 'Domeinen', AtSign, Domeinen],
     ['huisstijl', 'Huisstijl aanmeldpagina', Palette, Huisstijl],
   ]],
@@ -96,6 +105,7 @@ const MENU = [
     ['iprofielen', 'Configuratieprofielen', SlidersHorizontal, Profielen],
     ['iapps', 'Apps', AppWindow, IntuneApps],
     ['iinschrijving', 'Inschrijving en Windows Hello', LogIn, Inschrijving],
+    ['print', 'Universal Print', Printer, Printen],
   ]],
   ['Compliance', [
     ['securescore', 'Secure Score', ShieldHalf, SecureScore],
@@ -117,7 +127,7 @@ const MENU = [
 // Welke gegevens een scherm direct nodig heeft: die worden opgehaald zodra je het menu-item aanwijst
 const VOORAF = {
   users: [['users'], ['skus']], nieuw: [['users'], ['skus'], ['groups.list', { fresh: false }], ['shared.list']], uit: [['users']],
-  lic: [['skus'], ['users']], auth: [['auth.methods']], ca: [['ca.list']], domeinen: [['dom.list']], agenda: [['users'], ['shared.list']],
+  lic: [['skus'], ['users']], auth: [['auth.methods']], ca: [['ca.list']], print: [['print.overzicht']], appreg: [['apps.list']], entapps: [['apps.list']], domeinen: [['dom.list']], agenda: [['users'], ['shared.list']],
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
   apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],

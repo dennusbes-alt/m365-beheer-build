@@ -3244,3 +3244,280 @@ API['sd.problem.koppel'] = _pb_koppel
 API['sd.problem.los'] = lambda c, b: ([_PB['links'].pop(int(i), None) for i in b.get('ids') or []], {'unlinked': b.get('ids') or []})[1]
 API['sd.problem.incidenten'] = _pb_incidenten
 API['sd.problem.afronden'] = _pb_afronden
+
+
+# ---------- v2.89: voorwaardelijke toegang (extra voorbeeld zoals bij klanten), Universal Print ----------
+_CA_POL.append(dict(_hca._naar_graph({'name': 'Block Legacy Authentication', 'state': 'enabled', 'users': {'include': 'all', 'excludeUsers': ['u0'], 'excludeServiceProvider': True},
+                                      'apps': {'include': 'all'}, 'clientAppTypes': ['exchangeActiveSync', 'other'], 'grant': {'block': True}}), id='pol-3', modifiedDateTime='2025-10-01T13:29:00Z'))
+_CA_POL.append(dict(_hca._naar_graph({'name': 'Compliant apparaat voor beheerders op Windows en macOS', 'state': 'disabled', 'users': {'include': 'select', 'includeRoles': ['62e90394-69f5-4237-9190-012177145e10']},
+                                      'apps': {'include': 'admin'}, 'platforms': {'include': ['windows', 'macOS'], 'exclude': []}, 'signInRisk': ['medium', 'high'],
+                                      'grant': {'controls': ['mfa', 'compliantDevice'], 'operator': 'AND'}, 'session': {'frequency': 8, 'frequencyType': 'hours'}}), id='pol-4'))
+
+_UP = {
+    'printers': [
+        {'id': 'pr1', 'name': 'HP LaserJet Receptie', 'manufacturer': 'HP', 'model': 'LaserJet Pro M404', 'state': 'idle', 'stateNl': 'Klaar', 'details': [], 'description': '',
+         'location': 'Hoofdgebouw, verdieping 0, Receptie', 'locationRaw': {'building': 'Hoofdgebouw', 'floor': '0', 'roomName': 'Receptie'}, 'registered': '2026-03-02T09:00:00Z', 'shared': True, 'physical': True},
+        {'id': 'pr2', 'name': 'Canon Kantoor 1e', 'manufacturer': 'Canon', 'model': 'imageRUNNER C3226', 'state': 'stopped', 'stateNl': 'Gestopt', 'details': ['mediaEmpty', 'tonerLow'],
+         'description': 'Papier op', 'location': 'Hoofdgebouw, verdieping 1', 'locationRaw': {'building': 'Hoofdgebouw', 'floor': '1'}, 'registered': '2026-05-12T09:00:00Z', 'shared': False, 'physical': True},
+        {'id': 'pr3', 'name': 'Magazijn Zebra', 'manufacturer': 'Zebra', 'model': 'ZD420', 'state': 'processing', 'stateNl': 'Bezig met afdrukken', 'details': [], 'description': '',
+         'location': '', 'locationRaw': {}, 'registered': '2026-09-20T09:00:00Z', 'shared': True, 'physical': True}],
+    'shares': [{'id': 'sh1', 'name': 'Receptie', 'printerId': 'pr1', 'printer': 'HP LaserJet Receptie', 'allowAll': True, 'created': '2026-03-02T10:00:00Z'},
+               {'id': 'sh3', 'name': 'Magazijn labels', 'printerId': 'pr3', 'printer': 'Magazijn Zebra', 'allowAll': False, 'created': '2026-09-20T10:00:00Z'}],
+    'connectors': [{'id': 'cn1', 'name': 'SRV-PRINT01', 'version': '1.92.8962.37287', 'host': 'srv-print01.klant.local', 'os': 'Windows Server 2022', 'registered': '2026-03-01T09:00:00Z'}],
+    'toegang': {'sh3': {'users': [{'id': 'u2', 'name': 'Piet Jansen', 'upn': 'piet@voorbeeld.nl'}], 'groups': [{'id': 'grp1', 'name': 'Magazijn'}]}},
+    'conv': True,
+}
+
+
+def _up_overzicht(c, b):
+    time.sleep(0.3)
+    per = {}
+    for s in _UP['shares']:
+        per.setdefault(s['printerId'], []).append({'id': s['id'], 'name': s['name'], 'allowAll': s['allowAll']})
+    printers = [dict(p, shares=per.get(p['id'], []), shared=bool(per.get(p['id']))) for p in _UP['printers']]
+    return {'printers': printers, 'shares': _UP['shares'], 'connectors': _UP['connectors'], 'license': True, 'settings': {'conversion': _UP['conv']}, 'portal': 'https://portal.azure.com/'}
+
+
+def _up_share_save(c, b):
+    if b.get('id'):
+        s = next(x for x in _UP['shares'] if x['id'] == b['id'])
+        s.update(name=b['name'], allowAll=bool(b.get('allowAll')))
+    else:
+        p = next(x for x in _UP['printers'] if x['id'] == b['printerId'])
+        _UP['shares'].append({'id': f"sh{len(_UP['shares']) + 10}", 'name': b['name'], 'printerId': p['id'], 'printer': p['name'], 'allowAll': bool(b.get('allowAll')), 'created': ''})
+    c.L(f"Printershare '{b['name']}' opgeslagen (testmodus).")
+    return {}
+
+
+def _up_toegang_add(c, b):
+    t = _UP['toegang'].setdefault(b['id'], {'users': [], 'groups': []})
+    for u in b.get('users') or []:
+        t['users'].append({'id': u, 'name': f'Gebruiker {u}', 'upn': ''})
+    for g in b.get('groups') or []:
+        t['groups'].append({'id': g, 'name': f'Groep {g}'})
+    return {'n': len(b.get('users') or []) + len(b.get('groups') or [])}
+
+
+def _up_toegang_weg(c, b):
+    t = _UP['toegang'].get(b['id']) or {'users': [], 'groups': []}
+    t['users'] = [x for x in t['users'] if x['id'] != b.get('userId')]
+    t['groups'] = [x for x in t['groups'] if x['id'] != b.get('groupId')]
+    return {}
+
+
+API['print.overzicht'] = _up_overzicht
+API['print.jobs'] = lambda c, b: {'jobs': [] if b.get('printerId') == 'pr1' else [
+    {'id': 'j1', 'created': '2026-12-02T09:12:00Z', 'state': 'stopped', 'stateNl': 'Gestopt', 'description': 'Papier op', 'by': 'Anna de Vries', 'name': 'Offerte Bos.pdf'},
+    {'id': 'j2', 'created': '2026-12-02T08:40:00Z', 'state': 'completed', 'stateNl': 'Klaar', 'description': '', 'by': 'Piet Jansen', 'name': 'Pakbon 4411'}]}
+API['print.job.cancel'] = ok('Afdruktaak geannuleerd (testmodus).')
+API['print.printer.save'] = lambda c, b: ([p.update(name=b.get('name') or p['name']) for p in _UP['printers'] if p['id'] == b['id']], c.L('Printer bijgewerkt (testmodus).'), {})[2]
+API['print.printer.delete'] = lambda c, b: (_UP['printers'].__setitem__(slice(None), [p for p in _UP['printers'] if p['id'] != b['id']]), {})[1]
+API['print.share.save'] = _up_share_save
+API['print.share.delete'] = lambda c, b: (_UP['shares'].__setitem__(slice(None), [s for s in _UP['shares'] if s['id'] != b['id']]), {})[1]
+API['print.share.access'] = lambda c, b: _UP['toegang'].get(b['id']) or {'users': [], 'groups': []}
+API['print.share.access.add'] = _up_toegang_add
+API['print.share.access.remove'] = _up_toegang_weg
+API['print.connector.delete'] = ok('Connector verwijderd (testmodus).')
+API['print.settings.save'] = lambda c, b: (_UP.__setitem__('conv', bool(b.get('conversion'))), {})[1]
+
+
+# ---------- v2.89: app-registraties en Enterprise-apps ----------
+_APPS = {
+    'registrations': [
+        {'id': 'ar1', 'appId': '1b2c3d4e-0000-4000-8000-000000000001', 'name': 'Boekhouding koppeling', 'created': '2025-03-01T10:00:00Z', 'audience': 'AzureADMyOrg', 'audienceNl': 'Alleen deze organisatie',
+         'secrets': 1, 'certs': 0, 'nextDays': 12, 'permissions': 3, 'spId': 'sp1', 'redirects': 1, 'lastSignIn': '2026-12-01T08:00:00Z', 'notes': 'Exact Online sync'},
+        {'id': 'ar2', 'appId': '1b2c3d4e-0000-4000-8000-000000000002', 'name': 'Scanner naar SharePoint', 'created': '2024-01-15T10:00:00Z', 'audience': 'AzureADMyOrg', 'audienceNl': 'Alleen deze organisatie',
+         'secrets': 2, 'certs': 0, 'nextDays': -40, 'permissions': 2, 'spId': 'sp2', 'redirects': 0, 'lastSignIn': '2026-06-01T08:00:00Z', 'notes': ''},
+        {'id': 'ar3', 'appId': '1b2c3d4e-0000-4000-8000-000000000003', 'name': 'Klantportaal', 'created': '2026-10-01T10:00:00Z', 'audience': 'AzureADMultipleOrgs', 'audienceNl': 'Elke organisatie (multi-tenant)',
+         'secrets': 0, 'certs': 1, 'nextDays': 300, 'permissions': 1, 'spId': '', 'redirects': 2, 'lastSignIn': '', 'notes': ''}],
+    'enterprise': [
+        {'id': 'sp1', 'appId': '1b2c3d4e-0000-4000-8000-000000000001', 'name': 'Boekhouding koppeling', 'enabled': True, 'assignmentRequired': False, 'visible': False, 'enterprise': True, 'kind': 'eigen',
+         'publisher': '', 'verified': False, 'sso': '', 'homepage': '', 'logo': '', 'lastSignIn': '2026-12-01T08:00:00Z', 'delegated': [], 'delegatedAll': False, 'delegatedUsers': 0,
+         'application': ['Files.ReadWrite.All (Microsoft Graph)', 'User.Read.All (Microsoft Graph)'], 'risk': ['Files.ReadWrite.All']},
+        {'id': 'sp5', 'appId': '1b2c3d4e-0000-4000-8000-000000000005', 'name': 'Zoom', 'enabled': True, 'assignmentRequired': True, 'visible': True, 'enterprise': True, 'kind': 'extern',
+         'publisher': 'Zoom Video Communications', 'verified': True, 'sso': 'SAML', 'homepage': 'https://zoom.us', 'logo': '', 'lastSignIn': '2026-11-30T08:00:00Z', 'delegated': ['openid', 'profile', 'User.Read'],
+         'delegatedAll': True, 'delegatedUsers': 0, 'application': [], 'risk': []},
+        {'id': 'sp6', 'appId': '1b2c3d4e-0000-4000-8000-000000000006', 'name': 'Mail Signature Tool', 'enabled': True, 'assignmentRequired': False, 'visible': True, 'enterprise': True, 'kind': 'extern',
+         'publisher': 'Onbekende uitgever', 'verified': False, 'sso': '', 'homepage': '', 'logo': '', 'lastSignIn': '2025-02-01T08:00:00Z', 'delegated': ['Mail.ReadWrite', 'User.Read'],
+         'delegatedAll': False, 'delegatedUsers': 3, 'application': ['Mail.ReadWrite (Office 365 Exchange Online)'], 'risk': ['Mail.ReadWrite']},
+        {'id': 'sp7', 'appId': '00000003-0000-0ff1-ce00-000000000000', 'name': 'Office 365 SharePoint Online', 'enabled': True, 'assignmentRequired': False, 'visible': True, 'enterprise': False,
+         'kind': 'microsoft', 'publisher': 'Microsoft Services', 'verified': True, 'sso': '', 'homepage': '', 'logo': '', 'lastSignIn': '', 'delegated': [], 'delegatedAll': False, 'delegatedUsers': 0, 'application': [], 'risk': []}],
+    'tenantId': 't-1111', 'activity': True, 'portal': 'https://entra.microsoft.com/',
+}
+API['apps.list'] = lambda c, b: (time.sleep(0.3), _APPS)[1]
+API['apps.reg.detail'] = lambda c, b: {
+    'id': b['id'], 'appId': '1b2c3d4e-0000-4000-8000-000000000001', 'name': next((a['name'] for a in _APPS['registrations'] if a['id'] == b['id']), 'App'), 'created': '2025-03-01T10:00:00Z',
+    'notes': 'Exact Online sync', 'audience': 'AzureADMyOrg', 'tenantId': 't-1111', 'spId': 'sp1', 'web': ['https://boekhouding.voorbeeld.nl/auth'], 'spa': [], 'public': [], 'logoutUrl': '', 'homepage': '',
+    'idToken': False, 'accessToken': False, 'publicFlows': False, 'identifierUris': [],
+    'secrets': [{'keyId': 'k1', 'name': 'Exact koppeling', 'start': '2025-12-01T00:00:00Z', 'end': '2026-12-14T00:00:00Z', 'days': 12, 'hint': 'Ab~', 'type': 'secret', 'thumb': ''}], 'certs': [],
+    'permissions': [{'resourceAppId': '00000003-0000-0000-c000-000000000000', 'resource': 'Microsoft Graph', 'id': 'p1', 'type': 'Toepassing', 'raw': 'Role', 'value': 'Files.ReadWrite.All',
+                     'name': 'Read and write files in all site collections', 'desc': '', 'admin': True, 'consented': True, 'risk': True},
+                    {'resourceAppId': '00000003-0000-0000-c000-000000000000', 'resource': 'Microsoft Graph', 'id': 'p2', 'type': 'Gedelegeerd', 'raw': 'Scope', 'value': 'User.Read',
+                     'name': 'Sign in and read user profile', 'desc': '', 'admin': False, 'consented': True, 'risk': False},
+                    {'resourceAppId': '00000003-0000-0000-c000-000000000000', 'resource': 'Microsoft Graph', 'id': 'p3', 'type': 'Toepassing', 'raw': 'Role', 'value': 'User.Read.All',
+                     'name': 'Read all users full profiles', 'desc': '', 'admin': True, 'consented': False, 'risk': False}],
+    'appRoles': [{'id': 'r1', 'name': 'Lezer', 'value': 'Lezer', 'desc': 'Mag lezen', 'enabled': True, 'members': ['User']}],
+    'owners': [{'id': 'u1', 'name': 'Jan de Vries', 'upn': 'jan@voorbeeld.nl'}],
+    'consentUrl': 'https://login.microsoftonline.com/t-1111/adminconsent?client_id=1b2c3d4e-0000-4000-8000-000000000001', 'portal': 'https://entra.microsoft.com/'}
+API['apps.sp.detail'] = lambda c, b: {
+    'id': b['id'], 'appId': '1b2c3d4e-0000-4000-8000-000000000006', 'name': next((a['name'] for a in _APPS['enterprise'] if a['id'] == b['id']), 'App'), 'enabled': True, 'assignmentRequired': False,
+    'visible': True, 'notes': '', 'homepage': '', 'loginUrl': '', 'logo': '', 'own': b['id'] == 'sp1', 'publisher': 'Onbekende uitgever', 'sso': '', 'type': 'Application',
+    'appRoles': [{'id': '00000000-0000-0000-0000-000000000000', 'name': 'Standaardtoegang'}],
+    'assignments': [{'id': 'as1', 'principalId': 'grp1', 'name': 'Marketing', 'type': 'Groep', 'role': 'Standaardtoegang', 'created': '2025-02-01T08:00:00Z'}],
+    'delegated': [{'grantId': 'g1', 'scope': 'Mail.ReadWrite', 'name': 'Read and write access to user mail', 'resource': 'Microsoft Graph', 'risk': True, 'who': 'Piet Jansen'},
+                  {'grantId': 'g1', 'scope': 'User.Read', 'name': 'Sign in and read user profile', 'resource': 'Microsoft Graph', 'risk': False, 'who': 'Piet Jansen'}],
+    'application': [{'id': 'ra1', 'value': 'Mail.ReadWrite', 'name': 'Read and write mail in all mailboxes', 'desc': '', 'resource': 'Office 365 Exchange Online', 'risk': True, 'created': ''}],
+    'owners': [], 'consentUrl': 'https://login.microsoftonline.com/', 'portal': 'https://entra.microsoft.com/'}
+API['apps.apis'] = lambda c, b: {'apis': [{'appId': '00000003-0000-0000-c000-000000000000', 'name': 'Microsoft Graph',
+    'scopes': [{'id': 's1', 'value': 'Mail.Send', 'name': 'Send mail as a user', 'desc': '', 'admin': False}, {'id': 's2', 'value': 'User.Read', 'name': 'Sign in and read user profile', 'desc': '', 'admin': False}],
+    'roles': [{'id': 'r9', 'value': 'Mail.Send', 'name': 'Send mail as any user', 'desc': ''}, {'id': 'r8', 'value': 'User.Read.All', 'name': 'Read all users', 'desc': ''}]},
+    {'appId': '00000002-0000-0ff1-ce00-000000000000', 'name': 'Office 365 Exchange Online', 'scopes': [], 'roles': [{'id': 'r7', 'value': 'full_access_as_app', 'name': 'Use Exchange Web Services with full access to all mailboxes', 'desc': ''}]}]}
+API['apps.deleted'] = lambda c, b: {'apps': [{'id': 'del1', 'appId': '9', 'name': 'Oude testapp', 'deleted': '2026-11-20T10:00:00Z'}]}
+API['apps.gallery'] = lambda c, b: {'apps': [{'id': 'tpl1', 'name': 'Zoom', 'publisher': 'Zoom', 'categories': [], 'sso': ['SAML'], 'logo': '', 'homepage': ''},
+                                             {'id': 'tpl2', 'name': 'Zoho One', 'publisher': 'Zoho', 'categories': [], 'sso': ['SAML'], 'logo': '', 'homepage': ''}] if len(b.get('q') or '') > 1 else []}
+API['apps.reg.secret.add'] = lambda c, b: {'secret': 'Ab~TESTGEHEIM-alleen-in-testmodus', 'keyId': 'k9', 'end': '2027-06-01T00:00:00Z'}
+API['apps.consent.grant'] = lambda c, b: {'granted': ['User.Read (Microsoft Graph)'], 'failed': ['User.Read.All (Microsoft Graph, toepassing): alleen een globale beheerder mag dit geven'],
+                                          'consentUrl': 'https://login.microsoftonline.com/t-1111/adminconsent?client_id=x'}
+API['apps.reg.create'] = lambda c, b: {'id': 'ar1', 'appId': 'x', 'spId': ''}
+API['apps.sp.bulk'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': []}
+API['apps.reg.bulk'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': []}
+API['apps.sp.assign'] = lambda c, b: {'n': 1, 'failed': []}
+API['apps.gallery.add'] = lambda c, b: {'spId': 'sp5', 'appId': ''}
+API['apps.sp.add'] = lambda c, b: {'spId': 'sp5'}
+API['apps.deleted.action'] = lambda c, b: {'n': len(b.get('ids') or [])}
+for _k in ('apps.reg.save', 'apps.reg.secret.remove', 'apps.reg.cert.add', 'apps.reg.cert.remove', 'apps.reg.owner', 'apps.reg.role', 'apps.reg.perm', 'apps.consent.revoke', 'apps.sp.save', 'apps.sp.unassign'):
+    API[_k] = ok(f'{_k} uitgevoerd (testmodus).')
+
+
+# ---------- v2.89: configuratieprofielen bewerken (echte omzetting uit h_profielbewerken met nagebootste Graph) ----------
+from . import h_profielbewerken as _PE  # noqa: E402
+
+_IN_PROF.append({'id': 'p4', 'kind': 'gp', 'type': 'Beheersjabloon (ADMX)', 'template': 'Beheersjabloon', 'odata': '', 'name': 'Windows - Edge en OneDrive (ADMX)', 'desc': '',
+                 'platform': 'Windows', 'modified': '2026-07-01T09:00:00Z', 'assignments': []})
+_PE_SC = [
+    {'settingInstance': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance', 'settingDefinitionId': 'cam',
+                         'choiceSettingValue': {'value': 'cam_1', 'children': []}},
+     'settingDefinitions': [{'id': 'cam', 'displayName': 'Allow Camera', 'description': 'Allows or disallows the camera on the device.',
+                             'options': [{'itemId': 'cam_0', 'displayName': 'Not allowed'}, {'itemId': 'cam_1', 'displayName': 'Allowed'}]}]},
+    {'settingInstance': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance', 'settingDefinitionId': 'kfm',
+                         'choiceSettingValue': {'value': 'kfm_1', 'children': [{'@odata.type': '#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance', 'settingDefinitionId': 'kfm_tenant',
+                                                                                 'simpleSettingValue': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationStringSettingValue', 'value': '1111-2222'}}]}},
+     'settingDefinitions': [{'id': 'kfm', 'displayName': 'Silently move Windows known folders to OneDrive', 'options': [{'itemId': 'kfm_0', 'displayName': 'Disabled'}, {'itemId': 'kfm_1', 'displayName': 'Enabled'}]},
+                            {'id': 'kfm_tenant', 'displayName': 'Tenant ID'}]},
+    {'settingInstance': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance', 'settingDefinitionId': 'inact',
+                         'simpleSettingValue': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationIntegerSettingValue', 'value': 15}},
+     'settingDefinitions': [{'id': 'inact', 'displayName': 'Max Inactivity Time Device Lock', 'description': 'Minutes of inactivity before the screen locks.'}]},
+]
+
+
+class _PEG:
+    def get(self, p):
+        if 'deviceConfigurations' in p or 'deviceCompliancePolicies' in p:
+            return {'@odata.type': '#microsoft.graph.windows10GeneralConfiguration', 'id': 'p1', 'displayName': 'Windows - Basisbeveiliging', 'description': 'Standaard voor alle laptops',
+                    'cameraBlocked': False, 'passwordRequired': True, 'passwordMinimumLength': 8, 'passwordExpirationDays': None, 'screenCaptureBlocked': False,
+                    'edgeHomepageUrls': ['https://intranet.voorbeeld.nl'], 'defenderScanType': 'quick', 'defenderScheduledScanTime': '02:00:00', 'omaSettings': []}
+        if 'groupPolicyConfigurations' in p:
+            return {'displayName': 'Windows - Edge en OneDrive (ADMX)', 'description': ''}
+        return {'name': 'Windows - OneDrive Known Folder Move', 'description': '', 'platforms': 'windows10', 'technologies': 'mdm', 'roleScopeTagIds': ['0']}
+
+    def all(self, p):
+        if 'definitionValues' in p:
+            return [{'id': 'dv1', 'enabled': True, 'definition': {'displayName': 'Configure the new tab page URL', 'classType': 'machine', 'categoryPath': '\\Microsoft Edge\\Startup'},
+                     'presentationValues': [{'value': 'https://intranet.voorbeeld.nl', 'presentation': {'label': 'New tab page URL:'}}]},
+                    {'id': 'dv2', 'enabled': False, 'definition': {'displayName': 'Prevent users from syncing personal OneDrive accounts', 'classType': 'machine', 'categoryPath': '\\OneDrive'}, 'presentationValues': []}]
+        if 'groupPolicyDefinitions' in p:
+            return [{'id': 'gpd1', 'displayName': 'Turn off Windows Copilot', 'categoryPath': '\\Windows Components\\Windows Copilot', 'classType': 'user'}]
+        if 'configurationSettings' in p:
+            return [{'@odata.type': '#microsoft.graph.deviceManagementConfigurationChoiceSettingDefinition', 'id': 'bt', 'displayName': 'Allow Bluetooth', 'description': 'Bluetooth aan of uit',
+                     'options': [{'itemId': 'bt_0', 'displayName': 'Disallow'}, {'itemId': 'bt_2', 'displayName': 'Allow'}], 'defaultOptionId': 'bt_2'},
+                    {'@odata.type': '#microsoft.graph.deviceManagementConfigurationSimpleSettingDefinition', 'id': 'scrsvr', 'displayName': 'Screen saver timeout',
+                     'valueDefinition': {'@odata.type': '#microsoft.graph.deviceManagementConfigurationIntegerSettingValueDefinition'}, 'defaultValue': {'value': 900}}]
+        return [dict(x) for x in _PE_SC]
+
+    def patch(self, p, body):
+        return {}
+
+    def post(self, p, body):
+        return {}
+
+    def req(self, m, p, body):
+        return {}
+
+
+def _pe_ctx(c):
+    return SimpleNamespace(g=_PEG(), L=c.L, t=SimpleNamespace(id='t', rechten_nu=lambda: ''), staat=SimpleNamespace(auth=SimpleNamespace(home_tenant='t', vergeet=lambda x: None)))
+
+
+API['in.profile.detail'] = lambda c, b: _PE.in_profile_detail(_pe_ctx(c), b)
+API['in.profile.save'] = lambda c, b: (time.sleep(0.5), _PE.in_profile_save(_pe_ctx(c), b))[1]
+API['in.setting.search'] = lambda c, b: _PE.in_setting_search(_pe_ctx(c), b)
+API['in.setting.instance'] = lambda c, b: _PE.in_setting_instance(_pe_ctx(c), b)
+
+
+# ---------- v2.89: cross-tenant migratie en Google Drive (nagebootst) ----------
+from . import h_crosstenant as _CT  # noqa: E402
+_CTS = {'app': False, 'doelToestemming': False, 'bronToestemming': False, 'bronRelatie': False, 'doelRelatie': False, 'eindpunt': False}
+
+
+def _ct_status(c, b):
+    s = b.get('source') or {}
+    gdap = bool(s.get('id'))
+    st = dict(_CTS)
+    if not gdap:
+        st['bronToestemming'] = st['bronRelatie'] = None
+    return {'source': {'id': s.get('id') or 'bron-1', 'name': s.get('name') or s.get('domain'), 'access': gdap, 'domain': (s.get('domain') or 'bron').split('.')[0] + '.onmicrosoft.com'},
+            'target': {'id': 't-1111', 'name': 'Justdata BV', 'domain': 'justdatabv.onmicrosoft.com', 'delivery': 'justdatabv.mail.onmicrosoft.com'},
+            'appId': '9f8e7d6c-0000-4000-8000-00000000c7c7' if st['app'] else '', 'steps': st, 'endpoint': 'Justdata CTM bron' if st['eindpunt'] else '', 'scopeGroup': 'Justdata migratie naar Justdata BV',
+            'license': {'target': False, 'source': None}, 'errors': {}, 'consentUrl': 'https://login.microsoftonline.com/bron-1/adminconsent?client_id=9f8e7d6c',
+            'script': _CT._script('9f8e7d6c-0000-4000-8000-00000000c7c7', 't-1111', 'Justdata migratie naar Justdata BV')}
+
+
+def _ct_prepare(c, b):
+    time.sleep(0.6)
+    stap = b.get('step')
+    if stap == 'app':
+        _CTS.update(app=True, doelToestemming=True)
+        return {'done': ['migratie-app aangemaakt', 'toestemming in de doeltenant']}
+    if stap == 'bron':
+        _CTS.update(bronToestemming=True, bronRelatie=True)
+        return {'done': ['toestemming in de brontenant', 'groep aangemaakt', 'organisatierelatie in de bron aangemaakt']}
+    _CTS.update(doelRelatie=True, eindpunt=True)
+    return {'done': ['organisatierelatie in het doel aangemaakt', "migratie-eindpunt 'Justdata CTM bron' aangemaakt"]}
+
+
+API['ct.status'] = _ct_status
+API['ct.prepare'] = _ct_prepare
+API['ct.mailboxes'] = lambda c, b: {'mailboxes': [
+    {'name': 'Anna de Vries', 'alias': 'anna', 'mail': 'anna@oudbedrijf.nl', 'upn': 'anna@oudbedrijf.nl', 'guid': '11111111-1111-4111-8111-111111111111', 'archive': '22222222-2222-4222-8222-222222222222', 'legacyDN': '/o=ExchangeLabs/cn=anna', 'x500': [], 'type': 'UserMailbox', 'inScope': True},
+    {'name': 'Info', 'alias': 'info', 'mail': 'info@oudbedrijf.nl', 'upn': 'info@oudbedrijf.nl', 'guid': '33333333-3333-4333-8333-333333333333', 'archive': '', 'legacyDN': '/o=ExchangeLabs/cn=info', 'x500': [], 'type': 'SharedMailbox', 'inScope': False},
+    {'name': 'Piet Jansen', 'alias': 'piet', 'mail': 'piet@oudbedrijf.nl', 'upn': 'piet@oudbedrijf.nl', 'guid': '44444444-4444-4444-8444-444444444444', 'archive': '', 'legacyDN': '/o=ExchangeLabs/cn=piet', 'x500': [], 'type': 'UserMailbox', 'inScope': True}],
+    'target': {'piet@justdata.nl': {'type': 'UserMailbox', 'guid': 'x'}}, 'domains': ['justdata.nl', 'justdatabv.onmicrosoft.com']}
+API['ct.users'] = lambda c, b: {'results': [{'mail': r['mail'], 'target': r['target'], 'ok': not r['target'].startswith('piet'), 'text': 'e-mailgebruiker aangemaakt, GUID en x500-adressen gezet'
+                                             if not r['target'].startswith('piet') else 'Heeft in het doel al een postvak. Haal de Exchange-licentie weg en verwijder het postvak, of kies een ander adres.'} for r in b.get('rows') or []]}
+API['ct.batch'] = lambda c, b: {'name': b.get('name')}
+
+_DRV = {'key': None, 'app': False, 'consent': False, 'job': None}
+API['drive.status'] = lambda c, b: {'app': _DRV['app'], 'appId': 'abc' if _DRV['app'] else '', 'consented': ['Files.ReadWrite.All', 'Sites.ReadWrite.All', 'User.Read.All'] if _DRV['consent'] else [],
+                                    'missing': [] if _DRV['consent'] else ['Files.ReadWrite.All', 'Sites.ReadWrite.All', 'User.Read.All'], 'consentUrl': 'https://login.microsoftonline.com/x/adminconsent',
+                                    'key': _DRV['key'], 'job': _DRV['job']}
+API['drive.key'] = lambda c, b: (_DRV.__setitem__('key', {'email': 'migratie@project.iam.gserviceaccount.com', 'clientId': '1234', 'admin': b.get('admin')}), {'ok': True})[1]
+API['drive.app'] = lambda c, b: (_DRV.update(app=not b.get('remove'), consent=_DRV['app'] and not b.get('remove')), {'appId': 'abc', 'needsConsent': not _DRV['consent'], 'consentUrl': 'https://login.microsoftonline.com/x'})[1]
+API['drive.sources'] = lambda c, b: {'users': [{'mail': 'anna@oudbedrijf.nl', 'name': 'Anna de Vries', 'suspended': False, 'target': 'anna.devries@justdata.nl'},
+                                               {'mail': 'jan@oudbedrijf.nl', 'name': 'Jan Smit', 'suspended': False, 'target': ''}],
+                                     'drives': [{'id': 'drv1', 'name': 'Projecten'}], 'message': '', 'm365': ['anna.devries@justdata.nl', 'bram.jansen@justdata.nl']}
+API['drive.sites'] = lambda c, b: {'sites': [{'id': 'site1', 'name': 'Data', 'url': ''}]}
+API['drive.libraries'] = lambda c, b: {'libraries': [{'id': 'lib1', 'name': 'Documenten'}]}
+
+
+def _drv_start(c, b):
+    items = [dict(x, state='bezig' if i == 0 else 'wacht', files=1240 if i == 0 else 0, done=830 if i == 0 else 0, skipped=12 if i == 0 else 0, failed=2 if i == 0 else 0, bytes=3_400_000_000 if i == 0 else 0)
+             for i, x in enumerate(b.get('items') or [])]
+    _DRV['job'] = {'state': 'bezig', 'started': '02-12 14:10', 'ended': '', 'current': items[0]['label'] if items else '', 'message': '', 'items': items,
+                   'errors': [{'source': items[0]['label'], 'file': 'Formulieren/Klanttevredenheid', 'error': 'kan niet mee (form)'}] if items else [],
+                   'totals': {'files': 1240, 'done': 830, 'skipped': 12, 'failed': 2, 'bytes': 3_400_000_000}}
+    return {'job': _DRV['job']}
+
+
+API['drive.start'] = _drv_start
+API['drive.job'] = lambda c, b: {'job': _DRV['job']}
+API['drive.stop'] = lambda c, b: (_DRV['job'] and _DRV['job'].update(state='gestopt'), {})[1]

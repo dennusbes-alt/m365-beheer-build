@@ -43,6 +43,12 @@ GRAPH_RECHTEN = [
     'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Policy.ReadWrite.MobilityManagement',
     # v2.21: voorwaardelijke toegang (beleid en benoemde locaties)
     'Policy.ReadWrite.ConditionalAccess',
+    # v2.89: Universal Print (printers, shares, afdruktaken, connectors, instellingen)
+    'Printer.ReadWrite.All', 'PrinterShare.ReadWrite.All', 'PrintJob.ReadWriteBasic.All', 'PrintConnector.ReadWrite.All', 'PrintSettings.ReadWrite.All',
+    # v2.89: migraties (tijdelijke migratie-app in de klant-tenant aanmaken en toestemming geven)
+    'Application.ReadWrite.All', 'AppRoleAssignment.ReadWrite.All',
+    # v2.89: app-registraties en Enterprise-apps (gedelegeerde toestemmingen beheren)
+    'DelegatedPermissionGrant.ReadWrite.All',
 ]
 GRAPH_SCOPES = ['https://graph.microsoft.com/' + r for r in GRAPH_RECHTEN]   # voor opzetten_app.py
 SHAREPOINT_RECHTEN = ['AllSites.FullControl']   # SharePoint-beheer (sites, delen) via de SharePoint-beheer-API

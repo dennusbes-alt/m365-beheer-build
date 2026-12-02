@@ -1,7 +1,7 @@
 // Voorwaardelijke toegang: beleid bekijken, bewerken, aanmaken, aan/uit en verwijderen, plus benoemde locaties (IP en landen).
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { ExternalLink, Globe, MapPin, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import { AppWindow, ArrowRight, Ban, CheckCircle2, CircleSlash, ExternalLink, Eye, Filter, Globe, MapPin, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal } from '../overlays.jsx';
 import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter } from '../ui.jsx';
@@ -68,7 +68,8 @@ export default function Voorwaardelijk() {
 // ---------------------------------------------------------------- Beleid
 function Beleid({ d, laad }) {
   const [q, setQ] = useState('');
-  const lijst = useFilter(d.policies, q, (p) => [p.name, ...p.summary.who, ...p.summary.apps, ...p.summary.then]);
+  const [f, setF] = useState('alle');   // tegelfilter op status
+  const lijst = useFilter(d.policies, q, (p) => [p.name, ...p.summary.who, ...p.summary.except, ...p.summary.apps, ...p.summary.then, ...p.summary.conditions]);
   const bewerk = async (p) => { if (await openModal((close) => <Editor d={d} start={p} close={close} />, { wide: true })) laad(true); };
   const nieuw = async () => {
     const keuze = await openModal((close) => (
@@ -90,38 +91,54 @@ function Beleid({ d, laad }) {
     if (!(await askType(`Beleid '${p.name}' definitief verwijderen? Dit kan niet ongedaan gemaakt worden.`, 'VERWIJDER'))) return;
     if (await act('ca.delete', { id: p.id, name: p.name }, { msg: 'Verwijderen...' })) laad(true);
   };
+  const tel = (s) => d.policies.filter((p) => p.state === s).length;
+  const getoond = lijst.filter((p) => f === 'alle' || p.state === f).sort((a, b) => (VOLGORDE[a.state] ?? 3) - (VOLGORDE[b.state] ?? 3) || a.name.localeCompare(b.name, 'nl'));
+  const tegel = (k, I, l, sub) => (
+    <button type="button" className={`qd-tegel mt-tegel ca-tegel ${k}${f === k ? ' on' : ''}`} onClick={() => setF(f === k ? 'alle' : k)} title="Klik om te filteren">
+      <I size={18} /><span className="l">{l}</span><span className="n">{k === 'alle' ? d.policies.length : tel(k)}</span><span className="s">{sub}</span></button>);
   return (
-    <Card>
-      <div className="btns" style={{ marginBottom: 10 }}>
-        <div style={{ flex: 1 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek beleid..." /></div>
+    <>
+      <div className="qd-tegels mt-tegels">
+        {tegel('alle', ShieldCheck, 'Alle beleid', 'in deze tenant')}
+        {tegel('enabled', CheckCircle2, 'Aan', 'wordt afgedwongen')}
+        {tegel('enabledForReportingButNotEnforced', Eye, 'Alleen rapporteren', 'test: blokkeert niets')}
+        {tegel('disabled', CircleSlash, 'Uit', 'doet niets')}
+      </div>
+      <div className="btns" style={{ margin: '4px 0 12px' }}>
+        <div style={{ flex: 1 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, gebruiker, groep, app of maatregel..." /></div>
         <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw beleid</Btn>
       </div>
       {!d.policies.length && <Msg kind="info">Er is nog geen beleid voor voorwaardelijke toegang. Begin bijvoorbeeld met 'MFA voor alle gebruikers'.</Msg>}
-      <table>
-        <thead><tr><th>Beleid</th><th>Wie</th><th>Apps</th><th>Dan</th><th>Status</th><th /></tr></thead>
-        <tbody>
-          {lijst.map((p) => (
-            <tr key={p.id}>
-              <td><button className="linkknop" style={{ fontWeight: 800, textAlign: 'left' }} onClick={() => bewerk(p)}>{p.name}</button>
-                <div className="hint">{[...p.summary.conditions, ...(p.modified ? [`gewijzigd ${dt(p.modified)}`] : [])].join(' · ')}</div></td>
-              <td>{p.summary.who.join(', ')}{p.summary.except.length > 0 && <div className="hint">behalve {p.summary.except.join(', ')}</div>}</td>
-              <td>{p.summary.apps.join(', ')}</td>
-              <td>{p.summary.then.map((t) => <Chip key={t} k={t === 'Blokkeren' ? 'r' : ''}>{t}</Chip>)}</td>
-              <td>
-                <select value={p.state} onChange={(e) => zet(p, e.target.value)}>
-                  {Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
-                </select>
-              </td>
-              <td className="r" style={{ whiteSpace: 'nowrap' }}>
+      {d.policies.length > 0 && !getoond.length && <Msg kind="info">Geen beleid gevonden.</Msg>}
+      <div className="ca-lijst">
+        {getoond.map((p) => {
+          const s = p.summary; const blok = s.then.includes('Blokkeren');
+          return (
+            <div key={p.id} className={`ca-kaart ${p.state}`}>
+              <div className="ca-kop">
+                <span className={`ca-ic${blok ? ' blok' : ''}`}>{blok ? <Ban size={18} /> : <ShieldCheck size={18} />}</span>
+                <div className="ca-naam"><button type="button" onClick={() => bewerk(p)} title="Bewerken">{p.name}</button>
+                  {p.modified && <small>gewijzigd {dt(p.modified)}</small>}</div>
+                <div className="ca-stand" role="group" aria-label="Status">
+                  {['enabled', 'enabledForReportingButNotEnforced', 'disabled'].map((k) => [k, STATUS[k]]).map(([k, [l]]) => <button key={k} type="button" className={`${k}${p.state === k ? ' on' : ''}`} onClick={() => p.state !== k && zet(p, k)}>{l}</button>)}
+                </div>
                 <Btn s icon={Pencil} onClick={() => bewerk(p)}>Bewerken</Btn>
-                <Btn s v="dl" icon={Trash2} onClick={() => weg(p)} />
-              </td>
-            </tr>))}
-        </tbody>
-      </table>
-    </Card>
+                <Btn s v="dl" icon={Trash2} onClick={() => weg(p)} title="Verwijderen" />
+              </div>
+              <div className="ca-regels">
+                <div className="ca-r"><span className="ca-l"><Users size={14} /> Wie</span><span className="ca-w">{s.who.map((x) => <b key={x}>{x}</b>)}
+                  {s.except.length > 0 && <><em>behalve</em>{s.except.map((x) => <i key={x}>{x}</i>)}</>}</span></div>
+                <div className="ca-r"><span className="ca-l"><AppWindow size={14} /> Apps</span><span className="ca-w">{s.apps.map((x) => <b key={x}>{x}</b>)}</span></div>
+                {s.conditions.length > 0 && <div className="ca-r"><span className="ca-l"><Filter size={14} /> Als</span><span className="ca-w">{s.conditions.map((x) => <span key={x} className="ca-v">{x}</span>)}</span></div>}
+                <div className="ca-r"><span className="ca-l"><ArrowRight size={14} /> Dan</span><span className="ca-w">{s.then.length ? s.then.map((t) => <Chip key={t} k={t === 'Blokkeren' ? 'r' : 'b'}>{t}</Chip>) : <span className="hint" style={{ margin: 0 }}>niets ingesteld</span>}</span></div>
+              </div>
+            </div>);
+        })}
+      </div>
+    </>
   );
 }
+const VOLGORDE = { enabled: 0, enabledForReportingButNotEnforced: 1, disabled: 2 };
 
 // Gekozen items als chips + zoeklijst om toe te voegen
 function Kies({ label, items, value, onChange, names, placeholder }) {

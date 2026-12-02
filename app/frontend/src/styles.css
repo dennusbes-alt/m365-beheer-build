@@ -1559,3 +1559,118 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .bh-snel { margin-left: auto; max-width: 210px; padding: 5px 8px; font-size: 13px; border-radius: 9px }
 @media (min-width: 1280px) { .bh-snel { display: none } }
 @media (max-width: 1279px) { .vk-zij.bh-zij { display: none } }
+
+/* ================================================================ v2.89: voorwaardelijke toegang als kaarten (leesbaar), Universal Print, migraties */
+.ca-tegel.enabled.on, .ca-tegel.enabled .n { color: var(--gr) } .ca-tegel.enabledForReportingButNotEnforced .n { color: var(--or) } .ca-tegel.disabled .n { color: var(--mu) }
+.ca-lijst { display: flex; flex-direction: column; gap: 12px }
+.ca-kaart { background: #fff; border: 1px solid #d7e3ec; border-left: 5px solid #b5c3cd; border-radius: 14px; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 6px 18px rgba(0, 63, 107, .05); overflow: visible }
+.ca-kaart.enabled { border-left-color: var(--gr) } .ca-kaart.enabledForReportingButNotEnforced { border-left-color: var(--or) } .ca-kaart.disabled { background: #fafcfd }
+.ca-kop { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 14px 10px; border-bottom: 1px solid #edf2f6; background: linear-gradient(180deg, #f6fafd, #fff) ; border-radius: 0 14px 0 0 }
+.ca-ic { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: none; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)) } .ca-ic.blok { background: linear-gradient(135deg, #e86a5c, #c53030) }
+.ca-naam { flex: 1 1 240px; min-width: 0 } .ca-naam button { border: 0; background: none; padding: 0; font: inherit; font-size: 15.5px; font-weight: 800; color: var(--navy); cursor: pointer; text-align: left; overflow-wrap: anywhere } .ca-naam button:hover { color: var(--hd); text-decoration: underline }
+.ca-naam small { display: block; color: #6b7b87; font-size: 12px }
+.ca-stand { display: inline-flex; border: 1px solid #cfdde8; border-radius: 10px; overflow: hidden; flex: none }
+.ca-stand button { border: 0; border-right: 1px solid #e3ebf1; background: #fff; font: inherit; font-size: 12.5px; padding: 6px 11px; cursor: pointer; color: #4b5d6a; white-space: nowrap } .ca-stand button:last-child { border-right: 0 }
+.ca-stand button:hover:not(.on) { background: #f1f8fc } .ca-stand button.on { font-weight: 800; color: #fff; cursor: default }
+.ca-stand button.enabled.on { background: var(--gr) } .ca-stand button.enabledForReportingButNotEnforced.on { background: var(--or); color: #2b1a00 } .ca-stand button.disabled.on { background: #7b8c99 }
+.ca-regels { padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 6px }
+.ca-r { display: grid; grid-template-columns: 82px 1fr; gap: 10px; align-items: baseline; font-size: 13.5px }
+.ca-l { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: #5d7486 } .ca-l svg { color: var(--cy); flex: none }
+.ca-w { display: flex; flex-wrap: wrap; gap: 5px 6px; align-items: center; min-width: 0 }
+.ca-w b { font-weight: 700; color: var(--tx); background: #eef5fa; border-radius: 7px; padding: 2px 8px }
+.ca-w em { font-style: normal; font-size: 12px; color: #6b7b87; margin-left: 4px } .ca-w i { font-style: normal; background: #fff4e5; color: #8a4b00; border-radius: 7px; padding: 2px 8px; font-size: 12.5px }
+.ca-v { background: #f3f0fb; color: #4b3a7a; border-radius: 7px; padding: 2px 8px; font-size: 12.5px }
+@media (max-width: 700px) { .ca-r { grid-template-columns: 1fr } }
+/* Universal Print */
+.up-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px }
+.up-kaart { background: #fff; border: 1px solid #d7e3ec; border-top: 3px solid var(--cy); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 6px 18px rgba(0, 63, 107, .05) }
+.up-kaart.stopped { border-top-color: var(--rd); background: linear-gradient(180deg, #fff6f5 0, #fff 80px) } .up-kaart.idle { border-top-color: var(--gr) }
+.up-kop { display: flex; gap: 10px; align-items: center } .up-ic { width: 40px; height: 40px; border-radius: 11px; display: flex; align-items: center; justify-content: center; flex: none; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)) }
+.up-kaart.stopped .up-ic { background: linear-gradient(135deg, #e86a5c, #c53030) }
+.up-naam { flex: 1; min-width: 0 } .up-naam b { display: block; color: var(--navy); font-size: 15px; overflow-wrap: anywhere } .up-naam small { color: #6b7b87 }
+.up-melding { display: flex; gap: 6px; align-items: center; background: #fdecea; color: #a12a1f; border-radius: 8px; padding: 6px 9px; font-size: 13px } .up-melding svg { flex: none }
+.up-feit { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #33505f } .up-feit > svg { color: var(--cy); flex: none }
+.up-niet { color: #9a4b00; background: #fff4e5; border-radius: 7px; padding: 2px 8px; font-size: 12.5px }
+.up-knoppen { margin-top: 4px; flex-wrap: wrap }
+.up-uitleg { background: linear-gradient(180deg, #f3f9fd, #fff); border: 1px solid #d7e3ec; border-radius: 14px; padding: 14px 18px; margin: 10px 0; color: #33505f } .up-uitleg > b { color: var(--navy) }
+.up-uitleg ol { margin: 8px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px }
+.up-velden { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 8px } .up-velden input { width: 100% }
+.up-wie { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 }
+.up-wie button { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; border: 1px solid #cfdde8; background: #fff; border-radius: 12px; padding: 11px 13px; font: inherit; cursor: pointer; color: #33505f }
+.up-wie button svg { color: var(--cy) } .up-wie button b { color: var(--navy) } .up-wie button small { color: #6b7b87 } .up-wie button.on { border-color: var(--cy); background: #e8f6fd; box-shadow: 0 0 0 2px rgba(0, 174, 239, .2) }
+.up-toegang { display: flex; flex-direction: column; gap: 8px } .up-toegang > b { color: var(--navy) }
+.up-chips { display: flex; flex-wrap: wrap; gap: 6px } .up-chip { display: inline-flex; gap: 6px; align-items: center; background: #eef5fa; border: 1px solid #d7e3ec; border-radius: 99px; padding: 3px 6px 3px 10px; font-size: 13px }
+.up-chip svg { color: #1b7ea9 } .up-chip button { border: 0; background: #dde9f1; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: #5d7486 } .up-chip button:hover { background: #fde8e6; color: #c53030 }
+.up-inst { display: flex; gap: 16px; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #d7e3ec; border-radius: 14px; padding: 14px 18px; margin: 10px 0 } .up-inst > div:first-child { display: flex; flex-direction: column; gap: 3px } .up-inst b { color: var(--navy) }
+@media (max-width: 700px) { .up-wie, .up-velden { grid-template-columns: 1fr } }
+/* App-registraties en Enterprise-apps */
+.ap-zoekbalk { margin: 4px 0 6px } .ap-zoekbalk select { width: auto }
+.ap-bulk { min-height: 36px; align-items: center; margin-bottom: 6px }
+.ap-lijst .li { align-items: center; flex-wrap: wrap } .ap-lijst .li > input { flex: none } .ap-lijst .li .m { flex: 1 1 260px; min-width: 0 } .ap-lijst .li .m small { overflow-wrap: anywhere }
+.ap-feiten { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; justify-content: flex-end; flex: 0 1 auto }
+.ap-logo { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; flex: none; background: #fff }
+.ap-dkop { display: flex; gap: 12px; align-items: center; margin-bottom: 8px } .ap-dkop > div { flex: 1; min-width: 0 } .ap-dkop small { color: #6b7b87 }
+.ap-dic { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)) }
+.ap-dlogo { width: 44px; height: 44px; border-radius: 12px; object-fit: contain; border: 1px solid #d7e3ec; background: #fff; padding: 4px }
+.ap-tab { padding-top: 10px; display: flex; flex-direction: column; gap: 10px; min-height: 260px }
+.ap-ids { display: flex; flex-direction: column; gap: 4px; background: #f6fafc; border: 1px solid #e3ebf1; border-radius: 10px; padding: 8px 10px }
+.ap-id { display: grid; grid-template-columns: 150px 1fr 26px; gap: 8px; align-items: center; font-size: 13px } .ap-id span { color: #5d7486 } .ap-id code { overflow-wrap: anywhere; user-select: all; color: var(--tx) }
+.ap-id button { border: 0; background: #e6f2f9; border-radius: 6px; padding: 4px; display: flex; cursor: pointer; color: var(--navy) }
+.ap-blok { display: flex; flex-direction: column; gap: 6px; border: 1px solid #e3ebf1; border-radius: 12px; padding: 10px 12px; background: #fff } .ap-blok > b { color: var(--navy) }
+.ap-bkop { display: flex; justify-content: space-between; align-items: center } .ap-bkop b { color: var(--navy) }
+.ap-uri { display: flex; gap: 8px; align-items: center; background: #f6fafc; border-radius: 8px; padding: 5px 8px } .ap-uri code { flex: 1; overflow-wrap: anywhere; font-size: 12.5px }
+.ap-uri button { border: 0; background: none; cursor: pointer; color: #c53030; display: flex }
+.ap-twee { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px } .ap-twee input, .ap-twee select { width: 100% }
+.ap-vink { display: flex; gap: 8px; align-items: center; font-size: 13.5px; cursor: pointer }
+.ap-cred, .ap-recht { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 7px 4px; border-bottom: 1px solid #f0f4f7 } .ap-cred > svg { color: var(--cy); flex: none }
+.ap-cred > span, .ap-rn { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column } .ap-cred small, .ap-rn small { color: #6b7b87; overflow-wrap: anywhere }
+.ap-rn { flex-direction: row; flex-wrap: wrap; gap: 4px 8px; align-items: center } .ap-rn small { flex-basis: 100% } .ap-rn code { font-weight: 700; color: var(--navy) }
+.ap-apis { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px }
+.ap-apis button, .ap-galerie button { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; border: 1px solid #d7e3ec; background: #fff; border-radius: 12px; padding: 12px 14px; font: inherit; cursor: pointer; color: #33505f }
+.ap-apis button:hover, .ap-galerie button:hover { border-color: var(--cy); background: #f4fafd } .ap-apis svg { color: var(--cy) } .ap-apis b, .ap-galerie b { color: var(--navy) } .ap-apis small, .ap-galerie small { color: #6b7b87 }
+.ap-galerie { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 10px 0; max-height: 360px; overflow: auto } .ap-galerie img { width: 32px; height: 32px; object-fit: contain }
+.ap-schakel { display: flex; gap: 16px; align-items: center; justify-content: space-between; border: 1px solid #e3ebf1; border-radius: 12px; padding: 10px 14px } .ap-schakel > div:first-child { display: flex; flex-direction: column; gap: 2px } .ap-schakel b { color: var(--navy) }
+@media (max-width: 700px) { .ap-twee { grid-template-columns: 1fr } .ap-id { grid-template-columns: 1fr 26px } .ap-id span { grid-column: 1 / -1 } }
+/* Configuratieprofiel bewerken */
+.pe-kop { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px 12px } .pe-kop input { width: 100% }
+.pe-balk { margin: 8px 0 }
+.pe-lijst { display: flex; flex-direction: column; max-height: 58vh; overflow: auto; border: 1px solid #e3ebf1; border-radius: 12px; background: #fff }
+.pe-rij { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1.1fr); gap: 6px 14px; align-items: center; padding: 9px 12px; border-bottom: 1px solid #f0f4f7 }
+.pe-rij.gewijzigd { background: #fff8e8; box-shadow: inset 3px 0 0 var(--or) } .pe-rij.weg { opacity: .45; text-decoration: line-through }
+.pe-naam { display: flex; flex-direction: column; min-width: 0 } .pe-naam b { color: var(--navy); font-size: 13.5px; overflow-wrap: anywhere } .pe-naam small { color: #6b7b87; font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.pe-waarde { display: flex; gap: 6px; align-items: center; min-width: 0 } .pe-waarde > input, .pe-waarde > select, .pe-waarde > textarea { flex: 1; min-width: 0; width: 100% }
+.pe-terug, .pe-weg { border: 0; background: #eef5fa; border-radius: 7px; padding: 6px; display: flex; cursor: pointer; color: var(--navy); flex: none } .pe-weg { color: #c53030; background: #fdf0ef }
+.pe-multi { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px } .pe-multi label { display: inline-flex; gap: 5px; align-items: center }
+.pe-ro { font-size: 11.5px; color: #6b7b87; overflow-wrap: anywhere }
+.pe-let { grid-column: 1 / -1; font-size: 12px; color: #8a4b00 }
+.pe-nieuw { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px } .pe-nieuw b { color: var(--navy) }
+.pe-keuze { display: flex; flex-direction: column; gap: 6px } .pe-keuze small { color: #6b7b87 }
+@media (max-width: 760px) { .pe-rij, .pe-kop { grid-template-columns: 1fr } }
+/* Migraties: Microsoft 365 naar Microsoft 365 en Google Drive */
+.ct-uitleg { background: linear-gradient(180deg, #f3f9fd, #fff); border: 1px solid #d7e3ec; border-radius: 14px; padding: 14px 18px; color: #33505f } .ct-uitleg p { margin: 6px 0 }
+.ct-stroom { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-weight: 700; color: var(--navy) } .ct-stroom > span { display: inline-flex; gap: 7px; align-items: center; background: #fff; border: 1px solid #d7e3ec; border-radius: 10px; padding: 7px 12px }
+.ct-stroom > span.doel { background: #e8f6fd; border-color: var(--cy) } .ct-stroom > svg { color: var(--cy) }
+.ct-twee { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; align-items: start }
+.ct-kop { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: linear-gradient(120deg, #003f6b, #1b7ea9); color: #fff; border-radius: 14px; padding: 12px 16px; margin-bottom: 12px }
+.ct-kop > svg { color: #8fdcff } .ct-tenant { display: flex; flex-direction: column; background: rgba(255, 255, 255, .12); border-radius: 10px; padding: 6px 12px } .ct-tenant small { color: rgba(255, 255, 255, .78); font-size: 11.5px } .ct-tenant b { color: #fff }
+.ct-tenant.doel { background: rgba(0, 174, 239, .3) } .ct-kop .btn:not(.p) { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .38); color: #fff }
+.ct-fases { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap }
+.ct-fases button { display: inline-flex; gap: 8px; align-items: center; border: 1px solid #cfdde8; background: #fff; border-radius: 99px; padding: 7px 14px 7px 7px; font: inherit; cursor: pointer; color: #33505f; font-weight: 700 }
+.ct-fases button span { width: 24px; height: 24px; border-radius: 50%; background: #e6f2f9; color: var(--navy); display: flex; align-items: center; justify-content: center; font-size: 12.5px }
+.ct-fases button.on { border-color: var(--cy); background: #e8f6fd; color: var(--navy) } .ct-fases button.on span { background: var(--navy); color: #fff } .ct-fases button:disabled { opacity: .5; cursor: default } .ct-fases button svg { color: var(--gr) }
+.ct-stappen { display: flex; flex-direction: column; gap: 12px }
+.ct-stap { display: flex; gap: 14px; align-items: flex-start; background: #fff; border: 1px solid #d7e3ec; border-left: 5px solid #b5c3cd; border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0, 63, 107, .05) }
+.ct-stap.klaar { border-left-color: var(--gr) } .ct-stap.dicht { opacity: .65 }
+.ct-nr { width: 32px; height: 32px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--navy); color: #fff; font-weight: 800 } .ct-stap.klaar .ct-nr { background: var(--grl); color: var(--gr) }
+.ct-inhoud { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px } .ct-inhoud > b { color: var(--navy); font-size: 15px }
+.ct-checks { display: flex; flex-wrap: wrap; gap: 6px 14px } .ct-vink { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: #6b7b87 } .ct-vink.ok { color: var(--gr) } .ct-vink svg { flex: none }
+.ct-handmatig { display: flex; flex-direction: column; gap: 8px }
+.ct-script pre { background: #0f2433; color: #d6ecf8; border-radius: 10px; padding: 12px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; user-select: text }
+.ct-pv { display: flex; flex-direction: column; gap: 10px }
+.ct-lijst { max-height: 460px; overflow: auto } .ct-lijst .li { flex-wrap: wrap; align-items: center } .ct-lijst .li .m { flex: 1 1 220px; min-width: 0 }
+.ct-doel { flex: 0 1 260px; min-width: 160px; font-size: 13px } .ct-st { display: flex; gap: 4px; flex-wrap: wrap } .ct-fout { flex-basis: 100%; font-size: 12.5px; color: #a12a1f; padding-left: 28px }
+.ct-na { background: #f6fafc; border: 1px solid #e3ebf1; border-radius: 12px; padding: 12px 16px; font-size: 13.5px } .ct-na b { color: var(--navy) } .ct-na ol { margin: 6px 0; padding-left: 20px }
+.dr-balk { height: 10px; border-radius: 9px; background: #e3ebf1; overflow: hidden } .dr-balk i { display: block; height: 100%; background: linear-gradient(90deg, #1b7ea9, #00aeef); transition: width .4s }
+.dr-fouten { max-height: 260px; overflow: auto; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px } .dr-fouten code { font-size: 12px; color: #4b5d6a }
+@media (max-width: 860px) { .ct-twee { grid-template-columns: 1fr } }
+.ct-pv .ct-lijst .li .m, .ct-stap .ct-lijst .li .m { flex: 1 1 0; min-width: 180px } .ct-doel { flex: 0 0 270px }

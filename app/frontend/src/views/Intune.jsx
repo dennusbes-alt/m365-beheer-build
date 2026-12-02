@@ -1,7 +1,7 @@
 // Intune-beheer: configuratieprofielen, apps en inschrijving (Windows, Windows Hello, Android).
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { AppWindow, Fingerprint, KeyRound, Laptop, Plus, QrCode, RefreshCw, Save, ShieldCheck, Smartphone, Trash2, Users } from 'lucide-react';
+import { AppWindow, Fingerprint, KeyRound, Laptop, Plus, QrCode, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, Users } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
@@ -115,10 +115,11 @@ function ProfielDetail({ p, opnieuw, weg }) {
           {st.pending > 0 && <Chip k="mu">{st.pending} in behandeling</Chip>}{st.na > 0 && <Chip k="mu">{st.na} niet van toepassing</Chip>}
         </div>)}
       <div className="btns" style={{ marginTop: 14 }}>
-        <Btn v="p" icon={Users} onClick={toewijzen}>Toewijzingen wijzigen</Btn>
+        <Btn v="p" icon={SlidersHorizontal} onClick={async () => { const { default: ProfielEditor } = await import('./ProfielEditor.jsx'); if (await openModal((close) => <ProfielEditor p={p} close={close} />, { xl: true })) opnieuw(); }}>Instellingen bewerken</Btn>
+        <Btn icon={Users} onClick={toewijzen}>Toewijzingen wijzigen</Btn>
         <Btn v="dl" icon={Trash2} onClick={verwijder}>Verwijderen</Btn>
       </div>
-      <div className="hint">De instellingen zelf wijzig je in het Intune-beheercentrum; hier beheer je wie het profiel krijgt.</div>
+      <div className="hint">Bewerk naam, omschrijving en alle instellingen; wie het profiel krijgt regel je met Toewijzingen.</div>
     </Card>
   );
 }

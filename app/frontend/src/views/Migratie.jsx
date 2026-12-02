@@ -1,12 +1,15 @@
 // Migratie naar Exchange Online: IMAP, Google Workspace, Exchange on-premises (hybride) en cutover.
 // Zelfde cmdlets als PowerShell (New-MigrationEndpoint, New-MigrationBatch, Start/Stop/Complete-MigrationBatch, ...).
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { CheckCircle2, Download, FileUp, Pause, Play, Plug, Plus, RefreshCw, Save, Send, Trash2, Truck, XCircle } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Download, FileUp, FolderInput, Pause, Play, Plug, Plus, RefreshCw, Save, Send, Trash2, Truck, XCircle } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
 import { Btn, Card, Check, Chip, Field, Loading, Tabs, csv, dt } from '../ui.jsx';
+
+const MigratieTenant = lazy(() => import('./MigratieTenant.jsx'));
+const MigratieDrive = lazy(() => import('./MigratieDrive.jsx'));
 
 const SOORTEN = {
   imap: { naam: 'IMAP', uitleg: 'Van elke mailserver met IMAP (bijv. hosting, Gmail privé, Zimbra). Alleen e-mail, geen agenda of contacten. Je hebt per gebruiker het wachtwoord van het oude postvak nodig.' },
@@ -31,10 +34,12 @@ export default function Migratie() {
   return (
     <>
       <h2>Migratie</h2>
-      <p className="sub">Postvakken naar Microsoft 365 verhuizen vanaf IMAP, Google Workspace of Exchange on-premises. Zelfde mogelijkheden als de migratiebatches in PowerShell en het Exchange-beheercentrum.</p>
-      <Tabs value={tab} onChange={setTab} scherm="migratie" tabs={[['batches', 'Migraties', Truck], ['nieuw', 'Nieuwe migratie', Plus], ['verbindingen', 'Verbindingen', Plug]]} />
+      <p className="sub">Postvakken naar Microsoft 365 verhuizen (IMAP, Google Workspace, Exchange on-premises of een andere Microsoft 365-omgeving) en bestanden uit Google Drive naar OneDrive en SharePoint.</p>
+      <Tabs value={tab} onChange={setTab} scherm="migratie" tabs={[['batches', 'Migraties', Truck], ['nieuw', 'Nieuwe migratie', Plus], ['tenant', 'Microsoft 365 naar Microsoft 365', ArrowLeftRight], ['drive', 'Google Drive', FolderInput], ['verbindingen', 'Verbindingen', Plug]]} />
       {tab === 'batches' && <Batches key={nieuw} onNieuw={() => setTab('nieuw')} />}
       {tab === 'nieuw' && <Nieuw onKlaar={() => { setNieuw((n) => n + 1); setTab('batches'); }} />}
+      {tab === 'tenant' && <Suspense fallback={<Loading />}><MigratieTenant naarMigraties={() => { setNieuw((n) => n + 1); setTab('batches'); }} /></Suspense>}
+      {tab === 'drive' && <Suspense fallback={<Loading />}><MigratieDrive /></Suspense>}
       {tab === 'verbindingen' && <Verbindingen />}
     </>
   );

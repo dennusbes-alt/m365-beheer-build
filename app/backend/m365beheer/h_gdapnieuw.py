@@ -55,6 +55,7 @@ ROLLEN = {
     '7698a772-787b-4ac8-901f-60d6b08affd2': 'Cloud Device Administrator',
     '11451d60-acb2-45eb-a7d6-43d0f0125c13': 'Windows 365 Administrator',
     '5d6b6bb7-de71-4623-b4af-96380a352509': 'Security Reader',
+    '644ef478-e28f-4e28-b9dc-3fdde9aa0b1f': 'Printer Administrator',   # v2.89: Universal Print
 }
 
 

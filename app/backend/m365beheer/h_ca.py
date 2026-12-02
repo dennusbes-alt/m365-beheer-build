@@ -27,6 +27,11 @@ GEEN_CA = ('Voorwaardelijke toegang is bij deze klant niet beschikbaar of de rec
 STATUS = {'enabled': 'Aan', 'disabled': 'Uit', 'enabledForReportingButNotEnforced': 'Alleen rapporteren'}
 CONTROLES = {'mfa': 'MFA vereisen', 'compliantDevice': 'Apparaat moet compliant zijn', 'domainJoinedDevice': 'Hybride Entra-apparaat',
              'approvedApplication': 'Goedgekeurde client-app', 'compliantApplication': 'App-beveiligingsbeleid', 'passwordChange': 'Wachtwoord wijzigen'}
+# Leesbare namen voor het overzicht (v2.89)
+PLATFORM_NL = {'windows': 'Windows', 'macOS': 'macOS', 'iOS': 'iOS/iPadOS', 'android': 'Android', 'linux': 'Linux', 'windowsPhone': 'Windows Phone', 'all': 'alle platforms'}
+CLIENT_NL = {'browser': 'browser', 'mobileAppsAndDesktopClients': "apps en desktopprogramma's", 'exchangeActiveSync': 'Exchange ActiveSync (oud)',
+             'other': 'oude protocollen (POP, IMAP, SMTP)', 'all': 'alle clients'}
+RISICO_NL = {'low': 'laag', 'medium': 'gemiddeld', 'high': 'hoog', 'none': 'geen'}
 # Gasten en externe gebruikers (alle soorten), voor 'gasten opnemen'
 ALLE_EXTERN = 'internalGuest,b2bCollaborationGuest,b2bCollaborationMember,b2bDirectConnectUser,otherExternalUser,serviceProvider'
 ALLE_TENANTS = {'@odata.type': '#microsoft.graph.conditionalAccessAllExternalTenants', 'membershipKind': 'all'}
@@ -322,13 +327,14 @@ def _samenvatting(p: dict, namen: dict) -> dict:
     if m['locations']['include']:
         voorw.append('Locatie: ' + ', '.join(n(m['locations']['include'])) + (' behalve ' + ', '.join(n(m['locations']['exclude'])) if m['locations']['exclude'] else ''))
     if m['platforms']['include']:
-        voorw.append('Platform: ' + ', '.join(m['platforms']['include']))
-    if m['clientAppTypes']:
-        voorw.append('Client-apps: ' + ', '.join(m['clientAppTypes']))
+        voorw.append('Platform: ' + ', '.join(PLATFORM_NL.get(x, x) for x in m['platforms']['include'])
+                     + (' behalve ' + ', '.join(PLATFORM_NL.get(x, x) for x in m['platforms']['exclude']) if m['platforms'].get('exclude') else ''))
+    if m['clientAppTypes'] and set(m['clientAppTypes']) != {'all'}:
+        voorw.append('Via: ' + ', '.join(CLIENT_NL.get(x, x) for x in m['clientAppTypes']))
     if m['signInRisk']:
-        voorw.append('Aanmeldrisico: ' + ', '.join(m['signInRisk']))
+        voorw.append('Aanmeldrisico: ' + ', '.join(RISICO_NL.get(x, x) for x in m['signInRisk']))
     if m['userRisk']:
-        voorw.append('Gebruikersrisico: ' + ', '.join(m['userRisk']))
+        voorw.append('Gebruikersrisico: ' + ', '.join(RISICO_NL.get(x, x) for x in m['userRisk']))
     return {'who': wie, 'except': uit, 'apps': wat, 'then': dan, 'conditions': voorw}
 
 
