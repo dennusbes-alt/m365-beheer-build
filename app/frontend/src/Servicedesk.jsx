@@ -744,8 +744,8 @@ export function Instellingen({ o, onKlaar }) {
 function AiInstelling() {
   const [s, setS] = useState(null);
   const [sleutel, setSleutel] = useState('');
-  const laad = () => api('adv.status', {}, { quiet: true }).then(setS).catch(() => setS({}));
-  useEffect(() => { laad(); }, []);
+  const laad = (fresh) => api('adv.status', { fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS({}));
+  useEffect(() => { laad(true); }, []);   // bij openen altijd opnieuw testen (net tegoed gekocht of nieuwe sleutel)
   const koppel = async () => { if (await act('adv.keys.set', { key: sleutel.trim() }, { msg: 'Sleutel controleren bij Anthropic...' })) { setSleutel(''); laad(); } };
   const ontkoppel = async () => { if (await ask('AI-advies uitzetten voor iedereen?', 'Uitzetten', true) && await act('adv.keys.delete', {})) laad(); };
   return (
@@ -753,7 +753,7 @@ function AiInstelling() {
       {!s ? <Loading /> : s.configured ? (
         <>{s.available ? <Msg kind="ok">AI-advies werkt ({s.model}). Per ticket een stappenplan in gewone taal en de beoordeling bij Eerste lijn.</Msg>
           : <Msg kind="warn">AI-advies is ingesteld maar werkt nu niet, en is daarom voor iedereen verborgen. {s.problem}</Msg>}
-          <div className="btns"><Btn s v="dl" onClick={ontkoppel}>Uitzetten</Btn></div><label className="f">Andere sleutel</label></>)
+          <div className="btns">{!s.available && <Btn s v="p" onClick={() => { setS(null); laad(true); }}>Opnieuw controleren</Btn>}<Btn s v="dl" onClick={ontkoppel}>Uitzetten</Btn></div><label className="f">Andere sleutel</label></>)
         : <Msg kind="info">Staat uit. Zonder AI-advies zien collega's alleen de oplossingen uit IT Glue; AI-knoppen zijn dan verborgen.</Msg>}
       <input type="password" value={sleutel} onChange={(e) => setSleutel(e.target.value)} placeholder="Anthropic API-sleutel (sk-ant-…)" autoComplete="off" />
       <div className="foot"><Btn v="p" icon={KeyRound} disabled={!sleutel.trim()} onClick={koppel}>Koppelen</Btn></div>

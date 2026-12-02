@@ -44,8 +44,18 @@ SYSTEEM = (
 
 # ---------------------------------------------------------------- sleutel (alleen de app-beheerder)
 def _sleutel() -> str | None:
-    w = GEDEELD.lees('anthropic')
-    return w[1] if w and w[1] else None
+    """De gedeelde sleutel (verborgen lijst), hooguit een minuut oud: koppelt de directie een nieuwe sleutel (bijv. met tegoed), dan
+    werkt die binnen een minuut voor iedereen. Een andere sleutel dan bij de laatste controle = opnieuw testen."""
+    import json as _j
+    w = GEDEELD.lees_raw('backup-anthropic', 60)
+    try:
+        d = _j.loads(w) if w else None
+        k = d['b'] if d else None
+    except (ValueError, KeyError, TypeError):
+        k = None
+    if k and _WERKT.get('k') and _WERKT['k'] != k[-12:]:
+        _WERKT.update(ok=None, t=0.0, reden='', k=k[-12:])   # nieuwe sleutel: vorige uitkomst ('geen tegoed') geldt niet meer
+    return k or None
 
 
 def _client():
@@ -58,9 +68,10 @@ def _client():
     return _CLIENT['c']
 
 
-# Werkt de AI echt (sleutel geldig en tegoed)? Bij geen tegoed/ongeldige sleutel 30 minuten niet meer aanbieden,
-# daarna één mini-controle. Zo staat er nooit een AI-knop in beeld die niets doet.
-_WERKT: dict = {'ok': None, 't': 0.0, 'reden': ''}
+# Werkt de AI echt (sleutel geldig en tegoed)? Bij geen tegoed/ongeldige sleutel 5 minuten niet meer aanbieden,
+# daarna één mini-controle (tegoed bijgekocht = binnen 5 minuten weer aan). Zo staat er nooit een AI-knop in beeld die niets doet.
+_WERKT: dict = {'ok': None, 't': 0.0, 'reden': '', 'k': ''}
+WACHT = 300
 
 
 _TEST: dict = {'bezig': False}
@@ -70,7 +81,7 @@ def beschikbaar_snel() -> tuple[bool, bool]:
     """(werkt, onbekend): zonder te wachten. Nog niet getest = op de achtergrond testen (duurde 4-13 s bij het openen van Servicedesk)."""
     if not _sleutel():
         return False, False
-    if _WERKT['ok'] or (_WERKT['ok'] is False and time.time() - _WERKT['t'] < 1800):
+    if _WERKT['ok'] or (_WERKT['ok'] is False and time.time() - _WERKT['t'] < WACHT):
         return bool(_WERKT['ok']), False
     if not _TEST['bezig']:
         _TEST['bezig'] = True
@@ -87,23 +98,27 @@ def beschikbaar_snel() -> tuple[bool, bool]:
 def beschikbaar() -> bool:
     if not _sleutel():
         return False
-    if _WERKT['ok'] is False and time.time() - _WERKT['t'] < 1800:
+    if _WERKT['ok'] is False and time.time() - _WERKT['t'] < WACHT:
         return False
     if _WERKT['ok'] is None or (_WERKT['ok'] is False):
+        k = (_sleutel() or '')[-12:]
         try:
             import anthropic
             _client().messages.create(model=MODEL, max_tokens=256, output_config={'effort': 'low'}, messages=[{'role': 'user', 'content': 'Antwoord alleen: OK'}])
-            _WERKT.update(ok=True, t=time.time(), reden='')
+            _WERKT.update(ok=True, t=time.time(), reden='', k=k)
         except anthropic.APIStatusError as e:
-            _WERKT.update(ok=False, t=time.time(), reden=_uitleg(e))
-        except Exception as e:  # noqa: BLE001 - geen verbinding: nu niet aanbieden, straks opnieuw proberen
-            _WERKT.update(ok=False, t=time.time() - 1500, reden=str(e)[:200])
+            _WERKT.update(ok=False, t=time.time(), reden=_uitleg(e), k=k)
+        except Exception as e:  # noqa: BLE001 - geen verbinding: nu niet aanbieden, over een minuut opnieuw proberen
+            _WERKT.update(ok=False, t=time.time() - WACHT + 60, reden=str(e)[:200], k=k)
     return bool(_WERKT['ok'])
 
 
 @api('adv.status')
 def adv_status(c: Ctx, b: dict) -> dict:
+    """{fresh?}: werkt de AI? fresh = nu opnieuw testen (bijv. net tegoed gekocht of een nieuwe sleutel gekoppeld)."""
     _zet_auth(c)
+    if b.get('fresh') and _WERKT['ok'] is not True:
+        _WERKT.update(ok=None, t=0.0)
     return {'configured': _sleutel() is not None, 'available': beschikbaar(), 'problem': '' if _WERKT['ok'] else _WERKT['reden'],
             'admin': is_beheerder(c.staat), 'model': MODEL}
 
