@@ -1,0 +1,375 @@
+"""Management > Licenties: per klant en per licentie Pax8, Microsoft 365 en Autotask (de app) naast elkaar, met de verschillen.
+
+Bronnen (alles in een keer, nooit een aanvraag per klant naar Autotask of Pax8):
+- Pax8: alle lopende abonnementen van alle klanten (`h_pax8._alle_abonnementen`), per product en termijn (maand-maand / maand-jaar / jaar-jaar).
+- Microsoft 365: ingekocht en toegewezen per licentie (de klus van het licentieoverzicht, `adm.start`/`adm.status`, per klant via GDAP).
+- Autotask (wat de app registreert): eenheden van de aan Pax8 gekoppelde diensten op lopende contracten (ContractServiceUnits van vandaag).
+Klanten worden gekoppeld via de Autotask-klantkoppeling (tenant -> bedrijf) en de Pax8-koppeling (`pax8_bedrijf`). Licenties worden
+gekoppeld op het Pax8-product; Microsoft-licenties op de betekenisvolle woorden van de naam (`h_licenties._kern`).
+
+Corrigeren (directie): per licentie en termijn het goede aantal kiezen. Autotask wordt automatisch aangepast (`contract_aanpassen` op het
+contract waar de dienst al op staat, anders het standaardcontract; ontbreekt de dienst, dan wordt hij aangemaakt en gekoppeld).
+Pax8 doet de directie zelf: de app zet het op de takenlijst 'In Pax8 aanpassen' (gedeeld 'licentie-pax8-taken') met een knop Gedaan.
+Microsoft 365 volgt Pax8 vanzelf (Pax8 levert de licenties aan Microsoft).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+from datetime import date, datetime
+
+from .clients import ApiFout
+from .context import API, Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import is_directie
+
+log = logging.getLogger('m365beheer')
+_lock = threading.Lock()
+_STAND: dict = {'bezig': False, 'at': '', 'fout': '', 'data': None, 'stap': ''}
+TERM_KORT = {'month': 'maand-maand', 'year': 'maand-jaar', 'yearUpfront': 'jaar-jaar', '': 'termijn onbekend'}
+
+
+def _eis(c: Ctx) -> None:
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie ziet en corrigeert de licentievergelijking.')
+
+
+def _dag(s) -> str:
+    return str(s or '')[:10]
+
+
+# ---------------------------------------------------------------- ophalen (Pax8 + Autotask), op de achtergrond
+def _ophalen() -> dict:
+    """Pax8-abonnementen en Autotask-eenheden van alle klanten (los te vervangen in de testmodus)."""
+    from . import h_autotask as A
+    from . import h_pax8 as P
+    from .h_contracten import _actief
+    from .h_management import _in, alle_bedrijven
+    at = A._at()
+    _STAND['stap'] = 'Pax8-abonnementen ophalen...'
+    p8_bedrijven = P._bedrijven() if P._sleutels() else []
+    p8_abos = P._alle_abonnementen() if P._sleutels() else []
+    k = P._koppeling()
+    _STAND['stap'] = 'Contracten in Autotask ophalen...'
+    diensten = {int(sid): m for sid, m in k['services'].items()}
+    eenheden: list[dict] = []
+    ids = sorted(diensten)
+    vandaag = date.today().isoformat()
+    for i in range(0, len(ids), 200):
+        for u in at.query('ContractServiceUnits', [{'op': 'in', 'field': 'serviceID', 'value': ids[i:i + 200]}], ['contractID', 'serviceID', 'units', 'startDate', 'endDate'], 20000, 20000):
+            if _dag(u.get('startDate')) <= vandaag <= (_dag(u.get('endDate')) or '9999') and int(u.get('units') or 0):
+                eenheden.append(u)
+    contracten = {x['id']: x for x in _in(at, 'Contracts', {u['contractID'] for u in eenheden}, ['id', 'companyID', 'contractName', 'status', 'isDefaultContract'])}
+    actief = str(_actief(at))
+    bedrijven = alle_bedrijven(at)
+    return {'p8Companies': p8_bedrijven, 'p8Subs': p8_abos, 'services': diensten,
+            'units': [{**u, 'companyId': contracten[u['contractID']]['companyID'], 'contract': contracten[u['contractID']].get('contractName') or ''}
+                      for u in eenheden if u['contractID'] in contracten and str(contracten[u['contractID']].get('status')) == actief],
+            'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels())}
+
+
+def _start(c: Ctx, vers: bool) -> None:
+    with _lock:
+        if _STAND['bezig']:
+            return
+        _STAND.update(bezig=True, fout='', stap='Starten...')
+
+    def werk():
+        from .clients import achtergrond
+        begin = time.time()
+        try:
+            with achtergrond():
+                if vers:
+                    from . import h_pax8 as P
+                    P._CACHE.pop('abo_alle', None)
+                    P._CACHE.pop('bedrijven', None)
+                d = _ophalen()
+            _STAND.update(data=d, at=datetime.now().strftime('%d-%m-%Y %H:%M'))
+            log.info('Licentievergelijking: Pax8 en Autotask in %.0f s', time.time() - begin)
+        except Exception as e:  # noqa: BLE001
+            log.info('Licentievergelijking: %s', e)
+            _STAND['fout'] = str(e)[:300]
+        finally:
+            _STAND.update(bezig=False, stap='')
+    threading.Thread(target=werk, daemon=True, name='licentievergelijking').start()
+    try:   # Microsoft 365: zelfde klus als het licentieoverzicht (alle klanten via GDAP)
+        st = API['adm.status'](c, {})
+        if vers or not st.get('klanten'):
+            API['adm.start'](c, {})
+    except Exception as e:  # noqa: BLE001
+        log.info('Licentievergelijking (Microsoft): %s', e)
+
+
+# ---------------------------------------------------------------- vergelijken
+def _taken() -> list:
+    w = GEDEELD.lees_raw('licentie-pax8-taken', 30)
+    try:
+        return json.loads(w) if w else []
+    except ValueError:
+        return []
+
+
+def _vergelijk(c: Ctx) -> list[dict]:
+    from . import h_autotask as A
+    from .h_licenties import _kern
+    from .h_rmm import zelfde_naam
+    d = _STAND['data'] or {}
+    ms = {k['id']: k for k in (API['adm.status'](c, {}).get('klanten') or [])}
+    tenant_bij = {}   # Autotask-bedrijf -> tenant (klantkoppeling)
+    for tid, kk in A._klanten().items():
+        if kk.get('companyId') not in (None, ''):
+            tenant_bij[int(kk['companyId'])] = tid
+    at_namen = d.get('atCompanies') or {}
+    p8_namen = {x['id']: x['name'] for x in d.get('p8Companies') or []}
+    from . import h_pax8 as P
+    p8_koppel = P._koppeling()['companies']
+    klanten: dict = {}
+
+    def klant(cid: int) -> dict:
+        if cid not in klanten:
+            naam = at_namen.get(cid) or ''
+            tid = tenant_bij.get(cid)
+            if not tid and naam:   # geen klantkoppeling: Microsoft-klant met dezelfde naam (uniek)
+                kand = [k for k in ms.values() if zelfde_naam(naam, k.get('name') or '')]
+                tid = kand[0]['id'] if len(kand) == 1 else None
+            klanten[cid] = {'id': cid, 'name': naam or f'Bedrijf {cid}', 'tenantId': tid, 'pax8Id': None, 'products': {}}
+        return klanten[cid]
+    # Pax8-bedrijf -> Autotask-bedrijf (koppeling, externalId, dezelfde naam)
+    p8_naar_at = {str(v): int(k_) for k_, v in p8_koppel.items()}
+    for x in d.get('p8Companies') or []:
+        if x['id'] in p8_naar_at:
+            continue
+        if str(x.get('externalId') or '').isdigit() and int(x['externalId']) in at_namen:
+            p8_naar_at[x['id']] = int(x['externalId'])
+            continue
+        kand = [i for i, n in at_namen.items() if zelfde_naam(n, x['name'])]
+        if len(kand) == 1:
+            p8_naar_at[x['id']] = kand[0]
+
+    def product(k: dict, key: str, naam: str) -> dict:
+        return k['products'].setdefault(key, {'key': key, 'name': naam, 'pax8': {}, 'pax8Total': 0, 'at': {}, 'atTotal': 0, 'ms': None})
+    zonder_klant = []
+    for s in d.get('p8Subs') or []:
+        cid = p8_naar_at.get(s.get('companyId'))
+        if cid is None:
+            zonder_klant.append(p8_namen.get(s.get('companyId'), s.get('companyId')))
+            continue
+        k = klant(cid)
+        k['pax8Id'] = s.get('companyId')
+        p = product(k, f"p:{s['productId']}", re.sub(r'\s*\[[^\]]*\]', '', s['product']).strip())
+        t = s.get('term') or ''
+        p['pax8'][t] = p['pax8'].get(t, 0) + int(s['qty'] or 0)
+        p['pax8Total'] += int(s['qty'] or 0)
+    for u in d.get('units') or []:
+        m = (d.get('services') or {}).get(u['serviceID']) or {}
+        if not m:
+            continue
+        k = klant(int(u['companyId']))
+        p = product(k, f"p:{m['productId']}", m.get('productName') or '')
+        t = m.get('term') or ''
+        a = p['at'].setdefault(t, {'qty': 0, 'serviceId': u['serviceID'], 'contractId': u['contractID'], 'contract': u.get('contract') or ''})
+        a['qty'] += int(u['units'] or 0)
+        p['atTotal'] += int(u['units'] or 0)
+    # Microsoft 365 per klant: ingekochte (betaalde) licenties, gekoppeld op de naam aan het Pax8-product
+    al_tenant = {k['tenantId'] for k in klanten.values()} | {tid for cid, tid in tenant_bij.items() if cid in klanten}
+    for tid, m in ms.items():   # Microsoft-klanten die (nog) niet in Pax8 of Autotask voorkomen: ook tonen (bedrijf via koppeling of unieke naam)
+        if tid in al_tenant or m.get('own'):
+            continue
+        cid = next((c_ for c_, t_ in tenant_bij.items() if t_ == tid), None)
+        if cid is None:
+            kand = [i for i, n in at_namen.items() if zelfde_naam(n, m.get('name') or '')]
+            cid = kand[0] if len(kand) == 1 else None
+        if cid is not None:
+            klant(cid)['tenantId'] = tid
+    for k in list(klanten.values()):
+        m = ms.get(k['tenantId']) if k['tenantId'] else None
+        k['msState'] = 'geen' if not k['tenantId'] else 'laden' if not m or m.get('loading') else 'fout' if not m.get('ok') else 'ok'
+        k['msError'] = (m or {}).get('error') or ''
+        if k['msState'] != 'ok':
+            continue
+        kernen = {p['key']: _kern(p['name']) for p in k['products'].values()}
+        for s in m.get('skus') or []:
+            if not s.get('paid') or not (s.get('bought') or s.get('assigned')):
+                continue
+            kern = _kern(s['name'])
+            key = next((pk for pk, kk in kernen.items() if kk and kern and (kk == kern or kk <= kern or kern <= kk)), None) or f"ms:{s['sku']}"
+            p = product(k, key, s['name'])
+            p['ms'] = {'bought': (p['ms'] or {}).get('bought', 0) + int(s['bought']), 'assigned': (p['ms'] or {}).get('assigned', 0) + int(s['assigned']),
+                       'free': (p['ms'] or {}).get('free', 0) + int(s['free']), 'name': s['name']}
+    # verschillen per licentie
+    open_taken = {(t['companyId'], t['key'], t.get('term') or ''): t for t in _taken() if not t.get('done')}
+    uit = []
+    for k in klanten.values():
+        rijen = []
+        for p in k['products'].values():
+            terms = sorted(set(p['pax8']) | set(p['at']), key=lambda t: list(TERM_KORT).index(t) if t in TERM_KORT else 9)
+            regels = [{'term': t, 'short': TERM_KORT.get(t, t), 'pax8': p['pax8'].get(t, 0), 'at': (p['at'].get(t) or {}).get('qty', 0),
+                       'serviceId': (p['at'].get(t) or {}).get('serviceId'), 'contractId': (p['at'].get(t) or {}).get('contractId'),
+                       'contract': (p['at'].get(t) or {}).get('contract') or '', 'pax8Task': open_taken.get((k['id'], p['key'], t))} for t in terms]
+            verschil = []
+            for r in regels:
+                if r['pax8'] != r['at']:
+                    verschil.append({'kind': 'pax8-at', 'text': f"{r['short']}: Pax8 {r['pax8']}, Autotask {r['at']}"})
+            if p['ms'] is not None and p['key'].startswith('p:') and p['ms']['bought'] != p['pax8Total']:
+                verschil.append({'kind': 'pax8-ms', 'text': f"Microsoft {p['ms']['bought']} ingekocht, Pax8 {p['pax8Total']}"})
+            if p['ms'] is not None and not p['key'].startswith('p:'):
+                verschil.append({'kind': 'alleen-ms', 'text': f"Alleen in Microsoft ({p['ms']['bought']}): niet via Pax8 en niet in Autotask"})
+            if p['ms'] and p['ms']['assigned'] > p['ms']['bought']:
+                verschil.append({'kind': 'tekort', 'text': f"{p['ms']['assigned'] - p['ms']['bought']} meer toegewezen dan ingekocht"})
+            if p['ms'] and p['ms']['free'] > 0:
+                verschil.append({'kind': 'vrij', 'text': f"{p['ms']['free']} vrij in Microsoft (niet toegewezen)"})
+            echt = [v for v in verschil if v['kind'] not in ('vrij',)]
+            rijen.append({**{x: p[x] for x in ('key', 'name', 'pax8Total', 'atTotal', 'ms')}, 'terms': regels, 'issues': verschil, 'ok': not echt,
+                          'pax8Product': p['key'][2:] if p['key'].startswith('p:') else None})
+        rijen.sort(key=lambda r: (r['ok'], r['name'].lower()))
+        if not rijen:
+            continue
+        uit.append({**{x: k[x] for x in ('id', 'name', 'tenantId', 'pax8Id')}, 'pax8Name': p8_namen.get(k['pax8Id'], ''), 'msState': k.get('msState', 'geen'),
+                    'msError': k.get('msError', ''), 'products': rijen, 'issues': sum(1 for r in rijen if not r['ok']),
+                    'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms')})
+    uit.sort(key=lambda k: (not k['issues'], k['name'].lower()))
+    _STAND['zonderKlant'] = sorted({str(x) for x in zonder_klant})
+    return uit
+
+
+@api('mg.lic.vergelijk')
+def mg_lic_vergelijk(c: Ctx, b: dict) -> dict:
+    """{fresh?}: de vergelijking (start het ophalen als het nog niet is gebeurd). Vult zich terwijl Microsoft per klant binnenkomt."""
+    _zet_auth(c)
+    _eis(c)
+    if b.get('fresh') or (_STAND['data'] is None and not _STAND['bezig']):
+        _start(c, bool(b.get('fresh')))
+    ms = API['adm.status'](c, {})
+    klanten = _vergelijk(c) if _STAND['data'] else []
+    return {'busy': _STAND['bezig'], 'step': _STAND['stap'], 'error': _STAND['fout'], 'at': _STAND['at'], 'customers': klanten,
+            'pax8': (_STAND['data'] or {}).get('pax8', True), 'unmatchedPax8': _STAND.get('zonderKlant', []),
+            'microsoft': {'busy': ms.get('bezig'), 'done': ms.get('klaar'), 'total': ms.get('totaal')},
+            'tasks': [t for t in _taken() if not t.get('done')][:200],
+            'totals': {'customers': len(klanten), 'withIssues': sum(1 for k in klanten if k['issues']), 'atDiff': sum(k['atDiff'] for k in klanten),
+                       'pax8Diff': sum(k['pax8Diff'] for k in klanten), 'pax8': sum(p['pax8Total'] for k in klanten for p in k['products']),
+                       'at': sum(p['atTotal'] for k in klanten for p in k['products']),
+                       'ms': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'])}}
+
+
+# ---------------------------------------------------------------- corrigeren
+def _doelcontract(at, company: int) -> int:
+    """Standaardcontract van de klant (geen vaste prijs/blokuren); anders het eerste lopende Recurring Service- of T&M-contract."""
+    from .h_contracten import _actief
+    r = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'status', 'value': _actief(at)}],
+                 ['id', 'contractName', 'isDefaultContract', 'contractType'], 50)
+    typ = {str(p['value']): str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', [])}
+    r = [x for x in r if not re.search(r'fixed|vaste\s*prijs|block|blok|retainer|per\s*ticket', typ.get(str(x.get('contractType')), ''), re.I)]
+    r.sort(key=lambda x: not x.get('isDefaultContract'))
+    if not r:
+        raise ApiFout('Deze klant heeft geen lopend contract voor licenties. Maak eerst een contract (bedrijfsvenster > Contracten).')
+    return r[0]['id']
+
+
+@api('mg.lic.corrigeer')
+def mg_lic_corrigeer(c: Ctx, b: dict) -> dict:
+    """{companyId, company, items: [{key, name, pax8Product, term, target, at, pax8, serviceId?, contractId?}]} (directie).
+    Autotask wordt gelijk gezet aan target (automatisch); wijkt Pax8 af van target, dan komt er een taak 'In Pax8 aanpassen'."""
+    from . import h_autotask as A
+    from . import h_pax8 as P
+    from .h_licenties import contract_aanpassen
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    company = int(b['companyId'])
+    klantnaam = str(b.get('company') or '')
+    regels, fouten, taken = [], [], []
+    doel = None
+    for x in b.get('items') or []:
+        try:
+            target = int(x['target'])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if target < 0:
+            continue
+        delta = target - int(x.get('at') or 0)
+        naam = f"{x.get('name') or ''} ({TERM_KORT.get(x.get('term') or '', x.get('term') or '')})"
+        if delta:
+            try:
+                sid = x.get('serviceId')
+                if not sid:   # dienst voor dit product en deze termijn: gekoppeld, anders aanmaken
+                    k = P._koppeling()
+                    sid = next((int(s) for s, m in k['services'].items() if m.get('productId') == x.get('pax8Product') and m.get('term') == (x.get('term') or 'year')), None)
+                    if not sid:
+                        if not x.get('pax8Product'):
+                            raise ApiFout('geen Pax8-product: kan geen Autotask-dienst kiezen')
+                        sid = P.dienst_aanmaken(at, str(x['pax8Product']), str(x.get('name') or ''), x.get('term') or 'year')['id']
+                kid = x.get('contractId') or doel or _doelcontract(at, company)
+                doel = doel or (kid if not x.get('contractId') else None)
+                contract_aanpassen(at, int(kid), 'service', int(sid), delta)
+                regels.append(f"{naam}: Autotask {int(x.get('at') or 0)} -> {target}")
+            except ApiFout as e:
+                fouten.append(f"{naam}: {str(e)[:160]}")
+        if int(x.get('pax8') or 0) != target and x.get('pax8Product'):
+            taken.append({'id': uuid.uuid4().hex[:10], 'companyId': company, 'company': klantnaam, 'key': x.get('key'), 'name': x.get('name') or '', 'term': x.get('term') or '',
+                          'short': TERM_KORT.get(x.get('term') or '', ''), 'from': int(x.get('pax8') or 0), 'to': target, 'by': A._ik(at)['name'],
+                          'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'done': False})
+    if taken:
+        with _lock:
+            lijst = json.loads(GEDEELD.lees_raw('licentie-pax8-taken', 0) or '[]')
+            open_ = {(t['companyId'], t['key'], t['term']): t for t in lijst if not t.get('done')}
+            for t in taken:   # zelfde licentie al op de lijst: bijwerken
+                if (t['companyId'], t['key'], t['term']) in open_:
+                    open_[(t['companyId'], t['key'], t['term'])].update(to=t['to'], by=t['by'], at=t['at'])
+                else:
+                    lijst.append(t)
+            grens = datetime.now().timestamp() - 120 * 86400
+            lijst = [t for t in lijst if not t.get('done') or (t.get('doneTs') or 0) > grens]
+            GEDEELD.schrijf_raw('licentie-pax8-taken', json.dumps(lijst))
+    if regels:   # vers ophalen bij de volgende vergelijking (Autotask is veranderd)
+        _STAND['data'] = None
+        P._CACHE.clear()
+    c.L(f"Licenties {klantnaam} gecorrigeerd: " + ('; '.join(regels) if regels else 'Autotask klopte al') + (f"; {len(taken)} taak/taken voor Pax8" if taken else '')
+        + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
+    return {'autotask': regels, 'pax8Tasks': len(taken), 'errors': fouten}
+
+
+@api('mg.lic.alles')
+def mg_lic_alles(c: Ctx, b: dict) -> dict:
+    """{companyIds?}: in Autotask alles gelijk aan Pax8 zetten voor alle (of de gekozen) klanten met verschillen (directie)."""
+    _zet_auth(c)
+    _eis(c)
+    if not _STAND['data']:
+        raise ApiFout('De vergelijking is nog niet opgehaald.')
+    kies = {int(i) for i in b.get('companyIds') or [] if str(i).isdigit()}
+    ok, fouten = 0, []
+    for k in _vergelijk(c):
+        if kies and k['id'] not in kies:
+            continue
+        items = [{'key': p['key'], 'name': p['name'], 'pax8Product': p['pax8Product'], 'term': t['term'], 'target': t['pax8'], 'at': t['at'], 'pax8': t['pax8'],
+                  'serviceId': t['serviceId'], 'contractId': t['contractId']} for p in k['products'] if p['pax8Product'] for t in p['terms'] if t['pax8'] != t['at']]
+        if not items:
+            continue
+        r = mg_lic_corrigeer(c, {'companyId': k['id'], 'company': k['name'], 'items': items})
+        ok += len(r['autotask'])
+        fouten += [f"{k['name']}: {f}" for f in r['errors']]
+    return {'ok': ok, 'errors': fouten}
+
+
+@api('mg.lic.taak')
+def mg_lic_taak(c: Ctx, b: dict) -> dict:
+    """{id, done}: taak 'In Pax8 aanpassen' afvinken (of terugzetten)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    with _lock:
+        lijst = json.loads(GEDEELD.lees_raw('licentie-pax8-taken', 0) or '[]')
+        t = next((x for x in lijst if x['id'] == b.get('id')), None)
+        if not t:
+            raise ApiFout('Deze taak bestaat niet meer.')
+        t.update(done=bool(b.get('done', True)), doneBy=A._ik(A._at())['name'], doneTs=datetime.now().timestamp())
+        GEDEELD.schrijf_raw('licentie-pax8-taken', json.dumps(lijst))
+    if t['done']:   # Pax8 is aangepast: bij de volgende vergelijking vers ophalen
+        from . import h_pax8 as P
+        P._CACHE.pop('abo_alle', None)
+        _STAND['data'] = None
+    c.L(f"Pax8-taak {'gedaan' if t['done'] else 'terug open'}: {t['company']} {t['name']} {t['short']} {t['from']} -> {t['to']}.")
+    return {}

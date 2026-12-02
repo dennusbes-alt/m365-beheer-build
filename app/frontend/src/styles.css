@@ -1758,3 +1758,18 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .tg-dagen span.leeg { opacity: .55 } .tg-dagen span.tot { background: #e3f3fb } .tg-dagen small { color: #6b7b87; font-size: 11px } .tg-dagen b { color: var(--navy) }
 .tg-inricht { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto } .tg-inricht-rij { display: grid; grid-template-columns: 1fr 1.3fr; gap: 4px 10px; align-items: center } .tg-inricht-rij small { grid-column: 1 / -1 }
 .tel-tbl th, .tel-tbl td:nth-child(n+2) { white-space: nowrap } .tel-tbl td:first-child { width: 100% }
+
+/* v2.92: Management > Licenties (Pax8 / Microsoft / Autotask) */
+.lv-tegels { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 12px 0 }
+.lv-tegels > div { background: #fff; border: 1px solid #d7e3ec; border-top: 3px solid var(--cy); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column }
+.lv-tegels > div.rood { border-top-color: var(--rd) } .lv-tegels > div.oranje { border-top-color: var(--or) }
+.lv-tegels small { color: #6b7b87 } .lv-tegels b { font-size: 24px; color: var(--navy) } .lv-tegels span { color: #6b7b87; font-size: 12px }
+.lv-klant { background: #fff; border: 1px solid #d7e3ec; border-left: 4px solid var(--gr); border-radius: 12px; margin-bottom: 8px } .lv-klant.fout { border-left-color: var(--rd) }
+.lv-kop { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 14px; border: 0; background: none; cursor: pointer; text-align: left; font: inherit; color: var(--navy) }
+.lv-kop:hover { background: #f4fafd } .lv-chips { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end }
+.lv-body { border-top: 1px solid #eef3f7; padding: 10px 14px 12px } .lv-tabel-wrap { overflow-x: auto }
+.lv-tabel { width: 100%; border-collapse: collapse; font-size: 13px } .lv-tabel th { text-align: left; white-space: nowrap; vertical-align: bottom } .lv-tabel th small { font-weight: 400; color: #6b7b87 }
+.lv-tabel td { padding: 7px 8px; border-top: 1px solid #eef3f7; vertical-align: top } .lv-tabel tr.eerste td { border-top: 1px solid #d7e3ec }
+.lv-tabel .r { text-align: right; white-space: nowrap } .lv-tabel td.rood { background: #fff1ef; color: var(--rd) } .lv-tabel td.oranje { background: #fff7ea }
+.lv-issue { margin-bottom: 3px; font-size: 12.5px } .lv-doel { display: flex; gap: 6px; align-items: center; flex-wrap: wrap } .lv-doel input { width: 70px; text-align: center }
+.lv-taak { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid #f0f4f7 } .lv-taak span { flex: 1 } .lv-taak small { display: block; color: #6b7b87 }

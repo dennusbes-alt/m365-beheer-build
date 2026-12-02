@@ -3708,3 +3708,37 @@ def _fs_nieuw(c, b):   # testmodus: klanten met een Recurring Service-contract
 
 
 API['bd.fullservice.nieuw'] = _fs_nieuw
+
+
+# ---------------------------------------------------------------- v2.92: licentievergelijking Pax8 / Microsoft / Autotask (testgegevens)
+from . import h_licentievergelijk as _HLV  # noqa: E402
+from . import h_pax8 as _HP8  # noqa: E402
+
+
+def _lv_ophalen():
+    _HP8._koppeling = lambda vers=False: {'services': {'7001': {'productId': 'bp', 'productName': 'Microsoft 365 Business Premium', 'term': 'year'},
+                                                       '7002': {'productId': 'bp', 'productName': 'Microsoft 365 Business Premium', 'term': 'month'},
+                                                       '7003': {'productId': 'bb', 'productName': 'Microsoft 365 Business Basic', 'term': 'year'}},
+                                          'companies': {}, 'settings': {}}
+    return {'pax8': True, 'p8Companies': [{'id': 'p8-1', 'name': 'Bakkerij De Korenaar', 'externalId': '101'}, {'id': 'p8-2', 'name': 'Incassobureau Noord', 'externalId': ''},
+                                          {'id': 'p8-3', 'name': 'Onbekende Klant BV', 'externalId': ''}],
+            'p8Subs': [{'companyId': 'p8-1', 'productId': 'bp', 'product': 'Microsoft 365 Business Premium', 'qty': 8, 'term': 'year'},
+                       {'companyId': 'p8-1', 'productId': 'bp', 'product': 'Microsoft 365 Business Premium', 'qty': 1, 'term': 'month'},
+                       {'companyId': 'p8-1', 'productId': 'bb', 'product': 'Microsoft 365 Business Basic', 'qty': 2, 'term': 'year'},
+                       {'companyId': 'p8-2', 'productId': 'bp', 'product': 'Microsoft 365 Business Premium', 'qty': 12, 'term': 'year'},
+                       {'companyId': 'p8-2', 'productId': 'bb', 'product': 'Microsoft 365 Business Basic', 'qty': 3, 'term': 'year'},
+                       {'companyId': 'p8-3', 'productId': 'bb', 'product': 'Microsoft 365 Business Basic', 'qty': 1, 'term': 'year'}],
+            'services': {7001: {'productId': 'bp', 'productName': 'Microsoft 365 Business Premium', 'term': 'year'},
+                         7002: {'productId': 'bp', 'productName': 'Microsoft 365 Business Premium', 'term': 'month'},
+                         7003: {'productId': 'bb', 'productName': 'Microsoft 365 Business Basic', 'term': 'year'}},
+            'units': [{'contractID': 801, 'serviceID': 7001, 'units': 7, 'companyId': 101, 'contract': 'Full Service - Bakkerij De Korenaar'},
+                      {'contractID': 801, 'serviceID': 7003, 'units': 2, 'companyId': 101, 'contract': 'Full Service - Bakkerij De Korenaar'},
+                      {'contractID': 802, 'serviceID': 7001, 'units': 12, 'companyId': 102, 'contract': 'Full Service - Incassobureau Noord'},
+                      {'contractID': 802, 'serviceID': 7003, 'units': 2, 'companyId': 102, 'contract': 'Full Service - Incassobureau Noord'}],
+            'atCompanies': {101: 'Bakkerij De Korenaar B.V.', 102: 'Incassobureau Noord', 103: 'Tandartspraktijk Smit'}}
+
+
+_HLV._ophalen = _lv_ophalen
+_HLV._doelcontract = lambda at, company: 800 + company % 100
+import m365beheer.h_licenties as _HLC  # noqa: E402
+_HLC.contract_aanpassen = lambda at, cid, soort, item, qty, prijs_vast=None: 'aantal aangepast (testmodus)'
