@@ -3521,3 +3521,84 @@ def _drv_start(c, b):
 API['drive.start'] = _drv_start
 API['drive.job'] = lambda c, b: {'job': _DRV['job']}
 API['drive.stop'] = lambda c, b: (_DRV['job'] and _DRV['job'].update(state='gestopt'), {})[1]
+
+
+# ---------- v2.90: gedeelde migratie-app, OneDrive/SharePoint tenant naar tenant, PST-import (nagebootst) ----------
+_MA = {'app': False, 'consent': False}
+_ALLE_R = ['Files.ReadWrite.All', 'Sites.ReadWrite.All', 'User.Read.All', 'Mail.ReadWrite', 'Calendars.ReadWrite', 'Contacts.ReadWrite']
+
+
+def _ma_status():
+    return {'app': _MA['app'], 'appId': 'mig-app' if _MA['app'] else '', 'consented': _ALLE_R if _MA['consent'] else [], 'missing': [] if _MA['consent'] else _ALLE_R,
+            'consentUrl': 'https://login.microsoftonline.com/t/adminconsent?client_id=mig-app'}
+
+
+def _ma(c, b):
+    if b.get('remove'):
+        _MA.update(app=False, consent=False)
+    elif b.get('create'):
+        _MA['consent'] = _MA['app']   # tweede keer: toestemming 'gegeven'
+        _MA['app'] = True
+    return _ma_status()
+
+
+API['mig.app'] = _ma
+_FKB = {'app': False}
+API['fk.status'] = lambda c, b: {'source': {'id': 'bron', 'name': (b.get('source') or {}).get('name') or 'Bron'}, 'target': {'id': 't', 'name': 'Justdata BV'}, 'doel': _ma_status(),
+                                 'bron': {'app': _FKB['app'], 'appId': 'lees', 'consented': ['Files.Read.All', 'Sites.Read.All', 'User.Read.All'] if _FKB['app'] else [],
+                                          'missing': [] if _FKB['app'] else ['Files.Read.All', 'Sites.Read.All', 'User.Read.All'], 'error': '', 'consentUrl': 'https://login.microsoftonline.com/bron/adminconsent'},
+                                 'job': _FKJ.get('job')}
+_FKJ: dict = {}
+API['fk.app'] = lambda c, b: (_FKB.__setitem__('app', not b.get('remove')) if b.get('bron') else _ma(c, {'create': not b.get('remove'), 'remove': b.get('remove')}), {'appId': 'x'})[1]
+API['fk.sources'] = lambda c, b: {'users': [{'id': 'bu1', 'name': 'Anna de Vries', 'upn': 'anna@oudbedrijf.nl', 'enabled': True}, {'id': 'bu2', 'name': 'Jan Smit', 'upn': 'jan@oudbedrijf.nl', 'enabled': True}],
+                                  'targetUsers': [{'id': 'du1', 'name': 'Anna de Vries', 'upn': 'anna.devries@justdata.nl'}, {'id': 'du2', 'name': 'Bram Jansen', 'upn': 'bram.jansen@justdata.nl'}],
+                                  'sites': [{'id': 'bs1', 'name': 'Projecten', 'url': ''}, {'id': 'bs2', 'name': 'Directie', 'url': ''}], 'targetSites': [{'id': 'ds1', 'name': 'Projecten', 'url': ''}, {'id': 'ds2', 'name': 'Data', 'url': ''}],
+                                  'userMap': {'bu1': 'du1'}, 'siteMap': {'bs1': 'ds1'}}
+API['fk.libraries'] = lambda c, b: {'libraries': [{'id': f"{b.get('siteId')}-docs", 'name': 'Documenten'}, {'id': f"{b.get('siteId')}-arch", 'name': 'Archief'}]}
+
+
+def _fk_start(c, b):
+    items = [dict(x, state='bezig' if i == 0 else 'wacht', files=420 if i == 0 else 0, done=310 if i == 0 else 0, skipped=95 if i == 0 else 0, failed=1 if i == 0 else 0, bytes=2_100_000_000 if i == 0 else 0)
+             for i, x in enumerate(b.get('items') or [])]
+    _FKJ['job'] = {'state': 'bezig', 'started': '02-12 14:30', 'ended': '', 'current': items[0]['label'] if items else '', 'round': 1, 'repeat': b.get('repeat') or 0, 'next': '', 'items': items,
+                   'errors': [{'source': items[0]['label'], 'file': 'Projecten/oud/bestand.pst', 'error': 'Bron 403: bestand geblokkeerd'}] if items else [],
+                   'totals': {'files': 420, 'done': 310, 'skipped': 95, 'failed': 1, 'bytes': 2_100_000_000}}
+    return {'job': _FKJ['job']}
+
+
+API['fk.start'] = _fk_start
+API['fk.job'] = lambda c, b: {'job': _FKJ.get('job')}
+API['fk.stop'] = lambda c, b: (_FKJ.get('job') and _FKJ['job'].update(state='gestopt'), {})[1]
+
+_PSTJ: dict = {}
+_PST_MAPPEN = [
+    {'path': 'Postvak IN', 'name': 'Postvak IN', 'depth': 0, 'kind': 'mail', 'count': 4210, 'target': 'inbox', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Postvak IN/Klanten', 'name': 'Klanten', 'depth': 1, 'kind': 'mail', 'count': 830, 'target': '', 'skip': False, 'reason': '', 'parentPath': 'Postvak IN'},
+    {'path': 'Postvak IN/Klanten/Bos', 'name': 'Bos', 'depth': 2, 'kind': 'mail', 'count': 112, 'target': '', 'skip': False, 'reason': '', 'parentPath': 'Postvak IN/Klanten'},
+    {'path': 'Verzonden items', 'name': 'Verzonden items', 'depth': 0, 'kind': 'mail', 'count': 1980, 'target': 'sentitems', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Verwijderde items', 'name': 'Verwijderde items', 'depth': 0, 'kind': 'mail', 'count': 310, 'target': 'deleteditems', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Ongewenste e-mail', 'name': 'Ongewenste e-mail', 'depth': 0, 'kind': 'mail', 'count': 55, 'target': 'junkemail', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Projecten 2023', 'name': 'Projecten 2023', 'depth': 0, 'kind': 'mail', 'count': 240, 'target': '', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Agenda', 'name': 'Agenda', 'depth': 0, 'kind': 'agenda', 'count': 640, 'target': 'calendar', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Contactpersonen', 'name': 'Contactpersonen', 'depth': 0, 'kind': 'contacten', 'count': 188, 'target': 'contacts', 'skip': False, 'reason': '', 'parentPath': ''},
+    {'path': 'Taken', 'name': 'Taken', 'depth': 0, 'kind': 'taken', 'count': 12, 'target': '', 'skip': True, 'reason': 'wordt niet geïmporteerd: taken', 'parentPath': ''},
+]
+API['pst.kies'] = lambda c, b: {'files': [{'path': 'C:\\Export\\anna.devries.pst', 'name': 'anna.devries.pst', 'size': 3_400_000_000}, {'path': 'C:\\Export\\archief-2019.pst', 'name': 'archief-2019.pst', 'size': 900_000_000}]}
+API['pst.scan'] = lambda c, b: (time.sleep(0.5), {'path': b['path'], 'name': b['path'].split('\\')[-1], 'size': 3_400_000_000, 'folders': _PST_MAPPEN, 'owner': 'anna@oudbedrijf.nl',
+                                                   'user': 'anna.devries@justdata.nl' if 'anna' in b['path'] else '', 'total': 8565,
+                                                   'users': ['anna.devries@justdata.nl', 'bram.jansen@justdata.nl']})[1]
+
+
+def _pst_start(c, b):
+    items = [{'path': x['path'], 'user': x['user'], 'label': f"{x['path'].split(chr(92))[-1]} -> {x['user']}", 'state': 'bezig' if i == 0 else 'wacht', 'folder': 'Postvak IN/Klanten' if i == 0 else '',
+              'total': 8565, 'done': 3120 if i == 0 else 0, 'skipped': 0, 'failed': 2 if i == 0 else 0, 'bytes': 900_000_000 if i == 0 else 0, 'recurring': 14 if i == 0 else 0}
+             for i, x in enumerate(b.get('items') or [])]
+    _PSTJ['job'] = {'state': 'bezig', 'started': '02-12 14:40', 'ended': '', 'current': items[0]['label'] if items else '', 'items': items,
+                    'errors': [{'source': items[0]['label'], 'folder': 'Postvak IN', 'item': 'Factuur 2019-114', 'error': 'Bericht maken: 400 bijlage beschadigd'}] if items else [],
+                    'totals': {'total': 8565 * len(items), 'done': 3120, 'skipped': 0, 'failed': 2, 'bytes': 900_000_000}}
+    return {'job': _PSTJ['job']}
+
+
+API['pst.start'] = _pst_start
+API['pst.job'] = lambda c, b: {'job': _PSTJ.get('job')}
+API['pst.stop'] = lambda c, b: (_PSTJ.get('job') and _PSTJ['job'].update(state='gestopt'), {})[1]

@@ -23,17 +23,15 @@ import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 import requests
 
 from .clients import ApiFout
+from . import h_migapp as M
 from .context import Ctx, api
 
 log = logging.getLogger('m365beheer')
-APPNAAM = 'Justdata Drive-migratie'
-GRAPH_APP = '00000003-0000-0000-c000-000000000000'
-ROLLEN = ('Files.ReadWrite.All', 'Sites.ReadWrite.All', 'User.Read.All')
 GOOGLE_EXPORT = {
     'application/vnd.google-apps.document': ('application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'),
     'application/vnd.google-apps.spreadsheet': ('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'),
@@ -106,70 +104,23 @@ class Google:
                 return uit
 
 
-# ---------------------------------------------------------------- Microsoft: tijdelijke app en app-token
-def _app(c: Ctx) -> dict | None:
-    l = c.g.all(f"/applications?$filter=displayName eq '{APPNAAM}'&$select=id,appId,passwordCredentials")
-    return l[0] if l else None
-
-
-def _toestemming(c: Ctx, app_id: str) -> list[str]:
-    """Welke van ROLLEN al zijn toegestaan."""
-    sp = c.g.all(f"/servicePrincipals?$filter=appId eq '{app_id}'&$select=id")
-    if not sp:
-        return []
-    g = c.g.all(f"/servicePrincipals?$filter=appId eq '{GRAPH_APP}'&$select=id,appRoles")[0]
-    namen = {r['id']: r.get('value') for r in g.get('appRoles') or []}
-    return [namen.get(x.get('appRoleId')) for x in c.g.all(f"/servicePrincipals/{sp[0]['id']}/appRoleAssignments") if x.get('resourceId') == g['id']]
-
-
-def _app_token(tid: str, app_id: str, geheim: str) -> str:
-    r = _S.post(f'https://login.microsoftonline.com/{tid}/oauth2/v2.0/token',
-                data={'grant_type': 'client_credentials', 'client_id': app_id, 'client_secret': geheim, 'scope': 'https://graph.microsoft.com/.default'}, timeout=30)
-    if r.status_code != 200:
-        raise ApiFout(f"Aanmelden met de migratie-app lukte niet: {(r.json() if r.content else {}).get('error_description', r.text)[:200]}")
-    return r.json()['access_token']
-
-
+# ---------------------------------------------------------------- Microsoft: gedeelde tijdelijke migratie-app (h_migapp)
 @api('drive.status')
 def drive_status(c: Ctx, b: dict) -> dict:
-    app = _app(c)
-    rechten = _toestemming(c, app['appId']) if app else []
     sa = _SLEUTEL.get(c.t.id)
     job = _JOBS.get(c.t.id)
-    return {'app': bool(app), 'appId': (app or {}).get('appId') or '', 'consented': [r for r in ROLLEN if r in rechten], 'missing': [r for r in ROLLEN if r not in rechten],
-            'consentUrl': f"https://login.microsoftonline.com/{c.t.id}/adminconsent?client_id={app['appId']}&redirect_uri=https://office.com" if app else '',
-            'key': {'email': sa['client_email'], 'clientId': sa.get('client_id'), 'admin': sa.get('_admin', '')} if sa else None, 'job': _uit(job) if job else None}
+    return {**M.status(c), 'key': {'email': sa['client_email'], 'clientId': sa.get('client_id'), 'admin': sa.get('_admin', '')} if sa else None, 'job': _uit(job) if job else None}
 
 
 @api('drive.app')
 def drive_app(c: Ctx, b: dict) -> dict:
-    """{remove?}: tijdelijke migratie-app aanmaken (en proberen toestemming te geven) of verwijderen."""
-    app = _app(c)
+    """{remove?}: tijdelijke migratie-app aanmaken (en proberen toestemming te geven) of verwijderen. Gedeeld met de andere migraties."""
     if b.get('remove'):
-        if app:
-            c.g.delete(f"/applications/{app['id']}")
-            c.L(f"Tijdelijke app '{APPNAAM}' verwijderd.")
+        M.app_weg(c)
         return {}
-    g = c.g.all(f"/servicePrincipals?$filter=appId eq '{GRAPH_APP}'&$select=id,appRoles")[0]
-    rol = {r.get('value'): r['id'] for r in g.get('appRoles') or []}
-    if not app:
-        app = c.g.post('/applications', {'displayName': APPNAAM, 'signInAudience': 'AzureADMyOrg', 'web': {'redirectUris': ['https://office.com']},
-                                          'requiredResourceAccess': [{'resourceAppId': GRAPH_APP, 'resourceAccess': [{'id': rol[r], 'type': 'Role'} for r in ROLLEN]}],
-                                          'notes': 'Tijdelijk: Google Drive-migratie door Justdata beheer. Na de migratie verwijderen.'})
-        c.L(f"Tijdelijke app '{APPNAAM}' aangemaakt.")
-    sp = c.g.all(f"/servicePrincipals?$filter=appId eq '{app['appId']}'&$select=id")
-    sp_id = sp[0]['id'] if sp else c.g.post('/servicePrincipals', {'appId': app['appId']})['id']
-    al = _toestemming(c, app['appId'])
-    mislukt = []
-    for r in ROLLEN:
-        if r in al:
-            continue
-        try:
-            c.g.post(f"/servicePrincipals/{g['id']}/appRoleAssignedTo", {'principalId': sp_id, 'resourceId': g['id'], 'appRoleId': rol[r]})
-        except ApiFout:
-            mislukt.append(r)
-    return {'appId': app['appId'], 'needsConsent': bool(mislukt),
-            'consentUrl': f"https://login.microsoftonline.com/{c.t.id}/adminconsent?client_id={app['appId']}&redirect_uri=https://office.com"}
+    app = M.app_maak(c)
+    st = M.status(c)
+    return {'appId': app['appId'], 'needsConsent': bool(st['missing']), 'consentUrl': st['consentUrl']}
 
 
 @api('drive.key')
@@ -263,18 +214,7 @@ def _uit(job: dict) -> dict:
 
 
 def _graph(job: dict, methode: str, url: str, **kw):
-    for poging in range(6):
-        if time.time() > job['tokTot']:
-            job['tok'] = _app_token(job['tid'], job['appId'], job['geheim'])
-            job['tokTot'] = time.time() + 3000
-        h = kw.pop('headers', {}) | {'Authorization': 'Bearer ' + job['tok']}
-        r = _S.request(methode, url if url.startswith('http') else 'https://graph.microsoft.com/v1.0' + url, headers=h, timeout=(20, 300), **kw)
-        kw['headers'] = {k: v for k, v in h.items() if k != 'Authorization'}
-        if r.status_code in (429, 503, 502, 500):
-            time.sleep(min(60, int(r.headers.get('Retry-After') or 2 ** poging)))
-            continue
-        return r
-    return r
+    return M.graph(job['tok'], methode, url, **kw)
 
 
 def _boom(gd: Google, it: dict) -> list[dict]:
@@ -341,39 +281,9 @@ def _een(job: dict, it: dict, gd: Google, drive: str, f: dict) -> None:
             return
     try:
         r = gd.get(bron_url, stream=True, **params)
-        data = r.content if (grootte or 0) < 50 * 1024 * 1024 else None
-        mtime = f.get('modifiedTime')
-        if data is not None and len(data) <= 4 * 1024 * 1024:
-            u = _graph(job, 'PUT', f'/drives/{drive}/root:/{enc}:/content', data=data, headers={'Content-Type': 'application/octet-stream'})
-            if u.status_code >= 400:
-                raise ApiFout(f'OneDrive {u.status_code}: {u.text[:160]}')
-            if mtime:
-                _graph(job, 'PATCH', f"/drives/{drive}/items/{u.json()['id']}", json={'fileSystemInfo': {'lastModifiedDateTime': mtime}})
-            n = len(data)
-        else:
-            s = _graph(job, 'POST', f'/drives/{drive}/root:/{enc}:/createUploadSession',
-                       json={'item': {'@microsoft.graph.conflictBehavior': 'replace', **({'fileSystemInfo': {'lastModifiedDateTime': mtime}} if mtime else {})}})
-            if s.status_code >= 400:
-                raise ApiFout(f'OneDrive {s.status_code}: {s.text[:160]}')
-            url = s.json()['uploadUrl']
-            bron = iter([data]) if data is not None else r.iter_content(STUK)
-            totaal = len(data) if data is not None else grootte
-            n, buf = 0, b''
-            for blok in bron:
-                buf += blok
-                while len(buf) >= STUK or (buf and n + len(buf) >= (totaal or 0)):
-                    deel, buf = buf[:STUK], buf[STUK:]
-                    for poging in range(5):
-                        u = _S.put(url, data=deel, headers={'Content-Range': f'bytes {n}-{n + len(deel) - 1}/{totaal}', 'Content-Length': str(len(deel))}, timeout=(20, 300))
-                        if u.status_code in (200, 201, 202):
-                            break
-                        time.sleep(2 ** poging)
-                    else:
-                        raise ApiFout(f'Uploaden mislukt ({u.status_code}).')
-                    n += len(deel)
-                    if job['stop']:
-                        _S.delete(url, timeout=20)
-                        return
+        klein = (grootte or 0) < 50 * 1024 * 1024
+        n = M.upload(job['tok'], drive, pad, r.content if klein else None, None if klein else r.iter_content(M.STUK), grootte or 0, f.get('modifiedTime'),
+                     stop=lambda: job['stop'])
         with job['lk']:
             it['done'] += 1
             it['bytes'] += n
@@ -424,11 +334,8 @@ def _draai(job: dict) -> None:
             job['state'] = 'gestopt' if job['stop'] else 'klaar'
             job['ended'] = datetime.now().strftime('%d-%m %H:%M')
             job['current'] = ''
-        try:   # het geheim van deze migratie weer weghalen
-            job['ctxg'].post(f"/applications/{job['appObj']}/removePassword", {'keyId': job['keyId']})
-        except Exception as e:  # noqa: BLE001
-            log.info('Geheim migratie-app opruimen: %s', str(e)[:120])
-        job['geheim'] = ''
+        M.geheim_weg(job['ctxg'], job['app'], job['keyId'])   # het geheim van deze migratie weer weghalen
+        job['tok'].wis()
         job['sa'] = None
 
 
@@ -441,10 +348,10 @@ def drive_start(c: Ctx, b: dict) -> dict:
     oud = _JOBS.get(c.t.id)
     if oud and oud['state'] == 'bezig':
         raise ApiFout('Er loopt al een migratie bij deze klant.')
-    app = _app(c)
+    app = M.app_zoek(c)
     if not app:
         raise ApiFout('Maak eerst de tijdelijke migratie-app aan (stap 2).')
-    ontbreekt = [r for r in ROLLEN[:2] if r not in _toestemming(c, app['appId'])]
+    ontbreekt = [r for r in ('Files.ReadWrite.All', 'Sites.ReadWrite.All') if r not in M.toestemming(c, app['appId'])]
     if ontbreekt:
         raise ApiFout(f"De migratie-app heeft nog geen toestemming voor {', '.join(ontbreekt)}. Laat een globale beheerder van de klant de toestemmingslink openen.")
     items = []
@@ -455,20 +362,14 @@ def drive_start(c: Ctx, b: dict) -> dict:
                       'label': str(x.get('label') or x['google'])[:120], 'state': 'wacht', 'files': 0, 'done': 0, 'skipped': 0, 'failed': 0, 'bytes': 0})
     if not items:
         raise ApiFout('Kies minimaal één gebruiker of gedeelde drive met een doel.')
-    eind = (datetime.now(timezone.utc) + timedelta(days=7)).strftime('%Y-%m-%dT%H:%M:%SZ')
-    pw = c.g.post(f"/applications/{app['id']}/addPassword", {'passwordCredential': {'displayName': 'Migratie ' + datetime.now().strftime('%d-%m %H:%M'), 'endDateTime': eind}})
-    job = {'tid': c.t.id, 'appId': app['appId'], 'appObj': app['id'], 'keyId': pw.get('keyId'), 'geheim': pw.get('secretText') or '', 'tok': '', 'tokTot': 0.0,
-           'sa': dict(sa), 'items': items, 'errors': [], 'state': 'bezig', 'stop': False, 'started': datetime.now().strftime('%d-%m %H:%M'), 'ended': '', 'current': '',
-           'message': '', 'lk': threading.Lock(), 'ctxg': c.g}
-    for poging in range(12):   # een nieuw geheim is soms pas na een paar seconden bruikbaar
-        try:
-            job['tok'] = _app_token(c.t.id, app['appId'], job['geheim'])
-            job['tokTot'] = time.time() + 3000
-            break
-        except ApiFout:
-            time.sleep(5)
-    else:
-        raise ApiFout('De migratie-app kon nog niet aanmelden. Probeer het over een minuut opnieuw.')
+    geheim, key_id = M.geheim_maak(c, app)
+    try:
+        tok = M.token_klaar(c.t.id, app['appId'], geheim, ('Files.ReadWrite.All', 'Sites.ReadWrite.All'))
+    except ApiFout:
+        M.geheim_weg(c.g, app, key_id)
+        raise
+    job = {'tid': c.t.id, 'app': app, 'keyId': key_id, 'tok': tok, 'sa': dict(sa), 'items': items, 'errors': [], 'state': 'bezig', 'stop': False,
+           'started': datetime.now().strftime('%d-%m %H:%M'), 'ended': '', 'current': '', 'message': '', 'lk': threading.Lock(), 'ctxg': c.g}
     _JOBS[c.t.id] = job
     threading.Thread(target=_draai, args=(job,), daemon=True, name='drive-migratie').start()
     c.L(f'Google Drive-migratie gestart: {len(items)} bron(nen).')

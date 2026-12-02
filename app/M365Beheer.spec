@@ -14,6 +14,7 @@ V4 = tuple(int(x) for x in (VERSIE.split('.') + ['0', '0', '0'])[:4])
 verborgen = [m for m in collect_submodules('m365beheer') if not m.endswith('.mock')]
 # Kluis voor API-sleutels (back-up): keyring kiest zijn backend dynamisch; win32ctypes laadt zijn kern ook dynamisch
 verborgen += collect_submodules('keyring.backends') + (collect_submodules('win32ctypes') if sys.platform == 'win32' else [])
+verborgen += ['pypff']   # v2.90: PST-lezer (libpff-python), wordt pas bij een PST-import geladen
 
 a = Analysis(
     ['backend/run.py'],

@@ -26,6 +26,8 @@ export const FUNCTIES = [
   { l: 'Authenticatiemethoden (beleid)', v: 'auth', k: 'authenticatie methoden beleid fido2 passkey sms authenticator tap', h: '' },
   { l: 'Wachtwoord zelf herstellen (SSPR)', v: 'auth', t: 'sspr', k: 'sspr self service wachtwoord herstellen zelf resetten', h: '' },
   { l: 'Migratie Microsoft 365 naar Microsoft 365 (tenant naar tenant)', v: 'migratie', t: 'tenant', k: 'cross tenant migratie tenant naar tenant overname fusie postvak verhuizen exchange online naar exchange online', h: '' },
+  { l: 'OneDrive en SharePoint van tenant naar tenant (kopiëren en synchroniseren)', v: 'migratie', t: 'bestanden', k: 'onedrive sharepoint migratie tenant naar tenant bestanden kopieren synchroniseren bibliotheek site overname', h: '' },
+  { l: 'PST-import naar postvak (zonder Outlook)', v: 'migratie', t: 'pst', k: 'pst import outlook gegevensbestand archief postvak importeren mailbox ost', h: '' },
   { l: 'Google Drive naar OneDrive en SharePoint', v: 'migratie', t: 'drive', k: 'google drive migratie bestanden onedrive sharepoint gedeelde drive workspace overzetten', h: '' },
   { l: 'App-registraties (geheimen, rechten, redirect-URI, eigenaren)', v: 'appreg', k: 'app registratie registraties app registration client secret geheim certificaat api rechten permissions toestemming consent redirect uri entra azure ad', h: '' },
   { l: 'Enterprise-apps (toegang, rechten, toestemming, galerie)', v: 'entapps', k: 'enterprise applications apps service principal toewijzen toegang sso saml galerie gallery toestemming consent intrekken risico rechten', h: '' },
