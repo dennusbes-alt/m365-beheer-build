@@ -42,11 +42,24 @@ def _up(c: Ctx, fn):
                 e = e2
                 if e.status not in (401, 403):
                     raise
-        rollen = _rollen(c)
         tekst = str(e)
+        log.info('Universal Print %s: %s', e.status, tekst[:300])
+        if c.t.id == c.staat.auth.home_tenant:   # eigen Justdata-tenant: geen GDAP; ontbreekt de toestemming voor de app?
+            from .h_appinrichting import ontbrekende_scopes
+            try:
+                mist = [r for r in ontbrekende_scopes(c) if r.startswith('Print')]
+            except Exception:  # noqa: BLE001
+                mist = []
+            if mist:
+                raise ApiFout('TOESTEMMING: In de Justdata-tenant heeft de app nog geen toestemming voor Universal Print (' + ', '.join(mist) +
+                              "). Klik op 'Toestemming bijwerken' en log in als Global Administrator; daarna werkt het direct.", e.status) from None
+            raise ApiFout('Universal Print weigert de toegang in de Justdata-tenant. Controleer of je account Global Administrator of Printer Administrator is '
+                          f'en of er een licentie met Universal Print is. Melding van Microsoft: {tekst[:200]}', e.status) from None
+        rollen = _rollen(c)
         if rollen is not None and ROL not in rollen and 'Global Administrator' not in rollen:
-            raise ApiFout(f'Voor Universal Print is de GDAP-rol {ROL} nodig; die zit niet in de relatie met deze klant. Maak een nieuwe '
-                          'GDAP-relatie (Microsoft 365 beheer > klantenoverzicht > Onboardinglink): nieuwe relaties hebben deze rol.', e.status) from None
+            raise ApiFout(f'Voor Universal Print bij deze klant is de GDAP-rol {ROL} nodig en die zit niet in de bestaande relatie (Microsoft laat geen rollen '
+                          'toevoegen aan een actieve relatie). Alleen voor klanten die Universal Print gebruiken: maak voor hen een extra GDAP-relatie '
+                          f'(Microsoft 365 beheer > klantenoverzicht). Melding van Microsoft: {tekst[:160]}', e.status) from None
         if 'licen' in tekst.lower() or 'not enabled' in tekst.lower() or 'tenant' in tekst.lower():
             raise ApiFout('Universal Print is bij deze klant niet actief. Nodig: een licentie met Universal Print (Microsoft 365 Business Premium, '
                           f'E3 of E5). Melding van Microsoft: {tekst[:200]}', e.status) from None

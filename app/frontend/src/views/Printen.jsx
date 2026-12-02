@@ -1,6 +1,6 @@
 // Universal Print (v2.89): printers, delen (wie mag printen), afdruktaken, connectors en instellingen. Backend: h_print.py.
-import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink, Info, MapPin, Pencil, Plus, Printer, RefreshCw, Server, Share2, Trash2, Users, UsersRound, X, XCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ExternalLink, Info, MapPin, Pencil, Plus, Printer, RefreshCw, Server, Share2, ShieldCheck, Trash2, Users, UsersRound, X, XCircle } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal } from '../overlays.jsx';
 import { Btn, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter } from '../ui.jsx';
@@ -16,6 +16,7 @@ export default function Printen() {
   // vers = true na een wijziging of Vernieuwen; bij het openen mag het antwoord van de laatste 30 s
   const laad = async (vers = true) => { setFout(''); try { setD(await api('print.overzicht', vers ? { fresh: true } : {}, { quiet: true })); } catch (e) { setFout(e.message); setD((x) => x || null); } };
   useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (fout && fout.startsWith('TOESTEMMING: ')) return <><Kop laad={laad} /><Toestemming tekst={fout.slice(13)} klaar={() => laad(true)} /><Uitleg /></>;
   if (fout && !d) return <><Kop laad={laad} /><Msg kind="err">{fout}</Msg><Uitleg /></>;
   if (!d) return <Loading text="Universal Print ophalen..." />;
   const gestopt = d.printers.filter((p) => p.state === 'stopped').length;
@@ -210,4 +211,24 @@ function Instellingen({ d, laad }) {
     <Uitleg />
     {d.license && <div className="hint"><CheckCircle2 size={13} style={{ verticalAlign: -2, color: 'var(--gr)' }} /> Licentie met Universal Print gevonden.</div>}
   </>;
+}
+
+
+// Eigen Justdata-tenant: de app mist nog toestemming voor nieuwe rechten (vroeger: opzetten_app.py). Eén knop, inloggen als Global Administrator.
+function Toestemming({ tekst, klaar }) {
+  const [job, setJob] = useState(null);
+  const t = useRef(null);
+  useEffect(() => () => clearTimeout(t.current), []);
+  const volg = () => api('app.rechten.status', {}, { quiet: true, nobusy: true }).then((r) => {
+    setJob(r.job);
+    if (r.job.busy) t.current = setTimeout(volg, 1500);
+    else if (r.job.done) setTimeout(klaar, 1500);
+  }).catch(() => { t.current = setTimeout(volg, 3000); });
+  const start = async () => { if (await act('app.rechten.inrichten', {}, { msg: 'Browser openen...' })) { setJob({ busy: true, steps: [] }); volg(); } };
+  return <div className="ap-blok">
+    <Msg kind="warn">{tekst}</Msg>
+    {job?.steps?.length > 0 && <ul className="hint" style={{ margin: '4px 0' }}>{job.steps.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+    {job?.error && <Msg kind="err">{job.error}</Msg>}
+    <div className="btns"><Btn v="p" icon={ShieldCheck} disabled={job?.busy} onClick={start}>{job?.busy ? 'Bezig (log in in de browser)...' : 'Toestemming bijwerken'}</Btn></div>
+  </div>;
 }

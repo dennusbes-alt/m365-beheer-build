@@ -174,3 +174,106 @@ def _klaar() -> None:
     except ApiFout:
         pass
     _stap('Klaar. Microsoft kan er tot een paar minuten over doen voordat de nieuwe rechten werken.')
+
+
+# ---------------------------------------------------------------- gedelegeerde rechten in de Justdata-tenant bijwerken (v2.90.1)
+# Nieuwe app-versies vragen soms nieuwe gedelegeerde rechten (bijv. Universal Print). Bij klanten vult `rechten_compleet` dat via
+# Partner Center aan; in de eigen Justdata-tenant moest opzetten_app.py opnieuw. Dit doet hetzelfde vanuit de app (Global Administrator).
+_RJOB: dict = {'busy': False, 'steps': [], 'error': '', 'done': False}
+
+
+def ontbrekende_scopes(c: Ctx) -> list[str]:
+    """Gedelegeerde Graph-rechten die de app wil maar die niet in het huidige token van de eigen tenant staan."""
+    from .auth import GRAPH_RECHTEN
+    tok = c.staat.auth.token(c.staat.auth.home_tenant, 'graph', interactief=False)
+    deel = tok.split('.')[1]
+    scp = set((json.loads(base64.urlsafe_b64decode(deel + '=' * (-len(deel) % 4))).get('scp') or '').split())
+    return [r for r in GRAPH_RECHTEN if r not in scp]
+
+
+@api('app.rechten.status')
+def rechten_status(c: Ctx, b: dict) -> dict:
+    try:
+        mist = ontbrekende_scopes(c)
+    except Exception as e:  # noqa: BLE001
+        mist = [f'controle mislukt: {str(e)[:120]}']
+    return {'missing': mist, 'job': dict(_RJOB, steps=list(_RJOB['steps']))}
+
+
+@api('app.rechten.inrichten')
+def rechten_inrichten(c: Ctx, b: dict) -> dict:
+    with _lk:
+        if _RJOB['busy']:
+            return {'started': False}
+        _RJOB.update(busy=True, steps=[], error='', done=False)
+    staat = c.staat
+
+    def doe():
+        try:
+            _rechten_bijwerken()
+            staat.auth.vergeet(staat.auth.home_tenant)   # nieuw token met de nieuwe rechten
+            _RJOB['done'] = True
+        except Exception as e:  # noqa: BLE001
+            _RJOB['error'] = str(e)[:400]
+            log.info('Rechten Justdata-tenant bijwerken mislukt: %s', e)
+        finally:
+            _RJOB['busy'] = False
+    threading.Thread(target=doe, daemon=True, name='rechten-inrichten').start()
+    c.L('Rechten van de app in de Justdata-tenant bijwerken gestart (inloggen als Global Administrator in de browser).')
+    return {'started': True}
+
+
+def _rechten_bijwerken() -> None:
+    import msal
+    from . import appid
+    from .auth import GRAPH_RECHTEN
+
+    def stap(t):
+        _RJOB['steps'].append(t)
+        log.info('Rechten Justdata-tenant: %s', t)
+    stap('Browser geopend: log in als Global Administrator van Justdata.')
+    app = msal.PublicClientApplication(GRAPH_CLI, authority=f'https://login.microsoftonline.com/{appid.PARTNER_TENANT}')
+    res = app.acquire_token_interactive(['https://graph.microsoft.com/Application.ReadWrite.All', 'https://graph.microsoft.com/DelegatedPermissionGrant.ReadWrite.All'],
+                                        prompt='select_account', timeout=300)
+    if 'access_token' not in res:
+        raise ApiFout('Inloggen mislukt of geannuleerd: ' + str(res.get('error_description') or res.get('error') or '')[:200])
+    if (res.get('id_token_claims') or {}).get('tid') != appid.PARTNER_TENANT:
+        raise ApiFout('Log in met een account van de Justdata-tenant.')
+    s = requests.Session()
+    s.headers['Authorization'] = 'Bearer ' + res['access_token']
+
+    def g(m, pad, body=None):
+        r = s.request(m, GB + pad, json=body, timeout=60)
+        if r.status_code >= 400:
+            msg = (r.json().get('error') or {}).get('message', '') if r.content else ''
+            if r.status_code == 403:
+                raise ApiFout(f'Microsoft weigert ({msg[:160]}). Dit moet een Global Administrator doen.')
+            raise ApiFout(f'Graph {r.status_code} bij {m} {pad.split("?")[0]}: {msg[:200]}')
+        return r.json() if r.content else {}
+    app_obj = g('GET', f"/applications?$filter=appId eq '{appid.CLIENT_ID}'&$select=id,requiredResourceAccess")['value'][0]
+    sp = g('GET', f"/servicePrincipals?$filter=appId eq '{appid.CLIENT_ID}'&$select=id")['value'][0]
+    graph = g('GET', f"/servicePrincipals?$filter=appId eq '{GRAPH_ID}'&$select=id,oauth2PermissionScopes")['value'][0]
+    ids = {x['value']: x['id'] for x in graph.get('oauth2PermissionScopes') or []}
+    # 1. op de app-registratie (bestaande rechten blijven staan)
+    toegang = app_obj.get('requiredResourceAccess') or []
+    gr = next((x for x in toegang if x.get('resourceAppId') == GRAPH_ID), None)
+    if not gr:
+        gr = {'resourceAppId': GRAPH_ID, 'resourceAccess': []}
+        toegang.append(gr)
+    heeft = {(a['id'], a['type']) for a in gr['resourceAccess']}
+    nieuw = [r for r in GRAPH_RECHTEN if r in ids and (ids[r], 'Scope') not in heeft]
+    for r in nieuw:
+        gr['resourceAccess'].append({'id': ids[r], 'type': 'Scope'})
+    if nieuw:
+        g('PATCH', f"/applications/{app_obj['id']}", {'requiredResourceAccess': toegang})
+    stap(f"App-registratie: {len(nieuw)} recht(en) erbij" + (f" ({', '.join(nieuw[:8])}{'...' if len(nieuw) > 8 else ''})" if nieuw else '') + '.')
+    # 2. beheerderstoestemming voor iedereen in Justdata (bestaande scopes blijven)
+    v = g('GET', f"/oauth2PermissionGrants?$filter=clientId eq '{sp['id']}' and resourceId eq '{graph['id']}'")['value']
+    alle = [x for x in v if x.get('consentType') == 'AllPrincipals']
+    oud = set((alle[0].get('scope') or '').split()) if alle else set()
+    scope = ' '.join(sorted(oud | set(GRAPH_RECHTEN) | {'openid', 'profile', 'offline_access'}))
+    if alle:
+        g('PATCH', f"/oauth2PermissionGrants/{alle[0]['id']}", {'scope': scope})
+    else:
+        g('POST', '/oauth2PermissionGrants', {'clientId': sp['id'], 'consentType': 'AllPrincipals', 'resourceId': graph['id'], 'scope': scope})
+    stap(f'Beheerderstoestemming bijgewerkt ({len(set(GRAPH_RECHTEN) - oud)} nieuw). Klaar: de app haalt nu een nieuw token op.')
