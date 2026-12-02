@@ -6,6 +6,7 @@ import { Copy, AppWindow, Clock, UserCheck } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
+import { openAgent } from './Agent.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
@@ -274,7 +275,7 @@ function DattoKaart({ d, laad }) {
     <Card title="Datto RMM" icon={Server}>
       {s === null ? <div className="hint" style={{ margin: 0 }}>Datto RMM is nog niet gekoppeld (Instellingen &gt; Datto RMM).</div>
         : s?.error ? <Msg kind="warn">{s.error}</Msg>
-          : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</>
+          : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div><div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Download} onClick={() => openAgent(s.uid, s.name)} title="Agent downloaden, link delen of installatieopdracht kopiëren (Windows, macOS, Linux)">Agent installeren</Btn>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</div></>
             : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf heeft nog geen site in Datto RMM.</div>
               {d.canEdit ? <Btn s v="p" icon={Plus} onClick={maak}>Aanmaken in Datto RMM</Btn> : <div className="hint" style={{ margin: 0 }}>De directie kan de site aanmaken.</div>}</>}
     </Card>);

@@ -1500,3 +1500,62 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .page > h2:first-of-type + p.sub :is(b, strong) { color: #fff }
 .page > h2:first-of-type + p.sub :is(a, .linkknop) { color: #fff; text-decoration: underline }
 .page > h2:first-of-type svg { color: #fff }
+
+/* ================================================================ v2.88: services en register (consolevenster) en Datto-agent per klant */
+.bh { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #fff; color: #323841; font-size: 14px }
+.bh-titel { display: inline-flex; gap: 7px; align-items: center; font-weight: 800; color: var(--navy); margin-right: 4px } .bh-titel svg { color: var(--cy) }
+.bh-filters { display: inline-flex; gap: 4px; flex-wrap: wrap }
+.bh-filters button { border: 1px solid #cfdde8; background: #fff; color: #33505f; font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 99px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center }
+.bh-filters button em { font-style: normal; font-size: 11.5px; font-weight: 700; background: #e6f2f9; color: var(--navy); border-radius: 99px; padding: 1px 7px }
+.bh-filters button:hover { border-color: var(--cy) } .bh-filters button.on { background: linear-gradient(120deg, #003f6b, #1b7ea9); border-color: transparent; color: #fff } .bh-filters button.on em { background: rgba(255, 255, 255, .22); color: #fff }
+.bh-filters button.let:not(.on) em { background: #fde6cf; color: #9a4b00 }
+.vk-rij.bh-rij { grid-template-columns: minmax(200px, 1fr) 120px 170px minmax(110px, 190px) 92px; height: 40px }
+.bh-rij .n small { display: block; margin: 0 !important; font-size: 11.5px; line-height: 1.2; color: #536676 } .bh-rij .n > span { line-height: 1.25 }
+.vk-scrol .bh-rij.let { background: linear-gradient(90deg, #fff4e8, #fff 40%) } .vk-scrol .bh-rij.let.on, .vk-scrol .bh-rij.on { background: #d6ecf8 }
+.bh-stip { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #b5c3cd; box-shadow: 0 0 0 3px #eef2f5 } .bh-stip.aan { background: #35a86b; box-shadow: 0 0 0 3px #def3e7 } .bh-stip.bezig { background: #e8a23a; box-shadow: 0 0 0 3px #fbeed6 }
+.bh-knoppen { display: flex; gap: 4px; justify-content: flex-end; opacity: .35; transition: opacity .1s } .bh-rij:hover .bh-knoppen, .bh-rij.on .bh-knoppen { opacity: 1 }
+.bh-knoppen .btn { padding: 5px 7px; min-height: 0 }
+.bh-detail { width: 330px; flex: none; overflow: auto; border-left: 1px solid #e3ebf1; background: linear-gradient(180deg, #f3f9fd 0, #fff 140px); padding: 14px 16px }
+.bh-dkop { display: flex; gap: 10px; align-items: flex-start } .bh-dkop .bh-stip { margin-top: 6px } .bh-dkop > div { flex: 1; min-width: 0 } .bh-dkop b { display: block; color: var(--navy); font-size: 15.5px; overflow-wrap: anywhere } .bh-dkop small { color: #6b7b87 }
+.bh-dkop button { border: 0; background: #e6f2f9; border-radius: 7px; padding: 5px; cursor: pointer; display: flex; color: var(--navy) }
+.bh-oms { font-size: 13px; color: #4b5d6a; margin: 10px 0; line-height: 1.45 }
+.bh-detail .vk-info > div { grid-template-columns: 100px 1fr; font-size: 13px }
+.bh-pad { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; display: flex; gap: 6px; align-items: flex-start } .bh-pad button { border: 0; background: none; cursor: pointer; color: #1b7ea9; padding: 0; flex: none }
+.bh-opstart { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.bh-opstart button { border: 1px solid #cfdde8; background: #fff; border-radius: 9px; padding: 8px 9px; font: inherit; font-size: 13px; color: #33505f; cursor: pointer; text-align: left }
+.bh-opstart button:hover:not(:disabled) { border-color: var(--cy); background: #f4fafd } .bh-opstart button.on { border-color: var(--cy); background: #e3f4fc; color: var(--navy); font-weight: 700 } .bh-opstart button:disabled:not(.on) { opacity: .45; cursor: default }
+/* register */
+.bh-zij { width: 220px } .bh-zkop { display: flex; gap: 6px; align-items: center; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: #5d7486; padding: 8px 10px 6px }
+.bh-zkop svg { color: var(--cy) } .bh-zkop input { margin-left: auto; width: 110px; padding: 3px 7px; font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 400 } .bh-zkop .linkknop { margin-left: auto; text-transform: none; letter-spacing: 0 }
+.vk-vak.bh-reg { flex-direction: row }
+.bh-sleutels { width: 280px; flex: none; display: flex; flex-direction: column; border-right: 1px solid #e3ebf1; min-height: 0; background: #fbfdfe }
+.bh-sleutel { display: flex; gap: 8px; align-items: center; padding: 6px 10px; cursor: pointer; font-size: 13.5px; border-radius: 7px; margin: 0 6px } .bh-sleutel:hover { background: #e6f2f9 } .bh-sleutel svg { flex: none }
+.bh-sleutel > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .bh-sleutel small { display: block; color: #8a99a5; font-size: 11px; overflow: hidden; text-overflow: ellipsis }
+.bh-weg { border: 0; background: none; color: #c53030; cursor: pointer; padding: 3px; display: flex; opacity: 0; border-radius: 6px } .bh-sleutel:hover .bh-weg { opacity: .8 } .bh-weg:hover { background: #fde8e6; opacity: 1 }
+.bh-waarden { flex: 1; min-width: 0; display: flex; flex-direction: column }
+.vk-rij.bh-wrij { grid-template-columns: minmax(150px, 260px) 130px minmax(120px, 1fr) }
+.bh-mono { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12.5px }
+.bh-treffer { width: 100%; display: flex; gap: 9px; align-items: flex-start; border: 0; background: none; font: inherit; text-align: left; padding: 7px 12px; cursor: pointer; border-bottom: 1px solid #f0f4f7 } .bh-treffer:hover { background: #eef8fd }
+.bh-treffer svg { flex: none; margin-top: 2px; color: #1b7ea9 } .bh-treffer > span { min-width: 0; overflow-wrap: anywhere; font-size: 13px } .bh-treffer small { display: block; color: #7b8c99 }
+.bh-form { display: flex; flex-direction: column; gap: 10px } .bh-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 700; color: #4b5d6a } .bh-form input, .bh-form select, .bh-form textarea { width: 100%; font-weight: 400 }
+.bh-basis { display: inline-flex; border: 1px solid #cfdde8; border-radius: 9px; overflow: hidden; align-self: flex-start } .bh-basis button { border: 0; background: #fff; font: inherit; font-size: 13px; padding: 6px 12px; cursor: pointer; color: #33505f } .bh-basis button.on { background: var(--navy); color: #fff }
+@media (max-width: 1000px) { .bh-detail { width: 270px } .vk-rij.bh-rij { grid-template-columns: minmax(160px, 1fr) 100px 140px 92px } .bh-rij > :nth-child(4) { display: none } .bh-sleutels { width: 220px } .bh-zij { display: none } }
+/* Datto-agent per klant */
+.ag-klant { color: var(--hd) } .ag-sub { font-size: 12px; color: #6b7b87; margin-top: -4px }
+.ag-zoek { max-width: none; margin-bottom: 8px } .ag-sites { max-height: 420px; overflow: auto }
+.ag-raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; margin: 6px 0 4px }
+.ag-kaart { border: 1px solid #d7e3ec; border-top: 3px solid var(--cy); border-radius: 14px; background: linear-gradient(180deg, #f3f9fd 0, #fff 90px); padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; min-width: 0; box-shadow: 0 1px 2px rgba(0, 63, 107, .05), 0 6px 18px rgba(0, 63, 107, .05) }
+.ag-kaart.uit { opacity: .7; border-top-color: #b5c3cd }
+.ag-kop { display: flex; gap: 10px; align-items: center; font-size: 16px; color: var(--navy) } .ag-ic { width: 40px; height: 40px; border-radius: 11px; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--cy), var(--hd)) }
+.ag-stap { display: flex; gap: 8px; align-items: center; font-size: 12.5px; font-weight: 700; color: #4b5d6a; margin-top: 4px } .ag-stap > span { width: 19px; height: 19px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; flex: none } .ag-stap small { font-weight: 400; color: #7b8c99 }
+.ag-kopie { display: flex; gap: 6px; align-items: center; min-width: 0 }
+.ag-veld { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; background: #fff; border: 1px solid #cfdde8; border-radius: 9px; padding: 7px 9px; color: #5d7486 } .ag-veld svg { flex: none }
+.ag-veld code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx); user-select: all }
+.ag-klaar { display: flex; gap: 8px; align-items: center; background: #e7f6ee; border: 1px solid #bfe5cf; border-radius: 9px; padding: 6px 8px; color: #1f7a4a; font-size: 13px } .ag-klaar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* v2.88: compacter bij smallere vensters (services met detailpaneel, register) */
+.bh.met-detail .vk-rij.bh-rij { grid-template-columns: minmax(130px, 1fr) 92px 150px 70px } .bh.met-detail .bh-rij > :nth-child(4) { display: none }
+.bh .vk-adres > span > button { max-width: 170px } .bh .vk-adres > span.bh-laatst { flex: 1 1 auto; min-width: 0 } .bh .vk-adres > span.bh-laatst > button { max-width: none; font-weight: 700 }
+.bh-sleutels { width: 250px }
+.bh-snel { margin-left: auto; max-width: 210px; padding: 5px 8px; font-size: 13px; border-radius: 9px }
+@media (min-width: 1280px) { .bh-snel { display: none } }
+@media (max-width: 1279px) { .vk-zij.bh-zij { display: none } }

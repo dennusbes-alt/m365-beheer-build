@@ -1,7 +1,7 @@
 // Justdata console (v2.81): interactieve PowerShell en CMD (als SYSTEM) op een computer, in een venster van de app. De app praat versleuteld
 // met het Datto-component op de computer (backend h_console). Venster dicht = sessie op de computer stopt.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ClipboardCopy, Eraser, FolderOpen, Minus, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X } from 'lucide-react';
+import { ClipboardCopy, Cog, Database, Eraser, FolderOpen, Minus, MonitorPlay, OctagonX, Search, ShieldCheck, SquareTerminal, Terminal, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
@@ -9,6 +9,8 @@ import { openTicket } from './store.jsx';
 
 const Verkenner = lazy(() => import('./Verkenner.jsx'));
 const Rdp = lazy(() => import('./Rdp.jsx'));
+const Services = lazy(() => import('./Services.jsx'));
+const Register = lazy(() => import('./Register.jsx'));
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x07/g;   // eslint-disable-line no-control-regex
 // Uitvoer achter elkaar: losse \r (voortgang) overschrijft de regel, \b wist een teken
 function plak(oud, x) {
@@ -23,7 +25,9 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
   const [id, setId] = useState(null);
   const [fout, setFout] = useState('');
   const [st, setSt] = useState({ state: 'start', info: {} });
-  const [shell, setShell] = useState(['cmd', 'best', 'rdp'].includes(shell0) ? shell0 : 'ps');
+  const [shell, setShell] = useState(['cmd', 'best', 'rdp', 'svc', 'reg'].includes(shell0) ? shell0 : 'ps');
+  const [svc, setSvc] = useState(shell0 === 'svc');   // services en register: net als de verkenner na openen blijven bestaan
+  const [reg, setReg] = useState(shell0 === 'reg');
   const [rdp, setRdp] = useState(shell0 === 'rdp');
   const [best, setBest] = useState(shell0 === 'best');   // verkenner geopend: blijft daarna bestaan, ook als je naar PowerShell gaat
   const [t, setT] = useState({ ps: '', cmd: '' });
@@ -69,6 +73,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
     if (open && shell === 'cmd' && !cmdAan) { setCmdAan(true); act('con.invoer', { id, shell: 'cmd', open: true }, { nobusy: true, tenant: '' }); }
     if (shell === 'best') setBest(true);
     if (shell === 'rdp') setRdp(true);
+    if (shell === 'svc') setSvc(true);
+    if (shell === 'reg') setReg(true);
     if (open) inv.current?.focus();
   }, [open, shell]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (volg.current && scherm.current) scherm.current.scrollTop = scherm.current.scrollHeight; }, [t, shell, regel, prompt, bezig]);
@@ -97,7 +103,7 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       e.preventDefault(); p[shell] += 1; if (p[shell] >= g.length) { p[shell] = -1; setRegel(p.concept); } else setRegel(g[p[shell]]);
     } else if (e.key === 'Tab') { e.preventDefault(); const i = inv.current.selectionStart; setRegel(regel.slice(0, i) + '    ' + regel.slice(inv.current.selectionEnd)); }
   };
-  const bestanden = shell === 'best' || shell === 'rdp';
+  const bestanden = ['best', 'rdp', 'svc', 'reg'].includes(shell);
   const tekst = t[shell] || '';
   const treffers = zoek && zoek.length > 1 ? tekst.toLowerCase().split(zoek.toLowerCase()).length - 1 : 0;
   const delen = () => { if (!zoek || zoek.length < 2 || !treffers) return tekst; const u = []; const l = tekst.toLowerCase(); const z = zoek.toLowerCase(); let i = 0; let n = l.indexOf(z); while (n >= 0 && u.length < 2000) { u.push(tekst.slice(i, n), <mark key={n}>{tekst.slice(n, n + z.length)}</mark>); i = n + z.length; n = l.indexOf(z, i); } u.push(tekst.slice(i)); return u; };
@@ -118,6 +124,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
         <button type="button" className={shell === 'cmd' ? 'on' : ''} onClick={() => setShell('cmd')}><SquareTerminal size={14} /> CMD</button>
         <button type="button" className={shell === 'best' ? 'on licht' : ''} onClick={() => setShell('best')}><FolderOpen size={14} /> Bestanden</button>
         <button type="button" className={shell === 'rdp' ? 'on licht' : ''} onClick={() => setShell('rdp')}><MonitorPlay size={14} /> Extern bureaublad</button>
+        <button type="button" className={shell === 'svc' ? 'on licht' : ''} onClick={() => setShell('svc')}><Cog size={14} /> Services</button>
+        <button type="button" className={shell === 'reg' ? 'on licht' : ''} onClick={() => setShell('reg')}><Database size={14} /> Register</button>
         {!bestanden && <span className="con-acties">
           {zoek !== null && <span className="con-zoek"><Search size={13} /><input autoFocus value={zoek} onChange={(e) => setZoek(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setZoek(null); inv.current?.focus(); } }} placeholder="Zoeken in de uitvoer" /><em>{treffers || ''}</em><button type="button" onClick={() => setZoek(null)}><X size={12} /></button></span>}
           {zoek === null && <button type="button" onClick={() => setZoek('')} title="Zoeken (Ctrl+F)"><Search size={14} /></button>}
@@ -128,6 +136,8 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
       </div>
       {best && open && <div className="con-best" style={shell === 'best' ? undefined : { display: 'none' }}><Suspense fallback={null}><Verkenner id={id} open={open} aan={shell === 'best'} computer={st.info.host || name} /></Suspense></div>}
       {rdp && open && <div className="con-best" style={shell === 'rdp' ? undefined : { display: 'none' }}><Suspense fallback={null}><Rdp id={id} aan={shell === 'rdp'} computer={st.info.host || name} /></Suspense></div>}
+      {svc && open && <div className="con-best" style={shell === 'svc' ? undefined : { display: 'none' }}><Suspense fallback={null}><Services id={id} aan={shell === 'svc'} computer={st.info.host || name} /></Suspense></div>}
+      {reg && open && <div className="con-best" style={shell === 'reg' ? undefined : { display: 'none' }}><Suspense fallback={null}><Register id={id} aan={shell === 'reg'} computer={st.info.host || name} /></Suspense></div>}
       <div className="con-scherm" style={bestanden && open ? { display: 'none' } : undefined} ref={scherm} onScroll={(e) => { const el = e.currentTarget; volg.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
         onMouseUp={() => { if (!window.getSelection().toString()) inv.current?.focus(); }}>
         {!open && st.state !== 'klaar' && <div className="con-wacht"><span className="spin" /><b>Wachten tot {name} zich meldt</b><span>Datto start het component op de computer. Hoe snel dat gaat bepaalt Datto ({mm}). Is de computer offline of bezig met een andere job, dan duurt het langer.</span></div>}
@@ -137,6 +147,6 @@ export default function ConsoleVenster({ uid, name, shell: shell0, ticket, onClo
             onChange={(e) => setRegel(e.target.value)} onKeyDown={toets} />}</span>}</pre>
         {fout && <div className="con-fout">{fout}</div>}
       </div>
-      <div className="con-voet">{bestanden ? 'Wat je uploadt, downloadt, bekijkt of wijzigt, en een extern bureaublad, komt als interne notitie op het ticket. De verkenner werkt als SYSTEM.' : <>Opdrachten komen als interne notitie op het ticket. Herkende wachtwoorden worden weggelaten, maar dat is niet waterdicht: typ liever geen wachtwoorden in een opdracht.</>}</div>
+      <div className="con-voet">{bestanden ? shell === 'svc' || shell === 'reg' ? 'Wat je aan services of in het register wijzigt (met de oude waarde) komt als interne notitie op het ticket. Werkt als SYSTEM.' : 'Wat je uploadt, downloadt, bekijkt of wijzigt, en een extern bureaublad, komt als interne notitie op het ticket. De verkenner werkt als SYSTEM.' : <>Opdrachten komen als interne notitie op het ticket. Herkende wachtwoorden worden weggelaten, maar dat is niet waterdicht: typ liever geen wachtwoorden in een opdracht.</>}</div>
     </div>);
 }

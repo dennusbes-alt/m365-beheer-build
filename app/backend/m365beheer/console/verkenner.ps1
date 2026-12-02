@@ -112,6 +112,29 @@ $acties = {
         } finally { $z.Dispose(); $fs.Dispose() }
         @{ n = $n; over = @($over | Select-Object -First 20); overN = $over.Count }
     }
+    function Service($s, $uitgesteld) {
+        @{ n = "$($s.Name)"; d = "$($s.DisplayName)"; s = "$($s.State)"; m = "$($s.StartMode)"; v = [int]$uitgesteld.ContainsKey("$($s.Name)"); u = "$($s.StartName)"; p = "$($s.PathName)"; b = "$($s.Description)"; i = [int]$s.ProcessId }
+    }
+    function Sleutel([string]$p, [bool]$schrijf) {   # HKLM\..., HKU\..., HKCR\..., HKCC\... (altijd het 64-bits register)
+        # NIET $p.Split('\', 2): PowerShell 5 maakt van de 2 een extra scheidingsteken en opent dan een te hoge sleutel
+        $i = $p.IndexOf([char]92); $kop = if ($i -lt 0) { $p } else { $p.Substring(0, $i) }; $rest = if ($i -lt 0) { '' } else { $p.Substring($i + 1) }
+        $h = @{ HKLM = 'LocalMachine'; HKU = 'Users'; HKCR = 'ClassesRoot'; HKCC = 'CurrentConfig' }[$kop]
+        if (-not $h) { throw 'Onbekend deel van het register.' }
+        $b = [Microsoft.Win32.RegistryKey]::OpenBaseKey($h, [Microsoft.Win32.RegistryView]::Registry64)
+        if (-not $rest) { return $b }
+        $k = $b.OpenSubKey($rest, $schrijf); if (-not $k) { throw "De sleutel $p bestaat niet (meer)." }; $k
+    }
+    function Waarde($k, [string]$n) {
+        $soort = "$($k.GetValueKind($n))"; $w = $k.GetValue($n, $null, 'DoNotExpandEnvironmentNames'); $x = $null; $lang = 0
+        switch ($soort) {
+            'DWord' { $x = "$([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$w), 0))" }
+            'QWord' { $x = "$([BitConverter]::ToUInt64([BitConverter]::GetBytes([long]$w), 0))" }
+            'MultiString' { $x = @($w | ForEach-Object { "$_" }) }
+            { $_ -in 'String', 'ExpandString' } { $x = "$w"; if ($x.Length -gt 100000) { $lang = $x.Length; $x = $x.Substring(0, 100000) } }
+            default { $bb = if ($w -is [byte[]]) { $w } else { [byte[]]@() }; $lang = $bb.Length; $x = if ($bb.Length) { [BitConverter]::ToString($bb, 0, [Math]::Min($bb.Length, 8192)).Replace('-', '') } else { '' } }
+        }
+        @{ n = $n; k = $soort; w = $x; lang = $lang }
+    }
     $r = @{}
     try {
         switch ([string]$o.a) {
@@ -189,6 +212,94 @@ $acties = {
                 $c = New-Object Net.Sockets.TcpClient; try { $r.poortOpen = $c.ConnectAsync('127.0.0.1', $r.poort).Wait(3000) -and $c.Connected } catch { $r.poortOpen = $false } finally { $c.Close() }
                 $r.server = ([int](Get-CimInstance Win32_OperatingSystem).ProductType -ne 1); $r.sessies = @()
                 try { $r.sessies = @(& "$env:windir\System32\quser.exe" 2>$null | Select-Object -Skip 1 | ForEach-Object { ($_ -replace '^[>\s]+', '' -replace '\s{2,}', ' - ').Trim() } | Where-Object { $_ } | Select-Object -First 12) } catch { }
+            }
+            # ---- v2.88: services en register (zelfde versleutelde kanaal als de verkenner)
+            'svc' {
+                $uit = @{}; try { foreach ($x in @(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\*' -Name DelayedAutostart -ErrorAction SilentlyContinue)) { if ([int]$x.DelayedAutostart -eq 1) { $uit[$x.PSChildName] = 1 } } } catch { }
+                $r.l = @(Get-CimInstance Win32_Service | ForEach-Object { Service $_ $uit })
+            }
+            'svcdo' {
+                Add-Type -AssemblyName System.ServiceProcess
+                $n = "$($o.p)"; if (-not $n -or $n -match "['""\\/]") { throw 'Onbekende service.' }
+                $sc = New-Object System.ServiceProcess.ServiceController $n; try { [void]$sc.Status } catch { throw "De service $n bestaat niet (meer)." }
+                $t = [TimeSpan]::FromSeconds(60)
+                try {
+                    switch ("$($o.naam)") {
+                        'start' { if ("$($sc.Status)" -ne 'Running') { $sc.Start(); $sc.WaitForStatus('Running', $t) } }
+                        'stop' { if ("$($sc.Status)" -ne 'Stopped') { $sc.Stop(); $sc.WaitForStatus('Stopped', $t) } }
+                        'herstart' { if ("$($sc.Status)" -ne 'Stopped') { $sc.Stop(); $sc.WaitForStatus('Stopped', $t) }; $sc.Start(); $sc.WaitForStatus('Running', $t) }
+                        { $_ -in 'auto', 'uitgesteld', 'handmatig', 'uit' } {
+                            $m = @{ auto = 'auto'; uitgesteld = 'delayed-auto'; handmatig = 'demand'; uit = 'disabled' }["$($o.naam)"]
+                            $u = & "$env:windir\System32\sc.exe" config "$n" start= $m 2>&1; if ($LASTEXITCODE) { throw "Opstarttype wijzigen lukte niet: $(($u | Out-String).Trim())" }
+                        }
+                        default { throw 'Onbekende actie.' }
+                    }
+                } catch [System.ServiceProcess.TimeoutException] { $sc.Refresh(); throw "De service reageerde niet binnen 60 seconden (nu: $($sc.Status))." }
+                $uit = @{}; try { if ([int](Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$n" -Name DelayedAutostart -ErrorAction Stop).DelayedAutostart -eq 1) { $uit[$n] = 1 } } catch { }
+                $r.s = Service (Get-CimInstance Win32_Service -Filter "Name='$n'") $uit
+            }
+            'regls' {
+                $k = Sleutel $o.p $false
+                try {
+                    $sub = @($k.GetSubKeyNames()); $r.meer = $sub.Count -gt 20000; $r.sub = @($sub | Select-Object -First 20000)
+                    $r.w = @($k.GetValueNames() | Select-Object -First 5000 | ForEach-Object { Waarde $k $_ })
+                } finally { $k.Close() }
+                if ($o.p -eq 'HKU') { $r.labels = @{}; foreach ($s in $r.sub) { try { $r.labels[$s] = (New-Object Security.Principal.SecurityIdentifier ($s -replace '_Classes$', '')).Translate([Security.Principal.NTAccount]).Value + $(if ($s -like '*_Classes') { ' (Classes)' } else { '' }) } catch { } } }
+            }
+            'regzet' {
+                $k = Sleutel $o.p $true; $n = "$($o.naam)"
+                try {
+                    $namen = @($k.GetValueNames())
+                    if ($o.oud -ne $null -and "$($o.oud)" -cne $n -and $namen -contains $n) { throw 'Er bestaat al een waarde met deze naam.' }
+                    if ($o.nieuw -and $namen -contains $n) { throw 'Er bestaat al een waarde met deze naam.' }
+                    $van = if ($o.oud -ne $null) { "$($o.oud)" } else { $n }
+                    if ($namen -contains $van) { $r.oud = Waarde $k $van }
+                    switch ("$($o.soort)") {
+                        'String' { $k.SetValue($n, [string]$o.w, 'String') }
+                        'ExpandString' { $k.SetValue($n, [string]$o.w, 'ExpandString') }
+                        'MultiString' { $k.SetValue($n, [string[]]@(@($o.w) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" }), 'MultiString') }
+                        'DWord' { $k.SetValue($n, [BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]"$($o.w)"), 0), 'DWord') }
+                        'QWord' { $k.SetValue($n, [BitConverter]::ToInt64([BitConverter]::GetBytes([uint64]"$($o.w)"), 0), 'QWord') }
+                        'Binary' { $h = "$($o.w)"; $b = New-Object byte[] ($h.Length / 2); for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($h.Substring(2 * $i, 2), 16) }; $k.SetValue($n, [byte[]]$b, 'Binary') }
+                        default { throw 'Onbekend soort waarde.' }
+                    }
+                    if ($o.oud -ne $null -and "$($o.oud)" -cne $n -and $namen -contains "$($o.oud)") { $k.DeleteValue("$($o.oud)", $false) }
+                    $r.nu = Waarde $k $n
+                } finally { $k.Close() }
+            }
+            'regnieuw' {
+                $k = Sleutel $o.p $true; $n = "$($o.naam)"
+                try { if (@($k.GetSubKeyNames()) -contains $n) { throw 'Er bestaat al een sleutel met deze naam.' }; $k.CreateSubKey($n).Close() } finally { $k.Close() }
+                $r.p = "$($o.p)\$n"
+            }
+            'regweg' {
+                if ($o.naam -eq 'sleutel') {   # hele sleutel: eerst een reservekopie (.reg) op de computer zelf
+                    $p = "$($o.p)"; $i = $p.LastIndexOf('\'); $ouder = $p.Substring(0, $i); $naam = $p.Substring($i + 1)
+                    $map = Join-Path $env:ProgramData 'Justdata\Registerbackup'; [void][IO.Directory]::CreateDirectory($map)
+                    $f = Join-Path $map ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ($naam -replace '[^\w\-]', '_') + '.reg')
+                    $u = & "$env:windir\System32\reg.exe" export "$p" "$f" /y /reg:64 2>&1; if ($LASTEXITCODE) { throw "De reservekopie lukte niet, dus de sleutel is niet verwijderd: $(($u | Out-String).Trim())" }
+                    $k = Sleutel $ouder $true; try { $k.DeleteSubKeyTree($naam, $true) } finally { $k.Close() }
+                    $r.backup = $f
+                } else {
+                    $k = Sleutel $o.p $true; $f = @(); $n = 0; $oud = @()
+                    try { foreach ($x in @($o.l)) { try { $oud += Waarde $k "$x"; $k.DeleteValue("$x", $true); $n++ } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $f += "$($x): $($e.Message)" } } } finally { $k.Close() }
+                    $r.n = $n; $r.f = @($f); $r.oud = @($oud)
+                }
+            }
+            'regzoek' {   # sleutelnamen, waardenamen en tekstwaarden onder een sleutel (max 45 s, 500 treffers)
+                $q = "$($o.q)"; $l = New-Object System.Collections.ArrayList; $tot = [DateTime]::UtcNow.AddSeconds(45); $rij = New-Object System.Collections.Queue; $rij.Enqueue("$($o.p)")
+                $past = { param($t) $t -and $t.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+                while ($rij.Count -and $l.Count -lt 500 -and [DateTime]::UtcNow -lt $tot) {
+                    $p = $rij.Dequeue()
+                    try {
+                        $k = Sleutel $p $false
+                        try {
+                            foreach ($v in $k.GetValueNames()) { $w = $null; try { $w = $k.GetValue($v, $null, 'DoNotExpandEnvironmentNames') } catch { }; $tw = if ($w -is [string]) { $w } elseif ($w -is [string[]]) { $w -join ' ' } else { '' }; if ((& $past $v) -or (& $past $tw)) { [void]$l.Add(@{ p = $p; n = $v; t = $tw.Substring(0, [Math]::Min(200, $tw.Length)) }) } }
+                            foreach ($s in $k.GetSubKeyNames()) { if (& $past $s) { [void]$l.Add(@{ p = "$p\$s"; s = 1 }) }; $rij.Enqueue("$p\$s") }
+                        } finally { $k.Close() }
+                    } catch { }
+                }
+                $r.l = @($l | Select-Object -First 500); $r.meer = ($rij.Count -gt 0 -or $l.Count -ge 500)
             }
             'bestaat' { $r.l = @(@($o.l) | Where-Object { Bestaat (Pad $_) }) }
             default { throw 'Onbekende actie.' }
