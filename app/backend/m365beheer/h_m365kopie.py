@@ -132,7 +132,7 @@ def fk_sources(c: Ctx, b: dict) -> dict:
     doels = [{'id': s['id'], 'name': s.get('displayName') or s.get('name') or '', 'url': s.get('webUrl') or ''} for s in ds if s.get('webUrl') and '-my.sharepoint.com' not in s['webUrl']]
     return {'users': sorted(gebruikers, key=lambda x: x['name'].lower()), 'targetUsers': sorted(doelg, key=lambda x: x['name'].lower()),
             'sites': sorted(sites, key=lambda x: x['name'].lower()), 'targetSites': sorted(doels, key=lambda x: x['name'].lower()),
-            'userMap': _koppel([{**u, 'upn': u['upn']} for u in bu], du, lokaal),
+            'userMap': _koppel(bu, du, lokaal),
             'siteMap': _koppel(bs, ds, lambda s: [str(s.get('displayName') or s.get('name') or '').lower()])}
 
 
