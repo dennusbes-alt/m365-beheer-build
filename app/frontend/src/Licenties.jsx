@@ -1,13 +1,153 @@
 // Licentieaanvragen (Pax8-abonnementen): aanvragen vanuit een ticket (+N of -N), de directie pakt op, bestelt in Pax8 en rondt af
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Hand, KeyRound, Minus, Plus, RefreshCw, Ticket, Trash2 } from 'lucide-react';
+import { CalendarRange, CheckCircle2, Hand, KeyRound, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
-const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}`;
+const isTel = (x) => x && x.soort === 'telefonie';
+const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}${x.forWho ? ` voor ${x.forWho}` : ''}`;
+
+// ---------------------------------------------------------------- Telefonie (IPOne): aanvragen zoals licenties
+// Eerstelijns medewerkers weten vaak niet welk IPOne-product het moet zijn. Daarom eerst de vraag 'wat is er nodig?' en per
+// soort het voorstel dat het meest logisch is voor deze klant (wat de klant al het meest heeft, anders het meest gekozen product).
+const SOORT_TEL = [
+  { k: 'vast', icon: Phone, titel: 'Vaste telefonie', sub: 'Toestel/gebruiker op de telefooncentrale (bijv. nieuwe medewerker)', kinds: ['Vaste telefonie - gebruikers'] },
+  { k: 'mobiel', icon: Smartphone, titel: 'Mobiel abonnement', sub: 'Simkaart met bellen en data', kinds: ['Mobiel - abonnementen'] },
+  { k: 'anders', icon: Plus, titel: 'Iets anders', sub: 'Nummer, wachtrij, IVR, extra databundel, opties', kinds: null },
+];
+export function TelefonieKeuze({ t, value, onChange }) {
+  const [k, setK] = useState(null);
+  const [soort, setSoort] = useState('');
+  const [alles, setAlles] = useState(false);
+  useEffect(() => {
+    let weg = false;
+    api('tel.keuze', { companyId: t.companyId, company: t.company || '' }, { quiet: true }).then((r) => { if (!weg) setK(r); }).catch((e) => { if (!weg) setK({ products: [], error: e.message }); });
+    return () => { weg = true; };
+  }, [t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!k) return <Loading text="Telefonieproducten en het voorstel voor deze klant ophalen..." />;
+  if (k.error) return <Msg kind="warn">{k.error}</Msg>;
+  const per = Object.fromEntries(k.products.map((p) => [p.key, p]));
+  const S = SOORT_TEL.find((s) => s.k === soort);
+  const kies = (key) => onChange({ key, product: per[key]?.name || '' });
+  const sug = S && k.suggest?.[soort];
+  const kaart = (p, tekst, hoofd) => (
+    <button key={p.key} type="button" className={`tel-kaart${value.key === p.key ? ' on' : ''}${hoofd ? ' hoofd' : ''}`} onClick={() => kies(p.key)}>
+      <span className="tel-vink">{value.key === p.key ? <CheckCircle2 size={18} /> : <i />}</span>
+      <span className="tel-tekst"><b>{p.name}</b><small>{tekst}</small></span>
+      {p.price != null && <span className="tel-prijs">{eur(p.price)}<small>p/m</small></span>}
+    </button>);
+  const lijst = S && S.kinds ? k.products.filter((p) => S.kinds.includes(p.kind)) : k.products;
+  const groepen = [...new Set(lijst.map((p) => p.kind))];
+  return (
+    <div className="tel-keuze">
+      <div className="tel-soorten">
+        {SOORT_TEL.map((s) => (
+          <button key={s.k} type="button" className={`tel-soort${soort === s.k ? ' on' : ''}`} onClick={() => { setSoort(s.k); setAlles(s.k === 'anders');
+            const sg = k.suggest?.[s.k]; if (sg) kies(sg.key); else onChange({ key: '', product: '' }); }}>
+            <s.icon size={20} /><b>{s.titel}</b><small>{s.sub}</small></button>))}
+      </div>
+      {S && sug && per[sug.key] && <>
+        <div className="tel-kop"><Sparkles size={15} /> Voorstel voor {t.company || 'deze klant'}</div>
+        {kaart(per[sug.key], `${sug.why}${per[sug.key].atCustomer ? '' : ''}. Kies dit als je twijfelt.`, true)}
+        {(sug.also || []).filter((x) => per[x]).map((x) => kaart(per[x], `${t.company || 'Klant'} heeft dit ook (${per[x].atCustomer}x)`))}
+      </>}
+      {S && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={() => setAlles(!alles)}>{alles ? 'Minder tonen' : `Ander ${S.k === 'mobiel' ? 'abonnement' : 'product'} kiezen`}</button>}
+      {S && alles && <div className="tel-alles">
+        {groepen.map((g) => (
+          <div key={g}><div className="tel-groep">{g}</div>
+            {lijst.filter((p) => p.kind === g).sort((a, b) => (a.old - b.old) || (b.atCustomer - a.atCustomer)).map((p) => kaart(p,
+              [p.atCustomer ? `${t.company || 'klant'} heeft er ${p.atCustomer}` : '', p.old ? 'ouder product: alleen voor bestaande aansluitingen' : '', p.price === 0 ? 'inbegrepen (geen extra kosten)' : ''].filter(Boolean).join(' · ') || ' '))}
+          </div>))}
+      </div>}
+      {!k.customerKnown && S && <div className="hint" style={{ margin: '6px 0 0' }}>Van deze klant is nog niet bekend wat hij bij IPOne heeft; het voorstel is wat bij onze klanten het meest wordt gekozen.</div>}
+    </div>);
+}
+
+export async function telefonieAanvragen(t, teken = 1) {
+  const r = await openModal((close) => <TelefonieAanvraag t={t} teken={teken} close={close} />, { wide: true });
+  if (!r) return false;
+  const x = await act('lic.aanvragen', r, { msg: 'Telefonie aanvragen...' });
+  if (!x) return false;
+  toast(x.waitError ? `Aangevraagd. ${x.waitError}` : r.qty > 0 ? 'Telefonie aangevraagd; het ticket wacht tot de directie het bij IPOne heeft besteld.'
+    : 'Opzegging doorgegeven aan de directie.', x.waitError ? 'e' : 'g');
+  return true;
+}
+
+function TelefonieAanvraag({ t, teken, close }) {
+  const [p, setP] = useState({ key: '', product: '' });
+  const [qty, setQty] = useState(teken < 0 ? -1 : 1);
+  const [voor, setVoor] = useState('');
+  const [note, setNote] = useState('');
+  const n = parseInt(qty, 10) || 0;
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Phone size={18} />{teken < 0 ? 'Telefonie opzeggen' : 'Telefonie aanvragen (IPOne)'}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. Kies wat er nodig is; de directie bestelt het bij IPOne en zet het op het contract van de klant.</div>
+      <label className="f">1. Wat is er nodig?</label>
+      <TelefonieKeuze t={t} value={p} onChange={setP} />
+      {p.key && <>
+        <label className="f">2. Voor wie of welk nummer?</label>
+        <input value={voor} onChange={(e) => setVoor(e.target.value)} placeholder="Bijv. Jan de Vries, toestel 214 of 06-12345678" style={{ width: '100%' }} />
+        <label className="f">3. Aantal</label>
+        <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
+          <Btn s icon={Minus} onClick={() => setQty(n - 1 === 0 ? -1 : n - 1)} />
+          <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: 90, textAlign: 'center' }} />
+          <Btn s icon={Plus} onClick={() => setQty(n + 1 === 0 ? 1 : n + 1)} />
+          <span className="hint" style={{ margin: 0 }}>{n > 0 ? `${n} erbij` : n < 0 ? `${-n} eraf (opzeggen)` : ''}</span>
+        </div>
+        <label className="f">Opmerking (optioneel)</label>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. nummer overzetten van KPN, per 1 januari" style={{ width: '100%' }} />
+        {n > 0 && t.id && <div className="hint">Het ticket gaat op <b>Wachten op collega</b> tot het besteld is; dan gaat het vanzelf weer verder.</div>}
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <button className="btn p" disabled={!p.key || !n} onClick={() => close({ soort: 'telefonie', iponeKey: p.key, product: p.product, qty: n, forWho: voor.trim(), note: note.trim(),
+          ticketId: t.id || null, ticketNumber: t.number || '', companyId: t.companyId, companyName: t.company || '' })}>Aanvragen</button></div>
+    </>);
+}
+
+// Afronden van een telefonieaanvraag: contract kiezen; de dienst 'IPOne - product' komt erop met prijs 0 (facturatie buiten Autotask)
+function TelefonieAfronden({ x, close }) {
+  const [o, setO] = useState(null);
+  const [cid, setCid] = useState(null);
+  const [qty, setQty] = useState(x.qty);
+  const [note, setNote] = useState('');
+  const laad = (c) => api('lic.opties', { companyId: x.companyId, contractId: c && c !== 'nieuw-tm' ? c : null, requestId: x.id, product: x.product }, { quiet: true }).then((r) => {
+    setO(r); setCid(c === 'nieuw-tm' || !r.contracts.length ? 'nieuw-tm' : r.contractId);
+  }).catch((e) => setO({ error: e.message }));
+  useEffect(() => { laad(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!o) return <Loading text="Contract ophalen uit Autotask..." />;
+  if (o.error) return <><Msg kind="warn">{o.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
+  const ip = o.ipone || {};
+  const nu = (ip.onContract || []).find((s) => String(s.id) === String(ip.serviceId));
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Besteld bij IPOne: afronden</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{wat(x)} bij <b>{x.company}</b>{x.ticketNumber ? ` · ticket ${x.ticketNumber}` : ''} · aangevraagd door {x.by}</div>
+      <div className="card" style={{ padding: '8px 12px', margin: '6px 0', background: 'var(--bg)' }}>
+        <b>{ip.name}</b>
+        <div className="hint" style={{ margin: '2px 0 0' }}>IPOne: inkoop {eur(ip.cost)} · verkoop {eur(ip.price)} p/m. Op het contract komt dit met prijs € 0: telefonie wordt buiten Autotask gefactureerd.</div>
+      </div>
+      <label className="f">Contract</label>
+      <select value={cid || ''} onChange={(ev) => { const v = ev.target.value === 'nieuw-tm' ? 'nieuw-tm' : +ev.target.value; setO(null); laad(v); }}>
+        {o.contracts.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.kind === 'full' ? 'Full Service / Recurring Service' : c.kind === 'tm' ? 'Time & Materials' : c.typeLabel || 'contract'}){c.default ? ' · standaard' : ''}</option>)}
+        <option value="nieuw-tm">+ Nieuw Time &amp; Materials-contract aanmaken</option>
+      </select>
+      <div className="hint" style={{ margin: '4px 0 0' }}>{nu ? `Op dit contract: nu ${nu.units ?? '?'}; wordt ${nu.units != null ? nu.units + (parseInt(qty, 10) || 0) : '?'}.` : 'Staat nog niet op dit contract: de dienst wordt toegevoegd (en zo nodig in Autotask aangemaakt).'}
+        {' '}Weigert een Time &amp; Materials-contract de dienst, dan komt hij op 'Diensten - {x.company}'.</div>
+      {(ip.onContract || []).length > 0 && <div className="hint" style={{ margin: '4px 0 0' }}>Telefonie op dit contract: {ip.onContract.map((s) => `${s.name.replace(/^IPOne - /, '')} (${s.units ?? '?'})`).join(', ')}</div>}
+      <label className="f">Aantal</label>
+      <input type="number" value={qty} onChange={(ev) => setQty(ev.target.value)} style={{ width: 90 }} />
+      <label className="f">Notitie op het ticket (optioneel)</label>
+      <input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Bijv. besteld in het IPOne-portaal, nummer 085-..." style={{ width: '100%' }} />
+      <div className="hint">Afronden: notitie op het ticket op jouw naam, het ticket gaat verder en {x.by} krijgt een melding.</div>
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <button className="btn p" disabled={!cid || !(parseInt(qty, 10) || 0)} onClick={() => close({ id: x.id, contractId: cid, qty: x.qty, note: note.trim(),
+          items: [{ kind: 'ipone', key: x.iponeKey, qty: parseInt(qty, 10) || 0, name: ip.name }] })}>Afronden</button></div>
+    </>);
+}
 const eur = (n) => (n == null || n === '' ? '-' : `€ ${Number(n).toFixed(2).replace('.', ',')}`);
 
 let _keuzes = null;
@@ -342,9 +482,10 @@ function Afronden({ x, close }) {
 function Rij({ x, d, laad, focus }) {
   const status = x.status === 'open' ? <Chip k="r">Te bestellen</Chip> : x.status === 'opgepakt' ? <Chip k="o">Opgepakt door {x.pickedBy}</Chip>
     : <Chip k="g">{x.qty > 0 ? 'Besteld' : 'Afgezegd'} door {x.doneBy}</Chip>;
+  const soortChip = isTel(x) ? <Chip k="b"><Phone size={11} /> Telefonie (IPOne)</Chip> : <Chip k="mu"><KeyRound size={11} /> Licentie (Pax8)</Chip>;
   const oppakken = async () => { if (await act('lic.oppakken', { id: x.id }, { msg: 'Oppakken...' })) { toast('Opgepakt; er staat een notitie op het ticket.', 'g'); laad(); } };
   const afronden = async () => {
-    const r = await openModal((close) => <Afronden x={x} close={close} />, { wide: true });
+    const r = await openModal((close) => (isTel(x) ? <TelefonieAfronden x={x} close={close} /> : <Afronden x={x} close={close} />), { wide: true });
     if (!r) return;
     const y = await act('lic.afronden', r, { msg: 'Contract aanpassen en afronden...' });
     if (y) { toast(`Afgerond.${y.resumed ? ` Ticket hervat (${y.resumed}).` : ''}`, 'g'); laad(); }
@@ -352,33 +493,104 @@ function Rij({ x, d, laad, focus }) {
   const weg = async () => { if (await ask(`Aanvraag ${wat(x)} intrekken?`, 'Intrekken') && await act('lic.weg', { id: x.id }, { msg: 'Intrekken...' })) laad(); };
   return (
     <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#eef7fc' } : {}) }}>
-      <span className="m"><b>{wat(x)}</b> · {x.company}{x.newUser ? ` · nieuwe medewerker ${x.newUser.given} ${x.newUser.sur}` : ''}
+      <span className="m">{soortChip} <b>{wat(x)}</b> · {x.company}{x.newUser ? ` · nieuwe medewerker ${x.newUser.given} ${x.newUser.sur}` : ''}
         <div className="hint" style={{ margin: '3px 0 0' }}>{x.ticketNumber ? `Ticket ${x.ticketNumber} · ` : ''}aangevraagd door {x.by} op {x.at}{x.note ? ` · ${x.note}` : ''}</div>
         {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
         {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
         {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
-        {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>Licentie besteld</Btn>}
+        {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>{isTel(x) ? 'Besteld bij IPOne' : 'Licentie besteld'}</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}
       </span>
     </div>);
 }
 
+// Wijzigingen per maand: wat vroeger in Autotask in de 'bak' Ready to Invoice werd verzameld. Ready to Invoice is bij Justdata
+// gewoon afgerond, maar met een licentie- of telefoniewijziging. Hier per klant alles wat die maand is bijgekomen of eraf ging.
+// Er wordt niets gefactureerd: Facturatie blijft uurtje-factuurtje en producten.
+function Wijzigingen() {
+  const nu = new Date();
+  const maanden = Array.from({ length: 12 }, (_, i) => { const d = new Date(nu.getFullYear(), nu.getMonth() - i, 1); return { code: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: d.toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' }) }; });
+  const [m, setM] = useState(maanden[0].code);
+  const [d, setD] = useState(null);
+  const [vink, setVink] = useState(new Set());
+  const laad = (fresh) => { setD(null); api('lic.wijzigingen', { month: m, fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); };
+  useEffect(() => { laad(true); }, [m]); // eslint-disable-line react-hooks/exhaustive-deps
+  const naarComplete = async () => {
+    if (!await ask(`${vink.size} ticket(s) van Ready to Invoice naar Complete zetten (nagelopen)? Er wordt niets gefactureerd.`, 'Op Complete')) return;
+    const r = await act('lic.rti.klaar', { ids: [...vink] }, { msg: 'Op Complete zetten...' });
+    if (r) { toast(`${r.ok} ticket(s) op Complete${r.errors?.length ? `, ${r.errors.length} niet gelukt` : ''}.`, r.errors?.length ? 'e' : 'g'); setVink(new Set()); laad(true); }
+  };
+  return (
+    <>
+      <div className="headrow" style={{ marginBottom: 8 }}>
+        <div className="hint" style={{ margin: 0 }}>Alle licentie- en telefoniewijzigingen van een maand per klant (vroeger de 'bak' Ready to Invoice in Autotask). Alleen ter controle: licenties en telefonie worden hier niet gefactureerd.</div>
+        <select value={m} onChange={(e) => setM(e.target.value)}>{maanden.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}</select>
+        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
+      </div>
+      {!d ? <Loading text="Wijzigingen ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
+        <div className="wz-tegels">
+          <div><small>Klanten met wijzigingen</small><b>{d.totals.customers}</b></div>
+          <div><small>Licentiewijzigingen (Pax8)</small><b>{d.totals.licenses}</b></div>
+          <div><small>Telefoniewijzigingen (IPOne)</small><b>{d.totals.phone}</b></div>
+          <div><small>Tickets op Ready to Invoice</small><b>{d.readyToInvoice.length}</b></div>
+        </div>
+        <Card title="Per klant" icon={CalendarRange}>
+          {!d.customers.length ? <div className="hint" style={{ margin: 0 }}>Geen afgeronde wijzigingen in deze maand.</div> : d.customers.map((k) => (
+            <div key={k.id} className="wz-klant">
+              <div className="wz-kop"><b>{k.name}</b><span>{k.plus ? <Chip k="g">+{k.plus} erbij</Chip> : null}{k.min ? <Chip k="o">-{k.min} eraf</Chip> : null}</span></div>
+              {k.items.map((x) => (
+                <div key={x.id} className="wz-regel">
+                  {isTel(x) ? <Phone size={13} /> : <KeyRound size={13} />}
+                  <span className="m"><b>{x.qty > 0 ? '+' : ''}{x.qty} {x.product}</b>{x.forWho ? ` · ${x.forWho}` : ''}{x.result ? <small>{x.result}</small> : null}</span>
+                  <span className="hint" style={{ margin: 0 }}>{(x.doneAt || '').slice(0, 10).split('-').reverse().join('-')} · {x.doneBy}</span>
+                  {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>{x.ticketNumber || 'Ticket'}</Btn>}
+                </div>))}
+            </div>))}
+        </Card>
+        <div style={{ height: 14 }} />
+        <Card title={`Nog op Ready to Invoice in Autotask (${d.readyToInvoice.length})`} icon={CheckCircle2}>
+          <div className="hint" style={{ marginTop: 0 }}>Tickets die zijn afgerond met een licentie- of telefoniewijziging. Nagelopen? Zet ze op Complete.</div>
+          {d.rtiError && <Msg kind="warn">{d.rtiError}</Msg>}
+          {d.canClose && vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center' }}><b>{vink.size} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={naarComplete}>Nagelopen: op Complete</Btn></div>}
+          {d.readyToInvoice.length ? <div className="list">{d.readyToInvoice.map((x) => (
+            <div key={x.id} className="li" style={{ cursor: 'default' }}>
+              {d.canClose && <input type="checkbox" checked={vink.has(x.id)} onChange={() => setVink((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} />}
+              <span className="m"><b>{x.number}</b> {x.title}<div className="hint" style={{ margin: 0 }}>{x.company}{x.date ? ` · ${x.date.split('-').reverse().join('-')}` : ''}</div></span>
+              <Btn s icon={Ticket} {...naast('ticket', x.id)} onClick={() => openTicket(x.id)}>Openen</Btn>
+            </div>))}</div> : <div className="hint" style={{ margin: 0 }}>Geen tickets op Ready to Invoice.</div>}
+        </Card>
+      </>}
+    </>);
+}
+
 export default function Licenties() {
+  const [weergave, setWeergave] = useState('open');
+  return (
+    <>
+      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        <button type="button" className={`btn s${weergave === 'open' ? ' p' : ''}`} onClick={() => setWeergave('open')}><KeyRound size={14} /> Aanvragen (licenties en telefonie)</button>
+        <button type="button" className={`btn s${weergave === 'maand' ? ' p' : ''}`} onClick={() => setWeergave('maand')}><CalendarRange size={14} /> Wijzigingen per maand</button>
+      </div>
+      {weergave === 'maand' ? <Wijzigingen /> : <Aanvragen />}
+    </>);
+}
+
+function Aanvragen() {
   const [d, setD] = useState(null);
   const [focus] = useState(() => { const f = doorgeven.licentie; delete doorgeven.licentie; return f || null; });   // vanuit een melding
   useEffect(() => { if (d && focus) setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }, [d, focus]);
   const laad = (fresh) => lees('lic.lijst', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
-  if (!d) return <Loading text="Licentieaanvragen ophalen..." />;
+  if (!d) return <Loading text="Aanvragen ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   const open = d.requests.filter((x) => x.status !== 'afgerond');
   const klaar = d.requests.filter((x) => x.status === 'afgerond');
   return (
     <>
       <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 en rond af (het contract wordt aangepast). Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
-          : 'Alle open licentieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket.'}</div>
+        <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 (licenties) of het IPOne-portaal (telefonie) en rond af: het contract wordt aangepast. Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
+          : 'Alle open licentie- en telefonieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket (knop Licentie of Telefonie).'}</div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       </div>
       <Card title={`Open (${open.length})`} icon={KeyRound}>

@@ -17,6 +17,44 @@ import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
+
+// Directie: alle klanten met een lopend Recurring Service-contract krijgen een nieuw, leeg Full Service-contract (standaardcontract).
+// Bestaande contracten worden niet aangepast (alleen het standaard-vinkje gaat naar het nieuwe contract). Pakket, licenties en
+// losse diensten zet je er daarna zelf op via de app.
+function FullServiceVoorAlle({ close }) {
+  const [d, setD] = useState(null);
+  const [kies, setKies] = useState([]);
+  const [klaar, setKlaar] = useState(null);
+  const [zeker, setZeker] = useState(false);   // bevestigen in hetzelfde venster (de app toont een venster tegelijk)
+  useEffect(() => { api('bd.fullservice.nieuw', {}, { quiet: true }).then((r) => { setD(r); setKies(r.customers.filter((x) => !x.done).map((x) => x.id)); }).catch((e) => setD({ error: e.message })); }, []);
+  const doe = async () => {
+    const r = await act('bd.fullservice.nieuw', { apply: true, companyIds: kies }, { msg: `Contracten aanmaken (${kies.length})...` });
+    if (r) setKlaar(r);
+  };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />Nieuw Full Service-contract voor alle klanten</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Elke klant waarvan het huidige standaard-servicedeskcontract een Recurring Service-contract is, krijgt een nieuw, leeg contract 'Full Service - klant' vanaf vandaag (12 maanden), als standaardcontract: nieuwe tickets en tijd komen daarop.
+        Er gaan geen pakketten, licenties of losse diensten op; die zet je er zelf op via de app. De bestaande contracten worden niet aangepast (alleen het standaard-vinkje verhuist naar het nieuwe contract). After hours / emergency staat buiten het contract.</div>
+      {!d ? <Loading text="Contracten ophalen uit Autotask..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : klaar ? <>
+        <Msg kind={klaar.errors?.length ? 'warn' : 'info'}>{klaar.created.length} contract(en) aangemaakt{klaar.errors?.length ? `; niet gelukt: ${klaar.errors.join('; ')}` : ''}.</Msg>
+        <div className="list" style={{ maxHeight: '50vh' }}>{klaar.created.map((x) => (
+          <div key={x.id} className="li" onClick={() => openBedrijf(x.id)}><span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{x.contract}</div></span></div>))}</div>
+      </> : <>
+        <div className="btns" style={{ alignItems: 'center', margin: '6px 0' }}><AllesVink ids={d.customers.filter((x) => !x.done).map((x) => x.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />
+          <span className="hint" style={{ margin: 0 }}>{d.customers.length} klant(en) met een Recurring Service-contract als standaardcontract · {d.customers.filter((x) => x.done).length} hebben het nieuwe contract al</span></div>
+        <div className="list" style={{ maxHeight: '50vh' }}>{d.customers.map((x) => (
+          <label key={x.id} className="li" style={{ cursor: x.done ? 'default' : 'pointer', opacity: x.done ? 0.6 : 1 }}>
+            <input type="checkbox" disabled={x.done} checked={kies.includes(x.id)} onChange={() => setKies((l) => (l.includes(x.id) ? l.filter((y) => y !== x.id) : [...l, x.id]))} />
+            <span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{x.done ? `Heeft al: ${x.newContract}` : `Nu: ${x.contracts.map((k) => k.name + (k.default ? ' (standaard)' : '')).join(', ')}`}</div></span>
+          </label>))}</div>
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close()}>{klaar ? 'Sluiten' : 'Annuleren'}</button>
+        {d && !d.error && !klaar && !zeker && <button className="btn p" disabled={!kies.length} onClick={() => setZeker(true)}>{kies.length} contract(en) aanmaken</button>}
+        {d && !d.error && !klaar && zeker && <><span className="hint" style={{ margin: '0 8px 0 0' }}>Zeker weten? Dit maakt {kies.length} contract(en) aan in Autotask.</span>
+          <button className="btn" onClick={() => setZeker(false)}>Nee</button><button className="btn p" onClick={doe}>Ja, aanmaken</button></>}</div>
+    </>);
+}
 export { openBedrijf };   // ook hier zelf gebruikt (import hieronder)
 // Bedrijf opruimen (directie): contracten, contactpersonen en het bedrijf op inactief (Autotask kan niet echt verwijderen),
 // optioneel ook de site in Datto RMM. Ook gebruikt bij een verloren kans in Sales. Geeft true als het gelukt is.
@@ -130,6 +168,8 @@ export default function Bedrijven() {
       <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Klanten</h2>
         <div className="hint" style={{ margin: 0 }}>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ' Vink bedrijven aan voor acties in één keer.'}</div></div>
         <div className="btns">{d?.canEdit && <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw bedrijf</Btn>}
+          {d?.canEdit && <Btn s icon={FileText} onClick={() => openModal((close) => <FullServiceVoorAlle close={close} />, { wide: true })}
+            title="Elke klant met een Recurring Service-contract als standaardcontract een nieuw, leeg Full Service-contract geven (bestaande contracten blijven zoals ze zijn)">Nieuw Full Service-contract voor alle klanten</Btn>}
           <Btn s icon={Download} onClick={export_}>CSV</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div></div>
       <div className="btns" style={{ margin: '10px 0', alignItems: 'center', flexWrap: 'nowrap' }}>
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>

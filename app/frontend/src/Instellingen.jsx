@@ -1,7 +1,7 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
 import { consoleVergeten } from './consoleKnop.js';
-import { ArrowRightLeft, Bot, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Bot, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Phone, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -16,11 +16,12 @@ import { InkyKoppeling } from './Inky.jsx';
 import { EdrKoppeling } from './Edr.jsx';
 import { Pax8Diensten, Pax8Koppeling } from './Pax8.jsx';
 import { KaseyaKlanten, KaseyaProducten } from './Kaseya.jsx';
+import TelefonieInstellingen from './Telefonie.jsx';
 
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (losse diensten)', Layers], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (losse diensten)', Layers], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 export default function Instellingen({ klanten }) {
@@ -48,6 +49,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                       : deel === 'edr' ? <EdrKoppeling />
                       : deel === 'kaseya' ? <KaseyaProducten />
+                      : deel === 'telefonie' ? <TelefonieInstellingen />
                       : deel === 'pax8' ? <><Pax8Koppeling /><div style={{ height: 14 }} /><Pax8Diensten /></>
                         : <><DmarcKoppeling /><div style={{ height: 14 }} /><InkyKoppeling /></>}
         </div>

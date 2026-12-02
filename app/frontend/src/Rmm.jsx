@@ -301,7 +301,7 @@ export function Apparaten() {
         {tegel('server', Server, 'Servers', 'RDP en IT Glue-wachtwoorden')}
         {tegel('herstart', RotateCcw, 'Herstart nodig', 'volgens Datto', 'or')}
       </div>
-    <div className="sd-twee ap-twee">
+    <div className="sd-twee rmm-twee">
       <div>
         {vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center', margin: '8px 0', background: 'var(--acl)' }}>
           <b>{vink.size} geselecteerd</b>

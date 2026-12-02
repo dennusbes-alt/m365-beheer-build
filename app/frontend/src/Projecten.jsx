@@ -1,7 +1,7 @@
 // Projecten: actieve projecten met voortgang; per project de fasen en taken. Taken oppakken, toewijzen, status wijzigen,
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
 import { useEffect, useState } from 'react';
-import { Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
@@ -179,19 +179,20 @@ function Project({ id, terug, template = false }) {
   const groepen = [...d.phases.map((f) => [f, d.tasks.filter((t) => t.phaseId === f.id)]), [null, d.tasks.filter((t) => !t.phaseId || !d.phases.some((f) => f.id === t.phaseId))]]
     .map(([f, l]) => [f, l.filter((t) => (toon === 'open' ? !t.done : toon === 'mijn' ? t.assignedId === me && !t.done : true))]).filter(([f, l]) => l.length || (f && toon === 'alle'));
   const uren = d.tasks.reduce((s, t) => s + t.worked, 0), gepland = d.tasks.reduce((s, t) => s + t.estimated, 0);
+  const laat = d.tasks.filter((t) => t.late && !t.done).length;
 
   return (
-    <div className="klanten breed">
+    <div className="klanten breed prd">
       <Btn s icon={ArrowLeft} onClick={terug}>{template ? 'Alle templates' : 'Alle projecten'}</Btn>
       {template && <Msg kind="info">Dit is een <b>template</b>: fasen en taken die je hier toevoegt of verwijdert, zitten in elk volgend project dat je van dit template maakt. Tijd boeken kan hier niet.</Msg>}
-      <div className="pr-hero">
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h2 style={{ margin: 0 }}>{p.name}</h2>
-          <div className="hint" style={{ margin: 0 }}>{p.number} · <b>{p.company}</b> · {datum(p.start)} t/m {datum(p.end)}</div>
-          <div className="pr-balk" style={{ maxWidth: 460, marginTop: 8 }}><i style={{ width: `${pct(klaar, d.tasks.length)}%` }} /></div>
-          <div className="sdq-meta"><span>{klaar}/{d.tasks.length} taken af</span><span><Clock size={12} /> {nl(uren, 1)} van {nl(gepland, 1)} uur geboekt</span></div>
+      <div className="mt-hero prd-hero">
+        <div className="mt-hero-tekst prd-hero-tekst">
+          <div className="prd-hero-label"><BriefcaseBusiness size={14} /> {template ? 'Template' : 'Project'} {p.number}</div>
+          <h2>{p.name}</h2>
+          <div className="mt-hero-sub"><b>{p.company}</b> · {datum(p.start)} t/m {datum(p.end)}</div>
+          <div className="prd-voortgang"><div className="prd-balk"><i style={{ width: `${pct(klaar, d.tasks.length)}%` }} /></div><span>{pct(klaar, d.tasks.length)}% af</span></div>
         </div>
-        <div className="btns" style={{ alignItems: 'center' }}>
+        <div className="mt-hero-acties prd-hero-acties">
           <select value={p.statusId ?? ''} onChange={(e) => projectWijzig({ status: +e.target.value })} title="Projectstatus" style={{ width: 'auto' }}>
             {d.projectStatuses.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
@@ -206,14 +207,20 @@ function Project({ id, terug, template = false }) {
           {p.url && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: p.url }, { nobusy: true, quiet: true })} title="Openen in Autotask" />}
         </div>
       </div>
+      <div className="qd-tegels mt-tegels prd-tegels">
+        <div className="qd-tegel prd-tegel"><ListChecks size={18} /><span className="l">Taken af</span><span className="n">{klaar}/{d.tasks.length}</span><span className="s">{d.tasks.length - klaar} nog open</span></div>
+        <div className="qd-tegel prd-tegel"><Clock size={18} /><span className="l">Uren geboekt</span><span className="n">{nl(uren, 1)}</span><span className="s">van {nl(gepland, 1)} uur gepland</span></div>
+        <div className="qd-tegel prd-tegel"><Layers size={18} /><span className="l">Fasen</span><span className="n">{d.phases.length}</span><span className="s">eind {datum(p.end)}</span></div>
+        <div className={'qd-tegel prd-tegel' + (laat ? ' rood' : '')}><AlertTriangle size={18} /><span className="l">Te laat</span><span className="n">{laat}</span><span className="s">{laat ? 'taken over de einddatum' : 'alles op schema'}</span></div>
+      </div>
       {!template && <ProjectDocumentatie projectId={p.id} />}
-      {p.description && <div className="pr-omschrijving">{p.description}</div>}
-      <div className="btns" style={{ margin: '10px 0' }}>
+      {p.description && <div className="pr-omschrijving prd-omschrijving">{p.description}</div>}
+      <div className="btns prd-filter" style={{ margin: '10px 0' }}>
         {[['open', 'Open taken'], ['mijn', 'Mijn taken'], ['alle', 'Alle taken']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}
       </div>
       {groepen.map(([f, l]) => (
-        <div key={f ? f.id : 'los'} className="pr-fase">
-          <div className="pr-fase-kop"><b>{f ? f.title : 'Zonder fase'}</b>{f && f.end && <span className="hint" style={{ margin: 0 }}>klaar op {datum(f.end)}</span>}
+        <div key={f ? f.id : 'los'} className="pr-fase prd-fase">
+          <div className="pr-fase-kop prd-fase-kop"><span className="prd-fase-icoon"><Layers size={14} /></span><b>{f ? f.title : 'Zonder fase'}</b>{f && f.end && <span className="hint" style={{ margin: 0 }}>klaar op {datum(f.end)}</span>}
             <button type="button" className="linkknop" onClick={() => nieuweTaak(f)}><Plus size={13} /> taak</button>
             {f && <button type="button" className="linkknop" style={{ color: 'var(--rd)' }} onClick={() => faseWeg(f)} title="Fase verwijderen"><Trash2 size={13} /> fase</button>}</div>
           {l.map((t) => (
@@ -243,7 +250,7 @@ function Project({ id, terug, template = false }) {
             </div>))}
         </div>))}
       {d.notes.length > 0 && (
-        <div className="mg-kaart" style={{ marginTop: 14 }}>
+        <div className="mg-kaart prd-notities" style={{ marginTop: 14 }}>
           <h3><span><StickyNote size={17} />Notities</span></h3>
           {d.notes.map((n) => <div key={n.id} style={{ borderTop: '1px solid var(--bd)', padding: '8px 0' }}><b>{n.title}</b> <span className="hint">{n.at}</span><div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{n.text}</div></div>)}
         </div>)}

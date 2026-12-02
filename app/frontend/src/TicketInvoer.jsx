@@ -32,7 +32,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const zet = (k, v) => setX((o) => ({ ...o, [k]: v }));
   const kies = (m) => {
     setModus(m);
-    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id, !!t.monitoring) || d.session?.minutes || (t.monitoring ? 5 : 15), end: o.end || (/licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
+    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id, !!t.monitoring) || d.session?.minutes || (t.monitoring ? 5 : 15), end: o.end || (/licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
     if (m === 'tijd' && !opties.statussen) api('sd.statussen', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, statussen: r.statuses }))).catch(() => {});
     if (m === 'todo' && !opties.todo) {
       api('sd.todo.opties', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, todo: r }))).catch((e) => setOpties((o) => ({ ...o, todo: { error: e.message } })));
@@ -109,7 +109,7 @@ export function Invoer({ d, t, klaar, acties }) {
             <option value="">Status niet wijzigen</option>{(opties.statussen || []).map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}</select>
         </>}
         {modus === 'afronden' && <select value={x.end || 'complete'} onChange={(e) => zet('end', e.target.value)} style={{ width: 'auto' }}>
-          <option value="complete">Afgerond (Complete)</option><option value="invoice">Klaar voor facturatie (Ready to Invoice)</option></select>}
+          <option value="complete">Afgerond</option><option value="invoice">Afgerond + licentie/telefonie gewijzigd (Ready to Invoice)</option></select>}
         {modus === 'todo' && (opties.todo?.error ? <Msg kind="warn">{opties.todo.error}</Msg> : <>
           <select value={x.for || ''} onChange={(e) => zet('for', e.target.value)} style={{ width: 'auto', minWidth: 180 }}>
             <option value="" disabled>Voor wie?</option>{(opties.todo?.resources || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>

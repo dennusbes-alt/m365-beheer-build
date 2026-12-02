@@ -150,6 +150,25 @@ def _wachten(naam: str) -> list[dict]:
     return uit
 
 
+def _tijd(ik: dict) -> list[dict]:
+    """Tijdgoedkeuring: weken die op mij wachten (goedkeurder) en mijn afgekeurde weken."""
+    from .h_tijdgoedkeuring import _stand, goedkeurder_van, ingericht
+    if not ingericht():
+        return []
+    uit, wacht = [], []
+    for k, w in _stand()['weeks'].items():
+        rid, wk = k.split('@')
+        if w.get('status') == 'ingediend' and goedkeurder_van(int(rid)) == ik['id']:
+            wacht.append(f"{w.get('name') or rid} (week {int(wk[6:])})")
+        if int(rid) == ik['id'] and w.get('status') == 'afgekeurd':
+            uit.append({'id': f"tg-af-{wk}", 'kind': 'tijd', 'title': f"Week {int(wk[6:])} afgekeurd door {w.get('rejectedBy') or 'de goedkeurder'}",
+                        'text': f"{w.get('reason') or ''} · pas aan en dien opnieuw in", 'at': (w.get('rejectedAt') or '')[11:], 'go': 'timesheet', 'urgent': True})
+    if wacht:
+        uit.append({'id': 'tg-wacht-' + '-'.join(sorted(wacht))[:80], 'kind': 'tijd', 'title': f"{len(wacht)} timesheet(s) wachten op jouw goedkeuring",
+                    'text': ', '.join(wacht[:6]), 'at': '', 'go': 'tijdgoedkeuring', 'urgent': True})
+    return uit
+
+
 @api('meld.lijst')
 def meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
@@ -186,8 +205,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
         delen = [ex.submit(veilig, todos), ex.submit(veilig, _servicecalls, at, ik), ex.submit(veilig, _reacties, at, ik, klaar),
                  ex.submit(veilig, _toegewezen, at, ik, klaar)]
         items = [x for f in delen for x in f.result()]
-    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name'])
-    volgorde = {'servicecall': 0, 'todo': 1, 'licentie': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik)
+    volgorde = {'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)

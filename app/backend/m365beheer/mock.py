@@ -1816,7 +1816,12 @@ def _ts_periode(c, b):
     from datetime import datetime
     van, tot = datetime.fromisoformat(b['from'].replace('Z', '+00:00')), datetime.fromisoformat(b['to'].replace('Z', '+00:00'))
     time.sleep(0.3)
-    return {'entries': sorted([e for e in _TS if van <= datetime.fromisoformat(e['start']) < tot], key=lambda e: e['start']), 'me': 'Beheerder Test'}
+    from . import h_tijdgoedkeuring as _TG
+    lijst = sorted([e for e in _TS if van <= datetime.fromisoformat(e['start']) < tot], key=lambda e: e['start'])
+    for e in lijst:   # testmodus: ingediende/goedgekeurde week = op slot (zoals in het echt)
+        e['lockReason'] = _TG.slot(30, e['start'])
+        e['locked'] = bool(e['lockReason'])
+    return {'entries': lijst, 'me': 'Beheerder Test'}
 
 
 def _ts_nieuw(c, b):
@@ -1830,8 +1835,10 @@ def _ts_nieuw(c, b):
     _TS.append({'id': 8000 + len(_TS) + int(time.time()) % 1000, 'kind': b['kind'], 'start': s.astimezone().isoformat(), 'end': t.astimezone().isoformat(),
                 'hours': (t - s).total_seconds() / 3600, 'notes': b.get('notes') or '', 'locked': False, 'refId': b['refId'], 'title': bron.get('title', ''),
                 'ref': bron.get('ref', ''), 'company': bron.get('company', ''), 'url': ''})
-    c.L(f"(testmodus) Tijd geboekt: {(t - s).total_seconds() / 3600:.2f} uur.")
-    return {'id': _TS[-1]['id']}
+    from . import h_tijdgoedkeuring as _TG
+    _TG.eis_open(30, b['start'])
+    c.L(f"(testmodus) Tijd geboekt: {(t - s).total_seconds() / 3600:.2f} uur" + ('; ticket afgerond' if b.get('close') else '') + '.')
+    return {'id': _TS[-1]['id'], 'closed': b.get('close') if b['kind'] == 'ticket' and b.get('close') in ('complete', 'invoice') else ''}
 
 
 def _ts_wijzig(c, b):
@@ -3627,3 +3634,77 @@ def _pst_start(c, b):
 API['pst.start'] = _pst_start
 API['pst.job'] = lambda c, b: {'job': _PSTJ.get('job')}
 API['pst.stop'] = lambda c, b: (_PSTJ.get('job') and _PSTJ['job'].update(state='gestopt'), {})[1]
+
+
+# ---------------------------------------------------------------- v2.91: tijdgoedkeuring, telefonie (IPOne), wijzigingen per maand
+def _tg_installeer():
+    import json as _j
+    from datetime import datetime as _dt, timedelta as _td
+    from . import h_tijdgoedkeuring as _TG
+    mensen = {30: {'id': 30, 'name': 'Beheerder Test', 'email': 'beheerder@voorbeeld.nl'}, 31: {'id': 31, 'name': 'Eerste Lijn A', 'email': 'a@voorbeeld.nl'},
+              32: {'id': 32, 'name': 'Tweede Lijn B', 'email': 'b@voorbeeld.nl'}, 33: {'id': 33, 'name': 'Directeur C', 'email': 'c@voorbeeld.nl'}}
+    _TG._namen = lambda at: mensen
+    _TG.geboekt = lambda at, ids: set()
+
+    def regels(at, rid, week):
+        van, tot = _TG.week_grenzen(week)
+        if rid == 30:
+            return [e for e in _TS if van <= _dt.fromisoformat(e['start']) < tot]
+        uit = []
+        for d in range(5):
+            s = van + _td(days=d, hours=8 + rid % 2)
+            uit.append({'id': rid * 1000 + d, 'kind': 'ticket', 'start': s.isoformat(), 'end': (s + _td(hours=7)).isoformat(), 'hours': 7.0,
+                        'notes': 'Tickets afgehandeld in de servicedesk', 'locked': False, 'refId': 101, 'title': 'Wachtwoord vergeten, kan niet inloggen',
+                        'ref': 'T20261128.0101', 'company': 'Bakkerij De Korenaar', 'url': ''})
+        return uit
+    _TG._week_regels = regels
+    _HBK.GEDEELD.schrijf_raw('tijd-goedkeurders', _j.dumps({'default': 30, 'rules': {'30': 33}, 'free': [33], 'since': _TG.week_van(_dt.now() - _td(weeks=2))}))
+    vorige = _TG.week_van(_dt.now() - _td(weeks=1))
+    _HBK.GEDEELD.schrijf_raw('tijd-goedkeuring', _j.dumps({'weeks': {f'31@{vorige}': {'status': 'ingediend', 'name': 'Eerste Lijn A', 'submittedAt': (_dt.now() - _td(days=2)).strftime('%Y-%m-%d %H:%M'),
+                                                                                       'hours': 35.0, 'ids': [31000 + d for d in range(5)]}}}))
+    # telefonie: een paar telefonieaanvragen en wijzigingen voor het maandoverzicht
+    nu = _dt.now()
+    _HBK.GEDEELD.schrijf_raw('ipone-klanten', _j.dumps({'customers': {'Bakkerij De Korenaar': {'BUNDLE_3078': 4, 'BUNDLE_3837': 3}}}))
+    _HBK.GEDEELD.schrijf_raw('licentie-aanvragen', _j.dumps([
+        {'id': 'tel0000001', 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': 'Eerste Lijn A', 'byMail': 'a@voorbeeld.nl', 'byId': 31, 'companyId': 501, 'company': 'Bakkerij De Korenaar',
+         'product': 'Vaste telefonie GO! Contact gebruiker uitgebreid - PAYGO', 'qty': 1, 'note': 'Nieuwe medewerker per maandag', 'ticketId': 101, 'ticketNumber': 'T20261128.0101',
+         'status': 'open', 'soort': 'telefonie', 'iponeKey': 'BUNDLE_3078', 'forWho': 'Jan de Vries, toestel 214'},
+        {'id': 'tel0000002', 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': 'Eerste Lijn A', 'byMail': 'a@voorbeeld.nl', 'byId': 31, 'companyId': 501, 'company': 'Bakkerij De Korenaar',
+         'product': 'Mobiel all-in 1 GB 2024 (VZKPN)*', 'qty': 1, 'note': '', 'ticketId': 106, 'ticketNumber': 'T20261128.0106', 'status': 'afgerond', 'soort': 'telefonie',
+         'iponeKey': 'BUNDLE_3837', 'forWho': '06-12345678', 'doneBy': 'Beheerder Test', 'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(),
+         'result': "Contract 'Full Service - Bakkerij De Korenaar' (vanaf vandaag): +1 IPOne - Mobiel all-in 1 GB 2024 (VZKPN)* (toegevoegd aan het contract, prijs 0)."},
+        {'id': 'lic0000003', 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': 'Eerste Lijn A', 'byMail': 'a@voorbeeld.nl', 'byId': 31, 'companyId': 502, 'company': 'Installatiebedrijf Bos',
+         'product': 'Microsoft 365 Business Premium', 'qty': -1, 'note': 'Uit dienst', 'ticketId': 103, 'ticketNumber': 'T20261128.0103', 'status': 'afgerond',
+         'doneBy': 'Beheerder Test', 'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(), 'result': 'Contract aangepast: -1.'}]))
+
+
+API['lic.opties'] = (lambda f: lambda c, b: (lambda r: {**r, 'ipone': ({'key': 'BUNDLE_3078', 'name': 'Vaste telefonie GO! Contact gebruiker uitgebreid - PAYGO', 'cost': 6.75, 'price': 10.0,
+                                                                         'serviceId': None, 'onContract': []} if str(b.get('requestId') or '').startswith('tel') else r.get('ipone'))})(f(c, b)))(API['lic.opties'])
+API['lic.wijzigingen'] = (lambda f: lambda c, b: (lambda r: {**r, 'readyToInvoice': r.get('readyToInvoice') or [
+    {'id': 103, 'number': 'T20261128.0103', 'title': 'Licentie eraf: medewerker uit dienst', 'company': 'Installatiebedrijf Bos', 'date': __import__('datetime').date.today().isoformat(), 'url': ''}], 'rtiError': ''})(f(c, b)))(API['lic.wijzigingen'])
+API['lic.rti.klaar'] = lambda c, b: {'ok': len(b.get('ids') or []), 'errors': []}
+_tg_installeer()
+
+
+_FS_KLAAR: dict = {}
+
+
+def _fs_nieuw(c, b):   # testmodus: klanten met een Recurring Service-contract
+    rijen = [{'id': 501, 'name': 'Bakkerij De Korenaar', 'contracts': [{'id': 9001, 'name': 'Onderhoud Bakkerij De Korenaar', 'default': True}]},
+             {'id': 502, 'name': 'Installatiebedrijf Bos', 'contracts': [{'id': 9002, 'name': 'Full Service - Installatiebedrijf Bos', 'default': True}]},
+             ]   # Stichting Zorgpunt heeft alleen een niet-standaard Recurring Service-contract: valt erbuiten
+    for r in rijen:
+        r.update(done=r['id'] in _FS_KLAAR, newContract=_FS_KLAAR.get(r['id'], ''))
+    if not b.get('apply'):
+        return {'customers': rijen}
+    klaar = []
+    for r in rijen:
+        if r['id'] in {int(i) for i in b.get('companyIds') or []} and not r['done']:
+            naam = f"Full Service - {r['name']}" + (' (vanaf vandaag)' if any(k['name'] == f"Full Service - {r['name']}" for k in r['contracts']) else '')
+            _FS_KLAAR[r['id']] = naam
+            klaar.append({'id': r['id'], 'name': r['name'], 'contractId': 9100 + r['id'], 'contract': naam})
+    c.L(f'(testmodus) Nieuw Full Service-contract voor {len(klaar)} klant(en).')
+    return {'created': klaar, 'errors': []}
+
+
+API['bd.fullservice.nieuw'] = _fs_nieuw

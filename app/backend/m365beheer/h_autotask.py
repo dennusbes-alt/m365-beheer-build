@@ -76,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|ks\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|px\.|ks\.|tel\.|tg\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -889,8 +889,8 @@ LICENTIE = re.compile(r'licen', re.I)
 
 
 def eindstatussen(at: Autotask, inst: dict | None = None) -> dict:
-    """De twee manieren om een ticket af te ronden bij Justdata: 'complete' (incidenten) en 'invoice' ('Ready to Invoice':
-    licentiewijzigingen, zodat de administratie valideert en factureert). Waarden uit de picklist; None als die er niet is."""
+    """De twee manieren om een ticket af te ronden bij Justdata: 'complete' (gewoon afgerond) en 'invoice' ('Ready to Invoice' = ook
+    afgerond, maar met een licentie- of telefoniewijziging: de 'bak' met wijzigingen van de maand; er wordt niets extra gefactureerd). Waarden uit de picklist; None als die er niet is."""
     inst = inst if inst is not None else _instellingen()
     pl = at.picklists('Tickets').get('status', [])
     klaar = _klaar(at, 'Tickets')

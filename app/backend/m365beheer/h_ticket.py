@@ -70,9 +70,12 @@ def detail(c: Ctx, b: dict) -> dict:
         fr = ex.submit(_in, at, 'Resources', {i for i in res_ids if i}, ['id', 'firstName', 'lastName'])
         fc = ex.submit(_in, at, 'Contacts', {i for i in con_ids if i}, ['id', 'firstName', 'lastName', 'emailAddress', 'phone', 'mobilePhone'])
         fb = ex.submit(_in, at, 'Companies', {t.get('companyID')} - {None}, ['id', 'companyName'])
+        from .h_tijdgoedkeuring import geboekt as _geb, slot as _slot
+        fg = ex.submit(_geb, at, [x['id'] for x in ts])
         mensen = {x['id']: _naam(x) for x in fr.result()}
         contacten = {x['id']: x for x in fc.result()}
         bedrijf = next(iter(fb.result()), {})
+        geb = fg.result()
     pl = at.picklists('Tickets')
     lab = lambda veld, w: next((p['label'] for p in pl.get(veld, []) if str(p['value']) == str(w)), '')  # noqa: E731
     from .h_wachten import statussen as _ws
@@ -94,7 +97,11 @@ def detail(c: Ctx, b: dict) -> dict:
         tlijst.append({'id': x['id'], 'start': s.strftime('%d-%m-%Y %H:%M') if s else (x.get('dateWorked') or '')[:10], 'startIso': s.strftime('%Y-%m-%dT%H:%M') if s else '',
                        'end': e.strftime('%H:%M') if e else '', 'minutes': round(float(x.get('hoursWorked') or 0) * 60), 'text': (x.get('summaryNotes') or '').strip(),
                        'by': mensen.get(x.get('resourceID'), ''), 'mine': x.get('resourceID') == ik['id'], 'sort': x.get('startDateTime') or x.get('dateWorked') or '',
-                       'approved': bool(x.get('billingApprovalDateTime')), 'canEdit': (x.get('resourceID') == ik['id'] or directie) and not x.get('billingApprovalDateTime')})
+                       'approved': bool(x.get('billingApprovalDateTime')) or x['id'] in geb,
+                       'lockReason': 'In Autotask goedgekeurd en geboekt (Approved & Posted)' if (x.get('billingApprovalDateTime') or x['id'] in geb)
+                       else _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked')),
+                       'canEdit': (x.get('resourceID') == ik['id'] or directie) and not x.get('billingApprovalDateTime') and x['id'] not in geb
+                       and not _slot(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'))})
     nlijst.sort(key=lambda x: x['sort'], reverse=True)
     tlijst.sort(key=lambda x: x['sort'], reverse=True)
     typ = lab('ticketType', t.get('ticketType'))
@@ -300,8 +307,9 @@ def _eigen_tijd(c: Ctx, at, x: dict, ik: dict) -> None:
         raise ApiFout('Tijdregel niet gevonden.')
     if x.get('resourceID') != ik['id'] and not is_directie(c.staat):
         raise ApiFout('Je kunt alleen je eigen tijdregels aanpassen (de directie kan alles).')
-    if x.get('billingApprovalDateTime'):
-        raise ApiFout('Deze tijdregel is al goedgekeurd voor facturatie en kan niet meer worden aangepast.')
+    from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open
+    eis_niet_geboekt(at, x)
+    eis_open(x.get('resourceID'), x.get('startDateTime') or x.get('dateWorked'))
 
 
 @api('sd.tijd.wijzig')

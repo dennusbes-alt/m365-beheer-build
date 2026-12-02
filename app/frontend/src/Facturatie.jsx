@@ -132,7 +132,8 @@ export default function Facturatie() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.postedKnown === false && <Msg kind="warn">Autotask gaf niet door welke uren al zijn goedgekeurd en geboekt (BillingItems); er kunnen al gefactureerde uren tussen staan.</Msg>}
       {d.postedKnown !== false && d.postedHours > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Niet getoond: {nl(d.postedHours, 1)} uur die in Autotask al is goedgekeurd en geboekt (Approve and Post) of gefactureerd.</div>}
-      {d.rtiTotal > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Ready to Invoice (wijzigingen): <b>{d.rtiTotal}</b> ticket(s), per klant zichtbaar bij het uitklappen.</div>}
+      {d.rtiTotal > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Ready to Invoice (licentie-/telefoniewijzigingen, niet factureren; overzicht in Servicedesk &gt; Licenties &gt; Wijzigingen per maand): <b>{d.rtiTotal}</b> ticket(s), per klant zichtbaar bij het uitklappen.</div>}
+      {d.waitingTime > 0 && <Msg kind="warn">{d.waitingTime} tijdregel(s) wachten nog op de tijdgoedkeuring (Servicedesk &gt; Tijd goedkeuren). Klanten met zulke regels kun je pas goedkeuren (Approve &amp; Post) als de week van de medewerker is goedgekeurd.</Msg>}
       {d.invoiceStatus === false && <Msg kind="info">In Autotask is geen status 'Ready to Invoice' gevonden; alleen uren buiten contract worden getoond.</Msg>}
 
       {hist && (
@@ -174,7 +175,7 @@ export default function Facturatie() {
               <tr className="klikrij" onClick={() => setOpen({ ...open, [k.id]: !open[k.id] })}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={kSel.includes(k.id)} onChange={(e) => setKSel((s) => (e.target.checked ? [...s, k.id] : s.filter((x) => x !== k.id)))} /></td>
                 <td>{open[k.id] ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</td>
-                <td><b>{k.name}</b><div className="hint" style={{ margin: 0 }}>{k.lines.length} regel(s) · {k.tickets.length} ticket(s){k.rtiCount ? ` · ${k.rtiCount} op Ready to Invoice` : ''}{k.noRate ? ` · ${k.noRate} zonder tarief` : ''}{k.lines.some((l) => l.corrected) ? ' · gecorrigeerd na afkeuren' : ''}</div></td>
+                <td><b>{k.name}</b><div className="hint" style={{ margin: 0 }}>{k.lines.length} regel(s) · {k.tickets.length} ticket(s){k.rtiCount ? ` · ${k.rtiCount} op Ready to Invoice` : ''}{k.noRate ? ` · ${k.noRate} zonder tarief` : ''}{k.waitingTime ? ` · ${k.waitingTime} wacht op tijdgoedkeuring` : ''}{k.lines.some((l) => l.corrected) ? ' · gecorrigeerd na afkeuren' : ''}</div></td>
                 <td style={{ textAlign: 'right' }}>{nl(k.hours, 2)}</td>
                 <td style={{ textAlign: 'right' }}>{eur(k.subtotal)}</td>
                 <td style={{ textAlign: 'right' }}><b style={{ fontSize: 15 }}>{eur(k.total)}</b></td>
@@ -208,7 +209,7 @@ export default function Facturatie() {
                             {l.kind !== 'product' && <Btn s icon={ThumbsDown} onClick={() => afkeuren([{ ...l, company: k.name }])} title="Afkeuren: terug naar de medewerker met de reden" />}</td></tr>))}</tbody>
                     </table>)}
                   {k.tickets.filter((x) => x.rti).length > 0 && (
-                    <div style={{ margin: '6px 0' }}><b>Op Ready to Invoice</b> (bijv. licentiewijzigingen; bedrag zelf in Exact):
+                    <div style={{ margin: '6px 0' }}><b>Op Ready to Invoice</b> (licentie- of telefoniewijziging; niet factureren, alleen de uren hieronder):
                       {k.tickets.filter((x) => x.rti).map((x) => <div key={x.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                         <span>{x.number} · {x.title}</span>{x.url && <Btn s icon={ExternalLink} onClick={() => openUrl(x.url)} title="Openen in Autotask" />}</div>)}</div>)}
                   <div className="hint" style={{ margin: '6px 0 0' }}>Subtotaal {eur(k.subtotal)} · btw 21% {eur(k.vat)} · totaal {eur(k.total)}</div>

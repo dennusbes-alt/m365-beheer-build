@@ -389,3 +389,82 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     c.L(f"Vaste prijs-ticket {t['number']} aangemaakt: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '') + '.')
     from .h_servicedesk import _link
     return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'onTheWay': onderweg, 'linked': gekoppeld, 'errors': fouten}
+
+
+# ---------------------------------------------------------------- nieuw Full Service-contract voor alle Recurring Service-klanten
+# Keuze Justdata (02-12-2026): bestaande contracten blijven zoals ze zijn. Elke klant waarvan het huidige standaard-servicedeskcontract
+# een lopend Recurring Service-contract is, krijgt
+# een nieuw, leeg Full Service-contract (geen pakket, licenties of losse diensten: die zet de directie er zelf op via de app). Het
+# nieuwe contract wordt het standaardcontract, zodat nieuwe tickets en tijd daarop komen (Autotask haalt het standaard-vinkje dan zelf
+# van het oude contract; verder blijft het oude contract ongewijzigd). After hours/emergency staan buiten het contract.
+_FS_MARK = 'Full Service (Justdata beheer, vanaf'
+
+
+def _recurring_klanten(at) -> dict:
+    from .h_management import _in
+    typ = soort(at, 'full')
+    r = at.query('Contracts', [{'op': 'eq', 'field': 'status', 'value': _actief(at)}, {'op': 'eq', 'field': 'contractType', 'value': typ}],
+                 ['id', 'companyID', 'contractName', 'isDefaultContract', 'startDate', 'endDate', 'description'], 2000, 2000)
+    per: dict = {}
+    for x in r:
+        if x.get('companyID') in (None, 0):   # intern bedrijf (Justdata) telt niet
+            continue
+        per.setdefault(x['companyID'], []).append(x)
+    # alleen klanten waarvan het HUIDIGE standaard-servicedeskcontract (isDefaultContract) een Recurring Service-contract is;
+    # een klant die al een nieuw contract van de app heeft, blijft zichtbaar (als 'al gedaan')
+    per = {k: v for k, v in per.items() if any(x.get('isDefaultContract') or _FS_MARK in str(x.get('description') or '') for x in v)}
+    namen = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', set(per), ['id', 'companyName', 'isActive'])}
+    return {k: {'id': k, 'name': namen.get(k, str(k)), 'contracts': v} for k, v in per.items()}
+
+
+@api('bd.fullservice.nieuw')
+def bd_fullservice_nieuw(c: Ctx, b: dict) -> dict:
+    """{apply?: bool, companyIds?: [..]} (directie). Zonder apply: lijst van klanten met een lopend Recurring Service-contract en of ze al een
+    nieuw Full Service-contract van de app hebben. Met apply: per gekozen klant een nieuw, leeg Full Service-contract als standaardcontract."""
+    from . import h_autotask as A
+    from .h_prijzen import _contract
+    from .rechten import is_directie
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie maakt contracten aan.')
+    at = A._at()
+    klanten = _recurring_klanten(at)
+    rijen = []
+    for k in sorted(klanten.values(), key=lambda k: k['name'].lower()):
+        al = next((x for x in k['contracts'] if _FS_MARK in str(x.get('description') or '')), None)
+        rijen.append({'id': k['id'], 'name': k['name'], 'done': bool(al), 'newContract': (al or {}).get('contractName') or '',
+                      'contracts': [{'id': x['id'], 'name': x.get('contractName') or '', 'default': bool(x.get('isDefaultContract'))} for x in k['contracts'] if x is not al]})
+    if not b.get('apply'):
+        return {'customers': rijen}
+    kies = {int(i) for i in b.get('companyIds') or [] if str(i).isdigit()}
+    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    vandaag = datetime.now().strftime('%d-%m-%Y')
+    codes = buiten_uren_codes(at)
+    klaar, fouten = [], []
+    for r in rijen:
+        if r['id'] not in kies or r['done']:
+            continue
+        naam = f"Full Service - {r['name']}".strip(' -')
+        if any(x['name'] == naam for x in r['contracts']):
+            naam = f"{naam} (vanaf {vandaag})"
+        try:
+            cid = _contract(at, r['id'], naam, 'full', start, 12, True, 0, f"{_FS_MARK} {vandaag}). Pakket, licenties en diensten worden via de app toegevoegd.")
+        except ApiFout as e:
+            fouten.append(f"{r['name']}: {str(e)[:160]}")
+            continue
+        for code in codes:
+            try:
+                _post_kind(at, 'Contracts', cid, 'ExclusionBillingCodes', 'ContractExclusionBillingCodes', {'contractID': cid, 'billingCodeID': code['id']})
+            except ApiFout as e:
+                log.info('Uitsluiting %s op contract %s: %s', code['name'], cid, e)
+        try:   # Autotask zet het standaard-vinkje meestal zelf om; zo niet, dan alleen dat vinkje van de oude contracten (verder niets)
+            k = (at.req('GET', f'Contracts/{cid}') or {}).get('item') or {}
+            if not k.get('isDefaultContract'):
+                enig_standaard(at, r['id'], cid)
+        except ApiFout as e:
+            log.info('Standaardcontract %s: %s', r['name'], e)
+        klaar.append({'id': r['id'], 'name': r['name'], 'contractId': cid, 'contract': naam})
+    from . import h_tarieven
+    h_tarieven._SC.clear()
+    c.L(f"Nieuw Full Service-contract aangemaakt voor {len(klaar)} klant(en)" + (f"; {len(fouten)} niet gelukt" if fouten else '') + '.')
+    return {'created': klaar, 'errors': fouten}

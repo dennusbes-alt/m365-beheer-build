@@ -2,7 +2,7 @@
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, BarChart3, Building2, GitMerge, Inbox, Puzzle, LayoutDashboard, BookOpen, CalendarClock, CalendarPlus, Contact as ContactIcoon, Hourglass, MonitorPlay, MonitorDown, MonitorSmartphone, PackagePlus, CheckCircle2, Clock, ExternalLink, Headset, KeyRound, Lightbulb, ListChecks, ListTodo, Plus, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -17,11 +17,12 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtChip, WachtKnop } from './Wachten.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
-import Licenties, { licentieAanvragen } from './Licenties.jsx';
+import Licenties, { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
 import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import Timesheet from './Timesheet.jsx';
+import TijdGoedkeuring from './TijdGoedkeuring.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import KlantDashboards from './KlantDashboard.jsx';
 import MailInrichten from './MailInrichten.jsx';
@@ -38,6 +39,8 @@ export default function Servicedesk() {
   const setTab = (t) => { setTabState(t); try { localStorage.setItem('sd.tab', t); } catch { /* geen opslag */ } };
   const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
   useEffect(() => { laad(); }, []);
+  const [tg, setTg] = useState(false);   // tabblad Tijd goedkeuren: voor goedkeurders en de directie (inrichten)
+  useEffect(() => { api('tg.lijst', {}, { quiet: true }).then((r) => setTg(!!(r.isApprover || r.canSetup) && (r.waiting?.length || 0))).catch(() => {}); }, []);
   const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien: false of de naam voor het tabblad
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => { const l = r.dashboards || [];   // een dashboard: het tabblad heet zoals de klant (bijv. de organisatie zelf)
     setKd(l.length === 1 ? l[0].name : l.length > 1 ? 'Klantdashboards' : r.canEdit ? 'Klantdashboard' : false); }).catch(() => {}); }, []);   // directie: ook zonder dashboard (om in te richten)
@@ -54,7 +57,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ['apparaten', 'Apparaten', MonitorSmartphone],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone],
     ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
@@ -77,7 +80,8 @@ export default function Servicedesk() {
                   : actief === 'todo' ? <Todos key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
                   : actief === 'klant' ? <KlantDashboards key={gen} />
-                  : actief === 'timesheet' ? <Timesheet />
+                  : actief === 'timesheet' ? <Timesheet key={gen} />
+                  : actief === 'tijd' ? <TijdGoedkeuring key={gen} />
                     : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />
                       : actief === 'monitor' ? <Monitoring />
@@ -216,6 +220,8 @@ function Afvinklijst({ t, close }) {
         <div className="btns" style={{ marginTop: 10 }}>
           {d.soort === 'nieuw' ? <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1)}>Licentie aanvragen (Pax8)</Btn>
             : <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, -1)} title="Vraag de directie om de licentie(s) in Pax8 af te zeggen en het contract te minnen">Licentie -1 aanvragen (Pax8)</Btn>}
+          {d.soort === 'nieuw' ? <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1)}>Telefonie aanvragen (IPOne)</Btn>
+            : <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, -1)} title="Vraag de directie om vaste telefonie of mobiel bij IPOne op te zeggen">Telefonie opzeggen (IPOne)</Btn>}
         </div>
       </>}
       <div className="foot"><button className="btn p" onClick={() => close()}>Klaar</button></div>
@@ -398,6 +404,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
         <WachtKnop t={t} onKlaar={onGewijzigd} />
         <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
+        <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Vaste telefonie of mobiel (IPOne) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Telefonie</Btn>
         <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
         <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
         <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Zoek in de voorraad, zet een product op dit ticket of laat het bestellen">Voorraad / bestellen</Btn>
@@ -406,7 +413,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de timer van het ticket loopt mee">Meekijken</Btn>
         <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }}
           title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
-        {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond (Complete) of Klaar voor facturatie (Ready to Invoice)">Afronden</Btn>}
+        {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond, of Afgerond met een licentie-/telefoniewijziging (Ready to Invoice)">Afronden</Btn>}
         {t.url && <Btn s icon={ExternalLink} onClick={() => open(t.url)} title="Openen in Autotask" />}
         {itglue && <Btn s icon={BookOpen} onClick={vastleggen} title="Oplossing vastleggen in IT Glue">IT Glue</Btn>}
       </div>
@@ -545,7 +552,7 @@ export async function afrondenTickets(tickets) {
 }
 
 function Afronden({ tickets, close }) {
-  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: /licen/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
+  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));

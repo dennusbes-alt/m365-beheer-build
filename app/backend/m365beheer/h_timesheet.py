@@ -58,6 +58,8 @@ def ophalen(at, ik: dict, van: datetime, tot: datetime) -> list[dict]:
     bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in tickets.values()} | {p.get('companyID') for p in proj.values()},
                                                               ['id', 'companyName'])}
     codes = {c['id']: c['name'] for c in _codes(at)}
+    from .h_tijdgoedkeuring import geboekt, slot
+    geb = geboekt(at, [x['id'] for x in r])   # al Approved & Posted in Autotask
     uit = []
     for x in r:
         if not x.get('startDateTime'):
@@ -74,7 +76,9 @@ def ophalen(at, ik: dict, van: datetime, tot: datetime) -> list[dict]:
         p = proj.get((tk or {}).get('projectID'))
         soort = 'ticket' if t else 'taak' if tk else 'algemeen'
         uit.append({'id': x['id'], 'kind': soort, 'start': _iso(start), 'end': _iso(eind), 'hours': float(x.get('hoursWorked') or 0),
-                    'notes': x.get('summaryNotes') or '', 'locked': bool(x.get('billingApprovalDateTime')),
+                    'notes': x.get('summaryNotes') or '', 'locked': bool(x.get('billingApprovalDateTime')) or x['id'] in geb or bool(slot(x.get('resourceID'), _iso(start))),
+                    'lockReason': 'In Autotask goedgekeurd en geboekt (Approved & Posted)' if (x.get('billingApprovalDateTime') or x['id'] in geb)
+                    else slot(x.get('resourceID'), _iso(start)),
                     'refId': x.get('ticketID') or x.get('taskID') or x.get('internalBillingCodeID'),
                     'title': (t or {}).get('title') or (tk or {}).get('title') or codes.get(x.get('internalBillingCodeID'), 'Algemene tijd'),
                     'ref': (t or {}).get('ticketNumber') or ((p or {}).get('projectName') or ''),
@@ -243,6 +247,8 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     start, eind, uren = _tijden(b)
     tekst = str(b.get('notes') or '').strip()
     soort = b.get('kind')
+    from .h_tijdgoedkeuring import eis_open
+    eis_open(ik['id'], _iso(start))
     from .h_tarieven import buiten_keuze, na_uren_code, na_uren_klaar, na_uren_post, na_uren_tekst
     buiten = buiten_keuze(b.get('outside'))
     na_uren = buiten == 'after' and soort in ('ticket', 'taak')
@@ -279,12 +285,28 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     elif soort == 'ticket' and b.get('outside') and (r or {}).get('itemId'):
         from .h_tarieven import buiten_contract_klaar
         buiten_contract_klaar(at, int(r['itemId']))
+    afgerond = ''
+    if soort == 'ticket' and b.get('close') in ('complete', 'invoice'):
+        # Ticket meteen afronden: Complete, of Ready to Invoice = afgerond met een licentie-/telefoniewijziging (de 'wijzigingen van de
+        # maand'; er wordt niets extra gefactureerd). Oplossing = wat er gedaan is, tenzij apart ingevuld.
+        eindst = A.eindstatussen(at, A._instellingen())
+        st = eindst['invoice' if b['close'] == 'invoice' else 'complete']
+        if st is None:
+            raise ApiFout('De tijd is geboekt, maar de eindstatus bestaat niet in Autotask; rond het ticket daar af.')
+        try:
+            at.req('PATCH', 'Tickets', {'id': int(b['refId']), 'status': st, 'resolution': str(b.get('resolution') or tekst).strip()[:7900]})
+            afgerond = b['close']
+            from .h_servicedesk import _CACHE as SDC
+            SDC.clear()
+        except ApiFout as e:
+            raise ApiFout(f'De tijd is geboekt, maar afronden lukte niet: {str(e)[:200]}') from None
     _wis(ik['id'])
     if soort in ('ticket', 'taak') and b.get('klok'):   # geboekt vanuit de timer: die begint opnieuw
         from .h_ticketlog import klok_reset
         klok_reset(soort, b['refId'])
-    c.L(f"Tijd geboekt: {uren:.2f} uur ({soort}).".replace('.', ',', 1))
-    return {'id': (r or {}).get('itemId')}
+    c.L(f"Tijd geboekt: {uren:.2f} uur ({soort})".replace('.', ',', 1) + ('; ticket afgerond als licentie-/telefoniewijziging (Ready to Invoice).' if afgerond == 'invoice'
+                                                                         else '; ticket afgerond.' if afgerond else '.'))
+    return {'id': (r or {}).get('itemId'), 'closed': afgerond}
 
 
 @api('ts.wijzig')
@@ -303,6 +325,11 @@ def ts_wijzig(c: Ctx, b: dict) -> dict:
     bestaand = at.req('GET', f"TimeEntries/{int(b['id'])}").get('item') or {}
     if bestaand.get('resourceID') != ik['id']:
         raise ApiFout('Je kunt alleen je eigen tijdregels wijzigen.')
+    from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open
+    eis_niet_geboekt(at, bestaand)
+    eis_open(ik['id'], bestaand.get('startDateTime') or bestaand.get('dateWorked'))
+    if body.get('startDateTime'):
+        eis_open(ik['id'], body['startDateTime'])
     try:
         at.req('PATCH', 'TimeEntries', body)
     except ApiFout as e:
@@ -320,6 +347,9 @@ def ts_verwijder(c: Ctx, b: dict) -> dict:
     bestaand = at.req('GET', f"TimeEntries/{int(b['id'])}").get('item') or {}
     if bestaand.get('resourceID') != ik['id']:
         raise ApiFout('Je kunt alleen je eigen tijdregels verwijderen.')
+    from .h_tijdgoedkeuring import eis_niet_geboekt, eis_open
+    eis_niet_geboekt(at, bestaand)
+    eis_open(ik['id'], bestaand.get('startDateTime') or bestaand.get('dateWorked'))
     try:
         at.req('DELETE', f"TimeEntries/{int(b['id'])}")
     except ApiFout as e:

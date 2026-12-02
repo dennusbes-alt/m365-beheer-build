@@ -8,7 +8,7 @@ import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
-import { EindKeuze } from './Autotask.jsx';
+import { EIND, EindKeuze } from './Autotask.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 
 // vanuit een tijdregel naar het ticket (ticketvenster) of het project
@@ -78,8 +78,12 @@ export default function Timesheet() {
   const nieuw = async (bron, start, minuten = 30) => {
     const r = await openModal((close) => <Blok bron={bron} start={start} minuten={minuten} close={close} />);
     if (!r) return;
-    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null }, { msg: 'Tijd boeken in Autotask...' });
-    if (x) { toast(`Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}`, 'g'); laad(); }
+    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '' }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
+    if (x) {
+      toast(`Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}${x.closed === 'invoice' ? ' · ticket afgerond (licentie-/telefoniewijziging)' : x.closed ? ' · ticket afgerond' : ''}`, 'g');
+      laad();
+      if (x.closed) api('ts.bronnen', { fresh: true }, { quiet: true }).then(setBronnen).catch(() => {});
+    }
   };
   const wijzig = async (e, start, end) => {
     const oud = entries;
@@ -99,7 +103,7 @@ export default function Timesheet() {
     if (!r) return;
     const x = await act('ts.ticket', r, { msg: r.done ? 'Ticket aanmaken, tijd boeken en afronden...' : 'Ticket aanmaken en tijd boeken...' });
     if (x) {
-      toast(`Ticket ${x.ticket.number} aangemaakt en geboekt${x.closed === 'invoice' ? ', op Ready to Invoice' : x.closed ? ' en afgerond' : ''}.`, 'g');
+      toast(`Ticket ${x.ticket.number} aangemaakt en geboekt${x.closed === 'invoice' ? ', afgerond als licentie-/telefoniewijziging' : x.closed ? ' en afgerond' : ''}.`, 'g');
       laad();
       api('ts.bronnen', { fresh: true }, { quiet: true }).then(setBronnen).catch(() => {});
     }
@@ -135,6 +139,8 @@ export default function Timesheet() {
         </div>
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
+      <WeekBalk datum={datum} onWissel={(d) => { setModus('week'); setDatum(d); }} onGewijzigd={() => { setEntries(null); laad(); }} />
+
       {modus === 'week' && entries && norm > 0 && (() => {
         const ma = [0, 1, 2, 3, 4].reduce((s, i) => s + totaal(week[i]), 0);
         const we = totaal(week[5]) + totaal(week[6]);
@@ -165,6 +171,48 @@ export default function Timesheet() {
     </div>);
 }
 
+// ---------------------------------------------------------------- tijdgoedkeuring per week
+// ISO-week 'JJJJ-Www' (zoals de backend): donderdag van de week bepaalt het jaar
+export const isoWeek = (d) => {
+  const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dag = x.getUTCDay() || 7;
+  x.setUTCDate(x.getUTCDate() + 4 - dag);
+  const j = x.getUTCFullYear();
+  const w = Math.ceil(((x - Date.UTC(j, 0, 1)) / 86400000 + 1) / 7);
+  return `${j}-W${String(w).padStart(2, '0')}`;
+};
+const weekMaandag = (code) => { const j = +code.slice(0, 4), w = +code.slice(6); const d = new Date(j, 0, 4); return plusDagen(maandag(d), (w - 1) * 7); };
+
+function WeekBalk({ datum, onWissel, onGewijzigd }) {
+  const week = isoWeek(datum);
+  const [s, setS] = useState(null);
+  const laad = (fresh) => api('tg.mijn', { week, fresh: !!fresh }, { quiet: true }).then(setS).catch(() => setS(null));
+  useEffect(() => { laad(false); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!s || !s.setup || !s.needsApproval) return null;
+  const nr = +week.slice(6);
+  const indienen = async () => {
+    if (!await ask(`Week ${nr} indienen bij ${s.approver || 'de goedkeurder'}? Daarna kun je de tijd van die week niet meer wijzigen (tot je hem intrekt).`, 'Indienen')) return;
+    const r = await act('tg.indienen', { week }, { msg: 'Week indienen...' });
+    if (r) { toast(`Week ${nr} ingediend (${String(r.hours).replace('.', ',')} uur).`, 'g'); laad(true); onGewijzigd(); }
+  };
+  const intrekken = async () => { if (await act('tg.intrekken', { week }, { msg: 'Intrekken...' })) { toast(`Week ${nr} ingetrokken: je kunt weer wijzigen.`, 'g'); laad(true); onGewijzigd(); } };
+  const kleur = { concept: '', ingediend: 'o', goedgekeurd: 'g', afgekeurd: 'r' }[s.status] || '';
+  const toekomst = week > isoWeek(new Date());
+  return (
+    <div className={`tg-balk ${kleur}`}>
+      <div className="m"><b>Week {nr}: {s.label}</b>
+        <small>{s.status === 'goedgekeurd' ? `Goedgekeurd door ${s.approvedBy} op ${String(s.approvedAt || '').slice(0, 10).split('-').reverse().join('-')}`
+          : s.status === 'ingediend' ? `Ingediend op ${String(s.submittedAt || '').slice(0, 10).split('-').reverse().join('-')}; ${s.approver || 'de goedkeurder'} keurt hem goed.`
+            : s.status === 'afgekeurd' ? `Reden: ${s.reason}`
+              : `Klaar met deze week? Dien hem in bij ${s.approver || 'de goedkeurder'}. Pas na goedkeuring wordt de tijd geboekt (Approve & Post).`}</small>
+        {s.openWeeks?.length > 0 && <small className="tg-open">Nog niet ingediend: {s.openWeeks.map((w) => (
+          <button key={w.week} type="button" className="linkknop" onClick={() => onWissel(weekMaandag(w.week))}>week {+w.week.slice(6)}{w.status === 'afgekeurd' ? ' (afgekeurd)' : ''}</button>))}</small>}
+      </div>
+      {(s.status === 'concept' || s.status === 'afgekeurd') && !toekomst && <Btn s v="p" onClick={indienen}>Week {nr} indienen</Btn>}
+      {s.status === 'ingediend' && <Btn s onClick={intrekken}>Intrekken</Btn>}
+    </div>);
+}
+
 // ---------------------------------------------------------------- raster met blokken
 function Raster({ dagen, vanUur, totUur, entries, onDrop, onWijzig, onBewerk }) {
   const ref = useRef(null);
@@ -184,7 +232,7 @@ function Raster({ dagen, vanUur, totUur, entries, onDrop, onWijzig, onBewerk }) 
 
   // Blok verschuiven of rekken met de muis
   const begin = (ev, e, wat) => {
-    if (e.locked) { toast('Deze tijdregel is al goedgekeurd of gefactureerd en kan niet meer worden verschoven.', 'e'); return; }
+    if (e.locked) { toast(e.lockReason || 'Deze tijdregel is al goedgekeurd of gefactureerd en kan niet meer worden verschoven.', 'e'); return; }
     ev.preventDefault();
     ev.stopPropagation();
     const s = new Date(e.start), t = new Date(e.end);
@@ -325,6 +373,7 @@ function Blok({ bron, start, minuten, bestaand, close }) {
   const [tekst, setTekst] = useState(bestaand ? bestaand.notes : '');
   const [buiten, setBuiten] = useState(false);
   const [niveau, setNiveau] = useState('');
+  const [sluit, setSluit] = useState('');   // '' = ticket open laten, 'complete' of 'invoice' (afgerond met licentie-/telefoniewijziging)
   const soort = bestaand ? bestaand.kind : bron.kind;
   const titel = bestaand ? bestaand.title : bron.title;
   const zetTijd = (basis, t) => { const [h, m] = t.split(':').map(Number); const d = new Date(basis); d.setHours(h, m, 0, 0); return d; };
@@ -336,7 +385,7 @@ function Blok({ bron, start, minuten, bestaand, close }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CalendarDays size={18} />{bestaand ? 'Tijd aanpassen' : 'Tijd boeken'}</h3>
       <div className="hint" style={{ marginTop: 0 }}><b>{titel}</b>{(bestaand || bron).company ? ` · ${(bestaand || bron).company}` : ''} · {datumNl(s0)}</div>
-      {bestaand && bestaand.locked && <Msg kind="info">Deze tijdregel is al goedgekeurd of gefactureerd; Autotask staat wijzigen niet meer toe.</Msg>}
+      {bestaand && bestaand.locked && <Msg kind="info">{bestaand.lockReason || 'Deze tijdregel is al goedgekeurd of gefactureerd; Autotask staat wijzigen niet meer toe.'}</Msg>}
       <div className="btns" style={{ alignItems: 'center', marginTop: 8 }}>
         <label className="f" style={{ margin: 0 }}>Van</label><input type="time" step={900} value={van} onChange={(e) => setVan(e.target.value)} style={{ width: 120 }} />
         <label className="f" style={{ margin: 0 }}>tot</label><input type="time" step={900} value={tot} onChange={(e) => setTot(e.target.value)} style={{ width: 120 }} />
@@ -346,13 +395,21 @@ function Blok({ bron, start, minuten, bestaand, close }) {
       <label className="f">Wat heb je gedaan?{soort === 'algemeen' ? ' (optioneel)' : ''}</label>
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={soort === 'algemeen' ? 'Bijv. teamoverleg' : 'Bijv. Outlook-profiel opnieuw aangemaakt, werkt weer'} />
       {!bestaand && soort !== 'algemeen' && <div style={{ marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap' }}>{soort === 'ticket' && <NiveauKeuze value={niveau} onChange={setNiveau} />}<BuitenContract value={buiten} onChange={setBuiten} taak={soort === 'taak'} /></div>}
+      {!bestaand && soort === 'ticket' && <>
+        <label className="f">Ticket</label>
+        <div className="btns" style={{ margin: 0 }}>
+          <button type="button" className={'btn s' + (!sluit ? ' p' : '')} onClick={() => setSluit('')} title="Er moet nog meer gebeuren">Open laten</button>
+          {EIND.map(([k, l, d]) => <button key={k} type="button" className={'btn s' + (sluit === k ? ' p' : '')} onClick={() => setSluit(k)} title={d}>{l}</button>)}
+        </div>
+        {sluit && <div className="hint" style={{ margin: '4px 0 0' }}>{(EIND.find(([k]) => k === sluit) || [])[2]}. Wat je hierboven schrijft, komt ook als oplossing in het ticket.</div>}
+      </>}
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
         {bestaand && bestaand.kind === 'ticket' && bestaand.refId && <button className="btn" {...naast('ticket', bestaand.refId)} onClick={() => { close(null); openTicket(bestaand.refId); }}><Ticket size={15} /> Ticket openen</button>}
         {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
         {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau })}>{bestaand ? 'Opslaan' : 'Boeken'}</button>
+        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau, close: sluit })}>{bestaand ? 'Opslaan' : sluit ? 'Boeken en afronden' : 'Boeken'}</button>
       </div>
     </>);
 }

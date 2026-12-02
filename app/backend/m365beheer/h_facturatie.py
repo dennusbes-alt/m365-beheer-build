@@ -300,10 +300,23 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
     return res
 
 
+def _tijd_ok(l: dict) -> bool:
+    """Uren mogen pas verder (goedkeuren = Approve & Post) als de week van de medewerker is goedgekeurd (tijdgoedkeuring)."""
+    from .h_tijdgoedkeuring import goedgekeurd
+    if l.get('kind') in ('product', 'fixed') or not str(l.get('id')).isdigit():
+        return True
+    return goedgekeurd(l.get('resourceId'), l.get('date'))
+
+
 @api('fa.overzicht')
 def fa_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    return overzicht(b.get('period'), bool(b.get('fresh')))
+    d = overzicht(b.get('period'), bool(b.get('fresh')))
+    klanten = []
+    for k in d['customers']:   # per regel: is de tijd al goedgekeurd door de goedkeurder? (kopie: het overzicht zelf blijft in de cache)
+        lines = [{**l, 'timeOk': _tijd_ok(l)} for l in k['lines']]
+        klanten.append({**k, 'lines': lines, 'waitingTime': sum(1 for l in lines if not l['timeOk'])})
+    return {**d, 'customers': klanten, 'waitingTime': sum(k['waitingTime'] for k in klanten)}
 
 
 def _klant(c: Ctx, b: dict) -> tuple[dict, dict]:
@@ -328,7 +341,13 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_tarieven import tijd_goedkeuren
     at = A._at()
-    tijd_ids = [l['id'] for k in klanten for l in k['lines'] if l.get('kind') not in ('product', 'fixed') and str(l['id']).isdigit()]
+    alle_tijd = [l for k in klanten for l in k['lines'] if l.get('kind') not in ('product', 'fixed') and str(l['id']).isdigit()]
+    wacht = [l for l in alle_tijd if not _tijd_ok(l)]
+    if wacht and not b.get('undo'):
+        wie_ = sorted({l.get('employee') or '?' for l in wacht})
+        raise ApiFout(f"{len(wacht)} tijdregel(s) zijn nog niet goedgekeurd in de tijdgoedkeuring ({', '.join(wie_)}). "
+                      'Eerst de week goedkeuren (Servicedesk > Tijd goedkeuren), daarna pas Approve & Post.')
+    tijd_ids = [l['id'] for l in alle_tijd]
     at_res = tijd_goedkeuren(at, tijd_ids, A._ik(at), intrekken=bool(b.get('undo'))) if tijd_ids else {'ok': 0, 'errors': []}
     with _lock:
         st = _stand(True)

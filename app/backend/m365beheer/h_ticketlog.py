@@ -311,10 +311,10 @@ ACTIES = {
     'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
-    'lic.aanvragen': ('ticketId', lambda b, d, r: f"Licentie {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
-    'lic.oppakken': ('ticketId', lambda b, d, r: f"Licentie{'' if (d.get('request') or {}).get('qty', 0) > 0 else ' opzegging'} in behandeling genomen: "
+    'lic.aanvragen': ('ticketId', lambda b, d, r: f"{'Telefonie' if b.get('soort') == 'telefonie' else 'Licentie'} {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
+    'lic.oppakken': ('ticketId', lambda b, d, r: f"{'Telefonie' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Licentie'}{'' if (d.get('request') or {}).get('qty', 0) > 0 else ' opzegging'} in behandeling genomen: "
                      f"{abs((d.get('request') or {}).get('qty', 0))}x {(d.get('request') or {}).get('product', '')}."),
-    'lic.afronden': ('ticketId', lambda b, d, r: f"Licentie {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in Pax8 en verwerkt: "
+    'lic.afronden': ('ticketId', lambda b, d, r: f"{'Telefonie' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Licentie'} {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in {'IPOne' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Pax8'} en verwerkt: "
                      f"{(d.get('request') or {}).get('qty', 0):+d} {(d.get('request') or {}).get('product', '')}. {(d.get('request') or {}).get('result', '')}"),
     'lic.weg': ('ticketId', lambda b, d, r: _log(r)),
     'vr.ticket.product': ('ticketId', lambda b, d, r: _log(r) or 'Product op het ticket gezet.'),

@@ -10,9 +10,10 @@ import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
 const kwartier = (m) => (m > 0 ? Math.max(1, Math.ceil(m / 15)) * 15 : 0);
 const uren = (m) => (m >= 60 ? `${Math.floor(m / 60)}u${m % 60 ? ` ${m % 60}m` : ''}` : `${m} min`);
 
-// Afrondkeuze: incidenten -> Complete, licentiewijzigingen -> Ready to Invoice (de administratie valideert en factureert)
-export const EIND = [['complete', 'Afgerond (Complete)', 'Incident of vraag is opgelost'],
-  ['invoice', 'Klaar voor facturatie (Ready to Invoice)', 'Licentie erbij of eraf: de administratie valideert en factureert']];
+// Afrondkeuze. Ready to Invoice is bij Justdata ook gewoon afgerond, maar dan met een licentie- of telefoniewijziging: zo komt het
+// ticket bij de wijzigingen van de maand (Servicedesk > Licenties > Wijzigingen per maand). Er wordt niets extra gefactureerd.
+export const EIND = [['complete', 'Afgerond', 'Opgelost; er is geen licentie of telefonie gewijzigd (Complete)'],
+  ['invoice', 'Afgerond + licentie/telefonie gewijzigd', 'Er is een licentie of telefonie bijgekomen of afgegaan: komt bij de wijzigingen van de maand (Ready to Invoice). Er wordt niets extra gefactureerd.']];
 export function EindKeuze({ value, onChange }) {
   return (
     <div className="btns" style={{ margin: 0 }}>
@@ -29,14 +30,14 @@ function Afronden({ licentie, close }) {
   return (
     <>
       <h3>Boeken en ticket afronden</h3>
-      {licentie && <Msg kind="info">Er zijn licenties gewijzigd: het ticket gaat standaard naar Klaar voor facturatie (Ready to Invoice), zodat de administratie het kan valideren en factureren.</Msg>}
+      {licentie && <Msg kind="info">Er zijn licenties gewijzigd: kies 'Afgerond + licentie/telefonie gewijzigd', dan staat het ticket bij de wijzigingen van deze maand.</Msg>}
       <label className="f">Hoe rond je het ticket af?</label>
       <EindKeuze value={sluit} onChange={setSluit} />
       <label className="f" style={{ marginTop: 12 }}>Oplossing (komt in het ticket)</label>
       <textarea rows={4} autoFocus value={res} onChange={(e) => setRes(e.target.value)} placeholder="Wat is er opgelost of gewijzigd?" />
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ sluit, resolution: res.trim() })}>{sluit === 'invoice' ? 'Boeken en klaar voor facturatie' : 'Boeken en afronden'}</button>
+        <button className="btn p" disabled={!ok} onClick={() => close({ sluit, resolution: res.trim() })}>{sluit === 'invoice' ? 'Boeken en afronden (wijziging)' : 'Boeken en afronden'}</button>
       </div>
     </>
   );
@@ -102,7 +103,7 @@ export function TicketBalk({ info }) {
     const k = await openModal((close) => <Afronden licentie={s.licentie} close={close} />);
     if (!k) return;
     const r = await act('at.boek', { sluit: k.sluit, resolution: k.resolution }, { msg: 'Boeken en afsluiten in Autotask...' });
-    if (r && r.closed) toast(r.closed === 'invoice' ? 'Ticket staat op klaar voor facturatie (Ready to Invoice).' : 'Ticket afgerond (Complete).', 'g');
+    if (r && r.closed) toast(r.closed === 'invoice' ? 'Ticket afgerond als licentie-/telefoniewijziging (Ready to Invoice).' : 'Ticket afgerond (Complete).', 'g');
     laad();
   };
   const contactChip = s.mode === 'auto' && (
@@ -138,7 +139,7 @@ export function TicketBalk({ info }) {
         {(s.mode === 'ticket' || s.mode === 'auto') && open.length > 0 && <Btn s v="p" icon={CheckIcon} onClick={boeken}>Nu boeken</Btn>}
         {((s.mode === 'ticket' && s.ticket && s.ticket.soort !== 'taak') || (s.mode === 'auto' && (s.ticket || open.length > 0))) && (
           <Btn s v={open.length > 0 ? 'p' : undefined} icon={CheckIcon} onClick={afronden}
-            title="Boeken en het ticket afronden: Afgerond (Complete) of Klaar voor facturatie (Ready to Invoice)">
+            title="Boeken en het ticket afronden: Afgerond, of Afgerond met een licentie-/telefoniewijziging (Ready to Invoice)">
             {s.licentie ? 'Afronden: klaar voor facturatie' : 'Ticket afronden'}</Btn>)}
         <Btn s icon={Link2} onClick={kiezen}>{s.mode ? 'Wijzigen' : 'Ticket kiezen'}</Btn>
         {!s.mode && <Btn s icon={SkipForward} onClick={skip} title="Regulier beheer zonder ticket">Overslaan</Btn>}
