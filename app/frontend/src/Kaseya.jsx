@@ -1,7 +1,7 @@
 // Losse Kaseya-diensten: Datto RMM (losse agent), Datto EDR (antivirus en EDR), Inky (e-mailbeveiliging) en Alleen back-up
 // (Microsoft 365 / SaaS of endpoint). Instellingen > Kaseya (prijzen, directie) en het bedrijfsvenster (op het contract zetten).
 import { useEffect, useState } from 'react';
-import { Layers, RefreshCw, Save } from 'lucide-react';
+import { FileSpreadsheet, Layers, RefreshCw, Save, Upload } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Loading } from './ui.jsx';
@@ -125,5 +125,69 @@ function OpContract({ contracten, bedrijf, close }) {
     </>);
 }
 
-// Oude kaart (kosten per klant uit de Kaseya-factuur) wordt niet meer getoond
-export function KaseyaKlanten() { return null; }
+// Kaseya-factuur inlezen (Excel-export uit het Kaseya-portaal, tabblad Details): inkoop en verbruik per klant (h_kaseya.ks.factuur)
+export async function kaseyaFactuurInlezen() {
+  const bestand = await new Promise((klaar) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.xls,.xml';
+    inp.onchange = () => klaar(inp.files?.[0] || null);
+    inp.click();
+  });
+  if (!bestand) return null;
+  const r = await act('ks.factuur', { name: bestand.name, data: await bestand.text() }, { msg: 'Kaseya-factuur inlezen...' });
+  if (r) toast(`Factuur ${r.summary.invoice} ingelezen: ${r.summary.customers.length} klanten met verbruik${r.updated.length ? `; inkoop bijgewerkt: ${r.updated.join(', ')}` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g');
+  return r;
+}
+
+const SOORT = { user: 'Kaseya 365 User (plaatsen)', endpoint: 'Kaseya 365 Endpoint (plaatsen)', perklant: 'Per klant (verbruik)', klant: 'Van een klant', algemeen: 'Algemeen', intern: 'Eigen kosten' };
+
+// Instellingen > Kaseya: laatst ingelezen factuur en van welke factuurregel de inkoop van elke losse dienst komt
+export function KaseyaFactuur() {
+  const [d, setD] = useState(null);
+  const [links, setLinks] = useState({});
+  const [los, setLos] = useState([]);
+  const laad = () => Promise.all([api('ks.factuur.lees', {}, { quiet: true }), api('ks.lijst', {}, { quiet: true })])
+    .then(([f, l]) => { setD(f); setLinks(f.links || {}); setLos(l.products || []); }).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, []);
+  if (!d) return <Loading />;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const s = d.summary;
+  const inlezen = async () => { if (await kaseyaFactuurInlezen()) laad(); };
+  const koppel = async () => {
+    const r = await act('ks.factuur.koppel', { links }, { msg: 'Inkoop koppelen...' });
+    if (r) { toast(`Opgeslagen${r.updated.length ? `; inkoop bijgewerkt: ${r.updated.join(', ')}` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); laad(); }
+  };
+  const keuzes = s ? [['@user', `Kaseya 365 User, gemiddeld (${eur(s.user.rate)})`], ['@endpoint', `Kaseya 365 Endpoint, gemiddeld (${eur(s.endpoint.rate)})`],
+    ...s.products.filter((p) => p.soort !== 'intern' && p.rate > 0).map((p) => [p.item, `${p.item} (${eur(p.rate)})`])] : [];
+  return (
+    <Card title="Kaseya-factuur (inkoop)" icon={FileSpreadsheet} right={d.canEdit && <Btn s v="p" icon={Upload} onClick={inlezen}>Factuur inlezen</Btn>}>
+      <div className="hint" style={{ marginTop: 0 }}>Kaseya heeft geen API voor facturen of inkoopprijzen. Lees daarom elke maand de factuur in: in het Kaseya-portaal de factuur
+        exporteren naar Excel (met het tabblad Details). De app haalt daar de inkoop per product en het verbruik per klant uit en gebruikt dat in Management &gt; Contractcontrole.</div>
+      {!s ? <Msg kind="info">Nog geen factuur ingelezen.</Msg> : <>
+        <div className="row" style={{ gap: 18, flexWrap: 'wrap' }}>
+          <span>Factuur <b>{s.invoice}</b> ({s.period}){s.readAt ? `, ingelezen ${s.readAt}` : ''}</span>
+          <span>Totaal <b>{eur(s.total)}</b></span>
+          <span>Kaseya 365 User: <b>{s.user.used}</b> van <b>{s.user.seats}</b> plaatsen in gebruik</span>
+          <span>Kaseya 365 Endpoint: <b>{s.endpoint.seats}</b> plaatsen</span>
+        </div>
+        <table className="vastkop" style={{ marginTop: 8 }}>
+          <thead><tr><th>Product op de factuur</th><th>Soort</th><th className="r">Aantal</th><th className="r">Per stuk</th><th className="r">Totaal</th></tr></thead>
+          <tbody>{s.products.map((p) => <tr key={p.item}><td>{p.item}</td><td className="hint">{SOORT[p.soort] || p.soort}</td>
+            <td className="r">{p.qty}</td><td className="r" style={{ whiteSpace: 'nowrap' }}>{eur(p.rate)}</td><td className="r" style={{ whiteSpace: 'nowrap' }}>{eur(p.total)}</td></tr>)}</tbody>
+        </table>
+        <div style={{ fontWeight: 700, marginTop: 10 }}>Inkoop van de losse diensten automatisch uit de factuur</div>
+        <div className="hint" style={{ marginTop: 0 }}>Kies per losse dienst waar de inkoop vandaan komt. Bij elke nieuwe factuur werkt de app de inkoop (en de Autotask-dienst) dan zelf bij.</div>
+        <table className="vastkop">
+          <thead><tr><th>Losse dienst</th><th>Inkoop nu</th><th>Inkoop komt uit</th></tr></thead>
+          <tbody>{los.map((p) => <tr key={p.id}><td>{p.name}</td><td>{eur(p.cost)}</td>
+            <td><select value={links[p.id] || ''} disabled={!d.canEdit} onChange={(e) => setLinks({ ...links, [p.id]: e.target.value })}>
+              <option value="">(zelf invullen)</option>{keuzes.map(([w, l]) => <option key={w} value={w}>{l}</option>)}</select></td></tr>)}</tbody>
+        </table>
+        {d.canEdit && <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={koppel}>Opslaan en inkoop bijwerken</Btn></div>}
+      </>}
+    </Card>);
+}
+
+// Oude naam (Instellingen importeert hem nog)
+export const KaseyaKlanten = KaseyaFactuur;

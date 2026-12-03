@@ -8,7 +8,8 @@ In de pakketten Basis / Extra Veilig / Extra Veilig++ zit Kaseya al (Kaseya 365)
   Het aantal wordt voorgesteld uit de andere koppelingen (`ks.telling`): Datto RMM-apparaten van de site, Datto EDR-agents van de
   locatie, Datto SaaS Protection-gebruikers en Datto Endpoint/BCDR-agents uit het back-upoverzicht, en voor Inky de Microsoft-
   postvaklicenties van de klant in Pax8. Op het contract = verschil met wat er nu staat. Zonder contract eerst Time & Materials.
-- Kaseya-factuur inlezen (`ks.factuur`) blijft in de backend bestaan, maar staat niet meer in de interface.
+- Kaseya-factuur inlezen (`ks.factuur`, Instellingen > Kaseya en Management > Contractcontrole): inkoop per product en verbruik per
+  klant (`factuur_samenvatting`); inkoop van losse diensten kan aan een factuurregel gekoppeld worden (`ks.factuur.koppel`).
 """
 from __future__ import annotations
 
@@ -339,156 +340,178 @@ def factuur_regels(tekst: str) -> list[dict]:
     raise ApiFout("In dit bestand staat geen werkblad met de kolom 'Product Item' (Kaseya-factuur, tabblad Details).")
 
 
-def _eenheid(naam: str, cat: str) -> str:
-    n = f'{naam} {cat}'.lower()
-    if re.search(r'endpoint|device|apparaat|mdm|agent|backup.*license|bcdr|retention', n):
-        return 'apparaat'
-    if re.search(r'user|gebruiker|siem|saas|graphus|bullphish|passly', n):
-        return 'gebruiker'
-    return 'organisatie'
+def _soort(item: str, cat: str, billing: str) -> str:
+    """Soort factuurregel: intern (eigen kosten Justdata), user (Kaseya 365 User-plaatsen), endpoint (Kaseya 365 Endpoint-plaatsen),
+    verbruik (eenmalig, bijv. opslag of archief) of overig (los product; per klant als er verbruik per klant is, anders algemeen)."""
+    if INTERN.search(cat):
+        return 'intern'
+    if 'ONE-TIME' in billing and 'MONTHLY' not in billing:
+        return 'verbruik'
+    if re.search(r'kaseya 365 user', cat, re.I):
+        return 'user'
+    if re.search(r'kaseya 365 endpoint', cat, re.I):
+        return 'endpoint'
+    return 'overig'
 
 
 def factuur_samenvatting(regels: list[dict]) -> dict:
-    """Producten (wat Justdata betaalt) en kosten per klant (verbruik x tarief)."""
+    """Model van de Kaseya-factuur (Excel-export, tabblad Details):
+    - 'Invoice'-regels = wat Justdata betaalt (Product Item, Billed Quantity, Total (Pre-Tax)); 'Usage'-regels = verbruik per klant.
+    - Kaseya 365 User: plaatsen (commitment) op de factuur, verbruik per klant = gebruikers ('Kaseya 365 User SaaS Protection License').
+    - Kaseya 365 Endpoint: alleen een totaal (geen verbruik per klant); per klant toegerekend via het aantal Datto RMM-apparaten.
+    - Producten met verbruik per klant (bijv. SIEM, archief) = verbruik x tarief; regels met een klantnaam (bijv. BCDR) = het bedrag zelf.
+    - Wat niet aan een klant toe te wijzen is = algemeen; eigen kosten (MSP Enablement, support) = intern."""
     prod: dict = {}
     for d in regels:
         if d.get('Data Type') != 'Invoice' or not d.get('Product Item'):
             continue
         p = prod.setdefault(d['Product Item'], {'item': d['Product Item'], 'category': d.get('Category') or '', 'qty': 0.0, 'total': 0.0,
-                                                'billing': set(), 'renewal': ''})
+                                                'billing': set(), 'renewal': '', 'org': ''})
         p['qty'] += _getal_tekst(d.get('Billed Quantity'))
         p['total'] += _getal_tekst(d.get('Total (Pre-Tax)') or d.get('Monthly Fee'))
         if d.get('Billing Frequency'):
             p['billing'].add(d['Billing Frequency'])
+        if d.get('Organization (Client) Name'):
+            p['org'] = d['Organization (Client) Name']
         p['renewal'] = max(p['renewal'], d.get('Commitment Renewal Date') or '')
     for p in prod.values():
-        p['rate'] = round(p['total'] / p['qty'], 4) if p['qty'] else 0.0
         p['billing'] = ', '.join(sorted(p['billing']))
-        p['internal'] = bool(INTERN.search(p['category']))
-        p['usage'] = 'ONE-TIME' in p['billing'] and 'MONTHLY' not in p['billing']   # verbruik (bijv. opslag per GB)
+        p['rate'] = round(p['total'] / p['qty'], 4) if p['qty'] else 0.0
         p['qty'], p['total'] = round(p['qty'], 2), round(p['total'], 2)
-    # gemiddeld tarief per categorie (maandelijkse, betaalde regels)
-    per_cat: dict = {}
+        p['soort'] = _soort(p['item'], p['category'], p['billing'])
+    pool = {s: {'seats': 0.0, 'total': 0.0} for s in ('user', 'endpoint')}
     for p in prod.values():
-        if not p['usage'] and p['total'] > 0:
-            c = per_cat.setdefault(p['category'], [0.0, 0.0])
-            c[0] += p['total']
-            c[1] += p['qty']
+        if p['soort'] in pool:
+            pool[p['soort']]['seats'] += p['qty']
+            pool[p['soort']]['total'] += p['total']
+    for v in pool.values():
+        v['rate'] = round(v['total'] / v['seats'], 4) if v['seats'] else 0.0
+        v['seats'], v['total'] = round(v['seats']), round(v['total'], 2)
     klanten: dict = {}
+    per_klant_product: set = set()
+
+    def klant(org):
+        return klanten.setdefault(org, {'org': org, 'users': 0, 'endpointUsage': 0, 'items': []})
     for d in regels:
         org = d.get('Organization (Client) Name') or ''
-        if d.get('Data Type') != 'Usage' or not org:
-            continue
         n = _getal_tekst(d.get('License Usage'))
-        if not n:
+        if d.get('Data Type') != 'Usage' or not org or not n:
             continue
-        item = d.get('Product Item') or ''
-        p = prod.get(item)
-        if p and p['rate'] > 0:   # eigen tarief van dit product
-            tarief = p['rate']
-        else:
-            c = per_cat.get(d.get('Category') or '')
-            tarief = round(c[0] / c[1], 4) if c and c[1] else (p['rate'] if p else 0.0)
-        k = klanten.setdefault(org, {'org': org, 'total': 0.0, 'items': {}})
-        x = k['items'].setdefault(item, {'item': item, 'category': d.get('Category') or '', 'usage': 0.0, 'rate': tarief})
-        x['usage'] += n
-    for d in regels:   # factuurregels die al aan een klant gekoppeld zijn (bijv. een BCDR-toestel): het bedrag zelf
-        org = d.get('Organization (Client) Name') or ''
-        if d.get('Data Type') != 'Invoice' or not org or not d.get('Product Item'):
-            continue
-        k = klanten.setdefault(org, {'org': org, 'total': 0.0, 'items': {}})
-        x = k['items'].setdefault(d['Product Item'] + ' ', {'item': d['Product Item'], 'category': d.get('Category') or '', 'usage': 0.0, 'rate': 0.0, 'fixed': 0.0})
-        x['usage'] += _getal_tekst(d.get('Billed Quantity'))
-        x['fixed'] = x.get('fixed', 0.0) + _getal_tekst(d.get('Total (Pre-Tax)'))
-        x['rate'] = round(x['fixed'] / x['usage'], 4) if x['usage'] else 0.0
+        item, cat = d.get('Product Item') or '', d.get('Category') or ''
+        eigen = prod.get(item)
+        if eigen and eigen['rate'] > 0 and eigen['soort'] not in ('user', 'endpoint'):   # product met eigen tarief (SIEM, archief)
+            klant(org)['items'].append({'item': item, 'qty': n, 'rate': eigen['rate'], 'amount': round(n * eigen['rate'], 2)})
+            per_klant_product.add(item)
+        elif re.search(r'kaseya 365 user', cat, re.I):
+            klant(org)['users'] += int(n)
+        elif re.search(r'kaseya 365 endpoint', cat, re.I):
+            klant(org)['endpointUsage'] += int(n)
+    for p in prod.values():   # regels die al aan een klant hangen (bijv. een BCDR-toestel)
+        if p['org'] and p['soort'] != 'intern':
+            klant(p['org'])['items'].append({'item': p['item'], 'qty': p['qty'], 'rate': p['rate'], 'amount': p['total']})
+            p['soort'] = 'klant'
+    for p in prod.values():
+        if p['soort'] in ('overig', 'verbruik'):
+            p['soort'] = 'perklant' if p['item'] in per_klant_product else 'algemeen'
+    used = sum(k['users'] for k in klanten.values())
+    pool['user'].update(used=used, unused=max(0, pool['user']['seats'] - used))
     for k in klanten.values():
-        for x in k['items'].values():
-            x['amount'] = round(x['fixed'], 2) if x.get('fixed') else round(x['usage'] * x['rate'], 2)
-        k['items'] = sorted(k['items'].values(), key=lambda x: -x['amount'])
-        k['total'] = round(sum(x['amount'] for x in k['items']), 2)
+        k['direct'] = round(sum(x['amount'] for x in k['items']), 2)
+        k['userCost'] = round(k['users'] * pool['user']['rate'], 2)
     eerste = next((d for d in regels if d.get('Invoice Number')), {})
-    lijst = sorted(prod.values(), key=lambda p: (p['internal'], -p['total']))
-    return {'invoice': eerste.get('Invoice Number') or '', 'date': eerste.get('Date') or '', 'period': f"{eerste.get('Service Period Start Date') or ''} - {eerste.get('Service Period End Date') or ''}",
-            'total': round(sum(p['total'] for p in lijst), 2), 'internal': round(sum(p['total'] for p in lijst if p['internal']), 2),
-            'products': lijst, 'customers': sorted(klanten.values(), key=lambda k: -k['total'])}
+    lijst = sorted(prod.values(), key=lambda p: (p['soort'] == 'intern', -p['total']))
+    return {'invoice': eerste.get('Invoice Number') or '', 'date': eerste.get('Date') or '',
+            'period': f"{eerste.get('Service Period Start Date') or ''} - {eerste.get('Service Period End Date') or ''}",
+            'total': round(sum(p['total'] for p in lijst), 2), 'internal': round(sum(p['total'] for p in lijst if p['soort'] == 'intern'), 2),
+            'general': round(sum(p['total'] for p in lijst if p['soort'] == 'algemeen'), 2),
+            'user': pool['user'], 'endpoint': pool['endpoint'], 'products': lijst,
+            'customers': sorted(klanten.values(), key=lambda k: -(k['userCost'] + k['direct']))}
+
+
+def factuur() -> dict | None:
+    """Laatst ingelezen Kaseya-factuur (samenvatting), of None."""
+    w = GEDEELD.lees_raw('kaseya-factuur', 120)
+    try:
+        d = json.loads(w) if w else None
+    except ValueError:
+        return None
+    return d if d and d.get('user') else None   # oude vorm (van voor v2.95) telt niet
+
+
+def inkoop_van(sam: dict, bron: str):
+    """Inkoopprijs per eenheid volgens de factuur: '@user' / '@endpoint' (gemiddeld tarief van de plaatsen) of een productnaam."""
+    if bron in ('@user', '@endpoint'):
+        return (sam.get(bron[1:]) or {}).get('rate') or None
+    p = next((x for x in sam.get('products') or [] if x['item'] == bron), None)
+    return p['rate'] if p else None
+
+
+def inkoop_bijwerken(sam: dict) -> tuple[list, list]:
+    """Inkoop van losse Kaseya-diensten die aan een factuurregel gekoppeld zijn (ook unitCost van de Autotask-dienst)."""
+    from . import h_autotask as A
+    fouten, bijgewerkt, at = [], [], None
+    st = _stand(True)
+    for p in LOS:
+        r = st.get(p['key']) or {}
+        prijs = inkoop_van(sam, r['invoiceItem']) if r.get('invoiceItem') else None
+        if prijs is None:
+            continue
+        r['cost'] = round(prijs, 4)
+        st[p['key']] = r
+        bijgewerkt.append(p['name'])
+        if r.get('serviceId'):
+            try:
+                at = at or A._at()
+                at.req('PATCH', 'Services', {'id': int(r['serviceId']), 'unitCost': r['cost']})
+            except ApiFout as e:
+                fouten.append(f"{p['name']}: {str(e)[:100]}")
+    if bijgewerkt:
+        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+    return bijgewerkt, fouten
 
 
 @api('ks.factuur')
 def ks_factuur(c: Ctx, b: dict) -> dict:
-    """{name, data (tekst van het .xls-bestand)}: Kaseya-factuur inlezen (directie). Werkt de productenlijst en inkoopprijzen bij
-    (ook de Autotask-diensten 'Kaseya - naam') en bewaart de samenvatting met de kosten per klant."""
-    from . import h_autotask as A
+    """{name, data (tekst van het .xls-bestand)}: Kaseya-factuur inlezen (directie). Bewaart de samenvatting (gedeeld 'kaseya-factuur')
+    en werkt de inkoop bij van losse Kaseya-diensten die aan een factuurregel gekoppeld zijn."""
+    from datetime import datetime
     _zet_auth(c)
     if not is_directie(c.staat):
         raise ApiFout('De Kaseya-factuur inlezen doet de directie.')
     sam = factuur_samenvatting(factuur_regels(str(b.get('data') or '')))
     if not sam['products']:
         raise ApiFout('Geen factuurregels gevonden in dit bestand.')
+    sam.update(file=str(b.get('name') or '')[:120], readAt=datetime.now().strftime('%d-%m-%Y %H:%M'))
     with _lock:
-        oud = producten(True)
-        handmatig = [p for p in oud if not p.get('suggested')]
-        per_naam = {}
-        for p in handmatig:
-            for n in [p['name']] + list(p.get('invoiceItems') or []):
-                per_naam[n.lower()] = p
-        nieuw, bijgewerkt, toegevoegd = [], 0, 0
-        gezien = set()
-        for x in sam['products']:
-            if x['internal'] or x['usage']:
-                continue
-            p = per_naam.get(x['item'].lower())
-            if p is None:
-                p = {'id': uuid.uuid4().hex[:8], 'name': x['item'][:100], 'unit': _eenheid(x['item'], x['category']), 'includes': x['category'],
-                     'packages': ['none', 'extra', 'extraPlus'] if x['item'].strip().lower() == 'kaseya 365 user' else [], 'price': None, 'serviceId': None}
-                toegevoegd += 1
-            else:
-                bijgewerkt += 1
-            p.update(cost=round(x['rate'], 4), category=x['category'], invoiceQty=x['qty'], invoiceTotal=x['total'], billing=x['billing'], renewal=x['renewal'],
-                     invoiceItems=sorted(set(p.get('invoiceItems') or []) | {x['item']}), onInvoice=True)
-            if id(p) not in gezien:
-                gezien.add(id(p))
-                nieuw.append(p)
-        for p in handmatig:   # niet op deze factuur: blijven staan (bijv. los verkocht), gemarkeerd
-            if id(p) not in gezien:
-                nieuw.append({**p, 'onInvoice': False})
-        GEDEELD.schrijf_raw('kaseya-producten', json.dumps(nieuw, separators=(',', ':')))
-        GEDEELD.schrijf_raw('kaseya-factuur', json.dumps({**sam, 'file': str(b.get('name') or '')[:120]}, separators=(',', ':')))
-    fouten = []
-    try:   # inkoopprijs in de bestaande Autotask-diensten
-        at = A._at()
-        for p in nieuw:
-            if p.get('serviceId') and p.get('onInvoice'):
-                try:
-                    at.req('PATCH', 'Services', {'id': int(p['serviceId']), 'unitCost': p['cost']})
-                except ApiFout as e:
-                    fouten.append(f"{p['name']}: {str(e)[:100]}")
-    except ApiFout as e:
-        fouten.append(str(e)[:120])
-    c.L(f"Kaseya-factuur {sam['invoice']} ingelezen: {bijgewerkt} product(en) bijgewerkt, {toegevoegd} nieuw; {len(sam['customers'])} klant(en) met verbruik.")
-    return {'updated': bijgewerkt, 'added': toegevoegd, 'summary': sam, 'errors': fouten}
+        GEDEELD.schrijf_raw('kaseya-factuur', json.dumps(sam, separators=(',', ':')))
+        bijgewerkt, fouten = inkoop_bijwerken(sam)
+    c.L(f"Kaseya-factuur {sam['invoice']} ingelezen ({len(sam['customers'])} klant(en) met verbruik)"
+        + (f"; inkoop bijgewerkt: {', '.join(bijgewerkt)}" if bijgewerkt else '') + '.')
+    return {'summary': sam, 'updated': bijgewerkt, 'errors': fouten}
 
 
-_BEDRIJVEN: dict = {}
-
-
-@api('ks.klanten')
-def ks_klanten(c: Ctx, b: dict) -> dict:
-    """Kosten per klant uit de laatst ingelezen Kaseya-factuur, met het Autotask-bedrijf (op naam)."""
-    import time as _t
-    from . import h_autotask as A
-    from .h_rmm import zelfde_naam
+@api('ks.factuur.lees')
+def ks_factuur_lees(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    w = GEDEELD.lees_raw('kaseya-factuur', 120)
-    sam = json.loads(w) if w else None
-    if not sam:
-        return {'summary': None}
-    if not (_BEDRIJVEN.get('at') and _t.time() - _BEDRIJVEN['at'] < 3600):
-        try:
-            _BEDRIJVEN.update(at=_t.time(), lijst=A._at().query('Companies', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'companyName'], 5000, 5000))
-        except ApiFout:
-            _BEDRIJVEN.update(at=_t.time(), lijst=[])
-    bedr = _BEDRIJVEN['lijst']
-    for k in sam['customers']:
-        m = [x for x in bedr if (x.get('companyName') or '').lower() == k['org'].lower()] or [x for x in bedr if zelfde_naam(k['org'], x.get('companyName') or '')]
-        k['company'] = {'id': m[0]['id'], 'name': m[0].get('companyName') or ''} if len(m) == 1 else None
-    return {'summary': sam, 'canEdit': is_directie(c.staat)}
+    st = _stand()
+    return {'summary': factuur(), 'canEdit': is_directie(c.staat),
+            'links': {p['key']: (st.get(p['key']) or {}).get('invoiceItem') or '' for p in LOS}}
+
+
+@api('ks.factuur.koppel')
+def ks_factuur_koppel(c: Ctx, b: dict) -> dict:
+    """{links: {losKey: factuurregel | '@user' | '@endpoint' | ''}}: van welke factuurregel de inkoop van een losse dienst komt (directie).
+    Daarna direct bijwerken met de laatst ingelezen factuur."""
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Dit doet de directie.')
+    with _lock:
+        st = _stand(True)
+        for p in LOS:
+            if p['key'] in (b.get('links') or {}):
+                st.setdefault(p['key'], {})['invoiceItem'] = str(b['links'][p['key']] or '')[:200]
+        GEDEELD.schrijf_raw('kaseya-los', json.dumps(st, separators=(',', ':')))
+        sam = factuur()
+        bijgewerkt, fouten = inkoop_bijwerken(sam) if sam else ([], [])
+    c.L('Inkoop van losse Kaseya-diensten gekoppeld aan de Kaseya-factuur.')
+    return {'updated': bijgewerkt, 'errors': fouten, 'products': producten()}

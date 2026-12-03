@@ -21,7 +21,7 @@ import TelefonieInstellingen from './Telefonie.jsx';
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (losse diensten)', Layers], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 export default function Instellingen({ klanten }) {
@@ -48,7 +48,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'backup' ? <BackupKoppelingen />
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                       : deel === 'edr' ? <EdrKoppeling />
-                      : deel === 'kaseya' ? <KaseyaProducten />
+                      : deel === 'kaseya' ? <><KaseyaProducten /><div style={{ height: 14 }} /><KaseyaKlanten /></>
                       : deel === 'telefonie' ? <TelefonieInstellingen />
                       : deel === 'pax8' ? <><Pax8Koppeling /><div style={{ height: 14 }} /><Pax8Diensten /></>
                         : <><DmarcKoppeling /><div style={{ height: 14 }} /><InkyKoppeling /></>}

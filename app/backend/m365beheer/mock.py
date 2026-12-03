@@ -3811,3 +3811,50 @@ _HLV._ophalen = _lv_ophalen
 _HLV._doelcontract = lambda at, company, klant, keuze, regels: (regels.append(f"(testmodus) contractkeuze {keuze}"), 800 + company % 100)[1]
 import m365beheer.h_licenties as _HLC  # noqa: E402
 _HLC.contract_aanpassen = lambda at, cid, soort, item, qty, prijs_vast=None: 'aantal aangepast (testmodus)'
+
+
+# ---------- v2.95: contractcontrole en Kaseya-factuur (nagebootst; de echte berekening draait erop) ----------
+import m365beheer.h_kaseya as _HKS  # noqa: E402
+import m365beheer.h_kaseyacontrole as _HKC  # noqa: E402
+_RAW.setdefault('kaseya-los', _json.dumps({'rmm': {'cost': 1.83, 'price': 6.5, 'serviceId': 9001, 'invoiceItem': '@endpoint'},
+                                          'edr': {'cost': 2.1, 'price': 5.0, 'serviceId': 9002}}))
+
+
+def _kc_rij(soort, item, cat, qty, totaal='', org='', freq='MONTHLY'):
+    return {'Data Type': soort, 'Product Item': item, 'Category': cat, 'Billed Quantity': str(qty) if soort == 'Invoice' else '',
+            'License Usage': str(qty) if soort == 'Usage' else '', 'Total (Pre-Tax)': str(totaal), 'Billing Frequency': freq if soort == 'Invoice' else '',
+            'Organization (Client) Name': org, 'Invoice Number': 'TEST-001', 'Date': '04-NOV-2026', 'Service Period Start Date': '01-NOV-2026',
+            'Service Period End Date': '30-NOV-2026', 'Commitment Renewal Date': ''}
+
+
+_KC_SAM = _HKS.factuur_samenvatting([
+    _kc_rij('Invoice', 'Kaseya 365 User', 'Kaseya 365 User', 30, 79.2),
+    _kc_rij('Invoice', 'Kaseya 365 Endpoint Express', 'Kaseya 365 Endpoint', 25, 41.5),
+    _kc_rij('Invoice', 'Kaseya SIEM', 'Security', 10, 19.36),
+    _kc_rij('Invoice', 'vPenTest MSP Platform', 'Security', 1, 313.93),
+    _kc_rij('Invoice', 'MSP Success Pro', 'MSP Enablement', 1, 1300),
+    _kc_rij('Usage', 'Kaseya 365 User SaaS Protection License', 'Kaseya 365 User', 13, org='Bakkerij De Korenaar'),
+    _kc_rij('Usage', 'Kaseya 365 User SaaS Protection License', 'Kaseya 365 User', 6, org='Advocatenkantoor De Wit'),
+    _kc_rij('Usage', 'Kaseya 365 User SaaS Protection License', 'Kaseya 365 User', 4, org='Installatiebedrijf Bos'),
+    _kc_rij('Usage', 'Kaseya 365 User SaaS Protection License', 'Kaseya 365 User', 3, org='Oud Klantje (testmodus)'),
+    _kc_rij('Usage', 'Kaseya SIEM', 'Security', 8, org='Installatiebedrijf Bos'),
+])
+_KC_SAM.update(file='testfactuur.xls', readAt='03-12-2026 09:00')
+_kc_echt = _HKS.factuur
+_HKS.factuur = lambda: _kc_echt() or _KC_SAM
+
+
+def _kc_ophalen():
+    def r(cid, kid, naam, soort, item, iid, units, prijs, kind='full'):
+        return {'companyId': cid, 'contractId': kid, 'contract': naam, 'contractKind': kind, 'kind': soort, 'itemId': iid, 'name': item, 'units': units, 'price': prijs}
+    return {'lines': [r(101, 801, 'Full Service - Bakkerij De Korenaar', 'bundle', 'Extra Veilig', 501, 10, 32.5),
+                      r(101, 801, 'Full Service - Bakkerij De Korenaar', 'service', 'Microsoft 365 Business Premium (maand-jaar)', 7001, 10, 22.6),
+                      r(102, 810, 'Diensten - Advocatenkantoor De Wit', 'service', 'Datto RMM - losse agent', 9001, 5, 6.5),
+                      r(103, 812, 'Full Service - Installatiebedrijf Bos', 'bundle', 'Basis', 500, 4, 19.0)],
+            'companies': {101: 'Bakkerij De Korenaar B.V.', 102: 'Advocatenkantoor De Wit', 103: 'Installatiebedrijf Bos', 104: 'Tandartspraktijk Smit', 0: 'Justdata'},
+            'rmm': {'sites': [{'name': 'Bakkerij De Korenaar', 'companyId': 101, 'devices': 12}, {'name': 'Advocatenkantoor De Wit', 'companyId': None, 'devices': 7},
+                              {'name': 'Installatiebedrijf Bos', 'companyId': 103, 'devices': 4}, {'name': 'Tandartspraktijk Smit', 'companyId': 104, 'devices': 3}]},
+            'edr': {}, 'pax8': {'customers': [{'name': 'Bakkerij De Korenaar', 'companyId': 101, 'mailboxes': 11}]}}
+
+
+_HKC._ophalen = _kc_ophalen

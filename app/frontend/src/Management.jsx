@@ -1,11 +1,12 @@
 // Management (alleen directie): organisatiebrede inzichten en per klant een kwartaalrapportage in gewone taal.
 // Eigen uitstraling (hero + grafieken uit Grafiek.jsx); export naar PDF (organisatie of klant) en CSV.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
+import { AlertTriangle, BarChart3, Scale, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
   RefreshCw, Search, Ticket, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import MgApparaten from './MgApparaten.jsx';
 import LicentieVergelijk from './LicentieVergelijk.jsx';
+import ContractControle from './ContractControle.jsx';
 import { toast } from './overlays.jsx';
 import { Btn, Loading, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, PALET, Spark, Staven, nl } from './Grafiek.jsx';
@@ -61,6 +62,7 @@ const Tabs = ({ tab, setTab }) => (
     <button type="button" className={tab === 'klant' ? 'aan' : ''} onClick={() => setTab('klant')}><Building2 size={15} />Klantrapportage</button>
     <button type="button" className={tab === 'apparaten' ? 'aan' : ''} onClick={() => setTab('apparaten')}><MonitorSmartphone size={15} />Apparaten</button>
     <button type="button" className={tab === 'licenties' ? 'aan' : ''} onClick={() => setTab('licenties')}><KeyRound size={15} />Licenties</button>
+    <button type="button" className={tab === 'contract' ? 'aan' : ''} onClick={() => setTab('contract')}><Scale size={15} />Contractcontrole</button>
   </div>);
 
 export default function Management({ klanten }) {
@@ -68,7 +70,7 @@ export default function Management({ klanten }) {
   const setTab = (t) => { setTabState(t); zet('mg.tab', t); };
   return (
     <div className="mg">
-      {tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
+      {tab === 'contract' ? <ContractControle tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
     </div>);
 }
 
