@@ -2,11 +2,11 @@
 // en tickets die lang wachten. Elke melding is aanklikbaar en springt naar het juiste onderdeel (en het juiste ticket).
 // Nieuwe meldingen geven ook een toast en een bureaubladmelding. Gezien = onthouden in localStorage.
 import { useEffect, useRef, useState } from 'react';
-import { BellRing, CalendarClock, Check, Hourglass, KeyRound, ListTodo, MessageSquareReply, Package, Ticket, X } from 'lucide-react';
+import { BellRing, CalendarClock, Check, Hourglass, KeyRound, ListTodo, MessageSquareReply, Package, ShieldAlert, Ticket, X } from 'lucide-react';
 import { api, rust } from './api.js';
 import { toast } from './overlays.jsx';
 
-const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass };
+const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass, soc: ShieldAlert };
 // Gelezen meldingen staan in de app zelf (meld.gezien, lokaal bestand per gebruiker): localStorage is na een herstart leeg,
 // omdat de app elke keer op een andere poort draait.
 let _gezien = new Set();

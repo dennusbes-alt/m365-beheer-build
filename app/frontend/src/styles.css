@@ -1871,3 +1871,29 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .lb-bericht { white-space: pre-wrap; overflow-wrap: anywhere; font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; line-height: 1.45; background: #f4f8fb; border: 1px solid #e3ebf1; border-radius: 8px; padding: 10px; margin: 4px 0 10px; max-height: 45vh; overflow: auto; color: #24323d }
 .lb-voet-r { margin-left: auto; display: inline-flex; gap: 8px; align-items: center }
 .lb-zoek { width: 230px }
+
+/* ---------- Kaseya SIEM en SaaS Alerts (v2.97) ---------- */
+.siem-soc-balk { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 0 0 10px; border-radius: 12px; background: #eef4ff; border: 1px solid #b7c9f2; color: #1d3d8f; cursor: pointer }
+.siem-soc-balk span { flex: 1; font-size: 13px }
+.siem-soc-balk:hover { border-color: #1d3d8f }
+.siem-wie { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin: 10px 0; border-radius: 10px; font-size: 13px }
+.siem-wie > div { display: grid; gap: 2px }
+.siem-wie.zelf { background: var(--orl); border: 1px solid #f0c674; color: #6b4300 }
+.siem-wie.soc { background: #eef4ff; border: 1px solid #b7c9f2; color: #1d3d8f }
+.siem-wie svg { flex: none; margin-top: 2px }
+.siem-uitleg { display: grid; gap: 10px }
+.siem-uitleg label { display: block; font-size: 12px; font-weight: 800; color: var(--hd); text-transform: uppercase; letter-spacing: .03em }
+.siem-uitleg p { margin: 2px 0 0; font-size: 13.5px }
+.siem-keuze { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px }
+.siem-keuze button { display: grid; gap: 2px; text-align: left; padding: 9px 11px; border: 1px solid var(--bd); border-radius: 10px; background: #fff; cursor: pointer }
+.siem-keuze button span { font-size: 12px; color: var(--mu) }
+.siem-keuze button.on { border-color: var(--hd); background: var(--acl) }
+.siem-stappen { margin: 6px 0 10px 18px; padding: 0; font-size: 13.5px }
+.siem-stappen li { margin: 3px 0 }
+.siem-waar { background: var(--acl); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px }
+.siem-waar ol { margin: 6px 0 0 18px; padding: 0 }
+.siem-fortify-uitleg { padding: 12px 14px }
+.siem-fortify-balk { border-color: #b7c9f2; background: #f6f9ff; margin: 10px 0 }
+.siem-fortify-balk .siem-fortify-uitleg { background: transparent; box-shadow: none; border: 0; padding: 8px 0 0 }
+.siem-actie { background: var(--orl); border-radius: 8px; padding: 8px 10px }
+tr.gedimd td { opacity: .55 }

@@ -25,11 +25,11 @@ import { TicketBalk } from './Autotask.jsx';
 const START_IMPORTS = {
   servicedesk: () => import('./Servicedesk.jsx'), bedrijven: () => import('./Bedrijven.jsx'), projecten: () => import('./Projecten.jsx'),
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
-  dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
+  dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), siem: () => import('./Siem.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
   facturatie: () => import('./Facturatie.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'),
 };
-const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Sales, Management, Facturatie, Instellingen, Declaraties] =
-  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties'].map((k) => lazy(START_IMPORTS[k]));
+const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, Sales, Management, Facturatie, Instellingen, Declaraties] =
+  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
   const doe = () => { Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf(); };
@@ -500,6 +500,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const naarMelding = (x) => {
     setFase('klanten');
     if (x.go === 'voorraad' && !x.ticketId) { setEerste('voorraad'); return; }
+    if (x.go === 'siem') { setEerste('siem'); return; }
     const tab = x.go === 'licenties' || x.go === 'todo' || x.go === 'timesheet' ? x.go : x.go === 'tijdgoedkeuring' ? 'tijd' : 'mijn';
     zetTab('servicedesk', tab); try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ }
     if (x.requestId) doorgeven.licentie = x.requestId;
@@ -530,7 +531,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
+  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, siem: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
@@ -568,7 +569,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             <GroepTabs value={eerste} onChange={setEerste} naast={(k) => `start:${k}`} groepen={alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
               ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
               ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
-              ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert]] : []],
+              ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM', ShieldHalf]] : []],
               ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
               ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
             ]} />
@@ -583,6 +584,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'backup' && justdata ? <Backup />
             : eerste === 'dmarc' && justdata ? <Dmarc />
       : eerste === 'edr' && justdata ? <Edr />
+      : eerste === 'siem' && justdata ? <Siem />
             : eerste === 'management' && justdata && directie ? <Management klanten={klanten} />
             : eerste === 'facturatie' && justdata && billing ? <Facturatie />
             : eerste === 'documentatie' && justdata ? <Documentatie />

@@ -3891,3 +3891,71 @@ def _evt_doe(v, o, sec):
 _HVK._v = lambda c, b: ({}, {})
 _HVK._doe = _evt_doe
 _HVK._verslag = lambda v, t: None
+
+
+# ---------- v2.97: Kaseya SIEM en SaaS Alerts (nagebootst) ----------
+from datetime import datetime as _sdt, timedelta as _std, timezone as _stz  # noqa: E402
+from . import h_siem as _HS  # noqa: E402
+_HS._koppeling = lambda: {'ksiem': {'apiKey': 'k' * 30, 'portal': 'https://manage.kaseyasiem.com', 'rcKey': 'r' * 30, 'rcRegion': 'eu', 'p': 'ksiem'},
+                          'saas': {'apiKey': 's' * 30, 'portal': 'https://manage.saasalerts.com', 'p': 'saas'}}
+
+
+def _st(uren):
+    return (_sdt.now(_stz.utc) - _std(hours=uren)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+
+def _sev(i, p, soort, oms, ernst, uren, klant, kid, user='', ip='', land='', stad='', extra=''):
+    return {'id': f'{p}-{i}', 'eventType': soort, 'jointDesc': oms, 'jointDescAdditional': extra, 'alertStatus': ernst, 'time': _st(uren),
+            'user': {'name': user}, 'ip': ip, 'location': {'country': land, 'city': stad}, 'customer': {'id': kid, 'name': klant}, 'product': {'type': 'Microsoft 365'}}
+
+
+_SIEM_EV = {
+    'ksiem': [
+        _sev(1, 'ksiem', 'login.success.outside.own.location', 'Login outside approved location', 'critical', 2, 'Bakkerij De Korenaar', 'k1', 'anna.devries@bakkerij.test', '83.44.12.9', 'Spain', 'Malaga'),
+        _sev(2, 'ksiem', 'login.success.outside.own.location', 'Login outside approved location', 'critical', 26, 'Bakkerij De Korenaar', 'k1', 'anna.devries@bakkerij.test', '83.44.12.9', 'Spain', 'Malaga'),
+        _sev(3, 'ksiem', 'inbox.rule.forward', 'Inbox rule created that forwards mail externally', 'critical', 5, 'Incassobureau Noord', 'k2', 'pieter@incasso-noord.nl', '185.220.101.4', 'Russia', 'Moscow',
+             'Rule "." forwards to external address'),
+        _sev(4, 'ksiem', 'login.failure.3', 'Multiple failed logins', 'medium', 9, 'Incassobureau Noord', 'k2', 'info@incasso-noord.nl', '45.9.20.11', 'Netherlands', 'Amsterdam'),
+        _sev(5, 'ksiem', 'oauth.granted.permission', 'User granted OAuth permission to an application', 'medium', 30, 'Bakkerij De Korenaar', 'k1', 'jan@bakkerij.test'),
+    ],
+    'saas': [
+        _sev(1, 'saas', 'file.sharing.external', 'File shared externally', 'medium', 3, 'Tandartspraktijk Smit', 's1', 'balie@smit-tandarts.nl', extra='Patientenlijst.xlsx gedeeld met gmail.com'),
+        _sev(2, 'saas', 'multiple.login.diff.ip', 'Logins from different IP addresses', 'critical', 7, 'Tandartspraktijk Smit', 's1', 'dr.smit@smit-tandarts.nl', '102.89.3.1', 'Nigeria', 'Lagos'),
+        _sev(3, 'saas', 'new.device', 'New device detected', 'medium', 50, 'Tandartspraktijk Smit', 's1', 'assistent@smit-tandarts.nl', '77.162.4.20', 'Netherlands', 'Utrecht'),
+    ]}
+_SIEM_KL = {'ksiem': [{'id': 'k1', 'name': 'Bakkerij De Korenaar', 'domains': ['bakkerij.test']}, {'id': 'k2', 'name': 'Incassobureau Noord', 'domains': ['incasso-noord.nl']}],
+            'saas': [{'id': 's1', 'name': 'Tandartspraktijk Smit', 'domains': ['smit-tandarts.nl']}, {'id': 's2', 'name': 'Fietsenmaker Onbekend', 'domains': []}]}
+_SIEM_INC = [
+    {'id': 901, 'title': 'Suspicious inbox forwarding rule - pieter@incasso-noord.nl', 'status': 'open', 'createdAt': _st(4), 'accountName': 'Incassobureau Noord',
+     'description': 'De SOC zag dat pieter@incasso-noord.nl na een aanmelding vanuit Rusland een regel maakte die alle mail doorstuurt naar een extern adres. Dit wijst op een overgenomen account.',
+     'remediation': '1. Reset het wachtwoord van pieter@incasso-noord.nl.\n2. Trek alle sessies in.\n3. Verwijder de doorstuurregel.\n4. Controleer de MFA-methodes.', 'eventCount': 3},
+    {'id': 880, 'title': 'Brute force attempt blocked', 'status': 'resolved', 'createdAt': _st(80), 'resolvedAt': _st(70), 'accountName': 'Bakkerij De Korenaar',
+     'description': 'Veel mislukte aanmeldingen vanaf een bekend kwaadaardig IP; geblokkeerd door voorwaardelijke toegang.', 'remediation': 'Geen actie nodig.', 'eventCount': 40},
+]
+
+
+def _nep_siem(sl, pad, params=None, methode='GET', body=None, timeout=60):
+    p = sl.get('p', 'ksiem')
+    if pad == '/customers':
+        return _SIEM_KL[p]
+    if pad == '/reports/events':
+        e = (params or {}).get('alertStatus')
+        return [x for x in _SIEM_EV[p] if not e or x['alertStatus'] == e]
+    raise ApiFout(f'(testmodus) SIEM kent {pad} niet', 404)
+
+
+def _nep_rc(sl, pad, params=None, timeout=60):
+    if pad == '/account':
+        return {'name': 'Justdata (testmodus)'}
+    if pad == '/incidents':
+        return {'data': [i for i in _SIEM_INC if i['status'] == (params or {}).get('status', 'open')]}
+    raise ApiFout(f'(testmodus) RocketCyber kent {pad} niet', 404)
+
+
+_HS._req = _nep_siem
+_HS._rc = _nep_rc
+_HS._tenant_info = lambda c: (str(c.tid or '').lower(), next((k['name'] for k in KLANTEN if k['id'] == c.tid), ''),
+                              [next((k['domain'] for k in KLANTEN if k['id'] == c.tid), '')])
+from . import h_meldingen as _HME  # noqa: E402
+_meld_oud = API['meld.lijst']
+API['meld.lijst'] = lambda c, b: {**_meld_oud(c, b), 'items': _HME._soc() + _meld_oud(c, b)['items']}

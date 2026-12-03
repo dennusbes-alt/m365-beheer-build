@@ -175,6 +175,13 @@ def _tijd(ik: dict) -> list[dict]:
     return uit
 
 
+def _soc() -> list[dict]:
+    """Open SOC-meldingen van Kaseya SIEM die nog niet zijn afgehandeld: de SOC verwacht mogelijk actie van ons."""
+    from .h_siem import soc_open_kort
+    return [{'id': f"soc-{i['key']}", 'kind': 'soc', 'title': f"SOC-melding: {i['title']}", 'text': f"{i['customer'] or 'onbekende klant'} · bekijk wat de SOC vond en vraagt",
+             'at': i['timeText'][-5:] if i.get('timeText') else '', 'go': 'siem', 'urgent': True} for i in soc_open_kort()[:10]]
+
+
 @api('meld.lijst')
 def meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
@@ -211,8 +218,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
         delen = [ex.submit(veilig, todos), ex.submit(veilig, _servicecalls, at, ik), ex.submit(veilig, _reacties, at, ik, klaar),
                  ex.submit(veilig, _toegewezen, at, ik, klaar)]
         items = [x for f in delen for x in f.result()]
-    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik)
-    volgorde = {'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik) + veilig(_soc)
+    volgorde = {'soc': 0, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)
