@@ -188,7 +188,7 @@ function HoeOplossen({ t }) {
     setA('laden');
     try { setA(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh, functions: functiesVoorAi() }, { quiet: true })); } catch (e) { if (!stil) toast(e.message, 'e'); setA(null); }
   };
-  // Oplossingen direct aanbieden (voor iedereen) als de AI werkt: het advies wordt per ticket een uur onthouden, dus opnieuw openen kost niets
+  // Oplossingen direct aanbieden (voor iedereen) als de AI werkt: het advies wordt per ticket 30 dagen bewaard (ook na herstarten), dus opnieuw openen kost niets
   useEffect(() => {
     let weg = false;
     if (!t?.id || ['afgerond', 'complete'].includes(String(t.statusKind || '').toLowerCase())) return undefined;

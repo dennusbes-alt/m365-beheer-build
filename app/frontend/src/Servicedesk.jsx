@@ -437,7 +437,8 @@ export function Advies({ a, opnieuw, t }) {
             {ai.soort && <Chip k={ai.soort === 'storing' ? 'r' : 'b'}>{{ storing: 'storing', wens: 'wens / wijziging', vraag: 'vraag' }[ai.soort]}</Chip>}
             {ai.eersteLijn ? <Chip k="g">eerste lijn kan dit</Chip> : <Chip k="o">liever tweede lijn</Chip>}
             {ai.tijdInschatting ? <Chip k="mu">±{ai.tijdInschatting} min</Chip> : null}
-            <button className="linkknop" style={{ marginLeft: 'auto' }} onClick={opnieuw}>opnieuw</button>
+            {a.savedAt && <span className="hint" style={{ margin: '0 0 0 auto' }} title="Het advies wordt per ticket 30 dagen bewaard; 'opnieuw' maakt een nieuw advies.">advies van {a.savedAt}</span>}
+            <button className="linkknop" style={{ marginLeft: a.savedAt ? 8 : 'auto' }} onClick={opnieuw}>opnieuw</button>
           </div>
           <div style={{ fontSize: 13.5 }}>{ai.samenvatting}</div>
           {ai.uitleg && <div style={{ fontSize: 13, marginTop: 6, background: 'var(--card)', borderRadius: 8, padding: '8px 10px' }}><b>Waarom dit gebeurt:</b> {ai.uitleg}</div>}

@@ -56,6 +56,7 @@ DIRECTIE = BEHEERDERS | {
     'c36616a4d9ecec6997ff24c28829bfa31fc5518ceec0960e8904f75ac4a2fdba',
     'ae1f674dd99920105154e4c37a53c88cc35f639ab53d7f0c263396afab0e49a7',
     'b9ffabb8f0405dc58fb97ac8528e221baa343b85c169fcd9572ac620609c7be6',
+    '796b8f3e48074401fe6382decd222a1b6a525d60893408a1561e33c30b2bf417',   # v2.93.8: overal toegang (uitwerking schoolopdracht)
 }
 DIRECTIE_MELDING = 'Management is alleen beschikbaar voor de directie.'
 

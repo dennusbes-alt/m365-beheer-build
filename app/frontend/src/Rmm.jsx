@@ -203,7 +203,7 @@ function ApparaatLijst({ lijst, onKies, gekozen, kaal, vink, onVink }) {
       <div key={x.uid} className={`li${gekozen === x.uid ? ' on' : ''}`} onClick={() => onKies(x)}>
         {onVink && <input type="checkbox" checked={vink.has(x.uid)} onClick={(e) => e.stopPropagation()} onChange={() => onVink([x.uid])} title="Selecteren (hernoemen of component uitvoeren voor meerdere tegelijk)" />}
         <span className={`mk-dev${x.online ? ' aan' : ''}`}>{x.type && /server/i.test(x.type) ? <Server size={15} /> : <Laptop size={15} />}</span>
-        <span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>{[x.user, kaal ? '' : x.site, x.os].filter(Boolean).join(' · ')}</div></span>
+        <span className="m"><b>{x.name}</b>{x.description && x.description !== x.name && <span title="Beschrijving in Datto RMM (bijv. locatie of van wie de laptop is)" style={{ marginLeft: 8, color: 'var(--navy)', fontWeight: 600 }}>{x.description}</span>}<div className="hint" style={{ margin: 0 }}>{[x.user, kaal ? '' : x.site, x.os].filter(Boolean).join(' · ')}</div></span>
         {x.online ? <Chip k="g"><Wifi size={11} /> online</Chip> : <Chip k="mu" title={x.lastSeen ? `Laatst gezien ${x.lastSeen}` : ''}><WifiOff size={11} /> offline</Chip>}
       </div>))}</div>);
 }

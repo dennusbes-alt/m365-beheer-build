@@ -1650,6 +1650,7 @@ def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000):
 
 
 _HADV._vraag = _adv_vraag
+_HADV.ADVIES_BESTAND = 'advies-cache-testmodus.json'   # nooit de echte advies-cache gebruiken
 _SD_STATUS = [{'value': 1, 'label': 'New', 'done': False}, {'value': 8, 'label': 'In Progress', 'done': False},
               {'value': 7, 'label': 'Waiting Customer', 'done': False}, {'value': 5, 'label': 'Complete', 'done': True}]
 API['sd.statussen'] = lambda c, b: {'statuses': _SD_STATUS, 'priorities': [{'value': 4, 'label': 'Critical'}, {'value': 1, 'label': 'High'}, {'value': 2, 'label': 'Medium'}, {'value': 3, 'label': 'Low'}], 'end': {'complete': 5, 'invoice': 12}}
@@ -2326,11 +2327,11 @@ _HSC._graph = _nep_graph
 from . import h_rmm as _HRMM  # noqa: E402
 _HRMM._sleutels = lambda: {'url': 'https://pinotage-api.centrastage.net', 'key': 'x', 'secret': 'y'}
 _NEP_DEV = [
-    {'uid': 'd-1', 'hostname': 'KOR-LT-001', 'lastLoggedInUser': 'KORENAAR\\anna.devries', 'siteName': 'Bakkerij De Korenaar B.V.', 'siteUid': 's-1', 'online': True,
+    {'uid': 'd-1', 'hostname': 'KOR-LT-001', 'description': 'Laptop Anna - verkoop', 'lastLoggedInUser': 'KORENAAR\\anna.devries', 'siteName': 'Bakkerij De Korenaar B.V.', 'siteUid': 's-1', 'online': True,
      'operatingSystem': 'Windows 11 Pro 24H2', 'intIpAddress': '192.168.1.21', 'extIpAddress': '203.0.113.10', 'lastSeen': 1795870000000,
      'deviceType': {'category': 'Laptop'}, 'antivirus': {'antivirusProduct': 'Datto EDR', 'antivirusStatus': 'RunningAndUpToDate'}, 'patchManagement': {'patchStatus': 'FullyPatched'},
      'portalUrl': 'https://pinotage.centrastage.net/csm/search?qs=uid%3Ad-1'},
-    {'uid': 'd-2', 'hostname': 'KOR-PC-RECEPTIE', 'lastLoggedInUser': 'KORENAAR\\receptie', 'siteName': 'Bakkerij De Korenaar B.V.', 'siteUid': 's-1', 'online': True,
+    {'uid': 'd-2', 'hostname': 'KOR-PC-RECEPTIE', 'description': 'Balie begane grond', 'lastLoggedInUser': 'KORENAAR\\receptie', 'siteName': 'Bakkerij De Korenaar B.V.', 'siteUid': 's-1', 'online': True,
      'operatingSystem': 'Windows 11 Pro 23H2', 'intIpAddress': '192.168.1.30', 'deviceType': {'category': 'Desktop'}, 'patchManagement': {'patchStatus': 'ApprovedPending'}},
     {'uid': 'd-3', 'hostname': 'BOS-LT-007', 'lastLoggedInUser': 'BOS\\jan.bos', 'siteName': 'Installatiebedrijf Bos', 'siteUid': 's-2', 'online': False,
      'operatingSystem': 'Windows 10 Pro 22H2', 'lastSeen': 1795600000000, 'deviceType': {'category': 'Laptop'}},

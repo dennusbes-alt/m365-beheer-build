@@ -299,17 +299,82 @@ ADVIES_SCHEMA = {
 
 @api('adv.ticket')
 def adv_ticket(c: Ctx, b: dict) -> dict:
-    """Advies voor één ticket: IT Glue + Microsoft Learn + (als ingesteld) AI-stappenplan. 1 uur bewaard per ticket."""
+    """Advies voor één ticket: IT Glue + Microsoft Learn + (als ingesteld) AI-stappenplan. Per ticket 30 dagen bewaard (ook op schijf)."""
     _zet_auth(c)
     tid, titel, tekst, klant = b.get('id'), str(b.get('title') or ''), str(b.get('description') or ''), str(b.get('company') or '')
     # functies van de app (uit functies.js, door de interface meegegeven): nummer | wat | waar, zodat de AI kan zeggen waar je het in de app doet
     functies = '\n'.join(f"{int(f.get('nr'))} | {str(f.get('l') or '')[:90]} | {str(f.get('w') or '')[:40]}" for f in (b.get('functions') or [])[:220]
                           if isinstance(f, dict) and str(f.get('nr', '')).isdigit())
     s = ('t2', tid, titel)
+    if not b.get('fresh'):
+        oud = _bewaard(s)
+        if oud:
+            return oud
+    # hetzelfde ticket tegelijk (lijst + ticketvenster) = één AI-vraag; de rest wacht en krijgt hetzelfde antwoord
+    with _lock:
+        slot = _BEZIG.setdefault(s, threading.Lock())
+    with slot:
+        if not b.get('fresh'):
+            oud = _bewaard(s)
+            if oud:
+                return oud
+        uit = _advies_maken(titel, tekst, klant, functies)
+        if uit.get('ai'):   # alleen een gelukt advies bewaren (anders volgende keer opnieuw proberen)
+            _bewaar(s, uit)
+        return uit
+
+
+# AI-advies per ticket: blijft hetzelfde zolang het onderwerp gelijk is. Bewaard in het geheugen en op deze computer
+# (advies-cache.json, 30 dagen, max. 400 tickets), zodat opnieuw openen (ook na herstarten) niet opnieuw de AI laat draaien.
+# 'Opnieuw' in de interface (fresh) maakt altijd een nieuw advies.
+ADVIES_BESTAND = 'advies-cache.json'
+_ADVIES_DAGEN = 30
+_BEZIG: dict = {}
+_SCHIJF: dict = {'geladen': False}
+
+
+def _sleutel_tekst(s: tuple) -> str:
+    return f'{s[1]}|{s[2]}'
+
+
+def _bewaard(s: tuple) -> dict | None:
     with _lock:
         item = _CACHE.get(s)
-    if item and not b.get('fresh') and time.time() - item[0] < 3600:
-        return item[1]
+        if not item and not _SCHIJF['geladen']:
+            from . import lokaal
+            _SCHIJF['data'] = lokaal.lees(ADVIES_BESTAND, {}) or {}
+            _SCHIJF['geladen'] = True
+        if not item:
+            x = (_SCHIJF.get('data') or {}).get(_sleutel_tekst(s))
+            if isinstance(x, dict) and isinstance(x.get('uit'), dict):
+                item = (float(x.get('at') or 0), x['uit'])
+                _CACHE[s] = item
+    if item and time.time() - item[0] < _ADVIES_DAGEN * 86400:
+        return {**item[1], 'savedAt': time.strftime('%d-%m %H:%M', time.localtime(item[0]))}
+    return None
+
+
+def _bewaar(s: tuple, uit: dict) -> None:
+    from . import lokaal
+    nu = time.time()
+    with _lock:
+        _CACHE[s] = (nu, uit)
+        if not _SCHIJF['geladen']:
+            _SCHIJF['data'] = lokaal.lees(ADVIES_BESTAND, {}) or {}
+            _SCHIJF['geladen'] = True
+        d = _SCHIJF['data']
+        d[_sleutel_tekst(s)] = {'at': nu, 'uit': uit}
+        grens = nu - _ADVIES_DAGEN * 86400
+        for k in [k for k, v in d.items() if float((v or {}).get('at') or 0) < grens]:
+            d.pop(k, None)
+        if len(d) > 400:
+            for k, _ in sorted(d.items(), key=lambda kv: kv[1].get('at') or 0)[:len(d) - 400]:
+                d.pop(k, None)
+        kopie = dict(d)
+    lokaal.schrijf(ADVIES_BESTAND, kopie)
+
+
+def _advies_maken(titel: str, tekst: str, klant: str, functies: str) -> dict:
     from .h_itglue import zoeken
     kennis = zoeken(f'{titel} {titel} {tekst}', klant, 3, 5.0, onderwerp=titel)
     uit = {'itglue': kennis, 'ai': None, 'aiAvailable': False}
@@ -338,8 +403,6 @@ def adv_ticket(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('AI-advies: %s', e)
             uit['aiAvailable'] = beschikbaar()
-    with _lock:
-        _CACHE[s] = (time.time(), uit)
     return uit
 
 
