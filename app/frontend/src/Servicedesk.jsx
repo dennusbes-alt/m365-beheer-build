@@ -31,6 +31,7 @@ import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
@@ -510,16 +511,16 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       <div style={{ marginTop: 8 }}><NiveauKeuze value={niveau} onChange={setNiveau} /></div>
       <BuitenContract value={buiten} onChange={setBuiten} />
       <label className="f">Wat heb je gedaan? <span className="hint" style={{ margin: 0, fontWeight: 400 }}>(optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie of de oplossing)</span></label>
-      <textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
-        placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus />
+      <><textarea rows={5} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)}
+        placeholder="Steekwoorden zijn genoeg, bijv.: outlook profiel opnieuw, ost weg, werkt weer" autoFocus /><Schrijfhulp tekst={tekst} soort={'tijd'} titel={t.title} onVervang={setTekst} /></>
       <div className="btns" style={{ marginTop: 6 }}>
         {aiAan && <Btn s icon={Lightbulb} disabled={ai || tekst.trim().length < 3} onClick={schrijf}>{ai ? 'Bezig...' : 'Netjes laten schrijven (AI)'}</Btn>}
       </div>
       <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={notitie} onChange={(e) => setNotitie(e.target.checked)} /><span>Ook als notitie op het ticket zetten</span></label>
       <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={informeer} onChange={(e) => { setInformeer(e.target.checked); if (e.target.checked && !bericht) setBericht(tekst); }} />
         <span>Contactpersoon van het ticket informeren (e-mail; komt ook als notitie op het ticket)</span></label>
-      {informeer && <textarea rows={4} style={{ width: '100%', marginTop: 4 }} value={bericht} onChange={(e) => setBericht(e.target.value)}
-        placeholder="Bericht aan de klant, bijv.: We hebben uw Outlook-profiel opnieuw ingesteld; Outlook start weer normaal op." />}
+      {informeer && <><textarea rows={4} style={{ width: '100%', marginTop: 4 }} value={bericht} onChange={(e) => setBericht(e.target.value)}
+        placeholder="Bericht aan de klant, bijv.: We hebben uw Outlook-profiel opnieuw ingesteld; Outlook start weer normaal op." /><Schrijfhulp tekst={bericht} soort={'klant'} titel={t.title} onVervang={setBericht} /></>}
       <label className="f">Status daarna (optioneel)</label>
       <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 'auto', minWidth: 240 }}>
         <option value="">Niet wijzigen ({t.status || 'huidig'})</option>
@@ -538,7 +539,7 @@ export function Notitie({ t, close }) {
     <>
       <h3>Notitie toevoegen · {t.number}</h3>
       <label className="f">Titel</label><input value={titel} onChange={(e) => setTitel(e.target.value)} style={{ width: '100%' }} />
-      <label className="f">Notitie</label><textarea rows={6} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)} autoFocus />
+      <label className="f">Notitie</label><><textarea rows={6} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)} autoFocus /><Schrijfhulp tekst={tekst} soort={'notitie'} titel={t.title} onVervang={setTekst} /></>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!tekst.trim()} onClick={() => close({ title: titel.trim() || 'Notitie', text: tekst.trim() })}>Toevoegen</button></div>
     </>);
@@ -597,8 +598,8 @@ function Afronden({ tickets, close }) {
           <div key={t.id} className="card" style={{ padding: '10px 12px' }}>
             <div style={{ fontWeight: 700, color: 'var(--navy)' }}>{t.number} · {t.title}</div>
             <div className="hint" style={{ margin: '0 0 6px' }}>{t.company}</div>
-            <textarea rows={2} style={{ width: '100%' }} value={rijen[i].text} onChange={(e) => zet(i, 'text', e.target.value)} autoFocus={i === 0}
-              placeholder="Oplossing (optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie)" />
+            <><textarea rows={2} style={{ width: '100%' }} value={rijen[i].text} onChange={(e) => zet(i, 'text', e.target.value)} autoFocus={i === 0}
+              placeholder="Oplossing (optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie)" /><Schrijfhulp tekst={rijen[i].text} soort={'oplossing'} titel={t.title} onVervang={(w) => zet(i, 'text', w)} /></>
             <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
               {(t.monitoring ? MON_MIN : [15, 30, 45, 60]).map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
               <Btn s v={rijen[i].minutes === 0 ? 'p' : ''} onClick={() => zet(i, 'minutes', 0)} title="Bijv. een mededeling of opzegging die alleen doorgegeven hoeft te worden">Geen tijd</Btn>

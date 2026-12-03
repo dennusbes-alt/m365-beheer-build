@@ -6,6 +6,7 @@ import { act, api } from './api.js';
 import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const kwartier = (m) => (m > 0 ? Math.max(1, Math.ceil(m / 15)) * 15 : 0);
 const uren = (m) => (m >= 60 ? `${Math.floor(m / 60)}u${m % 60 ? ` ${m % 60}m` : ''}` : `${m} min`);
@@ -34,7 +35,7 @@ function Afronden({ licentie, close }) {
       <label className="f">Hoe rond je het ticket af?</label>
       <EindKeuze value={sluit} onChange={setSluit} />
       <label className="f" style={{ marginTop: 12 }}>Oplossing (komt in het ticket)</label>
-      <textarea rows={4} autoFocus value={res} onChange={(e) => setRes(e.target.value)} placeholder="Wat is er opgelost of gewijzigd?" />
+      <><textarea rows={4} autoFocus value={res} onChange={(e) => setRes(e.target.value)} placeholder="Wat is er opgelost of gewijzigd?" /><Schrijfhulp tekst={res} soort={'oplossing'} titel={''} onVervang={setRes} /></>
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ sluit, resolution: res.trim() })}>{sluit === 'invoice' ? 'Boeken en afronden (wijziging)' : 'Boeken en afronden'}</button>

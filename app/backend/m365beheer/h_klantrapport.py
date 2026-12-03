@@ -39,6 +39,8 @@ def _kwartaal(j: int, k: int) -> dict:
 
 
 def _vorig(kw: dict) -> dict:
+    if kw.get('vorig'):   # andere periodes (maand, halfjaar, jaar) uit de klantrapportage geven hun vorige periode zelf mee
+        return kw['vorig']
     return _kwartaal(kw['year'] - (kw['q'] == 1), 4 if kw['q'] == 1 else kw['q'] - 1)
 
 
@@ -184,9 +186,10 @@ def cijfers(raw: dict, kw: dict) -> dict:
 
     # Per maand
     maanden = []
-    for i in range(3):
-        a = _utc(datetime(kw['van'].year, kw['van'].month + i, 1))
-        b = _utc(datetime(kw['van'].year + (kw['van'].month + i == 12), 1 if kw['van'].month + i == 12 else kw['van'].month + i + 1, 1))
+    for i in range(len(kw['months'])):
+        m0 = kw['van'].month - 1 + i
+        a = _utc(datetime(kw['van'].year + m0 // 12, m0 % 12 + 1, 1))
+        b = _utc(datetime(kw['van'].year + (m0 + 1) // 12, (m0 + 1) % 12 + 1, 1))
         maanden.append({'label': kw['months'][i], 'created': sum(1 for t in nieuw if inq(_tijd(t.get('createDate')), a, b)),
                         'completed': sum(1 for t in opgelost if inq(_tijd(t.get('completedDate')), a, b)), 'hours': h(uren_in(a, b))})
     weekdag = [0] * 7

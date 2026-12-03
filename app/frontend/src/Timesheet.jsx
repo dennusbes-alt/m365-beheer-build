@@ -10,6 +10,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 // vanuit een tijdregel naar het ticket (ticketvenster) of het project
 const openBron = (e) => {
@@ -474,7 +475,7 @@ function SnelTicket({ start, close }) {
         {v.done && <>
           <div style={{ marginTop: 6 }}><EindKeuze value={v.end} onChange={(x) => setV({ ...v, end: x })} /></div>
           <label className="f">Wat is er gebeurd / opgelost?</label>
-          <textarea rows={3} value={v.resolution} onChange={z('resolution')} placeholder="Leeg = zelfde als hierboven" />
+          <><textarea rows={3} value={v.resolution} onChange={z('resolution')} placeholder="Leeg = zelfde als hierboven" /><Schrijfhulp tekst={v.resolution} soort={'oplossing'} titel={''} onVervang={(w) => setV({ ...v, resolution: w })} /></>
         </>}
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>

@@ -15,6 +15,9 @@ import { DmarcKoppeling } from './Dmarc.jsx';
 import { InkyKoppeling } from './Inky.jsx';
 import { EdrKoppeling } from './Edr.jsx';
 import { SiemKoppeling } from './Siem.jsx';
+import { DarkWebKoppeling } from './DarkWeb.jsx';
+import { BullPhishKoppeling } from './BullPhish.jsx';
+import { IngelezenExports } from './Importeren.jsx';
 import { Pax8Diensten, Pax8Koppeling } from './Pax8.jsx';
 import { KaseyaKlanten, KaseyaProducten } from './Kaseya.jsx';
 import TelefonieInstellingen from './Telefonie.jsx';
@@ -22,7 +25,7 @@ import TelefonieInstellingen from './Telefonie.jsx';
 const DELEN = [
   ['autotask', 'Autotask', Ticket], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 export default function Instellingen({ klanten }) {
@@ -50,6 +53,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                       : deel === 'edr' ? <EdrKoppeling />
                       : deel === 'siem' ? <SiemKoppeling />
+                      : deel === 'darkweb' ? <><DarkWebKoppeling /><BullPhishKoppeling /><IngelezenExports /></>
                       : deel === 'kaseya' ? <><KaseyaProducten /><div style={{ height: 14 }} /><KaseyaKlanten /></>
                       : deel === 'telefonie' ? <TelefonieInstellingen />
                       : deel === 'pax8' ? <><Pax8Koppeling /><div style={{ height: 14 }} /><Pax8Diensten /></>

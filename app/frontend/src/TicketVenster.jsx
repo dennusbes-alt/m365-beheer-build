@@ -31,6 +31,7 @@ import { NiveauKeuze } from './Niveau.jsx';
 import { TweedeBehandelaars } from './Tweede.jsx';
 import { TijdKlok, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
 export async function boekTicketTijd(t, sessie, minuten = null, klaar = null) {
@@ -174,7 +175,7 @@ function Beschrijving({ t, wijzig }) {
   return (
     <Card title="Beschrijving" icon={StickyNote} right={e === null && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
       {e === null ? <div className="tv-tekst">{t.description || <span className="hint">Geen beschrijving.</span>}</div> : <>
-        <textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} />
+        <><textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} /><Schrijfhulp tekst={e} soort={'notitie'} titel={''} onVervang={setE} /></>
         <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={async () => { if (await wijzig({ description: e })) setE(null); }}>Opslaan</Btn>
           <Btn s onClick={() => setE(null)}>Annuleren</Btn></div>
       </>}
@@ -261,7 +262,7 @@ function NotitieBewerken({ n, close }) {
     <>
       <h3>Notitie bewerken</h3>
       <label className="f">Titel</label><input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} style={{ width: '100%' }} />
-      <label className="f">Notitie</label><textarea rows={10} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} autoFocus />
+      <label className="f">Notitie</label><><textarea rows={10} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} autoFocus /><Schrijfhulp tekst={v.text} soort={'notitie'} titel={''} onVervang={(w) => setV({ ...v, text: w })} /></>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!v.text.trim()} onClick={() => close(v)}>Opslaan</button></div>
     </>);
 }
@@ -276,7 +277,7 @@ function TijdBewerken({ x, close }) {
         <div><label className="f">Begin</label><input type="datetime-local" value={v.start} onChange={(e) => setV({ ...v, start: e.target.value })} /></div>
         <div><label className="f">Minuten</label><input type="number" min={1} max={1440} value={v.minutes} onChange={(e) => setV({ ...v, minutes: +e.target.value })} style={{ width: 100 }} /></div>
       </div>
-      <label className="f">Wat is er gedaan?</label><textarea rows={8} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} />
+      <label className="f">Wat is er gedaan?</label><><textarea rows={8} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} style={{ width: '100%' }} /><Schrijfhulp tekst={v.text} soort={'tijd'} titel={''} onVervang={(w) => setV({ ...v, text: w })} /></>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!v.minutes || v.text.trim().length < 3} onClick={() => close(v)}>Opslaan</button></div>
     </>);
 }
@@ -463,7 +464,7 @@ function Informeren({ t, close }) {
       <h3>Klant informeren · {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}. Antwoorden komen via het servicedeskpostvak in het ticket.</div>
       {!t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
-      <textarea rows={7} value={v} onChange={(e) => setV(e.target.value)} autoFocus style={{ width: '100%' }} placeholder="Bijv. We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch." />
+      <><textarea rows={7} value={v} onChange={(e) => setV(e.target.value)} autoFocus style={{ width: '100%' }} placeholder="Bijv. We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch." /><Schrijfhulp tekst={v} soort={'klant'} titel={''} onVervang={setV} /></>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !t.contactId} onClick={() => close(v.trim())}>Versturen</button></div>
     </>);
 }

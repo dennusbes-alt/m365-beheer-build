@@ -7,6 +7,7 @@ import { openModal, toast } from './overlays.jsx';
 import { Btn } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { ContactSnel } from './Contact.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 export const nieuwTicketSnel = () => openModal((close) => <SnelTicket close={close} />, { wide: true });
 
@@ -80,7 +81,7 @@ function SnelTicket({ close }) {
           <label className="f">Onderwerp</label>
           <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="Waar gaat het over?" style={{ width: '100%' }} onKeyDown={(e) => { if (e.key === 'Enter' && kan) maak(); }} />
           <label className="f">Beschrijving (optioneel)</label>
-          <textarea value={tekst} onChange={(e) => setTekst(e.target.value)} rows={4} style={{ width: '100%' }} placeholder="Wat vertelt de klant?" />
+          <><textarea value={tekst} onChange={(e) => setTekst(e.target.value)} rows={4} style={{ width: '100%' }} placeholder="Wat vertelt de klant?" /><Schrijfhulp tekst={tekst} soort={'notitie'} titel={''} onVervang={setTekst} /></>
           <label className="f">Soort</label>
           <select value={soort} onChange={(e) => setSoort(e.target.value)}>
             <option value="incident">Incident (er is iets stuk)</option><option value="service">Service request (vraag of verzoek)</option><option value="change">Change (wijziging)</option>

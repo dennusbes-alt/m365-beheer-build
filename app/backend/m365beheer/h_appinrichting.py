@@ -2,7 +2,8 @@
 
 Wat het doet (zelfde als stap 6 van opzetten_app.py, alleen de directie kan het starten; een Global Administrator van Justdata
 logt in de browser in en geeft daarmee toestemming):
-- de app-registratie (appid.CLIENT_ID) krijgt de toepassingsrechten Microsoft Graph Calendars.ReadWrite en Mail.Send (beheerderstoestemming);
+- de app-registratie (appid.CLIENT_ID) krijgt de toepassingsrechten Microsoft Graph Calendars.ReadWrite, Mail.Send en Mail.Read
+  (beheerderstoestemming; Mail.Read voor de BullPhish-rapporten in de Justdata-mailbox);
 - een clientgeheim (2 jaar) gaat direct in de verborgen lijst ('agenda-app'), nooit op het scherm, op schijf of in het logboek.
 `app.mail.status` controleert echt: een app-token ophalen en kijken welke rechten (roles) erin staan.
 Tip voor de beheerder: beperk Mail.Send/Calendars met RBAC for Applications in Exchange tot de Justdata-postvakken.
@@ -26,7 +27,7 @@ log = logging.getLogger('m365beheer')
 GRAPH_CLI = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 GRAPH_ID = '00000003-0000-0000-c000-000000000000'
 GB = 'https://graph.microsoft.com/v1.0'
-RECHTEN = ['Calendars.ReadWrite', 'Mail.Send']
+RECHTEN = ['Calendars.ReadWrite', 'Mail.Send', 'Mail.Read']   # Mail.Read: BullPhish-rapporten uit de Justdata-mailbox (v2.98)
 GEHEIM_NAAM = 'Agenda (service calls)'
 LIJST = 'M365BeheerKoppelingen'
 _JOB: dict = {'busy': False, 'steps': [], 'error': '', 'done': False}
@@ -60,7 +61,7 @@ def mail_status(c: Ctx, b: dict) -> dict:
         fout = ''
     except ApiFout as e:
         rollen, fout = [], str(e)
-    return {'roles': rollen, 'mail': 'Mail.Send' in rollen, 'calendar': 'Calendars.ReadWrite' in rollen, 'error': fout,
+    return {'roles': rollen, 'mail': 'Mail.Send' in rollen, 'calendar': 'Calendars.ReadWrite' in rollen, 'mailRead': 'Mail.Read' in rollen, 'error': fout,
             'canSetup': is_directie(c.staat), 'job': dict(_JOB, steps=list(_JOB['steps']))}
 
 
@@ -129,7 +130,7 @@ def _inrichten() -> None:
         if (r['id'], 'Role') not in bestaand:
             gr['resourceAccess'].append({'id': r['id'], 'type': 'Role'})
     g('PATCH', f"/applications/{app_obj['id']}", {'requiredResourceAccess': toegang})
-    _stap('Rechten Calendars.ReadWrite en Mail.Send op de app-registratie gezet.')
+    _stap('Rechten Calendars.ReadWrite, Mail.Send en Mail.Read op de app-registratie gezet.')
     # 2. beheerderstoestemming voor de toepassingsrechten
     al = g('GET', f"/servicePrincipals/{sp['id']}/appRoleAssignments")['value']
     for r in rollen:

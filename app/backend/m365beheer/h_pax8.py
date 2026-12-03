@@ -760,13 +760,13 @@ def bijwerken(at, contracten: bool = False, ids: list | None = None) -> dict:
         from .h_contracten import _actief
         try:
             actief = {x['id'] for x in at.query('Contracts', [{'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 5000, 5000)}
-            cs = at.query('ContractServices', [{'op': 'in', 'field': 'serviceID', 'value': list(nieuw)[:500]}], ['id', 'contractID', 'serviceID', 'adjustedPrice'], 5000, 5000)
+            cs = at.query('ContractServices', [{'op': 'in', 'field': 'serviceID', 'value': list(nieuw)[:500]}], ['id', 'contractID', 'serviceID', 'unitPrice'], 5000, 5000)   # adjustedPrice niet op te vragen
         except ApiFout as e:
             cs, actief = [], set()
             fouten.append(f'contracten: {str(e)[:100]}')
         for x in cs:
             prijs = nieuw.get(x.get('serviceID'))
-            if prijs is None or x.get('contractID') not in actief or abs(float(x.get('adjustedPrice') or 0) - prijs) <= 0.005:
+            if prijs is None or x.get('contractID') not in actief or abs(float(x.get('adjustedPrice') if x.get('adjustedPrice') is not None else (x.get('unitPrice') or 0)) - prijs) <= 0.005:
                 continue
             try:
                 try:

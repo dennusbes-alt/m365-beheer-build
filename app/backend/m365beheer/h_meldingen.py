@@ -182,6 +182,18 @@ def _soc() -> list[dict]:
              'at': i['timeText'][-5:] if i.get('timeText') else '', 'go': 'siem', 'urgent': True} for i in soc_open_kort()[:10]]
 
 
+def _darkweb() -> list[dict]:
+    """Nieuwe Dark Web ID-lekken met een wachtwoord die nog open staan en waarover de gebruiker nog niet is gemaild."""
+    from .h_darkweb import open_kort
+    lekken = open_kort()
+    if not lekken:
+        return []
+    klanten = sorted({e['company'] for e in lekken if e['company']})
+    return [{'id': 'dw-' + '-'.join(str(e['ticketId']) for e in lekken[:20]), 'kind': 'darkweb', 'go': 'darkweb', 'urgent': True, 'at': '',
+             'title': f"{len(lekken)} gelekt(e) wachtwoord(en) op het dark web",
+             'text': f"{', '.join(klanten[:4])}{' en meer' if len(klanten) > 4 else ''} · gebruiker informeren en afhandelen"}]
+
+
 @api('meld.lijst')
 def meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
@@ -218,8 +230,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
         delen = [ex.submit(veilig, todos), ex.submit(veilig, _servicecalls, at, ik), ex.submit(veilig, _reacties, at, ik, klaar),
                  ex.submit(veilig, _toegewezen, at, ik, klaar)]
         items = [x for f in delen for x in f.result()]
-    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik) + veilig(_soc)
-    volgorde = {'soc': 0, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik) + veilig(_soc) + veilig(_darkweb)
+    volgorde = {'soc': 0, 'darkweb': 1, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)

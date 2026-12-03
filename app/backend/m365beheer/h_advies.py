@@ -448,6 +448,29 @@ def adv_tijdtekst(c: Ctx, b: dict) -> dict:
     return {'text': _vraag(prompt, TIJD_SCHEMA, 'low', 2000)['tekst']}
 
 
+SCHRIJF_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['tekst', 'tips'],
+                  'properties': {'tekst': {'type': 'string'}, 'tips': {'type': 'array', 'items': {'type': 'string'}}}}
+SCHRIJF_SOORT = {'klant': 'een bericht aan de klant (e-mail)', 'oplossing': 'de oplossing van een ticket, die de klant leest',
+                 'notitie': "een notitie op een ticket (collega's en soms de klant lezen mee)", 'tijd': 'de omschrijving van een tijdregel (komt op de factuur)'}
+
+
+@api('adv.schrijfhulp')
+def adv_schrijfhulp(c: Ctx, b: dict) -> dict:
+    """{text, kind, title?}: verbeterde versie van een tekst voor in een ticket, plus korte leertips. Alleen op verzoek van de medewerker."""
+    _zet_auth(c)
+    tekst = schoon(b.get('text') or '', 3000)
+    if len(tekst.strip()) < 3:
+        raise ApiFout('Er is nog geen tekst om te verbeteren.')
+    soort = SCHRIJF_SOORT.get(str(b.get('kind') or ''), SCHRIJF_SOORT['notitie'])
+    prompt = (f"Ticket: {schoon(b.get('title') or '', 300)}\nSoort tekst: {soort}\nTekst van de medewerker:\n{tekst}\n\n"
+              'Herschrijf dit tot nette, zakelijke en vriendelijke Nederlandse tekst van een IT-servicedesk: duidelijk wat het probleem was, '
+              'wat er is gedaan en wat het resultaat is (voor zover dat in de tekst staat). Verbeter spelling en zinsbouw, schrijf afkortingen voluit, '
+              'laat persoonlijke oordelen over de klant weg en voeg geen feiten toe die er niet staan. Houd het kort. '
+              'Geef daarnaast 1 tot 3 korte tips (een zin elk) waarmee de medewerker leert het de volgende keer zelf beter te schrijven.')
+    r = _vraag(prompt, SCHRIJF_SCHEMA, 'low', 2500)
+    return {'text': r['tekst'], 'tips': r['tips'][:3]}
+
+
 def vergeet() -> None:
     with _lock:
         _CACHE.clear()

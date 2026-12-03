@@ -16,6 +16,7 @@ import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { QueueDashboard } from './QueueDashboard.jsx';
 import { SnelActies, escalerenTickets } from './SnelActies.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const pc = (v) => (v == null ? '-' : `${String(v).replace('.', ',')}%`);
 const duur = (h) => {
@@ -202,7 +203,7 @@ function Escaleren({ tickets, close }) {
       <h3>{tickets.length === 1 ? `Escaleren naar L2 · ${tickets[0].number}` : `${tickets.length} tickets escaleren naar L2`}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{tickets.slice(0, 4).map((t) => t.title).join(' · ')}{tickets.length > 4 ? ' ...' : ''}</div>
       <label className="f">Waarom L2? Wat heb je al geprobeerd? (komt als notitie op het ticket)</label>
-      <textarea rows={5} autoFocus value={reden} onChange={(e) => setReden(e.target.value)} placeholder="Bijv.: Intune-inschrijving faalt met fout 0x80180014, apparaat al uit Entra verwijderd en opnieuw geprobeerd." />
+      <><textarea rows={5} autoFocus value={reden} onChange={(e) => setReden(e.target.value)} placeholder="Bijv.: Intune-inschrijving faalt met fout 0x80180014, apparaat al uit Entra verwijderd en opnieuw geprobeerd." /><Schrijfhulp tekst={reden} soort={'notitie'} titel={''} onVervang={setReden} /></>
       <label className="f">Direct toewijzen aan (optioneel)</label>
       <select value={wie} onChange={(e) => setWie(e.target.value)} style={{ width: 'auto', minWidth: 240 }}>
         <option value="">Nog niemand (L2 pakt het op)</option>
@@ -219,7 +220,7 @@ function Tekstvenster({ titel, label, knop, close, min = 5, verplicht = true, st
     <>
       <h3>{titel}</h3>
       <label className="f">{label}</label>
-      <textarea rows={5} autoFocus value={t} onChange={(e) => setT(e.target.value)} />
+      <><textarea rows={5} autoFocus value={t} onChange={(e) => setT(e.target.value)} /><Schrijfhulp tekst={t} soort={'notitie'} titel={''} onVervang={setT} /></>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={verplicht && t.trim().length < min} onClick={() => close(t.trim())}>{knop}</button></div>
     </>);

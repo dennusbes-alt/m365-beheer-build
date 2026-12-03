@@ -420,8 +420,8 @@ def _vorm_event(p: str, e: dict) -> dict:
             'explain': uitleg(soort, oms)}
 
 
-def _events(p: str, sl: dict, dagen: int, vers: bool = False) -> list[dict]:
-    sleutel = ('events', p, dagen)
+def _events(p: str, sl: dict, dagen: int, vers: bool = False, laag: bool = False) -> list[dict]:
+    sleutel = ('events', p, dagen, laag)
     item = _CACHE.get(sleutel)
     if item and not vers and time.time() - item[0] < 90:
         return item[1]
@@ -429,7 +429,8 @@ def _events(p: str, sl: dict, dagen: int, vers: bool = False) -> list[dict]:
     params = {'start': (nu - timedelta(days=dagen)).strftime('%Y-%m-%dT%H:%M:%S.000Z'), 'end': nu.strftime('%Y-%m-%dT%H:%M:%S.000Z'),
               'size': 1000, 'from': 0, 'timeSort': 'desc'}
     uit, gezien = [], set()
-    for ernst in ('critical', 'medium'):   # 'low' is meestal ruis; die staan in het portaal
+    ernsten = ('critical', 'medium', 'low') if laag else ('critical', 'medium')   # 'low' is meestal ruis: alleen op verzoek
+    for ernst in ernsten:
         try:
             ruw = _lijst(_req(sl, '/reports/events', {**params, 'alertStatus': ernst}))
         except ApiFout as e:
@@ -439,7 +440,7 @@ def _events(p: str, sl: dict, dagen: int, vers: bool = False) -> list[dict]:
                 raise
         for e in ruw:
             x = _vorm_event(p, e)
-            if x['key'] not in gezien and x['severity'] in ('critical', 'medium'):
+            if x['key'] not in gezien and x['severity'] in ernsten:
                 gezien.add(x['key'])
                 uit.append(x)
     _CACHE[sleutel] = (time.time(), uit)
@@ -501,7 +502,7 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
     dagen = max(1, min(int(b.get('days') or 7), 30))
     fouten, alle = [], []
     with ThreadPoolExecutor(max_workers=3) as ex:
-        taken = {p: ex.submit(_events, p, sl, dagen, bool(b.get('fresh'))) for p, sl in k.items()}
+        taken = {p: ex.submit(_events, p, sl, dagen, bool(b.get('fresh')), bool(b.get('low'))) for p, sl in k.items()}
         f_k = ex.submit(_klant_kaart, c)
         for p, f in taken.items():
             try:
@@ -536,7 +537,7 @@ def siem_meldingen(c: Ctx, b: dict) -> dict:
     open_ = [e for e in alle if not e['handled'] and not e['suppressed']]
     return {'configured': True, 'events': alle, 'errors': fouten, 'at': datetime.now().strftime('%H:%M'),
             'counts': {'open': len(open_), 'critical': sum(1 for e in open_ if e['severity'] == 'critical'),
-                       'medium': sum(1 for e in open_ if e['severity'] == 'medium'), 'handled': sum(1 for e in alle if e['handled']),
+                       'medium': sum(1 for e in open_ if e['severity'] == 'medium'), 'low': sum(1 for e in open_ if e['severity'] == 'low'), 'handled': sum(1 for e in alle if e['handled']),
                        'suppressed': sum(1 for e in alle if e['suppressed'] and not e['handled']),
                        'customers': len({e['customer'] for e in open_ if e['customer']}),
                        'self': sum(1 for e in open_ if not e['soc']), 'selfCritical': sum(1 for e in open_ if not e['soc'] and e['severity'] == 'critical')},

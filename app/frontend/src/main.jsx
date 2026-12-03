@@ -4,6 +4,8 @@ import '@fontsource/lato/400.css';
 import '@fontsource/lato/700.css';
 import '@fontsource/lato/900.css';
 import './styles.css';
+import './tooltip.js';
+import './schrijfhulp.js';
 import App from './App.jsx';
 
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

@@ -6,6 +6,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { naast, openTicket } from './store.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const kan = (t) => t && t.kind !== 'problem' && t.kind !== 'change';   // Autotask: problems en change requests nooit samenvoegen
 
@@ -222,7 +223,7 @@ function ProblemAfronden({ t, open, close }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Problem {t.number} afronden</h3>
       <label className="f">Oorzaak en oplossing</label>
-      <textarea rows={5} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. Printerdriver na Windows-update vervangen door versie 3.2; getest op alle werkplekken." />
+      <><textarea rows={5} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. Printerdriver na Windows-update vervangen door versie 3.2; getest op alle werkplekken." /><Schrijfhulp tekst={tekst} soort={'oplossing'} titel={''} onVervang={setTekst} /></>
       {open > 0 && <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10 }}><input type="checkbox" checked={mee} onChange={(e) => setMee(e.target.checked)} />
         Ook de {open} open incident(en) afronden met deze oplossing (zoals Autotask vraagt)</label>}
       <div className="hint">Tijd boek je zoals altijd op de tickets zelf: tijd op een problem wordt niet over de incidenten verdeeld.</div>

@@ -8,6 +8,7 @@ import { Btn, Card, Chip } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -91,7 +92,7 @@ export function Invoer({ d, t, klaar, acties }) {
       {modus === 'oplossing' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel van de werkinstructie" style={{ width: '100%', marginBottom: 6 }} />}
       {modus === 'klant' && <div className="hint" style={{ margin: '0 0 6px' }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}; komt ook als notitie op het ticket. Antwoorden komen via het servicedeskpostvak in het ticket.</div>}
       {modus === 'klant' && !t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
-      <textarea rows={modus === 'oplossing' ? 6 : 4} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={PLACEHOLDER[modus] + (modus === 'tijd' ? ' (optioneel)' : '')} style={{ width: '100%' }} />
+      <><textarea rows={modus === 'oplossing' ? 6 : 4} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={PLACEHOLDER[modus] + (modus === 'tijd' ? ' (optioneel)' : '')} style={{ width: '100%' }} /><Schrijfhulp tekst={tekst} soort={{ notitie: 'notitie', tijd: 'tijd', klant: 'klant', todo: 'notitie', call: 'notitie', oplossing: 'oplossing', afronden: 'oplossing' }[modus]} titel={t.title} onVervang={setTekst} /></>
       <div className="tv-invoer-opties">
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>

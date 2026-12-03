@@ -6,7 +6,7 @@ import { BellRing, CalendarClock, Check, Hourglass, KeyRound, ListTodo, MessageS
 import { api, rust } from './api.js';
 import { toast } from './overlays.jsx';
 
-const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass, soc: ShieldAlert };
+const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass, soc: ShieldAlert, darkweb: KeyRound };
 // Gelezen meldingen staan in de app zelf (meld.gezien, lokaal bestand per gebruiker): localStorage is na een herstart leeg,
 // omdat de app elke keer op een andere poort draait.
 let _gezien = new Set();

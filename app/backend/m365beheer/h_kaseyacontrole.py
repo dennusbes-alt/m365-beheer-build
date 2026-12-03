@@ -63,7 +63,8 @@ def _ophalen() -> dict:
     for i in range(0, len(ids), 200):
         blok = [{'op': 'in', 'field': 'contractID', 'value': ids[i:i + 200]}]
         for ent, veld, soort in (('ContractServices', 'serviceID', 'service'), ('ContractServiceBundles', 'serviceBundleID', 'bundle')):
-            for x in at.query(ent, blok, ['id', 'contractID', veld, 'adjustedPrice', 'unitPrice'], 20000, 20000):
+            # adjustedPrice is niet op te vragen (Autotask: 'Unable to find adjustedPrice')
+            for x in at.query(ent, blok, ['id', 'contractID', veld, 'unitPrice'], 20000, 20000):
                 regels.append({'contractId': x['contractID'], 'kind': soort, 'itemId': x.get(veld),
                                'price': x.get('adjustedPrice') if x.get('adjustedPrice') is not None else x.get('unitPrice')})
         for ent, veld, s in (('ContractServiceUnits', 'serviceID', 'service'), ('ContractServiceBundleUnits', 'serviceBundleID', 'bundle')):

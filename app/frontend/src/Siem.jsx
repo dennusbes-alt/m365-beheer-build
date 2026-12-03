@@ -4,13 +4,15 @@
 // Alleen de officiële API's (lezen). Afhandelen gebeurt in de app en op het Autotask-ticket; onderdrukken en Fortify in het portaal
 // met een ingevulde stap-voor-stap-instructie en een directe link (daar is geen API voor).
 import { useEffect, useRef, useState } from 'react';
-import { BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Eye, Headset, Link2, RefreshCw, RotateCcw,
+import { BarChart3, BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Eye, Headset, Link2, RefreshCw, RotateCcw,
   ShieldAlert, ShieldCheck, ShieldHalf, Ticket, Trash2, User, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
+import Analyse from './Analyse.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const KLEUR = { critical: 'r', medium: 'o', low: 'mu' };
 const ERNST = { critical: 'Kritiek', medium: 'Middel', low: 'Laag' };
@@ -26,6 +28,7 @@ export default function Siem() {
   const [w, setW] = useState('meldingen');
   const [st, setSt] = useState(null);
   const [soc, setSoc] = useState(null);
+  const [start, setStart] = useState(null);
   useEffect(() => {
     api('siem.status', {}, { quiet: true }).then(setSt).catch(() => setSt({ configured: false, platforms: {} }));
     api('siem.soc', { status: 'open' }, { quiet: true, achter: true }).then(setSoc).catch(() => setSoc(null));
@@ -35,6 +38,7 @@ export default function Siem() {
   const kop = (
     <div className="btns" style={{ margin: '0 0 10px' }}>
       <Btn s v={w === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setW('meldingen')}>Meldingen</Btn>
+      <Btn s v={w === 'analyse' ? 'p' : ''} icon={BarChart3} onClick={() => setW('analyse')}>Analyse</Btn>
       <Btn s v={w === 'soc' ? 'p' : ''} icon={Headset} onClick={() => setW('soc')}>SOC-meldingen{soc?.open ? ` (${soc.open})` : ''}</Btn>
       <Btn s v={w === 'onderdrukt' ? 'p' : ''} icon={BellOff} onClick={() => setW('onderdrukt')}>Onderdrukt (ruis)</Btn>
       <Btn s v={w === 'fortify' ? 'p' : ''} icon={ShieldHalf} onClick={() => setW('fortify')}>Fortify en Secure Score</Btn>
@@ -44,7 +48,8 @@ export default function Siem() {
     : w === 'onderdrukt' ? <Onderdrukt kop={kop} />
       : w === 'fortify' ? <Fortify kop={kop} st={st} />
         : w === 'uitleg' ? <div className="klanten breed"><Kop titel="Hoe werkt het?" />{kop}<Uitleg /></div>
-          : <Meldingen kop={kop} soc={soc} naarSoc={() => setW('soc')} />;
+          : w === 'analyse' ? <SiemAnalyse kop={kop} naar={(e) => { setStart({ key: e.key, low: e.severity === 'low' }); setW('meldingen'); }} />
+            : <Meldingen key={start?.key || 'm'} kop={kop} soc={soc} start={start} naarSoc={() => setW('soc')} />;
 }
 
 function Kop({ titel, sub, rechts }) {
@@ -66,25 +71,31 @@ function Wie({ e }) {
 }
 
 // ---------------------------------------------------------------- meldingen
-function Meldingen({ kop, soc, naarSoc }) {
+const ERNST_VOLG = { critical: 0, medium: 1, low: 2 };
+const SORTEER = [['slim', 'Slim (wat eerst moet)'], ['nieuw', 'Nieuwste eerst'], ['oud', 'Oudste eerst'], ['ernst', 'Ernst (kritiek eerst)'], ['klant', 'Klant (A-Z)'], ['gebruiker', 'Gebruiker (A-Z)']];
+
+function Meldingen({ kop, soc, naarSoc, start }) {
   const [d, setD] = useState(null);
   const [dagen, setDagen] = useState(7);
-  const [stand, setStand] = useState('open');
+  const [stand, setStand] = useState(start ? 'alle' : 'open');
   const [wie, setWie] = useState('');
   const [ernst, setErnst] = useState('');
+  const [laag, setLaag] = useState(!!start?.low);
+  const [sorteer, setSorteer] = useState('slim');
   const [klant, setKlant] = useState('');
   const [bron, setBron] = useState('');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
-  const [open, setOpen] = useState(null);
+  const [open, setOpen] = useState(start?.key || null);
   const tm = useRef(null);
   const laad = (fresh) => {
     clearTimeout(tm.current);
-    return api('siem.meldingen', { days: dagen, fresh: !!fresh }, { quiet: true, achter: !fresh })
+    return api('siem.meldingen', { days: dagen, fresh: !!fresh, low: laag }, { quiet: true, achter: !fresh })
       .then(setD).catch((e) => setD((o) => o || { error: e.message, events: [] }))
       .finally(() => { tm.current = setTimeout(() => { if (!document.hidden) laad(false); }, 120000); });
   };
-  useEffect(() => { setD(null); setSel([]); laad(false); return () => clearTimeout(tm.current); }, [dagen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setD(null); setSel([]); laad(false); return () => clearTimeout(tm.current); }, [dagen, laag]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kiesErnst = (k) => { setErnst(k); if (k === 'low') setLaag(true); };
   if (!d) return <div className="klanten breed"><Loading text="Meldingen ophalen uit Kaseya SIEM en SaaS Alerts..." /></div>;
   const c = d.counts || {};
   const alle = d.events || [];
@@ -92,7 +103,15 @@ function Meldingen({ kop, soc, naarSoc }) {
   const lijst = alle.filter((e) => (stand === 'open' ? !e.handled && !e.suppressed : stand === 'handled' ? e.handled : stand === 'suppressed' ? e.suppressed && !e.handled : true)
     && (!wie || (wie === 'zelf' ? !e.soc : !!e.soc)) && (!ernst || e.severity === ernst) && (!klant || e.customer === klant) && (!bron || e.platform === bron)
     && (!q || `${e.desc} ${e.type} ${e.user} ${e.customer} ${e.country} ${e.city} ${e.ip} ${e.explain?.title}`.toLowerCase().includes(q.toLowerCase())))
-    .sort((a, b) => (stand === 'open' ? (!!a.soc - !!b.soc) || ((a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1)) : 0) || (b.time > a.time ? 1 : -1));
+    .sort((a, b) => {
+      const nieuw = b.time > a.time ? 1 : b.time < a.time ? -1 : 0;
+      if (sorteer === 'nieuw') return nieuw;
+      if (sorteer === 'oud') return -nieuw;
+      if (sorteer === 'ernst') return (ERNST_VOLG[a.severity] ?? 3) - (ERNST_VOLG[b.severity] ?? 3) || nieuw;
+      if (sorteer === 'klant') return String(a.customer || '').localeCompare(String(b.customer || ''), 'nl') || nieuw;
+      if (sorteer === 'gebruiker') return String(a.user || '').localeCompare(String(b.user || ''), 'nl') || nieuw;
+      return (stand === 'open' ? (!!a.soc - !!b.soc) || ((ERNST_VOLG[a.severity] ?? 3) - (ERNST_VOLG[b.severity] ?? 3)) : 0) || nieuw;
+    });
   const gekozen = alle.filter((e) => sel.includes(e.key));
   const afhandelen = async (items, undo = false) => {
     if (undo) { if (await act('siem.afhandelen', { keys: items.map((e) => e.key), undo: true }, { msg: 'Terugzetten...' })) { setSel([]); laad(true); } return; }
@@ -102,7 +121,9 @@ function Meldingen({ kop, soc, naarSoc }) {
     if (x) { toast(`${x.ok} melding(en) afgehandeld${x.tickets?.ok ? `, ${x.tickets.ok} ticket(s) afgerond` : ''}.`, 'g'); setSel([]); if (items.some((e) => e.key === open)) setOpen(null); laad(true); }
   };
   const onderdrukken = async (items) => {
-    const r = await openModal((close) => <Onderdrukken e={items[0]} keys={items.map((e) => e.key)} close={close} />, { wide: true });
+    const eenGroep = new Set(items.map((e) => `${e.platform}:${e.customerId}`)).size === 1;
+    const r = await openModal((close) => (eenGroep ? <Onderdrukken e={items[0]} keys={items.map((e) => e.key)} close={close} />
+      : <BulkOnderdrukken items={items} close={close} />), { wide: true });
     if (r) { setSel([]); laad(true); }
   };
   const tegel = (k, n, l, I, rood, actie) => (
@@ -120,8 +141,9 @@ function Meldingen({ kop, soc, naarSoc }) {
       {soc?.open > 0 && <div className="siem-soc-balk" role="button" onClick={naarSoc}><Headset size={18} /><b>{soc.open} open SOC-melding{soc.open === 1 ? '' : 'en'}</b><span>De SOC van Kaseya heeft iets onderzocht en verwacht mogelijk actie van ons. Bekijk ze eerst.</span><ChevronRight size={16} /></div>}
       <div className="db-tegels">
         {tegel('zelf', c.self, 'Zelf afhandelen', User, true, { on: wie === 'zelf', fn: () => { setStand('open'); setWie(wie === 'zelf' ? '' : 'zelf'); } })}
-        {tegel('critical', c.critical, 'Kritiek open', ShieldAlert, true, { on: ernst === 'critical', fn: () => setErnst(ernst === 'critical' ? '' : 'critical') })}
-        {tegel('medium', c.medium, 'Middel open', ShieldAlert, false, { on: ernst === 'medium', fn: () => setErnst(ernst === 'medium' ? '' : 'medium') })}
+        {tegel('critical', c.critical, 'Kritiek open', ShieldAlert, true, { on: ernst === 'critical', fn: () => kiesErnst(ernst === 'critical' ? '' : 'critical') })}
+        {tegel('medium', c.medium, 'Middel open', ShieldAlert, false, { on: ernst === 'medium', fn: () => kiesErnst(ernst === 'medium' ? '' : 'medium') })}
+        {tegel('low', laag ? c.low : '-', laag ? 'Laag open' : 'Laag (tonen)', ShieldAlert, false, { on: ernst === 'low', fn: () => kiesErnst(ernst === 'low' ? '' : 'low') })}
         {tegel('soc', alle.filter((e) => e.soc && !e.handled).length, 'SOC onderzoekt', Headset, false, { on: wie === 'soc', fn: () => setWie(wie === 'soc' ? '' : 'soc') })}
         {tegel('ruis', c.suppressed, 'Onderdrukt (ruis)', BellOff, false, { on: stand === 'suppressed', fn: () => setStand(stand === 'suppressed' ? 'open' : 'suppressed') })}
         {tegel('klaar', c.handled, 'Afgehandeld', CheckCircle2, false, { on: stand === 'handled', fn: () => setStand(stand === 'handled' ? 'open' : 'handled') })}
@@ -132,6 +154,11 @@ function Meldingen({ kop, soc, naarSoc }) {
             <option value="open">Open</option><option value="suppressed">Onderdrukt</option><option value="handled">Afgehandeld</option><option value="alle">Alles</option></select>
           <select value={wie} onChange={(e) => setWie(e.target.value)} style={{ width: 'auto' }}>
             <option value="">Zelf en SOC</option><option value="zelf">Alleen zelf afhandelen</option><option value="soc">Alleen waar de SOC onderzoekt</option></select>
+          <select value={ernst} onChange={(e) => kiesErnst(e.target.value)} style={{ width: 'auto' }}>
+            <option value="">Alle ernst</option><option value="critical">Kritiek</option><option value="medium">Middel</option><option value="low">Laag</option></select>
+          <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
+            {SORTEER.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <Check checked={laag} onChange={(v) => { setLaag(v); if (!v && ernst === 'low') setErnst(''); }}>Ook laag</Check>
           {Object.keys(d.platforms || {}).length > 1 && <select value={bron} onChange={(e) => setBron(e.target.value)} style={{ width: 'auto' }}>
             <option value="">Kaseya SIEM en SaaS Alerts</option>{Object.entries(d.platforms).map(([p, x]) => <option key={p} value={p}>{x.name}</option>)}</select>}
           {klanten.length > 1 && <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', maxWidth: 260 }}>
@@ -146,11 +173,11 @@ function Meldingen({ kop, soc, naarSoc }) {
             {sel.length > 0 && <><b>{sel.length} gekozen</b>
               {stand === 'handled' ? <Btn s icon={RotateCcw} onClick={() => afhandelen(gekozen, true)}>Weer openzetten</Btn>
                 : <><Btn s v="p" icon={CheckCircle2} onClick={() => afhandelen(gekozen)}>Afhandelen</Btn>
-                  {new Set(gekozen.map((e) => `${e.platform}:${e.customerId}`)).size === 1 && <Btn s icon={BellOff} onClick={() => onderdrukken(gekozen)}>Onderdrukken</Btn>}</>}</>}
+                  <Btn s icon={BellOff} onClick={() => onderdrukken(gekozen)}>Onderdrukken{new Set(gekozen.map((e) => `${e.platform}:${e.customerId}`)).size > 1 ? ` (${new Set(gekozen.map((e) => `${e.platform}:${e.customerId}`)).size} klanten)` : ''}</Btn></>}</>}
           </div>
           <div className="sdq-lijst">
             {lijst.map((e) => (
-              <div key={e.key} className={'sdq-rij edr-rij' + (open === e.key ? ' gekozen' : '') + ` edr-${e.severity === 'critical' ? 'critical' : 'medium'}`} onClick={() => setOpen(e.key)}>
+              <div key={e.key} className={'sdq-rij edr-rij' + (open === e.key ? ' gekozen' : '') + ` edr-${e.severity === 'critical' ? 'critical' : e.severity === 'low' ? 'low' : 'medium'}` + (e.handled || e.suppressed ? ' rustig' : '')} onClick={() => setOpen(e.key)}>
                 <input type="checkbox" checked={sel.includes(e.key)} onClick={(x) => x.stopPropagation()} onChange={(x) => setSel((s) => (x.target.checked ? [...s, e.key] : s.filter((k) => k !== e.key)))} />
                 <div className="sdq-hoofd">
                   <div className="sdq-titel"><Chip k={KLEUR[e.severity]}>{ERNST[e.severity]}</Chip> {e.explain?.title || e.desc}</div>
@@ -234,7 +261,7 @@ function Afhandelen({ items, close, soc = false }) {
       <div className="siem-keuze">{keuzes.map(([k, l, uitleg]) => (
         <button key={k} type="button" className={uitkomst === k ? 'on' : ''} onClick={() => setUitkomst(k)}><b>{l}</b><span>{uitleg}</span></button>))}</div>
       <label className="f">Wat heb je gecontroleerd of gedaan?{moetTekst ? ' (verplicht)' : ''}</label>
-      <textarea rows={3} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Gebruiker gebeld: zit op vakantie in Spanje t/m 21-12. Of: wachtwoord gereset, sessies ingetrokken, doorstuurregel verwijderd." />
+      <><textarea rows={3} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Gebruiker gebeld: zit op vakantie in Spanje t/m 21-12. Of: wachtwoord gereset, sessies ingetrokken, doorstuurregel verwijderd." /><Schrijfhulp tekst={note} soort={'notitie'} titel={''} onVervang={setNote} /></>
       {tickets.length > 0 && <>
         <label className="f">Notitie op ticket</label>
         <select value={ticket} onChange={(e) => setTicket(e.target.value)}><option value="">Geen notitie</option>{tickets.map((t) => <option key={t.id} value={t.id}>{t.number} {t.title}</option>)}</select>
@@ -293,6 +320,101 @@ function Onderdrukken({ e, keys, close }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={v.reason.trim().length < 5} onClick={opslaan}>Vastleggen en stappen tonen</button></div>
     </>);
+}
+
+// Meerdere meldingen tegelijk onderdrukken, ook over klanten heen: per klant (en per gebruiker / soort melding als je dat kiest)
+// één onderdrukking met dezelfde reden en periode. De stappen voor het portaal komen per onderdrukking in het register.
+function BulkOnderdrukken({ items, close }) {
+  const [v, setV] = useState({ perUser: true, perType: true, from: plus(0), until: plus(14), reason: '' });
+  const [bezig, setBezig] = useState(false);
+  const [klaar, setKlaar] = useState(null);
+  const zet = (k, w) => setV((o) => ({ ...o, [k]: w }));
+  const groepen = Object.values(items.reduce((g, e) => {
+    const k = [e.platform, e.customerId, v.perUser ? e.user || '' : '', v.perType ? e.type || '' : ''].join('|');
+    (g[k] = g[k] || { e, keys: [], n: 0 }).keys.push(e.key);
+    g[k].n += 1;
+    return g;
+  }, {}));
+  const opslaan = async () => {
+    setBezig(true);
+    const uit = [];
+    for (const g of groepen) {
+      const e = g.e;
+      // eslint-disable-next-line no-await-in-loop
+      const r = await act('siem.onderdruk', { platform: e.platform, customerId: e.customerId, customer: e.customer, user: v.perUser ? e.user : '', type: v.perType ? e.type : '',
+        desc: v.perType ? e.desc : '', from: v.from, until: v.until, reason: v.reason, keys: g.keys }, { msg: `Onderdrukken (${uit.length + 1}/${groepen.length})...`, quiet: true }).catch(() => null);
+      uit.push({ g, r });
+    }
+    setBezig(false);
+    setKlaar(uit);
+  };
+  if (klaar) {
+    const ok = klaar.filter((x) => x.r);
+    return (
+      <>
+        <h3><BellOff size={18} style={{ verticalAlign: -3 }} /> {ok.length} onderdrukking{ok.length === 1 ? '' : 'en'} vastgelegd</h3>
+        <div className="hint" style={{ marginTop: 0 }}>De app toont deze meldingen nu als onderdrukt{v.until ? ` tot en met ${v.until}` : ''}. Het platform heeft geen API voor onderdrukkingsregels: zet ze ook in het portaal. De stappen per onderdrukking staan in het register onder <b>Onderdrukt (ruis)</b>.</div>
+        <div className="imp-lijst">{klaar.map(({ g, r }) => (
+          <div key={g.keys[0]} className="imp-rij"><div className="imp-kop">
+            <Chip k={r ? 'g' : 'r'}>{r ? 'vastgelegd' : 'mislukt'}</Chip><b>{g.e.customer || 'onbekende klant'}</b>
+            <span className="hint" style={{ margin: 0 }}>{[v.perUser && g.e.user, v.perType && (g.e.explain?.title || g.e.desc)].filter(Boolean).join(' · ') || 'hele organisatie'} · {g.n} melding{g.n === 1 ? '' : 'en'}</span>
+            {r?.portal && <Btn s icon={ExternalLink} style={{ marginLeft: 'auto' }} onClick={() => openUrl(r.portal)}>Portaal</Btn>}</div></div>))}</div>
+        <div className="foot"><button className="btn p" onClick={() => close(true)}>Klaar</button></div>
+      </>);
+  }
+  return (
+    <>
+      <h3><BellOff size={18} style={{ verticalAlign: -3 }} /> {items.length} meldingen onderdrukken</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Voor terechte meldingen die steeds terugkomen. De app maakt per klant een onderdrukking met dezelfde reden en periode{v.perUser ? ', per gebruiker' : ''}{v.perType ? ', per soort melding' : ''}: <b>{groepen.length} onderdrukking{groepen.length === 1 ? '' : 'en'}</b>.</div>
+      <label className="f">Hoe nauw (hoe nauwer, hoe veiliger)</label>
+      <Check checked={v.perUser} onChange={(x) => zet('perUser', x)}>Alleen de gebruikers van deze meldingen (anders iedereen bij die klant)</Check>
+      <Check checked={v.perType} onChange={(x) => zet('perType', x)}>Alleen dit soort melding (anders alle meldingen)</Check>
+      <div className="siem-bulkgroepen">{groepen.slice(0, 12).map((g) => (
+        <div key={g.keys[0]}><b>{g.e.customer || 'onbekende klant'}</b><span>{[v.perUser && g.e.user, v.perType && (g.e.explain?.title || g.e.desc)].filter(Boolean).join(' · ') || 'hele organisatie'}</span><Chip k="mu">{g.n}</Chip></div>))}
+        {groepen.length > 12 && <div className="hint">en nog {groepen.length - 12}...</div>}</div>
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div><label className="f">Van</label><input type="date" value={v.from} onChange={(x) => zet('from', x.target.value)} /></div>
+        <div><label className="f">Tot en met</label><input type="date" value={v.until} onChange={(x) => zet('until', x.target.value)} /></div>
+        <div className="btns" style={{ alignSelf: 'flex-end' }}>{[7, 14, 21, 30].map((n) => <Btn key={n} s onClick={() => zet('until', plus(n))}>{n} dagen</Btn>)}</div>
+      </div>
+      {!v.until && <Msg kind="warn">Zonder einddatum blijven deze onderdrukkingen altijd gelden.</Msg>}
+      <label className="f">Reden (verplicht; komt in het portaal, de app en het register)</label>
+      <input value={v.reason} style={{ width: '100%' }} onChange={(x) => zet('reason', x.target.value)} placeholder="Bijv. Bekende melding van de nieuwe scanner, bevestigd met de klant" />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={bezig || v.reason.trim().length < 5} onClick={opslaan}>{bezig ? 'Bezig...' : `${groepen.length} onderdrukking${groepen.length === 1 ? '' : 'en'} vastleggen`}</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- analyse
+function SiemAnalyse({ kop, naar }) {
+  const [d, setD] = useState(null);
+  const [dagen, setDagen] = useState(14);
+  useEffect(() => {
+    setD(null);
+    api('siem.meldingen', { days: dagen, low: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, events: [] }));
+  }, [dagen]);
+  const platNaam = (p) => (d?.platforms?.[p]?.name) || (p === 'ksiem' ? 'Kaseya SIEM' : 'SaaS Alerts');
+  const velden = [
+    { k: 'klant', l: 'Klant', get: (e) => e.customer, uniek: 'klanten', inTabel: true },
+    { k: 'gebruiker', l: 'Gebruiker', get: (e) => e.user, uniek: 'gebruikers', inTabel: true },
+    { k: 'soort', l: 'Soort melding', get: (e) => e.explain?.title || e.desc },
+    { k: 'land', l: 'Land', get: (e) => e.country, inTabel: true },
+    { k: 'ip', l: 'IP-adres', get: (e) => e.ip },
+    { k: 'bron', l: 'Platform', get: (e) => platNaam(e.platform) },
+    { k: 'stand', l: 'Stand', get: (e) => (e.handled ? 'Afgehandeld' : e.suppressed ? 'Onderdrukt' : e.soc ? 'SOC onderzoekt' : 'Open') },
+  ];
+  return (
+    <div className="klanten breed">
+      <Kop titel="Analyse" sub="Alle meldingen (ook laag) in de gekozen periode. Klik in een lijst om te filteren; klik een melding om hem te openen."
+        rechts={<select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[1, 3, 7, 14, 30].map((n) => <option key={n} value={n}>{n === 1 ? 'Laatste 24 uur' : `Laatste ${n} dagen`}</option>)}</select>} />
+      {kop}
+      {!d ? <Loading text="Meldingen ophalen..." /> : <>
+        {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}
+        {d.error && <Msg kind="warn">{d.error}</Msg>}
+        <Analyse items={d.events || []} velden={velden} ernsten={[['critical', 'Kritiek', 'rd', 'r'], ['medium', 'Middel', 'or', 'o'], ['low', 'Laag', 'mu2', 'mu']]}
+          titel={dagen === 1 ? 'laatste 24 uur' : `laatste ${dagen} dagen`} naamVan={(e) => e.explain?.title || e.desc} onOpen={naar} csvNaam={`siem-analyse-${dagen}d.csv`} />
+      </>}
+    </div>);
 }
 
 function Stappen({ r, steps, portal }) {

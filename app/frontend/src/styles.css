@@ -1897,3 +1897,174 @@ thead th { background: #f3f8fb; color: var(--navy) }
 .siem-fortify-balk .siem-fortify-uitleg { background: transparent; box-shadow: none; border: 0; padding: 8px 0 0 }
 .siem-actie { background: var(--orl); border-radius: 8px; padding: 8px 10px }
 tr.gedimd td { opacity: .55 }
+
+/* ---------- BullPhish ID (v2.98) ---------- */
+.bp-balk { height: 5px; background: #edf1f4; border-radius: 3px; overflow: hidden; margin-top: 3px; max-width: 140px }
+.bp-balk span { display: block; height: 100% }
+.bp-g { background: var(--gr) } .bp-o { background: #e0a020 } .bp-r { background: var(--rd) } .bp-mu { background: var(--mu2) }
+
+/* ================= v2.99: keuzelijsten, tooltips, waarschuwingsrijen, analyse en inlezen ================= */
+
+/* --- keuzelijsten (sorteren/filteren) overal in de huisstijl: getint, eigen pijl, duidelijke focus */
+select:not([multiple]) {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  background-color: #f4f9fc; color: var(--navy); font-weight: 700; font-size: 13.5px;
+  border: 1px solid #cddbe6; border-radius: 9px; padding: 7px 32px 7px 11px; line-height: 1.35;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%231b7ea9' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; background-size: 12px;
+  box-shadow: 0 1px 1px rgba(0, 63, 107, .04); transition: border-color .12s, background-color .12s, box-shadow .12s }
+select:not([multiple]):hover:not(:disabled) { border-color: var(--cy); background-color: #eaf6fc }
+select:not([multiple]):focus { border-color: var(--cy); background-color: #fff; box-shadow: 0 0 0 3px rgba(0, 174, 239, .18) }
+select:not([multiple]):disabled { cursor: not-allowed; color: var(--mu); background-color: var(--bg) }
+select option { color: var(--tx); font-weight: 400; background: #fff }
+/* een gekozen filter (niet de eerste/lege keuze) valt op, zodat je ziet dat er gefilterd wordt */
+.headrow select:not([multiple]):has(option:checked:not(:first-child)), .btns select:not([multiple]):has(option:checked:not(:first-child)) { border-color: #7fcdf0; background-color: #e3f4fb }
+.sort-keuze select:not([multiple]) { background-color: transparent; box-shadow: none; border: 0; padding-right: 26px }
+.tv-veld select:not([multiple]), .sdq-acties select:not([multiple]) { font-weight: 600 }
+/* in de gekleurde kop van een scherm: wit vlak met de navy pijl */
+:is(.klanten > .headrow:first-child, .page > .headrow:first-child):has(h2):not(.modal *) select:not([multiple]) { background-color: #fff; border-color: rgba(255, 255, 255, .6) }
+
+/* --- tooltip (vervangt de zwarte systeemballon) */
+.jd-tip { position: fixed; z-index: 10000; max-width: 340px; padding: 7px 11px; border-radius: 9px; pointer-events: none;
+  background: #fff; color: var(--sl); border: 1px solid #cfe0ea; border-top: 3px solid var(--cy);
+  font-size: 12.5px; line-height: 1.45; font-weight: 600; white-space: pre-line;
+  box-shadow: 0 8px 24px rgba(0, 40, 70, .16); opacity: 0; transform: translateY(-3px); transition: opacity .12s, transform .12s }
+.jd-tip.boven { border-top: 1px solid #cfe0ea; border-bottom: 3px solid var(--cy); transform: translateY(3px) }
+.jd-tip.aan { opacity: 1; transform: none }
+
+/* --- waarschuwende rijen (SIEM, EDR, Dark Web ID): rustig maar duidelijk; ernst links in kleur, kritiek iets getint */
+.edr-rij { border-left: 4px solid #b9cbd8 !important; transition: background .12s, box-shadow .12s }
+.edr-rij.edr-critical { border-left-color: var(--rd) !important; background: linear-gradient(90deg, #fbe9e6 0, #fdf5f4 30%, #fff 70%) }
+.edr-rij.edr-critical .sdq-titel { color: #8e2318 }
+.edr-rij.edr-high { border-left-color: #d9822b !important; background: linear-gradient(90deg, #fdf0de 0, #fffaf2 30%, #fff 70%) }
+.edr-rij.edr-medium { border-left-color: #e0a53a !important; background: linear-gradient(90deg, #fff7e8 0, #fff 45%) }
+.edr-rij.edr-low { border-left-color: #b9cbd8 !important; background: #fff }
+.edr-rij:hover { box-shadow: inset 0 0 0 1px #cfe3ef }
+.edr-rij.gekozen { box-shadow: inset 0 0 0 2px var(--cy) }
+.edr-rij.rustig { opacity: .7; background: #fafcfd }
+.edr-rij.rustig .sdq-titel { color: var(--sl) }
+.dw-detail { border-top: 4px solid var(--bd2) }
+.dw-detail.risico-hoog { border-top-color: var(--rd); background: linear-gradient(180deg, #fdf3f1 0, #fff 120px) }
+.dw-detail.risico-middel { border-top-color: #e0a53a; background: linear-gradient(180deg, #fffaf0 0, #fff 120px) }
+.dw-waarschuwing { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; padding: 10px 12px; border-radius: 10px;
+  background: #fcebe9; border: 1px solid #efc2bd; color: #7a1f15; font-size: 13px }
+.dw-waarschuwing > div { display: grid; gap: 2px }
+.dw-waarschuwing svg { flex: none; margin-top: 2px; color: var(--rd) }
+
+/* --- bulk onderdrukken: overzicht van de groepen */
+.siem-bulkgroepen { display: grid; gap: 4px; margin: 10px 0; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--bd); border-radius: 10px; background: #f7fafc }
+.siem-bulkgroepen > div { display: flex; gap: 8px; align-items: center; font-size: 13px }
+.siem-bulkgroepen > div > span { color: var(--mu); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+/* --- analyse (SIEM, SaaS Alerts, EDR) */
+.an { display: grid; gap: 12px }
+.an-balk { display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+.an-ernst { display: inline-flex; border: 1px solid #cddbe6; border-radius: 10px; overflow: hidden; background: #f4f9fc }
+.an-ek { display: inline-flex; gap: 8px; align-items: center; border: 0; border-right: 1px solid #cddbe6; background: none; padding: 7px 13px; cursor: pointer; font-weight: 700; color: var(--navy); font-size: 13px }
+.an-ek:last-child { border-right: 0 }
+.an-ek b { font-size: 12px; padding: 1px 7px; border-radius: 99px; background: #fff; border: 1px solid #dbe6ee }
+.an-ek::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--mu2) }
+.an-ek.r::before { background: var(--rd) } .an-ek.o::before { background: #e0a53a } .an-ek.b::before { background: var(--hd) }
+.an-ek:hover { background: #eaf6fc }
+.an-ek.on { background: var(--navy); color: #fff }
+.an-ek.on b { background: rgba(255, 255, 255, .18); border-color: transparent; color: #fff }
+.an-filters { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--mu); font-size: 13px }
+.an-filters .chip button { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; display: inline-flex }
+.an-kpi { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px }
+.an-kpi > div { background: linear-gradient(180deg, #fff 0, #f3f9fd 100%); border: 1px solid #d7e3ec; border-top: 3px solid var(--cy); border-radius: 12px; padding: 10px 14px; display: grid }
+.an-kpi b { font-size: 24px; font-weight: 900; color: var(--navy); line-height: 1.15 }
+.an-kpi span { font-size: 12.5px; font-weight: 700; color: var(--mu) }
+.an-kaart { margin: 0; padding: 14px 16px }
+.an-kaart h4, .an-top h4 { margin: 0 0 10px; display: flex; gap: 6px; align-items: center; color: var(--navy); font-size: 14px; font-weight: 900 }
+.an-tops { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px }
+.an-top { margin: 0; padding: 14px 16px }
+.an-rij { display: grid; grid-template-columns: minmax(0, 1fr) 90px 44px; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 5px 6px; border-radius: 7px; cursor: pointer; text-align: left; font-size: 13px; color: var(--sl) }
+.an-rij:hover { background: #eef7fc }
+.an-rij.on { background: var(--acl); outline: 1px solid #9fd8f2 }
+.an-rij b { text-align: right; color: var(--navy) }
+.an-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.an-b { height: 7px; background: #e7eff4; border-radius: 99px; overflow: hidden }
+.an-b i { display: block; height: 100%; background: linear-gradient(90deg, var(--hd), var(--cy)); border-radius: 99px }
+.an-tabel { display: grid; gap: 4px }
+.an-mrij { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 2fr) auto; gap: 10px; align-items: center; border: 1px solid var(--bd); border-left: 4px solid #b9cbd8; border-radius: 9px; background: #fff; padding: 7px 10px; cursor: pointer; text-align: left; font-size: 13px }
+.an-mrij:hover { border-color: #9fd8f2 }
+.an-mrij.sev-critical { border-left-color: var(--rd); background: linear-gradient(90deg, #fdf1ef, #fff 40%) }
+.an-mrij.sev-high { border-left-color: #d9822b }
+.an-mrij.sev-medium { border-left-color: #e0a53a }
+.an-naam { font-weight: 700; color: var(--navy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.an-sub { color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.an-tijd { color: var(--mu); white-space: nowrap; font-size: 12px }
+
+/* --- exports inlezen */
+.imp-drop { display: grid; justify-items: center; gap: 4px; padding: 24px; margin: 12px 0; border: 2px dashed #9fcfe6; border-radius: 14px; background: #f3f9fd; color: var(--navy); cursor: pointer; text-align: center; transition: background .12s, border-color .12s }
+.imp-drop:hover { background: #e6f5fc; border-color: var(--cy) }
+.imp-drop svg { color: var(--hd) }
+.imp-drop span { color: var(--mu); font-size: 13px }
+.imp-lijst { display: grid; gap: 8px; margin: 10px 0 }
+.imp-rij { border: 1px solid var(--bd); border-radius: 10px; padding: 10px 12px; background: #fff; display: grid; gap: 6px }
+.imp-rij.onbekend { opacity: .7; display: flex; gap: 8px; align-items: center }
+.imp-kop { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.imp-kop > svg { color: var(--hd) }
+.imp-info { font-size: 13px; color: var(--mu) }
+.imp-bedrijf { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px }
+.imp-kiezer { position: relative; margin-left: auto; width: 280px }
+.imp-kiezer .search input { padding-left: 30px }
+.imp-treffers { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin-top: 4px; background: #fff; border: 1px solid var(--bd); border-radius: 10px; box-shadow: var(--sh2); display: grid; max-height: 240px; overflow: auto }
+.imp-treffers button { border: 0; background: none; text-align: left; padding: 7px 11px; cursor: pointer; font-size: 13px }
+.imp-treffers button:hover { background: var(--acl) }
+
+/* --- schrijfhulp onder tekstvakken: smal, licht, nooit in de weg */
+.sh { margin: 4px 0 2px; font-size: 12.5px; animation: sh-in .18s ease-out }
+@keyframes sh-in { from { opacity: 0; transform: translateY(-2px) } to { opacity: 1; transform: none } }
+.sh-regel { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 9px; border-radius: 8px; background: #f2f9fd; border: 1px solid #d6ebf6; color: #0b4f74 }
+.sh-regel > svg { flex: none; color: #d39b1f }
+.sh-tip { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sh.open .sh-tip { white-space: normal }
+.sh-tip b { font-weight: 700 }
+.sh-meer { color: var(--mu); font-weight: 700 }
+.sh-knop { flex: none; display: inline-flex; align-items: center; gap: 4px; border: 1px solid #b9dcef; background: #fff; color: var(--hd); border-radius: 7px; padding: 2px 8px; font: inherit; font-weight: 700; cursor: pointer }
+.sh-knop:hover:not(:disabled) { border-color: var(--cy); background: #e8f6fd }
+.sh-knop:disabled { opacity: .5; cursor: default }
+.sh-x { flex: none; border: 0; background: none; color: var(--mu2); cursor: pointer; padding: 2px; display: inline-flex; border-radius: 5px }
+.sh-x:hover { color: var(--sl); background: #e3eef5 }
+.sh-uitleg { margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: #fff; border: 1px solid #d6ebf6; display: grid; gap: 6px; color: var(--sl); line-height: 1.45 }
+.sh-voorstel { border-left: 3px solid var(--cy); padding: 4px 0 4px 9px; display: grid; gap: 4px; justify-items: start }
+.sh-voorstel.ai { border-left-color: #8a6fd1 }
+.sh-voorstel > span { font-weight: 700; color: var(--navy); display: inline-flex; gap: 4px; align-items: center }
+.sh-voorstel p { margin: 0; white-space: pre-wrap; color: var(--tx) }
+.sh-voorstel ul { margin: 0; padding-left: 18px; color: var(--mu) }
+
+/* --- v2.99 klantrapportages (Management) */
+.rp-wissel { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px }
+.rp-wissel button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35);
+  background: rgba(255,255,255,.08); color: inherit; font: inherit; font-size: 13px; cursor: pointer }
+.rp-wissel button.aan { background: #fff; color: var(--hd, #1b7ea9); border-color: #fff; font-weight: 700 }
+.rp-delen { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 12px }
+.rp-deel { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 12px; border: 1px solid var(--bd, #dce4eb); border-radius: 10px;
+  background: #fff; cursor: pointer; font: inherit; color: inherit; transition: border-color .15s, background .15s }
+.rp-deel:hover { border-color: #9cc7dc }
+.rp-deel.aan { border-color: #1b7ea9; background: #f0f8fc; box-shadow: inset 3px 0 0 #1b7ea9 }
+.rp-deel b { display: block; font-size: 13.5px; color: #003f6b }
+.rp-deel small { display: block; color: var(--mu, #6b7785); font-size: 12px; line-height: 1.35; margin-top: 2px }
+.rp-vink { flex: 0 0 18px; height: 18px; border-radius: 50%; border: 1.5px solid #b9c7d3; display: grid; place-items: center; color: #1b7ea9; margin-top: 1px }
+.rp-deel.aan .rp-vink { border-color: #1b7ea9; background: #fff }
+.rp-kop { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 2px 10px }
+.rp-kop h3 { margin: 0; color: #003f6b; font-size: 18px }
+.rp-kop span { color: var(--mu, #6b7785); font-size: 13px }
+.rp-blok h3 { display: flex; justify-content: space-between; align-items: center; gap: 10px }
+.rp-blok.leeg { background: #fafcfd }
+.rp-cijfers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 10px }
+.rp-cijfers > div { background: #f4f7fa; border-radius: 9px; padding: 9px 12px; border-left: 3px solid #1b7ea9 }
+.rp-cijfers span { display: block; font-size: 11.5px; color: var(--mu, #6b7785) }
+.rp-cijfers b { display: block; font-size: 20px; color: #003f6b; line-height: 1.25 }
+.rp-cijfers small { display: block; font-size: 11.5px; color: var(--mu, #6b7785) }
+.rp-zinnen { margin: 0; padding: 0; list-style: none }
+.rp-zinnen li { position: relative; padding: 3px 0 3px 22px; line-height: 1.5; font-size: 13.5px }
+.rp-zinnen li::before { content: ''; position: absolute; left: 4px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: #1b8a55 }
+.rp-bundels { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px }
+.rp-bundel { border: 1px solid var(--bd, #dce4eb); border-radius: 10px; padding: 12px 14px; background: #fff }
+.rp-bundel-kop { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; color: #003f6b }
+.rp-chips { display: flex; gap: 5px; flex-wrap: wrap }
+.rp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 6px 24px }
+.rp-plannen td { vertical-align: top }
+.rp-plannen tr.rustig td { opacity: .6 }

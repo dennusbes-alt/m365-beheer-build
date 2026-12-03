@@ -3923,6 +3923,17 @@ _SIEM_EV = {
         _sev(2, 'saas', 'multiple.login.diff.ip', 'Logins from different IP addresses', 'critical', 7, 'Tandartspraktijk Smit', 's1', 'dr.smit@smit-tandarts.nl', '102.89.3.1', 'Nigeria', 'Lagos'),
         _sev(3, 'saas', 'new.device', 'New device detected', 'medium', 50, 'Tandartspraktijk Smit', 's1', 'assistent@smit-tandarts.nl', '77.162.4.20', 'Netherlands', 'Utrecht'),
     ]}
+# v2.99: meer testmeldingen (ook 'low') verspreid over de periode, voor de analyse en het filter op ernst
+_SIEM_EXTRA = [('login.failure.3', 'Multiple failed logins', 'medium'), ('new.device', 'New device detected', 'low'),
+               ('login.success', 'Successful login from new IP', 'low'), ('file.sharing.external', 'File shared externally', 'medium'),
+               ('login.success.outside.own.location', 'Login outside approved location', 'critical'), ('mfa.disabled', 'MFA disabled for user', 'critical')]
+_SIEM_WIE = [('Bakkerij De Korenaar', 'k1', 'anna.devries@bakkerij.test', 'Netherlands', 'Utrecht'), ('Incassobureau Noord', 'k2', 'info@incasso-noord.nl', 'Belgium', 'Gent'),
+             ('Bakkerij De Korenaar', 'k1', 'jan@bakkerij.test', 'Germany', 'Berlin'), ('Incassobureau Noord', 'k2', 'pieter@incasso-noord.nl', 'Netherlands', 'Amsterdam')]
+for _i in range(36):
+    _s, _o, _e = _SIEM_EXTRA[(_i * 5) % len(_SIEM_EXTRA)]
+    _k, _kid, _u, _l, _c = _SIEM_WIE[_i % len(_SIEM_WIE)]
+    _SIEM_EV['ksiem' if _i % 3 else 'saas'].append(_sev(100 + _i, 'ksiem' if _i % 3 else 'saas', _s, _o, _e, 3 + _i * 17 % 640, _k if _i % 3 else 'Tandartspraktijk Smit',
+                                                        _kid if _i % 3 else 's1', _u if _i % 3 else 'balie@smit-tandarts.nl', f'81.{_i}.4.{_i * 3 % 250}', _l, _c))
 _SIEM_KL = {'ksiem': [{'id': 'k1', 'name': 'Bakkerij De Korenaar', 'domains': ['bakkerij.test']}, {'id': 'k2', 'name': 'Incassobureau Noord', 'domains': ['incasso-noord.nl']}],
             'saas': [{'id': 's1', 'name': 'Tandartspraktijk Smit', 'domains': ['smit-tandarts.nl']}, {'id': 's2', 'name': 'Fietsenmaker Onbekend', 'domains': []}]}
 _SIEM_INC = [
@@ -3959,3 +3970,74 @@ _HS._tenant_info = lambda c: (str(c.tid or '').lower(), next((k['name'] for k in
 from . import h_meldingen as _HME  # noqa: E402
 _meld_oud = API['meld.lijst']
 API['meld.lijst'] = lambda c, b: {**_meld_oud(c, b), 'items': _HME._soc() + _meld_oud(c, b)['items']}
+
+
+# ---------- v2.98: Dark Web ID (via Autotask-tickets) en BullPhish ID (rapporten uit een mailbox), nagebootst ----------
+import base64 as _b64  # noqa: E402
+from . import h_darkweb as _HDW, h_bullphish as _HBP, h_appinrichting as _HAI  # noqa: E402
+
+
+def _dw_t(i, comp, mail, ww, herkomst, gevonden, dagen, soort='Email', pii=''):
+    oms = '\n'.join([f'DWID-Type: {soort}', f'DWID-Gevonden: {mail}', f'DWID-Wachtwoord: {ww}', 'DWID-Wachtwoordcriteria: ' + ('8 tekens, hoofdletter' if ww else ''),
+                     'DWID-Bron: ID Theft Forum', f'DWID-Herkomst: {herkomst}', 'DWID-Lek: Breach', f'DWID-Gevonden-op: {gevonden}',
+                     f'DWID-Toegevoegd-op: {(_sdt.now() - _std(days=dagen)).strftime("%Y-%m-%d")}', f'DWID-PII: {pii}', f'DWID-ID: uuid-{i}'])
+    return {'id': 9100 + i, 'ticketNumber': f'T2026120{i}.91{i:02d}', 'title': f'Dark Web ID: {mail} ({soort})', 'description': oms, 'status': 1,
+            'createDate': (_sdt.now() - _std(days=dagen)).strftime('%Y-%m-%dT08:00:00Z'), 'companyID': comp, 'assignedResourceID': None}
+
+
+_DW_T = [_dw_t(1, 101, 'anna.devries@bakkerij.test', 'Zo******24', 'fietsforum.example', '2026-11-28', 1),
+         _dw_t(2, 101, 'jan@bakkerij.test', '', 'webshop-lek.example', '2026-11-20', 9, pii='naam, adres'),
+         _dw_t(3, 102, 'pieter@incasso.test', 'We******1!', 'linkedin-scrape.example', '2026-11-30', 2),
+         _dw_t(4, 102, 'oud.medewerker@incasso.test', 'ab***12', 'oude-dump.example', '2021-03-02', 20),
+         _dw_t(5, 103, 'incasso.test', '', 'combolist.example', '2026-10-15', 40, soort='Domain')]
+_HDW._tickets_ruw = lambda at, dagen: [t for t in _DW_T if (_sdt.now() - _sdt.strptime(t['createDate'][:10], '%Y-%m-%d')).days <= dagen]
+_HDW._bedrijfsnamen = lambda at, ids: {101: 'Bakkerij De Korenaar B.V.', 102: 'Incassobureau Noord', 103: 'Installatiebedrijf Bos'}
+_HDW._m365 = lambda c, e: ({'checked': True, 'exists': False} if 'oud.' in e['email'] else
+                           {'checked': False, 'reason': 'Klant niet gekoppeld aan Microsoft 365.'} if not e.get('tid') else
+                           {'checked': True, 'exists': True, 'id': 'u1', 'name': e['email'].split('@')[0].replace('.', ' ').title(), 'firstName': e['email'].split('@')[0].split('.')[0].title(),
+                            'upn': e['email'], 'enabled': True, 'pwChanged': '2026-11-29' if e['email'].startswith('jan') else '2026-05-01',
+                            'pwChangedText': '29-11-2026' if e['email'].startswith('jan') else '01-05-2026', 'pwAfterLeak': e['email'].startswith('jan')})
+_meld_oud2 = API['meld.lijst']
+API['meld.lijst'] = lambda c, b: {**_meld_oud2(c, b), 'items': _HME._darkweb() + _meld_oud2(c, b)['items']}
+
+_HAI._rollen = lambda: ['Mail.Send', 'Calendars.ReadWrite', 'Mail.Read']
+_HBP._instellingen = lambda vers=False: {'mailbox': 'bullphish@justdata.test', 'days': 180,
+                                         'map': {'bakkerij.test': {'tid': 't-1111', 'companyId': 101, 'name': 'Bakkerij De Korenaar B.V.'}}}
+
+
+def _bp_csv(dom, mensen):
+    regels = ['Phishing', 'Name,Email,Position,"Microsoft 365 inlogpagina - November test (2026-11-04 09:00)","Pakketbezorging - Oktober test (2026-10-07 09:00)"']
+    regels += [f'{n},{m}@{dom},{f},{p1},{p2}' for n, m, f, p1, p2, *_ in mensen]
+    regels += ['', 'Training', 'Name,Email,Position,"Phishing herkennen - November training (2026-11-01 08:00)","Sterke wachtwoorden - Oktober training (2026-10-01 08:00)",Completion Rate']
+    regels += [f'{n},{m}@{dom},{f},{t1},{t2},{r}' for n, m, f, _, _, t1, t2, r in mensen]
+    return '\n'.join(regels)
+
+
+_BP_MAIL = {
+    'm1': ('BullPhish ID User Report for Bakkerij De Korenaar', 'gebruikersrapport.csv', _bp_csv('bakkerij.test', [
+        ('Anna de Vries', 'anna', 'Eigenaar', 'Email Opened', 'Sent', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%'),
+        ('Jan Bakker', 'jan', 'Bakker', 'Clicked Link', 'Submitted Data', 'Opened Training', 'Sent', '0%'),
+        ('Fatima El Amrani', 'fatima', 'Verkoop', 'Sent', 'Sent', 'Completed Training (Completed)', 'Completed Training (Failed)', '50%'),
+        ('Kees Jansen', 'kees', 'Bezorging', 'Clicked Link', 'Sent', 'Sent', 'Opened Email', '0%'),
+        ('Lisa Smit', 'lisa', 'Administratie', 'Email Opened', 'Email Opened', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%')])),
+    'm2': ('BullPhish ID User Report for Tandartspraktijk Smit', 'gebruikersrapport.csv', _bp_csv('tandarts.test', [
+        ('Dr. Smit', 'dr.smit', 'Tandarts', 'Sent', 'Sent', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%'),
+        ('Balie', 'balie', 'Assistent', 'Email Opened', 'Sent', 'Completed Training (Completed)', 'Completed Training (Completed)', '100%'),
+        ('Mila Visser', 'mila', 'Mondhygienist', 'Sent', 'Email Opened', 'Completed Training (Completed)', 'Opened Training', '50%')])),
+}
+
+
+def _nep_bp_graph(pad):
+    if '/attachments' in pad:
+        mid = pad.split('/messages/')[1].split('/')[0]
+        _, naam, tekst = _BP_MAIL[mid]
+        return {'value': [{'name': naam, 'contentBytes': _b64.b64encode(tekst.encode()).decode()}]}
+    return {'value': [{'id': k, 'subject': v[0], 'receivedDateTime': (_sdt.now() - _std(days=2 + i)).strftime('%Y-%m-%dT07:00:00Z')} for i, (k, v) in enumerate(_BP_MAIL.items())]}
+
+
+_HBP._graph = _nep_bp_graph
+
+
+# ---------- Klantrapportages (v2.99): Microsoft 365 per klant zonder Graph (zelfde vorm als het licentieoverzicht)
+from . import h_administratie as _HADMX  # noqa: E402
+_HADMX.klant_overzicht = lambda auth, tid, naam: _adm_klant(next((k for k in KLANTEN if k['id'] == tid), {'id': tid, 'name': naam, 'domain': 'klant.test'}), 1)

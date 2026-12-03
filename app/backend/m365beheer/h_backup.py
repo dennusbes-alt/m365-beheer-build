@@ -1104,6 +1104,11 @@ def opwarmen(staat) -> None:
         start_sync(staat)   # declaraties die via de e-mailknoppen zijn afgehandeld ophalen (elke minuut)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from .h_klantrapportage import start as rapportplanner
+        rapportplanner(staat)   # geplande klantrapportages versturen (elke 15 minuten kijken)
+    except Exception:  # noqa: BLE001
+        pass
     c = SimpleNamespace(staat=staat)
     taken = [lambda: CONTROLES.lijst(c, 45)]
     if _taken():

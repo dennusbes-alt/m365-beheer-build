@@ -3,7 +3,7 @@
 // Koppeling met Datto RMM op computernaam: vanuit een melding naar het apparaat (meekijken, componenten, bedrijf) en vanuit
 // Datto RMM naar de meldingen hier (EdrBlok, naarEdr in koppelingen.js).
 import { useEffect, useRef, useState } from 'react';
-import { Archive, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Laptop, Lock, MonitorPlay, MonitorSmartphone, RefreshCw, RotateCcw, ShieldAlert,
+import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Laptop, Lock, MonitorPlay, MonitorSmartphone, RefreshCw, RotateCcw, ShieldAlert,
   ShieldCheck, ShieldOff, Ticket, Unlock, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
@@ -11,6 +11,8 @@ import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
 import { ExclusieMaken, LicChips, Policies, licentiesWijzigen } from './EdrBeleid.jsx';
+import Analyse from './Analyse.jsx';
+import Schrijfhulp from './Schrijfhulp.jsx';
 
 const KLEUR = { critical: 'r', high: 'o', medium: 'b', low: 'mu', info: 'mu' };
 const ERNST = [['critical', 'Kritiek'], ['high', 'Hoog'], ['medium', 'Middel'], ['low', 'Laag']];
@@ -18,6 +20,13 @@ const ISOLEER = 'Host Isolation';
 const HERSTEL = 'Host Isolation Restore';
 const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
 export { naarEdr };
+const VOLG = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+// Datto EDR noemt veel meldingen alleen 'security' of 'alert': dan is de omschrijving de echte titel
+const GENERIEK = /^(security|alert|melding|detection|threat|suspicious|unknown|-)?$/i;
+export const titelVan = (a) => (GENERIEK.test(String(a.name || '').trim()) && a.description ? String(a.description).split(/\r?\n|\. /)[0].slice(0, 140) : a.name || 'Melding');
+const tijdVan = (a) => { const t = Date.parse(a.createdRaw || ''); if (!isNaN(t)) return t; const n = Number(a.createdRaw); return n ? (n < 1e12 ? n * 1000 : n) : 0; };
+const PERIODE = [['', 'Hele periode'], ['1', 'Laatste 24 uur'], ['3', 'Laatste 3 dagen'], ['7', 'Laatste 7 dagen'], ['14', 'Laatste 14 dagen']];
+const SORTEER = [['nieuw', 'Nieuwste eerst'], ['oud', 'Oudste eerst'], ['ernst', 'Ernst (kritiek eerst)'], ['score', 'Hoogste score'], ['apparaat', 'Apparaat (A-Z)'], ['klant', 'Klant (A-Z)']];
 
 // Respons-actie starten (bevestigen, uitvoeren, status volgen); geeft true als hij gestart is
 export async function responsActie(hostname, extensie, args = {}, ticketId = null) {
@@ -52,10 +61,12 @@ export default function Edr() {
   const kop = (
     <div className="btns" style={{ margin: '0 0 10px' }}>
       <Btn s v={weergave === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setWeergave('meldingen')}>Meldingen</Btn>
+      <Btn s v={weergave === 'analyse' ? 'p' : ''} icon={BarChart3} onClick={() => setWeergave('analyse')}>Analyse</Btn>
       <Btn s v={weergave === 'apparaten' ? 'p' : ''} icon={Laptop} onClick={() => setWeergave('apparaten')}>Per klant en apparaat</Btn>
       <Btn s v={weergave === 'policies' ? 'p' : ''} icon={ShieldCheck} onClick={() => setWeergave('policies')}>Policies en exclusions</Btn>
     </div>);
   if (weergave === 'policies') return <Policies kop={kop} />;
+  if (weergave === 'analyse') return <EdrAnalyse kop={kop} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />;
   return weergave === 'apparaten'
     ? <Apparaten kop={kop} gekozen={apparaat} setGekozen={setApparaat} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />
     : <Meldingen kop={kop} openApparaat={(h) => { setApparaat(h); setWeergave('apparaten'); }} />;
@@ -66,6 +77,8 @@ function Meldingen({ kop, openApparaat }) {
   const [archief, setArchief] = useState(false);
   const [ernst, setErnst] = useState('');
   const [org, setOrg] = useState('');
+  const [f, setF] = useState({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', sorteer: 'nieuw' });
+  const zetF = (k, w) => setF((o) => ({ ...o, [k]: w }));
   const [q, setQ] = useState(() => { const x = doorgeven.edrZoek; delete doorgeven.edrZoek; return x || ''; });
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(() => { const x = doorgeven.edrMelding; delete doorgeven.edrMelding; return x || null; });
@@ -80,8 +93,24 @@ function Meldingen({ kop, openApparaat }) {
   if (!d) return <div className="klanten breed"><Loading text="Meldingen ophalen uit Datto EDR..." /></div>;
   if (d.configured === false) return <div className="klanten breed"><h2>Datto EDR</h2><Msg kind="info">Datto EDR is nog niet gekoppeld. De app-beheerder doet dit onder Instellingen &gt; Datto EDR (adres van de omgeving + API-token).</Msg></div>;
   const c = d.counts || {};
-  const lijst = (d.alerts || []).filter((a) => (!ernst || a.severity === ernst) && (!org || a.org === org)
-    && (!q || `${a.name} ${a.hostname} ${a.org} ${a.path} ${a.process} ${a.user}`.toLowerCase().includes(q.toLowerCase())));
+  const alle = d.alerts || [];
+  const waarden = (fn) => [...new Set(alle.map(fn).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'nl'));
+  const soorten = waarden((a) => a.type); const vlaggen = waarden((a) => a.flag); const gebruikers = waarden((a) => a.user); const apparaten = waarden((a) => a.hostname);
+  const grens = f.periode ? Date.now() - Number(f.periode) * 86400000 : 0;
+  const lijst = alle.filter((a) => (!ernst || a.severity === ernst) && (!org || a.org === org)
+    && (!grens || tijdVan(a) >= grens) && (!f.soort || a.type === f.soort) && (!f.vlag || a.flag === f.vlag) && (!f.gebruiker || a.user === f.gebruiker)
+    && (!f.apparaat || a.hostname === f.apparaat) && (!f.rmm || (f.rmm === 'ja' ? !!a.rmm : !a.rmm)) && (!f.iso || (f.iso === 'ja' ? !!a.isolated : !a.isolated))
+    && (!q || `${a.name} ${a.description} ${a.hostname} ${a.org} ${a.path} ${a.process} ${a.user} ${a.sha1} ${a.type} ${a.flag}`.toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => {
+      const nieuw = tijdVan(b) - tijdVan(a);
+      if (f.sorteer === 'oud') return -nieuw;
+      if (f.sorteer === 'ernst') return (VOLG[a.severity] ?? 5) - (VOLG[b.severity] ?? 5) || nieuw;
+      if (f.sorteer === 'score') return (Number(b.score) || 0) - (Number(a.score) || 0) || nieuw;
+      if (f.sorteer === 'apparaat') return String(a.hostname || '').localeCompare(String(b.hostname || ''), 'nl') || nieuw;
+      if (f.sorteer === 'klant') return String(a.org || '').localeCompare(String(b.org || ''), 'nl') || nieuw;
+      return nieuw;
+    });
+  const filtersAan = Object.entries(f).filter(([k, w]) => k !== 'sorteer' && w).length + (org ? 1 : 0) + (ernst ? 1 : 0);
   const afhandelen = async (ids, undo = false) => {
     const r = undo ? { note: '' } : await openModal((close) => <Afhandelen n={ids.length} close={close} />);
     if (!r) return;
@@ -111,11 +140,20 @@ function Meldingen({ kop, openApparaat }) {
       </div>
       <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns" style={{ alignItems: 'center' }}>
-          {(d.orgs || []).length > 1 && <select value={org} onChange={(e) => setOrg(e.target.value)} style={{ width: 'auto' }}>
+          <select value={ernst} onChange={(e) => setErnst(e.target.value)} style={{ width: 'auto' }}><option value="">Alle ernst</option>{ERNST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {(d.orgs || []).length > 1 && <select value={org} onChange={(e) => setOrg(e.target.value)} style={{ width: 'auto', maxWidth: 240 }}>
             <option value="">Alle klanten (EDR-locaties)</option>{d.orgs.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
-          {ernst && <Chip k={KLEUR[ernst]}>{ERNST.find(([k]) => k === ernst)[1]} <button className="linkknop" onClick={() => setErnst('')}>x</button></Chip>}
+          <select value={f.periode} onChange={(e) => zetF('periode', e.target.value)} style={{ width: 'auto' }}>{PERIODE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {soorten.length > 1 && <select value={f.soort} onChange={(e) => zetF('soort', e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle soorten</option>{soorten.map((x) => <option key={x} value={x}>{x}</option>)}</select>}
+          {vlaggen.length > 0 && <select value={f.vlag} onChange={(e) => zetF('vlag', e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle vlaggen</option>{vlaggen.map((x) => <option key={x} value={x}>{x}</option>)}</select>}
+          {gebruikers.length > 1 && <select value={f.gebruiker} onChange={(e) => zetF('gebruiker', e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle gebruikers</option>{gebruikers.map((x) => <option key={x} value={x}>{x}</option>)}</select>}
+          {apparaten.length > 1 && <select value={f.apparaat} onChange={(e) => zetF('apparaat', e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle apparaten</option>{apparaten.map((x) => <option key={x} value={x}>{x}</option>)}</select>}
+          <select value={f.rmm} onChange={(e) => zetF('rmm', e.target.value)} style={{ width: 'auto' }}><option value="">In en buiten Datto RMM</option><option value="ja">Alleen in Datto RMM</option><option value="nee">Niet in Datto RMM</option></select>
+          <select value={f.iso} onChange={(e) => zetF('iso', e.target.value)} style={{ width: 'auto' }}><option value="">Geïsoleerd of niet</option><option value="ja">Alleen geïsoleerd</option><option value="nee">Niet geïsoleerd</option></select>
+          <select value={f.sorteer} onChange={(e) => zetF('sorteer', e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">{SORTEER.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {filtersAan > 0 && <button type="button" className="linkknop" onClick={() => { setF((o) => ({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', sorteer: o.sorteer })); setOrg(''); setErnst(''); }}>Filters wissen ({filtersAan})</button>}
         </div>
-        <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek melding, computer, klant, bestand, gebruiker..." /></div>
+        <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek melding, computer, klant, bestand, hash, gebruiker..." /></div>
       </div>
       <div className="sd-twee">
         <div>
@@ -130,9 +168,10 @@ function Meldingen({ kop, openApparaat }) {
               <div key={a.id} className={'sdq-rij edr-rij' + (open === a.id ? ' gekozen' : '') + ` edr-${a.severity}`} onClick={() => setOpen(a.id)}>
                 <input type="checkbox" checked={sel.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((s) => (e.target.checked ? [...s, a.id] : s.filter((x) => x !== a.id)))} />
                 <div className="sdq-hoofd">
-                  <div className="sdq-titel"><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip> {a.name}</div>
+                  <div className="sdq-titel"><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip> {titelVan(a)}</div>
                   <div className="sdq-meta">
                     <b>{a.hostname || 'onbekend apparaat'}</b>{a.org && <span>{a.org}</span>}<span>{a.created}</span>
+                    {a.user && <span>{a.user}</span>}{a.flag && <Chip k="mu">{a.flag}</Chip>}{a.score != null && a.score !== '' && <span>score {a.score}</span>}
                     {a.isolated && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
                     {a.rmm ? <Chip k="g" title={`In Datto RMM: ${a.rmm.site}`}><MonitorSmartphone size={11} /> Datto RMM</Chip> : <Chip k="mu" title="Geen apparaat met deze naam in Datto RMM">niet in RMM</Chip>}
                   </div>
@@ -148,6 +187,41 @@ function Meldingen({ kop, openApparaat }) {
     </div>);
 }
 
+function EdrAnalyse({ kop, naarMelding }) {
+  const [d, setD] = useState(null);
+  const [archief, setArchief] = useState(true);
+  useEffect(() => {
+    setD(null);
+    Promise.all([api('edr.alerts', { archived: false }, { quiet: true }), archief ? api('edr.alerts', { archived: true }, { quiet: true }).catch(() => ({ alerts: [] })) : Promise.resolve({ alerts: [] })])
+      .then(([o, a]) => setD({ ...o, alerts: [...(o.alerts || []).map((x) => ({ ...x, stand: 'Open' })), ...(a.alerts || []).map((x) => ({ ...x, stand: 'Afgehandeld' }))] }))
+      .catch((e) => setD({ error: e.message, alerts: [] }));
+  }, [archief]);
+  const items = (d?.alerts || []).map((a) => { const t = tijdVan(a); return { ...a, key: `${a.stand}-${a.id}`, time: t ? new Date(t).toISOString() : '', timeText: a.created }; });
+  const velden = [
+    { k: 'klant', l: 'Klant', get: (a) => a.org, uniek: 'klanten', inTabel: true },
+    { k: 'apparaat', l: 'Apparaat', get: (a) => a.hostname, uniek: 'apparaten', inTabel: true },
+    { k: 'soort', l: 'Melding', get: (a) => titelVan(a) },
+    { k: 'gebruiker', l: 'Gebruiker', get: (a) => a.user, inTabel: true },
+    { k: 'vlag', l: 'Vlag', get: (a) => a.flag },
+    { k: 'type', l: 'Soort', get: (a) => a.type },
+    { k: 'stand', l: 'Stand', get: (a) => a.stand },
+    { k: 'rmm', l: 'Datto RMM', get: (a) => (a.rmm ? 'In Datto RMM' : 'Niet in Datto RMM') },
+  ];
+  return (
+    <div className="klanten breed">
+      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <div className="m"><h2 style={{ margin: 0 }}>Datto EDR · Analyse</h2><div className="hint" style={{ margin: 0 }}>Waar komen de meldingen vandaan? Klik in een lijst om te filteren; klik een melding om hem te openen.</div></div>
+        <Check checked={archief} onChange={setArchief}>Ook afgehandelde (30 dagen)</Check>
+      </div>
+      {kop}
+      {!d ? <Loading text="Meldingen ophalen..." /> : <>
+        {d.error && <Msg kind="warn">{d.error}</Msg>}
+        <Analyse items={items} velden={velden} ernsten={[['critical', 'Kritiek', 'rd', 'r'], ['high', 'Hoog', 'or', 'o'], ['medium', 'Middel', 'hd', 'b'], ['low', 'Laag', 'mu2', 'mu']]}
+          naamVan={titelVan} onOpen={(a) => (a.stand === 'Open' ? naarMelding(a.id) : toast('Deze melding is al afgehandeld.'))} csvNaam="edr-analyse.csv" />
+      </>}
+    </div>);
+}
+
 function Afhandelen({ n, tickets = [], close }) {
   const [note, setNote] = useState('');
   const [sluit, setSluit] = useState(() => tickets.filter((t) => t.match).map((t) => t.id));
@@ -157,7 +231,7 @@ function Afhandelen({ n, tickets = [], close }) {
       <h3><CheckCircle2 size={18} style={{ verticalAlign: -3 }} /> {n === 1 ? 'Melding afhandelen' : `${n} meldingen afhandelen`}</h3>
       <div className="hint" style={{ marginTop: 0 }}>De melding wordt in Datto EDR afgehandeld (gearchiveerd). Schrijf kort wat je hebt beoordeeld of gedaan.</div>
       <label className="f">Wat is er gedaan / beoordeeld?</label>
-      <textarea rows={4} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Onschuldig: bekende tool van de klant. Of: proces beëindigd, bestand verwijderd, scan schoon." />
+      <><textarea rows={4} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. Onschuldig: bekende tool van de klant. Of: proces beëindigd, bestand verwijderd, scan schoon." /><Schrijfhulp tekst={note} soort={'notitie'} titel={''} onVervang={setNote} /></>
       {tickets.length > 0 && <>
         <label className="f">Autotask-tickets van deze melding ook afronden (Complete, oplossing = de tekst hierboven)</label>
         {tickets.map((t) => <Check key={t.id} checked={sluit.includes(t.id)} onChange={(v) => setSluit((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))}>{`${t.number} ${t.title}${t.status ? ` (${t.status})` : ''}`}</Check>)}
@@ -199,7 +273,7 @@ function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
   const meekijken = () => import('./Rmm.jsx').then((m) => m.meekijkenApparaat({ uid: d.rmm.uid, name: d.rmm.name }));
   return (
     <div className="card" style={{ padding: 14 }}>
-      <div className="headrow"><h3 style={{ margin: 0 }}>{a.name}</h3><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip></div>
+      <div className="headrow"><h3 style={{ margin: 0 }}>{titelVan(a)}</h3><Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip></div>
       <div className="hint">{a.created}{a.type ? ` · ${a.type}` : ''}{a.score != null ? ` · dreigingsscore ${a.score}` : ''}{a.archived ? ' · afgehandeld' : ''}</div>
       {a.description && <div className="sdq-tekst" style={{ whiteSpace: 'pre-wrap' }}>{a.description}</div>}
       <div style={{ marginTop: 8 }}>
@@ -402,7 +476,7 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
         {d.alerts.length ? d.alerts.map((a) => (
           <div key={a.id} className="db-regel">
             <span className="m" role="button" style={{ cursor: 'pointer' }} onClick={() => naarMelding(a.id)} title="Melding openen (details, tickets, respons-acties)">
-              <b>{a.name}</b><small>{[a.created, a.path || a.process].filter(Boolean).join(' · ')}</small></span>
+              <b>{titelVan(a)}</b><small>{[a.created, a.path || a.process].filter(Boolean).join(' · ')}</small></span>
             <Chip k={KLEUR[a.severity]}>{a.severityLabel}</Chip>
             <Btn s icon={CheckCircle2} onClick={() => afhandelen([a.id])}>Afhandelen</Btn></div>))
           : <div className="hint" style={{ margin: '4px 0' }}>Geen open meldingen voor dit apparaat.</div>}
@@ -423,7 +497,7 @@ export function EdrBlok({ hostname }) {
         {!g ? <Chip k="mu">geen EDR-agent</Chip> : g.isolated ? <Chip k="r"><Lock size={11} /> geïsoleerd</Chip> : <Chip k={g.active ? 'g' : 'mu'}>{g.active ? 'agent actief' : 'agent offline'}</Chip>}</div>
       {g && <div className="hint" style={{ margin: '2px 0' }}>Laatst gezien {g.lastSeen || '-'}{g.version ? ` · agent ${g.version}` : ''}</div>}
       <div style={{ margin: '4px 0' }}>{d.open ? <Chip k={KLEUR[d.worst] || 'o'}>{d.open} open melding(en)</Chip> : <span className="hint" style={{ margin: 0 }}>Geen open meldingen.</span>}</div>
-      {d.alerts.slice(0, 3).map((a) => <div key={a.id} className="hint" style={{ margin: 0 }}>· {a.severityLabel}: {a.name} ({a.created})</div>)}
+      {d.alerts.slice(0, 3).map((a) => <div key={a.id} className="hint" style={{ margin: 0 }}>· {a.severityLabel}: {titelVan(a)} ({a.created})</div>)}
       <div className="btns" style={{ marginTop: 6 }}>
         <Btn s icon={ShieldAlert} onClick={() => naarEdr(hostname)}>Openen in Datto EDR</Btn>
         {g && !g.isolated && <Btn s v="d" icon={Lock} onClick={async () => { if (await responsActie(g.hostname, ISOLEER)) laad(); }}>Isoleren</Btn>}
