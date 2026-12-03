@@ -3858,3 +3858,36 @@ def _kc_ophalen():
 
 
 _HKC._ophalen = _kc_ophalen
+
+
+# ---------- v2.96: consolevenster en Windows-logboeken (de logboek-acties van verkenner.ps1 draaien echt, op deze pc) ----------
+import os as _os  # noqa: E402
+import subprocess as _sp  # noqa: E402
+from . import h_verkenner as _HVK  # noqa: E402
+API['con.start'] = lambda c, b: {'id': 'testconsole'}
+API['con.stroom'] = lambda c, b: (time.sleep(1.5), {'lines': [], 'last': int(b.get('na') or 0), 'state': 'open',
+                                                     'info': {'host': 'TEST-PC01', 'user': 'SYSTEM', 'os': 'Windows 11 Pro (testmodus)'}})[1]
+API['con.sluit'] = lambda c, b: {}
+_EVT_PS = r"""$t = Get-Content -LiteralPath $env:JD_VK -Raw -Encoding UTF8
+$i = $t.IndexOf('$acties = {'); $j = $t.IndexOf('$pool = [RunspaceFactory]')
+$blok = $t.Substring($i + 10, $j - $i - 10).Trim()
+$sb = [ScriptBlock]::Create($blok.Substring(1, $blok.Length - 2))
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+& $sb $env:JD_O"""
+
+
+def _evt_doe(v, o, sec):
+    from pathlib import Path
+    env = dict(_os.environ, JD_VK=str(Path(__file__).with_name('console') / 'verkenner.ps1'), JD_O=_json.dumps(o))
+    u = _sp.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', _EVT_PS], env=env, capture_output=True,
+                timeout=sec, creationflags=0x08000000)
+    r = _json.loads(u.stdout.decode('utf-8', 'replace').strip() or '{}')
+    if not r.get('ok'):
+        from .clients import ApiFout
+        raise ApiFout(r.get('fout') or u.stderr.decode('utf-8', 'replace')[:300] or 'Mislukt (testmodus).')
+    return r
+
+
+_HVK._v = lambda c, b: ({}, {})
+_HVK._doe = _evt_doe
+_HVK._verslag = lambda v, t: None

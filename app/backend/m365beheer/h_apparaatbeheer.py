@@ -42,6 +42,54 @@ def con_svc(c: Ctx, b: dict) -> dict:
     return {'l': r.get('l') or []}
 
 
+# ---------------------------------------------------------------- v2.96: Windows-logboeken (alleen lezen, zoals Logboeken / Event Viewer)
+EVT_BOVEN = ['System', 'Application', 'Security', 'Setup']
+
+
+@api('con.evt.logs')
+def con_evt_logs(c: Ctx, b: dict) -> dict:
+    """{id}: alle logboeken met gebeurtenissen (System, Application, Security en Setup eerst)."""
+    s, v = V._v(c, b)
+    r = V._doe(v, {'a': 'evtlogs'}, 90)
+    l = list({x['n'].lower(): x for x in (r.get('l') or []) if isinstance(x, dict) and x.get('n')}.values())   # soms dubbel in de lijst van Windows
+    for n in EVT_BOVEN:   # Beveiliging staat er soms niet in als de lijst het niet kon lezen; als SYSTEM kan het wel
+        if not any(x['n'].lower() == n.lower() for x in l):
+            l.append({'n': n, 'c': None})
+    rang = {n.lower(): i for i, n in enumerate(EVT_BOVEN)}
+    l.sort(key=lambda x: (rang.get(x['n'].lower(), 99), x['n'].lower()))
+    return {'l': l}
+
+
+@api('con.evt')
+def con_evt(c: Ctx, b: dict) -> dict:
+    """{id, log, levels[1-5], audit['ok'|'fout'], hours, source, eventId, q, max}: gebeurtenissen, nieuwste eerst."""
+    log = str(b.get('log') or '').strip()
+    if not log or len(log) > 300 or re.search(r"['\"\x00-\x1f]", log):
+        raise ApiFout('Kies een logboek.')
+    lv = [int(x) for x in (b.get('levels') or []) if str(x).isdigit() and 1 <= int(x) <= 5]
+    audit = [x for x in (b.get('audit') or []) if x in ('ok', 'fout')]
+    try:
+        uren = max(0.0, min(float(b.get('hours') or 0), 24 * 365))
+    except (TypeError, ValueError):
+        uren = 0.0
+    try:
+        mx = max(1, min(int(b.get('max') or 500), 2000))
+    except (TypeError, ValueError):
+        mx = 500
+    ids = str(b.get('eventId') or '').strip()
+    if ids and not re.fullmatch(r'[\d,; ]+', ids):
+        raise ApiFout('Event-ID: alleen getallen (meerdere met een komma).')
+    o = {'a': 'evt', 'p': log, 'lv': lv, 'audit': audit, 'uren': uren, 'max': mx,
+         'bron': str(b.get('source') or '').strip()[:300], 'id': ids[:200], 'q': str(b.get('q') or '').strip()[:200]}
+    s, v = V._v(c, b)
+    r = V._doe(v, o, 150)
+    gezien = s.setdefault('logboeken', [])
+    if log not in gezien:   # in het ticketverslag één keer per logboek
+        gezien.append(log)
+        V._verslag(v, f"logboek {log} bekeken")
+    return {'l': r.get('l') or [], 'meer': bool(r.get('meer')), 'searched': r.get('doorzocht') or 0}
+
+
 @api('con.svc.doe')
 def con_svc_doe(c: Ctx, b: dict) -> dict:
     """{id, naam, actie}: starten, stoppen, herstarten of het opstarttype wijzigen. Geeft de service zoals hij nu is."""

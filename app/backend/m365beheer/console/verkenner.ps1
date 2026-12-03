@@ -301,6 +301,44 @@ $acties = {
                 }
                 $r.l = @($l | Select-Object -First 500); $r.meer = ($rij.Count -gt 0 -or $l.Count -ge 500)
             }
+            # ---- v2.96: Windows-logboeken (Logboeken; alleen lezen)
+            'evtlogs' {
+                $r.l = @(Get-WinEvent -ListLog * -ErrorAction SilentlyContinue | Where-Object { $_.RecordCount -gt 0 } | ForEach-Object {
+                        @{ n = "$($_.LogName)"; c = [long]$_.RecordCount; g = [long]$_.FileSize; t = $(if ($_.LastWriteTime) { $_.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss') } else { '' }); aan = [bool]$_.IsEnabled } })
+            }
+            'evt' {
+                $log = "$($o.p)"; if (-not $log) { throw 'Kies een logboek.' }
+                $max = [int]$o.max; if ($max -lt 1 -or $max -gt 2000) { $max = 500 }
+                $f = @{ LogName = $log }
+                if ([double]$o.uren -gt 0) { $f.StartTime = (Get-Date).AddHours(-[double]$o.uren) }
+                $lv = @(@($o.lv) | Where-Object { "$_" -match '^\d$' } | ForEach-Object { [int]$_ })
+                $audit = @(@($o.audit) | Where-Object { $_ })   # Beveiliging: 'ok' (geslaagd) en/of 'fout' (mislukt)
+                if ($lv.Count -and $lv.Count -lt 5) { if ($lv -contains 4) { $lv += 0 }; $f.Level = [int[]]$lv }
+                if ($audit.Count -eq 1) { $f.Keywords = [long]$(if ($audit[0] -eq 'fout') { 4503599627370496 } else { 9007199254740992 }) }
+                # bron: deel van de naam (bijv. Disk, Kerberos); niet in het filter van Windows, dat eist de exacte geregistreerde naam
+                $bron = @("$($o.bron)" -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                $ids = @("$($o.id)" -split '[,; ]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
+                if ($ids.Count) { $f.Id = [int[]]$ids }
+                $q = "$($o.q)".Trim(); $haal = if ($q -or $bron.Count) { [Math]::Min(20000, $max * 20) } else { $max }
+                $ev = @(); try { $ev = @(Get-WinEvent -FilterHashtable $f -MaxEvents $haal -ErrorAction Stop) } catch { if ("$($_.FullyQualifiedErrorId)" -notlike 'NoMatchingEventsFound*' -and "$($_.Exception.Message)" -notmatch 'No events were found|Er zijn geen gebeurtenissen|do not write events') { throw } }
+                $l = New-Object System.Collections.ArrayList; $gezien = 0
+                foreach ($e in $ev) {
+                    $gezien++
+                    if ($bron.Count) { $pn = "$($e.ProviderName)"; if (-not @($bron | Where-Object { $pn.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) { continue } }
+                    $m = $null; try { $m = $e.FormatDescription() } catch { }
+                    if (-not $m) { try { $m = $e.Message } catch { } }
+                    if (-not $m) { $m = (@($e.Properties | ForEach-Object { "$($_.Value)" }) -join ' | ') }
+                    if ($q -and "$($e.ProviderName) $($e.Id) $m".IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+                    $kw = [long]0; try { $kw = [long]$e.Keywords } catch { }
+                    $a = if ($kw -band 4503599627370496) { 'fout' } elseif ($kw -band 9007199254740992) { 'ok' } else { '' }
+                    $cat = ''; try { $cat = "$($e.TaskDisplayName)" } catch { }
+                    $u = ''; if ($e.UserId) { try { $u = $e.UserId.Translate([Security.Principal.NTAccount]).Value } catch { $u = "$($e.UserId)" } }
+                    if ($m.Length -gt 8000) { $m = $m.Substring(0, 8000) + ' ...' }
+                    [void]$l.Add(@{ r = [long]$e.RecordId; t = $e.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss'); l = [int]$e.Level; a = $a; id = [int]$e.Id; b = "$($e.ProviderName)"; k = $cat; u = $u; c = "$($e.MachineName)"; m = "$m" })
+                    if ($l.Count -ge $max) { break }
+                }
+                $r.l = @($l); $r.meer = ($l.Count -ge $max -or (($q -or $bron.Count) -and $ev.Count -ge $haal)); $r.doorzocht = $gezien
+            }
             'bestaat' { $r.l = @(@($o.l) | Where-Object { Bestaat (Pad $_) }) }
             default { throw 'Onbekende actie.' }
         }
