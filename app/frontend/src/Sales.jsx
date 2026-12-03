@@ -8,6 +8,7 @@ import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
+import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
 
 const eur = (v) => `€ ${nl(v, Number(v) % 1 ? 2 : 0)}`;   // centen tonen als ze er zijn (bijv. € 127,50)
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -98,6 +99,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
             {d.canEdit && <Btn icon={Building2} onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract">Nieuwe klant</Btn>}
             {d.canEdit && <Btn icon={Receipt} onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie">Vaste prijs-ticket</Btn>}
+            {d.canEdit && <Btn icon={FileText} onClick={contractDocsKiezen} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant">Contractdocumenten</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
           </div>
         </div>
@@ -442,7 +444,11 @@ async function losseKlant() {
   const r = await openModal((close) => <NieuweKlant naam="" close={close} />, { wide: true });
   if (!r) return;
   const x = await nieuweKlantMaken(r);
-  if (x) openModal((close) => <><h3>Klant aangemaakt</h3><KlantKlaar done={x.done} /><div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>);
+  if (!x) return;
+  const docs = await openModal((close) => <><h3>Klant aangemaakt</h3><KlantKlaar done={x.done} />
+    <div className="hint">Volgende stap in het salesproces: de NDA, verwerkersovereenkomst en SLA op naam van {x.company.name}.</div>
+    <div className="foot"><button className="btn" onClick={() => close(false)}>Sluiten</button><Btn v="p" icon={FileText} onClick={() => close(true)}>Contractdocumenten maken</Btn></div></>);
+  if (docs) contractDocs({ companyId: x.company.id, company: x.company.name });
 }
 
 // Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken
@@ -470,7 +476,7 @@ function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjec
           <div className="hint" style={{ marginTop: 0 }}>{o.company}{o.contact ? ` · ${o.contact}` : ''} · {eur(o.amount)} · {o.probability}% · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}</div>
           {d.canEdit ? <KansVenster key={sleutel} o={o} opt={opt} close={opslaan} inline /> : <div className="pr-omschrijving">{o.description || 'Geen omschrijving.'}</div>}
         </div>
-        <div><div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
+        <div>{o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
       </div>
     </div>);
 }

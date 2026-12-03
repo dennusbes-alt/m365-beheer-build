@@ -1604,6 +1604,13 @@ API['sd.bedrijven'] = lambda c, b: {'companies': [x for x in [{'id': 101, 'name'
                                                               {'id': 103, 'name': 'Advocatenkantoor De Wit'}] if str(b.get('q') or '').lower() in x['name'].lower()]}
 
 
+# Contractdocumenten (v2.94): in testmodus naar TEMP en geen Verkenner openen
+from . import h_contractdocs as _HCD
+import tempfile as _tmpf
+from pathlib import Path
+_HCD.OPENEN = False
+_HCD.BASIS = Path(_tmpf.gettempdir()) / 'jdmock'
+
 # ---------- v2.28: advies (Microsoft Learn + AI) en ticketacties (nagebootst) ----------
 from . import h_advies as _HADV
 _ADV = {'key': ''}
