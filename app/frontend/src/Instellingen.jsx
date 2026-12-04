@@ -82,6 +82,8 @@ function ToegangCollegas() {
         {s.group && <div className="hint">Toegang via de groep <b>{s.group.name}</b> in Entra ID ({s.group.dynamic ? 'vult zichzelf: alle actieve medewerkers, geen gasten'
           : "vaste groep: de app zet alle actieve medewerkers met een licentie erin als iemand van de directie de app opent"}).
           {s.group.added ? ` ${s.group.added} collega('s) toegevoegd.` : ''}{s.group.removed ? ` ${s.group.removed} weggehaald.` : ''}</div>}
+        {(() => { const mist = [...new Set((s.lists || []).flatMap((x) => x.missing || []))];
+          return mist.length ? <Msg kind="warn">Nog geen toegang: <b>{mist.join(', ')}</b>. Klik op Nu regelen; dan krijgen zij direct persoonlijk toegang.</Msg> : null; })()}
         {(s.errors || []).map((e) => <Msg key={e} kind="warn">{e}</Msg>)}
         <div className="btns">{!s.ok && <Btn v="p" icon={Users} onClick={regel}>Nu regelen</Btn>}<Btn s onClick={laad}>Opnieuw controleren</Btn></div>
       </>}

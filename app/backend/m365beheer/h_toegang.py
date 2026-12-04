@@ -108,6 +108,47 @@ class _Sp:
                 log.info("Toegang collega's: lid weghalen mislukt: %s", str(e)[:150])
         return {'added': len(bij), 'removed': len(af), 'members': len(mensen)}
 
+    def collegas(self) -> list[dict]:
+        """Alle ingeschakelde medewerkers (geen gasten); één keer per controle opgehaald."""
+        if getattr(self, '_mensen', None) is None:
+            self._mensen = [{'upn': u['userPrincipalName'], 'name': u.get('displayName') or u['userPrincipalName']}
+                            for u in self.g.all('/users?$select=id,displayName,userPrincipalName,userType,accountEnabled&$top=999')
+                            if u.get('userType') == 'Member' and u.get('accountEnabled') and u.get('userPrincipalName')
+                            and '#EXT#' not in u['userPrincipalName']]
+        return self._mensen
+
+    def persoonlijk(self, lid: str, regelen: bool) -> list[str]:
+        """v2.103.7: elke collega ook persoonlijk Bijdragen op de lijst. Een nieuwe (dynamische) groep wordt door Microsoft pas na
+        een tijd gevuld en SharePoint onthoudt groepslidmaatschap een poos; een persoonlijk recht werkt direct. Geeft de namen
+        van wie (nog) geen persoonlijk recht heeft."""
+        obj = f"/_api/web/lists(guid'{lid}')"
+        ra = self.req('GET', obj + '/roleassignments?$expand=Member,RoleDefinitionBindings').get('value') or []
+        heeft = {str((x.get('Member') or {}).get('LoginName') or '').lower().rsplit('|', 1)[-1] for x in ra
+                 if {d.get('RoleTypeKind') for d in x.get('RoleDefinitionBindings') or []} & GENOEG}
+        mist = [m for m in self.collegas() if m['upn'].lower() not in heeft]
+        if not regelen or not mist:
+            return [m['name'] for m in mist]
+        rol = self.rol_bijdragen()
+        nog = []
+        for m in mist:
+            try:
+                pid = int(self.req('POST', '/_api/web/ensureuser', json={'logonName': f"i:0#.f|membership|{m['upn']}"})['Id'])
+                self.req('POST', obj + f'/roleassignments/addroleassignment(principalid={pid},roledefid={rol})')
+            except ApiFout as e:
+                log.info("Toegang collega's: persoonlijk recht voor een collega mislukt: %s", str(e)[:150])
+                nog.append(m['name'])
+        if len(mist) > len(nog):
+            log.info("Toegang collega's: %s collega('s) persoonlijk toegang gegeven", len(mist) - len(nog))
+        return nog
+
+    def rol_bijdragen(self) -> int:
+        if getattr(self, '_rol', None) is None:
+            defs = self.req('GET', '/_api/web/roledefinitions?$select=Id,RoleTypeKind').get('value') or []
+            self._rol = next((d['Id'] for d in defs if d.get('RoleTypeKind') == BIJDRAGEN), None)
+            if not self._rol:
+                raise ApiFout('De rol Bijdragen bestaat niet op de Justdata-site.')
+        return self._rol
+
     def stand(self, lid: str, tid: str) -> dict:
         obj = f"/_api/web/lists(guid'{lid}')"
         uniek = bool(self.req('GET', obj + '?$select=HasUniqueRoleAssignments').get('HasUniqueRoleAssignments'))
@@ -141,11 +182,7 @@ class _Sp:
                     if poging == 5:
                         raise
                     time.sleep(10)
-        defs = self.req('GET', '/_api/web/roledefinitions?$select=Id,RoleTypeKind').get('value') or []
-        rol = next((d['Id'] for d in defs if d.get('RoleTypeKind') == BIJDRAGEN), None)
-        if not rol:
-            raise ApiFout('De rol Bijdragen bestaat niet op de Justdata-site.')
-        self.req('POST', obj + f'/roleassignments/addroleassignment(principalid={pid},roledefid={rol})')
+        self.req('POST', obj + f'/roleassignments/addroleassignment(principalid={pid},roledefid={self.rol_bijdragen()})')
 
 
 def _overzicht(auth, regelen: bool) -> dict:
@@ -172,6 +209,14 @@ def _overzicht(auth, regelen: bool) -> dict:
                 sp.geef(lid, tid)
                 st = {**sp.stand(lid, tid), 'changed': True}
                 log.info('Toegang collega\'s: %s nu Bijdragen voor iedereen binnen Justdata', naam)
+            if st['unique']:   # persoonlijke rechten kunnen alleen op een lijst met eigen rechten
+                try:
+                    st['missing'] = sp.persoonlijk(lid, regelen)
+                except ApiFout as e:
+                    log.info("Toegang collega's: persoonlijke rechten %s: %s", naam, str(e)[:200])
+                    st['missing'] = None
+                if st['missing'] is not None:   # ok = elke collega heeft persoonlijk toegang (werkt direct, los van de groep)
+                    st['ok'] = not st['missing']
             uit.append({'name': naam, 'exists': True, **st})
         except ApiFout as e:
             if getattr(e, 'status', None) in (401, 403) or re.search(r'40[13]|access denied|unauthorized', str(e), re.I):
