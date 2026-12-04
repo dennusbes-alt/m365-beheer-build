@@ -40,6 +40,7 @@ function ToegangCheck({ close }) {
             <td>{r.assignments.length ? r.assignments.map((a, i) => <div key={i}><small>{a.group}{a.mine ? ' (jij)' : ''} · {a.roles} rollen · {a.status}</small></div>) : <small className="rood">niets toegewezen</small>}</td></tr>))}
         {!d.relations.length && <tr><td colSpan={5}><small>Geen lopende relaties.</small></td></tr>}</tbody></table>
       {d.missing.length > 0 && <><h4 style={{ margin: '12px 0 4px' }}>Ontbrekende rollen voor jou</h4><div className="btns">{d.missing.map((m) => <Chip key={m} k="r">{m}</Chip>)}</div></>}
+      {d.refused?.length > 0 && <div className="hint" style={{ marginTop: 8 }}>Microsoft wijst deze rollen bij deze klant niet toe (de rest werkt wel): {d.refused.join(', ')}</div>}
       <details style={{ marginTop: 10 }}><summary className="hint">Rollen die je nu hebt ({d.effective.length})</summary><div className="btns" style={{ marginTop: 6 }}>{d.effective.map((m) => <Chip key={m} k="g">{m}</Chip>)}</div></details>
       {d.needNew && (
         <div className="card" style={{ margin: '12px 0 0', padding: 12 }}>

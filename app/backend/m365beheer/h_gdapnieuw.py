@@ -234,7 +234,7 @@ def _rolnaam(rid: str) -> str:
 
 
 def _check(c: Ctx) -> dict:
-    from .gdap import GLOBAL_ADMIN, KOPPEL_ROLLEN as KOPPEL, GdapInfo, _beste_relatie, effectieve_rollen, relaties_van, toewijzingen
+    from .gdap import GEWEIGERD, GLOBAL_ADMIN, KOPPEL_ROLLEN as KOPPEL, GdapInfo, _beste_relatie, effectieve_rollen, relaties_van, toewijzingen
     tid = c.t.id
     p = _partner(c)
     info = GdapInfo(p)
@@ -256,9 +256,12 @@ def _check(c: Ctx) -> dict:
                                      'mine': (a.get('accessContainer') or {}).get('accessContainerId') in mijn, 'status': a.get('status'),
                                      'roles': len((a.get('accessDetails') or {}).get('unifiedRoles') or [])} for a in tw]})
     nodig = set()
+    geweigerd = set()
     if actief:
-        nodig = {x['roleDefinitionId'] for x in (_beste_relatie(actief).get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
-    mist = sorted(_rolnaam(x) for x in nodig - eff)
+        beste = _beste_relatie(actief)
+        nodig = {x['roleDefinitionId'] for x in (beste.get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
+        geweigerd = GEWEIGERD.get(beste['id'], set()) - eff
+    mist = sorted(_rolnaam(x) for x in nodig - eff - geweigerd)
     consent = None
     try:
         from .koppeling import rechten_compleet
@@ -282,7 +285,7 @@ def _check(c: Ctx) -> dict:
     if c.t.exo is None and c.t.exo_fout:
         problemen.append(f'Exchange Online: {c.t.exo_fout}')
     nieuw_nodig = not actief or len(leeg) == len(actief) or not (KOPPEL & nodig)
-    return {'tenant': c.t.naam, 'tenantId': tid, 'needNew': nieuw_nodig, 'relations': uit, 'effective': sorted(_rolnaam(x) for x in eff), 'missing': mist, 'inGroup': groep in mijn,
+    return {'refused': sorted(_rolnaam(x) for x in geweigerd), 'tenant': c.t.naam, 'tenantId': tid, 'needNew': nieuw_nodig, 'relations': uit, 'effective': sorted(_rolnaam(x) for x in eff), 'missing': mist, 'inGroup': groep in mijn,
             'consent': consent, 'exo': c.t.exo is not None, 'exoError': c.t.exo_fout or '', 'problems': problemen, 'ok': not problemen}
 
 

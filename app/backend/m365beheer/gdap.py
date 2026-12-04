@@ -68,6 +68,11 @@ def effectieve_rollen(p: Graph, relaties: list[dict], mijn: set[str]) -> dict[st
     return uit
 
 
+# v2.104.7: rollen die Microsoft bij een relatie niet aan een groep wil toewijzen (de toewijzing wordt actief zonder die rol).
+# Zonder dit onthouden vulde de app de toewijzing elke 10 minuten opnieuw aan (logboek: steeds 'aangemaakt/aangevuld').
+GEWEIGERD: dict[str, set[str]] = {}
+
+
 def _beste_relatie(relaties: list[dict]) -> dict:
     """Voorkeur: een eigen relatie (niet die van Lighthouse) met de meeste rollen."""
     def score(r: dict) -> tuple:
@@ -115,8 +120,9 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
     if relaties:
         eff = effectieve_rollen(p, relaties, mijn).get(tid, set())
         if KOPPEL_ROLLEN & eff:
-            nodig = {x['roleDefinitionId'] for x in (_beste_relatie(relaties).get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
-            if nodig <= eff:
+            beste = _beste_relatie(relaties)
+            nodig = {x['roleDefinitionId'] for x in (beste.get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
+            if nodig - GEWEIGERD.get(beste['id'], set()) <= eff:
                 return False
     bruikbaar = [r for r in relaties if KOPPEL_ROLLEN & {x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []}]
     if not bruikbaar:
@@ -143,7 +149,7 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
     body = {'accessDetails': {'unifiedRoles': [{'roleDefinitionId': x} for x in gewenst]}}
     if bestaand:
         heeft = {x['roleDefinitionId'] for x in (bestaand.get('accessDetails') or {}).get('unifiedRoles') or []}
-        if set(gewenst) <= heeft and bestaand.get('status') == 'active':
+        if set(gewenst) - GEWEIGERD.get(rel['id'], set()) <= heeft and bestaand.get('status') == 'active':
             if groep not in mijn:
                 raise GdapMelding(f'Je account zit niet in de groep {GROEP_NAAM}. Vraag een beheerder om je toe te voegen.')
             return False
@@ -158,12 +164,18 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
         nieuw = p.post(f"{REL}/{rel['id']}/accessAssignments",
                        {**body, 'accessContainer': {'accessContainerId': groep, 'accessContainerType': 'securityGroup'}})
         aid = nieuw['id']
-    log.info('GDAP-toewijzing aangemaakt/aangevuld voor %s (relatie %s, %d rollen)', tid, rel.get('displayName'), len(gewenst))
+    log.info('GDAP-toewijzing aangemaakt/aangevuld voor %s (relatie %s, %d rollen; bestond: %s, status %s, had %d)', tid, rel.get('displayName'), len(gewenst),
+             bool(bestaand), (bestaand or {}).get('status'), len(heeft) if bestaand else 0)
     # Wachten tot Microsoft de toewijzing heeft verwerkt (in de praktijk 1 tot 3 minuten)
     begin = time.time()
     while time.time() - begin < max_sec:
         a = p.get(f"{REL}/{rel['id']}/accessAssignments/{aid}")
         if a.get('status') == 'active':
+            na = {x['roleDefinitionId'] for x in (a.get('accessDetails') or {}).get('unifiedRoles') or []}
+            weg = set(gewenst) - na
+            if weg and na:
+                GEWEIGERD[rel['id']] = weg
+                log.warning('GDAP-toewijzing bij %s actief, maar Microsoft wees %d rol(len) niet toe: %s', tid, len(weg), ', '.join(sorted(weg)))
             return True
         if a.get('status') == 'error':
             raise GdapMelding('Microsoft kon de GDAP-toewijzing niet verwerken. Probeer het later opnieuw.')
