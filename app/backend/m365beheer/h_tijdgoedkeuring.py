@@ -165,10 +165,30 @@ def eis_niet_geboekt(at, x: dict) -> None:
 
 
 # ---------------------------------------------------------------- weekoverzicht
-def _week_regels(at, rid: int, week: str) -> list[dict]:
+def _week_regels(at, rid: int, week: str, rol=None) -> list[dict]:
+    """Tijdregels van een medewerker in een week. Bij een gedeelde resource (bijv. 'Servicedesk' met een rol per collega):
+    rol = alleen die collega; rol 'overig' = de regels met een rol die bij geen collega hoort."""
     from .h_timesheet import ophalen
     van, tot = week_grenzen(week)
-    return ophalen(at, {'id': rid}, van.astimezone(timezone.utc), tot.astimezone(timezone.utc))
+    ik = {'id': rid, 'shared': True, 'role': int(rol)} if rol not in (None, '', 'overig') else {'id': rid}
+    regels = ophalen(at, ik, van.astimezone(timezone.utc), tot.astimezone(timezone.utc))
+    if rol == 'overig':
+        eigen = {m['roleId'] for m in _gedeeld(at).get(rid, [])}
+        regels = [e for e in regels if e.get('roleId') not in eigen]
+    return regels
+
+
+LANG = 10   # uur: een tijdregel die zo lang is, is verdacht
+
+
+def _gedeeld(at) -> dict:
+    """Gedeelde resources: {resourceId: [rol-rijen uit medewerkers()]} (een rol per collega)."""
+    from .h_autotask import medewerkers
+    uit: dict = {}
+    for m in medewerkers(at):
+        if m.get('shared'):
+            uit.setdefault(m['id'], []).append(m)
+    return uit
 
 
 def _samenvatting(regels: list[dict], week: str) -> dict:
@@ -315,32 +335,59 @@ def _overzicht(at, mensen: list, directie: bool, n_weken: int = 4) -> dict:
     uren: dict = {}
     fact: dict = {}
     dagen: dict = {}
+    lang: dict = {}   # tijdregels van 10 uur of meer (vrijwel altijd een vergissing)
     if mensen and weken:
         van = week_grenzen(weken[0])[0].astimezone(timezone.utc)
         try:
             r = at.query('TimeEntries', [{'op': 'in', 'field': 'resourceID', 'value': [m['id'] for m in mensen]},
                                          {'op': 'gte', 'field': 'dateWorked', 'value': van.strftime('%Y-%m-%dT%H:%M:%SZ')}],
-                         ['resourceID', 'dateWorked', 'startDateTime', 'hoursWorked', 'isNonBillable'], 10000, 10000)
+                         ['id', 'resourceID', 'roleID', 'dateWorked', 'startDateTime', 'hoursWorked', 'isNonBillable'], 20000, 20000)
         except ApiFout as e:
             log.info('Uren per week: %s', e)
             r = []
+        gedeeld = _gedeeld(at)
         for x in r:
             wk = week_van(x.get('startDateTime') or x.get('dateWorked'))
-            k = (x['resourceID'], wk)
+            rol = None
+            if x['resourceID'] in gedeeld:   # gedeelde resource: per collega (rol) apart tellen
+                rol = x.get('roleID') if x.get('roleID') in {m['roleId'] for m in gedeeld[x['resourceID']]} else 'overig'
+            k = ((x['resourceID'], rol), wk)
             uren[k] = uren.get(k, 0) + float(x.get('hoursWorked') or 0)
+            if float(x.get('hoursWorked') or 0) >= LANG:
+                lang[k] = lang.get(k, 0) + 1
             if x.get('isNonBillable') is False:
                 fact[k] = fact.get(k, 0) + float(x.get('hoursWorked') or 0)
             dagen.setdefault(k, set()).add(str(x.get('startDateTime') or x.get('dateWorked') or '')[:10])
     from .h_timesheet import UREN, _uren
     import hashlib
     eigen = _uren()
+    gedeeld = _gedeeld(at) if mensen else {}
+    op_naam = {r['name'].strip().lower(): r for r in _namen(at).values()}
+
+    def norm_van(mail):
+        mail = (mail or '').lower()
+        return eigen.get(mail) if mail in eigen else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
+
+    def rij(m, rol, naam, norm, via=''):
+        k = (m['id'], rol)
+        return {'id': m['id'], 'role': rol, 'key': f"{m['id']}:{rol}" if rol else str(m['id']), 'name': naam, 'via': via, 'norm': norm,
+                'free': goedkeurder_van(m['id']) is None,
+                'weeks': [{'week': w, 'hours': round(uren.get((k, w), 0), 2), 'billable': round(fact.get((k, w), 0), 2),
+                           'days': len(dagen.get((k, w)) or ()), 'long': lang.get((k, w), 0), 'current': w == deze, 'beforeStart': w < sinds} for w in weken]}
     rijen = []
-    for m in sorted(mensen, key=lambda m: m['name'].lower()):
-        mail = (m.get('email') or '').lower()
-        norm = eigen.get(mail) if mail in eigen else UREN.get(hashlib.sha256(mail.encode()).hexdigest())
-        rijen.append({'id': m['id'], 'name': m['name'], 'norm': norm, 'free': goedkeurder_van(m['id']) is None,
-                      'weeks': [{'week': w, 'hours': round(uren.get((m['id'], w), 0), 2), 'billable': round(fact.get((m['id'], w), 0), 2),
-                                 'days': len(dagen.get((m['id'], w)) or ()), 'current': w == deze, 'beforeStart': w < sinds} for w in weken]})
+    for m in mensen:
+        if m['id'] not in gedeeld:
+            rijen.append(rij(m, None, m['name'], norm_van(m.get('email'))))
+            continue
+        # gedeeld account: een regel per collega (rol); contracturen van de echte medewerker met dezelfde naam als de rol
+        for g in gedeeld[m['id']]:
+            naam = g.get('roleName') or g['name']
+            echt = op_naam.get(naam.strip().lower())
+            rijen.append(rij(m, g['roleId'], naam, norm_van(echt.get('email')) if echt else None, m['name']))
+        rest = rij(m, 'overig', f"{m['name']} (zonder collega)", None, m['name'])
+        if any(w['hours'] for w in rest['weeks']):
+            rijen.append(rest)
+    rijen.sort(key=lambda x: (x['name'].lower(), x['via']))
     return {'mode': 'autotask', 'people': rijen, 'weeks': weken, 'setup': ingericht(), 'isApprover': bool(mensen), 'canSetup': directie,
             'autotaskUrl': getattr(at, 'web', '') or '', 'since': sinds}
 
@@ -355,7 +402,7 @@ def tg_week(c: Ctx, b: dict) -> dict:
     rid, week = int(b['resourceId']), _week_ok(b.get('week'))
     if rid != ik['id'] and goedkeurder_van(rid) != ik['id'] and not is_directie(c.staat):
         raise ApiFout('Je keurt de tijd van deze medewerker niet goed.')
-    regels = _week_regels(at, rid, week)
+    regels = _week_regels(at, rid, week, b.get('role'))
     w = _stand()['weeks'].get(f'{rid}@{week}') or {}
     gewijzigd = bool(w.get('ids')) and sorted(e['id'] for e in regels) != sorted(w['ids'])
     return {'entries': regels, **_samenvatting(regels, week), 'status': status(rid, week), 'changed': gewijzigd, 'from': week_grenzen(week)[0].strftime('%Y-%m-%d')}

@@ -532,7 +532,12 @@ export function ContractDocsOverzicht({ onTelling }) {
 function KlantDocs({ x, d, gen, herlaad }) {
   const bewerk = async () => { await contractDocs({ companyId: x.companyId, company: x.company, opportunityId: x.opportunityId }); herlaad(); };
   const openV = (v) => act('sa.docs.versie.open', { companyId: x.companyId, company: x.company, id: v.id }, { msg: 'Openen...' })
-    .then((r) => { if (r) toast(r.remade ? `Opnieuw gemaakt uit de bewaarde gegevens: ${r.files.length} bestand(en).` : 'Map geopend.', 'g'); });
+    .then((r) => {
+      if (!r) return;
+      const n = `${r.files.length} bestand(en)`;
+      toast(r.source === 'autotask' ? `Opgehaald uit Autotask: ${n}.` : r.source === 'current' ? `Opnieuw gemaakt met de huidige gegevens van de klant: ${n}.`
+        : r.remade ? `Opnieuw gemaakt uit de bewaarde gegevens: ${n}.` : 'Map geopend.', 'g');
+    });
   const wegV = async (v) => {
     const tekst = `Versie van ${datumNl(v.at)} (${(v.docs || []).map((k) => DOC_KORT[k] || k).join(', ')}) weghalen? `
       + `De bestanden op deze computer${v.attached ? ' en de bijlagen in Autotask' : ''} worden verwijderd.`

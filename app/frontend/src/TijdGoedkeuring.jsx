@@ -15,7 +15,7 @@ const dmj = (s) => String(s || '').slice(0, 10).split('-').reverse().join('-');
 
 function WeekDetail({ x }) {
   const [d, setD] = useState(null);
-  useEffect(() => { api('tg.week', { resourceId: x.resourceId, week: x.week }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); }, [x.resourceId, x.week]);
+  useEffect(() => { api('tg.week', { resourceId: x.resourceId, role: x.role, week: x.week }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); }, [x.resourceId, x.role, x.week]);
   if (!d) return <Loading text="Tijdregels ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   return (
@@ -28,7 +28,7 @@ function WeekDetail({ x }) {
             <span className="tg-tijd">{new Date(e.start).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric' })}<br /><b>{new Date(e.start).toTimeString().slice(0, 5)}-{new Date(e.end).toTimeString().slice(0, 5)}</b></span>
             <span className="m"><b>{e.ref ? `${e.ref} · ` : ''}{e.title}</b>{e.company ? <span className="hint" style={{ margin: 0 }}> · {e.company}</span> : null}
               <div className="hint" style={{ margin: '2px 0 0', whiteSpace: 'pre-wrap' }}>{e.notes || <i>geen omschrijving</i>}</div></span>
-            <span className="tg-uren">{uur(e.hours)}</span>
+            <span className={`tg-uren${e.hours >= 10 ? ' tg-lang' : ''}`} title={e.hours >= 10 ? 'Erg lange tijdregel: controleren' : undefined}>{uur(e.hours)}</span>
             {e.kind === 'ticket' && e.refId && <Btn s onClick={() => openTicket(e.refId)}>Ticket</Btn>}
           </div>))}
         {!d.entries.length && <div className="hint">Geen tijd geboekt in deze week.</div>}
@@ -51,12 +51,12 @@ function Timesheet({ p, week: w0, close }) {
   return (
     <>
       <div className="tg-ts-kop">
-        <h3 style={{ margin: 0 }}>Timesheet {p.name}</h3>
+        <h3 style={{ margin: 0 }}>Timesheet {p.name}{p.via ? <span className="hint" style={{ margin: 0, fontWeight: 400 }}> · via {p.via}</span> : null}</h3>
         <span className="tg-ts-nav"><Btn s icon={ChevronLeft} onClick={() => setWeek(weekPlus(week, -1))} title="Vorige week" /><b>Week {nr(week)}</b>
           <Btn s icon={ChevronRight} onClick={() => setWeek(weekPlus(week, 1))} title="Volgende week" /></span>
       </div>
       {p.norm ? <div className="hint" style={{ marginTop: 4 }}>Contracturen: {p.norm} uur per week{p.free ? ' · geen goedkeuring nodig' : ''}</div> : null}
-      <WeekDetail key={week} x={{ resourceId: p.id, week }} />
+      <WeekDetail key={week} x={{ resourceId: p.id, role: p.role, week }} />
       <div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div>
     </>);
 }
@@ -219,10 +219,10 @@ function AutotaskOverzicht({ d, laad, opt, setOpt }) {
             const tot = p.weeks.reduce((a, w) => a + w.hours, 0); const fb = p.weeks.reduce((a, w) => a + (w.billable || 0), 0);
             const open = (week) => openModal((close) => <Timesheet p={p} week={week} close={close} />, { wide: true });
             return (
-              <tr key={p.id}><td><button type="button" className="linkknop" onClick={() => open(d.weeks[d.weeks.length - 1])}><b>{p.name}</b></button>{p.free && <> <Chip k="mu">geen goedkeuring</Chip></>}</td>
+              <tr key={p.key || p.id}><td><button type="button" className="linkknop" onClick={() => open(d.weeks[d.weeks.length - 1])}><b>{p.name}</b></button>{p.via && <> <Chip k="mu" title="Gedeeld account in Autotask; dit zijn de uren met de rol van deze collega">via {p.via}</Chip></>}{p.free && <> <Chip k="mu">geen goedkeuring</Chip></>}</td>
                 <td className="r">{p.norm ?? '-'}</td>
                 {p.weeks.map((w) => <td key={w.week} className={`r${p.norm && !w.current && !w.beforeStart && w.hours < p.norm ? ' rood' : ''}${w.beforeStart ? ' grijs' : ''}`}>
-                  <button type="button" className="tg-cel" onClick={() => open(w.week)} title={`${w.days} dag(en) · factureerbaar ${uur(w.billable)}`}>{uur(w.hours)}</button></td>)}
+                  <button type="button" className="tg-cel" onClick={() => open(w.week)} title={`${w.days} dag(en) · factureerbaar ${uur(w.billable)}${w.long ? ` · ${w.long} tijdregel(s) van 10 uur of meer: controleren` : ''}`}>{uur(w.hours)}{w.long ? <span className="tg-lang"> !</span> : null}</button></td>)}
                 <td className="r">{uur(gem)}</td><td className="r">{tot ? `${Math.round((fb / tot) * 100)}%` : '-'}</td></tr>);
           })}</tbody>
         </table></div>

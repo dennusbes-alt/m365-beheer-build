@@ -209,13 +209,24 @@ class Autotask:
         body: dict = {'filter': filters, 'MaxRecords': min(max_, 500)}
         if velden:
             body['IncludeFields'] = velden
-        uit, url = [], f'{entiteit}/query'
+        uit, url, gezien, dubbel = [], f'{entiteit}/query', set(), 0
         while url and len(uit) < limiet:
             j = self.req('POST', url, body)
-            uit.extend(j.get('items') or [])
+            nieuw = 0
+            for x in j.get('items') or []:   # een volgende pagina mag nooit regels dubbel opleveren (gaf o.a. 1000+ uur per week)
+                i = x.get('id')
+                if i is not None:
+                    if i in gezien:
+                        dubbel += 1
+                        continue
+                    gezien.add(i)
+                uit.append(x)
+                nieuw += 1
             url = (j.get('pageDetails') or {}).get('nextPageUrl')
-            if len(uit) >= max_:
+            if len(uit) >= max_ or (j.get('items') and not nieuw):   # pagina met alleen bekende regels: stoppen (geen eindeloze lus)
                 break
+        if dubbel:
+            log.warning('Autotask %s: %d dubbele regels uit de paginering weggelaten', entiteit, dubbel)
         return uit
 
     def picklists(self, entiteit: str) -> dict:

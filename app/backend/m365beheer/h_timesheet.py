@@ -76,7 +76,7 @@ def ophalen(at, ik: dict, van: datetime, tot: datetime) -> list[dict]:
         t, tk = tickets.get(x.get('ticketID')), taken.get(x.get('taskID'))
         p = proj.get((tk or {}).get('projectID'))
         soort = 'ticket' if t else 'taak' if tk else 'algemeen'
-        uit.append({'id': x['id'], 'kind': soort, 'start': _iso(start), 'end': _iso(eind), 'hours': float(x.get('hoursWorked') or 0),
+        uit.append({'id': x['id'], 'roleId': x.get('roleID'), 'kind': soort, 'start': _iso(start), 'end': _iso(eind), 'hours': float(x.get('hoursWorked') or 0),
                     'notes': x.get('summaryNotes') or '', 'locked': bool(x.get('billingApprovalDateTime')) or x['id'] in geb or bool(slot(x.get('resourceID'), _iso(start))),
                     'lockReason': 'In Autotask goedgekeurd en geboekt (Approved & Posted)' if (x.get('billingApprovalDateTime') or x['id'] in geb)
                     else slot(x.get('resourceID'), _iso(start)),

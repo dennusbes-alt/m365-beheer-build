@@ -537,6 +537,8 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
     except ApiFout as e:
         fouten.append(str(e))
     getekend_door = ', '.join(o.get('name') or '' for o in rec.get('recipients') or [] if o.get('status') == 'FINISHED' and o.get('name'))
+    from .h_contractdocs_itglue import _getekend_door, opslaan_achtergrond
+    opslaan_achtergrond(f's:{did}', str(rec.get('company') or ''), bestanden, 'getekend', _getekend_door(rec))   # ook in IT Glue
     for key in rec.get('docs') or []:
         try:
             CD._bewaar(int(rec['companyId']), signed=(key, {'at': nu.strftime('%d-%m-%Y'), 'by': f"Signify ({getekend_door})" if getekend_door else 'Signify',
@@ -578,6 +580,8 @@ def start() -> None:
             return
         _STAND['gestart'] = True
     threading.Thread(target=_lus, daemon=True, name='signify').start()
+    from .h_contractdocs_itglue import inhalen
+    inhalen()
 
 
 def _lus() -> None:

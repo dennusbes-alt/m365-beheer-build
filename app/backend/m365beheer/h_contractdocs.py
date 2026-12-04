@@ -374,10 +374,14 @@ def sa_docs_maken(c: Ctx, b: dict) -> dict:
         door = str((c.staat.auth.account or {}).get('name') or (c.staat.auth.account or {}).get('username') or '')
     except Exception:  # noqa: BLE001
         pass
-    _bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': door, 'docs': docs, 'formats': vormen,
+    versie = {'at': datetime.now().isoformat(timespec='minutes'), 'by': door, 'docs': docs, 'formats': vormen,
                           'concept': bool(concept and mist), 'attached': bool(b.get('attach') and bijlagen and not fout_bijlage),
                           'files': [f['name'] for f in gemaakt], 'folder': str(map_), 'attachments': bijlage_ids, 'opportunityId': b.get('opportunityId'),
-                          'data': data}, kans=b.get('opportunityId'))
+                          'data': data}
+    _bewaar(cid, history=versie, kans=b.get('opportunityId'))
+    if bijlagen and not (concept and mist):   # definitieve PDF's ook bij de klant in IT Glue (Contractdocumenten); fouten alleen in het logboek
+        from .h_contractdocs_itglue import opslaan_achtergrond
+        opslaan_achtergrond(f"v:{cid}:{versie['id']}", str(k.get('naam') or ''), bijlagen, 'gemaakt')
     if b.get('open', True) and OPENEN:
         _openen(map_)
     namen = ', '.join(DOCUMENTEN[d][0] for d in docs)
@@ -451,6 +455,8 @@ def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
     if not is_sales(c.staat):
         raise ApiFout('Alleen sales en de directie zien de contractdocumenten.')
     vers = bool(b.get('fresh'))
+    from .h_contractdocs_itglue import inhalen
+    inhalen()   # eens per sessie: wat nog niet in IT Glue staat
     idx = _json(INDEX, vers=vers)
     env = {}
     if SG.gekoppeld():
@@ -505,27 +511,75 @@ def sa_docs_versie_open(c: Ctx, b: dict) -> dict:
         if OPENEN:
             _openen(map_)
         return {'folder': str(map_), 'files': aanwezig, 'remade': False}
-    if not h.get('data'):
-        raise ApiFout('De bestanden van deze versie staan niet op deze computer en er is geen momentopname van de gegevens (oude versie). '
-                      'Open de documenten van de klant en maak ze opnieuw.')
-    k, jj = dict(h['data']), instellingen()
+    # Niet op deze computer (bijv. een collega maakte ze): 1. de PDF's uit Autotask, 2. opnieuw uit de momentopname,
+    # 3. (oude versie zonder momentopname) opnieuw met de huidige gegevens van de klant. Nooit een foutmelding.
+    uit_at = _uit_autotask(h, map_ if h.get('folder') and map_.is_dir() else _map(str(b.get('company') or f'klant {cid}')))
+    if uit_at:
+        if OPENEN:
+            _openen(uit_at[0])
+        return {'folder': str(uit_at[0]), 'files': uit_at[1], 'remade': False, 'source': 'autotask'}
+    bron = 'snapshot'
+    data = h.get('data')
+    if not data:
+        data, bron = _json(f'contractdocs:{cid}', vers=True).get('data') or {}, 'current'
+    if not data:
+        from . import h_autotask as A
+        try:
+            data = _voorvullen(A._at(), cid, None)
+        except Exception as e:  # noqa: BLE001
+            log.info('Contractdocumenten versie openen: voorvullen %s: %s', cid, e)
+            data = {'naam': str(b.get('company') or '')}
+    k, jj = dict(data), instellingen()
     map_ = _map(k.get('kort') or k.get('naam') or f'klant {cid}')
     gemaakt = []
     for key in h.get('docs') or []:
         if key not in DOCUMENTEN:
             continue
-        doc = DOCUMENTEN[key][1](k, jj)
-        if h.get('concept'):
-            doc['kop'] += ' · concept'
-            doc['bestand'] += ' (concept)'
-        basis = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {str(h.get('at') or '')[:10]}")
-        for vorm in [v for v in (h.get('formats') or ['pdf']) if v in ('pdf', 'docx')] or ['pdf']:
-            pad = map_ / f'{basis}.{vorm}'
-            pad.write_bytes(maak_pdf(doc, jj) if vorm == 'pdf' else maak_docx(doc, jj))
-            gemaakt.append(pad.name)
+        try:
+            doc = DOCUMENTEN[key][1](k, jj)
+            if h.get('concept'):
+                doc['kop'] += ' · concept'
+                doc['bestand'] += ' (concept)'
+            basis = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {str(h.get('at') or '')[:10]}")
+            for vorm in [v for v in (h.get('formats') or ['pdf']) if v in ('pdf', 'docx')] or ['pdf']:
+                inhoud = maak_pdf(doc, jj) if vorm == 'pdf' else maak_docx(doc, jj)
+                pad = map_ / f'{basis}.{vorm}'
+                try:
+                    pad.write_bytes(inhoud)
+                except PermissionError:
+                    pad = map_ / f"{basis} {datetime.now():%H%M%S}.{vorm}"   # staat nog open in Word/PDF-lezer
+                    pad.write_bytes(inhoud)
+                gemaakt.append(pad.name)
+        except Exception as e:  # noqa: BLE001 - liever de andere documenten dan een foutmelding
+            log.info('Contractdocument %s opnieuw maken (%s): %s', key, cid, e)
     if OPENEN:
         _openen(map_)
-    return {'folder': str(map_), 'files': gemaakt, 'remade': True}
+    return {'folder': str(map_), 'files': gemaakt, 'remade': True, 'source': bron}
+
+
+def _uit_autotask(h: dict, map_: Path) -> tuple[Path, list[str]] | None:
+    """PDF's van deze versie uit Autotask halen (de app plaatste ze als bijlage bij de kans of het bedrijf). None = lukt niet."""
+    if not h.get('attachments'):
+        return None
+    from . import h_autotask as A
+    try:
+        at = A._at()
+    except Exception as e:  # noqa: BLE001
+        log.info('Contractdocumenten uit Autotask: %s', e)
+        return None
+    namen = []
+    for x in h['attachments']:
+        try:
+            r = at.req('GET', f"{str(x.get('path') or '')}/{int(x['id'])}")
+            item = (r.get('items') or [r.get('item') or {}])[0] if isinstance(r, dict) else {}
+            if not item.get('data'):
+                continue
+            naam = re.sub(r'[\\/:*?"<>|]+', '_', str(x.get('name') or item.get('fullPath') or item.get('title') or f"bijlage {x['id']}.pdf"))[:150]
+            (map_ / naam).write_bytes(base64.b64decode(item['data']))
+            namen.append(naam)
+        except (ApiFout, OSError, TypeError, ValueError) as e:
+            log.info('Contractdocument %s uit Autotask: %s', x.get('name') or x.get('id'), e)
+    return (map_, namen) if namen else None
 
 
 def _bijlage_weg(at, cid: int, x: dict) -> None:
