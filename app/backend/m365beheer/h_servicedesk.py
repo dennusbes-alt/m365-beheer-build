@@ -25,7 +25,7 @@ from .rechten import eis_beheerder, is_beheerder
 log = logging.getLogger('m365beheer')
 
 _TV = ['id', 'ticketNumber', 'title', 'description', 'status', 'priority', 'companyID', 'contactID', 'assignedResourceID', 'ticketType',
-       'createDate', 'lastActivityDate', 'dueDateTime', 'queueID', 'problemTicketID']
+       'createDate', 'lastActivityDate', 'dueDateTime', 'queueID', 'problemTicketID', 'assignedResourceRoleID', 'source']
 _CACHE: dict = {}
 VERS = 60
 
@@ -88,10 +88,11 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     klaar |= {p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'invoic|factur|billing|bill\b', str(p.get('label') or ''), re.I)}
     r = at.query('Tickets', filters + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], _TV, max_, max_)
     from .h_management import _in
-    with ThreadPoolExecutor(max_workers=3) as ex:   # bedrijven, medewerkers en contactpersonen tegelijk (v2.87: contact erbij, zoeken op contactpersoon)
+    with ThreadPoolExecutor(max_workers=4) as ex:   # bedrijven, medewerkers, contactpersonen en rollen tegelijk (v2.87: contact erbij, zoeken op contactpersoon)
         f_b = ex.submit(_in, at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])
         f_m = ex.submit(_in, at, 'Resources', {t.get('assignedResourceID') for t in r}, ['id', 'firstName', 'lastName'])
         f_c = ex.submit(_in, at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName', 'emailAddress'])
+        f_r = ex.submit(_in, at, 'Roles', {t.get('assignedResourceRoleID') for t in r}, ['id', 'name'])   # v2.104.3: filteren per rol (gedeelde servicedesk-resource)
         bedrijven = {x['id']: x.get('companyName') or '' for x in f_b.result()}
         mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in f_m.result()}
         try:
@@ -99,9 +100,17 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
         except ApiFout as e:
             log.info('Contactpersonen bij tickets: %s', str(e)[:120])
             contacten = {}
+        try:
+            rolnamen = {x['id']: (x.get('name') or '').strip() for x in f_r.result()}
+        except ApiFout:
+            rolnamen = {}
+    try:   # resources met een servicedeskrol per collega: behandelaar = 'Resource (rol)' en per rol te filteren
+        gedeeld = {m['id'] for m in A.medewerkers(at) if m.get('shared')}
+    except ApiFout:
+        gedeeld = set()
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
-    st, pr, qu, ts = lab('status'), lab('priority'), lab('queueID'), lab('ticketType')
+    st, pr, qu, ts, bron = lab('status'), lab('priority'), lab('queueID'), lab('ticketType'), lab('source')
     nu = datetime.now(timezone.utc)
     from .h_sdniveau import langlopend
     lang = langlopend()
@@ -112,8 +121,15 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     from .h_wachten import statussen as _wachtstatussen
     wacht = {str(w['value']): k for k, w in _wachtstatussen(at).items() if w}   # wachten op leverancier/derde/collega: niet 'te laat'
     uit = []
+
+    def iso(v):
+        x = _tijd(v)
+        return x.isoformat() if x else ''
     for t in r:
         c = _tijd(t.get('createDate'))
+        rid, rol = t.get('assignedResourceID'), t.get('assignedResourceRoleID')
+        rolnaam = rolnamen.get(rol, '') if rid else ''
+        naam = mensen.get(rid, '')
         uit.append({'longRunning': str(t['id']) in lang, 'queueId': t.get('queueID'), 'queue': qu.get(str(t.get('queueID')), ''), 'statusId': t.get('status'), 'priorityId': t.get('priority'),
                     'isNew': bool(re.fullmatch(r'\s*(new|nieuw)\s*', st.get(str(t.get('status')), ''), re.I)), 'unassigned': not t.get('assignedResourceID'),
                     'escalated': bool(re.search(r'escal|geëscal|geescal', st.get(str(t.get('status')), ''), re.I)),
@@ -121,7 +137,11 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'hours': round((nu - c).total_seconds() / 3600, 1) if c else None,
                     'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'description': re.sub(r'\n\s*\n+', '\n', (t.get('description') or '').strip())[:1500],   # lege regels (mailhandtekeningen) eruit
                     'company': bedrijven.get(t.get('companyID'), ''), 'companyId': t.get('companyID'), 'status': st.get(str(t.get('status')), ''),
-                    'priority': pr.get(str(t.get('priority')), ''), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
+                    'priority': pr.get(str(t.get('priority')), ''), 'assigned': f'{naam} ({rolnaam})' if rid in gedeeld and rolnaam else naam,
+                    'assignedName': naam, 'assignedRoleId': rol if rid else None, 'assignedRole': rolnaam,
+                    'assignedKey': (f'{rid}:{rol}' if rid in gedeeld and rol else str(rid)) if rid else '',
+                    'createdAt': iso(t.get('createDate')), 'lastActivity': iso(t.get('lastActivityDate')), 'dueAt': iso(t.get('dueDateTime')),
+                    'source': bron.get(str(t.get('source')), ''),
                     'assignedId': t.get('assignedResourceID'), 'age': (nu - c).days if c else None,
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,

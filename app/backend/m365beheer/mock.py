@@ -4243,3 +4243,35 @@ def _nep_ig_req2(methode, pad, params=None, body=None, sleutel=None):
 
 _HIG.ophalen_index = _ig_index3
 _HIG._req = _nep_ig_req2
+
+
+# v2.104.3: L1/L2 filteren per medewerker en per rol (gedeelde servicedesk-resource met een rol per collega)
+_sdq_oud = _sdq
+_SD_ROL = {33: 'Servicedesk', 34: 'Servicedesk', 35: 'Stage', 30: 'Beheer', 31: 'Tweede lijn', 32: 'Tweede lijn'}
+
+
+def _sdq2(queue, max_=300):
+    from datetime import datetime, timedelta, timezone
+    nu = datetime.now(timezone.utc)
+    uit = []
+    for i, x in enumerate(_sdq_oud(queue, max_)):
+        x = dict(x)
+        wid = x.get('assignedId')
+        x.update({'contact': ['Sanne Voorbeeld', 'Pieter Test', 'Fatima Demo', ''][i % 4], 'type': ['Incident', 'Service Request', 'Incident', 'Change Request'][i % 4],
+                  'kind': ['incident', 'service', 'incident', 'change'][i % 4], 'source': ['E-mail', 'Telefoon', 'Monitoring', 'Klantportaal'][i % 4],
+                  'createdAt': (nu - timedelta(hours=x['hours'])).isoformat(), 'lastActivity': (nu - timedelta(hours=x['hours'] / (i % 3 + 2))).isoformat(),
+                  'dueAt': (nu + timedelta(hours=(i % 5) * 9 - 12)).isoformat(), 'due': (nu + timedelta(hours=(i % 5) * 9 - 12)).astimezone().strftime('%d-%m-%Y'),
+                  'assignedName': x.get('assigned', ''), 'assignedRole': _SD_ROL.get(wid, '') if wid else '', 'assignedRoleId': (500 + wid) if wid else None,
+                  'assignedKey': str(wid) if wid else ''})
+        if wid in (33, 34):   # zoals bij Justdata: gedeelde resource 'Servicedesk' met een rol per collega
+            naam = 'Jan' if wid == 33 else 'Eva'
+            x.update({'assignedId': 36, 'assignedName': 'Servicedesk', 'assignedRole': f'Servicedesk {naam}', 'assignedRoleId': 600 + wid,
+                      'assignedKey': f'36:{600 + wid}', 'assigned': f'Servicedesk (Servicedesk {naam})'})
+        uit.append(x)
+    return uit
+
+
+_HSDN._queue_tickets = _sdq2
+_HSDN._leden = lambda welke: ([{'id': 30, 'name': 'Beheerder Test', 'lead': True}, {'id': '36:633', 'name': 'Servicedesk (Servicedesk Jan)', 'lead': False},
+                               {'id': '36:634', 'name': 'Servicedesk (Servicedesk Eva)', 'lead': False}, {'id': 35, 'name': 'Stagiair E', 'lead': False}] if welke == 'l1'
+                              else [{'id': 31, 'name': 'Tweede Lijn A', 'lead': False}, {'id': 32, 'name': 'Tweede Lijn B', 'lead': False}])

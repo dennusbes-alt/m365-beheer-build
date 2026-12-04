@@ -5,6 +5,7 @@ import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, C
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
+import { TicketFilterBalk, behKey, filterTickets, useTicketFilter } from './TicketFilter.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
@@ -55,14 +56,22 @@ export function Queue({ level, rol, me, onAfronden }) {
     return () => clearTimeout(timer.current);
   }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => opWijziging(() => laad(true)), [level]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [sortering, setSortering] = useSortering(`queue-${level}`, 'aandacht');
+  const [sortering, setSortering, omgekeerd, setOmgekeerd] = useSortering(`queue-${level}`, 'aandacht');
+  const [tf, setTf] = useTicketFilter(`queue-${level}`);
   if (!d) return <Loading text={level === 'l1' ? 'Servicedeskqueue ophalen...' : 'Escalaties ophalen...'} />;
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
-  const gefilterd = d.tickets.filter((t) => (f === 'mon' ? t.monitoring : f === 'echt' ? !t.monitoring : f === 'alle' ? true : f === 'triage' ? (t.isNew || t.unassigned || t.escalated) : f === 'mij' ? t.assignedId === mijnId : f === 'laat' ? t.overdue : true))
-    .filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned}`.toLowerCase().includes(q.toLowerCase()));
-  const gesorteerd = sortering === 'queue' ? gefilterd : sorteerTickets(gefilterd, sortering);   // 'queue' = triagevolgorde van de server
+  const snel = (t, k) => (k === 'mon' ? t.monitoring : k === 'echt' ? !t.monitoring : k === 'triage' ? (t.isNew || t.unassigned || t.escalated) : k === 'mij' ? t.assignedId === mijnId
+    : k === 'laat' ? t.overdue : k === 'wacht' ? !!t.waiting : k === 'hoog' ? hoog(t.priority) : true);
+  const zoekTekst = (t) => `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned} ${t.assignedRole || ''} ${t.type || ''} ${t.status || ''}`.toLowerCase();
+  const naZoeken = d.tickets.filter((t) => !q || zoekTekst(t).includes(q.toLowerCase()));
+  const basis = naZoeken.filter((t) => snel(t, f));   // voor de aantallen in de filterkeuzes
+  const gefilterd = filterTickets(basis, tf);
+  const gesorteerd = sortering === 'queue' ? (omgekeerd ? [...gefilterd].reverse() : gefilterd) : sorteerTickets(gefilterd, sortering, omgekeerd);   // 'queue' = triagevolgorde van de server
+  const mijnKey = mijnId ? (d.tickets.find((t) => t.assignedId === mijnId)?.assignedKey || String(mijnId)) : '';
+  const SNEL = [['triage', level === 'l1' ? 'Triage' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
+    ['mij', 'Van mij'], ['laat', 'Over de deadline'], ['hoog', 'Hoge prioriteit'], ['wacht', 'Wacht']];
   // Echte tickets altijd boven de monitoring-alerts (die hebben minder haast); binnen elke groep de gekozen sortering
   const lijst = [...gesorteerd.filter((t) => !t.monitoring), ...gesorteerd.filter((t) => t.monitoring)];
   const eersteMon = lijst.findIndex((t) => t.monitoring);
@@ -97,22 +106,22 @@ export function Queue({ level, rol, me, onAfronden }) {
       {fout && <Msg kind="warn">{fout}</Msg>}
       <QueueDashboard level={level} d={d} ander={ander} acties={acties} />
       <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Triage: alle tickets van de servicedesk' : 'Alle escalaties'}</h3>
-      <div className="headrow" style={{ margin: '12px 0 8px', flexWrap: 'wrap', gap: 8 }}>
-        <div className="btns">
-          {[['triage', level === 'l1' ? 'Triage' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
-            ['mij', 'Van mij'], ['laat', 'Over de deadline']].map(([k, l]) => (
-            <Btn key={k} s v={f === k ? 'p' : ''} onClick={() => setF(k)}>{l}</Btn>))}
+      <div className="tf-kop">
+        <div className="rk-pills" style={{ margin: 0 }}>
+          {SNEL.map(([k, l]) => <button type="button" key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l} <span>{naZoeken.filter((t) => snel(t, k)).length}</span></button>)}
         </div>
-        <div className="btns" style={{ alignItems: 'center' }}>
-          <SorteerKeuze value={sortering} onChange={setSortering} />
-          <div style={{ width: 300 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek ticketnummer, onderwerp, klant, behandelaar..." /></div>
+        <div className="btns" style={{ alignItems: 'center', margin: 0 }}>
+          <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek nummer, onderwerp, klant, contact, behandelaar..." /></div>
+          <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Triagevolgorde (zoals de server)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
           <span className="hint" style={{ margin: 0 }}>live · {d.at}</span>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
         </div>
       </div>
+      <TicketFilterBalk lijst={basis} f={tf} setF={setTf} mijnKey={mijnKey} />
+      <div className="tf-teller">{gefilterd.length === d.tickets.length ? `${d.tickets.length} tickets` : `${gefilterd.length} van ${d.tickets.length} tickets`}</div>
 
       {/* Bulkbalk */}
-      <div className="sdq-bulk">
+      <div className="sdq-bulk" style={lijst.length < 2 && !sel.length ? { display: 'none' } : undefined}>
         <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
         {sel.length > 0 && <>
           <b>{sel.length} gekozen</b>
@@ -149,7 +158,9 @@ export function Queue({ level, rol, me, onAfronden }) {
                 {t.status && !t.isNew && !t.escalated && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />
                 {t.overdue && <Chip k="r">over de deadline</Chip>}
                 {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
-                {t.unassigned ? <Chip k="o">niemand</Chip> : <span><UserCheck size={12} /> {t.assigned}</span>}
+                {t.unassigned ? <Chip k="o">niemand</Chip> : <button type="button" className="sdq-beh" title="Alleen de tickets van deze behandelaar tonen" onClick={(e) => { e.stopPropagation(); setTf({ ...tf, beh: behKey(t) }); }}><UserCheck size={12} /> {t.assigned}</button>}
+                {t.contact && <span title={t.contactEmail || ''}><ContactIcoon size={12} /> {t.contact}</span>}
+                {t.type && <span className="sdq-soort">{t.type}</span>}
               </div>
               {open === t.id && t.description && <div className="sdq-tekst">{t.description}</div>}
             </div>
