@@ -12,6 +12,7 @@ import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
+import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
 import { naast, startTab, zetTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
@@ -487,6 +488,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
   const [statussen, setStatussen] = useState([]);
   const [eind, setEind] = useState('');   // '' = nog niet afronden; complete / invoice (zelfde keuze als in de timesheet)
   const [oplossing, setOplossing] = useState('');
+  const [wijz, setWijz] = useState(null);   // bij Ready to Invoice: welke licentie/telefonie erbij of eraf ging
   const [ai, setAi] = useState(false);
   useEffect(() => { api('sd.statussen', {}, { quiet: true }).then((r) => setStatussen(r.statuses)).catch(() => {}); }, []);
   const schrijf = async () => {
@@ -530,6 +532,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       </div>
       {eind ? <>
         <div className="hint" style={{ margin: '4px 0 0' }}>{EIND.find(([k]) => k === eind)?.[2]}</div>
+        {eind === 'invoice' && <WijzigingInvoer t={t} value={wijz} onChange={setWijz} />}
         <label className="f">Oplossing (komt in het ticket)</label>
         <><textarea rows={3} style={{ width: '100%' }} value={oplossing} onChange={(e) => setOplossing(e.target.value)} placeholder="Leeg = wat je hierboven schreef" /><Schrijfhulp tekst={oplossing} soort={'oplossing'} titel={t.title} onVervang={setOplossing} /></>
       </> : <>
@@ -541,7 +544,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {minuten != null && <button className="btn" style={{ marginRight: 'auto' }} onClick={() => close({ skip: true })} title="Geen tijd boeken, bijv. bij een mededeling: de timer gaat weg">Niets boeken</button>}
-        <button className="btn p" disabled={!min} title={eind ? 'Boeken en het ticket afronden' : ''} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: !eind && status ? +status : null, end: eind || null, resolution: eind ? oplossing.trim() : '', notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>{eind ? 'Boeken en afronden' : 'Boeken'}</button></div>
+        <button className="btn p" disabled={!min || (eind === 'invoice' && !wijzigingOk(wijz))} title={eind === 'invoice' && !wijzigingOk(wijz) ? 'Vul eerst in welke licentie of telefonie erbij of eraf ging' : eind ? 'Boeken en het ticket afronden' : ''} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: !eind && status ? +status : null, end: eind || null, resolution: eind ? oplossing.trim() : '', changes: eind === 'invoice' ? wijzigingVelden(wijz) : [], notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>{eind ? 'Boeken en afronden' : 'Boeken'}</button></div>
     </>);
 }
 
@@ -593,12 +596,12 @@ function Afronden({ tickets, close }) {
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));
-  const ok = rijen.every((x) => x.minutes >= 0 && x.minutes <= 960);
+  const ok = rijen.every((x) => x.minutes >= 0 && x.minutes <= 960 && (x.end !== 'invoice' || wijzigingOk(x.wijz)));
   const niv = useNiveau();   // Level 2: per ticket kiezen (standaard Level 2); Level 1: altijd Level 1
   return (
     <>
       <h3>{tickets.length === 1 ? `Ticket afronden · ${tickets[0].number}` : `${tickets.length} tickets afronden`}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Per ticket: de oplossing (leeg = wat al in het ticket staat), hoeveel tijd (een mededeling: Geen tijd), en hoe rond je af. Licentie erbij of eraf = <b>Klaar voor facturatie</b> (de administratie valideert en factureert); een incident of vraag = <b>Afgerond</b>.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Per ticket: de oplossing (leeg = wat al in het ticket staat), hoeveel tijd (een mededeling: Geen tijd), en hoe rond je af. Ging er een licentie of telefonie bij of af, kies dan <b>Afgerond + licentie/telefonie gewijzigd</b> en vul in welke: dat komt op het contract en bij de maandwijzigingen voor Exact. Anders <b>Afgerond</b>.</div>
       {tickets.length > 1 && (
         <div className="btns" style={{ alignItems: 'center', margin: '8px 0' }}>
           <span className="hint" style={{ margin: 0 }}>Voor alle tickets:</span>
@@ -624,11 +627,13 @@ function Afronden({ tickets, close }) {
             </div>
             <div style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}><NiveauKeuze value={rijen[i].niveau || ''} onChange={(v) => zet(i, 'niveau', v)} />
               <BuitenContract value={!!rijen[i].outside} onChange={(v) => zet(i, 'outside', v)} compact /></div>
+            {rijen[i].end === 'invoice' && <WijzigingInvoer t={t} value={rijen[i].wijz} onChange={(v) => zet(i, 'wijz', v)} />}
           </div>))}
       </div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, ...x }) => ({ ...x, text: x.text.trim(), niveau: x.niveau || null, start: eerder && begin ? begin : null })))}>
-          {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button></div>
+        <button className="btn p" disabled={!ok} onClick={() => close(rijen.map(({ eerder, begin, wijz, ...x }) => ({ ...x, changes: x.end === 'invoice' ? wijzigingVelden(wijz) : [], text: x.text.trim(), niveau: x.niveau || null, start: eerder && begin ? begin : null })))}>
+          {tickets.length === 1 ? 'Afronden' : `${tickets.length} tickets afronden`}</button>
+        {!ok && <span className="hint" style={{ margin: '0 8px 0 0', color: 'var(--or)' }}>Vul bij elke wijziging in welke licentie of telefonie het is.</span>}</div>
     </>);
 }
 

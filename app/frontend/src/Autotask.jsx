@@ -11,10 +11,11 @@ import Schrijfhulp from './Schrijfhulp.jsx';
 const kwartier = (m) => (m > 0 ? Math.max(1, Math.ceil(m / 15)) * 15 : 0);
 const uren = (m) => (m >= 60 ? `${Math.floor(m / 60)}u${m % 60 ? ` ${m % 60}m` : ''}` : `${m} min`);
 
-// Afrondkeuze. Ready to Invoice is bij Justdata ook gewoon afgerond, maar dan met een licentie- of telefoniewijziging: zo komt het
-// ticket bij de wijzigingen van de maand (Servicedesk > Licenties > Wijzigingen per maand). Er wordt niets extra gefactureerd.
-export const EIND = [['complete', 'Afgerond', 'Opgelost; er is geen licentie of telefonie gewijzigd (Complete)'],
-  ['invoice', 'Afgerond + licentie/telefonie gewijzigd', 'Er is een licentie of telefonie bijgekomen of afgegaan: komt bij de wijzigingen van de maand (Ready to Invoice). Er wordt niets extra gefactureerd.']];
+// Afrondkeuze. Ready to Invoice betekent bij Justdata: afgerond, maar er is een licentie, telefonie, pakket of abonnement gewijzigd
+// dat nog in Exact moet. Wie dat kiest, vult in WELKE licentie/telefonie erbij of eraf ging (WijzigingInvoer in Wijzigingen.jsx);
+// zo komt het op het contract en bij de maandwijzigingen (Facturatie). Afgevinkt in Exact = ticket naar Complete.
+export const EIND = [['complete', 'Afgerond', 'Opgelost, zonder wijziging in licenties, telefonie of abonnement (Complete).'],
+  ['invoice', 'Afgerond + licentie/telefonie gewijzigd', 'Er ging een licentie of telefonie bij of af: vul hieronder in welke. Het komt op het contract en bij de maandwijzigingen om in Exact te verwerken (Ready to Invoice).']];
 export function EindKeuze({ value, onChange }) {
   return (
     <div className="btns" style={{ margin: 0 }}>
@@ -24,21 +25,24 @@ export function EindKeuze({ value, onChange }) {
   );
 }
 
-function Afronden({ licentie, close }) {
+function Afronden({ licentie, t, W, close }) {   // W = Wijzigingen.jsx (pas geladen bij afronden: houdt de startbundel klein)
+  const { WijzigingInvoer, wijzigingOk, wijzigingVelden } = W;
   const [sluit, setSluit] = useState(licentie ? 'invoice' : 'complete');
   const [res, setRes] = useState('');
-  const ok = res.trim().length >= 5;
+  const [wijz, setWijz] = useState(null);
+  const ok = res.trim().length >= 5 && (sluit !== 'invoice' || wijzigingOk(wijz));
   return (
     <>
       <h3>Boeken en ticket afronden</h3>
-      {licentie && <Msg kind="info">Er zijn licenties gewijzigd: kies 'Afgerond + licentie/telefonie gewijzigd', dan staat het ticket bij de wijzigingen van deze maand.</Msg>}
+      {licentie && <Msg kind="info">Er zijn licenties gewijzigd: kies 'Afgerond + licentie/telefonie gewijzigd' en vul in welke licentie of telefonie erbij of eraf ging.</Msg>}
       <label className="f">Hoe rond je het ticket af?</label>
       <EindKeuze value={sluit} onChange={setSluit} />
+      {sluit === 'invoice' && <WijzigingInvoer t={t} value={wijz} onChange={setWijz} />}
       <label className="f" style={{ marginTop: 12 }}>Oplossing (komt in het ticket)</label>
       <><textarea rows={4} autoFocus value={res} onChange={(e) => setRes(e.target.value)} placeholder="Wat is er opgelost of gewijzigd?" /><Schrijfhulp tekst={res} soort={'oplossing'} titel={''} onVervang={setRes} /></>
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ sluit, resolution: res.trim() })}>{sluit === 'invoice' ? 'Boeken en afronden (wijziging)' : 'Boeken en afronden'}</button>
+        <button className="btn p" disabled={!ok} onClick={() => close({ sluit, resolution: res.trim(), changes: sluit === 'invoice' ? wijzigingVelden(wijz) : [] })}>{sluit === 'invoice' ? 'Boeken en afronden (wijziging)' : 'Boeken en afronden'}</button>
       </div>
     </>
   );
@@ -101,9 +105,10 @@ export function TicketBalk({ info }) {
       return;
     }
     if (s.mode === 'auto' && !s.ticket && !s.contactGekozen && !(await contactKiezen())) return;
-    const k = await openModal((close) => <Afronden licentie={s.licentie} close={close} />);
+    const W = await import('./Wijzigingen.jsx');
+    const k = await openModal((close) => <Afronden licentie={s.licentie} W={W} t={{ id: s.ticket?.id, companyId: st.company?.companyId, company: st.company?.name || info.tenant }} close={close} />);
     if (!k) return;
-    const r = await act('at.boek', { sluit: k.sluit, resolution: k.resolution }, { msg: 'Boeken en afsluiten in Autotask...' });
+    const r = await act('at.boek', { sluit: k.sluit, resolution: k.resolution, changes: k.changes }, { msg: 'Boeken en afsluiten in Autotask...' });
     if (r && r.closed) toast(r.closed === 'invoice' ? 'Ticket afgerond als licentie-/telefoniewijziging (Ready to Invoice).' : 'Ticket afgerond (Complete).', 'g');
     laad();
   };

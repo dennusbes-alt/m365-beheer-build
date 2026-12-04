@@ -189,7 +189,7 @@ def ts_bronnen(c: Ctx, b: dict) -> dict:
     proj = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken}, ['id', 'projectName', 'companyID'])}
     bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in open_ + recent_t} | {p.get('companyID') for p in proj.values()},
                                                               ['id', 'companyName'])}
-    vorm = lambda t, mijn: {'kind': 'ticket', 'id': t['id'], 'ref': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': bedr.get(t.get('companyID'), ''),  # noqa: E731
+    vorm = lambda t, mijn: {'kind': 'ticket', 'id': t['id'], 'ref': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': bedr.get(t.get('companyID'), ''), 'companyId': t.get('companyID'),  # noqa: E731
                             'mine': mijn, 'url': _link(at, t['id'])}
     uit = {'tickets': [vorm(t, True) for t in sorted(open_, key=lambda t: str(t.get('lastActivityDate')), reverse=True)]
            + [vorm(t, False) for t in sorted(recent_t, key=lambda t: str(t.get('lastActivityDate')), reverse=True)],
@@ -243,6 +243,10 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     """Blok in het schema = tijdregel: op een ticket, een projecttaak of algemene tijd (interne code)."""
     from . import h_autotask as A
     _zet_auth(c)
+    wijz = []
+    if b.get('kind') in (None, 'ticket') and b.get('close') == 'invoice':   # welke licentie/telefonie? (vóór het boeken)
+        from .h_licenties import afronden_controleren
+        wijz = afronden_controleren(b.get('refId'), b.get('changes'))
     at = A._at()
     ik = A._ik(at)
     start, eind, uren = _tijden(b)
@@ -299,6 +303,9 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
             afgerond = b['close']
             from .h_servicedesk import _CACHE as SDC
             SDC.clear()
+            if wijz:
+                from .h_licenties import afronden_vastleggen
+                afronden_vastleggen(c, at, int(b['refId']), wijz)
         except ApiFout as e:
             raise ApiFout(f'De tijd is geboekt, maar afronden lukte niet: {str(e)[:200]}') from None
     _wis(ik['id'])
@@ -373,6 +380,10 @@ def ts_ticket(c: Ctx, b: dict) -> dict:
     tekst = str(b.get('notes') or '').strip()
     if len(tekst) < 3:
         raise ApiFout('Schrijf kort wat je hebt gedaan.')
+    wijz = []
+    if b.get('done') and b.get('endStatus') == 'invoice':
+        from .h_licenties import afronden_controleren
+        wijz = afronden_controleren(None, b.get('changes'))
     start, eind, uren = _tijden(b)
     at = A._at()
     ik = A._ik(at)
@@ -400,6 +411,9 @@ def ts_ticket(c: Ctx, b: dict) -> dict:
         oplossing = str(b.get('resolution') or tekst).strip()[:7900]
         at.req('PATCH', 'Tickets', {'id': t['id'], 'status': status, 'resolution': oplossing})
         afgerond = 'invoice' if factuur else 'complete'
+        if wijz:
+            from .h_licenties import afronden_vastleggen
+            afronden_vastleggen(c, at, t['id'], wijz)
     _wis(ik['id'])
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()

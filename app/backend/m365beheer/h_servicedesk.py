@@ -428,6 +428,12 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         x['_start'] = _start_lokaal(x.get('start'), int(x.get('minutes') or 0))
         if x.get('end') not in ('complete', 'invoice'):
             raise ApiFout('Kies bij elk ticket Complete of Ready to Invoice.')
+        if x['end'] == 'invoice':   # welke licentie/telefonie? anders geen Ready to Invoice
+            from .h_licenties import afronden_controleren
+            try:
+                x['_changes'] = afronden_controleren(x['id'], x.get('changes'))
+            except ApiFout as e:
+                raise ApiFout(f"Ticket {x.get('number') or x['id']}: {e}") from None
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     eind = A.eindstatussen(at, inst)
@@ -453,7 +459,11 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
             at.req('PATCH', 'Tickets', {'id': t['id'], 'status': eind[x['end']], 'resolution': tekst[:7900]})
             from .h_ticketlog import los
             los(str(int(t['id'])), True)   # afgerond: nergens meer 'je werkt aan'
-            return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end']}
+            wijz = []
+            if x.get('_changes'):
+                from .h_licenties import afronden_vastleggen
+                wijz = afronden_vastleggen(c, at, t['id'], x['_changes'])
+            return {'id': x['id'], 'number': t.get('ticketNumber') or '', 'ok': True, 'end': x['end'], 'changes': wijz}
         except ApiFout as e:
             return {'id': x['id'], 'ok': False, 'error': str(e)[:300]}
     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -486,6 +496,10 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
         st = A.eindstatussen(at, inst).get(eind_keuze)
         if st is None:
             raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask; er is niets geboekt." if eind_keuze == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask; er is niets geboekt.')
+    wijz = []
+    if eind_keuze == 'invoice':   # welke licentie/telefonie is er gewijzigd? (vóór het boeken)
+        from .h_licenties import afronden_controleren
+        wijz = afronden_controleren(t['id'], b.get('changes'))
     if len(tekst) < 5:   # niets ingevuld: wat al in het ticket staat (niet nog eens typen)
         tekst = al_beschreven(at, t)
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
@@ -514,6 +528,9 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
         from .h_ticketlog import los
         los(str(int(t['id'])), True)
         gedaan.append('afgerond (licentie/telefonie gewijzigd, Ready to Invoice)' if eind_keuze == 'invoice' else 'afgerond')
+        if wijz:
+            from .h_licenties import afronden_vastleggen
+            gedaan.append('wijziging vastgelegd: ' + '; '.join(afronden_vastleggen(c, at, t['id'], wijz)))
     _CACHE.clear()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
     return {'done': gedaan}

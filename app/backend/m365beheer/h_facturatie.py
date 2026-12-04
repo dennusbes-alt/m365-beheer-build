@@ -400,6 +400,8 @@ def fa_verwerkt(c: Ctx, b: dict) -> dict:
     # Autotask: op elk ticket van deze factuur een notitie 'Gefactureerd in Exact' en het ticket op Complete (keuze Justdata)
     ref = str(b.get('ref') or '').strip()
     per_ticket: dict = {}
+    from .h_wijzigingen import tickets_met_open_wijziging
+    nog_wijz = tickets_met_open_wijziging()
     for l in k['lines']:
         if l.get('ticketId'):
             per_ticket.setdefault(l['ticketId'], []).append(l)
@@ -411,7 +413,7 @@ def fa_verwerkt(c: Ctx, b: dict) -> dict:
             A._notitie(at, int(t['id']), 'Gefactureerd in Exact' + (f' ({ref})' if ref else ''), tekst, A._instellingen())
         except ApiFout as e:
             fout.append(f"notitie {t.get('number') or t['id']}: {str(e)[:120]}")
-        if b.get('closeTickets', True):
+        if b.get('closeTickets', True) and not (t.get('rti') and int(t['id']) in nog_wijz):   # wijziging nog niet in Exact: blijft Ready to Invoice
             try:
                 at.req('PATCH', 'Tickets', {'id': t['id'], 'status': compleet})
                 gesloten += 1

@@ -1669,6 +1669,10 @@ def at_boek(c: Ctx, b: dict) -> dict:
         status = eindstatussen(at, inst)[sluit]
         if status is None:
             raise ApiFout('Deze status bestaat niet in Autotask.' if sluit == 'complete' else "De status 'Ready to Invoice' bestaat niet in Autotask.")
+        wijz = []
+        if sluit == 'invoice':
+            from .h_licenties import afronden_controleren
+            wijz = afronden_controleren(t['id'], b.get('changes'))
         body = {'id': t['id'], 'status': status}
         if str(b.get('resolution') or '').strip():
             body['resolution'] = str(b['resolution']).strip()[:7900]
@@ -1679,6 +1683,9 @@ def at_boek(c: Ctx, b: dict) -> dict:
             s['licentie'] = False
             if s['mode'] == 'ticket':
                 s['mode'] = None
+        if wijz:
+            from .h_licenties import afronden_vastleggen
+            afronden_vastleggen(c, at, t['id'], wijz)
         c.L(f"Ticket {t.get('number') or t['id']} afgesloten ({'Ready to Invoice' if sluit == 'invoice' else 'Complete'}).")
         r['closed'] = sluit
     return r

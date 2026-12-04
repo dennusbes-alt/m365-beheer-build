@@ -4121,3 +4121,28 @@ _HSG._req = _sg_req
 _HSG._token = lambda sl, vers=False: 'testtoken'
 _meld_oud_sg = API['meld.lijst']
 API['meld.lijst'] = lambda c, b: (lambda r: {**r, 'items': _HSG.meldingen(c.staat) + r['items']})(_meld_oud_sg(c, b))
+
+
+# ---------- v2.102: wijziging invoeren bij afronden als Ready to Invoice (echte controle, aanvragen in het geheugen) ----------
+from . import h_licenties as _HLIC  # noqa: E402
+
+
+def _met_wijziging(oud, invoice, items):
+    """Laat de nagebootste afrondacties de echte controle doen (afronden_controleren) en de opgegeven wijzigingen als aanvraag vastleggen."""
+    def f(c, b):
+        lijst = [(tid, ch) for tid, ch, inv in items(b) if inv]
+        gecontroleerd = [(tid, _HLIC.afronden_controleren(tid, ch)) for tid, ch in lijst]
+        r = oud(c, b)
+        for tid, wijz in gecontroleerd:
+            for x in wijz:
+                API['lic.aanvragen'](c, {**x, 'ticketId': tid or 950, 'ticketNumber': f'T20261127.{int(tid or 950):04d}', 'companyId': b.get('companyId') or 101,
+                                         'companyName': 'Bakkerij De Korenaar', 'atClose': True})
+        return r
+    return f
+
+
+API['sd.afsluiten'] = _met_wijziging(API['sd.afsluiten'], 'invoice', lambda b: [(x['id'], x.get('changes'), x.get('end') == 'invoice') for x in b.get('items') or []])
+API['sd.tijd'] = _met_wijziging(API['sd.tijd'], 'invoice', lambda b: [(b['id'], b.get('changes'), b.get('end') == 'invoice')])
+API['ts.nieuw'] = _met_wijziging(API['ts.nieuw'], 'invoice', lambda b: [(b.get('refId'), b.get('changes'), b.get('kind') == 'ticket' and b.get('close') == 'invoice')])
+API['ts.ticket'] = _met_wijziging(API['ts.ticket'], 'invoice', lambda b: [(None, b.get('changes'), bool(b.get('done')) and b.get('endStatus') == 'invoice')])
+API['at.boek'] = _met_wijziging(API['at.boek'], 'invoice', lambda b: [(None, b.get('changes'), b.get('sluit') == 'invoice')])

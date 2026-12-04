@@ -1,6 +1,6 @@
 // Licentieaanvragen (Pax8-abonnementen): aanvragen vanuit een ticket (+N of -N), de directie pakt op, bestelt in Pax8 en rondt af
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { CalendarRange, CheckCircle2, Hand, KeyRound, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees } from './api.js';
@@ -505,64 +505,8 @@ function Rij({ x, d, laad, focus }) {
     </div>);
 }
 
-// Wijzigingen per maand: wat vroeger in Autotask in de 'bak' Ready to Invoice werd verzameld. Ready to Invoice is bij Justdata
-// gewoon afgerond, maar met een licentie- of telefoniewijziging. Hier per klant alles wat die maand is bijgekomen of eraf ging.
-// Er wordt niets gefactureerd: Facturatie blijft uurtje-factuurtje en producten.
-function Wijzigingen() {
-  const nu = new Date();
-  const maanden = Array.from({ length: 12 }, (_, i) => { const d = new Date(nu.getFullYear(), nu.getMonth() - i, 1); return { code: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: d.toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' }) }; });
-  const [m, setM] = useState(maanden[0].code);
-  const [d, setD] = useState(null);
-  const [vink, setVink] = useState(new Set());
-  const laad = (fresh) => { setD(null); api('lic.wijzigingen', { month: m, fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); };
-  useEffect(() => { laad(true); }, [m]); // eslint-disable-line react-hooks/exhaustive-deps
-  const naarComplete = async () => {
-    if (!await ask(`${vink.size} ticket(s) van Ready to Invoice naar Complete zetten (nagelopen)? Er wordt niets gefactureerd.`, 'Op Complete')) return;
-    const r = await act('lic.rti.klaar', { ids: [...vink] }, { msg: 'Op Complete zetten...' });
-    if (r) { toast(`${r.ok} ticket(s) op Complete${r.errors?.length ? `, ${r.errors.length} niet gelukt` : ''}.`, r.errors?.length ? 'e' : 'g'); setVink(new Set()); laad(true); }
-  };
-  return (
-    <>
-      <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="hint" style={{ margin: 0 }}>Alle licentie- en telefoniewijzigingen van een maand per klant (vroeger de 'bak' Ready to Invoice in Autotask). Alleen ter controle: licenties en telefonie worden hier niet gefactureerd.</div>
-        <select value={m} onChange={(e) => setM(e.target.value)}>{maanden.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}</select>
-        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
-      </div>
-      {!d ? <Loading text="Wijzigingen ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
-        <div className="wz-tegels">
-          <div><small>Klanten met wijzigingen</small><b>{d.totals.customers}</b></div>
-          <div><small>Licentiewijzigingen (Pax8)</small><b>{d.totals.licenses}</b></div>
-          <div><small>Telefoniewijzigingen (IPOne)</small><b>{d.totals.phone}</b></div>
-          <div><small>Tickets op Ready to Invoice</small><b>{d.readyToInvoice.length}</b></div>
-        </div>
-        <Card title="Per klant" icon={CalendarRange}>
-          {!d.customers.length ? <div className="hint" style={{ margin: 0 }}>Geen afgeronde wijzigingen in deze maand.</div> : d.customers.map((k) => (
-            <div key={k.id} className="wz-klant">
-              <div className="wz-kop"><b>{k.name}</b><span>{k.plus ? <Chip k="g">+{k.plus} erbij</Chip> : null}{k.min ? <Chip k="o">-{k.min} eraf</Chip> : null}</span></div>
-              {k.items.map((x) => (
-                <div key={x.id} className="wz-regel">
-                  {isTel(x) ? <Phone size={13} /> : <KeyRound size={13} />}
-                  <span className="m"><b>{x.qty > 0 ? '+' : ''}{x.qty} {x.product}</b>{x.forWho ? ` · ${x.forWho}` : ''}{x.result ? <small>{x.result}</small> : null}</span>
-                  <span className="hint" style={{ margin: 0 }}>{(x.doneAt || '').slice(0, 10).split('-').reverse().join('-')} · {x.doneBy}</span>
-                  {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>{x.ticketNumber || 'Ticket'}</Btn>}
-                </div>))}
-            </div>))}
-        </Card>
-        <div style={{ height: 14 }} />
-        <Card title={`Nog op Ready to Invoice in Autotask (${d.readyToInvoice.length})`} icon={CheckCircle2}>
-          <div className="hint" style={{ marginTop: 0 }}>Tickets die zijn afgerond met een licentie- of telefoniewijziging. Nagelopen? Zet ze op Complete.</div>
-          {d.rtiError && <Msg kind="warn">{d.rtiError}</Msg>}
-          {d.canClose && vink.size > 0 && <div className="btns sdq-bulk" style={{ alignItems: 'center' }}><b>{vink.size} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={naarComplete}>Nagelopen: op Complete</Btn></div>}
-          {d.readyToInvoice.length ? <div className="list">{d.readyToInvoice.map((x) => (
-            <div key={x.id} className="li" style={{ cursor: 'default' }}>
-              {d.canClose && <input type="checkbox" checked={vink.has(x.id)} onChange={() => setVink((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} />}
-              <span className="m"><b>{x.number}</b> {x.title}<div className="hint" style={{ margin: 0 }}>{x.company}{x.date ? ` · ${x.date.split('-').reverse().join('-')}` : ''}</div></span>
-              <Btn s icon={Ticket} {...naast('ticket', x.id)} onClick={() => openTicket(x.id)}>Openen</Btn>
-            </div>))}</div> : <div className="hint" style={{ margin: 0 }}>Geen tickets op Ready to Invoice.</div>}
-        </Card>
-      </>}
-    </>);
-}
+// Maandwijzigingen (Wijzigingen.jsx; lazy: Wijzigingen.jsx gebruikt zelf LicentieKeuze uit dit bestand)
+const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
 
 export default function Licenties() {
   const [weergave, setWeergave] = useState('open');
@@ -570,9 +514,9 @@ export default function Licenties() {
     <>
       <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
         <button type="button" className={`btn s${weergave === 'open' ? ' p' : ''}`} onClick={() => setWeergave('open')}><KeyRound size={14} /> Aanvragen (licenties en telefonie)</button>
-        <button type="button" className={`btn s${weergave === 'maand' ? ' p' : ''}`} onClick={() => setWeergave('maand')}><CalendarRange size={14} /> Wijzigingen per maand</button>
+        <button type="button" className={`btn s${weergave === 'maand' ? ' p' : ''}`} onClick={() => setWeergave('maand')}><CalendarRange size={14} /> Maandwijzigingen (Exact)</button>
       </div>
-      {weergave === 'maand' ? <Wijzigingen /> : <Aanvragen />}
+      {weergave === 'maand' ? <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense> : <Aanvragen />}
     </>);
 }
 

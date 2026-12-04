@@ -10,6 +10,7 @@ import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { EindKeuze } from './Autotask.jsx';
+import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -48,9 +49,11 @@ export function Invoer({ d, t, klaar, acties }) {
     }
     if (m === 'oplossing') setX((o) => ({ titel: o.titel || t.title, ...o }));
   };
+  // Ready to Invoice = afgerond met een licentie-/telefoniewijziging: dan moet ingevuld zijn welke (of het ticket heeft er al een)
+  const wijzigingNodig = (modus === 'afronden' || (modus === 'tijd' && x.afrond)) && x.end === 'invoice';
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
   const kan = !bezig && !leeg && (modus !== 'klant' || t.contactId) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
-    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0);
+    && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0) && !(wijzigingNodig && !wijzigingOk(x.wijz));
   const verstuur = async () => {
     setBezig(true);
     let r = null;
@@ -58,7 +61,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -74,7 +77,7 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r) toast(`Vastgelegd in IT Glue bij ${r.org}.`, 'g');
       }
       if (modus === 'afronden') {
-        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
+        r = await act('sd.afsluiten', { items: [{ id: t.id, minutes: +x.min, text: tk, end: x.end || 'complete', changes: wijzigingNodig ? wijzigingVelden(x.wijz) : [], niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }] }, { msg: 'Ticket afronden in Autotask...' });
         if (r && !r.failed) klokGeboekt('ticket', t.id);
         if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
@@ -82,7 +85,7 @@ export function Invoer({ d, t, klaar, acties }) {
     if (!r) return;
     if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false }));
+    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false, wijz: null }));
     klaar();
   };
   const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
@@ -132,6 +135,7 @@ export function Invoer({ d, t, klaar, acties }) {
         <span style={{ marginLeft: 'auto' }} />
         <Btn v="p" icon={modus === 'klant' ? Send : modus === 'oplossing' ? Lightbulb : CheckCircle2} disabled={!kan} onClick={verstuur}>{bezig ? 'Bezig...' : knop}</Btn>
       </div>
+      {wijzigingNodig && <WijzigingInvoer t={t} value={x.wijz} onChange={(v) => zet('wijz', v)} />}
       {modus === 'oplossing' && <div className="hint" style={{ margin: '4px 0 0' }}>Wordt een werkinstructie bij {t.company}; eerst nagelezen op inhoud en spelling.</div>}
       {acties && <div className="tv-meer">{acties}</div>}
     </Card>);

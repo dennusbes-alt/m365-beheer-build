@@ -9,6 +9,7 @@ import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
+import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
@@ -79,7 +80,7 @@ export default function Timesheet() {
   const nieuw = async (bron, start, minuten = 30) => {
     const r = await openModal((close) => <Blok bron={bron} start={start} minuten={minuten} close={close} />);
     if (!r) return;
-    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '' }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
+    const x = await act('ts.nieuw', { kind: bron.kind, refId: bron.id, start: r.start.toISOString(), end: r.end.toISOString(), notes: r.notes, outside: r.outside || false, niveau: r.niveau || null, close: r.close || '', changes: r.changes || [] }, { msg: r.close ? 'Tijd boeken en ticket afronden...' : 'Tijd boeken in Autotask...' });
     if (x) {
       toast(`Geboekt: ${hhmm(r.start)}-${hhmm(r.end)} ${bron.title}${x.closed === 'invoice' ? ' · ticket afgerond (licentie-/telefoniewijziging)' : x.closed ? ' · ticket afgerond' : ''}`, 'g');
       laad();
@@ -383,12 +384,13 @@ function Blok({ bron, start, minuten, bestaand, close }) {
   const [buiten, setBuiten] = useState(false);
   const [niveau, setNiveau] = useState('');
   const [sluit, setSluit] = useState('');   // '' = ticket open laten, 'complete' of 'invoice' (afgerond met licentie-/telefoniewijziging)
+  const [wijz, setWijz] = useState(null);   // bij 'invoice': welke licentie/telefonie erbij of eraf ging
   const soort = bestaand ? bestaand.kind : bron.kind;
   const titel = bestaand ? bestaand.title : bron.title;
   const zetTijd = (basis, t) => { const [h, m] = t.split(':').map(Number); const d = new Date(basis); d.setHours(h, m, 0, 0); return d; };
   const vs = zetTijd(s0, van), ve = zetTijd(s0, tot);
   const duur = (ve - vs) / 60000;
-  const ok = duur > 0 && (soort === 'algemeen' || tekst.trim().length >= 3);
+  const ok = duur > 0 && (soort === 'algemeen' || tekst.trim().length >= 3) && (sluit !== 'invoice' || wijzigingOk(wijz));
   const snel = (m) => setTot(hhmm(new Date(vs.getTime() + m * 60000)));
   return (
     <>
@@ -410,7 +412,8 @@ function Blok({ bron, start, minuten, bestaand, close }) {
           <button type="button" className={'btn s' + (!sluit ? ' p' : '')} onClick={() => setSluit('')} title="Er moet nog meer gebeuren">Open laten</button>
           {EIND.map(([k, l, d]) => <button key={k} type="button" className={'btn s' + (sluit === k ? ' p' : '')} onClick={() => setSluit(k)} title={d}>{l}</button>)}
         </div>
-        {sluit && <div className="hint" style={{ margin: '4px 0 0' }}>{(EIND.find(([k]) => k === sluit) || [])[2]}. Wat je hierboven schrijft, komt ook als oplossing in het ticket.</div>}
+        {sluit && <div className="hint" style={{ margin: '4px 0 0' }}>{(EIND.find(([k]) => k === sluit) || [])[2]} Wat je hierboven schrijft, komt ook als oplossing in het ticket.</div>}
+        {sluit === 'invoice' && <WijzigingInvoer t={{ id: bron.id, companyId: bron.companyId, company: bron.company }} value={wijz} onChange={setWijz} />}
       </>}
       <div className="foot">
         {bestaand && !bestaand.locked && <button className="btn" style={{ marginRight: 'auto', color: 'var(--rd)' }} onClick={() => close({ verwijder: true })}><Trash2 size={15} /> Verwijderen</button>}
@@ -418,7 +421,7 @@ function Blok({ bron, start, minuten, bestaand, close }) {
         {bestaand && bestaand.kind === 'taak' && bestaand.projectId && <button className="btn" onClick={() => { close(null); openBron(bestaand); }}><FolderKanban size={15} /> Project openen</button>}
         {bestaand && bestaand.url && <button className="btn" onClick={() => act('open.url', { url: bestaand.url }, { nobusy: true, quiet: true })} title="Openen in Autotask"><ExternalLink size={15} /> Autotask</button>}
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau, close: sluit })}>{bestaand ? 'Opslaan' : sluit ? 'Boeken en afronden' : 'Boeken'}</button>
+        <button className="btn p" disabled={!ok || (bestaand && bestaand.locked)} onClick={() => close({ start: vs, end: ve, notes: tekst.trim(), outside: buiten, niveau, close: sluit, changes: sluit === 'invoice' ? wijzigingVelden(wijz) : [] })}>{bestaand ? 'Opslaan' : sluit ? 'Boeken en afronden' : 'Boeken'}</button>
       </div>
     </>);
 }
@@ -431,7 +434,7 @@ function SnelTicket({ start, close }) {
   const [klant, setKlant] = useState(null);
   const [contacten, setContacten] = useState([]);
   const [v, setV] = useState({ contactId: '', title: '', notes: '', datum: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
-    van: hhmm(start), tot: hhmm(new Date(start.getTime() + 30 * 60000)), done: true, end: 'complete', resolution: '' });
+    van: hhmm(start), tot: hhmm(new Date(start.getTime() + 30 * 60000)), done: true, end: 'complete', resolution: '', wijz: null });
   useEffect(() => { api('sd.opties', {}, { quiet: true }).then(setOpties).catch(() => setOpties({ companies: [] })); }, []);
   useEffect(() => {
     if (zoek.trim().length < 2) { setGevonden([]); return undefined; }
@@ -444,7 +447,8 @@ function SnelTicket({ start, close }) {
   const s = tijd(v.van), e = tijd(v.tot);
   const duur = (e - s) / 60000;
   const lijst = zoek.trim().length >= 2 ? gevonden : (opties?.companies || []);
-  const ok = klant && v.title.trim().length >= 3 && v.notes.trim().length >= 3 && duur > 0;
+  const wijzigingNodig = v.done && v.end === 'invoice';
+  const ok = klant && v.title.trim().length >= 3 && v.notes.trim().length >= 3 && duur > 0 && (!wijzigingNodig || wijzigingOk(v.wijz));
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Ticket size={18} />Snel ticket (achteraf)</h3>
@@ -474,13 +478,14 @@ function SnelTicket({ start, close }) {
         <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={v.done} onChange={z('done')} /><span><b>Is het al afgerond?</b></span></label>
         {v.done && <>
           <div style={{ marginTop: 6 }}><EindKeuze value={v.end} onChange={(x) => setV({ ...v, end: x })} /></div>
+          {wijzigingNodig && <WijzigingInvoer t={{ companyId: klant.id, company: klant.name }} value={v.wijz} onChange={(w) => setV((o) => ({ ...o, wijz: w }))} />}
           <label className="f">Wat is er gebeurd / opgelost?</label>
           <><textarea rows={3} value={v.resolution} onChange={z('resolution')} placeholder="Leeg = zelfde als hierboven" /><Schrijfhulp tekst={v.resolution} soort={'oplossing'} titel={''} onVervang={(w) => setV({ ...v, resolution: w })} /></>
         </>}
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), notes: v.notes.trim(),
-          start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim() })}>
+          start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim(), changes: wijzigingNodig ? wijzigingVelden(v.wijz) : [] })}>
           {v.done ? 'Aanmaken, boeken en afronden' : 'Aanmaken en boeken'}</button></div>
     </>);
 }

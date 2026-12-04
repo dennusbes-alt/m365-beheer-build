@@ -122,6 +122,10 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
          'ticketNumber': str(b.get('ticketNumber') or ''), 'status': 'open'}
     if tel:
         o.update(soort='telefonie', iponeKey=str(b['iponeKey']), forWho=str(b.get('forWho') or '').strip()[:120])
+    elif b.get('forWho'):
+        o['forWho'] = str(b.get('forWho') or '').strip()[:120]
+    if b.get('atClose'):   # opgegeven bij het afronden van het ticket (Ready to Invoice): het ticket wacht niet meer
+        o['atClose'] = True
     if b.get('serviceId'):   # gekozen uit de Pax8-licenties: product, termijn en de Autotask-dienst liggen vast
         o.update(serviceId=int(b['serviceId']), productId=str(b.get('productId') or ''), term=str(b.get('term') or ''),
                  termLabel=str(b.get('termLabel') or '')[:80])
@@ -143,7 +147,7 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
     tekst = (f"{'Telefonieaanvraag (IPOne)' if tel else 'Licentieaanvraag'}: {qty:+d} {product}" + (f" voor {o['forWho']}" if o.get('forWho') else '')
              + f" bij {o['company']} (aangevraagd door {ik['name']})." + (f"\nOpmerking: {o['note']}" if o['note'] else ''))
     wacht_fout = ''
-    if o['ticketId']:
+    if o['ticketId'] and not o.get('atClose'):
         inst = A._instellingen()
         try:
             if qty > 0 or b.get('wait'):   # nieuwe licentie (of opzeggen bij uit dienst): het ticket wacht tot de directie het in Pax8 heeft gedaan
@@ -458,6 +462,7 @@ def _nieuwe_dienst(at, naam: str, prijs: float, kost: float) -> int:
 def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast=None) -> str:
     """+N/-N eenheden van een dienst of pakket op het contract (vanaf vandaag). Staat hij er nog niet op, dan erbij (bij +N)."""
     from .h_contracten import _post_kind
+    con = {}
     try:   # nooit diensten of licenties op een Fixed Price-contract (alleen Recurring Service of Time & Materials)
         con = at.req('GET', f'Contracts/{int(cid)}').get('item') or {}
         lab = next((str(p.get('label') or '') for p in at.picklists('Contracts').get('contractType', []) if str(p['value']) == str(con.get('contractType'))), '')
@@ -468,10 +473,11 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast
                       '(Recurring Service of Time & Materials), nooit op een vaste prijs.')
     if soort == 'bundle':
         ent, veld, kind, aanp = 'ContractServiceBundles', 'serviceBundleID', 'ServiceBundles', 'ContractServiceBundleAdjustments'
-        prijs = (at.req('GET', f'ServiceBundles/{item}').get('item') or {}).get('unitPrice')
+        it = at.req('GET', f'ServiceBundles/{item}').get('item') or {}
     else:
         ent, veld, kind, aanp = 'ContractServices', 'serviceID', 'Services', 'ContractServiceAdjustments'
-        prijs = (at.req('GET', f'Services/{item}').get('item') or {}).get('unitPrice')
+        it = at.req('GET', f'Services/{item}').get('item') or {}
+    prijs, naam_item = it.get('unitPrice'), str(it.get('name') or item)
     if prijs_vast not in (None, ''):   # afwijkende prijs voor deze klant
         prijs = float(prijs_vast)
     bestaat = at.query(ent, [{'op': 'eq', 'field': 'contractID', 'value': cid}, {'op': 'eq', 'field': veld, 'value': item}], ['id'], 1)
@@ -486,22 +492,14 @@ def contract_aanpassen(at, cid: int, soort: str, item: int, qty: int, prijs_vast
     if wijziging:
         at.req('POST', aanp, {'contractID': cid, veld: item, 'effectiveDate': _iso_nu(), 'unitChange': wijziging,
                               **({'adjustedUnitPrice': prijs} if prijs is not None else {})})
-    return 'toegevoegd aan het contract' if not bestaat else 'aantal aangepast'
+    wat = 'toegevoegd aan het contract' if not bestaat else 'aantal aangepast'
+    from .h_wijzigingen import registreer   # maandwijziging voor Exact (Facturatie > Maandwijzigingen)
+    registreer(at, {**con, 'id': con.get('id') or cid}, soort, naam_item, wijziging, prijs, wat, prijs_vast)
+    return wat
 
 
-@api('lic.afronden')
-def lic_afronden(c: Ctx, b: dict) -> dict:
-    """{id, contractId, kind: service|bundle|none, itemId?, newService?: {name, price, cost}, qty, note, extra?: [{kind, id, name}]}."""
-    from . import h_autotask as A
-    from .h_wachten import hervat, soort_van
-    _zet_auth(c)
-    _eis(c)
-    at = A._at()
-    ik, inst = A._ik(at), A._instellingen()
-    lijst = _stand(True)
-    o = _zoek(lijst, str(b.get('id')))
-    if o['status'] == 'afgerond':
-        raise ApiFout('Deze aanvraag is al afgerond.')
+def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
+    """Het contractdeel van lic.afronden: geeft (regel voor de notitie, aantal, soort)."""
     qty = int(b.get('qty') or o['qty'])
     soort = str(b.get('kind') or 'service')
     regel = ''
@@ -578,6 +576,29 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
             regel += f" {n:+d} {x.get('name') or x['id']} ({wat2})."
         except ApiFout as e:
             regel += f" {x.get('name') or x['id']}: niet aangepast ({str(e)[:100]})."
+    return regel, qty, soort
+
+
+@api('lic.afronden')
+def lic_afronden(c: Ctx, b: dict) -> dict:
+    """{id, contractId, kind: service|bundle|none, itemId?, newService?: {name, price, cost}, qty, note, extra?: [{kind, id, name}]}."""
+    from . import h_autotask as A
+    from .h_wachten import hervat, soort_van
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    ik, inst = A._ik(at), A._instellingen()
+    lijst = _stand(True)
+    o = _zoek(lijst, str(b.get('id')))
+    if o['status'] == 'afgerond':
+        raise ApiFout('Deze aanvraag is al afgerond.')
+    from .h_wijzigingen import los, ticket_context
+    with ticket_context(ticketId=o.get('ticketId'), ticketNumber=o.get('ticketNumber') or '', aanvraag=o['id'], forWho=o.get('forWho') or '',
+                        kind='telefonie' if is_tel(o) else None, by=ik['name'], source='aanvraag') as reg:
+        regel, qty, soort = _afronden_contract(at, b, o)
+    if not reg.get('n'):   # afgerond zonder contractwijziging: toch als wijziging voor Exact (dan zie je hem en vink je hem af)
+        los(at, o.get('companyId'), o.get('company') or '', 'telefonie' if is_tel(o) else 'licentie', f"{o['qty']:+d} {o['product']} (geen contractwijziging in Autotask)",
+            o['qty'], o.get('ticketId'), o.get('ticketNumber') or '', source='aanvraag', by=ik['name'])
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, str(b.get('id')))
@@ -684,3 +705,65 @@ def lic_rti_klaar(c: Ctx, b: dict) -> dict:
             fout.append(f'{i}: {str(e)[:120]}')
     c.L(f"Wijzigingen nagelopen: {ok} ticket(s) van Ready to Invoice naar Complete" + (f", {len(fout)} niet gelukt" if fout else '') + '.')
     return {'ok': ok, 'errors': fout}
+
+
+# ---------------------------------------------------------------- afronden als licentie-/telefoniewijziging (Ready to Invoice)
+def voor_ticket(ticket_id) -> list[dict]:
+    return [x for x in _stand() if ticket_id and str(x.get('ticketId')) == str(ticket_id)]
+
+
+@api('lic.ticket')
+def lic_ticket(c: Ctx, b: dict) -> dict:
+    """{ticketId}: licentie- en telefonieaanvragen van dit ticket (voor het afrondvenster)."""
+    _zet_auth(c)
+    return {'requests': [{'id': x['id'], 'text': f"{x.get('qty', 0):+d} {x.get('product')}" + (f" ({x['termLabel']})" if x.get('termLabel') and '(' not in str(x.get('product')) else '')
+                          + (f" voor {x['forWho']}" if x.get('forWho') else ''), 'status': x.get('status'), 'tel': is_tel(x), 'by': x.get('by') or '', 'doneBy': x.get('doneBy') or ''}
+                         for x in voor_ticket(b.get('ticketId'))]}
+
+
+def afronden_controleren(ticket_id, changes) -> list[dict]:
+    """Vóór het boeken: afronden als Ready to Invoice kan alleen als vaststaat welke licentie of telefonie er bij of af is gegaan:
+    nieuwe wijzigingen (changes) of al een aanvraag bij dit ticket. Geeft de opgeschoonde wijzigingen."""
+    uit = []
+    for x in changes or []:
+        try:
+            n = int(x.get('qty') or 0)
+        except (TypeError, ValueError):
+            n = 0
+        tel = x.get('soort') == 'telefonie'
+        if tel and not x.get('iponeKey'):
+            raise ApiFout('Kies welk telefonieproduct er bij of af is gegaan.')
+        if not tel and not str(x.get('product') or '').strip():
+            raise ApiFout('Vul in welke licentie er bij of af is gegaan.')
+        if not n or abs(n) > 500:
+            raise ApiFout('Vul bij elke wijziging het aantal in (bijv. 1 erbij of -1 eraf).')
+        uit.append({k: x.get(k) for k in ('soort', 'product', 'productId', 'serviceId', 'term', 'termLabel', 'iponeKey', 'forWho', 'note') if x.get(k) not in (None, '')} | {'qty': n})
+    if not uit and not voor_ticket(ticket_id):
+        raise ApiFout('Afronden met een licentie- of telefoniewijziging: vul in welke licentie of telefonie er bij of af is gegaan (en hoeveel). '
+                      'Dan wordt het contract aangepast en komt de wijziging bij de maandwijzigingen voor Exact. Geen wijziging? Kies dan Afgerond.')
+    return uit
+
+
+def afronden_vastleggen(c: Ctx, at, ticket_id, changes: list[dict]) -> list[str]:
+    """Na het afronden: elke opgegeven wijziging wordt een aanvraag (de directie verwerkt hem in Pax8/IPOne en op het contract)."""
+    from . import h_autotask as A
+    if not changes:
+        return []
+    t = at.req('GET', f'Tickets/{int(ticket_id)}').get('item') or {}
+    cid = t.get('companyID')
+    try:
+        naam = str((at.req('GET', f'Companies/{int(cid)}').get('item') or {}).get('companyName') or '')
+    except (ApiFout, TypeError, ValueError):
+        naam = ''
+    regels = []
+    for x in changes:
+        r = lic_aanvragen(c, {**x, 'ticketId': int(ticket_id), 'ticketNumber': t.get('ticketNumber') or '', 'companyId': cid, 'companyName': naam, 'atClose': True})
+        o = r['request']
+        regels.append(f"{o['qty']:+d} {o['product']}" + (f" ({o['termLabel']})" if o.get('termLabel') and '(' not in o['product'] else '') + (f" voor {o['forWho']}" if o.get('forWho') else ''))
+    try:
+        A._notitie(at, int(ticket_id), 'Licentie-/telefoniewijziging bij afronden',
+                   'Gewijzigd: ' + '; '.join(regels) + '.\nDe directie verwerkt dit in Pax8/IPOne en op het contract; daarna komt het in Exact (Facturatie > Maandwijzigingen). '
+                   'Staat alles in Exact, dan gaat het ticket van Ready to Invoice naar Complete.', A._instellingen())
+    except ApiFout as e:
+        log.info('Notitie wijziging bij afronden: %s', e)
+    return regels

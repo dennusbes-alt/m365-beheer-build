@@ -535,6 +535,9 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     for x in gemaakt:
         d[str(x['id'])] = {'company': company, 'cfg': cfg, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
     GEDEELD.schrijf_raw('contract-samenstelling', json.dumps(d, separators=(',', ':')))
+    from .h_wijzigingen import los   # nieuw abonnement: moet in Exact (Facturatie > Maandwijzigingen)
+    los(at, company, klant, 'abonnement', f"Nieuw contract: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand"
+        + (f", setup € {calc['setup']:.2f}" if calc['setup'] else ''), 0, contract=gemaakt[0]['name'], source='contract')
     c.L(f"Contract(en) voor {klant}: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand" + (f", setup € {calc['setup']:.2f}" if calc['setup'] else '') + '.')
     return {'contract': gemaakt[0], 'contracts': gemaakt, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
 

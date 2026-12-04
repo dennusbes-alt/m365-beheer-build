@@ -2,8 +2,8 @@
 // Goedkeuren -> in Exact verwerken -> afvinken (verdwijnt uit de lijst). PDF-specificatie per klant.
 // v2.77.3: alles per stuk én in bulk: klanten aanvinken (goedkeuren, intrekken, verwerkt in Exact) en regels aanvinken
 // (niet factureren = € 0, of afkeuren = terug naar de medewerker met reden; komt vanzelf terug als die het corrigeert).
-import { Fragment, useEffect, useState } from 'react';
-import { Ban, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
+import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
+import { ArrowLeftRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
@@ -19,7 +19,26 @@ const fouten = (x, wat) => {
   return x.ok > 0;
 };
 
+const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
+
+// Twee onderdelen: uren en producten (uurtje-factuurtje, vaste prijs) en de maandwijzigingen (licenties, telefonie, pakketten en
+// abonnementen die op contracten zijn gewijzigd en in Exact moeten; Ready to Invoice in Autotask).
 export default function Facturatie() {
+  const [deel, setDeel] = useState(() => { try { return localStorage.getItem('fa.deel') || 'uren'; } catch { return 'uren'; } });
+  const kies = (k) => { setDeel(k); try { localStorage.setItem('fa.deel', k); } catch { /* geen opslag */ } };
+  return (
+    <>
+      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        <button type="button" className={`btn s${deel === 'uren' ? ' p' : ''}`} onClick={() => kies('uren')}><Receipt size={14} /> Uren en producten</button>
+        <button type="button" className={`btn s${deel === 'mw' ? ' p' : ''}`} onClick={() => kies('mw')} title="Licentie-, telefonie-, pakket- en abonnementswijzigingen die nog in Exact moeten (Ready to Invoice)"><ArrowLeftRight size={14} /> Maandwijzigingen (Exact)</button>
+      </div>
+      {deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Maandwijzigingen</h2>
+        <div className="mg-sub">Wat er op contracten bij of af ging (licenties, telefonie, pakketten, abonnementen) en nog in Exact moet · afvinken als verwerkt; tickets gaan dan van Ready to Invoice naar Complete</div></div></div></div>
+        <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense></div> : <FacturatieUren />}
+    </>);
+}
+
+function FacturatieUren() {
   const [d, setD] = useState(null);
   const [periode, setPeriode] = useState('prev');   // standaard de vorige maand (op 1 november: oktober)
   const [open, setOpen] = useState({});
