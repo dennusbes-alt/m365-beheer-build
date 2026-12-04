@@ -37,7 +37,7 @@ function ToegangCheck({ close }) {
         <tbody>{d.relations.map((r) => (
           <tr key={r.name}><td>{r.name}</td><td>{r.active ? <Chip k="g">actief</Chip> : <Chip k="o">{r.status}</Chip>}{r.link && <div><small><a href="#" onClick={(e) => { e.preventDefault(); navigator.clipboard?.writeText(r.link); toast('Goedkeuringslink gekopieerd.', 'g'); }}>goedkeuringslink kopiëren</a></small></div>}</td>
             <td><small>{r.end}</small></td><td>{r.roles}</td>
-            <td>{r.assignments.length ? r.assignments.map((a, i) => <div key={i}><small>{a.group}{a.mine ? ' (jij)' : ''} · {a.roles} rollen · {a.status}</small></div>) : <small className="rood">niets toegewezen</small>}</td></tr>))}
+            <td>{r.assignments.length ? r.assignments.map((a, i) => <div key={i}><small>{a.group}{a.mine ? ' (jij)' : ''} · {a.roles} rollen · {a.status}{a.status === 'pending' && a.minutes ? ` (${a.minutes} min)` : ''}</small></div>) : <small className="rood">niets toegewezen</small>}</td></tr>))}
         {!d.relations.length && <tr><td colSpan={5}><small>Geen lopende relaties.</small></td></tr>}</tbody></table>
       {d.missing.length > 0 && <><h4 style={{ margin: '12px 0 4px' }}>Ontbrekende rollen voor jou</h4><div className="btns">{d.missing.map((m) => <Chip key={m} k="r">{m}</Chip>)}</div></>}
       {d.refused?.length > 0 && <div className="hint" style={{ marginTop: 8 }}>Microsoft wijst deze rollen bij deze klant niet toe (de rest werkt wel): {d.refused.join(', ')}</div>}

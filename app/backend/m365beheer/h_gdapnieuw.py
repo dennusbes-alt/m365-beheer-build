@@ -234,7 +234,7 @@ def _rolnaam(rid: str) -> str:
 
 
 def _check(c: Ctx) -> dict:
-    from .gdap import GEWEIGERD, GLOBAL_ADMIN, KOPPEL_ROLLEN as KOPPEL, GdapInfo, _beste_relatie, effectieve_rollen, relaties_van, toewijzingen
+    from .gdap import GEWEIGERD, GLOBAL_ADMIN, HANGT_MIN, _minuten_oud, KOPPEL_ROLLEN as KOPPEL, GdapInfo, _beste_relatie, effectieve_rollen, relaties_van, toewijzingen
     tid = c.t.id
     p = _partner(c)
     info = GdapInfo(p)
@@ -244,17 +244,21 @@ def _check(c: Ctx) -> dict:
     groep = info.admin_agents()
     eff = effectieve_rollen(p, actief, mijn).get(tid, set()) if actief else set()
     uit = []
+    hangt = 0
     for r in rels:
         rollen = [x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []]
         try:
             tw = toewijzingen(p, r['id']) if r.get('status') == 'active' else []
         except ApiFout:
             tw = []
+        for a in tw:
+            if a.get('status') in ('pending', 'created') and (a.get('accessContainer') or {}).get('accessContainerId') == groep:
+                hangt = max(hangt, _minuten_oud(a))
         uit.append({'name': r.get('displayName') or '', 'status': STATUS_NL.get(r.get('status'), r.get('status')), 'active': r.get('status') == 'active',
                     'end': str(r.get('endDateTime') or '')[:10], 'roles': len(rollen), 'link': goedkeuringslink(r['id']) if r.get('status') == 'approvalPending' else '',
                     'assignments': [{'group': 'AdminAgents' if (a.get('accessContainer') or {}).get('accessContainerId') == groep else 'andere groep',
                                      'mine': (a.get('accessContainer') or {}).get('accessContainerId') in mijn, 'status': a.get('status'),
-                                     'roles': len((a.get('accessDetails') or {}).get('unifiedRoles') or [])} for a in tw]})
+                                     'roles': len((a.get('accessDetails') or {}).get('unifiedRoles') or []), 'minutes': _minuten_oud(a)} for a in tw]})
     nodig = set()
     geweigerd = set()
     if actief:
@@ -278,8 +282,16 @@ def _check(c: Ctx) -> dict:
         problemen.append('Er is geen actieve GDAP-relatie met deze klant' + (' (er wacht er een op goedkeuring).' if any(r.get('status') == 'approvalPending' for r in rels) else '.'))
     if groep not in mijn:
         problemen.append('Je account zit niet in de groep AdminAgents in de Justdata-tenant: vraag een beheerder om je toe te voegen.')
-    if mist:
+    if mist and hangt >= HANGT_MIN:
+        problemen.append(f'De toewijzing van de rollen aan AdminAgents staat al {hangt} minuten op "pending": Microsoft verwerkt hem niet. '
+                         'Klik op Toegang herstellen: de app haalt de toewijzing weg en maakt hem opnieuw aan.')
+    elif mist and hangt:
+        problemen.append(f'{len(mist)} rollen worden nu door Microsoft toegewezen (sinds {hangt} min, meestal 1 tot 3 minuten). Even wachten en opnieuw controleren.')
+    elif mist:
         problemen.append(f'{len(mist)} rollen uit de relatie zijn (nog) niet aan jouw groep toegewezen.')
+    if actief and any(r.get('status') == 'approvalPending' for r in rels):
+        problemen.append('Er staat daarnaast nog een relatie op goedkeuring. Die is niet nodig (er is al een actieve relatie): laat hem liggen, hij vervalt vanzelf. '
+                         'Een link die al eens is goedgekeurd geeft bij opnieuw openen altijd een foutmelding.')
     if consent is False:
         problemen.append('De app-koppeling bij deze klant mist rechten.')
     if c.t.exo is None and c.t.exo_fout:

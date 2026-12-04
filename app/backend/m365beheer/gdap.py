@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 
 from .clients import ApiFout, Graph, parallel
 
@@ -71,6 +72,32 @@ def effectieve_rollen(p: Graph, relaties: list[dict], mijn: set[str]) -> dict[st
 # v2.104.7: rollen die Microsoft bij een relatie niet aan een groep wil toewijzen (de toewijzing wordt actief zonder die rol).
 # Zonder dit onthouden vulde de app de toewijzing elke 10 minuten opnieuw aan (logboek: steeds 'aangemaakt/aangevuld').
 GEWEIGERD: dict[str, set[str]] = {}
+HANGT_MIN = 15   # toewijzing langer dan dit op 'pending' = vastgelopen bij Microsoft: weghalen en opnieuw aanmaken
+
+
+def _minuten_oud(a: dict) -> int:
+    t = a.get('lastModifiedDateTime') or a.get('createdDateTime') or ''
+    try:
+        return int((datetime.now(timezone.utc) - datetime.fromisoformat(str(t).replace('Z', '+00:00')[:32])).total_seconds() // 60)
+    except ValueError:
+        return 0
+
+
+def _toewijzing_weg(p: Graph, rid: str, a: dict) -> None:
+    """Toewijzing verwijderen en wachten tot Microsoft hem kwijt is (anders weigert een nieuwe met dezelfde groep)."""
+    try:
+        p.req('DELETE', f"{REL}/{rid}/accessAssignments/{a['id']}", headers={'If-Match': a.get('@odata.etag', '*')})
+    except ApiFout as e:
+        log.warning('Vastgelopen GDAP-toewijzing verwijderen: %s', str(e)[:300])
+    begin = time.time()
+    while time.time() - begin < 180:
+        try:
+            st = p.get(f"{REL}/{rid}/accessAssignments/{a['id']}").get('status')
+        except ApiFout:
+            return   # weg (404)
+        if st in ('deleted', None):
+            return
+        time.sleep(5)
 
 
 def _beste_relatie(relaties: list[dict]) -> dict:
@@ -153,11 +180,20 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
             if groep not in mijn:
                 raise GdapMelding(f'Je account zit niet in de groep {GROEP_NAAM}. Vraag een beheerder om je toe te voegen.')
             return False
-        if set(gewenst) <= heeft and bestaand.get('status') in ('pending', 'created'):
+        oud = _minuten_oud(bestaand)
+        if bestaand.get('status') in ('pending', 'created', 'error') and (bestaand.get('status') == 'error' or oud >= HANGT_MIN):
+            # v2.104.8: Microsoft liet een toewijzing bij een klant ruim een half uur op 'pending' staan (0 rollen). Weghalen en opnieuw.
+            log.warning('GDAP-toewijzing %s bij %s staat al %d min op %s; verwijderen en opnieuw aanmaken', bestaand['id'], tid, oud, bestaand.get('status'))
+            meld(f"De GDAP-toewijzing hangt al {oud} minuten bij Microsoft; opnieuw aanmaken...")
+            _toewijzing_weg(p, rel['id'], bestaand)
+            bestaand = None
+        elif set(gewenst) <= heeft and bestaand.get('status') in ('pending', 'created'):
             meld('Er loopt al een GDAP-toewijzing; wachten tot Microsoft die heeft geactiveerd...')   # niet opnieuw aanmaken
         else:
             meld(f"GDAP-toewijzing aanvullen op relatie '{rel.get('displayName')}'...")
             p.req('PATCH', f"{REL}/{rel['id']}/accessAssignments/{bestaand['id']}", body, headers={'If-Match': bestaand.get('@odata.etag', '*')})
+    heeft_al = bool(bestaand)
+    if bestaand:
         aid = bestaand['id']
     else:
         meld(f"GDAP-toewijzing aanmaken op relatie '{rel.get('displayName')}' (AdminAgents, {len(gewenst)} rollen)...")
@@ -165,7 +201,7 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
                        {**body, 'accessContainer': {'accessContainerId': groep, 'accessContainerType': 'securityGroup'}})
         aid = nieuw['id']
     log.info('GDAP-toewijzing aangemaakt/aangevuld voor %s (relatie %s, %d rollen; bestond: %s, status %s, had %d)', tid, rel.get('displayName'), len(gewenst),
-             bool(bestaand), (bestaand or {}).get('status'), len(heeft) if bestaand else 0)
+             heeft_al, (bestaand or {}).get('status'), len(heeft) if bestaand else 0)
     # Wachten tot Microsoft de toewijzing heeft verwerkt (in de praktijk 1 tot 3 minuten)
     begin = time.time()
     while time.time() - begin < max_sec:
