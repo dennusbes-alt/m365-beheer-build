@@ -211,7 +211,7 @@ def main() -> None:
             # Alleen timers blijven normaal lopen, anders komen meldingen te laat.
             os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', ' '.join([
                 '--disable-features=ElasticOverscroll', '--allow-file-access-from-files', '--enable-accelerated-video-decode',
-                '--disable-background-timer-throttling']))
+                '--disable-background-timer-throttling', '--lang=nl-NL', '--accept-lang=nl-NL,nl']))
             import webview
             webview.settings['ALLOW_DOWNLOADS'] = True
             # Venster zoals de gebruiker het de vorige keer had (grootte, positie, gemaximaliseerd)
@@ -337,6 +337,10 @@ def main() -> None:
                 profiel = lokaal.app_map() / 'webview'
             try:
                 profiel.mkdir(parents=True, exist_ok=True)
+                if sys.platform == 'win32':
+                    from . import spelling   # Nederlandse spellingscontrole + rechtsklik met suggesties (v2.103.3)
+                    spelling.profiel_instellen(profiel)
+                    spelling.rechtsklik_aan()
                 webview.start(private_mode=False, storage_path=str(profiel))
             except TypeError:   # oudere pywebview zonder storage_path
                 webview.start(private_mode=False)

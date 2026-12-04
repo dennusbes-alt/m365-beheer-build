@@ -1644,8 +1644,21 @@ def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000, systeem=None):
         ids = [int(r.split(' | ')[0]) for r in prompt.split('\n') if r[:1].isdigit() and ' | ' in r]
         return {'tickets': [{'id': i, 'eersteLijn': i in (5, 7), 'reden': 'Standaardvraag, bekende oplossing.' if i in (5, 7) else 'Vraagt specialistische kennis.',
                              'minuten': 30} for i in ids]}
+    if 'oordeel' in schema.get('properties', {}):   # schrijfhulp (v2.103.3): nalezen met nagebootste fouten
+        t = prompt.split('<<<\n', 1)[-1].split('\n>>>', 1)[0]
+        nep = {'gebelt': 'gebeld', 'wachtwoort': 'wachtwoord', 'opnieuw opgestart': 'opnieuw opgestart', 'onstaan': 'ontstaan', 'gemaild naar': 'gemaild naar'}
+        fouten = [{'fout': f, 'goed': g} for f, g in nep.items() if f in t and f != g]
+        kort = len(t.split()) < 8
+        goed = t
+        for f in fouten:
+            goed = goed.replace(f['fout'], f['goed'])
+        return {'oordeel': 'onduidelijk' if kort else ('kan beter' if fouten else 'goed'),
+                'inhoud': 'Het is niet duidelijk wat het probleem was en wat het resultaat is. Schrijf erbij wat je hebt gedaan en of het nu werkt.' if kort
+                else 'Duidelijk: probleem, wat je deed en het resultaat staan erin.',
+                'fouten': fouten, 'tips': ['Begin met het probleem, dan wat je deed, dan het resultaat.'] if kort else [],
+                'tekst': goed[:1].upper() + goed[1:]}
     if 'tekst' in schema.get('properties', {}):
-        return {'tekst': 'Outlook-profiel van de gebruiker opnieuw aangemaakt en het OST-bestand verwijderd. Outlook start weer normaal en de mailbox is volledig gesynchroniseerd.'}
+        return {'opmerking': '', 'tekst': 'Outlook-profiel van de gebruiker opnieuw aangemaakt en het OST-bestand verwijderd. Outlook start weer normaal en de mailbox is volledig gesynchroniseerd.'}
     # functies van de app uit de prompt (nr | wat | waar), zoals de echte AI ze krijgt
     fn = {r.split(' | ')[1]: int(r.split(' | ')[0]) for r in prompt.split('\n') if r[:1].isdigit() and r.count(' | ') == 2}
     app = [{'nr': fn[l], 'waarom': w} for l, w in (('Licentie toewijzen of weghalen', 'Controleer of de gebruiker een licentie met Exchange heeft.'),

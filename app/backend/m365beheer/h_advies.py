@@ -435,40 +435,78 @@ def triage(tickets: list[dict]) -> dict[int, dict]:
     return uit
 
 
-TIJD_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['tekst'], 'properties': {'tekst': {'type': 'string'}}}
+TIJD_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['tekst', 'opmerking'],
+               'properties': {'tekst': {'type': 'string'}, 'opmerking': {'type': 'string'}}}
 
 
 @api('adv.tijdtekst')
 def adv_tijdtekst(c: Ctx, b: dict) -> dict:
-    """Nette omschrijving voor een tijdregel, op basis van het ticket en de steekwoorden van de medewerker."""
+    """Nette omschrijving voor een tijdregel, op basis van het ticket en de steekwoorden van de medewerker. Opmerkingen voor de
+    medewerker zelf (bijv. 'controleer of ...') staan apart in `note` en nooit in de tekst (die komt op de factuur)."""
     _zet_auth(c)
     prompt = (f"Ticket: {schoon(b.get('title') or '', 300)}\nWat de medewerker deed (steekwoorden): {schoon(b.get('notes') or '', 1500)}\n\n"
-              'Schrijf een korte, nette omschrijving voor de tijdregel in Autotask (2-5 zinnen, verleden tijd, zakelijk, voor de klant leesbaar). '
-              'Alleen wat er gedaan is en het resultaat; geen aannames toevoegen.')
-    return {'text': _vraag(prompt, TIJD_SCHEMA, 'low', 2000)['tekst']}
+              'Schrijf in "tekst" een korte, nette omschrijving voor de tijdregel in Autotask (2-5 zinnen, verleden tijd, zakelijk). '
+              'De klant leest deze tekst op de factuur: alleen wat er gedaan is en het resultaat, geen aannames, geen feiten die niet in de '
+              'steekwoorden staan. Zet in "tekst" NOOIT opmerkingen, waarschuwingen, vragen of tips voor de medewerker en niets als '
+              '"Let op", "intern" of "niet voor de klant". Heb je een opmerking voor de medewerker (iets onduidelijks, iets wat ontbreekt), '
+              'zet die dan kort in "opmerking"; anders laat je "opmerking" leeg.')
+    r = _vraag(prompt, TIJD_SCHEMA, 'low', 2000)
+    return {'text': r['tekst'].strip(), 'note': (r.get('opmerking') or '').strip()}
 
 
-SCHRIJF_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['tekst', 'tips'],
-                  'properties': {'tekst': {'type': 'string'}, 'tips': {'type': 'array', 'items': {'type': 'string'}}}}
+SCHRIJF_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['oordeel', 'inhoud', 'fouten', 'tips', 'tekst'],
+    'properties': {
+        'oordeel': {'type': 'string', 'enum': ['goed', 'kan beter', 'onduidelijk']},
+        'inhoud': {'type': 'string'},
+        'fouten': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['fout', 'goed'],
+                                              'properties': {'fout': {'type': 'string'}, 'goed': {'type': 'string'}}}},
+        'tips': {'type': 'array', 'items': {'type': 'string'}},
+        'tekst': {'type': 'string'}}}
 SCHRIJF_SOORT = {'klant': 'een bericht aan de klant (e-mail)', 'oplossing': 'de oplossing van een ticket, die de klant leest',
-                 'notitie': "een notitie op een ticket (collega's en soms de klant lezen mee)", 'tijd': 'de omschrijving van een tijdregel (komt op de factuur)'}
+                 'notitie': "een notitie op een ticket (collega's en soms de klant lezen mee)", 'tijd': 'de omschrijving van een tijdregel (komt op de factuur)',
+                 'ticket': 'de beschrijving van een nieuw ticket (wat is het probleem of de vraag)'}
+_SCHRIJF_CACHE: dict[str, tuple[float, dict]] = {}
 
 
 @api('adv.schrijfhulp')
 def adv_schrijfhulp(c: Ctx, b: dict) -> dict:
-    """{text, kind, title?}: verbeterde versie van een tekst voor in een ticket, plus korte leertips. Alleen op verzoek van de medewerker."""
+    """{text, kind, title?}: leest de tekst van de medewerker na (v2.103.3, automatisch na een typpauze): oordeel over de inhoud,
+    echte spel- en taalfouten met verbetering (klikbaar in de interface), korte tips en een verbeterde versie. 30 min per tekst onthouden."""
     _zet_auth(c)
     tekst = schoon(b.get('text') or '', 3000)
     if len(tekst.strip()) < 3:
-        raise ApiFout('Er is nog geen tekst om te verbeteren.')
-    soort = SCHRIJF_SOORT.get(str(b.get('kind') or ''), SCHRIJF_SOORT['notitie'])
-    prompt = (f"Ticket: {schoon(b.get('title') or '', 300)}\nSoort tekst: {soort}\nTekst van de medewerker:\n{tekst}\n\n"
-              'Herschrijf dit tot nette, zakelijke en vriendelijke Nederlandse tekst van een IT-servicedesk: duidelijk wat het probleem was, '
-              'wat er is gedaan en wat het resultaat is (voor zover dat in de tekst staat). Verbeter spelling en zinsbouw, schrijf afkortingen voluit, '
-              'laat persoonlijke oordelen over de klant weg en voeg geen feiten toe die er niet staan. Houd het kort. '
-              'Geef daarnaast 1 tot 3 korte tips (een zin elk) waarmee de medewerker leert het de volgende keer zelf beter te schrijven.')
-    r = _vraag(prompt, SCHRIJF_SCHEMA, 'low', 2500)
-    return {'text': r['tekst'], 'tips': r['tips'][:3]}
+        raise ApiFout('Er is nog geen tekst om na te lezen.')
+    kind = str(b.get('kind') or '')
+    soort = SCHRIJF_SOORT.get(kind, SCHRIJF_SOORT['notitie'])
+    titel = schoon(b.get('title') or '', 300)
+    sleutel = f'{kind}|{titel}|{tekst}'
+    with _lock:
+        oud = _SCHRIJF_CACHE.get(sleutel)
+        if oud and time.time() - oud[0] < 1800:
+            return oud[1]
+    prompt = (f"Ticket: {titel or '-'}\nSoort tekst: {soort}\nTekst van de medewerker:\n<<<\n{tekst}\n>>>\n\n"
+              'Lees deze tekst van een medewerker van een Nederlandse IT-servicedesk na, zoals een ervaren collega dat doet.\n'
+              '1. "oordeel": goed (duidelijk en compleet genoeg voor dit doel), kan beter, of onduidelijk (de lezer begrijpt niet wat er aan de hand is of wat er gedaan is).\n'
+              '2. "inhoud": een of twee korte zinnen over de INHOUD, direct aan de medewerker (je-vorm): is duidelijk wat het probleem was, wat er is gedaan '
+              'en wat het resultaat of de volgende stap is? Wat mist er voor de lezer? Bij "goed" een korte bevestiging.\n'
+              '3. "fouten": alleen echte spel-, taal- en typfouten volgens de Nederlandse spelling (Groene Boekje), elk met "fout" = het foute woord '
+              'of stukje precies zoals het in de tekst staat (letterlijk overgenomen) en "goed" = de verbetering. Normale Nederlandse woorden, namen '
+              'van personen en bedrijven, productnamen en gangbare IT-termen (Outlook, Teams, MFA, VPN, OneDrive, resetten, inloggen, e-mail) zijn GEEN fouten. '
+              'Geen stijlvoorkeuren. Geen fouten = lege lijst.\n'
+              '4. "tips": 0 tot 3 korte tips (een zin elk) waarmee de medewerker het de volgende keer zelf beter schrijft. Niets herhalen uit "fouten".\n'
+              '5. "tekst": een verbeterde versie: nette, zakelijke en vriendelijke Nederlandse tekst, met de fouten verbeterd, afkortingen voluit, '
+              'zonder persoonlijke oordelen over de klant en zonder feiten die er niet staan. Houd de lengte ongeveer gelijk. '
+              'Is de tekst al goed, geef hem dan ongewijzigd terug.')
+    r = _vraag(prompt, SCHRIJF_SCHEMA, 'low', 3000)
+    fouten = [f for f in r.get('fouten') or [] if f.get('fout') and f['fout'] in tekst and f['fout'] != f.get('goed')][:12]
+    uit = {'verdict': r['oordeel'], 'content': r['inhoud'].strip(), 'errors': fouten, 'tips': [t for t in r['tips'] if t.strip()][:3],
+           'text': r['tekst'].strip()}
+    with _lock:
+        if len(_SCHRIJF_CACHE) > 200:
+            _SCHRIJF_CACHE.clear()
+        _SCHRIJF_CACHE[sleutel] = (time.time(), uit)
+    return uit
 
 
 def vergeet() -> None:

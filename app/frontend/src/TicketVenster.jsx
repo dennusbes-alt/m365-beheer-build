@@ -247,7 +247,9 @@ function Uitklap({ tekst }) {
   const [uit, setUit] = useState(false);
   const lang = tekst.length > 420 || tekst.split('\n').length > 7;
   return <div className="tv-tekst klein">{uit || !lang ? tekst : `${tekst.split('\n').slice(0, 7).join('\n').slice(0, 420)}…`}
-    {lang && <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? ' minder' : ' meer'}</button>}</div>;
+    {lang && (uit   // 'minder' op een eigen regel onder de tekst; 'meer' blijft achter de ingekorte tekst
+      ? <div><button className="linkknop" onClick={() => setUit(false)}>minder</button></div>
+      : <button className="linkknop" onClick={() => setUit(true)}> meer</button>)}</div>;
 }
 
 function NotitieBewerken({ n, close }) {

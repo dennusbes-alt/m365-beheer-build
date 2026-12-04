@@ -391,7 +391,9 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
       </div>
       {advies && <Advies a={advies} t={t} opnieuw={() => hoe(true)} />}
       {t.description && <div className="tk-oms">{uit ? t.description : t.description.split('\n').slice(0, 3).join('\n').slice(0, 220)}
-        {(t.description.length > 220 || t.description.split('\n').length > 3) && <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? ' minder' : ' … meer'}</button>}</div>}
+        {(t.description.length > 220 || t.description.split('\n').length > 3) && (uit
+          ? <div><button className="linkknop" onClick={() => setUit(false)}>minder</button></div>
+          : <button className="linkknop" onClick={() => setUit(true)}> … meer</button>)}</div>}
       {(t.knowledge || []).length > 0 && (
         <div className="tk-kennis">
           <div className="tk-kennis-kop">
@@ -490,10 +492,11 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
   const [oplossing, setOplossing] = useState('');
   const [wijz, setWijz] = useState(null);   // bij Ready to Invoice: welke licentie/telefonie erbij of eraf ging
   const [ai, setAi] = useState(false);
+  const [aiNoot, setAiNoot] = useState('');   // opmerking van de AI voor jou (komt nooit in de tijdregel)
   useEffect(() => { api('sd.statussen', {}, { quiet: true }).then((r) => setStatussen(r.statuses)).catch(() => {}); }, []);
   const schrijf = async () => {
     setAi(true);
-    try { setTekst((await api('adv.tijdtekst', { title: t.title, notes: tekst }, { quiet: true })).text); } catch (e) { toast(e.message, 'e'); }
+    try { const r = await api('adv.tijdtekst', { title: t.title, notes: tekst }, { quiet: true }); setTekst(r.text); setAiNoot(r.note || ''); } catch (e) { toast(e.message, 'e'); }
     setAi(false);
   };
   return (
@@ -520,6 +523,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       <div className="btns" style={{ marginTop: 6 }}>
         {aiAan && <Btn s icon={Lightbulb} disabled={ai || tekst.trim().length < 3} onClick={schrijf}>{ai ? 'Bezig...' : 'Netjes laten schrijven (AI)'}</Btn>}
       </div>
+      {aiNoot && <Msg kind="info">Opmerking van de AI voor jou (staat niet in de tijdregel): {aiNoot}</Msg>}
       <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={notitie} onChange={(e) => setNotitie(e.target.checked)} /><span>Ook als notitie op het ticket zetten</span></label>
       <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={informeer} onChange={(e) => { setInformeer(e.target.checked); if (e.target.checked && !bericht) setBericht(tekst); }} />
         <span>Contactpersoon van het ticket informeren (e-mail; komt ook als notitie op het ticket)</span></label>
@@ -682,7 +686,6 @@ function MijnTickets({ itglue, ai }) {
         {tegel('wacht', Hourglass, 'Wacht', n((t) => t.waiting), 'op klant, leverancier of collega')}
         {tegel('lang', Clock, 'Langlopend', n((t) => t.longRunning), 'buiten de SLA')}
       </div>
-      <TicketZoekAlles q={zq} bekend={d.tickets.map((t) => t.id)} />
       {perKlant.length > 1 && (
         <div className="sd-klanten mt-klanten">
           <span className="mt-klanten-l"><Building2 size={14} /> Per klant</span>
@@ -712,6 +715,7 @@ function MijnTickets({ itglue, ai }) {
       <div className="mt-lijst">{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
         gekozen={sel.includes(t.id)} onKies={(v) => setSel((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))} />)}</div>
       {!lijst.length && <div className="mt-leeg">{d.tickets.length ? 'Geen tickets in deze selectie.' : 'Je hebt geen open tickets. Lekker bezig!'}</div>}
+      <TicketZoekAlles q={zq} bekend={d.tickets.map((t) => t.id)} />
     </>);
 }
 

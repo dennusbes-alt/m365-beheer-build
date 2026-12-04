@@ -110,7 +110,6 @@ export function Queue({ level, rol, me, onAfronden }) {
         </div>
       </div>
 
-      <TicketZoekAlles q={q} bekend={d.tickets.map((t) => t.id)} />
       {/* Bulkbalk */}
       <div className="sdq-bulk">
         <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
@@ -171,6 +170,7 @@ export function Queue({ level, rol, me, onAfronden }) {
           </div></Fragment>))}
         {!lijst.length && <div className="hint" style={{ padding: 14 }}>{d.tickets.length ? 'Geen tickets in deze selectie.' : 'De queue is leeg. Mooi werk!'}</div>}
       </div>
+      <TicketZoekAlles q={q} bekend={d.tickets.map((t) => t.id)} />
     </>);
 }
 

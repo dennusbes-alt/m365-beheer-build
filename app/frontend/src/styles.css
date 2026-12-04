@@ -2034,6 +2034,18 @@ select option { color: var(--tx); font-weight: 400; background: #fff }
 .sh-voorstel > span { font-weight: 700; color: var(--navy); display: inline-flex; gap: 4px; align-items: center }
 .sh-voorstel p { margin: 0; white-space: pre-wrap; color: var(--tx) }
 .sh-voorstel ul { margin: 0; padding-left: 18px; color: var(--mu) }
+.sh.ok .sh-regel { background: #eef8f1; border-color: #cbe8d4; color: #1d5b33 }
+.sh.ok .sh-regel > svg { color: #2e9b57 }
+.sh.let .sh-regel > svg { color: #d0841c }
+.sh-mu { color: var(--mu) }
+.sh-draai { animation: rot .9s linear infinite }
+.sh-fouten { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; padding-left: 4px }
+.sh-fouten > span { color: var(--mu); font-weight: 700 }
+.sh-fout { border: 1px solid #f0c9c9; background: #fff6f6; border-radius: 7px; padding: 1px 7px; font: inherit; cursor: pointer; color: var(--tx) }
+.sh-fout s { color: #c0392b; text-decoration-color: #c0392b }
+.sh-fout b { color: #1d6b3c }
+.sh-fout:hover { border-color: #2e9b57; background: #eef8f1 }
+.sh-tips { margin: 0; padding-left: 18px; color: var(--sl) }
 
 /* --- v2.99 klantrapportages (Management) */
 .rp-wissel { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px }

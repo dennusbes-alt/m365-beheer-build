@@ -136,13 +136,25 @@ export function controleer(tekst, soort = 'notitie') {
   return { punten, voorstel };
 }
 
-// Spellingscontrole van het systeem overal aan (Windows/macOS, Nederlands; gratis en zonder AI): rode kronkels onder typefouten
+// Spellingscontrole van het systeem (Nederlands, v2.103.3): alleen in tekstvakken voor zinnen (textarea), niet in zoek-, naam- of
+// adresvelden (daar gaf het rode lijnen onder namen). Rechtsklik in een tekstvak = suggesties van de spellingscontrole; buiten tekstvakken
+// en zonder geselecteerde tekst geen browsermenu (Terug/Vernieuwen/Afdrukken horen niet in de app).
 if (typeof document !== 'undefined') {
+  const bewerkbaar = (el) => !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
   document.addEventListener('focusin', (e) => {
     const el = e.target;
-    if (!el || !(el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (!el.type || el.type === 'text')))) return;
-    if (el.getAttribute('spellcheck') === 'false' || el.readOnly) return;
-    el.spellcheck = true;
-    if (!el.lang) el.lang = 'nl';
+    if (!el) return;
+    if (el.tagName === 'TEXTAREA' || el.isContentEditable) {
+      if (el.getAttribute('spellcheck') === 'false' || el.readOnly) return;
+      el.spellcheck = true;
+      if (!el.lang) el.lang = 'nl';
+    } else if (el.tagName === 'INPUT' && !el.hasAttribute('spellcheck')) el.spellcheck = false;
   }, { passive: true });
+  document.addEventListener('contextmenu', (e) => {
+    if (e.defaultPrevented) return;
+    const el = e.target;
+    if (bewerkbaar(el) || (el?.closest && el.closest('textarea,input,[contenteditable="true"]'))) return;
+    if (String(window.getSelection?.() || '').trim()) return;
+    e.preventDefault();
+  });
 }
