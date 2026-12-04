@@ -2266,8 +2266,7 @@ main.main > .page > .bc { margin: -8px 0 10px }
 .nav-klant b { display: block; color: var(--navy); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .nav-klant span { display: block; font-size: 11.5px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .applayout main.main { padding: 18px 24px 60px }
-/* klok- en meekijkbalk onder de witte bovenbalk */
-.applayout .klokbalk.strip { background: #f3f8fb; border-top: 0; border-bottom: 1px solid var(--bd) }
+/* klok- en meekijkbalk: donkerblauw onder de blauwe bovenbalk (stijl .klokbalk.strip) */
 /* responsief */
 @media (max-width: 1350px) { .tbar .topbtn .lbl { display: none } .tbar .tswitch .tb kbd { display: none } .tbar .tswitch { flex-basis: 260px } }
 @media (max-width: 1100px) { .tbar { gap: 6px; padding: 0 12px } .tbar .tswitch .td { display: none } .tbar .gzoek kbd { display: none } }
@@ -2303,3 +2302,73 @@ main.main > .page > .bc { margin: -8px 0 10px }
 body:has(.applayout:not(.sb-compact):not(.is-mobiel)) :is(.werklabel, .vensterdock, .rdp-balk) { left: 266px }
 body:has(.applayout.sb-compact) :is(.werklabel, .vensterdock, .rdp-balk) { left: 80px }
 body:has(.applayout:not(.sb-compact):not(.is-mobiel)) .vensterdock { max-width: calc(100vw - 732px) }
+
+/* ================================================================ v2.104.1 huisstijl: navy zijbalk, blauwe bovenbalk, lichtblauwe achtergrond */
+:root { --bg: #e7eff5 }
+body { background: var(--bg) }
+/* zijbalk in navy met wit/cyaan logo */
+.sidebar { background: var(--navy); border-right: 0; color: #fff }
+.sb-top { border-bottom: 1px solid rgba(255, 255, 255, .1) }
+.sb-logo:hover { background: rgba(255, 255, 255, .06) }
+.sb-toggle { color: rgba(255, 255, 255, .7) }
+.sb-toggle:hover { background: rgba(255, 255, 255, .1); color: #fff }
+.sb-nav { scrollbar-color: rgba(255, 255, 255, .22) transparent }
+.sb-kop { color: #fff }
+.sb-kop:hover { background: rgba(255, 255, 255, .07) }
+.sb-kop > svg:first-child { color: var(--cy) }
+.sb-chev { color: rgba(255, 255, 255, .5) }
+.sb-groep.heeft:not(.open) .sb-kop { color: var(--cy) }
+.sb-item { color: rgba(255, 255, 255, .78) }
+.sb-item svg { color: rgba(255, 255, 255, .5) }
+.sb-item:hover { background: rgba(255, 255, 255, .07); color: #fff }
+.sb-item.on { background: rgba(0, 174, 239, .2); color: #fff }
+.sb-item.on svg { color: var(--cy) }
+.sb-item.on::before { background: var(--cy) }
+.sb-voet { color: rgba(255, 255, 255, .55); border-top-color: rgba(255, 255, 255, .1) }
+.sb-cknop { color: rgba(255, 255, 255, .72) }
+.sb-cknop:hover { background: rgba(255, 255, 255, .08); color: #fff }
+.sb-cknop.on { background: rgba(0, 174, 239, .22); color: var(--cy) }
+.sb-cknop.on::before { background: var(--cy) }
+.sb-fly { background: var(--navy); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 10px 30px rgba(0, 20, 40, .35) }
+.sb-fly-kop { color: rgba(255, 255, 255, .55) }
+/* bovenbalk in Justdata-blauw */
+.tbar { background: var(--hd); border-bottom: 0; box-shadow: 0 1px 0 rgba(0, 40, 70, .15) }
+.tbar-ham { color: #fff }
+.tbar-ham:hover { background: rgba(255, 255, 255, .14) }
+.tbar .gzoek input { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .28); color: #fff }
+.tbar .gzoek input::placeholder { color: rgba(255, 255, 255, .78) }
+.tbar .gzoek svg, .tbar .gzoek kbd { color: rgba(255, 255, 255, .8) }
+.tbar .gzoek kbd { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .25) }
+.tbar .gzoek input:focus { background: #fff; color: var(--tx); border-color: #fff; box-shadow: 0 0 0 3px rgba(0, 174, 239, .45) }
+.tbar .gzoek:focus-within > svg, .tbar .gzoek:focus-within kbd { color: var(--mu2) }
+.tbar .topbtn { color: #fff }
+.tbar .topbtn:hover { background: rgba(255, 255, 255, .14); color: #fff }
+.tbar .topbtn.snel-tk { background: #fff; color: var(--hd); border-color: #fff }
+.tbar .topbtn.snel-tk:hover { background: #e3f4fb; color: var(--navy) }
+.tbar .topbtn.actief-tk { background: rgba(255, 255, 255, .18); color: #fff; border-color: rgba(255, 255, 255, .4) }
+.tbar .tswitch { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .28); color: #fff }
+.tbar .tswitch:hover { background: rgba(255, 255, 255, .2); border-color: rgba(255, 255, 255, .45) }
+.tbar .tswitch svg { color: #fff }
+.tbar .tswitch .td { color: rgba(255, 255, 255, .75) }
+.tbar .tswitch .tb { background: rgba(255, 255, 255, .16); border-color: transparent; color: #fff }
+.tbar .tswitch .tb kbd { color: #fff }
+.um-knop { color: rgba(255, 255, 255, .85) }
+.um-knop:hover { background: rgba(255, 255, 255, .14) }
+.um-av { background: #fff; color: var(--navy) }
+/* tabbladen: actief tabblad in Justdata-blauw */
+.tabs { border-bottom-color: var(--hd) }
+.tabs button:hover { color: var(--hd) }
+.tabs button.on { background: var(--hd); color: #fff; border-color: var(--hd) }
+.tabs button.on svg { color: #fff }
+/* paginakop en kaarten */
+.klanten > .headrow h2, .klanten.breed > .headrow h2 { color: var(--navy) }
+.card > h3:first-child { color: var(--navy) }
+.bc .bc-nu { color: var(--hd) }
+/* klantmenu bij Microsoft 365 beheer: lichtblauwe tweede kolom */
+.applayout aside.nav { background: #f3f8fc; border-right-color: #d3e2ec }
+.applayout .nav .grp { color: var(--hd) }
+.nav-klant { background: var(--acl); border: 0; border-radius: 10px; margin: 0 0 8px; padding: 9px 10px }
+/* bij een open klant staat de klantwisselaar in de balk: knoppen rechts dan alleen als icoon (tooltip blijft) */
+@media (max-width: 1750px) { .tbar:has(.tswitch) .topbtn .lbl, .tbar:has(.tswitch) .queue-tekst { display: none } }
+.tbar .tswitch { min-width: 210px }
+.tbar .tswitch .tb kbd { background: rgba(255, 255, 255, .2); border-color: transparent; color: #fff; box-shadow: none }

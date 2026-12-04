@@ -4,7 +4,7 @@
 // Ctrl+klik / middenklik op een menu-item opent het onderdeel in een nieuw venster (data-naast, api.js).
 import { Component, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Briefcase, ChevronDown, ChevronRight, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, RefreshCw, Settings2, ShieldCheck, Users, X } from 'lucide-react';
-import logo from './assets/logo.png';
+import logo from './assets/logo-wit.png';   // wit/cyaan logo voor de navy zijbalk
 import { act, api } from './api.js';
 
 const NAAST_TIP = 'Ctrl+klik of middenklik: in een nieuw venster';
