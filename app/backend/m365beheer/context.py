@@ -211,7 +211,16 @@ class Tenant:
                     break
                 except ApiFout as e:
                     if not nieuw or time.time() + 15 > eind or e.status not in (400, 403):
-                        raise
+                        from .gdap import GdapMelding
+                        from .koppeling import toestemmingslink
+                        if isinstance(e, GdapMelding) or 'nog niet verwerkt' in str(e):
+                            raise
+                        # Partner Center kan bij deze tenant niet koppelen: de beheerder van de klant geeft zelf eenmalig toestemming
+                        raise GdapMelding('De GDAP-toegang staat, maar Partner Center kan de app bij deze tenant niet automatisch toestaan '
+                                          f'({str(e)[:220]}). Dit gebeurt bijvoorbeeld bij een eigen testtenant of een klant zonder '
+                                          'resellerrelatie met Justdata. Oplossing: laat een Global Administrator van deze tenant de link '
+                                          'hieronder openen en "Accepteren" kiezen (eenmalig). Daarna kom je terug op een pagina die niet laadt; '
+                                          'dat is goed. Open de klant dan opnieuw in de app.', toestemmingslink(self.id), 'consent') from e
                     meld(f'Partner Center kent de nieuwe GDAP-rechten nog niet; over 15 seconden opnieuw (poging {poging})...')
                     time.sleep(15)
             self.gekoppeld = True

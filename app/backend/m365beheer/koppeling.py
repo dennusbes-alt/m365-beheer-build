@@ -71,10 +71,18 @@ def toestemming_geven(auth, tid: str) -> None:
             if r.status_code not in (200, 201, 409):
                 break
     if r.status_code not in (200, 201, 409):
+        log.info('Partner Center applicationconsents voor tenant %s: %s %s', tid, r.status_code, _melding(r))
         if r.status_code in (401, 403):
             raise ApiFout(f'Automatisch koppelen bij deze klant is niet toegestaan. {UITLEG} (Partner Center: {_melding(r)})', r.status_code)
         raise ApiFout(f'Automatisch koppelen bij deze klant is niet gelukt ({r.status_code}): {_melding(r)}. {UITLEG}', r.status_code)
     log.info('Koppeling gemaakt via Partner Center voor tenant %s', tid)
+
+
+def toestemmingslink(tid: str) -> str:
+    """Terugval als Partner Center niet kan koppelen (v2.104.5; bijv. een tenant zonder resellerrelatie met Justdata, zoals een eigen
+    testtenant van een collega, of een tijdelijke GDAP-relatie): een Global Administrator van de klant geeft dan zelf eenmalig
+    toestemming voor de app (dezelfde rechten als de app-registratie vraagt). Daarna werkt GDAP zoals bij elke andere klant."""
+    return f'https://login.microsoftonline.com/{tid}/adminconsent?client_id={CLIENT_ID}&redirect_uri=http%3A%2F%2Flocalhost'
 
 
 def koppelen(auth, tid: str, max_sec: int = 120, meld=None, soorten: tuple = ('graph', 'exo')) -> None:

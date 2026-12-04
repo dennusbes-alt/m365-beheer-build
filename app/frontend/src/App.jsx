@@ -308,19 +308,20 @@ export default function App() {
   const gdapMelding = (k, e) => {
     const tekst = e.message === 'Failed to fetch' ? 'De verbinding met het programma is verbroken.' : e.message || String(e);
     if (!e.link) { toast(tekst, 'e'); return; }
-    const klant = e.gdap === 'approvalPending';
+    const klant = e.gdap === 'approvalPending' || e.gdap === 'consent';
+    const toestemming = e.gdap === 'consent';
     openModal((close) => (
       <>
-        <h3>{k.name}: {klant ? 'wacht op goedkeuring' : 'GDAP-relatie nodig'}</h3>
+        <h3>{k.name}: {toestemming ? 'toestemming van de beheerder nodig' : klant ? 'wacht op goedkeuring' : 'GDAP-relatie nodig'}</h3>
         <div className="pre">{tekst}</div>
         {klant && <>
-          <label className="f">Goedkeuringslink voor de klant (een Global Administrator van de klant opent deze)</label>
+          <label className="f">{toestemming ? 'Toestemmingslink (een Global Administrator van deze tenant opent deze)' : 'Goedkeuringslink voor de klant (een Global Administrator van de klant opent deze)'}</label>
           <input type="text" readOnly value={e.link} onFocus={(ev) => ev.target.select()} />
         </>}
         <div className="foot">
           <button className="btn" onClick={() => close()}>Sluiten</button>
           {klant
-            ? <button className="btn p" autoFocus onClick={() => { navigator.clipboard?.writeText(e.link).then(() => toast('Goedkeuringslink gekopieerd.', 'g'), () => {}); }}>Link kopiëren</button>
+            ? <button className="btn p" autoFocus onClick={() => { navigator.clipboard?.writeText(e.link).then(() => toast(toestemming ? 'Toestemmingslink gekopieerd.' : 'Goedkeuringslink gekopieerd.', 'g'), () => {}); }}>Link kopiëren</button>
             : <button className="btn p" autoFocus onClick={() => { act('open.url', { url: e.link }, { nobusy: true }); close(); }}>Partnerportaal openen</button>}
         </div>
       </>
