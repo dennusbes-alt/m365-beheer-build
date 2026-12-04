@@ -1,0 +1,641 @@
+"""Signify (signifyapp.com, contractmanagement en digitaal ondertekenen): de contractdocumenten van een klant (NDA,
+verwerkersovereenkomst, SLA uit h_contractdocs) als één envelop ter ondertekening aanbieden, de voortgang volgen en de
+getekende versie plus het bewijsrapport in Autotask zetten.
+
+- API v2 (https://portal.signifyapp.com/integration-api/v2, alleen met een Enterprise-abonnement). Alles POST met JSON;
+  antwoord {status: SUCCESS | VALIDATION_WARNING | ERROR, statusMessage, ...}. Token: /authenticate {clientId, clientSecret}
+  -> accessToken (secondsBeforeTokenExpiration), daarna 'Authorization: Bearer'. 429 = wachten (Retry-After).
+- Koppeling (directie, gedeeld 'signify' = {id, secret}): Signify-portal > API Credentials (client ID + secret, eerst SAVE).
+  Instellingen (gedeeld 'signify-instellingen', `STANDAARD`): e-mail van de ondertekenaar van Justdata (naam komt uit de
+  contractdocumenten), volgorde, herinneringen, vervaldatum, kopie-ontvangers, standaardbericht.
+- Versturen (`sa.sign.versturen`, sales = directie): de PDF's worden gemaakt zoals bij 'Documenten maken', maar met
+  onzichtbare ankers boven de handtekeninglijnen (h_contractdocs_pdf.ANKER). /create-document-with-multiple (alle documenten in
+  één envelop) en /set-document-details met shareAutomatically: ondertekenaars (klant en eventueel Justdata) met een
+  SIGNATURE-veld per bestand via autoPlacementText op het anker, kopie-ontvangers als RECEIVE_SIGNED_COPY. Weigert Signify de
+  automatische plaatsing, dan opnieuw zonder velden (de ondertekenaar zet de handtekening dan zelf); weigert het de extra
+  details (taal, herinneringen), dan zonder. Lukt delen niet, dan blijft het een concept in Signify (status DRAFT, melding).
+- Volgen: gedeeld 'signify-documenten' {documentId: {...}}. `controleren()` (achtergrond, vanuit meld.lijst, eens per 3 min)
+  vraagt /get-documents-status voor alles wat nog loopt. FINISHED -> /download-document en /download-evidence-report, als
+  bijlage bij de kans (anders het bedrijf) in Autotask, documenten op 'getekend' in de contractdocumenten. Eerst geclaimd
+  (vers gelezen) zodat twee apps het niet dubbel doen. REJECTED/CANCELED -> stand + reden. Meldingen in de bel voor sales.
+- Intrekken (/recall-document), verwijderen (/delete-document, alleen concept/ingetrokken/geweigerd), getekende versie
+  downloaden naar Downloads/Contractdocumenten/<klant>.
+NIET getest met een echte Signify-omgeving: autoPlacementText/-Alignment (waar het veld precies komt), veldmaten, de
+taalcode in workflowLanguage. Alles wat Signify terugmeldt staat in het logboek ('Signify ...').
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta, timezone
+
+import requests
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import is_directie, is_sales
+
+log = logging.getLogger('m365beheer')
+API_URL = 'https://portal.signifyapp.com/integration-api/v2'
+PORTAAL = 'https://portal.signifyapp.com'
+SLEUTEL, INST, DOCS = 'signify', 'signify-instellingen', 'signify-documenten'
+STANDAARD = {
+    'justdataMail': '',          # e-mailadres van de ondertekenaar van Justdata (naam: contractdocumenten > gegevens van Justdata)
+    'justdataTekent': True,      # Justdata tekent ook digitaal
+    'volgorde': 'klant',         # 'klant' = eerst de klant, dan Justdata; 'justdata' = eerst Justdata; 'tegelijk'
+    'herinnering': 'EVERY2DAYS', # EVERYDAY, EVERY2DAYS, EVERYWEEK, NEVER
+    'herinneringMax': 5,
+    'verloopDagen': 30,          # 0 = geen vervaldatum
+    'kopie': '',                 # e-mailadressen (komma's) die een getekende kopie krijgen
+    'bericht': ('Beste {naam},\n\nHierbij ontvangt u de contractdocumenten van Justdata ter ondertekening: {documenten}. '
+                'U kunt ze digitaal ondertekenen via de knop in deze e-mail.\n\nHeeft u vragen, neem dan gerust contact met ons op.'),
+    'taal': 'nl',
+}
+VOLGORDES = {'klant': 'Eerst de klant, daarna Justdata', 'justdata': 'Eerst Justdata, daarna de klant', 'tegelijk': 'Tegelijk (in willekeurige volgorde)'}
+HERINNERINGEN = {'EVERYDAY': 'Elke dag', 'EVERY2DAYS': 'Om de dag', 'EVERYWEEK': 'Elke week', 'NEVER': 'Geen herinneringen'}
+STATUS_NL = {'DRAFT': 'concept (nog niet verstuurd)', 'SHARED': 'verstuurd, wacht op ondertekening', 'FINISHED': 'ondertekend', 'CANCELED': 'ingetrokken',
+             'REJECTED': 'geweigerd', 'IMPORTED': 'geïmporteerd'}
+ONTV_NL = {'PENDING': 'nog niet aan de beurt', 'PENDING_ON_USER': 'moet nog tekenen', 'FINISHED': 'getekend', 'REJECTED': 'geweigerd',
+           'NO_ACTION_REQUIRED': 'geen actie nodig', 'NO_ACTION_REQUIRED_INTERRUPTED': 'gestopt'}
+LOPEND = ('DRAFT', 'SHARED')
+VELD = {'width': 200, 'height': 60}   # handtekeningveld (maten zoals in de voorbeelden van Signify)
+ELKE = 180
+OPENEN = True          # testmodus: geen Verkenner openen
+_S = requests.Session()
+_TOKEN: dict = {}
+_lock = threading.Lock()
+_STAND = {'gestart': False, 'laatst': 0.0, 'bezig': False}
+
+
+# ---------------------------------------------------------------- koppeling en verzoeken
+def _sleutels() -> dict | None:
+    w = GEDEELD.lees_raw(SLEUTEL, 300)
+    try:
+        d = json.loads(w) if w else None
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) and d.get('id') and d.get('secret') else None
+
+
+def gekoppeld() -> bool:
+    return bool(_sleutels())
+
+
+def instellingen() -> dict:
+    w = GEDEELD.lees_raw(INST, 120)
+    try:
+        d = json.loads(w) if w else {}
+    except ValueError:
+        d = {}
+    return {**STANDAARD, **(d if isinstance(d, dict) else {})}
+
+
+def _token(sl: dict, vers: bool = False) -> str:
+    with _lock:
+        if not vers and _TOKEN.get('id') == sl['id'] and _TOKEN.get('tot', 0) > time.time() + 120:
+            return _TOKEN['token']
+        try:
+            r = _S.post(f'{API_URL}/authenticate', json={'clientId': sl['id'], 'clientSecret': sl['secret']},
+                        headers={'Content-Type': 'application/json', 'X-Language': 'en'}, timeout=30)
+        except requests.RequestException as e:
+            raise ApiFout(f'Signify is niet bereikbaar ({str(e)[:100]}).') from e
+        try:
+            j = r.json()
+        except ValueError:
+            j = {}
+        if r.status_code >= 400 or j.get('status') != 'SUCCESS' or not j.get('accessToken'):
+            log.info('Signify authenticate: %s %s', r.status_code, (j.get('statusMessage') or r.text)[:200])
+            raise ApiFout('Signify weigert de API-gegevens (' + str(j.get('statusMessage') or r.status_code) + '). Controleer client ID en client secret '
+                          '(Signify-portal > API Credentials; vergeet niet op SAVE te drukken) en of het account een Enterprise-abonnement heeft.')
+        _TOKEN.update(id=sl['id'], token=j['accessToken'], tot=time.time() + int(j.get('secondsBeforeTokenExpiration') or 3600))
+        return _TOKEN['token']
+
+
+def _req(op: str, body: dict, sl: dict | None = None, timeout: int = 90) -> dict:
+    """POST naar een operatie; geeft het antwoord bij SUCCESS, anders ApiFout met de melding van Signify."""
+    sl = sl or _sleutels()
+    if not sl:
+        raise ApiFout('Signify is nog niet gekoppeld (Instellingen > Signify).')
+    r = None
+    for poging in range(4):
+        try:
+            r = _S.post(f'{API_URL}/{op}', json=body, timeout=timeout,
+                        headers={'Authorization': 'Bearer ' + _token(sl, vers=poging > 0 and r is not None and r.status_code == 401),
+                                 'Content-Type': 'application/json', 'X-Language': 'en'})
+        except requests.RequestException as e:
+            if poging < 2:
+                time.sleep(1 + poging)
+                continue
+            raise ApiFout(f'Signify is niet bereikbaar ({str(e)[:100]}).') from e
+        if r.status_code == 401 and poging == 0:
+            continue
+        if r.status_code == 429 and poging < 3:
+            try:
+                wacht = min(30, int(r.headers.get('Retry-After') or 5))
+            except ValueError:
+                wacht = 5
+            time.sleep(wacht)
+            continue
+        break
+    try:
+        j = r.json() if r.content else {}
+    except ValueError:
+        j = {}
+    if r.status_code >= 400 or (isinstance(j, dict) and j.get('status') not in (None, 'SUCCESS')):
+        melding = (j.get('statusMessage') if isinstance(j, dict) else '') or r.text[:200] or str(r.status_code)
+        log.info('Signify %s: %s %s %s', op, r.status_code, (j.get('statusCode') if isinstance(j, dict) else '') or '', melding[:300])
+        raise ApiFout(f'Signify: {melding}', r.status_code)
+    return j if isinstance(j, dict) else {}
+
+
+# ---------------------------------------------------------------- opslag van verstuurde enveloppen
+def _alle(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw(DOCS, 0 if vers else 30)
+    try:
+        d = json.loads(w) if w else {}
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _bijwerken(did, fn) -> dict:
+    """Vers lezen, één envelop aanpassen (fn(rec) -> rec of None = weg) en terugschrijven."""
+    with _lock_docs:
+        d = _alle(vers=True)
+        rec = d.get(str(did))
+        nieuw = fn(dict(rec) if rec else None)
+        if nieuw is None:
+            d.pop(str(did), None)
+        else:
+            d[str(did)] = nieuw
+        grens = (datetime.now() - timedelta(days=800)).isoformat()   # heel oude afgeronde enveloppen opruimen
+        d = {k: v for k, v in d.items() if v.get('status') in LOPEND or str(v.get('sentAt') or '') >= grens}
+        GEDEELD.schrijf_raw(DOCS, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+        return nieuw or {}
+
+
+_lock_docs = threading.Lock()
+
+
+def _wie(c: Ctx) -> str:
+    try:
+        a = c.staat.auth.account or {}
+        return str(a.get('name') or a.get('username') or '')
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+def _mail_ok(m: str) -> bool:
+    return bool(re.fullmatch(r'[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}', str(m or '').strip(), re.I))
+
+
+# ---------------------------------------------------------------- instellingen en koppeling
+@api('sa.sign.status')
+def sa_sign_status(c: Ctx, b: dict) -> dict:
+    from .h_contractdocs import instellingen as cd_inst
+    _zet_auth(c)
+    j = cd_inst()
+    return {'configured': gekoppeld(), 'canEdit': is_directie(c.staat), 'settings': instellingen(), 'orders': VOLGORDES, 'reminders': HERINNERINGEN,
+            'justdataName': j.get('ondertekenaar') or '', 'justdataFunction': j.get('functie') or '', 'portal': PORTAAL}
+
+
+@api('sa.sign.keys.set')
+def sa_sign_keys_set(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie koppelt Signify.')
+    sl = {'id': str(b.get('id') or '').strip(), 'secret': str(b.get('secret') or '').strip()}
+    if not sl['id'] or not sl['secret']:
+        raise ApiFout('Vul client ID en client secret in.')
+    _token(sl, vers=True)
+    _req('filter-documents', {'page': 0, 'size': 1}, sl=sl)   # bewijst dat de API (Enterprise) bruikbaar is
+    GEDEELD.schrijf_raw(SLEUTEL, json.dumps(sl))
+    _TOKEN.clear()
+    c.L('Signify gekoppeld (gedeeld).')
+    return {'configured': True}
+
+
+@api('sa.sign.keys.delete')
+def sa_sign_keys_delete(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie ontkoppelt Signify.')
+    GEDEELD.schrijf_raw(SLEUTEL, None)
+    _TOKEN.clear()
+    c.L('Signify ontkoppeld.')
+    return {'configured': False}
+
+
+@api('sa.sign.instellingen')
+def sa_sign_instellingen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie wijzigt de Signify-instellingen.')
+    nieuw = {k: v for k, v in (b.get('settings') or {}).items() if k in STANDAARD}
+    if nieuw.get('justdataMail') and not _mail_ok(nieuw['justdataMail']):
+        raise ApiFout('Het e-mailadres van de ondertekenaar van Justdata klopt niet.')
+    if 'kopie' in nieuw:
+        lijst = [m.strip() for m in re.split(r'[,;\s]+', str(nieuw['kopie'] or '')) if m.strip()]
+        fout = [m for m in lijst if not _mail_ok(m)]
+        if fout:
+            raise ApiFout(f"Geen geldig e-mailadres: {', '.join(fout)}")
+        nieuw['kopie'] = ', '.join(lijst)
+    if nieuw.get('volgorde') not in (None, *VOLGORDES):
+        raise ApiFout('Onbekende volgorde.')
+    if nieuw.get('herinnering') not in (None, *HERINNERINGEN):
+        raise ApiFout('Onbekende herinnering.')
+    for k, lo, hi in (('herinneringMax', 0, 30), ('verloopDagen', 0, 365)):
+        if k in nieuw:
+            try:
+                nieuw[k] = max(lo, min(hi, int(nieuw[k] or 0)))
+            except (TypeError, ValueError):
+                raise ApiFout('Vul een getal in.')  # noqa: B904
+    w = GEDEELD.lees_raw(INST, 0)
+    try:
+        huidig = json.loads(w) if w else {}
+    except ValueError:
+        huidig = {}
+    GEDEELD.schrijf_raw(INST, json.dumps({**huidig, **nieuw}, ensure_ascii=False, separators=(',', ':')))
+    c.L('Signify-instellingen bijgewerkt.')
+    return {'settings': instellingen()}
+
+
+# ---------------------------------------------------------------- versturen
+def _ontvangers(klant: dict, justdata: dict | None, kopie: list[str], n_bestanden: int, volgorde: str, met_velden: bool) -> list[dict]:
+    from .h_contractdocs_pdf import ANKER
+
+    def velden(anker: str) -> list[dict]:
+        if not met_velden:
+            return []
+        return [{'fileNumber': i + 1, 'type': 'SIGNATURE', 'required': True, 'autoPlacementText': anker, 'autoPlacementAlignment': 'LEFT_TOP',
+                 'autoPlacementMatch': 'LAST', **VELD} for i in range(n_bestanden)]
+    k = {'name': klant['name'], 'email': klant['email'], 'role': 'SIGNER', 'recipientContactType': 'EMAIL', 'possibleSignatureTypes': ['BASIC'],
+         'recipientCode': 'klant', 'fields': velden(ANKER[1])}
+    if klant.get('mobile'):
+        k['mobileNumber'] = klant['mobile']
+    rij = [k]
+    if justdata:
+        jd = {'name': justdata['name'], 'email': justdata['email'], 'role': 'SIGNER', 'recipientContactType': 'EMAIL', 'possibleSignatureTypes': ['BASIC'],
+              'recipientCode': 'justdata', 'fields': velden(ANKER[0])}
+        rij = [jd, k] if volgorde == 'justdata' else [k, jd]
+    rij += [{'name': m, 'email': m, 'role': 'RECEIVE_SIGNED_COPY', 'recipientContactType': 'EMAIL', 'recipientCode': f'kopie{i + 1}'} for i, m in enumerate(kopie)]
+    if volgorde != 'tegelijk':
+        for i, x in enumerate(r for r in rij if r['role'] == 'SIGNER'):
+            x['orderNumber'] = i + 1
+        for x in rij:
+            if x['role'] != 'SIGNER':
+                x['orderNumber'] = len([r for r in rij if r['role'] == 'SIGNER']) + 1
+    return rij
+
+
+def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tuple[dict, list[str]]:
+    """set-document-details met terugval: eerst alles, dan zonder extra's, dan zonder automatische veldplaatsing."""
+    extra = {'messageForRecipients': bericht[:2000], 'tags': ['Justdata beheer', klant_naam[:60]]}
+    if inst.get('herinnering') and inst['herinnering'] != 'NEVER':
+        extra.update(remindersFrequencyType=inst['herinnering'], remindersMaxCount=int(inst.get('herinneringMax') or 5))
+    if int(inst.get('verloopDagen') or 0) > 0:
+        extra['expirationDate'] = (datetime.now(timezone.utc) + timedelta(days=int(inst['verloopDagen']))).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    if inst.get('taal'):
+        extra['workflowLanguage'] = inst['taal']
+    pogingen = [('alles', True, extra), ('zonder extra details', True, {'messageForRecipients': extra['messageForRecipients']}),
+                ('zonder automatische handtekeningvelden', False, {'messageForRecipients': extra['messageForRecipients']})]
+    opmerkingen, laatste = [], None
+    for naam, velden, details in pogingen:
+        body = {'documentId': did, 'workflowType': 'PARALLEL' if inst.get('volgorde') == 'tegelijk' else 'SERIAL', 'recipients': ontv_fn(velden),
+                'additionalDetails': details, 'shareAutomatically': True}
+        try:
+            r = _req('set-document-details', body)
+            if naam != 'alles':
+                log.info('Signify: details gelukt %s (eerder: %s)', naam, laatste)
+                opmerkingen.append('De handtekeningvelden konden niet automatisch worden geplaatst; de ondertekenaar plaatst de handtekening zelf.'
+                                   if not velden else 'Herinneringen/vervaldatum/taal zijn niet overgenomen door Signify (standaard van het account).')
+            return r, opmerkingen
+        except ApiFout as e:
+            laatste = str(e)
+            if e.status in (401, 403) or 'not found' in laatste.lower():
+                raise
+    raise ApiFout(f'{laatste}. Het document staat als concept in Signify; maak het daar af of verwijder het hier.')
+
+
+@api('sa.sign.versturen')
+def sa_sign_versturen(c: Ctx, b: dict) -> dict:
+    from . import h_contractdocs as CD
+    from .h_contractdocs_pdf import maak_pdf
+    from .h_contractdocs_tekst import DOCUMENTEN
+    _zet_auth(c)
+    if not gekoppeld():
+        raise ApiFout('Signify is nog niet gekoppeld (Instellingen > Signify).')
+    cid = int(b['companyId'])
+    kid = int(b['opportunityId']) if b.get('opportunityId') else None
+    docs = [d for d in (b.get('docs') or []) if d in DOCUMENTEN]
+    if not docs:
+        raise ApiFout('Kies minstens een document.')
+    inst = instellingen()
+    data = CD._schoon(b.get('data') or {})
+    j = CD.instellingen()
+    mist = CD.ontbreekt(data, j, docs)
+    if mist:
+        raise ApiFout('Nog niet compleet: ' + '; '.join(m['label'] for m in mist) + '. Een concept kan niet ter ondertekening.')
+    s = b.get('signer') or {}
+    klant = {'name': str(s.get('name') or data.get('ondertekenaar') or '').strip(), 'email': str(s.get('email') or '').strip(), 'mobile': str(s.get('mobile') or '').strip()}
+    if not klant['name'] or not _mail_ok(klant['email']):
+        raise ApiFout('Vul naam en een geldig e-mailadres in van de ondertekenaar van de klant.')
+    justdata = None
+    if b.get('justdataSigns', inst.get('justdataTekent')):
+        jn, jm = str(j.get('ondertekenaar') or '').strip(), str(inst.get('justdataMail') or '').strip()
+        if not jn or not _mail_ok(jm):
+            raise ApiFout('Justdata tekent mee, maar de naam (contractdocumenten > gegevens van Justdata) of het e-mailadres '
+                          '(Instellingen > Signify) van de ondertekenaar ontbreekt.')
+        if jm.lower() == klant['email'].lower():
+            raise ApiFout('De ondertekenaar van de klant en van Justdata hebben hetzelfde e-mailadres.')
+        justdata = {'name': jn, 'email': jm}
+    kopie = [m.strip() for m in re.split(r'[,;\s]+', str(inst.get('kopie') or '')) if _mail_ok(m.strip())]
+    kopie = [m for m in kopie if m.lower() not in {klant['email'].lower(), (justdata or {}).get('email', '').lower()}]
+    CD._bewaar(cid, data)
+    k, jj = dict(data), dict(j)
+    klantnaam = k.get('naam') or b.get('company') or f'klant {cid}'
+    bestanden, namen = [], []
+    stempel = date.today().isoformat()
+    for i, key in enumerate(docs):
+        doc = DOCUMENTEN[key][1](k, jj)
+        naam = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {stempel}")
+        bestanden.append({'fileNumber': i + 1, 'fileName': f'{naam}.pdf', 'extension': 'pdf', 'fileBase64': base64.b64encode(maak_pdf(doc, jj, anker=True)).decode()})
+        namen.append(DOCUMENTEN[key][0])
+    titel = (f"{namen[0]} - {k.get('kort') or klantnaam}" if len(docs) == 1 else f"Contractdocumenten {k.get('kort') or klantnaam}")[:300]
+    nieuw = _req('create-document-with-multiple', {'documentName': titel, 'files': bestanden})
+    did = int(nieuw.get('documentId') or 0)
+    if not did:
+        raise ApiFout('Signify gaf geen document-id terug.')
+    bericht = str(b.get('message') or inst.get('bericht') or '').replace('{naam}', klant['name']).replace('{documenten}', ', '.join(namen)).replace('{klant}', klantnaam)
+    rec = {'documentId': did, 'companyId': cid, 'company': klantnaam, 'opportunityId': kid, 'docs': docs, 'title': titel, 'sentBy': _wie(c),
+           'sentAt': datetime.now().isoformat(timespec='seconds'), 'signer': klant, 'justdata': justdata, 'copy': kopie, 'status': 'DRAFT', 'recipients': []}
+    _bijwerken(did, lambda _: rec)   # eerst vastleggen: ook als delen mislukt staat het concept hier (verwijderen kan)
+    opmerkingen = []
+    try:
+        r, opmerkingen = _details(did, lambda velden: _ontvangers(klant, justdata, kopie, len(bestanden), inst.get('volgorde') or 'klant', velden),
+                                  inst, bericht, klantnaam)
+        status = r.get('documentStatus') or 'SHARED'
+        if status == 'DRAFT':   # niet automatisch gedeeld: alsnog delen
+            r = _req('share-document', {'documentId': did})
+            status = r.get('documentStatus') or 'SHARED'
+    except ApiFout as e:
+        fout = str(e)[:400]
+        _bijwerken(did, lambda x: {**(x or rec), 'status': 'DRAFT', 'error': fout})
+        CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': True, 'attached': False})
+        raise
+    ontv = [{'id': x.get('id'), 'name': x.get('name'), 'email': x.get('email'), 'role': x.get('role'), 'status': x.get('status'), 'order': x.get('orderNumber')}
+            for x in (r.get('recipients') or [])]
+    _bijwerken(did, lambda x: {**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen, 'checkedAt': datetime.now().isoformat(timespec='seconds')})
+    CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
+                             'attached': False, 'signify': did})
+    wie = klant['name'] + (f" en {justdata['name']}" if justdata else '')
+    c.L(f"Signify: {', '.join(namen)} voor {klantnaam} ter ondertekening verstuurd naar {wie}.")
+    return {'documentId': did, 'status': status, 'statusText': STATUS_NL.get(status, status), 'notes': opmerkingen, 'title': titel}
+
+
+# ---------------------------------------------------------------- overzicht, status, intrekken, verwijderen, downloaden
+def _vorm(rec: dict) -> dict:
+    ontv = rec.get('recipients') or []
+    return {**rec, 'statusText': STATUS_NL.get(rec.get('status'), rec.get('status') or ''),
+            'recipients': [{**x, 'statusText': ONTV_NL.get(x.get('status'), x.get('status') or '')} for x in ontv]}
+
+
+def _status_ophalen(ids: list[int]) -> dict:
+    uit = {}
+    for i in range(0, len(ids), 50):
+        r = _req('get-documents-status', {'documentIds': ids[i:i + 50]})
+        for x in r.get('documentsStatus') or []:
+            uit[str(x.get('documentId'))] = x
+    return uit
+
+
+def _verwerk_status(stand: dict) -> list[str]:
+    """Statussen in de gedeelde lijst zetten; geeft de ids die net klaar (FINISHED) zijn."""
+    klaar = []
+    for did, x in stand.items():
+        nieuw = x.get('documentStatus')
+        ontv = [{'id': y.get('id'), 'name': y.get('name'), 'email': y.get('email'), 'status': y.get('status'), 'message': y.get('message') or '',
+                 'at': y.get('actionTime') or ''} for y in (x.get('recipientsStatus') or [])]
+
+        def zet(rec, nieuw=nieuw, ontv=ontv, x=x):
+            if not rec:
+                return None
+            oud = {str(o.get('id')): o for o in rec.get('recipients') or []}
+            for o in ontv:   # rol en volgorde uit de eerdere details bewaren
+                o.update({k: v for k, v in (oud.get(str(o['id'])) or {}).items() if k in ('role', 'order') and v is not None})
+            rec.update(status=nieuw or rec.get('status'), recipients=ontv or rec.get('recipients') or [], changedAt=x.get('documentStatusChangeTime') or rec.get('changedAt'),
+                       checkedAt=datetime.now().isoformat(timespec='seconds'))
+            weiger = next((o for o in ontv if o.get('status') == 'REJECTED'), None)
+            if weiger:
+                rec['rejectedBy'], rec['rejectReason'] = weiger.get('name') or '', weiger.get('message') or ''
+            return rec
+        rec = _bijwerken(did, zet)
+        if rec and rec.get('status') == 'FINISHED' and not rec.get('archived'):
+            klaar.append(did)
+    return klaar
+
+
+def _archiveren(did: str, wie: str = 'app') -> dict:
+    """Getekende documenten en bewijsrapport als bijlage in Autotask; documenten 'getekend' in de contractdocumenten."""
+    from . import h_autotask as A
+    from . import h_contractdocs as CD
+    nu = datetime.now()
+
+    def claim(rec):
+        if not rec or rec.get('archived'):
+            return rec
+        bezig = rec.get('archiving') or {}
+        if bezig and str(bezig.get('at') or '') > (nu - timedelta(minutes=10)).isoformat():
+            return rec
+        rec['archiving'] = {'by': wie, 'at': nu.isoformat(timespec='seconds')}
+        return rec
+    rec = _bijwerken(did, claim)
+    if not rec or rec.get('archived') or (rec.get('archiving') or {}).get('at') != nu.isoformat(timespec='seconds'):
+        return rec
+    fouten = []
+    bestanden = []
+    try:
+        for x in _req('download-document', {'documentId': int(did)}, timeout=180).get('documents') or []:
+            if x.get('base64'):
+                naam = str(x.get('fileName') or f'document {did}.pdf')
+                if not naam.lower().endswith('.pdf'):
+                    naam += '.pdf'
+                bestanden.append((re.sub(r'\.pdf$', ' (getekend).pdf', naam, flags=re.I), base64.b64decode(x['base64'])))
+        bewijs = _req('download-evidence-report', {'documentId': int(did)}, timeout=180)
+        if bewijs.get('base64'):
+            bestanden.append((f"Bewijs van ondertekening - {str(rec.get('company') or '').rstrip('. ')}.pdf", base64.b64decode(bewijs['base64'])))
+    except ApiFout as e:
+        fout = str(e)[:300]
+        _bijwerken(did, lambda r: {**r, 'archiving': None, 'archiveError': fout} if r else None)
+        raise
+    try:
+        at = A._at()
+        for naam, inhoud in bestanden:
+            try:
+                CD._bijlage(at, int(rec['companyId']), rec.get('opportunityId'), naam, inhoud)
+            except ApiFout as e:
+                fouten.append(f'{naam}: {e}')
+    except ApiFout as e:
+        fouten.append(str(e))
+    getekend_door = ', '.join(o.get('name') or '' for o in rec.get('recipients') or [] if o.get('status') == 'FINISHED' and o.get('name'))
+    for key in rec.get('docs') or []:
+        try:
+            CD._bewaar(int(rec['companyId']), signed=(key, {'at': nu.strftime('%d-%m-%Y'), 'by': f"Signify ({getekend_door})" if getekend_door else 'Signify',
+                                                           'signify': int(did)}))
+        except Exception as e:  # noqa: BLE001
+            fouten.append(str(e)[:120])
+    if fouten:
+        log.info('Signify %s: getekend, maar niet alles in Autotask: %s', did, '; '.join(fouten)[:400])
+    else:
+        log.info('Signify %s: getekend, %d bestand(en) als bijlage in Autotask (%s).', did, len(bestanden), rec.get('company'))
+    return _bijwerken(did, lambda r: {**r, 'archiving': None, 'archived': {'at': nu.isoformat(timespec='seconds'), 'files': [n for n, _ in bestanden],
+                                                                          'errors': fouten}, 'finishedAt': r.get('finishedAt') or nu.isoformat(timespec='seconds')} if r else None)
+
+
+def controleren(wie: str = 'app', alles: bool = False) -> dict:
+    """Status van alles wat loopt bijwerken en getekende enveloppen verwerken."""
+    if not gekoppeld():
+        return {'checked': 0, 'finished': 0}
+    d = _alle(vers=True)
+    ids = [int(k) for k, v in d.items() if v.get('status') in LOPEND or (alles and v.get('status') == 'FINISHED' and not v.get('archived'))]
+    klaar = _verwerk_status(_status_ophalen(ids)) if ids else []
+    klaar += [k for k, v in d.items() if v.get('status') == 'FINISHED' and not v.get('archived') and k not in klaar]
+    n = 0
+    for did in klaar:
+        try:
+            if (_archiveren(did, wie) or {}).get('archived'):
+                n += 1
+        except ApiFout as e:
+            log.info('Signify %s: getekend, verwerken mislukt: %s', did, e)
+    _STAND['laatst'] = time.time()
+    return {'checked': len(ids), 'finished': n}
+
+
+def start() -> None:
+    """Bewaker (vanuit meld.lijst, dus alleen met Justdata-login): eens per 3 minuten."""
+    with _lock:
+        if _STAND['gestart']:
+            return
+        _STAND['gestart'] = True
+    threading.Thread(target=_lus, daemon=True, name='signify').start()
+
+
+def _lus() -> None:
+    time.sleep(30)
+    while True:
+        try:
+            if gekoppeld() and any(v.get('status') in LOPEND or (v.get('status') == 'FINISHED' and not v.get('archived')) for v in _alle().values()):
+                controleren()
+        except Exception as e:  # noqa: BLE001
+            log.info('Signify bewaker: %s', e)
+        time.sleep(ELKE)
+
+
+@api('sa.sign.lijst')
+def sa_sign_lijst(c: Ctx, b: dict) -> dict:
+    """Enveloppen van een klant (companyId) of alle; met vers=true eerst de status bij Signify ophalen."""
+    _zet_auth(c)
+    if not gekoppeld():
+        return {'configured': False, 'items': []}
+    cid = b.get('companyId')
+    if b.get('fresh'):
+        try:
+            controleren(_wie(c), alles=True)
+        except ApiFout as e:
+            log.info('Signify vernieuwen: %s', e)
+    items = [_vorm(v) for v in _alle(vers=bool(b.get('fresh'))).values() if cid in (None, '') or str(v.get('companyId')) == str(cid)]
+    items.sort(key=lambda x: str(x.get('sentAt') or ''), reverse=True)
+    return {'configured': True, 'items': items, 'portal': PORTAAL}
+
+
+@api('sa.sign.intrekken')
+def sa_sign_intrekken(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    did = int(b['documentId'])
+    reden = str(b.get('message') or '').strip() or 'Ingetrokken door Justdata.'
+    _req('recall-document', {'documentId': did, 'message': reden[:500]})
+    _bijwerken(did, lambda r: {**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')} if r else None)
+    c.L(f'Signify: document {did} ingetrokken.')
+    return {'ok': True}
+
+
+@api('sa.sign.verwijderen')
+def sa_sign_verwijderen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    did = int(b['documentId'])
+    rec = _alle(vers=True).get(str(did)) or {}
+    if rec.get('status') in ('SHARED', 'FINISHED'):
+        raise ApiFout('Een verstuurd of ondertekend document verwijder je niet: trek het eerst in (of bewaar het getekende exemplaar).')
+    try:
+        _req('delete-document', {'documentId': did, 'message': 'Verwijderd door Justdata.'})
+    except ApiFout as e:
+        if 'not found' not in str(e).lower() and 'deleted' not in str(e).lower():
+            raise
+    _bijwerken(did, lambda r: None)
+    c.L(f'Signify: document {did} verwijderd.')
+    return {'ok': True}
+
+
+@api('sa.sign.downloaden')
+def sa_sign_downloaden(c: Ctx, b: dict) -> dict:
+    from .h_contractdocs import _map
+    from .h_rapport import _openen
+    _zet_auth(c)
+    did = int(b['documentId'])
+    rec = _alle().get(str(did)) or {}
+    map_ = _map(str(rec.get('company') or 'klant'))
+    namen = []
+    for x in _req('download-document', {'documentId': did}, timeout=180).get('documents') or []:
+        if x.get('base64'):
+            naam = re.sub(r'[\\/:*?"<>|]+', '_', str(x.get('fileName') or f'document {did}.pdf'))
+            if rec.get('status') == 'FINISHED':
+                naam = re.sub(r'(\.pdf)?$', ' (getekend).pdf', naam, count=1, flags=re.I)
+            (map_ / naam).write_bytes(base64.b64decode(x['base64']))
+            namen.append(naam)
+    if rec.get('status') == 'FINISHED':
+        bewijs = _req('download-evidence-report', {'documentId': did}, timeout=180)
+        if bewijs.get('base64'):
+            naam = f'Bewijs van ondertekening {did}.pdf'
+            (map_ / naam).write_bytes(base64.b64decode(bewijs['base64']))
+            namen.append(naam)
+    if OPENEN and namen:
+        _openen(map_)
+    return {'folder': str(map_), 'files': namen}
+
+
+@api('sa.sign.verwerken')
+def sa_sign_verwerken(c: Ctx, b: dict) -> dict:
+    """Getekend document (opnieuw) in Autotask zetten, bijv. na een fout."""
+    _zet_auth(c)
+    did = str(int(b['documentId']))
+    _bijwerken(did, lambda r: {**r, 'archived': None, 'archiving': None} if r else None)
+    rec = _archiveren(did, _wie(c))
+    return {'item': _vorm(rec) if rec else None}
+
+
+# ---------------------------------------------------------------- meldingen (bel) voor sales
+def meldingen(staat) -> list[dict]:
+    if not is_sales(staat) or not gekoppeld():
+        return []
+    start()
+    grens = (datetime.now() - timedelta(days=7)).isoformat()
+    uit = []
+    for v in _alle().values():
+        did = v.get('documentId')
+        if v.get('status') == 'FINISHED' and str(v.get('finishedAt') or v.get('checkedAt') or '') >= grens:
+            fout = (v.get('archived') or {}).get('errors')
+            uit.append({'id': f'sign-af-{did}', 'kind': 'signify', 'go': 'bedrijf', 'companyId': v.get('companyId'), 'at': v.get('finishedAt') or '',
+                        'title': f"Ondertekend: {v.get('title')}", 'text': ('Getekend door ' + ', '.join(o.get('name') or '' for o in v.get('recipients') or [] if o.get('status') == 'FINISHED'))
+                        + ('; staat als bijlage in Autotask' if v.get('archived') and not fout else '; nog niet (helemaal) in Autotask, zie het bedrijf')})
+        elif v.get('status') == 'REJECTED' and str(v.get('checkedAt') or '') >= grens:
+            uit.append({'id': f'sign-weg-{did}', 'kind': 'signify', 'go': 'bedrijf', 'companyId': v.get('companyId'), 'at': v.get('checkedAt') or '', 'urgent': True,
+                        'title': f"Geweigerd: {v.get('title')}", 'text': f"{v.get('rejectedBy') or 'De ondertekenaar'}: {v.get('rejectReason') or 'geen reden opgegeven'}"})
+        elif v.get('status') == 'DRAFT' and v.get('error') and str(v.get('sentAt') or '') >= grens:
+            uit.append({'id': f'sign-concept-{did}', 'kind': 'signify', 'go': 'bedrijf', 'companyId': v.get('companyId'), 'at': v.get('sentAt') or '', 'urgent': True,
+                        'title': f"Niet verstuurd: {v.get('title')}", 'text': v.get('error')[:200]})
+    return uit

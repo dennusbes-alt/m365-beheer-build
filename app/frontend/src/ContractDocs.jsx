@@ -2,10 +2,11 @@
 // Alles wat Autotask al weet staat voorgevuld (bedrijf, contactpersonen, kans, pakket uit de contractsamenstelling); de medewerker
 // vult aan wat ontbreekt (bijv. KvK-nummer en ondertekenaar) en maakt de documenten als PDF (om te tekenen) en/of Word (om te bewerken).
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FileText, FolderOpen, Plus, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileSignature, FileText, FolderOpen, Plus, Search, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
+import { SignifyLijst, SignifyVersturen, signifyStatus } from './Signify.jsx';
 
 const DOC_KORT = { nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
@@ -47,7 +48,8 @@ function KlantKiezen({ close }) {
 // Kaart op de kanspagina: stand van de documenten van deze klant
 export function ContractDocsKaart({ o }) {
   const [s, setS] = useState(null);
-  const laad = () => { if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setS).catch(() => setS({ error: true })); };
+  const [gen, setGen] = useState(0);
+  const laad = () => { setGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setS).catch(() => setS({ error: true })); };
   useEffect(laad, [o.companyId]);
   if (!o.companyId) return null;
   const laatst = s?.history?.[0];
@@ -66,6 +68,7 @@ export function ContractDocsKaart({ o }) {
           {laatst && <span className="hint" style={{ margin: 0 }}>laatst {datumNl(laatst.at)}{laatst.concept ? ' (concept)' : ''}{laatst.by ? ` door ${laatst.by}` : ''}</span>}
           {s.missing?.length > 0 && <Chip k="o">{s.missing.length} gegeven(s) ontbreken</Chip>}
         </div>)}
+      <SignifyLijst companyId={o.companyId} kaal opnieuw={gen} />
     </>);
 }
 
@@ -161,6 +164,10 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
   const [bijlage, setBijlage] = useState(true);
   const [klaar, setKlaar] = useState(null);
   const [fout, setFout] = useState('');
+  const [sign, setSign] = useState(null);
+  const [signGen, setSignGen] = useState(0);
+  const [signOpen, setSignOpen] = useState(false);
+  useEffect(() => { signifyStatus().then(setSign); }, []);
   const laad = () => api('sa.docs.lees', { companyId, opportunityId }).then((x) => { setS(x); setV(x.data); }).catch((e) => setFout(e.message));
   useEffect(() => { laad(); }, []);
   if (fout) return <><h3>Contractdocumenten</h3><Msg kind="warn">{fout}</Msg><div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>;
@@ -196,8 +203,14 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
     if (r) { setKlaar(r); toast(r.concept ? 'Concept gemaakt.' : 'Contractdocumenten gemaakt.', 'g'); }
   };
   const opslaan = async () => { if (await act('sa.docs.opslaan', { companyId, data: v }, { msg: 'Opslaan...' })) toast('Gegevens bewaard.', 'g'); };
+  const viaSignify = () => setSignOpen(true);
   const getekend = async (key, aan) => { const r = await act('sa.docs.getekend', { companyId, doc: key, signed: aan }, { nobusy: true }); if (r) setS({ ...s, signed: r.signed }); };
 
+  if (signOpen) {
+    return <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={docs}
+      docNamen={Object.fromEntries((s.docs || []).map((d) => [d.key, d.name]))}
+      close={(r) => { setSignOpen(false); if (r) { setSignGen((g) => g + 1); laad(); } }} />;
+  }
   if (klaar) {
     return (
       <>
@@ -208,7 +221,7 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
         </div>
         <div className="hint">Opgeslagen in {klaar.folder}{klaar.attached ? '; de PDF\'s staan ook als bijlage bij de ' + (opportunityId ? 'kans' : 'klant') + ' in Autotask.' : '.'}</div>
         {klaar.attachError && <Msg kind="warn">Bijlage in Autotask niet gelukt: {klaar.attachError}</Msg>}
-        <div className="hint">Stuur de PDF's naar de klant om te tekenen. Is een getekend document terug, vink het dan aan in dit venster (open het opnieuw vanuit de kans) of zet het als bijlage bij de kans.</div>
+        <div className="hint">{sign?.configured ? 'Laten tekenen gaat het makkelijkst met Ter ondertekening via Signify (terug naar de gegevens). ' : ''}Stuur de PDF's anders zelf naar de klant om te tekenen. Is een getekend document terug, vink het dan aan in dit venster (open het opnieuw vanuit de kans) of zet het als bijlage bij de kans.</div>
         <div className="foot">
           <Btn icon={FolderOpen} onClick={() => act('sa.docs.map', { name: v.kort || v.naam || company }, { nobusy: true, quiet: true })}>Map openen</Btn>
           <Btn onClick={() => setKlaar(null)}>Terug naar de gegevens</Btn>
@@ -353,9 +366,12 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
               <input type="checkbox" checked={!!s.signed?.[d.key]} onChange={(e) => getekend(d.key, e.target.checked)} />{DOC_KORT[d.key]}</label>)}
           </div>)}
       </div>
+      {sign?.configured && <div style={{ marginTop: 10 }}><SignifyLijst companyId={companyId} kaal opnieuw={signGen} /></div>}
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Sluiten</button>
         <Btn onClick={opslaan}>Alleen opslaan</Btn>
+        {sign?.configured && <Btn icon={FileSignature} disabled={!docs.length || alles.length > 0} onClick={viaSignify}
+          title={alles.length ? 'Vul eerst de ontbrekende gegevens aan' : 'De PDF\'s als één envelop via Signify ter ondertekening naar de klant sturen'}>Ter ondertekening via Signify</Btn>}
         {alles.length > 0 && <Btn disabled={!docs.length || !vorm.length} onClick={() => maken(true)} title="Met [invullen] op de open plekken; niet om te laten tekenen">Als concept maken</Btn>}
         <button className="btn p" disabled={!docs.length || !vorm.length || alles.length > 0} onClick={() => maken(false)}
           title={alles.length ? 'Vul eerst de ontbrekende gegevens aan' : ''}>Documenten maken</button>

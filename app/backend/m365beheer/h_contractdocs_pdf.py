@@ -15,7 +15,10 @@ RAND = (205, 215, 225)
 
 
 # ---------------------------------------------------------------- PDF
-def maak_pdf(doc: dict, j: dict) -> bytes:
+ANKER = ('jdteken1justdata', 'jdteken2klant')   # onzichtbare ankers (wit, 1 pt) boven de handtekeninglijn: Signify plaatst daar het veld
+
+
+def maak_pdf(doc: dict, j: dict, anker: bool = False) -> bytes:
     from fpdf import FPDF
     from fpdf.fonts import FontFace
 
@@ -141,6 +144,12 @@ def maak_pdf(doc: dict, j: dict) -> bytes:
                 p.set_text_color(*LEI)
                 for label, waarde in (('Naam', x['naam']), (x.get('functieLabel') or 'Functie', x['functie']), ('Plaats en datum', x['plaats'])):
                     p.multi_cell(w, 5.6, f'{label}: {waarde}', new_x='LEFT', new_y='NEXT')
+                if anker:   # links = Justdata, rechts = de klant (zie _teken); wit en piepklein, wel vindbaar als tekst
+                    p.set_font('Lato', '', 1)
+                    p.set_text_color(255, 255, 255)
+                    p.set_xy(x0, p.get_y() + 1)
+                    p.cell(20, 1, ANKER[n])
+                    p.set_xy(x0, p.get_y() - 1)
                 p.ln(16)
                 p.set_x(x0)
                 p.set_draw_color(*LEI)

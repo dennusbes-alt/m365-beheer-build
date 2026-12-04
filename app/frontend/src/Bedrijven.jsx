@@ -15,6 +15,8 @@ import { contractKopie } from './ContractKopie.jsx';
 import { naarDatto, naarM365, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
+import { contractDocs } from './ContractDocs.jsx';
+import { SignifyLijst } from './Signify.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 
@@ -407,6 +409,12 @@ function Contracten({ d, laad }) {
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
+      {d.canEdit && <div className="card" style={{ padding: '8px 12px', margin: '8px 0 12px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <FileText size={16} color="var(--navy)" /><b style={{ color: 'var(--navy)' }}>Contractdocumenten</b>
+        <span className="hint" style={{ margin: 0 }}>NDA, verwerkersovereenkomst en SLA op naam van deze klant; maken of ter ondertekening via Signify.</span>
+        <Btn s v="p" style={{ marginLeft: 'auto' }} onClick={() => contractDocs({ companyId: d.company.id, company: d.company.companyName }).then(() => laad())}>Contractdocumenten / ondertekenen</Btn>
+      </div>}
+      {d.canEdit && <SignifyLijst companyId={d.company.id} kaal />}
       {nieuw && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} huidig={d.contracts.find((k) => k.active && k.default)?.name || ''} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}

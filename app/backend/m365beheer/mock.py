@@ -4054,3 +4054,70 @@ _HBP._graph = _nep_bp_graph
 # ---------- Klantrapportages (v2.99): Microsoft 365 per klant zonder Graph (zelfde vorm als het licentieoverzicht)
 from . import h_administratie as _HADMX  # noqa: E402
 _HADMX.klant_overzicht = lambda auth, tid, naam: _adm_klant(next((k for k in KLANTEN if k['id'] == tid), {'id': tid, 'name': naam, 'domain': 'klant.test'}), 1)
+
+
+# ---------- v2.101: Signify (nagebootst; statussen lopen vanzelf door naar ondertekend) ----------
+from . import h_signify as _HSG  # noqa: E402
+
+_HSG.OPENEN = False
+_HSG.ELKE = 15
+_SG = {'n': 4100, 'docs': {}}
+_SG_PDF = _b64.b64encode(b'%PDF-1.4 testmodus Signify %%EOF').decode()
+
+
+def _sg_req(op, body, sl=None, timeout=90):
+    time.sleep(0.3)
+    if op == 'filter-documents':
+        return {'status': 'SUCCESS', 'documents': [], 'totalElements': len(_SG['docs'])}
+    if op == 'create-document-with-multiple':
+        _SG['n'] += 1
+        _SG['docs'][_SG['n']] = {'name': body['documentName'], 'files': [f['fileName'] for f in body['files']], 'status': 'DRAFT', 'recipients': []}
+        return {'status': 'SUCCESS', 'documentId': _SG['n']}
+    d = _SG['docs'].get(int(body.get('documentId') or 0)) if 'documentId' in body else None
+    if op == 'set-document-details':
+        if not d:
+            raise ApiFout('Signify: Document not found', 404)
+        d['recipients'] = [{'id': i + 1, 'name': r['name'], 'email': r['email'], 'role': r['role'], 'orderNumber': r.get('orderNumber'),
+                            'status': 'PENDING' if r['role'] == 'SIGNER' and i else ('PENDING_ON_USER' if r['role'] == 'SIGNER' else 'NO_ACTION_REQUIRED')}
+                           for i, r in enumerate(body['recipients'])]
+        d.update(status='SHARED', t=time.time())
+        return {'status': 'SUCCESS', 'documentId': body['documentId'], 'documentStatus': 'SHARED', 'recipients': d['recipients']}
+    if op == 'share-document':
+        d.update(status='SHARED', t=time.time())
+        return {'status': 'SUCCESS', 'documentStatus': 'SHARED'}
+    if op == 'get-documents-status':
+        uit = []
+        for i in body['documentIds']:
+            d = _SG['docs'].get(int(i))
+            if not d:
+                continue
+            if d['status'] == 'SHARED':   # na 20 s tekent de eerste, na 40 s is alles getekend
+                oud = time.time() - d.get('t', time.time())
+                tekenaars = [r for r in d['recipients'] if r['role'] == 'SIGNER']
+                for n, r in enumerate(tekenaars):
+                    if oud > 20 * (n + 1):
+                        r.update(status='FINISHED', actionTime=_sdt.now().strftime('%Y-%m-%dT%H:%M:%S'))
+                    elif oud > 20 * n:
+                        r['status'] = 'PENDING_ON_USER'
+                if all(r['status'] == 'FINISHED' for r in tekenaars):
+                    d['status'] = 'FINISHED'
+            uit.append({'documentId': int(i), 'documentStatus': d['status'], 'documentStatusChangeTime': _sdt.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                        'recipientsStatus': [{'id': r['id'], 'name': r['name'], 'email': r['email'], 'status': r['status'], 'actionTime': r.get('actionTime')} for r in d['recipients']]})
+        return {'status': 'SUCCESS', 'documentsStatus': uit}
+    if op == 'download-document':
+        return {'status': 'SUCCESS', 'documents': [{'fileName': f, 'base64': _SG_PDF} for f in (d or {}).get('files', [])]}
+    if op == 'download-evidence-report':
+        return {'status': 'SUCCESS', 'base64': _SG_PDF}
+    if op == 'recall-document':
+        d['status'] = 'CANCELED'
+        return {'status': 'SUCCESS'}
+    if op == 'delete-document':
+        _SG['docs'].pop(int(body['documentId']), None)
+        return {'status': 'SUCCESS'}
+    raise ApiFout(f'Signify: onbekende operatie {op} (testmodus)')
+
+
+_HSG._req = _sg_req
+_HSG._token = lambda sl, vers=False: 'testtoken'
+_meld_oud_sg = API['meld.lijst']
+API['meld.lijst'] = lambda c, b: (lambda r: {**r, 'items': _HSG.meldingen(c.staat) + r['items']})(_meld_oud_sg(c, b))

@@ -196,6 +196,12 @@ def _darkweb() -> list[dict]:
              'text': f"{', '.join(klanten[:4])}{' en meer' if len(klanten) > 4 else ''} · gebruiker informeren en afhandelen"}]
 
 
+def _signify(staat) -> list[dict]:
+    """Contractdocumenten in Signify: ondertekend, geweigerd of niet verstuurd (alleen sales)."""
+    from .h_signify import meldingen
+    return meldingen(staat)
+
+
 @api('meld.lijst')
 def meld_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
@@ -233,7 +239,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
                  ex.submit(veilig, _toegewezen, at, ik, klaar)]
         items = [x for f in delen for x in f.result()]
     items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik) + veilig(_soc) + veilig(_darkweb)
-    volgorde = {'soc': 0, 'darkweb': 1, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items += veilig(_signify, c.staat)
+    volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)
