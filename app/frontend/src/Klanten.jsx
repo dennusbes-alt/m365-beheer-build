@@ -1,9 +1,13 @@
 // Klantenoverzicht: eerste scherm na inloggen, en (compact) het wisselvenster.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, ShieldPlus, Star, X } from 'lucide-react';
 import { act } from './api.js';
 import { useAtNamen } from './koppelingen.js';
-import { nieuweGdap, onboarding, Ontbrekend } from './GdapNieuw.jsx';
+// GDAP-onderdelen pas laden als ze nodig zijn (houdt het startbestand klein)
+const gdap = () => import('./GdapNieuw.jsx');
+const nieuweGdap = (x) => gdap().then((m) => m.nieuweGdap(x));
+const onboarding = (x) => gdap().then((m) => m.onboarding(x));
+const Ontbrekend = lazy(() => gdap().then((m) => ({ default: m.Ontbrekend })));
 import { Avatar, Btn, Chip, SearchBox, cx, datum } from './ui.jsx';
 
 const FILTERS = [
@@ -188,7 +192,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           <div><b>Bij {klus.fouten.length} klant(en) lukte het niet:</b>{klus.fouten.slice(0, 8).map((f) => <div key={f.name}>{f.name}: {f.error}</div>)}</div>
         </div>
       )}
-      <Ontbrekend gen={gen} />
+      <Suspense fallback={null}><Ontbrekend gen={gen} /></Suspense>
       {inhoud}
     </div>
   );

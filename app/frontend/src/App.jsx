@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, RefreshCw } from 'lucide-react';
+import { Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -7,9 +7,11 @@ import { AppCtx, doorgeven, openBedrijf, openTicket, resetCache, zetTab } from '
 import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
-import { Btn, GroepTabs, Loading, Tabs } from './ui.jsx';
+import { Btn, Loading } from './ui.jsx';
+import { AppLayout, Breadcrumbs, Foutgrens } from './Layout.jsx';
 import Klanten from './Klanten.jsx';
-import { MeekijkBalk } from './Rmm.jsx';
+// Meekijkbalk uitgesteld: Rmm.jsx trekt Datto RMM/EDR-code mee die bij het starten niet nodig is
+const MeekijkBalk = lazy(() => import('./Rmm.jsx').then((m) => ({ default: m.MeekijkBalk })));
 import { InlogMelding } from './InlogMelding.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import { verversen, zetScherm } from './verversen.js';
@@ -561,26 +563,42 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       onOpen={(v, z) => { doorgeven.zoek = z; setView(v); setGen((g) => g + 1); setFase('app'); }} />
   );
 
+  // Zijbalk: menugroepen met alleen de onderdelen waarvoor je rechten hebt (zelfde voorwaarden als de schermen hieronder)
+  const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
+    ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
+    ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
+    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
+    ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
+    ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
+  ];
+  const labelVan = Object.fromEntries(groepen.flatMap(([g, t]) => t.map(([k, l]) => [k, [g, l]])));
+  const naarStart = (k) => { setEerste(k); setFase('klanten'); };
+  const sidebarProps = {
+    groepen, actief: fase === 'app' ? 'technisch' : eerste, onKies: naarStart, naast: (k) => `start:${k}`,
+    onHome: () => naarStart(alleenAdm ? 'declaraties' : justdata ? 'dashboard' : 'technisch'),
+    voet: <><ShieldCheck size={14} style={{ flex: 'none' }} /><span>Bij afsluiten word je automatisch afgemeld.{versie && <><br />Versie {versie}</>}</span></>,
+  };
+  const klantKnop = info ? (
+    <button className="tswitch" onClick={wissel} title="Wissel van klant (Ctrl+K)">
+      <Building2 size={18} style={{ flex: 'none' }} />
+      <span className="tm"><span className="tn">{info.tenant}</span><span className="td">{info.defaultDomain}</span></span>
+      <span className="tb"><ArrowLeftRight size={14} /><kbd>Ctrl K</kbd></span>
+    </button>) : null;
+  const topbarProps = { zoek, midden: fase === 'app' ? klantKnop : null, rechts: bel, user, versie, onAct: () => setActOpen(true), onLogout: afmelden, onRefresh: verversen };
+  const strips = <>{justdata && !alleenAdm && <KlokBalk strip />}{justdata && <Suspense fallback={null}><MeekijkBalk /></Suspense>}</>;
+
   if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
   let inhoud;
   if (fase === 'boot') inhoud = <div className="splash"><Loading text="Starten..." /></div>;
   else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase('klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;
   else if (fase === 'klanten') {
+    const [g, l] = labelVan[eerste] || labelVan.technisch || ['', ''];
     inhoud = (
-      <div className="shell">
-        <Top user={user} info={null} onLogout={afmelden} onHome={() => setEerste('technisch')} zoek={zoek} bel={bel} />
-        {justdata && !alleenAdm && <KlokBalk strip />}{justdata && <MeekijkBalk />}
+      <AppLayout sidebarProps={sidebarProps} topbarProps={topbarProps} strips={strips}>
         <div className="shell-inhoud" style={{ overflow: 'auto' }}>
+          <div className="klanten tabkop breed bc-rij" ref={kopRef}><Breadcrumbs pad={[{ label: g }, { label: l }].filter((x) => x.label)} /></div>
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
-          <div className="klanten tabkop breed" ref={kopRef}>{/* altijd even breed: anders breken de groepen bij Microsoft 365 beheer anders af */}
-            <GroepTabs value={eerste} onChange={setEerste} naast={(k) => `start:${k}`} groepen={alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
-              ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
-              ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
-              ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
-              ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
-              ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
-            ]} />
-          </div>
+          <Foutgrens sleutel={`start:${eerste}:${ververst}`}>
           <Suspense fallback={<Loading text="Openen..." />}>
           {alleenAdm ? (eerste === 'facturatie' ? <Facturatie /> : <Declaraties />)
             : eerste === 'declaraties' && justdata && (administratie || directie) ? <Declaraties />
@@ -604,18 +622,20 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}
                 onTerug={info ? () => setFase('app') : null} user={user} ververst={ververst} onRegelAlles={regelAlles} klus={klus} magOnboarden={justdata && directie} sales={justdata && sales} />}
           </Suspense>
+          </Foutgrens>
         </div>
-      </div>
+      </AppLayout>
     );
   } else {
     const V = VIEWS[view];
+    const mg = MENU.find(([, items]) => items.some(([k]) => k === view));
+    const vl = mg && mg[1].find(([k]) => k === view);
     inhoud = (
-      <div className="shell">
-        <Top user={user} info={info} onSwitch={wissel} onLogout={afmelden} onAct={() => setActOpen(true)} onHome={() => setFase('klanten')} zoek={zoek} bel={bel} />
-        {justdata && !alleenAdm && <KlokBalk strip />}{justdata && <MeekijkBalk />}
+      <AppLayout sidebarProps={sidebarProps} topbarProps={topbarProps} strips={strips}>
         <div className="body">
           <aside className="nav">
-            <button onClick={() => setFase('klanten')} data-naast="start:technisch" title="Ctrl+klik of middenklik: in een nieuw venster"><LayoutGrid size={18} />Klantenoverzicht</button>
+            <div className="nav-klant" title={`${info.tenant} · ${info.defaultDomain || ''}`}><b>{info.tenant}</b><span>{info.defaultDomain}</span></div>
+            <button onClick={() => { setEerste('technisch'); setFase('klanten'); }} data-naast="start:technisch" title="Ctrl+klik of middenklik: in een nieuw venster"><LayoutGrid size={18} />Klantenoverzicht</button>
             {MENU.map(([g, items]) => (
               <div key={g}>
                 <div className="grp">{g}</div>
@@ -624,26 +644,27 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
                 ))}
               </div>
             ))}
-            <div className="ft"><ShieldCheck size={15} style={{ flex: 'none' }} /><span>Bij afsluiten word je automatisch afgemeld.{versie && <><br />Versie {versie}</>}</span></div>
           </aside>
           <main className="main">
             <div className="page">
+              <Breadcrumbs pad={[{ label: 'Klanten' }, { label: 'Microsoft 365 beheer', onClick: () => { setEerste('technisch'); setFase('klanten'); } },
+                { label: info.tenant, onClick: wissel }, ...(mg ? [{ label: mg[0] }] : []), ...(vl ? [{ label: vl[1] }] : [])]} />
               <TicketBalk info={info} />
               {balk}
               {info.exo === false && (
                 <div className="tbanner"><Building2 size={17} />Exchange Online is niet verbonden bij deze klant: aliassen, gedeelde postvakken, distributielijsten en agendarechten werken niet.{info.exoError ? ` (${info.exoError})` : ''}</div>
               )}
-              <Suspense fallback={<Loading />}><V key={view + gen} /></Suspense>
+              <Foutgrens sleutel={`${view}:${gen}`}><Suspense fallback={<Loading />}><V key={view + gen} /></Suspense></Foutgrens>
             </div>
           </main>
         </div>
-        {actOpen && <Activiteit onClose={() => setActOpen(false)} />}
-      </div>
+      </AppLayout>
     );
   }
   return (
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
+      {actOpen && <Activiteit onClose={() => setActOpen(false)} />}
       {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><InlogMelding /></>}
       {justdata && !alleenAdm && (fase === 'klanten' || fase === 'app') && <Suspense fallback={null}><Mark functies={functies} /></Suspense>}
       <Overlays />
@@ -674,36 +695,5 @@ function UpdateBalk({ u, onLater }) {
       <Btn s v="p" icon={Download} onClick={() => installeerUpdate(u, false)}>Nu bijwerken</Btn>
       <Btn s onClick={onLater}>Later</Btn>
     </div>
-  );
-}
-
-function Top({ user, info, onSwitch, onLogout, onAct, onHome, zoek, bel }) {
-  return (
-    <header className={`top${info ? ' metklant' : ''}`}>
-      <div className="logo" onClick={onHome} role={onHome ? 'button' : undefined} title={onHome ? 'Naar het startscherm' : undefined}
-        style={onHome ? { cursor: 'pointer' } : undefined}><img src={logo} alt="Justdata" /></div>
-      <div className="apptitle"><b>Justdata beheer</b><span>Full service ICT beheer</span></div>
-      {zoek}
-      <div className="spacer" />
-      {info && (
-        <button className="tswitch" onClick={onSwitch} title="Wissel van klant (Ctrl+K)">
-          <Building2 size={22} style={{ flex: 'none' }} />
-          <span className="tm">
-            <span className="tl">Je werkt bij</span>
-            <span className="tn" style={{ display: 'block' }}>{info.tenant}</span>
-            <span className="td" style={{ display: 'block' }}>{info.defaultDomain}</span>
-          </span>
-          <span className="tb"><ArrowLeftRight size={15} />Wissel klant <kbd>Ctrl K</kbd></span>
-        </button>
-      )}
-      <div className="spacer" />
-      {bel}
-      {onAct && <button className="topbtn" onClick={onAct} title="Wat heb ik gedaan in deze sessie?"><History size={16} /><span className="lbl">Activiteit</span></button>}
-      {user && (
-        <div className="acct"><b>{user.name}</b>{user.upn}</div>
-      )}
-      <button className="topbtn" onClick={verversen} title="Vernieuwen: alles opnieuw laden, je blijft op dit scherm (Ctrl+R of F5)"><RefreshCw size={16} /><span className="lbl">Vernieuwen</span></button>
-      <button className="topbtn" onClick={onLogout} title="Afmelden"><LogOut size={16} /><span className="lbl">Afmelden</span></button>
-    </header>
   );
 }
