@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap } from 'lucide-react';
+import { Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, LogOut, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, RefreshCw } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -12,6 +12,7 @@ import Klanten from './Klanten.jsx';
 import { MeekijkBalk } from './Rmm.jsx';
 import { InlogMelding } from './InlogMelding.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
+import { verversen, zetScherm } from './verversen.js';
 import Dashboard from './Dashboard.jsx';
 import ActiefTicket from './ActiefTicket.jsx';
 import SnelTicketKnop from './SnelTicket.jsx';
@@ -243,6 +244,9 @@ export default function App() {
   const [update, setUpdate] = useState(null);
   const [ververst, setVerversen] = useState(false);
 
+  useEffect(() => {   // verversen (Ctrl+R / F5): terug naar dit scherm
+    zetScherm(fase === 'app' && info?.tenantId ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '');
+  }, [fase, info, view, eerste]);
   const wachtM365 = useRef(null);   // tweede venster op een Microsoft 365-scherm: openen zodra het klantenoverzicht er is
   const [m365Gen, setM365Gen] = useState(0);
   useEffect(() => {
@@ -698,6 +702,7 @@ function Top({ user, info, onSwitch, onLogout, onAct, onHome, zoek, bel }) {
       {user && (
         <div className="acct"><b>{user.name}</b>{user.upn}</div>
       )}
+      <button className="topbtn" onClick={verversen} title="Vernieuwen: alles opnieuw laden, je blijft op dit scherm (Ctrl+R of F5)"><RefreshCw size={16} /><span className="lbl">Vernieuwen</span></button>
       <button className="topbtn" onClick={onLogout} title="Afmelden"><LogOut size={16} /><span className="lbl">Afmelden</span></button>
     </header>
   );

@@ -141,6 +141,12 @@ class App:
         if naam not in ('sd.status', 'pr.status', 'sa.status') and (naam in LEES or naam in DIRECT or _LEESACHTIG.search(naam)):
             return
         nu = time.time()
+        from .vers import TICKET_WIJZIGINGEN, tickets_gewijzigd
+        if naam in TICKET_WIJZIGINGEN:   # ticketlijsten in de modules ook direct actueel (v2.103.8)
+            tickets_gewijzigd()
+            with self._snel_lock:
+                for d in ('sd.', 'dash.', 'kd.', 'meld.'):
+                    self._gewijzigd[d] = nu
         for voor, doel in RAAKT.items():
             if naam.startswith(voor):
                 with self._snel_lock:

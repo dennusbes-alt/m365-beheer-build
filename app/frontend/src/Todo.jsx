@@ -2,7 +2,7 @@
 // Aanmaken stuurt de ontvanger een e-mail met een knop 'Afgehandeld' (zonder inloggen) en boekt de tijd intern onder Justdata.
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
-import { act, api, lees, rust } from './api.js';
+import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 
@@ -145,6 +145,7 @@ export default function Todos() {
   const [d, setD] = useState(null);
   const laad = () => lees('sd.todo.lijst', {}, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); const t = setInterval(() => { if (rust(1) === 1) laad(); }, 60000); return () => clearInterval(t); }, []);
+  useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="To-do's ophalen uit Autotask..." />;
   return (
     <>

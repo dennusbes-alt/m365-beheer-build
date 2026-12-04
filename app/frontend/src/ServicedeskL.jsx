@@ -2,7 +2,7 @@
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState, Fragment } from 'react';
 import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, RefreshCw, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X } from 'lucide-react';
-import { act, api, lees, rust } from './api.js';
+import { act, api, lees, opWijziging, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
@@ -54,6 +54,7 @@ export function Queue({ level, rol, me, onAfronden }) {
     api('sd.statussen', {}, { quiet: true }).then(setPl).catch(() => {});
     return () => clearTimeout(timer.current);
   }, [level]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => opWijziging(() => laad(true)), [level]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sortering, setSortering] = useSortering(`queue-${level}`, 'aandacht');
   if (!d) return <Loading text={level === 'l1' ? 'Servicedeskqueue ophalen...' : 'Escalaties ophalen...'} />;
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;

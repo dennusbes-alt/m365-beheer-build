@@ -5,7 +5,7 @@ import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpFromLine, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
-import { act, api, lees as leesDirect } from './api.js';
+import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
@@ -661,6 +661,7 @@ function MijnTickets({ itglue, ai }) {
   const [focus, setFocus] = useState(() => { const x = doorgeven.ticket; doorgeven.ticket = null; return x || null; });
   const laad = (fresh) => { setFout(''); leesDirect('sd.mijn', { fresh: !!fresh }, (x) => setD(x)).catch((e) => { setFout(e.message); setD({ tickets: [] }); }); };
   useEffect(() => { laad(false); }, []);
+  useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text={itglue ? 'Je open tickets ophalen en oplossingen zoeken in IT Glue...' : 'Je open tickets ophalen...'} />;
   const met = d.tickets.filter((t) => (t.knowledge || []).length).length;
   // Per klant: hoeveel van jouw open tickets van welke klant zijn (klik = filteren)

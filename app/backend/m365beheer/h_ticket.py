@@ -369,5 +369,6 @@ def contact_mail(c: Ctx, b: dict) -> dict:
     at = A._at()
     t = _ticket(at, b['id'])
     uit = _contact_informeren(c, at, t, A._ik(at), bericht, A._instellingen())
-    c.L(f"{uit[0].upper() + uit[1:]}: {' '.join(bericht.split())[:200]}")
+    from .h_ticketlog import _kort
+    c.L(f"{uit[0].upper() + uit[1:]}: {_kort(bericht, 220)}")   # volledige tekst staat in de notitie 'E-mail aan ...'
     return {'done': uit}

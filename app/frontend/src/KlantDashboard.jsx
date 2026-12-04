@@ -3,7 +3,7 @@
 // (buiten de SLA, apart), per onderdeel, en het blokurencontract (ingekocht, gebruikt, beschikbaar). Inrichten: Instellingen.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, RefreshCw, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
-import { act, api, rust } from './api.js';
+import { act, api, opWijziging, rust } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
@@ -43,6 +43,7 @@ function KlantDashboard({ id }) {
   };
   useEffect(() => { laad(false); const t = setInterval(() => { if (rust(1) === 1) laad(false); }, 120000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => opWijziging(() => laad(false)), []);   // backend markeert het als verouderd: werkt op de achtergrond bij // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState('');
   const vul = useVulHoogte();
   if (!d) return <Loading text="Dashboard ophalen uit Autotask..." />;

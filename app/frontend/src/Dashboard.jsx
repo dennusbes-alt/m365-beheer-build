@@ -2,7 +2,7 @@
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
-import { act, api, rust } from './api.js';
+import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
@@ -71,6 +71,7 @@ export default function Dashboard() {
   };
   useEffect(() => { laad(false); const t = setInterval(() => { if (rust(1) === 1) laad(false); }, 90000); return () => { clearInterval(t); clearTimeout(volgende.current); }; }, []);
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []);
+  useEffect(() => opWijziging(() => laad(false)), []);   // backend markeert het als verouderd: werkt op de achtergrond bij // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Jouw dag ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   if (d.configured === false) return <div className="klanten breed"><Msg kind={d.problem ? 'warn' : 'info'}>{d.problem || 'Autotask is nog niet gekoppeld; daarna staat hier alles wat jij moet opvolgen.'}</Msg></div>;

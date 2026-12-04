@@ -280,8 +280,15 @@ def _ids(b: dict, sleutel: str = 'id') -> list:
 
 
 def _kort(t, n: int = 300) -> str:
+    """Op één regel en ingekort op een zinseinde (anders een heel woord), nooit midden in een woord (v2.103.8)."""
     t = ' '.join(str(t or '').split())
-    return t if len(t) <= n else t[:n - 1] + '…'
+    if len(t) <= n:
+        return t
+    stuk = t[:n]
+    zin = max(stuk.rfind('. '), stuk.rfind('! '), stuk.rfind('? '), stuk.rfind('.) '))
+    if zin >= n * 0.4:
+        return stuk[:zin + 1] + ' (...)'
+    return stuk.rsplit(' ', 1)[0].rstrip(',;:-') + ' ...'
 
 
 def _log(regels: list[str]) -> str:

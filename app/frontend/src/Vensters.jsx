@@ -6,6 +6,7 @@ import { actiefSleutel, klokActie, klokBijSluiten } from './Klok.jsx';
 import { ask } from './overlays.jsx';
 import { SquareTerminal, AppWindow, BriefcaseBusiness, Building2, Copy, Maximize2, Minus, PanelLeft, PanelRight, Ticket, X } from 'lucide-react';
 import { Loading } from './ui.jsx';
+import { zetVenster } from './verversen.js';
 
 const TicketVenster = lazy(() => import('./TicketVenster.jsx'));
 const TaakVenster = lazy(() => import('./TaakVenster.jsx'));
@@ -138,9 +139,13 @@ export function TicketVensterHost() {
     return () => { window.removeEventListener('jd-console', opConsole); window.removeEventListener('jd-ticket', opTicket); window.removeEventListener('jd-taak', opTaak); window.removeEventListener('jd-bedrijf', opBedrijf);
       ['jd-m365-nieuw', 'jd-m365-open', 'jd-start'].forEach((n) => window.removeEventListener(n, weg)); window.removeEventListener('jd-venster-min', min); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // voor verversen (Ctrl+R / F5): dit venster na het herladen weer openen
+    const a = lijst.find((v) => v.key === actief && v.stand !== 'min' && v.soort !== 'console');
+    zetVenster(a ? { soort: a.soort, id: a.id, taskId: a.taskId, projectId: a.projectId } : null);
+  }, [lijst, actief]);
   useEffect(() => {
     if (!actief) return undefined;
-    const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) minimaliseer(actief); };
+    const esc =(e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) minimaliseer(actief); };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [actief]); // eslint-disable-line react-hooks/exhaustive-deps
