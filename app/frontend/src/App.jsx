@@ -31,6 +31,7 @@ const START_IMPORTS = {
 const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties] =
   ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
+const Mark = lazy(() => import('./Mark.jsx'));   // AI companion (v2.100), pas geladen na het inloggen
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
   const doe = () => { Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf(); };
   if (window.requestIdleCallback) window.requestIdleCallback(doe, { timeout: 4000 }); else setTimeout(doe, 2500);
@@ -536,6 +537,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
     const start = f.v.startsWith('start:') ? f.v.slice(6) : null;
+    if (f.v === 'mark') return { key: i, label: f.l, keywords: f.k, icon: LayoutGrid, sub: f.h, run: () => window.dispatchEvent(new CustomEvent('jd-mark', { detail: { on: true } })) };
     const open = () => {
       if (f.t) zetTab(start || f.v, f.t);
       if (f.d) zetTab(f.v === 'apparaten' ? 'dev-detail' : 'users-detail', f.d);
@@ -638,6 +640,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     <AppCtx.Provider value={{ info, user, setView, kies, herlaadInfo }}>
       {inhoud}
       {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><InlogMelding /></>}
+      {justdata && !alleenAdm && (fase === 'klanten' || fase === 'app') && <Suspense fallback={null}><Mark functies={functies} /></Suspense>}
       <Overlays />
     </AppCtx.Provider>
   );

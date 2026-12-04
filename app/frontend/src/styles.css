@@ -2068,3 +2068,55 @@ select option { color: var(--tx); font-weight: 400; background: #fff }
 .rp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 6px 24px }
 .rp-plannen td { vertical-align: top }
 .rp-plannen tr.rustig td { opacity: .6 }
+
+/* Mark, de AI companion (v2.100): rond gezichtje rechtsonder, paneel erboven; toasts en meldingen schuiven omhoog */
+.met-mark .toasts { bottom: 86px }
+.met-mark .terug-tk { right: 86px }
+.met-mark .inlogmeld { bottom: 92px }
+.mark-dicht { position: fixed; right: 18px; bottom: 18px; z-index: 72; display: flex; align-items: flex-end; gap: 10px; pointer-events: none }
+.mark-bol { pointer-events: auto; width: 58px; height: 58px; border-radius: 50%; border: 3px solid #fff; padding: 0; background: #1b7ea9; cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 40, 70, .28); overflow: hidden; display: flex; align-items: center; justify-content: center; transition: transform .15s ease, box-shadow .15s ease; opacity: .92 }
+.mark-bol:hover { transform: translateY(-2px) scale(1.06); box-shadow: 0 10px 26px rgba(0, 40, 70, .34); opacity: 1 }
+.mark-gezicht { border-radius: 50%; object-fit: cover; display: block; flex: none }
+.mark-groet { pointer-events: auto; position: relative; max-width: 260px; background: #fff; color: var(--sl); border-radius: 14px 14px 4px 14px; padding: 10px 26px 10px 12px;
+  font-size: 13px; line-height: 1.4; box-shadow: 0 8px 26px rgba(0, 40, 70, .22); cursor: pointer; animation: mark-in .25s ease-out; margin-bottom: 8px }
+.mark-groet b { color: var(--navy); display: block; margin-bottom: 2px }
+.mark-groet button { position: absolute; top: 4px; right: 6px; border: 0; background: none; color: #8a97a6; font-size: 17px; cursor: pointer; line-height: 1 }
+.mark-paneel { position: fixed; right: 18px; bottom: 18px; z-index: 72; width: min(390px, calc(100vw - 36px)); height: min(560px, calc(100vh - 110px));
+  background: #fff; border-radius: 16px; box-shadow: 0 14px 44px rgba(0, 30, 60, .3); display: flex; flex-direction: column; overflow: hidden; animation: mark-in .2s ease-out }
+.mark-kop { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; background: linear-gradient(100deg, #003f6b, #1b7ea9); color: #fff }
+.mark-kop .mark-gezicht { border: 2px solid #fff }
+.mark-naam { flex: 1; display: flex; flex-direction: column; line-height: 1.15 }
+.mark-naam b { font-size: 15px }
+.mark-naam span { font-size: 12px; opacity: .8 }
+.mark-knop { border: 0; background: rgba(255, 255, 255, .14); color: #fff; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center }
+.mark-knop:hover { background: rgba(255, 255, 255, .28) }
+.mark-lijst { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; background: #f4f7fa }
+.mark-msg { max-width: 90%; padding: 9px 12px; border-radius: 13px; font-size: 13.5px; line-height: 1.45; white-space: pre-wrap }
+.mark-msg.m { align-self: flex-start; background: #fff; color: var(--sl); border-bottom-left-radius: 4px; box-shadow: 0 1px 3px rgba(0, 40, 70, .08) }
+.mark-msg.u { align-self: flex-end; background: var(--navy); color: #fff; border-bottom-right-radius: 4px }
+.mark-msg.fout { border-left: 3px solid #e0a800 }
+.mark-msg ol { margin: 6px 0 0 18px; padding: 0; white-space: normal }
+.mark-msg li { margin: 2px 0 }
+.mark-ga { display: grid; gap: 6px; margin-top: 8px }
+.mark-ga button { display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid #cfe6f3; background: #eef8fd; color: var(--navy); border-radius: 10px; padding: 7px 10px; cursor: pointer; font: inherit }
+.mark-ga button:hover { background: #dff1fb; border-color: var(--cy) }
+.mark-ga span { flex: 1; display: flex; flex-direction: column }
+.mark-ga small { color: #5d6b7a; font-size: 12px }
+.mark-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; white-space: normal }
+.mark-chips button { border: 1px solid #d6dee6; background: #fff; color: var(--sl); border-radius: 99px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer }
+.mark-chips button:hover { border-color: var(--cy); color: var(--navy) }
+.mark-denkt { display: flex; align-items: center; gap: 6px; color: #5d6b7a }
+.mark-puntjes { display: inline-flex; gap: 3px; margin-left: 2px }
+.mark-puntjes i { width: 5px; height: 5px; border-radius: 50%; background: var(--cy); animation: mark-punt 1s infinite ease-in-out }
+.mark-puntjes i:nth-child(2) { animation-delay: .15s }
+.mark-puntjes i:nth-child(3) { animation-delay: .3s }
+.mark-invoer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #e3e9ef; background: #fff }
+.mark-invoer textarea { flex: 1; resize: none; border: 1px solid #d6dee6; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13.5px; max-height: 110px; min-height: 38px }
+.mark-invoer textarea:focus { outline: none; border-color: var(--cy) }
+.mark-invoer button { border: 0; background: var(--cy); color: #fff; width: 40px; border-radius: 10px; cursor: pointer; display: flex; align-items: center; justify-content: center }
+.mark-invoer button:disabled { opacity: .4; cursor: default }
+@keyframes mark-in { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: none } }
+@keyframes mark-punt { 0%, 80%, 100% { opacity: .3; transform: scale(.8) } 40% { opacity: 1; transform: scale(1.1) } }
+@media print { .mark-dicht, .mark-paneel { display: none } }
+

@@ -1616,6 +1616,7 @@ from . import h_advies as _HADV
 _ADV = {'key': ''}
 _HADV._sleutel = lambda: _ADV['key'] or None
 _HADV.beschikbaar = lambda: bool(_ADV['key'])
+_HADV.beschikbaar_snel = lambda: (bool(_ADV['key']), False)
 API['adv.keys.set'] = lambda c, b: (_ADV.update(key='sk-ant-test'), c.L('AI-advies gekoppeld (testmodus).'), {})[2]
 API['adv.keys.delete'] = lambda c, b: (_ADV.update(key=''), {})[1]
 _HADV.learn = lambda onderwerp, n=4, extra='': [
@@ -1625,8 +1626,20 @@ _HADV.learn = lambda onderwerp, n=4, extra='': [
      'description': 'Stappen om problemen met Outlook op te sporen en op te lossen.', 'products': ['Outlook']}][:n] if onderwerp else []
 
 
-def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000):
+def _adv_vraag(prompt, schema, effort='medium', max_tokens=8000, systeem=None):
     time.sleep(1.2)
+    if 'vervolg' in schema.get('properties', {}):   # Mark (v2.100): antwoord met functies uit de meegegeven lijst
+        fn = {r.split(' | ')[1]: int(r.split(' | ')[0]) for r in prompt.split('\n') if r[:1].isdigit() and r.count(' | ') == 3}
+        vraag = prompt.rsplit('Vraag van de medewerker:\n', 1)[-1].lower()
+        if 'wachtwoord' in vraag:
+            kies = [('Wachtwoord resetten', 'Kies de gebruiker en klik op Wachtwoord.')]
+            return {'antwoord': 'Wachtwoord vergeten? Gebeurt de besten. Dat regel je in Microsoft 365 beheer bij de klant, in een halve minuut.',
+                    'stappen': ['Kies de klant (Ctrl+K).', 'Open Gebruikers en kies de medewerker.', 'Klik op Wachtwoord en kies of het bij de volgende aanmelding gewijzigd moet worden.'],
+                    'functies': [{'nr': fn[l], 'waarom': w} for l, w in kies if l in fn], 'vervolg': ['Hoe zet ik MFA opnieuw?', 'Kan ik alle sessies afmelden?']}
+        kies = [('Nieuwe medewerker aanmaken', 'Account, licentie en groepen in een keer.')]
+        return {'antwoord': 'Goeie vraag! Een nieuwe medewerker maak je aan bij de klant in Microsoft 365 beheer. Ik loop het even met je door.',
+                'stappen': ['Kies de klant (Ctrl+K).', 'Ga naar Gebruikers > Nieuwe medewerker.', 'Vul naam en e-mailadres in, kies de licentie en eventueel een collega als voorbeeld.'],
+                'functies': [{'nr': fn[l], 'waarom': w} for l, w in kies if l in fn], 'vervolg': ['Hoe vraag ik een licentie aan?', 'Wat doet de afvinklijst?']}
     if 'tickets' in schema.get('properties', {}):
         ids = [int(r.split(' | ')[0]) for r in prompt.split('\n') if r[:1].isdigit() and ' | ' in r]
         return {'tickets': [{'id': i, 'eersteLijn': i in (5, 7), 'reden': 'Standaardvraag, bekende oplossing.' if i in (5, 7) else 'Vraagt specialistische kennis.',

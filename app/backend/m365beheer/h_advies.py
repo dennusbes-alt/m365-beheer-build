@@ -236,13 +236,13 @@ def _uitleg(e) -> str:
     return f'AI-advies mislukt ({getattr(e, "status_code", "?")}): {ms[:200]}'
 
 
-def _vraag(prompt: str, schema: dict, effort: str = 'medium', max_tokens: int = 8000) -> dict:
-    """Eén vraag aan Claude met een gegarandeerd JSON-antwoord (structured output)."""
+def _vraag(prompt: str, schema: dict, effort: str = 'medium', max_tokens: int = 8000, systeem: str | None = None) -> dict:
+    """Eén vraag aan Claude met een gegarandeerd JSON-antwoord (structured output). systeem = eigen rol (bijv. Mark), anders de servicedeskcollega."""
     import anthropic
     client = _client()
     try:
         r = client.beta.messages.create(
-            model=MODEL, max_tokens=max_tokens, system=SYSTEEM,
+            model=MODEL, max_tokens=max_tokens, system=systeem or SYSTEEM,
             betas=['server-side-fallback-2026-07-01'], fallbacks='default',
             output_config={'effort': effort, 'format': {'type': 'json_schema', 'schema': schema}},
             messages=[{'role': 'user', 'content': prompt}])

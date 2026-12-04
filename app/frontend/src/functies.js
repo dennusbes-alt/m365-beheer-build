@@ -139,6 +139,7 @@ export const FUNCTIES = [
   { l: 'Apparaat naar andere klant / uit RMM halen', v: 'start:servicedesk', t: 'apparaten', k: 'verplaatsen site andere klant verwijderen uit rmm opruimen datto', h: 'Apparaten aanvinken' },
   { l: 'E-mail en agenda inrichten (Mail.Send)', v: 'start:instellingen', k: 'mail e-mail agenda inrichten mail.send calendars opzetten_app toestemming', h: 'Instellingen > E-mail > Nu inrichten' },
   { l: 'Klantdashboard (organisatie met onderdelen, blokuren)', v: 'start:servicedesk', t: 'klant', k: 'klantdashboard dashboard scholen koepel organisatie blokuren uren ingekocht gebruikt beschikbaar langlopend sla', h: 'Servicedesk > Klantdashboard' },
+  { l: 'Mark (AI companion) openen of weer aanzetten', v: 'mark', k: 'mark ai companion assistent hulp helpen vraag chat claude aanzetten uitzetten collega', h: 'Je AI-collega rechtsonder: vraag wat je wilt doen' },
   { l: 'Klantenoverzicht', v: 'start:technisch', k: 'klanten overzicht gdap toegang regelen klant kiezen', h: '' },
 ];
 
@@ -146,12 +147,13 @@ export const FUNCTIES = [
 // Voor het AI-advies bij een ticket: welke functies de app heeft (nummer | wat | waar), zodat de AI kan zeggen waar je het in de app doet.
 const START_NAAM = { servicedesk: 'Servicedesk', instellingen: 'Instellingen', management: 'Management', voorraad: 'Voorraad', sales: 'Sales', facturatie: 'Facturatie',
   backup: 'Back-up', dmarc: 'E-mailbeveiliging', documentatie: 'Documentatie', bedrijven: 'Bedrijven', projecten: 'Projecten', edr: 'Datto EDR', siem: 'Kaseya SIEM', darkweb: 'Dark Web ID', bullphish: 'BullPhish ID' };
-export const functiesVoorAi = () => FUNCTIES.map((f, nr) => ({ nr, l: f.l, w: f.v.startsWith('start:') ? (START_NAAM[f.v.slice(6)] || f.v.slice(6)) : 'Microsoft 365 van de klant' }));
+export const functiesVoorAi = () => FUNCTIES.map((f, nr) => ({ nr, l: f.l, w: f.v === 'mark' ? 'Rechtsonder' : f.v.startsWith('start:') ? (START_NAAM[f.v.slice(6)] || f.v.slice(6)) : 'Microsoft 365 van de klant' }));
 
 // Een functie openen vanuit een ticket: Microsoft 365-functies bij de klant van het ticket, andere op het startscherm (met tabblad)
 export function openFunctie(nr, t, zetTab, naarM365) {
   const f = FUNCTIES[nr];
   if (!f) return false;
+  if (f.v === 'mark') { window.dispatchEvent(new CustomEvent('jd-mark', { detail: { on: true } })); return true; }
   if (f.v.startsWith('start:')) {
     const s = f.v.slice(6);
     if (f.t) zetTab(s, f.t);
