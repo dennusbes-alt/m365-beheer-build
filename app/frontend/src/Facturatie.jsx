@@ -162,12 +162,12 @@ export default function Facturatie() {
             <Btn s v="p" icon={CheckCircle2} onClick={() => goedkeuren(gekozenKlanten.filter((k) => !goed(k)).length ? gekozenKlanten.filter((k) => !goed(k)) : gekozenKlanten)}>Goedkeuren</Btn>
             <Btn s icon={Undo2} onClick={() => goedkeuren(gekozenKlanten.filter((k) => k.approved), true)} disabled={!gekozenKlanten.some((k) => k.approved)}>Goedkeuring intrekken</Btn>
             <Btn s icon={Receipt} onClick={() => verwerktBulk(gekozenKlanten)} disabled={!gekozenKlanten.some(goed)}>Verwerkt in Exact</Btn>
-            <Btn s icon={X} onClick={() => setKSel([])}>Wissen</Btn></div>)}
+            <Btn s icon={X} onClick={() => setKSel([])}>Selectie opheffen</Btn></div>)}
         {lSel.length > 0 && (
           <div className="sdq-bulk"><b>{lSel.length} regel(s) · {eur(somRegels)}</b>
             <Btn s icon={Ban} onClick={() => nul(gekozenRegels)} title="Niet factureren: in Autotask niet-factureerbaar, bedrag € 0">Niet factureren (€ 0)</Btn>
             <Btn s v="d" icon={ThumbsDown} onClick={() => afkeuren(gekozenRegels)} title="Inhoud onduidelijk of klopt niet: terug naar de medewerker met de reden">Afkeuren</Btn>
-            <Btn s icon={X} onClick={() => setLSel([])}>Wissen</Btn></div>)}
+            <Btn s icon={X} onClick={() => setLSel([])}>Selectie opheffen</Btn></div>)}
         <table style={{ width: '100%' }}>
           <thead><tr><th style={{ width: 26 }}><AllesVink ids={lijst.map((k) => k.id)} value={kSel} onChange={setKSel} label="" style={{ margin: 0 }} /></th><th style={{ width: 22 }} /><th>Klant</th><th style={{ textAlign: 'right' }}>Uren</th><th style={{ textAlign: 'right' }}>Excl. btw</th>
             <th style={{ textAlign: 'right' }}>Totaal factuur</th><th>Status</th><th style={{ textAlign: 'right' }}>Acties</th></tr></thead>
@@ -225,7 +225,7 @@ export default function Facturatie() {
         <div className="mg-kaart">
           <h3><span><ThumbsDown size={17} />Afgekeurd, wacht op de medewerker ({d.rejected.length})</span></h3>
           <div className="hint" style={{ marginTop: 0 }}>Staan niet op de factuur. Past de medewerker tijd of omschrijving aan, dan komen ze vanzelf terug in de lijst hierboven.</div>
-          {aSel.length > 0 && <div className="sdq-bulk"><b>{aSel.length} gekozen</b><Btn s icon={Undo2} onClick={() => afkeurTerug(aSel)}>Afkeuren intrekken</Btn><Btn s icon={X} onClick={() => setASel([])}>Wissen</Btn></div>}
+          {aSel.length > 0 && <div className="sdq-bulk"><b>{aSel.length} gekozen</b><Btn s icon={Undo2} onClick={() => afkeurTerug(aSel)}>Afkeuren intrekken</Btn><Btn s icon={X} onClick={() => setASel([])}>Selectie opheffen</Btn></div>}
           <table style={{ width: '100%' }}>
             <thead><tr><th style={{ width: 26 }}><AllesVink ids={d.rejected.map((a) => a.id)} value={aSel} onChange={setASel} label="" style={{ margin: 0 }} /></th><th>Datum</th><th>Klant</th><th>Ticket</th><th>Medewerker</th><th style={{ textAlign: 'right' }}>Uren</th><th>Reden</th><th /></tr></thead>
             <tbody>{d.rejected.map((a) => (

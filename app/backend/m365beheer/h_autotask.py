@@ -307,19 +307,73 @@ def _ik(at: Autotask) -> dict:
         return _AT['me']
     if not mail:
         raise ApiFout('Niet aangemeld.')
+    naam = str(getattr(a, 'naam', '') or '')
     gekoppeld = _medewerkers().get(mail)
     if gekoppeld:
         r = [at.req('GET', f"Resources/{gekoppeld['id']}").get('item') or {}]
     else:
         r = at.query('Resources', [{'op': 'eq', 'field': 'email', 'value': mail}], ['id', 'firstName', 'lastName', 'email', 'isActive'], 5)
+    vast_rol = (gekoppeld or {}).get('roleId')
     if not r or not r[0].get('id'):
-        raise ApiFout(f'Er is geen Autotask-medewerker gekoppeld aan {mail}. Koppel je login op het startscherm > Autotask > Medewerkers.')
+        # Geen eigen resource: een gedeelde servicedesk-resource met een rol op naam van deze medewerker (rolnaam = naam/voornaam)
+        m = rol_op_naam(at, naam) if naam else None
+        if not m:
+            raise ApiFout(f'Er is geen Autotask-medewerker gekoppeld aan {mail}. Koppel je login op het startscherm > Autotask > Medewerkers, '
+                          'of geef de gedeelde servicedeskmedewerker in Autotask een rol met jouw naam.')
+        r, vast_rol = [at.req('GET', f"Resources/{m['id']}").get('item') or {'id': m['id']}], m['roleId']
     res = r[0]
     rollen = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'resourceID', 'value': res['id']}, {'op': 'eq', 'field': 'isActive', 'value': True}],
                       None, 50)
-    rol = next((x['roleID'] for x in rollen if x.get('isDefault')), rollen[0]['roleID'] if rollen else None)
-    _AT['me'] = {'mail': mail, 'id': res['id'], 'name': f"{res.get('firstName', '')} {res.get('lastName', '')}".strip(), 'role': rol, 't': time.time()}
+    gedeeld = len(rollen) > 1
+    if gedeeld and not vast_rol and naam:   # gekoppeld aan de gedeelde resource zonder rol: de rol met jouw naam
+        m = rol_op_naam(at, naam, res['id'])
+        vast_rol = m['roleId'] if m else None
+    rol = vast_rol or next((x['roleID'] for x in rollen if x.get('isDefault')), rollen[0]['roleID'] if rollen else None)
+    gedeeld = bool(gedeeld and vast_rol)   # alleen met een eigen rol op de gedeelde resource: 'mijn' = resource + rol
+    resnaam = f"{res.get('firstName', '')} {res.get('lastName', '')}".strip()
+    _AT['me'] = {'mail': mail, 'id': res['id'], 'name': (naam.split('|')[0].strip() or resnaam) if gedeeld else resnaam, 'role': rol,
+                 'shared': gedeeld, 'key': f"{res['id']}:{rol}" if gedeeld else str(res['id']), 't': time.time()}
+    if gedeeld:
+        log.info('Autotask: %s werkt als gedeelde servicedeskmedewerker met eigen rol %s', mail, rol)
     return _AT['me']
+
+
+def _woorden_naam(t: str) -> list[str]:
+    t = re.split(r'[|(]', str(t or ''))[0]
+    return [w for w in re.findall(r'[a-zà-ÿ]+', t.lower()) if len(w) > 1]
+
+
+def rol_op_naam(at, naam: str, rid: int | None = None) -> dict | None:
+    """Rol op een gedeelde servicedesk-resource (meerdere rollen) waarvan de naam bij deze medewerker hoort: volledige naam, anders
+    alle woorden van de rolnaam in de naam (bijv. rol 'Sam' bij 'Sam de Boer'). Alleen bij één duidelijke treffer."""
+    w = _woorden_naam(naam)
+    if not w:
+        return None
+    kand = [m for m in medewerkers(at) if m.get('shared') and (rid is None or m['id'] == int(rid))]
+    exact, deels = [], []
+    for m in kand:
+        rw = _woorden_naam(m.get('roleName') or '')
+        if not rw:
+            continue
+        if rw == w:
+            exact.append(m)
+        elif all(x in w for x in rw) and rw[0] == w[0]:
+            deels.append(m)
+    keuze = exact or deels
+    return keuze[0] if len({(m['id'], m['roleId']) for m in keuze}) == 1 else None
+
+
+def mijn_filter(ik: dict, rol_veld: str = 'assignedResourceRoleID', res_veld: str = 'assignedResourceID') -> list[dict]:
+    """Filter voor 'van mij': resource, en bij een gedeelde servicedesk-resource ook de eigen rol."""
+    f = [{'op': 'eq', 'field': res_veld, 'value': ik['id']}]
+    if ik.get('shared') and ik.get('role'):
+        f.append({'op': 'eq', 'field': rol_veld, 'value': ik['role']})
+    return f
+
+
+def tijd_filter(ik: dict) -> list[dict]:
+    """Filter voor mijn tijdregels (TimeEntries)."""
+    return mijn_filter(ik, 'roleID', 'resourceID')
 
 
 # ---------------------------------------------------------------- rollen
@@ -399,7 +453,10 @@ def medewerkers(at) -> list[dict]:
         rr = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['resourceID', 'roleID', 'isDefault'], 3000)
     except ApiFout:
         rr = []
-    rollen = {x['id']: x.get('name') or '' for x in _in(at, 'Roles', {x.get('roleID') for x in rr}, ['id', 'name'])}
+    rl = _in(at, 'Roles', {x.get('roleID') for x in rr}, ['id', 'name', 'isActive'])
+    rollen = {x['id']: x.get('name') or '' for x in rl}
+    uit_rol = {x['id'] for x in rl if x.get('isActive') is False}   # inactieve rol (bijv. oud-collega op de gedeelde resource)
+    rr = [x for x in rr if x.get('roleID') not in uit_rol]
     uit = []
     for r in sorted(res, key=lambda x: f"{x.get('firstName') or ''} {x.get('lastName') or ''}".lower()):
         naam = f"{r.get('firstName') or ''} {r.get('lastName') or ''}".strip()
@@ -407,7 +464,7 @@ def medewerkers(at) -> list[dict]:
         if len(eigen) > 1:
             for x in sorted(eigen, key=lambda x: rollen.get(x.get('roleID'), '')):
                 uit.append({'key': f"{r['id']}:{x['roleID']}", 'id': r['id'], 'roleId': x['roleID'], 'name': f"{naam} ({rollen.get(x['roleID'], 'rol').strip()})",
-                            'email': (r.get('email') or '').lower(), 'shared': True})
+                            'roleName': rollen.get(x['roleID'], '').strip(), 'email': (r.get('email') or '').lower(), 'shared': True})
         else:
             uit.append({'key': str(r['id']), 'id': r['id'], 'roleId': eigen[0]['roleID'] if eigen else None, 'name': naam, 'email': (r.get('email') or '').lower(), 'shared': False})
     _MW[id(at)] = (time.time(), uit)
@@ -428,6 +485,9 @@ def wijs_ticket_toe(at, tid: int, rid: int, extra: dict | None = None, rol=None)
     """Ticket toewijzen (met eventuele andere wijzigingen) met een geldige rol voor de queue van het ticket. rol = gekozen rol
     (bijv. de rol van een collega op een gedeelde servicedesk-resource); die gaat voor."""
     body = {'id': int(tid), 'assignedResourceID': int(rid), **(extra or {})}
+    ik = _AT.get('me') or {}
+    if not rol and ik.get('shared') and ik.get('id') == int(rid):   # zelf oppakken op een gedeelde servicedesk-resource: met je eigen rol
+        rol = ik.get('role')
 
     def doe(rol):
         return at.req('PATCH', 'Tickets', {**body, 'assignedResourceroleID': rol})
@@ -1630,7 +1690,7 @@ def at_medewerkers(c: Ctx, b: dict) -> dict:
     eis_autotask(c)
     _zet_auth(c)
     at = _at()
-    return {'resources': echte_resources(at), 'mapping': _medewerkers()}
+    return {'resources': medewerkers(at), 'mapping': _medewerkers()}
 
 
 @api('at.medewerker.set')
@@ -1645,6 +1705,8 @@ def at_medewerker_set(c: Ctx, b: dict) -> dict:
         alle.pop(mail, None)
     else:
         alle[mail] = {'id': int(b['resourceId']), 'name': str(b.get('name') or '')}
+        if b.get('roleId'):
+            alle[mail]['roleId'] = int(b['roleId'])   # gedeelde servicedesk-resource: eigen rol
     GEDEELD.schrijf_raw('autotask-medewerkers', json.dumps(alle))
     _AT.pop('me', None)
     c.L(f"{mail} boekt voortaan als {b.get('name')} in Autotask." if b.get('resourceId') is not None else f'Koppeling van {mail} verwijderd.')

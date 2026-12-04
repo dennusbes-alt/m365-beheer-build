@@ -543,27 +543,27 @@ function Medewerkers() {
   // Voorstel op voornaam (of exact e-mailadres) zodra een login is ingevuld
   const voorstel = (m) => {
     const lok = m.split('@')[0].toLowerCase();
-    const x = d.resources.find((r) => r.email === m.toLowerCase()) || d.resources.find((r) => r.name.toLowerCase().split(' ')[0] === lok);
-    return x ? String(x.id) : '';
+    const x = d.resources.find((r) => r.email === m.toLowerCase() && !r.shared) || d.resources.find((r) => (r.roleName || r.name).toLowerCase().split(' ')[0] === lok);
+    return x ? String(x.key) : '';
   };
   const opslaan = async (m, id) => {
-    const r = d.resources.find((x) => String(x.id) === String(id));
-    const x = await act('at.medewerker.set', { email: m, resourceId: id === '' ? null : +id, name: r ? r.name : '' }, { msg: 'Opslaan...' });
+    const r = d.resources.find((x) => String(x.key) === String(id));
+    const x = await act('at.medewerker.set', { email: m, resourceId: id === '' || !r ? null : r.id, roleId: r?.shared ? r.roleId : null, name: r ? r.name : '' }, { msg: 'Opslaan...' });
     if (x) { setD({ ...d, mapping: x.mapping }); setMail(''); setRes(''); }
   };
   const rijen = Object.entries(d.mapping).sort();
   return (
     <Card title={`Medewerkers (${rijen.length})`} icon={Users}>
-      <div className="hint" style={{ marginTop: 0 }}>Welke Microsoft-login boekt als welke Autotask-medewerker. Meerdere logins mogen op dezelfde medewerker boeken (bijv. een gedeelde servicedesk-medewerker). Logins zonder koppeling worden op e-mailadres gezocht.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Welke Microsoft-login boekt als welke Autotask-medewerker. Meerdere logins mogen op dezelfde medewerker boeken (bijv. een gedeelde servicedesk-medewerker). Logins zonder koppeling worden op e-mailadres gezocht, en anders op een rol met hun naam op de gedeelde servicedeskmedewerker (bijv. rol 'Sam'): dan werkt die collega onder zijn eigen rol (eigen tickets, tijd en Mijn dag).</div>
       <table><thead><tr><th>Microsoft-login</th><th>Boekt als (Autotask)</th><th /></tr></thead>
         <tbody>
           {rijen.map(([m, v]) => (
             <tr key={m}><td><b>{m}</b></td>
-              <td><select value={v.id} onChange={(e) => opslaan(m, e.target.value)}>{d.resources.map((r) => <option key={r.id} value={r.id}>{r.name}{r.email ? ` (${r.email})` : ''}</option>)}</select></td>
+              <td><select value={v.roleId ? `${v.id}:${v.roleId}` : String(v.id)} onChange={(e) => opslaan(m, e.target.value)}>{d.resources.map((r) => <option key={r.key} value={r.key}>{r.name}{r.email ? ` (${r.email})` : ''}</option>)}</select></td>
               <td><Btn s v="dl" icon={X} onClick={() => opslaan(m, '')} title="Koppeling verwijderen" /></td></tr>))}
           <tr><td><input type="email" value={mail} placeholder="naam@justdata.nl" onChange={(e) => { setMail(e.target.value); if (!res || res === voorstel(mail)) setRes(voorstel(e.target.value)); }} /></td>
             <td><select value={res} onChange={(e) => setRes(e.target.value)}><option value="">Kies Autotask-medewerker...</option>
-              {d.resources.map((r) => <option key={r.id} value={r.id}>{r.name}{r.email ? ` (${r.email})` : ''}</option>)}</select></td>
+              {d.resources.map((r) => <option key={r.key} value={r.key}>{r.name}{r.email ? ` (${r.email})` : ''}</option>)}</select></td>
             <td><Btn s v="p" onClick={() => (mail && res ? opslaan(mail.trim(), res) : toast('Vul een login in en kies een medewerker.', 'e'))}>Toevoegen</Btn></td></tr>
         </tbody></table>
     </Card>

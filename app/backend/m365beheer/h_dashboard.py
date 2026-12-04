@@ -36,7 +36,8 @@ def _z(d: datetime) -> str:
 
 def _tickets(at, ik):
     from .h_servicedesk import _tickets as T
-    lijst = T(at, [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}])
+    from .h_autotask import mijn_filter
+    lijst = T(at, mijn_filter(ik))
     return [{k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'status', 'priority', 'overdue', 'waiting', 'due', 'created', 'age',
                                     'isNew', 'longRunning', 'license', 'kind', 'type', 'url')} for t in lijst]
 
@@ -88,7 +89,8 @@ def _servicecalls(at, ik):
 def _taken(at, ik):
     from .h_projecten import KLAAR
     from .h_management import _in
-    r = at.query('Tasks', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'status', 'value': KLAAR}],
+    from .h_autotask import mijn_filter
+    r = at.query('Tasks', mijn_filter(ik) + [{'op': 'noteq', 'field': 'status', 'value': KLAAR}],
                  ['id', 'title', 'projectID', 'status', 'endDateTime', 'startDateTime', 'estimatedHours', 'remainingHours'], 300)
     pr = {x['id']: x for x in _in(at, 'Projects', {x.get('projectID') for x in r} - {None}, ['id', 'projectName', 'projectNumber', 'companyID', 'status'])}
     bd = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {p.get('companyID') for p in pr.values()} - {None}, ['id', 'companyName'])}
@@ -180,10 +182,11 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     if A._sleutel() is None:
-        return {'configured': False}
+        from .h_backup import GEDEELD
+        return {'configured': False, 'problem': GEDEELD.fout}
     at = A._at()
     ik = A._ik(at)
-    sleutel = ik['id']
+    sleutel = ik.get('key') or ik['id']   # per persoon (ook bij een gedeelde servicedesk-resource)
     item = _CACHE.get(sleutel)
     leeftijd = time.time() - item[0] if item else None
     if item and not b.get('fresh') and leeftijd < VERS_SEC and sleutel not in _JOBS:

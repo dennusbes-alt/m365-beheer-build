@@ -218,7 +218,7 @@ def main() -> None:
             scherm_lijst = schermen()
             st = venster_stand(scherm_lijst)
             venster = webview.create_window(TITEL, url + '&hoofd=1', width=st['w'], height=st['h'], x=st.get('x'), y=st.get('y'),
-                                            maximized=bool(st.get('max')), min_size=VENSTER_MIN, background_color='#f2f6f9')
+                                            maximized=bool(st.get('max')), min_size=VENSTER_MIN, background_color='#f2f6f9', text_select=True)
             stand = {'min': False, 'max': bool(st.get('max'))}
 
             def bij_afsluiten():   # timers open: eerst in de app vragen (boeken of weggooien), daarna sluit de app zelf
@@ -279,7 +279,7 @@ def main() -> None:
                 import re as _re
                 from urllib.parse import urlsplit
                 pos = binnen_scherm(scherm_lijst, 1366, 860, cascade=40, scherm=_hoofd_scherm()) if scherm_lijst else {'w': 1366, 'h': 860, 'x': None, 'y': None}
-                w = webview.create_window(titel, url, width=pos['w'], height=pos['h'], x=pos['x'], y=pos['y'], min_size=VENSTER_MIN, background_color='#ffffff')
+                w = webview.create_window(titel, url, width=pos['w'], height=pos['h'], x=pos['x'], y=pos['y'], min_size=VENSTER_MIN, background_color='#ffffff', text_select=True)
                 doel = urlsplit(url)
                 stand = {'ok': False, 'n': 0}
 
@@ -312,7 +312,7 @@ def main() -> None:
                 teller['n'] += 1
                 pos = binnen_scherm(scherm_lijst, 1280, 840, cascade=30 * ((teller['n'] - 2) % 6), scherm=_hoofd_scherm()) if scherm_lijst else {'w': 1280, 'h': 840, 'x': None, 'y': None}
                 webview.create_window(f"{TITEL} ({teller['n']})", url + (f'#{hash_}' if hash_ else ''), width=pos['w'], height=pos['h'], x=pos['x'], y=pos['y'],
-                                      min_size=VENSTER_MIN, background_color='#f2f6f9')
+                                      min_size=VENSTER_MIN, background_color='#f2f6f9', text_select=True)
                 return True
             app.nieuw_venster = nieuw_venster
             if sys.platform == 'win32':

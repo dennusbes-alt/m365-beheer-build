@@ -186,7 +186,7 @@ export default function Bedrijven() {
           <Btn s icon={Tags} onClick={() => bulk('type')}>Type wijzigen</Btn>
           <Btn s icon={Server} onClick={() => bulk('site')}>Datto RMM-site aanmaken</Btn>
           <Btn s v="dl" icon={Trash2} onClick={() => bulk('opruimen')}>Opruimen (geen klant meer)</Btn>
-          <Btn s icon={X} onClick={() => setKies([])}>Wissen</Btn></div>)}
+          <Btn s icon={X} onClick={() => setKies([])}>Selectie opheffen</Btn></div>)}
       {!d ? <Loading text="Bedrijven ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
         <div className="hint" style={{ margin: '0 0 6px', display: 'flex', gap: 12, alignItems: 'center' }}>{lijst.length} bedrijven
           {d.canEdit && <AllesVink ids={lijst.map((b) => b.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />}</div>
@@ -415,7 +415,7 @@ function Contracten({ d, laad }) {
         {soorten.length > 1 && <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Alle soorten</option>{soorten.map((x) => <option key={x}>{x}</option>)}</select>}
         <SorteerSelect s={so.s} setS={so.setS} opties={[['standaard', 1, 'actief en standaard eerst'], ['name', 1, 'naam A-Z'], ['name', -1, 'naam Z-A'], ['type', 1, 'soort'], ['status', 1, 'status'],
           ['start', -1, 'nieuwste begin eerst'], ['start', 1, 'oudste begin eerst'], ['end', 1, 'loopt het eerst af'], ['end', -1, 'loopt het laatst af'], ['number', 1, 'contractnummer']]} /></div>
-      {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn><Btn s onClick={() => setSel([])}>Wissen</Btn></div>}
+      {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s icon={Trash2} onClick={() => opruimen(sel)}>Geselecteerde opruimen ({sel.length})</Btn><Btn s onClick={() => setSel([])}>Selectie opheffen</Btn></div>}
       <table style={{ width: '100%' }}><thead><tr>{d.canEdit && <th style={{ width: 28 }}><AllesVink ids={zicht.map((k) => k.id)} value={sel} onChange={setSel} label="" /></th>}
         {so.th('name', 'Contract')}{so.th('type', 'Soort')}{so.th('status', 'Status')}{so.th('start', 'Begin', -1)}{so.th('end', 'Einde')}{so.th('number', 'Nummer')}{so.th('default', 'Standaard')}{d.canEdit && <th />}</tr></thead>
         <tbody>{zicht.map((k) => (

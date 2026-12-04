@@ -497,7 +497,7 @@ def sd_melding(c: Ctx, b: dict) -> dict:
         try:
             ik = A._ik(at)
             recent = (datetime.now(timezone.utc) - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M:%SZ')
-            return at.query('Tickets', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}, {'op': 'gte', 'field': 'lastActivityDate', 'value': recent}]
+            return at.query('Tickets', A.mijn_filter(ik) + [{'op': 'gte', 'field': 'lastActivityDate', 'value': recent}]
                             + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], velden, 50)
         except ApiFout:
             return []

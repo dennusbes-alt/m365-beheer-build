@@ -788,7 +788,7 @@ def versturen(c: Ctx, pl: dict, sleutel: str, aan: list[str] | None = None, test
     onderwerp = f"{'[PROEF] ' if test else ''}{titel} {p['label']} - {d['company']['name']}"
     if len(pdf) > 2_800_000:
         raise ApiFout('Het rapport is te groot om te mailen (meer dan 2,8 MB). Kies minder onderdelen.')
-    M.verstuur(van, aan or pl['to'], onderwerp, html_, cc=[] if test else (pl.get('cc') or []) + ([inst['klantCc']] if inst.get('klantCc') and inst['klantCc'] != van else []),
+    M.verstuur(van, aan or pl['to'], onderwerp, html_, cc=[] if test else (pl.get('cc') or []),   # geen kopie naar de servicedesk (Autotask maakt er anders een ticket van)
                antwoord=inst.get('klantCc') or '', bijlagen=[{'name': f'{basis}.pdf', 'type': 'application/pdf', 'data': base64.b64encode(pdf).decode()}])
     log.info('Klantrapportage verstuurd: %s %s naar %d ontvanger(s)%s', d['company']['name'], sleutel, len(aan or pl['to']), ' (proef)' if test else '')
     return {'sent': True, 'period': p['label'], 'subject': onderwerp, 'size': len(pdf)}

@@ -233,7 +233,7 @@ function SaasSeats({ id, klant }) {
         <Btn s v="p" icon={ShieldPlus} onClick={() => seatActie(gekozen, 'activeren')}>Beschermen (actief)</Btn>
         <Btn s icon={Archive} onClick={() => seatActie(gekozen, 'archiveren')}>Archiveren</Btn>
         <Btn s icon={Pause} onClick={() => seatActie(gekozen, 'pauzeren')}>Pauzeren</Btn>
-        <Btn s onClick={() => setKies([])}>Wissen</Btn></div>}
+        <Btn s onClick={() => setKies([])}>Selectie opheffen</Btn></div>}
       {!r.statusKnown && r.seats.length > 0 && <div className="hint">Datto geeft voor deze klant geen back-upstatus per onderdeel door; je ziet wel welke onderdelen beschermd, gepauzeerd of niet beschermd zijn. Het totaal hierboven (x van y volledig) komt van Datto zelf.</div>}
       {r.seats.length === 0 && !fout ? <div className="hint">Geen gebruikers, sites of teams gevonden in SaaS Protection.</div> : (
         <table>
@@ -347,7 +347,7 @@ export default function Backup() {
     <div className="klanten breed">
       {kies.length > 0 && <div className="sdq-bulk"><b>{kies.length} klant(en) gekozen</b>
         <Btn s v="p" icon={ClipboardCheck} onClick={() => afvinken(kies)}>Afvinken (OK)</Btn><Btn s onClick={() => afvinken(kies, true)}>Met afwijking...</Btn>
-        <Btn s onClick={() => setKies([])}>Wissen</Btn></div>}
+        <Btn s onClick={() => setKies([])}>Selectie opheffen</Btn></div>}
       <div className="headrow" style={{ marginBottom: 6 }}>
         <div className="m"><h2 style={{ margin: 0 }}>Back-up</h2>
           <div className="hint" style={{ margin: 0 }}>{d.busy ? 'Bezig met ophalen...' : `Bijgewerkt om ${d.at}`} · afvinklijst {opslag === 'sharepoint' ? 'gedeeld in SharePoint' : 'op deze computer'}</div>

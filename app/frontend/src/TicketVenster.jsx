@@ -189,13 +189,7 @@ function HoeOplossen({ t }) {
     setA('laden');
     try { setA(await api('adv.ticket', { id: t.id, title: t.title, description: t.description, company: t.company, fresh: !!fresh, functions: functiesVoorAi() }, { quiet: true })); } catch (e) { if (!stil) toast(e.message, 'e'); setA(null); }
   };
-  // Oplossingen direct aanbieden (voor iedereen) als de AI werkt: het advies wordt per ticket 30 dagen bewaard (ook na herstarten), dus opnieuw openen kost niets
-  useEffect(() => {
-    let weg = false;
-    if (!t?.id || ['afgerond', 'complete'].includes(String(t.statusKind || '').toLowerCase())) return undefined;
-    api('adv.status', {}, { quiet: true }).then((s) => { if (!weg && s?.available) hoe(false, true); }).catch(() => {});
-    return () => { weg = true; };
-  }, [t?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Alleen op een klik: vanzelf openen liet de pagina verspringen terwijl je al aan het typen was (feedback servicedesk)
   return (
     <Card title="Hoe los ik dit op?" icon={Lightbulb} right={a ? <Btn s onClick={() => setA(null)}>Sluiten</Btn> : <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>Advies en bekende oplossingen</Btn>}>
       {!a ? <div className="hint" style={{ margin: 0 }}>Zoekt in IT Glue (oplossingen van deze klant en interne kennis) en geeft een stappenplan.</div> : <Advies a={a} t={t} opnieuw={() => hoe(true)} />}

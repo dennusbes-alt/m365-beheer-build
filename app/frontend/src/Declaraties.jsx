@@ -141,7 +141,7 @@ export default function Declaraties() {
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek in omschrijving of medewerker..." /></div>
         <select value={wie} onChange={(e) => setWie(e.target.value)} style={{ width: 'auto' }}><option value="">Alle medewerkers</option>{mensen.map((m) => <option key={m}>{m}</option>)}</select>
       </div>
-      {sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={() => klaar(sel)}>Afgehandeld</Btn><Btn s icon={X} onClick={() => setSel([])}>Wissen</Btn></div>}
+      {sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={() => klaar(sel)}>Afgehandeld</Btn><Btn s icon={X} onClick={() => setSel([])}>Selectie opheffen</Btn></div>}
       <Card title={`${lijst.length} declaratie(s)${som ? ` · ${eur(som)}` : ''}`} icon={Receipt}>
         <table style={{ width: '100%' }}>
           <thead><tr>{st === 'open' && <th style={{ width: 28 }}><AllesVink ids={lijst.map((x) => x.id)} value={sel} onChange={setSel} label="" /></th>}

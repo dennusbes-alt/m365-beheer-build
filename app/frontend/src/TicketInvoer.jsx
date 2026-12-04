@@ -9,6 +9,7 @@ import { serviceCall } from './Planning.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { EindKeuze } from './Autotask.jsx';
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -57,7 +58,7 @@ export function Invoer({ d, t, klaar, acties }) {
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
       if (modus === 'tijd') {
-        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: x.status ? +x.status : null, niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
+        r = await act('sd.tijd', { id: t.id, minutes: +x.min, text: tk.length >= 5 ? tk : (tk ? `${tk} (via Justdata beheer)` : ''), note: !!x.note, status: !x.afrond && x.status ? +x.status : null, end: x.afrond ? (x.end || 'complete') : null, resolution: x.afrond ? tk : '', niveau: x.niveau || d.session?.niveau || null, outside: !!x.outside, start: x.eerder && x.begin ? x.begin : null }, { msg: 'Tijd boeken in Autotask...' });
         if (r) { toast(`${t.number}: ${r.done.join(', ')}.`, 'g'); if (!(x.eerder && x.begin)) klokGeboekt('ticket', t.id); }
       }
       if (modus === 'klant') r = await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: tk }, { msg: 'E-mail versturen...' });
@@ -81,10 +82,10 @@ export function Invoer({ d, t, klaar, acties }) {
     if (!r) return;
     if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', trefwoorden: '', eerder: false, outside: false }));
+    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false }));
     klaar();
   };
-  const knop = { notitie: 'Notitie toevoegen', tijd: 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
+  const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
   return (
     <Card title="Wat wil je doen?" icon={CheckCircle2}>
       <div className="tv-modi">{MODI.map(([k, l, I]) => <button key={k} type="button" className={modus === k ? 'on' : ''} onClick={() => kies(k)}><I size={14} />{l}</button>)}</div>
@@ -107,11 +108,12 @@ export function Invoer({ d, t, klaar, acties }) {
         </>}
         {modus === 'tijd' && <>
           <label className="chk" style={{ margin: 0 }}><input type="checkbox" checked={!!x.note} onChange={(e) => zet('note', e.target.checked)} /><span>ook als notitie</span></label>
-          <select value={x.status || ''} onChange={(e) => zet('status', e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Status niet wijzigen</option>{(opties.statussen || []).map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}</select>
+          <label className="chk" style={{ margin: 0 }} title="Zelfde keuze als bij Snel ticket in de timesheet"><input type="checkbox" checked={!!x.afrond} onChange={(e) => zet('afrond', e.target.checked)} /><span>ticket ook afronden</span></label>
+          {x.afrond ? <EindKeuze value={x.end || 'complete'} onChange={(v) => zet('end', v)} />
+            : <select value={x.status || ''} onChange={(e) => zet('status', e.target.value)} style={{ width: 'auto' }}>
+              <option value="">Status niet wijzigen</option>{(opties.statussen || []).filter((s) => !s.done).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}
         </>}
-        {modus === 'afronden' && <select value={x.end || 'complete'} onChange={(e) => zet('end', e.target.value)} style={{ width: 'auto' }}>
-          <option value="complete">Afgerond</option><option value="invoice">Afgerond + licentie/telefonie gewijzigd (Ready to Invoice)</option></select>}
+        {modus === 'afronden' && <EindKeuze value={x.end || 'complete'} onChange={(v) => zet('end', v)} />}
         {modus === 'todo' && (opties.todo?.error ? <Msg kind="warn">{opties.todo.error}</Msg> : <>
           <select value={x.for || ''} onChange={(e) => zet('for', e.target.value)} style={{ width: 'auto', minWidth: 180 }}>
             <option value="" disabled>Voor wie?</option>{(opties.todo?.resources || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>

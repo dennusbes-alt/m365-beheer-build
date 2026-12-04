@@ -110,7 +110,8 @@ tr.klikrij:hover { background: var(--bg) }
 .ts-doel { position: absolute; left: 3px; right: 3px; border: 2px dashed var(--cy); border-radius: 7px; background: rgba(0, 174, 239, .08); font-size: 11px; color: var(--hd); padding: 2px 6px; pointer-events: none }
 .ts-nu { position: absolute; left: 0; right: 0; height: 2px; background: var(--rd); pointer-events: none; z-index: 4 }
 .ts-schakel { display: inline-flex; border: 1px solid var(--bd); border-radius: 9px; overflow: hidden }
-.ts-schakel button { border: 0; background: var(--card, #fff); padding: 6px 12px; font: inherit; font-weight: 700; cursor: pointer }
+.ts-schakel button { border: 0; background: #fff; color: var(--navy); padding: 6px 12px; font: inherit; font-weight: 700; cursor: pointer }
+.ts-schakel button:hover:not(.on) { background: #eaf6fc }
 .ts-schakel button.on { background: var(--hd); color: #fff }
 @media (max-width: 1000px) { .ts-raam { grid-template-columns: 1fr } .ts-zij { position: static; max-height: 320px } }
 
@@ -2119,4 +2120,7 @@ select option { color: var(--tx); font-weight: 400; background: #fff }
 @keyframes mark-in { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: none } }
 @keyframes mark-punt { 0%, 80%, 100% { opacity: .3; transform: scale(.8) } 40% { opacity: 1; transform: scale(1.1) } }
 @media print { .mark-dicht, .mark-paneel { display: none } }
+
+/* v2.100.1: tekst is weer te selecteren in het app-venster (pywebview text_select); knoppen en tabbladen blijven onselecteerbaar */
+button, .btn, [role=tab], .tabs, .grp, .chip, .mark-bol { -webkit-user-select: none; user-select: none }
 

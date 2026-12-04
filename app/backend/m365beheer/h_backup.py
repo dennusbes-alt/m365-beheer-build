@@ -108,6 +108,7 @@ class Gedeeld:
         self.lees_lock = threading.Lock()
         self.geladen = 0.0
         self.ververst_bezig = False
+        self.fout = ''   # waarom lezen mislukte (bijv. geen toegang tot de Justdata-site): getoond in plaats van 'niet gekoppeld'
 
     def _g(self) -> Graph:
         a = _AUTH.get('auth')
@@ -124,6 +125,9 @@ class Gedeeld:
                 l = g.get(f"/sites/{site}/lists?$filter=displayName eq '{SLEUTELLIJST}'&$select=id").get('value') or []
                 if l:
                     lid = l[0]['id']
+                elif not is_beheerder(SimpleNamespace(auth=_AUTH.get('auth'))):
+                    # niet gevonden: zonder rechten op de lijst ziet een collega hem niet. Nooit een tweede lijst aanmaken.
+                    raise ApiFout('NIETGEVONDEN')
                 else:
                     lid = g.post(f'/sites/{site}/lists', {'displayName': SLEUTELLIJST, 'description': 'Koppelingen van de app Microsoft 365 beheer (niet wijzigen)',
                                                           'columns': [{'name': 'Waarde', 'text': {'allowMultipleLines': True, 'textType': 'plain'}}],
@@ -144,8 +148,15 @@ class Gedeeld:
             try:
                 items = self._items()
             except Exception as e:  # noqa: BLE001 - niet aangemeld of geen rechten
-                log.info('Gedeelde gegevens lezen niet gelukt (%s)', type(e).__name__)
+                tekst = str(e)
+                log.info('Gedeelde gegevens lezen niet gelukt (%s: %s)', type(e).__name__, tekst[:200])
+                if re.search(r'NIETGEVONDEN|403|404|access|permission|toegang', tekst, re.I):
+                    self.fout = ('Je account kan de gedeelde koppelingen van Justdata beheer niet lezen (SharePoint-site van Justdata, verborgen lijst '
+                                 f'{SLEUTELLIJST}). Laat de beheerder je account lid maken van de Justdata-site (minimaal lezen) en start de app daarna opnieuw.')
+                elif tekst != 'Niet aangemeld.':
+                    self.fout = f'De gedeelde koppelingen konden niet worden gelezen ({tekst[:120] or type(e).__name__}). Probeer het later opnieuw.'
                 return False
+            self.fout = ''
             nu = time.time()
             gezien = set()
             for it in items:

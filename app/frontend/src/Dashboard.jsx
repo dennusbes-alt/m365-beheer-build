@@ -73,7 +73,7 @@ export default function Dashboard() {
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []);
   if (!d) return <div className="klanten breed"><Loading text="Jouw dag ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
-  if (d.configured === false) return <div className="klanten breed"><Msg kind="info">Autotask is nog niet gekoppeld; daarna staat hier alles wat jij moet opvolgen.</Msg></div>;
+  if (d.configured === false) return <div className="klanten breed"><Msg kind={d.problem ? 'warn' : 'info'}>{d.problem || 'Autotask is nog niet gekoppeld; daarna staat hier alles wat jij moet opvolgen.'}</Msg></div>;
   const c = d.counts || {};
   const t = [...(d.tickets || [])].sort((a, b) => (b.overdue - a.overdue) || (!!a.waiting - !!b.waiting) || ((b.age || 0) - (a.age || 0)));
   const lic = d.licenses || {};

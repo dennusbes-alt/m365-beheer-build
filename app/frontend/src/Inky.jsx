@@ -237,7 +237,7 @@ function Gemeld({ periode, klant, setAantal, naWijziging }) {
           <Btn s icon={Ban} onClick={() => bulk('remediate', 'spam')}>Spam</Btn>
           <Btn s icon={CheckCircle2} onClick={() => bulk('remediate', 'safe')}>Veilig</Btn>
           <Btn s icon={XCircle} onClick={() => bulk('dismiss')}>Sluiten zonder oordeel</Btn>
-          <Btn s onClick={() => setKies({})}>Wissen</Btn></div>)}
+          <Btn s onClick={() => setKies({})}>Selectie opheffen</Btn></div>)}
       <table className="vastkop">
         <thead><tr><th style={{ width: 26 }}><input type="checkbox" checked={rijen.length > 0 && gekozen.length === rijen.length} onChange={(e) => setKies(e.target.checked ? Object.fromEntries(rijen.map((r) => [r.id, true])) : {})} /></th>
           <Th k="created">Gemeld</Th>{!klant && <Th k="team">Klant</Th>}<Th k="title">Onderwerp / afzender</Th><Th k={(r) => r.reporters.join()}>Gemeld door</Th><Th k="lab">Als</Th>

@@ -50,7 +50,8 @@ def ophalen(at, ik: dict, van: datetime, tot: datetime) -> list[dict]:
     """Mijn tijdregels in [van, tot) met titels erbij (los te vervangen in de testmodus)."""
     from .h_management import _in
     from .h_servicedesk import _link
-    r = at.query('TimeEntries', [{'op': 'eq', 'field': 'resourceID', 'value': ik['id']}, {'op': 'gte', 'field': 'dateWorked', 'value': _iso(van - timedelta(days=1))},
+    from .h_autotask import tijd_filter
+    r = at.query('TimeEntries', tijd_filter(ik) + [{'op': 'gte', 'field': 'dateWorked', 'value': _iso(van - timedelta(days=1))},
                                  {'op': 'lt', 'field': 'dateWorked', 'value': _iso(tot + timedelta(days=1))}], VELDEN, 2000, 2000)
     tickets = {x['id']: x for x in _in(at, 'Tickets', {x.get('ticketID') for x in r}, ['id', 'ticketNumber', 'title', 'companyID'])}
     taken = {x['id']: x for x in _in(at, 'Tasks', {x.get('taskID') for x in r}, ['id', 'title', 'projectID'])}
@@ -173,7 +174,7 @@ def ts_bronnen(c: Ctx, b: dict) -> dict:
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_open = ex.submit(at.query, 'Tickets', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}] + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar],
                            ['id', 'ticketNumber', 'title', 'companyID', 'lastActivityDate'], 200)
-        f_recent = ex.submit(at.query, 'TimeEntries', [{'op': 'eq', 'field': 'resourceID', 'value': ik['id']}, {'op': 'gte', 'field': 'dateWorked', 'value': sinds}],
+        f_recent = ex.submit(at.query, 'TimeEntries', A.tijd_filter(ik) + [{'op': 'gte', 'field': 'dateWorked', 'value': sinds}],
                              ['ticketID', 'taskID'], 500)
         f_taken = ex.submit(at.query, 'Tasks', [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}] + [{'op': 'noteq', 'field': 'status', 'value': w} for w in A._klaar(at, 'Tasks')],
                             ['id', 'title', 'projectID', 'status'], 200)

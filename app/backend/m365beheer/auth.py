@@ -104,6 +104,7 @@ class Auth:
         self._apps: dict[tuple[str, str], msal.PublicClientApplication] = {}
         self.account: dict | None = None        # MSAL-account van de beheerder
         self.home_tenant: str = ''
+        self.naam: str = ''
         self._memo: dict[tuple[str, str], tuple[str, float]] = {}   # (soort, tenant) -> (token, verloopt)
         self._http_cache: dict = {}                                  # MSAL-discovery, gedeeld door alle klanten
         self._token_sloten: dict[tuple[str, str], threading.Lock] = {}
@@ -182,6 +183,7 @@ class Auth:
         accounts = [a for a in app.get_accounts() if a.get('home_account_id', '').startswith(claims.get('oid', '~'))]
         self.account = accounts[0] if accounts else (app.get_accounts() or [None])[0]
         self.home_tenant = claims.get('tid', '')
+        self.naam = claims.get('name', '')   # weergavenaam (o.a. rol op een gedeelde servicedesk-resource herkennen)
         return {'name': claims.get('name', ''), 'upn': claims.get('preferred_username', ''), 'tid': self.home_tenant}
 
     def login_exchange(self) -> None:

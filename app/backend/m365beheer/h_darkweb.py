@@ -376,7 +376,7 @@ def dw_informeren(c: Ctx, b: dict) -> dict:
     inhoud = M.opmaak(str(b.get('subject') or 'Uw e-mailadres is gevonden in een datalek'), str(b.get('greeting') or 'Beste collega,'), regels, tekst,
                       None, 'U kunt op deze e-mail antwoorden. Met vriendelijke groet, Justdata')
     M.verstuur(M.afzender(c.staat), aan, str(b.get('subject') or 'Uw e-mailadres is gevonden in een datalek'), inhoud,
-               [s['klantCc']] if s.get('klantCc') else None, s.get('klantCc') or '')
+               None, s.get('klantCc') or '')   # geen kopie naar de servicedesk: de Autotask-e-mailverwerking maakt er anders een reactie/ticket van
     wie, nu = _wie(c), datetime.now().strftime('%Y-%m-%d %H:%M')
     at = A._at() if A._sleutel() is not None else None
     inst = A._instellingen() if at else {}

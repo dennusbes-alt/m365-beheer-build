@@ -485,6 +485,8 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
   const [bericht, setBericht] = useState('');
   const [status, setStatus] = useState('');
   const [statussen, setStatussen] = useState([]);
+  const [eind, setEind] = useState('');   // '' = nog niet afronden; complete / invoice (zelfde keuze als in de timesheet)
+  const [oplossing, setOplossing] = useState('');
   const [ai, setAi] = useState(false);
   useEffect(() => { api('sd.statussen', {}, { quiet: true }).then((r) => setStatussen(r.statuses)).catch(() => {}); }, []);
   const schrijf = async () => {
@@ -521,14 +523,25 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
         <span>Contactpersoon van het ticket informeren (e-mail; komt ook als notitie op het ticket)</span></label>
       {informeer && <><textarea rows={4} style={{ width: '100%', marginTop: 4 }} value={bericht} onChange={(e) => setBericht(e.target.value)}
         placeholder="Bericht aan de klant, bijv.: We hebben uw Outlook-profiel opnieuw ingesteld; Outlook start weer normaal op." /><Schrijfhulp tekst={bericht} soort={'klant'} titel={t.title} onVervang={setBericht} /></>}
-      <label className="f">Status daarna (optioneel)</label>
-      <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 'auto', minWidth: 240 }}>
-        <option value="">Niet wijzigen ({t.status || 'huidig'})</option>
-        {statussen.map((s) => <option key={s.value} value={s.value}>{s.label}{s.done ? ' (afgerond)' : ''}</option>)}
-      </select>
+      <label className="f">Is het ticket klaar?</label>
+      <div className="btns" style={{ margin: 0 }}>
+        <button type="button" className={'btn s' + (!eind ? ' p' : '')} onClick={() => setEind('')}>Nog niet</button>
+        <EindKeuze value={eind} onChange={setEind} />
+      </div>
+      {eind ? <>
+        <div className="hint" style={{ margin: '4px 0 0' }}>{EIND.find(([k]) => k === eind)?.[2]}</div>
+        <label className="f">Oplossing (komt in het ticket)</label>
+        <><textarea rows={3} style={{ width: '100%' }} value={oplossing} onChange={(e) => setOplossing(e.target.value)} placeholder="Leeg = wat je hierboven schreef" /><Schrijfhulp tekst={oplossing} soort={'oplossing'} titel={t.title} onVervang={setOplossing} /></>
+      </> : <>
+        <label className="f">Status daarna (optioneel)</label>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 'auto', minWidth: 240 }}>
+          <option value="">Niet wijzigen ({t.status || 'huidig'})</option>
+          {statussen.filter((s) => !s.done).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {minuten != null && <button className="btn" style={{ marginRight: 'auto' }} onClick={() => close({ skip: true })} title="Geen tijd boeken, bijv. bij een mededeling: de timer gaat weg">Niets boeken</button>}
-        <button className="btn p" disabled={!min} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: status ? +status : null, notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>Boeken</button></div>
+        <button className="btn p" disabled={!min} title={eind ? 'Boeken en het ticket afronden' : ''} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: !eind && status ? +status : null, end: eind || null, resolution: eind ? oplossing.trim() : '', notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>{eind ? 'Boeken en afronden' : 'Boeken'}</button></div>
     </>);
 }
 
@@ -682,11 +695,14 @@ function MijnTickets({ itglue, ai }) {
           {sel.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={async () => {
             if (await afrondenTickets(d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); }
           }}>{sel.length} ticket(s) afronden</Btn>}
-          {sel.length > 1 && <Btn s icon={GitMerge} onClick={async () => { if (await samenvoegen(null, d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); } }}
-            title="Dubbele meldingen over hetzelfde onderwerp samenvoegen (zelfde klant)">Samenvoegen</Btn>}
+          {sel.length > 0 && <Btn s icon={GitMerge} onClick={async () => {
+            const gekozen = d.tickets.filter((t) => sel.includes(t.id));
+            // één ticket: kies in het venster welk ander open ticket van de klant hetzelfde is (ook als dat niet op jouw naam staat)
+            if (await (gekozen.length === 1 ? samenvoegen(gekozen[0]) : samenvoegen(null, gekozen))) { setSel([]); laad(true); }
+          }} title="Dubbel ticket? Voeg het samen met het andere ticket: alles gaat naar het ticket dat blijft, het dubbele wordt afgesloten met een verwijzing. Autotask kan tickets niet verwijderen.">{sel.length === 1 ? 'Dubbel ticket samenvoegen' : 'Samenvoegen (dubbel)'}</Btn>}
           {sel.length > 0 && <Btn s icon={Puzzle} onClick={async () => { if (await problemMaken(d.tickets.filter((t) => sel.includes(t.id)), false)) { setSel([]); laad(true); } }}
             title="Dezelfde oorzaak: problem maken of aan een bestaand problem koppelen">Problem</Btn>}
-          {sel.length > 0 && <Btn s onClick={() => setSel([])}>Wissen</Btn>}
+          {sel.length > 0 && <Btn s onClick={() => setSel([])} title="Alleen de vinkjes weghalen; er wordt niets in Autotask gewijzigd">Selectie opheffen</Btn>}
         </div>)}
       <div className="mt-lijst">{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
         gekozen={sel.includes(t.id)} onKies={(v) => setSel((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))} />)}</div>

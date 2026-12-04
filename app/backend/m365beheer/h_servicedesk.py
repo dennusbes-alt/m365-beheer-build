@@ -293,7 +293,7 @@ def sd_ticket(c: Ctx, b: dict) -> dict:
         geboekt = False
         log.info('Kwartier boeken bij nieuw ticket: %s', e)
         c.L(f'Let op: het kwartier kon niet worden geboekt ({e}).')
-    _CACHE.pop(('mijn', ik['id']), None)
+    _CACHE.pop(('mijn', ik.get('key') or ik['id']), None)
     c.L(f"Ticket {t['number']} aangemaakt bij {b.get('companyName') or 'de klant'}: {titel}" + (' (15 minuten geboekt).' if geboekt else '.'))
     return {'ticket': {**t, 'url': _link(at, t['id'])}, 'booked': geboekt}
 
@@ -305,12 +305,12 @@ def sd_mijn(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     ik = A._ik(at)
-    s = ('mijn', ik['id'])
+    s = ('mijn', ik.get('key') or ik['id'])
     item = _CACHE.get(s)
     if item and not b.get('fresh') and time.time() - item[0] < VERS:
         return item[1]
     begin = time.time()
-    lijst = _met_kennis(_tickets(at, [{'op': 'eq', 'field': 'assignedResourceID', 'value': ik['id']}]))
+    lijst = _met_kennis(_tickets(at, A.mijn_filter(ik)))
     uit = {'tickets': lijst, 'me': ik['name'], 'at': datetime.now().strftime('%H:%M')}
     _CACHE[s] = (time.time(), uit)
     log.info('Servicedesk mijn tickets: %d in %.1f s', len(lijst), time.time() - begin)
@@ -480,6 +480,12 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik, inst = A._ik(at), A._instellingen()
     t = _ticket(at, b['id'])
+    eind_keuze = b.get('end') if b.get('end') in ('complete', 'invoice') else None
+    st = None
+    if eind_keuze:   # eerst controleren, zodat er bij een ontbrekende status ook geen tijd geboekt wordt
+        st = A.eindstatussen(at, inst).get(eind_keuze)
+        if st is None:
+            raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask; er is niets geboekt." if eind_keuze == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask; er is niets geboekt.')
     if len(tekst) < 5:   # niets ingevuld: wat al in het ticket staat (niet nog eens typen)
         tekst = al_beschreven(at, t)
     niv = b.get('niveau') if b.get('niveau') in ('l1', 'l2') else None
@@ -497,11 +503,17 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     if b.get('note'):
         A._notitie(at, t['id'], f"Werkzaamheden {ik['name']}", tekst, inst)
         gedaan.append('notitie toegevoegd')
-    if b.get('status') not in (None, '', t.get('status')):
+    if eind_keuze is None and b.get('status') not in (None, '', t.get('status')):
         at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])})
         gedaan.append('status gewijzigd')
     if b.get('notify') and str(b.get('message') or '').strip():
         gedaan.append(_contact_informeren(c, at, t, ik, str(b['message']).strip(), inst))
+    if eind_keuze:   # zelfde keuze als in de timesheet: Afgerond (Complete) of Afgerond + licentie/telefonie gewijzigd (Ready to Invoice)
+        oplossing = str(b.get('resolution') or '').strip() or tekst
+        at.req('PATCH', 'Tickets', {'id': t['id'], 'status': st, 'resolution': oplossing[:7900]})
+        from .h_ticketlog import los
+        los(str(int(t['id'])), True)
+        gedaan.append('afgerond (licentie/telefonie gewijzigd, Ready to Invoice)' if eind_keuze == 'invoice' else 'afgerond')
     _CACHE.clear()
     c.L(f"Ticket {t.get('ticketNumber')}: {', '.join(gedaan)}.")
     return {'done': gedaan}
@@ -550,8 +562,10 @@ def _handmatig(at, t: dict, ik: dict, minuten: int, tekst: str, inst: dict, nive
 
 
 def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict) -> str:
-    """Bericht aan de contactpersoon van het ticket: e-mail namens de medewerker (servicedeskpostvak in kopie en als antwoordadres,
-    zodat antwoorden via Autotask in het ticket komen) en dezelfde tekst als notitie op het ticket: de communicatie blijft centraal."""
+    """Bericht aan de contactpersoon van het ticket: e-mail namens de medewerker (servicedeskpostvak als antwoordadres, zodat antwoorden
+    via Autotask in het ticket komen) en dezelfde tekst als notitie op het ticket: de communicatie blijft centraal.
+    Bewust GEEN kopie naar het servicedeskpostvak: de e-mailverwerking van Autotask zag die kopie als klantreactie (status 'Customer
+    Note Added' / dubbele tickets). De notitie op het ticket is het verslag."""
     from . import h_autotask as A
     from . import h_mail as M
     if not t.get('contactID'):
@@ -565,7 +579,7 @@ def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict)
     inhoud = M.opmaak(f"Update over uw melding {t.get('ticketNumber')}", f"Beste {ct.get('firstName') or naam or 'relatie'},",
                       [('Melding', t.get('title') or ''), ('Ticketnummer', t.get('ticketNumber') or ''), ('Behandeld door', ik['name'])], bericht,
                       None, 'U kunt op deze e-mail antwoorden; uw reactie komt bij uw melding terecht. Met vriendelijke groet, Justdata')
-    M.verstuur(M.afzender(c.staat), [adres], f"{t.get('ticketNumber')} - {t.get('title') or ''}", inhoud, [s['klantCc']] if s.get('klantCc') else None, s.get('klantCc') or '')
+    M.verstuur(M.afzender(c.staat), [adres], f"{t.get('ticketNumber')} - {t.get('title') or ''}", inhoud, None, s.get('klantCc') or '')
     try:
         A._notitie(at, t['id'], f'E-mail aan {naam or adres}', bericht, inst)
     except ApiFout as e:

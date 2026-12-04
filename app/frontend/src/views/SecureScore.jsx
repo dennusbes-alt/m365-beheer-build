@@ -162,7 +162,7 @@ export default function SecureScore() {
             {direct.length > 0 && <Btn s v="p" icon={Zap} onClick={() => toepassen(direct)}>{direct.length} direct toepassen</Btn>}
             {fort && <><Btn s v={direct.length ? '' : 'p'} icon={ShieldHalf} onClick={() => viaFortify(gekozen)}>Via Fortify toepassen</Btn>
               <Btn s icon={XCircle} onClick={() => negeren(gekozen)}>In Fortify negeren</Btn></>}
-            <Btn s onClick={() => setKies([])}>Wissen</Btn></div>;
+            <Btn s onClick={() => setKies([])}>Selectie opheffen</Btn></div>;
         })()}
         <Tabs value={filter} onChange={setFilter} tabs={[['open', `Open (${d.actions.filter((a) => !a.done && a.state === 'Default').length})`, AlertTriangle],
           ['fix', `Direct toe te passen (${openActies.filter((a) => a.fix && a.fix.possible).length})`, Wand],

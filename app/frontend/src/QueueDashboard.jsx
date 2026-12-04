@@ -224,7 +224,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
           {acties.afronden && <Btn s icon={CheckCircle2} onClick={() => doe(() => acties.afronden(gekozen))}>Afronden</Btn>}
           {sel.length > 1 && <Btn s icon={GitMerge} onClick={() => doe(async () => { const x = await samenvoegen(null, gekozen); if (x) acties.klaar?.(); return x || false; })} title="Dubbele meldingen over hetzelfde onderwerp samenvoegen (zelfde klant)">Samenvoegen</Btn>}
           <Btn s icon={Puzzle} onClick={() => doe(async () => { const x = await problemMaken(gekozen, false); if (x) acties.klaar?.(); return x || false; })} title="Dezelfde oorzaak: problem maken of aan een bestaand problem koppelen">Problem</Btn>
-          <Btn s icon={X} onClick={() => setSel([])}>Wissen</Btn>
+          <Btn s icon={X} onClick={() => setSel([])}>Selectie opheffen</Btn>
         </div>)}
       <div style={{ maxHeight: '62vh', overflow: 'auto' }}>
         <table className="vastkop">
