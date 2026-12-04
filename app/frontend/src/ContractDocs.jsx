@@ -2,13 +2,14 @@
 // Alles wat Autotask al weet staat voorgevuld (bedrijf, contactpersonen, kans, pakket uit de contractsamenstelling); de medewerker
 // vult aan wat ontbreekt (bijv. KvK-nummer en ondertekenaar) en maakt de documenten als PDF (om te tekenen) en/of Word (om te bewerken).
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FileSignature, FileText, FolderOpen, Plus, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, FileSignature, FileText, FolderOpen, Mail, Plus, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
-import { SignifyLijst, SignifyVersturen, signifyStatus } from './Signify.jsx';
+import { ContactKeuze, SignifyLijst, SignifyVersturen, contactVoorstel, signifyStatus } from './Signify.jsx';
 
 const DOC_KORT = { nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
+const VERSIE_SOORT = { bestand: 'PDF/Word gemaakt', mail: 'per e-mail verstuurd', signify: 'via Signify verstuurd', weg: 'Signify-envelop weggehaald' };
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 
 // Venster openen vanuit een kans, na een nieuwe klant of via de knop in Sales
@@ -60,7 +61,7 @@ export function ContractDocsKaart({ o }) {
         <FileText size={16} color="var(--navy)" /><b style={{ color: 'var(--navy)' }}>Contractdocumenten</b>
         <Btn s v="p" style={{ marginLeft: 'auto' }} onClick={open}>{laatst ? 'Bekijken / opnieuw maken' : 'Documenten maken'}</Btn>
       </div>
-      <div className="hint" style={{ marginTop: 6 }}>NDA, verwerkersovereenkomst en SLA, specifiek voor {o.company}.</div>
+      <div className="hint" style={{ marginTop: 6 }}>NDA, verwerkersovereenkomst en SLA, specifiek voor {o.company}. Alle versies en de stand van ondertekenen: Sales &gt; Contractdocumenten.</div>
       {!s ? <div className="hint">Laden...</div> : s.error ? null : (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {(s.docs || []).map((d) => s.signed?.[d.key] ? <Chip key={d.key} k="g">{DOC_KORT[d.key]} getekend</Chip>
@@ -81,7 +82,7 @@ function Veld({ l, v, on, w = 220, type = 'text', ph, mist }) {
 
 function Sectie({ titel, children, open = true, extra }) {
   return (
-    <details open={open} className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
+    <details id={`cd-sec-${String(titel).split('.')[0]}`} open={open} className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
       <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--navy)' }}>{titel}{extra}</summary>
       <div style={{ marginTop: 6 }}>{children}</div>
     </details>);
@@ -110,8 +111,8 @@ function ContactLijst({ lijst, on, beschikbaar, mist }) {
     </>);
 }
 
-function JustdataGegevens({ s, mag, mist, onSaved }) {
-  const [v, setV] = useState(s);
+// Gegevens van Justdata: wat je hier typt telt direct mee (ook voor de knoppen onderaan) en wordt bij maken/versturen vanzelf opgeslagen.
+function JustdataGegevens({ v, setV, mag, mist, gewijzigd, onSaved }) {
   const z = (k) => (w) => setV({ ...v, [k]: w });
   const m = (k) => mist.includes(k);
   const opslaan = async () => { const r = await act('sa.docs.instellingen', { settings: v }, { msg: 'Gegevens van Justdata opslaan...' }); if (r) { toast('Gegevens van Justdata opgeslagen.', 'g'); onSaved(r.settings); } };
@@ -152,13 +153,15 @@ function JustdataGegevens({ s, mag, mist, onSaved }) {
         <Veld l="SLA-versie" v={v.slaVersie} on={z('slaVersie')} w={70} />
         <Veld l="Meldtermijn datalek (uur)" v={v.meldtermijnUren} on={z('meldtermijnUren')} w={90} type="number" />
       </div>
-      <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" onClick={opslaan}>Gegevens van Justdata opslaan</Btn></div>
+      <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}><Btn s v={gewijzigd ? 'p' : ''} onClick={opslaan}>Gegevens van Justdata opslaan</Btn>
+        {gewijzigd && <span className="hint" style={{ margin: 0 }}>Nog niet opgeslagen; gebeurt ook vanzelf bij maken of versturen.</span>}</div>
     </>);
 }
 
 function ContractDocsVenster({ companyId, company, opportunityId, close }) {
   const [s, setS] = useState(null);
   const [v, setV] = useState(null);
+  const [jv, setJv] = useState(null);   // gegevens van Justdata zoals nu ingevuld (opslaan gebeurt vanzelf bij maken/versturen)
   const [docs, setDocs] = useState(['nda', 'vwo', 'sla']);
   const [vorm, setVorm] = useState(['pdf', 'docx']);
   const [bijlage, setBijlage] = useState(true);
@@ -166,28 +169,29 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
   const [fout, setFout] = useState('');
   const [sign, setSign] = useState(null);
   const [signGen, setSignGen] = useState(0);
-  const [signOpen, setSignOpen] = useState(false);
+  const [stap, setStap] = useState('');   // '' | 'signify' | 'mail'
   useEffect(() => { signifyStatus().then(setSign); }, []);
-  const laad = () => api('sa.docs.lees', { companyId, opportunityId }).then((x) => { setS(x); setV(x.data); }).catch((e) => setFout(e.message));
+  const laad = () => api('sa.docs.lees', { companyId, opportunityId }).then((x) => { setS(x); setV(x.data); setJv(x.settings); }).catch((e) => setFout(e.message));
   useEffect(() => { laad(); }, []);
   if (fout) return <><h3>Contractdocumenten</h3><Msg kind="warn">{fout}</Msg><div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>;
-  if (!s || !v) return <><h3>Contractdocumenten voor {company}</h3><Loading text="Gegevens ophalen uit Autotask..." /></>;
+  if (!s || !v || !jv) return <><h3>Contractdocumenten voor {company}</h3><Loading text="Gegevens ophalen uit Autotask..." /></>;
   const z = (k) => (w) => setV({ ...v, [k]: w });
   const zb = (groep, k) => (w) => setV({ ...v, [groep]: { ...(v[groep] || {}), [k]: w } });
-  // Ontbrekend live berekenen (zelfde regels als de server) zodat het formulier direct meeloopt
+  // Ontbrekend live berekenen (zelfde regels als de server) zodat het formulier en de knoppen direct meelopen
   const mist = [];
   const leeg = (w) => w === undefined || w === null || String(w).trim() === '';
-  [['naam', 'Statutaire naam'], ['kort', 'Korte naam'], ['adres', 'Adres'], ['postcode', 'Postcode'], ['plaats', 'Plaats'], ['kvk', 'KvK-nummer'],
-    ['ondertekenaar', 'Ondertekenaar klant'], ['functie', 'Functie ondertekenaar'], ['ingangsdatum', 'Ingangsdatum']].forEach(([k, l]) => { if (leeg(v[k])) mist.push({ k, l, who: 'klant' }); });
-  if (v.kvk && String(v.kvk).replace(/\D/g, '').length !== 8) mist.push({ k: 'kvk', l: 'KvK-nummer heeft geen 8 cijfers', who: 'klant' });
-  if (!(v.contacten || []).some((c) => !leeg(c.naam) && !leeg(c.tel)) && (docs.includes('vwo') || docs.includes('sla'))) mist.push({ k: 'contacten', l: 'Incidentcontact klant', who: 'klant' });
-  if (docs.includes('vwo') && !(v.subverwerkers || []).length) mist.push({ k: 'subverwerkers', l: 'Subverwerkers', who: 'klant' });
-  const j = s.settings;
+  [['naam', 'Statutaire naam', 1], ['kort', 'Korte naam', 1], ['adres', 'Adres', 1], ['postcode', 'Postcode', 1], ['plaats', 'Plaats', 1], ['kvk', 'KvK-nummer', 1],
+    ['ondertekenaar', 'Ondertekenaar klant', 2], ['functie', 'Functie ondertekenaar', 2], ['ingangsdatum', 'Ingangsdatum', 3]].forEach(([k, l, sec]) => { if (leeg(v[k])) mist.push({ k, l, sec }); });
+  if (v.kvk && String(v.kvk).replace(/\D/g, '').length !== 8) mist.push({ k: 'kvk', l: 'KvK-nummer heeft geen 8 cijfers', sec: 1 });
+  if (!(v.contacten || []).some((c) => !leeg(c.naam) && !leeg(c.tel)) && (docs.includes('vwo') || docs.includes('sla'))) mist.push({ k: 'contacten', l: 'Incidentcontact klant (naam en telefoon)', sec: 4 });
+  if (docs.includes('vwo') && !(v.subverwerkers || []).length) mist.push({ k: 'subverwerkers', l: 'Subverwerkers', sec: 5 });
+  const j = s.canSettings ? jv : s.settings;   // de directie ziet wat ze net typte; de rest de opgeslagen gegevens
   const jMist = [];
   [['naam', 'Naam Justdata'], ['adres', 'Adres Justdata'], ['kvk', 'KvK Justdata'], ['ondertekenaar', 'Ondertekenaar Justdata'], ['functie', 'Functie ondertekenaar Justdata']]
-    .forEach(([k, l]) => { if (leeg(j[k])) jMist.push({ k, l, who: 'justdata' }); });
-  if (docs.includes('vwo') && !(j.contacten || []).some((c) => !leeg(c.naam) && !leeg(c.tel))) jMist.push({ k: 'contacten', l: 'Incidentcontacten Justdata', who: 'justdata' });
+    .forEach(([k, l]) => { if (leeg(j[k])) jMist.push({ k, l, sec: 8 }); });
+  if (docs.includes('vwo') && !(j.contacten || []).some((c) => !leeg(c.naam) && !leeg(c.tel))) jMist.push({ k: 'contacten', l: 'Incidentcontact Justdata (naam en telefoon)', sec: 8 });
   const alles = [...mist, ...jMist];
+  const jGewijzigd = s.canSettings && JSON.stringify(jv) !== JSON.stringify(s.settings);
   const m = (k) => mist.some((x) => x.k === k);
   const kies = (lijst, set, k) => set(lijst.includes(k) ? lijst.filter((x) => x !== k) : [...lijst, k]);
   const subs = s.subprocessors || [];
@@ -196,20 +200,32 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
     const n = v.pakket in orde ? orde[v.pakket] : -1;
     z('subverwerkers')(subs.filter((x) => x.altijd || (x.niveau && n >= orde[x.niveau])).map((x) => x.key));
   };
+  // Gegevens van Justdata die net zijn ingetypt eerst opslaan (anders maakt de server de documenten met de oude gegevens)
+  const bewaarJ = async () => {
+    if (!jGewijzigd) return true;
+    const r = await act('sa.docs.instellingen', { settings: jv }, { msg: 'Gegevens van Justdata opslaan...' });
+    if (r) { setS((o) => ({ ...o, settings: r.settings })); setJv(r.settings); }
+    return !!r;
+  };
+  const naarSectie = (n) => { const el = document.getElementById(`cd-sec-${n}`); if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } };
 
   const maken = async (concept) => {
+    if (!await bewaarJ()) return;
     const r = await act('sa.docs.maken', { companyId, opportunityId, data: v, docs, formats: vorm, attach: bijlage, concept: !!concept },
       { msg: 'Contractdocumenten maken...' });
     if (r) { setKlaar(r); toast(r.concept ? 'Concept gemaakt.' : 'Contractdocumenten gemaakt.', 'g'); }
   };
-  const opslaan = async () => { if (await act('sa.docs.opslaan', { companyId, data: v }, { msg: 'Opslaan...' })) toast('Gegevens bewaard.', 'g'); };
-  const viaSignify = () => setSignOpen(true);
-  const getekend = async (key, aan) => { const r = await act('sa.docs.getekend', { companyId, doc: key, signed: aan }, { nobusy: true }); if (r) setS({ ...s, signed: r.signed }); };
+  const opslaan = async () => { if (await bewaarJ() && await act('sa.docs.opslaan', { companyId, opportunityId, data: v }, { msg: 'Opslaan...' })) toast('Gegevens bewaard.', 'g'); };
+  const verder = async (welk) => { if (await bewaarJ()) { setKlaar(null); setStap(welk); } };
+  const docNamen = Object.fromEntries((s.docs || []).map((d) => [d.key, d.name]));
 
-  if (signOpen) {
-    return <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={docs}
-      docNamen={Object.fromEntries((s.docs || []).map((d) => [d.key, d.name]))}
-      close={(r) => { setSignOpen(false); if (r) { setSignGen((g) => g + 1); laad(); } }} />;
+  if (stap === 'signify') {
+    return <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={docs} docNamen={docNamen}
+      close={(r) => { setStap(''); if (r) { setSignGen((g) => g + 1); laad(); close(r); } }} />;
+  }
+  if (stap === 'mail') {
+    return <MailVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={docs} docNamen={docNamen}
+      close={(r) => { setStap(''); if (r) { laad(); close(r); } }} />;
   }
   if (klaar) {
     return (
@@ -219,9 +235,16 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
         <div className="list" style={{ marginTop: 6 }}>
           {klaar.files.map((f) => <div key={f.path} className="li"><FileText size={15} /><span className="m"><b>{f.name}</b><div className="hint" style={{ margin: 0 }}>{f.format === 'pdf' ? (klaar.concept ? 'PDF (concept, niet laten tekenen)' : 'PDF, om te laten tekenen') : 'Word, om nog te bewerken'}</div></span></div>)}
         </div>
-        <div className="hint">Opgeslagen in {klaar.folder}{klaar.attached ? '; de PDF\'s staan ook als bijlage bij de ' + (opportunityId ? 'kans' : 'klant') + ' in Autotask.' : '.'}</div>
+        <div className="hint">Opgeslagen in {klaar.folder}{klaar.attached ? '; de PDF\'s staan ook als bijlage bij de ' + (opportunityId ? 'kans' : 'klant') + ' in Autotask.' : '.'} Terugvinden: <b>Sales &gt; Contractdocumenten</b> (alle versies, status van ondertekenen, opnieuw openen of weghalen).</div>
         {klaar.attachError && <Msg kind="warn">Bijlage in Autotask niet gelukt: {klaar.attachError}</Msg>}
-        <div className="hint">{sign?.configured ? 'Laten tekenen gaat het makkelijkst met Ter ondertekening via Signify (terug naar de gegevens). ' : ''}Stuur de PDF's anders zelf naar de klant om te tekenen. Is een getekend document terug, vink het dan aan in dit venster (open het opnieuw vanuit de kans) of zet het als bijlage bij de kans.</div>
+        {!klaar.concept && <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
+          <b style={{ color: 'var(--navy)' }}>Volgende stap: laten tekenen</b>
+          <div className="btns" style={{ marginTop: 6 }}>
+            {sign?.configured && <Btn v="p" icon={FileSignature} onClick={() => verder('signify')}>Ter ondertekening via Signify</Btn>}
+            <Btn icon={Mail} onClick={() => verder('mail')}>Per e-mail naar de klant</Btn>
+          </div>
+          <div className="hint" style={{ margin: '4px 0 0' }}>{sign?.configured ? 'Signify: de klant tekent digitaal en de getekende versie komt vanzelf in Autotask. ' : ''}Per e-mail: de PDF\'s gaan naar een contactpersoon van de klant; vink het getekende exemplaar later af in het overzicht.</div>
+        </div>}
         <div className="foot">
           <Btn icon={FolderOpen} onClick={() => act('sa.docs.map', { name: v.kort || v.naam || company }, { nobusy: true, quiet: true })}>Map openen</Btn>
           <Btn onClick={() => setKlaar(null)}>Terug naar de gegevens</Btn>
@@ -234,9 +257,8 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />Contractdocumenten voor {company}</h3>
       <div className="hint" style={{ marginTop: 0 }}>NDA, verwerkersovereenkomst en SLA, helemaal op naam van deze klant. Wat Autotask al weet is ingevuld; vul aan wat ontbreekt.
-        De gegevens worden per klant bewaard, zodat je de documenten later opnieuw kunt maken.</div>
+        De gegevens worden per klant bewaard; alle versies en de stand van ondertekenen vind je terug in <b>Sales &gt; Contractdocumenten</b>.</div>
       {alles.length ? <Msg kind="warn">Nog aan te vullen: {alles.map((x) => x.l).join(', ')}.</Msg> : <Msg kind="ok">Alle gegevens zijn compleet.</Msg>}
-
       <Sectie titel="1. Gegevens van de klant">
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <Veld l="Statutaire naam (zoals bij de KvK)" v={v.naam} on={z('naam')} w={260} mist={m('naam')} ph="bijv. Stichting Voorbeeld" />
@@ -341,40 +363,228 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
       </Sectie>
 
       <Sectie titel="8. Gegevens van Justdata" open={jMist.length > 0}
-        extra={jMist.length ? <Chip k="o" style={{ marginLeft: 8 }}>aanvullen</Chip> : null}>
-        <JustdataGegevens s={j} mag={s.canSettings} mist={jMist.map((x) => x.k)} onSaved={(nieuw) => setS({ ...s, settings: nieuw })} />
+        extra={jMist.length ? <Chip k="o" style={{ marginLeft: 8 }}>aanvullen</Chip> : jGewijzigd ? <Chip k="b" style={{ marginLeft: 8 }}>niet opgeslagen</Chip> : null}>
+        <JustdataGegevens v={jv} setV={setJv} mag={s.canSettings} mist={jMist.map((x) => x.k)} gewijzigd={jGewijzigd}
+          onSaved={(nieuw) => { setS({ ...s, settings: nieuw }); setJv(nieuw); }} />
       </Sectie>
 
       <div className="card" style={{ padding: '8px 12px', marginTop: 10, background: 'var(--acl)' }}>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-          <b>Maken:</b>
+          <b>Documenten:</b>
           {(s.docs || []).map((d) => (
             <label key={d.key} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <input type="checkbox" checked={docs.includes(d.key)} onChange={() => kies(docs, setDocs, d.key)} />{d.name}
               {s.signed?.[d.key] ? <Chip k="g" title={`Getekend binnen ${s.signed[d.key].at}`}>getekend</Chip> : null}</label>))}
         </div>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
-          <b>Als:</b>
+          <b>Bestanden:</b>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={vorm.includes('pdf')} onChange={() => kies(vorm, setVorm, 'pdf')} />PDF (om te tekenen)</label>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={vorm.includes('docx')} onChange={() => kies(vorm, setVorm, 'docx')} />Word (om te bewerken)</label>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={bijlage} onChange={(e) => setBijlage(e.target.checked)} />PDF's ook als bijlage bij de {opportunityId ? 'kans' : 'klant'} in Autotask (niet bij een concept)</label>
         </div>
-        {s.history?.length > 0 && (
-          <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="hint" style={{ margin: 0 }}>Laatst gemaakt {datumNl(s.history[0].at)}{s.history[0].by ? ` door ${s.history[0].by}` : ''}. Getekend terug?</span>
-            {(s.docs || []).map((d) => <label key={d.key} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-              <input type="checkbox" checked={!!s.signed?.[d.key]} onChange={(e) => getekend(d.key, e.target.checked)} />{DOC_KORT[d.key]}</label>)}
-          </div>)}
+        {s.history?.length > 0 && <div className="hint" style={{ margin: '6px 0 0' }}>Laatst: {datumNl(s.history[0].at)}{s.history[0].by ? ` door ${s.history[0].by}` : ''} ({VERSIE_SOORT[s.history[0].kind] || 'gemaakt'}). {s.history.length} versie(s) in Sales &gt; Contractdocumenten.</div>}
       </div>
       {sign?.configured && <div style={{ marginTop: 10 }}><SignifyLijst companyId={companyId} kaal opnieuw={signGen} /></div>}
-      <div className="foot">
+      {(alles.length > 0 || !docs.length) && (
+        <div className="msg warn" style={{ marginTop: 10 }}>
+          <b>Nog nodig voordat je kunt maken of versturen:</b>{' '}
+          {!docs.length && <span>kies minstens één document. </span>}
+          {alles.map((x) => <button key={`${x.sec}-${x.k}`} type="button" className="linkknop" style={{ marginRight: 10 }} onClick={() => naarSectie(x.sec)}>{x.l} (stap {x.sec})</button>)}
+          {jMist.length > 0 && !s.canSettings && <div className="hint" style={{ margin: '4px 0 0' }}>De gegevens van Justdata vult de directie aan.</div>}
+        </div>)}
+      <div className="foot" style={{ flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => close(null)}>Sluiten</button>
         <Btn onClick={opslaan}>Alleen opslaan</Btn>
-        {sign?.configured && <Btn icon={FileSignature} disabled={!docs.length || alles.length > 0} onClick={viaSignify}
-          title={alles.length ? 'Vul eerst de ontbrekende gegevens aan' : 'De PDF\'s als één envelop via Signify ter ondertekening naar de klant sturen'}>Ter ondertekening via Signify</Btn>}
         {alles.length > 0 && <Btn disabled={!docs.length || !vorm.length} onClick={() => maken(true)} title="Met [invullen] op de open plekken; niet om te laten tekenen">Als concept maken</Btn>}
+        <Btn icon={Mail} disabled={!docs.length || alles.length > 0} onClick={() => verder('mail')} title="De PDF's per e-mail naar een contactpersoon van de klant (zelf laten tekenen)">Per e-mail naar de klant</Btn>
+        {sign?.configured && <Btn icon={FileSignature} disabled={!docs.length || alles.length > 0} onClick={() => verder('signify')}
+          title="De PDF's als één envelop via Signify ter ondertekening naar de klant sturen">Ter ondertekening via Signify</Btn>}
         <button className="btn p" disabled={!docs.length || !vorm.length || alles.length > 0} onClick={() => maken(false)}
-          title={alles.length ? 'Vul eerst de ontbrekende gegevens aan' : ''}>Documenten maken</button>
+          title="PDF en/of Word maken in Downloads (en als bijlage in Autotask)">Documenten maken</button>
       </div>
     </>);
+}
+
+// ---------------------------------------------------------------- per e-mail naar een contactpersoon van de klant
+// Kiest vanzelf de ondertekenaar (of de primaire contactpersoon) uit Autotask; een nieuw adres kan bij de contactpersoon worden opgeslagen.
+function MailVersturen({ companyId, company, opportunityId, data, docs, docNamen, close }) {
+  const c0 = contactVoorstel(data);
+  const [aan, setAan] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '' });
+  const [bericht, setBericht] = useState('');
+  const namen = docs.map((d) => docNamen[d] || d);
+  const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(aan.email.trim());
+  const stuur = async () => {
+    const r = await act('sa.docs.mail', { companyId, opportunityId, docs, data, to: aan, message: bericht.trim() || null, saveContact: aan.saveContact !== false },
+      { msg: 'Documenten maken en mailen...' });
+    if (r) { toast(`Verstuurd naar ${r.to}.`, 'g'); close(r); }
+  };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Mail size={18} />Per e-mail naar de klant: {data.kort || company}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>De app maakt de PDF's ({namen.join(', ')}) en mailt ze namens jou (in je Verzonden items). Komt het getekende exemplaar terug, vink het dan af in Sales &gt; Contractdocumenten.
+        {data.ondertekenaar ? ` In de documenten staat ${data.ondertekenaar} als ondertekenaar.` : ''}</div>
+      <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
+        <b style={{ color: 'var(--navy)' }}>Aan</b>
+        <ContactKeuze data={data} value={aan} onChange={setAan} />
+      </div>
+      <label className="f" style={{ marginTop: 8 }}>Bericht (leeg = standaardtekst met het verzoek te tekenen en terug te sturen)</label>
+      <textarea rows={5} value={bericht} onChange={(e) => setBericht(e.target.value)} style={{ width: '100%' }} placeholder={`Beste ${(aan.name || '').split(' ')[0] || '...'},\n\nIn de bijlage vind je de ${namen.join(', ').toLowerCase()} ...`} />
+      <div className="foot">
+        <button className="btn" onClick={() => close(null)}>Terug</button>
+        <Btn v="p" icon={Send} disabled={!aan.name.trim() || !mailOk} onClick={stuur}>Versturen</Btn>
+      </div>
+    </>);
+}
+
+// ---------------------------------------------------------------- Sales > Contractdocumenten: alles terugvinden
+// Per klant de stap in het proces (gegevens -> gemaakt -> verstuurd -> getekend = Go), alle versies (openen of weghalen),
+// de Signify-enveloppen met historie (weghalen = ook in Signify) en handmatig afvinken wat per e-mail getekend terugkwam.
+const STAPPEN = [
+  { k: '', l: 'Alle' },
+  { k: 'gegevens', l: 'Gegevens / concept', in: ['gegevens', 'concept'] },
+  { k: 'gemaakt', l: 'Gemaakt, niet verstuurd' },
+  { k: 'tekenen', l: 'Wacht op ondertekening' },
+  { k: 'getekend', l: 'Getekend (Go)' },
+  { k: 'mislukt', l: 'Geweigerd / ingetrokken' },
+];
+const STAP_NR = { gegevens: 1, concept: 1, gemaakt: 2, tekenen: 3, mislukt: 3, getekend: 4 };
+const STAP_KLEUR = { getekend: 'g', tekenen: 'b', mislukt: 'o', gemaakt: '', concept: '', gegevens: '' };
+
+function StapBalk({ stap }) {
+  const n = STAP_NR[stap] || 1;
+  return (
+    <span className="cd-stappen" title="Gegevens · gemaakt · verstuurd · getekend">
+      {[1, 2, 3, 4].map((i) => <i key={i} className={i > n ? '' : stap === 'getekend' ? 'g' : stap === 'mislukt' && i === n ? 'r' : 'a'} />)}
+    </span>);
+}
+
+export function ContractDocsOverzicht({ onTelling }) {
+  const [d, setD] = useState(null);
+  const [fout, setFout] = useState('');
+  const [filter, setFilter] = useState('');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(null);
+  const [gen, setGen] = useState(0);
+  const laad = (fresh) => api('sa.docs.overzicht', { fresh: !!fresh }, fresh ? {} : { quiet: true })
+    .then((r) => { setD(r); setFout(''); setGen((g) => g + 1); if (onTelling) onTelling(r.counts?.tekenen || 0); })
+    .catch((e) => setFout(e.message));
+  useEffect(() => { laad(false); }, []);
+  if (fout && !d) return <Msg kind="warn">{fout}</Msg>;
+  if (!d) return <Loading text="Contractdocumenten ophalen..." />;
+  const stapIn = (x, f) => !f || (STAPPEN.find((s) => s.k === f)?.in || [f]).includes(x.step);
+  const tel = (f) => d.customers.filter((x) => stapIn(x, f)).length;
+  const zoek = q.trim().toLowerCase();
+  const lijst = d.customers.filter((x) => stapIn(x, filter) && (!zoek || x.company.toLowerCase().includes(zoek)));
+  const nieuw = async () => { await contractDocsKiezen(); laad(false); };
+  return (
+    <div>
+      <div className="card" style={{ padding: '10px 14px' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <FileText size={18} color="var(--navy)" /><b style={{ color: 'var(--navy)', fontSize: 15 }}>Contractdocumenten</b>
+          <span className="hint" style={{ margin: 0 }}>NDA, verwerkersovereenkomst en SLA per klant: van gegevens tot getekend.</span>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn>
+            <Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn>
+          </span>
+        </div>
+        <div className="hint" style={{ margin: '6px 0 0' }}>
+          Werkwijze: <b>1.</b> gegevens invullen · <b>2.</b> documenten maken · <b>3.</b> laten tekenen ({d.signify ? 'via Signify of ' : ''}per e-mail) · <b>4.</b> getekend = <b>Go</b>
+          {d.signify ? ' (Signify zet de getekende versie en het bewijs vanzelf in Autotask)' : ''}. Verkeerd gemaakt? Klap de klant open en haal de versie of envelop weg; daarna opnieuw maken.
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+          {STAPPEN.map((s) => <button key={s.k} type="button" className={`btn s${filter === s.k ? ' p' : ''}`} onClick={() => setFilter(s.k)}>{s.l} ({tel(s.k)})</button>)}
+          <div className="ts-zoek" style={{ marginLeft: 'auto', minWidth: 200 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
+        </div>
+      </div>
+      {fout && <Msg kind="warn">{fout}</Msg>}
+      <div className="card" style={{ padding: 0, marginTop: 10, overflow: 'hidden' }}>
+        {!lijst.length && <div className="hint" style={{ padding: 14 }}>{d.customers.length ? 'Geen klanten in deze stap.' : 'Nog geen contractdocumenten. Begin met Nieuwe documenten (of vanuit een kans).'}</div>}
+        {lijst.map((x) => (
+          <div key={x.companyId} style={{ borderTop: '1px solid #edf2f5' }}>
+            <div className="cd-rij" style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '9px 14px' }} onClick={() => setOpen(open === x.companyId ? null : x.companyId)}>
+              {open === x.companyId ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              <b style={{ minWidth: 200, flex: 1 }}>{x.company}</b>
+              <StapBalk stap={x.step} />
+              <Chip k={STAP_KLEUR[x.step]} style={{ minWidth: 150 }}>{x.step === 'getekend' ? 'Go: getekend' : x.stepText}</Chip>
+              <span style={{ display: 'flex', gap: 4 }}>
+                {Object.keys(d.docs).map((k) => {
+                  const env = x.envelopes.find((e) => (e.docs || []).includes(k));
+                  return x.signed?.[k] ? <Chip key={k} k="g" title={`Getekend ${x.signed[k].at || ''}`}>{DOC_KORT[k]}</Chip>
+                    : env?.status === 'SHARED' ? <Chip key={k} k="b" title="Wacht op ondertekening">{DOC_KORT[k]}</Chip>
+                      : x.versions.some((v) => (v.docs || []).includes(k)) ? <Chip key={k} title="Gemaakt">{DOC_KORT[k]}</Chip>
+                        : <Chip key={k} style={{ opacity: 0.45 }} title="Nog niet gemaakt">{DOC_KORT[k]}</Chip>;
+                })}
+              </span>
+              {x.missing > 0 && <Chip k="o">{x.missing} ontbreekt</Chip>}
+              <span className="hint" style={{ margin: 0, minWidth: 80, textAlign: 'right' }}>{datumNl(x.last)}</span>
+            </div>
+            {open === x.companyId && <KlantDocs x={x} d={d} gen={gen} herlaad={() => laad(false)} />}
+          </div>))}
+      </div>
+    </div>);
+}
+
+function KlantDocs({ x, d, gen, herlaad }) {
+  const bewerk = async () => { await contractDocs({ companyId: x.companyId, company: x.company, opportunityId: x.opportunityId }); herlaad(); };
+  const openV = (v) => act('sa.docs.versie.open', { companyId: x.companyId, company: x.company, id: v.id }, { msg: 'Openen...' })
+    .then((r) => { if (r) toast(r.remade ? `Opnieuw gemaakt uit de bewaarde gegevens: ${r.files.length} bestand(en).` : 'Map geopend.', 'g'); });
+  const wegV = async (v) => {
+    const tekst = `Versie van ${datumNl(v.at)} (${(v.docs || []).map((k) => DOC_KORT[k] || k).join(', ')}) weghalen? `
+      + `De bestanden op deze computer${v.attached ? ' en de bijlagen in Autotask' : ''} worden verwijderd.`
+      + (v.kind === 'mail' ? ' De e-mail zelf is al verstuurd en blijft bij de klant.' : '');
+    if (!await ask(tekst, 'Weghalen', true)) return;
+    const r = await act('sa.docs.versie.weg', { companyId: x.companyId, id: v.id }, { msg: 'Weghalen...' });
+    if (r) { toast(r.errors?.length ? `Weggehaald, met opmerkingen: ${r.errors.join(' ')}` : 'Versie weggehaald.', r.errors?.length ? 'o' : 'g'); herlaad(); }
+  };
+  const vink = async (k, aan) => { if (await act('sa.docs.getekend', { companyId: x.companyId, doc: k, signed: aan }, { quiet: true })) herlaad(); };
+  const wis = async () => {
+    if (!await ask(`Alles van ${x.company} weghalen uit de contractdocumenten? Gegevens, versies en vinkjes gaan weg; enveloppen die nog niet getekend zijn worden ook in Signify ingetrokken en verwijderd. Getekende enveloppen blijven staan.`, 'Alles weghalen', true)) return;
+    const r = await act('sa.docs.wissen', { companyId: x.companyId }, { msg: 'Weghalen...' });
+    if (r) { toast(r.errors?.length ? r.errors.join(' ') : 'Alles weggehaald.', r.errors?.length ? 'o' : 'g'); herlaad(); }
+  };
+  return (
+    <div className="cd-detail">
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
+        <div>
+          <b style={{ color: 'var(--navy)' }}>Versies</b>
+          {!x.versions.length && <div className="hint">Nog niets gemaakt; alleen de gegevens zijn bewaard.</div>}
+          <div className="list" style={{ marginTop: 4 }}>
+            {x.versions.map((v) => (
+              <div key={v.id} className="li" style={{ alignItems: 'flex-start' }}>
+                {v.kind === 'mail' ? <Mail size={15} /> : v.kind === 'signify' || v.kind === 'weg' ? <FileSignature size={15} /> : <FileText size={15} />}
+                <span className="m">
+                  <b>{VERSIE_SOORT[v.kind] || 'gemaakt'}</b>{v.concept ? <Chip k="o" style={{ marginLeft: 6 }}>concept</Chip> : null}
+                  <div className="hint" style={{ margin: 0 }}>
+                    {datumNl(v.at)} {String(v.at || '').slice(11, 16)}{v.by ? ` · ${v.by}` : ''} · {(v.docs || []).map((k) => DOC_KORT[k] || k).join(', ')}
+                    {v.mailedTo ? ` · aan ${v.mailedTo}` : ''}{v.attached ? ' · bijlage in Autotask' : ''}
+                    {v.removed ? ` · '${v.removed.title}' (${v.removed.status === 'SHARED' ? 'was verstuurd, ingetrokken' : String(v.removed.status || '').toLowerCase()})` : ''}
+                  </div>
+                </span>
+                {(v.kind === 'bestand' || v.kind === 'mail') && <span style={{ display: 'flex', gap: 4 }}>
+                  <Btn s icon={FolderOpen} onClick={() => openV(v)} title={v.snapshot ? 'Map openen; staan de bestanden niet meer op deze computer, dan opnieuw gemaakt uit de bewaarde gegevens' : 'Map openen'}>Openen</Btn>
+                  <Btn s icon={Trash2} onClick={() => wegV(v)}>Weghalen</Btn>
+                </span>}
+              </div>))}
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <b style={{ color: 'var(--navy)' }}>Getekend terug (per e-mail of op papier)</b>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 4 }}>
+              {Object.entries(d.docs).map(([k, naam]) => (
+                <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" checked={!!x.signed?.[k]} onChange={(e) => vink(k, e.target.checked)} />{naam}
+                  {x.signed?.[k]?.at ? <span className="hint" style={{ margin: 0 }}>{x.signed[k].at}</span> : null}</label>))}
+            </div>
+            <div className="hint" style={{ margin: '2px 0 0' }}>Via Signify gaat dit vanzelf.</div>
+          </div>
+        </div>
+        <div>
+          <b style={{ color: 'var(--navy)' }}>Signify (digitaal ondertekenen)</b>
+          {d.signify ? <SignifyLijst companyId={x.companyId} kaal opnieuw={gen} onWijzig={herlaad} /> : <div className="hint">Signify is niet gekoppeld (Instellingen).</div>}
+        </div>
+      </div>
+      <div className="btns" style={{ marginTop: 10 }}>
+        <Btn v="p" icon={FileText} onClick={bewerk}>Gegevens aanpassen / opnieuw maken / versturen</Btn>
+        {d.canWipe && <Btn icon={Trash2} onClick={wis} style={{ marginLeft: 'auto' }}>Alles van deze klant weghalen</Btn>}
+      </div>
+    </div>);
 }

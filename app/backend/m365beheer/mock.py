@@ -4146,3 +4146,43 @@ API['sd.tijd'] = _met_wijziging(API['sd.tijd'], 'invoice', lambda b: [(b['id'], 
 API['ts.nieuw'] = _met_wijziging(API['ts.nieuw'], 'invoice', lambda b: [(b.get('refId'), b.get('changes'), b.get('kind') == 'ticket' and b.get('close') == 'invoice')])
 API['ts.ticket'] = _met_wijziging(API['ts.ticket'], 'invoice', lambda b: [(None, b.get('changes'), bool(b.get('done')) and b.get('endStatus') == 'invoice')])
 API['at.boek'] = _met_wijziging(API['at.boek'], 'invoice', lambda b: [(None, b.get('changes'), b.get('sluit') == 'invoice')])
+
+
+# ---------- v2.103: contractdocumenten (bijlagen met id, ook weghalen) ----------
+_at_req_oud = _NEP_AT.req
+_NEP_BIJLAGEN = {}
+
+
+def _at_req_103(methode, pad, body=None):
+    if methode == 'POST' and pad.endswith('Attachments'):
+        nid = 9100 + len(_NEP_BIJLAGEN)
+        _NEP_BIJLAGEN[nid] = (body or {}).get('title')
+        return {'itemId': nid}
+    if methode == 'DELETE' and 'Attachments/' in pad:
+        _NEP_BIJLAGEN.pop(int(pad.rsplit('/', 1)[1]), None)
+        return {}
+    return _at_req_oud(methode, pad, body)
+
+
+_NEP_AT.req = _at_req_103
+
+
+# ---------------------------------------------------------------- toegang voor collega's (testmodus: geen SharePoint)
+from . import h_toegang as _HTG  # noqa: E402
+_HTG.auto = lambda staat: None
+_TG_STAND = {'ok': False}
+
+
+def _tg_lijst():
+    return [{'name': n, 'exists': True, 'unique': _TG_STAND['ok'], 'ok': _TG_STAND['ok'], 'read': _TG_STAND['ok']} for n in _HTG.LIJSTEN]
+
+
+API['toegang.status'] = lambda c, b: {'lists': _tg_lijst(), 'ok': _TG_STAND['ok'], 'errors': [], 'site': 'https://voorbeeld.sharepoint.test'}
+
+
+def _tg_regelen(c, b):
+    _TG_STAND['ok'] = True
+    return {'lists': _tg_lijst(), 'ok': True, 'errors': [], 'site': 'https://voorbeeld.sharepoint.test'}
+
+
+API['toegang.regelen'] = _tg_regelen

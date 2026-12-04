@@ -182,6 +182,15 @@ def _bijwerken(did, fn) -> dict:
 _lock_docs = threading.Lock()
 
 
+def _gebeurtenis(rec: dict, tekst: str, at: str | None = None) -> dict:
+    """Regel in de tijdlijn (historie) van een envelop; dubbele regels worden overgeslagen."""
+    ev = rec.setdefault('events', [])
+    if not any(e.get('text') == tekst for e in ev[-6:]):
+        ev.append({'at': at or datetime.now().isoformat(timespec='seconds'), 'text': tekst})
+        rec['events'] = ev[-40:]
+    return rec
+
+
 def _wie(c: Ctx) -> str:
     try:
         a = c.staat.auth.account or {}
@@ -343,6 +352,8 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
         raise ApiFout('Nog niet compleet: ' + '; '.join(m['label'] for m in mist) + '. Een concept kan niet ter ondertekening.')
     s = b.get('signer') or {}
     klant = {'name': str(s.get('name') or data.get('ondertekenaar') or '').strip(), 'email': str(s.get('email') or '').strip(), 'mobile': str(s.get('mobile') or '').strip()}
+    if s.get('contactId'):
+        klant['contactId'] = int(s['contactId'])
     if not klant['name'] or not _mail_ok(klant['email']):
         raise ApiFout('Vul naam en een geldig e-mailadres in van de ondertekenaar van de klant.')
     justdata = None
@@ -373,7 +384,8 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
         raise ApiFout('Signify gaf geen document-id terug.')
     bericht = str(b.get('message') or inst.get('bericht') or '').replace('{naam}', klant['name']).replace('{documenten}', ', '.join(namen)).replace('{klant}', klantnaam)
     rec = {'documentId': did, 'companyId': cid, 'company': klantnaam, 'opportunityId': kid, 'docs': docs, 'title': titel, 'sentBy': _wie(c),
-           'sentAt': datetime.now().isoformat(timespec='seconds'), 'signer': klant, 'justdata': justdata, 'copy': kopie, 'status': 'DRAFT', 'recipients': []}
+           'sentAt': datetime.now().isoformat(timespec='seconds'), 'signer': klant, 'justdata': justdata, 'copy': kopie, 'status': 'DRAFT', 'recipients': [],
+           'events': [{'at': datetime.now().isoformat(timespec='seconds'), 'text': f"Envelop aangemaakt door {_wie(c) or 'Justdata'}"}]}
     _bijwerken(did, lambda _: rec)   # eerst vastleggen: ook als delen mislukt staat het concept hier (verwijderen kan)
     opmerkingen = []
     try:
@@ -385,12 +397,20 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
             status = r.get('documentStatus') or 'SHARED'
     except ApiFout as e:
         fout = str(e)[:400]
-        _bijwerken(did, lambda x: {**(x or rec), 'status': 'DRAFT', 'error': fout})
+        _bijwerken(did, lambda x: _gebeurtenis({**(x or rec), 'status': 'DRAFT', 'error': fout}, f'Versturen mislukt: {fout[:160]}'))
         CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': True, 'attached': False})
         raise
     ontv = [{'id': x.get('id'), 'name': x.get('name'), 'email': x.get('email'), 'role': x.get('role'), 'status': x.get('status'), 'order': x.get('orderNumber')}
             for x in (r.get('recipients') or [])]
-    _bijwerken(did, lambda x: {**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen, 'checkedAt': datetime.now().isoformat(timespec='seconds')})
+    wie_t = klant['name'] + (f" en {justdata['name']}" if justdata else '')
+    _bijwerken(did, lambda x: _gebeurtenis({**(x or rec), 'status': status, 'recipients': ontv, 'error': '', 'notes': opmerkingen,
+                                            'checkedAt': datetime.now().isoformat(timespec='seconds')}, f"Verstuurd ter ondertekening naar {wie_t}"))
+    if s.get('saveContact'):
+        try:
+            from . import h_autotask as A
+            CD._contact_mail(A._at(), cid, {'name': klant['name'], 'email': klant['email'], 'contactId': s.get('contactId')})
+        except ApiFout as e:
+            log.info('Signify: contactpersoon bijwerken: %s', e)
     CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
                              'attached': False, 'signify': did})
     wie = klant['name'] + (f" en {justdata['name']}" if justdata else '')
@@ -401,6 +421,15 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
 # ---------------------------------------------------------------- overzicht, status, intrekken, verwijderen, downloaden
 def _vorm(rec: dict) -> dict:
     ontv = rec.get('recipients') or []
+    if not rec.get('events'):   # oudere enveloppen: tijdlijn afleiden uit wat bekend is
+        ev = [{'at': rec.get('sentAt') or '', 'text': 'Verstuurd ter ondertekening' + (f" door {rec['sentBy']}" if rec.get('sentBy') else '')}]
+        ev += [{'at': o.get('at') or '', 'text': f"{o.get('name')} heeft getekend" if o.get('status') == 'FINISHED' else f"{o.get('name')} weigerde"}
+               for o in ontv if o.get('status') in ('FINISHED', 'REJECTED') and o.get('role') != 'RECEIVE_SIGNED_COPY']
+        if rec.get('status') == 'CANCELED':
+            ev.append({'at': rec.get('checkedAt') or '', 'text': 'Ingetrokken' + (f": {rec['cancelReason']}" if rec.get('cancelReason') else '')})
+        if rec.get('archived'):
+            ev.append({'at': rec['archived'].get('at') or '', 'text': 'Getekende versie en bewijs als bijlage in Autotask'})
+        rec = {**rec, 'events': sorted(ev, key=lambda e: str(e.get('at') or ''))}
     return {**rec, 'statusText': STATUS_NL.get(rec.get('status'), rec.get('status') or ''),
             'recipients': [{**x, 'statusText': ONTV_NL.get(x.get('status'), x.get('status') or '')} for x in ontv]}
 
@@ -428,6 +457,21 @@ def _verwerk_status(stand: dict) -> list[str]:
             oud = {str(o.get('id')): o for o in rec.get('recipients') or []}
             for o in ontv:   # rol en volgorde uit de eerdere details bewaren
                 o.update({k: v for k, v in (oud.get(str(o['id'])) or {}).items() if k in ('role', 'order') and v is not None})
+                was = (oud.get(str(o['id'])) or {}).get('status')
+                if o.get('role') != 'RECEIVE_SIGNED_COPY' and o.get('status') != was:
+                    if o.get('status') == 'FINISHED':
+                        _gebeurtenis(rec, f"{o.get('name')} heeft getekend", o.get('at') or None)
+                    elif o.get('status') == 'REJECTED':
+                        _gebeurtenis(rec, f"{o.get('name')} weigerde" + (f": {o.get('message')}" if o.get('message') else ''), o.get('at') or None)
+                    elif o.get('status') == 'PENDING_ON_USER':
+                        _gebeurtenis(rec, f"{o.get('name')} is aan de beurt om te tekenen")
+            if nieuw and nieuw != rec.get('status'):
+                if nieuw == 'FINISHED':
+                    _gebeurtenis(rec, 'Alles getekend: Go')
+                elif nieuw == 'CANCELED':
+                    _gebeurtenis(rec, 'Ingetrokken')
+                elif nieuw == 'EXPIRED':
+                    _gebeurtenis(rec, 'Verlopen zonder alle handtekeningen')
             rec.update(status=nieuw or rec.get('status'), recipients=ontv or rec.get('recipients') or [], changedAt=x.get('documentStatusChangeTime') or rec.get('changedAt'),
                        checkedAt=datetime.now().isoformat(timespec='seconds'))
             weiger = next((o for o in ontv if o.get('status') == 'REJECTED'), None)
@@ -493,8 +537,9 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
         log.info('Signify %s: getekend, maar niet alles in Autotask: %s', did, '; '.join(fouten)[:400])
     else:
         log.info('Signify %s: getekend, %d bestand(en) als bijlage in Autotask (%s).', did, len(bestanden), rec.get('company'))
-    return _bijwerken(did, lambda r: {**r, 'archiving': None, 'archived': {'at': nu.isoformat(timespec='seconds'), 'files': [n for n, _ in bestanden],
-                                                                          'errors': fouten}, 'finishedAt': r.get('finishedAt') or nu.isoformat(timespec='seconds')} if r else None)
+    return _bijwerken(did, lambda r: _gebeurtenis({**r, 'archiving': None, 'archived': {'at': nu.isoformat(timespec='seconds'), 'files': [n for n, _ in bestanden],
+                                                                                        'errors': fouten}, 'finishedAt': r.get('finishedAt') or nu.isoformat(timespec='seconds')},
+                                                   'Getekende versie en bewijs als bijlage in Autotask' if not fouten else 'Getekend; niet alles kwam in Autotask') if r else None)
 
 
 def controleren(wie: str = 'app', alles: bool = False) -> dict:
@@ -550,7 +595,8 @@ def sa_sign_lijst(c: Ctx, b: dict) -> dict:
             log.info('Signify vernieuwen: %s', e)
     items = [_vorm(v) for v in _alle(vers=bool(b.get('fresh'))).values() if cid in (None, '') or str(v.get('companyId')) == str(cid)]
     items.sort(key=lambda x: str(x.get('sentAt') or ''), reverse=True)
-    return {'configured': True, 'items': items, 'portal': PORTAAL}
+    from .rechten import is_directie
+    return {'configured': True, 'items': items, 'portal': PORTAAL, 'canForce': is_directie(c.staat)}
 
 
 @api('sa.sign.intrekken')
@@ -559,26 +605,51 @@ def sa_sign_intrekken(c: Ctx, b: dict) -> dict:
     did = int(b['documentId'])
     reden = str(b.get('message') or '').strip() or 'Ingetrokken door Justdata.'
     _req('recall-document', {'documentId': did, 'message': reden[:500]})
-    _bijwerken(did, lambda r: {**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')} if r else None)
+    _bijwerken(did, lambda r: _gebeurtenis({**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')},
+                                           f"Ingetrokken door {_wie(c) or 'Justdata'}: {reden}") if r else None)
     c.L(f'Signify: document {did} ingetrokken.')
     return {'ok': True}
 
 
-@api('sa.sign.verwijderen')
-def sa_sign_verwijderen(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    did = int(b['documentId'])
+def weghalen(c: Ctx, did: int, reden: str = '', force: bool = False) -> dict:
+    """Envelop weghalen uit de app EN uit Signify. Nog verstuurd (wacht op ondertekening): eerst intrekken, zodat de ondertekenaar
+    bericht krijgt en niet meer kan tekenen. Getekend: alleen met force (directie); de getekende versie in Autotask blijft staan."""
     rec = _alle(vers=True).get(str(did)) or {}
-    if rec.get('status') in ('SHARED', 'FINISHED'):
-        raise ApiFout('Een verstuurd of ondertekend document verwijder je niet: trek het eerst in (of bewaar het getekende exemplaar).')
+    if rec.get('status') == 'FINISHED' and not force:
+        raise ApiFout('Dit document is getekend: dat is het bewijs van de afspraken en blijft bewaard. Alleen de directie kan het toch weghalen.')
+    reden = reden or 'Ingetrokken door Justdata; er volgt zo nodig een nieuwe versie.'
+    if rec.get('status') == 'SHARED':
+        try:
+            _req('recall-document', {'documentId': did, 'message': reden[:500]})
+        except ApiFout as e:
+            if 'not found' not in str(e).lower():
+                raise
     try:
-        _req('delete-document', {'documentId': did, 'message': 'Verwijderd door Justdata.'})
+        _req('delete-document', {'documentId': did, 'message': reden[:500]})
     except ApiFout as e:
         if 'not found' not in str(e).lower() and 'deleted' not in str(e).lower():
             raise
     _bijwerken(did, lambda r: None)
-    c.L(f'Signify: document {did} verwijderd.')
-    return {'ok': True}
+    try:
+        from . import h_contractdocs as CD
+        if rec.get('companyId'):
+            CD._bewaar(int(rec['companyId']), history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': rec.get('docs') or [],
+                                                       'formats': ['signify-weg'], 'concept': False, 'attached': False,
+                                                       'removed': {'title': rec.get('title'), 'status': rec.get('status'), 'reason': reden}})
+    except Exception as e:  # noqa: BLE001 - historie is extra
+        log.info('Signify weghalen: historie bijwerken: %s', e)
+    c.L(f"Signify: '{rec.get('title') or did}' weggehaald (ook in Signify).")
+    return {'ok': True, 'was': rec.get('status')}
+
+
+@api('sa.sign.verwijderen')
+def sa_sign_verwijderen(c: Ctx, b: dict) -> dict:
+    from .rechten import is_directie
+    _zet_auth(c)
+    force = bool(b.get('force'))
+    if force and not is_directie(c.staat):
+        raise ApiFout('Alleen de directie haalt een getekend document weg.')
+    return weghalen(c, int(b['documentId']), str(b.get('message') or '').strip(), force)
 
 
 @api('sa.sign.downloaden')

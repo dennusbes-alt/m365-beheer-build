@@ -151,8 +151,9 @@ class Gedeeld:
                 tekst = str(e)
                 log.info('Gedeelde gegevens lezen niet gelukt (%s: %s)', type(e).__name__, tekst[:200])
                 if re.search(r'NIETGEVONDEN|403|404|access|permission|toegang', tekst, re.I):
-                    self.fout = ('Je account kan de gedeelde koppelingen van Justdata beheer niet lezen (SharePoint-site van Justdata, verborgen lijst '
-                                 f'{SLEUTELLIJST}). Laat de beheerder je account lid maken van de Justdata-site (minimaal lezen) en start de app daarna opnieuw.')
+                    self.fout = ('Je account kan de gedeelde koppelingen van Justdata beheer (Autotask, Datto, IT Glue, ...) nog niet lezen: geen rechten op de '
+                                 f'verborgen lijst {SLEUTELLIJST} op de Justdata-site. Dit regelt de app vanzelf zodra iemand van de directie de app opent '
+                                 "(of via Instellingen > Autotask > Toegang voor collega's). Daarna werkt het hier binnen een minuut, zonder opnieuw te starten.")
                 elif tekst != 'Niet aangemeld.':
                     self.fout = f'De gedeelde koppelingen konden niet worden gelezen ({tekst[:120] or type(e).__name__}). Probeer het later opnieuw.'
                 return False
@@ -1108,6 +1109,11 @@ def opwarmen(staat) -> None:
     _AUTH['auth'] = staat.auth
     if not is_justdata(staat):
         return
+    try:   # directie: collega's toegang geven tot de gedeelde lijsten als die ontbreekt (eens per sessie)
+        from . import h_toegang
+        threading.Thread(target=achtergrond_fn(lambda: h_toegang.auto(staat)), daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
     if not GEDEELD.alles_lezen():
         return
     try:

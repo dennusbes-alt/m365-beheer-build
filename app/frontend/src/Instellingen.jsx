@@ -1,7 +1,7 @@
 // Startscherm > Instellingen (alleen de directie): alle instellingen en API-koppelingen op één plek, per onderdeel.
 import { useEffect, useState } from 'react';
 import { consoleVergeten } from './consoleKnop.js';
-import { ArrowRightLeft, Bot, FileSignature, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Phone, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Bot, Users, FileSignature, Layers, LayoutDashboard, ShieldAlert, CalendarClock, DatabaseBackup, Headset, Mail, MailCheck, MonitorSmartphone, Pencil, Phone, Plus, Save, Search, Server, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -44,7 +44,7 @@ export default function Instellingen({ klanten }) {
               <I size={16} />{l}</button>))}
         </div>
         <div style={{ minWidth: 0 }}>
-          {deel === 'autotask' ? <AutotaskInstellingen klanten={klanten} />
+          {deel === 'autotask' ? <><ToegangCollegas /><div style={{ height: 14 }} /><AutotaskInstellingen klanten={klanten} /></>
             : deel === 'servicedesk' ? <><Inrichting /><div style={{ height: 14 }} /><UrenInstellingen /></>
               : deel === 'rmm' ? <><RmmKoppeling /><div style={{ height: 14 }} /><Omgevingen /></>
                 : deel === 'kennis' ? <><SdOpties /><div style={{ height: 14 }} /><KennisLog /></>
@@ -63,6 +63,28 @@ export default function Instellingen({ klanten }) {
         </div>
       </div>
     </div>);
+}
+
+// Toegang voor collega's: alle Justdata-accounts (ook nieuwe stagiaires) mogen de gedeelde koppelingen lezen en bijwerken
+function ToegangCollegas() {
+  const [s, setS] = useState(null);
+  const laad = () => api('toegang.status', {}, { quiet: true }).then(setS).catch((e) => setS({ error: e.message }));
+  useEffect(() => { laad(); }, []);
+  const regel = async () => { const r = await act('toegang.regelen', {}, { msg: "Toegang voor collega's regelen..." }); if (r) { setS(r); toast(r.ok ? "Geregeld: alle collega's kunnen de koppelingen gebruiken." : 'Niet helemaal gelukt, zie de melding.', r.ok ? 'g' : 'o'); } };
+  return (
+    <Card title="Toegang voor collega's" icon={Users}>
+      <div className="hint" style={{ marginTop: 0 }}>Autotask, Datto en de andere koppelingen staan gedeeld in verborgen lijsten op de Justdata-site. De app geeft
+        <b> iedereen binnen Justdata</b> (geen gasten of externen) toegang tot alleen die lijsten. Nieuwe collega's en stagiaires kunnen daardoor direct aan de slag; wie uit dienst gaat
+        en zijn Microsoft-account kwijt is, kan er niet meer bij. De app controleert dit vanzelf als iemand van de directie de app opent.</div>
+      {!s ? <Loading text="Controleren..." /> : s.error ? <Msg kind="warn">{s.error}</Msg> : <>
+        {s.ok ? <Msg kind="ok">Alle collega's kunnen de gedeelde koppelingen gebruiken.</Msg> : <Msg kind="warn">Collega's kunnen nog niet bij alle gedeelde koppelingen: dan zien ze bijvoorbeeld 'Autotask is nog niet gekoppeld'.</Msg>}
+        <div className="btns" style={{ margin: '4px 0' }}>{(s.lists || []).filter((x) => x.exists).map((x) => <Chip key={x.name} k={x.ok ? 'g' : 'o'} title={x.error || ''}>{x.name.replace('M365Beheer', '')}: {x.ok ? 'in orde' : 'geen toegang'}</Chip>)}</div>
+        {(s.errors || []).map((e) => <Msg key={e} kind="warn">{e}</Msg>)}
+        <div className="btns">{!s.ok && <Btn v="p" icon={Users} onClick={regel}>Nu regelen</Btn>}<Btn s onClick={laad}>Opnieuw controleren</Btn></div>
+      </>}
+      <div className="hint">Nieuwe servicedeskmedewerker zonder eigen Autotask-account? Geef de gedeelde servicedeskmedewerker in Autotask een servicedeskrol met de voornaam van die collega
+        (zoals in Microsoft 365). De app herkent die vanzelf, ook bij een kleine spelfout. Lukt dat niet, koppel de login dan hieronder bij Medewerkers.</div>
+    </Card>);
 }
 
 // IT Glue, AI en tweede lijn (bestaand blok uit de servicedesk; heeft de servicedeskopties nodig)

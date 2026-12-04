@@ -3,7 +3,7 @@
 // Instellingen > Signify (koppeling en standaarden, directie), het venster Contractdocumenten (versturen) en het bedrijfsvenster
 // en de kanspagina (stand per envelop).
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, FileSignature, RefreshCw, Send, Trash2, Undo2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileSignature, History, RefreshCw, Send, Trash2, Undo2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -81,6 +81,37 @@ export function SignifyKoppeling() {
     </>);
 }
 
+// ---------------------------------------------------------------- contactpersoon van de klant kiezen (Signify en per e-mail)
+// Stelt vanzelf de ondertekenaar voor (anders de primaire contactpersoon); een nieuw adres of persoon kan in Autotask worden opgeslagen.
+export function contactVoorstel(data) {
+  const cs = data.beschikbareContacten || [];
+  const naam = (data.ondertekenaar || '').trim().toLowerCase();
+  return cs.find((c) => (c.naam || '').trim().toLowerCase() === naam) || cs.find((c) => c.primary && c.email) || cs.find((c) => c.email) || null;
+}
+
+export function ContactKeuze({ data, value, onChange }) {
+  const cs = data.beschikbareContacten || [];
+  const gekozen = cs.find((c) => c.id && c.id === value.contactId);
+  const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test((value.email || '').trim());
+  const nieuw = !gekozen && value.name.trim();
+  const opslaanNodig = mailOk && (nieuw || (gekozen && !gekozen.email));
+  return (
+    <>
+      <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {cs.length > 0 && <div><label className="f">Contactpersoon in Autotask</label>
+          <select value={value.contactId || ''} onChange={(e) => { const c = cs.find((x) => String(x.id) === e.target.value); onChange(c ? { ...value, contactId: c.id, name: c.naam, email: c.email || '' } : { ...value, contactId: null, name: '', email: '' }); }}>
+            <option value="">Iemand anders (zelf invullen)</option>
+            {cs.map((c) => <option key={c.id || c.naam} value={c.id || ''}>{c.naam}{c.rol ? ` (${c.rol})` : ''}{c.email ? '' : ' - geen e-mail'}{c.primary ? ' · primair' : ''}</option>)}
+          </select></div>}
+        <div><label className="f">Naam</label><input value={value.name} disabled={!!gekozen} onChange={(e) => onChange({ ...value, name: e.target.value })} style={{ width: 210 }} placeholder="Voornaam Achternaam" /></div>
+        <div><label className="f" style={value.email && !mailOk ? { color: 'var(--or)' } : undefined}>E-mailadres *</label>
+          <input value={value.email} onChange={(e) => onChange({ ...value, email: e.target.value })} style={{ width: 250 }} placeholder="naam@klant.nl" /></div>
+      </div>
+      {opslaanNodig && <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={value.saveContact !== false} onChange={(e) => onChange({ ...value, saveContact: e.target.checked })} />
+        <span>{gekozen ? `E-mailadres opslaan bij ${gekozen.naam} in Autotask` : `${value.name.trim()} als nieuwe contactpersoon bij de klant aanmaken in Autotask`}</span></label>}
+    </>);
+}
+
 // ---------------------------------------------------------------- versturen (vanuit het venster Contractdocumenten)
 export function signifyVersturen(p) {
   return openModal((close) => <SignifyVersturen {...p} close={close} />, { wide: true });
@@ -88,9 +119,8 @@ export function signifyVersturen(p) {
 
 export function SignifyVersturen({ companyId, company, opportunityId, data, docs, docNamen, close }) {
   const [s, setS] = useState(null);
-  const contacten = data.beschikbareContacten || [];
-  const zelfde = contacten.find((c) => (c.naam || '').trim().toLowerCase() === (data.ondertekenaar || '').trim().toLowerCase());
-  const [o, setO] = useState({ name: data.ondertekenaar || '', email: zelfde?.email || '', mobile: '' });
+  const c0 = contactVoorstel(data);
+  const [o, setO] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '', mobile: '' });
   const [jd, setJd] = useState(true);
   const [bericht, setBericht] = useState('');
   const [klaar, setKlaar] = useState(null);
@@ -101,7 +131,7 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
   const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(o.email.trim());
   const jdMist = jd && (!s.justdataName || !s.settings?.justdataMail);
   const stuur = async () => {
-    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: o, justdataSigns: jd, message: bericht.trim() || null },
+    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: { ...o, saveContact: o.saveContact !== false }, justdataSigns: jd, message: bericht.trim() || null },
       { msg: 'Documenten maken en naar Signify sturen...' });
     if (r) { setKlaar(r); toast('Verstuurd via Signify.', 'g'); }
   };
@@ -111,7 +141,7 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
         <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--gr)" />Verstuurd via Signify</h3>
         <Msg kind="ok"><b>{klaar.title}</b>: {klaar.statusText}. {o.name} krijgt een e-mail van Signify om te ondertekenen{jd ? `; ${s.justdataName} tekent ${s.settings?.volgorde === 'justdata' ? 'eerst' : s.settings?.volgorde === 'tegelijk' ? 'ook' : 'daarna'}` : ''}.</Msg>
         {(klaar.notes || []).map((n) => <Msg key={n} kind="warn">{n}</Msg>)}
-        <div className="hint">De app volgt de voortgang (bedrijfsvenster &gt; Contracten en de bel). Is alles getekend, dan staan de getekende documenten en het bewijs van ondertekening vanzelf als bijlage in Autotask.</div>
+        <div className="hint">De app volgt de voortgang (Sales &gt; Contractdocumenten, het bedrijfsvenster en de bel). Is alles getekend, dan staan de getekende documenten en het bewijs van ondertekening vanzelf als bijlage in Autotask.</div>
         <div className="foot"><button className="btn p" onClick={() => close(klaar)}>Klaar</button></div>
       </>);
   }
@@ -122,13 +152,9 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
       {!s.configured && <Msg kind="warn">Signify is nog niet gekoppeld (Instellingen &gt; Signify).</Msg>}
       <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
         <b style={{ color: 'var(--navy)' }}>Ondertekenaar van de klant</b>
-        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div><label className="f">Naam</label><input value={o.name} onChange={(e) => setO({ ...o, name: e.target.value })} style={{ width: 220 }} /></div>
-          <div><label className="f" style={o.email && !mailOk ? { color: 'var(--or)' } : undefined}>E-mailadres *</label><input value={o.email} onChange={(e) => setO({ ...o, email: e.target.value })} style={{ width: 250 }} /></div>
-          <div><label className="f">Mobiel (optioneel)</label><input value={o.mobile} onChange={(e) => setO({ ...o, mobile: e.target.value })} style={{ width: 150 }} placeholder="+316..." /></div>
-          {contacten.length > 0 && <select value="" onChange={(e) => { const c = contacten[+e.target.value]; if (c) setO({ ...o, name: c.naam, email: c.email || '' }); }}>
-            <option value="">Andere uit Autotask...</option>{contacten.map((c, i) => <option key={i} value={i}>{c.naam}{c.email ? ` (${c.email})` : ''}</option>)}</select>}
-        </div>
+        <div className="hint" style={{ margin: '2px 0 4px' }}>Signify stuurt deze persoon een e-mail met de link om te tekenen. Voorgesteld: de ondertekenaar uit de documenten (anders de primaire contactpersoon).</div>
+        <ContactKeuze data={data} value={o} onChange={setO} />
+        <div style={{ marginTop: 6 }}><label className="f">Mobiel (optioneel, voor sms-code)</label><input value={o.mobile} onChange={(e) => setO({ ...o, mobile: e.target.value })} style={{ width: 150 }} placeholder="+316..." /></div>
         {o.name.trim() && o.name.trim().toLowerCase() !== (data.ondertekenaar || '').trim().toLowerCase() &&
           <div className="hint" style={{ color: 'var(--or)' }}>In de documenten staat {data.ondertekenaar} als ondertekenaar. Tekent iemand anders, pas dan eerst de ondertekenaar in de gegevens aan.</div>}
       </div>
@@ -147,7 +173,8 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
 }
 
 // ---------------------------------------------------------------- stand per klant (bedrijfsvenster, kanspagina, contractdocumenten)
-export function SignifyLijst({ companyId, kaal, opnieuw }) {
+export function SignifyLijst({ companyId, kaal, opnieuw, onWijzig }) {
+  const [hist, setHist] = useState({});
   const [d, setD] = useState(null);
   const laad = (fresh) => api('sa.sign.lijst', { companyId, fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, items: [] }));
   useEffect(() => { laad(false); }, [companyId, opnieuw]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -157,7 +184,16 @@ export function SignifyLijst({ companyId, kaal, opnieuw }) {
     const reden = await openModal((close) => <Reden close={close} />);
     if (reden != null && await act('sa.sign.intrekken', { documentId: x.documentId, message: reden }, { msg: 'Intrekken...' })) { toast('Ingetrokken.', 'g'); laad(true); }
   };
-  const weg = async (x) => { if (await ask(`'${x.title}' verwijderen uit Signify?`, 'Verwijderen', true) && await act('sa.sign.verwijderen', { documentId: x.documentId }, { msg: 'Verwijderen...' })) laad(false); };
+  const weg = async (x) => {
+    const tekst = x.status === 'FINISHED'
+      ? `'${x.title}' is getekend. Toch weghalen uit de app en uit Signify? De getekende versie en het bewijs in Autotask blijven staan.`
+      : x.status === 'SHARED'
+        ? `'${x.title}' wacht nog op ondertekening. Weghalen trekt de envelop in bij Signify (de ondertekenaar krijgt bericht en kan niet meer tekenen) en verwijdert hem daar en in de app. Daarna kun je een nieuwe versie maken en versturen.`
+        : `'${x.title}' weghalen uit de app en uit Signify?`;
+    if (await ask(tekst, 'Weghalen', true) && await act('sa.sign.verwijderen', { documentId: x.documentId, force: x.status === 'FINISHED' }, { msg: 'Weghalen (ook in Signify)...' })) {
+      toast('Weggehaald, ook in Signify.', 'g'); laad(false); if (onWijzig) onWijzig();
+    }
+  };
   const download = async (x) => { const r = await act('sa.sign.downloaden', { documentId: x.documentId }, { msg: 'Downloaden...' }); if (r) toast(`${r.files.length} bestand(en) in ${r.folder}`, 'g'); };
   const verwerk = async (x) => { const r = await act('sa.sign.verwerken', { documentId: x.documentId }, { msg: 'In Autotask zetten...' }); if (r) { toast(r.item?.archived?.errors?.length ? 'Niet alles is gelukt.' : 'Getekende documenten staan in Autotask.', r.item?.archived?.errors?.length ? 'e' : 'g'); laad(false); } };
   const portal = () => act('open.url', { url: d.portal }, { quiet: true, nobusy: true });
@@ -173,7 +209,7 @@ export function SignifyLijst({ companyId, kaal, opnieuw }) {
       {d.items.map((x) => (
         <div key={x.documentId} style={{ borderTop: '1px solid var(--bd, #e3e8ee)', padding: '6px 0' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <b>{x.title}</b><Chip k={KLEUR[x.status] || ''}>{x.statusText}</Chip>
+            <b>{x.title}</b>{x.status === 'FINISHED' ? <Chip k="g">Go: getekend</Chip> : <Chip k={KLEUR[x.status] || ''}>{x.statusText}</Chip>}
             <span className="hint" style={{ margin: 0 }}>verstuurd {tijdNl(x.sentAt)}{x.sentBy ? ` door ${x.sentBy}` : ''}</span>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
@@ -183,10 +219,15 @@ export function SignifyLijst({ companyId, kaal, opnieuw }) {
           {x.status === 'REJECTED' && <Msg kind="warn">{x.rejectedBy || 'De ondertekenaar'} weigerde: {x.rejectReason || 'geen reden opgegeven'}</Msg>}
           {x.error && x.status === 'DRAFT' && <Msg kind="warn">{x.error}</Msg>}
           {(x.notes || []).map((n) => <div key={n} className="hint">{n}</div>)}
+          {(x.events || []).length > 0 && <div style={{ marginTop: 4 }}>
+            <button type="button" className="linkknop" onClick={() => setHist((h) => ({ ...h, [x.documentId]: !h[x.documentId] }))}>
+              {hist[x.documentId] ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<History size={12} /> Historie ({x.events.length})</button>
+            {hist[x.documentId] && <div className="sg-tijdlijn">{x.events.map((e, i) => <div key={i}><span className="hint" style={{ margin: 0, minWidth: 120, display: 'inline-block' }}>{tijdNl(e.at)}</span> {e.text}</div>)}</div>}
+          </div>}
           {x.archived && <div className="hint">{x.archived.errors?.length ? `Niet alles in Autotask: ${x.archived.errors.join('; ')}` : `Getekend en als bijlage in Autotask (${(x.archived.files || []).length} bestand(en)).`}</div>}
           <div className="btns" style={{ marginTop: 4 }}>
             {x.status === 'SHARED' && <Btn s icon={Undo2} onClick={() => intrekken(x)}>Intrekken</Btn>}
-            {['DRAFT', 'CANCELED', 'REJECTED'].includes(x.status) && <Btn s icon={Trash2} onClick={() => weg(x)}>Verwijderen</Btn>}
+            {(x.status !== 'FINISHED' || d.canForce) && <Btn s icon={Trash2} onClick={() => weg(x)} title="Uit de app én uit Signify (verstuurd: eerst ingetrokken)">Weghalen</Btn>}
             <Btn s icon={Download} onClick={() => download(x)}>{x.status === 'FINISHED' ? 'Getekende versie downloaden' : 'Downloaden'}</Btn>
             {x.status === 'FINISHED' && (!x.archived || x.archived.errors?.length > 0) && <Btn s v="p" onClick={() => verwerk(x)}>Nu in Autotask zetten</Btn>}
           </div>

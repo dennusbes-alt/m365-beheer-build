@@ -76,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|tel\.|tg\.|mark\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -258,7 +258,9 @@ def _sleutel() -> tuple[str, str, str] | None:
 def _at() -> Autotask:
     sl = _sleutel()
     if not sl:
-        raise ApiFout('Autotask is nog niet gekoppeld (startscherm > Autotask).')
+        if GEDEELD.fout:   # de koppeling bestaat wel, maar dit account kan de gedeelde koppelingen niet lezen
+            raise ApiFout(GEDEELD.fout)
+        raise ApiFout('Autotask is nog niet gekoppeld (startscherm > Instellingen > Autotask).')
     with _at_lock:
         if _AT.get('sl') != sl:
             _AT.update(sl=sl, client=Autotask(*sl), me={})
@@ -360,7 +362,21 @@ def rol_op_naam(at, naam: str, rid: int | None = None) -> dict | None:
         elif all(x in w for x in rw) and rw[0] == w[0]:
             deels.append(m)
     keuze = exact or deels
-    return keuze[0] if len({(m['id'], m['roleId']) for m in keuze}) == 1 else None
+    if not keuze:
+        # kleine schrijfverschillen tussen rolnaam en Microsoft-naam (bijv. Marijke / Mariejke): voornaam bijna gelijk, maar alleen
+        # bij één duidelijke kandidaat. Zo werkt een nieuwe stagiair vanzelf zodra de gedeelde servicedeskmedewerker een rol met zijn naam heeft.
+        from difflib import SequenceMatcher
+        for m in kand:
+            rw = _woorden_naam(m.get('roleName') or '')
+            if rw and len(rw[0]) >= 4 and SequenceMatcher(None, rw[0], w[0]).ratio() >= 0.8 and all(
+                    any(SequenceMatcher(None, x, y).ratio() >= 0.8 for y in w) for x in rw):
+                keuze.append(m)
+    if len({(m['id'], m['roleId']) for m in keuze}) != 1:
+        if kand:
+            log.info('Autotask: geen eenduidige rol voor %s op de gedeelde servicedeskmedewerker (rollen: %s)', naam,
+                     ', '.join(sorted({str(m.get('roleName')) for m in kand}))[:300])
+        return None
+    return keuze[0]
 
 
 def mijn_filter(ik: dict, rol_veld: str = 'assignedResourceRoleID', res_veld: str = 'assignedResourceID') -> list[dict]:

@@ -1,6 +1,6 @@
 // Sales: verkoopkansen invoeren en definitief maken (sales), inzien en er een klantproject van maken (app-beheerder).
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -9,11 +9,34 @@ import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
+import { startTab } from './store.jsx';
+
+const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
 
 const eur = (v) => `€ ${nl(v, Number(v) % 1 ? 2 : 0)}`;   // centen tonen als ze er zijn (bijv. € 127,50)
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 
-export default function Sales({ beheerder, onProject, onVoorraad }) {
+// Sales in twee onderdelen: Verkoopkansen (pipeline, definitief, project) en Contractdocumenten (NDA, VWO, SLA: maken, laten tekenen, getekend)
+export default function Sales(props) {
+  const [deel, setDeel] = useState(() => { let w = 'kansen'; try { w = localStorage.getItem('sa.deel') || w; } catch { /* geen opslag */ } return startTab('sales', w); });
+  const [wacht, setWacht] = useState(null);
+  useEffect(() => { api('sa.docs.overzicht', {}, { quiet: true }).then((r) => setWacht(r.counts?.tekenen || 0)).catch(() => {}); }, []);
+  const kies = (k) => { setDeel(k); try { localStorage.setItem('sa.deel', k); } catch { /* geen opslag */ } };
+  return (
+    <>
+      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" className={`btn s${deel === 'kansen' ? ' p' : ''}`} onClick={() => kies('kansen')} title="Pipeline, definitief maken, contract en project"><TrendingUp size={14} /> Verkoopkansen</button>
+        <button type="button" className={`btn s${deel === 'docs' ? ' p' : ''}`} onClick={() => kies('docs')} title="NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden">
+          <FileText size={14} /> Contractdocumenten{wacht ? <Chip k="b" style={{ marginLeft: 6 }}>{wacht} wacht op handtekening</Chip> : null}</button>
+        <span className="hint" style={{ margin: '0 0 0 6px' }}>{deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'}</span>
+      </div>
+      {deel === 'docs'
+        ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
+        : <Verkoopkansen {...props} naarDocs={() => kies('docs')} />}
+    </>);
+}
+
+function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs }) {
   const [d, setD] = useState(null);
   const [opt, setOpt] = useState(null);
   const [toon, setToon] = useState('open');
@@ -99,7 +122,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
             {d.canEdit && <Btn icon={Building2} onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract">Nieuwe klant</Btn>}
             {d.canEdit && <Btn icon={Receipt} onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie">Vaste prijs-ticket</Btn>}
-            {d.canEdit && <Btn icon={FileText} onClick={contractDocsKiezen} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant">Contractdocumenten</Btn>}
+            {d.canEdit && <Btn icon={FileText} onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant; daarna terug te vinden onder Contractdocumenten">Contractdocumenten maken</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
           </div>
         </div>

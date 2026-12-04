@@ -7,7 +7,11 @@
 - `sa.docs.instellingen`: gegevens van Justdata (adres, KvK, ondertekenaar, incidentcontacten, tarieven, algemene voorwaarden);
   alleen de directie. Persoonsnamen staan nooit in de code (openbare bouwrepository), alleen in deze gedeelde instellingen.
 - `sa.docs.getekend`: per document bijhouden dat de getekende versie binnen is.
-Gedeeld (verborgen SharePoint-lijst): 'contractdocs-instellingen' en per klant 'contractdocs:<companyId>'.
+- `sa.docs.overzicht`: alle klanten met contractdocumenten (index 'contractdocs-index' + Signify-enveloppen) met de stap waar ze staan.
+- Versies (history, met id, bestanden, bijlagen in Autotask en een momentopname van de gegevens): `sa.docs.versie.open` (opnieuw
+  neerzetten en openen), `sa.docs.versie.weg` (bestanden, bijlagen in Autotask en de regel weg), `sa.docs.mail` (PDF's per e-mail
+  naar een contactpersoon van de klant, om zelf te laten tekenen), `sa.docs.wissen` (alles van een klant, directie).
+Gedeeld (verborgen SharePoint-lijst): 'contractdocs-instellingen', 'contractdocs-index' en per klant 'contractdocs:<companyId>'.
 Rechten: valt onder 'sa.' (sales = directie)."""
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ import base64
 import json
 import logging
 import re
+import uuid
 from datetime import date, datetime
 from pathlib import Path
 
@@ -27,6 +32,7 @@ from .rechten import is_directie, is_sales
 log = logging.getLogger('m365beheer')
 
 INSTELLINGEN = 'contractdocs-instellingen'
+INDEX = 'contractdocs-index'
 STANDAARD_J = {
     'naam': 'Justdata B.V.', 'handelsnaam': 'Justdata ICT', 'adres': 'Kolkweg 20-01', 'postcode': '8243 PN', 'plaats': 'Lelystad', 'kvk': '65368630',
     'ondertekenaar': '', 'functie': 'Directeur', 'contacten': [],
@@ -145,7 +151,8 @@ def _voorvullen(at, cid: int, kans: dict | None) -> dict:
         'nda': {'perSchending': 5000, 'perDag': 500, 'maximum': 50000, 'jaren': 3},
         'website': str(bedrijf.get('webAddress') or ''), 'telefoon': str(bedrijf.get('phone') or ''),
         'beschikbareContacten': [{'naam': volledig(c), 'rol': str(c.get('title') or ''), 'tel': str(c.get('mobilePhone') or c.get('phone') or ''),
-                                  'email': str(c.get('emailAddress') or '')} for c in contacten if volledig(c)],
+                                  'email': str(c.get('emailAddress') or ''), 'id': c.get('id'), 'primary': bool(c.get('primaryContact'))}
+                                 for c in contacten if volledig(c)],
     }
 
 
@@ -169,7 +176,7 @@ def sa_docs_lees(c: Ctx, b: dict) -> dict:
     j = instellingen()
     return {'data': data, 'autotask': {k: vers[k] for k in ('naam', 'adres', 'postcode', 'plaats', 'ondertekenaar', 'functie', 'pakket', 'omvang', 'overeenkomst')},
             'settings': j, 'canSettings': is_directie(c.staat), 'subprocessors': SUBVERWERKERS, 'packages': PAKKETTEN,
-            'missing': ontbreekt(data, j, list(DOCUMENTEN)), 'history': opgeslagen.get('history') or [], 'signed': opgeslagen.get('signed') or {},
+            'missing': ontbreekt(data, j, list(DOCUMENTEN)), 'history': [_versie_uit(h) for h in opgeslagen.get('history') or []], 'signed': opgeslagen.get('signed') or {},
             'saved': bool(opgeslagen.get('data')), 'docs': [{'key': k, 'name': v[0]} for k, v in DOCUMENTEN.items()]}
 
 
@@ -180,12 +187,40 @@ def _schoon(data: dict) -> dict:
     return d
 
 
-def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, signed: tuple | None = None) -> dict:
+def versie_id(h: dict) -> str:
+    """Oude regels hebben nog geen id: vast id uit tijd, maker en documenten."""
+    import hashlib
+    return str(h.get('id') or hashlib.sha1(f"{h.get('at')}|{h.get('by')}|{','.join(h.get('docs') or [])}|{','.join(h.get('formats') or [])}".encode()).hexdigest()[:10])
+
+
+def _index(cid: int, naam: str = '', kans=None, weg: bool = False) -> None:
+    """Index van klanten met contractdocumenten (voor het overzicht in Sales)."""
+    try:
+        d = _json(INDEX, vers=True)
+        if weg:
+            d.pop(str(cid), None)
+        else:
+            oud = d.get(str(cid)) or {}
+            d[str(cid)] = {'company': naam or oud.get('company') or '', 'opportunityId': kans or oud.get('opportunityId'),
+                           'at': datetime.now().isoformat(timespec='minutes')}
+        GEDEELD.schrijf_raw(INDEX, json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+    except Exception as e:  # noqa: BLE001 - de index is hulp, het document zelf is al bewaard
+        log.info('Contractdocumenten-index bijwerken: %s', e)
+
+
+def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, signed: tuple | None = None, weg: str | None = None,
+            kans=None) -> dict:
     d = _json(f'contractdocs:{cid}', vers=True)
     if data is not None:
         d['data'] = _schoon(data)
     if history:
-        d['history'] = ([history] + (d.get('history') or []))[:30]
+        history.setdefault('id', uuid.uuid4().hex[:10])
+        oud = d.get('history') or []
+        for h in oud[8:]:   # momentopnamen alleen van de laatste 8 versies (grootte van de gedeelde opslag)
+            h.pop('data', None)
+        d['history'] = ([history] + oud)[:30]
+    if weg:
+        d['history'] = [h for h in d.get('history') or [] if versie_id(h) != weg]
     if signed:
         s = d.setdefault('signed', {})
         if signed[1]:
@@ -193,13 +228,15 @@ def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, sig
         else:
             s.pop(signed[0], None)
     GEDEELD.schrijf_raw(f'contractdocs:{cid}', json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+    if data is not None or history:
+        _index(cid, str((d.get('data') or {}).get('naam') or ''), kans)
     return d
 
 
 @api('sa.docs.opslaan')
 def sa_docs_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    _bewaar(int(b['companyId']), b.get('data') or {})
+    _bewaar(int(b['companyId']), b.get('data') or {}, kans=b.get('opportunityId'))
     return {'missing': ontbreekt(_schoon(b.get('data') or {}), instellingen(), list(DOCUMENTEN))}
 
 
@@ -235,24 +272,25 @@ def _map(klant: str) -> Path:
     return m
 
 
-def _bijlage(at, cid: int, kid: int | None, naam: str, data: bytes) -> None:
+def _bijlage(at, cid: int, kid: int | None, naam: str, data: bytes) -> dict | None:
     body = {'attachmentType': 'FILE_ATTACHMENT', 'title': naam[:255], 'fullPath': naam, 'data': base64.b64encode(data).decode(), 'publish': 1}
     paden = ([(f'Opportunities/{kid}/Attachments', 'OpportunityAttachments', kid)] if kid else []) + [(f'Companies/{cid}/Attachments', 'CompanyAttachments', cid)]
     laatste = None
     for kind, los, ouder in paden:
         try:
-            at.req('POST', kind, body)
-            return
+            x = at.req('POST', kind, body) or {}
+            return {'path': kind, 'id': x.get('itemId') or x.get('id')}
         except ApiFout as e:
             laatste = e
             if e.status in (404, 405):
                 try:
-                    at.req('POST', los, {**body, 'parentID': ouder})
-                    return
+                    x = at.req('POST', los, {**body, 'parentID': ouder}) or {}
+                    return {'path': los, 'id': x.get('itemId') or x.get('id')}
                 except ApiFout as e2:
                     laatste = e2
     if laatste:
         raise laatste
+    return None
 
 
 @api('sa.docs.maken')
@@ -303,12 +341,15 @@ def sa_docs_maken(c: Ctx, b: dict) -> dict:
             if vorm == 'pdf' and not (concept and mist):   # een concept hoort niet bij de kans in Autotask
                 bijlagen.append((pad.name, inhoud))
     fout_bijlage = ''
+    bijlage_ids = []
     if b.get('attach') and bijlagen:
         at = A._at()
         kid = int(b['opportunityId']) if b.get('opportunityId') else None
         for naam, inhoud in bijlagen:
             try:
-                _bijlage(at, cid, kid, naam, inhoud)
+                x = _bijlage(at, cid, kid, naam, inhoud)
+                if x and x.get('id'):
+                    bijlage_ids.append({**x, 'name': naam})
             except ApiFout as e:
                 fout_bijlage = str(e)
                 log.info('Contractdocument %s niet als bijlage in Autotask: %s', naam, e)
@@ -318,7 +359,9 @@ def sa_docs_maken(c: Ctx, b: dict) -> dict:
     except Exception:  # noqa: BLE001
         pass
     _bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': door, 'docs': docs, 'formats': vormen,
-                          'concept': bool(concept and mist), 'attached': bool(b.get('attach') and bijlagen and not fout_bijlage)})
+                          'concept': bool(concept and mist), 'attached': bool(b.get('attach') and bijlagen and not fout_bijlage),
+                          'files': [f['name'] for f in gemaakt], 'folder': str(map_), 'attachments': bijlage_ids, 'opportunityId': b.get('opportunityId'),
+                          'data': data}, kans=b.get('opportunityId'))
     if b.get('open', True) and OPENEN:
         _openen(map_)
     namen = ', '.join(DOCUMENTEN[d][0] for d in docs)
@@ -348,6 +391,273 @@ def sa_docs_map(c: Ctx, b: dict) -> dict:
     if OPENEN:
         _openen(m)
     return {'folder': str(m)}
+
+
+def _versie_uit(h: dict) -> dict:
+    """Versie voor de interface: zonder de momentopname (alleen of die er is)."""
+    f = h.get('formats') or []
+    soort = 'weg' if 'signify-weg' in f else 'signify' if 'signify' in f else 'mail' if 'mail' in f else 'bestand'
+    return {**{k: v for k, v in h.items() if k != 'data'}, 'id': versie_id(h), 'kind': soort, 'snapshot': bool(h.get('data'))}
+
+
+def _door(c: Ctx) -> str:
+    try:
+        a = c.staat.auth.account or {}
+        return str(a.get('name') or a.get('username') or '')
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+def _stap(rec: dict, enveloppen: list[dict]) -> tuple[str, str]:
+    """Waar staat deze klant in het proces? (sleutel, tekst)"""
+    signed = rec.get('signed') or {}
+    if enveloppen and enveloppen[0].get('status') == 'FINISHED' or (signed and not any(e.get('status') == 'SHARED' for e in enveloppen)):
+        return 'getekend', 'Getekend (Go)'
+    if any(e.get('status') == 'SHARED' for e in enveloppen):
+        return 'tekenen', 'Wacht op ondertekening'
+    if enveloppen and enveloppen[0].get('status') in ('REJECTED', 'CANCELED'):
+        return 'mislukt', 'Geweigerd of ingetrokken'
+    hist = rec.get('history') or []
+    if any('mail' in (h.get('formats') or []) for h in hist[:1]):
+        return 'tekenen', 'Per e-mail verstuurd, wacht op getekend exemplaar'
+    if any(not h.get('concept') for h in hist):
+        return 'gemaakt', 'Gemaakt, nog niet verstuurd'
+    if hist:
+        return 'concept', 'Alleen een concept'
+    return 'gegevens', 'Gegevens ingevuld'
+
+
+@api('sa.docs.overzicht')
+def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
+    """Alle klanten met contractdocumenten: stap in het proces, laatste versie, getekend, Signify-enveloppen."""
+    from . import h_signify as SG
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie zien de contractdocumenten.')
+    vers = bool(b.get('fresh'))
+    idx = _json(INDEX, vers=vers)
+    env = {}
+    if SG.gekoppeld():
+        if vers:
+            try:
+                SG.controleren(_door(c), alles=True)
+            except ApiFout as e:
+                log.info('Signify vernieuwen (overzicht): %s', e)
+        for x in SG._alle(vers=vers).values():
+            env.setdefault(str(x.get('companyId')), []).append(SG._vorm(x))
+            idx.setdefault(str(x.get('companyId')), {'company': x.get('company') or '', 'opportunityId': x.get('opportunityId')})
+    uit = []
+    for cid, i in idx.items():
+        try:
+            rec = _json(f'contractdocs:{int(cid)}', vers=vers)
+        except ValueError:
+            continue
+        e = sorted(env.get(cid, []), key=lambda x: str(x.get('sentAt') or ''), reverse=True)
+        stap, tekst = _stap(rec, e)
+        hist = [_versie_uit(h) for h in rec.get('history') or []]
+        laatst = max([str(i.get('at') or '')] + [str(h.get('at') or '') for h in hist[:1]] + [str(x.get('changedAt') or x.get('sentAt') or '') for x in e[:1]])
+        uit.append({'companyId': int(cid), 'company': (rec.get('data') or {}).get('naam') or i.get('company') or f'Bedrijf {cid}',
+                    'opportunityId': i.get('opportunityId'), 'step': stap, 'stepText': tekst, 'last': laatst, 'versions': hist[:30],
+                    'signed': rec.get('signed') or {}, 'envelopes': e, 'missing': len(ontbreekt(rec.get('data') or {}, instellingen(), list(DOCUMENTEN))) if rec.get('data') else None})
+    uit.sort(key=lambda x: x['last'], reverse=True)
+    tel = {}
+    for x in uit:
+        tel[x['step']] = tel.get(x['step'], 0) + 1
+    return {'customers': uit, 'counts': tel, 'signify': SG.gekoppeld(), 'portal': SG.PORTAAL, 'docs': {k: v[0] for k, v in DOCUMENTEN.items()},
+            'canWipe': is_directie(c.staat)}
+
+
+def _versie(cid: int, vid: str) -> dict:
+    rec = _json(f'contractdocs:{cid}', vers=True)
+    h = next((h for h in rec.get('history') or [] if versie_id(h) == vid), None)
+    if not h:
+        raise ApiFout('Deze versie bestaat niet (meer); vernieuw het overzicht.')
+    return h
+
+
+@api('sa.docs.versie.open')
+def sa_docs_versie_open(c: Ctx, b: dict) -> dict:
+    """Een versie openen: staan de bestanden nog op deze computer, dan de map; anders opnieuw maken uit de momentopname."""
+    from .h_contractdocs_pdf import maak_docx, maak_pdf
+    from .h_rapport import _openen
+    _zet_auth(c)
+    cid = int(b['companyId'])
+    h = _versie(cid, str(b.get('id') or ''))
+    map_ = Path(h['folder']) if h.get('folder') else _map(str(b.get('company') or f'klant {cid}'))
+    aanwezig = [n for n in h.get('files') or [] if (map_ / n).is_file()]
+    if aanwezig and len(aanwezig) == len(h.get('files') or []):
+        if OPENEN:
+            _openen(map_)
+        return {'folder': str(map_), 'files': aanwezig, 'remade': False}
+    if not h.get('data'):
+        raise ApiFout('De bestanden van deze versie staan niet op deze computer en er is geen momentopname van de gegevens (oude versie). '
+                      'Open de documenten van de klant en maak ze opnieuw.')
+    k, jj = dict(h['data']), instellingen()
+    map_ = _map(k.get('kort') or k.get('naam') or f'klant {cid}')
+    gemaakt = []
+    for key in h.get('docs') or []:
+        if key not in DOCUMENTEN:
+            continue
+        doc = DOCUMENTEN[key][1](k, jj)
+        if h.get('concept'):
+            doc['kop'] += ' · concept'
+            doc['bestand'] += ' (concept)'
+        basis = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {str(h.get('at') or '')[:10]}")
+        for vorm in [v for v in (h.get('formats') or ['pdf']) if v in ('pdf', 'docx')] or ['pdf']:
+            pad = map_ / f'{basis}.{vorm}'
+            pad.write_bytes(maak_pdf(doc, jj) if vorm == 'pdf' else maak_docx(doc, jj))
+            gemaakt.append(pad.name)
+    if OPENEN:
+        _openen(map_)
+    return {'folder': str(map_), 'files': gemaakt, 'remade': True}
+
+
+def _bijlage_weg(at, cid: int, x: dict) -> None:
+    """Bijlage die de app zelf plaatste weer weghalen (zelfde pad als bij het plaatsen: Opportunities/{id}/Attachments of los)."""
+    at.req('DELETE', f"{str(x.get('path') or '')}/{int(x['id'])}")
+
+
+@api('sa.docs.versie.weg')
+def sa_docs_versie_weg(c: Ctx, b: dict) -> dict:
+    """Verkeerde versie weghalen: de bestanden op deze computer, de bijlagen in Autotask (als de app ze plaatste) en de regel in de historie.
+    Een Signify-envelop haal je weg in het blok Signify (daar wordt hij ook in Signify verwijderd)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie halen contractdocumenten weg.')
+    cid = int(b['companyId'])
+    vid = str(b.get('id') or '')
+    h = _versie(cid, vid)
+    gedaan, fouten = [], []
+    rest = _json(f'contractdocs:{cid}', vers=True).get('history') or []
+    gedeeld = {(str(x.get('folder') or ''), n) for x in rest if versie_id(x) != vid for n in x.get('files') or []}
+    if h.get('folder'):
+        for n in h.get('files') or []:
+            pad = Path(h['folder']) / n
+            if (str(h['folder']), n) in gedeeld:
+                continue   # zelfde bestand hoort ook bij een andere versie (zelfde dag): laten staan
+            try:
+                if pad.is_file():
+                    pad.unlink()
+                    gedaan.append(n)
+            except OSError as e:
+                fouten.append(f'{n}: {e.strerror or e} (staat het bestand nog open?)')
+    if h.get('attachments'):
+        at = A._at()
+        for x in h['attachments']:
+            try:
+                _bijlage_weg(at, cid, x)
+                gedaan.append(f"bijlage {x.get('name') or x.get('id')} in Autotask")
+            except (ApiFout, TypeError, ValueError) as e:
+                fouten.append(f"bijlage {x.get('name') or x.get('id')}: {str(e)[:150]}")
+    elif h.get('attached'):
+        fouten.append('De PDF\'s staan als bijlage in Autotask, maar deze oude versie weet niet welke: haal ze zo nodig in Autotask weg.')
+    _bewaar(cid, weg=vid)
+    c.L(f"Contractdocumenten: versie van {str(h.get('at') or '')[:16].replace('T', ' ')} weggehaald" + (f" ({', '.join(gedaan)})" if gedaan else '') + '.')
+    return {'removed': gedaan, 'errors': fouten}
+
+
+@api('sa.docs.mail')
+def sa_docs_mail(c: Ctx, b: dict) -> dict:
+    """PDF's maken en per e-mail naar een contactpersoon van de klant sturen (om zelf te laten tekenen), namens de medewerker.
+    {companyId, opportunityId?, docs, data, to: {name, email, contactId?}, message, saveContact}"""
+    from . import h_autotask as A
+    from . import h_mail as M
+    from .h_contractdocs_pdf import maak_pdf
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie versturen contractdocumenten.')
+    cid = int(b['companyId'])
+    docs = [d for d in (b.get('docs') or []) if d in DOCUMENTEN]
+    if not docs:
+        raise ApiFout('Kies minstens een document.')
+    data = _schoon(b.get('data') or {})
+    j = instellingen()
+    mist = ontbreekt(data, j, docs)
+    if mist:
+        raise ApiFout('Nog niet compleet: ' + '; '.join(m['label'] for m in mist) + '.')
+    aan = b.get('to') or {}
+    mail = str(aan.get('email') or '').strip()
+    if not M.ADRES.match(mail):
+        raise ApiFout('Vul een geldig e-mailadres van de contactpersoon in.')
+    van = M.afzender(c.staat)
+    _bewaar(cid, data)
+    k = dict(data)
+    bijlagen, namen, bestanden = [], [], []
+    for key in docs:
+        doc = DOCUMENTEN[key][1](k, j)
+        naam = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {date.today().isoformat()}") + '.pdf'
+        inhoud = maak_pdf(doc, j)
+        bijlagen.append({'name': naam, 'type': 'application/pdf', 'data': base64.b64encode(inhoud).decode()})
+        namen.append(DOCUMENTEN[key][0])
+        bestanden.append(naam)
+    klant = k.get('kort') or k.get('naam') or ''
+    tekst = str(b.get('message') or '').strip() or (
+        f"Beste {str(aan.get('name') or '').split(' ')[0] or 'relatie'},\n\nIn de bijlage vind je de {', '.join(namen).lower()} voor {klant}. "
+        f"Wil je de documenten ondertekenen en getekend terugsturen naar {van}?\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata")
+    html_ = M.opmaak(f"Contractdocumenten {klant}", 'Ter ondertekening: ' + ', '.join(namen) + '.', tekst=tekst)
+    M.verstuur(van, [mail], f"Contractdocumenten {klant} ter ondertekening", html_, bijlagen=bijlagen)
+    if b.get('saveContact'):
+        try:
+            _contact_mail(A._at(), cid, aan)
+        except ApiFout as e:
+            log.info('Contactpersoon bijwerken na mailen contractdocumenten: %s', e)
+    _bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'docs': docs, 'formats': ['mail'], 'concept': False,
+                          'attached': False, 'mailedTo': {'name': str(aan.get('name') or ''), 'email': mail}, 'files': bestanden, 'data': data},
+            kans=b.get('opportunityId'))
+    c.L(f"Contractdocumenten ({', '.join(namen)}) voor {k.get('naam')} per e-mail naar {aan.get('name') or mail} gestuurd.")
+    return {'sent': True, 'to': mail}
+
+
+def _contact_mail(at, cid: int, aan: dict) -> dict | None:
+    """E-mailadres bij een bestaande contactpersoon zetten (als die er nog geen had) of een nieuwe contactpersoon aanmaken."""
+    mail = str(aan.get('email') or '').strip()
+    if aan.get('contactId'):
+        x = (at.req('GET', f"Contacts/{int(aan['contactId'])}") or {}).get('item') or {}
+        if not str(x.get('emailAddress') or '').strip():
+            try:
+                at.req('PATCH', f'Companies/{cid}/Contacts', {'id': int(aan['contactId']), 'emailAddress': mail})
+            except ApiFout:
+                at.req('PATCH', 'Contacts', {'id': int(aan['contactId']), 'emailAddress': mail})
+        return x
+    delen = str(aan.get('name') or '').strip().split(' ', 1)
+    if len(delen) < 2:
+        return None
+    return _nieuw_contact(at, cid, delen, mail)
+
+
+def _nieuw_contact(at, cid: int, delen: list, mail: str) -> dict:
+    body = {'companyID': cid, 'firstName': delen[0][:50], 'lastName': delen[1][:50], 'emailAddress': mail, 'isActive': 1}
+    try:
+        return at.req('POST', f'Companies/{cid}/Contacts', body) or {}
+    except ApiFout as e:
+        if e.status in (404, 405):
+            return at.req('POST', 'Contacts', body) or {}
+        raise
+
+
+@api('sa.docs.wissen')
+def sa_docs_wissen(c: Ctx, b: dict) -> dict:
+    """Alles van een klant weghalen uit de contractdocumenten (directie): gegevens, versies, 'getekend'-vinkjes en de index.
+    Signify-enveloppen die nog niet getekend zijn, worden ook in Signify verwijderd (verstuurde eerst ingetrokken)."""
+    from . import h_signify as SG
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie haalt alle contractdocumenten van een klant weg.')
+    cid = int(b['companyId'])
+    fouten, gedaan = [], 0
+    if SG.gekoppeld():
+        for x in list(SG._alle(vers=True).values()):
+            if str(x.get('companyId')) == str(cid) and x.get('status') != 'FINISHED':
+                try:
+                    SG.weghalen(c, int(x['documentId']), 'Contractdocumenten opnieuw opgesteld door Justdata.')
+                    gedaan += 1
+                except ApiFout as e:
+                    fouten.append(f"Signify {x.get('title')}: {str(e)[:150]}")
+    GEDEELD.schrijf_raw(f'contractdocs:{cid}', json.dumps({}, separators=(',', ':')))
+    _index(cid, weg=True)
+    c.L(f'Contractdocumenten van bedrijf {cid} weggehaald' + (f' ({gedaan} envelop(pen) ook uit Signify)' if gedaan else '') + '.')
+    return {'envelopes': gedaan, 'errors': fouten}
 
 
 def voorbeeld(k: dict, j: dict | None = None) -> dict:
