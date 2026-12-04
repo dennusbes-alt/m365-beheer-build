@@ -36,6 +36,7 @@ INDEX = 'contractdocs-index'
 STANDAARD_J = {
     'naam': 'Justdata B.V.', 'handelsnaam': 'Justdata ICT', 'adres': 'Kolkweg 20-01', 'postcode': '8243 PN', 'plaats': 'Lelystad', 'kvk': '65368630',
     'ondertekenaar': '', 'functie': 'Directeur', 'contacten': [],
+    'ictContact': {'naam': '', 'rol': 'ICT-contact', 'tel': '', 'email': ''},   # standaard ICT-contact van klanten (meestal iemand van Justdata)
     'servicedeskTel': '0320-767676', 'servicedeskMail': 'support@justdata.nl', 'escalatieTel': '0320-760809', 'calamiteitTel': '',
     'openingstijden': 'maandag tot en met vrijdag van 08:30 tot 17:00 uur', 'werkdagUren': '8 uur en 30 minuten', 'p1LocatieUren': 'vier',
     'tariefRegulier': 96.25, 'tariefCalamiteit': 127.50,
@@ -100,6 +101,22 @@ def _eerste_volgende_maand() -> str:
     return (date(d.year + 1, 1, 1) if d.month == 12 else date(d.year, d.month + 1, 1)).isoformat()
 
 
+def _incidentcontacten(contacten: list, volledig) -> list:
+    """Voorstel incidentcontacten van de klant (v2.103.4): de primaire contactpersoon (anders de eerste) plus het vaste ICT-contact uit de
+    gegevens van Justdata (meestal iemand van Justdata). Niet meer zomaar de eerste twee contactpersonen uit Autotask."""
+    uit = []
+    eerst = next((c for c in contacten if volledig(c)), None)
+    if eerst:
+        uit.append({'naam': volledig(eerst), 'rol': str(eerst.get('title') or ''), 'tel': str(eerst.get('mobilePhone') or eerst.get('phone') or ''),
+                    'email': str(eerst.get('emailAddress') or '')})
+    ict = instellingen().get('ictContact') or {}
+    if isinstance(ict, dict) and str(ict.get('naam') or '').strip():
+        ict = {'naam': str(ict['naam']).strip(), 'rol': str(ict.get('rol') or 'ICT-contact'), 'tel': str(ict.get('tel') or ''), 'email': str(ict.get('email') or '')}
+        if not any(x['naam'].lower() == ict['naam'].lower() or (ict['email'] and x['email'].lower() == ict['email'].lower()) for x in uit):
+            uit.append(ict)
+    return uit
+
+
 def _voorvullen(at, cid: int, kans: dict | None) -> dict:
     """Wat Autotask al weet: bedrijf, contactpersonen, kans, standaardcontract en de samenstelling (pakket en aantallen)."""
     bedrijf = {}
@@ -142,8 +159,7 @@ def _voorvullen(at, cid: int, kans: dict | None) -> dict:
         'ingangsdatum': _eerste_volgende_maand(), 'documentdatum': date.today().isoformat(),
         'overeenkomst': (f"Offerte {kans['title']}" if kans and kans.get('title') else contract) or '',
         'pakket': pakket, 'omvang': omvang, 'addendum': False, 'addendumDatum': '',
-        'contacten': [{'naam': volledig(c), 'rol': str(c.get('title') or ''), 'tel': str(c.get('mobilePhone') or c.get('phone') or ''),
-                       'email': str(c.get('emailAddress') or '')} for c in contacten[:2] if volledig(c)],
+        'contacten': _incidentcontacten(contacten, volledig),
         'subverwerkers': standaard_subverwerkers(cfg.get('level') if cfg else None, bool(cfg) and cfg.get('pakket') is not False),
         'extraSubverwerkers': [], 'locaties': LOCATIES, 'betrokkenen': 'Medewerkers en ingehuurde krachten', 'bijzondereGegevens': '',
         'exitDagen': 30, 'vestigingen': '', 'calamiteitenroute': '', 'afwijkingen': '',

@@ -135,6 +135,11 @@ function JustdataGegevens({ v, setV, mag, mist, gewijzigd, onSaved }) {
       </div>
       <label className="f" style={{ marginTop: 8, ...(m('contacten') ? { color: 'var(--or)' } : {}) }}><b>Incidentcontacten van Justdata</b> (verwerkersovereenkomst, bijlage 4)</label>
       <ContactLijst lijst={v.contacten || []} on={z('contacten')} />
+      <label className="f" style={{ marginTop: 8 }}><b>Standaard ICT-contact van klanten</b> (komt bij een nieuw document vanzelf bij de contactpersonen van de klant)</label>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {[['naam', 'Naam', 190], ['rol', 'Rol', 150], ['tel', 'Telefoon', 140], ['email', 'E-mail', 210]].map(([k, l, w]) => (
+          <Veld key={k} l={l} v={(v.ictContact || {})[k]} on={(x) => z('ictContact')({ rol: 'ICT-contact', ...(v.ictContact || {}), [k]: x })} w={w} />))}
+      </div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
         <Veld l="Telefoon servicedesk" v={v.servicedeskTel} on={z('servicedeskTel')} w={130} mist={m('servicedeskTel')} />
         <Veld l="E-mail servicedesk" v={v.servicedeskMail} on={z('servicedeskMail')} w={180} mist={m('servicedeskMail')} />

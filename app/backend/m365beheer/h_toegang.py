@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 
 from .clients import ApiFout, Graph, _sessie, _verstuur
 from .context import Ctx, api
@@ -26,8 +27,17 @@ _GEDAAN: dict = {}
 _lock = threading.Lock()
 
 
+GROEP_NICK = 'justdata-beheer-collegas'
+GROEP_NAAM = "Justdata beheer - alle collega's"
+REGEL = '(user.userType -eq "Member") and (user.accountEnabled -eq true)'
+
+
 def _iedereen(tid: str) -> str:
     return f'c:0-.f|rolemanager|spo-grid-all-users/{tid}'
+
+
+def _groep_claim(gid: str) -> str:
+    return f'c:0t.c|tenant|{gid}'
 
 
 class _Sp:
@@ -59,15 +69,54 @@ class _Sp:
         l = self.g.get(f"/sites/{self.site_id}/lists?$filter=displayName eq '{naam}'&$select=id").get('value') or []
         return l[0]['id'] if l else None
 
+    # 'Iedereen behalve externe gebruikers' kan in een tenant verborgen zijn (ShowEveryoneExceptExternalUsersClaim uit): dan zegt
+    # ensureuser 'kan de opgegeven gebruiker niet vinden' (v2.103.4). Terugval: een eigen beveiligingsgroep met alle medewerkers.
+    def groep(self, maken: bool) -> dict | None:
+        """Beveiligingsgroep met alle actieve medewerkers (geen gasten): dynamisch als dat kan (Entra ID P1), anders vast en bijgehouden."""
+        l = self.g.get(f"/groups?$filter=mailNickname eq '{GROEP_NICK}'&$select=id,groupTypes").get('value') or []
+        if l:
+            return {'id': l[0]['id'], 'dynamic': 'DynamicMembership' in (l[0].get('groupTypes') or [])}
+        if not maken:
+            return None
+        basis = {'displayName': GROEP_NAAM, 'description': "Alle medewerkers van Justdata (geen gasten). Toegang tot de gedeelde koppelingen van Justdata beheer.",
+                 'mailEnabled': False, 'securityEnabled': True, 'mailNickname': GROEP_NICK}
+        try:
+            g = self.g.post('/groups', {**basis, 'groupTypes': ['DynamicMembership'], 'membershipRule': REGEL, 'membershipRuleProcessingState': 'On'})
+            log.info("Toegang collega's: dynamische groep '%s' aangemaakt", GROEP_NAAM)
+            return {'id': g['id'], 'dynamic': True, 'new': True}
+        except ApiFout as e:
+            log.info("Toegang collega's: dynamische groep lukt niet (%s), vaste groep", str(e)[:200])
+        g = self.g.post('/groups', {**basis, 'groupTypes': []})
+        log.info("Toegang collega's: vaste groep '%s' aangemaakt", GROEP_NAAM)
+        return {'id': g['id'], 'dynamic': False, 'new': True}
+
+    def leden_bijwerken(self, gid: str) -> dict:
+        """Vaste groep: alle ingeschakelde medewerkers (geen gasten) met een licentie erin, wie weg is eruit."""
+        mensen = {u['id'] for u in self.g.all('/users?$select=id,userType,accountEnabled,assignedLicenses&$top=999')
+                  if u.get('userType') == 'Member' and u.get('accountEnabled') and u.get('assignedLicenses')}
+        nu = {m['id'] for m in self.g.all(f'/groups/{gid}/members?$select=id&$top=999')}
+        bij, af = mensen - nu, nu - mensen
+        for uid in bij:
+            try:
+                self.g.post(f'/groups/{gid}/members/$ref', {'@odata.id': f'https://graph.microsoft.com/v1.0/directoryObjects/{uid}'})
+            except ApiFout as e:
+                log.info("Toegang collega's: lid toevoegen mislukt: %s", str(e)[:150])
+        for uid in af:
+            try:
+                self.g.delete(f'/groups/{gid}/members/{uid}/$ref')
+            except ApiFout as e:
+                log.info("Toegang collega's: lid weghalen mislukt: %s", str(e)[:150])
+        return {'added': len(bij), 'removed': len(af), 'members': len(mensen)}
+
     def stand(self, lid: str, tid: str) -> dict:
         obj = f"/_api/web/lists(guid'{lid}')"
         uniek = bool(self.req('GET', obj + '?$select=HasUniqueRoleAssignments').get('HasUniqueRoleAssignments'))
         bron = obj if uniek else '/_api/web'
         ra = self.req('GET', bron + '/roleassignments?$expand=Member,RoleDefinitionBindings').get('value') or []
-        doel = _iedereen(tid).lower()
+        doelen = {_iedereen(tid).lower()} | ({_groep_claim(self.gid).lower()} if getattr(self, 'gid', None) else set())
         soorten = set()
         for x in ra:
-            if str((x.get('Member') or {}).get('LoginName') or '').lower() == doel:
+            if str((x.get('Member') or {}).get('LoginName') or '').lower() in doelen:
                 soorten |= {d.get('RoleTypeKind') for d in x.get('RoleDefinitionBindings') or []}
         return {'unique': uniek, 'ok': bool(soorten & GENOEG), 'read': bool(soorten)}
 
@@ -76,7 +125,22 @@ class _Sp:
         if not self.req('GET', obj + '?$select=HasUniqueRoleAssignments').get('HasUniqueRoleAssignments'):
             # eigen rechten op deze lijst (wie nu toegang heeft, houdt die); de rest van de site blijft zoals hij is
             self.req('POST', obj + '/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=true)')
-        pid = int(self.req('POST', '/_api/web/ensureuser', json={'logonName': _iedereen(tid)})['Id'])
+        try:
+            pid = int(self.req('POST', '/_api/web/ensureuser', json={'logonName': _iedereen(tid)})['Id'])
+        except ApiFout as e:
+            if getattr(e, 'status', None) != 400:
+                raise
+            g = self.groep(True)   # 'Iedereen behalve externe gebruikers' bestaat hier niet: eigen groep
+            self.gid = g['id']
+            pid = None
+            for poging in range(6):   # een nieuwe groep is niet meteen bekend in SharePoint
+                try:
+                    pid = int(self.req('POST', '/_api/web/ensureuser', json={'logonName': _groep_claim(g['id'])})['Id'])
+                    break
+                except ApiFout:
+                    if poging == 5:
+                        raise
+                    time.sleep(10)
         defs = self.req('GET', '/_api/web/roledefinitions?$select=Id,RoleTypeKind').get('value') or []
         rol = next((d['Id'] for d in defs if d.get('RoleTypeKind') == BIJDRAGEN), None)
         if not rol:
@@ -88,6 +152,15 @@ def _overzicht(auth, regelen: bool) -> dict:
     sp = _Sp(auth)
     tid = auth.home_tenant
     uit, fouten = [], []
+    groep = None
+    try:
+        groep = sp.groep(False)
+        if groep:
+            sp.gid = groep['id']
+            if regelen and not groep['dynamic']:
+                groep = {**groep, **sp.leden_bijwerken(groep['id'])}
+    except ApiFout as e:
+        fouten.append(f"Groep {GROEP_NAAM}: {e}")
     for naam in LIJSTEN:
         try:
             lid = sp.lijst_id(naam)
@@ -106,7 +179,15 @@ def _overzicht(auth, regelen: bool) -> dict:
                             f'({sp.web}) in het SharePoint-beheercentrum en probeer het opnieuw.')
             fouten.append(f'{naam}: {e}')
             uit.append({'name': naam, 'exists': True, 'ok': False, 'error': str(e)[:200]})
-    return {'lists': uit, 'ok': all(x['ok'] for x in uit), 'errors': fouten, 'site': sp.web}
+    if regelen and getattr(sp, 'gid', None) and not groep:   # net aangemaakt in geef()
+        try:
+            groep = sp.groep(False)
+            if groep and not groep['dynamic']:
+                groep = {**groep, **sp.leden_bijwerken(groep['id'])}
+        except ApiFout as e:
+            fouten.append(f"Groep {GROEP_NAAM}: {e}")
+    return {'lists': uit, 'ok': all(x['ok'] for x in uit) and not fouten, 'errors': fouten, 'site': sp.web,
+            'group': {'name': GROEP_NAAM, **groep} if groep else None}
 
 
 def auto(staat) -> None:

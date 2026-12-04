@@ -79,6 +79,9 @@ function ToegangCollegas() {
       {!s ? <Loading text="Controleren..." /> : s.error ? <Msg kind="warn">{s.error}</Msg> : <>
         {s.ok ? <Msg kind="ok">Alle collega's kunnen de gedeelde koppelingen gebruiken.</Msg> : <Msg kind="warn">Collega's kunnen nog niet bij alle gedeelde koppelingen: dan zien ze bijvoorbeeld 'Autotask is nog niet gekoppeld'.</Msg>}
         <div className="btns" style={{ margin: '4px 0' }}>{(s.lists || []).filter((x) => x.exists).map((x) => <Chip key={x.name} k={x.ok ? 'g' : 'o'} title={x.error || ''}>{x.name.replace('M365Beheer', '')}: {x.ok ? 'in orde' : 'geen toegang'}</Chip>)}</div>
+        {s.group && <div className="hint">Toegang via de groep <b>{s.group.name}</b> in Entra ID ({s.group.dynamic ? 'vult zichzelf: alle actieve medewerkers, geen gasten'
+          : "vaste groep: de app zet alle actieve medewerkers met een licentie erin als iemand van de directie de app opent"}).
+          {s.group.added ? ` ${s.group.added} collega('s) toegevoegd.` : ''}{s.group.removed ? ` ${s.group.removed} weggehaald.` : ''}</div>}
         {(s.errors || []).map((e) => <Msg key={e} kind="warn">{e}</Msg>)}
         <div className="btns">{!s.ok && <Btn v="p" icon={Users} onClick={regel}>Nu regelen</Btn>}<Btn s onClick={laad}>Opnieuw controleren</Btn></div>
       </>}
