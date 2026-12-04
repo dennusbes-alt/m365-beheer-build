@@ -556,7 +556,7 @@ function KlantDocs({ x, d, gen, herlaad }) {
                   <b>{VERSIE_SOORT[v.kind] || 'gemaakt'}</b>{v.concept ? <Chip k="o" style={{ marginLeft: 6 }}>concept</Chip> : null}
                   <div className="hint" style={{ margin: 0 }}>
                     {datumNl(v.at)} {String(v.at || '').slice(11, 16)}{v.by ? ` · ${v.by}` : ''} · {(v.docs || []).map((k) => DOC_KORT[k] || k).join(', ')}
-                    {v.mailedTo ? ` · aan ${v.mailedTo}` : ''}{v.attached ? ' · bijlage in Autotask' : ''}
+                    {v.mailedTo ? ` · aan ${typeof v.mailedTo === 'object' ? [v.mailedTo.name, v.mailedTo.email && `(${v.mailedTo.email})`].filter(Boolean).join(' ') : v.mailedTo}` : ''}{v.attached ? ' · bijlage in Autotask' : ''}
                     {v.removed ? ` · '${v.removed.title}' (${v.removed.status === 'SHARED' ? 'was verstuurd, ingetrokken' : String(v.removed.status || '').toLowerCase()})` : ''}
                   </div>
                 </span>
