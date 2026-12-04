@@ -9,6 +9,7 @@ import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
+import { OfferteKaart, SalesStappen, offerteKiezen } from './Offerte.jsx';
 import { startTab } from './store.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
@@ -122,6 +123,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
             {d.canEdit && <Btn icon={Building2} onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract">Nieuwe klant</Btn>}
             {d.canEdit && <Btn icon={Receipt} onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie">Vaste prijs-ticket</Btn>}
+            {d.canEdit && <Btn icon={Receipt} onClick={async () => { await offerteKiezen(); naarDocs(); }} title="Offerte voor een (nieuwe) klant; vanuit een kans staat de offerte ook op de kanspagina">Offerte maken</Btn>}
             {d.canEdit && <Btn icon={FileText} onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant; daarna terug te vinden onder Contractdocumenten">Contractdocumenten maken</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
           </div>
@@ -477,6 +479,10 @@ async function losseKlant() {
 // Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken
 function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjectMaken, onProject }) {
   const [sleutel, setSleutel] = useState(0);   // formulier opnieuw opbouwen na opslaan
+  const [docs, setDocs] = useState(null);   // stand van offerte en contractdocumenten (salesstappen)
+  const [docsGen, setDocsGen] = useState(0);
+  const laadDocs = () => { setDocsGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch(() => setDocs({ error: true })); };
+  useEffect(laadDocs, [o.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   const opslaan = async (r) => {
     if (!r) { onTerug(); return; }
     if (await act('sa.opslaan', r, { msg: 'Kans opslaan in Autotask...' })) { toast('Kans bijgewerkt.', 'g'); onOpslaan(); setSleutel((x) => x + 1); }
@@ -494,12 +500,14 @@ function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjec
         {!o.project && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={onProjectMaken}>Project maken</Btn>}
         {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
       </div>
+      <SalesStappen o={o} s={docs} />
       <div className="sa-pagina">
         <div className="mg-kaart">
           <div className="hint" style={{ marginTop: 0 }}>{o.company}{o.contact ? ` · ${o.contact}` : ''} · {eur(o.amount)} · {o.probability}% · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}</div>
           {d.canEdit ? <KansVenster key={sleutel} o={o} opt={opt} close={opslaan} inline /> : <div className="pr-omschrijving">{o.description || 'Geen omschrijving.'}</div>}
         </div>
-        <div>{o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
+        <div>{o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><OfferteKaart o={o} s={docs} herlaad={laadDocs} /></div>}
+          {o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart key={docsGen} o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
       </div>
     </div>);
 }

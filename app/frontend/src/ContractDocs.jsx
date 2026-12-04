@@ -8,7 +8,8 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { ContactKeuze, SignifyLijst, SignifyVersturen, contactVoorstel, signifyStatus } from './Signify.jsx';
 
-const DOC_KORT = { nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
+const DOC_KORT = { offerte: 'Offerte', nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
+const contractdoc = (d) => d.key !== 'offerte';   // de offerte heeft een eigen venster (Offerte.jsx)
 const VERSIE_SOORT = { bestand: 'PDF/Word gemaakt', mail: 'per e-mail verstuurd', signify: 'via Signify verstuurd', weg: 'Signify-envelop weggehaald' };
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 
@@ -23,7 +24,7 @@ export async function contractDocsKiezen() {
   if (k) contractDocs({ companyId: k.id, company: k.name });
 }
 
-function KlantKiezen({ close }) {
+export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen', uitleg }) {
   const [q, setQ] = useState('');
   const [lijst, setLijst] = useState([]);
   const t = useRef(null);
@@ -35,8 +36,8 @@ function KlantKiezen({ close }) {
   }, [q]);
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />Contractdocumenten: klant kiezen</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Voor welke klant maak je de NDA, verwerkersovereenkomst en SLA? Nieuwe klant? Maak die eerst aan met <b>Nieuwe klant</b>.</div>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />{titel}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{uitleg || <>Voor welke klant maak je de NDA, verwerkersovereenkomst en SLA? Nieuwe klant? Maak die eerst aan met <b>Nieuwe klant</b>.</>}</div>
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
       <div className="list" style={{ maxHeight: 320, marginTop: 8 }}>
         {lijst.map((c) => <div key={c.id} className="li" onClick={() => close(c)}><span className="m"><b>{c.name}</b></span></div>)}
@@ -64,10 +65,10 @@ export function ContractDocsKaart({ o }) {
       <div className="hint" style={{ marginTop: 6 }}>NDA, verwerkersovereenkomst en SLA, specifiek voor {o.company}. Alle versies en de stand van ondertekenen: Sales &gt; Contractdocumenten.</div>
       {!s ? <div className="hint">Laden...</div> : s.error ? null : (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {(s.docs || []).map((d) => s.signed?.[d.key] ? <Chip key={d.key} k="g">{DOC_KORT[d.key]} getekend</Chip>
+          {(s.docs || []).filter(contractdoc).map((d) => s.signed?.[d.key] ? <Chip key={d.key} k="g">{DOC_KORT[d.key]} getekend</Chip>
             : laatst?.docs?.includes(d.key) ? <Chip key={d.key} k="b">{DOC_KORT[d.key]} gemaakt</Chip> : <Chip key={d.key}>{DOC_KORT[d.key]} nog niet</Chip>)}
           {laatst && <span className="hint" style={{ margin: 0 }}>laatst {datumNl(laatst.at)}{laatst.concept ? ' (concept)' : ''}{laatst.by ? ` door ${laatst.by}` : ''}</span>}
-          {s.missing?.length > 0 && <Chip k="o">{s.missing.length} gegeven(s) ontbreken</Chip>}
+          {s.missing?.filter((m) => m.field !== 'offerte').length > 0 && <Chip k="o">{s.missing.filter((m) => m.field !== 'offerte').length} gegeven(s) ontbreken</Chip>}
         </div>)}
       <SignifyLijst companyId={o.companyId} kaal opnieuw={gen} />
     </>);
@@ -376,7 +377,7 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
       <div className="card" style={{ padding: '8px 12px', marginTop: 10, background: 'var(--acl)' }}>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
           <b>Documenten:</b>
-          {(s.docs || []).map((d) => (
+          {(s.docs || []).filter(contractdoc).map((d) => (
             <label key={d.key} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <input type="checkbox" checked={docs.includes(d.key)} onChange={() => kies(docs, setDocs, d.key)} />{d.name}
               {s.signed?.[d.key] ? <Chip k="g" title={`Getekend binnen ${s.signed[d.key].at}`}>getekend</Chip> : null}</label>))}
@@ -412,7 +413,7 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
 
 // ---------------------------------------------------------------- per e-mail naar een contactpersoon van de klant
 // Kiest vanzelf de ondertekenaar (of de primaire contactpersoon) uit Autotask; een nieuw adres kan bij de contactpersoon worden opgeslagen.
-function MailVersturen({ companyId, company, opportunityId, data, docs, docNamen, close }) {
+export function MailVersturen({ companyId, company, opportunityId, data, docs, docNamen, close }) {
   const c0 = contactVoorstel(data);
   const [aan, setAan] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '' });
   const [bericht, setBericht] = useState('');

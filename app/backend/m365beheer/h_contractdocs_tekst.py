@@ -767,4 +767,92 @@ def sla(k: dict, j: dict) -> dict:
             'bestand': f'SLA Justdata en {K}', 'blokken': bl}
 
 
-DOCUMENTEN = {'nda': ('Geheimhoudingsovereenkomst (NDA)', nda), 'vwo': ('Verwerkersovereenkomst', vwo), 'sla': ('Service Level Agreement (SLA)', sla)}
+# ---------------------------------------------------------------- Offerte (v2.104.12): eerste document in het salestraject
+OFFERTE_INTRO = ('Bedankt voor het prettige gesprek en de mogelijkheid om een offerte uit te brengen. Hierbij ontvangt u ons voorstel voor '
+                 'het beheer en de beveiliging van uw ICT-omgeving, met de tarieven en voorwaarden. Heeft u vragen of wilt u iets aanpassen, '
+                 'neem dan gerust contact met ons op.')
+PERIODE = {'maand': '/mnd', 'jaar': '/jaar', 'eenmalig': ''}
+
+
+def offerte_totalen(regels: list[dict]) -> dict:
+    t = {'maand': 0.0, 'jaar': 0.0, 'eenmalig': 0.0}
+    for r in regels or []:
+        try:
+            t[r.get('periode') if r.get('periode') in t else 'maand'] += float(r.get('prijs') or 0) * float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            continue
+    return {k: round(v, 2) for k, v in t.items()}
+
+
+def offerte(k: dict, j: dict) -> dict:
+    o = k.get('offerte') or {}
+    K = k.get('naam') or k.get('kort') or ''
+    datum = datum_nl(k.get('documentdatum'), True)
+    nummer = o.get('nummer') or ''
+    titel = o.get('titel') or 'Offerte systeembeheer'
+    regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
+    tot = offerte_totalen(regels)
+    aan = [K]
+    if k.get('ondertekenaar'):
+        aan.append(f"t.a.v. {k['ondertekenaar']}")
+    if _adres(k):
+        aan.append(_adres(k))
+    contact = ' · '.join(p for p in (o.get('email') or '', o.get('telefoon') or '') if p)
+    if contact:
+        aan.append(contact)
+    gegevens = [['Aan', '\n'.join(aan)], ['Van', f"{j.get('naam')}{(' (' + j['handelsnaam'] + ')') if j.get('handelsnaam') else ''}, {_adres(j)}"],
+                ['Datum', datum]]
+    if nummer:
+        gegevens.append(['Offertenummer', nummer])
+    if o.get('geldigDagen'):
+        gegevens.append(['Geldig tot', datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True)])
+    if o.get('looptijdMaanden'):
+        gegevens.append(['Looptijd', f"{int(o['looptijdMaanden'])} maanden, daarna steeds stilzwijgend met dezelfde periode verlengd"
+                         if o.get('verlengen', True) else f"{int(o['looptijdMaanden'])} maanden"])
+    if k.get('ingangsdatum'):
+        gegevens.append(['Gewenste ingangsdatum', datum_nl(k.get('ingangsdatum'), True)])
+    rijen = []
+    for r in regels:
+        p = PERIODE.get(r.get('periode') or 'maand', '/mnd')
+        naam = str(r.get('naam') or '') + (f"\n{r['omschrijving']}" if r.get('omschrijving') else '')
+        aantal = r.get('aantal') or 0
+        aantal = int(aantal) if float(aantal).is_integer() else aantal
+        rijen.append([str(r.get('code') or ''), naam, str(aantal), f"{eur(r.get('prijs'))}{p}", f"{eur(float(r.get('prijs') or 0) * float(r.get('aantal') or 0))}{p}"])
+    bl = [('titel', titel, f'{K} • {datum}', o.get('intro') or OFFERTE_INTRO),
+          ('tabel', ['Gegevens', ''], gegevens, [1, 3.2]),
+          ('h2', 'Producten en diensten'),
+          ('tabel', ['Artikel', 'Omschrijving', 'Aantal', 'Prijs', 'Totaal'], rijen or [['', 'Nog geen regels', '', '', '']], [0.8, 3.2, 0.6, 1.1, 1.1])]
+    som = [[l, w] for l, w in (('Eenmalig', eur(tot['eenmalig']) if tot['eenmalig'] else ''), ('Maandelijks', f"{eur(tot['maand'])}/mnd" if tot['maand'] else ''),
+                               ('Jaarlijks (vooraf)', f"{eur(tot['jaar'])}/jaar" if tot['jaar'] else '')) if w]
+    if som:
+        bl.append(('tabel', ['Totaal', 'Bedrag (excl. btw)'], som, [3.2, 1.4]))
+    bl.append(('klein', 'Alle bedragen zijn exclusief btw. Licenties van Microsoft volgen de prijzen en voorwaarden van Microsoft; '
+                        'een jaarcommitment kan tussentijds niet worden verlaagd.'))
+    if o.get('inbegrepen'):
+        bl += [('h2', 'Wat is inbegrepen'), ('lijst', [str(x) for x in o['inbegrepen'] if str(x).strip()])]
+    if str(o.get('opmerkingen') or '').strip():
+        bl += [('h2', 'Toelichting'), ('p', str(o['opmerkingen']).strip())]
+    bl += [('h2', 'Voorwaarden'),
+           ('p', f"Op deze offerte en de overeenkomst die daaruit volgt zijn de {j.get('avTitel') or 'algemene voorwaarden'} van "
+                 f"{j.get('naam') or 'Justdata'} van toepassing{(', versie van ' + datum_nl(j.get('avDatum'), True)) if j.get('avDatum') else ''}. "
+                 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
+                 'die samen met deze offerte de overeenkomst vormen.'),
+           ('h2', 'Akkoord en ondertekening'),
+           ('p', f'Door ondertekening gaat {K} akkoord met deze offerte.'),
+           _teken(j, k, datum_nl(k.get('documentdatum')))]
+    return {'key': 'offerte', 'titel': titel, 'kop': f'{titel} {K}'.strip(), 'bestand': f"Offerte {nummer + ' ' if nummer else ''}Justdata - {k.get('kort') or K}",
+            'blokken': bl}
+
+
+def _plus_dagen(s, n: int) -> str:
+    from datetime import timedelta
+    try:
+        d = datetime.fromisoformat(str(s)[:10]).date() if s else date.today()
+    except ValueError:
+        d = date.today()
+    return (d + timedelta(days=n)).isoformat()
+
+
+DOCUMENTEN = {'offerte': ('Offerte', offerte), 'nda': ('Geheimhoudingsovereenkomst (NDA)', nda), 'vwo': ('Verwerkersovereenkomst', vwo),
+              'sla': ('Service Level Agreement (SLA)', sla)}
+CONTRACT_DOCS = ['nda', 'vwo', 'sla']   # de contractdocumenten na akkoord op de offerte

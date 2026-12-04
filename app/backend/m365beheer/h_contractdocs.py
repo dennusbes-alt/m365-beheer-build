@@ -47,13 +47,13 @@ LOCATIES = ('Nederland en de Europese Economische Ruimte (EER); beheer op afstan
             'door die partijen vastgelegde datacenterlocaties. Doorgifte buiten de EER alleen met een geldige grond volgens artikel 5.')
 
 # Verplichte velden: (veld, label, documenten waarvoor nodig)
-VERPLICHT_K = [('naam', 'Statutaire naam van de klant', 'nda vwo sla'), ('kort', 'Korte naam (hierna ...)', 'nda vwo sla'),
+VERPLICHT_K = [('naam', 'Statutaire naam van de klant', 'offerte nda vwo sla'), ('kort', 'Korte naam (hierna ...)', 'nda vwo sla'),
                ('adres', 'Adres van de klant', 'nda vwo sla'), ('postcode', 'Postcode van de klant', 'nda vwo sla'), ('plaats', 'Plaats van de klant', 'nda vwo sla'),
-               ('kvk', 'KvK-nummer van de klant', 'nda vwo sla'), ('ondertekenaar', 'Ondertekenaar namens de klant', 'nda vwo sla'),
+               ('kvk', 'KvK-nummer van de klant', 'nda vwo sla'), ('ondertekenaar', 'Ondertekenaar namens de klant', 'offerte nda vwo sla'),
                ('functie', 'Functie en bevoegdheid van de ondertekenaar', 'nda vwo sla'), ('ingangsdatum', 'Ingangsdatum', 'nda vwo sla'),
                ('contacten', 'Minstens een incidentcontact van de klant (naam en telefoon)', 'vwo sla'), ('subverwerkers', 'Subverwerkers', 'vwo')]
-VERPLICHT_J = [('naam', 'Naam van Justdata', 'nda vwo sla'), ('adres', 'Adres van Justdata', 'nda vwo sla'), ('kvk', 'KvK-nummer van Justdata', 'nda vwo sla'),
-               ('ondertekenaar', 'Ondertekenaar namens Justdata', 'nda vwo sla'), ('functie', 'Functie van de ondertekenaar van Justdata', 'nda vwo sla'),
+VERPLICHT_J = [('naam', 'Naam van Justdata', 'offerte nda vwo sla'), ('adres', 'Adres van Justdata', 'offerte nda vwo sla'), ('kvk', 'KvK-nummer van Justdata', 'offerte nda vwo sla'),
+               ('ondertekenaar', 'Ondertekenaar namens Justdata', 'offerte nda vwo sla'), ('functie', 'Functie van de ondertekenaar van Justdata', 'nda vwo sla'),
                ('contacten', 'Incidentcontacten van Justdata', 'vwo'), ('servicedeskTel', 'Telefoon servicedesk', 'sla'),
                ('servicedeskMail', 'E-mail servicedesk', 'sla'), ('tariefRegulier', 'Uurtarief regulier meerwerk', 'sla'),
                ('tariefCalamiteit', 'Uurtarief calamiteiteninzet', 'sla'), ('avDatum', 'Datum algemene voorwaarden', 'nda sla')]
@@ -85,6 +85,8 @@ def ontbreekt(k: dict, j: dict, docs: list[str]) -> list[dict]:
             nodig = [d for d in docs if d in voor.split()]
             if nodig and _leeg(bron.get(veld)):
                 uit.append({'field': veld, 'label': label, 'who': wie, 'docs': nodig})
+    if 'offerte' in docs and not any(str(r.get('naam') or '').strip() for r in ((k.get('offerte') or {}).get('regels') or [])):
+        uit.append({'field': 'offerte', 'label': 'Minstens een regel in de offerte', 'who': 'klant', 'docs': ['offerte']})
     kvk = re.sub(r'\D', '', str(k.get('kvk') or ''))
     if k.get('kvk') and len(kvk) != 8:
         uit.append({'field': 'kvk', 'label': 'KvK-nummer van de klant heeft geen 8 cijfers', 'who': 'klant', 'docs': docs})
@@ -165,11 +167,60 @@ def _voorvullen(at, cid: int, kans: dict | None) -> dict:
         'exitDagen': 30, 'vestigingen': '', 'calamiteitenroute': '', 'afwijkingen': '',
         'backup': {'m365': True, 'retentieDagen': 365, 'rpoUren': 24, 'rtoUren': 8, 'frequentie': '', 'overig': ''},
         'nda': {'perSchending': 5000, 'perDag': 500, 'maximum': 50000, 'jaren': 3},
+        'offerte': _offerte_voorstel(cid, cfg, eerst, kans),
         'website': str(bedrijf.get('webAddress') or ''), 'telefoon': str(bedrijf.get('phone') or ''),
         'beschikbareContacten': [{'naam': volledig(c), 'rol': str(c.get('title') or ''), 'tel': str(c.get('mobilePhone') or c.get('phone') or ''),
                                   'email': str(c.get('emailAddress') or ''), 'id': c.get('id'), 'primary': bool(c.get('primaryContact'))}
                                  for c in contacten if volledig(c)],
     }
+
+
+def offerte_regels(cfg: dict) -> dict:
+    """Regels voor de offerte uit een samenstelling (zelfde berekening als het contract, h_prijzen.bereken)."""
+    from . import h_prijzen as P
+    m, _ = P.model()
+    calc = P.bereken(m, cfg or {})
+    uit = []
+    tel = {}
+    for r in calc.get('lines') or []:
+        key = str(r.get('key') or '')
+        pre = ('B' if key.startswith('base') else 'V' if key.startswith('extra') else 'E' if key.startswith('dmarc')
+               else 'M' if key.startswith('lic') else 'D')
+        tel[pre] = tel.get(pre, 0) + 1
+        uit.append({'code': f'{pre}-{tel[pre]:03d}', 'naam': str(r.get('name') or ''), 'omschrijving': f"per {r['unit']}" if r.get('unit') and f"per {r['unit']}" not in str(r.get('name') or '') else '',
+                    'aantal': r.get('qty') or 1, 'prijs': r.get('price') or 0, 'periode': 'jaar' if r.get('period') == 'year' else 'maand'})
+    if calc.get('setup'):
+        uit.append({'code': 'S-001', 'naam': 'Eenmalige inrichting (setup)', 'omschrijving': 'Onboarding en inrichting van de omgeving',
+                    'aantal': 1, 'prijs': calc['setup'], 'periode': 'eenmalig'})
+    niveau = calc.get('level') or 'none'
+    inbegrepen = []
+    if (cfg or {}).get('pakket') is not False:
+        for nv in dict.fromkeys(('none', niveau)):   # een hoger niveau bevat ook alles van Basis
+            ib = P.INBEGREPEN.get(nv) or {}
+            inbegrepen += (ib.get('org') or []) + (ib.get('user') or []) + ((ib.get('server') or []) if (cfg or {}).get('hasServers') else [])
+        inbegrepen = list(dict.fromkeys(inbegrepen))
+    return {'regels': uit, 'inbegrepen': inbegrepen, 'pakket': calc.get('levelName') if (cfg or {}).get('pakket') is not False else 'Geen pakket'}
+
+
+def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | None) -> dict:
+    o = {'nummer': f"OF-{cid}-{date.today():%Y%m%d}", 'titel': 'Offerte systeembeheer', 'intro': '', 'geldigDagen': 30, 'looptijdMaanden': 12,
+         'verlengen': True, 'email': str(contact.get('emailAddress') or ''), 'telefoon': str(contact.get('mobilePhone') or contact.get('phone') or ''),
+         'regels': [], 'inbegrepen': [], 'opmerkingen': '', 'akkoord': None}
+    if kans and kans.get('title'):
+        o['titel'] = f"Offerte {kans['title']}"
+    if cfg:
+        try:
+            o.update({k: v for k, v in offerte_regels(cfg).items() if k in ('regels', 'inbegrepen')})
+        except Exception as e:  # noqa: BLE001
+            log.info('Offerte: regels uit de samenstelling niet berekend: %s', e)
+    return o
+
+
+@api('sa.docs.offerte.regels')
+def sa_docs_offerte_regels(c: Ctx, b: dict) -> dict:
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie maken offertes.')
+    return offerte_regels(b.get('cfg') or {})
 
 
 @api('sa.docs.lees')
