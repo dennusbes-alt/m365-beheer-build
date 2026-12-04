@@ -110,9 +110,14 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
     onderweg = [r for r in alle if r.get('status') != 'active' and KOPPEL_ROLLEN & {x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []}]
     groep = info.admin_agents()
     mijn = info.mijn_groepen()
-    # Heb je via een bestaande toewijzing al de rollen om te koppelen? Dan hoeft er niets te gebeuren.
-    if relaties and KOPPEL_ROLLEN & effectieve_rollen(p, relaties, mijn).get(tid, set()):
-        return False
+    # Heb je via bestaande toewijzingen al ALLE rollen van de relatie (behalve Global Administrator)? Dan hoeft er niets te gebeuren.
+    # (v2.104.6: eerder was alleen de koppelrol genoeg, waardoor bij een nieuwe relatie Exchange, gebruikers enz. konden ontbreken.)
+    if relaties:
+        eff = effectieve_rollen(p, relaties, mijn).get(tid, set())
+        if KOPPEL_ROLLEN & eff:
+            nodig = {x['roleDefinitionId'] for x in (_beste_relatie(relaties).get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
+            if nodig <= eff:
+                return False
     bruikbaar = [r for r in relaties if KOPPEL_ROLLEN & {x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []}]
     if not bruikbaar:
         if onderweg:   # er komt een nieuwe relatie aan: precies uitleggen waar die staat

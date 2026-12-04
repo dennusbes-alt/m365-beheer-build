@@ -2623,3 +2623,11 @@ small.rood { color: #c0392b; font-weight: 700 }
 .modal.wide > div { width: min(980px, 94vw) }
 .modal.xl { padding: 2vh 1.5vw 1.5vh }
 .modal.xl > div { width: min(1640px, 97vw); max-height: 95vh }
+.tswitch-toegang { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer }
+.tswitch-toegang:hover { background: rgba(255, 255, 255, .26) }
+.tbanner .btn.s { flex: none }
+
+/* v2.104.6 huisstijl: afbeeldingen als regels die in een smal venster netjes doorlopen */
+.hs-beelden { display: flex; flex-direction: column; }
+.hs-beeld { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--bd); }
+.hs-beeld:last-child { border-bottom: 0; }

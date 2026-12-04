@@ -2637,7 +2637,7 @@ _HP8._req = _nep_pax8
 _HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
 API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
                                   'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw',
-                                  'soort': b.get('soort') or 'definitief', 'days': 90 if b.get('soort') == 'tijdelijk' else 730, 'autoExtend': b.get('soort') != 'tijdelijk'})[1]
+                                  'soort': b.get('soort') or 'definitief', 'days': 90 if b.get('soort') == 'tijdelijk' else 730, 'autoExtend': b.get('soort') != 'tijdelijk', 'roles': 24})[1]
 
 
 def _px_term(sid, term, sell):
@@ -4275,3 +4275,29 @@ _HSDN._queue_tickets = _sdq2
 _HSDN._leden = lambda welke: ([{'id': 30, 'name': 'Beheerder Test', 'lead': True}, {'id': '36:633', 'name': 'Servicedesk (Servicedesk Jan)', 'lead': False},
                                {'id': '36:634', 'name': 'Servicedesk (Servicedesk Eva)', 'lead': False}, {'id': 35, 'name': 'Stagiair E', 'lead': False}] if welke == 'l1'
                               else [{'id': 31, 'name': 'Tweede Lijn A', 'lead': False}, {'id': 32, 'name': 'Tweede Lijn B', 'lead': False}])
+
+
+# v2.104.6: toegang controleren / herstellen (testmodus: eerst ontbrekende rollen, na herstel in orde)
+_GDAP_OK = {'ok': False}
+
+
+def _gdap_check(c, b):
+    goed = _GDAP_OK['ok']
+    if 'Bakkerij' in (getattr(c.t, 'naam', '') or ''):   # relatie die met 0 rollen is goedgekeurd
+        return {'tenant': c.t.naam, 'tenantId': getattr(c.t, 'id', 't-bakkerij'), 'needNew': True, 'relations': [{'name': 'Justdata tijdelijk 202612011000', 'status': 'actief', 'active': True,
+                'end': '2027-03-01', 'roles': 0, 'link': '', 'assignments': []}], 'effective': [], 'missing': [], 'inGroup': True, 'consent': None, 'exo': False,
+                'exoError': 'Geen rechten', 'problems': ["De GDAP-relatie 'Justdata tijdelijk 202612011000' bevat 0 rollen (zo is hij goedgekeurd). Daardoor heb je bij deze klant geen enkel recht."], 'ok': False}
+    return {'tenant': 'Testklant', 'tenantId': 't-test', 'needNew': False, 'relations': [{'name': 'Justdata tijdelijk Testklant 202612041200', 'status': 'actief', 'active': True, 'end': '2027-03-04', 'roles': 24, 'link': '',
+                                                  'assignments': [{'group': 'AdminAgents', 'mine': True, 'status': 'active', 'roles': 24 if goed else 2}]}],
+            'effective': ['Application Administrator', 'Cloud Application Administrator'] + (['Exchange Administrator', 'User Administrator'] if goed else []),
+            'missing': [] if goed else ['Exchange Administrator', 'User Administrator', 'Groups Administrator'], 'inGroup': True, 'consent': True,
+            'exo': goed, 'exoError': '' if goed else 'Geen rechten', 'problems': [] if goed else ['3 rollen uit de relatie zijn (nog) niet aan jouw groep toegewezen.'], 'ok': goed}
+
+
+def _gdap_herstel(c, b):
+    _GDAP_OK['ok'] = True
+    return {**_gdap_check(c, b), 'changed': True}
+
+
+API['gdap.check'] = _gdap_check
+API['gdap.herstel'] = _gdap_herstel

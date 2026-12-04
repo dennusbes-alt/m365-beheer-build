@@ -103,6 +103,7 @@ export default function Huisstijl() {
   const [d, setD] = useState(null);
   const [f, setF] = useState(null);
   const [fout, setFout] = useState('');
+  const [info, setInfo] = useState({});   // per afbeelding: wat de app ervan gemaakt heeft (hooks altijd vóór de vroege returns)
   const ophalen = async () => {
     try {
       const x = await api('brand.get', {}, { quiet: true });
@@ -120,7 +121,6 @@ export default function Huisstijl() {
       'customTermsOfUseUrl', 'customCannotAccessYourAccountUrl', 'customForgotMyPasswordText'].forEach((k) => { body[k] = f[k] || ''; });
     if (await act('brand.save', body, { msg: 'Huisstijl opslaan...' })) setD(f);
   };
-  const [info, setInfo] = useState({});   // per afbeelding: wat de app ervan gemaakt heeft
   const beeld = async (soort, bestand) => {
     const s = BEELDEN.find((x) => x[0] === soort);
     try {
@@ -155,11 +155,9 @@ export default function Huisstijl() {
         <div>
           <Card title="Afbeeldingen" icon={ImageUp}>
             <div className="hint" style={{ marginTop: 0 }}>Kies of sleep een willekeurige afbeelding (PNG, JPG, SVG of WebP, elk formaat en elke grootte). De app snijdt lege randen weg, maakt hem op het formaat en de bestandsgrootte (kB) die Microsoft vraagt, met zo veel mogelijk kwaliteit, en plaatst hem direct. Met de downloadknop bewaar je het resultaat.</div>
-            <table>
-              <tbody>{BEELDEN.map(([k, naam, uitleg, b, h, kb]) => (
+            <div className="hs-beelden">{BEELDEN.map(([k, naam, uitleg, b, h, kb]) => (
                 <Beeld key={k} k={k} naam={naam} uitleg={`${uitleg} · ${b} x ${h} px, max. ${kb} kB`} url={f.images[k]} info={info[k]} onKies={(file) => beeld(k, file)} onWeg={() => beeldWeg(k)} />
-              ))}</tbody>
-            </table>
+              ))}</div>
           </Card>
           <Card title="Kleur, tekst en opmaak" icon={Palette}>
             <div className="row">
@@ -196,23 +194,23 @@ function Beeld({ k, naam, uitleg, url, info, onKies, onWeg }) {
   const inp = useRef(null);
   const [over, setOver] = useState(false);
   return (
-    <tr onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} style={over ? { background: '#eaf6fc' } : undefined}
+    <div className="hs-beeld" onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} style={over ? { background: '#eaf6fc' } : undefined}
       onDrop={(e) => { e.preventDefault(); setOver(false); const x = e.dataTransfer.files?.[0]; if (x) onKies(x); }}>
-      <td style={{ width: 120 }}>
+      <div style={{ flex: '0 0 110px' }}>
         <div style={{ width: 110, height: 52, border: '1px dashed var(--bd)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: 'repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px', overflow: 'hidden' }}>
           {url ? <img src={url} alt="" style={{ maxWidth: '100%', maxHeight: '100%' }} /> : <span className="hint" style={{ margin: 0 }}>geen</span>}
         </div>
-      </td>
-      <td><b>{naam}</b><div className="hint" style={{ margin: 0 }}>{uitleg}</div>
-        {info && <div className="hint" style={{ margin: 0, color: 'var(--gr, #1e7d47)' }}>Gemaakt: {info.w} x {info.h} px, {info.kb} kB ({info.type}{info.q ? ` ${Math.round(info.q * 100)}%` : ''})</div>}</td>
-      <td className="r" style={{ whiteSpace: 'nowrap' }}>
+      </div>
+      <div style={{ flex: '1 1 180px', minWidth: 0 }}><b>{naam}</b><div className="hint" style={{ margin: 0 }}>{uitleg}</div>
+        {info && <div className="hint" style={{ margin: 0, color: 'var(--gr, #1e7d47)' }}>Gemaakt: {info.w} x {info.h} px, {info.kb} kB ({info.type}{info.q ? ` ${Math.round(info.q * 100)}%` : ''})</div>}</div>
+      <div style={{ whiteSpace: 'nowrap', marginLeft: 'auto' }}>
         <input ref={inp} type="file" accept="image/*" hidden onChange={(e) => { const x = e.target.files[0]; e.target.value = ''; if (x) onKies(x); }} />
         <Btn s icon={ImageUp} onClick={() => inp.current.click()}>Kiezen</Btn>{' '}
         {url && url.startsWith('data:') && <a className="btn s" href={url} download={`${k}.${url.startsWith('data:image/jpeg') ? 'jpg' : 'png'}`} title="Geschaalde afbeelding als bestand bewaren"><Download size={14} /></a>}{' '}
         {url && <Btn s v="dl" icon={Trash2} onClick={onWeg} title="Verwijderen" />}
-      </td>
-    </tr>
+      </div>
+    </div>
   );
 }
 

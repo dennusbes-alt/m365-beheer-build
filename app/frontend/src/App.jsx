@@ -23,6 +23,7 @@ import { KlokBalk } from './Klok.jsx';
 import { QueueKnop } from './QueueKnop.jsx';
 import { useMeldingen } from './useMeldingen.js';
 import { TicketBalk } from './Autotask.jsx';
+import { toegangControleren } from './ToegangCheck.jsx';
 
 // Startscherm-onderdelen: pas laden als je ze opent (snelle start); na het inloggen op de achtergrond alvast (START_IMPORTS)
 const START_IMPORTS = {
@@ -333,6 +334,7 @@ export default function App() {
     const d = await act('info', {}, { quiet: true });
     if (d) setInfo((oud) => (oud && oud.tenantId === d.tenantId ? { ...oud, ...d } : oud));
   }, []);
+  useEffect(() => { const f = () => herlaadInfo(); window.addEventListener('jd-info-verversen', f); return () => window.removeEventListener('jd-info-verversen', f); }, [herlaadInfo]);
 
   const kies = useCallback(async (k) => {
     if (info && k.id === info.tenantId) {
@@ -589,7 +591,9 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       <span className="tm"><span className="tn">{info.tenant}</span><span className="td">{info.defaultDomain}</span></span>
       <span className="tb"><ArrowLeftRight size={14} /><kbd>Ctrl K</kbd></span>
     </button>) : null;
-  const topbarProps = { zoek, midden: fase === 'app' ? klantKnop : null, rechts: bel, user, versie, onAct: () => setActOpen(true), onLogout: afmelden, onRefresh: verversen };
+  const klantMidden = info ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>{klantKnop}
+    <button type="button" className="tswitch-toegang" onClick={toegangControleren} title="Toegang bij deze klant controleren: GDAP-rollen, toewijzingen, app-koppeling en Exchange (en herstellen)"><ShieldCheck size={17} /></button></span> : null;
+  const topbarProps = { zoek, midden: fase === 'app' ? klantMidden : null, rechts: bel, user, versie, onAct: () => setActOpen(true), onLogout: afmelden, onRefresh: verversen };
   const strips = <>{justdata && !alleenAdm && <KlokBalk strip />}{justdata && <Suspense fallback={null}><MeekijkBalk /></Suspense>}</>;
 
   if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
@@ -657,7 +661,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
               <TicketBalk info={info} />
               {balk}
               {info.exo === false && (
-                <div className="tbanner"><Building2 size={17} />Exchange Online is niet verbonden bij deze klant: aliassen, gedeelde postvakken, distributielijsten en agendarechten werken niet.{info.exoError ? ` (${info.exoError})` : ''}</div>
+                <div className="tbanner"><Building2 size={17} /><span style={{ flex: 1 }}>Exchange Online is niet verbonden bij deze klant: aliassen, gedeelde postvakken, distributielijsten en agendarechten werken niet.{info.exoError ? ` (${info.exoError})` : ''}</span>
+                  <button type="button" className="btn s" onClick={toegangControleren} title="GDAP-rollen, toewijzingen en app-koppeling nakijken en herstellen">Toegang controleren</button></div>
               )}
               <Foutgrens sleutel={`${view}:${gen}`}><Suspense fallback={<Loading />}><V key={view + gen} /></Suspense></Foutgrens>
             </div>

@@ -171,6 +171,30 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
     rid = rel.get('id')
     if not rid:
         raise ApiFout('Microsoft gaf geen relatie terug.')
+    # v2.104.6: teruglezen. Bij een collega stond een goedgekeurde tijdelijke relatie op 0 rollen: dan werkt niets en rollen kun je
+    # aan een actieve relatie niet meer toevoegen. Daarom vóór het klaarzetten controleren en zo nodig aanvullen (kan alleen nu).
+    gewenst = list(ROLLEN)
+    n = 0
+    for poging in range(3):
+        try:
+            terug = p.get(f'{REL}/{rid}')
+        except ApiFout:
+            time.sleep(2)
+            continue
+        heeft = {x.get('roleDefinitionId') for x in (terug.get('accessDetails') or {}).get('unifiedRoles') or []}
+        n = len(heeft)
+        if set(gewenst) <= heeft:
+            break
+        log.warning('Nieuwe GDAP-relatie %s heeft %d van %d rollen; aanvullen', rid, n, len(gewenst))
+        try:
+            p.req('PATCH', f'{REL}/{rid}', {'accessDetails': {'unifiedRoles': [{'roleDefinitionId': r} for r in gewenst]}},
+                  headers={'If-Match': terug.get('@odata.etag', '*')})
+        except ApiFout as e:
+            log.warning('Rollen aanvullen op relatie %s: %s', rid, str(e)[:300])
+        time.sleep(2)
+    if n == 0:
+        raise ApiFout('Microsoft heeft de nieuwe GDAP-relatie zonder rollen vastgelegd. Deze link NIET versturen; probeer het opnieuw '
+                      '(in het logboek staat wat Microsoft teruggaf).')
     for poging in range(5):   # de relatie moet eerst 'created' zijn voordat hij klaargezet kan worden
         try:
             p.post(f'{REL}/{rid}/requests', {'action': 'lockForApproval'})
@@ -181,10 +205,10 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
             time.sleep(2)
     _CACHE.clear()
     link = goedkeuringslink(rid)
-    c.L(f"Nieuwe {'tijdelijke ' if tijdelijk else ''}GDAP-relatie voor {naam} aangemaakt ({len(ROLLEN)} rollen, "
+    c.L(f"Nieuwe {'tijdelijke ' if tijdelijk else ''}GDAP-relatie voor {naam} aangemaakt ({n} rollen, "
         f"{'90 dagen, niet verlengd' if tijdelijk else '730 dagen, automatisch verlengd'}); goedkeuringslink klaar.")
     return {'id': rid, 'link': link, 'name': body['displayName'], 'soort': 'tijdelijk' if tijdelijk else 'definitief', 'days': 90 if tijdelijk else 730,
-            'autoExtend': 'autoExtendDuration' in body}
+            'autoExtend': 'autoExtendDuration' in body, 'roles': n}
 
 
 @api('gdap.verberg')
@@ -200,3 +224,90 @@ def gdap_verberg(c: Ctx, b: dict) -> dict:
     lijst = (lijst - keys) if b.get('undo') else (lijst | keys)
     GEDEELD.schrijf_raw('gdap-verborgen', json.dumps(sorted(lijst)))
     return {'hidden': len(lijst)}
+
+
+
+# ---------------------------------------------------------------- v2.104.6: toegang bij de open klant controleren en herstellen
+def _rolnaam(rid: str) -> str:
+    from .gdap import GLOBAL_ADMIN
+    return 'Global Administrator' if rid == GLOBAL_ADMIN else ROLLEN.get(rid, rid)
+
+
+def _check(c: Ctx) -> dict:
+    from .gdap import GLOBAL_ADMIN, KOPPEL_ROLLEN as KOPPEL, GdapInfo, _beste_relatie, effectieve_rollen, relaties_van, toewijzingen
+    tid = c.t.id
+    p = _partner(c)
+    info = GdapInfo(p)
+    rels = relaties_van(p, tid)
+    actief = [r for r in rels if r.get('status') == 'active']
+    mijn = info.mijn_groepen()
+    groep = info.admin_agents()
+    eff = effectieve_rollen(p, actief, mijn).get(tid, set()) if actief else set()
+    uit = []
+    for r in rels:
+        rollen = [x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []]
+        try:
+            tw = toewijzingen(p, r['id']) if r.get('status') == 'active' else []
+        except ApiFout:
+            tw = []
+        uit.append({'name': r.get('displayName') or '', 'status': STATUS_NL.get(r.get('status'), r.get('status')), 'active': r.get('status') == 'active',
+                    'end': str(r.get('endDateTime') or '')[:10], 'roles': len(rollen), 'link': goedkeuringslink(r['id']) if r.get('status') == 'approvalPending' else '',
+                    'assignments': [{'group': 'AdminAgents' if (a.get('accessContainer') or {}).get('accessContainerId') == groep else 'andere groep',
+                                     'mine': (a.get('accessContainer') or {}).get('accessContainerId') in mijn, 'status': a.get('status'),
+                                     'roles': len((a.get('accessDetails') or {}).get('unifiedRoles') or [])} for a in tw]})
+    nodig = set()
+    if actief:
+        nodig = {x['roleDefinitionId'] for x in (_beste_relatie(actief).get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
+    mist = sorted(_rolnaam(x) for x in nodig - eff)
+    consent = None
+    try:
+        from .koppeling import rechten_compleet
+        consent = rechten_compleet(c.g)
+    except Exception:  # noqa: BLE001
+        consent = None
+    problemen = []
+    leeg = [r for r in actief if not (r.get('accessDetails') or {}).get('unifiedRoles')]
+    if actief and len(leeg) == len(actief):
+        problemen.append(f"De GDAP-relatie '{leeg[0].get('displayName')}' bevat 0 rollen (zo is hij goedgekeurd). Daardoor heb je bij deze klant "
+                         'geen enkel recht. Rollen kun je aan een actieve relatie niet meer toevoegen: maak hieronder een nieuwe onboardinglink '
+                         'en laat een Global Administrator van de klant die goedkeuren. De lege relatie kan de klant daarna beëindigen.')
+    if not actief:
+        problemen.append('Er is geen actieve GDAP-relatie met deze klant' + (' (er wacht er een op goedkeuring).' if any(r.get('status') == 'approvalPending' for r in rels) else '.'))
+    if groep not in mijn:
+        problemen.append('Je account zit niet in de groep AdminAgents in de Justdata-tenant: vraag een beheerder om je toe te voegen.')
+    if mist:
+        problemen.append(f'{len(mist)} rollen uit de relatie zijn (nog) niet aan jouw groep toegewezen.')
+    if consent is False:
+        problemen.append('De app-koppeling bij deze klant mist rechten.')
+    if c.t.exo is None and c.t.exo_fout:
+        problemen.append(f'Exchange Online: {c.t.exo_fout}')
+    nieuw_nodig = not actief or len(leeg) == len(actief) or not (KOPPEL & nodig)
+    return {'tenant': c.t.naam, 'tenantId': tid, 'needNew': nieuw_nodig, 'relations': uit, 'effective': sorted(_rolnaam(x) for x in eff), 'missing': mist, 'inGroup': groep in mijn,
+            'consent': consent, 'exo': c.t.exo is not None, 'exoError': c.t.exo_fout or '', 'problems': problemen, 'ok': not problemen}
+
+
+@api('gdap.check')
+def gdap_check(c: Ctx, b: dict) -> dict:
+    return _check(c)
+
+
+@api('gdap.herstel')
+def gdap_herstel(c: Ctx, b: dict) -> dict:
+    """Ontbrekende rollen aan AdminAgents toewijzen (alle rollen van de relatie behalve Global Administrator), tokens vernieuwen
+    (nieuwe rollen staan pas in een nieuw token), app-koppeling aanvullen en Exchange opnieuw verbinden."""
+    from .gdap import GdapInfo, toegang_regelen
+    t = c.t
+    a = c.staat.auth
+    nieuw = toegang_regelen(GdapInfo(_partner(c)), t.id, t.voortgang, max_sec=300)
+    a.vergeet(t.id)
+    try:
+        t.rechten_nu(90)
+    except Exception as e:  # noqa: BLE001
+        log.info('Rechten aanvullen na GDAP-herstel: %s', str(e)[:200])
+    with t.lock:
+        t._exo_herstel_t, t._exo_herstel_n = 0, 0
+    t.exo_herstellen(wacht=True)
+    c.L(f"GDAP-toegang bij {t.naam} {'aangevuld' if nieuw else 'gecontroleerd'}; tokens vernieuwd.")
+    r = _check(c)
+    r['changed'] = nieuw
+    return r

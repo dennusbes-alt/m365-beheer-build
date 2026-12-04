@@ -75,6 +75,24 @@ export function Overlays() {
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [s.modal]);
+  // Eén sluitknop per venster (v2.104.6): heeft het venster bovenin al een eigen 'Sluiten', dan geen automatische knop;
+  // anders blijft de automatische knop rechtsboven en verdwijnt een losse 'Sluiten' in de voettekst (die doet hetzelfde).
+  const [eigenX, setEigenX] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!s.modal || !el) { setEigenX(false); return undefined; }
+    const kijk = () => {
+      const knoppen = [...el.querySelectorAll('button, a.btn')].filter((b) => !b.classList.contains('modal-x')
+        && (b.textContent.trim() === 'Sluiten' || /^Sluiten( \(Esc\))?$/.test(b.getAttribute('title') || '') && !b.textContent.trim()));
+      const boven = knoppen.some((b) => !b.closest('.foot'));
+      setEigenX(boven);
+      knoppen.forEach((b) => { const dubbel = !boven && b.closest('.foot') && b.textContent.trim() === 'Sluiten'; b.style.display = dubbel ? 'none' : ''; });
+    };
+    kijk();
+    const mo = new MutationObserver(kijk);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [s.modal]);
   return (
     <>
       <div className="toasts">
@@ -92,7 +110,7 @@ export function Overlays() {
       {s.modal && (
         <div className={'modal' + (s.modal.xl ? ' xl' : s.modal.wide ? ' wide' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) s.modal.close(undefined); }}>
           <div ref={ref} role="dialog" aria-modal="true">
-            <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>
+            {!eigenX && <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>}
             {s.modal.render(s.modal.close)}</div>
         </div>
       )}
