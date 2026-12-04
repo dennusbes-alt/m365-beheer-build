@@ -2,12 +2,13 @@
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, AppWindow, Clock, UserCheck } from 'lucide-react';
+import { Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { FullService } from './Contracten.jsx';
@@ -116,6 +117,7 @@ export default function Bedrijven() {
   const [type, setType] = useState('');
   const [sort, setSort] = useState('name');
   const [kies, setKies] = useState([]);
+  const [kpi, setKpi] = useState('');
   const tm = useRef(null);
   const laad = (zoek = q.trim(), st = status, ty = type) => api('bd.lijst', { q: zoek, status: st, type: ty }, { quiet: true })
     .then((r) => { setD(r); setKies((k) => k.filter((i) => r.companies.some((x) => x.id === i))); }).catch((e) => setD({ error: e.message, companies: [] }));
@@ -165,40 +167,79 @@ export default function Bedrijven() {
   const export_ = () => csv(`bedrijven-${new Date().toISOString().slice(0, 10)}.csv`, [['Bedrijf', 'Type', 'Plaats', 'Telefoon', 'Website', 'Actief', 'Laatste activiteit', 'Aangemaakt'],
     ...(gekozen.length ? gekozen : lijst).map((b) => [b.name, b.type, b.city, b.phone, b.web, b.active ? 'ja' : 'nee', b.last, b.created])]);
   const kies_ = (k, v) => { if (k === 'status') { setStatus(v); laad(q.trim(), v, type); } else { setType(v); laad(q.trim(), status, v); } };
+  const nu = new Date();
+  const isKlant = (b) => /customer|klant/i.test(b.type || '') && !/former|prospect|cancel|oud|lead/i.test(b.type || '');
+  const KPI = {
+    klant: { l: 'klanten', s: 'type Customer', f: isKlant },
+    recent: { l: 'recent actief', s: 'laatste 30 dagen', f: (b) => relatief(b.last).d <= 30 },
+    stil: { l: 'lang stil', s: 'meer dan een half jaar niets', f: (b) => relatief(b.last).d > 182 },
+    nieuw: { l: `nieuw in ${nu.getFullYear()}`, s: 'aangemaakt dit jaar', f: (b) => String(b.created || '').startsWith(String(nu.getFullYear())) },
+  };
+  const getoond = kpi ? lijst.filter(KPI[kpi].f) : lijst;
+  const telKpi = (k) => lijst.filter(KPI[k].f).length;
+  const letters = sort === 'name' || sort === 'nameZa';
+  let vorige = '';
   return (
     <div className="klanten breed">
-      <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Klanten</h2>
-        <div className="hint" style={{ margin: 0 }}>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ' Vink bedrijven aan voor acties in één keer.'}</div></div>
-        <div className="btns">{d?.canEdit && <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw bedrijf</Btn>}
-          {d?.canEdit && <Btn s icon={FileText} onClick={() => openModal((close) => <FullServiceVoorAlle close={close} />, { wide: true })}
-            title="Elke klant met een Recurring Service-contract als standaardcontract een nieuw, leeg Full Service-contract geven (bestaande contracten blijven zoals ze zijn)">Nieuw Full Service-contract voor alle klanten</Btn>}
-          <Btn s icon={Download} onClick={export_}>CSV</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div></div>
-      <div className="btns" style={{ margin: '10px 0', alignItems: 'center', flexWrap: 'nowrap' }}>
+      <Hero icon={Building2} titel="Bedrijven"
+        sub={<>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ''}</>}
+        acties={<>{d?.canEdit && <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw bedrijf</Btn>}
+          {d?.canEdit && <Btn icon={FileText} onClick={() => openModal((close) => <FullServiceVoorAlle close={close} />, { wide: true })}
+            title="Elke klant met een Recurring Service-contract als standaardcontract een nieuw, leeg Full Service-contract geven (bestaande contracten blijven zoals ze zijn)">Full Service voor alle klanten</Btn>}
+          <Btn icon={Download} onClick={export_}>CSV</Btn><Btn icon={RefreshCw} onClick={() => laad()} title="Vernieuwen" /></>}>
+        <Kpi icon={Building2} n={d ? lijst.length : '…'} l={status === 'inactief' ? 'inactieve bedrijven' : 'bedrijven'} s={type ? (d?.types || []).find((t) => String(t.value) === String(type))?.label : 'alle typen'} k="c" on={!kpi} onClick={() => setKpi('')} />
+        <Kpi icon={UserCheck} n={d ? telKpi('klant') : '…'} l={KPI.klant.l} s={KPI.klant.s} k="b" on={kpi === 'klant'} onClick={() => setKpi(kpi === 'klant' ? '' : 'klant')} />
+        <Kpi icon={Activity} n={d ? telKpi('recent') : '…'} l={KPI.recent.l} s={KPI.recent.s} k="g" on={kpi === 'recent'} onClick={() => setKpi(kpi === 'recent' ? '' : 'recent')} />
+        <Kpi icon={Moon} n={d ? telKpi('stil') : '…'} l={KPI.stil.l} s={KPI.stil.s} k="o" on={kpi === 'stil'} onClick={() => setKpi(kpi === 'stil' ? '' : 'stil')} />
+        <Kpi icon={Sparkles} n={d ? telKpi('nieuw') : '…'} l={KPI.nieuw.l} s={KPI.nieuw.s} k="p" on={kpi === 'nieuw'} onClick={() => setKpi(kpi === 'nieuw' ? '' : 'nieuw')} />
+      </Hero>
+      <div className="rk-zoekrij">
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
-        <select value={status} onChange={(e) => kies_('status', e.target.value)} style={{ width: 'auto' }}><option value="actief">Actief</option><option value="inactief">Inactief</option><option value="alle">Actief en inactief</option></select>
+        <div className="rk-pills" style={{ margin: 0 }}>
+          {[['actief', 'Actief'], ['inactief', 'Inactief'], ['alle', 'Alles']].map(([k, l]) => <button type="button" key={k} className={status === k ? 'on' : ''} onClick={() => kies_('status', k)}>{l}</button>)}
+        </div>
         <select value={type} onChange={(e) => kies_('type', e.target.value)} style={{ width: 'auto' }}><option value="">Alle typen</option>{(d?.types || []).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select>
         <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ width: 'auto' }}><option value="name">Sorteer: naam A-Z</option><option value="nameZa">Sorteer: naam Z-A</option><option value="city">Sorteer: plaats</option><option value="type">Sorteer: type</option>
           <option value="last">Sorteer: laatste activiteit (recent eerst)</option><option value="lastOud">Sorteer: langst geen activiteit</option><option value="created">Sorteer: nieuwste klant eerst</option><option value="oud">Sorteer: oudste klant eerst</option></select>
       </div>
-      {d?.canEdit && gekozen.length > 0 && (
-        <div className="btns bd-bulk" style={{ alignItems: 'center' }}>
-          <b>{gekozen.length} gekozen:</b>
-          {gekozen.some((b) => b.active) && <Btn s icon={Archive} onClick={() => bulk('inactief')}>Inactief maken</Btn>}
-          {gekozen.some((b) => !b.active) && <Btn s icon={RotateCcw} onClick={() => bulk('actief')}>Weer actief</Btn>}
-          <Btn s icon={Tags} onClick={() => bulk('type')}>Type wijzigen</Btn>
-          <Btn s icon={Server} onClick={() => bulk('site')}>Datto RMM-site aanmaken</Btn>
-          <Btn s v="dl" icon={Trash2} onClick={() => bulk('opruimen')}>Opruimen (geen klant meer)</Btn>
-          <Btn s icon={X} onClick={() => setKies([])}>Selectie opheffen</Btn></div>)}
+      {d?.canEdit && <BulkBalk n={gekozen.length} wis={() => setKies([])}>
+        {gekozen.some((b) => b.active) && <Btn s icon={Archive} onClick={() => bulk('inactief')}>Inactief maken</Btn>}
+        {gekozen.some((b) => !b.active) && <Btn s icon={RotateCcw} onClick={() => bulk('actief')}>Weer actief</Btn>}
+        <Btn s icon={Tags} onClick={() => bulk('type')}>Type wijzigen</Btn>
+        <Btn s icon={Server} onClick={() => bulk('site')}>Datto RMM-site aanmaken</Btn>
+        <Btn s icon={Download} onClick={export_}>CSV</Btn>
+        <Btn s v="d" icon={Trash2} onClick={() => bulk('opruimen')}>Opruimen</Btn>
+      </BulkBalk>}
       {!d ? <Loading text="Bedrijven ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
-        <div className="hint" style={{ margin: '0 0 6px', display: 'flex', gap: 12, alignItems: 'center' }}>{lijst.length} bedrijven
-          {d.canEdit && <AllesVink ids={lijst.map((b) => b.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />}</div>
-        <div className="list">{lijst.map((b) => (
-          <div key={b.id} className={`li${kies.includes(b.id) ? ' on' : ''}`} {...naast('bedrijf', b.id)} onClick={() => openBedrijf(b.id)}>
-            {d.canEdit && <input type="checkbox" checked={kies.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={() => wissel(b.id)} style={{ flex: 'none' }} />}
-            <Building2 size={16} />
-            <span className="m"><b>{b.name}</b><small>{[b.type, b.city, b.phone, b.last && `laatste activiteit ${nlDatum(b.last)}`].filter(Boolean).join(' · ')}</small></span>
-            {!b.active && <Chip k="mu">inactief</Chip>}</div>))}
-          {!lijst.length && <div className="li empty">Niets gevonden.</div>}</div></>}
+        <div className="rk-lijstkop"><b>{getoond.length} bedrijven</b>{kpi && <Chip k="b">{KPI[kpi].l} <button type="button" className="chipx" onClick={() => setKpi('')} title="Filter weghalen"><X size={11} /></button></Chip>}
+          <span style={{ flex: 1 }} />{d.canEdit && <AllesVink ids={getoond.map((b) => b.id)} value={kies} onChange={setKies} style={{ margin: 0 }} />}</div>
+        <div className="bd-lijst">{getoond.map((b) => {
+          const r = relatief(b.last);
+          const l = letters ? (b.name[0] || '#').toUpperCase().replace(/[^A-Z]/, '#') : '';
+          const kop = letters && l !== vorige ? (vorige = l) : null;
+          return (
+            <div key={b.id} style={{ display: 'contents' }}>
+              {kop && <div className="bd-letter">{kop}</div>}
+              <div className={`bd-rij${kies.includes(b.id) ? ' gekozen' : ''}${b.active ? '' : ' uit'}`} {...naast('bedrijf', b.id)} onClick={() => openBedrijf(b.id)}>
+                {d.canEdit && <input type="checkbox" checked={kies.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={() => wissel(b.id)} />}
+                <Avatar name={b.name} sq size={40} />
+                <div className="bd-m">
+                  <div className="bd-naam">{b.name}{!b.active && <Chip k="mu">inactief</Chip>}</div>
+                  <div className="bd-chips">
+                    {b.type && <span className={`bd-type${isKlant(b) ? ' klant' : ''}`}>{b.type}</span>}
+                    {b.city && <span><MapPin size={12} />{b.city}</span>}
+                    {b.phone && <span><Phone size={12} />{b.phone}</span>}
+                    {b.web && <span><Globe size={12} />{String(b.web).replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}</span>}
+                  </div>
+                </div>
+                <div className="bd-act" title={b.last ? `Laatste activiteit ${nlDatum(b.last)}` : 'Geen activiteit bekend'}><i className={`dot ${r.k}`} /><span>{b.last ? r.t : 'geen activiteit'}</span></div>
+                <div className="bd-knoppen" onClick={(e) => e.stopPropagation()}>
+                  {b.phone && <button type="button" title={`Nummer kopiëren: ${b.phone}`} onClick={() => { navigator.clipboard?.writeText(b.phone); toast('Telefoonnummer gekopieerd.', 'g'); }}><Phone size={15} /></button>}
+                  <button type="button" title="Openen" onClick={() => openBedrijf(b.id)}><ChevronRight size={16} /></button>
+                </div>
+              </div>
+            </div>); })}
+          {!getoond.length && <div className="dc-leeg"><Building2 size={28} /><b>Niets gevonden</b><span>Pas de zoekopdracht of de filters aan.</span></div>}</div></>}
     </div>);
 }
 

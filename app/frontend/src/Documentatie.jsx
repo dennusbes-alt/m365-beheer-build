@@ -1,100 +1,180 @@
-// Documentatie (startscherm): de documentatie uit IT Glue per klant zoeken en lezen. Werkinstructies, projectdocumentatie en
-// afvinklijsten die de app zelf maakt zijn hier te bewerken, aan te maken en te verwijderen; overige documenten openen in IT Glue.
-import { Fragment, useEffect, useState } from 'react';
-import { BookOpen, Building2, BriefcaseBusiness, ExternalLink, FileText, FolderOpen, Lightbulb, Link2, Network, Pencil, Plus, RefreshCw, Save, Ticket, Trash2, X } from 'lucide-react';
+// Documentatie (startscherm): de documentatie uit IT Glue per klant zoeken, lezen, bewerken, verwijderen en archiveren (ook in bulk).
+// Eigen types van de app volledig; andere types: tekstvelden zonder afbeeldingen; IT Glue Documents: titel en eenvoudige inhoud.
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Archive, BookOpen, BriefcaseBusiness, ClipboardCheck, Clock, Download, ExternalLink, Eye, FileText, FolderOpen, Layers, Lightbulb, Link2, Lock, Network, Pencil, Plus, RefreshCw, Save, Ticket, Trash2, X } from 'lucide-react';
 import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
-import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { Msg, askType, openModal, toast } from './overlays.jsx';
+import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
+import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 
 const LABEL = { titel: 'Titel', 'vraag-of-probleem': 'Vraag of probleem', oplossing: 'Oplossing', ticket: 'Ticket', trefwoorden: 'Trefwoorden',
   project: 'Project', soort: 'Soort', inhoud: 'Inhoud', bijgewerkt: 'Bijgewerkt', medewerker: 'Medewerker', status: 'Status', afvinklijst: 'Afvinklijst', 'gekoppeld-aan': 'Gekoppeld aan' };
 const LANG = new Set(['vraag-of-probleem', 'oplossing', 'inhoud', 'afvinklijst']);
 const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
+const datumNl = (s) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '');
+
+// Soort document -> icoon en kleur
+function soortVan(type) {
+  if (/project/i.test(type)) return { I: FolderOpen, k: 'p' };
+  if (/afvink|checklist/i.test(type)) return { I: ClipboardCheck, k: 'g' };
+  if (/werkinstructie|kennis|how|procedure|kb|faq/i.test(type)) return { I: Lightbulb, k: 'o' };
+  if (/^document$/i.test(type)) return { I: FileText, k: 'b' };
+  if (/netwerk|network|config/i.test(type)) return { I: Network, k: 'c' };
+  return { I: BookOpen, k: 'n' };
+}
 
 export default function Documentatie() {
   const [d, setD] = useState(null);
   const [org, setOrg] = useState('');
   const [q, setQ] = useState('');
   const [zoekOrg, setZoekOrg] = useState('');
+  const [soort, setSoort] = useState('');
+  const [sel, setSel] = useState([]);
   const laad = (o = org, z = q) => api('doc.overzicht', { org: o, q: z }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, orgs: [], docs: [] }));
-  useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setTimeout(() => laad(org, q), q ? 300 : 0); return () => clearTimeout(t); }, [org, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => laad(), 4000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSel([]); setSoort(''); }, [org]);
+  const docs = useMemo(() => (d?.docs || []).filter((x) => !soort || x.type === soort), [d, soort]);
+  const typesHier = useMemo(() => { const t = {}; (d?.docs || []).forEach((x) => { t[x.type] = (t[x.type] || 0) + 1; }); return Object.entries(t).sort((a, b) => b[1] - a[1]); }, [d]);
+  useEffect(() => { if (soort && d && !typesHier.some(([t]) => t === soort)) setSoort(''); }, [typesHier]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Documentatie ophalen uit IT Glue..." /></div>;
-  if (d.configured === false) return <div className="klanten breed"><Msg kind="info">IT Glue is nog niet gekoppeld (app-beheerder: Servicedesk &gt; Instellingen).</Msg></div>;
-  const lees = (doc) => openModal((close) => <DocVenster id={doc.id} close={close} />, { wide: true }).then((x) => { if (x) laad(); });
+  if (d.configured === false) return <div className="klanten breed"><Msg kind="info">IT Glue is nog niet gekoppeld (app-beheerder: Instellingen &gt; IT Glue).</Msg></div>;
+  const lees = (doc, bewerk = false) => openModal((close) => <DocVenster id={doc.id} bewerk={bewerk} close={close} />, { wide: true }).then((x) => { if (x) laad(); });
   const nieuw = async () => {
-    const soort = await openModal((close) => <SoortKiezen close={close} />);
-    if (!soort) return;
-    const r = await openModal((close) => (soort === 'werkinstructie' ? <Bewerken doc={null} org={org} orgs={d.orgs} close={close} />
+    const s = await openModal((close) => <SoortKiezen close={close} />);
+    if (!s) return;
+    const r = await openModal((close) => (s === 'werkinstructie' ? <Bewerken doc={null} org={org} orgs={d.orgs} close={close} />
       : <NieuwDocument org={org} orgs={d.orgs} close={close} />), { wide: true });
     if (r) laad();
   };
+  const bulk = async (actie, ids = sel) => {
+    const titels = docs.filter((x) => ids.includes(x.id)).map((x) => `- ${x.title}`).slice(0, 12).join('\n');
+    const meer = ids.length > 12 ? `\n... en nog ${ids.length - 12}` : '';
+    const ok = actie === 'verwijder'
+      ? await askType(`${ids.length} document(en) definitief verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt.\n\n${titels}${meer}`, 'VERWIJDER', 'Verwijderen')
+      : await askType(`${ids.length} document(en) archiveren in IT Glue? Ze verdwijnen uit de lijsten maar blijven in IT Glue bewaard (terug te zetten in IT Glue).\n\n${titels}${meer}`, 'ARCHIVEER', 'Archiveren');
+    if (!ok) return;
+    const r = await act('doc.bulk', { ids, actie }, { msg: actie === 'verwijder' ? 'Verwijderen uit IT Glue...' : 'Archiveren in IT Glue...' });
+    if (!r) return;
+    const fout = r.results.filter((x) => !x.ok);
+    if (r.ok) toast(`${r.ok} document(en) ${actie === 'verwijder' ? 'verwijderd' : 'gearchiveerd'}.`, 'g');
+    if (fout.length) openModal((close) => <><h3>Niet alles is gelukt</h3>
+      <div className="list" style={{ maxHeight: 320 }}>{fout.map((x) => <div key={x.id} className="li"><X size={14} color="var(--rd)" /><span className="m"><b>{x.title}</b><div className="hint" style={{ margin: 0 }}>{x.error}</div></span></div>)}</div>
+      <div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>);
+    setSel([]);
+    laad();
+  };
+  const exporteer = () => csv(`documentatie${org ? `-${org}` : ''}.csv`, [['Titel', 'Klant', 'Soort', 'Bijgewerkt', 'IT Glue'],
+    ...docs.filter((x) => !sel.length || sel.includes(x.id)).map((x) => [x.title, x.org, x.type, datumNl(x.updated), x.url])]);
   const orgs = d.orgs.filter((o) => !zoekOrg || o.name.toLowerCase().includes(zoekOrg.toLowerCase()));
   const groepen = {};
-  d.docs.forEach((x) => { (groepen[x.type] = groepen[x.type] || []).push(x); });
+  docs.forEach((x) => { (groepen[x.type] = groepen[x.type] || []).push(x); });
+  const recentAantal = (d.docs || []).filter((x) => relatief(x.updated).d <= 30).length;
+  const eigen = (d.types || []).filter((t) => /justdata beheer|m365 beheer/i.test(t.name)).reduce((a, t) => a + t.count, 0);
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Documentatie</h2>
-          <div className="hint" style={{ margin: 0 }}>Uit IT Glue · {d.total} document(en){d.loading ? ' · wordt geladen...' : ''}. Projectdocumentatie en kennis worden automatisch aangevuld.</div></div>
-        <div className="btns"><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw document</Btn><Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn></div>
-      </div>
+      <Hero icon={BookOpen} titel="Documentatie" sub={<>Uit IT Glue{d.loading ? ' · wordt geladen...' : ''}. Projectdocumentatie en kennis worden automatisch aangevuld.</>}
+        acties={<><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw document</Btn><Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn></>}>
+        <Kpi icon={FileText} n={d.total ?? 0} l="documenten" k="c" />
+        <Kpi icon={BriefcaseBusiness} n={d.orgs.length} l="klanten" k="b" />
+        <Kpi icon={Layers} n={(d.types || []).length} l="soorten" k="p" />
+        <Kpi icon={Lightbulb} n={eigen} l="van de app" s="werkinstructies, projecten, afvinklijsten" k="o" />
+        {!org && !q && <Kpi icon={Clock} n={recentAantal} l="recent bijgewerkt" s="laatste 30 dagen" k="g" />}
+      </Hero>
       <div className="dc-raster">
-        <div className="card" style={{ padding: 10 }}>
+        <div className="card dc-klanten">
           <SearchBox value={zoekOrg} onChange={setZoekOrg} placeholder="Zoek klant..." />
-          <div className="list" style={{ maxHeight: 'calc(100vh - 290px)', marginTop: 6 }}>
+          <div className="list" style={{ maxHeight: 'calc(100vh - 360px)', marginTop: 6 }}>
+            <div className={`li dc-org${!org ? ' on' : ''}`} onClick={() => { setOrg(''); setQ(''); }}>
+              <span className="dc-org-ic"><Clock size={16} /></span><span className="m"><b>Recent bijgewerkt</b><div className="hint" style={{ margin: 0 }}>alle klanten</div></span></div>
             {orgs.map((o) => (
-              <div key={o.name} className={`li${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); }}>
-                <Building2 size={14} /><span className="m"><b>{o.name}</b></span><Chip k="mu">{o.count}</Chip></div>))}
+              <div key={o.name} className={`li dc-org${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); }}>
+                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b></span><span className="dc-tel">{o.count}</span></div>))}
           </div>
         </div>
-        <div>
-          <SearchBox value={q} onChange={setQ} placeholder={org ? `Zoek in de documentatie van ${org}...` : 'Zoek in alle documentatie...'} />
-          {!org && !q ? <div className="hint" style={{ padding: 16 }}><BookOpen size={16} /> Kies links een klant of zoek in alle documentatie.</div>
-            : !d.docs.length ? <div className="hint" style={{ padding: 16 }}>Geen documenten gevonden.</div>
-              : Object.entries(groepen).map(([type, lijst]) => (
-                <div key={type} style={{ marginTop: 12 }}>
-                  <div className="dc-type">{/project/i.test(type) ? <FolderOpen size={15} /> : <FileText size={15} />}{type} <Chip k="mu">{lijst.length}</Chip></div>
-                  {lijst.map((x) => (
-                    <div key={x.id} className="sdq-rij" style={{ alignItems: 'center', cursor: 'pointer' }} onClick={() => lees(x)}>
-                      <div className="sdq-hoofd"><div className="sdq-titel">{x.title} {x.own && <Chip k="g">beheerd door de app</Chip>}</div>
-                        <div className="sdq-meta">{!org && <span>{x.org}</span>}{x.updated && <span>bijgewerkt {x.updated.split('-').reverse().join('-')}</span>}<span>{x.snippet}</span></div></div>
-                      {x.url && <Btn s icon={ExternalLink} onClick={(e) => { e.stopPropagation(); openUrl(x.url); }} title="Openen in IT Glue" />}
-                    </div>))}
-                </div>))}
+        <div className="dc-rechts">
+          <div className="dc-zoek">
+            <SearchBox value={q} onChange={setQ} placeholder={org ? `Zoek in de documentatie van ${org}...` : 'Zoek in alle documentatie...'} />
+          </div>
+          {typesHier.length > 1 && (
+            <div className="rk-pills">
+              <button type="button" className={!soort ? 'on' : ''} onClick={() => setSoort('')}>Alles <span>{(d.docs || []).length}</span></button>
+              {typesHier.map(([t, n]) => { const { I, k } = soortVan(t); return (
+                <button type="button" key={t} className={`k-${k}${soort === t ? ' on' : ''}`} onClick={() => setSoort(soort === t ? '' : t)}><I size={13} />{t} <span>{n}</span></button>); })}
+            </div>)}
+          <div className="dc-kop">
+            <b>{org || (q ? 'Zoekresultaten' : 'Recent bijgewerkt')}</b>
+            <span className="hint" style={{ margin: 0 }}>{docs.length} document(en)</span>
+            <span style={{ flex: 1 }} />
+            <AllesVink ids={docs.map((x) => x.id)} value={sel} onChange={setSel} />
+            <Btn s icon={Download} onClick={exporteer} disabled={!docs.length}>CSV</Btn>
+          </div>
+          <BulkBalk n={sel.length} wis={() => setSel([])}>
+            <Btn s icon={Archive} onClick={() => bulk('archiveer')}>Archiveren</Btn>
+            <Btn s v="d" icon={Trash2} onClick={() => bulk('verwijder')}>Verwijderen</Btn>
+            <Btn s icon={Download} onClick={exporteer}>CSV van selectie</Btn>
+          </BulkBalk>
+          {!docs.length ? <div className="dc-leeg"><BookOpen size={28} /><b>Geen documenten gevonden</b><span>{q ? 'Probeer andere zoekwoorden.' : 'Kies links een klant of zoek in alle documentatie.'}</span></div>
+            : Object.entries(groepen).map(([type, lijst]) => { const { I, k } = soortVan(type); return (
+              <div key={type} className="dc-groep">
+                <div className={`dc-type k-${k}`}><span className="dc-type-ic"><I size={14} /></span>{type}<span className="dc-tel">{lijst.length}</span>
+                  <span style={{ flex: 1 }} /><AllesVink ids={lijst.map((x) => x.id)} value={sel} onChange={setSel} label="Deze soort" /></div>
+                {lijst.map((x) => { const r = relatief(x.updated); const aan = sel.includes(x.id); return (
+                  <div key={x.id} className={`dc-rij k-${k}${aan ? ' gekozen' : ''}`} onClick={() => lees(x)}>
+                    <input type="checkbox" checked={aan} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, x.id] : sel.filter((i) => i !== x.id))} />
+                    <span className="dc-rij-ic"><I size={17} /></span>
+                    <div className="dc-rij-m">
+                      <div className="dc-rij-t">{x.title}{x.own && <Chip k="g">van de app</Chip>}</div>
+                      <div className="dc-rij-s">{x.snippet || <i>geen tekst</i>}</div>
+                      <div className="dc-rij-meta">{!org && <span className="dc-orgchip"><Avatar name={x.org} sq size={16} />{x.org}</span>}
+                        {x.updated && <span title={datumNl(x.updated)}><i className={`dot ${r.k}`} />{r.t}</span>}</div>
+                    </div>
+                    <div className="dc-rij-act" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" title="Lezen" onClick={() => lees(x)}><Eye size={15} /></button>
+                      <button type="button" title="Bewerken" onClick={() => lees(x, true)}><Pencil size={15} /></button>
+                      {x.url && <button type="button" title="Openen in IT Glue" onClick={() => openUrl(x.url)}><ExternalLink size={15} /></button>}
+                      <button type="button" title="Archiveren" onClick={() => bulk('archiveer', [x.id])}><Archive size={15} /></button>
+                      <button type="button" className="weg" title="Verwijderen" onClick={() => bulk('verwijder', [x.id])}><Trash2 size={15} /></button>
+                    </div>
+                  </div>); })}
+              </div>); })}
         </div>
       </div>
     </div>);
 }
 
-function DocVenster({ id, close }) {
+function DocVenster({ id, close, bewerk: startBewerk }) {
   const [d, setD] = useState(null);
   const [bewerk, setBewerk] = useState(false);
-  useEffect(() => { api('doc.lees', { id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); }, [id]);
+  useEffect(() => { api('doc.lees', { id }, { quiet: true }).then((x) => { setD(x); if (startBewerk && x.fields) setBewerk(true); }).catch((e) => setD({ error: e.message })); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Document ophalen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
-  if (bewerk) return <Bewerken doc={d} close={close} />;
-  const weg = async () => {
-    if (!await ask(`"${d.title}" verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen')) return;
-    if (await act('doc.verwijder', { id: d.id }, { msg: 'Verwijderen...' })) { toast('Verwijderd uit IT Glue.', 'g'); close(true); }
+  if (bewerk) return <Bewerken doc={d} close={(x) => (x ? close(true) : setBewerk(false))} />;
+  const actie = async (soort) => {
+    const ok = soort === 'verwijder' ? await askType(`"${d.title}" verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt.`, 'VERWIJDER', 'Verwijderen')
+      : await askType(`"${d.title}" archiveren in IT Glue? Het verdwijnt uit de lijsten maar blijft in IT Glue bewaard.`, 'ARCHIVEER', 'Archiveren');
+    if (!ok) return;
+    const r = await act('doc.bulk', { ids: [d.id], actie: soort }, { msg: soort === 'verwijder' ? 'Verwijderen...' : 'Archiveren...' });
+    if (!r) return;
+    if (r.ok) { toast(soort === 'verwijder' ? 'Verwijderd uit IT Glue.' : 'Gearchiveerd in IT Glue.', 'g'); close(true); } else toast(`Niet gelukt: ${r.results[0]?.error || 'onbekende fout'}`, 'e');
   };
+  const { I, k } = soortVan(d.type);
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />{d.title}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{d.org} · {d.type}{d.updated ? ` · bijgewerkt ${d.updated.split('-').reverse().join('-')}` : ''}</div>
+      <div className={`dc-vkop k-${k}`}><span className="dc-rij-ic"><I size={20} /></span>
+        <div><h3 style={{ margin: 0 }}>{d.title}</h3><div className="hint" style={{ margin: 0 }}>{d.org} · {d.type}{d.updated ? ` · bijgewerkt ${datumNl(d.updated)}` : ''}</div></div></div>
       {d.meta?.length > 0 && <div className="dc-meta">{d.meta.map((m) => <Fragment key={m.label}><span>{m.label}</span><b>{m.value}</b></Fragment>)}</div>}
       <div className="dc-doc">
         {(d.sections || []).map((s, i) => (
           <section key={i}>{s.label && <h4 className="dc-label">{s.label}</h4>}<div dangerouslySetInnerHTML={{ __html: s.html }} /></section>))}
         {!(d.sections || []).length && !d.meta?.length && <p className="hint">Geen tekst gevonden; bekijk het document in IT Glue.</p>}
       </div>
-      {!d.own && <div className="hint">Dit document is niet door de app gemaakt; bewerk het in IT Glue.</div>}
       <div className="foot">
-        {d.own && <button className="btn" onClick={weg}><Trash2 size={14} /> Verwijderen</button>}
+        <button className="btn" onClick={() => actie('verwijder')}><Trash2 size={14} /> Verwijderen</button>
+        <button className="btn" onClick={() => actie('archiveer')}><Archive size={14} /> Archiveren</button>
         {d.url && <button className="btn" onClick={() => openUrl(d.url)}><ExternalLink size={14} /> Openen in IT Glue</button>}
-        {d.own && <button className="btn" onClick={() => setBewerk(true)}><Pencil size={14} /> Bewerken</button>}
+        {d.fields && <button className="btn" onClick={() => setBewerk(true)}><Pencil size={14} /> Bewerken</button>}
         <button className="btn p" onClick={() => close()}>Sluiten</button>
       </div>
     </>);
@@ -104,25 +184,32 @@ function Bewerken({ doc, org, orgs, close }) {
   const nieuw = !doc;
   const [v, setV] = useState(doc ? { ...doc.fields } : { titel: '', 'vraag-of-probleem': '', oplossing: '', trefwoorden: '' });
   const [klant, setKlant] = useState(org || '');
-  const velden = Object.keys(v).filter((k) => !['bijgewerkt', 'status', 'soort', 'project', 'medewerker'].includes(k) || nieuw);
+  const lang = new Set([...LANG, ...(doc?.long || [])]);
+  const label = (k) => doc?.labels?.[k] || LABEL[k] || k;
+  const velden = Object.keys(v).filter((k) => nieuw || !doc.own || !['bijgewerkt', 'status', 'soort', 'project', 'medewerker'].includes(k));
+  const werkinstructie = nieuw || /werkinstructie/i.test(doc?.type || '');
   const bewaar = async () => {
-    const x = await act('doc.opslaan', { id: doc?.id, org: klant, fields: v }, { msg: nieuw ? 'Nalezen en opslaan in IT Glue...' : 'Opslaan in IT Glue...' });
+    const x = await act('doc.opslaan', { id: doc?.id, org: klant, fields: v }, { msg: werkinstructie ? 'Nalezen en opslaan in IT Glue...' : 'Opslaan in IT Glue...' });
     if (x) { toast(nieuw ? 'Werkinstructie nagelezen en opgeslagen in IT Glue.' : 'Opgeslagen in IT Glue.', 'g'); close(true); }
   };
+  const titelVeld = Object.prototype.hasOwnProperty.call(v, 'titel') ? 'titel' : null;
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Pencil size={18} />{nieuw ? 'Nieuwe werkinstructie' : `Bewerken: ${doc.title}`}</h3>
+      {!nieuw && <div className="hint" style={{ marginTop: 0 }}>{doc.org} · {doc.type}</div>}
       {nieuw && <>
         <label className="f">Klant (IT Glue-organisatie)</label>
         <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', minWidth: 300 }}>
           <option value="" disabled>Kies de klant</option>{(orgs || []).map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}</select></>}
       {velden.map((k) => (
-        <div key={k}><label className="f">{LABEL[k] || k}</label>
-          {LANG.has(k) ? <textarea rows={k === 'inhoud' ? 14 : 6} value={v[k] || ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+        <div key={k}><label className="f">{label(k)}</label>
+          {lang.has(k) ? <textarea rows={k === 'inhoud' ? 14 : 6} value={v[k] || ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
             : <input value={v[k] || ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} />}</div>))}
-      <div className="hint">Werkinstructies worden voor het opslaan nagelezen op inhoud, duidelijkheid en spelling; alleen een echte oplossing gaat naar IT Glue.</div>
+      {doc?.docEdit && !doc.docEdit.content && <Msg kind="info">De inhoud van dit document bevat afbeeldingen of tabellen; die pas je aan in IT Glue. Hier wijzig je de titel.</Msg>}
+      {doc?.locked?.length > 0 && <div className="hint"><Lock size={12} /> Niet hier te bewerken (gekoppelde items of afbeeldingen): {doc.locked.join(', ')}. Die blijven zoals ze zijn.</div>}
+      <div className="hint">Opmaak: <b># </b>kop, <b>- </b>opsomming, <b>1. </b>genummerde stap.{werkinstructie ? ' Werkinstructies worden voor het opslaan nagelezen op inhoud, duidelijkheid en spelling.' : ''}</div>
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!String(v.titel || '').trim() || (nieuw && !klant)} onClick={bewaar}><Save size={14} /> Opslaan</button></div>
+        <button className="btn p" disabled={(titelVeld && !String(v.titel || '').trim()) || (nieuw && !klant)} onClick={bewaar}><Save size={14} /> Opslaan</button></div>
     </>);
 }
 

@@ -4199,3 +4199,47 @@ def _tg_regelen(c, b):
 
 
 API['toegang.regelen'] = _tg_regelen
+
+
+# v2.104.2 documentatie: bewerken, verwijderen en archiveren van alle soorten documenten in de testmodus
+_IG_WEG: set = set()
+_ig_index3_oud = _ig_index2
+
+
+def _ig_index3():
+    r = _ig_index3_oud()
+    r['docs'] = [d for d in r['docs'] if str(d['id']) not in _IG_WEG]
+    return r
+
+
+_nep_ig_req_oud = _nep_ig_req
+
+
+def _nep_ig_req2(methode, pad, params=None, body=None, sleutel=None):
+    delen = pad.strip('/').split('/')
+    if methode == 'DELETE':
+        if pad.startswith('/flexible_assets/'):
+            _IG_WEG.add(delen[1])
+            return {}
+        if '/relationships/documents/' in pad:
+            _IG_WEG.add('d' + delen[-1])
+            return {}
+        raise ApiFout('(testmodus) niet ondersteund', 404)
+    if methode == 'PATCH' and (body or {}).get('data', {}).get('attributes', {}).get('archived'):
+        _IG_WEG.add(('d' + delen[-1]) if 'documents' in pad else delen[1])
+        return {}
+    if methode == 'PATCH' and '/relationships/documents/' in pad:
+        return {'data': {'id': delen[-1]}}
+    if methode == 'GET' and pad.startswith('/flexible_assets/') and delen[1] not in _IG_ASSETS:
+        d = next((x for x in (_HIG._INDEX.get('docs') or []) if str(x['id']) == delen[1]), None)
+        if not d:
+            raise ApiFout('niet gevonden', 404)
+        _IG_ASSETS[delen[1]] = {'name': d['title'], 'org': d['org'], 'traits': {
+            'titel': d['title'], 'vraag-of-probleem': f"<p>{d['text'][:200]}</p>",
+            'oplossing': '<ol><li>Open het beheercentrum.</li><li>Pas de instelling aan.</li><li>Controleer of het werkt.</li></ol>',
+            'trefwoorden': 'test, voorbeeld', 'gekoppeld': {'type': 'Configurations', 'values': [{'id': 5, 'name': 'Server01'}]}}}
+    return _nep_ig_req_oud(methode, pad, params, body, sleutel)
+
+
+_HIG.ophalen_index = _ig_index3
+_HIG._req = _nep_ig_req2

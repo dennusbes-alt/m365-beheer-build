@@ -1,7 +1,7 @@
 """Documentatie (startscherm > Documentatie) en automatische projectdocumentatie in IT Glue (v2.43, 'doc.').
 
-- Overzicht: de IT Glue-index (h_itglue: kennistypes, eigen types en Documents) per klant, zoeken, lezen. Eigen types van de app
-  (Werkinstructie, Projectdocumentatie) zijn te bewerken, aan te maken en te verwijderen; overige documenten openen in IT Glue.
+- Overzicht: de IT Glue-index (h_itglue: kennistypes, eigen types en Documents) per klant, zoeken, lezen. Alles is te bewerken
+  (andere types: tekstvelden zonder afbeeldingen; Documents: titel en eenvoudige inhoud), te verwijderen en te archiveren, ook in bulk (v2.104.2).
 - Projectdocumentatie: per project vier documenten in IT Glue bij de klant (eigen type 'Projectdocumentatie (Justdata beheer)'):
   Functioneel ontwerp, Technisch ontwerp, Beheerdocumentatie, Projectverslag. Bron: projectgegevens, aanlevering van sales,
   fasen, taken (omschrijving, status), notities en tijdregels per taak. De AI schrijft ze (alleen op basis van die gegevens,
@@ -275,11 +275,18 @@ def doc_overzicht(c: Ctx, b: dict) -> dict:
         per_org[d['org'] or 'Algemeen'] = per_org.get(d['org'] or 'Algemeen', 0) + 1
     q = str(b.get('q') or '').strip().lower()
     org = str(b.get('org') or '')
-    lijst = [d for d in docs if (not org or (d['org'] or 'Algemeen') == org) and (not q or q in f"{d['title']} {d['text']}".lower())] if (org or q) else []
+    soorten: dict = {}
+    for d in docs:
+        soorten[d['type']] = soorten.get(d['type'], 0) + 1
+    recent = not (org or q)
+    lijst = ([d for d in docs if (not org or (d['org'] or 'Algemeen') == org) and (not q or q in f"{d['title']} {d['text']}".lower())] if not recent
+             else sorted(docs, key=lambda d: d.get('updated') or '', reverse=True)[:40])
     vorm = lambda d: {'id': d['id'], 'title': d['title'], 'org': d['org'] or 'Algemeen', 'type': d['type'], 'updated': d['updated'], 'url': d['url'],  # noqa: E731
-                      'own': d['type'] in EIGEN.values(), 'snippet': re.sub(r'\s+', ' ', d['text'])[:160]}
+                      'own': d['type'] in EIGEN.values(), 'isDoc': str(d['id']).startswith('d'), 'snippet': re.sub(r'\s+', ' ', d['text'])[:180]}
+    volgorde = (lambda d: d.get('updated') or '') if recent else (lambda d: (d['type'], d['title'].lower()))
     return {'configured': True, 'loading': not klaar, 'orgs': sorted(({'name': k, 'count': v} for k, v in per_org.items()), key=lambda x: x['name'].lower()),
-            'docs': [vorm(d) for d in sorted(lijst, key=lambda d: (d['type'], d['title'].lower()))[:500]], 'total': len(docs)}
+            'docs': [vorm(d) for d in sorted(lijst, key=volgorde, reverse=recent)[:500]], 'total': len(docs), 'recent': recent,
+            'types': sorted(({'name': k, 'count': v} for k, v in soorten.items()), key=lambda x: -x['count'])}
 
 
 LABELS = {'titel': 'Titel', 'vraag-of-probleem': 'Vraag of probleem', 'oplossing': 'Oplossing', 'ticket': 'Ticket', 'trefwoorden': 'Trefwoorden',
@@ -337,7 +344,14 @@ def doc_lees(c: Ctx, b: dict) -> dict:
     uit = {'id': d['id'], 'title': d['title'], 'org': d['org'], 'type': d['type'], 'url': d['url'], 'updated': d['updated'], 'own': d['type'] in EIGEN.values(),
            'text': d['text'], 'fields': None, 'meta': [], 'sections': []}
     if str(d['id']).startswith('d'):
-        uit['sections'] = [{'label': '', 'html': _document_inhoud(d)}]
+        h = _document_inhoud(d)
+        uit['sections'] = [{'label': '', 'html': h}]
+        # IT Glue Document: titel altijd te wijzigen; de inhoud alleen als die geen afbeeldingen of bijlagen bevat (anders gaat er iets verloren)
+        rijk = bool(re.search(r'<(img|table|iframe)\b|\[afbeelding', h, re.I))
+        uit['docEdit'] = {'title': True, 'content': not rijk}
+        uit['fields'] = {'titel': d['title'], **({} if rijk else {'inhoud': DW.naar_opmaak(h)})}
+        uit['long'] = ['inhoud']
+        uit['editable'] = True
         return uit
     try:
         a = (IG._req('GET', f"/flexible_assets/{d['id']}").get('data') or {}).get('attributes') or {}
@@ -357,6 +371,13 @@ def doc_lees(c: Ctx, b: dict) -> dict:
             uit['meta'].append({'label': _label(k), 'value': DW.tekst(w)})
     if uit['own']:   # eigen type: alle velden (volledig) als eenvoudige opmaak om te bewerken
         uit['fields'] = {k: DW.naar_opmaak(_waarde(v)) for k, v in tr.items() if not isinstance(v, (list, dict)) or isinstance(v, dict) and 'values' in v}
+    else:   # ander type: tekstvelden zonder afbeeldingen zijn te bewerken; gekoppelde items en velden met afbeeldingen blijven zoals ze zijn
+        uit['fields'] = {k: DW.naar_opmaak(v) for k, v in tr.items() if isinstance(v, str) and not re.search(r'<(img|table|iframe)\b', v, re.I)}
+        uit['locked'] = [_label(k) for k, v in tr.items() if k not in uit['fields'] and _waarde(v).strip()]
+    uit['long'] = sorted(k for k, v in tr.items() if isinstance(v, str) and (len(v) > 140 or re.search(r'<(p|ul|ol|li|br|h\d|div)\b', v, re.I))
+                         or k in ('afvinklijst', 'inhoud', 'oplossing', 'vraag-of-probleem'))
+    uit['labels'] = {k: _label(k) for k in tr}
+    uit['editable'] = True
     return uit
 
 
@@ -457,8 +478,12 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
                   'oplossing': n['oplossing'] or v.get('oplossing'), 'trefwoorden': n['trefwoorden'] or v.get('trefwoorden')})
     if b.get('id'):
         oud = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b['id'])), None)
-        if not oud or oud['type'] not in EIGEN.values():
-            raise ApiFout('Alleen documenten die de app zelf maakt zijn hier te bewerken; open de andere in IT Glue.')
+        if not oud:
+            raise ApiFout('Document niet gevonden (vernieuw de lijst).')
+        if str(oud['id']).startswith('d'):
+            return _document_opslaan(c, oud, v)
+        if oud['type'] not in EIGEN.values():
+            return _ander_opslaan(c, oud, v)
         tekstvelden = {'oplossing', 'vraag-of-probleem', 'inhoud', 'afvinklijst'}
         traits = {k: (_html(val) if k in tekstvelden else str(val)[:250]) for k, val in v.items() if val is not None}
         if oud['type'] in (PROJECT_TYPE, DOC_TYPE):
@@ -477,15 +502,122 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
     return r
 
 
+def _index_ververs(weg: set | None = None, titels: dict | None = None) -> None:
+    from . import h_itglue as IG
+    with IG._lock:
+        if weg:
+            IG._INDEX['docs'] = [x for x in IG._INDEX['docs'] if str(x['id']) not in weg]
+        for x in IG._INDEX.get('docs') or []:
+            if titels and str(x['id']) in titels:
+                x['title'] = titels[str(x['id'])]
+
+
+def _probeer(pogingen: list, wat: str) -> None:
+    """IT Glue kent per soort document andere adressen (en niet alles is gedocumenteerd): de varianten na elkaar, de werkende komt in het logboek."""
+    from . import h_itglue as IG
+    laatste = None
+    for m, pad, body in pogingen:
+        try:
+            IG._req(m, pad, body=body)
+            log.info('IT Glue %s gelukt via %s %s', wat, m, pad)
+            return
+        except ApiFout as e:
+            laatste = e
+            log.info('IT Glue %s via %s %s: %s', wat, m, pad, e)
+            if e.status in (401, 403):
+                break
+    raise laatste or ApiFout(f'IT Glue: {wat} niet gelukt.')
+
+
+def _document_opslaan(c: Ctx, d: dict, v: dict) -> dict:
+    """IT Glue Document: titel en (eenvoudige) inhoud bijwerken."""
+    titel = str(v.get('titel') or '').strip()
+    if not titel:
+        raise ApiFout('Vul een titel in.')
+    did, org = str(d['id'])[1:], d.get('orgId')
+    attr = {'name': titel[:250]}
+    if v.get('inhoud') is not None:
+        attr['content'] = _html(str(v['inhoud']))
+    body = {'data': {'type': 'documents', 'attributes': attr}}
+    _probeer([('PATCH', f'/organizations/{org}/relationships/documents/{did}', body), ('PATCH', f'/documents/{did}', body)], 'document bijwerken')
+    _index_ververs(titels={str(d['id']): titel[:200]})
+    c.L(f"Document '{titel}' bijgewerkt in IT Glue ({d['org']}).")
+    return {'id': d['id']}
+
+
+def _ander_opslaan(c: Ctx, d: dict, v: dict) -> dict:
+    """Flexible asset van een ander type: IT Glue wist velden die niet meegaan, dus alle huidige velden mee (gekoppelde items als id's)."""
+    from . import h_itglue as IG
+    a = (IG._req('GET', f"/flexible_assets/{d['id']}").get('data') or {}).get('attributes') or {}
+    traits = {}
+    for k, w in (a.get('traits') or {}).items():
+        if k in v and isinstance(w, str):
+            nieuw_ = str(v[k] if v[k] is not None else '')
+            traits[k] = _html(nieuw_) if re.search(r'<(p|ul|ol|li|br|h\d|div)\b', w, re.I) or len(nieuw_) > 250 or '\n' in nieuw_ else nieuw_
+        elif isinstance(w, dict) and isinstance(w.get('values'), list):
+            traits[k] = [x.get('id') for x in w['values'] if isinstance(x, dict) and x.get('id') is not None]
+        elif w is not None:
+            traits[k] = w
+    IG._req('PATCH', f"/flexible_assets/{d['id']}", body={'data': {'type': 'flexible-assets', 'attributes': {'traits': traits}}})
+    titel = str(v.get('titel') or v.get('name') or v.get('title') or d['title'])
+    _index_ververs(titels={str(d['id']): titel[:200]})
+    c.L(f"Document '{titel}' bijgewerkt in IT Glue ({d['org']}).")
+    return {'id': d['id']}
+
+
+def _verwijder_een(d: dict) -> None:
+    if str(d['id']).startswith('d'):
+        did = str(d['id'])[1:]
+        _probeer([('DELETE', f"/organizations/{d.get('orgId')}/relationships/documents/{did}", None), ('DELETE', f'/documents/{did}', None),
+                  ('DELETE', '/documents', {'data': [{'type': 'documents', 'attributes': {'id': int(did)}}]})], 'document verwijderen')
+    else:
+        _probeer([('DELETE', f"/flexible_assets/{d['id']}", None),
+                  ('DELETE', '/flexible_assets', {'data': [{'type': 'flexible_assets', 'attributes': {'id': int(d['id'])}}]})], 'asset verwijderen')
+
+
+def _archiveer_een(d: dict) -> None:
+    if str(d['id']).startswith('d'):
+        did = str(d['id'])[1:]
+        body = {'data': {'type': 'documents', 'attributes': {'archived': True}}}
+        _probeer([('PATCH', f"/organizations/{d.get('orgId')}/relationships/documents/{did}", body), ('PATCH', f'/documents/{did}', body)], 'document archiveren')
+    else:
+        body = {'data': {'type': 'flexible-assets', 'attributes': {'archived': True}}}
+        _probeer([('PATCH', f"/flexible_assets/{d['id']}", body), ('PATCH', f"/flexible_assets/{d['id']}/archive", None)], 'asset archiveren')
+
+
 @api('doc.verwijder')
 def doc_verwijder(c: Ctx, b: dict) -> dict:
+    r = doc_bulk(c, {'ids': [b.get('id')], 'actie': 'verwijder'})
+    fout = [x for x in r['results'] if not x['ok']]
+    if fout:
+        raise ApiFout(f"Verwijderen niet gelukt: {fout[0]['error']}")
+    return {}
+
+
+@api('doc.bulk')
+def doc_bulk(c: Ctx, b: dict) -> dict:
+    """{ids, actie: 'verwijder' | 'archiveer'}: meerdere documenten tegelijk. Archiveren haalt ze uit de lijsten maar bewaart ze in IT Glue."""
     from . import h_itglue as IG
     _zet_auth(c)
-    d = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None)
-    if not d or d['type'] not in EIGEN.values():
-        raise ApiFout('Alleen documenten die de app zelf maakt zijn hier te verwijderen.')
-    IG._req('DELETE', f"/flexible_assets/{d['id']}")
-    with IG._lock:
-        IG._INDEX['docs'] = [x for x in IG._INDEX['docs'] if str(x['id']) != str(d['id'])]
-    c.L(f"Document '{d['title']}' verwijderd uit IT Glue.")
-    return {}
+    actie = b.get('actie')
+    if actie not in ('verwijder', 'archiveer'):
+        raise ApiFout('Onbekende actie.')
+    ids = [str(x) for x in (b.get('ids') or [])][:300]
+    index = {str(x['id']): x for x in IG._INDEX.get('docs') or []}
+    uit, weg = [], set()
+    for i in ids:
+        d = index.get(i)
+        if not d:
+            uit.append({'id': i, 'title': i, 'ok': False, 'error': 'niet gevonden (vernieuw de lijst)'})
+            continue
+        try:
+            (_verwijder_een if actie == 'verwijder' else _archiveer_een)(d)
+            weg.add(i)
+            uit.append({'id': i, 'title': d['title'], 'ok': True})
+        except ApiFout as e:
+            uit.append({'id': i, 'title': d['title'], 'ok': False, 'error': str(e)[:200]})
+    _index_ververs(weg=weg)
+    if weg:
+        c.L(f"{len(weg)} document(en) {'verwijderd' if actie == 'verwijder' else 'gearchiveerd'} in IT Glue: "
+            + ', '.join(x['title'] for x in uit if x['ok'])[:400] + '.')
+    return {'results': uit, 'ok': len(weg)}

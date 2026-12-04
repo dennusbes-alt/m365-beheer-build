@@ -195,7 +195,7 @@ def main() -> None:
     if sys.platform == 'win32' and not args.dev and not args.browser and andere_instantie():
         return   # de app draaide al: daar is een nieuw venster geopend (zelfde login), deze start stopt
     app = App(bron_pad(), token=os.environ.get('M365_TOKEN') if args.dev else None)
-    url = app.start(8765 if args.dev else 0)
+    url = app.start(int(os.environ.get('M365_POORT') or 8765) if args.dev else 0)   # M365_POORT: tweede testserver naast een andere
     logging.getLogger('m365beheer').info('Versie %s gestart op poort %s', __version__, app.port)
     UPDATER.stoppen = app.afsluiten
 

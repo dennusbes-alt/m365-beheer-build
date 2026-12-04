@@ -2372,3 +2372,154 @@ body { background: var(--bg) }
 @media (max-width: 1750px) { .tbar:has(.tswitch) .topbtn .lbl, .tbar:has(.tswitch) .queue-tekst { display: none } }
 .tbar .tswitch { min-width: 210px }
 .tbar .tswitch .tb kbd { background: rgba(255, 255, 255, .2); border-color: transparent; color: #fff; box-shadow: none }
+
+/* ================================================================ v2.104.2 rijkere overzichten (Bedrijven, Microsoft 365 klantkeuze, Documentatie) */
+.rk-hero { background: var(--navy); color: #fff; border-radius: 16px; padding: 20px 22px 18px; margin: 0 0 16px; position: relative; overflow: hidden;
+  box-shadow: 0 8px 24px -14px rgba(0, 40, 80, .6) }
+.rk-hero::after { content: ''; position: absolute; right: -60px; top: -80px; width: 260px; height: 260px; border-radius: 50%; border: 36px solid rgba(0, 174, 239, .12); pointer-events: none }
+.rk-hero-kop { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; position: relative; z-index: 1 }
+.rk-hero-ic { width: 44px; height: 44px; border-radius: 12px; background: rgba(0, 174, 239, .2); color: var(--cy); display: grid; place-items: center; flex: none }
+.rk-hero-t { flex: 1; min-width: 220px }
+.rk-hero h2 { margin: 0; color: #fff; font-size: 22px; font-weight: 900; padding: 0 }
+.rk-hero h2::after { content: none !important }
+.rk-hero-sub { color: rgba(255, 255, 255, .75); font-size: 13.5px; margin-top: 2px }
+.rk-hero-act { display: flex; gap: 8px; flex-wrap: wrap }
+.rk-hero-act .btn:not(.p) { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .25); color: #fff }
+.rk-hero-act .btn:not(.p):hover { background: rgba(255, 255, 255, .18) }
+.rk-hero-act .btn.p { background: var(--cy); border-color: var(--cy); color: var(--navy) }
+.rk-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 16px; position: relative; z-index: 1 }
+.rk-kpi { display: flex; align-items: center; gap: 11px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .13); border-radius: 12px; padding: 10px 12px;
+  color: #fff; text-align: left; font: inherit; min-width: 0; transition: background .15s, border-color .15s, transform .15s }
+.rk-kpi.klik { cursor: pointer }
+.rk-kpi.klik:hover { background: rgba(255, 255, 255, .13); transform: translateY(-1px) }
+.rk-kpi.on { background: #fff; color: var(--navy); border-color: #fff; box-shadow: 0 6px 18px -8px rgba(0, 0, 0, .45) }
+.rk-kpi-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: rgba(255, 255, 255, .12) }
+.rk-kpi-tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.2 }
+.rk-kpi-n { font-size: 22px; font-weight: 900 }
+.rk-kpi-l { font-size: 12.5px; font-weight: 700; opacity: .9 }
+.rk-kpi-s { font-size: 11px; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.rk-kpi.k-c .rk-kpi-ic { background: rgba(0, 174, 239, .25); color: #7fdcff }
+.rk-kpi.k-b .rk-kpi-ic { background: rgba(27, 126, 169, .45); color: #bfe6f7 }
+.rk-kpi.k-g .rk-kpi-ic { background: rgba(46, 204, 113, .22); color: #8ff0b6 }
+.rk-kpi.k-o .rk-kpi-ic { background: rgba(243, 156, 18, .25); color: #ffd28a }
+.rk-kpi.k-r .rk-kpi-ic { background: rgba(231, 76, 60, .28); color: #ffb1a8 }
+.rk-kpi.k-p .rk-kpi-ic { background: rgba(155, 89, 182, .3); color: #e0bdf0 }
+.rk-kpi.on .rk-kpi-ic { background: var(--acl); color: var(--hd) }
+.rk-kpi.on.k-g .rk-kpi-ic { background: var(--grl); color: var(--gr) }
+.rk-kpi.on.k-o .rk-kpi-ic { background: var(--orl); color: var(--or) }
+.rk-kpi.on.k-r .rk-kpi-ic { background: var(--rdl); color: var(--rd) }
+.rk-kpi.on.k-p .rk-kpi-ic { background: #f3eafa; color: #7d3c98 }
+
+/* filterpillen */
+.rk-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 }
+.rk-pills button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--bd2); background: #fff; color: var(--sl); border-radius: 999px; padding: 5px 12px;
+  font: 700 12.5px Lato, inherit; cursor: pointer; transition: all .15s }
+.rk-pills button span { background: var(--acl); color: var(--navy); border-radius: 999px; padding: 0 7px; font-size: 11.5px }
+.rk-pills button:hover { border-color: var(--hd); color: var(--hd) }
+.rk-pills button.on { background: var(--hd); border-color: var(--hd); color: #fff }
+.rk-pills button.on span { background: rgba(255, 255, 255, .22); color: #fff }
+.rk-zoekrij { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px }
+.rk-zoekrij .ts-zoek { min-width: 240px; background: #fff }
+.rk-lijstkop { display: flex; align-items: center; gap: 10px; margin: 4px 2px 8px; color: var(--navy) }
+.chipx { border: 0; background: none; padding: 0 0 0 2px; cursor: pointer; color: inherit; display: inline-grid; place-items: center }
+
+/* plakkende bulkbalk */
+.rk-bulk { position: sticky; top: var(--kop-h, 0px); z-index: 14; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--navy); color: #fff;
+  border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; box-shadow: 0 10px 24px -12px rgba(0, 30, 60, .6) }
+.rk-bulk > b { white-space: nowrap }
+.rk-bulk-act { display: flex; gap: 6px; flex-wrap: wrap; flex: 1 }
+.rk-bulk .btn:not(.d) { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .25); color: #fff }
+.rk-bulk .btn:not(.d):hover { background: rgba(255, 255, 255, .2) }
+.rk-bulk-wis { background: none; border: 0; color: rgba(255, 255, 255, .8); font: 700 12.5px Lato, inherit; cursor: pointer; text-decoration: underline }
+
+/* statusstip */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mu2); flex: none }
+.dot.g { background: #22b26b; box-shadow: 0 0 0 3px rgba(34, 178, 107, .15) }
+.dot.b { background: var(--hd); box-shadow: 0 0 0 3px rgba(27, 126, 169, .15) }
+.dot.o { background: #e59a1a; box-shadow: 0 0 0 3px rgba(229, 154, 26, .15) }
+.dot.r { background: var(--rd); box-shadow: 0 0 0 3px rgba(192, 57, 43, .15) }
+
+/* Bedrijven */
+.bd-lijst { display: flex; flex-direction: column; gap: 6px }
+.bd-letter { font-weight: 900; color: var(--hd); font-size: 13px; letter-spacing: .08em; margin: 10px 4px 0; display: flex; align-items: center; gap: 10px }
+.bd-letter::after { content: ''; flex: 1; height: 1px; background: var(--bd2) }
+.bd-rij { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--bd); border-radius: 12px; padding: 10px 14px; cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, transform .15s; position: relative }
+.bd-rij:hover { border-color: var(--cy); box-shadow: 0 6px 18px -10px rgba(0, 63, 107, .45); transform: translateY(-1px) }
+.bd-rij.gekozen { background: #eaf6fc; border-color: var(--hd) }
+.bd-rij.uit { opacity: .62 }
+.bd-rij > input { margin: 0; flex: none }
+.bd-m { flex: 1; min-width: 0 }
+.bd-naam { font-weight: 900; color: var(--navy); font-size: 15px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.bd-chips { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-size: 12.5px; color: var(--mu) }
+.bd-chips > span { display: inline-flex; align-items: center; gap: 4px }
+.bd-chips svg { color: var(--mu2) }
+.bd-type { background: var(--acl); color: var(--hd); border-radius: 6px; padding: 0 7px; font-weight: 700 }
+.bd-type.klant { background: var(--navy); color: #fff }
+.bd-act { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--mu); white-space: nowrap; min-width: 140px }
+.bd-knoppen { display: flex; gap: 2px; opacity: .35; transition: opacity .15s }
+.bd-rij:hover .bd-knoppen { opacity: 1 }
+.bd-knoppen button, .dc-rij-act button { width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--hd); display: grid; place-items: center; cursor: pointer }
+.bd-knoppen button:hover, .dc-rij-act button:hover { background: var(--acl) }
+.dc-rij-act button.weg:hover { background: var(--rdl); color: var(--rd) }
+@media (max-width: 760px) { .bd-act { display: none } }
+
+/* Microsoft 365 klantkeuze */
+.klanten.breed .klist { display: flex; flex-direction: column; gap: 6px; background: none; border: 0; box-shadow: none; padding: 0 }
+.klanten.breed .krow { background: #fff; border: 1px solid var(--bd); border-left: 4px solid var(--bd2); border-radius: 12px; transition: border-color .15s, box-shadow .15s, transform .15s }
+.klanten.breed .krow:hover, .klanten.breed .krow.kb { border-color: var(--cy); box-shadow: 0 6px 18px -10px rgba(0, 63, 107, .45) }
+.klanten.breed .krow.st-g { border-left-color: #22b26b }
+.klanten.breed .krow.st-o { border-left-color: #e59a1a }
+.klanten.breed .krow.st-r { border-left-color: var(--rd) }
+.klanten.breed .krow.cur { background: #eaf6fc }
+.klanten.breed .krow .m b { color: var(--navy) }
+.kst { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 9px }
+.kst.g { background: var(--grl); color: var(--gr) }
+.filters.alleen-smal { display: none }
+.klanten.breed .kzoek { margin-bottom: 10px }
+
+/* Documentatie */
+.dc-raster { grid-template-columns: 290px minmax(0, 1fr) }
+.dc-klanten { padding: 10px; border-top: 3px solid var(--cy) }
+.dc-org { gap: 9px }
+.dc-org.on { background: var(--navy) !important; color: #fff }
+.dc-org.on b, .dc-org.on .hint { color: #fff !important }
+.dc-org-ic { width: 30px; height: 30px; border-radius: 9px; background: var(--acl); color: var(--hd); display: grid; place-items: center; flex: none }
+.dc-org.on .dc-org-ic { background: rgba(0, 174, 239, .25); color: var(--cy) }
+.dc-tel { background: var(--acl); color: var(--navy); border-radius: 999px; padding: 0 8px; font-size: 11.5px; font-weight: 800 }
+.dc-org.on .dc-tel { background: rgba(255, 255, 255, .18); color: #fff }
+.dc-zoek .search { background: #fff }
+.dc-kop { display: flex; align-items: center; gap: 10px; margin: 6px 2px 10px; color: var(--navy) }
+.dc-kop .allesvink { margin: 0 }
+.dc-groep { margin-bottom: 16px }
+.dc-type { display: flex; align-items: center; gap: 8px; font-weight: 900; color: var(--navy); margin: 0 2px 8px; font-size: 14px }
+.dc-type .allesvink { font-size: 12px; color: var(--mu) }
+.dc-type-ic, .dc-rij-ic { display: grid; place-items: center; flex: none; border-radius: 9px; background: var(--acl); color: var(--hd) }
+.dc-type-ic { width: 26px; height: 26px }
+.dc-rij-ic { width: 38px; height: 38px; border-radius: 11px }
+.k-o .dc-type-ic, .k-o .dc-rij-ic, .rk-pills button.k-o svg { background: var(--orl); color: var(--or) }
+.k-g .dc-type-ic, .k-g .dc-rij-ic { background: var(--grl); color: var(--gr) }
+.k-p .dc-type-ic, .k-p .dc-rij-ic { background: #f3eafa; color: #7d3c98 }
+.k-c .dc-type-ic, .k-c .dc-rij-ic { background: #e0f6fd; color: #0086b8 }
+.k-n .dc-type-ic, .k-n .dc-rij-ic { background: #e6edf3; color: var(--navy) }
+.rk-pills button svg { background: none !important }
+.dc-rij { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--bd); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, transform .15s }
+.dc-rij:hover { border-color: var(--cy); box-shadow: 0 6px 18px -10px rgba(0, 63, 107, .45); transform: translateY(-1px) }
+.dc-rij.gekozen { background: #eaf6fc; border-color: var(--hd) }
+.dc-rij > input { margin: 0; flex: none }
+.dc-rij-m { flex: 1; min-width: 0 }
+.dc-rij-t { font-weight: 900; color: var(--navy); display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.dc-rij-s { font-size: 12.5px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px }
+.dc-rij-meta { display: flex; gap: 14px; font-size: 12px; color: var(--mu); margin-top: 4px; flex-wrap: wrap }
+.dc-rij-meta > span { display: inline-flex; align-items: center; gap: 6px }
+.dc-orgchip .avatar { font-size: 8px !important; border-radius: 4px }
+.dc-rij-act { display: flex; gap: 2px; opacity: .3; transition: opacity .15s }
+.dc-rij:hover .dc-rij-act, .dc-rij.gekozen .dc-rij-act { opacity: 1 }
+.dc-leeg { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 40px 16px; color: var(--mu); background: #fff; border: 1px dashed var(--bd2); border-radius: 14px; text-align: center }
+.dc-leeg svg { color: var(--cy) }
+.dc-leeg b { color: var(--navy) }
+.dc-vkop { display: flex; align-items: center; gap: 12px; margin-bottom: 10px }
+@media (max-width: 900px) { .dc-raster { grid-template-columns: 1fr } .dc-rij-act { opacity: 1 } }
+/* de navy bulkbalk is al plakkend: geen tweede plakkende rij om de alles-selecteren-vinkjes */
+.dc-kop.bulkrij, .dc-type.bulkrij, .rk-lijstkop.bulkrij { position: static; background: none; border: 0; box-shadow: none; padding: 0 }

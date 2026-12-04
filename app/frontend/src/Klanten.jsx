@@ -1,6 +1,7 @@
 // Klantenoverzicht: eerste scherm na inloggen, en (compact) het wisselvenster.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, Clock, Home, RefreshCw, ShieldAlert, ShieldPlus, Star, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronRight, Clock, History, Home, RefreshCw, ShieldAlert, ShieldCheck, ShieldPlus, ShieldX, Star, Users, X } from 'lucide-react';
+import { Hero, Kpi } from './Rijk.jsx';
 import { act } from './api.js';
 import { useAtNamen } from './koppelingen.js';
 // GDAP-onderdelen pas laden als ze nodig zijn (houdt het startbestand klein)
@@ -87,8 +88,9 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
 
   const rij = (k, i) => {
     const verloopt = k.days != null && k.days <= 30;
+    const st = k.access === false ? 'r' : (verloopt || (k.missing && k.missing.length)) ? 'o' : 'g';
     return (
-      <div key={k.id} className={cx('krow', i === kb && 'kb', k.id === huidig && 'cur')} data-naast={`m365:${k.id}:users`} onClick={() => onPick(k)} onMouseMove={() => setKb(i)}>
+      <div key={k.id} className={cx('krow', `st-${st}`, i === kb && 'kb', k.id === huidig && 'cur')} data-naast={`m365:${k.id}:users`} onClick={() => onPick(k)} onMouseMove={() => setKb(i)}>
         <button className={cx('star', favSet.has(k.id) && 'on')} onClick={(e) => ster(e, k)} title={favSet.has(k.id) ? 'Uit favorieten' : 'Favoriet maken'}>
           <Star size={17} fill={favSet.has(k.id) ? 'currentColor' : 'none'} />
         </button>
@@ -120,6 +122,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
             </Chip>
           )}
           {!compact && k.roles && k.roles.length > 0 && <Chip title={k.roles.join('\n')}>{k.roles.length} {k.roles.length === 1 ? 'rol' : 'rollen'}</Chip>}
+          {!compact && st === 'g' && <span className="kst g"><ShieldCheck size={13} />toegang</span>}
         </div>
         <ChevronRight size={18} className="go" />
       </div>
@@ -132,7 +135,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         <SearchBox value={q} onChange={setQ} placeholder="Zoek klant op naam, domein of tenant-ID..." autoFocus onKeyDown={toets} />
         {onRefresh && <Btn icon={RefreshCw} onClick={() => { setGen((g) => g + 1); onRefresh(); }} title="Lijst opnieuw ophalen uit het partnerportaal">Vernieuwen</Btn>}
       </div>
-      <div className="filters">
+      <div className={cx('filters', !compact && 'alleen-smal')}>
         {FILTERS.map(([k, l]) => (
           <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<span>{telling[k]}</span></button>
         ))}
@@ -159,18 +162,19 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
     );
   }
   return (
-    <div className="klanten">
-      <div className="headrow">
-        <div className="m">
-          <h2>Kies een klant</h2>
-          <p className="sub" style={{ margin: 0 }}>
-            {user && user.name ? `Welkom ${user.name.split(' ')[0]}. ` : ''}Dit zijn de klanten waarmee Justdata een actieve GDAP-relatie heeft (zoals in het Microsoft 365-partnerportaal).
-          </p>
-        </div>
-        {onTerug && <Btn icon={ArrowLeft} onClick={onTerug}>Terug naar huidige klant</Btn>}
-        {magOnboarden && <Btn v="p" icon={ShieldPlus} onClick={async () => { if (await onboarding({ sales })) { setGen((g) => g + 1); onRefresh?.(); } }}
-          title="GDAP-link voor een nieuwe klant (definitief, 2 jaar en automatisch verlengd) of tijdelijke toegang (3 maanden)">Onboardinglink</Btn>}
-      </div>
+    <div className="klanten breed">
+      <Hero icon={Users} titel="Microsoft 365 beheer: kies een klant"
+        sub={<>{user && user.name ? `Welkom ${user.name.split(' ')[0]}. ` : ''}De klanten waarmee Justdata een actieve GDAP-relatie heeft (zoals in het Microsoft 365-partnerportaal).</>}
+        acties={<>{onTerug && <Btn icon={ArrowLeft} onClick={onTerug}>Terug naar huidige klant</Btn>}
+          {magOnboarden && <Btn v="p" icon={ShieldPlus} onClick={async () => { if (await onboarding({ sales })) { setGen((g) => g + 1); onRefresh?.(); } }}
+            title="GDAP-link voor een nieuwe klant (definitief, 2 jaar en automatisch verlengd) of tijdelijke toegang (3 maanden)">Onboardinglink</Btn>}</>}>
+        <Kpi icon={Users} n={telling.alle} l="klanten" s="met GDAP-relatie" k="c" on={filter === 'alle'} onClick={() => setFilter('alle')} />
+        <Kpi icon={Star} n={telling.fav} l="favorieten" k="o" on={filter === 'fav'} onClick={() => setFilter(filter === 'fav' ? 'alle' : 'fav')} />
+        <Kpi icon={History} n={telling.recent} l="recent geopend" k="b" on={filter === 'recent'} onClick={() => setFilter(filter === 'recent' ? 'alle' : 'recent')} />
+        <Kpi icon={Clock} n={telling.verloopt} l="GDAP verloopt" s="binnen 30 dagen" k={telling.verloopt ? 'r' : 'g'} on={filter === 'verloopt'} onClick={() => setFilter(filter === 'verloopt' ? 'alle' : 'verloopt')} />
+        <Kpi icon={ShieldAlert} n={telling.beperkt} l="beperkte rechten" k={telling.beperkt ? 'o' : 'g'} on={filter === 'beperkt'} onClick={() => setFilter(filter === 'beperkt' ? 'alle' : 'beperkt')} />
+        <Kpi icon={ShieldX} n={telling.geen} l="geen toegang" k={telling.geen ? 'r' : 'g'} on={filter === 'geen'} onClick={() => setFilter(filter === 'geen' ? 'alle' : 'geen')} />
+      </Hero>
       {klus && klus.bezig ? (
         <div className="updbalk" style={{ marginTop: 16 }}>
           <span className="spin" />
