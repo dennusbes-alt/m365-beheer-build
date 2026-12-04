@@ -61,6 +61,23 @@ ROLLEN = {
 }
 
 
+def _klant_tenant(waarde) -> str:
+    """Tenant-ID of domein van de klant -> tenant-ID (verplicht voor een werkende goedkeuringslink)."""
+    from .h_crosstenant import tenant_id
+    w = str(waarde or '').strip()
+    if not w:
+        raise ApiFout('Vul het domein van de klant (bijv. bedrijf.nl) of de tenant-ID in. Zonder geeft Microsoft de klant '
+                      "bij het goedkeuren 'invalid partner id'.")
+    w = re.sub(r'^https?://(www\.)?', '', w).split('/')[0].split('@')[-1]
+    return tenant_id(w)
+
+
+@api('gdap.tenant')
+def gdap_tenant(c: Ctx, b: dict) -> dict:
+    """{q}: domein of tenant-ID -> tenant-ID (voor het formulier, zodat je ziet dat hij gevonden is)."""
+    return {'tenantId': _klant_tenant(b.get('q'))}
+
+
 def wacht_op_goedkeuring(p: Graph, rid: str, req_id: str | None = None, max_sec: int = 90) -> tuple[str, str]:
     """Wacht tot Microsoft de relatie na lockForApproval echt op 'approvalPending' heeft gezet. Geeft (status relatie,
     status van het klaarzet-verzoek). Een mislukt verzoek ('failed') stopt direct."""
@@ -149,7 +166,8 @@ def gdap_ontbrekend(c: Ctx, b: dict) -> dict:
                     continue
                 if any(zelfde_naam(x['name'], u['name']) for u in uit):
                     continue
-                uit.append({'key': f"p{x['id']}", 'name': x['name'], 'tenantId': None, 'source': 'pax8', 'pax8Id': x['id'],
+                dom = re.sub(r'^https?://(www\.)?', '', x.get('website') or '').split('/')[0].strip().lower()
+                uit.append({'key': f"p{x['id']}", 'name': x['name'], 'tenantId': None, 'domain': dom, 'source': 'pax8', 'pax8Id': x['id'],
                             'reason': 'Neemt Microsoft-licenties af via Pax8, maar er is geen GDAP-relatie met deze klant (dus geen toegang vanuit de app).', 'inApp': False})
         except ApiFout as e:
             pax8_fout = str(e)[:200]
@@ -175,6 +193,9 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
     naam = str(b.get('name') or '').strip()
     if len(naam) < 2:
         raise ApiFout('Geef de naam van de klant.')
+    # v2.104.11: zonder tenant-ID kreeg de klant bij het goedkeuren 'invalid partner id' (Microsoft noemt hem optioneel, maar
+    # in de praktijk werkt de link dan niet). Daarom verplicht: tenant-ID, of een domein van de klant waar de app hem bij opzoekt.
+    b = {**b, 'tenantId': _klant_tenant(b.get('tenantId') or b.get('domain'))}
     p = _partner(c)
     tijdelijk = b.get('soort') == 'tijdelijk'
     kort = re.sub(r'[^A-Za-z0-9 ._-]', '', naam)[:(22 if tijdelijk else 28)].strip() or 'Klant'

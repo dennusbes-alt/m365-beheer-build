@@ -26,10 +26,56 @@ export function werk(msg) {
   set({ werk: [...st.werk, { id, msg: msg || 'Bezig...' }] });
   return () => set({ werk: st.werk.filter((w) => w.id !== id) });
 }
+// v2.104.11 concepten: wat je in een venster invult blijft bewaard als je het sluit zonder op te slaan (Esc, Sluiten, Annuleren,
+// per ongeluk weggeklikt) en komt terug als je hetzelfde venster (zelfde titel) opnieuw opent. Opslaan (sluiten met een uitkomst)
+// gooit het concept weg. Nooit wachtwoordvelden. In het geheugen en, zolang de poort gelijk blijft, ook in localStorage.
+const CONCEPT_KEY = 'jd.concepten';
+const CONCEPT_DAGEN = 7;
+const concepten = (() => { try { return JSON.parse(localStorage.getItem(CONCEPT_KEY) || '{}'); } catch { return {}; } })();
+const conceptenBewaren = () => { try { localStorage.setItem(CONCEPT_KEY, JSON.stringify(concepten)); } catch { /* vol of geblokkeerd */ } };
+const conceptVelden = (el) => [...el.querySelectorAll('input, textarea, select')].filter((f) => !f.readOnly && !f.disabled
+  && !['password', 'file', 'hidden', 'radio', 'button', 'submit'].includes(f.type) && !f.closest('[data-geen-concept]') && !/wachtwoord|password|secret|geheim|token|sleutel/i.test(`${f.name} ${f.placeholder} ${f.autocomplete}`));
+const conceptSleutel = (el) => { const h = el.querySelector('h3, h2'); return h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 140) : ''; };
+const veldId = (f, tel) => {
+  const lab = (f.closest('div, label') || {}).querySelector?.('label');
+  const b = `${lab ? lab.textContent.trim() : ''}|${f.placeholder || ''}|${f.type || f.tagName}`;
+  tel[b] = (tel[b] || 0) + 1;
+  return `${b}#${tel[b]}`;
+};
+function conceptMaken(el) {
+  const tel = {};
+  const v = {};
+  conceptVelden(el).forEach((f) => { v[veldId(f, tel)] = f.type === 'checkbox' ? f.checked : f.value; });
+  return v;
+}
+function conceptZetten(el, waarden) {
+  const tel = {};
+  let n = 0;
+  conceptVelden(el).forEach((f) => {
+    const id = veldId(f, tel);
+    if (!(id in waarden)) return;
+    const w = waarden[id];
+    if (f.type === 'checkbox') { if (f.checked !== w) { f.click(); n += 1; } return; }
+    if (f.value === w) return;
+    const proto = f.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : f.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(f, w);
+    f.dispatchEvent(new Event(f.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    n += 1;
+  });
+  return n;
+}
+
 export function openModal(render, opts = {}) {
   return new Promise((resolve) => {
-    const close = (v) => { set({ modal: null }); resolve(v); };
-    set({ modal: { render, close, wide: opts.wide, xl: opts.xl } });
+    const m = { render, wide: opts.wide, xl: opts.xl, key: '', dirty: false };
+    m.close = (v) => {
+      if (v !== undefined && v !== null && v !== false) {   // opgeslagen: concept weg
+        m.opgeslagen = true;
+        if (m.key) { delete concepten[m.key]; conceptenBewaren(); }
+      }
+      set({ modal: null }); resolve(v);
+    };
+    set({ modal: m });
   });
 }
 export const closeModal = () => st.modal && st.modal.close(undefined);
@@ -75,6 +121,38 @@ export function Overlays() {
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [s.modal]);
+  // Concept: bij openen herstellen (zelfde venstertitel), bij elke invoer bijwerken
+  useEffect(() => {
+    const m = s.modal;
+    const el = ref.current;
+    if (!m || !el) return undefined;
+    let t = null;
+    const herstel = setTimeout(() => {
+      m.key = conceptSleutel(el);
+      const c = m.key && concepten[m.key];
+      if (c && Date.now() - c.t < CONCEPT_DAGEN * 86400000) {
+        if (conceptZetten(el, c.v)) { m.dirty = true; toast('Je eerder ingevulde gegevens (concept) zijn teruggezet.'); }
+      }
+    }, 80);
+    const invoer = () => {
+      m.dirty = true;
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (!m.key) m.key = conceptSleutel(el);
+        if (m.key && st.modal === m) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el) }; conceptenBewaren(); }
+      }, 250);
+    };
+    el.addEventListener('input', invoer);
+    el.addEventListener('change', invoer);
+    return () => {
+      clearTimeout(herstel);
+      if (t) {   // nog niet bewaarde laatste invoer meteen vastleggen (venster sluit)
+        clearTimeout(t);
+        if (m.key && m.dirty && !m.opgeslagen) { concepten[m.key] = { t: Date.now(), v: conceptMaken(el) }; conceptenBewaren(); }
+      }
+      el.removeEventListener('input', invoer); el.removeEventListener('change', invoer);
+    };
+  }, [s.modal]);
   // Eén sluitknop per venster (v2.104.6): heeft het venster bovenin al een eigen 'Sluiten', dan geen automatische knop;
   // anders blijft de automatische knop rechtsboven en verdwijnt een losse 'Sluiten' in de voettekst (die doet hetzelfde).
   const [eigenX, setEigenX] = useState(false);
@@ -108,7 +186,7 @@ export function Overlays() {
         })}
       </div>
       {s.modal && (
-        <div className={'modal' + (s.modal.xl ? ' xl' : s.modal.wide ? ' wide' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) s.modal.close(undefined); }}>
+        <div className={'modal' + (s.modal.xl ? ' xl' : s.modal.wide ? ' wide' : '')}>{/* v2.104.11: klikken naast het venster sluit het niet meer (je raakte je invoer kwijt); sluiten = knop of Esc */}
           <div ref={ref} role="dialog" aria-modal="true">
             {!eigenX && <button type="button" className="modal-x" onClick={() => s.modal.close(undefined)} title="Sluiten (Esc)"><X size={15} /> Sluiten</button>}
             {s.modal.render(s.modal.close)}</div>

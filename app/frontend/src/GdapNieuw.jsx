@@ -8,7 +8,15 @@ import { Btn, Chip } from './ui.jsx';
 
 const kopieer = (t, wat = 'Gekopieerd.') => navigator.clipboard.writeText(t).then(() => toast(wat, 'g'));
 
-export async function nieuweGdap({ name, tenantId }) {
+export async function nieuweGdap({ name, tenantId, domain }) {
+  if (!tenantId) {   // v2.104.11: zonder tenant-ID geeft Microsoft 'invalid partner id': eerst domein/tenant-ID laten invullen
+    const v = await openModal((close) => <OnboardingStart close={close} begin={{ name, tenantId: domain || '', soort: 'definitief' }} />, { wide: true });
+    if (!v) return false;
+    const r = await act('gdap.nieuw', { name: v.name, tenantId: v.tenantId, soort: v.soort }, { msg: 'GDAP-relatie aanmaken bij Microsoft...' });
+    if (!r) return false;
+    await openModal((close) => <Link r={r} naam={v.name} close={close} />, { wide: true });
+    return true;
+  }
   if (!await ask(`Nieuwe GDAP-relatie aanmaken voor ${name}?\n\nDe app maakt de relatie aan met alle rollen die Justdata nodig heeft (geen Global Administrator), 2 jaar geldig en daarna automatisch verlengd. `
     + 'Daarna krijg je een goedkeuringslink: die stuur je naar de klant. Een Global Administrator van de klant opent de link en keurt goed; daarna regelt de app de toegang zelf bij het openen van de klant.', 'Aanmaken')) return false;
   const r = await act('gdap.nieuw', { name, tenantId: tenantId || null }, { msg: 'GDAP-relatie aanmaken bij Microsoft...' });
@@ -45,8 +53,19 @@ export async function onboarding({ sales = true } = {}) {
   return true;
 }
 
-function OnboardingStart({ close }) {
-  const [v, setV] = useState({ name: '', tenantId: '', soort: 'definitief' });
+function OnboardingStart({ close, begin }) {
+  const [v, setV] = useState(begin || { name: '', tenantId: '', soort: 'definitief' });
+  const [tid, setTid] = useState({ q: '', id: '', fout: '', bezig: false });   // gevonden tenant-ID bij het ingevulde domein
+  useEffect(() => {
+    const q = v.tenantId.trim();
+    if (q.length < 4) { setTid({ q, id: '', fout: '', bezig: false }); return undefined; }
+    setTid((t) => ({ ...t, q, bezig: true }));
+    const h = setTimeout(() => api('gdap.tenant', { q }, { quiet: true })
+      .then((r) => setTid({ q, id: r.tenantId, fout: '', bezig: false }))
+      .catch((e) => setTid({ q, id: '', fout: e.message || 'Niet gevonden.', bezig: false })), 500);
+    return () => clearTimeout(h);
+  }, [v.tenantId]);
+  const klaar = v.name.trim().length >= 2 && tid.id && tid.q === v.tenantId.trim();
   const Keuze = ({ k, icon: I, titel, regels }) => (
     <div className="card tegelklik" onClick={() => setV({ ...v, soort: k })} style={{ margin: 0, display: 'flex', gap: 12, alignItems: 'flex-start',
       ...(v.soort === k ? { borderColor: 'var(--cy)', boxShadow: '0 0 0 2px rgba(0,174,239,.25)' } : {}) }}>
@@ -63,10 +82,12 @@ function OnboardingStart({ close }) {
       </div>
       <div className="row">
         <div><label className="f">Naam van de klant</label><input autoFocus value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder="bijv. Bakkerij De Korenaar" /></div>
-        <div><label className="f">Tenant-ID van de klant (optioneel)</label><input value={v.tenantId} onChange={(e) => setV({ ...v, tenantId: e.target.value })} placeholder="leeg = de klant kiest zelf bij het goedkeuren" /></div>
+        <div><label className="f">Domein of tenant-ID van de klant (verplicht)</label><input value={v.tenantId} onChange={(e) => setV({ ...v, tenantId: e.target.value })} placeholder="bijv. bedrijf.nl of bedrijf.onmicrosoft.com" />
+          <div className="hint" style={{ margin: '4px 0 0', color: tid.fout ? 'var(--rd)' : undefined }}>
+            {tid.bezig ? 'Tenant opzoeken bij Microsoft...' : tid.id ? `Tenant gevonden: ${tid.id}` : tid.fout || "Nodig: zonder tenant-ID krijgt de klant bij het goedkeuren 'invalid partner id'."}</div></div>
       </div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={v.name.trim().length < 2} onClick={() => close({ ...v, name: v.name.trim(), tenantId: v.tenantId.trim() })}><ShieldPlus size={14} /> Link aanmaken</button></div>
+        <button className="btn p" disabled={!klaar} onClick={() => close({ ...v, name: v.name.trim(), tenantId: tid.id })}><ShieldPlus size={14} /> Link aanmaken</button></div>
     </>);
 }
 
@@ -162,7 +183,7 @@ export function Ontbrekend({ gen = 0 }) {
           <div key={x.key} className="li" style={{ cursor: 'default' }}>
             <span className="m"><b>{x.name}</b><small>{x.reason}</small></span>
             <Chip k={x.source === 'pax8' ? 'b' : 'o'}>{x.source === 'pax8' ? 'Pax8' : 'verlopen'}</Chip>
-            {d.canCreate && <Btn s v="p" icon={ShieldPlus} onClick={async () => { if (await nieuweGdap({ name: x.name, tenantId: x.tenantId })) laad(true); }}>Nieuwe GDAP-relatie</Btn>}
+            {d.canCreate && <Btn s v="p" icon={ShieldPlus} onClick={async () => { if (await nieuweGdap({ name: x.name, tenantId: x.tenantId, domain: x.domain })) laad(true); }}>Nieuwe GDAP-relatie</Btn>}
             {d.canCreate && <Btn s onClick={async () => { if (await act('gdap.verberg', { keys: [x.key] }, { quiet: true })) laad(true); }} title="Geen klant meer van Justdata: niet meer tonen (voor iedereen)">Geen klant meer</Btn>}
           </div>))}</div>
         {!d.canCreate && <div className="hint">Een nieuwe GDAP-relatie aanmaken doet de directie.</div>}
