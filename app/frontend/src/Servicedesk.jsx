@@ -33,6 +33,7 @@ import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
@@ -350,8 +351,9 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
   const vastleggen = async () => {
     const r = await openModal((close) => <Vastleggen t={t} advies={advies && advies !== 'laden' ? advies : null} close={close} />, { wide: true });
     if (!r) return;
-    const x = await act('ig.vastleggen', { ...r, company: t.company, ticket: `${t.number} ${t.title}` }, { msg: 'Vastleggen in IT Glue...' });
-    if (x) toast(`Vastgelegd in IT Glue bij ${x.org}.`, 'g');
+    const { min, ...v } = r;
+    const x = await act('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
+    if (x) toast(`Vastgelegd in IT Glue bij ${x.org}.${(await boekErbij(t, min, `Oplossing vastgelegd in IT Glue: ${v.title}`)) || ''}`, 'g');
   };
   const tijd = async () => {
     const r = await openModal((close) => <TijdBoeken t={t} ai={ai} close={close} />, { wide: true });
@@ -361,7 +363,11 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
   };
   const notitie = async () => {
     const r = await openModal((close) => <Notitie t={t} close={close} />);
-    if (r && await act('sd.notitie', { id: t.id, ...r }, { msg: 'Notitie toevoegen...' })) toast('Notitie toegevoegd.', 'g');
+    if (!r) return;
+    const { min, ...v } = r;
+    if (await act('sd.notitie', { id: t.id, ticketNumber: t.number, ...v }, { msg: 'Notitie toevoegen...' })) {
+      toast(`Notitie toegevoegd.${(await boekErbij(t, min, v.title !== 'Notitie' ? `${v.title}: ${v.text}` : v.text)) || ''}`, 'g');
+    }
   };
   const hoe = async (fresh) => {
     if (advies && !fresh) { setAdvies(null); return; }
@@ -555,18 +561,21 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
 export function Notitie({ t, close }) {
   const [titel, setTitel] = useState('Notitie');
   const [tekst, setTekst] = useState('');
+  const [min, setMin] = useState(() => standaardTijd(t));
   return (
     <>
       <h3>Notitie toevoegen · {t.number}</h3>
       <label className="f">Titel</label><input value={titel} onChange={(e) => setTitel(e.target.value)} style={{ width: '100%' }} />
       <label className="f">Notitie</label><><textarea rows={6} style={{ width: '100%' }} value={tekst} onChange={(e) => setTekst(e.target.value)} autoFocus /><Schrijfhulp tekst={tekst} soort={'notitie'} titel={t.title} onVervang={setTekst} /></>
+      <TijdErbij t={t} value={min} onChange={setMin} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!tekst.trim()} onClick={() => close({ title: titel.trim() || 'Notitie', text: tekst.trim() })}>Toevoegen</button></div>
+        <button className="btn p" disabled={!tekst.trim()} onClick={() => close({ title: titel.trim() || 'Notitie', text: tekst.trim(), min })}>{min > 0 ? `Toevoegen + ${min} min` : 'Toevoegen'}</button></div>
     </>);
 }
 
 export function Vastleggen({ t, advies, close }) {
   const [v, setV] = useState({ title: t.title, problem: t.description || '', solution: advies?.ai ? advies.ai.stappen.map((s, i) => `${i + 1}. ${s}`).join('\n') : '', keywords: '' });
+  const [min, setMin] = useState(() => (t.id ? standaardTijd(t) : 0));
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
     <>
@@ -577,8 +586,9 @@ export function Vastleggen({ t, advies, close }) {
       <label className="f">Oplossing (stappen)</label>
       <textarea rows={8} value={v.solution} onChange={z('solution')} placeholder={'1. ...\n2. ...\n3. Controleren: ...'} autoFocus />
       <label className="f">Trefwoorden (optioneel)</label><input value={v.keywords} onChange={z('keywords')} placeholder="Bijv. outlook, profiel, ost" />
+      {t.id && <TijdErbij t={t} value={min} onChange={setMin} />}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!v.title.trim() || !v.solution.trim()} onClick={() => close(v)}>Vastleggen</button></div>
+        <button className="btn p" disabled={!v.title.trim() || !v.solution.trim()} onClick={() => close({ ...v, min })}>{min > 0 ? `Vastleggen + ${min} min` : 'Vastleggen'}</button></div>
     </>);
 }
 

@@ -32,6 +32,7 @@ import { TweedeBehandelaars } from './Tweede.jsx';
 import { TijdKlok, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
 export async function boekTicketTijd(t, sessie, minuten = null, klaar = null) {
@@ -398,17 +399,24 @@ function Acties({ d, t, omg, klaar, onClose }) {
   const tijd = () => boekTicketTijd(t, d.session, null, klaar);
   const notitie = async () => {
     const r = await openModal((close) => <Notitie t={t} close={close} />);
-    if (r && await act('sd.notitie', { id: t.id, ticketNumber: t.number, ...r }, { msg: 'Notitie toevoegen...' })) { toast('Notitie toegevoegd.', 'g'); klaar(); }
+    if (!r) return;
+    const { min, ...v } = r;
+    if (await act('sd.notitie', { id: t.id, ticketNumber: t.number, ...v }, { msg: 'Notitie toevoegen...' })) {
+      toast(`Notitie toegevoegd.${(await boekErbij(t, min, v.title !== 'Notitie' ? `${v.title}: ${v.text}` : v.text, d.session)) || ''}`, 'g'); klaar();
+    }
   };
   const informeer = async () => {
     const r = await openModal((close) => <Informeren t={t} close={close} />, { wide: true });
-    if (r && await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: r }, { msg: 'E-mail versturen...' })) { toast('Klant geïnformeerd (ook als notitie op het ticket).', 'g'); klaar(); }
+    if (r && await act('sd.contact.mail', { id: t.id, ticketNumber: t.number, message: r.text }, { msg: 'E-mail versturen...' })) {
+      toast(`Klant geïnformeerd (ook als notitie op het ticket).${(await boekErbij(t, r.min, `Klant geïnformeerd: ${r.text}`, d.session)) || ''}`, 'g'); klaar();
+    }
   };
   const vastleggen = async () => {
     const r = await openModal((close) => <Vastleggen t={t} close={close} />, { wide: true });
     if (!r) return;
-    const x = await act('ig.vastleggen', { ...r, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
-    if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.`, 'g'); klaar(); }
+    const { min, ...v } = r;
+    const x = await act('ig.vastleggen', { ...v, company: t.company, ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Vastleggen in IT Glue...' });
+    if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.${(await boekErbij(t, min, `Oplossing vastgelegd in IT Glue: ${v.title}`, d.session)) || ''}`, 'g'); klaar(); }
   };
   return (
     <>
@@ -455,13 +463,15 @@ function Acties({ d, t, omg, klaar, onClose }) {
 
 function Informeren({ t, close }) {
   const [v, setV] = useState('');
+  const [min, setMin] = useState(() => standaardTijd(t));
   return (
     <>
       <h3>Klant informeren · {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}. Antwoorden komen via het servicedeskpostvak in het ticket.</div>
       {!t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
       <><textarea rows={7} value={v} onChange={(e) => setV(e.target.value)} autoFocus style={{ width: '100%' }} placeholder="Bijv. We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch." /><Schrijfhulp tekst={v} soort={'klant'} titel={''} onVervang={setV} /></>
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !t.contactId} onClick={() => close(v.trim())}>Versturen</button></div>
+      <TijdErbij t={t} value={min} onChange={setMin} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !t.contactId} onClick={() => close({ text: v.trim(), min })}>{min > 0 ? `Versturen + ${min} min` : 'Versturen'}</button></div>
     </>);
 }
 

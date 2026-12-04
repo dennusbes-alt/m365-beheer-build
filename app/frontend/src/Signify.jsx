@@ -58,6 +58,7 @@ export function SignifyKoppeling() {
         <div style={{ marginTop: 14 }}><Card title="Standaarden bij versturen" icon={Send}>
           <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <Check checked={!!v.justdataTekent} disabled={!s.canEdit} onChange={z('justdataTekent')}>Justdata tekent ook digitaal</Check>
+            <Check checked={v.paraaf !== false} disabled={!s.canEdit} onChange={z('paraaf')}>Paraaf op elke pagina (naast de handtekening)</Check>
             {v.justdataTekent && <div><label className="f">E-mailadres ondertekenaar Justdata{s.justdataName ? ` (${s.justdataName})` : ''}</label>
               <input value={v.justdataMail || ''} disabled={!s.canEdit} onChange={(e) => z('justdataMail')(e.target.value)} style={{ width: 260 }} placeholder="naam@justdata.nl" /></div>}
             {v.justdataTekent && <div><label className="f">Volgorde</label><select value={v.volgorde} disabled={!s.canEdit} onChange={(e) => z('volgorde')(e.target.value)}>

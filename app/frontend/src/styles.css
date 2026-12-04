@@ -930,6 +930,16 @@ td { border-bottom-color: #e8eff4 }
 .tv-modi button.on { background: linear-gradient(135deg, #10b6f2, var(--hd)); color: #fff; border-color: transparent; box-shadow: 0 2px 8px rgba(27, 126, 169, .3) }
 .tv-invoer-opties { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px }
 .tv-invoer-opties select, .tv-invoer-opties input { padding: 5px 8px }
+/* tijd boeken als onderdeel van een actie (v2.103.6) */
+.tijd-erbij { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border: 1px solid #d7e3ec; border-radius: 14px; background: #f8fbfd; color: var(--navy); font-size: 12.5px }
+.tijd-erbij > svg { color: var(--hd) }
+.tijd-erbij-l { font-weight: 700; margin-right: 2px }
+.tijd-erbij button { border: 1px solid transparent; background: transparent; color: var(--navy); border-radius: 99px; padding: 3px 9px; font-size: 12.5px; font-weight: 700; cursor: pointer }
+.tijd-erbij button:hover { background: var(--acl) }
+.tijd-erbij button.on { background: var(--hd); color: #fff }
+.tijd-erbij input { width: 58px; padding: 3px 6px !important; border-radius: 99px; font-size: 12.5px }
+.tijd-erbij-h { color: var(--mu); font-size: 11.5px; padding: 0 6px 0 2px }
+.foot .tijd-erbij, .tijd-erbij.los { margin: 10px 0 0 }
 .tv-meer { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #d7e3ec; display: grid; gap: 8px }
 .tv-groep-k { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap }
 .tv-groep-k > .tv-groep-kop { flex: 0 0 150px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--mu); padding-top: 6px }

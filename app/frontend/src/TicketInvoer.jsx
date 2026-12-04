@@ -11,6 +11,9 @@ import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
+import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
+
+const MET_TIJD = ['notitie', 'klant', 'todo', 'call', 'oplossing'];   // acties waar de tijd meteen bij geboekt kan worden
 
 const MODI = [['notitie', 'Notitie', StickyNote], ['tijd', 'Tijd boeken', Clock], ['klant', 'Klant informeren', Mail], ['todo', 'To-do / terugbellen', ListTodo],
   ['call', 'Service call', CalendarPlus], ['oplossing', 'Oplossing vastleggen', BookOpen], ['afronden', 'Afronden', CheckCircle2]];
@@ -54,9 +57,11 @@ export function Invoer({ d, t, klaar, acties }) {
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
   const kan = !bezig && !leeg && (modus !== 'klant' || t.contactId) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
     && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0) && !(wijzigingNodig && !wijzigingOk(x.wijz));
+  const tmin = MET_TIJD.includes(modus) ? (x.tmin ?? standaardTijd(t, d.session)) : 0;
   const verstuur = async () => {
     setBezig(true);
     let r = null;
+    let geboekt = '';
     const tk = tekst.trim();
     try {
       if (modus === 'notitie') r = await act('sd.notitie', { id: t.id, ticketNumber: t.number, title: (x.titel || '').trim() || 'Notitie', text: tk }, { msg: 'Notitie toevoegen...' });
@@ -81,14 +86,24 @@ export function Invoer({ d, t, klaar, acties }) {
         if (r && !r.failed) klokGeboekt('ticket', t.id);
         if (r && r.failed) { toast(r.results.filter((y) => !y.ok).map((y) => y.error).join('; ').slice(0, 300), 'e'); r = null; } else if (r) toast(`${t.number} afgerond.`, 'g');
       }
+      if (r && tmin > 0) {   // tijd hoort bij de actie: meteen boeken, met de actie als omschrijving
+        const wie = (opties.todo?.resources || []).find((p) => String(p.id) === String(x.for))?.name || 'collega';
+        const oms = { notitie: `${(x.titel || '').trim() && x.titel.trim() !== 'Notitie' ? `${x.titel.trim()}: ` : ''}${tk}`, klant: `Klant geïnformeerd: ${tk}`,
+          todo: `To-do voor ${wie}: ${tk}`, call: `Service call ingepland (${x.datum} ${x.van}-${x.tot}): ${tk}`,
+          oplossing: `Oplossing vastgelegd in IT Glue: ${(x.titel || t.title).trim()}` }[modus];
+        geboekt = await boekErbij(t, tmin, oms, d.session);
+        if (geboekt === null) { toast('De actie is gelukt, maar de tijd is niet geboekt. Boek hem via Tijd boeken.', 'e'); geboekt = ''; }
+      }
     } finally { setBezig(false); }
     if (!r) return;
-    if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus], 'g');
+    if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus] + geboekt, 'g');
+    else if (modus === 'oplossing' && geboekt) toast(geboekt.trim(), 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false, wijz: null }));
+    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false, wijz: null, tmin: undefined }));
     klaar();
   };
-  const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus];
+  const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus]
+    + (tmin > 0 ? ` + ${tmin} min` : '');
   return (
     <Card title="Wat wil je doen?" icon={CheckCircle2}>
       <div className="tv-modi">{MODI.map(([k, l, I]) => <button key={k} type="button" className={modus === k ? 'on' : ''} onClick={() => kies(k)}><I size={14} />{l}</button>)}</div>
@@ -132,6 +147,7 @@ export function Invoer({ d, t, klaar, acties }) {
           <Btn s onClick={() => serviceCall(t).then(klaar)} title="Bestaande service calls van dit ticket bekijken of verplaatsen">Alle service calls</Btn>
         </>)}
         {modus === 'oplossing' && <input value={x.trefwoorden || ''} onChange={(e) => zet('trefwoorden', e.target.value)} placeholder="Trefwoorden (optioneel)" style={{ width: 220 }} />}
+        {MET_TIJD.includes(modus) && <TijdErbij t={t} value={tmin} onChange={(v) => zet('tmin', v)} label="Tijd" />}
         <span style={{ marginLeft: 'auto' }} />
         <Btn v="p" icon={modus === 'klant' ? Send : modus === 'oplossing' ? Lightbulb : CheckCircle2} disabled={!kan} onClick={verstuur}>{bezig ? 'Bezig...' : knop}</Btn>
       </div>

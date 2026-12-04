@@ -15,10 +15,12 @@ RAND = (205, 215, 225)
 
 
 # ---------------------------------------------------------------- PDF
-ANKER = ('jdteken1justdata', 'jdteken2klant')   # onzichtbare ankers (wit, 1 pt) boven de handtekeninglijn: Signify plaatst daar het veld
+ANKER = ('jdteken1justdata', 'jdteken2klant')
+PARAAF = {'justdata': 'jdparaaf1justdata', 'klant': 'jdparaaf2klant'}   # onzichtbare ankers in de parafeervakjes onderaan elke pagina (Signify, v2.103.6)   # onzichtbare ankers (wit, 1 pt) boven de handtekeninglijn: Signify plaatst daar het veld
 
 
-def maak_pdf(doc: dict, j: dict, anker: bool = False) -> bytes:
+def maak_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()) -> bytes:
+    """paraaf = wie op elke pagina parafeert ('justdata', 'klant'): vakjes rechtsonder met een onzichtbaar anker voor Signify."""
     from fpdf import FPDF
     from fpdf.fonts import FontFace
 
@@ -37,6 +39,20 @@ def maak_pdf(doc: dict, j: dict, anker: bool = False) -> bytes:
             self.set_y(20)
 
         def footer(self):
+            if paraaf:   # parafeervakjes rechtsonder, boven de voetregel
+                bw, bh, y0 = 32, 12, self.h - 31
+                for i, wie in enumerate(reversed(paraaf)):
+                    x0 = 190 - bw - i * (bw + 4)
+                    self.set_draw_color(*RAND)
+                    self.rect(x0, y0, bw, bh)
+                    self.set_font('Lato', '', 1)
+                    self.set_text_color(255, 255, 255)
+                    self.set_xy(x0 + 1, y0 + 1)
+                    self.cell(20, 1, PARAAF[wie])
+                    self.set_font('Lato', '', 7)
+                    self.set_text_color(*GRIJS)
+                    self.set_xy(x0, y0 + bh + 0.5)
+                    self.cell(bw, 3.5, 'Paraaf ' + ('Justdata' if wie == 'justdata' else 'klant'), align='C')
             self.set_y(-13)
             self.set_font('Lato', '', 8)
             self.set_text_color(*GRIJS)
@@ -44,7 +60,7 @@ def maak_pdf(doc: dict, j: dict, anker: bool = False) -> bytes:
             self.cell(85, 6, f'Pagina {self.page_no()} van {{nb}}', align='R')
 
     p = Pdf(format='A4')
-    p.set_auto_page_break(True, margin=18)
+    p.set_auto_page_break(True, margin=36 if paraaf else 18)
     p.set_margins(20, 20, 20)
     for stijl, bestand in (('', 'Regular'), ('B', 'Bold'), ('I', 'Regular'), ('BI', 'Bold')):
         p.add_font('Lato', stijl, str(MAP / f'Lato-{bestand}.ttf'))

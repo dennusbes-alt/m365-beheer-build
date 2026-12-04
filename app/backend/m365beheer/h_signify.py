@@ -47,6 +47,7 @@ SLEUTEL, INST, DOCS = 'signify', 'signify-instellingen', 'signify-documenten'
 STANDAARD = {
     'justdataMail': '',          # e-mailadres van de ondertekenaar van Justdata (naam: contractdocumenten > gegevens van Justdata)
     'justdataTekent': True,      # Justdata tekent ook digitaal
+    'paraaf': True,              # elke pagina parafeert iedere ondertekenaar (vakjes rechtsonder)
     'volgorde': 'klant',         # 'klant' = eerst de klant, dan Justdata; 'justdata' = eerst Justdata; 'tegelijk'
     'herinnering': 'EVERY2DAYS', # EVERYDAY, EVERY2DAYS, EVERYWEEK, NEVER
     'herinneringMax': 5,
@@ -64,6 +65,7 @@ ONTV_NL = {'PENDING': 'nog niet aan de beurt', 'PENDING_ON_USER': 'moet nog teke
            'NO_ACTION_REQUIRED': 'geen actie nodig', 'NO_ACTION_REQUIRED_INTERRUPTED': 'gestopt'}
 LOPEND = ('DRAFT', 'SHARED')
 VELD = {'width': 200, 'height': 60}   # handtekeningveld (maten zoals in de voorbeelden van Signify)
+PARAAF_VELD = {'width': 86, 'height': 32}   # paraaf = klein handtekeningveld (Signify kent geen apart paraaftype), op elk anker (ALL)
 ELKE = 180
 OPENEN = True          # testmodus: geen Verkenner openen
 _S = requests.Session()
@@ -275,22 +277,27 @@ def sa_sign_instellingen(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- versturen
-def _ontvangers(klant: dict, justdata: dict | None, kopie: list[str], n_bestanden: int, volgorde: str, met_velden: bool) -> list[dict]:
-    from .h_contractdocs_pdf import ANKER
+def _ontvangers(klant: dict, justdata: dict | None, kopie: list[str], n_bestanden: int, volgorde: str, met_velden, paraaf: bool = False) -> list[dict]:
+    """met_velden: True = handtekening (en paraaf als `paraaf`), 'teken' = alleen handtekening, False = geen velden."""
+    from .h_contractdocs_pdf import ANKER, PARAAF
 
-    def velden(anker: str) -> list[dict]:
+    def velden(anker: str, wie: str) -> list[dict]:
         if not met_velden:
             return []
-        return [{'fileNumber': i + 1, 'type': 'SIGNATURE', 'required': True, 'autoPlacementText': anker, 'autoPlacementAlignment': 'LEFT_TOP',
-                 'autoPlacementMatch': 'LAST', **VELD} for i in range(n_bestanden)]
+        uit = [{'fileNumber': i + 1, 'type': 'SIGNATURE', 'required': True, 'autoPlacementText': anker, 'autoPlacementAlignment': 'LEFT_TOP',
+                'autoPlacementMatch': 'LAST', **VELD} for i in range(n_bestanden)]
+        if paraaf and met_velden is True:
+            uit += [{'fileNumber': i + 1, 'type': 'SIGNATURE', 'required': True, 'autoPlacementText': PARAAF[wie], 'autoPlacementAlignment': 'LEFT_TOP',
+                     'autoPlacementMatch': 'ALL', **PARAAF_VELD} for i in range(n_bestanden)]
+        return uit
     k = {'name': klant['name'], 'email': klant['email'], 'role': 'SIGNER', 'recipientContactType': 'EMAIL', 'possibleSignatureTypes': ['BASIC'],
-         'recipientCode': 'klant', 'fields': velden(ANKER[1])}
+         'recipientCode': 'klant', 'fields': velden(ANKER[1], 'klant')}
     if klant.get('mobile'):
         k['mobileNumber'] = klant['mobile']
     rij = [k]
     if justdata:
         jd = {'name': justdata['name'], 'email': justdata['email'], 'role': 'SIGNER', 'recipientContactType': 'EMAIL', 'possibleSignatureTypes': ['BASIC'],
-              'recipientCode': 'justdata', 'fields': velden(ANKER[0])}
+              'recipientCode': 'justdata', 'fields': velden(ANKER[0], 'justdata')}
         rij = [jd, k] if volgorde == 'justdata' else [k, jd]
     rij += [{'name': m, 'email': m, 'role': 'RECEIVE_SIGNED_COPY', 'recipientContactType': 'EMAIL', 'recipientCode': f'kopie{i + 1}'} for i, m in enumerate(kopie)]
     if volgorde != 'tegelijk':
@@ -311,8 +318,9 @@ def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tu
         extra['expirationDate'] = (datetime.now(timezone.utc) + timedelta(days=int(inst['verloopDagen']))).strftime('%Y-%m-%dT%H:%M:%S.000Z')
     if inst.get('taal'):
         extra['workflowLanguage'] = inst['taal']
-    pogingen = [('alles', True, extra), ('zonder extra details', True, {'messageForRecipients': extra['messageForRecipients']}),
-                ('zonder automatische handtekeningvelden', False, {'messageForRecipients': extra['messageForRecipients']})]
+    kaal = {'messageForRecipients': extra['messageForRecipients']}
+    pogingen = [('alles', True, extra), ('zonder extra details', True, kaal), ('zonder paraaf', 'teken', kaal),
+                ('zonder automatische handtekeningvelden', False, kaal)]
     opmerkingen, laatste = [], None
     for naam, velden, details in pogingen:
         body = {'documentId': did, 'workflowType': 'PARALLEL' if inst.get('volgorde') == 'tegelijk' else 'SERIAL', 'recipients': ontv_fn(velden),
@@ -322,7 +330,8 @@ def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tu
             if naam != 'alles':
                 log.info('Signify: details gelukt %s (eerder: %s)', naam, laatste)
                 opmerkingen.append('De handtekeningvelden konden niet automatisch worden geplaatst; de ondertekenaar plaatst de handtekening zelf.'
-                                   if not velden else 'Herinneringen/vervaldatum/taal zijn niet overgenomen door Signify (standaard van het account).')
+                                   if not velden else 'Signify nam de parafen per pagina niet over; alleen de handtekening staat klaar.' if velden == 'teken'
+                                   else 'Herinneringen/vervaldatum/taal zijn niet overgenomen door Signify (standaard van het account).')
             return r, opmerkingen
         except ApiFout as e:
             laatste = str(e)
@@ -372,10 +381,11 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
     klantnaam = k.get('naam') or b.get('company') or f'klant {cid}'
     bestanden, namen = [], []
     stempel = date.today().isoformat()
+    paraaf = (('justdata', 'klant') if justdata else ('klant',)) if inst.get('paraaf', True) else ()
     for i, key in enumerate(docs):
         doc = DOCUMENTEN[key][1](k, jj)
         naam = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {stempel}")
-        bestanden.append({'fileNumber': i + 1, 'fileName': f'{naam}.pdf', 'extension': 'pdf', 'fileBase64': base64.b64encode(maak_pdf(doc, jj, anker=True)).decode()})
+        bestanden.append({'fileNumber': i + 1, 'fileName': f'{naam}.pdf', 'extension': 'pdf', 'fileBase64': base64.b64encode(maak_pdf(doc, jj, anker=True, paraaf=paraaf)).decode()})
         namen.append(DOCUMENTEN[key][0])
     titel = (f"{namen[0]} - {k.get('kort') or klantnaam}" if len(docs) == 1 else f"Contractdocumenten {k.get('kort') or klantnaam}")[:300]
     nieuw = _req('create-document-with-multiple', {'documentName': titel, 'files': bestanden})
@@ -389,7 +399,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
     _bijwerken(did, lambda _: rec)   # eerst vastleggen: ook als delen mislukt staat het concept hier (verwijderen kan)
     opmerkingen = []
     try:
-        r, opmerkingen = _details(did, lambda velden: _ontvangers(klant, justdata, kopie, len(bestanden), inst.get('volgorde') or 'klant', velden),
+        r, opmerkingen = _details(did, lambda velden: _ontvangers(klant, justdata, kopie, len(bestanden), inst.get('volgorde') or 'klant', velden, bool(paraaf)),
                                   inst, bericht, klantnaam)
         status = r.get('documentStatus') or 'SHARED'
         if status == 'DRAFT':   # niet automatisch gedeeld: alsnog delen
