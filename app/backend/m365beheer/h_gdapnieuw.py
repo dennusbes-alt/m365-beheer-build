@@ -56,7 +56,31 @@ ROLLEN = {
     '11451d60-acb2-45eb-a7d6-43d0f0125c13': 'Windows 365 Administrator',
     '5d6b6bb7-de71-4623-b4af-96380a352509': 'Security Reader',
     '644ef478-e28f-4e28-b9dc-3fdde9aa0b1f': 'Printer Administrator',   # v2.89: Universal Print
+    # v2.104.10: wachtwoord/MFA van beheerders resetten (Microsoft: nodig voor de eerste GDAP-relatie); blokkeert verlengen niet
+    '7be44c8a-adaf-4e2a-84d6-ab2649e08a13': 'Privileged Authentication Administrator',
 }
+
+
+def wacht_op_goedkeuring(p: Graph, rid: str, req_id: str | None = None, max_sec: int = 90) -> tuple[str, str]:
+    """Wacht tot Microsoft de relatie na lockForApproval echt op 'approvalPending' heeft gezet. Geeft (status relatie,
+    status van het klaarzet-verzoek). Een mislukt verzoek ('failed') stopt direct."""
+    begin = time.time()
+    status = rstatus = ''
+    while True:
+        try:
+            status = p.get(f'{REL}/{rid}').get('status') or ''
+        except ApiFout as e:
+            log.info('GDAP-relatie %s lezen: %s', rid, str(e)[:200])
+        if req_id:
+            try:
+                rstatus = p.get(f'{REL}/{rid}/requests/{req_id}').get('status') or ''
+            except ApiFout:
+                pass
+        if status in ('approvalPending', 'active', 'activating') or rstatus == 'failed' or time.time() - begin > max_sec:
+            if status != 'approvalPending':
+                log.warning('GDAP-relatie %s na klaarzetten: status %s, verzoek %s', rid, status, rstatus)
+            return status, rstatus
+        time.sleep(3)
 
 
 def _partner(c: Ctx) -> Graph:
@@ -195,16 +219,24 @@ def gdap_nieuw(c: Ctx, b: dict) -> dict:
     if n == 0:
         raise ApiFout('Microsoft heeft de nieuwe GDAP-relatie zonder rollen vastgelegd. Deze link NIET versturen; probeer het opnieuw '
                       '(in het logboek staat wat Microsoft teruggaf).')
+    req = {}
     for poging in range(5):   # de relatie moet eerst 'created' zijn voordat hij klaargezet kan worden
         try:
-            p.post(f'{REL}/{rid}/requests', {'action': 'lockForApproval'})
+            req = p.post(f'{REL}/{rid}/requests', {'action': 'lockForApproval'}) or {}
             break
         except ApiFout as e:
             if poging == 4:
                 raise ApiFout(f'Relatie aangemaakt, maar niet klaargezet voor goedkeuring: {e}') from e
             time.sleep(2)
+    # v2.104.10: klaarzetten gaat bij Microsoft op de achtergrond. Een link naar een relatie die nog 'created' is (of waarvan het
+    # klaarzetten mislukte) geeft de klant 'invalid id'. Daarom pas een link geven als de relatie echt op goedkeuring wacht.
+    status, rstatus = wacht_op_goedkeuring(p, rid, req.get('id'))
+    if status != 'approvalPending':
+        raise ApiFout(f"Microsoft heeft de relatie niet klaargezet voor goedkeuring (status relatie: {status or 'onbekend'}, "
+                      f"klaarzetten: {rstatus or 'onbekend'}). Deze link zou 'invalid id' geven; probeer het over een paar minuten opnieuw.")
     _CACHE.clear()
     link = goedkeuringslink(rid)
+    log.info('GDAP-goedkeuringslink klaar: relatie %s (%s), status %s, klaarzetten %s', rid, body['displayName'], status, rstatus)
     c.L(f"Nieuwe {'tijdelijke ' if tijdelijk else ''}GDAP-relatie voor {naam} aangemaakt ({n} rollen, "
         f"{'90 dagen, niet verlengd' if tijdelijk else '730 dagen, automatisch verlengd'}); goedkeuringslink klaar.")
     return {'id': rid, 'link': link, 'name': body['displayName'], 'soort': 'tijdelijk' if tijdelijk else 'definitief', 'days': 90 if tijdelijk else 730,
@@ -356,7 +388,7 @@ def gdap_opnieuw(c: Ctx, b: dict) -> dict:
     '0 rollen', link 'could not be accepted'). Beeindigt de actieve relaties die de app maakte (naam begint met 'Justdata';
     Lighthouse en andere blijven) en geeft EEN link om opnieuw goed te keuren. Staat er al een relatie op goedkeuring, dan die
     link (een partner kan een wachtende relatie niet intrekken; meerdere wachtende relaties kunnen elkaar in de weg zitten),
-    tenzij {nieuw: true}. {soort: 'tijdelijk'|'definitief'} voor een nieuwe relatie."""
+    alleen met {hergebruik: true}; sinds v2.104.10 standaard altijd een verse relatie. {soort: 'tijdelijk'|'definitief'} voor een nieuwe relatie."""
     if not is_directie(c.staat):
         raise ApiFout('Opnieuw beginnen met een GDAP-relatie doet de directie.')
     from .gdap import GEWEIGERD, relaties_van
@@ -374,7 +406,8 @@ def gdap_opnieuw(c: Ctx, b: dict) -> dict:
                 log.warning('GDAP-relatie %s beeindigen: %s', r.get('displayName'), str(e)[:300])
                 raise ApiFout(f"De relatie '{r.get('displayName')}' kon niet worden beeindigd: {e}") from e
     wacht = sorted([r for r in rels if r.get('status') == 'approvalPending'], key=lambda r: str(r.get('createdDateTime') or ''))
-    if wacht and not b.get('nieuw'):
+    # v2.104.10: standaard altijd een verse relatie. Een oude wachtende link gaf bij de klant 'invalid id'.
+    if wacht and b.get('hergebruik'):
         r = wacht[-1]
         uit = {'link': goedkeuringslink(r['id']), 'name': r.get('displayName') or '', 'reused': True,
                'roles': len((r.get('accessDetails') or {}).get('unifiedRoles') or []), 'end': str(r.get('duration') or '')}

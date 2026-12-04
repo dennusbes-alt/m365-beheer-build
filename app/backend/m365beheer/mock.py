@@ -4307,5 +4307,5 @@ def _gdap_herstel(c, b):
 API['gdap.check'] = _gdap_check
 API['gdap.herstel'] = _gdap_herstel
 API['gdap.opnieuw'] = lambda c, b: {'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-wacht',
-                                    'name': 'Justdata tijdelijk Testklant 202612042142', 'reused': not b.get('nieuw'), 'roles': 25, 'end': '',
+                                    'name': 'Justdata tijdelijk Testklant 202612042142', 'reused': bool(b.get('hergebruik')), 'roles': 25, 'end': '',
                                     'terminated': ['Justdata tijdelijk Testklant 202612042056'], 'waiting': 1}
