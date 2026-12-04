@@ -79,6 +79,24 @@ def _is_mon(queue) -> bool:
     return _is_monitoring(queue)
 
 
+_ROLLEN: dict = {'t': 0.0, 'n': {}}
+
+
+def _rolnamen(at, ids: set) -> dict:
+    """Namen van Autotask-rollen, 6 uur onthouden: alleen onbekende rollen worden opgevraagd (snelheid L1/L2, v2.104.4)."""
+    import time
+    from .h_management import _in
+    if time.time() - _ROLLEN['t'] > 6 * 3600:
+        _ROLLEN.update(t=time.time(), n={})
+    nieuw = {i for i in ids if i and i not in _ROLLEN['n']}
+    if nieuw:
+        for x in _in(at, 'Roles', nieuw, ['id', 'name']):
+            _ROLLEN['n'][x['id']] = (x.get('name') or '').strip()
+        for i in nieuw:
+            _ROLLEN['n'].setdefault(i, '')
+    return dict(_ROLLEN['n'])
+
+
 def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     """Open tickets (status niet afgerond) met namen erbij."""
     from . import h_autotask as A
@@ -92,7 +110,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
         f_b = ex.submit(_in, at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])
         f_m = ex.submit(_in, at, 'Resources', {t.get('assignedResourceID') for t in r}, ['id', 'firstName', 'lastName'])
         f_c = ex.submit(_in, at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName', 'emailAddress'])
-        f_r = ex.submit(_in, at, 'Roles', {t.get('assignedResourceRoleID') for t in r}, ['id', 'name'])   # v2.104.3: filteren per rol (gedeelde servicedesk-resource)
+        f_r = ex.submit(_rolnamen, at, {t.get('assignedResourceRoleID') for t in r})   # v2.104.3: filteren per rol (gedeelde servicedesk-resource)
         bedrijven = {x['id']: x.get('companyName') or '' for x in f_b.result()}
         mensen = {m['id']: f"{m.get('firstName') or ''} {m.get('lastName') or ''}".strip() for m in f_m.result()}
         try:
@@ -101,7 +119,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
             log.info('Contactpersonen bij tickets: %s', str(e)[:120])
             contacten = {}
         try:
-            rolnamen = {x['id']: (x.get('name') or '').strip() for x in f_r.result()}
+            rolnamen = f_r.result()
         except ApiFout:
             rolnamen = {}
     try:   # resources met een servicedeskrol per collega: behandelaar = 'Resource (rol)' en per rol te filteren

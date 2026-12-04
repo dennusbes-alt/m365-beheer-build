@@ -42,7 +42,7 @@ export default function Servicedesk() {
   const [o, setO] = useState(null);
   const [tab, setTabState] = useState(() => startTab('servicedesk', lees('sd.tab', '')));
   const setTab = (t) => { setTabState(t); try { localStorage.setItem('sd.tab', t); } catch { /* geen opslag */ } };
-  const laad = () => api('sd.opties', {}, { quiet: true }).then(setO).catch((e) => setO({ error: e.message, configured: false }));
+  const laad = () => leesDirect('sd.opties', {}, setO).catch((e) => setO((x) => x || { error: e.message, configured: false }));   // bekend antwoord direct, vers erachteraan
   useEffect(() => { laad(); }, []);
   const [tg, setTg] = useState(false);   // tabblad Tijd goedkeuren: voor goedkeurders en de directie (inrichten)
   useEffect(() => { api('tg.lijst', {}, { quiet: true }).then((r) => setTg(!!(r.isApprover || r.canSetup) && (r.waiting?.length || 0))).catch(() => {}); }, []);

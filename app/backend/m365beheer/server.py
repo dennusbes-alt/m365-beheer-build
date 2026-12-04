@@ -60,13 +60,15 @@ LEES = SNEL | {'toegang.status', 'rmm.weg.open', 'rmm.weg.stand', 'info', 'activ
 # het als actueel; tot een half uur oud gaat het meteen terug met stale=True en wordt het op de achtergrond ververst (de interface haalt dat
 # zelf op met _vers). Na een wijziging in hetzelfde onderdeel wordt altijd vers opgehaald: je ziet nooit je eigen wijziging niet.
 VERS_S, OUD_S = 12, 1800
-DIRECT = {'sd.queue', 'sd.mijn', 'sd.ticket.detail', 'sd.ticket.open', 'sd.tweede', 'sd.statussen', 'sd.snel', 'sd.todo.lijst', 'sd.changes', 'pr.overzicht', 'pr.project', 'pr.templates',
+DIRECT = {'sd.opties', 'sd.queue', 'sd.mijn', 'sd.ticket.detail', 'sd.ticket.open', 'sd.tweede', 'sd.statussen', 'sd.snel', 'sd.todo.lijst', 'sd.changes', 'pr.overzicht', 'pr.project', 'pr.templates',
           'pr.template.lijst', 'ts.bronnen', 'ts.periode', 'sa.overzicht', 'bd.detail', 'bd.contract', 'bd.lijst', 'omg.lijst', 'rmm.siteapparaten', 'rmm.apparaten', 'sc.opties', 'lic.lijst',
           'kd.lijst', 'vr.overzicht', 'sd.todo.opties', 'sa.contract.opties', 'px.keuze'}
 # wijziging met dit voorvoegsel -> onderdelen waarvan het onthouden antwoord niet meer geldt
 RAAKT = {'sd.': ('sd.', 'bd.detail'), 'at.': ('sd.', 'bd.detail'), 'lic.': ('sd.', 'lic.', 'bd.'), 'vr.': ('vr.', 'sd.', 'sa.contract'), 'sc.': ('sd.', 'sc.'), 'lijst.': ('sd.',), 'pr.': ('pr.', 'sa.', 'ts.'),
          'ts.': ('ts.', 'pr.', 'sd.'), 'bd.': ('bd.', 'sa.', 'sd.'), 'sa.': ('sa.', 'bd.', 'pr.'), 'ks.': ('bd.', 'sa.'), 'px.': ('bd.', 'sa.', 'px.'), 'rmm.verplaatsen': ('rmm.', 'sd.', 'omg.'), 'rmm.opruimen': ('rmm.', 'sd.', 'omg.'), 'rmm.ticket': ('sd.',), 'rmm.sessie.boek': ('sd.',), 'omg.': ('omg.', 'sd.', 'rmm.'),
          'kd.': ('kd.',), 'ig.': ('sd.mijn',), 'mail.': ('sd.',), 'fa.': ('sd.', 'ts.'), 'bk.': ('sd.',), 'tg.': ('tg.', 'ts.', 'sd.', 'fa.'), 'tel.': ('tel.', 'lic.'), 'mg.lic.': ('bd.', 'lic.', 'px.')}
+# deze blijven geldig na wijzigingen (rol, koppelingen en klantenlijst veranderen niet door een ticketactie)
+BLIJFT = {'sd.opties'}
 _LEESACHTIG = re.compile(r'(\.|^)(lijst|overzicht|status|statussen|opties|detail|zoek|melding|stand|info|keuze|catalogus|contacten|tickets|taken|bedrijven|niveau|sessie|job|klant|diensten|prijzen|contact|notities|'
                          r'open|snel|queue|mijn|kpi|tweede|medewerkers|apparaat|apparaten|siteapparaten|telling|adusers|m365|tenant|bronnen|periode|projecten|project|templates|advies|tarieven|componenten\.lijst)$')
 
@@ -162,7 +164,7 @@ class App:
         nu = time.time()
         with self._snel_lock:
             item = self._direct.get(k)
-            geldig = item and item.get('res') and item['t'] > max([t for d, t in self._gewijzigd.items() if naam.startswith(d)], default=0)
+            geldig = item and item.get('res') and (naam in BLIJFT or item['t'] > max([t for d, t in self._gewijzigd.items() if naam.startswith(d)], default=0))
             fut = item.get('fut') if item else None
             if geldig and not vers and not wacht and nu - item['t'] < VERS_S:
                 return item['res']

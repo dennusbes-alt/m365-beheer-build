@@ -36,7 +36,11 @@ const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc,
 const ServicedeskIcon = Headset;
 const Mark = lazy(() => import('./Mark.jsx'));   // AI companion (v2.100), pas geladen na het inloggen
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
-  const doe = () => { Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf(); };
+  const doe = () => {
+    Object.values(START_IMPORTS).forEach((f) => f()); vensterVooraf();
+    // Servicedesk en de eigen queue alvast ophalen: openen is dan direct (de server onthoudt het antwoord)
+    api('sd.opties', {}, { quiet: true, achter: true }).then((o) => { if (o?.rol?.ingericht) api('sd.queue', { level: o.rol.niveau === 'l2' ? 'l2' : 'l1' }, { quiet: true, achter: true }).catch(() => {}); }).catch(() => {});
+  };
   if (window.requestIdleCallback) window.requestIdleCallback(doe, { timeout: 4000 }); else setTimeout(doe, 2500);
 };
 
