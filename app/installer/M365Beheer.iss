@@ -17,22 +17,24 @@
 ; /DTest: aparte testinstallatie (eigen naam, map en vermelding), raakt een echte installatie niet
 #ifdef Test
   #define Naam "Microsoft 365 beheer TEST"
+  #define Weergave "Justdata Beheer App TEST"
   #define AppSleutel "JustdataM365BeheerTest"
 #else
   #define Naam "Microsoft 365 beheer"
+  #define Weergave "Justdata Beheer App"
   #define AppSleutel "JustdataM365Beheer"
 #endif
 
 [Setup]
 AppId={#AppSleutel}
-AppName={#Naam}
+AppName={#Weergave}
 AppVersion={#Versie}
-AppVerName={#Naam} {#Versie}
+AppVerName={#Weergave} {#Versie}
 AppPublisher=Justdata BV
 AppPublisherURL=https://m365admin.justsecure.nl/download/
 VersionInfoVersion={#Versie}
 VersionInfoCompany=Justdata BV
-VersionInfoDescription={#Naam} installatie
+VersionInfoDescription={#Weergave} installatie
 DefaultDirName={localappdata}\Programs\Justdata\{#Naam}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -44,7 +46,7 @@ MinVersion=10.0
 OutputBaseFilename=Microsoft-365-beheer-{#Versie}-Setup
 SetupIconFile=..\assets\icoon.ico
 UninstallDisplayIcon={app}\{#Exe}
-UninstallDisplayName={#Naam}
+UninstallDisplayName={#Weergave}
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -70,8 +72,8 @@ Type: files; Name: "{localappdata}\Programs\Justdata\M365Beheer-verwijderen.ps1"
 Source: "{#Bron}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\{#Naam}"; Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Comment: "{#Naam} (Justdata)"
-Name: "{userdesktop}\{#Naam}"; Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Comment: "{#Naam} (Justdata)"; Tasks: bureaublad
+Name: "{userprograms}\{#Weergave}"; Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Comment: "{#Weergave} (Justdata)"
+Name: "{userdesktop}\{#Weergave}"; Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Comment: "{#Weergave} (Justdata)"; Tasks: bureaublad
 
 #ifndef Test
 [Registry]
@@ -80,10 +82,15 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\Justdat
 #endif
 
 [Run]
-Filename: "{app}\{#Exe}"; Description: "{#Naam} nu starten"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Exe}"; Description: "{#Weergave} nu starten"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ""{#Exe}"""; Flags: runhidden; RunOnceId: "AppSluiten"
+
+[InstallDelete]
+; Snelkoppelingen met de oude naam (v2.104.9: de app heet Justdata Beheer App)
+Type: files; Name: "{userprograms}\{#Naam}.lnk"
+Type: files; Name: "{userdesktop}\{#Naam}.lnk"
 
 [UninstallDelete]
 ; Ook bestanden die de updater later heeft neergezet

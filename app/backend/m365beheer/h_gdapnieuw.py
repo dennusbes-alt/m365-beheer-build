@@ -310,19 +310,78 @@ def gdap_check(c: Ctx, b: dict) -> dict:
 def gdap_herstel(c: Ctx, b: dict) -> dict:
     """Ontbrekende rollen aan AdminAgents toewijzen (alle rollen van de relatie behalve Global Administrator), tokens vernieuwen
     (nieuwe rollen staan pas in een nieuw token), app-koppeling aanvullen en Exchange opnieuw verbinden."""
-    from .gdap import GdapInfo, toegang_regelen
+    from .gdap import GdapInfo, GdapMelding, toegang_regelen
     t = c.t
     a = c.staat.auth
-    nieuw = toegang_regelen(GdapInfo(_partner(c)), t.id, t.voortgang, max_sec=300)
-    a.vergeet(t.id)
+    # v2.104.9: voortgang zichtbaar in het venster (tenant.progress); dit kan enkele minuten duren
+    v = c.staat.voortgang[t.id] = {'tekst': 'GDAP-relaties en toewijzingen nakijken...', 'begin': time.time()}
+
+    def meld(x: str) -> None:
+        v['tekst'] = x
+    fout = ''
+    nieuw = False
     try:
-        t.rechten_nu(90)
-    except Exception as e:  # noqa: BLE001
-        log.info('Rechten aanvullen na GDAP-herstel: %s', str(e)[:200])
-    with t.lock:
-        t._exo_herstel_t, t._exo_herstel_n = 0, 0
-    t.exo_herstellen(wacht=True)
-    c.L(f"GDAP-toegang bij {t.naam} {'aangevuld' if nieuw else 'gecontroleerd'}; tokens vernieuwd.")
-    r = _check(c)
+        try:
+            nieuw = toegang_regelen(GdapInfo(_partner(c)), t.id, meld, max_sec=300)
+        except GdapMelding as e:
+            fout = str(e)
+            log.warning('Toegang herstellen bij %s: %s', t.naam, fout)
+        meld('Tokens vernieuwen (nieuwe rollen staan pas in een nieuw token)...')
+        a.vergeet(t.id)
+        try:
+            meld('App-koppeling controleren en aanvullen...')
+            t.rechten_nu(90)
+        except Exception as e:  # noqa: BLE001
+            log.info('Rechten aanvullen na GDAP-herstel: %s', str(e)[:200])
+        meld('Exchange Online opnieuw verbinden...')
+        with t.lock:
+            t._exo_herstel_t, t._exo_herstel_n = 0, 0
+        t.exo_herstellen(wacht=True)
+        meld('Opnieuw controleren...')
+        c.L(f"GDAP-toegang bij {t.naam} {'aangevuld' if nieuw else 'gecontroleerd'}; tokens vernieuwd.")
+        r = _check(c)
+    finally:
+        if c.staat.voortgang.get(t.id) is v:
+            c.staat.voortgang.pop(t.id, None)
+    if fout:
+        r['problems'].insert(0, fout)
+        r['ok'] = False
     r['changed'] = nieuw
     return r
+
+
+@api('gdap.opnieuw')
+def gdap_opnieuw(c: Ctx, b: dict) -> dict:
+    """v2.104.9: opnieuw beginnen bij de open klant als de relatie niet werkt (bijv. toewijzing blijft 'pending', klant ziet
+    '0 rollen', link 'could not be accepted'). Beeindigt de actieve relaties die de app maakte (naam begint met 'Justdata';
+    Lighthouse en andere blijven) en geeft EEN link om opnieuw goed te keuren. Staat er al een relatie op goedkeuring, dan die
+    link (een partner kan een wachtende relatie niet intrekken; meerdere wachtende relaties kunnen elkaar in de weg zitten),
+    tenzij {nieuw: true}. {soort: 'tijdelijk'|'definitief'} voor een nieuwe relatie."""
+    if not is_directie(c.staat):
+        raise ApiFout('Opnieuw beginnen met een GDAP-relatie doet de directie.')
+    from .gdap import GEWEIGERD, relaties_van
+    p = _partner(c)
+    tid = c.t.id
+    rels = relaties_van(p, tid)
+    gestopt = []
+    for r in rels:
+        if r.get('status') == 'active' and str(r.get('displayName') or '').startswith('Justdata'):
+            try:
+                p.post(f"{REL}/{r['id']}/requests", {'action': 'terminate'})
+                gestopt.append(r.get('displayName') or r['id'])
+                GEWEIGERD.pop(r['id'], None)
+            except ApiFout as e:
+                log.warning('GDAP-relatie %s beeindigen: %s', r.get('displayName'), str(e)[:300])
+                raise ApiFout(f"De relatie '{r.get('displayName')}' kon niet worden beeindigd: {e}") from e
+    wacht = sorted([r for r in rels if r.get('status') == 'approvalPending'], key=lambda r: str(r.get('createdDateTime') or ''))
+    if wacht and not b.get('nieuw'):
+        r = wacht[-1]
+        uit = {'link': goedkeuringslink(r['id']), 'name': r.get('displayName') or '', 'reused': True,
+               'roles': len((r.get('accessDetails') or {}).get('unifiedRoles') or []), 'end': str(r.get('duration') or '')}
+    else:
+        n = gdap_nieuw(c, {'name': c.t.naam, 'tenantId': tid, 'soort': b.get('soort') or 'tijdelijk'})
+        uit = {'link': n['link'], 'name': n['name'], 'reused': False, 'roles': n.get('roles'), 'end': f"{n.get('days')} dagen"}
+    _CACHE.clear()
+    c.L(f"GDAP bij {c.t.naam} opnieuw begonnen: {len(gestopt)} relatie(s) beeindigd, goedkeuringslink '{uit['name']}' klaar.")
+    log.info('GDAP opnieuw bij %s: beeindigd %s, link voor %s (%s)', tid, gestopt, uit['name'], 'bestaand' if uit['reused'] else 'nieuw')
+    return {**uit, 'terminated': gestopt, 'waiting': len(wacht)}

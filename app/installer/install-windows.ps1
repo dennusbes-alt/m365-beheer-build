@@ -7,7 +7,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # maakt downloaden in Windows PowerShell vele malen sneller
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
-$Naam      = 'Microsoft 365 beheer'
+$Naam      = 'Microsoft 365 beheer'   # map- en bestandsnaam (blijft, anders breken updates)
+$Weergave  = 'Justdata Beheer App'    # naam in Startmenu, bureaublad en Apps
 $Basis     = if ($env:M365_UPDATE_BASIS) { $env:M365_UPDATE_BASIS } else { 'https://m365admin.justsecure.nl/updates/windows/' }
 $Test      = [bool]$env:M365_INSTALL_TEST   # alleen voor testen: installeert in TEMP, zonder snelkoppelingen en register
 $Programs  = if ($Test) { Join-Path $env:TEMP 'M365BeheerInstallTest' } else { Join-Path $env:LOCALAPPDATA 'Programs\Justdata' }
@@ -20,12 +21,12 @@ function Stap($t) { Write-Host "  $t" -ForegroundColor Cyan }
 function Fout($t) {
     Write-Host ''
     Write-Host "  FOUT: $t" -ForegroundColor Red
-    try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($t, "$Naam installeren", 'OK', 'Error') | Out-Null } catch { }
+    try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($t, "$Weergave installeren", 'OK', 'Error') | Out-Null } catch { }
     exit 1
 }
 
 Write-Host ''
-Write-Host "  $Naam installeren" -ForegroundColor White
+Write-Host "  $Weergave installeren" -ForegroundColor White
 Write-Host '  -----------------------------------------'
 
 # 1. Nieuwste versie opvragen
@@ -76,14 +77,15 @@ if ($Test) { Write-Host "  TEST: geinstalleerd in $Doel (geen snelkoppelingen of
 $sh = New-Object -ComObject WScript.Shell
 foreach ($map in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
     # Eerst weggooien: een bestaande snelkoppeling (bijv. van de oude PowerShell-versie) houdt anders zijn oude argumenten
-    $pad = Join-Path $map "$Naam.lnk"
+    Remove-Item -LiteralPath (Join-Path $map "$Naam.lnk") -Force -ErrorAction SilentlyContinue   # oude naam
+    $pad = Join-Path $map "$Weergave.lnk"
     Remove-Item -LiteralPath $pad -Force -ErrorAction SilentlyContinue
     $l = $sh.CreateShortcut($pad)
     $l.TargetPath = $Exe
     $l.Arguments = ''
     $l.WorkingDirectory = $Doel
     $l.IconLocation = "$Exe,0"
-    $l.Description = "$Naam (Justdata)"
+    $l.Description = "$Weergave (Justdata)"
     $l.Save()
 }
 
@@ -95,14 +97,16 @@ Start-Sleep -Milliseconds 500
 Remove-Item -LiteralPath '$Doel' -Recurse -Force
 Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) '$Naam.lnk') -Force
 Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) '$Naam.lnk') -Force
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) '$Weergave.lnk') -Force
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) '$Weergave.lnk') -Force
 Remove-Item -LiteralPath '$RegPad' -Recurse -Force
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.MessageBox]::Show('$Naam is verwijderd.', '$Naam', 'OK', 'Information') | Out-Null
+[System.Windows.Forms.MessageBox]::Show('$Weergave is verwijderd.', '$Weergave', 'OK', 'Information') | Out-Null
 Remove-Item -LiteralPath `$PSCommandPath -Force
 "@ | Set-Content -LiteralPath $Verwijder -Encoding UTF8
 New-Item -Path $RegPad -Force | Out-Null
 $reg = @{
-    DisplayName = $Naam; DisplayVersion = [string]$m.version; Publisher = 'Justdata BV'; DisplayIcon = "$Exe,0"
+    DisplayName = $Weergave; DisplayVersion = [string]$m.version; Publisher = 'Justdata BV'; DisplayIcon = "$Exe,0"
     InstallLocation = $Doel; NoModify = 1; NoRepair = 1
     UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Verwijder`""
 }

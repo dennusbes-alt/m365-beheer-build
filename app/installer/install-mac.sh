@@ -6,7 +6,8 @@
 # Via curl gedownloade bestanden krijgen geen quarantaine-markering, dus macOS blokkeert de app niet.
 set -uo pipefail
 
-NAAM="Microsoft 365 beheer"
+NAAM="Justdata Beheer App"
+OUDNAAM="Microsoft 365 beheer"   # tot v2.104.8
 SERVER="m365admin.justsecure.nl"
 BASIS="https://$SERVER/updates/mac/"
 MIN_MACOS=11
@@ -82,11 +83,12 @@ NIEUW=$(find "$TMP/uit" -maxdepth 1 -name "*.app" | head -1)
 if [ -w /Applications ]; then DOELMAP="/Applications"; else DOELMAP="$HOME/Applications"; mkdir -p "$DOELMAP"; fi
 APP="$DOELMAP/$NAAM.app"
 # Een oude installatie op de andere plek opruimen, zodat er maar een in Launchpad staat
-for OUD in "/Applications/$NAAM.app" "$HOME/Applications/$NAAM.app"; do
+for OUD in "/Applications/$NAAM.app" "$HOME/Applications/$NAAM.app" "/Applications/$OUDNAAM.app" "$HOME/Applications/$OUDNAAM.app"; do
   [ "$OUD" != "$APP" ] && [ -w "$(dirname "$OUD")" ] && rm -rf "$OUD" 2>/dev/null
 done
 stap "Installeren in $DOELMAP..."
 pkill -f "$NAAM.app/Contents/MacOS/" 2>/dev/null && sleep 1
+pkill -f "$OUDNAAM.app/Contents/MacOS/" 2>/dev/null && sleep 1
 rm -rf "$APP" 2>/dev/null
 [ ! -e "$APP" ] || fout "De oude versie in $DOELMAP kon niet vervangen worden. Sluit $NAAM en probeer het opnieuw."
 mv "$NIEUW" "$APP" || fout "Installeren in $DOELMAP is niet gelukt."

@@ -4295,9 +4295,17 @@ def _gdap_check(c, b):
 
 
 def _gdap_herstel(c, b):
+    for tekst in ('GDAP-relaties en toewijzingen nakijken...', 'De GDAP-toewijzing hangt al 62 minuten bij Microsoft; opnieuw aanmaken...',
+                  'Wachten tot Microsoft de GDAP-toewijzing activeert (5 s, meestal 1 tot 3 minuten)...', 'Exchange Online opnieuw verbinden...'):
+        VOORTGANG['t-test'] = (tekst, time.time())
+        time.sleep(2)
+    VOORTGANG.pop('t-test', None)
     _GDAP_OK['ok'] = True
     return {**_gdap_check(c, b), 'changed': True}
 
 
 API['gdap.check'] = _gdap_check
 API['gdap.herstel'] = _gdap_herstel
+API['gdap.opnieuw'] = lambda c, b: {'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-wacht',
+                                    'name': 'Justdata tijdelijk Testklant 202612042142', 'reused': not b.get('nieuw'), 'roles': 25, 'end': '',
+                                    'terminated': ['Justdata tijdelijk Testklant 202612042056'], 'waiting': 1}

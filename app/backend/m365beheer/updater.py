@@ -28,7 +28,8 @@ UPDATE_BASIS = os.environ.get('M365_UPDATE_BASIS', _BASIS).rstrip('/')   # allee
 from .context import Ctx, api
 
 log = logging.getLogger('m365beheer')
-APPNAAM = 'Microsoft 365 beheer'
+APPNAAM = 'Microsoft 365 beheer'   # map- en exe-naam (blijft)
+WEERGAVE = 'Justdata Beheer App'   # naam in Startmenu, bureaublad, Apps, Launchpad
 
 
 def kanaal() -> str:
@@ -167,17 +168,19 @@ Remove-Item -LiteralPath '{t}' -Recurse -Force -ErrorAction SilentlyContinue
     @staticmethod
     def _mac(zip_: Path, app: Path, tmp: Path) -> None:
         script = tmp / 'bijwerken.sh'
+        doel = app.parent / f'{WEERGAVE}.app'   # v2.104.9: bundel krijgt de nieuwe naam
         script.write_text(f'''#!/bin/bash
 while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.5; done
 set -e
 ditto -x -k "{zip_}" "{tmp}/nieuw"
 NIEUW=$(find "{tmp}/nieuw" -maxdepth 1 -name "*.app" | head -1)
-rm -rf "{app}.oud"
+rm -rf "{app}.oud" "{doel}.oud"
 mv "{app}" "{app}.oud"
-mv "$NIEUW" "{app}"
-rm -rf "{app}.oud"
-xattr -dr com.apple.quarantine "{app}" 2>/dev/null || true
-open "{app}"
+[ -e "{doel}" ] && mv "{doel}" "{doel}.oud"
+mv "$NIEUW" "{doel}"
+rm -rf "{app}.oud" "{doel}.oud"
+xattr -dr com.apple.quarantine "{doel}" 2>/dev/null || true
+open "{doel}"
 rm -rf "{tmp}"
 ''', encoding='utf-8')
         script.chmod(0o755)
@@ -185,6 +188,39 @@ rm -rf "{tmp}"
 
 
 UPDATER = Updater()
+
+
+def naam_bijwerken() -> None:
+    """v2.104.9: de app heet 'Justdata Beheer App'. Bestaande Windows-installaties hebben nog snelkoppelingen en een vermelding
+    onder Apps met de oude naam: die hier hernoemen (de map en de exe houden hun naam, anders breken updates)."""
+    if sys.platform != 'win32' or not geinstalleerde_map():
+        return
+    try:
+        import ctypes
+        import winreg
+        mappen = []
+        for csidl in (0x10, 0x02):   # bureaublad, Startmenu > Programma's (van de gebruiker)
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+                mappen.append(Path(buf.value))
+        for m in mappen:
+            oud, nieuw = m / f'{APPNAAM}.lnk', m / f'{WEERGAVE}.lnk'
+            if oud.exists():
+                if nieuw.exists():
+                    oud.unlink()
+                else:
+                    os.replace(oud, nieuw)
+                log.info('Snelkoppeling hernoemd naar %s (%s)', WEERGAVE, m)
+        for k in ('JustdataM365Beheer', 'JustdataM365Beheer_is1'):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf'Software\Microsoft\Windows\CurrentVersion\Uninstall\{k}', 0,
+                                    winreg.KEY_READ | winreg.KEY_SET_VALUE) as r:
+                    if winreg.QueryValueEx(r, 'DisplayName')[0] != WEERGAVE:
+                        winreg.SetValueEx(r, 'DisplayName', 0, winreg.REG_SZ, WEERGAVE)
+            except OSError:
+                pass
+    except Exception as e:  # noqa: BLE001
+        log.info('Naam bijwerken: %s', e)
 
 
 @api('update.status')

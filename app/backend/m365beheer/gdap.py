@@ -76,10 +76,13 @@ HANGT_MIN = 15   # toewijzing langer dan dit op 'pending' = vastgelopen bij Micr
 
 
 def _minuten_oud(a: dict) -> int:
-    t = a.get('lastModifiedDateTime') or a.get('createdDateTime') or ''
+    # Microsoft geeft 7 cijfers achter de komma (fromisoformat weigert dat): alleen tot op de seconde lezen, altijd UTC.
+    # Aanmaaktijd: een toewijzing die nooit actief werd, telt vanaf het begin (lastModified verspringt bij elke poging).
+    t = str(a.get('createdDateTime') or a.get('lastModifiedDateTime') or '')[:19]
     try:
-        return int((datetime.now(timezone.utc) - datetime.fromisoformat(str(t).replace('Z', '+00:00')[:32])).total_seconds() // 60)
+        return int((datetime.now(timezone.utc) - datetime.strptime(t, '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)).total_seconds() // 60)
     except ValueError:
+        log.info('GDAP-toewijzing: tijd niet te lezen (%r)', t)
         return 0
 
 

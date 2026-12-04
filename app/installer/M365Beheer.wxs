@@ -10,10 +10,10 @@
   Gebouwd door bouwen.py met heat (alle bestanden van de app), candle en light.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-  <Product Id="*" Name="Microsoft 365 beheer" Language="1043" Codepage="1252" Version="$(var.Versie)"
+  <Product Id="*" Name="Justdata Beheer App" Language="1043" Codepage="1252" Version="$(var.Versie)"
            Manufacturer="Justdata BV" UpgradeCode="6E1C8B0A-3F2D-4C59-9B7E-4A1D2C3B5E60">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
-             Description="Microsoft 365 beheer $(var.Versie)" Manufacturer="Justdata BV" SummaryCodepage="1252" />
+             Description="Justdata Beheer App $(var.Versie)" Manufacturer="Justdata BV" SummaryCodepage="1252" />
 
     <MajorUpgrade DowngradeErrorMessage="Er is al een nieuwere versie van Microsoft 365 beheer geinstalleerd." AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
@@ -59,20 +59,20 @@
 
     <DirectoryRef Id="ProgramMenuFolder">
       <Component Id="StartmenuSnelkoppeling" Guid="8F2C4A61-7D3E-4B90-A5C8-2E6F1B9D4A27">
-        <Shortcut Id="StartSnel" Name="Microsoft 365 beheer" Description="Microsoft 365 beheer (Justdata)"
+        <Shortcut Id="StartSnel" Name="Justdata Beheer App" Description="Justdata Beheer App (Justdata)"
                   Target="[INSTALLFOLDER]Microsoft 365 beheer.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Justdata\M365Beheer" Name="Startmenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="DesktopFolder">
       <Component Id="BureaubladSnelkoppeling" Guid="C4E91B27-5A6D-4F38-9B0E-7D2A3F8C1E54">
-        <Shortcut Id="BureauSnel" Name="Microsoft 365 beheer" Description="Microsoft 365 beheer (Justdata)"
+        <Shortcut Id="BureauSnel" Name="Justdata Beheer App" Description="Justdata Beheer App (Justdata)"
                   Target="[INSTALLFOLDER]Microsoft 365 beheer.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Justdata\M365Beheer" Name="Bureaublad" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
 
-    <Feature Id="App" Title="Microsoft 365 beheer" Level="1">
+    <Feature Id="App" Title="Justdata Beheer App" Level="1">
       <ComponentGroupRef Id="AppBestanden" />
       <ComponentRef Id="Basis" />
       <ComponentRef Id="StartmenuSnelkoppeling" />

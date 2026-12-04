@@ -7,7 +7,8 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
-NAAM = 'Microsoft 365 beheer'
+NAAM = 'Microsoft 365 beheer'          # bestandsnaam (blijft, updates zoeken hierop)
+WEERGAVE = 'Justdata Beheer App'     # naam die gebruikers zien
 VERSIE = re.search(r"__version__\s*=\s*'([^']+)'", Path('backend/m365beheer/__init__.py').read_text(encoding='utf-8')).group(1)
 V4 = tuple(int(x) for x in (VERSIE.split('.') + ['0', '0', '0'])[:4])
 
@@ -38,7 +39,8 @@ if sys.platform == 'darwin':
         bundle_identifier='nl.justdata.m365beheer',
         version=VERSIE,
         info_plist={
-            'CFBundleDisplayName': NAAM,
+            'CFBundleDisplayName': WEERGAVE,
+            'CFBundleName': WEERGAVE,
             'CFBundleShortVersionString': VERSIE,
             'CFBundleVersion': VERSIE,
             'LSMinimumSystemVersion': '11.0',
@@ -51,9 +53,9 @@ else:
     versie_info = VSVersionInfo(
         ffi=FixedFileInfo(filevers=V4, prodvers=V4),
         kids=[StringFileInfo([StringTable('041304B0', [
-            StringStruct('CompanyName', 'Justdata BV'), StringStruct('FileDescription', NAAM),
+            StringStruct('CompanyName', 'Justdata BV'), StringStruct('FileDescription', WEERGAVE),
             StringStruct('FileVersion', VERSIE), StringStruct('InternalName', 'M365Beheer'),
-            StringStruct('OriginalFilename', NAAM + '.exe'), StringStruct('ProductName', NAAM),
+            StringStruct('OriginalFilename', NAAM + '.exe'), StringStruct('ProductName', WEERGAVE),
             StringStruct('ProductVersion', VERSIE)])]),
             VarFileInfo([VarStruct('Translation', [0x0413, 1200])])],
     )
