@@ -49,6 +49,26 @@ def velden(at, ent: str) -> dict:
     return uit
 
 
+VEILIG = {'InventoryItems': ['id', 'productID', 'inventoryLocationID', 'quantityOnHand', 'quantityMinimum', 'quantityMaximum'],
+          'InventoryLocations': ['id', 'locationName', 'isActive']}
+
+
+def inc(at, ent: str, gewenst: list[str]) -> list[str]:
+    """Alleen velden opvragen die Autotask bij deze entiteit kent (een onbekend veld laat de hele opvraging mislukken,
+    bijv. 'Unable to find onOrder in the InventoryItem Entity'). Zonder veldenlijst: de veilige basisvelden."""
+    v = velden(at, ent)
+    if not v:
+        return [x for x in gewenst if x in VEILIG.get(ent, gewenst)]
+    return [x for x in gewenst if x in v]
+
+
+def _eerste(x: dict, *namen) -> float:
+    for n in namen:
+        if x.get(n) is not None:
+            return float(x[n] or 0)
+    return 0.0
+
+
 def _pl(at, ent: str, veld: str, patroon: str, standaard: bool = True):
     lijst = at.picklists(ent).get(veld, [])
     w = next((p['value'] for p in lijst if re.search(patroon, str(p.get('label') or ''), re.I)), None)
@@ -65,7 +85,7 @@ def locatie(at) -> int:
     with _lock:
         if 'loc' in _CACHE:
             return _CACHE['loc']
-        locs = at.query('InventoryLocations', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'locationName', 'isDefault', 'isActive'], 100)
+        locs = at.query('InventoryLocations', [{'op': 'eq', 'field': 'isActive', 'value': True}], inc(at, 'InventoryLocations', ['id', 'locationName', 'isDefault', 'isActive']), 100)
         loc = next((x for x in locs if str(x.get('locationName') or '').strip().lower() == LOCATIENAAM.lower()), None) \
             or next((x for x in locs if x.get('isDefault')), None) or (locs[0] if len(locs) == 1 else None)
         if loc:
@@ -80,10 +100,15 @@ def locatie(at) -> int:
         return lid
 
 
+def _ITEMVELDEN(at) -> list[str]:  # noqa: N802
+    return inc(at, 'InventoryItems', ['id', 'productID', 'inventoryLocationID', 'quantityOnHand', 'quantityMinimum', 'quantityMaximum',
+                                      'quantityOnOrder', 'quantityReserved', 'onOrder', 'reserved'])
+
+
 def _vorm_item(x: dict) -> dict:
     return {'id': int(x['id']), 'productId': int(x['productID']), 'onHand': int(round(float(x.get('quantityOnHand') or 0))),
             'min': int(round(float(x.get('quantityMinimum') or 0))), 'max': int(round(float(x.get('quantityMaximum') or 0))),
-            'onOrder': int(round(float(x.get('onOrder') or 0))), 'reserved': int(round(float(x.get('reserved') or 0)))}
+            'onOrder': int(round(_eerste(x, 'quantityOnOrder', 'onOrder'))), 'reserved': int(round(_eerste(x, 'quantityReserved', 'reserved')))}
 
 
 def items(at, vers: bool = False) -> dict:
@@ -93,7 +118,7 @@ def items(at, vers: bool = False) -> dict:
         return oud[1]
     lid = locatie(at)
     r = at.query('InventoryItems', [{'op': 'eq', 'field': 'inventoryLocationID', 'value': lid}],
-                 ['id', 'productID', 'inventoryLocationID', 'quantityOnHand', 'quantityMinimum', 'quantityMaximum', 'onOrder', 'reserved'], 5000, 5000)
+                 _ITEMVELDEN(at), 5000, 5000)
     uit = {}
     for x in r:
         if x.get('productID') is not None:
@@ -134,6 +159,12 @@ def item_voor(at, pid: int, minimum: int | None = None) -> dict:
     raise ApiFout(f'Product niet in de Autotask-voorraad gezet: {str(fout)[:200]}')
 
 
+def _schoon(at, ent: str, body: dict) -> dict:
+    """Lege waarden weg, en velden die Autotask bij deze entiteit niet kent (als de veldenlijst bekend is)."""
+    v = velden(at, ent)
+    return {k: w for k, w in body.items() if w is not None and (not v or k in v)}
+
+
 def _bij_patch(at, it: dict, nieuw: int) -> None:
     at.req('PATCH', 'InventoryItems', {'id': it['id'], 'quantityOnHand': max(0, int(nieuw))})
 
@@ -148,7 +179,7 @@ def bijboeken(at, pid: int, n: int, kost: float | None = None, reden: str = '') 
         body = {'inventoryItemID': it['id'], 'quantity': n, 'unitCost': round(float(kost), 2) if kost is not None else None,
                 'referenceNumber': reden[:50] or None}
         try:
-            at.req('POST', 'InventoryStockedItemsAdd', {k: v for k, v in body.items() if v is not None})
+            at.req('POST', 'InventoryStockedItemsAdd', _schoon(at, 'InventoryStockedItemsAdd', body))
             if _CACHE.get('add') != 'add':
                 _CACHE['add'] = 'add'
                 log.info('Autotask-voorraad: bijboeken via InventoryStockedItemsAdd werkt')
@@ -171,7 +202,7 @@ def afboeken(at, pid: int, n: int, reden: str = '') -> int:
     if _CACHE.get('af') != 'patch':
         body = {'inventoryItemID': it['id'], 'quantity': n, 'reason': reden[:100] or None}
         try:
-            at.req('POST', 'InventoryStockedItemsRemove', {k: v for k, v in body.items() if v is not None})
+            at.req('POST', 'InventoryStockedItemsRemove', _schoon(at, 'InventoryStockedItemsRemove', body))
             if _CACHE.get('af') != 'remove':
                 _CACHE['af'] = 'remove'
                 log.info('Autotask-voorraad: afboeken via InventoryStockedItemsRemove werkt')
@@ -199,7 +230,7 @@ def _na(at, pid: int, verwacht: int) -> int:
     """Na een mutatie het echte aantal uit Autotask lezen (bijwerken in het geheugen)."""
     try:
         r = at.query('InventoryItems', [{'op': 'eq', 'field': 'productID', 'value': int(pid)}, {'op': 'eq', 'field': 'inventoryLocationID', 'value': locatie(at)}],
-                     ['id', 'productID', 'quantityOnHand', 'quantityMinimum', 'quantityMaximum', 'onOrder', 'reserved'], 1)
+                     _ITEMVELDEN(at), 1)
     except ApiFout:
         r = []
     it = _vorm_item(r[0]) if r and r[0].get('productID') is not None else None
@@ -224,7 +255,7 @@ def alle_items(at) -> list[dict]:
         for p in at.query('Products', [{'op': 'in', 'field': 'id', 'value': pids[i:i + 200]}], ['id', 'name', 'manufacturerName'], 200):
             namen[int(p['id'])] = f"{p.get('manufacturerName') or ''} {p.get('name') or ''}".strip()
     try:
-        for x in at.query('InventoryLocations', [{'op': 'exist', 'field': 'id'}], ['id', 'locationName'], 200):
+        for x in at.query('InventoryLocations', [{'op': 'exist', 'field': 'id'}], inc(at, 'InventoryLocations', ['id', 'locationName']), 200):
             locs[int(x['id'])] = x.get('locationName') or ''
     except ApiFout:
         pass

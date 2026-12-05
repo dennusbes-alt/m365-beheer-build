@@ -42,7 +42,7 @@ export default function Capaciteit() {
   useEffect(() => { laad(false); zet('cap.weken', String(weken)); }, [weken]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return fout ? <Msg kind="err">{fout}</Msg> : <Loading text="Planning berekenen (tickets, projecttaken, service calls en agenda's)..." />;
   const mensen = d.people.filter((p) => alles || !p.hidden);
-  const verborgen = d.people.filter((p) => p.hidden);
+  const verborgen = [...d.people.filter((p) => p.hidden), ...(d.hidden || []).map((x) => ({ id: x.id, name: x.name, hidden: x.reason }))];
   const ververs = () => laad(true);
   const w0 = d.weeks[0] || {};
   const w1 = d.weeks[1] || {};
@@ -76,10 +76,24 @@ export default function Capaciteit() {
       <div ref={planRef}><Planner key={zoekVoor?.k || 'leeg'} d={d} mensen={echt} voor={zoekVoor} weken={weken} klaar={() => { setZoekVoor({ k: Date.now() }); ververs(); }} /></div>
       <Raster d={d} mensen={mensen} ververs={ververs} />
       <div className="cap-voet">
-        {verborgen.length > 0 && <span>{alles ? 'Ook getoond' : 'Niet getoond'}: {verborgen.map((p) => `${p.name} (${p.hidden})`).join(', ')}. <button className="linkknop" onClick={() => setAlles(!alles)}>{alles ? <><EyeOff size={12} /> verbergen</> : <><Eye size={12} /> toch tonen</>}</button></span>}
         {d.agendaError && <span> {d.agendaError}</span>}
         {d.assumedNorm?.length > 0 && <span> Geen contracturen bekend voor {d.assumedNorm.join(', ')} (gerekend met 40 uur; Instellingen &gt; Contracturen).</span>}
       </div>
+      {verborgen.length > 0 && (
+        <div className="cap-blok cap-verborgen">
+          <div className="cap-verborgen-kop">
+            <b><EyeOff size={15} /> {verborgen.length} Autotask-account{verborgen.length === 1 ? '' : 's'} niet in de planning</b>
+            <button className="linkknop" onClick={() => setAlles(!alles)}>{alles ? <><EyeOff size={12} /> weer verbergen</> : <><Eye size={12} /> laat ze in het overzicht zien</>}</button>
+          </div>
+          <p className="sub">De planning toont alleen medewerkers met werk. Accounts zonder open tickets, projecttaken of geboekte tijd, en gedeelde accounts (waar meerdere collega's op inloggen), laat de app weg zodat ze de vrije uren van het team niet opblazen.{d.canManage ? ' Hoort iemand er wel bij, zet hem dan in de planning.' : ''}</p>
+          <ul className="cap-lijst">
+            {verborgen.map((p) => (
+              <li key={p.id}>
+                <b>{p.name}</b><small>{p.hidden}</small>
+                {d.canManage && <Btn s onClick={async () => { if (await act('cap.instelling.set', { resourceId: p.id, include: true }, { msg: 'Opslaan...' })) { toast(`${p.name} staat nu in de planning.`, 'g'); ververs(); } }}>In de planning zetten</Btn>}
+              </li>))}
+          </ul>
+        </div>)}
       {d.signals.length > 0 && <div className="cap-signalen">{d.signals.map((s, i) => <div key={i} className={`cap-sig ${s.level}`}>{s.text}</div>)}</div>}
       <Toewijzen d={d} inplannen={inplannen} />
       <TeRegelen d={d} ververs={ververs} />

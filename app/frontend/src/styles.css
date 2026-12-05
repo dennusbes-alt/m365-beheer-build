@@ -3403,3 +3403,8 @@ button.cap-cel:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(
 .cap-soort.agenda { background: #dcf3ee; color: #0f7563 }
 .cap-soort.call { background: #efe6f7; color: var(--pu) }
 .cap-soort.taak { background: #e3ecf4; color: var(--navy) }
+.cap-verborgen { padding: 10px 14px }
+.cap-verborgen-kop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--navy) }
+.cap-verborgen-kop b { display: flex; align-items: center; gap: 6px }
+.cap-verborgen .sub { margin: 4px 0 6px; font-size: 12.5px }
+.cap-verborgen .cap-lijst li b { margin-left: 0 }

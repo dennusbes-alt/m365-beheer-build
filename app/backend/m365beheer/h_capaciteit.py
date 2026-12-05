@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import statistics
 import threading
 import time
@@ -78,12 +79,27 @@ def _blokken(ids, n=400):
         yield ids[i:i + n]
 
 
+GENERIEK = re.compile(r'\b(servicedesk|service desk|helpdesk|support|algemeen|gedeeld|shared|team)\b', re.I)
+
+
+def gedeelde_accounts(res: list[dict]) -> set:
+    """Resource-id's (als tekst) die een gedeeld account zijn, geen persoon: meerdere Microsoft-logins gekoppeld aan dezelfde
+    Autotask-resource (tabblad Autotask > Medewerkers), of een algemene naam (bijv. 'Servicedesk Medewerker'). Meerdere
+    servicedeskrollen zegt niets: echte medewerkers hebben vaak Level I en Level II (gaf in v2.116.10 verborgen collega's)."""
+    from . import h_autotask as A
+    logins: dict = {}
+    for mail, x in (A._medewerkers() or {}).items():   # noqa: SLF001
+        if isinstance(x, dict) and x.get('id') is not None:
+            logins.setdefault(str(x['id']), set()).add(str(mail).lower())
+    return {str(r['id']) for r in res if len(logins.get(str(r['id']), ())) > 1 or GENERIEK.search(str(r.get('name') or ''))}
+
+
 def ophalen(at, van: datetime, tot: datetime) -> dict:
     """Alle velden met 'id': alleen dan kan Autotask.query dubbele regels uit de paginering weglaten (anders 1000+ uur per week)."""
     from . import h_autotask as A
     from .h_management import _in
     res = A.echte_resources(at)
-    gedeeld = {m['key'].split(':')[0] for m in A.medewerkers(at) if ':' in str(m.get('key'))}
+    gedeeld = gedeelde_accounts(res)
     klaar_taak = A._klaar(at, 'Tasks')   # noqa: SLF001
     taken = at.query('Tasks', [{'op': 'notIn', 'field': 'status', 'value': sorted(klaar_taak)}],
                      ['id', 'title', 'projectID', 'assignedResourceID', 'startDateTime', 'endDateTime', 'estimatedHours', 'status'], 3000, 5000)
@@ -408,7 +424,11 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
         m['days'] = list(m['days'].values())
     # gedeelde accounts en accounts zonder werk: standaard verborgen (wel op te vragen)
     for m in mensen:
-        m['hidden'] = 'gedeeld account (meerdere collega\'s)' if m['shared'] else '' if m['hasWork'] else 'geen tickets, taken of tijd'
+        ri = inst.get(str(m['id'])) or {}
+        if ri.get('include'):   # door de directie bewust in de planning gezet
+            m['hidden'] = ''
+        else:
+            m['hidden'] = 'gedeeld account, geen persoon' if m['shared'] else '' if m['hasWork'] else 'geen open tickets, taken of geboekte tijd'
     zichtbaar = [m for m in mensen if not m['hidden']]
     # team per week en per dag (alleen zichtbare mensen)
     team = []
@@ -639,6 +659,12 @@ def cap_instelling_set(c: Ctx, b: dict) -> dict:
         x['ticketHours'] = float(b['ticketHours']) if b['ticketHours'] not in (None, '') else None
     if 'exclude' in b:
         x['exclude'] = bool(b['exclude'])
+        if x['exclude']:
+            x['include'] = False
+    if 'include' in b:
+        x['include'] = bool(b['include'])
+        if x['include']:
+            x['exclude'] = False
     alles[rid] = x
     _schrijf('capaciteit-instellingen', alles)
     return {'ok': True}
