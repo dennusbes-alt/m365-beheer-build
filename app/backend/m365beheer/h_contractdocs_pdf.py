@@ -19,8 +19,18 @@ ANKER = ('jdteken1justdata', 'jdteken2klant')
 PARAAF = {'justdata': 'jdparaaf1justdata', 'klant': 'jdparaaf2klant'}   # onzichtbare ankers in de parafeervakjes onderaan elke pagina (Signify, v2.103.6)   # onzichtbare ankers (wit, 1 pt) boven de handtekeninglijn: Signify plaatst daar het veld
 
 
-def maak_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()) -> bytes:
-    """paraaf = wie op elke pagina parafeert ('justdata', 'klant'): vakjes rechtsonder met een onzichtbaar anker voor Signify."""
+PARAAF_STANDAARD = ('justdata', 'klant')
+
+
+def maak_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple | None = None) -> bytes:
+    """paraaf = wie op elke pagina parafeert ('justdata', 'klant'): vakjes rechtsonder met een onzichtbaar anker voor Signify.
+    v2.104.13: altijd parafeervakjes (standaard Justdata en klant) op elke pagina behalve de laatste: daar staat de handtekening.
+    De offerte heeft een eigen opmaak (h_offerte_pdf)."""
+    if paraaf is None:
+        paraaf = PARAAF_STANDAARD
+    if doc.get('offerte'):
+        from .h_offerte_pdf import maak_offerte_pdf
+        return maak_offerte_pdf(doc, j, anker, paraaf)
     from fpdf import FPDF
     from fpdf.fonts import FontFace
 
@@ -39,7 +49,7 @@ def maak_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()) -> byt
             self.set_y(20)
 
         def footer(self):
-            if paraaf:   # parafeervakjes rechtsonder, boven de voetregel
+            if paraaf and not getattr(self, 'laatste', False):   # parafeervakjes rechtsonder, boven de voetregel (niet op de handtekeningpagina)
                 bw, bh, y0 = 32, 12, self.h - 31
                 for i, wie in enumerate(reversed(paraaf)):
                     x0 = 190 - bw - i * (bw + 4)
@@ -176,6 +186,7 @@ def maak_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()) -> byt
             p.set_xy(20, y + 58)
         elif soort == 'pagina':
             p.add_page()
+    p.laatste = True   # de voettekst van de laatste pagina wordt pas bij output() getekend
     return bytes(p.output())
 
 

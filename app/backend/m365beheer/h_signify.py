@@ -381,7 +381,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
     klantnaam = k.get('naam') or b.get('company') or f'klant {cid}'
     bestanden, namen = [], []
     stempel = date.today().isoformat()
-    paraaf = (('justdata', 'klant') if justdata else ('klant',)) if inst.get('paraaf', True) else ()
+    paraaf = ('justdata', 'klant') if justdata else ('klant',)   # v2.104.13: altijd parafen op elke pagina behalve de laatste (handtekening)
     for i, key in enumerate(docs):
         doc = DOCUMENTEN[key][1](k, jj)
         naam = re.sub(r'[\\/:*?"<>|]+', '_', f"{doc['bestand']} {stempel}")
@@ -423,6 +423,15 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
             log.info('Signify: contactpersoon bijwerken: %s', e)
     CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
                              'attached': False, 'signify': did})
+    if b.get('replaces'):   # opnieuw versturen (v2.104.13): de oude envelop intrekken zodat er maar één te tekenen is
+        oud = int(b['replaces'])
+        try:
+            if (_alle(vers=True).get(str(oud)) or {}).get('status') == 'SHARED':
+                _req('recall-document', {'documentId': oud, 'message': 'Vervangen door een nieuwe versie die u net heeft ontvangen.'})
+            _bijwerken(oud, lambda r: _gebeurtenis({**r, 'status': 'CANCELED' if r.get('status') == 'SHARED' else r.get('status'), 'replacedBy': did},
+                                                   f"Vervangen door een nieuwe envelop ({_wie(c) or 'Justdata'})") if r else None)
+        except ApiFout as e:
+            opmerkingen.append(f'De oude envelop kon niet worden ingetrokken: {e}. Trek die zelf in (Sales > Contractdocumenten).')
     wie = klant['name'] + (f" en {justdata['name']}" if justdata else '')
     c.L(f"Signify: {', '.join(namen)} voor {klantnaam} ter ondertekening verstuurd naar {wie}.")
     return {'documentId': did, 'status': status, 'statusText': STATUS_NL.get(status, status), 'notes': opmerkingen, 'title': titel}
@@ -611,6 +620,64 @@ def sa_sign_lijst(c: Ctx, b: dict) -> dict:
     items.sort(key=lambda x: str(x.get('sentAt') or ''), reverse=True)
     from .rechten import is_directie
     return {'configured': True, 'items': items, 'portal': PORTAAL, 'canForce': is_directie(c.staat)}
+
+
+HERINNER = ('send-reminder', 'remind-recipients', 'resend-notification')   # niet openbaar gedocumenteerd: geprobeerd, werkende onthouden
+_HERINNER: dict = {}
+
+
+@api('sa.sign.herinneren')
+def sa_sign_herinneren(c: Ctx, b: dict) -> dict:
+    """Herinnering aan wie nog moet tekenen (v2.104.13). Eerst via Signify (de API documenteert geen herinnering: varianten in
+    HERINNER, de werkende wordt onthouden en gelogd). Lukt dat niet, dan een eigen e-mail namens de medewerker aan iedere ondertekenaar
+    die nog aan de beurt is, met de vraag de e-mail van Signify te openen (de link naar het tekenen zit alleen in die mail)."""
+    from . import h_contractdocs as CD
+    from . import h_mail as M
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie sturen herinneringen.')
+    did = int(b['documentId'])
+    rec = _alle(vers=True).get(str(did)) or {}
+    if rec.get('status') != 'SHARED':
+        raise ApiFout('Deze envelop wacht niet (meer) op een handtekening.')
+    wacht = [o for o in rec.get('recipients') or [] if o.get('status') == 'PENDING_ON_USER' and o.get('role') != 'RECEIVE_SIGNED_COPY'] or \
+        ([rec['signer']] if rec.get('signer') and not any(o.get('status') == 'FINISHED' and o.get('email') == rec['signer'].get('email') for o in rec.get('recipients') or []) else [])
+    via = ''
+    for ep in ([_HERINNER['ep']] if _HERINNER.get('ep') else []) + [e for e in HERINNER if e != _HERINNER.get('ep')]:
+        try:
+            _req(ep, {'documentId': did})
+            _HERINNER['ep'] = ep
+            via = 'signify'
+            log.info('Signify herinnering via %s gelukt', ep)
+            break
+        except ApiFout as e:
+            log.info('Signify herinnering via %s: %s', ep, str(e)[:200])
+    if not via:
+        if not wacht:
+            raise ApiFout('Signify stuurt geen herinnering via de API en de app weet niet wie nog moet tekenen. Stuur de herinnering vanuit de Signify-portal.')
+        van = M.afzender(c.staat)
+        for o in wacht:
+            if not _mail_ok(o.get('email')):
+                continue
+            datum = '-'.join(reversed(str(rec.get('sentAt') or '')[:10].split('-')))
+            tekst = (f"Beste {str(o.get('name') or '').split(' ')[0] or 'relatie'},\n\nOp {datum} "
+                     f"stuurden we je via Signify '{rec.get('title')}' ter ondertekening. We hebben je handtekening nog niet ontvangen.\n\n"
+                     f"Je vindt de uitnodiging in je mailbox: een e-mail van Signify (kijk ook bij ongewenste e-mail). Via de knop in die e-mail "
+                     f"kun je de documenten lezen en digitaal ondertekenen. Kun je de e-mail niet vinden, laat het ons weten, dan sturen we hem opnieuw.\n\n"
+                     f"Met vriendelijke groet,\n{_wie(c)}\nJustdata")
+            M.verstuur(van, [o['email']], f"Herinnering: {rec.get('title')} ter ondertekening", M.opmaak('Herinnering', f"{rec.get('title')} wacht op je handtekening.", tekst=tekst))
+        via = 'mail'
+    namen = ', '.join(o.get('name') or o.get('email') or '' for o in wacht) or 'de ondertekenaar'
+    _bijwerken(did, lambda r: _gebeurtenis({**r, 'reminders': [*(r.get('reminders') or []), {'at': datetime.now().isoformat(timespec='seconds'), 'by': _wie(c), 'via': via}]},
+                                           f"Herinnering aan {namen} ({'via Signify' if via == 'signify' else 'per e-mail'}) door {_wie(c) or 'Justdata'}") if r else None)
+    try:
+        if rec.get('companyId'):
+            CD._bewaar(int(rec['companyId']), status=(rec.get('docs') or [], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'kind': 'herinnerd',
+                                                                              'via': 'signify', 'note': f"aan {namen}" + ('' if via == 'signify' else ' (eigen e-mail)')}))
+    except Exception as e:  # noqa: BLE001
+        log.info('Signify herinnering in de historie: %s', e)
+    c.L(f"Signify: herinnering voor '{rec.get('title')}' aan {namen}.")
+    return {'ok': True, 'via': via, 'to': namen}
 
 
 @api('sa.sign.intrekken')

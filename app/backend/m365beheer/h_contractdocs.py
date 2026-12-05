@@ -37,6 +37,7 @@ STANDAARD_J = {
     'naam': 'Justdata B.V.', 'handelsnaam': 'Justdata ICT', 'adres': 'Kolkweg 20-01', 'postcode': '8243 PN', 'plaats': 'Lelystad', 'kvk': '65368630',
     'ondertekenaar': '', 'functie': 'Directeur', 'contacten': [],
     'ictContact': {'naam': '', 'rol': 'ICT-contact', 'tel': '', 'email': ''},   # standaard ICT-contact van klanten (meestal iemand van Justdata)
+    'website': 'www.justdata.nl', 'email': 'info@justdata.nl', 'btw': 'NL856083690B01', 'iban': '',   # voettekst offerte (v2.104.13)
     'servicedeskTel': '0320-767676', 'servicedeskMail': 'support@justdata.nl', 'escalatieTel': '0320-760809', 'calamiteitTel': '',
     'openingstijden': 'maandag tot en met vrijdag van 08:30 tot 17:00 uur', 'werkdagUren': '8 uur en 30 minuten', 'p1LocatieUren': 'vier',
     'tariefRegulier': 96.25, 'tariefCalamiteit': 127.50,
@@ -199,7 +200,9 @@ def offerte_regels(cfg: dict) -> dict:
             ib = P.INBEGREPEN.get(nv) or {}
             inbegrepen += (ib.get('org') or []) + (ib.get('user') or []) + ((ib.get('server') or []) if (cfg or {}).get('hasServers') else [])
         inbegrepen = list(dict.fromkeys(inbegrepen))
-    return {'regels': uit, 'inbegrepen': inbegrepen, 'pakket': calc.get('levelName') if (cfg or {}).get('pakket') is not False else 'Geen pakket'}
+    return {'regels': uit, 'inbegrepen': inbegrepen, 'pakket': calc.get('levelName') if (cfg or {}).get('pakket') is not False else 'Geen pakket',
+            'niveau': niveau if (cfg or {}).get('pakket') is not False else 'tm', 'gebruikers': int((cfg or {}).get('users') or 0) or None,
+            'servers': int((cfg or {}).get('servers') or 0) if (cfg or {}).get('hasServers') else 0}
 
 
 def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | None) -> dict:
@@ -210,7 +213,7 @@ def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | No
         o['titel'] = f"Offerte {kans['title']}"
     if cfg:
         try:
-            o.update({k: v for k, v in offerte_regels(cfg).items() if k in ('regels', 'inbegrepen')})
+            o.update({k: v for k, v in offerte_regels(cfg).items() if k in ('regels', 'inbegrepen', 'niveau', 'gebruikers', 'servers')})
         except Exception as e:  # noqa: BLE001
             log.info('Offerte: regels uit de samenstelling niet berekend: %s', e)
     return o
@@ -244,7 +247,8 @@ def sa_docs_lees(c: Ctx, b: dict) -> dict:
     return {'data': data, 'autotask': {k: vers[k] for k in ('naam', 'adres', 'postcode', 'plaats', 'ondertekenaar', 'functie', 'pakket', 'omvang', 'overeenkomst')},
             'settings': j, 'canSettings': is_directie(c.staat), 'subprocessors': SUBVERWERKERS, 'packages': PAKKETTEN,
             'missing': ontbreekt(data, j, list(DOCUMENTEN)), 'history': [_versie_uit(h) for h in opgeslagen.get('history') or []], 'signed': opgeslagen.get('signed') or {},
-            'saved': bool(opgeslagen.get('data')), 'docs': [{'key': k, 'name': v[0]} for k, v in DOCUMENTEN.items()]}
+            'saved': bool(opgeslagen.get('data')), 'docs': [{'key': k, 'name': v[0]} for k, v in DOCUMENTEN.items()],
+            'docState': doc_staat(opgeslagen, _enveloppen(cid))}
 
 
 def _schoon(data: dict) -> dict:
@@ -276,8 +280,13 @@ def _index(cid: int, naam: str = '', kans=None, weg: bool = False) -> None:
 
 
 def _bewaar(cid: int, data: dict | None = None, history: dict | None = None, signed: tuple | None = None, weg: str | None = None,
-            kans=None) -> dict:
+            kans=None, status: tuple | None = None) -> dict:
+    """status = (docs, {at, by, kind, via, note}): regel in de statushistorie per document (v2.104.13)."""
     d = _json(f'contractdocs:{cid}', vers=True)
+    if status:
+        st = d.setdefault('status', {})
+        for key in status[0]:
+            st[key] = ([*(st.get(key) or []), status[1]])[-50:]
     if data is not None:
         d['data'] = _schoon(data)
     if history:
@@ -384,6 +393,8 @@ def sa_docs_maken(c: Ctx, b: dict) -> dict:
         doel = k if m['who'] == 'klant' else jj
         if m['field'] == 'contacten':
             doel['contacten'] = [{'naam': '[invullen: naam en telefoon]'}]
+        elif m['field'] == 'offerte':   # het offerteblok blijft een dict; de PDF toont 'Nog geen regels'
+            doel['offerte'] = dict(doel.get('offerte') or {}) if isinstance(doel.get('offerte'), dict) else {}
         elif m['field'] != 'subverwerkers':
             doel[m['field']] = f"[invullen: {m['label'].lower()}]"
     _bewaar(cid, data)
@@ -450,8 +461,117 @@ def sa_docs_getekend(c: Ctx, b: dict) -> dict:
     if key not in DOCUMENTEN:
         raise ApiFout('Onbekend document.')
     waarde = {'at': datetime.now().strftime('%d-%m-%Y'), 'by': str((c.staat.auth.account or {}).get('name') or '')} if b.get('signed') else None
-    d = _bewaar(int(b['companyId']), signed=(key, waarde))
+    d = _bewaar(int(b['companyId']), signed=(key, waarde),
+                status=([key], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'getekend' if waarde else 'open',
+                                'via': 'handmatig', 'note': '' if waarde else 'Getekend weggehaald'}))
     return {'signed': d.get('signed') or {}}
+
+
+STATUS_SOORT = {'verstuurd': 'Verstuurd', 'herinnerd': 'Herinnering gestuurd', 'getekend': 'Getekend ontvangen', 'geweigerd': 'Geweigerd door de klant',
+                'open': 'Teruggezet naar open', 'notitie': 'Notitie'}
+VIA = {'e-mail': 'per e-mail', 'post': 'per post', 'persoonlijk': 'persoonlijk overhandigd', 'handmatig': '', 'signify': 'via Signify', 'anders': ''}
+
+
+@api('sa.docs.status')
+def sa_docs_status(c: Ctx, b: dict) -> dict:
+    """Status bijhouden van documenten die buiten Signify gingen (v2.104.13): verstuurd (per post, e-mail buiten de app, persoonlijk),
+    herinnering gestuurd, getekend ontvangen, geweigerd, terug naar open of een notitie. Getekend zet ook het vinkje 'getekend'.
+    {companyId, docs, kind, via, note, date?}"""
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie werken de contractdocumenten bij.')
+    docs = [d for d in (b.get('docs') or ([b['doc']] if b.get('doc') else [])) if d in DOCUMENTEN]
+    soort = str(b.get('kind') or '')
+    if not docs or soort not in STATUS_SOORT:
+        raise ApiFout('Kies een document en een status.')
+    cid = int(b['companyId'])
+    nu = datetime.now()
+    dag = str(b.get('date') or '')[:10]
+    at = f"{dag}T{nu:%H:%M}" if dag else nu.isoformat(timespec='minutes')
+    regel = {'at': at, 'by': _door(c), 'kind': soort, 'via': str(b.get('via') or 'handmatig')[:30], 'note': str(b.get('note') or '').strip()[:500]}
+    d = _bewaar(cid, status=(docs, regel))
+    for key in docs:
+        if soort == 'getekend':
+            d = _bewaar(cid, signed=(key, {'at': datetime.fromisoformat(at).strftime('%d-%m-%Y'), 'by': regel['by'], 'via': regel['via']}))
+        elif soort in ('open', 'geweigerd') and (d.get('signed') or {}).get(key):
+            d = _bewaar(cid, signed=(key, None))
+    c.L(f"Contractdocumenten {', '.join(DOCUMENTEN[k][0] for k in docs)}: {STATUS_SOORT[soort].lower()}{(' ' + VIA.get(regel['via'], '')) if VIA.get(regel['via']) else ''}.")
+    return {'signed': d.get('signed') or {}, 'docState': doc_staat(d, _enveloppen(cid))}
+
+
+def _enveloppen(cid: int) -> list[dict]:
+    try:
+        from . import h_signify as SG
+        if not SG.gekoppeld():
+            return []
+        return sorted((SG._vorm(x) for x in SG._alle().values() if str(x.get('companyId')) == str(cid)), key=lambda x: str(x.get('sentAt') or ''), reverse=True)
+    except Exception as e:  # noqa: BLE001 - status is hulp
+        log.info('Contractdocumenten: Signify-enveloppen lezen: %s', e)
+        return []
+
+
+SIGN_STAND = {'SHARED': ('wacht', 'Wacht op ondertekening (Signify)', 'b'), 'DRAFT': ('concept', 'Concept in Signify', 'o'),
+              'REJECTED': ('geweigerd', 'Geweigerd', 'r'), 'CANCELED': ('ingetrokken', 'Ingetrokken', 'o'), 'EXPIRED': ('verlopen', 'Verlopen', 'o'),
+              'FINISHED': ('getekend', 'Getekend (Signify)', 'g')}
+
+
+def doc_staat(rec: dict, enveloppen: list[dict]) -> dict:
+    """Per document de stand en de volledige historie (v2.104.13): gemaakt, verstuurd (Signify of e-mail), herinneringen, bekeken/getekend door
+    wie (Signify, automatisch), handmatige status (buiten Signify), getekend. {doc: {state, label, color, at, via, envelope, timeline}}"""
+    uit = {}
+    signed = rec.get('signed') or {}
+    for key, (naam, _) in DOCUMENTEN.items():
+        tl, laatste = [], []   # laatste = (at, state, label, color, via, envelop)
+        for h in rec.get('history') or []:
+            if key not in (h.get('docs') or []):
+                continue
+            f = h.get('formats') or []
+            at = str(h.get('at') or '')
+            if 'signify-weg' in f:
+                tl.append({'at': at, 'by': h.get('by') or '', 'text': f"Envelop '{(h.get('removed') or {}).get('title') or ''}' weggehaald", 'src': 'signify'})
+            elif 'signify' in f:
+                if h.get('concept'):
+                    tl.append({'at': at, 'by': h.get('by') or '', 'text': 'Versturen via Signify mislukt (concept)', 'src': 'signify'})
+            elif 'mail' in f:
+                aan = (h.get('mailedTo') or {})
+                tl.append({'at': at, 'by': h.get('by') or '', 'text': f"{'Herinnering' if h.get('reminder') else 'Verstuurd'} per e-mail aan {aan.get('name') or aan.get('email') or 'de klant'}", 'src': 'mail'})
+                laatste.append((at, 'wacht', 'Per e-mail verstuurd, wacht op getekend exemplaar' if not h.get('reminder') else 'Herinnering verstuurd, wacht op getekend exemplaar', 'b', 'e-mail', None))
+            else:
+                tl.append({'at': at, 'by': h.get('by') or '', 'text': 'Concept gemaakt' if h.get('concept') else f"Gemaakt ({', '.join(x.upper() for x in f)})", 'src': 'app'})
+                laatste.append((at, 'concept' if h.get('concept') else 'gemaakt', 'Alleen een concept' if h.get('concept') else 'Gemaakt, nog niet verstuurd', '' , '', None))
+        for e in enveloppen:
+            if key not in (e.get('docs') or []):
+                continue
+            for ev in e.get('events') or []:
+                tl.append({'at': str(ev.get('at') or '')[:16], 'by': '', 'text': f"Signify: {ev.get('text')}", 'src': 'signify', 'envelope': e.get('documentId')})
+            st = SIGN_STAND.get(e.get('status'))
+            if st:
+                wacht = [o.get('name') for o in e.get('recipients') or [] if o.get('status') == 'PENDING_ON_USER' and o.get('name')]
+                label = st[1] + (f": {', '.join(wacht)} moet nog tekenen" if st[0] == 'wacht' and wacht else '')
+                laatste.append((str(e.get('changedAt') or e.get('sentAt') or '')[:16], st[0], label, st[2], 'signify', e.get('documentId')))
+        for r in (rec.get('status') or {}).get(key) or []:
+            via = VIA.get(r.get('via') or '', '')
+            tl.append({'at': str(r.get('at') or ''), 'by': r.get('by') or '', 'text': f"{STATUS_SOORT.get(r.get('kind'), r.get('kind'))}{(' ' + via) if via else ''}"
+                       + (f": {r['note']}" if r.get('note') else ''), 'src': 'handmatig'})
+            stand = {'verstuurd': ('wacht', f"Verstuurd{(' ' + via) if via else ''}, wacht op getekend exemplaar", 'b'),
+                     'herinnerd': ('wacht', 'Herinnering gestuurd, wacht op getekend exemplaar', 'b'),
+                     'geweigerd': ('geweigerd', 'Geweigerd door de klant', 'r'), 'getekend': ('getekend', 'Getekend', 'g')}.get(r.get('kind'))
+            if stand:
+                laatste.append((str(r.get('at') or ''), *stand, r.get('via') or '', None))
+        tl.sort(key=lambda x: x['at'], reverse=True)
+        laatste.sort(key=lambda x: x[0])
+        if signed.get(key):
+            s = signed[key]
+            state = {'state': 'getekend', 'label': f"Getekend {s.get('at') or ''}".strip() + (f" ({s['by']})" if s.get('by') else ''), 'color': 'g',
+                     'via': 'signify' if s.get('signify') else s.get('via') or 'handmatig', 'envelope': s.get('signify')}
+        elif laatste:
+            a = laatste[-1]
+            state = {'state': a[1], 'label': a[2], 'color': a[3], 'via': a[4], 'envelope': a[5], 'at': a[0]}
+        else:
+            state = {'state': 'geen', 'label': 'Nog niet gemaakt', 'color': '', 'via': ''}
+        if tl or state['state'] != 'geen':
+            uit[key] = {**state, 'name': naam, 'timeline': tl[:60]}
+    return uit
 
 
 @api('sa.docs.map')
@@ -531,7 +651,7 @@ def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
         laatst = max([str(i.get('at') or '')] + [str(h.get('at') or '') for h in hist[:1]] + [str(x.get('changedAt') or x.get('sentAt') or '') for x in e[:1]])
         uit.append({'companyId': int(cid), 'company': (rec.get('data') or {}).get('naam') or i.get('company') or f'Bedrijf {cid}',
                     'opportunityId': i.get('opportunityId'), 'step': stap, 'stepText': tekst, 'last': laatst, 'versions': hist[:30],
-                    'signed': rec.get('signed') or {}, 'envelopes': e, 'missing': len(ontbreekt(rec.get('data') or {}, instellingen(), list(DOCUMENTEN))) if rec.get('data') else None})
+                    'signed': rec.get('signed') or {}, 'envelopes': e, 'docState': doc_staat(rec, e), 'missing': len(ontbreekt(rec.get('data') or {}, instellingen(), list(DOCUMENTEN))) if rec.get('data') else None})
     uit.sort(key=lambda x: x['last'], reverse=True)
     tel = {}
     for x in uit:
@@ -713,19 +833,27 @@ def sa_docs_mail(c: Ctx, b: dict) -> dict:
         namen.append(DOCUMENTEN[key][0])
         bestanden.append(naam)
     klant = k.get('kort') or k.get('naam') or ''
-    tekst = str(b.get('message') or '').strip() or (
+    herinnering = bool(b.get('reminder'))
+    soort = 'De offerte' if docs == ['offerte'] else 'Contractdocumenten'
+    tekst = str(b.get('message') or '').strip() or ((
+        f"Beste {str(aan.get('name') or '').split(' ')[0] or 'relatie'},\n\nEnige tijd geleden stuurden we je de {', '.join(namen).lower()} voor {klant}. "
+        f"We hebben het getekende exemplaar nog niet ontvangen. Voor het gemak sturen we de documenten nogmaals mee. Wil je ze ondertekenen en "
+        f"terugsturen naar {van}? Heb je vragen, laat het ons gerust weten.\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata") if herinnering else (
         f"Beste {str(aan.get('name') or '').split(' ')[0] or 'relatie'},\n\nIn de bijlage vind je de {', '.join(namen).lower()} voor {klant}. "
-        f"Wil je de documenten ondertekenen en getekend terugsturen naar {van}?\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata")
-    html_ = M.opmaak(f"Contractdocumenten {klant}", 'Ter ondertekening: ' + ', '.join(namen) + '.', tekst=tekst)
-    M.verstuur(van, [mail], f"Contractdocumenten {klant} ter ondertekening", html_, bijlagen=bijlagen)
+        f"Wil je de documenten ondertekenen en getekend terugsturen naar {van}?\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata"))
+    html_ = M.opmaak(f"{soort} {klant}", ('Herinnering, ter ondertekening: ' if herinnering else 'Ter ondertekening: ') + ', '.join(namen) + '.', tekst=tekst)
+    M.verstuur(van, [mail], f"{'Herinnering: ' if herinnering else ''}{soort} {klant} ter ondertekening", html_, bijlagen=bijlagen)
     if b.get('saveContact'):
         try:
             _contact_mail(A._at(), cid, aan)
         except ApiFout as e:
             log.info('Contactpersoon bijwerken na mailen contractdocumenten: %s', e)
     _bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'docs': docs, 'formats': ['mail'], 'concept': False,
-                          'attached': False, 'mailedTo': {'name': str(aan.get('name') or ''), 'email': mail}, 'files': bestanden, 'data': data},
-            kans=b.get('opportunityId'))
+                          'attached': False, 'mailedTo': {'name': str(aan.get('name') or ''), 'email': mail}, 'files': bestanden, 'data': data,
+                          'reminder': herinnering},
+            kans=b.get('opportunityId'),
+            status=(docs, {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'herinnerd' if herinnering else 'verstuurd',
+                           'via': 'e-mail', 'note': f"aan {aan.get('name') or ''} <{mail}>".strip()}))
     c.L(f"Contractdocumenten ({', '.join(namen)}) voor {k.get('naam')} per e-mail naar {aan.get('name') or mail} gestuurd.")
     return {'sent': True, 'to': mail}
 

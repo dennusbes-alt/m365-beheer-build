@@ -3,7 +3,7 @@
 // Instellingen > Signify (koppeling en standaarden, directie), het venster Contractdocumenten (versturen) en het bedrijfsvenster
 // en de kanspagina (stand per envelop).
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileSignature, History, RefreshCw, Send, Trash2, Undo2 } from 'lucide-react';
+import { BellRing, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileSignature, History, RefreshCw, Send, Trash2, Undo2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
@@ -58,7 +58,7 @@ export function SignifyKoppeling() {
         <div style={{ marginTop: 14 }}><Card title="Standaarden bij versturen" icon={Send}>
           <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <Check checked={!!v.justdataTekent} disabled={!s.canEdit} onChange={z('justdataTekent')}>Justdata tekent ook digitaal</Check>
-            <Check checked={v.paraaf !== false} disabled={!s.canEdit} onChange={z('paraaf')}>Paraaf op elke pagina (naast de handtekening)</Check>
+            <span className="hint" style={{ margin: 0 }}>Elke pagina krijgt een paraaf, de laatste pagina de handtekening.</span>
             {v.justdataTekent && <div><label className="f">E-mailadres ondertekenaar Justdata{s.justdataName ? ` (${s.justdataName})` : ''}</label>
               <input value={v.justdataMail || ''} disabled={!s.canEdit} onChange={(e) => z('justdataMail')(e.target.value)} style={{ width: 260 }} placeholder="naam@justdata.nl" /></div>}
             {v.justdataTekent && <div><label className="f">Volgorde</label><select value={v.volgorde} disabled={!s.canEdit} onChange={(e) => z('volgorde')(e.target.value)}>
@@ -118,7 +118,7 @@ export function signifyVersturen(p) {
   return openModal((close) => <SignifyVersturen {...p} close={close} />, { wide: true });
 }
 
-export function SignifyVersturen({ companyId, company, opportunityId, data, docs, docNamen, close }) {
+export function SignifyVersturen({ companyId, company, opportunityId, data, docs, docNamen, close, replaces }) {
   const [s, setS] = useState(null);
   const c0 = contactVoorstel(data);
   const [o, setO] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '', mobile: '' });
@@ -132,7 +132,7 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
   const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(o.email.trim());
   const jdMist = jd && (!s.justdataName || !s.settings?.justdataMail);
   const stuur = async () => {
-    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: { ...o, saveContact: o.saveContact !== false }, justdataSigns: jd, message: bericht.trim() || null },
+    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: { ...o, saveContact: o.saveContact !== false }, justdataSigns: jd, message: bericht.trim() || null, replaces: replaces || null },
       { msg: 'Documenten maken en naar Signify sturen...' });
     if (r) { setKlaar(r); toast('Verstuurd via Signify.', 'g'); }
   };
@@ -198,6 +198,18 @@ export function SignifyLijst({ companyId, kaal, opnieuw, onWijzig }) {
   const download = async (x) => { const r = await act('sa.sign.downloaden', { documentId: x.documentId }, { msg: 'Downloaden...' }); if (r) toast(`${r.files.length} bestand(en) in ${r.folder}`, 'g'); };
   const verwerk = async (x) => { const r = await act('sa.sign.verwerken', { documentId: x.documentId }, { msg: 'In Autotask zetten...' }); if (r) { toast(r.item?.archived?.errors?.length ? 'Niet alles is gelukt.' : 'Getekende documenten staan in Autotask.', r.item?.archived?.errors?.length ? 'e' : 'g'); laad(false); } };
   const portal = () => act('open.url', { url: d.portal }, { quiet: true, nobusy: true });
+  const herinner = async (x) => {
+    const r = await act('sa.sign.herinneren', { documentId: x.documentId }, { msg: 'Herinnering sturen...' });
+    if (r) { toast(r.via === 'signify' ? `Herinnering via Signify naar ${r.to}.` : `Herinnering per e-mail naar ${r.to}.`, 'g'); laad(false); if (onWijzig) onWijzig(); }
+  };
+  const nogmaals = async (x) => {   // zelfde documenten opnieuw (actuele gegevens); de oude envelop wordt ingetrokken
+    const s = await api('sa.docs.lees', { companyId: x.companyId, opportunityId: x.opportunityId }).catch((e) => { toast(e.message, 'e'); return null; });
+    if (!s) return;
+    const namen = Object.fromEntries((s.docs || []).map((q) => [q.key, q.name]));
+    const r = await openModal((close) => <SignifyVersturen companyId={x.companyId} company={x.company} opportunityId={x.opportunityId} data={s.data}
+      docs={x.docs || []} docNamen={namen} replaces={x.status === 'SHARED' ? x.documentId : null} close={close} />, { xl: true });
+    if (r) { laad(true); if (onWijzig) onWijzig(); }
+  };
   return (
     <div className={kaal ? '' : 'card'} style={kaal ? { marginTop: 8 } : { padding: '8px 12px', marginBottom: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -227,6 +239,9 @@ export function SignifyLijst({ companyId, kaal, opnieuw, onWijzig }) {
           </div>}
           {x.archived && <div className="hint">{x.archived.errors?.length ? `Niet alles in Autotask: ${x.archived.errors.join('; ')}` : `Getekend en als bijlage in Autotask (${(x.archived.files || []).length} bestand(en)).`}</div>}
           <div className="btns" style={{ marginTop: 4 }}>
+            {x.status === 'SHARED' && <Btn s icon={BellRing} onClick={() => herinner(x)} title="Herinnering aan wie nog moet tekenen">Herinnering</Btn>}
+            {['SHARED', 'REJECTED', 'CANCELED', 'EXPIRED'].includes(x.status) && (x.docs || []).length > 0 && <Btn s icon={Send} onClick={() => nogmaals(x)}
+              title={x.status === 'SHARED' ? 'Nieuwe envelop met de actuele gegevens; deze wordt ingetrokken' : 'Opnieuw ter ondertekening'}>Opnieuw versturen</Btn>}
             {x.status === 'SHARED' && <Btn s icon={Undo2} onClick={() => intrekken(x)}>Intrekken</Btn>}
             {(x.status !== 'FINISHED' || d.canForce) && <Btn s icon={Trash2} onClick={() => weg(x)} title="Uit de app én uit Signify (verstuurd: eerst ingetrokken)">Weghalen</Btn>}
             <Btn s icon={Download} onClick={() => download(x)}>{x.status === 'FINISHED' ? 'Getekende versie downloaden' : 'Downloaden'}</Btn>

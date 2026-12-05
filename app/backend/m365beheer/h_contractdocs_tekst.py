@@ -841,7 +841,116 @@ def offerte(k: dict, j: dict) -> dict:
            ('p', f'Door ondertekening gaat {K} akkoord met deze offerte.'),
            _teken(j, k, datum_nl(k.get('documentdatum')))]
     return {'key': 'offerte', 'titel': titel, 'kop': f'{titel} {K}'.strip(), 'bestand': f"Offerte {nummer + ' ' if nummer else ''}Justdata - {k.get('kort') or K}",
-            'blokken': bl}
+            'blokken': bl, 'offerte': _offerte_model(k, j, o, regels, tot, titel, nummer)}
+
+
+GROEP = {'B': 'Beheerpakket', 'V': 'Beheerpakket', 'E': 'Beheerpakket', 'M': 'Microsoft 365-licenties', 'D': 'Overige diensten', 'S': 'Eenmalige kosten'}
+GROEP_VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Overige diensten', 'Eenmalige kosten']
+NIVEAU_NAAM = {'none': 'Basis', 'extra': 'Extra Veilig', 'extraPlus': 'Extra Veilig++', 'tm': 'Geen pakket (op nacalculatie)'}
+
+
+def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: str, nummer: str) -> dict:
+    """Gegevens voor de offerte-PDF (h_offerte_pdf): v2.104.13, combinatie van de pakketofferte en de offerte systeembeheer."""
+    import re as _re
+
+    from .h_offerte_pdf import eur2, uitleg
+    from .h_prijzen import INBEGREPEN
+    K = k.get('naam') or k.get('kort') or ''
+    per = {'maand': '/mnd', 'jaar': '/jaar', 'eenmalig': ''}
+    groepen: dict = {}
+    sub: dict = {}
+    for r in regels:
+        periode = r.get('periode') if r.get('periode') in per else 'maand'
+        code = str(r.get('code') or '')
+        g = 'Eenmalige kosten' if periode == 'eenmalig' else GROEP.get(code[:1].upper(), 'Overige diensten') if code else 'Overige diensten'
+        try:
+            prijs, aantal = float(r.get('prijs') or 0), float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            prijs, aantal = 0.0, 0.0
+        groepen.setdefault(g, []).append({'code': code, 'naam': str(r.get('naam') or ''), 'omschrijving': str(r.get('omschrijving') or ''),
+                                          'aantal': str(int(aantal) if aantal.is_integer() else aantal).replace('.', ','),
+                                          'prijs': eur2(prijs) + per[periode], 'totaal': eur2(prijs * aantal) + per[periode]})
+        s = sub.setdefault(g, {})
+        s[periode] = s.get(periode, 0) + prijs * aantal
+    lijst = []
+    for g in GROEP_VOLGORDE + [x for x in groepen if x not in GROEP_VOLGORDE]:
+        if g in groepen:
+            lijst.append({'titel': g, 'regels': groepen[g], 'subtotaal': ' + '.join(eur2(v) + per[p] for p, v in sub[g].items() if v) or eur2(0)})
+    # configuratie: niveau en omvang (uit de samenstelling, anders de gegevens van de klant)
+    niveau = o.get('niveau') or k.get('pakket') or ''
+    gebruikers = o.get('gebruikers')
+    servers = o.get('servers')
+    if gebruikers in (None, '') and k.get('omvang'):
+        m = _re.search(r'(\d+)\s*gebruiker', str(k['omvang']))
+        gebruikers = int(m.group(1)) if m else None
+        m = _re.search(r'(\d+)\s*server', str(k['omvang']))
+        servers = int(m.group(1)) if m else servers
+    config = [('Aantal gebruikers', gebruikers if gebruikers not in (None, '') else ''), ('Servers', servers if servers else 'Geen'),
+              ('Beveiligingspakket', NIVEAU_NAAM.get(niveau, '') or ('Op maat' if lijst else ''))]
+    if o.get('looptijdMaanden'):
+        config.append(('Looptijd', f"{int(o['looptijdMaanden'])} maanden"))
+    config = [(a, b) for a, b in config if b not in (None, '')]
+    licenties = []
+    for r in groepen.get('Microsoft 365-licenties', []):
+        termijn = ''
+        n = r['naam']
+        for woord, label in (('jaar-jaar', 'jaarlijks vooraf'), ('jaarlijks vooraf', 'jaarlijks vooraf'), ('maand-jaar', 'jaarcontract'),
+                             ('jaarcommitment', 'jaarcontract'), ('maand-maand', 'flexibel'), ('maandelijks opzegbaar', 'flexibel')):
+            if woord in n.lower():
+                termijn = label
+                n = _re.sub(r'\s*\([^)]*\)\s*$', '', n)
+                break
+        licenties.append(f"{n}: {r['aantal']}x{(' ' + termijn) if termijn else ''}")
+    tegels = [('Maandelijks totaal', eur2(tot['maand']), 'per maand, excl. btw', True)]
+    tegels.append(('Eenmalige kosten', eur2(tot['eenmalig']), 'setup, inrichting en migratie' if tot['eenmalig'] else 'geen', False))
+    if tot['jaar']:
+        tegels.append(('Jaarlijks (vooraf)', eur2(tot['jaar']), 'jaarlicenties, eens per jaar', False))
+    else:
+        tegels.append(('Eerste jaar totaal', eur2(tot['eenmalig'] + 12 * tot['maand']), 'eenmalig + 12 maanden', False))
+    som = [(lab, w, h) for lab, w, h in (('Eenmalig', eur2(tot['eenmalig']) if tot['eenmalig'] else '', False),
+                                          ('Maandelijks', f"{eur2(tot['maand'])}/mnd" if tot['maand'] else '', True),
+                                          ('Jaarlijks (vooraf)', f"{eur2(tot['jaar'])}/jaar" if tot['jaar'] else '', False)) if w]
+    # wat is inbegrepen: per niveau en per organisatie / gebruiker / server, met uitleg; handmatige regels erachter
+    gekozen = [str(x).strip() for x in o.get('inbegrepen') or [] if str(x).strip()]
+    secties, gehad = [], set()
+    if niveau in ('none', 'extra', 'extraPlus'):
+        servers_aan = bool(servers)
+        for nv in dict.fromkeys(('none', niveau)):
+            ib = INBEGREPEN.get(nv) or {}
+            for deel, label in (('org', 'per organisatie'), ('user', 'per gebruiker'), ('server', 'per server')):
+                if deel == 'server' and not servers_aan:
+                    continue
+                items = [x for x in ib.get(deel) or [] if (not gekozen or x in gekozen) and (nv, deel, x) not in gehad]
+                gehad.update((nv, deel, x) for x in items)
+                if items:
+                    secties.append({'titel': f"{'Inbegrepen' if nv == 'none' else NIVEAU_NAAM[nv]} - {label}", 'items': [(x, uitleg(x)) for x in items]})
+    al = {x for s in secties for x, _ in s['items']}
+    rest = [x for x in gekozen if x not in al]
+    if rest:
+        secties.append({'titel': 'Ook inbegrepen' if secties else 'Wat is inbegrepen', 'items': [(x, uitleg(x)) for x in rest]})
+    meta = [('Offertenummer', nummer), ('Datum', datum_nl(k.get('documentdatum'), True)),
+            ('Geldig tot', datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True) if o.get('geldigDagen') else ''),
+            ('Ingangsdatum', datum_nl(k.get('ingangsdatum'), True) if k.get('ingangsdatum') else ''),
+            ('Looptijd', (f"{int(o['looptijdMaanden'])} mnd" + (', verlengt' if o.get('verlengen', True) else '')) if o.get('looptijdMaanden') else '')]
+    voorwaarden = (f"Op deze offerte en de overeenkomst die daaruit volgt zijn de {j.get('avTitel') or 'algemene voorwaarden'} van "
+                   f"{j.get('naam') or 'Justdata'} van toepassing{(', versie van ' + datum_nl(j.get('avDatum'), True)) if j.get('avDatum') else ''}. "
+                   + (f"De looptijd is {int(o['looptijdMaanden'])} maanden" + (', daarna wordt de overeenkomst steeds stilzwijgend met dezelfde periode verlengd'
+                                                                             if o.get('verlengen', True) else '') + '. ' if o.get('looptijdMaanden') else '')
+                   + 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
+                     'die samen met deze offerte de overeenkomst vormen.')
+    teken = []
+    if str(j.get('ondertekenaar') or '').strip():
+        teken.append((0, {'voor': f"Voor {j.get('naam') or 'Justdata B.V.'}", 'naam': j.get('ondertekenaar') or '', 'functie': j.get('functie') or '',
+                          'plaats': j.get('plaats') or '', 'datum': datum_nl(k.get('documentdatum'))}))
+    teken.append((1, {'voor': f"Voor {k.get('kort') or K}", 'naam': k.get('ondertekenaar') or '', 'functie': k.get('functie') or '',
+                      'plaats': '', 'datum': ''}))
+    return {'titel': titel, 'nummer': nummer, 'datum': datum_nl(k.get('documentdatum'), True), 'geldigDagen': int(o.get('geldigDagen') or 30),
+            'geldigTot': datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True) if o.get('geldigDagen') else '',
+            'intro': o.get('intro') or OFFERTE_INTRO, 'akkoord': bool(o.get('akkoord')),
+            'klant': {'naam': K, 'tav': f"t.a.v. {k['ondertekenaar']}" if k.get('ondertekenaar') else '', 'adres': _adres(k),
+                      'email': o.get('email') or '', 'telefoon': o.get('telefoon') or ''},
+            'meta': meta, 'config': config, 'licenties': licenties, 'tegels': tegels, 'groepen': lijst, 'som': som, 'inbegrepen': secties,
+            'opmerkingen': str(o.get('opmerkingen') or '').strip(), 'voorwaarden': voorwaarden, 'ondertekening': teken}
 
 
 def _plus_dagen(s, n: int) -> str:

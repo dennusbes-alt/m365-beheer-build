@@ -7,11 +7,18 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { SignifyVersturen, signifyStatus } from './Signify.jsx';
-import { KlantKiezen, MailVersturen, contractDocs } from './ContractDocs.jsx';
+import { DocStatus, KlantKiezen, MailVersturen, contractDocs } from './ContractDocs.jsx';
 import { STANDAARD_CFG, Samensteller } from './Contracten.jsx';
 
 const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const PER = { maand: '/mnd', jaar: '/jaar', eenmalig: '' };
+// Veelgebruikte eenmalige kosten (prijs daarna aanpassen; 0 = nog invullen)
+const EENMALIG = [
+  { naam: 'Migratie e-mail en bestanden', omschrijving: 'Overzetten van postvakken, OneDrive en gedeelde bestanden naar Microsoft 365', aantal: 1, prijs: 0 },
+  { naam: 'Inrichten Microsoft 365-tenant', omschrijving: 'Tenant, domein, beveiliging en beleid volgens de Justdata-standaard', aantal: 1, prijs: 399 },
+  { naam: 'Werkplek inrichten', omschrijving: 'Per computer: installatie, Intune en overzetten van gegevens', aantal: 1, prijs: 0 },
+  { naam: 'Projecturen', omschrijving: 'Uitvoering volgens planning', aantal: 1, prijs: 0 },
+];
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 export const offerteTotalen = (regels) => {
   const t = { maand: 0, jaar: 0, eenmalig: 0 };
@@ -24,6 +31,9 @@ const totaalTekst = (t) => [t.eenmalig && `${eur(t.eenmalig)} eenmalig`, t.maand
 export function offerteStand(s) {
   if (!s || s.error) return { k: '', l: '' };
   if (s.signed?.offerte) return { k: 'akkoord', l: `Akkoord ${s.signed.offerte.at || ''}`.trim(), c: 'g' };
+  const ds = s.docState?.offerte;   // v2.104.13: stand uit de historie (Signify werkt zichzelf bij)
+  if (ds && ds.state === 'wacht') return { k: 'verstuurd', l: ds.label, c: 'b' };
+  if (ds && ['geweigerd', 'ingetrokken', 'verlopen'].includes(ds.state)) return { k: 'verstuurd', l: ds.label, c: ds.color || 'o' };
   const h = (s.history || []).find((x) => (x.docs || []).includes('offerte'));
   if (h && (h.kind === 'signify' || h.kind === 'mail')) return { k: 'verstuurd', l: h.kind === 'signify' ? 'Verstuurd via Signify' : 'Per e-mail verstuurd', c: 'b' };
   if (h && !h.concept) return { k: 'gemaakt', l: `Gemaakt ${datumNl(h.at)}`, c: 'b' };
@@ -103,6 +113,9 @@ export function OfferteKaart({ o, s, herlaad }) {
           </div>
           {['gemaakt', 'verstuurd'].includes(st.k) && <div className="btns" style={{ marginTop: 6 }}>
             <Btn s icon={CheckCircle2} onClick={() => akkoord(true)} title="De klant ging akkoord (bijv. getekend per e-mail teruggestuurd)">Klant is akkoord</Btn></div>}
+          {!['geen', 'concept', ''].includes(st.k) && <div style={{ marginTop: 6 }}>
+            <DocStatus companyId={o.companyId} company={o.company} opportunityId={o.id} staat={s.docState || {}} docs={['offerte']} namen={{ offerte: 'Offerte' }} herlaad={herlaad} compact />
+          </div>}
           {st.k === 'akkoord' && <div className="btns" style={{ marginTop: 6 }}>
             <Btn s v="p" icon={FileText} onClick={async () => { await contractDocs({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); }}>Volgende stap: contractdocumenten</Btn>
             <Btn s onClick={() => akkoord(false)}>Akkoord weghalen</Btn></div>}
@@ -122,6 +135,7 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   const [klaar, setKlaar] = useState(null);
   const [stap, setStap] = useState('');
   const [sign, setSign] = useState(null);
+  const [samenDocs, setSamenDocs] = useState(false);   // offerte + NDA, verwerkersovereenkomst en SLA in één envelop / e-mail
   const bewaard = useRef('');
   const huidig = useRef(null);
   useEffect(() => { signifyStatus().then(setSign); }, []);
@@ -149,7 +163,9 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   if (!regels.some((r) => !leeg(r.naam))) mist.push('minstens één regel');
   const jMist = (s.missing || []).filter((m) => m.who === 'justdata' && (m.docs || []).includes('offerte')).map((m) => m.label);
   const alles = [...mist, ...jMist];
-  const docNamen = { offerte: 'Offerte' };
+  const docNamen = { offerte: 'Offerte', nda: 'Geheimhoudingsovereenkomst (NDA)', vwo: 'Verwerkersovereenkomst', sla: 'Service Level Agreement (SLA)' };
+  const verstuurDocs = samenDocs ? ['offerte', 'nda', 'vwo', 'sla'] : ['offerte'];
+  const docsMist = samenDocs ? (s.missing || []).filter((m) => (m.docs || []).some((d) => d !== 'offerte') && !(m.docs || []).includes('offerte')).map((m) => m.label) : [];
   const bewaar = async () => {
     const r = await act('sa.docs.opslaan', { companyId, opportunityId, data: v }, { msg: 'Offerte opslaan...' });
     if (r) { bewaard.current = JSON.stringify(v); setS({ ...s, missing: r.missing, saved: true }); }
@@ -165,7 +181,7 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
     const vervang = !regels.some((x) => !leeg(x.naam)) || await ask(`Er staan al ${regels.length} regel(s) in de offerte. Vervangen door de ${r.regels.length} regel(s) uit de samenstelling (${r.pakket})?`, 'Vervangen');
     if (!vervang) return;
     setV({ ...v, pakket: cfg.pakket === false ? 'tm' : cfg.level, omvang: `${cfg.users} gebruikers${cfg.hasServers ? `, ${cfg.servers} server(s)` : ''}`,
-      offerte: { ...o, regels: r.regels, inbegrepen: r.inbegrepen } });
+      offerte: { ...o, regels: r.regels, inbegrepen: r.inbegrepen, niveau: r.niveau, gebruikers: r.gebruikers, servers: r.servers } });
     setSamen(false);
     toast(`${r.regels.length} regel(s) overgenomen uit ${r.pakket}.`, 'g');
   };
@@ -178,11 +194,11 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
       <input type={p.type || 'text'} value={w ?? ''} onChange={(e) => on(p.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)} placeholder={p.ph} style={{ width: '100%' }} /></div>);
 
   if (stap === 'signify') {
-    return <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={['offerte']} docNamen={docNamen}
+    return <SignifyVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={verstuurDocs} docNamen={docNamen}
       close={(r) => { setStap(''); if (r) close(r); }} />;
   }
   if (stap === 'mail') {
-    return <MailVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={['offerte']} docNamen={docNamen}
+    return <MailVersturen companyId={companyId} company={company} opportunityId={opportunityId} data={v} docs={verstuurDocs} docNamen={docNamen}
       close={(r) => { setStap(''); if (r) close(r); }} />;
   }
   if (klaar) {
@@ -253,6 +269,11 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
           <Btn s icon={Calculator} style={{ marginLeft: 'auto' }} onClick={() => setSamen(!samen)}>{samen ? 'Samenstellen sluiten' : 'Samenstellen (pakket + licenties)'}</Btn>
           <Btn s icon={Plus} onClick={() => zo('regels')([...regels, { code: '', naam: '', omschrijving: '', aantal: 1, prijs: 0, periode: 'maand' }])}>Regel</Btn>
         </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
+          <span className="hint" style={{ margin: 0 }}>Eenmalig toevoegen:</span>
+          {EENMALIG.map((x) => <Btn s key={x.naam}
+            onClick={() => zo('regels')([...regels, { ...x, code: `X-${String(regels.filter((q) => String(q.code || '').startsWith('X-')).length + 1).padStart(3, '0')}`, periode: 'eenmalig' }])}>+ {x.naam}</Btn>)}
+        </div>
         {samen && <div className="card" style={{ padding: 10, marginTop: 8, background: 'var(--acl)' }}>
           <div className="hint" style={{ marginTop: 0 }}>Stel het pakket samen zoals op de offertepagina; met <b>Regels overnemen</b> komen de bedragen in de offerte (daarna nog aan te passen).</div>
           <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}><input type="checkbox" checked={cfg.pakket !== false} onChange={(e) => setCfg({ ...cfg, pakket: e.target.checked })} />Met beheerpakket (Full Service)</label>
@@ -298,13 +319,16 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
         <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={vorm.includes('docx')} onChange={() => setVorm(vorm.includes('docx') ? vorm.filter((x) => x !== 'docx') : [...vorm, 'docx'])} />Word (om te bewerken)</label>
         <span className="hint" style={{ margin: 0 }}>De PDF komt ook als bijlage bij de {opportunityId ? 'kans' : 'klant'} in Autotask.</span>
       </div>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={samenDocs} onChange={(e) => setSamenDocs(e.target.checked)} />
+        NDA, verwerkersovereenkomst en SLA meesturen (één envelop in Signify / één e-mail: de klant tekent alles in één keer)</label>
+      {samenDocs && docsMist.length > 0 && <Msg kind="warn"><b>Voor de contractdocumenten nog nodig:</b> {docsMist.join(', ')}. Vul dit aan via de contractdocumenten (kanspagina) of verstuur eerst alleen de offerte.</Msg>}
       {alles.length > 0 && <Msg kind="warn"><b>Nog nodig:</b> {alles.join(', ')}.{jMist.length > 0 && !s.canSettings ? ' De gegevens van Justdata vult de directie aan (Sales > Contractdocumenten).' : ''}</Msg>}
       <div className="foot" style={{ flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => close(null)}>Sluiten</button>
         <Btn onClick={async () => { if (await bewaar()) toast('Offerte bewaard.', 'g'); }}>Opslaan</Btn>
         {alles.length > 0 && <Btn disabled={!vorm.length} onClick={() => maken(true)}>Als concept maken</Btn>}
-        <Btn icon={Mail} disabled={alles.length > 0} onClick={async () => { if (await bewaar()) setStap('mail'); }}>Per e-mail naar de klant</Btn>
-        {sign?.configured && <Btn icon={FileSignature} disabled={alles.length > 0} onClick={async () => { if (await bewaar()) setStap('signify'); }}>Via Signify laten tekenen</Btn>}
+        <Btn icon={Mail} disabled={alles.length > 0 || docsMist.length > 0} onClick={async () => { if (await bewaar()) setStap('mail'); }}>Per e-mail naar de klant</Btn>
+        {sign?.configured && <Btn icon={FileSignature} disabled={alles.length > 0 || docsMist.length > 0} onClick={async () => { if (await bewaar()) setStap('signify'); }}>Via Signify laten tekenen</Btn>}
         <button className="btn p" disabled={alles.length > 0 || !vorm.length} onClick={() => maken(false)}>Offerte maken</button>
       </div>
     </div>);
