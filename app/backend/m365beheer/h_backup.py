@@ -199,7 +199,20 @@ class Gedeeld:
         item = self.cache.get('raw:' + titel)
         return item[1] if item else None
 
+    def lees_json(self, titel: str, ttl: int = 600, standaard=None):
+        """Als lees_raw, maar de opgeslagen JSON-tekst als object (lijst/dict). Kapot of leeg = standaard ({})."""
+        w = self.lees_raw(titel, ttl)
+        if isinstance(w, (dict, list)):
+            return w
+        try:
+            v = json.loads(w) if w else None
+        except (ValueError, TypeError):
+            v = None
+        return v if v is not None else ({} if standaard is None else standaard)
+
     def schrijf_raw(self, titel: str, waarde: str | None) -> None:
+        if waarde is not None and not isinstance(waarde, str):   # SharePoint wil tekst: objecten altijd als JSON (gaf 'Invalid request')
+            waarde = json.dumps(waarde, ensure_ascii=False, separators=(',', ':'))
         g, site, lid = self._lijst()
         bestaand = [it for it in self._items() if (it.get('fields') or {}).get('Title') == titel]
         for it in (bestaand[1:] if waarde is not None else bestaand):

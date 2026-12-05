@@ -28,7 +28,7 @@ import time
 from datetime import datetime
 
 from .clients import ApiFout, achtergrond_fn
-from .context import Ctx, api
+from .context import API, Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 
 log = logging.getLogger('m365beheer')
@@ -75,12 +75,12 @@ def _schoon(n: str) -> str:
 
 
 def _stand(titel: str, vers: bool = False) -> dict:
-    return GEDEELD.lees_raw(titel, 0 if vers else 120) or {}
+    return GEDEELD.lees_json(titel, 0 if vers else 120)
 
 
 def _stand_zet(titel: str, org_id, sleutel: str, waarde) -> None:
     with _lock:
-        d = GEDEELD.lees_raw(titel, 0) or {}
+        d = GEDEELD.lees_json(titel, 0)
         e = d.setdefault(str(org_id), {})
         if waarde is None:
             e.pop(sleutel, None)
@@ -148,7 +148,7 @@ def structuur(org_id, toepassen: bool = True) -> dict:
         with _lock:
             _GEHEUGEN[str(org_id)] = (time.time(), ids)
         with _lock:
-            d = GEDEELD.lees_raw('itglue-mappen', 0) or {}
+            d = GEDEELD.lees_json('itglue-mappen', 0)
             d[str(org_id)] = {**(d.get(str(org_id)) or {}), **ids}
             GEDEELD.schrijf_raw('itglue-mappen', d)
     overig = [{'name': x['name'], 'count': x['count']} for x in top]
@@ -374,6 +374,23 @@ def doc_structuur_alle(c: Ctx, b: dict) -> dict:
     threading.Thread(target=achtergrond_fn(run), daemon=True, name='itglue-mappen').start()
     c.L(f'IT Glue-mappenstructuur toepassen gestart voor {len(orgs)} klant(en).')
     return dict(_JOB)
+
+
+def auto_alle(c: Ctx) -> None:
+    """Eén keer per dag (gedeeld, dus voor heel Justdata) de vaste mappen bij elke klant controleren en aanvullen, zonder klikken.
+    Aangeroepen bij het openen van Documentatie (doc.oporde)."""
+    vandaag = datetime.now().strftime('%Y-%m-%d')
+    try:
+        if _JOB['bezig'] or GEDEELD.lees_raw('itglue-mappen-auto', 300) == vandaag:
+            return
+        GEDEELD.schrijf_raw('itglue-mappen-auto', vandaag)
+    except Exception as e:  # noqa: BLE001
+        log.info('IT Glue-mappen automatisch: %s', e)
+        return
+    try:
+        API['doc.structuur.alle'](c, {})
+    except Exception as e:  # noqa: BLE001
+        log.info('IT Glue-mappen automatisch starten: %s', e)
 
 
 @api('doc.structuur.status')

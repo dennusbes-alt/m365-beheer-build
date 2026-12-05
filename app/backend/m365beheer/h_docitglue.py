@@ -197,7 +197,7 @@ def doc_dossier(c: Ctx, b: dict) -> dict:
     ig_naam = {x['name'].lower() for x in ig['contactList']}
     contact_mist = [x for x in at_contacten if (x.get('email') or '').lower() not in ig_mail and x['name'].lower() not in ig_naam]
 
-    auto = (GEDEELD.lees_raw('doc-auto', 300) or {}).get(str(o['id'])) or {}
+    auto = (GEDEELD.lees_json('doc-auto', 300)).get(str(o['id'])) or {}
     from . import h_itgluemap as MAP
     try:
         struct = {'supported': True, **MAP.structuur(o['id'], False)}
@@ -394,7 +394,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
     try:
         r = MAP.bewaar(o['id'], soort, f'auto:{soort}', titel, _html(tekst))
         with _lock:
-            d = GEDEELD.lees_raw('doc-auto', 0) or {}
+            d = GEDEELD.lees_json('doc-auto', 0)
             oud = (d.get(str(o['id'])) or {}).get(soort)
             d.setdefault(str(o['id']), {})[soort] = f"d{r['id']}"
             GEDEELD.schrijf_raw('doc-auto', d)
@@ -405,7 +405,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
         pass
     traits = {'titel': titel[:250], 'soort': f'Automatisch: {AUTO[soort]}', 'inhoud': _html(tekst), 'gekoppeld-aan': '', 'bijgewerkt': nu}
     with _lock:
-        d = GEDEELD.lees_raw('doc-auto', 0) or {}
+        d = GEDEELD.lees_json('doc-auto', 0)
     bestaand = (d.get(str(o['id'])) or {}).get(soort)
     if bestaand and str(bestaand).startswith('d'):
         bestaand = None
@@ -425,7 +425,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
         aid = (r.get('data') or {}).get('id')
         url = ((r.get('data') or {}).get('attributes') or {}).get('resource-url') or ''
         with _lock:
-            d = GEDEELD.lees_raw('doc-auto', 0) or {}
+            d = GEDEELD.lees_json('doc-auto', 0)
             d.setdefault(str(o['id']), {})[soort] = aid
             GEDEELD.schrijf_raw('doc-auto', d)
     return {'kind': soort, 'title': titel, 'id': aid, 'url': url}
@@ -462,7 +462,7 @@ def doc_auto_alle(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if _JOB['bezig']:
         return dict(_JOB)
-    d = GEDEELD.lees_raw('doc-auto', 0) or {}
+    d = GEDEELD.lees_json('doc-auto', 0)
     orgs = {str(o['id']): o for o in IG._INDEX.get('orgs') or []}
     werk = [(orgs[k], list(v)) for k, v in d.items() if k in orgs and v]
     _JOB.update(bezig=True, klaar=0, totaal=len(werk), fouten=[], eind='')
@@ -491,7 +491,7 @@ def _score_bewaren(uit: dict, gevraagd: str = '') -> None:
     """Uitkomst van een klantdossier gedeeld onthouden (overzicht per klant in de klantenlijst, ook voor collega's)."""
     try:
         with _lock:
-            d = GEDEELD.lees_raw('doc-scores', 0) or {}
+            d = GEDEELD.lees_json('doc-scores', 0)
             e = {'score': uit['score'], 'have': sum(1 for x in uit['basis'] if x['present']), 'total': len(uit['basis']),
                              'missing': [x['label'] for x in uit['basis'] if not x['present']], 'stale': len(uit['stale']),
                              'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
@@ -505,7 +505,9 @@ def _score_bewaren(uit: dict, gevraagd: str = '') -> None:
 @api('doc.oporde')
 def doc_oporde(c: Ctx, b: dict) -> dict:
     """Per klant hoe de documentatie op orde is: de score van het laatst berekende klantdossier (gedeeld)."""
-    return {'orgs': GEDEELD.lees_raw('doc-scores', 300) or {}, 'job': dict(_SCORE_JOB)}
+    from . import h_itgluemap as MAP
+    MAP.auto_alle(c)   # eens per dag de vaste mappen bij elke klant (achtergrond)
+    return {'orgs': GEDEELD.lees_json('doc-scores', 300), 'job': dict(_SCORE_JOB), 'folders': {k: MAP._JOB.get(k) for k in ('bezig', 'klaar', 'totaal', 'eind')}}
 
 
 @api('doc.oporde.alle')
@@ -541,7 +543,7 @@ def doc_oporde_alle(c: Ctx, b: dict) -> dict:
 @api('doc.auto.status')
 def doc_auto_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    d = GEDEELD.lees_raw('doc-auto', 300) or {}
+    d = GEDEELD.lees_json('doc-auto', 300)
     return {**_JOB, 'orgs': len([k for k, v in d.items() if v])}
 
 
