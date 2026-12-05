@@ -34,7 +34,9 @@ export async function oppakkenTickets(ids, { openen = true } = {}) {
   if (!o?.me) { toast('Je Autotask-medewerker is niet gevonden.', 'e'); return false; }
   const r = await act('sd.triage', { ids, resourceId: o.me.id, ...(o.inProgress != null ? { status: o.inProgress } : {}) }, { msg: 'Oppakken...' });
   const ok = uitkomst(r, 'Opgepakt');
-  if (ok && openen) openTicket((r.results.find((x) => x.ok) || {}).id || ids[0]);
+  const id = (r?.results?.find((x) => x.ok) || {}).id || ids[0];
+  if (ok && typeof openen === 'function') openen(id);   // bijv. eerst het overzichtsvenster sluiten, dan het ticket openen
+  else if (ok && openen) openTicket(id);
   return ok;
 }
 export async function toewijzenTickets(ids, rid, naam = '') {

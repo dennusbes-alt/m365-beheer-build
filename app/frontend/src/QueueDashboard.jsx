@@ -286,7 +286,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
       <TicketFilterBalk lijst={naZoeken} f={tf} setF={setTf} />
       {sel.length > 0 && acties && (
         <div className="sdq-bulk"><b>{sel.length} gekozen</b>
-          {acties.oppakken && <Btn s v="p" icon={Hand} onClick={() => doe(() => acties.oppakken(ids))}>Oppakken</Btn>}
+          {acties.oppakken && <Btn s v="p" icon={Hand} onClick={() => { close(true); acties.oppakken(ids); }} title="Aan mij, op In Progress en het ticket openen">Oppakken</Btn>}
           {acties.members && <select defaultValue="" onChange={(e) => { const v = e.target.value; e.target.value = ''; if (v) doe(() => acties.toewijzen(ids, v)); }} style={{ width: 'auto' }}>
             <option value="">Toewijzen aan...</option>{acties.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}
           {acties.priorities?.length > 0 && <select defaultValue="" onChange={(e) => { const v = e.target.value; e.target.value = ''; if (v) doe(() => acties.prioriteit(ids, v)); }} style={{ width: 'auto' }}>
@@ -320,7 +320,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
                 <td><small>{duur(t.hours)}</small></td>
                 <td><small className={t.overdue ? 'rood' : ''}>{datumTijd(t.dueAt) || t.due || ''}</small></td>
                 <td><small title={datumTijd(t.lastActivity)}>{geleden(t.lastActivity)}</small></td>
-                <td><SnelActies t={t} klaar={acties?.klaar} compact escaleren={level === 'l1'} openen={false} /></td>
+                <td><SnelActies t={t} klaar={acties?.klaar} compact escaleren={level === 'l1'} openen={(id) => { close(null); openTicket(id); }} /></td>
               </tr>
               {uit && <tr className="qd-detail"><td colSpan={KOLOM.length + 3}>
                 <div className="qd-detail-in">
