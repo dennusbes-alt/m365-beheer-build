@@ -1485,11 +1485,32 @@ _SPM_KLANT = {'acc': ''}
 _spm_libs_oud = API['spm.libs']
 
 
+_SPM_APP = {'app': False, 'consented': False, 'active': False}
+
+
+def _spm_app_st():
+    return dict(_SPM_APP, allowed=True, appId='11111111-2222-3333-4444-555555555555' if _SPM_APP['app'] else '', end='17:30' if _SPM_APP['active'] else '',
+                consentUrl='https://login.microsoftonline.com/test/adminconsent?client_id=test&redirect_uri=https://office.com' if _SPM_APP['app'] else '')
+
+
+def _spm_app_status(c, b):
+    if b.get('fresh') and _SPM_APP['app']:
+        _SPM_APP['consented'] = True   # testmodus: de klant heeft inmiddels toestemming gegeven
+    return _spm_app_st()
+
+
+API['spm.app.status'] = _spm_app_status
+API['spm.app.inrichten'] = lambda c, b: (time.sleep(1), _SPM_APP.update(app=True), c.L("App 'Justdata mapmachtigingen' aangemaakt (testmodus)."), _spm_app_st())[3]
+API['spm.app.start'] = lambda c, b: (time.sleep(1), _SPM_APP.update(active=True), _spm_app_st())[2]
+API['spm.app.stop'] = lambda c, b: (_SPM_APP.update(active=False), _spm_app_st())[1]
+API['spm.app.weg'] = lambda c, b: (_SPM_APP.update(app=False, consented=False, active=False), _spm_app_st())[1]
+
+
 def _spm_libs(c, b):
-    if not _SPM_KLANT['acc']:
+    if not _SPM_KLANT['acc'] and not _SPM_APP['active']:
         raise _HSPM.KlantLoginNodig('Microsoft laat je Justdata-account (GDAP) niet in de inhoud van SharePoint-sites, ook niet als sitebeheerder. '
-                                    'Log één keer in met een beheeraccount van de klant zelf (bijv. beheer@klant.onmicrosoft.com); '
-                                    'daarna werkt Mapmachtigingen voor deze klant de rest van de sessie.', 403)
+                                    'Regel eenmalig toegang via de Justdata-app (een globale beheerder van de klant geeft één keer toestemming), '
+                                    'of log in met een beheeraccount van de klant zelf (alleen deze sessie).', 403)
     return _spm_libs_oud(c, b)
 
 

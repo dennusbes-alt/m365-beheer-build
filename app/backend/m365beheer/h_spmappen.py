@@ -44,6 +44,10 @@ def _token(c: Ctx, host: str) -> str:
     eigen = c.staat.auth.token_klant(c.t.id, host)
     if eigen:
         return eigen
+    from . import h_spapp
+    app = h_spapp.token(c, host)   # werksessie met de app 'Justdata mapmachtigingen' (v2.116.6)
+    if app:
+        return app
     soort = 'sp:' + host
     try:
         return c.staat.auth.token(c.t.id, soort, interactief=False)
@@ -53,7 +57,7 @@ def _token(c: Ctx, host: str) -> str:
         return c.staat.auth.token(c.t.id, soort, interactief=False)
 
 
-def _req(c: Ctx, site: str, methode: str, pad: str, json=None, params=None):
+def _req(c: Ctx, site: str, methode: str, pad: str, json=None, params=None, _opnieuw: bool = True):
     site = site.rstrip('/')
     h = {'Authorization': 'Bearer ' + _token(c, _host(site)), 'Accept': 'application/json;odata=nometadata'}
     if json is not None:
@@ -68,13 +72,27 @@ def _req(c: Ctx, site: str, methode: str, pad: str, json=None, params=None):
             ms = r.headers.get('x-ms-diagnostics') or ''
         log.info('SharePoint-mappen %s op %s: %s', r.status_code, site, ms[:200])
         klant = c.staat.auth.klant_account(c.t.id)
+        from . import h_spapp
+        if not klant and h_spapp._SESSIES.get(c.t.id):   # noqa: SLF001
+            if _opnieuw:   # net gegeven toestemming of nieuw certificaat: SharePoint kent het soms pas na enkele seconden
+                time.sleep(5)
+                return _req(c, site, methode, pad, json, params, _opnieuw=False)
+            raise ApiFout(f"De app '{h_spapp.NAAM}' krijgt geen toegang tot deze site. Is de toestemming bij de klant ingetrokken? "
+                          'Kijk bij Mapmachtigingen > Toegang via de Justdata-app.' + (f' (Microsoft: {ms[:150]})' if ms else ''), r.status_code)
+        if not klant and _opnieuw and h_spapp._mag(c):   # noqa: SLF001
+            try:
+                if h_spapp.status(c).get('consented'):   # klant gaf eerder toestemming: werksessie starten, zonder klantaccount
+                    h_spapp.start(c)
+                    return _req(c, site, methode, pad, json, params, _opnieuw=False)
+            except ApiFout as e:
+                log.info('Mapmachtigingen-app niet gestart: %s', str(e)[:160])
         if klant:
             raise ApiFout(f'Het account {klant} heeft geen toegang tot deze site. Maak dit account sitebeheerder (SharePoint-beheercentrum > '
                           'Actieve sites > site > Machtigingen > Sitebeheerders) of log in met een ander beheeraccount van de klant.'
                           + (f' (Microsoft: {ms[:150]})' if ms else ''), r.status_code)
         raise KlantLoginNodig('Microsoft laat je Justdata-account (GDAP) niet in de inhoud van SharePoint-sites, ook niet als sitebeheerder. '
-                              'Log één keer in met een beheeraccount van de klant zelf (bijv. beheer@klant.onmicrosoft.com); '
-                              'daarna werkt Mapmachtigingen voor deze klant de rest van de sessie.', r.status_code)
+                              'Regel eenmalig toegang via de Justdata-app (een globale beheerder van de klant geeft één keer toestemming), '
+                              'of log in met een beheeraccount van de klant zelf (alleen deze sessie).', r.status_code)
     if r.status_code >= 400:
         try:
             ms = (r.json().get('odata.error') or {}).get('message', {}).get('value') or r.text

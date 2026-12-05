@@ -1,7 +1,7 @@
 // SharePoint-mapmachtigingen in gewone taal: site -> bibliotheek -> map, wie heeft toegang, toegang geven of weghalen,
 // en een nieuwe medewerker dezelfde maptoegang geven als een collega. Voor servicedeskmedewerkers zonder SharePoint-kennis.
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Copy, Folder, FolderLock, Globe, Library, LogIn, LogOut, RotateCcw, Trash2, UserPlus, Users } from 'lucide-react';
+import { ChevronRight, Copy, Folder, FolderLock, Globe, KeyRound, Library, LogIn, LogOut, RefreshCw, RotateCcw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { act, api, getTenant } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { doorgeven, getUsers } from '../store.jsx';
@@ -21,6 +21,7 @@ export default function Mappen() {
   const [fout, setFoutTekst] = useState('');
   const [klantNodig, setKlantNodig] = useState(false);   // SharePoint weigert GDAP: inloggen met klantaccount aanbieden
   const [klantAcc, setKlantAcc] = useState('');
+  const [appSt, setAppSt] = useState(null);       // app 'Justdata mapmachtigingen' bij de klant (v2.116.6)
   const [onboard, setOnboard] = useState(false);
   const setFout = (e) => { setFoutTekst(typeof e === 'string' ? e : e.message); setKlantNodig(!!(e && e.klantLogin)); };
   const [q, setQ] = useState('');
@@ -36,6 +37,7 @@ export default function Mappen() {
       if (vorige && doorgeven.mappenGebruiker) kiesSite(vorige, true);
     }).catch((e) => { setFout(e); setSites([]); });
     api('spm.klantstatus', {}, { quiet: true }).then((r) => setKlantAcc(r.account || '')).catch(() => {});
+    api('spm.app.status', {}, { quiet: true }).then(setAppSt).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const kiesSite = async (s, metOnboarding) => {
     setSite(s); setLib(null); setPad([]); setMappen(null); setRechten(null); setLibs(null); setFout('');
@@ -56,11 +58,71 @@ export default function Mappen() {
     const r = await act('spm.klantlogin', { site: site.url }, { msg: 'Inloggen met het beheeraccount van de klant (browser)...' });
     if (r) { setKlantAcc(r.account); kiesSite(site); }
   };
+  const appInrichten = async () => {
+    const r = await act('spm.app.inrichten', {}, { msg: "App 'Justdata mapmachtigingen' bij de klant aanmaken..." });
+    if (r) { setAppSt(r); if (r.consented) appStart(); }
+  };
+  const appControleren = async () => {
+    const r = await act('spm.app.status', { fresh: true }, { msg: 'Toestemming controleren...' });
+    if (!r) return;
+    setAppSt(r);
+    if (r.consented) appStart(); else toast('Nog geen toestemming. Microsoft kan er een paar minuten over doen nadat de klant de link heeft geopend.', 'warn');
+  };
+  const appStart = async () => {
+    const r = await act('spm.app.start', {}, { msg: 'Tijdelijk certificaat aanmaken (alleen in het geheugen)...' });
+    if (r) { setAppSt(r); if (site) kiesSite(site); }
+  };
+  const appStop = async () => { const r = await act('spm.app.stop', {}, { quiet: true }); if (r) { setAppSt(r); toast('Certificaat weggehaald. De app kan nu niets meer tot je opnieuw begint.'); } };
+  const appWeg = async () => {
+    if (!await ask("De app 'Justdata mapmachtigingen' verwijderen uit de tenant van de klant? Daarna is voor Mapmachtigingen opnieuw toestemming van een globale beheerder van de klant nodig.", 'Verwijderen')) return;
+    const r = await act('spm.app.weg', {}, { msg: 'App verwijderen...' });
+    if (r) setAppSt(r);
+  };
+  const kopieer = (t) => { navigator.clipboard.writeText(t).then(() => toast('Gekopieerd')).catch(() => toast('Kopiëren lukte niet', 'warn')); };
+  const consentTekst = (u) => `Beste beheerder,\n\nOm de mapmachtigingen in SharePoint voor jullie te kunnen beheren, vraagt Justdata eenmalig toestemming voor de app 'Justdata mapmachtigingen'. `
+    + `Deze app staat alleen in jullie eigen tenant en heeft alleen het SharePoint-recht om sites en machtigingen te beheren. Er wordt geen wachtwoord of geheim opgeslagen; `
+    + `Justdata gebruikt per werksessie een certificaat dat maximaal 8 uur geldig is. Jullie kunnen de app altijd verwijderen bij Microsoft Entra > Enterprise-apps.\n\n`
+    + `Open deze link met een account dat globale beheerder is en klik op Accepteren:\n${u}\n\nMet vriendelijke groet,\nJustdata`;
+  const AppKaart = () => {
+    if (!appSt || !appSt.allowed || !site) return null;
+    return (
+      <div className="card" style={{ marginTop: 10, borderLeft: '4px solid var(--cy)' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <ShieldCheck size={22} style={{ color: 'var(--hd)', flex: 'none', marginTop: 2 }} />
+          <div style={{ flex: 1 }}>
+            <b>Toegang via de Justdata-app (aanbevolen)</b>
+            <div className="hint" style={{ margin: '2px 0 8px' }}>Een globale beheerder van de klant geeft één keer toestemming. Daarna werkt Mapmachtigingen zonder klantaccount.
+              Veilig: de app staat alleen bij deze klant en mag alleen SharePoint. Er wordt nergens een geheim opgeslagen; per werksessie maakt de app een certificaat
+              dat hooguit 8 uur geldig is en alleen in het geheugen staat. Klaar = certificaat direct weg. De klant kan de app altijd verwijderen.</div>
+            {!appSt.app && <Btn v="p" icon={KeyRound} onClick={appInrichten}>App bij de klant aanmaken</Btn>}
+            {appSt.app && !appSt.consented && (
+              <>
+                <div className="hint" style={{ margin: '0 0 6px' }}>De app staat klaar. Nu moet een <b>globale beheerder van de klant</b> deze link openen en op Accepteren klikken:</div>
+                <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+                  <input className="mono" readOnly value={appSt.consentUrl} onFocus={(e) => e.target.select()} style={{ flex: 1 }} />
+                  <Btn s icon={Copy} onClick={() => kopieer(appSt.consentUrl)}>Link</Btn>
+                  <Btn s icon={Copy} onClick={() => kopieer(consentTekst(appSt.consentUrl))}>Tekst voor de klant</Btn>
+                </div>
+                <div style={{ marginTop: 8 }}><Btn v="p" s icon={RefreshCw} onClick={appControleren}>Toestemming gegeven? Controleren</Btn></div>
+              </>)}
+            {appSt.consented && !appSt.active && <Btn v="p" icon={KeyRound} onClick={appStart}>Werksessie starten</Btn>}
+          </div>
+        </div>
+      </div>);
+  };
+  const AppChip = () => (appSt && appSt.active && !klantAcc ? (
+    <div className="hint" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: -4, marginBottom: 8, flexWrap: 'wrap' }}>
+      <ShieldCheck size={13} /> SharePoint via de Justdata-app (certificaat tot {appSt.end}, alleen in het geheugen)
+      <button className="linkknop" onClick={appStop}><LogOut size={12} /> klaar, certificaat weghalen</button>
+      <button className="linkknop" onClick={appWeg}><Trash2 size={12} /> app bij klant verwijderen</button></div>) : null);
   const klantLogout = async () => { if (await act('spm.klantlogout', {}, { quiet: true }) !== null) { setKlantAcc(''); if (site) kiesSite(site); } };
   const Fout = () => (fout ? (
-    <Msg kind="warn">{fout}
-      {klantNodig && site && <div style={{ marginTop: 8 }}><Btn v="p" icon={LogIn} onClick={klantLogin}>Inloggen met beheeraccount van de klant</Btn></div>}
-    </Msg>) : null);
+    <>
+      <Msg kind="warn">{fout}
+        {klantNodig && site && <div style={{ marginTop: 8 }}><Btn icon={LogIn} onClick={klantLogin}>Of: inloggen met beheeraccount van de klant (alleen deze sessie)</Btn></div>}
+      </Msg>
+      {klantNodig && <AppKaart />}
+    </>) : null);
   const KlantChip = () => (klantAcc ? (
     <div className="hint" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: -4, marginBottom: 8 }}>
       SharePoint via klantaccount <b>{klantAcc}</b> (alleen deze sessie)
@@ -75,7 +137,7 @@ export default function Mappen() {
         <h2>Mapmachtigingen (SharePoint)</h2>
         <p className="sub">Bepaal wie bij welke map mag. Kies eerst de site, dan de bibliotheek en de map.</p>
         {nieuweMedewerker && <Msg kind="info">Nieuwe medewerker: <b>{nieuweMedewerker}</b>. Kies de site en bibliotheek; daarna kun je deze persoon toegang geven of dezelfde toegang als een collega.</Msg>}
-        <KlantChip /><Fout />
+        <KlantChip /><AppChip /><Fout />
         <Card title="Kies een site" icon={Globe} right={<SearchBox value={q} onChange={setQ} placeholder="Zoek site..." />}>
           <div className="list" style={{ maxHeight: 'calc(100vh - 330px)' }}>
             {shownSites.map((s) => <div key={s.url} className="li" onClick={() => kiesSite(s)}><Globe size={15} style={{ flex: 'none' }} /><span className="m"><b>{s.title}</b><small>{s.url}</small></span></div>)}
@@ -102,7 +164,7 @@ export default function Mappen() {
       <>
         <h2>Mapmachtigingen (SharePoint)</h2>
         {kruimel}
-        <KlantChip /><Fout />
+        <KlantChip /><AppChip /><Fout />
         {libs && libs.length > 0 && (
           <div className="card" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', borderLeft: '4px solid var(--cy)' }}>
             <UserPlus size={22} style={{ color: 'var(--hd)' }} />
@@ -144,7 +206,7 @@ export default function Mappen() {
       <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Mapmachtigingen (SharePoint)</h2></div>
         <Btn icon={Copy} onClick={zoals}>Zelfde toegang als collega...</Btn></div>
       {kruimel}
-      <KlantChip /><Fout />
+      <KlantChip /><AppChip /><Fout />
       {nieuweMedewerker && <Msg kind="info">Nieuwe medewerker: <b>{nieuweMedewerker}</b> <button className="linkknop" onClick={() => geven(nieuweMedewerker)}>toegang geven tot "{doel.label}"</button> {' · '}
         <button className="linkknop" onClick={() => { doorgeven.mappenGebruiker = ''; setNieuw(''); }}>klaar</button></Msg>}
       <div className="cols">

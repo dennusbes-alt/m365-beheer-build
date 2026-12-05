@@ -70,6 +70,7 @@ export default function Groepen() {
             <select className="n" style={{ width: 'auto' }} value={type} onChange={(e) => setType(e.target.value)}>
               <option value="">Alle typen</option>{types.map((t) => <option key={t}>{t}</option>)}
             </select>
+            <div className="n btns"><Btn v="p" s icon={Plus} onClick={() => nieuw(aangemaakt)}>Nieuw</Btn><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
           </div>
           <AllesVink ids={shown.slice(0, MAX_RIJEN).filter((x) => !x.sync).map((x) => x.id)} value={vink} onChange={setVink} />
           <div className="list" style={{ maxHeight: 'calc(100vh - 340px)' }}>
@@ -83,10 +84,7 @@ export default function Groepen() {
             {!shown.length && <div className="li empty">Niets gevonden</div>}
             <Meer totaal={shown.length} />
           </div>
-          <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
-            <div className="count" style={{ flex: 1, margin: 0 }}>{shown.length} items. Grijs = niet te wijzigen (dynamisch of on-premises).</div>
-            <div className="n btns"><Btn v="p" s icon={Plus} onClick={() => nieuw(aangemaakt)}>Nieuw</Btn><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-          </div>
+          <div className="count" style={{ marginTop: 8 }}>{shown.length} items. Grijs = niet te wijzigen (dynamisch of on-premises).</div>
         </div>
         <div>{g ? <Detail key={g.id} g={g} onDeleted={() => { setSel(null); verwijderd([g.id]); }} />
           : <div className="card muted"><UsersRound size={18} />Kies links een groep of postvak.</div>}</div>

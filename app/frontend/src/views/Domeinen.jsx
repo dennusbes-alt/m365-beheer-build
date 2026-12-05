@@ -43,7 +43,10 @@ export default function Domeinen() {
       <p className="sub">Domeinen van deze klant: live DNS-controle, toevoegen en verifiëren, standaarddomein en Exchange-instellingen.</p>
       <div className="cols">
         <div className="sticky">
-          <SearchBox value={q} onChange={setQ} placeholder="Zoek domein..." />
+          <div className="row">
+            <SearchBox value={q} onChange={setQ} placeholder="Zoek domein..." />
+            <div className="n btns"><Btn v="p" s icon={Plus} onClick={toevoegen}>Toevoegen</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div>
+          </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 320px)' }}>
             {shown.map((x) => (
               <div key={x.id} className={'li' + (x.id === sel ? ' on' : '')} onClick={() => setSel(x.id)}>
@@ -54,10 +57,7 @@ export default function Domeinen() {
             ))}
             {!shown.length && <div className="li empty">Geen domeinen gevonden</div>}
           </div>
-          <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
-            <div className="count" style={{ flex: 1, margin: 0 }}>{d.domains.length} domeinen</div>
-            <div className="n btns"><Btn v="p" s icon={Plus} onClick={toevoegen}>Toevoegen</Btn><Btn s icon={RefreshCw} onClick={() => laad()}>Vernieuwen</Btn></div>
-          </div>
+          <div className="count" style={{ marginTop: 8 }}>{d.domains.length} domeinen</div>
         </div>
         <div>{dom ? <Detail key={dom.id} dom={dom} exo={d.exo} onChanged={gewijzigd} />
           : <div className="card muted"><Globe size={18} />Kies links een domein.</div>}</div>
