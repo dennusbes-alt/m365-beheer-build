@@ -165,6 +165,12 @@ class Autotask:
             if poging < 4 and (r.status_code == 429 or (r.status_code >= 500 and 'threshold' in r.text[:500].lower())):
                 time.sleep(0.4 * (poging + 1))   # drempel overschreden: even wachten en opnieuw
                 continue
+            # v2.110.4: tijdelijke storing van Autotask (bijv. 503 'Service Unavailable - Zero size object' van de voorkant van Autotask):
+            # alleen bij lezen (GET of een query) opnieuw proberen; een wijziging nooit, die zou dubbel kunnen worden uitgevoerd
+            if poging < 3 and r.status_code in (502, 503, 504) and (methode == 'GET' or (methode == 'POST' and '/query' in url)):
+                log.info('Autotask %s %s gaf %s; opnieuw (poging %d)', methode, pad.split('/v1.0/')[-1][:50], r.status_code, poging + 2)
+                time.sleep(1.0 * (poging + 1))
+                continue
             break
         if r.status_code == 401:
             raise ApiFout('Autotask weigert de aanmelding (401). Controleer gebruikersnaam, secret en integratiecode.', 401)

@@ -41,6 +41,87 @@ def naam_soort(o: dict) -> str:
     return 'Telefonie' if is_tel(o) else 'Licentie'
 
 
+# ---------------------------------------------------------------- vaste opmaak van een bestelling/opzegging (v2.110.4)
+# Eis gebruiker: wat er besteld of opgezegd is, staat altijd duidelijk en overzichtelijk op het ticket (notitie) en in de tijdregistratie,
+# en bij Ready to Invoice zie je per ticket precies wat er is gewijzigd. Bij jaarlicenties staat erbij tot wanneer ze lopen.
+TERM_UITLEG = {'month': ('maand-maand', 'maandelijks opzegbaar'), 'year': ('maand-jaar', 'jaarcontract, per maand gefactureerd'),
+               'yearUpfront': ('jaar-jaar', 'jaarcontract, per jaar vooraf gefactureerd')}
+
+
+def _dmj(d) -> str:
+    d = str(d or '')[:10]
+    return '-'.join(reversed(d.split('-'))) if len(d) == 10 and d[4] == '-' else d
+
+
+def termijn_van(term: str, eind: str = '') -> str:
+    """'year'/'yearUpfront'/'month', of '' als onbekend. Onbekend met een einddatum ruim na deze maand = vermoedelijk een jaarcontract."""
+    if term in TERM_UITLEG:
+        return term
+    try:
+        if eind and (datetime.fromisoformat(str(eind)[:10]) - datetime.now()).days > 45:
+            return 'year?'
+        if eind:
+            return 'month?'
+    except ValueError:
+        pass
+    return ''
+
+
+def opzegbaar(term: str, eind: str = '') -> str:
+    """Tot wanneer loopt het en per wanneer kan het eraf, in gewone taal (ook om aan de klant door te geven)."""
+    t = termijn_van(term, eind)
+    tot = _dmj(eind)
+    if t in ('year', 'yearUpfront'):
+        return (f"Opzegbaar per jaar: loopt tot {tot}. Eerder eraf kan niet; de klant betaalt tot die datum." if tot
+                else 'Opzegbaar per jaar (jaarcontract): eraf kan pas aan het einde van het contractjaar.')
+    if t == 'year?':
+        return f"Loopt tot {tot} (vermoedelijk een jaarcontract): eerder eraf kan dan niet; de klant betaalt tot die datum."
+    if t in ('month', 'month?'):
+        return f"Opzegbaar per maand{f': de lopende maand loopt tot {tot}' if tot else ''}."
+    return 'Looptijd onbekend: de directie ziet in Pax8 of het per maand of per jaar opzegbaar is.' if not tot else f"Loopt tot {tot}."
+
+
+def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None) -> tuple[str, str]:
+    """(titel, tekst) van de notitie bij een bestelling of opzegging. fase: aangevraagd | opgepakt | verwerkt."""
+    qty = int(o.get('qty') or 0)
+    actie = ('Bestellen' if qty > 0 else 'Opzeggen') if fase != 'verwerkt' else ('Besteld' if qty > 0 else 'Opgezegd')
+    soort = 'Telefonie (IPOne)' if is_tel(o) else 'Licentie (Pax8)'
+    sub = o.get('subscription') or {}
+    term = str(o.get('term') or sub.get('term') or '')
+    eind = str(sub.get('end') or o.get('end') or '')
+    vorm = TERM_UITLEG.get(term)
+    regels = [f"{soort.upper()} - {actie.upper()} ({qty:+d})",
+              f"Product: {o.get('product') or ''}"]
+    if vorm:
+        regels.append(f"Vorm: {vorm[0]} ({vorm[1]})")
+    elif o.get('termLabel'):
+        regels.append(f"Vorm: {o['termLabel']}")
+    if qty < 0 and not is_tel(o):
+        regels.append(f"Looptijd: {opzegbaar(term, eind)}")
+        if sub.get('qty') is not None and fase != 'verwerkt':
+            regels.append(f"Nu bij de klant: {sub.get('qty')} stuks" + (f" ({sub.get('used')} in gebruik, {sub.get('free')} vrij)" if sub.get('used') is not None else '')
+                          + f"; daarna {max(0, int(sub.get('qty') or 0) + qty)}")
+    if qty > 0 and term in ('year', 'yearUpfront'):
+        regels.append('Looptijd: jaarcontract: vast voor 12 maanden vanaf de bestelling (eerder opzeggen kan niet). Laat de klant dit weten.')
+    elif qty > 0 and term == 'month':
+        regels.append('Looptijd: maandelijks opzegbaar.')
+    if o.get('forWho'):
+        regels.append(f"Voor: {o['forWho']}")
+    if o.get('company'):
+        regels.append(f"Klant: {o['company']}")
+    if fase == 'aangevraagd':
+        regels.append(f"Status: aangevraagd door {o.get('by') or wie}; de directie {'bestelt' if qty > 0 else 'zegt op'} in {bron(o)} en past het contract aan.")
+    elif fase == 'opgepakt':
+        regels.append(f"Status: opgepakt door {wie}; wordt {'besteld' if qty > 0 else 'opgezegd'} in {bron(o)}.")
+    else:
+        regels.append(f"Status: {'besteld' if qty > 0 else 'opgezegd'} in {bron(o)} en verwerkt door {wie}.")
+    regels += [x for x in (extra or []) if x]
+    if o.get('note'):
+        regels.append(f"Opmerking: {o['note']}")
+    titel = f"{'Telefonie' if is_tel(o) else 'Licentie'} {actie.lower()}: {qty:+d} {o.get('product') or ''}"[:250]
+    return titel, '\n'.join(regels)
+
+
 def _stand(vers: bool = False) -> list:
     w = GEDEELD.lees_raw('licentie-aanvragen', 0 if vers else 30)
     try:
@@ -134,9 +215,9 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
         o['subscription'] = {k_: ab.get(k_) for k_ in ('key', 'source', 'qty', 'used', 'free', 'end')}
         if not o.get('productId') and ab.get('productId'):
             o.update(productId=str(ab['productId']), term=str(ab.get('term') or ''), termLabel=str(ab.get('termLabel') or '')[:80])
-        info = [f"nu {ab.get('qty')} stuks"] + ([f"{ab.get('used')} in gebruik, {ab.get('free')} vrij"] if ab.get('used') is not None else []) \
-            + ([f"loopt tot {'-'.join(reversed(str(ab['end'])[:10].split('-')))}"] if ab.get('end') else [])
-        o['note'] = (o['note'] + (' · ' if o['note'] else '') + f"Abonnement: {str(ab.get('termLabel') or 'vorm onbekend')} ({', '.join(info)}).")[:500]
+        if ab.get('term') and not o.get('term'):
+            o['term'] = str(ab.get('term'))
+        o['until'] = opzegbaar(str(ab.get('term') or o.get('term') or ''), str(ab.get('end') or ''))   # ook voor het overzicht en Ready to Invoice
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
         o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
@@ -144,8 +225,7 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
         lijst = _stand(True)
         lijst.append(o)
         _bewaar(lijst)
-    tekst = (f"{'Telefonieaanvraag (IPOne)' if tel else 'Licentieaanvraag'}: {qty:+d} {product}" + (f" voor {o['forWho']}" if o.get('forWho') else '')
-             + f" bij {o['company']} (aangevraagd door {ik['name']})." + (f"\nOpmerking: {o['note']}" if o['note'] else ''))
+    titel, tekst = wijziging_tekst(o, 'aangevraagd', ik['name'])
     wacht_fout = ''
     if o['ticketId'] and not o.get('atClose'):
         inst = A._instellingen()
@@ -153,10 +233,12 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
             if qty > 0 or b.get('wait'):   # nieuwe licentie (of opzeggen bij uit dienst): het ticket wacht tot de directie het in Pax8 heeft gedaan
                 wacht(at, o['ticketId'], 'collega', tekst, ik, inst)
             else:
-                A._notitie(at, o['ticketId'], f"{naam_soort(o)}aanvraag {qty:+d} - {ik['name']}", tekst, inst)
+                A._notitie(at, o['ticketId'], titel, tekst, inst)
         except ApiFout as e:
             wacht_fout = str(e)
-    c.L(f"{naam_soort(o)} aangevraagd: {qty:+d} {product} ({o['company']}).")
+    # deze regel komt ook in de omschrijving van de tijdregel (ticketregistratie)
+    c.L(f"{naam_soort(o)} {'bestellen' if qty > 0 else 'opzeggen'} aangevraagd: {qty:+d} {product}" + (f" ({o['termLabel']})" if o.get('termLabel') and '(' not in product else '')
+        + (f" voor {o['forWho']}" if o.get('forWho') else '') + f" bij {str(o['company']).rstrip('.')}" + (f". {o['until']}" if o.get('until') else '.'))
     return {'request': o, 'waitError': wacht_fout}
 
 
@@ -258,6 +340,9 @@ def lic_klant(c: Ctx, b: dict) -> dict:
         meld.append('Deze klant staat niet in Microsoft 365 beheer: in gebruik en vrij zijn niet te zien.')
     elif m is None:
         meld.append(f"Microsoft 365 van {k.get('name') or naam} is nu niet te lezen: in gebruik en vrij zijn niet te zien.")
+    for x in rijen:   # v2.110.4: per abonnement tot wanneer het loopt en per wanneer het eraf kan (ook bij jaarlicenties uit Microsoft zelf)
+        x['termGuess'] = termijn_van(x['term'], x['end'])
+        x['until'] = opzegbaar(x['term'], x['end'])
     rijen.sort(key=lambda x: (x['product'].lower(), x['term']))
     return {'licenses': rijen, 'messages': meld, 'at': datetime.now().strftime('%H:%M'), 'microsoft': m is not None, 'pax8': p8 is not None}
 
@@ -310,8 +395,8 @@ def lic_oppakken(c: Ctx, b: dict) -> dict:
         _bewaar(lijst)
     if o.get('ticketId'):
         try:
-            A._notitie(at, o['ticketId'], f"{naam_soort(o)}aanvraag opgepakt - {ik['name']}",
-                       f"{ik['name']} heeft de {naam_soort(o).lower()}aanvraag ({o['qty']:+d} {o['product']}) opgepakt en bestelt/verwerkt hem in {bron(o)}.", A._instellingen())
+            titel, tekst = wijziging_tekst(o, 'opgepakt', ik['name'])
+            A._notitie(at, o['ticketId'], f"{titel} (opgepakt)"[:250], tekst, A._instellingen())
         except ApiFout as e:
             log.info('Notitie licentie oppakken: %s', e)
     c.L(f"{naam_soort(o)}aanvraag opgepakt: {o['qty']:+d} {o['product']} ({o['company']}).")
@@ -607,19 +692,19 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
         _bewaar(lijst)
     hervat_label = ''
     if o.get('ticketId'):
-        notitie = (f"{naam_soort(o)} {'besteld' if o['qty'] > 0 else 'afgezegd'} in {bron(o)} en verwerkt door {ik['name']}: {o['qty']:+d} {o['product']}"
-                   + (f" ({o['forWho']})" if o.get('forWho') else '') + '.'
-                   + (f"\nContract: {regel}" if regel else '') + (f"\n{str(b.get('note')).strip()}" if b.get('note') else ''))
+        titel, notitie = wijziging_tekst(o, 'verwerkt', ik['name'], [f"Contract: {regel}" if regel else 'Contract: niet gewijzigd in Autotask',
+                                                                     f"Toelichting directie: {str(b.get('note')).strip()}" if b.get('note') else ''])
         try:
             t = at.req('GET', f"Tickets/{o['ticketId']}").get('item') or {}
             if soort_van(at, t.get('status')) == 'collega':
                 hervat_label = hervat(at, o['ticketId'], notitie + ('\nHet ticket kan weer verder.' if o['qty'] > 0 else f"\nDe {naam_soort(o).lower()} is opgezegd; het ticket kan worden afgerond.")
                                       + '\nRond het ticket af als licentie-/telefoniewijziging (Ready to Invoice): dan staat het bij de wijzigingen van deze maand.', ik, inst)
             else:
-                A._notitie(at, o['ticketId'], f"{naam_soort(o)} verwerkt - {ik['name']}", notitie, inst)
+                A._notitie(at, o['ticketId'], titel, notitie, inst)
         except ApiFout as e:
             log.info('Ticket bij licentie afronden: %s', e)
-    c.L(f"{naam_soort(o)}aanvraag afgerond: {o['qty']:+d} {o['product']} ({o['company']})" + (f"; {regel}" if regel else '') + '.')
+    c.L(f"{naam_soort(o)} {'besteld' if o['qty'] > 0 else 'opgezegd'} en verwerkt: {o['qty']:+d} {o['product']}" + (f" voor {o['forWho']}" if o.get('forWho') else '')
+        + f" ({o['company']})" + (f"; contract: {regel}" if regel else '') + '.')
     return {'request': o, 'resumed': hervat_label}
 
 

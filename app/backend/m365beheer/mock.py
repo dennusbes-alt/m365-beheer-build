@@ -4465,3 +4465,36 @@ def _collega_test(c, b):
 
 
 API['sd.collega'] = _collega_test
+
+
+# ---------- v2.110.4: tickets op Ready to Invoice met wat er in het ticket staat (echte uit_ticket draait op deze nepgegevens) ----------
+from . import h_wijzigingen as _HWZ  # noqa: E402
+_RTI_TEST = [{'id': 99101, 'number': 'T20261124.0178', 'title': '4 nieuwe medewerkers', 'companyId': 101, 'company': 'Bakkerij De Korenaar B.V.', 'date': '2026-11-24', 'url': ''},
+             {'id': 99102, 'number': 'T20261112.0030', 'title': 'Licentie verandering medewerker', 'companyId': 102, 'company': 'Advocatenkantoor De Wit', 'date': '2026-11-12', 'url': ''},
+             {'id': 99103, 'number': 'T20261201.0036', 'title': 'Slecht internet in lokaal 6', 'companyId': 101, 'company': 'Bakkerij De Korenaar B.V.', 'date': '2026-12-01', 'url': ''}]
+_HWZ._rti_tickets = lambda at: [dict(t) for t in _RTI_TEST]
+_NEP_AT.notities += [{'id': 8801, 'ticketID': 99101, 'title': 'Uitgevoerde acties', 'createDateTime': '2026-11-24T10:00:00',
+                      'description': 'Gebruiker aangemaakt: Jan Voorbeeld\nLicentie Microsoft 365 Business Premium toegewezen aan Jan Voorbeeld\nLicentie Microsoft 365 Business Premium toegewezen aan Piet Test'},
+                     {'id': 8802, 'ticketID': 99102, 'title': 'Notitie', 'createDateTime': '2026-11-12T09:00:00',
+                      'description': 'Klant wil van Business Standard naar Business Premium.\nBusiness Standard -1 opgezegd, Business Premium +1 besteld in Pax8.'}]
+_oude_query = _NEP_AT.query
+
+
+def _query_rti(entiteit, filters, velden=None, max_=500, limiet=2000):
+    ids = next((f['value'] for f in filters if f['op'] == 'in'), None)
+    if ids is not None and entiteit == 'TicketNotes':
+        return [n for n in _NEP_AT.notities if n.get('ticketID') in ids]
+    if ids is not None and entiteit == 'Tickets':
+        return [{'id': i, 'description': 'Graag 4 nieuwe medewerkers aanmaken met een Business Premium-licentie.' if i == 99101 else 'Internet valt steeds weg.',
+                 'resolution': '4 accounts aangemaakt, 4x Microsoft 365 Business Premium (maand-jaar) besteld.' if i == 99101 else ''} for i in ids]
+    if ids is not None and entiteit == 'TimeEntries':
+        return [{'ticketID': 99103, 'summaryNotes': 'Router herstart, kabel vervangen.', 'dateWorked': '2026-12-01'}]
+    return _oude_query(entiteit, filters, velden, max_, limiet)
+
+
+_NEP_AT.query = _query_rti
+
+# v2.110.4: looptijd per abonnement zoals de echte lic.klant (zelfde functies)
+from .h_licenties import opzegbaar as _opzegbaar, termijn_van as _termijn_van  # noqa: E402
+API['lic.klant'] = (lambda f: lambda c, b: (lambda r: {**r, 'licenses': [{**x, 'termGuess': _termijn_van(x['term'], x['end']), 'until': _opzegbaar(x['term'], x['end'])}
+                                                                         for x in r['licenses']]})(f(c, b)))(API['lic.klant'])

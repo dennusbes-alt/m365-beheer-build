@@ -137,8 +137,15 @@ def ophalen(van: str, tot: str) -> dict:
         f_tijd = ex.submit(at.query, 'TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': begin}, {'op': 'lt', 'field': 'dateWorked', 'value': tot},
                                                      {'op': 'eq', 'field': 'isNonBillable', 'value': False}],
                            ['id', 'ticketID', 'taskID', 'resourceID', 'roleID', 'dateWorked', 'hoursWorked', 'hoursToBill', 'summaryNotes', 'contractID'], 10000, 10000)
-        f_rti = ex.submit(lambda: at.query('Tickets', [{'op': 'eq', 'field': 'status', 'value': eind['invoice']}], ['id', 'ticketNumber', 'title', 'companyID', 'status'], 1000)
-                          if eind['invoice'] is not None else [])
+        def rti_lijst():   # hulp (Ready to Invoice-tickets): een storing hierin mag de facturatie niet tegenhouden
+            if eind['invoice'] is None:
+                return []
+            try:
+                return at.query('Tickets', [{'op': 'eq', 'field': 'status', 'value': eind['invoice']}], ['id', 'ticketNumber', 'title', 'companyID', 'status'], 1000)
+            except ApiFout as e:
+                log.info('Facturatie: tickets op Ready to Invoice niet opgehaald (%s)', e)
+                return []
+        f_rti = ex.submit(rti_lijst)
         alle_tijd, rti = f_tijd.result(), f_rti.result()
         charges, mijl = [c for c in f_kosten.result() if c.get('productID')], f_mijl.result()   # alleen geleverde producten
     gb = geboekt([x['id'] for x in alle_tijd])

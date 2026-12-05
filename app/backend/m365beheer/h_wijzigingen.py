@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -228,6 +229,64 @@ def _rti_tickets(at) -> list[dict]:
              'date': str(y.get('completedDate') or y.get('lastActivityDate') or '')[:10], 'url': _link(at, y['id'])} for y in t]
 
 
+LIC_REGEL = re.compile(r'licen|abonnement|pax8|ipone|telefoni|simkaart|mobiel abonnement|business (basic|standard|premium)|microsoft 365|office 365|'
+                       r'exchange online|\b[ef][135]\b|intune|secudoc|copilot|teams (phone|premium)|entra id p|defender|\bbesteld|\bopgezegd|bestellen|opzeggen|'
+                       r'pakket|maand-maand|maand-jaar|jaar-jaar|jaarcontract', re.I)
+_UIT_TICKET: dict = {}   # (ticket-id's) -> (tijd, {ticketId: [regels]})
+
+
+def _schone_regels(tekst: str) -> list[str]:
+    uit = []
+    for r in re.split(r'[\r\n]+', str(tekst or '')):
+        r = re.sub(r'\s+', ' ', r).strip(' -*•\t')
+        if 6 <= len(r) and LIC_REGEL.search(r) and not re.match(r'(?i)(van|from|aan|to|cc|verzonden|sent|onderwerp|subject)\s*:', r):
+            uit.append(r[:220])
+    return uit
+
+
+def uit_ticket(at, ids: list[int]) -> dict:
+    """v2.110.4: wat er in het ticket zelf over licenties/abonnementen staat (notities, tijdregels, beschrijving en oplossing), voor tickets
+    op Ready to Invoice waarvan (nog) geen wijziging in de app is vastgelegd. Zo zie je ook bij oudere tickets wat er is gewijzigd. 5 min onthouden."""
+    ids = sorted({int(i) for i in ids if i})
+    if not ids:
+        return {}
+    sleutel = tuple(ids)
+    item = _UIT_TICKET.get(sleutel)
+    if item and time.time() - item[0] < 300:
+        return item[1]
+    regels: dict = {i: [] for i in ids}
+
+    def zet(tid, tekst, bron_):
+        for r in _schone_regels(tekst):
+            if tid in regels and r not in [x['text'] for x in regels[tid]]:
+                regels[tid].append({'text': r, 'src': bron_})
+    for i in range(0, len(ids), 200):
+        blok = ids[i:i + 200]
+        try:
+            for t in at.query('Tickets', [{'op': 'in', 'field': 'id', 'value': blok}], ['id', 'description', 'resolution'], 500):
+                zet(t['id'], t.get('resolution'), 'oplossing')
+                zet(t['id'], t.get('description'), 'beschrijving')
+        except ApiFout as e:
+            log.info('Ready to Invoice: tickets lezen: %s', e)
+        try:
+            for n in sorted(at.query('TicketNotes', [{'op': 'in', 'field': 'ticketID', 'value': blok}], ['ticketID', 'title', 'description', 'createDateTime'], 2000, 2000),
+                            key=lambda n: str(n.get('createDateTime') or '')):
+                if str(n.get('title') or '').startswith('(verwijderd)'):
+                    continue
+                zet(n.get('ticketID'), f"{n.get('title') or ''}\n{n.get('description') or ''}", 'notitie')
+        except ApiFout as e:
+            log.info('Ready to Invoice: notities lezen: %s', e)
+        try:
+            for x in at.query('TimeEntries', [{'op': 'in', 'field': 'ticketID', 'value': blok}], ['ticketID', 'summaryNotes', 'dateWorked'], 2000, 2000):
+                zet(x.get('ticketID'), x.get('summaryNotes'), 'tijdregel')
+        except ApiFout as e:
+            log.info('Ready to Invoice: tijdregels lezen: %s', e)
+    uit = {k: v[:10] for k, v in regels.items()}
+    _UIT_TICKET.clear()
+    _UIT_TICKET[sleutel] = (time.time(), uit)
+    return uit
+
+
 def _ticket_klaar(at, ids: set, items: list) -> tuple[int, list]:
     """Tickets op Ready to Invoice waarvan alle wijzigingen in Exact staan en geen aanvraag meer openstaat -> Complete."""
     from . import h_autotask as A
@@ -266,7 +325,7 @@ def tickets_met_open_wijziging() -> set:
 def lic_mw_lijst(c: Ctx, b: dict) -> dict:
     """{month?: 'JJJJ-MM' | 'open' (alles wat nog niet in Exact staat, standaard)}: wijzigingen per klant + tickets op Ready to Invoice."""
     from . import h_autotask as A
-    from .h_licenties import open_aanvragen, is_tel
+    from .h_licenties import open_aanvragen, is_tel, alle as alle_aanvragen
     _zet_auth(c)
     with _lock:
         d = _lees(bool(b.get('fresh')))
@@ -278,17 +337,42 @@ def lic_mw_lijst(c: Ctx, b: dict) -> dict:
     items = [x for x in d['items'] if not x.get('exact')] if maand == 'open' else [x for x in d['items'] if x.get('month') == maand]
     rti, fout = [], ''
     try:
-        rti = _rti_tickets(A._at())
+        at = A._at()
+        rti = _rti_tickets(at)
     except ApiFout as e:
-        fout = str(e)[:200]
+        at, fout = None, str(e)[:200]
     alle_items = d['items']
     aanvr = open_aanvragen()
+    alle_aanvr = alle_aanvragen()
     for t in rti:
-        eigen = [x for x in alle_items if x.get('ticketId') == t['id']]
+        eigen = [x for x in alle_items if str(x.get('ticketId')) == str(t['id'])]
         t['changes'] = len(eigen)
         t['changesOpen'] = sum(1 for x in eigen if not x.get('exact'))
         t['requestsOpen'] = [{'id': x['id'], 'text': f"{x.get('qty', 0):+d} {x.get('product')}", 'status': x.get('status'), 'tel': is_tel(x)}
-                             for x in aanvr if x.get('ticketId') == t['id']]
+                             for x in aanvr if str(x.get('ticketId')) == str(t['id'])]
+        # v2.110.4: per ticket precies wat er besteld/opgezegd/gewijzigd is (eis gebruiker: bij Ready to Invoice de licentie echt zien)
+        det = [{'kind': x.get('kind') or '', 'qty': x.get('qty') or 0, 'text': str(x.get('item') or ''), 'forWho': x.get('forWho') or '',
+                'contract': x.get('contract') or '', 'by': x.get('by') or '', 'at': x.get('at') or '', 'state': 'exact' if x.get('exact') else 'open'} for x in eigen]
+        gezien = {str(x.get('requestId')) for x in eigen if x.get('requestId')}
+        for x in alle_aanvr:
+            if str(x.get('ticketId')) != str(t['id']) or (x.get('status') == 'afgerond' and str(x.get('id')) in gezien):
+                continue
+            det.append({'kind': 'telefonie' if is_tel(x) else 'licentie', 'qty': x.get('qty') or 0,
+                        'text': str(x.get('product') or '') + (f" ({x['termLabel']})" if x.get('termLabel') and '(' not in str(x.get('product')) else ''),
+                        'forWho': x.get('forWho') or '', 'contract': x.get('result') or '', 'by': x.get('doneBy') or x.get('by') or '',
+                        'at': x.get('doneAt') or x.get('at') or '', 'until': x.get('until') or '',
+                        'state': {'open': 'requested', 'opgepakt': 'picked'}.get(x.get('status'), 'done')})
+        t['details'] = det
+    zonder = [t['id'] for t in rti if not t['details']]
+    if at is not None and zonder:
+        try:
+            gevonden = uit_ticket(at, zonder)
+        except Exception as e:  # noqa: BLE001 - hulpinformatie
+            log.info('Ready to Invoice: uit het ticket lezen: %s', e)
+            gevonden = {}
+        for t in rti:
+            if not t['details']:
+                t['fromTicket'] = gevonden.get(t['id']) or []
     klanten: dict = {}
     for x in sorted(items, key=lambda x: x.get('ts') or 0):
         k = klanten.setdefault(str(x.get('companyId')), {'id': x.get('companyId'), 'name': x.get('company') or '', 'items': [], 'open': 0})

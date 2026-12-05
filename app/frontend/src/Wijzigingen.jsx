@@ -159,18 +159,44 @@ export default function Maandwijzigingen() {
         {d.rtiError && <Msg kind="warn">{d.rtiError}</Msg>}
         {zonder.length > 0 && <Msg kind="warn">{zonder.length} ticket(s) op Ready to Invoice zonder vastgelegde wijziging: leg vast wat er moet worden verwerkt, of zet het ticket op Complete als er niets in Exact hoeft.</Msg>}
         {!d.readyToInvoice.length && <div className="hint">Geen tickets op Ready to Invoice.</div>}
-        <table style={{ width: '100%' }}><tbody>{d.readyToInvoice.map((t) => (
-          <tr key={t.id}>
-            <td><button type="button" className="linkknop" onClick={() => openTicket(t.id)}>{t.number}</button></td>
-            <td><b>{t.title}</b><div className="hint" style={{ margin: 0 }}>{t.company} · {dmj(t.date)}</div></td>
-            <td>{t.requestsOpen.length ? <Chip k="o">{t.requestsOpen.length} aanvraag nog bij de directie</Chip>
-              : t.changesOpen ? <Chip k="o">{t.changesOpen} nog in Exact</Chip> : t.changes ? <Chip k="g">alles in Exact</Chip> : <Chip k="r">geen wijziging vastgelegd</Chip>}</td>
-            <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{d.canCheck && !t.changes && !t.requestsOpen.length && <>
-              <Btn s icon={Plus} onClick={() => nieuw({ companyId: t.companyId, company: t.company, ticketId: t.id, ticketNumber: t.number })}>Wijziging vastleggen</Btn>
-              <Btn s onClick={() => geen(t)}>Niets in Exact: op Complete</Btn></>}
-              {d.canCheck && t.changes > 0 && !t.changesOpen && !t.requestsOpen.length && <Btn s onClick={() => geen(t)}>Op Complete</Btn>}</td>
-          </tr>))}</tbody></table>
+        <div className="rti-lijst">{d.readyToInvoice.map((t) => (
+          <div key={t.id} className="rti-kaart">
+            <div className="rti-kop">
+              <button type="button" className="linkknop" onClick={() => openTicket(t.id)}>{t.number}</button>
+              <div className="rti-titel"><b>{t.title}</b><div className="hint" style={{ margin: 0 }}>{t.company} · {dmj(t.date)}</div></div>
+              {t.requestsOpen.length ? <Chip k="o">{t.requestsOpen.length} aanvraag nog bij de directie</Chip>
+                : t.changesOpen ? <Chip k="o">{t.changesOpen} nog in Exact</Chip> : t.changes ? <Chip k="g">alles in Exact</Chip> : <Chip k="r">geen wijziging vastgelegd</Chip>}
+              <div className="rti-knoppen">{d.canCheck && !t.changes && !t.requestsOpen.length && <>
+                <Btn s icon={Plus} onClick={() => nieuw({ companyId: t.companyId, company: t.company, ticketId: t.id, ticketNumber: t.number })}>Wijziging vastleggen</Btn>
+                <Btn s onClick={() => geen(t)}>Niets in Exact: op Complete</Btn></>}
+                {d.canCheck && t.changes > 0 && !t.changesOpen && !t.requestsOpen.length && <Btn s onClick={() => geen(t)}>Op Complete</Btn>}</div>
+            </div>
+            <RtiDetails t={t} kinds={d.kinds} />
+          </div>))}</div>
       </Card>
+    </div>);
+}
+
+// Per ticket op Ready to Invoice: wat er precies besteld, opgezegd of gewijzigd is (v2.110.4)
+const STAAT = { exact: ['g', 'in Exact'], open: ['o', 'nog in Exact'], requested: ['o', 'aangevraagd, nog niet besteld'], picked: ['o', 'opgepakt door de directie'], done: ['b', 'verwerkt'] };
+const BRON = { notitie: 'notitie', tijdregel: 'tijdregel', oplossing: 'oplossing', beschrijving: 'beschrijving' };
+function RtiDetails({ t, kinds }) {
+  const det = t.details || [];
+  const uit = t.fromTicket || [];
+  if (!det.length && !uit.length) return <div className="hint rti-niets">Niets over licenties of abonnementen gevonden in dit ticket.</div>;
+  return (
+    <div className="rti-det">
+      {det.map((x, i) => (
+        <div key={i} className="rti-regel">
+          <span className={`rti-qty ${x.qty < 0 ? 'min' : 'plus'}`}>{x.qty ? `${x.qty > 0 ? '+' : ''}${x.qty}` : '•'}</span>
+          <span className="rti-tekst"><b>{x.text}</b>
+            <small>{[kinds?.[x.kind] || x.kind, x.forWho && `voor ${x.forWho}`, x.contract, x.until, x.by && `${x.by}${x.at ? ` · ${dmj(x.at)}` : ''}`].filter(Boolean).join(' · ')}</small></span>
+          <Chip k={(STAAT[x.state] || STAAT.done)[0]}>{(STAAT[x.state] || STAAT.done)[1]}</Chip>
+        </div>))}
+      {!det.length && <>
+        <div className="hint" style={{ margin: '4px 0 2px' }}>Nog niet vastgelegd in de app. Dit staat in het ticket:</div>
+        {uit.map((x, i) => <div key={i} className="rti-regel uit"><span className="rti-qty">•</span><span className="rti-tekst">{x.text}<small>{BRON[x.src] || x.src}</small></span></div>)}
+      </>}
     </div>);
 }
 

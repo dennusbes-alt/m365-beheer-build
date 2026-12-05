@@ -351,5 +351,15 @@ def abo_wijzig(c: Ctx, b: dict) -> dict:
                         kind='pakket' if k == 'bundle' else 'abonnement' if soort == 'abonnement' else None):
         wat = op_standaard(at, int(b['companyId']), k, item, n, None, str(b.get('company') or ''))
     naam = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
-    c.L(f"{n:+d} {naam} bij {b.get('company') or b['companyId']}: {wat}.")
+    if b.get('ticketId'):   # v2.110.4: wat er bij of af ging, duidelijk op het ticket (ook zichtbaar bij Ready to Invoice)
+        soortnaam = 'Pakket' if k == 'bundle' else 'Abonnement' if soort == 'abonnement' else 'Dienst'
+        actie = 'Erbij' if n > 0 else 'Eraf (opgezegd)'
+        tekst = '\n'.join(x for x in [f"{soortnaam.upper()} - {actie.upper()} ({n:+d})", f"Wat: {naam}",
+                                      f"Voor: {b['forWho']}" if b.get('forWho') else '', f"Klant: {b.get('company')}" if b.get('company') else '',
+                                      f"Contract: {wat}", f"Status: direct verwerkt op het contract door {ik['name']}; komt bij de abonnementswijzigingen voor Exact."] if x)
+        try:
+            A._notitie(at, int(b['ticketId']), f"{soortnaam} {'erbij' if n > 0 else 'eraf'}: {n:+d} {naam}"[:250], tekst, A._instellingen())
+        except ApiFout as e:
+            log.info('Notitie abonnementswijziging (ticket %s): %s', b.get('ticketId'), e)
+    c.L(f"{soort.capitalize()} {'erbij' if n > 0 else 'eraf'}: {n:+d} {naam}" + (f" voor {b['forWho']}" if b.get('forWho') else '') + f" bij {b.get('company') or b['companyId']}: {wat}.")
     return {'result': f"{n:+d} {naam}: {wat}"}

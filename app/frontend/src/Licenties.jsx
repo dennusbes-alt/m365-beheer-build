@@ -67,13 +67,18 @@ export function TelefonieKeuze({ t, value, onChange }) {
 }
 
 export async function telefonieAanvragen(t, teken = 1) {
-  const r = await openModal((close) => <TelefonieAanvraag t={t} teken={teken} close={close} />, { wide: true });
+  const r = await openModal((close) => <TelefonieVenster t={t} teken={teken} close={close} />, { wide: true });
   if (!r) return false;
   const x = await act('lic.aanvragen', r, { msg: 'Telefonie aanvragen...' });
   if (!x) return false;
   toast(x.waitError ? `Aangevraagd. ${x.waitError}` : r.qty > 0 ? 'Telefonie aangevraagd; het ticket wacht tot de directie het bij IPOne heeft besteld.'
     : 'Opzegging doorgegeven aan de directie.', x.waitError ? 'e' : 'g');
   return true;
+}
+
+function TelefonieVenster({ t, teken: begin, close }) {
+  const [teken, setTeken] = useState(begin < 0 ? -1 : 1);
+  return (<><Richting teken={teken} zet={setTeken} /><TelefonieAanvraag key={teken} t={t} teken={teken} close={close} /></>);
 }
 
 function TelefonieAanvraag({ t, teken, close }) {
@@ -235,8 +240,9 @@ export function LicentieOpzegKeuze({ t, value, onChange }) {
               <button key={x.key} type="button" className={'lo-rij' + (value.row?.key === x.key ? ' on' : '')} onClick={() => kies(x)}>
                 <span className="lo-vink">{value.row?.key === x.key ? <CheckCircle2 size={17} /> : <i />}</span>
                 <span className="lo-aantal"><b>{x.qty}</b> stuks</span>
-                <span className="lo-vorm"><b>{x.short || 'vorm onbekend'}</b><small>{{ month: 'maandelijks opzegbaar', year: 'jaarcontract, per maand betaald', yearUpfront: 'jaarcontract, per jaar vooraf' }[x.term] || 'de directie ziet de vorm in Pax8'}</small></span>
-                <span className="lo-eind">{x.end ? <>loopt tot<br /><b>{dmj(x.end)}</b></> : ''}</span>
+                <span className="lo-vorm"><b>{x.short || (x.termGuess === 'year?' ? 'vermoedelijk jaarcontract' : x.termGuess === 'month?' ? 'vermoedelijk per maand' : 'vorm onbekend')}</b>
+                  <small>{OPZEGBAAR[x.termGuess] || 'de directie ziet de vorm in Pax8'}</small></span>
+                <span className="lo-eind">{x.end ? <>{JAAR.includes(x.termGuess) ? 'vast tot' : 'loopt tot'}<br /><b>{dmj(x.end)}</b></> : ''}</span>
                 {x.pending > 0 && <Chip k="o">{x.pending} al aangevraagd</Chip>}
               </button>))}
           </div>);
@@ -245,6 +251,9 @@ export function LicentieOpzegKeuze({ t, value, onChange }) {
       <button type="button" className="linkknop" onClick={() => { setVrij(true); onChange({ row: null, vrij: { product: '' }, qty: 1 }); }}>Staat de licentie er niet bij?</button>
     </div>);
 }
+const JAAR = ['year', 'yearUpfront', 'year?'];
+const OPZEGBAAR = { month: 'opzegbaar per maand', 'month?': 'opzegbaar per maand', year: 'opzegbaar per jaar (per maand betaald)', yearUpfront: 'opzegbaar per jaar (per jaar vooraf)',
+  'year?': 'opzegbaar per jaar' };
 // Uitleg bij de keuze: wat gebeurt er, en waar moet je op letten
 export function LicentieOpzegUitleg({ v }) {
   const x = v.row;
@@ -253,7 +262,8 @@ export function LicentieOpzegUitleg({ v }) {
   return (
     <>
       {over && <Msg kind="warn">Er {x.free === 1 ? 'is' : 'zijn'} maar {x.free} van deze licentie vrij. Haal de licentie eerst bij de medewerker weg in Microsoft 365 (en klik op Vernieuwen), anders kan hij er niet af.</Msg>}
-      {(x.term === 'year' || x.term === 'yearUpfront') && <Msg kind="info">Dit is een jaarcontract{x.end ? ` tot ${dmj(x.end)}` : ''}: eraf kan meestal pas aan het einde van het contractjaar. Geef dat door aan de klant.</Msg>}
+      {x.until && <Msg kind={JAAR.includes(x.termGuess) ? 'warn' : 'info'}><b>{JAAR.includes(x.termGuess) ? 'Jaarlicentie. ' : ''}</b>{x.until}
+        {JAAR.includes(x.termGuess) ? ' Laat de klant dit weten: tot die datum blijft de licentie op de factuur staan.' : ''}<div className="hint" style={{ margin: '2px 0 0' }}>Dit komt ook in de notitie op het ticket.</div></Msg>}
     </>);
 }
 export const opzegKlaar = (v) => (v.row ? (Number(v.qty) || 0) >= 1 && Number(v.qty) <= v.row.qty : !!(v.vrij && licKlaar(v.vrij)));
@@ -262,8 +272,25 @@ export const opzegVelden = (v) => (v.row
   : licVelden(v.vrij || {}));
 
 // Vanuit een ticket of afvinklijst: {id, number, companyId, company}; teken +1 (nieuw) of -1 (uit dienst)
+// Bestellen of opzeggen in hetzelfde venster: wat besteld kan worden, kan altijd ook weer worden opgezegd (v2.110.4)
+function Richting({ teken, zet }) {
+  return (
+    <div className="lic-richting">
+      <button type="button" className={teken > 0 ? 'on' : ''} onClick={() => zet(1)}><Plus size={15} /> Bestellen (erbij)</button>
+      <button type="button" className={teken < 0 ? 'on' : ''} onClick={() => zet(-1)}><Minus size={15} /> Opzeggen (eraf)</button>
+    </div>);
+}
+function LicentieVenster({ t, teken: begin, close }) {
+  const [teken, setTeken] = useState(begin < 0 ? -1 : 1);
+  return (
+    <>
+      <Richting teken={teken} zet={setTeken} />
+      {teken < 0 ? <Opzeggen key="weg" t={t} close={close} /> : <Aanvraag key="bij" t={t} teken={1} close={close} />}
+    </>);
+}
+
 export async function licentieAanvragen(t, teken = 1) {
-  const r = teken < 0 ? await openModal((close) => <Opzeggen t={t} close={close} />, { wide: true }) : await openModal((close) => <Aanvraag t={t} teken={teken} close={close} />);
+  const r = await openModal((close) => <LicentieVenster t={t} teken={teken} close={close} />, { wide: true });
   if (!r) return false;
   const x = await act('lic.aanvragen', r, { msg: 'Licentie aanvragen...' });
   if (!x) return false;
