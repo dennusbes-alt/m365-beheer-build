@@ -4,10 +4,10 @@
 // arbeid tegen het tarief Level 1 of Level 2, eenmalige kosten en vrije regels.
 // Artikelcodes bepalen de groep in de offerte (PDF): B/V/E pakket, M licenties, A abonnementen, T telefonie, D diensten,
 // L arbeid, P hardware en producten, S/X eenmalig.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Calculator, Clock, Package, Phone, Plus, Repeat, Search, Shield, Trash2, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, ask, toast } from './overlays.jsx';
+import { Msg, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { STANDAARD_CFG, Samensteller } from './Contracten.jsx';
 
@@ -55,12 +55,27 @@ export function OfferteRegels({ v, setV }) {
   const o = v.offerte || {};
   const regels = o.regels || [];
   const [open, setOpen] = useState('');
+  // bevestigen binnen de offerte: een gewoon venster (ask) zou het offertevenster sluiten (de app toont één venster tegelijk)
+  const [vraag, setVraag] = useState(null);
+  const vraagRef = useRef(null);
+  const bevestig = (tekst, ok) => new Promise((res) => setVraag({ tekst, ok, res }));
+  useEffect(() => { if (vraag) vraagRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [vraag]);
+  const antwoord = (ja) => { vraag?.res(ja); setVraag(null); };
   const zetO = (w) => setV({ ...v, offerte: { ...o, ...w } });
   const zetRegels = (n) => zetO({ regels: n });
   const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
   const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: 'maand', ...r, code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
   const tarieven = { ...TARIEVEN, ...Object.fromEntries(Object.entries(o.tarieven || {}).filter(([, w]) => Number(w) > 0)) };
   const t = offerteTotalen(regels);
+  const allesWeg = async () => {
+    if (!await bevestig(`Alle ${regels.length} regel(s) uit de offerte verwijderen? De samenstelling van het pakket blijft bewaard.`, 'Alles verwijderen')) return;
+    zetRegels([]); toast('Alle offerteregels verwijderd.', 'g');
+  };
+  const groepWeg = async (g, rijen) => {
+    if (rijen.length > 1 && !await bevestig(`De ${rijen.length} regels van ${g} verwijderen?`, 'Verwijderen')) return;
+    const weg = new Set(rijen.map(([, i]) => i));
+    zetRegels(regels.filter((_, j) => !weg.has(j)));
+  };
   // regels per groep (de index blijft die van de echte lijst)
   const groepen = {};
   regels.forEach((r, i) => { (groepen[groepVan(r)] ||= []).push([r, i]); });
@@ -72,10 +87,11 @@ export function OfferteRegels({ v, setV }) {
         {SOORTEN.map((s) => <button key={s.k} type="button" title={s.uitleg} className={`btn s${open === s.k ? ' p' : ''}`} onClick={() => setOpen(open === s.k ? '' : s.k)}>
           <s.icon size={14} /> {s.l}</button>)}
         <Btn s icon={Plus} onClick={() => zetRegels([...regels, { code: '', naam: '', omschrijving: '', aantal: 1, prijs: 0, periode: 'maand' }])}>Vrije regel</Btn>
+        {regels.length > 0 && <span style={{ marginLeft: 'auto' }}><Btn s icon={Trash2} onClick={allesWeg}>Alle regels verwijderen</Btn></span>}
       </div>
       {open && <div className="card or-paneel">
         <div className="hint" style={{ marginTop: 0 }}>{SOORTEN.find((s) => s.k === open)?.uitleg}</div>
-        {open === 'samen' && <SamenPaneel v={v} setV={setV} regels={regels} klaar={() => setOpen('')} />}
+        {open === 'samen' && <SamenPaneel v={v} setV={setV} regels={regels} bevestig={bevestig} klaar={() => setOpen('')} />}
         {open === 'lic' && <LicentiePaneel erbij={erbij} />}
         {open === 'abo' && <AboPaneel erbij={erbij} />}
         {open === 'tel' && <TelefoniePaneel erbij={erbij} />}
@@ -84,6 +100,11 @@ export function OfferteRegels({ v, setV }) {
         {open === 'eenmalig' && <div className="btns">{EENMALIG.map((x) => <Btn s key={x.naam} onClick={() => erbij({ ...x, periode: 'eenmalig' }, 'X')}>+ {x.naam}</Btn>)}
           <Btn s onClick={() => erbij({ naam: 'Eenmalige kosten', aantal: 1, prijs: 0, periode: 'eenmalig' }, 'X')}>+ Andere eenmalige kosten</Btn></div>}
       </div>}
+      {vraag && <div ref={vraagRef} className="or-vraag">
+        <span>{vraag.tekst}</span>
+        <Btn s onClick={() => antwoord(false)}>Annuleren</Btn>
+        <button type="button" className="btn s d" onClick={() => antwoord(true)}>{vraag.ok}</button>
+      </div>}
       <table className="tbl or-tabel" style={{ width: '100%', marginTop: 8 }}>
         <thead><tr><th style={{ width: 80 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 70 }}>Aantal</th><th style={{ width: 100 }}>Prijs</th><th style={{ width: 120 }}>Periode</th><th style={{ width: 120, textAlign: 'right' }}>Totaal</th><th style={{ width: 30 }} /></tr></thead>
         <tbody>
@@ -91,7 +112,8 @@ export function OfferteRegels({ v, setV }) {
             const sub = offerteTotalen(groepen[g].map(([r]) => r));
             return [
               <tr key={`g-${g}`} className="or-groep"><td colSpan={5}><b>{g}</b></td>
-                <td style={{ textAlign: 'right' }}>{[sub.eenmalig && `${eur(sub.eenmalig)}${g === 'Eenmalige kosten' ? '' : ' eenmalig'}`, sub.maand && `${eur(sub.maand)}/mnd`, sub.jaar && `${eur(sub.jaar)}/jaar`].filter(Boolean).join(' + ') || ''}</td><td /></tr>,
+                <td style={{ textAlign: 'right' }}>{[sub.eenmalig && `${eur(sub.eenmalig)}${g === 'Eenmalige kosten' ? '' : ' eenmalig'}`, sub.maand && `${eur(sub.maand)}/mnd`, sub.jaar && `${eur(sub.jaar)}/jaar`].filter(Boolean).join(' + ') || ''}</td>
+                <td><button type="button" className="ib" title={`Alle regels van ${g} weghalen`} onClick={() => groepWeg(g, groepen[g])}><Trash2 size={14} /></button></td></tr>,
               ...groepen[g].map(([r, i]) => (
                 <tr key={i}>
                   <td><input value={r.code || ''} onChange={(e) => zetRegel(i, 'code', e.target.value)} style={{ width: '100%' }} title="De eerste letter bepaalt de groep in de offerte" /></td>
@@ -117,7 +139,7 @@ export function OfferteRegels({ v, setV }) {
 }
 
 // Pakket + licenties + abonnementen zoals de offertepagina; overnemen vervangt alleen de regels die eerder uit de samenstelling kwamen
-function SamenPaneel({ v, setV, regels, klaar }) {
+function SamenPaneel({ v, setV, regels, bevestig, klaar }) {
   const o = v.offerte || {};
   const [cfg, setCfg] = useState(o.cfg || { ...STANDAARD_CFG, pakket: true });
   const overnemen = async () => {
@@ -125,7 +147,7 @@ function SamenPaneel({ v, setV, regels, klaar }) {
     if (!r) return;
     const uitSamen = (x) => !!x.key || String(x.code || '') === 'S-001';
     const oud = regels.filter(uitSamen).length;
-    if (oud && !await ask(`De ${oud} regel(s) uit de vorige samenstelling vervangen door de ${r.regels.length} regel(s) van ${r.pakket}? Je andere regels (telefonie, producten, arbeid, eenmalig) blijven staan.`, 'Vervangen')) return;
+    if (oud && !await bevestig(`De ${oud} regel(s) uit de vorige samenstelling vervangen door de ${r.regels.length} regel(s) van ${r.pakket}? Je andere regels (telefonie, producten, arbeid, eenmalig) blijven staan.`, 'Vervangen')) return;
     const rest = regels.filter((x) => !uitSamen(x) && !leeg(x.naam));
     setV({ ...v, pakket: cfg.pakket === false ? 'tm' : cfg.level, omvang: `${cfg.users} gebruikers${cfg.hasServers ? `, ${cfg.servers} server(s)` : ''}`,
       offerte: { ...o, regels: [...r.regels, ...rest], inbegrepen: r.inbegrepen, niveau: r.niveau, gebruikers: r.gebruikers, servers: r.servers, cfg } });

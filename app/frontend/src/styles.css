@@ -2705,6 +2705,8 @@ small.rood { color: #c0392b; font-weight: 700 }
 .or-soorten { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .or-soorten .btn svg { vertical-align: -2px; }
 .or-paneel { padding: 10px 12px; margin-top: 8px; background: var(--acl); }
+.or-vraag { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--rd); border-radius: 8px; background: #fdf0ee; font-weight: 600; }
+.or-vraag > span { flex: 1; min-width: 220px; }
 .or-keuzes { display: grid; gap: 4px; margin-top: 6px; max-height: 340px; overflow: auto; }
 .or-keuze { padding: 6px 8px; border: 1px solid var(--line, #dde3ea); border-radius: 6px; background: var(--card, #fff); }
 .or-tabel .or-groep td { background: var(--acl); color: var(--navy); font-size: 12.5px; padding-top: 6px; padding-bottom: 6px; }
