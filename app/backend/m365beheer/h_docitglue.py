@@ -198,11 +198,19 @@ def doc_dossier(c: Ctx, b: dict) -> dict:
     contact_mist = [x for x in at_contacten if (x.get('email') or '').lower() not in ig_mail and x['name'].lower() not in ig_naam]
 
     auto = (GEDEELD.lees_raw('doc-auto', 300) or {}).get(str(o['id'])) or {}
+    from . import h_itgluemap as MAP
+    try:
+        struct = {'supported': True, **MAP.structuur(o['id'], False)}
+    except MAP.MapNiet as e:
+        struct = {'supported': False, 'error': str(e), 'folders': [], 'complete': False}
+    except Exception as e:  # noqa: BLE001
+        struct = {'supported': False, 'error': str(e)[:200], 'folders': [], 'complete': False}
+    in_map = {f['key']: (f.get('count') or 0) for f in struct['folders'] if f.get('id')}
     basis = []
     for sl, label, rx, kan_auto, sjabloon in BASIS:
         treffers = [d for d in docs if re.search(rx, f"{d['title']} {d.get('soort') or ''}", re.I)]
         aanwezig = bool(treffers) or any(re.search(rx, t, re.I) for t in teksten) or (sl == 'werkplekken' and len(conf) > 0) \
-            or (sl == 'contacten' and (ig['counts'].get('contacts') or 0) > 0) or sl in auto
+            or (sl == 'contacten' and (ig['counts'].get('contacts') or 0) > 0) or sl in auto or in_map.get(sl, 0) > 0
         basis.append({'key': sl, 'label': label, 'present': aanwezig, 'auto': kan_auto, 'template': sjabloon, 'autoDoc': bool(auto.get(sl)),
                       'docs': [{'id': d['id'], 'title': d['title']} for d in treffers[:3]]})
     oud = [d for d in docs if (_dagen(d.get('updated') or '') or 0) > OUD_DAGEN]
@@ -221,7 +229,7 @@ def doc_dossier(c: Ctx, b: dict) -> dict:
                                     sorted(oud, key=lambda d: d.get('updated') or '')][:100],
            'duplicates': dubbel[:50], 'rmm': {'count': len(rmm), 'missing': ontbreekt[:200], 'error': rmm_fout},
            'orphans': weg[:200], 'contacts': {'autotask': len(at_contacten), 'missing': contact_mist[:200], 'error': at_fout},
-           'autoDocs': sorted(auto)}
+           'autoDocs': sorted(auto), 'structure': struct}
     _CACHE[k] = (time.time(), uit)
     return uit
 
@@ -380,10 +388,26 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
     nu = datetime.now().strftime('%d-%m-%Y %H:%M')
     tekst = f"Automatisch bijgewerkt op {nu} uit de beheeromgeving. Handmatige aanvullingen horen in een eigen document; dit document wordt bij bijwerken overschreven.\n\n{tekst}"
     titel = f"{AUTO[soort]} - {o['name']}"
+    # v2.116: als document in de vaste map van de klant (1. Microsoft 365-omgeving, ...); kent IT Glue geen mappen, dan zoals vroeger
+    from . import h_itgluemap as MAP
+    try:
+        r = MAP.bewaar(o['id'], soort, f'auto:{soort}', titel, _html(tekst))
+        with _lock:
+            d = GEDEELD.lees_raw('doc-auto', 0) or {}
+            oud = (d.get(str(o['id'])) or {}).get(soort)
+            d.setdefault(str(o['id']), {})[soort] = f"d{r['id']}"
+            GEDEELD.schrijf_raw('doc-auto', d)
+        if oud and oud != f"d{r['id']}":
+            MAP.archiveer_asset(oud)
+        return {'kind': soort, 'title': titel, 'id': f"d{r['id']}", 'url': r['url'], 'folder': r['folder']}
+    except MAP.MapNiet:
+        pass
     traits = {'titel': titel[:250], 'soort': f'Automatisch: {AUTO[soort]}', 'inhoud': _html(tekst), 'gekoppeld-aan': '', 'bijgewerkt': nu}
     with _lock:
         d = GEDEELD.lees_raw('doc-auto', 0) or {}
     bestaand = (d.get(str(o['id'])) or {}).get(soort)
+    if bestaand and str(bestaand).startswith('d'):
+        bestaand = None
     url, aid = '', bestaand
     if bestaand:
         try:

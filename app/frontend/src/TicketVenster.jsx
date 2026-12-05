@@ -114,12 +114,14 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
       <Registratie s={d.session} t={t} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} boek={(m) => boekTicketTijd(t, d.session, m, ververs)} />
       <div className="tv-body">
         <div className="tv-links">
+          {/* v2.116: beschrijving (ingekort) en alle acties bovenaan, zodat je niet hoeft te scrollen; daarna invoer, advies en tijdlijn */}
           <LicentieKaart t={tk} l={t.license} omg={omg} />
           <Beschrijving t={t} wijzig={wijzig} />
+          <Card title="Acties" icon={ListChecks} className="tv-acties-kaart"><Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} /></Card>
+          <Invoer d={d} t={tk} klaar={klaar} />
+          <OpenPunten t={t} gen={gen} klaar={klaar} />
           <ProblemKaart t={t} klaar={klaar} />
           <HoeOplossen t={tk} />
-          <Invoer d={d} t={tk} klaar={klaar} acties={<Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} />} />
-          <OpenPunten t={t} gen={gen} klaar={klaar} />
           <Tijdlijn d={d} t={t} opnieuw={ververs} />
         </div>
         <div className="tv-rechts">
@@ -177,13 +179,24 @@ function Beschrijving({ t, wijzig }) {
   const [e, setE] = useState(null);
   return (
     <Card title="Beschrijving" icon={StickyNote} right={e === null && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
-      {e === null ? <div className="tv-tekst">{t.description || <span className="hint">Geen beschrijving.</span>}</div> : <>
+      {e === null ? (t.description ? <LangeTekst tekst={t.description} /> : <div className="tv-tekst"><span className="hint">Geen beschrijving.</span></div>) : <>
         <><textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} /><Schrijfhulp tekst={e} soort={'notitie'} titel={''} onVervang={setE} /></>
         <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={async () => { if (await wijzig({ description: e })) setE(null); }}>Opslaan</Btn>
           <Btn s onClick={() => setE(null)}>Annuleren</Btn></div>
       </>}
-      {t.resolution && <div style={{ marginTop: 10 }}><b>Oplossing</b><div className="tv-tekst">{t.resolution}</div></div>}
+      {t.resolution && <div style={{ marginTop: 10 }}><b>Oplossing</b><LangeTekst tekst={t.resolution} /></div>}
     </Card>);
+}
+
+// Lange tekst ingekort tot ~8 regels met 'Alles tonen' (een lange mail van de klant duwde alle acties naar beneden)
+function LangeTekst({ tekst }) {
+  const [uit, setUit] = useState(false);
+  const lang = tekst.length > 600 || tekst.split('\n').length > 9;
+  return (
+    <div>
+      <div className={'tv-tekst' + (lang && !uit ? ' tv-kort' : '')}>{tekst}</div>
+      {lang && <button className="linkknop" style={{ marginTop: 4 }} onClick={() => setUit(!uit)}>{uit ? 'Minder tonen' : 'Alles tonen'}</button>}
+    </div>);
 }
 
 function HoeOplossen({ t }) {
@@ -387,8 +400,24 @@ function Actie({ icon: I, titel, uitleg, onClick, v, children, uit = false }) {
     </button>);
 }
 
-function Groep({ titel, children }) {
-  return <div className="tv-groep-k"><div className="tv-groep-kop">{titel}</div><div className="tv-groep-rij">{children}</div></div>;
+function Groep({ children }) {
+  return <div className="tv-groep-rij">{children}</div>;
+}
+
+// Groepen als tabbladen: één regel tabs + één regel knoppen (eerder stonden alle groepen onder elkaar onderaan de invoer)
+let laatsteGroep = '';
+function ActieTabs({ children }) {
+  const groepen = [];
+  const plat = (c) => { if (!c) return; if (Array.isArray(c)) c.forEach(plat); else if (c.type === Groep) groepen.push(c); };
+  plat(children);
+  const [k, setK] = useState(() => (groepen.some((g) => g.props.titel === laatsteGroep) ? laatsteGroep : groepen[0]?.props.titel));
+  const kies = (x) => { laatsteGroep = x; setK(x); };
+  const g = groepen.find((x) => x.props.titel === k) || groepen[0];
+  return (
+    <div>
+      <div className="tv-groeptabs">{groepen.map((x) => <button key={x.props.titel} type="button" className={x === g ? 'on' : ''} onClick={() => kies(x.props.titel)}>{x.props.titel}</button>)}</div>
+      {g}
+    </div>);
 }
 
 function Acties({ d, t, omg, klaar, onClose }) {
@@ -421,7 +450,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
     if (x) { toast(`Vastgelegd in IT Glue bij ${x.org}.${(await boekErbij(t, min, `Oplossing vastgelegd in IT Glue: ${v.title}`, d.session)) || ''}`, 'g'); klaar(); }
   };
   return (
-    <>
+    <ActieTabs>
       <Groep titel="Werken aan het ticket">
         <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(klaar); }} />
         <Actie icon={Users} titel="Collega inschakelen" uitleg="Vraag een collega om hulp: hij krijgt een mail en zijn antwoord (ook vanaf zijn telefoon) komt in het ticket; optioneel wacht het ticket op hem"
@@ -464,7 +493,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
           {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
         </div>
       </Groep>
-    </>);
+    </ActieTabs>);
 }
 
 function Informeren({ t, close }) {

@@ -347,6 +347,7 @@ def lees(pid, vers: bool = False) -> dict:
     d.setdefault('info', {})
     d.setdefault('wie', {})
     d.setdefault('metingen', [])
+    d.setdefault('nvt', [])   # v2.116: lijsten die niet van toepassing zijn (weggeklikt)
     return d
 
 
@@ -434,6 +435,7 @@ def pr_werk(c: Ctx, b: dict) -> dict:
                                   'notes': len((d.get('taken') or {}).get(str(t['id'])) or [])}
         sets += [k for k in m['info'] if k in SETS and k not in sets]
     sets += [k for k in d['info'] if k in SETS and k not in sets]   # ook handmatig toegevoegde lijsten
+    sets = [k for k in sets if k not in d['nvt']]                    # weggeklikt: niet van toepassing bij deze klant
     docs = [t for _, t, _ in DOCSETS[soort]] if soort in DOCSETS else ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
     if sets:
         docs.append('Verzamelde informatie en metingen')
@@ -441,6 +443,7 @@ def pr_werk(c: Ctx, b: dict) -> dict:
             'sets': [{'key': k, 'title': SETS[k]['title'], 'intro': SETS[k]['intro'], 'fields': SETS[k]['fields'], 'answers': d['info'].get(k) or {},
                       'who': d['wie'].get(k) or {}, 'progress': voortgang(d['info'], k)} for k in sets],
             'catalog': [{'key': k, 'title': s['title']} for k, s in SETS.items() if k not in sets],
+            'notApplicable': [{'key': k, 'title': SETS[k]['title']} for k in d['nvt'] if k in SETS],
             'tasks': per_taak, 'measurements': d['metingen'][-8:][::-1], 'jn': JN}
 
 
@@ -509,9 +512,34 @@ def pr_info_lijst(c: Ctx, b: dict) -> dict:
         raise ApiFout('Onbekende lijst.')
     with _lock:
         d = lees(pid, True)
-        if sk not in d['info']:
-            d['info'][sk] = {}
+        if sk not in d['info'] or sk in d['nvt']:
+            d['info'].setdefault(sk, {})
+            d['nvt'] = [k for k in d['nvt'] if k != sk]
             _bewaar(pid, d)
+    return {}
+
+
+@api('pr.info.weg')
+def pr_info_weg(c: Ctx, b: dict) -> dict:
+    """{projectId, set}: lijst is niet van toepassing bij deze klant. Verdwijnt uit het project, telt niet meer als open punt en gaat niet
+    naar IT Glue. Al ingevulde antwoorden blijven bewaard (terug via '+ Lijst toevoegen')."""
+    _zet_auth(c)
+    pid, sk = int(b['projectId']), str(b.get('set') or '')
+    if sk not in SETS:
+        raise ApiFout('Onbekende lijst.')
+    with _lock:
+        d = lees(pid, True)
+        if sk not in d['nvt']:
+            d['nvt'].append(sk)
+        if not any(v for v in (d['info'].get(sk) or {}).values()):
+            d['info'].pop(sk, None)
+        _bewaar(pid, d)
+    c.L(f"Project {pid}: lijst '{SETS[sk]['title']}' niet van toepassing.")
+    try:
+        from .h_documentatie import plan
+        plan(pid, 'lijst niet van toepassing')
+    except Exception:  # noqa: BLE001
+        pass
     return {}
 
 
@@ -649,6 +677,7 @@ def voor_doc(pid: int, naam: str, klant: str, taken: list[dict]) -> dict:
     for t in taken:
         sets += [k for k in _marks(t)['info'] if k in SETS and k not in sets]
     sets += [k for k in d['info'] if k in SETS and k not in sets]
+    sets = [k for k in sets if k not in d['nvt']]
     verzameld = {}
     open_punten = []
     for sk in sets:

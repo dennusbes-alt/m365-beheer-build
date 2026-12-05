@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, NotebookPen, Plus, Trash2, X } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip } from './ui.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -93,6 +93,14 @@ export function WerkPaneel({ w, ctx, laad }) {
   const m = w.measurements[0];
   const vorige = w.measurements.find((x, i) => i > 0 && x.profile === m?.profile);
   const toevoegen = async (k) => { if (k && await act('pr.info.lijst', { projectId: ctx.project.id, set: k }, { quiet: true })) laad(); };
+  const nvt = async (s) => {
+    const n = s.progress.done;
+    if (!await ask(`'${s.title}' is niet van toepassing bij deze klant?
+
+De lijst verdwijnt uit dit project, telt niet meer als open punt en gaat niet naar IT Glue.${n ? ` De ${n} ingevulde antwoord(en) blijven bewaard.` : ''} Terugzetten kan via '+ Lijst toevoegen'.`, 'Niet van toepassing')) return;
+    if (await act('pr.info.weg', { projectId: ctx.project.id, set: s.key }, { msg: 'Bijwerken...' })) { toast(`${s.title}: niet van toepassing.`, 'g'); laad(); }
+  };
+  const catalogus = [...(w.notApplicable || []).map((c) => ({ ...c, title: `${c.title} (was niet van toepassing)` })), ...w.catalog];
   if (!w.sets.length && !w.measure && !w.measurements.length) {
     return (
       <div className="pw-leeg"><ClipboardList size={14} /> Informatie verzamelen in dit project?
@@ -103,7 +111,7 @@ export function WerkPaneel({ w, ctx, laad }) {
       <div className="pw-kop">
         <div><b>{w.kindName ? `Begeleiding: ${w.kindName}` : 'Informatie verzamelen'}</b>
           <div className="hint" style={{ margin: 0 }}>Vul de lijsten in tijdens het project; ze komen letterlijk en verwerkt in de documentatie in IT Glue.{w.missing ? ` Nog ${w.missing} verplicht(e) punt(en) open.` : ' Alle verplichte punten zijn ingevuld.'}</div></div>
-        <select value="" onChange={(e) => toevoegen(e.target.value)} style={{ width: 'auto' }} title="Extra lijst aan dit project toevoegen"><option value="">+ Lijst toevoegen...</option>{w.catalog.map((c) => <option key={c.key} value={c.key}>{c.title}</option>)}</select>
+        <select value="" onChange={(e) => toevoegen(e.target.value)} style={{ width: 'auto' }} title="Extra lijst aan dit project toevoegen"><option value="">+ Lijst toevoegen...</option>{catalogus.map((c) => <option key={c.key} value={c.key}>{c.title}</option>)}</select>
       </div>
       {(w.measure || m) && (
         <div className="pw-meting">
@@ -123,11 +131,14 @@ export function WerkPaneel({ w, ctx, laad }) {
         const v = s.progress;
         const klaar = v.reqDone >= v.req && v.done > 0;
         return (
-          <button key={s.key} type="button" className={'pw-kaart' + (klaar ? ' af' : '')} onClick={() => openLijst(ctx, s, laad)}>
-            <span className="pw-kaart-t"><ClipboardList size={14} /> {s.title}</span>
-            <span className="pw-balk"><i style={{ width: `${pctVan(v)}%` }} /></span>
-            <span className="hint" style={{ margin: 0 }}>{v.done}/{v.total} ingevuld{v.missing.length ? ` · nog: ${v.missing.slice(0, 2).join(', ')}${v.missing.length > 2 ? ` (+${v.missing.length - 2})` : ''}` : ''}</span>
-          </button>);
+          <div key={s.key} className="pw-kaart-w">
+            <button type="button" className={'pw-kaart' + (klaar ? ' af' : '')} onClick={() => openLijst(ctx, s, laad)}>
+              <span className="pw-kaart-t"><ClipboardList size={14} /> {s.title}</span>
+              <span className="pw-balk"><i style={{ width: `${pctVan(v)}%` }} /></span>
+              <span className="hint" style={{ margin: 0 }}>{v.done}/{v.total} ingevuld{v.missing.length ? ` · nog: ${v.missing.slice(0, 2).join(', ')}${v.missing.length > 2 ? ` (+${v.missing.length - 2})` : ''}` : ''}</span>
+            </button>
+            <button type="button" className="pw-nvt" onClick={() => nvt(s)} title="Niet van toepassing bij deze klant: lijst weghalen"><X size={13} /></button>
+          </div>);
       })}</div>
       {w.docs?.length > 0 && <div className="pw-docs"><FileText size={14} /> In IT Glue: {w.docs.map((d) => <Chip key={d} k="mu">{d}</Chip>)}</div>}
     </div>);

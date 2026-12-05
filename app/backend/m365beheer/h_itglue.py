@@ -166,12 +166,24 @@ def ophalen_index() -> dict:
 
     # IT Glue Documents (de meeste kennis staat daar): per organisatie alle niet-gearchiveerde documenten, ook in mappen.
     # De lijst geeft titel en (bij oudere documenten) de inhoud; nieuwere documenten bestaan uit secties: daarvan telt de titel.
+    from .h_itgluemap import map_ids
+
     def docs_van(o):
         try:
-            return [d for d in _alle(f"/organizations/{o['id']}/relationships/documents", {'filter[document_folder_id]': 'null', 'filter[archived]': 'false'}, 5000)]
+            uit = [d for d in _alle(f"/organizations/{o['id']}/relationships/documents", {'filter[document_folder_id]': 'null', 'filter[archived]': 'false'}, 5000)]
         except ApiFout as e:
             log.info('IT Glue-documenten van %s: %s', o['name'], e)
             return []
+        gezien = {str(d['id']) for d in uit}
+        for fid in map_ids(o['id']):   # v2.116: ook de documenten in de vaste mappen (en projectmappen) van de app
+            try:
+                for d in _alle(f"/organizations/{o['id']}/relationships/documents", {'filter[document_folder_id]': fid, 'filter[archived]': 'false'}, 2000):
+                    if str(d['id']) not in gezien:
+                        gezien.add(str(d['id']))
+                        uit.append(d)
+            except ApiFout as e:
+                log.info('IT Glue-documenten in map %s van %s: %s', fid, o['name'], e)
+        return uit
     from .clients import Draden as ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=4) as ex:   # IT Glue staat ongeveer 10 aanvragen per seconde toe
         for o, lijst in zip(orgs, ex.map(docs_van, orgs)):
@@ -308,6 +320,13 @@ def vastleggen(klant: str, titel: str, probleem: str, oplossing: str, ticket: st
     org = _organisatie(klant) if klant else None
     if not org:
         raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{klant}'. Controleer de naam in IT Glue (moet gelijk zijn aan die in Autotask).")
+    from . import h_itgluemap as MAP
+    try:   # v2.116: oplossingen uit tickets als document in 9. Servicedesk van de klant
+        x = MAP.bewaar(org['id'], 'servicedesk', f'sd:{int(time.time() * 1000)}', titel,
+                       MAP.html_regels([('Vraag of probleem', probleem), ('Oplossing', oplossing), ('Ticket', ticket), ('Trefwoorden', trefwoorden)]))
+        return {'id': f"d{x['id']}", 'url': x['url'], 'org': org['name'], 'folder': x['folder']}
+    except MAP.MapNiet:
+        pass
     tid = _eigen_type()
     nl = lambda t: html.escape(str(t or '')).replace('\n', '<br>')  # noqa: E731
     body = {'data': {'type': 'flexible-assets', 'attributes': {'organization-id': org['id'], 'flexible-asset-type-id': tid, 'traits': {

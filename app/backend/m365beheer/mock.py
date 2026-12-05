@@ -4654,3 +4654,76 @@ def _pr_project3(c, b):
 
 API['pr.project'] = _pr_project3
 API['pr.template.verwijzingen'] = lambda c, b: (c.L('(testmodus) Templateverwijzingen bijgewerkt.'), {'updated': 12, 'errors': []})[1]
+
+
+# ---------------------------------------------------------------- v2.116 IT Glue-mappen en documenten in mappen (testmodus)
+_IGM = {'folders': {'1': [{'id': '501', 'attributes': {'name': 'Netwerk documentatie', 'parent-id': None, 'documents-count': 2}}]}, 'docs': {}, 'secties': {}, 'n': 600}
+_nep_ig_req_v116 = _HIG._req
+_ig_alle_v116 = _HIG._alle
+
+
+def _nep_ig_req4(methode, pad, params=None, body=None, sleutel=None):
+    m = re.match(r'^/organizations/(\w+)/relationships/document_folders(?:/(\w+))?$', pad)
+    if m:
+        org, fid = m.group(1), m.group(2)
+        lijst = _IGM['folders'].setdefault(org, [])
+        if methode == 'GET':
+            return {'data': lijst}
+        if methode == 'POST':
+            _IGM['n'] += 1
+            a = body['data']['attributes']
+            f = {'id': str(_IGM['n']), 'attributes': {'name': a['name'], 'parent-id': a.get('parent-id'), 'documents-count': 0,
+                                                       'resource-url': f"https://voorbeeld.eu.itglue.com/{org}/docs/folder/{_IGM['n']}"}}
+            lijst.append(f)
+            return {'data': f}
+        if methode == 'PATCH':
+            f = next(x for x in lijst if x['id'] == fid)
+            f['attributes'].update(body['data']['attributes'])
+            return {'data': f}
+    m = re.match(r'^/organizations/(\w+)/relationships/documents(?:/(\w+))?$', pad)
+    if m and methode in ('POST', 'PATCH') and (methode == 'PATCH' or 'document_folder_id' in body['data']['attributes'] or 'document-folder-id' in body['data']['attributes']):
+        org, did = m.group(1), m.group(2)
+        a = body['data']['attributes']
+        if methode == 'POST':
+            _IGM['n'] += 1
+            did = str(_IGM['n'])
+            fid = str(a.get('document_folder_id') or a.get('document-folder-id'))
+            _IGM['docs'][did] = {'name': a['name'], 'folder': fid, 'org': org}
+            for f in _IGM['folders'].get(org, []):
+                if f['id'] == fid:
+                    f['attributes']['documents-count'] = (f['attributes'].get('documents-count') or 0) + 1
+        elif did not in _IGM['docs']:
+            raise ApiFout('niet gevonden', 404)
+        else:
+            _IGM['docs'][did]['name'] = a.get('name', _IGM['docs'][did]['name'])
+        d = _IGM['docs'][did]
+        return {'data': {'id': did, 'attributes': {'name': d['name'], 'document-folder-id': int(d['folder']),
+                                                   'resource-url': f"https://voorbeeld.eu.itglue.com/{org}/docs/{did}"}}}
+    m = re.match(r'^/documents/(\w+)/relationships/sections(?:/(\w+))?$', pad)
+    if m:
+        did, sid = m.group(1), m.group(2)
+        lijst = _IGM['secties'].setdefault(did, [])
+        if methode == 'GET':
+            return {'data': lijst}
+        if methode == 'POST':
+            _IGM['n'] += 1
+            lijst.append({'id': str(_IGM['n']), 'attributes': {**body['data']['attributes']}})
+            return {'data': lijst[-1]}
+        if methode == 'PATCH':
+            next(x for x in lijst if x['id'] == sid)['attributes'].update(body['data']['attributes'])
+            return {'data': {'id': sid}}
+        if methode == 'DELETE':
+            _IGM['secties'][did] = [x for x in lijst if x['id'] != sid]
+            return {}
+    if re.match(r'^/documents/\w+/(publish|relationships/attachments)$', pad):
+        return {}
+    if methode == 'PATCH' and pad.startswith('/flexible_assets/') and 'archived' in ((body or {}).get('data') or {}).get('attributes', {}):
+        return {'data': {'id': pad.split('/')[2]}}
+    if methode == 'GET' and pad == '/organizations':
+        return {'data': [{'id': '1', 'attributes': {'name': 'Bakkerij De Korenaar B.V.'}}, {'id': '2', 'attributes': {'name': 'Advocatenkantoor De Wit'}},
+                         {'id': '3', 'attributes': {'name': 'Justdata'}}]}
+    return _nep_ig_req_v116(methode, pad, params, body, sleutel)
+
+
+_HIG._req = _nep_ig_req4
+_HIG._alle = lambda pad, params=None, max_=20000: (_nep_ig_req4('GET', pad).get('data') or [])

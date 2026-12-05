@@ -2,7 +2,7 @@
 // Klantdossier (dekking, verouderd, dubbel, vergelijking met Datto RMM en Autotask), automatische documenten uit de app,
 // Verloopt binnenkort (IT Glue expirations, direct een ticket) en Vraag de documentatie (AI met bronnen).
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Wand2, XCircle } from 'lucide-react';
+import { AlertTriangle, Archive, FolderCheck, FolderPlus, FolderTree, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Wand2, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, askType, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
@@ -11,6 +11,42 @@ import { openTicket } from './store.jsx';
 const open = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 const kleur = (s) => (s >= 80 ? 'g' : s >= 55 ? 'o' : 'r');
+
+// ---------------------------------------------------------------- Mappenstructuur in IT Glue (v2.116): bij elke klant dezelfde 9 mappen
+function Mappen({ org, st, klaar }) {
+  const [job, setJob] = useState(null);
+  useEffect(() => {
+    if (!job?.bezig) return undefined;
+    const x = setTimeout(() => api('doc.structuur.status', {}, { quiet: true }).then((r) => { setJob(r); if (!r.bezig) toast(`Mappenstructuur klaar: ${r.klaar} klant(en) nagelopen, ${r.gedaan} aangevuld${r.fouten.length ? `, ${r.fouten.length} fout(en)` : ''}.`, r.fouten.length ? 'e' : 'g'); }).catch(() => {}), 2000);
+    return () => clearTimeout(x);
+  }, [job]);
+  if (!st) return null;
+  const toepassen = async () => {
+    const r = await act('doc.structuur', { org, apply: true }, { msg: 'Mappen aanmaken in IT Glue...' });
+    if (r) { toast(r.done?.length ? `IT Glue (${org}): ${r.done.join('; ')}.` : 'De mappenstructuur was al compleet.', 'g'); klaar(); }
+  };
+  const alle = async () => { const r = await act('doc.structuur.alle', {}, { msg: 'Mappenstructuur bij alle klanten starten...' }); if (r) setJob(r); };
+  return (
+    <>
+      <h4 className="dt-h"><FolderTree size={15} /> Mappenstructuur in IT Glue</h4>
+      {!st.supported ? <Msg kind="warn">{st.error || 'IT Glue staat mappen via de API (nog) niet toe.'} De app schrijft dan zoals voorheen (flexible assets).</Msg> : <>
+        <div className="hint" style={{ marginTop: 0 }}>Bij elke klant dezelfde mappen. Wat de app vastlegt komt vanzelf in de juiste map: automatische documenten in 1-4, projectdocumentatie en opleveringen in 8 (per project), oplossingen uit tickets in 9.</div>
+        <div className="dt-mappen">{st.folders.map((f) => (
+          <div key={f.key} className={`dt-map${f.present ? ' ok' : ''}`}>
+            {f.present ? <FolderCheck size={16} color="var(--gr)" /> : <FolderPlus size={16} color="var(--or)" />}
+            <span className="dt-map-n">{f.name}</span>
+            <span className="hint" style={{ margin: 0 }}>{f.present ? (f.count != null ? `${f.count} document${f.count === 1 ? '' : 'en'}` : 'aanwezig') : f.id ? 'wordt hernoemd' : 'ontbreekt'}</span>
+            {f.url && <button type="button" className="linkknop" onClick={() => open(f.url)}>Openen</button>}
+          </div>))}</div>
+        {st.other?.length > 0 && <div className="hint">Andere mappen bij deze klant (blijven staan): {st.other.map((x) => x.name).join(', ')}</div>}
+        <div className="btns">
+          {!st.complete && <Btn s v="p" icon={FolderPlus} onClick={toepassen}>Mappen aanmaken bij {org}</Btn>}
+          <Btn s icon={FolderTree} disabled={job?.bezig} onClick={alle} title="Ontbrekende mappen bij elke klant in IT Glue aanmaken; bestaande mappen met (bijna) dezelfde naam krijgen de vaste naam. Er wordt niets verwijderd of verplaatst.">
+            {job?.bezig ? `Bezig: ${job.klaar} van ${job.totaal}...` : 'Bij alle klanten toepassen'}</Btn>
+        </div>
+      </>}
+    </>);
+}
 
 // ---------------------------------------------------------------- Klantdossier
 export function Dossier({ org, onLees, onNieuw, onBulk }) {
@@ -64,6 +100,8 @@ export function Dossier({ org, onLees, onNieuw, onBulk }) {
           {x.auto ? <Btn s v={x.present ? '' : 'p'} icon={Wand2} onClick={() => auto([x.auto])}>{x.autoDoc ? 'Bijwerken' : 'Uit de app'}</Btn>
             : !x.present && <Btn s icon={FileText} onClick={() => onNieuw(x.template, x.label)}>Maken</Btn>}
         </div>))}</div>
+
+      <Mappen org={org} st={d.structure} klaar={() => laad(true)} />
 
       <h4 className="dt-h"><AlertTriangle size={15} /> Vergelijking met de app</h4>
       <div className="dt-twee">

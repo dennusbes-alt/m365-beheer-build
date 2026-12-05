@@ -2973,3 +2973,21 @@ small.rood { color: #c0392b; font-weight: 700 }
 .pk-info-r { display: flex; gap: 8px; justify-content: space-between; border: 1px solid var(--bd); border-left: 3px solid var(--gr); border-radius: 8px; padding: 7px 10px; font-size: 13px }
 .pk-2 input:not([type=checkbox]), .pk-2 select, .pk-2 textarea { width: 100%; box-sizing: border-box }
 .pk-2 label.check { display: flex; gap: 6px; align-items: center; margin-top: 5px; font-size: 13px }
+
+/* v2.116 ticketvenster: acties in tabbladen bovenaan, lange beschrijving ingekort */
+.tv-kort { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent) }
+.tv-groeptabs { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 10px; border-bottom: 1px solid #e2ebf1; padding-bottom: 8px }
+.tv-groeptabs button { border: 0; background: transparent; color: var(--mu); font-weight: 800; font-size: 12.5px; padding: 5px 10px; border-radius: 7px; cursor: pointer }
+.tv-groeptabs button:hover { background: var(--acl); color: var(--navy) }
+.tv-groeptabs button.on { background: #e6f2f8; color: var(--hd) }
+.dt-mappen { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px; margin: 6px 0 8px }
+.dt-map { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #f0d9b5; border-left: 4px solid var(--or); border-radius: 9px; background: #fff }
+.dt-map.ok { border-color: #d7e3ec; border-left-color: var(--gr) }
+.dt-map-n { font-weight: 700; color: var(--navy); flex: 1 }
+.pw-kaart-w { position: relative; display: flex }
+.pw-kaart-w > .pw-kaart { flex: 1; padding-right: 30px }
+.pw-nvt { position: absolute; top: 6px; right: 6px; border: 0; background: transparent; color: var(--mu); border-radius: 6px; padding: 3px; cursor: pointer; display: flex }
+.pw-nvt:hover { background: var(--rdl); color: var(--rd) }
+.pk-opl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px }
+.pk-opl textarea { width: 100%; font-family: inherit; font-size: 13px }
+@media (max-width: 900px) { .pk-opl { grid-template-columns: 1fr } }

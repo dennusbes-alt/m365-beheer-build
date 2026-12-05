@@ -332,7 +332,24 @@ function voorbeeldHtml(t) {
   return uit + (lijst ? `</${lijst}>` : '');
 }
 
+// Vaste mappen in IT Glue (v2.116, zelfde als h_itgluemap.MAPPEN)
+const MAPPEN = [['m365', '1. Microsoft 365-omgeving'], ['werkplekken', '2. Werkplekken en servers'], ['backup', '3. Back-up en herstel'],
+  ['contacten', '4. Contactpersonen en escalatie'], ['netwerk', '5. Netwerk'], ['toegang', '6. Beheeraccounts en toegang'], ['procedures', '7. Afspraken en procedures'],
+  ['project', '8. Projectdocumentatie'], ['servicedesk', '9. Servicedesk']];
+const SOORT_MAP = { Netwerkdocumentatie: 'netwerk', Opleverdocument: 'project', Configuratie: 'm365', Handleiding: 'procedures', Overig: 'procedures' };
+const mapVoor = (soort, titel = '') => {
+  const t = titel.toLowerCase();
+  if (/beheer.?account|toegang/.test(t)) return 'toegang';
+  if (/afspra|procedure/.test(t)) return 'procedures';
+  if (/netwerk/.test(t)) return 'netwerk';
+  if (/werkplek|server/.test(t)) return 'werkplekken';
+  if (/back-?up/.test(t)) return 'backup';
+  if (/contactperso|escalat/.test(t)) return 'contacten';
+  return SOORT_MAP[soort] || 'procedures';
+};
+
 function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel0 = '' }) {
+  const [map, setMap] = useState(() => mapVoor(soort0, titel0));
   const [klant, setKlant] = useState(org || '');
   const [soort, setSoort] = useState(soort0);
   const [titel, setTitel] = useState(titel0);
@@ -344,13 +361,14 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
   const kiesSoort = (s) => {
     const leeg = !inhoud.trim() || Object.values(SJABLOON).includes(inhoud);
     setSoort(s);
+    setMap(mapVoor(s, titel));
     if (leeg) setInhoud(SJABLOON[s]);
     if (!titel.trim() || /^(Netwerkdocumentatie|Opleverdocument|Configuratie|Handleiding)/.test(titel)) setTitel(s === 'Overig' ? '' : `${s}${klant ? ` ${klant}` : ''}`);
   };
   const opslaan = async () => {
-    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: inhoud, link: koppel }, { msg: 'Opslaan in IT Glue...' });
+    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: inhoud, link: koppel, folder: map }, { msg: 'Opslaan in IT Glue...' });
     if (r) {
-      toast(`Opgeslagen in IT Glue bij ${r.org}${r.note && !r.note.startsWith('niet') ? `; notitie op ${r.note}` : ''}.`, 'g');
+      toast(`Opgeslagen in IT Glue bij ${r.org}${r.folder ? ` (map ${r.folder})` : ''}${r.note && !r.note.startsWith('niet') ? `; notitie op ${r.note}` : ''}.`, 'g');
       if (r.note?.startsWith('niet')) toast(`Notitie op het ticket/de taak ${r.note}.`, 'e');
       close(true);
     }
@@ -364,6 +382,8 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
           <select value={klant} onChange={(e) => setKlant(e.target.value)}><option value="" disabled>Kies de klant</option>{(orgs || []).map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}</select></div>
         <div><label className="f">Soort</label>
           <select value={soort} onChange={(e) => kiesSoort(e.target.value)}>{Object.keys(SJABLOON).map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+        <div><label className="f">Map in IT Glue</label>
+          <select value={map} onChange={(e) => setMap(e.target.value)}>{MAPPEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
       </div>
       <label className="f">Titel</label>
       <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="bijv. Netwerkdocumentatie hoofdkantoor" style={{ width: '100%' }} />

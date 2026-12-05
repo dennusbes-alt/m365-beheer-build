@@ -4,9 +4,9 @@
 //   met voorbeeld van het rapport; alles komt in de historie van het project en als notitie in Autotask.
 // - Informatie per taak vastleggen: bij elke taak van elk project; gaat altijd mee naar de projectdocumentatie in IT Glue.
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, CircleDot, FileText, History, Mail, NotebookPen, PlayCircle, Send, Trash2 } from 'lucide-react';
+import { CheckCircle2, CircleDot, FileText, History, Mail, NotebookPen, PackageCheck, PlayCircle, Save, Send, Sparkles, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 
 const BEZIG = /in progress|bezig|in behandeling|started|gestart/i;
@@ -59,6 +59,13 @@ export function Voortgang({ d, v, opties, onBericht, onTaak }) {
               {v.bezig.length > 6 && <span className="hint" style={{ margin: 0 }}>+{v.bezig.length - 6}</span>}</div>)}
         </div>
         <div className="btns" style={{ margin: 0 }}>
+          {v.klaar && (() => {
+            const o = (opties?.history || []).find((h) => h.delivery);
+            return <>
+              {o && <Chip k="g" title={`Verstuurd op ${o.at} door ${o.by} aan ${o.to.join(', ')}`}><CheckCircle2 size={11} /> opgeleverd {o.at.slice(0, 10).split('-').reverse().join('-')}</Chip>}
+              <Btn s v="p" icon={PackageCheck} onClick={() => onBericht({ kind: 'opleverdoc' })} title="Alle fasen en taken zijn af: compleet opleveringsdocument (PDF) maken en per e-mail naar de klant sturen">{o ? 'Opleveringsdocument' : 'Opleveringsdocument maken'}</Btn>
+            </>;
+          })()}
           <Btn s icon={FileText} onClick={() => onBericht({ kind: 'voortgang', phaseId: 'project' })} title="Voortgangsupdate met het rapport van het hele project">Voortgang naar klant</Btn>
         </div>
       </div>
@@ -104,7 +111,7 @@ export function Communicatie({ opties, onBericht }) {
         <div key={i} className="pk-comm-r">
           <span className="pk-comm-i"><Mail size={14} /></span>
           <div className="pk-comm-t">
-            <div><b>{x.subject}</b> <Chip>{opties.kinds?.[x.kind] || x.kind}</Chip>{x.report && <Chip k="b"><FileText size={11} /> rapport</Chip>}</div>
+            <div><b>{x.subject}</b> <Chip>{opties.kinds?.[x.kind] || x.kind}</Chip>{x.report && <Chip k="b"><FileText size={11} /> {x.delivery ? "opleveringsdocument" : "rapport"}</Chip>}</div>
             <div className="hint" style={{ margin: 0 }}>{datum(x.at)} {x.at.slice(11, 16)} · {x.by} → {x.to.join(', ')}{x.cc?.length ? ` · cc ${x.cc.join(', ')}` : ''}{x.pct != null ? ` · project ${x.pct}% gereed` : ''}</div>
             <div className="pk-comm-b">{x.message}</div>
           </div>
@@ -136,8 +143,10 @@ function voorstel(kind, d, v, fase) {
     case 'vraag':
       return [`${p.name}: vraag`, `Beste klant,\n\nVoor het project ${p.name} hebben we de volgende informatie van u nodig:\n\n- \n\nKunt u ons dit laten weten? Dan kunnen we verder met ${volgende ? `'${volgende.title}'` : 'het project'}.`];
     case 'oplevering':
-      return [`${p.name}: oplevering`,
-        `Beste klant,\n\nHet project ${p.name} is afgerond: alle ${v.total} taken zijn uitgevoerd. In de bijlage vindt u het eindrapport.\n\nVanaf nu helpt onze servicedesk u verder met vragen en storingen. Graag plannen we een oplevergesprek om alles met u door te nemen.`];
+      return [`Oplevering project ${p.name}`,
+        `Beste klant,\n\nHet project ${p.name} is afgerond: alle ${v.phases.length} fasen en ${v.total} taken zijn uitgevoerd. In de bijlage vindt u het opleveringsdocument met een samenvatting, wat er is opgeleverd, de technische inrichting, wat er verandert voor uw medewerkers en hoe het beheer en de ondersteuning verder lopen.`
+        + '\n\nWilt u het document doorlezen en de oplevering bevestigen? Dat kan door het acceptatieformulier aan het einde ondertekend terug te sturen, of door deze e-mail te beantwoorden. Graag plannen we ook een oplevergesprek om alles met u door te nemen.'
+        + '\n\nVanaf nu helpt onze servicedesk u verder met vragen en storingen.'];
     case 'vrij':
       return [`${p.name}`, 'Beste klant,\n\n'];
     default:
@@ -153,7 +162,7 @@ function voorstel(kind, d, v, fase) {
 export function KlantBericht({ d, v, opties, start, close }) {
   const p = d.project;
   const [kind, setKind] = useState(start.kind || 'voortgang');
-  const [fase, setFase] = useState(start.phaseId ?? (start.kind === 'fase' ? (v.phases.filter((f) => f.state === 'af').slice(-1)[0]?.id ?? 'project') : 'project'));
+  const [fase, setFase] = useState(start.phaseId ?? (start.kind === 'oplevering' && v.klaar ? 'oplevering' : start.kind === 'fase' ? (v.phases.filter((f) => f.state === 'af').slice(-1)[0]?.id ?? 'project') : 'project'));
   const fObj = v.phases.find((f) => String(f.id) === String(fase));
   const [aan, setAan] = useState(() => { const c = (opties.contacts || []).find((x) => x.primary) || (opties.contacts || [])[0]; return c ? [c.email] : []; });
   const [extra, setExtra] = useState('');
@@ -168,7 +177,8 @@ export function KlantBericht({ d, v, opties, start, close }) {
     setKind(k);
     const f = k === 'fase' ? (fObj && fObj.state === 'af' ? fObj : v.phases.filter((x) => x.state === 'af').slice(-1)[0]) : null;
     if (k === 'fase') setFase(f?.id ?? 'project');
-    if (k === 'oplevering' || k === 'voortgang') setFase('project');
+    if (k === 'voortgang') setFase('project');
+    if (k === 'oplevering') setFase(v.klaar ? 'oplevering' : 'project');
     setRap(!['vraag', 'planning', 'vrij'].includes(k));
     setBericht(voorstel(k, d, v, f || fObj));
   };
@@ -176,7 +186,11 @@ export function KlantBericht({ d, v, opties, start, close }) {
   const ontvangers = [...new Set([...aan, ...losse(extra)])];
   const fout = [...losse(extra), ...losse(cc)].filter((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x));
   const rapport = rap ? { phaseId: fase, intro: '', descriptions: oms, info } : null;
-  const voorbeeld = async () => { const x = await act('pr.rapport', { projectId: p.id, ...rapport }, { msg: 'Rapport opbouwen...' }); if (x) toast(`Rapport geopend: ${x.name} (ook in Downloads).`, 'g'); };
+  const voorbeeld = async () => {
+    const x = fase === 'oplevering' ? await act('pr.oplevering.pdf', { projectId: p.id }, { msg: 'Opleveringsdocument opbouwen...' })
+      : await act('pr.rapport', { projectId: p.id, ...rapport }, { msg: 'Rapport opbouwen...' });
+    if (x) toast(`Geopend: ${x.name} (ook in Downloads).`, 'g');
+  };
   const stuur = async () => {
     setBezig(true);
     const x = await act('pr.bericht', { projectId: p.id, kind, to: ontvangers, cc: losse(cc), subject: ond.trim(), message: tekst.trim(), progress: toon, report: rapport },
@@ -205,13 +219,15 @@ export function KlantBericht({ d, v, opties, start, close }) {
           <label className="check"><input type="checkbox" checked={rap} onChange={(e) => setRap(e.target.checked)} /> Rapport als PDF meesturen</label>
           {rap && <>
             <select value={String(fase)} onChange={(e) => setFase(e.target.value === 'project' ? 'project' : +e.target.value)}>
+              {v.klaar && <option value="oplevering">Opleveringsdocument (alle fasen en taken af)</option>}
               <option value="project">Voortgangsrapport van het hele project</option>
               {v.phases.filter((f) => f.id !== null).map((f) => <option key={f.id} value={f.id}>Faserapport: {f.title} ({f.pct}%{f.state === 'af' ? ', afgerond' : ''})</option>)}
             </select>
+            {fase === 'oplevering' ? <div className="hint" style={{ margin: '4px 0 0' }}>De teksten van het opleveringsdocument pas je aan via de knop Opleveringsdocument bij de voortgang. Na versturen komt het ook in IT Glue (8. Projectdocumentatie).</div> : <>
             <label className="check"><input type="checkbox" checked={oms} onChange={(e) => setOms(e.target.checked)} /> Omschrijving van de taken tonen</label>
-            <label className="check"><input type="checkbox" checked={info} onChange={(e) => setInfo(e.target.checked)} /> Vastgelegde informatie bij de taken tonen</label>
-            {info && <div className="hint" style={{ margin: '2px 0 0' }}>Controleer dat er geen interne gegevens (wachtwoorden, IP-adressen) in staan: bekijk eerst het voorbeeld.</div>}
-            <Btn s icon={FileText} onClick={voorbeeld} style={{ marginTop: 6 }}>Voorbeeld van het rapport</Btn>
+            <label className="check"><input type="checkbox" checked={info} onChange={(e) => setInfo(e.target.checked)} /> Vastgelegde informatie bij de taken tonen</label></>}
+            {info && fase !== 'oplevering' && <div className="hint" style={{ margin: '2px 0 0' }}>Controleer dat er geen interne gegevens (wachtwoorden, IP-adressen) in staan: bekijk eerst het voorbeeld.</div>}
+            <Btn s icon={FileText} onClick={voorbeeld} style={{ marginTop: 6 }}>Voorbeeld van {fase === 'oplevering' ? 'het opleveringsdocument' : 'het rapport'}</Btn>
           </>}
           <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={toon} onChange={(e) => setToon(e.target.checked)} /> Voortgang per fase in de e-mail tonen</label>
         </div>
@@ -271,11 +287,57 @@ export function useKlantOpties(project) {
   return [o, laad];
 }
 
+// Opleveringsdocument (v2.116): teksten per hoofdstuk nakijken en aanpassen, voorbeeld, daarna versturen via het klantbericht
+function Oplevering({ d, v, close }) {
+  const p = d.project;
+  const [o, setO] = useState(null);
+  const [t, setT] = useState({});
+  const [gewijzigd, setGewijzigd] = useState(false);
+  const laad = async (fresh) => {
+    if (fresh && gewijzigd && !await ask('Opnieuw opstellen vervangt je aanpassingen. Doorgaan?', 'Opnieuw opstellen')) return;
+    setO(null);
+    try { const r = await api('pr.oplevering.concept', { projectId: p.id, fresh: !!fresh }); setO(r); setT(r.texts); setGewijzigd(false); } catch (e) { setO({ error: e.message }); }
+  };
+  useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const bewaar = async () => { const r = await act('pr.oplevering.opslaan', { projectId: p.id, texts: t }, { msg: 'Opslaan...' }); if (r) setGewijzigd(false); return r; };
+  const voorbeeld = async () => { if (gewijzigd && !await bewaar()) return; const x = await act('pr.oplevering.pdf', { projectId: p.id }, { msg: 'Opleveringsdocument opbouwen...' }); if (x) toast(`Geopend: ${x.name} (ook in Downloads).`, 'g'); };
+  if (!o) return <><h3><PackageCheck size={18} style={{ verticalAlign: -3 }} /> Opleveringsdocument</h3><Loading text="Opleveringsdocument opstellen uit alle projectgegevens (fasen, taken, notities, vastgelegde informatie)..." /></>;
+  if (o.error) return <><h3>Opleveringsdocument</h3><Msg kind="warn">{o.error}</Msg><div className="foot"><button className="btn" onClick={() => close()}>Sluiten</button></div></>;
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />Opleveringsdocument: {p.name}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>
+        {o.ai ? 'Opgesteld door de AI uit alle projectgegevens' : 'Opgesteld uit de projectgegevens (de AI is niet beschikbaar)'}{o.saved ? ` · laatst opgeslagen ${o.saved}` : ''}.
+        {' '}Lees alles na en pas aan waar nodig: dit gaat zo naar de klant. Voorblad, projectgegevens, uitvoering per fase (uit Autotask), servicedeskgegevens, documentatie en het acceptatieformulier vult de app zelf aan.</div>
+      {!o.complete && <Msg kind="warn">Nog niet alle taken zijn afgerond ({o.open.length} open: {o.open.slice(0, 4).join(', ')}{o.open.length > 4 ? ' ...' : ''}). Rond die eerst af, of noem ze bij 'Afspraken na de oplevering'.</Msg>}
+      {o.delivered && <Msg kind="ok">Al opgeleverd op {o.delivered.at} door {o.delivered.by} aan {o.delivered.to.join(', ')}.</Msg>}
+      <div className="pk-opl">{o.chapters.map((h, i) => (
+        <div key={h.key} className="pk-opl-h">
+          <label className="f">{i + 1}. {h.title}</label>
+          <textarea rows={h.key === 'technisch' || h.key === 'opgeleverd' ? 9 : 6} value={t[h.key] || ''} onChange={(e) => { setT({ ...t, [h.key]: e.target.value }); setGewijzigd(true); }}
+            placeholder={h.key === 'gebruikers' ? 'Leeg laten als het project de medewerkers niet raakt (dan valt het hoofdstuk weg).' : ''} />
+        </div>))}</div>
+      <div className="hint" style={{ margin: '2px 0 0' }}>Opmaak: lege regel = nieuwe alinea, <b>- </b> opsomming, <b># </b> tussenkop. Een leeg hoofdstuk valt weg.</div>
+      <div className="foot">
+        <button className="btn" onClick={() => close()}>Sluiten</button>
+        <Btn icon={Sparkles} onClick={() => laad(true)} title="Opnieuw opstellen uit de actuele projectgegevens">Opnieuw opstellen</Btn>
+        <Btn icon={Save} disabled={!gewijzigd} onClick={bewaar}>Opslaan</Btn>
+        <Btn icon={FileText} onClick={voorbeeld}>Voorbeeld (PDF)</Btn>
+        <Btn v="p" icon={Send} onClick={async () => { if (gewijzigd && !await bewaar()) return; close('versturen'); }}>Versturen naar de klant</Btn>
+      </div>
+    </>);
+}
+
 export async function klantBericht(d, opties, start, laadOpties) {
   const v = voortgang(d);
+  if (start.kind === 'opleverdoc') {
+    const x = await openModal((close) => <Oplevering d={d} v={v} close={close} />, { xl: true });
+    if (x !== 'versturen') return;
+    start = { kind: 'oplevering', phaseId: 'oplevering' };
+  }
   if (!opties) { toast('Even geduld: contactpersonen worden opgehaald.', 'o'); return; }
   const x = await openModal((close) => <KlantBericht d={d} v={v} opties={opties} start={start} close={close} />, { xl: true });
-  if (x) { toast(`Verstuurd aan ${x.to.join(', ')}${x.report ? ' met het rapport' : ''}.`, 'g'); if (laadOpties) laadOpties(); }
+  if (x) { toast(`Verstuurd aan ${x.to.join(', ')}${x.delivery ? ' met het opleveringsdocument; het komt ook in IT Glue (8. Projectdocumentatie)' : x.report ? ' met het rapport' : ''}.`, 'g'); if (laadOpties) laadOpties(); }
 }
 
 export const useVoortgang = (d) => useMemo(() => (d && !d.error ? voortgang(d) : null), [d]);

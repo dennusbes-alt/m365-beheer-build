@@ -238,10 +238,20 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
     stand = _docs_stand()
     eigen = stand.get(str(pid)) or {}
     uit = []
+    from . import h_itgluemap as MAP
+    projmap = (f'p:{pid}', f"{g['nummer']} {g['naam']}".strip()[:200])
     for soort, tekst in teksten.items():
-        r = _asset_opslaan(org['id'], f"{g['naam']} - {soort}", f"{g['nummer']} {g['naam']}".strip(), soort, _html(tekst), eigen.get(soort))
+        titel = f"{g['naam']} - {soort}"
+        r = None
+        try:   # v2.116: als document in 8. Projectdocumentatie / <project>
+            r = MAP.bewaar(org['id'], 'project', f'p:{pid}:{soort}', titel, _html(tekst), sub=projmap)
+            MAP.archiveer_asset(eigen.get(soort))
+            r = {**r, 'id': f"d{r['id']}"}
+        except MAP.MapNiet:
+            oud = eigen.get(soort)
+            r = _asset_opslaan(org['id'], titel, f"{g['nummer']} {g['naam']}".strip(), soort, _html(tekst), None if str(oud or '').startswith('d') else oud)
         eigen[soort] = r['id']
-        uit.append({'soort': soort, 'url': r['url']})
+        uit.append({'soort': soort, 'url': r['url'], 'folder': r.get('folder', '')})
     stand = _docs_stand(True)
     stand[str(pid)] = {**eigen, '_at': datetime.now().isoformat(timespec='minutes'), '_door': door, '_naam': g['naam'], '_klant': g['klant']}
     _docs_bewaar(stand)
@@ -471,13 +481,21 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
     if k:
         koppeling = (f"Ticket {k.get('number') or k.get('id')}" if k.get('soort') != 'taak' else f"Projecttaak {k.get('title') or k.get('id')}"
                      + (f" ({k['project']})" if k.get('project') else ''))
-    traits = {'titel': titel[:250], 'soort': soort, 'inhoud': _html(inhoud), 'gekoppeld-aan': koppeling[:250],
-              'bijgewerkt': f"{datetime.now():%d-%m-%Y %H:%M}"}
-    r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
-        'organization-id': org['id'], 'flexible-asset-type-id': _doc_type(), 'traits': traits}}})
-    d = r.get('data') or {}
-    url = (d.get('attributes') or {}).get('resource-url') or ''
-    c.L(f"{soort} '{titel}' vastgelegd in IT Glue bij {org['name']}.")
+    from . import h_itgluemap as MAP
+    mapk = str(b.get('folder') or '') if str(b.get('folder') or '') in MAP.LABEL else MAP.SOORT_MAP.get(soort, 'procedures')
+    map_naam = ''
+    try:   # v2.116: als document in de gekozen vaste map van de klant
+        kop = (f'<p><i>{soort}' + (f' · gekoppeld aan {koppeling}' if koppeling else '') + f' · {datetime.now():%d-%m-%Y %H:%M}</i></p>')
+        x = MAP.bewaar(org['id'], mapk, f'doc:{int(time.time() * 1000)}', titel, kop + _html(inhoud))
+        d, url, map_naam = {'id': f"d{x['id']}"}, x['url'], x['folder']
+    except MAP.MapNiet:
+        traits = {'titel': titel[:250], 'soort': soort, 'inhoud': _html(inhoud), 'gekoppeld-aan': koppeling[:250],
+                  'bijgewerkt': f"{datetime.now():%d-%m-%Y %H:%M}"}
+        r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
+            'organization-id': org['id'], 'flexible-asset-type-id': _doc_type(), 'traits': traits}}})
+        d = r.get('data') or {}
+        url = (d.get('attributes') or {}).get('resource-url') or ''
+    c.L(f"{soort} '{titel}' vastgelegd in IT Glue bij {org['name']}" + (f" (map {map_naam})." if map_naam else '.'))
     notitie = ''
     if k and k.get('id'):
         try:
@@ -492,7 +510,7 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
     with IG._lock:
         IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
     IG.index_achtergrond()
-    return {'id': d.get('id'), 'url': url, 'org': org['name'], 'note': notitie}
+    return {'id': d.get('id'), 'url': url, 'org': org['name'], 'note': notitie, 'folder': map_naam}
 
 
 @api('doc.opslaan')
@@ -571,6 +589,14 @@ def _document_opslaan(c: Ctx, d: dict, v: dict) -> dict:
     if not titel:
         raise ApiFout('Vul een titel in.')
     did, org = str(d['id'])[1:], d.get('orgId')
+    from . import h_itgluemap as MAP
+    if v.get('inhoud') is not None and MAP.is_eigen(org, did):   # v2.116: document van de app (secties) in de mappenstructuur
+        from . import h_itglue as IG
+        IG._req('PATCH', f'/organizations/{org}/relationships/documents/{did}', body={'data': {'type': 'documents', 'attributes': {'name': titel[:250]}}})
+        MAP.inhoud_bijwerken(did, _html(str(v['inhoud'])))
+        _index_ververs(titels={str(d['id']): titel[:200]})
+        c.L(f"Document '{titel}' bijgewerkt in IT Glue ({d['org']}).")
+        return {'id': d['id']}
     attr = {'name': titel[:250]}
     if v.get('inhoud') is not None:
         attr['content'] = _html(str(v['inhoud']))

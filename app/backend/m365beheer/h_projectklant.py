@@ -512,7 +512,12 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
     d = _project(c, pid)
     bijlagen, bijlage = [], ''
     rap = b.get('report') or None
-    if rap:
+    opl = None
+    if rap and rap.get('phaseId') == 'oplevering':   # v2.116: opleveringsdocument
+        from . import h_oplevering as OPL
+        data, bijlage, opl = OPL.pdf_voor(c, pid, rap, door)
+        bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
+    elif rap:
         data, bijlage = _rapport(c, pid, rap, door)
         bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
     inhoud = _mail_html(d, onderwerp, bericht, door, bool(b.get('progress', True)), bijlage)
@@ -520,7 +525,8 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     fase = rap.get('phaseId') if rap else None
     item = {'at': nu, 'by': door.get('name') or door['mail'], 'from': door['mail'], 'kind': soort, 'to': aan, 'cc': cc, 'subject': onderwerp,
-            'message': bericht[:4000], 'report': bijlage, 'phaseId': fase if fase not in ('', 'project') else None, 'pct': voortgang(d)['pct']}
+            'message': bericht[:4000], 'report': bijlage, 'phaseId': fase if fase not in ('', 'project', 'oplevering') else None, 'pct': voortgang(d)['pct'],
+            'delivery': bool(opl)}
     from .h_projectwerk import _lock
     with _lock:
         st = _lees(pid, True)
@@ -532,6 +538,9 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
                                       f"{chr(10) + 'Bijlage: ' + bijlage if bijlage else ''}\n\n{bericht}"[:3200]})
     except Exception as e:  # noqa: BLE001 - de mail is verstuurd; de notitie is extra
         log.info('Projectnotitie bij klantbericht niet gelukt: %s', e)
+    if opl:
+        from . import h_oplevering as OPL
+        OPL.na_versturen(c, pid, d, data, bijlage, opl, item)
     c.L(f"Klantbericht verstuurd ({SOORTEN.get(soort, soort)}): {onderwerp} aan {', '.join(aan)}{' met rapport' if bijlage else ''}.")
     return {'sent': item}
 
