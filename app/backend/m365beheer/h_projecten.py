@@ -239,7 +239,18 @@ _GOED: dict = {}   # medewerker -> (afdeling, rol) die Autotask accepteerde
 PLEKFOUT = re.compile(r'department|afdeling', re.I)
 
 
-def _wijs_taak(at, doe, rid: int, taak: dict | None = None, pid: int | None = None):
+def _wie(x):
+    """assignedId uit de interface: resource-id, of 'resource:rol' (collega op een gedeeld account) -> (id, voorkeursrol)."""
+    if x in (None, ''):
+        return None, None
+    s = str(x)
+    if ':' in s:
+        a, b = s.split(':', 1)
+        return int(a), int(b)
+    return int(s), None
+
+
+def _wijs_taak(at, doe, rid: int, taak: dict | None = None, pid: int | None = None, rol=None):
     """Taak met een medewerker: Autotask eist een werktype, een afdeling en een rol die de medewerker op die afdeling heeft. De app
     probeert zijn afdelingen/rollen op volgorde; alleen bij een afkeuring daarvan (er is dan niets opgeslagen) de volgende."""
     from . import h_autotask as A
@@ -255,6 +266,8 @@ def _wijs_taak(at, doe, rid: int, taak: dict | None = None, pid: int | None = No
         raise ApiFout('Autotask eist een werktype (Work Type) op een taak met een medewerker, maar er is er geen gevonden. Stel het in bij Instellingen > Autotask.')
     goed = _GOED.get(rid)
     volgorde = list(dict.fromkeys(eigen + ([goed] if goed else []) + _plekken(at, rid, taak.get('departmentID'))))
+    if rol is not None:   # gekozen collega op een gedeeld account: zijn rol eerst
+        volgorde.sort(key=lambda p: p[1] != rol)
     for afd, rol in volgorde:
         x = {'assignedResourceroleID': rol, 'departmentID': afd, 'billingCodeID': code}
         try:
@@ -308,7 +321,7 @@ def pr_taak(c: Ctx, b: dict) -> dict:
     body: dict = {}
     if b.get('status') not in (None, ''):
         body['status'] = int(b['status'])
-    rid = int(b['assignedId']) if b.get('assignedId') else None
+    rid, rol = _wie(b.get('assignedId'))
     if 'assignedId' in b:
         body['assignedResourceID'] = rid
         if rid is None:
@@ -328,7 +341,7 @@ def pr_taak(c: Ctx, b: dict) -> dict:
         try:
             if rid:
                 taak = at.req('GET', f'Tasks/{int(tid)}').get('item') or {}
-                _wijs_taak(at, lambda x, t_=int(tid): _patch_taak(at, pid, {'id': t_, **body, **x}), rid, taak, pid)
+                _wijs_taak(at, lambda x, t_=int(tid): _patch_taak(at, pid, {'id': t_, **body, **x}), rid, taak, pid, rol)
             else:
                 _patch_taak(at, pid, {'id': int(tid), **body})
         except ApiFout as e:
@@ -358,8 +371,8 @@ def pr_taak_nieuw(c: Ctx, b: dict) -> dict:
             'estimatedHours': float(b['estimated']) if b.get('estimated') else None, 'phaseID': int(b['phaseId']) if b.get('phaseId') else None,
             'endDateTime': str(b['end'])[:10] + 'T17:00:00Z' if b.get('end') else None}
     if b.get('assignedId'):
-        rid = int(b['assignedId'])
-        nid = _wijs_taak(at, lambda x: _post_taak(at, pid, {**body, 'assignedResourceID': rid, **x}), rid, None, pid)
+        rid, rol = _wie(b['assignedId'])
+        nid = _wijs_taak(at, lambda x: _post_taak(at, pid, {**body, 'assignedResourceID': rid, **x}), rid, None, pid, rol)
     else:
         nid = _post_taak(at, pid, body)
     _CACHE.pop('ov', None)

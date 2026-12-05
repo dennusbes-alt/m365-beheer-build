@@ -31,7 +31,7 @@ from .rechten import is_sales
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
 _CACHE: dict = {}
-VELDEN = ['id', 'name', 'manufacturerName', 'manufacturerProductName', 'sKU', 'unitCost', 'unitPrice', 'description', 'isActive']
+VELDEN = ['id', 'name', 'manufacturerName', 'manufacturerProductName', 'sku', 'unitCost', 'unitPrice', 'description', 'isActive']
 
 
 def _codeveld(at) -> str:
@@ -109,7 +109,7 @@ def producten(at, vers: bool = False) -> list[dict]:
         return item[1]
     r = at.query('Products', [{'op': 'eq', 'field': 'isActive', 'value': True}], VELDEN, 3000, 3000)
     uit = [{'id': p['id'], 'brand': p.get('manufacturerName') or '', 'name': p.get('name') or '', 'model': p.get('manufacturerProductName') or '',
-            'sku': p.get('sKU') or '', 'cost': float(p.get('unitCost') or 0), 'price': float(p.get('unitPrice') or 0),
+            'sku': p.get('sku') or '', 'cost': float(p.get('unitCost') or 0), 'price': float(p.get('unitPrice') or 0),
             'description': p.get('description') or ''} for p in r
            # systeemproducten van Autotask ('Equipment', 'None', zonder merk/prijs) zijn niet te verwijderen en voor niemand nuttig: niet tonen
            if not (str(p.get('name') or '').strip().lower() in ('equipment', 'none', '') and not p.get('manufacturerName') and not p.get('unitPrice'))]
@@ -155,7 +155,7 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
     pid = nieuw_product(at, b) if not b.get('id') else int(b['id'])
     if b.get('id'):
         body = {'id': pid, 'name': str(b.get('name') or '').strip()[:1000], 'manufacturerName': str(b.get('brand') or '').strip()[:100] or None,
-                'manufacturerProductName': str(b.get('model') or '').strip()[:50] or None, 'sKU': str(b.get('sku') or '').strip()[:50] or None,
+                'manufacturerProductName': str(b.get('model') or '').strip()[:50] or None, 'sku': str(b.get('sku') or '').strip()[:50] or None,
                 'unitCost': round(float(b.get('cost') or 0), 2), 'unitPrice': round(float(b.get('price') or 0), 2),
                 'description': str(b.get('description') or '').strip()[:2000] or None}
         if not body['name']:
@@ -176,7 +176,7 @@ def nieuw_product(at, b: dict) -> int:
     if code is None:
         raise ApiFout('Autotask heeft geen Material Cost Code (nodig voor producten). Maak er een aan in Autotask (Admin > Billing Codes).')
     body = {'name': naam[:1000], 'manufacturerName': str(b.get('brand') or '').strip()[:100] or None,
-            'manufacturerProductName': str(b.get('model') or '').strip()[:50] or None, 'sKU': str(b.get('sku') or '').strip()[:50] or None,
+            'manufacturerProductName': str(b.get('model') or '').strip()[:50] or None, 'sku': str(b.get('sku') or '').strip()[:50] or None,
             'unitCost': round(float(b.get('cost') or 0), 2), 'unitPrice': round(float(b.get('price') or 0), 2), 'isActive': True, 'isSerialized': False,
             _codeveld(at): code, 'description': str(b.get('description') or '').strip()[:2000] or None}
     r = at.req('POST', 'Products', {k: v for k, v in body.items() if v is not None})
@@ -750,7 +750,7 @@ def vr_product_bulknieuw(c: Ctx, b: dict) -> dict:
 def _per_stuk(c, at, items: list) -> dict:
     from .clients import Draden as ThreadPoolExecutor
     prods = {p['id']: p for p in producten(at, True)}
-    velden = {'brand': ('manufacturerName', 100), 'name': ('name', 100), 'model': ('manufacturerProductName', 100), 'sku': ('sKU', 50)}
+    velden = {'brand': ('manufacturerName', 100), 'name': ('name', 100), 'model': ('manufacturerProductName', 100), 'sku': ('sku', 50)}
     ok, fouten, voorraad = [], [], {}
 
     def een(x):

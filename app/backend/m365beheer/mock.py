@@ -2227,11 +2227,11 @@ API['sd.kpi'] = _kpi_extra(API['sd.kpi'])
 # ---------- v2.38: voorraad, producten op tickets, contracten (nep-Autotask uitgebreid; de echte code draait erop) ----------
 _V = {
     'Products': [
-        {'id': 801, 'name': 'EliteBook 840 G11 (16 GB, 512 GB)', 'manufacturerName': 'HP', 'manufacturerProductName': '9G0K3ET', 'sKU': 'HP-840G11', 'unitCost': 1049.0, 'unitPrice': 1299.0, 'isActive': True},
-        {'id': 802, 'name': 'USB-C Dock G5', 'manufacturerName': 'HP', 'manufacturerProductName': '5TW10AA', 'sKU': 'HP-DOCK-G5', 'unitCost': 159.0, 'unitPrice': 219.0, 'isActive': True},
-        {'id': 803, 'name': 'Monitor 24 inch P24 G5', 'manufacturerName': 'HP', 'manufacturerProductName': '64X66AA', 'sKU': '', 'unitCost': 139.0, 'unitPrice': 189.0, 'isActive': True},
-        {'id': 804, 'name': 'MX Keys Business toetsenbord', 'manufacturerName': 'Logitech', 'manufacturerProductName': '920-010245', 'sKU': '', 'unitCost': 79.0, 'unitPrice': 115.0, 'isActive': True},
-        {'id': 805, 'name': 'Chromebook-scherm (reparatie)', 'manufacturerName': 'Lenovo', 'manufacturerProductName': '', 'sKU': '', 'unitCost': 64.0, 'unitPrice': 95.0, 'isActive': True}],
+        {'id': 801, 'name': 'EliteBook 840 G11 (16 GB, 512 GB)', 'manufacturerName': 'HP', 'manufacturerProductName': '9G0K3ET', 'sku': 'HP-840G11', 'unitCost': 1049.0, 'unitPrice': 1299.0, 'isActive': True},
+        {'id': 802, 'name': 'USB-C Dock G5', 'manufacturerName': 'HP', 'manufacturerProductName': '5TW10AA', 'sku': 'HP-DOCK-G5', 'unitCost': 159.0, 'unitPrice': 219.0, 'isActive': True},
+        {'id': 803, 'name': 'Monitor 24 inch P24 G5', 'manufacturerName': 'HP', 'manufacturerProductName': '64X66AA', 'sku': '', 'unitCost': 139.0, 'unitPrice': 189.0, 'isActive': True},
+        {'id': 804, 'name': 'MX Keys Business toetsenbord', 'manufacturerName': 'Logitech', 'manufacturerProductName': '920-010245', 'sku': '', 'unitCost': 79.0, 'unitPrice': 115.0, 'isActive': True},
+        {'id': 805, 'name': 'Chromebook-scherm (reparatie)', 'manufacturerName': 'Lenovo', 'manufacturerProductName': '', 'sku': '', 'unitCost': 64.0, 'unitPrice': 95.0, 'isActive': True}],
     'TicketCharges': [{'id': 9101, 'ticketID': 702, 'name': 'HP EliteBook 840 G11 (16 GB, 512 GB)', 'productID': 801, 'unitQuantity': 2, 'unitPrice': 1299.0,
                        'datePurchased': '2026-11-12T10:00:00Z', 'isBillableToCompany': True, 'isBilled': False}],
     'Contracts': [], 'ContractMilestones': [], 'ContractServices': [], 'ContractExclusionBillingCodes': [],
@@ -4834,7 +4834,9 @@ def _cap_ophalen(at, van, tot):
     res = [{'id': 30, 'name': 'Beheerder Test', 'email': 'beheerder@voorbeeld.nl'}, {'id': 31, 'name': 'Collega Een', 'email': 'een@voorbeeld.nl'},
            {'id': 32, 'name': 'Collega Twee', 'email': 'twee@voorbeeld.nl'}, {'id': 33, 'name': 'Collega Drie', 'email': 'drie@voorbeeld.nl'},
            {'id': 34, 'name': 'Collega Vier', 'email': 'vier@voorbeeld.nl'}, {'id': 35, 'name': 'Koppeling Beheer', 'email': 'beheer@voorbeeld.nl'},
-           {'id': 36, 'name': 'Servicedesk Medewerker', 'email': 'servicedesk@voorbeeld.nl', 'shared': True}]
+           {'id': '36:5', 'name': 'Collega Vijf', 'email': 'vijf@voorbeeld.nl', 'shared': False, 'resourceId': 36, 'roleId': 5, 'via': 'Servicedesk Medewerker'},
+           {'id': '36:6', 'name': 'Collega Zes', 'email': '', 'shared': False, 'resourceId': 36, 'roleId': 6, 'via': 'Servicedesk Medewerker'},
+           {'id': '36:7', 'name': 'Collega Zeven', 'email': '', 'shared': False, 'resourceId': 36, 'roleId': 7, 'via': 'Servicedesk Medewerker'}]   # v2.116.14: gedeeld account per rol
     t = []
 
     def taak(i, titel, pid, proj, klant, wie, s, e, est, gew=0):
@@ -4856,8 +4858,8 @@ def _cap_ophalen(at, van, tot):
              {'id': 703, 'start': d(9, 9), 'end': d(9, 13), 'text': 'Kantoorverhuizing voorbereiden', 'resources': [30]}]
     return {'resources': res, 'tasks': t, 'calls': calls,
             'ticketWeeks': {'30': [12, 10, 14, 0, 11, 13, 12, 9], '31': [20, 18, 22, 19, 0, 0, 21, 17], '32': [15, 14, 16, 13, 15, 0, 14, 16],
-                            '33': [26, 28, 25, 30, 24, 27, 0, 26], '34': [8, 6, 7, 9, 0, 8, 7, 6], '36': [180, 160, 175, 190, 170, 165, 180, 185]},
-            'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3, '36': 40},
+                            '33': [26, 28, 25, 30, 24, 27, 0, 26], '34': [8, 6, 7, 9, 0, 8, 7, 6], '36:5': [22, 20, 24, 21, 0, 23, 22, 20], '36:6': [18, 19, 0, 17, 20, 18, 19, 21], '36:7': [25, 24, 26, 0, 23, 25, 24, 26]},
+            'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3, '36:5': 6, '36:6': 4, '36:7': 5},
             'agenda': {'30': [{'start': d(0, 9), 'end': d(0, 11), 'subject': 'Teamoverleg', 'oof': False, 'allDay': False},
                               {'start': d(2, 13), 'end': d(2, 16), 'subject': 'Klantbezoek Voorbeeld BV', 'oof': False, 'allDay': False},
                               {'start': d(2, 14), 'end': d(2, 15), 'subject': 'Privé', 'oof': False, 'allDay': False}],

@@ -10,7 +10,8 @@ Al gepland per dag  = verwacht ticketwerk (mediaan van de ticketuren per week ov
                     + service calls (Autotask, met tijd) + afspraken in de Outlook-agenda (bezet, binnen 08-17).
 Vrij = beschikbaar - gepland. 'Gaten' per dag = tijden zonder afspraak/service call, om een blok (bijv. op locatie) te plannen.
 `zoek` vindt per medewerker de eerste plek waar X uur past (verdeeld over dagen, of als één aaneengesloten blok).
-Gedeelde accounts (meerdere servicedeskrollen) en accounts zonder enig werk staan standaard verborgen.
+Gedeelde accounts en accounts zonder enig werk staan standaard verborgen. Een gedeeld account met een servicedeskrol per collega
+wordt per rol een eigen persoon (`personen`, id 'resource:rol', naam = rolnaam).
 `ophalen` haalt alles uit Autotask/Outlook (los te vervangen in de testmodus); `bereken` en `zoek` zijn puur rekenwerk.
 """
 from __future__ import annotations
@@ -94,15 +95,70 @@ def gedeelde_accounts(res: list[dict]) -> set:
     return {str(r['id']) for r in res if len(logins.get(str(r['id']), ())) > 1 or GENERIEK.search(str(r.get('name') or ''))}
 
 
+def personen(res: list[dict], mw: list[dict], gedeeld: set, kop: dict):
+    """v2.116.14: een gedeeld account met een servicedeskrol per collega (bijv. 'Servicedesk Medewerker' met een rol op naam
+    van elke collega) wordt per rol een eigen persoon in de planning: id 'resource:rol', naam = de rolnaam, mailbox (agenda en
+    contracturen) = de agendakoppeling van die rol. Geeft (personen, sleutel); sleutel(resourceID, rolID) zet een Autotask-regel om
+    naar de persoon (gewone resource: het id als getal; rol die niet bij een collega hoort: het resource-id, dat dan niemand is)."""
+    split: dict = {}
+    for m in mw:
+        if m.get('shared') and str(m['id']) in gedeeld and m.get('roleId') is not None:
+            split.setdefault(m['id'], []).append(m)
+    uit = []
+    for r in res:
+        rollen = split.get(r['id'])
+        if not rollen:
+            uit.append({**r, 'shared': str(r['id']) in gedeeld})
+            continue
+        for m in rollen:
+            k = f"{r['id']}:{m['roleId']}"
+            uit.append({'id': k, 'name': (m.get('roleName') or m['name']).strip(), 'email': str(kop.get(k) or '').strip().lower(), 'shared': False,
+                        'resourceId': r['id'], 'roleId': m['roleId'], 'via': r['name']})
+    rolset = {(rid, m['roleId']) for rid, l in split.items() for m in l}
+
+    def sleutel(rid, rol=None):
+        if rid in (None, ''):
+            return None
+        try:
+            rid = int(rid)
+        except (TypeError, ValueError):
+            return None
+        if rid in split:
+            try:
+                rol = int(rol)
+            except (TypeError, ValueError):
+                return rid
+            return f"{rid}:{rol}" if (rid, rol) in rolset else rid
+        return rid
+    return uit, sleutel
+
+
+def _rolveld(at, ent: str, *namen) -> str | None:
+    """Naam van het rolveld zoals Autotask het bij deze entiteit kent (een onbekend veld laat de hele opvraging mislukken)."""
+    from .h_inventaris import velden
+    v = velden(at, ent)
+    return next((n for n in namen if n in v), None)
+
+
 def ophalen(at, van: datetime, tot: datetime) -> dict:
     """Alle velden met 'id': alleen dan kan Autotask.query dubbele regels uit de paginering weglaten (anders 1000+ uur per week)."""
     from . import h_autotask as A
     from .h_management import _in
+    from .h_servicecall import _koppeling
     res = A.echte_resources(at)
     gedeeld = gedeelde_accounts(res)
+    try:
+        kop = _koppeling()
+    except Exception:  # noqa: BLE001 - zonder agendakoppeling gewoon zonder mailboxen per rol
+        kop = {}
+    mensen, sleutel = personen(res, A.medewerkers(at), gedeeld, kop)
+    rol_taak = _rolveld(at, 'Tasks', 'assignedResourceRoleID', 'assignedResourceroleID')
+    rol_tijd = _rolveld(at, 'TimeEntries', 'roleID')
+    rol_ticket = _rolveld(at, 'Tickets', 'assignedResourceRoleID', 'assignedResourceroleID')
+    rol_call = _rolveld(at, 'ServiceCallTicketResources', 'roleID')
     klaar_taak = A._klaar(at, 'Tasks')   # noqa: SLF001
     taken = at.query('Tasks', [{'op': 'notIn', 'field': 'status', 'value': sorted(klaar_taak)}],
-                     ['id', 'title', 'projectID', 'assignedResourceID', 'startDateTime', 'endDateTime', 'estimatedHours', 'status'], 3000, 5000)
+                     ['id', 'title', 'projectID', 'assignedResourceID', 'startDateTime', 'endDateTime', 'estimatedHours', 'status'] + ([rol_taak] if rol_taak else []), 3000, 5000)
     projecten = {p['id']: p for p in _in(at, 'Projects', [t.get('projectID') for t in taken], ['id', 'projectName', 'projectNumber', 'companyID', 'status', 'projectType'])}
     pl = at.picklists('Projects')
     sjabloon = {str(p['value']) for p in pl.get('projectType', []) if 'templ' in str(p.get('label') or '').lower()}
@@ -125,34 +181,38 @@ def ophalen(at, van: datetime, tot: datetime) -> dict:
             sct += at.query('ServiceCallTickets', [{'op': 'in', 'field': 'serviceCallID', 'value': blok}], ['id', 'serviceCallID'], 2000)
         call_van = {s['id']: s['serviceCallID'] for s in sct}
         for blok in _blokken(list(call_van), 200):
-            for r in at.query('ServiceCallTicketResources', [{'op': 'in', 'field': 'serviceCallTicketID', 'value': blok}], ['id', 'serviceCallTicketID', 'resourceID'], 2000):
-                per_call.setdefault(call_van.get(r['serviceCallTicketID']), set()).add(r.get('resourceID'))
+            for r in at.query('ServiceCallTicketResources', [{'op': 'in', 'field': 'serviceCallTicketID', 'value': blok}],
+                              ['id', 'serviceCallTicketID', 'resourceID'] + ([rol_call] if rol_call else []), 2000):
+                per_call.setdefault(call_van.get(r['serviceCallTicketID']), set()).add(sleutel(r.get('resourceID'), r.get(rol_call) if rol_call else None))
     # ticketwerk per medewerker per week (laatste 8 weken)
     sinds = datetime.combine(date.today() - timedelta(weeks=HISTORIE_WEKEN), datetime.min.time()).astimezone()
     tik: dict = {}
     for x in at.query('TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': _z(sinds)}, {'op': 'exist', 'field': 'ticketID'}],
-                      ['id', 'resourceID', 'hoursWorked', 'dateWorked', 'ticketID'], 20000, 40000):
+                      ['id', 'resourceID', 'hoursWorked', 'dateWorked', 'ticketID'] + ([rol_tijd] if rol_tijd else []), 20000, 40000):
         d = _t(x.get('dateWorked'))
         if not x.get('ticketID') or not d or not x.get('resourceID'):
             continue
         wk = (date.today() - d.astimezone().date()).days // 7
         if 0 <= wk < HISTORIE_WEKEN:
-            rij = tik.setdefault(str(x['resourceID']), [0.0] * HISTORIE_WEKEN)
+            rij = tik.setdefault(str(sleutel(x['resourceID'], x.get(rol_tijd) if rol_tijd else None)), [0.0] * HISTORIE_WEKEN)
             rij[wk] += float(x.get('hoursWorked') or 0)
     klaar_t = A._klaar(at, 'Tickets')   # noqa: SLF001
     open_t: dict = {}
-    for x in at.query('Tickets', [{'op': 'notIn', 'field': 'status', 'value': sorted(klaar_t)}, {'op': 'exist', 'field': 'assignedResourceID'}], ['id', 'assignedResourceID'], 5000, 10000):
-        open_t[x['assignedResourceID']] = open_t.get(x['assignedResourceID'], 0) + 1
+    for x in at.query('Tickets', [{'op': 'notIn', 'field': 'status', 'value': sorted(klaar_t)}, {'op': 'exist', 'field': 'assignedResourceID'}],
+                      ['id', 'assignedResourceID'] + ([rol_ticket] if rol_ticket else []), 5000, 10000):
+        k = str(sleutel(x['assignedResourceID'], x.get(rol_ticket) if rol_ticket else None))
+        open_t[k] = open_t.get(k, 0) + 1
     return {
-        'resources': [{**r, 'shared': str(r['id']) in gedeeld} for r in res],
+        'resources': mensen,
         'tasks': [{'id': t['id'], 'title': t.get('title') or '', 'projectId': t.get('projectID'), 'project': (projecten.get(t.get('projectID')) or {}).get('projectName') or '',
-                   'company': bedrijven.get((projecten.get(t.get('projectID')) or {}).get('companyID'), ''), 'assignedId': t.get('assignedResourceID'),
+                   'company': bedrijven.get((projecten.get(t.get('projectID')) or {}).get('companyID'), ''),
+                   'assignedId': sleutel(t.get('assignedResourceID'), t.get(rol_taak) if rol_taak else None),
                    'start': t.get('startDateTime'), 'end': t.get('endDateTime'), 'estimated': t.get('estimatedHours'), 'worked': round(geboekt.get(t['id'], 0), 2)} for t in taken],
         'calls': [{'id': x['id'], 'start': x.get('startDateTime'), 'end': x.get('endDateTime'), 'text': (x.get('description') or '').split('\n')[0][:120],
-                   'resources': sorted(r for r in per_call.get(x['id'], set()) if r)} for x in calls],
+                   'resources': sorted((r for r in per_call.get(x['id'], set()) if r), key=str)} for x in calls],
         'ticketWeeks': {k: [round(v, 1) for v in w] for k, w in tik.items()},
-        'openTickets': {str(k): v for k, v in open_t.items() if k},
-        **agendas(res, van, tot),
+        'openTickets': {k: v for k, v in open_t.items() if k and k != 'None'},
+        **agendas(mensen, van, tot),
     }
 
 
@@ -518,6 +578,24 @@ def zoek(calc: dict, uren: float, mode: str = 'werk', mensen: list | None = None
 
 
 # ---------------------------------------------------------------- acties
+def _pid(x):
+    """Persoon-id uit de interface: getal (resource) of 'resource:rol' (collega op een gedeeld account)."""
+    s = str(x).strip()
+    if ':' in s:
+        a, b = s.split(':', 1)
+        return f"{int(a)}:{int(b)}"
+    return int(s)
+
+
+def _ik_id(at):
+    """Mijn persoon-id in de planner (op een gedeeld account: mijn rol)."""
+    from . import h_autotask as A
+    ik = A._ik(at) or {}   # noqa: SLF001
+    if ik.get('shared') and ik.get('role') and ik.get('id') is not None:
+        return f"{ik['id']}:{ik['role']}"
+    return ik.get('id')
+
+
 def _mag_beheren(c: Ctx) -> bool:
     from .rechten import is_beheerder, is_directie
     return is_directie(c.staat) or is_beheerder(c.staat)
@@ -547,7 +625,7 @@ def cap_overzicht(c: Ctx, b: dict) -> dict:
     weken = max(2, min(12, int(b.get('weeks') or 6)))
     uit, t = _rekenen(c, weken, bool(b.get('fresh')))
     try:
-        uit['me'] = A._ik(A._at()).get('id')   # noqa: SLF001
+        uit['me'] = _ik_id(A._at())   # noqa: SLF001
     except ApiFout:
         uit['me'] = None
     uit['canManage'] = _mag_beheren(c)
@@ -567,7 +645,7 @@ def cap_zoek(c: Ctx, b: dict) -> dict:
     mode = 'blok' if b.get('mode') == 'blok' else 'werk'
     if mode == 'blok' and uren > WERKDAG[1] - WERKDAG[0]:
         raise ApiFout('Een aaneengesloten blok kan maximaal een werkdag zijn.')
-    mensen = [int(x) for x in b.get('people') or []]
+    mensen = [_pid(x) for x in b.get('people') or []]
     return {'options': zoek(calc, uren, mode, mensen, str(b.get('from') or '')[:10], str(b.get('until') or '')[:10]), 'mode': mode, 'hours': uren,
             'lastDay': calc['days'][-1]['date'] if calc['days'] else ''}
 
@@ -579,9 +657,13 @@ def cap_reserveer(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_servicecall import _graph, _koppeling
     _zet_auth(c)
-    rid = int(b['resourceId'])
+    rid = _pid(b['resourceId'])
     at = A._at()   # noqa: SLF001
-    r = next((x for x in A.echte_resources(at) if x['id'] == rid), None)
+    if isinstance(rid, str):   # collega op een gedeeld account: de mailbox van zijn rol (Instellingen > Agenda)
+        m = next((x for x in A.medewerkers(at) if x['key'] == rid), None)
+        r = {'id': rid, 'name': (m or {}).get('roleName') or (m or {}).get('name') or rid, 'email': ''}
+    else:
+        r = next((x for x in A.echte_resources(at) if x['id'] == rid), None)
     if not r:
         raise ApiFout('Medewerker niet gevonden in Autotask.')
     mail = _mailbox(r, _koppeling())
@@ -615,8 +697,8 @@ def cap_reserveer(c: Ctx, b: dict) -> dict:
 def cap_afwezig_set(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
-    rid = str(int(b['resourceId']))
-    if not _mag_beheren(c) and str((A._ik(A._at()) or {}).get('id')) != rid:   # noqa: SLF001
+    rid = str(_pid(b['resourceId']))
+    if not _mag_beheren(c) and str(_ik_id(A._at())) != rid:   # noqa: SLF001
         raise ApiFout('Je kunt alleen je eigen afwezigheid invullen (de directie kan dat voor iedereen).')
     van = str(b['from'])[:10]
     tot = str(b.get('to') or b['from'])[:10]
@@ -638,8 +720,8 @@ def cap_afwezig_set(c: Ctx, b: dict) -> dict:
 def cap_afwezig_weg(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
-    rid = str(int(b['resourceId']))
-    if not _mag_beheren(c) and str((A._ik(A._at()) or {}).get('id')) != rid:   # noqa: SLF001
+    rid = str(_pid(b['resourceId']))
+    if not _mag_beheren(c) and str(_ik_id(A._at())) != rid:   # noqa: SLF001
         raise ApiFout('Je kunt alleen je eigen afwezigheid weghalen.')
     alles = _lees('capaciteit-afwezig')
     alles[rid] = [a for a in alles.get(rid) or [] if a.get('id') != b.get('id')]
@@ -653,7 +735,7 @@ def cap_instelling_set(c: Ctx, b: dict) -> dict:
     if not _mag_beheren(c):
         raise ApiFout('Alleen de directie kan dit instellen.')
     alles = _lees('capaciteit-instellingen')
-    rid = str(int(b['resourceId']))
+    rid = str(_pid(b['resourceId']))
     x = dict(alles.get(rid) or {})
     if 'ticketHours' in b:
         x['ticketHours'] = float(b['ticketHours']) if b['ticketHours'] not in (None, '') else None

@@ -143,7 +143,9 @@ def item_voor(at, pid: int, minimum: int | None = None) -> dict:
     fout = None
     for mx in (max(mn, 0), max(mn, 1), max(mn, 100)):   # sommige omgevingen eisen maximum > 0
         try:
-            r = at.req('POST', 'InventoryItems', {'productID': pid, 'inventoryLocationID': lid, 'quantityMinimum': mn, 'quantityMaximum': mx})
+            # quantityOnHand is verplicht bij aanmaken (echte Autotask: 'Missing Required Field: quantityOnHand'); bijboeken gaat daarna
+            # via InventoryStockedItemsAdd, zodat Autotask de mutatie (met inkoopprijs) vastlegt
+            r = at.req('POST', 'InventoryItems', {'productID': pid, 'inventoryLocationID': lid, 'quantityOnHand': 0, 'quantityMinimum': mn, 'quantityMaximum': mx})
             iid = int((r or {}).get('itemId') or 0)
             if iid:
                 it = {'id': iid, 'productId': pid, 'onHand': 0, 'min': mn, 'max': mx, 'onOrder': 0, 'reserved': 0}

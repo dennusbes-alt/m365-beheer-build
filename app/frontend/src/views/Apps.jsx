@@ -1,5 +1,5 @@
 // App-registraties en Enterprise-apps (v2.89): overzicht met tegels, filters en bulkacties; per app alles bewerken (backend h_apps.py).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, AppWindow, Ban, BadgeCheck, Building2, CheckCircle2, Clock, Copy, Download, ExternalLink, Eye, EyeOff, FileKey2, Globe, KeyRound, Link2, Lock,
   Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Store, Trash2, UserPlus, Users, UsersRound, X } from 'lucide-react';
 import { act, api } from '../api.js';
@@ -16,8 +16,20 @@ const KIND = { eigen: ['Eigen app', 'b'], extern: ['Externe app', 'o'], microsof
 function useApps() {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
-  const laad = async (fresh) => { setFout(''); try { setD(await api('apps.list', fresh ? { fresh: true } : {}, { quiet: true })); } catch (e) { setFout(e.message); } };
-  useEffect(() => { laad(); }, []);
+  const weg = useRef(false);
+  const timer = useRef(null);
+  // partial = eerst de snelle lijst (Enterprise-apps en registraties); de volledige lijst komt op de achtergrond, dan opnieuw vragen
+  const laad = async (fresh) => {
+    clearTimeout(timer.current);
+    setFout('');
+    try {
+      const r = await api('apps.list', fresh ? { fresh: true } : {}, { quiet: true });
+      if (weg.current) return;
+      setD(r);
+      if (r.partial) timer.current = setTimeout(() => laad(), 2500);
+    } catch (e) { if (!weg.current) setFout(e.message); }
+  };
+  useEffect(() => { weg.current = false; laad(); return () => { weg.current = true; clearTimeout(timer.current); }; }, []);
   return { d, fout, laad };
 }
 function Tegel({ I, l, n, s, on, klik, kleur }) {
@@ -390,6 +402,7 @@ export function EnterpriseApps() {
         <p className="sub">Alle apps die in deze tenant mogen aanmelden: wie toegang heeft, welke rechten ze kregen en of ze nog gebruikt worden. Risicovolle rechten springen eruit.</p></div>
         <div className="btns"><Btn s v="p" icon={Plus} onClick={toevoegen}>App toevoegen</Btn><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn><Btn s icon={ExternalLink} onClick={() => open(d.portal)}>Entra</Btn></div></div>
       {fout && <Msg kind="err">{fout}</Msg>}
+      {d.partial && <p className="hint">De Microsoft-apps worden nog op de achtergrond opgehaald; de lijst vult zich vanzelf aan.</p>}
       <div className="qd-tegels mt-tegels">
         <Tegel I={AppWindow} l="Apps (zonder Microsoft)" n={tel('standaard')} s={`${tel('alle')} inclusief Microsoft`} on={f === 'standaard'} klik={() => setF('standaard')} />
         <Tegel I={Building2} l="Eigen apps" n={tel('eigen')} s="in deze tenant geregistreerd" on={f === 'eigen'} klik={() => setF(f === 'eigen' ? 'standaard' : 'eigen')} />

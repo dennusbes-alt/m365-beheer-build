@@ -15,11 +15,12 @@ import base64
 import logging
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from datetime import datetime, timedelta, timezone
 
-from .clients import ApiFout, parallel
-from .context import Ctx, VERS, api
+from .clients import ACHTER_POOL, ApiFout, achtergrond_fn, parallel
+from .context import Ctx, VERS, VERS_ACHTER, api
 from .h_migapp import na_aanmaak, sp_maak
 
 log = logging.getLogger('m365beheer')
@@ -122,23 +123,55 @@ def _activiteit(c: Ctx) -> dict:
 
 
 # ---------------------------------------------------------------- overzicht
+SP_SEL = ('$select=id,appId,displayName,accountEnabled,appOwnerOrganizationId,servicePrincipalType,'
+          'appRoleAssignmentRequired,homepage,preferredSingleSignOnMode,publisherName,verifiedPublisher,tags,info,notes')
+SNEL_WACHT = 2.5   # zo lang mag de volledige lijst duren; daarna eerst de snelle lijst tonen
+
+
 @api('apps.list')
 def apps_list(c: Ctx, b: dict) -> dict:
-    # 30 s in het geheugen (zoals de rest van de app); Vernieuwen en na elke wijziging: vers
-    return c.t.cache('apps.list', lambda: _apps_list(c, b), VERS, bool(b.get('fresh')))
+    """v2.116.14: een klant kan duizenden service principals hebben (vooral van Microsoft); die allemaal pagina voor pagina ophalen
+    duurde 20-30 s. Nu: is de volledige lijst bekend, dan direct (30 s vers, daarna op de achtergrond ververst). Anders de volledige
+    lijst op de achtergrond, en na hooguit SNEL_WACHT de snelle lijst (alle app-registraties + Enterprise-apps met de tag
+    WindowsAzureActiveDirectoryIntegratedApp, de standaardweergave) met partial=True; de interface vraagt dan opnieuw tot hij compleet is."""
+    t = c.t
+    vers = bool(b.get('fresh'))
+    item = None if vers else t._cache.get('apps.list')
+    if item and time.time() - item[0] < VERS + VERS_ACHTER:
+        return t.cache('apps.list', lambda: _apps_list(c, True), VERS)
+    vol = ACHTER_POOL.submit(achtergrond_fn(lambda: t.cache('apps.list', lambda: _apps_list(c, True), VERS, vers)))
+    try:
+        return vol.result(timeout=SNEL_WACHT)
+    except FutTimeout:
+        pass
+    snel = t.cache('apps.list.snel', lambda: _apps_list(c, False), VERS, vers)
+    if vol.done() and not vol.exception():
+        return vol.result()
+    return {**snel, 'partial': True}
 
 
-def _apps_list(c: Ctx, b: dict) -> dict:
-    """Alle app-registraties en Enterprise-apps (met risico, eigenaar-organisatie, verlopende geheimen en laatste aanmelding)."""
+def _apps_list(c: Ctx, volledig: bool = True) -> dict:
+    """Alle app-registraties en Enterprise-apps (met risico, eigenaar-organisatie, verlopende geheimen en laatste aanmelding).
+    volledig=False: alleen de service principals met de Enterprise-app-tag (snel, zonder de duizenden Microsoft-apps)."""
     g = c.g
     tid = c.t.id
+    begin = time.time()
+
+    def sp_ophalen():
+        if not volledig:
+            try:
+                return g.all(f"/servicePrincipals?$filter=tags/any(t:t eq 'WindowsAzureActiveDirectoryIntegratedApp')&$top=999&{SP_SEL}")
+            except ApiFout as e:
+                if e.status in (401, 403):
+                    raise
+                log.info('Apps: snelle lijst (tag-filter) lukte niet (%s); volledige lijst', str(e)[:150])
+        return g.all(f'/servicePrincipals?$top=999&{SP_SEL}')
 
     def ophalen():
         r = parallel({
             'reg': lambda: g.all('/applications?$top=999&$select=id,appId,displayName,createdDateTime,signInAudience,passwordCredentials,keyCredentials,'
                                  'requiredResourceAccess,web,spa,publicClient,notes,isFallbackPublicClient,identifierUris'),
-            'sp': lambda: g.all('/servicePrincipals?$top=999&$select=id,appId,displayName,accountEnabled,appOwnerOrganizationId,servicePrincipalType,'
-                                'appRoleAssignmentRequired,homepage,preferredSingleSignOnMode,publisherName,verifiedPublisher,tags,info,notes,passwordCredentials,keyCredentials'),
+            'sp': sp_ophalen,
             'grants': lambda: g.all('/oauth2PermissionGrants?$top=999'),
             'act': lambda: _activiteit(c),
         })
@@ -208,6 +241,7 @@ def _apps_list(c: Ctx, b: dict) -> dict:
         e['risk'] += [s for s in e['delegated'] if s in RISICO]
         e['risk'] = sorted(set(e['risk']))
     ent.sort(key=lambda x: (x['kind'] == 'microsoft', x['name'].lower()))
+    log.info('Apps %s opgehaald in %.1f s (%s service principals, %s registraties)', 'volledig' if volledig else 'snel', time.time() - begin, len(sps), len(regs))
     return {'registrations': regs, 'enterprise': ent, 'tenantId': tid, 'activity': bool(act),
             'portal': f'https://entra.microsoft.com/{tid}/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview'}
 

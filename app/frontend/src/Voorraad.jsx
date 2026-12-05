@@ -57,10 +57,6 @@ export default function Voorraad() {
     const r = await act('vr.voorraad', { id: p.id, delta }, { nobusy: true, quiet: true });
     if (!r) laad(true);
   };
-  const zetAantal = async (p) => {
-    const r = await openModal((close) => <AantalVenster p={p} close={close} />);
-    if (r != null && await act('vr.voorraad', { id: p.id, stock: r }, { msg: 'Bijwerken...' })) laad(true);
-  };
   const bestellen = async (p) => {
     const r = await openModal((close) => <BestelVenster p={p} close={close} />);
     const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
@@ -192,7 +188,7 @@ export default function Voorraad() {
               <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                 <span className="vr-teller">
                   <button type="button" onClick={() => tel(p, -1)} disabled={p.stock <= 0} title="Eén eraf"><Minus size={13} /></button>
-                  <b className={p.stock > 0 ? '' : 'leeg'} onClick={() => zetAantal(p)} title="Aantal invullen (telling, in Autotask)">{p.stock}</b>
+                  <b className={p.stock > 0 ? '' : 'leeg'} title="Aantal op voorraad in Autotask (volgt uit binnenmelden en leveren op tickets)">{p.stock}</b>
                   <button type="button" onClick={() => tel(p, 1)} title="Eén erbij"><Plus size={13} /></button>
                 </span>
               </td>
@@ -217,13 +213,14 @@ export default function Voorraad() {
 }
 
 function ProductVenster({ p, close }) {
-  const [v, setV] = useState(p ? { brand: p.brand, name: p.name, model: p.model, sku: p.sku, cost: p.cost, price: p.price, description: p.description, stock: p.stock }
-    : { brand: '', name: '', model: '', sku: '', cost: '', price: '', description: '', stock: 0 });
+  const [v, setV] = useState(p ? { brand: p.brand, name: p.name, model: p.model, sku: p.sku, cost: p.cost, price: p.price, description: p.description }
+    : { brand: '', name: '', model: '', sku: '', cost: '', price: '', description: '' });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const marge = Number(v.price) ? ((Number(v.price) - Number(v.cost || 0)) / Number(v.price)) * 100 : null;
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Package size={18} />{p ? 'Product wijzigen' : 'Nieuw product'}</h3>
+      <p className="hint">Het aantal op voorraad stel je hier niet in: dat volgt vanzelf uit Autotask (binnenmelden boekt bij, leveren op een ticket boekt af).</p>
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Merk</label><input autoFocus value={v.brand} onChange={z('brand')} placeholder="Bijv. HP" style={{ width: 180 }} /></div>
         <div style={{ flex: 1, minWidth: 240 }}><label className="f">Productnaam</label><input value={v.name} onChange={z('name')} placeholder="Bijv. EliteBook 840 G11, 16 GB, 512 GB" style={{ width: '100%' }} /></div>
@@ -235,26 +232,13 @@ function ProductVenster({ p, close }) {
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Inkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 150 }} /></div>
         <div><label className="f">Verkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.price} onChange={z('price')} style={{ width: 150 }} /></div>
-        <div><label className="f">Op voorraad (Autotask)</label><input type="number" min={0} value={v.stock} onChange={z('stock')} style={{ width: 110 }} /></div>
         {marge != null && <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>Marge <b>{nl(marge, 0)}%</b> ({eur(Number(v.price) - Number(v.cost || 0))})</div>}
       </div>
       <label className="f">Omschrijving (optioneel)</label>
       <textarea rows={3} value={v.description} onChange={z('description')} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!v.name.trim()} onClick={() => close({ ...(p ? { id: p.id } : {}), brand: v.brand.trim(), name: v.name.trim(), model: v.model.trim(), sku: v.sku.trim(),
-          cost: Number(v.cost || 0), price: Number(v.price || 0), description: v.description, stock: Math.max(0, parseInt(v.stock, 10) || 0) })}>{p ? 'Opslaan' : 'Toevoegen'}</button></div>
-    </>);
-}
-
-function AantalVenster({ p, close }) {
-  const [n, setN] = useState(p.stock);
-  return (
-    <>
-      <h3>Aantal op voorraad</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{naam(p)}</div>
-      <input type="number" min={0} autoFocus value={n} onChange={(e) => setN(e.target.value)} style={{ width: 120 }}
-        onKeyDown={(e) => { if (e.key === 'Enter') close(Math.max(0, parseInt(n, 10) || 0)); }} />
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" onClick={() => close(Math.max(0, parseInt(n, 10) || 0))}>Opslaan</button></div>
+          cost: Number(v.cost || 0), price: Number(v.price || 0), description: v.description })}>{p ? 'Opslaan' : 'Toevoegen'}</button></div>
     </>);
 }
 
@@ -542,10 +526,10 @@ function OpschoonVenster({ close }) {
 
 // Meerdere producten bewerken: per stuk alle velden in een tabel; bovenaan 'voor alle' om een kolom in één keer te vullen
 // (merk, inkoop, verkoop, marge op inkoop, aantal). Alleen gewijzigde velden gaan naar Autotask.
-const KOL = [['brand', 'Merk', 90], ['name', 'Product', 190], ['model', 'Type', 100], ['sku', 'Artikelnr.', 80], ['cost', 'Inkoop', 70], ['price', 'Verkoop', 70], ['stock', 'Aantal', 52]];
+const KOL = [['brand', 'Merk', 90], ['name', 'Product', 190], ['model', 'Type', 100], ['sku', 'Artikelnr.', 80], ['cost', 'Inkoop', 70], ['price', 'Verkoop', 70]];
 function BulkWijzig({ lijst, close }) {
-  const [rijen, setRijen] = useState(() => lijst.map((p) => ({ id: p.id, brand: p.brand || '', name: p.name || '', model: p.model || '', sku: p.sku || '', cost: p.cost ?? '', price: p.price ?? '', stock: p.stock ?? 0 })));
-  const [alle, setAlle] = useState({ brand: '', cost: '', price: '', pct: '', stock: '' });
+  const [rijen, setRijen] = useState(() => lijst.map((p) => ({ id: p.id, brand: p.brand || '', name: p.name || '', model: p.model || '', sku: p.sku || '', cost: p.cost ?? '', price: p.price ?? '' })));
+  const [alle, setAlle] = useState({ brand: '', cost: '', price: '', pct: '' });
   const zet = (i, k, w) => setRijen((r) => r.map((x, j) => (j === i ? { ...x, [k]: w } : x)));
   const toepassen = () => setRijen((r) => r.map((x) => {
     const y = { ...x };
@@ -553,7 +537,6 @@ function BulkWijzig({ lijst, close }) {
     if (alle.cost !== '') y.cost = alle.cost;
     if (alle.price !== '') y.price = alle.price;
     else if (alle.pct !== '') y.price = (Math.round(Number(y.cost || 0) * (1 + Number(alle.pct) / 100) * 100) / 100).toString();
-    if (alle.stock !== '') y.stock = alle.stock;
     return y;
   }));
   const oud = Object.fromEntries(lijst.map((p) => [p.id, p]));
@@ -561,7 +544,7 @@ function BulkWijzig({ lijst, close }) {
     const p = oud[x.id] || {};
     const d = { id: x.id };
     ['brand', 'name', 'model', 'sku'].forEach((k) => { if (String(x[k]).trim() !== String(p[k] || '').trim()) d[k] = x[k]; });
-    ['cost', 'price', 'stock'].forEach((k) => { if (x[k] !== '' && Number(x[k]) !== Number(p[k] ?? 0)) d[k] = Number(x[k]); });
+    ['cost', 'price'].forEach((k) => { if (x[k] !== '' && Number(x[k]) !== Number(p[k] ?? 0)) d[k] = Number(x[k]); });
     return d;
   }).filter((d) => Object.keys(d).length > 1);
   const leeg = rijen.some((x) => !String(x.name).trim());
@@ -576,7 +559,6 @@ function BulkWijzig({ lijst, close }) {
           <div><label className="f">Inkoop</label><input type="number" step="0.01" value={alle.cost} onChange={(e) => setAlle({ ...alle, cost: e.target.value })} style={{ width: 80 }} /></div>
           <div><label className="f">Verkoop</label><input type="number" step="0.01" value={alle.price} onChange={(e) => setAlle({ ...alle, price: e.target.value })} style={{ width: 80 }} /></div>
           <div><label className="f">of marge %</label><input type="number" step="1" value={alle.pct} disabled={alle.price !== ''} onChange={(e) => setAlle({ ...alle, pct: e.target.value })} style={{ width: 70 }} placeholder="30" /></div>
-          <div><label className="f">Aantal</label><input type="number" min={0} value={alle.stock} onChange={(e) => setAlle({ ...alle, stock: e.target.value })} style={{ width: 64 }} /></div>
           <Btn s onClick={toepassen} disabled={!Object.values(alle).some((x) => String(x).trim() !== '')}>Invullen in de tabel</Btn>
         </div>
       </div>
