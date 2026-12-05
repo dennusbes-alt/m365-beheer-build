@@ -9,7 +9,7 @@ import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
-import { OfferteKaart, SalesStappen, offerteKiezen } from './Offerte.jsx';
+import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen } from './Offerte.jsx';
 import { startTab } from './store.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
@@ -77,6 +77,7 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs }) {
     if (!await act('sa.definitief', { id: o.id, amount: r.amount }, { msg: 'Definitief maken...' })) return false;
     toast(`Kans definitief voor ${eur(r.amount)}.`, 'g');
     laad(true);
+    if (r.contract === 'offerte') await offerteDefinitief({ o: { ...o, final: true }, s: r.docs });   // contract volgens de getekende offerte
     if (r.contract === 'full' || r.contract === 'tm') {
       await openModal((close) => (<>
         <h3>{r.contract === 'full' ? 'Full Service-contract' : 'Time & Materials-contract'} · {o.company}</h3>
@@ -269,6 +270,18 @@ function DefinitiefVenster({ o, close }) {
   const [bedrag, setBedrag] = useState(o.amount || 0);
   const [contract, setContract] = useState('full');
   const [proj, setProj] = useState(!!o._naarProject);
+  const [docs, setDocs] = useState(null);   // offerte van deze klant: contract volgens de offerte (v2.105)
+  useEffect(() => {
+    if (!o.companyId) return;
+    api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then((x) => {
+      setDocs(x);
+      const off = x?.data?.offerte || {};
+      if (off.contract) setContract('bestaand');
+      else if ((off.regels || []).some((r) => String(r.naam || '').trim()) && x.saved) setContract('offerte');
+    }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const off = docs?.data?.offerte || {};
+  const metOfferte = !off.contract && (off.regels || []).some((r) => String(r.naam || '').trim()) && docs?.saved;
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Definitief: {o.title}</h3>
@@ -277,13 +290,15 @@ function DefinitiefVenster({ o, close }) {
       <input type="number" min={0} step="0.01" value={bedrag} onChange={(e) => setBedrag(e.target.value)} style={{ width: 200 }} autoFocus />
       <label className="f">Maandabonnementen van de klant (pakket, licenties)</label>
       <div style={{ display: 'grid', gap: 6 }}>
+        {off.contract && <div className="hint" style={{ margin: 0 }}>Volgens de offerte is al een contract gemaakt: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b>.</div>}
+        {metOfferte && <label className="chk"><input type="radio" checked={contract === 'offerte'} onChange={() => setContract('offerte')} /><span><b>Contract volgens de offerte {off.nummer || ''}</b> (aanbevolen): dezelfde regels en prijzen, Full Service of Time &amp; Materials</span></label>}
         <label className="chk"><input type="radio" checked={contract === 'full'} onChange={() => setContract('full')} /><span><b>Full Service-contract samenstellen</b>: pakket + licenties per maand, uren vallen binnen het contract (nooit gefactureerd)</span></label>
         <label className="chk"><input type="radio" checked={contract === 'tm'} onChange={() => setContract('tm')} /><span><b>Time &amp; Materials-contract</b>: uurtje factuurtje (Level 1 € 75, Level 2 € 127,50), licenties los erop</span></label>
         <label className="chk"><input type="radio" checked={contract === 'bestaand'} onChange={() => setContract('bestaand')} /><span>De klant heeft al een contract (niets aanmaken)</span></label>
       </div>
       <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={proj} onChange={(e) => setProj(e.target.checked)} /><span>Daarna meteen het project aanmaken (bijv. de migratie)</span></label>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={bedrag === '' || Number(bedrag) < 0} onClick={() => close({ amount: Number(bedrag), contract, project: proj })}><CheckCircle2 size={14} /> Definitief maken</button></div>
+        <button className="btn p" disabled={bedrag === '' || Number(bedrag) < 0} onClick={() => close({ amount: Number(bedrag), contract, project: proj, docs })}><CheckCircle2 size={14} /> Definitief maken</button></div>
     </>);
 }
 

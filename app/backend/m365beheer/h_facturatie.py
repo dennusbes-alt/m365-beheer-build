@@ -8,9 +8,12 @@ Wat te factureren is (per maand, standaard de vorige maand: op 1 november = okto
   Tijd op full-service-contracten (recurring service, vaste prijs, strippenkaart, retainer, per ticket) valt erbuiten.
 - Tickets op 'Ready to Invoice' zonder uren (bijv. licentiewijzigingen) staan er niet in: licenties lopen via het contract.
 - v2.73.2 (eis Justdata): Facturatie is ALLEEN uurtje-factuurtje (Time & Materials of geen contract) en producten die op een
-  ticket geleverd zijn (TicketCharges met een product). Licenties (Pax8, Kaseya), Full Service-pakketten (Service Bundles),
-  diensten op contracten en vaste prijzen (mijlpalen) gaan via een eigen koppeling naar Exact en komen hier NOOIT in. In
-  Autotask staan ze wel met de juiste prijs op het contract. Projecturen: ook het contract van het project telt.
+  ticket geleverd zijn (TicketCharges met een product). Licenties (Pax8, Kaseya), Full Service-pakketten (Service Bundles) en
+  diensten op contracten gaan via de abonnementswijzigingen (h_wijzigingen, Ready to Invoice) naar Exact en komen hier NOOIT in.
+  Projecturen: ook het contract van het project telt.
+- v2.105 (eis Justdata): vaste prijs (Fixed Price-contracten en vaste prijs-tickets) hoort WEL bij dit overzicht: mijlpalen die nog
+  niet gefactureerd zijn met vervaldatum tot het einde van de maand (ook oudere die bleven liggen), met het ticket van dat contract.
+  Verwerkt in Exact = mijlpaal op 'Billed' in Autotask. Abonnementswijzigingen blijven een apart overzicht.
 - Tarief: ingestelde L1/L2-tarieven (Servicedesk > Inrichting), anders het uurtarief van de rol in Autotask (Roles.hourlyRate).
 
 Proces: goedkeuren (wie/wanneer) -> in Exact verwerken -> 'Verwerkt in Exact' afvinken: de regels verdwijnen uit de lijst
@@ -120,8 +123,9 @@ def ophalen(van: str, tot: str) -> dict:
     def mijlpalen():
         """Vaste prijs-contracten: mijlpalen die nog niet gefactureerd zijn (status niet 'billed')."""
         try:
-            r = at.query('ContractMilestones', [{'op': 'gte', 'field': 'dateDue', 'value': begin}, {'op': 'lt', 'field': 'dateDue', 'value': tot}],
-                         ['id', 'contractID', 'title', 'amount', 'dateDue', 'status'], 2000)
+            vroeg = (datetime.fromisoformat(str(begin)[:10]) - timedelta(days=400)).strftime('%Y-%m-%d')   # ook blijven liggen mijlpalen
+            r = at.query('ContractMilestones', [{'op': 'gte', 'field': 'dateDue', 'value': vroeg}, {'op': 'lt', 'field': 'dateDue', 'value': tot}],
+                         ['id', 'contractID', 'title', 'amount', 'dateDue', 'status', 'description'], 2000)
             klaar = {str(p['value']) for p in at.picklists('ContractMilestones').get('status', []) if re.search(r'billed|gefactureerd|invoiced', str(p.get('label') or ''), re.I)}
             return [m for m in r if str(m.get('status')) not in klaar and float(m.get('amount') or 0) > 0]
         except ApiFout as e:
@@ -129,14 +133,14 @@ def ophalen(van: str, tot: str) -> dict:
             return []
     with ThreadPoolExecutor(max_workers=5) as ex:
         f_kosten = ex.submit(kosten)
-        f_mijl = None   # vaste prijs (mijlpalen) gaat via Exact, niet via Facturatie
+        f_mijl = ex.submit(mijlpalen)   # vaste prijs (v2.105): hoort bij uurtje factuurtje
         f_tijd = ex.submit(at.query, 'TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': begin}, {'op': 'lt', 'field': 'dateWorked', 'value': tot},
                                                      {'op': 'eq', 'field': 'isNonBillable', 'value': False}],
                            ['id', 'ticketID', 'taskID', 'resourceID', 'roleID', 'dateWorked', 'hoursWorked', 'hoursToBill', 'summaryNotes', 'contractID'], 10000, 10000)
         f_rti = ex.submit(lambda: at.query('Tickets', [{'op': 'eq', 'field': 'status', 'value': eind['invoice']}], ['id', 'ticketNumber', 'title', 'companyID', 'status'], 1000)
                           if eind['invoice'] is not None else [])
         alle_tijd, rti = f_tijd.result(), f_rti.result()
-        charges, mijl = [c for c in f_kosten.result() if c.get('productID')], []   # alleen geleverde producten
+        charges, mijl = [c for c in f_kosten.result() if c.get('productID')], f_mijl.result()   # alleen geleverde producten
     gb = geboekt([x['id'] for x in alle_tijd])
     tijd = [x for x in alle_tijd if not gb or x['id'] not in gb]
     al_geboekt = round(sum(float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0) for x in alle_tijd if gb and x['id'] in gb), 1)
@@ -156,6 +160,15 @@ def ophalen(van: str, tot: str) -> dict:
         rollen = {x['id']: x for x in f_r.result()}
         vaste = {x['id']: x for x in f_mc.result()}
     tickets.update({t['id']: t for t in rti})
+    vast_ticket: dict = {}   # vaste prijs-ticket per Fixed Price-contract (sa.vasteprijs maakt het ticket op dat contract)
+    if vaste:
+        try:
+            for t in at.query('Tickets', [{'op': 'in', 'field': 'contractID', 'value': list(vaste)}],
+                              ['id', 'ticketNumber', 'title', 'companyID', 'status', 'contractID'], 2000):
+                tickets.setdefault(t['id'], t)
+                vast_ticket.setdefault(t.get('contractID'), t['id'])
+        except ApiFout as e:
+            log.info('Facturatie: tickets van vaste prijs-contracten niet opgehaald (%s)', e)
     # contract van het ticket (tijdregels zonder eigen contractID): ook die moeten bekend zijn, anders zou tijd op een
     # Full Service-ticket alsnog gefactureerd worden
     extra = {t.get('contractID') for t in tickets.values() if t.get('contractID')} - set(contracten)
@@ -178,7 +191,7 @@ def ophalen(van: str, tot: str) -> dict:
     return {'gedekt': gedekt, 'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
             'bedrijven': bedrijven, 'mensen': mensen, 'rollen': rollen, 'link': lambda tid: _link(at, tid), 'eind': eind,
             'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges,
-            'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}} for m in mijl],
+            'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}, 'ticketId': vast_ticket.get(m.get('contractID'))} for m in mijl],
             # als tekst: Autotask geeft keuzelijstwaarden als '5' en de status van een ticket als 5 (anders stond elk ticket op 'nog open');
             # Ready to Invoice is ook afgerond (alleen nog factureren)
             'klaarT': {str(w) for w in A._klaar(at, 'Tickets') | ({A._instellingen()['statusKlaar']} if A._instellingen().get('statusKlaar') else set())
@@ -270,16 +283,21 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                            'open': open_t(t)})
         k['tickets'][t['id']] = k['tickets'].get(t['id']) or {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '',
                                                               'rti': t['id'] in r['rti'], 'url': r['link'](t['id'])}
-    for m in []:   # vaste prijs (mijlpalen) gaat via Exact (v2.73.2), nooit via Facturatie
+    for m in r.get('mijlpalen') or []:   # vaste prijs (v2.105): Fixed Price-contract / vaste prijs-ticket, per mijlpaal
         lid = f"m{m['id']}"
         cid = (m.get('contract') or {}).get('companyID')
-        if lid in gedaan or not cid:
+        if lid in gedaan or cid in (None, ''):
             continue
+        t = r['tickets'].get(m.get('ticketId'))
         k = klant(cid)
-        k['lines'].append({'id': lid, 'kind': 'fixed', 'date': str(m.get('dateDue') or '')[:10], 'ticketId': None, 'ref': 'Vaste prijs',
-                           'title': (m.get('contract') or {}).get('contractName') or m.get('title') or '', 'employee': '', 'level': '', 'role': '',
-                           'notes': str(m.get('title') or ''), 'hours': 0, 'qty': 1, 'rate': round(float(m.get('amount') or 0), 2),
-                           'amount': round(float(m.get('amount') or 0), 2), 'contract': (m.get('contract') or {}).get('contractName') or ''})
+        k['lines'].append({'id': lid, 'kind': 'fixed', 'date': str(m.get('dateDue') or '')[:10], 'ticketId': (t or {}).get('id'),
+                           'ref': (t or {}).get('ticketNumber') or 'Vaste prijs', 'title': (t or {}).get('title') or (m.get('contract') or {}).get('contractName') or m.get('title') or '',
+                           'employee': '', 'level': '', 'role': '', 'notes': str(m.get('title') or (m.get('contract') or {}).get('contractName') or 'Vaste prijs'),
+                           'hours': 0, 'qty': 1, 'rate': round(float(m.get('amount') or 0), 2), 'amount': round(float(m.get('amount') or 0), 2),
+                           'contract': (m.get('contract') or {}).get('contractName') or '', 'contractId': m.get('contractID'), 'open': open_t(t)})
+        if t:
+            k['tickets'][t['id']] = k['tickets'].get(t['id']) or {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '',
+                                                                  'rti': t['id'] in r['rti'], 'url': r['link'](t['id'])}
     # Tickets op Ready to Invoice zonder uren (bijv. een licentiewijziging) horen hier NIET: Facturatie is alleen uurtje-factuurtje
     # buiten contract (+ producten en vaste prijs). Licenties lopen via het contract (licentieaanvragen, h_licenties).
     uit = []
@@ -419,6 +437,25 @@ def fa_verwerkt(c: Ctx, b: dict) -> dict:
                 gesloten += 1
             except ApiFout as e:
                 fout.append(f"{t.get('number') or t['id']}: {str(e)[:120]}")
+    vast = [l for l in k['lines'] if l.get('kind') == 'fixed']
+    if vast:   # vaste prijs: mijlpaal in Autotask op 'Billed' (gefactureerd)
+        try:
+            billed = next((p['value'] for p in at.picklists('ContractMilestones').get('status', [])
+                           if re.search(r'billed|gefactureerd|invoiced', str(p.get('label') or ''), re.I)), None)
+        except ApiFout:
+            billed = None
+        for l in vast:
+            if billed is None:
+                fout.append('mijlpaalstatus Billed niet gevonden in Autotask: zet de vaste prijs daar zelf op gefactureerd')
+                break
+            mid = int(str(l['id'])[1:])
+            try:
+                try:
+                    at.req('PATCH', f"Contracts/{int(l['contractId'])}/Milestones", {'id': mid, 'status': billed})
+                except ApiFout:
+                    at.req('PATCH', 'ContractMilestones', {'id': mid, 'status': billed})
+            except (ApiFout, TypeError, ValueError) as e:
+                fout.append(f"vaste prijs {l.get('ref')}: {str(e)[:120]}")
     with _lock:
         st = _stand(True)
         st['verwerkt'].append({'id': uuid.uuid4().hex[:10], 'company': k['id'], 'name': k['name'], 'ids': k['ids'], 'tickets': [t['id'] for t in k['tickets']],

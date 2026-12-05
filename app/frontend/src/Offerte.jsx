@@ -1,4 +1,7 @@
 // Offerte (v2.104.12): eerste stap in het salestraject. Kans -> Offerte -> Akkoord -> Contractdocumenten (NDA, VWO, SLA) -> Contract -> Project.
+// v2.105: 'Definitief maken' (sa.offerte.definitief) maakt van de getekende offerte automatisch het contract in Autotask: Full Service
+// (Recurring Service met het pakket als Service Bundle) of Time & Materials (uurtje factuurtje), met dezelfde regels en prijzen.
+// Het nieuwe contract komt op Ready to Invoice (Facturatie > Abonnementswijzigingen, Exact).
 // De offerte is een document van dezelfde soort als de contractdocumenten (sa.docs.*, document 'offerte'): de gegevens staan in data.offerte,
 // PDF/Word maken, bijlage bij de kans, Signify of e-mail en 'akkoord' (getekend) werken hetzelfde.
 import { useEffect, useRef, useState } from 'react';
@@ -64,7 +67,7 @@ export function SalesStappen({ o, s }) {
     offerte: ['gemaakt', 'verstuurd', 'akkoord'].includes(st.k),
     akkoord: st.k === 'akkoord' || !!o.final,
     docs: ondertekend === 3,
-    contract: !!o.final && !!o.project,
+    contract: !!s?.data?.offerte?.contract || (!!o.final && !!o.project),
     project: !!o.project,
   };
   const huidig = SALES_STAPPEN.find((x) => !klaar[x.k])?.k;
@@ -72,7 +75,7 @@ export function SalesStappen({ o, s }) {
     offerte: 'Maak de offerte (pakket, licenties, bedragen) en stuur hem naar de klant.',
     akkoord: 'Wacht op akkoord: laat tekenen via Signify of vink af als de klant per e-mail akkoord gaf.',
     docs: `Maak de contractdocumenten (NDA, verwerkersovereenkomst, SLA) en laat ze tekenen${ondertekend ? ` (${ondertekend} van 3 getekend)` : ''}.`,
-    contract: 'Zet de kans op definitief en leg het contract vast in Autotask.',
+    contract: "Klik bij de offerte op 'Definitief maken': de app maakt het contract in Autotask (Full Service of Time & Materials) en zet het op Ready to Invoice voor Exact.",
     project: 'Maak het project voor de uitvoering.',
   }[huidig];
   return (
@@ -111,8 +114,14 @@ export function OfferteKaart({ o, s, herlaad }) {
             {st.k === 'geen' ? `Eerste stap na het gesprek: pakket, licenties en bedragen voor ${o.company}, als PDF om te laten tekenen.`
               : `${off.nummer || ''} ${off.titel || ''} · ${(off.regels || []).filter((r) => String(r.naam || '').trim()).length} regel(s) · ${totaalTekst(t)}`}
           </div>
-          {['gemaakt', 'verstuurd'].includes(st.k) && <div className="btns" style={{ marginTop: 6 }}>
-            <Btn s icon={CheckCircle2} onClick={() => akkoord(true)} title="De klant ging akkoord (bijv. getekend per e-mail teruggestuurd)">Klant is akkoord</Btn></div>}
+          {off.contract && <div className="card" style={{ padding: '6px 10px', marginTop: 6, borderColor: 'var(--gr)' }}>
+            <b style={{ color: 'var(--gr)' }}><CheckCircle2 size={14} /> Definitief</b> <span className="hint" style={{ margin: 0 }}>{off.contract.at} door {off.contract.by}</span>
+            <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>
+            {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}</div>}
+          {['gemaakt', 'verstuurd', 'akkoord'].includes(st.k) && !off.contract && <div className="btns" style={{ marginTop: 6 }}>
+            <Btn s v="p" icon={FileSignature} onClick={async () => { if (await offerteDefinitief({ o, s })) herlaad(); }}
+              title="De klant gaat akkoord: maak het contract in Autotask volgens deze offerte">Definitief maken: contract in Autotask</Btn>
+            {st.k !== 'akkoord' && <Btn s icon={CheckCircle2} onClick={() => akkoord(true)} title="Alleen vastleggen dat de klant akkoord ging (nog geen contract)">Alleen akkoord vastleggen</Btn>}</div>}
           {!['geen', 'concept', ''].includes(st.k) && <div style={{ marginTop: 6 }}>
             <DocStatus companyId={o.companyId} company={o.company} opportunityId={o.id} staat={s.docState || {}} docs={['offerte']} namen={{ offerte: 'Offerte' }} herlaad={herlaad} compact />
           </div>}
@@ -120,6 +129,61 @@ export function OfferteKaart({ o, s, herlaad }) {
             <Btn s v="p" icon={FileText} onClick={async () => { await contractDocs({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); }}>Volgende stap: contractdocumenten</Btn>
             <Btn s onClick={() => akkoord(false)}>Akkoord weghalen</Btn></div>}
         </>)}
+    </>);
+}
+
+// ---------------------------------------------------------------- definitief maken: contract in Autotask
+export function offerteDefinitief({ o, s }) {
+  return openModal((close) => <DefinitiefOfferte o={o} s={s} close={close} />);
+}
+
+function DefinitiefOfferte({ o, s, close }) {
+  const off = s?.data?.offerte || {};
+  const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
+  const heeftPakket = regels.some((r) => /^[BVE]/i.test(String(r.code || '')) || /^(base|extra)/.test(String(r.key || '')));
+  const [kind, setKind] = useState(off.niveau === 'tm' || !heeftPakket ? 'tm' : 'full');
+  const [start, setStart] = useState(String(s?.data?.ingangsdatum || new Date().toISOString().slice(0, 8) + '01').slice(0, 10));
+  const [maanden, setMaanden] = useState(off.looptijdMaanden || 12);
+  const [std, setStd] = useState(true);
+  const [won, setWon] = useState(!!o.id && !o.final);
+  const [uit, setUit] = useState(null);
+  const t = offerteTotalen(regels);
+  const maak = async () => {
+    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind, start, months: maanden, default: std, won }, { msg: 'Contract maken in Autotask...' });
+    if (r) { setUit(r); toast(`Contract gemaakt: ${(r.contract.contracts || []).map((x) => x.name).join(', ')}.`, r.errors?.length ? 'o' : 'g'); }
+  };
+  if (uit) {
+    return (
+      <>
+        <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--gr)" />Offerte definitief: {o.company}</h3>
+        <div className="list">{(uit.contract.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b>
+          <div className="hint" style={{ margin: 0 }}>{x.kind === 'full' ? 'Full Service (Recurring Service), standaardcontract' : x.kind === 'tm' ? 'Time & Materials (uurtje factuurtje)' : 'Losse diensten (Recurring Service)'}</div></span></div>)}</div>
+        <div className="hint">Het nieuwe contract staat op Ready to Invoice: Facturatie &gt; Abonnementswijzigingen om in Exact te verwerken.{uit.won ? ' De kans staat op gewonnen.' : ''}</div>
+        {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
+        <div className="hint"><b>Volgende stap:</b> contractdocumenten (NDA, verwerkersovereenkomst, SLA) laten tekenen en het project maken.</div>
+        <div className="foot"><button className="btn p" onClick={() => close(uit)}>Klaar</button></div>
+      </>);
+  }
+  return (
+    <>
+      <h3>Offerte definitief maken: {o.company}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>De klant gaat akkoord met {off.nummer || 'de offerte'} ({regels.length} regel(s): {eur(t.maand)} p/m{t.jaar ? ` + ${eur(t.jaar)} per jaar` : ''}{t.eenmalig ? `, eenmalig ${eur(t.eenmalig)}` : ''}).
+        De app maakt het contract in Autotask met precies deze regels en prijzen.</div>
+      <div className="sm-pakketten" style={{ margin: '8px 0' }}>
+        <button type="button" className={`sm-pakket${kind === 'full' ? ' on' : ''}`} disabled={!heeftPakket} onClick={() => setKind('full')}>
+          <b>Full Service (Recurring Service)</b><span>{heeftPakket ? 'Pakket als Service Bundle, licenties en abonnementen als losse diensten; support valt onder het contract' : 'Er staat geen pakket in de offerte'}</span></button>
+        <button type="button" className={`sm-pakket${kind === 'tm' ? ' on' : ''}`} onClick={() => setKind('tm')}>
+          <b>Time &amp; Materials (uurtje factuurtje)</b><span>Support tegen het tarief Level 1 / Level 2; licenties en abonnementen op 'Diensten - klant'</span></button>
+      </div>
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div><label className="f">Ingangsdatum</label><input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ width: 160 }} /></div>
+        <div><label className="f">Looptijd (maanden)</label><input type="number" min={1} value={maanden} onChange={(e) => setMaanden(Math.max(1, parseInt(e.target.value, 10) || 12))} style={{ width: 110 }} /></div>
+      </div>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={std} onChange={(e) => setStd(e.target.checked)} />Standaard servicedeskcontract van de klant (nieuwe tickets, tijd en elke +/- komen hierop)</label>
+      {o.id && !o.final && <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}><input type="checkbox" checked={won} onChange={(e) => setWon(e.target.checked)} />Kans op gewonnen (definitief) zetten</label>}
+      {kind === 'tm' && heeftPakket && <Msg kind="warn">De pakketregels uit de offerte gaan niet op een Time &amp; Materials-contract.</Msg>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" onClick={maak}>Contract maken in Autotask</button></div>
     </>);
 }
 
@@ -181,7 +245,7 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
     const vervang = !regels.some((x) => !leeg(x.naam)) || await ask(`Er staan al ${regels.length} regel(s) in de offerte. Vervangen door de ${r.regels.length} regel(s) uit de samenstelling (${r.pakket})?`, 'Vervangen');
     if (!vervang) return;
     setV({ ...v, pakket: cfg.pakket === false ? 'tm' : cfg.level, omvang: `${cfg.users} gebruikers${cfg.hasServers ? `, ${cfg.servers} server(s)` : ''}`,
-      offerte: { ...o, regels: r.regels, inbegrepen: r.inbegrepen, niveau: r.niveau, gebruikers: r.gebruikers, servers: r.servers } });
+      offerte: { ...o, regels: r.regels, inbegrepen: r.inbegrepen, niveau: r.niveau, gebruikers: r.gebruikers, servers: r.servers, cfg } });
     setSamen(false);
     toast(`${r.regels.length} regel(s) overgenomen uit ${r.pakket}.`, 'g');
   };

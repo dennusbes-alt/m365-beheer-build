@@ -209,6 +209,14 @@ def bereken(m: dict, cfg: dict) -> dict:
                   **({'period': 'year'} if x.get('term') == 'yearUpfront' else {}))
         except (KeyError, TypeError, ValueError):
             continue
+    try:   # eigen abonnementen (v2.105): {key: aantal} of {key: {qty, price}}; elk een losse dienst op het standaardcontract
+        from .h_abonnementen import lijst as _abo
+        for a in _abo():
+            w = (cfg.get('abonnementen') or {}).get(a['key'])
+            n_, p_ = (w.get('qty'), w.get('price')) if isinstance(w, dict) else (w, None)
+            regel(f"abo.{a['key']}", a['name'], int(n_ or 0), float(p_ if p_ not in (None, '') else a['price']), a.get('unit') or 'stuk', aboKey=a['key'])
+    except Exception as e:  # noqa: BLE001 - zonder abonnementenlijst gewoon verder
+        log.info('Abonnementen in de berekening: %s', e)
     for x in cfg.get('services') or []:   # losse diensten uit Autotask (bijv. back-up, firewallbeheer), aantal x prijs
         try:
             regel(f"svc.{int(x['id'])}", str(x.get('name') or '')[:150], int(x.get('qty') or 0), float(x.get('price') or 0), 'stuk', serviceId=int(x['id']))
@@ -227,7 +235,12 @@ def sa_prijzen(c: Ctx, b: dict) -> dict:
     """Prijsmodel + berekening voor een samenstelling (voor de samensteller)."""
     _zet_auth(c)
     m, bron = model(bool(b.get('fresh')))
-    return {'source': bron, 'site': f'{SITE}/offerte', 'levels': NIVEAUS, 'included': INBEGREPEN,
+    try:
+        from .h_abonnementen import lijst as _abo
+        abonnementen = [{k: x.get(k) for k in ('key', 'name', 'unit', 'unitLabel', 'price', 'note')} for x in _abo()]
+    except Exception:  # noqa: BLE001
+        abonnementen = []
+    return {'source': bron, 'site': f'{SITE}/offerte', 'levels': NIVEAUS, 'included': INBEGREPEN, 'subscriptions': abonnementen,
             'licenses': {k: {'name': v['name'], 'year': v['yearly']['perMonth'], 'flex': v['flexible']['perMonth'], 'upfront': (v.get('upfront') or {}).get('perYear'), 'pax8': v.get('pax8')} for k, v in m['m365Licenses'].items()},
             'calc': _met_kaseya(bereken(m, b.get('cfg') or {}), b.get('cfg') or {})}
 
@@ -407,7 +420,13 @@ def _diensten_op_contract(at, cid: int, regels: list[dict], start: datetime, fou
     gelukt = 0
     for regel in regels:
         try:
-            sid = regel.get('serviceId') or _dienst(at, regel, cache)
+            if regel.get('serviceId'):
+                sid = regel['serviceId']
+            elif regel.get('aboKey'):   # eigen abonnement: de vaste dienst (met inkoop) van Instellingen > Abonnementen
+                from .h_abonnementen import dienst_voor
+                sid = dienst_voor(at, regel['aboKey'])
+            else:
+                sid = _dienst(at, regel, cache)
             _post_kind(at, 'Contracts', cid, 'Services', 'ContractServices', {'contractID': cid, 'serviceID': sid, 'adjustedPrice': regel['price'],
                                                                               'invoiceDescription': regel['name'][:1000]})
             try:
@@ -476,25 +495,33 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     cfg = b.get('cfg') or {}
     calc = bereken(m, cfg)
     at = A._at()
-    klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or str(b.get('companyName') or '').strip()
+    return maak_contracten(c, at, company, str(b.get('companyName') or ''), calc, cfg, bron, b)
+
+
+def maak_contracten(c: Ctx, at, company: int, naam_klant: str, calc: dict, cfg: dict, bron: str, b: dict, herkomst: str = '') -> dict:
+    """Contract(en) in Autotask volgens een berekening (samensteller of offerte): Full Service met pakket (Service Bundle) + losse diensten,
+    of Time & Materials + 'Diensten - klant'. b: {start, months, default, name}. Elk nieuw contract komt bij de maandwijzigingen voor Exact
+    (Ready to Invoice-ticket 'Nieuw contract')."""
+    from .h_contracten import _iso, _post_kind, buiten_uren_codes
+    klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or naam_klant.strip()
     start = datetime.fromisoformat(str(b.get('start') or datetime.now().strftime('%Y-%m-01'))[:10]).replace(tzinfo=timezone.utc)
     maanden = max(1, int(b.get('months') or 12))
     std = bool(b.get('default', True))   # wordt dit het standaardcontract van de servicedesk (nieuwe tickets en tijd)?
     eigen_naam = str(b.get('name') or '').strip()[:100]
-    n = max(1, int(cfg.get('users') or 1))
+    n = max(1, int(cfg.get('users') or calc.get('countedUsers') or 1))
     fouten, cache, gemaakt, uitgesloten = [], {}, [], []
     pakketregels = [r for r in calc['lines'] if r['key'].split('.')[0] in ('base', 'extra', 'extraPlus')]
     losse = [r for r in calc['lines'] if r not in pakketregels]
     if calc['pakket']:
         if not pakketregels:
             raise ApiFout('Er staat geen pakket in het contract.')
-        oms = (f"{calc['bundle']}, {n} gebruiker(s). Samengesteld volgens {SITE}/offerte (prijzen: {bron}). Maandbedrag € {calc['monthly']:.2f}{(' + per jaar vooraf € ' + format(calc['yearly'], '.2f')) if calc.get('yearly') else ''}, "
+        oms = (f"{calc['bundle']}, {n} gebruiker(s). {herkomst or f'Samengesteld volgens {SITE}/offerte (prijzen: {bron}).'} Maandbedrag € {calc['monthly']:.2f}{(' + per jaar vooraf € ' + format(calc['yearly'], '.2f')) if calc.get('yearly') else ''}, "
                f"setup € {calc['setup']:.2f}.")
         naam = eigen_naam or f'Full Service - {klant}'.strip(' -')
         cid = _contract(at, company, naam, 'full', start, maanden, std, calc['setup'], oms)
         gemaakt.append({'id': cid, 'name': naam, 'kind': 'full', 'default': std})
         totaal = sum(r['amount'] for r in pakketregels)
-        per_gebruiker = round(totaal / n, 2)
+        per_gebruiker = round(totaal / n, 2)   # pakket per gebruiker (organisatie- en serverdelen erin verrekend)
         try:
             diensten = [_dienst(at, r, cache) for r in pakketregels]
             from .h_kaseya import producten as _kaseya   # Kaseya-producten van dit pakket horen ook onder de bundel
@@ -535,9 +562,11 @@ def sa_contract_samenstellen(c: Ctx, b: dict) -> dict:
     for x in gemaakt:
         d[str(x['id'])] = {'company': company, 'cfg': cfg, 'monthly': calc['monthly'], 'setup': calc['setup'], 'source': bron, 'at': datetime.now().isoformat(timespec='minutes')}
     GEDEELD.schrijf_raw('contract-samenstelling', json.dumps(d, separators=(',', ':')))
-    from .h_wijzigingen import los   # nieuw abonnement: moet in Exact (Facturatie > Maandwijzigingen)
-    los(at, company, klant, 'abonnement', f"Nieuw contract: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand"
-        + (f", setup € {calc['setup']:.2f}" if calc['setup'] else ''), 0, contract=gemaakt[0]['name'], source='contract')
+    from .h_wijzigingen import los   # nieuw contract: moet in Exact (Facturatie > Abonnementswijzigingen, Ready to Invoice-ticket)
+    regels_tekst = '; '.join(f"{r['qty']}x {r['name']}" for r in calc['lines'])
+    los(at, company, klant, 'contract', f"Nieuw contract: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand"
+        + (f" + € {calc['yearly']:.2f} per jaar" if calc.get('yearly') else '') + (f", eenmalig/setup € {calc['setup']:.2f}" if calc['setup'] else '')
+        + (f". Regels: {regels_tekst}" if regels_tekst else ''), 0, contract=gemaakt[0]['name'], source='contract')
     c.L(f"Contract(en) voor {klant}: {', '.join(x['name'] for x in gemaakt)}; € {calc['monthly']:.2f} per maand" + (f", setup € {calc['setup']:.2f}" if calc['setup'] else '') + '.')
     return {'contract': gemaakt[0], 'contracts': gemaakt, 'calc': calc, 'excluded': uitgesloten, 'errors': fouten}
 

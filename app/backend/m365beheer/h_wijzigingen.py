@@ -29,8 +29,10 @@ from .rechten import is_directie
 
 log = logging.getLogger('m365beheer')
 SLEUTEL = 'maandwijzigingen'
-SOORTEN = {'licentie': 'Licentie', 'telefonie': 'Telefonie', 'pakket': 'Pakket', 'abonnement': 'Abonnement/dienst'}
+SOORTEN = {'licentie': 'Licentie', 'telefonie': 'Telefonie', 'pakket': 'Pakket', 'abonnement': 'Abonnement/dienst', 'contract': 'Nieuw contract'}
 _lock = threading.Lock()
+_RTI_LOCK = threading.Lock()
+MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 _REG = threading.local()
 _NAMEN: dict = {}
 
@@ -62,6 +64,12 @@ def soort_van(naam: str, kind: str = 'service', prijs_vast=None) -> str:
     n = str(naam or '')
     if kind == 'bundle':
         return 'pakket'
+    try:   # eigen abonnementen (Intune-beheer, Secudoc) eerst: 'Intune' in de naam is geen Microsoft-licentie
+        from .h_abonnementen import is_abonnement
+        if is_abonnement(n):
+            return 'abonnement'
+    except Exception:  # noqa: BLE001
+        pass
     if prijs_vast == 0 or re.search(r'ipone|telefon|voip|\bsim\b|mobiel|toestel|nummer', n, re.I):
         return 'telefonie'
     if re.search(r'microsoft|365|exchange|office|teams|entra|intune|defender|copilot|visio|project|power ?bi|maand-maand|maand-jaar|jaar-jaar|jaarcommitment', n, re.I):
@@ -109,6 +117,51 @@ def toevoegen(x: dict) -> dict:
     return e
 
 
+def rti_ticket(at, company_id, company: str, tekst: str) -> tuple:
+    """Wijziging zonder ticket (bedrijfsvenster, nieuw contract uit Sales, beginstand met Exact, licentieaanvraag zonder ticket): die komt op
+    een ticket op Ready to Invoice van deze klant voor deze maand (een per klant per maand, notitie per wijziging), zodat ELKE wijziging in
+    de Ready to Invoice-bak staat. Staat alles in Exact, dan gaat dat ticket vanzelf naar Complete (_ticket_klaar). Geeft (id, nummer)."""
+    from . import h_autotask as A
+    if company_id in (None, ''):
+        return None, ''
+    try:
+        st = A.eindstatussen(at).get('invoice')
+        if st is None:
+            return None, ''
+        nu = datetime.now()
+        sleutel = f'{int(company_id)}@{nu:%Y-%m}'
+        inst = A._instellingen()
+        with _RTI_LOCK:
+            bekend = (_lees(True).get('rti') or {}).get(sleutel)
+            if bekend:
+                try:
+                    t = at.req('GET', f"Tickets/{int(bekend['id'])}").get('item') or {}
+                    if str(t.get('status')) == str(st):
+                        A._notitie(at, int(bekend['id']), 'Abonnementswijziging (Exact)', tekst, inst)
+                        return int(bekend['id']), bekend.get('number') or ''
+                except ApiFout as e:
+                    log.info('Ready to Invoice-ticket %s: %s', bekend.get('id'), e)
+            ik = A._ik(at)
+            titel = f"Abonnementswijzigingen {MAANDEN[nu.month - 1]} {nu.year}: verwerken in Exact"
+            oms = ('Wijzigingen in wat deze klant per maand afneemt (licenties, abonnementen, pakketten, telefonie, nieuwe contracten). '
+                   'Verwerken in Exact via Facturatie > Abonnementswijzigingen; daarna gaat dit ticket vanzelf naar Complete.\n\n' + tekst)
+            t = A._nieuw_ticket(at, int(company_id), titel[:250], oms[:7900], ik, inst)
+            try:
+                at.req('PATCH', 'Tickets', {'id': t['id'], 'status': st, 'resolution': 'Abonnementswijziging, te verwerken in Exact.'})
+            except ApiFout as e:
+                log.info('Ticket %s op Ready to Invoice: %s', t.get('number'), e)
+            with _lock:
+                d = _lees(True)
+                d.setdefault('rti', {})[sleutel] = {'id': t['id'], 'number': t.get('number') or ''}
+                d['rti'] = dict(list(d['rti'].items())[-400:])
+                _schrijf(d)
+            log.info('Ready to Invoice-ticket %s voor abonnementswijzigingen van %s', t.get('number'), company or company_id)
+            return t['id'], t.get('number') or ''
+    except Exception as e:  # noqa: BLE001 - de wijziging zelf telt; het ticket is een hulpmiddel
+        log.info('Ready to Invoice-ticket voor wijziging: %s', e)
+        return None, ''
+
+
 def registreer(at, con: dict, kind: str, naam_item: str, qty: int, prijs, wat: str, prijs_vast=None) -> None:
     """Aangeroepen door contract_aanpassen na een geslaagde wijziging. Faalt nooit."""
     info = getattr(_REG, 'info', None) or {}
@@ -119,9 +172,13 @@ def registreer(at, con: dict, kind: str, naam_item: str, qty: int, prijs, wat: s
         soort = info.get('kind') or soort_van(naam_item, kind, prijs_vast)
         if kind == 'bundle':
             soort = 'pakket'
+        tid, tnr = info.get('ticketId'), info.get('ticketNumber') or ''
+        if not tid:   # zonder ticket: op het Ready to Invoice-ticket van deze klant voor deze maand
+            tid, tnr = rti_ticket(at, cid, _bedrijfsnaam(at, cid), f"{int(qty):+d} {naam_item} op contract '{con.get('contractName') or ''}' ({wat})"
+                                  + (f" door {info.get('by')}" if info.get('by') else '') + '.')
         toevoegen({'companyId': cid, 'company': _bedrijfsnaam(at, cid), 'kind': soort, 'item': str(naam_item)[:150], 'qty': int(qty),
                    'price': prijs, 'contractId': con.get('id'), 'contract': str(con.get('contractName') or '')[:150], 'result': wat,
-                   'ticketId': info.get('ticketId'), 'ticketNumber': info.get('ticketNumber') or '', 'requestId': info.get('aanvraag'),
+                   'ticketId': tid, 'ticketNumber': tnr, 'requestId': info.get('aanvraag'),
                    'forWho': info.get('forWho') or '', 'by': info.get('by') or _ik_naam(at), 'source': info.get('source') or 'contract'})
         info['n'] = info.get('n', 0) + 1
     except Exception as e:  # noqa: BLE001
@@ -132,6 +189,8 @@ def los(at, company_id, company: str, kind: str, tekst: str, qty: int = 0, ticke
         source: str = 'app', by: str = '') -> None:
     """Wijziging zonder contractregel (bijv. nieuw contract, of een aanvraag afgerond zonder contractwijziging). Faalt nooit."""
     try:
+        if not ticket_id:
+            ticket_id, ticket_number = rti_ticket(at, company_id, company, str(tekst)[:3000])
         toevoegen({'companyId': company_id, 'company': company or _bedrijfsnaam(at, company_id), 'kind': kind, 'item': str(tekst)[:200], 'qty': int(qty or 0),
                    'contract': contract, 'ticketId': ticket_id, 'ticketNumber': ticket_number, 'by': by or _ik_naam(at), 'source': source})
     except Exception as e:  # noqa: BLE001

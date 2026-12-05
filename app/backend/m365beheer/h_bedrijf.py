@@ -545,6 +545,12 @@ def bd_contract_catalogus(c: Ctx, b: dict) -> dict:
     if _CAT.get('at') and _t.time() - _CAT['at'] < 600 and not b.get('fresh'):
         return _CAT['r']
     at = A._at()
+    abo = {}
+    try:   # eigen abonnementen (Intune-beheer, Secudoc, ...) staan altijd in de lijst: ontbrekende dienst wordt aangemaakt
+        from .h_abonnementen import dienst_voor, lijst as abo_lijst
+        abo = {dienst_voor(at, x['key']): x for x in abo_lijst()}
+    except ApiFout as e:
+        log.info('Abonnementen in catalogus: %s', e)
     with ThreadPoolExecutor(max_workers=2) as ex:
         fs = ex.submit(at.query, 'Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'unitCost', 'description'], 2000, 2000)
         fb = ex.submit(at.query, 'ServiceBundles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'description'], 500, 500)
@@ -554,9 +560,9 @@ def bd_contract_catalogus(c: Ctx, b: dict) -> dict:
     except ImportError:  # pragma: no cover
         is_pakketonderdeel = lambda n: False  # noqa: E731
     r = {'items': sorted([{'kind': 'service', 'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'cost': x.get('unitCost'),
-                           'part': bool(is_pakketonderdeel(x.get('name')))} for x in diensten]
+                           'part': bool(is_pakketonderdeel(x.get('name'))), 'abo': x['id'] in abo} for x in diensten]
                          + [{'kind': 'bundle', 'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice')} for x in bundels],
-                         key=lambda x: (x['kind'] != 'bundle', x['name'].lower())), 'canEdit': is_directie(c.staat)}
+                         key=lambda x: (x['kind'] != 'bundle', not x.get('abo'), x['name'].lower())), 'canEdit': is_directie(c.staat)}
     _CAT.update(at=_t.time(), r=r)
     return r
 

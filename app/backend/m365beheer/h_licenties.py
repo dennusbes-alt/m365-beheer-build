@@ -733,19 +733,57 @@ def afronden_controleren(ticket_id, changes) -> list[dict]:
         tel = x.get('soort') == 'telefonie'
         if tel and not x.get('iponeKey'):
             raise ApiFout('Kies welk telefonieproduct er bij of af is gegaan.')
-        if not tel and not str(x.get('product') or '').strip():
+        if x.get('soort') == 'abonnement' and not x.get('aboKey'):
+            raise ApiFout('Kies welk abonnement er bij of af is gegaan.')
+        if x.get('soort') == 'pakket' and not x.get('itemId'):
+            raise ApiFout('Kies welk pakket er bij of af is gegaan.')
+        if x.get('soort') in (None, '', 'licentie') and not str(x.get('product') or '').strip():
             raise ApiFout('Vul in welke licentie er bij of af is gegaan.')
         if not n or abs(n) > 500:
             raise ApiFout('Vul bij elke wijziging het aantal in (bijv. 1 erbij of -1 eraf).')
-        uit.append({k: x.get(k) for k in ('soort', 'product', 'productId', 'serviceId', 'term', 'termLabel', 'iponeKey', 'forWho', 'note') if x.get(k) not in (None, '')} | {'qty': n})
-    if not uit and not voor_ticket(ticket_id):
+        uit.append({k: x.get(k) for k in ('soort', 'product', 'productId', 'serviceId', 'term', 'termLabel', 'iponeKey', 'aboKey', 'itemId', 'forWho', 'note')
+                    if x.get(k) not in (None, '')} | {'qty': n})
+    al_geregistreerd = False
+    try:   # wijziging al direct verwerkt tijdens het ticket (bijv. abonnement +1 vanuit het ticketvenster)
+        from .h_wijzigingen import _lees
+        al_geregistreerd = any(str(y.get('ticketId')) == str(ticket_id) for y in _lees(False).get('items', []))
+    except Exception:  # noqa: BLE001
+        pass
+    if not uit and not voor_ticket(ticket_id) and not al_geregistreerd:
         raise ApiFout('Afronden met een licentie- of telefoniewijziging: vul in welke licentie of telefonie er bij of af is gegaan (en hoeveel). '
                       'Dan wordt het contract aangepast en komt de wijziging bij de maandwijzigingen voor Exact. Geen wijziging? Kies dan Afgerond.')
     return uit
 
 
+def _direct_verwerken(at, cid: int, klant: str, x: dict, ik: dict, t: dict) -> str | None:
+    """Wijziging bij afronden direct op het standaard servicedeskcontract van de klant (v2.105): abonnement, pakket, licentie met een
+    gekozen Autotask-dienst (Pax8) en telefonie (IPOne, prijs 0). Geeft de regel tekst, of None als het niet direct kan (dan een aanvraag)."""
+    from .h_abonnementen import dienst_voor, op_standaard
+    from .h_wijzigingen import ticket_context
+    n = int(x['qty'])
+    prijs_vast = None
+    if x.get('soort') == 'abonnement':
+        kind, item = 'service', dienst_voor(at, str(x['aboKey']))
+    elif x.get('soort') == 'pakket':
+        kind, item = 'bundle', int(x['itemId'])
+    elif x.get('soort') == 'telefonie':
+        from .h_ipone import dienst_voor as ipone_dienst
+        kind, item, prijs_vast = 'service', ipone_dienst(at, str(x['iponeKey'])), 0
+    elif x.get('serviceId'):
+        kind, item = 'service', int(x['serviceId'])
+    else:
+        return None   # vrij ingevulde licentie: welke dienst is onbekend, de directie kiest hem (aanvraag)
+    with ticket_context(ticketId=int(t['id']), ticketNumber=t.get('ticketNumber') or '', forWho=x.get('forWho') or '', by=ik['name'], source='afronden',
+                        kind={'abonnement': 'abonnement', 'pakket': 'pakket', 'telefonie': 'telefonie'}.get(x.get('soort')) or 'licentie'):
+        wat = op_standaard(at, cid, kind, item, n, prijs_vast, klant)
+    naam = (at.req('GET', f"{'ServiceBundles' if kind == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)
+    return f"{n:+d} {naam}" + (f" voor {x['forWho']}" if x.get('forWho') else '') + f" op {wat}"
+
+
 def afronden_vastleggen(c: Ctx, at, ticket_id, changes: list[dict]) -> list[str]:
-    """Na het afronden: elke opgegeven wijziging wordt een aanvraag (de directie verwerkt hem in Pax8/IPOne en op het contract)."""
+    """Na het afronden: elke opgegeven wijziging gaat DIRECT op het standaard servicedeskcontract van de klant (+/-) en komt bij de
+    maandwijzigingen voor Exact (v2.105). Alleen een vrij ingevulde licentie (geen Autotask-dienst bekend) of een wijziging die Autotask
+    weigert, wordt een aanvraag voor de directie."""
     from . import h_autotask as A
     if not changes:
         return []
@@ -755,15 +793,42 @@ def afronden_vastleggen(c: Ctx, at, ticket_id, changes: list[dict]) -> list[str]
         naam = str((at.req('GET', f'Companies/{int(cid)}').get('item') or {}).get('companyName') or '')
     except (ApiFout, TypeError, ValueError):
         naam = ''
-    regels = []
+    ik = A._ik(at)
+    regels, aanvragen = [], []
     for x in changes:
+        tekst, fout = None, ''
+        try:
+            tekst = _direct_verwerken(at, int(cid), naam, x, ik, t)
+        except (ApiFout, ValueError, TypeError) as e:
+            fout = str(e)[:160]
+            log.info('Wijziging bij afronden niet direct verwerkt: %s', e)
+        if tekst:
+            regels.append(tekst)
+            if x.get('soort') in (None, '', 'licentie', 'telefonie'):   # historie bij de licentieaanvragen van het ticket (afgerond)
+                with _lock:
+                    lijst = _stand(True)
+                    nu = datetime.now()
+                    lijst.append({'id': uuid.uuid4().hex[:10], 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'byMail': _mail(c), 'byId': ik['id'],
+                                  'companyId': int(cid), 'company': naam[:100], 'product': str(x.get('product') or tekst)[:150], 'qty': int(x['qty']),
+                                  'note': '', 'ticketId': int(ticket_id), 'ticketNumber': t.get('ticketNumber') or '', 'status': 'afgerond', 'atClose': True,
+                                  'doneBy': ik['name'], 'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(), 'result': tekst, 'auto': True,
+                                  **({'soort': 'telefonie', 'iponeKey': x.get('iponeKey')} if x.get('soort') == 'telefonie' else {}),
+                                  **({k: x[k] for k in ('serviceId', 'productId', 'term', 'termLabel', 'forWho') if x.get(k)})})
+                    _bewaar(lijst)
+            continue
+        if x.get('soort') in ('abonnement', 'pakket'):
+            regels.append(f"{x['qty']:+d} {x.get('product') or x.get('soort')}: NIET verwerkt ({fout or 'onbekend'}); pas het contract aan in het bedrijfsvenster")
+            continue
         r = lic_aanvragen(c, {**x, 'ticketId': int(ticket_id), 'ticketNumber': t.get('ticketNumber') or '', 'companyId': cid, 'companyName': naam, 'atClose': True})
         o = r['request']
-        regels.append(f"{o['qty']:+d} {o['product']}" + (f" ({o['termLabel']})" if o.get('termLabel') and '(' not in o['product'] else '') + (f" voor {o['forWho']}" if o.get('forWho') else ''))
+        aanvragen.append(f"{o['qty']:+d} {o['product']}" + (f" ({o['termLabel']})" if o.get('termLabel') and '(' not in o['product'] else '') + (f" voor {o['forWho']}" if o.get('forWho') else '')
+                         + (f" (direct verwerken lukte niet: {fout})" if fout else ''))
     try:
-        A._notitie(at, int(ticket_id), 'Licentie-/telefoniewijziging bij afronden',
-                   'Gewijzigd: ' + '; '.join(regels) + '.\nDe directie verwerkt dit in Pax8/IPOne en op het contract; daarna komt het in Exact (Facturatie > Maandwijzigingen). '
+        A._notitie(at, int(ticket_id), 'Abonnements-/licentiewijziging bij afronden',
+                   ('Direct verwerkt op het contract: ' + '; '.join(regels) + '.\n' if regels else '')
+                   + ('Voor de directie (aanvraag): ' + '; '.join(aanvragen) + '.\n' if aanvragen else '')
+                   + 'Alles komt bij Facturatie > Abonnementswijzigingen om in Exact te verwerken. Pax8/IPOne zelf bestellen of opzeggen blijft handwerk. '
                    'Staat alles in Exact, dan gaat het ticket van Ready to Invoice naar Complete.', A._instellingen())
     except ApiFout as e:
         log.info('Notitie wijziging bij afronden: %s', e)
-    return regels
+    return regels + aanvragen

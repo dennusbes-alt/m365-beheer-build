@@ -29,11 +29,11 @@ export default function Facturatie() {
   return (
     <>
       <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        <button type="button" className={`btn s${deel === 'uren' ? ' p' : ''}`} onClick={() => kies('uren')}><Receipt size={14} /> Uren en producten</button>
-        <button type="button" className={`btn s${deel === 'mw' ? ' p' : ''}`} onClick={() => kies('mw')} title="Licentie-, telefonie-, pakket- en abonnementswijzigingen die nog in Exact moeten (Ready to Invoice)"><ArrowLeftRight size={14} /> Maandwijzigingen (Exact)</button>
+        <button type="button" className={`btn s${deel === 'uren' ? ' p' : ''}`} onClick={() => kies('uren')}><Receipt size={14} /> Uurtje factuurtje en vaste prijs</button>
+        <button type="button" className={`btn s${deel === 'mw' ? ' p' : ''}`} onClick={() => kies('mw')} title="Licentie-, telefonie-, pakket- en abonnementswijzigingen die nog in Exact moeten (Ready to Invoice)"><ArrowLeftRight size={14} /> Abonnementswijzigingen (Exact)</button>
       </div>
-      {deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Maandwijzigingen</h2>
-        <div className="mg-sub">Wat er op contracten bij of af ging (licenties, telefonie, pakketten, abonnementen) en nog in Exact moet · afvinken als verwerkt; tickets gaan dan van Ready to Invoice naar Complete</div></div></div></div>
+      {deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Abonnementswijzigingen</h2>
+        <div className="mg-sub">Wat er op contracten bij of af ging (licenties, telefonie, pakketten, abonnementen) en nieuwe contracten uit Sales, die nog in Exact moeten · afvinken als verwerkt; tickets gaan dan van Ready to Invoice naar Complete</div></div></div></div>
         <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense></div> : <FacturatieUren />}
     </>);
 }
@@ -65,7 +65,7 @@ function FacturatieUren() {
   const hero = (inhoud) => (
     <div className="mg-hero" style={{ marginTop: 0 }}>
       <div className="mg-top">
-        <div><h2>Facturatie</h2><div className="mg-sub">Factureerbare uren buiten contracten per klant{d?.period ? ` over ${d.period.label}` : ''}, nog niet via Autotask gefactureerd · in Exact zetten en afvinken{d && d.at ? ` · stand ${d.at}` : ''}</div></div>
+        <div><h2>Facturatie</h2><div className="mg-sub">Uurtje factuurtje (uren buiten contracten), producten en vaste prijzen per klant{d?.period ? ` over ${d.period.label}` : ''}, nog niet via Autotask gefactureerd · in Exact zetten en afvinken{d && d.at ? ` · stand ${d.at}` : ''}</div></div>
         <div className="mg-acties">
           <select value={periode} onChange={(e) => { setPeriode(e.target.value); setD(null); laad(false, e.target.value); }} style={{ width: 'auto' }}>
             {maanden.map(([v, l]) => <option key={v} value={v}>Werk van {l}</option>)}
@@ -118,7 +118,7 @@ function FacturatieUren() {
     if (fouten(await act('fa.nul', { period: periode, ids: regels.map((l) => l.id), reason: r.reason }, { msg: 'Niet factureren...' }), 'regel(s) niet gefactureerd (€ 0)')) laad(true);
   };
   const afkeuren = async (regels) => {
-    const tijd = regels.filter((l) => l.kind !== 'product');
+    const tijd = regels.filter((l) => !['product', 'fixed'].includes(l.kind));
     if (!tijd.length) { toast('Een product haal je eraf met Niet factureren.', 'e'); return; }
     const r = await openModal((close) => <Reden titel={`${tijd.length} tijdregel(s) afkeuren`} regels={tijd} verplicht mail
       uitleg="De regels gaan van de factuur af en de medewerker krijgt een e-mail met de reden. Past de medewerker de tijd of de omschrijving aan, dan komen ze vanzelf terug in de lijst (gemarkeerd als gecorrigeerd)."
@@ -220,6 +220,7 @@ function FacturatieUren() {
                         <tr key={l.id} className={lSel.includes(l.id) ? 'fa-kies' : ''}>
                           <td><input type="checkbox" checked={lSel.includes(l.id)} onChange={(e) => setLSel((s) => (e.target.checked ? [...s, l.id] : s.filter((x) => x !== l.id)))} /></td>
                           <td>{datum(l.date)}</td><td>{l.ref}</td><td><b>{l.title}</b>{l.open && <> <Chip k="o" title="Het ticket staat nog open in Autotask">ticket nog open</Chip></>}
+                            {l.kind === 'fixed' && <> <Chip k="b" title={`Vaste prijs volgens ${l.contract || 'het contract'}; na 'Verwerkt in Exact' staat de mijlpaal in Autotask op gefactureerd`}>vaste prijs</Chip></>}
                             {l.productOnContract && <> <Chip k="b" title={`Het ticket valt onder ${l.contract}: de uren zitten in het contract, het product wordt wel gefactureerd`}>product · uren onder contract</Chip></>}
                             {l.corrected && <> <Chip k="g" title={`Eerder afgekeurd: ${l.rejectReason || ''}`}>gecorrigeerd na afkeuren</Chip></>}{l.notes && <div className="hint" style={{ margin: 0 }}>{l.notes}</div>}</td>
                           <td>{l.employee}{l.level && <> <Chip k={l.level === 'L1' ? 'g' : ''}>{l.level}</Chip></>}</td>
@@ -227,7 +228,7 @@ function FacturatieUren() {
                           <td style={{ textAlign: 'right' }}>{eur(l.amount)}</td>
                           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                             <Btn s icon={Ban} onClick={() => nul([{ ...l, company: k.name }])} title="Niet factureren (€ 0)" />
-                            {l.kind !== 'product' && <Btn s icon={ThumbsDown} onClick={() => afkeuren([{ ...l, company: k.name }])} title="Afkeuren: terug naar de medewerker met de reden" />}</td></tr>))}</tbody>
+                            {!['product', 'fixed'].includes(l.kind) && <Btn s icon={ThumbsDown} onClick={() => afkeuren([{ ...l, company: k.name }])} title="Afkeuren: terug naar de medewerker met de reden" />}</td></tr>))}</tbody>
                     </table>)}
                   {k.tickets.filter((x) => x.rti).length > 0 && (
                     <div style={{ margin: '6px 0' }}><b>Op Ready to Invoice</b> (licentie- of telefoniewijziging; niet factureren, alleen de uren hieronder):

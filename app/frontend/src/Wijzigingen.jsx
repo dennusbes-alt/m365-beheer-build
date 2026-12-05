@@ -1,28 +1,32 @@
 // Licentie-, telefonie-, pakket- en abonnementswijzigingen. Bij Justdata betekent Ready to Invoice: afgerond, met een wijziging die nog
 // in Exact moet. Daarom:
 // - WijzigingInvoer: wie een ticket afrondt als 'Afgerond + licentie/telefonie gewijzigd' vult in wat er bij of af ging (of het ticket
-//   heeft al een aanvraag). Dat wordt een aanvraag: de directie verwerkt hem in Pax8/IPOne en op het contract.
+//   heeft al een aanvraag). v2.105: licentie (met gekozen dienst), telefonie, abonnement en pakket gaan DIRECT op het standaard
+//   servicedeskcontract; alleen een vrij ingevulde licentie wordt een aanvraag voor de directie.
 // - Maandwijzigingen (Facturatie en Servicedesk > Licenties): alles wat op contracten wijzigde, af te vinken als verwerkt in Exact;
 //   daarna gaat het ticket van Ready to Invoice naar Complete.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, ExternalLink, KeyRound, Minus, Phone, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, ExternalLink, KeyRound, Minus, Package, Phone, Plus, Smartphone, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { LicentieKeuze, TelefonieKeuze, licKlaar, licVelden } from './Licenties.jsx';
+import { AbonnementKeuze } from './Abonnementen.jsx';
 
-const SOORT_KLEUR = { licentie: 'b', telefonie: 'g', pakket: 'o', abonnement: '' };
+const SOORT_KLEUR = { licentie: 'b', telefonie: 'g', pakket: 'o', abonnement: '', contract: 'g' };
 const dmj = (s) => { const d = String(s || ''); return d.length >= 10 ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}${d.slice(10, 16)}` : d; };
 const MAAND = (m) => { const [j, mm] = String(m).split('-'); return new Date(+j, +mm - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' }); };
-const nieuweRij = () => ({ soort: 'licentie', lic: { product: '' }, tel: { key: '', product: '' }, qty: 1, forWho: '' });
-const rijKlaar = (r) => (r.soort === 'telefonie' ? !!r.tel.key : licKlaar(r.lic)) && !!(parseInt(r.qty, 10) || 0);
+const nieuweRij = () => ({ soort: 'licentie', lic: { product: '' }, tel: { key: '', product: '' }, abo: {}, pak: {}, qty: 1, forWho: '' });
+const rijKlaar = (r) => (r.soort === 'telefonie' ? !!r.tel.key : r.soort === 'abonnement' ? !!r.abo?.key : r.soort === 'pakket' ? !!r.pak?.itemId : licKlaar(r.lic))
+  && !!(parseInt(r.qty, 10) || 0);
 
 // ---------------------------------------------------------------- invoer bij afronden
 export const wijzigingOk = (v) => !!v && (v.rows || []).every(rijKlaar) && ((v.rows || []).length > 0 || (v.existing || 0) > 0);
 export const wijzigingVelden = (v) => (v?.rows || []).map((r) => ({
   soort: r.soort, qty: parseInt(r.qty, 10) || 0, forWho: (r.forWho || '').trim(),
-  ...(r.soort === 'telefonie' ? { iponeKey: r.tel.key, product: r.tel.product } : licVelden(r.lic)) }));
+  ...(r.soort === 'telefonie' ? { iponeKey: r.tel.key, product: r.tel.product } : r.soort === 'abonnement' ? { aboKey: r.abo.key, product: r.abo.product }
+    : r.soort === 'pakket' ? { itemId: r.pak.itemId, product: r.pak.product } : licVelden(r.lic)) }));
 
 export function WijzigingInvoer({ t, value, onChange }) {
   const [bestaand, setBestaand] = useState(null);
@@ -40,9 +44,10 @@ export function WijzigingInvoer({ t, value, onChange }) {
   if (bestaand === null) return <div className="hint">Licentiewijzigingen van dit ticket ophalen...</div>;
   return (
     <div className="card" style={{ padding: '8px 12px', marginTop: 8, borderColor: 'var(--ac, #00aeef)' }}>
-      <b style={{ color: 'var(--navy)' }}>Welke licentie of telefonie is er bij of af gegaan?</b>
-      <div className="hint" style={{ marginTop: 2 }}>Dit wordt bijgehouden: de directie verwerkt het in Pax8/IPOne en op het contract, daarna komt het bij de maandwijzigingen voor Exact
-        (Facturatie). Zodra het in Exact staat, gaat het ticket vanzelf van Ready to Invoice naar Complete.</div>
+      <b style={{ color: 'var(--navy)' }}>Welke licentie, telefonie, abonnement of pakket is er bij of af gegaan?</b>
+      <div className="hint" style={{ marginTop: 2 }}>Gaat bij het afronden direct op het standaard servicedeskcontract van de klant en komt bij de abonnementswijzigingen voor Exact
+        (Facturatie). Alleen een vrij ingetypte licentie gaat eerst langs de directie. Pax8/IPOne zelf bestellen of opzeggen blijft handwerk.
+        Zodra alles in Exact staat, gaat het ticket vanzelf van Ready to Invoice naar Complete.</div>
       {bestaand.length > 0 && <div style={{ margin: '6px 0' }}>
         <div className="hint" style={{ margin: 0 }}>Al vastgelegd bij dit ticket:</div>
         {bestaand.map((x) => <div key={x.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3 }}>{x.tel ? <Phone size={13} /> : <KeyRound size={13} />}<span>{x.text}</span>
@@ -55,6 +60,8 @@ export function WijzigingInvoer({ t, value, onChange }) {
             <div className="btns" style={{ margin: '0 0 6px', alignItems: 'center' }}>
               <Btn s v={r.soort === 'licentie' ? 'p' : ''} icon={KeyRound} onClick={() => zet(i, { soort: 'licentie' })}>Licentie</Btn>
               <Btn s v={r.soort === 'telefonie' ? 'p' : ''} icon={Phone} onClick={() => zet(i, { soort: 'telefonie' })}>Telefonie</Btn>
+              <Btn s v={r.soort === 'abonnement' ? 'p' : ''} icon={Smartphone} onClick={() => zet(i, { soort: 'abonnement' })} title="Telefoon- en tabletbeheer (Intune), Secudoc">Abonnement</Btn>
+              <Btn s v={r.soort === 'pakket' ? 'p' : ''} icon={Package} onClick={() => zet(i, { soort: 'pakket' })} title="Gebruiker erbij of eraf in het pakket (service bundle)">Pakket</Btn>
               <span style={{ marginLeft: 'auto' }} />
               <Btn s icon={Minus} onClick={() => zet(i, { qty: n - 1 === 0 ? -1 : n - 1 })} title="Eraf (bijv. uit dienst)" />
               <input type="number" value={r.qty} onChange={(e) => zet(i, { qty: e.target.value })} style={{ width: 70, textAlign: 'center' }} />
@@ -63,13 +70,15 @@ export function WijzigingInvoer({ t, value, onChange }) {
               {(v.rows.length > 1 || bestaand.length > 0) && <Btn s icon={Trash2} title="Deze regel weghalen" onClick={() => onChange({ ...v, rows: v.rows.filter((_, k) => k !== i) })} />}
             </div>
             {r.soort === 'telefonie' ? <TelefonieKeuze t={{ companyId: t?.companyId, company: t?.company }} value={r.tel} onChange={(w) => zet(i, { tel: w })} />
-              : <LicentieKeuze value={r.lic} onChange={(w) => zet(i, { lic: w })} />}
+              : r.soort === 'abonnement' ? <AbonnementKeuze kind="abonnement" value={r.abo || {}} onChange={(w) => zet(i, { abo: w })} />
+                : r.soort === 'pakket' ? <AbonnementKeuze kind="pakket" value={r.pak || {}} onChange={(w) => zet(i, { pak: w })} />
+                  : <LicentieKeuze value={r.lic} onChange={(w) => zet(i, { lic: w })} />}
             <input value={r.forWho} onChange={(e) => zet(i, { forWho: e.target.value })} placeholder="Voor wie (optioneel), bijv. de naam van de medewerker" style={{ width: '100%', marginTop: 6 }} />
           </div>);
       })}
       <div className="btns" style={{ marginTop: 6 }}>
         <Btn s icon={Plus} onClick={() => onChange({ ...v, rows: [...v.rows, nieuweRij()] })}>{v.rows.length ? 'Nog een wijziging' : 'Wijziging toevoegen'}</Btn>
-        {!wijzigingOk(v) && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}>{v.rows.length ? 'Kies de licentie of telefonie en het aantal.' : 'Voeg de wijziging toe.'}</span>}
+        {!wijzigingOk(v) && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}>{v.rows.length ? 'Kies wat er wijzigde en het aantal.' : 'Voeg de wijziging toe.'}</span>}
       </div>
     </div>);
 }

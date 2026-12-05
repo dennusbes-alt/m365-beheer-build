@@ -186,10 +186,11 @@ def offerte_regels(cfg: dict) -> dict:
     for r in calc.get('lines') or []:
         key = str(r.get('key') or '')
         pre = ('B' if key.startswith('base') else 'V' if key.startswith('extra') else 'E' if key.startswith('dmarc')
-               else 'M' if key.startswith('lic') else 'D')
+               else 'M' if key.startswith('lic') else 'A' if key.startswith('abo') else 'D')
         tel[pre] = tel.get(pre, 0) + 1
         uit.append({'code': f'{pre}-{tel[pre]:03d}', 'naam': str(r.get('name') or ''), 'omschrijving': f"per {r['unit']}" if r.get('unit') and f"per {r['unit']}" not in str(r.get('name') or '') else '',
-                    'aantal': r.get('qty') or 1, 'prijs': r.get('price') or 0, 'periode': 'jaar' if r.get('period') == 'year' else 'maand'})
+                    'aantal': r.get('qty') or 1, 'prijs': r.get('price') or 0, 'periode': 'jaar' if r.get('period') == 'year' else 'maand',
+                    'key': key, 'unit': r.get('unit') or '', **{k: r[k] for k in ('serviceId', 'aboKey') if r.get(k)}})   # key/serviceId: voor 'definitief maken'
     if calc.get('setup'):
         uit.append({'code': 'S-001', 'naam': 'Eenmalige inrichting (setup)', 'omschrijving': 'Onboarding en inrichting van de omgeving',
                     'aantal': 1, 'prijs': calc['setup'], 'periode': 'eenmalig'})
@@ -217,6 +218,94 @@ def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | No
         except Exception as e:  # noqa: BLE001
             log.info('Offerte: regels uit de samenstelling niet berekend: %s', e)
     return o
+
+
+def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
+    """Berekening (zoals h_prijzen.bereken) uit de regels van de offerte, met de prijzen en aantallen zoals de klant ze tekende.
+    Pakketregels (B/V/E-codes of base./extra.-sleutels) vormen bij Full Service het pakket (Service Bundle); maand- en jaarregels zijn losse
+    diensten; eenmalige regels tellen als setup op het contract."""
+    from . import h_prijzen as P
+    niveau = o.get('niveau') if o.get('niveau') in ('none', 'extra', 'extraPlus') else 'none'
+    lines, setup, let_op = [], 0.0, []
+    for i, r in enumerate(o.get('regels') or []):
+        naam = str(r.get('naam') or '').strip()
+        try:
+            prijs, aantal = float(r.get('prijs') or 0), float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            continue
+        if not naam or not prijs or not aantal:
+            continue
+        if r.get('periode') == 'eenmalig':
+            setup += prijs * aantal
+            continue
+        code = str(r.get('code') or '')[:1].upper()
+        key = str(r.get('key') or '') or {'B': f'base.r{i}', 'V': f'{niveau}.r{i}', 'E': f'dmarc.r{i}', 'M': f'lic.r{i}', 'A': f'abo.r{i}'}.get(code, f'los.r{i}')
+        pakketregel = key.split('.')[0] in ('base', 'extra', 'extraPlus')
+        if pakketregel and soort == 'tm':
+            let_op.append(f'{naam} (pakket) niet op het contract: gekozen is Time & Materials')
+            continue
+        lines.append({'key': key, 'name': naam[:150], 'qty': int(aantal) if float(aantal).is_integer() else aantal, 'price': round(prijs, 2),
+                      'unit': str(r.get('unit') or 'stuk'), 'amount': round(prijs * aantal, 2),
+                      **({'period': 'year'} if r.get('periode') == 'jaar' else {}), **{k: r[k] for k in ('serviceId', 'aboKey') if r.get(k)}})
+    calc = {'lines': lines, 'monthly': round(sum(x['amount'] for x in lines if x.get('period') != 'year'), 2),
+            'yearly': round(sum(x['amount'] for x in lines if x.get('period') == 'year'), 2), 'setup': round(setup, 2),
+            'countedUsers': int(o.get('gebruikers') or 0) or None, 'level': niveau if soort == 'full' else 'geen',
+            'levelName': P.NIVEAUS.get(niveau, 'Geen pakket') if soort == 'full' else 'Geen pakket',
+            'bundle': P.BUNDEL.get(niveau) if soort == 'full' else None, 'pakket': soort == 'full'}
+    return calc, let_op
+
+
+@api('sa.offerte.definitief')
+def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
+    """Offerte definitief maken (v2.105): de klant is akkoord, dus maakt de app het contract in Autotask volgens de offerte:
+    Full Service (Recurring Service met het pakket als Service Bundle + losse diensten) of Time & Materials (uurtje factuurtje, losse diensten op
+    'Diensten - klant'). Het nieuwe contract komt op Ready to Invoice (Facturatie > Abonnementswijzigingen, Exact). Offerte op akkoord,
+    optioneel de kans op gewonnen. b: {companyId, opportunityId?, kind: full|tm, start, months, default, won}"""
+    from . import h_autotask as A
+    from . import h_prijzen as P
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie maken een offerte definitief.')
+    cid = int(b['companyId'])
+    rec = _json(f'contractdocs:{cid}', vers=True)
+    data = dict(rec.get('data') or {})
+    o = dict(data.get('offerte') or {})
+    if not any(str(r.get('naam') or '').strip() for r in o.get('regels') or []):
+        raise ApiFout('De offerte heeft nog geen regels.')
+    if o.get('contract') and not b.get('again'):
+        raise ApiFout(f"Deze offerte is al definitief ({o['contract'].get('at')}): {', '.join(x['name'] for x in o['contract'].get('contracts') or [])}.")
+    soort = 'tm' if b.get('kind') == 'tm' else 'full'
+    calc, let_op = _offerte_calc(o, soort)
+    if soort == 'full' and not any(x['key'].split('.')[0] in ('base', 'extra', 'extraPlus') for x in calc['lines']):
+        raise ApiFout('Er staat geen pakket in de offerte. Kies Time & Materials (uurtje factuurtje) of voeg het pakket toe in de offerte.')
+    at = A._at()
+    cfg = dict(o.get('cfg') or {})
+    cfg['users'] = int(o.get('gebruikers') or cfg.get('users') or 0) or None
+    nummer = str(o.get('nummer') or '')
+    uit = P.maak_contracten(c, at, cid, str(data.get('naam') or ''), calc, cfg, 'offerte', {
+        'start': b.get('start') or data.get('ingangsdatum'), 'months': b.get('months') or o.get('looptijdMaanden') or 12,
+        'default': b.get('default', True), 'name': ''}, herkomst=f"Volgens offerte {nummer} (akkoord klant).".replace('  ', ' '))
+    fouten = list(uit.get('errors') or []) + let_op
+    ik = str((c.staat.auth.account or {}).get('name') or '')
+    o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': soort,
+                     'contracts': [{'id': x['id'], 'name': x['name'], 'kind': x.get('kind')} for x in uit.get('contracts') or []],
+                     'monthly': calc['monthly'], 'yearly': calc['yearly'], 'setup': calc['setup'], 'errors': fouten[:20]}
+    data['offerte'] = o
+    signed = None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': datetime.now().strftime('%d-%m-%Y'), 'by': ik})
+    _bewaar(cid, data=data, signed=signed, kans=b.get('opportunityId'),
+            status=(['offerte'], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'notitie', 'via': 'handmatig',
+                                  'note': 'Definitief: contract ' + ', '.join(x['name'] for x in o['contract']['contracts'])}))
+    gewonnen = None
+    if b.get('won') and b.get('opportunityId'):
+        try:
+            from .h_sales import maak_definitief
+            maak_definitief(at, int(b['opportunityId']))
+            gewonnen = True
+        except ApiFout as e:
+            fouten.append(f'kans op gewonnen: {str(e)[:140]}')
+            gewonnen = False
+    c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
+    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen}
 
 
 @api('sa.docs.offerte.regels')

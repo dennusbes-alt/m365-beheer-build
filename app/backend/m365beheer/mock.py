@@ -2314,7 +2314,11 @@ def _fa_met_kosten(f):
         r = f(*a)
         r['charges'] = [x for x in _V['TicketCharges'] if x.get('isBillableToCompany') and not x.get('isBilled') and x.get('ticketID') in r['tickets']]
         con = {c['id']: c for c in _V['Contracts']}
-        r['mijlpalen'] = [{**m, 'contract': con.get(m.get('contractID')) or {}} for m in _V['ContractMilestones'] if m.get('status') != 2]
+        tk = {t.get('contractID'): t for t in _V.get('Tickets', []) if t.get('contractID')}
+        for t in tk.values():
+            r['tickets'].setdefault(t['id'], t)
+        r['mijlpalen'] = [{**m, 'contract': con.get(m.get('contractID')) or {}, 'ticketId': (tk.get(m.get('contractID')) or {}).get('id')}
+                          for m in _V['ContractMilestones'] if m.get('status') != 2]
         return r
     return g
 
@@ -4309,3 +4313,51 @@ API['gdap.herstel'] = _gdap_herstel
 API['gdap.opnieuw'] = lambda c, b: {'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-wacht',
                                     'name': 'Justdata tijdelijk Testklant 202612042142', 'reused': bool(b.get('hergebruik')), 'roles': 25, 'end': '',
                                     'terminated': ['Justdata tijdelijk Testklant 202612042056'], 'waiting': 1}
+
+
+# ---------- v2.105: abonnementen (Intune-beheer, Secudoc) en offerte definitief (nagebootst) ----------
+from . import h_abonnementen as _HABO  # noqa: E402
+from . import h_contractdocs as _HCD  # noqa: E402
+_ABO_STAND: dict = {}
+
+
+def _abo_stand_set(c, b):
+    uit = []
+    for r in b.get('rows') or []:
+        _ABO_STAND[str(r['companyId'])] = {'company': r.get('company') or '', 'counts': r.get('counts') or {}, 'at': time.strftime('%Y-%m-%d %H:%M'), 'by': 'Testgebruiker'}
+        uit.append({'companyId': r['companyId'], 'company': r.get('company') or '',
+                    'result': [f"{k}: 0 -> {n} op Full Service - {r.get('company') or ''}" for k, n in (r.get('counts') or {}).items() if n]})
+    c.L(f'(testmodus) Abonnementen: {len(uit)} klant(en) op het contract gezet (beginstand, niet naar Facturatie).')
+    return {'results': uit, 'errors': []}
+
+
+def _abo_wijzig(c, b):
+    naam = next((x['name'] for x in _HABO.lijst() if x['key'] == b.get('key')), None) or {11: 'Basis', 12: 'Extra Veilig', 13: 'Extra Veilig++'}.get(b.get('itemId'), 'pakket')
+    n = int(b.get('qty') or 0)
+    c.L(f"(testmodus) {n:+d} {naam} bij {b.get('company')}.")
+    return {'result': f"{n:+d} {naam}: op contract 'Full Service - {b.get('company') or ''}' (nu {max(0, 3 + n)})"}
+
+
+def _off_def(c, b):
+    cid = int(b['companyId'])
+    rec = _HCD._json(f'contractdocs:{cid}', vers=True)
+    data = dict(rec.get('data') or {})
+    o = dict(data.get('offerte') or {})
+    calc, let_op = _HCD._offerte_calc(o, 'tm' if b.get('kind') == 'tm' else 'full')
+    naam = data.get('naam') or 'Klant'
+    cons = [{'id': 901, 'name': f"Full Service - {naam}", 'kind': 'full'}] if b.get('kind') != 'tm' else \
+        [{'id': 902, 'name': f"Time & Materials - {naam}", 'kind': 'tm'}] + ([{'id': 903, 'name': f'Diensten - {naam}', 'kind': 'services'}] if calc['lines'] else [])
+    o['contract'] = {'at': time.strftime('%d-%m-%Y %H:%M'), 'by': 'Testgebruiker', 'kind': b.get('kind'), 'contracts': cons,
+                     'monthly': calc['monthly'], 'yearly': calc['yearly'], 'setup': calc['setup'], 'errors': let_op}
+    data['offerte'] = o
+    _HCD._bewaar(cid, data=data, signed=None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': time.strftime('%d-%m-%Y'), 'by': 'Testgebruiker'}))
+    c.L(f"(testmodus) Offerte definitief: {', '.join(x['name'] for x in cons)} ({len(calc['lines'])} regel(s), € {calc['monthly']:.2f} p/m).")
+    return {'contract': o['contract'], 'errors': let_op, 'won': bool(b.get('won'))}
+
+
+API['abo.stand'] = lambda c, b: {'rows': sorted(({'companyId': int(k), **v} for k, v in _ABO_STAND.items()), key=lambda x: x['company'].lower()),
+                                 'items': _HABO.lijst(), 'canEdit': True}
+API['abo.stand.set'] = _abo_stand_set
+API['abo.wijzig'] = _abo_wijzig
+API['abo.product.set'] = lambda c, b: {'items': _HABO.lijst(), 'autotaskError': ''}
+API['sa.offerte.definitief'] = _off_def

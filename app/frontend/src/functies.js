@@ -135,6 +135,7 @@ export const FUNCTIES = [
   { l: 'Tijd goedkeuren (timesheets)', v: 'start:servicedesk', t: 'tijd', k: 'tijd goedkeuren timesheet week indienen afkeuren approve post goedkeuring uren', h: 'Servicedesk > Tijd goedkeuren' },
   { l: 'Week indienen (timesheet)', v: 'start:servicedesk', t: 'timesheet', k: 'week indienen timesheet goedkeuring uren klaar', h: 'Servicedesk > Timesheet' },
   { l: 'Licenties vergelijken: Pax8, Microsoft en Autotask', v: 'start:management', k: 'licenties vergelijken pax8 microsoft autotask verschil corrigeren gelijkzetten contract aantallen', h: 'Management > Licenties (directie)' },
+  { l: 'Abonnementen: Intune-beheer en Secudoc (prijzen, huidige klanten en aantallen)', v: 'start:instellingen', k: 'abonnement abonnementen intune telefoonbeheer tabletbeheer telefoon tablet mdm secudoc beveiligd mailen aantallen beginstand', h: 'Instellingen > Abonnementen' },
   { l: 'Telefonieproducten en prijzen (IPOne)', v: 'start:instellingen', k: 'ipone telefonie producten prijzen factuur inlezen csv inkoop verkoop', h: 'Instellingen > Telefonie (IPOne)' },
   { l: 'Bedrijven, contactpersonen en contracten', v: 'start:bedrijven', k: 'bedrijf bedrijven klant klanten contactpersoon contact contract contracten opruimen autotask company', h: 'Bedrijfsvenster met alles van de klant' },
   { l: 'Contract aanmaken (Full Service of uurtje factuurtje)', v: 'start:bedrijven', k: 'contract aanmaken full service service bundle pakket time materials t&m uurtje factuurtje losse diensten', h: 'Open het bedrijf > Contracten > Nieuw contract' },

@@ -15,6 +15,7 @@ import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { nieuweTodo } from './Todo.jsx';
 import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
+import { abonnementWijzigen } from './Abonnementen.jsx';
 import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
@@ -446,6 +447,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
         <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie aanvragen (IPOne)" uitleg="Vaste telefonie of mobiel; de app stelt voor wat deze klant al heeft" onClick={() => telefonieAanvragen(t, 1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie opzeggen (IPOne)" uitleg="Bijv. uit dienst: de directie zegt op bij IPOne en past het contract aan" onClick={() => telefonieAanvragen(t, -1).then(klaar)} />
+        <Actie icon={Smartphone} titel="Abonnement of pakket +/-" uitleg="Telefoon- en tabletbeheer (Intune), Secudoc of een gebruiker erbij/eraf in het pakket: direct op het standaardcontract en naar Exact"
+          onClick={() => abonnementWijzigen({ id: t.id, number: t.number, companyId: t.companyId, company: t.company }).then(klaar)} />
         <Actie icon={PackagePlus} titel="Voorraad / bestellen" uitleg="Product van de voorraad op het ticket, of laten bestellen" onClick={() => productenOpTicket(t).then(klaar)} />
         <Actie icon={Receipt} titel="Zelf gekocht (declaratie)" uitleg="Iets voor deze klant gekocht, bijv. een kabel in de winkel? Zet je declaratie als kosten op dit ticket (optioneel)"
           onClick={async () => { const m = await import('./Declaraties.jsx'); if (await m.gekochtVoorTicket({ id: t.id, number: t.number, title: t.title, company: t.company })) klaar(); }} />

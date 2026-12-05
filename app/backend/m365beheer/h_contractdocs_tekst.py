@@ -844,8 +844,9 @@ def offerte(k: dict, j: dict) -> dict:
             'blokken': bl, 'offerte': _offerte_model(k, j, o, regels, tot, titel, nummer)}
 
 
-GROEP = {'B': 'Beheerpakket', 'V': 'Beheerpakket', 'E': 'Beheerpakket', 'M': 'Microsoft 365-licenties', 'D': 'Overige diensten', 'S': 'Eenmalige kosten'}
-GROEP_VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Overige diensten', 'Eenmalige kosten']
+GROEP = {'B': 'Beheerpakket', 'V': 'Beheerpakket', 'E': 'Beheerpakket', 'M': 'Microsoft 365-licenties', 'A': 'Abonnementen', 'D': 'Overige diensten',
+         'S': 'Eenmalige kosten'}
+GROEP_VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Abonnementen', 'Overige diensten', 'Eenmalige kosten']
 NIVEAU_NAAM = {'none': 'Basis', 'extra': 'Extra Veilig', 'extraPlus': 'Extra Veilig++', 'tm': 'Geen pakket (op nacalculatie)'}
 
 

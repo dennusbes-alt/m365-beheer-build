@@ -375,7 +375,15 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
                 <td>{l.upfront != null && <input type="number" min={0} value={cfg.licenses[k]?.upfront || 0} onChange={(e) => lic(k, 'upfront', e.target.value)} style={{ width: 70 }} />}</td></>}
               <td style={{ textAlign: 'right' }}>{eur(l.flex)}</td>
               <td><input type="number" min={0} value={cfg.licenses[k]?.flexible || 0} onChange={(e) => lic(k, 'flexible', e.target.value)} style={{ width: 70 }} /></td></tr>))}</tbody></table></>}
-        {pakket && <><div className="sm-stap" style={{ marginTop: 14 }}><span>3</span> Losse diensten <em>naast het pakket (optioneel)</em></div><LosseDiensten cfg={cfg} onChange={onChange} /></>}
+        {(p.subscriptions || []).length > 0 && <>
+          <div className="sm-stap" style={{ marginTop: 14 }}><span>3</span> Abonnementen <em>elk een eigen service op het contract, met een eigen aantal</em></div>
+          <table className="sm-lic"><thead><tr><th>Abonnement</th><th style={{ textAlign: 'right' }}>Prijs (p/m)</th><th>Aantal</th></tr></thead>
+            <tbody>{p.subscriptions.map((a) => (
+              <tr key={a.key}><td>{a.name}<div className="hint" style={{ margin: 0 }}>{a.unitLabel || `per ${a.unit}`}{a.note ? ` · ${a.note}` : ''}</div></td>
+                <td style={{ textAlign: 'right' }}>{eur(a.price)}</td>
+                <td><input type="number" min={0} value={(cfg.abonnementen || {})[a.key] || 0}
+                  onChange={(e) => onChange({ ...cfg, abonnementen: { ...(cfg.abonnementen || {}), [a.key]: Math.max(0, parseInt(e.target.value, 10) || 0) } })} style={{ width: 70 }} /></td></tr>))}</tbody></table></>}
+        {pakket && <><div className="sm-stap" style={{ marginTop: 14 }}><span>4</span> Losse diensten <em>naast het pakket (optioneel)</em></div><LosseDiensten cfg={cfg} onChange={onChange} /></>}
         {periode && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Start contract</label><input type="date" value={periode.start} onChange={(e) => onPeriode({ ...periode, start: e.target.value })} style={{ width: 160 }} /></div>
           <div><label className="f">Looptijd (maanden)</label><input type="number" min={1} value={periode.months} onChange={(e) => onPeriode({ ...periode, months: Math.max(1, parseInt(e.target.value, 10) || 12) })} style={{ width: 110 }} /></div>
@@ -383,7 +391,8 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
       </div>
       <div className="sm-offerte">
         {(() => {
-          const pakketR = c.lines.filter((l) => !l.key.startsWith('lic.'));
+          const pakketR = c.lines.filter((l) => !l.key.startsWith('lic.') && !l.key.startsWith('abo.'));
+          const abo = c.lines.filter((l) => l.key.startsWith('abo.'));
           const prod = c.lines.filter((l) => l.key.startsWith('lic.'));
           const som = (l) => l.reduce((s, x) => s + x.amount, 0);
           const namen = [...new Set(prod.map((l) => l.name.replace(/^Microsoft /, '').replace(/ \(.*\)$/, '')))];
@@ -403,6 +412,9 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
             <div className="sm-kop" style={{ marginTop: 8 }}>Licenties (los)</div>
             {prod.length ? prod.map((l) => <div key={l.key} className="sm-regel"><span>{l.qty}x {l.name} ({eur(l.price)}{l.period === 'year' ? ' per jaar' : ''})</span><b>{eur(l.amount)}{l.period === 'year' ? ' /jaar' : ''}</b></div>) : <div className="hint" style={{ margin: 0 }}>Geen licenties gekozen</div>}
             {prod.some((l) => l.period !== 'year') && <div className="sm-regel sub"><span>Subtotaal producten per maand</span><b>{eur(som(prod.filter((l) => l.period !== 'year')))}</b></div>}
+            {abo.length > 0 && <><div className="sm-kop" style={{ marginTop: 8 }}>Abonnementen</div>
+              {abo.map((l) => <div key={l.key} className="sm-regel"><span>{l.qty}x {l.name} ({eur(l.price)})</span><b>{eur(l.amount)}</b></div>)}
+              <div className="sm-regel sub"><span>Subtotaal abonnementen</span><b>{eur(som(abo))}</b></div></>}
           </>;
         })()}
         <div className="sm-totaal"><span>Totaal per maand</span><b>{eur(c.monthly)}</b></div>
