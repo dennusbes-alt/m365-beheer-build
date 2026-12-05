@@ -7,6 +7,7 @@ import { act, api, opWijziging, rust } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
+import { Hero } from './Rijk.jsx';
 
 const uur = (n) => `${Number(n || 0).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} uur`;
 const datum = (d) => (d ? d.split('-').reverse().join('-') : '');
@@ -57,10 +58,8 @@ function KlantDashboard({ id }) {
     </div>);
   return (
     <>
-      <div className="headrow"><div><h2 style={{ margin: 0 }}>{d.name}</h2>
-        <div className="hint" style={{ margin: 0 }}>{d.companies.length} locaties · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</div></div>
-        <Btn s icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn></div>
-      <div className="db-tegels">
+      <Hero icon={LayoutDashboard} titel={d.name} sub={<>{d.companies.length} locaties · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" style={{ color: '#fff' }} onClick={() => setFilter('')}>alles tonen</button></> : ''}</>}
+        acties={<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn>}>
         <div className="db-tegel" style={{ cursor: 'default' }}><Sparkles size={20} /><b>{c.new}</b><span>Nieuwe tickets</span></div>
         <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat</small> : null}</div>
         <div className="db-tegel" style={{ cursor: 'default' }}><Hourglass size={20} /><b>{c.long}</b><span>Langlopend (buiten SLA)</span></div>
@@ -70,7 +69,7 @@ function KlantDashboard({ id }) {
             <small>{uur(b.used)} van {uur(b.bought)} gebruikt ({b.pct ?? 0}%) · t/m {datum(b.to)}</small>
             <div className="pr-balk" style={{ marginTop: 6 }}><i style={{ width: `${Math.min(100, b.pct || 0)}%`, background: (b.pct || 0) > 90 ? 'var(--rd)' : (b.pct || 0) > 75 ? 'var(--or)' : undefined }} /></div>
           </div>))}
-      </div>
+      </Hero>
       {!d.blocks.length && <div className="hint" style={{ marginBottom: 12 }}>Geen lopend blokurencontract (Block Hours) gevonden bij deze organisatie.</div>}
       <div className="db-raster vul kd" ref={vul}>
         <Blok titel="Nieuwe tickets" icon={Sparkles} lijst={f(d.new)} rij={rij} leeg="Geen nieuwe tickets." />

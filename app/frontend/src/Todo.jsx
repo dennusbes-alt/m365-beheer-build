@@ -1,10 +1,11 @@
 // To-do's (Autotask ToDos): terugbelverzoeken en losse vragen zonder ticket voor een collega (bijv. directie).
 // Aanmaken stuurt de ontvanger een e-mail met een knop 'Afgehandeld' (zonder inloggen) en boekt de tijd intern onder Justdata.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
+import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Kpi, KpiRij } from './Rijk.jsx';
 
 const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const lokaal = (d) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
@@ -143,26 +144,46 @@ function Kaart({ t, mijn, onKlaar }) {
 
 export default function Todos() {
   const [d, setD] = useState(null);
+  const [toon, setToon] = useState('alle');
+  const [q, setQ] = useState('');
+  const [sorteer, setSorteer] = useState('oud');
   const laad = () => lees('sd.todo.lijst', {}, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); const t = setInterval(() => { if (rust(1) === 1) laad(); }, 60000); return () => clearInterval(t); }, []);
   useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="To-do's ophalen uit Autotask..." />;
+  const ql = q.trim().toLowerCase();
+  const zoek = (x) => !ql || `${x.text} ${x.company || ''} ${x.byName || ''} ${x.forName || ''} ${x.contact?.name || ''}`.toLowerCase().includes(ql);
+  const SORT = { oud: (a, b) => String(a.start || '').localeCompare(String(b.start || '')), nieuw: (a, b) => String(b.start || '').localeCompare(String(a.start || '')),
+    klant: (a, b) => String(a.company || '').localeCompare(String(b.company || ''), 'nl') };
+  const mine = (d.mine || []).filter(zoek).sort(SORT[sorteer]);
+  const byMe = (d.byMe || []).filter(zoek).filter((x) => (toon === 'open' ? !x.done : toon === 'klaar' ? !!x.done : true))
+    .sort((a, b) => (!!a.done - !!b.done) || SORT[sorteer](a, b));
+  const openByMe = (d.byMe || []).filter((x) => !x.done).length;
   return (
     <>
-      <div className="btns" style={{ marginTop: 0 }}>
+      {!d.error && <KpiRij>
+        <Kpi icon={ListTodo} n={(d.mine || []).length} l="Voor mij" s="open, af te handelen" k={(d.mine || []).length ? 'o' : 'g'} on={toon === 'mij'} onClick={() => setToon(toon === 'mij' ? 'alle' : 'mij')} />
+        <Kpi icon={Send} n={openByMe} l="Door mij gemaakt, open" s="wacht op een collega" k="c" on={toon === 'open'} onClick={() => setToon(toon === 'open' ? 'alle' : 'open')} />
+        <Kpi icon={CheckCircle2} n={(d.byMe || []).length - openByMe} l="Afgehandeld" s="door collega's, laatste 14 dagen" k="g" on={toon === 'klaar'} onClick={() => setToon(toon === 'klaar' ? 'alle' : 'klaar')} />
+      </KpiRij>}
+      <div className="mt-balk" style={{ marginBottom: 10 }}>
         <Btn v="p" icon={Plus} onClick={async () => { if (await nieuweTodo()) laad(); }}>Nieuwe to-do</Btn>
         <Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn>
+        <div className="mt-balk-t" />
+        <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
+          <option value="oud">Oudste eerst</option><option value="nieuw">Nieuwste eerst</option><option value="klant">Klant (A-Z)</option></select>
+        <div className="mt-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek in to-do, klant, collega of contactpersoon..." /></div>
       </div>
       {d.error ? <Msg kind="warn">{d.error}</Msg> : <>
-        <Card title={`Voor mij (${d.mine.length})`} icon={ListTodo}>
-          {d.mine.length ? <div className="list">{d.mine.map((t) => <Kaart key={t.id} t={t} mijn onKlaar={laad} />)}</div>
-            : <div className="hint" style={{ margin: 0 }}>Geen open to-do&apos;s voor jou.</div>}
-        </Card>
-        <div style={{ height: 14 }} />
-        <Card title={`Door mij gemaakt: ${d.byMe.filter((t) => !t.done).length} open, ${d.byMe.filter((t) => t.done).length} afgehandeld (laatste 14 dagen)`} icon={Phone}>
-          {d.byMe.length ? <div className="list">{[...d.byMe].sort((a, b) => (!!a.done - !!b.done)).map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
-            : <div className="hint" style={{ margin: 0 }}>Je hebt nog geen to-do&apos;s voor collega&apos;s gemaakt.</div>}
-        </Card>
+        {toon !== 'open' && toon !== 'klaar' && <Card title={`Voor mij (${mine.length})`} icon={ListTodo}>
+          {mine.length ? <div className="list">{mine.map((t) => <Kaart key={t.id} t={t} mijn onKlaar={laad} />)}</div>
+            : <div className="hint" style={{ margin: 0 }}>{ql ? 'Niets gevonden.' : 'Geen open to-do\'s voor jou.'}</div>}
+        </Card>}
+        {toon === 'alle' && <div style={{ height: 14 }} />}
+        {toon !== 'mij' && <Card title={`Door mij gemaakt: ${openByMe} open, ${(d.byMe || []).length - openByMe} afgehandeld (laatste 14 dagen)`} icon={Phone}>
+          {byMe.length ? <div className="list">{byMe.map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
+            : <div className="hint" style={{ margin: 0 }}>{ql || toon !== 'alle' ? 'Niets in deze selectie.' : 'Je hebt nog geen to-do\'s voor collega\'s gemaakt.'}</div>}
+        </Card>}
       </>}
     </>);
 }

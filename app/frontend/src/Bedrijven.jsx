@@ -292,12 +292,7 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
           <h2 className="tv-titel" style={{ cursor: 'default' }}>{b.companyName}</h2>
-          <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
-            {!b.active && <Chip k="mu">inactief</Chip>}<button type="button" className="chipknop" onClick={() => setTab('contacten')}><Chip k="mu">{d.contacts.filter((c) => c.active).length} contactpersonen</Chip></button>
-            <button type="button" className="chipknop" onClick={() => setTab('contracten')}><Chip k="mu">{d.contracts.filter((k) => k.active).length} actieve contracten</Chip></button>{oud.length > 0 && <Chip k="o">{oud.length} verlopen contract(en)</Chip>}
-            <button type="button" className="chipknop" onClick={() => setTab('tickets')}><Chip k="mu">{d.tickets.length} open tickets</Chip></button>
-            {d.site?.uid ? <Chip k="g"><Server size={11} /> Datto RMM: {d.site.name}</Chip> : d.site ? <Chip k="o"><Server size={11} /> niet in Datto RMM</Chip> : null}
-          </div>
+          {!b.active && <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}><Chip k="mu">inactief</Chip></div>}
         </div>
         <div className="btns">
           {(() => { const k = dashboardVoor(kds, b); return k ? <Btn s v="p" icon={LayoutDashboard} onClick={() => { doorgeven.klantdashboard = k.id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'klant' } })); onClose(); }}
@@ -308,6 +303,13 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
           <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
           {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
           <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn></div>
+        <div className="rk-kpis">
+          <Kpi icon={Building2} n={b.active ? 'Actief' : 'Inactief'} l="Gegevens" s={[b.phone, b.city].filter(Boolean).join(' · ') || 'adres en telefoon'} k={b.active ? 'c' : 'o'} on={tab === 'gegevens'} onClick={() => setTab('gegevens')} />
+          <Kpi icon={Users} n={d.contacts.filter((c) => c.active).length} l="Contactpersonen" s={`${d.contacts.filter((c) => !c.active).length} inactief`} k="b" on={tab === 'contacten'} onClick={() => setTab('contacten')} />
+          <Kpi icon={FileText} n={d.contracts.filter((k) => k.active).length} l="Actieve contracten" s={oud.length ? `${oud.length} verlopen` : 'niets verlopen'} k={oud.length ? 'o' : 'g'} on={tab === 'contracten'} onClick={() => setTab('contracten')} />
+          <Kpi icon={Ticket} n={d.tickets.length} l="Open tickets" s={d.tickets.filter((x) => x.overdue).length ? `${d.tickets.filter((x) => x.overdue).length} over de deadline` : 'niets te laat'} k={d.tickets.some((x) => x.overdue) ? 'r' : 'c'} on={tab === 'tickets'} onClick={() => setTab('tickets')} />
+          {d.site && <Kpi icon={Server} n={d.site.uid ? 'Gekoppeld' : 'Ontbreekt'} l="Datto RMM" s={d.site.uid ? `${d.site.name} · klik: apparaten` : 'niet in Datto RMM'} k={d.site.uid ? 'g' : 'o'} onClick={d.site.uid ? () => naarDatto(d.site.name) : undefined} />}
+        </div>
       </div>
       <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
         <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Tickets']].map(([k, l]) =>

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { AtSign, Ban, Cloud, ExternalLink, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
+import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
+import { Kpi, KopTegels } from '../Rijk.jsx';
 import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
 
 export const freeTxt = (s) => (s.kind === 'gratis' && s.total >= 1000 ? <Chip>geen limiet</Chip>
@@ -42,6 +43,12 @@ export default function Gebruikers() {
     <>
       <h2>Gebruikers beheren</h2>
       <p className="sub">Kies een gebruiker om gegevens, aliassen, groepen, licenties, OneDrive, gedeelde postvakken en MFA aan te passen. Vink gebruikers aan voor acties op meerdere tegelijk.</p>
+      {users && <KopTegels>
+        <Kpi icon={Users} n={users.length} l="Alle gebruikers" s={`${users.filter((u) => u.on && !u.guest).length} actieve medewerkers`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
+        <Kpi icon={Ban} n={users.filter((u) => !u.on).length} l="Geblokkeerd" s="aanmelden uitgeschakeld" k={users.some((u) => !u.on) ? 'o' : 'g'} on={toon === 'blok'} onClick={() => setToon(toon === 'blok' ? 'alle' : 'blok')} />
+        <Kpi icon={KeyRound} n={users.filter((u) => !u.lic.length && !u.guest).length} l="Zonder licentie" s="geen gasten" k="p" on={toon === 'zonder'} onClick={() => setToon(toon === 'zonder' ? 'alle' : 'zonder')} />
+        <Kpi icon={Globe2} n={users.filter((u) => u.guest).length} l="Gasten" s="externe accounts" k="b" on={toon === 'gast'} onClick={() => setToon(toon === 'gast' ? 'alle' : 'gast')} />
+      </KopTegels>}
       {vink.length > 0 && <BulkBalk ids={vink} users={users || []} onKlaar={naBulk} onLeeg={() => setVink([])} />}
       <div className="cols">
         <div className="sticky">

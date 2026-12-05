@@ -3,11 +3,12 @@
 // v2.77.3: alles per stuk én in bulk: klanten aanvinken (goedkeuren, intrekken, verwerkt in Exact) en regels aanvinken
 // (niet factureren = € 0, of afkeuren = terug naar de medewerker met reden; komt vanzelf terug als die het corrigeert).
 import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
-import { ArrowLeftRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
+import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
+import { Kpi } from './Rijk.jsx';
 
 const eur = (v) => `€ ${nl(v, 2)}`;
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -142,11 +143,12 @@ function FacturatieUren() {
   return (
     <div className="mg klanten breed">
       {hero(
-        <div className="mg-kpis">
-          <div className="mg-kpi"><div className="l">Te factureren{d.period ? ` over ${d.period.label}` : ''} (excl. btw)</div><div className="n">{eur(t.subtotal)}</div><div className="s"><span>{eur(t.total)} incl. btw</span></div></div>
-          <div className="mg-kpi"><div className="l">Klanten</div><div className="n">{nl(t.customers)}</div><div className="s"><span>{nl(t.approved)} goedgekeurd</span></div></div>
-          <div className="mg-kpi"><div className="l">Uren</div><div className="n">{nl(t.hours, 1)}</div><div className="s"><span>buiten contract</span></div></div>
-          {(d.rejected || []).length > 0 && <div className="mg-kpi"><div className="l">Afgekeurd</div><div className="n">{d.rejected.length}</div><div className="s"><span>wacht op de medewerker</span></div></div>}
+        <div className="rk-kpis">
+          <Kpi icon={Euro} n={eur(t.subtotal)} l={`Te factureren${d.period ? ` (${d.period.label})` : ''}`} s={`${eur(t.total)} incl. btw · klik: alle klanten`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
+          <Kpi icon={Hourglass} n={nl(Math.max(0, (t.customers || 0) - (t.approved || 0)))} l="Nog goedkeuren" s={`van ${nl(t.customers)} klant(en)`} k={(t.customers || 0) > (t.approved || 0) ? 'o' : 'g'} on={toon === 'open'} onClick={() => setToon(toon === 'open' ? 'alle' : 'open')} />
+          <Kpi icon={CheckCircle2} n={nl(t.approved)} l="Goedgekeurd" s="nog naar Exact" k="g" on={toon === 'goed'} onClick={() => setToon(toon === 'goed' ? 'alle' : 'goed')} />
+          <Kpi icon={Clock} n={nl(t.hours, 1)} l="Uren" s="buiten contract" k="b" />
+          {(d.rejected || []).length > 0 && <Kpi icon={ThumbsDown} n={d.rejected.length} l="Afgekeurd" s="wacht op de medewerker" k="r" />}
         </div>)}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.postedKnown === false && <Msg kind="warn">Autotask gaf niet door welke uren al zijn goedgekeurd en geboekt (BillingItems); er kunnen al gefactureerde uren tussen staan.</Msg>}

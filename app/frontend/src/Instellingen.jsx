@@ -5,6 +5,8 @@ import { ArrowRightLeft, Bot, Users, FileSignature, Layers, LayoutDashboard, Shi
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
+import { Hero } from './Rijk.jsx';
+import { Settings as InstIcoon } from 'lucide-react';
 import AutotaskInstellingen from './Autotask.jsx';
 import { Inrichting, RmmKoppeling } from './ServicedeskL.jsx';
 import { AgendaKoppeling } from './Planning.jsx';
@@ -35,8 +37,7 @@ export default function Instellingen({ klanten }) {
   const kies = (d) => { setDeel(d); try { localStorage.setItem('inst.deel', d); } catch { /* geen opslag */ } };
   return (
     <div className="klanten breed">
-      <h2 style={{ margin: '0 0 4px' }}>Instellingen</h2>
-      <div className="hint" style={{ margin: '0 0 12px' }}>Koppelingen en instellingen voor iedereen bij Justdata. Alleen de directie kan dit zien en wijzigen.</div>
+      <Hero icon={InstIcoon} titel="Instellingen" sub={`Koppelingen en instellingen voor iedereen bij Justdata. Alleen de directie kan dit zien en wijzigen. Nu: ${(DELEN.find(([k]) => k === deel) || [])[1] || ''}`} />
       <div style={{ display: 'grid', gridTemplateColumns: '230px 1fr', gap: 16, alignItems: 'start' }}>
         <div className="card" style={{ padding: 6, position: 'sticky', top: 8 }}>
           {DELEN.map(([k, l, I]) => (

@@ -5,7 +5,8 @@ import { CalendarRange, CheckCircle2, Hand, KeyRound, Minus, Phone, Plus, Refres
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees, opWijziging } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Kpi, KpiRij } from './Rijk.jsx';
 
 const isTel = (x) => x && x.soort === 'telefonie';
 const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}${x.forWho ? ` voor ${x.forWho}` : ''}`;
@@ -539,9 +540,9 @@ export default function Licenties() {
   const [weergave, setWeergave] = useState('open');
   return (
     <>
-      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        <button type="button" className={`btn s${weergave === 'open' ? ' p' : ''}`} onClick={() => setWeergave('open')}><KeyRound size={14} /> Aanvragen (licenties en telefonie)</button>
-        <button type="button" className={`btn s${weergave === 'maand' ? ' p' : ''}`} onClick={() => setWeergave('maand')}><CalendarRange size={14} /> Maandwijzigingen (Exact)</button>
+      <div className="rk-pills" style={{ margin: '0 0 10px' }}>
+        <button type="button" className={weergave === 'open' ? 'on' : ''} onClick={() => setWeergave('open')}><KeyRound size={13} /> Aanvragen (licenties en telefonie)</button>
+        <button type="button" className={weergave === 'maand' ? 'on' : ''} onClick={() => setWeergave('maand')}><CalendarRange size={13} /> Maandwijzigingen (Exact)</button>
       </div>
       {weergave === 'maand' ? <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense> : <Aanvragen />}
     </>);
@@ -549,6 +550,9 @@ export default function Licenties() {
 
 function Aanvragen() {
   const [d, setD] = useState(null);
+  const [toon, setToon] = useState('');
+  const [soort, setSoort] = useState('');
+  const [q, setQ] = useState('');
   const [focus] = useState(() => { const f = doorgeven.licentie; delete doorgeven.licentie; return f || null; });   // vanuit een melding
   useEffect(() => { if (d && focus) setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }, [d, focus]);
   const laad = (fresh) => lees('lic.lijst', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
@@ -556,10 +560,24 @@ function Aanvragen() {
   useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Aanvragen ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
-  const open = d.requests.filter((x) => x.status !== 'afgerond');
-  const klaar = d.requests.filter((x) => x.status === 'afgerond');
+  const ql = q.trim().toLowerCase();
+  const past = (x) => (!soort || (soort === 'tel' ? isTel(x) : !isTel(x))) && (!ql || JSON.stringify([x.company, x.what, x.name, x.by, x.pickedBy, x.ticketNumber, x.product]).toLowerCase().includes(ql));
+  const alleOpen = d.requests.filter((x) => x.status !== 'afgerond');
+  const open = alleOpen.filter((x) => past(x) && (!toon || x.status === toon));
+  const klaar = d.requests.filter((x) => x.status === 'afgerond' && past(x) && !toon);
   return (
     <>
+      <KpiRij>
+        <Kpi icon={KeyRound} n={alleOpen.filter((x) => x.status === 'open').length} l="Te bestellen" s="nog niemand heeft hem opgepakt" k={alleOpen.some((x) => x.status === 'open') ? 'r' : 'g'} on={toon === 'open'} onClick={() => setToon(toon === 'open' ? '' : 'open')} />
+        <Kpi icon={Hand} n={alleOpen.filter((x) => x.status === 'opgepakt').length} l="Opgepakt" s="wordt besteld" k="o" on={toon === 'opgepakt'} onClick={() => setToon(toon === 'opgepakt' ? '' : 'opgepakt')} />
+        <Kpi icon={Phone} n={alleOpen.filter(isTel).length} l="Telefonie open" s="IPOne" k="b" on={soort === 'tel'} onClick={() => setSoort(soort === 'tel' ? '' : 'tel')} />
+        <Kpi icon={CheckCircle2} n={d.requests.filter((x) => x.status === 'afgerond').length} l="Afgerond" s="laatste 30 dagen" k="g" />
+      </KpiRij>
+      <div className="mt-balk" style={{ marginBottom: 10 }}>
+        <div className="mt-balk-t" />
+        <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Licenties en telefonie</option><option value="lic">Alleen licenties (Pax8)</option><option value="tel">Alleen telefonie (IPOne)</option></select>
+        <div className="mt-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant, licentie, aanvrager of ticket..." /></div>
+      </div>
       <div className="headrow" style={{ marginBottom: 8 }}>
         <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 (licenties) of het IPOne-portaal (telefonie) en rond af: het contract wordt aangepast. Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
           : 'Alle open licentie- en telefonieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket (knop Licentie of Telefonie).'}</div>

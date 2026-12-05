@@ -55,3 +55,8 @@ export function TegelKpi({ icon, label, n, kleur, sub, on, onClick }) {
 export function KpiRij({ children }) {
   return <div className="rk-kpis licht">{children}</div>;
 }
+
+// v2.113: tegels die direct onder de kopband van een Microsoft 365-scherm (h2 + p.sub) aansluiten, in dezelfde navy band
+export function KopTegels({ children }) {
+  return <div className="rk-kpis kop-tegels">{children}</div>;
+}

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Download, KeyRound, Users } from 'lucide-react';
+import { AlertTriangle, Download, Gift, KeyRound, PackageOpen, Users } from 'lucide-react';
 import { getSkus, getUsers } from '../store.jsx';
 import { Btn, Card, Chip, Loading, csv } from '../ui.jsx';
+import { Kpi, KopTegels } from '../Rijk.jsx';
 import { freeTxt } from './Gebruikers.jsx';
 
 export default function Licenties() {
   const [d, setD] = useState(null);
   const [sel, setSel] = useState(null);
+  const [toon, setToon] = useState('alle');
   useEffect(() => {
     Promise.all([getSkus(), getUsers()]).then(([skus, users]) => setD({ skus, users })).catch(() => setD({ skus: [], users: [] }));
   }, []);
@@ -33,20 +35,22 @@ export default function Licenties() {
     <>
       <h2>Licenties</h2>
       <p className="sub">Wat is ingekocht, wat is toegewezen en wat is nog vrij. Klik op een licentie om te zien wie hem heeft.</p>
-      <div className="row" style={{ marginBottom: 16 }}>
-        <Card className="" ><div className="hint" style={{ margin: 0 }}>Betaalde licentiesoorten</div><div style={{ fontSize: 26, fontWeight: 900, color: 'var(--navy)' }}>{betaald.length}</div></Card>
-        <Card><div className="hint" style={{ margin: 0 }}>Ongebruikte betaalde licenties</div><div style={{ fontSize: 26, fontWeight: 900, color: ongebruikt ? 'var(--or)' : 'var(--gr)' }}>{ongebruikt}</div></Card>
-        <Card><div className="hint" style={{ margin: 0 }}>Licenties met tekort</div><div style={{ fontSize: 26, fontWeight: 900, color: tekort.length ? 'var(--rd)' : 'var(--gr)' }}>{tekort.length}</div></Card>
-      </div>
+      <KopTegels>
+        <Kpi icon={KeyRound} n={betaald.length} l="Betaalde licentiesoorten" s={`${betaald.reduce((n, x) => n + (x.used || 0), 0)} toegewezen`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
+        <Kpi icon={PackageOpen} n={ongebruikt} l="Ongebruikt (betaald)" s="klik: alleen licenties met vrije plekken" k={ongebruikt ? 'o' : 'g'} on={toon === 'vrij'} onClick={() => setToon(toon === 'vrij' ? 'alle' : 'vrij')} />
+        <Kpi icon={AlertTriangle} n={tekort.length} l="Licenties met tekort" s="meer toegewezen dan ingekocht" k={tekort.length ? 'r' : 'g'} on={toon === 'tekort'} onClick={() => setToon(toon === 'tekort' ? 'alle' : 'tekort')} />
+        <Kpi icon={Gift} n={gratis.length} l="Gratis / proef" s="technische en proeflicenties" k="b" on={toon === 'gratis'} onClick={() => setToon(toon === 'gratis' ? 'alle' : 'gratis')} />
+      </KopTegels>
       <div className="cols2" style={{ gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)' }}>
         <Card title="Overzicht" icon={KeyRound}>
           <table>
             <thead><tr><th>Licentie</th><th>Ingekocht</th><th>Toegewezen</th><th>Nog vrij</th><th /></tr></thead>
             <tbody>
-              <tr className="sec"><td colSpan={5}>Betaalde licenties</td></tr>
-              {betaald.map(rij)}
-              {gratis.length > 0 && <tr className="sec"><td colSpan={5}>Gratis, proefversies en technische licenties</td></tr>}
-              {gratis.map(rij)}
+              {toon !== 'gratis' && <>
+                <tr className="sec"><td colSpan={5}>Betaalde licenties</td></tr>
+                {betaald.filter((x) => (toon === 'vrij' ? x.free > 0 : toon === 'tekort' ? x.free < 0 : true)).map(rij)}</>}
+              {(toon === 'alle' || toon === 'gratis') && gratis.length > 0 && <tr className="sec"><td colSpan={5}>Gratis, proefversies en technische licenties</td></tr>}
+              {(toon === 'alle' || toon === 'gratis') && gratis.map(rij)}
             </tbody>
           </table>
         </Card>

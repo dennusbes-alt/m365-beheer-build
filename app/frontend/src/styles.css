@@ -2866,3 +2866,26 @@ small.rood { color: #c0392b; font-weight: 700 }
 /* knoppen en keuzelijsten in de kopband */
 .rk-hero-act select { background: rgba(255, 255, 255, .95); border-color: transparent }
 .rk-hero-act .check, .rk-hero-act label { color: #fff }
+
+/* ================================================================ v2.113: nieuwe stijl in de hele app
+   Navy kopband met ring (zoals Bedrijven) voor vensters (ticket, bedrijf, projecttaak), Microsoft 365-schermen en losse kopjes. */
+.tv-kop { background: radial-gradient(circle at calc(100% - 90px) -40px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy) !important;
+  padding-bottom: 14px }
+.tv-kop .tv-titel { font-size: 22px }
+.tv-kop .btn:not(.tv-meekijk):not(.p) { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .25) }
+.tv-kop .btn:not(.tv-meekijk):not(.p):hover:not(:disabled) { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .5) }
+.tv-kop .btn.p:not(.tv-meekijk) { background: var(--cy); border-color: var(--cy); color: var(--navy) }
+.tv-kop .chip.g { background: rgba(46, 204, 113, .25); border-color: transparent; color: #c9f7dc }
+/* tegels in de kop van een venster (bijv. bedrijfsvenster) */
+.tv-kop > .rk-kpis { flex-basis: 100%; margin-top: 4px }
+/* Microsoft 365-schermen: titel + uitleg (+ tegels) als navy band */
+.page > h2:first-of-type { background: radial-gradient(circle at calc(100% - 70px) -30px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy) }
+.page > h2:first-of-type + p.sub { background: radial-gradient(circle at calc(100% - 70px) -83px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy);
+  color: rgba(255, 255, 255, .78); font-size: 13.5px }
+.page > h2:first-of-type:not(:has(+ p.sub)), .page > h2:first-of-type + p.sub { box-shadow: 0 8px 24px -14px rgba(0, 40, 80, .6) }
+.page > h2:first-of-type + p.sub:has(+ .kop-tegels) { margin-bottom: 0; border-radius: 0; box-shadow: none; padding-bottom: 4px }
+.page > .kop-tegels { margin: 0 0 16px; padding: 4px 22px 18px; background: var(--navy); border-radius: 0 0 16px 16px; box-shadow: 0 8px 24px -14px rgba(0, 40, 80, .6) }
+/* overige blauwe koppen: navy */
+.ct-kop, .con-kop, .ap-detail-kop.aan, .mt-hero { background: radial-gradient(circle at calc(100% - 70px) -30px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy) !important }
+/* kaartkoppen: icoon in de huisstijl van de tegels */
+.card > h3:first-child > svg:first-child, .modal > div > h3:first-of-type > svg:first-child { background: var(--acl); color: var(--hd) }

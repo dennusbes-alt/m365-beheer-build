@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { naarDatto } from '../koppelingen.js';
-import { Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound , ExternalLink } from 'lucide-react';
+import { CheckCircle2, XCircle, HelpCircle, Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound , ExternalLink } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
 import { doorgeven } from '../store.jsx';
+import { Kpi, KopTegels } from '../Rijk.jsx';
 
 const COMP = { compliant: ['Conform', 'g'], noncompliant: ['Niet conform', 'r'], ingraceperiod: ['Respijttermijn', 'o'], unknown: ['Onbekend', 'mu'], error: ['Fout', 'r'], configmanager: ['ConfigMgr', 'mu'] };
 const compChip = (c) => { const x = COMP[String(c || '').toLowerCase()] || [c || 'Onbekend', 'mu']; return <Chip k={x[1]}>{x[0]}</Chip>; };
@@ -37,6 +38,12 @@ export default function Apparaten() {
     <>
       <h2>Apparaten</h2>
       <p className="sub">Intune-apparaten beheren: gegevens, groepen, BitLocker-sleutel, synchroniseren, verwijderen en Autopilot.</p>
+      <KopTegels>
+        <Kpi icon={Laptop} n={devs.length} l="Alle apparaten" s={`${oss.length} besturingssysteem/-systemen`} k="c" on={!comp} onClick={() => setComp('')} />
+        <Kpi icon={CheckCircle2} n={devs.filter((x) => x.comp.toLowerCase() === 'compliant').length} l="Conform" s="voldoet aan het beleid" k="g" on={comp === 'compliant'} onClick={() => setComp(comp === 'compliant' ? '' : 'compliant')} />
+        <Kpi icon={XCircle} n={devs.filter((x) => x.comp.toLowerCase() === 'noncompliant').length} l="Niet conform" s="aandacht nodig" k={devs.some((x) => x.comp.toLowerCase() === 'noncompliant') ? 'r' : 'g'} on={comp === 'noncompliant'} onClick={() => setComp(comp === 'noncompliant' ? '' : 'noncompliant')} />
+        <Kpi icon={HelpCircle} n={devs.filter((x) => !['compliant', 'noncompliant'].includes(x.comp.toLowerCase())).length} l="Overig" s="onbekend, respijt of geen beleid" k="o" on={comp === 'other'} onClick={() => setComp(comp === 'other' ? '' : 'other')} />
+      </KopTegels>
       <BitlockerZoeken onOpen={(id) => setSel(id)} />
       <div className="cols">
         <div className="sticky">

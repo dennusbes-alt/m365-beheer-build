@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, RefreshCw, Trash2, UserPlus, UsersRound } from 'lucide-react';
+import { Layers, Mail, Mailbox, ShieldCheck, Plus, RefreshCw, Trash2, UserPlus, UsersRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getUsers, useApp } from '../store.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
 import { typeChip } from './Gebruikers.jsx';
+import { Kpi, KopTegels } from '../Rijk.jsx';
 
 
 export default function Groepen() {
@@ -47,6 +48,13 @@ export default function Groepen() {
     <>
       <h2>Groepen en postvakken</h2>
       <p className="sub">Microsoft 365-groepen, beveiligingsgroepen, distributielijsten en gedeelde postvakken beheren, aanmaken en verwijderen. Vink items aan om er meerdere tegelijk te verwijderen.</p>
+      <KopTegels>
+        <Kpi icon={Layers} n={gr.length} l="Alles" s={`${types.length} soorten`} k="c" on={!type} onClick={() => setType('')} />
+        {types.slice(0, 5).map((ty) => {
+          const I = /postvak/i.test(ty) ? Mailbox : /distributie/i.test(ty) ? Mail : /beveilig/i.test(ty) ? ShieldCheck : UsersRound;
+          return <Kpi key={ty} icon={I} n={gr.filter((x) => x.type === ty).length} l={ty} k={/postvak/i.test(ty) ? 'p' : /distributie/i.test(ty) ? 'o' : /beveilig/i.test(ty) ? 'g' : 'b'} on={type === ty} onClick={() => setType(type === ty ? '' : ty)} />;
+        })}
+      </KopTegels>
       {vink.length > 0 && (
         <div className="updbalk bulkbalk">
           <UsersRound size={18} style={{ flex: 'none' }} />
