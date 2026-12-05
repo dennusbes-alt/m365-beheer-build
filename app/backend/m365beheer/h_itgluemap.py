@@ -343,7 +343,8 @@ def doc_structuur_alle(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     if _JOB['bezig']:
         return dict(_JOB)
-    orgs = IG._INDEX.get('orgs') or [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in IG._alle('/organizations')]
+    from .h_docitglue import actieve_orgs
+    orgs = actieve_orgs() or [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in IG._alle('/organizations')]
     _JOB.update(bezig=True, klaar=0, totaal=len(orgs), fouten=[], gedaan=0, eind='')
 
     def een(o):
@@ -391,6 +392,15 @@ def auto_alle(c: Ctx) -> None:
         API['doc.structuur.alle'](c, {})
     except Exception as e:  # noqa: BLE001
         log.info('IT Glue-mappen automatisch starten: %s', e)
+
+    def daarna():   # na de mappen: bij elke klant de automatische documenten uit de app (Microsoft 365, werkplekken, back-up, contacten)
+        while _JOB['bezig']:
+            time.sleep(5)
+        try:
+            API['doc.auto.alle'](c, {'alle': True})
+        except Exception as e:  # noqa: BLE001
+            log.info('Automatische documenten dagelijks starten: %s', e)
+    threading.Thread(target=achtergrond_fn(daarna), daemon=True, name='doc-auto-dag').start()
 
 
 @api('doc.structuur.status')

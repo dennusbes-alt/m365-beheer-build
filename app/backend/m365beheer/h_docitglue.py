@@ -171,7 +171,7 @@ def doc_dossier(c: Ctx, b: dict) -> dict:
     if item and time.time() - item[0] < 600 and not b.get('fresh'):
         return item[1]
     ig = ophalen_org(o['id'])
-    docs = [d for d in IG._INDEX.get('docs') or [] if str(d.get('orgId')) == str(o['id']) or d.get('org') == o['name']]
+    docs = [d for d in IG._INDEX.get('docs') or [] if str(d.get('orgId')) == str(o['id']) or d.get('org') == o['name']]   # op id: ook bij andere schrijfwijze
     teksten = [f"{d['title']} {d.get('soort') or ''} {d['type']}".lower() for d in docs] + [t.lower() for t in ig['assetTypes']]
     bed = _bedrijf(o['name'])
 
@@ -357,42 +357,43 @@ def _tekst_contacten(lijst: list[dict]) -> str:
 
 
 def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
+    """HTML van het automatische document (v2.116.3: kopblok, tegels, tabellen; h_dochtml)."""
+    from . import h_dochtml as DH
     bed = _bedrijf(o['name'])
     if soort == 'm365':
-        return _tekst_m365(m365_feiten(c, bed['id'] if bed else None, o['name']))
+        return DH.m365(m365_feiten(c, bed['id'] if bed else None, o['name']), o['name'])
     if soort == 'werkplekken':
         devs = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
         if not devs:
             raise ApiFout('Geen apparaten gevonden in Datto RMM voor deze klant.')
-        return _tekst_werkplekken(devs)
+        return DH.werkplekken(devs, o['name'])
     if soort == 'backup':
         from .h_rmm import zelfde_naam
         r = API['bk.overzicht'](c, {})
         k = next((x for x in r.get('customers') or [] if zelfde_naam(o['name'], x['name'])), None)
         if not k:
             raise ApiFout('Geen back-up gevonden voor deze klant in het back-upoverzicht' + (' (wordt nog opgehaald, probeer het zo opnieuw)' if r.get('busy') else '') + '.')
-        return _tekst_backup(k['items'])
+        return DH.backup(k['items'], o['name'])
     if soort == 'contacten':
         if not bed:
             raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')
         lijst = API['at.contacten'](c, {'companyId': bed['id'], 'companyName': bed['name'], 'fresh': True}).get('contacts') or []
         if not lijst:
             raise ApiFout('Geen actieve contactpersonen in Autotask.')
-        return _tekst_contacten(lijst)
+        return DH.contacten(lijst, o['name'])
     raise ApiFout('Onbekende soort.')
 
 
 def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
     from . import h_itglue as IG
-    from .h_documentatie import _doc_type, _html
-    tekst = _opbouwen(c, o, soort)
+    from .h_documentatie import _doc_type
+    inhoud = _opbouwen(c, o, soort)
     nu = datetime.now().strftime('%d-%m-%Y %H:%M')
-    tekst = f"Automatisch bijgewerkt op {nu} uit de beheeromgeving. Handmatige aanvullingen horen in een eigen document; dit document wordt bij bijwerken overschreven.\n\n{tekst}"
     titel = f"{AUTO[soort]} - {o['name']}"
     # v2.116: als document in de vaste map van de klant (1. Microsoft 365-omgeving, ...); kent IT Glue geen mappen, dan zoals vroeger
     from . import h_itgluemap as MAP
     try:
-        r = MAP.bewaar(o['id'], soort, f'auto:{soort}', titel, _html(tekst))
+        r = MAP.bewaar(o['id'], soort, f'auto:{soort}', titel, inhoud)
         with _lock:
             d = GEDEELD.lees_json('doc-auto', 0)
             oud = (d.get(str(o['id'])) or {}).get(soort)
@@ -403,7 +404,7 @@ def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
         return {'kind': soort, 'title': titel, 'id': f"d{r['id']}", 'url': r['url'], 'folder': r['folder']}
     except MAP.MapNiet:
         pass
-    traits = {'titel': titel[:250], 'soort': f'Automatisch: {AUTO[soort]}', 'inhoud': _html(tekst), 'gekoppeld-aan': '', 'bijgewerkt': nu}
+    traits = {'titel': titel[:250], 'soort': f'Automatisch: {AUTO[soort]}', 'inhoud': inhoud, 'gekoppeld-aan': '', 'bijgewerkt': nu}
     with _lock:
         d = GEDEELD.lees_json('doc-auto', 0)
     bestaand = (d.get(str(o['id'])) or {}).get(soort)
@@ -455,17 +456,30 @@ def doc_auto(c: Ctx, b: dict) -> dict:
 _JOB: dict = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
 
 
+def actieve_orgs() -> list[dict]:
+    """Alle actieve IT Glue-organisaties (de klanten die Autotask doorsynchroniseert)."""
+    from . import h_itglue as IG
+    return [o for o in IG._INDEX.get('orgs') or [] if o.get('name') and not re.search(r'inactie?f|inactive', str(o.get('status') or ''), re.I)]
+
+
+# Geen gegevens in de app voor dit onderdeel = overslaan (geen fout): klant zonder GDAP, zonder Datto-site, zonder back-up of contactpersonen
+_GEEN_DATA = re.compile(r'^(geen |.* staat niet in microsoft 365|onbekende soort)', re.I)
+
+
 @api('doc.auto.alle')
 def doc_auto_alle(c: Ctx, b: dict) -> dict:
-    """Alle automatische documenten bijwerken bij de klanten die ze al hebben (achtergrond)."""
-    from . import h_itglue as IG
+    """Automatische documenten (Microsoft 365, werkplekken, back-up, contactpersonen) op de achtergrond bijwerken.
+    alle=True (ook dagelijks automatisch): bij elke actieve klant elk onderdeel waarvoor de app gegevens heeft; anders alleen wat er al is."""
     _zet_auth(c)
     if _JOB['bezig']:
         return dict(_JOB)
     d = GEDEELD.lees_json('doc-auto', 0)
-    orgs = {str(o['id']): o for o in IG._INDEX.get('orgs') or []}
-    werk = [(orgs[k], list(v)) for k, v in d.items() if k in orgs and v]
-    _JOB.update(bezig=True, klaar=0, totaal=len(werk), fouten=[], eind='')
+    if b.get('alle'):
+        werk = [(o, list(AUTO)) for o in actieve_orgs()]
+    else:
+        orgs = {str(o['id']): o for o in actieve_orgs()}
+        werk = [(orgs[k], list(v)) for k, v in d.items() if k in orgs and v]
+    _JOB.update(bezig=True, klaar=0, totaal=len(werk), fouten=[], eind='', gemaakt=0, overgeslagen=0)
 
     def run():
         try:
@@ -473,14 +487,21 @@ def doc_auto_alle(c: Ctx, b: dict) -> dict:
                 for s in soorten:
                     try:
                         maak_auto(c, o, s)
+                        _JOB['gemaakt'] += 1
+                    except ApiFout as e:
+                        if _GEEN_DATA.search(str(e)):
+                            _JOB['overgeslagen'] += 1
+                        else:
+                            _JOB['fouten'].append(f"{o['name']} - {AUTO.get(s, s)}: {str(e)[:120]}")
                     except Exception as e:  # noqa: BLE001
                         _JOB['fouten'].append(f"{o['name']} - {AUTO.get(s, s)}: {str(e)[:120]}")
                 _JOB['klaar'] += 1
         finally:
-            _JOB.update(bezig=False, eind=datetime.now().strftime('%H:%M'))
-            log.info('Automatische documenten: %d klanten bijgewerkt, %d fouten', _JOB['klaar'], len(_JOB['fouten']))
+            _JOB.update(bezig=False, eind=datetime.now().strftime('%H:%M'), fouten=_JOB['fouten'][:100])
+            log.info('Automatische documenten: %d klanten, %d documenten bijgewerkt, %d overgeslagen (geen gegevens), %d fouten',
+                     _JOB['klaar'], _JOB['gemaakt'], _JOB['overgeslagen'], len(_JOB['fouten']))
     threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-auto').start()
-    c.L(f'Automatische documenten bijwerken gestart voor {len(werk)} klant(en).')
+    c.L(f"Automatische documenten bijwerken gestart voor {len(werk)} klant(en){' (alle klanten)' if b.get('alle') else ''}.")
     return dict(_JOB)
 
 

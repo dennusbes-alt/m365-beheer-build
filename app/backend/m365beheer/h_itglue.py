@@ -162,7 +162,8 @@ def ophalen_index() -> dict:
                          'type': (t.get('attributes') or {}).get('name') or '', 'url': at.get('resource-url') or '',
                          'text': html.unescape(re.sub(r'<[^>]+>', ' ', _tekst(tr)))[:6000], 'updated': (at.get('updated-at') or '')[:10],
                          'soort': str(tr.get('soort') or '') if isinstance(tr.get('soort'), str) else ''})
-    orgs = [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in _alle('/organizations')]
+    orgs = [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or '', 'status': (o.get('attributes') or {}).get('organization-status-name') or ''}
+            for o in _alle('/organizations')]
 
     # IT Glue Documents (de meeste kennis staat daar): per organisatie alle niet-gearchiveerde documenten, ook in mappen.
     # De lijst geeft titel en (bij oudere documenten) de inhoud; nieuwere documenten bestaan uit secties: daarvan telt de titel.

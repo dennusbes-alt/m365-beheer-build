@@ -315,10 +315,14 @@ def doc_overzicht(c: Ctx, b: dict) -> dict:
     if IG._sleutel() is None:
         return {'configured': False}
     klaar = IG.index_achtergrond()
-    docs = IG._INDEX.get('docs') or []
+    idnaam = {str(o['id']): o['name'] for o in IG._INDEX.get('orgs') or [] if o.get('name')}
+    docs = [{**d, 'org': idnaam.get(str(d.get('orgId'))) or d['org']} for d in IG._INDEX.get('docs') or []]   # één naam per organisatie (op id)
     per_org: dict = {}
     for d in docs:
         per_org[d['org'] or 'Algemeen'] = per_org.get(d['org'] or 'Algemeen', 0) + 1
+    for o in IG._INDEX.get('orgs') or []:   # v2.116.3: alle klanten uit IT Glue (via Autotask gesynchroniseerd), ook zonder documenten
+        if o.get('name') and not re.search(r'inactie?f|inactive', str(o.get('status') or ''), re.I):
+            per_org.setdefault(o['name'], 0)
     q = str(b.get('q') or '').strip().lower()
     org = str(b.get('org') or '')
     soorten: dict = {}

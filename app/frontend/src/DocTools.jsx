@@ -240,8 +240,8 @@ export function AutoAlle() {
   useEffect(() => { if (s?.bezig) { const t = setTimeout(laad, 3000); return () => clearTimeout(t); } return undefined; }, [s]);
   if (!s || !s.orgs) return null;
   return (
-    <div className="dt-auto"><Gauge size={15} /> Automatische documenten bij {s.orgs} klant(en){s.bezig ? ` · bijwerken ${s.klaar}/${s.totaal}...` : s.eind ? ` · bijgewerkt om ${s.eind}${s.fouten.length ? `, ${s.fouten.length} niet gelukt` : ''}` : ''}
-      {!s.bezig && <Btn s icon={Wand2} onClick={async () => { const r = await act('doc.auto.alle', {}, { msg: 'Starten...' }); if (r) setS({ ...s, ...r }); }}>Alles bijwerken</Btn>}
+    <div className="dt-auto"><Gauge size={15} /> Automatische documenten uit de app bij {s.orgs} klant(en) · elke dag automatisch bij alle klanten{s.bezig ? ` · nu bezig: klant ${s.klaar} van ${s.totaal}...` : s.eind ? ` · bijgewerkt om ${s.eind}${s.gemaakt != null ? ` (${s.gemaakt} documenten${s.overgeslagen ? `, ${s.overgeslagen} overgeslagen zonder gegevens` : ''})` : ''}${s.fouten.length ? `, ${s.fouten.length} niet gelukt` : ''}` : ''}
+      {!s.bezig && <Btn s icon={Wand2} title="Bij elke klant in IT Glue de documenten Microsoft 365, werkplekken, back-up en contactpersonen opbouwen uit de app (op de achtergrond)" onClick={async () => { const r = await act('doc.auto.alle', { alle: true }, { msg: 'Starten...' }); if (r) setS({ ...s, ...r }); }}>Nu bij alle klanten bijwerken</Btn>}
       {s.fouten?.length > 0 && !s.bezig && <span className="hint" style={{ margin: 0 }} title={s.fouten.join('\n')}>(fouten: wijs aan)</span>}
     </div>);
 }
