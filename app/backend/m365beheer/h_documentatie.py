@@ -9,6 +9,10 @@
 - Automatisch: na een afgeronde taak, een nieuwe notitie, een statuswijziging of een nieuw project wordt de documentatie van dat
   project ingepland (5 minuten na de laatste wijziging, zodat meerdere wijzigingen samen één keer gaan). Bijwerken = dezelfde
   IT Glue-items bijwerken (gedeeld 'project-docs': projectId -> {soort: assetId}). Alles gelogd.
+- v2.111: NIS2- en NEN 7510-projecten (h_projectwerk) krijgen hun eigen set documenten (bijv. Gap-analyse, Auditor-map,
+  Bewijsdossier) en bij elk project met verzamelde informatie of metingen ook 'Verzamelde informatie en metingen': zonder AI
+  opgebouwd uit de antwoorden en metingen zelf (betrouwbare bron; de AI-documenten verwijzen ernaar). Open (verplichte) punten
+  gaan mee naar de AI en komen als 'nog aan te vullen' in de documenten.
 NIET getest met een echte IT Glue (aanmaken van het eigen type, PATCH/DELETE van flexible assets).
 """
 from __future__ import annotations
@@ -142,6 +146,7 @@ def _project_gegevens(at, pid: int) -> dict:
         if (x.get('summaryNotes') or '').strip():
             per_taak.setdefault(x['taskID'], []).append(f"{str(x.get('dateWorked'))[:10]}: {x['summaryNotes'].strip()[:400]}")
     fasenaam = {f['id']: f.get('title') or '' for f in fasen}
+    from .h_projectwerk import markeringen
     kans = ''
     if p.get('opportunityID'):
         try:
@@ -151,7 +156,8 @@ def _project_gegevens(at, pid: int) -> dict:
     return {'id': p['id'], 'naam': p.get('projectName') or '', 'nummer': p.get('projectNumber') or '', 'klant': klant, 'omschrijving': p.get('description') or '',
             'sales': kans, 'start': str(p.get('startDateTime') or '')[:10], 'eind': str(p.get('endDateTime') or '')[:10],
             'fasen': [{'titel': f.get('title') or '', 'omschrijving': f.get('description') or ''} for f in fasen],
-            'taken': [{'titel': t.get('title') or '', 'omschrijving': (t.get('description') or '')[:1500], 'status': st.get(str(t.get('status')), ''),
+            'taken': [{'titel': t.get('title') or '', 'omschrijving': markeringen(t.get('description') or '')[0][:1500],
+                       'marks': markeringen(t.get('description') or '')[1], 'status': st.get(str(t.get('status')), ''),
                        'fase': fasenaam.get(t.get('phaseID'), ''), 'wie': mensen.get(t.get('assignedResourceID'), ''), 'gereed': str(t.get('completedDateTime') or '')[:10],
                        'werk': per_taak.get(t['id'], [])[-8:]} for t in taken],
             'notities': [f"{str(n.get('createDateTime'))[:10]} {n.get('title') or ''}: {(n.get('description') or '')[:800]}" for n in notities][-40:]}
@@ -181,24 +187,52 @@ def _verslag_zonder_ai(g: dict) -> str:
     return '\n'.join(regels)
 
 
+def _schema_voor(docset: list[tuple]) -> dict:
+    return {'type': 'object', 'additionalProperties': False, 'required': [k for k, _, _ in docset],
+            'properties': {k: {'type': 'string', 'description': f'{titel}: {wat} Koppen met #, opsommingen met -.'} for k, titel, wat in docset}}
+
+
 def bouw(at, pid: int, door: str = 'automatisch') -> dict:
     """Projectdocumentatie van één project opbouwen/bijwerken in IT Glue."""
     from . import h_advies as AD
     from . import h_itglue as IG
+    from .h_projectwerk import DOCSETS, voor_doc
     g = _project_gegevens(at, pid)
     org = IG._organisatie(g['klant']) if g['klant'] else None
     if not org:
         raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{g['klant']}' (naam moet gelijk zijn aan die in Autotask).")
+    try:
+        werk = voor_doc(pid, g['naam'], g['klant'], g['taken'])
+    except Exception as e:  # noqa: BLE001 - zonder verzamelde informatie gewoon de standaarddocumentatie
+        log.info('Projectwerk %s niet gelezen: %s', pid, e)
+        werk = {'kind': None, 'verzameld': {}, 'open': [], 'metingen': [], 'feiten': ''}
+    for x in g['taken']:
+        x.pop('marks', None)
+    if werk['verzameld'] or werk['metingen']:
+        g['soortProject'] = werk.get('kindName') or ''
+        g['verzameldeInformatie'] = werk['verzameld']
+        g['metingen'] = werk['metingen']
+        g['nogAanTeVullen'] = werk['open']
+    docset = DOCSETS.get(werk['kind'] or '')
     teksten = {}
     if AD.beschikbaar():
-        prompt = (f"Projectgegevens uit Autotask (JSON):\n{AD.schoon(json.dumps(g, ensure_ascii=False), 24000)}\n\n"
+        prompt = (f"Projectgegevens uit Autotask en de app (JSON):\n{AD.schoon(json.dumps(g, ensure_ascii=False), 48000 if docset else 24000)}\n\n"
                   'Schrijf de projectdocumentatie voor IT Glue in het Nederlands, zakelijk en concreet. Gebruik ALLEEN deze gegevens; '
-                  'wat ontbreekt markeer je als "nog aan te vullen" in plaats van te verzinnen. Geen wachtwoorden of persoonlijke gegevens.')
-        a = AD._vraag(prompt, DOC_SCHEMA, 'medium', 16000)
-        teksten = {'Functioneel ontwerp': a['functioneelOntwerp'], 'Technisch ontwerp': a['technischOntwerp'],
-                   'Beheerdocumentatie': a['beheerdocumentatie'], 'Projectverslag': a['projectverslag']}
+                  'wat ontbreekt markeer je als "nog aan te vullen" in plaats van te verzinnen. Geen wachtwoorden of persoonlijke gegevens. '
+                  + ('De verzamelde informatie en de metingen zijn de belangrijkste bron; noem bij een maatregel de normverwijzing als die er is. '
+                     'De punten onder "nogAanTeVullen" komen als open punt terug. Verwijs voor de letterlijke antwoorden en meetresultaten naar het document '
+                     '"Verzamelde informatie en metingen".' if docset else ''))
+        if docset:
+            a = AD._vraag(prompt, _schema_voor(docset), 'medium', 32000)
+            teksten = {titel: a[k] for k, titel, _ in docset}
+        else:
+            a = AD._vraag(prompt, DOC_SCHEMA, 'medium', 16000)
+            teksten = {'Functioneel ontwerp': a['functioneelOntwerp'], 'Technisch ontwerp': a['technischOntwerp'],
+                       'Beheerdocumentatie': a['beheerdocumentatie'], 'Projectverslag': a['projectverslag']}
     else:
         teksten = {'Projectverslag': _verslag_zonder_ai(g)}
+    if werk.get('feiten'):   # altijd, ook met AI: de letterlijke antwoorden en metingen (betrouwbare bron voor de auditor)
+        teksten['Verzamelde informatie en metingen'] = werk['feiten']
     stand = _docs_stand()
     eigen = stand.get(str(pid)) or {}
     uit = []
@@ -213,7 +247,7 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
         if IG._INDEX['t']:
             IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1   # index op de achtergrond verversen
     log.info('Projectdocumentatie %s (%s): %s bijgewerkt in IT Glue (%s)', g['naam'], g['klant'], ', '.join(teksten), door)
-    return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': len(teksten) > 1}
+    return {'project': g['naam'], 'company': g['klant'], 'docs': uit, 'ai': AD.beschikbaar() and len(teksten) > 1}
 
 
 def plan(pid: int, reden: str) -> None:

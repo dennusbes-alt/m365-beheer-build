@@ -135,7 +135,9 @@ def pr_project(c: Ctx, b: dict) -> dict:
     bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {p.get('companyID')}, ['id', 'companyName'])}
     ts = _lab(at, 'Tasks', 'status')
     nu = datetime.now(timezone.utc)
-    taken_uit = [{'id': t['id'], 'title': t.get('title') or '', 'description': (t.get('description') or '').strip()[:2000], 'status': ts.get(str(t.get('status')), ''),
+    from .h_projectwerk import markeringen
+    taken_uit = [{'id': t['id'], 'title': t.get('title') or '', 'description': markeringen(t.get('description') or '')[0][:2000],
+                  'marks': markeringen(t.get('description') or '')[1], 'status': ts.get(str(t.get('status')), ''),
                   'statusId': t.get('status'), 'done': t.get('status') == KLAAR, 'phaseId': t.get('phaseID'), 'assigned': namen.get(t.get('assignedResourceID'), ''),
                   'assignedId': t.get('assignedResourceID'), 'estimated': float(t.get('estimatedHours') or 0), 'worked': round(uren.get(t['id'], 0), 2),
                   'start': str(t.get('startDateTime') or '')[:10], 'end': str(t.get('endDateTime') or '')[:10],
@@ -487,6 +489,7 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     if b.get('templateId'):
         from .h_projecttemplates import template_id
         fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
+        _soort_vastleggen(at, b['templateId'], int(pid))
     _CACHE.pop('ov', None)
     from . import h_sales
     h_sales.vergeet()
@@ -571,6 +574,16 @@ def vergeet() -> None:
     _CACHE.clear()
 
 
+def _soort_vastleggen(at, template, pid: int) -> None:
+    """NIS2- of NEN 7510-project: de soort vastleggen, zodat het project de juiste lijsten, meting en documenten krijgt."""
+    try:
+        from .h_projecttemplates import soort_van_template
+        from .h_projectwerk import zet_soort
+        zet_soort(pid, soort_van_template(at, template))
+    except Exception as e:  # noqa: BLE001 - de soort is ook af te leiden uit naam en taken
+        log.info('Projectsoort %s: %s', pid, e)
+
+
 
 # ---------------------------------------------------------------- nieuw project, afsluiten, fasen, verwijderen
 def _status_label(at, patroon: str):
@@ -611,6 +624,7 @@ def pr_nieuw(c: Ctx, b: dict) -> dict:
     if b.get('templateId'):
         from .h_projecttemplates import template_id
         fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
+        _soort_vastleggen(at, b['templateId'], int(pid))
     _CACHE.pop('ov', None)
     c.L(f"Project '{naam}' aangemaakt" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
     try:

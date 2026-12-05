@@ -10,6 +10,7 @@ import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
+import { TaakActies, useWerk, WerkPaneel } from './ProjectWerk.jsx';
 
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
@@ -31,8 +32,8 @@ function Templates({ terug, onOpen }) {
   const eigen = d.templates.filter((x) => !std.some((s) => s.t === x));
   const ontbreekt = std.filter((s) => !s.t || s.t.std);
   const klaarzetten = async (keys) => {
-    const r = await act('pr.template.standaard', keys ? { keys } : {}, { msg: 'Onboardingtemplates aanmaken in Autotask (fasen en taken)...' });
-    if (r) { toast(r.errors.length ? `${r.created} aangemaakt; niet alles gelukt: ${r.errors.join('; ')}` : `${r.created} onboardingtemplate(s) staan klaar.`, r.errors.length ? 'e' : 'g'); laad(); }
+    const r = await act('pr.template.standaard', keys ? { keys } : {}, { msg: 'Standaardtemplates aanmaken in Autotask (fasen en taken)...' });
+    if (r) { toast(r.errors.length ? `${r.created} aangemaakt; niet alles gelukt: ${r.errors.join('; ')}` : `${r.created} standaardtemplate(s) staan klaar.`, r.errors.length ? 'e' : 'g'); laad(); }
   };
   const nieuw = async (van = '', naam = '') => {
     const r = await openModal((close) => <TemplateVenster templates={d.templates} van={van} naam={naam} close={close} />, { wide: true });
@@ -48,17 +49,19 @@ function Templates({ terug, onOpen }) {
       <div className="headrow" style={{ margin: '10px 0', flexWrap: 'wrap', gap: 8 }}>
         <div className="m"><h2 style={{ margin: 0 }}>Projecttemplates</h2><div className="hint" style={{ margin: 0 }}>Vaste fasen en taken voor projecten, opgeslagen als templateproject in Autotask. Een project maken van een template kopieert alles met de juiste datums.</div></div>
         {d.canEdit && <div className="btns"><Btn s v="p" icon={Plus} onClick={() => nieuw()}>Nieuw template</Btn>
-          {ontbreekt.length > 0 && <Btn s icon={FolderPlus} onClick={() => klaarzetten()}>Onboardingtemplates klaarzetten ({ontbreekt.length})</Btn>}</div>}
+          {ontbreekt.length > 0 && <Btn s icon={FolderPlus} onClick={() => klaarzetten()}>Standaardtemplates klaarzetten ({ontbreekt.length})</Btn>}</div>}
       </div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <h3 style={{ margin: '14px 0 0' }}>Onboarding per pakket</h3>
-      <div className="tp-raster">{std.map((s) => (
+      {[['compliance', 'Compliance (NIS2, NEN 7510)', 'Begeleide projecten: per taak een knop naar het onderdeel van de app, lijsten om informatie te verzamelen, een meting in Microsoft 365 als bewijs en complete documentatie in IT Glue.'],
+        ['onboarding', 'Onboarding per pakket', '']].map(([g, kop, uitleg]) => <div key={g}>
+      <h3 style={{ margin: '14px 0 0' }}>{kop}</h3>{uitleg && <div className="hint" style={{ margin: 0 }}>{uitleg}</div>}
+      <div className="tp-raster">{std.filter((s) => (s.group || 'onboarding') === g).map((s) => (
         <div key={s.key} className="tp-kaart"><b>{s.name}</b>
-          <div className="hint" style={{ margin: 0 }}>{{ none: 'Alles van Basis: beheer en monitoring, updates, antivirus en EDR, back-up, MFA en documentatie.', extra: 'Alles van Basis, plus Intune, voorwaardelijke toegang, DMARC, SaaS Alerts, awareness en vulnerability scan.', extraPlus: 'Alles van Extra Veilig, plus UniFi-firewall, Managed SOC, password manager en pentest.' }[s.key]}</div>
+          <div className="hint" style={{ margin: 0 }}>{s.about}</div>
           <div className="sdq-meta"><span>{s.phases} fasen</span><span>{s.tasks} taken</span><span>{nl(s.hours, 1)} uur</span>{s.t && !s.t.std ? <Chip k="g">in Autotask</Chip> : <Chip k="o">nog niet aangemaakt</Chip>}</div>
           <div className="btns">{s.t && !s.t.std ? <><Btn s v="p" onClick={() => gebruik(s.t)}>Project maken</Btn><Btn s onClick={() => onOpen(s.t.id)}>Openen en aanpassen</Btn></>
             : d.canEdit && <Btn s v="p" onClick={() => klaarzetten([s.key])}>Klaarzetten in Autotask</Btn>}</div>
-        </div>))}</div>
+        </div>))}</div></div>)}
       <h3 style={{ margin: 0 }}>Eigen templates ({eigen.length})</h3>
       <div className="tp-raster">{eigen.map((t) => (
         <div key={t.id} className="tp-kaart"><b>{t.name}</b><div className="hint" style={{ margin: 0 }}>{t.description}</div>
@@ -144,6 +147,7 @@ function Project({ id, terug, template = false }) {
   const [me, setMe] = useState(null);
   const laad = () => lees('pr.project', { id }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); api('pr.overzicht', {}, { quiet: true }).then((x) => setMe(x.me)).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [w, laadWerk] = useWerk(d && !d.error && !template ? d.project : null, d?.tasks);
   if (!d) return <div className="klanten breed"><Loading text="Project ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Btn s icon={ArrowLeft} onClick={terug}>Terug</Btn><Msg kind="warn">{d.error}</Msg></div>;
   const p = d.project;
@@ -180,6 +184,7 @@ function Project({ id, terug, template = false }) {
     .map(([f, l]) => [f, l.filter((t) => (toon === 'open' ? !t.done : toon === 'mijn' ? t.assignedId === me && !t.done : true))]).filter(([f, l]) => l.length || (f && toon === 'alle'));
   const uren = d.tasks.reduce((s, t) => s + t.worked, 0), gepland = d.tasks.reduce((s, t) => s + t.estimated, 0);
   const laat = d.tasks.filter((t) => t.late && !t.done).length;
+  const ctx = { project: { id: p.id, name: p.name, company: p.company, companyId: p.companyId } };
 
   return (
     <div className="klanten breed prd">
@@ -213,6 +218,7 @@ function Project({ id, terug, template = false }) {
         <div className="qd-tegel prd-tegel"><Layers size={18} /><span className="l">Fasen</span><span className="n">{d.phases.length}</span><span className="s">eind {datum(p.end)}</span></div>
         <div className={'qd-tegel prd-tegel' + (laat ? ' rood' : '')}><AlertTriangle size={18} /><span className="l">Te laat</span><span className="n">{laat}</span><span className="s">{laat ? 'taken over de einddatum' : 'alles op schema'}</span></div>
       </div>
+      {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} />}
       {!template && <ProjectDocumentatie projectId={p.id} />}
       {p.description && <div className="pr-omschrijving prd-omschrijving">{p.description}</div>}
       <div className="btns prd-filter" style={{ margin: '10px 0' }}>
@@ -235,6 +241,7 @@ function Project({ id, terug, template = false }) {
                   {t.end && <span>tot {datum(t.end)}</span>}{t.late && <Chip k="r">te laat</Chip>}
                 </div>
                 {t.description && <div className="sdq-tekst">{t.description.slice(0, 300)}</div>}
+                {!template && <TaakActies w={w} t={t} ctx={ctx} laad={laadWerk} />}
               </div>
               <div className="btns sdq-acties">
                 {me && t.assignedId !== me && !t.done && <Btn s icon={Hand} onClick={() => wijzig(t, { assignedId: me, status: bezig }, 'Opgepakt')}>Oppakken</Btn>}

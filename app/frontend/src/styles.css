@@ -2732,3 +2732,48 @@ small.rood { color: #c0392b; font-weight: 700 }
 .rti-titel { flex: 1; min-width: 180px; }
 .rti-knoppen { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 
+
+/* v2.111 projectwerk: begeleiding in projecten (ProjectWerk.jsx) */
+.pwk { background: var(--card, #fff); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 14px; margin: 10px 0; display: flex; flex-direction: column; gap: 10px }
+.pw-kop { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap }
+.pw-leeg { display: flex; gap: 8px; align-items: center; margin: 8px 0; color: var(--mu); font-size: 13px }
+.pw-meting { display: flex; gap: 12px; align-items: center; background: var(--acl); border-radius: 10px; padding: 9px 12px; flex-wrap: wrap; color: var(--navy) }
+.pw-meting-t { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 2px }
+.pw-meting-t .chip { align-self: flex-start }
+.pw-checks { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow: auto; border: 1px solid var(--bd); border-radius: 10px; padding: 8px }
+.pw-check { display: grid; grid-template-columns: 100px 1fr; gap: 2px 8px; font-size: 12.5px; padding: 4px 0; border-bottom: 1px solid var(--bd) }
+.pw-check .hint, .pw-check-t { grid-column: 2 }
+.pw-check-t { color: var(--mu) }
+.pw-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px }
+.pw-kaart { text-align: left; background: var(--card, #fff); border: 1px solid var(--bd); border-left: 4px solid var(--or); border-radius: 10px; padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 5px; font: inherit; color: inherit }
+.pw-kaart:hover { border-color: var(--cy) }
+.pw-kaart.af { border-left-color: var(--gr) }
+.pw-kaart-t { font-weight: 700; font-size: 13px; display: flex; gap: 6px; align-items: center }
+.pw-balk { height: 6px; background: var(--bd); border-radius: 3px; overflow: hidden; display: block }
+.pw-balk i { display: block; height: 100%; background: var(--cy) }
+.pw-kaart.af .pw-balk i { background: var(--gr) }
+.pw-docs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--mu) }
+.pw-acties { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px }
+.pw-acties button { display: inline-flex; gap: 4px; align-items: center; border-radius: 999px; padding: 3px 9px; font-size: 12px; cursor: pointer; border: 1px solid var(--bd2); background: var(--card, #fff); color: var(--tx); font-family: inherit }
+.pw-acties.groot button { font-size: 13px; padding: 6px 12px }
+.pw-acties .pw-link { background: var(--hd); border-color: var(--hd); color: #fff }
+.pw-acties .pw-link:hover { background: var(--navy) }
+.pw-acties .pw-lijst { border-color: var(--or); color: var(--tx) }
+.pw-acties .pw-lijst.af { border-color: var(--gr); background: var(--grl) }
+.pw-acties .pw-meet { border-color: var(--pu, #6b4fbb); color: var(--pu, #6b4fbb) }
+.pw-taakblok { border: 1px solid var(--cy); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: var(--acl) }
+.pw-velden { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; max-height: 62vh; overflow: auto; padding-right: 6px }
+.pw-veld.breed { grid-column: 1 / -1 }
+.pw-jn { display: flex; gap: 4px; align-items: center; flex-wrap: wrap }
+.pw-jn input { flex: 1; min-width: 160px }
+.pw-jn-k { border: 1px solid var(--bd2); background: var(--card, #fff); border-radius: 6px; padding: 4px 9px; font-size: 12.5px; cursor: pointer; font-family: inherit; color: var(--tx) }
+.pw-jn-k.on.ja { background: var(--gr); border-color: var(--gr); color: #fff }
+.pw-jn-k.on.deels { background: var(--or); border-color: var(--or); color: #fff }
+.pw-jn-k.on.nee { background: var(--rd); border-color: var(--rd); color: #fff }
+.pw-jn-k.on.nvt { background: var(--mu); border-color: var(--mu); color: #fff }
+.pw-tabel-wrap { overflow-x: auto }
+.pw-tabel { border-collapse: collapse; width: 100%; font-size: 12.5px }
+.pw-tabel th { text-align: left; font-weight: 700; padding: 3px 4px; border-bottom: 1px solid var(--bd) }
+.pw-tabel td { padding: 2px 3px }
+.pw-tabel td input { width: 100%; min-width: 90px; padding: 3px 6px }
+@media (max-width: 760px) { .pw-velden { grid-template-columns: 1fr } }

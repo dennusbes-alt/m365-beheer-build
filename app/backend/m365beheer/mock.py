@@ -3184,7 +3184,8 @@ def _tpl_lijst(c, b):
     std = [next((t for t in _TPL if t['name'] == n), {'id': f'std:{k}', 'name': n, 'std': True, 'description': ''}) for k, n in _HPT.NAMEN.items()]
     return {'templates': std + [t for t in _TPL if t not in std], 'canEdit': True,
             'standard': [{'key': k, 'name': n, 'phases': len(_HPT.inhoud(k)), 'tasks': sum(len(f['tasks']) for f in _HPT.inhoud(k)),
-                          'hours': sum(t['hours'] for f in _HPT.inhoud(k) for t in f['tasks'])} for k, n in _HPT.NAMEN.items()]}
+                          'hours': sum(t['hours'] for f in _HPT.inhoud(k) for t in f['tasks']), 'about': _HPT.OVER.get(k, ''),
+                          'group': 'compliance' if k in _HPT.COMPLIANCE else 'onboarding'} for k, n in _HPT.NAMEN.items()]}
 
 
 API['pr.template.lijst'] = _tpl_lijst
@@ -4498,3 +4499,78 @@ _NEP_AT.query = _query_rti
 from .h_licenties import opzegbaar as _opzegbaar, termijn_van as _termijn_van  # noqa: E402
 API['lic.klant'] = (lambda f: lambda c, b: (lambda r: {**r, 'licenses': [{**x, 'termGuess': _termijn_van(x['term'], x['end']), 'until': _opzegbaar(x['term'], x['end'])}
                                                                          for x in r['licenses']]})(f(c, b)))(API['lic.klant'])
+
+
+# ---------- v2.111: projectwerk (koppelingen per taak, informatie verzamelen, metingen) ----------
+from . import h_projectwerk as _HPW  # noqa: E402
+
+
+def _tpl_maak2(c, naam, niveau=None):
+    r = _pr_nieuw(c, {'name': naam, 'companyId': 0, 'start': '2026-12-01', 'end': '2027-01-31'})
+    fasen = _HPT.inhoud(niveau) if niveau else []
+    for i, f in enumerate(fasen):
+        fid = 1000 + r['id'] * 20 + i
+        _PR_FASEN.append({'id': fid, 'p': r['id'], 'title': f['title'], 'end': '2026-12-20'})
+        for t in f['tasks']:
+            _PR_TAKEN.append({'id': 50000 + len(_PR_TAKEN), 'p': r['id'], 'title': t['title'], 'phaseId': fid, 'statusId': 1, 'assignedId': None,
+                              'estimated': t['hours'], 'worked': 0, 'end': '2026-12-20', 'description': t['description']})
+    _TPL.append({'id': r['id'], 'name': naam, 'description': ''})
+    return {'id': r['id'], 'name': naam, 'phases': len(fasen), 'tasks': sum(len(f['tasks']) for f in fasen), 'errors': []}
+
+
+def _tpl_std2(c, b):
+    l = [_tpl_maak2(c, _HPT.NAMEN[k], k) for k in (b.get('keys') or list(_HPT.NAMEN)) if not any(t['name'] == _HPT.NAMEN[k] for t in _TPL)]
+    return {'results': l, 'created': len(l), 'errors': []}
+
+
+def _pr_nieuw2(c, b):
+    tpl = b.get('templateId')
+    r = _pr_nieuw(c, b)
+    if not tpl:
+        return r
+    s = str(tpl)
+    if s.startswith('std:'):
+        bron = next((t for t in _TPL if t['name'] == _HPT.NAMEN[s[4:]]), None) or _tpl_maak2(c, _HPT.NAMEN[s[4:]], s[4:])
+        bron_id = bron['id']
+    else:
+        bron_id = int(s)
+    kaart = {}
+    for f in [f for f in _PR_FASEN if f['p'] == bron_id]:
+        kaart[f['id']] = 3000 + r['id'] * 40 + len(kaart)
+        _PR_FASEN.append({**f, 'id': kaart[f['id']], 'p': r['id']})
+    n = 0
+    for t in [t for t in _PR_TAKEN if t['p'] == bron_id]:
+        _PR_TAKEN.append({**t, 'id': 60000 + len(_PR_TAKEN), 'p': r['id'], 'phaseId': kaart.get(t['phaseId']), 'statusId': 1})
+        n += 1
+    soort = s[4:] if s.startswith('std:') and s[4:] in _HPT.COMPLIANCE else next((k for k, v in _HPT.COMPLIANCE.items()
+                                                                                  if any(t['id'] == bron_id and t['name'] == v[0] for t in _TPL)), None)
+    _HPW.zet_soort(r['id'], soort)
+    return {**r, 'phases': len(kaart), 'tasks': n}
+
+
+_pr_project0 = API['pr.project']
+
+
+def _pr_project2(c, b):
+    r = _pr_project0(c, b)
+    ruw = {x['id']: x.get('description') or '' for x in _PR_TAKEN}
+    for t in r['tasks']:
+        oms, marks = _HPW.markeringen(ruw.get(t['id'], ''))
+        t['description'], t['marks'] = oms, marks
+    return r
+
+
+def _pr_meet(c, profiel, company_id, bedrijf):
+    time.sleep(0.8)
+    cx = _rd_ctx(c)
+    return _HR._rapport(cx, profiel), _rd_feiten(c), bedrijf or 'Testklant'
+
+
+_HPW._meet = _pr_meet
+API['pr.template.standaard'] = _tpl_std2
+API['pr.template.nieuw'] = lambda c, b: _tpl_maak2(c, b['name'], str(b.get('van'))[4:] if str(b.get('van')).startswith('std:') else None)
+API['pr.nieuw'] = _pr_nieuw2
+API['pr.project'] = _pr_project2
+API['doc.project'] = lambda c, b: (time.sleep(1), {'project': _PR[int(b['projectId'])]['name'], 'company': _PR[int(b['projectId'])]['company'],
+                                                   'docs': [{'soort': d, 'url': ''} for d in _HPW.pr_werk(c, {'projectId': b['projectId'], 'name': _PR[int(b['projectId'])]['name'],
+                                                                                                               'tasks': []})['docs']], 'ai': False})[1]
