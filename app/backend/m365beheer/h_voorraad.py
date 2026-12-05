@@ -121,7 +121,7 @@ def producten(at, vers: bool = False) -> list[dict]:
 def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
-                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost')}
+                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs')}
 
 
 @api('vr.overzicht')

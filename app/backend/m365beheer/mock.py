@@ -2368,6 +2368,8 @@ def _v_req_inv(methode, pad, body=None):
 
 _NEP_AT.req = _v_req_inv
 
+from datetime import datetime as _dt, timedelta as _td  # noqa: E402
+
 # Voorraad en bestellijst om mee te beginnen (gedeelde opslag van de testmodus)
 _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps({
     'stock': {'801': 3, '802': 5, '803': 0, '804': 2, '805': 0},
@@ -2375,7 +2377,35 @@ _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps({
                 'note': 'Scherm gebarsten, leerling-Chromebook', 'productId': 805, 'ticketId': 4, 'ticketNumber': 'T20261127.0004',
                 'ticketTitle': 'Printer op de werkplaats drukt niet meer af', 'company': 'Installatiebedrijf Bos', 'status': 'open'},
                {'id': 'o2', 'at': '2026-11-28T09:02', 'by': 'Tweede Lijn A', 'brand': '', 'name': 'USB-C naar HDMI-adapter', 'qty': 2, 'note': '',
-                'productId': None, 'ticketId': None, 'status': 'open'}]}))
+                'productId': None, 'ticketId': None, 'status': 'open'},
+               {'id': 'o3', 'at': '2026-12-01T10:15', 'by': 'Servicedesk Medewerker', 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 3, 'note': '', 'productId': 802,
+                'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-01T11:00', 'orderedBy': 'Sales Medewerker', 'supplier': 'Voorbeeld Distributie',
+                'supplierRef': 'SO-448812', 'delivery': {'carrier': 'PostNL', 'code': '3SABCD1234567', 'url': 'https://jouw.postnl.nl/track-and-trace/3SABCD1234567',
+                                                         'status': 'onderweg', 'date': (_dt.now() + _td(days=1)).strftime('%Y-%m-%d'), 'window': '10:00-12:30',
+                                                         'important': 'Handtekening nodig bij bezorging.', 'products': [], 'at': '2026-12-02T08:00'}}]}))
+
+# Pakbonnen en verzendberichten (v2.116.15): een te controleren factuur, een verzendbericht en een verwerkte pakbon
+_HBK.GEDEELD.schrijf_raw('pakbonnen', __import__('json').dumps({'seen': [], 'docs': [
+    {'id': 'pb1', 'source': 'mail', 'from': 'facturen@voorbeeld-distributie.nl', 'fromName': 'Voorbeeld Distributie', 'subject': 'Factuur 2026-10233', 'received': '2026-12-05T09:12:00',
+     'attachmentId': None, 'file': 'factuur-2026-10233.pdf', 'kind': 'factuur', 'supplier': 'Voorbeeld Distributie B.V.', 'number': '2026-10233', 'orderRef': 'SO-449120',
+     'date': '2026-12-05', 'note': '', 'status': 'controle', 'supplierId': None, 'supplierMatch': '',
+     'supplierReason': "leverancier 'Voorbeeld Distributie B.V.' niet gevonden in Autotask: kies of maak hem aan",
+     'lines': [{'i': 0, 'brand': '', 'name': 'USB-C naar HDMI-adapter 4K', 'model': '', 'sku': 'ADP-UCHD4K', 'qty': 2, 'cost': 14.5, 'sure': True, 'doubt': '',
+                'productId': None, 'productName': '', 'orderId': 'o2', 'orderText': '2x USB-C naar HDMI-adapter (open)', 'action': 'order', 'reasons': []},
+               {'i': 1, 'brand': 'Logitech', 'name': 'MX Master 3S muis', 'model': '910-006559', 'sku': '', 'qty': 4, 'cost': 72.0, 'sure': False, 'doubt': 'aantal slecht leesbaar (4 of 1?)',
+                'productId': None, 'productName': '', 'orderId': None, 'orderText': '', 'action': 'nieuw', 'price': 90.0,
+                'reasons': ['aantal slecht leesbaar (4 of 1?)', 'nieuw product: controleer de gegevens en vul de verkoopprijs in']}]},
+    {'id': 'pb2', 'source': 'mail', 'from': 'noreply@dhlparcel.nl', 'fromName': 'DHL eCommerce', 'subject': 'Je pakket komt eraan', 'received': '2026-12-05T14:40:00',
+     'kind': 'zending', 'status': 'controle', 'lines': [], 'supplier': 'Voorbeeld Webshop', 'orderRef': '', 'orderIds': ['o3'],
+     'delivery': {'carrier': 'DHL', 'code': 'JVGL0123456789', 'url': 'https://my.dhlparcel.nl/home/tracktrace/JVGL0123456789', 'status': 'afhaalpunt',
+                  'date': (_dt.now() + _td(days=2)).strftime('%Y-%m-%d'), 'window': '', 'important': 'Ophalen bij het DHL-punt vóór vrijdag; legitimatie meenemen.',
+                  'products': ['Docking station'], 'at': '2026-12-05T14:40'}},
+    {'id': 'pb3', 'source': 'upload', 'from': '', 'fromName': 'Servicedesk Medewerker', 'subject': 'pakbon.pdf', 'received': '2026-12-01T10:15:00',
+     'kind': 'pakbon', 'supplier': 'Voorbeeld Distributie', 'supplierMatch': 'Voorbeeld Distributie', 'number': 'PB-77120', 'orderRef': 'SO-448812', 'status': 'verwerkt',
+     'processedAt': '2026-12-01T10:15', 'processedBy': 'Automatisch (pakbonnenpostvak)', 'created': [], 'linked': [],
+     'lines': [{'i': 0, 'brand': 'HP', 'name': 'USB-C Dock G5', 'model': '5TW10AA', 'sku': 'HP-DOCK-G5', 'qty': 3, 'cost': 159.0, 'sure': True, 'doubt': '',
+                'productId': 802, 'orderId': 'o3', 'action': 'order', 'reasons': []}]}]}))
+_HBK.GEDEELD.schrijf_raw('mail-instellingen', __import__('json').dumps({'pakbonBox': 'pakbonnen@voorbeeld.nl'}))
 
 
 def _fa_met_kosten(f):

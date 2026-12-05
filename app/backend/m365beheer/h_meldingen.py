@@ -220,6 +220,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
     _reactiemail()   # klantreacties -> e-mail aan de behandelaar (op de achtergrond, eens per 2 minuten)
     from .h_mailantwoord import start as _mailantwoord
     _mailantwoord()  # antwoorden via e-mail (antwoordpostvak) -> Autotask, eens per minuut
+    from .h_pakbon import start as _pakbon
+    _pakbon()        # pakbonnen, facturen en verzendberichten uit het pakbonnenpostvak (eens per 3 minuten)
     item = _CACHE.get('lijst')
     if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return item[1]

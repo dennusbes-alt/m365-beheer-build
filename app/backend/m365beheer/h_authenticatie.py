@@ -113,7 +113,7 @@ def open_url(c: Ctx, b: dict) -> dict:
                   'partner.microsoft.com', 'intune.microsoft.com', 'endpoint.microsoft.com', 'purview.microsoft.com',
                   'compliance.microsoft.com', 'learn.microsoft.com'}
     # Servicedesk: tickets in Autotask en kennisdocumenten in IT Glue
-    if u.scheme != 'https' or not (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com'))):
+    if u.scheme != 'https' or not (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com', 'postnl.nl', '.postnl.nl', '.dhl.com', '.dhl.nl', '.dhl.de', '.dpd.nl', '.dpd.com', '.ups.com', '.gls-info.nl', '.gls-group.eu', '.gls-group.com', '.fedex.com', '.trunkrs.nl', '.budbee.com', '.dhlparcel.nl'))):
         raise ApiFout('Deze link mag de app niet openen.')
     webbrowser.open(url)
     return {}

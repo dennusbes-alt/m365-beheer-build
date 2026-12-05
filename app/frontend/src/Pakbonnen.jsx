@@ -1,0 +1,278 @@
+// Pakbonnen, facturen en verzendberichten (Voorraad): automatisch ingelezen uit het pakbonnenpostvak of zelf geüpload.
+// Wat niet zeker is, staat onder 'Te controleren': nalopen, corrigeren en verwerken (alles komt als 'besteld' op de bestellijst).
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileText, Inbox, Plus, RefreshCw, Truck, Undo2, Upload, X } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Btn, Chip, Loading } from './ui.jsx';
+
+const SOORT = { pakbon: 'Pakbon', factuur: 'Factuur', orderbevestiging: 'Orderbevestiging', zending: 'Verzendbericht', anders: 'Overig' };
+const STATUS = { aangemeld: 'aangemeld', onderweg: 'onderweg', vandaag: 'vandaag bezorgd', bezorgd: 'bezorgd', afhaalpunt: 'ligt bij afhaalpunt', vertraagd: 'vertraagd', onbekend: '' };
+const dag = (s) => {
+  if (!s) return '';
+  const d = new Date(`${String(s).slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return s;
+  const nu = new Date(); nu.setHours(12, 0, 0, 0);
+  const n = Math.round((d - nu) / 86400000);
+  if (n === 0) return 'vandaag';
+  if (n === 1) return 'morgen';
+  if (n === -1) return 'gisteren';
+  return d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' });
+};
+const tijd = (s) => (s ? String(s).slice(0, 16).replace('T', ' ').split(' ').map((x, i) => (i ? x : x.split('-').reverse().join('-'))).join(' ') : '');
+const leesBestand = (f) => new Promise((ok, fout) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = fout; r.readAsDataURL(f); });
+const openUrl = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
+
+/** Levering bij een bestelling: vervoerder, leverdatum/tijdvak, status en wat belangrijk is (geen overkill). */
+export function Levering({ d, kort }) {
+  if (!d) return null;
+  const k = d.status === 'bezorgd' ? 'g' : d.status === 'vertraagd' || d.status === 'afhaalpunt' ? 'o' : 'b';
+  const tekst = [d.carrier, d.status === 'bezorgd' ? 'bezorgd' : d.date ? `${dag(d.date)}${d.window ? ` ${d.window}` : ''}` : STATUS[d.status] || 'onderweg',
+    d.status && !['bezorgd', 'onderweg', 'onbekend', 'aangemeld'].includes(d.status) && d.date ? STATUS[d.status] : ''].filter(Boolean).join(' · ');
+  return (<>
+    <Chip k={k} title={[d.code ? `Track & trace: ${d.code}` : '', d.important].filter(Boolean).join('\n') || undefined}>
+      <Truck size={11} style={{ verticalAlign: -1, marginRight: 3 }} />{tekst}</Chip>
+    {d.url && <button type="button" className="linkknop" onClick={() => openUrl(d.url)} title={d.code || 'Track & trace'}>volgen</button>}
+    {d.important && !kort && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}><AlertTriangle size={11} style={{ verticalAlign: -1 }} /> {d.important}</span>}
+  </>);
+}
+
+/** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
+export function PakbonKaart({ onChange }) {
+  const [d, setD] = useState(null);
+  const [alles, setAlles] = useState(false);
+  const bestand = useRef(null);
+  const laad = (fresh) => api('vr.pb.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, docs: [] }));
+  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
+  if (!d) return null;
+  const controle = d.docs.filter((x) => x.status === 'controle');
+  const rest = d.docs.filter((x) => x.status !== 'controle');
+  const klaar = () => { laad(true); onChange?.(); };
+
+  const nalopen = async (x) => {
+    const r = await openModal((close) => <ControleVenster id={x.id} kan={d.canProcess} close={close} />, { xl: true });
+    if (r) klaar();
+  };
+  const upload = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { toast('Het bestand is groter dan 10 MB.', 'e'); return; }
+    const data = await leesBestand(f);
+    const x = await act('vr.pb.upload', { name: f.name, data }, { msg: `${f.name} uitlezen (dit duurt even)...` });
+    if (!x) return;
+    klaar();
+    const c = x.docs.filter((y) => y.status === 'controle');
+    toast(c.length ? `${c.length} document(en) te controleren.` : x.docs.some((y) => y.status === 'verwerkt') ? 'Ingelezen en verwerkt: staat als besteld op de bestellijst.' : 'Geen pakbon, factuur of verzendbericht gevonden in dit bestand.', c.length ? 'w' : 'g');
+    if (c.length === 1) nalopen(c[0]);
+  };
+  const nu = async () => {
+    const x = await act('vr.pb.nu', {}, { msg: 'Pakbonnenpostvak nalopen...' });
+    if (x) { toast(x.count ? `${x.count} nieuw bericht(en) ingelezen.` : 'Geen nieuwe berichten.', 'g'); klaar(); }
+  };
+  const ongedaan = async (x) => {
+    if (!await ask(`Verwerking van ${SOORT[x.kind] || 'dit document'} ${x.number || ''} ongedaan maken?\n\nNieuwe bestellingen gaan van de bestellijst, gekoppelde bestellingen worden weer zoals ze waren. Een inkooporder in Autotask blijft staan.`, 'Ongedaan maken')) return;
+    if (await act('vr.pb.ongedaan', { id: x.id }, { msg: 'Terugdraaien...' })) klaar();
+  };
+  const terug = async (x) => { if (await act('vr.pb.negeer', { id: x.id, undo: true }, { msg: 'Bijwerken...' })) klaar(); };
+  const regel = (x, knop) => (
+    <div key={x.id} className="sdq-rij" style={{ alignItems: 'center' }}>
+      <div className="sdq-hoofd" style={{ cursor: knop ? 'pointer' : 'default' }} onClick={knop ? () => nalopen(x) : undefined}>
+        <div className="sdq-titel">{x.kind === 'zending' ? <Truck size={14} /> : <FileText size={14} />} <b>{SOORT[x.kind] || x.kind}{x.number ? ` ${x.number}` : ''}</b>
+          {(x.supplierMatch || x.supplier) && <span> van {x.supplierMatch || x.supplier}</span>}
+          {x.status === 'controle' && <Chip k="o">{x.kind === 'zending' && !x.lineCount ? 'bestelling kiezen' : x.unsure ? `${x.unsure} van ${x.lineCount} regel(s) nalopen` : 'nalopen'}</Chip>}
+          {x.status === 'verwerkt' && <Chip k="g">verwerkt{x.processedBy ? ` door ${x.processedBy}` : ''}</Chip>}
+          {x.status === 'genegeerd' && <Chip k="mu">genegeerd</Chip>}
+          {x.status === 'fout' && <Chip k="r" title={x.error}>niet uitgelezen</Chip>}
+          {x.poError && <Chip k="o" title={x.poError}>geen inkooporder</Chip>}
+          {x.delivery && <Levering d={x.delivery} kort />}</div>
+        <div className="sdq-meta">
+          <span>{x.source === 'upload' ? `zelf ingelezen door ${x.fromName || 'onbekend'}` : `mail van ${x.fromName || x.from || 'onbekend'}`} · {tijd(x.received)}</span>
+          {x.subject && x.source !== 'upload' && <span>{x.subject}</span>}
+          {x.orderRef && <span>order {x.orderRef}</span>}
+          {x.lineCount > 0 && <span>{x.lineCount} regel(s)</span>}
+          {x.note && <span style={{ color: 'var(--or)' }}>{x.note}</span>}
+          {x.delivery?.important && <span style={{ color: 'var(--or)' }}>{x.delivery.important}</span>}
+          {x.error && x.status !== 'fout' && <span style={{ color: 'var(--or)' }}>{x.error}</span>}
+        </div>
+      </div>
+      <div className="btns" style={{ margin: 0 }}>
+        {knop && <Btn s v="p" icon={CheckCircle2} onClick={() => nalopen(x)}>Nalopen</Btn>}
+        {x.status === 'verwerkt' && <Btn s icon={FileText} onClick={() => nalopen(x)} title="Bekijken" />}
+        {x.status === 'verwerkt' && d.canProcess && <Btn s icon={Undo2} onClick={() => ongedaan(x)} title="Verwerking ongedaan maken" />}
+        {x.status === 'genegeerd' && x.kind !== 'anders' && <Btn s icon={Undo2} onClick={() => terug(x)} title="Toch controleren" />}
+      </div>
+    </div>);
+
+  return (
+    <div className="mg-kaart vr-pakbon">
+      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Inbox size={16} /> Pakbonnen, facturen en verzending {controle.length > 0 && <Chip k="o">{controle.length} te controleren</Chip>}</b>
+        <div className="btns" style={{ margin: 0 }}>
+          <input ref={bestand} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }} onChange={upload} />
+          <Btn s icon={Upload} onClick={() => bestand.current?.click()} title="PDF of foto van een pakbon of factuur inlezen">Pakbon/factuur inlezen</Btn>
+          {d.box && <Btn s icon={RefreshCw} onClick={nu} title={`Postvak ${d.box} nu nalopen${d.lastCheck ? ` (laatst ${d.lastCheck})` : ''}`}>Postvak nalopen</Btn>}
+        </div>
+      </div>
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {!d.box && <div className="hint" style={{ margin: '0 0 6px' }}>Stel bij Servicedesk &gt; Instellingen &gt; E-mail het postvak voor pakbonnen en facturen in; dan leest de app alles wat leveranciers daarheen sturen (of wat je doorstuurt) vanzelf uit.</div>}
+      {d.box && !d.mailReady && <div className="hint" style={{ margin: '0 0 6px', color: 'var(--or)' }}>E-mail is nog niet ingericht (Instellingen &gt; E-mail en Agenda): het postvak kan nog niet gelezen worden.</div>}
+      {controle.length > 0
+        ? <><div className="hint" style={{ margin: '0 0 6px' }}>Hier twijfelt de app over iets (onbekend product, aantal, leverancier of bestelling). Loop het na, pas aan waar nodig en verwerk het: alles komt als besteld op de bestellijst.</div>{controle.map((x) => regel(x, true))}</>
+        : <div className="hint" style={{ margin: 0 }}>Niets te controleren. {d.box ? `Wat in ${d.box} binnenkomt, wordt automatisch uitgelezen; wat zeker is, staat direct als besteld op de bestellijst.` : ''}</div>}
+      {rest.length > 0 && <div style={{ marginTop: 8 }}>
+        <button type="button" className="linkknop" onClick={() => setAlles(!alles)}>{alles ? 'Recent ingelezen verbergen' : `Recent ingelezen (${rest.length})`}</button>
+        {alles && rest.slice(0, 25).map((x) => regel(x, false))}
+      </div>}
+    </div>);
+}
+
+function ControleVenster({ id, kan, close }) {
+  const [d, setD] = useState(null);
+  const [regels, setRegels] = useState([]);
+  const [lev, setLev] = useState('');
+  const [nieuweLev, setNieuweLev] = useState({ name: '', phone: '' });
+  const [orders, setOrders] = useState([]);
+  useEffect(() => {
+    api('vr.pb.doc', { id }, { quiet: true }).then((x) => {
+      setD(x);
+      setRegels(x.doc.lines.map((l) => ({ ...l, productId: l.productId || '', orderId: l.orderId || '', price: l.price ?? '', cost: l.cost ?? '' })));
+      setLev(x.doc.supplierId ? String(x.doc.supplierId) : x.doc.supplier ? 'nieuw' : '');
+      setNieuweLev({ name: x.doc.supplier || '', phone: '' });
+      setOrders(x.doc.orderIds || []);
+    }).catch((e) => setD({ error: e.message }));
+  }, [id]);
+  if (!d) return <div style={{ minWidth: 500 }}><Loading text="Document ophalen en vergelijken met de bestellijst..." /></div>;
+  if (d.error) return <div><Msg kind="error">{d.error}</Msg><div className="btns"><Btn onClick={() => close(null)}>Sluiten</Btn></div></div>;
+  const doc = d.doc;
+  const alleen = doc.status !== 'controle' || !kan;
+  const zet = (i, k, v) => setRegels((rs) => rs.map((r) => (r.i === i ? { ...r, [k]: v } : r)));
+  const pdf = doc.attachmentId ? <Btn s icon={ExternalLink} onClick={() => act('vr.pb.pdf', { id: doc.id }, { msg: 'Bijlage openen...' })}>{doc.file || 'Bijlage'} openen</Btn> : null;
+  const negeer = async () => {
+    if (!await ask('Dit document negeren? Er gebeurt niets mee (later terug te halen via Recent ingelezen).', 'Negeren')) return;
+    if (await act('vr.pb.negeer', { id: doc.id }, { msg: 'Bijwerken...' })) close(true);
+  };
+  const kop = (
+    <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+      <div><h3 style={{ margin: 0 }}>{SOORT[doc.kind] || doc.kind}{doc.number ? ` ${doc.number}` : ''}</h3>
+        <div className="hint" style={{ margin: 0 }}>{[doc.supplier && `van ${doc.supplier}`, doc.orderRef && `order ${doc.orderRef}`, doc.date && `datum ${doc.date.split('-').reverse().join('-')}`,
+          doc.source === 'upload' ? `ingelezen door ${doc.fromName}` : `mail van ${doc.fromName || doc.from}`].filter(Boolean).join(' · ')}</div></div>
+      <div className="btns" style={{ margin: 0 }}>{pdf}</div>
+    </div>);
+
+  const zending = doc.kind === 'zending';
+  const regelErbij = () => setRegels((rs) => [...rs, { i: Math.max(-1, ...rs.map((r) => r.i), ...doc.lines.map((l) => l.i)) + 1, brand: '', name: '', model: '', sku: '', qty: 1, cost: '', price: '', action: 'nieuw', productId: '', orderId: '', reasons: [] }]);
+  const levKaart = zending && (
+    <div className="card" style={{ padding: 10, marginBottom: 10 }}>
+      <Levering d={doc.delivery} />
+      {doc.delivery?.code && <div className="hint" style={{ margin: '4px 0 0' }}>Track & trace: {doc.delivery.code}</div>}
+      {doc.note && <div className="hint" style={{ margin: '4px 0 0' }}>{doc.note}</div>}
+    </div>);
+  if (zending && !regels.length) {
+    const kies = d.orders.filter((o) => o.status === 'besteld' || orders.includes(o.id));
+    const bewaar = async () => {
+      if (await act('vr.pb.verwerk', { id: doc.id, orderIds: orders }, { msg: 'Levering bij de bestelling(en) zetten...' })) close(true);
+    };
+    return (
+      <div style={{ minWidth: 560 }}>
+        {kop}
+        {levKaart}
+        <b>Bij welke bestelling(en) hoort deze zending?</b>
+        {!kies.length && <div className="hint">Er staat niets op besteld. Zit er iets in dat nog niet op de bestellijst staat? Voeg het hieronder toe; het komt dan als besteld op de lijst.</div>}
+        {kies.map((o) => (
+          <label key={o.id} className="sdq-rij" style={{ alignItems: 'center', cursor: alleen ? 'default' : 'pointer' }}>
+            <input type="checkbox" disabled={alleen} checked={orders.includes(o.id)} onChange={(e) => setOrders(e.target.checked ? [...orders, o.id] : orders.filter((x) => x !== o.id))} />
+            <span><b>{o.qty}x {[o.brand, o.name].filter(Boolean).join(' ')}</b> <span className="hint">{[o.supplier && `bij ${o.supplier}`, o.supplierRef && `order ${o.supplierRef}`, o.ticketNumber && `ticket ${o.ticketNumber}`].filter(Boolean).join(' · ')}</span>
+              {o.delivery && <> <Levering d={o.delivery} /></>}</span>
+          </label>))}
+        <div className="btns" style={{ marginTop: 12 }}>
+          {!alleen && <Btn v="p" icon={CheckCircle2} disabled={!orders.length} onClick={bewaar}>Bij {orders.length || ''} bestelling(en) zetten</Btn>}
+          {!alleen && <Btn icon={Plus} onClick={regelErbij} title="Wat in de zending zit en nog niet op de bestellijst staat">Product toevoegen (nieuwe bestelling)</Btn>}
+          {!alleen && <Btn icon={X} onClick={negeer}>Negeren</Btn>}
+          <Btn onClick={() => close(null)}>Sluiten</Btn>
+        </div>
+      </div>);
+  }
+
+  const verwerk = async () => {
+    const fout = regels.find((r) => r.action !== 'overslaan' && (!(Number(r.qty) > 0) || (r.action === 'order' && !r.orderId) || (r.action === 'nieuw' && !r.productId && !String(r.name || '').trim())));
+    if (fout) { toast(`Regel ${fout.i + 1}: vul aantal en product in, of kies Overslaan.`, 'e'); return; }
+    if (!zending && !lev && !await ask('Er is geen leverancier gekozen: dan komt er geen inkooporder in Autotask. Toch verwerken?', 'Verwerken')) return;
+    const body = {
+      id: doc.id,
+      lines: regels.map((r) => ({ i: r.i, action: r.action, orderId: r.action === 'order' ? r.orderId : null, productId: r.action === 'nieuw' && r.productId ? Number(r.productId) : r.action === 'order' ? (r.productId ? Number(r.productId) : null) : null,
+        brand: r.brand, name: r.name, model: r.model, sku: r.sku, qty: Number(r.qty) || 0, cost: r.cost === '' ? null : Number(r.cost), price: r.price === '' ? null : Number(r.price) })),
+      ...(zending ? { orderIds: orders } : {}),
+      ...(zending ? {} : lev === 'nieuw' ? { newSupplier: nieuweLev } : lev ? { supplierId: Number(lev), supplierName: d.suppliers.find((x) => String(x.id) === lev)?.name } : {}),
+    };
+    const x = await act('vr.pb.verwerk', body, { msg: 'Op de bestellijst zetten en inkooporder in Autotask aanmaken...' });
+    if (x) {
+      const y = x.doc;
+      if (y.poError || y.errors?.length) toast(`Let op: ${[y.poError, ...(y.errors || [])].filter(Boolean).join('; ')}`, 'w');   // de gewone melding komt al uit het activiteitenlog
+      close(true);
+    }
+  };
+  const orderNaam = (o) => `${o.qty}x ${[o.brand, o.name].filter(Boolean).join(' ')} (${o.status === 'open' ? 'nog bestellen' : 'besteld'}${o.ticketNumber ? `, ticket ${o.ticketNumber}` : ''})`;
+  const PH = { brand: 'Merk', name: 'Product', model: 'Type', sku: 'Artikelnr.', qty: 'Aantal', cost: 'Inkoop', price: 'Verkoop' };
+  const inp = (r, k, w, type = 'text') => <input type={type} value={r[k] ?? ''} placeholder={PH[k]} title={PH[k]} disabled={alleen} style={{ width: w }} onChange={(e) => zet(r.i, k, e.target.value)} />;
+
+  return (
+    <div style={{ minWidth: 820 }}>
+      {kop}
+      {levKaart}
+      {zending && <div className="hint" style={{ margin: '0 0 8px' }}>Verzendmail zonder pakbon of factuur. Wat nieuw is, komt als besteld op de bestellijst (zonder product); bij Binnen kies of maak je het product en vul je de prijzen in.</div>}
+      {doc.note && !zending && <Msg kind="warn">{doc.note}</Msg>}
+      {doc.status === 'verwerkt' && <Msg kind="info">Verwerkt {tijd(doc.processedAt)} door {doc.processedBy}.{doc.poError ? ` Geen inkooporder: ${doc.poError}` : ''}</Msg>}
+      {!zending && <div className="card" style={{ padding: 10, marginBottom: 10 }}>
+        <b>Leverancier</b>{doc.supplierReason && doc.status === 'controle' && <span className="hint" style={{ color: 'var(--or)' }}> · {doc.supplierReason}</span>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+          <select value={lev} disabled={alleen} onChange={(e) => setLev(e.target.value)} style={{ maxWidth: 320 }}>
+            <option value="">Geen (geen inkooporder)</option>
+            {d.suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            <option value="nieuw">+ Nieuwe leverancier aanmaken</option>
+          </select>
+          {lev === 'nieuw' && <><input placeholder="Naam leverancier" value={nieuweLev.name} disabled={alleen} onChange={(e) => setNieuweLev({ ...nieuweLev, name: e.target.value })} style={{ width: 220 }} />
+            <input placeholder="Telefoon (optioneel)" value={nieuweLev.phone} disabled={alleen} onChange={(e) => setNieuweLev({ ...nieuweLev, phone: e.target.value })} style={{ width: 160 }} /></>}
+        </div>
+      </div>}
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%' }}>
+          <thead><tr><th>Aantal</th><th>Merk / product / type / artikelnr.</th><th style={{ textAlign: 'right' }}>Inkoop</th><th>Wat doen we ermee?</th></tr></thead>
+          <tbody>{regels.map((r) => {
+            const nieuwProduct = r.action === 'nieuw' && !r.productId;
+            return (
+              <tr key={r.i} style={r.reasons?.length && doc.status === 'controle' ? { background: '#fff8ec' } : undefined}>
+                <td style={{ verticalAlign: 'top' }}>{inp(r, 'qty', 56, 'number')}</td>
+                <td style={{ verticalAlign: 'top' }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{inp(r, 'brand', 90)}{inp(r, 'name', 220)}{inp(r, 'model', 100)}{inp(r, 'sku', 100)}</div>
+                  {r.reasons?.length > 0 && doc.status === 'controle' && <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}><AlertTriangle size={11} style={{ verticalAlign: -1 }} /> {r.reasons.join(' · ')}</div>}
+                </td>
+                <td style={{ verticalAlign: 'top', textAlign: 'right' }}>{inp(r, 'cost', 80, 'number')}</td>
+                <td style={{ verticalAlign: 'top' }}>
+                  <select value={r.action === 'order' ? `o:${r.orderId}` : r.action} disabled={alleen} style={{ maxWidth: 380 }}
+                    onChange={(e) => { const v = e.target.value; if (v.startsWith('o:')) { zet(r.i, 'action', 'order'); zet(r.i, 'orderId', v.slice(2)); } else zet(r.i, 'action', v); }}>
+                    {d.orders.map((o) => <option key={o.id} value={`o:${o.id}`}>Bij bestelling: {orderNaam(o)}</option>)}
+                    <option value="nieuw">Nieuwe bestelling (besteld, onderweg)</option>
+                    <option value="overslaan">Overslaan</option>
+                  </select>
+                  {r.action === 'nieuw' && <div style={{ marginTop: 4 }}>
+                    <select value={r.productId ? String(r.productId) : ''} disabled={alleen} style={{ maxWidth: 380 }} onChange={(e) => zet(r.i, 'productId', e.target.value)}>
+                      <option value="">{zending ? 'Nog geen product (kiezen bij Binnen)' : 'Nieuw product aanmaken in Autotask'}</option>
+                      {d.products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                    </select>
+                    {nieuwProduct && !zending && <div style={{ marginTop: 4 }} className="hint">Verkoopprijs {inp(r, 'price', 80, 'number')}</div>}
+                  </div>}
+                </td>
+              </tr>);
+          })}</tbody>
+        </table>
+      </div>
+      {!alleen && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={regelErbij}>+ Regel toevoegen</button>}
+      <div className="btns" style={{ marginTop: 12 }}>
+        {!alleen && <Btn v="p" icon={CheckCircle2} onClick={verwerk}>Verwerken: op de bestellijst als besteld</Btn>}
+        {!alleen && <Btn icon={X} onClick={negeer}>Negeren</Btn>}
+        {doc.status === 'controle' && !kan && <span className="hint">Verwerken doen sales en de directie.</span>}
+        <Btn onClick={() => close(null)}>Sluiten</Btn>
+      </div>
+    </div>);
+}

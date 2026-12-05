@@ -9,6 +9,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
+import { Levering, PakbonKaart } from './Pakbonnen.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -125,6 +126,8 @@ export default function Voorraad() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
 
+      <PakbonKaart onChange={() => laad(true)} />
+
       {(
         <div className="mg-kaart vr-bestel">
           <div className="headrow" style={{ marginBottom: 8 }}><b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><ShoppingCart size={16} /> Bestellijst: te bestellen en onderweg ({open.length})</b>
@@ -138,12 +141,14 @@ export default function Voorraad() {
                 <div className="sdq-titel"><b>{o.qty}x {naam(o)}</b> {o.status === 'besteld' ? <Chip k="g">besteld{o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}</Chip> : <Chip k="o">nog bestellen</Chip>}
                   {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij bestellen of binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
                   {o.poNumber && <Chip k="b" title="Inkooporder in Autotask">inkooporder {o.poNumber}</Chip>}
-                  {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}</div>
+                  {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}
+                  {o.status === 'besteld' && <Levering d={o.delivery} kort />}</div>
                 <div className="sdq-meta">
                   <span>gevraagd door {o.by || 'onbekend'} op {dt(o.at)}</span>
                   {o.ticketNumber && <span>voor ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</span>}
-                  {o.orderedBy && <span>besteld door {o.orderedBy}{o.supplier ? ` bij ${o.supplier}` : ''}</span>}
+                  {o.orderedBy && <span>besteld door {o.orderedBy}{o.supplier ? ` bij ${o.supplier}` : ''}{o.supplierRef ? ` (order ${o.supplierRef})` : ''}</span>}
                   {o.note && <span>{o.note}</span>}
+                  {o.status === 'besteld' && o.delivery?.important && <span style={{ color: 'var(--or)' }}>{o.delivery.important}</span>}
                 </div>
               </div>
               <div className="btns" style={{ margin: 0 }}>
