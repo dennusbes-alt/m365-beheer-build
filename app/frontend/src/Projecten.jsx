@@ -1,7 +1,7 @@
 // Projecten: actieve projecten met voortgang; per project de fasen en taken. Taken oppakken, toewijzen, status wijzigen,
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Gauge, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Gauge, Mail, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
@@ -11,6 +11,7 @@ import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
 import { TaakActies, useWerk, WerkPaneel } from './ProjectWerk.jsx';
+import { Communicatie, FaseBalk, klantBericht, openTaakInfo, STAND, taakStand, useKlantOpties, useVoortgang, Voortgang } from './ProjectKlant.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
@@ -44,14 +45,20 @@ function Templates({ terug, onOpen }) {
   };
   const gebruik = async (t) => { const r = await nieuwProject(t.id); if (r) { terug(); onOpen(r); } };
   const weg = async (t) => { if (await afsluiten([t.id], 'inactive')) laad(); };
+  const verwijzingen = async () => {
+    const r = await act('pr.template.verwijzingen', {}, { msg: 'Templates in Autotask bijwerken...' });
+    if (r) toast(r.errors.length ? `${r.updated} taak/taken bijgewerkt; niet gelukt: ${r.errors.join('; ')}` : r.updated ? `${r.updated} taak/taken hebben nu een verwijzing naar de app.` : 'Alle templatetaken hadden al een verwijzing.', r.errors.length ? 'e' : 'g');
+  };
   return (
     <div className="klanten breed">
       <Btn s icon={ArrowLeft} onClick={terug}>Alle projecten</Btn>
       <div style={{ height: 10 }} />
       <Hero icon={LayoutTemplate} titel="Projecttemplates" sub="Vaste fasen en taken voor projecten, opgeslagen als templateproject in Autotask. Een project maken van een template kopieert alles met de juiste datums."
         acties={d.canEdit && <><Btn v="p" icon={Plus} onClick={() => nieuw()}>Nieuw template</Btn>
-          {ontbreekt.length > 0 && <Btn icon={FolderPlus} onClick={() => klaarzetten()}>Standaardtemplates klaarzetten ({ontbreekt.length})</Btn>}</>} />
+          {ontbreekt.length > 0 && <Btn icon={FolderPlus} onClick={() => klaarzetten()}>Standaardtemplates klaarzetten ({ontbreekt.length})</Btn>}
+          <Btn icon={RefreshCw} onClick={verwijzingen} title="Elke onboardingtaak in de templates in Autotask de regel 'In de app: ...' geven (alleen aanvullen)">Verwijzingen naar de app bijwerken</Btn></>} />
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      <Msg kind="info">Elke taak in de onboardingtemplates (Basis, Extra Veilig, Extra Veilig++) verwijst naar het onderdeel van de app waar je hem afhandelt, en bij elke taak van elk project kun je informatie vastleggen die altijd naar IT Glue gaat.</Msg>
       {[['compliance', 'Compliance (NIS2, NEN 7510)', 'Begeleide projecten: per taak een knop naar het onderdeel van de app, lijsten om informatie te verzamelen, een meting in Microsoft 365 als bewijs en complete documentatie in IT Glue.'],
         ['onboarding', 'Onboarding per pakket', '']].map(([g, kop, uitleg]) => <div key={g}>
       <h3 style={{ margin: '14px 0 0' }}>{kop}</h3>{uitleg && <div className="hint" style={{ margin: 0 }}>{uitleg}</div>}
@@ -180,6 +187,8 @@ function Project({ id, terug, template = false }) {
   const laad = () => lees('pr.project', { id }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); api('pr.overzicht', {}, { quiet: true }).then((x) => setMe(x.me)).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [w, laadWerk] = useWerk(d && !d.error && !template ? d.project : null, d?.tasks);
+  const [opties, laadOpties] = useKlantOpties(d && !d.error && !template ? d.project : null);
+  const v = useVoortgang(d);
   if (!d) return <div className="klanten breed"><Loading text="Project ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Btn s icon={ArrowLeft} onClick={terug}>Terug</Btn><Msg kind="warn">{d.error}</Msg></div>;
   const p = d.project;
@@ -216,7 +225,10 @@ function Project({ id, terug, template = false }) {
     .map(([f, l]) => [f, l.filter((t) => (toon === 'open' ? !t.done : toon === 'mijn' ? t.assignedId === me && !t.done : true))]).filter(([f, l]) => l.length || (f && toon === 'alle'));
   const uren = d.tasks.reduce((s, t) => s + t.worked, 0), gepland = d.tasks.reduce((s, t) => s + t.estimated, 0);
   const laat = d.tasks.filter((t) => t.late && !t.done).length;
-  const ctx = { project: { id: p.id, name: p.name, company: p.company, companyId: p.companyId } };
+  const ctx = { project: { id: p.id, name: p.name, company: p.company, companyId: p.companyId },
+    onBericht: (start) => klantBericht(d, opties, start, laadOpties), onInfo: async (t) => { await openTaakInfo(p.id, t); laadWerk(); } };
+  const openTaak = (t) => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: p.id, taskId: t.id, label: t.title } }));
+  const pctFase = (f) => v?.phases.find((x) => x.id === (f ? f.id : null));
 
   return (
     <div className="klanten breed prd">
@@ -236,9 +248,10 @@ function Project({ id, terug, template = false }) {
           <select value={p.leadId || ''} onChange={(e) => e.target.value && projectWijzig({ leadId: +e.target.value })} title="Projectleider" style={{ width: 'auto' }}>
             <option value="">Projectleider...</option>{d.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
+          {!template && <Btn s v="p" icon={Mail} onClick={() => ctx.onBericht({ kind: 'voortgang' })} title="E-mail aan de klant vanuit je eigen mailbox, met het voortgangs- of faserapport als PDF">Klant informeren</Btn>}
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
           <Btn s icon={FolderPlus} onClick={nieuweFase}>Fase</Btn>
-          <Btn s v="p" icon={Plus} onClick={() => nieuweTaak(null)}>Taak</Btn>
+          <Btn s icon={Plus} onClick={() => nieuweTaak(null)}>Taak</Btn>
           <Btn s icon={CheckCircle2} onClick={async () => { if (await afsluiten([p.id], 'complete')) terug(); }} title="Project afronden">Afronden</Btn>
           <Btn s icon={Archive} onClick={async () => { if (await afsluiten([p.id], 'inactive')) terug(); }} title="Staat er ten onrechte: op inactief, weg uit het overzicht">Ten onrechte</Btn>
           {p.url && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: p.url }, { nobusy: true, quiet: true })} title="Openen in Autotask" />}
@@ -250,6 +263,7 @@ function Project({ id, terug, template = false }) {
         <div className="qd-tegel prd-tegel"><Layers size={18} /><span className="l">Fasen</span><span className="n">{d.phases.length}</span><span className="s">eind {datum(p.end)}</span></div>
         <div className={'qd-tegel prd-tegel' + (laat ? ' rood' : '')}><AlertTriangle size={18} /><span className="l">Te laat</span><span className="n">{laat}</span><span className="s">{laat ? 'taken over de einddatum' : 'alles op schema'}</span></div>
       </div>
+      {!template && v && v.total > 0 && <Voortgang d={d} v={v} opties={opties} onBericht={ctx.onBericht} onTaak={openTaak} />}
       {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} />}
       {!template && <ProjectDocumentatie projectId={p.id} />}
       {p.description && <div className="pr-omschrijving prd-omschrijving">{p.description}</div>}
@@ -258,16 +272,16 @@ function Project({ id, terug, template = false }) {
       </div>
       {groepen.map(([f, l]) => (
         <div key={f ? f.id : 'los'} className="pr-fase prd-fase">
-          <div className="pr-fase-kop prd-fase-kop"><span className="prd-fase-icoon"><Layers size={14} /></span><b>{f ? f.title : 'Zonder fase'}</b>{f && f.end && <span className="hint" style={{ margin: 0 }}>klaar op {datum(f.end)}</span>}
+          <div className="pr-fase-kop prd-fase-kop"><span className="prd-fase-icoon"><Layers size={14} /></span><b>{f ? f.title : 'Zonder fase'}</b>{pctFase(f) && <span className="pk-kop-pct"><FaseBalk pct={pctFase(f).pct} af={pctFase(f).state === 'af'} /><b>{pctFase(f).pct}%</b><span className="hint" style={{ margin: 0 }}>{pctFase(f).done}/{pctFase(f).total} af</span></span>}{f && f.end && <span className="hint" style={{ margin: 0 }}>klaar op {datum(f.end)}</span>}
             <button type="button" className="linkknop" onClick={() => nieuweTaak(f)}><Plus size={13} /> taak</button>
             {f && <button type="button" className="linkknop" style={{ color: 'var(--rd)' }} onClick={() => faseWeg(f)} title="Fase verwijderen"><Trash2 size={13} /> fase</button>}</div>
           {l.map((t) => (
-            <div key={t.id} className={'sdq-rij' + (t.late ? ' laat' : '') + (t.done ? ' grijs' : '')}>
+            <div key={t.id} className={'sdq-rij pk-taak s-' + taakStand(t) + (t.late ? ' laat' : '') + (t.done ? ' grijs' : '')}>
               <input type="checkbox" checked={t.done} title={t.done ? 'Afgerond' : 'Afronden'} onChange={(e) => wijzig(t, { status: e.target.checked ? statusKlaar : (bezig || 1) }, e.target.checked ? 'Afgerond' : 'Heropend')} />
               <div className="sdq-hoofd">
-                <div className="sdq-titel"><button type="button" className="tv-open" data-naast={`taak:${p.id}:${t.id}`} onClick={() => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: p.id, taskId: t.id, label: t.title } }))} title="Klik = openen · middenklik of Ctrl+klik = in een nieuw venster">{t.title}</button></div>
+                <div className="sdq-titel"><button type="button" className="tv-open" data-naast={`taak:${p.id}:${t.id}`} onClick={() => openTaak(t)} title="Klik = openen · middenklik of Ctrl+klik = in een nieuw venster">{t.title}</button></div>
                 <div className="sdq-meta">
-                  {t.status && <Chip k={t.done ? 'g' : ''}>{t.status}</Chip>}
+                  <Chip k={STAND[taakStand(t)][0]} title={t.status ? `Status in Autotask: ${t.status}` : undefined}>{STAND[taakStand(t)][1]}</Chip>{t.done && t.completed && <span>afgerond {datum(t.completed)}</span>}
                   {t.assigned ? <span><UserCheck size={12} /> {t.assigned}</span> : <Chip k="o">niemand</Chip>}
                   <span><Clock size={12} /> {nl(t.worked, 1)}{t.estimated ? ` / ${nl(t.estimated, 1)}` : ''} uur</span>
                   {t.end && <span>tot {datum(t.end)}</span>}{t.late && <Chip k="r">te laat</Chip>}
@@ -288,6 +302,7 @@ function Project({ id, terug, template = false }) {
               </div>
             </div>))}
         </div>))}
+      {!template && <Communicatie opties={opties} onBericht={ctx.onBericht} />}
       {d.notes.length > 0 && (
         <div className="mg-kaart prd-notities" style={{ marginTop: 14 }}>
           <h3><span><StickyNote size={17} />Notities</span></h3>

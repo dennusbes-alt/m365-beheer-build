@@ -140,7 +140,7 @@ def pr_project(c: Ctx, b: dict) -> dict:
                   'marks': markeringen(t.get('description') or '')[1], 'status': ts.get(str(t.get('status')), ''),
                   'statusId': t.get('status'), 'done': t.get('status') == KLAAR, 'phaseId': t.get('phaseID'), 'assigned': namen.get(t.get('assignedResourceID'), ''),
                   'assignedId': t.get('assignedResourceID'), 'estimated': float(t.get('estimatedHours') or 0), 'worked': round(uren.get(t['id'], 0), 2),
-                  'start': str(t.get('startDateTime') or '')[:10], 'end': str(t.get('endDateTime') or '')[:10],
+                  'start': str(t.get('startDateTime') or '')[:10], 'end': str(t.get('endDateTime') or '')[:10], 'completed': str(t.get('completedDateTime') or '')[:10],
                   'late': bool(_tijd(t.get('endDateTime')) and _tijd(t.get('endDateTime')) < nu and t.get('status') != KLAAR)} for t in taken]
     taken_uit.sort(key=lambda t: (t['end'] or '9999', t['title'].lower()))
     from .h_servicedesk import _link

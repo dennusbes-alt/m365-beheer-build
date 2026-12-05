@@ -66,7 +66,7 @@ export default function TaakVenster({ projectId, taskId, onClose, onMin, onInfo 
           </Card>}
         </div>
         <div className="tv-rechts">
-          <TaakWerkBlok project={{ id: projectId, name: d.project.name, company: d.project.company, companyId: d.project.companyId }} tasks={d.tasks} t={t} onMin={onMin} />
+          <TaakWerkBlok project={{ id: projectId, name: d.project.name, company: d.project.company, companyId: d.project.companyId }} tasks={d.tasks} t={t} onMin={onMin} d={d} />
           <Card title="Gegevens" icon={BriefcaseBusiness}>
             <div className="tv-veld"><label>Project</label><button type="button" className="tv-open" onClick={() => { window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: projectId } })); }}>{d.project.name}</button></div>
             {fase && <div className="tv-veld"><label>Fase</label>{fase.title}</div>}

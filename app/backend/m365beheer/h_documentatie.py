@@ -156,7 +156,7 @@ def _project_gegevens(at, pid: int) -> dict:
     return {'id': p['id'], 'naam': p.get('projectName') or '', 'nummer': p.get('projectNumber') or '', 'klant': klant, 'omschrijving': p.get('description') or '',
             'sales': kans, 'start': str(p.get('startDateTime') or '')[:10], 'eind': str(p.get('endDateTime') or '')[:10],
             'fasen': [{'titel': f.get('title') or '', 'omschrijving': f.get('description') or ''} for f in fasen],
-            'taken': [{'titel': t.get('title') or '', 'omschrijving': markeringen(t.get('description') or '')[0][:1500],
+            'taken': [{'id': t['id'], 'titel': t.get('title') or '', 'omschrijving': markeringen(t.get('description') or '')[0][:1500],
                        'marks': markeringen(t.get('description') or '')[1], 'status': st.get(str(t.get('status')), ''),
                        'fase': fasenaam.get(t.get('phaseID'), ''), 'wie': mensen.get(t.get('assignedResourceID'), ''), 'gereed': str(t.get('completedDateTime') or '')[:10],
                        'werk': per_taak.get(t['id'], [])[-8:]} for t in taken],
@@ -208,6 +208,8 @@ def bouw(at, pid: int, door: str = 'automatisch') -> dict:
         werk = {'kind': None, 'verzameld': {}, 'open': [], 'metingen': [], 'feiten': ''}
     for x in g['taken']:
         x.pop('marks', None)
+    if werk.get('taakinfo'):   # v2.115: informatie die bij taken is vastgelegd
+        g['vastgelegdBijTaken'] = werk['taakinfo']
     if werk['verzameld'] or werk['metingen']:
         g['soortProject'] = werk.get('kindName') or ''
         g['verzameldeInformatie'] = werk['verzameld']

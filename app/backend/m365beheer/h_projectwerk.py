@@ -65,6 +65,12 @@ LINKS: dict[str, tuple] = {
     'documentatie': ('Documentatie (IT Glue)', 'start', 'documentatie', None),
     'bedrijf': ('Bedrijf: contracten en contactpersonen', 'bedrijf', '', None),
     'itglue': ('Projectdocumentatie in IT Glue bijwerken', 'itglue', '', None),
+    # v2.115: ook buiten Microsoft 365 en de bewaking
+    'sales': ('Sales: kans en aanlevering', 'start', 'sales', None),
+    'servicedesk': ('Servicedesk', 'start', 'servicedesk', None),
+    'klanten': ('Microsoft 365: klantenoverzicht en onboardinglink', 'start', 'technisch', None),
+    'klantbericht': ('Klant informeren (vanuit dit project)', 'comm', '', None),
+    'vastleggen': ('Informatie vastleggen (gaat naar IT Glue)', 'taakinfo', '', None),
 }
 METINGEN = {'nen': 'NEN 7510-meting', 'nis2': 'NIS2-meting'}
 
@@ -121,6 +127,13 @@ def raad(titel: str) -> list[str]:
         if len(uit) >= 2:
             break
     return uit[:2]
+
+
+def vaste_links(titel: str) -> list[str]:
+    """Vaste verwijzingen van de standaard-onboardingtaken (Basis, Extra Veilig, Extra Veilig++), ook voor templates en projecten
+    die al bestonden voordat de omschrijving markeringen had."""
+    from .h_projecttemplates import TAAK_APP
+    return list(TAAK_APP.get(str(titel or '').strip().lower(), []))
 
 
 def markeer(tekst: str, app=(), info=(), meting=()) -> str:
@@ -414,9 +427,11 @@ def pr_werk(c: Ctx, b: dict) -> dict:
     sets = list(KIND_SETS.get(soort) or [])
     for t in taken:
         m = _marks(t)
-        app = m['app'] or raad(t.get('title') or '')
+        vast = vaste_links(t.get('title') or '')
+        app = m['app'] or vast or raad(t.get('title') or '')
         per_taak[str(t['id'])] = {'links': [x for x in (link_info(k) for k in app) if x], 'info': [k for k in m['info'] if k in SETS],
-                                  'meting': [k for k in m['meting'] if k in METINGEN], 'guessed': not m['app'] and bool(app)}
+                                  'meting': [k for k in m['meting'] if k in METINGEN], 'guessed': not m['app'] and not vast and bool(app),
+                                  'notes': len((d.get('taken') or {}).get(str(t['id'])) or [])}
         sets += [k for k in m['info'] if k in SETS and k not in sets]
     sets += [k for k in d['info'] if k in SETS and k not in sets]   # ook handmatig toegevoegde lijsten
     docs = [t for _, t, _ in DOCSETS[soort]] if soort in DOCSETS else ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
@@ -645,5 +660,17 @@ def voor_doc(pid: int, naam: str, klant: str, taken: list[dict]) -> dict:
                  'controles': [f"{x['title']} ({x.get('ref') or ''}): {STATUS_NL.get(x['status'], x['status'])} - {x['text']}" for x in m['checks']]}
                 for m in d['metingen'][-2:]]
     heeft = bool(sets and (any(d['info'].get(k) for k in sets) or d['metingen']))
+    # v2.115: informatie die bij een taak is vastgelegd (elke taak van elk project) gaat altijd mee naar IT Glue
+    titels = {str(t.get('id')): str(t.get('title') or t.get('titel') or '') for t in taken}
+    per_taak = {titels.get(tid) or f'Taak {tid}': [f"{x.get('text')} ({x.get('by') or 'onbekend'}, {x.get('at') or ''})" for x in lijst]
+                for tid, lijst in (d.get('taken') or {}).items() if lijst}
+    feiten = feitendocument(naam, klant, d, sets) if heeft else ''
+    if per_taak:
+        regels = [f'# {naam}', f'Klant: {klant}', ''] if not feiten else ['']
+        regels.append('# Vastgelegd bij de taken')
+        for titel, items in per_taak.items():
+            regels.append(f'## {titel}')
+            regels += [f'- {x}' for x in items]
+        feiten = (feiten + '\n' if feiten else '') + '\n'.join(regels)
     return {'kind': soort, 'kindName': KIND_NAAM.get(soort, ''), 'sets': sets, 'verzameld': verzameld, 'open': open_punten[:60], 'metingen': metingen,
-            'feiten': feitendocument(naam, klant, d, sets) if heeft else ''}
+            'feiten': feiten, 'taakinfo': per_taak}

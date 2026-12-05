@@ -4633,3 +4633,24 @@ def _nep_ig_req3(methode, pad, params=None, body=None, sleutel=None):
 
 
 _HIG._req = _nep_ig_req3
+
+
+# ---------------------------------------------------------------- v2.115 projecten naar de klant (testmodus)
+from . import h_projectklant as _HPK  # noqa: E402
+
+_HPK._contacten = lambda cid: ([{'id': 9101, 'name': 'Contact Directie', 'email': 'directie@voorbeeld.nl', 'title': 'Directeur', 'primary': True},
+                                 {'id': 9102, 'name': 'Contact Kantoor', 'email': 'kantoor@voorbeeld.nl', 'title': 'Office manager', 'primary': False}]
+                                if cid not in (None, '', 0) else [])
+_HPK._openen = lambda pad: None
+_pr_project3_basis = API['pr.project']
+
+
+def _pr_project3(c, b):
+    r = _pr_project3_basis(c, b)
+    for t in r['tasks']:
+        t.setdefault('completed', t['end'] if t.get('done') else '')
+    return r
+
+
+API['pr.project'] = _pr_project3
+API['pr.template.verwijzingen'] = lambda c, b: (c.L('(testmodus) Templateverwijzingen bijgewerkt.'), {'updated': 12, 'errors': []})[1]

@@ -5,13 +5,14 @@
 // - Metingen: NEN 7510- of NIS2-meting in de tenant van de klant als bewijs (momentopname).
 // - Wat er in IT Glue komt (per soort project een vaste set documenten plus de verzamelde informatie).
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Plus, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, NotebookPen, Plus, Trash2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip } from './ui.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
+import { klantBericht, openTaakInfo, useKlantOpties } from './ProjectKlant.jsx';
 
 const JN = [['ja', 'Ja'], ['deels', 'Deels'], ['nee', 'Nee'], ['nvt', 'N.v.t.']];
 const ST = { ok: ['g', 'in orde'], warn: ['o', 'aandacht'], err: ['r', 'actie nodig'], unknown: ['mu', 'onbekend'] };
@@ -36,6 +37,8 @@ export async function openKoppeling(l, ctx) {
     return;
   }
   if (l.kind === 'bedrijf') { if (p.companyId != null) openBedrijf(p.companyId); return; }
+  if (l.kind === 'comm') { if (ctx.onBericht) ctx.onBericht({ kind: 'voortgang' }); return; }
+  if (l.kind === 'taakinfo') { if (ctx.onInfo && t) ctx.onInfo(t); return; }
   if (t && !t.done) await zetActiefTicket({ id: t.id, soort: 'taak', number: '', title: t.title, project: p.name, projectId: p.id, company: p.company });
   if (ctx.onMin) ctx.onMin();
   if (l.kind === 'm365') { naarM365({ companyId: p.companyId, company: p.company, view: l.target }); return; }
@@ -65,17 +68,20 @@ const pctVan = (v) => (v.req ? Math.round((v.reqDone * 100) / v.req) : v.total ?
 // Knoppen bij een taak (in de takenlijst en in het taakvenster)
 export function TaakActies({ w, t, ctx, laad, groot = false }) {
   const x = w?.tasks?.[String(t.id)];
-  if (!x || (!x.links.length && !x.info.length && !x.meting.length)) return null;
+  if (!x) return null;
   const sets = x.info.map((k) => w.sets.find((s) => s.key === k)).filter(Boolean);
   return (
     <div className={'pw-acties' + (groot ? ' groot' : '')}>
-      {x.links.map((l) => (
-        <button key={l.key} type="button" className="pw-link" onClick={() => openKoppeling(l, { ...ctx, task: t })}
+      {x.links.filter((l) => l.kind !== 'taakinfo').map((l) => (
+        <button key={l.key} type="button" className={'pw-link' + (l.kind === 'comm' || l.kind === 'taakinfo' ? ' pw-eigen' : '')} onClick={() => openKoppeling(l, { ...ctx, task: t })}
           title={(l.kind === 'm365' || l.kind === 'start' ? 'Openen in de app; deze taak wordt je actieve taak (acties en tijd komen erop).' : l.label) + (x.guessed ? ' (voorstel op basis van de titel)' : '')}>
-          <ArrowUpRight size={12} /> {l.label}</button>))}
+          {l.kind === 'comm' ? <Mail size={12} /> : l.kind === 'taakinfo' ? <NotebookPen size={12} /> : <ArrowUpRight size={12} />} {l.label}</button>))}
       {sets.map((s) => (
         <button key={s.key} type="button" className={'pw-lijst' + (s.progress.reqDone >= s.progress.req && s.progress.done ? ' af' : '')} onClick={() => openLijst(ctx, s, laad)} title={s.intro}>
           <ClipboardList size={12} /> {s.title} <b>{s.progress.done}/{s.progress.total}</b></button>))}
+      {ctx.onInfo && (
+        <button type="button" className={'pw-info' + (x.notes ? ' gevuld' : '')} onClick={() => ctx.onInfo(t)} title="Informatie bij deze taak vastleggen: gaat altijd mee naar IT Glue (projectdocumentatie)">
+          <NotebookPen size={12} /> {x.notes ? `Vastgelegd (${x.notes})` : 'Informatie vastleggen'}</button>)}
       {x.meting.map((k) => <button key={k} type="button" className="pw-meet" onClick={() => meten(ctx, k, laad)} title="Meting in Microsoft 365 van de klant vastleggen als bewijs"><Gauge size={12} /> {METING[k]}</button>)}
     </div>);
 }
@@ -192,16 +198,18 @@ function Tabel({ cols, rijen, zet }) {
 }
 
 // Blok in het taakvenster: afhandelen in de app
-export function TaakWerkBlok({ project, tasks, t, onMin }) {
+export function TaakWerkBlok({ project, tasks, t, onMin, d }) {
   const [w, laad] = useWerk(project, tasks);
+  const [opties, laadOpties] = useKlantOpties(project);
   if (!w) return null;
   const x = w.tasks?.[String(t.id)];
-  if (!x || (!x.links.length && !x.info.length && !x.meting.length)) return null;
+  if (!x) return null;
+  const ctx = { project, onMin, onBericht: d ? (st) => klantBericht(d, opties, st, laadOpties) : undefined, onInfo: async (taak) => { await openTaakInfo(project.id, taak); laad(); } };
   return (
     <div className="card pw-taakblok">
       <h3 style={{ margin: '0 0 6px' }}><ListPlus size={16} style={{ verticalAlign: -3 }} /> Afhandelen in de app</h3>
       <div className="hint" style={{ marginTop: 0 }}>Openen in de app maakt deze taak je actieve taak: wat je daar doet komt met tijd op deze taak{onMin ? '; dit venster wordt geminimaliseerd (onderin terug te vinden)' : ''}.</div>
-      <TaakActies w={w} t={t} ctx={{ project, onMin }} laad={laad} groot />
+      <TaakActies w={w} t={t} ctx={ctx} laad={laad} groot />
       {x.guessed && <Msg kind="info">Voorstel op basis van de titel van de taak.</Msg>}
     </div>);
 }

@@ -103,6 +103,40 @@ FASEN = [
     ]),
 ]
 
+# v2.115: elke onboardingtaak verwijst naar waar je hem in de app afhandelt (sleutels van h_projectwerk.LINKS). Ook gebruikt voor
+# templates en projecten die al bestonden (op titel, h_projectwerk.vaste_links) en door 'Verwijzingen bijwerken' in Autotask.
+_T = [
+    ('Overdracht van sales doornemen', 'sales bedrijf'), ('Klant, contactpersonen en contract in Autotask controleren', 'bedrijf'),
+    ('Kick-off plannen met de klant', 'klantbericht'), ('GDAP-relatie / onboardinglink versturen en laten goedkeuren', 'klanten'),
+    ('Overdracht vorige leverancier regelen', 'vastleggen documentatie'), ('Netwerk en netwerkcomponenten inventariseren', 'rmm vastleggen'),
+    ('Werkplekken, servers en gebruikers inventariseren', 'rmm users'), ('Microsoft 365-tenant, domeinen en licenties inventariseren', 'lic domeinen'),
+    ('Back-up en herstelafspraken vastleggen', 'backup vastleggen'), ('Nulmeting beveiliging en alignement (NIS2, ISO, AVG)', 'securescore nen7510'),
+    ('Firewall en netwerk voorbereiden op UniFi en SOC', 'rmm siem'),
+    ('Datto RMM-site aanmaken en koppelen aan Autotask', 'bedrijf rmm'), ('Datto RMM-agent uitrollen op alle werkplekken en servers', 'rmm'),
+    ('Monitoringbeleid en alerts instellen', 'rmm servicedesk'), ('Beheer en monitoring netwerkcomponenten inrichten', 'rmm'),
+    ('Patchbeleid (Windows- en Microsoft-updates) instellen', 'rmm bitlocker'), ('Antivirus, anti-malware, EDR en ransomware-detectie uitrollen', 'edr'),
+    ('Lokaal beheeraccount justdata instellen', 'rmm documentatie'), ('Back-up inrichten en testrestore uitvoeren', 'backup'),
+    ('Microsoft 365-tenant koppelen aan het Autotask-bedrijf', 'klanten bedrijf'), ('Beheeraccounts en noodaccount vastleggen', 'users documentatie'),
+    ('MFA voor alle gebruikers', 'mfa ca'), ('Intune inrichten (configuratieprofielen, apps, inschrijving)', 'iprofielen iinschrijving'),
+    ('Voorwaardelijke toegang inrichten', 'ca'), ('Teams en SharePoint: structuur, rechten en delen', 'sharepoint spmappen'),
+    ('BitLocker-audit: alles versleuteld en sleutels in Entra', 'bitlocker'), ('Windows policy audit uitvoeren', 'iprofielen bitlocker'),
+    ('SPF, DKIM en DMARC inrichten en monitoring aanzetten', 'dmarc domeinen'), ('E-mailbeveiliging (INKY) inrichten als de klant die afneemt', 'inky'),
+    ('SaaS Alerts koppelen', 'siem'), ('Security awareness-training inrichten', 'bullphish'),
+    ('Vulnerability scanner op servers en netwerk', 'rmm vastleggen'), ('EDR op servers controleren', 'edr'),
+    ('Jaarlijks alignement NIS2, ISO en AVG inplannen', 'klantbericht servicedesk'),
+    ('Managed UniFi Ultimate Firewall leveren en inrichten', 'rmm vastleggen'), ('Managed SOC koppelen: organisatie en Microsoft 365', 'siem'),
+    ('Managed SOC koppelen: gebruikers en servers', 'siem edr'), ('Password manager uitrollen', 'documentatie vastleggen'),
+    ('Netwerk-pentest inplannen en uitvoeren', 'vastleggen klantbericht'),
+    ('Klantdocumentatie in IT Glue compleet maken', 'documentatie itglue'), ('Werkinstructies nieuwe medewerker en uit dienst', 'documentatie'),
+    ('Audit Secure7 en jaarlijks basis alignement (Security) inplannen', 'securescore klantbericht'),
+    ('Beveiligingsmaatregelen en afspraken documenteren', 'itglue ca'), ('SOC-, firewall- en pentestafspraken documenteren', 'documentatie vastleggen'),
+    ('Controle: alles uit het pakket is ingericht', 'bedrijf rmm'), ('Medewerkers informeren over de servicedesk', 'klantbericht'),
+    ('Oplevergesprek met de klant', 'klantbericht'), ('Overdracht aan de servicedesk (Level 1 en Level 2)', 'servicedesk itglue'),
+    ('Nazorg na twee weken', 'backup klantbericht'), ('Eerste beveiligingsrapportage bespreken', 'dmarc bullphish'),
+    ('Eerste SOC-rapportage bespreken', 'siem'),
+]
+TAAK_APP: dict[str, list[str]] = {n.lower(): k.split() for n, k in _T}
+
 
 def inhoud(niveau: str) -> list[dict]:
     """Fasen met taken van een template. Onboarding: alles van het pakket eronder zit erin. Omschrijving met de markeringen
@@ -115,7 +149,7 @@ def inhoud(niveau: str) -> list[dict]:
     mag = set(VOLGORDE[:VOLGORDE.index(niveau) + 1])
     uit = []
     for titel, van, tot, taken in FASEN:
-        t = [{'title': n, 'hours': u, 'description': markeer(d, raad(n))} for niv, n, u, d in taken if niv in mag]
+        t = [{'title': n, 'hours': u, 'description': markeer(d, TAAK_APP.get(n.lower()) or raad(n))} for niv, n, u, d in taken if niv in mag]
         if t:
             uit.append({'title': titel, 'from': van, 'to': tot, 'tasks': t})
     for i, f in enumerate(uit, 1):   # doorlopend nummeren (overgeslagen fasen)
@@ -245,6 +279,34 @@ def pr_template_standaard(c: Ctx, b: dict) -> dict:
     nieuw = [x for x in res if not x.get('bestond')]
     c.L(f"Standaardtemplates: {len(nieuw)} aangemaakt ({', '.join(x['name'] for x in nieuw) or 'alles bestond al'}).")
     return {'results': res, 'created': len(nieuw), 'errors': [e for x in nieuw for e in x.get('errors') or []]}
+
+
+@api('pr.template.verwijzingen')
+def pr_template_verwijzingen(c: Ctx, b: dict) -> dict:
+    """v2.115: in de bestaande onboardingtemplates (Basis, Extra Veilig, Extra Veilig++) en in templates met dezelfde taken elke taak
+    zonder verwijzing de regel 'In de app: ...' geven (ook zichtbaar in Autotask). Alleen aanvullen: niets weghalen of overschrijven."""
+    from . import h_autotask as A
+    from .h_projecten import _patch_taak
+    from .h_projectwerk import markeer
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Templates beheert de directie.')
+    at = A._at()
+    ids = [x['id'] for x in lijst(at)]
+    bij, fout = 0, []
+    for i in range(0, len(ids), 100):
+        for t in at.query('Tasks', [{'op': 'in', 'field': 'projectID', 'value': ids[i:i + 100]}], ['id', 'projectID', 'title', 'description'], 5000):
+            oms = str(t.get('description') or '')
+            keys = TAAK_APP.get(str(t.get('title') or '').strip().lower())
+            if not keys or '[app:' in oms:
+                continue
+            try:
+                _patch_taak(at, int(t['projectID']), {'id': t['id'], 'description': markeer(oms, keys)[:7900]})
+                bij += 1
+            except ApiFout as e:
+                fout.append(f"{t.get('title')}: {str(e)[:120]}")
+    c.L(f'Templateverwijzingen: {bij} taak/taken aangevuld{f", {len(fout)} fout" if fout else ""}.')
+    return {'updated': bij, 'errors': fout[:20]}
 
 
 @api('pr.template.nieuw')

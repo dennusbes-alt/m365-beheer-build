@@ -15,7 +15,12 @@ export default function SnelTicketKnop() {
   useEffect(() => {
     const t = (e) => { if (e.altKey && !e.ctrlKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); nieuwTicketSnel(); } };
     window.addEventListener('keydown', t);
-    return () => window.removeEventListener('keydown', t);
+    // Rechtsklik op de app in de taakbalk > Nieuw ticket (v2.115): de app komt naar voren en hier opent het venster
+    const kijk = () => api('app.actie', {}, { quiet: true }).then((r) => { if ((r.acties || []).includes('ticket')) nieuwTicketSnel(); }).catch(() => {});
+    kijk();
+    window.addEventListener('focus', kijk);
+    const iv = setInterval(() => { if (document.hasFocus()) kijk(); }, 4000);
+    return () => { window.removeEventListener('keydown', t); window.removeEventListener('focus', kijk); clearInterval(iv); };
   }, []);
   return <button type="button" className="topbtn snel-tk" onClick={nieuwTicketSnel} title="Nieuw ticket (Alt+N)"><Plus size={15} /> Ticket</button>;
 }
