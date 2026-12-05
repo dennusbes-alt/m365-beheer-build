@@ -1,7 +1,7 @@
 """Eigen abonnementen van Justdata (v2.105): diensten die Justdata zelf per maand verkoopt, naast pakketten (Service Bundles),
 Microsoft-licenties (Pax8), telefonie (IPOne) en Kaseya.
 
-- Standaard: Telefoon- en tabletbeheer (Intune), EUR 5 per telefoon/tablet per maand, geen inkoop (Intune zit in Business Premium van de
+- Standaard: Telefoonbeheer (Intune) en Tabletbeheer (Intune) (v2.109, elk EUR 5 per toestel per maand), geen inkoop (Intune zit in Business Premium van de
   klant); Secudoc (beveiligd mailen), per gebruiker, inkoop EUR 25, verkoop EUR 30. De directie past prijzen aan of voegt abonnementen
   toe (Instellingen > Abonnementen; gedeeld 'abonnementen' {items: {key: {...}}}).
 - Elk abonnement is in Autotask een dienst (Service) met dezelfde naam (`dienst_voor`: gekoppeld, anders op naam, anders aangemaakt
@@ -29,10 +29,14 @@ from .rechten import is_directie
 log = logging.getLogger('m365beheer')
 SLEUTEL = 'abonnementen'
 STAND = 'abonnementen-stand'
-EENHEDEN = {'apparaat': 'per telefoon/tablet', 'gebruiker': 'per gebruiker', 'organisatie': 'per organisatie', 'stuk': 'per stuk'}
+EENHEDEN = {'apparaat': 'per telefoon/tablet', 'telefoon': 'per telefoon', 'tablet': 'per tablet', 'gebruiker': 'per gebruiker',
+            'organisatie': 'per organisatie', 'stuk': 'per stuk'}
+OUDE_NAMEN = {'intune': 'Telefoon- en tabletbeheer (Intune)'}   # v2.109: telefoon en tablet apart; de bestaande dienst krijgt de nieuwe naam
 STANDAARD = [
-    {'key': 'intune', 'name': 'Telefoon- en tabletbeheer (Intune)', 'unit': 'apparaat', 'cost': 0.0, 'price': 5.0,
-     'note': 'Per telefoon of tablet per maand. Geen inkoop: Intune zit in Microsoft 365 Business Premium van de klant.'},
+    {'key': 'intune', 'name': 'Telefoonbeheer (Intune)', 'unit': 'telefoon', 'cost': 0.0, 'price': 5.0,
+     'note': 'Beheer van een zakelijke telefoon met Intune, per telefoon per maand. Geen inkoop: Intune zit in Microsoft 365 Business Premium.'},
+    {'key': 'intune-tablet', 'name': 'Tabletbeheer (Intune)', 'unit': 'tablet', 'cost': 0.0, 'price': 5.0,
+     'note': 'Beheer van een tablet met Intune, per tablet per maand. Geen inkoop: Intune zit in Microsoft 365 Business Premium.'},
     {'key': 'secudoc', 'name': 'Secudoc (beveiligd mailen)', 'unit': 'gebruiker', 'cost': 25.0, 'price': 30.0,
      'note': 'Beveiligd mailen, per gebruiker per maand.'},
 ]
@@ -92,7 +96,13 @@ def dienst_voor(at, key: str) -> int:
     sid = p.get('serviceId')
     if sid:
         try:
-            if (at.req('GET', f'Services/{int(sid)}') or {}).get('item'):
+            item = (at.req('GET', f'Services/{int(sid)}') or {}).get('item')
+            if item:
+                if OUDE_NAMEN.get(p['key']) and str(item.get('name') or '') == OUDE_NAMEN[p['key']]:
+                    try:   # v2.109: 'Telefoon- en tabletbeheer' heet nu 'Telefoonbeheer' (tablets hebben een eigen abonnement)
+                        at.req('PATCH', 'Services', {'id': int(sid), 'name': p['name'][:150]})
+                    except ApiFout as e:
+                        log.info('Abonnement %s: naam niet bijgewerkt: %s', p['name'], e)
                 return int(sid)
         except ApiFout:
             pass

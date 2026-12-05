@@ -36,7 +36,7 @@ export async function onboarding({ sales = true } = {}) {
   const vervolg = await openModal((close) => <Link r={r} naam={v.name} close={close} vervolg={sales} />, { wide: true });
   if (vervolg === 'klant') {
     const { NieuweKlant, nieuweKlantMaken } = await import('./Sales.jsx');
-    const k = await openModal((close) => <NieuweKlant naam={v.name} close={close} rmmStandaard={!tijdelijk} />, { wide: true });
+    const k = await openModal((close) => <NieuweKlant naam={v.name} close={close} rmmStandaard={!tijdelijk} vervolgKeuze={false} />, { wide: true });
     if (k) {
       const x = await nieuweKlantMaken(k, tijdelijk ? 'Tijdelijke toegang / proefmeting' : 'Nieuwe klant (onboarding)');
       if (x) {

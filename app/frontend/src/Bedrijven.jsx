@@ -158,11 +158,11 @@ export default function Bedrijven() {
     laad();
   };
   const nieuw = async () => {
-    const { NieuweKlant, nieuweKlantMaken } = await import('./Sales.jsx');
+    const { NieuweKlant, nieuweKlantMaken, naKlantVervolg } = await import('./Sales.jsx');
     const k = await openModal((close) => <NieuweKlant naam={q.trim()} close={close} />, { wide: true });
     if (!k) return;
     const x = await nieuweKlantMaken(k, 'Aangemaakt vanuit Bedrijven');
-    if (x) { laad(); openBedrijf(x.company.id); }
+    if (x) { laad(); if (!await naKlantVervolg(x)) openBedrijf(x.company.id); }
   };
   const export_ = () => csv(`bedrijven-${new Date().toISOString().slice(0, 10)}.csv`, [['Bedrijf', 'Type', 'Plaats', 'Telefoon', 'Website', 'Actief', 'Laatste activiteit', 'Aangemaakt'],
     ...(gekozen.length ? gekozen : lijst).map((b) => [b.name, b.type, b.city, b.phone, b.web, b.active ? 'ja' : 'nee', b.last, b.created])]);

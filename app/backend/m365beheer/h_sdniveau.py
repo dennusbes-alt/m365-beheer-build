@@ -16,11 +16,12 @@ import json
 import logging
 import re
 import statistics
+import threading
 import time
 from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from .clients import ApiFout
+from .clients import ApiFout, achtergrond_fn
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 from .rechten import eis_beheerder, is_beheerder, is_directie, is_facturatie
@@ -492,6 +493,28 @@ def sd_melding(c: Ctx, b: dict) -> dict:
     item = _CACHE.get('melding')
     if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return {**item[1], **_bestellingen(c)}
+    if item and time.time() - item[0] < 900:
+        # v2.108: nooit laten wachten (elke minuut, 2-25 s): het bekende direct, bijwerken op de achtergrond
+        if not _MELD_BEZIG.is_set():
+            _MELD_BEZIG.set()
+
+            def werk():
+                try:
+                    _melding_bereken(c, i)
+                except Exception as e:  # noqa: BLE001 - volgende ronde opnieuw
+                    log.info('Ticketmeldingen bijwerken niet gelukt: %s', str(e)[:160])
+                finally:
+                    _MELD_BEZIG.clear()
+            threading.Thread(target=achtergrond_fn(werk), daemon=True, name='sd-melding').start()
+        return {**item[1], **_bestellingen(c)}
+    return _melding_bereken(c, i)
+
+
+_MELD_BEZIG = threading.Event()
+
+
+def _melding_bereken(c: Ctx, i: dict) -> dict:
+    from . import h_autotask as A
     at = A._at()
     klaar = A._klaar(at, 'Tickets')
     velden = ['id', 'ticketNumber', 'title', 'companyID', 'createDate', 'status', 'assignedResourceID', 'priority']

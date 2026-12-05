@@ -235,10 +235,19 @@ def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
             continue
         if not naam or not prijs or not aantal:
             continue
+        code = str(r.get('code') or '')[:1].upper()
+        if code == 'P':   # v2.109: hardware gaat niet op het contract (levering via Voorraad / vaste prijs-ticket)
+            let_op.append(f'{naam}: hardware/product niet op het contract; bestel en lever via Voorraad of een vaste prijs-ticket')
+            continue
+        if code == 'L' and r.get('periode') == 'eenmalig':   # arbeid: op nacalculatie via tijdregels, niet als setup
+            let_op.append(f'{naam}: arbeid wordt gefactureerd op de geboekte uren (tarief Level 1 / Level 2), niet via het contract')
+            continue
+        if code == 'T':   # telefonie (IPOne) wordt buiten Autotask gefactureerd
+            let_op.append(f'{naam}: telefonie gaat via IPOne; vraag het aan via Servicedesk > Licenties (telefonie)')
+            continue
         if r.get('periode') == 'eenmalig':
             setup += prijs * aantal
             continue
-        code = str(r.get('code') or '')[:1].upper()
         key = str(r.get('key') or '') or {'B': f'base.r{i}', 'V': f'{niveau}.r{i}', 'E': f'dmarc.r{i}', 'M': f'lic.r{i}', 'A': f'abo.r{i}'}.get(code, f'los.r{i}')
         pakketregel = key.split('.')[0] in ('base', 'extra', 'extraPlus')
         if pakketregel and soort == 'tm':

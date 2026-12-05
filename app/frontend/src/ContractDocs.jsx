@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { ContactKeuze, SignifyLijst, SignifyVersturen, contactVoorstel, signifyStatus } from './Signify.jsx';
+import { OfferteRegels, eur as eurNl, offerteTotalen } from './OfferteRegels.jsx';
 
 const DOC_KORT = { offerte: 'Offerte', nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
 const contractdoc = (d) => d.key !== 'offerte';   // de offerte heeft een eigen venster (Offerte.jsx)
@@ -20,11 +21,22 @@ export function contractDocs({ companyId, company, opportunityId }) {
 
 // Eerst een klant kiezen (knop 'Contractdocumenten' bovenin Sales)
 export async function contractDocsKiezen() {
-  const k = await openModal((close) => <KlantKiezen close={close} />);
+  const k = await klantKiezenOfNieuw();
   if (k) contractDocs({ companyId: k.id, company: k.name });
 }
 
-export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen', uitleg }) {
+// Klant kiezen, of (v2.109) meteen een nieuwe klant aanmaken in Autotask. Geeft {id, name} of null.
+export async function klantKiezenOfNieuw(titel, uitleg) {
+  const k = await openModal((close) => <KlantKiezen close={close} titel={titel} uitleg={uitleg} nieuw />);
+  if (!k?.nieuw) return k || null;
+  const { NieuweKlant, nieuweKlantMaken } = await import('./Sales.jsx');
+  const r = await openModal((close) => <NieuweKlant naam={k.naam} close={close} vervolgKeuze={false} />, { wide: true });
+  if (!r) return null;
+  const x = await nieuweKlantMaken(r, 'Nieuwe klant (sales)');
+  return x ? { id: x.company.id, name: x.company.name } : null;
+}
+
+export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen', uitleg, nieuw = false }) {
   const [q, setQ] = useState('');
   const [lijst, setLijst] = useState([]);
   const t = useRef(null);
@@ -37,13 +49,14 @@ export function KlantKiezen({ close, titel = 'Contractdocumenten: klant kiezen',
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FileText size={18} />{titel}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{uitleg || <>Voor welke klant maak je de NDA, verwerkersovereenkomst en SLA? Nieuwe klant? Maak die eerst aan met <b>Nieuwe klant</b>.</>}</div>
+      <div className="hint" style={{ marginTop: 0 }}>{uitleg || <>Voor welke klant maak je de NDA, verwerkersovereenkomst en SLA? Nieuwe klant? Klik op <b>Nieuwe klant</b>: die wordt eerst in Autotask aangemaakt.</>}</div>
       <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
       <div className="list" style={{ maxHeight: 320, marginTop: 8 }}>
         {lijst.map((c) => <div key={c.id} className="li" onClick={() => close(c)}><span className="m"><b>{c.name}</b></span></div>)}
-        {q.trim().length >= 2 && !lijst.length && <div className="hint" style={{ padding: 10 }}>Geen klant gevonden.</div>}
+        {q.trim().length >= 2 && !lijst.length && <div className="hint" style={{ padding: 10 }}>Geen klant gevonden.{nieuw ? ' Maak hem aan met Nieuwe klant.' : ''}</div>}
       </div>
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        {nieuw && <Btn v="p" icon={Plus} onClick={() => close({ nieuw: true, naam: q.trim() })}>Nieuwe klant{q.trim() ? `: ${q.trim()}` : ''}</Btn>}</div>
     </>);
 }
 
@@ -79,6 +92,24 @@ function Veld({ l, v, on, w = 220, type = 'text', ph, mist }) {
     <div style={{ width: w, maxWidth: '100%', minWidth: 0 }}><label className="f" style={mist ? { color: 'var(--or)' } : undefined}>{l}{mist ? ' *' : ''}</label>
       <input type={type} value={v ?? ''} placeholder={ph} onChange={(e) => on(type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)}
         style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', ...(mist ? { borderColor: 'var(--or)' } : {}) }} /></div>);
+}
+
+// v2.109: wat de klant afneemt (zelfde regels als de offerte): pakket, licenties, abonnementen, telefonie, producten, arbeid
+function DienstenBlok({ v, setV }) {
+  const regels = ((v.offerte || {}).regels || []).filter((r) => String(r.naam || '').trim());
+  const [open, setOpen] = useState(!regels.length);
+  const t = offerteTotalen(regels);
+  const bedrag = [t.maand && `${eurNl(t.maand)} p/m`, t.jaar && `${eurNl(t.jaar)} per jaar`, t.eenmalig && `${eurNl(t.eenmalig)} eenmalig`].filter(Boolean).join(' · ');
+  return (
+    <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <b style={{ color: 'var(--navy)' }}>Dienstverlening: pakket, licenties, abonnementen, telefonie, producten en arbeid</b>
+        <span className="hint" style={{ margin: 0 }}>{regels.length ? `${regels.length} onderdeel/onderdelen · ${bedrag}` : 'nog niets gekozen'}</span>
+        <Btn s style={{ marginLeft: 'auto' }} onClick={() => setOpen(!open)}>{open ? 'Inklappen' : 'Samenstellen / wijzigen'}</Btn>
+      </div>
+      <div className="hint" style={{ margin: '2px 0 0' }}>Gelijk aan de offerte van deze klant. Komt in de SLA (bijlage A: afgenomen diensten) en wordt met de documenten bewaard.</div>
+      {open && <OfferteRegels v={v} setV={setV} />}
+    </div>);
 }
 
 function Sectie({ titel, children, open = true, extra }) {
@@ -311,6 +342,7 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
           {v.addendum && <Veld l="Datum addendum" v={v.addendumDatum} on={z('addendumDatum')} w={150} type="date" />}
         </div>
         {s.autotask?.pakket && <div className="hint">Pakket en omvang komen uit de contractsamenstelling in de app.</div>}
+        <DienstenBlok v={v} setV={setV} />
       </Sectie>
 
       <Sectie titel="4. Contactpersonen van de klant voor incidenten en datalekken">

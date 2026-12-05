@@ -18,7 +18,8 @@ import { naast, startTab, zetTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
-import { WachtChip, WachtKnop } from './Wachten.jsx';
+import { WachtKnop } from './Wachten.jsx';
+import { StatusChip } from './TicketStatus.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
 import Licenties, { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
 import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
@@ -386,8 +387,9 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           <div className="tk-meta"><span className="tk-nr">{t.number}</span><b>{t.company}</b>{t.contact && <span title={t.contactEmail || ''}>{t.contact}</span>}<span>{t.created}{t.age != null ? ` (${t.age} d)` : ''}</span>
             {eersteLijn && <> · {t.unassigned ? <Chip k="o">nog niemand</Chip> : <>bij <b>{t.assigned}</b></>}</>}</div>
           <div className="tk-chips">
+            <StatusChip t={t} />
             <SoortKeuze t={t} onGewijzigd={onGewijzigd} />
-            {t.status && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />{t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
+            {t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
             {t.overdue && <Chip k="r">over de deadline</Chip>}
             {t.kind === 'problem' && <Chip k="pu" title="Problem: oorzaak achter meerdere incidenten"><Puzzle size={11} /> problem</Chip>}
             {t.problemId && <button type="button" className="chip pu" style={{ cursor: 'pointer', border: 0 }} onClick={() => openTicket(t.problemId)} title="Hoort bij een problem: openen"><Puzzle size={11} /> bij problem</button>}

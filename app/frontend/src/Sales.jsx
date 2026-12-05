@@ -222,7 +222,7 @@ function KansVenster({ o, opt, close }) {
             <div className="ts-zoek" style={{ flex: 1 }}><Search size={14} /><input autoFocus value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
             <Btn s icon={Building2} onClick={() => setNieuwK(true)}>Nieuwe klant</Btn>
           </div>
-          {nieuwK && <div className="card" style={{ padding: 12, marginTop: 8 }}><NieuweKlant naam={zoek} close={async (r) => {
+          {nieuwK && <div className="card" style={{ padding: 12, marginTop: 8 }}><NieuweKlant naam={zoek} vervolgKeuze={false} close={async (r) => {
             if (!r) { setNieuwK(false); return; }
             const x = await nieuweKlantMaken(r, v.title);
             if (x) {
@@ -410,13 +410,13 @@ function KansDetail({ o, mag, close, inline }) {
 }
 
 // Nieuwe klant (altijd type Customer) met primaire contactpersoon, vanuit een saleskans
-export function NieuweKlant({ naam, close, rmmStandaard = true }) {
+export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = true }) {
   const [v, setV] = useState({ name: naam || '', phone: '', address: '', postalCode: '', city: '', web: '', firstName: '', lastName: '', email: '', contactPhone: '', title: '' });
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   // Direct mee regelen: site in Datto RMM en (optioneel) Full Service-contract als standaardcontract voor tickets
   const [rmm, setRmm] = useState(null);       // {configured}
   const eerste = new Date(); eerste.setDate(1);
-  const [x, setX] = useState({ rmm: rmmStandaard, full: false });
+  const [x, setX] = useState({ rmm: rmmStandaard, full: false, vervolg: vervolgKeuze ? 'offerte' : '' });
   const [cfg, setCfg] = useState(STANDAARD_CFG);
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
   useEffect(() => { api('rmm.status', {}, { quiet: true }).then((s) => setRmm({ configured: !!s.configured })).catch(() => setRmm({ configured: false })); }, []);
@@ -447,15 +447,21 @@ export function NieuweKlant({ naam, close, rmmStandaard = true }) {
             : <><b>Time &amp; Materials - {v.name.trim() || 'klantnaam'}</b> wordt het standaardcontract (uurtje factuurtje, tarief Level 1 en Level 2). Losse diensten (bijv. alleen EasyDMARC of een licentie) komen op een apart contract <b>Diensten - {v.name.trim() || 'klantnaam'}</b>.</>}</div>
           <Samensteller cfg={cfg} onChange={setCfg} periode={per} onPeriode={setPer} />
         </div>)}
+      {vervolgKeuze && <>
+        <div style={{ marginTop: 10 }}><b>Daarna verder met</b> <span className="hint" style={{ margin: 0 }}>(salestraject: offerte, dan NDA, verwerkersovereenkomst en SLA)</span></div>
+        <div className="btns" style={{ marginTop: 4 }}>
+          {[['offerte', 'Offerte maken'], ['docs', 'Contractdocumenten maken (NDA, VWO, SLA)'], ['beide', 'Offerte en daarna contractdocumenten'], ['', 'Niets, alleen de klant']].map(([k, l]) => (
+            <Btn s key={k} v={x.vervolg === k ? 'p' : ''} onClick={() => setX({ ...x, vervolg: k })}>{l}</Btn>))}
+        </div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ ...Object.fromEntries(Object.entries(v).map(([k, w]) => [k, w.trim()])), rmm: x.rmm && !!rmm?.configured,
-          full: x.full ? { cfg, ...per } : null })}>Klant aanmaken</button></div>
+          full: x.full ? { cfg, ...per } : null, vervolg: x.vervolg })}>Klant aanmaken{x.vervolg ? ' en verder' : ''}</button></div>
     </>);
 }
 
 // Klant aanmaken in Autotask, daarna (als gekozen) de site in Datto RMM en het Full Service-contract. Geeft {company, contact, done}.
 export async function nieuweKlantMaken(r, omschrijving = '') {
-  const { rmm, full, ...klant } = r;
+  const { rmm, full, vervolg, ...klant } = r;
   const x = await act('sa.bedrijf.nieuw', klant, { msg: 'Klant en contactpersoon aanmaken in Autotask...' });
   if (!x) return null;
   const done = [{ ok: true, t: `Klant ${x.company.name} met primaire contactpersoon ${x.contact.name} in Autotask` }];
@@ -469,7 +475,19 @@ export async function nieuweKlantMaken(r, omschrijving = '') {
       : { ok: false, t: 'Contract niet aangemaakt (zie melding)' });
   }
   toast(`Klant ${x.company.name} aangemaakt.`, 'g');
-  return { ...x, done };
+  return { ...x, done, vervolg: vervolg || '' };
+}
+
+// v2.109: na een nieuwe klant meteen door met de offerte en/of de contractdocumenten (keuze in NieuweKlant). Geeft true als er iets geopend is.
+export async function naKlantVervolg(x) {
+  if (!x?.vervolg) return false;
+  const k = { companyId: x.company.id, company: x.company.name };
+  if (x.vervolg === 'offerte' || x.vervolg === 'beide') {
+    const { offerteMaken } = await import('./Offerte.jsx');
+    await offerteMaken(k);
+  }
+  if (x.vervolg === 'docs' || x.vervolg === 'beide') await contractDocs(k);
+  return true;
 }
 
 function KlantKlaar({ done }) {
@@ -485,10 +503,12 @@ async function losseKlant() {
   if (!r) return;
   const x = await nieuweKlantMaken(r);
   if (!x) return;
+  if (await naKlantVervolg(x)) return;
   const docs = await openModal((close) => <><h3>Klant aangemaakt</h3><KlantKlaar done={x.done} />
     <div className="hint">Volgende stap in het salesproces: de NDA, verwerkersovereenkomst en SLA op naam van {x.company.name}.</div>
-    <div className="foot"><button className="btn" onClick={() => close(false)}>Sluiten</button><Btn v="p" icon={FileText} onClick={() => close(true)}>Contractdocumenten maken</Btn></div></>);
-  if (docs) contractDocs({ companyId: x.company.id, company: x.company.name });
+    <div className="foot"><button className="btn" onClick={() => close(false)}>Sluiten</button><Btn icon={Receipt} onClick={() => close('offerte')}>Offerte maken</Btn><Btn v="p" icon={FileText} onClick={() => close(true)}>Contractdocumenten maken</Btn></div></>);
+  if (docs === 'offerte') naKlantVervolg({ ...x, vervolg: 'offerte' });
+  else if (docs) contractDocs({ companyId: x.company.id, company: x.company.name });
 }
 
 // Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken

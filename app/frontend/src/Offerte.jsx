@@ -5,29 +5,17 @@
 // De offerte is een document van dezelfde soort als de contractdocumenten (sa.docs.*, document 'offerte'): de gegevens staan in data.offerte,
 // PDF/Word maken, bijlage bij de kans, Signify of e-mail en 'akkoord' (getekend) werken hetzelfde.
 import { useEffect, useRef, useState } from 'react';
-import { Calculator, CheckCircle2, FileSignature, FileText, FolderOpen, Mail, Plus, Receipt, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileSignature, FileText, FolderOpen, Mail, Receipt } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { SignifyVersturen, signifyStatus } from './Signify.jsx';
-import { DocStatus, KlantKiezen, MailVersturen, contractDocs } from './ContractDocs.jsx';
-import { STANDAARD_CFG, Samensteller } from './Contracten.jsx';
+import { DocStatus, MailVersturen, contractDocs, klantKiezenOfNieuw } from './ContractDocs.jsx';
+import { OfferteRegels, offerteTotalen } from './OfferteRegels.jsx';
 
 const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const PER = { maand: '/mnd', jaar: '/jaar', eenmalig: '' };
-// Veelgebruikte eenmalige kosten (prijs daarna aanpassen; 0 = nog invullen)
-const EENMALIG = [
-  { naam: 'Migratie e-mail en bestanden', omschrijving: 'Overzetten van postvakken, OneDrive en gedeelde bestanden naar Microsoft 365', aantal: 1, prijs: 0 },
-  { naam: 'Inrichten Microsoft 365-tenant', omschrijving: 'Tenant, domein, beveiliging en beleid volgens de Justdata-standaard', aantal: 1, prijs: 399 },
-  { naam: 'Werkplek inrichten', omschrijving: 'Per computer: installatie, Intune en overzetten van gegevens', aantal: 1, prijs: 0 },
-  { naam: 'Projecturen', omschrijving: 'Uitvoering volgens planning', aantal: 1, prijs: 0 },
-];
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
-export const offerteTotalen = (regels) => {
-  const t = { maand: 0, jaar: 0, eenmalig: 0 };
-  (regels || []).forEach((r) => { if (String(r.naam || '').trim()) t[r.periode in t ? r.periode : 'maand'] += (Number(r.prijs) || 0) * (Number(r.aantal) || 0); });
-  return t;
-};
+export { offerteTotalen };
 const totaalTekst = (t) => [t.eenmalig && `${eur(t.eenmalig)} eenmalig`, t.maand && `${eur(t.maand)} p/m`, t.jaar && `${eur(t.jaar)} per jaar`].filter(Boolean).join(' · ') || 'nog geen bedragen';
 
 // Stand van de offerte uit sa.docs.lees: geen / concept / gemaakt / verstuurd / akkoord
@@ -49,8 +37,7 @@ export function offerteMaken({ companyId, company, opportunityId }) {
 }
 
 export async function offerteKiezen() {
-  const k = await openModal((close) => <KlantKiezen close={close} titel="Offerte: klant kiezen"
-    uitleg="Voor welke klant maak je de offerte? Nieuwe klant (prospect)? Maak die eerst aan met Nieuwe klant, of begin bij een kans." />);
+  const k = await klantKiezenOfNieuw('Offerte: klant kiezen', 'Voor welke klant maak je de offerte? Nieuwe klant (prospect)? Klik op Nieuwe klant: die wordt eerst in Autotask aangemaakt.');
   if (k) offerteMaken({ companyId: k.id, company: k.name });
 }
 
@@ -192,9 +179,6 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   const [s, setS] = useState(null);
   const [v, setV] = useState(null);
   const [fout, setFout] = useState('');
-  const [samen, setSamen] = useState(false);
-  const [cfg, setCfg] = useState({ ...STANDAARD_CFG, pakket: true });
-  const [periode, setPeriode] = useState('year');
   const [vorm, setVorm] = useState(['pdf', 'docx']);
   const [klaar, setKlaar] = useState(null);
   const [stap, setStap] = useState('');
@@ -218,8 +202,6 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   const zo = (k) => (w) => setV({ ...v, offerte: { ...o, [k]: w } });
   const z = (k) => (w) => setV({ ...v, [k]: w });
   const regels = o.regels || [];
-  const zetRegel = (i, k, w) => zo('regels')(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
-  const t = offerteTotalen(regels);
   const leeg = (w) => w === undefined || w === null || String(w).trim() === '';
   const mist = [];
   if (leeg(v.naam)) mist.push('naam van de klant');
@@ -238,16 +220,6 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   const maken = async (concept) => {
     const r = await act('sa.docs.maken', { companyId, opportunityId, data: v, docs: ['offerte'], formats: vorm, attach: true, concept: !!concept }, { msg: 'Offerte maken...' });
     if (r) { bewaard.current = JSON.stringify(v); setKlaar(r); toast(r.concept ? 'Concept van de offerte gemaakt.' : 'Offerte gemaakt.', 'g'); }
-  };
-  const overnemen = async () => {
-    const r = await act('sa.docs.offerte.regels', { cfg }, { msg: 'Regels berekenen...', nobusy: true });
-    if (!r) return;
-    const vervang = !regels.some((x) => !leeg(x.naam)) || await ask(`Er staan al ${regels.length} regel(s) in de offerte. Vervangen door de ${r.regels.length} regel(s) uit de samenstelling (${r.pakket})?`, 'Vervangen');
-    if (!vervang) return;
-    setV({ ...v, pakket: cfg.pakket === false ? 'tm' : cfg.level, omvang: `${cfg.users} gebruikers${cfg.hasServers ? `, ${cfg.servers} server(s)` : ''}`,
-      offerte: { ...o, regels: r.regels, inbegrepen: r.inbegrepen, niveau: r.niveau, gebruikers: r.gebruikers, servers: r.servers, cfg } });
-    setSamen(false);
-    toast(`${r.regels.length} regel(s) overgenomen uit ${r.pakket}.`, 'g');
   };
   const contactKiezen = (id) => {
     const c = (v.beschikbareContacten || []).find((x) => String(x.id) === String(id));
@@ -328,44 +300,8 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
       </div>
 
       <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <b style={{ color: 'var(--navy)' }}>Producten en diensten</b>
-          <Btn s icon={Calculator} style={{ marginLeft: 'auto' }} onClick={() => setSamen(!samen)}>{samen ? 'Samenstellen sluiten' : 'Samenstellen (pakket + licenties)'}</Btn>
-          <Btn s icon={Plus} onClick={() => zo('regels')([...regels, { code: '', naam: '', omschrijving: '', aantal: 1, prijs: 0, periode: 'maand' }])}>Regel</Btn>
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
-          <span className="hint" style={{ margin: 0 }}>Eenmalig toevoegen:</span>
-          {EENMALIG.map((x) => <Btn s key={x.naam}
-            onClick={() => zo('regels')([...regels, { ...x, code: `X-${String(regels.filter((q) => String(q.code || '').startsWith('X-')).length + 1).padStart(3, '0')}`, periode: 'eenmalig' }])}>+ {x.naam}</Btn>)}
-        </div>
-        {samen && <div className="card" style={{ padding: 10, marginTop: 8, background: 'var(--acl)' }}>
-          <div className="hint" style={{ marginTop: 0 }}>Stel het pakket samen zoals op de offertepagina; met <b>Regels overnemen</b> komen de bedragen in de offerte (daarna nog aan te passen).</div>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}><input type="checkbox" checked={cfg.pakket !== false} onChange={(e) => setCfg({ ...cfg, pakket: e.target.checked })} />Met beheerpakket (Full Service)</label>
-          <Samensteller cfg={cfg} onChange={setCfg} periode={periode} onPeriode={setPeriode} />
-          <div className="btns" style={{ marginTop: 8 }}><Btn v="p" icon={Calculator} onClick={overnemen}>Regels overnemen</Btn></div>
-        </div>}
-        <table className="tbl" style={{ width: '100%', marginTop: 8 }}>
-          <thead><tr><th style={{ width: 90 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 70 }}>Aantal</th><th style={{ width: 100 }}>Prijs</th><th style={{ width: 130 }}>Periode</th><th style={{ width: 110, textAlign: 'right' }}>Totaal</th><th style={{ width: 30 }} /></tr></thead>
-          <tbody>
-            {regels.map((r, i) => (
-              <tr key={i}>
-                <td><input value={r.code || ''} onChange={(e) => zetRegel(i, 'code', e.target.value)} style={{ width: '100%' }} /></td>
-                <td><input value={r.naam || ''} onChange={(e) => zetRegel(i, 'naam', e.target.value)} placeholder="Product of dienst" style={{ width: '100%' }} />
-                  <input value={r.omschrijving || ''} onChange={(e) => zetRegel(i, 'omschrijving', e.target.value)} placeholder="Toelichting (optioneel)" style={{ width: '100%', marginTop: 3, fontSize: 12 }} /></td>
-                <td><input type="number" min="0" value={r.aantal ?? ''} onChange={(e) => zetRegel(i, 'aantal', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} /></td>
-                <td><input type="number" step="0.01" value={r.prijs ?? ''} onChange={(e) => zetRegel(i, 'prijs', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} /></td>
-                <td><select value={r.periode || 'maand'} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
-                  <option value="maand">per maand</option><option value="jaar">per jaar</option><option value="eenmalig">eenmalig</option></select></td>
-                <td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{PER[r.periode || 'maand']}</td>
-                <td><button type="button" className="ib" title="Regel weghalen" onClick={() => zo('regels')(regels.filter((_, j) => j !== i))}><Trash2 size={14} /></button></td>
-              </tr>))}
-            {!regels.length && <tr><td colSpan={7} className="hint" style={{ padding: 10 }}>Nog geen regels. Gebruik <b>Samenstellen</b> of voeg een regel toe.</td></tr>}
-          </tbody>
-        </table>
-        <div style={{ display: 'flex', gap: 18, justifyContent: 'flex-end', marginTop: 8, fontWeight: 700, color: 'var(--navy)' }}>
-          {t.eenmalig > 0 && <span>Eenmalig {eur(t.eenmalig)}</span>}<span>Maandelijks {eur(t.maand)}</span>{t.jaar > 0 && <span>Jaarlijks {eur(t.jaar)}</span>}
-          <span className="hint" style={{ margin: 0, fontWeight: 400 }}>excl. btw</span>
-        </div>
+        <b style={{ color: 'var(--navy)' }}>Producten, diensten en arbeid</b>
+        <OfferteRegels v={v} setV={setV} />
       </div>
 
       <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>

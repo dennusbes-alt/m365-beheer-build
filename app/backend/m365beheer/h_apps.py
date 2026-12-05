@@ -192,19 +192,18 @@ def _apps_list(c: Ctx, b: dict) -> dict:
                     'delegatedUsers': len((gedel.get(s['id']) or {}).get('users') or []), 'application': [], 'risk': []})
     kandidaten = [e for e in ent if e['kind'] != 'microsoft'][:400]
 
-    def rollen_van(e):
-        try:
-            return e, g.all(f"/servicePrincipals/{e['id']}/appRoleAssignments?$top=999")
-        except ApiFout:
-            return e, []
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        for e, l in ex.map(rollen_van, kandidaten):
-            for x in l:
-                res = _res(c, spid=x.get('resourceId') or '')
-                rol = ((res or {}).get('roles') or {}).get(x.get('appRoleId')) or {}
-                e['application'].append(f"{rol.get('value') or x.get('appRoleId')} ({x.get('resourceDisplayName') or (res or {}).get('name', '')})")
-                if rol.get('value') in RISICO:
-                    e['risk'].append(rol['value'])
+    # v2.108: via Graph $batch (20 per aanvraag) i.p.v. per app een losse aanvraag (was 77 s bij een klant met veel apps)
+    lijsten = g.batch_all([f"/servicePrincipals/{e['id']}/appRoleAssignments?$top=999" for e in kandidaten])
+    resources = {x.get('resourceId') for l in lijsten if isinstance(l, list) for x in l} - {None, ''}
+    with ThreadPoolExecutor(max_workers=6) as ex:   # de paar resource-apps (Graph, Exchange, SharePoint...) vooraf, tegelijk
+        list(ex.map(lambda rid: _res(c, spid=rid), resources))
+    for e, l in zip(kandidaten, lijsten):
+        for x in (l if isinstance(l, list) else []):
+            res = _res(c, spid=x.get('resourceId') or '')
+            rol = ((res or {}).get('roles') or {}).get(x.get('appRoleId')) or {}
+            e['application'].append(f"{rol.get('value') or x.get('appRoleId')} ({x.get('resourceDisplayName') or (res or {}).get('name', '')})")
+            if rol.get('value') in RISICO:
+                e['risk'].append(rol['value'])
     for e in ent:
         e['risk'] += [s for s in e['delegated'] if s in RISICO]
         e['risk'] = sorted(set(e['risk']))

@@ -2683,3 +2683,30 @@ small.rood { color: #c0392b; font-weight: 700 }
 .mon-tabel td { white-space: nowrap; }
 .mon-tabel.klein td:first-child { white-space: normal; min-width: 220px; }
 .mon-tabel th, .mon-tabel td { padding-left: 7px; padding-right: 7px; }
+
+/* v2.108: ticketstatus altijd duidelijk (TicketStatus.jsx) */
+.st-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 3px 9px; border-radius: 99px; font-size: 12.5px; font-weight: 800; white-space: nowrap; vertical-align: middle; border: 1.5px solid currentColor; background: #fff; line-height: 1.25 }
+.st-chip i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none }
+.st-chip.st-klein { font-size: 11.5px; padding: 2px 9px 2px 7px; margin-left: 6px }
+.st-bezig { color: #00608a; background: #e6f6fd }
+.st-nieuw { color: #fff; background: var(--hd, #1b7ea9); border-color: var(--hd, #1b7ea9) }
+.st-nieuw i { background: #fff }
+.st-actie { color: #fff; background: #7b3fc4; border-color: #7b3fc4; box-shadow: 0 0 0 3px rgba(123, 63, 196, .18) }
+.st-actie i { background: #fff; animation: st-puls 1.6s ease-in-out infinite }
+.st-wacht { color: #a65f00; background: #fff4e0 }
+.st-escal { color: #fff; background: var(--rd, #d64545); border-color: var(--rd, #d64545) }
+.st-escal i { background: #fff }
+.st-gepland { color: #4a5563; background: #edf1f4 }
+.st-klaar { color: var(--gr, #1f8a4c); background: var(--grl, #e5f5ec) }
+@keyframes st-puls { 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .st-actie i { animation: none } }
+
+/* v2.109: offerteregels samenstellen (offerte en contractdocumenten) */
+.or-soorten { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.or-soorten .btn svg { vertical-align: -2px; }
+.or-paneel { padding: 10px 12px; margin-top: 8px; background: var(--acl); }
+.or-keuzes { display: grid; gap: 4px; margin-top: 6px; max-height: 340px; overflow: auto; }
+.or-keuze { padding: 6px 8px; border: 1px solid var(--line, #dde3ea); border-radius: 6px; background: var(--card, #fff); }
+.or-tabel .or-groep td { background: var(--acl); color: var(--navy); font-size: 12.5px; padding-top: 6px; padding-bottom: 6px; }
+.or-tabel .or-groep td:nth-child(2) { font-weight: 700; }
+.or-tabel .or-groep td:nth-child(2) { white-space: nowrap; }

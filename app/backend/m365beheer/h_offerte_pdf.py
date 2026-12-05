@@ -337,19 +337,38 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
         p.set_text_color(*LEI)
         p.multi_cell(lw - 38, 5.2, str(w), new_x='LMARGIN', new_y='NEXT')
         yy = p.get_y() + 0.6
-    if o['licenties']:
+    if o['groepen']:   # v2.109: alle onderdelen van de offerte in het kort (pakket, licenties, abonnementen, telefonie, hardware, eenmalig)
         yy += 4
         p.set_font('LatoBlack', '', 12)
         p.set_text_color(*NAVY)
         p.set_xy(L, yy)
-        p.cell(lw, 6, 'Microsoft 365-licenties')
+        p.cell(lw, 6, 'In deze offerte')
         yy += 8
-        p.set_font('Lato', '', 9.2)
-        p.set_text_color(*LEI)
-        for t in o['licenties']:
-            p.set_xy(L, yy)
-            p.multi_cell(lw, 5, t, new_x='LMARGIN', new_y='NEXT')
-            yy = p.get_y() + 0.4
+        grens = p.h - onder_marge - 2
+        p.set_auto_page_break(False)   # het voorblad loopt nooit door naar een volgende pagina
+        for i, g in enumerate(o['groepen']):
+            if yy + 5.4 > grens:
+                p.set_font('Lato', '', 8)
+                p.set_text_color(*GRIJS)
+                p.set_xy(L + 4.5, yy - 0.6)
+                p.cell(lw - 4.5, 4.2, f"en nog {len(o['groepen']) - i} onderdeel/onderdelen: zie de kostenopbouw")
+                yy += 4.2
+                break
+            p.set_fill_color(*CYAAN)
+            p.rect(L + 0.5, yy + 1.9, 1.8, 1.8, style='F')
+            p.set_font('Lato', 'B', 9.2)
+            p.set_text_color(*LEI)
+            p.set_xy(L + 4.5, yy)
+            p.cell(44, 5.4, g['titel'])
+            p.set_font('Lato', '', 7.6)
+            p.set_text_color(*GRIJS)
+            p.cell(8, 5.4, f"{g['aantal']}x" if g.get('aantal', 0) > 1 else '')
+            p.set_font('Lato', 'B', 8.4)
+            p.set_text_color(*NAVY)
+            p.set_xy(L + 56, yy)
+            p.cell(lw - 56, 5.4, g['subtotaal'], align='R')
+            yy += 6.2
+        p.set_auto_page_break(True, margin=onder_marge)
     y_links = yy
     tx = L + lw + 8
     tw = R - tx
@@ -400,7 +419,8 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
             r.cell(kop_)
         for g in o['groepen']:
             r = t.row(style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=NAVY, fill_color=IJS))
-            r.cell(g['titel'], colspan=5)
+            r.cell(g['titel'], colspan=3)
+            r.cell(g.get('uitleg') or '', colspan=2, align='RIGHT', style=FontFace(family='Lato', size_pt=7.6, color=GRIJS, fill_color=IJS))
             for x in g['regels']:
                 r = t.row(style=FontFace(family='Lato', size_pt=8.6, color=LEI))
                 r.cell(x['code'], style=FontFace(family='Lato', size_pt=8, color=GRIJS))
@@ -410,7 +430,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
                 r.cell(x['totaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=LEI))
             if len(g['regels']) > 1:
                 r = t.row(style=FontFace(family='Lato', size_pt=8.2, color=GRIJS))
-                r.cell(f"Subtotaal {g['titel'].lower()}", colspan=4, align='RIGHT')
+                r.cell(f"Subtotaal {g['titel'][:1].lower() + g['titel'][1:] if not g['titel'].startswith('Microsoft') else g['titel']}", colspan=4, align='RIGHT')
                 r.cell(g['subtotaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.4, color=NAVY))
         if not o['groepen']:
             r = t.row()
@@ -437,6 +457,38 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
         p.cell(bw - 45, 7, w, align='R')
         yy += 8.2
     p.set_y(by + bh + 3)
+    # v2.109: tarieven arbeid (Level 1 / Level 2), altijd zichtbaar
+    tr = o.get('tarieven') or {'l1': 75.0, 'l2': 127.5}
+    ruimte(34)
+    p.ln(1)
+    by = p.get_y()
+    p.set_fill_color(*IJS)
+    p.rect(L, by, W, 25, style='F', round_corners=True, corner_radius=2.5)
+    p.set_fill_color(*CYAAN)
+    p.rect(L, by + 3, 1.4, 19, style='F')
+    p.set_font('LatoBlack', '', 10.5)
+    p.set_text_color(*NAVY)
+    p.set_xy(L + 5, by + 2.5)
+    p.cell(W - 10, 5.5, 'Tarieven arbeid')
+    for i, (lab, uitl, w) in enumerate((('Level 1 support', 'eerste lijn: vragen, storingen, gebruikers en werkplekken', tr['l1']),
+                                        ('Level 2 support', 'tweede lijn: servers, netwerk, security en projecten', tr['l2']))):
+        yy = by + 8.6 + i * 5.4
+        p.set_font('Lato', 'B', 9)
+        p.set_text_color(*LEI)
+        p.set_xy(L + 5, yy)
+        p.cell(32, 5, lab)
+        p.set_font('Lato', '', 8.4)
+        p.set_text_color(*GRIJS)
+        p.cell(W - 75, 5, uitl)
+        p.set_font('Lato', 'B', 9.4)
+        p.set_text_color(*NAVY)
+        p.set_xy(R - 40, yy)
+        p.cell(35, 5, f'{eur2(w)} per uur', align='R')
+    p.set_font('Lato', '', 7.6)
+    p.set_text_color(*GRIJS)
+    p.set_xy(L + 5, by + 19.6)
+    p.cell(W - 10, 4, 'Werk buiten het pakket (of zonder pakket) wordt per kwartier gefactureerd tegen deze tarieven.')
+    p.set_y(by + 28)
     tekst('Alle bedragen zijn exclusief btw. Microsoft-licenties volgen de prijzen en voorwaarden van Microsoft; een jaarcommitment '
           'kan tussentijds niet worden verlaagd.', 7.8, GRIJS, 4)
 

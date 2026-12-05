@@ -13,11 +13,12 @@ Elke melding heeft een vast id; de interface onthoudt welke je al gezien hebt.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from .clients import ApiFout
+from .clients import ApiFout, achtergrond_fn
 from .context import Ctx, api
 from .h_backup import _zet_auth
 
@@ -216,6 +217,30 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
     item = _CACHE.get('lijst')
     if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return item[1]
+    if item and time.time() - item[0] < 900:
+        # v2.108: nooit laten wachten (duurde 2-70 s, elke minuut): het bekende direct, bijwerken op de achtergrond
+        if not _BEZIG.is_set():
+            _BEZIG.set()
+            threading.Thread(target=achtergrond_fn(_ververs), args=(c,), daemon=True, name='meldingen').start()
+        return item[1]
+    return _bereken(c)
+
+
+_BEZIG = threading.Event()
+
+
+def _ververs(c: Ctx) -> None:
+    try:
+        _bereken(c)
+    except Exception as e:  # noqa: BLE001 - volgende ronde opnieuw
+        log.info('Meldingen bijwerken niet gelukt: %s', str(e)[:160])
+    finally:
+        _BEZIG.clear()
+
+
+def _bereken(c: Ctx) -> dict:
+    from . import h_autotask as A
+    from .h_mail import afzender
     at = A._at()
     A.druk_meten(at)
     try:

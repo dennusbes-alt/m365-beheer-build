@@ -723,6 +723,7 @@ def sla(k: dict, j: dict) -> dict:
                                                                                          f"Bel de servicedesk ({j.get('servicedeskTel') or ''}) en volg de keuze voor spoed")],
             ['Afwijkingen van deze SLA', k.get('afwijkingen') or 'Geen'],
         ], [1.2, 2.8]),
+        *_afgenomen_diensten(k),
         ('pagina',),
         ('h1', 'Bijlage B · Back-up en disaster recovery per dienst'),
     ]
@@ -812,7 +813,12 @@ def offerte(k: dict, j: dict) -> dict:
     if k.get('ingangsdatum'):
         gegevens.append(['Gewenste ingangsdatum', datum_nl(k.get('ingangsdatum'), True)])
     rijen = []
-    for r in regels:
+    vorige = None
+    for r in sorted(regels, key=lambda x: _groep_volgorde(groep_van(x))):   # v2.109: per groep (pakket, licenties, abonnementen, ...)
+        g = groep_van(r)
+        if g != vorige:
+            rijen.append(['', g.upper(), '', '', ''])
+            vorige = g
         p = PERIODE.get(r.get('periode') or 'maand', '/mnd')
         naam = str(r.get('naam') or '') + (f"\n{r['omschrijving']}" if r.get('omschrijving') else '')
         aantal = r.get('aantal') or 0
@@ -826,6 +832,11 @@ def offerte(k: dict, j: dict) -> dict:
                                ('Jaarlijks (vooraf)', f"{eur(tot['jaar'])}/jaar" if tot['jaar'] else '')) if w]
     if som:
         bl.append(('tabel', ['Totaal', 'Bedrag (excl. btw)'], som, [3.2, 1.4]))
+    tr = tarieven(o)
+    bl += [('h2', 'Tarieven arbeid'), ('tabel', ['Soort werk', 'Tarief (excl. btw)'],
+            [['Level 1 support (eerste lijn: vragen, storingen, gebruikers en werkplekken)', f"{eur(tr['l1'])} per uur"],
+             ['Level 2 support (tweede lijn: servers, netwerk, security en projecten)', f"{eur(tr['l2'])} per uur"]], [3.2, 1.4]),
+           ('klein', 'Werk dat niet onder het pakket valt (of zonder pakket) wordt per kwartier gefactureerd tegen deze tarieven.')]
     bl.append(('klein', 'Alle bedragen zijn exclusief btw. Licenties van Microsoft volgen de prijzen en voorwaarden van Microsoft; '
                         'een jaarcommitment kan tussentijds niet worden verlaagd.'))
     if o.get('inbegrepen'):
@@ -844,9 +855,53 @@ def offerte(k: dict, j: dict) -> dict:
             'blokken': bl, 'offerte': _offerte_model(k, j, o, regels, tot, titel, nummer)}
 
 
-GROEP = {'B': 'Beheerpakket', 'V': 'Beheerpakket', 'E': 'Beheerpakket', 'M': 'Microsoft 365-licenties', 'A': 'Abonnementen', 'D': 'Overige diensten',
-         'S': 'Eenmalige kosten'}
-GROEP_VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Abonnementen', 'Overige diensten', 'Eenmalige kosten']
+GROEP = {'B': 'Beheerpakket', 'V': 'Beheerpakket', 'E': 'Beheerpakket', 'M': 'Microsoft 365-licenties', 'A': 'Abonnementen', 'T': 'Telefonie',
+         'D': 'Overige diensten', 'L': 'Arbeid', 'P': 'Hardware en producten', 'S': 'Eenmalige kosten', 'X': 'Eenmalige kosten'}
+GROEP_VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Abonnementen', 'Telefonie', 'Overige diensten', 'Arbeid', 'Hardware en producten', 'Eenmalige kosten']
+TARIEVEN = {'l1': 75.0, 'l2': 127.5}   # v2.109: uurtarieven arbeid (Level 1 / Level 2), per offerte aan te passen (offerte.tarieven)
+GROEP_UITLEG = {'Beheerpakket': 'systeembeheer, support en beveiliging', 'Microsoft 365-licenties': 'via Pax8, per licentie',
+                'Abonnementen': 'o.a. telefoon- en tabletbeheer, Secudoc', 'Telefonie': 'vaste telefonie en mobiel',
+                'Overige diensten': 'losse diensten', 'Arbeid': 'uren tegen het tarief Level 1 of Level 2', 'Hardware en producten': 'eenmalig, levering na akkoord',
+                'Eenmalige kosten': 'inrichting, migratie en projecturen'}
+
+
+def _afgenomen_diensten(k: dict) -> list:
+    """v2.109: SLA bijlage A: de doorlopende diensten uit de offerte (pakket, licenties, abonnementen, telefonie, diensten) en de
+    tarieven voor arbeid. Hardware en eenmalige kosten horen niet bij de SLA."""
+    o = k.get('offerte') or {}
+    rijen = []
+    for r in sorted(o.get('regels') or [], key=lambda x: _groep_volgorde(groep_van(x))):
+        if not str(r.get('naam') or '').strip() or r.get('periode') == 'eenmalig' or groep_van(r) in ('Hardware en producten', 'Eenmalige kosten'):
+            continue
+        try:
+            aantal = float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            aantal = 0
+        rijen.append([groep_van(r), str(r.get('naam') or ''), (str(int(aantal)) if aantal.is_integer() else str(aantal).replace('.', ','))
+                      + (' uur' if groep_van(r) == 'Arbeid' else '')])
+    tr = tarieven(o)
+    uit = []
+    if rijen:
+        uit += [('h2', 'Afgenomen diensten'), ('tabel', ['Soort', 'Dienst', 'Aantal'], rijen, [1.2, 2.4, 0.6])]
+    uit += [('h2', 'Tarieven arbeid'),
+            ('tabel', ['Soort werk', 'Tarief (excl. btw)'], [['Level 1 support (eerste lijn)', f"{eur(tr['l1'])} per uur"],
+                                                             ['Level 2 support (tweede lijn)', f"{eur(tr['l2'])} per uur"]], [2.8, 1.2]),
+            ('klein', 'Werk buiten het pakket wordt per kwartier gefactureerd tegen deze tarieven.')]
+    return uit
+
+
+def groep_van(r: dict) -> str:
+    """Groep van een offerteregel: op de artikelcode (P = hardware/producten, T = telefonie ook als ze eenmalig zijn), anders eenmalig."""
+    code = str(r.get('code') or '')[:1].upper()
+    if code in ('P', 'T', 'L'):
+        return GROEP[code]
+    if r.get('periode') == 'eenmalig':
+        return 'Eenmalige kosten'
+    return GROEP.get(code, 'Overige diensten') if code else 'Overige diensten'
+
+
+def _groep_volgorde(g: str) -> int:
+    return GROEP_VOLGORDE.index(g) if g in GROEP_VOLGORDE else len(GROEP_VOLGORDE)
 NIVEAU_NAAM = {'none': 'Basis', 'extra': 'Extra Veilig', 'extraPlus': 'Extra Veilig++', 'tm': 'Geen pakket (op nacalculatie)'}
 
 
@@ -863,20 +918,22 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
     for r in regels:
         periode = r.get('periode') if r.get('periode') in per else 'maand'
         code = str(r.get('code') or '')
-        g = 'Eenmalige kosten' if periode == 'eenmalig' else GROEP.get(code[:1].upper(), 'Overige diensten') if code else 'Overige diensten'
+        g = groep_van(r)
         try:
             prijs, aantal = float(r.get('prijs') or 0), float(r.get('aantal') or 0)
         except (TypeError, ValueError):
             prijs, aantal = 0.0, 0.0
         groepen.setdefault(g, []).append({'code': code, 'naam': str(r.get('naam') or ''), 'omschrijving': str(r.get('omschrijving') or ''),
-                                          'aantal': str(int(aantal) if aantal.is_integer() else aantal).replace('.', ','),
-                                          'prijs': eur2(prijs) + per[periode], 'totaal': eur2(prijs * aantal) + per[periode]})
+                                          'aantal': str(int(aantal) if aantal.is_integer() else aantal).replace('.', ',') + (' uur' if code[:1].upper() == 'L' else ''),
+                                          'prijs': eur2(prijs) + ('/uur' if code[:1].upper() == 'L' and periode == 'eenmalig' else per[periode]), 'totaal': eur2(prijs * aantal) + per[periode]})
         s = sub.setdefault(g, {})
         s[periode] = s.get(periode, 0) + prijs * aantal
     lijst = []
     for g in GROEP_VOLGORDE + [x for x in groepen if x not in GROEP_VOLGORDE]:
         if g in groepen:
-            lijst.append({'titel': g, 'regels': groepen[g], 'subtotaal': ' + '.join(eur2(v) + per[p] for p, v in sub[g].items() if v) or eur2(0)})
+            per_sub = {**per, 'eenmalig': '' if g == 'Eenmalige kosten' else ' eenmalig'}
+            lijst.append({'titel': g, 'uitleg': GROEP_UITLEG.get(g, ''), 'aantal': len(groepen[g]), 'regels': groepen[g],
+                          'subtotaal': ' + '.join(eur2(v) + per_sub[p] for p, v in sub[g].items() if v) or eur2(0)})
     # configuratie: niveau en omvang (uit de samenstelling, anders de gegevens van de klant)
     niveau = o.get('niveau') or k.get('pakket') or ''
     gebruikers = o.get('gebruikers')
@@ -951,7 +1008,21 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
             'klant': {'naam': K, 'tav': f"t.a.v. {k['ondertekenaar']}" if k.get('ondertekenaar') else '', 'adres': _adres(k),
                       'email': o.get('email') or '', 'telefoon': o.get('telefoon') or ''},
             'meta': meta, 'config': config, 'licenties': licenties, 'tegels': tegels, 'groepen': lijst, 'som': som, 'inbegrepen': secties,
-            'opmerkingen': str(o.get('opmerkingen') or '').strip(), 'voorwaarden': voorwaarden, 'ondertekening': teken}
+            'opmerkingen': str(o.get('opmerkingen') or '').strip(), 'voorwaarden': voorwaarden, 'ondertekening': teken,
+            'tarieven': tarieven(o)}
+
+
+def tarieven(o: dict) -> dict:
+    """Uurtarieven arbeid voor de offerte: Level 1 en Level 2 (standaard EUR 75 en EUR 127,50, per offerte aan te passen)."""
+    t = dict(TARIEVEN)
+    for k in t:
+        try:
+            v = float(((o or {}).get('tarieven') or {}).get(k) or 0)
+            if v > 0:
+                t[k] = v
+        except (TypeError, ValueError):
+            pass
+    return t
 
 
 def _plus_dagen(s, n: int) -> str:

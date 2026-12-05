@@ -238,6 +238,45 @@ class Graph:
             url = r.get('@odata.nextLink')
         return uit
 
+    def batch_all(self, paden: list[str], tegelijk: int = 4) -> list:
+        """Veel GET-lijsten tegelijk via Graph $batch (20 per aanvraag, `tegelijk` aanvragen parallel): ~20x minder rondes dan
+        losse aanvragen. Per pad de lijst (alle pagina's) of een ApiFout. Mislukte of gesmoorde (429) onderdelen en vervolgpagina's
+        gaan los via all()."""
+        uit: list = [None] * len(paden)
+
+        def blok(start: int) -> None:
+            stuk = paden[start:start + 20]
+            try:
+                r = self.post('https://graph.microsoft.com/v1.0/$batch',
+                              {'requests': [{'id': str(i), 'method': 'GET', 'url': p if p.startswith('/') else '/' + p} for i, p in enumerate(stuk)]})
+                antw = {int(x['id']): x for x in r.get('responses') or []}
+            except ApiFout:
+                antw = {}
+            for i, p in enumerate(stuk):
+                x = antw.get(i) or {}
+                try:
+                    if x.get('status') == 200:
+                        body = x.get('body') or {}
+                        lijst = list(body.get('value') or [])
+                        if body.get('@odata.nextLink'):
+                            lijst += self.all(body['@odata.nextLink'])
+                        uit[start + i] = lijst
+                    elif 400 <= int(x.get('status') or 0) < 500 and x.get('status') != 429:
+                        e = (x.get('body') or {}).get('error') or {}
+                        uit[start + i] = ApiFout(e.get('message') or e.get('code') or f"Graph {x.get('status')}", int(x['status']))
+                    else:
+                        uit[start + i] = self.all(p)   # batch mislukt, 429 of 5xx: los (met de gewone herhaalpogingen)
+                except ApiFout as e:
+                    uit[start + i] = e
+        starts = list(range(0, len(paden), 20))
+        for w in range(0, len(starts), tegelijk):   # golven van `tegelijk` batches
+            golf = starts[w:w + tegelijk]
+            if len(golf) == 1:
+                blok(golf[0])
+            else:
+                parallel({str(s): (lambda s=s: blok(s)) for s in golf})
+        return uit
+
     def all_of(self, *paden: str) -> list:
         """Probeert het eerste pad; geeft Graph een 400 (bijv. filter niet ondersteund), dan het volgende."""
         for i, p in enumerate(paden):

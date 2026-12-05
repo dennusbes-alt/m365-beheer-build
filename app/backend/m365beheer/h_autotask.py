@@ -320,6 +320,36 @@ def _ik(at: Autotask) -> dict:
         return _AT['me']
     if not mail:
         raise ApiFout('Niet aangemeld.')
+    # Snel starten (v2.108): wie je in Autotask bent verandert bijna nooit, maar uitzoeken kost 3-4 Autotask-vragen (5-7 s na het
+    # inloggen, Mijn dag en Servicedesk wachtten daarop). Bekend van de vorige keer (max. 7 dagen) = direct, en op de achtergrond controleren.
+    from . import lokaal
+    bekend = (lokaal.lees(_IK_BESTAND, {}) or {}).get(mail)
+    if isinstance(bekend, dict) and bekend.get('id') and time.time() - float(bekend.get('t') or 0) < 7 * 86400:
+        with _ik_lock:
+            if not (_AT.get('me', {}).get('mail') == mail and _AT['me'].get('id')):
+                _AT['me'] = {**bekend, 'mail': mail, 't': time.time()}
+                threading.Thread(target=achtergrond_fn(_ik_controleren), args=(mail,), daemon=True, name='ik-controle').start()
+        return _AT['me']
+    with _ik_lock:   # nooit dubbel tegelijk uitzoeken (Mijn dag, Servicedesk en het opwarmen vragen het tegelijk)
+        if _AT.get('me', {}).get('mail') == mail and _AT['me'].get('id') and time.time() - _AT['me'].get('t', 0) < 3600:
+            return _AT['me']
+        return _ik_ophalen(at, a, mail)
+
+
+_IK_BESTAND = 'autotask-medewerker.json'
+_ik_lock = threading.Lock()
+
+
+def _ik_controleren(mail: str) -> None:
+    """Achtergrond: de bekende medewerker opnieuw uitzoeken en bijwerken (koppeling of rol kan veranderd zijn)."""
+    try:
+        with _ik_lock:
+            _ik_ophalen(_at(), _AUTH.get('auth'), mail)
+    except Exception as e:  # noqa: BLE001 - het bekende blijft gelden
+        log.info('Autotask-medewerker controleren niet gelukt: %s', e)
+
+
+def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
     naam = str(getattr(a, 'naam', '') or '')
     gekoppeld = _medewerkers().get(mail)
     if gekoppeld:
@@ -348,6 +378,10 @@ def _ik(at: Autotask) -> dict:
                  'shared': gedeeld, 'key': f"{res['id']}:{rol}" if gedeeld else str(res['id']), 't': time.time()}
     if gedeeld:
         log.info('Autotask: %s werkt als gedeelde servicedeskmedewerker met eigen rol %s', mail, rol)
+    from . import lokaal   # alleen id's, naam en rol (geen sleutels of klantgegevens)
+    alle = lokaal.lees(_IK_BESTAND, {}) or {}
+    alle[mail] = {k: _AT['me'][k] for k in ('id', 'name', 'role', 'shared', 'key', 't')}
+    lokaal.schrijf(_IK_BESTAND, alle)
     return _AT['me']
 
 
@@ -1743,6 +1777,8 @@ def at_medewerker_set(c: Ctx, b: dict) -> dict:
             alle[mail]['roleId'] = int(b['roleId'])   # gedeelde servicedesk-resource: eigen rol
     GEDEELD.schrijf_raw('autotask-medewerkers', json.dumps(alle))
     _AT.pop('me', None)
+    from . import lokaal
+    lokaal.wis(_IK_BESTAND)   # koppeling gewijzigd: niet de oude medewerker van schijf gebruiken
     c.L(f"{mail} boekt voortaan als {b.get('name')} in Autotask." if b.get('resourceId') is not None else f'Koppeling van {mail} verwijderd.')
     return {'mapping': alle}
 

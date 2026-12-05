@@ -6,6 +6,7 @@ import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
+import { StatusChip } from './TicketStatus.jsx';
 
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
 const naar = (tab, extra = {}) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab, ...extra } }));
@@ -103,8 +104,8 @@ export default function Dashboard() {
         <Blok icon={Ticket} titel="Mijn tickets" n={t.length} laadt={(d.pending || []).includes('tickets')} actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'mijn' })}>alle</button>}>
           {t.slice(0, 12).map((x) => (
             <Regel key={x.id} rood={x.overdue} {...naast('ticket', x.id)} onClick={() => openTicket(x.id)} titel={x.title}
-              sub={[x.number, x.company, x.status, x.due && `deadline ${x.due}`].filter(Boolean).join(' · ')}
-              rechts={<>{x.overdue && <Chip k="r"><AlertTriangle size={11} /> te laat</Chip>}{x.waiting && <Chip k="o"><Hourglass size={11} /> wacht</Chip>}{x.isNew && <Chip k="g">nieuw</Chip>}</>} />))}
+              sub={[x.number, x.company, x.due && `deadline ${x.due}`].filter(Boolean).join(' · ')}
+              rechts={<>{x.overdue && <Chip k="r"><AlertTriangle size={11} /> te laat</Chip>}<StatusChip t={x} klein /></>} />))}
           {t.length > 12 && <div className="hint">+ {t.length - 12} meer</div>}
         </Blok>
 
