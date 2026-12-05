@@ -65,40 +65,63 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const toonProblems = !L1 || problems.length > 0;
   const incOpen = problems.reduce((n, p) => n + (p.incidentsOpen || 0), 0);
 
-  // In gewone taal: hoe staat de queue ervoor (stoplicht + zinnen)
-  const zinnen = [];
-  if (nieuw.length) zinnen.push([triageLaat.length ? 'r' : 'o', `${nieuw.length} ${nieuw.length === 1 ? 'ticket wacht' : 'tickets wachten'} op iemand die ${nieuw.length === 1 ? 'het' : 'ze'} oppakt${triageLaat.length ? `; ${triageLaat.length} daarvan al langer dan ${triageMin} minuten` : ''}.`, () => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken', nieuw, { sort: 'hours', richting: -1 })]);
-  if (laat.length) zinnen.push(['r', `${laat.length} ${laat.length === 1 ? 'ticket is' : 'tickets zijn'} over de deadline (SLA verlopen).`, () => toon('Over de deadline', laat)]);
   const prioLos = prio.filter((t) => t.unassigned);
-  if (prioLos.length) zinnen.push(['r', `${prioLos.length} ${prioLos.length === 1 ? 'ticket' : 'tickets'} met hoge prioriteit ${prioLos.length === 1 ? 'heeft' : 'hebben'} nog geen behandelaar.`, () => toon('Hoge prioriteit zonder behandelaar', prioLos)]);
-  if (wacht.length) zinnen.push(['b', `${wacht.length} ${wacht.length === 1 ? 'ticket wacht' : 'tickets wachten'} op de klant, een leverancier of een collega (telt niet als te laat).`, () => toon('Wachtende tickets', wacht)]);
-  const stand = zinnen.some((z) => z[0] === 'r') ? 'r' : zinnen.some((z) => z[0] === 'o') ? 'o' : 'g';
   const [uitleg, setUitleg] = useState(false);
   const staat = (n, erg) => (!n ? 'ok' : erg ? 'actie' : 'let');
+  const nu = Date.now();
+  const oudsteTriage = triageLaat.reduce((m, t) => Math.max(m, t.hours || 0), 0);
+  const overUren = laat.map((t) => (t.dueAt ? (nu - Date.parse(t.dueAt)) / 36e5 : 0)).filter((h) => h > 0);
+  const laatLos = laat.filter((t) => t.unassigned).length;
+  const escal = echt.filter((t) => t.escalated).length;
+  // Actiepunten (v2.116.4): op volgorde van wat eerst moet, rustig opgemaakt; dringend deel apart in de balk
+  const punten = [
+    { k: 'nieuw', volg: 2, icon: Inbox, l: L1 ? 'Nieuw / niet opgepakt' : 'Op te pakken', n: nieuw.length, deel: triageLaat.length, st: staat(nieuw.length, triageLaat.length),
+      sub: L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min zonder behandelaar` : `alles binnen ${triageMin} min`) : `nieuw, geëscaleerd en nog open${escal ? ` · ${escal} geëscaleerd` : ''}`,
+      ok: 'niets op te pakken', klik: () => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 }) },
+    ...(L1 ? [{ k: 'triage', volg: 1, icon: Timer, l: `Triage > ${triageMin} min`, n: triageLaat.length, deel: triageLaat.length, st: staat(triageLaat.length, true),
+      sub: `nog niemand op gezet · oudste wacht ${duur(oudsteTriage)}`, ok: 'elk nieuw ticket op tijd opgepakt',
+      klik: () => toon(`Triage te laat (> ${triageMin} min)`, triageLaat, { sort: 'hours', richting: -1 }) }] : []),
+    { k: 'laat', volg: 3, icon: AlertTriangle, l: 'Over de deadline', n: laat.length, deel: laatLos, st: staat(laat.length, true),
+      sub: `SLA verlopen${laatLos ? ` · ${laatLos} zonder behandelaar` : ''}${overUren.length ? ` · tot ${duur(Math.max(...overUren))} over tijd` : ''}`, ok: 'geen verlopen SLA',
+      klik: () => toon('Over de deadline', laat) },
+    { k: 'prio', volg: 4, icon: Flame, l: 'Hoge prioriteit', n: prio.length, deel: prioLos.length, st: staat(prio.length, prioLos.length),
+      sub: prioLos.length ? `${prioLos.length} zonder behandelaar` : 'allemaal opgepakt', ok: 'geen hoge prioriteit open', klik: () => toon('Hoge prioriteit', prio) },
+  ];
 
   return (
     <div className="qd">
-      <div className={`qd-samen st-${stand}`}>
-        <div className="qd-licht"><i className="r" /><i className="o" /><i className="g" /></div>
-        <div className="qd-samen-t">
-          <b>{stand === 'g' ? 'Alles is onder controle.' : stand === 'o' ? 'Let op: er ligt werk klaar.' : 'Actie nodig.'}</b>
-          {zinnen.length ? <ul>{zinnen.map(([k, z, klik], i) => <li key={i} className={k}><button type="button" onClick={klik}>{z}</button></li>)}</ul>
-            : <span>Geen nieuwe tickets, niets te laat en geen hoge prioriteit zonder behandelaar. {echt.length} open {echt.length === 1 ? 'ticket' : 'tickets'} in behandeling.</span>}
+      <div className="qd-nu">
+        <div className="qd-nu-kop">
+          <b>Nu doen</b>
+          <span className={`qd-nu-stand${punten.some((x) => x.n) ? '' : ' ok'}`}>{punten.some((x) => x.n)
+            ? <><AlertTriangle size={14} /> {punten.filter((x) => x.n).length} van {punten.length} punten vragen actie · {echt.length} open {echt.length === 1 ? 'ticket' : 'tickets'}</>
+            : <><CheckCircle2 size={14} /> Alles is onder controle · {echt.length} open {echt.length === 1 ? 'ticket' : 'tickets'} in behandeling</>}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="qd-uitlegknop" onClick={() => setUitleg(!uitleg)}><CircleHelp size={15} /> {uitleg ? 'Uitleg verbergen' : 'Hoe lees ik dit?'}</button>
         </div>
-        <button type="button" className="qd-uitlegknop" onClick={() => setUitleg(!uitleg)}><CircleHelp size={15} /> {uitleg ? 'Uitleg verbergen' : 'Hoe lees ik dit?'}</button>
-      </div>
-      {uitleg && (
-        <div className="qd-uitlegblok">
-          <div><b>Kleuren</b><span><i className="g" /> groen = in orde</span><span><i className="o" /> oranje = aandacht, binnenkort oppakken</span><span><i className="r" /> rood = nu actie nodig</span></div>
-          <div><b>Klikken</b><span>Op elke tegel, zin, naam of balk klikken opent de lijst met die tickets. Daar kun je filteren, sorteren, selecteren en in één keer toewijzen of afronden.</span></div>
-          <div><b>Triage</b><span>Elk nieuw ticket moet binnen {triageMin} minuten een behandelaar hebben. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
-        </div>)}
-      <div className="qd-groepkop">Nu doen <span>wat aandacht vraagt</span></div>
-      <div className="qd-tegels">
-        <QTegel st={staat(nieuw.length, triageLaat.length)} uitleg="Nog niemand op gezet" icon={Inbox} l={L1 ? 'Nieuw / niet opgepakt' : 'Op te pakken'} n={nieuw.length} k={nieuw.length ? 'or' : 'gr'} sub={L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min` : 'alles binnen de tijd') : `nieuw, geëscaleerd en nog open${echt.filter((t) => t.escalated).length ? ` · ${echt.filter((t) => t.escalated).length} geëscaleerd` : ''}`} onClick={() => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 })} />
-        {L1 && <QTegel st={staat(triageLaat.length, true)} icon={Timer} l={`Triage > ${triageMin} min`} n={triageLaat.length} k={triageLaat.length ? 'rd' : 'gr'} sub="nog niemand op gezet" onClick={() => toon(`Triage te laat (> ${triageMin} min)`, triageLaat, { sort: 'hours', richting: -1 })} />}
-        <QTegel st={staat(laat.length, true)} icon={AlertTriangle} l="Over de deadline" n={laat.length} k={laat.length ? 'rd' : 'gr'} sub="SLA verlopen" onClick={() => toon('Over de deadline', laat)} />
-        <QTegel st={staat(prio.length, prioLos.length)} icon={Flame} l="Hoge prioriteit" n={prio.length} k={prio.length ? 'rd' : 'gr'} sub={`${prio.filter((t) => t.unassigned).length} zonder behandelaar`} onClick={() => toon('Hoge prioriteit', prio)} />
+        {uitleg && (
+          <div className="qd-uitlegblok">
+            <div><b>Volgorde</b><span>De punten staan op volgorde van wat het eerst moet. Een rode streep = nu actie nodig, oranje = binnenkort oppakken, een vinkje = in orde.</span></div>
+            <div><b>De balk</b><span>Laat zien hoeveel van de open tickets het betreft; het donkere deel is het dringendste deel (bijv. langer dan {triageMin} minuten zonder behandelaar).</span></div>
+            <div><b>Klikken</b><span>Op een punt klikken opent de lijst met die tickets. Daar kun je filteren, sorteren, selecteren en in één keer toewijzen of afronden.</span></div>
+            <div><b>Triage</b><span>Elk nieuw ticket moet binnen {triageMin} minuten een behandelaar hebben. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
+          </div>)}
+        <div className="qd-punten">
+          {[...punten].sort((a, b) => (!!b.n - !!a.n) || (a.st === 'actie' ? -1 : 0) - (b.st === 'actie' ? -1 : 0) || a.volg - b.volg).map((x, i) => (
+            <button key={x.k} type="button" className={`qd-punt${x.n ? ` st-${x.st}` : ' ok'}`} onClick={() => (x.n ? x.klik() : null)} title={x.n ? 'Klik voor de lijst met deze tickets' : 'In orde'}>
+              <span className="qd-punt-nr">{x.n ? i + 1 : <CheckCircle2 size={15} />}</span>
+              <x.icon size={17} className="qd-punt-ic" />
+              <span className="qd-punt-m">
+                <span className="qd-punt-t">{x.l}</span>
+                <span className="qd-punt-s">{x.n ? x.sub : x.ok}</span>
+                {x.n > 0 && <span className="qd-punt-balk" title={`${x.deel} van ${x.n} dringend · ${x.n} van ${Math.max(echt.length, x.n)} open tickets`}>
+                  <i className="d" style={{ width: `${(100 * x.deel) / Math.max(echt.length, x.n, 1)}%` }} />
+                  <i style={{ width: `${(100 * (x.n - x.deel)) / Math.max(echt.length, x.n, 1)}%` }} /></span>}
+              </span>
+              <span className="qd-punt-n">{nl(x.n)}</span>
+              {x.n > 0 && <span className="qd-punt-ga">Bekijken <ChevronRight size={14} /></span>}
+            </button>))}
+        </div>
       </div>
       <div className="qd-groepkop">Overzicht <span>hoe de queue ervoor staat</span></div>
       <div className="qd-tegels">

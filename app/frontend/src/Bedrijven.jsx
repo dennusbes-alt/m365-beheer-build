@@ -375,7 +375,7 @@ function Contacten({ d, laad }) {
   const bewerk = async (c) => {
     const r = await openModal((close) => <ContactBewerken c={c} close={close} />, { wide: true });
     if (!r) return;
-    const x = await act('bd.contact.opslaan', { companyId: d.company.id, id: c?.id, fields: r.fields, active: r.active }, { msg: 'Opslaan in Autotask...' });
+    const x = await act('bd.contact.opslaan', { companyId: d.company.id, id: c?.id, fields: r.fields, active: r.active, primary: r.primary }, { msg: 'Opslaan in Autotask...' });
     if (x) { toast(c ? 'Contactpersoon bijgewerkt.' : 'Contactpersoon aangemaakt.', 'g'); laad(); }
   };
   const [q, setQ] = useState('');
@@ -416,15 +416,19 @@ function AccountKnop({ bedrijf, mail }) {
 function ContactBewerken({ c, close }) {
   const [v, setV] = useState(() => Object.fromEntries(CVELDEN.map(([k]) => [k, c?.[k] || ''])));
   const [actief, setActief] = useState(c ? c.active : true);
+  const [primair, setPrimair] = useState(!!c?.primary);
   return (
     <>
       <h3>{c ? c.name : 'Nieuwe contactpersoon'}</h3>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 12px' }}>
         {CVELDEN.map(([k, l]) => <div key={k}><label className="f">{l}</label><input value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} autoFocus={k === 'firstName'} /></div>)}
       </div>
-      {c && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={actief} onChange={(e) => setActief(e.target.checked)} /><span>Actief (uit dienst = uitvinken)</span></label>}
+      {c && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={actief} onChange={(e) => { setActief(e.target.checked); if (!e.target.checked) setPrimair(false); }} /><span>Actief (uit dienst = uitvinken)</span></label>}
+      <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={primair} disabled={!actief} onChange={(e) => setPrimair(e.target.checked)} />
+        <span>Primaire contactpersoon{c?.primary ? '' : ' (de huidige primaire wordt dan een gewone contactpersoon)'}</span></label>
+      {c?.primary && !primair && <div className="hint" style={{ margin: '4px 0 0' }}>Het bedrijf heeft daarna geen primaire contactpersoon meer.</div>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim()} onClick={() => close({ fields: v, active: actief })}>Opslaan</button></div>
+        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim()} onClick={() => close({ fields: v, active: actief, primary: primair })}>Opslaan</button></div>
     </>);
 }
 

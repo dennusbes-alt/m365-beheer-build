@@ -315,12 +315,17 @@ def doc_overzicht(c: Ctx, b: dict) -> dict:
     if IG._sleutel() is None:
         return {'configured': False}
     klaar = IG.index_achtergrond()
-    idnaam = {str(o['id']): o['name'] for o in IG._INDEX.get('orgs') or [] if o.get('name')}
+    try:
+        alle_orgs = IG.orgs_snel()   # v2.116.4: klantenlijst direct, ook als de index nog wordt opgebouwd
+    except ApiFout as e:
+        log.info('IT Glue-organisaties: %s', e)
+        alle_orgs = []
+    idnaam = {str(o['id']): o['name'] for o in alle_orgs if o.get('name')}
     docs = [{**d, 'org': idnaam.get(str(d.get('orgId'))) or d['org']} for d in IG._INDEX.get('docs') or []]   # één naam per organisatie (op id)
     per_org: dict = {}
     for d in docs:
         per_org[d['org'] or 'Algemeen'] = per_org.get(d['org'] or 'Algemeen', 0) + 1
-    for o in IG._INDEX.get('orgs') or []:   # v2.116.3: alle klanten uit IT Glue (via Autotask gesynchroniseerd), ook zonder documenten
+    for o in alle_orgs:   # v2.116.3: alle klanten uit IT Glue (via Autotask gesynchroniseerd), ook zonder documenten
         if o.get('name') and not re.search(r'inactie?f|inactive', str(o.get('status') or ''), re.I):
             per_org.setdefault(o['name'], 0)
     q = str(b.get('q') or '').strip().lower()
@@ -388,7 +393,7 @@ def doc_lees(c: Ctx, b: dict) -> dict:
     from . import h_docweergave as DW
     from . import h_itglue as IG
     _zet_auth(c)
-    d = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None)
+    d = _vind(b.get('id'))
     if not d:
         raise ApiFout('Document niet gevonden (vernieuw de lijst).')
     uit = {'id': d['id'], 'title': d['title'], 'org': d['org'], 'type': d['type'], 'url': d['url'], 'updated': d['updated'], 'own': d['type'] in EIGEN.values(),
@@ -537,6 +542,8 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
             notitie = f'niet gelukt: {str(e)[:120]}'
     with IG._lock:
         IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
+    from . import h_docklant as DK
+    DK.vergeet()
     IG.index_achtergrond()
     return {'id': d.get('id'), 'url': url, 'org': org['name'], 'note': notitie, 'folder': map_naam}
 
@@ -547,7 +554,7 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
     from . import h_itglue as IG
     _zet_auth(c)
     v = dict(b.get('fields') or {})
-    oud0 = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b.get('id'))), None) if b.get('id') else None
+    oud0 = _vind(b.get('id')) if b.get('id') else None
     if not b.get('id') or (oud0 and oud0['type'] == EIGEN['werkinstructie']):   # werkinstructies (kennis) altijd eerst nalezen
         from . import h_advies as AD
         from .h_kennis import nalezen
@@ -559,7 +566,7 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
         v.update({'titel': n['titel'] or v.get('titel'), 'vraag-of-probleem': n['probleem'] or v.get('vraag-of-probleem'),
                   'oplossing': n['oplossing'] or v.get('oplossing'), 'trefwoorden': n['trefwoorden'] or v.get('trefwoorden')})
     if b.get('id'):
-        oud = next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(b['id'])), None)
+        oud = _vind(b['id'])
         if not oud:
             raise ApiFout('Document niet gevonden (vernieuw de lijst).')
         if str(oud['id']).startswith('d'):
@@ -580,12 +587,23 @@ def doc_opslaan(c: Ctx, b: dict) -> dict:
         c.L(f"Werkinstructie '{v['titel']}' gemaakt in IT Glue bij {r['org']}.")
     with IG._lock:
         IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
+    from . import h_docklant as DK
+    DK.vergeet()
     IG.index_achtergrond()
     return r
 
 
-def _index_ververs(weg: set | None = None, titels: dict | None = None) -> None:
+def _vind(doc_id) -> dict | None:
+    """Document uit de kennisindex, anders uit het laatst geopende klantdossier (v2.116.4: dat hangt niet van de index af)."""
+    from . import h_docklant as DK
     from . import h_itglue as IG
+    return next((x for x in IG._INDEX.get('docs') or [] if str(x['id']) == str(doc_id)), None) or DK.vind(doc_id)
+
+
+def _index_ververs(weg: set | None = None, titels: dict | None = None) -> None:
+    from . import h_docklant as DK
+    from . import h_itglue as IG
+    DK.vergeet()
     with IG._lock:
         if weg:
             IG._INDEX['docs'] = [x for x in IG._INDEX['docs'] if str(x['id']) not in weg]
@@ -693,10 +711,9 @@ def doc_bulk(c: Ctx, b: dict) -> dict:
     if actie not in ('verwijder', 'archiveer'):
         raise ApiFout('Onbekende actie.')
     ids = [str(x) for x in (b.get('ids') or [])][:300]
-    index = {str(x['id']): x for x in IG._INDEX.get('docs') or []}
     uit, weg = [], set()
     for i in ids:
-        d = index.get(i)
+        d = _vind(i)
         if not d:
             uit.append({'id': i, 'title': i, 'ok': False, 'error': 'niet gevonden (vernieuw de lijst)'})
             continue

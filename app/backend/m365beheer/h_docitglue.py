@@ -505,6 +505,30 @@ def doc_auto_alle(c: Ctx, b: dict) -> dict:
     return dict(_JOB)
 
 
+def na_wijziging(c: Ctx, klant: str, soort: str) -> None:
+    """Na een wijziging in de app (bijv. contactpersoon of primaire contactpersoon) het automatische document van die klant
+    direct op de achtergrond bijwerken (vervangt de inhoud van hetzelfde document). Fouten alleen in het logboek."""
+    if soort not in AUTO or not klant:
+        return
+
+    def run():
+        from . import h_itglue as IG
+        from .h_rmm import zelfde_naam
+        try:
+            if IG._sleutel() is None:
+                return
+            o = IG._organisatie(klant) or next((x for x in actieve_orgs() if zelfde_naam(klant, x['name'])), None)
+            if not o:
+                log.info('Documentatie bijwerken na wijziging: geen IT Glue-organisatie voor %s', klant)
+                return
+            time.sleep(3)   # Autotask even de tijd geven
+            maak_auto(c, o, soort)
+            log.info('IT Glue: %s van %s bijgewerkt na een wijziging in de app', AUTO[soort], o['name'])
+        except Exception as e:  # noqa: BLE001
+            log.info('Documentatie bijwerken na wijziging (%s, %s): %s', klant, soort, e)
+    threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-na-wijziging').start()
+
+
 _SCORE_JOB = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
 
 

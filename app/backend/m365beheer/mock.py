@@ -4727,3 +4727,26 @@ def _nep_ig_req4(methode, pad, params=None, body=None, sleutel=None):
 
 _HIG._req = _nep_ig_req4
 _HIG._alle = lambda pad, params=None, max_=20000: (_nep_ig_req4('GET', pad).get('data') or [])
+
+
+# ---------------------------------------------------------------- v2.116.4 klantdossier met documenten per map (testmodus)
+from . import h_docklant as _HDK  # noqa: E402
+
+
+def _dk_docs(org_id):
+    from . import h_itgluemap as _M
+    _M.structuur(org_id, True)
+    mappen = _M._mappen_van(org_id)
+    per = {m['name']: m['id'] for m in mappen}
+    voorbeeld = [('1. Microsoft 365-omgeving', 'Microsoft 365-omgeving', 'Tenant met 14 gebruikers, MFA via voorwaardelijke toegang.'),
+                 ('2. Werkplekken en servers', 'Werkplekken en servers', '11 werkplekken en 1 server (SRV-DC01).'),
+                 ('4. Contactpersonen en escalatie', 'Contactpersonen', 'Primaire contactpersoon: Contact Directie.'),
+                 ('5. Netwerk', 'Netwerkdocumentatie hoofdkantoor', 'Firewall, wifi en VLANs.'),
+                 ('9. Servicedesk', 'Outlook start niet: profiel herstellen', 'Profiel opnieuw aanmaken via het configuratiescherm.')]
+    docs = [{'id': f'd9{i}', 'title': t, 'folder': per.get(m), 'updated': '2026-11-2' + str(i), 'url': '', 'text': x} for i, (m, t, x) in enumerate(voorbeeld)]
+    docs += [{'id': f"d{k}", 'title': v['name'], 'folder': v['folder'], 'updated': '2026-12-01', 'url': '', 'text': ''} for k, v in _IGM['docs'].items() if v['org'] == str(org_id)]
+    docs.append({'id': 'd980', 'title': 'Oude handleiding printer', 'folder': None, 'updated': '2024-02-01', 'url': '', 'text': 'Printer installeren.'})
+    return {'folders': mappen, 'docs': docs, 'supported': True, 'error': ''}
+
+
+_HDK.ophalen_klantdocs = _dk_docs

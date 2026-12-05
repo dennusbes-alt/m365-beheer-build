@@ -2,7 +2,7 @@
 // Klantdossier (dekking, verouderd, dubbel, vergelijking met Datto RMM en Autotask), automatische documenten uit de app,
 // Verloopt binnenkort (IT Glue expirations, direct een ticket) en Vraag de documentatie (AI met bronnen).
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, FolderCheck, FolderPlus, FolderTree, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Wand2, XCircle } from 'lucide-react';
+import { AlertTriangle, Archive, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderPlus, FolderTree, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Wand2, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, askType, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
@@ -12,57 +12,106 @@ const open = (url) => url && act('open.url', { url }, { nobusy: true, quiet: tru
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
 const kleur = (s) => (s >= 80 ? 'g' : s >= 55 ? 'o' : 'r');
 
-// ---------------------------------------------------------------- Mappenstructuur in IT Glue (v2.116): bij elke klant dezelfde 9 mappen
-function Mappen({ org, st, klaar }) {
-  const [job, setJob] = useState(null);
-  useEffect(() => {
-    if (!job?.bezig) return undefined;
-    const x = setTimeout(() => api('doc.structuur.status', {}, { quiet: true }).then((r) => { setJob(r); if (!r.bezig) toast(`Mappenstructuur klaar: ${r.klaar} klant(en) nagelopen, ${r.gedaan} aangevuld${r.fouten.length ? `, ${r.fouten.length} fout(en)` : ''}.`, r.fouten.length ? 'e' : 'g'); }).catch(() => {}), 2000);
-    return () => clearTimeout(x);
-  }, [job]);
-  if (!st) return null;
-  const toepassen = async () => {
-    const r = await act('doc.structuur', { org, apply: true }, { msg: 'Mappen aanmaken in IT Glue...' });
-    if (r) { toast(r.done?.length ? `IT Glue (${org}): ${r.done.join('; ')}.` : 'De mappenstructuur was al compleet.', 'g'); klaar(); }
-  };
-  const alle = async () => { const r = await act('doc.structuur.alle', {}, { msg: 'Mappenstructuur bij alle klanten starten...' }); if (r) setJob(r); };
+// ---------------------------------------------------------------- Documenten per map (v2.116.4): alles direct in de app
+// Links de mappen (de 9 vaste mappen van elke klant, overige mappen, zonder map en overige documentatie), in het midden de documenten
+// van de gekozen map, rechts het document zelf, netjes opgemaakt. Zoeken gaat door alle mappen heen.
+function MapRij({ m, diepte = 0, kies, gekozen }) {
+  const [open, setOpen] = useState(diepte === 0 && m.children?.some((x) => x.id === gekozen));
+  const kinderen = m.children || [];
   return (
     <>
-      <h4 className="dt-h"><FolderTree size={15} /> Mappenstructuur in IT Glue</h4>
-      {!st.supported ? <Msg kind="warn">{st.error || 'IT Glue staat mappen via de API (nog) niet toe.'} De app schrijft dan zoals voorheen (flexible assets).</Msg> : <>
-        <div className="hint" style={{ marginTop: 0 }}>Bij elke klant dezelfde mappen. Wat de app vastlegt komt vanzelf in de juiste map: automatische documenten in 1-4, projectdocumentatie en opleveringen in 8 (per project), oplossingen uit tickets in 9.</div>
-        <div className="dt-mappen">{st.folders.map((f) => (
-          <div key={f.key} className={`dt-map${f.present ? ' ok' : ''}`}>
-            {f.present ? <FolderCheck size={16} color="var(--gr)" /> : <FolderPlus size={16} color="var(--or)" />}
-            <span className="dt-map-n">{f.name}</span>
-            <span className="hint" style={{ margin: 0 }}>{f.present ? (f.count != null ? `${f.count} document${f.count === 1 ? '' : 'en'}` : 'aanwezig') : f.id ? 'wordt hernoemd' : 'ontbreekt'}</span>
-            {f.url && <button type="button" className="linkknop" onClick={() => open(f.url)}>Openen</button>}
-          </div>))}</div>
-        {st.other?.length > 0 && <div className="hint">Andere mappen bij deze klant (blijven staan): {st.other.map((x) => x.name).join(', ')}</div>}
-        <div className="btns">
-          {!st.complete && <Btn s v="p" icon={FolderPlus} onClick={toepassen}>Mappen aanmaken bij {org}</Btn>}
-          <Btn s icon={FolderTree} disabled={job?.bezig} onClick={alle} title="Ontbrekende mappen bij elke klant in IT Glue aanmaken; bestaande mappen met (bijna) dezelfde naam krijgen de vaste naam. Er wordt niets verwijderd of verplaatst.">
-            {job?.bezig ? `Bezig: ${job.klaar} van ${job.totaal}...` : 'Bij alle klanten toepassen'}</Btn>
-        </div>
-      </>}
+      <button type="button" className={`dv-map${gekozen === (m.id || m.key) ? ' on' : ''}${m.present === false ? ' leeg' : ''}`} style={{ paddingLeft: 10 + diepte * 16 }} onClick={() => { kies(m); if (kinderen.length) setOpen(true); }}>
+        {kinderen.length > 0 ? <span className="dv-pijl" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span> : <span className="dv-pijl" />}
+        {gekozen === (m.id || m.key) ? <FolderOpen size={16} /> : <Folder size={16} />}
+        <span className="dv-map-n">{m.name}</span>
+        <span className="dv-tel">{m.present === false ? 'nog niet aangemaakt' : m.count}</span>
+      </button>
+      {open && kinderen.map((k) => <MapRij key={k.id} m={k} diepte={diepte + 1} kies={kies} gekozen={gekozen} />)}
     </>);
 }
 
+function Verkenner({ org, Lezer, vers }) {
+  const [d, setD] = useState(null);
+  const [map, setMap] = useState(null);
+  const [doc, setDoc] = useState(null);
+  const [q, setQ] = useState('');
+  const laad = (fresh = false) => api('doc.klant', { org, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { setD(null); setMap(null); setDoc(null); setQ(''); laad(); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vers) laad(true); }, [vers]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d?.assetsLoading) { const t = setTimeout(() => laad(), 5000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <div className="dv"><Loading text={`Mappen en documenten van ${org} ophalen...`} /></div>;
+  if (d.error && !d.folders) return <Msg kind="warn">{d.error}</Msg>;
+  const plat = (m) => [...m.docs.map((x) => ({ ...x, map: m.name })), ...(m.children || []).flatMap(plat)];
+  const extra = [
+    ...(d.loose.length ? [{ key: 'los', id: null, name: 'Zonder map', docs: d.loose, children: [], count: d.loose.length }] : []),
+    ...(d.assets.length ? [{ key: 'assets', id: null, name: 'Overige documentatie', docs: d.assets, children: [], count: d.assets.length }] : []),
+  ];
+  const alleMappen = [...d.folders, ...extra];
+  const alleDocs = alleMappen.flatMap(plat);
+  const huidig = map && alleMappen.flatMap(function v(m) { return [m, ...(m.children || []).flatMap(v)]; }).find((m) => (m.id || m.key) === map);
+  const ql = q.trim().toLowerCase();
+  const lijst = ql ? alleDocs.filter((x) => `${x.title} ${x.snippet} ${x.type}`.toLowerCase().includes(ql))
+    : huidig ? [...huidig.docs.map((x) => ({ ...x, map: huidig.name })), ...(huidig.children || []).flatMap(plat)] : [];
+  const ontbreekt = d.folders.filter((f) => f.key && !f.present).length;
+  const aanmaken = async () => {
+    const r = await act('doc.structuur', { org, apply: true }, { msg: 'Mappen aanmaken in IT Glue...' });
+    if (r) { toast(r.done?.length ? `Mappen bij ${org}: ${r.done.join('; ')}.` : 'De mappenstructuur was al compleet.', 'g'); laad(true); }
+  };
+  return (
+    <div className="dv">
+      <div className="dv-kop">
+        <FolderTree size={16} /><b>Documentatie</b><span className="hint" style={{ margin: 0 }}>{alleDocs.length} document{alleDocs.length === 1 ? '' : 'en'} · stand {d.at}{d.assetsLoading ? ' · overige documentatie wordt nog geladen' : ''}</span>
+        <span style={{ flex: 1 }} />
+        <div className="dv-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek in de documentatie van deze klant..." /></div>
+        {d.supported && ontbreekt > 0 && <Btn s icon={FolderPlus} onClick={aanmaken} title="De vaste mappen die nog ontbreken aanmaken in IT Glue">{ontbreekt} map{ontbreekt === 1 ? '' : 'pen'} aanmaken</Btn>}
+      </div>
+      {!d.supported && d.error && <div className="hint" style={{ margin: '0 0 6px' }}>{d.error}</div>}
+      <div className={`dv-raster${doc ? ' met-doc' : ''}`}>
+        <div className="dv-mappen">
+          {d.folders.map((m) => <MapRij key={m.id || m.key} m={m} kies={(x) => { setMap(x.id || x.key); setDoc(null); setQ(''); }} gekozen={ql ? null : map} />)}
+          {extra.length > 0 && <div className="dv-scheid" />}
+          {extra.map((m) => <MapRij key={m.key} m={m} kies={(x) => { setMap(x.key); setDoc(null); setQ(''); }} gekozen={ql ? null : map} />)}
+        </div>
+        {!doc && <div className="dv-docs">
+          {!ql && !huidig ? <div className="dv-leeg"><FolderOpen size={26} /><b>Kies een map</b><span>De documenten verschijnen hier; klik een document om het te lezen.</span></div>
+            : !lijst.length ? <div className="dv-leeg"><FileText size={26} /><b>{ql ? 'Niets gevonden' : 'Deze map is leeg'}</b><span>{ql ? 'Probeer andere woorden.' : 'Wat de app vastlegt komt hier vanzelf terecht.'}</span></div>
+              : <>{ql && <div className="dv-sub">{lijst.length} treffer{lijst.length === 1 ? '' : 's'} in alle mappen</div>}
+                {lijst.map((x) => (
+                  <button type="button" key={x.id} className={`dv-doc${doc === x.id ? ' on' : ''}`} onClick={() => setDoc(x.id)}>
+                    <FileText size={16} />
+                    <span className="dv-doc-m"><b>{x.title}{x.own && <Chip k="g">van de app</Chip>}</b>
+                      <span className="dv-doc-s">{(ql || x.map !== huidig?.name) && x.map ? `${x.map} · ` : ''}{x.type && x.type !== 'Document' ? `${x.type} · ` : ''}{x.updated ? `bijgewerkt ${datum(x.updated)}` : ''}</span>
+                      {x.snippet && <span className="dv-doc-t">{x.snippet}</span>}</span>
+                  </button>))}</>}
+        </div>}
+        {doc && <div className="dv-lezer">
+          <button type="button" className="linkknop dv-terug" onClick={() => setDoc(null)}><ChevronLeft size={14} /> Terug naar {ql ? 'de zoekresultaten' : huidig ? huidig.name : 'de lijst'}</button>
+          <Lezer id={doc} klaar={(gewijzigd) => { setDoc(null); if (gewijzigd) laad(true); }} /></div>}
+      </div>
+    </div>);
+}
+
 // ---------------------------------------------------------------- Klantdossier
-export function Dossier({ org, onLees, onNieuw, onBulk }) {
+export function Dossier({ org, onLees, onNieuw, onBulk, Lezer }) {
+  const [vers, setVers] = useState(0);
   const [d, setD] = useState(null);
   const [selC, setSelC] = useState([]);
   const [selO, setSelO] = useState([]);
   const laad = (fresh = false) => api('doc.dossier', { org, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => { setD(null); setSelC([]); setSelO([]); laad(); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <Loading text={`Klantdossier van ${org} opbouwen uit IT Glue, Datto RMM en Autotask...`} />;
-  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  if (!d || d.error) return (
+    <div className="dt">
+      <div className="dt-kop"><div className="dt-score"><b>…</b><span>score</span></div>
+        <div style={{ flex: 1, minWidth: 220 }}><b>Klantdossier {org}</b><div className="hint" style={{ margin: 0 }}>{d?.error || 'Score en vergelijking met Datto RMM en Autotask worden berekend...'}</div></div></div>
+      <Verkenner org={org} Lezer={Lezer} />
+    </div>);
   const auto = async (kinds) => {
     const r = await act('doc.auto', { org, kinds }, { msg: 'Documenten opbouwen uit de app en vastleggen in IT Glue...' });
     if (!r) return;
     if (r.done.length) toast(`Bijgewerkt in IT Glue: ${r.done.map((x) => x.title.split(' - ')[0]).join(', ')}.`, 'g');
     r.errors.forEach((x) => toast(`${x.title}: ${x.error}`, 'e'));
     laad(true);
+    setVers((x) => x + 1);
   };
   const archiveerConfig = async () => {
     const namen = d.orphans.filter((x) => selC.includes(x.id)).map((x) => `- ${x.name}`).join('\n');
@@ -83,14 +132,13 @@ export function Dossier({ org, onLees, onNieuw, onBulk }) {
         </div>
         <div className="btns" style={{ margin: 0 }}>
           <Btn s v="p" icon={Wand2} onClick={() => auto(autoKinds)} title="Microsoft 365-omgeving, werkplekken en servers, back-up en contactpersonen opbouwen uit de app">Automatische documenten {d.autoDocs.length ? 'bijwerken' : 'maken'}</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); setVers((x) => x + 1); }}>Vernieuwen</Btn></div>
       </div>
+      <Verkenner org={org} Lezer={Lezer} vers={vers} />
       <div className="dt-tellers">
         {[['Configuraties', t.configurations], ['Documenten', t.documents], ['Flexible assets', t.flexibleAssets], ['Contactpersonen', t.contacts], ['Locaties', t.locations], ['Domeinen', t.domains], ['Wachtwoorden', t.passwords]]
           .map(([l, n]) => <div key={l} className="dt-teller"><b>{n ?? '?'}</b><span>{l}</span></div>)}
       </div>
-
-      <Mappen org={org} st={d.structure} klaar={() => laad(true)} />
 
       <h4 className="dt-h"><CheckCircle2 size={15} /> Basisdocumentatie</h4>
       <div className="dt-basis">{d.basis.map((x) => (

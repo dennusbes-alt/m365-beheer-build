@@ -299,7 +299,9 @@ def inhoud_bijwerken(did: str, inhoud_html: str) -> None:
 
 
 def _index_verlopen() -> None:
+    from . import h_docklant as DK
     from . import h_itglue as IG
+    DK.vergeet()
     with IG._lock:
         if IG._INDEX['t']:
             IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1

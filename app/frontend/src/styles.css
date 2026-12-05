@@ -3058,3 +3058,71 @@ small.rood { color: #c0392b; font-weight: 700 }
 .df-vb-inhoud h2 { font-size: 15px; color: var(--navy); margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 2px solid #e6f2f8 }
 .df-vb-inhoud h3 { font-size: 13px; margin: 8px 0 4px }
 .df-vb-inhoud table { font-size: 13px }
+
+/* v2.116.4 klantdossier: mappen, documenten en het document zelf naast elkaar (DocTools.jsx Verkenner) */
+.dv { background: #fff; border: 1px solid var(--bd); border-radius: 14px; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px }
+.dv-kop { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--navy) }
+.dv-zoek { display: flex; align-items: center; gap: 6px; border: 1px solid var(--bd); border-radius: 9px; padding: 0 8px; background: var(--bg); min-width: 260px }
+.dv-zoek input { border: 0; background: transparent; padding: 6px 0; flex: 1; outline: none; box-shadow: none }
+.dv-raster { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 10px; min-height: 360px }
+.dv-raster.met-doc { grid-template-columns: 250px minmax(0, 1fr) }
+.dv-terug { display: inline-flex; align-items: center; gap: 2px; margin-bottom: 6px; font-size: 12.5px }
+.dv-mappen, .dv-docs { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 260px); overflow: auto; min-width: 0 }
+.dv-mappen { border-right: 1px solid #e6edf2; padding-right: 8px }
+.dv-map { display: flex; align-items: center; gap: 7px; border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 8px; cursor: pointer; color: var(--navy); font: inherit; font-size: 13.5px; width: 100% }
+.dv-map:hover { background: var(--acl, #eef6fb) }
+.dv-map.on { background: #e3f1f8; color: var(--hd); font-weight: 700 }
+.dv-map.leeg { color: var(--mu) }
+.dv-map-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dv-pijl { width: 14px; display: flex; color: var(--mu) }
+.dv-tel { font-size: 11.5px; color: var(--mu); background: var(--bg); border-radius: 10px; padding: 1px 7px; white-space: nowrap }
+.dv-map.leeg .dv-tel { background: transparent; font-style: italic }
+.dv-scheid { border-top: 1px solid #e6edf2; margin: 6px 0 }
+.dv-sub { font-size: 12px; color: var(--mu); padding: 2px 4px 6px }
+.dv-doc { display: flex; gap: 9px; align-items: flex-start; border: 1px solid transparent; background: transparent; text-align: left; padding: 8px 10px; border-radius: 9px; cursor: pointer; font: inherit; color: var(--tx, #1d2b3a); width: 100% }
+.dv-doc > svg { flex: none; margin-top: 2px; color: var(--hd) }
+.dv-doc:hover { background: var(--bg) }
+.dv-doc.on { background: #e3f1f8; border-color: #bfdcec }
+.dv-doc-m { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.dv-doc-m b { color: var(--navy); font-size: 13.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.dv-doc-s { font-size: 11.5px; color: var(--mu) }
+.dv-doc-t { font-size: 12px; color: var(--mu); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+.dv-leeg { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--mu); text-align: center; padding: 40px 10px; height: 100% }
+.dv-leeg b { color: var(--navy) }
+.dv-lezer { border-left: 1px solid #e6edf2; padding-left: 12px; min-width: 0 }
+.dv-lezer-in .dc-doc { max-height: calc(100vh - 380px) }
+.dv-lezer-in .foot { flex-wrap: wrap }
+@media (max-width: 800px) { .dv-raster, .dv-raster.met-doc { grid-template-columns: 1fr } .dv-mappen { border-right: 0 } }
+
+/* v2.116.4 L1/L2 'Nu doen': geen stoplichten meer; actiepunten op volgorde, rustig wit met alleen een gekleurde streep en een balk met het dringende deel */
+.qd-nu { background: #fff; border: 1px solid var(--bd); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px }
+.qd-nu-kop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px }
+.qd-nu-kop > b { font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: .5px; color: var(--navy) }
+.qd-nu-stand { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; font-weight: 700; color: #a8321f }
+.qd-nu-stand.ok { color: #1e7d47 }
+.qd-nu .qd-uitlegblok { margin: 0 0 10px }
+.qd-punten { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 8px }
+.qd-punt { display: grid; grid-template-columns: 26px 22px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; text-align: left; font: inherit; color: var(--sl);
+  background: #fff; border: 1px solid #e1e9ef; border-left: 4px solid #e1e9ef; border-radius: 10px; padding: 10px 12px; cursor: pointer; transition: box-shadow .15s, border-color .15s }
+.qd-punt:hover { box-shadow: 0 4px 14px rgba(0, 63, 107, .10); border-color: #c9d9e4 }
+.qd-punt.st-actie { border-left-color: #c0392b }
+.qd-punt.st-let { border-left-color: #e08a00 }
+.qd-punt.ok { cursor: default; border-left-color: #1e9e57; background: #fbfdfc }
+.qd-punt.ok:hover { box-shadow: none }
+.qd-punt-nr { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; background: var(--navy); color: #fff }
+.qd-punt.ok .qd-punt-nr { background: transparent; color: #1e9e57 }
+.qd-punt-ic { color: var(--navy) }
+.qd-punt.ok .qd-punt-ic { color: var(--mu) }
+.qd-punt-m { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+.qd-punt-t { font-weight: 800; color: var(--navy); font-size: 14px }
+.qd-punt.ok .qd-punt-t { color: var(--sl); font-weight: 700 }
+.qd-punt-s { font-size: 12px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.qd-punt-balk { display: flex; height: 6px; background: #edf2f6; border-radius: 4px; overflow: hidden; margin-top: 2px }
+.qd-punt-balk i { display: block; height: 100%; background: #9fb8ca }
+.qd-punt-balk i.d { background: var(--navy) }
+.qd-punt.st-actie .qd-punt-balk i.d { background: #c0392b }
+.qd-punt.st-let .qd-punt-balk i.d { background: #e08a00 }
+.qd-punt-n { font-size: 26px; font-weight: 900; color: var(--navy); line-height: 1; min-width: 44px; text-align: right }
+.qd-punt.ok .qd-punt-n { color: #9fb0bd; font-size: 20px }
+.qd-punt-ga { display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; font-weight: 700; color: var(--hd); white-space: nowrap }
+@media (max-width: 700px) { .qd-punten { grid-template-columns: 1fr } .qd-punt-ga { display: none } }

@@ -311,9 +311,27 @@ def _eigen_type() -> str:
     return (r.get('data') or {}).get('id')
 
 
+_ORGS: dict = {'t': 0.0, 'lijst': []}
+
+
+def orgs_snel() -> list[dict]:
+    """Organisaties (id, naam, status) zonder op de kennisindex te wachten (v2.116.4): uit de index als die er is, anders één
+    lijstopvraging (30 min onthouden). Zo staat de klantenlijst in Documentatie er direct, ook vlak na het starten van de app."""
+    if _INDEX['orgs']:
+        return _INDEX['orgs']
+    with _lock:
+        if _ORGS['lijst'] and time.time() - _ORGS['t'] < 1800:
+            return _ORGS['lijst']
+    lijst = [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or '', 'status': (o.get('attributes') or {}).get('organization-status-name') or ''}
+             for o in _alle('/organizations')]
+    with _lock:
+        _ORGS.update(t=time.time(), lijst=lijst)
+    return lijst
+
+
 def _organisatie(naam: str) -> dict | None:
     from .h_klantrapport import _zelfde
-    orgs = _INDEX['orgs'] or [{'id': o['id'], 'name': (o.get('attributes') or {}).get('name') or ''} for o in _alle('/organizations')]
+    orgs = orgs_snel()
     return next((o for o in orgs if o['name'].strip().lower() == naam.strip().lower()), None) or next((o for o in orgs if _zelfde(o['name'], naam)), None)
 
 

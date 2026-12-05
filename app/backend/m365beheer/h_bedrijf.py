@@ -271,40 +271,80 @@ def bd_opslaan(c: Ctx, b: dict) -> dict:
 
 @api('bd.contact.opslaan')
 def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
-    """{companyId, id?, fields, active?}: contactpersoon wijzigen of aanmaken (iedereen)."""
+    """{companyId, id?, fields, active?, primary?}: contactpersoon wijzigen of aanmaken (iedereen).
+    primary=True maakt hem de primaire contactpersoon van het bedrijf (de vorige primaire wordt gewone contactpersoon).
+    Daarna wordt het automatische document 'Contactpersonen' in IT Glue direct bijgewerkt."""
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
     cid = int(b['companyId'])
     velden = {k: str(v).strip() for k, v in (b.get('fields') or {}).items() if k in CONTACT_VELDEN}
+    primair = b.get('primary')
+
+    def patch(contact_id: int, body: dict) -> None:
+        try:
+            at.req('PATCH', f'Companies/{cid}/Contacts', {'id': contact_id, **body})
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            at.req('PATCH', 'Contacts', {'id': contact_id, **body})
+
+    def vorige_primair_weg(nieuw_id: int) -> None:   # Autotask kent één primaire contactpersoon per bedrijf
+        try:
+            for x in at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}, {'op': 'eq', 'field': 'primaryContact', 'value': True}],
+                              ['id', 'primaryContact'], 20):
+                if int(x['id']) != int(nieuw_id):
+                    patch(int(x['id']), {'primaryContact': False})
+        except Exception as e:  # noqa: BLE001
+            log.info('Vorige primaire contactpersoon bij %s: %s', cid, e)
+
     if b.get('id'):
         oud = at.req('GET', f"Contacts/{int(b['id'])}").get('item') or {}
         body = {k: v for k, v in velden.items() if v != str(oud.get(k) or '').strip()}
         if 'active' in b and bool(b['active']) != bool(int(oud.get('isActive') or 0)):
             body['isActive'] = 1 if b['active'] else 0
+        if primair is not None and bool(primair) != bool(oud.get('primaryContact')):
+            body['primaryContact'] = bool(primair)
         if not body:
             return {'changed': False}
         if body.get('firstName') == '' or body.get('lastName') == '':
             raise ApiFout('Voor- en achternaam mogen niet leeg zijn.')
-        try:
-            at.req('PATCH', f'Companies/{cid}/Contacts', {'id': int(b['id']), **body})
-        except ApiFout as e:
-            if e.status not in (404, 405):
-                raise
-            at.req('PATCH', 'Contacts', {'id': int(b['id']), **body})
-        c.L(f"Contactpersoon {oud.get('firstName', '')} {oud.get('lastName', '')} bijgewerkt.")
+        if body.get('primaryContact') and not int(body.get('isActive', oud.get('isActive')) or 0):
+            raise ApiFout('Een inactieve contactpersoon kan geen primaire contactpersoon zijn.')
+        patch(int(b['id']), body)
+        if body.get('primaryContact'):
+            vorige_primair_weg(int(b['id']))
+        naam = f"{oud.get('firstName', '')} {oud.get('lastName', '')}".strip()
+        c.L(f"Contactpersoon {naam} bijgewerkt" + (' (nu primaire contactpersoon)' if body.get('primaryContact') else '') + '.')
+        _doc_bijwerken(c, at, cid)
         return {'changed': True, 'id': int(b['id'])}
     if not velden.get('firstName') or not velden.get('lastName'):
         raise ApiFout('Vul voor- en achternaam in.')
     body = {**{k: v for k, v in velden.items() if v}, 'companyID': cid, 'isActive': 1}
+    if primair:
+        body['primaryContact'] = True
     try:
         r = at.req('POST', f'Companies/{cid}/Contacts', body)
     except ApiFout as e:
         if e.status not in (404, 405):
             raise
         r = at.req('POST', 'Contacts', body)
-    c.L(f"Contactpersoon {velden['firstName']} {velden['lastName']} aangemaakt.")
-    return {'changed': True, 'id': r.get('itemId') if isinstance(r, dict) else None}
+    nid = r.get('itemId') if isinstance(r, dict) else None
+    if primair and nid:
+        vorige_primair_weg(int(nid))
+    c.L(f"Contactpersoon {velden['firstName']} {velden['lastName']} aangemaakt" + (' als primaire contactpersoon' if primair else '') + '.')
+    _doc_bijwerken(c, at, cid)
+    return {'changed': True, 'id': nid}
+
+
+def _doc_bijwerken(c: Ctx, at, cid: int) -> None:
+    """Contactpersonen gewijzigd: het document 'Contactpersonen' in IT Glue bijwerken (achtergrond; haalt de lijst vers op)."""
+    try:
+        from .h_docitglue import na_wijziging
+        naam = str((at.req('GET', f'Companies/{cid}').get('item') or {}).get('companyName') or '')
+        na_wijziging(c, naam, 'contacten')
+    except Exception as e:  # noqa: BLE001
+        log.info('Documentatie na contactwijziging (%s): %s', cid, e)
 
 
 @api('bd.contract')

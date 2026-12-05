@@ -33,14 +33,14 @@ export default function Documentatie() {
   const [zoekOrg, setZoekOrg] = useState('');
   const [soort, setSoort] = useState('');
   const [sel, setSel] = useState([]);
-  const [tool, setTool] = useState('docs');
+  const [tool, setTool] = useState('dossier');
   const [oporde, setOporde] = useState({});
   const [scoreJob, setScoreJob] = useState(null);
   const laad = (o = org, z = q) => api('doc.overzicht', { org: o, q: z }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, orgs: [], docs: [] }));
   useEffect(() => { const t = setTimeout(() => laad(org, q), q ? 300 : 0); return () => clearTimeout(t); }, [org, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => laad(), 4000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d && !d.loading) api('doc.oporde', {}, { quiet: true }).then((x) => { setOporde(x.orgs || {}); if (x.job?.bezig) setScoreJob(x.job); }).catch(() => {}); }, [d?.loading, d?.total, tool, org]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setSel([]); setSoort(''); if (!org && tool === 'dossier') setTool('docs'); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSel([]); setSoort(''); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
   const docs = useMemo(() => (d?.docs || []).filter((x) => !soort || x.type === soort), [d, soort]);
   const typesHier = useMemo(() => { const t = {}; (d?.docs || []).forEach((x) => { t[x.type] = (t[x.type] || 0) + 1; }); return Object.entries(t).sort((a, b) => b[1] - a[1]); }, [d]);
   useEffect(() => { if (soort && d && !typesHier.some(([t]) => t === soort)) setSoort(''); }, [typesHier]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -98,22 +98,22 @@ export default function Documentatie() {
           <SearchBox value={zoekOrg} onChange={setZoekOrg} placeholder="Zoek klant..." />
           <OpOrdeAlle orgs={d.orgs.map((o) => o.name)} job={scoreJob} setJob={setScoreJob} klaar={setOporde} />
           <div className="list dc-klantlijst">
-            <div className={`li dc-org${!org ? ' on' : ''}`} onClick={() => { setOrg(''); setQ(''); }}>
+            <div className={`li dc-org${!org ? ' on' : ''}`} onClick={() => { setOrg(''); setQ(''); setTool('dossier'); }}>
               <span className="dc-org-ic"><Clock size={16} /></span><span className="m"><b>Recent bijgewerkt</b><div className="hint" style={{ margin: 0 }}>alle klanten</div></span></div>
             {orgs.map((o) => (
               <div key={o.name} className={`li dc-org${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); setTool('dossier'); }}>
-                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b><OpOrde s={oporde[o.name]} /></span><span className="dc-tel">{o.count}</span></div>))}
+                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b><OpOrde s={oporde[o.name]} /></span>{!d.loading && <span className="dc-tel">{o.count}</span>}</div>))}
           </div>
         </div>
         <div className="dc-rechts">
           <div className="rk-pills dt-tabs">
-            {[['docs', FileText, 'Documenten'], ...(org ? [['dossier', ClipboardCheck, 'Klantdossier']] : []), ['verloopt', Clock, 'Verloopt binnenkort'], ['vraag', Lightbulb, 'Vraag de documentatie']]
+            {[['dossier', org ? ClipboardCheck : FileText, org ? 'Klantdossier' : 'Alle klanten'], ['verloopt', Clock, 'Verloopt binnenkort'], ['vraag', Lightbulb, 'Vraag de documentatie']]
               .map(([k, I, l]) => <button type="button" key={k} className={tool === k ? 'on' : ''} onClick={() => setTool(k)}><I size={13} />{l}</button>)}
           </div>
-          {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} />}
+          {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} Lezer={DocLezer} />}
           {tool === 'verloopt' && <Verloopt org={org} />}
           {tool === 'vraag' && <Vraag org={org} onLees={(x) => lees(x)} />}
-          {tool === 'docs' && <>
+          {tool === 'dossier' && !org && <>
           {!org && <AutoAlle />}
           <div className="dc-zoek">
             <SearchBox value={q} onChange={setQ} placeholder={org ? `Zoek in de documentatie van ${org}...` : 'Zoek in alle documentatie...'} />
@@ -186,6 +186,11 @@ function OpOrdeAlle({ orgs, job, setJob, klaar }) {
   return <button type="button" className="dc-alle" disabled={job?.bezig} onClick={start}
     title="Het klantdossier (score) van elke klant opnieuw berekenen uit IT Glue, Datto RMM en Autotask">
     <Gauge size={14} />{job?.bezig ? `Bezig: ${job.klaar} van ${job.totaal}...` : 'Score van alle klanten bijwerken'}</button>;
+}
+
+// Document lezen in het klantdossier (naast de lijst, niet als venster)
+function DocLezer({ id, klaar }) {
+  return <div className="dv-lezer-in"><DocVenster key={id} id={id} close={(x) => klaar(!!x)} /></div>;
 }
 
 function DocVenster({ id, close, bewerk: startBewerk }) {
