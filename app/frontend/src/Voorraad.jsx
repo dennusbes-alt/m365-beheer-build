@@ -1,7 +1,8 @@
 // Voorraad: producten (merk, product, inkoop- en verkoopprijs) uit Autotask met het aantal op voorraad, de bestellijst
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
+// v2.116.11: aantallen staan in Autotask Inventory, 'Besteld' maakt een inkooporder in Autotask en 'Binnen' ontvangt die.
 import { useEffect, useState } from 'react';
-import { Boxes, Euro, CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
+import { Boxes, Euro, CheckCircle2, Eraser, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -66,7 +67,21 @@ export default function Voorraad() {
     if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht.', x.mail ? 'e' : 'g'); laad(true); }
   };
   const besteld = async (ids, undo) => {
-    if (await act('vr.besteld', { ids, undo: !!undo }, { msg: 'Bijwerken...' })) { setSel([]); laad(true); }
+    if (undo) {
+      if (await act('vr.besteld', { ids, undo: true }, { msg: 'Bijwerken...' })) { toast('Terug naar te bestellen. Een inkooporder in Autotask blijft staan: annuleer die daar zo nodig.', 'w'); laad(true); }
+      return;
+    }
+    const r = await openModal((close) => <BesteldVenster orders={d.orders.filter((o) => ids.includes(o.id))} producten={d.products} close={close} />, { wide: true });
+    if (!r) return;
+    const x = await act('vr.besteld', { ids, ...r }, { msg: 'Inkooporder in Autotask aanmaken...' });
+    if (x) {
+      toast(x.po ? `Besteld: inkooporder ${x.po.number} staat in Autotask.${x.poError ? ` ${x.poError}` : ''}` : `Op besteld gezet, maar geen inkooporder in Autotask: ${x.poError || 'onbekende reden'}.`, x.po && !x.poError ? 'g' : 'w');
+      setSel([]); laad(true);
+    }
+  };
+  const opschonen = async () => {
+    const r = await openModal((close) => <OpschoonVenster close={close} />, { wide: true });
+    if (r) laad(true);
   };
   const ontvangen = async (o) => {
     const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} />, { wide: true });
@@ -77,8 +92,8 @@ export default function Voorraad() {
   const bulkNieuw = async () => {
     const r = await openModal((close) => <BulkNieuw close={close} />, { wide: true });
     if (!r) return;
-    const x = await act('vr.product.bulknieuw', { items: r }, { msg: `${r.length} product(en) toevoegen in Autotask...` });
-    if (x) { toast(`${x.ok} product(en) toegevoegd.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); laad(true); }
+    const x = await act('vr.product.bulknieuw', { items: r.items, mode: r.mode }, { msg: `${r.items.length} regel(s) verwerken in Autotask...` });
+    if (x) { toast(`Verwerkt: ${x.created} nieuw product(en), ${x.stocked} aantal(len) in de Autotask-voorraad.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'e' : 'g'); laad(true); }
   };
   const bulkWijzig = async () => {
     const r = await openModal((close) => <BulkWijzig lijst={d.products.filter((p) => psel.includes(p.id))} close={close} />, { wide: true });
@@ -99,11 +114,12 @@ export default function Voorraad() {
 
   return (
     <div className="mg klanten breed">
-      <Hero icon={Package} titel="Voorraad" sub="Producten uit Autotask, aantallen op voorraad en wat er besteld moet worden"
+      <Hero icon={Package} titel="Voorraad" sub="Producten en aantallen in Autotask (Inventory), inkoop via inkooporders en wat er besteld moet worden"
         acties={<>
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
-            {d.canEdit && <Btn icon={Plus} onClick={bulkNieuw} title="Meerdere producten tegelijk, ook plakken uit Excel">Meerdere producten toevoegen</Btn>}
+            {d.canEdit && <Btn icon={Boxes} onClick={bulkNieuw} title="Veel producten en aantallen tegelijk, ook plakken uit Excel; bestaande producten krijgen er aantallen bij">Voorraad invoeren (bulk)</Btn>}
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
+            {d.canReset && <Btn icon={Eraser} onClick={opschonen} title="Eenmalig: de huidige voorraadregels in Autotask weghalen">Autotask-voorraad opschonen</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
         <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => document.querySelector('.vr-bestel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
         <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); document.querySelector('.vr-producten')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
@@ -111,6 +127,7 @@ export default function Voorraad() {
         <Kpi icon={Euro} n={eur(t.value)} l="Waarde (inkoop)" s="excl. btw" k="g" />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
 
       {(
         <div className="mg-kaart vr-bestel">
@@ -123,11 +140,13 @@ export default function Voorraad() {
               {d.canEdit && o.status === 'open' ? <input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} /> : <span style={{ width: 13 }} />}
               <div className="sdq-hoofd" style={{ cursor: 'default' }}>
                 <div className="sdq-titel"><b>{o.qty}x {naam(o)}</b> {o.status === 'besteld' ? <Chip k="g">besteld{o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}</Chip> : <Chip k="o">nog bestellen</Chip>}
-                  {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}</div>
+                  {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij bestellen of binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
+                  {o.poNumber && <Chip k="b" title="Inkooporder in Autotask">inkooporder {o.poNumber}</Chip>}
+                  {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}</div>
                 <div className="sdq-meta">
                   <span>gevraagd door {o.by || 'onbekend'} op {dt(o.at)}</span>
                   {o.ticketNumber && <span>voor ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</span>}
-                  {o.orderedBy && <span>besteld door {o.orderedBy}</span>}
+                  {o.orderedBy && <span>besteld door {o.orderedBy}{o.supplier ? ` bij ${o.supplier}` : ''}</span>}
                   {o.note && <span>{o.note}</span>}
                 </div>
               </div>
@@ -173,7 +192,7 @@ export default function Voorraad() {
               <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                 <span className="vr-teller">
                   <button type="button" onClick={() => tel(p, -1)} disabled={p.stock <= 0} title="Eén eraf"><Minus size={13} /></button>
-                  <b className={p.stock > 0 ? '' : 'leeg'} onClick={() => zetAantal(p)} title="Aantal invullen">{p.stock}</b>
+                  <b className={p.stock > 0 ? '' : 'leeg'} onClick={() => zetAantal(p)} title="Aantal invullen (telling, in Autotask)">{p.stock}</b>
                   <button type="button" onClick={() => tel(p, 1)} title="Eén erbij"><Plus size={13} /></button>
                 </span>
               </td>
@@ -216,7 +235,7 @@ function ProductVenster({ p, close }) {
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Inkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 150 }} /></div>
         <div><label className="f">Verkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.price} onChange={z('price')} style={{ width: 150 }} /></div>
-        <div><label className="f">Op voorraad</label><input type="number" min={0} value={v.stock} onChange={z('stock')} style={{ width: 110 }} /></div>
+        <div><label className="f">Op voorraad (Autotask)</label><input type="number" min={0} value={v.stock} onChange={z('stock')} style={{ width: 110 }} /></div>
         {marge != null && <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>Marge <b>{nl(marge, 0)}%</b> ({eur(Number(v.price) - Number(v.cost || 0))})</div>}
       </div>
       <label className="f">Omschrijving (optioneel)</label>
@@ -385,35 +404,139 @@ function TicketProducten({ t, close }) {
 }
 
 // ---------------------------------------------------------------- bulk: meerdere producten toevoegen (ook plakken uit Excel) en wijzigen
-const LEGE_REGEL = { brand: '', name: '', model: '', cost: '', price: '', stock: '' };
+const LEGE_REGEL = { brand: '', name: '', model: '', sku: '', cost: '', price: '', stock: '' };
+const BULK_KOL = [['brand', 'Merk', 110, 'text'], ['name', 'Product', 220, 'text'], ['model', 'Type', 110, 'text'], ['sku', 'Artikelnr.', 110, 'text'],
+  ['cost', 'Inkoop', 80, 'number'], ['price', 'Verkoop', 80, 'number'], ['stock', 'Aantal', 70, 'number']];
 
+// Voorraad invoeren in bulk: regels intikken of plakken uit Excel. Bestaat het product al (zelfde artikelnummer, of merk + naam),
+// dan komt het aantal erbij (of wordt het de telling); anders wordt het product aangemaakt. Alles in Autotask.
 function BulkNieuw({ close }) {
   const [regels, setRegels] = useState([{ ...LEGE_REGEL }, { ...LEGE_REGEL }, { ...LEGE_REGEL }]);
   const [plak, setPlak] = useState('');
+  const [mode, setMode] = useState('add');
   const zet = (i, k, w) => setRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
   const getal = (t) => String(t || '').replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
-  const verwerk = () => {   // kolommen: merk, product, type/artikelnr., inkoop, verkoop, aantal (tab of ;)
+  const verwerk = () => {   // kolommen: merk, product, type, artikelnr., inkoop, verkoop, aantal (tab of ;); 6 kolommen = zonder artikelnr.
     const nieuw = plak.split(/\r?\n/).map((l) => l.split(/\t|;/)).filter((k) => k.some((x) => x.trim()))
-      .map((k) => ({ brand: (k[0] || '').trim(), name: (k[1] || '').trim(), model: (k[2] || '').trim(), cost: getal(k[3]), price: getal(k[4]), stock: getal(k[5]) }))
-      .filter((r) => r.name && !/^product$/i.test(r.name));
-    if (nieuw.length) { setRegels([...regels.filter((r) => r.name.trim()), ...nieuw]); setPlak(''); toast(`${nieuw.length} regel(s) overgenomen.`, 'g'); }
+      .map((k) => (k.length >= 7
+        ? { brand: k[0].trim(), name: (k[1] || '').trim(), model: (k[2] || '').trim(), sku: (k[3] || '').trim(), cost: getal(k[4]), price: getal(k[5]), stock: getal(k[6]) }
+        : { brand: (k[0] || '').trim(), name: (k[1] || '').trim(), model: (k[2] || '').trim(), sku: '', cost: getal(k[3]), price: getal(k[4]), stock: getal(k[5]) }))
+      .filter((r) => (r.name || r.sku) && !/^product$/i.test(r.name));
+    if (nieuw.length) { setRegels([...regels.filter((r) => r.name.trim() || r.sku.trim()), ...nieuw]); setPlak(''); toast(`${nieuw.length} regel(s) overgenomen.`, 'g'); }
   };
-  const ok = regels.filter((r) => r.name.trim());
+  const ok = regels.filter((r) => r.name.trim() || r.sku.trim());
+  const stuks = ok.reduce((t, r) => t + (parseInt(r.stock, 10) || 0), 0);
   return (
     <>
-      <h3>Meerdere producten toevoegen</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Vul de regels in, of plak uit Excel (kolommen: merk, product, type/artikelnr., inkoop, verkoop, aantal op voorraad). Lege regels tellen niet mee.</div>
-      <table style={{ width: '100%' }}><thead><tr><th>Merk</th><th>Product *</th><th>Type / artikelnr.</th><th>Inkoop</th><th>Verkoop</th><th>Op voorraad</th><th /></tr></thead>
-        <tbody>{regels.map((r, i) => (
-          <tr key={i}>{['brand', 'name', 'model', 'cost', 'price', 'stock'].map((k) => (
-            <td key={k}><input value={r[k]} type={['cost', 'price', 'stock'].includes(k) ? 'number' : 'text'} step="0.01" onChange={(e) => zet(i, k, e.target.value)} style={{ width: k === 'name' ? 220 : ['cost', 'price', 'stock'].includes(k) ? 80 : 120 }} /></td>))}
-            <td><Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} /></td></tr>))}</tbody></table>
-      <div className="btns" style={{ marginTop: 6 }}><Btn s icon={Plus} onClick={() => setRegels([...regels, { ...LEGE_REGEL }])}>Regel erbij</Btn></div>
-      <label className="f">Plakken uit Excel</label>
-      <textarea rows={4} value={plak} onChange={(e) => setPlak(e.target.value)} placeholder={'HP\tEliteBook 840 G11\t840G11\t950\t1299\t2'} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Boxes size={18} />Voorraad invoeren</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Tik de regels in of plak ze uit Excel. Staat een product al in de lijst (zelfde artikelnummer, of zelfde merk en naam),
+        dan wordt het aantal geboekt en worden ingevulde prijzen bijgewerkt; anders wordt het product aangemaakt. Alles komt in Autotask (producten en Inventory).</div>
+      <div className="tv-filter" style={{ margin: '8px 0' }}>
+        <button className={mode === 'add' ? 'on' : ''} onClick={() => setMode('add')}>Aantal erbij boeken</button>
+        <button className={mode === 'set' ? 'on' : ''} onClick={() => setMode('set')}>Aantal is de telling (vervangt)</button>
+      </div>
+      <div style={{ maxHeight: 360, overflow: 'auto' }}>
+        <table style={{ width: '100%' }}><thead><tr>{BULK_KOL.map(([k, l]) => <th key={k}>{l}{k === 'name' ? ' *' : ''}</th>)}<th /></tr></thead>
+          <tbody>{regels.map((r, i) => (
+            <tr key={i}>{BULK_KOL.map(([k, , w, type]) => (
+              <td key={k}><input value={r[k]} type={type} step={k === 'stock' ? 1 : 0.01} onChange={(e) => zet(i, k, e.target.value)} style={{ width: w }} /></td>))}
+              <td><Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} /></td></tr>))}</tbody></table>
+      </div>
+      <div className="btns" style={{ marginTop: 6 }}><Btn s icon={Plus} onClick={() => setRegels([...regels, { ...LEGE_REGEL }])}>Regel erbij</Btn>
+        <Btn s icon={Plus} onClick={() => setRegels([...regels, ...Array.from({ length: 10 }, () => ({ ...LEGE_REGEL }))])}>10 regels erbij</Btn></div>
+      <label className="f">Plakken uit Excel (merk, product, type, artikelnr., inkoop, verkoop, aantal)</label>
+      <textarea rows={4} value={plak} onChange={(e) => setPlak(e.target.value)} placeholder={'HP\tEliteBook 840 G11\t9G0K3ET\tHP-840G11\t950\t1299\t2'} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
       <div className="btns" style={{ marginTop: 4 }}><Btn s disabled={!plak.trim()} onClick={verwerk}>Overnemen in de regels</Btn></div>
+      <div className="foot"><span className="hint" style={{ marginRight: 'auto' }}>{ok.length} regel(s), {stuks} stuks</span>
+        <button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!ok.length} onClick={() => close({ mode, items: ok.map((r) => ({ ...r, cost: r.cost === '' ? null : Number(r.cost), price: r.price === '' ? null : Number(r.price), stock: parseInt(r.stock, 10) || 0 })) })}>Verwerken in Autotask</button></div>
+    </>);
+}
+
+// Besteld: leverancier kiezen (Autotask, soort Vendor) en inkoopprijzen; er komt één inkooporder in Autotask
+function BesteldVenster({ orders, producten, close }) {
+  const [lev, setLev] = useState(null);
+  const [kies, setKies] = useState('');
+  const [nieuw, setNieuw] = useState({ name: '', phone: '' });
+  const prod = Object.fromEntries(producten.map((p) => [p.id, p]));
+  const [kost, setKost] = useState(() => Object.fromEntries(orders.map((o) => [o.id, o.cost ?? prod[o.productId]?.cost ?? ''])));
+  const [np, setNp] = useState(() => Object.fromEntries(orders.filter((o) => !o.productId).map((o) => [o.id, { brand: o.brand || '', name: o.name || '', sku: '', price: '' }])));
+  useEffect(() => { api('vr.leveranciers', {}, { quiet: true }).then((x) => setLev(x.suppliers || [])).catch(() => setLev([])); }, []);
+  const klaar = kies === 'nieuw' ? nieuw.name.trim() : kies;
+  const totaal = orders.reduce((t, o) => t + (Number(kost[o.id]) || 0) * (o.qty || 1), 0);
+  const uit = () => close({
+    ...(kies === 'nieuw' ? { newSupplier: nieuw } : { supplierId: kies ? Number(kies) : null, supplier: lev?.find((x) => String(x.id) === kies)?.name }),
+    costs: kost,
+    newProducts: Object.fromEntries(Object.entries(np).filter(([, v]) => v.name.trim()).map(([k, v]) => [k, { ...v, cost: Number(kost[k] || 0), price: Number(v.price || 0) }])),
+  });
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Truck size={18} />Besteld</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Er komt één inkooporder in Autotask bij de leverancier, met een regel per product naar de voorraad. Als het binnen is, meld je het hier als Binnen: Autotask boekt het dan bij.</div>
+      <label className="f">Leverancier</label>
+      {!lev ? <Loading text="Leveranciers ophalen..." /> : (
+        <select value={kies} onChange={(e) => setKies(e.target.value)} style={{ width: 'auto', minWidth: 320 }}>
+          <option value="">Kies de leverancier...</option>{lev.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}<option value="nieuw">+ Nieuwe leverancier in Autotask</option>
+        </select>)}
+      {kies === 'nieuw' && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div><label className="f">Naam leverancier</label><input autoFocus value={nieuw.name} onChange={(e) => setNieuw({ ...nieuw, name: e.target.value })} style={{ width: 260 }} /></div>
+        <div><label className="f">Telefoon</label><input value={nieuw.phone} onChange={(e) => setNieuw({ ...nieuw, phone: e.target.value })} style={{ width: 160 }} /></div></div>}
+      <table style={{ width: '100%', marginTop: 10 }}>
+        <thead><tr><th>Wat</th><th style={{ textAlign: 'right' }}>Aantal</th><th>Inkoop per stuk</th><th>Nieuw product: verkoopprijs</th></tr></thead>
+        <tbody>{orders.map((o) => (
+          <tr key={o.id}>
+            <td><b>{naam(o)}</b>{o.ticketNumber ? <div className="hint" style={{ margin: 0 }}>voor ticket {o.ticketNumber}</div> : null}
+              {!o.productId && <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <input value={np[o.id].brand} placeholder="Merk" onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], brand: e.target.value } })} style={{ width: 90 }} />
+                <input value={np[o.id].name} placeholder="Productnaam" onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], name: e.target.value } })} style={{ width: 180 }} />
+                <input value={np[o.id].sku} placeholder="Artikelnr." onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], sku: e.target.value } })} style={{ width: 100 }} /></div>}</td>
+            <td style={{ textAlign: 'right' }}>{o.qty}</td>
+            <td><input type="number" step="0.01" value={kost[o.id]} onChange={(e) => setKost({ ...kost, [o.id]: e.target.value })} style={{ width: 100 }} /></td>
+            <td>{!o.productId ? <input type="number" step="0.01" value={np[o.id].price} onChange={(e) => setNp({ ...np, [o.id]: { ...np[o.id], price: e.target.value } })} style={{ width: 100 }} /> : <span className="hint">bestaand product</span>}</td>
+          </tr>))}</tbody>
+      </table>
+      <div className="foot"><span className="hint" style={{ marginRight: 'auto' }}>Inkoop samen {eur(totaal)} excl. btw</span>
+        <button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!klaar} onClick={uit}><Truck size={14} /> Besteld, inkooporder maken</button></div>
+    </>);
+}
+
+// Eenmalig (directie): de huidige voorraadregels in Autotask weghalen, zodat de voorraad schoon opnieuw kan worden ingevoerd
+function OpschoonVenster({ close }) {
+  const [d, setD] = useState(null);
+  const [sel, setSel] = useState([]);
+  const [typ, setTyp] = useState('');
+  const [res, setRes] = useState(null);
+  useEffect(() => { api('vr.at.inventaris', {}, { quiet: true }).then((x) => { setD(x); setSel(x.items.map((i) => i.id)); }).catch((e) => setD({ error: e.message, items: [] })); }, []);
+  const doen = async () => {
+    const x = await act('vr.at.leegmaken', { ids: sel, confirm: typ }, { msg: `${sel.length} voorraadregel(s) in Autotask weghalen...` });
+    if (x) setRes(x);
+  };
+  if (res) return (
+    <>
+      <h3>Autotask-voorraad opgeschoond</h3>
+      <p>{res.deleted} regel(s) verwijderd{res.zeroed ? `, ${res.zeroed} op 0 gezet (Autotask weigerde verwijderen, bijv. door historie)` : ''}.</p>
+      {res.errors.length > 0 && <Msg kind="warn">Niet gelukt: {res.errors.join('; ')}</Msg>}
+      <div className="foot"><button className="btn p" onClick={() => close(true)}>Sluiten</button></div>
+    </>);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Eraser size={18} />Autotask-voorraad opschonen</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Dit zijn alle voorraadregels (Inventory items) die nu in Autotask staan, op alle locaties. Wat aangevinkt is wordt verwijderd.
+        De producten zelf blijven bestaan; daarna voer je de voorraad schoon in met Voorraad invoeren. <b>Dit kan niet ongedaan worden gemaakt.</b></div>
+      {!d ? <Loading text="Voorraad in Autotask ophalen..." /> : d.error ? <Msg kind="err">{d.error}</Msg> : !d.items.length ? <Msg kind="info">Er staat geen voorraad in Autotask.</Msg> : <>
+        <AllesVink ids={d.items.map((i) => i.id)} value={sel} onChange={setSel} label={`Alles (${d.items.length} regels, ${d.units} stuks)`} />
+        <div style={{ maxHeight: 320, overflow: 'auto', marginTop: 6 }}>
+          <table style={{ width: '100%' }}><thead><tr><th /><th>Product</th><th>Locatie</th><th style={{ textAlign: 'right' }}>Op voorraad</th></tr></thead>
+            <tbody>{d.items.map((i) => (
+              <tr key={i.id}><td><input type="checkbox" checked={sel.includes(i.id)} onChange={(e) => setSel(e.target.checked ? [...sel, i.id] : sel.filter((x) => x !== i.id))} /></td>
+                <td>{i.product}</td><td>{i.location}</td><td style={{ textAlign: 'right' }}>{i.onHand}</td></tr>))}</tbody></table>
+        </div>
+        <label className="f">Typ VERWIJDER om te bevestigen</label>
+        <input value={typ} onChange={(e) => setTyp(e.target.value)} style={{ width: 160 }} />
+      </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok.length} onClick={() => close(ok.map((r) => ({ ...r, cost: Number(r.cost || 0), price: Number(r.price || 0), stock: parseInt(r.stock, 10) || 0 })))}>{ok.length} product(en) toevoegen</button></div>
+        <button className="btn d" disabled={!sel.length || typ !== 'VERWIJDER'} onClick={doen}><Trash2 size={14} /> {sel.length} regel(s) verwijderen in Autotask</button></div>
     </>);
 }
 

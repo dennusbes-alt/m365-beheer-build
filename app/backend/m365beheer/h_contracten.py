@@ -320,7 +320,8 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
             c.L(f"Nieuw product aangemaakt: {(str(x['new'].get('brand') or '') + ' ' + str(x['new'].get('name') or '')).strip()}.")
     prods = {p['id']: p for p in V.producten(at, any(x.get('new') for x in regels))}
     st0 = V._stand(True)
-    voorraad, orders = st0['stock'], {o['id']: o for o in st0['orders']}
+    from . import h_inventaris as INV
+    voorraad, orders = INV.stand(at, True), {o['id']: o for o in st0['orders']}
     for x in regels:
         if x.get('orderId') and x['orderId'] not in orders:
             raise ApiFout('Een gekozen bestelling staat niet meer op de lijst (ververs).')

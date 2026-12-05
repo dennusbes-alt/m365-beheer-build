@@ -3,8 +3,9 @@ voorraad, producten op tickets (TicketCharges) en een bestellijst.
 
 - Producten staan in Autotask (Products), zodat ze op tickets en in de facturatie terechtkomen. Toevoegen en wijzigen: sales en de
   app-beheerder. Verplicht bij Autotask: name, isActive, isSerialized, chargeBillingCodeID (een Material Cost Code).
-- Aantallen en de bestellijst staan in de app (gedeeld via de verborgen SharePoint-lijst, 'voorraad'), keuze Justdata: de
-  Autotask-voorraadmodule wordt niet gebruikt. Iedereen mag aantallen bijwerken en een bestelling als binnen melden.
+- Aantallen staan sinds v2.116.11 in Autotask Inventory (h_inventaris.py): de app is het invoerscherm, Autotask de administratie.
+  De bestellijst (aanvragen van collega's) staat in de app (gedeeld 'voorraad'); 'besteld' maakt een inkooporder in Autotask,
+  'binnen' ontvangt die (Autotask boekt bij). Iedereen mag aantallen bijwerken en een bestelling als binnen melden.
 - Product op een ticket: POST Tickets/{id}/Charges (productID, aantal, prijs; isBillableToCompany) en 1 eraf van de voorraad.
   Niet op voorraad of bestaat niet: de medewerker zet het op de bestellijst (gekoppeld aan het ticket). Sales bestelt en zet
   'besteld'; wie het binnen meldt, zet het op voorraad en (bij een bestelling voor een ticket) direct op dat ticket.
@@ -20,6 +21,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from . import h_inventaris as INV
 from .clients import ApiFout
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
@@ -37,12 +39,13 @@ def _stand(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'stock': {str(k): int(v) for k, v in (d.get('stock') or {}).items()}, 'orders': d.get('orders') or [], 'hidden': d.get('hidden') or []}
+    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or []}   # aantallen: Autotask Inventory (INV.stand)
 
 
 def _bewaar(d: dict) -> None:
     grens = datetime.now().timestamp() - 120 * 86400   # binnengekomen bestellingen 4 maanden bewaren
     d['orders'] = [o for o in d['orders'] if o.get('status') != 'binnen' or _ts(o.get('receivedAt')) >= grens]
+    d = {k: v for k, v in d.items() if k != 'stock'}   # oude app-aantallen niet meer bewaren
     GEDEELD.schrijf_raw('voorraad', json.dumps(d, separators=(',', ':')))
     _CACHE.clear()
 
@@ -106,7 +109,8 @@ def producten(at, vers: bool = False) -> list[dict]:
 
 def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
-                                  'status', 'orderedAt', 'orderedBy', 'supplier', 'receivedAt', 'receivedBy', 'charged', 'contactId')}
+                                  'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
+                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost')}
 
 
 @api('vr.overzicht')
@@ -115,10 +119,16 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     st = _stand(bool(b.get('fresh')))
-    prods = [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
+    voorraad, fout = {}, ''
+    try:
+        voorraad = INV.stand(at, bool(b.get('fresh')))
+    except ApiFout as e:
+        fout = f'Voorraad uit Autotask niet gelezen: {str(e)[:200]}'
+    prods = [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
     orders = sorted((_vorm_order(o) for o in st['orders']), key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2), o.get('at') or ''))
     open_ = [o for o in orders if o['status'] == 'open']
-    return {'products': prods, 'orders': orders, 'canEdit': is_sales(c.staat),
+    from .rechten import is_directie
+    return {'products': prods, 'orders': orders, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
                        'ordered': sum(1 for o in orders if o['status'] == 'besteld')}}
@@ -140,11 +150,8 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
         if not body['name']:
             raise ApiFout('Vul de productnaam in.')
         at.req('PATCH', 'Products', body)
-    if b.get('stock') is not None:
-        with _lock:
-            st = _stand(True)
-            st['stock'][str(pid)] = max(0, int(b['stock']))
-            _bewaar(st)
+    if b.get('stock') not in (None, ''):
+        INV.zet(at, pid, int(b['stock']), 'Telling (Justdata beheer)')
     _CACHE.pop('prod', None)
     c.L(f"Product {'gewijzigd' if b.get('id') else 'toegevoegd'}: {(str(b.get('brand') or '') + ' ' + str(b.get('name') or '')).strip()}.")
     return {'id': pid}
@@ -186,8 +193,7 @@ def vr_product_weg(c: Ctx, b: dict) -> dict:
         st = _stand(True)
         if verberg:
             st['hidden'] = sorted(set(st['hidden']) | {int(b['id'])})
-        st['stock'].pop(str(int(b['id'])), None)
-        _bewaar(st)
+            _bewaar(st)
     _CACHE.pop('prod', None)
     c.L('Product uit de voorraadlijst gehaald (inactief in Autotask).')
     return {}
@@ -196,14 +202,19 @@ def vr_product_weg(c: Ctx, b: dict) -> dict:
 @api('vr.voorraad')
 def vr_voorraad(c: Ctx, b: dict) -> dict:
     """Aantal op voorraad bijwerken: {id, delta} (+1/-1) of {id, stock} (vast aantal). Iedereen."""
+    from . import h_autotask as A
     _zet_auth(c)
-    pid = str(int(b['id']))
-    with _lock:
-        st = _stand(True)
-        nu = st['stock'].get(pid, 0)
-        st['stock'][pid] = max(0, int(b['stock']) if b.get('stock') is not None else nu + int(b.get('delta') or 0))
-        _bewaar(st)
-        return {'stock': st['stock'][pid]}
+    at = A._at()
+    pid = int(b['id'])
+    reden = str(b.get('reason') or '').strip()[:100]
+    if b.get('stock') is not None:
+        nu = INV.zet(at, pid, int(b['stock']), reden or 'Telling (Justdata beheer)')
+    elif int(b.get('delta') or 0) > 0:
+        nu = INV.bijboeken(at, pid, int(b['delta']), reden=reden or 'Bijgeboekt (Justdata beheer)')
+    else:
+        nu = INV.afboeken(at, pid, -int(b.get('delta') or 0), reden or 'Afgeboekt (Justdata beheer)')
+    c.L(f"Voorraad in Autotask bijgewerkt: nu {nu}.")
+    return {'stock': nu}
 
 
 # ---------------------------------------------------------------- product op een ticket
@@ -227,13 +238,15 @@ def ticket_product(at, ticket_id: int, product: dict, aantal: float, prijs: floa
         if e.status not in (404, 405):
             raise
         r = at.req('POST', 'TicketCharges', body)
-    if voorraad:
-        with _lock:
-            st = _stand(True)
-            st['stock'][str(product['id'])] = max(0, st['stock'].get(str(product['id']), 0) - int(round(aantal)))
-            _bewaar(st)
+    fout = ''
+    if voorraad:   # geleverd uit de voorraad: in Autotask afboeken met het ticket als reden
+        try:
+            INV.afboeken(at, int(product['id']), int(round(aantal)), f'Geleverd op ticket {ticket_id}')
+        except ApiFout as e:
+            fout = f'Op het ticket gezet, maar niet afgeboekt in de Autotask-voorraad: {str(e)[:160]}'
+            log.info('Afboeken na levering op ticket %s: %s', ticket_id, e)
     _CACHE.pop(('charges', int(ticket_id)), None)
-    return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2)}
+    return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2), 'stockError': fout}
 
 
 def ticket_kosten(at, ticket_id: int, naam: str, aantal: float, prijs: float, kostprijs: float) -> dict:
@@ -311,11 +324,15 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
         log.info('TicketCharges ophalen: %s', e)
         ch = []
     st = _stand()
+    try:
+        voorraad = INV.stand(at)
+    except ApiFout:
+        voorraad = {}
     open_ = [_vorm_order(o) for o in st['orders'] if str(o.get('ticketId')) == str(tid) and o.get('status') != 'binnen']
     return {'charges': [{'id': x['id'], 'name': x.get('name') or '', 'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),
                          'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
                          'billable': x.get('isBillableToCompany') is not False, 'billed': bool(x.get('isBilled'))} for x in ch],
-            'products': [{**p, 'stock': st['stock'].get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_}
+            'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_}
 
 
 @api('vr.ticket.product')
@@ -328,7 +345,7 @@ def vr_ticket_product(c: Ctx, b: dict) -> dict:
     if not p:
         raise ApiFout('Product niet gevonden (ververs de lijst).')
     aantal = max(1, int(b.get('qty') or 1))
-    op = _stand(True)['stock'].get(str(p['id']), 0)
+    op = INV.stand(at, True).get(str(p['id']), 0)
     if op < aantal and not b.get('force'):
         raise ApiFout(f"Er {'is' if op == 1 else 'zijn'} er nog {op} op voorraad. Zet de rest op de bestellijst, of voeg het toch toe als het er wel is.")
     r = ticket_product(at, int(b['ticketId']), p, aantal, float(b['price']) if b.get('price') not in (None, '') else None)
@@ -362,11 +379,7 @@ def vr_ticket_product_weg(c: Ctx, b: dict) -> dict:
             raise
         at.req('DELETE', f'TicketCharges/{cid}')
     if ch[0].get('productID'):
-        with _lock:
-            st = _stand(True)
-            k = str(ch[0]['productID'])
-            st['stock'][k] = st['stock'].get(k, 0) + int(round(float(ch[0].get('unitQuantity') or 0)))
-            _bewaar(st)
+        INV.bijboeken(at, int(ch[0]['productID']), int(round(float(ch[0].get('unitQuantity') or 0))), reden=f'Terug van ticket {tid}')
     c.L('Product van het ticket gehaald en terug op voorraad.')
     return {}
 
@@ -456,26 +469,89 @@ def _bestelmail(c: Ctx, o: dict) -> str:
         return f'Er is geen e-mail verstuurd: {str(e)[:200]}'
 
 
+@api('vr.leveranciers')
+def vr_leveranciers(c: Ctx, b: dict) -> dict:
+    """Leveranciers in Autotask (bedrijven van het soort Vendor), voor de inkooporder."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    return {'suppliers': INV.leveranciers(A._at(), bool(b.get('fresh')))}
+
+
 @api('vr.besteld')
 def vr_besteld(c: Ctx, b: dict) -> dict:
-    """Sales: bestellingen op 'besteld' zetten (of terug naar open met undo)."""
+    """Sales: bestellingen op 'besteld' zetten. {ids, supplierId | newSupplier {name, phone}, costs {orderId: inkoop},
+    newProducts {orderId: {brand, name, model, sku, cost, price}}}: één inkooporder in Autotask bij die leverancier met een regel per
+    product naar de voorraadlocatie (nieuwe producten worden eerst aangemaakt). Lukt de inkooporder niet, dan toch 'besteld' met
+    de reden erbij (binnenmelden boekt dan gewoon bij). undo: terug naar te bestellen (de inkooporder blijft in Autotask)."""
+    from . import h_autotask as A
     _zet_auth(c)
     _eis_beheer(c)
     ids = set(b.get('ids') or [])
     wie = _wie()['name']
+    if b.get('undo'):
+        with _lock:
+            st = _stand(True)
+            n = 0
+            for o in st['orders']:
+                if o['id'] in ids and o.get('status') == 'besteld':
+                    o.update(status='open', orderedAt=None, orderedBy=None)
+                    n += 1
+            _bewaar(st)
+        c.L(f"{n} bestelling(en) terug naar te bestellen (een inkooporder in Autotask blijft staan: annuleer die daar zo nodig).")
+        return {'count': n}
+    at = A._at()
+    lev = None
+    if b.get('newSupplier'):
+        lev = INV.leverancier_nieuw(at, b['newSupplier'].get('name'), b['newSupplier'].get('phone'), A._ik(at))
+        c.L(f"Leverancier {lev['name']} aangemaakt in Autotask.")
+    elif b.get('supplierId'):
+        lev = next((x for x in INV.leveranciers(at) if x['id'] == int(b['supplierId'])), None) or {'id': int(b['supplierId']), 'name': str(b.get('supplier') or '')}
+    kosten = {k: v for k, v in (b.get('costs') or {}).items() if v not in (None, '')}
+    nieuw = b.get('newProducts') or {}
+    st0 = _stand(True)
+    kies = [o for o in st0['orders'] if o['id'] in ids and o.get('status') == 'open']
+    prods = {p['id']: p for p in producten(at)}
+    pid_van = {}
+    for o in kies:   # nieuwe producten eerst in Autotask (nodig voor de inkooporder)
+        pid = o.get('productId')
+        if not pid and nieuw.get(o['id']):
+            x = {**{'brand': o.get('brand'), 'name': o.get('name')}, **nieuw[o['id']]}
+            pid = nieuw_product(at, x)
+            c.L(f"Nieuw product aangemaakt: {(str(x.get('brand') or '') + ' ' + str(x.get('name') or '')).strip()}.")
+        pid_van[o['id']] = int(pid) if pid else None
+    if any(v and v not in prods for v in pid_van.values()):
+        prods = {p['id']: p for p in producten(at, True)}
+    po, po_fout = None, ''
+    regels = [{'productId': pid_van[o['id']], 'qty': int(o.get('qty') or 1),
+               'cost': float(kosten.get(o['id'], (prods.get(pid_van[o['id']]) or {}).get('cost') or 0)), 'ticketId': o.get('ticketId'),
+               'memo': ' '.join(x for x in [f"Aangevraagd door {o.get('by')}" if o.get('by') else '', f"ticket {o['ticketNumber']}" if o.get('ticketNumber') else '', o.get('note') or ''] if x)}
+              for o in kies if pid_van.get(o['id'])]
+    if lev and regels:
+        try:
+            po = INV.inkooporder(at, lev['id'], regels, A._ik(at), f'Besteld via Justdata beheer door {wie}')
+        except ApiFout as e:
+            po_fout = str(e)[:200]
+            log.info('Inkooporder aanmaken: %s', e)
+    elif regels and not lev:
+        po_fout = 'geen leverancier gekozen'
+    zonder = [o for o in kies if not pid_van.get(o['id'])]
     with _lock:
         st = _stand(True)
         n = 0
         for o in st['orders']:
-            if o['id'] in ids and o.get('status') in ('open', 'besteld'):
-                if b.get('undo'):
-                    o.update(status='open', orderedAt=None, orderedBy=None)
+            if o['id'] in ids and o.get('status') == 'open':
+                pid = pid_van.get(o['id'])
+                o.update(status='besteld', orderedAt=datetime.now().isoformat(timespec='minutes'), orderedBy=wie,
+                         supplier=(lev or {}).get('name') or str(b.get('supplier') or '')[:100] or o.get('supplier'), supplierId=(lev or {}).get('id'),
+                         productId=pid or o.get('productId'), cost=float(kosten[o['id']]) if o['id'] in kosten else o.get('cost'))
+                if po and pid and po['items'].get(pid):
+                    o.update(poId=po['id'], poNumber=po['number'], poItemId=po['items'][pid], poError=None)
                 else:
-                    o.update(status='besteld', orderedAt=datetime.now().isoformat(timespec='minutes'), orderedBy=wie, supplier=str(b.get('supplier') or '')[:100] or o.get('supplier'))
+                    o['poError'] = po_fout or ('nieuw product zonder gegevens: geen inkoopregel' if not pid else 'geen inkoopregel')
                 n += 1
         _bewaar(st)
-    c.L(f"{n} bestelling(en) {'terug naar te bestellen' if b.get('undo') else 'op besteld gezet'}.")
-    return {'count': n}
+    c.L(f"{n} bestelling(en) op besteld gezet" + (f", inkooporder {po['number']} in Autotask bij {lev['name']}" if po else '') + '.')
+    return {'count': n, 'po': po, 'poError': po_fout, 'withoutProduct': len(zonder)}
 
 
 @api('vr.binnen')
@@ -496,11 +572,23 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                                  'cost': b.get('cost'), 'price': b.get('price')})
     p = next((x for x in producten(at, True) if x['id'] == int(pid)), None) or {'id': int(pid), 'brand': o.get('brand'), 'name': o.get('name'),
                                                                                  'cost': float(b.get('cost') or 0), 'price': float(b.get('price') or 0)}
-    al_op_ticket = bool(o.get('charged'))   # product stond al op het ticket (vaste prijs-ticket): niet nog eens op voorraad of ticket
+    al_op_ticket = bool(o.get('charged'))   # product stond al op het ticket (vaste prijs-ticket): niet nog eens op het ticket
+    kost = float(b['cost']) if b.get('cost') not in (None, '') else o.get('cost')
+    # ontvangen in Autotask: op de inkooporder (Autotask boekt zelf bij), anders gewoon bijboeken op de voorraadlocatie
+    ontv_fout = ''
+    if o.get('poItemId'):
+        ontv_fout = INV.ontvangen(at, int(o['poItemId']), aantal, int(pid), kost, f"Inkooporder {o.get('poNumber') or ''}".strip())
+    else:
+        INV.bijboeken(at, int(pid), aantal, kost, 'Binnen (Justdata beheer)')
+    if ontv_fout:
+        c.L(f"Let op: {ontv_fout}.")
+    if al_op_ticket and o.get('ticketId'):   # stond al op het ticket: meteen geleverd, dus weer afboeken
+        try:
+            INV.afboeken(at, int(pid), aantal, f"Geleverd op ticket {o.get('ticketNumber') or o['ticketId']}")
+        except ApiFout as e:
+            c.L(f"Let op: niet afgeboekt in Autotask ({e}).")
     with _lock:
         st = _stand(True)
-        if not al_op_ticket:
-            st['stock'][str(pid)] = st['stock'].get(str(pid), 0) + aantal
         for x in st['orders']:
             if x['id'] == o['id']:
                 x.update(status='binnen', receivedAt=datetime.now().isoformat(timespec='minutes'), receivedBy=_wie()['name'], productId=int(pid), qty=aantal)
@@ -569,33 +657,63 @@ def vergeet() -> None:
 
 
 # ---------------------------------------------------------------- bulk: toevoegen, wijzigen, verwijderen (sales + directie)
+def _sleutel(x: dict) -> tuple:
+    return (re.sub(r'\s+', ' ', str(x.get('brand') or '').strip().lower()), re.sub(r'\s+', ' ', str(x.get('name') or '').strip().lower()))
+
+
 @api('vr.product.bulknieuw')
 def vr_product_bulknieuw(c: Ctx, b: dict) -> dict:
-    """{items: [{brand, name, model, sku, cost, price, stock}]}: meerdere producten tegelijk aanmaken in Autotask (+ aantal op voorraad)."""
+    """{items: [{brand, name, model, sku, cost, price, stock}]}: voorraad in bulk invoeren. Bestaat het product al (zelfde artikelnummer,
+    of zelfde merk + naam), dan wordt het aantal bijgeboekt (en ingevulde prijzen bijgewerkt); anders wordt het product aangemaakt.
+    Aantallen gaan in Autotask Inventory op de voorraadlocatie. mode 'set' = aantal is de telling (vervangt), standaard erbij."""
     from . import h_autotask as A
     _zet_auth(c)
     _eis_beheer(c)
     at = A._at()
-    items = [x for x in (b.get('items') or []) if str(x.get('name') or '').strip()][:200]
+    items = [x for x in (b.get('items') or []) if str(x.get('name') or '').strip() or str(x.get('sku') or '').strip()][:500]
     if not items:
-        raise ApiFout('Vul minstens één product in (naam is verplicht).')
-    ok, fouten = [], []
+        raise ApiFout('Vul minstens één product in (naam of artikelnummer).')
+    alle = producten(at, True)
+    op_sku = {p['sku'].strip().lower(): p for p in alle if p.get('sku')}
+    op_naam = {_sleutel(p): p for p in alle}
+    zet_mode = b.get('mode') == 'set'
+    nieuw, bij, fouten = 0, 0, []
     for x in items:
+        naam = (str(x.get('brand') or '') + ' ' + str(x.get('name') or x.get('sku') or '')).strip()
         try:
-            pid = nieuw_product(at, x)
-            ok.append({'id': pid, 'stock': max(0, int(x.get('stock') or 0))})
-        except ApiFout as e:
-            fouten.append(f"{x.get('name')}: {str(e)[:140]}")
-    if ok:
-        with _lock:
-            st = _stand(True)
-            for o in ok:
-                if o['stock']:
-                    st['stock'][str(o['id'])] = o['stock']
-            _bewaar(st)
+            p = op_sku.get(str(x.get('sku') or '').strip().lower()) if str(x.get('sku') or '').strip() else None
+            p = p or op_naam.get(_sleutel(x))
+            if p:
+                body = {'id': p['id']}
+                for k, veld in (('cost', 'unitCost'), ('price', 'unitPrice')):
+                    if x.get(k) not in (None, ''):
+                        body[veld] = round(float(x[k]), 2)
+                if len(body) > 1:
+                    at.req('PATCH', 'Products', body)
+                pid = p['id']
+            else:
+                if not str(x.get('name') or '').strip():
+                    raise ApiFout('onbekend artikelnummer en geen naam')
+                pid = nieuw_product(at, x)
+                nieuw += 1
+                q = {'id': pid, 'brand': x.get('brand') or '', 'name': x.get('name') or '', 'sku': x.get('sku') or ''}
+                op_naam[_sleutel(q)] = q
+                if q['sku']:
+                    op_sku[q['sku'].strip().lower()] = q
+            n = int(float(x.get('stock') or 0))
+            if zet_mode:
+                INV.zet(at, pid, max(0, n), 'Telling (Justdata beheer)')
+                bij += 1
+            elif n > 0:
+                INV.bijboeken(at, pid, n, float(x['cost']) if x.get('cost') not in (None, '') else None, 'Voorraad ingevoerd (Justdata beheer)')
+                bij += 1
+            elif p is None:
+                INV.item_voor(at, pid)   # ook zonder aantal in de Autotask-voorraad zetten
+        except (ApiFout, ValueError) as e2:
+            fouten.append(f"{naam or '?'}: {str(e2)[:140]}")
     _CACHE.pop('prod', None)
-    c.L(f"{len(ok)} product(en) toegevoegd" + (f", {len(fouten)} niet" if fouten else '') + '.')
-    return {'ok': len(ok), 'errors': fouten}
+    c.L(f"Voorraad in bulk: {nieuw} nieuw product(en), {bij} aantal(len) in Autotask bijgewerkt" + (f", {len(fouten)} niet" if fouten else '') + '.')
+    return {'ok': len(items) - len(fouten), 'created': nieuw, 'stocked': bij, 'errors': fouten}
 
 
 def _per_stuk(c, at, items: list) -> dict:
@@ -628,11 +746,11 @@ def _per_stuk(c, at, items: list) -> dict:
                 ok.append(x['id'])
             except (ApiFout, ValueError) as e:
                 fouten.append(f"{(prods.get(int(x['id'])) or {}).get('name') or x['id']}: {str(e)[:120]}")
-    if voorraad:
-        with _lock:
-            st = _stand(True)
-            st['stock'].update(voorraad)
-            _bewaar(st)
+    for k, n in voorraad.items():
+        try:
+            INV.zet(at, int(k), n, 'Telling (Justdata beheer)')
+        except ApiFout as e:
+            fouten.append(f"{(prods.get(int(k)) or {}).get('name') or k}: voorraad {str(e)[:120]}")
     _CACHE.pop('prod', None)
     c.L(f"{len(ok)} product(en) per stuk bijgewerkt" + (f", {len(fouten)} niet" if fouten else '') + '.')
     return {'ok': len(ok), 'errors': fouten}
@@ -671,11 +789,11 @@ def vr_product_bulkwijzig(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             fouten.append(f"{(prods.get(i) or {}).get('name') or i}: {str(e)[:120]}")
     if b.get('stock') not in (None, ''):
-        with _lock:
-            st = _stand(True)
-            for i in ids:
-                st['stock'][str(i)] = max(0, int(b['stock']))
-            _bewaar(st)
+        for i in ids:
+            try:
+                INV.zet(at, i, int(b['stock']), 'Telling (Justdata beheer)')
+            except ApiFout as e:
+                fouten.append(f"{(prods.get(i) or {}).get('name') or i}: voorraad {str(e)[:120]}")
     _CACHE.pop('prod', None)
     c.L(f"{ok} product(en) bijgewerkt" + (f", {len(fouten)} niet" if fouten else '') + '.')
     return {'ok': ok, 'errors': fouten}
@@ -703,9 +821,39 @@ def vr_product_bulkweg(c: Ctx, b: dict) -> dict:
     with _lock:
         st = _stand(True)
         st['hidden'] = sorted(set(st['hidden']) | set(verberg))
-        for i in ids:
-            st['stock'].pop(str(i), None)
         _bewaar(st)
     _CACHE.pop('prod', None)
     c.L(f"{ok} product(en) uit de voorraadlijst gehaald" + (f", {len(fouten)} niet" if fouten else '') + '.')
     return {'ok': ok, 'errors': fouten}
+
+
+# ---------------------------------------------------------------- Autotask-voorraad opschonen (eenmalig, directie)
+@api('vr.at.inventaris')
+def vr_at_inventaris(c: Ctx, b: dict) -> dict:
+    """Alle voorraadregels (InventoryItems) die nu in Autotask staan, alle locaties: om te controleren vóór het leegmaken."""
+    from . import h_autotask as A
+    from .rechten import is_directie
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie kan de Autotask-voorraad opschonen.')
+    lijst = INV.alle_items(A._at())
+    return {'items': lijst, 'units': sum(max(0, x['onHand']) for x in lijst)}
+
+
+@api('vr.at.leegmaken')
+def vr_at_leegmaken(c: Ctx, b: dict) -> dict:
+    """{ids, confirm: 'VERWIJDER'}: de gekozen voorraadregels in Autotask verwijderen (producten blijven bestaan). Niet terug te draaien."""
+    from . import h_autotask as A
+    from .rechten import is_directie
+    _zet_auth(c)
+    if not is_directie(c.staat):
+        raise ApiFout('Alleen de directie kan de Autotask-voorraad opschonen.')
+    if str(b.get('confirm') or '') != 'VERWIJDER':
+        raise ApiFout('Typ VERWIJDER om te bevestigen.')
+    ids = [int(i) for i in (b.get('ids') or [])]
+    if not ids:
+        raise ApiFout('Kies wat er weg moet.')
+    r = INV.leegmaken(A._at(), ids)
+    c.L(f"Autotask-voorraad opgeschoond: {r['deleted']} regel(s) verwijderd" + (f", {r['zeroed']} op 0 gezet (Autotask weigerde verwijderen)" if r['zeroed'] else '')
+        + (f", {len(r['errors'])} fout" if r['errors'] else '') + '.')
+    return r

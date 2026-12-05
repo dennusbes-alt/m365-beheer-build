@@ -2320,6 +2320,54 @@ def _v_req(methode, pad, body=None):
 
 _NEP_AT.picklists, _NEP_AT.query, _NEP_AT.req = _v_pl, _v_q, _v_req
 
+# v2.116.11: Autotask Inventory en inkooporders nagebootst (de echte code van h_inventaris draait erop)
+_V['InventoryLocations'] = [{'id': 1, 'locationName': 'Magazijn', 'isActive': True, 'isDefault': True}]
+_V['InventoryItems'] = [{'id': 7001, 'productID': 801, 'inventoryLocationID': 1, 'quantityOnHand': 3, 'quantityMinimum': 0, 'quantityMaximum': 0},
+                        {'id': 7002, 'productID': 802, 'inventoryLocationID': 1, 'quantityOnHand': 5, 'quantityMinimum': 0, 'quantityMaximum': 0},
+                        {'id': 7003, 'productID': 804, 'inventoryLocationID': 1, 'quantityOnHand': 2, 'quantityMinimum': 0, 'quantityMaximum': 0},
+                        {'id': 7004, 'productID': 805, 'inventoryLocationID': 1, 'quantityOnHand': 0, 'quantityMinimum': 0, 'quantityMaximum': 0}]
+for _k in ('InventoryStockedItemsAdd', 'InventoryStockedItemsRemove', 'PurchaseOrders', 'PurchaseOrderItems', 'PurchaseOrderItemReceiving'):
+    _V[_k] = []
+_V['Companies'] += [{'id': 120, 'companyName': 'Groothandel IT Voorbeeld', 'companyType': 3, 'isActive': True},
+                    {'id': 121, 'companyName': 'Distributeur Test', 'companyType': 3, 'isActive': True}]
+for _x in _V['Companies']:
+    _x.setdefault('companyType', 1)
+    _x.setdefault('isActive', True)
+_V_PL['Companies'] = {'companyType': [{'value': 1, 'label': 'Customer'}, {'value': 3, 'label': 'Vendor'}]}
+_V_PL['PurchaseOrders'] = {'status': [{'value': 1, 'label': 'New'}, {'value': 2, 'label': 'Submitted'}, {'value': 3, 'label': 'Received Full'}],
+                           'shippingType': [{'value': 1, 'label': 'Ground'}]}
+_v_req_oud = _v_req
+
+
+def _v_req_inv(methode, pad, body=None):
+    delen = pad.strip('/').split('/')
+    if methode == 'GET' and delen[-1] == 'fields':
+        return {'fields': []}
+    if methode == 'POST' and delen[0] == 'PurchaseOrders' and len(delen) == 3 and delen[2] == 'Items':
+        _V_ID[0] += 1
+        _V['PurchaseOrderItems'].append({**body, 'id': _V_ID[0]})
+        return {'itemId': _V_ID[0]}
+    if methode == 'POST' and delen[0] == 'PurchaseOrderItems' and len(delen) == 3 and delen[2] == 'Receiving':
+        it = next(x for x in _V['PurchaseOrderItems'] if x['id'] == int(delen[1]))
+        inv = next((x for x in _V['InventoryItems'] if x['productID'] == it['productID'] and x['inventoryLocationID'] == it['inventoryLocationID']), None)
+        inv['quantityOnHand'] += int(body['quantityNowReceiving'])
+        return _v_req_oud('POST', 'PurchaseOrderItemReceiving', body)
+    if methode == 'POST' and delen[0] in ('InventoryStockedItemsAdd', 'InventoryStockedItemsRemove'):
+        inv = next(x for x in _V['InventoryItems'] if x['id'] == body['inventoryItemID'])
+        inv['quantityOnHand'] += int(body['quantity']) * (1 if delen[0].endswith('Add') else -1)
+    if methode == 'POST' and delen[0] == 'InventoryItems':
+        body = {'quantityOnHand': 0, **body}
+    if methode == 'POST' and delen[0] == 'PurchaseOrders' and len(delen) == 1:
+        r = _v_req_oud(methode, pad, body)
+        _V['PurchaseOrders'][-1]['purchaseOrderNumber'] = f"PO-{r['itemId']}"
+        return r
+    if methode == 'GET' and delen == ['Companies', '0']:
+        return {'item': {'id': 0, 'companyName': 'Justdata', 'address1': 'Voorbeeldstraat 1', 'city': 'Voorbeeld', 'postalCode': '1234 AB'}}
+    return _v_req_oud(methode, pad, body)
+
+
+_NEP_AT.req = _v_req_inv
+
 # Voorraad en bestellijst om mee te beginnen (gedeelde opslag van de testmodus)
 _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps({
     'stock': {'801': 3, '802': 5, '803': 0, '804': 2, '805': 0},
