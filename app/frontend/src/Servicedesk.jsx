@@ -4,7 +4,7 @@
 import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, ChevronDown, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -653,76 +653,193 @@ function Afronden({ tickets, close }) {
     </>);
 }
 
+// Mijn tickets (v2.116.7): werkvoorraad als bord (waar sta ik, wat eerst), filterbalk en een compacte lijst (één regel per ticket,
+// klik = openklappen met alle acties). Sorteren via de keuzelijst of door op een kolomkop te klikken.
+const UUR = 3600 * 1000;
+const MT_BAKKEN = [
+  ['laat', 'Te laat', 'over de deadline: eerst doen', AlertTriangle, 'r'],
+  ['vandaag', 'Binnen 24 uur', 'deadline nadert: vandaag afronden', CalendarClock, 'o'],
+  ['nieuw', 'Nog oppakken', 'status nieuw', Inbox, 'c'],
+  ['bezig', 'Mee bezig', 'in behandeling', Ticket, 'b'],
+  ['stil', 'Stil', '5+ dagen niets gebeurd', Clock, 'mu'],
+  ['geparkeerd', 'Geparkeerd', 'wacht of langlopend', Hourglass, 'pu'],
+];
+const mtBak = (t, nu) => {
+  if (t.overdue) return 'laat';
+  if (t.waiting || t.longRunning) return 'geparkeerd';
+  const due = t.dueAt ? Date.parse(t.dueAt) : NaN;
+  if (!Number.isNaN(due) && due - nu < 24 * UUR) return 'vandaag';
+  if (t.isNew) return 'nieuw';
+  const act0 = Date.parse(t.lastActivity || t.createdAt || '');
+  if (!Number.isNaN(act0) && nu - act0 > 5 * 24 * UUR) return 'stil';
+  return 'bezig';
+};
+const relatief = (iso, nu, toekomst) => {
+  const x = Date.parse(iso || '');
+  if (Number.isNaN(x)) return '';
+  const v = (toekomst ? x - nu : nu - x) / UUR;
+  const a = Math.abs(v);
+  const s = a < 1 ? `${Math.max(1, Math.round(a * 60))} min` : a < 48 ? `${Math.round(a)} u` : `${Math.round(a / 24)} d`;
+  if (toekomst) return v < 0 ? `${s} te laat` : `over ${s}`;
+  return `${s} geleden`;
+};
+const prioK = (p) => (/crit|kritiek|urgent/i.test(p || '') ? 'r' : /high|hoog/i.test(p || '') ? 'o' : /low|laag/i.test(p || '') ? 'mu' : '');
+const MT_KOLOMMEN = [   // [label, sorteersleutel, klasse]
+  ['Ticket', 'nummer', 'nr'], ['Onderwerp', 'onderwerp', 'ond'], ['Klant', 'klant', 'kl'], ['Status', 'status', 'st'],
+  ['Prio', 'prioriteit', 'pr'], ['Deadline', 'deadline', 'dl'], ['Laatst actief', 'stil', 'ac'], ['Leeftijd', 'oud', 'lf'],
+];
+const MT_GROEP = [['', 'Niet groeperen'], ['bak', 'Groeperen: werkvoorraad'], ['klant', 'Groeperen: klant'], ['prio', 'Groeperen: prioriteit'], ['status', 'Groeperen: status']];
+
 function MijnTickets({ itglue, ai }) {
-  const [sortering, setSortering] = useSortering('mijn', 'aandacht');
+  const [sortering, setSortering, omgekeerd, setOmgekeerd] = useSortering('mijn', 'aandacht');
   const [zq, setZq] = useState('');
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
-  const [filter, setFilter] = useState('alle');
+  const [bak, setBak] = useState('');
+  const [klant, setKlant] = useState('');
+  const [prio, setPrio] = useState('');
+  const [soort, setSoort] = useState('');
+  const [status, setStatus] = useState('');
+  const [kennis, setKennis] = useState(false);
+  const [groep, setGroep0] = useState(() => lees('mijn.groep', ''));
+  const setGroep = (v) => { setGroep0(v); try { localStorage.setItem('mijn.groep', v); } catch { /* geen opslag */ } };
   const [sel, setSel] = useState([]);
+  const [uit, setUit] = useState([]);   // opengeklapte tickets
   const [focus, setFocus] = useState(() => { const x = doorgeven.ticket; doorgeven.ticket = null; return x || null; });
   const laad = (fresh) => { setFout(''); leesDirect('sd.mijn', { fresh: !!fresh }, (x) => setD(x)).catch((e) => { setFout(e.message); setD({ tickets: [] }); }); };
   useEffect(() => { laad(false); }, []);
   useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text={itglue ? 'Je open tickets ophalen en oplossingen zoeken in IT Glue...' : 'Je open tickets ophalen...'} />;
-  const met = d.tickets.filter((t) => (t.knowledge || []).length).length;
-  // Per klant: hoeveel van jouw open tickets van welke klant zijn (klik = filteren)
-  const perKlant = Object.entries(d.tickets.reduce((m, t) => { m[t.company || '(onbekend)'] = (m[t.company || '(onbekend)'] || 0) + 1; return m; }, {}))
-    .sort((a, b) => b[1] - a[1]);
-  const lijst0 = focus ? d.tickets.filter((t) => t.id === focus) : d.tickets.filter((t) => (filter === 'wacht' ? t.waiting : filter === 'kennis' ? (t.knowledge || []).length : filter === 'laat' ? t.overdue : filter === 'lang' ? t.longRunning
-    : filter.startsWith('klant:') ? (t.company || '(onbekend)') === filter.slice(6) : true));
-  const lijst = sorteerTickets(zq ? lijst0.filter((t) => `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.description || ''}`.toLowerCase().includes(zq.toLowerCase())) : lijst0, sortering);
-  const n = (f) => d.tickets.filter(f).length;
-  const laat = n((t) => t.overdue);
-  const tegel = (k, I, l, aantal, sub, kleur) => (
-    <Kpi key={k} icon={I} n={aantal} l={l} s={sub} k={kleur && aantal ? { rd: 'r', gr: 'g', or: 'o' }[kleur] : 'c'} on={filter === k} onClick={() => setFilter(filter === k && k !== 'alle' ? 'alle' : k)} />);
+  const nu = Date.now();
+  const alle = d.tickets.map((t) => ({ ...t, bak: mtBak(t, nu) }));
+  const telling = (f) => Object.entries(alle.reduce((m, t) => { const k = f(t) || '(leeg)'; m[k] = (m[k] || 0) + 1; return m; }, {}));
+  const klanten = telling((t) => t.company).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'nl'));
+  const prios = telling((t) => t.priority).sort((a, b) => a[0].localeCompare(b[0]));
+  const soorten = telling((t) => t.type).sort((a, b) => a[0].localeCompare(b[0], 'nl'));
+  const statussen = telling((t) => t.status).sort((a, b) => a[0].localeCompare(b[0], 'nl'));
+  const filters = !!(bak || klant || prio || soort || status || kennis || zq);
+  const wis = () => { setBak(''); setKlant(''); setPrio(''); setSoort(''); setStatus(''); setKennis(false); setZq(''); };
+  const z = zq.toLowerCase();
+  const lijst0 = focus ? alle.filter((t) => t.id === focus) : alle.filter((t) => (!bak || t.bak === bak) && (!klant || (t.company || '(leeg)') === klant)
+    && (!prio || (t.priority || '(leeg)') === prio) && (!soort || (t.type || '(leeg)') === soort) && (!status || (t.status || '(leeg)') === status)
+    && (!kennis || (t.knowledge || []).length) && (!z || `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.description || ''}`.toLowerCase().includes(z)));
+  const lijst = sorteerTickets(lijst0, sortering, omgekeerd);
+  const kop = (k) => { if (sortering === k) setOmgekeerd(!omgekeerd); else { setSortering(k); setOmgekeerd(false); } };
+  const groepen = !groep ? [['', lijst]] : (() => {
+    const sleutel = { bak: (t) => t.bak, klant: (t) => t.company || '(geen klant)', prio: (t) => t.priority || '(geen prioriteit)', status: (t) => t.status || '(geen status)' }[groep];
+    const m = new Map();
+    lijst.forEach((t) => { const k = sleutel(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+    const volg = groep === 'bak' ? MT_BAKKEN.map((b) => b[0]) : null;
+    return [...m.entries()].sort((a, b) => (volg ? volg.indexOf(a[0]) - volg.indexOf(b[0]) : groep === 'prio' ? 0 : b[1].length - a[1].length || a[0].localeCompare(b[0], 'nl')));
+  })();
+  const bakNaam = (k) => (MT_BAKKEN.find((b) => b[0] === k) || [])[1] || k;
+  const gewijzigd = () => { setSel([]); laad(true); };
+  const met = alle.filter((t) => (t.knowledge || []).length).length;
+  const laat = alle.filter((t) => t.overdue).length;
+  const kies = (id, v) => setSel((s) => (v ? [...s, id] : s.filter((x) => x !== id)));
+  const keuze = (waarde, zet, leeg, opties) => (
+    <select className={'mt-f' + (waarde ? ' on' : '')} value={waarde} onChange={(e) => zet(e.target.value)}>
+      <option value="">{leeg}</option>{opties.map(([k, n]) => <option key={k} value={k}>{k} ({n})</option>)}</select>);
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
       <div className="mt-balk">
-        <div className="mt-balk-t"><b>Mijn tickets</b> · {d.tickets.length} open op jouw naam{laat ? ` · ${laat} over de deadline` : ' · alles binnen de deadline'}{perKlant.length ? ` · ${perKlant.length} klant(en)` : ''}</div>
-        <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp, klant of contactpersoon..." /></div>
-        <SorteerKeuze value={sortering} onChange={setSortering} />
+        <div className="mt-balk-t"><b>Mijn tickets</b> · {alle.length} open op jouw naam{laat ? ` · ${laat} te laat` : ' · alles binnen de deadline'} · {klanten.length} klant(en)</div>
         <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       </div>
       {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
-      <KpiRij>
-        {tegel('alle', Inbox, 'Alle open tickets', d.tickets.length, 'op jouw naam')}
-        {tegel('laat', AlertTriangle, 'Over de deadline', laat, laat ? 'eerst oppakken' : 'niets te laat', 'rd')}
-        {itglue && tegel('kennis', Lightbulb, 'Met oplossing', met, 'eerder opgelost in IT Glue', 'gr')}
-        {tegel('wacht', Hourglass, 'Wacht', n((t) => t.waiting), 'op klant, leverancier of collega')}
-        {tegel('lang', Clock, 'Langlopend', n((t) => t.longRunning), 'buiten de SLA')}
-      </KpiRij>
-      {perKlant.length > 1 && (
-        <div className="sd-klanten mt-klanten">
-          <span className="mt-klanten-l"><Building2 size={14} /> Per klant</span>
-          {perKlant.map(([k, aantal]) => (
-            <button key={k} type="button" className={'sd-klant' + (filter === `klant:${k}` ? ' on' : '')} onClick={() => setFilter(filter === `klant:${k}` ? 'alle' : `klant:${k}`)}
-              title={`${Math.round((aantal * 100) / d.tickets.length)}% van je open tickets`}>
-              {k} <b>{aantal}</b><small>{Math.round((aantal * 100) / d.tickets.length)}%</small></button>))}
+      {/* Werkvoorraad: elk ticket staat in precies één bak, van boven naar beneden in de volgorde waarin je ze oppakt */}
+      <div className="mt-bord">
+        {MT_BAKKEN.map(([k, l, s, I, kl]) => {
+          const inBak = sorteerTickets(alle.filter((t) => t.bak === k), 'aandacht');
+          return (
+            <div key={k} role="button" tabIndex={0} className={`mt-bak k-${kl}${bak === k ? ' on' : ''}${inBak.length ? '' : ' leeg'}`}
+              onClick={() => setBak(bak === k ? '' : k)} onKeyDown={(e) => e.key === 'Enter' && setBak(bak === k ? '' : k)} title={bak === k ? 'Filter opheffen' : `Alleen '${l}' tonen`}>
+              <div className="mt-bak-kop"><I size={15} /><span>{l}</span><b>{inBak.length}</b></div>
+              <div className="mt-bak-sub">{s}</div>
+              {inBak.slice(0, 2).map((t) => (
+                <button key={t.id} type="button" className="mt-bak-t" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title={`${t.number} · ${t.company}`}>{t.title}</button>))}
+              {inBak.length > 2 && <div className="mt-bak-meer">+{inBak.length - 2} meer</div>}
+            </div>);
+        })}
+      </div>
+      {/* Filteren en sorteren */}
+      <div className="mt-filters">
+        <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek nummer, onderwerp, klant, contact..." /></div>
+        {keuze(klant, setKlant, `Alle klanten (${klanten.length})`, klanten)}
+        {keuze(prio, setPrio, 'Alle prioriteiten', prios)}
+        {soorten.length > 1 && keuze(soort, setSoort, 'Alle soorten', soorten)}
+        {keuze(status, setStatus, 'Alle statussen', statussen)}
+        {itglue && <button type="button" className={'mt-toggle' + (kennis ? ' on' : '')} onClick={() => setKennis(!kennis)} title="Alleen tickets met een eerdere oplossing in IT Glue"><Lightbulb size={13} /> Met oplossing ({met})</button>}
+        <span className="mt-sep" />
+        <SorteerKeuze value={sortering} onChange={(v) => { setSortering(v); setOmgekeerd(false); }} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
+        <select className={'mt-f' + (groep ? ' on' : '')} value={groep} onChange={(e) => setGroep(e.target.value)}>{MT_GROEP.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </div>
+      {(filters || sel.length > 0) && (
+        <div className="mt-selectie">
+          {filters && <span className="mt-filter">{lijst.length} van {alle.length} tickets
+            {bak && <> · <b>{bakNaam(bak)}</b></>}{klant && <> · <b>{klant}</b></>}{prio && <> · <b>{prio}</b></>}{soort && <> · <b>{soort}</b></>}{status && <> · <b>{status}</b></>}{kennis && <> · <b>met oplossing</b></>}
+            {' '}<button className="linkknop" onClick={wis}>filters wissen</button></span>}
+        </div>)}
+      {sel.length > 0 && (
+        <div className="mt-selectie bulkbalk">
+          <b>{sel.length} geselecteerd</b>
+          <Btn s v="p" icon={CheckCircle2} onClick={async () => { if (await afrondenTickets(alle.filter((t) => sel.includes(t.id)))) gewijzigd(); }}>Afronden</Btn>
+          <Btn s icon={GitMerge} onClick={async () => {
+            const gekozen = alle.filter((t) => sel.includes(t.id));
+            if (await (gekozen.length === 1 ? samenvoegen(gekozen[0]) : samenvoegen(null, gekozen))) gewijzigd();
+          }} title="Dubbel ticket? Voeg het samen met het andere ticket: alles gaat naar het ticket dat blijft, het dubbele wordt afgesloten met een verwijzing.">{sel.length === 1 ? 'Dubbel ticket samenvoegen' : 'Samenvoegen (dubbel)'}</Btn>
+          <Btn s icon={Puzzle} onClick={async () => { if (await problemMaken(alle.filter((t) => sel.includes(t.id)), false)) gewijzigd(); }} title="Dezelfde oorzaak: problem maken of aan een bestaand problem koppelen">Problem</Btn>
+          <Btn s onClick={() => setSel([])} title="Alleen de vinkjes weghalen; er wordt niets in Autotask gewijzigd">Selectie opheffen</Btn>
         </div>)}
       {!itglue && <Msg kind="info">Koppel IT Glue (app-beheerder) om bij elk ticket te zien hoe het eerder is opgelost.</Msg>}
-      {itglue && d.tickets.some((t) => t.knowledgeLoading) && <Msg kind="info">De kennis uit IT Glue wordt op de achtergrond geladen; klik straks op Vernieuwen voor de oplossingen. "Hoe los ik dit op?" werkt al.</Msg>}
+      {itglue && alle.some((t) => t.knowledgeLoading) && <div className="hint" style={{ margin: '0 2px 6px' }}>Oplossingen uit IT Glue worden nog geladen; klik straks op Vernieuwen.</div>}
       {lijst.length > 0 && (
-        <div className="mt-selectie">
-          <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alle ${lijst.length} tickets selecteren`} />
-          {filter !== 'alle' && <span className="mt-filter">Filter: <b>{filter.startsWith('klant:') ? filter.slice(6) : { laat: 'over de deadline', kennis: 'met oplossing', wacht: 'wacht', lang: 'langlopend' }[filter]}</b> <button className="linkknop" onClick={() => setFilter('alle')}>alles tonen</button></span>}
-          {sel.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={async () => {
-            if (await afrondenTickets(d.tickets.filter((t) => sel.includes(t.id)))) { setSel([]); laad(true); }
-          }}>{sel.length} ticket(s) afronden</Btn>}
-          {sel.length > 0 && <Btn s icon={GitMerge} onClick={async () => {
-            const gekozen = d.tickets.filter((t) => sel.includes(t.id));
-            // één ticket: kies in het venster welk ander open ticket van de klant hetzelfde is (ook als dat niet op jouw naam staat)
-            if (await (gekozen.length === 1 ? samenvoegen(gekozen[0]) : samenvoegen(null, gekozen))) { setSel([]); laad(true); }
-          }} title="Dubbel ticket? Voeg het samen met het andere ticket: alles gaat naar het ticket dat blijft, het dubbele wordt afgesloten met een verwijzing. Autotask kan tickets niet verwijderen.">{sel.length === 1 ? 'Dubbel ticket samenvoegen' : 'Samenvoegen (dubbel)'}</Btn>}
-          {sel.length > 0 && <Btn s icon={Puzzle} onClick={async () => { if (await problemMaken(d.tickets.filter((t) => sel.includes(t.id)), false)) { setSel([]); laad(true); } }}
-            title="Dezelfde oorzaak: problem maken of aan een bestaand problem koppelen">Problem</Btn>}
-          {sel.length > 0 && <Btn s onClick={() => setSel([])} title="Alleen de vinkjes weghalen; er wordt niets in Autotask gewijzigd">Selectie opheffen</Btn>}
+        <div className="mt-tabel">
+          <div className="mt-rij mt-kop">
+            <span className="vk"><AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label="" /></span>
+            {MT_KOLOMMEN.map(([l, k, c]) => (
+              <button key={k} type="button" className={`${c}${sortering === k ? ' on' : ''}`} onClick={() => kop(k)} title={`Sorteren op ${l.toLowerCase()}`}>
+                {l}{sortering === k ? (omgekeerd ? ' ↑' : ' ↓') : ''}</button>))}
+            <span className="ac2" />
+          </div>
+          {groepen.map(([g, rijen]) => (
+            <div key={g || 'alle'}>
+              {groep && <div className="mt-groep">{groep === 'bak' ? bakNaam(g) : g} <small>{rijen.length}</small></div>}
+              {rijen.map((t) => {
+                const open = uit.includes(t.id);
+                const zet = () => setUit((u) => (open ? u.filter((x) => x !== t.id) : [...u, t.id]));
+                return (
+                  <div key={t.id} className={`mt-item b-${t.bak}${open ? ' open' : ''}${sel.includes(t.id) ? ' gekozen' : ''}`}>
+                    <div className="mt-rij" role="button" tabIndex={0} onClick={zet} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && zet()} title={open ? 'Inklappen' : 'Openklappen: beschrijving, advies en alle acties'}>
+                      <span className="vk" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => kies(t.id, e.target.checked)} /></span>
+                      <span className="nr">{t.number}</span>
+                      <span className="ond">
+                        <button type="button" className="mt-titel" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title="Ticket openen">{t.title}</button>
+                        <span className="mt-ik">
+                          {(t.knowledge || []).length > 0 && <span title="Eerder opgelost (IT Glue)"><Lightbulb size={12} /></span>}
+                          {t.checklist && <span title="Afvinklijst"><ListChecks size={12} /></span>}
+                          {(t.kind === 'problem' || t.problemId) && <span title="Problem"><Puzzle size={12} /></span>}
+                          {t.license && <span title="Licentieaanvraag"><KeyRound size={12} /></span>}
+                          {t.waiting && <span className="mt-mini">wacht: {t.waiting}</span>}
+                          {t.longRunning && <span className="mt-mini">langlopend</span>}
+                        </span>
+                      </span>
+                      <span className="kl"><b>{t.company}</b>{t.contact && <small>{t.contact}</small>}</span>
+                      <span className="st"><StatusChip t={t} /></span>
+                      <span className="pr">{t.priority && <Chip k={prioK(t.priority) || 'mu'}>{t.priority}</Chip>}</span>
+                      <span className={'dl' + (t.overdue ? ' laat' : t.bak === 'vandaag' ? ' bijna' : '')}>{t.dueAt ? relatief(t.dueAt, nu, true) : '—'}</span>
+                      <span className="ac">{relatief(t.lastActivity || t.createdAt, nu) || '—'}</span>
+                      <span className="lf">{t.age != null ? `${t.age} d` : '—'}</span>
+                      <span className="ac2"><ChevronDown size={16} className="mt-pijl" /></span>
+                    </div>
+                    {open && <div className="mt-uit"><TicketKaart t={t} itglue={itglue} ai={ai} onGewijzigd={gewijzigd} /></div>}
+                  </div>);
+              })}
+            </div>))}
         </div>)}
-      <div className="mt-lijst">{lijst.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} onGewijzigd={() => { setSel([]); laad(true); }}
-        gekozen={sel.includes(t.id)} onKies={(v) => setSel((s) => (v ? [...s, t.id] : s.filter((x) => x !== t.id)))} />)}</div>
-      {!lijst.length && <div className="mt-leeg">{d.tickets.length ? 'Geen tickets in deze selectie.' : 'Je hebt geen open tickets. Lekker bezig!'}</div>}
-      <TicketZoekAlles q={zq} bekend={d.tickets.map((t) => t.id)} />
+      {!lijst.length && <div className="mt-leeg">{alle.length ? 'Geen tickets met deze filters.' : 'Je hebt geen open tickets. Lekker bezig!'}{filters && <> <button className="linkknop" onClick={wis}>Filters wissen</button></>}</div>}
+      <TicketZoekAlles q={zq} bekend={alle.map((t) => t.id)} />
     </>);
 }
 

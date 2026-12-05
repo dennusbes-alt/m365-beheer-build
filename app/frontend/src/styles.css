@@ -3141,3 +3141,112 @@ small.rood { color: #c0392b; font-weight: 700 }
 .dv-doc-act button:hover { background: var(--acl, #eef6fb); color: var(--hd) }
 .dv-doc-act button.rood:hover { background: #fdecea; color: var(--rd) }
 @media (hover: none) { .dv-doc-act { opacity: 1 } }
+
+/* v2.116.7 Mijn tickets: werkvoorraadbord, filterbalk en compacte lijst */
+.mt-bord { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin: 4px 0 12px }
+.mt-bak { position: relative; background: var(--card); border: 1px solid #d7e3ec; border-radius: 12px; padding: 10px 12px 10px 15px; cursor: pointer; overflow: hidden; transition: box-shadow .15s, border-color .15s; min-width: 0 }
+.mt-bak::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--k, var(--hd)) }
+.mt-bak:hover { box-shadow: 0 6px 18px rgba(0, 63, 107, .1) }
+.mt-bak.on { border-color: var(--k, var(--cy)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--k, var(--cy)) 30%, transparent) }
+.mt-bak.leeg { opacity: .62 }
+.mt-bak.k-r { --k: var(--rd) } .mt-bak.k-o { --k: var(--or) } .mt-bak.k-c { --k: var(--cy) } .mt-bak.k-b { --k: var(--hd) } .mt-bak.k-mu { --k: #8a97a6 } .mt-bak.k-pu { --k: #7b5cc4 }
+.mt-bak-kop { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--navy); font-size: 13.5px }
+.mt-bak-kop svg { color: var(--k) }
+.mt-bak-kop span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mt-bak-kop b { font-size: 20px; line-height: 1; color: var(--k) }
+.mt-bak-sub { font-size: 11.5px; color: var(--mu); margin: 1px 0 6px }
+.mt-bak-t { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 2px 0; font-size: 12.5px; color: var(--sl); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
+.mt-bak-t:hover { color: var(--hd); text-decoration: underline }
+.mt-bak-meer { font-size: 11.5px; color: var(--mu); margin-top: 2px }
+.mt-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--card); border: 1px solid #d7e3ec; border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; position: sticky; top: 0; z-index: 5 }
+.mt-filters .mt-zoek { flex: 1 1 200px; min-width: 180px; max-width: 360px }
+.mt-f { width: auto; max-width: 220px; padding: 6px 8px; border-radius: 8px; font-size: 13px }
+.mt-f.on { border-color: var(--cy); background: #eaf8fe; font-weight: 700; color: var(--navy) }
+.mt-toggle { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--bd); background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; color: var(--sl) }
+.mt-toggle.on { border-color: var(--gr); background: #ecf8f0; color: #1d6b3a; font-weight: 700 }
+.mt-sep { flex: 0 0 1px; align-self: stretch; background: var(--bd); margin: 2px 2px }
+.mt-tabel { background: var(--card); border: 1px solid #d7e3ec; border-radius: 12px; overflow: hidden }
+.mt-rij { display: grid; grid-template-columns: 34px 118px minmax(0, 2.6fr) minmax(0, 1.5fr) 128px 86px 108px 104px 64px 30px; align-items: center; gap: 0 10px; padding: 7px 10px 7px 12px; min-height: 46px }
+.mt-rij > span { min-width: 0 }
+.mt-kop { min-height: 36px; background: #f3f7fa; border-bottom: 1px solid #d7e3ec; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--mu); position: sticky; top: 0 }
+.mt-kop button { background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; letter-spacing: inherit; text-transform: inherit }
+.mt-kop button:hover, .mt-kop button.on { color: var(--navy); font-weight: 700 }
+.mt-kop .vk label { margin: 0; font-size: 0 }
+.mt-item { position: relative; border-bottom: 1px solid #e8eef3 }
+.mt-item:last-child { border-bottom: 0 }
+.mt-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--hd) }
+.mt-item.b-laat::before { background: var(--rd) } .mt-item.b-vandaag::before { background: var(--or) } .mt-item.b-nieuw::before { background: var(--cy) }
+.mt-item.b-stil::before { background: #8a97a6 } .mt-item.b-geparkeerd::before { background: #7b5cc4 }
+.mt-item > .mt-rij { cursor: pointer }
+.mt-item > .mt-rij:hover { background: #f6fafc }
+.mt-item.gekozen > .mt-rij { background: #eaf8fe }
+.mt-item.open > .mt-rij { background: #f1f7fb }
+.mt-rij .nr { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--mu) }
+.mt-rij .ond { display: flex; flex-direction: column; gap: 1px }
+.mt-titel { background: none; border: 0; padding: 0; text-align: left; font-weight: 700; color: var(--navy); font-size: 14px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+.mt-titel:hover { color: var(--hd); text-decoration: underline }
+.mt-ik { display: flex; gap: 6px; align-items: center; color: var(--mu); min-height: 0 }
+.mt-ik:empty { display: none }
+.mt-mini { font-size: 11px; color: #6b4fb0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mt-rij .kl { display: flex; flex-direction: column; font-size: 13px; line-height: 1.25 }
+.mt-rij .kl b, .mt-rij .kl small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mt-rij .kl small { color: var(--mu) }
+.mt-rij .dl, .mt-rij .ac, .mt-rij .lf { font-size: 12.5px; color: var(--sl); white-space: nowrap }
+.mt-rij .dl.laat { color: var(--rd); font-weight: 700 }
+.mt-rij .dl.bijna { color: var(--or); font-weight: 700 }
+.mt-pijl { color: var(--mu); transition: transform .15s }
+.mt-item.open .mt-pijl { transform: rotate(180deg) }
+.mt-uit { padding: 4px 12px 12px 16px; background: #f1f7fb }
+.mt-uit .tk { box-shadow: none }
+.mt-groep { padding: 8px 14px; background: #eef3f7; font-weight: 700; color: var(--navy); font-size: 13px; border-bottom: 1px solid #d7e3ec }
+.mt-groep small { color: var(--mu); font-weight: 600; margin-left: 6px }
+@media (max-width: 1400px) { .mt-rij { grid-template-columns: 34px 108px minmax(0, 2.4fr) minmax(0, 1.4fr) 120px 80px 100px 30px } .mt-rij .ac, .mt-rij .lf, .mt-kop .ac, .mt-kop .lf { display: none } }
+@media (max-width: 1000px) { .mt-rij { grid-template-columns: 30px minmax(0, 1fr) minmax(0, .8fr) 96px 30px } .mt-rij .nr, .mt-rij .pr, .mt-rij .st, .mt-kop .nr, .mt-kop .pr, .mt-kop .st { display: none } }
+
+/* v2.116.8 Mijn dag: Plan je dag */
+.dp { margin-bottom: 14px }
+.dp .db-kop { flex-wrap: wrap }
+.dp-eind { margin-left: auto; font-size: 12.5px; color: var(--mu); display: inline-flex; align-items: center; gap: 6px }
+.dp-eind select { width: auto; padding: 3px 6px; font-size: 12.5px }
+.dp-cijfers { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px }
+.dp-cijfers > div { flex: 1 1 150px; background: #f3f7fa; border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column }
+.dp-cijfers b { font-size: 18px; color: var(--navy) }
+.dp-cijfers small { color: var(--mu); font-size: 12px }
+.dp-cijfers .mu b { color: #7b5cc4 }
+.dp-lijn { position: relative; height: 50px; background: #f6f9fb; border: 1px solid #e1e9ef; border-radius: 10px; margin: 0 0 8px; overflow: hidden }
+.dp-uur { position: absolute; top: 3px; transform: translateX(-50%); font-size: 10.5px; color: var(--mu); pointer-events: none }
+.dp-uur::after { content: ""; position: absolute; left: 50%; top: 14px; height: 34px; border-left: 1px dashed #d8e2ea }
+.dp-blok { position: absolute; top: 20px; height: 24px; border-radius: 6px; font-size: 11px; padding: 0 6px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; text-align: left }
+.dp-blok.geboekt { background: #cfe6f4; color: var(--navy) }
+.dp-blok.call { background: #ffd9a8; color: #7a4300; font-weight: 700; cursor: pointer; z-index: 1 }
+.dp-nu { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--rd); z-index: 2 }
+.dp-eindlijn { position: absolute; top: 0; bottom: 0; border-left: 2px dotted #9fb2c2 }
+.dp-calls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
+.dp-call { display: inline-flex; align-items: center; gap: 4px; background: #fff4e6; border: 1px solid #ffd9a8; color: #7a4300; border-radius: 8px; padding: 4px 9px; font-size: 12.5px; cursor: pointer }
+.dp-call.voorbij { background: #fdecec; border-color: #f3b4b4; color: var(--rd) }
+.dp-kop2 { font-weight: 700; color: var(--navy); margin: 10px 0 6px; font-size: 14px }
+.dp-item { display: grid; grid-template-columns: 26px 24px minmax(0, 1fr) auto 64px 28px; gap: 8px; align-items: center; padding: 6px 8px 6px 10px; border-radius: 9px; border: 1px solid #e3ebf1; margin-bottom: 5px; background: #fff; border-left: 4px solid var(--hd) }
+.dp-item.rood { border-left-color: var(--rd) }
+.dp-item.oranje { border-left-color: var(--or) }
+.dp-item.later { opacity: .6 }
+.dp-item.klaar { opacity: .55 }
+.dp-item.klaar .dp-m b { text-decoration: line-through }
+.dp-gedaan .dp-item { grid-template-columns: 26px minmax(0, 1fr) auto 64px 28px }
+.dp-vink, .dp-ster { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mu); display: inline-flex }
+.dp-vink:hover { color: var(--gr) }
+.dp-item.klaar .dp-vink { color: var(--gr) }
+.dp-ster.on { color: #e6a700 }
+.dp-ster.on svg { fill: #f5c400 }
+.dp-nr { font-weight: 700; color: var(--mu); font-size: 12px; text-align: center }
+.dp-m { min-width: 0; cursor: pointer; display: flex; flex-direction: column }
+.dp-m b { color: var(--navy); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dp-m small { color: var(--mu); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dp-m:hover b { color: var(--hd); text-decoration: underline }
+.dp-soort { font-weight: 700; color: var(--sl) }
+.dp-reden { font-size: 12px; background: #eef3f7; color: var(--sl); border-radius: 999px; padding: 2px 9px; white-space: nowrap }
+.dp-reden.r { background: #fdecec; color: var(--rd); font-weight: 700 }
+.dp-reden.o { background: #fff4e6; color: #a55a00; font-weight: 700 }
+.dp-min { font-size: 12px; color: var(--mu); text-align: right; white-space: nowrap }
+.dp-grens { margin: 10px 0 6px; padding: 6px 10px; border-top: 2px dashed #c9d6e0; color: var(--mu); font-size: 12.5px; font-weight: 700 }
+.dp-alles { font-weight: 700; color: var(--mu); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 6px 2px 8px }
+@media (max-width: 900px) { .dp-item { grid-template-columns: 26px minmax(0, 1fr) 28px } .dp-item .dp-nr, .dp-item .dp-reden, .dp-item .dp-min { display: none } }

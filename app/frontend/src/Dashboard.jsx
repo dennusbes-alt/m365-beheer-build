@@ -1,7 +1,7 @@
 // Mijn dag: persoonlijk dashboard (startpagina). Alles wat jij moet opvolgen: tickets, to-do's, service calls, projecttaken,
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarClock, CheckCircle2, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
+import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
@@ -57,6 +57,152 @@ function KlantBlok({ k }) {
     </div>);
 }
 
+// ---------------------------------------------------------------- Plan je dag (v2.116.8)
+// Tijdlijn van vandaag (geboekte tijd + service calls + nu) en een voorgestelde volgorde van je werk die in je resterende tijd
+// past. Vastzetten (ster) en 'gedaan' worden per dag lokaal onthouden; de schatting per item is een vuistregel.
+const DAG_START = 8 * 60;
+const vandaagSleutel = () => new Date().toISOString().slice(0, 10);
+const leesLijst = (k) => { try { return JSON.parse(localStorage.getItem(`${k}.${vandaagSleutel()}`) || '[]'); } catch { return []; } };
+const zetLijst = (k, v) => { try { localStorage.setItem(`${k}.${vandaagSleutel()}`, JSON.stringify(v)); } catch { /* geen opslag */ } };
+const hm = (s) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const minVanDag = (iso) => { const x = new Date(iso); return Number.isNaN(x.getTime()) ? null : x.getHours() * 60 + x.getMinutes(); };
+const duur = (m) => (m >= 60 ? `${Math.floor(m / 60)} u${m % 60 ? ` ${m % 60} min` : ''}` : `${Math.max(0, Math.round(m))} min`);
+const klok = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+const schat = (t) => (/crit|kritiek|urgent|high|hoog/i.test(t.priority || '') ? 60 : /low|laag/i.test(t.priority || '') ? 30 : 45);
+
+function planItems(d, nu) {
+  const uit = [];
+  const t0 = nu.getTime();
+  (d.todos || []).forEach((x) => uit.push({ key: `todo:${x.id}`, rang: x.late ? 1 : 6, rood: x.late, soort: 'To-do', reden: x.late ? 'verlopen' : x.when ? `om ${x.when}` : 'to-do',
+    min: 15, titel: x.text.split('\n')[0], sub: [x.byName && `van ${x.byName}`, x.company, x.contact?.mobile || x.contact?.phone].filter(Boolean).join(' · '),
+    open: () => (x.ticketId ? openTicket(x.ticketId) : naar('servicedesk', { sd: 'todo' })) }));
+  const lic = d.licenses || {};
+  (lic.createUser || []).forEach((x) => uit.push({ key: `lu:${x.id}`, rang: 2, soort: 'Licentie', reden: 'besteld: gebruiker aanmaken', min: 20,
+    titel: `${x.newUser?.given || ''} ${x.newUser?.sur || ''} aanmaken`.trim(), sub: x.company, open: () => x.ticketId && openTicket(x.ticketId) }));
+  (lic.toPick || []).forEach((x) => uit.push({ key: `lp:${x.id}`, rang: 2, soort: 'Licentie', reden: 'oppakken', min: 15, titel: `${x.qty > 0 ? '+' : ''}${x.qty} ${x.product}`,
+    sub: [x.company, `door ${x.by}`].filter(Boolean).join(' · '), open: () => { doorgeven.licentie = x.id; naar('servicedesk', { sd: 'licenties' }); } }));
+  (lic.mine || []).forEach((x) => uit.push({ key: `lm:${x.id}`, rang: 4, soort: 'Licentie', reden: 'bestelling afronden', min: 10, titel: `${x.qty > 0 ? '+' : ''}${x.qty} ${x.product}`,
+    sub: x.company, open: () => { doorgeven.licentie = x.id; naar('servicedesk', { sd: 'licenties' }); } }));
+  (d.tickets || []).forEach((x) => {
+    if (x.waiting || x.longRunning) return;
+    const due = Date.parse(x.dueAt || '');
+    const stil = (t0 - Date.parse(x.lastActivity || x.createdAt || '')) / 864e5;
+    const [rang, reden, min] = x.overdue ? [1, 'te laat', schat(x)]
+      : !Number.isNaN(due) && due - t0 < 864e5 ? [3, `deadline ${new Date(due).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}`, schat(x)]
+        : x.isNew ? [5, 'nieuw: oppakken', 20]
+          : stil > 5 ? [7, `${Math.floor(stil)} d stil: klant bijpraten`, 15]
+            : [8, 'mee bezig', schat(x)];
+    uit.push({ key: `t:${x.id}`, rang, rood: x.overdue, oranje: rang === 3, soort: 'Ticket', reden, min, prio: x.priority, titel: x.title,
+      sub: [x.number, x.company, x.contact].filter(Boolean).join(' · '), open: () => openTicket(x.id), naastId: x.id, leeftijd: x.age || 0 });
+  });
+  (d.tasks || []).forEach((x) => uit.push({ key: `p:${x.id}`, rang: x.late ? 3 : x.soon ? 4 : 9, rood: x.late, oranje: x.soon, soort: 'Projecttaak',
+    reden: x.late ? 'projecttaak te laat' : x.soon ? `einde ${x.end}` : x.end ? `einde ${x.end}` : 'projecttaak', min: 60, titel: x.title,
+    sub: [x.project, x.company].filter(Boolean).join(' · '), open: () => window.dispatchEvent(new CustomEvent('jd-taak', { detail: { projectId: x.projectId, taskId: x.id, label: x.title } })) }));
+  const ord = d.orders || {};
+  (ord.toOrder || []).forEach((o) => uit.push({ key: `o:${o.id}`, rang: 4, soort: 'Bestelling', reden: 'bestellen', min: 10, titel: `${o.qty}x ${`${o.brand || ''} ${o.name}`.trim()}`,
+    sub: [o.company, o.ticketNumber].filter(Boolean).join(' · '), open: () => naar('voorraad') }));
+  (ord.orderedByMe || []).forEach((o) => uit.push({ key: `b:${o.id}`, rang: 9, soort: 'Bestelling', reden: 'al binnen? melden', min: 5, titel: `${o.qty}x ${`${o.brand || ''} ${o.name}`.trim()}`,
+    sub: [o.supplier, o.company].filter(Boolean).join(' · '), open: () => naar('voorraad') }));
+  const p = (x) => (/crit|kritiek|urgent/i.test(x.prio || '') ? 0 : /high|hoog/i.test(x.prio || '') ? 1 : /low|laag/i.test(x.prio || '') ? 3 : 2);
+  return uit.sort((a, b) => a.rang - b.rang || p(a) - p(b) || (b.leeftijd || 0) - (a.leeftijd || 0));
+}
+
+function DagPlanning({ d }) {
+  const [vast, setVast0] = useState(() => leesLijst('dag.vast'));
+  const [klaar, setKlaar0] = useState(() => leesLijst('dag.klaar'));
+  const [eind, setEind0] = useState(() => { try { return localStorage.getItem('dag.eind') || '17:00'; } catch { return '17:00'; } });
+  const [alles, setAlles] = useState(false);
+  const [, tik] = useState(0);
+  useEffect(() => { const t = setInterval(() => tik((x) => x + 1), 60000); return () => clearInterval(t); }, []);
+  const setVast = (v) => { setVast0(v); zetLijst('dag.vast', v); };
+  const setKlaar = (v) => { setKlaar0(v); zetLijst('dag.klaar', v); };
+  const setEind = (v) => { setEind0(v); try { localStorage.setItem('dag.eind', v); } catch { /* geen opslag */ } };
+  const nu = new Date();
+  const nuMin = nu.getHours() * 60 + nu.getMinutes();
+  const eindMin = hm(eind) || 17 * 60;
+  const weekend = [0, 6].includes(nu.getDay());
+  const calls = (d.calls || []).filter((x) => x.today).map((x) => ({ ...x, a: hm(x.from), b: hm(x.to) })).filter((x) => x.a != null);
+  const geboekt = ((d.today || {}).entries || []).map((x) => ({ ...x, a: minVanDag(x.start), b: minVanDag(x.end) })).filter((x) => x.a != null);
+  const urenGeboekt = (d.today || {}).hours || 0;
+  const norm = (d.today || {}).norm;
+  // weekend of na werktijd: je plant je volgende werkdag (hele dag beschikbaar, afspraken van vandaag tellen niet)
+  const volgende = weekend || nuMin >= eindMin;
+  const dagNaam = nu.getDay() === 6 || (nu.getDay() === 5 && nuMin >= eindMin) || nu.getDay() === 0 ? 'maandag' : 'morgen';
+  const vanaf = volgende ? DAG_START : Math.max(nuMin, DAG_START);
+  const afspraakRest = volgende ? 0 : calls.reduce((s, x) => s + Math.max(0, Math.min(x.b ?? x.a, eindMin) - Math.max(x.a, vanaf)), 0);
+  const vrij = Math.max(0, eindMin - vanaf - afspraakRest);
+  const dagWoord = volgende ? dagNaam : 'vandaag';
+  // volgorde: vastgezet (in die volgorde) eerst, dan het voorstel; gedaan onderaan
+  const items0 = planItems(d, nu);
+  const opKey = Object.fromEntries(items0.map((x) => [x.key, x]));
+  const items = [...vast.map((k) => opKey[k]).filter(Boolean), ...items0.filter((x) => !vast.includes(x.key))];
+  const open = items.filter((x) => !klaar.includes(x.key));
+  const gedaan = items.filter((x) => klaar.includes(x.key));
+  let som = 0;
+  let grens = -1;
+  open.forEach((x, i) => { som += x.min; if (grens < 0 && som > vrij) grens = i; });
+  const pastVandaag = grens < 0 ? open.length : grens;
+  const minPast = open.slice(0, pastVandaag).reduce((s, x) => s + x.min, 0);
+  const toon = alles ? open : open.slice(0, Math.max(8, Math.min(pastVandaag + 2, 14)));
+  const geparkeerd = (d.tickets || []).filter((x) => x.waiting || x.longRunning).length;
+  // tijdlijn: van 08:00 tot het einde van je werkdag (of later als er later iets staat)
+  const lijnVan = Math.min(DAG_START, ...geboekt.map((x) => x.a), ...calls.map((x) => x.a));
+  const lijnTot = Math.max(eindMin, ...geboekt.map((x) => x.b || x.a), ...calls.map((x) => x.b || x.a));
+  const pos = (m) => `${((Math.min(Math.max(m, lijnVan), lijnTot) - lijnVan) * 100) / (lijnTot - lijnVan)}%`;
+  const breed = (a, b) => `${(Math.max(8, (Math.min(b ?? a + 15, lijnTot) - Math.max(a, lijnVan))) * 100) / (lijnTot - lijnVan)}%`;
+  const uren = [];
+  for (let h = Math.ceil(lijnVan / 60); h * 60 <= lijnTot; h += 1) uren.push(h);
+  const zetVast = (k) => setVast(vast.includes(k) ? vast.filter((x) => x !== k) : [...vast, k]);
+  const zetKlaar = (k) => setKlaar(klaar.includes(k) ? klaar.filter((x) => x !== k) : [...klaar, k]);
+  const Item = ({ x, i, later }) => (
+    <div className={`dp-item${x.rood ? ' rood' : x.oranje ? ' oranje' : ''}${later ? ' later' : ''}${klaar.includes(x.key) ? ' klaar' : ''}`}>
+      <button type="button" className="dp-vink" onClick={() => zetKlaar(x.key)} title={klaar.includes(x.key) ? 'Toch nog niet gedaan' : 'Gedaan (alleen voor je planning van vandaag)'}>
+        {klaar.includes(x.key) ? <CheckCircle2 size={18} /> : <Circle size={18} />}</button>
+      {i != null && <span className="dp-nr">{i + 1}</span>}
+      <div className="dp-m" role="button" tabIndex={0} onClick={x.open} onKeyDown={(e) => e.key === 'Enter' && x.open()} {...(x.naastId ? naast('ticket', x.naastId) : {})}>
+        <b>{x.titel}</b><small><span className="dp-soort">{x.soort}</span> {x.sub}</small></div>
+      <span className={`dp-reden${x.rood ? ' r' : x.oranje ? ' o' : ''}`}>{x.reden}</span>
+      <span className="dp-min" title="Geschatte tijd (vuistregel)">~{duur(x.min)}</span>
+      <button type="button" className={`dp-ster${vast.includes(x.key) ? ' on' : ''}`} onClick={() => zetVast(x.key)} title={vast.includes(x.key) ? 'Niet meer vastzetten' : 'Vastzetten: bovenaan je planning'}><Star size={15} /></button>
+    </div>);
+  return (
+    <div className="card dp">
+      <div className="db-kop"><CalendarCheck size={17} /><b>Plan je dag</b>
+        <span className="hint" style={{ margin: '0 0 0 6px' }}>{volgende ? `${weekend ? 'Weekend' : 'Je werkdag zit erop'}: zo ziet ${dagNaam} eruit (${duur(vrij)} werktijd).` : `Nog ongeveer ${duur(vrij)} vrij vandaag.`}</span>
+        <span className="dp-eind">Werkdag tot <select value={eind} onChange={(e) => setEind(e.target.value)}>{['15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00'].map((u) => <option key={u}>{u}</option>)}</select></span>
+      </div>
+      <div className="dp-cijfers">
+        <div><b>{urenGeboekt.toLocaleString('nl-NL', { maximumFractionDigits: 1 })} u</b><small>geboekt vandaag{norm === 40 ? ' van 8' : ''}</small></div>
+        <div><b>{calls.length}</b><small>{calls.length === 1 ? 'afspraak' : 'afspraken'} (service calls)</small></div>
+        <div><b>{duur(vrij)}</b><small>{volgende ? `werktijd ${dagNaam}` : `nog vrij tot ${eind}`}</small></div>
+        <div><b>{pastVandaag} van {open.length}</b><small>punten passen {dagWoord} ({duur(minPast)})</small></div>
+        {geparkeerd > 0 && <div className="mu"><b>{geparkeerd}</b><small>geparkeerd (wacht/langlopend), geen actie</small></div>}
+      </div>
+      <div className="dp-lijn" title="Je dag: blauw = geboekt, oranje = service call, rode lijn = nu">
+        {uren.map((h) => <span key={h} className="dp-uur" style={{ left: pos(h * 60) }}>{String(h).padStart(2, '0')}</span>)}
+        <span className="dp-eindlijn" style={{ left: pos(eindMin) }} />
+        {geboekt.map((x) => <span key={`e${x.id}`} className="dp-blok geboekt" style={{ left: pos(x.a), width: breed(x.a, x.b) }} title={`${klok(x.a)}-${x.b != null ? klok(x.b) : ''} ${x.ref || ''} ${x.title || ''}`}>{x.ref || x.title}</span>)}
+        {calls.map((x) => (
+          <button key={`c${x.id}`} type="button" className="dp-blok call" style={{ left: pos(x.a), width: breed(x.a, x.b) }} onClick={() => x.ticketId && openTicket(x.ticketId)}
+            title={`Service call ${x.from}-${x.to} ${x.company || ''} ${x.title || x.text || ''}`}>{x.from} {x.company}</button>))}
+        {nuMin >= lijnVan && nuMin <= lijnTot && <span className="dp-nu" style={{ left: pos(nuMin) }} />}
+      </div>
+      {calls.length > 0 && <div className="dp-calls">{calls.map((x) => (
+        <button key={x.id} type="button" className={'dp-call' + (x.past ? ' voorbij' : '')} onClick={() => x.ticketId && openTicket(x.ticketId)}>
+          <CalendarClock size={13} /> <b>{x.from}-{x.to}</b> {x.company} {x.title ? `· ${x.title}` : ''}{x.past ? ' · voorbij, nog open' : ''}</button>))}</div>}
+      <div className="dp-kop2">Zo pak je het aan <span className="hint" style={{ margin: 0 }}>· eerst wat te laat is, dan deadlines van vandaag, nieuwe tickets en opvolgen. Zet met de ster vast wat jij eerst wilt doen.</span></div>
+      {!open.length && <div className="hint">Niets open voor je planning. Mooi zo.</div>}
+      {toon.map((x, i) => (
+        <div key={x.key}>
+          {i === grens && <div className="dp-grens">Past niet meer in {dagWoord} ({duur(open.slice(grens).reduce((s, y) => s + y.min, 0))} werk): {volgende ? 'later deze week' : 'voor morgen'} of als er tijd over is</div>}
+          <Item x={x} i={i} later={grens >= 0 && i >= grens} />
+        </div>))}
+      {open.length > toon.length && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={() => setAlles(true)}>Alle {open.length} punten tonen</button>}
+      {alles && open.length > 8 && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={() => setAlles(false)}>Minder tonen</button>}
+      {gedaan.length > 0 && <div className="dp-gedaan"><div className="db-sub">Gedaan vandaag ({gedaan.length})</div>{gedaan.map((x) => <Item key={x.key} x={x} />)}</div>}
+    </div>);
+}
+
 export default function Dashboard() {
   const [d, setD] = useState(null);
   const volgende = useRef(null);
@@ -96,7 +242,9 @@ export default function Dashboard() {
       </Hero>
       {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden opgehaald: {Object.entries(d.errors).map(([k, v]) => `${k} (${v})`).join('; ')}</Msg>}
 
+      <DagPlanning d={d} />
       {(d.klant || []).map((k) => <KlantBlok key={k.id} k={k} />)}
+      <div className="dp-alles">Alles op een rij</div>
       <div className="db-raster vul" ref={vul}>
         <Blok icon={Ticket} titel="Mijn tickets" n={t.length} laadt={(d.pending || []).includes('tickets')} actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'mijn' })}>alle</button>}>
           {t.slice(0, 12).map((x) => (

@@ -39,7 +39,19 @@ def _tickets(at, ik):
     from .h_autotask import mijn_filter
     lijst = T(at, mijn_filter(ik))
     return [{k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'status', 'priority', 'overdue', 'waiting', 'due', 'created', 'age',
-                                    'isNew', 'longRunning', 'license', 'kind', 'type', 'url')} for t in lijst]
+                                    'isNew', 'longRunning', 'license', 'kind', 'type', 'url', 'dueAt', 'lastActivity', 'createdAt', 'hours', 'contact')} for t in lijst]
+
+
+def _vandaag(c, at, ik):
+    """Dagplanning (v2.116.8): wat ik vandaag al geboekt heb (tijdlijn) en mijn contracturen."""
+    from . import h_timesheet as H
+    nu = datetime.now().astimezone()
+    van = nu.replace(hour=0, minute=0, second=0, microsecond=0)
+    tot = van + timedelta(days=1)
+    regels = [x for x in H.ophalen(at, ik, van.astimezone(timezone.utc), tot.astimezone(timezone.utc))
+              if x.get('start') and van <= (_t(x['start']) or van - timedelta(days=1)) < tot]
+    return {'entries': [{k: x.get(k) for k in ('id', 'start', 'end', 'hours', 'title', 'ref', 'company', 'kind')} for x in regels],
+            'hours': round(sum(float(x.get('hours') or 0) for x in regels), 2), 'norm': H.norm(c.staat)}
 
 
 def _todos(c, at, ik):
@@ -148,7 +160,7 @@ def _start(c, at, ik, sleutel, achter: bool = False):
     """Alle onderdelen tegelijk op de achtergrond; elk onderdeel komt in de stand zodra het klaar is (het scherm vult zich vanzelf)."""
     import threading
     delen = {'tickets': lambda: _tickets(at, ik), 'todos': lambda: _todos(c, at, ik), 'calls': lambda: _servicecalls(at, ik), 'tasks': lambda: _taken(at, ik),
-             'licenses': lambda: _licenties(c, ik), 'orders': lambda: _bestellingen(c, ik),
+             'licenses': lambda: _licenties(c, ik), 'today': lambda: _vandaag(c, at, ik), 'orders': lambda: _bestellingen(c, ik),
              'klant': lambda: __import__('m365beheer.h_klantdashboard', fromlist=['x']).op_mijn_dag(c)}
     job = {'parts': {}, 'errors': {}, 'pending': set(delen), 'started': time.time()}
     _JOBS[sleutel] = job
