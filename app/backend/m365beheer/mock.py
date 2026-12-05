@@ -3751,15 +3751,33 @@ def _tg_installeer():
         uit = []
         for d in range(5):
             s = van + _td(days=d, hours=8 + rid % 2)
-            uit.append({'id': rid * 1000 + d, 'kind': 'ticket', 'start': s.isoformat(), 'end': (s + _td(hours=7)).isoformat(), 'hours': 7.0,
+            uit.append({'id': rid * 100000 + int(week[6:]) * 10 + d, 'kind': 'ticket', 'roleId': None, 'start': s.isoformat(), 'end': (s + _td(hours=7)).isoformat(), 'hours': 7.0,
                         'notes': 'Tickets afgehandeld in de servicedesk', 'locked': False, 'refId': 101, 'title': 'Wachtwoord vergeten, kan niet inloggen',
                         'ref': 'T20261128.0101', 'company': 'Bakkerij De Korenaar', 'url': ''})
         return uit
-    _TG._week_regels = regels
+    _TG._week_regels = lambda at, rid, week, rol=None: regels(at, rid, week)
+
+    def ruw(at, rids, van):   # alle tijdregels per week (zoals de echte TimeEntries-opvraging)
+        uit, d = [], van.astimezone()
+        while d < _dt.now().astimezone() + _td(days=7):
+            for rid in rids:
+                for e in regels(at, rid, _TG.week_van(d)):
+                    if _dt.fromisoformat(e['start']) <= _dt.now().astimezone():
+                        uit.append({'id': e['id'], 'resourceID': rid, 'roleID': None, 'startDateTime': e['start'], 'hoursWorked': e['hours'],
+                                    'isNonBillable': rid != 32})
+            d += _td(days=7)
+        return uit
+    _TG._ruw = ruw
     _HBK.GEDEELD.schrijf_raw('tijd-goedkeurders', _j.dumps({'default': 30, 'rules': {'30': 33}, 'free': [33], 'since': _TG.week_van(_dt.now() - _td(weeks=2))}))
     vorige = _TG.week_van(_dt.now() - _td(weeks=1))
-    _HBK.GEDEELD.schrijf_raw('tijd-goedkeuring', _j.dumps({'weeks': {f'31@{vorige}': {'status': 'ingediend', 'name': 'Eerste Lijn A', 'submittedAt': (_dt.now() - _td(days=2)).strftime('%Y-%m-%d %H:%M'),
-                                                                                       'hours': 35.0, 'ids': [31000 + d for d in range(5)]}}}))
+    twee = _TG.week_van(_dt.now() - _td(weeks=2))
+    _ids = lambda rid, wk: [rid * 100000 + int(wk[6:]) * 10 + d for d in range(5)]  # noqa: E731
+    _HBK.GEDEELD.schrijf_raw('tijd-goedkeuring', _j.dumps({'weeks': {
+        f'31@{vorige}': {'status': 'ingediend', 'name': 'Eerste Lijn A', 'submittedAt': (_dt.now() - _td(days=2)).strftime('%Y-%m-%d %H:%M'), 'hours': 35.0, 'ids': _ids(31, vorige)},
+        f'31@{twee}': {'status': 'goedgekeurd', 'name': 'Eerste Lijn A', 'approvedBy': 'Beheerder Test', 'approvedAt': (_dt.now() - _td(days=6)).strftime('%Y-%m-%d %H:%M'),
+                       'hours': 35.0, 'ids': _ids(31, twee)[:4]},
+        f'32@{twee}': {'status': 'afgekeurd', 'name': 'Tweede Lijn B', 'reason': 'Vrijdag mist een omschrijving', 'rejectedBy': 'Beheerder Test',
+                       'rejectedAt': (_dt.now() - _td(days=5)).strftime('%Y-%m-%d %H:%M')}}}))
     # telefonie: een paar telefonieaanvragen en wijzigingen voor het maandoverzicht
     nu = _dt.now()
     _HBK.GEDEELD.schrijf_raw('ipone-klanten', _j.dumps({'customers': {'Bakkerij De Korenaar': {'BUNDLE_3078': 4, 'BUNDLE_3837': 3}}}))

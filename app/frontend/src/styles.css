@@ -2889,3 +2889,28 @@ small.rood { color: #c0392b; font-weight: 700 }
 .ct-kop, .con-kop, .ap-detail-kop.aan, .mt-hero { background: radial-gradient(circle at calc(100% - 70px) -30px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy) !important }
 /* kaartkoppen: icoon in de huisstijl van de tegels */
 .card > h3:first-child > svg:first-child, .modal > div > h3:first-of-type > svg:first-child { background: var(--acl); color: var(--hd) }
+
+/* v2.114 tijd goedkeuren: tegels, overzicht medewerkers x weken met vinkjes per week */
+.tg-tegels { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 0 0 12px }
+.tg-tegel { text-align: left; font: inherit; cursor: pointer; background: #fff; border: 1px solid #d7e3ec; border-left: 4px solid var(--cy); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 1px }
+.tg-tegel b { font-size: 24px; color: var(--navy); line-height: 1.1 } .tg-tegel span { font-weight: 700; color: var(--navy) } .tg-tegel small { color: #6b7b87 }
+.tg-tegel.o { border-left-color: var(--or) } .tg-tegel.r { border-left-color: var(--rd) } .tg-tegel:hover:not(:disabled) { background: #f4f9fc }
+.tg-tegel.leeg { cursor: default; opacity: .6 } .tg-tegel.leeg b { color: #9aa8b3 }
+.tg-bulk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin: 0 0 8px; border-radius: 10px; background: #f4f9fc }
+.tg-bulk.aan { position: sticky; top: 0; z-index: 3; background: #e3f1f9; box-shadow: 0 2px 6px rgba(0, 63, 107, .08) }
+.tg-matrix th, .tg-matrix td { white-space: nowrap } .tg-matrix .tg-v { width: 26px; padding-right: 0 }
+.tg-matrix th.nu, .tg-matrix td.nu { background: #fafcfd }
+.tg-kolkop { display: inline-flex; gap: 6px; align-items: flex-start; justify-content: flex-end; cursor: pointer; margin: 0 }
+.tg-kolkop span { display: flex; flex-direction: column; align-items: flex-end } .tg-kolkop small { font-weight: 400; color: #8a99a5; font-size: 11px }
+.tg-c-in { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end }
+.tg-c .tg-st { width: 16px; display: inline-flex; justify-content: center }
+.tg-c.s-g { background: #eef9f2 } .tg-c.s-g .tg-st { color: var(--gr) }
+.tg-c.s-o { background: #fff6e6 } .tg-c.s-o .tg-st { color: var(--or) }
+.tg-c.s-r { background: #fff1ef } .tg-c.s-r .tg-st { color: var(--rd) }
+.tg-c.gekozen { box-shadow: inset 0 0 0 2px var(--cy) }
+.tg-c.grijs, .tg-c.grijs .tg-cel { color: #9aa8b3 }
+.tg-klik .tg-cel.onder { color: var(--rd); font-weight: 800 }
+.tg-gew { font-size: 10.5px; font-weight: 700; color: #8a5a00; background: #ffe7b3; border-radius: 6px; padding: 0 5px; width: auto }
+.tg-c .tg-st:has(.tg-gew) { width: auto }
+.tg-legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 12.5px; color: #6b7b87 }
+.tg-legenda span { display: inline-flex; align-items: center; gap: 4px } .tg-legenda .g { color: var(--gr) } .tg-legenda .o { color: var(--or) } .tg-legenda .r { color: var(--rd) } .tg-legenda .rood { color: var(--rd) }

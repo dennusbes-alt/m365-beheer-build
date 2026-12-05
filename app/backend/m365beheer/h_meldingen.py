@@ -153,28 +153,34 @@ def _wachten(naam: str) -> list[dict]:
     return uit
 
 
-def _tijd(ik: dict) -> list[dict]:
-    """Tijdgoedkeuring: weken die op mij wachten (goedkeurder) en mijn afgekeurde weken."""
-    from .h_tijdgoedkeuring import AUTOTASK_LEIDEND, _stand, goedkeurder_van, ingericht, week_van
+def _tijdgoedkeuring(ik: dict) -> list[dict]:
+    """Tijdgoedkeuring: weken die op mij wachten (goedkeurder), mijn afgekeurde weken en op vrijdag/in het weekend: week indienen.
+    (Heette eerst _tijd en overschreef daarmee _tijd(s) hierboven: de meldingen van service calls en klantreacties vielen weg.)"""
+    from .h_tijdgoedkeuring import AUTOTASK_LEIDEND, _stand, goedkeurder_van, ingericht, status, week_van
     if not ingericht():
         return []
+    nu = datetime.now()
+    deze = week_van(nu)
     if AUTOTASK_LEIDEND:   # vrijdag en in het weekend: herinnering om de timesheet in Autotask in te dienen
-        nu = datetime.now()
         if nu.weekday() >= 4 and goedkeurder_van(ik['id']):
-            return [{'id': f"tg-in-{week_van(nu)}", 'kind': 'tijd', 'title': 'Timesheet indienen in Autotask',
-                     'text': f"Week {int(week_van(nu)[6:])}: dien je timesheet in Autotask in (Timesheets > Submit), dan kan hij worden goedgekeurd.", 'at': '', 'go': 'timesheet'}]
+            return [{'id': f"tg-in-{deze}", 'kind': 'tijd', 'title': 'Timesheet indienen in Autotask',
+                     'text': f"Week {int(deze[6:])}: dien je timesheet in Autotask in (Timesheets > Submit), dan kan hij worden goedgekeurd.", 'at': '', 'go': 'timesheet'}]
         return []
     uit, wacht = [], []
     for k, w in _stand()['weeks'].items():
-        rid, wk = k.split('@')
-        if w.get('status') == 'ingediend' and goedkeurder_van(int(rid)) == ik['id']:
+        rij, wk = k.split('@')
+        rid = int(rij.split(':')[0])
+        if w.get('status') == 'ingediend' and goedkeurder_van(rid) == ik['id']:
             wacht.append(f"{w.get('name') or rid} (week {int(wk[6:])})")
-        if int(rid) == ik['id'] and w.get('status') == 'afgekeurd':
+        if rid == ik['id'] and ':' not in rij and w.get('status') == 'afgekeurd':
             uit.append({'id': f"tg-af-{wk}", 'kind': 'tijd', 'title': f"Week {int(wk[6:])} afgekeurd door {w.get('rejectedBy') or 'de goedkeurder'}",
                         'text': f"{w.get('reason') or ''} · pas aan en dien opnieuw in", 'at': (w.get('rejectedAt') or '')[11:], 'go': 'timesheet', 'urgent': True})
     if wacht:
         uit.append({'id': 'tg-wacht-' + '-'.join(sorted(wacht))[:80], 'kind': 'tijd', 'title': f"{len(wacht)} timesheet(s) wachten op jouw goedkeuring",
                     'text': ', '.join(wacht[:6]), 'at': '', 'go': 'tijdgoedkeuring', 'urgent': True})
+    if nu.weekday() >= 4 and goedkeurder_van(ik['id']) and status(ik['id'], deze) == 'concept':
+        uit.append({'id': f"tg-in-{deze}", 'kind': 'tijd', 'title': f"Week {int(deze[6:])} indienen",
+                    'text': 'Klaar met je week? Dien hem in via Servicedesk > Timesheet, dan kan hij worden goedgekeurd.', 'at': '', 'go': 'timesheet'})
     return uit
 
 
@@ -265,7 +271,7 @@ def _bereken(c: Ctx) -> dict:
         delen = [ex.submit(veilig, todos), ex.submit(veilig, _servicecalls, at, ik), ex.submit(veilig, _reacties, at, ik, klaar),
                  ex.submit(veilig, _toegewezen, at, ik, klaar)]
         items = [x for f in delen for x in f.result()]
-    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijd, ik) + veilig(_soc) + veilig(_darkweb)
+    items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijdgoedkeuring, ik) + veilig(_soc) + veilig(_darkweb)
     items += veilig(_signify, c.staat)
     volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))

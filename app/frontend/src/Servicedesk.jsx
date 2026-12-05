@@ -47,7 +47,7 @@ export default function Servicedesk() {
   const laad = () => leesDirect('sd.opties', {}, setO).catch((e) => setO((x) => x || { error: e.message, configured: false }));   // bekend antwoord direct, vers erachteraan
   useEffect(() => { laad(); }, []);
   const [tg, setTg] = useState(false);   // tabblad Tijd goedkeuren: voor goedkeurders en de directie (inrichten)
-  useEffect(() => { api('tg.lijst', {}, { quiet: true }).then((r) => setTg(!!(r.isApprover || r.canSetup) && (r.waiting?.length || 0))).catch(() => {}); }, []);
+  useEffect(() => { api('tg.lijst', { count: true }, { quiet: true }).then((r) => setTg(!!(r.isApprover || r.canSetup) && (r.waitingCount || 0))).catch(() => {}); }, []);
   const [kd, setKd] = useState(false);   // klantdashboards die jij mag zien: false of de naam voor het tabblad
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => { const l = r.dashboards || [];   // een dashboard: het tabblad heet zoals de klant (bijv. de organisatie zelf)
     setKd(l.length === 1 ? l[0].name : l.length > 1 ? 'Klantdashboards' : r.canEdit ? 'Klantdashboard' : false); }).catch(() => {}); }, []);   // directie: ook zonder dashboard (om in te richten)
