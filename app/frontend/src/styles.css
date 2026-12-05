@@ -3008,3 +3008,53 @@ small.rood { color: #c0392b; font-weight: 700 }
 .dc-alle:hover:not(:disabled) { background: #e6f2f8 }
 .dc-alle:disabled { opacity: .7; cursor: default }
 .dc-oporde { white-space: nowrap }
+
+/* v2.116.2 documentatie invullen: kaarten per onderdeel, keuzes, suggesties en live voorbeeld */
+.df-raster { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; margin-top: 10px; align-items: start }
+@media (max-width: 1100px) { .df-raster { grid-template-columns: 1fr } }
+.df-voortgang { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mu); margin-bottom: 8px }
+.df-voortgang b { color: var(--navy) }
+.df-balk { width: 120px; height: 7px; border-radius: 4px; background: #e3ebf1; overflow: hidden }
+.df-balk > span { display: block; height: 100%; background: linear-gradient(90deg, var(--cy), var(--hd)); transition: width .2s }
+.df { display: grid; gap: 8px }
+.df-kaart { border: 1px solid #d7e3ec; border-left: 4px solid #c9d8e3; border-radius: 11px; background: #fff; overflow: hidden }
+.df-kaart.gevuld { border-left-color: var(--cy) }
+.df-kop { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; background: #fbfdfe; cursor: pointer; text-align: left; color: var(--navy) }
+.df-kop:hover { background: #f1f7fb }
+.df-ic { width: 32px; height: 32px; border-radius: 9px; background: #e6f2f8; color: var(--hd); display: flex; align-items: center; justify-content: center; flex: none }
+.df-kaart.gevuld .df-ic { background: var(--hd); color: #fff }
+.df-t { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.df-t b { font-size: 14px }
+.df-t span { font-size: 12px; color: var(--mu); font-weight: 400 }
+.df-tel { font-size: 11.5px; font-weight: 800; color: var(--mu); background: #eef3f7; border-radius: 10px; padding: 2px 8px; display: flex; align-items: center }
+.df-tel.vol { color: #1e8449; background: #e3f4e9 }
+.df-velden { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 4px 14px 14px }
+.df-veld { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.df-veld.breed { grid-column: 1 / -1 }
+.df-veld > label { font-size: 12px; font-weight: 800; color: var(--navy) }
+.df-veld input, .df-veld textarea { width: 100%; box-sizing: border-box; font-family: inherit }
+.df-keuzes { display: flex; flex-wrap: wrap; gap: 6px }
+.df-keuzes button { border: 1px solid #cfdde8; background: #fff; color: var(--navy); border-radius: 16px; padding: 4px 11px; font-size: 12.5px; cursor: pointer }
+.df-keuzes button:hover { border-color: var(--cy) }
+.df-keuzes button.on { background: var(--hd); border-color: var(--hd); color: #fff; font-weight: 700 }
+.df-sugg { display: flex; flex-wrap: wrap; gap: 4px }
+.df-sugg button { border: 0; background: #f0f5f9; color: var(--mu); border-radius: 10px; padding: 2px 8px; font-size: 11.5px; cursor: pointer }
+.df-sugg button:hover { background: #e2eef6; color: var(--hd) }
+.df-rmm { grid-column: 1 / -1; justify-self: start; display: flex; align-items: center; gap: 6px; border: 1px dashed var(--cy); background: #f2fafd; color: var(--hd); border-radius: 8px; padding: 6px 11px; font-weight: 700; font-size: 12.5px; cursor: pointer }
+.df-rmm:disabled { opacity: .7 }
+.df-stappen { display: grid; gap: 6px }
+.df-stap { display: flex; align-items: center; gap: 8px }
+.df-stapnr { width: 24px; height: 24px; border-radius: 50%; background: var(--hd); color: #fff; font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; flex: none }
+.df-stap input { flex: 1 }
+.df-weg { border: 0; background: transparent; color: var(--mu); cursor: pointer; padding: 3px; border-radius: 6px; display: flex }
+.df-weg:hover { color: var(--rd); background: var(--rdl) }
+.df-voorbeeld { position: sticky; top: 0 }
+.df-vb-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--mu); margin-bottom: 6px }
+.df-vb-doc { border: 1px solid #d7e3ec; border-radius: 11px; background: #fff; box-shadow: 0 4px 14px rgba(0, 63, 107, .06); max-height: 62vh; overflow: auto }
+.df-vb-kop { padding: 12px 16px; background: linear-gradient(120deg, var(--navy), var(--hd)); color: #fff; display: flex; flex-direction: column; gap: 2px; border-radius: 11px 11px 0 0 }
+.df-vb-kop b { font-size: 16px }
+.df-vb-kop span { font-size: 12px; opacity: .85 }
+.df-vb-inhoud { padding: 4px 16px 14px; border: 0 !important }
+.df-vb-inhoud h2 { font-size: 15px; color: var(--navy); margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 2px solid #e6f2f8 }
+.df-vb-inhoud h3 { font-size: 13px; margin: 8px 0 4px }
+.df-vb-inhoud table { font-size: 13px }

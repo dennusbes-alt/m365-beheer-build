@@ -449,6 +449,30 @@ def _doc_type() -> str:
     return _TYPE['doc']
 
 
+def _veilig_html(h: str) -> str:
+    """HTML uit het eigen invulformulier: alleen opmaak, nooit scripts, event-handlers of javascript:-links."""
+    h = re.sub(r'(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\1>', '', h)
+    h = re.sub(r'(?is)<(script|iframe|object|embed)[^>]*/?>', '', h)
+    h = re.sub(r'''(?i)\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)''', '', h)
+    return re.sub(r'(?i)javascript:', '', h).strip()[:200000]
+
+
+def _doc_kop(soort: str, klant: str, koppeling: str, c: Ctx) -> str:
+    """Kopblok bovenaan elk document: soort, klant, wie en wanneer (en de koppeling met een ticket of taak)."""
+    wie = ''
+    try:
+        from .h_projectklant import _ik
+        wie = (_ik(c) or {}).get('name') or ''
+    except Exception:  # noqa: BLE001
+        pass
+    rijen = [('Soort', soort), ('Klant', klant), ('Vastgelegd', f"{datetime.now():%d-%m-%Y %H:%M}" + (f' door {wie}' if wie else '')),
+             ('Gekoppeld aan', koppeling)]
+    cel = 'style="padding:4px 10px;border:1px solid #d7e3ec"'
+    return ('<table style="border-collapse:collapse;margin-bottom:12px;font-size:12px" border="1" cellpadding="4"><tbody>'
+            + ''.join(f'<tr><th {cel} align="left">{html.escape(k)}</th><td {cel}>{html.escape(v)}</td></tr>' for k, v in rijen if v)
+            + '</tbody></table>')
+
+
 def _zonder_lege_punten(t: str) -> str:
     """Niet ingevulde sjabloonregels ('- Vast IP-adres:', '- ', '1. ') en koppen zonder inhoud weghalen."""
     regels = [r for r in t.splitlines() if not re.match(r'^\s*(?:[-*]|\d+[.)])\s*(?:[^:]{0,60}:)?\s*$', r)]
@@ -484,12 +508,12 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
     from . import h_itgluemap as MAP
     mapk = str(b.get('folder') or '') if str(b.get('folder') or '') in MAP.LABEL else MAP.SOORT_MAP.get(soort, 'procedures')
     map_naam = ''
+    body_html = _veilig_html(str(b.get('html') or '')) or _html(inhoud)   # v2.116.2: gestructureerd formulier (tabellen per onderdeel)
     try:   # v2.116: als document in de gekozen vaste map van de klant
-        kop = (f'<p><i>{soort}' + (f' · gekoppeld aan {koppeling}' if koppeling else '') + f' · {datetime.now():%d-%m-%Y %H:%M}</i></p>')
-        x = MAP.bewaar(org['id'], mapk, f'doc:{int(time.time() * 1000)}', titel, kop + _html(inhoud))
+        x = MAP.bewaar(org['id'], mapk, f'doc:{int(time.time() * 1000)}', titel, _doc_kop(soort, org['name'], koppeling, c) + body_html)
         d, url, map_naam = {'id': f"d{x['id']}"}, x['url'], x['folder']
     except MAP.MapNiet:
-        traits = {'titel': titel[:250], 'soort': soort, 'inhoud': _html(inhoud), 'gekoppeld-aan': koppeling[:250],
+        traits = {'titel': titel[:250], 'soort': soort, 'inhoud': body_html, 'gekoppeld-aan': koppeling[:250],
                   'bijgewerkt': f"{datetime.now():%d-%m-%Y %H:%M}"}
         r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
             'organization-id': org['id'], 'flexible-asset-type-id': _doc_type(), 'traits': traits}}})

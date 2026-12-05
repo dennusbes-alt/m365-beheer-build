@@ -7,6 +7,7 @@ import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { AutoAlle, Dossier, Verloopt, Vraag } from './DocTools.jsx';
+import { DocFormulier, FORMULIEREN, structHtml, structTekst, telIngevuld } from './DocFormulier.jsx';
 import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 
 const LABEL = { titel: 'Titel', 'vraag-of-probleem': 'Vraag of probleem', oplossing: 'Oplossing', ticket: 'Ticket', trefwoorden: 'Trefwoorden',
@@ -50,11 +51,11 @@ export default function Documentatie() {
     const s = await openModal((close) => <SoortKiezen close={close} />);
     if (!s) return;
     const r = await openModal((close) => (s === 'werkinstructie' ? <Bewerken doc={null} org={org} orgs={d.orgs} close={close} />
-      : <NieuwDocument org={org} orgs={d.orgs} close={close} />), { wide: true });
+      : <NieuwDocument org={org} orgs={d.orgs} close={close} />), s === 'werkinstructie' ? { wide: true } : { xl: true });
     if (r) laad();
   };
   const nieuwSoort = async (soortKeuze, label) => {
-    const r = await openModal((close) => <NieuwDocument org={org} orgs={d.orgs} soort0={soortKeuze} titel0={`${label} ${org}`} close={close} />, { wide: true });
+    const r = await openModal((close) => <NieuwDocument org={org} orgs={d.orgs} soort0={soortKeuze} titel0={`${label} ${org}`} close={close} />, { xl: true });
     if (r) laad();
   };
   const bulk = async (actie, ids = sel) => {
@@ -378,21 +379,27 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
   const [map, setMap] = useState(() => mapVoor(soort0, titel0));
   const [klant, setKlant] = useState(org || '');
   const [soort, setSoort] = useState(soort0);
-  const [titel, setTitel] = useState(titel0);
+  const [titel, setTitel] = useState(titel0 || (soort0 !== 'Overig' ? `${soort0}${org ? ` ${org}` : ''}` : ''));
   const [inhoud, setInhoud] = useState(SJABLOON[soort0] ?? '');
   const [koppel, setKoppel] = useState(null);
   const [kiezen, setKiezen] = useState(false);
   const [voorbeeld, setVoorbeeld] = useState(false);
+  const [w, setW] = useState({});
+  const [vrij, setVrij] = useState(!FORMULIEREN[soort0]);
+  const formulier = !vrij && !!FORMULIEREN[soort];
+  const stand = telIngevuld(soort, w);
+  const html = formulier ? structHtml(soort, w) : '';
   useEffect(() => { api('tl.actief', {}, { quiet: true }).then((r) => { if (r.ticket) setKoppel(r.ticket); }).catch(() => {}); }, []);
   const kiesSoort = (s) => {
     const leeg = !inhoud.trim() || Object.values(SJABLOON).includes(inhoud);
     setSoort(s);
+    setVrij(!FORMULIEREN[s]);
     setMap(mapVoor(s, titel));
     if (leeg) setInhoud(SJABLOON[s]);
     if (!titel.trim() || /^(Netwerkdocumentatie|Opleverdocument|Configuratie|Handleiding)/.test(titel)) setTitel(s === 'Overig' ? '' : `${s}${klant ? ` ${klant}` : ''}`);
   };
   const opslaan = async () => {
-    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: inhoud, link: koppel, folder: map }, { msg: 'Opslaan in IT Glue...' });
+    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: formulier ? structTekst(soort, w) : inhoud, html: formulier ? html : undefined, link: koppel, folder: map }, { msg: 'Opslaan in IT Glue...' });
     if (r) {
       toast(`Opgeslagen in IT Glue bij ${r.org}${r.folder ? ` (map ${r.folder})` : ''}${r.note && !r.note.startsWith('niet') ? `; notitie op ${r.note}` : ''}.`, 'g');
       if (r.note?.startsWith('niet')) toast(`Notitie op het ticket/de taak ${r.note}.`, 'e');
@@ -413,13 +420,35 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
       </div>
       <label className="f">Titel</label>
       <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="bijv. Netwerkdocumentatie hoofdkantoor" style={{ width: '100%' }} />
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-        <label className="f">Inhoud</label>
-        <div className="tv-filter" style={{ marginBottom: 4 }}><button className={!voorbeeld ? 'on' : ''} onClick={() => setVoorbeeld(false)}>Schrijven</button><button className={voorbeeld ? 'on' : ''} onClick={() => setVoorbeeld(true)}>Voorbeeld</button></div>
-      </div>
-      {voorbeeld ? <div className="dc-doc" style={{ minHeight: 260, maxHeight: 420, overflow: 'auto' }} dangerouslySetInnerHTML={{ __html: voorbeeldHtml(inhoud) || '<p class="hint">Nog leeg.</p>' }} />
-        : <textarea rows={16} value={inhoud} onChange={(e) => setInhoud(e.target.value)} style={{ fontFamily: 'inherit' }} />}
-      <div className="hint" style={{ marginTop: 2 }}>Opmaak: <b># </b>kop, <b>- </b>opsomming, <b>1. </b>genummerde stap. Niet ingevulde punten uit het sjabloon worden bij het opslaan weggelaten. Wachtwoorden niet hier, maar in IT Glue bij Passwords.</div>
+      {formulier ? (
+        <div className="df-raster">
+          <div>
+            <div className="df-voortgang"><span className="df-balk"><span style={{ width: `${stand.totaal ? (100 * stand.n) / stand.totaal : 0}%` }} /></span>
+              <b>{stand.n} van {stand.totaal}</b> punten ingevuld. Vul in wat je weet; lege punten komen niet in het document.
+              <button type="button" className="linkknop" onClick={() => { setInhoud(structTekst(soort, w) || SJABLOON[soort] || ''); setVrij(true); }}>Liever vrij schrijven</button></div>
+            <DocFormulier soort={soort} w={w} setW={setW} klant={klant} />
+            <div className="hint" style={{ marginTop: 6 }}><Lock size={12} /> Wachtwoorden niet hier, maar in IT Glue bij Passwords.</div>
+          </div>
+          <div className="df-voorbeeld">
+            <div className="df-vb-label">Zo komt het in IT Glue</div>
+            <div className="df-vb-doc">
+              <div className="df-vb-kop"><b>{titel || 'Titel van het document'}</b><span>{soort}{klant ? ` · ${klant}` : ''} · {MAPPEN.find(([k]) => k === map)?.[1] || ''} · {new Date().toLocaleDateString('nl-NL')}</span></div>
+              {html ? <div className="dc-doc df-vb-inhoud" dangerouslySetInnerHTML={{ __html: html }} /> : <p className="hint" style={{ padding: 12 }}>Begin links met invullen; hier zie je direct het resultaat.</p>}
+            </div>
+          </div>
+        </div>
+      ) : <>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+          <label className="f">Inhoud</label>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {FORMULIEREN[soort] && <button type="button" className="linkknop" onClick={() => setVrij(false)}>Terug naar invulformulier</button>}
+            <div className="tv-filter" style={{ marginBottom: 4 }}><button className={!voorbeeld ? 'on' : ''} onClick={() => setVoorbeeld(false)}>Schrijven</button><button className={voorbeeld ? 'on' : ''} onClick={() => setVoorbeeld(true)}>Voorbeeld</button></div>
+          </div>
+        </div>
+        {voorbeeld ? <div className="dc-doc" style={{ minHeight: 260, maxHeight: 420, overflow: 'auto' }} dangerouslySetInnerHTML={{ __html: voorbeeldHtml(inhoud) || '<p class="hint">Nog leeg.</p>' }} />
+          : <textarea rows={16} value={inhoud} onChange={(e) => setInhoud(e.target.value)} style={{ fontFamily: 'inherit' }} />}
+        <div className="hint" style={{ marginTop: 2 }}>Opmaak: <b># </b>kop, <b>- </b>opsomming, <b>1. </b>genummerde stap. Niet ingevulde punten uit het sjabloon worden bij het opslaan weggelaten. Wachtwoorden niet hier, maar in IT Glue bij Passwords.</div>
+      </>}
       <label className="f">Koppelen aan ticket of project (optioneel)</label>
       {koppel ? (
         <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
@@ -428,7 +457,7 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
           <span className="hint" style={{ margin: 0 }}>Er komt een notitie met de link op dit ticket/deze taak.</span></div>
       ) : <div className="btns" style={{ margin: 0, alignItems: 'center' }}><Btn s icon={Link2} onClick={() => setKiezen(true)}>Ticket of projecttaak kiezen</Btn><span className="hint" style={{ margin: 0 }}>Mag je overslaan.</span></div>}
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
-        <button className="btn p" disabled={!klant || !titel.trim() || !inhoud.trim()} onClick={opslaan}><Save size={14} /> Opslaan in IT Glue</button></div>
+        <button className="btn p" disabled={!klant || !titel.trim() || (formulier ? !html : !inhoud.trim())} onClick={opslaan}><Save size={14} /> Opslaan in IT Glue</button></div>
     </>);
 }
 
