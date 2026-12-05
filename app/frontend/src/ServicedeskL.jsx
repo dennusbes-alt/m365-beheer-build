@@ -306,101 +306,8 @@ export function Changes() {
     </>);
 }
 
-// ================================================================ Monitoring (KPI's L1/L2)
-const Kaart = ({ icon: I, titel, uitleg, children }) => (
-  <div className="mg-kaart">
-    {titel && <h3><span>{I && <I size={17} />}{titel}</span></h3>}
-    {uitleg ? <p className="mg-uitleg">{uitleg}</p> : <div style={{ height: 10 }} />}
-    {children}
-  </div>);
-const Kpi = ({ l, n, s, k }) => (
-  <div className="mg-kpi"><div className="l">{l}</div><div className="n" style={k ? { color: `var(--${k})` } : undefined}>{n}</div><div className="s"><span>{s}</span></div></div>);
-
-export function Monitoring() {
-  const [d, setD] = useState(null);
-  const [dagen, setDagen] = useState(30);
-  const laad = (fresh, dg = dagen) => { setD(null); api('sd.kpi', { days: dg, fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); };
-  useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const exporteer = () => csv('servicedesk-kpi.csv', [['Medewerker', 'Niveau', 'Afgehandeld', 'Open', 'Uren', 'Mediaan doorlooptijd (uur)'],
-    ...d.employees.map((m) => [m.name, m.level.toUpperCase(), m.resolved, m.open, m.hours, m.medianHours ?? ''])]);
-  const hero = (inhoud) => (
-    <div className="mg-hero" style={{ marginTop: 0 }}>
-      <div className="mg-top">
-        <div><h2>Monitoring servicedesk</h2><div className="mg-sub">{d && d.kpi ? `Stand ${d.at} · laatste ${d.days} dagen · doel: ${d.goals.l1}% door L1, max. ${d.goals.escalation}% escalaties` : 'KPI\'s van het L1/L2-model uit Autotask'}</div></div>
-        <div className="mg-acties">
-          <select value={dagen} onChange={(e) => { setDagen(+e.target.value); laad(false, +e.target.value); }} style={{ width: 'auto' }}>
-            {[7, 30, 90, 180].map((v) => <option key={v} value={v}>Laatste {v} dagen</option>)}
-          </select>
-          {d && d.kpi && <Btn icon={ArrowDownToLine} onClick={exporteer}>CSV</Btn>}
-          <Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
-        </div>
-      </div>
-      {inhoud}
-    </div>);
-  if (!d) return <>{hero(null)}<Loading text="KPI's berekenen uit Autotask..." /></>;
-  if (d.error) return <>{hero(null)}<Msg kind="warn">{d.error}</Msg></>;
-  const k = d.kpi;
-  const doelKleur = (v, doel, hoger = true) => (v == null ? undefined : (hoger ? v >= doel : v <= doel) ? 'gr' : 'or');
-  const tot = (o) => (o.l1 || 0) + (o.l2 || 0) + (o.overig || 0);
-  return (
-    <div className="mg">
-      {hero(
-        <div className="mg-kpis">
-          <Kpi l="Afgehandeld door L1" n={pc(k.l1Pct)} s={`doel ${d.goals.l1}% · ${nl(k.l1Resolved)} van ${nl(k.l1Resolved + k.l2Resolved)}`} k={doelKleur(k.l1Pct, d.goals.l1)} />
-          <Kpi l="Escalaties naar L2" n={pc(k.escalationPct)} s={`max. ${d.goals.escalation}% · ${nl(k.escalated)} tickets`} k={doelKleur(k.escalationPct, d.goals.escalation, false)} />
-          <Kpi l="Open nu" n={nl(k.open)} s={`L1 ${nl(k.openL1)} · L2 ${nl(k.openL2)}${k.longRunning ? ` · ${nl(k.longRunning)} langlopend` : ''}`} />
-          <Kpi l="Zonder behandelaar" n={nl(k.unassigned)} s={`${nl(k.overdue)} over de deadline`} k={k.unassigned ? 'or' : 'gr'} />
-          <Kpi l="Eerste reactie" n={duur(k.firstResponseMedianH)} s="mediaan" />
-          <Kpi l="SLA gehaald" n={pc(k.slaPct)} s={`${nl(k.resolved)} afgerond · ${nl(k.created)} nieuw`} />
-        </div>)}
-
-      {d.signals.length > 0 && (
-        <Kaart icon={AlertTriangle} titel="Aandachtspunten">
-          <div className="mg-punten">{d.signals.map((s, i) => <div key={i} className="mg-punt"><i style={{ background: `var(--${{ err: 'rd', warn: 'or', info: 'hd' }[s.level]})` }} /><b>{{ err: 'Kritiek', warn: 'Aandacht', info: 'Info' }[s.level]}</b><span>{s.text}</span></div>)}</div>
-        </Kaart>)}
-
-      <div className="mg-raster-2">
-        <Kaart icon={Target} titel="Wie lost het op?" uitleg="Doel van het nieuwe model: 80-90% van de tickets wordt door de servicedesk (L1) afgehandeld.">
-          <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Meter pct={k.l1Pct || 0} label="door L1" drempels={[d.goals.l1, d.goals.l1 - 10]} />
-            <Donut delen={[['L1 servicedesk', k.l1Resolved, 'gr'], ['L2 escalatie', k.l2Resolved, 'navy'], ['Overig', k.otherResolved, 'mu2']]} midden={nl(k.resolved)} sub="afgerond" maat={150} />
-          </div>
-        </Kaart>
-        <Kaart icon={BarChart3} titel="Per week" uitleg="Binnengekomen en afgerond, en het aandeel van L1.">
-          <Lijn labels={d.trend.map((w) => w.week.slice(5))} reeksen={[{ naam: 'Binnengekomen', kleur: 'hd', waarden: d.trend.map((w) => w.created) },
-            { naam: 'Afgerond', kleur: 'gr', waarden: d.trend.map((w) => w.resolved) }]} hoogte={210} />
-        </Kaart>
-      </div>
-      <div className="mg-raster-2">
-        <Kaart icon={Clock} titel="Doorlooptijd (mediaan)" uitleg="Van aanmaken tot afgerond.">
-          <Staven rijen={[['L1 servicedesk', k.medianHoursL1 || 0], ['L2 escalatie', k.medianHoursL2 || 0], ['Alles', k.medianHours || 0]]} eenheid=" uur" dec={1} />
-        </Kaart>
-        <Kaart icon={Gauge} titel="Uren en omzet per niveau" uitleg="Gewerkte uren, factureerbare uren en de omzet daarvan (tarief L1/L2 of het tarief van de rol).">
-          <Kolommen labels={['L1', 'L2', 'Overig']} reeksen={[{ naam: 'Gewerkt', kleur: 'navy', waarden: [d.hours.l1, d.hours.l2, d.hours.overig] },
-            { naam: 'Factureerbaar', kleur: 'cy', waarden: [d.billable.l1, d.billable.l2, d.billable.overig] }]} dec={1} hoogte={190} />
-          <div className="hint" style={{ margin: '6px 0 0' }}>Omzet: L1 € {nl(d.revenue.l1)} · L2 € {nl(d.revenue.l2)} · totaal € {nl(tot(d.revenue))}</div>
-        </Kaart>
-      </div>
-      <Kaart icon={Users} titel="Per medewerker" uitleg="Afgehandelde tickets, wat er nog openstaat en de gewerkte uren in de periode.">
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%' }}>
-            <thead><tr><th>Medewerker</th><th>Niveau</th><th style={{ textAlign: 'right' }}>Afgehandeld</th><th style={{ textAlign: 'right' }}>Open</th>
-              <th style={{ textAlign: 'right' }}>Uren</th><th style={{ textAlign: 'right' }}>Doorlooptijd</th><th>Meeste tickets van</th></tr></thead>
-            <tbody>{d.employees.map((m) => (
-              <tr key={m.id}><td><b>{m.name}</b></td><td><Chip k={m.level === 'l1' ? 'g' : m.level === 'l2' ? '' : 'mu'}>{m.level === 'overig' ? 'overig' : m.level.toUpperCase()}</Chip></td>
-                <td style={{ textAlign: 'right' }}>{nl(m.resolved)}</td><td style={{ textAlign: 'right' }}>{nl(m.open)}</td>
-                <td style={{ textAlign: 'right' }}>{nl(m.hours, 1)}</td><td style={{ textAlign: 'right' }}>{duur(m.medianHours)}</td>
-                <td>{m.topCompany ? <>{m.topCompany.name} <span className="hint" style={{ margin: 0 }}>{m.topCompany.pct}% ({m.topCompany.count})</span></> : '-'}</td></tr>))}</tbody>
-          </table>
-        </div>
-      </Kaart>
-      <Kaart icon={Clock} titel="Oudste open tickets">
-        {d.oldest.map((t) => (
-          <div key={t.id} className="mg-punt" style={{ cursor: t.url ? 'pointer' : 'default' }} onClick={() => openUrl(t.url)}>
-            <i style={{ background: `var(--${t.days > 14 ? 'rd' : 'or'})` }} /><b>{t.days} d</b><span>{t.number} · {t.title} · {t.company}{t.level ? ` · ${t.level.toUpperCase()}` : ''}{t.assigned ? ` · ${t.assigned}` : ' · niemand'}</span></div>))}
-      </Kaart>
-    </div>);
-}
+// Monitoring staat in Monitoring.jsx (servicedeskdoelen en productiviteit)
+export { Monitoring } from './Monitoring.jsx';
 
 // ================================================================ Inrichting (alleen app-beheerder)
 export function Inrichting() {
@@ -442,6 +349,8 @@ export function Inrichting() {
         <div><label className="f">Doel: % door L1</label><input type="number" min={50} max={100} value={s.doelL1} onChange={z('doelL1')} style={{ width: 110 }} /></div>
         <div><label className="f">Max. % escalaties</label><input type="number" min={0} max={100} value={s.escalatieMax} onChange={z('escalatieMax')} style={{ width: 110 }} /></div>
         <div><label className="f">Triage binnen (min)</label><input type="number" min={1} max={480} value={s.triageMin} onChange={z('triageMin')} style={{ width: 110 }} /></div>
+        <div><label className="f">Doel: % deadlines gehaald</label><input type="number" min={50} max={100} value={s.doelDeadline ?? 90} onChange={z('doelDeadline')} style={{ width: 110 }} /></div>
+        <div><label className="f">Eerste reactie binnen (min)</label><input type="number" min={5} max={1440} value={s.doelReactieMin ?? 60} onChange={z('doelReactieMin')} style={{ width: 110 }} /></div>
       </div>
       <div className="btns" style={{ marginTop: 14 }}><Btn v="p" icon={Check} onClick={bewaar}>Opslaan</Btn></div>
     </div>);

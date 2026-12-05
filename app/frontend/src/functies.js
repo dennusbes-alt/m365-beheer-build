@@ -86,7 +86,7 @@ export const FUNCTIES = [
   { l: 'Escaleren naar L2', v: 'start:servicedesk', t: 'l1', k: 'escaleren escalatie l2 level 2 tweede lijn doorzetten specialist', h: 'Servicedesk > L1 > Escaleren' },
   { l: 'Escalaties (L2)', v: 'start:servicedesk', t: 'l2', k: 'l2 level 2 escalaties tweede lijn queue specialist', h: 'Servicedesk' },
   { l: 'Change approvals goedkeuren of afkeuren', v: 'start:servicedesk', t: 'changes', k: 'change changes approval goedkeuren afkeuren cab change request wijziging', h: 'Servicedesk' },
-  { l: "Monitoring servicedesk (KPI's)", v: 'start:servicedesk', t: 'monitor', k: 'kpi monitoring dashboard l1 percentage escalatiepercentage doorlooptijd sla prestaties rapportage', h: 'Servicedesk' },
+  { l: "Monitoring servicedesk (doelen en productiviteit)", v: 'start:servicedesk', t: 'monitor', k: 'kpi monitoring dashboard deadlines deadline op tijd te laat productiviteit medewerkers per klant tickets per klant bezetting declarabel l1 percentage escalatiepercentage doorlooptijd sla eerste reactie drukte prestaties rapportage', h: 'Servicedesk' },
   { l: 'Inrichting servicedesk (L1/L2, queues, tarieven)', v: 'start:instellingen', k: 'inrichting l1 l2 queue tarief instellingen niveaus doelen', h: 'Servicedesk > Instellingen' },
   { l: 'Console: PowerShell en CMD op een computer', v: 'start:servicedesk', k: 'powershell cmd console terminal shell opdrachtprompt command agent browser', h: 'Servicedesk > Apparaten > computer, of vanuit een ticket' },
   { l: 'Services op een computer (starten, stoppen, herstarten, opstarttype)', v: 'start:servicedesk', k: 'services service diensten herstarten restart stoppen starten opstarttype spooler agent browser', h: 'Servicedesk > Apparaten > computer > Services, of in de console' },

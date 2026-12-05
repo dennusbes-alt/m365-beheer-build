@@ -2636,3 +2636,50 @@ small.rood { color: #c0392b; font-weight: 700 }
 .hs-beelden { display: flex; flex-direction: column; }
 .hs-beeld { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--bd); }
 .hs-beeld:last-child { border-bottom: 0; }
+
+/* v2.106 Monitoring servicedesk */
+.mon-datum { width: auto; background: rgba(255, 255, 255, .12); color: #fff; border-color: rgba(255, 255, 255, .28); color-scheme: dark; }
+.mon-tabel { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.mon-tabel th { text-align: left; font-size: 12px; color: var(--mu); font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--bd); cursor: pointer; white-space: nowrap; user-select: none; }
+.mon-tabel td { padding: 9px 10px; border-bottom: 1px solid var(--bd); vertical-align: middle; }
+.mon-tabel .r { text-align: right; }
+.mon-tabel tr.klik { cursor: pointer; }
+.mon-tabel tr.klik:hover > td { background: var(--bg); }
+.mon-tabel tr.uit > td { background: color-mix(in srgb, var(--hd) 7%, transparent); }
+.mon-tabel tr.mon-detail > td { background: var(--bg); padding: 14px 16px; }
+.mon-tabel.klein { font-size: 12.5px; margin-top: 8px; background: var(--card); border-radius: 10px; }
+.mon-tabel.klein td { padding: 7px 8px; }
+.mon-sub { color: var(--mu); font-size: 12px; }
+.mon-rood { color: var(--rd); font-weight: 700; }
+.mon-doel { display: grid; gap: 4px; min-width: 90px; }
+.mon-doel-r { display: flex; gap: 8px; align-items: baseline; font-size: 13.5px; }
+.mon-doel-r span { color: var(--mu); font-size: 11.5px; white-space: nowrap; }
+.mon-doel-b { position: relative; height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--mu2) 30%, transparent); max-width: 100%; }
+.mon-doel-b i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+.mon-doel-b em { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--sl); opacity: .55; }
+.mon-aandeel { width: 70px; height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--mu2) 30%, transparent); overflow: hidden; }
+.mon-aandeel i { display: block; height: 100%; background: var(--hd); }
+.mon-rij { display: inline-flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.mon-scores { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.mon-score { text-align: left; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--bd); border-radius: 14px; padding: 12px 14px; cursor: pointer; display: grid; gap: 9px; }
+.mon-score:hover { border-color: var(--hd); }
+.mon-score-k { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.mon-score-c { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; font-size: 12.5px; color: var(--mu); }
+.mon-score-c b { color: var(--tx); }
+.mon-score-c .mon-rood b { color: var(--rd); }
+.mon-uitklap { display: grid; gap: 12px; }
+.mon-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.mon-mini > div { background: var(--card); border-radius: 10px; padding: 9px 11px; display: grid; gap: 1px; }
+.mon-mini span { font-size: 11.5px; color: var(--mu); }
+.mon-mini b { font-size: 16px; }
+.mon-mini em { font-style: normal; font-size: 11.5px; color: var(--mu); }
+.mon-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.mon-filters button { font: inherit; font-size: 12.5px; border: 1px solid var(--bd); background: var(--card); color: var(--tx); border-radius: 999px; padding: 4px 11px; cursor: pointer; }
+.mon-filters button b { margin-left: 4px; }
+.mon-filters button.aan { background: var(--hd); border-color: var(--hd); color: #fff; }
+.mon-filters button:disabled { opacity: .45; cursor: default; }
+.mg-kaart h3 { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mon-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.mon-tabel td { white-space: nowrap; }
+.mon-tabel.klein td:first-child { white-space: normal; min-width: 220px; }
+.mon-tabel th, .mon-tabel td { padding-left: 7px; padding-right: 7px; }

@@ -4361,3 +4361,89 @@ API['abo.stand.set'] = _abo_stand_set
 API['abo.wijzig'] = _abo_wijzig
 API['abo.product.set'] = lambda c, b: {'items': _HABO.lijst(), 'autotaskError': ''}
 API['sa.offerte.definitief'] = _off_def
+
+
+# ---------- v2.106: monitoring servicedesk (echte berekening op nep-tickets) ----------
+import random as _rnd  # noqa: E402
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz  # noqa: E402
+_KPI_DATA: dict = {}
+
+
+def _kpi_nep():
+    """Een jaar aan nep-tickets en tijdregels (eenmalig, vaste seed)."""
+    if _KPI_DATA:
+        return _KPI_DATA
+    r = _rnd.Random(7)
+    nu = _dt.now(_tz.utc)
+    mensen = {30: ('Beheerder Test', 1.0), 33: ('Servicedesk C', 0.8), 34: ('Servicedesk D', 1.3), 35: ('Stagiair E', 1.9), 31: ('Tweede Lijn A', 1.0), 32: ('Tweede Lijn B', 1.5)}
+    l1, l2 = [30, 33, 34, 35], [31, 32]
+    klanten = {501: ('Bakkerij De Korenaar', 6), 502: ('Installatiebedrijf Bos', 4), 503: ('Stichting Zorgpunt', 9), 504: ('Advocatenkantoor De Wit', 3),
+               505: ('Tandartspraktijk Smile', 2), 506: ('Gemeente Voorbeeld', 5), 507: ('Transport Van Dijk', 2), 0: ('Justdata', 1)}
+    kw = [k for k, (_, g) in klanten.items() for _ in range(g)]
+    deadline_h = {'1': 4, '2': 8, '3': 24, '4': 2}   # 1 High, 2 Medium, 3 Low, 4 Critical
+    tickets, tijd, tid, eid = [], [], 9000, 1
+    iso = lambda d: d.strftime('%Y-%m-%dT%H:%M:%S.000Z') if d else None  # noqa: E731
+    dag = nu - _td(days=380)
+    while dag < nu:
+        n = 0 if dag.weekday() >= 5 and r.random() < .6 else (1 if dag.weekday() >= 5 else r.randint(8, 16))
+        for _ in range(n):
+            tid += 1
+            aan = dag.replace(hour=r.choice([7, 8, 8, 9, 9, 9, 10, 10, 11, 12, 13, 13, 14, 15, 16, 17, 19]), minute=r.randint(0, 59), second=0, microsecond=0) - _td(hours=1)
+            if aan > nu:
+                continue
+            p = r.choice(['2', '2', '2', '3', '3', '1', '4'])
+            esc = r.random() < .17
+            wie = r.choice(l2) if esc else r.choice(l1)
+            factor = mensen[wie][1]
+            alert = r.random() < .12
+            due = aan + _td(hours=deadline_h[p])
+            duur = r.lognormvariate(1.0 if not esc else 2.6, 1.0) * factor
+            klaar = aan + _td(hours=duur)
+            fr = aan + _td(minutes=r.expovariate(1 / (25 * factor)))
+            af = klaar if klaar < nu - _td(hours=1) and r.random() > (.02 if (nu - aan).days > 20 else .25) else None
+            status = 5 if af else r.choice([1, 8, 8, 8, 7, 12])
+            tickets.append({'id': tid, 'ticketNumber': f"T{aan.strftime('%Y%m%d')}.{tid % 10000:04d}", 'companyID': r.choice(kw),
+                            'title': r.choice(['Outlook start niet', 'Wachtwoord vergeten', 'Printer offline', 'Nieuwe medewerker', 'VPN werkt niet', 'Teams geluid',
+                                               'Laptop traag', 'Gedeeld postvak toevoegen', 'MFA nieuwe telefoon', 'OneDrive synchroniseert niet', 'Licentie erbij']),
+                            'createDate': iso(aan), 'completedDate': iso(af), 'status': status, 'queueID': 3 if alert else (2 if esc else 1),
+                            'assignedResourceID': None if (not af and r.random() < .08) else wie, 'completedByResourceID': wie if af else None,
+                            'firstResponseDateTime': iso(fr) if fr < nu else None, 'serviceLevelAgreementHasBeenMet': (af <= due + _td(hours=2)) if af else None,
+                            'dueDateTime': iso(due), 'priority': int(p), 'ticketType': 1})
+            if af:
+                for _ in range(r.randint(1, 2)):
+                    eid += 1
+                    h = round(max(.25, min(4, duur / 6)) * 4) / 4
+                    tijd.append({'id': eid, 'resourceID': wie, 'hoursWorked': h, 'hoursToBill': h, 'isNonBillable': r.random() < .55, 'ticketID': tid,
+                                 'taskID': None, 'roleID': 1, 'dateWorked': iso(af)})
+        if dag.weekday() < 5:   # projecturen en interne tijd
+            for wie in mensen:
+                eid += 1
+                tijd.append({'id': eid, 'resourceID': wie, 'hoursWorked': r.choice([0, 1, 2, 3]) * (2 if wie in l2 else 1), 'hoursToBill': None,
+                             'isNonBillable': wie in l1, 'ticketID': None, 'taskID': 77 if r.random() < .7 else None, 'roleID': 1,
+                             'dateWorked': iso(dag.replace(hour=12))})
+        dag += _td(days=1)
+    _KPI_DATA.update({'tickets': tickets, 'tijd': tijd, 'mensen': mensen, 'klanten': klanten})
+    return _KPI_DATA
+
+
+def _kpi_ophalen_nep(van, tot):
+    d = _kpi_nep()
+    tijd_van = lambda s: _dt.fromisoformat(s.replace('Z', '+00:00')) if s else None  # noqa: E731
+    in_p = lambda s: s and van <= tijd_van(s) < tot  # noqa: E731
+    i = {**_HSDN.STANDAARD, 'l1Queue': 1, 'l2Queue': 2, 'monQueue': 3, 'l1': [33, 34, 35], 'l1Leads': [30], 'l2': [31, 32]}
+    return {'i': i, 'lang': {str(x) for x in _LANG}, 'klaar': {'5'},
+            'nieuw': [t for t in d['tickets'] if in_p(t['createDate'])], 'afgerond': [t for t in d['tickets'] if in_p(t['completedDate'])],
+            'open': [t for t in d['tickets'] if t['status'] != 5], 'tijd': [x for x in d['tijd'] if in_p(x['dateWorked'])], 'los': {},
+            'res': {k: {'name': n, 'norm': {35: 24, 32: 32}.get(k, 40)} for k, (n, _) in d['mensen'].items()},
+            'bedr': {k: n for k, (n, _) in d['klanten'].items()}, 'rollen': {1: 75.0}, 'web': '',
+            'labels': {'status': {'1': 'New', '5': 'Complete', '8': 'In Progress', '7': 'Waiting Customer', '12': 'Wachten op leverancier'},
+                       'priority': {'1': 'High', '2': 'Medium', '3': 'Low', '4': 'Critical'}, 'type': {'1': 'Incident'}}}
+
+
+def _kpi_test(c, b):
+    time.sleep(0.4)
+    return _HSDN.sd_kpi(c, b)
+
+
+_HSDN._kpi_ophalen = _kpi_ophalen_nep
+API['sd.kpi'] = _kpi_test

@@ -38,6 +38,8 @@ STANDAARD = {
     'doelL1': 85,                           # % tickets afgehandeld door L1 (doel 80-90%)
     'triageMin': 15,                        # nieuw ticket moet binnen zoveel minuten opgepakt zijn
     'escalatieMax': 15,                     # % escalaties naar L2
+    'doelDeadline': 90,                     # % afgeronde tickets binnen de deadline (dueDateTime)
+    'doelReactieMin': 60,                   # eerste reactie binnen zoveel minuten
 }
 _CACHE: dict = {}
 _HERKEN: dict = {}   # apart van _CACHE: blijft staan als lijsten na een wijziging worden geleegd
@@ -217,7 +219,7 @@ def sd_inrichting_set(c: Ctx, b: dict) -> dict:
     nieuw = {k: s.get(k, STANDAARD[k]) for k in STANDAARD}
     for k in ('tariefL1', 'tariefL2', 'tariefAfter'):
         nieuw[k] = float(nieuw[k]) if nieuw[k] not in (None, '') else None
-    for k in ('doelL1', 'triageMin', 'escalatieMax'):
+    for k in ('doelL1', 'triageMin', 'escalatieMax', 'doelDeadline', 'doelReactieMin'):
         nieuw[k] = int(nieuw[k] or STANDAARD[k])
     if nieuw['l1Queue'] and nieuw['l1Queue'] == nieuw['l2Queue']:
         raise ApiFout('Kies voor L1 en L2 een verschillende queue.')
@@ -654,42 +656,109 @@ def _gem(l):
     return round(sum(l) / len(l), 1) if l else None
 
 
-@api('sd.kpi')
-def sd_kpi(c: Ctx, b: dict) -> dict:
-    """KPI's van het L1/L2-model over een periode. 5 min onthouden."""
+def _pct(a, b_):
+    return round(a * 100 / b_, 1) if b_ else None
+
+
+def _periode(b: dict) -> tuple[datetime, datetime]:
+    """[van, tot) als tijden met tijdzone. {from, to} = JJJJ-MM-DD (tot en met, lokale tijd), anders {days} terug vanaf nu."""
+    nu = datetime.now().astimezone()
+    if b.get('from'):
+        try:
+            van = datetime.strptime(str(b['from'])[:10], '%Y-%m-%d').astimezone()
+            tot = datetime.strptime(str(b.get('to') or nu.strftime('%Y-%m-%d'))[:10], '%Y-%m-%d').astimezone() + timedelta(days=1)
+        except ValueError:
+            raise ApiFout('Kies een geldige periode (van en tot).')
+        if tot <= van:
+            raise ApiFout('De einddatum ligt voor de begindatum.')
+        if (tot - van).days > 400:
+            raise ApiFout('Kies een periode van hooguit een jaar.')
+        return van, tot
+    dagen = max(1, min(366, int(b.get('days') or 30)))
+    return nu - timedelta(days=dagen), nu
+
+
+def _werkdagen(van: datetime, tot: datetime) -> int:
+    """Aantal werkdagen (ma-vr) in [van, tot), hooguit tot nu."""
+    tot = min(tot, datetime.now().astimezone())
+    d, n = van.astimezone().date(), 0
+    while datetime.combine(d, datetime.min.time()).astimezone() < tot:
+        n += d.weekday() < 5
+        d += timedelta(days=1)
+    return max(n, 1)
+
+
+def _norm_mail(mail: str):
+    """Contracturen per week van een medewerker (zelfde bron als de timesheet), anders None."""
+    import hashlib
+    from . import h_timesheet as T
+    mail = str(mail or '').strip().lower()
+    if not mail:
+        return None
+    u = T._uren().get(mail)
+    return u if u is not None else T.UREN.get(hashlib.sha256(mail.encode()).hexdigest())
+
+
+TV = ['id', 'ticketNumber', 'title', 'companyID', 'createDate', 'completedDate', 'status', 'queueID', 'assignedResourceID',
+      'completedByResourceID', 'firstResponseDateTime', 'serviceLevelAgreementHasBeenMet', 'dueDateTime', 'priority', 'ticketType']
+
+
+def _kpi_ophalen(van: datetime, tot: datetime) -> dict:
+    """Alles uit Autotask wat de monitoring nodig heeft (los van de berekening, zodat de testmodus alleen dit vervangt)."""
     from . import h_autotask as A
     from .h_management import _in
-    from .h_servicedesk import _link, _tijd
-    _zet_auth(c)
-    if not (is_beheerder(c.staat) or is_directie(c.staat)):
-        raise ApiFout('Monitoring is alleen voor de app-beheerder en de directie.')
-    dagen = max(7, min(365, int(b.get('days') or 30)))
-    sleutel = ('kpi', dagen)
-    item = _CACHE.get(sleutel)
-    if item and not b.get('fresh') and time.time() - item[0] < 300:
-        return item[1]
-    begin_t = time.time()
-    i = inrichting()
     at = A._at()
-    nu = datetime.now(timezone.utc)
-    begin = nu - timedelta(days=dagen)
-    bs = begin.strftime('%Y-%m-%dT%H:%M:%SZ')
+    iso = lambda d: d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+    per = lambda veld: [{'op': 'gte', 'field': veld, 'value': iso(van)}, {'op': 'lt', 'field': veld, 'value': iso(tot)}]  # noqa: E731
     klaar = A._klaar(at, 'Tickets')
-    tv = ['id', 'ticketNumber', 'title', 'companyID', 'createDate', 'completedDate', 'status', 'queueID', 'assignedResourceID',
-          'completedByResourceID', 'firstResponseDateTime', 'serviceLevelAgreementHasBeenMet', 'dueDateTime', 'priority', 'ticketType']
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        f_nieuw = ex.submit(at.query, 'Tickets', [{'op': 'gte', 'field': 'createDate', 'value': bs}], tv, 5000, 5000)
-        f_open = ex.submit(at.query, 'Tickets', [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], tv, 3000, 3000)
-        f_tijd = ex.submit(at.query, 'TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': bs}],
-                           ['id', 'resourceID', 'hoursWorked', 'hoursToBill', 'isNonBillable', 'ticketID', 'taskID', 'roleID', 'contractID'], 10000, 10000)
-        nieuw, open_, tijd = f_nieuw.result(), f_open.result(), f_tijd.result()
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        f_nieuw = ex.submit(at.query, 'Tickets', per('createDate'), TV, 5000, 5000)
+        f_af = ex.submit(at.query, 'Tickets', per('completedDate'), TV, 5000, 5000)
+        f_open = ex.submit(at.query, 'Tickets', [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], TV, 3000, 3000)
+        f_tijd = ex.submit(at.query, 'TimeEntries', per('dateWorked'),
+                           ['id', 'resourceID', 'hoursWorked', 'hoursToBill', 'isNonBillable', 'ticketID', 'taskID', 'roleID', 'dateWorked'], 10000, 10000)
+        nieuw, af, open_, tijd = f_nieuw.result(), f_af.result(), f_open.result(), f_tijd.result()
+    bekend = {t['id'] for t in nieuw + af + open_}
+    los = _in(at, 'Tickets', {x.get('ticketID') for x in tijd if x.get('ticketID') and x.get('ticketID') not in bekend}, ['id', 'companyID', 'queueID'])
+    rids = {t.get(v) for t in nieuw + af + open_ for v in ('assignedResourceID', 'completedByResourceID')} | {x.get('resourceID') for x in tijd}
+    res = {}
+    for x in _in(at, 'Resources', rids, ['id', 'firstName', 'lastName', 'email']):
+        res[x['id']] = {'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(), 'norm': _norm_mail(x.get('email'))}
+    cids = {t.get('companyID') for t in nieuw + af + open_ + los}
+    bedr = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', cids, ['id', 'companyName'])}
+    rollen = {}
+    try:
+        rollen = {r['id']: float(r.get('hourlyRate') or 0) for r in _in(at, 'Roles', {x.get('roleID') for x in tijd}, ['id', 'hourlyRate'])}
+    except ApiFout as e:
+        log.info('Rollen/tarieven niet opgehaald: %s', e)
+    pl = at.picklists('Tickets')
+    lab = lambda veld: {str(p['value']): p.get('label') or '' for p in pl.get(veld, [])}  # noqa: E731
+    return {'i': inrichting(), 'lang': set(langlopend()), 'klaar': {str(k) for k in klaar}, 'nieuw': nieuw, 'afgerond': af, 'open': open_, 'tijd': tijd,
+            'los': {t['id']: t for t in los}, 'res': res, 'bedr': bedr, 'rollen': rollen, 'web': getattr(at, 'web', ''),
+            'labels': {'status': lab('status'), 'priority': lab('priority'), 'type': lab('ticketType')}}
+
+
+def _kpi_berekenen(r: dict, van: datetime, tot: datetime) -> dict:
+    """Alle cijfers uit de opgehaalde gegevens (geen Autotask hier)."""
+    from .h_servicedesk import _tijd
+    i, lang, labels = r['i'], r['lang'], r['labels']
+    nu = datetime.now(timezone.utc)
     L1 = set(i['l1']) | set(i['l1Leads'])
     L2 = set(i['l2'])
+    mon_q = i.get('monQueue')
     lvl = lambda rid: 'l1' if rid in L1 else 'l2' if rid in L2 else 'overig'  # noqa: E731
+    naam = lambda rid: (r['res'].get(rid) or {}).get('name') or (f'#{rid}' if rid else '')  # noqa: E731
+    telt = lambda t: str(t['id']) not in lang  # noqa: E731   langlopend: buiten SLA, deadline en doorlooptijd
+    wacht = lambda t: bool(re.search(r'wait|wacht', labels['status'].get(str(t.get('status')), ''), re.I))  # noqa: E731
+    is_alert = lambda t: bool(mon_q) and t.get('queueID') == mon_q  # noqa: E731
+    prio = lambda t: labels['priority'].get(str(t.get('priority')), '') or 'Onbekend'  # noqa: E731
+    link = lambda tid: f"{r['web']}/Mvc/ServiceDesk/TicketDetail.mvc?ticketId={tid}" if r['web'] else ''  # noqa: E731
 
-    # Afgehandeld: wie het ticket afrondde (completedByResourceID), anders wie het had, anders de queue
-    def afgehandeld_door(t):
-        rid = t.get('completedByResourceID') or t.get('assignedResourceID')
+    def door(t):   # wie het ticket afhandelde: completedBy, anders de behandelaar
+        return t.get('completedByResourceID') or t.get('assignedResourceID')
+
+    def afgehandeld_niveau(t):
+        rid = door(t)
         if rid in L1 or rid in L2:
             return lvl(rid)
         if t.get('queueID') == i['l2Queue']:
@@ -697,136 +766,319 @@ def sd_kpi(c: Ctx, b: dict) -> dict:
         if t.get('queueID') == i['l1Queue']:
             return 'l1'
         return 'overig'
-    opgelost = [t for t in nieuw if t.get('status') in klaar or t.get('completedDate')]
-    per_niveau = {k: [t for t in opgelost if afgehandeld_door(t) == k] for k in ('l1', 'l2', 'overig')}
-    opgelost_ids = {t['id'] for t in opgelost}
-    geescaleerd = [t for t in nieuw if t.get('queueID') == i['l2Queue'] or (t['id'] in opgelost_ids and afgehandeld_door(t) == 'l2')]
-    # Langlopende tickets (bijv. reparaties) tellen niet mee voor SLA, doorlooptijd, eerste reactie en 'over de deadline'
-    lang = set(langlopend())
-    telt = lambda t: str(t['id']) not in lang  # noqa: E731
-    doorloop = {k: [_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))) for t in v if telt(t)] for k, v in per_niveau.items()}
-    reactie = [_uren(_tijd(t.get('createDate')), _tijd(t.get('firstResponseDateTime'))) for t in nieuw if t.get('firstResponseDateTime') and telt(t)]
-    sla = [t.get('serviceLevelAgreementHasBeenMet') for t in opgelost if t.get('serviceLevelAgreementHasBeenMet') is not None and telt(t)]
-    open_l1 = [t for t in open_ if t.get('queueID') == i['l1Queue']]
-    open_l2 = [t for t in open_ if t.get('queueID') == i['l2Queue']]
-    niet_toegewezen = [t for t in open_ if not t.get('assignedResourceID')]
-    te_laat = [t for t in open_ if t.get('dueDateTime') and (_tijd(t['dueDateTime']) or nu) < nu and telt(t)]
-    open_lang = sum(1 for t in open_ if not telt(t))
-    afgerond_totaal = len(opgelost)
-    pct = lambda a, b_: round(a * 100 / b_, 1) if b_ else None  # noqa: E731
 
-    # Uren en omzet per niveau
-    rollen = {}
-    try:
-        rollen = {r['id']: float(r.get('hourlyRate') or 0) for r in _in(at, 'Roles', {x.get('roleID') for x in tijd}, ['id', 'hourlyRate'])}
-    except ApiFout as e:
-        log.info('Rollen/tarieven niet opgehaald: %s', e)
+    def op_tijd(t):   # True/False/None (geen deadline of langlopend)
+        due, af = _tijd(t.get('dueDateTime')), _tijd(t.get('completedDate'))
+        if not due or not af or not telt(t):
+            return None
+        return af <= due
+
+    alerts_nieuw = [t for t in r['nieuw'] if is_alert(t)]
+    alerts_af = [t for t in r['afgerond'] if is_alert(t)]
+    nieuw = [t for t in r['nieuw'] if not is_alert(t)]
+    afgerond = [t for t in r['afgerond'] if not is_alert(t)]
+    open_ = [t for t in r['open'] if not is_alert(t)]
+    open_ids = {t['id'] for t in open_}
+    te_laat = lambda t: t['id'] in open_ids and telt(t) and not wacht(t) and (_tijd(t.get('dueDateTime')) or nu) < nu  # noqa: E731
+    binnenkort = lambda t: telt(t) and not wacht(t) and nu <= (_tijd(t.get('dueDateTime')) or nu - timedelta(1)) < nu + timedelta(hours=24)  # noqa: E731
+
+    per_niveau = {k: [t for t in afgerond if afgehandeld_niveau(t) == k] for k in ('l1', 'l2', 'overig')}
+    geescaleerd = [t for t in nieuw if t.get('queueID') == i['l2Queue'] or afgehandeld_niveau(t) == 'l2']
+    doorloop = {k: [_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))) for t in v if telt(t)] for k, v in per_niveau.items()}
+    reactie_t = [t for t in afgerond + open_ if t.get('firstResponseDateTime') and telt(t) and (_tijd(t.get('createDate')) or nu) >= van]
+    reactie = lambda l: [_uren(_tijd(t.get('createDate')), _tijd(t.get('firstResponseDateTime'))) for t in l]  # noqa: E731
+    reactie_doel = (i.get('doelReactieMin') or 60) / 60
+    sla = [bool(t.get('serviceLevelAgreementHasBeenMet')) for t in afgerond if t.get('serviceLevelAgreementHasBeenMet') is not None and telt(t)]
+    deadline = [op_tijd(t) for t in afgerond]
+    deadline = [x for x in deadline if x is not None]
+    laat_uren = [_uren(_tijd(t.get('dueDateTime')), _tijd(t.get('completedDate'))) for t in afgerond if op_tijd(t) is False]
+
+    # ---- uren (per medewerker en per niveau), tarief L1/L2 of het tarief van de rol
+    tickets_alles = {t['id']: t for t in r['open'] + r['nieuw'] + r['afgerond']}
+    tickets_alles.update({k: v for k, v in r['los'].items() if k not in tickets_alles})
     uren = {'l1': 0.0, 'l2': 0.0, 'overig': 0.0}
     factureerbaar = {'l1': 0.0, 'l2': 0.0, 'overig': 0.0}
     omzet = {'l1': 0.0, 'l2': 0.0, 'overig': 0.0}
-    for x in tijd:
-        n = lvl(x.get('resourceID'))
-        uren[n] += float(x.get('hoursWorked') or 0)
-        if not x.get('isNonBillable'):
-            h = float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0)
-            factureerbaar[n] += h
-            tarief = (i['tariefL1'] if n == 'l1' else i['tariefL2'] if n == 'l2' else None) or rollen.get(x.get('roleID')) or 0
-            omzet[n] += h * tarief
+    mu: dict = {}   # uren per medewerker
+    ku: dict = {}   # uren per klant (alleen ticketuren)
+    for x in r['tijd']:
+        rid, h = x.get('resourceID'), float(x.get('hoursWorked') or 0)
+        n = lvl(rid)
+        uren[n] += h
+        bill = 0.0 if x.get('isNonBillable') else float(x.get('hoursToBill') if x.get('hoursToBill') is not None else h)
+        factureerbaar[n] += bill
+        tarief = (i['tariefL1'] if n == 'l1' else i['tariefL2'] if n == 'l2' else None) or r['rollen'].get(x.get('roleID')) or 0
+        omzet[n] += bill * tarief
+        m = mu.setdefault(rid, {'hours': 0.0, 'billable': 0.0, 'tickets': 0.0, 'projects': 0.0, 'other': 0.0, 'revenue': 0.0})
+        m['hours'] += h
+        m['billable'] += bill
+        m['revenue'] += bill * tarief
+        m['tickets' if x.get('ticketID') else 'projects' if x.get('taskID') else 'other'] += h
+        t = tickets_alles.get(x.get('ticketID'))
+        if t and t.get('companyID') is not None:
+            k = ku.setdefault(t['companyID'], [0.0, 0.0])
+            k[0] += h
+            k[1] += bill
 
-    # Per medewerker
-    ids = {t.get('completedByResourceID') or t.get('assignedResourceID') for t in opgelost} | {t.get('assignedResourceID') for t in open_} | {x.get('resourceID') for x in tijd}
-    namen = {x['id']: f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip() for x in _in(at, 'Resources', ids, ['id', 'firstName', 'lastName'])}
+    # ---- weken (ISO) in de periode
+    wk_labels, d = [], van.astimezone()
+    while d < tot:
+        if _wk(d) not in wk_labels:
+            wk_labels.append(_wk(d))
+        d += timedelta(days=1)
+    wk_labels = wk_labels[-60:]
+    werkdagen = _werkdagen(van, tot)
+
+    # ---- per medewerker
     mw: dict = {}
-    for t in opgelost:
-        rid = t.get('completedByResourceID') or t.get('assignedResourceID')
-        if rid:
-            m = mw.setdefault(rid, {'id': rid, 'name': namen.get(rid, f'#{rid}'), 'level': lvl(rid), 'resolved': 0, 'open': 0, 'hours': 0.0, 'dl': []})
-            m['resolved'] += 1
+
+    def m_(rid):
+        return mw.setdefault(rid, {'id': rid, 'name': naam(rid), 'level': lvl(rid), 'resolved': 0, 'open': 0, 'overdueOpen': 0, 'dueSoon': 0, 'waiting': 0,
+                                   'onTime': 0, 'late': 0, 'slaMet': 0, 'slaTotal': 0, 'dl': [], 'fr': [], 'frGoal': 0, 'lateH': [], 'weeks': {}, 'klanten': {},
+                                   'oldestDays': 0})
+    for t in afgerond:
+        rid = door(t)
+        if not rid:
+            continue
+        m = m_(rid)
+        m['resolved'] += 1
+        ot = op_tijd(t)
+        if ot is True:
+            m['onTime'] += 1
+        elif ot is False:
+            m['late'] += 1
+            m['lateH'].append(_uren(_tijd(t.get('dueDateTime')), _tijd(t.get('completedDate'))))
+        if telt(t):
             m['dl'].append(_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))))
+            if t.get('serviceLevelAgreementHasBeenMet') is not None:
+                m['slaTotal'] += 1
+                m['slaMet'] += bool(t.get('serviceLevelAgreementHasBeenMet'))
+            if t.get('firstResponseDateTime'):
+                fr = _uren(_tijd(t.get('createDate')), _tijd(t.get('firstResponseDateTime')))
+                m['fr'].append(fr)
+                m['frGoal'] += fr is not None and fr <= reactie_doel
+        dt = _tijd(t.get('completedDate'))
+        if dt:
+            m['weeks'][_wk(dt)] = m['weeks'].get(_wk(dt), 0) + 1
+        if t.get('companyID') is not None:
+            m['klanten'][t['companyID']] = m['klanten'].get(t['companyID'], 0) + 1
     for t in open_:
         rid = t.get('assignedResourceID')
+        if not rid:
+            continue
+        m = m_(rid)
+        m['open'] += 1
+        m['overdueOpen'] += te_laat(t)
+        m['dueSoon'] += binnenkort(t)
+        m['waiting'] += wacht(t)
+        if telt(t):
+            m['oldestDays'] = max(m['oldestDays'], (nu - (_tijd(t.get('createDate')) or nu)).days)
+    for rid in mu:
         if rid:
-            mw.setdefault(rid, {'id': rid, 'name': namen.get(rid, f'#{rid}'), 'level': lvl(rid), 'resolved': 0, 'open': 0, 'hours': 0.0, 'dl': []})['open'] += 1
-    for x in tijd:
-        rid = x.get('resourceID')
-        if rid:
-            mw.setdefault(rid, {'id': rid, 'name': namen.get(rid, f'#{rid}'), 'level': lvl(rid), 'resolved': 0, 'open': 0, 'hours': 0.0, 'dl': []})['hours'] += float(x.get('hoursWorked') or 0)
-    # Per medewerker: van welke klant de meeste tickets komen (afgehandeld + open), bijv. iemand die veel voor één klant werkt
-    per_klant: dict = {}
-    for t in opgelost:
-        rid = t.get('completedByResourceID') or t.get('assignedResourceID')
-        if rid and t.get('companyID'):
-            per_klant.setdefault(rid, {}).setdefault(t['companyID'], 0)
-            per_klant[rid][t['companyID']] += 1
+            m_(rid)
+    medewerkers = []
+    for rid, m in mw.items():
+        u = mu.get(rid) or {'hours': 0.0, 'billable': 0.0, 'tickets': 0.0, 'projects': 0.0, 'other': 0.0, 'revenue': 0.0}
+        norm = (r['res'].get(rid) or {}).get('norm')
+        beschikbaar = round(norm / 5 * werkdagen, 1) if norm else None
+        tot_k = sum(m['klanten'].values())
+        top = max(m['klanten'].items(), key=lambda kv: kv[1]) if tot_k else None
+        medewerkers.append({
+            'id': rid, 'name': m['name'], 'level': m['level'], 'resolved': m['resolved'], 'open': m['open'], 'overdueOpen': m['overdueOpen'],
+            'dueSoon': m['dueSoon'], 'waiting': m['waiting'], 'oldestOpenDays': m['oldestDays'],
+            'onTime': m['onTime'], 'late': m['late'], 'deadlinePct': _pct(m['onTime'], m['onTime'] + m['late']), 'lateMedianH': _med(m['lateH']),
+            'slaPct': _pct(m['slaMet'], m['slaTotal']), 'firstResponseMedianH': _med(m['fr']), 'firstResponseGoalPct': _pct(m['frGoal'], len(m['fr'])),
+            'medianHours': _med(m['dl']), 'perDay': round(m['resolved'] / werkdagen, 1),
+            'hours': round(u['hours'], 1), 'billable': round(u['billable'], 1), 'billablePct': _pct(u['billable'], u['hours']),
+            'ticketHours': round(u['tickets'], 1), 'projectHours': round(u['projects'], 1), 'otherHours': round(u['other'], 1), 'revenue': round(u['revenue'], 2),
+            'hoursPerTicket': round(u['tickets'] / m['resolved'], 2) if m['resolved'] else None,
+            'normWeek': norm, 'available': beschikbaar, 'utilizationPct': _pct(u['hours'], beschikbaar) if beschikbaar else None,
+            'weeks': [m['weeks'].get(w, 0) for w in wk_labels],
+            'topCompany': {'name': r['bedr'].get(top[0], ''), 'count': top[1], 'pct': round(top[1] * 100 / tot_k)} if top else None})
+    medewerkers.sort(key=lambda m: ({'l1': 0, 'l2': 1, 'overig': 2}[m['level']], -m['resolved'], -m['hours']))
+
+    # ---- per klant
+    kl: dict = {}
+
+    def k_(cid):
+        return kl.setdefault(cid, {'id': cid, 'name': r['bedr'].get(cid, '') or f'#{cid}', 'created': 0, 'resolved': 0, 'open': 0, 'overdueOpen': 0,
+                                   'onTime': 0, 'late': 0, 'slaMet': 0, 'slaTotal': 0, 'dl': [], 'l2': 0, 'alerts': 0, 'prio': {}})
+    for t in nieuw:
+        if t.get('companyID') is not None:
+            k = k_(t['companyID'])
+            k['created'] += 1
+            k['l2'] += t.get('queueID') == i['l2Queue'] or afgehandeld_niveau(t) == 'l2'
+            k['prio'][prio(t)] = k['prio'].get(prio(t), 0) + 1
+    for t in alerts_nieuw:
+        if t.get('companyID') is not None:
+            k_(t['companyID'])['alerts'] += 1
+    for t in afgerond:
+        if t.get('companyID') is None:
+            continue
+        k = k_(t['companyID'])
+        k['resolved'] += 1
+        ot = op_tijd(t)
+        k['onTime'] += ot is True
+        k['late'] += ot is False
+        if telt(t):
+            k['dl'].append(_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))))
+            if t.get('serviceLevelAgreementHasBeenMet') is not None:
+                k['slaTotal'] += 1
+                k['slaMet'] += bool(t.get('serviceLevelAgreementHasBeenMet'))
     for t in open_:
-        rid = t.get('assignedResourceID')
-        if rid and t.get('companyID'):
-            per_klant.setdefault(rid, {}).setdefault(t['companyID'], 0)
-            per_klant[rid][t['companyID']] += 1
-    knamen = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {c for d in per_klant.values() for c in d} | {t.get('companyID') for t in open_},
-                                                               ['id', 'companyName'])}
+        if t.get('companyID') is not None:
+            k = k_(t['companyID'])
+            k['open'] += 1
+            k['overdueOpen'] += te_laat(t)
+    for cid in ku:
+        k_(cid)
+    totaal_nieuw = len(nieuw) or 1
+    klanten = sorted([{'id': k['id'], 'name': k['name'], 'created': k['created'], 'share': round(k['created'] * 100 / totaal_nieuw, 1),
+                       'resolved': k['resolved'], 'open': k['open'], 'overdueOpen': k['overdueOpen'], 'alerts': k['alerts'],
+                       'deadlinePct': _pct(k['onTime'], k['onTime'] + k['late']), 'late': k['late'], 'slaPct': _pct(k['slaMet'], k['slaTotal']),
+                       'medianHours': _med(k['dl']), 'escalated': k['l2'], 'hours': round((ku.get(k['id']) or [0, 0])[0], 1),
+                       'billable': round((ku.get(k['id']) or [0, 0])[1], 1),
+                       'priorities': sorted(k['prio'].items(), key=lambda kv: -kv[1])} for k in kl.values()],
+                     key=lambda k: (-k['created'], -k['hours'], k['name'].lower()))
 
-    def top(rid):
-        d = per_klant.get(rid) or {}
-        tot = sum(d.values())
-        if not tot:
-            return None
-        cid, n = max(d.items(), key=lambda kv: kv[1])
-        return {'name': knamen.get(cid, ''), 'count': n, 'pct': round(n * 100 / tot)}
-    medewerkers = sorted([{**{k: v for k, v in m.items() if k != 'dl'}, 'hours': round(m['hours'], 1), 'medianHours': _med(m['dl']), 'topCompany': top(m['id'])}
-                          for m in mw.values()], key=lambda m: ({'l1': 0, 'l2': 1, 'overig': 2}[m['level']], -m['resolved']))
+    # ---- per prioriteit
+    pr: dict = {}
+    for t in nieuw:
+        pr.setdefault(prio(t), {'priority': prio(t), 'created': 0, 'resolved': 0, 'onTime': 0, 'late': 0, 'dl': [], 'open': 0})['created'] += 1
+    for t in afgerond:
+        p = pr.setdefault(prio(t), {'priority': prio(t), 'created': 0, 'resolved': 0, 'onTime': 0, 'late': 0, 'dl': [], 'open': 0})
+        p['resolved'] += 1
+        ot = op_tijd(t)
+        p['onTime'] += ot is True
+        p['late'] += ot is False
+        if telt(t):
+            p['dl'].append(_uren(_tijd(t.get('createDate')), _tijd(t.get('completedDate'))))
+    for t in open_:
+        pr.setdefault(prio(t), {'priority': prio(t), 'created': 0, 'resolved': 0, 'onTime': 0, 'late': 0, 'dl': [], 'open': 0})['open'] += 1
+    prioriteiten = sorted([{'priority': p['priority'], 'created': p['created'], 'resolved': p['resolved'], 'open': p['open'],
+                            'deadlinePct': _pct(p['onTime'], p['onTime'] + p['late']), 'late': p['late'], 'medianHours': _med(p['dl'])}
+                           for p in pr.values()], key=lambda p: -(p['created'] + p['open']))
 
-    # Per week: binnengekomen, opgelost, % L1
-    weken: dict = {}
+    # ---- drukte: binnengekomen per weekdag en per uur (lokale tijd)
+    weekdag, uur = [0] * 7, [0] * 24
     for t in nieuw:
         d = _tijd(t.get('createDate'))
         if d:
-            w = weken.setdefault(_wk(d), {'week': _wk(d), 'created': 0, 'resolved': 0, 'l1': 0})
-            w['created'] += 1
-    for t in opgelost:
-        d = _tijd(t.get('completedDate')) or _tijd(t.get('createDate'))
-        if d:
-            w = weken.setdefault(_wk(d), {'week': _wk(d), 'created': 0, 'resolved': 0, 'l1': 0})
-            w['resolved'] += 1
-            w['l1'] += afgehandeld_door(t) == 'l1'
-    trend = [{**w, 'l1Pct': pct(w['l1'], w['resolved'])} for w in sorted(weken.values(), key=lambda w: w['week'])]
+            d = d.astimezone()
+            weekdag[d.weekday()] += 1
+            uur[d.hour] += 1
 
-    bedr = knamen
-    oud = sorted(open_, key=lambda t: str(t.get('createDate')))[:12]
-    l1_pct = pct(len(per_niveau['l1']), len(per_niveau['l1']) + len(per_niveau['l2']))
-    esc_pct = pct(len(geescaleerd), len(nieuw))
+    # ---- per week
+    weken = {w: {'week': w, 'created': 0, 'resolved': 0, 'l1': 0, 'onTime': 0, 'late': 0} for w in wk_labels}
+    for t in nieuw:
+        d = _tijd(t.get('createDate'))
+        if d and _wk(d) in weken:
+            weken[_wk(d)]['created'] += 1
+    for t in afgerond:
+        d = _tijd(t.get('completedDate'))
+        if d and _wk(d) in weken:
+            w = weken[_wk(d)]
+            w['resolved'] += 1
+            w['l1'] += afgehandeld_niveau(t) == 'l1'
+            ot = op_tijd(t)
+            w['onTime'] += ot is True
+            w['late'] += ot is False
+    trend = [{**w, 'l1Pct': _pct(w['l1'], w['resolved']), 'deadlinePct': _pct(w['onTime'], w['onTime'] + w['late'])} for w in weken.values()]
+
+    # ---- ticketlijst om op te klikken (klant / medewerker / te laat): afgerond in de periode, nieuw in de periode en alles wat open is
+    def kort(t):
+        ot = op_tijd(t)
+        return {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'companyId': t.get('companyID'),
+                'company': r['bedr'].get(t.get('companyID'), ''), 'by': door(t) if t.get('completedDate') else t.get('assignedResourceID'),
+                'byName': naam(door(t) if t.get('completedDate') else t.get('assignedResourceID')),
+                'status': labels['status'].get(str(t.get('status')), ''), 'priority': prio(t), 'created': t.get('createDate'), 'completed': t.get('completedDate'),
+                'due': t.get('dueDateTime'), 'open': t['id'] in open_ids, 'onTime': ot, 'overdue': te_laat(t), 'waiting': t['id'] in open_ids and wacht(t),
+                'longRunning': not telt(t), 'level': afgehandeld_niveau(t) if t.get('completedDate') else lvl(t.get('assignedResourceID')),
+                'createdInPeriod': van <= (_tijd(t.get('createDate')) or nu) < tot, 'url': link(t['id'])}
+    alle = {t['id']: t for t in nieuw + afgerond + open_}
+    lijst = sorted((kort(t) for t in alle.values()), key=lambda x: str(x['created'] or ''), reverse=True)[:5000]
+
+    l1_pct = _pct(len(per_niveau['l1']), len(per_niveau['l1']) + len(per_niveau['l2']))
+    esc_pct = _pct(len(geescaleerd), len(nieuw))
+    dl_pct = _pct(sum(deadline), len(deadline))
+    rc = reactie(reactie_t)
+    niet_toegewezen = [t for t in open_ if not t.get('assignedResourceID')]
+    over = [t for t in open_ if te_laat(t)]
+    oud = sorted([t for t in open_ if telt(t)], key=lambda t: str(t.get('createDate')))[:12]
+    doelen = {'l1': i['doelL1'], 'escalation': i['escalatieMax'], 'triageMin': i['triageMin'],
+              'deadline': i.get('doelDeadline') or 90, 'firstResponseMin': i.get('doelReactieMin') or 60}
     uit = {
-        'days': dagen, 'at': datetime.now().strftime('%H:%M'), 'ingericht': bool(i['l1Queue'] and i['l2Queue'] and (L1 or L2)),
-        'goals': {'l1': i['doelL1'], 'escalation': i['escalatieMax'], 'triageMin': i['triageMin']},
-        'kpi': {'created': len(nieuw), 'resolved': afgerond_totaal, 'open': len(open_), 'openL1': len(open_l1), 'openL2': len(open_l2),
-                'unassigned': len(niet_toegewezen), 'overdue': len(te_laat),
+        'days': max(1, round((tot - van).total_seconds() / 86400)), 'from': van.strftime('%Y-%m-%d'), 'to': (tot - timedelta(seconds=1)).strftime('%Y-%m-%d'),
+        'workdays': werkdagen, 'at': datetime.now().strftime('%H:%M'), 'ingericht': bool(i['l1Queue'] and i['l2Queue'] and (L1 or L2)), 'goals': doelen,
+        'kpi': {'created': len(nieuw), 'resolved': len(afgerond), 'open': len(open_), 'openL1': sum(1 for t in open_ if t.get('queueID') == i['l1Queue']),
+                'openL2': sum(1 for t in open_ if t.get('queueID') == i['l2Queue']), 'unassigned': len(niet_toegewezen), 'overdue': len(over),
+                'dueSoon': sum(1 for t in open_ if binnenkort(t)), 'waiting': sum(1 for t in open_ if wacht(t)),
                 'l1Pct': l1_pct, 'l1Resolved': len(per_niveau['l1']), 'l2Resolved': len(per_niveau['l2']), 'otherResolved': len(per_niveau['overig']),
                 'escalated': len(geescaleerd), 'escalationPct': esc_pct,
                 'medianHoursL1': _med(doorloop['l1']), 'medianHoursL2': _med(doorloop['l2']), 'medianHours': _med([x for v in doorloop.values() for x in v]),
-                'firstResponseMedianH': _med(reactie), 'firstResponseAvgH': _gem(reactie), 'slaPct': pct(sum(1 for s in sla if s), len(sla)),
-                'longRunning': open_lang},
+                'firstResponseMedianH': _med(rc), 'firstResponseAvgH': _gem(rc), 'firstResponseGoalPct': _pct(sum(1 for x in rc if x is not None and x <= reactie_doel), len(rc)),
+                'slaPct': _pct(sum(sla), len(sla)), 'deadlinePct': dl_pct, 'onTime': sum(deadline), 'late': len(deadline) - sum(deadline),
+                'lateMedianH': _med(laat_uren), 'noDeadline': sum(1 for t in afgerond if op_tijd(t) is None),
+                'longRunning': sum(1 for t in open_ if not telt(t)), 'alertsCreated': len(alerts_nieuw), 'alertsResolved': len(alerts_af),
+                'customers': sum(1 for k in klanten if k['created']), 'resolvedPerDay': round(len(afgerond) / werkdagen, 1),
+                'hours': round(sum(uren.values()), 1), 'billable': round(sum(factureerbaar.values()), 1)},
         'hours': {k: round(v, 1) for k, v in uren.items()}, 'billable': {k: round(v, 1) for k, v in factureerbaar.items()},
         'revenue': {k: round(v, 2) for k, v in omzet.items()},
-        'employees': medewerkers, 'trend': trend,
-        'oldest': [{'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': bedr.get(t.get('companyID'), ''),
+        'employees': medewerkers, 'customers': klanten, 'priorities': prioriteiten, 'weekday': weekdag, 'hourOfDay': uur,
+        'trend': trend, 'weeks': wk_labels, 'tickets': lijst,
+        'oldest': [{'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'company': r['bedr'].get(t.get('companyID'), ''),
                     'days': (nu - (_tijd(t.get('createDate')) or nu)).days, 'level': 'l2' if t.get('queueID') == i['l2Queue'] else 'l1' if t.get('queueID') == i['l1Queue'] else '',
-                    'assigned': namen.get(t.get('assignedResourceID'), ''), 'url': _link(at, t['id'])} for t in oud],
+                    'assigned': naam(t.get('assignedResourceID')), 'url': link(t['id'])} for t in oud],
     }
     # Signalen in gewone taal
+    nl = lambda v: str(v).replace('.', ',')  # noqa: E731
     sig = []
+    if dl_pct is not None and dl_pct < doelen['deadline']:
+        sig.append(('warn', f"{nl(dl_pct)}% van de afgeronde tickets was op tijd klaar; doel is {doelen['deadline']}%."))
+    onder = [m for m in medewerkers if m['level'] != 'overig' and m['deadlinePct'] is not None and m['onTime'] + m['late'] >= 5
+             and m['deadlinePct'] < doelen['deadline'] - 10]
+    if onder:
+        sig.append(('warn', 'Deadlines duidelijk onder het doel: ' + ', '.join(f"{m['name']} {nl(m['deadlinePct'])}%" for m in sorted(onder, key=lambda m: m['deadlinePct'])) + '.'))
+    achter = sorted([m for m in medewerkers if m['overdueOpen'] >= 3], key=lambda m: -m['overdueOpen'])
+    if achter:
+        sig.append(('err', 'Open tickets over de deadline per medewerker: ' + ', '.join(f"{m['name']} {m['overdueOpen']}" for m in achter) + '.'))
     if l1_pct is not None and l1_pct < i['doelL1']:
-        sig.append(('warn', f"L1 handelt {str(l1_pct).replace('.', ',')}% af; doel is {i['doelL1']}%."))
+        sig.append(('warn', f"L1 handelt {nl(l1_pct)}% af; doel is {i['doelL1']}%."))
     if esc_pct is not None and esc_pct > i['escalatieMax']:
-        sig.append(('warn', f"{str(esc_pct).replace('.', ',')}% van de tickets gaat naar L2 (maximaal {i['escalatieMax']}%)."))
+        sig.append(('warn', f"{nl(esc_pct)}% van de tickets gaat naar L2 (maximaal {i['escalatieMax']}%)."))
+    fr_pct = uit['kpi']['firstResponseGoalPct']
+    if fr_pct is not None and fr_pct < 80:
+        sig.append(('warn', f"Maar {nl(fr_pct)}% van de tickets kreeg binnen {doelen['firstResponseMin']} minuten een eerste reactie."))
     if niet_toegewezen:
         sig.append(('err' if len(niet_toegewezen) > 5 else 'warn', f'{len(niet_toegewezen)} open ticket(s) zonder behandelaar.'))
-    if te_laat:
-        sig.append(('err', f'{len(te_laat)} open ticket(s) over de deadline.'))
+    if over:
+        sig.append(('err', f'{len(over)} open ticket(s) over de deadline.'))
+    if klanten and klanten[0]['created'] >= 10 and klanten[0]['share'] >= 25:
+        sig.append(('info', f"{klanten[0]['name']} is goed voor {nl(klanten[0]['share'])}% van alle nieuwe tickets ({klanten[0]['created']})."))
     if not uit['ingericht']:
-        sig.append(('info', 'De L1/L2-inrichting is nog niet compleet (Servicedesk > Inrichting): niveaus en queues ontbreken.'))
+        sig.append(('info', 'De L1/L2-inrichting is nog niet compleet (Instellingen > Servicedesk): niveaus en queues ontbreken.'))
     uit['signals'] = [{'level': a, 'text': t} for a, t in sig]
+    return uit
+
+
+@api('sd.kpi')
+def sd_kpi(c: Ctx, b: dict) -> dict:
+    """Servicedeskdoelen en productiviteit over een periode ({days} of {from, to}): deadlines, SLA, eerste reactie, doorlooptijd,
+    L1/L2, per medewerker, per klant, per prioriteit, drukte en trend. 5 min onthouden."""
+    _zet_auth(c)
+    if not (is_beheerder(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Monitoring is alleen voor de app-beheerder en de directie.')
+    van, tot = _periode(b)
+    sleutel = ('kpi', van.strftime('%Y-%m-%d %H') if b.get('from') else int(b.get('days') or 30), tot.strftime('%Y-%m-%d') if b.get('from') else '')
+    item = _CACHE.get(sleutel)
+    if item and not b.get('fresh') and time.time() - item[0] < 300:
+        return item[1]
+    begin_t = time.time()
+    ruw = _kpi_ophalen(van, tot)
+    uit = _kpi_berekenen(ruw, van, tot)
     _CACHE[sleutel] = (time.time(), uit)
-    log.info('Servicedesk-KPI over %d dagen: %d tickets, %d tijdregels in %.1f s', dagen, len(nieuw), len(tijd), time.time() - begin_t)
+    log.info('Servicedesk-KPI %s t/m %s: %d nieuw, %d afgerond, %d tijdregels in %.1f s', uit['from'], uit['to'], len(ruw['nieuw']), len(ruw['afgerond']),
+             len(ruw['tijd']), time.time() - begin_t)
     return uit
 
 
