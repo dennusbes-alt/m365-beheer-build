@@ -211,6 +211,8 @@ def meld_lijst(c: Ctx, b: dict) -> dict:
         return {'items': []}
     from .h_reactiemail import start as _reactiemail
     _reactiemail()   # klantreacties -> e-mail aan de behandelaar (op de achtergrond, eens per 2 minuten)
+    from .h_mailantwoord import start as _mailantwoord
+    _mailantwoord()  # antwoorden via e-mail (antwoordpostvak) -> Autotask, eens per minuut
     item = _CACHE.get('lijst')
     if item and time.time() - item[0] < (50 if A.DRUK['pct'] < 40 else 170):
         return item[1]

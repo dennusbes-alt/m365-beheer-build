@@ -4447,3 +4447,21 @@ def _kpi_test(c, b):
 
 _HSDN._kpi_ophalen = _kpi_ophalen_nep
 API['sd.kpi'] = _kpi_test
+
+
+# ---------- v2.107: collega inschakelen (nagebootst; antwoorden via e-mail werken alleen met een echt postvak) ----------
+_COLL = [{'key': '31', 'id': 31, 'roleId': None, 'name': 'Tweede Lijn A', 'mail': 'tweedelijn.a@voorbeeld.nl'},
+         {'key': '32', 'id': 32, 'roleId': None, 'name': 'Tweede Lijn B', 'mail': 'tweedelijn.b@voorbeeld.nl'},
+         {'key': '33', 'id': 33, 'roleId': None, 'name': 'Servicedesk C', 'mail': 'servicedesk.c@voorbeeld.nl'}]
+API['sd.collega.opties'] = lambda c, b: {'colleagues': _COLL, 'replyBox': 'antwoord@voorbeeld.nl', 'waitStatus': 'Waiting Colleague', 'answeredStatus': ''}
+
+
+def _collega_test(c, b):
+    namen = ', '.join(m['name'] for m in _COLL if m['key'] in [str(x) for x in b.get('colleagues') or []])
+    if not namen or len(str(b.get('message') or '').strip()) < 3:
+        raise ApiFout('Kies een collega en schrijf je vraag.')
+    c.L(f"(testmodus) Ticket {b.get('ticketNumber')}: {namen} gemaild" + (', status Waiting Colleague' if b.get('wait') else '') + '.')
+    return {'done': [f'{namen} gemaild', 'notitie op het ticket'] + (['status Waiting Colleague'] if b.get('wait') else []), 'replyBox': 'antwoord@voorbeeld.nl'}
+
+
+API['sd.collega'] = _collega_test

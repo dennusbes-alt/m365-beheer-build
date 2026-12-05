@@ -310,6 +310,7 @@ ACTIES = {
     'sd.soort': ('ids', lambda b, d, r: _log(r)),
     'sd.wacht': ('id', lambda b, d, r: _log(r) + (f" Reden: {_kort(b.get('reason'), 200)}" if b.get('reason') else '')),
     'sd.hervat': ('id', lambda b, d, r: _log(r)),
+    'sd.collega': ('id', lambda b, d, r: f"Collega ingeschakeld: {_kort(b.get('message'), 200)}"),
     'sd.triage': ('ids', lambda b, d, r: _triage(b)),
     'edr.afhandelen': ('ticketId', lambda b, d, r: _log(r)),
     'edr.actie': ('ticketId', lambda b, d, r: _log(r)),

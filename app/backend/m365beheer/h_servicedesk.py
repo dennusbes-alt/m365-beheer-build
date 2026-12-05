@@ -621,6 +621,13 @@ def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict)
     via Autotask in het ticket komen) en dezelfde tekst als notitie op het ticket: de communicatie blijft centraal.
     Bewust GEEN kopie naar het servicedeskpostvak: de e-mailverwerking van Autotask zag die kopie als klantreactie (status 'Customer
     Note Added' / dubbele tickets). De notitie op het ticket is het verslag."""
+    from . import h_mail as M
+    return klant_mailen(at, t, ik, M.afzender(c.staat), bericht, inst)
+
+
+def klant_mailen(at, t: dict, ik: dict, van: str, bericht: str, inst: dict, extra: str = '') -> str:
+    """Bericht aan de contactpersoon van het ticket vanuit het postvak `van` + notitie 'E-mail aan ...' (zie _contact_informeren).
+    Ook gebruikt voor antwoorden via e-mail (h_mailantwoord)."""
     from . import h_autotask as A
     from . import h_mail as M
     if not t.get('contactID'):
@@ -634,9 +641,9 @@ def _contact_informeren(c: Ctx, at, t: dict, ik: dict, bericht: str, inst: dict)
     inhoud = M.opmaak(f"Update over uw melding {t.get('ticketNumber')}", f"Beste {ct.get('firstName') or naam or 'relatie'},",
                       [('Melding', t.get('title') or ''), ('Ticketnummer', t.get('ticketNumber') or ''), ('Behandeld door', ik['name'])], bericht,
                       None, 'U kunt op deze e-mail antwoorden; uw reactie komt bij uw melding terecht. Met vriendelijke groet, Justdata')
-    M.verstuur(M.afzender(c.staat), [adres], f"{t.get('ticketNumber')} - {t.get('title') or ''}", inhoud, None, s.get('klantCc') or '')
+    M.verstuur(van, [adres], f"{t.get('ticketNumber')} - {t.get('title') or ''}", inhoud, None, s.get('klantCc') or '')
     try:
-        A._notitie(at, t['id'], f'E-mail aan {naam or adres}', bericht, inst)
+        A._notitie(at, t['id'], f"E-mail aan {naam or adres} - {ik['name']}{extra}", bericht, inst)
     except ApiFout as e:
         log.info('Notitie bij klantbericht: %s', e)
     return f'{naam or adres} per e-mail geïnformeerd'

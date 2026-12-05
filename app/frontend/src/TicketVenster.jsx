@@ -6,13 +6,14 @@ import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt } from 'lucide-react';
+  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
+import { collegaInschakelen } from './Collega.jsx';
 import { nieuweTodo } from './Todo.jsx';
 import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
 import { abonnementWijzigen } from './Abonnementen.jsx';
@@ -423,6 +424,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
     <>
       <Groep titel="Werken aan het ticket">
         <Actie icon={MonitorPlay} titel="Meekijken" uitleg="Zoek de computer in Datto RMM en open web remote; de tijd komt op dit ticket" v="p" onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(klaar); }} />
+        <Actie icon={Users} titel="Collega inschakelen" uitleg="Vraag een collega om hulp: hij krijgt een mail en zijn antwoord (ook vanaf zijn telefoon) komt in het ticket; optioneel wacht het ticket op hem"
+          onClick={() => collegaInschakelen(t).then((x) => x && klaar())} />
         {con && (con.allowed || con.directie) && <Actie icon={SquareTerminal} titel="PowerShell / CMD / Bestanden / RDP" uitleg={con.ready ? 'PowerShell, CMD of de verkenner (uploaden en downloaden) of extern bureaublad op een computer van de klant, in een venster van de app' : con.reason} uit={!con.ready} onClick={() => consoleTicket(t)} />}
       </Groep>
       <Groep titel="Klantomgeving">

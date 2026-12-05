@@ -30,7 +30,7 @@ def instellingen() -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'bestelTo': d.get('bestelTo') or '', 'klantCc': d.get('klantCc') or ''}
+    return {'bestelTo': d.get('bestelTo') or '', 'klantCc': d.get('klantCc') or '', 'antwoordBox': d.get('antwoordBox') or ''}
 
 
 def afzender(staat) -> str:
@@ -100,11 +100,13 @@ def mail_instellingen_set(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     eis_beheerder(c)
     d = {}
-    for k in ('bestelTo', 'klantCc'):
+    for k in ('bestelTo', 'klantCc', 'antwoordBox'):
         v = str(b.get(k) or '').strip().lower()
         if v and not ADRES.match(v):
             raise ApiFout(f'Ongeldig e-mailadres: {v}')
         d[k] = v
+    if d['antwoordBox'] and d['antwoordBox'] == d['klantCc']:
+        raise ApiFout('Het antwoordpostvak moet een ander postvak zijn dan het servicedeskpostvak (dat leest Autotask zelf).')
     GEDEELD.schrijf_raw('mail-instellingen', json.dumps(d))
     c.L('E-mailinstellingen opgeslagen.')
     return d

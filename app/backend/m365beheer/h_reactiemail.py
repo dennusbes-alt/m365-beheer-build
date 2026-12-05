@@ -3,7 +3,9 @@
 Elke draaiende app met een Justdata-login (meld.lijst start de bewaker) kijkt elke 2 minuten naar nieuwe notities van een
 contactpersoon (createdByContactID, laatste 3 uur) op tickets met een behandelaar. Per notitie precies één mail: het notitie-id
 gaat eerst in de gedeelde lijst ('reactie-mails', vers gelezen vóór schrijven), daarna wordt gemaild. Afzender = het
-servicedeskpostvak uit de e-mailinstellingen (klantCc), anders de behandelaar zelf; antwoorden gaan naar het servicedeskpostvak.
+servicedeskpostvak uit de e-mailinstellingen (klantCc), anders de behandelaar zelf. Sinds v2.107: kenmerk [JD#R<ticket>] in het
+onderwerp en antwoordadres = het antwoordpostvak (h_mailantwoord): een antwoord van de behandelaar gaat dan als mail van hem naar
+de klant (niet meer naar het servicedeskpostvak, waar Autotask het als 'Customer Note Added' zag).
 Vereist Mail.Send (Instellingen > E-mail > Nu inrichten).
 """
 from __future__ import annotations
@@ -75,7 +77,9 @@ def controleer() -> int:
         for n in nieuw:
             gezien[str(n['id'])] = time.time()
         GEDEELD.schrijf_raw('reactie-mails', json.dumps(gezien, separators=(',', ':')))
+    from .h_mailantwoord import antwoordbox, kenmerk
     inst = M.instellingen()
+    box = antwoordbox()
     klaar = A._klaar(at, 'Tickets')
     from .h_servicedesk import _link
     n_mail = 0
@@ -97,9 +101,13 @@ def controleer() -> int:
             inhoud = M.opmaak(f"Reactie op {t.get('ticketNumber')}", f"Beste {r.get('firstName') or ''},".strip(),
                               [('Ticket', f"{t.get('ticketNumber')} - {t.get('title') or ''}"), ('Klant', bedrijf), ('Van', wie + (f" ({ct.get('emailAddress')})" if ct.get('emailAddress') else ''))],
                               (n.get('description') or n.get('title') or '').strip()[:8000], ('Ticket openen in Autotask', link) if link else None,
-                              'Automatisch bericht van Justdata beheer: de klant heeft gereageerd op een ticket dat op jouw naam staat.')
+                              ('Antwoord gewoon op deze mail (ook vanaf je telefoon): je antwoord gaat als e-mail van jou naar ' + wie +
+                               ' en komt als notitie in het ticket.') if box else
+                              'Automatisch bericht van Justdata beheer: de klant heeft gereageerd op een ticket dat op jouw naam staat. '
+                              'Reageer via Justdata beheer of Autotask (antwoorden op deze mail komen niet bij de klant).')
             van = inst.get('klantCc') or naar
-            M.verstuur(van, [naar], f"Reactie van {wie} op {t.get('ticketNumber')} - {t.get('title') or ''}", inhoud, None, inst.get('klantCc') or '')
+            M.verstuur(van, [naar], f"Reactie van {wie} op {t.get('ticketNumber')} - {t.get('title') or ''} {kenmerk('R', t['id'])}", inhoud, None,
+                       box or naar)
             n_mail += 1
         except ApiFout as e:
             log.info('Reactiemail notitie %s: %s', n.get('id'), e)

@@ -287,8 +287,8 @@ export function UrenInstellingen() {
 // Servicedesk > Instellingen: e-mail (bestelmeldingen aan sales, kopie/antwoordadres bij berichten aan klanten)
 export function MailInstellingen() {
   const [d, setD] = useState(null);
-  const [v, setV] = useState({ bestelTo: '', klantCc: '' });
-  useEffect(() => { api('mail.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ bestelTo: r.bestelTo, klantCc: r.klantCc }); }).catch((e) => setD({ error: e.message })); }, []);
+  const [v, setV] = useState({ bestelTo: '', klantCc: '', antwoordBox: '' });
+  useEffect(() => { api('mail.instellingen', {}, { quiet: true }).then((r) => { setD(r); setV({ bestelTo: r.bestelTo, klantCc: r.klantCc, antwoordBox: r.antwoordBox || '' }); }).catch((e) => setD({ error: e.message })); }, []);
   if (!d) return null;
   const bewaar = async () => { if (await act('mail.instellingen.set', v, { msg: 'Opslaan...' })) toast('E-mailinstellingen opgeslagen.', 'g'); };
   const proef = async () => { if (await act('mail.test', {}, { msg: 'Proefmail versturen...' })) toast('Proefmail verstuurd naar jezelf.', 'g'); };
@@ -299,7 +299,9 @@ export function MailInstellingen() {
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Bestelmeldingen naar (sales)</label><input value={v.bestelTo} onChange={(e) => setV({ ...v, bestelTo: e.target.value })} placeholder="naam@bedrijf.nl" style={{ width: 280 }} /></div>
         <div><label className="f">Servicedeskpostvak (kopie en antwoordadres bij berichten aan klanten)</label><input value={v.klantCc} onChange={(e) => setV({ ...v, klantCc: e.target.value })} placeholder="support@bedrijf.nl" style={{ width: 300 }} /></div>
+        <div><label className="f">Antwoordpostvak (antwoorden via e-mail naar Autotask)</label><input value={v.antwoordBox} onChange={(e) => setV({ ...v, antwoordBox: e.target.value })} placeholder="antwoord@bedrijf.nl" style={{ width: 300 }} /></div>
       </div>
+      <div className="hint">Antwoordpostvak: een gedeeld postvak dat Autotask <b>niet</b> zelf verwerkt (dus niet het servicedeskpostvak). Mails van de app over een ticket (klant reageerde, vraag aan een collega) hebben dit als antwoordadres. Antwoord je daarop vanaf je telefoon, dan zet de app het in Autotask: een antwoord op een klantreactie gaat als e-mail van jou naar de klant (met notitie), een antwoord van een collega komt als notitie in het ticket en het ticket gaat op 'Collega heeft geantwoord'. Vereist het recht Mail.Read (E-mail en agenda inrichten).</div>
       <div className="hint">Mails gaan uit namens de medewerker die de actie doet. Antwoorden van klanten gaan naar het servicedeskpostvak, zodat de Autotask-e-mailverwerking ze bij het ticket zet.</div>
       <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" onClick={bewaar}>Opslaan</Btn><Btn s onClick={proef} disabled={!d.configured}>Proefmail naar mij</Btn></div>
     </Card>);
