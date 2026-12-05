@@ -2991,3 +2991,20 @@ small.rood { color: #c0392b; font-weight: 700 }
 .pk-opl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px }
 .pk-opl textarea { width: 100%; font-family: inherit; font-size: 13px }
 @media (max-width: 900px) { .pk-opl { grid-template-columns: 1fr } }
+
+/* v2.116.1 Documentatie: klantenlijst loopt over de hele hoogte door en blijft in beeld bij scrollen; per klant 'op orde?' */
+.dc-raster { align-items: start }
+.dc-klanten { position: sticky; top: 8px; display: flex; flex-direction: column; max-height: calc(100vh - 110px) }
+.dc-klantlijst { flex: 1; min-height: 0; max-height: none !important; overflow-y: auto; margin-top: 6px }
+.dc-oporde { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--mu); margin-top: 1px }
+.dc-oporde.k-g { color: #1e8449 }
+.dc-oporde.k-o { color: #b9770e }
+.dc-oporde.k-r { color: #c0392b }
+.dc-org.on .dc-oporde { color: #dbeaf3 }
+@media (max-width: 900px) { .dc-klanten { position: static; max-height: 420px } }
+.dc-score-bar { display: inline-block; width: 46px; height: 5px; border-radius: 3px; background: #e3ebf1; overflow: hidden; flex: none }
+.dc-score-bar > span { display: block; height: 100%; background: currentColor }
+.dc-alle { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px dashed #b9cfdf; border-radius: 8px; background: #f5f9fc; color: var(--hd); font-weight: 700; font-size: 12.5px; cursor: pointer }
+.dc-alle:hover:not(:disabled) { background: #e6f2f8 }
+.dc-alle:disabled { opacity: .7; cursor: default }
+.dc-oporde { white-space: nowrap }

@@ -90,6 +90,8 @@ export function Dossier({ org, onLees, onNieuw, onBulk }) {
           .map(([l, n]) => <div key={l} className="dt-teller"><b>{n ?? '?'}</b><span>{l}</span></div>)}
       </div>
 
+      <Mappen org={org} st={d.structure} klaar={() => laad(true)} />
+
       <h4 className="dt-h"><CheckCircle2 size={15} /> Basisdocumentatie</h4>
       <div className="dt-basis">{d.basis.map((x) => (
         <div key={x.key} className={`dt-b${x.present ? ' ok' : ''}`}>
@@ -101,7 +103,6 @@ export function Dossier({ org, onLees, onNieuw, onBulk }) {
             : !x.present && <Btn s icon={FileText} onClick={() => onNieuw(x.template, x.label)}>Maken</Btn>}
         </div>))}</div>
 
-      <Mappen org={org} st={d.structure} klaar={() => laad(true)} />
 
       <h4 className="dt-h"><AlertTriangle size={15} /> Vergelijking met de app</h4>
       <div className="dt-twee">

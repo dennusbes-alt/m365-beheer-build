@@ -231,6 +231,7 @@ def doc_dossier(c: Ctx, b: dict) -> dict:
            'orphans': weg[:200], 'contacts': {'autotask': len(at_contacten), 'missing': contact_mist[:200], 'error': at_fout},
            'autoDocs': sorted(auto), 'structure': struct}
     _CACHE[k] = (time.time(), uit)
+    _score_bewaren(uit, str(b.get('org') or ''))
     return uit
 
 
@@ -481,6 +482,60 @@ def doc_auto_alle(c: Ctx, b: dict) -> dict:
     threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-auto').start()
     c.L(f'Automatische documenten bijwerken gestart voor {len(werk)} klant(en).')
     return dict(_JOB)
+
+
+_SCORE_JOB = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
+
+
+def _score_bewaren(uit: dict, gevraagd: str = '') -> None:
+    """Uitkomst van een klantdossier gedeeld onthouden (overzicht per klant in de klantenlijst, ook voor collega's)."""
+    try:
+        with _lock:
+            d = GEDEELD.lees_raw('doc-scores', 0) or {}
+            e = {'score': uit['score'], 'have': sum(1 for x in uit['basis'] if x['present']), 'total': len(uit['basis']),
+                             'missing': [x['label'] for x in uit['basis'] if not x['present']], 'stale': len(uit['stale']),
+                             'at': datetime.now().strftime('%Y-%m-%d %H:%M')}
+            for n in {uit['org'], gevraagd} - {''}:   # naam in de lijst kan net anders zijn dan de IT Glue-organisatie
+                d[n] = e
+            GEDEELD.schrijf_raw('doc-scores', d)
+    except Exception as e:  # noqa: BLE001
+        log.info('Dossierscore bewaren (%s): %s', uit.get('org'), e)
+
+
+@api('doc.oporde')
+def doc_oporde(c: Ctx, b: dict) -> dict:
+    """Per klant hoe de documentatie op orde is: de score van het laatst berekende klantdossier (gedeeld)."""
+    return {'orgs': GEDEELD.lees_raw('doc-scores', 300) or {}, 'job': dict(_SCORE_JOB)}
+
+
+@api('doc.oporde.alle')
+def doc_oporde_alle(c: Ctx, b: dict) -> dict:
+    """Klantdossier van alle klanten doorrekenen (achtergrond, 3 tegelijk), zodat de lijst bij elke klant de score toont."""
+    from . import h_itglue as IG
+    from .clients import Draden
+    _zet_auth(c)
+    if _SCORE_JOB['bezig']:
+        return dict(_SCORE_JOB)
+    namen = [str(x) for x in b.get('orgs') or []] or sorted({d['org'] for d in IG._INDEX.get('docs') or [] if d.get('org')})   # = de klantenlijst in Documentatie
+    _SCORE_JOB.update(bezig=True, klaar=0, totaal=len(namen), fouten=[], eind='')
+
+    def een(naam):
+        try:
+            API['doc.dossier'](c, {'org': naam, 'fresh': True})
+        except Exception as e:  # noqa: BLE001
+            _SCORE_JOB['fouten'].append(f'{naam}: {str(e)[:120]}')
+        _SCORE_JOB['klaar'] += 1
+
+    def run():
+        try:
+            with Draden(max_workers=3) as ex:
+                list(ex.map(een, namen))
+        finally:
+            _SCORE_JOB.update(bezig=False, eind=datetime.now().strftime('%H:%M'))
+            log.info('Klantdossiers: %d klanten doorgerekend, %d fouten', _SCORE_JOB['klaar'], len(_SCORE_JOB['fouten']))
+    threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-scores').start()
+    c.L(f'Klantdossiers doorrekenen gestart voor {len(namen)} klant(en).')
+    return dict(_SCORE_JOB)
 
 
 @api('doc.auto.status')

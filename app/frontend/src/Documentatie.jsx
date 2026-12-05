@@ -1,7 +1,7 @@
 // Documentatie (startscherm): de documentatie uit IT Glue per klant zoeken, lezen, bewerken, verwijderen en archiveren (ook in bulk).
 // Eigen types van de app volledig; andere types: tekstvelden zonder afbeeldingen; IT Glue Documents: titel en eenvoudige inhoud.
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Archive, BookOpen, BriefcaseBusiness, ClipboardCheck, Clock, Download, ExternalLink, Eye, FileText, FolderOpen, Layers, Lightbulb, Link2, Lock, Network, Pencil, Plus, RefreshCw, Save, Ticket, Trash2, X } from 'lucide-react';
+import { Archive, BookOpen, BriefcaseBusiness, ClipboardCheck, Clock, Download, ExternalLink, Eye, FileText, FolderOpen, Gauge, Layers, Lightbulb, Link2, Lock, Network, Pencil, Plus, RefreshCw, Save, Ticket, Trash2, X } from 'lucide-react';
 import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
@@ -33,9 +33,12 @@ export default function Documentatie() {
   const [soort, setSoort] = useState('');
   const [sel, setSel] = useState([]);
   const [tool, setTool] = useState('docs');
+  const [oporde, setOporde] = useState({});
+  const [scoreJob, setScoreJob] = useState(null);
   const laad = (o = org, z = q) => api('doc.overzicht', { org: o, q: z }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, orgs: [], docs: [] }));
   useEffect(() => { const t = setTimeout(() => laad(org, q), q ? 300 : 0); return () => clearTimeout(t); }, [org, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => laad(), 4000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d && !d.loading) api('doc.oporde', {}, { quiet: true }).then((x) => { setOporde(x.orgs || {}); if (x.job?.bezig) setScoreJob(x.job); }).catch(() => {}); }, [d?.loading, d?.total, tool, org]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSel([]); setSoort(''); if (!org && tool === 'dossier') setTool('docs'); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
   const docs = useMemo(() => (d?.docs || []).filter((x) => !soort || x.type === soort), [d, soort]);
   const typesHier = useMemo(() => { const t = {}; (d?.docs || []).forEach((x) => { t[x.type] = (t[x.type] || 0) + 1; }); return Object.entries(t).sort((a, b) => b[1] - a[1]); }, [d]);
@@ -92,12 +95,13 @@ export default function Documentatie() {
       <div className="dc-raster">
         <div className="card dc-klanten">
           <SearchBox value={zoekOrg} onChange={setZoekOrg} placeholder="Zoek klant..." />
-          <div className="list" style={{ maxHeight: 'calc(100vh - 360px)', marginTop: 6 }}>
+          <OpOrdeAlle orgs={d.orgs.map((o) => o.name)} job={scoreJob} setJob={setScoreJob} klaar={setOporde} />
+          <div className="list dc-klantlijst">
             <div className={`li dc-org${!org ? ' on' : ''}`} onClick={() => { setOrg(''); setQ(''); }}>
               <span className="dc-org-ic"><Clock size={16} /></span><span className="m"><b>Recent bijgewerkt</b><div className="hint" style={{ margin: 0 }}>alle klanten</div></span></div>
             {orgs.map((o) => (
-              <div key={o.name} className={`li dc-org${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); }}>
-                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b></span><span className="dc-tel">{o.count}</span></div>))}
+              <div key={o.name} className={`li dc-org${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); setTool('dossier'); }}>
+                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b><OpOrde s={oporde[o.name]} /></span><span className="dc-tel">{o.count}</span></div>))}
           </div>
         </div>
         <div className="dc-rechts">
@@ -159,6 +163,28 @@ export default function Documentatie() {
         </div>
       </div>
     </div>);
+}
+
+// Op orde? (v2.116.1): hoeveel van de basisonderdelen (Microsoft 365, werkplekken, back-up, contacten, netwerk, toegang, afspraken) er zijn
+function OpOrde({ s }) {
+  if (!s) return <div className="dc-oporde">score nog niet berekend</div>;
+  const k = s.score >= 80 ? 'g' : s.score >= 55 ? 'o' : 'r';
+  const tip = s.missing.length ? `Ontbreekt: ${s.missing.join(', ')}` : 'Alle basisonderdelen aanwezig';
+  return <div className={`dc-oporde k-${k}`} title={`${s.have} van ${s.total} basisonderdelen. ${tip}${s.stale ? `\n${s.stale} document(en) ouder dan een jaar` : ''}\nBerekend: ${s.at}`}>
+    <span className="dc-score-bar"><span style={{ width: `${s.score}%` }} /></span>{s.score}% op orde</div>;
+}
+
+// Alle klanten doorrekenen (klantdossier per klant, op de achtergrond)
+function OpOrdeAlle({ orgs, job, setJob, klaar }) {
+  useEffect(() => {
+    if (!job?.bezig) return undefined;
+    const t = setTimeout(() => api('doc.oporde', {}, { quiet: true }).then((x) => { setJob(x.job); klaar(x.orgs || {}); }).catch(() => {}), 2500);
+    return () => clearTimeout(t);
+  }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => { const r = await act('doc.oporde.alle', { orgs }, { msg: 'Klantdossiers doorrekenen...' }); if (r) setJob(r); };
+  return <button type="button" className="dc-alle" disabled={job?.bezig} onClick={start}
+    title="Het klantdossier (score) van elke klant opnieuw berekenen uit IT Glue, Datto RMM en Autotask">
+    <Gauge size={14} />{job?.bezig ? `Bezig: ${job.klaar} van ${job.totaal}...` : 'Score van alle klanten bijwerken'}</button>;
 }
 
 function DocVenster({ id, close, bewerk: startBewerk }) {
