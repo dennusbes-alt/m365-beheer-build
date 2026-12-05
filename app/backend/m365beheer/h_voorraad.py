@@ -2,7 +2,8 @@
 voorraad, producten op tickets (TicketCharges) en een bestellijst.
 
 - Producten staan in Autotask (Products), zodat ze op tickets en in de facturatie terechtkomen. Toevoegen en wijzigen: sales en de
-  app-beheerder. Verplicht bij Autotask: name, isActive, isSerialized, chargeBillingCodeID (een Material Cost Code).
+  app-beheerder. Verplicht bij Autotask: name, isActive, isSerialized, productBillingCodeID (een Material Cost Code;
+  `_codeveld` valt terug op chargeBillingCodeID als Autotask dat veld kent).
 - Aantallen staan sinds v2.116.11 in Autotask Inventory (h_inventaris.py): de app is het invoerscherm, Autotask de administratie.
   De bestellijst (aanvragen van collega's) staat in de app (gedeeld 'voorraad'); 'besteld' maakt een inkooporder in Autotask,
   'binnen' ontvangt die (Autotask boekt bij). Iedereen mag aantallen bijwerken en een bestelling als binnen melden.
@@ -30,7 +31,15 @@ from .rechten import is_sales
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
 _CACHE: dict = {}
-VELDEN = ['id', 'name', 'manufacturerName', 'manufacturerProductName', 'sKU', 'unitCost', 'unitPrice', 'description', 'isActive', 'chargeBillingCodeID']
+VELDEN = ['id', 'name', 'manufacturerName', 'manufacturerProductName', 'sKU', 'unitCost', 'unitPrice', 'description', 'isActive']
+
+
+def _codeveld(at) -> str:
+    """Naam van het Material Cost Code-veld bij Products: productBillingCodeID (REST), anders chargeBillingCodeID."""
+    v = INV.velden(at, 'Products')
+    if 'productBillingCodeID' in v or not v:
+        return 'productBillingCodeID'
+    return 'chargeBillingCodeID' if 'chargeBillingCodeID' in v else 'productBillingCodeID'
 
 
 def _stand(vers: bool = False) -> dict:
@@ -77,18 +86,20 @@ def _materiaalcode(at) -> int | None:
     if 'mat' in _CACHE:
         return _CACHE['mat']
     w = None
+    veld = _codeveld(at)
     try:
-        p = at.query('Products', [{'op': 'exist', 'field': 'chargeBillingCodeID'}], ['chargeBillingCodeID'], 1)
-        w = p[0]['chargeBillingCodeID'] if p else None
-    except ApiFout:
-        pass
+        p = at.query('Products', [{'op': 'exist', 'field': veld}], ['id', veld], 1)
+        w = p[0].get(veld) if p else None
+    except ApiFout as e:
+        log.info('Material Cost Code van bestaande producten: %s', e)
     if w is None:
         soort = next((p['value'] for p in at.picklists('BillingCodes').get('useType', []) if re.search(r'material|materia', str(p.get('label') or ''), re.I)), None)
         if soort is not None:
             codes = at.query('BillingCodes', [{'op': 'eq', 'field': 'useType', 'value': soort}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name'], 50)
             codes.sort(key=lambda x: 0 if re.search(r'hardware|materia|product', str(x.get('name') or ''), re.I) else 1)
             w = codes[0]['id'] if codes else None
-    _CACHE['mat'] = w
+    if w is not None:   # niets gevonden: niet onthouden, zodat een later aangemaakte code wel gevonden wordt
+        _CACHE['mat'] = w
     return w
 
 
@@ -167,7 +178,7 @@ def nieuw_product(at, b: dict) -> int:
     body = {'name': naam[:1000], 'manufacturerName': str(b.get('brand') or '').strip()[:100] or None,
             'manufacturerProductName': str(b.get('model') or '').strip()[:50] or None, 'sKU': str(b.get('sku') or '').strip()[:50] or None,
             'unitCost': round(float(b.get('cost') or 0), 2), 'unitPrice': round(float(b.get('price') or 0), 2), 'isActive': True, 'isSerialized': False,
-            'chargeBillingCodeID': code, 'description': str(b.get('description') or '').strip()[:2000] or None}
+            _codeveld(at): code, 'description': str(b.get('description') or '').strip()[:2000] or None}
     r = at.req('POST', 'Products', {k: v for k, v in body.items() if v is not None})
     pid = (r or {}).get('itemId')
     if not pid:
@@ -232,12 +243,7 @@ def ticket_product(at, ticket_id: int, product: dict, aantal: float, prijs: floa
             'chargeType': _pl_waarde(at, 'TicketCharges', 'chargeType', r'operat|bill|customer|klant'),
             'costType': _pl_waarde(at, 'TicketCharges', 'costType', r'bill|customer|operat|klant')}
     body = {k: v for k, v in body.items() if v is not None}
-    try:
-        r = at.req('POST', f'Tickets/{int(ticket_id)}/Charges', body)
-    except ApiFout as e:
-        if e.status not in (404, 405):
-            raise
-        r = at.req('POST', 'TicketCharges', body)
+    r = _charge_post(at, ticket_id, body)
     fout = ''
     if voorraad:   # geleverd uit de voorraad: in Autotask afboeken met het ticket als reden
         try:
@@ -259,14 +265,29 @@ def ticket_kosten(at, ticket_id: int, naam: str, aantal: float, prijs: float, ko
             'chargeType': _pl_waarde(at, 'TicketCharges', 'chargeType', r'operat|bill|customer|klant'),
             'costType': _pl_waarde(at, 'TicketCharges', 'costType', r'bill|customer|operat|klant')}
     body = {k: v for k, v in body.items() if v is not None}
-    try:
-        r = at.req('POST', f'Tickets/{int(ticket_id)}/Charges', body)
-    except ApiFout as e:
-        if e.status not in (404, 405):
-            raise
-        r = at.req('POST', 'TicketCharges', body)
+    r = _charge_post(at, ticket_id, body)
     _CACHE.pop(('charges', int(ticket_id)), None)
     return {'id': (r or {}).get('itemId'), 'amount': round(float(aantal) * body['unitPrice'], 2)}
+
+
+def _charge_post(at, ticket_id, body: dict):
+    """TicketCharge aanmaken (child-URL, terugval TicketCharges). Vraagt Autotask om een billing code, dan opnieuw met de
+    Material Cost Code."""
+    def post(bd):
+        try:
+            return at.req('POST', f'Tickets/{int(ticket_id)}/Charges', bd)
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            return at.req('POST', 'TicketCharges', bd)
+    try:
+        return post(body)
+    except ApiFout as e:
+        code = _materiaalcode(at) if 'billingcode' in str(e).lower() and not body.get('billingCodeID') else None
+        if code is None:
+            raise
+        log.info('TicketCharge vroeg om een billing code (%s); opnieuw met de Material Cost Code', str(e)[:150])
+        return post({**body, 'billingCodeID': code})
 
 
 def toewijzen(at, ticket_id, product: dict, contact_id, aantal: int = 1, company=None) -> int:
@@ -511,13 +532,17 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
     st0 = _stand(True)
     kies = [o for o in st0['orders'] if o['id'] in ids and o.get('status') == 'open']
     prods = {p['id']: p for p in producten(at)}
-    pid_van = {}
+    pid_van, prod_fout = {}, {}
     for o in kies:   # nieuwe producten eerst in Autotask (nodig voor de inkooporder)
         pid = o.get('productId')
         if not pid and nieuw.get(o['id']):
             x = {**{'brand': o.get('brand'), 'name': o.get('name')}, **nieuw[o['id']]}
-            pid = nieuw_product(at, x)
-            c.L(f"Nieuw product aangemaakt: {(str(x.get('brand') or '') + ' ' + str(x.get('name') or '')).strip()}.")
+            try:
+                pid = nieuw_product(at, x)
+                c.L(f"Nieuw product aangemaakt: {(str(x.get('brand') or '') + ' ' + str(x.get('name') or '')).strip()}.")
+            except ApiFout as e:   # één product dat niet lukt houdt de rest van de bestelling niet tegen
+                prod_fout[o['id']] = f'product niet aangemaakt in Autotask: {str(e)[:150]}'
+                c.L(f"Let op: {(str(x.get('brand') or '') + ' ' + str(x.get('name') or '')).strip()}: {prod_fout[o['id']]}.")
         pid_van[o['id']] = int(pid) if pid else None
     if any(v and v not in prods for v in pid_van.values()):
         prods = {p['id']: p for p in producten(at, True)}
@@ -547,7 +572,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
                 if po and pid and po['items'].get(pid):
                     o.update(poId=po['id'], poNumber=po['number'], poItemId=po['items'][pid], poError=None)
                 else:
-                    o['poError'] = po_fout or ('nieuw product zonder gegevens: geen inkoopregel' if not pid else 'geen inkoopregel')
+                    o['poError'] = prod_fout.get(o['id']) or po_fout or ('nieuw product zonder gegevens: geen inkoopregel' if not pid else 'geen inkoopregel')
                 n += 1
         _bewaar(st)
     c.L(f"{n} bestelling(en) op besteld gezet" + (f", inkooporder {po['number']} in Autotask bij {lev['name']}" if po else '') + '.')
@@ -570,6 +595,12 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     if not pid:
         pid = nieuw_product(at, {'brand': b.get('brand', o.get('brand')), 'name': b.get('name') or o.get('name'), 'model': b.get('model'), 'sku': b.get('sku'),
                                  'cost': b.get('cost'), 'price': b.get('price')})
+        with _lock:   # direct vastleggen: mislukt hierna iets, dan maakt een nieuwe poging geen tweede product aan
+            st = _stand(True)
+            for x in st['orders']:
+                if x['id'] == o['id']:
+                    x['productId'] = int(pid)
+            _bewaar(st)
     p = next((x for x in producten(at, True) if x['id'] == int(pid)), None) or {'id': int(pid), 'brand': o.get('brand'), 'name': o.get('name'),
                                                                                  'cost': float(b.get('cost') or 0), 'price': float(b.get('price') or 0)}
     al_op_ticket = bool(o.get('charged'))   # product stond al op het ticket (vaste prijs-ticket): niet nog eens op het ticket
