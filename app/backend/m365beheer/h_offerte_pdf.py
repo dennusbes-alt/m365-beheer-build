@@ -315,201 +315,263 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
         yy += rij_h
     p.set_y(y0 + hk + 7)
 
+    # v2.110: het voorblad loopt nooit door (geen lege pagina's): alles hierna staat vast op pagina 1
+    p.set_auto_page_break(False)
+    grens1 = p.h - onder_marge - 3
     kop('Introductie')
-    tekst(o['intro'], 9.6, LEI, 5.1)
+    p.set_font('Lato', '', 9.6)
+    intro_regels = p.multi_cell(W, 5.1, o['intro'], dry_run=True, output='LINES')
+    if len(intro_regels) > 4:   # lange inleiding: ingekort op het voorblad
+        intro_regels = intro_regels[:4]
+        intro_regels[-1] = intro_regels[-1].rstrip() + ' ...'
+    tekst('\n'.join(intro_regels), 9.6, LEI, 5.1)
     p.ln(3)
 
-    # links configuratie + licenties, rechts prijsoverzicht (tegels)
-    ruimte(70)
+    # prijstegels naast elkaar over de hele breedte
+    tegels = o['tegels'][:3]
     yk = p.get_y()
-    lw = 92
+    gap = 4
+    tw = (W - gap * (len(tegels) - 1)) / max(1, len(tegels))
+    th = 19
+    for i, (lab, w, sub, hoofd) in enumerate(tegels):
+        tx = L + i * (tw + gap)
+        p.set_fill_color(*(NAVY if hoofd else LICHT))
+        p.rect(tx, yk, tw, th, style='F', round_corners=True, corner_radius=2.5)
+        if hoofd:
+            p.set_fill_color(*CYAAN)
+            p.rect(tx, yk + 3, 1.4, th - 6, style='F')
+        p.set_font('Lato', '', 7.8)
+        p.set_text_color(*((190, 215, 235) if hoofd else GRIJS))
+        p.set_xy(tx + 5, yk + 2.6)
+        p.cell(tw - 10, 4, lab)
+        p.set_font('LatoBlack', '', 15 if hoofd else 13.5)
+        p.set_text_color(*((255, 255, 255) if hoofd else NAVY))
+        p.set_xy(tx + 5, yk + 6.6)
+        p.cell(tw - 10, 7, w)
+        if sub:
+            p.set_font('Lato', '', 7.4)
+            p.set_text_color(*((190, 215, 235) if hoofd else GRIJS))
+            p.set_xy(tx + 5, yk + 13.8)
+            p.cell(tw - 10, 4, sub)
+    p.set_font('Lato', '', 7.4)
+    p.set_text_color(*GRIJS)
+    p.set_xy(L, yk + th + 1.2)
+    p.cell(W, 3.8, f"Alle prijzen zijn exclusief btw. Deze offerte is {o['geldigDagen']} dagen geldig"
+                   f"{(' (tot en met ' + o['geldigTot'] + ')') if o.get('geldigTot') else ''}.")
+    yk += th + 8
+
+    # links de configuratie, rechts 'In deze offerte' (alle groepen met hun bedrag)
+    lw = 70
     p.set_font('LatoBlack', '', 12)
     p.set_text_color(*NAVY)
     p.set_xy(L, yk)
     p.cell(lw, 6, 'Configuratie')
     yy = yk + 8
     for lab, w in o['config']:
-        p.set_font('Lato', '', 9.2)
+        if yy + 5.6 > grens1:
+            break
+        p.set_font('Lato', '', 9)
         p.set_text_color(*GRIJS)
         p.set_xy(L, yy)
-        p.cell(38, 5.2, lab)
-        p.set_font('Lato', 'B', 9.2)
+        p.cell(34, 5.4, lab)
+        p.set_font('Lato', 'B', 9)
         p.set_text_color(*LEI)
-        p.multi_cell(lw - 38, 5.2, str(w), new_x='LMARGIN', new_y='NEXT')
-        yy = p.get_y() + 0.6
-    if o['groepen']:   # v2.109: alle onderdelen van de offerte in het kort (pakket, licenties, abonnementen, telefonie, hardware, eenmalig)
-        yy += 4
+        p.cell(lw - 34, 5.4, str(w))
+        yy += 5.8
+    rx = L + lw + 8
+    rw = R - rx
+    if o['groepen']:
         p.set_font('LatoBlack', '', 12)
         p.set_text_color(*NAVY)
-        p.set_xy(L, yy)
-        p.cell(lw, 6, 'In deze offerte')
-        yy += 8
-        grens = p.h - onder_marge - 2
-        p.set_auto_page_break(False)   # het voorblad loopt nooit door naar een volgende pagina
+        p.set_xy(rx, yk)
+        p.cell(rw, 6, 'In deze offerte')
+        yy = yk + 8
         for i, g in enumerate(o['groepen']):
-            if yy + 5.4 > grens:
+            if yy + 6.2 > grens1 and i < len(o['groepen']) - 1 or yy + 5.6 > grens1:
                 p.set_font('Lato', '', 8)
                 p.set_text_color(*GRIJS)
-                p.set_xy(L + 4.5, yy - 0.6)
-                p.cell(lw - 4.5, 4.2, f"en nog {len(o['groepen']) - i} onderdeel/onderdelen: zie de kostenopbouw")
-                yy += 4.2
+                p.set_xy(rx, yy)
+                p.cell(rw, 4.5, f"en nog {len(o['groepen']) - i} onderdeel/onderdelen: zie de kostenopbouw")
                 break
+            if i % 2 == 0:
+                p.set_fill_color(*LICHT)
+                p.rect(rx, yy - 0.2, rw, 6.1, style='F', round_corners=True, corner_radius=1.2)
             p.set_fill_color(*CYAAN)
-            p.rect(L + 0.5, yy + 1.9, 1.8, 1.8, style='F')
-            p.set_font('Lato', 'B', 9.2)
+            p.rect(rx + 2.5, yy + 2.1, 1.8, 1.8, style='F')
+            p.set_font('Lato', 'B', 9)
             p.set_text_color(*LEI)
-            p.set_xy(L + 4.5, yy)
-            p.cell(44, 5.4, g['titel'])
-            p.set_font('Lato', '', 7.6)
-            p.set_text_color(*GRIJS)
-            p.cell(8, 5.4, f"{g['aantal']}x" if g.get('aantal', 0) > 1 else '')
+            p.set_xy(rx + 6.5, yy)
+            p.cell(46, 5.6, g['titel'])
             p.set_font('Lato', 'B', 8.4)
             p.set_text_color(*NAVY)
-            p.set_xy(L + 56, yy)
-            p.cell(lw - 56, 5.4, g['subtotaal'], align='R')
-            yy += 6.2
-        p.set_auto_page_break(True, margin=onder_marge)
-    y_links = yy
-    tx = L + lw + 8
-    tw = R - tx
-    p.set_font('LatoBlack', '', 12)
-    p.set_text_color(*NAVY)
-    p.set_xy(tx, yk)
-    p.cell(tw, 6, 'Prijsoverzicht')
-    yy = yk + 8
-    for lab, w, sub, hoofd in o['tegels']:
-        th = 21 if hoofd else 20
-        p.set_fill_color(*(NAVY if hoofd else LICHT))
-        p.rect(tx, yy, tw, th, style='F', round_corners=True, corner_radius=2.5)
-        if hoofd:
-            p.set_fill_color(*CYAAN)
-            p.rect(tx, yy + 3, 1.4, th - 6, style='F')
-        p.set_font('Lato', '', 7.8)
-        p.set_text_color(*((190, 215, 235) if hoofd else GRIJS))
-        p.set_xy(tx + 5, yy + 2.5)
-        p.cell(tw - 10, 4, lab)
-        p.set_font('LatoBlack', '', 15 if hoofd else 13)
-        p.set_text_color(*((255, 255, 255) if hoofd else NAVY))
-        p.set_xy(tx + 5, yy + 7)
-        p.cell(tw - 10, 7, w)
-        if sub:
-            p.set_font('Lato', '', 7.4)
-            p.set_text_color(*((190, 215, 235) if hoofd else GRIJS))
-            p.set_xy(tx + 5, yy + 14.6)
-            p.cell(tw - 10, 4, sub)
-        yy += th + 3.5
-    p.set_y(max(y_links, yy) + 2)
-    if p.get_y() + 6 < p.h - onder_marge:   # anders past het niet meer op het voorblad (staat ook bij de kostenopbouw)
-        tekst(f"Alle prijzen zijn exclusief btw. Deze offerte is {o['geldigDagen']} dagen geldig"
-              f"{(' (tot en met ' + o['geldigTot'] + ')') if o.get('geldigTot') else ''}.", 7.8, GRIJS, 4)
+            p.set_xy(rx + 52, yy)
+            p.cell(rw - 54, 5.6, g['subtotaal'], align='R')
+            yy += 6.1
+    p.set_auto_page_break(True, margin=onder_marge)
 
-    # ------------------------------------------------------------ pagina 2: kostenopbouw
+    # ------------------------------------------------------------ pagina 2: kostenopbouw, per groep een eigen blok
     p.add_page()
-    kop('Producten en diensten')
-    tekst('Overzicht van alle onderdelen van deze offerte. Maandelijkse bedragen worden per maand gefactureerd, eenmalige kosten '
-          'na oplevering.', 8.8, GRIJS, 4.5)
-    p.ln(2)
+    kop('Kostenopbouw')
+    tekst('Alle onderdelen van deze offerte per groep. Maandbedragen worden maandelijks gefactureerd, jaarbedragen eens per jaar '
+          'vooraf, eenmalige kosten na levering of oplevering. Arbeid wordt gefactureerd op de werkelijk bestede tijd.', 8.8, GRIJS, 4.5)
+    p.ln(3)
     p.set_draw_color(*RAND)
-    breedtes = (20, 86, 16, 30, 30)
-    with p.table(col_widths=breedtes, width=W, align='LEFT', text_align=('LEFT', 'LEFT', 'RIGHT', 'RIGHT', 'RIGHT'), line_height=4.6,
-                 padding=(2, 2.2), headings_style=FontFace(family='Lato', emphasis='B', size_pt=8.8, color=(255, 255, 255), fill_color=BLAUW),
-                 borders_layout='SINGLE_TOP_LINE', repeat_headings=1, first_row_as_headings=True) as t:
-        r = t.row()
-        for kop_ in ('Artikel', 'Omschrijving', 'Aantal', 'Prijs', 'Totaal'):
-            r.cell(kop_)
-        for g in o['groepen']:
-            r = t.row(style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=NAVY, fill_color=IJS))
-            r.cell(g['titel'], colspan=3)
-            r.cell(g.get('uitleg') or '', colspan=2, align='RIGHT', style=FontFace(family='Lato', size_pt=7.6, color=GRIJS, fill_color=IJS))
+    breedtes = (16, 88, 18, 26, 30)
+    uitlijn = ('LEFT', 'LEFT', 'RIGHT', 'RIGHT', 'RIGHT')
+    onder = p.h - onder_marge
+
+    def rij_h(x) -> float:
+        p.set_font('Lato', '', 8.6)
+        n = len(p.multi_cell(breedtes[1] - 4.4, 4.4, x['naam'], dry_run=True, output='LINES'))
+        if x['omschrijving']:
+            p.set_font('Lato', '', 7.8)
+            n += len(p.multi_cell(breedtes[1] - 4.4, 4.4, x['omschrijving'], dry_run=True, output='LINES'))
+        return n * 4.4 + 4.4
+
+    for gi, g in enumerate(o['groepen']):
+        hoogtes = [rij_h(x) for x in g['regels']]
+        blok = 9 + sum(hoogtes) + (8 if len(g['regels']) > 1 else 0) + 4
+        bruikbaar = onder - 27
+        # een groep past op een pagina: helemaal bij elkaar; anders minstens de kop met de eerste regels
+        nodig = blok if blok <= bruikbaar else 9 + sum(hoogtes[:3])
+        if p.get_y() + nodig > onder:
+            p.add_page()
+        with p.table(col_widths=breedtes, width=W, align='LEFT', text_align=uitlijn, line_height=4.4, padding=(2.2, 2.2),
+                     headings_style=FontFace(family='Lato', emphasis='B', size_pt=9.2, color=(255, 255, 255), fill_color=BLAUW),
+                     borders_layout='HORIZONTAL_LINES', repeat_headings=1, first_row_as_headings=True,
+                     cell_fill_color=(255, 255, 255), cell_fill_mode='ALL') as t:
+            r = t.row()
+            r.cell(g['titel'] + (f"   ·   {g['uitleg']}" if g.get('uitleg') else ''), colspan=2)
+            r.cell('Aantal')
+            r.cell('Prijs')
+            r.cell('Totaal')
             for x in g['regels']:
                 r = t.row(style=FontFace(family='Lato', size_pt=8.6, color=LEI))
-                r.cell(x['code'], style=FontFace(family='Lato', size_pt=8, color=GRIJS))
+                r.cell(x['code'], style=FontFace(family='Lato', size_pt=7.8, color=GRIJS))
                 r.cell(x['naam'] + (f"\n{x['omschrijving']}" if x['omschrijving'] else ''))
                 r.cell(x['aantal'])
                 r.cell(x['prijs'])
                 r.cell(x['totaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=LEI))
             if len(g['regels']) > 1:
-                r = t.row(style=FontFace(family='Lato', size_pt=8.2, color=GRIJS))
-                r.cell(f"Subtotaal {g['titel'][:1].lower() + g['titel'][1:] if not g['titel'].startswith('Microsoft') else g['titel']}", colspan=4, align='RIGHT')
-                r.cell(g['subtotaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.4, color=NAVY))
-        if not o['groepen']:
-            r = t.row()
-            r.cell('Nog geen regels', colspan=5)
-    p.ln(5)
-    # totaalblok rechts (zoals de Offerte Systeembeheer)
+                r = t.row(style=FontFace(family='Lato', size_pt=8.4, color=NAVY, fill_color=IJS))
+                r.cell(f"Subtotaal {g['titel'][:1].lower() + g['titel'][1:] if not g['titel'].startswith('Microsoft') else g['titel']}",
+                       colspan=4, align='RIGHT')
+                r.cell(g['subtotaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=NAVY, fill_color=IJS))
+        p.ln(4)
+    if not o['groepen']:
+        tekst('Nog geen regels.', 9, GRIJS)
+
+    # totaal (links) en tarieven arbeid (rechts) naast elkaar, altijd samen op een pagina
     som = o['som']
-    ruimte(14 + 8 * len(som))
-    bx, bw = 106, R - 106
-    by = p.get_y()
-    bh = 7 + 8.2 * len(som)
-    p.set_fill_color(*LICHT)
-    p.set_draw_color(*RAND)
-    p.rect(bx, by, bw, bh, style='DF', round_corners=True, corner_radius=2.5)
-    yy = by + 3.5
-    for lab, w, hoofd in som:
-        p.set_font('Lato', '', 9.2)
-        p.set_text_color(*GRIJS)
-        p.set_xy(bx + 5, yy)
-        p.cell(40, 7, lab)
-        p.set_font('LatoBlack' if hoofd else 'Lato', '' if hoofd else 'B', 12.5 if hoofd else 10.5)
-        p.set_text_color(*(NAVY if hoofd else LEI))
-        p.set_xy(bx + 40, yy)
-        p.cell(bw - 45, 7, w, align='R')
-        yy += 8.2
-    p.set_y(by + bh + 3)
-    # v2.109: tarieven arbeid (Level 1 / Level 2), altijd zichtbaar
     tr = o.get('tarieven') or {'l1': 75.0, 'l2': 127.5}
-    ruimte(34)
+    bh = max(34, 9 + 8.2 * len(som))
+    ruimte(bh + 14)
     p.ln(1)
     by = p.get_y()
+    bw = (W - 6) / 2
+    p.set_fill_color(*NAVY)
+    p.rect(L, by, bw, bh, style='F', round_corners=True, corner_radius=2.5)
+    p.set_font('LatoBlack', '', 10.5)
+    p.set_text_color(255, 255, 255)
+    p.set_xy(L + 6, by + 3)
+    p.cell(bw - 12, 5.5, 'Totaal (excl. btw)')
+    yy = by + 10
+    for lab, w, hoofd in som:
+        p.set_font('Lato', '', 9)
+        p.set_text_color(190, 215, 235)
+        p.set_xy(L + 6, yy)
+        p.cell(36, 7, lab)
+        p.set_font('LatoBlack' if hoofd else 'Lato', '' if hoofd else 'B', 13 if hoofd else 10.5)
+        p.set_text_color(255, 255, 255)
+        p.set_xy(L + 40, yy)
+        p.cell(bw - 46, 7, w, align='R')
+        yy += 8.2
+    tx = L + bw + 6
     p.set_fill_color(*IJS)
-    p.rect(L, by, W, 25, style='F', round_corners=True, corner_radius=2.5)
+    p.rect(tx, by, bw, bh, style='F', round_corners=True, corner_radius=2.5)
     p.set_fill_color(*CYAAN)
-    p.rect(L, by + 3, 1.4, 19, style='F')
+    p.rect(tx, by + 3, 1.4, bh - 6, style='F')
     p.set_font('LatoBlack', '', 10.5)
     p.set_text_color(*NAVY)
-    p.set_xy(L + 5, by + 2.5)
-    p.cell(W - 10, 5.5, 'Tarieven arbeid')
-    for i, (lab, uitl, w) in enumerate((('Level 1 support', 'eerste lijn: vragen, storingen, gebruikers en werkplekken', tr['l1']),
-                                        ('Level 2 support', 'tweede lijn: servers, netwerk, security en projecten', tr['l2']))):
-        yy = by + 8.6 + i * 5.4
+    p.set_xy(tx + 6, by + 3)
+    p.cell(bw - 12, 5.5, 'Tarieven arbeid')
+    for i, (lab, uitl, w) in enumerate((('Level 1 support', 'vragen, storingen, gebruikers, werkplekken', tr['l1']),
+                                        ('Level 2 support', 'servers, netwerk, security, projecten', tr['l2']))):
+        yy = by + 10 + i * 9
         p.set_font('Lato', 'B', 9)
         p.set_text_color(*LEI)
-        p.set_xy(L + 5, yy)
-        p.cell(32, 5, lab)
-        p.set_font('Lato', '', 8.4)
-        p.set_text_color(*GRIJS)
-        p.cell(W - 75, 5, uitl)
+        p.set_xy(tx + 6, yy)
+        p.cell(40, 4.6, lab)
         p.set_font('Lato', 'B', 9.4)
         p.set_text_color(*NAVY)
-        p.set_xy(R - 40, yy)
-        p.cell(35, 5, f'{eur2(w)} per uur', align='R')
-    p.set_font('Lato', '', 7.6)
+        p.set_xy(tx + 46, yy)
+        p.cell(bw - 52, 4.6, f'{eur2(w)} per uur', align='R')
+        p.set_font('Lato', '', 7.6)
+        p.set_text_color(*GRIJS)
+        p.set_xy(tx + 6, yy + 4.4)
+        p.cell(bw - 12, 3.8, uitl)
+    p.set_font('Lato', '', 7.4)
     p.set_text_color(*GRIJS)
-    p.set_xy(L + 5, by + 19.6)
-    p.cell(W - 10, 4, 'Werk buiten het pakket (of zonder pakket) wordt per kwartier gefactureerd tegen deze tarieven.')
-    p.set_y(by + 28)
+    p.set_xy(tx + 6, by + bh - 6)
+    p.cell(bw - 12, 3.8, 'Werk buiten het pakket: per kwartier, tegen deze tarieven.')
+    p.set_y(by + bh + 3)
     tekst('Alle bedragen zijn exclusief btw. Microsoft-licenties volgen de prijzen en voorwaarden van Microsoft; een jaarcommitment '
           'kan tussentijds niet worden verlaagd.', 7.8, GRIJS, 4)
 
-    # ------------------------------------------------------------ wat zit erin (per pakketniveau)
+    # ------------------------------------------------------------ wat zit erin: per onderdeel een blok in twee kolommen
+    kw = (W - 6) / 2
+
+    def item_h(naam, uitl) -> float:
+        p.set_font('Lato', 'B', 9)
+        h = len(p.multi_cell(kw - 9, 4.6, naam, dry_run=True, output='LINES')) * 4.6
+        if uitl:
+            p.set_font('Lato', '', 8)
+            h += len(p.multi_cell(kw - 9, 4, uitl, dry_run=True, output='LINES')) * 4
+        return h + 5
+
+    def sectiekop(titel: str) -> None:
+        p.set_font('Lato', 'B', 10.5)
+        p.set_text_color(*NAVY)
+        p.set_fill_color(*IJS)
+        y0 = p.get_y()
+        p.rect(L, y0, W, 8, style='F', round_corners=True, corner_radius=1.8)
+        p.set_xy(L + 4, y0 + 1.2)
+        p.cell(W - 8, 5.6, titel)
+        p.set_y(y0 + 10)
+
+    eerste = True
     for sec in o['inbegrepen']:
-        kop(sec['titel'])
-        for naam, uitl in sec['items']:
-            ruimte(11 if uitl else 6)
-            p.set_x(L)
-            p.set_fill_color(*CYAAN)
-            p.rect(L + 0.5, p.get_y() + 1.7, 1.8, 1.8, style='F')
-            p.set_font('Lato', 'B', 9.4)
-            p.set_text_color(*LEI)
-            p.set_x(L + 4.5)
-            p.multi_cell(W - 4.5, 5, naam, new_x='LMARGIN', new_y='NEXT')
-            if uitl:
-                p.set_font('Lato', '', 8.6)
-                p.set_text_color(*GRIJS)
-                p.set_x(L + 4.5)
-                p.multi_cell(W - 4.5, 4.3, uitl, new_x='LMARGIN', new_y='NEXT')
-            p.ln(1.6)
+        rijen = [sec['items'][i:i + 2] for i in range(0, len(sec['items']), 2)]
+        rh = [max(item_h(n, u) for n, u in rij) for rij in rijen]
+        totaal = 10 + sum(rh)
+        bruikbaar = onder - 27
+        extra = 16 if eerste else 0   # de hoofdkop blijft altijd bij het eerste blok
+        if p.get_y() + extra + (totaal if totaal <= bruikbaar - extra else 10 + sum(rh[:2])) > onder:
+            p.add_page()
+        if eerste:
+            kop('Wat zit er in uw pakket')
+            eerste = False
+        sectiekop(sec['titel'])
+        for rij, h in zip(rijen, rh):
+            if p.get_y() + h > onder:
+                p.add_page()
+                sectiekop(sec['titel'] + ' (vervolg)')
+            y0 = p.get_y()
+            for k, (naam, uitl) in enumerate(rij):
+                x0 = L + k * (kw + 6)
+                p.set_fill_color(*CYAAN)
+                p.rect(x0 + 1, y0 + 1.6, 1.8, 1.8, style='F')
+                p.set_font('Lato', 'B', 9)
+                p.set_text_color(*LEI)
+                p.set_xy(x0 + 5, y0)
+                p.multi_cell(kw - 9, 4.6, naam, new_x='LEFT', new_y='NEXT')
+                if uitl:
+                    p.set_font('Lato', '', 8)
+                    p.set_text_color(*GRIJS)
+                    p.set_x(x0 + 5)
+                    p.multi_cell(kw - 9, 4, uitl, new_x='LEFT', new_y='NEXT')
+            p.set_y(y0 + h)
+        p.ln(2)
 
     if o.get('opmerkingen'):
         kop('Toelichting')
@@ -537,18 +599,25 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.multi_cell(W - 14, 4.8, WAAROM, new_x='LMARGIN', new_y='NEXT')
     p.set_y(y + hw + 4)
 
+    # Voorwaarden en ondertekening blijven samen: nooit een pagina met alleen de handtekening
+    p.set_font('Lato', '', 9)
+    h_vw = 16 + len(p.multi_cell(W, 4.7, o['voorwaarden'], dry_run=True, output='LINES')) * 4.7
+    if p.get_y() + h_vw + 98 > p.h - onder_marge:
+        p.add_page()
     kop('Voorwaarden')
     tekst(o['voorwaarden'], 9, LEI, 4.7)
 
     # ------------------------------------------------------------ akkoord & ondertekening
     partijen = o['ondertekening']
-    nodig = 20 + 42 * len(partijen)
+    nodig = 88   # kop, gegevens, handtekeningvak; de partijen staan naast elkaar
     ruimte(nodig + 6)
     p.ln(4)
     y = p.get_y()
     p.set_fill_color(255, 255, 255)
     p.set_draw_color(*RAND)
     p.rect(L, y, W, nodig, style='D', round_corners=True, corner_radius=3)
+    p.set_fill_color(*CYAAN)
+    p.rect(L, y + 4, 1.4, 12, style='F')
     p.set_font('LatoBlack', '', 13)
     p.set_text_color(*NAVY)
     p.set_xy(L + 7, y + 5)
@@ -557,41 +626,42 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.set_text_color(*GRIJS)
     p.set_xy(L + 7, y + 12)
     p.cell(W - 14, 5, f"Door ondertekening gaat {o['klant']['naam']} akkoord met deze offerte.")
-    yy = y + 20
-    for wie, x in partijen:   # wie: 0 = Justdata, 1 = klant (ANKER)
+    kw2 = (W - 14 - 8) / 2
+    for k, (wie, x) in enumerate(partijen):   # wie: 0 = Justdata, 1 = klant (ANKER)
+        x0 = L + 7 + k * (kw2 + 8)
+        yy = y + 22
         p.set_font('Lato', 'B', 9.6)
         p.set_text_color(*BLAUW)
-        p.set_xy(L + 7, yy)
-        p.cell(80, 5, x['voor'])
-        ry = yy + 7
+        p.set_xy(x0, yy)
+        p.cell(kw2, 5, x['voor'])
+        ry = yy + 6.5
         for lab, w in (('Naam', x['naam']), ('Functie', x['functie']), ('Plaats', x['plaats']), ('Datum', x['datum'])):
-            p.set_font('Lato', '', 8.8)
+            p.set_font('Lato', '', 8.6)
             p.set_text_color(*GRIJS)
-            p.set_xy(L + 7, ry)
-            p.cell(20, 6, lab)
-            p.set_font('Lato', 'B', 9.4)
+            p.set_xy(x0, ry)
+            p.cell(17, 5.6, lab)
+            p.set_font('Lato', 'B', 9.2)
             p.set_text_color(*LEI)
             if w:
-                p.cell(56, 6, str(w))
+                p.cell(kw2 - 17, 5.6, str(w))
             else:
                 p.set_draw_color(*RAND)
-                p.line(L + 27, ry + 5, L + 80, ry + 5)
-            ry += 7
-        hx, hy, hw2, hh = L + 88, yy + 1, R - L - 95, 33
+                p.line(x0 + 17, ry + 4.6, x0 + kw2, ry + 4.6)
+            ry += 6
+        hy = yy + 31
         p.set_font('Lato', '', 7.5)
         p.set_text_color(*GRIJS)
-        p.set_xy(hx, hy - 0.5)
+        p.set_xy(x0, hy)
         p.cell(40, 4, 'Handtekening')
         p.set_draw_color(*RAND)
         p.set_dash_pattern(dash=1.2, gap=1)
-        p.rect(hx, hy + 4, hw2, hh - 4, round_corners=True, corner_radius=2)
+        p.rect(x0, hy + 4, kw2, 27, round_corners=True, corner_radius=2)
         p.set_dash_pattern()
         if anker:   # Signify zet het handtekeningveld linksboven dit (witte, piepkleine) woord
             p.set_font('Lato', '', 1)
             p.set_text_color(255, 255, 255)
-            p.set_xy(hx + 2, hy + 6)
+            p.set_xy(x0 + 2, hy + 6)
             p.cell(20, 1, ANKER[wie])
-        yy += 42
     p.set_y(y + nodig + 2)
     p.laatste = True
     return bytes(p.output())
