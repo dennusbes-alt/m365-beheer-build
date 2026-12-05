@@ -42,7 +42,7 @@ export default function Capaciteit() {
       <div className="cap-kop">
         <div>
           <h3><Gauge size={18} /> Capaciteit van het team</h3>
-          <p className="sub">Beschikbare uren (contracturen min afwezigheid) tegenover wat er al gepland staat: verwacht ticketwerk (gemiddelde van de laatste {d.historyWeeks} weken), resterende uren van projecttaken en service calls. Klik op een cel voor de opbouw.</p>
+          <p className="sub">Beschikbare uren (contracturen min afwezigheid) tegenover wat er al gepland staat: verwacht ticketwerk (gemiddelde van de laatste {d.historyWeeks} weken), resterende uren van projecttaken, service calls en afspraken in de Outlook-agenda (bezet; 'afwezig' telt als afwezigheid). Klik op een cel voor de opbouw.</p>
         </div>
         <div className="cap-knoppen">
           <select value={weken} onChange={(e) => setWeken(Number(e.target.value))} title="Hoe ver vooruit">
@@ -64,6 +64,7 @@ export default function Capaciteit() {
           {d.signals.map((s, i) => <div key={i} className={`cap-sig ${s.level}`}>{s.text}</div>)}
         </div>)}
       <Raster d={d} ververs={ververs} />
+      {d.agendaError && <p className="cap-voet">{d.agendaError}</p>}
       {d.assumedNorm?.length > 0 && <p className="cap-voet">Geen contracturen bekend voor {d.assumedNorm.join(', ')}: gerekend met 40 uur. Contracturen stel je in onder Instellingen &gt; Contracturen.</p>}
       <Toewijzen d={d} ververs={ververs} />
       <TeRegelen d={d} ververs={ververs} />
@@ -97,7 +98,7 @@ function Raster({ d, ververs }) {
                     {w.cap || w.load ? (
                       <>
                         <span className="cap-pct">{w.cap ? `${w.pct}%` : 'weg'}</span>
-                        <span className="cap-balk"><i className="t" style={{ width: `${Math.min(100, (w.tickets / (w.cap || w.load || 1)) * 100)}%` }} /><i className="p" style={{ width: `${Math.min(100, (w.projects / (w.cap || w.load || 1)) * 100)}%` }} /><i className="c" style={{ width: `${Math.min(100, (w.calls / (w.cap || w.load || 1)) * 100)}%` }} /></span>
+                        <span className="cap-balk"><i className="t" style={{ width: `${Math.min(100, (w.tickets / (w.cap || w.load || 1)) * 100)}%` }} /><i className="p" style={{ width: `${Math.min(100, (w.projects / (w.cap || w.load || 1)) * 100)}%` }} /><i className="c" style={{ width: `${Math.min(100, (w.calls / (w.cap || w.load || 1)) * 100)}%` }} /><i className="a" style={{ width: `${Math.min(100, (w.agenda / (w.cap || w.load || 1)) * 100)}%` }} /></span>
                         <small>{w.free >= 0 ? `${u(w.free)} vrij` : `${u(-w.free)} te veel`}</small>
                       </>) : <span className="cap-pct mu">weg</span>}
                     {w.absent > 0 && w.cap > 0 && <CalendarOff size={12} className="cap-afw" />}
@@ -121,7 +122,7 @@ function Raster({ d, ververs }) {
       </table>
       <div className="cap-legenda">
         <span><i className="ruim" /> minder dan 70%</span><span><i className="bijna" /> 70-85%</span><span><i className="vol" /> 85-100%</span><span><i className="over" /> overboekt</span>
-        <span className="sep" /><span><i className="bt" /> ticketwerk</span><span><i className="bp" /> projecttaken</span><span><i className="bc" /> service calls</span>
+        <span className="sep" /><span><i className="bt" /> ticketwerk</span><span><i className="bp" /> projecttaken</span><span><i className="bc" /> service calls</span><span><i className="ba" /> Outlook-agenda</span>
       </div>
     </div>);
 }
@@ -151,6 +152,11 @@ function celDetail(p, w, wk, d) {
         </ul>) : <p className="sub">Geen projecttaken in deze week.</p>}
       <h4>Service calls <span>{u(w.calls)}</span></h4>
       {w.callList.length ? <ul className="cap-lijst">{w.callList.map((c) => <li key={c.id}><span>{c.when}</span><small>{c.text}</small><b>{u(c.hours)}</b></li>)}</ul> : <p className="sub">Geen service calls.</p>}
+      <h4>Outlook-agenda <span>{u(w.agenda)}</span></h4>
+      {w.agendaList.length ? (
+        <ul className="cap-lijst">
+          {w.agendaList.map((a, i) => <li key={i}><span>{a.when}</span><small>{a.text}</small>{a.oof ? <Chip k="o">afwezig</Chip> : null}<b>{a.allDay ? 'hele dag' : u(a.hours)}</b></li>)}
+        </ul>) : <p className="sub">{d.agendaError ? 'Agenda niet beschikbaar.' : 'Geen afspraken (bezet of afwezig) binnen werktijd.'}</p>}
       {w.absentList.length > 0 && (
         <>
           <h4>Afwezig</h4>

@@ -3351,3 +3351,4 @@ button.cap-cel:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(
 .cap-raster thead th b { text-transform: uppercase; letter-spacing: .03em; font-size: 12px }
 .cap-signalen { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px }
 .cap-sig { padding: 6px 10px; font-size: 13px; line-height: 1.35 }
+.cap-balk .a, .cap-legenda .ba { background: #18a38a }

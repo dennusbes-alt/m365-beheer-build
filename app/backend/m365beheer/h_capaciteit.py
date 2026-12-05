@@ -111,7 +111,103 @@ def ophalen(at, van: datetime, tot: datetime) -> dict:
                    'resources': sorted(r for r in per_call.get(x['id'], set()) if r)} for x in calls],
         'ticketHours': {str(k): round(v, 1) for k, v in tik.items() if k},
         'openTickets': {str(k): v for k, v in open_t.items() if k},
+        **agendas(res, van, tot),
     }
+
+
+# ---------------------------------------------------------------- Outlook-agenda's (Graph, app-token van de agendakoppeling)
+WERKDAG = (8, 17)   # alleen afspraken binnen werktijd tellen (lokale tijd)
+
+
+def _agenda(mail: str, van: datetime, tot: datetime) -> list[dict]:
+    from urllib.parse import quote
+    from .h_servicecall import _S, _app_token
+    url = (f"https://graph.microsoft.com/v1.0/users/{quote(mail)}/calendarView?startDateTime={_z(van)}&endDateTime={_z(tot)}"
+           "&$select=subject,start,end,showAs,isAllDay,sensitivity,categories,isCancelled&$top=250")
+    uit = []
+    while url and len(uit) < 2000:
+        r = _S.get(url, timeout=30, headers={'Authorization': 'Bearer ' + _app_token(), 'Prefer': 'outlook.timezone="UTC"'})
+        if r.status_code >= 400:
+            raise ApiFout(f'{r.status_code} {((r.json() if r.content else {}).get("error") or {}).get("code", "")}')
+        j = r.json()
+        for e in j.get('value') or []:
+            if e.get('isCancelled') or e.get('showAs') not in ('busy', 'oof'):
+                continue
+            if 'Service call' in (e.get('categories') or []):   # door de app gezet: telt al mee via Autotask
+                continue
+            uit.append({'start': (e.get('start') or {}).get('dateTime', '')[:19] + 'Z', 'end': (e.get('end') or {}).get('dateTime', '')[:19] + 'Z',
+                        'subject': 'Privé' if e.get('sensitivity') in ('private', 'confidential') else (e.get('subject') or 'Bezet')[:120],
+                        'oof': e.get('showAs') == 'oof', 'allDay': bool(e.get('isAllDay'))})
+        url = j.get('@odata.nextLink')
+    return uit
+
+
+def agendas(res: list, van: datetime, tot: datetime) -> dict:
+    """Bezet/afwezig uit de Outlook-agenda per medewerker (mailbox via de agendakoppeling, anders het e-mailadres van de resource)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from .h_servicecall import _geheim, _koppeling
+    if not _geheim():
+        return {'agenda': {}, 'agendaError': 'Outlook-agenda\'s tellen nog niet mee: richt e-mail en agenda in (Instellingen > E-mail en Agenda, directie).'}
+    kop = _koppeling()
+    mails = {str(r['id']): kop.get(str(r['id'])) or r.get('email') or '' for r in res}
+    uit, fout = {}, []
+
+    def een(rid):
+        try:
+            return rid, _agenda(mails[rid], van, tot), None
+        except Exception as e:   # noqa: BLE001 - één agenda mag de rest niet tegenhouden
+            return rid, [], str(e)
+    with ThreadPoolExecutor(4) as pool:
+        for rid, items, f in pool.map(een, [k for k, v in mails.items() if v]):
+            uit[rid] = items
+            if f:
+                fout.append(f)
+    if fout:
+        log.info('Capaciteit: %d agenda(\'s) niet gelezen: %s', len(fout), '; '.join(sorted(set(fout)))[:300])
+    return {'agenda': uit, 'agendaError': f"{len(fout)} agenda('s) konden niet worden gelezen." if fout else '', 'agendaCount': len(uit) - len(fout)}
+
+
+def _agenda_per_dag(items: list, dagen: set) -> dict:
+    """{dag: {'oof': uren, 'busy': uren, 'list': [...]}} binnen werktijd, overlappende afspraken samengevoegd."""
+    blokken: dict = {}
+    for e in items:
+        s, t = _t(e.get('start')), _t(e.get('end'))
+        if not s or not t or t <= s:
+            continue
+        s, t = s.astimezone(), t.astimezone()
+        if e.get('allDay'):   # hele dag: de datum telt, niet de tijd (UTC kan een dag verschuiven)
+            s0, t0 = (_t(e['start']) + timedelta(hours=12)).date(), (_t(e['end']) + timedelta(hours=12)).date()   # middernacht in welke tijdzone dan ook
+            d = s0
+            while d < t0:
+                if d in dagen:
+                    blokken.setdefault(d, []).append((WERKDAG[0], WERKDAG[1], e))
+                d += timedelta(days=1)
+            continue
+        d = s.date()
+        while d <= t.date():
+            if d in dagen:
+                a = max(WERKDAG[0], (s.hour + s.minute / 60) if d == s.date() else 0)
+                b = min(WERKDAG[1], (t.hour + t.minute / 60) if d == t.date() else 24)
+                if b > a:
+                    blokken.setdefault(d, []).append((a, b, e))
+            d += timedelta(days=1)
+    uit = {}
+    for d, bl in blokken.items():
+        x = {'oof': 0.0, 'busy': 0.0, 'list': []}
+        for soort in ('oof', 'busy'):
+            stukken = sorted((a, b) for a, b, e in bl if bool(e.get('oof')) == (soort == 'oof'))
+            tot_u, eind = 0.0, -1.0
+            for a, b in stukken:
+                a = max(a, eind)
+                if b > a:
+                    tot_u += b - a
+                    eind = b
+            x[soort] = tot_u
+        for a, b, e in sorted(bl, key=lambda y: y[0]):
+            x['list'].append({'when': f"{('ma', 'di', 'wo', 'do', 'vr', 'za', 'zo')[d.weekday()]} {d:%d-%m}" + ('' if e.get('allDay') else f" {int(a):02d}:{int(round(a % 1 * 60)):02d}"),
+                              'hours': round(b - a, 2), 'text': e.get('subject') or 'Bezet', 'oof': bool(e.get('oof')), 'allDay': bool(e.get('allDay'))})
+        uit[d] = x
+    return uit
 
 
 # ---------------------------------------------------------------- rekenen
@@ -170,7 +266,7 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
         mensen.append({'id': r['id'], 'name': r['name'], 'email': r.get('email') or '', 'norm': norm, 'normKnown': bekend, 'day': dag,
                        'ticketAvg': round(float(raw['ticketHours'].get(str(r['id']), 0)) / HISTORIE_WEKEN, 1),
                        'ticketFixed': ri.get('ticketHours'), 'openTickets': raw['openTickets'].get(str(r['id']), 0),
-                       'weeks': [{'cap': 0.0, 'absent': 0.0, 'tickets': 0.0, 'projects': 0.0, 'calls': 0.0, 'tasks': [], 'callList': [], 'absentList': []} for _ in wk]})
+                       'weeks': [{'cap': 0.0, 'absent': 0.0, 'tickets': 0.0, 'projects': 0.0, 'calls': 0.0, 'agenda': 0.0, 'tasks': [], 'callList': [], 'agendaList': [], 'absentList': []} for _ in wk]})
     per_id = {m['id']: m for m in mensen}
     # beschikbaarheid en afwezigheid
     for m in mensen:
@@ -185,6 +281,18 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
                 i = week_index(d)
                 if i is not None and a not in m['weeks'][i]['absentList']:
                     m['weeks'][i]['absentList'].append({'id': a.get('id'), 'from': a['from'][:10], 'to': (a.get('to') or a['from'])[:10], 'reason': a.get('reason') or ''})
+        # Outlook: 'afwezig' (oof) telt als afwezigheid, 'bezet' als afspraak (belasting) op de uren die nog over zijn
+        ag = _agenda_per_dag((raw.get('agenda') or {}).get(str(m['id'])) or [], set(wk_van))
+        bezet: dict = {}
+        for d, x in ag.items():
+            if d < vandaag:
+                continue
+            if x['oof']:
+                weg[d] = min(m['day'], max(weg.get(d, 0), x['oof']))
+            bezet[d] = min(x['busy'], max(0.0, m['day'] - weg.get(d, 0)))
+            i = week_index(d)
+            if i is not None:
+                m['weeks'][i]['agendaList'] += x['list']
         m['weg'] = weg
         for i, ma in enumerate(wk):
             dagen = [d for d in _werkdagen(ma, ma + timedelta(days=4)) if d >= vandaag]
@@ -195,6 +303,7 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
             deel = len(dagen) / 5 if dagen else 0
             beschikbaar_deel = (w['cap'] / (len(dagen) * m['day'])) if dagen and m['day'] else 0   # afwezig = ook minder ticketwerk
             w['tickets'] = round(per_week * deel * beschikbaar_deel, 1)
+            w['agenda'] = round(sum(bezet.get(d, 0) for d in dagen), 1)
     # projecttaken
     taken_uit, zonder = [], {'estimate': [], 'end': [], 'assignee': []}
     for t in raw['tasks']:
@@ -257,7 +366,7 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
             for x in w['tasks']:
                 x['hours'] = round(x['hours'], 1)
             w['tasks'].sort(key=lambda x: -x['hours'])
-            w['load'] = round(w['tickets'] + w['projects'] + w['calls'], 1)
+            w['load'] = round(w['tickets'] + w['projects'] + w['calls'] + w['agenda'], 1)
             w['free'] = round(w['cap'] - w['load'], 1)
             w['pct'] = round(w['load'] * 100 / w['cap']) if w['cap'] else (None if not w['load'] else 999)
     # voorstel voor niet toegewezen taken: wie heeft in die weken de meeste ruimte (al in het project = voorrang)
@@ -309,7 +418,8 @@ def bereken(raw: dict, weken: int, afwezig: dict, inst: dict, uren_inst: dict, v
     for m in mensen:
         m.pop('weg', None)
     return {'weeks': team, 'people': mensen, 'unassigned': sorted(zonder['assignee'], key=lambda t: (t['from'], -(t['remaining'] or 0))),
-            'noEstimate': zonder['estimate'], 'late': te_laat, 'signals': signalen, 'assumedNorm': zonder_norm, 'historyWeeks': HISTORIE_WEKEN}
+            'noEstimate': zonder['estimate'], 'late': te_laat, 'signals': signalen, 'assumedNorm': zonder_norm, 'historyWeeks': HISTORIE_WEKEN,
+            'agendaError': raw.get('agendaError') or '', 'agendaCount': raw.get('agendaCount', 0)}
 
 
 # ---------------------------------------------------------------- acties

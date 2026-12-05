@@ -4806,7 +4806,13 @@ def _cap_ophalen(at, van, tot):
              {'id': 702, 'start': d(3, 13), 'end': d(3, 17), 'text': 'Serverkast opruimen', 'resources': [32, 33]},
              {'id': 703, 'start': d(9, 9), 'end': d(9, 13), 'text': 'Kantoorverhuizing voorbereiden', 'resources': [30]}]
     return {'resources': res, 'tasks': t, 'calls': calls,
-            'ticketHours': {'30': 96, '31': 150, '32': 120, '33': 210, '34': 60}, 'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3}}
+            'ticketHours': {'30': 96, '31': 150, '32': 120, '33': 210, '34': 60}, 'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3},
+            'agenda': {'30': [{'start': d(0, 9), 'end': d(0, 11), 'subject': 'Teamoverleg', 'oof': False, 'allDay': False},
+                              {'start': d(2, 13), 'end': d(2, 16), 'subject': 'Klantbezoek Voorbeeld BV', 'oof': False, 'allDay': False},
+                              {'start': d(2, 14), 'end': d(2, 15), 'subject': 'Privé', 'oof': False, 'allDay': False}],
+                       '32': [{'start': d(10, 0), 'end': d(12, 0), 'subject': 'Vrij (Outlook)', 'oof': True, 'allDay': True}],
+                       '33': [{'start': d(1, 8), 'end': d(1, 17), 'subject': 'Cursus Azure', 'oof': False, 'allDay': False}]},
+            'agendaError': '', 'agendaCount': 5}
 
 
 _HCAP.ophalen = _cap_ophalen
