@@ -1,52 +1,66 @@
-// Capaciteitsplanner (v2.116.9): per medewerker per week beschikbaar tegenover gepland (ticketwerk, projecttaken, service calls).
-// Rekenwerk in de backend (h_capaciteit.py); hier: weekraster als heatmap, signalen en direct actie (toewijzen, schatten, opnieuw plannen, afwezigheid).
-import { useEffect, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarOff, CalendarRange, Gauge, Plane, RefreshCw, Settings, UserCheck, Users } from 'lucide-react';
+// Capaciteit en planning (v2.116.10): per medewerker per dag wat er vrij is (alles meegenomen: ticketwerk, projecttaken,
+// service calls, Outlook-agenda, afwezigheid) en 'Wanneer past het?': zoeken waar nieuw werk past en het direct inplannen
+// (Outlook-reservering, service call op een ticket, of een projecttaak toewijzen met start/einde). Rekenwerk in h_capaciteit.py.
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BriefcaseBusiness, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Eye, EyeOff, Plane, RefreshCw, Search, Settings, Sparkles, UserCheck, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
 
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
-const u = (n) => `${Math.round((n || 0) * 10) / 10} u`;
-const dag = (s) => { if (!s) return ''; const [y, m, d] = s.slice(0, 10).split('-'); return `${d}-${m}`; };
+const zet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* geen opslag */ } };
+const u = (n) => { const x = Math.round((n || 0) * 4) / 4; return `${String(x).replace('.', ',')} u`; };
+const dagLang = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+const vandaagIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const nl = (iso) => (iso || '').split('-').reverse().join('-');
 const naarProject = (id) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'projecten', project: id } }));
 
-// Kleur van een cel: groen ruim, oranje vol, rood overboekt; grijs = niet beschikbaar
-export function niveau(w) {
-  if (!w.cap) return w.load ? 'over' : 'weg';
-  if (w.pct > 100) return 'over';
-  if (w.pct >= 85) return 'vol';
-  if (w.pct >= 70) return 'bijna';
+// Cel: vrije uren centraal; kleur naar hoe vol het is
+function stand(x) {
+  if (x.cap <= 0) return x.load > 0.25 ? 'over' : 'weg';
+  if (x.free < -0.25) return 'over';
+  if (x.free < x.cap * 0.15) return 'vol';
+  if (x.free < x.cap * 0.4) return 'bijna';
   return 'ruim';
 }
+const vrijTekst = (x) => (x.cap <= 0 && x.load <= 0.25 ? 'afwezig' : x.free < -0.25 ? `${u(-x.free)} te veel` : x.free < 0.25 ? 'vol' : `${u(x.free)} vrij`);
 
 export default function Capaciteit() {
-  const [weken, setWeken] = useState(() => Number(lees('cap.weken', '6')) || 6);
+  const [weken, setWeken] = useState(() => Number(lees('cap.weken', '4')) || 4);
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
   const [bezig, setBezig] = useState(false);
+  const [alles, setAlles] = useState(false);
+  const [zoekVoor, setZoekVoor] = useState(null);   // vooraf ingevuld vanuit een taak
+  const planRef = useRef(null);
   const laad = async (vers) => {
     setBezig(true);
     try { setD(await api('cap.overzicht', { weeks: weken, fresh: !!vers }, { quiet: true })); setFout(''); } catch (e) { setFout(e.message); }
     setBezig(false);
   };
-  useEffect(() => { laad(false); try { localStorage.setItem('cap.weken', String(weken)); } catch { /* geen opslag */ } }, [weken]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return fout ? <Msg kind="err">{fout}</Msg> : <Loading text="Capaciteit berekenen (projecttaken, ticketwerk en service calls)..." />;
-  const w0 = d.weeks[0] || {};
-  const over = d.people.filter((p) => p.weeks.some((w) => w.cap && w.pct > 100));
-  const onUit = d.unassigned.reduce((s, t) => s + (t.remaining || 0), 0);
+  useEffect(() => { laad(false); zet('cap.weken', String(weken)); }, [weken]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return fout ? <Msg kind="err">{fout}</Msg> : <Loading text="Planning berekenen (tickets, projecttaken, service calls en agenda's)..." />;
+  const mensen = d.people.filter((p) => alles || !p.hidden);
+  const verborgen = d.people.filter((p) => p.hidden);
   const ververs = () => laad(true);
+  const w0 = d.weeks[0] || {};
+  const w1 = d.weeks[1] || {};
+  const echt = d.people.filter((p) => !p.hidden);
+  const twee = (p) => Math.max(0, p.weeks[0].free) + Math.max(0, p.weeks[1]?.free || 0);
+  const ruimst = [...echt].sort((a, b) => twee(b) - twee(a))[0];
+  const krap = echt.filter((p) => p.weeks.slice(0, 2).some((w) => w.free < -2));
+  const inplannen = (voor) => { setZoekVoor({ ...voor, k: Date.now() }); setTimeout(() => planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
   return (
     <div className="cap">
       <div className="cap-kop">
         <div>
-          <h3><Gauge size={18} /> Capaciteit van het team</h3>
-          <p className="sub">Beschikbare uren (contracturen min afwezigheid) tegenover wat er al gepland staat: verwacht ticketwerk (gemiddelde van de laatste {d.historyWeeks} weken), resterende uren van projecttaken, service calls en afspraken in de Outlook-agenda (bezet; 'afwezig' telt als afwezigheid). Klik op een cel voor de opbouw.</p>
+          <h3><CalendarClock size={18} /> Capaciteit en planning</h3>
+          <p className="sub">Per medewerker per dag hoeveel tijd er echt vrij is: contracturen min afwezigheid, min verwacht ticketwerk, projecttaken, service calls en afspraken in de Outlook-agenda. Zoek hieronder wanneer nieuw werk past en plan het direct in.</p>
         </div>
         <div className="cap-knoppen">
           <select value={weken} onChange={(e) => setWeken(Number(e.target.value))} title="Hoe ver vooruit">
-            {[4, 6, 8, 12].map((n) => <option key={n} value={n}>{n} weken</option>)}
+            {[2, 4, 6, 8].map((n) => <option key={n} value={n}>{n} weken vooruit</option>)}
           </select>
           <Btn icon={Plane} onClick={async () => { if (await afwezigheid(d)) ververs(); }}>Afwezigheid</Btn>
           <Btn icon={RefreshCw} onClick={ververs} disabled={bezig}>{bezig ? 'Bezig...' : 'Vernieuwen'}</Btn>
@@ -54,121 +68,299 @@ export default function Capaciteit() {
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
       <KpiRij>
-        <Kpi icon={Gauge} k={w0.pct > 100 ? 'r' : w0.pct >= 85 ? 'o' : 'g'} n={w0.pct != null ? `${w0.pct}%` : '-'} l={`Bezetting ${w0.label || 'deze week'}`} s={`${u(w0.load)} van ${u(w0.cap)}`} />
-        <Kpi icon={CalendarRange} k="b" n={u(Math.max(0, w0.free || 0))} l="Nog vrij deze week" s={d.weeks[1] ? `volgende week ${u(Math.max(0, d.weeks[1].free))}` : ''} />
-        <Kpi icon={UserCheck} k={d.unassigned.length ? 'o' : 'g'} n={d.unassigned.length} l="Taken zonder behandelaar" s={onUit ? `${u(onUit)} werk` : ''} />
-        <Kpi icon={AlertTriangle} k={over.length ? 'r' : 'g'} n={over.length} l="Overboekt in de planning" s={over.length ? over.map((p) => p.name.split(' ')[0]).join(', ') : 'niemand'} />
+        <Kpi icon={CalendarClock} k={w0.free > 8 ? 'g' : 'o'} n={u(w0.free)} l={`Team vrij ${w0.label || 'deze week'}`} s={`van ${u(w0.cap)} beschikbaar`} />
+        <Kpi icon={CalendarClock} k={w1.free > 8 ? 'g' : 'o'} n={u(w1.free)} l={`Team vrij ${w1.label || 'volgende week'}`} s={`van ${u(w1.cap)} beschikbaar`} />
+        <Kpi icon={Sparkles} k="b" n={ruimst ? ruimst.name.split(' ')[0] : '-'} l="Meeste ruimte (2 weken)" s={ruimst ? `${u(twee(ruimst))} vrij` : ''} />
+        <Kpi icon={AlertTriangle} k={krap.length ? 'r' : 'g'} n={krap.length} l="Meer werk dan tijd" s={krap.length ? krap.map((p) => p.name.split(' ')[0]).join(', ') : 'niemand, komende 2 weken'} />
       </KpiRij>
-      {d.signals.length > 0 && (
-        <div className="cap-signalen">
-          {d.signals.map((s, i) => <div key={i} className={`cap-sig ${s.level}`}>{s.text}</div>)}
-        </div>)}
-      <Raster d={d} ververs={ververs} />
-      {d.agendaError && <p className="cap-voet">{d.agendaError}</p>}
-      {d.assumedNorm?.length > 0 && <p className="cap-voet">Geen contracturen bekend voor {d.assumedNorm.join(', ')}: gerekend met 40 uur. Contracturen stel je in onder Instellingen &gt; Contracturen.</p>}
-      <Toewijzen d={d} ververs={ververs} />
+      <div ref={planRef}><Planner key={zoekVoor?.k || 'leeg'} d={d} mensen={echt} voor={zoekVoor} weken={weken} klaar={() => { setZoekVoor({ k: Date.now() }); ververs(); }} /></div>
+      <Raster d={d} mensen={mensen} ververs={ververs} />
+      <div className="cap-voet">
+        {verborgen.length > 0 && <span>{alles ? 'Ook getoond' : 'Niet getoond'}: {verborgen.map((p) => `${p.name} (${p.hidden})`).join(', ')}. <button className="linkknop" onClick={() => setAlles(!alles)}>{alles ? <><EyeOff size={12} /> verbergen</> : <><Eye size={12} /> toch tonen</>}</button></span>}
+        {d.agendaError && <span> {d.agendaError}</span>}
+        {d.assumedNorm?.length > 0 && <span> Geen contracturen bekend voor {d.assumedNorm.join(', ')} (gerekend met 40 uur; Instellingen &gt; Contracturen).</span>}
+      </div>
+      {d.signals.length > 0 && <div className="cap-signalen">{d.signals.map((s, i) => <div key={i} className={`cap-sig ${s.level}`}>{s.text}</div>)}</div>}
+      <Toewijzen d={d} inplannen={inplannen} />
       <TeRegelen d={d} ververs={ververs} />
-      <p className="cap-voet">Stand Autotask van {d.at} (wordt 10 minuten hergebruikt; Vernieuwen haalt alles opnieuw op).</p>
+      <p className="cap-voet">Stand van {d.at}; Autotask en agenda's worden 10 minuten hergebruikt (Vernieuwen haalt alles opnieuw op).</p>
     </div>);
 }
 
-// ---------------------------------------------------------------- weekraster (heatmap)
-function Raster({ d, ververs }) {
+// ---------------------------------------------------------------- Wanneer past het?
+function Planner({ d, mensen, voor, weken, klaar }) {
+  const [f, setF] = useState(() => ({
+    wat: voor?.title || '', uren: voor?.hours ? String(voor.hours) : '', mode: voor?.mode || 'werk', wie: [],
+    van: voor?.from && voor.from > vandaagIso() ? voor.from : '', tot: voor?.until || '' }));
+  const [res, setRes] = useState(null);
+  const [zoekt, setZoekt] = useState(false);
+  const ver = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const getal = Number(String(f.uren).replace(',', '.'));
+  const zoek = async () => {
+    setZoekt(true);
+    try { setRes(await api('cap.zoek', { hours: getal, mode: f.mode, people: f.wie, from: f.van, until: f.tot, weeks: weken }, { quiet: true })); } catch (e) { toast(e.message, 'e'); }
+    setZoekt(false);
+  };
+  useEffect(() => { if (voor?.hours) zoek(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const wissel = (id) => setF((x) => ({ ...x, wie: x.wie.includes(id) ? x.wie.filter((y) => y !== id) : [...x.wie, id] }));
+  return (
+    <section className="cap-plan">
+      <h3><Search size={17} /> Wanneer past het?</h3>
+      {voor?.taskId && <div className="cap-voor"><BriefcaseBusiness size={14} /> Projecttaak <b>{voor.title}</b> ({voor.project}{voor.company ? `, ${voor.company}` : ''}){voor.until ? `, uiterlijk ${nl(voor.until)}` : ''}</div>}
+      <div className="cap-plan-form">
+        <label className="breed">Wat moet er gebeuren<input value={f.wat} onChange={ver('wat')} placeholder="Bijv. laptops uitrollen bij klant X" /></label>
+        <label>Hoeveel uur<input type="number" min="0.25" step="0.25" value={f.uren} onChange={ver('uren')} placeholder="bijv. 6" onKeyDown={(e) => e.key === 'Enter' && getal > 0 && zoek()} /></label>
+        <label>Soort werk
+          <select value={f.mode} onChange={ver('mode')}>
+            <option value="werk">Verdeeld over dagen (projectwerk)</option>
+            <option value="blok">In één keer (afspraak / op locatie)</option>
+          </select></label>
+        <label>Vanaf<input type="date" value={f.van} min={vandaagIso()} onChange={ver('van')} /></label>
+        <label>Uiterlijk klaar<input type="date" value={f.tot} min={f.van || vandaagIso()} onChange={ver('tot')} /></label>
+      </div>
+      <div className="cap-wie">
+        <span>Wie:</span>
+        <button type="button" className={`cap-chip${!f.wie.length ? ' on' : ''}`} onClick={() => setF((x) => ({ ...x, wie: [] }))}><Users size={12} /> Iedereen</button>
+        {mensen.map((p) => <button key={p.id} type="button" className={`cap-chip${f.wie.includes(p.id) ? ' on' : ''}`} onClick={() => wissel(p.id)}>{p.name}</button>)}
+        <span className="cap-zoekknop"><Btn v="p" icon={Search} onClick={zoek} disabled={!(getal > 0) || zoekt}>{zoekt ? 'Zoeken...' : 'Zoek ruimte'}</Btn></span>
+      </div>
+      {res && <Uitkomst res={res} f={f} voor={voor} d={d} klaar={klaar} />}
+    </section>);
+}
+
+function Uitkomst({ res, f, voor, d, klaar }) {
+  const opties = res.options || [];
+  if (!opties.length) return <Msg kind="info">Niemand gevonden. Kies andere mensen of een latere periode.</Msg>;
+  const eerste = opties.find((o) => o.fits);
+  return (
+    <div className="cap-uitkomst">
+      {eerste
+        ? <div className="cap-advies"><Sparkles size={15} /> Snelst klaar: <b>{eerste.name}</b>, {res.mode === 'blok' ? <>op {dagLang(eerste.slots[0].date)} van {eerste.slots[0].from} tot {eerste.slots[0].to}</> : <>van {dagLang(eerste.start)} t/m {dagLang(eerste.end)}</>}.</div>
+        : <Msg kind="warn">Het past bij niemand {f.tot ? 'voor de gekozen einddatum' : `binnen de planning (t/m ${nl(res.lastDay)})`}. Hieronder hoe ver iedereen komt; kies een latere einddatum of meer weken vooruit.</Msg>}
+      <div className="cap-opties">
+        {opties.slice(0, 8).map((o) => (
+          <div key={o.id} className={`cap-optie${o.fits ? '' : ' nee'}`}>
+            <div className="cap-optie-kop">
+              <b>{o.name}</b>
+              {voor?.inProject?.includes(o.id) && <Chip k="b">werkt al aan dit project</Chip>}
+              <span className="cap-optie-wanneer">
+                {res.mode === 'blok' ? (o.slots?.length ? `eerst ${o.slots[0].label} ${o.slots[0].from}-${o.slots[0].to}` : '')
+                  : o.end ? `${o.parts[0].label} t/m ${o.parts[o.parts.length - 1].label}` : `nog ${u(o.short)} tekort`}
+              </span>
+              {!o.fits && f.tot && o.end && <Chip k="o">na de einddatum</Chip>}
+            </div>
+            <div className="cap-delen">
+              {res.mode === 'blok'
+                ? o.slots.map((s) => <Btn key={s.date} s onClick={() => plannen(o, { blocks: [{ date: s.date, from: s.from, to: s.to }], start: s.date, end: s.date }, f, voor, klaar)}>{s.label} {s.from}-{s.to}</Btn>)
+                : (o.parts || []).map((p) => <span key={p.date} className="cap-deel" title={p.blocks.map((b) => b.join('-')).join(', ')}><b>{p.label}</b> {u(p.hours)}</span>)}
+            </div>
+            {res.mode !== 'blok' && o.end && <Btn s v={o === eerste ? 'p' : ''} icon={CalendarPlus} onClick={() => plannen(o, { blocks: o.parts.flatMap((p) => p.blocks.map(([a, b]) => ({ date: p.date, from: a, to: b }))), start: o.start, end: o.end }, f, voor, klaar)}>Inplannen</Btn>}
+          </div>))}
+      </div>
+      <p className="cap-voet">{res.mode === 'blok' ? 'Klik op een moment om het in te plannen.' : 'Per dag staat hoeveel uur er past; de tijden (in de vrije stukken van de agenda) zie je als je de muis erop houdt.'}{d.agendaError ? ' Let op: zonder agenda\'s weet de app niet welke tijden bezet zijn.' : ''}</p>
+    </div>);
+}
+
+// Inplannen: projecttaak toewijzen (met start/einde), service call op een ticket, of tijd vastzetten in de Outlook-agenda
+async function plannen(o, plan, f, voor, klaar) {
+  const r = await openModal((close) => <PlanVenster o={o} plan={plan} f={f} voor={voor} close={close} />, { wide: true });
+  if (r) klaar();
+}
+
+function PlanVenster({ o, plan, f, voor, close }) {
+  const blok = plan.blocks.length === 1 && f.mode === 'blok';
+  const [soort, setSoort] = useState(voor?.taskId ? 'taak' : blok ? 'call' : 'agenda');
+  const [wat, setWat] = useState(f.wat || voor?.title || '');
+  const [q, setQ] = useState('');
+  const [tickets, setTickets] = useState(null);
+  const [ticket, setTicket] = useState(null);
+  const [agenda, setAgenda] = useState(true);
+  const tm = useRef(null);
+  useEffect(() => {
+    clearTimeout(tm.current);
+    if (soort !== 'call' || q.trim().length < 3) { setTickets(null); return undefined; }
+    tm.current = setTimeout(() => api('sd.zoek', { q: q.trim() }, { quiet: true }).then((r) => setTickets(r.tickets || [])).catch(() => setTickets([])), 350);
+    return () => clearTimeout(tm.current);
+  }, [q, soort]);
+  const uren = plan.blocks.reduce((s, b) => { const [ah, am] = b.from.split(':').map(Number); const [bh, bm] = b.to.split(':').map(Number); return s + (bh + bm / 60) - (ah + am / 60); }, 0);
+  const doen = async () => {
+    if (soort === 'taak') {
+      const ok = await act('pr.taak', { projectId: voor.projectId, id: voor.taskId, assignedId: o.id, start: plan.start, end: plan.end }, { msg: 'Toewijzen en inplannen...' });
+      if (!ok) return;
+      if (agenda && plan.blocks.length) await act('cap.reserveer', { resourceId: o.id, subject: `${voor.title} (${voor.project})`, blocks: plan.blocks }, { msg: 'In de agenda zetten...' });
+      toast(`${voor.title}: ${o.name}, ${nl(plan.start)} t/m ${nl(plan.end)}.`, 'g');
+      close(true);
+    } else if (soort === 'call') {
+      if (!ticket) { toast('Kies het ticket.', 'e'); return; }
+      const b = plan.blocks[0];
+      const r = await act('sc.nieuw', { ticketId: ticket.id, who: String(o.id), start: `${b.date}T${b.from}`, end: `${b.date}T${b.to}`, description: wat || ticket.title }, { msg: 'Service call inplannen...' });
+      if (!r) return;
+      toast(`Service call ingepland voor ${o.name}${r.calendar ? ' (ook in de agenda)' : ''}.${r.calendarError ? ` Agenda: ${r.calendarError}` : ''}`, r.calendarError ? 'w' : 'g');
+      close(true);
+    } else {
+      if (!wat.trim()) { toast('Beschrijf waarvoor de tijd is.', 'e'); return; }
+      const r = await act('cap.reserveer', { resourceId: o.id, subject: wat.trim(), blocks: plan.blocks }, { msg: 'In de agenda zetten...' });
+      if (!r) return;
+      toast(`${r.blocks} blok(ken) in de agenda van ${o.name} gezet.`, 'g');
+      close(true);
+    }
+  };
+  return (
+    <div className="cap-detail">
+      <h3><CalendarPlus size={17} /> Inplannen bij {o.name}</h3>
+      <div className="cap-blokken">{plan.blocks.map((b, i) => <span key={i} className="cap-deel"><b>{dagLang(b.date)}</b> {b.from}-{b.to}</span>)}</div>
+      <p className="sub">Samen {u(uren)}.</p>
+      <div className="tv-filter" style={{ margin: '10px 0' }}>
+        {voor?.taskId && <button className={soort === 'taak' ? 'on' : ''} onClick={() => setSoort('taak')}>Projecttaak toewijzen</button>}
+        {blok && <button className={soort === 'call' ? 'on' : ''} onClick={() => setSoort('call')}>Service call op een ticket</button>}
+        <button className={soort === 'agenda' ? 'on' : ''} onClick={() => setSoort('agenda')}>Alleen in de Outlook-agenda</button>
+      </div>
+      {soort === 'taak' && (
+        <>
+          <p className="sub">De taak gaat op naam van {o.name}, met start {nl(plan.start)} en einde {nl(plan.end)} in Autotask.</p>
+          <label className="cap-vink"><input type="checkbox" checked={agenda} onChange={(e) => setAgenda(e.target.checked)} /> Tijden ook vastzetten in de Outlook-agenda van {o.name}</label>
+        </>)}
+      {soort === 'call' && (
+        <div className="cap-form">
+          <label>Ticket (nummer of onderwerp)<input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setTicket(null); }} placeholder="Bijv. T20261204.0012" /></label>
+          <label>Wat gaat er gebeuren<input value={wat} onChange={(e) => setWat(e.target.value)} /></label>
+          {tickets && !ticket && (
+            <div className="list cap-tickets">
+              {tickets.slice(0, 8).map((t) => <div key={t.id} className="li" onClick={() => setTicket(t)}><span className="m"><b>{t.number} {t.title}</b><small>{t.company}</small></span></div>)}
+              {!tickets.length && <div className="li empty">Geen ticket gevonden.</div>}
+            </div>)}
+          {ticket && <div className="cap-voor">Ticket <b>{ticket.number}</b> {ticket.title} <button className="linkknop" onClick={() => setTicket(null)}>ander ticket</button></div>}
+          <p className="sub">Komt in Autotask als service call (ticket op Gepland) en in de Outlook-agenda van {o.name}.</p>
+        </div>)}
+      {soort === 'agenda' && (
+        <div className="cap-form">
+          <label>Waarvoor<input autoFocus value={wat} onChange={(e) => setWat(e.target.value)} placeholder="Onderwerp in de agenda" /></label>
+          <p className="sub">De tijden komen als 'bezet' in de agenda van {o.name} en tellen daarna mee in de planning.</p>
+        </div>)}
+      <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={CalendarPlus} onClick={doen}>Inplannen</Btn></div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- overzicht per dag of week
+function Raster({ d, mensen, ververs }) {
+  const [soort, setSoort] = useState(() => lees('cap.raster', 'dag'));
+  const [start, setStart] = useState(0);
+  const kies = (s) => { setSoort(s); zet('cap.raster', s); setStart(0); };
+  const PER = 10;
+  const dagen = d.days.slice(start, start + PER);
   return (
     <div className="cap-raster-wrap">
-      <table className="cap-raster">
-        <thead>
-          <tr>
-            <th className="cap-naam">Medewerker</th>
-            {d.weeks.map((w) => <th key={w.monday}><b>{w.label}</b><small>{w.range}</small></th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {d.people.map((p) => (
-            <tr key={p.id} className={p.id === d.me ? 'ik' : ''}>
-              <th className="cap-naam">
-                <button type="button" className="cap-persoon" onClick={async () => { if (await instellingen(p, d)) ververs(); }} title={d.canManage ? 'Instellingen voor deze medewerker' : 'Details'}>
-                  <b>{p.name}{p.id === d.me ? ' (jij)' : ''}</b>
-                  <small>{p.norm} u/week · {p.openTickets} open tickets · tickets ~{p.ticketFixed != null && p.ticketFixed !== '' ? `${p.ticketFixed} (vast)` : p.ticketAvg} u/wk</small>
-                </button>
-              </th>
-              {p.weeks.map((w, i) => (
-                <td key={i}>
-                  <button type="button" className={`cap-cel ${niveau(w)}`} onClick={async () => { if (await celDetail(p, w, d.weeks[i], d)) ververs(); }}>
-                    {w.cap || w.load ? (
-                      <>
-                        <span className="cap-pct">{w.cap ? `${w.pct}%` : 'weg'}</span>
-                        <span className="cap-balk"><i className="t" style={{ width: `${Math.min(100, (w.tickets / (w.cap || w.load || 1)) * 100)}%` }} /><i className="p" style={{ width: `${Math.min(100, (w.projects / (w.cap || w.load || 1)) * 100)}%` }} /><i className="c" style={{ width: `${Math.min(100, (w.calls / (w.cap || w.load || 1)) * 100)}%` }} /><i className="a" style={{ width: `${Math.min(100, (w.agenda / (w.cap || w.load || 1)) * 100)}%` }} /></span>
-                        <small>{w.free >= 0 ? `${u(w.free)} vrij` : `${u(-w.free)} te veel`}</small>
-                      </>) : <span className="cap-pct mu">weg</span>}
-                    {w.absent > 0 && w.cap > 0 && <CalendarOff size={12} className="cap-afw" />}
+      <div className="cap-raster-kop">
+        <div className="tv-filter"><button className={soort === 'dag' ? 'on' : ''} onClick={() => kies('dag')}>Per dag</button><button className={soort === 'week' ? 'on' : ''} onClick={() => kies('week')}>Per week</button></div>
+        {soort === 'dag' && (
+          <span className="cap-blader">
+            <Btn s icon={ChevronLeft} disabled={!start} onClick={() => setStart(Math.max(0, start - PER))} />
+            <span>{dagen[0]?.label} t/m {dagen[dagen.length - 1]?.label}</span>
+            <Btn s icon={ChevronRight} disabled={start + PER >= d.days.length} onClick={() => setStart(start + PER)} />
+          </span>)}
+        <span className="cap-legenda">
+          <span><i className="ruim" /> ruim</span><span><i className="bijna" /> beperkt</span><span><i className="vol" /> bijna vol</span><span><i className="over" /> te veel</span>
+          <span className="sep" /><span><i className="bt" /> tickets</span><span><i className="bp" /> projecten</span><span><i className="bc" /> service calls</span><span><i className="ba" /> agenda</span>
+        </span>
+      </div>
+      <div className="cap-scroll">
+        <table className="cap-raster">
+          <thead>
+            <tr>
+              <th className="cap-naam">Medewerker</th>
+              {soort === 'dag'
+                ? dagen.map((x, i) => <th key={x.date} className={i && x.label.startsWith('ma') ? 'nwk' : ''}><b>{x.label.split(' ')[0]}</b><small>{x.label.split(' ')[1]}</small></th>)
+                : d.weeks.map((w) => <th key={w.monday}><b>{w.label}</b><small>{w.range}</small></th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {mensen.map((p) => (
+              <tr key={p.id} className={`${p.id === d.me ? 'ik' : ''}${p.hidden ? ' verborgen' : ''}`}>
+                <th className="cap-naam">
+                  <button type="button" className="cap-persoon" onClick={async () => { if (await instellingen(p, d)) ververs(); }} title={d.canManage ? 'Instellingen voor deze medewerker' : ''}>
+                    <b>{p.name}{p.id === d.me ? ' (jij)' : ''}</b>
+                    <small>{p.norm} u/wk · tickets ~{String(p.ticketWeek).replace('.', ',')} u/wk{p.ticketFixed != null && p.ticketFixed !== '' ? ' (vast)' : ''} · {p.openTickets} open</small>
                   </button>
-                </td>))}
-            </tr>))}
-        </tbody>
-        <tfoot>
-          <tr>
-            <th className="cap-naam"><b><Users size={14} /> Team</b><small>niet toegewezen werk eronder</small></th>
-            {d.weeks.map((w) => (
-              <td key={w.monday}>
-                <div className={`cap-cel team ${niveau(w)}`}>
-                  <span className="cap-pct">{w.pct != null ? `${w.pct}%` : '-'}</span>
-                  <small>{u(w.load)} / {u(w.cap)}</small>
-                  {w.unassigned > 0 && <small className="cap-open">+{u(w.unassigned)} open</small>}
-                </div>
-              </td>))}
-          </tr>
-        </tfoot>
-      </table>
-      <div className="cap-legenda">
-        <span><i className="ruim" /> minder dan 70%</span><span><i className="bijna" /> 70-85%</span><span><i className="vol" /> 85-100%</span><span><i className="over" /> overboekt</span>
-        <span className="sep" /><span><i className="bt" /> ticketwerk</span><span><i className="bp" /> projecttaken</span><span><i className="bc" /> service calls</span><span><i className="ba" /> Outlook-agenda</span>
+                </th>
+                {(soort === 'dag' ? p.days.slice(start, start + PER) : p.weeks).map((x, i) => (
+                  <td key={i} className={soort === 'dag' && i && x.label.startsWith('ma') ? 'nwk' : ''}>
+                    <Cel x={x} onClick={async () => { if (await detail(p, x, soort === 'dag' ? null : d.weeks[i], d)) ververs(); }} />
+                  </td>))}
+              </tr>))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th className="cap-naam"><b><Users size={14} /> Team vrij</b></th>
+              {(soort === 'dag' ? dagen : d.weeks).map((x) => <td key={x.date || x.monday}><div className="cap-team">{u(x.free)}</div></td>)}
+            </tr>
+          </tfoot>
+        </table>
       </div>
     </div>);
 }
 
-// ---------------------------------------------------------------- opbouw van een cel
-function celDetail(p, w, wk, d) {
+function Cel({ x, onClick }) {
+  const basis = Math.max(x.cap, x.load, 0.01);
+  const pct = (n) => `${Math.min(100, (n / basis) * 100)}%`;
+  return (
+    <button type="button" className={`cap-cel ${stand(x)}`} onClick={onClick}>
+      <span className="cap-vrij">{vrijTekst(x)}</span>
+      {x.cap > 0 && <span className="cap-balk"><i className="t" style={{ width: pct(x.tickets) }} /><i className="p" style={{ width: pct(x.projects) }} /><i className="c" style={{ width: pct(x.calls) }} /><i className="a" style={{ width: pct(x.agenda) }} /></span>}
+      {x.cap > 0 && <small>{u(x.load)} van {u(x.cap)}</small>}
+    </button>);
+}
+
+// ---------------------------------------------------------------- opbouw van een dag of week
+const tijd = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+function plusDagen(iso, n) { const x = new Date(`${iso}T12:00:00`); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; }
+
+function detail(p, x, week, d) {
+  const dagen = week ? p.days.filter((y) => y.date >= week.monday && y.date <= plusDagen(week.monday, 4)) : [x];
   return openModal((close) => (
     <div className="cap-detail">
-      <h3>{p.name} · {wk.label} <small>{wk.range}</small></h3>
+      <h3>{p.name} · {week ? `${week.label} (${week.range})` : dagLang(x.date)}</h3>
       <div className="cap-som">
-        <div><b>{u(w.cap)}</b><small>beschikbaar{w.absent ? ` (${u(w.absent)} afwezig)` : ''}</small></div>
-        <div><b>{u(w.load)}</b><small>gepland</small></div>
-        <div className={w.free < 0 ? 'r' : 'g'}><b>{w.free < 0 ? `-${u(-w.free)}` : u(w.free)}</b><small>{w.free < 0 ? 'te veel' : 'vrij'}</small></div>
+        <div><b>{u(x.cap)}</b><small>beschikbaar{x.absent ? ` (${u(x.absent)} afwezig)` : ''}</small></div>
+        <div><b>{u(x.load)}</b><small>al gepland</small></div>
+        <div className={x.free < 0 ? 'r' : 'g'}><b>{x.free < 0 ? `-${u(-x.free)}` : u(x.free)}</b><small>{x.free < 0 ? 'te veel' : 'vrij'}</small></div>
       </div>
-      <h4>Ticketwerk <span>{u(w.tickets)}</span></h4>
-      <p className="sub">{p.ticketFixed != null && p.ticketFixed !== '' ? `Vast ingesteld op ${p.ticketFixed} uur per week` : `Gemiddeld ${p.ticketAvg} uur per week geboekt op tickets in de laatste ${d.historyWeeks} weken`}, naar rato van de beschikbare dagen.</p>
-      <h4>Projecttaken <span>{u(w.projects)}</span></h4>
-      {w.tasks.length ? (
-        <ul className="cap-lijst">
-          {w.tasks.map((t) => (
-            <li key={t.id}>
-              <button type="button" className="linkknop" onClick={() => { close(); naarProject(t.projectId); }}>{t.title}</button>
-              <small>{t.project}{t.company ? ` · ${t.company}` : ''}</small>
-              {t.late && <Chip k="r">te laat</Chip>}
-              <b>{u(t.hours)}</b>
-            </li>))}
-        </ul>) : <p className="sub">Geen projecttaken in deze week.</p>}
-      <h4>Service calls <span>{u(w.calls)}</span></h4>
-      {w.callList.length ? <ul className="cap-lijst">{w.callList.map((c) => <li key={c.id}><span>{c.when}</span><small>{c.text}</small><b>{u(c.hours)}</b></li>)}</ul> : <p className="sub">Geen service calls.</p>}
-      <h4>Outlook-agenda <span>{u(w.agenda)}</span></h4>
-      {w.agendaList.length ? (
-        <ul className="cap-lijst">
-          {w.agendaList.map((a, i) => <li key={i}><span>{a.when}</span><small>{a.text}</small>{a.oof ? <Chip k="o">afwezig</Chip> : null}<b>{a.allDay ? 'hele dag' : u(a.hours)}</b></li>)}
-        </ul>) : <p className="sub">{d.agendaError ? 'Agenda niet beschikbaar.' : 'Geen afspraken (bezet of afwezig) binnen werktijd.'}</p>}
-      {w.absentList.length > 0 && (
-        <>
-          <h4>Afwezig</h4>
-          <ul className="cap-lijst">
-            {w.absentList.map((a) => (
-              <li key={a.id}><span>{dag(a.from)}{a.to !== a.from ? ` t/m ${dag(a.to)}` : ''}</span><small>{a.reason}</small>
-                {(d.canManage || p.id === d.me) && <Btn s onClick={async () => { if (await act('cap.afwezig.weg', { resourceId: p.id, id: a.id }, { msg: 'Weghalen...' })) { toast('Afwezigheid weggehaald', 'g'); close(true); } }}>Weghalen</Btn>}
-              </li>))}
-          </ul>
-        </>)}
+      <table className="cap-opbouw">
+        <tbody>
+          <tr><td><i className="bt" /> Ticketwerk (verwacht)</td><td>{u(x.tickets)}</td><td className="mu">{p.ticketFixed != null && p.ticketFixed !== '' ? `vast ${p.ticketFixed} u per week` : `gebruikelijk ${String(p.ticketWeek).replace('.', ',')} u per week (laatste ${d.historyWeeks} weken)${p.ticketCapped ? ', begrensd op 80% van de contracturen' : ''}`}</td></tr>
+          <tr><td><i className="bp" /> Projecttaken</td><td>{u(x.projects)}</td><td className="mu">restant gelijk verdeeld tot de einddatum</td></tr>
+          <tr><td><i className="bc" /> Service calls</td><td>{u(x.calls)}</td><td /></tr>
+          <tr><td><i className="ba" /> Outlook-agenda</td><td>{u(x.agenda)}</td><td className="mu">afspraken op 'bezet', binnen 08-17</td></tr>
+        </tbody>
+      </table>
+      {dagen.map((y) => {
+        const taken = y.tasks || [];
+        const items = y.items || [];
+        if (!taken.length && !items.length) return week ? null : <p key={y.date} className="sub">Geen afspraken of projecttaken op deze dag.</p>;
+        return (
+          <div key={y.date} className="cap-dag">
+            {week && <h4>{dagLang(y.date)} <span>{vrijTekst(y)}</span></h4>}
+            <ul className="cap-lijst">
+              {items.map((a, i) => (
+                <li key={`i${i}`}>
+                  <span className={`cap-soort ${a.kind}`}>{a.kind === 'call' ? 'service call' : a.kind === 'agenda' ? 'agenda' : 'afwezig'}</span>
+                  <span>{a.time || (a.from ? `${nl(a.from)} t/m ${nl(a.to)}` : '')}</span>
+                  <small>{a.text}</small>
+                  {a.kind === 'absent' && (d.canManage || p.id === d.me) && <Btn s onClick={async () => { if (await act('cap.afwezig.weg', { resourceId: p.id, id: a.id }, { msg: 'Weghalen...' })) { toast('Afwezigheid weggehaald', 'g'); close(true); } }}>Weghalen</Btn>}
+                </li>))}
+              {taken.map((t) => (
+                <li key={`t${t.id}`}>
+                  <span className="cap-soort taak">project</span>
+                  <button type="button" className="linkknop" onClick={() => { close(); naarProject(t.projectId); }}>{t.title}</button>
+                  <small>{t.project}{t.company ? ` · ${t.company}` : ''}</small>
+                  {t.late && <Chip k="r">te laat</Chip>}
+                  <b>{u(t.hours)}</b>
+                </li>))}
+            </ul>
+          </div>);
+      })}
+      {!week && x.gaps?.length > 0 && <p className="sub">Vrij in de agenda: {x.gaps.map(([a, b]) => `${tijd(a)}-${tijd(b)}`).join(', ')}</p>}
       <div className="foot">
-        {(d.canManage || p.id === d.me) && <Btn icon={Plane} onClick={async () => { if (await afwezigheid(d, p.id, wk.monday)) close(true); }}>Afwezigheid invullen</Btn>}
+        {(d.canManage || p.id === d.me) && <Btn icon={Plane} onClick={async () => { if (await afwezigheid(d, p.id, x.date || week?.monday)) close(true); }}>Afwezigheid invullen</Btn>}
         <Btn v="p" onClick={() => close()}>Sluiten</Btn>
       </div>
     </div>), { wide: true });
@@ -177,101 +369,79 @@ function celDetail(p, w, wk, d) {
 // ---------------------------------------------------------------- afwezigheid
 function afwezigheid(d, rid, vanaf) {
   const ik = d.people.find((p) => p.id === d.me);
-  const keuze = d.canManage ? d.people : ik ? [ik] : [];
-  if (!keuze.length) { toast('Je staat zelf niet in de planning (geen Autotask-medewerker gevonden).', 'r'); return Promise.resolve(false); }
+  const keuze = d.canManage ? d.people.filter((p) => !p.hidden) : ik ? [ik] : [];
+  if (!keuze.length) { toast('Je staat zelf niet in de planning (geen Autotask-medewerker gevonden).', 'e'); return Promise.resolve(false); }
   return openModal((close) => <AfwezigVenster keuze={keuze} rid={rid || ik?.id || keuze[0].id} vanaf={vanaf} close={close} />);
 }
 
 function AfwezigVenster({ keuze, rid, vanaf, close }) {
-  const vandaag = new Date().toISOString().slice(0, 10);
+  const vandaag = vandaagIso();
   const [f, setF] = useState({ resourceId: rid, from: vanaf && vanaf > vandaag ? vanaf : vandaag, to: '', reason: 'Vakantie', hours: '' });
-  const zet = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const opslaan = async () => {
-    const r = await act('cap.afwezig.set', { ...f, to: f.to || f.from }, { msg: 'Opslaan...' });
-    if (r) { toast('Afwezigheid vastgelegd', 'g'); close(true); }
-  };
+  const ver = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const opslaan = async () => { if (await act('cap.afwezig.set', { ...f, to: f.to || f.from }, { msg: 'Opslaan...' })) { toast('Afwezigheid vastgelegd', 'g'); close(true); } };
   return (
     <div className="cap-detail">
       <h3><Plane size={17} /> Afwezigheid invullen</h3>
-      <p className="sub">Vakantie, cursus, ziekte of een vrije middag. Telt direct mee in de planning van iedereen.</p>
+      <p className="sub">Vakantie, cursus, ziekte of een vrije middag. Staat het al in Outlook als 'afwezig', dan telt dat vanzelf mee.</p>
       <div className="cap-form">
-        <label>Medewerker<select value={f.resourceId} onChange={zet('resourceId')}>{keuze.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label>Reden<select value={f.reason} onChange={zet('reason')}>{['Vakantie', 'Vrij', 'Cursus', 'Ziek', 'Bijzonder verlof', 'Anders'].map((x) => <option key={x}>{x}</option>)}</select></label>
-        <label>Van<input type="date" value={f.from} onChange={zet('from')} /></label>
-        <label>Tot en met<input type="date" value={f.to} min={f.from} onChange={zet('to')} placeholder="zelfde dag" /></label>
-        <label>Uren per dag<input type="number" min="0.5" max="12" step="0.5" value={f.hours} onChange={zet('hours')} placeholder="hele dag" /></label>
+        <label>Medewerker<select value={f.resourceId} onChange={ver('resourceId')}>{keuze.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label>Reden<select value={f.reason} onChange={ver('reason')}>{['Vakantie', 'Vrij', 'Cursus', 'Ziek', 'Bijzonder verlof', 'Anders'].map((x) => <option key={x}>{x}</option>)}</select></label>
+        <label>Van<input type="date" value={f.from} onChange={ver('from')} /></label>
+        <label>Tot en met<input type="date" value={f.to} min={f.from} onChange={ver('to')} /></label>
+        <label>Uren per dag<input type="number" min="0.5" max="12" step="0.5" value={f.hours} onChange={ver('hours')} placeholder="hele dag" /></label>
       </div>
-      <div className="foot">
-        <Btn onClick={() => close()}>Annuleren</Btn>
-        <Btn v="p" onClick={opslaan} disabled={!f.from}>Opslaan</Btn>
-      </div>
+      <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" onClick={opslaan} disabled={!f.from}>Opslaan</Btn></div>
     </div>);
 }
 
 // ---------------------------------------------------------------- instellingen per medewerker (directie)
 function instellingen(p, d) {
   if (!d.canManage) return Promise.resolve(false);
-  return openModal((close) => <InstelVenster p={p} close={close} />);
+  return openModal((close) => <InstelVenster p={p} d={d} close={close} />);
 }
 
-function InstelVenster({ p, close }) {
+function InstelVenster({ p, d, close }) {
   const [uren, setUren] = useState(p.ticketFixed ?? '');
-  const opslaan = async (extra) => {
-    if (await act('cap.instelling.set', { resourceId: p.id, ticketHours: uren === '' ? null : uren, ...extra }, { msg: 'Opslaan...' })) { toast('Opgeslagen', 'g'); close(true); }
-  };
+  const opslaan = async (extra) => { if (await act('cap.instelling.set', { resourceId: p.id, ticketHours: uren === '' ? null : uren, ...extra }, { msg: 'Opslaan...' })) { toast('Opgeslagen', 'g'); close(true); } };
   return (
     <div className="cap-detail">
       <h3><Settings size={17} /> {p.name}</h3>
-      <p className="sub">Contracturen: {p.norm} uur per week{p.normKnown ? '' : ' (aangenomen)'}. Ticketwerk de laatste weken: gemiddeld {p.ticketAvg} uur per week.</p>
+      <p className="sub">Contracturen: {p.norm} uur per week{p.normKnown ? '' : ' (aangenomen)'}. Ticketuren per week, laatste {d.historyWeeks} weken (nieuwste eerst): {(p.ticketHistory || []).map((x) => String(x).replace('.', ',')).join(' · ') || 'geen'}.</p>
       <div className="cap-form">
-        <label>Vast ticketwerk per week (uren)<input type="number" min="0" max="60" step="1" value={uren} onChange={(e) => setUren(e.target.value)} placeholder={`leeg = gemiddelde (${p.ticketAvg})`} /></label>
+        <label>Vast ticketwerk per week (uren)<input type="number" min="0" max="60" step="1" value={uren} onChange={(e) => setUren(e.target.value)} placeholder={`leeg = gebruikelijk (${p.ticketWeek})`} /></label>
       </div>
-      <p className="sub">Handig voor wie bijvoorbeeld vast de L1-queue doet: zet dan de uren die daarvoor gereserveerd moeten blijven.</p>
+      <p className="sub">Bijvoorbeeld voor wie vast de L1-queue doet: zet de uren die daarvoor vrij moeten blijven.</p>
       <div className="foot">
-        <Btn onClick={() => opslaan({ exclude: true })}>Niet in de planning tonen</Btn>
+        <Btn onClick={() => opslaan({ exclude: true })}>Niet in de planning</Btn>
         <Btn onClick={() => close()}>Annuleren</Btn>
         <Btn v="p" onClick={() => opslaan({})}>Opslaan</Btn>
       </div>
     </div>);
 }
 
-// ---------------------------------------------------------------- taken zonder behandelaar: voorstel en toewijzen
-function Toewijzen({ d, ververs }) {
-  const [bezig, setBezig] = useState(0);
+// ---------------------------------------------------------------- taken zonder behandelaar
+function Toewijzen({ d, inplannen }) {
   if (!d.unassigned.length) return null;
-  const wijs = async (t, rid, naam) => {
-    setBezig(t.id);
-    const ok = await act('pr.taak', { projectId: t.projectId, id: t.id, assignedId: rid }, { msg: 'Toewijzen...' });
-    setBezig(0);
-    if (ok) { toast(`${t.title} toegewezen aan ${naam}`, 'g'); ververs(); }
-  };
   return (
     <section className="cap-blok">
-      <h3><UserCheck size={17} /> Taken zonder behandelaar <Chip>{d.unassigned.length}</Chip></h3>
-      <p className="sub">Voorstel: wie in de weken van de taak de meeste vrije uren heeft. Wie al aan hetzelfde project werkt, krijgt voorrang.</p>
+      <h3><UserCheck size={17} /> Projecttaken zonder behandelaar <Chip>{d.unassigned.length}</Chip></h3>
+      <p className="sub">Klik op Inplannen: de app zoekt wie het voor de einddatum kan doen (wie al aan het project werkt staat erbij) en zet het in Autotask en de agenda.</p>
       <div className="cap-taken">
         {d.unassigned.map((t) => (
           <div key={t.id} className="cap-taak">
             <div className="cap-taak-tx">
               <button type="button" className="linkknop" onClick={() => naarProject(t.projectId)}><b>{t.title}</b></button>
-              <small><BriefcaseBusiness size={12} /> {t.project}{t.company ? ` · ${t.company}` : ''} · {dag(t.from)} t/m {dag(t.to)}{t.noEnd ? ' (geen einddatum)' : ''} · {t.remaining != null ? `${u(t.remaining)} te doen` : 'geen schatting'}</small>
+              <small><BriefcaseBusiness size={12} /> {t.project}{t.company ? ` · ${t.company}` : ''}{t.endDate ? ` · einde ${nl(t.endDate)}` : ' · geen einddatum'}{t.late ? ' (te laat)' : ''} · {t.remaining != null ? `${u(t.remaining)} werk` : 'geen schatting'}</small>
             </div>
-            <div className="cap-voorstel">
-              {(t.suggest || []).map((s, i) => (
-                <Btn key={s.id} s v={i === 0 ? 'p' : ''} disabled={bezig === t.id} onClick={() => wijs(t, s.id, s.name)} title={s.inProject ? 'Werkt al aan dit project' : ''}>
-                  {s.name} <small>({u(s.free)} vrij{s.inProject ? ', in project' : ''})</small>
-                </Btn>))}
-              <select value="" disabled={bezig === t.id} onChange={(e) => { const p = d.people.find((x) => String(x.id) === e.target.value); if (p) wijs(t, p.id, p.name); }}>
-                <option value="">Iemand anders...</option>
-                {d.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </div>
+            <Btn s v="p" icon={CalendarPlus} disabled={!t.remaining} title={t.remaining ? '' : 'Vul eerst een schatting in (onderaan)'}
+              onClick={() => inplannen({ taskId: t.id, projectId: t.projectId, title: t.title, project: t.project, company: t.company, hours: t.remaining, mode: 'werk',
+                from: t.start ? String(t.start).slice(0, 10) : '', until: t.late ? '' : t.endDate, inProject: t.inProject })}>Inplannen</Btn>
           </div>))}
       </div>
     </section>);
 }
 
-// ---------------------------------------------------------------- te regelen: schattingen en te late taken
+// ---------------------------------------------------------------- schattingen en te late taken
 function TeRegelen({ d, ververs }) {
   const [waarde, setWaarde] = useState({});
   const lijst = [...d.noEstimate.map((t) => ({ ...t, soort: 'est' })), ...d.late.filter((t) => t.assignedId).map((t) => ({ ...t, soort: 'laat' }))];
@@ -280,13 +450,12 @@ function TeRegelen({ d, ververs }) {
   const opslaan = async (t) => {
     const v = waarde[`${t.soort}${t.id}`];
     if (!v) return;
-    const body = t.soort === 'est' ? { estimated: v } : { end: v };
-    if (await act('pr.taak', { projectId: t.projectId, id: t.id, ...body }, { msg: 'Opslaan...' })) { toast(t.soort === 'est' ? 'Schatting opgeslagen' : 'Nieuwe einddatum opgeslagen', 'g'); ververs(); }
+    if (await act('pr.taak', { projectId: t.projectId, id: t.id, ...(t.soort === 'est' ? { estimated: v } : { end: v }) }, { msg: 'Opslaan...' })) { toast(t.soort === 'est' ? 'Schatting opgeslagen' : 'Nieuwe einddatum opgeslagen', 'g'); ververs(); }
   };
   return (
     <section className="cap-blok">
       <h3><AlertTriangle size={17} /> Even regelen voor een kloppende planning</h3>
-      <p className="sub">Zonder schatting telt een taak niet mee; een taak over de einddatum drukt helemaal op deze week. Vul het hier direct in.</p>
+      <p className="sub">Zonder schatting telt een taak niet mee; een taak over de einddatum staat nu over de komende dagen verdeeld. Vul het hier direct in.</p>
       <div className="cap-taken">
         {lijst.map((t) => {
           const k = `${t.soort}${t.id}`;
@@ -299,7 +468,7 @@ function TeRegelen({ d, ververs }) {
               <div className="cap-voorstel">
                 {t.soort === 'est'
                   ? <><Chip k="o">geen schatting</Chip><input type="number" min="0.5" step="0.5" placeholder="uren" value={waarde[k] || ''} onChange={(e) => setWaarde((x) => ({ ...x, [k]: e.target.value }))} /></>
-                  : <><Chip k="r">over de einddatum{t.remaining ? `, nog ${u(t.remaining)}` : ''}</Chip><input type="date" value={waarde[k] || ''} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setWaarde((x) => ({ ...x, [k]: e.target.value }))} /></>}
+                  : <><Chip k="r">einde was {nl(t.endDate)}{t.remaining ? `, nog ${u(t.remaining)}` : ''}</Chip><input type="date" value={waarde[k] || ''} min={vandaagIso()} onChange={(e) => setWaarde((x) => ({ ...x, [k]: e.target.value }))} /></>}
                 <Btn s v="p" disabled={!waarde[k]} onClick={() => opslaan(t)}>Opslaan</Btn>
               </div>
             </div>);

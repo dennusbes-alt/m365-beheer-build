@@ -317,6 +317,8 @@ def pr_taak(c: Ctx, b: dict) -> dict:
         body['estimatedHours'] = float(b['estimated'])
     if b.get('end'):
         body['endDateTime'] = str(b['end'])[:10] + 'T17:00:00Z'
+    if b.get('start'):
+        body['startDateTime'] = str(b['start'])[:10] + 'T08:00:00Z'
     if b.get('title'):
         body['title'] = str(b['title'])[:255]
     if not body:

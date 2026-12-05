@@ -3352,3 +3352,54 @@ button.cap-cel:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(
 .cap-signalen { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px }
 .cap-sig { padding: 6px 10px; font-size: 13px; line-height: 1.35 }
 .cap-balk .a, .cap-legenda .ba { background: #18a38a }
+
+/* v2.116.10 Capaciteit en planning: vrije uren, 'Wanneer past het?' en inplannen */
+.cap-plan { background: var(--card); border: 1px solid var(--bd); border-left: 4px solid var(--hd); border-radius: var(--r); box-shadow: var(--sh); padding: 14px 16px; margin: 12px 0 }
+.cap-plan > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--navy); font-size: 16px }
+.cap-plan-form { display: grid; grid-template-columns: 2.4fr .8fr 1.6fr 1fr 1fr; gap: 10px; align-items: end }
+@media (max-width: 1100px) { .cap-plan-form { grid-template-columns: 1fr 1fr } .cap-plan-form label.breed { grid-column: 1 / -1 } }
+.cap-plan-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--mu); font-weight: 600 }
+.cap-voor { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: #eef6fb; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: 0 0 10px }
+.cap-wie { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--mu) }
+.cap-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--bd); background: #fff; border-radius: 99px; padding: 3px 11px; font: inherit; font-size: 12.5px; color: var(--tx); cursor: pointer }
+.cap-chip:hover { border-color: var(--bd2) }
+.cap-chip.on { background: var(--hd); border-color: var(--hd); color: #fff }
+.cap-zoekknop { margin-left: auto }
+.cap-uitkomst { margin-top: 12px; border-top: 1px solid var(--bd); padding-top: 10px }
+.cap-advies { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; background: var(--grl); border-radius: 9px; padding: 8px 12px; font-size: 14px; margin-bottom: 8px }
+.cap-opties { display: flex; flex-direction: column; gap: 6px }
+.cap-optie { display: grid; grid-template-columns: minmax(260px, 1.1fr) minmax(0, 2fr) auto; gap: 10px; align-items: center; border: 1px solid var(--bd); border-radius: 10px; padding: 8px 12px; background: #fff }
+@media (max-width: 1000px) { .cap-optie { grid-template-columns: 1fr } }
+.cap-optie.nee { background: #fafbfc; opacity: .8 }
+.cap-optie-kop { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.cap-optie-wanneer { color: var(--mu); font-size: 12.5px; width: 100% }
+.cap-delen, .cap-blokken { display: flex; flex-wrap: wrap; gap: 5px }
+.cap-deel { display: inline-flex; gap: 5px; align-items: baseline; background: #f1f6fa; border-radius: 7px; padding: 3px 8px; font-size: 12.5px; white-space: nowrap }
+.cap-deel b { color: var(--navy) }
+.cap-vink { display: flex; align-items: center; gap: 7px; font-size: 13.5px; margin: 10px 0 }
+.cap-tickets { max-height: 240px; overflow: auto; grid-column: 1 / -1 }
+.cap-raster-kop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 2px 4px 6px }
+.cap-raster-kop .cap-legenda { padding: 0; margin-left: auto }
+.cap-blader { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--navy); font-weight: 600 }
+.cap-scroll { overflow-x: auto }
+.cap-vrij { font-weight: 800; font-size: 14px; white-space: nowrap }
+.cap-cel.ruim .cap-vrij { color: var(--gr) }
+.cap-cel.bijna .cap-vrij { color: #8a7000 }
+.cap-cel.vol .cap-vrij { color: var(--or) }
+.cap-cel.over .cap-vrij { color: var(--rd) }
+.cap-cel.weg .cap-vrij { color: var(--mu); font-weight: 600; font-size: 12.5px }
+.cap-team { font-weight: 700; color: var(--navy); font-size: 13px; padding: 4px 0 }
+.cap-raster td.nwk, .cap-raster th.nwk { border-left: 2px solid var(--bd2); padding-left: 4px }
+.cap-raster tr.verborgen { opacity: .55 }
+.cap-opbouw { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13.5px }
+.cap-opbouw td { padding: 5px 6px; border-top: 1px solid #edf2f6 }
+.cap-opbouw td:nth-child(2) { font-weight: 700; white-space: nowrap }
+.cap-opbouw td.mu { color: var(--mu); font-size: 12.5px }
+.cap-opbouw i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px }
+.cap-opbouw .bt { background: #5aa9d6 } .cap-opbouw .bp { background: var(--navy) } .cap-opbouw .bc { background: var(--pu) } .cap-opbouw .ba { background: #18a38a }
+.cap-dag { margin-top: 4px }
+.cap-soort { display: inline-block; min-width: 82px; text-align: center; border-radius: 6px; padding: 1px 6px; font-size: 11.5px; font-weight: 700; background: #eef2f5; color: var(--mu) }
+.cap-soort.absent, .cap-soort.oof { background: #eceff3; color: #5b6570 }
+.cap-soort.agenda { background: #dcf3ee; color: #0f7563 }
+.cap-soort.call { background: #efe6f7; color: var(--pu) }
+.cap-soort.taak { background: #e3ecf4; color: var(--navy) }

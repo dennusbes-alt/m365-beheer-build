@@ -4785,7 +4785,8 @@ def _cap_ophalen(at, van, tot):
         return (ma + _td(days=dagen)).replace(hour=uur).strftime('%Y-%m-%dT%H:%M:%SZ')
     res = [{'id': 30, 'name': 'Beheerder Test', 'email': 'beheerder@voorbeeld.nl'}, {'id': 31, 'name': 'Collega Een', 'email': 'een@voorbeeld.nl'},
            {'id': 32, 'name': 'Collega Twee', 'email': 'twee@voorbeeld.nl'}, {'id': 33, 'name': 'Collega Drie', 'email': 'drie@voorbeeld.nl'},
-           {'id': 34, 'name': 'Collega Vier', 'email': 'vier@voorbeeld.nl'}]
+           {'id': 34, 'name': 'Collega Vier', 'email': 'vier@voorbeeld.nl'}, {'id': 35, 'name': 'Koppeling Beheer', 'email': 'beheer@voorbeeld.nl'},
+           {'id': 36, 'name': 'Servicedesk Medewerker', 'email': 'servicedesk@voorbeeld.nl', 'shared': True}]
     t = []
 
     def taak(i, titel, pid, proj, klant, wie, s, e, est, gew=0):
@@ -4806,7 +4807,9 @@ def _cap_ophalen(at, van, tot):
              {'id': 702, 'start': d(3, 13), 'end': d(3, 17), 'text': 'Serverkast opruimen', 'resources': [32, 33]},
              {'id': 703, 'start': d(9, 9), 'end': d(9, 13), 'text': 'Kantoorverhuizing voorbereiden', 'resources': [30]}]
     return {'resources': res, 'tasks': t, 'calls': calls,
-            'ticketHours': {'30': 96, '31': 150, '32': 120, '33': 210, '34': 60}, 'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3},
+            'ticketWeeks': {'30': [12, 10, 14, 0, 11, 13, 12, 9], '31': [20, 18, 22, 19, 0, 0, 21, 17], '32': [15, 14, 16, 13, 15, 0, 14, 16],
+                            '33': [26, 28, 25, 30, 24, 27, 0, 26], '34': [8, 6, 7, 9, 0, 8, 7, 6], '36': [180, 160, 175, 190, 170, 165, 180, 185]},
+            'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3, '36': 40},
             'agenda': {'30': [{'start': d(0, 9), 'end': d(0, 11), 'subject': 'Teamoverleg', 'oof': False, 'allDay': False},
                               {'start': d(2, 13), 'end': d(2, 16), 'subject': 'Klantbezoek Voorbeeld BV', 'oof': False, 'allDay': False},
                               {'start': d(2, 14), 'end': d(2, 15), 'subject': 'Privé', 'oof': False, 'allDay': False}],
@@ -4816,3 +4819,4 @@ def _cap_ophalen(at, van, tot):
 
 
 _HCAP.ophalen = _cap_ophalen
+API['cap.reserveer'] = lambda c, b: (_HCAP._CACHE.clear(), {'ok': True, 'blocks': len(b.get('blocks') or [])})[1]   # testmodus: geen agenda
