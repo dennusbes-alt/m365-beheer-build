@@ -3126,3 +3126,18 @@ small.rood { color: #c0392b; font-weight: 700 }
 .qd-punt.ok .qd-punt-n { color: #9fb0bd; font-size: 20px }
 .qd-punt-ga { display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; font-weight: 700; color: var(--hd); white-space: nowrap }
 @media (max-width: 700px) { .qd-punten { grid-template-columns: 1fr } .qd-punt-ga { display: none } }
+
+/* v2.116.4 klantdossier: nieuw document in een map, verwijderen/archiveren per document of in bulk */
+.dv-sub { display: flex; align-items: center; gap: 8px }
+.dv-sub-r { margin-left: auto }
+.dv-bulk { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; margin-bottom: 4px; background: #eaf5fb; border: 1px solid #c7e1ef; border-radius: 9px; position: sticky; top: 0; z-index: 1 }
+.dv-bulk b { color: var(--navy); font-size: 12.5px; margin-right: 4px }
+.dv-doc > input[type=checkbox] { margin-top: 3px; flex: none }
+.dv-doc.gekozen { background: #f1f8fc }
+.dv-doc-m { flex: 1 }
+.dv-doc-act { display: flex; gap: 2px; opacity: 0; transition: opacity .12s; flex: none }
+.dv-doc:hover .dv-doc-act, .dv-doc.on .dv-doc-act { opacity: 1 }
+.dv-doc-act button { border: 0; background: transparent; color: var(--mu); padding: 4px; border-radius: 6px; cursor: pointer; display: flex }
+.dv-doc-act button:hover { background: var(--acl, #eef6fb); color: var(--hd) }
+.dv-doc-act button.rood:hover { background: #fdecea; color: var(--rd) }
+@media (hover: none) { .dv-doc-act { opacity: 1 } }

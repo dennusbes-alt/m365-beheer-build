@@ -519,8 +519,14 @@ def doc_nieuw(c: Ctx, b: dict) -> dict:
     map_naam = ''
     body_html = _veilig_html(str(b.get('html') or '')) or _html(inhoud)   # v2.116.2: gestructureerd formulier (tabellen per onderdeel)
     try:   # v2.116: als document in de gekozen vaste map van de klant
-        x = MAP.bewaar(org['id'], mapk, f'doc:{int(time.time() * 1000)}', titel, _doc_kop(soort, org['name'], koppeling, c) + body_html)
-        d, url, map_naam = {'id': f"d{x['id']}"}, x['url'], x['folder']
+        if b.get('folderId'):   # v2.116.4: elke bestaande map uit het klantdossier (ook submappen en eigen mappen van de klant)
+            n = MAP._nieuw_document(org['id'], str(b['folderId']), titel)
+            MAP._secties_zetten(n['id'], _doc_kop(soort, org['name'], koppeling, c) + body_html)
+            MAP._stand_zet('itglue-docs', org['id'], f'doc:{int(time.time() * 1000)}', n['id'])   # telt als document van de app (te bewerken)
+            d, url, map_naam = {'id': f"d{n['id']}"}, n['url'], str(b.get('folderName') or '')
+        else:
+            x = MAP.bewaar(org['id'], mapk, f'doc:{int(time.time() * 1000)}', titel, _doc_kop(soort, org['name'], koppeling, c) + body_html)
+            d, url, map_naam = {'id': f"d{x['id']}"}, x['url'], x['folder']
     except MAP.MapNiet:
         traits = {'titel': titel[:250], 'soort': soort, 'inhoud': body_html, 'gekoppeld-aan': koppeling[:250],
                   'bijgewerkt': f"{datetime.now():%d-%m-%Y %H:%M}"}

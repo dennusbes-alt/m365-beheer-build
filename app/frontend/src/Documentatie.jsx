@@ -58,8 +58,15 @@ export default function Documentatie() {
     const r = await openModal((close) => <NieuwDocument org={org} orgs={d.orgs} soort0={soortKeuze} titel0={`${label} ${org}`} close={close} />, { xl: true });
     if (r) laad();
   };
-  const bulk = async (actie, ids = sel) => {
-    const titels = (d.docs || []).filter((x) => ids.includes(x.id)).map((x) => `- ${x.title}`).slice(0, 12).join('\n');
+  // Nieuw document in een map van het klantdossier (v2.116.4): de map staat vast, de soort volgt uit de map
+  const nieuwInMap = async (m) => {
+    const soort0 = { netwerk: 'Netwerkdocumentatie', project: 'Opleverdocument', m365: 'Configuratie', werkplekken: 'Configuratie', backup: 'Configuratie',
+      toegang: 'Configuratie', procedures: 'Handleiding' }[m.key] || 'Overig';
+    const vast = m.key && MAPPEN.some(([k]) => k === m.key) ? null : { id: m.id, name: m.name };
+    return openModal((close) => <NieuwDocument org={org} orgs={d.orgs} soort0={soort0} map0={vast ? '' : m.key} mapVast={vast} close={close} />, { xl: true });
+  };
+  const bulk = async (actie, ids = sel, namen = null) => {
+    const titels = (namen || (d.docs || []).filter((x) => ids.includes(x.id)).map((x) => x.title)).map((x) => `- ${x}`).slice(0, 12).join('\n');
     const meer = ids.length > 12 ? `\n... en nog ${ids.length - 12}` : '';
     const ok = actie === 'verwijder'
       ? await askType(`${ids.length} document(en) definitief verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt.\n\n${titels}${meer}`, 'VERWIJDER', 'Verwijderen')
@@ -110,7 +117,7 @@ export default function Documentatie() {
             {[['dossier', org ? ClipboardCheck : FileText, org ? 'Klantdossier' : 'Alle klanten'], ['verloopt', Clock, 'Verloopt binnenkort'], ['vraag', Lightbulb, 'Vraag de documentatie']]
               .map(([k, I, l]) => <button type="button" key={k} className={tool === k ? 'on' : ''} onClick={() => setTool(k)}><I size={13} />{l}</button>)}
           </div>
-          {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} Lezer={DocLezer} />}
+          {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} Lezer={DocLezer} onNieuwInMap={nieuwInMap} />}
           {tool === 'verloopt' && <Verloopt org={org} />}
           {tool === 'vraag' && <Vraag org={org} onLees={(x) => lees(x)} />}
           {tool === 'dossier' && !org && <>
@@ -380,8 +387,8 @@ const mapVoor = (soort, titel = '') => {
   return SOORT_MAP[soort] || 'procedures';
 };
 
-function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel0 = '' }) {
-  const [map, setMap] = useState(() => mapVoor(soort0, titel0));
+function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel0 = '', map0 = '', mapVast = null }) {
+  const [map, setMap] = useState(() => map0 || mapVoor(soort0, titel0));
   const [klant, setKlant] = useState(org || '');
   const [soort, setSoort] = useState(soort0);
   const [titel, setTitel] = useState(titel0 || (soort0 !== 'Overig' ? `${soort0}${org ? ` ${org}` : ''}` : ''));
@@ -399,12 +406,12 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
     const leeg = !inhoud.trim() || Object.values(SJABLOON).includes(inhoud);
     setSoort(s);
     setVrij(!FORMULIEREN[s]);
-    setMap(mapVoor(s, titel));
+    if (!map0 && !mapVast) setMap(mapVoor(s, titel));
     if (leeg) setInhoud(SJABLOON[s]);
     if (!titel.trim() || /^(Netwerkdocumentatie|Opleverdocument|Configuratie|Handleiding)/.test(titel)) setTitel(s === 'Overig' ? '' : `${s}${klant ? ` ${klant}` : ''}`);
   };
   const opslaan = async () => {
-    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: formulier ? structTekst(soort, w) : inhoud, html: formulier ? html : undefined, link: koppel, folder: map }, { msg: 'Opslaan in IT Glue...' });
+    const r = await act('doc.nieuw', { org: klant, kind: soort, title: titel, content: formulier ? structTekst(soort, w) : inhoud, html: formulier ? html : undefined, link: koppel, folder: map, folderId: mapVast?.id, folderName: mapVast?.name }, { msg: 'Opslaan in IT Glue...' });
     if (r) {
       toast(`Opgeslagen in IT Glue bij ${r.org}${r.folder ? ` (map ${r.folder})` : ''}${r.note && !r.note.startsWith('niet') ? `; notitie op ${r.note}` : ''}.`, 'g');
       if (r.note?.startsWith('niet')) toast(`Notitie op het ticket/de taak ${r.note}.`, 'e');
@@ -421,7 +428,8 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
         <div><label className="f">Soort</label>
           <select value={soort} onChange={(e) => kiesSoort(e.target.value)}>{Object.keys(SJABLOON).map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
         <div><label className="f">Map in IT Glue</label>
-          <select value={map} onChange={(e) => setMap(e.target.value)}>{MAPPEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+          {mapVast ? <input value={mapVast.name} disabled />
+            : <select value={map} onChange={(e) => setMap(e.target.value)}>{MAPPEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</div>
       </div>
       <label className="f">Titel</label>
       <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="bijv. Netwerkdocumentatie hoofdkantoor" style={{ width: '100%' }} />
@@ -437,7 +445,7 @@ function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel
           <div className="df-voorbeeld">
             <div className="df-vb-label">Zo komt het in IT Glue</div>
             <div className="df-vb-doc">
-              <div className="df-vb-kop"><b>{titel || 'Titel van het document'}</b><span>{soort}{klant ? ` · ${klant}` : ''} · {MAPPEN.find(([k]) => k === map)?.[1] || ''} · {new Date().toLocaleDateString('nl-NL')}</span></div>
+              <div className="df-vb-kop"><b>{titel || 'Titel van het document'}</b><span>{soort}{klant ? ` · ${klant}` : ''} · {mapVast?.name || MAPPEN.find(([k]) => k === map)?.[1] || ''} · {new Date().toLocaleDateString('nl-NL')}</span></div>
               {html ? <div className="dc-doc df-vb-inhoud" dangerouslySetInnerHTML={{ __html: html }} /> : <p className="hint" style={{ padding: 12 }}>Begin links met invullen; hier zie je direct het resultaat.</p>}
             </div>
           </div>
