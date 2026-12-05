@@ -1,12 +1,13 @@
 // Voorraad: producten (merk, product, inkoop- en verkoopprijs) uit Autotask met het aantal op voorraad, de bestellijst
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
+import { Boxes, Euro, CheckCircle2, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -16,6 +17,8 @@ export default function Voorraad() {
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
   const [toon, setToon] = useState('alle');
+  const [sorteer, setSorteer] = useState('merk');
+  const [merk, setMerk] = useState('');
   const [sel, setSel] = useState([]);
   const [psel, setPsel] = useState([]);   // gekozen producten (bulk)
   const laad = (fresh) => lees('vr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
@@ -24,8 +27,21 @@ export default function Voorraad() {
   const t = d.totals || {};
   const open = d.orders.filter((o) => o.status !== 'binnen');
   const binnen = d.orders.filter((o) => o.status === 'binnen').slice(-8).reverse();
+  const marge = (p) => (Number(p.price) && Number(p.cost) != null ? (Number(p.price) - Number(p.cost)) / Number(p.price) : -1);
+  const SORT = {
+    merk: (a, b) => String(a.brand || '').localeCompare(String(b.brand || ''), 'nl') || String(a.name).localeCompare(String(b.name), 'nl'),
+    naam: (a, b) => String(a.name).localeCompare(String(b.name), 'nl'),
+    voorraadHoog: (a, b) => (b.stock || 0) - (a.stock || 0),
+    voorraadLaag: (a, b) => (a.stock || 0) - (b.stock || 0),
+    verkoop: (a, b) => (Number(b.price) || 0) - (Number(a.price) || 0),
+    inkoop: (a, b) => (Number(b.cost) || 0) - (Number(a.cost) || 0),
+    marge: (a, b) => marge(b) - marge(a),
+  };
+  const merken = [...new Set(d.products.map((p) => p.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
   const lijst = d.products.filter((p) => (toon === 'op' ? p.stock > 0 : toon === 'leeg' ? p.stock <= 0 : true))
-    .filter((p) => !q || `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.toLowerCase()));
+    .filter((p) => !merk || p.brand === merk)
+    .filter((p) => !q || `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.toLowerCase()))
+    .sort(SORT[sorteer] || SORT.merk);
 
   const bewerk = async (p) => {
     const r = await openModal((close) => <ProductVenster p={p} close={close} />, { wide: true });
@@ -83,23 +99,17 @@ export default function Voorraad() {
 
   return (
     <div className="mg klanten breed">
-      <div className="mg-hero" style={{ marginTop: 0 }}>
-        <div className="mg-top">
-          <div><h2>Voorraad</h2><div className="mg-sub">Producten uit Autotask, aantallen op voorraad en wat er besteld moet worden</div></div>
-          <div className="mg-acties">
+      <Hero icon={Package} titel="Voorraad" sub="Producten uit Autotask, aantallen op voorraad en wat er besteld moet worden"
+        acties={<>
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
             {d.canEdit && <Btn icon={Plus} onClick={bulkNieuw} title="Meerdere producten tegelijk, ook plakken uit Excel">Meerdere producten toevoegen</Btn>}
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
-            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-          </div>
-        </div>
-        <div className="mg-kpis">
-          <div className="mg-kpi"><div className="l">Te bestellen</div><div className="n" style={t.toOrder ? { color: 'var(--or)' } : undefined}>{t.toOrder || 0}</div><div className="s"><span>{t.ordered || 0} besteld, onderweg</span></div></div>
-          <div className="mg-kpi"><div className="l">Producten</div><div className="n">{t.products || 0}</div><div className="s"><span>{t.inStock || 0} op voorraad</span></div></div>
-          <div className="mg-kpi"><div className="l">Stuks op voorraad</div><div className="n">{t.units || 0}</div><div className="s"><span>alle producten samen</span></div></div>
-          <div className="mg-kpi"><div className="l">Waarde (inkoop)</div><div className="n">{eur(t.value)}</div><div className="s"><span>excl. btw</span></div></div>
-        </div>
-      </div>
+            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => document.querySelector('.vr-bestel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+        <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); document.querySelector('.vr-producten')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
+        <Kpi icon={Boxes} n={t.units || 0} l="Stuks op voorraad" s="alle producten samen" k="b" />
+        <Kpi icon={Euro} n={eur(t.value)} l="Waarde (inkoop)" s="excl. btw" k="g" />
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
 
       {(
@@ -131,10 +141,15 @@ export default function Voorraad() {
             </div>))}
         </div>)}
 
-      <div className="mg-kaart">
+      <div className="mg-kaart vr-producten">
         <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-          <div className="btns">{[['alle', `Alle (${d.products.length})`], ['op', 'Op voorraad'], ['leeg', 'Niet op voorraad']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}</div>
-          <div style={{ width: 280 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek merk, product of artikelnummer..." /></div>
+          <div className="rk-pills" style={{ margin: 0 }}>{[['alle', `Alle (${d.products.length})`], ['op', `Op voorraad (${d.products.filter((p) => p.stock > 0).length})`], ['leeg', `Niet op voorraad (${d.products.filter((p) => p.stock <= 0).length})`]].map(([k, l]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{l}</button>)}</div>
+          <div className="btns" style={{ alignItems: 'center' }}>
+            {merken.length > 1 && <select value={merk} onChange={(e) => setMerk(e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle merken</option>{merken.map((m) => <option key={m}>{m}</option>)}</select>}
+            <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
+              {[['merk', 'Merk (A-Z)'], ['naam', 'Product (A-Z)'], ['voorraadHoog', 'Meeste op voorraad'], ['voorraadLaag', 'Minste op voorraad'], ['verkoop', 'Hoogste verkoopprijs'], ['inkoop', 'Hoogste inkoopprijs'], ['marge', 'Hoogste marge']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+            <div style={{ width: 280 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek merk, product of artikelnummer..." /></div>
+          </div>
         </div>
         {d.canEdit && <div className="sdq-bulk">
           <AllesVink ids={lijst.map((p) => p.id)} value={psel} onChange={setPsel} label={`Alles selecteren (${lijst.length})`} />

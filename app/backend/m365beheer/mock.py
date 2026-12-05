@@ -4574,3 +4574,44 @@ API['pr.project'] = _pr_project2
 API['doc.project'] = lambda c, b: (time.sleep(1), {'project': _PR[int(b['projectId'])]['name'], 'company': _PR[int(b['projectId'])]['company'],
                                                    'docs': [{'soort': d, 'url': ''} for d in _HPW.pr_werk(c, {'projectId': b['projectId'], 'name': _PR[int(b['projectId'])]['name'],
                                                                                                                'tasks': []})['docs']], 'ai': False})[1]
+
+
+# ---------------------------------------------------------------- v2.112 IT Glue-tools in Documentatie (testmodus)
+from . import h_docitglue as _HDI
+from datetime import date as _date, timedelta as _td
+
+
+def _di_org(org_id):
+    return {'configurations': [{'id': f'c{i}', 'name': n, 'type': t, 'status': 'Active', 'updated': '2025-03-01', 'url': '', 'os': os_}
+                               for i, (n, t, os_) in enumerate([('SRV-DC01', 'Server', 'Windows Server 2019'), ('PC-OUD-07', 'Workstation', 'Windows 10'),
+                                                                ('LT-012', 'Laptop', 'Windows 11'), ('FW-01', 'Firewall', '')])],
+            'contactList': [{'name': 'Eva Jansen', 'email': 'eva@voorbeeld.nl'}],
+            'counts': {'contacts': 1, 'locations': 1, 'domains': 2, 'passwords': 14},
+            'assetTypes': {'Netwerk': 1, 'Back-up': 0, 'Documentatie (Justdata beheer)': 2}}
+
+
+def _di_verloop():
+    v = lambda d: (_date.today() + _td(days=d)).isoformat()  # noqa: E731
+    return [{'id': '1', 'name': 'voorbeeld.nl', 'kind': 'Domain', 'date': v(12), 'org': 'Bakkerij De Korenaar B.V.', 'orgId': '1', 'url': ''},
+            {'id': '2', 'name': 'remote.voorbeeld.nl', 'kind': 'SSL Certificate', 'date': v(-5), 'org': 'Bakkerij De Korenaar B.V.', 'orgId': '1', 'url': ''},
+            {'id': '3', 'name': 'SRV-DC01 garantie', 'kind': 'Configuration Warranty', 'date': v(64), 'org': 'Justdata', 'orgId': '3', 'url': ''}]
+
+
+_HDI.ophalen_org = _di_org
+_HDI.ophalen_verloop = _di_verloop
+_HDI.m365_feiten = lambda c, company_id, naam: {
+    'tenant': naam, 'tenantId': '00000000-0000-0000-0000-000000000001', 'created': '2019-04-02', 'users': 14,
+    'domains': [{'name': 'voorbeeld.nl', 'default': True, 'verified': True, 'auth': 'Managed'}, {'name': 'voorbeeld.onmicrosoft.com', 'default': False, 'verified': True, 'auth': 'Managed'}],
+    'licenses': [{'sku': 'SPB', 'used': 12, 'total': 14}, {'sku': 'EXCHANGESTANDARD', 'used': 2, 'total': 2}], 'securityDefaults': False,
+    'ca': [{'name': 'MFA voor iedereen', 'state': 'enabled'}, {'name': 'Oude authenticatie blokkeren', 'state': 'enabledForReportingButNotEnforced'}],
+    'globalAdmins': 2, 'intune': 11}
+_nep_ig_req_v112 = _HIG._req
+
+
+def _nep_ig_req3(methode, pad, params=None, body=None, sleutel=None):
+    if methode == 'PATCH' and pad.startswith('/configurations/'):
+        return {'data': {'id': pad.split('/')[2]}}
+    return _nep_ig_req_v112(methode, pad, params, body, sleutel)
+
+
+_HIG._req = _nep_ig_req3

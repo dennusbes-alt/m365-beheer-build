@@ -9,6 +9,7 @@ import { BarChart3, BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, Che
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { Hero } from './Rijk.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import Analyse from './Analyse.jsx';
@@ -36,13 +37,13 @@ export default function Siem() {
   if (!st) return <div className="klanten breed"><Loading text="Kaseya SIEM en SaaS Alerts..." /></div>;
   if (!st.configured) return <div className="klanten breed"><h2>Kaseya SIEM en SaaS Alerts</h2><NietGekoppeld admin={st.admin} /></div>;
   const kop = (
-    <div className="btns" style={{ margin: '0 0 10px' }}>
-      <Btn s v={w === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setW('meldingen')}>Meldingen</Btn>
-      <Btn s v={w === 'analyse' ? 'p' : ''} icon={BarChart3} onClick={() => setW('analyse')}>Analyse</Btn>
-      <Btn s v={w === 'soc' ? 'p' : ''} icon={Headset} onClick={() => setW('soc')}>SOC-meldingen{soc?.open ? ` (${soc.open})` : ''}</Btn>
-      <Btn s v={w === 'onderdrukt' ? 'p' : ''} icon={BellOff} onClick={() => setW('onderdrukt')}>Onderdrukt (ruis)</Btn>
-      <Btn s v={w === 'fortify' ? 'p' : ''} icon={ShieldHalf} onClick={() => setW('fortify')}>Fortify en Secure Score</Btn>
-      <Btn s v={w === 'uitleg' ? 'p' : ''} icon={BookOpen} onClick={() => setW('uitleg')}>Hoe werkt het?</Btn>
+    <div className="rk-pills" style={{ margin: '0 0 12px' }}>
+      <button type="button" className={w === 'meldingen' ? 'on' : ''} onClick={() => setW('meldingen')}><ShieldAlert size={13} />Meldingen</button>
+      <button type="button" className={w === 'analyse' ? 'on' : ''} onClick={() => setW('analyse')}><BarChart3 size={13} />Analyse</button>
+      <button type="button" className={w === 'soc' ? 'on' : ''} onClick={() => setW('soc')}><Headset size={13} />SOC-meldingen{soc?.open ? ` (${soc.open})` : ''}</button>
+      <button type="button" className={w === 'onderdrukt' ? 'on' : ''} onClick={() => setW('onderdrukt')}><BellOff size={13} />Onderdrukt (ruis)</button>
+      <button type="button" className={w === 'fortify' ? 'on' : ''} onClick={() => setW('fortify')}><ShieldHalf size={13} />Fortify en Secure Score</button>
+      <button type="button" className={w === 'uitleg' ? 'on' : ''} onClick={() => setW('uitleg')}><BookOpen size={13} />Hoe werkt het?</button>
     </div>);
   return w === 'soc' ? <Soc kop={kop} st={st} />
     : w === 'onderdrukt' ? <Onderdrukt kop={kop} />
@@ -52,12 +53,8 @@ export default function Siem() {
             : <Meldingen key={start?.key || 'm'} kop={kop} soc={soc} start={start} naarSoc={() => setW('soc')} />;
 }
 
-function Kop({ titel, sub, rechts }) {
-  return (
-    <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-      <div className="m"><h2 style={{ margin: 0 }}>Kaseya SIEM en SaaS Alerts{titel ? ` · ${titel}` : ''}</h2>{sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}</div>
-      {rechts}
-    </div>);
+function Kop({ titel, sub, rechts, children }) {
+  return <Hero icon={ShieldHalf} titel={`Kaseya SIEM en SaaS Alerts${titel ? ` · ${titel}` : ''}`} sub={sub} acties={rechts}>{children}</Hero>;
 }
 
 function NietGekoppeld({ admin }) {
@@ -134,12 +131,7 @@ function Meldingen({ kop, soc, naarSoc, start }) {
         rechts={<div className="btns">
           <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[1, 3, 7, 14, 30].map((n) => <option key={n} value={n}>{n === 1 ? 'Laatste 24 uur' : `Laatste ${n} dagen`}</option>)}</select>
           {Object.entries(d.platforms || {}).map(([p, x]) => <Btn key={p} s icon={ExternalLink} onClick={() => openUrl(x.portal)}>{x.name}</Btn>)}
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>} />
-      {kop}
-      {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}
-      {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {soc?.open > 0 && <div className="siem-soc-balk" role="button" onClick={naarSoc}><Headset size={18} /><b>{soc.open} open SOC-melding{soc.open === 1 ? '' : 'en'}</b><span>De SOC van Kaseya heeft iets onderzocht en verwacht mogelijk actie van ons. Bekijk ze eerst.</span><ChevronRight size={16} /></div>}
-      <div className="db-tegels">
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>}>
         {tegel('zelf', c.self, 'Zelf afhandelen', User, true, { on: wie === 'zelf', fn: () => { setStand('open'); setWie(wie === 'zelf' ? '' : 'zelf'); } })}
         {tegel('critical', c.critical, 'Kritiek open', ShieldAlert, true, { on: ernst === 'critical', fn: () => kiesErnst(ernst === 'critical' ? '' : 'critical') })}
         {tegel('medium', c.medium, 'Middel open', ShieldAlert, false, { on: ernst === 'medium', fn: () => kiesErnst(ernst === 'medium' ? '' : 'medium') })}
@@ -147,7 +139,11 @@ function Meldingen({ kop, soc, naarSoc, start }) {
         {tegel('soc', alle.filter((e) => e.soc && !e.handled).length, 'SOC onderzoekt', Headset, false, { on: wie === 'soc', fn: () => setWie(wie === 'soc' ? '' : 'soc') })}
         {tegel('ruis', c.suppressed, 'Onderdrukt (ruis)', BellOff, false, { on: stand === 'suppressed', fn: () => setStand(stand === 'suppressed' ? 'open' : 'suppressed') })}
         {tegel('klaar', c.handled, 'Afgehandeld', CheckCircle2, false, { on: stand === 'handled', fn: () => setStand(stand === 'handled' ? 'open' : 'handled') })}
-      </div>
+      </Kop>
+      {kop}
+      {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {soc?.open > 0 && <div className="siem-soc-balk" role="button" onClick={naarSoc}><Headset size={18} /><b>{soc.open} open SOC-melding{soc.open === 1 ? '' : 'en'}</b><span>De SOC van Kaseya heeft iets onderzocht en verwacht mogelijk actie van ons. Bekijk ze eerst.</span><ChevronRight size={16} /></div>}
       <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={stand} onChange={(e) => setStand(e.target.value)} style={{ width: 'auto' }}>

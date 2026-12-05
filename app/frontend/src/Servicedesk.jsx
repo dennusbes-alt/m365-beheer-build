@@ -34,6 +34,7 @@ import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
@@ -71,10 +72,7 @@ export default function Servicedesk() {
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 4 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Servicedesk</h2>
-          <div className="hint" style={{ margin: 0 }}>{o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue {o.itglue ? 'gekoppeld' : 'niet gekoppeld'}</div></div>
-      </div>
+      <Hero icon={Headset} titel="Servicedesk" sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
@@ -677,30 +675,24 @@ function MijnTickets({ itglue, ai }) {
   const n = (f) => d.tickets.filter(f).length;
   const laat = n((t) => t.overdue);
   const tegel = (k, I, l, aantal, sub, kleur) => (
-    <button type="button" className={`qd-tegel mt-tegel${filter === k ? ' on' : ''}`} onClick={() => setFilter(filter === k && k !== 'alle' ? 'alle' : k)} title="Klik om te filteren">
-      <I size={18} /><span className="l">{l}</span><span className="n" style={kleur && aantal ? { color: `var(--${kleur})` } : undefined}>{aantal}</span><span className="s">{sub}</span></button>);
+    <Kpi key={k} icon={I} n={aantal} l={l} s={sub} k={kleur && aantal ? { rd: 'r', gr: 'g', or: 'o' }[kleur] : 'c'} on={filter === k} onClick={() => setFilter(filter === k && k !== 'alle' ? 'alle' : k)} />);
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <div className="mt-hero">
-        <div className="mt-hero-tekst">
-          <h2>Mijn tickets</h2>
-          <div className="mt-hero-sub">{d.tickets.length} open op jouw naam{laat ? ` · ${laat} over de deadline` : ' · alles binnen de deadline'}{perKlant.length ? ` · ${perKlant.length} klant(en)` : ''}</div>
-        </div>
-        <div className="mt-hero-acties">
-          <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp, klant of contactpersoon..." /></div>
-          <SorteerKeuze value={sortering} onChange={setSortering} />
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        </div>
+      <div className="mt-balk">
+        <div className="mt-balk-t"><b>Mijn tickets</b> · {d.tickets.length} open op jouw naam{laat ? ` · ${laat} over de deadline` : ' · alles binnen de deadline'}{perKlant.length ? ` · ${perKlant.length} klant(en)` : ''}</div>
+        <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek ticketnummer, onderwerp, klant of contactpersoon..." /></div>
+        <SorteerKeuze value={sortering} onChange={setSortering} />
+        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
       </div>
       {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
-      <div className="qd-tegels mt-tegels">
+      <KpiRij>
         {tegel('alle', Inbox, 'Alle open tickets', d.tickets.length, 'op jouw naam')}
         {tegel('laat', AlertTriangle, 'Over de deadline', laat, laat ? 'eerst oppakken' : 'niets te laat', 'rd')}
         {itglue && tegel('kennis', Lightbulb, 'Met oplossing', met, 'eerder opgelost in IT Glue', 'gr')}
         {tegel('wacht', Hourglass, 'Wacht', n((t) => t.waiting), 'op klant, leverancier of collega')}
         {tegel('lang', Clock, 'Langlopend', n((t) => t.longRunning), 'buiten de SLA')}
-      </div>
+      </KpiRij>
       {perKlant.length > 1 && (
         <div className="sd-klanten mt-klanten">
           <span className="mt-klanten-l"><Building2 size={14} /> Per klant</span>

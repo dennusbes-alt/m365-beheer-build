@@ -1,23 +1,18 @@
 // E-mailbeveiliging (DMARC via EasyDMARC): alle klanten en domeinen in één overzicht, problemen in gewone taal,
 // falende afzenders per domein en een PDF-rapportage per klant.
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, FileText, KeyRound, MailCheck, RefreshCw, Settings, ShieldCheck, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, XCircle, Building2, ChevronDown, ChevronRight, FileText, KeyRound, MailCheck, RefreshCw, Settings, ShieldCheck, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
+import { Hero, TegelKpi } from './Rijk.jsx';
 
 const Inky = lazy(() => import('./Inky.jsx'));
 
 const ST = { ok: ['In orde', 'g'], warn: ['Aandacht', 'o'], err: ['Actie nodig', 'r'] };
 const REC = { valid: ['In orde', 'g'], warning: ['Waarschuwing', 'o'], 'no-record': ['Ontbreekt', 'r'], unknown: ['Onbekend', 'mu'] };
 const POL = { reject: 'g', quarantine: 'g', none: 'o', missing: 'r' };
-const Tegel = ({ label, n, kleur, sub, on, onClick }) => (
-  <div className="card tegelklik" onClick={onClick} style={on ? { borderColor: 'var(--cy)', boxShadow: '0 0 0 2px rgba(0,174,239,.25)' } : undefined}>
-    <div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
-    {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}
-  </div>
-);
+const Tegel = TegelKpi;
 const nl = (n) => (n || 0).toLocaleString('nl-NL');
 const pc = (v) => `${String(v).replace('.', ',')}%`;
 // Geslaagd/gefaald als één gesplitste balk met percentages en aantallen.
@@ -100,25 +95,19 @@ function Dmarc() {
 
   return (
     <div>
-      <div className="headrow" style={{ marginBottom: 6 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>E-mailbeveiliging (DMARC)</h2>
-          <div className="hint" style={{ margin: 0 }}>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · bron: EasyDMARC · laatste {d.days} dagen</div></div>
-        <div className="btns">
-          <select value={dagen} onChange={(e) => { setDagen(+e.target.value); laad(true, +e.target.value); }} style={{ width: 'auto' }}>
+      <Hero icon={MailCheck} titel="E-mailbeveiliging (DMARC)" sub={<>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · bron: EasyDMARC · laatste {d.days} dagen</>}
+        acties={<><select value={dagen} onChange={(e) => { setDagen(+e.target.value); laad(true, +e.target.value); }} style={{ width: 'auto' }}>
             {[7, 30, 90].map((n) => <option key={n} value={n}>Laatste {n} dagen</option>)}</select>
-          <Btn s onClick={export_}>CSV</Btn>
-          <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn>
-        </div>
-      </div>
+          <Btn onClick={export_}>CSV</Btn>
+          <Btn icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
+        <Tegel icon={Building2} label="Klanten" n={alle.length} sub={`${doms.length} domeinen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
+        <Tegel icon={XCircle} label="Actie nodig" n={tel('err')} kleur={tel('err') ? 'rd' : 'gr'} sub="geen DMARC/SPF of veel falende mail" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
+        <Tegel icon={AlertTriangle} label="Aandacht" n={tel('warn')} kleur={tel('warn') ? 'or' : 'gr'} sub="bijv. DMARC nog op monitoren" on={filter === 'warn'} onClick={() => setFilter(filter === 'warn' ? 'alle' : 'warn')} />
+        <Tegel icon={CheckCircle2} label="In orde" n={tel('ok')} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
+        <Tegel icon={ShieldCheck} label="Geslaagd (alle mail)" n={gemComp == null ? '-' : pc(gemComp)} kleur="gr" sub={`${nl(totOk)} van ${nl(totVol)} berichten`} />
+        <Tegel icon={MailCheck} label="Gefaald (alle mail)" n={gemFout == null ? '-' : pc(gemFout)} kleur={gemFout == null ? null : gemFout <= 5 ? 'gr' : gemFout <= 20 ? 'or' : 'rd'} sub={`${nl(totFout)} berichten haalden DMARC niet`} />
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="tegels" style={{ marginTop: 8 }}>
-        <Tegel label="Klanten" n={alle.length} sub={`${doms.length} domeinen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
-        <Tegel label="Actie nodig" n={tel('err')} kleur={tel('err') ? 'rd' : 'gr'} sub="geen DMARC/SPF of veel falende mail" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
-        <Tegel label="Aandacht" n={tel('warn')} kleur={tel('warn') ? 'or' : 'gr'} sub="bijv. DMARC nog op monitoren" on={filter === 'warn'} onClick={() => setFilter(filter === 'warn' ? 'alle' : 'warn')} />
-        <Tegel label="In orde" n={tel('ok')} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
-        <Tegel label="Geslaagd (alle mail)" n={gemComp == null ? '-' : pc(gemComp)} kleur="gr" sub={`${nl(totOk)} van ${nl(totVol)} berichten`} />
-        <Tegel label="Gefaald (alle mail)" n={gemFout == null ? '-' : pc(gemFout)} kleur={gemFout == null ? null : gemFout <= 5 ? 'gr' : gemFout <= 20 ? 'or' : 'rd'} sub={`${nl(totFout)} berichten haalden DMARC niet`} />
-      </div>
 
       <Card title={`Klanten (${orgs.length})`} icon={MailCheck} right={<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of domein..." />}>
         {d.busy && !alle.length && <Loading text="Klanten en domeinen ophalen bij EasyDMARC..." />}

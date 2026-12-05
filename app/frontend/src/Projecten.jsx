@@ -1,7 +1,7 @@
 // Projecten: actieve projecten met voortgang; per project de fasen en taken. Taken oppakken, toewijzen, status wijzigen,
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Gauge, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
@@ -11,6 +11,7 @@ import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
 import { TaakActies, useWerk, WerkPaneel } from './ProjectWerk.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
@@ -46,11 +47,10 @@ function Templates({ terug, onOpen }) {
   return (
     <div className="klanten breed">
       <Btn s icon={ArrowLeft} onClick={terug}>Alle projecten</Btn>
-      <div className="headrow" style={{ margin: '10px 0', flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Projecttemplates</h2><div className="hint" style={{ margin: 0 }}>Vaste fasen en taken voor projecten, opgeslagen als templateproject in Autotask. Een project maken van een template kopieert alles met de juiste datums.</div></div>
-        {d.canEdit && <div className="btns"><Btn s v="p" icon={Plus} onClick={() => nieuw()}>Nieuw template</Btn>
-          {ontbreekt.length > 0 && <Btn s icon={FolderPlus} onClick={() => klaarzetten()}>Standaardtemplates klaarzetten ({ontbreekt.length})</Btn>}</div>}
-      </div>
+      <div style={{ height: 10 }} />
+      <Hero icon={LayoutTemplate} titel="Projecttemplates" sub="Vaste fasen en taken voor projecten, opgeslagen als templateproject in Autotask. Een project maken van een template kopieert alles met de juiste datums."
+        acties={d.canEdit && <><Btn v="p" icon={Plus} onClick={() => nieuw()}>Nieuw template</Btn>
+          {ontbreekt.length > 0 && <Btn icon={FolderPlus} onClick={() => klaarzetten()}>Standaardtemplates klaarzetten ({ontbreekt.length})</Btn>}</>} />
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {[['compliance', 'Compliance (NIS2, NEN 7510)', 'Begeleide projecten: per taak een knop naar het onderdeel van de app, lijsten om informatie te verzamelen, een meting in Microsoft 365 als bewijs en complete documentatie in IT Glue.'],
         ['onboarding', 'Onboarding per pakket', '']].map(([g, kop, uitleg]) => <div key={g}>
@@ -93,27 +93,59 @@ function Lijst({ onOpen, onTemplates }) {
   const [toon, setToon] = useState(() => { try { return localStorage.getItem('pr.toon') || 'mijn'; } catch { return 'mijn'; } });
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
+  const [klant, setKlant] = useState('');
+  const [leider, setLeider] = useState('');
+  const [sorteer, setSorteer] = useState(() => { try { return localStorage.getItem('pr.sorteer') || 'eind'; } catch { return 'eind'; } });
+  const zetSorteer = (k) => { setSorteer(k); try { localStorage.setItem('pr.sorteer', k); } catch { /* geen opslag */ } };
   const laad = (fresh) => lees('pr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, projects: [], mine: [] }));
   useEffect(() => { laad(false); }, []);
   const kies = (k) => { setToon(k); try { localStorage.setItem('pr.toon', k); } catch { /* geen opslag */ } };
   if (!d) return <div className="klanten breed"><Loading text="Projecten ophalen uit Autotask..." /></div>;
-  const lijst = d.projects.filter((p) => (toon === 'mijn' ? d.mine.includes(p.id) : toon === 'laat' ? p.late : true))
-    .filter((p) => !q || `${p.name} ${p.number} ${p.company} ${p.lead}`.toLowerCase().includes(q.toLowerCase()));
+  const nu = Date.now();
+  const dagenTot = (p) => (p.end ? (new Date(String(p.end).slice(0, 10)).getTime() - nu) / 864e5 : Infinity);
+  const SOORT = {
+    mijn: (p) => d.mine.includes(p.id), alle: () => true, laat: (p) => p.late,
+    binnenkort: (p) => !p.late && dagenTot(p) <= 14, bijna: (p) => p.tasks > 0 && pct(p.done, p.tasks) >= 80, start: (p) => !p.done,
+  };
+  const SORTEER = {
+    eind: (a, b) => String(a.end || '9').localeCompare(String(b.end || '9')),
+    voortgang: (a, b) => pct(a.done, a.tasks) - pct(b.done, b.tasks),
+    voortgangHoog: (a, b) => pct(b.done, b.tasks) - pct(a.done, a.tasks),
+    naam: (a, b) => a.name.localeCompare(b.name, 'nl'),
+    klant: (a, b) => String(a.company || '').localeCompare(String(b.company || ''), 'nl') || a.name.localeCompare(b.name, 'nl'),
+    uren: (a, b) => (b.estimated || 0) - (a.estimated || 0),
+    nieuw: (a, b) => String(b.start || '').localeCompare(String(a.start || '')),
+  };
+  const klanten = [...new Set(d.projects.map((p) => p.company).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
+  const leiders = [...new Set(d.projects.map((p) => p.lead).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
+  const lijst = d.projects.filter(SOORT[toon] || SOORT.alle)
+    .filter((p) => (!klant || p.company === klant) && (!leider || p.lead === leider))
+    .filter((p) => !q || `${p.name} ${p.number} ${p.company} ${p.lead}`.toLowerCase().includes(q.toLowerCase()))
+    .sort(SORTEER[sorteer] || SORTEER.eind);
+  const tel = (k) => d.projects.filter(SOORT[k]).length;
+  const filtersAan = (klant ? 1 : 0) + (leider ? 1 : 0) + (q ? 1 : 0);
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Projecten</h2><div className="hint" style={{ margin: 0 }}>Actieve projecten en projecttaken: oppakken, toewijzen, status wijzigen en tijd boeken. Stand {d.at}.</div></div>
-        <div className="btns"><Btn s v="p" icon={Plus} onClick={async () => { const r = await nieuwProject(); if (r) onOpen(r); }}>Nieuw project</Btn>
-          <Btn s icon={LayoutTemplate} onClick={onTemplates}>Templates</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
-      </div>
+      <Hero icon={BriefcaseBusiness} titel="Projecten" sub={`Actieve projecten en projecttaken: oppakken, toewijzen, status wijzigen en tijd boeken. Stand ${d.at}.`}
+        acties={<><Btn v="p" icon={Plus} onClick={async () => { const r = await nieuwProject(); if (r) onOpen(r); }}>Nieuw project</Btn>
+          <Btn icon={LayoutTemplate} onClick={onTemplates}>Templates</Btn>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+        <Kpi icon={UserCheck} n={tel('mijn')} l="Mijn projecten" s="projectleider of taken op mij" k="c" on={toon === 'mijn'} onClick={() => kies('mijn')} />
+        <Kpi icon={BriefcaseBusiness} n={d.projects.length} l="Alle actieve" s={`${klanten.length} klant(en)`} k="b" on={toon === 'alle'} onClick={() => kies('alle')} />
+        <Kpi icon={AlertTriangle} n={tel('laat')} l="Over de einddatum" s={tel('laat') ? 'bijsturen of einddatum aanpassen' : 'alles op schema'} k={tel('laat') ? 'r' : 'g'} on={toon === 'laat'} onClick={() => kies(toon === 'laat' ? 'alle' : 'laat')} />
+        <Kpi icon={CalendarClock} n={tel('binnenkort')} l="Eindigt binnen 14 dagen" s="afronding plannen" k="o" on={toon === 'binnenkort'} onClick={() => kies(toon === 'binnenkort' ? 'alle' : 'binnenkort')} />
+        <Kpi icon={Gauge} n={tel('bijna')} l="Bijna klaar" s="80% of meer van de taken af" k="g" on={toon === 'bijna'} onClick={() => kies(toon === 'bijna' ? 'alle' : 'bijna')} />
+        <Kpi icon={Clock} n={tel('start')} l="Nog niet begonnen" s="nog geen taak afgerond" k="p" on={toon === 'start'} onClick={() => kies(toon === 'start' ? 'alle' : 'start')} />
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-        <div className="btns">
-          {[['mijn', `Mijn projecten (${d.mine.length})`], ['alle', `Alle actieve (${d.projects.length})`], ['laat', `Over de einddatum (${d.projects.filter((p) => p.late).length})`]].map(([k, l]) => (
-            <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => kies(k)}>{l}</Btn>))}
-        </div>
-        <div style={{ width: 280 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek project, klant, projectleider..." /></div>
+      <div className="mt-balk" style={{ marginBottom: 10 }}>
+        <div className="mt-balk-t"><b>{lijst.length}</b> project(en) in deze selectie</div>
+        <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', maxWidth: 220 }}><option value="">Alle klanten</option>{klanten.map((k) => <option key={k}>{k}</option>)}</select>
+        <select value={leider} onChange={(e) => setLeider(e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle projectleiders</option>{leiders.map((k) => <option key={k}>{k}</option>)}</select>
+        <select value={sorteer} onChange={(e) => zetSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
+          {[['eind', 'Einddatum (eerst)'], ['voortgang', 'Voortgang (laagste eerst)'], ['voortgangHoog', 'Voortgang (hoogste eerst)'], ['nieuw', 'Nieuwste start'], ['naam', 'Naam (A-Z)'], ['klant', 'Klant (A-Z)'], ['uren', 'Meeste uren gepland']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <div className="mt-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek project, klant, projectleider..." /></div>
+        {filtersAan > 0 && <button type="button" className="linkknop" onClick={() => { setKlant(''); setLeider(''); setQ(''); }}>Filters wissen ({filtersAan})</button>}
       </div>
       {lijst.length > 0 && <div className="bulkbalk" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <AllesVink ids={lijst.map((p) => p.id)} value={sel} onChange={setSel} />

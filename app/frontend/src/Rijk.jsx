@@ -44,3 +44,14 @@ export function relatief(s) {
     : dagen < 365 ? `${Math.round(dagen / 30)} mnd geleden` : `${(dagen / 365).toFixed(1).replace('.', ',')} jaar geleden`;
   return { t, k: dagen <= 30 ? 'g' : dagen <= 90 ? 'b' : dagen <= 365 ? 'o' : 'r', d: dagen };
 }
+
+// v2.112: oude tegels (label, n, kleur rd/or/gr, sub) als Kpi in de kopband
+const KLEUR_KPI = { rd: 'r', or: 'o', gr: 'g', r: 'r', o: 'o', g: 'g', p: 'p', b: 'b' };
+export function TegelKpi({ icon, label, n, kleur, sub, on, onClick }) {
+  return <Kpi icon={icon} n={n} l={label} s={sub} k={KLEUR_KPI[kleur] || 'c'} on={on} onClick={onClick} />;
+}
+
+// v2.112: kerncijfers buiten een kopband (bijv. in een tabblad): dezelfde tegels, licht
+export function KpiRij({ children }) {
+  return <div className="rk-kpis licht">{children}</div>;
+}

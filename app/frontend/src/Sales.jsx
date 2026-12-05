@@ -1,7 +1,7 @@
 // Sales: verkoopkansen invoeren en definitief maken (sales), inzien en er een klantproject van maken (app-beheerder).
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
+import { Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
@@ -11,6 +11,7 @@ import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
 import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen } from './Offerte.jsx';
 import { startTab } from './store.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
 
@@ -117,25 +118,19 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
 
   return (
     <div className="mg klanten breed">
-      <div className="mg-hero" style={{ marginTop: 0 }}>
-        <div className="mg-top">
-          <div><h2>Sales</h2><div className="mg-sub">Verkoopkansen uit Autotask · {d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'} · stand {d.at}</div></div>
-          <div className="mg-acties">
+      <Hero icon={TrendingUp} titel="Sales" sub={`Verkoopkansen uit Autotask · ${d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'} · stand ${d.at}`}
+        acties={<>
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
             {d.canEdit && <Btn icon={Building2} onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract">Nieuwe klant</Btn>}
             {d.canEdit && <Btn icon={Receipt} onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie">Vaste prijs-ticket</Btn>}
             {d.canEdit && <Btn icon={Receipt} onClick={async () => { await offerteKiezen(); naarDocs(); }} title="Offerte voor een (nieuwe) klant; vanuit een kans staat de offerte ook op de kanspagina">Offerte maken</Btn>}
             {d.canEdit && <Btn icon={FileText} onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant; daarna terug te vinden onder Contractdocumenten">Contractdocumenten maken</Btn>}
-            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-          </div>
-        </div>
-        <div className="mg-kpis">
-          <div className="mg-kpi"><div className="l">Open pipeline</div><div className="n">{eur(t.pipeline || 0)}</div><div className="s"><span>{t.open || 0} kans(en)</span></div></div>
-          <div className="mg-kpi"><div className="l">Gewogen (x kans)</div><div className="n">{eur(t.weighted || 0)}</div><div className="s"><span>bedrag x slagingskans</span></div></div>
-          <div className="mg-kpi"><div className="l">Definitief (12 mnd)</div><div className="n">{eur(t.wonAmount || 0)}</div><div className="s"><span>{t.won || 0} kans(en)</span></div></div>
-          <div className="mg-kpi"><div className="l">Nog geen project</div><div className="n" style={t.noProject ? { color: 'var(--or)' } : undefined}>{t.noProject || 0}</div><div className="s"><span>definitief, wacht op project</span></div></div>
-        </div>
-      </div>
+            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+        <Kpi icon={TrendingUp} n={eur(t.pipeline || 0)} l="Open pipeline" s={`${t.open || 0} kans(en) · klik: open kansen`} k="c" on={toon === 'open'} onClick={() => setToon('open')} />
+        <Kpi icon={Scale} n={eur(t.weighted || 0)} l="Gewogen (x kans)" s="bedrag x slagingskans" k="b" />
+        <Kpi icon={Trophy} n={eur(t.wonAmount || 0)} l="Definitief (12 mnd)" s={`${t.won || 0} kans(en) · klik: met project`} k="g" on={toon === 'project'} onClick={() => setToon(toon === 'project' ? 'open' : 'project')} />
+        <Kpi icon={FolderPlus} n={t.noProject || 0} l="Nog geen project" s="definitief, wacht op project" k={t.noProject ? 'o' : 'g'} on={toon === 'final'} onClick={() => setToon(toon === 'final' ? 'open' : 'final')} />
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {bestel > 0 && <div className="msg warn" style={{ display: 'flex', gap: 10, alignItems: 'center' }}><ShoppingCart size={16} /><span style={{ flex: 1 }}><b>{bestel} product(en) te bestellen</b> op de bestellijst (niet op voorraad, aangevraagd door collega's).</span>
         {onVoorraad && <Btn s v="p" onClick={onVoorraad}>Naar de bestellijst</Btn>}</div>}

@@ -7,15 +7,13 @@ import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { StatusChip } from './TicketStatus.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
 const naar = (tab, extra = {}) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab, ...extra } }));
 
-function Tegel({ icon: I, n, label, sub, rood, onClick }) {
-  return (
-    <button type="button" className={'db-tegel' + (rood ? ' rood' : '')} onClick={onClick}>
-      <I size={20} /><b>{n}</b><span>{label}</span>{sub ? <small>{sub}</small> : null}
-    </button>);
+function Tegel({ icon, n, label, sub, rood, kleur = 'c', onClick }) {
+  return <Kpi icon={icon} n={n} l={label} s={sub} k={rood ? 'r' : kleur} onClick={onClick} />;
 }
 
 function Blok({ icon: I, titel, n, children, leeg, actie, laadt }) {
@@ -86,18 +84,17 @@ export default function Dashboard() {
   const uur = new Date().getHours();
   return (
     <div className="klanten breed">
-      <div className="headrow"><div><h2 style={{ margin: 0 }}>{uur < 12 ? 'Goedemorgen' : uur < 18 ? 'Goedemiddag' : 'Goedenavond'}{d.me ? `, ${d.me.split(' ')[0]}` : ''}</h2>
-        <div className="hint" style={{ margin: 0 }}>Alles wat jij moet opvolgen · bijgewerkt {d.at}</div></div>
-        <Btn s icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn></div>
-      {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden opgehaald: {Object.entries(d.errors).map(([k, v]) => `${k} (${v})`).join('; ')}</Msg>}
-      <div className="db-tegels">
+      <Hero icon={LayoutDashboard} titel={`${uur < 12 ? 'Goedemorgen' : uur < 18 ? 'Goedemiddag' : 'Goedenavond'}${d.me ? `, ${d.me.split(' ')[0]}` : ''}`}
+        sub={`Alles wat jij moet opvolgen · ${new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' })} · bijgewerkt ${d.at}`}
+        acties={<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn>}>
         <Tegel icon={Ticket} n={c.tickets || 0} label="Mijn tickets" sub={c.late ? `${c.late} te laat` : c.waiting ? `${c.waiting} wacht` : ''} rood={c.late > 0} onClick={() => naar('servicedesk', { sd: 'mijn' })} />
         <Tegel icon={ListTodo} n={c.todos || 0} label="To-do's" sub={c.todosLate ? `${c.todosLate} verlopen` : ''} rood={c.todosLate > 0} onClick={() => naar('servicedesk', { sd: 'todo' })} />
         <Tegel icon={CalendarClock} n={c.callsToday || 0} label="Service calls vandaag" sub={later.length ? `${later.length} later deze week` : ''} onClick={() => (vandaag[0]?.ticketId ? openTicket(vandaag[0].ticketId) : null)} />
         <Tegel icon={BriefcaseBusiness} n={c.tasks || 0} label="Projecttaken" sub={c.tasksLate ? `${c.tasksLate} te laat` : ''} rood={c.tasksLate > 0} onClick={() => naar('projecten')} />
         <Tegel icon={KeyRound} n={(lic.toPick || []).length + (lic.mine || []).length + (lic.createUser || []).length} label="Licenties" sub={(lic.toPick || []).length ? `${lic.toPick.length} op te pakken` : ''} rood={(lic.toPick || []).length > 0} onClick={() => naar('servicedesk', { sd: 'licenties' })} />
         <Tegel icon={Package} n={(ord.toOrder || []).length + (ord.orderedByMe || []).length} label="Bestellingen" sub={(ord.toOrder || []).length ? `${ord.toOrder.length} te bestellen` : (ord.orderedByMe || []).length ? `${ord.orderedByMe.length} nog binnen melden` : ''} rood={(ord.toOrder || []).length > 0} onClick={() => naar('voorraad')} />
-      </div>
+      </Hero>
+      {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden opgehaald: {Object.entries(d.errors).map(([k, v]) => `${k} (${v})`).join('; ')}</Msg>}
 
       {(d.klant || []).map((k) => <KlantBlok key={k.id} k={k} />)}
       <div className="db-raster vul" ref={vul}>

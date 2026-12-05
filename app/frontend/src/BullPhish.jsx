@@ -6,6 +6,7 @@ import { ArrowLeft, Building2, FileDown, FileText, FileUp, GraduationCap, Link2,
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import MailInrichten from './MailInrichten.jsx';
@@ -33,6 +34,7 @@ export default function BullPhish() {
   const [st, setSt] = useState(null);
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
+  const [sorteer, setSorteer] = useState('naam');
   const [open, setOpen] = useState(null);
   const laad = (fresh) => api('bp.overzicht', { fresh: !!fresh }, { quiet: true, achter: !fresh }).then(setD).catch((e) => setD({ error: e.message, customers: [], totals: {} }));
   useEffect(() => { api('bp.status', {}, { quiet: true }).then((s) => { setSt(s); if (s.configured) laad(false); }).catch(() => setSt({})); }, []);
@@ -44,34 +46,42 @@ export default function BullPhish() {
   if (open) return <Klant sleutel={open} terug={() => setOpen(null)} st={st} herlaad={() => laad(true)} />;
   if (!d) return <div className="klanten breed"><Loading text="BullPhish-rapporten uit de mailbox lezen..." /></div>;
   const t = d.totals || {};
-  const lijst = d.customers.filter((k) => !q || `${k.name} ${k.domain}`.toLowerCase().includes(q.toLowerCase()));
-  const tegel = (n, l, I, rood) => <div className={'db-tegel' + (rood && n ? ' rood' : '')}><I size={20} /><b>{n ?? 0}</b><span>{l}</span></div>;
+  const SORT = {
+    naam: (a, b) => a.name.localeCompare(b.name, 'nl'),
+    users: (a, b) => (b.users || 0) - (a.users || 0),
+    deelname: (a, b) => (a.participation ?? 101) - (b.participation ?? 101),
+    nooit: (a, b) => (b.neverStarted || 0) - (a.neverStarted || 0),
+    klik: (a, b) => (b.clickRate ?? -1) - (a.clickRate ?? -1),
+    risico: (a, b) => (b.riskUsers || 0) - (a.riskUsers || 0),
+    oud: (a, b) => String(a.received || '').localeCompare(String(b.received || '')),
+  };
+  const lijst = d.customers.filter((k) => !q || `${k.name} ${k.domain}`.toLowerCase().includes(q.toLowerCase())).sort(SORT[sorteer] || SORT.naam);
+  const tegel = (n, l, I, rood, sk) => (
+    <button type="button" className={'db-tegel' + (rood && n ? ' rood' : '') + (sorteer === sk ? ' on' : '')} title="Klik: klanten hierop sorteren" onClick={() => setSorteer(sorteer === sk ? 'naam' : sk)}>
+      <I size={20} /><b>{n ?? 0}</b><span>{l}</span></button>);
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>BullPhish ID</h2>
-          <div className="hint" style={{ margin: 0 }}>Volgen medewerkers van klanten de security awareness-trainingen echt, en hoe gaan de phishingtests? {st.mailbox ? ` Uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : ' Uit ingelezen exports.'} Bijgewerkt {d.at || ''}.</div></div>
-        <div className="btns">
-          {st.canImport && <Btn s icon={FileUp} onClick={inlezen} title="Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen">Exports inlezen</Btn>}
-          <Btn s icon={FileDown} onClick={() => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport'],
+      <Hero icon={GraduationCap} titel="BullPhish ID" sub={<>Volgen medewerkers van klanten de security awareness-trainingen echt, en hoe gaan de phishingtests? {st.mailbox ? ` Uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : ' Uit ingelezen exports.'} Bijgewerkt {d.at || ''}.</>}
+        acties={<>
+          {st.canImport && <Btn icon={FileUp} onClick={inlezen} title="Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen">Exports inlezen</Btn>}
+          <Btn icon={FileDown} onClick={() => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport'],
             ...d.customers.map((k) => [k.name, k.domain, k.users, k.participation, k.completionRate, k.fullyTrained, k.neverStarted, k.phishSent, k.clickRate, k.submitRate, k.riskUsers, k.received])])}>CSV</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        </div>
-      </div>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+        {tegel(t.customers, 'Klanten', Building2, false, 'naam')}
+        {tegel(t.users, 'Medewerkers met BullPhish', Users, false, 'users')}
+        {tegel(t.trainingUsers ? `${Math.round((t.anyCompleted * 100) / t.trainingUsers)}%` : '-', 'Doet mee aan training', GraduationCap, false, 'deelname')}
+        {tegel(t.neverStarted, 'Nooit begonnen', GraduationCap, true, 'nooit')}
+        {tegel(t.phishSent ? `${Math.round((t.phishClicked * 100) / t.phishSent)}%` : '-', 'Klikt op phishing', Mail, false, 'klik')}
+        {tegel(t.riskUsers, 'Extra aandacht', ShieldAlert, true, 'risico')}
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {!d.error && !d.customers.length && <Msg kind="info">Nog geen rapporten gevonden{st.mailbox ? ` in ${st.mailbox}` : ''}. Stel in BullPhish per klant een automatisch gebruikersrapport in (zie Instellingen &gt; Dark Web ID en BullPhish ID){st.canImport ? ', of lees de exports in' : ''}.</Msg>}
       {t.scanner > 0 && <Msg kind="warn">Bij {t.scanner} klant{t.scanner === 1 ? '' : 'en'} klikt (bijna) iedereen op elke phishingtest. Dat zijn vrijwel zeker geen mensen maar een linkscanner (bijv. Microsoft Defender Safe Links) die elke link opent. Zet de BullPhish-afzenders en -domeinen op de uitzonderingslijst (Safe Links en Advanced Delivery / phishing-simulatie), anders zeggen de klikcijfers niets.</Msg>}
       {t.stale > 0 && <Msg kind="warn">Van {t.stale} klant(en) is het laatste rapport ouder dan 10 dagen: controleer de automatische rapporten in BullPhish.</Msg>}
-      <div className="db-tegels">
-        {tegel(t.customers, 'Klanten', Building2)}
-        {tegel(t.users, 'Medewerkers met BullPhish', Users)}
-        {tegel(t.trainingUsers ? `${Math.round((t.anyCompleted * 100) / t.trainingUsers)}%` : '-', 'Doet mee aan training', GraduationCap)}
-        {tegel(t.neverStarted, 'Nooit begonnen', GraduationCap, true)}
-        {tegel(t.phishSent ? `${Math.round((t.phishClicked * 100) / t.phishSent)}%` : '-', 'Klikt op phishing', Mail)}
-        {tegel(t.riskUsers, 'Extra aandacht', ShieldAlert, true)}
-      </div>
       <div className="headrow" style={{ margin: '4px 0 8px' }}><span className="hint" style={{ margin: 0 }}>Doet mee = minstens een training afgerond. Afgerond = afgeronde trainingen van alle verstuurde. Klik = geklikt of gegevens ingevuld.</span>
-        <div style={{ width: 300 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /></div></div>
+        <div className="btns" style={{ alignItems: 'center' }}><select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
+          {[['naam', 'Klant (A-Z)'], ['users', 'Meeste medewerkers'], ['deelname', 'Laagste deelname eerst'], ['nooit', 'Meeste nooit begonnen'], ['klik', 'Hoogste klikpercentage'], ['risico', 'Meeste extra aandacht'], ['oud', 'Oudste rapport eerst']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <div style={{ width: 300 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /></div></div></div>
       <div className="card" style={{ padding: 0 }}>
         <table className="vastkop">
           <thead><tr><th>Klant</th><th className="r">Medewerkers</th><th>Doet mee</th><th>Afgerond</th><th className="r">Nooit begonnen</th><th className="r">Phishing</th><th>Klikt</th><th className="r">Ingevuld</th><th className="r">Extra aandacht</th><th>Laatste rapport</th><th /></tr></thead>
@@ -114,29 +124,25 @@ function Klant({ sleutel, terug, st, herlaad }) {
     const x = await openModal((close) => <Koppelen d={d} close={close} />);
     if (x && await act('bp.koppel', { key: sleutel, ...x }, { msg: 'Koppelen...' })) { toast('Gekoppeld.', 'g'); laad(); herlaad(); }
   };
-  const tegel = (n, l, k) => <div className="card"><div className="hint" style={{ margin: 0 }}>{l}</div><div style={{ fontSize: 24, fontWeight: 900 }}><Chip k={k}>{n}</Chip></div></div>;
+  const tegel = (n, l, k, I = Users) => <Kpi icon={I} n={n} l={l} k={k === 'mu' ? 'c' : k} />;
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><Btn s icon={ArrowLeft} onClick={terug}>Alle klanten</Btn>
-          <h2 style={{ margin: '6px 0 0' }}>{d.name}</h2><div className="hint" style={{ margin: 0 }}>BullPhish ID · {d.domain} · rapport van {d.received} ({r.file})</div></div>
-        <div className="btns">
+      <div className="btns" style={{ marginBottom: 8 }}><Btn s icon={ArrowLeft} onClick={terug}>Alle klanten</Btn></div>
+      <Hero icon={GraduationCap} titel={d.name} sub={`BullPhish ID · ${d.domain} · rapport van ${d.received} (${r.file})`}
+        acties={<>
           <Btn v="p" icon={FileText} onClick={pdf}>Rapport voor de klant (PDF)</Btn>
           <Btn icon={FileDown} onClick={() => csv(`bullphish-${d.domain}.csv`, [['Naam', 'E-mail', 'Functie', 'Trainingen ontvangen', 'Afgerond', 'Niet geslaagd', 'Afgerond %', 'Phishingtests', 'Geklikt', 'Gegevens ingevuld', 'Beoordeling'],
             ...r.users.map((g) => [g.name, g.email, g.position, g.trAssigned, g.trCompleted, g.trFailed, g.trRate ?? '', g.phTargeted, g.phClicked, g.phSubmitted, RISICO[g.risk][0]])])}>CSV per medewerker</Btn>
           {d.tid && <Btn s icon={ShieldCheck} onClick={() => naarM365({ tid: d.tid, company: d.name, view: 'users' })}>Microsoft 365</Btn>}
           {d.companyId != null && <Btn s icon={Building2} onClick={() => openBedrijf(d.companyId)}>Bedrijf</Btn>}
-          {(st.directie || st.admin) && <Btn s icon={Link2} onClick={koppel}>Koppelen</Btn>}
-        </div>
-      </div>
-      <div className="tegels" style={{ marginTop: 0 }}>
+          {(st.directie || st.admin) && <Btn s icon={Link2} onClick={koppel}>Koppelen</Btn>}</>}>
         {tegel(d.users, 'Medewerkers met BullPhish', 'b')}
-        {tegel(pct(d.participation), `Doet mee aan training (${d.anyCompleted}/${d.trainingUsers})`, kl(d.participation))}
-        {tegel(pct(d.completionRate), `Trainingen afgerond (${d.completedAssignments}/${d.assignments})`, kl(d.completionRate))}
+        {tegel(pct(d.participation), `Doet mee aan training (${d.anyCompleted}/${d.trainingUsers})`, kl(d.participation), GraduationCap)}
+        {tegel(pct(d.completionRate), `Trainingen afgerond (${d.completedAssignments}/${d.assignments})`, kl(d.completionRate), GraduationCap)}
         {tegel(d.neverStarted, 'Nooit begonnen', d.neverStarted ? 'r' : 'g')}
-        {tegel(pct(d.clickRate), `Klikt op phishing (${d.phishClicked}/${d.phishSent})${d.scannerSuspect ? ' · vermoedelijk linkscanner' : ''}`, d.scannerSuspect ? 'o' : klOm(d.clickRate))}
-        {tegel(d.phishSubmitted, 'Gegevens ingevuld', d.phishSubmitted ? 'r' : 'g')}
-      </div>
+        {tegel(pct(d.clickRate), `Klikt op phishing (${d.phishClicked}/${d.phishSent})${d.scannerSuspect ? ' · vermoedelijk linkscanner' : ''}`, d.scannerSuspect ? 'o' : klOm(d.clickRate), Mail)}
+        {tegel(d.phishSubmitted, 'Gegevens ingevuld', d.phishSubmitted ? 'r' : 'g', ShieldAlert)}
+      </Hero>
       <div className="sd-twee" style={{ marginTop: 12 }}>
         <div className="card" style={{ padding: 0 }}>
           <div style={{ padding: '10px 12px 0' }}><b><GraduationCap size={15} style={{ verticalAlign: -2 }} /> Trainingen</b></div>

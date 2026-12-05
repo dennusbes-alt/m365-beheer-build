@@ -1,0 +1,571 @@
+"""IT Glue-tools in Documentatie (v2.112).
+
+- Klantdossier (`doc.dossier`): wat er in IT Glue staat (configuraties, contactpersonen, locaties, domeinen, wachtwoorden (alleen het aantal),
+  documenten en flexible assets per type), de basisdocumentatie die er hoort te zijn (`BASIS`), verouderde en dubbele documenten,
+  en de vergelijking met de app: Datto RMM-apparaten die niet in IT Glue staan en configuraties in IT Glue die niet (meer) in Datto staan
+  (te archiveren: `doc.config.archiveer`), Autotask-contactpersonen die niet in IT Glue staan. Score = dekking + actualiteit.
+- Automatische documenten (`doc.auto`): 'Microsoft 365-omgeving', 'Werkplekken en servers', 'Back-up en herstel' en 'Contactpersonen'
+  opgebouwd uit wat de app weet (Graph, Datto RMM, back-upoverzicht, Autotask), zonder AI en dus letterlijk. Bijwerken = hetzelfde asset
+  (GEDEELD 'doc-auto' {orgId: {soort: assetId}}). `doc.auto.alle` werkt ze voor alle klanten die ze al hebben bij (achtergrondklus).
+- Verloopt binnenkort (`doc.verloopt`): IT Glue expirations (domeinen, SSL-certificaten, garantie, datumvelden) met het Autotask-bedrijf,
+  zodat er direct een ticket van te maken is.
+- Vraag de documentatie (`doc.vraag`): beste documenten van de klant (en interne kennis) zoeken, volledige tekst naar de AI, antwoord
+  alleen uit die documenten met bronnen. Wachtwoorden gaan nooit mee.
+NIET getest met een echte IT Glue: meta total-count, /expirations-velden (worden gelogd), PATCH archived op configuraties.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import time
+from datetime import date, datetime
+
+from .clients import ApiFout, achtergrond_fn
+from .context import API, Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+
+log = logging.getLogger('m365beheer')
+_CACHE: dict = {}
+_lock = threading.Lock()
+_GELOGD: set = set()
+
+# (sleutel, label, herkenning op titel/soort, automatisch te maken, sjabloonsoort voor 'Nieuw document')
+BASIS = [
+    ('m365', 'Microsoft 365-omgeving', r'microsoft 365|m365|office 365|o365|tenant|azure|entra|exchange online', 'm365', 'Configuratie'),
+    ('werkplekken', 'Werkplekken en servers', r'werkplek|server|apparat|inventari|hardware|laptop|computers?\b', 'werkplekken', 'Configuratie'),
+    ('backup', 'Back-up en herstel', r'back-?up|herstel|dr[ -]?plan|disaster|recovery|continu', 'backup', 'Configuratie'),
+    ('contacten', 'Contactpersonen en escalatie', r'contactperso|escalat|sleutelgebruiker|key.?user', 'contacten', 'Overig'),
+    ('netwerk', 'Netwerk (internet, firewall, wifi)', r'netwerk|network|firewall|vlan|wifi|wi-fi|switch|internet|isp\b|router', '', 'Netwerkdocumentatie'),
+    ('toegang', 'Beheeraccounts en toegang', r'beheer.?account|admin|toegang|access|break.?glass|noodaccount|gdap', '', 'Configuratie'),
+    ('procedures', 'Afspraken en procedures', r'procedure|afspra|werkwijze|onboarding|offboarding|in dienst|uit dienst|sla\b', '', 'Handleiding'),
+]
+AUTO = {'m365': 'Microsoft 365-omgeving', 'werkplekken': 'Werkplekken en servers', 'backup': 'Back-up en herstel', 'contacten': 'Contactpersonen'}
+OUD_DAGEN = 365
+_WERKPLEK = re.compile(r'workstation|laptop|desktop|server|werkplek|computer|notebook|pc\b', re.I)
+
+
+def _org(naam: str) -> dict:
+    from . import h_itglue as IG
+    if IG._sleutel() is None:
+        raise ApiFout('IT Glue is nog niet gekoppeld (app-beheerder: Instellingen > IT Glue).')
+    o = IG._organisatie(naam or '')
+    if not o:
+        raise ApiFout(f"Geen IT Glue-organisatie gevonden voor '{naam}'.")
+    return o
+
+
+def _velden_loggen(soort: str, a: dict) -> None:
+    if soort not in _GELOGD:
+        _GELOGD.add(soort)
+        log.info('IT Glue-%s: velden %s', soort, sorted(a)[:60])
+
+
+def _aantal(pad: str, params: dict | None = None) -> int | None:
+    """Aantal via meta total-count (één kleine aanvraag)."""
+    from . import h_itglue as IG
+    try:
+        j = IG._req('GET', pad, params={**(params or {}), 'page[size]': 1})
+    except ApiFout as e:
+        log.info('IT Glue-aantal %s: %s', pad, e)
+        return None
+    m = j.get('meta') or {}
+    n = m.get('total-count', m.get('total_count'))
+    return int(n) if isinstance(n, (int, float)) or str(n).isdigit() else len(j.get('data') or [])
+
+
+def _types() -> list[dict]:
+    from . import h_itglue as IG
+    item = _CACHE.get('types')
+    if item and time.time() - item[0] < 3600:
+        return item[1]
+    uit = [{'id': t['id'], 'name': (t.get('attributes') or {}).get('name') or ''} for t in IG._alle('/flexible_asset_types')
+           if (t.get('attributes') or {}).get('enabled', True) is not False]
+    _CACHE['types'] = (time.time(), uit)
+    return uit
+
+
+def _sleutel(naam: str) -> str:
+    return re.sub(r'[^a-z0-9]', '', (naam or '').lower().split('.')[0])
+
+
+def _dagen(datum: str) -> int | None:
+    try:
+        return (date.today() - date.fromisoformat(str(datum)[:10])).days
+    except ValueError:
+        return None
+
+
+def _bedrijf(naam: str) -> dict | None:
+    from .h_importexport import bedrijf_op_naam
+    k = ('bedrijf', naam.lower())
+    item = _CACHE.get(k)
+    if item and time.time() - item[0] < 3600:
+        return item[1]
+    try:
+        b = bedrijf_op_naam(naam)
+    except Exception as e:  # noqa: BLE001
+        log.info('Autotask-bedrijf bij %s: %s', naam, e)
+        b = None
+    _CACHE[k] = (time.time(), b)
+    return b
+
+
+# ---------------------------------------------------------------- IT Glue lezen (los te vervangen in de testmodus)
+def ophalen_org(org_id) -> dict:
+    """Wat er bij één organisatie in IT Glue staat."""
+    from . import h_itglue as IG
+    from .clients import Draden
+    basis = f'/organizations/{org_id}/relationships'
+    tellers = {'contacts': f'{basis}/contacts', 'locations': f'{basis}/locations', 'domains': f'{basis}/domains', 'passwords': f'{basis}/passwords'}
+    types = _types()
+
+    def config():
+        lijst = IG._alle(f'{basis}/configurations', {'filter[archived]': 'false'}, 3000)
+        if lijst:
+            _velden_loggen('configuratie', lijst[0].get('attributes') or {})
+        return [{'id': x['id'], 'name': (x.get('attributes') or {}).get('name') or '', 'type': (x.get('attributes') or {}).get('configuration-type-name') or '',
+                 'status': (x.get('attributes') or {}).get('configuration-status-name') or '', 'updated': ((x.get('attributes') or {}).get('updated-at') or '')[:10],
+                 'url': (x.get('attributes') or {}).get('resource-url') or '', 'os': (x.get('attributes') or {}).get('operating-system-notes') or ''} for x in lijst]
+
+    def contacten():
+        lijst = IG._alle(f'{basis}/contacts', None, 2000)
+        uit = []
+        for x in lijst:
+            a = x.get('attributes') or {}
+            mails = [m.get('value') for m in a.get('contact-emails') or [] if isinstance(m, dict)]
+            uit.append({'name': a.get('name') or f"{a.get('first-name') or ''} {a.get('last-name') or ''}".strip(), 'email': (mails[0] if mails else '') or ''})
+        return uit
+
+    with Draden(max_workers=4) as ex:
+        f_conf, f_cont = ex.submit(config), ex.submit(contacten)
+        f_tel = {k: ex.submit(_aantal, p) for k, p in tellers.items()}
+        f_typ = {t['name']: ex.submit(_aantal, '/flexible_assets', {'filter[flexible_asset_type_id]': t['id'], 'filter[organization_id]': org_id}) for t in types}
+        uit = {'configurations': f_conf.result(), 'contactList': f_cont.result(), 'counts': {k: f.result() for k, f in f_tel.items()},
+               'assetTypes': {n: f.result() for n, f in f_typ.items() if f.result()}}
+    return uit
+
+
+def ophalen_verloop() -> list[dict]:
+    from . import h_itglue as IG
+    lijst = IG._alle('/expirations', None, 20000)
+    if lijst:
+        _velden_loggen('verloop', lijst[0].get('attributes') or {})
+    uit = []
+    for x in lijst:
+        a = x.get('attributes') or {}
+        uit.append({'id': x['id'], 'name': a.get('resource-name') or a.get('name') or '', 'kind': a.get('resource-type-name') or '',
+                    'date': str(a.get('expiration-date') or '')[:10], 'org': a.get('organization-name') or '', 'orgId': a.get('organization-id'),
+                    'url': a.get('resource-url') or ''})
+    return uit
+
+
+# ---------------------------------------------------------------- Klantdossier
+@api('doc.dossier')
+def doc_dossier(c: Ctx, b: dict) -> dict:
+    from . import h_itglue as IG
+    _zet_auth(c)
+    o = _org(str(b.get('org') or ''))
+    k = ('dossier', o['id'])
+    item = _CACHE.get(k)
+    if item and time.time() - item[0] < 600 and not b.get('fresh'):
+        return item[1]
+    ig = ophalen_org(o['id'])
+    docs = [d for d in IG._INDEX.get('docs') or [] if str(d.get('orgId')) == str(o['id']) or d.get('org') == o['name']]
+    teksten = [f"{d['title']} {d.get('soort') or ''} {d['type']}".lower() for d in docs] + [t.lower() for t in ig['assetTypes']]
+    bed = _bedrijf(o['name'])
+
+    # vergelijken met de app
+    rmm, rmm_fout = [], ''
+    try:
+        rmm = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
+    except Exception as e:  # noqa: BLE001
+        rmm_fout = str(e)[:150]
+    conf = ig['configurations']
+    conf_n = {_sleutel(x['name']) for x in conf}
+    rmm_n = {_sleutel(x['name']) for x in rmm}
+    ontbreekt = [{'name': x['name'], 'type': x.get('type') or '', 'os': x.get('os') or '', 'lastSeen': x.get('lastSeen') or ''} for x in rmm if _sleutel(x['name']) not in conf_n]
+    weg = [x for x in conf if rmm and _WERKPLEK.search(f"{x['type']} {x['os']}") and _sleutel(x['name']) not in rmm_n
+           and not re.search(r'inactive|inactief|retired|afgevoerd', x['status'], re.I)]
+    at_contacten, at_fout = [], ''
+    if bed:
+        try:
+            at_contacten = API['at.contacten'](c, {'companyId': bed['id'], 'companyName': bed['name']}).get('contacts') or []
+        except Exception as e:  # noqa: BLE001
+            at_fout = str(e)[:150]
+    ig_mail = {str(x['email']).lower() for x in ig['contactList'] if x['email']}
+    ig_naam = {x['name'].lower() for x in ig['contactList']}
+    contact_mist = [x for x in at_contacten if (x.get('email') or '').lower() not in ig_mail and x['name'].lower() not in ig_naam]
+
+    auto = (GEDEELD.lees_raw('doc-auto', 300) or {}).get(str(o['id'])) or {}
+    basis = []
+    for sl, label, rx, kan_auto, sjabloon in BASIS:
+        treffers = [d for d in docs if re.search(rx, f"{d['title']} {d.get('soort') or ''}", re.I)]
+        aanwezig = bool(treffers) or any(re.search(rx, t, re.I) for t in teksten) or (sl == 'werkplekken' and len(conf) > 0) \
+            or (sl == 'contacten' and (ig['counts'].get('contacts') or 0) > 0) or sl in auto
+        basis.append({'key': sl, 'label': label, 'present': aanwezig, 'auto': kan_auto, 'template': sjabloon, 'autoDoc': bool(auto.get(sl)),
+                      'docs': [{'id': d['id'], 'title': d['title']} for d in treffers[:3]]})
+    oud = [d for d in docs if (_dagen(d.get('updated') or '') or 0) > OUD_DAGEN]
+    groep: dict = {}
+    for d in docs:
+        groep.setdefault(re.sub(r'[^a-z0-9]', '', d['title'].lower()), []).append(d)
+    dubbel = [[{'id': d['id'], 'title': d['title'], 'updated': d.get('updated') or '', 'type': d['type']} for d in sorted(g, key=lambda x: x.get('updated') or '', reverse=True)]
+              for g in groep.values() if len(g) > 1]
+    dekking = sum(1 for x in basis if x['present']) / len(basis)
+    actueel = 1 - (len(oud) / len(docs) if docs else 0)
+    score = round(100 * (0.7 * dekking + 0.3 * actueel - min(0.15, 0.02 * (len(ontbreekt) + len(weg)))))
+    uit = {'org': o['name'], 'orgId': o['id'], 'company': bed, 'score': max(0, score), 'at': datetime.now().strftime('%H:%M'),
+           'counts': {**ig['counts'], 'configurations': len(conf), 'documents': len(docs), 'flexibleAssets': sum(ig['assetTypes'].values())},
+           'assetTypes': sorted(({'name': n, 'count': v} for n, v in ig['assetTypes'].items()), key=lambda x: -x['count']),
+           'basis': basis, 'stale': [{'id': d['id'], 'title': d['title'], 'updated': d.get('updated') or '', 'type': d['type']} for d in
+                                    sorted(oud, key=lambda d: d.get('updated') or '')][:100],
+           'duplicates': dubbel[:50], 'rmm': {'count': len(rmm), 'missing': ontbreekt[:200], 'error': rmm_fout},
+           'orphans': weg[:200], 'contacts': {'autotask': len(at_contacten), 'missing': contact_mist[:200], 'error': at_fout},
+           'autoDocs': sorted(auto)}
+    _CACHE[k] = (time.time(), uit)
+    return uit
+
+
+@api('doc.config.archiveer')
+def doc_config_archiveer(c: Ctx, b: dict) -> dict:
+    """Configuraties die niet meer in Datto RMM staan archiveren in IT Glue (omkeerbaar in IT Glue)."""
+    from . import h_itglue as IG
+    _zet_auth(c)
+    ids = [str(x) for x in b.get('ids') or []][:200]
+    if not ids:
+        raise ApiFout('Kies de configuraties.')
+    ok, fouten = 0, []
+    for i in ids:
+        try:
+            IG._req('PATCH', f'/configurations/{i}', body={'data': {'type': 'configurations', 'attributes': {'archived': True}}})
+            ok += 1
+        except ApiFout as e:
+            fouten.append(f'{i}: {e}')
+    with _lock:
+        for k in [k for k in _CACHE if isinstance(k, tuple) and k[0] == 'dossier']:
+            _CACHE.pop(k, None)
+    c.L(f'{ok} configuratie(s) gearchiveerd in IT Glue' + (f'; {len(fouten)} niet gelukt' if fouten else '') + '.')
+    return {'ok': ok, 'errors': fouten[:20]}
+
+
+# ---------------------------------------------------------------- Automatische documenten uit de app
+def m365_feiten(c: Ctx, company_id, naam: str) -> dict:
+    """Microsoft 365-feiten van de klant (testmodus vervangt dit)."""
+    from .context import Ctx as _Ctx
+    from .h_automatisering import _klant_openen
+    from .h_omgevingen import tenant_van
+    k = tenant_van(c.staat, company_id, naam)
+    if not k:
+        raise ApiFout(f'{naam} staat niet in Microsoft 365 beheer (geen GDAP-relatie of niet gekoppeld).')
+    if k.get('access') is False:
+        raise ApiFout(f"Geen toegang tot Microsoft 365 van {k.get('name')} (GDAP).")
+    t = _klant_openen(c.staat, k['id'], k.get('name') or naam)
+    cx = _Ctx(c.staat, 'doc.auto', t.id)
+
+    def probeer(fn, std):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            log.info('Automatisch document M365 (%s): %s', naam, str(e)[:120])
+            return std
+    org = probeer(lambda: (cx.g.all('/organization?$select=displayName,id,createdDateTime,countryLetterCode') or [{}])[0], {})
+    doms = probeer(lambda: cx.g.all('/domains?$select=id,isDefault,isVerified,authenticationType'), [])
+    skus = probeer(lambda: cx.g.all('/subscribedSkus?$select=skuPartNumber,consumedUnits,prepaidUnits,capabilityStatus'), [])
+    sd = probeer(lambda: cx.g.get('/policies/identitySecurityDefaultsEnforcementPolicy').get('isEnabled'), None)
+    ca = probeer(lambda: cx.g.all('/identity/conditionalAccess/policies?$select=displayName,state'), None)
+    ga = probeer(lambda: len(cx.g.all("/directoryRoles(roleTemplateId='62e90394-69f5-4237-9190-012177145e10')/members?$select=id")), None)
+    users = probeer(lambda: len(cx.g.all('/users?$select=id&$filter=accountEnabled eq true and userType eq \'Member\'')), None)
+    dev = probeer(lambda: len(cx.g.all('/deviceManagement/managedDevices?$select=id')), None)
+    return {'tenant': org.get('displayName') or k.get('name') or naam, 'tenantId': k['id'], 'created': str(org.get('createdDateTime') or '')[:10],
+            'domains': [{'name': d['id'], 'default': d.get('isDefault'), 'verified': d.get('isVerified'), 'auth': d.get('authenticationType')} for d in doms],
+            'licenses': [{'sku': s.get('skuPartNumber'), 'used': s.get('consumedUnits'), 'total': (s.get('prepaidUnits') or {}).get('enabled')} for s in skus
+                         if (s.get('prepaidUnits') or {}).get('enabled')],
+            'securityDefaults': sd, 'ca': None if ca is None else [{'name': p.get('displayName'), 'state': p.get('state')} for p in ca],
+            'globalAdmins': ga, 'users': users, 'intune': dev}
+
+
+_STAAT = {'enabled': 'aan', 'disabled': 'uit', 'enabledForReportingButNotEnforced': 'alleen rapporteren'}
+
+
+def _tekst_m365(f: dict) -> str:
+    r = [f"# Tenant", f"- Naam: {f['tenant']}", f"- Tenant-ID: {f['tenantId']}"]
+    if f.get('created'):
+        r.append(f"- Aangemaakt: {f['created']}")
+    if f.get('users') is not None:
+        r.append(f"- Actieve gebruikers: {f['users']}")
+    r += ['', '# Domeinen'] + [f"- {d['name']}{' (standaard)' if d['default'] else ''}{'' if d['verified'] else ' (niet geverifieerd)'}"
+                               + (' - federatief' if str(d.get('auth') or '').lower() == 'federated' else '') for d in f['domains']]
+    r += ['', '# Licenties'] + [f"- {x['sku']}: {x['used']} van {x['total']} in gebruik" for x in sorted(f['licenses'], key=lambda x: str(x['sku']))]
+    r += ['', '# Beveiliging']
+    if f.get('globalAdmins') is not None:
+        r.append(f"- Global Administrators: {f['globalAdmins']}")
+    if f.get('securityDefaults') is not None:
+        r.append(f"- Security Defaults: {'aan' if f['securityDefaults'] else 'uit'}")
+    if f.get('ca') is not None:
+        r.append(f"- Voorwaardelijke toegang: {len(f['ca'])} beleidsregel(s)")
+        r += [f"- {p['name']}: {_STAAT.get(p['state'], p['state'])}" for p in f['ca']]
+    if f.get('intune') is not None:
+        r.append(f"- Apparaten in Intune: {f['intune']}")
+    return '\n'.join(r)
+
+
+def _tekst_werkplekken(devs: list[dict]) -> str:
+    srv = [d for d in devs if re.search(r'server', f"{d.get('type')} {d.get('os')}", re.I)]
+    wp = [d for d in devs if d not in srv]
+    regel = lambda d: (f"- {d['name']}: {d.get('os') or 'onbekend besturingssysteem'}" + (f", gebruiker {d['user']}" if d.get('user') else '')  # noqa: E731
+                       + (f", IP {d['ip']}" if d.get('ip') else '') + (f", laatst gezien {d['lastSeen']}" if d.get('lastSeen') else '')
+                       + (f", {d['description']}" if d.get('description') else ''))
+    r = ['# Samenvatting', f'- Servers: {len(srv)}', f'- Werkplekken en overige apparaten: {len(wp)}',
+         f"- Online op het moment van bijwerken: {sum(1 for d in devs if d.get('online'))}"]
+    if srv:
+        r += ['', '# Servers'] + [regel(d) for d in sorted(srv, key=lambda d: d['name'].lower())]
+    if wp:
+        r += ['', '# Werkplekken'] + [regel(d) for d in sorted(wp, key=lambda d: d['name'].lower())]
+    return '\n'.join(r)
+
+
+_BK = {'ok': 'in orde', 'warn': 'aandacht', 'err': 'mislukt', 'unknown': 'onbekend', 'paused': 'gepauzeerd'}
+
+
+def _tekst_backup(items: list[dict]) -> str:
+    per: dict = {}
+    for it in items:
+        per.setdefault(it.get('source') or 'Back-up', []).append(it)
+    r = ['# Samenvatting', f'- Onderdelen met back-up: {len(items)}', f"- In orde: {sum(1 for x in items if x.get('status') == 'ok')}",
+         f"- Aandacht of mislukt: {sum(1 for x in items if x.get('status') in ('warn', 'err'))}"]
+    for bron, lijst in sorted(per.items()):
+        r += ['', f'# {bron}'] + [f"- {x.get('name') or 'onbekend'}: {_BK.get(x.get('status'), x.get('status') or '')}"
+                                  + (f", laatste back-up {str(x['last'])[:16].replace('T', ' ')}" if x.get('last') else '') + (f" ({x['message']})" if x.get('message') else '')
+                                  for x in sorted(lijst, key=lambda x: str(x.get('name') or '').lower())]
+    r += ['', '# Herstel', '- Herstel aanvragen via de servicedesk; de back-upstatus wordt dagelijks gecontroleerd.']
+    return '\n'.join(r)
+
+
+def _tekst_contacten(lijst: list[dict]) -> str:
+    r = ['# Contactpersonen'] + [f"- {x['name']}" + (f" ({x['title']})" if x.get('title') else '') + (f", {x['email']}" if x.get('email') else '')
+                                 + (f", {x['phone']}" if x.get('phone') else '') for x in lijst]
+    return '\n'.join(r)
+
+
+def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
+    bed = _bedrijf(o['name'])
+    if soort == 'm365':
+        return _tekst_m365(m365_feiten(c, bed['id'] if bed else None, o['name']))
+    if soort == 'werkplekken':
+        devs = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
+        if not devs:
+            raise ApiFout('Geen apparaten gevonden in Datto RMM voor deze klant.')
+        return _tekst_werkplekken(devs)
+    if soort == 'backup':
+        from .h_rmm import zelfde_naam
+        r = API['bk.overzicht'](c, {})
+        k = next((x for x in r.get('customers') or [] if zelfde_naam(o['name'], x['name'])), None)
+        if not k:
+            raise ApiFout('Geen back-up gevonden voor deze klant in het back-upoverzicht' + (' (wordt nog opgehaald, probeer het zo opnieuw)' if r.get('busy') else '') + '.')
+        return _tekst_backup(k['items'])
+    if soort == 'contacten':
+        if not bed:
+            raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')
+        lijst = API['at.contacten'](c, {'companyId': bed['id'], 'companyName': bed['name'], 'fresh': True}).get('contacts') or []
+        if not lijst:
+            raise ApiFout('Geen actieve contactpersonen in Autotask.')
+        return _tekst_contacten(lijst)
+    raise ApiFout('Onbekende soort.')
+
+
+def maak_auto(c: Ctx, o: dict, soort: str) -> dict:
+    from . import h_itglue as IG
+    from .h_documentatie import _doc_type, _html
+    tekst = _opbouwen(c, o, soort)
+    nu = datetime.now().strftime('%d-%m-%Y %H:%M')
+    tekst = f"Automatisch bijgewerkt op {nu} uit de beheeromgeving. Handmatige aanvullingen horen in een eigen document; dit document wordt bij bijwerken overschreven.\n\n{tekst}"
+    titel = f"{AUTO[soort]} - {o['name']}"
+    traits = {'titel': titel[:250], 'soort': f'Automatisch: {AUTO[soort]}', 'inhoud': _html(tekst), 'gekoppeld-aan': '', 'bijgewerkt': nu}
+    with _lock:
+        d = GEDEELD.lees_raw('doc-auto', 0) or {}
+    bestaand = (d.get(str(o['id'])) or {}).get(soort)
+    url, aid = '', bestaand
+    if bestaand:
+        try:
+            r = IG._req('PATCH', f'/flexible_assets/{bestaand}', body={'data': {'type': 'flexible-assets', 'attributes': {'traits': traits}}})
+            url = ((r.get('data') or {}).get('attributes') or {}).get('resource-url') or ''
+        except ApiFout as e:
+            if getattr(e, 'status', 0) == 404 or 'not found' in str(e).lower():
+                bestaand = None   # weggehaald in IT Glue: opnieuw aanmaken
+            else:
+                raise
+    if not bestaand:
+        r = IG._req('POST', '/flexible_assets', body={'data': {'type': 'flexible-assets', 'attributes': {
+            'organization-id': o['id'], 'flexible-asset-type-id': _doc_type(), 'traits': traits}}})
+        aid = (r.get('data') or {}).get('id')
+        url = ((r.get('data') or {}).get('attributes') or {}).get('resource-url') or ''
+        with _lock:
+            d = GEDEELD.lees_raw('doc-auto', 0) or {}
+            d.setdefault(str(o['id']), {})[soort] = aid
+            GEDEELD.schrijf_raw('doc-auto', d)
+    return {'kind': soort, 'title': titel, 'id': aid, 'url': url}
+
+
+@api('doc.auto')
+def doc_auto(c: Ctx, b: dict) -> dict:
+    from . import h_itglue as IG
+    _zet_auth(c)
+    o = _org(str(b.get('org') or ''))
+    soorten = [s for s in b.get('kinds') or list(AUTO) if s in AUTO]
+    gedaan, fouten = [], []
+    for s in soorten:
+        try:
+            gedaan.append(maak_auto(c, o, s))
+        except Exception as e:  # noqa: BLE001
+            fouten.append({'kind': s, 'title': AUTO[s], 'error': str(e)[:200]})
+    if gedaan:
+        c.L(f"IT Glue bij {o['name']}: {', '.join(x['title'].split(' - ')[0] for x in gedaan)} automatisch bijgewerkt.")
+        with IG._lock:
+            IG._INDEX['t'] = time.time() - IG.INDEX_VERS - 1 if IG._INDEX['t'] else 0
+        IG.index_achtergrond()
+    _CACHE.pop(('dossier', o['id']), None)
+    return {'done': gedaan, 'errors': fouten}
+
+
+_JOB: dict = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
+
+
+@api('doc.auto.alle')
+def doc_auto_alle(c: Ctx, b: dict) -> dict:
+    """Alle automatische documenten bijwerken bij de klanten die ze al hebben (achtergrond)."""
+    from . import h_itglue as IG
+    _zet_auth(c)
+    if _JOB['bezig']:
+        return dict(_JOB)
+    d = GEDEELD.lees_raw('doc-auto', 0) or {}
+    orgs = {str(o['id']): o for o in IG._INDEX.get('orgs') or []}
+    werk = [(orgs[k], list(v)) for k, v in d.items() if k in orgs and v]
+    _JOB.update(bezig=True, klaar=0, totaal=len(werk), fouten=[], eind='')
+
+    def run():
+        try:
+            for o, soorten in werk:
+                for s in soorten:
+                    try:
+                        maak_auto(c, o, s)
+                    except Exception as e:  # noqa: BLE001
+                        _JOB['fouten'].append(f"{o['name']} - {AUTO.get(s, s)}: {str(e)[:120]}")
+                _JOB['klaar'] += 1
+        finally:
+            _JOB.update(bezig=False, eind=datetime.now().strftime('%H:%M'))
+            log.info('Automatische documenten: %d klanten bijgewerkt, %d fouten', _JOB['klaar'], len(_JOB['fouten']))
+    threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-auto').start()
+    c.L(f'Automatische documenten bijwerken gestart voor {len(werk)} klant(en).')
+    return dict(_JOB)
+
+
+@api('doc.auto.status')
+def doc_auto_status(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    d = GEDEELD.lees_raw('doc-auto', 300) or {}
+    return {**_JOB, 'orgs': len([k for k, v in d.items() if v])}
+
+
+# ---------------------------------------------------------------- Verloopt binnenkort
+@api('doc.verloopt')
+def doc_verloopt(c: Ctx, b: dict) -> dict:
+    from . import h_itglue as IG
+    _zet_auth(c)
+    if IG._sleutel() is None:
+        return {'configured': False, 'items': []}
+    item = _CACHE.get('verloop')
+    if not item or time.time() - item[0] > 1800 or b.get('fresh'):
+        item = (time.time(), ophalen_verloop())
+        _CACHE['verloop'] = item
+    dagen = int(b.get('days') or 90)
+    org = str(b.get('org') or '')
+    from .h_rmm import zelfde_naam
+    uit = []
+    for x in item[1]:
+        if org and x['org'] != org and not zelfde_naam(org, x['org'] or ''):
+            continue
+        nog = -(_dagen(x['date']) or 0) if x['date'] else None
+        if nog is None or nog > dagen or nog < -60:
+            continue
+        uit.append({**x, 'left': nog})
+    uit.sort(key=lambda x: x['left'])
+    bedrijven = {}
+    for n in {x['org'] for x in uit[:300]}:
+        bed = _bedrijf(n)
+        if bed:
+            bedrijven[n] = bed
+    for x in uit:
+        x['company'] = bedrijven.get(x['org'])
+    return {'configured': True, 'items': uit[:500], 'at': datetime.fromtimestamp(item[0]).strftime('%H:%M'),
+            'expired': sum(1 for x in uit if x['left'] < 0), 'soon': sum(1 for x in uit if 0 <= x['left'] <= 30)}
+
+
+# ---------------------------------------------------------------- Vraag de documentatie
+VRAAG_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['gevonden', 'antwoord', 'bronnen'], 'properties': {
+    'gevonden': {'type': 'boolean', 'description': 'Staat het antwoord (deels) in de documenten?'},
+    'antwoord': {'type': 'string', 'description': 'Antwoord in het Nederlands, kort en concreet, alleen uit de documenten. Stappen als lijst met -.'},
+    'bronnen': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'Nummers van de gebruikte documenten.'}}}
+
+
+def _rangschik(q: str, docs: list[dict], n: int = 6) -> list[tuple[float, dict]]:
+    from . import h_itglue as IG
+    ws = set(IG.woorden(q))
+    if not ws:
+        return []
+    df = IG._INDEX.get('df') or {}
+    tot = max(1, len(IG._INDEX.get('docs') or []))
+    import math
+    uit = []
+    for d in docs:
+        w = d.get('w') or set(IG.woorden(f"{d['title']} {d['text']}"))
+        wt = d.get('wt') or set(IG.woorden(d['title']))
+        s = sum(math.log(1 + tot / (1 + df.get(x, 0))) * (2.5 if x in wt else 1) for x in ws if x in w)
+        if s > 0:
+            uit.append((s, d))
+    uit.sort(key=lambda x: -x[0])
+    return uit[:n]
+
+
+@api('doc.vraag')
+def doc_vraag(c: Ctx, b: dict) -> dict:
+    from . import h_advies as AD
+    from . import h_docweergave as DW
+    from . import h_itglue as IG
+    from .h_documentatie import _document_inhoud
+    _zet_auth(c)
+    q = str(b.get('q') or '').strip()
+    if len(q) < 4:
+        raise ApiFout('Stel een vraag.')
+    if IG._sleutel() is None:
+        raise ApiFout('IT Glue is nog niet gekoppeld.')
+    IG.index_achtergrond()
+    org = str(b.get('org') or '')
+    intern = lambda n: not n or re.search(r'justdata', n, re.I)  # noqa: E731 - interne kennis telt altijd mee
+    docs = [d for d in IG._INDEX.get('docs') or [] if not org or d['org'] == org or intern(d['org'])]
+    top = _rangschik(q, docs)
+    bronnen = []
+    for i, (s, d) in enumerate(top, 1):
+        tekst = d['text']
+        if str(d['id']).startswith('d'):
+            try:
+                tekst = DW.tekst(_document_inhoud(d)) or tekst
+            except Exception:  # noqa: BLE001
+                pass
+        tekst = re.sub(r'(?i)(wachtwoord|password|passwd|pwd)\s*[:=]\s*\S+', r'\1: [weggelaten]', tekst)
+        bronnen.append({'n': i, 'id': d['id'], 'title': d['title'], 'org': d['org'], 'type': d['type'], 'url': d['url'], 'updated': d.get('updated') or '',
+                        'text': tekst[:9000], 'snippet': re.sub(r'\s+', ' ', tekst)[:220]})
+    vorm = lambda x: {k: x[k] for k in ('n', 'id', 'title', 'org', 'type', 'url', 'updated', 'snippet')}  # noqa: E731
+    if not bronnen:
+        return {'answer': '', 'found': False, 'sources': [], 'ai': False}
+    if not AD.beschikbaar():
+        return {'answer': '', 'found': True, 'sources': [vorm(x) for x in bronnen], 'ai': False}
+    prompt = (f"Vraag van een servicedeskmedewerker{f' over klant {org}' if org else ''}:\n{AD.schoon(q, 500)}\n\nDocumenten uit IT Glue:\n"
+              + '\n\n'.join(f"[{x['n']}] {x['title']} ({x['org'] or 'intern'}, bijgewerkt {x['updated']})\n{AD.schoon(x['text'], 9000)}" for x in bronnen)
+              + '\n\nBeantwoord de vraag ALLEEN met wat in deze documenten staat en noem de nummers van de gebruikte documenten. '
+                'Staat het er niet in, zeg dat dan (gevonden = false) en verzin niets. Noem nooit wachtwoorden. '
+                'Zeg erbij als een document ouder dan een jaar is en de informatie dus mogelijk niet meer klopt.')
+    a = AD._vraag(prompt, VRAAG_SCHEMA, 'low', 3000)
+    gebruikt = [x for x in bronnen if x['n'] in (a.get('bronnen') or [])] or bronnen[:3]
+    c.L(f"Vraag aan de documentatie{f' van {org}' if org else ''}: {q[:80]}")
+    return {'answer': a.get('antwoord') or '', 'found': bool(a.get('gevonden')), 'sources': [vorm(x) for x in gebruikt],
+            'other': [vorm(x) for x in bronnen if x not in gebruikt], 'ai': True}

@@ -1,11 +1,12 @@
 // Declaraties (v2.74): iedereen declareert snel (klein knopje bovenin, venster met omschrijving, bedrag, datum en bijlagen); de
 // administratie ziet alles in het onderdeel Declaraties en handelt af of wijst af (met reden; de medewerker krijgt een e-mail).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCircle2, Download, PackagePlus, Paperclip, Receipt, RefreshCw, RotateCcw, Search, Settings, Ticket, Trash2, X, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Layers, Download, PackagePlus, Paperclip, Receipt, RefreshCw, RotateCcw, Search, Settings, Ticket, Trash2, X, XCircle } from 'lucide-react';
 import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 
 const STATUS = { open: ['Open', 'o'], afgehandeld: ['Afgehandeld', 'g'], afgewezen: ['Afgewezen', 'r'] };
 const eur = (v) => (v == null || v === '' ? '' : `€ ${Number(v).toFixed(2).replace('.', ',')}`);
@@ -127,17 +128,20 @@ export default function Declaraties() {
   if (!d) return <div className="klanten breed"><Loading text="Declaraties ophalen..." /></div>;
   return (
     <div className="klanten breed">
-      <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Declaraties</h2>
-        <div className="hint" style={{ margin: 0 }}>Ingediend door de medewerkers. Afhandelen of afwijzen kan hier of met de knoppen in de e-mail.</div></div>
-        <div className="btns"><Btn s icon={Download} onClick={() => csv(`declaraties-${vandaag()}.csv`, [['Datum', 'Medewerker', 'Omschrijving', 'Bedrag', 'Status', 'Door', 'Wanneer', 'Reden/notitie'],
+      <Hero icon={Receipt} titel="Declaraties" sub="Ingediend door de medewerkers. Afhandelen of afwijzen kan hier of met de knoppen in de e-mail."
+        acties={<><Btn icon={Download} onClick={() => csv(`declaraties-${vandaag()}.csv`, [['Datum', 'Medewerker', 'Omschrijving', 'Bedrag', 'Status', 'Door', 'Wanneer', 'Reden/notitie'],
           ...lijst.map((x) => [x.date, x.byName, x.text, x.amount ?? '', STATUS[x.status]?.[0], x.doneBy || '', x.doneAt || '', x.reason || x.note || ''])])}>CSV</Btn>
-          <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div></div>
+          <Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></>}>
+        {[['open', 'Open', Clock, 'o'], ['afgehandeld', 'Afgehandeld', CheckCircle2, 'g'], ['afgewezen', 'Afgewezen', XCircle, 'r'], ['alle', 'Alle declaraties', Layers, 'c']].map(([k, l, I, kl]) => {
+          const xs = alle.filter((x) => k === 'alle' || x.status === k);
+          const bedrag = xs.reduce((n, x) => n + (Number(x.amount) || 0), 0);
+          return <Kpi key={k} icon={I} n={xs.length} l={l} s={bedrag ? eur(bedrag) : 'geen bedrag'} k={k === 'open' && !xs.length ? 'g' : kl} on={st === k} onClick={() => { setSt(k); setSel([]); }} />;
+        })}
+      </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {!d.configured && <Msg kind="warn">Er is nog niemand ingesteld die declaraties afhandelt; de e-mails worden dan niet verstuurd. De directie stelt dit hieronder in.</Msg>}
       <AdministratieInstellen />
       <div className="btns" style={{ margin: '10px 0', alignItems: 'center', flexWrap: 'nowrap' }}>
-        <div className="tv-filter" style={{ margin: 0 }}>{[['open', `Open (${alle.filter((x) => x.status === 'open').length})`], ['afgehandeld', 'Afgehandeld'], ['afgewezen', 'Afgewezen'], ['alle', 'Alle']].map(([k, l]) =>
-          <button key={k} className={st === k ? 'on' : ''} onClick={() => { setSt(k); setSel([]); }}>{l}</button>)}</div>
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek in omschrijving of medewerker..." /></div>
         <select value={wie} onChange={(e) => setWie(e.target.value)} style={{ width: 'auto' }}><option value="">Alle medewerkers</option>{mensen.map((m) => <option key={m}>{m}</option>)}</select>
       </div>

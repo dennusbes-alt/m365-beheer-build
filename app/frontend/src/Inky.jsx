@@ -7,6 +7,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, ExternalLi
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
+import { Hero, KpiRij, TegelKpi } from './Rijk.jsx';
 import { Lijn, Staven, nl } from './Grafiek.jsx';
 
 const DREIG = { neutral: ['Veilig', 'g'], caution: ['Verdacht', 'o'], danger: ['Gevaarlijk', 'r'] };
@@ -52,12 +53,7 @@ function useSort(rijen, start, richting = -1) {
   return [sorted, Th];
 }
 
-const Tegel = ({ label, n, kleur, sub, on, onClick }) => (
-  <div className={`card${onClick ? ' tegelklik' : ''}`} onClick={onClick} style={on ? { borderColor: 'var(--cy)', boxShadow: '0 0 0 2px rgba(0,174,239,.25)' } : undefined}>
-    <div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
-    {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}
-  </div>);
+const Tegel = TegelKpi;
 
 export default function Inky() {
   const [st, setSt] = useState(null);
@@ -84,10 +80,8 @@ export default function Inky() {
   const rapport = () => act('ik.rapport', { teamId: klant || null, ...periode }, { msg: `INKY-rapport ${klant ? teams.find((t) => t.id === klant)?.name : 'alle klanten'} opstellen...` });
   return (
     <>
-      <div className="headrow" style={{ marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>INKY: inkomende mail</h2>
-          <div className="hint" style={{ margin: 0 }}>Spam- en phishingfilter · {periode.since.split('-').reverse().join('-')} t/m {periode.until.split('-').reverse().join('-')}</div></div>
-        <div className="btns" style={{ alignItems: 'center' }}>
+      <Hero icon={ShieldCheck} titel="INKY: inkomende mail" sub={<>Spam- en phishingfilter · {periode.since.split('-').reverse().join('-')} t/m {periode.until.split('-').reverse().join('-')}</>}
+        acties={<>
           <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', maxWidth: 260 }}>
             <option value="">Alle klanten ({teams.length})</option>
             {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
@@ -98,9 +92,7 @@ export default function Inky() {
             <span className="hint" style={{ margin: 0 }}>t/m</span>
             <input type="date" value={eigen.until} min={eigen.since} onChange={(e) => setEigen({ ...eigen, until: e.target.value })} style={{ width: 150 }} /></>}
           <Btn s icon={FileText} onClick={rapport} title="PDF-rapport voor de gekozen klant (of alle klanten) en periode">Rapport (PDF)</Btn>
-          {st.console && <Btn s icon={ExternalLink} onClick={() => openUrl(st.console)}>INKY-console</Btn>}
-        </div>
-      </div>
+          {st.console && <Btn s icon={ExternalLink} onClick={() => openUrl(st.console)}>INKY-console</Btn>}</>} />
       <Tabs value={tab} onChange={setTab} tabs={[['overzicht', 'Overzicht', ShieldCheck], ['gemeld', `Gemelde e-mails${gemeldN != null ? ` (${gemeldN})` : ''}`, Flag],
         ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['dmarc', 'DMARC & DNS', Globe]]} />
       <div style={{ marginTop: 10 }}>
@@ -149,13 +141,13 @@ function Overzicht({ periode, klant, setKlant, naar, gemeld }) {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="hint" style={{ margin: 0 }}>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · statistiek over volledige dagen {d.since?.split('-').reverse().join('-')} t/m {d.until?.split('-').reverse().join('-')} (INKY: max. 90 dagen, tot 6 maanden terug)
         <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)} style={{ marginLeft: 8 }}>Vernieuwen</Btn></div>
-      <div className="tegels" style={{ marginTop: 8 }}>
-        <Tegel label="Gecontroleerde berichten" n={nl(tot)} sub={klant ? sel[0]?.name : `${rijen.length} klanten`} />
-        <Tegel label="Veilig" n={nl(som('neutral'))} kleur="gr" sub={pc(som('neutral'), tot)} />
-        <Tegel label="Verdacht" n={nl(som('caution'))} kleur="or" sub={`${pc(som('caution'), tot)} · spam, let op`} onClick={() => naar('berichten')} />
-        <Tegel label="Gevaarlijk" n={nl(som('danger'))} kleur={som('danger') ? 'rd' : 'gr'} sub={`${pc(som('danger'), tot)} · phishing e.d.`} onClick={() => naar('berichten')} />
-        <Tegel label="Gemelde e-mails open" n={gemeld == null ? '...' : openN} kleur={openN ? 'or' : 'gr'} sub="door medewerkers gemeld" onClick={() => naar('gemeld')} />
-      </div>
+      <KpiRij>
+        <Tegel icon={Inbox} label="Gecontroleerde berichten" n={nl(tot)} sub={klant ? sel[0]?.name : `${rijen.length} klanten`} />
+        <Tegel icon={CheckCircle2} label="Veilig" n={nl(som('neutral'))} kleur="gr" sub={pc(som('neutral'), tot)} />
+        <Tegel icon={AlertTriangle} label="Verdacht" n={nl(som('caution'))} kleur="or" sub={`${pc(som('caution'), tot)} · spam, let op`} onClick={() => naar('berichten')} />
+        <Tegel icon={ShieldAlert} label="Gevaarlijk" n={nl(som('danger'))} kleur={som('danger') ? 'rd' : 'gr'} sub={`${pc(som('danger'), tot)} · phishing e.d.`} onClick={() => naar('berichten')} />
+        <Tegel icon={Flag} label="Gemelde e-mails open" n={gemeld == null ? '...' : openN} kleur={openN ? 'or' : 'gr'} sub="door medewerkers gemeld" onClick={() => naar('gemeld')} />
+      </KpiRij>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)', gap: 14, marginTop: 14 }}>
         <Card title="Verdacht en gevaarlijk per dag" icon={ShieldAlert}>
           {lab.length ? <Lijn labels={lab.map((x) => `${x.slice(8, 10)}-${x.slice(5, 7)}`)} reeksen={[{ naam: 'Verdacht', kleur: 'or', waarden: lab.map((x) => dagen[x][1]) },

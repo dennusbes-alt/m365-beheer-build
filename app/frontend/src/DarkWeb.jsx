@@ -6,6 +6,7 @@ import { AlertTriangle, Building2, CheckCircle2, Copy, Eye, FileUp, KeyRound, Ma
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { Hero } from './Rijk.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { exportsInlezen } from './Importeren.jsx';
@@ -61,26 +62,21 @@ export default function DarkWeb() {
     <button key={k} type="button" className={'db-tegel' + (rood && n ? ' rood' : '') + (on ? ' on' : '')} onClick={fn}><I size={20} /><b>{n || 0}</b><span>{l}</span></button>);
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Dark Web ID</h2>
-          <div className="hint" style={{ margin: 0 }}>Gelekte e-mailadressen en wachtwoorden van klanten, uit de tickets die Dark Web ID in Autotask maakt en uit ingelezen exports. Bijgewerkt {d.at || ''}.</div></div>
-        <div className="btns">
+      <Hero icon={KeyRound} titel="Dark Web ID" sub={`Gelekte e-mailadressen en wachtwoorden van klanten, uit de tickets die Dark Web ID in Autotask maakt en uit ingelezen exports. Bijgewerkt ${d.at || ''}.`}
+        acties={<>
           <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[30, 90, 180, 365, 730, 3650].map((n) => <option key={n} value={n}>{n === 3650 ? 'Alles' : n < 365 ? `Laatste ${n} dagen` : n === 365 ? 'Laatste jaar' : `Laatste ${n / 365} jaar`}</option>)}</select>
-          {d.canImport && <Btn s icon={FileUp} onClick={inlezen} title="Compromise List-exports van Dark Web ID inlezen (historie)">Exports inlezen</Btn>}
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        </div>
-      </div>
-      {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {!d.error && !alle.length && <Msg kind="info">Geen lekken gevonden in deze periode. {st?.admin ? 'Is de Autotask-koppeling in Dark Web ID al ingesteld? Zie Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt de koppeling in onder Instellingen > Dark Web ID en BullPhish ID.'}
-        {d.canImport && <> Historie van voor de koppeling? <button type="button" className="linkknop" onClick={inlezen}>Lees de Compromise List-exports in</button>.</>}</Msg>}
-      <div className="db-tegels">
+          {d.canImport && <Btn icon={FileUp} onClick={inlezen} title="Compromise List-exports van Dark Web ID inlezen (historie)">Exports inlezen</Btn>}
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
         {tegel('hoog', c.high, 'Wachtwoord gelekt (open)', KeyRound, true, risico === 'hoog', () => { setStand('open'); setRisico(risico === 'hoog' ? '' : 'hoog'); })}
         {tegel('nm', c.notInformed, 'Nog niet geinformeerd', Mail, true, stand === 'nietgemaild', () => setStand(stand === 'nietgemaild' ? 'open' : 'nietgemaild'))}
         {tegel('open', c.open, 'Open lekken', ShieldAlert, false, stand === 'open' && !risico, () => { setStand('open'); setRisico(''); })}
         {tegel('pers', c.people, 'Personen', User, false, false, () => {})}
         {tegel('kl', c.customers, 'Klanten', Building2, false, false, () => {})}
         {tegel('klaar', c.done, 'Afgerond', CheckCircle2, false, stand === 'klaar', () => setStand(stand === 'klaar' ? 'open' : 'klaar'))}
-      </div>
+      </Hero>
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {!d.error && !alle.length && <Msg kind="info">Geen lekken gevonden in deze periode. {st?.admin ? 'Is de Autotask-koppeling in Dark Web ID al ingesteld? Zie Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt de koppeling in onder Instellingen > Dark Web ID en BullPhish ID.'}
+        {d.canImport && <> Historie van voor de koppeling? <button type="button" className="linkknop" onClick={inlezen}>Lees de Compromise List-exports in</button>.</>}</Msg>}
       <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={stand} onChange={(e) => setStand(e.target.value)} style={{ width: 'auto' }}>

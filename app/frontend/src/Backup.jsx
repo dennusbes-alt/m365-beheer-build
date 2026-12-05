@@ -1,11 +1,12 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
+import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, csv, dt } from './ui.jsx';
+import { Hero, TegelKpi } from './Rijk.jsx';
 
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
 const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d5dee6' };
@@ -165,13 +166,7 @@ const UITKOMST = { OK: 'g', 'Actie nodig': 'o', Opgelost: 'g' };
 const KLEUR = { ...UITKOMST, 'Ticket aangemaakt': 'o' };   // oudere afvinkingen
 const vandaagStr = () => new Date().toDateString();
 const sleutel = (n) => String(n || '').trim().toLowerCase();
-const Tegel = ({ label, n, kleur, sub, on, onClick }) => (
-  <div className="card tegelklik" onClick={onClick} style={on ? { borderColor: 'var(--cy)', boxShadow: '0 0 0 2px rgba(0,174,239,.25)' } : undefined}>
-    <div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
-    {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}
-  </div>
-);
+const Tegel = TegelKpi;
 const tijd = (s) => (s ? (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('-') : dt(s)) : '-');
 
 // Datto SaaS Protection per gebruiker, gedeeld postvak, SharePoint-site en team; wat misgaat staat bovenaan
@@ -348,29 +343,23 @@ export default function Backup() {
       {kies.length > 0 && <div className="sdq-bulk"><b>{kies.length} klant(en) gekozen</b>
         <Btn s v="p" icon={ClipboardCheck} onClick={() => afvinken(kies)}>Afvinken (OK)</Btn><Btn s onClick={() => afvinken(kies, true)}>Met afwijking...</Btn>
         <Btn s onClick={() => setKies([])}>Selectie opheffen</Btn></div>}
-      <div className="headrow" style={{ marginBottom: 6 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Back-up</h2>
-          <div className="hint" style={{ margin: 0 }}>{d.busy ? 'Bezig met ophalen...' : `Bijgewerkt om ${d.at}`} · afvinklijst {opslag === 'sharepoint' ? 'gedeeld in SharePoint' : 'op deze computer'}</div>
+      <Hero icon={ShieldCheck} titel="Back-up" sub={<>{d.busy ? 'Bezig met ophalen...' : `Bijgewerkt om ${d.at}`} · afvinklijst {opslag === 'sharepoint' ? 'gedeeld in SharePoint' : 'op deze computer'}
           <div className="btns" style={{ marginTop: 6 }}>{Object.entries(d.progress || {}).map(([k, v]) => (
             <Chip key={k} k={v.status === 'klaar' ? 'g' : v.status === 'fout' ? 'r' : 'o'}>
               {v.status === 'bezig' ? <span className="spin" style={{ width: 10, height: 10, borderWidth: 2, display: 'inline-block', verticalAlign: -1, marginRight: 5 }} /> : null}
               {k.replace('Datto ', '')}{v.status === 'klaar' ? ` · ${v.count} · ${v.sec}s` : v.status === 'fout' ? ' · fout' : ''}</Chip>))}
-            {admin && !keys.find((x) => x.key === 'unitrends')?.set && <Chip k="mu" title="Koppel UniView via Koppelingen">Unitrends: niet gekoppeld</Chip>}</div></div>
-        <div className="btns">
-          <Btn s onClick={export_}>CSV</Btn>
-          <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn>
-        </div>
-      </div>
+            {admin && !keys.find((x) => x.key === 'unitrends')?.set && <Chip k="mu" title="Koppel UniView via Koppelingen">Unitrends: niet gekoppeld</Chip>}</div></>}
+        acties={<><Btn onClick={export_}>CSV</Btn>
+          <Btn icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
+        <Tegel icon={ShieldCheck} label="Klanten" n={klanten.length} sub={`${klanten.reduce((s, k) => s + k.items.length, 0)} onderdelen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
+        <Tegel icon={XCircle} label="Met fouten" n={tel.err} kleur={tel.err ? 'rd' : 'gr'} sub="mislukt of te oud" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
+        <Tegel icon={AlertTriangle} label="Met waarschuwing" n={tel.warn} kleur={tel.warn ? 'or' : 'gr'} sub="1-3 dagen oud of gedeeltelijk" on={filter === 'probleem'} onClick={() => setFilter(filter === 'probleem' ? 'alle' : 'probleem')} />
+        <Tegel icon={CheckCircle2} label="Alles goed" n={tel.ok} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
+        <Tegel icon={ClipboardCheck} label="Nog niet gecontroleerd" n={tel.open} kleur={tel.open ? 'or' : 'gr'} sub={`vandaag · ${klanten.length - tel.open} van ${klanten.length} afgevinkt`} on={filter === 'open'} onClick={() => setFilter(filter === 'open' ? 'alle' : 'open')} />
+      </Hero>
       <ControleBalk tik={sessieTik} />
       {fout && <Msg kind="warn">{fout}</Msg>}
       {Object.entries(d.errors || {}).map(([k, v]) => <Msg key={k} kind="warn"><b>{k}:</b> {v}</Msg>)}
-      <div className="tegels" style={{ marginTop: 8 }}>
-        <Tegel label="Klanten" n={klanten.length} sub={`${klanten.reduce((s, k) => s + k.items.length, 0)} onderdelen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
-        <Tegel label="Met fouten" n={tel.err} kleur={tel.err ? 'rd' : 'gr'} sub="mislukt of te oud" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
-        <Tegel label="Met waarschuwing" n={tel.warn} kleur={tel.warn ? 'or' : 'gr'} sub="1-3 dagen oud of gedeeltelijk" on={filter === 'probleem'} onClick={() => setFilter(filter === 'probleem' ? 'alle' : 'probleem')} />
-        <Tegel label="Alles goed" n={tel.ok} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
-        <Tegel label="Vandaag nog niet gecontroleerd" n={tel.open} kleur={tel.open ? 'or' : 'gr'} sub={`${klanten.length - tel.open} van ${klanten.length} afgevinkt`} on={filter === 'open'} onClick={() => setFilter(filter === 'open' ? 'alle' : 'open')} />
-      </div>
 
       <Card title={`Klanten (${lijst.length})`} icon={ShieldCheck} right={<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of apparaat..." />}>
         <table className="vastkop">

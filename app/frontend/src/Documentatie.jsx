@@ -6,6 +6,7 @@ import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
+import { AutoAlle, Dossier, Verloopt, Vraag } from './DocTools.jsx';
 import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
 
 const LABEL = { titel: 'Titel', 'vraag-of-probleem': 'Vraag of probleem', oplossing: 'Oplossing', ticket: 'Ticket', trefwoorden: 'Trefwoorden',
@@ -31,10 +32,11 @@ export default function Documentatie() {
   const [zoekOrg, setZoekOrg] = useState('');
   const [soort, setSoort] = useState('');
   const [sel, setSel] = useState([]);
+  const [tool, setTool] = useState('docs');
   const laad = (o = org, z = q) => api('doc.overzicht', { org: o, q: z }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, orgs: [], docs: [] }));
   useEffect(() => { const t = setTimeout(() => laad(org, q), q ? 300 : 0); return () => clearTimeout(t); }, [org, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => laad(), 4000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setSel([]); setSoort(''); }, [org]);
+  useEffect(() => { setSel([]); setSoort(''); if (!org && tool === 'dossier') setTool('docs'); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
   const docs = useMemo(() => (d?.docs || []).filter((x) => !soort || x.type === soort), [d, soort]);
   const typesHier = useMemo(() => { const t = {}; (d?.docs || []).forEach((x) => { t[x.type] = (t[x.type] || 0) + 1; }); return Object.entries(t).sort((a, b) => b[1] - a[1]); }, [d]);
   useEffect(() => { if (soort && d && !typesHier.some(([t]) => t === soort)) setSoort(''); }, [typesHier]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -48,8 +50,12 @@ export default function Documentatie() {
       : <NieuwDocument org={org} orgs={d.orgs} close={close} />), { wide: true });
     if (r) laad();
   };
+  const nieuwSoort = async (soortKeuze, label) => {
+    const r = await openModal((close) => <NieuwDocument org={org} orgs={d.orgs} soort0={soortKeuze} titel0={`${label} ${org}`} close={close} />, { wide: true });
+    if (r) laad();
+  };
   const bulk = async (actie, ids = sel) => {
-    const titels = docs.filter((x) => ids.includes(x.id)).map((x) => `- ${x.title}`).slice(0, 12).join('\n');
+    const titels = (d.docs || []).filter((x) => ids.includes(x.id)).map((x) => `- ${x.title}`).slice(0, 12).join('\n');
     const meer = ids.length > 12 ? `\n... en nog ${ids.length - 12}` : '';
     const ok = actie === 'verwijder'
       ? await askType(`${ids.length} document(en) definitief verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt.\n\n${titels}${meer}`, 'VERWIJDER', 'Verwijderen')
@@ -64,6 +70,7 @@ export default function Documentatie() {
       <div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>);
     setSel([]);
     laad();
+    return true;
   };
   const exporteer = () => csv(`documentatie${org ? `-${org}` : ''}.csv`, [['Titel', 'Klant', 'Soort', 'Bijgewerkt', 'IT Glue'],
     ...docs.filter((x) => !sel.length || sel.includes(x.id)).map((x) => [x.title, x.org, x.type, datumNl(x.updated), x.url])]);
@@ -94,6 +101,15 @@ export default function Documentatie() {
           </div>
         </div>
         <div className="dc-rechts">
+          <div className="rk-pills dt-tabs">
+            {[['docs', FileText, 'Documenten'], ...(org ? [['dossier', ClipboardCheck, 'Klantdossier']] : []), ['verloopt', Clock, 'Verloopt binnenkort'], ['vraag', Lightbulb, 'Vraag de documentatie']]
+              .map(([k, I, l]) => <button type="button" key={k} className={tool === k ? 'on' : ''} onClick={() => setTool(k)}><I size={13} />{l}</button>)}
+          </div>
+          {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} />}
+          {tool === 'verloopt' && <Verloopt org={org} />}
+          {tool === 'vraag' && <Vraag org={org} onLees={(x) => lees(x)} />}
+          {tool === 'docs' && <>
+          {!org && <AutoAlle />}
           <div className="dc-zoek">
             <SearchBox value={q} onChange={setQ} placeholder={org ? `Zoek in de documentatie van ${org}...` : 'Zoek in alle documentatie...'} />
           </div>
@@ -139,6 +155,7 @@ export default function Documentatie() {
                     </div>
                   </div>); })}
               </div>); })}
+          </>}
         </div>
       </div>
     </div>);
@@ -315,11 +332,11 @@ function voorbeeldHtml(t) {
   return uit + (lijst ? `</${lijst}>` : '');
 }
 
-function NieuwDocument({ org, orgs, close }) {
+function NieuwDocument({ org, orgs, close, soort0 = 'Netwerkdocumentatie', titel0 = '' }) {
   const [klant, setKlant] = useState(org || '');
-  const [soort, setSoort] = useState('Netwerkdocumentatie');
-  const [titel, setTitel] = useState('');
-  const [inhoud, setInhoud] = useState(SJABLOON.Netwerkdocumentatie);
+  const [soort, setSoort] = useState(soort0);
+  const [titel, setTitel] = useState(titel0);
+  const [inhoud, setInhoud] = useState(SJABLOON[soort0] ?? '');
   const [koppel, setKoppel] = useState(null);
   const [kiezen, setKiezen] = useState(false);
   const [voorbeeld, setVoorbeeld] = useState(false);

@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, FileCode2, Plus, RefreshCw, Save, ShieldChec
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { Hero } from './Rijk.jsx';
 
 export const LIC = [['edr', 'EDR'], ['av', 'AV']];
 
@@ -196,10 +197,9 @@ export function Policies({ kop }) {
     .filter((g) => g.policies.length);
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8 }}><div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
-        <div className="hint" style={{ margin: 0 }}>Per klant (locatie in Datto EDR) de policies; organisatiebrede policies gelden voor alle klanten. Klik op een policy om hem te bewerken. {d.count} policies, bijgewerkt {d.at}.</div></div>
-        <Btn s v="p" icon={ShieldOff} onClick={snel}>Snel een exclusion</Btn>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
+      <Hero icon={ShieldCheck} titel="Datto EDR · Policies en exclusions" sub={`Per klant (locatie in Datto EDR) de policies; organisatiebrede policies gelden voor alle klanten. Klik op een policy om hem te bewerken. ${d.count} policies, bijgewerkt ${d.at}.`}
+        acties={<><Btn v="p" icon={ShieldOff} onClick={snel}>Snel een exclusion</Btn>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>} />
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.unassigned && <Msg kind="info">Welke policy bij welke klant (locatie) hoort, kon nog niet worden opgehaald uit Datto EDR. De policies staan daarom per soort. Bewerken en exclusions maken werkt wel.</Msg>}

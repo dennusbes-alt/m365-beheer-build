@@ -8,6 +8,7 @@ import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight,
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { Hero } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
 import { ExclusieMaken, LicChips, Policies, licentiesWijzigen } from './EdrBeleid.jsx';
@@ -59,11 +60,11 @@ export default function Edr() {
     return () => window.removeEventListener('jd-edr', z);
   }, []);
   const kop = (
-    <div className="btns" style={{ margin: '0 0 10px' }}>
-      <Btn s v={weergave === 'meldingen' ? 'p' : ''} icon={ShieldAlert} onClick={() => setWeergave('meldingen')}>Meldingen</Btn>
-      <Btn s v={weergave === 'analyse' ? 'p' : ''} icon={BarChart3} onClick={() => setWeergave('analyse')}>Analyse</Btn>
-      <Btn s v={weergave === 'apparaten' ? 'p' : ''} icon={Laptop} onClick={() => setWeergave('apparaten')}>Per klant en apparaat</Btn>
-      <Btn s v={weergave === 'policies' ? 'p' : ''} icon={ShieldCheck} onClick={() => setWeergave('policies')}>Policies en exclusions</Btn>
+    <div className="rk-pills" style={{ margin: '0 0 12px' }}>
+      <button type="button" className={weergave === 'meldingen' ? 'on' : ''} onClick={() => setWeergave('meldingen')}><ShieldAlert size={13} />Meldingen</button>
+      <button type="button" className={weergave === 'analyse' ? 'on' : ''} onClick={() => setWeergave('analyse')}><BarChart3 size={13} />Analyse</button>
+      <button type="button" className={weergave === 'apparaten' ? 'on' : ''} onClick={() => setWeergave('apparaten')}><Laptop size={13} />Per klant en apparaat</button>
+      <button type="button" className={weergave === 'policies' ? 'on' : ''} onClick={() => setWeergave('policies')}><ShieldCheck size={13} />Policies en exclusions</button>
     </div>);
   if (weergave === 'policies') return <Policies kop={kop} />;
   if (weergave === 'analyse') return <EdrAnalyse kop={kop} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />;
@@ -119,25 +120,20 @@ function Meldingen({ kop, openApparaat }) {
   };
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
-          <div className="hint" style={{ margin: 0 }}>Meldingen van Datto EDR: beoordelen, afhandelen en reageren (isoleren e.d.). Bijgewerkt {d.at} · elke minuut live.</div></div>
-        <div className="btns">
-          <Btn s v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
-          <Btn s v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
-          <Btn s icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        </div>
-      </div>
-      {kop}
-      {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="db-tegels">
+      <Hero icon={ShieldAlert} titel="Datto EDR" sub={`Meldingen van Datto EDR: beoordelen, afhandelen en reageren (isoleren e.d.). Bijgewerkt ${d.at} · elke minuut live.`}
+        acties={<>
+          <Btn v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
+          <Btn v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
+          <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
+          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
         {ERNST.map(([k, l]) => (
           <button key={k} type="button" className={'db-tegel' + (k === 'critical' && c[k] ? ' rood' : '') + (ernst === k ? ' on' : '')} onClick={() => setErnst(ernst === k ? '' : k)}>
             <ShieldAlert size={20} /><b>{c[k] || 0}</b><span>{l}</span></button>))}
         <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.hosts || 0}</b><span>Apparaten met meldingen</span></div>
         <div className={'db-tegel' + (c.isolated ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{c.isolated || 0}</b><span>Geïsoleerd</span></div>
-      </div>
+      </Hero>
+      {kop}
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={ernst} onChange={(e) => setErnst(e.target.value)} style={{ width: 'auto' }}><option value="">Alle ernst</option>{ERNST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -209,10 +205,8 @@ function EdrAnalyse({ kop, naarMelding }) {
   ];
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div className="m"><h2 style={{ margin: 0 }}>Datto EDR · Analyse</h2><div className="hint" style={{ margin: 0 }}>Waar komen de meldingen vandaan? Klik in een lijst om te filteren; klik een melding om hem te openen.</div></div>
-        <Check checked={archief} onChange={setArchief}>Ook afgehandelde (30 dagen)</Check>
-      </div>
+      <Hero icon={BarChart3} titel="Datto EDR · Analyse" sub="Waar komen de meldingen vandaan? Klik in een lijst om te filteren; klik een melding om hem te openen."
+        acties={<Check checked={archief} onChange={setArchief}>Ook afgehandelde (30 dagen)</Check>} />
       {kop}
       {!d ? <Loading text="Meldingen ophalen..." /> : <>
         {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -363,18 +357,16 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
   const wissel = (n) => setOpen((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
   return (
     <div className="klanten breed">
-      <div className="headrow" style={{ marginBottom: 8 }}><div className="m"><h2 style={{ margin: 0 }}>Datto EDR</h2>
-        <div className="hint" style={{ margin: 0 }}>Per klant (locatie in Datto EDR) de apparaten met een EDR-agent. Bijgewerkt {d.at}.</div></div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
-      {kop}
-      {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="db-tegels">
+      <Hero icon={Laptop} titel="Datto EDR · Per klant en apparaat" sub={`Per klant (locatie in Datto EDR) de apparaten met een EDR-agent. Bijgewerkt ${d.at}.`}
+        acties={<Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>}>
         <div className="db-tegel" style={{ cursor: 'default' }}><Building2 size={20} /><b>{c.klanten || 0}</b><span>Klanten</span></div>
         <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.devices || 0}</b><span>Apparaten</span>{c.offline ? <small>{c.offline} agent offline</small> : null}</div>
         <button type="button" className={'db-tegel' + (c.withAlerts ? ' rood' : '') + (alleenMeldingen ? ' on' : '')} onClick={() => setAlleenMeldingen(!alleenMeldingen)}>
           <ShieldAlert size={20} /><b>{c.withAlerts || 0}</b><span>Met open meldingen</span><small>{alleenMeldingen ? 'alleen deze getoond' : 'klik: alleen deze'}</small></button>
         <div className={'db-tegel' + (c.isolated ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{c.isolated || 0}</b><span>Geïsoleerd</span></div>
-      </div>
+      </Hero>
+      {kop}
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="sd-twee">
         <div>
           <SearchBox value={q} onChange={setQ} placeholder="Zoek computer, klant, IP of besturingssysteem..." />

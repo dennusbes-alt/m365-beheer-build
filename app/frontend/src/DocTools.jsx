@@ -1,0 +1,208 @@
+// IT Glue-tools in Documentatie (v2.112; backend h_docitglue):
+// Klantdossier (dekking, verouderd, dubbel, vergelijking met Datto RMM en Autotask), automatische documenten uit de app,
+// Verloopt binnenkort (IT Glue expirations, direct een ticket) en Vraag de documentatie (AI met bronnen).
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Archive, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Wand2, XCircle } from 'lucide-react';
+import { act, api } from './api.js';
+import { Msg, askType, toast } from './overlays.jsx';
+import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
+import { openTicket } from './store.jsx';
+
+const open = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
+const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
+const kleur = (s) => (s >= 80 ? 'g' : s >= 55 ? 'o' : 'r');
+
+// ---------------------------------------------------------------- Klantdossier
+export function Dossier({ org, onLees, onNieuw, onBulk }) {
+  const [d, setD] = useState(null);
+  const [selC, setSelC] = useState([]);
+  const [selO, setSelO] = useState([]);
+  const laad = (fresh = false) => api('doc.dossier', { org, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { setD(null); setSelC([]); setSelO([]); laad(); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Loading text={`Klantdossier van ${org} opbouwen uit IT Glue, Datto RMM en Autotask...`} />;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const auto = async (kinds) => {
+    const r = await act('doc.auto', { org, kinds }, { msg: 'Documenten opbouwen uit de app en vastleggen in IT Glue...' });
+    if (!r) return;
+    if (r.done.length) toast(`Bijgewerkt in IT Glue: ${r.done.map((x) => x.title.split(' - ')[0]).join(', ')}.`, 'g');
+    r.errors.forEach((x) => toast(`${x.title}: ${x.error}`, 'e'));
+    laad(true);
+  };
+  const archiveerConfig = async () => {
+    const namen = d.orphans.filter((x) => selC.includes(x.id)).map((x) => `- ${x.name}`).join('\n');
+    if (!await askType(`${selC.length} configuratie(s) archiveren in IT Glue? Ze staan niet (meer) in Datto RMM. Terug te zetten in IT Glue.\n\n${namen}`, 'ARCHIVEER', 'Archiveren')) return;
+    const r = await act('doc.config.archiveer', { ids: selC }, { msg: 'Archiveren in IT Glue...' });
+    if (r) { toast(`${r.ok} configuratie(s) gearchiveerd.${r.errors.length ? ` Niet gelukt: ${r.errors.join('; ')}` : ''}`, r.errors.length ? 'e' : 'g'); setSelC([]); laad(true); }
+  };
+  const archiveerOud = async () => { if (await onBulk('archiveer', selO)) { setSelO([]); laad(true); } };
+  const autoKinds = d.basis.filter((x) => x.auto).map((x) => x.auto);
+  const t = d.counts;
+  return (
+    <div className="dt">
+      <div className="dt-kop">
+        <div className={`dt-score k-${kleur(d.score)}`}><b>{d.score}</b><span>score</span></div>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <b>Klantdossier {d.org}</b>
+          <div className="hint" style={{ margin: 0 }}>Dekking van de basisdocumentatie, actualiteit en de vergelijking met Datto RMM en Autotask{d.company ? ` (bedrijf ${d.company.name})` : ' (geen Autotask-bedrijf met deze naam)'}. Stand {d.at}.</div>
+        </div>
+        <div className="btns" style={{ margin: 0 }}>
+          <Btn s v="p" icon={Wand2} onClick={() => auto(autoKinds)} title="Microsoft 365-omgeving, werkplekken en servers, back-up en contactpersonen opbouwen uit de app">Automatische documenten {d.autoDocs.length ? 'bijwerken' : 'maken'}</Btn>
+          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>
+      </div>
+      <div className="dt-tellers">
+        {[['Configuraties', t.configurations], ['Documenten', t.documents], ['Flexible assets', t.flexibleAssets], ['Contactpersonen', t.contacts], ['Locaties', t.locations], ['Domeinen', t.domains], ['Wachtwoorden', t.passwords]]
+          .map(([l, n]) => <div key={l} className="dt-teller"><b>{n ?? '?'}</b><span>{l}</span></div>)}
+      </div>
+
+      <h4 className="dt-h"><CheckCircle2 size={15} /> Basisdocumentatie</h4>
+      <div className="dt-basis">{d.basis.map((x) => (
+        <div key={x.key} className={`dt-b${x.present ? ' ok' : ''}`}>
+          {x.present ? <CheckCircle2 size={16} color="var(--gr)" /> : <XCircle size={16} color="var(--rd)" />}
+          <div className="dt-b-m"><b>{x.label}</b>
+            <span className="hint" style={{ margin: 0 }}>{x.autoDoc ? 'automatisch document aanwezig' : x.docs.length ? x.docs.map((y) => y.title).join(', ') : x.present ? 'gevonden in IT Glue' : 'ontbreekt'}</span></div>
+          {x.docs[0] && <button type="button" className="linkknop" onClick={() => onLees(x.docs[0])}>Lezen</button>}
+          {x.auto ? <Btn s v={x.present ? '' : 'p'} icon={Wand2} onClick={() => auto([x.auto])}>{x.autoDoc ? 'Bijwerken' : 'Uit de app'}</Btn>
+            : !x.present && <Btn s icon={FileText} onClick={() => onNieuw(x.template, x.label)}>Maken</Btn>}
+        </div>))}</div>
+
+      <h4 className="dt-h"><AlertTriangle size={15} /> Vergelijking met de app</h4>
+      <div className="dt-twee">
+        <div className="dt-blok">
+          <b>In Datto RMM, niet in IT Glue ({d.rmm.missing.length} van {d.rmm.count})</b>
+          {d.rmm.error && <div className="hint">Datto RMM: {d.rmm.error}</div>}
+          {d.rmm.missing.length ? <div className="dt-lijst">{d.rmm.missing.map((x) => <div key={x.name}><b>{x.name}</b> <span className="hint" style={{ margin: 0 }}>{x.os} {x.lastSeen && `· ${x.lastSeen}`}</span></div>)}</div>
+            : <div className="hint">{d.rmm.count ? 'Alle apparaten staan in IT Glue.' : 'Geen Datto RMM-apparaten gevonden voor deze klant.'}</div>}
+          {d.rmm.missing.length > 0 && <div className="hint">Tip: 'Werkplekken en servers' uit de app legt ze allemaal vast in één document.</div>}
+        </div>
+        <div className="dt-blok">
+          <b>In IT Glue, niet (meer) in Datto RMM ({d.orphans.length})</b>
+          {d.orphans.length ? <>
+            <div className="btns" style={{ margin: '4px 0' }}><AllesVink ids={d.orphans.map((x) => x.id)} value={selC} onChange={setSelC} />
+              {selC.length > 0 && <Btn s icon={Archive} onClick={archiveerConfig}>{selC.length} archiveren</Btn>}</div>
+            <div className="dt-lijst">{d.orphans.map((x) => (
+              <label key={x.id}><input type="checkbox" checked={selC.includes(x.id)} onChange={(e) => setSelC(e.target.checked ? [...selC, x.id] : selC.filter((i) => i !== x.id))} />
+                <b>{x.name}</b> <span className="hint" style={{ margin: 0 }}>{x.type} · {x.status} · bijgewerkt {datum(x.updated)}</span>
+                {x.url && <button type="button" className="linkknop" onClick={(e) => { e.preventDefault(); open(x.url); }}><ExternalLink size={12} /></button>}</label>))}</div></>
+            : <div className="hint">Geen oude werkplekken of servers in IT Glue.</div>}
+        </div>
+        <div className="dt-blok">
+          <b>Contactpersonen in Autotask, niet in IT Glue ({d.contacts.missing.length} van {d.contacts.autotask})</b>
+          {d.contacts.error && <div className="hint">Autotask: {d.contacts.error}</div>}
+          {d.contacts.missing.length ? <div className="dt-lijst">{d.contacts.missing.map((x) => <div key={x.id}><b>{x.name}</b> <span className="hint" style={{ margin: 0 }}>{x.title} {x.email}</span></div>)}</div>
+            : <div className="hint">Alles staat in IT Glue.</div>}
+          {d.contacts.missing.length > 0 && <div className="hint">Tip: 'Contactpersonen' uit de app legt de actieve contactpersonen vast.</div>}
+        </div>
+      </div>
+
+      <h4 className="dt-h"><Archive size={15} /> Opruimen</h4>
+      <div className="dt-twee">
+        <div className="dt-blok">
+          <b>Langer dan een jaar niet bijgewerkt ({d.stale.length})</b>
+          {d.stale.length ? <>
+            <div className="btns" style={{ margin: '4px 0' }}><AllesVink ids={d.stale.map((x) => x.id)} value={selO} onChange={setSelO} />
+              {selO.length > 0 && <Btn s icon={Archive} onClick={archiveerOud}>{selO.length} archiveren</Btn>}</div>
+            <div className="dt-lijst">{d.stale.map((x) => (
+              <label key={x.id}><input type="checkbox" checked={selO.includes(x.id)} onChange={(e) => setSelO(e.target.checked ? [...selO, x.id] : selO.filter((i) => i !== x.id))} />
+                <button type="button" className="linkknop" onClick={(e) => { e.preventDefault(); onLees(x); }}>{x.title}</button> <span className="hint" style={{ margin: 0 }}>{datum(x.updated)}</span></label>))}</div>
+            <div className="hint">Nog juist? Open het en sla het op: dan telt het weer als actueel.</div></>
+            : <div className="hint">Alles is het afgelopen jaar bijgewerkt.</div>}
+        </div>
+        <div className="dt-blok">
+          <b>Dubbele titels ({d.duplicates.length})</b>
+          {d.duplicates.length ? <div className="dt-lijst">{d.duplicates.map((g) => (
+            <div key={g[0].id} className="dt-dubbel">{g.map((x, i) => (
+              <div key={x.id}><Chip k={i ? 'o' : 'g'}>{i ? 'ouder' : 'nieuwste'}</Chip> <button type="button" className="linkknop" onClick={() => onLees(x)}>{x.title}</button>
+                <span className="hint" style={{ margin: 0 }}> {x.type} · {datum(x.updated)}</span></div>))}</div>))}</div>
+            : <div className="hint">Geen dubbele documenten.</div>}
+        </div>
+        {d.assetTypes.length > 0 && <div className="dt-blok"><b>Flexible assets per type</b>
+          <div className="dt-lijst">{d.assetTypes.map((x) => <div key={x.name}>{x.name} <b>{x.count}</b></div>)}</div></div>}
+      </div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- Verloopt binnenkort
+export function Verloopt({ org }) {
+  const [d, setD] = useState(null);
+  const [dagen, setDagen] = useState(90);
+  const laad = (fresh = false) => api('doc.verloopt', { org, days: dagen, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, items: [] }));
+  useEffect(() => { setD(null); laad(); }, [org, dagen]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Loading text="Verloopdatums ophalen uit IT Glue..." />;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const ticket = async (x) => {
+    const r = await act('sd.ticket', { companyId: x.company.id, title: `${x.kind || 'Verloopt'}: ${x.name} verloopt op ${datum(x.date)}`.slice(0, 250),
+      description: `In IT Glue verloopt ${x.name} (${x.kind}) op ${datum(x.date)}${x.left < 0 ? ' (al verlopen)' : ` (nog ${x.left} dagen)`}. Verlengen of vervangen en de nieuwe datum vastleggen in IT Glue.${x.url ? `\n${x.url}` : ''}` },
+    { msg: 'Ticket aanmaken...' });
+    if (r?.ticket) { toast(`Ticket ${r.ticket.number || ''} aangemaakt.`, 'g'); openTicket(r.ticket.id); }
+  };
+  return (
+    <div className="dt">
+      <div className="dt-kop">
+        <CalendarClock size={22} />
+        <div style={{ flex: 1, minWidth: 220 }}><b>Verloopt binnenkort{org ? ` bij ${org}` : ' (alle klanten)'}</b>
+          <div className="hint" style={{ margin: 0 }}>Domeinen, SSL-certificaten, garanties en datumvelden uit IT Glue. {d.expired} verlopen, {d.soon} binnen 30 dagen. Stand {d.at}.</div></div>
+        <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[30, 60, 90, 180, 365].map((n) => <option key={n} value={n}>Komende {n} dagen</option>)}</select>
+        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+      </div>
+      {!d.items.length ? <div className="dc-leeg"><CalendarClock size={28} /><b>Niets dat binnenkort verloopt</b></div>
+        : <div className="dt-verloop">{d.items.map((x) => (
+          <div key={x.id} className={`dt-v ${x.left < 0 ? 'r' : x.left <= 30 ? 'o' : ''}`}>
+            <Chip k={x.left < 0 ? 'r' : x.left <= 30 ? 'o' : 'mu'}>{x.left < 0 ? `${-x.left} d verlopen` : x.left === 0 ? 'vandaag' : `nog ${x.left} d`}</Chip>
+            <div className="dt-b-m"><b>{x.name}</b><span className="hint" style={{ margin: 0 }}>{x.kind} · {datum(x.date)}{!org && ` · ${x.org}`}</span></div>
+            {x.url && <Btn s icon={ExternalLink} onClick={() => open(x.url)} title="Openen in IT Glue" />}
+            {x.company ? <Btn s icon={Ticket} onClick={() => ticket(x)}>Ticket</Btn> : <span className="hint" style={{ margin: 0 }} title="Geen Autotask-bedrijf met dezelfde naam">geen bedrijf</span>}
+          </div>))}</div>}
+    </div>);
+}
+
+// ---------------------------------------------------------------- Vraag de documentatie
+export function Vraag({ org, onLees }) {
+  const [q, setQ] = useState('');
+  const [r, setR] = useState(null);
+  const [bezig, setBezig] = useState(false);
+  useEffect(() => { setR(null); }, [org]);
+  const vraag = async () => {
+    if (q.trim().length < 4) return;
+    setBezig(true);
+    const x = await act('doc.vraag', { org, q }, { nobusy: true });
+    setBezig(false);
+    if (x) setR(x);
+  };
+  const Bron = ({ x }) => (
+    <div className="dt-bron" onClick={() => onLees(x)}><span className="dt-nr">{x.n}</span>
+      <div className="dt-b-m"><b>{x.title}</b><span className="hint" style={{ margin: 0 }}>{x.org || 'intern'} · {x.type} · {datum(x.updated)}</span><span className="dt-snip">{x.snippet}</span></div>
+      {x.url && <button type="button" className="linkknop" onClick={(e) => { e.stopPropagation(); open(x.url); }}><ExternalLink size={13} /></button>}</div>);
+  return (
+    <div className="dt">
+      <div className="dt-kop"><MessageSquareText size={22} />
+        <div style={{ flex: 1 }}><b>Vraag de documentatie{org ? ` van ${org}` : ''}</b>
+          <div className="hint" style={{ margin: 0 }}>Het antwoord komt alleen uit de documenten in IT Glue{org ? ' van deze klant en de interne kennis' : ''}, met de bronnen erbij. Wachtwoorden gaan nooit mee.</div></div></div>
+      <div className="dt-vraag">
+        <textarea rows={2} value={q} onChange={(e) => setQ(e.target.value)} placeholder={org ? 'Bijv. Welk IP-adres heeft de firewall? Hoe is de back-up van de server ingericht?' : 'Bijv. Hoe stel ik client portal requests in?'}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); vraag(); } }} />
+        <Btn v="p" icon={bezig ? RefreshCw : Search} onClick={vraag} disabled={bezig || q.trim().length < 4}>{bezig ? 'Zoeken...' : 'Vragen'}</Btn>
+      </div>
+      {r && (r.answer ? (
+        <div className={`dt-antwoord${r.found ? '' : ' niet'}`}>
+          <div className="dt-antwoord-kop"><Sparkles size={15} /> {r.found ? 'Antwoord uit de documentatie' : 'Niet gevonden in de documentatie'}
+            <span style={{ flex: 1 }} /><button type="button" className="linkknop" onClick={() => { navigator.clipboard?.writeText(r.answer); toast('Gekopieerd.', 'g'); }}><Copy size={13} /> Kopiëren</button></div>
+          <div className="dt-antwoord-t">{r.answer}</div>
+        </div>) : <Msg kind="info">{r.sources.length ? (r.ai ? '' : 'De AI is niet beschikbaar: dit zijn de best passende documenten.') : 'Geen passende documenten gevonden. Probeer andere woorden.'}</Msg>)}
+      {r?.sources?.length > 0 && <><h4 className="dt-h"><FileText size={15} /> Bronnen</h4>{r.sources.map((x) => <Bron key={x.id} x={x} />)}</>}
+      {r?.other?.length > 0 && <><h4 className="dt-h" style={{ color: 'var(--mu)' }}>Ook bekeken</h4>{r.other.map((x) => <Bron key={x.id} x={x} />)}</>}
+    </div>);
+}
+
+// ---------------------------------------------------------------- Alle automatische documenten (zonder klant)
+export function AutoAlle() {
+  const [s, setS] = useState(null);
+  const laad = () => api('doc.auto.status', {}, { quiet: true }).then(setS).catch(() => setS(null));
+  useEffect(() => { laad(); }, []);
+  useEffect(() => { if (s?.bezig) { const t = setTimeout(laad, 3000); return () => clearTimeout(t); } return undefined; }, [s]);
+  if (!s || !s.orgs) return null;
+  return (
+    <div className="dt-auto"><Gauge size={15} /> Automatische documenten bij {s.orgs} klant(en){s.bezig ? ` · bijwerken ${s.klaar}/${s.totaal}...` : s.eind ? ` · bijgewerkt om ${s.eind}${s.fouten.length ? `, ${s.fouten.length} niet gelukt` : ''}` : ''}
+      {!s.bezig && <Btn s icon={Wand2} onClick={async () => { const r = await act('doc.auto.alle', {}, { msg: 'Starten...' }); if (r) setS({ ...s, ...r }); }}>Alles bijwerken</Btn>}
+      {s.fouten?.length > 0 && !s.bezig && <span className="hint" style={{ margin: 0 }} title={s.fouten.join('\n')}>(fouten: wijs aan)</span>}
+    </div>);
+}
