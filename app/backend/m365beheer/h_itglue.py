@@ -288,7 +288,7 @@ def _eigen_type() -> str:
     velden = [('Titel', 'Text', True, True), ('Vraag of probleem', 'Textbox', False, False), ('Oplossing', 'Textbox', True, False),
               ('Ticket', 'Text', False, True), ('Trefwoorden', 'Text', False, False)]
     body = {'data': {'type': 'flexible_asset_types', 'attributes': {
-        'name': EIGEN_TYPE, 'description': 'Hoe iets is ingesteld of opgelost, vastgelegd vanuit de servicedesk (Microsoft 365 beheer).',
+        'name': EIGEN_TYPE, 'description': 'Hoe iets is ingesteld of opgelost, vastgelegd door de servicedesk.',
         'icon': 'book', 'show-in-menu': True, 'enabled': True},
         'relationships': {'flexible_asset_fields': {'data': [
             {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}

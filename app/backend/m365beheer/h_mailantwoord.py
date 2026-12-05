@@ -218,7 +218,7 @@ def _fout_melden(m: dict, fout: str) -> None:
         M.verstuur(box, [van], f"Niet verwerkt: {m.get('subject') or ''}"[:250],
                    M.opmaak('Je antwoord is niet verwerkt', 'Je antwoord via e-mail kon niet in Autotask worden gezet.',
                             [('Onderwerp', m.get('subject') or ''), ('Reden', fout[:300])], '',
-                            None, 'Reageer via Justdata beheer of Autotask. Automatisch bericht van Justdata beheer.'))
+                            None, 'Reageer in Autotask. Dit is een automatisch bericht.'))
     except ApiFout as e:
         log.info('Foutmelding antwoord via e-mail: %s', e)
 
@@ -311,7 +311,7 @@ def mail_gesprek(t: dict, vid: str, van: dict, aan: list[dict], tekst: str, eers
     box = antwoordbox()
     titel = (f"{van['name']} vraagt je hulp bij {t.get('ticketNumber')}" if eerste else f"{van['name']} reageerde op {t.get('ticketNumber')}")
     voet = ('Antwoord gewoon op deze mail (ook vanaf je telefoon): je antwoord komt als notitie in het ticket en de status wordt bijgewerkt.'
-            if box else 'Antwoorden via e-mail komen niet in het ticket (er is geen antwoordpostvak ingesteld): reageer in Justdata beheer of Autotask.')
+            if box else 'Antwoorden via e-mail komen niet in het ticket (er is geen antwoordpostvak ingesteld): reageer in het ticket in Autotask.')
     inhoud = M.opmaak(titel, 'Hoi,', [('Ticket', f"{t.get('ticketNumber')} - {t.get('title') or ''}"), ('Van', van['name'])], tekst,
                       ('Ticket openen in Autotask', link) if link else None, voet)
     M.verstuur(van['mail'], [p['mail'] for p in aan], f"{'Vraag over' if eerste else 'RE:'} {t.get('ticketNumber')} - {t.get('title') or ''} {kenmerk('C', t['id'], vid)}",

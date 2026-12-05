@@ -103,8 +103,8 @@ def controleer() -> int:
                               (n.get('description') or n.get('title') or '').strip()[:8000], ('Ticket openen in Autotask', link) if link else None,
                               ('Antwoord gewoon op deze mail (ook vanaf je telefoon): je antwoord gaat als e-mail van jou naar ' + wie +
                                ' en komt als notitie in het ticket.') if box else
-                              'Automatisch bericht van Justdata beheer: de klant heeft gereageerd op een ticket dat op jouw naam staat. '
-                              'Reageer via Justdata beheer of Autotask (antwoorden op deze mail komen niet bij de klant).')
+                              'Automatisch bericht: de klant heeft gereageerd op een ticket dat op jouw naam staat. '
+                              'Reageer in het ticket (antwoorden op deze mail komen niet bij de klant).')
             van = inst.get('klantCc') or naar
             M.verstuur(van, [naar], f"Reactie van {wie} op {t.get('ticketNumber')} - {t.get('title') or ''} {kenmerk('R', t['id'])}", inhoud, None,
                        box or naar)

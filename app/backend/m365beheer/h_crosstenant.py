@@ -227,7 +227,7 @@ def ct_prepare(c: Ctx, b: dict) -> dict:
         if not app:
             app = c.g.post('/applications', {'displayName': APPNAAM, 'signInAudience': 'AzureADMultipleOrgs', 'web': {'redirectUris': ['https://office.com']},
                                               'requiredResourceAccess': [{'resourceAppId': EXO_APP, 'resourceAccess': [{'id': rol, 'type': 'Role'}]}],
-                                              'notes': 'Aangemaakt door Justdata beheer voor een cross-tenant mailboxmigratie. Na de migratie verwijderen.'})
+                                              'notes': 'Voor een cross-tenant mailboxmigratie. Na de migratie verwijderen.'})
             gedaan.append('migratie-app aangemaakt')
         _geef_toestemming(c, app['appId'])
         gedaan.append('toestemming in de doeltenant')

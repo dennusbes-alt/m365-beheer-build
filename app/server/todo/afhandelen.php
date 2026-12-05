@@ -25,7 +25,7 @@ function pagina(string $titel, string $inhoud, string $kleur = '#1b7ea9'): void 
        . 'textarea{width:100%;box-sizing:border-box;min-height:80px;border:1px solid #cfd8e0;border-radius:6px;padding:10px;font:inherit;font-size:15px}'
        . 'button{margin-top:14px;width:100%;background:#1b7ea9;color:#fff;border:0;border-radius:8px;padding:14px;font-size:17px;font-weight:bold;cursor:pointer}'
        . '.v{padding:14px 24px;background:#f7f9fb;color:#8a96a3;font-size:12px}</style></head><body><div class="k"><div class="b">Justdata</div>'
-       . '<div class="i"><h1>' . htmlspecialchars($titel) . '</h1>' . $inhoud . '</div><div class="v">Justdata beheer · to-do\'s</div></div></body></html>';
+       . '<div class="i"><h1>' . htmlspecialchars($titel) . '</h1>' . $inhoud . '</div><div class="v">Justdata · to-do\'s</div></div></body></html>';
     exit;
 }
 

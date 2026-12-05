@@ -225,7 +225,7 @@ def opnemen(tid) -> dict | None:  # noqa: C901
                         'minutes': 0, 'text': '', 'kept': True}
     _bewaar()
     regels = '\n'.join(f"- {datetime.fromtimestamp(i['t']):%H:%M} {i['tekst']}" for i in s['items'])
-    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Acties in Justdata beheer:\n' + regels, 'niveau': s.get('niveau') or ''}
+    return {'start': datetime.fromtimestamp(s['start'], timezone.utc), 'minutes': minuten(s), 'text': 'Uitgevoerde acties:\n' + regels, 'niveau': s.get('niveau') or ''}
 
 
 def loskoppelen(tid, time_id) -> None:

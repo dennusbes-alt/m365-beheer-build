@@ -96,7 +96,7 @@ def bd_bulk(c: Ctx, b: dict) -> dict:
                 return {'id': i, 'name': naam, 'ok': True, 'text': ', '.join(r['done']), 'warn': '; '.join(r['errors'])}
             if actie == 'site':
                 from .h_rmm import rmm_site_nieuw
-                r = rmm_site_nieuw(c, {'name': naam, 'notes': 'Aangemaakt vanuit Justdata beheer (Bedrijven, bulk)'})
+                r = rmm_site_nieuw(c, {'name': naam, 'notes': ''})
                 return {'id': i, 'name': naam, 'ok': True, 'text': 'bestond al' if r.get('exists') else 'site aangemaakt'}
             raise ApiFout('Onbekende actie.')
         except ApiFout as e:
@@ -493,7 +493,7 @@ def bd_verwijderen(c: Ctx, b: dict) -> dict:
             try:
                 if not str(site.get('name') or '').startswith('VERWIJDEREN'):
                     R._req('POST', f"/api/v2/site/{site['uid']}", json={'name': f"VERWIJDEREN - {site['name']}"[:100],
-                                                                         'description': 'Opgeruimd in Justdata beheer: verwijder deze site in de Datto-portal.'})
+                                                                         'description': 'Opgeruimd: verwijder deze site in de Datto-portal.'})
                 R._APP_CACHE.pop('sites', None)
                 gedaan.append(f"site {site['name']} gemarkeerd als 'VERWIJDEREN' in Datto RMM (verwijderen kan alleen in de portal)")
                 fouten.append('Verwijder de site nu in de Datto-portal (die opent vanzelf)' + (f" ({site.get('devices')} apparaten erin)" if site.get('devices') else '') + '.')

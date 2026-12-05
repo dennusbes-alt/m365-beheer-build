@@ -112,7 +112,7 @@ def _ig_type() -> str:
             return t['id']
     velden = [('Titel', 'Text', True, True), ('Medewerker', 'Text', True, True), ('Soort', 'Text', True, True), ('Ticket', 'Text', False, True),
               ('Status', 'Text', False, True), ('Afvinklijst', 'Textbox', True, False)]
-    body = {'data': {'type': 'flexible_asset_types', 'attributes': {'name': TYPE, 'description': 'Afvinklijst nieuwe medewerker / uit dienst (Justdata beheer), '
+    body = {'data': {'type': 'flexible_asset_types', 'attributes': {'name': TYPE, 'description': 'Afvinklijst nieuwe medewerker / uit dienst, '
                                                                      'gesynchroniseerd met het Autotask-ticket.', 'icon': 'check-square', 'show-in-menu': True, 'enabled': True},
                      'relationships': {'flexible_asset_fields': {'data': [
                          {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}

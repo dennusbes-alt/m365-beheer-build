@@ -311,7 +311,7 @@ def _ontvangers(klant: dict, justdata: dict | None, kopie: list[str], n_bestande
 
 def _details(did: int, ontv_fn, inst: dict, bericht: str, klant_naam: str) -> tuple[dict, list[str]]:
     """set-document-details met terugval: eerst alles, dan zonder extra's, dan zonder automatische veldplaatsing."""
-    extra = {'messageForRecipients': bericht[:2000], 'tags': ['Justdata beheer', klant_naam[:60]]}
+    extra = {'messageForRecipients': bericht[:2000], 'tags': ['Justdata', klant_naam[:60]]}
     if inst.get('herinnering') and inst['herinnering'] != 'NEVER':
         extra.update(remindersFrequencyType=inst['herinnering'], remindersMaxCount=int(inst.get('herinneringMax') or 5))
     if int(inst.get('verloopDagen') or 0) > 0:

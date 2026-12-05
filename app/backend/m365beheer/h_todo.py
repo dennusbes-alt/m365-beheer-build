@@ -241,8 +241,8 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
     except ApiFout as e:
         log.info("To-do's door mij (creatorResourceID): %s", e)
         door = []
-    try:   # eerder via de app gemaakt: de omschrijving eindigt op 'Aangemaakt door <naam> via Justdata beheer.'
-        door += at.query('CompanyToDos', [{'op': 'contains', 'field': 'activityDescription', 'value': f"Aangemaakt door {ik['name']} via Justdata beheer"},
+    try:   # eerder via de app gemaakt: de omschrijving eindigt op 'Aangemaakt door <naam>.' (oud: '... via Justdata beheer.')
+        door += at.query('CompanyToDos', [{'op': 'contains', 'field': 'activityDescription', 'value': f"Aangemaakt door {ik['name']}"},
                                           {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
     except ApiFout as e:
         log.info("To-do's door mij (omschrijving): %s", e)
@@ -314,7 +314,7 @@ def todo_nieuw(c: Ctx, b: dict) -> dict:
     if not tekst and not beller:
         raise ApiFout('Vul in wat er moet gebeuren (of wie er teruggebeld moet worden).')
     kop = ('Terugbellen' if soort == 'bellen' else 'Vraag') + (f': {beller}' if beller else '') + (f' ({tel})' if tel else '')
-    omschrijving = kop + (f'\n{tekst}' if tekst else '') + f'\n\nAangemaakt door {ik["name"]} via Justdata beheer.'
+    omschrijving = kop + (f'\n{tekst}' if tekst else '') + f'\n\nAangemaakt door {ik["name"]}.'
     company = int(b['companyId']) if b.get('companyId') not in (None, '') else int(inst.get('internCompanyID') or 0)
     try:
         start = datetime.fromisoformat(str(b['when']).replace('Z', '+00:00')).astimezone(timezone.utc) if b.get('when') else datetime.now(timezone.utc)

@@ -667,6 +667,17 @@ def doc_staat(rec: dict, enveloppen: list[dict]) -> dict:
             state = {'state': a[1], 'label': a[2], 'color': a[3], 'via': a[4], 'envelope': a[5], 'at': a[0]}
         else:
             state = {'state': 'geen', 'label': 'Nog niet gemaakt', 'color': '', 'via': ''}
+        # v2.110.3: op meer manieren verstuurd (bijv. per e-mail én via Signify)? Dan per verzendwijze de laatste stand, vanaf de laatst gemaakte versie;
+        # ingetrokken of verlopen enveloppen tellen niet mee
+        sinds = max((a[0] for a in laatste if a[1] in ('gemaakt', 'concept')), default='')
+        per = {}
+        for a in laatste:
+            if a[0] >= sinds and a[1] not in ('gemaakt', 'concept') and a[4]:
+                per[a[4]] = a
+        kanalen = [{'via': a[4], 'state': a[1], 'label': a[2], 'color': a[3], 'at': a[0], 'envelope': a[5]}
+                   for a in sorted(per.values(), key=lambda x: x[0]) if a[1] not in ('ingetrokken', 'verlopen')]
+        if len(kanalen) > 1 and state['state'] != 'getekend':
+            state['channels'] = kanalen
         if tl or state['state'] != 'geen':
             uit[key] = {**state, 'name': naam, 'timeline': tl[:60]}
     return uit

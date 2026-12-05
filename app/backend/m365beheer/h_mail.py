@@ -41,7 +41,7 @@ def afzender(staat) -> str:
 
 
 def opmaak(titel: str, inleiding: str, regels: list[tuple[str, str]] | None = None, tekst: str = '', link: tuple[str, str] | None = None,
-           voet: str = 'Verstuurd vanuit Justdata beheer') -> str:
+           voet: str = '') -> str:
     """Eenvoudige, robuuste HTML (tabellen, inline stijl, geen afbeeldingen): Justdata-kleuren, leest goed in Outlook en webmail."""
     e = html.escape
     rij = ''.join(f'<tr><td style="padding:6px 12px 6px 0;color:#6b7785;font-size:13px;vertical-align:top;white-space:nowrap">{e(k)}</td>'
@@ -50,6 +50,8 @@ def opmaak(titel: str, inleiding: str, regels: list[tuple[str, str]] | None = No
             f"{'<br>'.join(e(x) for x in tekst.splitlines())}</p>") if tekst else ''
     knop = (f'<p style="margin:20px 0 0"><a href="{e(link[1])}" style="background:{KLEUR};color:#ffffff;text-decoration:none;padding:10px 18px;'
             f'border-radius:6px;font-weight:bold;font-size:14px;display:inline-block">{e(link[0])}</a></p>') if link and link[1] else ''
+    # geen 'verstuurd vanuit ...'-regel: alleen een voettekst als de aanroeper er zelf een meegeeft
+    voetrij = (f'<tr><td style="padding:14px 24px;background:#f7f9fb;color:#8a96a3;font-size:12px">{e(voet)}</td></tr>' if voet else '')
     return (f'<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(titel)}</title></head>'
             f'<body style="margin:0;padding:0;background:#eef2f5"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f5">'
             f'<tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" '
@@ -58,8 +60,7 @@ def opmaak(titel: str, inleiding: str, regels: list[tuple[str, str]] | None = No
             f'<tr><td style="padding:24px"><h1 style="margin:0 0 8px;font-size:19px;color:{DONKER}">{e(titel)}</h1>'
             f'<p style="margin:0 0 12px;color:{LEI};font-size:14px;line-height:1.5">{e(inleiding)}</p>'
             f'<table role="presentation" cellpadding="0" cellspacing="0">{rij}</table>{blok}{knop}</td></tr>'
-            f'<tr><td style="padding:14px 24px;background:#f7f9fb;color:#8a96a3;font-size:12px">{e(voet)}</td></tr>'
-            f'</table></td></tr></table></body></html>')
+            f'{voetrij}</table></td></tr></table></body></html>')
 
 
 def verstuur(van: str, aan: list[str], onderwerp: str, inhoud_html: str, cc: list[str] | None = None, antwoord: str = '',

@@ -72,7 +72,7 @@ def _type_id() -> str:
     velden = [('Document', 'Text', True, True), ('Soort', 'Text', False, True), ('Status', 'Text', False, True),
               ('Datum', 'Text', False, True), ('Toelichting', 'Textbox', False, False)]
     body = {'data': {'type': 'flexible_asset_types', 'attributes': {
-        'name': TYPE, 'description': 'Contractdocumenten van de klant (NDA, verwerkersovereenkomst, SLA), gemaakt en ondertekend vanuit Justdata beheer.',
+        'name': TYPE, 'description': 'Contractdocumenten van de klant (NDA, verwerkersovereenkomst, SLA).',
         'icon': 'file-text', 'show-in-menu': True, 'enabled': True},
         'relationships': {'flexible_asset_fields': {'data': [
             {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}

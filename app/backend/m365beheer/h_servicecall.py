@@ -95,7 +95,7 @@ def _graph(methode: str, pad: str, body=None) -> dict:
 def _afspraak(mail: str, t: dict, start: datetime, eind: datetime, tekst: str, wie: str, event_id: str | None = None) -> str:
     body = {'subject': f"{t.get('number')} {t.get('company') or ''}: {t.get('title') or ''}".strip()[:250],
             'body': {'contentType': 'text', 'content': f"{tekst}\n\nTicket {t.get('number')} - {t.get('title')}\nKlant: {t.get('company') or '-'}\n"
-                                                         f"Ingepland door {wie} via Microsoft 365 beheer." + (f"\n{t['url']}" if t.get('url') else '')},
+                                                         f"Ingepland door {wie}." + (f"\n{t['url']}" if t.get('url') else '')},
             'start': {'dateTime': start.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
             'end': {'dateTime': eind.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
             'location': {'displayName': t.get('company') or ''}, 'showAs': 'busy', 'isReminderOn': True, 'reminderMinutesBeforeStart': 15,

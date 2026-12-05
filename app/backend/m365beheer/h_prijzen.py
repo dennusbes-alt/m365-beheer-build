@@ -305,7 +305,7 @@ def _dienst(at, regel: dict, cache: dict) -> int:
     from .h_contracten import _label
     periode = (_label(at, 'Services', 'periodType', r'year|annual|jaar') if regel.get('period') == 'year' else None) or _label(at, 'Services', 'periodType', r'month|maand')
     code = _werksoort(at)
-    body = {'name': naam, 'description': f"Aangemaakt door Microsoft 365 beheer (offertemodel), per {regel['unit']}", 'unitPrice': regel['price'], 'unitCost': 0,
+    body = {'name': naam, 'description': f"Per {regel['unit']}", 'unitPrice': regel['price'], 'unitCost': 0,
             'periodType': periode, 'isActive': True, 'billingCodeID': code}
     res = at.req('POST', 'Services', {k: v for k, v in body.items() if v is not None})
     sid = (res or {}).get('itemId')

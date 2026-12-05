@@ -137,7 +137,7 @@ def rmm_site_nieuw(c: Ctx, b: dict) -> dict:
     bestaand = _bestaat(naam)
     if bestaand:
         return {'exists': True, 'site': {'uid': bestaand.get('uid'), 'name': bestaand.get('name'), 'url': bestaand.get('portalUrl') or ''}}
-    body = {'name': naam[:100], 'description': str(b.get('description') or '')[:500], 'notes': str(b.get('notes') or 'Aangemaakt vanuit Microsoft 365 beheer (Sales)')[:500],
+    body = {'name': naam[:100], 'description': str(b.get('description') or '')[:500], 'notes': str(b.get('notes') or '')[:500],
             'onDemand': False, 'splashtopAutoInstall': bool(b.get('splashtop', False))}
     s = _req('PUT', '/api/v2/site', json=body)
     c.L(f'Site {naam} aangemaakt in Datto RMM.')
@@ -589,7 +589,7 @@ def opruim_site() -> dict:
     if s:
         return s
     s = _req('PUT', '/api/v2/site', json={'name': OPRUIM_SITE, 'description': 'Apparaten die uit Datto RMM weg moeten (verwijder ze hier in de portal).',
-                                            'notes': 'Aangemaakt door Justdata beheer', 'onDemand': False, 'splashtopAutoInstall': False})
+                                            'notes': '', 'onDemand': False, 'splashtopAutoInstall': False})
     _APP_CACHE.pop('sites', None)
     return s or {}
 

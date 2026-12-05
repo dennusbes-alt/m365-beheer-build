@@ -516,23 +516,36 @@ export function DocStatus({ companyId, company, opportunityId, staat, docs, name
         const st = staat?.[k] || { state: 'geen', label: 'Nog niet gemaakt', color: '' };
         const Icon = STAND_ICON[st.state] || FileText;
         const tl = st.timeline || [];
+        // op meer manieren verstuurd (bijv. per e-mail en via Signify): elke verzendwijze met haar eigen stand
+        const kanalen = st.channels || [];
+        const sig = kanalen.find((x) => x.via === 'signify') || (st.via === 'signify' ? st : null);
+        const wachtSig = sig && sig.state === 'wacht' && sig.envelope ? sig : null;
+        const wachtMail = kanalen.length ? kanalen.some((x) => x.via !== 'signify' && x.state === 'wacht') : st.state === 'wacht' && st.via !== 'signify';
+        const viaMail = kanalen.length ? kanalen.some((x) => x.via === 'e-mail') : st.via === 'e-mail';
         return (
           <div key={k} className="li" style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: '100%' }}>
-              <Icon size={15} /><b>{namen[k] || DOC_KORT[k] || k}</b><Chip k={st.color}>{st.label}</Chip>
-              {st.at && st.state !== 'getekend' && <span className="hint" style={{ margin: 0 }}>{tijd(st.at)}</span>}
+              <Icon size={15} /><b>{namen[k] || DOC_KORT[k] || k}</b>
+              {!kanalen.length && <><Chip k={st.color}>{st.label}</Chip>
+                {st.at && st.state !== 'getekend' && <span className="hint" style={{ margin: 0 }}>{tijd(st.at)}</span>}</>}
+              {kanalen.length > 0 && <span className="hint" style={{ margin: 0 }}>Op {kanalen.length} manieren verstuurd:</span>}
               {tl.length > 0 && <button type="button" className="linkknop" style={{ marginLeft: 'auto' }} onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>
                 {open[k] ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<History size={12} /> Historie ({tl.length})</button>}
             </div>
+            {kanalen.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 3, paddingLeft: 23 }}>
+              {kanalen.map((x) => <div key={x.via} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                {x.via === 'signify' ? <FileSignature size={13} /> : <Mail size={13} />}<Chip k={x.color}>{x.label}</Chip>
+                <span className="hint" style={{ margin: 0 }}>{tijd(x.at)}</span></div>)}
+            </div>}
             {open[k] && <div className="sg-tijdlijn" style={{ width: '100%' }}>
               {tl.map((e, i) => <div key={i}><span className="hint" style={{ margin: 0, minWidth: 118, display: 'inline-block' }}>{tijd(e.at)}</span> {e.text}{e.by ? <span className="hint" style={{ margin: 0 }}> · {e.by}</span> : null}</div>)}
             </div>}
             {st.state !== 'geen' && <div className="btns" style={{ margin: 0 }}>
-              {st.state === 'wacht' && st.via === 'signify' && st.envelope && <Btn s icon={BellRing} onClick={() => herinnerSignify(st)}>Herinnering (Signify)</Btn>}
-              {st.state === 'wacht' && st.via !== 'signify' && <Btn s icon={BellRing} onClick={() => perMail(k, true)}>Herinnering per e-mail</Btn>}
-              {!['getekend', 'concept'].includes(st.state) && <Btn s icon={FileSignature} onClick={() => viaSignify(k, st)} title={st.via === 'signify' && st.state === 'wacht' ? 'Nieuwe envelop; de oude wordt ingetrokken' : 'Ter ondertekening via Signify'}>
-                {st.via === 'signify' ? 'Opnieuw via Signify' : 'Via Signify'}</Btn>}
-              {!['getekend', 'concept'].includes(st.state) && <Btn s icon={Mail} onClick={() => perMail(k, false)}>{st.via === 'e-mail' ? 'Opnieuw per e-mail' : 'Per e-mail'}</Btn>}
+              {wachtSig && <Btn s icon={BellRing} onClick={() => herinnerSignify(wachtSig)}>Herinnering (Signify)</Btn>}
+              {wachtMail && <Btn s icon={BellRing} onClick={() => perMail(k, true)}>Herinnering per e-mail</Btn>}
+              {!['getekend', 'concept'].includes(st.state) && <Btn s icon={FileSignature} onClick={() => viaSignify(k, st)} title={wachtSig ? 'Nieuwe envelop; de oude wordt ingetrokken' : 'Ter ondertekening via Signify'}>
+                {sig ? 'Opnieuw via Signify' : 'Via Signify'}</Btn>}
+              {!['getekend', 'concept'].includes(st.state) && <Btn s icon={Mail} onClick={() => perMail(k, false)}>{viaMail ? 'Opnieuw per e-mail' : 'Per e-mail'}</Btn>}
               <Btn s icon={Pencil} onClick={() => bijwerken(k)} title="Buiten Signify: verstuurd per post/eigen e-mail, getekend ontvangen, geweigerd of een notitie">Status bijwerken</Btn>
             </div>}
           </div>);

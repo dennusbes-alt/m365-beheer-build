@@ -827,7 +827,7 @@ def _titel(items: list[dict], klant: str) -> str:
 
 
 def _notitie_tekst(items: list[dict], medewerker: str) -> str:
-    regels = [f"Uitgevoerd via Microsoft 365 beheer door {medewerker}:", '']
+    regels = [f"Uitgevoerd door {medewerker}:", '']
     for i in items:
         t = datetime.fromisoformat(i['ts']).astimezone().strftime('%H:%M')
         regels.append(f"- {t} {i['label']}: {i['tekst']}" if i['tekst'] != i['label'] else f"- {t} {i['label']}")
@@ -1076,7 +1076,7 @@ def boek(tid: str, wie: str = 'handmatig') -> dict:
                 ticket['title'] = nieuw
             except ApiFout as e:
                 log.info('Ticketonderwerp bijwerken niet gelukt: %s', e)
-        noot = _notitie(at, ticket['id'], 'Microsoft 365 beheer: uitgevoerde acties', tekst, inst, vorig.get('noot') if vorig else None,
+        noot = _notitie(at, ticket['id'], 'Uitgevoerde acties', tekst, inst, vorig.get('noot') if vorig else None,
                         ticket.get('soort') or 'ticket')
         tijd = _tijdregel(at, ticket, ik, minuten, tekst, inst, bestaand=vorig.get('tijd') if vorig else None)
         with _wl:

@@ -616,7 +616,7 @@ SJABLONEN = [
                {**_stap(5, 'logica.voorelk', lijst='{{postvakken}}'), 'when': {'veld': 'postvakken', 'op': 'gevuld'},
                 'children': {'stappen': [{**_stap(51, 'postvak.rechten', postvakken='{{item}}', gebruiker='{{stap1.upn}}', volledig=True, verzenden=True, automapping=True),
                                           'onError': 'continue'}]}},
-               {**_stap(6, 'at.ticket', titel='Nieuwe medewerker {{stap1.naam}}', omschrijving='Account {{stap1.upn}} aangemaakt via Microsoft 365 beheer.', minuten='15'),
+               {**_stap(6, 'at.ticket', titel='Nieuwe medewerker {{stap1.naam}}', omschrijving='Account {{stap1.upn}} aangemaakt.', minuten='15'),
                 'onError': 'continue'},
                {**_stap(7, 'itglue.document', titel='Nieuwe medewerker {{stap1.naam}} ({{datum}})',
                         oplossing='Account {{stap1.upn}}, licentie {{licentie}}, afdeling {{afdeling}}, postvakken: {{postvakken}}.'), 'onError': 'continue'},

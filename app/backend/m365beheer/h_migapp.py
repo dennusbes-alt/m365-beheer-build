@@ -103,7 +103,7 @@ def app_maak(c: Ctx, bron: bool = False) -> dict:
     if not app:
         app = c.g.post('/applications', {'displayName': BRON if bron else DOEL, 'signInAudience': 'AzureADMultipleOrgs' if bron else 'AzureADMyOrg',
                                           'web': {'redirectUris': ['https://office.com']}, 'requiredResourceAccess': rra,
-                                          'notes': 'Tijdelijk: migratie door Justdata beheer. Na de migratie verwijderen.'})
+                                          'notes': 'Tijdelijk voor een migratie. Na de migratie verwijderen.'})
         c.L(f"Tijdelijke app '{BRON if bron else DOEL}' aangemaakt.")
     else:
         heeft = {x['id'] for b in app.get('requiredResourceAccess') or [] if b.get('resourceAppId') == GRAPH_APP for x in b.get('resourceAccess') or []}

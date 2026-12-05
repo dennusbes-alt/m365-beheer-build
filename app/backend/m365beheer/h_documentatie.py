@@ -47,7 +47,7 @@ def _project_type() -> str:
     velden = [('Titel', 'Text', True, True), ('Project', 'Text', True, True), ('Soort', 'Text', True, True), ('Inhoud', 'Textbox', True, False),
               ('Bijgewerkt', 'Text', False, True)]
     body = {'data': {'type': 'flexible_asset_types', 'attributes': {
-        'name': PROJECT_TYPE, 'description': 'Projectdocumentatie, automatisch opgebouwd uit Autotask-projecten door Justdata beheer.',
+        'name': PROJECT_TYPE, 'description': 'Projectdocumentatie, opgebouwd uit Autotask-projecten.',
         'icon': 'folder-open', 'show-in-menu': True, 'enabled': True},
         'relationships': {'flexible_asset_fields': {'data': [
             {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}
@@ -392,7 +392,7 @@ def _doc_type() -> str:
     velden = [('Titel', 'Text', True, True), ('Soort', 'Text', True, True), ('Inhoud', 'Textbox', True, False), ('Gekoppeld aan', 'Text', False, True),
               ('Bijgewerkt', 'Text', False, True)]
     body = {'data': {'type': 'flexible_asset_types', 'attributes': {
-        'name': DOC_TYPE, 'description': 'Documentatie bij een klant (netwerk, oplevering, configuratie), vastgelegd vanuit Justdata beheer.',
+        'name': DOC_TYPE, 'description': 'Documentatie bij een klant (netwerk, oplevering, configuratie).',
         'icon': 'file-text', 'show-in-menu': True, 'enabled': True},
         'relationships': {'flexible_asset_fields': {'data': [
             {'type': 'flexible_asset_fields', 'attributes': {'order': i + 1, 'name': n, 'kind': k, 'required': req, 'show-in-list': lijst, 'use-for-title': i == 0}}

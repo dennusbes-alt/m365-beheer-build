@@ -158,7 +158,7 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = maand (b
     p.set_font('Lato', '', 8.5)
     p.set_text_color(*GRIJS)
     p.multi_cell(B, 4.5, 'Deze specificatie hoort bij de factuur uit Exact en bevat de werkzaamheden buiten het full-service-contract. '
-                         f'Bedragen exclusief en inclusief 21% btw. Opgesteld met Microsoft 365 beheer van Justdata{(" door " + door) if door else ""}.',
+                         f'Bedragen exclusief en inclusief 21% btw. Opgesteld door Justdata{(" (" + door + ")") if door else ""}.',
                  new_x='LMARGIN', new_y='NEXT')
     p.ln(2)
     p.set_text_color(*BLAUW)
