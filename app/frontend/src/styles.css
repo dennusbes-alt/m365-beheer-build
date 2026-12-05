@@ -3250,3 +3250,104 @@ small.rood { color: #c0392b; font-weight: 700 }
 .dp-grens { margin: 10px 0 6px; padding: 6px 10px; border-top: 2px dashed #c9d6e0; color: var(--mu); font-size: 12.5px; font-weight: 700 }
 .dp-alles { font-weight: 700; color: var(--mu); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 6px 2px 8px }
 @media (max-width: 900px) { .dp-item { grid-template-columns: 26px minmax(0, 1fr) 28px } .dp-item .dp-nr, .dp-item .dp-reden, .dp-item .dp-min { display: none } }
+
+/* v2.116.9 Capaciteitsplanner */
+.cap-kop { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px }
+.cap-kop h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; color: var(--navy) }
+.cap-kop .sub { max-width: 760px; margin: 0 }
+.cap-knoppen { display: flex; gap: 8px; align-items: center }
+.cap-knoppen select { width: auto }
+.cap-signalen { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 }
+.cap-sig { padding: 8px 12px; border-radius: 9px; font-size: 13.5px; border-left: 4px solid var(--bd2); background: #f4f8fb }
+.cap-sig.r { background: var(--rdl); border-color: var(--rd) }
+.cap-sig.o { background: var(--orl); border-color: #e0a030 }
+.cap-sig.g { background: var(--grl); border-color: var(--gr) }
+.cap-sig.mu { color: var(--mu) }
+.cap-raster-wrap { background: var(--card); border: 1px solid var(--bd); border-radius: var(--r); box-shadow: var(--sh); padding: 10px; overflow-x: auto; margin: 12px 0 }
+.cap-raster { border-collapse: separate; border-spacing: 4px; width: 100% }
+.cap-raster th, .cap-raster td { padding: 0; vertical-align: middle; text-align: center }
+.cap-raster thead th { font-size: 12.5px; color: var(--navy); padding: 2px 4px 6px }
+.cap-raster thead th small { display: block; color: var(--mu); font-weight: 400; font-size: 11px }
+.cap-raster .cap-naam { text-align: left; min-width: 210px; width: 230px }
+.cap-raster thead .cap-naam { color: var(--mu); font-weight: 600 }
+.cap-persoon { all: unset; cursor: pointer; display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; width: calc(100% - 16px) }
+.cap-persoon:hover { background: #f0f5f9 }
+.cap-persoon b, .cap-raster tfoot .cap-naam b { font-size: 13.5px; color: var(--tx); display: flex; align-items: center; gap: 6px }
+.cap-persoon small, .cap-raster tfoot .cap-naam small { font-size: 11.5px; color: var(--mu); font-weight: 400 }
+.cap-raster tfoot .cap-naam { padding: 6px 8px }
+.cap-raster tr.ik .cap-persoon b { color: var(--hd) }
+.cap-cel { position: relative; width: 100%; min-width: 92px; min-height: 58px; border: 1px solid transparent; border-radius: 9px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 5px 6px; cursor: pointer; font: inherit; transition: transform .08s, box-shadow .08s }
+button.cap-cel:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0, 40, 70, .14) }
+.cap-cel.team { cursor: default; border-color: var(--bd2) }
+.cap-cel small { font-size: 11px; color: var(--mu) }
+.cap-pct { font-weight: 800; font-size: 15px }
+.cap-cel.ruim { background: #e8f6ee; } .cap-cel.ruim .cap-pct { color: var(--gr) }
+.cap-cel.bijna { background: #fbf6dd; } .cap-cel.bijna .cap-pct { color: #8a7000 }
+.cap-cel.vol { background: var(--orl); } .cap-cel.vol .cap-pct { color: var(--or) }
+.cap-cel.over { background: var(--rdl); border-color: #eab3ad } .cap-cel.over .cap-pct { color: var(--rd) } .cap-cel.over small { color: var(--rd) }
+.cap-cel.weg { background: repeating-linear-gradient(135deg, #f1f4f7, #f1f4f7 6px, #e8edf2 6px, #e8edf2 12px) }
+.cap-pct.mu { color: var(--mu2); font-weight: 600; font-size: 13px }
+.cap-balk { display: flex; width: 100%; height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .06); overflow: hidden }
+.cap-balk i { display: block; height: 100% }
+.cap-balk .t, .cap-legenda .bt { background: #5aa9d6 }
+.cap-balk .p, .cap-legenda .bp { background: var(--navy) }
+.cap-balk .c, .cap-legenda .bc { background: var(--pu) }
+.cap-afw { position: absolute; top: 4px; right: 5px; color: var(--mu) }
+.cap-open { color: var(--or) !important; font-weight: 700 }
+.cap-legenda { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--mu); padding: 8px 6px 2px }
+.cap-legenda span { display: inline-flex; align-items: center; gap: 5px }
+.cap-legenda i { width: 12px; height: 12px; border-radius: 3px; display: inline-block }
+.cap-legenda i.ruim { background: #cfeedd } .cap-legenda i.bijna { background: #f5eab0 } .cap-legenda i.vol { background: #ffd99a } .cap-legenda i.over { background: #f4c0ba }
+.cap-legenda .sep { width: 1px; background: var(--bd); align-self: stretch }
+.cap-voet { font-size: 12px; color: var(--mu); margin: 6px 2px }
+.cap-blok { background: var(--card); border: 1px solid var(--bd); border-radius: var(--r); box-shadow: var(--sh); padding: 14px 16px; margin: 12px 0 }
+.cap-blok h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; color: var(--navy); font-size: 16px }
+.cap-blok > .sub { margin: 0 0 10px }
+.cap-taken { display: flex; flex-direction: column }
+.cap-taak { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 4px; border-top: 1px solid #edf2f6; flex-wrap: wrap }
+.cap-taak:first-child { border-top: 0 }
+.cap-taak-tx { display: flex; flex-direction: column; min-width: 240px; flex: 1 }
+.cap-taak-tx small { color: var(--mu); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap }
+.cap-taak-tx .linkknop { text-align: left }
+.cap-voorstel { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.cap-voorstel small { font-weight: 400; opacity: .85 }
+.cap-voorstel select { width: auto; font-size: 12.5px; padding: 4px 6px }
+.cap-voorstel input { width: 130px; padding: 4px 6px; font-size: 12.5px }
+.cap-detail h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--navy) }
+.cap-detail h3 small { color: var(--mu); font-weight: 400; font-size: 13px }
+.cap-detail h4 { display: flex; justify-content: space-between; margin: 14px 0 4px; font-size: 14px; color: var(--navy); border-bottom: 1px solid var(--bd); padding-bottom: 4px }
+.cap-detail h4 span { color: var(--tx) }
+.cap-detail .sub { margin: 2px 0 }
+.cap-som { display: flex; gap: 8px }
+.cap-som > div { flex: 1; background: #f3f7fa; border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column }
+.cap-som b { font-size: 18px; color: var(--navy) }
+.cap-som .r b { color: var(--rd) } .cap-som .g b { color: var(--gr) }
+.cap-som small { color: var(--mu); font-size: 12px }
+.cap-lijst { list-style: none; margin: 0; padding: 0 }
+.cap-lijst li { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid #f0f4f7; font-size: 13.5px }
+.cap-lijst li:first-child { border-top: 0 }
+.cap-lijst li small { color: var(--mu); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cap-lijst li b { margin-left: auto; white-space: nowrap }
+.cap-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 10px 0 }
+.cap-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--mu); font-weight: 600 }
+
+/* v2.116.9 Mijn tickets: titel klapt open, nummer opent het venster, status past in de kolom */
+.mt-rij { grid-template-columns: 34px 118px minmax(0, 2.6fr) minmax(0, 1.5fr) 150px 86px 108px 104px 64px 34px }
+@media (max-width: 1400px) { .mt-rij { grid-template-columns: 34px 108px minmax(0, 2.4fr) minmax(0, 1.4fr) 142px 80px 100px 34px } }
+@media (max-width: 1000px) { .mt-rij { grid-template-columns: 30px minmax(0, 1fr) minmax(0, .8fr) 96px 34px } }
+.mt-rij .mt-titel { display: block; cursor: pointer }
+.mt-item > .mt-rij:hover .mt-titel { color: var(--hd); text-decoration: none }
+.mt-nr { background: none; border: 0; padding: 0; font: inherit; color: var(--hd); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px }
+.mt-nr:hover { color: var(--navy); text-decoration: underline }
+.mt-klap { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: none; cursor: pointer; padding: 0 }
+.mt-klap:hover { background: #e6eff5; border-color: var(--bd) }
+.mt-dicht { display: flex; align-items: center; gap: 5px; margin: 8px auto 0; background: none; border: 1px solid var(--bd); border-radius: 99px; padding: 4px 14px; font-size: 12.5px; color: var(--mu); cursor: pointer }
+.mt-dicht svg { transform: rotate(180deg) }
+.mt-dicht:hover { color: var(--navy); border-color: var(--bd2); background: #fff }
+.st-chip.st-kort { max-width: 100%; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box }
+.mt-rij .st { overflow: hidden }
+.st-chip.st-kort .st-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.cap-raster th { text-transform: none; letter-spacing: normal; background: none; border: 0 }
+.cap-raster thead th b { text-transform: uppercase; letter-spacing: .03em; font-size: 12px }
+.cap-signalen { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px }
+.cap-sig { padding: 6px 10px; font-size: 13px; line-height: 1.35 }

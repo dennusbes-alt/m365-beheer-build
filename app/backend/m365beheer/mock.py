@@ -4771,3 +4771,42 @@ def _dk_docs(org_id):
 
 
 _HDK.ophalen_klantdocs = _dk_docs
+
+
+# Capaciteitsplanner (v2.116.9): voorbeeldgegevens, de echte berekening (h_capaciteit.bereken) draait erop
+from . import h_capaciteit as _HCAP  # noqa: E402
+
+
+def _cap_ophalen(at, van, tot):
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    ma = van.astimezone(_tz.utc).replace(hour=7, minute=0, second=0, microsecond=0)
+
+    def d(dagen, uur=8):
+        return (ma + _td(days=dagen)).replace(hour=uur).strftime('%Y-%m-%dT%H:%M:%SZ')
+    res = [{'id': 30, 'name': 'Beheerder Test', 'email': 'beheerder@voorbeeld.nl'}, {'id': 31, 'name': 'Collega Een', 'email': 'een@voorbeeld.nl'},
+           {'id': 32, 'name': 'Collega Twee', 'email': 'twee@voorbeeld.nl'}, {'id': 33, 'name': 'Collega Drie', 'email': 'drie@voorbeeld.nl'},
+           {'id': 34, 'name': 'Collega Vier', 'email': 'vier@voorbeeld.nl'}]
+    t = []
+
+    def taak(i, titel, pid, proj, klant, wie, s, e, est, gew=0):
+        t.append({'id': i, 'title': titel, 'projectId': pid, 'project': proj, 'company': klant, 'assignedId': wie,
+                  'start': d(s) if s is not None else None, 'end': d(e, 16) if e is not None else None, 'estimated': est, 'worked': gew})
+    taak(901, 'Inventarisatie huidige omgeving', 81, 'Migratie naar Microsoft 365', 'Voorbeeld BV', 30, -7, 1, 12, 4)
+    taak(902, 'Postvakken migreren', 81, 'Migratie naar Microsoft 365', 'Voorbeeld BV', 30, 2, 9, 24)
+    taak(903, 'Intune-profielen inrichten', 81, 'Migratie naar Microsoft 365', 'Voorbeeld BV', 31, 7, 18, 30)
+    taak(904, 'Gebruikers instrueren', 81, 'Migratie naar Microsoft 365', 'Voorbeeld BV', None, 14, 18, 8)
+    taak(905, 'Firewall vervangen', 82, 'Netwerk vernieuwen', 'Testklant Zorg', 32, 0, 4, 16)
+    taak(906, 'Switches plaatsen', 82, 'Netwerk vernieuwen', 'Testklant Zorg', 32, 3, 4, 14)
+    taak(907, 'Wifi-meting', 82, 'Netwerk vernieuwen', 'Testklant Zorg', None, 7, 11, 6)
+    taak(908, 'Documentatie opleveren', 82, 'Netwerk vernieuwen', 'Testklant Zorg', 33, -10, -2, 6, 1)
+    taak(909, 'Laptops uitrollen', 83, 'Werkplekken 2027', 'Bakkerij De Test', 34, 14, 25, 40)
+    taak(910, 'Back-up herinrichten', 83, 'Werkplekken 2027', 'Bakkerij De Test', 33, 7, 11, None)
+    taak(911, 'Teams-telefonie', 84, 'Telefonie', 'Voorbeeld BV', None, None, None, 10)
+    calls = [{'id': 701, 'start': d(1, 9), 'end': d(1, 12), 'text': 'Op locatie: printer en netwerk', 'resources': [31]},
+             {'id': 702, 'start': d(3, 13), 'end': d(3, 17), 'text': 'Serverkast opruimen', 'resources': [32, 33]},
+             {'id': 703, 'start': d(9, 9), 'end': d(9, 13), 'text': 'Kantoorverhuizing voorbereiden', 'resources': [30]}]
+    return {'resources': res, 'tasks': t, 'calls': calls,
+            'ticketHours': {'30': 96, '31': 150, '32': 120, '33': 210, '34': 60}, 'openTickets': {'30': 7, '31': 12, '32': 5, '33': 18, '34': 3}}
+
+
+_HCAP.ophalen = _cap_ophalen

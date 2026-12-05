@@ -4,7 +4,7 @@
 import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, ChevronDown, BarChart3, BookOpen, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, ChevronDown, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -29,6 +29,7 @@ import Timesheet from './Timesheet.jsx';
 import TijdGoedkeuring from './TijdGoedkeuring.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import KlantDashboards from './KlantDashboard.jsx';
+import Capaciteit from './Capaciteit.jsx';
 import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { Apparaten, meekijkenTicket } from './Rmm.jsx';
@@ -64,7 +65,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone], ['capaciteit', 'Capaciteit', Gauge],
     ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
@@ -84,6 +85,7 @@ export default function Servicedesk() {
                   : actief === 'todo' ? <Todos key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
                   : actief === 'klant' ? <KlantDashboards key={gen} />
+                  : actief === 'capaciteit' ? <Capaciteit key={gen} />
                   : actief === 'timesheet' ? <Timesheet key={gen} />
                   : actief === 'tijd' ? <TijdGoedkeuring key={gen} />
                     : actief === 'apparaten' ? <Apparaten />
@@ -808,14 +810,14 @@ function MijnTickets({ itglue, ai }) {
               {groep && <div className="mt-groep">{groep === 'bak' ? bakNaam(g) : g} <small>{rijen.length}</small></div>}
               {rijen.map((t) => {
                 const open = uit.includes(t.id);
-                const zet = () => setUit((u) => (open ? u.filter((x) => x !== t.id) : [...u, t.id]));
+                const zet = () => setUit((u) => (u.includes(t.id) ? u.filter((x) => x !== t.id) : [...u, t.id]));
                 return (
                   <div key={t.id} className={`mt-item b-${t.bak}${open ? ' open' : ''}${sel.includes(t.id) ? ' gekozen' : ''}`}>
                     <div className="mt-rij" role="button" tabIndex={0} onClick={zet} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && zet()} title={open ? 'Inklappen' : 'Openklappen: beschrijving, advies en alle acties'}>
                       <span className="vk" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => kies(t.id, e.target.checked)} /></span>
-                      <span className="nr">{t.number}</span>
+                      <span className="nr"><button type="button" className="mt-nr" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title="Ticketvenster openen">{t.number}</button></span>
                       <span className="ond">
-                        <button type="button" className="mt-titel" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title="Ticket openen">{t.title}</button>
+                        <span className="mt-titel" title={t.title}>{t.title}</span>
                         <span className="mt-ik">
                           {(t.knowledge || []).length > 0 && <span title="Eerder opgelost (IT Glue)"><Lightbulb size={12} /></span>}
                           {t.checklist && <span title="Afvinklijst"><ListChecks size={12} /></span>}
@@ -826,14 +828,14 @@ function MijnTickets({ itglue, ai }) {
                         </span>
                       </span>
                       <span className="kl"><b>{t.company}</b>{t.contact && <small>{t.contact}</small>}</span>
-                      <span className="st"><StatusChip t={t} /></span>
+                      <span className="st"><StatusChip t={t} kort /></span>
                       <span className="pr">{t.priority && <Chip k={prioK(t.priority) || 'mu'}>{t.priority}</Chip>}</span>
                       <span className={'dl' + (t.overdue ? ' laat' : t.bak === 'vandaag' ? ' bijna' : '')}>{t.dueAt ? relatief(t.dueAt, nu, true) : '—'}</span>
                       <span className="ac">{relatief(t.lastActivity || t.createdAt, nu) || '—'}</span>
                       <span className="lf">{t.age != null ? `${t.age} d` : '—'}</span>
-                      <span className="ac2"><ChevronDown size={16} className="mt-pijl" /></span>
+                      <span className="ac2"><button type="button" className="mt-klap" onClick={(e) => { e.stopPropagation(); zet(); }} title={open ? 'Inklappen' : 'Openklappen'} aria-expanded={open}><ChevronDown size={16} className="mt-pijl" /></button></span>
                     </div>
-                    {open && <div className="mt-uit"><TicketKaart t={t} itglue={itglue} ai={ai} onGewijzigd={gewijzigd} /></div>}
+                    {open && <div className="mt-uit"><TicketKaart t={t} itglue={itglue} ai={ai} onGewijzigd={gewijzigd} /><button type="button" className="mt-dicht" onClick={zet}><ChevronDown size={14} /> Inklappen</button></div>}
                   </div>);
               })}
             </div>))}

@@ -18,9 +18,12 @@ export function statusSoort(t) {
   return x ? [x[0], x[2]] : ['bezig', 'Wordt aan gewerkt'];
 }
 
-export function StatusChip({ t, klein }) {
+// Korte namen voor smalle kolommen (de volledige Autotask-naam staat in de tooltip)
+const KORT = { 'customer note added': 'Reactie klant', 'ready to schedule': 'Inplannen', 'waiting customer': 'Wacht op klant', 'waiting materials': 'Wacht op materiaal', 'waiting vendor': 'Wacht op leverancier' };
+export function StatusChip({ t, klein, kort }) {
   const s = t?.status || (t?.waiting ? WACHT[t.waiting] : '');
   if (!s) return null;
   const [soort, uitleg] = statusSoort(t);
-  return <span className={`st-chip st-${soort}${klein ? ' st-klein' : ''}`} title={`Status in Autotask: ${s}. ${uitleg}`}><i />{s}</span>;
+  const tekst = (kort && KORT[String(s).toLowerCase()]) || s;
+  return <span className={`st-chip st-${soort}${klein ? ' st-klein' : ''}${kort ? ' st-kort' : ''}`} title={`Status in Autotask: ${s}. ${uitleg}`}><i />{kort ? <span className="st-tx">{tekst}</span> : tekst}</span>;
 }
