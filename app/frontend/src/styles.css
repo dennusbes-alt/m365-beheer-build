@@ -3493,7 +3493,7 @@ button.vr-tt-c:hover { color: #1b7ea9; }
 .bp-fase.bp-onderweg { --c: var(--f-onderweg) } .bp-fase.bp-bezorgd { --c: var(--f-bezorgd) } .bp-fase.bp-binnen { --c: var(--f-binnen) }
 .bp-inbox { border: 1px solid var(--bd); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: #f6f9fb }
 .bp-inbox.let { border-color: #f0c36d; background: var(--orl) }
-.bp-balk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px }
+.bp-filterbalk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px }
 .bp-zoek { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 240px; border: 1px solid var(--bd2); border-radius: 9px; padding: 0 10px; background: #fff; color: var(--mu) }
 .bp-zoek input { border: 0 !important; box-shadow: none !important; padding: 7px 0 !important; background: none }
 .bp-rij { --c: var(--f-besteld); display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--bd); border-left: 5px solid var(--c); border-radius: 10px; padding: 10px 12px; margin-bottom: 7px }
@@ -3523,3 +3523,13 @@ button.vr-tt-c:hover { color: #1b7ea9; }
 .tv-kop .btn.esc, .mg-acties .btn.esc { background: #f39c12; border-color: #ffd08a; color: #fff; font-weight: 800; box-shadow: 0 3px 10px rgba(243, 156, 18, .35) }
 .tv-kop .btn.esc:hover:not(:disabled), .mg-acties .btn.esc:hover:not(:disabled) { background: #e8900a; border-color: #fff }
 .tv-kop .btn.esc svg, .mg-acties .btn.esc svg { color: #fff }
+.bp-sub { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; font-weight: 800; color: var(--navy) }
+
+/* v2.116.21: actiegroepen in het ticket als echte tabbladen met een omkaderd paneel eronder */
+.tv-acttabs .tv-groeptabs { gap: 4px; margin: 0; padding: 0 0 0 4px; border-bottom: 2px solid var(--hd) }
+.tv-acttabs .tv-groeptabs button { background: #f1f5f8; border: 1px solid #dbe5ec; border-bottom: 0; border-radius: 9px 9px 0 0; margin-bottom: -2px; padding: 7px 13px; color: #5b6b7a }
+.tv-acttabs .tv-groeptabs button:hover { background: #e6f2f8; color: var(--navy) }
+.tv-acttabs .tv-groeptabs button.on { background: #fff; color: var(--hd); border: 2px solid var(--hd); border-bottom: 2px solid #fff; padding: 6px 12px }
+.tv-groep-paneel { border: 2px solid var(--hd); border-top: 0; border-radius: 0 0 10px 10px; padding: 10px 12px 12px; background: #fbfdfe }
+.tv-groep-kop { display: flex; align-items: baseline; gap: 8px; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--hd); margin-bottom: 8px }
+.tv-groep-kop span { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--mu) }

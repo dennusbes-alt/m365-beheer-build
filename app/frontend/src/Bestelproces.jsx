@@ -47,15 +47,15 @@ export function Bestelproces({ d, laad, acties }) {
   const [doel, setDoel] = useState('');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
+  const [alleRecent, setAlleRecent] = useState(false);
   const docs = d.docs || {};
   const maandTerug = new Date(Date.now() - 30 * 86400000).toISOString();
   const alle = d.orders.filter((o) => o.status !== 'binnen' || (o.receivedAt || '') >= maandTerug.slice(0, 16));
   const tel = Object.fromEntries(FASEN.map(([k]) => [k, alle.filter((o) => fase(o) === k).length]));
-  const lijst = alle
-    .filter((o) => (filter ? fase(o) === filter : fase(o) !== 'binnen'))
-    .filter((o) => !doel || bestemming(o)[0] === doel)
-    .filter((o) => !q || `${o.brand} ${o.name} ${o.ticketNumber} ${o.ticketTitle} ${o.projectName} ${o.taskTitle} ${o.quoteNumber} ${o.company} ${o.supplier} ${o.supplierRef} ${o.kenmerk} ${o.delivery?.code || ''}`.toLowerCase().includes(q.toLowerCase()))
+  const past = (o) => (!doel || bestemming(o)[0] === doel) && (!q || `${o.brand} ${o.name} ${o.ticketNumber} ${o.ticketTitle} ${o.projectName} ${o.taskTitle} ${o.quoteNumber} ${o.company} ${o.supplier} ${o.supplierRef} ${o.kenmerk} ${o.delivery?.code || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const lijst = alle.filter((o) => (filter ? fase(o) === filter : fase(o) !== 'binnen')).filter(past)
     .sort((a, b) => FASEN.findIndex(([k]) => k === fase(b)) - FASEN.findIndex(([k]) => k === fase(a)) || String(a.at).localeCompare(String(b.at)));
+  const recent = alle.filter((o) => fase(o) === 'binnen').filter(past).sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')));
   const openDoc = async (id) => { const r = await openModal((close) => <ControleVenster id={id} kan={d.canEdit} close={close} />, { xl: true }); if (r) laad(true); };
   const koppel = async (o) => {
     const r = await openModal((close) => <KoppelVenster o={o} close={close} />, { wide: true });
@@ -63,30 +63,7 @@ export function Bestelproces({ d, laad, acties }) {
     const x = await act('vr.koppel', { id: o.id, ...r }, { msg: 'Koppelen...' });
     if (x) { toast(x.warning || 'Gekoppeld.', x.warning ? 'w' : 'g'); laad(true); }
   };
-  const doelen = [['', 'Alles'], ['ticket', 'Tickets'], ['project', 'Projecten'], ['offerte', 'Offertes'], ['los', 'Voorraad']];
-
-  return (
-    <div className="mg-kaart bp vr-bestel">
-      <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-        <b className="bp-titel"><ShoppingCart size={17} /> Bestelproces</b>
-        <span className="hint" style={{ margin: 0 }}>Van aanvraag tot uitgeleverd: pakbonnen, facturen, verzendmails en track &amp; trace komen vanzelf bij de bestelling, die hoort bij een ticket, project(taak), offerte of de voorraad.</span>
-      </div>
-      <div className="bp-fasen">{FASEN.map(([k, l, s]) => (
-        <button type="button" key={k} className={`bp-fase bp-${k} ${filter === k ? 'on' : ''} ${tel[k] ? '' : 'leeg'}`} onClick={() => setFilter(filter === k ? '' : k)}>
-          <b>{tel[k]}</b><span>{l}</span><em>{k === 'binnen' ? 'laatste 30 dagen' : s}</em></button>))}</div>
-
-      <PakbonKaart ingebed onChange={() => laad(true)} />
-
-      <div className="bp-balk">
-        <div className="rk-pills" style={{ margin: 0 }}>{doelen.map(([k, l]) => <button type="button" key={k} className={doel === k ? 'on' : ''} onClick={() => setDoel(k)}>{l}</button>)}</div>
-        <label className="bp-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, ticket, project, offerte, leverancier of track & trace..." /></label>
-        {filter && <button type="button" className="linkknop" onClick={() => setFilter('')}>alle open bestellingen</button>}
-        {d.canEdit && <AllesVink ids={lijst.filter((o) => o.status === 'open').map((o) => o.id)} value={sel} onChange={setSel} label="Te bestellen selecteren" />}
-      </div>
-      {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={Truck} onClick={async () => { await acties.besteld(sel); setSel([]); }}>Besteld</Btn></div>}
-
-      {!lijst.length && <div className="hint" style={{ margin: '6px 0' }}>{filter || doel || q ? 'Geen bestellingen in deze selectie.' : 'Niets onderweg of te bestellen. Collega\'s zetten hier wat er besteld moet worden (bij een ticket of project via Voorraad / bestellen, of met Iets laten bestellen); hardware uit een definitieve offerte komt er vanzelf op.'}</div>}
-      {lijst.map((o) => {
+  const rij = (o) => {
         const f = fase(o);
         const [bk, bl, bs] = bestemming(o);
         const BI = BEST_ICON[bk];
@@ -130,7 +107,36 @@ export function Bestelproces({ d, laad, acties }) {
               <Btn s icon={Trash2} onClick={() => acties.weg(o)} title="Van de bestellijst halen" />
             </div>}
           </div>);
-      })}
+  };
+  const doelen = [['', 'Alles'], ['ticket', 'Tickets'], ['project', 'Projecten'], ['offerte', 'Offertes'], ['los', 'Voorraad']];
+
+  return (
+    <div className="mg-kaart bp vr-bestel">
+      <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+        <b className="bp-titel"><ShoppingCart size={17} /> Bestelproces</b>
+        <span className="hint" style={{ margin: 0 }}>Van aanvraag tot uitgeleverd: pakbonnen, facturen, verzendmails en track &amp; trace komen vanzelf bij de bestelling, die hoort bij een ticket, project(taak), offerte of de voorraad.</span>
+      </div>
+      <div className="bp-fasen">{FASEN.map(([k, l, s]) => (
+        <button type="button" key={k} className={`bp-fase bp-${k} ${filter === k ? 'on' : ''} ${tel[k] ? '' : 'leeg'}`} onClick={() => setFilter(filter === k ? '' : k)}>
+          <b>{tel[k]}</b><span>{l}</span><em>{k === 'binnen' ? 'laatste 30 dagen' : s}</em></button>))}</div>
+
+      <PakbonKaart ingebed onChange={() => laad(true)} />
+
+      <div className="bp-filterbalk">
+        <div className="rk-pills" style={{ margin: 0 }}>{doelen.map(([k, l]) => <button type="button" key={k} className={doel === k ? 'on' : ''} onClick={() => setDoel(k)}>{l}</button>)}</div>
+        <label className="bp-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, ticket, project, offerte, leverancier of track & trace..." /></label>
+        {filter && <button type="button" className="linkknop" onClick={() => setFilter('')}>alle open bestellingen</button>}
+        {d.canEdit && <AllesVink ids={lijst.filter((o) => o.status === 'open').map((o) => o.id)} value={sel} onChange={setSel} label="Te bestellen selecteren" />}
+      </div>
+      {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={Truck} onClick={async () => { await acties.besteld(sel); setSel([]); }}>Besteld</Btn></div>}
+
+      {!lijst.length && <div className="hint" style={{ margin: '6px 0' }}>{filter || doel || q ? 'Geen bestellingen in deze selectie.' : 'Niets onderweg of te bestellen op dit moment. Collega\'s zetten hier wat er besteld moet worden (bij een ticket of project via Voorraad / bestellen, of met Iets laten bestellen); hardware uit een definitieve offerte komt er vanzelf op.'}</div>}
+      {lijst.map(rij)}
+      {!filter && recent.length > 0 && <>
+        <div className="bp-sub"><PackageCheck size={15} /> Recent binnengekomen <span className="hint" style={{ margin: 0 }}>laatste 30 dagen · {recent.length}</span></div>
+        {(alleRecent ? recent : recent.slice(0, 5)).map(rij)}
+        {recent.length > 5 && <button type="button" className="linkknop" onClick={() => setAlleRecent(!alleRecent)}>{alleRecent ? 'Minder tonen' : `Alle ${recent.length} tonen`}</button>}
+      </>}
     </div>);
 }
 

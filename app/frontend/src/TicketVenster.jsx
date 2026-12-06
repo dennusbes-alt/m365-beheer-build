@@ -414,9 +414,12 @@ function ActieTabs({ children }) {
   const kies = (x) => { laatsteGroep = x; setK(x); };
   const g = groepen.find((x) => x.props.titel === k) || groepen[0];
   return (
-    <div>
-      <div className="tv-groeptabs">{groepen.map((x) => <button key={x.props.titel} type="button" className={x === g ? 'on' : ''} onClick={() => kies(x.props.titel)}>{x.props.titel}</button>)}</div>
-      {g}
+    <div className="tv-acttabs">
+      <div className="tv-groeptabs" role="tablist">{groepen.map((x) => <button key={x.props.titel} type="button" role="tab" aria-selected={x === g} className={x === g ? 'on' : ''} onClick={() => kies(x.props.titel)}>{x.props.titel}</button>)}</div>
+      <div className="tv-groep-paneel" role="tabpanel">
+        <div className="tv-groep-kop">{g?.props.titel}<span>kies een actie</span></div>
+        {g}
+      </div>
     </div>);
 }
 
