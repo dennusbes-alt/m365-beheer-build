@@ -142,7 +142,10 @@ export default function Voorraad() {
                   {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij bestellen of binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
                   {o.poNumber && <Chip k="b" title="Inkooporder in Autotask">inkooporder {o.poNumber}</Chip>}
                   {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}
-                  {o.status === 'besteld' && <Levering d={o.delivery} kort />}</div>
+                  {o.status === 'besteld' && <Levering d={o.delivery} kort />}
+                  {o.status === 'besteld' && o.partOf && !o.delivery && <Chip k="o" title="Deellevering: dit deel van de bestelling moet nog komen">nog te leveren</Chip>}
+                  {o.status === 'besteld' && o.expected && !(o.delivery && o.delivery.date) && <Chip k="mu" title="Verwachte leverdatum volgens de leverancier">verwacht {dt(o.expected)}</Chip>}
+                  {o.kenmerk && <Chip k="mu" title="Kenmerk van Justdata op de bestelling bij de leverancier">kenmerk {o.kenmerk}</Chip>}</div>
                 <div className="sdq-meta">
                   <span>gevraagd door {o.by || 'onbekend'} op {dt(o.at)}</span>
                   {o.ticketNumber && <span>voor ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</span>}

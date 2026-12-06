@@ -2391,7 +2391,18 @@ _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps({
                                                           'window': '', 'important': '', 'products': [], 'at': '2026-12-05T11:02'}},
                {'id': 'o5', 'at': '2026-12-04T08:20', 'by': 'Sales Medewerker', 'brand': 'Samsung', 'name': '27 inch monitor', 'qty': 1, 'note': 'Uit orderbevestiging',
                 'productId': None, 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-04T08:20', 'orderedBy': 'Automatisch (pakbonnenpostvak)',
-                'supplier': 'Voorbeeld Webshop', 'supplierRef': 'WS-21007', 'orderRefs': ['WS-21007'], 'stage': 'bevestigd'}]}))
+                'supplier': 'Voorbeeld Webshop', 'supplierRef': 'WS-21007', 'orderRefs': ['WS-21007'], 'stage': 'bevestigd'},
+               # v2.116.19: deellevering: 1 van de 2 verzonden met PostNL (levering L-1001), de andere komt later (verwachte datum)
+               {'id': 'o6', 'at': '2026-12-03T10:05', 'by': 'Automatisch (pakbonnenpostvak)', 'brand': 'Ubiquiti', 'name': 'Switch 24 poorten PoE', 'qty': 1,
+                'note': 'Uit pakbon L-1001', 'productId': None, 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-03T10:05',
+                'orderedBy': 'Automatisch (pakbonnenpostvak)', 'supplier': 'Voorbeeld Distributie', 'supplierRef': 'V-2001', 'orderRefs': ['V-2001'],
+                'shipRef': 'L-1001', 'docRefs': ['L-1001'], 'kenmerk': 'VOORRAAD', 'stage': 'verzonden', 'codes': ['3SABCD1234567'],
+                'delivery': {'carrier': 'PostNL', 'code': '3SABCD1234567', 'url': '', 'status': 'onderweg', 'date': '2026-12-07', 'window': '09:30-12:00',
+                             'important': '', 'products': [], 'at': '2026-12-06T08:10'}},
+               {'id': 'o7', 'at': '2026-12-03T10:05', 'by': 'Automatisch (pakbonnenpostvak)', 'brand': 'Ubiquiti', 'name': 'Switch 24 poorten PoE', 'qty': 1,
+                'note': 'Nog te leveren uit pakbon L-1001', 'productId': None, 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-03T10:05',
+                'orderedBy': 'Automatisch (pakbonnenpostvak)', 'supplier': 'Voorbeeld Distributie', 'supplierRef': 'V-2001', 'orderRefs': ['V-2001'],
+                'docRefs': ['L-1001'], 'kenmerk': 'VOORRAAD', 'stage': 'bevestigd', 'partOf': 'o6', 'expected': '2026-12-10'}]}))
 
 # Pakbonnen en verzendberichten (v2.116.15): een te controleren factuur, een verzendbericht en een verwerkte pakbon
 _HBK.GEDEELD.schrijf_raw('pakbonnen', __import__('json').dumps({'seen': [], 'docs': [

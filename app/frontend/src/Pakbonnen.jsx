@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 
-const SOORT = { pakbon: 'Pakbon', factuur: 'Factuur', orderbevestiging: 'Orderbevestiging', zending: 'Verzendbericht', anders: 'Overig' };
+const SOORT = { pakbon: 'Pakbon', factuur: 'Factuur', orderbevestiging: 'Orderbevestiging', orderoverzicht: 'Orderoverzicht', zending: 'Verzendbericht', anders: 'Overig' };
 const STATUS = { aangemeld: 'aangemeld', onderweg: 'onderweg', vandaag: 'vandaag bezorgd', bezorgd: 'bezorgd', afhaalpunt: 'ligt bij afhaalpunt', vertraagd: 'vertraagd', onbekend: '' };
 const dag = (s) => {
   if (!s) return '';
@@ -30,7 +30,9 @@ const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Track 
 export function Levering({ d, kort }) {
   if (!d) return null;
   const k = d.status === 'bezorgd' ? 'g' : d.status === 'vertraagd' || d.status === 'afhaalpunt' ? 'o' : 'b';
-  const tekst = [d.carrier, d.status === 'bezorgd' ? 'bezorgd' : d.date ? `${dag(d.date)}${d.window ? ` ${d.window}` : ''}` : STATUS[d.status] || 'onderweg',
+  const tekst = [d.carrier, d.status === 'bezorgd' ? ['bezorgd', d.date && dag(d.date), d.window].filter(Boolean).join(' ')
+    : d.pickup ? 'af te halen bij de leverancier'
+    : d.date ? `${dag(d.date)}${d.window ? ` ${d.window}` : ''}` : STATUS[d.status] || 'onderweg',
     d.status && !['bezorgd', 'onderweg', 'onbekend', 'aangemeld'].includes(d.status) && d.date ? STATUS[d.status] : ''].filter(Boolean).join(' · ');
   return (<>
     <Chip k={k} title={d.important || undefined}>
@@ -176,6 +178,7 @@ function ControleVenster({ id, kan, close }) {
     </div>);
 
   const zending = doc.kind === 'zending';
+  const geenProduct = zending || doc.kind === 'orderoverzicht';   // product en prijzen bij Binnen
   const regelErbij = () => setRegels((rs) => [...rs, { i: Math.max(-1, ...rs.map((r) => r.i), ...doc.lines.map((l) => l.i)) + 1, brand: '', name: '', model: '', sku: '', qty: 1, cost: '', price: '', action: 'nieuw', productId: '', orderId: '', reasons: [] }]);
   const levKaart = zending && (
     <div className="card" style={{ padding: 10, marginBottom: 10 }}>
@@ -210,9 +213,9 @@ function ControleVenster({ id, kan, close }) {
   }
 
   const verwerk = async () => {
-    const fout = regels.find((r) => r.action !== 'overslaan' && (!(Number(r.qty) > 0) || (r.action === 'order' && !r.orderId) || (r.action === 'nieuw' && !r.productId && !String(r.name || '').trim())));
+    const fout = regels.find((r) => !['overslaan', 'nalevering'].includes(r.action) && (!(Number(r.qty) > 0) || (r.action === 'order' && !r.orderId) || (r.action === 'nieuw' && !r.productId && !String(r.name || '').trim())));
     if (fout) { toast(`Regel ${fout.i + 1}: vul aantal en product in, of kies Overslaan.`, 'e'); return; }
-    if (!zending && !lev && !await ask('Er is geen leverancier gekozen: dan komt er geen inkooporder in Autotask. Toch verwerken?', 'Verwerken')) return;
+    if (!geenProduct && !lev && !await ask('Er is geen leverancier gekozen: dan komt er geen inkooporder in Autotask. Toch verwerken?', 'Verwerken')) return;
     const body = {
       id: doc.id,
       lines: regels.map((r) => ({ i: r.i, action: r.action, orderId: r.action === 'order' ? r.orderId : null, productId: r.action === 'nieuw' && r.productId ? Number(r.productId) : r.action === 'order' ? (r.productId ? Number(r.productId) : null) : null,
@@ -268,14 +271,18 @@ function ControleVenster({ id, kan, close }) {
                     onChange={(e) => { const v = e.target.value; if (v.startsWith('o:')) { zet(r.i, 'action', 'order'); zet(r.i, 'orderId', v.slice(2)); } else zet(r.i, 'action', v); }}>
                     {d.orders.map((o) => <option key={o.id} value={`o:${o.id}`}>Bij bestelling: {orderNaam(o)}</option>)}
                     <option value="nieuw">Nieuwe bestelling (besteld, onderweg)</option>
-                    <option value="overslaan">Overslaan</option>
+                    {(r.notInShipment || r.action === 'nalevering') && <option value="nalevering">Nog te leveren (zit niet in deze levering)</option>}
+                    <option value="overslaan">{r.notInShipment ? 'Overslaan (staat al op de bestellijst)' : 'Overslaan'}</option>
                   </select>
+                  {(r.left > 0 || r.ordered > 0 || r.expected) && <div className="hint" style={{ margin: '3px 0 0' }}>
+                    {[r.ordered > 0 && `besteld ${r.ordered}`, r.notInShipment ? 'niet in deze levering' : r.qty > 0 && `nu ${r.qty}`, r.left > 0 && `nog te leveren ${r.left}`, r.expected && `verwacht ${dag(r.expected)}`].filter(Boolean).join(' · ')}
+                    {r.left > 0 && !r.notInShipment && doc.kind === 'pakbon' ? ' (de rest komt als eigen regel op de bestellijst)' : ''}</div>}
                   {r.action === 'nieuw' && <div style={{ marginTop: 4 }}>
                     <select value={r.productId ? String(r.productId) : ''} disabled={alleen} style={{ maxWidth: 380 }} onChange={(e) => zet(r.i, 'productId', e.target.value)}>
-                      <option value="">{zending ? 'Nog geen product (kiezen bij Binnen)' : 'Nieuw product aanmaken in Autotask'}</option>
+                      <option value="">{geenProduct ? 'Nog geen product (kiezen bij Binnen)' : 'Nieuw product aanmaken in Autotask'}</option>
                       {d.products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                     </select>
-                    {nieuwProduct && !zending && <div style={{ marginTop: 4 }} className="hint">Verkoopprijs {inp(r, 'price', 80, 'number')}</div>}
+                    {nieuwProduct && !geenProduct && <div style={{ marginTop: 4 }} className="hint">Verkoopprijs {inp(r, 'price', 80, 'number')}</div>}
                   </div>}
                 </td>
               </tr>);

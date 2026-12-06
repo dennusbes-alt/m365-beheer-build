@@ -47,7 +47,7 @@ MAX_DOCS = 150
 MAX_PDF = 10 * 1024 * 1024
 _STAND = {'gestart': False, 'pauze': 0.0, 'laatst': 0.0}
 _lk = threading.Lock()
-SOORTEN = ['pakbon', 'factuur', 'orderbevestiging', 'zending', 'anders']
+SOORTEN = ['pakbon', 'factuur', 'orderbevestiging', 'orderoverzicht', 'zending', 'anders']
 ZENDSTATUS = ['aangemeld', 'onderweg', 'vandaag', 'bezorgd', 'afhaalpunt', 'vertraagd', 'onbekend']
 # v2.116.18: hoe ver een zending is (hoger = verder). Een later bericht over DEZELFDE zending zet de status nooit terug
 # (bijv. 'verzonden' van de webshop dat na 'bezorgd' van PostNL binnenkomt). Vertraagd = even ver als 'vandaag'.
@@ -56,11 +56,15 @@ RANG = {'onbekend': 0, 'aangemeld': 1, 'onderweg': 2, 'vertraagd': 3, 'vandaag':
 STAP = {'besteld': 0, 'bevestigd': 1, 'verzonden': 2, 'afhaalpunt': 3, 'bezorgd': 4}
 
 REGEL = {'type': 'object', 'additionalProperties': False,
-         'required': ['merk', 'product', 'type', 'artikelnummer', 'aantal', 'stukprijs', 'prijsBekend', 'zeker', 'twijfel'],
+         'required': ['merk', 'product', 'type', 'artikelnummer', 'aantal', 'besteld', 'nogTeLeveren', 'verwachteDatum', 'stukprijs', 'prijsBekend', 'zeker', 'twijfel'],
          'properties': {'merk': {'type': 'string'}, 'product': {'type': 'string', 'description': 'productnaam zoals op het document, zonder merk'},
                         'type': {'type': 'string', 'description': 'type/modelnummer van de fabrikant'},
                         'artikelnummer': {'type': 'string', 'description': 'artikelnummer/SKU van de leverancier of fabrikant'},
-                        'aantal': {'type': 'number'}, 'stukprijs': {'type': 'number', 'description': 'prijs per stuk excl. btw (0 als onbekend)'},
+                        'aantal': {'type': 'number', 'description': 'aantal IN DIT document/deze levering (pakbon: kolom "deze levering", leeg = 0; orderoverzicht: nog te leveren)'},
+                        'besteld': {'type': 'number', 'description': 'totaal besteld aantal als het document dat noemt, anders 0'},
+                        'nogTeLeveren': {'type': 'number', 'description': 'aantal dat nog geleverd moet worden (nalevering/backorder), anders 0'},
+                        'verwachteDatum': {'type': 'string', 'description': 'verwachte leverdatum van deze regel JJJJ-MM-DD of leeg'},
+                        'stukprijs': {'type': 'number', 'description': 'prijs per stuk excl. btw (0 als onbekend)'},
                         'prijsBekend': {'type': 'boolean'}, 'zeker': {'type': 'boolean', 'description': 'false als iets onleesbaar of dubbelzinnig is'},
                         'twijfel': {'type': 'string', 'description': 'kort wat onduidelijk is, anders leeg'}}}
 MAIL_SCHEMA = {
@@ -68,24 +72,38 @@ MAIL_SCHEMA = {
     'properties': {
         'documenten': {'type': 'array', 'items': {
             'type': 'object', 'additionalProperties': False,
-            'required': ['bestand', 'soort', 'leverancier', 'documentnummer', 'orderreferentie', 'datum', 'regels', 'opmerking'],
+            'required': ['bestand', 'soort', 'leverancier', 'documentnummer', 'orderreferentie', 'leveringsnummer', 'kenmerk', 'vervoerder', 'afhalen', 'datum', 'regels', 'opmerking'],
             'properties': {'bestand': {'type': 'string'}, 'soort': {'type': 'string', 'enum': SOORTEN},
                            'leverancier': {'type': 'string', 'description': 'het bedrijf dat levert/factureert (niet Justdata)'},
-                           'documentnummer': {'type': 'string'}, 'orderreferentie': {'type': 'string', 'description': 'ordernummer/bestelnummer/referentie'},
+                           'documentnummer': {'type': 'string'}, 'orderreferentie': {'type': 'string', 'description': 'ordernummer/bestelnummer van de leverancier (nooit het klant- of debiteurnummer)'},
+                           'leveringsnummer': {'type': 'string', 'description': 'leverings-/zendingsnummer op een pakbon (bijv. L123456), anders leeg'},
+                           'kenmerk': {'type': 'string', 'description': 'referentie van Justdata zelf ("uw kenmerk", "uw referentie", projectnaam) of leeg'},
+                           'vervoerder': {'type': 'string', 'description': 'vervoerder/expediteur op het document (PostNL, DHL ...) of leeg'},
+                           'afhalen': {'type': 'boolean', 'description': 'true als de levering wordt afgehaald bij de leverancier (expediteur "Afhaal", "afhalen")'},
                            'datum': {'type': 'string', 'description': 'JJJJ-MM-DD of leeg'}, 'regels': {'type': 'array', 'items': REGEL},
                            'opmerking': {'type': 'string', 'description': 'alleen iets belangrijks (bijv. deellevering, nalevering), anders leeg'}}}},
         'zending': {'type': 'object', 'additionalProperties': False,
-                    'required': ['isZending', 'vervoerder', 'trackcode', 'trackUrl', 'status', 'leverdatum', 'tijdvak', 'afzender', 'orderreferentie', 'producten', 'belangrijk'],
+                    'required': ['isZending', 'vervoerder', 'trackcode', 'trackUrl', 'status', 'leverdatum', 'tijdvak', 'afzender', 'orderreferentie', 'referenties', 'postcode', 'producten', 'belangrijk'],
                     'properties': {'isZending': {'type': 'boolean', 'description': 'true als dit een verzend-/bezorgbericht is (PostNL, DHL, DPD, UPS, GLS e.d.)'},
                                    'vervoerder': {'type': 'string'}, 'trackcode': {'type': 'string'}, 'trackUrl': {'type': 'string', 'description': 'https-link naar de track & trace of leeg'},
                                    'status': {'type': 'string', 'enum': ZENDSTATUS}, 'leverdatum': {'type': 'string', 'description': 'verwachte of werkelijke leverdatum JJJJ-MM-DD of leeg'},
                                    'tijdvak': {'type': 'string', 'description': 'bijv. 10:00-12:00 of leeg'}, 'afzender': {'type': 'string', 'description': 'webshop/leverancier die verstuurt'},
-                                   'orderreferentie': {'type': 'string'}, 'producten': {'type': 'array', 'items': REGEL, 'description': 'producten die in deze zending zitten, als het bericht ze noemt (webshops doen dat vaak); anders leeg'},
+                                   'orderreferentie': {'type': 'string'},
+                                   'referenties': {'type': 'array', 'items': {'type': 'string'}, 'description': 'alle order-, leverings- en zendingsnummers in het bericht (niet de track & trace-code, niet het klantnummer)'},
+                                   'postcode': {'type': 'string', 'description': 'postcode van het afleveradres of leeg'}, 'producten': {'type': 'array', 'items': REGEL, 'description': 'producten die in deze zending zitten, als het bericht ze noemt (webshops doen dat vaak); anders leeg'},
                                    'belangrijk': {'type': 'string', 'description': 'max. één zin, alleen als het ertoe doet (handtekening nodig, ophalen bij afhaalpunt X vóór datum, vertraging); anders leeg'}}}}}
 SYSTEEM = ('Je leest inkoopdocumenten en verzendberichten voor een IT-bedrijf (Justdata). Neem alleen over wat er echt staat; verzin niets. '
            'Regels zijn de geleverde/bestelde producten (geen verzendkosten, kortingen, btw of subtotalen). Bij twijfel: zeker=false met een korte reden. '
            'Prijzen excl. btw. Datums als JJJJ-MM-DD. Alles in het Nederlands. Track & trace-code precies zoals in de mail (zonder spaties); '
-           'staat hij alleen in de volglink, haal hem daaruit. Vervoerder met de gangbare naam (PostNL, DHL, DPD, UPS, GLS, FedEx, TNT, Budbee, Trunkrs e.d.).')
+           'staat hij alleen in de volglink, haal hem daaruit. Vervoerder met de gangbare naam (PostNL, DHL, DPD, UPS, GLS, FedEx, TNT, Budbee, Trunkrs e.d.). '
+           'Verzendplatforms (Sendcloud, MyParcel, Shipmondo, Paazl e.d.) zijn geen vervoerder: neem de echte vervoerder (bijv. carrier=postnl in de link). '
+           'Webshops versturen vaak onder een andere (merk)naam dan op de pakbon: neem als afzender de naam in het bericht. Het "ordernummer" in een '
+           'verzendbericht is vaak het leveringsnummer van de pakbon: zet alle nummers in referenties. '
+           'Klantnummer/debiteurnummer is voor elke bestelling gelijk: nooit als orderreferentie of referentie. '
+           'Pakbon met kolommen als "deze levering / besteld / nog te leveren": aantal = deze levering (leeg = 0), besteld en nogTeLeveren apart. '
+           'Een overzicht van openstaande orders (orderoverzicht, backorderlijst, leverbetrouwbaarheid) is soort orderoverzicht, met ÉÉN document per '
+           'ordernummer en per regel aantal = nog te leveren en de verwachte datum. Relatieve datums (vandaag, morgen, dinsdag) reken je om met de '
+           'datum van de mail. Een doorgestuurde mail (FW/Doorst.): lees het oorspronkelijke bericht.')
 
 
 # ---------------------------------------------------------------- opslag
@@ -157,7 +175,7 @@ def controleer() -> int:
     _STAND['laatst'] = time.time()
     sinds = (datetime.now(timezone.utc) - timedelta(days=3)).strftime('%Y-%m-%dT%H:%M:%SZ')
     berichten = _graph_get(f'/users/{box}/mailFolders/inbox/messages', {
-        '$filter': f'receivedDateTime ge {sinds}', '$select': 'id,subject,from,receivedDateTime,hasAttachments,body', '$top': '30',
+        '$filter': f'receivedDateTime ge {sinds}', '$select': 'id,internetMessageId,subject,from,receivedDateTime,hasAttachments,body', '$top': '30',
         '$orderby': 'receivedDateTime desc'}, tekst=True).get('value') or []
     st = _lees(True)
     nieuw = [m for m in berichten if _hash(m['id']) not in set(st['seen'])]
@@ -168,7 +186,15 @@ def controleer() -> int:
         if h in st['seen']:
             continue
         st['seen'].append(h)   # eerst claimen: een andere app (collega) pakt hem dan niet ook
+        # v2.116.19: precies dezelfde mail twee keer (naar twee adressen, of opnieuw bezorgd) = zelfde internetMessageId: een keer lezen
+        hi = _hash('imid:' + str(m.get('internetMessageId') or '')) if m.get('internetMessageId') else ''
+        kopie = bool(hi and hi in st['seen'])
+        if hi and not kopie:
+            st['seen'].append(hi)
         _schrijf(st)
+        if kopie:
+            log.info('Pakbon: %s is een kopie van een al gelezen mail; overgeslagen', (m.get('subject') or '')[:60])
+            continue
         try:
             bijlagen = _bijlagen(box, m['id']) if m.get('hasAttachments') else []
             van = ((m.get('from') or {}).get('emailAddress') or {})
@@ -194,7 +220,7 @@ def _bijlagen(box: str, mid: str) -> list[dict]:
         naam = str(a.get('name') or '')
         soort = str(a.get('contentType') or '').lower()
         pdf = soort == 'application/pdf' or naam.lower().endswith('.pdf')
-        foto = soort in ('image/jpeg', 'image/png') and not a.get('isInline')
+        foto = soort in ('image/jpeg', 'image/png') and not a.get('isInline') and not _sierplaatje(naam, int(a.get('size') or 0))
         if not (pdf or foto) or int(a.get('size') or 0) > MAX_PDF:
             continue
         x = _graph_get(f'/users/{box}/messages/{mid}/attachments/{a["id"]}')
@@ -205,17 +231,35 @@ def _bijlagen(box: str, mid: str) -> list[dict]:
     return uit
 
 
+def _sierplaatje(naam: str, grootte: int) -> bool:
+    """Logo, handtekening of plaatje uit de mailopmaak (bijv. van Inky/Outlook als bijlage meegestuurd): geen pakbon."""
+    return bool(re.search(r'inline|signature|handtekening|logo|banner|^image0\d*\.|^outlook-|^~wrd', naam or '', re.I)) or 0 < grootte < 20_000
+
+
 # ---------------------------------------------------------------- uitlezen
+def _getal(v) -> int:
+    try:
+        return max(0, int(round(float(v or 0))))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _regels(lijst: list) -> list[dict]:
     uit = []
     for i, x in enumerate(lijst or []):
-        try:
-            n = max(0, int(round(float(x.get('aantal') or 0))))
-        except (TypeError, ValueError):
-            n = 0
-        uit.append({'i': i, 'brand': str(x.get('merk') or '').strip(), 'name': str(x.get('product') or '').strip(), 'model': str(x.get('type') or '').strip(),
-                    'sku': str(x.get('artikelnummer') or '').strip(), 'qty': n,
-                    'cost': round(float(x.get('stukprijs') or 0), 2) if x.get('prijsBekend') else None, 'sure': bool(x.get('zeker')), 'doubt': x.get('twijfel') or ''})
+        r = {'i': i, 'brand': str(x.get('merk') or '').strip(), 'name': str(x.get('product') or '').strip(), 'model': str(x.get('type') or '').strip(),
+             'sku': str(x.get('artikelnummer') or '').strip(), 'qty': _getal(x.get('aantal')),
+             'cost': round(float(x.get('stukprijs') or 0), 2) if x.get('prijsBekend') else None, 'sure': bool(x.get('zeker')), 'doubt': x.get('twijfel') or ''}
+        besteld, rest = _getal(x.get('besteld')), _getal(x.get('nogTeLeveren'))
+        if besteld:
+            r['ordered'] = besteld
+        if rest:
+            r['left'] = rest
+        if re.match(r'^\d{4}-\d{2}-\d{2}$', str(x.get('verwachteDatum') or '')):
+            r['expected'] = x['verwachteDatum']
+        if r['qty'] == 0 and (besteld or rest):   # v2.116.19: staat op de pakbon maar zit niet in deze levering
+            r['notInShipment'] = True
+        uit.append(r)
     return [r for r in uit if r['name'] or r['sku']]
 
 
@@ -230,6 +274,7 @@ def lees_bericht(kop: dict, tekst: str, bijlagen: list[dict]) -> list[dict]:
             inhoud.append({'type': 'image', 'source': {'type': 'base64', 'media_type': b['type'], 'data': b['data']}})
     namen = ', '.join(b['name'] for b in bijlagen) or 'geen'
     inhoud.append({'type': 'text', 'text': (f"Mail van: {kop.get('fromName') or ''} <{kop.get('from') or ''}>\nOnderwerp: {kop.get('subject') or ''}\n"
+                                            f"Datum van de mail: {_datum_nl(kop.get('received'), kop.get('source') == 'mail')}\n"
                                             f"Bijlagen: {namen}\n\nTekst van de mail:\n{re.sub(r'\n{3,}', '\n\n', tekst or '')[:12000]}\n\n"
                                             'Lees per bijlage het document uit (soort "anders" voor algemene voorwaarden, reclame e.d.), en of de mail '
                                             'zelf een verzend-/bezorgbericht is. Staat een pakbon of factuur alleen in de mailtekst, geef die dan als document met bestand "mailtekst".')})
@@ -239,13 +284,99 @@ def lees_bericht(kop: dict, tekst: str, bijlagen: list[dict]) -> list[dict]:
     return verwerk_uitkomst(kop, r, bijlagen)
 
 
+def _datum_nl(s, utc: bool = True) -> str:
+    """'2026-11-29T14:05:00' (UTC uit Graph) -> 'zondag 29-11-2026 15:05 (2026-11-29)' in Nederlandse tijd, voor relatieve datums."""
+    try:
+        t = datetime.fromisoformat(str(s or '')[:19])
+        if utc:
+            t = t.replace(tzinfo=timezone.utc).astimezone()
+    except ValueError:
+        t = datetime.now()
+    dagen = ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag']
+    return f"{dagen[t.weekday()]} {t:%d-%m-%Y %H:%M} ({t:%Y-%m-%d})"
+
+
+def _schone_url(url: str) -> str:
+    """Volglink uitpakken: Microsoft Safe Links (url=...) en andere doorsturers met de echte link als parameter. Links van
+    beveiligingsdiensten zonder leesbare bestemming (Inky e.d.) vallen weg: liever geen link dan een link die nergens heen gaat."""
+    from urllib.parse import parse_qs, unquote, urlparse
+    url = str(url or '').strip()
+    for _ in range(3):
+        if not url.startswith('https://'):
+            return ''
+        u = urlparse(url)
+        q = parse_qs(u.query)
+        doel = next((q[k][0] for k in ('url', 'u', 'target', 'redirect', 'dest') if q.get(k) and unquote(q[k][0]).startswith('http')), '')
+        if doel and re.search(r'safelinks|protection\.outlook|urldefense|mimecast|inky|proofpoint|barracuda', u.netloc, re.I):
+            url = unquote(doel)
+            continue
+        break
+    return '' if re.search(r'(^|\.)(inky\.(com|net)|mimecast\.com|urldefense\.com|proofpoint\.com)$', urlparse(url).netloc, re.I) else url
+
+
+def volglink(carrier: str, code: str, postcode: str = '') -> str:
+    """Volglink van de vervoerder zelf als de mail er geen (bruikbare) gaf. Alleen waar de opbouw vast staat."""
+    from urllib.parse import quote
+    if not code:
+        return ''
+    pc = re.sub(r'\s', '', postcode or '').upper()
+    return {'PostNL': f"https://jouw.postnl.nl/track-and-trace/{quote(code)}-NL-{quote(pc)}" if re.match(r'^\d{4}[A-Z]{2}$', pc) else '',
+            'DHL': f"https://www.dhl.com/nl-nl/home/tracking.html?tracking-id={quote(code)}",
+            'UPS': f"https://www.ups.com/track?tracknum={quote(code)}",
+            'DPD': f"https://www.dpdgroup.com/nl/mydpd/my-parcels/track?parcelNumber={quote(code)}",
+            'GLS': f"https://gls-group.com/NL/nl/volg-je-pakket?match={quote(code)}"}.get(carrier, '')
+
+
 def _levering(z: dict, regels: list, ontvangen: str) -> dict:
-    url = z.get('trackUrl') if str(z.get('trackUrl') or '').startswith('https://') else ''
-    code = _code(z.get('trackcode')) or _code_uit_url(url)
-    return {'carrier': vervoerder(z.get('vervoerder'), url), 'code': code, 'url': url,
+    ruw = str(z.get('trackUrl') or '')
+    url = _schone_url(ruw)
+    code = _code(z.get('trackcode')) or _code_uit_url(url) or _code_uit_url(ruw)
+    carrier = vervoerder(z.get('vervoerder'), url)
+    if carrier == 'Sendcloud':   # verzendplatform, geen vervoerder: de echte staat meestal in de link (carrier=postnl)
+        m = re.search(r'carrier=([a-z_]+)', url or ruw, re.I)
+        carrier = vervoerder(m.group(1), '') if m else ''
+    url = url or volglink(carrier, code, z.get('postcode') or '')
+    return {'carrier': carrier, 'code': code, 'url': url,
             'status': z.get('status') if z.get('status') in RANG else 'onbekend', 'date': z.get('leverdatum') or '', 'window': z.get('tijdvak') or '',
             'important': (z.get('belangrijk') or '')[:200], 'products': [f"{r['qty']}x {(r['brand'] + ' ' + r['name']).strip()}" for r in regels][:10],
             'at': ontvangen or datetime.now().isoformat(timespec='minutes')}
+
+
+def _uniek(lijst) -> list[str]:
+    """Referenties zonder lege en dubbele (vergeleken als _ref), in volgorde."""
+    uit, gezien = [], set()
+    for x in lijst or []:
+        x = str(x or '').strip()[:40]
+        if _ref(x) and _ref(x) not in gezien:
+            gezien.add(_ref(x))
+            uit.append(x)
+    return uit
+
+
+def _levering_pakbon(d: dict, ontvangen: str) -> dict:
+    """Levering volgens de pakbon zelf (v2.116.19): expediteur bekend = verzonden met die vervoerder; afhalen = klaar bij de leverancier."""
+    nu = ontvangen or datetime.now().isoformat(timespec='minutes')
+    if d.get('afhalen'):
+        return {'carrier': '', 'code': '', 'url': '', 'status': 'afhaalpunt', 'date': '', 'window': '', 'pickup': True,
+                'important': f"Klaar om af te halen bij {d.get('leverancier') or 'de leverancier'}"[:200], 'products': [], 'at': nu}
+    return {'carrier': vervoerder(d.get('vervoerder')), 'code': '', 'url': '', 'status': 'aangemeld', 'date': '', 'window': '',
+            'important': '', 'products': [], 'at': nu}
+
+
+def _vervang_overzicht(doc: dict) -> None:
+    """Een nieuwer orderoverzicht van dezelfde order vervangt een ouder dat nog te controleren staat (geen stapel dagelijkse lijsten)."""
+    nr = _ref(doc.get('orderRef') or doc.get('number'))
+    if not nr:
+        return
+    with _lk:
+        st = _lees(True)
+        n = 0
+        for x in st['docs']:
+            if x.get('kind') == 'orderoverzicht' and x.get('status') == 'controle' and _ref(x.get('orderRef') or x.get('number')) == nr:
+                x.update(status='dubbel', mergedInto=doc['id'], note='Vervangen door een nieuwer orderoverzicht van deze order.')
+                n += 1
+        if n:
+            _schrijf(st)
 
 
 def verwerk_uitkomst(kop: dict, r: dict, bijlagen: list[dict] | None = None) -> list[dict]:
@@ -257,15 +388,27 @@ def verwerk_uitkomst(kop: dict, r: dict, bijlagen: list[dict] | None = None) -> 
     z = r.get('zending') or {}
     lev = _levering(z, _regels(z.get('producten')), kop.get('received') or '') if z.get('isZending') else None
     for d in r.get('documenten') or []:
-        if d.get('soort') not in ('pakbon', 'factuur', 'orderbevestiging') or not d.get('regels'):
+        if d.get('soort') not in ('pakbon', 'factuur', 'orderbevestiging', 'orderoverzicht') or not d.get('regels'):
             continue
         bijl = next((b for b in bijlagen if b['name'] == d.get('bestand')), None)
         doc = {'id': uuid.uuid4().hex[:10], **kop, 'attachmentId': (bijl or {}).get('id'), 'file': d.get('bestand') or '', 'kind': d['soort'],
                'supplier': d.get('leverancier') or '', 'number': d.get('documentnummer') or '', 'orderRef': d.get('orderreferentie') or '',
+               'shipRef': d.get('leveringsnummer') or '', 'kenmerk': str(d.get('kenmerk') or '')[:80],
                'date': d.get('datum') or '', 'note': d.get('opmerking') or '', 'status': 'controle',
                'lines': _regels(d['regels'])}
+        if doc['kind'] == 'pakbon' and not _ref(doc['shipRef']) and _ref(doc['number']) and not _zelfde_ref(doc['number'], doc['orderRef']):
+            doc['shipRef'] = doc['number']   # geen apart leveringsnummer: het pakbonnummer is dan het nummer van deze levering
+        doc['refs'] = _uniek([doc['orderRef'], doc['number'], doc['shipRef']])
         if lev:   # pakbon/factuur in dezelfde mail als het verzendbericht: de levering gaat mee met die bestellingen
             doc['delivery'] = lev
+        elif doc['kind'] == 'pakbon' and kop.get('source') == 'mail' and (d.get('afhalen') or d.get('vervoerder')):
+            doc['delivery'] = _levering_pakbon(d, kop.get('received') or '')
+        if doc['kind'] == 'orderoverzicht':   # dagelijks overzicht: nooit 'dubbel', wel een ouder overzicht van die order vervangen
+            _vervang_overzicht(doc)
+            doc = koppel_doc(at, doc)
+            _afronden(at, doc)
+            gemaakt.append(doc)
+            continue
         eerder = _zelfde_doc(doc)
         if eerder:   # hetzelfde document nog eens (doorgestuurd, herinnering, kopie): niets dubbel doen
             doc.update(status='dubbel', mergedInto=eerder['id'], note=f"Zelfde {SOORT_NL.get(doc['kind'], doc['kind'])} als eerder ontvangen ({_tijd(eerder.get('received'))}): niets opnieuw gedaan.")
@@ -278,7 +421,8 @@ def verwerk_uitkomst(kop: dict, r: dict, bijlagen: list[dict] | None = None) -> 
     if lev and not gemaakt:
         regels = _regels(z.get('producten'))
         doc = {'id': uuid.uuid4().hex[:10], **kop, 'kind': 'zending', 'status': 'controle', 'lines': regels,
-               'supplier': z.get('afzender') or '', 'orderRef': z.get('orderreferentie') or '', 'delivery': lev}
+               'supplier': z.get('afzender') or '', 'orderRef': z.get('orderreferentie') or '', 'delivery': lev,
+               'refs': _uniek([z.get('orderreferentie'), *(z.get('referenties') or [])])}
         doc = koppel_zending(at, doc)
         _afronden(at, doc)
         gemaakt.append(doc)
@@ -406,6 +550,11 @@ def _combineer(oud: dict | None, nieuw: dict) -> dict:
     return uit
 
 
+def order_refs(o: dict) -> list[str]:
+    """Alle nummers waaronder een bestelling bekend is: orderreferentie, inkooporder, ordernummers, pakbon-/factuur-/leveringsnummers."""
+    return [x for x in (o.get('supplierRef'), o.get('poNumber'), o.get('shipRef'), *(o.get('orderRefs') or []), *(o.get('docRefs') or [])) if x]
+
+
 def _stap_van(status: str) -> str | None:
     return {'bezorgd': 'bezorgd', 'afhaalpunt': 'afhaalpunt', 'aangemeld': 'verzonden', 'onderweg': 'verzonden', 'vandaag': 'verzonden',
             'vertraagd': 'verzonden'}.get(status)
@@ -425,8 +574,11 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
     lev = next((x for x in leveranciers if x['name'] and doc.get('supplier') and zelfde_naam(x['name'], doc['supplier'])), None)
     doc['supplierId'] = (lev or {}).get('id')
     doc['supplierMatch'] = (lev or {}).get('name') or ''
-    refs = [doc.get('orderRef'), doc.get('number')]
+    refs = [doc.get('orderRef'), doc.get('number'), doc.get('shipRef'), *(doc.get('refs') or [])]
     code = _code((doc.get('delivery') or {}).get('code'))
+    soort = doc.get('kind')
+    overzicht = soort == 'orderoverzicht'   # alleen wat nog geleverd moet worden; nooit producten aanmaken (zoals een verzendmail)
+    zending = zending or overzicht
     bezet: set = set()
     alles_zeker = (bool(lev) or zending) and bool(doc['lines'])   # verzendmail: leverancier niet nodig (geen prijzen, geen inkooporder)
     for ln in doc['lines']:
@@ -453,14 +605,20 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
                 s += 2
             if s == 0:
                 continue
-            o_refs = [o.get('supplierRef'), o.get('poNumber'), *(o.get('orderRefs') or [])]
-            ref_ok = any(_zelfde_ref(r, x) for r in refs if r for x in o_refs if x)
+            ref_ok = any(_zelfde_ref(r, x) for r in refs if r for x in order_refs(o))
             # andere orderreferentie dan waar deze bestelling al bij hoort = een andere bestelling (bijv. hetzelfde product nog eens besteld)
             if doc.get('orderRef') and o.get('orderRefs') and not ref_ok:
                 continue
+            # deellevering: deze regel is al met een andere levering (ander leveringsnummer) verzonden; de rest staat op een eigen regel
+            if soort == 'pakbon' and doc.get('shipRef') and o.get('shipRef') and _ref(o['shipRef']) != _ref(doc['shipRef']):
+                continue
+            if overzicht and (o.get('shipRef') or o.get('status') == 'binnen'):
+                continue   # orderoverzicht = wat nog moet komen: niet wat al verzonden of binnen is
             code_ok = bool(code) and code in (o.get('codes') or [])
             if o.get('status') == 'binnen' and not (ref_ok or code_ok):
                 continue   # al binnen: alleen bij zekerheid (zelfde order of zending), bijv. de factuur die na de levering komt
+            if soort in ('orderbevestiging', 'orderoverzicht', 'pakbon') and not o.get('shipRef') and STAP.get(o.get('stage') or 'besteld', 0) < STAP['verzonden']:
+                s += 1   # bevestiging/overzicht/nieuwe pakbon hoort bij wat nog niet verzonden is (bij een deellevering: de rest)
             if ref_ok:
                 s += 3
             if code_ok:
@@ -484,6 +642,14 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
         ln['orderText'] = f"{best.get('qty')}x {(str(best.get('brand') or '') + ' ' + str(best.get('name') or '')).strip()} ({best.get('status')})" if best else ''
         ln['orderDone'] = bool(best and best.get('status') == 'binnen')
         ln['action'] = 'order' if best else ('nieuw' if ln['qty'] > 0 else 'overslaan')
+        if ln.get('notInShipment'):
+            # v2.116.19: op de pakbon maar niet in deze levering. Staat hij al op de bestellijst, dan niets; anders als 'nog te leveren'
+            ln['action'] = 'overslaan' if best else 'nalevering'
+            ln['orderId'] = None
+            ln['reasons'] = [f"lijkt op bestelling '{bijna.get('qty')}x {(str(bijna.get('brand') or '') + ' ' + str(bijna.get('name') or '')).strip()}': hoort het daarbij?"] if bijna else []
+            if ln['reasons']:
+                alles_zeker = False
+            continue
         redenen = []
         if not ln.get('sure'):
             redenen.append(ln.get('doubt') or 'de AI twijfelt')
@@ -550,7 +716,17 @@ def koppel_zending(at, doc: dict) -> dict:
             doc.update(orderIds=sorted(ids), lines=[], status='verwerkt', processedAt=nu, processedBy='Automatisch', statusUpdate=True,
                        note=f"Statusupdate van een bekende zending ({d.get('carrier') or 'vervoerder'} {code}).")
             return doc
+    # 2. orderreferentie of leveringsnummer (bijv. Sendcloud noemt het leveringsnummer van de pakbon 'ordernummer') = zeker
+    if not doc['lines']:
+        ids = _op_ref(alle, doc)
+        if ids:
+            _zet_levering(ids, d, doc['id'])
+            doc.update(orderIds=sorted(ids), status='verwerkt', processedAt=nu, processedBy='Automatisch',
+                       note=f"Hoort bij bestelling {', '.join(doc.get('refs') or [doc.get('orderRef') or ''])}.".replace(' .', '.'))
+            return doc   # _afronden -> herkoppel lost daarna een eerder bericht met dezelfde code op dat nog te controleren stond
+    if code:
         # 1c. een eerder bericht over deze zending staat nog te controleren: dat bericht bijwerken, geen tweede om na te lopen
+        docs = _lees(True)['docs']
         open_ = next((x for x in reversed(docs) if x.get('status') == 'controle' and x['id'] != doc['id'] and _code((x.get('delivery') or {}).get('code')) == code), None)
         if open_:
             open_['delivery'] = _combineer(open_.get('delivery'), d)
@@ -567,20 +743,25 @@ def koppel_zending(at, doc: dict) -> dict:
             return doc
     if doc['lines']:
         return koppel_doc(at, doc)
-    orders = [o for o in alle if o.get('status') in ('besteld', 'binnen')]
-    ids, zeker = set(), False
-    if doc.get('orderRef'):
-        ids = {o['id'] for o in orders if any(_zelfde_ref(doc['orderRef'], x) for x in (o.get('supplierRef'), o.get('poNumber'), *(o.get('orderRefs') or [])) if x)}
-        zeker = bool(ids)
-    orders = [o for o in orders if o.get('status') == 'besteld']
-    if not ids and doc.get('supplier'):   # voorstel: openstaande bestellingen van die afzender
-        van = [o for o in orders if o.get('supplier') and zelfde_naam(o['supplier'], doc['supplier'])]
+    ids = set()
+    if doc.get('supplier'):   # voorstel (te controleren): openstaande bestellingen van die afzender
+        van = [o for o in alle if o.get('status') == 'besteld' and o.get('supplier') and zelfde_naam(o['supplier'], doc['supplier'])]
         ids = {o['id'] for o in van} if len(van) <= 3 else set()
     doc['orderIds'] = sorted(ids)
-    if zeker:
-        _zet_levering(ids, d, doc['id'])
-        doc.update(status='verwerkt', processedAt=datetime.now().isoformat(timespec='minutes'), processedBy='Automatisch')
     return doc
+
+
+def _op_ref(alle: list, doc: dict) -> set:
+    """Bestellingen (besteld of binnen) die een van de nummers van het bericht kennen. Bij een leveringsnummer alleen de regels van
+    DIE levering (bij een deellevering niet ook de rest die nog moet komen)."""
+    refs = [x for x in (doc.get('orderRef'), *(doc.get('refs') or [])) if _ref(x)]
+    if not refs:
+        return set()
+    kand = [o for o in alle if o.get('status') in ('besteld', 'binnen')]
+    via_levering = {o['id'] for o in kand if o.get('shipRef') and any(_zelfde_ref(r, o['shipRef']) for r in refs)}
+    if via_levering:
+        return via_levering
+    return {o['id'] for o in kand if any(_zelfde_ref(r, x) for r in refs for x in order_refs(o))}
 
 
 def _zet_levering(ids, d: dict, docid: str) -> int:
@@ -624,24 +805,56 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
         lev_naam = next((x['name'] for x in INV.leveranciers(at) if x['id'] == lev_id), lev_naam)
     nu = datetime.now().isoformat(timespec='minutes')
     ref = doc.get('orderRef') or doc.get('number') or ''
+    soort = doc.get('kind')
+    zonder_product = soort in ('zending', 'orderoverzicht')   # geen product aanmaken: product en prijzen bij Binnen
+    bron = {ln['i']: ln for ln in doc.get('lines') or []}
     plan, fouten = [], []
     for r in regels:
+        r = {**{k: v for k, v in bron.get(r.get('i'), {}).items() if k in ('left', 'ordered', 'expected', 'notInShipment')}, **r}
+        rest = int(r.get('left') or 0) if soort == 'pakbon' else 0
+        if r.get('action') == 'nalevering':   # niet in deze levering: alleen een regel 'nog te leveren'
+            if rest <= 0 and not r.get('ordered'):
+                continue
+            plan.append({**r, 'qty': 0, 'rest': rest or int(r.get('ordered') or 0), 'productId': int(r['productId']) if r.get('productId') else None})
+            continue
         if r.get('action') == 'overslaan' or int(r.get('qty') or 0) <= 0:
             continue
         pid = int(r['productId']) if r.get('productId') else None
         if not pid and r.get('action') == 'nieuw':   # bestaat het product inmiddels (bijv. net aangemaakt vanuit een ander bericht)? dan dat
             pid = _bestaand_product(producten(at, True), r)
-        if not pid and r.get('action') == 'nieuw' and doc.get('kind') != 'zending':
+        if not pid and r.get('action') == 'nieuw' and not zonder_product:
             try:
                 pid = nieuw_product(at, {'brand': r.get('brand'), 'name': r.get('name'), 'model': r.get('model'), 'sku': r.get('sku'),
                                          'cost': r.get('cost'), 'price': r.get('price') if r.get('price') not in (None, '') else r.get('cost')})
             except ApiFout as e:
                 fouten.append(f"{r.get('name')}: product niet aangemaakt ({str(e)[:120]})")
-        plan.append({**r, 'productId': pid})
+        plan.append({**r, 'productId': pid, 'rest': rest})
     if not plan:
         raise ApiFout('Er is niets te verwerken (alle regels overgeslagen of zonder aantal).')
-    gemaakt, gekoppeld, po_regels = [], [], []
-    stap = 'bevestigd' if doc.get('kind') == 'orderbevestiging' else 'verzonden' if doc.get('kind') == 'pakbon' and doc.get('source') == 'mail' else None
+    gemaakt, gekoppeld, po_regels, nog_te_leveren = [], [], [], set()
+    stap = ('bevestigd' if soort in ('orderbevestiging', 'orderoverzicht') else 'verzonden' if soort == 'pakbon' and doc.get('source') == 'mail' else None)
+    doc_refs = [x for x in (doc.get('number'), doc.get('shipRef')) if _ref(x)]
+    VELDEN = ('brand', 'name', 'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'cost', 'supplierRef', 'productId', 'orderRefs', 'stage', 'stageAt', 'qty',
+              'shipRef', 'docRefs', 'kenmerk', 'expected')
+
+    def kenmerken(o: dict) -> None:   # nummers en kenmerk van dit document bij de bestelling
+        if doc.get('orderRef'):
+            o['orderRefs'] = sorted(set(o.get('orderRefs') or []) | {doc['orderRef']})
+        if doc_refs:
+            o['docRefs'] = sorted(set(o.get('docRefs') or []) | set(doc_refs))[-12:]
+        if doc.get('kenmerk') and not o.get('kenmerk'):
+            o['kenmerk'] = doc['kenmerk']
+
+    def rest_regel(basis: dict, aantal: int, r: dict) -> dict:
+        """Wat nog geleverd moet worden als eigen regel op de bestellijst (zelfde order, zonder levering)."""
+        x = {k: v for k, v in basis.items() if k not in ('delivery', 'codes', 'shipRef', 'stage', 'stageAt', 'poError')}
+        x.update(id=uuid.uuid4().hex[:10], qty=int(aantal), docs=[doc['id']], at=nu, note=f"Nog te leveren uit {SOORT_NL.get(soort, soort)} {doc.get('number') or ''}".strip(),
+                 partOf=basis.get('partOf') or basis['id'])
+        if r.get('expected'):
+            x['expected'] = r['expected']
+        zet_stap(x, 'bevestigd')
+        return x
+
     with _lock:
         st = _stand(True)
         per_id = {o['id']: o for o in st['orders']}
@@ -649,61 +862,95 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
             kost = float(r['cost']) if r.get('cost') not in (None, '') else None
             o = per_id.get(r.get('orderId')) if r.get('action') == 'order' else None
             if o and o.get('status') == 'binnen':   # al binnen (bijv. factuur na de levering): alleen het document en de prijs erbij
-                vorig = {k: o.get(k) for k in ('cost', 'orderRefs', 'supplierRef', 'docs')}
+                vorig = {k: o.get(k) for k in ('cost', 'orderRefs', 'supplierRef', 'docs', 'docRefs', 'kenmerk')}
                 o.update(cost=o.get('cost') if o.get('cost') is not None else kost, supplierRef=o.get('supplierRef') or ref)
-                if doc.get('orderRef'):
-                    o['orderRefs'] = sorted(set(o.get('orderRefs') or []) | {doc['orderRef']})
+                kenmerken(o)
                 o['docs'] = (o.get('docs') or []) + [doc['id']]
                 gekoppeld.append({'id': o['id'], 'prev': vorig})
             elif o:
-                vorig = {k: o.get(k) for k in ('status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'cost', 'supplierRef', 'productId', 'orderRefs', 'stage', 'stageAt')}
-                if doc.get('orderRef'):
-                    o['orderRefs'] = sorted(set(o.get('orderRefs') or []) | {doc['orderRef']})
+                vorig = {k: o.get(k) for k in VELDEN}
+                kenmerken(o)
+                q = int(r.get('qty') or 0)
+                if soort == 'pakbon' and r.get('rest') and 0 < q < int(o.get('qty') or 0):
+                    # deellevering: deze regel wordt wat nu komt, de rest een eigen regel die nog geleverd moet worden
+                    x = rest_regel(o, int(o['qty']) - q, r)
+                    st['orders'].append(x)
+                    gemaakt.append(x['id'])
+                    nog_te_leveren.add(x['id'])
+                    o['qty'] = q
+                if soort == 'pakbon' and doc.get('shipRef'):
+                    o['shipRef'] = doc['shipRef']
+                if r.get('expected') and soort in ('orderbevestiging', 'orderoverzicht'):
+                    o['expected'] = r['expected']
                 zet_stap(o, stap)
                 if o.get('status') == 'open':
                     o.update(status='besteld', orderedAt=nu, orderedBy=wie)
                     if r.get('productId'):
-                        po_regels.append((o, r))
-                o.update(supplier=lev_naam or o.get('supplier'), supplierId=lev_id or o.get('supplierId'), supplierRef=ref or o.get('supplierRef'),
+                        po_regels.append((o, r, []))
+                if not o.get('productId') and r.get('productId') and soort in ('pakbon', 'factuur') and str(r.get('name') or '').strip():
+                    # bestelling zonder product (uit verzendmail/orderoverzicht): naam zoals op de pakbon (leverancier kan iets vervangen hebben)
+                    o.update(brand=str(r.get('brand') or o.get('brand') or '')[:100], name=str(r['name'])[:200])
+                o.update(supplier=lev_naam or o.get('supplier'), supplierId=lev_id or o.get('supplierId'), supplierRef=o.get('supplierRef') or ref,
                          productId=r.get('productId') or o.get('productId'), cost=kost if kost is not None else o.get('cost'))
                 o.setdefault('docs', []).append(doc['id'])
                 gekoppeld.append({'id': o['id'], 'prev': vorig})
             else:
+                q, rest = int(r.get('qty') or 0), int(r.get('rest') or 0)
                 o = {'id': uuid.uuid4().hex[:10], 'at': nu, 'by': wie, 'brand': str(r.get('brand') or '')[:100], 'name': str(r.get('name') or '')[:200],
-                     'qty': int(r['qty']), 'note': (f"Uit verzendbericht {(doc.get('delivery') or {}).get('carrier') or ''}".strip() if doc.get('kind') == 'zending'
-                              else f"Uit {doc.get('kind')} {doc.get('number') or ''}".strip()), 'productId': r.get('productId'),
-                     'status': 'besteld', 'orderedAt': nu, 'orderedBy': wie, 'supplier': lev_naam, 'supplierId': lev_id, 'supplierRef': ref,
-                     'cost': kost, 'charged': False, 'docs': [doc['id']], 'orderRefs': [doc['orderRef']] if doc.get('orderRef') else []}
-                zet_stap(o, stap)
+                     'qty': q or rest, 'note': (f"Uit verzendbericht {(doc.get('delivery') or {}).get('carrier') or ''}".strip() if soort == 'zending'
+                                                else f"Uit {SOORT_NL.get(soort, soort)} {doc.get('number') or doc.get('orderRef') or ''}".strip()),
+                     'productId': r.get('productId'), 'status': 'besteld', 'orderedAt': nu, 'orderedBy': wie, 'supplier': lev_naam, 'supplierId': lev_id,
+                     'supplierRef': ref, 'cost': kost, 'charged': False, 'docs': [doc['id']], 'orderRefs': [doc['orderRef']] if doc.get('orderRef') else []}
+                kenmerken(o)
+                if r.get('expected'):
+                    o['expected'] = r['expected']
+                extra = []
+                if q:
+                    if soort == 'pakbon' and doc.get('shipRef'):
+                        o['shipRef'] = doc['shipRef']
+                    zet_stap(o, stap)
+                    if rest:   # nieuwe deellevering: ook de rest als eigen regel
+                        x = rest_regel(o, rest, r)
+                        st['orders'].append(x)
+                        gemaakt.append(x['id'])
+                        nog_te_leveren.add(x['id'])
+                        extra.append(x['id'])
+                else:   # alleen 'nog te leveren'
+                    o['note'] = f"Nog te leveren uit {SOORT_NL.get(soort, soort)} {doc.get('number') or ''}".strip()
+                    zet_stap(o, 'bevestigd')
+                    nog_te_leveren.add(o['id'])
                 st['orders'].append(o)
                 gemaakt.append(o['id'])
                 if r.get('productId'):
-                    po_regels.append((o, r))
+                    po_regels.append((o, {**r, 'qty': q + rest if q else rest}, extra))
         _bewaar(st)
     po_fout = ''
     if po_regels and lev_id:   # inkooporder in Autotask (zoals vr.besteld); lukt het niet, dan meldt 'binnen' gewoon bijboeken
         try:
             po = INV.inkooporder(at, lev_id, [{'productId': r['productId'], 'qty': int(r['qty']), 'cost': float(r.get('cost') or 0), 'ticketId': o.get('ticketId'),
-                                               'memo': f"{doc.get('kind')} {doc.get('number') or ''} ({ref})".strip()} for o, r in po_regels],
-                                 A._ik(at), f"Uit {doc.get('kind')} {doc.get('number') or ''} van {lev_naam}, verwerkt door {wie}")   # noqa: SLF001
+                                               'memo': f"{soort} {doc.get('number') or ''} ({ref})".strip()} for o, r, _ in po_regels],
+                                 A._ik(at), f"Uit {soort} {doc.get('number') or ''} van {lev_naam}, verwerkt door {wie}")   # noqa: SLF001
+            op_po = {i for o, _, extra in po_regels for i in [o['id'], *extra]}
             with _lock:
                 st = _stand(True)
                 for o in st['orders']:
-                    if any(o['id'] == x['id'] for x, _ in po_regels) and po['items'].get(o.get('productId')):
+                    if o['id'] in op_po and po['items'].get(o.get('productId')):
                         o.update(poId=po['id'], poNumber=po['number'], poItemId=po['items'][o['productId']], poError=None)
                 _bewaar(st)
         except ApiFout as e:
             po_fout = str(e)[:200]
             log.info('Pakbon: inkooporder lukte niet: %s', e)
-    elif po_regels and doc.get('kind') != 'zending':
+    elif po_regels and not zonder_product:
         po_fout = 'geen leverancier: geen inkooporder in Autotask'
     doc.update(status='verwerkt', processedAt=nu, processedBy=wie, created=gemaakt, linked=gekoppeld, poError=po_fout, errors=fouten,
                lines=[{**ln, **next((r for r in regels if r.get('i') == ln['i']), {})} for ln in doc['lines']]
                + [r for r in regels if r.get('i') not in {ln['i'] for ln in doc['lines']}], supplierId=lev_id, supplierMatch=lev_naam)
     ids = set(gemaakt) | {x['id'] for x in gekoppeld}
     doc['orderIds'] = sorted(ids)
-    if doc.get('delivery') and ids:   # verzendgegevens (leverdatum, track & trace) bij de bestellingen
-        _zet_levering(ids, doc['delivery'], doc['id'])
+    if nog_te_leveren:
+        doc['backorder'] = sorted(nog_te_leveren)
+    if doc.get('delivery') and ids - nog_te_leveren:   # verzendgegevens (leverdatum, track & trace) bij de bestellingen, niet bij wat nog moet komen
+        _zet_levering(ids - nog_te_leveren, doc['delivery'], doc['id'])
     try:
         producten(at, True)
     except ApiFout:
@@ -722,23 +969,27 @@ def _bestaand_product(producten: list, r: dict) -> int | None:
     return None
 
 
+def _doc_refs(d: dict) -> set:
+    return {_ref(x) for x in (d.get('orderRef'), d.get('number'), d.get('shipRef'), *(d.get('refs') or []))} - {''}
+
+
 def herkoppel(at, klaar: dict) -> int:
     """Na verwerken: openstaande documenten van dezelfde bestelling (zelfde orderreferentie, documentnummer of track & trace) opnieuw
     vergelijken. Zijn ze nu helemaal zeker (alles aan bestaande bestellingen gekoppeld), dan worden ze vanzelf verwerkt; zo staat een
     factuur naast een al nagelopen pakbon niet nog eens te controleren. Nooit iets nieuws aanmaken vanuit hier."""
-    refs = {_ref(klaar.get('orderRef')), _ref(klaar.get('number'))} - {''}
+    refs = _doc_refs(klaar)
     code = _code((klaar.get('delivery') or {}).get('code'))
     n = 0
     for x in [x for x in _lees(True)['docs'] if x.get('status') == 'controle' and x['id'] != klaar['id']]:
         x_code = _code((x.get('delivery') or {}).get('code'))
-        if not ((refs & ({_ref(x.get('orderRef')), _ref(x.get('number'))} - {''})) or (code and x_code == code)):
+        if not ((refs & _doc_refs(x)) or (code and x_code == code)):
             continue
         try:
             if x.get('kind') == 'zending' and not x.get('lines'):
                 y = koppel_zending(at, dict(x))
             else:
                 y = koppel_doc(at, {**x, 'lines': [dict(ln) for ln in x.get('lines') or []]})
-                if y['status'] == 'auto' and all(ln.get('action') == 'order' for ln in y['lines'] if ln.get('qty', 0) > 0):
+                if y['status'] == 'auto' and all(ln.get('action') in ('order', 'overslaan') for ln in y['lines']):
                     y = verwerk(at, y, y['lines'], None, 'Automatisch (zelfde bestelling)')
                 else:
                     continue
@@ -865,7 +1116,7 @@ def vr_pb_ongedaan(c: Ctx, b: dict) -> dict:
         st['orders'] = [o for o in st['orders'] if o['id'] not in (d.get('created') or [])]
         for x in d.get('linked') or []:
             o = next((o for o in st['orders'] if o['id'] == x['id']), None)
-            if o and (o.get('status') != 'binnen' or set(x['prev']) <= {'cost', 'orderRefs', 'supplierRef', 'docs'}):
+            if o and (o.get('status') != 'binnen' or set(x['prev']) <= {'cost', 'orderRefs', 'supplierRef', 'docs', 'docRefs', 'kenmerk'}):
                 o.update(x['prev'])
                 o['docs'] = [i for i in o.get('docs') or [] if i != d['id']]
         if d.get('kind') == 'zending':

@@ -121,7 +121,8 @@ def producten(at, vers: bool = False) -> list[dict]:
 def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
-                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes')}
+                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes',
+                                  'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs')}
 
 
 @api('vr.overzicht')
@@ -626,12 +627,25 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
             INV.afboeken(at, int(pid), aantal, f"Geleverd op ticket {o.get('ticketNumber') or o['ticketId']}")
         except ApiFout as e:
             c.L(f"Let op: niet afgeboekt in Autotask ({e}).")
+    rest_id = None
     with _lock:
         st = _stand(True)
-        for x in st['orders']:
+        for x in list(st['orders']):
             if x['id'] == o['id']:
+                totaal = int(x.get('qty') or 0)
+                if 0 < aantal < totaal:
+                    # v2.116.19: deels binnen: de rest blijft als eigen regel op de bestellijst staan (ging eerst verloren)
+                    rest = {k: v for k, v in x.items() if k not in ('delivery', 'codes', 'shipRef', 'stage', 'stageAt', 'receivedAt', 'receivedBy')}
+                    rest.update(id=uuid.uuid4().hex[:10], qty=totaal - aantal, partOf=x.get('partOf') or x['id'], productId=int(pid),
+                                note=f"Rest van een deellevering ({aantal} van {totaal} binnen)")
+                    if x.get('stage') in ('bevestigd',):
+                        rest['stage'], rest['stageAt'] = x['stage'], x.get('stageAt')
+                    st['orders'].append(rest)
+                    rest_id = rest['id']
                 x.update(status='binnen', receivedAt=datetime.now().isoformat(timespec='minutes'), receivedBy=_wie()['name'], productId=int(pid), qty=aantal)
         _bewaar(st)
+    if rest_id:
+        c.L(f"Deels binnen: {aantal} op voorraad, de rest blijft op de bestellijst staan.")
     op_ticket = None
     if o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:
         try:
