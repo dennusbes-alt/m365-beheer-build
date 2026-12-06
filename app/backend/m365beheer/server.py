@@ -267,6 +267,12 @@ class App:
                     koppel_actie(naam, body, c.log)
             except Exception as e:  # noqa: BLE001
                 log.info('Ticketregistratie (%s): %s', naam, e)
+        if res.get('ok') and naam not in LEES and naam.startswith(('vr.', 'oa.', 'lic.')) and is_justdata(self.staat):
+            try:   # v2.121.5: ticketstatus volgt bestellingen, offertes en licentieaanvragen (op de achtergrond)
+                from .h_wachten import plan
+                plan()
+            except Exception as e:  # noqa: BLE001
+                log.info('Automatische wachtstatus plannen: %s', e)
         if res.get('ok') and naam not in LEES and tid and is_justdata(self.staat):
             try:
                 from .h_autotask import registreer

@@ -55,7 +55,7 @@ function WachtVenster({ t, close }) {
       <input value={reden} onChange={(e) => setReden(e.target.value)} autoFocus style={{ width: '100%' }}
         placeholder={soort === 'derde' ? 'Bijv. Microsoft-supportcase 2611290040001234' : 'Bijv. laptop besteld bij leverancier, levering donderdag'} />
       <div className="hint">De SLA staat stil zolang het ticket wacht (zoals ingesteld bij de status in Autotask). Is het antwoord of product er, klik dan op Hervatten.
-        {soort === 'leverancier' && ' Een product uit Voorraad laten bestellen zet het ticket ook vanzelf op wachten.'}</div>
+        {soort === 'leverancier' && ' Bestellingen, offertes en licentieaanvragen zetten het ticket ook vanzelf op wachten (en weer terug als alles klaar is).'}</div>
       <TijdErbij t={t} value={min} onChange={setMin} label="Tijd tot nu boeken" />
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button><button className="btn p" onClick={() => close({ soort, reden: reden.trim(), min })}>{min > 0 ? `Laten wachten + ${min} min` : 'Laten wachten'}</button></div>
     </>);

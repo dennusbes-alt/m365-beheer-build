@@ -26,6 +26,7 @@ SOORTEN = {
     'leverancier': ('Wachten op leverancier', r'vendor|supplier|leverancier|material|materiaal'),
     'derde': ('Wachten op derde partij', r'third|derde|3rd|external|extern'),
     'collega': ('Wachten op collega', r'colleague|collega|co-worker|intern'),
+    'klant': ('Wachten op de klant', r'customer|klant|client'),
 }
 
 
@@ -147,3 +148,169 @@ def _wis() -> None:
         C2.clear()
     except ImportError:
         pass
+
+
+# ---------------------------------------------------------------- automatisch (v2.121.5)
+# Wat buiten het ticket loopt bepaalt de status: een bestelling onderweg = wachten op leverancier (bestaat die status niet: derde
+# partij), iets wat een collega nog moet doen (sales bestellen, offerte maken/goedkeuren/versturen, licentieaanvraag bij de
+# directie) = wachten op collega, een offerte bij de klant = wachten op de klant. Is alles klaar, dan gaat het ticket terug naar
+# In Progress, maar alleen als het nog op de door de app gezette wachtstatus staat. De app past de status alleen aan als de
+# gewenste stand verandert: zet een medewerker hem zelf anders, dan blijft dat zo tot er weer iets verandert (bijv. besteld -> binnen).
+AUTO = 'servicedesk-autowacht'   # gedeeld: {ticketId: {soort, status (waarde), at}}
+PRIO = {'leverancier': 3, 'klant': 2, 'collega': 1}
+_auto = {'timer': None, 'laatst': 0.0}
+_auto_lk = threading.Lock()
+_auto_run = threading.Lock()
+
+
+def gewenst() -> dict:
+    """{ticketId: (soort, reden)} uit bestellingen, offerteaanvragen en licentieaanvragen."""
+    from .h_licenties import _stand as lic_stand
+    from .h_offerteaanvraag import _stand as oa_stand
+    from .h_voorraad import _stand as vr_stand
+    per: dict = {}
+
+    def zet(tid, soort, reden):
+        try:
+            tid = int(tid)
+        except (TypeError, ValueError):
+            return
+        oud = per.get(tid)
+        if not oud or PRIO[soort] > PRIO[oud[0]]:
+            per[tid] = (soort, [reden])
+        elif oud[0] == soort:
+            oud[1].append(reden)
+    for o in vr_stand()['orders']:
+        if o.get('noWait'):
+            continue
+        wat = f"{o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}"
+        if o.get('status') == 'open':
+            zet(o.get('ticketId'), 'collega', f'{wat}: sales moet het nog bestellen')
+        elif o.get('status') == 'besteld':
+            zet(o.get('ticketId'), 'leverancier', f"{wat}: besteld" + (f" bij {o['supplier']}" if o.get('supplier') else '') + ', onderweg')
+    for o in oa_stand():
+        s, nr = o.get('status'), f"Offerte {o.get('nr') or ''}".strip()
+        if s in ('aangevraagd', 'in_behandeling'):
+            zet(o.get('ticketId'), 'collega', f'{nr}: sales maakt de offerte')
+        elif s == 'ter_goedkeuring':
+            zet(o.get('ticketId'), 'collega', f'{nr}: wacht op interne goedkeuring')
+        elif s == 'goedgekeurd':
+            zet(o.get('ticketId'), 'collega', f'{nr}: sales stuurt hem naar de klant')
+        elif s == 'verstuurd':
+            zet(o.get('ticketId'), 'klant', f'{nr}: bij de klant, wacht op akkoord')
+        elif s == 'in_uitvoering':
+            zet(o.get('ticketId'), 'collega', f'{nr}: akkoord, sales zet het in gang')
+    for x in lic_stand():
+        if x.get('status') in ('open', 'opgepakt'):
+            zet(x.get('ticketId'), 'collega', f"Licentieaanvraag {x.get('qty', 0):+d} {x.get('product') or ''}: bij de directie")
+    return {tid: (s, '; '.join(dict.fromkeys(r))) for tid, (s, r) in per.items()}
+
+
+def _onthouden(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw(AUTO, 0 if vers else 60)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def plan(wacht_sec: float = 3.0) -> None:
+    """Na een wijziging (bestelling, offerte, licentie) en periodiek: op de achtergrond bijwerken (samengevoegd)."""
+    with _auto_lk:
+        if _auto['timer'] is not None:
+            return
+        t = threading.Timer(wacht_sec, _draai)
+        t.daemon = True
+        _auto['timer'] = t
+    t.start()
+
+
+def periodiek() -> None:
+    """Vanuit de meldingen (elke minuut): hooguit eens per 2 minuten (pakbonnen en Signify wijzigen de stand ook)."""
+    import time
+    if time.time() - _auto['laatst'] > 120:
+        _auto['laatst'] = time.time()
+        plan(1.0)
+
+
+def _draai() -> None:
+    with _auto_lk:
+        _auto['timer'] = None
+    if not _auto_run.acquire(blocking=False):
+        plan(10.0)
+        return
+    try:
+        bijwerken()
+    except Exception as e:  # noqa: BLE001 - nooit een actie of de meldingen hinderen
+        log.info('Automatische wachtstatus: %s', str(e)[:300])
+    finally:
+        _auto_run.release()
+
+
+def bijwerken() -> list[str]:
+    """Tickets waarvan de gewenste stand veranderde bijwerken. Geeft regels terug (voor het logboek en de test)."""
+    from . import h_autotask as A
+    if A._sleutel() is None:
+        return []
+    wil = gewenst()
+    onth = _onthouden()
+    werk = [(tid, s) for tid, s in wil.items() if (onth.get(str(tid)) or {}).get('soort') != s[0]]
+    werk += [(int(k), None) for k in onth if int(k) not in wil]
+    if not werk:
+        return []
+    at = A._at()
+    ik, inst = A._ik(at), A._instellingen()
+    auto_ik = {**ik, 'name': f"{ik.get('name') or 'Justdata beheer'} (automatisch)"}
+    st = statussen(at)
+    e = A.eindstatussen(at, inst)
+    klaar = {str(x) for x in A._klaar(at, 'Tickets') | {e.get('complete'), e.get('invoice')} if x is not None}
+    uit, nieuw, weg = [], {}, []
+    for tid, w in werk[:40]:   # per ronde begrensd (eerste keer kunnen het er veel zijn); de rest volgt de volgende ronde
+        try:
+            t = at.req('GET', f'Tickets/{int(tid)}').get('item') or {}
+        except ApiFout as fout:
+            log.info('Automatische wachtstatus ticket %s: %s', tid, fout)
+            continue
+        if not t or str(t.get('status')) in klaar:   # afgerond: nooit aanraken
+            if w:
+                nieuw[str(tid)] = {'soort': w[0], 'status': None, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'skip': 'afgerond'}
+            else:
+                weg.append(str(tid))
+            continue
+        if w is None:   # niets meer buiten het ticket: hervatten als het nog op onze wachtstatus staat
+            o = onth.get(str(tid)) or {}
+            if o.get('status') is not None and str(t.get('status')) == str(o['status']):
+                try:
+                    label = hervat(at, int(tid), 'Alles wat buiten het ticket liep (bestelling, offerte of licentie) is klaar: het ticket kan weer verder.', auto_ik, inst)
+                    uit.append(f"Ticket {t.get('ticketNumber')}: hervat ({label})")
+                except ApiFout as fout:
+                    log.info('Automatisch hervatten ticket %s: %s', tid, fout)
+                    continue
+            weg.append(str(tid))
+            continue
+        soort, reden = w
+        gebruik = soort if st.get(soort) else ('derde' if soort == 'leverancier' and st.get('derde') else None)
+        if not gebruik:
+            log.info("Automatische wachtstatus ticket %s: status '%s' bestaat niet in Autotask.", t.get('ticketNumber'), SOORTEN[soort][0])
+            nieuw[str(tid)] = {'soort': soort, 'status': None, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'skip': 'geen status'}
+            continue
+        doel = st[gebruik]
+        if str(t.get('status')) != str(doel['value']):
+            try:
+                wacht(at, int(tid), gebruik, reden, auto_ik, inst)
+                uit.append(f"Ticket {t.get('ticketNumber')}: {doel['label']} ({reden})")
+            except ApiFout as fout:
+                log.info('Automatische wachtstatus ticket %s: %s', tid, fout)
+                continue
+        nieuw[str(tid)] = {'soort': soort, 'status': doel['value'], 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
+    with _lock:
+        d = _onthouden(True)
+        d.update(nieuw)
+        for k in weg:
+            d.pop(k, None)
+        GEDEELD.schrijf_raw(AUTO, json.dumps(d))
+    for r in uit:
+        log.info('Automatische wachtstatus: %s', r)
+    if uit:
+        _wis()
+    return uit

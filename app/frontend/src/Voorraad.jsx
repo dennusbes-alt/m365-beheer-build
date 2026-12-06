@@ -228,7 +228,7 @@ export function BestelVenster({ p, ticket, close, standaard }) {
         <div style={{ flex: 1, minWidth: 240 }}><label className="f">Opmerking (optioneel)</label><input value={v.note} onChange={z('note')} placeholder="Bijv. liefst voor vrijdag, of een link naar de leverancier" style={{ width: '100%' }} /></div>
       </div>
       {ticket && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={v.wait} onChange={(e) => setV({ ...v, wait: e.target.checked })} />
-        <span>Ticket {ticket.number} op <b>Wachten op leverancier</b> zetten (SLA staat stil tot het binnen is)</span></label>}
+        <span>Ticketstatus van {ticket.number} laten meelopen: eerst <b>wachten op collega</b> (sales bestelt), dan <b>wachten op leverancier</b> (onderweg), binnen = weer In Progress</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!p && !v.name.trim()} onClick={() => close({ productId: p?.id || null, brand: v.brand.trim(), name: v.name.trim(), qty: Math.max(1, parseInt(v.qty, 10) || 1),
           note: v.note.trim(), ticketId: ticket?.id || null, ticketNumber: ticket?.number || null, company: ticket?.company || null, wait: !!ticket && v.wait })}>Op de bestellijst</button></div>

@@ -495,6 +495,8 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
          'ticketId': (t or {}).get('id'), 'ticketNumber': (t or {}).get('number'), 'ticketTitle': (t or {}).get('title'),
          'company': (t or {}).get('company') or str(b.get('company') or '')[:100], 'status': 'open', 'charged': bool(b.get('charged')),
          'contactId': int(b['contactId']) if b.get('contactId') else None}
+    if t and b.get('wait') is False:
+        o['noWait'] = True
     if pr:
         o.update(projectId=pr['id'], projectName=pr['name'], taskId=pr.get('taskId'), taskTitle=pr.get('taskTitle'), company=pr.get('company') or o['company'],
                  companyId=pr.get('companyId'), source='project')
@@ -507,15 +509,9 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
         st['orders'].append(o)
         _bewaar(st)
     c.L(f"Op de bestellijst: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}" + (f" (ticket {o['ticketNumber']})" if o['ticketNumber'] else '') + '.')
-    wacht = ''
-    if o['ticketId'] and b.get('wait'):   # ticket op 'Wachten op leverancier' (SLA stil) tot het product binnen is
-        from .h_wachten import wacht as _wacht
-        try:
-            at = A._at()
-            _wacht(at, int(o['ticketId']), 'leverancier', f"Besteld: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}", A._ik(at), A._instellingen())
-        except ApiFout as e:
-            wacht = str(e)
-    return {'order': _vorm_order(o), 'mail': _bestelmail(c, o), 'waitError': wacht}
+    # v2.121.5: de ticketstatus volgt de bestelling vanzelf (h_wachten.bijwerken): te bestellen = wachten op collega (sales),
+    # besteld = wachten op leverancier, binnen = weer In Progress. Vinkje uit = deze bestelling verandert de status niet.
+    return {'order': _vorm_order(o), 'mail': _bestelmail(c, o), 'waitError': ''}
 
 
 @api('vr.bestelmail')
@@ -788,7 +784,8 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
         from .h_wachten import hervat as _hervat, soort_van
         try:
             t = at.req('GET', f"Tickets/{int(o['ticketId'])}").get('item') or {}
-            if soort_van(at, t.get('status')):
+            from .h_wachten import gewenst
+            if soort_van(at, t.get('status')) and int(o['ticketId']) not in gewenst():   # loopt er nog iets anders, dan regelt h_wachten de status
                 hervat = _hervat(at, int(o['ticketId']), f"Product binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}. Het ticket kan weer verder.",
                                  A._ik(at), A._instellingen())
         except ApiFout as e:
