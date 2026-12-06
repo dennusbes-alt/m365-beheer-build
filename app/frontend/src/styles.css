@@ -2872,8 +2872,8 @@ small.rood { color: #c0392b; font-weight: 700 }
 .tv-kop { background: radial-gradient(circle at calc(100% - 90px) -40px, transparent 0 92px, rgba(0, 174, 239, .12) 93px 128px, transparent 129px), var(--navy) !important;
   padding-bottom: 14px }
 .tv-kop .tv-titel { font-size: 22px }
-.tv-kop .btn:not(.tv-meekijk):not(.p) { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .25) }
-.tv-kop .btn:not(.tv-meekijk):not(.p):hover:not(:disabled) { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .5) }
+.tv-kop .btn:not(.tv-meekijk):not(.p):not(.esc) { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .25) }
+.tv-kop .btn:not(.tv-meekijk):not(.p):not(.esc):hover:not(:disabled) { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .5) }
 .tv-kop .btn.p:not(.tv-meekijk) { background: var(--cy); border-color: var(--cy); color: var(--navy) }
 .tv-kop .chip.g { background: rgba(46, 204, 113, .25); border-color: transparent; color: #c9f7dc }
 /* tegels in de kop van een venster (bijv. bedrijfsvenster) */
@@ -3458,3 +3458,68 @@ button.vr-tt-c { cursor: pointer; text-decoration: underline; text-underline-off
 button.vr-tt-c:hover { color: #1b7ea9; }
 .vr-tt-k { padding: 2px 5px; border: 0; border-left: 1px solid var(--bd, #d8dee6); background: none; color: #6b7480; cursor: pointer; display: inline-flex; }
 .vr-tt-k:hover { color: #1b7ea9; background: #f3f8fc; }
+
+/* v2.116.20: navigatie tussen onderdelen van een scherm (SubNav): donkere balk, niet te verwarren met de witte filterknoppen */
+.subnav-wrap { max-width: 1500px; margin: 0 auto; padding: 18px 22px 0 }
+.subnav-wrap .subnav { margin: 0 }
+.subnav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 14px; padding: 5px; border-radius: 14px;
+  background: linear-gradient(135deg, #0b5a8c 0%, var(--navy) 100%); box-shadow: 0 8px 22px -12px rgba(0, 63, 107, .55) }
+.subnav button { display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; color: rgba(255, 255, 255, .82);
+  font: 700 13.5px/1 Lato, sans-serif; padding: 10px 16px; border-radius: 10px; cursor: pointer; transition: background .15s, color .15s }
+.subnav button svg { opacity: .85 }
+.subnav button:hover { background: rgba(255, 255, 255, .12); color: #fff }
+.subnav button.on { background: #fff; color: var(--navy); box-shadow: 0 2px 8px rgba(0, 0, 0, .18) }
+.subnav button.on svg { color: var(--hd); opacity: 1 }
+.subnav button em { font-style: normal; font-size: 11.5px; font-weight: 700; background: var(--cy); color: #fff; border-radius: 999px; padding: 2px 8px }
+.subnav button.on em { background: var(--acl); color: var(--navy) }
+.subnav-extra { margin-left: auto; padding: 0 10px; color: rgba(255, 255, 255, .78); font-size: 12.5px }
+@media (max-width: 760px) { .subnav button { padding: 9px 11px } .subnav-extra { display: none } }
+
+/* v2.116.20 Bestelproces (Voorraad): fasen met kleur, bestemming, documenten en track & trace bij de bestelling */
+.bp { --f-aangevraagd: #d97706; --f-besteld: #1b7ea9; --f-bevestigd: #0e7490; --f-onderweg: #7c3aed; --f-bezorgd: #16a34a; --f-binnen: #64748b; border-left: 0 !important; background: linear-gradient(180deg, #f4f9fc 0, #fff 120px) }
+.bp-titel { display: flex; gap: 7px; align-items: center; font-size: 16px; color: #003f6b }
+.bp-fasen { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 4px 0 14px; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0, 40, 70, .12) }
+.bp-fase { --c: var(--f-besteld); position: relative; border: 0; background: var(--c); color: #fff; padding: 11px 18px 11px 22px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 1px; font: inherit;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%, 12px 50%); margin-right: -10px }
+.bp-fase:first-child { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%); padding-left: 14px }
+.bp-fase:last-child { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 12px 50%); margin-right: 0 }
+.bp-fase b { font-size: 22px; line-height: 1.1 }
+.bp-fase span { font-weight: 800; font-size: 13px }
+.bp-fase em { font-style: normal; font-size: 11px; opacity: .85 }
+.bp-fase.leeg { filter: saturate(.35); opacity: .7 }
+.bp-fase:hover { filter: brightness(1.08) }
+.bp-fase.on { box-shadow: inset 0 -4px 0 rgba(255, 255, 255, .85); filter: brightness(1.12) }
+.bp-fase.bp-aangevraagd { --c: var(--f-aangevraagd) } .bp-fase.bp-besteld { --c: var(--f-besteld) } .bp-fase.bp-bevestigd { --c: var(--f-bevestigd) }
+.bp-fase.bp-onderweg { --c: var(--f-onderweg) } .bp-fase.bp-bezorgd { --c: var(--f-bezorgd) } .bp-fase.bp-binnen { --c: var(--f-binnen) }
+.bp-inbox { border: 1px solid var(--bd); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: #f6f9fb }
+.bp-inbox.let { border-color: #f0c36d; background: var(--orl) }
+.bp-balk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px }
+.bp-zoek { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 240px; border: 1px solid var(--bd2); border-radius: 9px; padding: 0 10px; background: #fff; color: var(--mu) }
+.bp-zoek input { border: 0 !important; box-shadow: none !important; padding: 7px 0 !important; background: none }
+.bp-rij { --c: var(--f-besteld); display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--bd); border-left: 5px solid var(--c); border-radius: 10px; padding: 10px 12px; margin-bottom: 7px }
+.bp-rij.bp-aangevraagd { --c: var(--f-aangevraagd); background: #fffaf2 } .bp-rij.bp-bevestigd { --c: var(--f-bevestigd) } .bp-rij.bp-onderweg { --c: var(--f-onderweg); background: #faf7ff }
+.bp-rij.bp-bezorgd { --c: var(--f-bezorgd); background: #f2fbf5 } .bp-rij.bp-binnen { --c: var(--f-binnen); background: #f7f9fb }
+.bp-hoofd { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px }
+.bp-r1, .bp-r2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.bp-naam { font-size: 14px; color: var(--tx) }
+.bp-label { --c: var(--f-besteld); background: var(--c); color: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11.5px; font-weight: 800 }
+.bp-label.bp-aangevraagd { --c: var(--f-aangevraagd) } .bp-label.bp-bevestigd { --c: var(--f-bevestigd) } .bp-label.bp-onderweg { --c: var(--f-onderweg) }
+.bp-label.bp-bezorgd { --c: var(--f-bezorgd) } .bp-label.bp-binnen { --c: var(--f-binnen) }
+.bp-stappen { display: inline-flex; gap: 3px; margin: 0 4px }
+.bp-stappen i { width: 16px; height: 5px; border-radius: 3px; background: #dbe4ea }
+.bp-stappen i.af { background: #9fb3c3 }
+.bp-stappen i.nu { background: var(--f-besteld) }
+.bp-stappen i.nu.bp-aangevraagd { background: var(--f-aangevraagd) } .bp-stappen i.nu.bp-bevestigd { background: var(--f-bevestigd) } .bp-stappen i.nu.bp-onderweg { background: var(--f-onderweg) }
+.bp-stappen i.nu.bp-bezorgd { background: var(--f-bezorgd) } .bp-stappen i.nu.bp-binnen { background: var(--f-binnen) }
+.bp-doel { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--bd2); background: #fff; border-radius: 7px; padding: 2px 8px; font: inherit; font-size: 12px; font-weight: 700; color: #003f6b; cursor: pointer }
+.bp-doel:hover { background: var(--acl) }
+.bp-doel-project { border-color: #c4b5fd; color: #5b21b6; background: #f5f3ff } .bp-doel-offerte { border-color: #f0c36d; color: #8a5300; background: #fff8e8 }
+.bp-doel-ticket { border-color: #9cd3ec; color: #0b5f86; background: #eef8fd } .bp-doel-los { color: var(--mu) }
+.bp-doc { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed #9fb3c3; background: #fff; border-radius: 7px; padding: 2px 7px; font: inherit; font-size: 11.5px; color: #323841; cursor: pointer }
+.bp-doc:hover { border-style: solid; background: #eef3f8 }
+.bp-doc-zending { border-color: #c4b5fd; color: #5b21b6 } .bp-doc-factuur { border-color: #f0c36d; color: #8a5300 } .bp-doc-pakbon { border-color: #86d0a5; color: #146c43 }
+@media (max-width: 1100px) { .bp-fasen { grid-template-columns: repeat(3, minmax(0, 1fr)) } .bp-fase { clip-path: none !important; margin: 0 } }
+/* v2.116.20: Escaleren naar L2 in de donkere ticketkop: duidelijk oranje knop met witte tekst (was bruin op navy, slecht leesbaar) */
+.tv-kop .btn.esc, .mg-acties .btn.esc { background: #f39c12; border-color: #ffd08a; color: #fff; font-weight: 800; box-shadow: 0 3px 10px rgba(243, 156, 18, .35) }
+.tv-kop .btn.esc:hover:not(:disabled), .mg-acties .btn.esc:hover:not(:disabled) { background: #e8900a; border-color: #fff }
+.tv-kop .btn.esc svg, .mg-acties .btn.esc svg { color: #fff }

@@ -122,7 +122,8 @@ def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
                                   'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes',
-                                  'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs')}
+                                  'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs', 'projectId', 'projectName', 'taskId', 'taskTitle', 'companyId',
+                                  'quoteNumber', 'opportunityId', 'source')}
 
 
 @api('vr.overzicht')
@@ -140,7 +141,15 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     orders = sorted((_vorm_order(o) for o in st['orders']), key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2), o.get('at') or ''))
     open_ = [o for o in orders if o['status'] == 'open']
     from .rechten import is_directie
-    return {'products': prods, 'orders': orders, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
+    docs = {}
+    try:   # v2.116.20: pakbonnen, facturen en verzendmails bij de bestelling (soort, nummer, datum) voor het bestelproces
+        from .h_pakbon import _lees
+        nodig = {i for o in orders for i in o.get('docs') or []}
+        docs = {x['id']: {'id': x['id'], 'kind': x.get('kind'), 'number': x.get('number') or '', 'received': x.get('received') or '',
+                          'supplier': x.get('supplierMatch') or x.get('supplier') or ''} for x in _lees()['docs'] if x.get('id') in nodig}
+    except Exception as e:  # noqa: BLE001
+        log.info('Documenten bij bestellingen: %s', e)
+    return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
                        'ordered': sum(1 for o in orders if o['status'] == 'besteld'),
@@ -432,12 +441,27 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
             t = _ticket_info(A._at(), int(b['ticketId']))
         except ApiFout:
             t = {'id': int(b['ticketId']), 'number': str(b.get('ticketNumber') or ''), 'title': '', 'company': str(b.get('company') or '')}
+    pr = None
+    if b.get('projectId') and not t:   # v2.116.20: voor een project of projecttaak (bijv. een oplevering)
+        from .h_bestelproces import project_info
+        try:
+            pr = project_info(A._at(), int(b['projectId']), b.get('taskId'))
+        except ApiFout:
+            pr = {'id': int(b['projectId']), 'name': str(b.get('projectName') or ''), 'taskId': int(b['taskId']) if b.get('taskId') else None,
+                  'taskTitle': str(b.get('taskTitle') or ''), 'company': str(b.get('company') or ''), 'companyId': None}
     o = {'id': uuid.uuid4().hex[:10], 'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie()['name'],
          'brand': (p or {}).get('brand') or str(b.get('brand') or '').strip()[:100], 'name': (p or {}).get('name') or naam[:200],
          'qty': max(1, int(b.get('qty') or 1)), 'note': str(b.get('note') or '').strip()[:500], 'productId': (p or {}).get('id'),
          'ticketId': (t or {}).get('id'), 'ticketNumber': (t or {}).get('number'), 'ticketTitle': (t or {}).get('title'),
          'company': (t or {}).get('company') or str(b.get('company') or '')[:100], 'status': 'open', 'charged': bool(b.get('charged')),
          'contactId': int(b['contactId']) if b.get('contactId') else None}
+    if pr:
+        o.update(projectId=pr['id'], projectName=pr['name'], taskId=pr.get('taskId'), taskTitle=pr.get('taskTitle'), company=pr.get('company') or o['company'],
+                 companyId=pr.get('companyId'), source='project')
+    elif t:
+        o['source'] = 'ticket'
+    elif b.get('quoteNumber'):
+        o.update(quoteNumber=str(b['quoteNumber'])[:40], opportunityId=int(b['opportunityId']) if b.get('opportunityId') else None, source='offerte')
     with _lock:
         st = _stand(True)
         st['orders'].append(o)
@@ -659,13 +683,28 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Binnengekomen product op ticket zetten: %s', e)
             c.L(f"Let op: op voorraad gezet, maar niet op ticket {o.get('ticketNumber')} ({e}).")
+    op_project = None
+    if o.get('projectId') and not o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:   # v2.116.20: bestelling voor een project(taak)
+        from .h_bestelproces import project_product
+        try:
+            op_project = project_product(at, int(o['projectId']), p, aantal, taak=o.get('taskTitle') or '')
+            with _lock:
+                st = _stand(True)
+                for x in st['orders']:
+                    if x['id'] == o['id']:
+                        x['charged'] = True
+                _bewaar(st)
+        except ApiFout as e:
+            log.info('Binnengekomen product op project zetten: %s', e)
+            c.L(f"Let op: op voorraad gezet, maar niet op project {o.get('projectName') or o['projectId']} ({e}).")
     if o.get('contactId') and o.get('ticketId') and (op_ticket or al_op_ticket):   # binnen = uitgeleverd: aan de gebruiker toewijzen
         try:
             toewijzen(at, int(o['ticketId']), p, int(o['contactId']), aantal)
             c.L(f"Toegewezen aan {_contactnaam(at, o['contactId'])} (Configuration Item).")
         except ApiFout as e:
             c.L(f"Let op: {e}")
-    c.L(f"Binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else ', op voorraad') + '.')
+    c.L(f"Binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else
+                                                                           (f", op project {o.get('projectName') or o['projectId']} gezet" + (f" (taak {o['taskTitle']})" if o.get('taskTitle') else '')) if op_project else ', op voorraad') + '.')
     hervat = ''
     if o.get('ticketId') and b.get('resume'):   # ticket wachtte op dit product: weer oppakken
         from .h_wachten import hervat as _hervat, soort_van
@@ -676,7 +715,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                                  A._ik(at), A._instellingen())
         except ApiFout as e:
             log.info('Ticket hervatten na binnenkomst: %s', e)
-    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'resumed': hervat}
+    return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'project': bool(op_project), 'resumed': hervat}
 
 
 @api('vr.bestelling.weg')

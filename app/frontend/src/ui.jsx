@@ -81,6 +81,20 @@ export function GroepTabs({ groepen, value, onChange, naast }) {
     </div>);
 }
 
+/** Navigatie tussen de onderdelen van een scherm (bijv. Meldingen / Analyse): een donkere balk, duidelijk anders dan de witte
+ *  filterknoppen eronder. items: [[sleutel, label, Icon, teller?, uitleg?]]. `los` = in een eigen rij die uitlijnt met de inhoud
+ *  (voor schermen waar de balk boven de pagina staat, zoals Facturatie en Sales). */
+export function SubNav({ items, value, onChange, los, extra, style }) {
+  const balk = (
+    <nav className="subnav" role="tablist" style={los ? undefined : style}>
+      {items.filter(Boolean).map(([k, l, I, n, t]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)} title={t || undefined}>
+          {I && <I size={15} />}<span>{l}</span>{n ? <em>{n}</em> : null}</button>))}
+      {extra && <span className="subnav-extra">{extra}</span>}
+    </nav>);
+  return los ? <div className="subnav-wrap" style={style}>{balk}</div> : balk;
+}
+
 export const Loading = ({ text = 'Laden...' }) => <div className="loading"><span className="spin" />{text}</div>;
 
 // Lange lijsten: maximaal zoveel rijen tekenen (duizenden DOM-elementen maken het scherm traag)

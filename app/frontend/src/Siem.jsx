@@ -8,7 +8,7 @@ import { BarChart3, BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, Che
   ShieldAlert, ShieldCheck, ShieldHalf, Ticket, Trash2, User, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -37,14 +37,9 @@ export default function Siem() {
   if (!st) return <div className="klanten breed"><Loading text="Kaseya SIEM en SaaS Alerts..." /></div>;
   if (!st.configured) return <div className="klanten breed"><h2>Kaseya SIEM en SaaS Alerts</h2><NietGekoppeld admin={st.admin} /></div>;
   const kop = (
-    <div className="rk-pills" style={{ margin: '0 0 12px' }}>
-      <button type="button" className={w === 'meldingen' ? 'on' : ''} onClick={() => setW('meldingen')}><ShieldAlert size={13} />Meldingen</button>
-      <button type="button" className={w === 'analyse' ? 'on' : ''} onClick={() => setW('analyse')}><BarChart3 size={13} />Analyse</button>
-      <button type="button" className={w === 'soc' ? 'on' : ''} onClick={() => setW('soc')}><Headset size={13} />SOC-meldingen{soc?.open ? ` (${soc.open})` : ''}</button>
-      <button type="button" className={w === 'onderdrukt' ? 'on' : ''} onClick={() => setW('onderdrukt')}><BellOff size={13} />Onderdrukt (ruis)</button>
-      <button type="button" className={w === 'fortify' ? 'on' : ''} onClick={() => setW('fortify')}><ShieldHalf size={13} />Fortify en Secure Score</button>
-      <button type="button" className={w === 'uitleg' ? 'on' : ''} onClick={() => setW('uitleg')}><BookOpen size={13} />Hoe werkt het?</button>
-    </div>);
+    <SubNav value={w} onChange={setW} items={[['meldingen', 'Meldingen', ShieldAlert], ['analyse', 'Analyse', BarChart3],
+      ['soc', 'SOC-meldingen', Headset, soc?.open || 0], ['onderdrukt', 'Onderdrukt (ruis)', BellOff], ['fortify', 'Fortify en Secure Score', ShieldHalf],
+      ['uitleg', 'Hoe werkt het?', BookOpen]]} />);
   return w === 'soc' ? <Soc kop={kop} st={st} />
     : w === 'onderdrukt' ? <Onderdrukt kop={kop} />
       : w === 'fortify' ? <Fortify kop={kop} st={st} />

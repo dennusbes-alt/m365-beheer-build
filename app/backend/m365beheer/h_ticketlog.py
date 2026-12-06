@@ -115,6 +115,11 @@ def voeg(tid, tekst: str, est: float = 0, nummer: str = '', wacht: bool = False,
     (op de achtergrond, of direct met wacht)."""
     if not tid or not tekst:
         return
+    if soort == 'ticket':   # v2.116.20: werkticket van een projecttaak: de tijd hoort op de projecttaak
+        from .h_taakticket import taak_van_ticket
+        taak = taak_van_ticket(tid)
+        if taak:
+            tid, soort, nummer = taak, 'taak', ''
     _laad()
     _start_bewaker()
     k, nu = (f'taak:{int(tid)}' if soort == 'taak' else str(int(tid))), time.time()

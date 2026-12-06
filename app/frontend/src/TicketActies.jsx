@@ -161,7 +161,7 @@ function UitDienstVenster({ t, omg, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Medewerker uit dienst</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. Alles wat je hier en in Microsoft 365 doet, komt met tijd op dit ticket.</div>
+      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. {t.projectTask ? 'Werkticket van een projecttaak: de tijd komt op de projecttaak.' : 'Alles wat je hier en in Microsoft 365 doet, komt met tijd op dit ticket.'}</div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
         <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
@@ -248,7 +248,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserPlus size={18} />{opts.alleenServer ? 'Serveraccount aanmaken' : 'Nieuwe gebruiker'}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number} · {t.company}. Alles wat je hier doet komt met tijd in het ticket.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number} · {t.company}. {t.projectTask ? 'Werkticket van een projecttaak: de tijd komt op de projecttaak.' : 'Alles wat je hier doet komt met tijd in het ticket.'}</div>
       {klaar ? <>
         {jobs && <><b>Serveraccount</b><JobStatus jobs={jobs} /></>}
         {klaar.includes('server') && <Msg kind="info">Tijdelijk wachtwoord voor {srv.sam}: <b style={{ userSelect: 'text', fontFamily: 'monospace' }}>{srv.pw}</b> (wijzigen bij de eerste aanmelding).</Msg>}

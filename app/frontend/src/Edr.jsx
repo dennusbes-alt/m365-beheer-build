@@ -7,7 +7,7 @@ import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight,
   ShieldCheck, ShieldOff, Ticket, Unlock, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
@@ -60,12 +60,8 @@ export default function Edr() {
     return () => window.removeEventListener('jd-edr', z);
   }, []);
   const kop = (
-    <div className="rk-pills" style={{ margin: '0 0 12px' }}>
-      <button type="button" className={weergave === 'meldingen' ? 'on' : ''} onClick={() => setWeergave('meldingen')}><ShieldAlert size={13} />Meldingen</button>
-      <button type="button" className={weergave === 'analyse' ? 'on' : ''} onClick={() => setWeergave('analyse')}><BarChart3 size={13} />Analyse</button>
-      <button type="button" className={weergave === 'apparaten' ? 'on' : ''} onClick={() => setWeergave('apparaten')}><Laptop size={13} />Per klant en apparaat</button>
-      <button type="button" className={weergave === 'policies' ? 'on' : ''} onClick={() => setWeergave('policies')}><ShieldCheck size={13} />Policies en exclusions</button>
-    </div>);
+    <SubNav value={weergave} onChange={setWeergave} items={[['meldingen', 'Meldingen', ShieldAlert], ['analyse', 'Analyse', BarChart3],
+      ['apparaten', 'Per klant en apparaat', Laptop], ['policies', 'Policies en exclusions', ShieldCheck]]} />);
   if (weergave === 'policies') return <Policies kop={kop} />;
   if (weergave === 'analyse') return <EdrAnalyse kop={kop} naarMelding={(id) => { doorgeven.edrMelding = id; setWeergave('meldingen'); }} />;
   return weergave === 'apparaten'

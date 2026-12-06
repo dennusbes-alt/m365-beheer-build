@@ -4737,11 +4737,36 @@ def _di_verloop():
 _HDI.ophalen_org = _di_org
 _HDI.ophalen_verloop = _di_verloop
 _HDI.m365_feiten = lambda c, company_id, naam: {
-    'tenant': naam, 'tenantId': '00000000-0000-0000-0000-000000000001', 'created': '2019-04-02', 'users': 14,
-    'domains': [{'name': 'voorbeeld.nl', 'default': True, 'verified': True, 'auth': 'Managed'}, {'name': 'voorbeeld.onmicrosoft.com', 'default': False, 'verified': True, 'auth': 'Managed'}],
-    'licenses': [{'sku': 'SPB', 'used': 12, 'total': 14}, {'sku': 'EXCHANGESTANDARD', 'used': 2, 'total': 2}], 'securityDefaults': False,
-    'ca': [{'name': 'MFA voor iedereen', 'state': 'enabled'}, {'name': 'Oude authenticatie blokkeren', 'state': 'enabledForReportingButNotEnforced'}],
-    'globalAdmins': 2, 'intune': 11}
+    'tenant': naam, 'tenantId': '00000000-0000-0000-0000-000000000001', 'created': '2019-04-02', 'users': 14, 'country': 'NL', 'city': 'Utrecht',
+    'language': 'nl', 'techMails': ['it@voorbeeld.nl'], 'sync': False, 'lastSync': '',
+    'gdap': {'roles': ['Exchange Administrator', 'User Administrator', 'Intune Administrator'], 'end': (_date.today() + _td(days=300)).isoformat()},
+    'domains': [{'name': 'voorbeeld.nl', 'default': True, 'verified': True, 'auth': 'Managed', 'services': ['Email', 'OfficeCommunicationsOnline', 'Intune']},
+                {'name': 'voorbeeld.onmicrosoft.com', 'default': False, 'verified': True, 'auth': 'Managed', 'services': []}],
+    'licenses': [{'sku': 'SPB', 'used': 12, 'total': 14, 'status': 'Enabled'}, {'sku': 'EXCHANGESTANDARD', 'used': 2, 'total': 2, 'status': 'Enabled'}],
+    'securityDefaults': False,
+    'ca': [{'name': 'MFA voor iedereen', 'state': 'enabled', 'who': 'alle gebruikers (uitgezonderd: noodaccount)', 'apps': 'alle apps', 'action': 'MFA vereist',
+            'operator': '', 'conditions': ''},
+           {'name': 'Oude authenticatie blokkeren', 'state': 'enabledForReportingButNotEnforced', 'who': 'alle gebruikers', 'apps': 'alle apps',
+            'action': 'blokkeren', 'operator': '', 'conditions': 'client-apps: oude protocollen'}],
+    'globalAdmins': 2, 'intune': 11,
+    'userList': [{'name': f'Medewerker {i}', 'upn': f'medewerker{i}@voorbeeld.nl', 'title': 'Adviseur' if i % 2 else 'Office manager', 'department': 'Kantoor',
+                  'enabled': i != 14, 'licenses': ['Microsoft 365 Business Premium'], 'created': '2021-02-01', 'lastSignIn': '2026-12-01', 'synced': False}
+                 for i in range(1, 15)],
+    'guests': [{'name': 'Gast Leverancier', 'mail': 'gast@leverancier.example', 'created': '2025-06-01', 'lastSignIn': '2026-10-02'}],
+    'groups': [{'name': 'Kantoor', 'mail': 'kantoor@voorbeeld.nl', 'kind': 'Team', 'visibility': 'Private', 'created': '2021-03-01', 'description': 'Team van kantoor'},
+               {'name': 'Info', 'mail': 'info@voorbeeld.nl', 'kind': 'Distributielijst', 'visibility': '', 'created': '2020-01-01', 'description': ''}],
+    'roles': [{'role': 'Global Administrator', 'members': ['beheer@voorbeeld.nl', 'noodaccount@voorbeeld.nl']},
+              {'role': 'User Administrator', 'members': ['medewerker2@voorbeeld.nl']}],
+    'authMethods': [{'name': 'MicrosoftAuthenticator', 'state': 'enabled'}, {'name': 'Sms', 'state': 'disabled'}],
+    'secureScore': {'current': 48, 'max': 80},
+    'deviceList': [{'name': 'LT-012', 'user': 'medewerker1@voorbeeld.nl', 'os': 'Windows 11', 'model': 'Laptop 14', 'serial': 'SN-0012', 'compliance': 'compliant',
+                    'sync': '2026-12-05', 'encrypted': True, 'owner': 'company'}],
+    'profiles': ['Windows - BitLocker', 'Windows - Updates'], 'compliancePolicies': ['Windows - basis'], 'apps': ['Microsoft 365 Apps', 'Microsoft Edge'],
+    'shared': [{'name': 'Info', 'mail': 'info@voorbeeld.nl'}],
+    'sites': [{'title': 'Kantoor', 'url': 'https://voorbeeld.sharepoint.com/sites/kantoor', 'template': 'Teamsite', 'storageMb': 2048, 'owner': 'Kantoor',
+               'sharing': 1, 'modified': '2026-11-30'}],
+    'exchange': {'dkim': [{'domain': 'voorbeeld.nl', 'enabled': True}], 'rules': [{'name': 'Disclaimer', 'state': 'Enabled', 'priority': 0}],
+                 'inbound': [], 'outbound': [], 'forwarding': 'Off'}}
 _nep_ig_req_v112 = _HIG._req
 
 
@@ -4953,3 +4978,72 @@ def _hon_naar(did, ex=None, wie=''):
 
 _HON.naar_autotask = _hon_naar
 _HON.achtergrond = lambda staat: None
+
+
+# ---------------------------------------------------------------- v2.116.20 bestelproces, producten op projecten, ticketacties bij projecttaken (testmodus)
+from . import h_bestelproces as _HBP  # noqa: E402
+from . import h_taakticket as _HTT  # noqa: E402
+
+_V['ProjectCharges'] = [{'id': 9301, 'projectID': 61, 'name': 'HP USB-C Dock G5', 'description': 'Taak: Intune-inschrijving laptops', 'productID': 802, 'unitQuantity': 2,
+                         'unitPrice': 219.0, 'datePurchased': '2026-12-03T09:00:00Z', 'isBillableToCompany': True, 'isBilled': False}]
+_V_PL['ProjectCharges'] = _V_PL['TicketCharges']
+_at_req_v120 = _NEP_AT.req
+
+
+def _at_req_120(methode, pad, body=None):
+    import re as _re
+    m = _re.match(r'^/?Projects/(\d+)/Charges(?:/(\d+))?$', pad)
+    if m:
+        pad = 'ProjectCharges' + (f'/{m.group(2)}' if m.group(2) else '')
+    if pad.strip('/').startswith('ProjectCharges'):
+        delen = pad.strip('/').split('/')
+        time.sleep(0.15)
+        if methode == 'POST':
+            _V_ID[0] += 1
+            _V['ProjectCharges'].append({**body, 'id': _V_ID[0]})
+            return {'itemId': _V_ID[0]}
+        if methode == 'DELETE':
+            _V['ProjectCharges'] = [x for x in _V['ProjectCharges'] if str(x['id']) != delen[-1]]
+            return {}
+    return _at_req_v120(methode, pad, body)
+
+
+_NEP_AT.req = _at_req_120
+
+
+def _bp_project_info(at, pid, taak=None):
+    p = _PR[int(pid)]
+    t = next((x for x in _PR_TAKEN if x['id'] == int(taak)), None) if taak else None
+    return {'id': p['id'], 'name': p['name'], 'number': p['number'], 'companyId': p.get('companyId'), 'company': p['company'],
+            'taskId': t['id'] if t else None, 'taskTitle': t['title'] if t else ''}
+
+
+_HBP.project_info = _bp_project_info
+_TT_TICKETS: dict = {}
+
+
+def _pr_taak_ticket(c, b):
+    taak = int(b['taskId'])
+    p = _bp_project_info(None, b['projectId'], taak)
+    nieuw = taak not in _TT_TICKETS
+    if nieuw:
+        _TT_TICKETS[taak] = {'id': 9000 + taak, 'number': f'T20261206.{taak:04d}', 'title': f"{p['name']}: {p['taskTitle']}", 'status': 'In Progress',
+                             'company': p['company'], 'companyId': p['companyId'], 'contact': '', 'contactId': None, 'kind': 'service', 'type': 'Service Request'}
+        _HTT._KAART['ticket'][9000 + taak] = taak
+        c.L(f"(testmodus) Werkticket voor projecttaak {p['taskTitle']} aangemaakt.")
+    return {'ticket': {**_TT_TICKETS[taak], 'projectTask': {'projectId': p['id'], 'taskId': taak}}, 'created': nieuw}
+
+
+API['pr.taak.ticket'] = _pr_taak_ticket
+_HTT._KAART['t'] = time.time() + 10 ** 9   # testmodus: kaart niet uit GEDEELD lezen
+
+# bestellingen voor een project(taak) en uit een offerte om het bestelproces te laten zien
+_st_v120 = __import__('json').loads(_HBK.GEDEELD.lees_raw('voorraad', 0) or '{}')
+_st_v120.setdefault('orders', []).extend([
+    {'id': 'o8', 'at': '2026-12-03T10:00', 'by': 'Projectleider', 'brand': 'HP', 'name': 'EliteBook 840 G11 (16 GB, 512 GB)', 'qty': 4, 'note': 'Voor de oplevering',
+     'productId': 801, 'projectId': 61, 'projectName': 'Migratie naar Microsoft 365', 'taskId': 702, 'taskTitle': 'Intune-inschrijving laptops',
+     'company': 'Bakkerij De Korenaar B.V.', 'companyId': 101, 'source': 'project', 'status': 'besteld', 'orderedAt': '2026-12-03T11:00', 'orderedBy': 'Sales Medewerker',
+     'supplier': 'Voorbeeld Distributie', 'supplierRef': 'SO-449120', 'stage': 'bevestigd', 'expected': (_dt.now() + _td(days=3)).strftime('%Y-%m-%d')},
+    {'id': 'o9', 'at': '2026-12-05T15:30', 'by': 'Sales Medewerker', 'brand': '', 'name': 'Firewall voor kleine kantoren', 'qty': 1, 'note': 'Offerte OF-2026-041',
+     'productId': None, 'quoteNumber': 'OF-2026-041', 'quoteLine': 'P1', 'company': 'Advocatenkantoor De Wit', 'companyId': 102, 'source': 'offerte', 'status': 'open'}])
+_HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps(_st_v120))

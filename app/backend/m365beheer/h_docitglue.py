@@ -23,6 +23,7 @@ from datetime import date, datetime
 
 from .clients import ApiFout, achtergrond_fn
 from .context import API, Ctx, api
+from . import common as C
 from .h_backup import GEDEELD, _zet_auth
 
 log = logging.getLogger('m365beheer')
@@ -36,11 +37,13 @@ BASIS = [
     ('werkplekken', 'Werkplekken en servers', r'werkplek|server|apparat|inventari|hardware|laptop|computers?\b', 'werkplekken', 'Configuratie'),
     ('backup', 'Back-up en herstel', r'back-?up|herstel|dr[ -]?plan|disaster|recovery|continu', 'backup', 'Configuratie'),
     ('contacten', 'Contactpersonen en escalatie', r'contactperso|escalat|sleutelgebruiker|key.?user', 'contacten', 'Overig'),
-    ('netwerk', 'Netwerk (internet, firewall, wifi)', r'netwerk|network|firewall|vlan|wifi|wi-fi|switch|internet|isp\b|router', '', 'Netwerkdocumentatie'),
-    ('toegang', 'Beheeraccounts en toegang', r'beheer.?account|admin|toegang|access|break.?glass|noodaccount|gdap', '', 'Configuratie'),
-    ('procedures', 'Afspraken en procedures', r'procedure|afspra|werkwijze|onboarding|offboarding|in dienst|uit dienst|sla\b', '', 'Handleiding'),
+    ('netwerk', 'Netwerk (internet, firewall, wifi)', r'netwerk|network|firewall|vlan|wifi|wi-fi|switch|internet|isp\b|router', 'netwerk', 'Netwerkdocumentatie'),
+    ('toegang', 'Beheeraccounts en toegang', r'beheer.?account|admin|toegang|access|break.?glass|noodaccount|gdap', 'toegang', 'Configuratie'),
+    ('procedures', 'Afspraken en procedures', r'procedure|afspra|werkwijze|onboarding|offboarding|in dienst|uit dienst|sla\b', 'procedures', 'Handleiding'),
+    ('servicedesk', 'Servicedesk (tickets en bekende oplossingen)', r'servicedesk|service ?desk|ticketoverzicht', 'servicedesk', 'Handleiding'),
 ]
-AUTO = {'m365': 'Microsoft 365-omgeving', 'werkplekken': 'Werkplekken en servers', 'backup': 'Back-up en herstel', 'contacten': 'Contactpersonen'}
+AUTO = {'m365': 'Microsoft 365-omgeving', 'werkplekken': 'Werkplekken en servers', 'backup': 'Back-up en herstel', 'contacten': 'Contactpersonen',
+        'netwerk': 'Netwerk', 'toegang': 'Beheeraccounts en toegang', 'procedures': 'Afspraken en procedures', 'servicedesk': 'Servicedesk'}
 OUD_DAGEN = 365
 _WERKPLEK = re.compile(r'workstation|laptop|desktop|server|werkplek|computer|notebook|pc\b', re.I)
 
@@ -259,8 +262,11 @@ def doc_config_archiveer(c: Ctx, b: dict) -> dict:
 
 # ---------------------------------------------------------------- Automatische documenten uit de app
 def m365_feiten(c: Ctx, company_id, naam: str) -> dict:
-    """Microsoft 365-feiten van de klant (testmodus vervangt dit)."""
+    """Microsoft 365-feiten van de klant (testmodus vervangt dit). v2.116.20: volledig (gebruikers, gasten, groepen en Teams, gedeelde
+    postvakken, SharePoint, beheerrollen, voorwaardelijke toegang met inhoud, aanmeldmethoden, Secure Score, Intune, Exchange), elk
+    onderdeel los: wat niet lukt (rechten, licentie) staat als 'onbekend' in het document."""
     from .context import Ctx as _Ctx
+    from .clients import parallel
     from .h_automatisering import _klant_openen
     from .h_omgevingen import tenant_van
     k = tenant_van(c.staat, company_id, naam)
@@ -277,20 +283,145 @@ def m365_feiten(c: Ctx, company_id, naam: str) -> dict:
         except Exception as e:  # noqa: BLE001
             log.info('Automatisch document M365 (%s): %s', naam, str(e)[:120])
             return std
-    org = probeer(lambda: (cx.g.all('/organization?$select=displayName,id,createdDateTime,countryLetterCode') or [{}])[0], {})
-    doms = probeer(lambda: cx.g.all('/domains?$select=id,isDefault,isVerified,authenticationType'), [])
-    skus = probeer(lambda: cx.g.all('/subscribedSkus?$select=skuPartNumber,consumedUnits,prepaidUnits,capabilityStatus'), [])
-    sd = probeer(lambda: cx.g.get('/policies/identitySecurityDefaultsEnforcementPolicy').get('isEnabled'), None)
-    ca = probeer(lambda: cx.g.all('/identity/conditionalAccess/policies?$select=displayName,state'), None)
-    ga = probeer(lambda: len(cx.g.all("/directoryRoles(roleTemplateId='62e90394-69f5-4237-9190-012177145e10')/members?$select=id")), None)
-    users = probeer(lambda: len(cx.g.all('/users?$select=id&$filter=accountEnabled eq true and userType eq \'Member\'')), None)
-    dev = probeer(lambda: len(cx.g.all('/deviceManagement/managedDevices?$select=id')), None)
+
+    def gebruikers():
+        sel = 'id,displayName,userPrincipalName,mail,accountEnabled,assignedLicenses,jobTitle,department,createdDateTime,userType,onPremisesSyncEnabled'
+        try:
+            return cx.g.all(f'/users?$select={sel},signInActivity&$top=999')
+        except Exception:  # noqa: BLE001  (aanmeldgegevens vragen Entra ID P1)
+            return cx.g.all(f'/users?$select={sel}&$top=999')
+
+    def rollen():
+        uit = []
+        for r in cx.g.all('/directoryRoles?$select=id,displayName,roleTemplateId'):
+            leden = probeer(lambda r=r: cx.g.all(f"/directoryRoles/{r['id']}/members?$select=displayName,userPrincipalName"), [])
+            if leden:
+                uit.append({'role': r.get('displayName') or '', 'members': [m.get('userPrincipalName') or m.get('displayName') or '' for m in leden]})
+        return sorted(uit, key=lambda x: (x['role'] != 'Global Administrator', x['role']))
+
+    def exchange():
+        if not cx.exo_ok:
+            return None
+        x = cx.x
+        r = parallel({'regels': lambda: x.run('Get-TransportRule'), 'in': lambda: x.run('Get-InboundConnector'), 'uit': lambda: x.run('Get-OutboundConnector'),
+                      'dkim': lambda: x.run('Get-DkimSigningConfig'), 'fwd': lambda: x.run('Get-HostedOutboundSpamFilterPolicy')})
+        lijst = lambda v: v if isinstance(v, list) else []  # noqa: E731
+        return {'rules': [{'name': y.get('Name'), 'state': y.get('State'), 'priority': y.get('Priority')} for y in lijst(r['regels'])],
+                'inbound': [{'name': y.get('Name'), 'enabled': y.get('Enabled'), 'type': y.get('ConnectorType')} for y in lijst(r['in'])],
+                'outbound': [{'name': y.get('Name'), 'enabled': y.get('Enabled'), 'hosts': ', '.join(map(str, y.get('SmartHosts') or []))} for y in lijst(r['uit'])],
+                'dkim': [{'domain': y.get('Domain'), 'enabled': y.get('Enabled')} for y in lijst(r['dkim']) if y.get('Domain')],
+                'forwarding': next((str(y.get('AutoForwardingMode') or '') for y in lijst(r['fwd']) if y.get('IsDefault')), '')}
+
+    g = cx.g
+    stukken = parallel({
+        'org': lambda: probeer(lambda: (g.all('/organization?$select=displayName,id,createdDateTime,countryLetterCode,city,technicalNotificationMails,'
+                                               'onPremisesSyncEnabled,onPremisesLastSyncDateTime,preferredLanguage') or [{}])[0], {}),
+        'doms': lambda: probeer(lambda: g.all('/domains?$select=id,isDefault,isVerified,authenticationType,supportedServices'), []),
+        'skus': lambda: probeer(lambda: g.all('/subscribedSkus?$select=skuId,skuPartNumber,consumedUnits,prepaidUnits,capabilityStatus'), []),
+        'sd': lambda: probeer(lambda: g.get('/policies/identitySecurityDefaultsEnforcementPolicy').get('isEnabled'), None),
+        'ca': lambda: probeer(lambda: g.all('/identity/conditionalAccess/policies'), None),
+        'users': lambda: probeer(gebruikers, None),
+        'groups': lambda: probeer(lambda: g.all('/groups?$select=id,displayName,mail,groupTypes,mailEnabled,securityEnabled,resourceProvisioningOptions,'
+                                                'visibility,createdDateTime,description&$top=999'), None),
+        'roles': lambda: probeer(rollen, None),
+        'auth': lambda: probeer(lambda: g.get('/policies/authenticationMethodsPolicy').get('authenticationMethodConfigurations') or [], None),
+        'score': lambda: probeer(lambda: (g.get('/security/secureScores?$top=1').get('value') or [{}])[0], {}),
+        'devices': lambda: probeer(lambda: g.all('/deviceManagement/managedDevices?$select=deviceName,operatingSystem,osVersion,userPrincipalName,'
+                                                 'complianceState,lastSyncDateTime,model,manufacturer,serialNumber,isEncrypted,managedDeviceOwnerType'), None),
+        'profielen': lambda: probeer(lambda: [p.get('displayName') for p in g.all('/deviceManagement/deviceConfigurations?$select=displayName')]
+                                     + [p.get('name') for p in probeer(lambda: g.all('https://graph.microsoft.com/beta/deviceManagement/configurationPolicies?$select=name'), [])], None),
+        'naleving': lambda: probeer(lambda: [p.get('displayName') for p in g.all('/deviceManagement/deviceCompliancePolicies?$select=displayName')], None),
+        'apps': lambda: probeer(lambda: [p.get('displayName') for p in g.all("/deviceAppManagement/mobileApps?$select=displayName,isAssigned&$filter=isAssigned eq true")], None),
+        'shared': lambda: probeer(lambda: C.gedeeld_lijst(cx), None),
+        'sites': lambda: probeer(lambda: API['sp.sites'](cx, {}).get('sites'), None),
+        'exo': lambda: probeer(exchange, None),
+    })
+    org = stukken['org'] or {}
+    skus = stukken['skus'] or []
+    sku_naam = {s.get('skuId'): s.get('skuPartNumber') for s in skus}
+    alle = stukken['users']
+    leden = None if alle is None else [u for u in alle if u.get('userType') != 'Guest']
+    gasten = None if alle is None else [u for u in alle if u.get('userType') == 'Guest']
+    ca = stukken['ca']
+    ga = next((len(r['members']) for r in stukken['roles'] or [] if r['role'] in ('Global Administrator', 'Globale beheerder')), None)
     return {'tenant': org.get('displayName') or k.get('name') or naam, 'tenantId': k['id'], 'created': str(org.get('createdDateTime') or '')[:10],
-            'domains': [{'name': d['id'], 'default': d.get('isDefault'), 'verified': d.get('isVerified'), 'auth': d.get('authenticationType')} for d in doms],
-            'licenses': [{'sku': s.get('skuPartNumber'), 'used': s.get('consumedUnits'), 'total': (s.get('prepaidUnits') or {}).get('enabled')} for s in skus
-                         if (s.get('prepaidUnits') or {}).get('enabled')],
-            'securityDefaults': sd, 'ca': None if ca is None else [{'name': p.get('displayName'), 'state': p.get('state')} for p in ca],
-            'globalAdmins': ga, 'users': users, 'intune': dev}
+            'country': org.get('countryLetterCode') or '', 'city': org.get('city') or '', 'language': org.get('preferredLanguage') or '',
+            'techMails': org.get('technicalNotificationMails') or [], 'sync': org.get('onPremisesSyncEnabled'),
+            'lastSync': str(org.get('onPremisesLastSyncDateTime') or '')[:16].replace('T', ' '),
+            'gdap': {'roles': k.get('roles') or [], 'end': k.get('end') or ''},
+            'domains': [{'name': d['id'], 'default': d.get('isDefault'), 'verified': d.get('isVerified'), 'auth': d.get('authenticationType'),
+                         'services': d.get('supportedServices') or []} for d in stukken['doms'] or []],
+            'licenses': [{'sku': s.get('skuPartNumber'), 'used': s.get('consumedUnits'), 'total': (s.get('prepaidUnits') or {}).get('enabled'),
+                          'status': s.get('capabilityStatus')} for s in skus if (s.get('prepaidUnits') or {}).get('enabled')],
+            'securityDefaults': stukken['sd'], 'ca': None if ca is None else [_ca_vorm(p) for p in ca],
+            'globalAdmins': ga if ga is not None else probeer(lambda: len(g.all("/directoryRoles(roleTemplateId='62e90394-69f5-4237-9190-012177145e10')/members?$select=id")), None),
+            'users': None if leden is None else sum(1 for u in leden if u.get('accountEnabled')),
+            'userList': None if leden is None else [_gebruiker_vorm(u, sku_naam) for u in leden],
+            'guests': None if gasten is None else [{'name': u.get('displayName') or '', 'mail': u.get('mail') or u.get('userPrincipalName') or '',
+                                                    'created': str(u.get('createdDateTime') or '')[:10], 'enabled': u.get('accountEnabled'),
+                                                    'lastSignIn': str(((u.get('signInActivity') or {}).get('lastSignInDateTime')) or '')[:10]} for u in gasten],
+            'groups': None if stukken['groups'] is None else [_groep_vorm(x) for x in stukken['groups']],
+            'roles': stukken['roles'], 'authMethods': None if stukken['auth'] is None else [{'name': m.get('id'), 'state': m.get('state')} for m in stukken['auth']],
+            'secureScore': {'current': (stukken['score'] or {}).get('currentScore'), 'max': (stukken['score'] or {}).get('maxScore')},
+            'intune': None if stukken['devices'] is None else len(stukken['devices']),
+            'deviceList': None if stukken['devices'] is None else [{'name': d.get('deviceName') or '', 'os': f"{d.get('operatingSystem') or ''} {d.get('osVersion') or ''}".strip(),
+                                                                   'user': d.get('userPrincipalName') or '', 'compliance': d.get('complianceState') or '',
+                                                                   'sync': str(d.get('lastSyncDateTime') or '')[:10], 'model': f"{d.get('manufacturer') or ''} {d.get('model') or ''}".strip(),
+                                                                   'serial': d.get('serialNumber') or '', 'encrypted': d.get('isEncrypted'),
+                                                                   'owner': d.get('managedDeviceOwnerType') or ''} for d in stukken['devices']],
+            'profiles': stukken['profielen'], 'compliancePolicies': stukken['naleving'], 'apps': stukken['apps'],
+            'shared': stukken['shared'], 'sites': None if stukken['sites'] is None else [_site_vorm(s) for s in stukken['sites']],
+            'exchange': stukken['exo']}
+
+
+def _gebruiker_vorm(u: dict, sku_naam: dict) -> dict:
+    from .skus import sku_info
+    lic = [sku_info(str(sku_naam.get(x.get('skuId')) or ''), 1)['name'] for x in u.get('assignedLicenses') or [] if sku_naam.get(x.get('skuId'))]
+    return {'name': u.get('displayName') or '', 'upn': u.get('userPrincipalName') or '', 'title': u.get('jobTitle') or '', 'department': u.get('department') or '',
+            'enabled': bool(u.get('accountEnabled')), 'licenses': lic, 'created': str(u.get('createdDateTime') or '')[:10],
+            'lastSignIn': str(((u.get('signInActivity') or {}).get('lastSignInDateTime')) or '')[:10], 'synced': bool(u.get('onPremisesSyncEnabled'))}
+
+
+def _groep_vorm(x: dict) -> dict:
+    soort = ('Team' if 'Team' in (x.get('resourceProvisioningOptions') or []) else 'Microsoft 365-groep' if 'Unified' in (x.get('groupTypes') or [])
+             else 'Distributielijst' if x.get('mailEnabled') and not x.get('securityEnabled') else 'E-mailbeveiligingsgroep' if x.get('mailEnabled')
+             else 'Dynamische groep' if 'DynamicMembership' in (x.get('groupTypes') or []) else 'Beveiligingsgroep')
+    return {'name': x.get('displayName') or '', 'mail': x.get('mail') or '', 'kind': soort, 'visibility': x.get('visibility') or '',
+            'created': str(x.get('createdDateTime') or '')[:10], 'description': str(x.get('description') or '')[:160]}
+
+
+def _site_vorm(s: dict) -> dict:
+    return {'title': s.get('Title') or s.get('title') or '', 'url': s.get('Url') or s.get('url') or '', 'template': s.get('Template') or s.get('template') or '',
+            'storageMb': s.get('StorageUsage') or s.get('storageUsage') or s.get('storageMB'), 'owner': s.get('OwnerEmail') or s.get('Owner') or s.get('owner') or '',
+            'sharing': s.get('SharingCapability') if s.get('SharingCapability') is not None else s.get('sharing'),
+            'modified': str(s.get('LastContentModifiedDate') or s.get('modified') or '')[:10]}
+
+
+def _ca_vorm(p: dict) -> dict:
+    """Voorwaardelijke toegang in gewone taal: voor wie, welke apps, wat er gebeurt."""
+    cond = p.get('conditions') or {}
+    us, apps = cond.get('users') or {}, cond.get('applications') or {}
+    wie = ('alle gebruikers' if 'All' in (us.get('includeUsers') or []) else
+           ', '.join(filter(None, [f"{len(us.get('includeUsers') or [])} gebruiker(s)" if us.get('includeUsers') else '',
+                                   f"{len(us.get('includeGroups') or [])} groep(en)" if us.get('includeGroups') else '',
+                                   f"{len(us.get('includeRoles') or [])} beheerrol(len)" if us.get('includeRoles') else ''])) or 'niemand')
+    uit = sum(len(us.get(k) or []) for k in ('excludeUsers', 'excludeGroups', 'excludeRoles'))
+    wat = ('alle apps' if 'All' in (apps.get('includeApplications') or []) else 'Office 365' if 'Office365' in (apps.get('includeApplications') or [])
+           else 'beheerportals' if 'MicrosoftAdminPortals' in (apps.get('includeApplications') or []) else
+           f"{len(apps.get('includeApplications') or [])} app(s)" if apps.get('includeApplications') else 'gebruikersacties')
+    gc = p.get('grantControls') or {}
+    eisen = {'mfa': 'MFA', 'compliantDevice': 'apparaat voldoet (Intune)', 'domainJoinedDevice': 'hybride apparaat', 'block': 'blokkeren',
+             'approvedApplication': 'goedgekeurde app', 'compliantApplication': 'app-beveiliging', 'passwordChange': 'wachtwoord wijzigen'}
+    actie = ' / '.join(eisen.get(x, x) for x in gc.get('builtInControls') or []) or ('authenticatiesterkte' if gc.get('authenticationStrength') else '')
+    extra = []
+    if cond.get('locations'):
+        extra.append('locaties')
+    if (cond.get('platforms') or {}).get('includePlatforms'):
+        extra.append('platforms: ' + ', '.join((cond['platforms'].get('includePlatforms') or [])))
+    if cond.get('clientAppTypes') and cond['clientAppTypes'] != ['all']:
+        extra.append('clients: ' + ', '.join(cond['clientAppTypes']))
+    return {'name': p.get('displayName'), 'state': p.get('state'), 'who': wie + (f' (uitgezonderd: {uit})' if uit else ''), 'apps': wat,
+            'action': actie or '-', 'operator': gc.get('operator') or '', 'conditions': '; '.join(extra)}
 
 
 _STAAT = {'enabled': 'aan', 'disabled': 'uit', 'enabledForReportingButNotEnforced': 'alleen rapporteren'}
@@ -361,7 +492,7 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
     from . import h_dochtml as DH
     bed = _bedrijf(o['name'])
     if soort == 'm365':
-        return DH.m365(m365_feiten(c, bed['id'] if bed else None, o['name']), o['name'])
+        return DH.m365(_m365_vast(c, bed['id'] if bed else None, o['name']), o['name'])
     if soort == 'werkplekken':
         devs = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
         if not devs:
@@ -377,11 +508,127 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
     if soort == 'contacten':
         if not bed:
             raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')
-        lijst = API['at.contacten'](c, {'companyId': bed['id'], 'companyName': bed['name'], 'fresh': True}).get('contacts') or []
+        d = _detail(c, bed['id'])
+        lijst = [x for x in d.get('contacts') or [] if x.get('active')]
         if not lijst:
             raise ApiFout('Geen actieve contactpersonen in Autotask.')
-        return DH.contacten(lijst, o['name'])
+        return DH.contacten(lijst, o['name'], d.get('company'))
+    if soort == 'netwerk':
+        devs = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
+        doms = _domeinen(c, bed, o['name'])
+        configs = _org_gegevens(o['id']).get('configurations') or []
+        if not devs and not doms and not configs:
+            raise ApiFout('Geen netwerkgegevens (geen Datto-apparaten, domeinen of configuraties).')
+        return DH.netwerk(o['name'], devs, _dns_info(doms), configs)
+    if soort == 'toegang':
+        try:
+            f = _m365_vast(c, bed['id'] if bed else None, o['name'])
+        except ApiFout as e:
+            log.info('Toegang %s: Microsoft 365 niet: %s', o['name'], e)
+            f = None
+        ww = (_org_gegevens(o['id']).get('counts') or {}).get('passwords')
+        if f is None and ww is None:
+            raise ApiFout('Geen toegangsgegevens (geen Microsoft 365 en geen IT Glue-wachtwoorden).')
+        return DH.toegang(o['name'], f, ww)
+    if soort == 'procedures':
+        if not bed:
+            raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')
+        from .h_afvinklijst import NIEUW, UIT
+        k = _detail(c, bed['id']).get('contracts') or []
+        for x in k:
+            if x.get('active'):
+                try:
+                    x['services'] = API['bd.contract'](c, {'id': x['id']}).get('services') or []
+                except Exception as e:  # noqa: BLE001
+                    log.info('Contract %s: %s', x['id'], e)
+        return DH.procedures(o['name'], k, [t for _, t in NIEUW], [t for _, t in UIT])
+    if soort == 'servicedesk':
+        if not bed:
+            raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')
+        from . import h_itglue as IG
+        tickets = API['bd.tickets'](c, {'id': bed['id'], 'status': 'alle', 'dagen': 365}).get('tickets') or []
+        kennis = [x for x in IG._INDEX.get('docs') or [] if str(x.get('orgId')) == str(o['id'])
+                  and re.search(r'werkinstructie|procedure|kennis|how.?to|handleiding|kb\b|faq|runbook|document', str(x.get('type') or ''), re.I)
+                  and not str(x.get('title') or '').startswith(tuple(AUTO.values()))]
+        if not tickets and not kennis:
+            raise ApiFout('Geen tickets of werkinstructies voor deze klant.')
+        return DH.servicedesk(o['name'], tickets, kennis)
     raise ApiFout('Onbekende soort.')
+
+
+def _detail(c: Ctx, cid) -> dict:
+    k = ('detail', cid)
+    item = _CACHE.get(k)
+    if item and time.time() - item[0] < 300:
+        return item[1]
+    d = API['bd.detail'](c, {'id': cid})
+    _CACHE[k] = (time.time(), d)
+    return d
+
+
+def _org_gegevens(org_id) -> dict:
+    k = ('orgdata', org_id)
+    item = _CACHE.get(k)
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    try:
+        d = ophalen_org(org_id)
+    except Exception as e:  # noqa: BLE001
+        log.info('IT Glue-organisatie %s: %s', org_id, e)
+        d = {}
+    _CACHE[k] = (time.time(), d)
+    return d
+
+
+def _m365_vast(c: Ctx, cid, naam: str) -> dict:
+    """m365_feiten 10 min onthouden (Microsoft 365-omgeving en Beheeraccounts gebruiken dezelfde feiten)."""
+    k = ('m365', naam.lower())
+    item = _CACHE.get(k)
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    f = m365_feiten(c, cid, naam)
+    _CACHE[k] = (time.time(), f)
+    return f
+
+
+_ALGEMEEN = re.compile(r'^(gmail|googlemail|hotmail|outlook|live|msn|icloud|me|yahoo|ziggo|kpnmail|kpnplanet|planet|home|xs4all|hetnet|chello|casema|onsbrabantnet)\.', re.I)
+
+
+def _domeinen(c: Ctx, bed: dict | None, naam: str) -> list[str]:
+    """Domeinen van de klant: Microsoft 365 (als bekend), anders e-maildomeinen van de contactpersonen en de website."""
+    uit: list[str] = []
+    try:
+        f = _CACHE.get(('m365', naam.lower()))
+        if f:
+            uit = [d['name'] for d in f[1].get('domains') or [] if d.get('verified') and not str(d['name']).endswith('.onmicrosoft.com')]
+    except Exception:  # noqa: BLE001
+        uit = []
+    if not uit and bed:
+        try:
+            d = _detail(c, bed['id'])
+            for x in d.get('contacts') or []:
+                m = str(x.get('emailAddress') or '').split('@')[-1].lower().strip()
+                if '.' in m and not _ALGEMEEN.match(m) and m not in uit:
+                    uit.append(m)
+            w = re.sub(r'^https?://|^www\.|/.*$', '', str((d.get('company') or {}).get('webAddress') or '').strip().lower())
+            if '.' in w and w not in uit:
+                uit.append(w)
+        except Exception as e:  # noqa: BLE001
+            log.info('Domeinen %s: %s', naam, e)
+    return uit[:10]
+
+
+def _dns_info(doms: list[str]) -> list[dict]:
+    from .clients import parallel
+    from .h_domeinen import _dns
+
+    def een(d):
+        r = parallel({'ns': lambda: _dns(d, 'NS'), 'mx': lambda: _dns(d, 'MX'), 'txt': lambda: _dns(d, 'TXT'),
+                      'dmarc': lambda: _dns(f'_dmarc.{d}', 'TXT'), 'ad': lambda: _dns(f'autodiscover.{d}', 'CNAME')})
+        lijst = lambda k: r[k] if isinstance(r.get(k), list) else []  # noqa: E731
+        return {'domain': d, 'ns': lijst('ns'), 'mx': lijst('mx'), 'spf': next((x for x in lijst('txt') if x.lower().startswith('v=spf1')), ''),
+                'dmarc': next((x for x in lijst('dmarc') if x.lower().startswith('v=dmarc1')), ''), 'autodiscover': ', '.join(lijst('ad'))}
+    return [een(d) for d in doms]
 
 
 def maak_auto(c: Ctx, o: dict, soort: str) -> dict:

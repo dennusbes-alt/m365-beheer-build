@@ -9,7 +9,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
-import { Levering, PakbonKaart, STAND } from './Pakbonnen.jsx';
+import { Bestelproces } from './Bestelproces.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -27,8 +27,6 @@ export default function Voorraad() {
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
   const t = d.totals || {};
-  const open = d.orders.filter((o) => o.status !== 'binnen');
-  const binnen = d.orders.filter((o) => o.status === 'binnen').slice(-8).reverse();
   const marge = (p) => (Number(p.price) && Number(p.cost) != null ? (Number(p.price) - Number(p.cost)) / Number(p.price) : -1);
   const SORT = {
     merk: (a, b) => String(a.brand || '').localeCompare(String(b.brand || ''), 'nl') || String(a.name).localeCompare(String(b.name), 'nl'),
@@ -84,7 +82,7 @@ export default function Voorraad() {
     const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} />, { wide: true });
     if (!r) return;
     const x = await act('vr.binnen', { id: o.id, ...r }, { msg: 'Op voorraad zetten...' });
-    if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
+    if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
   };
   const bulkNieuw = async () => {
     const r = await openModal((close) => <BulkNieuw close={close} />, { wide: true });
@@ -126,43 +124,7 @@ export default function Voorraad() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
 
-      <PakbonKaart onChange={() => laad(true)} />
-
-      {(
-        <div className="mg-kaart vr-bestel">
-          <div className="headrow" style={{ marginBottom: 8 }}><b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><ShoppingCart size={16} /> Bestellijst: te bestellen en onderweg ({open.length})</b>
-            {d.canEdit && <AllesVink ids={open.filter((o) => o.status === 'open').map((o) => o.id)} value={sel} onChange={setSel} label="Alles selecteren" />}</div>
-          {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={Truck} onClick={() => besteld(sel)}>Besteld</Btn></div>}
-          {!open.length && <div className="hint" style={{ margin: 0 }}>Niets te bestellen. Collega's zetten hier wat er besteld moet worden (bij een ticket via Product &gt; Laten bestellen, of met Iets laten bestellen hierboven); sales bestelt het en zet het op Besteld; wie het ontvangt meldt het als Binnen.</div>}
-          {open.map((o) => (
-            <div key={o.id} className="sdq-rij" style={{ alignItems: 'center' }}>
-              {d.canEdit && o.status === 'open' ? <input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} /> : <span style={{ width: 13 }} />}
-              <div className="sdq-hoofd" style={{ cursor: 'default' }}>
-                <div className="sdq-titel"><b>{o.qty}x {naam(o)}</b> {o.status === 'besteld' ? (o.stage && o.stage !== 'besteld' ? <Chip k={STAND[o.stage]?.[1] || 'g'} title={`Besteld${o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}${o.stageAt ? `; bijgewerkt ${dt(o.stageAt)}` : ''}`}>{STAND[o.stage]?.[0] || o.stage}</Chip> : <Chip k="g">besteld{o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}</Chip>) : <Chip k="o">nog bestellen</Chip>}
-                  {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij bestellen of binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
-                  {o.poNumber && <Chip k="b" title="Inkooporder in Autotask">inkooporder {o.poNumber}</Chip>}
-                  {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}
-                  {o.status === 'besteld' && <Levering d={o.delivery} kort />}
-                  {o.status === 'besteld' && o.partOf && !o.delivery && <Chip k="o" title="Deellevering: dit deel van de bestelling moet nog komen">nog te leveren</Chip>}
-                  {o.status === 'besteld' && o.expected && !(o.delivery && o.delivery.date) && <Chip k="mu" title="Verwachte leverdatum volgens de leverancier">verwacht {dt(o.expected)}</Chip>}
-                  {o.kenmerk && <Chip k="mu" title="Kenmerk van Justdata op de bestelling bij de leverancier">kenmerk {o.kenmerk}</Chip>}</div>
-                <div className="sdq-meta">
-                  <span>gevraagd door {o.by || 'onbekend'} op {dt(o.at)}</span>
-                  {o.ticketNumber && <span>voor ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</span>}
-                  {o.orderedBy && <span>besteld door {o.orderedBy}{o.supplier ? ` bij ${o.supplier}` : ''}{o.supplierRef ? ` (order ${o.supplierRef})` : ''}</span>}
-                  {o.note && <span>{o.note}</span>}
-                  {o.status === 'besteld' && o.delivery?.important && <span style={{ color: 'var(--or)' }}>{o.delivery.important}</span>}
-                </div>
-              </div>
-              <div className="btns" style={{ margin: 0 }}>
-                {d.canEdit && o.status === 'open' && <Btn s v="p" icon={Truck} onClick={() => besteld([o.id])}>Besteld</Btn>}
-                {d.canEdit && o.status === 'besteld' && <Btn s icon={Undo2} onClick={() => besteld([o.id], true)} title="Terug naar te bestellen" />}
-                {o.status === 'open' && <Btn s icon={Mail} onClick={async () => { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail ingelicht.', 'g'); }} title="Sales (opnieuw) per e-mail inlichten" />}
-                <Btn s v={o.stage === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={() => ontvangen(o)} title={o.stage === 'bezorgd' ? 'Bezorgd volgens de vervoerder: controleer of het er echt is en meld het binnen (op voorraad en zo nodig op het ticket)' : 'Binnengekomen (bijv. met de post): op voorraad en zo nodig op het ticket'}>Binnen</Btn>
-                <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Van de bestellijst halen" />
-              </div>
-            </div>))}
-        </div>)}
+      <Bestelproces d={d} laad={laad} acties={{ besteld, ontvangen, weg: bestellingWeg }} />
 
       <div className="mg-kaart vr-producten">
         <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
@@ -212,11 +174,6 @@ export default function Voorraad() {
         {!lijst.length && <div className="hint" style={{ padding: 10 }}>{d.products.length ? 'Geen producten in deze selectie.' : 'Nog geen producten. Voeg ze toe met Nieuw product.'}</div>}
       </div>
 
-      {binnen.length > 0 && (
-        <div className="mg-kaart">
-          <b style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}><PackageCheck size={16} /> Laatst binnengekomen</b>
-          {binnen.map((o) => <div key={o.id} className="hint" style={{ margin: '2px 0' }}>{dt(o.receivedAt)} · {o.qty}x {naam(o)}{o.receivedBy ? ` · binnen gemeld door ${o.receivedBy}` : ''}{o.ticketNumber ? ` · ticket ${o.ticketNumber}` : ''}</div>)}
-        </div>)}
     </div>);
 }
 
@@ -285,7 +242,7 @@ function BinnenVenster({ o, producten, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />Binnengekomen</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : ' · gaat op voorraad'}</div>
+      <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : o.projectId ? <> · gaat direct op project <b>{o.projectName}</b>{o.taskTitle ? ` (taak ${o.taskTitle})` : ''}</> : ' · gaat op voorraad'}</div>
       <label className="f">Aantal binnen</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} />
       {!bestaand && <>
         <label className="f">Product</label>

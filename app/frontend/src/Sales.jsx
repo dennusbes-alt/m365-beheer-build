@@ -4,7 +4,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
@@ -26,12 +26,9 @@ export default function Sales(props) {
   const kies = (k) => { setDeel(k); try { localStorage.setItem('sa.deel', k); } catch { /* geen opslag */ } };
   return (
     <>
-      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button type="button" className={`btn s${deel === 'kansen' ? ' p' : ''}`} onClick={() => kies('kansen')} title="Pipeline, definitief maken, contract en project"><TrendingUp size={14} /> Verkoopkansen</button>
-        <button type="button" className={`btn s${deel === 'docs' ? ' p' : ''}`} onClick={() => kies('docs')} title="NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden">
-          <FileText size={14} /> Contractdocumenten{wacht ? <Chip k="b" style={{ marginLeft: 6 }}>{wacht} wacht op handtekening</Chip> : null}</button>
-        <span className="hint" style={{ margin: '0 0 0 6px' }}>{deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'}</span>
-      </div>
+      <SubNav los value={deel} onChange={kies} items={[['kansen', 'Verkoopkansen', TrendingUp, 0, 'Pipeline, definitief maken, contract en project'],
+        ['docs', 'Contractdocumenten', FileText, wacht ? `${wacht} wacht op handtekening` : 0, 'NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden']]}
+        extra={deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
       {deel === 'docs'
         ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
         : <Verkoopkansen {...props} naarDocs={() => kies('docs')} />}

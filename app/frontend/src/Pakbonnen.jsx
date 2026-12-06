@@ -53,7 +53,7 @@ export const STAND = {
 };
 
 /** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
-export function PakbonKaart({ onChange }) {
+export function PakbonKaart({ onChange, ingebed }) {
   const [d, setD] = useState(null);
   const [alles, setAlles] = useState(false);
   const bestand = useRef(null);
@@ -122,9 +122,9 @@ export function PakbonKaart({ onChange }) {
     </div>);
 
   return (
-    <div className="mg-kaart vr-pakbon">
+    <div className={ingebed ? `bp-inbox ${controle.length ? 'let' : ''}` : 'mg-kaart vr-pakbon'}>
       <div className="headrow" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Inbox size={16} /> Pakbonnen, facturen en verzending {controle.length > 0 && <Chip k="o">{controle.length} te controleren</Chip>}</b>
+        <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Inbox size={16} /> {ingebed ? 'Binnengekomen pakbonnen, facturen en verzendmails' : 'Pakbonnen, facturen en verzending'} {controle.length > 0 && <Chip k="o">{controle.length} te controleren</Chip>}</b>
         <div className="btns" style={{ margin: 0 }}>
           <input ref={bestand} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }} onChange={upload} />
           <Btn s icon={Upload} onClick={() => bestand.current?.click()} title="PDF of foto van een pakbon of factuur inlezen">Pakbon/factuur inlezen</Btn>
@@ -144,7 +144,7 @@ export function PakbonKaart({ onChange }) {
     </div>);
 }
 
-function ControleVenster({ id, kan, close }) {
+export function ControleVenster({ id, kan, close }) {
   const [d, setD] = useState(null);
   const [regels, setRegels] = useState([]);
   const [lev, setLev] = useState('');

@@ -146,6 +146,7 @@ function DefinitiefOfferte({ o, s, close }) {
         <div className="list">{(uit.contract.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b>
           <div className="hint" style={{ margin: 0 }}>{x.kind === 'full' ? 'Full Service (Recurring Service), standaardcontract' : x.kind === 'tm' ? 'Time & Materials (uurtje factuurtje)' : 'Losse diensten (Recurring Service)'}</div></span></div>)}</div>
         <div className="hint">Het nieuwe contract staat op Ready to Invoice: Facturatie &gt; Abonnementswijzigingen om in Exact te verwerken.{uit.won ? ' De kans staat op gewonnen.' : ''}</div>
+        {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) uit de offerte staan op de bestellijst in Voorraad, gekoppeld aan deze offerte en klant. Pakbonnen, verzendmails en binnenkomst komen daar vanzelf bij; koppel ze in Voorraad aan het project of de projecttaak (bijv. de oplevering).</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
         <div className="hint"><b>Volgende stap:</b> contractdocumenten (NDA, verwerkersovereenkomst, SLA) laten tekenen en het project maken.</div>
         <div className="foot"><button className="btn p" onClick={() => close(uit)}>Klaar</button></div>

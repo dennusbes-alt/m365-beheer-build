@@ -6,7 +6,7 @@ import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
 import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Kpi } from './Rijk.jsx';
 
@@ -29,10 +29,8 @@ export default function Facturatie() {
   const kies = (k) => { setDeel(k); try { localStorage.setItem('fa.deel', k); } catch { /* geen opslag */ } };
   return (
     <>
-      <div className="seg" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        <button type="button" className={`btn s${deel === 'uren' ? ' p' : ''}`} onClick={() => kies('uren')}><Receipt size={14} /> Uurtje factuurtje en vaste prijs</button>
-        <button type="button" className={`btn s${deel === 'mw' ? ' p' : ''}`} onClick={() => kies('mw')} title="Licentie-, telefonie-, pakket- en abonnementswijzigingen die nog in Exact moeten (Ready to Invoice)"><ArrowLeftRight size={14} /> Abonnementswijzigingen (Exact)</button>
-      </div>
+      <SubNav los value={deel} onChange={kies} items={[['uren', 'Uurtje factuurtje en vaste prijs', Receipt],
+        ['mw', 'Abonnementswijzigingen (Exact)', ArrowLeftRight, 0, 'Licentie-, telefonie-, pakket- en abonnementswijzigingen die nog in Exact moeten (Ready to Invoice)']]} />
       {deel === 'mw' ? <div className="mg klanten breed"><div className="mg-hero" style={{ marginTop: 0 }}><div className="mg-top"><div><h2>Abonnementswijzigingen</h2>
         <div className="mg-sub">Wat er op contracten bij of af ging (licenties, telefonie, pakketten, abonnementen) en nieuwe contracten uit Sales, die nog in Exact moeten · afvinken als verwerkt; tickets gaan dan van Ready to Invoice naar Complete</div></div></div></div>
         <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense></div> : <FacturatieUren />}

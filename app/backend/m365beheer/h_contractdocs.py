@@ -237,7 +237,7 @@ def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
             continue
         code = str(r.get('code') or '')[:1].upper()
         if code == 'P':   # v2.109: hardware gaat niet op het contract (levering via Voorraad / vaste prijs-ticket)
-            let_op.append(f'{naam}: hardware/product niet op het contract; bestel en lever via Voorraad of een vaste prijs-ticket')
+            let_op.append(f'#P {naam}')   # v2.116.20: gaat bij definitief maken vanzelf op de bestellijst in Voorraad (uit_offerte)
             continue
         if code == 'L' and r.get('periode') == 'eenmalig':   # arbeid: op nacalculatie via tijdregels, niet als setup
             let_op.append(f'{naam}: arbeid wordt gefactureerd op de geboekte uren (tarief Level 1 / Level 2), niet via het contract')
@@ -294,7 +294,14 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
     uit = P.maak_contracten(c, at, cid, str(data.get('naam') or ''), calc, cfg, 'offerte', {
         'start': b.get('start') or data.get('ingangsdatum'), 'months': b.get('months') or o.get('looptijdMaanden') or 12,
         'default': b.get('default', True), 'name': ''}, herkomst=f"Volgens offerte {nummer} (akkoord klant).".replace('  ', ' '))
-    fouten = list(uit.get('errors') or []) + let_op
+    fouten = list(uit.get('errors') or []) + [x for x in let_op if not x.startswith('#P ')]
+    besteld = {'ordered': 0, 'already': 0}
+    if any(x.startswith('#P ') for x in let_op):   # hardware van de offerte: op de bestellijst, gekoppeld aan offerte, klant en kans
+        from .h_bestelproces import uit_offerte
+        try:
+            besteld = uit_offerte(c, cid, str(data.get('naam') or ''), nummer, b.get('opportunityId'), o.get('regels') or [])
+        except Exception as e:  # noqa: BLE001
+            fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
     o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': soort,
                      'contracts': [{'id': x['id'], 'name': x['name'], 'kind': x.get('kind')} for x in uit.get('contracts') or []],
@@ -314,7 +321,7 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
             fouten.append(f'kans op gewonnen: {str(e)[:140]}')
             gewonnen = False
     c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
-    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen}
+    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
 
 
 @api('sa.docs.offerte.regels')

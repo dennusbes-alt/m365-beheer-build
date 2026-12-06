@@ -146,7 +146,7 @@ export function Dossier({ org, onLees, onNieuw, onBulk, Lezer, onNieuwInMap }) {
           <div className="hint" style={{ margin: 0 }}>Dekking van de basisdocumentatie, actualiteit en de vergelijking met Datto RMM en Autotask{d.company ? ` (bedrijf ${d.company.name})` : ' (geen Autotask-bedrijf met deze naam)'}. Stand {d.at}.</div>
         </div>
         <div className="btns" style={{ margin: 0 }}>
-          <Btn s v="p" icon={Wand2} onClick={() => auto(autoKinds)} title="Microsoft 365-omgeving, werkplekken en servers, back-up en contactpersonen opbouwen uit de app">Automatische documenten {d.autoDocs.length ? 'bijwerken' : 'maken'}</Btn>
+          <Btn s v="p" icon={Wand2} onClick={() => auto(autoKinds)} title="Alle mappen volledig uitschrijven uit de app: Microsoft 365, werkplekken en servers, back-up, contactpersonen, netwerk, beheeraccounts, afspraken en servicedesk">Automatische documenten {d.autoDocs.length ? 'bijwerken' : 'maken'}</Btn>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); setVers((x) => x + 1); }}>Vernieuwen</Btn></div>
       </div>
       <Verkenner org={org} Lezer={Lezer} vers={vers} onNieuwInMap={onNieuwInMap} onBulk={onBulk} />
@@ -304,7 +304,7 @@ export function AutoAlle() {
   if (!s || !s.orgs) return null;
   return (
     <div className="dt-auto"><Gauge size={15} /> Automatische documenten uit de app bij {s.orgs} klant(en) · elke dag automatisch bij alle klanten{s.bezig ? ` · nu bezig: klant ${s.klaar} van ${s.totaal}...` : s.eind ? ` · bijgewerkt om ${s.eind}${s.gemaakt != null ? ` (${s.gemaakt} documenten${s.overgeslagen ? `, ${s.overgeslagen} overgeslagen zonder gegevens` : ''})` : ''}${s.fouten.length ? `, ${s.fouten.length} niet gelukt` : ''}` : ''}
-      {!s.bezig && <Btn s icon={Wand2} title="Bij elke klant in IT Glue de documenten Microsoft 365, werkplekken, back-up en contactpersonen opbouwen uit de app (op de achtergrond)" onClick={async () => { const r = await act('doc.auto.alle', { alle: true }, { msg: 'Starten...' }); if (r) setS({ ...s, ...r }); }}>Nu bij alle klanten bijwerken</Btn>}
+      {!s.bezig && <Btn s icon={Wand2} title="Bij elke klant in IT Glue per map het volledige document opbouwen uit de app (Microsoft 365, werkplekken, back-up, contactpersonen, netwerk, beheeraccounts, afspraken, servicedesk) (op de achtergrond)" onClick={async () => { const r = await act('doc.auto.alle', { alle: true }, { msg: 'Starten...' }); if (r) setS({ ...s, ...r }); }}>Nu bij alle klanten bijwerken</Btn>}
       {s.fouten?.length > 0 && !s.bezig && <span className="hint" style={{ margin: 0 }} title={s.fouten.join('\n')}>(fouten: wijs aan)</span>}
     </div>);
 }

@@ -92,31 +92,157 @@ def m365(f: dict, klant: str) -> str:
     ga = f.get('globalAdmins')
     mfa = ('Security Defaults (MFA voor iedereen)' if f.get('securityDefaults') else
            f'Voorwaardelijke toegang ({ca_aan} actieve regel(s))' if ca_aan else 'Niet afgedwongen' if ca is not None or f.get('securityDefaults') is False else 'Onbekend')
-    h = kopblok(f"Microsoft 365-omgeving - {klant}", 'Microsoft 365 (Graph, via GDAP)',
-                'Overzicht van de Microsoft 365-tenant: domeinen, licenties en beveiliging.')
+    gebruikers = f.get('userList')
+    gasten = f.get('guests')
+    groepen = f.get('groups')
+    sc = f.get('secureScore') or {}
+    h = kopblok(f"Microsoft 365-omgeving - {klant}", 'Microsoft 365 (Graph en Exchange Online, via GDAP)',
+                'Volledige beschrijving van de Microsoft 365-tenant: tenantgegevens, domeinen, licenties, gebruikers, gasten, gedeelde postvakken, '
+                'groepen en Teams, SharePoint, beveiliging, apparaatbeheer (Intune) en Exchange Online.')
+    h += inhoud(['Tenant', 'Domeinen', 'Licenties', 'Gebruikers', 'Gastgebruikers', 'Gedeelde postvakken', 'Groepen en Teams', 'SharePoint-sites',
+                 'Beveiliging', 'Apparaatbeheer (Intune)', 'Exchange Online', 'Beheer en wijzigingen'])
     h += tegels([('actieve gebruikers', f.get('users') if f.get('users') is not None else '?', ''), ('betaalde licenties', betaald, ''),
-                 ('domeinen', len(f.get('domains') or []), ''), ('apparaten in Intune', f.get('intune') if f.get('intune') is not None else '?', ''),
-                 ('Global Administrators', ga if ga is not None else '?', _ROOD if (ga or 0) > 4 else _ORANJE if ga == 1 else '')])
+                 ('gasten', len(gasten) if gasten is not None else '?', ''), ('Teams en groepen', len(groepen) if groepen is not None else '?', ''),
+                 ('apparaten in Intune', f.get('intune') if f.get('intune') is not None else '?', ''),
+                 ('Global Administrators', ga if ga is not None else '?', _ROOD if (ga or 0) > 4 else _ORANJE if ga == 1 else ''),
+                 ('Secure Score', f"{round(sc['current'])} / {round(sc['max'])}" if sc.get('current') is not None and sc.get('max') else '?', '')])
     h += kop('Tenant')
+    gd = f.get('gdap') or {}
     h += gegevens([('Naam', f.get('tenant')), ('Tenant-ID', f.get('tenantId')), ('Aangemaakt', f.get('created')),
+                   ('Land / plaats', ' / '.join(x for x in (f.get('country'), f.get('city')) if x)), ('Taal', f.get('language')),
                    ('Standaarddomein', next((d['name'] for d in f.get('domains') or [] if d.get('default')), '')),
-                   ('Beheerd door', 'Justdata via GDAP (Granular Delegated Admin Privileges)')])
+                   ('Technische meldingen naar', ', '.join(f.get('techMails') or [])),
+                   ('Synchronisatie met lokale AD', None if f.get('sync') is None else (f"aan (Entra Connect), laatste synchronisatie {f.get('lastSync') or 'onbekend'}"
+                                                                                        if f.get('sync') else 'uit (alleen cloudaccounts)')),
+                   ('Beheerd door', 'Justdata via GDAP (Granular Delegated Admin Privileges)'),
+                   ('GDAP-rollen van Justdata', ', '.join(gd.get('roles') or []) if isinstance(gd.get('roles'), list) else ''),
+                   ('GDAP-relatie loopt tot', gd.get('end'))])
     h += kop('Domeinen')
-    h += tabel(['Domein', 'Standaard', 'Geverifieerd', 'Type'],
+    h += tabel(['Domein', 'Standaard', 'Geverifieerd', 'Type', 'Gebruikt voor'],
                [[d['name'], 'ja' if d.get('default') else '', status('ja', 'g') if d.get('verified') else status('nee', 'r'),
-                 'federatief' if str(d.get('auth') or '').lower() == 'federated' else 'beheerd'] for d in sorted(f.get('domains') or [], key=lambda d: (not d.get('default'), d['name']))])
+                 'federatief' if str(d.get('auth') or '').lower() == 'federated' else 'beheerd', ', '.join(_DIENST.get(s, s) for s in d.get('services') or [])]
+                for d in sorted(f.get('domains') or [], key=lambda d: (not d.get('default'), d['name']))])
     h += kop('Licenties')
     h += tabel(['Licentie', 'In gebruik', 'Totaal', 'Vrij', 'Wat zit erin'], lic, 'Geen betaalde licenties gevonden.')
+    h += kop('Gebruikers')
+    if gebruikers is None:
+        h += noot('Gebruikers konden niet worden opgehaald.')
+    else:
+        aan = [u for u in gebruikers if u['enabled']]
+        uit = [u for u in gebruikers if not u['enabled']]
+        h += noot(f"{len(aan)} actieve en {len(uit)} uitgeschakelde accounts. Laatste aanmelding alleen met Entra ID P1 (anders leeg)."
+                  + (' Accounts gesynchroniseerd uit de lokale AD zijn gemarkeerd.' if any(u['synced'] for u in gebruikers) else ''))
+        h += tabel(['Naam', 'Gebruikersnaam', 'Functie / afdeling', 'Licenties', 'Laatst aangemeld', 'Aangemaakt'],
+                   [[u['name'] + (' (AD)' if u['synced'] else ''), u['upn'], ' / '.join(x for x in (u['title'], u['department']) if x),
+                     ', '.join(u['licenses']) or status('geen licentie', ''), u['lastSignIn'], u['created']] for u in sorted(aan, key=lambda u: u['name'].lower())],
+                   'Geen actieve gebruikers.')
+        if uit:
+            h += '<h3>Uitgeschakelde accounts</h3>'
+            h += tabel(['Naam', 'Gebruikersnaam', 'Licenties', 'Laatst aangemeld'],
+                       [[u['name'], u['upn'], ', '.join(u['licenses']) or '', u['lastSignIn']] for u in sorted(uit, key=lambda u: u['name'].lower())])
+            if any(u['licenses'] for u in uit):
+                h += noot('Let op: uitgeschakelde accounts met een licentie kosten geld; zet ze om naar een gedeeld postvak of haal de licentie weg.')
+    h += kop('Gastgebruikers')
+    if gasten is None:
+        h += noot('Gastgebruikers konden niet worden opgehaald.')
+    else:
+        h += tabel(['Naam', 'E-mailadres', 'Uitgenodigd', 'Laatst aangemeld'],
+                   [[x['name'], x['mail'], x['created'], x['lastSignIn'] or ''] for x in sorted(gasten, key=lambda x: x['name'].lower())], 'Geen gastgebruikers.')
+    h += kop('Gedeelde postvakken')
+    sh = f.get('shared')
+    h += noot('Gedeelde postvakken konden niet worden opgehaald (Exchange Online).') if sh is None else tabel(
+        ['Naam', 'E-mailadres'], [[x.get('name') or '', x.get('mail') or ''] for x in sh], 'Geen gedeelde postvakken.')
+    h += kop('Groepen en Teams')
+    if groepen is None:
+        h += noot('Groepen konden niet worden opgehaald.')
+    else:
+        per: dict = {}
+        for x in groepen:
+            per.setdefault(x['kind'], []).append(x)
+        h += tegels([(k, len(v), '') for k, v in sorted(per.items())] or [('groepen', 0, '')])
+        for soort in ('Team', 'Microsoft 365-groep', 'Distributielijst', 'E-mailbeveiligingsgroep', 'Beveiligingsgroep', 'Dynamische groep'):
+            if per.get(soort):
+                h += f'<h3>{e(soort)}</h3>'
+                h += tabel(['Naam', 'E-mailadres', 'Zichtbaarheid', 'Omschrijving'],
+                           [[x['name'], x['mail'], {'Private': 'privé', 'Public': 'openbaar'}.get(x['visibility'], x['visibility']), x['description']]
+                            for x in sorted(per[soort], key=lambda x: x['name'].lower())])
+    h += kop('SharePoint-sites')
+    sites = f.get('sites')
+    h += noot('SharePoint-sites konden niet worden opgehaald (rol SharePoint Administrator nodig).') if sites is None else tabel(
+        ['Site', 'Adres', 'Opslag', 'Extern delen', 'Laatst gewijzigd'],
+        [[s['title'], s['url'], f"{round((s['storageMb'] or 0) / 1024, 1)} GB" if s.get('storageMb') else '', _DELEN.get(s.get('sharing'), s.get('sharing') or ''),
+          s['modified']] for s in sorted(sites, key=lambda s: s['title'].lower())], 'Geen sites.')
     h += kop('Beveiliging')
     h += gegevens([('MFA (tweestapsverificatie)', status(mfa, 'r' if mfa == 'Niet afgedwongen' else 'g' if mfa != 'Onbekend' else '')),
                    ('Security Defaults', None if f.get('securityDefaults') is None else ('aan' if f['securityDefaults'] else 'uit')),
                    ('Global Administrators', None if ga is None else status(f'{ga}' + (' (advies: 2 tot 4)' if ga > 4 or ga < 2 else ''), 'o' if ga > 4 or ga < 2 else 'g')),
-                   ('Voorwaardelijke toegang', None if ca is None else f'{len(ca)} regel(s), waarvan {ca_aan} actief')])
+                   ('Voorwaardelijke toegang', None if ca is None else f'{len(ca)} regel(s), waarvan {ca_aan} actief'),
+                   ('Microsoft Secure Score', f"{round(sc['current'])} van {round(sc['max'])} ({round(100 * sc['current'] / sc['max'])}%)" if sc.get('current') is not None and sc.get('max') else None),
+                   ('Doorsturen naar buiten', {'Off': 'geblokkeerd', 'On': 'toegestaan', 'Automatic': 'automatisch (standaard: geblokkeerd)'}.get(
+                       ((f.get('exchange') or {}).get('forwarding')) or '', (f.get('exchange') or {}).get('forwarding') or None))])
     if ca:
         h += '<h3>Regels voor voorwaardelijke toegang</h3>'
-        h += tabel(['Regel', 'Status'], [[p.get('name'), status(*_STAAT.get(p.get('state'), (p.get('state') or '', '')))] for p in sorted(ca, key=lambda p: str(p.get('name')))])
-    h += noot('Wijzigingen in de tenant (gebruikers, licenties, beveiliging) via de servicedesk van Justdata.')
+        h += tabel(['Regel', 'Status', 'Voor wie', 'Welke apps', 'Wat er moet', 'Voorwaarden'],
+                   [[p.get('name'), status(*_STAAT.get(p.get('state'), (p.get('state') or '', ''))), p.get('who') or '', p.get('apps') or '',
+                     p.get('action') or '', p.get('conditions') or ''] for p in sorted(ca, key=lambda p: str(p.get('name')))])
+    if f.get('authMethods'):
+        h += '<h3>Toegestane aanmeldmethoden</h3>'
+        h += tabel(['Methode', 'Status'], [[_METHODE.get(m['name'], m['name']), status('aan', 'g') if m['state'] == 'enabled' else 'uit']
+                                           for m in sorted(f['authMethods'], key=lambda m: (m['state'] != 'enabled', str(m['name'])))])
+    h += kop('Apparaatbeheer (Intune)')
+    dl = f.get('deviceList')
+    if dl is None:
+        h += noot('Intune-gegevens konden niet worden opgehaald (geen Intune-licentie of geen rechten).')
+    else:
+        nv = sum(1 for d in dl if d['compliance'] == 'compliant')
+        ver = sum(1 for d in dl if d.get('encrypted'))
+        h += tegels([('apparaten', len(dl), ''), ('voldoen aan beleid', nv, _GROEN if nv == len(dl) else _ORANJE), ('versleuteld', ver, ''),
+                     ('configuratieprofielen', len(f.get('profiles') or []), ''), ('nalevingsbeleid', len(f.get('compliancePolicies') or []), ''),
+                     ('toegewezen apps', len(f.get('apps') or []), '')])
+        h += tabel(['Apparaat', 'Gebruiker', 'Besturingssysteem', 'Merk en model', 'Serienummer', 'Voldoet', 'Versleuteld', 'Laatste sync'],
+                   [[d['name'], d['user'], d['os'], d['model'], d['serial'], status(*_NALEVING.get(d['compliance'], (d['compliance'], ''))),
+                     'ja' if d.get('encrypted') else 'nee' if d.get('encrypted') is False else '', d['sync']] for d in sorted(dl, key=lambda d: d['name'].lower())],
+                   'Geen apparaten in Intune.')
+        for titel, sleutel in (('Configuratieprofielen', 'profiles'), ('Nalevingsbeleid', 'compliancePolicies'), ('Toegewezen apps', 'apps')):
+            if f.get(sleutel):
+                h += f'<h3>{titel}</h3>' + lijst(sorted(x for x in f[sleutel] if x))
+    h += kop('Exchange Online')
+    ex = f.get('exchange')
+    if not ex:
+        h += noot('Exchange Online-gegevens konden niet worden opgehaald.')
+    else:
+        h += '<h3>DKIM (ondertekening van uitgaande mail)</h3>'
+        h += tabel(['Domein', 'DKIM'], [[d['domain'], status('aan', 'g') if d.get('enabled') else status('uit', 'o')] for d in ex.get('dkim') or []], 'Geen DKIM-configuratie.')
+        h += '<h3>Transportregels</h3>'
+        h += tabel(['Regel', 'Status', 'Prioriteit'], [[r['name'], 'aan' if r.get('state') == 'Enabled' else 'uit', r.get('priority')] for r in ex.get('rules') or []],
+                   'Geen transportregels.')
+        h += '<h3>Connectors</h3>'
+        h += tabel(['Connector', 'Richting', 'Aan', 'Details'], [[x['name'], 'inkomend', 'ja' if x.get('enabled') else 'nee', x.get('type') or ''] for x in ex.get('inbound') or []]
+                   + [[x['name'], 'uitgaand', 'ja' if x.get('enabled') else 'nee', x.get('hosts') or ''] for x in ex.get('outbound') or []], 'Geen connectors (mail loopt direct via Microsoft).')
+    h += kop('Beheer en wijzigingen')
+    h += gegevens([('Nieuwe medewerker / uit dienst', 'Via de servicedesk van Justdata; de afvinklijst staat in map 7. Afspraken en procedures.'),
+                   ('Licenties bestellen of opzeggen', 'Via de servicedesk; licenties lopen via het contract (Pax8).'),
+                   ('Beheeraccounts', 'Zie map 6. Beheeraccounts en toegang.'),
+                   ('Bijwerken', 'Dit document wordt automatisch bijgewerkt vanuit Justdata beheer.')])
     return h
+
+
+_DIENST = {'Email': 'e-mail', 'OfficeCommunicationsOnline': 'Teams', 'Intune': 'Intune', 'SharePoint': 'SharePoint', 'OrgIdAuthentication': 'aanmelden',
+           'Yammer': 'Viva Engage', 'EmailInternalRelayOnly': 'interne relay', 'MoeraDomain': 'onmicrosoft'}
+_DELEN = {0: 'uit', 1: 'alleen bestaande gasten', 2: 'iedereen met de link', 3: 'nieuwe en bestaande gasten'}
+_METHODE = {'Fido2': 'Beveiligingssleutel (FIDO2)', 'MicrosoftAuthenticator': 'Microsoft Authenticator', 'Sms': 'Sms', 'Voice': 'Telefoongesprek',
+            'TemporaryAccessPass': 'Tijdelijke toegangspas', 'SoftwareOath': 'Andere authenticator-app (OATH)', 'HardwareOath': 'Hardwaretoken (OATH)',
+            'Email': 'E-mail (alleen wachtwoord herstellen)', 'X509Certificate': 'Certificaat', 'QRCodePin': 'QR-code'}
+_NALEVING = {'compliant': ('ja', 'g'), 'noncompliant': ('nee', 'r'), 'inGracePeriod': ('respijt', 'o'), 'unknown': ('onbekend', ''), 'notApplicable': ('n.v.t.', '')}
+
+
+def inhoud(onderdelen: list[str]) -> str:
+    """Korte inhoudsopgave bovenaan (IT Glue heeft geen ankers die altijd werken: alleen de namen)."""
+    return (f'<p style="font-size:12px;color:{_GRIJS}"><strong>In dit document:</strong> ' + ' · '.join(e(x) for x in onderdelen) + '</p>')
+
+
+def lijst(items: list[str]) -> str:
+    return '<ul>' + ''.join(f'<li>{e(x)}</li>' for x in items) + '</ul>' if items else f'<p style="color:{_GRIJS}"><em>Geen.</em></p>'
 
 
 # ---------------------------------------------------------------- Werkplekken en servers
@@ -124,34 +250,72 @@ def _server(d: dict) -> bool:
     return bool(re.search(r'server', f"{d.get('type')} {d.get('os')}", re.I))
 
 
-def werkplekken(devs: list[dict], klant: str) -> str:
+def _oud_os(d: dict) -> bool:
+    return bool(re.search(r'windows (7|8)\b|windows 10(?!.*ltsc)|server 20(08|12)', str(d.get('os') or ''), re.I))
+
+
+def werkplekken(devs: list[dict], klant: str, intune: list[dict] | None = None) -> str:
     srv = sorted([d for d in devs if _server(d)], key=lambda d: d['name'].lower())
     wp = sorted([d for d in devs if not _server(d)], key=lambda d: d['name'].lower())
     online = sum(1 for d in devs if d.get('online'))
     av_fout = [d for d in devs if d.get('avStatus') and not re.search(r'running|ok|protected|actief|aan', str(d.get('avStatus')), re.I)]
     patch_fout = [d for d in devs if d.get('patch') and not re.search(r'fully|approvedpending|nopolicy|nodata|ok', str(d.get('patch')).replace(' ', ''), re.I)]
-    oud = [d for d in devs if re.search(r'windows (7|8)|windows 10 (?!.*(22h2|enterprise ltsc))|server 20(08|12)', str(d.get('os') or ''), re.I)]
-    h = kopblok(f'Werkplekken en servers - {klant}', 'Datto RMM',
-                'Alle apparaten met de Datto RMM-agent: servers en werkplekken met besturingssysteem, gebruiker, netwerk en status.')
+    herstart = [d for d in devs if d.get('reboot')]
+    oud = [d for d in devs if _oud_os(d)]
+    h = kopblok(f'Werkplekken en servers - {klant}', 'Datto RMM' + (' en Microsoft Intune' if intune else ''),
+                'Alle apparaten met de Datto RMM-agent: servers en werkplekken met besturingssysteem, gebruiker, netwerk, beveiliging en updates.')
+    h += inhoud(['Samenvatting', 'Besturingssystemen', 'Servers', 'Werkplekken', 'Aandachtspunten', 'Beheer'])
     h += tegels([('servers', len(srv), ''), ('werkplekken en overige', len(wp), ''), ('nu online', online, _GROEN),
-                 ('antivirus aandacht', len(av_fout), _ROOD if av_fout else _GROEN), ('updates achter', len(patch_fout), _ORANJE if patch_fout else _GROEN)])
-    rij = lambda d, met_gebruiker: ([d['name']] + ([d.get('user') or ''] if met_gebruiker else []) + [  # noqa: E731
-        d.get('os') or '', d.get('ip') or '', status('online', 'g') if d.get('online') else status(d.get('lastSeen') or 'offline', ''),
-        d.get('avStatus') or d.get('av') or '', d.get('patch') or '', d.get('description') or ''])
+                 ('antivirus aandacht', len(av_fout), _ROOD if av_fout else _GROEN), ('updates achter', len(patch_fout), _ORANJE if patch_fout else _GROEN),
+                 ('herstart nodig', len(herstart), _ORANJE if herstart else _GROEN), ('verouderd besturingssysteem', len(oud), _ROOD if oud else _GROEN)])
+    h += kop('Besturingssystemen')
+    tel: dict = {}
+    for d in devs:
+        tel[d.get('os') or 'onbekend'] = tel.get(d.get('os') or 'onbekend', 0) + 1
+    h += tabel(['Besturingssysteem', 'Aantal', 'Ondersteund'], [[k, v, status('verouderd', 'r') if _oud_os({'os': k}) else status('ja', 'g')]
+                                                           for k, v in sorted(tel.items(), key=lambda x: -x[1])])
+
+    def rij(d, met_gebruiker):
+        return ([d['name']] + ([d.get('user') or ''] if met_gebruiker else []) + [
+            d.get('os') or '', d.get('ip') or '', d.get('domain') or '', status('online', 'g') if d.get('online') else status(d.get('lastSeen') or 'offline', ''),
+            d.get('av') or d.get('avStatus') or '', d.get('patch') or '', d.get('description') or ''])
     h += kop('Servers')
-    h += tabel(['Naam', 'Besturingssysteem', 'IP-adres', 'Online / laatst gezien', 'Antivirus', 'Updates', 'Omschrijving'], [rij(d, False) for d in srv], 'Geen servers.')
+    h += tabel(['Naam', 'Besturingssysteem', 'IP-adres', 'Domein', 'Online / laatst gezien', 'Antivirus', 'Updates', 'Omschrijving'], [rij(d, False) for d in srv], 'Geen servers.')
+    if srv:
+        h += noot('Rollen van servers (domeincontroller, bestanden, applicaties) en afhankelijkheden vul je aan in een eigen document in deze map.')
     h += kop('Werkplekken')
-    h += tabel(['Naam', 'Laatste gebruiker', 'Besturingssysteem', 'IP-adres', 'Online / laatst gezien', 'Antivirus', 'Updates', 'Omschrijving'],
+    h += tabel(['Naam', 'Laatste gebruiker', 'Besturingssysteem', 'IP-adres', 'Domein', 'Online / laatst gezien', 'Antivirus', 'Updates', 'Omschrijving'],
                [rij(d, True) for d in wp], 'Geen werkplekken.')
-    if oud:
-        h += kop('Let op')
-        h += tabel(['Apparaat', 'Besturingssysteem'], [[d['name'], status(d.get('os') or '', 'o')] for d in oud])
-        h += noot('Deze apparaten draaien een besturingssysteem dat (bijna) geen beveiligingsupdates meer krijgt.')
+    if intune:
+        namen = {d['name'].lower() for d in devs}
+        los = [x for x in intune if str(x.get('name') or '').lower() not in namen]
+        if los:
+            h += '<h3>In Intune, maar zonder Datto RMM-agent</h3>'
+            h += tabel(['Apparaat', 'Gebruiker', 'Besturingssysteem', 'Merk en model', 'Serienummer'],
+                       [[x.get('name'), x.get('user'), x.get('os'), x.get('model'), x.get('serial')] for x in los])
+            h += noot('Deze apparaten worden niet gemonitord en krijgen geen patches via Datto RMM: installeer de agent of verwijder ze uit Intune.')
+    h += kop('Aandachtspunten')
+    punten = ([[d['name'], status('antivirus: ' + str(d.get('avStatus')), 'r')] for d in av_fout] + [[d['name'], status('updates: ' + str(d.get('patch')), 'o')] for d in patch_fout]
+              + [[d['name'], status('herstart nodig', 'o')] for d in herstart] + [[d['name'], status(f"verouderd: {d.get('os')}", 'r')] for d in oud])
+    h += tabel(['Apparaat', 'Wat'], punten, 'Geen aandachtspunten: alle apparaten zijn beschermd en bijgewerkt.')
+    h += kop('Beheer')
+    h += gegevens([('Monitoring en updates', 'Datto RMM: Windows- en programma-updates volgens het patchbeleid, meldingen naar de servicedesk.'),
+                   ('Beveiliging', 'Antivirus/EDR volgens het afgesproken pakket (Datto EDR / Microsoft Defender).'),
+                   ('Nieuw apparaat', 'Via de servicedesk: inschrijven in Intune/Autopilot en de Datto RMM-agent installeren.'),
+                   ('Apparaat uit gebruik', 'Via de servicedesk: wissen, uit Intune, Entra ID en Datto RMM halen en de configuratie in IT Glue archiveren.')])
     return h
 
 
 # ---------------------------------------------------------------- Back-up en herstel
 _BK = {'ok': ('in orde', 'g'), 'warn': ('aandacht', 'o'), 'err': ('mislukt', 'r'), 'unknown': ('onbekend', ''), 'paused': ('gepauzeerd', 'o')}
+_BRON_UITLEG = {'bcdr': 'Lokaal back-uptoestel met kopie in de Datto-cloud: volledige servers (image), herstel van bestanden of de hele server, ook virtueel opstarten bij uitval.',
+                'endpoint': 'Back-up van losse pc\'s en servers naar de Datto-cloud (image), herstel van bestanden of het hele apparaat.',
+                'saas': 'Back-up van Microsoft 365: postvakken, OneDrive, SharePoint en Teams, meerdere keren per dag.',
+                'unitrends': 'Back-up van servers en virtuele machines via Unitrends.'}
+
+
+def _bron_uitleg(bron: str) -> str:
+    return next((v for k, v in _BRON_UITLEG.items() if k in bron.lower()), '')
 
 
 def backup(items: list[dict], klant: str) -> str:
@@ -159,33 +323,249 @@ def backup(items: list[dict], klant: str) -> str:
     for it in items:
         per.setdefault(it.get('source') or 'Back-up', []).append(it)
     ok = sum(1 for x in items if x.get('status') == 'ok')
-    slecht = sum(1 for x in items if x.get('status') in ('warn', 'err'))
+    slecht = [x for x in items if x.get('status') in ('warn', 'err')]
     h = kopblok(f'Back-up en herstel - {klant}', 'Datto (BCDR, Endpoint, SaaS Protection) en Unitrends',
-                'Wat er van deze klant wordt geback-upt, met de laatste status. De status wordt elke werkdag door de servicedesk gecontroleerd.')
-    h += tegels([('onderdelen met back-up', len(items), ''), ('in orde', ok, _GROEN), ('aandacht of mislukt', slecht, _ROOD if slecht else _GROEN),
+                'Wat er van deze klant wordt geback-upt, hoe, met de laatste status, en hoe herstel werkt.')
+    h += inhoud(['Samenvatting', 'Per soort back-up', 'Aandachtspunten', 'Herstel', 'Controle en testen'])
+    h += tegels([('onderdelen met back-up', len(items), ''), ('in orde', ok, _GROEN), ('aandacht of mislukt', len(slecht), _ROOD if slecht else _GROEN),
                  ('soorten back-up', len(per), '')])
-    for bron, lijst in sorted(per.items()):
-        h += kop(bron)
+    h += kop('Per soort back-up')
+    h += tabel(['Soort', 'Wat het doet', 'Onderdelen', 'In orde'], [[bron, _bron_uitleg(bron), len(l), sum(1 for x in l if x.get('status') == 'ok')]
+                                                                    for bron, l in sorted(per.items())])
+    for bron, l in sorted(per.items()):
+        h += f'<h3>{e(bron)}</h3>'
         h += tabel(['Onderdeel', 'Status', 'Laatste back-up', 'Toelichting'],
                    [[x.get('name') or 'onbekend', status(*_BK.get(x.get('status'), (x.get('status') or '', ''))),
-                     str(x.get('last') or '')[:16].replace('T', ' '), x.get('message') or ''] for x in sorted(lijst, key=lambda x: str(x.get('name') or '').lower())])
+                     str(x.get('last') or '')[:16].replace('T', ' '), x.get('message') or ''] for x in sorted(l, key=lambda x: str(x.get('name') or '').lower())])
+    h += kop('Aandachtspunten')
+    h += tabel(['Onderdeel', 'Soort', 'Status', 'Toelichting'], [[x.get('name') or '', x.get('source') or '', status(*_BK.get(x.get('status'), ('', ''))), x.get('message') or '']
+                                                              for x in slecht], 'Geen: alle back-ups zijn in orde.')
     h += kop('Herstel')
-    h += gegevens([('Herstel aanvragen', 'Via de servicedesk van Justdata (ticket), met wat er hersteld moet worden en van welk moment.'),
-                   ('Controle', 'Elke werkdag controleert de servicedesk de back-ups; afwijkingen worden als ticket opgepakt.'),
-                   ('Testherstel', 'Periodiek volgens de afspraken met de klant.')])
+    h += gegevens([('Herstel aanvragen', 'Via de servicedesk van Justdata (ticket): wat moet er hersteld worden (bestand, map, postvak, server) en van welk moment.'),
+                   ('Bestanden en mail', 'Herstel van losse bestanden, mappen of mail uit Microsoft 365 kan meestal dezelfde dag.'),
+                   ('Server of pc', 'Herstel van een heel apparaat vanaf de laatste image; bij een BCDR-toestel kan de server tijdelijk virtueel draaien.'),
+                   ('Wie mag herstel aanvragen', 'Contactpersonen van de klant (zie Contactpersonen en escalatie); herstel van andermans gegevens alleen met akkoord van de klant.')])
+    h += kop('Controle en testen')
+    h += gegevens([('Dagelijkse controle', 'Elke werkdag controleert de servicedesk de back-ups (Justdata beheer > Back-up); afwijkingen worden als ticket opgepakt.'),
+                   ('Testherstel', 'Periodiek volgens de afspraken met de klant; de uitkomst komt als notitie in het ticket.')])
     return h
 
 
 # ---------------------------------------------------------------- Contactpersonen
-def contacten(lijst: list[dict], klant: str) -> str:
+def _mail(x: dict) -> str:
+    return x.get('emailAddress') or x.get('email') or ''
+
+
+def _tel(x: dict) -> str:
+    t = x.get('phone') or ''
+    return f"{t} (toestel {x['extension']})" if t and x.get('extension') else t
+
+
+def contacten(lijst: list[dict], klant: str, bedrijf: dict | None = None) -> str:
+    bd = bedrijf or {}
+    lijst = [x for x in lijst if x.get('active', True)]
+    prim = [x for x in lijst if x.get('primary')]
     h = kopblok(f'Contactpersonen en escalatie - {klant}', 'Autotask',
-                'Actieve contactpersonen van de klant zoals ze in Autotask staan. Wijzigingen doe je in Autotask; dit document volgt vanzelf.')
-    h += tegels([('actieve contactpersonen', len(lijst), ''), ('met e-mailadres', sum(1 for x in lijst if x.get('email')), ''),
-                 ('met telefoonnummer', sum(1 for x in lijst if x.get('phone')), '')])
+                'Organisatiegegevens en alle actieve contactpersonen van de klant zoals ze in Autotask staan. Wijzigingen doe je in Autotask; dit document volgt vanzelf.')
+    h += inhoud(['Organisatie', 'Primaire contactpersoon', 'Contactpersonen', 'Escalatie'])
+    h += tegels([('actieve contactpersonen', len(lijst), ''), ('met e-mailadres', sum(1 for x in lijst if _mail(x)), ''),
+                 ('met telefoonnummer', sum(1 for x in lijst if x.get('phone') or x.get('mobilePhone')), ''),
+                 ('primair', len(prim), _ORANJE if not prim else '')])
+    if bd:
+        h += kop('Organisatie')
+        h += gegevens([('Naam', bd.get('companyName')), ('Adres', ' '.join(x for x in (bd.get('address1'), bd.get('address2')) if x)),
+                       ('Postcode en plaats', ' '.join(x for x in (bd.get('postalCode'), bd.get('city')) if x)), ('Telefoon', bd.get('phone')),
+                       ('Website', bd.get('webAddress')), ('KvK / klantnummer', bd.get('companyNumber')), ('Btw-nummer', bd.get('taxID')),
+                       ('Aanvullende adresinformatie', bd.get('additionalAddressInformation'))])
+    h += kop('Primaire contactpersoon')
+    h += tabel(['Naam', 'Functie', 'E-mail', 'Telefoon', 'Mobiel'], [[x['name'], x.get('title') or '', _mail(x), _tel(x), x.get('mobilePhone') or ''] for x in prim],
+               'Geen primaire contactpersoon ingesteld in Autotask.')
     h += kop('Contactpersonen')
-    h += tabel(['Naam', 'Functie', 'E-mail', 'Telefoon'], [[x['name'], x.get('title') or '', x.get('email') or '', x.get('phone') or ''] for x in lijst])
+    h += tabel(['Naam', 'Functie', 'E-mail', 'Telefoon', 'Mobiel', 'Kamer / locatie'],
+               [[x['name'] + (' (primair)' if x.get('primary') else ''), x.get('title') or '', _mail(x), _tel(x), x.get('mobilePhone') or '', x.get('roomNumber') or '']
+                for x in sorted(lijst, key=lambda x: (not x.get('primary'), x['name'].lower()))])
     h += kop('Escalatie')
     h += gegevens([('Eerste aanspreekpunt', 'Servicedesk Justdata (ticket of telefoon)'),
                    ('Spoed (storing voor de hele organisatie)', 'Telefonisch melden bij de servicedesk, daarna volgt een ticket'),
-                   ('Beslissingsbevoegd bij de klant', 'Vul aan in een eigen document in deze map (bijv. directie of IT-contactpersoon)')])
+                   ('Beslissingsbevoegd bij de klant', prim[0]['name'] if prim else 'Vul aan in een eigen document in deze map (bijv. directie of IT-contactpersoon)'),
+                   ('Escalatie binnen Justdata', 'Servicedesk (eerste lijn) > tweede lijn > directie')])
+    return h
+
+
+# ---------------------------------------------------------------- Netwerk
+def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict]) -> str:
+    extern: dict = {}
+    intern: dict = {}
+    for d in devs:
+        if d.get('extIp'):
+            extern.setdefault(d['extIp'], []).append(d['name'])
+        for ip in str(d.get('ip') or '').replace(';', ',').split(','):
+            ip = ip.strip()
+            m = re.match(r'^(\d+\.\d+\.\d+)\.\d+$', ip)
+            if m and not ip.startswith(('169.254', '127.')):
+                intern.setdefault(m.group(1) + '.0/24', []).append(d['name'])
+    net_cfg = [x for x in configs if re.search(r'firewall|router|switch|access ?point|wifi|wlan|modem|nas\b|printer|ups\b', f"{x.get('type')} {x.get('name')}", re.I)]
+    h = kopblok(f'Netwerk - {klant}', 'Datto RMM, DNS (live opgevraagd) en IT Glue',
+                'Internetverbindingen (openbare IP-adressen), interne netwerken, domeinen en DNS (mail), en netwerkapparatuur.')
+    h += inhoud(['Samenvatting', 'Internet en openbare IP-adressen', 'Interne netwerken', 'Domeinen en DNS', 'Netwerkapparatuur', 'Nog vast te leggen'])
+    zwak = sum(1 for d in dns if not d.get('spf') or not d.get('dmarc'))
+    h += tegels([('openbare IP-adressen', len(extern), ''), ('interne netwerken', len(intern), ''), ('domeinen', len(dns), ''),
+                 ('domeinen zonder SPF of DMARC', zwak, _ROOD if zwak else _GROEN), ('netwerkapparaten in IT Glue', len(net_cfg), '')])
+    h += kop('Internet en openbare IP-adressen')
+    h += tabel(['Openbaar IP-adres', 'Apparaten erachter', 'Voorbeelden'],
+               [[ip, len(n), ', '.join(sorted(n)[:6]) + (' ...' if len(n) > 6 else '')] for ip, n in sorted(extern.items(), key=lambda x: -len(x[1]))],
+               'Geen openbare IP-adressen bekend (geen apparaten met Datto RMM).')
+    if len(extern) > 1:
+        h += noot('Meerdere openbare IP-adressen: meerdere locaties, thuiswerkers of een tweede internetverbinding. Het adres met de meeste apparaten is meestal het kantoor.')
+    h += kop('Interne netwerken')
+    h += tabel(['Netwerk (afgeleid)', 'Apparaten', 'Voorbeelden'], [[n, len(x), ', '.join(sorted(x)[:6]) + (' ...' if len(x) > 6 else '')]
+                                                                for n, x in sorted(intern.items(), key=lambda x: -len(x[1]))], 'Geen interne IP-adressen bekend.')
+    h += noot('Afgeleid uit de IP-adressen van de apparaten (per /24). VLAN\'s, DHCP-bereiken en vaste adressen vul je aan in een eigen document in deze map.')
+    h += kop('Domeinen en DNS')
+    for d in dns:
+        h += f"<h3>{e(d['domain'])}</h3>"
+        dm = d.get('dmarc') or ''
+        h += gegevens([('Nameservers (waar de DNS wordt beheerd)', ', '.join(d.get('ns') or []) or status('niet gevonden', 'o')),
+                       ('Mail (MX)', ', '.join(d.get('mx') or []) or status('geen MX-record', 'o')),
+                       ('SPF', status(d['spf'], 'g') if d.get('spf') else status('ontbreekt', 'r')),
+                       ('DMARC', status(dm, 'o' if 'p=none' in dm.replace(' ', '').lower() else 'g') if dm else status('ontbreekt', 'r')),
+                       ('Autodiscover', d.get('autodiscover') or '')])
+    if not dns:
+        h += noot('Geen domeinen bekend.')
+    h += kop('Netwerkapparatuur')
+    h += tabel(['Naam', 'Soort', 'Besturingssysteem / firmware', 'Status in IT Glue'], [[x.get('name') or '', x.get('type') or '', x.get('os') or '', x.get('status') or '']
+                                                                                     for x in sorted(net_cfg, key=lambda x: str(x.get('name')).lower())],
+               'Geen netwerkapparatuur in IT Glue (firewall, switches, access points).')
+    h += kop('Nog vast te leggen')
+    h += noot('Wat de app niet kan uitlezen en in een eigen document in deze map hoort: internetprovider en abonnement, firewall-beheer (wie, hoe), '
+              'VLAN\'s, wifi-netwerken (namen; wachtwoorden staan alleen in IT Glue Passwords), VPN en externe toegang, en een netwerktekening.')
+    return h
+
+
+# ---------------------------------------------------------------- Beheeraccounts en toegang
+def toegang(klant: str, f: dict | None, wachtwoorden: int | None, site: str = '') -> str:
+    f = f or {}
+    rollen = f.get('roles') or []
+    gd = f.get('gdap') or {}
+    ga = next((r for r in rollen if r.get('role') in ('Global Administrator', 'Globale beheerder')), None)
+    beheerders = {m for r in rollen for m in r.get('members') or []}
+    h = kopblok(f'Beheeraccounts en toegang - {klant}', 'Microsoft 365 (Graph), GDAP, IT Glue en Datto RMM',
+                'Wie beheerrechten heeft in de omgeving van de klant, hoe Justdata toegang heeft, en waar de wachtwoorden staan. Er staan hier nooit wachtwoorden in.')
+    h += inhoud(['Samenvatting', 'Toegang van Justdata', 'Beheerrollen in Microsoft 365', 'Gasten', 'Uitzonderingen op voorwaardelijke toegang', 'Wachtwoorden'])
+    h += tegels([('accounts met een beheerrol', len(beheerders) if f else '?', ''),
+                 ('Global Administrators', len(ga['members']) if ga else '?', _ROOD if ga and len(ga['members']) > 4 else ''),
+                 ('beheerrollen in gebruik', len(rollen) if f else '?', ''), ('gasten', len(f['guests']) if f.get('guests') is not None else '?', ''),
+                 ('wachtwoorden in IT Glue', wachtwoorden if wachtwoorden is not None else '?', '')])
+    h += kop('Toegang van Justdata')
+    groles = gd.get('roles')
+    h += gegevens([('Microsoft 365', 'Via GDAP (Granular Delegated Admin Privileges) vanuit de Justdata-partnertenant: geen eigen account bij de klant nodig.'),
+                   ('GDAP-rollen', ', '.join(groles) if isinstance(groles, list) and groles else 'onbekend'),
+                   ('GDAP-relatie loopt tot', gd.get('end') or 'onbekend'),
+                   ('Werkplekken en servers', f"Datto RMM (site {site})" if site else 'Datto RMM'),
+                   ('Documentatie en wachtwoorden', 'IT Glue (alleen Justdata-medewerkers)')])
+    h += kop('Beheerrollen in Microsoft 365')
+    h += tabel(['Rol', 'Aantal', 'Accounts'], [[r['role'], len(r.get('members') or []), ', '.join(sorted(r.get('members') or []))] for r in rollen],
+               'Geen beheerrollen gevonden (of niet op te halen).')
+    if ga:
+        h += noot('Advies: 2 tot 4 Global Administrators, waarvan één noodaccount (break-glass) dat is uitgesloten van voorwaardelijke toegang, '
+                  'met een lang wachtwoord in IT Glue. Dagelijks werken gebeurt met een gewoon account.')
+    h += kop('Gasten')
+    g = f.get('guests')
+    h += noot('Onbekend (Microsoft 365 niet bereikbaar).') if g is None else tabel(
+        ['Naam', 'E-mailadres', 'Uitgenodigd', 'Laatst aangemeld'], [[x.get('name'), x.get('mail'), x.get('created'), x.get('lastSignIn') or ''] for x in g], 'Geen gastgebruikers.')
+    h += kop('Uitzonderingen op voorwaardelijke toegang')
+    ca = [p for p in f.get('ca') or [] if 'uitgezonderd' in str(p.get('who') or '').lower()]
+    h += tabel(['Regel', 'Voor wie (met uitzonderingen)', 'Status'], [[p['name'], p['who'], status(*_STAAT.get(p.get('state'), (p.get('state') or '', '')))] for p in ca],
+               'Geen regels met uitzonderingen.')
+    h += kop('Wachtwoorden')
+    h += gegevens([('Waar', 'IT Glue > Passwords van deze organisatie (nooit in documenten, e-mail of tickets).'),
+                   ('Aantal', str(wachtwoorden) if wachtwoorden is not None else 'onbekend'),
+                   ('Wijzigen', 'Na uitdiensttreding van een medewerker met toegang en bij een vermoeden van misbruik; noodaccount jaarlijks controleren.')])
+    return h
+
+
+# ---------------------------------------------------------------- Afspraken en procedures
+def procedures(klant: str, contracten: list[dict], nieuw: list[str], uit: list[str]) -> str:
+    actief = [k for k in contracten if k.get('active')]
+    h = kopblok(f'Afspraken en procedures - {klant}', 'Autotask (contracten) en Justdata beheer (werkwijze)',
+                'Welke afspraken er met de klant zijn (contracten en diensten) en hoe de vaste processen lopen: melden, nieuwe medewerker, uit dienst, wijzigingen.')
+    h += inhoud(['Contracten', 'Diensten per contract', 'Melden en servicedesk', 'Nieuwe medewerker', 'Medewerker uit dienst', 'Wijzigingen', 'Facturatie'])
+    h += tegels([('lopende contracten', len(actief), ''), ('diensten en pakketten', sum(len(k.get('services') or []) for k in actief), ''),
+                 ('standaardcontract', next((k['name'] for k in actief if k.get('default')), 'geen'), '')])
+    h += kop('Contracten')
+    h += tabel(['Contract', 'Soort', 'Status', 'Looptijd', 'Standaard voor tickets'],
+               [[k['name'], k.get('type') or '', status(k.get('status') or '', 'g' if k.get('active') else ''), f"{k.get('start') or '?'} t/m {k.get('end') or '?'}",
+                 'ja' if k.get('default') else ''] for k in contracten], 'Geen contracten in Autotask.')
+    h += kop('Diensten per contract')
+    rijen = [[k['name'], s.get('name') or '', 'pakket' if s.get('kind') == 'bundle' else 'dienst', s.get('units') if s.get('units') is not None else '']
+             for k in actief for s in k.get('services') or []]
+    h += tabel(['Contract', 'Dienst of pakket', 'Soort', 'Aantal'], rijen, 'Geen diensten op de lopende contracten.')
+    h += kop('Melden en servicedesk')
+    h += gegevens([('Hoe melden', 'Via de servicedesk van Justdata: e-mail of telefoon; elke melding wordt een ticket.'),
+                   ('Spoed', 'Storing voor (een groot deel van) de organisatie: altijd telefonisch melden.'),
+                   ('Behandeling', 'Eerste lijn pakt op en lost op; complexe zaken gaan naar de tweede lijn. De klant krijgt bericht per ticket.'),
+                   ('Buiten kantoortijd', 'Volgens het contract (after hours wordt apart gefactureerd tenzij anders afgesproken).')])
+    h += kop('Nieuwe medewerker')
+    h += noot('Aanvraag via de servicedesk met naam, functie, startdatum, gewenste licentie, groepen/mappen en hardware. Justdata werkt deze afvinklijst af '
+              '(staat ook als checklist op het ticket):')
+    h += lijst(nieuw)
+    h += kop('Medewerker uit dienst')
+    h += noot('Aanvraag via de servicedesk met naam en laatste werkdag, en wat er met mail en bestanden moet gebeuren. Afvinklijst:')
+    h += lijst(uit)
+    h += kop('Wijzigingen')
+    h += gegevens([('Standaardwijziging', 'Bijvoorbeeld een licentie, groep of mailbox: via een ticket, uitgevoerd door de servicedesk.'),
+                   ('Grote wijziging (change)', 'Bijvoorbeeld beveiligingsbeleid of een migratie: als change request met akkoord vooraf; vastgelegd in Projectdocumentatie.'),
+                   ('Licenties', 'Bestellen of opzeggen via de servicedesk; het contract wordt aangepast.')])
+    h += kop('Facturatie')
+    h += noot('Diensten en pakketten maandelijks volgens het contract; werk buiten het contract per kwartier, producten per stuk.')
+    return h
+
+
+# ---------------------------------------------------------------- Servicedesk
+_STOP = {'voor', 'naar', 'niet', 'werkt', 'geen', 'aanvraag', 'vraag', 'over', 'probleem', 'melding', 'nieuwe', 'nieuw', 'graag', 'wordt', 'heeft',
+         'deze', 'alert', 'ticket', 'from', 'with', 'this', 'that', 'kunnen', 'moet', 'mail', 'bij', 'van', 'een', 'het', 'met'}
+
+
+def servicedesk(klant: str, tickets: list[dict], kennis: list[dict]) -> str:
+    open_ = [t for t in tickets if not t.get('done')]
+    per_maand: dict = {}
+    soorten: dict = {}
+    for t in tickets:
+        m = str(t.get('created') or '')[:7]
+        if m:
+            per_maand[m] = per_maand.get(m, 0) + 1
+        soorten[t.get('type') or 'onbekend'] = soorten.get(t.get('type') or 'onbekend', 0) + 1
+    uren = round(sum(float(t.get('hours') or 0) for t in tickets), 1)
+    h = kopblok(f'Servicedesk - {klant}', 'Autotask en IT Glue',
+                'Tickets van de afgelopen 12 maanden, wat er openstaat, wat vaak terugkomt en de bekende oplossingen (werkinstructies) voor deze klant.')
+    h += inhoud(['Samenvatting', 'Open tickets', 'Tickets per maand', 'Soorten', 'Terugkerende onderwerpen', 'Bekende oplossingen', 'Afgeronde tickets'])
+    h += tegels([('tickets (12 maanden)', len(tickets), ''), ('open', len(open_), _ORANJE if open_ else _GROEN), ('uren geboekt', uren, ''),
+                 ('werkinstructies', len(kennis), '')])
+    h += kop('Open tickets')
+    h += tabel(['Ticket', 'Onderwerp', 'Status', 'Prioriteit', 'Behandelaar', 'Contactpersoon', 'Aangemaakt'],
+               [[t.get('number'), t.get('title'), t.get('status'), t.get('priority'), t.get('assigned'), t.get('contact'), str(t.get('created') or '')[:10]] for t in open_],
+               'Geen open tickets.')
+    h += kop('Tickets per maand')
+    h += tabel(['Maand', 'Tickets'], [[m, n] for m, n in sorted(per_maand.items(), reverse=True)], 'Geen tickets.')
+    h += kop('Soorten')
+    h += tabel(['Soort', 'Tickets'], [[k, v] for k, v in sorted(soorten.items(), key=lambda x: -x[1])], 'Geen tickets.')
+    h += kop('Terugkerende onderwerpen')
+    woorden: dict = {}
+    for t in tickets:
+        for w in set(re.findall(r'[a-z0-9à-ü]{4,}', str(t.get('title') or '').lower())) - _STOP:
+            woorden[w] = woorden.get(w, 0) + 1
+    vaak = [(w, n) for w, n in sorted(woorden.items(), key=lambda x: -x[1]) if n >= 3][:15]
+    h += tabel(['Onderwerp (woord in de titel)', 'Tickets'], [[w, n] for w, n in vaak], 'Geen onderwerpen die vaak terugkomen.')
+    if vaak:
+        h += noot('Komt iets vaak terug, overweeg dan een structurele oplossing of een werkinstructie zodat de eerste lijn het direct oplost.')
+    h += kop('Bekende oplossingen')
+    h += tabel(['Werkinstructie / document', 'Soort'], [[Html(f'<a href="{e(k["url"])}">{e(k["title"])}</a>') if k.get('url') else k.get('title'), k.get('type') or '']
+                                                       for k in sorted(kennis, key=lambda k: str(k.get('title')).lower())], 'Nog geen werkinstructies voor deze klant.')
+    klaar = sorted([t for t in tickets if t.get('done')], key=lambda t: str(t.get('completed') or t.get('created')), reverse=True)[:50]
+    h += kop('Afgeronde tickets')
+    h += tabel(['Ticket', 'Onderwerp', 'Soort', 'Afgerond', 'Uren', 'Behandelaar'],
+               [[t.get('number'), t.get('title'), t.get('type'), str(t.get('completed') or '')[:10], t.get('hours') or '', t.get('assigned')] for t in klaar],
+               'Geen afgeronde tickets in deze periode.')
+    if len([t for t in tickets if t.get('done')]) > 50:
+        h += noot('Alleen de laatste 50; de rest staat in Autotask (bedrijf > tickets).')
     return h
