@@ -149,9 +149,13 @@ def actiepunt(o: dict) -> dict:
     if s == 'ter_goedkeuring':
         return {'who': 'directie', 'text': 'Directie: offerte intern goedkeuren'}
     if s == 'goedgekeurd':
-        return {'who': 'sales', 'text': 'Sales: offerte naar de klant sturen'}
+        return {'who': 'sales', 'text': 'Sales: offerte naar de klant sturen (e-mail of Signify)'}
     if s == 'verstuurd':
-        return {'who': 'sales', 'text': 'Sales: akkoord van de klant vastleggen (of afgewezen)'}
+        if o.get('signed'):
+            return {'who': 'sales', 'text': f"Sales: getekend via Signify door {o['signed'].get('by') or 'de klant'}, akkoord uitvoeren"}
+        if o.get('signRejected'):
+            return {'who': 'sales', 'text': 'Sales: klant weigerde te tekenen, offerte aanpassen en opnieuw versturen (of afgewezen vastleggen)'}
+        return {'who': 'sales', 'text': 'Sales: wacht op de klant; herinneren of akkoord vastleggen'}
     if s == 'in_uitvoering':
         if (o.get('execution') or {}).get('errors'):
             return {'who': 'sales', 'text': 'Sales: uitvoering heeft fouten, controleren'}
@@ -442,12 +446,19 @@ def oa_opslaan(c: Ctx, b: dict) -> dict:
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
-        if o['status'] not in ('aangevraagd', 'in_behandeling', 'goedgekeurd'):
+        loopt = any(x.get('status') in ('verstuurd', 'SHARED', 'DRAFT') for x in o.get('sends') or [])
+        if o['status'] == 'verstuurd' and o.get('signed'):
+            raise ApiFout('De klant heeft deze offerte al ondertekend: leg het akkoord vast (Akkoord uitvoeren) in plaats van hem te wijzigen.')
+        if o['status'] == 'verstuurd' and loopt:
+            raise ApiFout('De offerte ligt nog bij de klant. Trek de verzending eerst in (Verzendingen) en pas hem dan aan.')
+        if o['status'] not in ('aangevraagd', 'in_behandeling', 'goedgekeurd', 'verstuurd') or o.get('execution'):
             raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}' en kan niet meer worden gewijzigd.")
         if o['status'] == 'aangevraagd':
             o.update(salesBy=ik['name'], salesMail=ik['mail'], salesId=ik['id'])
             _historie(o, ik, 'in_behandeling', 'Opgepakt door sales')
-        if o['status'] == 'goedgekeurd':   # na goedkeuring wijzigen = opnieuw goedkeuren
+        if o['status'] in ('goedgekeurd', 'verstuurd'):   # na goedkeuring (of na weigering door de klant) wijzigen = opnieuw goedkeuren
+            o.pop('signRejected', None)
+            o.pop('signed', None)
             _historie(o, ik, 'in_behandeling', 'Gewijzigd na goedkeuring: opnieuw goedkeuren')
         o['quote'] = {'regels': [{k: r.get(k) for k in ('code', 'naam', 'omschrijving', 'aantal', 'prijs', 'periode', 'productId', 'serviceId', 'iponeKey',
                                                          'aboKey', 'unit', 'kost') if r.get(k) not in (None, '')} for r in regels][:200],
@@ -561,7 +572,9 @@ def oa_verstuurd(c: Ctx, b: dict) -> dict:
         o = _zoek(lijst, b.get('id'))
         if o['status'] != 'goedgekeurd':
             raise ApiFout('Alleen een intern goedgekeurde offerte gaat naar de klant.')
-        o['sent'] = {'at': _nu(), 'by': ik['name'], 'to': str(b.get('to') or '')[:200]}
+        o['sent'] = {'at': _nu(), 'by': ik['name'], 'to': str(b.get('to') or '')[:200], 'via': 'handmatig'}
+        o.setdefault('sends', []).append({'id': uuid.uuid4().hex[:10], 'via': 'handmatig', 'to': {'name': o['sent']['to'], 'email': ''},
+                                          'at': datetime.now().isoformat(timespec='seconds'), 'by': ik['name'], 'status': 'verstuurd', 'reminders': []})
         _historie(o, ik, 'verstuurd', f"Naar de klant gestuurd{(' (' + o['sent']['to'] + ')') if o['sent']['to'] else ''}")
         _bewaar(lijst)
     _notitie(o, f"Offerte {o['nr']} naar de klant", f"Offerte verstuurd door {ik['name']}; wacht op akkoord van de klant.")

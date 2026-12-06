@@ -498,9 +498,20 @@ def _verwerk_status(stand: dict) -> list[str]:
                 rec['rejectedBy'], rec['rejectReason'] = weiger.get('name') or '', weiger.get('message') or ''
             return rec
         rec = _bijwerken(did, zet)
+        _naar_offerte(rec)
         if rec and rec.get('status') == 'FINISHED' and not rec.get('archived'):
             klaar.append(did)
     return klaar
+
+
+def _naar_offerte(rec: dict | None) -> None:
+    """Envelop van een werkofferte (offerId): stand ook op de offerte zetten (h_offerteverzend)."""
+    if rec and rec.get('offerId'):
+        try:
+            from .h_offerteverzend import signify_bijgewerkt
+            signify_bijgewerkt(rec)
+        except Exception as e:  # noqa: BLE001 - de envelop zelf is bijgewerkt
+            log.info('Signify %s: stand op de offerte zetten: %s', rec.get('documentId'), e)
 
 
 def _archiveren(did: str, wie: str = 'app') -> dict:
@@ -686,8 +697,9 @@ def sa_sign_intrekken(c: Ctx, b: dict) -> dict:
     did = int(b['documentId'])
     reden = str(b.get('message') or '').strip() or 'Ingetrokken door Justdata.'
     _req('recall-document', {'documentId': did, 'message': reden[:500]})
-    _bijwerken(did, lambda r: _gebeurtenis({**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')},
-                                           f"Ingetrokken door {_wie(c) or 'Justdata'}: {reden}") if r else None)
+    rec = _bijwerken(did, lambda r: _gebeurtenis({**r, 'status': 'CANCELED', 'canceledBy': _wie(c), 'cancelReason': reden, 'checkedAt': datetime.now().isoformat(timespec='seconds')},
+                                                 f"Ingetrokken door {_wie(c) or 'Justdata'}: {reden}") if r else None)
+    _naar_offerte(rec)
     c.L(f'Signify: document {did} ingetrokken.')
     return {'ok': True}
 

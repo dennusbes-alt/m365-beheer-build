@@ -17,8 +17,11 @@ def _eur(v: float) -> str:
     return f'EUR {s}'
 
 
-def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
+def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraaf: tuple = ()) -> bytes:
+    """anker/paraaf: voor Signify (zelfde onzichtbare ankers als de contractdocumenten): handtekeningveld linksboven ANKER in het vak,
+    parafeervakjes onderaan elke pagina behalve de laatste."""
     from fpdf import FPDF
+    from .h_contractdocs_pdf import ANKER, PARAAF
     from .h_offerteaanvraag import soort_regel
     nu = datetime.now()
     q = o.get('quote') or {}
@@ -32,6 +35,20 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
                     self.text(45, 175, 'CONCEPT')
 
         def footer(self):
+            if paraaf and not getattr(self, 'laatste', False):   # parafeervakjes (niet op de laatste pagina: daar de handtekening)
+                bw, bh, y0 = 30, 11, self.h - 31
+                for i, wie in enumerate(reversed(paraaf)):
+                    x0 = 190 - bw - i * (bw + 4)
+                    self.set_draw_color(*RAND)
+                    self.rect(x0, y0, bw, bh)
+                    self.set_font('Lato', '', 1)
+                    self.set_text_color(255, 255, 255)
+                    self.set_xy(x0 + 1, y0 + 1)
+                    self.cell(20, 1, PARAAF[wie])
+                    self.set_font('Lato', '', 6.5)
+                    self.set_text_color(*GRIJS)
+                    self.set_xy(x0, y0 + bh + 0.5)
+                    self.cell(bw, 3, 'Paraaf ' + ('Justdata' if wie == 'justdata' else 'klant'), align='C')
             self.set_y(-13)
             self.set_draw_color(*RAND)
             self.line(20, self.get_y() - 1, 190, self.get_y() - 1)
@@ -41,7 +58,8 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
             self.cell(85, 6, f'{_nl_datum(nu)}  |  Pagina {self.page_no()} van {{nb}}', align='R')
 
     p = Pdf(format='A4')
-    p.set_auto_page_break(True, margin=18)
+    ONDER = 36 if paraaf else 18   # ondermarge: met parafeervakjes hoger (alle pagina-eindcontroles rekenen hiermee)
+    p.set_auto_page_break(True, margin=ONDER)
     p.set_margins(20, 18, 20)
     for stijl, bestand in (('', 'Regular'), ('B', 'Bold'), ('I', 'Regular'), ('BI', 'Bold')):
         p.add_font('Lato', stijl, str(MAP / f'Lato-{bestand}.ttf'))
@@ -84,7 +102,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
         rijen = [r for r in regels if soort_regel(r) == sleutel]
         if not rijen:
             continue
-        if p.get_y() > p.h - 50:
+        if p.get_y() > p.h - ONDER - 32:
             p.add_page()
         p.ln(2)
         p.set_font('Lato', 'B', 10)
@@ -102,7 +120,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
             p.set_font('Lato', '', 8.6)
             lijnen = p.multi_cell(kol[0][1] - 2, 4.3, tekst, dry_run=True, output='LINES')
             h = max(6.5, 4.3 * len(lijnen) + 2)
-            if p.get_y() + h > p.h - 22:
+            if p.get_y() + h > p.h - ONDER - 4:
                 p.add_page()
             y = p.get_y()
             if n % 2:
@@ -121,7 +139,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
             p.set_xy(20, y + h)
 
     p.ln(4)
-    if p.get_y() > p.h - 60:
+    if p.get_y() > p.h - ONDER - 42:
         p.add_page()
     p.set_draw_color(*RAND)
     p.line(20, p.get_y(), 190, p.get_y())
@@ -142,12 +160,45 @@ def maak_pdf(o: dict, t: dict, concept: bool = False) -> bytes:
     p.set_text_color(*LEI)
     p.multi_cell(B, 4.6, 'Alle prijzen zijn exclusief btw. Abonnementen en licenties worden maandelijks (of per jaar, waar vermeld) gefactureerd vanaf de '
                          'ingangsdatum; hardware en eenmalige kosten na levering. Op deze offerte zijn de algemene voorwaarden van Justdata van toepassing.')
-    p.ln(10)
-    p.set_font('Lato', 'B', 9.5)
-    p.cell(B / 2, 5, 'Voor akkoord (klant)')
-    p.cell(B / 2, 5, 'Justdata', new_x='LMARGIN', new_y='NEXT')
-    p.set_font('Lato', '', 9)
-    p.ln(12)
-    p.cell(B / 2, 5, 'Naam, datum en handtekening')
-    p.cell(B / 2, 5, str(o.get('salesBy') or ''), new_x='LMARGIN', new_y='NEXT')
+    # ondertekening: twee vakken (klant links, Justdata rechts); bij Signify staat het handtekeningveld op het anker in het vak
+    if p.get_y() > p.h - ONDER - 62:
+        p.add_page()
+    p.laatste = True   # vanaf hier geen parafeervakjes meer (laatste pagina = handtekening)
+    p.ln(8)
+    y = p.get_y()
+    kw = (B - 10) / 2
+    for k, (wie, kop, naam) in enumerate(((1, 'Voor akkoord (klant)', o.get('contactName') or ''), (0, 'Namens Justdata', o.get('salesBy') or ''))):
+        x0 = 20 + k * (kw + 10)
+        p.set_font('Lato', 'B', 9.5)
+        p.set_text_color(*NAVY)
+        p.set_xy(x0, y)
+        p.cell(kw, 5, kop)
+        p.set_text_color(*LEI)
+        ry = y + 7
+        for lab, w in (('Naam', naam if wie == 0 else ''), ('Datum', '')):
+            p.set_font('Lato', '', 8.6)
+            p.set_text_color(*GRIJS)
+            p.set_xy(x0, ry)
+            p.cell(15, 5.5, lab)
+            p.set_font('Lato', 'B', 9)
+            p.set_text_color(*LEI)
+            if w:
+                p.cell(kw - 15, 5.5, str(w))
+            else:
+                p.set_draw_color(*RAND)
+                p.line(x0 + 15, ry + 4.6, x0 + kw, ry + 4.6)
+            ry += 6.5
+        p.set_font('Lato', '', 7.5)
+        p.set_text_color(*GRIJS)
+        p.set_xy(x0, ry + 1)
+        p.cell(40, 4, 'Handtekening')
+        p.set_draw_color(*RAND)
+        p.set_dash_pattern(dash=1.2, gap=1)
+        p.rect(x0, ry + 5, kw, 26)
+        p.set_dash_pattern()
+        if anker:   # Signify zet het handtekeningveld linksboven dit (witte, piepkleine) woord
+            p.set_font('Lato', '', 1)
+            p.set_text_color(255, 255, 255)
+            p.set_xy(x0 + 2, ry + 7)
+            p.cell(20, 1, ANKER[wie])
     return bytes(p.output())

@@ -3665,3 +3665,21 @@ button.vr-tt-c:hover { color: #1b7ea9; }
 button.oa-regel { cursor: pointer }
 button.oa-regel:hover { border-color: #9fd3ea }
 .oa-regel > svg { color: #1b7ea9; flex: none }
+
+/* v2.120 offerte naar de klant: e-mail of Signify, verzendingen */
+.oa-via { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px }
+.oa-via .oa-keuze { text-align: left; background: #fff; font: inherit; color: inherit }
+.oa-via .oa-keuze.on { background: #f3fbff }
+.oa-verzend { padding: 8px 12px; margin-top: 10px }
+.oa-send { border-top: 1px solid var(--bd, #e3e8ee); padding: 6px 0 }
+.oa-send:first-of-type { border-top: 0 }
+.oa-send.loopt { border-left: 3px solid #00aeef; padding-left: 8px }
+.oa-getekend { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; background: var(--grl); color: #245a3a; border-radius: 9px; padding: 8px 12px; font-size: 13px }
+tr.sa-metstand > td { border-bottom: 0 }
+tr.sa-standrij > td { padding-top: 0 }
+.sa-stand { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; padding-left: 4px }
+.sa-nu { font-weight: 600; color: var(--navy); margin-right: 6px }
+.sa-punt { font-size: 11.5px; padding: 1px 7px; border-radius: 8px; background: #eef2f5; color: #3d4752; border-left: 3px solid #b8c4cf }
+.sa-punt.g { border-left-color: var(--gr) } .sa-punt.b { border-left-color: #00aeef } .sa-punt.o { border-left-color: var(--or) } .sa-punt.r { border-left-color: var(--rd) }
+.sa-standkaart { margin-bottom: 12px }
+.sa-standkaart td { padding: 4px 6px; border-top: 1px solid var(--bd, #e3e8ee); vertical-align: middle }

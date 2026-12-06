@@ -1,0 +1,96 @@
+"""Stand per verkoopkans (v2.120): werkoffertes (h_offerteaanvraag + h_offerteverzend) en contractdocumenten (offerte, NDA, VWO, SLA,
+h_contractdocs + Signify) in één beeld, zodat in Sales > Verkoopkansen per kans te zien is waar het staat en wie aan zet is.
+
+`stand(kansen)` -> {kansId: {items: [{kind, title, label, color, who, wait}], next: {text, who, wait}, waitCustomer, action}}
+- kind 'offerte' = werkofferte (OA...), 'docs' = een contractdocument (ook de offerte uit Contractdocumenten).
+- wait: 'klant' (ligt bij de klant: verstuurd, ter ondertekening), 'intern' (interne goedkeuring), 'sales' (sales moet iets doen),
+  'klaar' (getekend/akkoord) of ''.
+Contractdocumenten horen bij een kans via de index (opportunityId); zonder kans in de index bij de open kans van hetzelfde bedrijf.
+Alleen lezen; een fout in een onderdeel laat de rest staan.
+"""
+from __future__ import annotations
+
+import logging
+
+log = logging.getLogger('m365beheer')
+VOLGORDE = {'sales': 0, 'klant': 1, 'intern': 2, 'klaar': 3, '': 4}   # wat bovenaan de kans komt als 'nu'
+
+
+def _offertes(per_kans: dict, ids: set) -> None:
+    from . import h_offerteaanvraag as OA
+    for o in OA._stand():
+        kid = o.get('opportunityId')
+        if not kid or int(kid) not in ids or o.get('status') in ('ingetrokken',):
+            continue
+        s = o.get('status')
+        sends = [x for x in o.get('sends') or [] if x.get('status') in ('verstuurd', 'SHARED', 'DRAFT')]
+        laatste = sends[-1] if sends else None
+        if s == 'verstuurd' and o.get('signed'):
+            label, kleur, wait = f"Getekend via Signify door {o['signed'].get('by') or 'de klant'}: akkoord uitvoeren", 'g', 'sales'
+        elif s == 'verstuurd' and o.get('signRejected'):
+            label, kleur, wait = f"Klant weigerde te tekenen{(': ' + o['signRejected']['reason']) if o['signRejected'].get('reason') else ''}", 'r', 'sales'
+        elif s == 'verstuurd' and laatste:
+            hoe = 'ter ondertekening via Signify' if laatste.get('via') == 'signify' else 'per e-mail' if laatste.get('via') == 'mail' else 'verstuurd'
+            label, kleur, wait = f"Bij de klant ({hoe} aan {(laatste.get('to') or {}).get('name') or 'de klant'}), wacht op akkoord", 'b', 'klant'
+        elif s == 'verstuurd':
+            label, kleur, wait = 'Geen lopende verzending: opnieuw versturen of afgewezen vastleggen', 'o', 'sales'
+        else:
+            label = OA.STATUS.get(s, s or '')
+            kleur = {'aangevraagd': 'o', 'in_behandeling': 'o', 'ter_goedkeuring': 'o', 'goedgekeurd': 'b', 'in_uitvoering': 'g', 'afgerond': 'g', 'afgewezen': 'r'}.get(s, '')
+            wait = {'aangevraagd': 'sales', 'in_behandeling': 'sales', 'ter_goedkeuring': 'intern', 'goedgekeurd': 'sales', 'in_uitvoering': 'klaar',
+                    'afgerond': 'klaar', 'afgewezen': ''}.get(s, '')
+        per_kans.setdefault(int(kid), []).append({'kind': 'offerte', 'id': o.get('id'), 'title': f"Werkofferte {o.get('nr')}", 'label': label, 'color': kleur,
+                                                  'wait': wait, 'who': OA.actiepunt(o).get('text') or ''})
+
+
+def _documenten(per_kans: dict, kansen: list[dict]) -> None:
+    from . import h_contractdocs as CD
+    idx = CD._json(CD.INDEX)
+    open_per_bedrijf = {}
+    for k in kansen:
+        if not k.get('final') and k.get('companyId') is not None:
+            open_per_bedrijf.setdefault(str(k['companyId']), []).append(k['id'])
+    ids = {k['id'] for k in kansen}
+    for cid, i in idx.items():
+        kid = i.get('opportunityId')
+        try:
+            kid = int(kid) if kid not in (None, '') else None
+        except (TypeError, ValueError):
+            kid = None
+        if kid not in ids:
+            kandidaten = open_per_bedrijf.get(str(cid)) or []
+            if kid is not None or len(kandidaten) != 1:
+                continue
+            kid = kandidaten[0]
+        try:
+            rec = CD._json(f'contractdocs:{int(cid)}')
+        except ValueError:
+            continue
+        for key, st in CD.doc_staat(rec, CD._enveloppen(int(cid))).items():
+            stand = st.get('state')
+            wait = {'wacht': 'klant', 'getekend': 'klaar', 'geweigerd': 'sales', 'gemaakt': 'sales', 'concept': 'sales', 'ingetrokken': 'sales',
+                    'verlopen': 'sales'}.get(stand, '')
+            wie = {'gemaakt': 'Sales: versturen (Signify of e-mail)', 'concept': 'Sales: definitief maken en versturen',
+                   'geweigerd': 'Sales: aanpassen en opnieuw versturen', 'ingetrokken': 'Sales: opnieuw versturen', 'verlopen': 'Sales: opnieuw versturen',
+                   'wacht': 'Klant: ondertekenen (herinnering sturen kan)'}.get(stand, '')
+            per_kans.setdefault(kid, []).append({'kind': 'docs', 'doc': key, 'companyId': int(cid), 'title': st.get('name') or key, 'label': st.get('label') or '',
+                                                 'color': st.get('color') or '', 'wait': wait, 'who': wie})
+
+
+def stand(kansen: list[dict]) -> dict:
+    per_kans: dict = {}
+    ids = {k['id'] for k in kansen}
+    for naam, fn in (('werkoffertes', lambda: _offertes(per_kans, ids)), ('contractdocumenten', lambda: _documenten(per_kans, kansen))):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - stand is hulp, het overzicht moet altijd komen
+            log.info('Stand per kans (%s): %s', naam, e)
+    uit = {}
+    for kid, items in per_kans.items():
+        items.sort(key=lambda x: (VOLGORDE.get(x['wait'], 9), x['kind'] != 'offerte'))
+        eerste = items[0]
+        tekst = eerste['who'] if eerste['wait'] in ('sales', 'intern') and eerste['who'] else f"{eerste['title']}: {eerste['label']}"
+        nu = {'text': tekst, 'wait': eerste['wait'], 'title': eerste['title']}
+        uit[kid] = {'items': items, 'next': nu, 'waitCustomer': sum(1 for x in items if x['wait'] == 'klant'),
+                    'action': sum(1 for x in items if x['wait'] == 'sales')}
+    return uit

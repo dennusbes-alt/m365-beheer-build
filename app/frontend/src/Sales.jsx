@@ -1,6 +1,6 @@
 // Sales: verkoopkansen invoeren en definitief maken (sales), inzien en er een klantproject van maken (app-beheerder).
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import Offertes from './Offertes.jsx';
 import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
@@ -11,7 +11,7 @@ import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTick
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
 import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen } from './Offerte.jsx';
-import { startTab } from './store.jsx';
+import { doorgeven, startTab } from './store.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
@@ -35,11 +35,11 @@ export default function Sales(props) {
         extra={deel === 'offertes' ? 'Aanvragen van collega’s: wie is aan zet, offerte maken, interne goedkeuring, klant akkoord en uitvoeren.' : deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
       {deel === 'offertes' ? <div className="mg klanten breed"><Offertes sales /></div> : deel === 'docs'
         ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
-        : <Verkoopkansen {...props} naarDocs={() => kies('docs')} />}
+        : <Verkoopkansen {...props} naarDocs={() => kies('docs')} naarOfferte={(id) => { doorgeven.offerte = id; kies('offertes'); }} />}
     </>);
 }
 
-function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs }) {
+function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte }) {
   const [d, setD] = useState(null);
   const [opt, setOpt] = useState(null);
   const [toon, setToon] = useState('open');
@@ -65,7 +65,8 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs }) {
     return false;
   };
   const t = d.totals || {};
-  const lijst = (d.opportunities || []).filter((o) => (toon === 'open' ? !o.final : toon === 'final' ? o.final && !o.project : toon === 'project' ? !!o.project : true))
+  const lijst = (d.opportunities || []).filter((o) => (toon === 'open' ? !o.final : toon === 'final' ? o.final && !o.project : toon === 'project' ? !!o.project
+    : toon === 'klant' ? !!o.process?.waitCustomer : toon === 'sales' ? !!o.process?.action : true))
     .filter((o) => !q || `${o.title} ${o.company} ${o.contact}`.toLowerCase().includes(q.toLowerCase()));
 
   const bewerk = async (o) => {
@@ -113,7 +114,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
 
   const geopend = open && (d.opportunities || []).find((o) => o.id === open);
   if (geopend) {
-    return <KansPagina o={geopend} opt={opt} d={d} beheerder={beheerder} onTerug={() => setOpen(null)} onOpslaan={() => laad(true)}
+    return <KansPagina o={geopend} opt={opt} d={d} beheerder={beheerder} naarOfferte={naarOfferte} onTerug={() => setOpen(null)} onOpslaan={() => laad(true)}
       onBulk={async (a) => { if (a === 'final') { await definitief(geopend); return; } if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
   }
 
@@ -138,7 +139,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
       <div className="mg-kaart">
         <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
           <div className="btns">
-            {[['open', 'Open'], ['final', `Definitief, nog geen project (${t.noProject || 0})`], ['project', 'Project gemaakt'], ['alle', 'Alle']].map(([k, l]) => (
+            {[['open', 'Open'], ['klant', `Wacht op klant (${t.waitCustomer || 0})`], ['sales', `Sales aan zet (${t.action || 0})`], ['final', `Definitief, nog geen project (${t.noProject || 0})`], ['project', 'Project gemaakt'], ['alle', 'Alle']].map(([k, l]) => (
               <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>))}
           </div>
           <div style={{ width: 260 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek kans of klant..." /></div>
@@ -155,8 +156,8 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
           </div>)}
         <table style={{ width: '100%' }}>
           <thead><tr>{d.canStatus && <th style={{ width: 28 }} />}<th>Kans</th><th>Klant</th><th>Fase</th><th style={{ textAlign: 'right' }}>Bedrag</th><th style={{ textAlign: 'right' }}>Kans</th><th>Verwacht</th><th>Status</th><th style={{ textAlign: 'right' }}>Acties</th></tr></thead>
-          <tbody>{lijst.map((o) => (
-            <tr key={o.id} className="klikrij" onClick={() => setOpen(o.id)} title="Openklikken: alles zien en bewerken">
+          <tbody>{lijst.map((o) => (<Fragment key={o.id}>
+            <tr className={`klikrij${o.process ? ' sa-metstand' : ''}`} onClick={() => setOpen(o.id)} title="Openklikken: alles zien en bewerken">
               {d.canStatus && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} /></td>}
               <td><b>{o.title}</b>{o.description && <div className="hint" style={{ margin: 0, maxWidth: 360, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.description}</div>}</td>
               <td>{o.company}{o.contact && <div className="hint" style={{ margin: 0 }}>{o.contact}</div>}</td>
@@ -175,7 +176,9 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
                   {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Project</Btn>}
                 </div>
               </td>
-            </tr>))}</tbody>
+            </tr>
+            {o.process && <tr className="klikrij sa-standrij" onClick={() => setOpen(o.id)}><td colSpan={d.canStatus ? 9 : 8}><StandKort p={o.process} /></td></tr>}
+          </Fragment>))}</tbody>
         </table>
         {!lijst.length && <div className="hint" style={{ padding: 10 }}>Geen kansen in deze selectie.</div>}
       </div>
@@ -508,7 +511,7 @@ async function losseKlant() {
 }
 
 // Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken
-function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjectMaken, onProject }) {
+function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onBulk, onProjectMaken, onProject }) {
   const [sleutel, setSleutel] = useState(0);   // formulier opnieuw opbouwen na opslaan
   const [docs, setDocs] = useState(null);   // stand van offerte en contractdocumenten (salesstappen)
   const [docsGen, setDocsGen] = useState(0);
@@ -532,6 +535,7 @@ function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjec
         {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
       </div>
       <SalesStappen o={o} s={docs} />
+      <KansStand p={o.process} naarOfferte={naarOfferte} />
       <div className="sa-pagina">
         <div className="mg-kaart">
           <div className="hint" style={{ marginTop: 0 }}>{o.company}{o.contact ? ` · ${o.contact}` : ''} · {eur(o.amount)} · {o.probability}% · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}</div>
@@ -540,5 +544,34 @@ function KansPagina({ o, opt, d, beheerder, onTerug, onOpslaan, onBulk, onProjec
         <div>{o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><OfferteKaart o={o} s={docs} herlaad={laadDocs} /></div>}
           {o.companyId && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart key={docsGen} o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
       </div>
+    </div>);
+}
+// ---------------------------------------------------------------- stand van werkoffertes en contractdocumenten per kans (h_kansstand.py)
+const WACHT = { sales: ['Sales aan zet', 'o'], klant: ['Wacht op klant', 'b'], intern: ['Wacht op interne goedkeuring', 'o'], klaar: ['Klaar', 'g'] };
+
+function StandKort({ p }) {
+  const w = WACHT[p.next?.wait];
+  return (
+    <div className="sa-stand">
+      {w && <Chip k={w[1]}>{w[0]}</Chip>}
+      <span className="sa-nu">{p.next?.text}</span>{p.items.length > 1 && <span className="hint" style={{ margin: 0 }}>verder:</span>}
+      {p.items.slice(1).map((x, i) => <span key={i} className={`sa-punt ${x.color || 'mu'}`} title={x.who || ''}><b>{x.title}</b> {x.label}</span>)}
+    </div>);
+}
+
+function KansStand({ p, naarOfferte }) {
+  if (!p?.items?.length) return null;
+  return (
+    <div className="mg-kaart sa-standkaart">
+      <b style={{ color: 'var(--navy)' }}>Waar staat deze kans?</b>
+      <span className="hint" style={{ margin: '0 0 0 8px' }}>Werkoffertes en contractdocumenten, wie aan zet is en wat er bij de klant ligt.</span>
+      <table style={{ width: '100%', marginTop: 6 }}><tbody>{p.items.map((x, i) => (
+        <tr key={i}>
+          <td style={{ width: 210 }}><b>{x.title}</b></td>
+          <td><Chip k={x.color || ''}>{x.label}</Chip></td>
+          <td>{WACHT[x.wait] && <Chip k={WACHT[x.wait][1]}>{WACHT[x.wait][0]}</Chip>}</td>
+          <td className="hint" style={{ margin: 0 }}>{x.who}</td>
+          <td style={{ textAlign: 'right' }}>{x.kind === 'offerte' && naarOfferte && <Btn s onClick={() => naarOfferte(x.id)}>Offerte openen</Btn>}</td>
+        </tr>))}</tbody></table>
     </div>);
 }

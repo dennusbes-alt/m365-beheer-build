@@ -2138,6 +2138,24 @@ API['sa.bedrijf.nieuw'] = lambda c, b: (time.sleep(0.6), c.L(f"(testmodus) Klant
 API['sa.overzicht'] = (lambda f: lambda c, b: {**f(c, b), 'canStatus': True, 'canProject': True})(API['sa.overzicht'])
 
 
+def _sa_ov_stand(c, b):
+    """v2.120: kansen die een offerteaanvraag aanmaakte (nep-Autotask) ook in de lijst, en de stand per kans zoals de echte sa.overzicht."""
+    from . import h_offerteaanvraag as _OA
+    from .h_sales import _met_stand
+    for o in _OA._stand():
+        if o.get('opportunityId') and not any(x['id'] == int(o['opportunityId']) for x in _SA):
+            _SA.append({'id': int(o['opportunityId']), 'title': f"{o['nr']} {o.get('title') or ''}", 'company': o.get('company') or '', 'companyId': o.get('companyId'),
+                        'contact': o.get('contactName') or '', 'contactId': o.get('contactId'), 'owner': 'Beheerder Test', 'amount': 0.0, 'cost': 0, 'monthly': 0,
+                        'probability': 50, 'close': '2027-01-05', 'closed': '', 'stage': 1, 'stageLabel': 'Kennismaking', 'status': 'Active', 'final': False,
+                        'description': f"Offerteaanvraag {o['nr']}", 'created': '2026-12-06', 'project': None})
+    return _met_stand({**_sa_ov(c, b), 'canStatus': True, 'canProject': True})
+
+
+API['sa.overzicht'] = _sa_ov_stand
+from . import h_offerteaanvraag as _HOA2  # noqa: E402
+_HOA2._kans_maken = lambda at, o, ik: 900 + int(str(o['nr'])[-3:])   # nep-Autotask kent geen Opportunities POST: vast kansnummer per aanvraag
+
+
 # ---------- v2.36: snel ticket in de timesheet en Datto RMM (nagebootst) ----------
 def _ts_ticket(c, b):
     from datetime import datetime

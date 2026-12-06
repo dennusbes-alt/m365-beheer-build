@@ -634,7 +634,9 @@ def _enveloppen(cid: int) -> list[dict]:
         from . import h_signify as SG
         if not SG.gekoppeld():
             return []
-        return sorted((SG._vorm(x) for x in SG._alle().values() if str(x.get('companyId')) == str(cid)), key=lambda x: str(x.get('sentAt') or ''), reverse=True)
+        # enveloppen van werkoffertes (offerId, h_offerteverzend) horen niet bij de contractdocumenten
+        return sorted((SG._vorm(x) for x in SG._alle().values() if str(x.get('companyId')) == str(cid) and not x.get('offerId')),
+                      key=lambda x: str(x.get('sentAt') or ''), reverse=True)
     except Exception as e:  # noqa: BLE001 - status is hulp
         log.info('Contractdocumenten: Signify-enveloppen lezen: %s', e)
         return []
@@ -778,6 +780,8 @@ def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 log.info('Signify vernieuwen (overzicht): %s', e)
         for x in SG._alle(vers=vers).values():
+            if x.get('offerId'):   # werkofferte (h_offerteverzend): eigen overzicht bij de offerte
+                continue
             env.setdefault(str(x.get('companyId')), []).append(SG._vorm(x))
             idx.setdefault(str(x.get('companyId')), {'company': x.get('company') or '', 'opportunityId': x.get('opportunityId')})
     uit = []

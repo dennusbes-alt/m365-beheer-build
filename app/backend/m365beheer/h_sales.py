@@ -95,7 +95,7 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     item = _CACHE.get('ov')
     if item and not b.get('fresh') and time.time() - item[0] < 60:
-        return item[1]
+        return _met_stand(item[1])
     at = A._at()
     st = statussen(at)
     velden = ['id', 'title', 'companyID', 'contactID', 'ownerResourceID', 'amount', 'cost', 'probability', 'projectedCloseDate', 'stage', 'status',
@@ -137,7 +137,17 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
                                             'noProject': sum(1 for o in uit if o['final'] and not o['project'])},
            'canEdit': is_sales(c.staat), 'canStatus': is_sales(c.staat), 'canProject': is_sales(c.staat), 'at': datetime.now().strftime('%H:%M')}
     _CACHE['ov'] = (time.time(), res)
-    return res
+    return _met_stand(res)
+
+
+def _met_stand(res: dict) -> dict:
+    """Per kans de stand van werkoffertes en contractdocumenten (h_kansstand); altijd vers uit de gedeelde lijsten, niet in de cache van 60 s."""
+    from .h_kansstand import stand
+    st = stand(res['opportunities'])
+    kansen = [{**o, 'process': st.get(o['id'])} for o in res['opportunities']]
+    open_l = [o for o in kansen if not o['final'] or (o.get('process') or {}).get('waitCustomer') or (o.get('process') or {}).get('action')]
+    return {**res, 'opportunities': kansen, 'totals': {**res['totals'], 'waitCustomer': sum(1 for o in open_l if (o.get('process') or {}).get('waitCustomer')),
+                                                       'action': sum(1 for o in open_l if (o.get('process') or {}).get('action'))}}
 
 
 @api('sa.opslaan')
