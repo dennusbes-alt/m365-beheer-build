@@ -2,7 +2,8 @@
 // bestellen voor het project, en alle ticketacties (licenties, telefonie, abonnement/pakket, nieuwe medewerker met serveraccount,
 // uit dienst) bij een projecttaak. Die lopen via één werkticket per taak (pr.taak.ticket); de tijd komt op de projecttaak.
 import { useEffect, useState } from 'react';
-import { Boxes, Briefcase, KeyRound, Package, PackagePlus, Phone, Search, Server, ShoppingCart, Smartphone, Trash2, UserMinus, UserPlus, Wrench } from 'lucide-react';
+import { Boxes, Briefcase, KeyRound, Package, PackagePlus, Phone, Search, Server, ShoppingCart, Smartphone, Trash2, UserMinus, UserPlus, Wrench, ClipboardList } from 'lucide-react';
+import { offerteAanvragen } from './Offertes.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -94,7 +95,9 @@ export function TaakActiesKnop({ project, t, taken }) {
       [UserPlus, 'Nieuwe medewerker', 'Microsoft 365-account, licentie en serveraccount (Datto), zoals bij een ticket', via((tk) => nieuweGebruiker(tk, omg))],
       [Server, 'Serveraccount aanmaken', 'Active Directory-account op de domeincontroller van de klant via Datto RMM', via((tk) => nieuweGebruiker(tk, omg, { alleenServer: true }))],
       [UserMinus, 'Medewerker uit dienst', 'Blokkeren, postvak, licenties en serveraccount uitschakelen', via((tk) => uitDienst(tk, omg))]]],
-    ['Bestellen', [
+    ['Klant wil iets afnemen', [
+      [ClipboardList, 'Offerte aanvragen bij sales', 'Prijs nog afspreken: sales maakt de offerte (gekoppeld aan deze taak), de directie keurt goed, na akkoord regelt de app bestellen, contract en facturatie',
+        () => offerteAanvragen({ projectId: project.id, projectName: project.name, taskId: t.id, taskTitle: t.title, companyId: project.companyId, company: project.company })],
       [KeyRound, 'Licentie aanvragen (Pax8)', '', via((tk) => licentieAanvragen(tk, 1))],
       [KeyRound, 'Licentie opzeggen (Pax8)', '', via((tk) => licentieAanvragen(tk, -1))],
       [Phone, 'Telefonie aanvragen (IPOne)', 'Vaste telefonie of mobiel, bijv. voor de oplevering', via((tk) => telefonieAanvragen(tk, 1))],

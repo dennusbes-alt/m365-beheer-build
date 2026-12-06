@@ -1,7 +1,8 @@
 // Mijn dag: persoonlijk dashboard (startpagina). Alles wat jij moet opvolgen: tickets, to-do's, service calls, projecttaken,
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket } from 'lucide-react';
+import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket, ClipboardList } from 'lucide-react';
+import { naarOfferte } from './Offertes.jsx';
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
@@ -287,6 +288,14 @@ export default function Dashboard() {
               titel={`Jij bestelt: ${x.qty > 0 ? '+' : ''}${x.qty} ${x.product}`} sub={[x.company, `opgepakt ${x.pickedAt || ''}`, 'nog afronden'].filter(Boolean).join(' · ')} />)}
             {(lic.requested || []).map((x) => <Regel key={`r${x.id}`} onClick={() => x.ticketId && openTicket(x.ticketId)} titel={`Aangevraagd: ${x.qty > 0 ? '+' : ''}${x.qty} ${x.product}`}
               sub={[x.company, x.status === 'opgepakt' ? `${x.pickedBy} is ermee bezig` : 'wacht op de directie'].filter(Boolean).join(' · ')} />)}
+          </Blok>)}
+
+        {((d.offers?.todo || []).length + (d.offers?.mine || []).length) > 0 && (
+          <Blok icon={ClipboardList} titel="Offerteaanvragen" actie={<button className="linkknop" onClick={() => naar('servicedesk', { sd: 'offertes' })}>alle</button>}>
+            {(d.offers.todo || []).map((o) => <Regel key={`t${o.id}`} rood={o.next?.who === 'directie'} oranje={o.next?.who !== 'directie'} onClick={() => naarOfferte(o.id)}
+              titel={o.next?.text || o.statusLabel} sub={[o.nr, o.title, o.company, `door ${o.by}`].filter(Boolean).join(' · ')} />)}
+            {(d.offers.mine || []).map((o) => <Regel key={`m${o.id}`} oranje={o.myAction} onClick={() => naarOfferte(o.id)}
+              titel={`${o.nr} ${o.title}`} sub={[o.company, o.statusLabel, o.myAction ? `jij: ${o.next?.text || ''}` : ''].filter(Boolean).join(' · ')} />)}
           </Blok>)}
 
         {((ord.toOrder || []).length + (ord.orderedByMe || []).length + (ord.mine || []).length) > 0 && (

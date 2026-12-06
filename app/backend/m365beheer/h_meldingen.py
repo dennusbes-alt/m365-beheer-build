@@ -135,6 +135,11 @@ def _voorraad(naam: str) -> list[dict]:
     return uit
 
 
+def _offertes(c: Ctx) -> list[dict]:
+    from .h_offerteaanvraag import meldingen
+    return meldingen(c)
+
+
 def _wachten(naam: str) -> list[dict]:
     from .h_wachten import SOORTEN, _stand
     uit = []
@@ -275,7 +280,8 @@ def _bereken(c: Ctx) -> dict:
         items = [x for f in delen for x in f.result()]
     items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijdgoedkeuring, ik) + veilig(_soc) + veilig(_darkweb)
     items += veilig(_signify, c.staat)
-    volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
+    items += veilig(_offertes, c)
+    volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'offerte': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}
     _CACHE['lijst'] = (time.time(), uit)

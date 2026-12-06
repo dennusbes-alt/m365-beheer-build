@@ -6,7 +6,7 @@ import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
+  ClipboardList, Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -20,6 +20,7 @@ import { abonnementWijzigen } from './Abonnementen.jsx';
 import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
+import { AfnameKaart, offerteAanvragen } from './Offertes.jsx';
 import { serviceCall } from './Planning.jsx';
 import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
 import { ProblemChip, ProblemKaart, problemMaken, samenvoegen } from './Problem.jsx';
@@ -116,6 +117,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
         <div className="tv-links">
           {/* v2.116: beschrijving (ingekort) en alle acties bovenaan, zodat je niet hoeft te scrollen; daarna invoer, advies en tijdlijn */}
           <LicentieKaart t={tk} l={t.license} omg={omg} />
+          <AfnameKaart key={`af-${gen || 0}`} t={tk} onActie={klaar} />
           <Beschrijving t={t} wijzig={wijzig} />
           <Card title="Acties" icon={ListChecks} className="tv-acties-kaart"><Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} /></Card>
           <Invoer d={d} t={tk} klaar={klaar} />
@@ -477,7 +479,9 @@ function Acties({ d, t, omg, klaar, onClose }) {
           onClick={() => problemMaken([t]).then((x) => x && klaar())} />}
         {t.kind === 'problem' && <div className="hint" style={{ margin: '2px 0 6px' }}>Dit is een problem: koppel incidenten en rond af in de kaart 'Incidenten van dit problem'.</div>}
       </Groep>}
-      <Groep titel="Bestellen">
+      <Groep titel="Klant wil iets afnemen">
+        <Actie icon={ClipboardList} titel="Offerte aanvragen bij sales" v="p" uitleg="Prijs nog afspreken of een grotere klus (producten, licenties, telefonie, abonnementen, arbeid): sales maakt de offerte, de directie keurt goed, na akkoord van de klant regelt de app bestellen, contract en facturatie"
+          onClick={() => offerteAanvragen(t).then((x) => x && klaar())} />
         <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
         <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie aanvragen (IPOne)" uitleg="Vaste telefonie of mobiel; de app stelt voor wat deze klant al heeft" onClick={() => telefonieAanvragen(t, 1).then(klaar)} />

@@ -205,6 +205,13 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
         o.update(soort='telefonie', iponeKey=str(b['iponeKey']), forWho=str(b.get('forWho') or '').strip()[:120])
     elif b.get('forWho'):
         o['forWho'] = str(b.get('forWho') or '').strip()[:120]
+    if b.get('offerNr'):   # v2.118: uit een offerteaanvraag (akkoord klant): de offerteprijs gaat op het contract (en dus naar Exact)
+        o['offerNr'] = str(b['offerNr'])[:20]
+        try:
+            if b.get('offerPrice') not in (None, ''):
+                o['offerPrice'] = round(float(b['offerPrice']), 2)
+        except (TypeError, ValueError):
+            pass
     if b.get('atClose'):   # opgegeven bij het afronden van het ticket (Ready to Invoice): het ticket wacht niet meer
         o['atClose'] = True
     if b.get('serviceId'):   # gekozen uit de Pax8-licenties: product, termijn en de Autotask-dienst liggen vast
@@ -615,6 +622,10 @@ def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
                 item = _nieuwe_dienst(at, str(ns.get('name') or '').strip()[:150], float(ns.get('price') or 0), float(ns.get('cost') or 0))
             elif x.get('itemId'):
                 item = int(x['itemId'])
+                if o.get('offerPrice') is not None and o.get('serviceId') and int(o['serviceId']) == item and k == 'service' and x.get('price') in (None, ''):
+                    prijs_vast = o['offerPrice']   # v2.118: prijs zoals in de offerte die de klant accepteerde
+                elif x.get('price') not in (None, ''):
+                    prijs_vast = float(x['price'])
             else:
                 continue
             naam_item = (at.req('GET', f"{'ServiceBundles' if k == 'bundle' else 'Services'}/{item}").get('item') or {}).get('name') or str(item)

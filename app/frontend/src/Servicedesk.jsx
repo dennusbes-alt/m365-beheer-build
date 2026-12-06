@@ -1,10 +1,11 @@
 // Servicedesk: snel een ticket maken (met een kwartier tijd), je eigen open tickets met oplossingen uit IT Glue,
 // en voor de eerste lijn tickets van de tweede lijn die met bestaande kennis zelf op te pakken zijn. Plus de IT Glue-koppeling
 // en de tweede lijn instellen (alleen de app-beheerder).
+import Offertes from './Offertes.jsx';
 import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, ChevronDown, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, ChevronDown, ClipboardList, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
 import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
@@ -65,7 +66,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone], ['capaciteit', 'Capaciteit', Gauge],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['offertes', 'Offertes', ClipboardList], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone], ['capaciteit', 'Capaciteit', Gauge],
     ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
@@ -84,6 +85,7 @@ export default function Servicedesk() {
                 : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} />
                   : actief === 'todo' ? <Todos key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
+                  : actief === 'offertes' ? <Offertes key={gen} />
                   : actief === 'klant' ? <KlantDashboards key={gen} />
                   : actief === 'capaciteit' ? <Capaciteit key={gen} />
                   : actief === 'timesheet' ? <Timesheet key={gen} />

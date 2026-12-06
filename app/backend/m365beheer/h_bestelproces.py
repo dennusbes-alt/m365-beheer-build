@@ -204,9 +204,11 @@ def vr_koppel(c: Ctx, b: dict) -> dict:
     return {'order': uit, 'warning': let_op}
 
 
-def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[dict]) -> dict:
+def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[dict], ticket: dict | None = None) -> dict:
     """Hardware-regels (code P) van een definitieve offerte op de bestellijst: met klant, offertenummer en kans, zodat pakbon, verzendmail
-    en binnenkomst bij die offerte horen. Regels die al op de lijst staan (zelfde offerte + regel) worden niet dubbel gezet."""
+    en binnenkomst bij die offerte horen. Regels die al op de lijst staan (zelfde offerte + regel) worden niet dubbel gezet.
+    v2.118: met de offerteprijs ('price') en een leverticket als bestemming: zonder ticket kwam de hardware bij binnenkomst alleen op
+    voorraad en werd hij nooit aan de klant gefactureerd."""
     import uuid
     from .h_voorraad import _lock, _stand, _bewaar, _wie, producten
     from . import h_autotask as A
@@ -235,6 +237,13 @@ def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[di
                  'note': f"Offerte {nummer}".strip() + (f": {r['omschrijving']}" if r.get('omschrijving') else ''), 'productId': (p or {}).get('id'),
                  'company': klant[:100], 'companyId': cid, 'quoteNumber': nummer, 'quoteLine': sleutel[1],
                  'opportunityId': int(kans) if kans else None, 'source': 'offerte', 'status': 'open', 'charged': False}
+            try:
+                if float(r.get('prijs') or 0) > 0:
+                    o['price'] = round(float(r['prijs']), 2)
+            except (TypeError, ValueError):
+                pass
+            if ticket and ticket.get('id'):
+                o.update(ticketId=int(ticket['id']), ticketNumber=ticket.get('ticketNumber') or '', ticketTitle=(ticket.get('title') or '')[:150])
             st['orders'].append(o)
             gezet.append(o)
         if gezet:

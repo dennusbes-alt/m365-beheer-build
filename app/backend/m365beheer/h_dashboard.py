@@ -161,7 +161,8 @@ def _start(c, at, ik, sleutel, achter: bool = False):
     import threading
     delen = {'tickets': lambda: _tickets(at, ik), 'todos': lambda: _todos(c, at, ik), 'calls': lambda: _servicecalls(at, ik), 'tasks': lambda: _taken(at, ik),
              'licenses': lambda: _licenties(c, ik), 'today': lambda: _vandaag(c, at, ik), 'orders': lambda: _bestellingen(c, ik),
-             'klant': lambda: __import__('m365beheer.h_klantdashboard', fromlist=['x']).op_mijn_dag(c)}
+             'klant': lambda: __import__('m365beheer.h_klantdashboard', fromlist=['x']).op_mijn_dag(c),
+             'offers': lambda: __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_mijn_dag(c)}
     job = {'parts': {}, 'errors': {}, 'pending': set(delen), 'started': time.time()}
     _JOBS[sleutel] = job
 
@@ -172,7 +173,7 @@ def _start(c, at, ik, sleutel, achter: bool = False):
                 job['parts'][k] = f()
         except Exception as e:  # noqa: BLE001 - één onderdeel mag de rest niet tegenhouden
             log.info('Mijn dag %s: %s', k, e)
-            job['parts'][k] = {} if k in ('licenses', 'orders') else []
+            job['parts'][k] = {} if k in ('licenses', 'orders', 'offers') else []
             job['errors'][k] = str(e)[:160]
         finally:
             job['pending'].discard(k)

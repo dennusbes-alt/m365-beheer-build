@@ -299,7 +299,8 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
     if any(x.startswith('#P ') for x in let_op):   # hardware van de offerte: op de bestellijst, gekoppeld aan offerte, klant en kans
         from .h_bestelproces import uit_offerte
         try:
-            besteld = uit_offerte(c, cid, str(data.get('naam') or ''), nummer, b.get('opportunityId'), o.get('regels') or [])
+            besteld = uit_offerte(c, cid, str(data.get('naam') or ''), nummer, b.get('opportunityId'), o.get('regels') or [],
+                                  ticket=_leverticket(at, cid, nummer, o))
         except Exception as e:  # noqa: BLE001
             fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
@@ -322,6 +323,30 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
             gewonnen = False
     c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
     return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
+
+
+def _leverticket(at, cid: int, nummer: str, o: dict) -> dict | None:
+    """v2.118: één ticket 'Levering hardware offerte <nr>' waar de bestelde hardware bij binnenkomst op komt (TicketCharges tegen de
+    offerteprijs), zodat Facturatie hem factureert. Bestaat het al (opnieuw definitief), dan dat ticket."""
+    from . import h_autotask as A
+    if o.get('leverTicket'):
+        return o['leverTicket']
+    titel = f'Levering hardware offerte {nummer}'.strip()
+    try:
+        bestaand = at.query('Tickets', [{'op': 'eq', 'field': 'companyID', 'value': int(cid)}, {'op': 'eq', 'field': 'title', 'value': titel}],
+                            ['id', 'ticketNumber', 'title'], 1)
+        if bestaand:
+            o['leverTicket'] = bestaand[0]
+            return bestaand[0]
+        hw = [f"- {r.get('aantal') or 1}x {r.get('naam')}" for r in o.get('regels') or [] if str(r.get('code') or '')[:1].upper() == 'P']
+        t = A._nieuw_ticket(at, int(cid), titel, 'Hardware uit de offerte (akkoord klant). Bij binnenkomst komt elk product op dit ticket '
+                            'tegen de offerteprijs; rond het ticket af na levering, dan factureert Facturatie de producten.\n\n' + '\n'.join(hw),
+                            A._ik(at), A._instellingen())
+        o['leverTicket'] = {'id': t.get('id'), 'ticketNumber': t.get('number') or '', 'title': titel}
+        return o['leverTicket']
+    except ApiFout as e:
+        log.info('Leverticket offerte %s: %s', nummer, e)
+        return None
 
 
 @api('sa.docs.offerte.regels')

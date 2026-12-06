@@ -242,7 +242,7 @@ function BinnenVenster({ o, producten, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />Binnengekomen</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : o.projectId ? <> · gaat direct op project <b>{o.projectName}</b>{o.taskTitle ? ` (taak ${o.taskTitle})` : ''}</> : ' · gaat op voorraad'}</div>
+      <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : o.projectId ? <> · gaat direct op project <b>{o.projectName}</b>{o.taskTitle ? ` (taak ${o.taskTitle})` : ''}</> : ' · gaat op voorraad'}{o.price != null && (o.ticketNumber || o.projectId) ? <> · tegen de offerteprijs <b>{`€ ${Number(o.price).toFixed(2).replace('.', ',')}`}</b> per stuk{o.quoteNumber ? ` (offerte ${o.quoteNumber})` : ''}</> : null}</div>
       <label className="f">Aantal binnen</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} />
       {!bestaand && <>
         <label className="f">Product</label>

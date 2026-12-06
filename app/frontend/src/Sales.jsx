@@ -1,7 +1,8 @@
 // Sales: verkoopkansen invoeren en definitief maken (sales), inzien en er een klantproject van maken (app-beheerder).
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
+import Offertes from './Offertes.jsx';
+import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
@@ -22,14 +23,17 @@ const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') 
 export default function Sales(props) {
   const [deel, setDeel] = useState(() => { let w = 'kansen'; try { w = localStorage.getItem('sa.deel') || w; } catch { /* geen opslag */ } return startTab('sales', w); });
   const [wacht, setWacht] = useState(null);
+  const [oa, setOa] = useState(0);
+  useEffect(() => { api('oa.lijst', {}, { quiet: true }).then((r) => setOa(r.myActions || 0)).catch(() => {}); }, []);
   useEffect(() => { api('sa.docs.overzicht', {}, { quiet: true }).then((r) => setWacht(r.counts?.tekenen || 0)).catch(() => {}); }, []);
   const kies = (k) => { setDeel(k); try { localStorage.setItem('sa.deel', k); } catch { /* geen opslag */ } };
   return (
     <>
       <SubNav los value={deel} onChange={kies} items={[['kansen', 'Verkoopkansen', TrendingUp, 0, 'Pipeline, definitief maken, contract en project'],
+        ['offertes', 'Offerteaanvragen', ClipboardList, oa || 0, 'Aanvragen van medewerkers vanuit tickets en projecten: offerte maken, goedkeuren, versturen, akkoord'],
         ['docs', 'Contractdocumenten', FileText, wacht ? `${wacht} wacht op handtekening` : 0, 'NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden']]}
-        extra={deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
-      {deel === 'docs'
+        extra={deel === 'offertes' ? 'Aanvragen van collega’s: wie is aan zet, offerte maken, interne goedkeuring, klant akkoord en uitvoeren.' : deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
+      {deel === 'offertes' ? <div className="mg klanten breed"><Offertes sales /></div> : deel === 'docs'
         ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
         : <Verkoopkansen {...props} naarDocs={() => kies('docs')} />}
     </>);

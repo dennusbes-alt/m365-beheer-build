@@ -29,8 +29,9 @@ export function fase(o) {
   return 'besteld';
 }
 export function bestemming(o) {
-  if (o.ticketId) return ['ticket', `Ticket ${o.ticketNumber || o.ticketId}`, o.ticketTitle || ''];
-  if (o.projectId) return ['project', `Project ${o.projectName || o.projectId}`, o.taskTitle ? `taak ${o.taskTitle}` : ''];
+  const off = o.quoteNumber ? ` · offerte ${o.quoteNumber}${o.price != null ? ` (${'€'} ${Number(o.price).toFixed(2).replace('.', ',')} p/st)` : ''}` : '';   // v2.118: bij welke offerte en tegen welke prijs
+  if (o.ticketId) return ['ticket', `Ticket ${o.ticketNumber || o.ticketId}`, (o.ticketTitle || '') + off];
+  if (o.projectId) return ['project', `Project ${o.projectName || o.projectId}`, (o.taskTitle ? `taak ${o.taskTitle}` : '') + off];
   if (o.quoteNumber) return ['offerte', `Offerte ${o.quoteNumber}`, ''];
   return ['los', 'Voorraad', ''];
 }

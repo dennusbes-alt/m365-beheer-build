@@ -120,6 +120,19 @@ def ophalen(van: str, tot: str) -> dict:
             log.info('Facturatie: TicketCharges niet opgehaald (%s)', e)
             return []
 
+    def projectkosten():
+        """Producten op projecten (ProjectCharges, v2.118): bestellingen voor een project(taak), ook uit een offerteaanvraag.
+        Zelfde regels als bij tickets: factureerbaar, nog niet gefactureerd, gekocht in de maand. Zonder deze opvraging werden
+        producten op projecten nooit gefactureerd."""
+        try:
+            return at.query('ProjectCharges', [{'op': 'gte', 'field': 'datePurchased', 'value': begin}, {'op': 'lt', 'field': 'datePurchased', 'value': tot},
+                                               {'op': 'eq', 'field': 'isBillableToCompany', 'value': True},
+                                               {'op': 'eq', 'field': 'isBilled', 'value': False}],
+                            ['id', 'projectID', 'name', 'productID', 'unitQuantity', 'unitPrice', 'datePurchased'], 5000, 5000)
+        except ApiFout as e:
+            log.info('Facturatie: ProjectCharges niet opgehaald (%s)', e)
+            return []
+
     def mijlpalen():
         """Vaste prijs-contracten: mijlpalen die nog niet gefactureerd zijn (status niet 'billed')."""
         try:
@@ -133,6 +146,7 @@ def ophalen(van: str, tot: str) -> dict:
             return []
     with ThreadPoolExecutor(max_workers=5) as ex:
         f_kosten = ex.submit(kosten)
+        f_pkosten = ex.submit(projectkosten)
         f_mijl = ex.submit(mijlpalen)   # vaste prijs (v2.105): hoort bij uurtje factuurtje
         f_tijd = ex.submit(at.query, 'TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': begin}, {'op': 'lt', 'field': 'dateWorked', 'value': tot},
                                                      {'op': 'eq', 'field': 'isNonBillable', 'value': False}],
@@ -148,6 +162,7 @@ def ophalen(van: str, tot: str) -> dict:
         f_rti = ex.submit(rti_lijst)
         alle_tijd, rti = f_tijd.result(), f_rti.result()
         charges, mijl = [c for c in f_kosten.result() if c.get('productID')], f_mijl.result()   # alleen geleverde producten
+        pcharges = [c for c in f_pkosten.result() if c.get('productID')]
     gb = geboekt([x['id'] for x in alle_tijd])
     tijd = [x for x in alle_tijd if not gb or x['id'] not in gb]
     al_geboekt = round(sum(float(x.get('hoursToBill') if x.get('hoursToBill') is not None else x.get('hoursWorked') or 0) for x in alle_tijd if gb and x['id'] in gb), 1)
@@ -181,7 +196,8 @@ def ophalen(van: str, tot: str) -> dict:
     extra = {t.get('contractID') for t in tickets.values() if t.get('contractID')} - set(contracten)
     if extra:
         contracten.update({x['id']: x for x in _in(at, 'Contracts', extra, ['id', 'contractType', 'contractName'])})
-    projecten = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken.values()}, ['id', 'projectName', 'companyID', 'contractID'])}
+    projecten = {x['id']: x for x in _in(at, 'Projects', {t.get('projectID') for t in taken.values()} | {x.get('projectID') for x in pcharges},
+                                         ['id', 'projectName', 'companyID', 'contractID'])}
     extra_p = {p.get('contractID') for p in projecten.values() if p.get('contractID')} - set(contracten)
     if extra_p:
         contracten.update({x['id']: x for x in _in(at, 'Contracts', extra_p, ['id', 'contractType', 'contractName'])})
@@ -197,7 +213,7 @@ def ophalen(van: str, tot: str) -> dict:
         gedekt = set()
     return {'gedekt': gedekt, 'tijd': tijd, 'rti': [t['id'] for t in rti], 'contracten': contracten, 'tm': tm, 'tickets': tickets, 'taken': taken, 'projecten': projecten,
             'bedrijven': bedrijven, 'mensen': mensen, 'rollen': rollen, 'link': lambda tid: _link(at, tid), 'eind': eind,
-            'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges,
+            'alGeboekt': al_geboekt, 'geboektBekend': gb is not None, 'charges': charges, 'pcharges': pcharges,
             'mijlpalen': [{**m, 'contract': vaste.get(m.get('contractID')) or {}, 'ticketId': vast_ticket.get(m.get('contractID'))} for m in mijl],
             # als tekst: Autotask geeft keuzelijstwaarden als '5' en de status van een ticket als 5 (anders stond elk ticket op 'nog open');
             # Ready to Invoice is ook afgerond (alleen nog factureren)
@@ -290,6 +306,17 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                            'open': open_t(t)})
         k['tickets'][t['id']] = k['tickets'].get(t['id']) or {'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '',
                                                               'rti': t['id'] in r['rti'], 'url': r['link'](t['id'])}
+    for x in r.get('pcharges') or []:   # producten op projecten (v2.118): 'q<id>', altijd te factureren (een project loopt lang)
+        lid = f"q{x['id']}"
+        pr = (r.get('projecten') or {}).get(x.get('projectID')) or {}
+        if lid in gedaan or pr.get('companyID') in (None, ''):
+            continue
+        k = klant(pr['companyID'])
+        k['lines'].append({'id': lid, 'kind': 'product', 'date': str(x.get('datePurchased') or '')[:10], 'ticketId': None, 'projectId': pr.get('id'),
+                           'ref': pr.get('projectName') or '', 'title': f"Project {pr.get('projectName') or ''}", 'employee': '', 'level': '', 'role': '',
+                           'notes': f"Product: {x.get('name') or ''}", 'hours': 0, 'qty': float(x.get('unitQuantity') or 0),
+                           'rate': round(float(x.get('unitPrice') or 0), 2), 'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2),
+                           'contract': '', 'open': False})
     for m in r.get('mijlpalen') or []:   # vaste prijs (v2.105): Fixed Price-contract / vaste prijs-ticket, per mijlpaal
         lid = f"m{m['id']}"
         cid = (m.get('contract') or {}).get('companyID')
@@ -532,7 +559,16 @@ def fa_nul(c: Ctx, b: dict) -> dict:
     ok, fout, log_ = 0, [], []
     for l in regels:
         try:
-            if l.get('kind') == 'product':
+            if l.get('kind') == 'product' and str(l['id']).startswith('q'):   # product op een project
+                cid = int(str(l['id'])[1:])
+                try:
+                    at.req('PATCH', f"Projects/{int(l['projectId'])}/Charges", {'id': cid, 'isBillableToCompany': False})
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('PATCH', 'ProjectCharges', {'id': cid, 'isBillableToCompany': False})
+                hoe = 'product'
+            elif l.get('kind') == 'product':
                 cid = int(str(l['id'])[1:])
                 try:
                     at.req('PATCH', f"Tickets/{int(l['ticketId'])}/Charges", {'id': cid, 'isBillableToCompany': False})
@@ -548,7 +584,7 @@ def fa_nul(c: Ctx, b: dict) -> dict:
                 except ApiFout as e:   # te factureren uren (hoursToBill) zijn alleen-lezen in Autotask: niet-factureerbaar is de enige weg
                     raise ApiFout(f'Autotask weigert deze tijdregel te wijzigen (meestal: de timesheet is al ingediend of de tijd is al geboekt). {str(e)[:160]}', e.status) from None
             ok += 1
-            log_.append({'id': l['id'], 'how': hoe, 'ticketId': l.get('ticketId'), 'company': l['company'], 'ref': l.get('ref'), 'title': l.get('title'),
+            log_.append({'id': l['id'], 'how': hoe, 'ticketId': l.get('ticketId'), 'projectId': l.get('projectId'), 'company': l['company'], 'ref': l.get('ref'), 'title': l.get('title'),
                          'employee': l.get('employee'), 'hours': l.get('hours'), 'amount': l.get('amount'), 'reason': reden, 'by': _wie(c),
                          'at': datetime.now().isoformat(timespec='minutes'), 'period': d['period']['code']})
         except ApiFout as e:
@@ -574,7 +610,15 @@ def fa_nul_terug(c: Ctx, b: dict) -> dict:
     if not x:
         raise ApiFout('Niet gevonden.')
     at = A._at()
-    if x['how'] == 'product':
+    if x['how'] == 'product' and str(x['id']).startswith('q'):
+        cid = int(str(x['id'])[1:])
+        try:
+            at.req('PATCH', f"Projects/{int(x['projectId'])}/Charges", {'id': cid, 'isBillableToCompany': True})
+        except ApiFout as e:
+            if e.status not in (404, 405):
+                raise
+            at.req('PATCH', 'ProjectCharges', {'id': cid, 'isBillableToCompany': True})
+    elif x['how'] == 'product':
         cid = int(str(x['id'])[1:])
         try:
             at.req('PATCH', f"Tickets/{int(x['ticketId'])}/Charges", {'id': cid, 'isBillableToCompany': True})

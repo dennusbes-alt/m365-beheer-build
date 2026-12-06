@@ -1,0 +1,275 @@
+// Offerteaanvragen (v2.118): een medewerker vraagt vanuit een ticket of project een offerte aan bij sales; sales maakt hem, de directie
+// keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
+// Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
+import { useEffect, useState } from 'react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, X, KeyRound } from 'lucide-react';
+import { act, api, lees } from './api.js';
+import { Msg, openModal, toast } from './overlays.jsx';
+import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { OfferteRegels, eur } from './OfferteRegels.jsx';
+import { doorgeven, openTicket } from './store.jsx';
+
+export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['ter_goedkeuring', 'Interne goedkeuring'],
+  ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['in_uitvoering', 'Akkoord: uitvoeren'], ['afgerond', 'Afgerond']];
+const KLEUR = { aangevraagd: 'o', in_behandeling: '', ter_goedkeuring: 'o', goedgekeurd: '', verstuurd: '', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
+const ONDERWERP = [['product', 'Producten / hardware'], ['licentie', 'Licenties'], ['abonnement', 'Abonnementen'], ['telefonie', 'Telefonie'],
+  ['pakket', 'Beheerpakket'], ['arbeid', 'Arbeid'], ['anders', 'Iets anders']];
+const SOORT = { P: 'product', M: 'licentie', A: 'abonnement', D: 'abonnement', T: 'telefonie', B: 'pakket', V: 'pakket', E: 'pakket', L: 'arbeid', S: 'eenmalig', X: 'eenmalig' };
+export const soortRegel = (r) => SOORT[String(r.code || '').trim().slice(0, 1).toUpperCase()] || (r.periode === 'eenmalig' ? 'eenmalig' : 'abonnement');
+const waar = (o) => (o.ticketNumber ? `Ticket ${o.ticketNumber}` : o.projectName ? `Project ${o.projectName}${o.taskTitle ? ` · ${o.taskTitle}` : ''}` : '');
+
+// ---------------------------------------------------------------- aanvragen (iedereen, vanuit ticket of project)
+export async function offerteAanvragen(t) {
+  const r = await openModal((close) => <AanvraagVenster t={t} close={close} />, { wide: true });
+  if (!r) return false;
+  const x = await act('oa.nieuw', r, { msg: 'Offerte aanvragen bij sales...' });
+  if (!x) return false;
+  toast(`Offerte aangevraagd (${x.request.nr}). Sales heeft een melding${x.mailError ? '' : ' en een e-mail'} gekregen; je volgt de stand in het ticket en onder Servicedesk > Offertes.`, 'g');
+  return x.request;
+}
+
+function AanvraagVenster({ t, close }) {
+  const [v, setV] = useState({ title: '', need: '', subjects: [], wanted: '' });
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const wissel = (k) => setV({ ...v, subjects: v.subjects.includes(k) ? v.subjects.filter((x) => x !== k) : [...v.subjects, k] });
+  const ok = v.title.trim().length >= 3 && v.need.trim().length >= 10;
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ClipboardList size={18} />Offerte aanvragen bij sales</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number}` : t.projectName ? `Project ${t.projectName}` : ''}{t.taskTitle ? ` · taak ${t.taskTitle}` : ''} · {t.company}.
+        Gebruik dit als de prijs eerst met de klant moet worden afgesproken. Weet je de prijs al en is de klant akkoord? Gebruik dan direct Voorraad / bestellen, Licentie of Telefonie.</div>
+      <div className="oa-flow">{['Jij vraagt aan', 'Sales maakt de offerte', 'Directie keurt goed', 'Klant akkoord', 'Bestellen, contract en facturatie gaan vanzelf goed'].map((s, i) => (
+        <span key={s}>{i > 0 && <ArrowRight size={13} />}{s}</span>))}</div>
+      <label className="f">Korte titel</label>
+      <input autoFocus value={v.title} onChange={z('title')} placeholder="Bijv. Wifi kantoor 1e verdieping, of 1 Yealink-telefoon voor de receptie" style={{ width: '100%' }} />
+      <label className="f">Waar gaat het over? (meer mag)</label>
+      <div className="btns">{ONDERWERP.map(([k, l]) => <button key={k} type="button" className={`btn s${v.subjects.includes(k) ? ' p' : ''}`} onClick={() => wissel(k)}>{l}</button>)}</div>
+      <label className="f">Wat is er nodig?</label>
+      <textarea value={v.need} onChange={z('need')} rows={6} style={{ width: '100%' }}
+        placeholder={'Wat, hoeveel, waar en voor wie. Bijv.:\n- 3 access points (kantoor 40 m2, 2 verdiepingen)\n- ophangen en inrichten, ca. 4 uur\n- extra licentie Business Premium voor de nieuwe collega'} />
+      <label className="f">Gewenst klaar (optioneel)</label>
+      <input type="date" value={v.wanted} onChange={z('wanted')} />
+      <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
+        <button className="btn p" disabled={!ok} onClick={() => close({ ...v, title: v.title.trim(), need: v.need.trim(), ticketId: t.id || null, projectId: t.projectId || null,
+          taskId: t.taskId || null, companyId: t.companyId, companyName: t.company || '', contactId: t.contactId || null, contactName: t.contact || '' })}>Aanvragen bij sales</button></div>
+    </>);
+}
+
+// ---------------------------------------------------------------- stappenbalk
+export function Stappen({ o }) {
+  const stap = STAPPEN.findIndex(([k]) => k === o.status);
+  if (stap < 0) return <div className="oa-stappen"><Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip></div>;
+  return (
+    <div className="oa-stappen">{STAPPEN.map(([k, l], i) => (
+      <span key={k} className={i < stap ? 'af' : i === stap ? 'nu' : ''}>{i < stap ? <Check size={12} /> : <b>{i + 1}</b>}{l}</span>))}</div>);
+}
+
+// ---------------------------------------------------------------- per ticket of project: alles wat de klant afneemt
+export function AfnameKaart({ t, project, onActie }) {
+  const [d, setD] = useState(null);
+  const laad = () => api('oa.afname', project ? { projectId: project.id } : { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD({ offers: [], orders: [], licenses: [] }));
+  useEffect(() => { laad(); }, [t?.id, project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bron = project ? { projectId: project.id, projectName: project.name, companyId: project.companyId, company: project.company, taskId: project.taskId, taskTitle: project.taskTitle } : t;
+  const aanvragen = async () => { if (await offerteAanvragen(bron)) { laad(); if (onActie) onActie(); } };
+  const leeg = d && !d.offers.length && !d.orders.length && !d.licenses.length;
+  return (
+    <Card title="Klant wil iets afnemen" icon={PackagePlus} right={<Btn s v="p" icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn>}>
+      <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, de directie keurt goed en na akkoord
+        van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>
+      {!d ? <Loading text="Ophalen..." /> : leeg ? <div className="hint">Nog niets aangevraagd of besteld voor {project ? 'dit project' : 'dit ticket'}.</div> : (
+        <div className="oa-afname">
+          {d.offers.map((o) => (
+            <button key={o.id} type="button" className="oa-regel" onClick={() => naarOfferte(o.id)} title="Openen in het overzicht">
+              <FileText size={15} /><span className="oa-wat"><b>Offerte {o.nr}</b> {o.title}<small>{o.next?.text || o.statusLabel}</small></span>
+              <Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip></button>))}
+          {d.orders.map((x) => (
+            <div key={x.id} className="oa-regel"><PackagePlus size={15} /><span className="oa-wat"><b>{x.what}</b>{x.quote ? ` · offerte ${x.quote}` : ''}
+              <small>{x.next || (x.status === 'binnen' ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : '')}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}</small></span>
+              <Chip k={x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : ''}>{x.statusLabel}</Chip></div>))}
+          {d.licenses.map((x) => (
+            <div key={x.id} className="oa-regel">{/telefonie/i.test(x.what) ? <Phone size={15} /> : <KeyRound size={15} />}<span className="oa-wat"><b>{x.what}</b>{x.offer ? ` · offerte ${x.offer}` : ''}
+              <small>{x.status === 'afgerond' ? 'Op het contract en bij de abonnementswijzigingen voor Exact' : 'De directie bestelt en zet het op het contract'}</small></span>
+              <Chip k={x.status === 'afgerond' ? 'g' : 'o'}>{x.statusLabel}</Chip></div>))}
+        </div>)}
+    </Card>);
+}
+
+export function naarOfferte(id) {
+  doorgeven.offerte = id;
+  window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'offertes' } }));
+}
+
+// ---------------------------------------------------------------- overzicht
+export default function Offertes({ sales = false }) {
+  const [d, setD] = useState(null);
+  const [filter, setFilter] = useState(null);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(() => { const x = doorgeven.offerte; doorgeven.offerte = null; return x || null; });
+  const laad = (fresh) => lees('oa.lijst', { fresh: !!fresh }, setD).catch((e) => setD({ error: e.message, requests: [], counts: {} }));
+  useEffect(() => { laad(false); const t = setInterval(() => laad(true), 60000); return () => clearInterval(t); }, []);
+  useEffect(() => { const naar = () => { if (doorgeven.offerte) { setOpen(doorgeven.offerte); doorgeven.offerte = null; } }; window.addEventListener('jd-naar', naar); return () => window.removeEventListener('jd-naar', naar); }, []);
+  if (!d) return <Loading text="Offerteaanvragen ophalen..." />;
+  const f = filter || (d.myActions ? 'mij' : sales ? 'open' : 'mijn');
+  const open_ = (o) => !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status);
+  const lijst = d.requests.filter((o) => (f === 'mij' ? o.myAction && open_(o) : f === 'mijn' ? o.mine : f === 'open' ? open_(o) : true)
+    && (!q || `${o.nr} ${o.title} ${o.company} ${o.ticketNumber || ''} ${o.projectName || ''} ${o.by}`.toLowerCase().includes(q.toLowerCase())));
+  const gekozen = open && d.requests.find((o) => o.id === open);
+  const tel = d.counts || {};
+  const tegels = [['Aan jou', d.myActions, 'mij', 'r'], ['Wacht op sales', (tel.aangevraagd || 0) + (tel.in_behandeling || 0) + (tel.goedgekeurd || 0) + (tel.verstuurd || 0), 'open', ''],
+    ['Wacht op goedkeuring', tel.ter_goedkeuring || 0, 'open', 'o'], ['In uitvoering', tel.in_uitvoering || 0, 'open', 'g']];
+  return (
+    <div className="oa">
+      {d.error && <Msg kind="warn">{d.error}</Msg>}
+      <div className="oa-tegels">{tegels.map(([l, n, k, kl]) => (
+        <button key={l} type="button" className={`oa-tegel ${kl}${f === k && l !== 'Wacht op goedkeuring' && l !== 'In uitvoering' ? ' on' : ''}`} onClick={() => setFilter(k)}><b>{n || 0}</b><span>{l}</span></button>))}</div>
+      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0' }}>
+        <div className="seg">{[['mij', 'Aan mij'], ['mijn', 'Mijn aanvragen'], ['open', 'Alle open'], ['alle', 'Alles']].map(([k, l]) => (
+          <button key={k} type="button" className={`btn s${f === k ? ' p' : ''}`} onClick={() => setFilter(k)}>{l}</button>))}</div>
+        <div style={{ flex: 1, minWidth: 200 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer, klant, ticket of titel..." /></div>
+        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
+      </div>
+      <div className={`oa-split${gekozen ? ' met' : ''}`}>
+        <div className="oa-lijst">
+          {!lijst.length && <div className="hint">{f === 'mij' ? 'Er wacht niets op jou.' : 'Geen aanvragen.'} Een offerte vraag je aan vanuit een ticket (Klant wil iets afnemen) of een project.</div>}
+          {lijst.map((o) => (
+            <button key={o.id} type="button" className={`oa-rij${o.id === open ? ' on' : ''}${o.myAction && open_(o) ? ' actie' : ''}`} onClick={() => setOpen(o.id)}>
+              <span className="oa-nr">{o.nr}</span>
+              <span className="oa-wat"><b>{o.title}</b><small>{o.company} · {waar(o)} · aangevraagd door {o.by}</small>
+                {open_(o) && o.next?.text && <small className={o.myAction ? 'oa-jij' : ''}>{o.myAction ? 'Jij: ' : ''}{o.next.text}</small>}</span>
+              <span className="oa-rechts"><Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip>
+                {(o.totals.eenmalig > 0 || o.totals.maand > 0) && <small>{[o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ')}</small>}</span>
+            </button>))}
+        </div>
+        {gekozen && <OfferteDetail key={gekozen.id} o={gekozen} d={d} onWijzig={() => laad(true)} sluit={() => setOpen(null)} />}
+      </div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- detail met de acties van de stap
+function OfferteDetail({ o, d, onWijzig, sluit }) {
+  const [regels, setRegels] = useState(o.quote?.regels || []);
+  const [tarieven, setTarieven] = useState(o.quote?.tarieven || {});
+  const [labour, setLabour] = useState(o.quote?.labour || '');
+  const [intro, setIntro] = useState(o.quote?.intro || '');
+  const [vraag, setVraag] = useState(null);   // {soort, tekst}: reden/notitie inline (een tweede venster zou dit sluiten)
+  const [bericht, setBericht] = useState('');
+  const [uitkomst, setUitkomst] = useState(o.execution && !o.execution.busy ? o.execution : null);
+  const bewerk = d.canSales && ['aangevraagd', 'in_behandeling', 'goedgekeurd'].includes(o.status);
+  const gewijzigd = JSON.stringify(regels) !== JSON.stringify(o.quote?.regels || []) || labour !== (o.quote?.labour || '') || intro !== (o.quote?.intro || '')
+    || JSON.stringify(tarieven) !== JSON.stringify(o.quote?.tarieven || {});
+  const heeftArbeid = regels.some((r) => soortRegel(r) === 'arbeid' && String(r.naam || '').trim());
+  const doe = async (naam, body, msg, ok) => { const x = await act(naam, { id: o.id, ...body }, { msg }); if (x) { if (ok) toast(ok, 'g'); onWijzig(); } return x; };
+  const opslaan = () => doe('oa.opslaan', { regels, labour, intro, tarieven }, 'Offerte opslaan...', 'Offerte opgeslagen.');
+  const indienen = async () => { if (gewijzigd && !await opslaan()) return; doe('oa.indienen', {}, 'Ter goedkeuring indienen...', 'Ingediend: de directie krijgt een melding.'); };
+  const reactie = async (ok, tekst) => {
+    const x = await doe('oa.reactie', { ok, note: tekst || '', who: '' }, ok ? 'Akkoord vastleggen en uitvoeren...' : 'Vastleggen...');
+    setVraag(null);
+    if (x && ok) { setUitkomst({ steps: x.steps, errors: x.errors }); toast(x.errors?.length ? 'Uitgevoerd, maar niet alles lukte: zie de uitkomst.' : 'Akkoord: alles is in gang gezet.', x.errors?.length ? 'e' : 'g'); }
+  };
+  const t = o.totals || {};
+  const bijAkkoord = gevolgen(regels, labour);
+  return (
+    <div className="card oa-detail">
+      <h3><FileText size={18} /><span style={{ flex: 1 }}>{o.nr} · {o.title}</span><button type="button" className="ib" title="Sluiten" onClick={sluit}><X size={16} /></button></h3>
+      <Stappen o={o} />
+      {o.next?.text && !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
+        <div className={`oa-nu${o.myAction ? ' jij' : ''}`}><ArrowRight size={15} /> {o.myAction ? <b>Jij bent aan zet: </b> : 'Nu: '}{o.next.text}</div>)}
+      {o.rejected && o.status === 'in_behandeling' && <Msg kind="warn">Intern afgekeurd: {o.rejected}</Msg>}
+      <div className="oa-gegevens">
+        <div><small>Klant</small><b>{o.company}</b></div>
+        <div><small>Gekoppeld aan</small>{o.ticketId ? <a href="#" onClick={(e) => { e.preventDefault(); openTicket(o.ticketId); }}>{waar(o)}</a> : <b>{waar(o)}</b>}</div>
+        <div><small>Aanvrager</small><b>{o.by}</b></div>
+        <div><small>Sales</small><b>{o.salesBy || '-'}</b></div>
+        {o.wanted && <div><small>Gewenst</small><b>{o.wanted.split('-').reverse().join('-')}</b></div>}
+      </div>
+      <div className="oa-vraag"><small>Wat is er nodig</small><div>{o.need}</div>{o.subjects?.length > 0 && <div className="btns" style={{ marginTop: 4 }}>{o.subjects.map((s) => <Chip key={s} k="mu">{(ONDERWERP.find(([k]) => k === s) || [s, s])[1]}</Chip>)}</div>}</div>
+
+      {(bewerk || regels.length > 0) && <>
+        <h4 className="oa-kop">Offerte</h4>
+        {bewerk ? <>
+          <label className="f">Inleiding op de offerte (optioneel)</label>
+          <textarea rows={2} value={intro} onChange={(e) => setIntro(e.target.value)} style={{ width: '100%' }} placeholder="Bijv. Naar aanleiding van uw vraag bieden wij het volgende aan." />
+          <OfferteRegels v={{ offerte: { regels, tarieven } }} setV={(w) => { setRegels(w.offerte?.regels || []); setTarieven(w.offerte?.tarieven || {}); }} />
+        </> : <OfferteAlleenLezen regels={regels} />}
+        {heeftArbeid && <div className="oa-arbeid">
+          <b>Arbeid:</b>
+          {[['vast', 'Vaste prijs', 'De klant betaalt het bedrag in de offerte. De app maakt een vaste prijs-contract met mijlpaal; de uren op het ticket/project worden niet nog eens gefactureerd.'],
+            ['nacalculatie', 'Nacalculatie', 'De uren in de offerte zijn een schatting. Het ticket/project komt op het Time & Materials-contract; Facturatie factureert de werkelijk geboekte uren.']].map(([k, l, u]) => (
+            <label key={k} className={`oa-keuze${labour === k ? ' on' : ''}`}><input type="radio" disabled={!bewerk} checked={labour === k} onChange={() => setLabour(k)} /><span><b>{l}</b><small>{u}</small></span></label>))}
+        </div>}
+        <div className="oa-totaal">{[t.eenmalig > 0 && `Eenmalig ${eur(t.eenmalig)}`, t.maand > 0 && `Per maand ${eur(t.maand)}`, t.jaar > 0 && `Per jaar ${eur(t.jaar)}`,
+          labour === 'nacalculatie' && t.arbeid > 0 && `Arbeid (schatting, nacalculatie) ${eur(t.arbeid)}`].filter(Boolean).join(' · ') || 'Nog geen bedragen'}
+          {gewijzigd && <span className="hint" style={{ margin: '0 0 0 8px' }}>(niet opgeslagen)</span>}</div>
+        {bijAkkoord.length > 0 && o.status !== 'in_uitvoering' && o.status !== 'afgerond' && (
+          <div className="oa-gevolgen"><b>Bij akkoord van de klant regelt de app:</b><ul>{bijAkkoord.map((g) => <li key={g}>{g}</li>)}</ul></div>)}
+      </>}
+
+      {uitkomst && <div className="oa-gevolgen"><b>Uitgevoerd na akkoord:</b><ul>{(uitkomst.steps || []).map((s) => <li key={s}>{s}</li>)}</ul>
+        {(uitkomst.errors || []).length > 0 && <Msg kind="err">Niet gelukt: {uitkomst.errors.join(' · ')}. Los dit op in Autotask of vraag de directie (Servicedesk &gt; Licenties).</Msg>}</div>}
+
+      {vraag && <div className="or-vraag" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+        <span>{vraag.label}</span>
+        <textarea rows={2} autoFocus value={vraag.tekst} onChange={(e) => setVraag({ ...vraag, tekst: e.target.value })} />
+        <div className="btns"><Btn s onClick={() => setVraag(null)}>Annuleren</Btn>
+          <Btn s v={vraag.gevaar ? 'd' : 'p'} disabled={vraag.verplicht && vraag.tekst.trim().length < 3} onClick={() => vraag.ok(vraag.tekst)}>{vraag.knop}</Btn></div>
+      </div>}
+
+      <div className="btns oa-knoppen">
+        {d.canSales && o.status === 'aangevraagd' && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.oppakken', {}, 'Oppakken...', 'Opgepakt: de aanvrager krijgt bericht. Er staat ook een kans in de pipeline.')}>Oppakken</Btn>}
+        {bewerk && <Btn icon={Check} disabled={!gewijzigd} onClick={opslaan}>Opslaan</Btn>}
+        {d.canSales && o.status === 'in_behandeling' && <Btn v="p" icon={ShieldCheck} disabled={!regels.length || (heeftArbeid && !labour)} onClick={indienen}>Ter goedkeuring indienen</Btn>}
+        {d.canApprove && o.status === 'ter_goedkeuring' && (o.myAction
+          ? <><Btn v="p" icon={ThumbsUp} onClick={() => doe('oa.beoordelen', { ok: true }, 'Goedkeuren...', 'Goedgekeurd: sales stuurt hem naar de klant.')}>Goedkeuren</Btn>
+            <Btn icon={ThumbsDown} onClick={() => setVraag({ label: 'Wat moet er anders?', tekst: '', knop: 'Afkeuren', verplicht: true, gevaar: true,
+              ok: (tk) => { doe('oa.beoordelen', { ok: false, note: tk }, 'Afkeuren...', 'Afgekeurd: terug naar sales.'); setVraag(null); } })}>Afkeuren</Btn></>
+          : <span className="hint" style={{ margin: 0 }}>Je maakte deze offerte zelf: een ander lid van de directie keurt hem goed.</span>)}
+        {d.canSales && (regels.length > 0) && <Btn icon={FileText} onClick={() => act('oa.pdf', { id: o.id }, { msg: 'PDF maken...' }).then((x) => x && toast(x.concept ? 'Concept-PDF in Downloads (nog niet goedgekeurd).' : 'PDF staat in Downloads.', 'g'))}>
+          {['goedgekeurd', 'verstuurd', 'in_uitvoering', 'afgerond'].includes(o.status) ? 'PDF' : 'Concept-PDF'}</Btn>}
+        {d.canSales && o.status === 'goedgekeurd' && <Btn v="p" icon={Send} onClick={() => doe('oa.verstuurd', {}, 'Vastleggen...', 'Vastgelegd: de offerte is bij de klant.')}>Naar de klant gestuurd</Btn>}
+        {d.canSales && o.status === 'verstuurd' && <>
+          <Btn v="p" icon={ThumbsUp} onClick={() => setVraag({ label: 'Akkoord van de klant: wie gaf akkoord en hoe (optioneel)? Daarna regelt de app bestellen, contract en licentieaanvragen.', tekst: '', knop: 'Akkoord klant: uitvoeren', ok: (tk) => reactie(true, tk) })}>Klant akkoord</Btn>
+          <Btn icon={Ban} onClick={() => setVraag({ label: 'Waarom ziet de klant ervan af?', tekst: '', knop: 'Klant heeft afgezien', gevaar: true, ok: (tk) => reactie(false, tk) })}>Klant ziet ervan af</Btn></>}
+        {o.status === 'in_uitvoering' && (o.mine || d.canSales) && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.afronden', {}, 'Afronden...', 'Afgerond.')}>Werk uitgevoerd: afronden</Btn>}
+        {o.ticketId && !o.projectId && (o.mine || d.canSales) && !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
+          <Btn icon={FolderPlus} onClick={() => setVraag({ label: 'Project maken van dit ticket (langlopend of meerdere klussen). Naam van het project:', tekst: o.title, knop: 'Project maken', verplicht: true,
+            ok: (tk) => { doe('oa.project', { name: tk }, 'Project maken...', 'Project gemaakt en gekoppeld.'); setVraag(null); } })}>Project van maken</Btn>)}
+        {(o.mine || d.canSales) && !['in_uitvoering', 'afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
+          <Btn icon={X} onClick={() => setVraag({ label: 'Waarom intrekken?', tekst: '', knop: 'Intrekken', gevaar: true, ok: (tk) => { doe('oa.intrekken', { note: tk }, 'Intrekken...', 'Ingetrokken.'); setVraag(null); } })}>Intrekken</Btn>)}
+      </div>
+
+      <h4 className="oa-kop">Verloop en berichten</h4>
+      <div className="oa-historie">{(o.history || []).slice().reverse().map((h, i) => (
+        <div key={i} className={h.kind === 'bericht' ? 'bericht' : ''}><small>{h.at} · {h.by}</small>{h.kind === 'bericht' ? <MessageSquare size={13} /> : null} {h.kind === 'bericht' ? h.note : (h.note || d.statuses?.[h.status] || h.status)}</div>))}</div>
+      <div className="row" style={{ gap: 6, marginTop: 6 }}>
+        <input value={bericht} onChange={(e) => setBericht(e.target.value)} placeholder={o.mine ? 'Vraag of aanvulling voor sales...' : 'Vraag aan de aanvrager...'} style={{ flex: 1 }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && bericht.trim()) { doe('oa.notitie', { text: bericht.trim() }, 'Versturen...').then((x) => x && setBericht('')); } }} />
+        <Btn s icon={Plus} disabled={!bericht.trim()} onClick={() => doe('oa.notitie', { text: bericht.trim() }, 'Versturen...').then((x) => x && setBericht(''))}>Bericht</Btn>
+      </div>
+    </div>);
+}
+
+function OfferteAlleenLezen({ regels }) {
+  return (
+    <table className="tbl" style={{ width: '100%', marginTop: 6 }}>
+      <thead><tr><th>Omschrijving</th><th style={{ width: 70, textAlign: 'right' }}>Aantal</th><th style={{ width: 100, textAlign: 'right' }}>Prijs</th><th style={{ width: 120, textAlign: 'right' }}>Totaal</th></tr></thead>
+      <tbody>{regels.map((r, i) => (
+        <tr key={i}><td>{r.naam}{r.omschrijving ? <div className="hint" style={{ margin: 0 }}>{r.omschrijving}</div> : null}</td><td style={{ textAlign: 'right' }}>{r.aantal}</td>
+          <td style={{ textAlign: 'right' }}>{eur(r.prijs)}</td><td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{r.periode && r.periode !== 'eenmalig' ? (r.periode === 'jaar' ? ' p/j' : ' p/m') : ''}</td></tr>))}</tbody>
+    </table>);
+}
+
+// Wat er bij akkoord gebeurt, in gewone taal (zelfde regels als uitvoeren() in de backend)
+function gevolgen(regels, labour) {
+  const r = regels.filter((x) => String(x.naam || '').trim());
+  const n = (s) => r.filter((x) => soortRegel(x) === s).length;
+  const uit = [];
+  if (n('product')) uit.push(`${n('product')} product(en) op de bestellijst (Voorraad), bestemd voor dit ticket/project. Bij binnenkomst komen ze er tegen de offerteprijs op; Facturatie factureert ze.`);
+  if (n('licentie')) uit.push(`${n('licentie')} licentie(s): aanvraag bij de directie; die bestelt in Pax8, zet het op het juiste contract (offerteprijs) en het komt bij de abonnementswijzigingen voor Exact.`);
+  if (n('telefonie')) uit.push(`${n('telefonie')} telefonieregel(s): aanvraag bij de directie (IPOne), op het contract en bij de abonnementswijzigingen voor Exact.`);
+  if (n('abonnement') || n('pakket')) uit.push(`${n('abonnement') + n('pakket')} abonnement/pakket: aanvraag bij de directie, op het contract (offerteprijs) en bij de abonnementswijzigingen voor Exact.`);
+  if (n('arbeid') && labour === 'vast') uit.push('Arbeid tegen vaste prijs: vaste prijs-contract met mijlpaal, ticket/project daarop (uren niet nog eens gefactureerd).');
+  if (n('arbeid') && labour === 'nacalculatie') uit.push('Arbeid op nacalculatie: ticket/project op het Time & Materials-contract; de geboekte uren komen via Facturatie op de factuur.');
+  if (n('eenmalig')) uit.push('Eenmalige kosten: mijlpaal op een vaste prijs-contract (Facturatie).');
+  if (r.length) uit.push('De verkoopkans gaat op gewonnen en de aanvrager krijgt bericht om het werk in te plannen.');
+  return uit;
+}

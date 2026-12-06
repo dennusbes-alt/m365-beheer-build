@@ -14,6 +14,7 @@ import { TaakActies, useWerk, WerkPaneel } from './ProjectWerk.jsx';
 import { Communicatie, FaseBalk, klantBericht, openTaakInfo, STAND, taakStand, useKlantOpties, useVoortgang, Voortgang } from './ProjectKlant.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { ProjectProducten, TaakActiesKnop } from './ProjectActies.jsx';
+import { AfnameKaart } from './Offertes.jsx';
 
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
@@ -268,6 +269,7 @@ function Project({ id, terug, template = false }) {
       {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} />}
       {!template && <ProjectDocumentatie projectId={p.id} />}
       {!template && <ProjectProducten project={ctx.project} taken={d.tasks} />}
+      {!template && <AfnameKaart project={ctx.project} />}
       {p.description && <div className="pr-omschrijving prd-omschrijving">{p.description}</div>}
       <div className="btns prd-filter" style={{ margin: '10px 0' }}>
         {[['open', 'Open taken'], ['mijn', 'Mijn taken'], ['alle', 'Alle taken']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}

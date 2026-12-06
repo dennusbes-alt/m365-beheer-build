@@ -515,8 +515,9 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     setFase('klanten');
     if (x.go === 'voorraad' && !x.ticketId) { setEerste('voorraad'); return; }
     if (x.go === 'siem' || x.go === 'darkweb') { setEerste(x.go); return; }
+    if (x.go === 'offertes') { doorgeven.offerte = x.offerId || null; }
     if (x.go === 'bedrijf' && x.companyId != null) { openBedrijf(x.companyId, 'contracten'); return; }
-    const tab = x.go === 'licenties' || x.go === 'todo' || x.go === 'timesheet' ? x.go : x.go === 'tijdgoedkeuring' ? 'tijd' : 'mijn';
+    const tab = x.go === 'licenties' || x.go === 'todo' || x.go === 'timesheet' || x.go === 'offertes' ? x.go : x.go === 'tijdgoedkeuring' ? 'tijd' : 'mijn';
     zetTab('servicedesk', tab); try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ }
     if (x.requestId) doorgeven.licentie = x.requestId;
     setEerste('servicedesk');

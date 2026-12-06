@@ -123,7 +123,7 @@ def _vorm_order(o: dict) -> dict:
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
                                   'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes',
                                   'kenmerk', 'expected', 'shipRef', 'partOf', 'orderRefs', 'projectId', 'projectName', 'taskId', 'taskTitle', 'companyId',
-                                  'quoteNumber', 'opportunityId', 'source')}
+                                  'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine')}
 
 
 @api('vr.overzicht')
@@ -673,7 +673,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     op_ticket = None
     if o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:
         try:
-            op_ticket = ticket_product(at, int(o['ticketId']), p, aantal)
+            op_ticket = ticket_product(at, int(o['ticketId']), p, aantal, o.get('price'))   # v2.118: offerteprijs (offerteaanvraag) gaat voor
             with _lock:
                 st = _stand(True)
                 for x in st['orders']:
@@ -687,7 +687,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     if o.get('projectId') and not o.get('ticketId') and b.get('toTicket', True) and not al_op_ticket:   # v2.116.20: bestelling voor een project(taak)
         from .h_bestelproces import project_product
         try:
-            op_project = project_product(at, int(o['projectId']), p, aantal, taak=o.get('taskTitle') or '')
+            op_project = project_product(at, int(o['projectId']), p, aantal, o.get('price'), taak=o.get('taskTitle') or '')
             with _lock:
                 st = _stand(True)
                 for x in st['orders']:
