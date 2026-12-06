@@ -5,7 +5,9 @@ h_contractdocs + Signify) in één beeld, zodat in Sales > Verkoopkansen per kan
 - kind 'offerte' = werkofferte (OA...), 'docs' = een contractdocument (ook de offerte uit Contractdocumenten).
 - wait: 'klant' (ligt bij de klant: verstuurd, ter ondertekening), 'intern' (interne goedkeuring), 'sales' (sales moet iets doen),
   'klaar' (getekend/akkoord) of ''.
-Contractdocumenten horen bij een kans via de index (opportunityId); zonder kans in de index bij de open kans van hetzelfde bedrijf.
+Contractdocumenten horen bij een kans via de index (opportunityId); zonder kans in de index bij de open kans van hetzelfde bedrijf,
+maar nooit bij een kans die uit een werkofferte komt (een offerte voor bijv. een telefoon staat los van NDA/SLA/VWO).
+`werkplek(kansen)` -> {kansId: {kind: ticket|project, id, number, title, offer}}: waar het werk van een werkofferte loopt.
 Alleen lezen; een fout in een onderdeel laat de rest staan.
 """
 from __future__ import annotations
@@ -43,12 +45,40 @@ def _offertes(per_kans: dict, ids: set) -> None:
                                                   'wait': wait, 'who': OA.actiepunt(o).get('text') or ''})
 
 
+def _offerte_kansen() -> dict:
+    from . import h_offerteaanvraag as OA
+    return {int(o['opportunityId']): o for o in OA._stand() if o.get('opportunityId') and o.get('status') != 'ingetrokken'}
+
+
+def werkplek(kansen: list[dict]) -> dict:
+    """Kansen uit een werkofferte: het werk loopt in het ticket of project van de aanvraag, dus geen 'nog geen project'."""
+    try:
+        per = _offerte_kansen()
+    except Exception as e:  # noqa: BLE001
+        log.info('Werkplek per kans: %s', e)
+        return {}
+    uit = {}
+    for k in kansen:
+        o = per.get(k['id'])
+        if not o:
+            continue
+        if o.get('projectId'):
+            uit[k['id']] = {'kind': 'project', 'id': o['projectId'], 'number': '', 'title': o.get('projectName') or '', 'offer': o.get('nr'), 'offerId': o.get('id')}
+        elif o.get('ticketId'):
+            uit[k['id']] = {'kind': 'ticket', 'id': o['ticketId'], 'number': o.get('ticketNumber') or '', 'title': o.get('ticketTitle') or '', 'offer': o.get('nr'), 'offerId': o.get('id')}
+    return uit
+
+
 def _documenten(per_kans: dict, kansen: list[dict]) -> None:
     from . import h_contractdocs as CD
     idx = CD._json(CD.INDEX)
+    try:
+        van_offerte = set(_offerte_kansen())
+    except Exception:  # noqa: BLE001
+        van_offerte = set()
     open_per_bedrijf = {}
     for k in kansen:
-        if not k.get('final') and k.get('companyId') is not None:
+        if not k.get('final') and k.get('companyId') is not None and k['id'] not in van_offerte:
             open_per_bedrijf.setdefault(str(k['companyId']), []).append(k['id'])
     ids = {k['id'] for k in kansen}
     for cid, i in idx.items():

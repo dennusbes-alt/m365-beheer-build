@@ -11,7 +11,7 @@ import { doorgeven, openTicket } from './store.jsx';
 import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 
 export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['ter_goedkeuring', 'Interne goedkeuring'],
-  ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['in_uitvoering', 'Akkoord: uitvoeren'], ['afgerond', 'Afgerond']];
+  ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
 const KLEUR = { aangevraagd: 'o', in_behandeling: '', ter_goedkeuring: 'o', goedgekeurd: '', verstuurd: '', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
 const ONDERWERP = [['product', 'Producten / hardware'], ['licentie', 'Licenties'], ['abonnement', 'Abonnementen'], ['telefonie', 'Telefonie'],
   ['pakket', 'Beheerpakket'], ['arbeid', 'Arbeid'], ['anders', 'Iets anders']];
@@ -58,7 +58,7 @@ function AanvraagVenster({ t, close }) {
 
 // ---------------------------------------------------------------- stappenbalk
 export function Stappen({ o }) {
-  const stap = STAPPEN.findIndex(([k]) => k === o.status);
+  const stap = STAPPEN.findIndex(([k]) => k === (o.status === 'in_uitvoering' ? 'afgerond' : o.status));   // akkoord: alleen nog controleren als er iets misging
   if (stap < 0) return <div className="oa-stappen"><Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip></div>;
   return (
     <div className="oa-stappen">{STAPPEN.map(([k, l], i) => (
@@ -117,7 +117,7 @@ export default function Offertes({ sales = false }) {
   const gekozen = open && d.requests.find((o) => o.id === open);
   const tel = d.counts || {};
   const tegels = [['Aan jou', d.myActions, 'mij', 'r'], ['Wacht op sales', (tel.aangevraagd || 0) + (tel.in_behandeling || 0) + (tel.goedgekeurd || 0) + (tel.verstuurd || 0), 'open', ''],
-    ['Wacht op goedkeuring', tel.ter_goedkeuring || 0, 'open', 'o'], ['In uitvoering', tel.in_uitvoering || 0, 'open', 'g']];
+    ['Wacht op goedkeuring', tel.ter_goedkeuring || 0, 'open', 'o'], ['Uitvoering controleren', tel.in_uitvoering || 0, 'open', 'r']];
   return (
     <div className="oa">
       {d.error && <Msg kind="warn">{d.error}</Msg>}
@@ -247,7 +247,8 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
         {d.canSales && o.status === 'verstuurd' && !o.signed && <>
           <Btn v="p" icon={ThumbsUp} onClick={() => setVraag({ label: 'Akkoord van de klant: wie gaf akkoord en hoe (optioneel)? Daarna regelt de app bestellen, contract en licentieaanvragen.', tekst: '', knop: 'Akkoord klant: uitvoeren', ok: (tk) => reactie(true, tk) })}>Klant akkoord</Btn>
           <Btn icon={Ban} onClick={() => setVraag({ label: 'Waarom ziet de klant ervan af?', tekst: '', knop: 'Klant heeft afgezien', gevaar: true, ok: (tk) => reactie(false, tk) })}>Klant ziet ervan af</Btn></>}
-        {o.status === 'in_uitvoering' && (o.mine || d.canSales) && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.afronden', {}, 'Afronden...', 'Afgerond.')}>Werk uitgevoerd: afronden</Btn>}
+        {o.status === 'in_uitvoering' && d.canSales && o.execution?.errors?.length > 0 && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.afronden', {}, 'Afronden...', 'Offerte afgerond.')}
+          title="Controleer eerst wat er bij het in gang zetten misging (zie hieronder); het werk zelf rondt de medewerker af in het ticket of project">Gecontroleerd: offerte afronden</Btn>}
         {o.ticketId && !o.projectId && (o.mine || d.canSales) && !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
           <Btn icon={FolderPlus} onClick={() => setVraag({ label: 'Project maken van dit ticket (langlopend of meerdere klussen). Naam van het project:', tekst: o.title, knop: 'Project maken', verplicht: true,
             ok: (tk) => { doe('oa.project', { name: tk }, 'Project maken...', 'Project gemaakt en gekoppeld.'); setVraag(null); } })}>Project van maken</Btn>)}
@@ -288,6 +289,6 @@ function gevolgen(regels, labour) {
   if (n('arbeid') && labour === 'vast') uit.push('Arbeid tegen vaste prijs: vaste prijs-contract met mijlpaal, ticket/project daarop (uren niet nog eens gefactureerd).');
   if (n('arbeid') && labour === 'nacalculatie') uit.push('Arbeid op nacalculatie: ticket/project op het Time & Materials-contract; de geboekte uren komen via Facturatie op de factuur.');
   if (n('eenmalig')) uit.push('Eenmalige kosten: mijlpaal op een vaste prijs-contract (Facturatie).');
-  if (r.length) uit.push('De verkoopkans gaat op gewonnen en de aanvrager krijgt bericht om het werk in te plannen.');
+  if (r.length) uit.push('De verkoopkans gaat op gewonnen en de offerte is daarmee afgerond. De aanvrager krijgt bericht en voert het werk uit en rondt het af in het ticket of project.');
   return uit;
 }

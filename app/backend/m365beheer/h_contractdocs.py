@@ -761,6 +761,45 @@ def _stap(rec: dict, enveloppen: list[dict]) -> tuple[str, str]:
     return 'gegevens', 'Gegevens ingevuld'
 
 
+NODIG = ('nda', 'vwo', 'sla')   # 'op orde' = deze drie getekend (de offerte hoort bij een kans, niet bij de vaste contractdocumenten)
+
+
+def op_orde(cids: list | None = None) -> dict:
+    """v2.120.1: per bedrijf of de contractdocumenten op orde zijn. {companyId: {state: ja|bezig|nee, text, signed, waiting, open[]}}.
+    Bedrijven zonder contractdocumenten staan er niet in (= nee, nog niets gemaakt). Signify één keer gelezen voor alle bedrijven."""
+    from . import h_signify as SG
+    idx = _json(INDEX)
+    env: dict = {}
+    try:
+        if SG.gekoppeld():
+            for x in SG._alle().values():
+                if not x.get('offerId'):
+                    env.setdefault(str(x.get('companyId')), []).append(SG._vorm(x))
+                    idx.setdefault(str(x.get('companyId')), {})
+    except Exception as e:  # noqa: BLE001 - zonder Signify telt alleen wat in de app staat
+        log.info('Contractdocumenten op orde (Signify): %s', e)
+    namen = {'nda': 'NDA', 'vwo': 'verwerkersovereenkomst', 'sla': 'SLA'}
+    uit = {}
+    for cid in idx:
+        if cids is not None and str(cid) not in {str(x) for x in cids}:
+            continue
+        try:
+            rec = _json(f'contractdocs:{int(cid)}')
+        except ValueError:
+            continue
+        st = doc_staat(rec, env.get(str(cid), [])) if rec or env.get(str(cid)) else {}
+        getekend = [k for k in NODIG if (st.get(k) or {}).get('state') == 'getekend']
+        wacht = [k for k in NODIG if (st.get(k) or {}).get('state') == 'wacht']
+        rest = [namen[k] for k in NODIG if k not in getekend]
+        if len(getekend) == len(NODIG):
+            uit[int(cid)] = {'state': 'ja', 'text': 'Contractdocumenten op orde (NDA, verwerkersovereenkomst en SLA getekend)'}
+        else:
+            uit[int(cid)] = {'state': 'bezig' if wacht else 'nee', 'signed': len(getekend), 'waiting': len(wacht), 'open': rest,
+                             'text': (f"Wacht op ondertekening ({len(getekend)} van {len(NODIG)} getekend)" if wacht
+                                      else f"Niet op orde: {', '.join(rest)} nog niet getekend")}
+    return uit
+
+
 @api('sa.docs.overzicht')
 def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
     """Alle klanten met contractdocumenten: stap in het proces, laatste versie, getekend, Signify-enveloppen."""

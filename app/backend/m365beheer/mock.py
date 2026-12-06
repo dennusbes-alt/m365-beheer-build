@@ -2154,6 +2154,17 @@ def _sa_ov_stand(c, b):
 API['sa.overzicht'] = _sa_ov_stand
 from . import h_offerteaanvraag as _HOA2  # noqa: E402
 _HOA2._kans_maken = lambda at, o, ik: 900 + int(str(o['nr'])[-3:])   # nep-Autotask kent geen Opportunities POST: vast kansnummer per aanvraag
+from . import h_sales as _HSA2  # noqa: E402
+
+
+def _mock_definitief(at, kid):
+    """v2.120.1: kans gewonnen in de testlijst (nep-Autotask kent geen kansstatussen)."""
+    for x in _SA:
+        if x['id'] == int(kid):
+            x.update(final=True, status='Closed', probability=100, closed=datetime.now().strftime('%Y-%m-%d'))
+
+
+_HSA2.maak_definitief = _mock_definitief
 
 
 # ---------- v2.36: snel ticket in de timesheet en Datto RMM (nagebootst) ----------
@@ -3124,7 +3135,10 @@ def _bd_lijst(c, b):
     st, ty, q = b.get('status') or 'actief', b.get('type'), str(b.get('q') or '').lower()
     r = [x for x in _BD if (st == 'alle' or x['active'] == (st == 'actief')) and (ty in (None, '') or str(x['typeId']) == str(ty)) and q in x['name'].lower()]
     lab = {t['value']: t['label'] for t in _BD_TYPES}
-    return {'companies': [{**x, 'type': lab.get(x['typeId'], ''), 'web': ''} for x in r], 'types': _BD_TYPES, 'canEdit': True}
+    from .h_contractdocs import op_orde
+    docs = op_orde()   # v2.120.1: echte berekening op de (nep)contractdocumenten
+    return {'companies': [{**x, 'type': lab.get(x['typeId'], ''), 'web': '', 'docs': docs.get(x['id']) or {'state': 'nee', 'text': 'Geen contractdocumenten (NDA, verwerkersovereenkomst, SLA)'}}
+                          for x in r], 'types': _BD_TYPES, 'canEdit': True}
 
 
 def _bd_bulk(c, b):
@@ -3156,7 +3170,7 @@ def _bd_detail(c, b):
             'contracts': [{'id': 1, 'name': 'Full Service - ' + x['name'], 'type': 'Recurring Service', 'status': 'Active', 'active': True, 'start': '2025-01-01', 'end': '2026-12-31', 'default': True, 'old': False, 'number': 'C-1'},
                           {'id': 2, 'name': 'Time & Materials', 'type': 'Time & Materials', 'status': 'Active', 'active': True, 'start': '2023-01-01', 'end': '2024-12-31', 'default': False, 'old': True, 'number': ''},
                           {'id': 3, 'name': 'Blokuren 2022', 'type': 'Block Hours', 'status': 'Inactive', 'active': False, 'start': '2022-01-01', 'end': '2022-12-31', 'default': False, 'old': False, 'number': ''}],
-            'tickets': [t for t in _bd_tk(x['id']) if not t['done']], 'site': {}, 'types': _BD_TYPES, 'canEdit': True}
+            'tickets': [t for t in _bd_tk(x['id']) if not t['done']], 'site': {}, 'types': _BD_TYPES, 'canEdit': True, 'canSales': True, 'docs': _HBD2._docs_stand(c, x['id'])}
 
 
 def _bd_tk(cid):
@@ -3193,6 +3207,7 @@ def _bd_tickets(c, b):
             'totalHours': round(sum(t['hours'] for t in r), 2), 'myHours': round(sum(t['mine'] for t in r), 2)}
 
 
+from . import h_bedrijf as _HBD2  # noqa: E402
 API['bd.detail'] = _bd_detail
 API['bd.contract'] = lambda c, b: {'contract': {'id': b['id'], 'contractName': 'Full Service - Bakkerij De Korenaar B.V.', 'type': 'Recurring Service', 'status': 'Active', 'statusId': 1,
                                                  'default': True, 'startDate': '2026-01-01', 'endDate': '2026-12-31', 'contractNumber': '', 'purchaseOrderNumber': '', 'setupFee': 0,
@@ -5224,3 +5239,68 @@ def _pi_uitlezen(inhoud):
 
 
 _HPI._uitlezen = _pi_uitlezen
+
+
+# ---------- v2.121: standaard-SLA (nep-Autotask: SLA-picklist, contracten, open tickets, werktijden, feestdagen; de echte h_sla draait erop) ----------
+class _NepSlaAt:
+    """Eigen nep-Autotask voor h_sla, met dezelfde VOOR_POST-haak als de echte Autotask.req."""
+    picklist_cache: dict = {}
+    sla = [{'value': '1', 'label': 'Standard'}, {'value': '2', 'label': 'Justdata SLA 1.0'}]
+    contracten = [{'id': 1, 'contractName': 'Full Service - Bakkerij De Korenaar', 'companyID': 101, 'serviceLevelAgreementID': 1, 'status': 1},
+                  {'id': 2, 'contractName': 'Time & Materials - Advocatenkantoor De Wit', 'companyID': 102, 'serviceLevelAgreementID': None, 'status': 1},
+                  {'id': 3, 'contractName': 'Full Service - Installatiebedrijf Bos', 'companyID': 103, 'serviceLevelAgreementID': 2, 'status': 1}]
+    tickets = [{'id': 11, 'ticketNumber': 'T20261201.0001', 'serviceLevelAgreementID': 1, 'status': 1},
+               {'id': 12, 'ticketNumber': 'T20261201.0002', 'serviceLevelAgreementID': None, 'status': 2},
+               {'id': 13, 'ticketNumber': 'T20261201.0003', 'serviceLevelAgreementID': 2, 'status': 2}]
+    locatie = {'id': 1, 'name': 'Justdata Lelystad', 'isDefault': True, 'timeZoneID': 1, 'mondayBusinessHoursStartTime': '2000-01-01T08:00:00',
+               'mondayBusinessHoursEndTime': '2000-01-01T17:00:00'}
+    sets: list = []
+    feest: list = []
+
+    def picklists(self, entiteit):
+        if entiteit == 'Contracts':
+            return {'serviceLevelAgreementID': self.sla, 'status': [{'value': '1', 'label': 'Active'}, {'value': '0', 'label': 'Inactive'}]}
+        if entiteit == 'Tickets':
+            return {'status': [{'value': 5, 'label': 'Complete'}]}
+        if entiteit == 'InternalLocationWithBusinessHours':
+            return {'timeZoneID': [{'value': '1', 'label': '(UTC) Coordinated Universal Time'}, {'value': '31', 'label': '(UTC+01:00) Amsterdam, Berlin, Bern, Rome'}]}
+        return {}
+
+    def query(self, entiteit, filters, velden=None, max_=500, limiet=2000):
+        bron = {'Contracts': self.contracten, 'Tickets': self.tickets, 'InternalLocationWithBusinessHours': [self.locatie], 'HolidaySets': self.sets,
+                'Holidays': self.feest}.get(entiteit, [])
+        uit = bron
+        for f in filters:
+            if f['op'] == 'in':
+                uit = [x for x in uit if x.get(f['field']) in [int(v) for v in f['value']]]
+            elif f['op'] == 'notIn':
+                uit = [x for x in uit if x.get(f['field']) not in [int(v) for v in f['value']]]
+            elif f['op'] == 'eq':
+                uit = [x for x in uit if str(x.get(f['field'])) == str(f['value'])]
+        return [dict(x) for x in uit]
+
+    def req(self, methode, pad, body=None):
+        if methode == 'POST' and isinstance(body, dict):
+            for haak in _HAT.VOOR_POST:
+                body = haak(self, pad, body)
+        bron = {'Contracts': self.contracten, 'Tickets': self.tickets, 'HolidaySets': self.sets, 'Holidays': self.feest}.get(pad)
+        if methode == 'POST' and bron is not None:
+            nid = 100 + len(bron)
+            bron.append({**body, 'id': nid, 'status': 1})
+            return {'itemId': nid}
+        if methode == 'PATCH' and pad == 'InternalLocationWithBusinessHours':
+            self.locatie.update(body)
+            return {'itemId': body['id']}
+        if methode == 'PATCH' and bron is not None:
+            for x in bron:
+                if x['id'] == body['id']:
+                    x.update(body)
+            return {'itemId': body['id']}
+        if methode == 'GET' and pad.startswith('HolidaySets/'):
+            return {'item': next((x for x in self.sets if str(x['id']) == pad.split('/')[1]), None)}
+        return {}
+
+
+_NEP_SLA_AT = _NepSlaAt()
+from . import h_sla as _HSLA  # noqa: E402
+_HSLA._at = lambda: _NEP_SLA_AT

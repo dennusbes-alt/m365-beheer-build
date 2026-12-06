@@ -41,8 +41,8 @@ STATUS = {
     'ter_goedkeuring': 'Wacht op interne goedkeuring',
     'goedgekeurd': 'Goedgekeurd, klaar om te versturen',
     'verstuurd': 'Bij de klant, wacht op akkoord',
-    'in_uitvoering': 'Akkoord klant, in uitvoering',
-    'afgerond': 'Afgerond',
+    'in_uitvoering': 'Akkoord klant, wordt in gang gezet',
+    'afgerond': 'Akkoord klant, afgerond (werk loopt in ticket/project)',
     'afgewezen': 'Klant heeft afgezien',
     'ingetrokken': 'Ingetrokken',
 }
@@ -158,8 +158,8 @@ def actiepunt(o: dict) -> dict:
         return {'who': 'sales', 'text': 'Sales: wacht op de klant; herinneren of akkoord vastleggen'}
     if s == 'in_uitvoering':
         if (o.get('execution') or {}).get('errors'):
-            return {'who': 'sales', 'text': 'Sales: uitvoering heeft fouten, controleren'}
-        return {'who': 'aanvrager', 'text': 'Medewerker: werk uitvoeren en afronden'}
+            return {'who': 'sales', 'text': 'Sales: bij het in gang zetten ging iets mis, controleren en afronden'}
+        return {'who': '', 'text': 'Akkoord klant: bestellingen, licenties en contract worden in gang gezet'}
     return {'who': '', 'text': ''}
 
 
@@ -251,7 +251,7 @@ def meldingen(c: Ctx) -> list[dict]:
                 and o.get('status') != 'aangevraagd':
             uit.append({'id': f"oa-{o['id']}-{o['status']}", 'kind': 'offerte', 'title': f"Je offerteaanvraag: {STATUS.get(o['status'], '')}",
                         'text': f"{o.get('nr')} {o.get('title')} · {o.get('company')}", 'at': str(o.get('statusAt') or '')[11:16], 'go': 'offertes',
-                        'offerId': o['id'], 'ticketId': o.get('ticketId') if o.get('status') == 'in_uitvoering' else None})
+                        'offerId': o['id'], 'ticketId': o.get('ticketId') if o.get('status') in ('in_uitvoering', 'afgerond') else None})
     return uit
 
 
@@ -294,6 +294,22 @@ def _onthoud_directie(c: Ctx) -> None:
 
 
 # ---------------------------------------------------------------- API
+def _klaar_zonder_fout(o: dict) -> bool:
+    e = o.get('execution') or {}
+    return o.get('status') == 'in_uitvoering' and e and not e.get('busy') and not e.get('errors')
+
+
+def _oude_afronden() -> list[dict]:
+    """Van voor v2.120.1: uitgevoerde offertes zonder fouten stonden op 'in uitvoering' en wachtten op de medewerker; die zijn klaar."""
+    with _lock:
+        lijst = _stand(True)
+        for o in lijst:
+            if _klaar_zonder_fout(o):
+                _historie(o, {'name': 'Justdata beheer'}, 'afgerond', 'Offerte afgerond: alles in gang gezet; het werk loopt verder in het ticket/project')
+        _bewaar(lijst)
+    return lijst
+
+
 @api('oa.lijst')
 def oa_lijst(c: Ctx, b: dict) -> dict:
     """{ticketId? | projectId? | id?}: alle aanvragen (iedereen ziet alles: overzicht), met actiepunt en of jij aan zet bent."""
@@ -301,6 +317,8 @@ def oa_lijst(c: Ctx, b: dict) -> dict:
     mail = _mail(c)
     _onthoud_directie(c)
     lijst = _stand(bool(b.get('fresh')))
+    if any(_klaar_zonder_fout(x) for x in lijst):
+        lijst = _oude_afronden()
     if b.get('ticketId'):
         lijst = [x for x in lijst if str(x.get('ticketId') or '') == str(b['ticketId'])]
     if b.get('projectId'):
@@ -601,6 +619,9 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
         o['customer'] = {'at': _nu(), 'by': ik['name'], 'ok': ok, 'note': str(b.get('note') or '')[:600], 'who': str(b.get('who') or '')[:120]}
         if ok:
             o['execution'] = {'at': _nu(), 'by': ik['name'], 'busy': True}
+            for x in o.get('sends') or []:   # e-mail/handmatig: de verzending is beantwoord (Signify houdt zijn eigen stand)
+                if x.get('status') == 'verstuurd' and not x.get('documentId'):
+                    x['status'] = 'akkoord'
         _historie(o, ik, 'in_uitvoering' if ok else 'afgewezen', ('Akkoord klant' if ok else 'Klant heeft afgezien') + (f": {b.get('note')}" if b.get('note') else ''))
         _bewaar(lijst)
     at = A._at()
@@ -622,6 +643,9 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
         lijst = _stand(True)
         x = _zoek(lijst, o['id'])
         x['execution'] = {**uit, 'at': _nu(), 'by': ik['name']}
+        if not uit['errors']:
+            # Sales is klaar: het werk zelf loopt verder in het ticket of project van de medewerker.
+            _historie(x, ik, 'afgerond', 'Offerte afgerond: alles in gang gezet; het werk loopt verder in het ticket/project')
         _bewaar(lijst)
         o = x
     _notitie(o, f"Offerte {o['nr']} akkoord: uitvoeren", '\n'.join([f"Akkoord van de klant ({o['customer'].get('who') or 'klant'}), vastgelegd door {ik['name']}.", ''] + uit['steps']
@@ -761,10 +785,10 @@ def oa_afronden(c: Ctx, b: dict) -> dict:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
         if o['status'] != 'in_uitvoering':
-            raise ApiFout('Alleen een offerte in uitvoering kan worden afgerond.')
-        if o.get('byMail') != ik['mail'] and not is_sales(c.staat):
-            raise ApiFout('Alleen de aanvrager of sales rondt dit af.')
-        _historie(o, ik, 'afgerond', str(b.get('note') or 'Werk uitgevoerd'))
+            raise ApiFout('Alleen een offerte waarvan het in gang zetten niet helemaal lukte, wordt nog met de hand afgerond.')
+        if not is_sales(c.staat):
+            raise ApiFout('Alleen sales rondt de offerte af; het werk zelf rond je af in het ticket of project.')
+        _historie(o, ik, 'afgerond', str(b.get('note') or 'Gecontroleerd en afgerond door sales; het werk loopt verder in het ticket/project'))
         _bewaar(lijst)
     c.L(f"Offerteaanvraag {o['nr']} afgerond.")
     return {'request': _vorm(c, o, ik['mail'])}

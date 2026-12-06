@@ -16,7 +16,7 @@ from datetime import date
 from .clients import ApiFout
 from .context import Ctx, api
 from .h_backup import _zet_auth
-from .rechten import is_directie
+from .rechten import is_directie, is_sales
 
 log = logging.getLogger('m365beheer')
 MELDING = 'Het bedrijf en de contracten bewerken kan alleen de directie; jij kunt ze wel inzien.'
@@ -57,9 +57,17 @@ def bd_lijst(c: Ctx, b: dict) -> dict:
     r = at.query('Companies', f, ['id', 'companyName', 'companyType', 'phone', 'city', 'isActive', 'webAddress', 'lastActivityDate', 'createDate'], 3000 if not q else 300)
     typ = _lab(at, 'Companies', 'companyType')
     r.sort(key=lambda x: str(x.get('companyName') or '').lower())
+    docs = None
+    if is_sales(c.staat):   # contractdocumenten op orde per bedrijf (alleen sales en directie zien contractdocumenten)
+        try:
+            from .h_contractdocs import op_orde
+            docs = op_orde()
+        except Exception as e:  # noqa: BLE001
+            log.info('Contractdocumenten in de bedrijvenlijst: %s', e)
     return {'companies': [{'id': x['id'], 'name': x.get('companyName') or '', 'type': typ.get(str(x.get('companyType')), ''), 'typeId': x.get('companyType'),
                            'phone': x.get('phone') or '', 'city': x.get('city') or '', 'active': bool(x.get('isActive', True)), 'web': x.get('webAddress') or '',
-                           'last': _dag(x.get('lastActivityDate')), 'created': _dag(x.get('createDate'))} for x in r],
+                           'last': _dag(x.get('lastActivityDate')), 'created': _dag(x.get('createDate')),
+                           **({'docs': docs.get(x['id']) or {'state': 'nee', 'text': 'Geen contractdocumenten (NDA, verwerkersovereenkomst, SLA)'}} if docs is not None else {})} for x in r],
             'types': [{'value': p['value'], 'label': p['label']} for p in at.picklists('Companies').get('companyType', [])],
             'canEdit': is_directie(c.staat)}
 
@@ -164,7 +172,19 @@ def bd_detail(c: Ctx, b: dict) -> dict:
                                  'primary': bool(x.get('primaryContact')), **{v: x.get(v) or '' for v in CONTACT_VELDEN}} for x in contacten],
                                key=lambda x: (not x['active'], not x['primary'], x['name'].lower())),
             'contracts': k, 'tickets': tickets[:100], 'site': site, 'types': [{'value': p['value'], 'label': p['label']} for p in at.picklists('Companies').get('companyType', [])],
-            'canEdit': is_directie(c.staat)}
+            'canEdit': is_directie(c.staat), 'canSales': is_sales(c.staat), 'docs': _docs_stand(c, cid)}
+
+
+def _docs_stand(c: Ctx, cid: int) -> dict | None:
+    """v2.120.1: contractdocumenten (NDA, verwerkersovereenkomst, SLA, offerte) van dit bedrijf in het kort, voor sales en directie."""
+    if not is_sales(c.staat):
+        return None
+    try:
+        from .h_contractdocs import op_orde
+        return op_orde([cid]).get(int(cid)) or {'state': 'nee', 'text': 'Nog geen contractdocumenten', 'signed': 0, 'waiting': 0}
+    except Exception as e:  # noqa: BLE001 - alleen een samenvatting; het tabblad haalt de rest zelf op
+        log.info('Contractdocumenten bij bedrijf %s: %s', cid, e)
+        return None
 
 
 _TK_VELDEN = ['id', 'ticketNumber', 'title', 'status', 'priority', 'createDate', 'completedDate', 'lastActivityDate', 'dueDateTime',

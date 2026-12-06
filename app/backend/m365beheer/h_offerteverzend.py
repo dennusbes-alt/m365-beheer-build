@@ -76,7 +76,7 @@ def _sends(o: dict) -> list[dict]:
             else:
                 y.setdefault('statusText', 'niet meer in Signify')
         else:
-            y['statusText'] = {'verstuurd': 'verstuurd, wacht op reactie', 'vervangen': 'vervangen door een nieuwere verzending',
+            y['statusText'] = {'verstuurd': 'verstuurd, wacht op reactie', 'akkoord': 'akkoord van de klant', 'vervangen': 'vervangen door een nieuwere verzending',
                                'ingetrokken': 'ingetrokken'}.get(x.get('status'), x.get('status') or '')
         uit.append(y)
     return uit

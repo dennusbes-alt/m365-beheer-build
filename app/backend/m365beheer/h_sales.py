@@ -142,11 +142,14 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
 
 def _met_stand(res: dict) -> dict:
     """Per kans de stand van werkoffertes en contractdocumenten (h_kansstand); altijd vers uit de gedeelde lijsten, niet in de cache van 60 s."""
-    from .h_kansstand import stand
+    from .h_kansstand import stand, werkplek
     st = stand(res['opportunities'])
-    kansen = [{**o, 'process': st.get(o['id'])} for o in res['opportunities']]
+    wp = werkplek(res['opportunities'])
+    kansen = [{**o, 'process': st.get(o['id']), 'work': None if o.get('project') else wp.get(o['id']),
+               'offer': {'nr': wp[o['id']]['offer'], 'id': wp[o['id']]['offerId']} if o['id'] in wp else None} for o in res['opportunities']]
     open_l = [o for o in kansen if not o['final'] or (o.get('process') or {}).get('waitCustomer') or (o.get('process') or {}).get('action')]
-    return {**res, 'opportunities': kansen, 'totals': {**res['totals'], 'waitCustomer': sum(1 for o in open_l if (o.get('process') or {}).get('waitCustomer')),
+    return {**res, 'opportunities': kansen, 'totals': {**res['totals'], 'noProject': sum(1 for o in kansen if o['final'] and not o.get('project') and not o.get('work')),
+                                                       'waitCustomer': sum(1 for o in open_l if (o.get('process') or {}).get('waitCustomer')),
                                                        'action': sum(1 for o in open_l if (o.get('process') or {}).get('action'))}}
 
 

@@ -76,7 +76,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
 }
 STANDAARD = ('Wijziging uitgevoerd', 2)
 # Nooit registreren: app-instellingen, inloggen, koppelingen, administratie, back-up en Autotask zelf
-NIET = re.compile(r'^(con\.|dc\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
+NIET = re.compile(r'^(con\.|dc\.|sla\.|auth\.(login|logout|status)|tenant\.|prefs\.|open\.url|customers|gdap\.|adm\.|bk\.|at\.|dm\.|mg\.|sd\.|ig\.|adv\.|fa\.|ts\.|sa\.|pr\.|rmm\.|vr\.|sc\.|kennis\.|doc\.|lijst\.|mail\.|spm\.klant|spm\.app\.(status|start|stop)|lic\.|meld\.|omg\.|tl\.|app\.mail\.|bd\.|dash\.|kd\.|edr\.|siem\.|dw\.|bp\.|px\.|ks\.|abo\.|cap\.|oa\.|tel\.|tg\.|mark\.|toegang\.|update\.|job\.|auto\.(opslaan|verwijderen)|ping)')
 
 STANDAARD_INSTELLINGEN = {
     'modus': 'vragen',          # vragen | auto | skip: wat de ticketbalk standaard doet bij de eerste actie bij een klant
@@ -143,6 +143,9 @@ class Autotask:
         self._pl_locks: dict[str, threading.Lock] = {}
 
     def req(self, methode: str, pad: str, body: Any = None) -> Any:
+        if methode == 'POST' and VOOR_POST and isinstance(body, dict) and '/' not in pad.strip('/'):
+            for haak in VOOR_POST:   # bijv. elk nieuw contract krijgt de standaard-SLA (h_sla)
+                body = haak(self, pad.strip('/'), body)
         url = pad if pad.startswith('http') else self.base + pad.lstrip('/')
         for poging in range(5):
             try:
@@ -254,6 +257,7 @@ class Autotask:
 _AT: dict = {}
 _at_lock = threading.Lock()
 NA_STATUS: list = []
+VOOR_POST: list = []   # haken (at, entiteit, body) -> body vóór een POST op een hoofdentiteit (h_sla: standaard-SLA op nieuwe contracten)
 
 
 def _heeft_bedrijf(b: dict) -> bool:

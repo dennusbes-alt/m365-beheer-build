@@ -16,8 +16,7 @@ import { contractKopie } from './ContractKopie.jsx';
 import { naarDatto, naarM365, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
-import { contractDocs } from './ContractDocs.jsx';
-import { SignifyLijst } from './Signify.jsx';
+import { ContractDocsKaart } from './ContractDocs.jsx';
 
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true });
 
@@ -164,8 +163,8 @@ export default function Bedrijven() {
     const x = await nieuweKlantMaken(k, 'Aangemaakt vanuit Bedrijven');
     if (x) { laad(); if (!await naKlantVervolg(x)) openBedrijf(x.company.id); }
   };
-  const export_ = () => csv(`bedrijven-${new Date().toISOString().slice(0, 10)}.csv`, [['Bedrijf', 'Type', 'Plaats', 'Telefoon', 'Website', 'Actief', 'Laatste activiteit', 'Aangemaakt'],
-    ...(gekozen.length ? gekozen : lijst).map((b) => [b.name, b.type, b.city, b.phone, b.web, b.active ? 'ja' : 'nee', b.last, b.created])]);
+  const export_ = () => csv(`bedrijven-${new Date().toISOString().slice(0, 10)}.csv`, [['Bedrijf', 'Type', 'Plaats', 'Telefoon', 'Website', 'Actief', 'Laatste activiteit', 'Aangemaakt', 'Contractdocumenten op orde'],
+    ...(gekozen.length ? gekozen : lijst).map((b) => [b.name, b.type, b.city, b.phone, b.web, b.active ? 'ja' : 'nee', b.last, b.created, b.docs ? (b.docs.state === 'ja' ? 'ja' : b.docs.text) : ''])]);
   const kies_ = (k, v) => { if (k === 'status') { setStatus(v); laad(q.trim(), v, type); } else { setType(v); laad(q.trim(), status, v); } };
   const nu = new Date();
   const isKlant = (b) => /customer|klant/i.test(b.type || '') && !/former|prospect|cancel|oud|lead/i.test(b.type || '');
@@ -174,7 +173,9 @@ export default function Bedrijven() {
     recent: { l: 'recent actief', s: 'laatste 30 dagen', f: (b) => relatief(b.last).d <= 30 },
     stil: { l: 'lang stil', s: 'meer dan een half jaar niets', f: (b) => relatief(b.last).d > 182 },
     nieuw: { l: `nieuw in ${nu.getFullYear()}`, s: 'aangemaakt dit jaar', f: (b) => String(b.created || '').startsWith(String(nu.getFullYear())) },
+    docs: { l: 'klanten: contractdocumenten niet op orde', s: 'NDA, verwerkersovereenkomst of SLA niet getekend', f: (b) => isKlant(b) && b.docs && b.docs.state !== 'ja' },
   };
+  const metDocs = (d?.companies || []).some((b) => b.docs);
   const getoond = kpi ? lijst.filter(KPI[kpi].f) : lijst;
   const telKpi = (k) => lijst.filter(KPI[k].f).length;
   const letters = sort === 'name' || sort === 'nameZa';
@@ -192,6 +193,7 @@ export default function Bedrijven() {
         <Kpi icon={Activity} n={d ? telKpi('recent') : '…'} l={KPI.recent.l} s={KPI.recent.s} k="g" on={kpi === 'recent'} onClick={() => setKpi(kpi === 'recent' ? '' : 'recent')} />
         <Kpi icon={Moon} n={d ? telKpi('stil') : '…'} l={KPI.stil.l} s={KPI.stil.s} k="o" on={kpi === 'stil'} onClick={() => setKpi(kpi === 'stil' ? '' : 'stil')} />
         <Kpi icon={Sparkles} n={d ? telKpi('nieuw') : '…'} l={KPI.nieuw.l} s={KPI.nieuw.s} k="p" on={kpi === 'nieuw'} onClick={() => setKpi(kpi === 'nieuw' ? '' : 'nieuw')} />
+        {metDocs && <Kpi icon={FileText} n={telKpi('docs')} l="contractdocumenten niet op orde" s="klanten zonder getekende NDA, verwerkersovereenkomst en SLA" k={telKpi('docs') ? 'o' : 'g'} on={kpi === 'docs'} onClick={() => setKpi(kpi === 'docs' ? '' : 'docs')} />}
       </Hero>
       <div className="rk-zoekrij">
         <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek op bedrijfsnaam..." autoFocus /></div>
@@ -231,6 +233,8 @@ export default function Bedrijven() {
                     {b.phone && <span><Phone size={12} />{b.phone}</span>}
                     {b.web && <span><Globe size={12} />{String(b.web).replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}</span>}
                   </div>
+                  {b.docs && <div style={{ marginTop: 4 }}><Chip k={b.docs.state === 'ja' ? 'g' : b.docs.state === 'bezig' ? 'b' : 'o'} title={b.docs.text}>
+                    <FileText size={11} /> Contractdocumenten: {b.docs.state === 'ja' ? 'op orde' : b.docs.state === 'bezig' ? `wacht op ondertekening (${b.docs.signed} van 3)` : 'niet op orde'}</Chip></div>}
                 </div>
                 <div className="bd-act" title={b.last ? `Laatste activiteit ${nlDatum(b.last)}` : 'Geen activiteit bekend'}><i className={`dot ${r.k}`} /><span>{b.last ? r.t : 'geen activiteit'}</span></div>
                 <div className="bd-knoppen" onClick={(e) => e.stopPropagation()}>
@@ -273,7 +277,7 @@ function Opruimen({ n, namen, close }) {
 // ---------------------------------------------------------------- bedrijfsvenster
 export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   const [d, setD] = useState(null);
-  const [tab, setTab] = useState(['gegevens', 'contacten', 'contracten', 'tickets'].includes(tab0) ? tab0 : 'gegevens');
+  const [tab, setTab] = useState(['gegevens', 'contacten', 'contracten', 'documenten', 'tickets'].includes(tab0) ? tab0 : 'gegevens');
   const [fout, setFout] = useState('');
   const laad = () => lees('bd.detail', { id }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   const [kds, setKds] = useState([]);
@@ -308,18 +312,22 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
           <Kpi icon={Users} n={d.contacts.filter((c) => c.active).length} l="Contactpersonen" s={`${d.contacts.filter((c) => !c.active).length} inactief`} k="b" on={tab === 'contacten'} onClick={() => setTab('contacten')} />
           <Kpi icon={FileText} n={d.contracts.filter((k) => k.active).length} l="Actieve contracten" s={oud.length ? `${oud.length} verlopen` : 'niets verlopen'} k={oud.length ? 'o' : 'g'} on={tab === 'contracten'} onClick={() => setTab('contracten')} />
           <Kpi icon={Ticket} n={d.tickets.length} l="Open tickets" s={d.tickets.filter((x) => x.overdue).length ? `${d.tickets.filter((x) => x.overdue).length} over de deadline` : 'niets te laat'} k={d.tickets.some((x) => x.overdue) ? 'r' : 'c'} on={tab === 'tickets'} onClick={() => setTab('tickets')} />
+          {d.canSales && <Kpi icon={FileText} n={!d.docs ? '?' : d.docs.state === 'ja' ? 'Op orde' : d.docs.state === 'bezig' ? 'Wacht op klant' : 'Niet op orde'} l="Contractdocumenten"
+            s={d.docs?.state === 'ja' ? 'NDA, verwerkersovereenkomst, SLA getekend' : d.docs?.text || 'NDA, verwerkersovereenkomst, SLA'}
+            k={d.docs?.state === 'ja' ? 'g' : d.docs?.state === 'bezig' ? 'b' : 'o'} on={tab === 'documenten'} onClick={() => setTab('documenten')} />}
           {d.site && <Kpi icon={Server} n={d.site.uid ? 'Gekoppeld' : 'Ontbreekt'} l="Datto RMM" s={d.site.uid ? `${d.site.name} · klik: apparaten` : 'niet in Datto RMM'} k={d.site.uid ? 'g' : 'o'} onClick={d.site.uid ? () => naarDatto(d.site.name) : undefined} />}
         </div>
       </div>
       <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
-        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ['tickets', 'Tickets']].map(([k, l]) =>
+        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ...(d.canSales ? [['documenten', 'Contractdocumenten']] : []), ['tickets', 'Tickets']].map(([k, l]) =>
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       </div>
       <div className="tv-body" style={{ gridTemplateColumns: '1fr' }}>
         {tab === 'gegevens' ? <Gegevens d={d} laad={laad} />
           : tab === 'contacten' ? <Contacten d={d} laad={laad} />
             : tab === 'contracten' ? <Contracten d={d} laad={laad} />
-              : <Tickets d={d} />}
+              : tab === 'documenten' && d.canSales ? <Card title="Contractdocumenten" icon={FileText}><ContractDocsKaart o={{ companyId: d.company.id, company: d.company.companyName }} /></Card>
+                : <Tickets d={d} />}
       </div>
     </div>);
 }
@@ -456,12 +464,6 @@ function Contracten({ d, laad }) {
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
-      {d.canEdit && <div className="card" style={{ padding: '8px 12px', margin: '8px 0 12px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <FileText size={16} color="var(--navy)" /><b style={{ color: 'var(--navy)' }}>Contractdocumenten</b>
-        <span className="hint" style={{ margin: 0 }}>NDA, verwerkersovereenkomst en SLA op naam van deze klant; maken of ter ondertekening via Signify.</span>
-        <Btn s v="p" style={{ marginLeft: 'auto' }} onClick={() => contractDocs({ companyId: d.company.id, company: d.company.companyName }).then(() => laad())}>Contractdocumenten / ondertekenen</Btn>
-      </div>}
-      {d.canEdit && <SignifyLijst companyId={d.company.id} kaal />}
       {nieuw && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} huidig={d.contracts.find((k) => k.active && k.default)?.name || ''} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}
