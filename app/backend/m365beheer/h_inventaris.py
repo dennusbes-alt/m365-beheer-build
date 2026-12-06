@@ -338,8 +338,10 @@ def inkooporder(at, leverancier_id: int, regels: list[dict], ik: dict, referenti
     lid = locatie(at)
     v = velden(at, 'PurchaseOrders')
     j = _intern(at)
-    body = {'vendorID': int(leverancier_id), 'status': _pl(at, 'PurchaseOrders', 'status', r'submit|order|besteld|ingediend'),
-            'submitDateTime': _nu(), 'purchaseForCompanyID': 0 if 'purchaseForCompanyID' in v else None,
+    # Autotask eist dat een inkooporder met status New wordt aangemaakt ('PurchaseOrder needs to be created with a status of New');
+    # pas na het toevoegen van de regels zetten we hem op Submitted (ingediend bij de leverancier).
+    body = {'vendorID': int(leverancier_id), 'status': _pl(at, 'PurchaseOrders', 'status', r'^\s*new\s*$|^nieuw'),
+            'purchaseForCompanyID': 0 if 'purchaseForCompanyID' in v else None,
             'shippingType': _pl(at, 'PurchaseOrders', 'shippingType', r'.') if 'shippingType' in v else None,
             'shipToName': (j.get('companyName') or 'Justdata')[:100], 'shipToAddress1': (j.get('address1') or '-')[:128],
             'shipToCity': (j.get('city') or '-')[:30], 'shipToPostalCode': (j.get('postalCode') or '-')[:10],
@@ -371,6 +373,15 @@ def inkooporder(at, leverancier_id: int, regels: list[dict], ik: dict, referenti
         uit[int(x['productId'])] = int((ri or {}).get('itemId') or 0)
         lijst.append(int((ri or {}).get('itemId') or 0))
         _ = it
+    ingediend = _pl(at, 'PurchaseOrders', 'status', r'submit|ingediend|besteld', standaard=False)
+    if ingediend is not None:
+        try:
+            at.req('PATCH', 'PurchaseOrders', {'id': po, 'status': ingediend, 'submitDateTime': _nu()})
+        except ApiFout as e:
+            try:
+                at.req('PATCH', 'PurchaseOrders', {'id': po, 'status': ingediend})
+            except ApiFout:
+                log.info('Autotask-inkooporder %s blijft op New (indienen gaf: %s)', po, str(e)[:300])
     nummer = ''
     try:
         nummer = str((at.req('GET', f'PurchaseOrders/{po}').get('item') or {}).get('purchaseOrderNumber') or po)

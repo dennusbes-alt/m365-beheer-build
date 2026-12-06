@@ -2387,6 +2387,8 @@ def _v_req_inv(methode, pad, body=None):
     if methode == 'POST' and delen[0] == 'InventoryItems':
         body = {'quantityOnHand': 0, **body}
     if methode == 'POST' and delen[0] == 'PurchaseOrders' and len(delen) == 1:
+        if int(body.get('status') or 0) != 1:   # zoals echte Autotask
+            raise ApiFout('PurchaseOrder needs to be created with a status of New on record 0', 500)
         r = _v_req_oud(methode, pad, body)
         _V['PurchaseOrders'][-1]['purchaseOrderNumber'] = f"PO-{r['itemId']}"
         return r
