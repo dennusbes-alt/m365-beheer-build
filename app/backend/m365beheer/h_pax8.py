@@ -962,6 +962,7 @@ def px_gelijkzetten(c: Ctx, b: dict) -> dict:
     """{contractId, items: [{serviceId, delta}]}: aantallen op het Autotask-contract gelijk aan Pax8 (directie)."""
     from . import h_autotask as A
     from .h_licenties import contract_aanpassen
+    from .h_wijzigingen import ticket_context
     _zet_auth(c)
     _eis_directie(c)
     at = A._at()
@@ -970,7 +971,8 @@ def px_gelijkzetten(c: Ctx, b: dict) -> dict:
         if not x.get('serviceId') or not int(x.get('delta') or 0):
             continue
         try:
-            contract_aanpassen(at, int(b['contractId']), 'service', int(x['serviceId']), int(x['delta']))
+            with ticket_context(uit=True, source='pax8-gelijkzetten'):   # historische correctie: staat al in Exact, nooit naar Exact/Ready to Invoice
+                contract_aanpassen(at, int(b['contractId']), 'service', int(x['serviceId']), int(x['delta']))
             ok += 1
         except ApiFout as e:
             fouten.append(f"{x.get('name') or x['serviceId']}: {str(e)[:120]}")

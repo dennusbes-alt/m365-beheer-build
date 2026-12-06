@@ -5,7 +5,7 @@
 // ('In Pax8 aanpassen', dat doet de directie zelf in Pax8). Microsoft volgt Pax8 vanzelf.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BadgeEuro, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, CloudOff, Download, FileWarning, KeyRound, RefreshCw,
-  Scale, Search, ShieldAlert, Users, UserX, Wand2 } from 'lucide-react';
+  History, Scale, Search, ShieldAlert, Undo2, Users, UserX, Wand2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv } from './ui.jsx';
@@ -74,7 +74,7 @@ function Klant({ k, open, onOpen, onKlaar }) {
   const nieuwOpContract = wijzig.some(({ t, d }) => +d !== t.at && !t.contractId);   // licentie staat nog op geen enkel contract
   const rec = (k.contracts || []).filter((x) => x.kind === 'full'), tm = (k.contracts || []).filter((x) => x.kind === 'tm');
   const corrigeer = async () => {
-    const items = wijzig.map(({ p, t, d }) => ({ key: p.key, name: p.name, pax8Product: p.pax8Product, term: t.term, target: +d, at: t.at, pax8: t.pax8, serviceId: t.serviceId, contractId: t.contractId }));
+    const items = wijzig.map(({ p, t, d }) => ({ key: p.key, name: p.name, pax8Product: p.pax8Product, term: t.term, target: +d, at: t.at, pax8: t.pax8, serviceId: t.serviceId, contractId: t.contractId, parts: t.parts || [] }));
     const at = items.filter((x) => x.target !== x.at).length, p8 = items.filter((x) => x.target !== x.pax8).length;
     if (!await ask(`${k.name}: ${at ? `${at} aantal(len) in Autotask aanpassen (automatisch)` : ''}${at && p8 ? ' en ' : ''}${p8 ? `${p8} taak/taken voor Pax8 maken (doe je zelf in Pax8)` : ''}?`, 'Corrigeren')) return;
     const r = await act('mg.lic.corrigeer', { companyId: k.id, company: k.name, items, contract: keuze }, { msg: 'Corrigeren in Autotask...' });
@@ -168,6 +168,39 @@ function Klant({ k, open, onOpen, onKlaar }) {
     </div>);
 }
 
+// Logboek van correcties in Autotask (gelijkzetten aan Pax8), met terugdraaien. Een correctie is historisch: nooit naar Exact.
+function Correcties({ versie, onKlaar }) {
+  const [runs, setRuns] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { api('mg.lic.correcties', { fresh: true }, { quiet: true }).then((r) => setRuns(r.runs || [])).catch(() => setRuns([])); }, [versie]);
+  const actief = (runs || []).filter((r) => r.changes?.some((x) => !x.undone));
+  if (!runs?.length) return null;
+  const terug = async (r, ids) => {
+    const n = ids ? ids.length : r.changes.filter((x) => !x.undone).length;
+    if (!await ask(`${n} aanpassing(en) in Autotask terugdraaien (${r.title}, ${r.at})? Elk aantal gaat weer terug op hetzelfde contract. Dit komt niet bij Abonnementswijzigingen (Exact).`, 'Terugdraaien')) return;
+    const x = await act('mg.lic.terugdraaien', { runId: r.id, ids }, { msg: 'Terugdraaien in Autotask...' });
+    if (x) { toast(`${x.done.length} teruggedraaid${x.errors.length ? `; niet gelukt: ${x.errors.slice(0, 3).join('; ')}` : ''}.`, x.errors.length ? 'e' : 'g'); onKlaar(); }
+  };
+  return (
+    <Card title={`Correcties in Autotask${actief.length ? ` (${actief.length} terug te draaien)` : ''}`} icon={History}>
+      <div className="hint" style={{ marginTop: 0 }}>Gelijkzetten aan Pax8 is een historische correctie: wat de klant afneemt staat al in Exact. Het komt daarom nooit bij Facturatie &gt; Abonnementswijzigingen en maakt geen Ready to Invoice-ticket. Klopte een correctie niet, draai hem hier terug.</div>
+      <button type="button" className="linkknop" onClick={() => setOpen(!open)}>{open ? 'Verbergen' : `Toon de laatste ${runs.length} correctie(s)`}</button>
+      {open && runs.map((r) => (
+        <div key={r.id} className="lv-taak" style={{ display: 'block' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ flex: 1 }}><b>{r.title}</b><small> · {r.by}, {r.at}</small></span>
+            {r.changes.some((x) => !x.undone) && <Btn s icon={Undo2} onClick={() => terug(r)}>Alles terugdraaien</Btn>}
+          </div>
+          {r.changes.map((x) => (
+            <div key={x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }}>
+              <span style={{ flex: 1, textDecoration: x.undone ? 'line-through' : 'none' }}>{x.company} · {x.name}: <b>{x.delta > 0 ? '+' : ''}{x.delta}</b></span>
+              {x.undone ? <small>teruggedraaid door {x.undoneBy}, {x.undoneAt}</small>
+                : <button type="button" className="linkknop" onClick={() => terug(r, [x.id])}>Terugdraaien</button>}
+            </div>))}
+        </div>))}
+    </Card>);
+}
+
 export default function LicentieVergelijk({ tabs }) {
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
@@ -186,7 +219,7 @@ export default function LicentieVergelijk({ tabs }) {
   const alles = async () => {
     const n = (d?.customers || []).filter((k) => k.atDiff).length;
     const z = (d?.customers || []).filter((k) => k.atDiff && !k.contractProposal).length;
-    if (!await ask(`Bij ${n} klant(en) Autotask gelijk zetten aan Pax8? Dit past de aantallen op de contracten aan vanaf vandaag.${z ? ` ${z} klant(en) zonder Recurring Service-contract: ${zonder === 'tm' ? 'uurtje factuurtje (Time & Materials + Diensten-contract)' : zonder === 'full' ? 'Full Service-contract aanmaken' : 'overslaan (kies per klant)'}.` : ''}`, 'Gelijk zetten')) return;
+    if (!await ask(`Bij ${n} klant(en) Autotask gelijk zetten aan Pax8? Dit past de aantallen op de contracten aan vanaf vandaag. Het is een historische correctie: er komt niets bij Abonnementswijzigingen (Exact) en er komen geen tickets. Lukt verlagen bij een licentie niet, dan wordt die licentie ook nergens toegevoegd.${z ? ` ${z} klant(en) zonder Recurring Service-contract: ${zonder === 'tm' ? 'uurtje factuurtje (Time & Materials + Diensten-contract)' : zonder === 'full' ? 'Full Service-contract aanmaken' : 'overslaan (kies per klant)'}.` : ''}`, 'Gelijk zetten')) return;
     const r = await act('mg.lic.alles', { mode: zonder || null }, { msg: 'Autotask gelijk zetten aan Pax8...' });
     if (r) { toast(`${r.ok} klant(en) aangepast in Autotask${r.needsChoice?.length ? `; ${r.needsChoice.length} overgeslagen (kies het contract per klant)` : ''}${r.errors.length ? `; niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}.`, r.errors.length ? 'e' : 'g'); setD(null); laad(true); }
   };
@@ -238,6 +271,7 @@ export default function LicentieVergelijk({ tabs }) {
           {tegel('alle', BadgeEuro, 'Pax8 per maand', eur(tot.cost), `verkoop ${eur(tot.sell)} · marge ${eur((tot.sell || 0) - (tot.cost || 0))}`)}
           {tegel('msfout', AlertTriangle, 'Microsoft niet te lezen', n0((tot.msError || 0) + (tot.noMs || 0)), `${n0(tot.msError)} geen toegang · ${n0(tot.noMs)} niet gekoppeld`, tot.msError ? 'oranje' : '')}
         </div>
+        <Correcties versie={d.at} onKlaar={() => { setD(null); laad(true); }} />
         <div ref={takenRef} />
         {d.tasks?.length > 0 && <Card title={`In Pax8 aanpassen (${d.tasks.length})`} icon={ClipboardCheck}>
           <div className="hint" style={{ marginTop: 0 }}>Doe dit in het Pax8-portaal en vink het daarna af. Autotask is al aangepast.</div>

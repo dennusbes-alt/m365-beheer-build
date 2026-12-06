@@ -308,6 +308,67 @@ def _ticket_klaar(at, ids: set, items: list) -> tuple[int, list]:
     return ok, fout
 
 
+HERSTEL_VERGELIJKING = ('2026-12-06 11:50', '2026-12-06 11:57')   # 'Alles gelijk aan Pax8' van v2.117.1 (zie herstel_vergelijking)
+
+
+def herstel_vergelijking(at) -> dict:
+    """Eenmalig (v2.117.2): 'Alles gelijk aan Pax8' in de licentievergelijking registreerde op 6-12-2026 elke correctie als
+    abonnementswijziging voor Exact en maakte per klant een Ready to Invoice-ticket. Dat was een historische correctie (staat al in
+    Exact). Hier: die wijzigingen weg uit de lijst (naar het correctielogboek van de licentievergelijking, zodat de Autotask-aanpassing
+    daar terug te draaien is), de 'rti'-verwijzingen weg en die tickets met een notitie op Complete. Alleen regels uit dat tijdvak, met
+    bron 'contract', niet in Exact, op een ticket dat in die maand door de app als Ready to Invoice-ticket is gemaakt. Faalt nooit."""
+    from . import h_autotask as A
+    uit = {'removed': 0, 'tickets': 0}
+    try:
+        with _lock:
+            d = _lees(True)
+            if d.get('herstel_lic_20261206'):
+                return uit
+            van, tot = HERSTEL_VERGELIJKING
+            rti = {int(v['id']): k for k, v in (d.get('rti') or {}).items() if k.endswith('@2026-12') and v.get('id')}
+            weg = [x for x in d['items'] if x.get('source') == 'contract' and not x.get('exact') and van <= str(x.get('at') or '') <= tot
+                   and x.get('ticketId') and int(x['ticketId']) in rti]
+            tickets = {int(x['ticketId']) for x in weg}
+            # alleen tickets waar NIETS anders op staat dan deze regels
+            tickets = {t for t in tickets if not any(int(y.get('ticketId') or 0) == t and y not in weg for y in d['items'])}
+            weg = [x for x in weg if int(x['ticketId']) in tickets]
+            ids = {x['id'] for x in weg}
+            d['items'] = [x for x in d['items'] if x['id'] not in ids]
+            for t in tickets:
+                d['rti'].pop(rti[t], None)
+            d['herstel_lic_20261206'] = {'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'removed': len(weg), 'tickets': sorted(tickets)}
+            _schrijf(d)
+        uit['removed'] = len(weg)
+        if weg:   # in het correctielogboek: daar is de Autotask-aanpassing terug te draaien
+            from .h_licentievergelijk import CORRECTIES, _lock as lv_lock, _runs
+            run = {'id': 'herstel-20261206', 'at': weg[0].get('at') or '', 'by': weg[0].get('by') or '',
+                   'title': "Alles gelijk aan Pax8 (6-12-2026): stond ten onrechte bij Abonnementswijzigingen (Exact)",
+                   'changes': [{'id': x['id'], 'companyId': x.get('companyId'), 'company': x.get('company') or '', 'contractId': x.get('contractId'),
+                                'serviceId': None, 'service': x.get('item') or '', 'name': x.get('item') or '', 'delta': int(x.get('qty') or 0), 'undone': False}
+                               for x in weg]}
+            with lv_lock:
+                lijst = [r for r in _runs(True) if r.get('id') != run['id']] + [run]
+                GEDEELD.schrijf_raw(CORRECTIES, json.dumps(lijst[-60:], ensure_ascii=False, separators=(',', ':')))
+        st_c, st_i = A.eindstatussen(at).get('complete'), A.eindstatussen(at).get('invoice')
+        inst = A._instellingen()
+        for tid in sorted(tickets):
+            try:
+                t = at.req('GET', f'Tickets/{tid}').get('item') or {}
+                if st_c is None or str(t.get('status')) != str(st_i):
+                    continue
+                A._notitie(at, tid, 'Ten onrechte aangemaakt',
+                           'Dit ticket is automatisch aangemaakt door de licentievergelijking (Alles gelijk aan Pax8). Dat was een historische '
+                           'correctie van Autotask; deze licenties staan al in Exact. Er hoeft niets in Exact te gebeuren.', inst)
+                at.req('PATCH', 'Tickets', {'id': tid, 'status': st_c, 'resolution': 'Ten onrechte aangemaakt door de licentievergelijking; niets te verwerken in Exact.'})
+                uit['tickets'] += 1
+            except ApiFout as e:
+                log.info('Herstel licentievergelijking: ticket %s: %s', tid, e)
+        log.info('Herstel licentievergelijking 6-12-2026: %s wijziging(en) weg, %s ticket(s) op Complete', uit['removed'], uit['tickets'])
+    except Exception as e:  # noqa: BLE001
+        log.info('Herstel licentievergelijking: %s', e)
+    return uit
+
+
 def tickets_met_open_wijziging() -> set:
     """Ticket-id's met een maandwijziging die nog niet in Exact staat of een licentieaanvraag die nog openstaat. Zulke tickets blijven op
     Ready to Invoice (ook als Facturatie de uren van dat ticket verwerkt): pas als de wijziging in Exact staat, gaat het naar Complete."""
@@ -327,6 +388,13 @@ def lic_mw_lijst(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_licenties import open_aanvragen, is_tel, alle as alle_aanvragen
     _zet_auth(c)
+    herstel = {}
+    if _mag_afvinken(c) and not _lees(False).get('herstel_lic_20261206'):
+        try:
+            herstel = herstel_vergelijking(A._at())
+            b = {**b, 'fresh': True}
+        except ApiFout as e:
+            log.info('Herstel licentievergelijking: %s', e)
     with _lock:
         d = _lees(bool(b.get('fresh')))
         if not d.get('migrated'):
@@ -385,7 +453,7 @@ def lic_mw_lijst(c: Ctx, b: dict) -> dict:
     nu = datetime.now()
     maanden = [f'{nu.year - (nu.month - 1 - i < 0)}-{(nu.month - 1 - i) % 12 + 1:02d}' for i in range(0, 12)]
     return {'month': maand, 'months': maanden, 'customers': sorted(klanten.values(), key=lambda k: k['name'].lower()), 'readyToInvoice': sorted(rti, key=lambda t: (t['company'].lower(), t['date'])),
-            'rtiError': fout, 'pending': wacht, 'kinds': SOORTEN, 'canCheck': _mag_afvinken(c),
+            'rtiError': fout, 'pending': wacht, 'kinds': SOORTEN, 'canCheck': _mag_afvinken(c), 'repaired': herstel,
             'totals': {'open': sum(1 for x in alle_items if not x.get('exact')), 'shown': len(items),
                        'rtiWithout': sum(1 for t in rti if not t['changes'] and not t['requestsOpen'])}}
 

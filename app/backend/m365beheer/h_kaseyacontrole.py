@@ -350,13 +350,15 @@ def mg_kc_aanpassen(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     from .h_kaseya import factuur
     from .h_licenties import contract_aanpassen
+    from .h_wijzigingen import ticket_context
     _eis(c)
     at = A._at()
     klaar, fouten = [], []
     for x in b.get('items') or []:
         try:
             delta = int(x['delta'])
-            wat = contract_aanpassen(at, int(x['contractId']), 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['itemId']), delta)
+            with ticket_context(uit=True, source='contractcontrole'):   # gelijkzetten met wat de klant al afneemt: nooit naar Exact/Ready to Invoice
+                wat = contract_aanpassen(at, int(x['contractId']), 'bundle' if x.get('kind') == 'bundle' else 'service', int(x['itemId']), delta)
             klaar.append(f"{x.get('name') or 'dienst'} {'+' if delta > 0 else ''}{delta} ({wat})")
             for r in (_STAND['data'] or {}).get('lines') or []:   # direct zichtbaar, zonder alles opnieuw op te halen
                 if r['contractId'] == int(x['contractId']) and r['kind'] == x.get('kind') and r['itemId'] == int(x['itemId']):
