@@ -36,6 +36,8 @@ from .rechten import is_directie
 log = logging.getLogger('m365beheer')
 TITEL = 'sla-standaard'
 HERKEN = re.compile(r'justdata|standaard|managed', re.I)
+SLA_NAAM = 'Justdata SLA 1.0'
+VERSIE = re.compile(r'\bsla\s*1(\.\d+)?\b', re.I)
 FEESTSET = 'Nederland (SLA Justdata)'
 
 # De normen uit de SLA (artikel 2, 3, 4, 5, 10): kantooruren ma-vr 08:30-17:00, een werkdag = 8,5 kantooruur
@@ -152,8 +154,13 @@ def _actieve_contracten(at) -> list[dict]:
 
 
 def _open_tickets(at) -> list[dict]:
-    from .h_autotask import _klaar
-    klaar = sorted(_klaar(at, 'Tickets'))
+    from .h_autotask import _klaar, eindstatussen
+    # afgerond = Complete, Ready to Invoice (afgerond, wacht op de administratie) en andere eindstatussen (bijv. 'Autocompleted by RMM'):
+    # die tickets nooit aanraken, anders gaan meldingen/workflowregels van Autotask af op al afgeronde tickets
+    klaar = set(_klaar(at, 'Tickets')) | {v for v in eindstatussen(at).values() if v is not None}
+    klaar |= {p['value'] for p in at.picklists('Tickets').get('status', [])
+              if re.search(r'invoic|factur|autocomplet|resolved|opgelost', str(p.get('label') or ''), re.I)}
+    klaar = sorted(klaar, key=str)
     return at.query('Tickets', [{'op': 'notIn', 'field': 'status', 'value': klaar}], ['id', 'ticketNumber', 'serviceLevelAgreementID', 'contractID', 'companyID'], 5000)
 
 
@@ -173,7 +180,9 @@ def sla_status(c: Ctx, b: dict) -> dict:
     sid = _getal(inst.get('slaId'))
     voorstel = None
     if sid is None or not any(x['id'] == sid for x in lijst):
-        kand = [x for x in lijst if HERKEN.search(x['name'])]
+        # eerst de SLA volgens de instructie ('Justdata SLA 1.0'), dan andere SLA 1.x, pas daarna oudere Justdata/standaard-SLA's
+        kand = sorted((x for x in lijst if HERKEN.search(x['name']) or VERSIE.search(x['name'])),
+                      key=lambda x: (x['name'].strip().lower() != SLA_NAAM.lower(), not VERSIE.search(x['name'])))
         voorstel = (kand or [None])[0]
     uit = {'normen': NORMEN, 'werktijd': WERKTIJD, 'overig': OVERIG, 'instructie': INSTRUCTIE, 'slas': lijst, 'chosen': inst if sid is not None else None,
            'known': sid is not None and any(x['id'] == sid for x in lijst), 'suggest': voorstel, 'canEdit': is_directie(c.staat)}
