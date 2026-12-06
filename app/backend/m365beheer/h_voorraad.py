@@ -280,6 +280,13 @@ def _charge_post(at, ticket_id, body: dict):
             if e.status not in (404, 405):
                 raise
             return at.req('POST', 'TicketCharges', bd)
+    from .h_onkosten import controleer
+    body = controleer(at, 'TicketCharges', body)   # vooraf: bestaande velden, verplichte velden, actieve keuzes (anders niets aangemaakt)
+    if not body.get('productID') and not body.get('billingCodeID'):   # Autotask: een charge heeft een product of een Material Cost Code
+        code = _materiaalcode(at)
+        if code is None:
+            raise ApiFout('Autotask heeft geen Material Cost Code (nodig voor kosten zonder product). Maak er een aan in Autotask (Admin > Billing Codes).')
+        body['billingCodeID'] = code
     try:
         return post(body)
     except ApiFout as e:

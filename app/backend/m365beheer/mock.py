@@ -4900,3 +4900,36 @@ def _cap_ophalen(at, van, tot):
 
 _HCAP.ophalen = _cap_ophalen
 API['cap.reserveer'] = lambda c, b: (_HCAP._CACHE.clear(), {'ok': True, 'blocks': len(b.get('blocks') or [])})[1]   # testmodus: geen agenda
+
+
+# ---------- v2.116.16: declaraties als onkosten in Autotask (testmodus: nagebootst, echte toetsing van bedrag en soort) ----------
+from . import h_onkosten as _HON
+_HON_CATS = [{'value': '1', 'label': 'Parkeren', 'kind': ''}, {'value': '2', 'label': 'Kilometers', 'kind': 'km'}, {'value': '3', 'label': 'Lunch met klant', 'kind': 'locatie'},
+             {'value': '4', 'label': 'Materiaal', 'kind': ''}, {'value': '5', 'label': 'Overig', 'kind': ''}]
+_HON.opties = lambda at: {'categories': _HON_CATS, 'payments': {'eigen': True, 'zakelijk': True}}
+_HON_NR = {'n': 5000}
+
+
+def _hon_naar(did, ex=None, wie=''):
+    d = next(x for x in _HDC._lees(True) if x['id'] == did)
+    ex = {k: v for k, v in (ex or {}).items() if v not in (None, '')}
+    bedrag = ex.get('amount', d.get('amount'))
+    cat = str(ex.get('category') or d.get('category') or _HON.voorstel_categorie(d.get('text', ''), _HON_CATS))
+    fout = ('Vul het bedrag in.' if not bedrag or float(str(bedrag).replace(',', '.')) <= 0 else
+            'Bij kilometers vraagt Autotask het aantal kilometers, vertrekpunt en bestemming.' if cat == '2' and not (ex.get('miles') or d.get('miles')) else '')
+    if fout:
+        _HDC._wijzig(did, lambda x: x.__setitem__('autotask', {**(x.get('autotask') or {}), 'error': fout + ' Er is niets aangemaakt.'}))
+        raise ApiFout(fout + ' Er is niets aangemaakt.')
+    _HON_NR['n'] += 1
+
+    def zet(x):
+        x.update({k: v for k, v in ex.items() if k != 'amount'}, category=cat)
+        if 'amount' in ex:
+            x['amount'] = round(float(str(ex['amount']).replace(',', '.')), 2)
+        x['autotask'] = {'reportId': _HON_NR['n'], 'itemId': _HON_NR['n'] + 1, 'submitted': True, 'statusLabel': 'Awaiting Approval', 'attachments': len(x.get('files') or []), 'at': time.time()}
+    _HDC._wijzig(did, zet)
+    return next(x for x in _HDC._lees(True) if x['id'] == did)
+
+
+_HON.naar_autotask = _hon_naar
+_HON.achtergrond = lambda staat: None

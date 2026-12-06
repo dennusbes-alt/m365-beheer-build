@@ -1,7 +1,9 @@
 // Declaraties (v2.74): iedereen declareert snel (klein knopje bovenin, venster met omschrijving, bedrag, datum en bijlagen); de
 // administratie ziet alles in het onderdeel Declaraties en handelt af of wijst af (met reden; de medewerker krijgt een e-mail).
+// v2.116.16: elke declaratie gaat ook als onkosten (Expense Report + Expense Item) naar Autotask op naam van de indiener. Afhandelen en
+// afwijzen door de administratie raken Autotask nooit (zij heeft geen Autotask-account). Doorbelasten aan de klant = 'Kosten op ticket'.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCircle2, Clock, Layers, Download, PackagePlus, Paperclip, Receipt, RefreshCw, RotateCcw, Search, Settings, Ticket, Trash2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Clock, Send, Layers, Download, PackagePlus, Paperclip, Receipt, RefreshCw, RotateCcw, Search, Settings, Ticket, Trash2, X, XCircle } from 'lucide-react';
 import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
@@ -39,6 +41,38 @@ function VoorTicket({ ticket, zet }) {
     </div>);
 }
 
+// Soort kosten, betaalwijze en (bij kilometers/representatie) de extra gegevens die Autotask vraagt. Zonder Autotask: niets.
+function OnkostenVelden({ o, v, zet }) {
+  if (!o?.autotask || !o.categories?.length) return null;
+  const cat = o.categories.find((c) => c.value === v.category);
+  return (
+    <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+      <div><label className="f">Soort kosten</label>
+        <select value={v.category || ''} onChange={(e) => zet({ category: e.target.value, handmatig: true })} style={{ minWidth: 200 }}>
+          <option value="">Kies...</option>{o.categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></div>
+      {(o.payments?.eigen || o.payments?.zakelijk) && <div><label className="f">Betaald met</label>
+        <select value={v.payment || 'eigen'} onChange={(e) => zet({ payment: e.target.value })}>
+          {o.payments.eigen && <option value="eigen">Eigen geld (terugbetalen)</option>}
+          {o.payments.zakelijk && <option value="zakelijk">Zakelijke creditcard</option>}</select></div>}
+      {cat?.kind === 'km' && <>
+        <div><label className="f">Aantal km</label><input inputMode="decimal" value={v.miles || ''} onChange={(e) => zet({ miles: e.target.value })} style={{ width: 90 }} /></div>
+        <div><label className="f">Van</label><input value={v.origin || ''} onChange={(e) => zet({ origin: e.target.value })} maxLength={128} placeholder="bijv. kantoor" /></div>
+        <div><label className="f">Naar</label><input value={v.destination || ''} onChange={(e) => zet({ destination: e.target.value })} maxLength={128} placeholder="bijv. klant, plaats" /></div></>}
+      {cat?.kind === 'locatie' && <div style={{ flex: 1, minWidth: 200 }}><label className="f">Locatie</label><input value={v.location || ''} onChange={(e) => zet({ location: e.target.value })} maxLength={128} style={{ width: '100%' }} placeholder="Waar (restaurant, plaats)" /></div>}
+    </div>);
+}
+
+const bedragOk = (b) => Number(String(b || '').replace(',', '.')) > 0;
+const extraOk = (o, v) => {   // wat Autotask verplicht stelt; zonder Autotask altijd goed
+  if (!o?.autotask || !o.categories?.length) return true;
+  const cat = o.categories.find((c) => c.value === v.category);
+  if (!cat) return false;
+  if (cat.kind === 'km') return Number(String(v.miles || '').replace(',', '.')) > 0 && !!v.origin?.trim() && !!v.destination?.trim();
+  if (cat.kind === 'locatie') return !!v.location?.trim();
+  return true;
+};
+const extraVelden = (v) => ({ category: v.category || null, payment: v.payment || 'eigen', miles: v.miles || null, origin: v.origin?.trim() || null, destination: v.destination?.trim() || null, location: v.location?.trim() || null });
+
 function Declareren({ close, begin = null }) {
   const [ticket, setTicket] = useState(begin);
   const [tekst, setTekst] = useState('');
@@ -47,7 +81,16 @@ function Declareren({ close, begin = null }) {
   const [files, setFiles] = useState([]);
   const [bezig, setBezig] = useState(false);
   const [mijn, setMijn] = useState(null);
+  const [o, setO] = useState(null);
+  const [v, setV] = useState({ payment: 'eigen' });
+  const zetV = (x) => setV((a) => ({ ...a, ...x }));
   const inp = useRef(null);
+  useEffect(() => {   // soort kosten voorstellen op basis van de omschrijving (zolang je niet zelf kiest)
+    const t = setTimeout(() => api('dc.opties', { text: tekst.trim() }, { quiet: true, nobusy: true }).then((r) => {
+      setO(r); setV((a) => (a.handmatig || !r?.suggest ? a : { ...a, category: r.suggest }));
+    }).catch(() => setO({ autotask: false })), o ? 600 : 0);
+    return () => clearTimeout(t);
+  }, [tekst]); // eslint-disable-line react-hooks/exhaustive-deps
   const verversMijn = () => api('dc.lijst', {}, { quiet: true }).then((r) => setMijn((r.declarations || []).filter((x) => x.mine).slice(0, 6))).catch(() => setMijn([]));
   useEffect(() => { verversMijn(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const voeg = (lijst) => {   // eerst kopiëren: de FileList van het invoerveld wordt daarna leeggemaakt
@@ -59,7 +102,7 @@ function Declareren({ close, begin = null }) {
     setBezig(true);
     try {
       const bestanden = await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, data: await lees(f) })));
-      const r = await act('dc.nieuw', { text: tekst.trim(), amount: bedrag, date: datum, files: bestanden, ticket }, { msg: files.length ? 'Declaratie en bijlagen versturen...' : 'Declaratie versturen...' });
+      const r = await act('dc.nieuw', { text: tekst.trim(), amount: bedrag, date: datum, files: bestanden, ticket, ...extraVelden(v) }, { msg: files.length ? 'Declaratie en bijlagen versturen...' : 'Declaratie versturen...' });
       if (r) { toast(r.mailError ? `Declaratie opgeslagen. Let op: ${r.mailError}` : 'Declaratie ingediend; de administratie heeft een e-mail gekregen.', r.mailError ? 'e' : 'g'); close(r.declaration || true); }
     } finally { setBezig(false); }
   };
@@ -70,9 +113,10 @@ function Declareren({ close, begin = null }) {
       <textarea rows={3} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} style={{ width: '100%' }}
         placeholder="Bijv.: parkeren bij Bakkerij De Korenaar (installatie nieuwe laptops), of: HDMI-kabel gekocht voor klant X" />
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <div><label className="f">Bedrag (optioneel)</label><input inputMode="decimal" value={bedrag} onChange={(e) => setBedrag(e.target.value)} placeholder="bijv. 7,50" style={{ width: 130 }} /></div>
+        <div><label className="f">Bedrag (incl. btw)</label><input inputMode="decimal" value={bedrag} onChange={(e) => setBedrag(e.target.value)} placeholder="bijv. 7,50" style={{ width: 130 }} /></div>
         <div><label className="f">Datum</label><input type="date" value={datum} max={vandaag()} onChange={(e) => setDatum(e.target.value)} /></div>
       </div>
+      <OnkostenVelden o={o} v={v} zet={zetV} />
       <VoorTicket ticket={ticket} zet={setTicket} />
       <label className="f">Bijlagen (bon, foto, factuur)</label>
       <div className="dc-drop" onClick={() => inp.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); voeg(e.dataTransfer.files); }}>
@@ -83,15 +127,17 @@ function Declareren({ close, begin = null }) {
         <span key={`${f.name}${i}`} className={`dc-file${f.size > 25 * 1048576 ? ' te' : ''}`}><Paperclip size={12} />{f.name} <small>{kb(f.size)}</small>
           <button type="button" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} title="Weghalen"><X size={12} /></button></span>))}</div>}
       {groot && <Msg kind="warn">{groot.name} is groter dan 25 MB.</Msg>}
-      <div className="hint" style={{ marginTop: 6 }}>De administratie krijgt een e-mail met je omschrijving en de bijlagen. Wordt de declaratie afgewezen, dan krijg je een e-mail met de reden.</div>
+      <div className="hint" style={{ marginTop: 6 }}>De administratie krijgt een e-mail met je omschrijving en de bijlagen. Wordt de declaratie afgewezen, dan krijg je een e-mail met de reden.
+        {o?.autotask && ' De declaratie komt ook als onkosten op jouw naam in Autotask (met de bon). Voor een klant gekocht? Zet hem daarna als kosten op het ticket, dan betaalt de klant.'}</div>
       {mijn && mijn.length > 0 && <>
         <label className="f" style={{ marginTop: 12 }}>Mijn laatste declaraties</label>
         <div className="dc-mijn">{mijn.map((x) => (
           <div key={x.id}><Chip k={STATUS[x.status]?.[1]}>{STATUS[x.status]?.[0]}</Chip> <span className="hint" style={{ margin: 0 }}>{x.date?.split('-').reverse().join('-')}</span> {x.text.slice(0, 70)}{x.amount != null ? ` · ${eur(x.amount)}` : ''}
             {x.status === 'afgewezen' && x.reason && <div className="hint" style={{ margin: '2px 0 0', color: 'var(--rd)' }}>Reden: {x.reason}</div>}
-            <DoorBelast x={x} klaar={verversMijn} /></div>))}</div></>}
+            <InAutotask x={x} klaar={verversMijn} /><DoorBelast x={x} klaar={verversMijn} /></div>))}</div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={bezig || tekst.trim().length < 3 || !!groot} onClick={dien}><Receipt size={14} /> {bezig ? 'Versturen...' : 'Declaratie indienen'}</button></div>
+        <button className="btn p" disabled={bezig || tekst.trim().length < 3 || !!groot || !bedragOk(bedrag) || !extraOk(o, v)}
+          title={!bedragOk(bedrag) ? 'Vul het bedrag in' : !extraOk(o, v) ? 'Vul de soort kosten (en bij kilometers: km, van en naar) in' : undefined} onClick={dien}><Receipt size={14} /> {bezig ? 'Versturen...' : 'Declaratie indienen'}</button></div>
     </>);
 }
 
@@ -159,7 +205,7 @@ export default function Declaraties() {
                 {x.status !== 'open' && <div className="hint" style={{ margin: '3px 0 0', color: x.status === 'afgewezen' ? 'var(--rd)' : undefined }}>
                   {x.status === 'afgewezen' ? 'Afgewezen' : 'Afgehandeld'} door {x.doneBy} · {x.doneAt}{x.via === 'e-mail' ? ' (via e-mail)' : ''}{x.reason ? ` · reden: ${x.reason}` : ''}{x.note ? ` · ${x.note}` : ''}</div>}
                 {x.mailError && <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}>E-mail niet verstuurd: {x.mailError}</div>}
-                <DoorBelast x={x} klaar={() => laad(true)} /></td>
+                <InAutotask x={x} klaar={() => laad(true)} /><DoorBelast x={x} klaar={() => laad(true)} /></td>
               <td style={{ whiteSpace: 'nowrap' }}><b>{eur(x.amount)}</b></td>
               <td>{x.files.map((f) => <button key={f.idx} type="button" className="dc-bijl" onClick={() => open(x, f)} title="Openen"><Paperclip size={12} />{f.name}</button>)}</td>
               <td><Chip k={STATUS[x.status]?.[1]}>{STATUS[x.status]?.[0]}</Chip></td>
@@ -209,6 +255,49 @@ function AdministratieInstellen() {
 export async function opTicket(x, ticket = null) {
   const r = await openModal((close) => <OpTicket x={x} begin={ticket || x.ticket || null} close={close} />, { wide: true });
   return r;
+}
+
+// Stand in Autotask (onkostenrapport) per declaratie, met 'Naar Autotask' bij een fout of als het er nog niet in staat.
+function InAutotask({ x, klaar }) {
+  const a = x.autotask;
+  const knop = (t) => <button type="button" className="linkknop" onClick={async () => { if (await naarAutotask(x)) klaar(); }}><Send size={11} /> {t}</button>;
+  if (a?.busy && !a.reportId) return <div className="hint" style={{ margin: '3px 0 0' }}>Autotask: wordt verwerkt...</div>;
+  if (a?.error) return <div className="hint" style={{ margin: '3px 0 0', color: 'var(--rd)' }}><AlertTriangle size={12} style={{ verticalAlign: -2 }} /> Niet in Autotask: {a.error} · {knop('aanvullen en opnieuw')}</div>;
+  if (a?.reportId) {
+    return <div className="hint" style={{ margin: '3px 0 0', color: a.submitted ? 'var(--gr)' : 'var(--or)' }}><Receipt size={12} style={{ verticalAlign: -2 }} /> Autotask onkostenrapport {a.reportId}
+      {a.statusLabel ? ` · ${a.statusLabel}` : ''}{a.attachments ? ` · ${a.attachments} bijlage(n)` : ''}{a.submitError ? ` · nog niet ingediend: ${a.submitError}` : ''}
+      {(!a.submitted || a.submitError) && <> · {knop('opnieuw')}</>}</div>;
+  }
+  if (x.status !== 'open' || x.autotask === undefined) return null;
+  return <div className="hint" style={{ margin: '3px 0 0' }}>Nog niet in Autotask{x.amount == null ? ' (bedrag ontbreekt)' : ''} · {knop('naar Autotask')}</div>;
+}
+
+export async function naarAutotask(x) {
+  return openModal((close) => <NaarAutotask x={x} close={close} />);
+}
+
+function NaarAutotask({ x, close }) {
+  const [o, setO] = useState(null);
+  const [bedrag, setBedrag] = useState(x.amount != null ? String(x.amount).replace('.', ',') : '');
+  const [v, setV] = useState({ category: x.category || '', payment: x.payment || 'eigen', miles: x.miles != null ? String(x.miles).replace('.', ',') : '', origin: x.origin || '', destination: x.destination || '', location: x.location || '' });
+  useEffect(() => { api('dc.opties', { text: x.text }, { quiet: true }).then((r) => { setO(r); if (!x.category && r?.suggest) setV((a) => ({ ...a, category: r.suggest })); }).catch((e) => setO({ autotask: false, error: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const doe = async () => {
+    const r = await act('dc.autotask', { id: x.id, amount: bedrag, ...extraVelden(v) }, { msg: 'Naar Autotask...' });
+    if (r) close(r);
+  };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Send size={18} />Declaratie naar Autotask</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{x.byName} · {x.date?.split('-').reverse().join('-')} · {x.text.slice(0, 140)}<br />
+        Komt als onkostenrapport op naam van {x.byName} in Autotask, met de bijlagen, en wordt direct ingediend. Goedkeuren gebeurt in Autotask.
+        Er wordt pas iets aangemaakt als alles klopt.</div>
+      {!o ? <Loading text="Soorten kosten ophalen..." /> : !o.autotask ? <Msg kind="warn">{o.error || 'Autotask is niet gekoppeld.'}</Msg> : <>
+        {x.autotask?.error && <Msg kind="warn">Vorige poging: {x.autotask.error}</Msg>}
+        <label className="f">Bedrag (incl. btw)</label><input inputMode="decimal" value={bedrag} onChange={(e) => setBedrag(e.target.value)} placeholder="bijv. 7,50" style={{ width: 130 }} />
+        <OnkostenVelden o={o} v={v} zet={(a) => setV((b) => ({ ...b, ...a }))} /></>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!o?.autotask || !bedragOk(bedrag) || !extraOk(o, v)} onClick={doe}><Send size={14} /> Naar Autotask</button></div>
+    </>);
 }
 
 function DoorBelast({ x, klaar }) {

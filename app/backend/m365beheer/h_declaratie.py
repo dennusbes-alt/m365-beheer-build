@@ -11,7 +11,10 @@ met een korte omschrijving en optioneel bijlagen. De administratie handelt ze af
 - In de app (`dc.lijst`, `dc.afhandelen`, `dc.afwijzen`): de administratie en de directie zien alle declaraties; de rest alleen
   de eigen. Wie de administratie is, staat in GEDEELD 'declaratie-instellingen' (e-mailadressen, in te stellen door de directie
   bij Instellingen); geen namen of adressen in de code.
-- De administratie heeft geen Autotask-account nodig: in de app ziet zij alleen Facturatie en Declaraties.
+- De administratie heeft geen Autotask-account nodig: in de app ziet zij alleen Facturatie en Declaraties. Afhandelen/afwijzen
+  (app en e-mailknop) raakt Autotask nooit en blijft altijd werken.
+- Autotask (v2.116.16, `h_onkosten`): elke declaratie wordt ook een onkostenpost in Autotask (onkostenrapport op naam van de
+  indiener, ingediend), op de achtergrond; doorbelasten aan de klant blijft een TicketCharge (`dc.product`).
 """
 from __future__ import annotations
 
@@ -227,7 +230,11 @@ def _mail_afgewezen(d: dict) -> str:
 
 # ---------------------------------------------------------------- API
 def _vorm(d: dict, ik: str) -> dict:
-    return {**{k: d.get(k) for k in ('id', 'by', 'byName', 'at', 'date', 'text', 'amount', 'status', 'doneBy', 'doneAt', 'reason', 'note', 'via', 'mailError', 'ticket', 'charged')},
+    a = d.get('autotask') or {}
+    return {**{k: d.get(k) for k in ('id', 'by', 'byName', 'at', 'date', 'text', 'amount', 'status', 'doneBy', 'doneAt', 'reason', 'note', 'via', 'mailError', 'ticket', 'charged',
+                                     'category', 'payment', 'miles', 'origin', 'destination', 'location')},
+            'autotask': {k: a.get(k) for k in ('reportId', 'itemId', 'submitted', 'submitError', 'statusLabel', 'attachments', 'skipped', 'error', 'errorAt', 'at')}
+            | {'busy': bool(a.get('claim') and time.time() - float(a.get('claimAt') or 0) < 600)} if a else None,
             'files': [{'name': f.get('name'), 'size': f.get('size'), 'idx': i} for i, f in enumerate(d.get('files') or [])], 'mine': d.get('by') == ik}
 
 
@@ -239,17 +246,25 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
     tekst = str(b.get('text') or '').strip()
     if len(tekst) < 3:
         raise ApiFout('Schrijf kort wat je declareert (bijv. parkeren bij klant X, kabel gekocht voor klant Y).')
-    bedrag = None
-    if str(b.get('amount') or '').strip():
-        try:
-            bedrag = round(float(str(b['amount']).replace(',', '.')), 2)
-        except ValueError:
-            raise ApiFout('Het bedrag is geen getal.') from None
+    try:
+        bedrag = round(float(str(b.get('amount') or '').replace(',', '.')), 2)
+    except ValueError:
+        raise ApiFout('Vul het bedrag in (bijv. 7,50); dat is nodig voor de onkosten in Autotask.') from None
+    if bedrag <= 0:
+        raise ApiFout('Vul het bedrag in (bijv. 7,50); dat is nodig voor de onkosten in Autotask.')
     datum = str(b.get('date') or '')[:10] or datetime.now().strftime('%Y-%m-%d')
     bestanden = [f for f in (b.get('files') or []) if isinstance(f, dict) and f.get('data')][:10]
     did = secrets.token_hex(6)
     d = {'id': did, 'by': ik, 'byName': mijn_naam(c.staat), 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'ts': time.time(), 'date': datum,
          'text': tekst[:4000], 'amount': bedrag, 'status': 'open', 'files': []}
+    for k in ('category', 'payment', 'origin', 'destination', 'location'):   # soort kosten, betaalwijze, kilometers (voor Autotask)
+        if str(b.get(k) or '').strip():
+            d[k] = str(b[k]).strip()[:128]
+    if str(b.get('miles') or '').strip():
+        try:
+            d['miles'] = round(float(str(b['miles']).replace(',', '.')), 1)
+        except ValueError:
+            raise ApiFout('Het aantal kilometers is geen getal.') from None
     tk = b.get('ticket') if isinstance(b.get('ticket'), dict) else None
     if tk and tk.get('id'):   # optioneel: voor welk ticket (doorbelasten kan later, bij afhandeling)
         d['ticket'] = {'id': int(tk['id']), 'number': str(tk.get('number') or '')[:30], 'title': str(tk.get('title') or '')[:200], 'company': str(tk.get('company') or '')[:200]}
@@ -276,8 +291,61 @@ def dc_nieuw(c: Ctx, b: dict) -> dict:
     fout = _mail_administratie(d, bijlagen)
     if fout:
         _wijzig(did, lambda x: x.update(mailError=fout))
+    _autotask_achter(did, ik)
     c.L(f"Declaratie ingediend: {tekst[:80]}{(' (' + _bedrag(d) + ')') if bedrag is not None else ''}, {len(d['files'])} bijlage(n).")
     return {'declaration': _vorm(d, ik), 'mailError': fout}
+
+
+def _autotask_achter(did: str, wie: str) -> None:
+    """Direct na indienen op de achtergrond naar Autotask (het scherm wacht er niet op; status zichtbaar in de lijst)."""
+    from . import h_autotask as A
+    from .clients import achtergrond_fn
+    from .h_onkosten import naar_autotask
+    if A._sleutel() is None:
+        return
+
+    def doe():
+        try:
+            naar_autotask(did, wie=wie)
+        except Exception as e:  # noqa: BLE001 - de fout staat bij de declaratie
+            log.info('Declaratie %s naar Autotask: %s', did, e)
+    threading.Thread(target=achtergrond_fn(doe), daemon=True, name='declaratie-autotask').start()
+
+
+@api('dc.opties')
+def dc_opties(c: Ctx, b: dict) -> dict:
+    """Soorten kosten en betaalwijzen uit Autotask (voor het declaratievenster). Zonder Autotask: leeg (indienen werkt dan gewoon)."""
+    from . import h_autotask as A
+    from .h_onkosten import opties, voorstel_categorie
+    _zet_auth(c)
+    if A._sleutel() is None:
+        return {'categories': [], 'payments': {}, 'autotask': False}
+    try:
+        o = opties(A._at())
+    except ApiFout as e:
+        return {'categories': [], 'payments': {}, 'autotask': False, 'error': str(e)[:200]}
+    return {**o, 'autotask': True, 'suggest': voorstel_categorie(str(b.get('text') or ''), o['categories']) if b.get('text') else None}
+
+
+@api('dc.autotask')
+def dc_autotask(c: Ctx, b: dict) -> dict:
+    """{id, amount?, category?, payment?, miles?, origin?, destination?, location?}: declaratie (opnieuw) naar Autotask, met
+    aanvullingen. De indiener zelf, de administratie of de directie."""
+    from .h_onkosten import naar_autotask
+    _zet_auth(c)
+    ik = mijn_adres(c.staat)
+    did = str(b.get('id'))
+    d = next((x for x in _lees(True) if x.get('id') == did), None)
+    if not d:
+        raise ApiFout('Declaratie niet gevonden.')
+    if d.get('by') != ik and not (is_administratie(c.staat) or is_directie(c.staat)):
+        raise ApiFout('Alleen de indiener of de administratie kan dit doen.')
+    if (d.get('autotask') or {}).get('error'):   # vorige fout wissen: dit is een nieuwe poging
+        _wijzig(did, lambda x: x.__setitem__('autotask', {**(x.get('autotask') or {}), 'error': None}))
+    d = naar_autotask(did, {k: b.get(k) for k in ('amount', 'category', 'payment', 'miles', 'origin', 'destination', 'location')}, ik)
+    a = d.get('autotask') or {}
+    c.L(f"Declaratie in Autotask: onkostenrapport {a.get('reportId')}" + (' ingediend' if a.get('submitted') else f" (nog niet ingediend: {a.get('submitError')})") + '.')
+    return {'declaration': _vorm(d, ik)}
 
 
 @api('dc.product')
@@ -508,5 +576,11 @@ def start_sync(staat) -> None:
                     sync(staat)
             except Exception as e:  # noqa: BLE001
                 log.info('Declaraties synchroniseren: %s', e)
+            try:   # nieuwe declaraties naar Autotask en status terughalen (los van de e-mailknoppen: een fout raakt het afhandelen niet)
+                if is_justdata(staat):
+                    from .h_onkosten import achtergrond
+                    achtergrond(staat)
+            except Exception as e:  # noqa: BLE001
+                log.info('Declaraties naar Autotask: %s', e)
             time.sleep(60)
     threading.Thread(target=lus, daemon=True, name='declaraties').start()
