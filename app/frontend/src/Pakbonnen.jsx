@@ -1,7 +1,7 @@
 // Pakbonnen, facturen en verzendberichten (Voorraad): automatisch ingelezen uit het pakbonnenpostvak of zelf geüpload.
 // Wat niet zeker is, staat onder 'Te controleren': nalopen, corrigeren en verwerken (alles komt als 'besteld' op de bestellijst).
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink, FileText, Inbox, Plus, RefreshCw, Truck, Undo2, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, ExternalLink, FileText, Inbox, Plus, RefreshCw, Truck, Undo2, Upload, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -23,19 +23,32 @@ const tijd = (s) => (s ? String(s).slice(0, 16).replace('T', ' ').split(' ').map
 const leesBestand = (f) => new Promise((ok, fout) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = fout; r.readAsDataURL(f); });
 const openUrl = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
 
-/** Levering bij een bestelling: vervoerder, leverdatum/tijdvak, status en wat belangrijk is (geen overkill). */
+const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Track & trace-code gekopieerd.', 'g')).catch(() => toast('Kopiëren lukte niet.', 'e'));
+
+/** Levering bij een bestelling: vervoerder, leverdatum/tijdvak, status en wat belangrijk is (geen overkill), en de track & trace-code
+ *  met de vervoerder erbij (klik = volgen bij de vervoerder als de mail een link had, anders kopiëren). */
 export function Levering({ d, kort }) {
   if (!d) return null;
   const k = d.status === 'bezorgd' ? 'g' : d.status === 'vertraagd' || d.status === 'afhaalpunt' ? 'o' : 'b';
   const tekst = [d.carrier, d.status === 'bezorgd' ? 'bezorgd' : d.date ? `${dag(d.date)}${d.window ? ` ${d.window}` : ''}` : STATUS[d.status] || 'onderweg',
     d.status && !['bezorgd', 'onderweg', 'onbekend', 'aangemeld'].includes(d.status) && d.date ? STATUS[d.status] : ''].filter(Boolean).join(' · ');
   return (<>
-    <Chip k={k} title={[d.code ? `Track & trace: ${d.code}` : '', d.important].filter(Boolean).join('\n') || undefined}>
+    <Chip k={k} title={d.important || undefined}>
       <Truck size={11} style={{ verticalAlign: -1, marginRight: 3 }} />{tekst}</Chip>
-    {d.url && <button type="button" className="linkknop" onClick={() => openUrl(d.url)} title={d.code || 'Track & trace'}>volgen</button>}
+    {d.code && <span className="vr-tt" title={`Track & trace${d.carrier ? ` van ${d.carrier}` : ''}`}>
+      <span className="vr-tt-v">{d.carrier || 'Vervoerder onbekend'}</span>
+      {d.url ? <button type="button" className="vr-tt-c" onClick={() => openUrl(d.url)} title="Volgen bij de vervoerder">{d.code}</button> : <span className="vr-tt-c">{d.code}</span>}
+      <button type="button" className="vr-tt-k" onClick={() => kopieer(d.code)} title="Code kopiëren" aria-label="Code kopiëren"><Copy size={11} /></button></span>}
+    {d.url && !d.code && <button type="button" className="linkknop" onClick={() => openUrl(d.url)} title="Track & trace">volgen</button>}
     {d.important && !kort && <span className="hint" style={{ margin: 0, color: 'var(--or)' }}><AlertTriangle size={11} style={{ verticalAlign: -1 }} /> {d.important}</span>}
   </>);
 }
+
+/** Leverstand van een bestelling (los van besteld/binnen): bevestigd door de leverancier, verzonden, bij afhaalpunt, bezorgd. */
+export const STAND = {
+  besteld: ['besteld', 'g'], bevestigd: ['bevestigd door leverancier', 'g'], verzonden: ['verzonden', 'b'],
+  afhaalpunt: ['ligt bij afhaalpunt', 'o'], bezorgd: ['bezorgd: meld Binnen', 'g'],
+};
 
 /** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
 export function PakbonKaart({ onChange }) {
@@ -83,6 +96,8 @@ export function PakbonKaart({ onChange }) {
           {x.status === 'controle' && <Chip k="o">{x.kind === 'zending' && !x.lineCount ? 'bestelling kiezen' : x.unsure ? `${x.unsure} van ${x.lineCount} regel(s) nalopen` : 'nalopen'}</Chip>}
           {x.status === 'verwerkt' && <Chip k="g">verwerkt{x.processedBy ? ` door ${x.processedBy}` : ''}</Chip>}
           {x.status === 'genegeerd' && <Chip k="mu">genegeerd</Chip>}
+          {x.status === 'dubbel' && <Chip k="mu" title="Hetzelfde document of dezelfde zending als een eerder bericht: niets dubbel gedaan">{x.statusUpdate ? 'statusupdate' : 'al ontvangen'}</Chip>}
+          {x.status === 'verwerkt' && x.statusUpdate && <Chip k="b">statusupdate</Chip>}
           {x.status === 'fout' && <Chip k="r" title={x.error}>niet uitgelezen</Chip>}
           {x.poError && <Chip k="o" title={x.poError}>geen inkooporder</Chip>}
           {x.delivery && <Levering d={x.delivery} kort />}</div>
@@ -212,7 +227,7 @@ function ControleVenster({ id, kan, close }) {
       close(true);
     }
   };
-  const orderNaam = (o) => `${o.qty}x ${[o.brand, o.name].filter(Boolean).join(' ')} (${o.status === 'open' ? 'nog bestellen' : 'besteld'}${o.ticketNumber ? `, ticket ${o.ticketNumber}` : ''})`;
+  const orderNaam = (o) => `${o.qty}x ${[o.brand, o.name].filter(Boolean).join(' ')} (${o.status === 'open' ? 'nog bestellen' : o.status === 'binnen' ? 'al binnen' : 'besteld'}${o.ticketNumber ? `, ticket ${o.ticketNumber}` : ''})`;
   const PH = { brand: 'Merk', name: 'Product', model: 'Type', sku: 'Artikelnr.', qty: 'Aantal', cost: 'Inkoop', price: 'Verkoop' };
   const inp = (r, k, w, type = 'text') => <input type={type} value={r[k] ?? ''} placeholder={PH[k]} title={PH[k]} disabled={alleen} style={{ width: w }} onChange={(e) => zet(r.i, k, e.target.value)} />;
 

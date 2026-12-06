@@ -20,6 +20,9 @@
   dubbel). Alleen een verzendmail met producten = zoals een pakbon (koppel(zending=True)): bestaande bestelling koppelen, anders nieuwe
   bestelling 'besteld' ZONDER product (product + prijzen bij Binnen), dus zonder leverancier/prijs toch automatisch. Lijkt een regel op
   een bestelling maar niet zeker, dan te controleren (geen dubbele bestelling). Zonder producten: op orderreferentie, anders voorstel.
+- v2.116.18: meerdere berichten over één bestelling (bevestigd, verzonden, onderweg, bezorgd, factuur) komen bij DEZELFDE bestelling:
+  track & trace (`codes`), orderreferenties (`orderRefs`), dubbele documenten (`_zelfde_doc`), leverstand (`stage`, alleen vooruit)
+  en `herkoppel` na elk verwerken. Zie CLAUDE.md (v2.116.18).
 NIET getest met een echte mailbox en echte pakbonnen: na de eerste mails het logboek bekijken ('Pakbon: ...').
 """
 from __future__ import annotations
@@ -46,6 +49,11 @@ _STAND = {'gestart': False, 'pauze': 0.0, 'laatst': 0.0}
 _lk = threading.Lock()
 SOORTEN = ['pakbon', 'factuur', 'orderbevestiging', 'zending', 'anders']
 ZENDSTATUS = ['aangemeld', 'onderweg', 'vandaag', 'bezorgd', 'afhaalpunt', 'vertraagd', 'onbekend']
+# v2.116.18: hoe ver een zending is (hoger = verder). Een later bericht over DEZELFDE zending zet de status nooit terug
+# (bijv. 'verzonden' van de webshop dat na 'bezorgd' van PostNL binnenkomt). Vertraagd = even ver als 'vandaag'.
+RANG = {'onbekend': 0, 'aangemeld': 1, 'onderweg': 2, 'vertraagd': 3, 'vandaag': 3, 'afhaalpunt': 4, 'bezorgd': 5}
+# leverstand van een bestelling (los van de bestelstatus open/besteld/binnen): alleen vooruit, behalve bij een ander pakket
+STAP = {'besteld': 0, 'bevestigd': 1, 'verzonden': 2, 'afhaalpunt': 3, 'bezorgd': 4}
 
 REGEL = {'type': 'object', 'additionalProperties': False,
          'required': ['merk', 'product', 'type', 'artikelnummer', 'aantal', 'stukprijs', 'prijsBekend', 'zeker', 'twijfel'],
@@ -76,7 +84,8 @@ MAIL_SCHEMA = {
                                    'belangrijk': {'type': 'string', 'description': 'max. één zin, alleen als het ertoe doet (handtekening nodig, ophalen bij afhaalpunt X vóór datum, vertraging); anders leeg'}}}}}
 SYSTEEM = ('Je leest inkoopdocumenten en verzendberichten voor een IT-bedrijf (Justdata). Neem alleen over wat er echt staat; verzin niets. '
            'Regels zijn de geleverde/bestelde producten (geen verzendkosten, kortingen, btw of subtotalen). Bij twijfel: zeker=false met een korte reden. '
-           'Prijzen excl. btw. Datums als JJJJ-MM-DD. Alles in het Nederlands.')
+           'Prijzen excl. btw. Datums als JJJJ-MM-DD. Alles in het Nederlands. Track & trace-code precies zoals in de mail (zonder spaties); '
+           'staat hij alleen in de volglink, haal hem daaruit. Vervoerder met de gangbare naam (PostNL, DHL, DPD, UPS, GLS, FedEx, TNT, Budbee, Trunkrs e.d.).')
 
 
 # ---------------------------------------------------------------- opslag
@@ -227,8 +236,26 @@ def lees_bericht(kop: dict, tekst: str, bijlagen: list[dict]) -> list[dict]:
     if not bijlagen and not (tekst or '').strip():
         raise ApiFout('Leeg bericht.')
     r = _vraag(inhoud, MAIL_SCHEMA, effort='low', max_tokens=16000, systeem=SYSTEEM)
+    return verwerk_uitkomst(kop, r, bijlagen)
+
+
+def _levering(z: dict, regels: list, ontvangen: str) -> dict:
+    url = z.get('trackUrl') if str(z.get('trackUrl') or '').startswith('https://') else ''
+    code = _code(z.get('trackcode')) or _code_uit_url(url)
+    return {'carrier': vervoerder(z.get('vervoerder'), url), 'code': code, 'url': url,
+            'status': z.get('status') if z.get('status') in RANG else 'onbekend', 'date': z.get('leverdatum') or '', 'window': z.get('tijdvak') or '',
+            'important': (z.get('belangrijk') or '')[:200], 'products': [f"{r['qty']}x {(r['brand'] + ' ' + r['name']).strip()}" for r in regels][:10],
+            'at': ontvangen or datetime.now().isoformat(timespec='minutes')}
+
+
+def verwerk_uitkomst(kop: dict, r: dict, bijlagen: list[dict] | None = None) -> list[dict]:
+    """Uitkomst van de AI koppelen en bewaren. Documenten ÉÉN VOOR ÉÉN: koppelen, (automatisch) verwerken en bewaren, pas dan het
+    volgende. Zo ziet een factuur in dezelfde mail de bestellingen die de pakbon net maakte (nooit dubbel)."""
+    bijlagen = bijlagen or []
     gemaakt = []
     at = _at()
+    z = r.get('zending') or {}
+    lev = _levering(z, _regels(z.get('producten')), kop.get('received') or '') if z.get('isZending') else None
     for d in r.get('documenten') or []:
         if d.get('soort') not in ('pakbon', 'factuur', 'orderbevestiging') or not d.get('regels'):
             continue
@@ -237,36 +264,44 @@ def lees_bericht(kop: dict, tekst: str, bijlagen: list[dict]) -> list[dict]:
                'supplier': d.get('leverancier') or '', 'number': d.get('documentnummer') or '', 'orderRef': d.get('orderreferentie') or '',
                'date': d.get('datum') or '', 'note': d.get('opmerking') or '', 'status': 'controle',
                'lines': _regels(d['regels'])}
-        doc = koppel_doc(at, doc)
-        gemaakt.append(doc)
-    z = r.get('zending') or {}
-    if z.get('isZending'):
-        regels = _regels(z.get('producten'))
-        lev = {'carrier': z.get('vervoerder') or '', 'code': re.sub(r'\s', '', z.get('trackcode') or ''),
-               'url': z.get('trackUrl') if str(z.get('trackUrl') or '').startswith('https://') else '',
-               'status': z.get('status') or 'onbekend', 'date': z.get('leverdatum') or '', 'window': z.get('tijdvak') or '',
-               'important': (z.get('belangrijk') or '')[:200], 'products': [f"{r['qty']}x {(r['brand'] + ' ' + r['name']).strip()}" for r in regels][:10],
-               'at': kop.get('received') or datetime.now().isoformat(timespec='minutes')}
-        if gemaakt:   # pakbon/factuur in dezelfde mail: de levering gaat mee met die bestellingen (bij verwerken)
-            for doc in gemaakt:
-                doc['delivery'] = lev
+        if lev:   # pakbon/factuur in dezelfde mail als het verzendbericht: de levering gaat mee met die bestellingen
+            doc['delivery'] = lev
+        eerder = _zelfde_doc(doc)
+        if eerder:   # hetzelfde document nog eens (doorgestuurd, herinnering, kopie): niets dubbel doen
+            doc.update(status='dubbel', mergedInto=eerder['id'], note=f"Zelfde {SOORT_NL.get(doc['kind'], doc['kind'])} als eerder ontvangen ({_tijd(eerder.get('received'))}): niets opnieuw gedaan.")
+            if lev and eerder.get('orderIds'):
+                _zet_levering(set(eerder['orderIds']), lev, doc['id'])
         else:
-            doc = {'id': uuid.uuid4().hex[:10], **kop, 'kind': 'zending', 'status': 'controle', 'lines': regels,
-                   'supplier': z.get('afzender') or '', 'orderRef': z.get('orderreferentie') or '', 'delivery': lev}
-            doc = koppel_zending(at, doc)
-            gemaakt.append(doc)
+            doc = koppel_doc(at, doc)
+        _afronden(at, doc)
+        gemaakt.append(doc)
+    if lev and not gemaakt:
+        regels = _regels(z.get('producten'))
+        doc = {'id': uuid.uuid4().hex[:10], **kop, 'kind': 'zending', 'status': 'controle', 'lines': regels,
+               'supplier': z.get('afzender') or '', 'orderRef': z.get('orderreferentie') or '', 'delivery': lev}
+        doc = koppel_zending(at, doc)
+        _afronden(at, doc)
+        gemaakt.append(doc)
     if not gemaakt:   # niets bruikbaars (bijv. nieuwsbrief): bewaren als 'genegeerd' zodat zichtbaar is dat hij gelezen is
-        gemaakt.append({'id': uuid.uuid4().hex[:10], **kop, 'kind': 'anders', 'status': 'genegeerd', 'lines': [], 'note': 'Geen pakbon, factuur of verzendbericht gevonden.'})
-    for doc in gemaakt:
-        if doc['status'] == 'auto':
-            try:
-                verwerk(at, doc, doc['lines'], None, 'Automatisch (pakbonnenpostvak)')
-            except ApiFout as e:
-                log.info('Pakbon: automatisch verwerken lukte niet (%s); te controleren', e)
-                doc['status'], doc['error'] = 'controle', str(e)[:200]
+        doc = {'id': uuid.uuid4().hex[:10], **kop, 'kind': 'anders', 'status': 'genegeerd', 'lines': [], 'note': 'Geen pakbon, factuur of verzendbericht gevonden.'}
         _bewaar_doc(doc)
-        log.info('Pakbon: %s %s van %s (%s regels) -> %s', doc['kind'], doc.get('number') or '', doc.get('supplier') or doc.get('from'), len(doc['lines']), doc['status'])
+        gemaakt.append(doc)
     return gemaakt
+
+
+def _afronden(at, doc: dict) -> None:
+    """Zeker = direct verwerken; daarna bewaren en openstaande documenten van dezelfde bestelling opnieuw bekijken."""
+    if doc['status'] == 'auto':
+        try:
+            verwerk(at, doc, doc['lines'], None, 'Automatisch (pakbonnenpostvak)')
+        except ApiFout as e:
+            log.info('Pakbon: automatisch verwerken lukte niet (%s); te controleren', e)
+            doc['status'], doc['error'] = 'controle', str(e)[:200]
+    _bewaar_doc(doc)
+    log.info('Pakbon: %s %s van %s (%s regels, track & trace %s) -> %s', doc['kind'], doc.get('number') or '', doc.get('supplier') or doc.get('from'),
+             len(doc['lines']), (doc.get('delivery') or {}).get('code') or '-', doc['status'])
+    if doc['status'] == 'verwerkt':
+        herkoppel(at, doc)
 
 
 def _bewaar_doc(doc: dict) -> None:
@@ -301,6 +336,88 @@ def _zelfde_ref(a: str, b: str) -> bool:
     return len(a) >= 4 and a == b
 
 
+# ---------------------------------------------------------------- zendingen herkennen (v2.116.18)
+SOORT_NL = {'pakbon': 'pakbon', 'factuur': 'factuur', 'orderbevestiging': 'orderbevestiging', 'zending': 'verzendbericht'}
+VERVOERDERS = [('postnl', 'PostNL'), ('dhl', 'DHL'), ('dpd', 'DPD'), ('ups', 'UPS'), ('gls', 'GLS'), ('fedex', 'FedEx'), ('tnt', 'TNT'),
+               ('budbee', 'Budbee'), ('trunkrs', 'Trunkrs'), ('bpost', 'bpost'), ('homerr', 'Homerr'), ('cycloon', 'Cycloon'), ('sendcloud', 'Sendcloud')]
+
+
+def _code(s) -> str:
+    """Track & trace-code vergelijkbaar maken: alleen hoofdletters en cijfers (spaties, streepjes weg). Minder dan 6 tekens = geen code."""
+    c = re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+    return c if len(c) >= 6 else ''
+
+
+def _ref(s) -> str:
+    """Order-/documentnummer vergelijkbaar (zoals _zelfde_ref: minimaal 4 tekens)."""
+    c = re.sub(r'[^a-z0-9]', '', str(s or '').lower())
+    return c if len(c) >= 4 else ''
+
+
+def _code_uit_url(url: str) -> str:
+    m = re.search(r'[?&#/](?:barcode|tracking[-_]?(?:number|code|id)?|track(?:ing)?nr|tracknumber|awb|parcelnumber|shipmentnumber|code)[=/]([A-Za-z0-9-]{8,40})', url or '', re.I)
+    return _code(m.group(1)) if m else ''
+
+
+def vervoerder(naam: str, url: str = '') -> str:
+    """Vaste schrijfwijze (PostNL, DHL, ...), herkend aan de naam of de volglink; anders de naam zoals in de mail."""
+    t = f"{naam or ''} {url or ''}".lower()
+    for sleutel, net in VERVOERDERS:
+        if re.search(rf'\b{sleutel}', t) or f'{sleutel}.' in t:
+            return net
+    return str(naam or '').strip()[:40]
+
+
+def _tijd(s) -> str:
+    s = str(s or '')[:16]
+    return f"{s[8:10]}-{s[5:7]} {s[11:16]}".strip() if len(s) >= 10 else s
+
+
+def _zelfde_doc(doc: dict) -> dict | None:
+    """Hetzelfde document al eerder ontvangen? Zelfde soort + documentnummer + leverancier (niet: genegeerd/fout/dubbel)."""
+    from .h_rmm import zelfde_naam
+    nummer = lambda s: re.sub(r'[^A-Z0-9]', '', str(s or '').upper())   # noqa: E731  (documentnummers zijn soms kort, bijv. OB-1)
+    nr = nummer(doc.get('number'))
+    if len(nr) < 3:
+        return None
+    for x in reversed(_lees(True)['docs']):
+        if x['id'] == doc['id'] or x.get('kind') != doc.get('kind') or x.get('status') in ('genegeerd', 'fout', 'dubbel'):
+            continue
+        if nummer(x.get('number')) == nr and (not x.get('supplier') or not doc.get('supplier') or zelfde_naam(x['supplier'], doc['supplier'])):
+            return x
+    return None
+
+
+def _combineer(oud: dict | None, nieuw: dict) -> dict:
+    """Twee berichten over een levering samenvoegen. Ander pakket (andere code) = het nieuwste bericht. Zelfde zending: de verste status
+    wint (nooit terug), bij gelijke stand het nieuwste bericht; lege velden worden aangevuld uit het andere bericht."""
+    if not oud:
+        return dict(nieuw)
+    co, cn = _code(oud.get('code')), _code(nieuw.get('code'))
+    if co and cn and co != cn:
+        return dict(nieuw) if str(nieuw.get('at') or '') >= str(oud.get('at') or '') else dict(oud)
+    ro, rn = RANG.get(oud.get('status'), 0), RANG.get(nieuw.get('status'), 0)
+    eerst, ander = (nieuw, oud) if rn > ro or (rn == ro and str(nieuw.get('at') or '') >= str(oud.get('at') or '')) else (oud, nieuw)
+    uit = {**{k: v for k, v in ander.items() if v not in (None, '', [])}, **{k: v for k, v in eerst.items() if v not in (None, '', [])}}
+    uit.setdefault('status', 'onbekend')
+    if eerst.get('status') == 'bezorgd':   # bezorgd: verwachte datum/tijdvak/waarschuwing van een eerder bericht zijn niet meer van belang
+        uit['important'] = eerst.get('important') or ''
+        uit['window'] = eerst.get('window') or ''
+    return uit
+
+
+def _stap_van(status: str) -> str | None:
+    return {'bezorgd': 'bezorgd', 'afhaalpunt': 'afhaalpunt', 'aangemeld': 'verzonden', 'onderweg': 'verzonden', 'vandaag': 'verzonden',
+            'vertraagd': 'verzonden'}.get(status)
+
+
+def zet_stap(o: dict, stap: str | None, opnieuw: bool = False) -> None:
+    """Leverstand van een bestelling alleen vooruit (opnieuw=True bij een ander pakket)."""
+    if stap and (opnieuw or STAP.get(stap, 0) > STAP.get(o.get('stage') or 'besteld', 0)):
+        o['stage'] = stap
+        o['stageAt'] = datetime.now().isoformat(timespec='minutes')
+
+
 def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending: bool = False) -> dict:
     """Leverancier, product en bestelling per regel voorstellen, en wat onzeker is markeren. Zet doc['status'] op 'auto' als
     alles zeker is, anders 'controle'."""
@@ -309,6 +426,7 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
     doc['supplierId'] = (lev or {}).get('id')
     doc['supplierMatch'] = (lev or {}).get('name') or ''
     refs = [doc.get('orderRef'), doc.get('number')]
+    code = _code((doc.get('delivery') or {}).get('code'))
     bezet: set = set()
     alles_zeker = (bool(lev) or zending) and bool(doc['lines'])   # verzendmail: leverancier niet nodig (geen prijzen, geen inkooporder)
     for ln in doc['lines']:
@@ -326,7 +444,7 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
                 p = kand[0][1]
         best, score = None, 0
         for o in orders:
-            if o['id'] in bezet or o.get('status') not in ('open', 'besteld'):
+            if o['id'] in bezet or o.get('status') not in ('open', 'besteld', 'binnen'):
                 continue
             s = 0
             if p and o.get('productId') == p['id']:
@@ -335,9 +453,21 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
                 s += 2
             if s == 0:
                 continue
-            if any(_zelfde_ref(r, o.get('supplierRef')) or _zelfde_ref(r, o.get('poNumber')) for r in refs if r):
+            o_refs = [o.get('supplierRef'), o.get('poNumber'), *(o.get('orderRefs') or [])]
+            ref_ok = any(_zelfde_ref(r, x) for r in refs if r for x in o_refs if x)
+            # andere orderreferentie dan waar deze bestelling al bij hoort = een andere bestelling (bijv. hetzelfde product nog eens besteld)
+            if doc.get('orderRef') and o.get('orderRefs') and not ref_ok:
+                continue
+            code_ok = bool(code) and code in (o.get('codes') or [])
+            if o.get('status') == 'binnen' and not (ref_ok or code_ok):
+                continue   # al binnen: alleen bij zekerheid (zelfde order of zending), bijv. de factuur die na de levering komt
+            if ref_ok:
                 s += 3
+            if code_ok:
+                s += 4
             if doc.get('supplierId') and o.get('supplierId') == doc['supplierId']:
+                s += 1
+            elif zending and doc.get('supplier') and o.get('supplier') and zelfde_naam(o['supplier'], doc['supplier']):
                 s += 1
             if int(o.get('qty') or 0) == ln['qty']:
                 s += 1
@@ -352,6 +482,7 @@ def koppel(doc: dict, producten: list, orders: list, leveranciers: list, zending
         ln['productName'] = f"{(p or {}).get('brand') or ''} {(p or {}).get('name') or ''}".strip()
         ln['orderId'] = (best or {}).get('id')
         ln['orderText'] = f"{best.get('qty')}x {(str(best.get('brand') or '') + ' ' + str(best.get('name') or '')).strip()} ({best.get('status')})" if best else ''
+        ln['orderDone'] = bool(best and best.get('status') == 'binnen')
         ln['action'] = 'order' if best else ('nieuw' if ln['qty'] > 0 else 'overslaan')
         redenen = []
         if not ln.get('sure'):
@@ -404,21 +535,44 @@ def koppel_zending(at, doc: dict) -> dict:
     3. Geen producten: bestellingen op orderreferentie (zeker), anders voorstel op afzender (te controleren)."""
     from .h_rmm import zelfde_naam
     d = doc['delivery']
-    if d.get('code'):
-        eerder = [x for x in _lees(True)['docs'] if x.get('status') == 'verwerkt' and re.sub(r'\s', '', str((x.get('delivery') or {}).get('code') or '')).lower() == d['code'].lower()]
-        ids = {i for x in eerder for i in (x.get('orderIds') or [])}
+    code = _code(d.get('code'))
+    nu = datetime.now().isoformat(timespec='minutes')
+    alle = _orders()
+    if code:
+        # 1a. bestellingen die deze code al kennen (ook als ze al binnen zijn): alleen de status bijwerken
+        ids = {o['id'] for o in alle if code in (o.get('codes') or []) or _code((o.get('delivery') or {}).get('code')) == code}
+        # 1b. eerder verwerkte berichten met deze code
+        docs = _lees(True)['docs']
+        ids |= {i for x in docs if x.get('status') == 'verwerkt' and _code((x.get('delivery') or {}).get('code')) == code for i in (x.get('orderIds') or [])}
+        ids &= {o['id'] for o in alle}
         if ids:
             _zet_levering(ids, d, doc['id'])
-            doc.update(orderIds=sorted(ids), lines=[], status='verwerkt', processedAt=datetime.now().isoformat(timespec='minutes'), processedBy='Automatisch',
-                       note='Update van een eerdere zending (zelfde track & trace).')
+            doc.update(orderIds=sorted(ids), lines=[], status='verwerkt', processedAt=nu, processedBy='Automatisch', statusUpdate=True,
+                       note=f"Statusupdate van een bekende zending ({d.get('carrier') or 'vervoerder'} {code}).")
+            return doc
+        # 1c. een eerder bericht over deze zending staat nog te controleren: dat bericht bijwerken, geen tweede om na te lopen
+        open_ = next((x for x in reversed(docs) if x.get('status') == 'controle' and x['id'] != doc['id'] and _code((x.get('delivery') or {}).get('code')) == code), None)
+        if open_:
+            open_['delivery'] = _combineer(open_.get('delivery'), d)
+            if doc['lines'] and not open_.get('lines'):   # nu wel met producten: opnieuw koppelen
+                open_ = koppel_doc(at, {**open_, 'lines': doc['lines'], 'kind': open_.get('kind') or 'zending'})
+                if open_['status'] == 'auto':
+                    _afronden(at, open_)
+                else:
+                    _bewaar_doc(open_)
+            else:
+                _bewaar_doc(open_)
+            doc.update(status='dubbel', mergedInto=open_['id'], lines=[], statusUpdate=True,
+                       note=f"Zelfde zending als een bericht dat nog te controleren staat; de status is daar bijgewerkt ({d.get('carrier') or ''} {code}).".replace('  ', ' '))
             return doc
     if doc['lines']:
         return koppel_doc(at, doc)
-    orders = [o for o in _orders() if o.get('status') == 'besteld']
+    orders = [o for o in alle if o.get('status') in ('besteld', 'binnen')]
     ids, zeker = set(), False
     if doc.get('orderRef'):
-        ids = {o['id'] for o in orders if _zelfde_ref(doc['orderRef'], o.get('supplierRef')) or _zelfde_ref(doc['orderRef'], o.get('poNumber'))}
+        ids = {o['id'] for o in orders if any(_zelfde_ref(doc['orderRef'], x) for x in (o.get('supplierRef'), o.get('poNumber'), *(o.get('orderRefs') or [])) if x)}
         zeker = bool(ids)
+    orders = [o for o in orders if o.get('status') == 'besteld']
     if not ids and doc.get('supplier'):   # voorstel: openstaande bestellingen van die afzender
         van = [o for o in orders if o.get('supplier') and zelfde_naam(o['supplier'], doc['supplier'])]
         ids = {o['id'] for o in van} if len(van) <= 3 else set()
@@ -431,13 +585,25 @@ def koppel_zending(at, doc: dict) -> dict:
 
 def _zet_levering(ids, d: dict, docid: str) -> int:
     from .h_voorraad import _bewaar, _lock, _stand
+    """Levering bij bestellingen zetten: samengevoegd met wat er al stond (verste status wint, nooit terug), code onthouden
+    (`codes`, voor latere berichten van de vervoerder) en de leverstand bijwerken."""
     n = 0
+    code = _code(d.get('code'))
     with _lock:
         st = _stand(True)
         for o in st['orders']:
-            if o['id'] in ids and (o.get('delivery') or {}).get('at', '') <= d.get('at', ''):   # nieuwste bericht wint
-                o['delivery'] = {**d, 'docId': docid}
+            if o['id'] not in ids:
+                continue
+            oud = o.get('delivery')
+            ander_pakket = bool(code and oud and _code(oud.get('code')) and _code(oud.get('code')) != code and str(d.get('at') or '') >= str(oud.get('at') or ''))
+            nieuw = _combineer(oud, {**d, 'docId': docid})
+            if code and code not in (o.get('codes') or []):
+                o['codes'] = (o.get('codes') or []) + [code]
+            if nieuw != oud:
+                o['delivery'] = nieuw
                 n += 1
+            if o.get('status') != 'binnen':
+                zet_stap(o, _stap_van(o['delivery'].get('status')), ander_pakket)
         _bewaar(st)
     return n
 
@@ -463,6 +629,8 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
         if r.get('action') == 'overslaan' or int(r.get('qty') or 0) <= 0:
             continue
         pid = int(r['productId']) if r.get('productId') else None
+        if not pid and r.get('action') == 'nieuw':   # bestaat het product inmiddels (bijv. net aangemaakt vanuit een ander bericht)? dan dat
+            pid = _bestaand_product(producten(at, True), r)
         if not pid and r.get('action') == 'nieuw' and doc.get('kind') != 'zending':
             try:
                 pid = nieuw_product(at, {'brand': r.get('brand'), 'name': r.get('name'), 'model': r.get('model'), 'sku': r.get('sku'),
@@ -473,14 +641,25 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
     if not plan:
         raise ApiFout('Er is niets te verwerken (alle regels overgeslagen of zonder aantal).')
     gemaakt, gekoppeld, po_regels = [], [], []
+    stap = 'bevestigd' if doc.get('kind') == 'orderbevestiging' else 'verzonden' if doc.get('kind') == 'pakbon' and doc.get('source') == 'mail' else None
     with _lock:
         st = _stand(True)
         per_id = {o['id']: o for o in st['orders']}
         for r in plan:
             kost = float(r['cost']) if r.get('cost') not in (None, '') else None
             o = per_id.get(r.get('orderId')) if r.get('action') == 'order' else None
-            if o:
-                vorig = {k: o.get(k) for k in ('status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'cost', 'supplierRef', 'productId')}
+            if o and o.get('status') == 'binnen':   # al binnen (bijv. factuur na de levering): alleen het document en de prijs erbij
+                vorig = {k: o.get(k) for k in ('cost', 'orderRefs', 'supplierRef', 'docs')}
+                o.update(cost=o.get('cost') if o.get('cost') is not None else kost, supplierRef=o.get('supplierRef') or ref)
+                if doc.get('orderRef'):
+                    o['orderRefs'] = sorted(set(o.get('orderRefs') or []) | {doc['orderRef']})
+                o['docs'] = (o.get('docs') or []) + [doc['id']]
+                gekoppeld.append({'id': o['id'], 'prev': vorig})
+            elif o:
+                vorig = {k: o.get(k) for k in ('status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'cost', 'supplierRef', 'productId', 'orderRefs', 'stage', 'stageAt')}
+                if doc.get('orderRef'):
+                    o['orderRefs'] = sorted(set(o.get('orderRefs') or []) | {doc['orderRef']})
+                zet_stap(o, stap)
                 if o.get('status') == 'open':
                     o.update(status='besteld', orderedAt=nu, orderedBy=wie)
                     if r.get('productId'):
@@ -494,7 +673,8 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
                      'qty': int(r['qty']), 'note': (f"Uit verzendbericht {(doc.get('delivery') or {}).get('carrier') or ''}".strip() if doc.get('kind') == 'zending'
                               else f"Uit {doc.get('kind')} {doc.get('number') or ''}".strip()), 'productId': r.get('productId'),
                      'status': 'besteld', 'orderedAt': nu, 'orderedBy': wie, 'supplier': lev_naam, 'supplierId': lev_id, 'supplierRef': ref,
-                     'cost': kost, 'charged': False, 'docs': [doc['id']]}
+                     'cost': kost, 'charged': False, 'docs': [doc['id']], 'orderRefs': [doc['orderRef']] if doc.get('orderRef') else []}
+                zet_stap(o, stap)
                 st['orders'].append(o)
                 gemaakt.append(o['id'])
                 if r.get('productId'):
@@ -529,6 +709,46 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
     except ApiFout:
         pass
     return doc
+
+
+def _bestaand_product(producten: list, r: dict) -> int | None:
+    """Product dat al in Autotask staat met hetzelfde artikelnummer of type (dan nooit een tweede aanmaken)."""
+    sku = re.sub(r'\s', '', str(r.get('sku') or '')).lower()
+    mdl = re.sub(r'\s', '', str(r.get('model') or '')).lower()
+    for x in producten:
+        xs, xm = re.sub(r'\s', '', x.get('sku') or '').lower(), re.sub(r'\s', '', x.get('model') or '').lower()
+        if (sku and sku in (xs, xm)) or (mdl and mdl == xm):
+            return int(x['id'])
+    return None
+
+
+def herkoppel(at, klaar: dict) -> int:
+    """Na verwerken: openstaande documenten van dezelfde bestelling (zelfde orderreferentie, documentnummer of track & trace) opnieuw
+    vergelijken. Zijn ze nu helemaal zeker (alles aan bestaande bestellingen gekoppeld), dan worden ze vanzelf verwerkt; zo staat een
+    factuur naast een al nagelopen pakbon niet nog eens te controleren. Nooit iets nieuws aanmaken vanuit hier."""
+    refs = {_ref(klaar.get('orderRef')), _ref(klaar.get('number'))} - {''}
+    code = _code((klaar.get('delivery') or {}).get('code'))
+    n = 0
+    for x in [x for x in _lees(True)['docs'] if x.get('status') == 'controle' and x['id'] != klaar['id']]:
+        x_code = _code((x.get('delivery') or {}).get('code'))
+        if not ((refs & ({_ref(x.get('orderRef')), _ref(x.get('number'))} - {''})) or (code and x_code == code)):
+            continue
+        try:
+            if x.get('kind') == 'zending' and not x.get('lines'):
+                y = koppel_zending(at, dict(x))
+            else:
+                y = koppel_doc(at, {**x, 'lines': [dict(ln) for ln in x.get('lines') or []]})
+                if y['status'] == 'auto' and all(ln.get('action') == 'order' for ln in y['lines'] if ln.get('qty', 0) > 0):
+                    y = verwerk(at, y, y['lines'], None, 'Automatisch (zelfde bestelling)')
+                else:
+                    continue
+            if y.get('status') in ('verwerkt', 'dubbel'):
+                _bewaar_doc(y)
+                n += 1
+                log.info('Pakbon: %s %s hoort bij dezelfde bestelling en is vanzelf afgehandeld', y.get('kind'), y.get('number') or '')
+        except ApiFout as e:
+            log.info('Pakbon: opnieuw koppelen lukte niet: %s', e)
+    return n
 
 
 # ---------------------------------------------------------------- acties
@@ -577,7 +797,8 @@ def vr_pb_doc(c: Ctx, b: dict) -> dict:
         lev = INV.leveranciers(at)
     except ApiFout:
         lev = []
-    orders = [_vorm_order(o) | {'delivery': o.get('delivery')} for o in _orders() if o.get('status') in ('open', 'besteld')]
+    gekozen = {ln.get('orderId') for ln in d.get('lines') or []} | set(d.get('orderIds') or [])
+    orders = [_vorm_order(o) | {'delivery': o.get('delivery')} for o in _orders() if o.get('status') in ('open', 'besteld') or o['id'] in gekozen]
     return {'doc': d, 'products': [{'id': p['id'], 'name': f"{p['brand']} {p['name']}".strip(), 'sku': p.get('sku') or '', 'cost': p.get('cost'), 'price': p.get('price')}
                                    for p in producten(at)], 'orders': orders, 'suppliers': lev}
 
@@ -595,10 +816,11 @@ def vr_pb_verwerk(c: Ctx, b: dict) -> dict:
         ids = [str(x) for x in b.get('orderIds') or []]
         if not ids:
             raise ApiFout('Vink de bestelling(en) aan waar deze zending bij hoort.')
-        n = _zet_levering(set(ids), d['delivery'], d['id'])
+        _zet_levering(set(ids), d['delivery'], d['id'])
         d.update(status='verwerkt', orderIds=ids, processedAt=datetime.now().isoformat(timespec='minutes'), processedBy=wie)
         _bewaar_doc(d)
-        c.L(f"Levering ({d['delivery'].get('carrier') or 'zending'}) bij {n} bestelling(en) gezet.")
+        herkoppel(_at(), d)
+        c.L(f"Levering ({d['delivery'].get('carrier') or 'zending'}) bij {len(ids)} bestelling(en) gezet.")
         return {'doc': d}
     if b.get('supplierId'):
         d['supplierId'], d['supplierMatch'] = int(b['supplierId']), str(b.get('supplierName') or '')
@@ -609,6 +831,7 @@ def vr_pb_verwerk(c: Ctx, b: dict) -> dict:
         _zet_levering(extra, d['delivery'], d['id'])
         d['orderIds'] = sorted(set(d.get('orderIds') or []) | extra)
     _bewaar_doc(d)
+    herkoppel(_at(), d)
     c.L(f"{'Verzendbericht' if d['kind'] == 'zending' else d['kind'].capitalize()} {d.get('number') or ''} verwerkt: {len(d.get('created') or [])} nieuw besteld, {len(d.get('linked') or [])} bestaande bestelling(en) bijgewerkt"
         + (f"; let op: {d['poError']}" if d.get('poError') else '') + '.')
     return {'doc': d}
@@ -642,7 +865,7 @@ def vr_pb_ongedaan(c: Ctx, b: dict) -> dict:
         st['orders'] = [o for o in st['orders'] if o['id'] not in (d.get('created') or [])]
         for x in d.get('linked') or []:
             o = next((o for o in st['orders'] if o['id'] == x['id']), None)
-            if o and o.get('status') != 'binnen':
+            if o and (o.get('status') != 'binnen' or set(x['prev']) <= {'cost', 'orderRefs', 'supplierRef', 'docs'}):
                 o.update(x['prev'])
                 o['docs'] = [i for i in o.get('docs') or [] if i != d['id']]
         if d.get('kind') == 'zending':

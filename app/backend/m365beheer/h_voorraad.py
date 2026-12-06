@@ -121,7 +121,7 @@ def producten(at, vers: bool = False) -> list[dict]:
 def _vorm_order(o: dict) -> dict:
     return {k: o.get(k) for k in ('id', 'at', 'by', 'brand', 'name', 'qty', 'note', 'ticketId', 'ticketNumber', 'ticketTitle', 'company', 'productId',
                                   'status', 'orderedAt', 'orderedBy', 'supplier', 'supplierId', 'receivedAt', 'receivedBy', 'charged', 'contactId',
-                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs')}
+                                  'poId', 'poNumber', 'poItemId', 'poError', 'cost', 'supplierRef', 'delivery', 'docs', 'stage', 'stageAt', 'codes')}
 
 
 @api('vr.overzicht')
@@ -142,7 +142,8 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     return {'products': prods, 'orders': orders, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
-                       'ordered': sum(1 for o in orders if o['status'] == 'besteld')}}
+                       'ordered': sum(1 for o in orders if o['status'] == 'besteld'),
+                       'delivered': sum(1 for o in orders if o['status'] == 'besteld' and o.get('stage') == 'bezorgd')}}
 
 
 @api('vr.product.opslaan')

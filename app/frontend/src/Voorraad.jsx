@@ -9,7 +9,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
-import { Levering, PakbonKaart } from './Pakbonnen.jsx';
+import { Levering, PakbonKaart, STAND } from './Pakbonnen.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -118,7 +118,7 @@ export default function Voorraad() {
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
             {d.canReset && <Btn icon={Eraser} onClick={opschonen} title="Eenmalig: de huidige voorraadregels in Autotask weghalen">Autotask-voorraad opschonen</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => document.querySelector('.vr-bestel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg${t.delivered ? ` · ${t.delivered} bezorgd: meld Binnen` : ''} · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => document.querySelector('.vr-bestel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
         <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); document.querySelector('.vr-producten')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
         <Kpi icon={Boxes} n={t.units || 0} l="Stuks op voorraad" s="alle producten samen" k="b" />
         <Kpi icon={Euro} n={eur(t.value)} l="Waarde (inkoop)" s="excl. btw" k="g" />
@@ -138,7 +138,7 @@ export default function Voorraad() {
             <div key={o.id} className="sdq-rij" style={{ alignItems: 'center' }}>
               {d.canEdit && o.status === 'open' ? <input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} /> : <span style={{ width: 13 }} />}
               <div className="sdq-hoofd" style={{ cursor: 'default' }}>
-                <div className="sdq-titel"><b>{o.qty}x {naam(o)}</b> {o.status === 'besteld' ? <Chip k="g">besteld{o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}</Chip> : <Chip k="o">nog bestellen</Chip>}
+                <div className="sdq-titel"><b>{o.qty}x {naam(o)}</b> {o.status === 'besteld' ? (o.stage && o.stage !== 'besteld' ? <Chip k={STAND[o.stage]?.[1] || 'g'} title={`Besteld${o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}${o.stageAt ? `; bijgewerkt ${dt(o.stageAt)}` : ''}`}>{STAND[o.stage]?.[0] || o.stage}</Chip> : <Chip k="g">besteld{o.orderedAt ? ` ${dt(o.orderedAt)}` : ''}</Chip>) : <Chip k="o">nog bestellen</Chip>}
                   {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij bestellen of binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
                   {o.poNumber && <Chip k="b" title="Inkooporder in Autotask">inkooporder {o.poNumber}</Chip>}
                   {o.status === 'besteld' && !o.poNumber && o.poError && <Chip k="o" title={o.poError}>geen inkooporder</Chip>}
@@ -155,7 +155,7 @@ export default function Voorraad() {
                 {d.canEdit && o.status === 'open' && <Btn s v="p" icon={Truck} onClick={() => besteld([o.id])}>Besteld</Btn>}
                 {d.canEdit && o.status === 'besteld' && <Btn s icon={Undo2} onClick={() => besteld([o.id], true)} title="Terug naar te bestellen" />}
                 {o.status === 'open' && <Btn s icon={Mail} onClick={async () => { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail ingelicht.', 'g'); }} title="Sales (opnieuw) per e-mail inlichten" />}
-                <Btn s icon={PackageCheck} onClick={() => ontvangen(o)} title="Binnengekomen (bijv. met de post): op voorraad en zo nodig op het ticket">Binnen</Btn>
+                <Btn s v={o.stage === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={() => ontvangen(o)} title={o.stage === 'bezorgd' ? 'Bezorgd volgens de vervoerder: controleer of het er echt is en meld het binnen (op voorraad en zo nodig op het ticket)' : 'Binnengekomen (bijv. met de post): op voorraad en zo nodig op het ticket'}>Binnen</Btn>
                 <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Van de bestellijst halen" />
               </div>
             </div>))}

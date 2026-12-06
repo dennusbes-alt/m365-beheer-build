@@ -2382,7 +2382,16 @@ _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps({
                 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-01T11:00', 'orderedBy': 'Sales Medewerker', 'supplier': 'Voorbeeld Distributie',
                 'supplierRef': 'SO-448812', 'delivery': {'carrier': 'PostNL', 'code': '3SABCD1234567', 'url': 'https://jouw.postnl.nl/track-and-trace/3SABCD1234567',
                                                          'status': 'onderweg', 'date': (_dt.now() + _td(days=1)).strftime('%Y-%m-%d'), 'window': '10:00-12:30',
-                                                         'important': 'Handtekening nodig bij bezorging.', 'products': [], 'at': '2026-12-02T08:00'}}]}))
+                                                         'important': 'Handtekening nodig bij bezorging.', 'products': [], 'at': '2026-12-02T08:00'},
+                'stage': 'verzonden', 'codes': ['3SABCD1234567'], 'orderRefs': ['SO-448812']},
+               {'id': 'o4', 'at': '2026-12-02T13:40', 'by': 'Sales Medewerker', 'brand': 'Logitech', 'name': 'MX Keys toetsenbord', 'qty': 2, 'note': 'Uit orderbevestiging OB-5531',
+                'productId': None, 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-02T13:40', 'orderedBy': 'Automatisch (pakbonnenpostvak)',
+                'supplier': 'Voorbeeld Webshop', 'supplierRef': 'WS-20931', 'orderRefs': ['WS-20931'], 'stage': 'bezorgd', 'stageAt': '2026-12-05T11:02',
+                'codes': ['JVGL0698765432'], 'delivery': {'carrier': 'DHL', 'code': 'JVGL0698765432', 'url': '', 'status': 'bezorgd', 'date': '2026-12-05',
+                                                          'window': '', 'important': '', 'products': [], 'at': '2026-12-05T11:02'}},
+               {'id': 'o5', 'at': '2026-12-04T08:20', 'by': 'Sales Medewerker', 'brand': 'Samsung', 'name': '27 inch monitor', 'qty': 1, 'note': 'Uit orderbevestiging',
+                'productId': None, 'ticketId': None, 'status': 'besteld', 'orderedAt': '2026-12-04T08:20', 'orderedBy': 'Automatisch (pakbonnenpostvak)',
+                'supplier': 'Voorbeeld Webshop', 'supplierRef': 'WS-21007', 'orderRefs': ['WS-21007'], 'stage': 'bevestigd'}]}))
 
 # Pakbonnen en verzendberichten (v2.116.15): een te controleren factuur, een verzendbericht en een verwerkte pakbon
 _HBK.GEDEELD.schrijf_raw('pakbonnen', __import__('json').dumps({'seen': [], 'docs': [
