@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from .clients import ApiFout
 from .context import API, Ctx, api
 from .h_backup import GEDEELD, _zet_auth
-from .rechten import is_directie, is_sales
+from .rechten import is_beheerder, is_directie, is_sales
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
@@ -161,7 +161,8 @@ def actiepunt(o: dict) -> dict:
 
 def _mag_actie(c: Ctx, o: dict, mail: str) -> bool:
     p = actiepunt(o)['who']
-    return (p == 'sales' and is_sales(c.staat)) or (p == 'directie' and is_directie(c.staat) and o.get('salesMail') != mail) \
+    # De app-beheerder mag alles, ook een eigen offerte goedkeuren (testen en ingrijpen); anderen keuren hun eigen offerte nooit zelf goed.
+    return (p == 'sales' and is_sales(c.staat)) or (p == 'directie' and is_directie(c.staat) and (o.get('salesMail') != mail or is_beheerder(c.staat))) \
         or (p == 'aanvrager' and (o.get('byMail') == mail or is_sales(c.staat)))
 
 
@@ -510,14 +511,16 @@ def oa_beoordelen(c: Ctx, b: dict) -> dict:
         o = _zoek(lijst, b.get('id'))
         if o['status'] != 'ter_goedkeuring':
             raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}'.")
-        if o.get('salesMail') == ik['mail']:
+        eigen = o.get('salesMail') == ik['mail']
+        if eigen and not is_beheerder(c.staat):
             raise ApiFout('Je maakte deze offerte zelf: een ander lid van de directie keurt hem goed.')
-        o['approval'] = {'by': ik['name'], 'at': _nu(), 'ok': ok, 'note': note[:600]}
+        extra = ' (eigen offerte, als app-beheerder)' if eigen else ''
+        o['approval'] = {'by': ik['name'], 'at': _nu(), 'ok': ok, 'note': note[:600], **({'self': True} if eigen else {})}
         if ok:
-            _historie(o, ik, 'goedgekeurd', note or 'Intern goedgekeurd')
+            _historie(o, ik, 'goedgekeurd', (note or 'Intern goedgekeurd') + extra)
         else:
             o['rejected'] = note[:600]
-            _historie(o, ik, 'in_behandeling', f'Intern afgekeurd: {note}')
+            _historie(o, ik, 'in_behandeling', f'Intern afgekeurd: {note}{extra}')
         _bewaar(lijst)
     _mail_sturen(c, [o.get('salesMail')], 'Offerte goedgekeurd' if ok else 'Offerte afgekeurd',
                  f"{ik['name']} heeft de offerte {'goedgekeurd: stuur hem naar de klant' if ok else 'afgekeurd: pas hem aan en dien opnieuw in'}.", o, note)

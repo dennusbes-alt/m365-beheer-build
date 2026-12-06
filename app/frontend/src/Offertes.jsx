@@ -155,8 +155,12 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
   const [bericht, setBericht] = useState('');
   const [uitkomst, setUitkomst] = useState(o.execution && !o.execution.busy ? o.execution : null);
   const bewerk = d.canSales && ['aangevraagd', 'in_behandeling', 'goedgekeurd'].includes(o.status);
-  const gewijzigd = JSON.stringify(regels) !== JSON.stringify(o.quote?.regels || []) || labour !== (o.quote?.labour || '') || intro !== (o.quote?.intro || '')
-    || JSON.stringify(tarieven) !== JSON.stringify(o.quote?.tarieven || {});
+  // Na opslaan/indienen bewaart de server de regels opgeschoond: dan de eigen invoer gelijkzetten met wat er echt staat
+  useEffect(() => {
+    setRegels(o.quote?.regels || []); setTarieven(o.quote?.tarieven || {}); setLabour(o.quote?.labour || ''); setIntro(o.quote?.intro || '');
+  }, [o.quote?.savedAt, o.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gewijzigd = bewerk && (JSON.stringify(regels) !== JSON.stringify(o.quote?.regels || []) || labour !== (o.quote?.labour || '') || intro !== (o.quote?.intro || '')
+    || JSON.stringify(tarieven) !== JSON.stringify(o.quote?.tarieven || {}));
   const heeftArbeid = regels.some((r) => soortRegel(r) === 'arbeid' && String(r.naam || '').trim());
   const doe = async (naam, body, msg, ok) => { const x = await act(naam, { id: o.id, ...body }, { msg }); if (x) { if (ok) toast(ok, 'g'); onWijzig(); } return x; };
   const opslaan = () => doe('oa.opslaan', { regels, labour, intro, tarieven }, 'Offerte opslaan...', 'Offerte opgeslagen.');
@@ -221,7 +225,8 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
         {d.canApprove && o.status === 'ter_goedkeuring' && (o.myAction
           ? <><Btn v="p" icon={ThumbsUp} onClick={() => doe('oa.beoordelen', { ok: true }, 'Goedkeuren...', 'Goedgekeurd: sales stuurt hem naar de klant.')}>Goedkeuren</Btn>
             <Btn icon={ThumbsDown} onClick={() => setVraag({ label: 'Wat moet er anders?', tekst: '', knop: 'Afkeuren', verplicht: true, gevaar: true,
-              ok: (tk) => { doe('oa.beoordelen', { ok: false, note: tk }, 'Afkeuren...', 'Afgekeurd: terug naar sales.'); setVraag(null); } })}>Afkeuren</Btn></>
+              ok: (tk) => { doe('oa.beoordelen', { ok: false, note: tk }, 'Afkeuren...', 'Afgekeurd: terug naar sales.'); setVraag(null); } })}>Afkeuren</Btn>
+            {o.salesMail && o.salesMail === d.me && <span className="hint" style={{ margin: 0 }}>Eigen offerte: je keurt hem goed als app-beheerder (staat zo in de historie).</span>}</>
           : <span className="hint" style={{ margin: 0 }}>Je maakte deze offerte zelf: een ander lid van de directie keurt hem goed.</span>)}
         {d.canSales && (regels.length > 0) && <Btn icon={FileText} onClick={() => act('oa.pdf', { id: o.id }, { msg: 'PDF maken...' }).then((x) => x && toast(x.concept ? 'Concept-PDF in Downloads (nog niet goedgekeurd).' : 'PDF staat in Downloads.', 'g'))}>
           {['goedgekeurd', 'verstuurd', 'in_uitvoering', 'afgerond'].includes(o.status) ? 'PDF' : 'Concept-PDF'}</Btn>}
