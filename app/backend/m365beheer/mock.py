@@ -5047,3 +5047,103 @@ _st_v120.setdefault('orders', []).extend([
     {'id': 'o9', 'at': '2026-12-05T15:30', 'by': 'Sales Medewerker', 'brand': '', 'name': 'Firewall voor kleine kantoren', 'qty': 1, 'note': 'Offerte OF-2026-041',
      'productId': None, 'quoteNumber': 'OF-2026-041', 'quoteLine': 'P1', 'company': 'Advocatenkantoor De Wit', 'companyId': 102, 'source': 'offerte', 'status': 'open'}])
 _HBK.GEDEELD.schrijf_raw('voorraad', __import__('json').dumps(_st_v120))
+
+
+# ---------- v2.117 Management: financieel, medewerkers, klanten (nagebootste Autotask; de echte berekening draait erop) ----------
+from . import h_mgcijfers as _HMC
+
+
+def _mock_mgcijfers(van0, tot):
+    import random
+    from datetime import date as _date, timedelta as _td
+    rnd = random.Random(f'{van0}{tot}')
+    res = {101: ('Beheerder Test', 40), 102: ('Servicedesk Medewerker', 40), 103: ('Collega Test', 32), 104: ('Projectleider Test', 40)}
+    namen = ['Bakkerij De Korenaar', 'Advocatenkantoor De Wit', 'Installatiebedrijf Bos', 'Stichting Zorgpunt', 'Adviesbureau Meijer',
+             'Incassobureau Noord', 'Tandartspraktijk Zuid', 'Transport Van Dijk']
+    bedrijven = {200 + i: {'id': 200 + i, 'companyName': n, 'createDate': f'20{18 + i % 7}-0{1 + i % 9}-01T00:00:00Z', 'ownerResourceID': 101 + i % 2} for i, n in enumerate(namen)}
+    bedrijven[0] = {'id': 0, 'companyName': 'Justdata (intern)'}
+    soorten = {'1': 'Time & Materials', '3': 'Fixed Price', '4': 'Block Hours', '7': 'Recurring Service'}
+    contracten, eenheden = {}, []
+    for i, cid in enumerate(sorted(c for c in bedrijven if c)):
+        typ = ['7', '7', '1', '7', '4', '1', '7', '3'][i]
+        contracten[900 + i] = {'id': 900 + i, 'companyID': cid, 'contractName': f"{soorten[typ]} - {bedrijven[cid]['companyName']}", 'contractType': typ,
+                               'status': 1, 'startDate': '2025-01-01', 'endDate': '2027-12-31', 'isDefaultContract': True}
+        if typ == '7':
+            for s in range(rnd.randint(2, 4)):
+                eenheden.append({'contractID': 900 + i, 'units': rnd.randint(18, 70), 'price': rnd.choice([12.5, 22, 39, 55, 79]), 'cost': rnd.choice([6, 10.4, 18, 25]),
+                                 'startDate': '2025-01-01T00:00:00Z', 'endDate': '2027-12-31T00:00:00Z'})
+    gewicht = [5, 2, 3, 6, 2, 1, 4, 2]
+    klanten = sorted(c for c in bedrijven if c)
+    tickets, tijd, open_, charges, mp, bi, taf = {}, [], [], [], [], [], []
+    tid, teid = 50000, 700000
+    d = van0
+    vandaag = _date.today()
+    while d < min(tot, vandaag + _td(days=1)):
+        if d.weekday() < 5:
+            dag_tickets = []
+            for _ in range(rnd.randint(3, 8)):
+                tid += 1
+                cid = rnd.choices(klanten, gewicht)[0]
+                af = d + _td(days=rnd.choice([0, 0, 0, 1, 1, 2, 4, 9]))
+                klaar = af < vandaag and rnd.random() < 0.93
+                door = rnd.choice([101, 102, 102, 103, 103, 104])
+                t = {'id': tid, 'ticketNumber': f'T{d:%Y%m%d}.{tid % 10000:04d}', 'title': 'Melding', 'companyID': cid, 'contractID': 900 + klanten.index(cid),
+                     'createDate': f'{d}T0{rnd.randint(7, 9)}:15:00Z', 'completedDate': f'{af}T1{rnd.randint(0, 6)}:30:00Z' if klaar else None,
+                     'firstResponseDateTime': f'{d}T10:05:00Z', 'assignedResourceID': door, 'completedByResourceID': door if klaar else None,
+                     'serviceLevelAgreementHasBeenMet': rnd.random() < 0.88, 'dueDateTime': f'{d + _td(days=2)}T17:00:00Z', 'priority': 2, 'status': 5 if klaar else 1}
+                tickets[tid] = t
+                dag_tickets.append(t)
+                if not klaar:
+                    open_.append(tid)
+            for rid, (_, norm) in res.items():
+                uren = norm / 5 * rnd.uniform(0.8, 1.02)
+                while uren > 0.2:
+                    h = min(uren, rnd.choice([0.25, 0.5, 0.75, 1, 1.5, 2]))
+                    uren -= h
+                    teid += 1
+                    x = {'id': teid, 'resourceID': rid, 'hoursWorked': h, 'hoursToBill': h, 'isNonBillable': rnd.random() < 0.08, 'dateWorked': f'{d}T00:00:00Z',
+                         'roleID': 1, 'ticketID': None, 'taskID': None, 'contractID': None}
+                    if rnd.random() < (0.12 if rid != 104 else 0.08):
+                        pass   # algemene/interne tijd
+                    elif rid == 104 and rnd.random() < 0.6:
+                        x['taskID'] = 8000 + rnd.randint(0, 5)
+                    else:
+                        t = rnd.choice(dag_tickets)
+                        x['ticketID'], x['contractID'] = t['id'], t['contractID']
+                    tijd.append(x)
+                    if (x['ticketID'] or x['taskID']) and not x['isNonBillable'] and d < vandaag - _td(days=12) and rnd.random() < 0.85:
+                        bi.append({'id': teid, 'timeEntryID': teid, 'companyID': None, 'itemDate': f'{d}T00:00:00Z', 'totalAmount': h * 90, 'ourCost': 0,
+                                   'invoiceID': 1 if rnd.random() < 0.7 else None})
+            if rnd.random() < 0.35:
+                t = rnd.choice(dag_tickets)
+                n = rnd.randint(1, 3)
+                charges.append({'kind': 'ticket', 'ticketID': t['id'], 'name': 'Product', 'unitQuantity': n, 'unitPrice': rnd.choice([89, 249, 1199]),
+                                'unitCost': 0, 'isBillableToCompany': True, 'datePurchased': f'{d}T00:00:00Z'})
+                charges[-1]['unitCost'] = round(charges[-1]['unitPrice'] * 0.78, 2)
+        if d.day == 1:
+            mp.append({'contractID': 907, 'amount': 2400, 'dateDue': f'{d}T00:00:00Z', 'status': 1, 'title': 'Termijn'})
+            if rnd.random() < 0.6:
+                taf.append({'id': 9100 + d.month, 'projectID': 61, 'assignedResourceID': 104, 'completedDateTime': f'{d}T12:00:00Z', 'title': 'Taak'})
+        d += _td(days=1)
+    for x in bi:
+        t = tickets.get(next((y['ticketID'] for y in tijd if y['id'] == x['timeEntryID']), None))
+        x['companyID'] = t['companyID'] if t else 201
+    kansen = [{'id': 1, 'title': 'Migratie naar Microsoft 365', 'companyID': 204, 'ownerResourceID': 101, 'amount': 14500, 'probability': 60, 'status': 1, 'kind': 'open'},
+              {'id': 2, 'title': 'Nieuwe laptops', 'companyID': 206, 'ownerResourceID': 104, 'amount': 8200, 'probability': 80, 'status': 1, 'kind': 'open'},
+              {'id': 3, 'title': 'Beveiliging op orde', 'companyID': 200, 'ownerResourceID': 101, 'amount': 6900, 'probability': 40, 'status': 1, 'kind': 'open'}]
+    for i in range(rnd.randint(4, 9)):
+        dd = van0 + _td(days=rnd.randint(0, max(1, (min(tot, vandaag) - van0).days - 1)))
+        kansen.append({'id': 10 + i, 'title': rnd.choice(['Werkplekken vervangen', 'Full Service-contract', 'Netwerk vernieuwen', 'Back-up uitbreiden']),
+                       'companyID': rnd.choice(klanten), 'ownerResourceID': rnd.choice([101, 104]), 'amount': rnd.choice([2500, 4800, 9600, 12000]),
+                       'probability': 100, 'status': 2, 'closedDate': f'{dd}T00:00:00Z', 'kind': 'won' if rnd.random() < 0.65 else 'lost'})
+    taken = {8000 + i: {'id': 8000 + i, 'projectID': 61 + i % 2, 'title': 'Taak'} for i in range(6)}
+    projecten = {61: {'id': 61, 'companyID': 200, 'projectName': 'Migratie naar Microsoft 365'}, 62: {'id': 62, 'companyID': 203, 'projectName': 'Beveiliging op orde'}}
+    return {'tijd': tijd, 'tickets': tickets, 'open': open_, 'taken': taken, 'projecten': projecten, 'takenAf': taf, 'charges': charges, 'mijlpalen': mp,
+            'contracten': contracten, 'eenheden': eenheden, 'billing': bi, 'kansen': kansen, 'bedrijven': bedrijven,
+            'blokken': [{'contractID': 904, 'hours': 40, 'hourlyRate': 95, 'datePurchased': f'{van0 + _td(days=20)}T00:00:00Z'}, {'contractID': 904, 'hours': 40, 'hourlyRate': 95, 'datePurchased': f'{tot - _td(days=40)}T00:00:00Z'}],
+            'res': {k: {'name': n, 'email': '', 'norm': norm} for k, (n, norm) in res.items()}, 'echte': list(res), 'rollen': {1: 95.0},
+            'contractsoort': soorten, 'i': {'tariefL1': 75.0, 'tariefL2': 127.5, 'l1': [102, 103], 'l2': [101, 104], 'l1Leads': []}, 'intern': 0, 'web': ''}
+
+
+_HMC.ophalen = lambda van0, tot: (time.sleep(1.2), _mock_mgcijfers(van0, tot))[1]
+_HBK.GEDEELD.schrijf_raw('management-instellingen', _json.dumps({'kostUur': 38, 'doelFact': 70}))

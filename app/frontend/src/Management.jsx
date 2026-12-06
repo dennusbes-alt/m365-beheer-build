@@ -2,12 +2,13 @@
 // Eigen uitstraling (hero + grafieken uit Grafiek.jsx); export naar PDF (organisatie of klant) en CSV.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Scale, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
-  RefreshCw, Search, Ticket, Users } from 'lucide-react';
+  RefreshCw, Search, Ticket, TrendingUp, Users, Wallet } from 'lucide-react';
 import { act, api } from './api.js';
 import MgApparaten from './MgApparaten.jsx';
 import LicentieVergelijk from './LicentieVergelijk.jsx';
 import ContractControle from './ContractControle.jsx';
 import Klantrapportages from './Klantrapportages.jsx';
+import { Financieel, Klanten as MgKlanten, Medewerkers, Punten } from './MgInzicht.jsx';
 import { toast } from './overlays.jsx';
 import { Btn, Loading, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, PALET, Spark, Staven, nl } from './Grafiek.jsx';
@@ -59,7 +60,11 @@ function Tabel({ koppen, rijen, max }) {
 const Status = ({ s }) => { const [t, k] = ST[s] || ST.unknown; return <b style={{ color: `var(--${k})` }}>{t}</b>; };
 const Tabs = ({ tab, setTab }) => (
   <div className="mg-tabs">
-    <button type="button" className={tab === 'org' ? 'aan' : ''} onClick={() => setTab('org')}><BarChart3 size={15} />Organisatie</button>
+    <button type="button" className={tab === 'org' ? 'aan' : ''} onClick={() => setTab('org')}><Gauge size={15} />Overzicht</button>
+    <button type="button" className={tab === 'financieel' ? 'aan' : ''} onClick={() => setTab('financieel')}><Wallet size={15} />Financieel</button>
+    <button type="button" className={tab === 'medewerkers' ? 'aan' : ''} onClick={() => setTab('medewerkers')}><Users size={15} />Medewerkers</button>
+    <button type="button" className={tab === 'klanten' ? 'aan' : ''} onClick={() => setTab('klanten')}><TrendingUp size={15} />Klanten</button>
+    <span className="mg-tabs-tus" />
     <button type="button" className={tab === 'rapportages' ? 'aan' : ''} onClick={() => setTab('rapportages')}><FileText size={15} />Klantrapportages</button>
     <button type="button" className={tab === 'klant' ? 'aan' : ''} onClick={() => setTab('klant')}><Building2 size={15} />Kwartaalrapport</button>
     <button type="button" className={tab === 'apparaten' ? 'aan' : ''} onClick={() => setTab('apparaten')}><MonitorSmartphone size={15} />Apparaten</button>
@@ -69,10 +74,18 @@ const Tabs = ({ tab, setTab }) => (
 
 export default function Management({ klanten }) {
   const [tab, setTabState] = useState(() => lees('mg.tab', 'org'));
+  const [focus, setFocus] = useState(null);
   const setTab = (t) => { setTabState(t); zet('mg.tab', t); };
+  // naar een ander onderdeel binnen Management, eventueel direct met een klant of medewerker open
+  const ga = (t, item) => { setFocus(item && (item.customer != null || item.employee != null) ? { ...item, n: Date.now() } : null); setTab(t || 'org'); window.scrollTo?.(0, 0); };
+  const tabs = <Tabs tab={tab} setTab={(t) => ga(t)} />;
+  if (['financieel', 'medewerkers', 'klanten'].includes(tab)) {
+    const D = { financieel: Financieel, medewerkers: Medewerkers, klanten: MgKlanten }[tab];
+    return <div className="mg"><D tabs={tabs} ga={ga} focus={focus} /></div>;
+  }
   return (
     <div className="mg">
-      {tab === 'contract' ? <ContractControle tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'rapportages' ? <Klantrapportages tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} />}
+      {tab === 'contract' ? <ContractControle tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'rapportages' ? <Klantrapportages tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} ga={ga} />}
     </div>);
 }
 
@@ -117,7 +130,7 @@ function PeriodeKaart({ icon, titel, uitleg, keuzes, basis, basisDagen, klantenL
 }
 
 // ================================================================ Organisatie
-function Organisatie({ klanten, tabs }) {
+function Organisatie({ klanten, tabs, ga }) {
   const [d, setD] = useState(null);
   const [dagen, setDagen] = useState(() => +lees('mg.dagen', 30) || 30);
   const timer = useRef(null);
@@ -174,11 +187,18 @@ function Organisatie({ klanten, tabs }) {
             : <Kpi l="GDAP-toegang" n={`${nl(gd.access)}/${nl(gd.customers)}`} s={`${gd.expiring.length} verloopt binnen 30 dagen`} />}
         </div>, bezig)}
 
-      <Kaart icon={AlertTriangle} titel="Aandachtspunten" uitleg="Wat nu aandacht van management vraagt, het belangrijkste eerst.">
-        {d.points.length ? <div className="mg-punten">{d.points.map((p, i) => (
-          <div key={i} className="mg-punt"><i style={{ background: `var(--${NIVEAU[p.level][0]})` }} /><b>{p.area}</b><span>{p.text}</span></div>))}</div>
-          : <div style={{ color: 'var(--gr)', fontWeight: 700, display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Geen kritieke punten of aandachtspunten.</div>}
-      </Kaart>
+      <div className="mgi-snel">
+        <button type="button" onClick={() => ga('financieel')}><Wallet size={20} /><b>Financieel</b><span>omzet, marge, MRR, sales en vergelijking per periode</span></button>
+        <button type="button" onClick={() => ga('medewerkers')}><Users size={20} /><b>Medewerkers</b><span>productiviteit en toegevoegde waarde per medewerker</span></button>
+        <button type="button" onClick={() => ga('klanten')}><TrendingUp size={20} /><b>Klanten</b><span>omzet, dekking en toegevoegde waarde per klant</span></button>
+        <button type="button" onClick={() => ga('rapportages')}><FileText size={20} /><b>Klantrapportages</b><span>rapportage per klant als PDF</span></button>
+      </div>
+      <div className="mg-kaart mgi-kaart mgi-rood">
+        <h3><span><AlertTriangle size={17} />Aandachtspunten</span><span className="hint" style={{ margin: 0 }}>{d.points.length} punt(en) · klik voor details</span></h3>
+        <p className="mg-uitleg">Wat nu aandacht van de directie vraagt, het belangrijkste eerst. Klik op een punt om te zien om welke klanten, domeinen of medewerkers het gaat en open het onderdeel waar je het oplost.</p>
+        <Punten punten={d.points} leeg="Geen kritieke punten of aandachtspunten."
+          onGo={(p) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: p.go } }))} />
+      </div>
 
       <Sectie sub={at ? `laatste ${at.days} dagen` : ''}>Servicedesk</Sectie>
       {!at ? <Kaart>{ats.busy ? <Loading text="Servicedeskcijfers ophalen uit Autotask..." /> : <Niet>{ats.error || (ats.configured ? 'Nog geen cijfers.' : 'Autotask is niet gekoppeld.')}</Niet>}</Kaart> : (

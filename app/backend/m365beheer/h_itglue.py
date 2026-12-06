@@ -41,7 +41,25 @@ STOP = set('de het een en of van voor met bij aan op in uit naar is zijn wordt w
 _S = requests.Session()
 _lock = threading.Lock()
 _INDEX: dict = {'t': 0.0, 'docs': [], 'df': {}, 'orgs': [], 'bezig': False}
-INDEX_VERS = 1200
+INDEX_VERS = 3600   # kennisindex eens per uur (kost honderden aanvragen; IT Glue staat ca. 10 per seconde toe)
+
+# Verkeersregelaar (v2.117): IT Glue geeft 429 bij te veel aanvragen. Wat de medewerker nu doet (document openen) gaat altijd voor;
+# achtergrondwerk (kennisindex, mappen van alle klanten) doet hooguit ACHTER_PER_SEC aanvragen, wacht zolang er een klik loopt
+# (en 1,5 s daarna) en houdt na een 429 een halve minuut op.
+_VK = threading.Lock()
+_VERKEER = {'voor': 0, 'laatst_voor': 0.0, 'pauze_tot': 0.0, 'volgende': 0.0}
+ACHTER_PER_SEC = 4
+
+
+def _beurt_achter() -> None:
+    while True:
+        with _VK:
+            nu = time.time()
+            wacht = max(_VERKEER['pauze_tot'] - nu, (_VERKEER['laatst_voor'] + 1.5 - nu) if not _VERKEER['voor'] else 0.5, _VERKEER['volgende'] - nu, 0)
+            if wacht <= 0:
+                _VERKEER['volgende'] = nu + 1 / ACHTER_PER_SEC
+                return
+        time.sleep(min(wacht, 1.0))
 
 
 # ---------------------------------------------------------------- koppeling
@@ -56,7 +74,14 @@ def _req(methode: str, pad: str, params=None, body=None, sleutel: str | None = N
         raise ApiFout('IT Glue is nog niet gekoppeld (startscherm > Servicedesk > IT Glue, alleen de app-beheerder).')
     h = {'x-api-key': k, 'Content-Type': 'application/vnd.api+json', 'Accept': 'application/vnd.api+json'}
     url = pad if pad.startswith('http') else BASIS + pad
+    from .clients import is_achtergrond
+    achter = is_achtergrond()
     for poging in range(4):
+        if achter:
+            _beurt_achter()
+        else:
+            with _VK:
+                _VERKEER['voor'] += 1
         try:
             r = _S.request(methode, url, params=params, json=body, headers=h, timeout=60)
         except requests.exceptions.RequestException as e:
@@ -64,9 +89,17 @@ def _req(methode: str, pad: str, params=None, body=None, sleutel: str | None = N
                 raise ApiFout(f'IT Glue niet bereikbaar: {type(e).__name__}') from None
             time.sleep(1 + poging)
             continue
-        if r.status_code == 429 and poging < 3:
-            time.sleep(3 * (poging + 1))
-            continue
+        finally:
+            if not achter:
+                with _VK:
+                    _VERKEER['voor'] -= 1
+                    _VERKEER['laatst_voor'] = time.time()
+        if r.status_code == 429:
+            with _VK:   # achtergrondwerk (kennisindex) houdt een halve minuut op, zodat klikken weer ruimte krijgen
+                _VERKEER['pauze_tot'] = time.time() + 30
+            if poging < 3:
+                time.sleep((1 + poging) if not achter else 3 * (poging + 1))
+                continue
         break
     if r.status_code in (401, 403):
         raise ApiFout('IT Glue weigert de API-sleutel (401/403). Controleer de sleutel en of die bij de EU-omgeving hoort.', r.status_code)

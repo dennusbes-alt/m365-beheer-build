@@ -276,6 +276,8 @@ def _email(c: Ctx, dagen: int, vers: bool) -> dict:
                     'domOk': sum(1 for d in doms if d['status'] == 'ok'), 'domWarn': sum(1 for d in doms if d['status'] == 'warn'),
                     'domErr': sum(1 for d in doms if d['status'] == 'err'), 'protected': pol['reject'] + pol['quarantine']},
             'policies': pol,
+            'noneDomains': [{'domain': d['domain'], 'customer': o['name']} for o in orgs for d in o['domains'] if d['policy'] == 'none'],
+            'missingDomains': [{'domain': d['domain'], 'customer': o['name']} for o in orgs for d in o['domains'] if d['policy'] == 'missing'],
             'customers': [{'name': o['name'], 'status': o['status'], 'domains': len(o['domains']), 'volume': o.get('volume') or 0,
                            'passed': o.get('passed') or 0, 'failed': o.get('failed') or 0, 'pct': o.get('compliance'),
                            'issues': [{'domain': d['domain'], 'status': d['status'], 'text': (d['problems'][0]['text'] if d['problems'] else '')}
@@ -287,6 +289,7 @@ def _m365(c: Ctx, reserve: list | None = None) -> dict:
     # Klantenoverzicht van de app; de lijst van het scherm alleen als reserve (bijv. net na het opstarten)
     kl = [k for k in (s.klanten if s.klanten is not None else [x for x in (reserve or []) if isinstance(x, dict)]) if not k.get('own')]
     gdap = {'customers': len(kl), 'access': sum(1 for k in kl if k.get('access')), 'noAccess': sum(1 for k in kl if not k.get('access')),
+            'noAccessList': sorted(k.get('name') or '' for k in kl if not k.get('access')),
             'expiring': sorted([{'name': k['name'], 'days': k['days'], 'end': k.get('end') or ''} for k in kl
                                 if k.get('days') is not None and k['days'] <= 30], key=lambda x: x['days'])}
     try:
@@ -316,38 +319,57 @@ def _m365(c: Ctx, reserve: list | None = None) -> dict:
 
 # ---------------------------------------------------------------- Aandachtspunten (managementsamenvatting)
 def _punten(d: dict) -> list[dict]:
+    """Aandachtspunten; elk punt met de betrokken klanten/domeinen (`items`) en waar je het oplost (`go`: starttabblad)."""
     p = []
     bk, em, at, m = d.get('backup') or {}, d.get('email') or {}, (d.get('autotask') or {}).get('data'), d.get('m365') or {}
+
+    def punt(level, area, text, items=None, go=None):
+        p.append({'level': level, 'area': area, 'text': text, 'items': items or [], 'go': go})
     if bk.get('configured') and bk.get('kpi'):
-        fout = [k['name'] for k in bk['customers'] if k['status'] == 'err']
+        fout = [k for k in bk['customers'] if k['status'] == 'err']
         if fout:
-            p.append({'level': 'err', 'area': 'Back-up', 'text': f"{len(fout)} klant(en) met mislukte back-ups: {', '.join(fout[:6])}{' e.a.' if len(fout) > 6 else ''}."})
+            punt('err', 'Back-up', f"{len(fout)} klant(en) met mislukte back-ups: {', '.join(k['name'] for k in fout[:6])}{' e.a.' if len(fout) > 6 else ''}.",
+                 [{'label': k['name'], 'sub': '; '.join(f"{i['name']} ({i['source']}): {i['message'] or 'mislukt'}" for i in k['issues'] if i['status'] == 'err')[:300] or 'mislukt'}
+                  for k in fout], 'backup')
         if bk['kpi'].get('pct') is not None and bk['kpi']['pct'] < 95:
-            p.append({'level': 'err' if bk['kpi']['pct'] < 85 else 'warn', 'area': 'Back-up',
-                      'text': f"Slagingspercentage back-ups is {str(bk['kpi']['pct']).replace('.', ',')}% (norm: 95% of hoger)."})
+            aandacht = [k for k in bk['customers'] if k['status'] in ('err', 'warn')]
+            punt('err' if bk['kpi']['pct'] < 85 else 'warn', 'Back-up', f"Slagingspercentage back-ups is {str(bk['kpi']['pct']).replace('.', ',')}% (norm: 95% of hoger).",
+                 [{'label': k['name'], 'sub': f"{k.get('err', 0)} mislukt, {k.get('warn', 0)} waarschuwing" + ('' if not k['issues'] else ' · ' + ', '.join(i['name'] for i in k['issues'][:4]))}
+                  for k in aandacht], 'backup')
     if em.get('configured') and em.get('kpi'):
-        geen = sum(1 for c in em['customers'] for i in c['issues'] if i['status'] == 'err')
-        if geen:
-            p.append({'level': 'err', 'area': 'E-mail', 'text': f'{geen} domein(en) met een kritiek e-mailbeveiligingsprobleem (bijv. geen DMARC/SPF of veel falende mail).'})
+        krit = [(c['name'], i) for c in em['customers'] for i in c['issues'] if i['status'] == 'err']
+        if krit:
+            punt('err', 'E-mail', f'{len(krit)} domein(en) met een kritiek e-mailbeveiligingsprobleem (bijv. geen DMARC/SPF of veel falende mail).',
+                 [{'label': i['domain'], 'sub': f"{naam} · {i['text'] or 'kritiek probleem'}"} for naam, i in krit], 'dmarc')
         if em['policies'].get('none'):
-            p.append({'level': 'warn', 'area': 'E-mail', 'text': f"{em['policies']['none']} domein(en) staan nog op DMARC 'monitoren': nepmail wordt niet tegengehouden."})
+            punt('warn', 'E-mail', f"{em['policies']['none']} domein(en) staan nog op DMARC 'monitoren': nepmail wordt niet tegengehouden.",
+                 [{'label': x['domain'], 'sub': f"{x['customer']} · beleid p=none, zet op quarantine of reject"} for x in em.get('noneDomains') or []], 'dmarc')
+        if em['policies'].get('missing'):
+            punt('err', 'E-mail', f"{em['policies']['missing']} domein(en) zonder DMARC-record.",
+                 [{'label': x['domain'], 'sub': f"{x['customer']} · geen DMARC"} for x in em.get('missingDomains') or []], 'dmarc')
     if at:
         k = at['kpi']
         if k['openVeryOld']:
-            p.append({'level': 'warn', 'area': 'Servicedesk', 'text': f"{k['openVeryOld']} open ticket(s) ouder dan 90 dagen."})
+            punt('warn', 'Servicedesk', f"{k['openVeryOld']} open ticket(s) ouder dan 90 dagen.", [], 'servicedesk')
         if k['created'] > k['completed'] * 1.2 and k['created'] >= 10:
-            p.append({'level': 'warn', 'area': 'Servicedesk', 'text': f"Meer tickets binnengekomen ({k['created']}) dan afgerond ({k['completed']}): de werkvoorraad groeit."})
+            punt('warn', 'Servicedesk', f"Meer tickets binnengekomen ({k['created']}) dan afgerond ({k['completed']}): de werkvoorraad groeit.",
+                 [{'label': c['name'], 'sub': f"{c['created']} nieuw, {c['completed']} afgerond, {c['open']} open"} for c in at['customers'] if c['created'] > c['completed']][:15], 'servicedesk')
         if k['billablePct'] is not None and k['billablePct'] < 60:
-            p.append({'level': 'info', 'area': 'Servicedesk', 'text': f"{k['billablePct']}% van de geregistreerde uren is facturabel."})
+            punt('info', 'Servicedesk', f"{k['billablePct']}% van de geregistreerde uren is facturabel.",
+                 [{'label': e['name'], 'sub': f"{e['billablePct']}% facturabel van {e['hours']} uur"} for e in at['employees'] if e.get('billablePct') is not None], None)
     g, lic = m.get('gdap') or {}, m.get('licenses') or {}
     if g.get('expiring'):
-        p.append({'level': 'warn', 'area': 'Microsoft 365', 'text': f"GDAP-relatie van {len(g['expiring'])} klant(en) verloopt binnen 30 dagen: {', '.join(x['name'] for x in g['expiring'][:5])}."})
+        punt('warn', 'Microsoft 365', f"GDAP-relatie van {len(g['expiring'])} klant(en) verloopt binnen 30 dagen: {', '.join(x['name'] for x in g['expiring'][:5])}.",
+             [{'label': x['name'], 'sub': f"verloopt over {x['days']} dagen{' (' + x['end'][:10] + ')' if x.get('end') else ''}"} for x in g['expiring']], 'technisch')
     if g.get('noAccess'):
-        p.append({'level': 'info', 'area': 'Microsoft 365', 'text': f"{g['noAccess']} klant(en) zonder (volledige) GDAP-toegang."})
+        punt('info', 'Microsoft 365', f"{g['noAccess']} klant(en) zonder (volledige) GDAP-toegang.",
+             [{'label': n, 'sub': 'geen of onvolledige GDAP-toegang: nieuwe relatie of toegang regelen'} for n in g.get('noAccessList') or []], 'technisch')
     if lic.get('loaded') and lic.get('saving'):
-        p.append({'level': 'info', 'area': 'Microsoft 365', 'text': f"{lic['saving']} betaalde licentie(s) mogelijk overbodig (vrij, uitgeschakeld of >90 dagen niet gebruikt)."})
+        punt('info', 'Microsoft 365', f"{lic['saving']} betaalde licentie(s) mogelijk overbodig (vrij, uitgeschakeld of >90 dagen niet gebruikt).",
+             [{'label': c['name'], 'sub': f"{c['saving']} mogelijk overbodig ({c['free']} vrij, {c['disabled']} uitgeschakeld, {c['unused']} >90 d)"} for c in lic['perCustomer'] if c['saving']], None)
     if lic.get('renewals'):
-        p.append({'level': 'info', 'area': 'Microsoft 365', 'text': f"{len(lic['renewals'])} licentieabonnement(en) worden binnen 45 dagen verlengd."})
+        punt('info', 'Microsoft 365', f"{len(lic['renewals'])} licentieabonnement(en) worden binnen 45 dagen verlengd.",
+             [{'label': x['customer'], 'sub': f"{x['name']} · {x['date']} · {x['assigned']}/{x['bought']} in gebruik"} for x in lic['renewals']], None)
     return sorted(p, key=lambda x: {'err': 0, 'warn': 1, 'info': 2}[x['level']])
 
 
