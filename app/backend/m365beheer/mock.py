@@ -2428,6 +2428,39 @@ _HBK.GEDEELD.schrijf_raw('pakbonnen', __import__('json').dumps({'seen': [], 'doc
 _HBK.GEDEELD.schrijf_raw('mail-instellingen', __import__('json').dumps({'pakbonBox': 'pakbonnen@voorbeeld.nl'}))
 
 
+def _mock_pakbon_meer():
+    """v2.118.1: pakbon met meerdere producten (verwerkt, levering nog binnen te melden) en een te controleren pakbon waarbij één
+    regel over twee bestellingen gaat en het document meer regels noemt dan uitgelezen."""
+    import json as _j
+    vr = _j.loads(_HBK.GEDEELD.lees_raw('voorraad', 0))
+    basis = {'by': 'Servicedesk Medewerker', 'status': 'besteld', 'orderedAt': '2026-12-04T09:00', 'orderedBy': 'Sales Medewerker', 'supplier': 'Voorbeeld Distributie',
+             'supplierRef': 'SO-450100', 'orderRefs': ['SO-450100'], 'at': '2026-12-04T09:00', 'note': ''}
+    vr['orders'] += [
+        {**basis, 'id': 'o21', 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 2, 'productId': 802, 'docs': ['pb4'], 'stage': 'verzonden', 'shipRef': 'L-2201',
+         'delivery': {'carrier': 'PostNL', 'code': '3SXYZ7654321', 'url': '', 'status': 'bezorgd', 'date': '2026-12-06', 'window': '', 'important': '', 'products': [], 'at': '2026-12-06T10:00'}},
+        {**basis, 'id': 'o22', 'brand': 'Logitech', 'name': 'MX Keys toetsenbord', 'qty': 3, 'productId': None, 'docs': ['pb4'], 'stage': 'verzonden', 'shipRef': 'L-2201',
+         'delivery': {'carrier': 'PostNL', 'code': '3SXYZ7654321', 'url': '', 'status': 'bezorgd', 'date': '2026-12-06', 'window': '', 'important': '', 'products': [], 'at': '2026-12-06T10:00'}},
+        {**basis, 'id': 'o23', 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 1, 'productId': 802, 'supplierRef': 'SO-450200', 'orderRefs': ['SO-450200'], 'ticketNumber': 'T20261127.0003', 'ticketId': 3},
+        {**basis, 'id': 'o24', 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 1, 'productId': 802, 'supplierRef': 'SO-450200', 'orderRefs': ['SO-450200'], 'ticketNumber': 'T20261127.0004', 'ticketId': 4}]
+    _HBK.GEDEELD.schrijf_raw('voorraad', _j.dumps(vr))
+    pb = _j.loads(_HBK.GEDEELD.lees_raw('pakbonnen', 0))
+    pb['docs'] += [
+        {'id': 'pb4', 'source': 'mail', 'from': 'pakbon@voorbeeld-distributie.nl', 'fromName': 'Voorbeeld Distributie', 'subject': 'Pakbon L-2201', 'received': '2026-12-05T16:00:00',
+         'kind': 'pakbon', 'supplier': 'Voorbeeld Distributie', 'supplierMatch': 'Voorbeeld Distributie', 'number': 'L-2201', 'orderRef': 'SO-450100', 'status': 'verwerkt',
+         'processedAt': '2026-12-05T16:00', 'processedBy': 'Automatisch (pakbonnenpostvak)', 'created': [], 'linked': [], 'orderIds': ['o21', 'o22'],
+         'lines': [{'i': 0, 'brand': 'HP', 'name': 'USB-C Dock G5', 'qty': 2, 'sku': 'HP-DOCK-G5', 'orderId': 'o21', 'action': 'order', 'reasons': []},
+                   {'i': 1, 'brand': 'Logitech', 'name': 'MX Keys toetsenbord', 'qty': 3, 'orderId': 'o22', 'action': 'order', 'reasons': []}]},
+        {'id': 'pb5', 'source': 'mail', 'from': 'pakbon@voorbeeld-distributie.nl', 'fromName': 'Voorbeeld Distributie', 'subject': 'Pakbon L-2290', 'received': '2026-12-06T09:30:00',
+         'kind': 'pakbon', 'supplier': 'Voorbeeld Distributie', 'number': 'L-2290', 'orderRef': 'SO-450200', 'shipRef': 'L-2290', 'refs': ['SO-450200', 'L-2290'],
+         'status': 'controle', 'expectedLines': 3, 'expectedQty': 0, 'droppedLines': 0,
+         'lines': [{'i': 0, 'brand': 'HP', 'name': 'USB-C Dock G5', 'model': '5TW10AA', 'sku': 'HP-DOCK-G5', 'qty': 2, 'cost': 159.0, 'sure': True, 'doubt': ''},
+                   {'i': 1, 'brand': 'HP', 'name': 'USB-C naar HDMI-adapter 4K', 'model': '', 'sku': 'ADP-UCHD4K', 'qty': 2, 'cost': 14.5, 'sure': True, 'doubt': ''}]}]
+    _HBK.GEDEELD.schrijf_raw('pakbonnen', _j.dumps(pb))
+
+
+_mock_pakbon_meer()
+
+
 def _fa_met_kosten(f):
     def g(*a):
         r = f(*a)

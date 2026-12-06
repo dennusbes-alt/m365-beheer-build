@@ -1,7 +1,7 @@
 // Pakbonnen, facturen en verzendberichten (Voorraad): automatisch ingelezen uit het pakbonnenpostvak of zelf geüpload.
 // Wat niet zeker is, staat onder 'Te controleren': nalopen, corrigeren en verwerken (alles komt als 'besteld' op de bestellijst).
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, ExternalLink, FileText, Inbox, Plus, RefreshCw, Truck, Undo2, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, ExternalLink, FileText, Inbox, PackageCheck, Plus, RefreshCw, Scissors, Truck, Undo2, Upload, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -52,6 +52,53 @@ export const STAND = {
   afhaalpunt: ['ligt bij afhaalpunt', 'o'], bezorgd: ['bezorgd: meld Binnen', 'g'],
 };
 
+/** v2.118.1: een hele levering (pakbon/verzendmail met meerdere producten) in één keer binnen melden. Alles staat aangevinkt;
+ *  wat er niet in de doos zat vink je uit of geef je een lager aantal (de rest blijft dan op de bestellijst staan). */
+export function LeveringBinnen({ orders, titel, close }) {
+  const [rij, setRij] = useState(() => Object.fromEntries(orders.map((o) => [o.id, { on: !!o.productId, qty: o.qty }])));
+  const [hervat, setHervat] = useState(true);
+  const zet = (id, k, v) => setRij((r) => ({ ...r, [id]: { ...r[id], [k]: v } }));
+  const gekozen = orders.filter((o) => rij[o.id]?.on && o.productId);
+  const zonder = orders.filter((o) => !o.productId);
+  const tickets = gekozen.some((o) => o.ticketNumber);
+  return (
+    <div style={{ minWidth: 620 }}>
+      <h3 style={{ marginTop: 0 }}>Levering binnen melden{titel ? `: ${titel}` : ''}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Loop de doos na en vink af wat er echt in zit. Minder gekregen? Pas het aantal aan: de rest blijft op de bestellijst staan. Alles gaat op voorraad en direct op het ticket of project waarvoor het besteld is.</div>
+      {orders.map((o) => {
+        const r = rij[o.id] || {};
+        const doel = o.ticketNumber ? `ticket ${o.ticketNumber}` : o.projectName ? `project ${o.projectName}` : 'voorraad';
+        return (
+          <div key={o.id} className="sdq-rij" style={{ alignItems: 'center', gap: 10, opacity: o.productId ? 1 : 0.7 }}>
+            <input type="checkbox" disabled={!o.productId} checked={!!r.on} onChange={(e) => zet(o.id, 'on', e.target.checked)} />
+            <div style={{ flex: 1 }}><b>{[o.brand, o.name].filter(Boolean).join(' ')}</b> <span className="hint">besteld {o.qty} · gaat naar {doel}</span>
+              {!o.productId && <div className="hint" style={{ margin: 0, color: 'var(--or)' }}>Nieuw product: meld deze los binnen met de knop Binnen bij de bestelling (product en prijzen kiezen).</div>}</div>
+            {o.productId && <label className="hint" style={{ margin: 0 }}>aantal binnen <input type="number" min={1} max={o.qty} value={r.qty} disabled={!r.on} style={{ width: 64 }}
+              onChange={(e) => zet(o.id, 'qty', e.target.value)} /></label>}
+          </div>);
+      })}
+      {tickets && <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={hervat} onChange={(e) => setHervat(e.target.checked)} /><span>Tickets die op dit product wachtten <b>hervatten</b></span></label>}
+      {zonder.length > 0 && <Msg kind="warn">{zonder.length} bestelling(en) met een nieuw product meld je los binnen; die blijven tot dan op de bestellijst staan.</Msg>}
+      <div className="btns" style={{ marginTop: 12 }}>
+        <Btn v="p" icon={PackageCheck} disabled={!gekozen.length} onClick={() => close({ resume: tickets && hervat, items: gekozen.map((o) => ({ id: o.id, qty: Math.min(o.qty, Math.max(1, parseInt(rij[o.id].qty, 10) || 1)) })) })}>
+          {gekozen.length} bestelling(en) binnen melden</Btn>
+        <Btn onClick={() => close(null)}>Annuleren</Btn>
+      </div>
+    </div>);
+}
+
+/** Venster openen, binnen melden en de uitkomst tonen. Geeft true als er iets binnen is gemeld. */
+export async function meldLevering(orders, titel) {
+  const open = orders.filter((o) => o.status === 'besteld');
+  if (!open.length) { toast('Alles uit deze levering is al binnen gemeld.', 'g'); return false; }
+  const r = await openModal((close) => <LeveringBinnen orders={open} titel={titel} close={close} />, { wide: true });
+  if (!r) return false;
+  const x = await act('vr.binnen.alles', r, { msg: `${r.items.length} bestelling(en) binnen melden...` });
+  if (!x) return false;
+  toast(`${x.ok.length} bestelling(en) binnen en op voorraad / ticket / project gezet.${x.errors.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors.length ? 'w' : 'g');
+  return x.ok.length > 0;
+}
+
 /** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
 export function PakbonKaart({ onChange, ingebed }) {
   const [d, setD] = useState(null);
@@ -90,6 +137,12 @@ export function PakbonKaart({ onChange, ingebed }) {
     if (await act('vr.pb.ongedaan', { id: x.id }, { msg: 'Terugdraaien...' })) klaar();
   };
   const terug = async (x) => { if (await act('vr.pb.negeer', { id: x.id, undo: true }, { msg: 'Bijwerken...' })) klaar(); };
+  const binnen = async (x) => {   // v2.118.1: alles uit deze pakbon/verzendmail in één keer binnen melden
+    const y = await api('vr.pb.doc', { id: x.id }).catch((e) => { toast(e.message, 'e'); return null; });
+    if (!y) return;
+    const ids = new Set((y.doc.orderIds || []).filter((i) => !(y.doc.backorder || []).includes(i)));
+    if (await meldLevering(y.orders.filter((o) => ids.has(o.id)), `${SOORT[x.kind] || ''} ${x.number || ''}`.trim())) klaar();
+  };
   const regel = (x, knop) => (
     <div key={x.id} className="sdq-rij" style={{ alignItems: 'center' }}>
       <div className="sdq-hoofd" style={{ cursor: knop ? 'pointer' : 'default' }} onClick={knop ? () => nalopen(x) : undefined}>
@@ -115,6 +168,8 @@ export function PakbonKaart({ onChange, ingebed }) {
       </div>
       <div className="btns" style={{ margin: 0 }}>
         {knop && <Btn s v="p" icon={CheckCircle2} onClick={() => nalopen(x)}>Nalopen</Btn>}
+        {x.openOrders > 0 && <Btn s v={x.delivery?.status === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={() => binnen(x)}
+          title="Alles uit deze levering in één keer binnen melden (afvinken wat er in de doos zit)">Binnen melden ({x.openOrders})</Btn>}
         {x.status === 'verwerkt' && <Btn s icon={FileText} onClick={() => nalopen(x)} title="Bekijken" />}
         {x.status === 'verwerkt' && d.canProcess && <Btn s icon={Undo2} onClick={() => ongedaan(x)} title="Verwerking ongedaan maken" />}
         {x.status === 'genegeerd' && x.kind !== 'anders' && <Btn s icon={Undo2} onClick={() => terug(x)} title="Toch controleren" />}
@@ -230,6 +285,12 @@ export function ControleVenster({ id, kan, close }) {
       close(true);
     }
   };
+  const restApart = (r, o) => setRegels((rs) => {
+    const i = Math.max(-1, ...rs.map((x) => x.i), ...doc.lines.map((l) => l.i)) + 1;
+    const rest = Number(r.qty) - Number(o.qty);
+    return [...rs.map((x) => (x.i === r.i ? { ...x, qty: o.qty } : x)),
+      { ...r, i, qty: rest, action: 'nieuw', orderId: '', splitOf: r.splitOf ?? r.i, extra: true, reasons: [`rest van regel ${r.i + 1}: kies een andere bestelling, Nieuwe bestelling of Overslaan`] }];
+  });
   const orderNaam = (o) => `${o.qty}x ${[o.brand, o.name].filter(Boolean).join(' ')} (${o.status === 'open' ? 'nog bestellen' : o.status === 'binnen' ? 'al binnen' : 'besteld'}${o.ticketNumber ? `, ticket ${o.ticketNumber}` : ''})`;
   const PH = { brand: 'Merk', name: 'Product', model: 'Type', sku: 'Artikelnr.', qty: 'Aantal', cost: 'Inkoop', price: 'Verkoop' };
   const inp = (r, k, w, type = 'text') => <input type={type} value={r[k] ?? ''} placeholder={PH[k]} title={PH[k]} disabled={alleen} style={{ width: w }} onChange={(e) => zet(r.i, k, e.target.value)} />;
@@ -240,6 +301,8 @@ export function ControleVenster({ id, kan, close }) {
       {levKaart}
       {zending && <div className="hint" style={{ margin: '0 0 8px' }}>Verzendmail zonder pakbon of factuur. Wat nieuw is, komt als besteld op de bestellijst (zonder product); bij Binnen kies of maak je het product en vul je de prijzen in.</div>}
       {doc.note && !zending && <Msg kind="warn">{doc.note}</Msg>}
+      {doc.countReason && doc.status === 'controle' && <Msg kind="warn"><b>Mogelijk niet compleet.</b> {doc.countReason}</Msg>}
+      {doc.notInDoc?.length > 0 && <Msg kind="info">Nog niet in deze levering van dezelfde order (blijft op de bestellijst staan): {doc.notInDoc.join(', ')}.</Msg>}
       {doc.status === 'verwerkt' && <Msg kind="info">Verwerkt {tijd(doc.processedAt)} door {doc.processedBy}.{doc.poError ? ` Geen inkooporder: ${doc.poError}` : ''}</Msg>}
       {!zending && <div className="card" style={{ padding: 10, marginBottom: 10 }}>
         <b>Leverancier</b>{doc.supplierReason && doc.status === 'controle' && <span className="hint" style={{ color: 'var(--or)' }}> · {doc.supplierReason}</span>}
@@ -264,6 +327,7 @@ export function ControleVenster({ id, kan, close }) {
                 <td style={{ verticalAlign: 'top' }}>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{inp(r, 'brand', 90)}{inp(r, 'name', 220)}{inp(r, 'model', 100)}{inp(r, 'sku', 100)}</div>
                   {r.reasons?.length > 0 && doc.status === 'controle' && <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}><AlertTriangle size={11} style={{ verticalAlign: -1 }} /> {r.reasons.join(' · ')}</div>}
+                  {r.splitOf != null && <div className="hint" style={{ margin: '3px 0 0' }}>Deel van regel {r.splitOf + 1} op het document{r.extra ? ' (meer dan besteld)' : ''}: verdeeld over de bestellingen.</div>}
                 </td>
                 <td style={{ verticalAlign: 'top', textAlign: 'right' }}>{inp(r, 'cost', 80, 'number')}</td>
                 <td style={{ verticalAlign: 'top' }}>
@@ -274,6 +338,11 @@ export function ControleVenster({ id, kan, close }) {
                     {(r.notInShipment || r.action === 'nalevering') && <option value="nalevering">Nog te leveren (zit niet in deze levering)</option>}
                     <option value="overslaan">{r.notInShipment ? 'Overslaan (staat al op de bestellijst)' : 'Overslaan'}</option>
                   </select>
+                  {(() => {   // v2.118.1: meer stuks dan de gekozen bestelling: de rest als eigen regel (nooit stil kwijt)
+                    const o = r.action === 'order' && d.orders.find((x) => x.id === r.orderId);
+                    if (!o || !(Number(r.qty) > Number(o.qty))) return null;
+                    return <div className="hint" style={{ margin: '3px 0 0', color: 'var(--or)' }}>{r.qty} stuks, de bestelling is {o.qty}.{!alleen && <> <button type="button" className="linkknop" onClick={() => restApart(r, o)}><Scissors size={11} /> Rest apart ({Number(r.qty) - Number(o.qty)})</button></>}</div>;
+                  })()}
                   {(r.left > 0 || r.ordered > 0 || r.expected) && <div className="hint" style={{ margin: '3px 0 0' }}>
                     {[r.ordered > 0 && `besteld ${r.ordered}`, r.notInShipment ? 'niet in deze levering' : r.qty > 0 && `nu ${r.qty}`, r.left > 0 && `nog te leveren ${r.left}`, r.expected && `verwacht ${dag(r.expected)}`].filter(Boolean).join(' · ')}
                     {r.left > 0 && !r.notInShipment && doc.kind === 'pakbon' ? ' (de rest komt als eigen regel op de bestellijst)' : ''}</div>}
@@ -292,6 +361,11 @@ export function ControleVenster({ id, kan, close }) {
       {!alleen && <button type="button" className="linkknop" style={{ marginTop: 6 }} onClick={regelErbij}>+ Regel toevoegen</button>}
       <div className="btns" style={{ marginTop: 12 }}>
         {!alleen && <Btn v="p" icon={CheckCircle2} onClick={verwerk}>Verwerken: op de bestellijst als besteld</Btn>}
+        {doc.status === 'verwerkt' && ['pakbon', 'zending', 'factuur'].includes(doc.kind) && (() => {
+          const ids = new Set((doc.orderIds || []).filter((i) => !(doc.backorder || []).includes(i)));
+          const open = d.orders.filter((o) => ids.has(o.id) && o.status === 'besteld');
+          return open.length > 0 && <Btn v="p" icon={PackageCheck} onClick={async () => { if (await meldLevering(open, `${SOORT[doc.kind]} ${doc.number || ''}`.trim())) close(true); }}>Levering binnen melden ({open.length})</Btn>;
+        })()}
         {!alleen && <Btn icon={X} onClick={negeer}>Negeren</Btn>}
         {doc.status === 'controle' && !kan && <span className="hint">Verwerken doen sales en de directie.</span>}
         <Btn onClick={() => close(null)}>Sluiten</Btn>

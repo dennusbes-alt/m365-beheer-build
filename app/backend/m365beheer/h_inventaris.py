@@ -350,7 +350,7 @@ def inkooporder(at, leverancier_id: int, regels: list[dict], ik: dict, referenti
     po = int((r or {}).get('itemId') or 0)
     if not po:
         raise ApiFout('Autotask gaf geen inkooporder terug.')
-    uit = {}
+    uit, lijst = {}, []   # lijst: itemId per regel, in volgorde (twee regels met hetzelfde product = twee items)
     for x in regels:
         it = item_voor(at, int(x['productId']))
         rb = {'orderID': po, 'productID': int(x['productId']), 'inventoryLocationID': lid, 'quantity': int(x['qty']),
@@ -369,6 +369,7 @@ def inkooporder(at, leverancier_id: int, regels: list[dict], ik: dict, referenti
             else:
                 ri = at.req('POST', 'PurchaseOrderItems', rb)
         uit[int(x['productId'])] = int((ri or {}).get('itemId') or 0)
+        lijst.append(int((ri or {}).get('itemId') or 0))
         _ = it
     nummer = ''
     try:
@@ -377,7 +378,7 @@ def inkooporder(at, leverancier_id: int, regels: list[dict], ik: dict, referenti
         nummer = str(po)
     _CACHE.pop('items', None)
     log.info('Autotask-inkooporder %s aangemaakt (%s regels)', nummer, len(uit))
-    return {'id': po, 'number': nummer, 'items': uit}
+    return {'id': po, 'number': nummer, 'items': uit, 'lijst': lijst}
 
 
 def ontvangen(at, po_item_id: int, n: int, pid: int, kost: float | None = None, reden: str = '') -> str:

@@ -5,7 +5,7 @@ import { ClipboardList, FileText, FolderKanban, Link2, Mail, Package, PackageChe
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip } from './ui.jsx';
-import { ControleVenster, Levering, PakbonKaart } from './Pakbonnen.jsx';
+import { ControleVenster, Levering, PakbonKaart, meldLevering } from './Pakbonnen.jsx';
 
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
 const dt = (s) => (s ? String(s).slice(0, 16).replace('T', ' ').split(' ').map((x, i) => (i ? x : x.split('-').reverse().join('-'))).join(' ') : '');
@@ -64,8 +64,16 @@ export function Bestelproces({ d, laad, acties }) {
     const x = await act('vr.koppel', { id: o.id, ...r }, { msg: 'Koppelen...' });
     if (x) { toast(x.warning || 'Gekoppeld.', x.warning ? 'w' : 'g'); laad(true); }
   };
+  // v2.118.1: bestellingen die met dezelfde pakbon/verzendmail komen = één levering, in één keer binnen te melden
+  const levering = (o) => {
+    const id = (o.docs || []).find((x) => ['pakbon', 'zending'].includes(docs[x]?.kind));
+    if (!id || o.status !== 'besteld' || o.partOf && !o.shipRef && !o.delivery) return null;
+    const mee = d.orders.filter((x) => x.status === 'besteld' && (x.docs || []).includes(id) && !(x.partOf && !x.shipRef && !x.delivery));
+    return mee.length > 1 ? { id, mee } : null;
+  };
   const rij = (o) => {
         const f = fase(o);
+        const lv = levering(o);
         const [bk, bl, bs] = bestemming(o);
         const BI = BEST_ICON[bk];
         return (
@@ -104,7 +112,9 @@ export function Bestelproces({ d, laad, acties }) {
               {d.canEdit && o.status === 'besteld' && <Btn s icon={Undo2} onClick={() => acties.besteld([o.id], true)} title="Terug naar te bestellen" />}
               {o.status === 'open' && <Btn s icon={Mail} onClick={async () => { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail ingelicht.', 'g'); }} title="Sales (opnieuw) per e-mail inlichten" />}
               <Btn s icon={Link2} onClick={() => koppel(o)} title="Koppelen aan ticket, project(taak), offerte of voorraad" />
-              <Btn s v={f === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={() => acties.ontvangen(o)} title={f === 'bezorgd' ? 'Bezorgd volgens de vervoerder: controleer en meld binnen' : 'Binnengekomen: op voorraad en op het ticket/project'}>Binnen</Btn>
+              {lv && <Btn s v={f === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={async () => { if (await meldLevering(lv.mee, `${DOCSOORT[docs[lv.id].kind]} ${docs[lv.id].number || ''}`.trim())) laad(true); }}
+                title={`Zelfde levering: ${lv.mee.map((x) => `${x.qty}x ${naam(x)}`).join(', ')}. Alles in één keer binnen melden.`}>Hele levering ({lv.mee.length})</Btn>}
+              <Btn s v={f === 'bezorgd' && !lv ? 'p' : undefined} icon={PackageCheck} onClick={() => acties.ontvangen(o)} title={f === 'bezorgd' ? 'Bezorgd volgens de vervoerder: controleer en meld binnen' : 'Binnengekomen: op voorraad en op het ticket/project'}>{lv ? 'Alleen deze' : 'Binnen'}</Btn>
               <Btn s icon={Trash2} onClick={() => acties.weg(o)} title="Van de bestellijst halen" />
             </div>}
           </div>);

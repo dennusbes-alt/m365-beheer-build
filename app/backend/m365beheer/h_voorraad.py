@@ -584,6 +584,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
                'cost': float(kosten.get(o['id'], (prods.get(pid_van[o['id']]) or {}).get('cost') or 0)), 'ticketId': o.get('ticketId'),
                'memo': ' '.join(x for x in [f"Aangevraagd door {o.get('by')}" if o.get('by') else '', f"ticket {o['ticketNumber']}" if o.get('ticketNumber') else '', o.get('note') or ''] if x)}
               for o in kies if pid_van.get(o['id'])]
+    regel_van = [o['id'] for o in kies if pid_van.get(o['id'])]   # zelfde volgorde als regels: elke bestelling haar eigen inkoopregel
     if lev and regels:
         try:
             po = INV.inkooporder(at, lev['id'], regels, A._ik(at), f'Besteld via Justdata beheer door {wie}')
@@ -602,14 +603,51 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
                 o.update(status='besteld', orderedAt=datetime.now().isoformat(timespec='minutes'), orderedBy=wie,
                          supplier=(lev or {}).get('name') or str(b.get('supplier') or '')[:100] or o.get('supplier'), supplierId=(lev or {}).get('id'),
                          productId=pid or o.get('productId'), cost=float(kosten[o['id']]) if o['id'] in kosten else o.get('cost'))
-                if po and pid and po['items'].get(pid):
-                    o.update(poId=po['id'], poNumber=po['number'], poItemId=po['items'][pid], poError=None)
+                item = _po_item(po, regel_van, o['id'], pid) if po and pid else 0
+                if item:
+                    o.update(poId=po['id'], poNumber=po['number'], poItemId=item, poError=None)
                 else:
                     o['poError'] = prod_fout.get(o['id']) or po_fout or ('nieuw product zonder gegevens: geen inkoopregel' if not pid else 'geen inkoopregel')
                 n += 1
         _bewaar(st)
     c.L(f"{n} bestelling(en) op besteld gezet" + (f", inkooporder {po['number']} in Autotask bij {lev['name']}" if po else '') + '.')
     return {'count': n, 'po': po, 'poError': po_fout, 'withoutProduct': len(zonder)}
+
+
+def _po_item(po: dict, volgorde: list, oid: str, pid) -> int:
+    """Inkoopregel van DEZE bestelling: per positie (twee bestellingen met hetzelfde product = twee regels), anders op product."""
+    lijst = po.get('lijst') or []
+    if oid in volgorde and volgorde.index(oid) < len(lijst) and lijst[volgorde.index(oid)]:
+        return int(lijst[volgorde.index(oid)])
+    return int((po.get('items') or {}).get(pid) or 0)
+
+
+@api('vr.binnen.alles')
+def vr_binnen_alles(c: Ctx, b: dict) -> dict:
+    """Een hele levering (pakbon/verzendmail met meerdere producten) in één keer binnen melden: {items: [{id, qty}], resume}.
+    Per bestelling hetzelfde als vr.binnen (voorraad, inkooporder ontvangen, op ticket/project). Bestellingen zonder product
+    moeten eerst los (product en prijzen kiezen); een fout bij één houdt de rest niet tegen."""
+    items = [x for x in b.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    if not items:
+        raise ApiFout('Kies wat er binnen is.')
+    st = {o['id']: o for o in _stand(True)['orders']}
+    ok, fouten = [], []
+    for x in items:
+        o = st.get(str(x['id']))
+        naam_ = f"{(o or {}).get('qty') or ''}x {(str((o or {}).get('brand') or '') + ' ' + str((o or {}).get('name') or '')).strip()}"
+        if not o or o.get('status') == 'binnen':
+            fouten.append(f"{naam_}: staat niet (meer) open")
+            continue
+        if not o.get('productId'):
+            fouten.append(f"{naam_}: nieuw product, meld deze los binnen (product en prijzen kiezen)")
+            continue
+        try:
+            r = vr_binnen(c, {'id': o['id'], 'qty': int(x.get('qty') or o.get('qty') or 1), 'resume': bool(b.get('resume'))})
+            ok.append({'id': o['id'], **r})
+        except ApiFout as e:
+            fouten.append(f"{naam_}: {str(e)[:150]}")
+    c.L(f"Levering binnen gemeld: {len(ok)} van {len(items)} bestelling(en)" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
+    return {'ok': ok, 'errors': fouten}
 
 
 @api('vr.binnen')
