@@ -31,7 +31,7 @@ export default function SlaInstellingen() {
     if (r) { toast(`${r.ok} bijgewerkt${r.failed ? `, ${r.failed} niet gelukt: ${r.errors.slice(0, 3).join('; ')}` : ''}.`, r.failed ? 'e' : 'g'); laad(); }
   };
   const werktijden = async () => {
-    if (!await ask(`In Autotask (Justdata zelf, standaardlocatie):\n- werktijden ma-vr ${d.werktijd.van}-${d.werktijd.tot}, weekend geen kantoortijd\n- feestdagenset 'Nederland (SLA Justdata)' met de algemeen erkende feestdagen van dit en volgend jaar, op feestdagen geen kantoortijd\n- tijdzone Amsterdam\n\nDe SLA-klok van Autotask telt daarna alleen deze kantooruren.`, 'Instellen')) return;
+    if (!await ask(`In Autotask (Justdata zelf, standaardlocatie):\n- werktijden ma-vr ${d.werktijd.van}-${d.werktijd.tot}, weekend geen kantoortijd\n- ${h?.holidaySet ? `bestaande feestdagenset '${h.holidaySet}' aangevuld` : "feestdagenset 'Nederland (SLA Justdata)'"} met de algemeen erkende feestdagen van dit en volgend jaar, op feestdagen geen kantoortijd\n- tijdzone Amsterdam\n\nDe SLA-klok van Autotask telt daarna alleen deze kantooruren.`, 'Instellen')) return;
     const r = await act('sla.werktijden', {}, { msg: 'Werktijden en feestdagen in Autotask zetten...' });
     if (r) { toast(r.steps.join('. ') + '.', 'g'); laad(); }
   };

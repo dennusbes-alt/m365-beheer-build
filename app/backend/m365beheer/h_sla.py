@@ -290,13 +290,22 @@ def sla_werktijden(c: Ctx, b: dict) -> dict:
     if not loc:
         raise ApiFout('Autotask gaf geen standaardlocatie (InternalLocationWithBusinessHours). Recht nodig: Admin > Features & Settings > Your Organization.')
     stappen = []
-    # feestdagenset (bestaand op naam, anders nieuw) met dit en volgend jaar
-    sets = at.query('HolidaySets', [{'op': 'eq', 'field': 'holidaySetName', 'value': FEESTSET}], ['id', 'holidaySetName'], 5)
-    hid = sets[0]['id'] if sets else (at.req('POST', 'HolidaySets', {'holidaySetName': FEESTSET, 'holidaySetDescription':
-                                                                   'Algemeen erkende feestdagen (Algemene termijnenwet), servicevenster volgens de SLA van Justdata'}) or {}).get('itemId')
+    # feestdagenset: die de locatie al heeft (bijv. met eigen sluitingsdagen) wordt aangevuld, nooit vervangen;
+    # zonder set: bestaand op naam, anders nieuw. Met dit en volgend jaar.
+    setnaam = FEESTSET
+    if loc.get('holidaySetID'):
+        hid, sets = int(loc['holidaySetID']), [1]
+        try:
+            setnaam = ((at.req('GET', f'HolidaySets/{hid}') or {}).get('item') or {}).get('holidaySetName') or setnaam
+        except ApiFout:
+            pass
+    else:
+        sets = at.query('HolidaySets', [{'op': 'eq', 'field': 'holidaySetName', 'value': FEESTSET}], ['id', 'holidaySetName'], 5)
+        hid = sets[0]['id'] if sets else (at.req('POST', 'HolidaySets', {'holidaySetName': FEESTSET, 'holidaySetDescription':
+                                                                       'Algemeen erkende feestdagen (Algemene termijnenwet), servicevenster volgens de SLA van Justdata'}) or {}).get('itemId')
     if not hid:
         raise ApiFout('Autotask maakte de feestdagenset niet aan.')
-    stappen.append(f"Feestdagenset '{FEESTSET}' {'bijgewerkt' if sets else 'aangemaakt'}")
+    stappen.append(f"Feestdagenset '{setnaam}' {'aangevuld' if sets else 'aangemaakt'}")
     al = {str(x.get('holidayDate') or '')[:10] for x in at.query('Holidays', [{'op': 'eq', 'field': 'holidaySetID', 'value': int(hid)}], ['id', 'holidayDate'], 200)}
     nieuw = 0
     for j in (date.today().year, date.today().year + 1):
