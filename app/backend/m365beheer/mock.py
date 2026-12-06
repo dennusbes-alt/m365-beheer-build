@@ -5186,3 +5186,23 @@ def _mock_mgcijfers(van0, tot):
 
 _HMC.ophalen = lambda van0, tot: (time.sleep(1.2), _mock_mgcijfers(van0, tot))[1]
 _HBK.GEDEELD.schrijf_raw('management-instellingen', _json.dumps({'kostUur': 38, 'doelFact': 70}))
+
+
+# ---------- v2.119: producten importeren (AI nagebootst: vaste orderbevestiging van een webshop) ----------
+from . import h_productimport as _HPI
+
+
+def _pi_uitlezen(inhoud):
+    time.sleep(1.0)
+    r = lambda merk, prod, typ, art, n, prijs, zeker=True, tw='': {'merk': merk, 'product': prod, 'type': typ, 'artikelnummer': art, 'aantal': n,
+                                                                  'stukprijs': prijs, 'prijsBekend': prijs > 0, 'zeker': zeker, 'twijfel': tw}
+    return {'soort': 'webshopbestelling', 'leverancier': 'Voorbeeldshop B.V.', 'documentnummer': 'WS-2026-4471', 'datum': '2026-12-06',
+            'regels': [r('HP', 'USB-C Dock G5', '5TW10AA', 'VS-88120', 2, 152.5),          # bestaat (typenummer)
+                       r('HP', 'Monitor 24 inch P24 G5 FHD', '', 'VS-77001', 3, 135.0),     # lijkt op 803
+                       r('Ubiquiti', 'UniFi U7 Pro access point', 'U7-PRO', 'VS-55012', 4, 172.0),   # nieuw
+                       r('APC', 'Back-UPS 950VA', 'BX950MI', '', 1, 0, False, 'prijs onleesbaar'),   # nieuw, prijs invullen
+                       r('Ubiquiti', 'UniFi U7 Pro access point', 'U7-PRO', 'VS-55012', 1, 172.0)],  # zelfde als regel 3
+            'aantalRegels': 5, 'totaalAantal': 11, 'opmerking': ''}
+
+
+_HPI._uitlezen = _pi_uitlezen

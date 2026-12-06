@@ -5,11 +5,12 @@
 // Artikelcodes bepalen de groep in de offerte (PDF): B/V/E pakket, M licenties, A abonnementen, T telefonie, D diensten,
 // L arbeid, P hardware en producten, S/X eenmalig.
 import { useEffect, useRef, useState } from 'react';
-import { Calculator, Clock, Package, Phone, Plus, Repeat, Search, Shield, Trash2, Wrench } from 'lucide-react';
+import { Calculator, Clock, FileUp, Package, Phone, Plus, Repeat, Search, Shield, Trash2, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
 import { STANDAARD_CFG, Samensteller } from './Contracten.jsx';
+import { ProductImport } from './ProductImport.jsx';
 
 export const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const PER = { maand: '/mnd', jaar: '/jaar', eenmalig: '' };
@@ -65,6 +66,12 @@ export function OfferteRegels({ v, setV }) {
   const zetRegels = (n) => zetO({ regels: n });
   const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
   const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: 'maand', ...r, code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
+  // meerdere regels tegelijk (import): elke regel een eigen volgnummer
+  const erbijMeer = (lijst, pre) => {
+    const n = [...regels];
+    lijst.forEach((r) => n.push({ omschrijving: '', aantal: 1, periode: 'maand', ...r, code: volgendeCode(n, pre) }));
+    zetRegels(n);
+  };
   const tarieven = { ...TARIEVEN, ...Object.fromEntries(Object.entries(o.tarieven || {}).filter(([, w]) => Number(w) > 0)) };
   const t = offerteTotalen(regels);
   const allesWeg = async () => {
@@ -95,7 +102,7 @@ export function OfferteRegels({ v, setV }) {
         {open === 'lic' && <LicentiePaneel erbij={erbij} />}
         {open === 'abo' && <AboPaneel erbij={erbij} />}
         {open === 'tel' && <TelefoniePaneel erbij={erbij} />}
-        {open === 'prod' && <ProductPaneel erbij={erbij} />}
+        {open === 'prod' && <ProductPaneel erbij={erbij} erbijMeer={erbijMeer} />}
         {open === 'arbeid' && <ArbeidPaneel erbij={erbij} tarieven={tarieven} zetTarieven={(w) => zetO({ tarieven: { ...tarieven, ...w } })} />}
         {open === 'eenmalig' && <div className="btns">{EENMALIG.map((x) => <Btn s key={x.naam} onClick={() => erbij({ ...x, periode: 'eenmalig' }, 'X')}>+ {x.naam}</Btn>)}
           <Btn s onClick={() => erbij({ naam: 'Eenmalige kosten', aantal: 1, prijs: 0, periode: 'eenmalig' }, 'X')}>+ Andere eenmalige kosten</Btn></div>}
@@ -232,14 +239,25 @@ function TelefoniePaneel({ erbij }) {
     </>);
 }
 
-function ProductPaneel({ erbij }) {
+function ProductPaneel({ erbij, erbijMeer }) {
   const [prods, setProds] = useState(null);
   const [q, setQ] = useState('');
   const [n, setN] = useState(1);
   const [nieuw, setNieuw] = useState(null);
   const [magMaken, setMagMaken] = useState(false);
-  useEffect(() => { api('vr.overzicht', {}, { quiet: true }).then((r) => { setProds(r.products || []); setMagMaken(!!r.canEdit); }).catch(() => setProds([])); }, []);
+  const [importeren, setImporteren] = useState(false);
+  const laadProds = () => api('vr.overzicht', {}, { quiet: true }).then((r) => { setProds(r.products || []); setMagMaken(!!r.canEdit); }).catch(() => setProds([]));
+  useEffect(() => { laadProds(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!prods) return <Loading text="Producten ophalen..." />;
+  if (importeren) {
+    return <ProductImport offerte onAnnuleer={() => setImporteren(false)} onKlaar={(x) => {
+      const ok = (x.results || []).filter((r) => !r.error && r.productId);
+      erbijMeer(ok.map((r) => ({ naam: r.product.name, omschrijving: [r.product.model, r.product.sku].filter(Boolean).join(' · '), aantal: r.qty || 1,
+        prijs: Number(r.price) || 0, periode: 'eenmalig', productId: r.productId })), 'P');
+      toast(`${ok.length} product(en) toegevoegd aan de offerte${x.created ? ` (${x.created} nieuw aangemaakt in Autotask)` : ''}. Vergeet niet op te slaan.`, 'g');
+      setImporteren(false); laadProds();
+    }} />;
+  }
   const naam = (p) => [p.brand, p.name].filter(Boolean).join(' ');
   const gevonden = q.trim() ? prods.filter((p) => `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 20) : prods.slice(0, 8);
   const metProduct = (p) => erbij({ naam: naam(p), omschrijving: [p.model, p.sku].filter(Boolean).join(' · '), aantal: Number(n) || 1, prijs: p.price || 0, periode: 'eenmalig', productId: p.id }, 'P');
@@ -278,6 +296,7 @@ function ProductPaneel({ erbij }) {
         <div className="ts-zoek" style={{ flex: 1, minWidth: 220 }}><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek in de producten (merk, product, type)..." /></div>
         <span>Aantal <Aantal value={n} onChange={setN} /></span>
         <Btn s icon={Plus} onClick={() => setNieuw({ brand: '', name: q.trim(), model: '', cost: '', price: '' })}>Nieuw product</Btn>
+        {magMaken && <Btn s icon={FileUp} onClick={() => setImporteren(true)} title="Pakbon, factuur, orderbevestiging of webshopbestelling (PDF, foto, Excel, CSV of tekst): alle producten in een keer">Importeren uit pakbon / factuur / webshop</Btn>}
       </div>
       <div className="or-keuzes">{gevonden.map((p) => (
         <div key={p.id} className="or-keuze" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>

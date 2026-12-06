@@ -2,7 +2,8 @@
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
 // v2.116.11: aantallen staan in Autotask Inventory, 'Besteld' maakt een inkooporder in Autotask en 'Binnen' ontvangt die.
 import { useEffect, useState } from 'react';
-import { Boxes, Euro, CheckCircle2, Eraser, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
+import { productenImporteren } from './ProductImport.jsx';
+import { Boxes, Euro, CheckCircle2, Eraser, FileUp, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -112,6 +113,8 @@ export default function Voorraad() {
       <Hero icon={Package} titel="Voorraad" sub="Producten en aantallen in Autotask (Inventory), inkoop via inkooporders en wat er besteld moet worden"
         acties={<>
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
+            {d.canEdit && <Btn icon={FileUp} onClick={async () => { const r = await productenImporteren(); if (r) laad(true); }}
+              title="Pakbon, factuur, orderbevestiging of webshopbestelling (PDF, foto, Excel, CSV of tekst): ontbrekende producten in een keer aanmaken">Producten importeren</Btn>}
             {d.canEdit && <Btn icon={Boxes} onClick={bulkNieuw} title="Veel producten en aantallen tegelijk, ook plakken uit Excel; bestaande producten krijgen er aantallen bij">Voorraad invoeren (bulk)</Btn>}
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
             {d.canReset && <Btn icon={Eraser} onClick={opschonen} title="Eenmalig: de huidige voorraadregels in Autotask weghalen">Autotask-voorraad opschonen</Btn>}
