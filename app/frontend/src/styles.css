@@ -3608,3 +3608,5 @@ button.vr-tt-c:hover { color: #1b7ea9; }
 .mgi-detail h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--navy); }
 .mgi-detail .mg-kaart { border-top: 4px solid var(--hd); }
 .mgi-tegels-6 { grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); }
+.lv-naamkoppel { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.lv-naamkoppel select { width: auto; max-width: 230px; font-size: 12px; padding: 3px 6px; }

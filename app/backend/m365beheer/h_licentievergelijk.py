@@ -5,7 +5,7 @@ Bronnen (alles in een keer, nooit een aanvraag per klant naar Autotask of Pax8):
 - Microsoft 365: ingekocht en toegewezen per licentie (de klus van het licentieoverzicht, `adm.start`/`adm.status`, per klant via GDAP).
 - Autotask (wat de app registreert): eenheden van de aan Pax8 gekoppelde diensten op lopende contracten (ContractServiceUnits van vandaag).
 Klanten worden gekoppeld via de Autotask-klantkoppeling (tenant -> bedrijf) en de Pax8-koppeling (`pax8_bedrijf`). Licenties worden
-gekoppeld op het Pax8-product; Microsoft-licenties op de betekenisvolle woorden van de naam (`h_licenties._kern`).
+gekoppeld op het Pax8-product; Microsoft-licenties en Autotask-diensten met een andere naam via `h_licnaam` (SKU-code, genormaliseerde naam, handmatige koppeling).
 
 Corrigeren (directie): per licentie en termijn het goede aantal kiezen. Autotask wordt automatisch aangepast (`contract_aanpassen` op het
 contract waar de dienst al op staat, anders het standaardcontract; ontbreekt de dienst, dan wordt hij aangemaakt en gekoppeld).
@@ -81,8 +81,13 @@ def _ophalen() -> dict:
             prijzen[pid] = pr
     _STAND['stap'] = 'Contracten in Autotask ophalen...'
     diensten = {int(sid): m for sid, m in k['services'].items()}
+    # v2.117.1: licentiediensten in Autotask die niet aan een Pax8-product gekoppeld zijn (andere naam): ook meetellen, op naam herkend
+    from .h_kaseya import is_pakketonderdeel
+    los = {int(x['id']): x.get('name') or '' for x in P._at_diensten(at)
+           if int(x['id']) not in diensten and P._licentieachtig(x.get('name') or '') and not is_pakketonderdeel(x.get('name') or '')
+           and not re.search(r'kaseya|datto|inky|backup|back-up|pakket|basis|extra veilig|beheer|support|uur|hour', x.get('name') or '', re.I)}
     eenheden: list[dict] = []
-    ids = sorted(diensten)
+    ids = sorted(set(diensten) | set(los))
     vandaag = date.today().isoformat()
     for i in range(0, len(ids), 200):
         for u in at.query('ContractServiceUnits', [{'op': 'in', 'field': 'serviceID', 'value': ids[i:i + 200]}], ['contractID', 'serviceID', 'units', 'startDate', 'endDate'], 20000, 20000):
@@ -99,6 +104,7 @@ def _ophalen() -> dict:
                                                              'kind': _soort_contract(typ.get(str(x.get('contractType')), ''))})
     bedrijven = alle_bedrijven(at)
     return {'p8Companies': p8_bedrijven, 'p8Subs': p8_abos, 'services': diensten,
+            'looseServices': los,
             'units': [{**u, 'companyId': contracten[u['contractID']]['companyID'], 'contract': contracten[u['contractID']].get('contractName') or ''}
                       for u in eenheden if u['contractID'] in contracten and str(contracten[u['contractID']].get('status')) == actief],
             'atCompanies': {int(k_): v for k_, v in bedrijven.items()}, 'pax8': bool(P._sleutels()), 'contracts': per_klant, 'prices': prijzen}
@@ -147,7 +153,6 @@ def _taken() -> list:
 
 def _vergelijk(c: Ctx) -> list[dict]:
     from . import h_autotask as A
-    from .h_licenties import _kern
     from .h_rmm import zelfde_naam
     d = _STAND['data'] or {}
     ms = {k['id']: k for k in (API['adm.status'](c, {}).get('klanten') or [])}
@@ -159,6 +164,7 @@ def _vergelijk(c: Ctx) -> list[dict]:
     p8_namen = {x['id']: x['name'] for x in d.get('p8Companies') or []}
     from . import h_pax8 as P
     p8_koppel = P._koppeling()['companies']
+    from . import h_licnaam as LN
     klanten: dict = {}
 
     def klant(cid: int) -> dict:
@@ -192,13 +198,16 @@ def _vergelijk(c: Ctx) -> list[dict]:
             continue
         k = klant(cid)
         k['pax8Id'] = s.get('companyId')
-        p = product(k, f"p:{s['productId']}", re.sub(r'\s*\[[^\]]*\]', '', s['product']).strip())
+        p = product(k, f"p:{s['productId']}", re.sub(r'\s*\((?:nce|new commerce)[^)]*\)', '', re.sub(r'\s*\[[^\]]*\]', '', s['product']), flags=re.I).strip())
         t = s.get('term') or ''
         p['pax8'][t] = p['pax8'].get(t, 0) + int(s['qty'] or 0)
         p['pax8Total'] += int(s['qty'] or 0)
+    los_units: dict = {}
     for u in d.get('units') or []:
         m = (d.get('services') or {}).get(u['serviceID']) or {}
         if not m:
+            if u['serviceID'] in (d.get('looseServices') or {}):
+                los_units.setdefault(int(u['companyId']), []).append(u)
             continue
         k = klant(int(u['companyId']))
         p = product(k, f"p:{m['productId']}", m.get('productName') or '')
@@ -206,6 +215,25 @@ def _vergelijk(c: Ctx) -> list[dict]:
         a = p['at'].setdefault(t, {'qty': 0, 'serviceId': u['serviceID'], 'contractId': u['contractID'], 'contract': u.get('contract') or ''})
         a['qty'] += int(u['units'] or 0)
         p['atTotal'] += int(u['units'] or 0)
+    # Autotask-diensten met een andere naam dan het Pax8-product: per klant op naam koppelen (handmatige koppeling gaat voor)
+    hand = LN.handmatig()
+    for cid, lijst in los_units.items():
+        k = klant(cid)
+        namen = d.get('looseServices') or {}
+        doelen = [{'id': p['key'], 'key': LN.sleutel(p['name'])} for p in k['products'].values() if p['key'].startswith('p:')]
+        bronnen = [{'id': sid, 'key': LN.sleutel(namen[sid]), 'hand': 'n:' + LN.sleutel(namen[sid])} for sid in {u['serviceID'] for u in lijst}]
+        paar = LN.koppel(bronnen, doelen, {b: f'p:{v_}' for b, v_ in hand.items()})
+        for u in lijst:
+            naam = namen[u['serviceID']]
+            pk = paar.get(u['serviceID'])
+            p = k['products'][pk] if pk else product(k, f"at:{LN.sleutel(naam) or u['serviceID']}", re.sub(r'\s*\((maand-maand|maand-jaar|jaar-jaar)\)\s*$', '', naam))
+            if not pk:
+                p['hand'] = 'n:' + LN.sleutel(naam)
+            t = P._term_uit_naam(naam) or (next(iter(p['pax8'])) if len(p['pax8']) == 1 else '')
+            a = p['at'].setdefault(t, {'qty': 0, 'serviceId': u['serviceID'], 'contractId': u['contractID'], 'contract': u.get('contract') or '', 'service': naam})
+            a['qty'] += int(u['units'] or 0)
+            p['atTotal'] += int(u['units'] or 0)
+            p.setdefault('atNames', set()).add(naam)
     # Microsoft 365 per klant: ingekochte (betaalde) licenties, gekoppeld op de naam aan het Pax8-product
     al_tenant = {k['tenantId'] for k in klanten.values()} | {tid for cid, tid in tenant_bij.items() if cid in klanten}
     for tid, m in ms.items():   # Microsoft-klanten die (nog) niet in Pax8 of Autotask voorkomen: ook tonen (bedrijf via koppeling of unieke naam)
@@ -223,13 +251,17 @@ def _vergelijk(c: Ctx) -> list[dict]:
         k['msError'] = (m or {}).get('error') or ''
         if k['msState'] != 'ok':
             continue
-        kernen = {p['key']: _kern(p['name']) for p in k['products'].values()}
-        for s in m.get('skus') or []:
-            if not s.get('paid') or not (s.get('bought') or s.get('assigned')):
-                continue
-            kern = _kern(s['name'])
-            key = next((pk for pk, kk in kernen.items() if kk and kern and (kk == kern or kk <= kern or kern <= kk)), None) or f"ms:{s['sku']}"
+        skus = [s for s in m.get('skus') or [] if s.get('paid') and (s.get('bought') or s.get('assigned'))]
+        doelen = [{'id': p['key'], 'key': LN.sleutel(p['name'])} for p in k['products'].values()]
+        bronnen = [{'id': s['sku'], 'key': LN.ms_sleutel(s.get('part'), s['name']), 'hand': 'ms:' + str(s.get('part') or '').upper()} for s in skus]
+        paar = LN.koppel(bronnen, doelen, {b: f'p:{v_}' for b, v_ in LN.handmatig().items()})
+        for s in skus:
+            key = paar.get(s['sku']) or f"ms:{s['sku']}"
             p = product(k, key, s['name'])
+            if key.startswith('ms:'):
+                p['hand'] = 'ms:' + str(s.get('part') or '').upper()
+            else:
+                p.setdefault('msNames', set()).add(s['name'])
             o = p['ms'] or {}
             wie = [{'name': u.get('name') or u.get('upn') or '', 'upn': u.get('upn') or '', 'use': u.get('use'), 'days': u.get('days')}
                    for u in s.get('users') or [] if u.get('use') in ('uit', 'ongebruikt')]
@@ -256,8 +288,11 @@ def _vergelijk(c: Ctx) -> list[dict]:
                     verschil.append({'kind': 'pax8-at', 'text': f"{r['short']}: Pax8 {r['pax8']}, Autotask {r['at']}"})
             if p['ms'] is not None and p['key'].startswith('p:') and p['ms']['bought'] != p['pax8Total']:
                 verschil.append({'kind': 'pax8-ms', 'text': f"Microsoft {p['ms']['bought']} ingekocht, Pax8 {p['pax8Total']}"})
-            if p['ms'] is not None and not p['key'].startswith('p:'):
+            if p['ms'] is not None and p['key'].startswith('ms:'):
                 verschil.append({'kind': 'alleen-ms', 'text': f"Alleen in Microsoft ({p['ms']['bought']}): niet via Pax8 en niet in Autotask"})
+            if p['key'].startswith('at:'):
+                verschil.append({'kind': 'alleen-at', 'text': f"Alleen in Autotask ({p['atTotal']}): geen Pax8-product met deze naam gevonden"
+                                 + (f", wel in Microsoft ({p['ms']['bought']})" if p['ms'] else '')})
             if p['ms'] and p['ms']['assigned'] > p['ms']['bought']:
                 verschil.append({'kind': 'tekort', 'text': f"{p['ms']['assigned'] - p['ms']['bought']} meer toegewezen dan ingekocht"})
             if p['ms'] and p['ms']['free'] > 0:
@@ -284,7 +319,9 @@ def _vergelijk(c: Ctx) -> list[dict]:
             if ms_.get('warning'):
                 verschil.append({'kind': 'waarschuwing', 'text': 'Microsoft meldt een waarschuwing of blokkade op dit abonnement (betaling/verlenging)'})
             echt = [v for v in verschil if v['kind'] not in ('vrij', 'ongebruikt', 'verlenging', 'proef')]
+            namen = sorted(n for n in (p.get('msNames') or set()) | (p.get('atNames') or set()) if LN.sleutel(n) != LN.sleutel(p['name']))
             rijen.append({**{x: p[x] for x in ('key', 'name', 'pax8Total', 'atTotal', 'ms')}, 'terms': regels, 'issues': verschil, 'ok': not echt,
+                          'hand': p.get('hand'), 'otherNames': namen,
                           'pax8Product': p['key'][2:] if p['key'].startswith('p:') else None, 'cost': kost, 'sell': verkoop, 'waste': verspild,
                           'wasteCost': round(verspild * per_stuk, 2), 'renewDays': dagen if jaar else None, 'renew': verlengt, 'costYear': kost_jaar})
         rijen.sort(key=lambda r: (r['ok'], r['name'].lower()))
@@ -296,10 +333,12 @@ def _vergelijk(c: Ctx) -> list[dict]:
         voorstel = next((x['id'] for x in rec if x['id'] in op), None) or next((x['id'] for x in rec if x['default']), None) \
             or (rec[0]['id'] if len(rec) == 1 else None)
         uit.append({**{x: k[x] for x in ('id', 'name', 'tenantId', 'pax8Id')}, 'pax8Name': p8_namen.get(k['pax8Id'], ''),
+                    'pax8Products': [{'id': r['pax8Product'], 'name': r['name']} for r in rijen if r['pax8Product']],
                     'contracts': cons, 'contractProposal': voorstel, 'hasTm': any(x['kind'] == 'tm' for x in cons), 'msState': k.get('msState', 'geen'),
                     'msError': k.get('msError', ''), 'products': rijen, 'issues': sum(1 for r in rijen if not r['ok']),
                     'atDiff': sum(1 for r in rijen for t in r['terms'] if t['pax8'] != t['at']), 'pax8Diff': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'pax8-ms'),
                     'onlyMs': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'alleen-ms'),
+                    'onlyAt': sum(1 for r in rijen for i in r['issues'] if i['kind'] == 'alleen-at'),
                     'shortage': sum(max(0, (r['ms'] or {}).get('assigned', 0) - (r['ms'] or {}).get('bought', 0)) for r in rijen),
                     'waste': sum(r['waste'] for r in rijen), 'wasteCost': round(sum(r['wasteCost'] for r in rijen), 2),
                     'cost': round(sum(r['cost'] for r in rijen), 2), 'sell': round(sum(r['sell'] for r in rijen), 2),
@@ -331,7 +370,8 @@ def mg_lic_vergelijk(c: Ctx, b: dict) -> dict:
                        'ms': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products']),
                        'msPax8': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'] if p['pax8Product']),
                        'msAssigned': sum(k['msAssigned'] for k in klanten),
-                       'onlyMs': sum(1 for k in klanten if k['onlyMs']), 'onlyMsLicenses': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'] if not p['pax8Product']),
+                       'onlyMs': sum(1 for k in klanten if k['onlyMs']), 'onlyMsLicenses': sum((p['ms'] or {}).get('bought', 0) for k in klanten for p in k['products'] if p['key'].startswith('ms:')),
+                       'onlyAt': sum(1 for k in klanten if k['onlyAt']), 'onlyAtLicenses': sum(p['atTotal'] for k in klanten for p in k['products'] if p['key'].startswith('at:')),
                        'shortage': sum(k['shortage'] for k in klanten), 'shortageCustomers': sum(1 for k in klanten if k['shortage']),
                        'waste': sum(k['waste'] for k in klanten), 'wasteCost': round(sum(k['wasteCost'] for k in klanten), 2), 'wasteCustomers': sum(1 for k in klanten if k['waste']),
                        'needsContract': sum(1 for k in klanten if k['needsContract']), 'renewSoon': sum(1 for k in klanten if k['renewSoon'] is not None),
@@ -395,6 +435,21 @@ def _doelcontract(at, company: int, klant: str, keuze: dict | None, regels: list
     if len(rec) == 1 or (rec and rec[0].get('isDefaultContract')):
         return rec[0]['id']
     raise ApiFout('kies eerst waar de licenties in Autotask komen (uurtje factuurtje met losse licenties, of Full Service-contract aanmaken)')
+
+
+@api('mg.lic.naam')
+def mg_lic_naam(c: Ctx, b: dict) -> dict:
+    """Directie: een licentie uit Microsoft of Autotask met een andere naam vast koppelen aan een Pax8-product (voor alle klanten).
+    {source: 'ms:<SKU-code>' | 'n:<naamsleutel>', productId (leeg = koppeling weghalen)}"""
+    from . import h_licnaam as LN
+    _eis(c)
+    _zet_auth(c)
+    bron = str(b.get('source') or '')
+    if not re.match(r'^(ms|n):.+', bron):
+        raise ApiFout('Onbekende licentie.')
+    LN.handmatig_zet(bron, str(b.get('productId') or '') or None)
+    c.L(f"Licentienaam {bron[3:] if bron.startswith('ms:') else bron[2:]} {'gekoppeld aan Pax8-product' if b.get('productId') else 'losgekoppeld'}")
+    return {'ok': True}
 
 
 @api('mg.lic.corrigeer')

@@ -11,7 +11,7 @@ import { Msg, ask, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { openBedrijf } from './store.jsx';
 
-const SOORT = { 'pax8-at': ['Autotask ≠ Pax8', 'r'], 'pax8-ms': ['Pax8 ≠ Microsoft', 'o'], 'alleen-ms': ['Alleen in Microsoft', 'o'], tekort: ['Tekort', 'r'],
+const SOORT = { 'pax8-at': ['Autotask ≠ Pax8', 'r'], 'pax8-ms': ['Pax8 ≠ Microsoft', 'o'], 'alleen-ms': ['Alleen in Microsoft', 'o'], 'alleen-at': ['Alleen in Autotask', 'r'], tekort: ['Tekort', 'r'],
   vrij: ['Vrij', 'mu'], ongebruikt: ['Betaald, niet gebruikt', 'o'], verlenging: ['Verlenging', 'b'], proef: ['Proef', 'mu'], waarschuwing: ['Waarschuwing Microsoft', 'r'] };
 const n0 = (x) => (x == null ? '-' : x);
 const eur = (n) => (n == null ? '-' : `€ ${Number(n).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -26,6 +26,7 @@ const FILTERS = {
   ongebruikt: ['Betaald maar niet gebruikt', (k) => k.waste > 0],
   tekort: ['Tekort (meer in gebruik dan ingekocht)', (k) => k.shortage > 0],
   alleenms: ['Alleen in Microsoft (niet via Pax8)', (k) => k.onlyMs > 0],
+  alleenat: ['Alleen in Autotask (geen Pax8-product gevonden)', (k) => k.onlyAt > 0],
   contract: ['Contract kiezen in Autotask', (k) => k.needsContract],
   verlenging: ['Jaarlicentie verlengt binnen 45 dagen', (k) => k.renewSoon != null],
   msfout: ['Microsoft niet te lezen', (k) => k.msState === 'fout' || k.msState === 'geen'],
@@ -38,6 +39,24 @@ function Wie({ who }) {
     <div className="lv-wie">
       <button type="button" className="linkknop" onClick={() => setOpen(!open)}>{open ? 'Verbergen' : `Wie? (${who.length})`}</button>
       {open && <ul>{who.slice(0, 40).map((u, i) => <li key={i}><b>{u.name}</b> <small>{u.use === 'uit' ? 'account uitgeschakeld' : `${u.days ?? '>90'} dagen niet aangemeld`}{u.upn ? ` · ${u.upn}` : ''}</small></li>)}</ul>}
+    </div>);
+}
+
+// Licentie met een andere naam in Microsoft of Autotask vast koppelen aan een Pax8-product (geldt voor alle klanten)
+function NaamKoppel({ p, k, onKlaar }) {
+  const [kies, setKies] = useState('');
+  if (!p.hand || !k.pax8Products?.length) return null;
+  const koppel = async () => {
+    if (!kies) return;
+    if (await act('mg.lic.naam', { source: p.hand, productId: kies }, { msg: 'Koppelen...' })) { toast(`${p.name} gekoppeld; geldt voor alle klanten.`, 'g'); onKlaar(); }
+  };
+  return (
+    <div className="lv-naamkoppel" title="Heet deze licentie in Pax8 anders? Koppel hem dan vast aan het Pax8-product (voor alle klanten).">
+      <select value={kies} onChange={(e) => setKies(e.target.value)}>
+        <option value="">Zelfde als Pax8-product...</option>
+        {k.pax8Products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+      <Btn s onClick={koppel} disabled={!kies}>Koppelen</Btn>
     </div>);
 }
 
@@ -100,7 +119,9 @@ function Klant({ k, open, onOpen, onKlaar }) {
                 const d = doel[`${p.key}|${t.term}`] ?? '';
                 return (
                   <tr key={t.term} className={i === 0 ? 'eerste' : ''}>
-                    {i === 0 && <td rowSpan={rijen.length}><b>{p.name}</b>{!p.pax8Product && <div className="hint" style={{ margin: 0 }}>niet via Pax8</div>}
+                    {i === 0 && <td rowSpan={rijen.length}><b>{p.name}</b>{!p.pax8Product && <div className="hint" style={{ margin: 0 }}>{p.key.startsWith('at:') ? 'alleen in Autotask' : 'niet via Pax8'}</div>}
+                      {p.otherNames?.length ? <div className="hint" style={{ margin: 0 }} title="Zelfde licentie, andere naam in Microsoft of Autotask">ook: {p.otherNames.join(' · ')}</div> : null}
+                      <NaamKoppel p={p} k={k} onKlaar={onKlaar} />
                       {p.renew ? <div className="hint" style={{ margin: 0 }}>verlengt {dmj(p.renew)}</div> : null}</td>}
                     <td>{t.short}{t.contract ? <div className="hint" style={{ margin: 0 }}>{t.contract}</div> : null}</td>
                     <td className={`r${verschilAt ? ' rood' : ''}`}><b>{t.none ? '-' : t.pax8}</b>{i === 0 && rijen.length > 1 ? <div className="hint" style={{ margin: 0 }}>totaal {p.pax8Total}</div> : null}</td>
@@ -209,6 +230,7 @@ export default function LicentieVergelijk({ tabs }) {
           {tegel('ongebruikt', UserX, 'Betaald, niet gebruikt', n0(tot.waste), `${eur(tot.wasteCost)} p/m · ${n0(tot.wasteCustomers)} klanten`, tot.waste ? 'oranje' : '')}
           {tegel('tekort', ShieldAlert, 'Tekort in Microsoft', n0(tot.shortage), `meer toegewezen dan ingekocht · ${n0(tot.shortageCustomers)} klanten`, tot.shortage ? 'rood' : '')}
           {tegel('alleenms', CloudOff, 'Alleen in Microsoft', n0(tot.onlyMsLicenses), `niet via Pax8 · ${n0(tot.onlyMs)} klanten`, tot.onlyMs ? 'oranje' : '')}
+          {tegel('alleenat', FileWarning, 'Alleen in Autotask', n0(tot.onlyAtLicenses), `geen Pax8-product gevonden · ${n0(tot.onlyAt)} klanten`, tot.onlyAt ? 'rood' : '')}
           {tegel('contract', KeyRound, 'Contract kiezen', n0(tot.needsContract), 'klanten zonder Recurring Service-contract', tot.needsContract ? 'oranje' : '')}
           {tegel('verlenging', CalendarClock, 'Verlenging binnen 45 dagen', n0(tot.renewSoon), 'jaarlicenties: nu nog aanpassen', tot.renewSoon ? 'blauw' : '')}
           {tegel('taken', ClipboardCheck, 'Taken in Pax8', n0(d.tasks?.length), 'nog aan te passen in Pax8', d.tasks?.length ? 'oranje' : '')}
