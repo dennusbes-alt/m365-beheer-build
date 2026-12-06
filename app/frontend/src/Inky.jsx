@@ -7,7 +7,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, ExternalLi
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
-import { Hero, KpiRij, TegelKpi } from './Rijk.jsx';
+import { Hero, Kpi, KpiRij, Samenvatting, TeDoen } from './Rijk.jsx';
 import { Lijn, Staven, nl } from './Grafiek.jsx';
 
 const DREIG = { neutral: ['Veilig', 'g'], caution: ['Verdacht', 'o'], danger: ['Gevaarlijk', 'r'] };
@@ -53,7 +53,6 @@ function useSort(rijen, start, richting = -1) {
   return [sorted, Th];
 }
 
-const Tegel = TegelKpi;
 
 export default function Inky() {
   const [st, setSt] = useState(null);
@@ -62,6 +61,8 @@ export default function Inky() {
   const [per, setPer] = useState('30');
   const [eigen, setEigen] = useState(() => periodeVan('30'));
   const [tab, setTab] = useState('overzicht');
+  const [beginF, setBeginF] = useState(null);   // filter voor Observaties als je vanuit 'Wat moet er gebeuren' komt
+  const naar = (t, x = {}) => { if (x.teamId !== undefined) setKlant(x.teamId); setBeginF(x.filter || null); setTab(t); };
   const [gemeld, setGemeldLijst] = useState(null);   // open gemelde e-mails van alle klanten in de periode
   const [gemeldKlant, setGemeldKlant] = useState({});   // aantal zoals de lijst van die klant het toont
   const periode = useMemo(() => periodeVan(per, eigen), [per, eigen]);
@@ -96,9 +97,9 @@ export default function Inky() {
       <Tabs value={tab} onChange={setTab} tabs={[['overzicht', 'Overzicht', ShieldCheck], ['gemeld', `Gemelde e-mails${gemeldN != null ? ` (${gemeldN})` : ''}`, Flag],
         ['berichten', 'Observaties', Inbox], ['lijsten', 'Allow / block', ListChecks], ['dmarc', 'DMARC & DNS', Globe]]} />
       <div style={{ marginTop: 10 }}>
-        {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={setTab} gemeld={gemeld} />}
+        {tab === 'overzicht' && <Overzicht periode={periode} klant={klant} setKlant={setKlant} naar={naar} gemeld={gemeld} />}
         {tab === 'gemeld' && <Gemeld periode={periode} klant={klant} setAantal={(n) => (klant ? setGemeldKlant((o) => ({ ...o, [klant]: n })) : null)} naWijziging={laadGemeld} />}
-        {tab === 'berichten' && <Berichten periode={periode} klant={klant} teams={teams} />}
+        {tab === 'berichten' && <Berichten key={JSON.stringify(beginF)} periode={periode} klant={klant} teams={teams} begin={beginF} />}
         {tab === 'lijsten' && <Lijsten klant={klant} teams={teams} />}
         {tab === 'dmarc' && <DnsTab klant={klant} console={st.console} />}
       </div>
@@ -134,6 +135,39 @@ function Overzicht({ periode, klant, setKlant, naar, gemeld }) {
   const redenen = {};
   sel.forEach((t) => t.reasons.forEach((r) => { redenen[r.label] = (redenen[r.label] || 0) + r.count; }));
   const openN = klant ? open[klant] || 0 : Object.values(open).reduce((a, b) => a + b, 0);
+  const oudste = (lijst) => lijst.reduce((a, r) => (!a || r.created < a ? r.created : a), '');
+  const openPer = {};
+  (gemeld || []).filter((r) => r.status !== 'closed').forEach((r) => { (openPer[r.teamId] = openPer[r.teamId] || []).push(r); });
+  const gemD = rijen.reduce((x, t) => x + (t.danger || 0), 0); const gemT = rijen.reduce((x, t) => x + (t.total || 0), 0);
+  const gem = gemT ? gemD / gemT : 0;   // gemiddelde over alle klanten: een klant valt op bij 2x zoveel
+  const acties = [
+    ...Object.entries(openPer).filter(([tid]) => !klant || tid === klant).map(([tid, lijst]) => {
+      const hoog = lijst.filter((r) => r.severity === 'critical' || r.severity === 'high').length;
+      const phish = lijst.filter((r) => r.labels.includes('phish')).length;
+      return { key: `g${tid}`, level: hoog ? 'err' : 'warn', titel: `${lijst.length} gemelde e-mail${lijst.length === 1 ? '' : 's'} wacht${lijst.length === 1 ? '' : 'en'} op een oordeel`, waar: lijst[0].team,
+        tekst: `Gemeld met de INKY-knop in Outlook${phish ? `, ${phish} als phishing` : ''}${hoog ? `; ${hoog} met ernst hoog of kritiek` : ''}. Oudste melding: ${dtm(oudste(lijst))}.`,
+        actie: 'Open de meldingen en kies per bericht Phishing, Spam of Veilig. INKY leert daarvan en de melder krijgt terugkoppeling. Phishing doorgelaten? Blokkeer de afzender via "Blokkeren / toestaan".',
+        knoppen: [{ l: 'Beoordelen', icon: Flag, v: 'p', onClick: () => naar('gemeld', { teamId: tid }) }] };
+    }),
+    ...sel.filter((t) => t.error).map((t) => ({ key: `e${t.id}`, level: 'err', titel: 'Gegevens niet op te halen', waar: t.name, tekst: t.error,
+      actie: 'Controleer of de INKY-sleutel nog rechten heeft op dit team (Instellingen > E-mailbeveiliging) en probeer Vernieuwen.' })),
+    ...(d.busy ? [] : sel.filter((t) => !t.error && !t.total).map((t) => ({ key: `n${t.id}`, level: 'warn', titel: 'Geen mail gecontroleerd', waar: t.name,
+      tekst: `INKY heeft in deze periode geen enkel inkomend bericht gezien${t.domains.length ? ` voor ${t.domains.join(', ')}` : ''}.`,
+      actie: 'Controleer of de mail nog via INKY loopt (MX-record of connector in Exchange Online). Zonder INKY wordt de inkomende mail van deze klant niet gefilterd. Is de klant weg, haal het team dan weg in INKY.',
+      knoppen: [{ l: 'DMARC & DNS', icon: Globe, onClick: () => naar('dmarc', { teamId: t.id }) }] }))),
+    ...sel.filter((t) => t.total && t.danger >= 10 && (t.danger / t.total >= 2 * gem || t.danger / t.total >= 0.05)).map((t) => ({ key: `d${t.id}`,
+      level: t.danger / t.total >= 0.05 || t.danger / t.total >= 4 * gem ? 'err' : 'warn',
+      titel: `Opvallend veel gevaarlijke mail: ${nl(t.danger)} berichten (${pc(t.danger, t.total)})`, waar: t.name,
+      tekst: `Gemiddeld bij alle klanten is ${pc(gemD, gemT)} gevaarlijk.${t.top ? ` Meest voorkomende reden hier: ${t.top}.` : ''}`,
+      actie: 'Bekijk de gevaarlijke berichten: is er iets in de inbox terechtgekomen? Blokkeer terugkerende afzenders of domeinen en waarschuw de klant als de organisatie gericht wordt aangevallen.',
+      knoppen: [{ l: 'Gevaarlijke berichten', icon: ShieldAlert, v: 'p', onClick: () => naar('berichten', { teamId: t.id, filter: { threat_level: 'danger' } }) }] })),
+  ].sort((a, b) => ({ err: 0, warn: 1, info: 2 }[a.level] - { err: 0, warn: 1, info: 2 }[b.level]));
+  const meeste = [...sel].sort((a, b) => b.danger - a.danger)[0];
+  const regels = [
+    tot ? `${klant ? sel[0]?.name : `${rijen.length} klanten`}: ${nl(tot)} inkomende berichten gecontroleerd. ${pc(som('neutral'), tot)} was veilig, ${pc(som('caution'), tot)} verdacht (vooral spam) en ${pc(som('danger'), tot)} gevaarlijk (${nl(som('danger'))} berichten, bijv. phishing).` : (d.busy ? null : 'Nog geen gecontroleerde berichten in deze periode.'),
+    !klant && meeste?.danger ? `De meeste gevaarlijke mail kwam binnen bij ${meeste.name} (${nl(meeste.danger)}).${Object.keys(redenen).length ? ` Meest voorkomende reden overal: ${Object.entries(redenen).sort((a, b) => b[1] - a[1])[0][0]}.` : ''}` : null,
+    gemeld == null ? null : openN ? `${openN} door medewerkers gemelde e-mail${openN === 1 ? '' : 's'} wacht${openN === 1 ? '' : 'en'} op een oordeel.` : 'Er wachten geen gemelde e-mails op een oordeel.',
+  ];
   const export_ = () => csv(`inky-overzicht-${periode.since}-${periode.until}.csv`, [['Klant', 'Berichten', 'Veilig', 'Verdacht', 'Gevaarlijk', '% gevaarlijk', 'Gemeld open', 'Meest voorkomende reden'],
     ...sorted.map((t) => [t.name, t.total, t.neutral, t.caution, t.danger, t.total ? Math.round(t.pct * 1000) / 10 : '', t.open, t.top])]);
   return (
@@ -142,12 +176,14 @@ function Overzicht({ periode, klant, setKlant, naar, gemeld }) {
       <div className="hint" style={{ margin: 0 }}>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · statistiek over volledige dagen {d.since?.split('-').reverse().join('-')} t/m {d.until?.split('-').reverse().join('-')} (INKY: max. 90 dagen, tot 6 maanden terug)
         <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)} style={{ marginLeft: 8 }}>Vernieuwen</Btn></div>
       <KpiRij>
-        <Tegel icon={Inbox} label="Gecontroleerde berichten" n={nl(tot)} sub={klant ? sel[0]?.name : `${rijen.length} klanten`} />
-        <Tegel icon={CheckCircle2} label="Veilig" n={nl(som('neutral'))} kleur="gr" sub={pc(som('neutral'), tot)} />
-        <Tegel icon={AlertTriangle} label="Verdacht" n={nl(som('caution'))} kleur="or" sub={`${pc(som('caution'), tot)} · spam, let op`} onClick={() => naar('berichten')} />
-        <Tegel icon={ShieldAlert} label="Gevaarlijk" n={nl(som('danger'))} kleur={som('danger') ? 'rd' : 'gr'} sub={`${pc(som('danger'), tot)} · phishing e.d.`} onClick={() => naar('berichten')} />
-        <Tegel icon={Flag} label="Gemelde e-mails open" n={gemeld == null ? '...' : openN} kleur={openN ? 'or' : 'gr'} sub="door medewerkers gemeld" onClick={() => naar('gemeld')} />
+        <Kpi icon={Flag} n={gemeld == null ? '...' : openN} l="Gemeld: wacht op oordeel" s="door medewerkers gemeld" k={openN ? 'o' : 'g'} onClick={() => naar('gemeld')} />
+        <Kpi icon={ShieldAlert} n={nl(som('danger'))} l="Gevaarlijk" s={`${pc(som('danger'), tot)} · phishing e.d.`} k={som('danger') ? 'r' : 'g'} onClick={() => naar('berichten', { filter: { threat_level: 'danger' } })} />
+        <Kpi icon={AlertTriangle} n={nl(som('caution'))} l="Verdacht" s={`${pc(som('caution'), tot)} · spam, let op`} k="o" onClick={() => naar('berichten', { filter: { threat_level: 'caution' } })} />
+        <Kpi icon={CheckCircle2} n={nl(som('neutral'))} l="Veilig" s={pc(som('neutral'), tot)} k="g" />
+        <Kpi icon={Inbox} n={nl(tot)} l="Gecontroleerde berichten" s={klant ? sel[0]?.name : `${rijen.length} klanten`} k="b" />
       </KpiRij>
+      <Samenvatting icon={ShieldCheck} regels={regels} k={acties.some((a) => a.level === 'err') ? 'r' : acties.length ? 'o' : 'g'} />
+      <TeDoen items={acties} leeg={gemeld == null ? 'Gemelde e-mails worden nog opgehaald...' : 'Niets te doen: geen open meldingen en niets bijzonders bij de klanten.'} />
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)', gap: 14, marginTop: 14 }}>
         <Card title="Verdacht en gevaarlijk per dag" icon={ShieldAlert}>
           {lab.length ? <Lijn labels={lab.map((x) => `${x.slice(8, 10)}-${x.slice(5, 7)}`)} reeksen={[{ naam: 'Verdacht', kleur: 'or', waarden: lab.map((x) => dagen[x][1]) },
@@ -311,8 +347,8 @@ function GemeldDetail({ r, canAct, onRecord, onKlaar }) {
 }
 
 // ---------------------------------------------------------------- observaties (berichten zoeken)
-function Berichten({ periode, klant, teams }) {
-  const [f, setF] = useState({ threat_level: '', delivery_target: '', sender: '', recipient: '', from_domain: '', reported: '' });
+function Berichten({ periode, klant, teams, begin = null }) {
+  const [f, setF] = useState({ threat_level: '', delivery_target: '', sender: '', recipient: '', from_domain: '', reported: '', ...(begin || {}) });
   const [zoek, setZoek] = useState(f);
   const [d, setD] = useState(null);
   const [meer, setMeer] = useState(false);

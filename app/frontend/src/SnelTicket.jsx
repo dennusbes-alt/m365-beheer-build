@@ -9,7 +9,8 @@ import { openTicket } from './store.jsx';
 import { ContactSnel } from './Contact.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
-export const nieuwTicketSnel = () => openModal((close) => <SnelTicket close={close} />, { wide: true });
+// vooraf (optioneel): {klant, titel, tekst, soort} om het venster ingevuld te openen (bijv. vanuit E-mailbeveiliging). Een klik-event telt niet.
+export const nieuwTicketSnel = (vooraf) => openModal((close) => <SnelTicket close={close} vooraf={vooraf && typeof vooraf.titel === 'string' ? vooraf : null} />, { wide: true });
 
 export default function SnelTicketKnop() {
   useEffect(() => {
@@ -25,7 +26,7 @@ export default function SnelTicketKnop() {
   return <button type="button" className="topbtn snel-tk" onClick={nieuwTicketSnel} title="Nieuw ticket (Alt+N)"><Plus size={15} /> Ticket</button>;
 }
 
-function SnelTicket({ close }) {
+function SnelTicket({ close, vooraf = null }) {
   const [klanten, setKlanten] = useState([]);
   const [bedrijf, setBedrijf] = useState(null);
   const [q, setQ] = useState('');
@@ -33,13 +34,23 @@ function SnelTicket({ close }) {
   const [contacten, setContacten] = useState(null);
   const [contact, setContact] = useState('');   // '' = nog niet gekozen, 'geen' = geen contactpersoon, anders id
   const [nieuw, setNieuw] = useState(false);
-  const [titel, setTitel] = useState('');
-  const [tekst, setTekst] = useState('');
-  const [soort, setSoort] = useState('incident');
+  const [titel, setTitel] = useState(vooraf?.titel || '');
+  const [tekst, setTekst] = useState(vooraf?.tekst || '');
+  const [soort, setSoort] = useState(vooraf?.soort || 'incident');
   const [bezig, setBezig] = useState(false);
   const gestart = useRef(Date.now() / 1000);
   const tm = useRef(null);
-  useEffect(() => { api('sd.opties', {}, { quiet: true }).then((r) => setKlanten(r.companies || [])).catch(() => {}); }, []);
+  useEffect(() => {
+    api('sd.opties', {}, { quiet: true }).then((r) => {
+      setKlanten(r.companies || []);
+      if (!vooraf?.klant) return;   // klant vooraf: exacte naam direct kiezen, anders alvast zoeken
+      const v = vooraf.klant.toLowerCase();
+      const alle = r.companies || [];
+      const k = alle.find((x) => x.name.toLowerCase() === v);
+      const deels = alle.filter((x) => x.name.toLowerCase().includes(v) || v.includes(x.name.toLowerCase()));
+      if (k || deels.length === 1) kies(k || deels[0]); else zoek(vooraf.klant);
+    }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const zoek = (x) => {
     setQ(x); clearTimeout(tm.current);
     if (x.trim().length < 2) { setGevonden(null); return; }

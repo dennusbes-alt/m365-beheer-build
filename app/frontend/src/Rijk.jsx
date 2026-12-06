@@ -1,6 +1,8 @@
 // v2.104.2: gedeelde bouwstenen voor rijkere overzichten in de Justdata-huisstijl (Bedrijven, Microsoft 365 klantkeuze, Documentatie):
 // een kopband in navy met kerncijfers, klikbare tegels als filter en een plakkende bulkbalk.
-import { cx } from './ui.jsx';
+import { useState } from 'react';
+import { CheckCircle2, ListTodo } from 'lucide-react';
+import { Btn, cx } from './ui.jsx';
 
 export function Hero({ icon: I, titel, sub, acties, children }) {
   return (
@@ -59,4 +61,49 @@ export function KpiRij({ children }) {
 // v2.113: tegels die direct onder de kopband van een Microsoft 365-scherm (h2 + p.sub) aansluiten, in dezelfde navy band
 export function KopTegels({ children }) {
   return <div className="rk-kpis kop-tegels">{children}</div>;
+}
+
+// v2.116.17: 'Wat speelt er' (korte zinnen in gewone taal) en 'Wat moet er gebeuren' (acties met prioriteit, uitleg en knoppen).
+// items: [{key, level: 'err'|'warn'|'info', titel, waar, tekst, actie, knoppen: [{l, icon, onClick, v}]}]
+export function Samenvatting({ icon: I, titel = 'Wat speelt er', regels, k = 'b' }) {
+  const r = (regels || []).filter(Boolean);
+  if (!r.length) return null;
+  return (
+    <div className={cx('wsp', `k-${k}`)}>
+      {I && <span className="wsp-ic"><I size={18} /></span>}
+      <div><b className="wsp-t">{titel}</b>{r.map((x, i) => <p key={i}>{x}</p>)}</div>
+    </div>);
+}
+
+const NIVEAU = { err: 'Actie nodig', warn: 'Aandacht', info: 'Ter info' };
+export function TeDoen({ titel = 'Wat moet er gebeuren', items, leeg = 'Niets te doen: alles is in orde.', max = 8, rechts }) {
+  const [alles, setAlles] = useState(false);
+  const [toon, setToon] = useState('');
+  const n = (l) => items.filter((x) => x.level === l).length;
+  const lijst = items.filter((x) => !toon || x.level === toon);
+  const zicht = alles ? lijst : lijst.slice(0, max);
+  return (
+    <div className="tdn">
+      <div className="tdn-kop">
+        <span className={cx('tdn-ic', n('err') ? 'k-r' : n('warn') ? 'k-o' : 'k-g')}>{n('err') || n('warn') ? <ListTodo size={18} /> : <CheckCircle2 size={18} />}</span>
+        <h3>{titel}</h3>
+        <div className="tdn-filter">
+          {['err', 'warn', 'info'].filter((l) => n(l)).map((l) => (
+            <button key={l} type="button" className={cx('tdn-pil', `l-${l}`, toon === l && 'on')} onClick={() => setToon(toon === l ? '' : l)}>{n(l)} {NIVEAU[l].toLowerCase()}</button>))}
+        </div>
+        {rechts}
+      </div>
+      {!items.length && <div className="tdn-leeg"><CheckCircle2 size={16} /> {leeg}</div>}
+      {zicht.map((x) => (
+        <div key={x.key} className={cx('tdn-rij', `l-${x.level}`)}>
+          <span className="tdn-stip" title={NIVEAU[x.level]} />
+          <div className="tdn-m">
+            <div className="tdn-t"><b>{x.titel}</b>{x.waar && <span className="tdn-waar">{x.waar}</span>}</div>
+            {x.tekst && <div className="tdn-tekst">{x.tekst}</div>}
+            {x.actie && <div className="tdn-actie"><b>Te doen:</b> {x.actie}</div>}
+          </div>
+          {x.knoppen?.length > 0 && <div className="tdn-knop">{x.knoppen.filter(Boolean).map((b) => <Btn key={b.l} s v={b.v || ''} icon={b.icon} onClick={b.onClick} title={b.title}>{b.l}</Btn>)}</div>}
+        </div>))}
+      {lijst.length > max && <button type="button" className="linkknop tdn-meer" onClick={() => setAlles(!alles)}>{alles ? 'Minder tonen' : `Alle ${lijst.length} tonen`}</button>}
+    </div>);
 }

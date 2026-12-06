@@ -1,18 +1,20 @@
 // E-mailbeveiliging (DMARC via EasyDMARC): alle klanten en domeinen in één overzicht, problemen in gewone taal,
 // falende afzenders per domein en een PDF-rapportage per klant.
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, XCircle, Building2, ChevronDown, ChevronRight, FileText, KeyRound, MailCheck, RefreshCw, Settings, ShieldCheck, Users } from 'lucide-react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, XCircle, Building2, ChevronDown, ChevronRight, Copy, FileText, Info, KeyRound, MailCheck, RefreshCw, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, ask, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { zetTab } from './store.jsx';
+import { naarM365 } from './koppelingen.js';
+import { nieuwTicketSnel } from './SnelTicket.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
-import { Hero, TegelKpi } from './Rijk.jsx';
+import { Hero, Kpi, Samenvatting, TeDoen } from './Rijk.jsx';
 
 const Inky = lazy(() => import('./Inky.jsx'));
 
 const ST = { ok: ['In orde', 'g'], warn: ['Aandacht', 'o'], err: ['Actie nodig', 'r'] };
 const REC = { valid: ['In orde', 'g'], warning: ['Waarschuwing', 'o'], 'no-record': ['Ontbreekt', 'r'], unknown: ['Onbekend', 'mu'] };
 const POL = { reject: 'g', quarantine: 'g', none: 'o', missing: 'r' };
-const Tegel = TegelKpi;
 const nl = (n) => (n || 0).toLocaleString('nl-NL');
 const pc = (v) => `${String(v).replace('.', ',')}%`;
 // Geslaagd/gefaald als één gesplitste balk met percentages en aantallen.
@@ -54,6 +56,17 @@ export default function EmailBeveiliging() {
     </div>);
 }
 
+// Korte titel per soort probleem (h_dmarc._domein: code) en de volgorde in 'Wat moet er gebeuren'
+const TITEL = { dmarc: 'Geen DMARC-record', spf: 'Geen SPF-record', falen: 'Mail faalt DMARC', beleid: 'DMARC aanscherpen', dkim: 'DKIM aanzetten', dkimwarn: 'DKIM controleren', spfwarn: 'SPF-record verbeteren',
+  rua: 'Geen DMARC-rapporten', verif: 'Domein verifiëren in EasyDMARC' };
+const VOLG = ['dmarc', 'spf', 'falen', 'beleid', 'dkim', 'dkimwarn', 'spfwarn', 'rua', 'verif'];
+const LVL = { err: 0, warn: 1, info: 2 };
+const kopieer = (t) => navigator.clipboard.writeText(t).then(() => toast('Gekopieerd.', 'g')).catch(() => toast('Kopiëren lukte niet.', 'e'));
+const afzenders = (o, x, dagen) => openModal(() => (
+  <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Users size={18} />Wie faalt er? {x.domain}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>{o.name} · laatste {dagen} dagen · {nl(x.failed)} van {nl(x.volume)} berichten haalden DMARC niet</div>
+    <Domein x={x} dagen={dagen} direct /></>), { wide: true });
+
 function Dmarc() {
   const [d, setD] = useState(null);
   const [dagen, setDagen] = useState(30);
@@ -71,8 +84,22 @@ function Dmarc() {
     } catch (e) { toast(e.message, 'e'); setD((o) => o || { configured: false }); }
   };
   useEffect(() => { laad(false); return () => clearTimeout(timer.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const orgs = useMemo(() => (d && d.orgs ? d.orgs.filter((o) => (filter === 'err' ? o.status === 'err' : filter === 'warn' ? o.status !== 'ok' : filter === 'ok' ? o.status === 'ok' : true))
+  const orgs = useMemo(() => (d && d.orgs ? d.orgs.filter((o) => (filter === 'err' ? o.status === 'err' : filter === 'warn' ? o.status === 'warn' : filter === 'ok' ? o.status === 'ok' : true))
     .filter((o) => !q || `${o.name} ${o.domains.map((x) => x.domain).join(' ')}`.toLowerCase().includes(q.toLowerCase())) : []), [d, filter, q]);
+  // Alle acties over alle klanten en domeinen, belangrijkste eerst
+  const acties = useMemo(() => (d?.orgs || []).flatMap((o) => o.domains.flatMap((x) => x.problems.filter((p) => p.code && p.code !== 'basis').map((p) => ({
+    key: `${o.id}|${x.domain}|${p.code}`, level: p.level, code: p.code, org: o.name,
+    titel: p.code === 'falen' && x.failPct != null ? `${pc(x.failPct)} van de mail faalt DMARC` : TITEL[p.code] || p.text,
+    waar: `${o.name} · ${x.domain}`, tekst: p.text, actie: p.action,
+    knoppen: [
+      p.code === 'falen' && { l: 'Wie faalt er?', icon: Users, v: 'p', onClick: () => afzenders(o, x, d.days) },
+      (p.code === 'dkim' || p.code === 'dkimwarn') && { l: 'DKIM in Microsoft 365', icon: KeyRound, title: 'Opent Bedreigingsbeheer > DKIM bij deze klant', onClick: () => { zetTab('bedreiging', 'dkim'); naarM365({ company: o.name, email: `postmaster@${x.domain}`, view: 'bedreiging' }); } },
+      (p.code === 'dmarc' || p.code === 'spf' || p.code === 'beleid') && { l: 'Kopiëren', icon: Copy, onClick: () => kopieer(p.action) },
+      { l: 'Ticket', icon: Ticket, title: 'Nieuw ticket voor deze klant, ingevuld', onClick: () => nieuwTicketSnel({ klant: o.name, soort: 'service',
+        titel: `E-mailbeveiliging: ${(p.code === 'falen' ? 'falende mail' : TITEL[p.code] || 'DMARC').toLowerCase()} ${x.domain}`.slice(0, 250),
+        tekst: `${p.text}\n\nTe doen: ${p.action}\n\nBron: EasyDMARC (laatste ${d.days} dagen).` }) },
+    ] }))))
+    .sort((a, b) => LVL[a.level] - LVL[b.level] || VOLG.indexOf(a.code) - VOLG.indexOf(b.code) || a.org.localeCompare(b.org, 'nl')), [d]);
 
   if (!d) return <Loading text="E-mailbeveiliging openen..." />;
   if (!d.configured || instellen) {
@@ -80,67 +107,76 @@ function Dmarc() {
     return <div><Koppeling ingesteld={d.configured} onKlaar={() => { setInstellen(false); laad(true); }} onTerug={d.configured ? () => setInstellen(false) : null} /></div>;
   }
   const alle = d.orgs || [];
-  const doms = alle.flatMap((o) => o.domains);
+  const doms = alle.flatMap((o) => o.domains.map((x) => ({ ...x, org: o.name })));
   const tel = (k) => alle.filter((o) => o.status === k).length;
   const totVol = alle.reduce((a, o) => a + (o.volume || 0), 0);
   const totOk = alle.reduce((a, o) => a + (o.passed || 0), 0);
   const totFout = alle.reduce((a, o) => a + (o.failed || 0), 0);
   const gemComp = totOk + totFout ? Math.round(totOk / (totOk + totFout) * 1000) / 10 : null;
   const gemFout = gemComp == null ? null : Math.round((100 - gemComp) * 10) / 10;
+  const telCode = (c) => acties.filter((a) => a.code === c).length;
+  const klaarVoorAanscherpen = doms.filter((x) => x.problems.some((p) => p.code === 'beleid' && /^Klaar/.test(p.action || ''))).length;
+  const ergste = [...doms].filter((x) => x.failed).sort((a, b) => b.failed - a.failed)[0];
+  const regels = [
+    `${alle.length} klanten met ${doms.length} domeinen in EasyDMARC: ${tel('err') ? `${tel('err')} met actie nodig, ` : ''}${tel('warn') ? `${tel('warn')} met aandachtspunten, ` : ''}${tel('ok')} helemaal in orde.`,
+    totVol ? `In de laatste ${d.days} dagen is er ${nl(totVol)} keer gemaild uit naam van deze domeinen; ${pc(gemComp)} haalde de DMARC-controle, ${nl(totFout)} berichten niet.${ergste ? ` De meeste falende mail komt van ${ergste.domain} (${ergste.org}, ${nl(ergste.failed)} berichten).` : ''}` : null,
+    [telCode('dmarc') && `${telCode('dmarc')} domein(en) zonder DMARC`, telCode('spf') && `${telCode('spf')} zonder SPF`, telCode('beleid') && `${telCode('beleid')} nog op alleen monitoren${klaarVoorAanscherpen ? ` (${klaarVoorAanscherpen} klaar om aan te scherpen)` : ''}`,
+      telCode('dkim') && `${telCode('dkim')} zonder DKIM`].filter(Boolean).join(', ').replace(/^(.)/, (m) => m.toUpperCase()).replace(/(.+)$/, '$1.') || null,
+  ];
   const rapport = async (o) => { await act('dm.rapport', { orgId: o.id }, { msg: `Rapport voor ${o.name} opstellen...` }); };
   const export_ = () => csv(`dmarc-overzicht-${new Date().toISOString().slice(0, 10)}.csv`, [
-    ['Klant', 'Domein', 'Status', 'Beleid', 'Geslaagd %', 'Gefaald %', 'Geslaagd (berichten)', 'Gefaald (berichten)', 'Berichten', 'SPF', 'DKIM', 'DMARC', 'SPF geslaagd %', 'DKIM geslaagd %', 'Problemen'],
+    ['Klant', 'Domein', 'Status', 'Beleid', 'Geslaagd %', 'Gefaald %', 'Geslaagd (berichten)', 'Gefaald (berichten)', 'Berichten', 'SPF', 'DKIM', 'DMARC', 'SPF geslaagd %', 'DKIM geslaagd %', 'Problemen', 'Te doen'],
     ...alle.flatMap((o) => o.domains.map((x) => [o.name, x.domain, ST[x.status][0], x.policyText, x.compliance ?? '', x.failPct ?? '', x.passed || 0, x.failed || 0, x.volume, x.spf, x.dkim, x.dmarc, x.spfPass ?? '', x.dkimPass ?? '',
-      x.problems.map((p) => p.text).join(' | ')]))]);
+      x.problems.map((p) => p.text).join(' | '), x.problems.map((p) => p.action).filter(Boolean).join(' | ')]))]);
+  const kiesFilter = (k) => setFilter(filter === k ? 'alle' : k);
 
   return (
     <div>
-      <Hero icon={MailCheck} titel="E-mailbeveiliging (DMARC)" sub={<>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · bron: EasyDMARC · laatste {d.days} dagen</>}
+      <Hero icon={MailCheck} titel="EasyDMARC: uitgaande mail" sub={<>{d.busy ? `Bezig met ophalen... ${d.done} van ${d.total || '?'} klanten` : `Bijgewerkt om ${d.at}`} · mag er namens het domein gemaild worden, en wordt misbruik tegengehouden? · laatste {d.days} dagen</>}
         acties={<><select value={dagen} onChange={(e) => { setDagen(+e.target.value); laad(true, +e.target.value); }} style={{ width: 'auto' }}>
             {[7, 30, 90].map((n) => <option key={n} value={n}>Laatste {n} dagen</option>)}</select>
-          <Btn onClick={export_}>CSV</Btn>
-          <Btn icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
-        <Tegel icon={Building2} label="Klanten" n={alle.length} sub={`${doms.length} domeinen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
-        <Tegel icon={XCircle} label="Actie nodig" n={tel('err')} kleur={tel('err') ? 'rd' : 'gr'} sub="geen DMARC/SPF of veel falende mail" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />
-        <Tegel icon={AlertTriangle} label="Aandacht" n={tel('warn')} kleur={tel('warn') ? 'or' : 'gr'} sub="bijv. DMARC nog op monitoren" on={filter === 'warn'} onClick={() => setFilter(filter === 'warn' ? 'alle' : 'warn')} />
-        <Tegel icon={CheckCircle2} label="In orde" n={tel('ok')} kleur="gr" on={filter === 'ok'} onClick={() => setFilter(filter === 'ok' ? 'alle' : 'ok')} />
-        <Tegel icon={ShieldCheck} label="Geslaagd (alle mail)" n={gemComp == null ? '-' : pc(gemComp)} kleur="gr" sub={`${nl(totOk)} van ${nl(totVol)} berichten`} />
-        <Tegel icon={MailCheck} label="Gefaald (alle mail)" n={gemFout == null ? '-' : pc(gemFout)} kleur={gemFout == null ? null : gemFout <= 5 ? 'gr' : gemFout <= 20 ? 'or' : 'rd'} sub={`${nl(totFout)} berichten haalden DMARC niet`} />
+          <Btn s onClick={export_}>CSV</Btn>
+          <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
+        <Kpi icon={XCircle} n={tel('err')} l="Klanten: actie nodig" s="geen DMARC/SPF of veel falende mail" k={tel('err') ? 'r' : 'g'} on={filter === 'err'} onClick={() => kiesFilter('err')} />
+        <Kpi icon={AlertTriangle} n={tel('warn')} l="Klanten: aandacht" s="bijv. DMARC nog op monitoren" k={tel('warn') ? 'o' : 'g'} on={filter === 'warn'} onClick={() => kiesFilter('warn')} />
+        <Kpi icon={CheckCircle2} n={tel('ok')} l="Klanten in orde" s={`${alle.length} klanten · ${doms.length} domeinen`} k="g" on={filter === 'ok'} onClick={() => kiesFilter('ok')} />
+        <Kpi icon={ShieldCheck} n={gemComp == null ? '-' : pc(gemComp)} l="Geslaagd (alle mail)" s={`${nl(totOk)} van ${nl(totVol)} berichten`} k="g" />
+        <Kpi icon={MailCheck} n={gemFout == null ? '-' : pc(gemFout)} l="Gefaald (alle mail)" s={`${nl(totFout)} berichten haalden DMARC niet`} k={gemFout == null ? 'c' : gemFout <= 5 ? 'g' : gemFout <= 20 ? 'o' : 'r'} />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
+      {d.busy && !alle.length ? <Loading text="Klanten en domeinen ophalen bij EasyDMARC..." /> : <>
+        <Samenvatting icon={Info} regels={regels} k={tel('err') ? 'r' : tel('warn') ? 'o' : 'g'} />
+        <TeDoen items={acties} leeg="Niets te doen: alle domeinen zijn goed ingesteld." />
+      </>}
 
-      <Card title={`Klanten (${orgs.length})`} icon={MailCheck} right={<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of domein..." />}>
-        {d.busy && !alle.length && <Loading text="Klanten en domeinen ophalen bij EasyDMARC..." />}
-        <table className="vastkop">
-          <thead><tr><th>Klant</th><th>Status</th><th>Domeinen</th><th>Geslaagd / gefaald (DMARC)</th><th className="r">Berichten</th><th /></tr></thead>
-          <tbody>{orgs.map((o) => {
-            const isOpen = open[o.id];
-            return (
-              <Fragment key={o.id}>
-                <tr>
-                  <td className="tegelklik" onClick={() => setOpen((x) => ({ ...x, [o.id]: !x[o.id] }))}>{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} <b>{o.name}</b>
-                    {o.error && <><br /><small style={{ color: 'var(--rd)' }}>{o.error}</small></>}</td>
-                  <td><Chip k={ST[o.status][1]}>{ST[o.status][0]}</Chip></td>
-                  <td><small>{o.counts.ok > 0 && <Chip k="g">{o.counts.ok} in orde</Chip>}{o.counts.warn > 0 && <Chip k="o">{o.counts.warn} aandacht</Chip>}{o.counts.err > 0 && <Chip k="r">{o.counts.err} actie</Chip>}</small></td>
-                  <td><Verdeling passed={o.passed} failed={o.failed} pct={o.compliance} /></td>
-                  <td className="r"><small>{(o.volume || 0).toLocaleString('nl-NL')}</small></td>
-                  <td><Btn s icon={FileText} onClick={() => rapport(o)}>Rapport (PDF)</Btn></td>
-                </tr>
-                {isOpen && (
-                  <tr><td colSpan={6} style={{ background: 'var(--bg)' }}>
-                    {o.domains.map((x) => <Domein key={x.domain} x={x} dagen={d.days} />)}
-                    {!o.domains.length && <div className="hint">Geen domeinen bij deze klant in EasyDMARC.</div>}
-                  </td></tr>)}
-              </Fragment>);
-          })}</tbody>
-        </table>
-        <div className="hint"><b>Geslaagd</b> = mail die de DMARC-controle haalt (SPF of DKIM klopt en hoort bij het afzenderdomein). <b>Gefaald</b> = mail uit naam van het domein die de controle niet haalt: een eigen dienst die niet goed is ingesteld, of iemand die het domein misbruikt (spoofing). Klik een klant open en kies "Wie faalt er?" om te zien welke afzender het is. Bron: DMARC-rapporten van ontvangende mailservers via EasyDMARC.</div>
+      <Card title={`Per klant (${orgs.length}${filter !== 'alle' ? ` · ${{ err: 'actie nodig', warn: 'aandacht', ok: 'in orde' }[filter]}` : ''})`} icon={Building2}
+        right={<div className="btns" style={{ margin: 0, alignItems: 'center' }}>{filter !== 'alle' && <Btn s onClick={() => setFilter('alle')}>Alle klanten</Btn>}<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of domein..." /></div>}>
+        {orgs.map((o) => {
+          const isOpen = open[o.id];
+          return (
+            <div key={o.id} className={`dm-klant s-${o.status}`}>
+              <div className="dm-klant-kop" onClick={() => setOpen((x) => ({ ...x, [o.id]: !x[o.id] }))}>
+                <div className="dm-klant-naam">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} <b>{o.name}</b>
+                  <small>{o.domains.length} domein{o.domains.length === 1 ? '' : 'en'}{o.counts.err ? ` · ${o.counts.err} actie nodig` : ''}{o.counts.warn ? ` · ${o.counts.warn} aandacht` : ''}</small>
+                  {o.error && <small style={{ color: 'var(--rd)' }}>{o.error}</small>}</div>
+                <Verdeling passed={o.passed} failed={o.failed} pct={o.compliance} />
+                <div className="btns" style={{ margin: 0, justifyContent: 'flex-end' }} onClick={(e) => e.stopPropagation()}>
+                  <Chip k={ST[o.status][1]}>{ST[o.status][0]}</Chip>
+                  <Btn s icon={FileText} onClick={() => rapport(o)}>Rapport (PDF)</Btn></div>
+              </div>
+              {isOpen && <div className="dm-klant-body">
+                {o.domains.map((x) => <Domein key={x.domain} x={x} dagen={d.days} />)}
+                {!o.domains.length && <div className="hint">Geen domeinen bij deze klant in EasyDMARC.</div>}</div>}
+            </div>);
+        })}
+        {!orgs.length && <div className="hint" style={{ padding: 8 }}>Geen klanten gevonden.</div>}
+        <div className="hint"><b>Geslaagd</b> = mail die de DMARC-controle haalt (SPF of DKIM klopt en hoort bij het afzenderdomein). <b>Gefaald</b> = mail uit naam van het domein die de controle niet haalt: een eigen dienst die niet goed is ingesteld, of iemand die het domein misbruikt (spoofing). Klik een klant open voor de domeinen; "Wie faalt er?" laat zien welke afzender het is.</div>
       </Card>
     </div>
   );
 }
 
-function Domein({ x, dagen }) {
+function Domein({ x, dagen, direct = false }) {
   const [afz, setAfz] = useState(null);
   const [laden, setLaden] = useState(false);
   const toon = async () => {
@@ -148,8 +184,12 @@ function Domein({ x, dagen }) {
     try { setAfz(await api('dm.afzenders', { domain: x.domain, days: dagen }, { quiet: true })); } catch (e) { setAfz({ error: e.message, senders: [] }); }
     setLaden(false);
   };
+  useEffect(() => { if (direct) toon(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (direct) {
+    return afz ? <Afzenders afz={afz} /> : <Loading text="Afzenders ophalen bij EasyDMARC..." />;
+  }
   return (
-    <div className="card" style={{ margin: '8px 0', boxShadow: 'none' }}>
+    <div className="card" style={{ margin: '10px 0 0', boxShadow: 'none' }}>
       <div className="headrow">
         <div className="m"><h3 style={{ margin: 0 }}>{x.domain} <Chip k={ST[x.status][1]}>{ST[x.status][0]}</Chip>{x.type === 'parked' && <Chip k="mu">geparkeerd</Chip>}</h3>
           <div className="btns" style={{ marginTop: 6 }}>
@@ -167,23 +207,27 @@ function Domein({ x, dagen }) {
       </div>
       {x.problems.map((p, i) => (
         <div key={i} style={{ display: 'flex', gap: 6, fontSize: 13, marginTop: 6, color: p.level === 'err' ? 'var(--rd)' : p.level === 'warn' ? 'var(--or)' : 'var(--mu)' }}>
-          <AlertTriangle size={14} style={{ flex: 'none', marginTop: 2 }} /><span>{p.text}</span></div>))}
-      {!x.problems.length && <div className="hint" style={{ marginBottom: 0 }}>Alles in orde.</div>}
-      {afz && (
-        <div style={{ marginTop: 10 }}>
-          {afz.error && <Msg kind="warn">{afz.error}</Msg>}
-          {!afz.error && !afz.senders.length && <Msg kind="ok">Geen falende afzenders gevonden in deze periode.</Msg>}
-          {afz.senders.length > 0 && (
-            <table>
-              <thead><tr><th>Afzender (dienst/server)</th><th className="r">Berichten</th><th>Waarom faalt het</th><th>Details</th></tr></thead>
-              <tbody>{afz.senders.map((s) => (
-                <tr key={s.name}><td><b>{s.name}</b></td><td className="r">{s.count.toLocaleString('nl-NL')}</td><td><small>{s.reason}</small></td>
-                  <td><small className="hint">{[...s.ips, ...s.countries].join(', ')}{s.from.length ? ` · ${s.from.join(', ')}` : ''}</small></td></tr>))}</tbody>
-            </table>)}
-          {afz.senders.length > 0 && <div className="hint">{afz.senders[0].advice}</div>}
-        </div>)}
+          <AlertTriangle size={14} style={{ flex: 'none', marginTop: 2 }} /><span>{p.text}{p.action && <><br /><span style={{ color: 'var(--navy)' }}><b>Te doen:</b> {p.action}</span></>}</span></div>))}
+      {!x.problems.length && <div className="hint" style={{ marginBottom: 0 }}><CheckCircle2 size={13} style={{ verticalAlign: -2, color: 'var(--gr)' }} /> Alles in orde: DMARC houdt misbruik tegen en SPF/DKIM kloppen.</div>}
+      {afz && <Afzenders afz={afz} />}
     </div>
   );
+}
+
+function Afzenders({ afz }) {
+  return (
+    <div style={{ marginTop: 10 }}>
+      {afz.error && <Msg kind="warn">{afz.error}</Msg>}
+      {!afz.error && !afz.senders.length && <Msg kind="ok">Geen falende afzenders gevonden in deze periode.</Msg>}
+      {afz.senders.length > 0 && (
+        <table>
+          <thead><tr><th>Afzender (dienst/server)</th><th className="r">Berichten</th><th>Waarom faalt het</th><th>Details</th></tr></thead>
+          <tbody>{afz.senders.map((s) => (
+            <tr key={s.name}><td><b>{s.name}</b></td><td className="r">{s.count.toLocaleString('nl-NL')}</td><td><small>{s.reason}</small></td>
+              <td><small className="hint">{[...s.ips, ...s.countries].join(', ')}{s.from.length ? ` · ${s.from.join(', ')}` : ''}</small></td></tr>))}</tbody>
+        </table>)}
+      {afz.senders.length > 0 && <div className="hint">{afz.senders[0].advice}</div>}
+    </div>);
 }
 
 // Instellingen > E-mailbeveiliging

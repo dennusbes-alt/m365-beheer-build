@@ -281,41 +281,53 @@ def _domein(d: dict) -> dict:
         overall = round(geslaagd * 100 / (geslaagd + (gefaald or 0)), 1)
     spf, dkim, dmarc = (str(d.get(k) or 'no-record').lower() for k in ('spf', 'dkim', 'dmarc'))
     soort = str(d.get('type') or 'sending').lower()
-    problemen: list[tuple[str, str]] = []   # (ernst, tekst)
+    dom = d.get('domain', '')
+    problemen: list[tuple] = []   # (ernst, tekst, code, wat te doen)
     if dmarc == 'no-record' or policy == 'missing':
-        problemen.append(('err', 'Geen DMARC-record: iedereen kan mail versturen uit naam van dit domein zonder dat ontvangers dat tegenhouden.'))
+        problemen.append(('err', 'Geen DMARC-record: iedereen kan mail versturen uit naam van dit domein zonder dat ontvangers dat tegenhouden.', 'dmarc',
+                          f'Zet in de DNS een TXT-record _dmarc.{dom} met v=DMARC1; p=none en als rua het rapportadres van EasyDMARC (staat bij het domein in EasyDMARC). '
+                          'Begin met monitoren; staat er na 2-4 weken geen falende eigen mail meer, zet het dan op p=quarantine.'))
     elif policy == 'none':
-        problemen.append(('warn', 'DMARC staat op alleen monitoren (p=none): nepmail uit naam van dit domein wordt nog niet tegengehouden.'))
+        klaar = soort == 'parked' or (volume and overall is not None and overall >= 98)
+        problemen.append(('warn', 'DMARC staat op alleen monitoren (p=none): nepmail uit naam van dit domein wordt nog niet tegengehouden.', 'beleid',
+                          'Klaar om aan te scherpen: zet het DMARC-record op p=quarantine (en na een paar weken zonder problemen op p=reject).' if klaar else
+                          'Los eerst de falende afzenders op (Wie faalt er?) en zet het DMARC-record daarna op p=quarantine.'))
     if spf == 'unknown':
         pass
     elif spf == 'no-record':
-        problemen.append(('err', 'Geen SPF-record: ontvangers weten niet welke servers mogen mailen namens dit domein.'))
+        problemen.append(('err', 'Geen SPF-record: ontvangers weten niet welke servers mogen mailen namens dit domein.', 'spf',
+                          'v=spf1 -all (domein mailt niet)' if soort == 'parked' else
+                          f'Zet in de DNS een TXT-record op {dom}: v=spf1 include:spf.protection.outlook.com -all, aangevuld met de andere diensten die namens het domein mailen.'))
     elif spf == 'warning':
-        problemen.append(('warn', 'Het SPF-record heeft een waarschuwing (bijv. te veel DNS-lookups of een zwakke instelling).'))
+        problemen.append(('warn', 'Het SPF-record heeft een waarschuwing (bijv. te veel DNS-lookups of een zwakke instelling).', 'spfwarn',
+                          'Bekijk het SPF-record in EasyDMARC: meer dan 10 DNS-lookups of ~all/?all/+all aan het eind? Haal overbodige includes weg en eindig op -all of ~all.'))
     if soort != 'parked':
         if dkim == 'unknown':
             pass
         elif dkim == 'no-record':
-            problemen.append(('warn', 'Geen DKIM gevonden: uitgaande mail wordt niet digitaal ondertekend.'))
+            problemen.append(('warn', 'Geen DKIM gevonden: uitgaande mail wordt niet digitaal ondertekend.', 'dkim',
+                              'Zet DKIM aan voor dit domein in Microsoft 365 (Bedreigingsbeheer > DKIM in deze app) en zet de twee CNAME-records (selector1/selector2) in de DNS.'))
         elif dkim == 'warning':
-            problemen.append(('warn', 'DKIM heeft een waarschuwing.'))
+            problemen.append(('warn', 'DKIM heeft een waarschuwing.', 'dkimwarn', 'Controleer de DKIM-records in EasyDMARC en in Microsoft 365 (Bedreigingsbeheer > DKIM).'))
         if volume and overall is not None and overall < 90:
             problemen.append(('err' if overall < 75 else 'warn',
-                              f'Slechts {str(overall).replace(".", ",")}% van de mail voldoet aan DMARC: er mailt een dienst namens dit domein die niet goed is ingesteld (zie afzenders).'))
+                              f'Slechts {str(overall).replace(".", ",")}% van de mail voldoet aan DMARC: er mailt een dienst namens dit domein die niet goed is ingesteld (zie afzenders).', 'falen',
+                              'Kijk bij "Wie faalt er?" welke dienst het is. Eigen dienst (nieuwsbrief, boekhouding, scanner): zet hem in SPF en/of DKIM. Onbekend of buitenland: misbruik, wordt tegengehouden zodra DMARC op quarantine staat.'))
         if d.get('_basis'):
-            problemen.append(('info', 'Alleen basisgegevens: de statistiek (volume, SPF/DKIM) kon niet bij EasyDMARC worden opgehaald.'))
+            problemen.append(('info', 'Alleen basisgegevens: de statistiek (volume, SPF/DKIM) kon niet bij EasyDMARC worden opgehaald.', 'basis', ''))
         elif not volume and dmarc != 'no-record':
-            problemen.append(('info', 'Geen DMARC-rapporten ontvangen in deze periode (er wordt weinig of niet gemaild, of de rapportage-instelling klopt niet).'))
+            problemen.append(('info', 'Geen DMARC-rapporten ontvangen in deze periode (er wordt weinig of niet gemaild, of de rapportage-instelling klopt niet).', 'rua',
+                              'Controleer of rua= in het DMARC-record naar het rapportadres van EasyDMARC wijst. Klopt dat, dan mailt het domein gewoon (bijna) niet.'))
     if not d.get('domain_verified', True):
-        problemen.append(('info', 'Domein is in EasyDMARC nog niet geverifieerd.'))
-    status = 'err' if any(e == 'err' for e, _ in problemen) else 'warn' if any(e == 'warn' for e, _ in problemen) else 'ok'
+        problemen.append(('info', 'Domein is in EasyDMARC nog niet geverifieerd.', 'verif', 'Rond de verificatie van het domein af in EasyDMARC.'))
+    status = 'err' if any(p[0] == 'err' for p in problemen) else 'warn' if any(p[0] == 'warn' for p in problemen) else 'ok'
     groep = d.get('domain_group')
     groep = (groep.get('name') if isinstance(groep, dict) else groep if isinstance(groep, str) else '') or ''
     return {'domain': d.get('domain', ''), 'group': groep, 'policy': policy, 'policyText': POLICY_NL.get(policy, policy), 'spf': spf, 'dkim': dkim, 'dmarc': dmarc,
             'bimi': str(d.get('bimi') or ''), 'volume': volume, 'compliance': overall, 'spfPass': _pct(d.get('spf_pass_rate')),
             'dkimPass': _pct(d.get('dkim_pass_rate')), 'type': soort, 'status': status,
             'passed': geslaagd or 0, 'failed': gefaald or 0, 'failPct': round(100 - overall, 1) if overall is not None and volume else None,
-            'problems': [{'level': e, 'text': t} for e, t in problemen]}
+            'problems': [{'level': e, 'text': t, 'code': c, 'action': a} for e, t, c, a in problemen]}
 
 
 def _periode(dagen: int, iso: bool = True) -> tuple[str, str]:
