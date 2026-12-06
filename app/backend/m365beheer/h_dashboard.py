@@ -39,7 +39,7 @@ def _tickets(at, ik):
     from .h_autotask import mijn_filter
     lijst = T(at, mijn_filter(ik))
     return [{k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'status', 'priority', 'overdue', 'waiting', 'due', 'created', 'age',
-                                    'isNew', 'longRunning', 'license', 'kind', 'type', 'url', 'dueAt', 'lastActivity', 'createdAt', 'hours', 'contact')} for t in lijst]
+                                    'isNew', 'longRunning', 'license', 'orders', 'offers','kind', 'type', 'url', 'dueAt', 'lastActivity', 'createdAt', 'hours', 'contact')} for t in lijst]
 
 
 def _vandaag(c, at, ik):

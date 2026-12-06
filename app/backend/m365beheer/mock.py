@@ -3296,7 +3296,9 @@ def _sd_detail(c, b):
     alle = {t['id']: t for q in (29682833, 29682834) for t in _sdq(q)}
     t = alle.get(tid) or alle[101]
     return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Sanne Voorbeeld', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
-                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5},
+                       'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5,
+                       'orders': __import__('m365beheer.h_voorraad', fromlist=['x']).voor_tickets().get(tid),
+                       'offers': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_tickets().get(tid)},
             'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True,
             'statuses': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 9, 'label': 'Escalated'}, {'value': 5, 'label': 'Complete'}],
             'priorities': [{'value': 2, 'label': 'Medium'}], 'queues': [{'value': 29682833, 'label': 'Servicedesk (L1)'}, {'value': 29682834, 'label': 'Escalatie (L2)'}],

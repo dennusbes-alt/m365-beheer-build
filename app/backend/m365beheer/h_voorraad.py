@@ -126,6 +126,46 @@ def _vorm_order(o: dict) -> dict:
                                   'quoteNumber', 'opportunityId', 'source', 'price', 'offerId', 'quoteLine')}
 
 
+STAP_LABEL = {'bevestigd': 'bevestigd door de leverancier', 'verzonden': 'verzonden, onderweg', 'afhaalpunt': 'ligt klaar bij het afhaalpunt',
+              'bezorgd': 'bezorgd, nog binnen melden'}
+
+
+def order_status(o: dict) -> tuple[str, str]:
+    """(label, kleur) van een bestelling in gewone taal, voor het ticket (v2.121.4)."""
+    s = o.get('status')
+    if s == 'open':
+        return 'Nog te bestellen (sales)', 'o'
+    if s == 'besteld':
+        return 'Besteld, ' + STAP_LABEL.get(o.get('stage') or '', 'onderweg'), 'b'
+    if s == 'binnen':
+        waar = 'het ticket' if o.get('ticketId') else 'het project' if o.get('projectId') else ''
+        return 'Binnen' + (f', op {waar} gezet' if waar and o.get('charged') else ', op voorraad' if not waar else ''), 'g'
+    return str(s or ''), 'mu'
+
+
+def voor_tickets() -> dict:
+    """{ticketId: {open, ordered, received, label}}: bestellingen per ticket voor chips in ticketlijsten en het ticketvenster (v2.121.4)."""
+    uit: dict = {}
+    for o in _stand()['orders']:
+        try:
+            tid = int(o.get('ticketId'))
+        except (TypeError, ValueError):
+            continue
+        d = uit.setdefault(tid, {'open': 0, 'ordered': 0, 'received': 0, 'delivered': 0})
+        k = {'open': 'open', 'besteld': 'ordered', 'binnen': 'received'}.get(o.get('status'))
+        if k:
+            d[k] += 1
+        if o.get('status') == 'besteld' and o.get('stage') == 'bezorgd':
+            d['delivered'] += 1
+    for d in uit.values():
+        delen = [f"{d['open']} te bestellen" if d['open'] else '',
+                 f"{d['delivered']} bezorgd, binnen melden" if d['delivered'] else '',
+                 f"{d['ordered'] - d['delivered']} besteld, onderweg" if d['ordered'] - d['delivered'] else '']
+        d['label'] = ' · '.join(x for x in delen if x) or 'bestelling binnen'
+        d['busy'] = bool(d['open'] or d['ordered'])
+    return uit
+
+
 @api('vr.overzicht')
 def vr_overzicht(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A

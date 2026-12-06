@@ -10,6 +10,7 @@ import { naast, openTicket } from './store.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { nl } from './Grafiek.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
+import { LopendChips } from './Lopend.jsx';
 
 const hoog = (p) => /crit|high|hoog|urgent|p1|p2/i.test(p || '');
 const duur = (h) => (h == null ? '-' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 24 ? `${nl(h, h < 10 && h % 1 ? 1 : 0)} uur` : `${nl(h / 24, h < 240 ? 1 : 0)} d`);
@@ -308,7 +309,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
                 <td><button type="button" className="qd-klap" onClick={() => setOpen((o) => (uit ? o.filter((x) => x !== t.id) : [...o, t.id]))} title={uit ? 'Omschrijving verbergen' : 'Omschrijving tonen'}>{uit ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button></td>
                 <td><small>{t.number}</small></td>
                 <td className="qd-onderwerp"><button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => { close(null); openTicket(t.id); }}>{hoog(t.priority) && <AlertTriangle size={12} style={{ color: 'var(--rd)' }} />} {t.title}</button>
-                  {t.monitoring && <Chip k="pu">monitoring</Chip>}{t.longRunning && <Chip k="mu">langlopend</Chip>}{t.escalated && <Chip k="o">geëscaleerd</Chip>}
+                  {t.monitoring && <Chip k="pu">monitoring</Chip>}{t.longRunning && <Chip k="mu">langlopend</Chip>}<LopendChips t={t} />{t.escalated && <Chip k="o">geëscaleerd</Chip>}
                   {t.kind === 'problem' && <Chip k="pu"><Puzzle size={10} /> problem{t.incidentsOpen != null ? ` · ${t.incidentsOpen}` : ''}</Chip>}{t.problemId && <Chip k="pu" title="Hoort bij een problem">bij problem</Chip>}
                   {!uit && t.description && <div className="qd-kort">{t.description.replace(/\s+/g, ' ').slice(0, 140)}</div>}</td>
                 <td><small>{t.company}</small></td>

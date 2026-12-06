@@ -136,6 +136,13 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     lijsten = heeft_lijst([t['id'] for t in r])
     from .h_licenties import voor_tickets
     lic = voor_tickets()
+    from .h_voorraad import voor_tickets as _bestel
+    from .h_offerteaanvraag import voor_tickets as _offer
+    try:
+        bestel, offer = _bestel(), _offer()
+    except Exception as e:  # noqa: BLE001  (gedeelde lijst onbereikbaar: lijst toch tonen)
+        log.info('Bestellingen/offertes per ticket: %s', str(e)[:160])
+        bestel, offer = {}, {}
     from .h_wachten import statussen as _wachtstatussen
     wacht = {str(w['value']): k for k, w in _wachtstatussen(at).items() if w}   # wachten op leverancier/derde/collega: niet 'te laat'
     uit = []
@@ -164,6 +171,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
                     'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']),
+                    'orders': bestel.get(t['id']), 'offers': offer.get(t['id']),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID'),
                     'contact': f"{(contacten.get(t.get('contactID')) or {}).get('firstName') or ''} {(contacten.get(t.get('contactID')) or {}).get('lastName') or ''}".strip(),
                     'contactEmail': (contacten.get(t.get('contactID')) or {}).get('emailAddress') or ''})

@@ -48,6 +48,8 @@ def detail(c: Ctx, b: dict) -> dict:
     from .h_servicedesk import _link, soort_van
     from .h_ticketlog import stand
     from .h_licenties import voor_tickets
+    from .h_voorraad import voor_tickets as _bestel
+    from .h_offerteaanvraag import voor_tickets as _offer
     from .rechten import is_directie
     _zet_auth(c)
     at = A._at()
@@ -113,13 +115,22 @@ def detail(c: Ctx, b: dict) -> dict:
                        'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                        'created': _fmt(t.get('createDate')), 'due': _fmt(t.get('dueDateTime')), 'resolution': t.get('resolution') or '',
                        'waiting': wacht.get(str(t.get('status')), ''), 'longRunning': str(tid) in langlopend(), 'checklist': tid in heeft_lijst([tid]),
-                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
+                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'orders': _veilig(_bestel).get(tid), 'offers': _veilig(_offer).get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
                        **_probleem(at, t)},
             'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie,
             'statuses': [{'value': p['value'], 'label': p['label']} for p in pl.get('status', []) if p.get('isActive', True)],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', []) if p.get('isActive', True)],
             'queues': [{'value': p['value'], 'label': p['label']} for p in pl.get('queueID', []) if p.get('isActive', True)],
             'resources': _medewerkers(at)}
+
+
+def _veilig(fn) -> dict:
+    """Bestellingen/offertes per ticket uit de gedeelde lijsten; onbereikbaar = leeg, het ticket opent toch."""
+    try:
+        return fn() or {}
+    except Exception as e:  # noqa: BLE001
+        log.info('Lopende zaken per ticket: %s', str(e)[:160])
+        return {}
 
 
 def _probleem(at, t: dict) -> dict:

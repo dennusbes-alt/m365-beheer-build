@@ -20,6 +20,7 @@ import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten 
 import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
+import { LopendChips } from './Lopend.jsx';
 import { StatusChip } from './TicketStatus.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
 import Licenties, { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
@@ -398,7 +399,8 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
             {t.kind === 'problem' && <Chip k="pu" title="Problem: oorzaak achter meerdere incidenten"><Puzzle size={11} /> problem</Chip>}
             {t.problemId && <button type="button" className="chip pu" style={{ cursor: 'pointer', border: 0 }} onClick={() => openTicket(t.problemId)} title="Hoort bij een problem: openen"><Puzzle size={11} /> bij problem</button>}
             {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
-            {tr && (tr.eersteLijn ? <Chip k="g" title={tr.reden}>eerste lijn kan dit · ±{tr.minuten} min</Chip> : <Chip k="mu" title={tr.reden}>tweede lijn</Chip>)}
+            <LopendChips t={t} />
+            {tr &&(tr.eersteLijn ? <Chip k="g" title={tr.reden}>eerste lijn kan dit · ±{tr.minuten} min</Chip> : <Chip k="mu" title={tr.reden}>tweede lijn</Chip>)}
           </div>
           {tr?.reden && <div className="hint" style={{ margin: '3px 0 0' }}>{tr.reden}</div>}
         </div>
@@ -827,6 +829,7 @@ function MijnTickets({ itglue, ai }) {
                           {t.checklist && <span title="Afvinklijst"><ListChecks size={12} /></span>}
                           {(t.kind === 'problem' || t.problemId) && <span title="Problem"><Puzzle size={12} /></span>}
                           {t.license && <span title="Licentieaanvraag"><KeyRound size={12} /></span>}
+                          <LopendChips t={t} mini />
                           {t.waiting && <span className="mt-mini">wacht: {t.waiting}</span>}
                           {t.longRunning && <span className="mt-mini">langlopend</span>}
                         </span>

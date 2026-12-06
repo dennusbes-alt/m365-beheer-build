@@ -12,6 +12,7 @@ import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { contactInfo } from './Contact.jsx';
 import { WachtChip, WachtKnop } from './Wachten.jsx';
+import { LopendChips } from './Lopend.jsx';
 import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
@@ -158,6 +159,7 @@ export function Queue({ level, rol, me, onAfronden }) {
                 {t.status && !t.isNew && !t.escalated && !t.waiting && <Chip>{t.status}</Chip>}<WachtChip t={t} />
                 {t.overdue && <Chip k="r">over de deadline</Chip>}
                 {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
+                <LopendChips t={t} />
                 {t.unassigned ? <Chip k="o">niemand</Chip> : <button type="button" className="sdq-beh" title="Alleen de tickets van deze behandelaar tonen" onClick={(e) => { e.stopPropagation(); setTf({ ...tf, beh: behKey(t) }); }}><UserCheck size={12} /> {t.assigned}</button>}
                 {t.contact && <span title={t.contactEmail || ''}><ContactIcoon size={12} /> {t.contact}</span>}
                 {t.type && <span className="sdq-soort">{t.type}</span>}

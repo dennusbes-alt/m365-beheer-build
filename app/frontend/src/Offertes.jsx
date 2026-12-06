@@ -9,6 +9,7 @@ import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
 import { OfferteRegels, eur } from './OfferteRegels.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
+import { Levering } from './Pakbonnen.jsx';
 
 export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['ter_goedkeuring', 'Interne goedkeuring'],
   ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
@@ -73,10 +74,15 @@ export function AfnameKaart({ t, project, onActie }) {
   const bron = project ? { projectId: project.id, projectName: project.name, companyId: project.companyId, company: project.company, taskId: project.taskId, taskTitle: project.taskTitle } : t;
   const aanvragen = async () => { if (await offerteAanvragen(bron)) { laad(); if (onActie) onActie(); } };
   const leeg = d && !d.offers.length && !d.orders.length && !d.licenses.length;
+  const lopend = d ? d.orders.filter((x) => x.status !== 'binnen').length + d.licenses.filter((x) => x.status !== 'afgerond').length
+    + d.offers.filter((o) => !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status)).length : 0;
   return (
-    <Card title="Klant wil iets afnemen" icon={PackagePlus} right={<Btn s v="p" icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn>}>
+    <Card title={leeg || !d ? 'Klant wil iets afnemen' : `Loopt buiten dit ${project ? 'project' : 'ticket'}: bestellingen, offertes en licenties`} icon={PackagePlus}
+      className={lopend ? 'oa-lopend' : ''}
+      right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}<Btn s v="p" icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
+      {lopend > 0 ? <div className="hint" style={{ marginTop: 0 }}>Dit loopt nog buiten {project ? 'het project' : 'het ticket'} om; hieronder de stand en wie aan zet is.</div> :
       <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, de directie keurt goed en na akkoord
-        van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>
+        van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>}
       {!d ? <Loading text="Ophalen..." /> : leeg ? <div className="hint">Nog niets aangevraagd of besteld voor {project ? 'dit project' : 'dit ticket'}.</div> : (
         <div className="oa-afname">
           {d.offers.map((o) => (
@@ -85,8 +91,15 @@ export function AfnameKaart({ t, project, onActie }) {
               <Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip></button>))}
           {d.orders.map((x) => (
             <div key={x.id} className="oa-regel"><PackagePlus size={15} /><span className="oa-wat"><b>{x.what}</b>{x.quote ? ` · offerte ${x.quote}` : ''}
-              <small>{x.next || (x.status === 'binnen' ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : '')}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}</small></span>
-              <Chip k={x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : ''}>{x.statusLabel}</Chip></div>))}
+              <small>{[x.at && `aangevraagd ${x.at}${x.by ? ` door ${x.by}` : ''}`,
+                x.orderedAt && `besteld ${x.orderedAt}${x.orderedBy ? ` door ${x.orderedBy}` : ''}${x.supplier ? ` bij ${x.supplier}` : ''}`,
+                x.po && `inkooporder ${x.po}`, x.supplierRef && `kenmerk ${x.supplierRef}`,
+                x.status === 'besteld' && x.expected && `verwacht ${x.expected}`,
+                x.receivedAt && `binnen ${x.receivedAt}${x.receivedBy ? ` (${x.receivedBy})` : ''}`].filter(Boolean).join(' · ')}</small>
+              {x.status === 'besteld' && x.delivery && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}><Levering d={x.delivery} /></span>}
+              {x.note && <small>Opmerking: {x.note}</small>}
+              <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}</small></span>
+              <Chip k={x.color || (x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : '')}>{x.statusLabel}</Chip></div>))}
           {d.licenses.map((x) => (
             <div key={x.id} className="oa-regel">{/telefonie/i.test(x.what) ? <Phone size={15} /> : <KeyRound size={15} />}<span className="oa-wat"><b>{x.what}</b>{x.offer ? ` · offerte ${x.offer}` : ''}
               <small>{x.status === 'afgerond' ? 'Op het contract en bij de abonnementswijzigingen voor Exact' : 'De directie bestelt en zet het op het contract'}</small></span>

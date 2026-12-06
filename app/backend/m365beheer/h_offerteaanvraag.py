@@ -885,13 +885,22 @@ def oa_afname(c: Ctx, b: dict) -> dict:
         return (tid and str(x.get('ticketId') or '') == tid) or (pid and str(x.get('projectId') or '') == pid)
     offertes = [_vorm(c, x, mail) for x in _stand() if hoort(x)]
     orders = []
+    from .h_voorraad import order_status
+    dt = lambda v: (lambda s: f'{s[8:10]}-{s[5:7]}-{s[:4]}{" " + s[11:16] if len(s) > 11 else ""}' if len(s) >= 10 else s)(str(v or '').replace('T', ' '))  # noqa: E731
     for x in vr_stand()['orders']:
         if hoort(x):
             wat = (str(x.get('brand') or '') + ' ' + str(x.get('name') or '')).strip()
-            orders.append({'id': x['id'], 'what': f"{x.get('qty') or 1}x {wat}", 'status': x.get('status'), 'statusLabel': VR_STATUS.get(x.get('status'), x.get('status')),
-                           'by': x.get('by'), 'at': str(x.get('at') or '')[:16].replace('T', ' '), 'quote': x.get('quoteNumber') or '',
+            lab, kl = order_status(x)
+            lev = x.get('delivery') or {}
+            orders.append({'id': x['id'], 'what': f"{x.get('qty') or 1}x {wat}", 'status': x.get('status'), 'statusLabel': lab, 'color': kl,
+                           'by': x.get('by'), 'at': dt(x.get('at')), 'quote': x.get('quoteNumber') or '',
                            'price': x.get('price'), 'charged': bool(x.get('charged')) or x.get('status') == 'binnen',
+                           'orderedBy': x.get('orderedBy') or '', 'orderedAt': dt(x.get('orderedAt')), 'supplier': x.get('supplier') or '',
+                           'po': x.get('poNumber') or '', 'supplierRef': x.get('supplierRef') or x.get('kenmerk') or '',
+                           'expected': dt(x.get('expected') or lev.get('date')), 'delivery': lev or None, 'receivedBy': x.get('receivedBy') or '', 'receivedAt': dt(x.get('receivedAt')),
+                           'note': x.get('note') or '', 'contactId': x.get('contactId'),
                            'next': 'Sales: bestellen' if x.get('status') == 'open' else 'Melden als binnen (Voorraad)' if x.get('status') == 'besteld' else ''})
+    orders.sort(key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2)))
     lic = []
     if tid:
         for x in lic_stand():

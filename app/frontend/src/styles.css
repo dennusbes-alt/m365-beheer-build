@@ -3661,6 +3661,7 @@ button.vr-tt-c:hover { color: #1b7ea9; }
 .oa-historie small { color: var(--mu); margin-right: 6px }
 .oa-historie .bericht { background: #f3fbff; border-radius: 7px; padding: 4px 8px }
 .oa-afname { display: flex; flex-direction: column; gap: 5px; margin-top: 6px }
+.card.oa-lopend { border-left: 4px solid #f0a020 }
 .oa-regel { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; font: inherit; color: inherit; background: #fff; border: 1px solid #e3ebf1; border-radius: 9px; padding: 6px 10px }
 button.oa-regel { cursor: pointer }
 button.oa-regel:hover { border-color: #9fd3ea }

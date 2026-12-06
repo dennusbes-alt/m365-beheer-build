@@ -21,6 +21,7 @@ import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from '.
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { AfnameKaart, offerteAanvragen } from './Offertes.jsx';
+import { LopendChips } from './Lopend.jsx';
 import { serviceCall } from './Planning.jsx';
 import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
 import { ProblemChip, ProblemKaart, problemMaken, samenvoegen } from './Problem.jsx';
@@ -97,7 +98,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
             {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
             {t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}{t.type && <Chip k="mu">{t.type}</Chip>}
-            {t.longRunning && <Chip k="mu">langlopend</Chip>}<LicChip l={t.license} />
+            {t.longRunning && <Chip k="mu">langlopend</Chip>}<LicChip l={t.license} /><LopendChips t={t} />
             <Chip k="mu">{t.hours} uur geboekt</Chip><ProblemChip t={t} />
           </div>
         </div>
