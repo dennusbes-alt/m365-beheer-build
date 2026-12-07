@@ -3773,3 +3773,201 @@ tr.sa-standrij > td { padding-top: 0 }
 .px-delta.plus { background: var(--grl); color: var(--gr); }
 .px-delta.min { background: var(--rdl); color: var(--rd); }
 .px-delta.nul { background: color-mix(in srgb, var(--mu, #6b7280) 12%, transparent); color: var(--mu, #6b7280); }
+
+/* Pax8 bestellen: wat de klant al afneemt */
+.px-top { margin: 4px 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--acl); }
+.px-top-kop { font-weight: 700; color: var(--navy, #003f6b); margin-bottom: 8px; }
+.px-top-lijst { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.px-top-kaart { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid var(--line, #d8e2ea); border-radius: 10px; background: var(--card, #fff); cursor: pointer; font: inherit; color: inherit; }
+.px-top-kaart:hover { border-color: var(--ac, #1b7ea9); box-shadow: 0 1px 4px rgba(0, 0, 0, .08); }
+.px-top-nr { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--ac, #1b7ea9); color: #fff; font-weight: 700; font-size: 12px; }
+.px-top-tekst { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.px-top-tekst b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-top-aantal { flex: none; font-weight: 700; font-size: 18px; color: var(--ac, #1b7ea9); }
+.px-termen { display: flex; flex-wrap: wrap; gap: 4px; }
+.px-termen.r { justify-content: flex-end; margin-top: 3px; }
+.px-term { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: var(--bg2, #eef3f7); color: var(--muted, #55606e); white-space: nowrap; }
+.px-term.aan { background: #dff3e6; color: #1d6b3a; margin-left: 6px; }
+
+/* ===== v2.122.1 Pax8 in de nieuwe stijl ===== */
+.px8 .px-pills { margin: 0 0 14px }
+.px-logo { flex: none; width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: #fff; font-weight: 900; font-size: 14px; letter-spacing: .3px;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .15) }
+.px-logo.klein { width: 30px; height: 30px; border-radius: 8px; font-size: 12px }
+/* stappen */
+.px-stappen { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0 0 14px; background: #fff; border: 1px solid var(--bd); border-radius: 14px; padding: 10px 12px; box-shadow: var(--sh) }
+.px-stap { display: flex; align-items: center; gap: 10px; position: relative; color: var(--mu2); font-weight: 700; min-width: 0 }
+.px-stap:not(:last-child)::after { content: ''; flex: 1; height: 3px; border-radius: 3px; background: var(--bd); margin: 0 10px }
+.px-stap.klaar:not(:last-child)::after { background: var(--gr) }
+.px-stap-nr { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); border: 2px solid var(--bd); font-weight: 900; color: var(--mu) }
+.px-stap-l { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.px-stap.nu { color: var(--navy) }
+.px-stap.nu .px-stap-nr { background: var(--hd); border-color: var(--hd); color: #fff; box-shadow: 0 0 0 4px var(--acl) }
+.px-stap.klaar { color: var(--gr) }
+.px-stap.klaar .px-stap-nr { background: var(--gr); border-color: var(--gr); color: #fff }
+/* zoekrij */
+.px-zoekrij { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 4px }
+.px-zoekrij .search, .px-zoekrij .px-zoek { flex: 1; min-width: 240px }
+.px-zoek { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--bd2); border-radius: 10px; padding: 0 12px; height: 40px; color: var(--mu) }
+.px-zoek:focus-within { border-color: var(--hd); box-shadow: 0 0 0 3px var(--acl) }
+.px-zoek input { border: 0; outline: 0; background: none; flex: 1; font: inherit; height: 38px; padding: 0 }
+.px-select { height: 40px; border-radius: 10px; border: 1px solid var(--bd2); background: #fff; padding: 0 10px; font: 700 13px Lato, inherit; color: var(--navy); cursor: pointer }
+.px-select.aan { border-color: var(--hd); background: var(--acl) }
+.px-telling { margin-left: auto; color: var(--mu); font-size: 12.5px; font-weight: 700 }
+/* klant kiezen */
+.px-klanten { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 10px; max-height: 64vh; overflow: auto; padding: 2px }
+.px-klant { display: flex; flex-direction: row; gap: 12px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--bd); background: #fff; cursor: pointer;
+  color: inherit; font: inherit; box-shadow: var(--sh); transition: transform .12s, box-shadow .12s, border-color .12s }
+.px-klant:hover { border-color: var(--hd); transform: translateY(-1px); box-shadow: 0 8px 20px -12px rgba(0, 63, 107, .45); background: #fff }
+.px-klant.inact { opacity: .8; background: #fcfcfd }
+.px-klant-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.px-klant-t b { color: var(--navy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.px-klant-sub { font-size: 12px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.px-klant-chips { display: flex; gap: 4px; flex-wrap: wrap }
+.px-klant-chips:empty { display: none }
+.px-klant-n, .px-cijfer { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 58px; padding: 6px 8px; border-radius: 10px; background: var(--acl); color: var(--navy); line-height: 1.15 }
+.px-klant-n b, .px-cijfer b { font-size: 18px; font-weight: 900 }
+.px-klant-n span, .px-cijfer span { font-size: 10.5px; font-weight: 700; color: var(--mu); white-space: nowrap }
+.px-klant-n.nul { background: var(--bg); color: var(--mu2) }
+/* gekozen klant */
+.px-klantbalk { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 12px 14px; border-radius: 14px; margin: 0 0 14px;
+  background: linear-gradient(100deg, #fff 0%, var(--acl) 100%); border: 1px solid var(--bd); box-shadow: var(--sh) }
+.px-klantbalk-t { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px }
+.px-klantbalk-t > b { font-size: 17px; color: var(--navy) }
+.px-klantbalk-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.px-klantbalk .px-cijfer { background: #fff; border: 1px solid var(--bd) }
+.px-klantbalk-act { display: flex; gap: 6px; flex-wrap: wrap }
+/* bestellen: producten + winkelmand */
+.px-bestel { grid-template-columns: minmax(0, 1fr) 400px; gap: 14px }
+.px-mand { position: sticky; top: 8px; border-top: 4px solid var(--hd) }
+.px-leeg { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 26px 12px; color: var(--mu); grid-column: 1 / -1 }
+.px-leeg svg { color: var(--bd2); margin-bottom: 4px }
+.px-leeg b { color: var(--navy) }
+.px-leeg span { font-size: 12.5px }
+.px-mandregel { padding: 10px 12px; margin: 0 0 8px; border: 1px solid var(--bd); border-radius: 12px; background: var(--bg); border-bottom: 1px solid var(--bd) }
+.px-mandnaam b { color: var(--navy) }
+.px-totaal { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: baseline; padding: 12px 14px; margin-top: 4px; border-radius: 12px; background: var(--navy); color: #fff }
+.px-totaal span:first-child { font-weight: 700; opacity: .85 }
+.px-totaal b { font-size: 20px; font-weight: 900; color: #fff; text-align: right }
+.px-totaal span:last-child { grid-column: 1 / -1; font-size: 12px; opacity: .7; text-align: right }
+/* producten */
+.px-cat { max-height: 66vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px }
+.px-prod { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--bd); border-radius: 14px; background: #fff; cursor: pointer;
+  transition: border-color .12s, box-shadow .12s, transform .12s }
+.px-prod:hover { border-color: var(--hd); box-shadow: 0 8px 20px -14px rgba(0, 63, 107, .5); transform: translateY(-1px) }
+.px-prod.heeft { border-left: 4px solid var(--gr); background: linear-gradient(90deg, var(--grl) 0, #fff 40%) }
+.px-prod-t { flex: 1; min-width: 0 }
+.px-prod-naam { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.px-prod-naam b { color: var(--navy) }
+.px-prod-sub { font-size: 12px; color: var(--mu); font-weight: 700 }
+.px-prod-desc { font-size: 12.5px; color: var(--mu); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.px-prod-klant { flex: none; display: flex; flex-direction: column; align-items: flex-end; max-width: 240px; line-height: 1.2 }
+.px-prod-klant > b { font-size: 20px; font-weight: 900; color: var(--gr) }
+.px-prod-klant > span { font-size: 11px; color: var(--mu); font-weight: 700; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* meest afgenomen */
+.px-top { margin: 6px 0 12px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(120deg, var(--navy) 0%, #0b5a8f 100%); color: #fff; box-shadow: 0 8px 24px -16px rgba(0, 40, 80, .7) }
+.px-top-kop { display: flex; align-items: center; gap: 8px; font-weight: 900; color: #fff; margin-bottom: 10px }
+.px-top-kop svg { color: var(--cy) }
+.px-top-kop span { font-weight: 400; font-size: 12px; opacity: .7; margin-left: auto }
+.px-top-kaart { border: 1px solid rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .08); color: #fff; border-radius: 12px; padding: 10px 12px; transition: background .12s, transform .12s }
+.px-top-kaart:hover { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .35); transform: translateY(-1px); box-shadow: none }
+.px-top-nr { background: var(--cy); color: var(--navy); font-weight: 900 }
+.px-top-aantal { color: #fff; font-size: 22px; font-weight: 900 }
+.px-top .px-term { background: rgba(255, 255, 255, .14); color: #fff }
+.px-top .px-term.t-jj { background: rgba(46, 204, 113, .28) }
+.px-top .px-term.t-jm { background: rgba(0, 174, 239, .28) }
+/* termijnen */
+.px-term { font-weight: 700 }
+.px-term.t-mm { background: var(--orl); color: var(--or) }
+.px-term.t-jm { background: var(--acl); color: var(--hd) }
+.px-term.t-jj { background: var(--grl); color: var(--gr) }
+/* venster (product, abonnement) */
+.px-vkop { display: flex; gap: 12px; align-items: center; margin: -2px 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--navy); color: #fff; padding-right: 48px }
+.px-vkop > div:not(.px-cijfer) { flex: 1; min-width: 0 }
+.px-vkop h3 { margin: 0; color: #fff }
+.px-vkop-sub { font-size: 12.5px; color: rgba(255, 255, 255, .75) }
+.px-vkop-sub b { color: #fff }
+.px-vkop .px-cijfer { background: rgba(255, 255, 255, .1); color: #fff }
+.px-vkop .px-cijfer span { color: rgba(255, 255, 255, .7) }
+.px-optiekaart { padding: 12px 14px; border-radius: 12px; border: 1.5px solid var(--bd); background: #fff; transition: border-color .12s, box-shadow .12s }
+.px-optiekaart:hover { border-color: var(--hd) }
+.px-optiekaart.on { border-color: var(--hd); background: linear-gradient(90deg, var(--acl), #fff); box-shadow: 0 0 0 3px var(--acl) }
+.px-optiekaart b { color: var(--navy); font-size: 15px }
+.px-prijs { font-size: 16px; color: var(--navy) }
+/* uitleg, detail */
+.px-uitleg { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; background: #fff; border: 1px solid var(--bd); color: var(--mu); font-size: 13px }
+.px-uitleg > svg { color: var(--hd); flex: none }
+.px-uitleg > span { flex: 1; min-width: 260px }
+.px8 .px-uitleg + .px-pills { margin-top: 12px }
+.px-detail { border-top: 4px solid var(--hd); margin-top: 12px }
+@media (max-width: 1100px) { .px-bestel { grid-template-columns: 1fr } .px-mand { position: static } .px-stap-l { font-size: 12px } }
+@media (max-width: 760px) { .px-stappen { grid-template-columns: 1fr 1fr; gap: 8px } .px-stap::after { display: none } .px-prod-klant { display: none } }
+.px-zoekrij > select, .px-zoekrij > .px-select { width: auto; flex: none; margin: 0 }
+.px-zoekrij > .px-zoek { flex: 1 1 320px; width: auto; margin: 0 }
+.px-stappen span.px-stap-nr, .px-stappen span.px-stap-l { padding: 0; background: none; border: 0; border-radius: 0; font-size: 13.5px; color: inherit }
+.px-stappen span.px-stap-nr { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--bd); background: var(--bg); color: var(--mu); font-size: 13px; font-weight: 900 }
+.px-stappen .px-stap.nu span.px-stap-nr { background: var(--hd); border-color: var(--hd); color: #fff }
+.px-stappen .px-stap.klaar span.px-stap-nr { background: var(--gr); border-color: var(--gr); color: #fff }
+.px-top .px-termen .px-term { color: #fff }
+.px-top .px-term.t-mm { background: rgba(243, 156, 18, .4) }
+.px-optiekaart .px-term.aan { align-self: flex-start; margin: 3px 0 }
+
+/* ===== v2.122.1 Sales: offerteaanvragen en contractdocumenten in de nieuwe stijl ===== */
+.rk-leeg { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 34px 16px; color: var(--mu); background: #fff; border: 1px dashed var(--bd2); border-radius: 14px }
+.rk-leeg svg { color: var(--bd2); margin-bottom: 6px }
+.rk-leeg b { color: var(--navy); font-size: 15px }
+.rk-leeg span { font-size: 13px; max-width: 520px }
+.oa .rk-kpis.licht, .cd .rk-kpis.licht { margin-top: 0 }
+.oa-balk, .cd-balk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; padding: 8px 10px; background: #fff; border: 1px solid var(--bd); border-radius: 14px; box-shadow: var(--sh) }
+.oa-zoek { flex: 1; min-width: 220px }
+.oa-zoek .search { margin: 0 }
+.oa-lijst { gap: 8px }
+.oa-rij { gap: 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--bd); box-shadow: var(--sh); transition: border-color .12s, box-shadow .12s, transform .12s }
+.oa-rij:hover { border-color: var(--hd); transform: translateY(-1px); box-shadow: 0 8px 20px -14px rgba(0, 63, 107, .5) }
+.oa-rij.on { border-color: var(--hd); background: linear-gradient(90deg, var(--acl), #fff 60%); box-shadow: 0 0 0 3px var(--acl) }
+.oa-rij.actie { border-left: 5px solid var(--or) }
+.oa-titel { display: flex; gap: 8px; align-items: baseline; min-width: 0 }
+.oa-titel b { color: var(--navy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.oa-nr { background: var(--bg); border-radius: 6px; padding: 1px 6px; font-size: 11px }
+.oa-volgende { display: inline-flex; gap: 5px; align-items: center; margin-top: 2px }
+.oa-voortgang { display: flex; gap: 3px; margin-top: 6px; max-width: 260px }
+.oa-voortgang i { flex: 1; height: 5px; border-radius: 3px; background: var(--bd) }
+.oa-voortgang i.af { background: var(--gr) }
+.oa-voortgang i.nu { background: var(--cy) }
+.oa-bedrag { font-size: 14px; color: var(--navy); white-space: nowrap }
+.oa-detail { border-top: 4px solid var(--hd) }
+/* contractdocumenten */
+.cd-werk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0 }
+.cd-werkstap { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: linear-gradient(120deg, var(--navy), #0b5a8f); color: #fff; position: relative; min-width: 0 }
+.cd-werkstap > svg { color: var(--cy); flex: none }
+.cd-werkstap > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.25 }
+.cd-werkstap b { font-size: 13.5px }
+.cd-werkstap small { font-size: 11.5px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cd-werknr { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--cy); color: var(--navy); font-weight: 900; font-size: 12px }
+.cd-zoek { min-width: 240px; background: #fff }
+.cd-lijst { display: flex; flex-direction: column; gap: 8px }
+.cd-kaart { background: #fff; border: 1px solid var(--bd); border-radius: 14px; box-shadow: var(--sh); overflow: hidden; border-left: 5px solid var(--bd2); transition: box-shadow .12s, border-color .12s }
+.cd-kaart:hover { box-shadow: 0 8px 20px -14px rgba(0, 63, 107, .5) }
+.cd-kaart.s-getekend { border-left-color: var(--gr) }
+.cd-kaart.s-tekenen { border-left-color: var(--cy) }
+.cd-kaart.s-gemaakt { border-left-color: var(--hd) }
+.cd-kaart.s-mislukt { border-left-color: var(--or) }
+.cd-kaart.open { border-color: var(--hd) }
+.cd-kaart .cd-rij { display: flex; gap: 12px; align-items: center; padding: 12px 14px; flex-wrap: wrap }
+.cd-kaart .cd-rij:hover { background: #f7fbfd }
+.cd-naam { flex: 1; min-width: 200px; display: flex; flex-direction: column; line-height: 1.3 }
+.cd-naam b { color: var(--navy); font-size: 15px }
+.cd-naam small { color: var(--mu); font-size: 12px }
+.cd-docs { display: flex; gap: 5px; flex-wrap: wrap }
+.cd-doc { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; border: 1px solid transparent }
+.cd-doc.d-g { background: var(--grl); color: var(--gr) }
+.cd-doc.d-b { background: #e0f6fe; color: #0077a8 }
+.cd-doc.d-m { background: var(--acl); color: var(--hd) }
+.cd-doc.d-x { background: #fff; color: var(--mu2); border: 1px dashed var(--bd2) }
+.cd-stand { display: flex; flex-direction: column; align-items: flex-end; gap: 3px }
+.cd-stand small { font-size: 10.5px; color: var(--mu); font-weight: 700 }
+.cd-stappen i { width: 22px; height: 7px }
+.cd-detail { background: var(--bg); border-top: 1px solid var(--bd); padding: 14px 16px }
+.cd-kop { display: flex; gap: 6px; align-items: center; color: var(--navy) }
+.cd-kop svg { color: var(--hd) }
+@media (max-width: 1000px) { .cd-werk { grid-template-columns: 1fr 1fr } }

@@ -485,13 +485,87 @@ def toegang(klant: str, f: dict | None, wachtwoorden: int | None, site: str = ''
 
 
 # ---------------------------------------------------------------- Afspraken en procedures
-def procedures(klant: str, contracten: list[dict], nieuw: list[str], uit: list[str]) -> str:
+def _eur(v) -> str:
+    try:
+        return f"EUR {float(v):,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
+    except (TypeError, ValueError):
+        return ''
+
+
+def _contractafspraken(af: dict) -> str:
+    """Wat er in de contractdocumenten van de klant staat (offerte, NDA, verwerkersovereenkomst, SLA): status, servicedesk, reactietijden,
+    back-up, privacy en bijzondere afspraken. Wat in een document staat gaat voor op de algemene werkwijze verderop."""
+    kleur = {'getekend': 'g', 'wacht': 'o', 'geweigerd': 'r'}
+    h = kop('Contractdocumenten')
+    h += noot('Wat hieronder staat komt uit de contractdocumenten van deze klant (Justdata beheer > Sales > Contractdocumenten). Bij verschil met de '
+              'algemene werkwijze verderop in dit document gelden deze afspraken.')
+    h += tabel(['Document', 'Stand'], [[d['name'], status(d['label'], kleur.get(d['state'], ''))] for d in af['docs']], 'Geen contractdocumenten.')
+    alg = [(k, v) for k, v in (('Ingangsdatum', af.get('ingangsdatum')), ('Overeenkomst', af.get('overeenkomst')), ('Pakket', af.get('pakket')),
+                                ('Omvang', af.get('omvang'))) if v]
+    if alg:
+        h += gegevens(alg)
+    if af.get('contacten'):
+        h += noot('Incidentcontacten van de klant (wie Justdata belt bij een storing of beveiligingsincident):')
+        h += tabel(['Naam', 'Rol', 'Telefoon', 'E-mail'], [[x.get('naam'), x.get('rol') or '', x.get('tel') or '', x.get('email') or ''] for x in af['contacten']])
+    s = af.get('sla')
+    if s:
+        h += kop('Servicedesk en reactietijden (SLA)')
+        h += gegevens([(k, v) for k, v in (
+            ('Servicedesk', ' / '.join(x for x in (s.get('servicedeskTel'), s.get('servicedeskMail')) if x)),
+            ('Openingstijden', s.get('openingstijden')), ('Escalatie', s.get('escalatieTel')), ('Calamiteitenlijn (P1 buiten kantoortijd)', s.get('calamiteitTel')),
+            ('P1 op locatie', f"binnen {s['p1LocatieUren']} kantooruren na vaststelling dat het nodig is" if s.get('p1LocatieUren') else ''),
+            ('Tarief meerwerk', f"{_eur(s.get('tariefRegulier'))} per uur" if s.get('tariefRegulier') else ''),
+            ('Tarief calamiteitendienst', f"{_eur(s.get('tariefCalamiteit'))} per uur" if s.get('tariefCalamiteit') else ''),
+            ('SLA-versie', s.get('versie'))) if v])
+        h += tabel(['Prioriteit', 'Impact en urgentie', 'Respons', 'Streefherstel', 'Voortgang'], s.get('prioriteiten') or [])
+        h += noot('Streefherstel P4 geldt alleen voor incidenten; voor wijzigingen en verzoeken geldt de afgesproken uitvoerdatum.')
+    b = af.get('backup')
+    if b:
+        h += kop('Back-up en herstel (SLA)')
+        h += gegevens([(k, v) for k, v in (
+            ('Microsoft 365-back-up', 'ja' if b.get('m365') else 'nee'), ('Bewaartermijn', f"{b['retentieDagen']} dagen" if b.get('retentieDagen') else ''),
+            ('Maximaal dataverlies (RPO)', f"{b['rpoUren']} uur" if b.get('rpoUren') else ''), ('Hersteltijd (RTO)', f"{b['rtoUren']} uur" if b.get('rtoUren') else ''),
+            ('Frequentie', b.get('frequentie')), ('Overig', b.get('overig'))) if v])
+    v, n = af.get('vwo'), af.get('nda')
+    if v or n:
+        h += kop('Privacy en geheimhouding')
+        rijen = []
+        if v:
+            rijen += [('Verwerkersovereenkomst', 'van toepassing'), ('Datalek melden aan de klant', f"binnen {v['meldtermijnUren']} uur na ontdekking" if v.get('meldtermijnUren') else ''),
+                      ('Gegevens teruggeven na einde', f"binnen {v['exitDagen']} dagen" if v.get('exitDagen') else ''),
+                      ('Subverwerkers', ', '.join(v.get('subverwerkers') or [])), ('Locatie van de gegevens', v.get('locaties'))]
+            rijen += [('Betrokkenen', af.get('betrokkenen')), ('Bijzondere persoonsgegevens', af.get('bijzondereGegevens'))]
+        if n:
+            rijen += [('Geheimhouding (NDA)', f"{n['jaren']} jaar na einde van de samenwerking" if n.get('jaren') else 'van toepassing'),
+                      ('Boete per schending', _eur(n.get('perSchending')) if n.get('perSchending') else ''),
+                      ('Boete per dag', _eur(n.get('perDag')) if n.get('perDag') else ''), ('Maximum', _eur(n.get('maximum')) if n.get('maximum') else '')]
+        h += gegevens([(k, w) for k, w in rijen if w])
+    bij = [(k, w) for k, w in (('Afwijkingen op de standaard', af.get('afwijkingen')), ('Calamiteitenroute', af.get('calamiteitenroute')),
+                               ('Vestigingen', af.get('vestigingen'))) if w]
+    if bij:
+        h += kop('Bijzondere afspraken')
+        h += gegevens(bij)
+    return h
+
+
+def procedures(klant: str, contracten: list[dict], nieuw: list[str], uit: list[str], af: dict | None = None) -> str:
     actief = [k for k in contracten if k.get('active')]
-    h = kopblok(f'Afspraken en procedures - {klant}', 'Autotask (contracten) en Justdata beheer (werkwijze)',
-                'Welke afspraken er met de klant zijn (contracten en diensten) en hoe de vaste processen lopen: melden, nieuwe medewerker, uit dienst, wijzigingen.')
-    h += inhoud(['Contracten', 'Diensten per contract', 'Melden en servicedesk', 'Nieuwe medewerker', 'Medewerker uit dienst', 'Wijzigingen', 'Facturatie'])
+    h = kopblok(f'Afspraken en procedures - {klant}', 'Autotask (contracten), contractdocumenten (SLA, verwerkersovereenkomst, NDA) en Justdata beheer (werkwijze)',
+                'Welke afspraken er met de klant zijn (contracten, diensten en de contractdocumenten) en hoe de vaste processen lopen: melden, nieuwe medewerker, uit dienst, wijzigingen.')
+    delen = ['Contractdocumenten'] if af else []
+    if af and af.get('sla'):
+        delen += ['Servicedesk en reactietijden (SLA)']
+    if af and af.get('backup'):
+        delen += ['Back-up en herstel (SLA)']
+    if af and (af.get('vwo') or af.get('nda')):
+        delen += ['Privacy en geheimhouding']
+    if af and (af.get('afwijkingen') or af.get('calamiteitenroute') or af.get('vestigingen')):
+        delen += ['Bijzondere afspraken']
+    h += inhoud(delen + ['Contracten', 'Diensten per contract', 'Melden en servicedesk', 'Nieuwe medewerker', 'Medewerker uit dienst', 'Wijzigingen', 'Facturatie'])
     h += tegels([('lopende contracten', len(actief), ''), ('diensten en pakketten', sum(len(k.get('services') or []) for k in actief), ''),
                  ('standaardcontract', next((k['name'] for k in actief if k.get('default')), 'geen'), '')])
+    if af:
+        h += _contractafspraken(af)
     h += kop('Contracten')
     h += tabel(['Contract', 'Soort', 'Status', 'Looptijd', 'Standaard voor tickets'],
                [[k['name'], k.get('type') or '', status(k.get('status') or '', 'g' if k.get('active') else ''), f"{k.get('start') or '?'} t/m {k.get('end') or '?'}",

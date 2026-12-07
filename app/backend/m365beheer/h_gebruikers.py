@@ -72,6 +72,33 @@ def user_revoke(c: Ctx, b: dict) -> dict:
     return {}
 
 
+@api('user.password')
+def user_password(c: Ctx, b: dict) -> dict:
+    """{id, password?, force, revoke, noExpire}: nieuw wachtwoord voor één gebruiker. Zonder wachtwoord maakt de app er een.
+    force=False = de gebruiker hoeft het niet te wijzigen bij de volgende aanmelding; noExpire = wachtwoord verloopt niet."""
+    from .h_gebruikers_bulk import wachtwoord
+    ww = str(b.get('password') or '') or wachtwoord()
+    if len(ww) < 8:
+        raise ApiFout('Het wachtwoord moet minimaal 8 tekens hebben.')
+    soorten = sum(bool(re.search(p, ww)) for p in (r'[a-z]', r'[A-Z]', r'[0-9]', r'[^A-Za-z0-9]'))
+    if soorten < 3:
+        raise ApiFout('Microsoft eist minimaal 3 van de 4: kleine letter, hoofdletter, cijfer, leesteken.')
+    body: dict = {'passwordProfile': {'password': ww, 'forceChangePasswordNextSignIn': bool(b.get('force', True))}}
+    if b.get('noExpire'):   # alleen aanzetten; bestaand beleid nooit wissen
+        body['passwordPolicies'] = 'DisablePasswordExpiration'
+    try:
+        c.g.patch(f"/users/{b['id']}", body)
+    except ApiFout as e:
+        if getattr(e, 'status', None) == 403 or '403' in str(e) or 'Insufficient privileges' in str(e):
+            raise ApiFout('Microsoft weigert het wachtwoord te wijzigen. Bij een beheerder (bijv. Global Administrator) mag dat alleen met de rol '
+                          'Privileged Authentication Administrator; anders ontbreekt de GDAP-rol User Administrator / Password Administrator.') from e
+        raise
+    if b.get('revoke'):
+        C.intrekken(c, b['id'])
+    c.L(f"Wachtwoord opnieuw ingesteld{'' if b.get('force', True) else ' (hoeft niet gewijzigd te worden)'}{'; sessies afgemeld' if b.get('revoke') else ''}.")
+    return {'password': ww}
+
+
 @api('user.alias')
 def user_alias(c: Ctx, b: dict) -> dict:
     a = str(b.get('alias') or '').strip().lower()

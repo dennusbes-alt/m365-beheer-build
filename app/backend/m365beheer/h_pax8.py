@@ -107,15 +107,17 @@ def _req(methode: str, pad: str, params: dict | None = None, body=None, sl: dict
 
 
 def _alle(pad: str, params: dict | None = None, max_pag: int = 60) -> list[dict]:
-    uit, pagina = [], 0
-    while pagina < max_pag:
-        j = _req('GET', pad, params={**(params or {}), 'page': pagina, 'size': 200})
-        rij = (j.get('content') or []) if isinstance(j, dict) else []
-        uit += rij
-        tot = ((j.get('page') or {}).get('totalPages') if isinstance(j, dict) else 0) or 0
-        pagina += 1
-        if pagina >= tot or not rij:
-            break
+    """Alle pagina's: eerst pagina 0 (geeft totalPages), daarna de rest tegelijk (max. 6; Pax8 staat 1000 aanroepen per minuut toe)."""
+    def pagina(n: int) -> list[dict]:
+        j = _req('GET', pad, params={**(params or {}), 'page': n, 'size': 200})
+        return (j.get('content') or []) if isinstance(j, dict) else []
+    j = _req('GET', pad, params={**(params or {}), 'page': 0, 'size': 200})
+    uit = (j.get('content') or []) if isinstance(j, dict) else []
+    tot = min(int(((j.get('page') or {}).get('totalPages') if isinstance(j, dict) else 0) or 0), max_pag)
+    if tot > 1 and uit:
+        with ThreadPoolExecutor(max_workers=min(6, tot - 1)) as ex:
+            for rij in ex.map(pagina, range(1, tot)):
+                uit += rij
     return uit
 
 
@@ -240,6 +242,10 @@ def sub_termijn(x: dict) -> str:
     het product (dependencies), anders de looptijd (start - einde van de verbintenis >= 300 dagen = jaarcontract)."""
     bt = x.get('billingTerm')
     ct = x.get('commitmentTerm')
+    if ct in (None, '', {}) and x.get('commitment') not in (None, '', {}):   # echte API (07-12-2026): veld 'commitment' i.p.v. commitmentTerm
+        ct = x.get('commitment')
+        if not isinstance(ct, dict) and not re.search(r'year|month|jaar|maand|\d', str(ct), re.I):
+            ct = {'id': ct}   # alleen een id: de termijn staat bij het product (dependencies)
     tekst = ''
     cid = ''
     if isinstance(ct, dict):
@@ -398,12 +404,44 @@ def _licentieachtig(n: str) -> bool:
     return bool(re.search(r'microsoft|365|exchange|teams|copilot|defender|entra|intune|visio|project|power ?bi|windows|azure|office|onedrive|sharepoint', n, re.I))
 
 
+def termijnen_vooraf(subs: list[dict]) -> None:
+    """Wat sub_termijn per product nodig kan hebben (verbintenissen en prijzen) alvast tegelijk ophalen. Zonder dit vroeg de app per
+    product na elkaar de prijzen op (bij Justdata 39-50 s voor het klantenoverzicht)."""
+    dep, prijs = set(), set()
+    for x in subs:
+        pid = str(x.get('productId') or '')
+        if not pid or x.get('status') in ('Cancelled', 'Converted'):
+            continue
+        ct = x.get('commitmentTerm') or x.get('commitment')
+        tekst = str((ct.get('term') or ct.get('name') or '') if isinstance(ct, dict) else (ct or ''))
+        if re.search(r'year|month|jaar|maand', tekst, re.I):
+            continue
+        if ct or x.get('commitmentTermId'):
+            dep.add(pid)
+        if str(x.get('billingTerm') or '').lower() in ('monthly', 'month', ''):
+            prijs.add(pid)
+    taken = [lambda p=p: _commitment_termen(p) for p in dep] + [lambda p=p: prijzen(p) for p in prijs if not _CACHE.get(('prijs', p))]
+    if not taken:
+        return
+    t0 = time.time()
+
+    def doe(fn):
+        try:
+            fn()
+        except (ApiFout, TypeError, ValueError):
+            pass
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(doe, taken))
+    log.info('Pax8: termijngegevens van %d producten tegelijk opgehaald in %.1f s', len(dep | prijs), time.time() - t0)
+
+
 def _alle_abonnementen() -> list[dict]:
     """Alle lopende Pax8-abonnementen van alle klanten (30 min): welke producten en termijnen Justdata echt afneemt."""
     item = _CACHE.get('abo_alle')
     if item and time.time() - item[0] < 1800:
         return item[1]
     r = _alle('/subscriptions', {'status': 'Active'}, 60)
+    termijnen_vooraf(r)
     uit = []
     for x in r:
         t = sub_termijn(x)

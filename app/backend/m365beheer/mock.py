@@ -209,6 +209,7 @@ API['prefs.get'] = lambda c, b: PREFS
 API['prefs.fav'] = lambda c, b: PREFS.update(fav=[i for i in PREFS['fav'] if i != b['id']] + ([b['id']] if b.get('on') else [])) or PREFS
 API['prefs.recent'] = lambda c, b: PREFS.update(recent=[b['id']] + [i for i in PREFS['recent'] if i != b['id']]) or PREFS
 
+API['user.password'] = lambda c, b: {'password': b.get('password') or 'Testww-2026!xK'}
 for n, t in {'user.update': 'Gegevens opgeslagen.', 'user.block': 'Aanmelden gewijzigd.', 'user.revoke': 'Alle sessies afgemeld.',
              'user.alias': 'Alias bijgewerkt.', 'user.mfareset': 'MFA-methoden verwijderd.', 'user.license': 'Licenties bijgewerkt.',
              'user.group': 'Groepslidmaatschap bijgewerkt.', 'user.sharedset': 'Rechten bijgewerkt.', 'cal.set': 'Agendarechten ingesteld.',
@@ -5436,3 +5437,8 @@ _RAW['pax8-maandstand'] = _json.dumps({'2026-11': {'at': '2026-11-30 17:12', 'c'
     'c1': {'p-bp|1j|Monthly': 10, 'p-ex1|maand|Monthly': 3},
     'c2': {'p-bs|1j|Annual': 8, 'p-ex1|maand|Monthly': 2},
     'c3': {'p-bp|3j|Monthly': 5, 'p-acr|maand|Monthly': 6}}}})
+
+# v2.122.1: zoals de echte Pax8-API: termijn in 'commitment' (geen commitmentTerm), Microsoft-SKU als JSON
+_P8_ABO['c1'].append({'id': 's8', 'productId': 'p-bp', 'productName': 'Microsoft 365 Business Premium', 'quantity': 4, 'billingTerm': 'Monthly',
+                      'commitment': {'term': 'Monthly'}, 'price': 26.4, 'partnerCost': 21.12, 'status': 'Active', 'startDate': '2026-10-01'})
+_P8_PROD[0]['vendorSku'] = '{"productId": "CFQ7TTC0LCHC", "skuId": "0002"}'

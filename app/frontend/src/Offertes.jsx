@@ -2,7 +2,7 @@
 // keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useState } from 'react';
-import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, X, KeyRound } from 'lucide-react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, UserCheck, Wrench, X, KeyRound } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
@@ -10,6 +10,7 @@ import { OfferteRegels, eur } from './OfferteRegels.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
+import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
 export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['ter_goedkeuring', 'Interne goedkeuring'],
   ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
@@ -129,29 +130,37 @@ export default function Offertes({ sales = false }) {
     && (!q || `${o.nr} ${o.title} ${o.company} ${o.ticketNumber || ''} ${o.projectName || ''} ${o.by}`.toLowerCase().includes(q.toLowerCase())));
   const gekozen = open && d.requests.find((o) => o.id === open);
   const tel = d.counts || {};
-  const tegels = [['Aan jou', d.myActions, 'mij', 'r'], ['Wacht op sales', (tel.aangevraagd || 0) + (tel.in_behandeling || 0) + (tel.goedgekeurd || 0) + (tel.verstuurd || 0), 'open', ''],
-    ['Wacht op goedkeuring', tel.ter_goedkeuring || 0, 'open', 'o'], ['Uitvoering controleren', tel.in_uitvoering || 0, 'open', 'r']];
+  const nSales = (tel.aangevraagd || 0) + (tel.in_behandeling || 0) + (tel.goedgekeurd || 0) + (tel.verstuurd || 0);
+  const nOpen = d.requests.filter(open_).length;
+  const stapNr = (o) => Math.max(0, STAPPEN.findIndex(([k]) => k === (o.status === 'in_uitvoering' ? 'afgerond' : o.status)));
   return (
     <div className="oa">
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="oa-tegels">{tegels.map(([l, n, k, kl]) => (
-        <button key={l} type="button" className={`oa-tegel ${kl}${f === k && l !== 'Wacht op goedkeuring' && l !== 'In uitvoering' ? ' on' : ''}`} onClick={() => setFilter(k)}><b>{n || 0}</b><span>{l}</span></button>))}</div>
-      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0' }}>
-        <div className="seg">{[['mij', 'Aan mij'], ['mijn', 'Mijn aanvragen'], ['open', 'Alle open'], ['alle', 'Alles']].map(([k, l]) => (
-          <button key={k} type="button" className={`btn s${f === k ? ' p' : ''}`} onClick={() => setFilter(k)}>{l}</button>))}</div>
-        <div style={{ flex: 1, minWidth: 200 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer, klant, ticket of titel..." /></div>
+      <KpiRij>
+        <Kpi icon={UserCheck} n={d.myActions || 0} l="Aan jou" s={d.myActions ? 'jij bent aan zet' : 'niets voor jou'} k={d.myActions ? 'r' : 'g'} on={f === 'mij'} onClick={() => setFilter('mij')} />
+        <Kpi icon={ClipboardList} n={nSales} l="Bij sales" s="maken, versturen, wacht op klant" k="b" on={f === 'open'} onClick={() => setFilter('open')} />
+        <Kpi icon={ShieldCheck} n={tel.ter_goedkeuring || 0} l="Interne goedkeuring" s="wacht op de directie" k="o" onClick={() => setFilter('open')} />
+        <Kpi icon={Wrench} n={tel.in_uitvoering || 0} l="Uitvoering controleren" s="akkoord, iets ging mis" k="p" onClick={() => setFilter('open')} />
+        <Kpi icon={FileText} n={d.requests.length} l="Alle aanvragen" s={`${nOpen} open`} k="c" on={f === 'alle'} onClick={() => setFilter('alle')} />
+      </KpiRij>
+      <div className="oa-balk">
+        <div className="rk-pills" style={{ margin: 0 }}>{[['mij', 'Aan mij', d.myActions || 0], ['mijn', 'Mijn aanvragen', d.requests.filter((o) => o.mine).length], ['open', 'Alle open', nOpen], ['alle', 'Alles', d.requests.length]].map(([k, l, n]) => (
+          <button key={k} type="button" className={f === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<span>{n}</span></button>))}</div>
+        <div className="oa-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer, klant, ticket of titel..." /></div>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
       </div>
       <div className={`oa-split${gekozen ? ' met' : ''}`}>
         <div className="oa-lijst">
-          {!lijst.length && <div className="hint">{f === 'mij' ? 'Er wacht niets op jou.' : 'Geen aanvragen.'} Een offerte vraag je aan vanuit een ticket (Klant wil iets afnemen) of een project.</div>}
+          {!lijst.length && <div className="rk-leeg"><ClipboardList size={34} /><b>{f === 'mij' ? 'Er wacht niets op jou' : 'Geen aanvragen'}</b>
+            <span>Een offerte vraag je aan vanuit een ticket (Klant wil iets afnemen) of een project. Sales ziet hem dan hier.</span></div>}
           {lijst.map((o) => (
             <button key={o.id} type="button" className={`oa-rij${o.id === open ? ' on' : ''}${o.myAction && open_(o) ? ' actie' : ''}`} onClick={() => setOpen(o.id)}>
-              <span className="oa-nr">{o.nr}</span>
-              <span className="oa-wat"><b>{o.title}</b><small>{o.company} · {waar(o)} · aangevraagd door {o.by}</small>
-                {open_(o) && o.next?.text && <small className={o.myAction ? 'oa-jij' : ''}>{o.myAction ? 'Jij: ' : ''}{o.next.text}</small>}</span>
+              <Avatar t={o.company} />
+              <span className="oa-wat"><span className="oa-titel"><span className="oa-nr">{o.nr}</span><b>{o.title}</b></span><small>{o.company} · {waar(o)} · aangevraagd door {o.by}</small>
+                {open_(o) && o.next?.text && <small className={`oa-volgende${o.myAction ? ' oa-jij' : ''}`}>{o.myAction ? <UserCheck size={12} /> : <Hourglass size={12} />}{o.myAction ? 'Jij: ' : ''}{o.next.text}</small>}
+                {open_(o) && <span className="oa-voortgang" title={`Stap ${stapNr(o) + 1} van ${STAPPEN.length}`}>{STAPPEN.map(([k], i) => <i key={k} className={i < stapNr(o) ? 'af' : i === stapNr(o) ? 'nu' : ''} />)}</span>}</span>
               <span className="oa-rechts"><Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip>
-                {(o.totals.eenmalig > 0 || o.totals.maand > 0) && <small>{[o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ')}</small>}</span>
+                {(o.totals.eenmalig > 0 || o.totals.maand > 0) && <b className="oa-bedrag">{[o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ')}</b>}</span>
             </button>))}
         </div>
         {gekozen && <OfferteDetail key={gekozen.id} o={gekozen} d={d} onWijzig={() => laad(true)} sluit={() => setOpen(null)} />}

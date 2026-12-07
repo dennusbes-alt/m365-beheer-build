@@ -26,6 +26,12 @@ export function Kpi({ icon: I, n, l, s, k = 'b', on, onClick }) {
     </Tag>);
 }
 
+// v2.122.1: logo met initialen en een vaste kleur per naam (klanten, leveranciers)
+const AV_KLEUR = ['#1b7ea9', '#00aeef', '#1b8a55', '#7c4dbd', '#c2410c', '#0f766e', '#b45309', '#be185d', '#003f6b', '#4f46e5'];
+export const kleurVan = (t) => AV_KLEUR[[...String(t || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % AV_KLEUR.length];
+export const initialen = (t) => String(t || '?').replace(/\b(b\.?v\.?|bv|holding|de|het|van)\b/gi, '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+export function Avatar({ t, kleur, klein }) { return <span className={`px-logo${klein ? ' klein' : ''}`} style={{ background: kleur || kleurVan(t) }}>{initialen(t)}</span>; }
+
 export function BulkBalk({ n, wis, children }) {
   if (!n) return null;
   return (

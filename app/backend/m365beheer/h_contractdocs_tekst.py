@@ -403,6 +403,18 @@ def vwo(k: dict, j: dict) -> dict:
 
 
 # ---------------------------------------------------------------- SLA
+# Prioriteitenmatrix van de SLA (hoofdstuk 3.2); ook in de IT Glue-documentatie 'Afspraken en procedures' (h_dochtml.procedures)
+PRIORITEITEN = [
+    ('P1 Kritiek', 'Kritieke dienst uitgevallen, essentieel proces ligt stil zonder bruikbaar alternatief, of ernstig actief beveiligingsincident.',
+     '30 minuten', '4 kantooruren', 'Iedere 60 minuten'),
+    ('P2 Hoog', 'Belangrijke dienst ernstig beperkt, meerdere gebruikers ernstig gehinderd of essentieel proces gedeeltelijk verstoord.',
+     '2 kantooruren', '8 kantooruren', 'Iedere 4 kantooruren'),
+    ('P3 Normaal', 'Beperkte verstoring. Het werk kan grotendeels doorgaan.', '4 kantooruren', '3 werkdagen', 'Iedere werkdag'),
+    ('P4 Laag', 'Geringe impact of vraag zonder directe verstoring. Een verzoek wordt apart ingepland.', '1 werkdag', '5 werkdagen¹',
+     'Bij statuswijziging'),
+]
+
+
 def sla(k: dict, j: dict) -> dict:
     K = k.get('kort') or k.get('naam')
     datum = datum_nl(k.get('documentdatum'))
@@ -498,15 +510,7 @@ def sla(k: dict, j: dict) -> dict:
               'onderzoekt, beperkt schade en herstelt de bruikbaarheid waar mogelijk met een tijdelijke oplossing. De behandelaar documenteert de '
               'uitgevoerde acties en licht opdrachtgever in over herstel en eventuele beperkingen.'),
         ('h2', '3.2 Prioriteitenmatrix'),
-        ('tabel', ['Prioriteit', 'Impact en urgentie', 'Respons', 'Streefherstel', 'Voortgang'], [
-            ['P1 Kritiek', 'Kritieke dienst uitgevallen, essentieel proces ligt stil zonder bruikbaar alternatief, of ernstig actief beveiligingsincident.',
-             '30 minuten', '4 kantooruren', 'Iedere 60 minuten'],
-            ['P2 Hoog', 'Belangrijke dienst ernstig beperkt, meerdere gebruikers ernstig gehinderd of essentieel proces gedeeltelijk verstoord.',
-             '2 kantooruren', '8 kantooruren', 'Iedere 4 kantooruren'],
-            ['P3 Normaal', 'Beperkte verstoring. Het werk kan grotendeels doorgaan.', '4 kantooruren', '3 werkdagen', 'Iedere werkdag'],
-            ['P4 Laag', 'Geringe impact of vraag zonder directe verstoring. Een verzoek wordt apart ingepland.', '1 werkdag', '5 werkdagen¹',
-             'Bij statuswijziging'],
-        ], [0.8, 2.4, 0.9, 1, 1]),
+        ('tabel', ['Prioriteit', 'Impact en urgentie', 'Respons', 'Streefherstel', 'Voortgang'], [list(r) for r in PRIORITEITEN], [0.8, 2.4, 0.9, 1, 1]),
         ('klein', '¹ De streefhersteltijd voor P4 geldt uitsluitend voor incidenten. Voor wijzigingen, projecten en serviceverzoeken geldt de '
                   'overeengekomen uitvoerdatum. Voor gecontracteerde serviceverzoeken geldt P4 als standaardnorm voor eerste inhoudelijke reactie, '
                   'tenzij schriftelijk anders afgesproken.'),

@@ -117,6 +117,16 @@ VERBINDING_FOUT = ('Er kon geen verbinding met Microsoft gemaakt worden. Waarsch
                    'of probeer het over een minuut opnieuw.')
 
 
+_DIENSTEN = (('backup.net', 'Unitrends'), ('datto.com', 'Datto'), ('centrastage', 'Datto RMM'), ('autotask', 'Autotask'), ('itglue', 'IT Glue'),
+             ('pax8', 'Pax8'), ('easydmarc', 'EasyDMARC'), ('infocyte', 'Datto EDR'), ('anthropic', 'de AI-dienst'))
+
+
+def _dienst(url: str) -> str:
+    """Naam van de dienst achter een adres voor foutmeldingen (niet alles is Microsoft)."""
+    u = str(url or '').lower()
+    return next((n for k, n in _DIENSTEN if k in u), 'Microsoft')
+
+
 def _verstuur(s: requests.Session, methode: str, url: str, **kw) -> requests.Response:
     """Aanvraag versturen; een geweigerde verbinding (bijv. WinError 10013 door een virusscanner) wordt een duidelijke melding."""
     for poging in range(3):
@@ -138,7 +148,13 @@ def _verstuur(s: requests.Session, methode: str, url: str, **kw) -> requests.Res
             log.warning('Verbinding mislukt (%s): %s', url.split('?')[0][:100], str(e)[-160:])
             if '10013' in str(e) or 'Permission' in str(e):
                 raise ApiFout(VERBINDING_FOUT) from None
-            raise ApiFout('Geen verbinding met Microsoft. Controleer de internetverbinding en probeer het opnieuw.') from None
+            # v2.122.1: een verbroken verbinding (10054 / 'Connection aborted', bijv. Unitrends na een poos stil) bij een leesactie gewoon opnieuw
+            verbroken = any(t in str(e) for t in ('10054', 'Connection aborted', 'RemoteDisconnected', 'Connection reset'))
+            veilig = methode == 'GET' or str((kw.get('headers') or {}).get('X-CmdletName', '')).startswith('Get-')
+            if verbroken and veilig and poging < 2:
+                time.sleep(0.5 * (poging + 1))
+                continue
+            raise ApiFout(f'Geen verbinding met {_dienst(url)}. Controleer de internetverbinding en probeer het opnieuw.') from None
     raise ApiFout('Microsoft gaf geen antwoord. Probeer het opnieuw.')
 
 

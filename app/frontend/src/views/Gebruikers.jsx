@@ -120,6 +120,7 @@ function Detail({ id, onChanged }) {
           </div>
           <div className="btns">
             <Btn icon={ExternalLink} onClick={() => inAutotask(u, info)} title="Contactpersoon in Autotask, met bedrijf en open tickets">In Autotask</Btn>
+            <Btn icon={KeyRound} onClick={() => wachtwoordReset(u)}>Wachtwoord opnieuw instellen</Btn>
             <Btn icon={LogOut} onClick={revoke}>Sessies afmelden</Btn>
             <Btn v={u.on ? 'dl' : 'p'} icon={u.on ? Ban : Unlock} onClick={blok}>{u.on ? 'Aanmelden blokkeren' : 'Aanmelden toestaan'}</Btn>
           </div>
@@ -395,6 +396,52 @@ function LicentieKeuze({ close, n }) {
       <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!add.length && !rem.length} onClick={() => close({ add, remove: rem })}>Toepassen</Btn></div>
     </>
   );
+}
+
+// Wachtwoord van één gebruiker opnieuw instellen: willekeurig of zelf gekozen, met of zonder verplicht wijzigen bij de volgende aanmelding
+async function wachtwoordReset(u) {
+  const k = await openModal((close) => <WachtwoordEen u={u} close={close} />);
+  if (!k) return;
+  const r = await act('user.password', { id: u.id, ...k }, { msg: 'Wachtwoord instellen...' });
+  if (!r) return;
+  openModal((close) => (
+    <>
+      <h3>Nieuw wachtwoord voor {u.name}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{u.upn}</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}>
+        <code style={{ fontSize: 18, padding: '6px 10px', borderRadius: 8, background: 'var(--acl)', userSelect: 'all' }}>{r.password}</code>
+        <Btn s onClick={() => { navigator.clipboard?.writeText(r.password); toast('Gekopieerd.', 'g'); }}>Kopieren</Btn>
+      </div>
+      <div className="hint">{k.force ? 'De gebruiker moet het wachtwoord bij de volgende aanmelding zelf wijzigen.' : 'De gebruiker kan dit wachtwoord blijven gebruiken (niet verplicht wijzigen).'}
+        {k.revoke ? ' Alle sessies zijn afgemeld.' : ''} Het wachtwoord wordt nergens bewaard: geef het nu door.</div>
+      <div className="foot"><Btn v="p" onClick={() => close(true)}>Klaar</Btn></div>
+    </>));
+}
+
+const sterk = (w) => w.length >= 8 && [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(w)).length >= 3;
+
+function WachtwoordEen({ u, close }) {
+  const [zelf, setZelf] = useState(false);
+  const [ww, setWw] = useState('');
+  const [force, setForce] = useState(true);
+  const [revoke, setRevoke] = useState(true);
+  const [noExpire, setNoExpire] = useState(false);
+  return (
+    <>
+      <h3>Wachtwoord opnieuw instellen</h3>
+      <div className="hint" style={{ marginTop: 0 }}>{u.name} · {u.upn}</div>
+      <Check checked={!zelf} onChange={(v) => setZelf(!v)}>Willekeurig sterk wachtwoord laten maken</Check>
+      <Check checked={zelf} onChange={setZelf}>Zelf een wachtwoord kiezen</Check>
+      {zelf && <><input type="text" value={ww} onChange={(e) => setWw(e.target.value)} placeholder="Minimaal 8 tekens" autoFocus style={{ marginLeft: 26, width: 'calc(100% - 26px)' }} />
+        {ww && !sterk(ww) && <div className="hint" style={{ marginLeft: 26 }}>Microsoft eist minimaal 8 tekens en 3 van de 4: kleine letter, hoofdletter, cijfer, leesteken.</div>}</>}
+      <div style={{ marginTop: 10 }}><b>Na het instellen</b></div>
+      <Check checked={force} onChange={setForce}>Gebruiker moet het wachtwoord bij de volgende aanmelding wijzigen</Check>
+      {!force && <div className="hint" style={{ marginLeft: 26, marginTop: 0 }}>De gebruiker kan met dit wachtwoord blijven werken.</div>}
+      <Check checked={noExpire} onChange={setNoExpire}>Wachtwoord verloopt niet (geen periodieke wijziging)</Check>
+      <Check checked={revoke} onChange={setRevoke}>Alle sessies afmelden (overal opnieuw inloggen)</Check>
+      <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn>
+        <Btn v="p" disabled={zelf && !sterk(ww)} onClick={() => close({ password: zelf ? ww : '', force, revoke, noExpire })}>Wachtwoord instellen</Btn></div>
+    </>);
 }
 
 function WachtwoordKeuze({ close, n }) {

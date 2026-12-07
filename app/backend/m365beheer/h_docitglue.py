@@ -541,7 +541,13 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
                     x['services'] = API['bd.contract'](c, {'id': x['id']}).get('services') or []
                 except Exception as e:  # noqa: BLE001
                     log.info('Contract %s: %s', x['id'], e)
-        return DH.procedures(o['name'], k, [t for _, t in NIEUW], [t for _, t in UIT])
+        try:   # wat er in de contractdocumenten (SLA, verwerkersovereenkomst, NDA) is afgesproken
+            from .h_contractdocs import afspraken
+            af = afspraken(int(bed['id']))
+        except Exception as e:  # noqa: BLE001 - documentatie gaat ook zonder
+            log.info('Afspraken %s: contractdocumenten niet gelezen: %s', o['name'], e)
+            af = None
+        return DH.procedures(o['name'], k, [t for _, t in NIEUW], [t for _, t in UIT], af)
     if soort == 'servicedesk':
         if not bed:
             raise ApiFout('Geen Autotask-bedrijf met deze naam gevonden.')

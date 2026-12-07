@@ -2,7 +2,8 @@
 // Alles wat Autotask al weet staat voorgevuld (bedrijf, contactpersonen, kans, pakket uit de contractsamenstelling); de medewerker
 // vult aan wat ontbreekt (bijv. KvK-nummer en ondertekenaar) en maakt de documenten als PDF (om te tekenen) en/of Word (om te bewerken).
 import { useEffect, useRef, useState } from 'react';
-import { BellRing, CheckCircle2, ChevronDown, ChevronRight, FileSignature, FileText, FolderOpen, History, Mail, Pencil, Plus, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
+import { BellRing, CheckCircle2, ChevronDown, ChevronRight, ClipboardPen, FileSignature, FileText, FolderOpen, History, Mail, Pencil, Plus, RefreshCw, Search, Send, ShieldX, Trash2 } from 'lucide-react';
+import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -622,47 +623,45 @@ export function ContractDocsOverzicht({ onTelling }) {
   const zoek = q.trim().toLowerCase();
   const lijst = d.customers.filter((x) => stapIn(x, filter) && (!zoek || x.company.toLowerCase().includes(zoek)));
   const nieuw = async () => { await contractDocsKiezen(); laad(false); };
+  const KPI = { gegevens: [ClipboardPen, 'c', 'gegevens ingevuld of concept'], gemaakt: [FileText, 'b', 'klaar om te versturen'], tekenen: [FileSignature, 'o', 'verstuurd, nog niet getekend'],
+    getekend: [CheckCircle2, 'g', 'Go: alles getekend'], mislukt: [ShieldX, 'r', 'opnieuw versturen'] };
+  const WERK = [['Gegevens invullen', 'Autotask vult voor; jij vult aan wat ontbreekt', ClipboardPen], ['Documenten maken', 'NDA, verwerkersovereenkomst en SLA als PDF/Word', FileText],
+    ['Laten tekenen', d.signify ? 'via Signify of per e-mail' : 'per e-mail', FileSignature], ['Getekend = Go', d.signify ? 'Signify zet het bewijs vanzelf in Autotask' : 'status bijwerken bij de klant', CheckCircle2]];
   return (
-    <div>
-      <div className="card" style={{ padding: '10px 14px' }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <FileText size={18} color="var(--navy)" /><b style={{ color: 'var(--navy)', fontSize: 15 }}>Contractdocumenten</b>
-          <span className="hint" style={{ margin: 0 }}>NDA, verwerkersovereenkomst en SLA per klant: van gegevens tot getekend.</span>
-          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-            <Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn>
-            <Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn>
-          </span>
-        </div>
-        <div className="hint" style={{ margin: '6px 0 0' }}>
-          Werkwijze: <b>1.</b> gegevens invullen · <b>2.</b> documenten maken · <b>3.</b> laten tekenen ({d.signify ? 'via Signify of ' : ''}per e-mail) · <b>4.</b> getekend = <b>Go</b>
-          {d.signify ? ' (Signify zet de getekende versie en het bewijs vanzelf in Autotask)' : ''}. Verkeerd gemaakt? Klap de klant open en haal de versie of envelop weg; daarna opnieuw maken.
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
-          {STAPPEN.map((s) => <button key={s.k} type="button" className={`btn s${filter === s.k ? ' p' : ''}`} onClick={() => setFilter(s.k)}>{s.l} ({tel(s.k)})</button>)}
-          <div className="ts-zoek" style={{ marginLeft: 'auto', minWidth: 200 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
-        </div>
+    <div className="cd">
+      <KpiRij>
+        <Kpi icon={FileText} n={d.customers.length} l="Klanten" s="met contractdocumenten" k="n" on={!filter} onClick={() => setFilter('')} />
+        {STAPPEN.filter((s) => s.k).map((s) => { const [I, k, sub] = KPI[s.k] || [FileText, 'b', '']; return <Kpi key={s.k} icon={I} n={tel(s.k)} l={s.l} s={sub} k={k} on={filter === s.k} onClick={() => setFilter(filter === s.k ? '' : s.k)} />; })}
+      </KpiRij>
+      <div className="cd-werk">
+        {WERK.map(([l, s, I], i) => <div key={l} className="cd-werkstap"><span className="cd-werknr">{i + 1}</span><I size={18} /><span><b>{l}</b><small>{s}</small></span></div>)}
+      </div>
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
+        <span className="hint" style={{ margin: 0, flex: 1 }}>Verkeerd gemaakt? Klap de klant open en haal de versie of envelop weg; daarna opnieuw maken.</span>
+        <Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn>
+        <Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn>
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <div className="card" style={{ padding: 0, marginTop: 10, overflow: 'hidden' }}>
-        {!lijst.length && <div className="hint" style={{ padding: 14 }}>{d.customers.length ? 'Geen klanten in deze stap.' : 'Nog geen contractdocumenten. Begin met Nieuwe documenten (of vanuit een kans).'}</div>}
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><FileSignature size={34} /><b>{d.customers.length ? 'Geen klanten in deze stap' : 'Nog geen contractdocumenten'}</b>
+          <span>{d.customers.length ? 'Kies een andere tegel of wis het zoeken.' : 'Begin met Nieuwe documenten (of vanuit een kans).'}</span></div>}
         {lijst.map((x) => (
-          <div key={x.companyId} style={{ borderTop: '1px solid #edf2f5' }}>
-            <div className="cd-rij" style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '9px 14px' }} onClick={() => setOpen(open === x.companyId ? null : x.companyId)}>
-              {open === x.companyId ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              <b style={{ minWidth: 200, flex: 1 }}>{x.company}</b>
-              <StapBalk stap={x.step} />
-              <Chip k={STAP_KLEUR[x.step]} style={{ minWidth: 150 }}>{x.step === 'getekend' ? 'Go: getekend' : x.stepText}</Chip>
-              <span style={{ display: 'flex', gap: 4 }}>
+          <div key={x.companyId} className={`cd-kaart s-${x.step}${open === x.companyId ? ' open' : ''}`}>
+            <div className="cd-rij" onClick={() => setOpen(open === x.companyId ? null : x.companyId)}>
+              <Avatar t={x.company} />
+              <span className="cd-naam"><b>{x.company}</b><small>{x.step === 'getekend' ? 'Go: alles getekend' : x.stepText}{x.last ? ` · bijgewerkt ${datumNl(x.last)}` : ''}</small></span>
+              <span className="cd-docs">
                 {Object.keys(d.docs).map((k) => {
                   const env = x.envelopes.find((e) => (e.docs || []).includes(k));
-                  return x.signed?.[k] ? <Chip key={k} k="g" title={`Getekend ${x.signed[k].at || ''}`}>{DOC_KORT[k]}</Chip>
-                    : env?.status === 'SHARED' ? <Chip key={k} k="b" title="Wacht op ondertekening">{DOC_KORT[k]}</Chip>
-                      : x.versions.some((v) => (v.docs || []).includes(k)) ? <Chip key={k} title="Gemaakt">{DOC_KORT[k]}</Chip>
-                        : <Chip key={k} style={{ opacity: 0.45 }} title="Nog niet gemaakt">{DOC_KORT[k]}</Chip>;
+                  const [st, t, I] = x.signed?.[k] ? ['g', `Getekend ${x.signed[k].at || ''}`, CheckCircle2] : env?.status === 'SHARED' ? ['b', 'Wacht op ondertekening', FileSignature]
+                    : x.versions.some((v) => (v.docs || []).includes(k)) ? ['m', 'Gemaakt, niet verstuurd', FileText] : ['x', 'Nog niet gemaakt', null];
+                  return <span key={k} className={`cd-doc d-${st}`} title={`${DOC_KORT[k]}: ${t}`}>{I && <I size={12} />}{DOC_KORT[k]}</span>;
                 })}
               </span>
               {x.missing > 0 && <Chip k="o">{x.missing} ontbreekt</Chip>}
-              <span className="hint" style={{ margin: 0, minWidth: 80, textAlign: 'right' }}>{datumNl(x.last)}</span>
+              <span className="cd-stand"><StapBalk stap={x.step} /><small>stap {STAP_NR[x.step] || 1} van 4</small></span>
+              {open === x.companyId ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
             </div>
             {open === x.companyId && <KlantDocs x={x} d={d} gen={gen} herlaad={() => laad(false)} />}
           </div>))}
@@ -696,7 +695,7 @@ function KlantDocs({ x, d, gen, herlaad }) {
     <div className="cd-detail">
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
         <div>
-          <b style={{ color: 'var(--navy)' }}>Versies</b>
+          <b className="cd-kop"><History size={15} />Versies</b>
           {!x.versions.length && <div className="hint">Nog niets gemaakt; alleen de gegevens zijn bewaard.</div>}
           <div className="list" style={{ marginTop: 4 }}>
             {x.versions.map((v) => (
@@ -717,14 +716,14 @@ function KlantDocs({ x, d, gen, herlaad }) {
               </div>))}
           </div>
           <div style={{ marginTop: 10 }}>
-            <b style={{ color: 'var(--navy)' }}>Status per document</b>
+            <b className="cd-kop"><CheckCircle2 size={15} />Status per document</b>
             <div className="hint" style={{ margin: '0 0 4px' }}>Via Signify werkt de status zichzelf bij. Buiten Signify verstuurd (post, eigen e-mail, persoonlijk)? Werk de status hier bij.</div>
             <DocStatus companyId={x.companyId} company={x.company} opportunityId={x.opportunityId} staat={x.docState || {}}
               docs={Object.keys(d.docs)} namen={d.docs} herlaad={herlaad} />
           </div>
         </div>
         <div>
-          <b style={{ color: 'var(--navy)' }}>Signify (digitaal ondertekenen)</b>
+          <b className="cd-kop"><FileSignature size={15} />Signify (digitaal ondertekenen)</b>
           {d.signify ? <SignifyLijst companyId={x.companyId} kaal opnieuw={gen} onWijzig={herlaad} /> : <div className="hint">Signify is niet gekoppeld (Instellingen).</div>}
         </div>
       </div>

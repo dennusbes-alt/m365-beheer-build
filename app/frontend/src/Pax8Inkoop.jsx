@@ -3,11 +3,11 @@
 // per looptijd en betaalperiode, met het verschil met vorige maand), Abonnementen (aantal wijzigen, opzeggen, historie) en Bestelhistorie.
 // Een Pax8-bedrijf aanmaken (`Pax8BedrijfNieuw`) wordt ook gebruikt in Sales (nieuwe klant) en in het bedrijfsvenster.
 import { useEffect, useMemo, useState } from 'react';
-import { Building2, CheckCircle2, ClipboardCheck, History, KeyRound, Minus, Plus, RefreshCw, Search, ShoppingCart, Trash2, Users, XCircle } from 'lucide-react';
+import { ArrowRight, Building2, CalendarClock, CheckCircle2, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
-import { Kpi, KpiRij } from './Rijk.jsx';
+import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { DataTabel } from './MgInzicht.jsx';
 import { doorgeven, openBedrijf, startTab } from './store.jsx';
 import { pax8BedrijfMaken } from './Pax8Bedrijf.jsx';
@@ -24,8 +24,21 @@ const SOORT_UITLEG = {
   'jaar-jaar': 'jaarverbintenis, per jaar vooraf betalen',
 };
 
+const STATUS_NL = { Active: 'actief', PendingCancel: 'opzegging gepland', Cancelled: 'opgezegd', Converted: 'omgezet', Trial: 'proef', Inactive: 'inactief' };
 const verbintenis = (t) => { const s = String(t || '').toLowerCase(); const n = (s.match(/\d+/) || [])[0];
   return !s || /month/.test(s) ? 'maandelijks opzegbaar' : /year/.test(s) ? `verbintenis ${n && n !== '1' ? `${n} jaar` : '1 jaar'}` : `verbintenis ${t}`; };
+
+// initialen en een vaste kleur per naam (klant- en leverancierslogo's)
+const KLEUREN = ['#1b7ea9', '#00aeef', '#1b8a55', '#7c4dbd', '#c2410c', '#0f766e', '#b45309', '#be185d', '#003f6b', '#4f46e5'];
+const kleurVan = (t) => KLEUREN[[...String(t || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KLEUREN.length];
+const initialen = (t) => String(t || '?').replace(/\b(b\.?v\.?|bv|holding|de|het|van)\b/gi, '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const LEV_KLEUR = { microsoft: '#0078d4', inky: '#6d28d9', acronis: '#d22630', foxit: '#ea580c', adobe: '#dc2626', dropbox: '#0061ff', google: '#1a73e8', sophos: '#005bc8' };
+const levKleur = (v) => LEV_KLEUR[String(v || '').toLowerCase().split(/\s/)[0]] || kleurVan(v);
+export function Logo({ t, kleur, klein }) { return <span className={`px-logo${klein ? ' klein' : ''}`} style={{ background: kleur || kleurVan(t) }}>{initialen(t)}</span>; }
+const Pills = ({ v, set, opties }) => (
+  <div className="rk-pills px-pills">{opties.map(([k, l, n, I]) => <button type="button" key={k} className={v === k ? 'on' : ''} onClick={() => set(k)}>{I && <I size={14} />}{l}{n != null && <span>{n}</span>}</button>)}</div>);
+const termKleur = (s) => (s === 'maand-maand' ? 'mm' : /-jaar$|^jaar-jaar/.test(s) ? 'jj' : 'jm');
+const Termen = ({ lijst, r }) => <span className={`px-termen${r ? ' r' : ''}`}>{lijst.map(([s, n]) => <span key={s} className={`px-term t-${termKleur(s)}`} title={SOORT_UITLEG[s] || s}>{n}x {s}</span>)}</span>;
 
 export function Delta({ n, title }) {
   if (n == null) return null;
@@ -36,16 +49,31 @@ export function Delta({ n, title }) {
 export default function Pax8Inkoop() {
   const [tab, setTab] = useState(() => startTab('pax8', 'bestellen'));
   const [gen, setGen] = useState(0);
+  const [start, setStart] = useState(null);   // px.inkoop.start: Pax8-klanten met tellers (kopband en Bestellen)
+  const laad = (fresh) => api('px.inkoop.start', { fresh }, { quiet: !fresh, msg: fresh ? 'Pax8 vernieuwen...' : undefined }).then(setStart).catch((e) => setStart({ error: e.message || String(e) }));
+  useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const ga = (e) => { const t = e.detail?.pax8; if (t) setTab((oud) => { if (doorgeven.pax8 || oud !== t) setGen((g) => g + 1); return t; }); };
     window.addEventListener('jd-naar', ga);
     return () => window.removeEventListener('jd-naar', ga);
   }, []);
+  const c = start?.companies || [];
+  const met = c.filter((x) => x.qty > 0);
+  const tot = c.reduce((a, x) => ({ subs: a.subs + (x.subs || 0), qty: a.qty + (x.qty || 0) }), { subs: 0, qty: 0 });
+  const nieuw = async () => { if (await pax8BedrijfMaken({})) { await laad(true); setGen((g) => g + 1); } };
+  const TABS = [['bestellen', 'Bestellen', null, ShoppingCart], ['klanten', 'Klantenoverzicht', null, Users], ['abonnementen', 'Abonnementen', null, KeyRound], ['historie', 'Bestelhistorie', null, History]];
   return (
     <div className="px8">
-      <Tabs scherm="pax8" value={tab} onChange={setTab} tabs={[['bestellen', 'Bestellen', ShoppingCart], ['klanten', 'Klantenoverzicht', Users],
-        ['abonnementen', 'Abonnementen', KeyRound], ['historie', 'Bestelhistorie', History]]} />
-      {tab === 'bestellen' && <Bestellen key={gen} naar={setTab} />}
+      <Hero icon={Package} titel="Pax8" sub="Licenties bestellen, per klant overzien en abonnementen beheren, rechtstreeks in Pax8"
+        acties={<><Btn icon={RefreshCw} onClick={() => { laad(true); setGen((g) => g + 1); }}>Vernieuwen</Btn><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw Pax8-bedrijf</Btn></>}>
+        <Kpi icon={ShoppingCart} n={c.length || (start ? 0 : '…')} l="Pax8-klanten" s="klik: bestellen voor een klant" k="c" on={tab === 'bestellen'} onClick={() => setTab('bestellen')} />
+        <Kpi icon={Users} n={start ? met.length : '…'} l="Klanten met licenties" s={start ? `${c.length - met.length} zonder abonnement` : 'ophalen...'} k="b" on={tab === 'klanten'} onClick={() => setTab('klanten')} />
+        <Kpi icon={KeyRound} n={start ? tot.qty : '…'} l="Licenties" s={start ? `${tot.subs} lopende abonnementen` : ''} k="g" on={tab === 'abonnementen'} onClick={() => setTab('abonnementen')} />
+        <Kpi icon={History} n={<ArrowRight size={20} />} l="Bestelhistorie" s="bestellingen en logboek" k="p" on={tab === 'historie'} onClick={() => setTab('historie')} />
+      </Hero>
+      <Pills v={tab} set={setTab} opties={TABS} />
+      {start?.error && <Msg kind="err">{start.error}</Msg>}
+      {tab === 'bestellen' && <Bestellen key={gen} naar={setTab} d={start} laad={laad} nieuw={nieuw} />}
       {tab === 'klanten' && <Klantenoverzicht key={gen} />}
       {tab === 'abonnementen' && <Abonnementen key={gen} />}
       {tab === 'historie' && <Historie key={gen} />}
@@ -53,25 +81,20 @@ export default function Pax8Inkoop() {
 }
 
 // ---------------------------------------------------------------- 1. Bestellen
-function Bestellen({ naar }) {
-  const [d, setD] = useState(null);
+function Bestellen({ naar, d, laad, nieuw }) {
   const [klant, setKlant] = useState(null);
   const [q, setQ] = useState('');
   const [mand, setMand] = useState([]);
   const [vooraf] = useState(() => { const x = doorgeven.pax8; delete doorgeven.pax8; return x || null; });
   const [check, setCheck] = useState(null);   // {ok, error} van de proefbestelling
-  const laad = (fresh) => api('px.inkoop.start', { fresh }, { quiet: !fresh }).then((r) => {
-    setD(r);
-    if (vooraf && !klant) {
-      const k = r.companies.find((x) => (vooraf.pax8Id && x.id === vooraf.pax8Id) || (vooraf.autotaskId != null && x.autotaskId === Number(vooraf.autotaskId)));
-      if (k) setKlant(k);
-    }
-  }).catch((e) => setD({ error: e.message || String(e) }));
-  useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // voorinvulling (licentieaanvraag, bedrijfsvenster, klantenoverzicht)
+    if (!vooraf || klant || !d?.companies) return;
+    const k = d.companies.find((x) => (vooraf.pax8Id && x.id === vooraf.pax8Id) || (vooraf.autotaskId != null && x.autotaskId === Number(vooraf.autotaskId)));
+    if (k) setKlant(k);
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setCheck(null); }, [mand, klant]);
   if (!d) return <Loading text="Pax8-klanten ophalen..." />;
-  if (d.error) return <Msg kind="err">{d.error}</Msg>;
-  const nieuw = async () => { const r = await pax8BedrijfMaken({}); if (r) { await laad(true); } };
+  if (d.error) return null;
   const regels = mand.map((x, i) => ({ ...x, lineItemNumber: i + 1 }));
   const totaal = regels.reduce((s, x) => ({ buy: s.buy + (Number(x.option.buy) || 0) * x.quantity, sell: s.sell + (Number(x.option.sell) || 0) * x.quantity }), { buy: 0, sell: 0 });
   const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '',
@@ -91,24 +114,30 @@ function Bestellen({ naar }) {
   return (
     <>
       <div className="px-stappen">
-        <span className={klant ? 'klaar' : 'nu'}>1. Klant</span><span className={klant ? (mand.length ? 'klaar' : 'nu') : ''}>2. Producten</span>
-        <span className={mand.length ? (check?.ok ? 'klaar' : 'nu') : ''}>3. Controleren bij Pax8</span><span className={check?.ok ? 'nu' : ''}>4. Bestellen</span>
+        {[['Klant', klant ? 'klaar' : 'nu', Building2], ['Producten', klant ? (mand.length ? 'klaar' : 'nu') : '', Package],
+          ['Controleren bij Pax8', mand.length ? (check?.ok ? 'klaar' : 'nu') : '', ClipboardCheck], ['Bestellen', check?.ok ? 'nu' : '', ShoppingCart]].map(([l, st, I], i) => (
+          <div key={l} className={`px-stap ${st}`}><span className="px-stap-nr">{st === 'klaar' ? <CheckCircle2 size={16} /> : i + 1}</span><span className="px-stap-l"><I size={14} />{l}</span></div>))}
       </div>
       {vooraf?.requestId && <Msg kind="info">Bestelling voor een licentieaanvraag{vooraf.what ? `: ${vooraf.what}` : ''}. Na het bestellen staat de aanvraag op besteld.</Msg>}
       {!klant ? <KlantKiezen d={d} q={q} setQ={setQ} kies={setKlant} nieuw={nieuw} ververs={() => laad(true)} />
         : <>
           <div className="px-klantbalk">
-            <Building2 size={18} /><b>{klant.name}</b>
-            <Chip k={klant.status === 'Active' ? 'g' : 'o'}>{klant.status === 'Active' ? 'actief in Pax8' : klant.status}</Chip>
-            {klant.subs > 0 && <span className="hint" style={{ margin: 0 }}>{klant.subs} abonnementen, {klant.qty} licenties</span>}
-            {klant.autotaskId != null && <button className="linkknop" onClick={() => openBedrijf(klant.autotaskId)}>Bedrijf openen</button>}
-            <Btn s onClick={() => { if (!mand.length || window.confirm('Winkelmand leegmaken en een andere klant kiezen?')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>
+            <Logo t={klant.name} />
+            <div className="px-klantbalk-t"><b>{klant.name}</b>
+              <span className="px-klantbalk-chips"><Chip k={klant.status === 'Active' ? 'g' : 'o'}>{klant.status === 'Active' ? 'actief in Pax8' : klant.status}</Chip>
+                {klant.autotaskId == null && <Chip title="Nog niet gekoppeld aan een Autotask-bedrijf">geen koppeling</Chip>}{klant.city && <span className="hint" style={{ margin: 0 }}>{klant.city}</span>}</span></div>
+            <div className="px-cijfer"><b>{klant.subs || 0}</b><span>abonnementen</span></div>
+            <div className="px-cijfer"><b>{klant.qty || 0}</b><span>licenties</span></div>
+            <div className="px-klantbalk-act">
+              {klant.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(klant.autotaskId)}>Bedrijf openen</Btn>}
+              <Btn s onClick={() => { if (!mand.length || window.confirm('Winkelmand leegmaken en een andere klant kiezen?')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>
+            </div>
           </div>
           {klant.status !== 'Active' && <Msg kind="warn">Dit Pax8-bedrijf is niet actief ({klant.status}). Pax8 laat pas bestellen als er een contactpersoon voor Admin, Billing en Technical is: vul die aan in Pax8 of maak het bedrijf opnieuw aan via 'Nieuw Pax8-bedrijf'.</Msg>}
           <div className="px-bestel">
             <Catalogus klant={klant} vooraf={vooraf} voegToe={(x) => setMand((m) => [...m, x])} />
             <Card title={`Winkelmand${mand.length ? ` (${mand.length})` : ''}`} icon={ShoppingCart} className="px-mand">
-              {!mand.length ? <div className="hint" style={{ margin: 0 }}>Nog leeg. Kies links een product en de termijn.</div>
+              {!mand.length ? <div className="px-leeg"><ShoppingCart size={30} /><b>Nog leeg</b><span>Kies links een product. Wat {klant.name} al afneemt staat bovenaan.</span></div>
                 : <>
                   {regels.map((x, i) => (
                     <div key={i} className="px-mandregel">
@@ -122,7 +151,7 @@ function Bestellen({ naar }) {
                       <div className="px-bedrag">{eur((Number(x.option.buy) || 0) * x.quantity)}<span className="hint" style={{ margin: 0 }}>verkoop {eur((Number(x.option.sell) || 0) * x.quantity)}</span></div>
                       <button className="btn s" title="Weghalen" onClick={() => setMand(mand.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
                     </div>))}
-                  <div className="px-totaal"><span>Totaal per termijn</span><b>{eur(totaal.buy)}</b><span className="hint" style={{ margin: 0 }}>verkoop {eur(totaal.sell)}</span></div>
+                  <div className="px-totaal"><span>Totaal inkoop per termijn</span><b>{eur(totaal.buy)}</b><span>verkoop {eur(totaal.sell)} · marge {eur(totaal.sell - totaal.buy)}</span></div>
                   {check && (check.ok ? <Msg kind="ok">Pax8 heeft de bestelling gecontroleerd: alles klopt. Je kunt bestellen.</Msg> : <Msg kind="err">Pax8 keurt de bestelling af: {check.error}</Msg>)}
                   <div className="btns" style={{ marginTop: 8 }}>
                     <Btn icon={ClipboardCheck} v={check?.ok ? '' : 'p'} onClick={controleer} disabled={klant.status !== 'Active'}>Controleren bij Pax8</Btn>
@@ -137,22 +166,30 @@ function Bestellen({ naar }) {
 }
 
 function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
+  const [f, setF] = useState('alle');
+  const FILTER = { alle: () => true, met: (x) => x.qty > 0, zonder: (x) => !x.qty, los: (x) => x.autotaskId == null, inact: (x) => x.status !== 'Active' };
   const zicht = useMemo(() => {
     const w = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return d.companies.filter((x) => w.every((y) => `${x.name} ${x.city} ${x.website}`.toLowerCase().includes(y)));
-  }, [d, q]);
+    return d.companies.filter((x) => FILTER[f](x) && w.every((y) => `${x.name} ${x.city} ${x.website}`.toLowerCase().includes(y)))
+      .sort((a, b) => (f === 'met' ? b.qty - a.qty : 0) || a.name.localeCompare(b.name, 'nl'));
+  }, [d, q, f]); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = (k) => d.companies.filter(FILTER[k]).length;
   return (
     <Card title="Voor welke klant bestel je?" icon={Building2} right={<div className="btns"><Btn s icon={RefreshCw} onClick={ververs}>Vernieuwen</Btn><Btn s v="p" icon={Plus} onClick={nieuw}>Nieuw Pax8-bedrijf</Btn></div>}>
-      <SearchBox value={q} onChange={setQ} placeholder="Zoek de klant in Pax8..." autoFocus />
+      <div className="px-zoekrij">
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek de klant in Pax8 (naam, plaats, website)..." autoFocus />
+        <Pills v={f} set={setF} opties={[['alle', 'Alle', n('alle')], ['met', 'Met licenties', n('met')], ['zonder', 'Zonder abonnement', n('zonder')], ['los', 'Niet gekoppeld', n('los')], ['inact', 'Niet actief', n('inact')]].filter(([k, , c]) => k === 'alle' || c)} />
+      </div>
       <div className="px-klanten">
-        {zicht.slice(0, 120).map((x) => (
-          <button key={x.id} className="px-klant" onClick={() => kies(x)}>
-            <b>{x.name}</b>
-            <span className="hint" style={{ margin: 0 }}>{[x.city, x.subs ? `${x.subs} abonnementen, ${x.qty} licenties` : 'nog geen abonnementen'].filter(Boolean).join(' · ')}</span>
-            {x.status !== 'Active' && <Chip k="o">{x.status}</Chip>}
-            {x.autotaskId == null && <Chip title="Nog niet gekoppeld aan een Autotask-bedrijf">geen koppeling</Chip>}
+        {zicht.slice(0, 150).map((x) => (
+          <button key={x.id} className={`px-klant${x.status !== 'Active' ? ' inact' : ''}`} onClick={() => kies(x)}>
+            <Logo t={x.name} />
+            <span className="px-klant-t"><b>{x.name}</b>
+              <span className="px-klant-sub">{x.city || x.website || 'Pax8-bedrijf'}</span>
+              <span className="px-klant-chips">{x.status !== 'Active' && <Chip k="o">{x.status}</Chip>}{x.autotaskId == null && <Chip title="Nog niet gekoppeld aan een Autotask-bedrijf"><Link2 size={11} /> geen koppeling</Chip>}</span></span>
+            <span className={`px-klant-n${x.qty ? '' : ' nul'}`}><b>{x.qty || 0}</b><span>{x.subs ? `${x.subs} abo` : 'geen abo'}</span></span>
           </button>))}
-        {!zicht.length && <div className="hint">Niets gevonden. Staat de klant nog niet in Pax8? Gebruik 'Nieuw Pax8-bedrijf'.</div>}
+        {!zicht.length && <div className="px-leeg"><Search size={28} /><b>Niets gevonden</b><span>Staat de klant nog niet in Pax8? Gebruik 'Nieuw Pax8-bedrijf'.</span></div>}
       </div>
     </Card>);
 }
@@ -160,14 +197,16 @@ function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
 function Catalogus({ klant, vooraf, voegToe }) {
   const [q, setQ] = useState('');
   const [lev, setLev] = useState('');
-  const [af, setAf] = useState(false);
+  const [toon, setToon] = useState('alle');   // alle | klant | wij
+  const af = toon === 'wij';
+  const alleenKlant = toon === 'klant';
   const [d, setD] = useState(null);
   const [sort, setSort] = useState(['', 'asc']);
   useEffect(() => {
     let weg = false;
-    const t = setTimeout(() => api('px.inkoop.catalogus', { q, vendor: lev, alleenAfgenomen: af }, { quiet: true }).then((r) => { if (!weg) setD(r); }).catch((e) => !weg && setD({ error: e.message || String(e) })), 250);
+    const t = setTimeout(() => api('px.inkoop.catalogus', { q, vendor: lev, alleenAfgenomen: af, alleenKlant, companyId: klant.id }, { quiet: true }).then((r) => { if (!weg) setD(r); }).catch((e) => !weg && setD({ error: e.message || String(e) })), 250);
     return () => { weg = true; clearTimeout(t); };
-  }, [q, lev, af]);
+  }, [q, lev, af, alleenKlant, klant.id]);
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => setQ((x) => `${x}`), 3000); return () => clearTimeout(t); } return undefined; }, [d]);
   useEffect(() => { if (vooraf?.productId) kies({ id: vooraf.productId, name: vooraf.what || '' }, vooraf.qty); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const kies = async (p, qty) => {
@@ -177,32 +216,48 @@ function Catalogus({ klant, vooraf, voegToe }) {
   const rijen = useMemo(() => {
     const x = [...(d?.products || [])];
     const [k, r] = sort;
-    if (k) x.sort((a, b) => { const u = typeof a[k] === 'number' ? a[k] - b[k] : String(a[k]).localeCompare(String(b[k]), 'nl'); return r === 'asc' ? u : -u; });
+    if (k) x.sort((a, b) => { const u = typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), 'nl'); return r === 'asc' ? u : -u; });
     return x;
   }, [d, sort]);
-  const th = (k, l, r) => <th className={`${r ? 'r' : ''} ${sort[0] === k ? 'aan' : ''}`} onClick={() => setSort([k, sort[0] === k && sort[1] === 'asc' ? 'desc' : 'asc'])} style={{ cursor: 'pointer' }}>{l}{sort[0] === k ? (sort[1] === 'asc' ? ' ▲' : ' ▼') : ''}</th>;
+  const SORT = [['', 'Aanbevolen (klant eerst)'], ['name', 'Naam'], ['vendor', 'Leverancier'], ['ownCustomers', 'Meeste klanten'], ['ownQty', 'Meeste licenties']];
+  const nKlant = d?.customerTop?.length || 0;
   return (
     <Card title="Producten" icon={Search}>
-      <div className="mgi-balk">
-        <label className="mgi-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, leverancier of SKU..." autoFocus /></label>
-        <select value={lev} onChange={(e) => setLev(e.target.value)} className={lev ? 'aan' : ''}><option value="">Leverancier: alle</option>{(d?.vendors || []).map(([k, n]) => <option key={k} value={k}>{k} ({n})</option>)}</select>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={af} onChange={(e) => setAf(e.target.checked)} />Alleen wat we al afnemen</label>
-        {d && <span className="mgi-telling">{d.total > rijen.length ? `${rijen.length} van ${d.total}` : rijen.length}</span>}
+      <div className="px-zoekrij">
+        <label className="mgi-zoek px-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, leverancier of SKU..." autoFocus /></label>
+        <select value={lev} onChange={(e) => setLev(e.target.value)} className={`px-select${lev ? ' aan' : ''}`}><option value="">Alle leveranciers</option>{(d?.vendors || []).map(([k, n]) => <option key={k} value={k}>{k} ({n})</option>)}</select>
+        <select value={sort[0]} onChange={(e) => setSort([e.target.value, ['ownCustomers', 'ownQty'].includes(e.target.value) ? 'desc' : 'asc'])} className="px-select">{SORT.map(([k, l]) => <option key={k} value={k}>Sorteren: {l}</option>)}</select>
+        {d && <span className="px-telling">{d.total > rijen.length ? `${rijen.length} van ${d.total}` : rijen.length} producten</span>}
       </div>
+      <Pills v={toon} set={setToon} opties={[['alle', 'Alle producten', null, Package], ['klant', `Bij ${klant.name}`, nKlant, Building2], ['wij', 'Wat Justdata afneemt', null, Sparkles]]} />
       {d?.loading && <div className="hint">De volledige Pax8-catalogus wordt op de achtergrond geladen{d.source === 'zoeken' ? '; tot die tijd zoekt de app rechtstreeks in Pax8 (typ minstens 2 tekens)' : ''}.</div>}
       {d?.error && <Msg kind="err">{d.error}</Msg>}
+      {d?.customerTop?.length > 0 && !q && (
+        <div className="px-top">
+          <div className="px-top-kop"><Sparkles size={16} />Meest afgenomen door {klant.name}<span>klik om opnieuw te bestellen</span></div>
+          <div className="px-top-lijst">
+            {d.customerTop.slice(0, 8).map((p, i) => (
+              <button key={p.id} type="button" className="px-top-kaart" onClick={() => kies({ id: p.id, name: p.name })} title="Kiezen">
+                <span className="px-top-nr">{i + 1}</span>
+                <span className="px-top-tekst"><b>{p.name}</b><Termen lijst={p.terms} /></span>
+                <span className="px-top-aantal">{p.qty}</span>
+              </button>))}
+          </div>
+        </div>)}
       {!d ? <Loading text="Catalogus..." /> : (
-        <div className="mgi-scroll px-cat">
-          <table>
-            <thead><tr>{th('name', 'Product')}{th('vendor', 'Leverancier')}{th('sku', 'SKU')}{th('ownCustomers', 'Klanten', true)}{th('ownQty', 'Licenties', true)}<th /></tr></thead>
-            <tbody>
-              {rijen.map((p) => <tr key={p.id} className="klik" onClick={() => kies(p)}>
-                <td><b>{p.name}</b>{p.commit && <Chip title="Vereist een verbintenis (commitment)">verbintenis</Chip>}{p.desc && <div className="hint" style={{ margin: 0 }}>{p.desc.slice(0, 120)}</div>}</td>
-                <td>{p.vendor}</td><td className="hint">{p.sku}</td><td className="r">{p.ownCustomers || ''}</td><td className="r">{p.ownQty || ''}</td>
-                <td className="r"><Btn s v="p" icon={Plus} onClick={(e) => { e.stopPropagation(); kies(p); }}>Kiezen</Btn></td></tr>)}
-              {!rijen.length && <tr><td colSpan={6} className="hint">{q.length < 2 && d.source === 'zoeken' ? 'Typ om te zoeken.' : 'Niets gevonden.'}</td></tr>}
-            </tbody>
-          </table>
+        <div className="px-cat">
+          {rijen.map((p) => (
+            <div key={p.id} className={`px-prod${p.customerQty ? ' heeft' : ''}`} onClick={() => kies(p)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') kies(p); }}>
+              <Logo t={p.vendor || p.name} kleur={levKleur(p.vendor)} />
+              <div className="px-prod-t">
+                <div className="px-prod-naam"><b>{p.name}</b>{p.commit && <Chip title="Vereist een verbintenis (commitment)">verbintenis</Chip>}</div>
+                <div className="px-prod-sub">{[p.vendor, p.sku].filter(Boolean).join(' · ')}{p.ownCustomers ? ` · bij ${p.ownCustomers} klant${p.ownCustomers === 1 ? '' : 'en'} (${p.ownQty} licenties)` : ''}</div>
+                {p.desc && <div className="px-prod-desc">{p.desc.slice(0, 140)}</div>}
+              </div>
+              {p.customerQty > 0 && <div className="px-prod-klant"><b>{p.customerQty}</b><span>bij {klant.name}</span><Termen lijst={p.customerTerms} r /></div>}
+              <Btn s v="p" icon={Plus} onClick={(e) => { e.stopPropagation(); kies(p); }}>Kiezen</Btn>
+            </div>))}
+          {!rijen.length && <div className="px-leeg"><Search size={28} /><b>{q.length < 2 && d.source === 'zoeken' ? 'Typ om te zoeken' : 'Niets gevonden'}</b>{toon !== 'alle' && <span>Zoek eventueel in 'Alle producten'.</span>}</div>}
         </div>)}
     </Card>);
 }
@@ -215,7 +270,8 @@ function ProductVenster({ p, klant, qty, close }) {
   useEffect(() => {
     api('px.inkoop.product', { productId: p.id, companyId: klant.id, autotaskCompanyId: klant.autotaskId }, { msg: 'Bestelopties ophalen bij Pax8...' }).then((r) => {
       setD(r); setProv(r.defaults || {});
-      const voorkeur = r.options.find((o) => o.label === 'jaar-maand') || r.options[0];
+      const meest = [...r.options].sort((a, b) => (b.customerQty || 0) - (a.customerQty || 0))[0];
+      const voorkeur = (meest?.customerQty ? meest : null) || r.options.find((o) => o.label === 'jaar-maand') || r.options[0];
       if (voorkeur) setOpt(voorkeur.key);
     }).catch((e) => setD({ error: e.message || String(e) }));
   }, [p.id, klant.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -227,16 +283,17 @@ function ProductVenster({ p, klant, qty, close }) {
   const ok = o && n >= 1 && (!d.requiresCommitment || o.commitmentTermId) && !leeg.length;
   return (
     <>
-      <h3>{d.name || p.name}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{d.vendor}{d.sku ? ` · ${d.sku}` : ''} · voor {klant.name}</div>
+      <div className="px-vkop"><Logo t={d.vendor || d.name} kleur={levKleur(d.vendor)} /><div><h3>{d.name || p.name}</h3>
+        <div className="px-vkop-sub">{d.vendor}{d.sku ? ` · ${d.sku}` : ''} · voor <b>{klant.name}</b></div></div></div>
       {d.desc && <div className="hint">{d.desc}</div>}
+      {d.customerTerms?.length > 0 && <Msg kind="info">{klant.name} neemt dit al af: {d.customerTerms.map(([s, n]) => `${n}x ${s}`).join(', ')}. De termijn die de klant het meest heeft staat voorgekozen.</Msg>}
       <label className="f">Termijn en betaling</label>
       {!d.options.length && <Msg kind="warn">Pax8 geeft geen prijzen voor dit product bij deze klant.</Msg>}
       <div className="px-opties">
         {d.options.map((x) => (
           <label key={x.key} className={`px-optiekaart ${opt === x.key ? 'on' : ''}`}>
             <input type="radio" checked={opt === x.key} onChange={() => setOpt(x.key)} />
-            <span><b>{x.label}</b><span className="hint" style={{ margin: 0 }}>{x.billingLabel}{` · ${verbintenis(x.commitmentTerm)}`}</span>
+            <span><b>{x.label}</b>{x.customerQty > 0 && <span className="px-term aan" title={`${klant.name} heeft dit al`}>al {x.customerQty} bij klant</span>}<span className="hint" style={{ margin: 0 }}>{x.billingLabel}{` · ${verbintenis(x.commitmentTerm)}`}</span>
               {x.rules && <span className="hint" style={{ margin: 0 }}>{x.rules.down === false ? 'minderen niet tijdens de termijn' : 'minderen mag'}{x.rules.earlyCancel === false ? ' · niet tussentijds opzeggen' : ''}{x.rules.autoRenew ? ' · verlengt automatisch' : ''}</span>}</span>
             <span className="px-prijs">{eur(x.buy)}<span className="hint" style={{ margin: 0 }}>verkoop {eur(x.sell)}</span></span>
           </label>))}
@@ -320,17 +377,14 @@ function Klantenoverzicht() {
         {soorten.slice(0, 4).map((s) => <Kpi key={s} n={perSoort[s]} l={s} s={SOORT_UITLEG[s] || ''} k={s === 'maand-maand' ? 'o' : s.endsWith('-jaar') ? 'g' : 'p'} />)}
         <Kpi n={eur(tot.cost)} l="Inkoop per maand" s={`verkoop ${eur(tot.price)}`} k="n" />
       </KpiRij>
-      <div className="px-uitleg"><span className="hint" style={{ margin: 0 }}>{basis}</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn><Btn s icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({})) laad(true); }}>Nieuw Pax8-bedrijf</Btn></div>
-      <div className="btns" style={{ marginTop: 8 }}>
-        <Btn s v={wg === 'klanten' ? 'p' : ''} onClick={() => setWg('klanten')}>Per klant</Btn>
-        <Btn s v={wg === 'regels' ? 'p' : ''} onClick={() => setWg('regels')}>Alle licenties</Btn>
-      </div>
+      <div className="px-uitleg"><CalendarClock size={16} /><span>{basis}</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
+      <Pills v={wg} set={setWg} opties={[['klanten', 'Per klant', d.customers.length, Users], ['regels', 'Alle licenties', d.lines.length, KeyRound]]} />
       {wg === 'klanten' ? <>
         <DataTabel titel="Pax8-licenties per klant" sub={`stand ${maandNaam(d.month)}`} kolommen={kolKlant} rijen={d.customers} zoek={['name']} sort={['name', 'asc']} max={200}
           filters={[filterVerschil((r) => r.diff), { k: 'st', l: 'Status', opties: [['opz', 'Met opzegging'], ['inact', 'Niet actief in Pax8'], ['leeg', 'Zonder licenties']], fn: (r, w) => (w === 'opz' ? r.pendingCancel > 0 : w === 'inact' ? r.status && r.status !== 'Active' : r.qty === 0) },
             { k: 'heeft', l: 'Heeft', opties: soorten.map((s) => [s, s]), fn: (r, w) => (r.perSoort[w] || 0) > 0 }]}
           onRij={(r) => setKies(r.id === kies ? null : r.id)} leeg="Geen klanten." />
-        {k && <Card title={k.name} icon={Building2} right={<div className="btns"><Delta n={k.diff} /><span className="hint" style={{ margin: 0 }}>{k.prev} → {k.qty}</span>{k.autotaskId != null && <Btn s onClick={() => openBedrijf(k.autotaskId)}>Bedrijf openen</Btn>}
+        {k && <Card title={k.name} icon={Building2} className="px-detail" right={<div className="btns"><Delta n={k.diff} /><span className="hint" style={{ margin: 0 }}>{k.prev} → {k.qty}</span>{k.autotaskId != null && <Btn s onClick={() => openBedrijf(k.autotaskId)}>Bedrijf openen</Btn>}
           <Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: k.id }; window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })); }}>Bestellen</Btn><Btn s icon={XCircle} onClick={() => setKies(null)}>Sluiten</Btn></div>}>
           <DataTabel titel={`Pax8-licenties ${k.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === k.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} />
         </Card>}
@@ -344,21 +398,34 @@ function Klantenoverzicht() {
 function Abonnementen() {
   const [d, setD] = useState(null);
   const [opgezegd, setOpgezegd] = useState(false);
+  const [snel, setSnel] = useState('alle');
   const laad = (fresh) => api('px.inkoop.abonnementen', { cancelled: opgezegd, fresh }, { quiet: !fresh }).then(setD).catch((e) => setD({ error: e.message || String(e) }));
   useEffect(() => { laad(false); }, [opgezegd]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Abonnementen ophalen..." />;
   if (d.error) return <Msg kind="err">{d.error}</Msg>;
-  const subs = d.subscriptions;
+  const alle = d.subscriptions;
+  const SNEL = { alle: () => true, venster: (x) => x.nceWindow, opzeg: (x) => x.status === 'PendingCancel', mm: (x) => x.termLabel === 'maand-maand', jaar: (x) => x.termLabel !== 'maand-maand' };
+  const subs = alle.filter(SNEL[snel]);
   const open = async (s) => { if (await openModal((close) => <AboVenster s={s} close={close} />, { wide: true })) laad(true); };
   const uniek = (k) => [...new Set(subs.map((x) => x[k]).filter(Boolean))].sort().map((x) => [x, x]);
+  const n = (k) => alle.filter(SNEL[k]).length;
+  const kosten = alle.filter((x) => x.status !== 'Cancelled').reduce((a, x) => a + (x.monthCost || 0), 0);
   return (
     <>
-      <div className="px-uitleg"><span className="hint" style={{ margin: 0 }}>Klik op een abonnement om het aantal te wijzigen, op te zeggen of de historie te zien. Microsoft (NCE): minderen of opzeggen kan alleen in de eerste 7 dagen na bestellen of verlengen; daarna per einde termijn.</span>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={opgezegd} onChange={(e) => setOpgezegd(e.target.checked)} />Ook opgezegde</label>
+      <KpiRij>
+        <Kpi icon={KeyRound} n={alle.length} l="Abonnementen" s={`${alle.reduce((a, x) => a + x.qty, 0)} licenties`} k="b" on={snel === 'alle'} onClick={() => setSnel('alle')} />
+        <Kpi icon={CheckCircle2} n={n('venster')} l="In 7-dagenvenster" s="minderen/opzeggen kan nog" k="g" on={snel === 'venster'} onClick={() => setSnel(snel === 'venster' ? 'alle' : 'venster')} />
+        <Kpi icon={XCircle} n={n('opzeg')} l="Opzegging gepland" s="loopt af per einddatum" k="o" on={snel === 'opzeg'} onClick={() => setSnel(snel === 'opzeg' ? 'alle' : 'opzeg')} />
+        <Kpi icon={CalendarClock} n={n('jaar')} l="Met jaarverbintenis" s={`${n('mm')} maand-maand`} k="p" on={snel === 'jaar'} onClick={() => setSnel(snel === 'jaar' ? 'alle' : 'jaar')} />
+        <Kpi icon={Euro} n={eur(kosten)} l="Inkoop per maand" s="lopende abonnementen" k="c" />
+      </KpiRij>
+      <div className="px-uitleg"><KeyRound size={16} /><span>Klik op een abonnement om het aantal te wijzigen, op te zeggen of de historie te zien. Microsoft (NCE): minderen of opzeggen kan alleen in de eerste 7 dagen na bestellen of verlengen; daarna per einde termijn.</span>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
+      <Pills v={opgezegd ? 'ook' : 'lopend'} set={(k) => setOpgezegd(k === 'ook')} opties={[['lopend', 'Lopend'], ['ook', 'Ook opgezegde']]} />
       <DataTabel titel="Pax8-abonnementen" kolommen={[
         { k: 'company', l: 'Klant' }, { k: 'product', l: 'Product', f: (r) => <span><b>{r.product}</b>{r.nceWindow && <Chip k="g" title="Binnen 7 dagen na bestellen/verlengen: minderen en opzeggen kan nog">7-dagenvenster</Chip>}</span> },
-        { k: 'termLabel', l: 'Termijn' }, { k: 'qty', l: 'Aantal', r: true, som: 'n' }, { k: 'status', l: 'Status' }, { k: 'start', l: 'Sinds', f: (r) => datum(r.start) },
+        { k: 'termLabel', l: 'Termijn', f: (r) => <span className={`px-term t-${termKleur(r.termLabel)}`} title={SOORT_UITLEG[r.termLabel] || ''}>{r.termLabel}</span> }, { k: 'qty', l: 'Aantal', r: true, som: 'n' },
+        { k: 'status', l: 'Status', f: (r) => <Chip k={r.status === 'Active' ? 'g' : r.status === 'PendingCancel' ? 'o' : r.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[r.status] || r.status}</Chip> }, { k: 'start', l: 'Sinds', f: (r) => datum(r.start) },
         { k: 'commitmentEnd', l: 'Einde termijn', f: (r) => datum(r.commitmentEnd) }, { k: 'monthCost', l: 'Inkoop p/m', r: true, som: 'eur', f: (r) => eur(r.monthCost) }]}
         rijen={subs} zoek={['company', 'product']} sort={['company', 'asc']} max={150} onRij={open}
         filters={[{ k: 'c', l: 'Klant', opties: uniek('company'), fn: (r, w) => r.company === w }, { k: 't', l: 'Termijn', opties: uniek('termLabel'), fn: (r, w) => r.termLabel === w },
@@ -383,8 +450,9 @@ function AboVenster({ s, close }) {
   };
   return (
     <>
-      <h3>{s.product}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{s.company} · {s.termLabel} · {s.status}{s.commitmentEnd ? ` · termijn tot ${datum(s.commitmentEnd)}` : ''}</div>
+      <div className="px-vkop"><Logo t={s.company} /><div><h3>{s.product}</h3>
+        <div className="px-vkop-sub"><b>{s.company}</b> · <span className={`px-term t-${termKleur(s.termLabel)}`}>{s.termLabel}</span> · {STATUS_NL[s.status] || s.status}{s.commitmentEnd ? ` · termijn tot ${datum(s.commitmentEnd)}` : ''}</div></div>
+        <div className="px-cijfer"><b>{s.qty}</b><span>licenties</span></div></div>
       {s.nceWindow ? <Msg kind="ok">Binnen 7 dagen na bestellen of verlengen: minderen en opzeggen kan nu nog.</Msg> : null}
       <Card title="Aantal wijzigen" icon={Plus}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -421,14 +489,18 @@ function Historie() {
   if (d.error) return <Msg kind="err">{d.error}</Msg>;
   const klanten = [...new Set(d.orders.map((x) => x.company).filter(Boolean))].sort().map((x) => [x, x]);
   const soorten = { bestelling: 'Bestelling', wijziging: 'Aantal gewijzigd', opzegging: 'Opzegging', bedrijf: 'Bedrijf aangemaakt' };
+  const recent = d.orders.filter((r) => r.date && (Date.now() - new Date(r.date).getTime()) / 864e5 <= 30).length;
   return (
     <>
-      <div className="px-uitleg"><span className="hint" style={{ margin: 0 }}>Bestellingen uit Pax8 (ook die in de Pax8-portal zijn gedaan) en het logboek van wat er via de app is besteld, gewijzigd en opgezegd.</span>
+      <KpiRij>
+        <Kpi icon={ShoppingCart} n={d.orders.length} l="Bestellingen" s="uit Pax8 (app en portal)" k="b" on={wg === 'orders'} onClick={() => setWg('orders')} />
+        <Kpi icon={CalendarClock} n={recent} l="Laatste 30 dagen" s="bestellingen" k="c" />
+        <Kpi icon={Sparkles} n={d.orders.filter((x) => x.viaApp).length} l="Via de app" s={`${d.orders.filter((x) => !x.viaApp).length} via de Pax8-portal`} k="g" />
+        <Kpi icon={History} n={d.log.length} l="Logboek app" s="besteld, gewijzigd, opgezegd" k="p" on={wg === 'log'} onClick={() => setWg('log')} />
+      </KpiRij>
+      <div className="px-uitleg"><History size={16} /><span>Bestellingen uit Pax8 (ook die in de Pax8-portal zijn gedaan) en het logboek van wat er via de app is besteld, gewijzigd en opgezegd.</span>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-      <div className="btns" style={{ marginTop: 8 }}>
-        <Btn s v={wg === 'orders' ? 'p' : ''} onClick={() => setWg('orders')}>Bestellingen ({d.orders.length})</Btn>
-        <Btn s v={wg === 'log' ? 'p' : ''} onClick={() => setWg('log')}>Logboek app ({d.log.length})</Btn>
-      </div>
+      <Pills v={wg} set={setWg} opties={[['orders', 'Bestellingen', d.orders.length, ShoppingCart], ['log', 'Logboek app', d.log.length, History]]} />
       {wg === 'orders' ? <DataTabel titel="Pax8-bestellingen" kolommen={[
         { k: 'date', l: 'Datum', f: (r) => datum(r.date) }, { k: 'company', l: 'Klant' }, { k: 'what', l: 'Wat' },
         { k: 'by', l: 'Besteld door' }, { k: 'viaApp', l: 'Via', v: (r) => (r.viaApp ? 'app' : 'Pax8'), f: (r) => (r.viaApp ? <Chip k="g">app</Chip> : <Chip>Pax8-portal</Chip>) }, { k: 'id', l: 'Bestelnummer', f: (r) => <span className="hint">{r.id}</span> }]}

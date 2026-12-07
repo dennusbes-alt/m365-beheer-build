@@ -861,6 +861,46 @@ def doc_staat(rec: dict, enveloppen: list[dict]) -> dict:
     return uit
 
 
+def afspraken(cid: int) -> dict | None:
+    """Wat er in de contractdocumenten (offerte, NDA, verwerkersovereenkomst, SLA) van dit bedrijf is afgesproken, voor de automatische
+    IT Glue-documentatie 'Afspraken en procedures'. None als er voor dit bedrijf nog niets is opgesteld. Alleen lezen."""
+    from .h_contractdocs_tekst import PRIORITEITEN
+    rec = _json(f'contractdocs:{cid}')
+    data = rec.get('data') or {}
+    if not data and not rec.get('signed') and not rec.get('history'):
+        return None
+    j = instellingen()
+    staat = doc_staat(rec, _enveloppen(cid))
+    docs = [{'key': k, 'name': n, 'state': (staat.get(k) or {}).get('state', 'geen'), 'label': (staat.get(k) or {}).get('label', 'Nog niet gemaakt')}
+            for k, (n, _) in DOCUMENTEN.items()]
+    heeft = {d['key'] for d in docs if d['state'] != 'geen'}
+    pakket = PAKKETTEN.get(data.get('pakket')) if isinstance(PAKKETTEN, dict) else None
+    uit = {'docs': docs, 'ingangsdatum': datum_nl(data['ingangsdatum']) if data.get('ingangsdatum') else '',
+           'overeenkomst': data.get('overeenkomst') or '', 'pakket': (pakket.get('naam') if isinstance(pakket, dict) else pakket) or data.get('pakket') or '',
+           'omvang': data.get('omvang') or '', 'contacten': [x for x in data.get('contacten') or [] if isinstance(x, dict) and str(x.get('naam') or '').strip()],
+           'vestigingen': data.get('vestigingen') or '', 'calamiteitenroute': data.get('calamiteitenroute') or '', 'afwijkingen': data.get('afwijkingen') or '',
+           'bijzondereGegevens': data.get('bijzondereGegevens') or '', 'betrokkenen': data.get('betrokkenen') or ''}
+    if 'sla' in heeft:
+        uit['sla'] = {'servicedeskTel': j.get('servicedeskTel') or '', 'servicedeskMail': j.get('servicedeskMail') or '', 'escalatieTel': j.get('escalatieTel') or '',
+                      'calamiteitTel': j.get('calamiteitTel') or '', 'openingstijden': j.get('openingstijden') or '', 'p1LocatieUren': j.get('p1LocatieUren') or '',
+                      'tariefRegulier': j.get('tariefRegulier'), 'tariefCalamiteit': j.get('tariefCalamiteit'), 'versie': j.get('slaVersie') or '',
+                      'prioriteiten': [list(r) for r in PRIORITEITEN]}
+        b = data.get('backup') or {}
+        if b:
+            uit['backup'] = {'m365': bool(b.get('m365')), 'retentieDagen': b.get('retentieDagen'), 'rpoUren': b.get('rpoUren'), 'rtoUren': b.get('rtoUren'),
+                             'frequentie': b.get('frequentie') or '', 'overig': b.get('overig') or ''}
+    if 'vwo' in heeft:
+        kies = set(data.get('subverwerkers') or [])
+        namen = [s['naam'] for s in SUBVERWERKERS if s['key'] in kies]
+        namen += [str(x.get('naam')).strip() for x in data.get('extraSubverwerkers') or [] if isinstance(x, dict) and str(x.get('naam') or '').strip()]
+        uit['vwo'] = {'meldtermijnUren': j.get('meldtermijnUren'), 'exitDagen': data.get('exitDagen'), 'subverwerkers': namen,
+                      'locaties': data.get('locaties') or ''}
+    if 'nda' in heeft:
+        n = data.get('nda') or {}
+        uit['nda'] = {'jaren': n.get('jaren'), 'perSchending': n.get('perSchending'), 'perDag': n.get('perDag'), 'maximum': n.get('maximum')}
+    return uit
+
+
 @api('sa.docs.map')
 def sa_docs_map(c: Ctx, b: dict) -> dict:
     from .h_rapport import _openen

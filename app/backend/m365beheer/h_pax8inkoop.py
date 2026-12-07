@@ -96,12 +96,45 @@ def _logregel(c: Ctx, soort: str, tekst: str, extra: dict | None = None) -> None
 
 
 # ---------------------------------------------------------------- catalogus
+def _sku(x: dict) -> str:
+    """SKU leesbaar: bij Microsoft staat er JSON in vendorSku ('{"productId": "CFQ7TTC0LDPB", ...}'); dan de product-ID."""
+    w = x.get('vendorSku') or x.get('sku') or ''
+    if isinstance(w, str) and w.strip().startswith('{'):
+        try:
+            w = json.loads(w)
+        except ValueError:
+            return ''
+    if isinstance(w, dict):
+        return str(w.get('productId') or w.get('sku') or w.get('skuId') or '')
+    return str(w)
+
+
+def klant_gebruik(pax8_id: str) -> dict:
+    """{productId: {qty, name, soorten: {soortlabel: aantal}}} van wat deze klant nu in Pax8 afneemt (lopende abonnementen)."""
+    uit: dict = {}
+    if not pax8_id:
+        return uit
+    for x in _alle_subs():
+        if x.get('companyId') != pax8_id or (x.get('status') or '') in ('Cancelled', 'Converted', 'Inactive'):
+            continue
+        qty = int(float(x.get('quantity') or 0))
+        d = uit.setdefault(str(x.get('productId')), {'qty': 0, 'name': x.get('productName') or '', 'soorten': {}})
+        s = _soort(x, P.sub_termijn(x))['soort']
+        d['qty'] += qty
+        d['soorten'][s] = d['soorten'].get(s, 0) + qty
+    return uit
+
+
+def _soorten_lijst(s: dict) -> list:
+    return sorted(([k, v] for k, v in s.items()), key=lambda kv: -kv[1])
+
+
 def _laad_catalogus() -> None:
     try:
         r = P._alle('/products', {'sort': 'name'}, 80)   # noqa: SLF001
         if r:
             P._log_velden('product', r[0])   # noqa: SLF001
-        _CAT.update(items=[{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': x.get('vendorSku') or x.get('sku') or '',
+        _CAT.update(items=[{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': _sku(x),
                             'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in r if x.get('id')],
                     at=time.time(), error='')
         log.info('Pax8-inkoop: catalogus geladen (%d producten)', len(_CAT['items']))
@@ -135,7 +168,8 @@ def _afgenomen() -> dict:
 
 @api('px.inkoop.catalogus')
 def px_inkoop_catalogus(c: Ctx, b: dict) -> dict:
-    """{q, vendor, alleenAfgenomen}: producten zoeken. Max. 400 regels; leveranciers met aantallen voor het filter."""
+    """{q, vendor, alleenAfgenomen, alleenKlant, companyId}: producten zoeken. Max. 400 regels; leveranciers met aantallen voor het filter.
+    Met companyId (Pax8-bedrijf): wat deze klant al afneemt staat bovenaan (meeste licenties eerst), met per termijn het aantal."""
     _eis(c)
     q = str(b.get('q') or '').strip().lower()
     cat = catalogus()
@@ -145,12 +179,20 @@ def px_inkoop_catalogus(c: Ctx, b: dict) -> dict:
         cat = []
         if len(q) >= 2:
             j = P._req('GET', '/products', params={'search': q, 'page': 0, 'size': 100})   # noqa: SLF001
-            cat = [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': x.get('vendorSku') or x.get('sku') or '',
+            cat = [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': _sku(x),
                     'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in (j.get('content') or [])]
     try:
         af = _afgenomen()
     except ApiFout:
         af = {}
+    try:
+        kg = klant_gebruik(str(b.get('companyId') or ''))
+    except ApiFout:
+        kg = {}
+    bekend = {str(x['id']) for x in cat}
+    for pid, k in kg.items():   # producten van de klant die (nog) niet in de geladen lijst staan
+        if pid not in bekend:
+            cat = cat + [{'id': pid, 'name': k['name'], 'vendor': '', 'sku': '', 'desc': '', 'commit': False}]
     woorden = q.split()
     lev = str(b.get('vendor') or '')
     rijen = []
@@ -159,16 +201,22 @@ def px_inkoop_catalogus(c: Ctx, b: dict) -> dict:
         if woorden and not all(w in tekst for w in woorden):
             continue
         a = af.get(str(x['id']))
-        if b.get('alleenAfgenomen') and not a:
+        k = kg.get(str(x['id']))
+        if b.get('alleenAfgenomen') and not a and not k:
             continue
-        rijen.append({**x, 'ownQty': a['qty'] if a else 0, 'ownCustomers': a['customers'] if a else 0})
+        if b.get('alleenKlant') and not k:
+            continue
+        rijen.append({**x, 'ownQty': a['qty'] if a else 0, 'ownCustomers': a['customers'] if a else 0,
+                      'customerQty': k['qty'] if k else 0, 'customerTerms': _soorten_lijst(k['soorten']) if k else []})
     leveranciers: dict = {}
     for x in rijen:
         leveranciers[x['vendor']] = leveranciers.get(x['vendor'], 0) + 1
     if lev:
         rijen = [x for x in rijen if x['vendor'] == lev]
-    rijen.sort(key=lambda x: (-x['ownCustomers'], x['name'].lower()))
-    return {'products': rijen[:400], 'total': len(rijen), 'vendors': sorted(leveranciers.items(), key=lambda v: -v[1])[:60], 'source': bron,
+    rijen.sort(key=lambda x: (-x['customerQty'], -x['ownCustomers'], x['name'].lower()))
+    top = sorted(({'id': pid, 'name': next((y['name'] for y in cat if str(y['id']) == pid), k['name']), 'qty': k['qty'], 'terms': _soorten_lijst(k['soorten'])}
+                  for pid, k in kg.items() if k['qty'] > 0), key=lambda x: -x['qty'])
+    return {'products': rijen[:400], 'total': len(rijen), 'vendors': sorted(leveranciers.items(), key=lambda v: -v[1])[:60], 'source': bron, 'customerTop': top,
             'loading': bool(_CAT['busy']), 'error': _CAT['error']}
 
 
@@ -183,7 +231,7 @@ def px_inkoop_product(c: Ctx, b: dict) -> dict:
     uit: dict = {'productId': pid}
     try:
         p = P._req('GET', f'/products/{pid}') or {}   # noqa: SLF001
-        uit.update(name=p.get('name') or '', vendor=p.get('vendorName') or '', sku=p.get('vendorSku') or p.get('sku') or '',
+        uit.update(name=p.get('name') or '', vendor=p.get('vendorName') or '', sku=_sku(p),
                    desc=p.get('shortDescription') or '', requiresCommitment=bool(p.get('requiresCommitment')))
     except ApiFout:
         x = next((y for y in (catalogus() or []) if str(y['id']) == pid), {})
@@ -231,7 +279,14 @@ def px_inkoop_product(c: Ctx, b: dict) -> dict:
                'options': x.get('possibleValues') or []} for x in ((pv.get('content') or []) if isinstance(pv, dict) else []) if x.get('key')]
     if velden:
         log.info('Pax8-inkoop: provisioning-velden %s: %s', uit.get('name'), [v['key'] for v in velden])
-    uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=_standaard_velden(c, b, velden))
+    try:
+        heeft = (klant_gebruik(cid).get(pid) or {}).get('soorten') or {}
+    except ApiFout:
+        heeft = {}
+    for o in opties:   # wat de klant van dit product al per termijn afneemt
+        o['customerQty'] = heeft.get(o['label'], 0)
+    uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=_standaard_velden(c, b, velden),
+               customerTerms=_soorten_lijst(heeft))
     return uit
 
 
@@ -264,14 +319,11 @@ def _standaard_velden(c: Ctx, b: dict, velden: list) -> dict:
 
 # ---------------------------------------------------------------- klanten (Pax8-bedrijven)
 def _bedrijven_alle(vers: bool = False) -> list[dict]:
-    item = _C.get('bedr')
-    if item and not vers and time.time() - item[0] < 900:
-        return item[1]
-    r = P._alle('/companies', {'sort': 'name'}, 40)   # noqa: SLF001
-    uit = [{'id': x.get('id'), 'name': x.get('name') or '', 'status': x.get('status') or 'Active', 'externalId': str(x.get('externalId') or ''),
-            'website': x.get('website') or '', 'city': (x.get('address') or {}).get('city') or '', 'approval': bool(x.get('orderApprovalRequired'))} for x in r]
-    _C['bedr'] = (time.time(), uit)
-    return uit
+    def haal():
+        r = P._alle('/companies', {'sort': 'name'}, 40)   # noqa: SLF001
+        return [{'id': x.get('id'), 'name': x.get('name') or '', 'status': x.get('status') or 'Active', 'externalId': str(x.get('externalId') or ''),
+                 'website': x.get('website') or '', 'city': (x.get('address') or {}).get('city') or '', 'approval': bool(x.get('orderApprovalRequired'))} for x in r]
+    return [dict(x) for x in _vers_of_bekend('bedr', haal, vers, 900, 24 * 3600)]   # kopie: px.inkoop.start vult er tellers in
 
 
 @api('px.inkoop.start')
@@ -281,11 +333,14 @@ def px_inkoop_start(c: Ctx, b: dict) -> dict:
     catalogus()
     k = P._koppeling()   # noqa: SLF001
     omgekeerd = {v: kk for kk, v in k['companies'].items()}
-    bedr = _bedrijven_alle(bool(b.get('fresh')))
-    try:
-        abo = P._alle_abonnementen()   # noqa: SLF001
-    except ApiFout:
-        abo = []
+    from .clients import Draden
+    with Draden(max_workers=2) as ex:
+        f_abo = ex.submit(P._alle_abonnementen)   # noqa: SLF001
+        bedr = _bedrijven_alle(bool(b.get('fresh')))
+        try:
+            abo = f_abo.result()
+        except ApiFout:
+            abo = []
     per: dict = {}
     for x in abo:
         d = per.setdefault(x.get('companyId'), {'subs': 0, 'qty': 0})
@@ -642,14 +697,56 @@ LOOPTIJD_NL = {'maand': 'maand', '1j': '1 jaar', '2j': '2 jaar', '3j': '3 jaar',
 BETALING_NL = {'Monthly': 'maand', 'Annual': 'jaar', '2-Year': '2 jaar', '3-Year': '3 jaar', 'One-Time': 'eenmalig', 'Trial': 'proef', 'Activation': 'activatie'}
 
 
-def _alle_subs(vers: bool = False) -> list[dict]:
-    """Alle Pax8-abonnementen (alle statussen, ruw), 5 minuten onthouden; gedeeld met px.inkoop.abonnementen."""
-    item = _C.get('subs')
-    if item and not vers and time.time() - item[0] < 300:
+def _vers_of_bekend(sleutel: str, haal, vers: bool, ttl: int, oud: int = 6 * 3600):
+    """Jonger dan ttl = direct; tot `oud` = direct het bekende antwoord en op de achtergrond verversen; anders (of `vers`) live ophalen.
+    Gelijktijdige ophaalacties voor dezelfde sleutel worden er één."""
+    item = _C.get(sleutel)
+    leeftijd = time.time() - item[0] if item else None
+    if item and not vers and leeftijd < ttl:
         return item[1]
-    r = P._alle('/subscriptions', {}, 80)   # noqa: SLF001
-    _C['subs'] = (time.time(), r)
-    return r
+    slot = _C.setdefault('slot:' + sleutel, threading.Lock())
+
+    def ophalen():
+        with slot:
+            nu = _C.get(sleutel)
+            if nu and nu is not item and time.time() - nu[0] < ttl:   # net door een ander opgehaald
+                return nu[1]
+            w = haal()
+            _C[sleutel] = (time.time(), w)
+            return w
+    if item and not vers and leeftijd < oud:
+        if not slot.locked():
+            def achter():
+                from .clients import achtergrond
+                try:
+                    with achtergrond():
+                        ophalen()
+                except Exception as e:  # noqa: BLE001
+                    log.info('Pax8 %s verversen: %s', sleutel, e)
+            threading.Thread(target=achter, daemon=True, name=f'pax8-{sleutel}').start()
+        return item[1]
+    return ophalen()
+
+
+def _alle_subs(vers: bool = False) -> list[dict]:
+    """Alle Pax8-abonnementen (alle statussen, ruw), 5 minuten actueel, tot 6 uur direct + verversen; gedeeld met px.inkoop.abonnementen."""
+    def haal():
+        r = P._alle('/subscriptions', {}, 80)   # noqa: SLF001
+        P.termijnen_vooraf(r)
+        return r
+    return _vers_of_bekend('subs', haal, vers, 300)
+
+
+def opwarmen(staat) -> None:
+    """Na inloggen (alleen Pax8-inkoop): bedrijven, abonnementen en catalogus alvast ophalen, zodat het Pax8-scherm direct gevuld is."""
+    if not is_pax8_inkoop(staat) or not P._sleutels():   # noqa: SLF001
+        return
+    t0 = time.time()
+    catalogus()
+    _bedrijven_alle()
+    _alle_subs()
+    P._alle_abonnementen()   # noqa: SLF001
+    log.info('Pax8-inkoop vooraf geladen in %.1f s', time.time() - t0)
 
 
 def _looptijd(x: dict, term: str) -> str:
