@@ -100,12 +100,14 @@ export async function meldLevering(orders, titel) {
 }
 
 /** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
-export function PakbonKaart({ onChange, ingebed }) {
+export function PakbonKaart({ onChange, ingebed, onTel }) {
   const [d, setD] = useState(null);
   const [alles, setAlles] = useState(false);
   const bestand = useRef(null);
   const laad = (fresh) => api('vr.pb.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, docs: [] }));
   useEffect(() => { laad(false); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
+  const aantalControle = (d?.docs || []).filter((x) => x.status === 'controle').length;
+  useEffect(() => { onTel?.(aantalControle); }, [aantalControle]);
   if (!d) return null;
   const controle = d.docs.filter((x) => x.status === 'controle');
   const rest = d.docs.filter((x) => x.status !== 'controle');

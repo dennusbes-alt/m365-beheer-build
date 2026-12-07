@@ -1,6 +1,6 @@
 // Bestelproces (v2.116.20): één onderdeel in Voorraad van aanvraag tot uitgeleverd. Bestellijst, pakbonnen/facturen, verzendmails en
 // track & trace horen bij dezelfde bestelling; elke bestelling hoort bij een ticket, een project(taak), een offerte of de voorraad.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClipboardList, FileText, FolderKanban, Link2, Mail, Package, PackageCheck, Search, ShoppingCart, Ticket, Trash2, Truck, Undo2, Warehouse } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
@@ -49,6 +49,8 @@ export function Bestelproces({ d, laad, acties }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
   const [alleRecent, setAlleRecent] = useState(false);
+  const [teControleren, setTeControleren] = useState(0);
+  const postvak = useRef(null);
   const docs = d.docs || {};
   const maandTerug = new Date(Date.now() - 30 * 86400000).toISOString();
   const alle = d.orders.filter((o) => o.status !== 'binnen' || (o.receivedAt || '') >= maandTerug.slice(0, 16));
@@ -131,8 +133,10 @@ export function Bestelproces({ d, laad, acties }) {
         <button type="button" key={k} className={`bp-fase bp-${k} ${filter === k ? 'on' : ''} ${tel[k] ? '' : 'leeg'}`} onClick={() => setFilter(filter === k ? '' : k)}>
           <b>{tel[k]}</b><span>{l}</span><em>{k === 'binnen' ? 'laatste 30 dagen' : s}</em></button>))}</div>
 
-      <PakbonKaart ingebed onChange={() => laad(true)} />
+      {teControleren > 0 && <button type="button" className="bp-controle" onClick={() => postvak.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+        <FileText size={15} /> {teControleren} pakbon(nen)/verzendbericht(en) uit het postvak te controleren <span>naar het postvak ↓</span></button>}
 
+      <div className="bp-kop"><ShoppingCart size={16} /> Bestellijst <span>{alle.filter((o) => fase(o) !== 'binnen').length} open</span></div>
       <div className="bp-filterbalk">
         <div className="rk-pills" style={{ margin: 0 }}>{doelen.map(([k, l]) => <button type="button" key={k} className={doel === k ? 'on' : ''} onClick={() => setDoel(k)}>{l}</button>)}</div>
         <label className="bp-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, ticket, project, offerte, leverancier of track & trace..." /></label>
@@ -142,12 +146,22 @@ export function Bestelproces({ d, laad, acties }) {
       {d.canEdit && sel.length > 0 && <div className="sdq-bulk"><b>{sel.length} gekozen</b><Btn s v="p" icon={Truck} onClick={async () => { await acties.besteld(sel); setSel([]); }}>Besteld</Btn></div>}
 
       {!lijst.length && <div className="hint" style={{ margin: '6px 0' }}>{filter || doel || q ? 'Geen bestellingen in deze selectie.' : 'Niets onderweg of te bestellen op dit moment. Collega\'s zetten hier wat er besteld moet worden (bij een ticket of project via Voorraad / bestellen, of met Iets laten bestellen); hardware uit een definitieve offerte komt er vanzelf op.'}</div>}
-      {lijst.map(rij)}
+      {FASEN.filter(([k]) => k !== 'binnen').reverse().map(([k, l, sub]) => {   // per stap een kop, zodat direct duidelijk is wat onderweg is
+        const groep = lijst.filter((o) => fase(o) === k);
+        return groep.length > 0 && (<div key={k} className="bp-groep">
+          <div className={`bp-groepkop bp-${k}`}><b>{l}</b><span>{groep.length}</span><em>{sub}</em></div>
+          {groep.map(rij)}
+        </div>);
+      })}
       {!filter && recent.length > 0 && <>
         <div className="bp-sub"><PackageCheck size={15} /> Recent binnengekomen <span className="hint" style={{ margin: 0 }}>laatste 30 dagen · {recent.length}</span></div>
         {(alleRecent ? recent : recent.slice(0, 5)).map(rij)}
         {recent.length > 5 && <button type="button" className="linkknop" onClick={() => setAlleRecent(!alleRecent)}>{alleRecent ? 'Minder tonen' : `Alle ${recent.length} tonen`}</button>}
       </>}
+
+      <div ref={postvak} className="bp-postvak">
+        <PakbonKaart ingebed onChange={() => laad(true)} onTel={setTeControleren} />
+      </div>
     </div>);
 }
 

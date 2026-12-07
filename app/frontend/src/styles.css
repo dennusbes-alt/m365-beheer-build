@@ -3684,3 +3684,16 @@ tr.sa-standrij > td { padding-top: 0 }
 .sa-punt.g { border-left-color: var(--gr) } .sa-punt.b { border-left-color: #00aeef } .sa-punt.o { border-left-color: var(--or) } .sa-punt.r { border-left-color: var(--rd) }
 .sa-standkaart { margin-bottom: 12px }
 .sa-standkaart td { padding: 4px 6px; border-top: 1px solid var(--bd, #e3e8ee); vertical-align: middle }
+
+/* v2.121.8: bestellijst direct onder de stappen, per stap een kop; postvak (pakbonnen) eronder als eigen blok */
+.bp-kop { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; font-weight: 800; font-size: 16px; color: var(--navy) }
+.bp-kop span { font-weight: 600; font-size: 13px; color: var(--mu, #6b7785) }
+.bp-groep { margin-bottom: 10px }
+.bp-groepkop { --c: var(--f-besteld); display: flex; align-items: baseline; gap: 8px; margin: 12px 0 6px; padding: 6px 12px; border-radius: 8px; background: color-mix(in srgb, var(--c) 12%, transparent); border-left: 4px solid var(--c) }
+.bp-groepkop b { color: var(--c); font-size: 14px }
+.bp-groepkop span { background: var(--c); color: #fff; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 800 }
+.bp-groepkop em { font-style: normal; font-size: 12px; color: var(--mu, #6b7785) }
+.bp-groepkop.bp-aangevraagd { --c: var(--f-aangevraagd) } .bp-groepkop.bp-bevestigd { --c: var(--f-bevestigd) } .bp-groepkop.bp-onderweg { --c: var(--f-onderweg) } .bp-groepkop.bp-bezorgd { --c: var(--f-bezorgd) }
+.bp-controle { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 12px; padding: 9px 12px; border: 1px solid #f0c27a; background: #fff6e6; color: #8a5300; border-radius: 10px; font: inherit; font-weight: 700; cursor: pointer; text-align: left }
+.bp-controle span { margin-left: auto; font-weight: 600; text-decoration: underline }
+.bp-postvak { margin-top: 22px; padding-top: 14px; border-top: 2px solid var(--line, #e3e8ee); scroll-margin-top: 80px }
