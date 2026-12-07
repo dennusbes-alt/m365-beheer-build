@@ -131,7 +131,9 @@ function DagPlanning({ d }) {
   const dagNaam = nu.getDay() === 6 || (nu.getDay() === 5 && nuMin >= eindMin) || nu.getDay() === 0 ? 'maandag' : 'morgen';
   const vanaf = volgende ? DAG_START : Math.max(nuMin, DAG_START);
   const afspraakRest = volgende ? 0 : calls.reduce((s, x) => s + Math.max(0, Math.min(x.b ?? x.a, eindMin) - Math.max(x.a, vanaf)), 0);
-  const vrij = Math.max(0, eindMin - vanaf - afspraakRest);
+  // v2.121.9: nooit meer dan je contracturen per dag (40 uur = 8 uur; 08:00-17:00 is 9 uur incl. pauze). Vandaag: min wat al geboekt is.
+  const dagMin = (norm > 0 ? norm / 5 : 8) * 60;
+  const vrij = Math.max(0, Math.min(eindMin - vanaf - afspraakRest, dagMin - (volgende ? 0 : urenGeboekt * 60 + afspraakRest)));
   const dagWoord = volgende ? dagNaam : 'vandaag';
   // volgorde: vastgezet (in die volgorde) eerst, dan het voorstel; gedaan onderaan
   const items0 = planItems(d, nu);

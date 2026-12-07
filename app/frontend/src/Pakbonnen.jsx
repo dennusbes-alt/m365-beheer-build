@@ -1,7 +1,7 @@
 // Pakbonnen, facturen en verzendberichten (Voorraad): automatisch ingelezen uit het pakbonnenpostvak of zelf geüpload.
 // Wat niet zeker is, staat onder 'Te controleren': nalopen, corrigeren en verwerken (alles komt als 'besteld' op de bestellijst).
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, ExternalLink, FileText, Inbox, PackageCheck, Plus, RefreshCw, Scissors, Truck, Undo2, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Inbox, PackageCheck, Plus, RefreshCw, Scissors, Truck, Undo2, Upload, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
@@ -110,7 +110,19 @@ export function PakbonKaart({ onChange, ingebed, onTel }) {
   useEffect(() => { onTel?.(aantalControle); }, [aantalControle]);
   if (!d) return null;
   const controle = d.docs.filter((x) => x.status === 'controle');
-  const rest = d.docs.filter((x) => x.status !== 'controle');
+  // v2.121.9: actief = er komt nog iets binnen (open bestellingen) of het kon niet worden uitgelezen; per zending/pakbon alleen het
+  // nieuwste bericht (statusupdates van dezelfde zending niet nog eens). De rest (afgehandeld, genegeerd, dubbel, verborgen) zit ingeklapt.
+  const gezien = new Set();
+  const actief = d.docs.filter((x) => {
+    if (x.status === 'controle' || x.hidden || x.statusUpdate) return false;
+    if (!(x.status === 'fout' || (x.status === 'verwerkt' && x.openOrders > 0))) return false;
+    const k = `${x.kind}|${[...(x.orderIds || [])].sort().join(',') || x.id}`;
+    if (gezien.has(k)) return false;
+    gezien.add(k);
+    return true;
+  });
+  const rest = d.docs.filter((x) => x.status !== 'controle' && !actief.includes(x));
+  const verberg = async (ids, undo) => { if (await act('vr.pb.verberg', { ids, undo: !!undo }, { quiet: true, nobusy: true })) laad(true); };
   const klaar = () => { laad(true); onChange?.(); };
 
   const nalopen = async (x) => {
@@ -175,6 +187,9 @@ export function PakbonKaart({ onChange, ingebed, onTel }) {
         {x.status === 'verwerkt' && <Btn s icon={FileText} onClick={() => nalopen(x)} title="Bekijken" />}
         {x.status === 'verwerkt' && d.canProcess && <Btn s icon={Undo2} onClick={() => ongedaan(x)} title="Verwerking ongedaan maken" />}
         {x.status === 'genegeerd' && x.kind !== 'anders' && <Btn s icon={Undo2} onClick={() => terug(x)} title="Toch controleren" />}
+        {x.status !== 'controle' && (x.hidden
+          ? <Btn s icon={Eye} onClick={() => verberg([x.id], true)} title="Weer tonen bij de actieve berichten" />
+          : actief.includes(x) && <Btn s icon={EyeOff} onClick={() => verberg([x.id])} title="Verbergen: afgehandeld of niet van toepassing (de bestelling blijft gewoon staan)" />)}
       </div>
     </div>);
 
@@ -194,8 +209,13 @@ export function PakbonKaart({ onChange, ingebed, onTel }) {
       {controle.length > 0
         ? <><div className="hint" style={{ margin: '0 0 6px' }}>Hier twijfelt de app over iets (onbekend product, aantal, leverancier of bestelling). Loop het na, pas aan waar nodig en verwerk het: alles komt als besteld op de bestellijst.</div>{controle.map((x) => regel(x, true))}</>
         : <div className="hint" style={{ margin: 0 }}>Niets te controleren. {d.box ? `Wat in ${d.box} binnenkomt, wordt automatisch uitgelezen; wat zeker is, staat direct als besteld op de bestellijst.` : ''}</div>}
+      {actief.length > 0 && <div style={{ marginTop: 10 }}>
+        <div className="bp-inbox-kop"><b>Loopt nog</b> <span className="hint" style={{ margin: 0 }}>{actief.length} · leveringen die nog binnen moeten komen. Klaar of niet van toepassing? Verberg het met het oogje.</span>
+          {actief.length > 1 && <button type="button" className="linkknop" onClick={() => verberg(actief.map((x) => x.id))}>alles verbergen</button>}</div>
+        {actief.map((x) => regel(x, false))}
+      </div>}
       {rest.length > 0 && <div style={{ marginTop: 8 }}>
-        <button type="button" className="linkknop" onClick={() => setAlles(!alles)}>{alles ? 'Recent ingelezen verbergen' : `Recent ingelezen (${rest.length})`}</button>
+        <button type="button" className="linkknop" onClick={() => setAlles(!alles)}>{alles ? 'Afgehandeld en verborgen inklappen' : `Afgehandeld en verborgen (${rest.length})`}</button>
         {alles && rest.slice(0, 25).map((x) => regel(x, false))}
       </div>}
     </div>);

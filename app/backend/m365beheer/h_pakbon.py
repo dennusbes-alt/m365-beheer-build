@@ -1246,6 +1246,19 @@ def vr_pb_negeer(c: Ctx, b: dict) -> dict:
     return {}
 
 
+@api('vr.pb.verberg')
+def vr_pb_verberg(c: Ctx, b: dict) -> dict:
+    """{ids, undo?}: verwerkte of niet relevante berichten uit het postvakoverzicht halen (alleen weergave; bestellingen blijven zoals ze zijn)."""
+    _zet_auth(c)
+    for i in b.get('ids') or ([b['id']] if b.get('id') else []):
+        d = _doc(str(i))
+        if d.get('status') == 'controle' and not b.get('undo'):
+            raise ApiFout('Dit bericht moet nog gecontroleerd worden: loop het na of negeer het.')
+        d['hidden'] = not b.get('undo')
+        _bewaar_doc(d)
+    return {}
+
+
 @api('vr.pb.ongedaan')
 def vr_pb_ongedaan(c: Ctx, b: dict) -> dict:
     """Verwerking terugdraaien: nieuwe bestellingen weg (als ze nog niet binnen zijn), gekoppelde terug naar hoe ze waren."""
