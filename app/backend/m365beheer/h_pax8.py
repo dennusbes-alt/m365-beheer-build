@@ -294,6 +294,62 @@ def sub_termijn(x: dict) -> str:
     return t
 
 
+
+def _plus_maanden(d, n: int):
+    from datetime import date as _d
+    import calendar
+    m = d.month - 1 + n
+    j, m = d.year + m // 12, m % 12 + 1
+    return _d(j, m, min(d.day, calendar.monthrange(j, m)[1]))
+
+
+def _maanden_termijn(x: dict) -> int:
+    t = sub_termijn(x)
+    bt = str(x.get('billingTerm') or '')
+    if bt == '3-Year':
+        return 36
+    if bt == '2-Year':
+        return 24
+    return 12 if t in ('year', 'yearUpfront') else 1
+
+
+def termijn_einde(x: dict) -> tuple[str, bool]:
+    """Einde van de lopende termijn van een abonnement: (JJJJ-MM-DD, berekend). De echte API geeft 'commitment' {term, endDate}
+    (soms 'commitmentTerm'); een verlopen einddatum = automatisch verlengd, dan doorrekenen. Zonder einddatum: berekend uit de
+    startdatum (jaarlicentie per jaar, maandlicentie per maand). Leeg als er niets bekend is."""
+    from datetime import date as _d
+    ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else None
+    ct = ct or (x.get('commitment') if isinstance(x.get('commitment'), dict) else None) or {}
+    vandaag = _d.today()
+    n = _maanden_termijn(x)
+    e = str(ct.get('endDate') or x.get('commitmentEndDate') or '')[:10]
+    berekend = False
+    if not e:
+        e = str(x.get('startDate') or x.get('billingStart') or x.get('createdDate') or '')[:10]
+        berekend = True
+        if not e:
+            return '', False
+    try:
+        d = _d.fromisoformat(e)
+    except ValueError:
+        return '', False
+    if berekend:
+        d = _plus_maanden(d, n)
+    stappen = 0
+    while d <= vandaag and stappen < 600:   # automatisch verlengd: volgende termijn
+        d = _plus_maanden(d, n)
+        berekend, stappen = True, stappen + 1
+    return d.isoformat(), berekend
+
+
+def laatste_verlenging(x: dict) -> str:
+    """Begin van de lopende termijn (einde min één termijn): Microsoft laat minderen/opzeggen toe tot 7 dagen daarna."""
+    from datetime import date as _d
+    e, _ = termijn_einde(x)
+    if not e:
+        return ''
+    return _plus_maanden(_d.fromisoformat(e), -_maanden_termijn(x)).isoformat()
+
 def prijzen(pid: str, vers: bool = False) -> dict:
     """{termijn: {buy, sell, perMonth: bool}} van een product (6 uur onthouden)."""
     sleutel = ('prijs', pid)
@@ -930,11 +986,10 @@ def abonnementen(pax8_id: str, vers: bool = False) -> list[dict]:
     for x in r:
         if str(x.get('status') or '') in ('Cancelled', 'Converted'):
             continue
-        ct = x.get('commitmentTerm') or {}
         t = sub_termijn(x)
         uit.append({'id': x.get('id'), 'vendorId': str(x.get('vendorSubscriptionId') or ''), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
                     'term': t, 'termLabel': TERMEN.get(t, t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
-                    'end': str((ct or {}).get('endDate') or x.get('endDate') or '')[:10] if isinstance(ct, dict) else str(x.get('endDate') or '')[:10]})
+                    'end': termijn_einde(x)[0]})
     _CACHE[sleutel] = (time.time(), uit)
     return uit
 

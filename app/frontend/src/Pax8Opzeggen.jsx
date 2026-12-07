@@ -41,6 +41,14 @@ function Gebruik({ s, meest }) {
     </span>);
 }
 
+function Optie({ aan, kies, titel, uitleg, children }) {
+  return (
+    <div className={`oz-optie${aan ? ' aan' : ''}`} role="radio" aria-checked={aan} tabIndex={0} onClick={kies} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kies(); } }}>
+      <span className="oz-rondje" />
+      <span className="oz-optie-t"><b>{titel}</b>{uitleg && <small>{uitleg}</small>}{children && <span onClick={(e) => e.stopPropagation()}>{children}</span>}</span>
+    </div>);
+}
+
 function Tijdlijn({ s, keuze }) {
   const a = s.advice || {};
   const doel = keuze.when === 'nu' ? new Date().toISOString().slice(0, 10) : keuze.when === 'einde' ? (a.date || s.commitmentEnd) : keuze.when;
@@ -115,18 +123,31 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
                 <Gebruik s={s} meest={subs.some((y) => y.usageRank === 2) && s.usageRank === 1} /></label>
               {k.on && <>
                 <div className={`oz-advies k-${a.kind}`}><CalendarClock size={15} /><span>{a.reason}</span></div>
-                <div className="oz-keuzes">
-                  <div className="rk-pills" style={{ margin: 0 }}>
-                    <button type="button" className={k.mode === 'opzeggen' ? 'on' : ''} onClick={() => zet(s.id, { mode: 'opzeggen' })}>Helemaal opzeggen</button>
-                    <button type="button" className={k.mode === 'minder' ? 'on' : ''} disabled={s.qty < 2} onClick={() => zet(s.id, { mode: 'minder', qty: Math.max(1, Math.min(s.qty - 1, k.qty || s.qty - 1)) })}>Minder licenties</button>
+                <div className="oz-vragen">
+                  <div className="oz-vraag"><span className="oz-vraag-t">Wat wil je doen?</span>
+                    {s.qty < 2 ? <div className="oz-enig"><CheckCircle2 size={15} />De licentie opzeggen (er is er maar 1, minderen kan dus niet).</div> : <>
+                      <Optie aan={k.mode === 'opzeggen'} kies={() => zet(s.id, { mode: 'opzeggen' })} titel={`Alle ${s.qty} licenties opzeggen`} uitleg="Het abonnement stopt helemaal bij de klant." />
+                      <Optie aan={k.mode === 'minder'} kies={() => zet(s.id, { mode: 'minder', qty: Math.max(1, Math.min(s.qty - 1, k.qty || s.qty - 1)) })} titel="Een deel opzeggen (minder licenties)"
+                        uitleg="De klant houdt het abonnement, met minder licenties.">
+                        {k.mode === 'minder' && <span className="oz-aantal">Houden: <button className="btn s" onClick={() => zet(s.id, { qty: Math.max(1, k.qty - 1) })}><Minus size={12} /></button>
+                          <input type="number" min={1} max={s.qty - 1} value={k.qty} onChange={(e) => zet(s.id, { qty: Math.max(1, Math.min(s.qty - 1, Number(e.target.value) || 1)) })} />
+                          <button className="btn s" onClick={() => zet(s.id, { qty: Math.min(s.qty - 1, k.qty + 1) })}><Plus size={12} /></button> <small>van de {s.qty} ({s.qty - k.qty} eraf)</small></span>}
+                      </Optie></>}
                   </div>
-                  {k.mode === 'minder' ? <span className="oz-aantal">naar <button className="btn s" onClick={() => zet(s.id, { qty: Math.max(1, k.qty - 1) })}><Minus size={12} /></button>
-                    <input type="number" min={1} max={s.qty - 1} value={k.qty} onChange={(e) => zet(s.id, { qty: Math.max(1, Math.min(s.qty - 1, Number(e.target.value) || 1)) })} />
-                    <button className="btn s" onClick={() => zet(s.id, { qty: Math.min(s.qty - 1, k.qty + 1) })}><Plus size={12} /></button> <small>({s.qty - k.qty} eraf)</small></span>
-                    : <div className="rk-pills" style={{ margin: 0 }}>
-                      {a.now && <button type="button" className={k.when === 'nu' ? 'on' : ''} onClick={() => zet(s.id, { when: 'nu' })}>Per direct</button>}
-                      {(s.commitmentEnd || a.date) && !(a.now && !s.commitmentEnd) && <button type="button" className={k.when === 'einde' ? 'on' : ''} onClick={() => zet(s.id, { when: 'einde' })}>Einde termijn {nl(a.date || s.commitmentEnd)}</button>}
-                    </div>}
+                  <div className="oz-vraag"><span className="oz-vraag-t">Wanneer gaat het in?</span>
+                    {(() => {
+                      const kanNu = a.now;
+                      const eindDatum = a.date || s.commitmentEnd;
+                      const kanEinde = !!eindDatum && !(a.now && !s.commitmentEnd);
+                      if (k.mode === 'minder' && !a.reduceNow) return <div className="oz-enig"><Clock size={15} />Na de verlenging op {nl(eindDatum)}: Microsoft staat minderen alleen toe vlak na een verlenging. De app zet het klaar en voert het dan zelf uit.</div>;
+                      if (kanNu && !kanEinde) return <div className="oz-enig"><CheckCircle2 size={15} />Per direct (de enige mogelijkheid: er loopt geen termijn).</div>;
+                      if (!kanNu && kanEinde) return <div className="oz-enig"><Clock size={15} />Aan het einde van de termijn, op {nl(eindDatum)}. Tot dan betaalt de klant door (Microsoft staat eerder opzeggen niet toe).</div>;
+                      return <>
+                        {kanNu && <Optie aan={k.when === 'nu'} kies={() => zet(s.id, { when: 'nu' })} titel="Per direct" uitleg="Kan nu nog (binnen 7 dagen na bestellen of verlengen); Microsoft rekent naar rato." />}
+                        {kanEinde && <Optie aan={k.when === 'einde'} kies={() => zet(s.id, { when: 'einde' })} titel={`Aan het einde van de termijn (${nl(eindDatum)})`} uitleg="Tot die datum blijft de licentie actief en betaalt de klant door." />}
+                      </>;
+                    })()}
+                  </div>
                 </div>
                 <Tijdlijn s={s} keuze={k} />
               </>}

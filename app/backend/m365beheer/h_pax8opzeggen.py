@@ -34,6 +34,7 @@ def advies(s: dict) -> dict:
     vandaag = date.today().isoformat()
     eind = str(s.get('commitmentEnd') or '')[:10]
     label = str(s.get('termLabel') or s.get('soort') or '')
+    calc = ' (berekend, Pax8 gaf geen actuele einddatum)' if s.get('endEstimated') else ''
     if s.get('status') == 'PendingCancel':
         return {'kind': 'gepland', 'now': False, 'date': str(s.get('cancelDate') or eind), 'reduceNow': False, 'reason': 'De opzegging is al doorgegeven.'}
     if s.get('nceWindow'):
@@ -44,9 +45,9 @@ def advies(s: dict) -> dict:
                 'reason': 'Geen lopende termijn bekend: per direct opzeggen of minderen (Pax8 meldt het als dat toch niet mag).'}
     if label == 'maand-maand':
         return {'kind': 'maand', 'now': False, 'date': eind, 'reduceNow': False,
-                'reason': f"Maandlicentie: de lopende maand is betaald. Opzeggen gaat per einde van de maandtermijn ({_nl(eind)})."}
+                'reason': f"Maandlicentie: de lopende maand is betaald. Opzeggen gaat per einde van de maandtermijn ({_nl(eind)}){calc}."}
     return {'kind': 'jaar', 'now': False, 'date': eind, 'reduceNow': False,
-            'reason': f"Jaarlicentie: vast tot {_nl(eind)} (Microsoft). Opzeggen kan per einde termijn; tot dan betaalt de klant door. "
+            'reason': f"Jaarlicentie: vast tot {_nl(eind)}{calc} (Microsoft). Opzeggen kan per einde termijn; tot dan betaalt de klant door. "
                       'Minderen zet de app klaar en voert het uit direct na de verlenging.'}
 
 

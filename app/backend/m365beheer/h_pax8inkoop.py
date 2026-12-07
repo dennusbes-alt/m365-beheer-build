@@ -1060,22 +1060,22 @@ def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = ''
 
 # ---------------------------------------------------------------- abonnementen
 def _sub(x: dict, namen: dict) -> dict:
-    ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else {}
+    ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else (x.get('commitment') if isinstance(x.get('commitment'), dict) else {})
     t = P.sub_termijn(x)
-    eind = str((ct or {}).get('endDate') or x.get('endDate') or '')[:10]
+    eind, berekend = P.termijn_einde(x)
     start = str(x.get('startDate') or x.get('billingStart') or x.get('createdDate') or '')[:10]
     return {'id': x.get('id'), 'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''), 'productId': x.get('productId'),
             'product': x.get('productName') or '', 'qty': int(float(x.get('quantity') or 0)), 'status': x.get('status') or '', 'billingTerm': x.get('billingTerm') or '',
             'term': t, 'termLabel': _soort(x, t)['soort'], 'commitment': str((ct or {}).get('term') or (x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), str) else '') or ''),
-            'commitmentEnd': eind, 'start': start, 'price': x.get('price'), 'cost': x.get('partnerCost'),
+            'commitmentEnd': eind, 'endEstimated': berekend, 'start': start, 'price': x.get('price'), 'cost': x.get('partnerCost'),
             'monthCost': round(float(x.get('partnerCost') or 0) * int(float(x.get('quantity') or 0)) / (12 if x.get('billingTerm') == 'Annual' else 1), 2) if x.get('partnerCost') is not None else None,
             'nceWindow': _binnen_7_dagen(x), 'vendorId': str(x.get('vendorSubscriptionId') or '')}
 
 
 def _binnen_7_dagen(x: dict) -> bool:
     """Microsoft NCE: binnen 7 dagen na bestellen of verlengen mag minderen/opzeggen nog (globaal: laatste wijziging of start)."""
-    for veld in ('startDate', 'updatedDate', 'billingStart'):
-        s = str(x.get(veld) or '')[:10]
+    for veld in ('startDate', 'updatedDate', 'billingStart', '_verlengd'):
+        s = str(x.get(veld) or '')[:10] if veld != '_verlengd' else P.laatste_verlenging(x)
         try:
             if s and date.today() - date.fromisoformat(s) <= timedelta(days=7):
                 return True
@@ -1147,8 +1147,7 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
     wanneer = str(b.get('when') or 'nu')
     params = None
     if wanneer == 'einde':
-        ct = oud.get('commitmentTerm') if isinstance(oud.get('commitmentTerm'), dict) else {}
-        eind = str((ct or {}).get('endDate') or oud.get('endDate') or '')[:10]
+        eind = P.termijn_einde(oud)[0]
         if not eind:
             raise ApiFout('Pax8 geeft geen einddatum van de termijn; kies een datum.')
         wanneer = eind
@@ -1434,10 +1433,9 @@ def px_inkoop_klanten(c: Ctx, b: dict) -> dict:
         kost = x.get('partnerCost')
         prijs = x.get('price')
         per = 12 if x.get('billingTerm') == 'Annual' else 36 if x.get('billingTerm') == '3-Year' else 24 if x.get('billingTerm') == '2-Year' else 1
-        ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else {}
         regels.append({'id': x.get('id'), 'companyId': cid, 'company': namen.get(cid, ''), 'productId': x.get('productId'), 'product': x.get('productName') or '',
                        'qty': qty, 'status': st, 'key': sleutel, **s, 'term': term, 'start': str(x.get('startDate') or '')[:10],
-                       'commitmentEnd': str((ct or {}).get('endDate') or x.get('commitmentEndDate') or '')[:10],
+                       'commitmentEnd': P.termijn_einde(x)[0], 'endEstimated': P.termijn_einde(x)[1],
                        'cancelDate': str(x.get('cancelledDate') or x.get('endDate') or '')[:10] if st == 'PendingCancel' else '',
                        'cost': kost, 'price': prijs, 'nceWindow': _binnen_7_dagen(x),
                        'monthCost': round(float(kost) * qty / per, 2) if kost not in (None, '') else None,

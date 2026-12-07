@@ -4332,3 +4332,19 @@ input.veld-leeg { border-color: #f0a3a3 !important; background: #fff8f8 }
 .pv-akkoord input { margin-top: 3px; }
 .pv-akkoord span { display: flex; flex-direction: column; gap: 4px; }
 .pv-akkoord small { color: #5b6672; font-size: 12.5px; line-height: 1.45; }
+
+.oz-vragen { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 10px 0 4px; }
+@media (max-width: 760px) { .oz-vragen { grid-template-columns: 1fr; } }
+.oz-vraag { display: flex; flex-direction: column; gap: 6px; }
+.oz-vraag-t { font-weight: 700; color: #003f6b; font-size: 13.5px; }
+.oz-optie { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid #d5dde5; border-radius: 9px; background: #fff; cursor: pointer; transition: border-color .12s, background .12s; }
+.oz-optie:hover { border-color: #1b7ea9; }
+.oz-optie.aan { border-color: #1b7ea9; background: #eef7fc; }
+.oz-rondje { flex: 0 0 18px; height: 18px; border-radius: 50%; border: 2px solid #9aa7b3; margin-top: 1px; background: #fff; }
+.oz-optie.aan .oz-rondje { border-color: #1b7ea9; box-shadow: inset 0 0 0 4px #fff; background: #1b7ea9; }
+.oz-optie-t { display: flex; flex-direction: column; gap: 3px; }
+.oz-optie-t b { color: #1f2a35; font-size: 13.5px; }
+.oz-optie-t small { color: #5b6672; font-size: 12.5px; }
+.oz-optie-t .oz-aantal { margin-top: 6px; cursor: default; }
+.oz-enig { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 9px; background: #f4f7f9; color: #323841; font-size: 13px; line-height: 1.45; }
+.oz-enig svg { flex: 0 0 auto; margin-top: 2px; color: #1b7ea9; }
