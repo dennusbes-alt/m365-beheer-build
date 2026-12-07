@@ -375,7 +375,7 @@ def ts_ticket(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     titel = str(b.get('title') or '').strip()
-    if len(titel) < 3 or not b.get('companyId'):
+    if len(titel) < 3 or b.get('companyId') in (None, ''):   # bedrijf 0 = Justdata (intern) is geldig
         raise ApiFout('Kies de klant en vul het onderwerp in.')
     tekst = str(b.get('notes') or '').strip()
     if len(tekst) < 3:

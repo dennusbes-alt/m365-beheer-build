@@ -101,9 +101,8 @@ export default function Timesheet() {
       s = new Date(dag);
       if (zelfdeDag(dag, new Date())) { const n = new Date(); s.setHours(n.getHours(), naarKwartier(n.getMinutes()) - 30); } else s.setHours(9, 0);
     }
-    const r = await openModal((close) => <SnelTicket start={s} close={close} />, { wide: true });
-    if (!r) return;
-    const x = await act('ts.ticket', r, { msg: r.done ? 'Ticket aanmaken, tijd boeken en afronden...' : 'Ticket aanmaken en tijd boeken...' });
+    // Het venster maakt het ticket zelf aan en blijft open bij een fout (anders was alles wat je invulde weg)
+    const x = await openModal((close) => <SnelTicket start={s} close={close} />, { wide: true });
     if (x) {
       toast(`Ticket ${x.ticket.number} aangemaakt en geboekt${x.closed === 'invoice' ? ', afgerond als licentie-/telefoniewijziging' : x.closed ? ' en afgerond' : ''}.`, 'g');
       laad();
@@ -448,6 +447,15 @@ function SnelTicket({ start, close }) {
   const duur = (e - s) / 60000;
   const lijst = zoek.trim().length >= 2 ? gevonden : (opties?.companies || []);
   const wijzigingNodig = v.done && v.end === 'invoice';
+  const [bezig, setBezig] = useState(false);
+  const aanmaken = async () => {
+    const r = { companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), notes: v.notes.trim(),
+      start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim(), changes: wijzigingNodig ? wijzigingVelden(v.wijz) : [] };
+    setBezig(true);
+    const x = await act('ts.ticket', r, { msg: r.done ? 'Ticket aanmaken, tijd boeken en afronden...' : 'Ticket aanmaken en tijd boeken...' });
+    setBezig(false);
+    if (x) close(x);
+  };
   const ok = klant && v.title.trim().length >= 3 && v.notes.trim().length >= 3 && duur > 0 && (!wijzigingNodig || wijzigingOk(v.wijz));
   return (
     <>
@@ -484,8 +492,7 @@ function SnelTicket({ start, close }) {
         </>}
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), notes: v.notes.trim(),
-          start: s.toISOString(), end: e.toISOString(), done: v.done, endStatus: v.end, resolution: v.resolution.trim(), changes: wijzigingNodig ? wijzigingVelden(v.wijz) : [] })}>
+        <button className="btn p" disabled={!ok || bezig} onClick={aanmaken}>
           {v.done ? 'Aanmaken, boeken en afronden' : 'Aanmaken en boeken'}</button></div>
     </>);
 }

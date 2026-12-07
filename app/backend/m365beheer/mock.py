@@ -1614,7 +1614,7 @@ API['sd.resources'] = lambda c, b: {'resources': [{'id': 30, 'name': 'Beheerder 
 
 def _sd_ticket(c, b):
     time.sleep(0.8)
-    if not b.get('companyId') or not str(b.get('title') or '').strip():
+    if b.get('companyId') in (None, '') or not str(b.get('title') or '').strip():
         raise ApiFout('Kies de klant en vul het onderwerp in.')
     c.L(f"Ticket T20261127.0042 aangemaakt bij {b.get('companyName') or 'de klant'}: {b['title']} (15 minuten geboekt, testmodus).")
     return {'ticket': {'id': 42, 'number': 'T20261127.0042', 'title': b['title'], 'url': ''}, 'booked': True}
@@ -2170,7 +2170,7 @@ _HSA2.maak_definitief = _mock_definitief
 # ---------- v2.36: snel ticket in de timesheet en Datto RMM (nagebootst) ----------
 def _ts_ticket(c, b):
     from datetime import datetime
-    if len(str(b.get('title') or '').strip()) < 3 or not b.get('companyId'):
+    if len(str(b.get('title') or '').strip()) < 3 or b.get('companyId') in (None, ''):
         raise ApiFout('Kies de klant en vul het onderwerp in.')
     s, t = datetime.fromisoformat(b['start'].replace('Z', '+00:00')), datetime.fromisoformat(b['end'].replace('Z', '+00:00'))
     nr = f'T{time.strftime("%Y%m%d")}.{len(_TS) + 900:04d}'

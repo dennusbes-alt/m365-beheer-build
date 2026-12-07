@@ -334,7 +334,7 @@ def _ik(at: Autotask) -> dict:
     # inloggen, Mijn dag en Servicedesk wachtten daarop). Bekend van de vorige keer (max. 7 dagen) = direct, en op de achtergrond controleren.
     from . import lokaal
     bekend = (lokaal.lees(_IK_BESTAND, {}) or {}).get(mail)
-    if isinstance(bekend, dict) and bekend.get('id') and time.time() - float(bekend.get('t') or 0) < 7 * 86400:
+    if isinstance(bekend, dict) and bekend.get('id') and bekend.get('v') == 2 and time.time() - float(bekend.get('t') or 0) < 7 * 86400:
         with _ik_lock:
             if not (_AT.get('me', {}).get('mail') == mail and _AT['me'].get('id')):
                 _AT['me'] = {**bekend, 'mail': mail, 't': time.time()}
@@ -367,13 +367,14 @@ def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
     else:
         r = at.query('Resources', [{'op': 'eq', 'field': 'email', 'value': mail}], ['id', 'firstName', 'lastName', 'email', 'isActive'], 5)
     vast_rol = (gekoppeld or {}).get('roleId')
+    op_naam = False   # rol gevonden op naam van de medewerker = echt gedeelde servicedesk-resource
     if not r or not r[0].get('id'):
         # Geen eigen resource: een gedeelde servicedesk-resource met een rol op naam van deze medewerker (rolnaam = naam/voornaam)
         m = rol_op_naam(at, naam) if naam else None
         if not m:
             raise ApiFout(f'Er is geen Autotask-medewerker gekoppeld aan {mail}. Koppel je login op het startscherm > Autotask > Medewerkers, '
                           'of geef de gedeelde servicedeskmedewerker in Autotask een rol met jouw naam.')
-        r, vast_rol = [at.req('GET', f"Resources/{m['id']}").get('item') or {'id': m['id']}], m['roleId']
+        r, vast_rol, op_naam = [at.req('GET', f"Resources/{m['id']}").get('item') or {'id': m['id']}], m['roleId'], True
     res = r[0]
     rollen = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'resourceID', 'value': res['id']}, {'op': 'eq', 'field': 'isActive', 'value': True}],
                       None, 50)
@@ -381,8 +382,19 @@ def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
     if gedeeld and not vast_rol and naam:   # gekoppeld aan de gedeelde resource zonder rol: de rol met jouw naam
         m = rol_op_naam(at, naam, res['id'])
         vast_rol = m['roleId'] if m else None
+        op_naam = bool(m)
     rol = vast_rol or next((x['roleID'] for x in rollen if x.get('isDefault')), rollen[0]['roleID'] if rollen else None)
-    gedeeld = bool(gedeeld and vast_rol)   # alleen met een eigen rol op de gedeelde resource: 'mijn' = resource + rol
+    # v2.121.7: 'mijn' = resource + rol ALLEEN bij een echt gedeelde servicedesk-resource (rol op naam van de medewerker, of meerdere
+    # logins gekoppeld aan deze resource). Een eigen resource met meerdere rollen (bijv. Level I en Level II Engineer) is niet gedeeld:
+    # dan zijn al zijn tickets van hem, met welke rol ze ook zijn toegewezen (anders zag hij tickets met zijn andere rol niet).
+    anderen = [m for m, v in _medewerkers().items() if m != mail and isinstance(v, dict) and str(v.get('id')) == str(res['id'])]
+    if gedeeld and vast_rol and not op_naam and not anderen and naam:   # gekoppeld met een rol: is dat een rol met jouw naam?
+        try:
+            m = rol_op_naam(at, naam, res['id'])
+            op_naam = bool(m and str(m['roleId']) == str(vast_rol))
+        except ApiFout:
+            pass
+    gedeeld = bool(gedeeld and vast_rol and (op_naam or anderen))
     resnaam = f"{res.get('firstName', '')} {res.get('lastName', '')}".strip()
     _AT['me'] = {'mail': mail, 'id': res['id'], 'name': (naam.split('|')[0].strip() or resnaam) if gedeeld else resnaam, 'role': rol,
                  'shared': gedeeld, 'key': f"{res['id']}:{rol}" if gedeeld else str(res['id']), 't': time.time()}
@@ -390,7 +402,7 @@ def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
         log.info('Autotask: %s werkt als gedeelde servicedeskmedewerker met eigen rol %s', mail, rol)
     from . import lokaal   # alleen id's, naam en rol (geen sleutels of klantgegevens)
     alle = lokaal.lees(_IK_BESTAND, {}) or {}
-    alle[mail] = {k: _AT['me'][k] for k in ('id', 'name', 'role', 'shared', 'key', 't')}
+    alle[mail] = {**{k: _AT['me'][k] for k in ('id', 'name', 'role', 'shared', 'key', 't')}, 'v': 2}   # v2: 'shared' alleen bij echt gedeelde resource
     lokaal.schrijf(_IK_BESTAND, alle)
     return _AT['me']
 
