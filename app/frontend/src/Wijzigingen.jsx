@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, ExternalLink, KeyRound, Minus, Package, Phone, Plus, Smartphone, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, Chip, Loading } from './ui.jsx';
+import { AllesVink, Btn, Card, Chip, Loading, Kies } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { LicentieKeuze, TelefonieKeuze, licKlaar, licVelden } from './Licenties.jsx';
 import { AbonnementKeuze } from './Abonnementen.jsx';
@@ -58,10 +58,10 @@ export function WijzigingInvoer({ t, value, onChange }) {
         return (
           <div key={i} style={{ borderTop: i || bestaand.length ? '1px solid var(--bd, #e3e8ee)' : 0, paddingTop: 8, marginTop: 8 }}>
             <div className="btns" style={{ margin: '0 0 6px', alignItems: 'center' }}>
-              <Btn s v={r.soort === 'licentie' ? 'p' : ''} icon={KeyRound} onClick={() => zet(i, { soort: 'licentie' })}>Licentie</Btn>
-              <Btn s v={r.soort === 'telefonie' ? 'p' : ''} icon={Phone} onClick={() => zet(i, { soort: 'telefonie' })}>Telefonie</Btn>
-              <Btn s v={r.soort === 'abonnement' ? 'p' : ''} icon={Smartphone} onClick={() => zet(i, { soort: 'abonnement' })} title="Telefoon- en tabletbeheer (Intune), Secudoc">Abonnement</Btn>
-              <Btn s v={r.soort === 'pakket' ? 'p' : ''} icon={Package} onClick={() => zet(i, { soort: 'pakket' })} title="Gebruiker erbij of eraf in het pakket (service bundle)">Pakket</Btn>
+              <Kies on={r.soort === 'licentie'} icon={KeyRound} onClick={() => zet(i, { soort: 'licentie' })}>Licentie</Kies>
+              <Kies on={r.soort === 'telefonie'} icon={Phone} onClick={() => zet(i, { soort: 'telefonie' })}>Telefonie</Kies>
+              <Kies on={r.soort === 'abonnement'} icon={Smartphone} onClick={() => zet(i, { soort: 'abonnement' })} title="Telefoon- en tabletbeheer (Intune), Secudoc">Abonnement</Kies>
+              <Kies on={r.soort === 'pakket'} icon={Package} onClick={() => zet(i, { soort: 'pakket' })} title="Gebruiker erbij of eraf in het pakket (service bundle)">Pakket</Kies>
               <span style={{ marginLeft: 'auto' }} />
               <Btn s icon={Minus} onClick={() => zet(i, { qty: n - 1 === 0 ? -1 : n - 1 })} title="Eraf (bijv. uit dienst)" />
               <input type="number" value={r.qty} onChange={(e) => zet(i, { qty: e.target.value })} style={{ width: 70, textAlign: 'center' }} />
@@ -224,7 +224,7 @@ function NieuweWijziging({ pre, kinds, close }) {
         <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
         <div className="list" style={{ maxHeight: 180 }}>{lijst.map((c) => <div key={c.id} className="li" onClick={() => setV({ ...v, companyId: c.id, company: c.name })}><span className="m">{c.name}</span></div>)}</div></>}
       <label className="f">Soort</label>
-      <div className="btns" style={{ margin: 0 }}>{Object.entries(kinds).map(([k, l]) => <Btn key={k} s v={v.kind === k ? 'p' : ''} onClick={() => setV({ ...v, kind: k })}>{l}</Btn>)}</div>
+      <div className="btns" style={{ margin: 0 }}>{Object.entries(kinds).map(([k, l]) => <Kies key={k} on={v.kind === k} onClick={() => setV({ ...v, kind: k })}>{l}</Kies>)}</div>
       <div className="row" style={{ gap: 10, alignItems: 'flex-end' }}>
         <div style={{ flex: 1 }}><label className="f">Wat is er gewijzigd?</label><input value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} placeholder="Bijv. Microsoft 365 Business Premium (maand-jaar)" style={{ width: '100%' }} /></div>
         <div><label className="f">Aantal (+/-)</label><input type="number" value={v.qty} onChange={(e) => setV({ ...v, qty: e.target.value })} style={{ width: 80 }} /></div>

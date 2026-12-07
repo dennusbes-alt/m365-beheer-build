@@ -6,7 +6,7 @@ import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
 import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, ExternalLink, FileText, History, Receipt, RefreshCw, ThumbsDown, Undo2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv, Kies } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Kpi } from './Rijk.jsx';
 
@@ -172,7 +172,7 @@ function FacturatieUren() {
         <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
           <div className="btns">
             {[['alle', `Alle (${(d.customers || []).length})`], ['open', 'Nog goedkeuren'], ['goed', 'Goedgekeurd, nog naar Exact']].map(([k, l]) => (
-              <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>))}
+              <Kies key={k} on={toon === k} onClick={() => setToon(k)}>{l}</Kies>))}
           </div>
           <div style={{ width: 260 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /></div>
         </div>

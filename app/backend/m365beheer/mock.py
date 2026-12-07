@@ -2830,7 +2830,11 @@ _P8_PROD += [{'id': 'p-e3', 'name': 'Microsoft 365 E3', 'vendorName': 'Microsoft
              {'id': 'p-teams', 'name': 'Microsoft Teams Essentials', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0RM8K', 'requiresCommitment': True}]
 _P8_BEDR[3]['status'] = 'Inactive'
 _P8_ORDERS: list = [{'id': 'o-1', 'companyId': 'c1', 'createdDate': '2026-11-20', 'orderedByUserEmail': 'directie@voorbeeld.nl',
-                     'lineItems': [{'productId': 'p-bp', 'quantity': 2, 'billingTerm': 'Monthly'}]}]
+                     'lineItems': [{'productId': 'p-bp', 'quantity': 2, 'billingTerm': 'Monthly', 'provisioningDetails': [
+                         {'key': 'partnerLocationMpnId', 'values': ['1234567']}, {'key': 'companyRegistrationNumber', 'values': ['12345678']},
+                         {'key': 'gdapOptIn', 'values': ['No, I will manage GDAP myself']}]}]},
+                    {'id': 'o-2', 'companyId': 'c2', 'createdDate': '2026-12-01T03:12:00', 'orderedBy': 'systemadmin', 'lineItems': [{'productId': 'p-bp', 'quantity': 5, 'billingTerm': 'Annual'}]},
+                    {'id': 'o-3', 'companyId': 'c3', 'createdDate': '2025-03-04', 'orderedBy': 'systemadmin', 'lineItems': [{'productId': 'p-bp', 'quantity': 1, 'billingTerm': 'Monthly'}]}]
 
 
 def _nep_pax8_inkoop(methode, pad, params=None, body=None, sl=None):
@@ -2858,7 +2862,14 @@ def _nep_pax8_inkoop(methode, pad, params=None, body=None, sl=None):
             {'key': 'mca2020FirstName', 'label': 'MCA acceptance: first name', 'valueType': 'Input'},
             {'key': 'mca2020LastName', 'label': 'MCA acceptance: last name', 'valueType': 'Input'},
             {'key': 'mca2020Email', 'label': 'MCA acceptance: email', 'valueType': 'Input'},
-            {'key': 'mca2020EffectiveDate', 'label': 'Date of Acceptance', 'valueType': 'Input', 'description': 'YYYY-MM-DD'}]}
+            {'key': 'mca2020EffectiveDate', 'label': 'Date of Acceptance', 'valueType': 'Input', 'description': 'YYYY-MM-DD'},
+            {'key': 'gdapOptIn', 'label': 'Pax8 Granular Delegated Admin Relationship (GDAP)', 'valueType': 'Single-Value',
+             'description': 'Find out more about GDAP role types <a href="https://learn.microsoft.com/en-us/azure/active-directory/roles/permissions-reference" target="_blank"><u>here</u></a>. Due to the establishment of GDAP and limitations with the Microsoft Graph API, we will no longer be able to create users and assign licenses via API.',
+             'possibleValues': ['Yes, Pax8 should request GDAP', 'No, I will manage GDAP myself']},
+            {'key': 'partnerLocationMpnId', 'label': 'Location Microsoft Partner Network ID (Location MPN ID)', 'valueType': 'Input',
+             'description': 'You can locate your Location MPN ID by clicking here: <a target="_blank" href= https://partner.microsoft.com/dashboard/v2/account-settings/organization/identity> https://partner.microsoft.com/dashboard/v2/account-settings/organization/identity </a> This PLA ID (formerly MPN ID) must be associated with a reseller tenant that matches the CSP region for the customer.'},
+            {'key': 'companyRegistrationNumber', 'label': 'Company Registration Number', 'valueType': 'Input',
+             'description': 'Please Note: If you do not know your Company Registration Number, it can be found by navigating to the links below: <br> For companies in Europe use this <a target="_blank" href=https://e-justice.europa.eu/searchBris.do>link</a> <br> For companies in Thailand use this <a target="_blank" href=https://datawarehouse.dbd.go.th/searchJuristicInfo>link</a>'}]}
     if pad == '/orders' and methode == 'POST':
         for r in body.get('lineItems') or []:
             if r['productId'] in ('p-e3', 'p-teams') and not r.get('commitmentTermId'):

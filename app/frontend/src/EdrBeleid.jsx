@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FileCode2, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
 
 export const LIC = [['edr', 'EDR'], ['av', 'AV']];
@@ -79,7 +79,7 @@ export function ExclusieMaken({ hostname, alert, policyId, close }) {
     <>
       <h3><ShieldOff size={18} style={{ verticalAlign: -3 }} /> Exclusion maken{hostname ? ` · ${hostname}` : ''}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Datto AV slaat dit voortaan over. Maak een exclusion zo smal mogelijk (liever een bestand of proces dan een hele map).</div>
-      <div className="btns" style={{ marginTop: 6 }}>{SOORT.map(([k, l]) => <Btn key={k} s v={soort === k ? 'p' : ''} onClick={() => wissel(k)}>{l}</Btn>)}</div>
+      <div className="btns" style={{ marginTop: 6 }}>{SOORT.map(([k, l]) => <Kies key={k} on={soort === k} onClick={() => wissel(k)}>{l}</Kies>)}</div>
       <label className="f">{soort === 'hash' ? 'Hash' : soort === 'proces' ? 'Proces (volledig pad)' : 'Pad'}</label>
       <input value={waarde} onChange={(e) => setWaarde(e.target.value)} style={{ width: '100%', fontFamily: 'Consolas, monospace' }} autoFocus />
       <div className="hint" style={{ margin: '2px 0 0' }}>{UITLEG[soort]} * mag (niet in de stationsletter, een netwerkpad of een omgevingsvariabele).</div>

@@ -5,7 +5,7 @@ import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, C
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, csv, dt } from './ui.jsx';
+import { Btn, Card, Chip, Loading, csv, dt, Kies } from './ui.jsx';
 import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
 
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
@@ -457,7 +457,7 @@ function Afvinken({ namen, close }) {
       <h3>Back-upcontrole afvinken</h3>
       <div className="hint" style={{ marginTop: 0 }}>{namen.length === 1 ? namen[0] : `${namen.length} klanten: ${namen.slice(0, 6).join(', ')}${namen.length > 6 ? ' ...' : ''}`}</div>
       <label className="f">Uitkomst</label>
-      <div className="btns">{Object.keys(UITKOMST).map((u) => <Btn key={u} v={uitkomst === u ? 'p' : ''} onClick={() => setUitkomst(u)}>{u}</Btn>)}</div>
+      <div className="btns">{Object.keys(UITKOMST).map((u) => <Kies key={u} on={uitkomst === u} onClick={() => setUitkomst(u)}>{u}</Kies>)}</div>
       <label className="f">Opmerking (optioneel)</label>
       <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bijv. agent herstart, back-up loopt weer" />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>

@@ -4,7 +4,7 @@ import { startTab } from '../store.jsx';
 import { AppWindow, ArrowRight, Ban, CheckCircle2, CircleSlash, ExternalLink, Eye, Filter, Globe, MapPin, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal } from '../overlays.jsx';
-import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Kies as KiesKnop, Loading, Picker, SearchBox, Tabs, dt, useFilter } from '../ui.jsx';
 
 const STATUS = { enabled: ['Aan', 'g'], disabled: ['Uit', ''], enabledForReportingButNotEnforced: ['Alleen rapporteren', 'o'] };
 const CONTROLES = [['mfa', 'MFA vereisen'], ['compliantDevice', 'Apparaat moet compliant zijn (Intune)'], ['domainJoinedDevice', 'Hybride Entra-apparaat'],
@@ -157,7 +157,7 @@ function Kies({ label, items, value, onChange, names, placeholder }) {
 }
 
 const Keuze = ({ opties, value, onChange }) => (
-  <div className="btns">{opties.map(([k, l]) => <Btn key={k} s v={value === k ? 'p' : ''} onClick={() => onChange(k)}>{l}</Btn>)}</div>
+  <div className="btns">{opties.map(([k, l]) => <KiesKnop key={k} on={value === k} onClick={() => onChange(k)}>{l}</KiesKnop>)}</div>
 );
 
 const Vinkjes = ({ opties, value, onChange }) => (

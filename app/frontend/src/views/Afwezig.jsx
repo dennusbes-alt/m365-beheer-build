@@ -5,7 +5,7 @@ import { CalendarClock, Forward, ListChecks, MailX, RefreshCw, Save } from 'luci
 import { act, api } from '../api.js';
 import { Msg, toast } from '../overlays.jsx';
 import { getShared, getUsers, useApp } from '../store.jsx';
-import { Btn, Card, Check, Chip, Loading, Picker, Tabs, csv, dt } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Loading, Picker, Tabs, csv, dt, Kies } from '../ui.jsx';
 
 const STAND = { Enabled: ['Aan', 'g'], Scheduled: ['Gepland', 'o'], Disabled: ['Uit', 'mu'] };
 const DOEL = { All: 'Iedereen buiten de organisatie', Known: 'Alleen bekende afzenders (contactpersonen)', None: 'Niet naar externen' };
@@ -81,7 +81,7 @@ function Instellen() {
           <>
             <div className="btns" style={{ marginBottom: 14 }}>
               {[['Disabled', 'Uit'], ['Enabled', 'Aan (direct)'], ['Scheduled', 'Gepland (van-tot)']].map(([k, l]) => (
-                <Btn key={k} v={cfg.state === k ? 'p' : ''} onClick={() => zet('state', k)}>{l}</Btn>))}
+                <Kies key={k} on={cfg.state === k} onClick={() => zet('state', k)}>{l}</Kies>))}
             </div>
             {cfg.state === 'Scheduled' && (
               <div className="row" style={{ marginBottom: 12 }}>
@@ -185,8 +185,8 @@ function Doorsturen() {
         {cfg && (
           <>
             <div className="btns" style={{ marginBottom: 14 }}>
-              <Btn v={!cfg.aan ? 'p' : ''} onClick={() => setCfg((c) => ({ ...c, aan: false }))}>Uit</Btn>
-              <Btn v={cfg.aan ? 'p' : ''} onClick={() => setCfg((c) => ({ ...c, aan: true }))}>Doorsturen aan</Btn>
+              <Kies on={!cfg.aan} onClick={() => setCfg((c) => ({ ...c, aan: false }))}>Uit</Kies>
+              <Kies on={cfg.aan} onClick={() => setCfg((c) => ({ ...c, aan: true }))}>Doorsturen aan</Kies>
             </div>
             {cfg.aan && (
               <>

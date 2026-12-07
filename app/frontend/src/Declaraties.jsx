@@ -7,7 +7,7 @@ import { AlertTriangle, Check, CheckCircle2, Clock, Send, Layers, Download, Pack
 import { TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { AllesVink, Btn, Card, Chip, Loading, csv, Kies } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 
 const STATUS = { open: ['Open', 'o'], afgehandeld: ['Afgehandeld', 'g'], afgewezen: ['Afgewezen', 'r'] };
@@ -348,8 +348,8 @@ function OpTicket({ x, begin, close }) {
         : <Btn s v="p" icon={Ticket} onClick={kies}>Ticket kiezen</Btn>}</div>
       {ticket && <>
         <div className="btns" style={{ margin: '10px 0 4px' }}>
-          <Btn s v={soort === 'los' ? 'p' : ''} onClick={() => setSoort('los')}>Losse kosten</Btn>
-          <Btn s v={soort === 'product' ? 'p' : ''} onClick={() => setSoort('product')}>Bestaand product</Btn>
+          <Kies on={soort === 'los'} onClick={() => setSoort('los')}>Losse kosten</Kies>
+          <Kies on={soort === 'product'} onClick={() => setSoort('product')}>Bestaand product</Kies>
         </div>
         {soort === 'los' ? <><label className="f">Omschrijving op de factuur</label><input value={naam} onChange={(e) => setNaam(e.target.value)} maxLength={100} style={{ width: '100%' }} placeholder="Bijv. HDMI-kabel 2 m" /></> : <>
           <div className="ts-zoek"><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product (merk, naam, artikelnummer)..." /></div>

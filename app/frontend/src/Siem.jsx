@@ -5,11 +5,11 @@
 // met een ingevulde stap-voor-stap-instructie en een directe link (daar is geen API voor).
 import { useEffect, useRef, useState } from 'react';
 import { BarChart3, BellOff, BookOpen, Building2, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Eye, Headset, Link2, RefreshCw, RotateCcw,
-  ShieldAlert, ShieldCheck, ShieldHalf, Ticket, Trash2, User, Wrench } from 'lucide-react';
+  Search, ShieldAlert, ShieldCheck, ShieldHalf, Ticket, Trash2, User, Wrench } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
-import { Hero } from './Rijk.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav, Kies } from './ui.jsx';
+import { Avatar, Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import Analyse from './Analyse.jsx';
@@ -291,8 +291,8 @@ function Onderdrukken({ e, keys, close }) {
       <div className="mk-rij"><span>Klant</span><b>{e.customer}</b></div>
       <label className="f">Voor wie</label>
       <div className="btns">
-        {e.user && <Btn s v={v.scope === 'user' ? 'p' : ''} onClick={() => zet('scope', 'user')}>Alleen {e.user}</Btn>}
-        <Btn s v={v.scope === 'org' ? 'p' : ''} onClick={() => zet('scope', 'org')}>Iedereen bij {e.customer || 'deze klant'}</Btn>
+        {e.user && <Kies on={v.scope === 'user'} onClick={() => zet('scope', 'user')}>Alleen {e.user}</Kies>}
+        <Kies on={v.scope === 'org'} onClick={() => zet('scope', 'org')}>Iedereen bij {e.customer || 'deze klant'}</Kies>
       </div>
       <label className="f">Alleen als (hoe nauwer, hoe veiliger)</label>
       {e.country && <Check checked={v.useCountry} onChange={(x) => zet('useCountry', x)}>Land is {e.country}</Check>}
@@ -423,41 +423,59 @@ function Stappen({ r, steps, portal }) {
 function Onderdrukt({ kop }) {
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(null);
+  const [f, setF] = useState('alle');
+  const [q, setQ] = useState('');
   const laad = () => api('siem.onderdruk.lijst', { fresh: true }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, rules: [] }));
   useEffect(() => { laad(); }, []);
   if (!d) return <div className="klanten breed"><Loading /></div>;
+  const FN = { alle: () => true, actief: (r) => r.active && !r.expired, portaal: (r) => !r.portalDone && !r.expired, gepland: (r) => !r.active && !r.expired, verlopen: (r) => r.expired };
+  const tel = (k) => d.rules.filter(FN[k]).length;
+  const zk = q.trim().toLowerCase();
+  const lijst = d.rules.filter(FN[f]).filter((r) => !zk || `${r.customer} ${r.user} ${r.desc} ${r.type} ${r.reason} ${r.by}`.toLowerCase().includes(zk));
   const wijzig = async (r, x, msg) => { if (await act('siem.onderdruk.wijzig', { id: r.id, ...x }, { msg })) laad(); };
   return (
     <div className="klanten breed">
       <Kop titel="Onderdrukt (ruis)" sub="Register van alle onderdrukkingen: wie, waarom, tot wanneer en of hij ook in het portaal staat." />
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {d.rules.filter((r) => r.active && !r.portalDone).length > 0 && <Msg kind="warn">{d.rules.filter((r) => r.active && !r.portalDone).length} onderdrukking(en) staan nog niet in het portaal: daar komen de meldingen en PSA-tickets dus nog wel binnen.</Msg>}
-      <div className="card" style={{ padding: 0 }}>
-        <table className="vastkop">
-          <thead><tr><th /><th>Klant / gebruiker</th><th>Melding</th><th>Criteria</th><th>Periode</th><th>Reden</th><th>Portaal</th><th /></tr></thead>
-          <tbody>{d.rules.map((r) => [
-            <tr key={r.id} className={r.expired ? 'gedimd' : ''}>
-              <td><button type="button" className="linkknop" onClick={() => setOpen(open === r.id ? null : r.id)}>{open === r.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button></td>
-              <td><b>{r.customer}</b><br /><small className="hint">{r.user || 'hele organisatie'} · {r.platform === 'ksiem' ? 'Kaseya SIEM' : 'SaaS Alerts'}</small></td>
-              <td>{r.desc || r.type || 'alle meldingen'}</td>
-              <td><small>{[r.country, r.city, r.ip].filter(Boolean).join(', ') || '-'}</small></td>
-              <td><small>{r.from} t/m {r.until || 'onbepaald'}</small><br />{r.expired ? <Chip k="mu">verlopen</Chip> : r.active ? <Chip k="g">actief</Chip> : <Chip k="b">gepland</Chip>}</td>
-              <td><small>{r.reason}<br /><span className="hint">{r.by} · {r.at}{r.ticketNumber ? ` · ${r.ticketNumber}` : ''}</span></small></td>
-              <td>{r.portalDone ? <Chip k="g">ja</Chip> : <Chip k="o">nog doen</Chip>}</td>
-              <td className="r" style={{ whiteSpace: 'nowrap' }}>
-                {!r.portalDone && <Btn s onClick={() => wijzig(r, { portalDone: true }, 'Vastleggen...')}>In portaal gedaan</Btn>}
-                <Btn s icon={Trash2} title="Uit het register halen" onClick={async () => { if (await ask(`Onderdrukking voor ${r.user || r.customer} uit het register halen?\n\nHaal hem ook weg in het portaal (Events > Suppression Rules > prullenbak), anders blijven de meldingen daar onderdrukt.`, 'Weghalen', true)) wijzig(r, { remove: true }, 'Weghalen...'); }} />
-              </td>
-            </tr>,
-            open === r.id && <tr key={r.id + 'd'}><td /><td colSpan={7}><Stappen r={r} steps={r.steps} portal={r.steps[0]?.replace(/^Open (\S+) .*/, '$1')} />
-              <div className="row" style={{ gap: 8, alignItems: 'flex-end', marginTop: 8 }}>
-                <div><label className="f">Einddatum wijzigen</label><input type="date" defaultValue={r.until} id={`tot-${r.id}`} /></div>
-                <Btn s onClick={() => wijzig(r, { until: document.getElementById(`tot-${r.id}`).value }, 'Einddatum wijzigen...')}>Opslaan</Btn>
-                <span className="hint" style={{ margin: 0 }}>Wijzig hem ook in het portaal (Suppression Rules > potlood).</span></div></td></tr>,
-          ])}</tbody>
-        </table>
-        {!d.rules.length && <div className="hint" style={{ padding: 14 }}>Nog geen onderdrukkingen. Onderdrukken doe je vanuit een melding (knop Onderdrukken).</div>}
+      <KpiRij>
+        <Kpi icon={BellOff} n={tel('alle')} l="Onderdrukkingen" s="in het register" k="b" on={f === 'alle'} onClick={() => setF('alle')} />
+        <Kpi icon={CheckCircle2} n={tel('actief')} l="Actief" s="meldingen worden onderdrukt" k="g" on={f === 'actief'} onClick={() => setF(f === 'actief' ? 'alle' : 'actief')} />
+        <Kpi icon={ExternalLink} n={tel('portaal')} l="Nog in het portaal zetten" s="anders komen meldingen en tickets nog binnen" k={tel('portaal') ? 'o' : 'g'} on={f === 'portaal'} onClick={() => setF(f === 'portaal' ? 'alle' : 'portaal')} />
+        <Kpi icon={RotateCcw} n={tel('gepland')} l="Gepland" s="begint later" k="p" on={f === 'gepland'} onClick={() => setF(f === 'gepland' ? 'alle' : 'gepland')} />
+        <Kpi icon={BellOff} n={tel('verlopen')} l="Verlopen" s="geldt niet meer" k="n" on={f === 'verlopen'} onClick={() => setF(f === 'verlopen' ? 'alle' : 'verlopen')} />
+      </KpiRij>
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant, gebruiker, melding, reden..." /></div>
+        <span className="hint" style={{ margin: 0, flex: 1 }}>Onderdrukken doe je vanuit een melding (knop Onderdrukken). Klik een regel open voor de stappen in het portaal en om de einddatum te wijzigen.</span>
+      </div>
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><BellOff size={34} /><b>{d.rules.length ? 'Geen onderdrukkingen in deze selectie' : 'Nog geen onderdrukkingen'}</b>
+          <span>{d.rules.length ? 'Kies een andere tegel of wis het zoeken.' : 'Komt een terechte melding steeds terug? Onderdruk hem vanuit de melding.'}</span></div>}
+        {lijst.map((r) => {
+          const st = r.expired ? 'x' : !r.portalDone ? 'warn' : r.active ? 'ok' : 'b';
+          return (
+            <div key={r.id} className={`cd-kaart bk-kaart b-${st}${open === r.id ? ' open' : ''}${r.expired ? ' sm-verlopen' : ''}`}>
+              <div className="cd-rij" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                <Avatar t={r.customer} />
+                <span className="cd-naam"><b>{r.desc || r.type || 'alle meldingen'}</b>
+                  <small>{r.customer} · {r.user || 'hele organisatie'} · {r.platform === 'ksiem' ? 'Kaseya SIEM' : 'SaaS Alerts'}{[r.country, r.city, r.ip].filter(Boolean).length ? ` · alleen ${[r.country, r.city, r.ip].filter(Boolean).join(', ')}` : ''}</small></span>
+                <span className="sm-reden"><small>Reden</small>{r.reason || '-'}<em>{r.by} · {r.at}{r.ticketNumber ? ` · ${r.ticketNumber}` : ''}</em></span>
+                <span className="bk-controle"><b>{r.from} t/m {r.until || 'onbepaald'}</b><small>{r.expired ? 'verlopen' : r.active ? 'actief' : 'gepland'}</small></span>
+                <span className="bk-acties" onClick={(e) => e.stopPropagation()}>
+                  {r.portalDone ? <span className="bk-gedaan"><CheckCircle2 size={15} />in portaal</span>
+                    : <Btn s v="p" onClick={() => wijzig(r, { portalDone: true }, 'Vastleggen...')} title="In het portaal gezet (Events > Suppression Rules)">In portaal gedaan</Btn>}
+                  <Btn s icon={Trash2} title="Uit het register halen" onClick={async () => { if (await ask(`Onderdrukking voor ${r.user || r.customer} uit het register halen?\n\nHaal hem ook weg in het portaal (Events > Suppression Rules > prullenbak), anders blijven de meldingen daar onderdrukt.`, 'Weghalen', true)) wijzig(r, { remove: true }, 'Weghalen...'); }} />
+                </span>
+                {open === r.id ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+              </div>
+              {open === r.id && <div className="cd-detail"><Stappen r={r} steps={r.steps} portal={r.steps[0]?.replace(/^Open (\S+) .*/, '$1')} />
+                <div className="row" style={{ gap: 8, alignItems: 'flex-end', marginTop: 8 }}>
+                  <div><label className="f">Einddatum wijzigen</label><input type="date" defaultValue={r.until} id={`tot-${r.id}`} /></div>
+                  <Btn s onClick={() => wijzig(r, { until: document.getElementById(`tot-${r.id}`).value }, 'Einddatum wijzigen...')}>Opslaan</Btn>
+                  <span className="hint" style={{ margin: 0 }}>Wijzig hem ook in het portaal (Suppression Rules &gt; potlood).</span></div></div>}
+            </div>);
+        })}
       </div>
     </div>);
 }
@@ -473,7 +491,7 @@ function Soc({ kop, st }) {
   return (
     <div className="klanten breed">
       <Kop titel="SOC-meldingen" sub="Wat de SOC (Security Operations Center) van Kaseya SIEM heeft onderzocht, met hun bevindingen en wat ze van ons vragen."
-        rechts={<div className="btns"><Btn s v={status === 'open' ? 'p' : ''} onClick={() => setStatus('open')}>Open</Btn><Btn s v={status === 'resolved' ? 'p' : ''} onClick={() => setStatus('resolved')}>Afgerond (30 dagen)</Btn>
+        rechts={<div className="btns"><Kies on={status === 'open'} onClick={() => setStatus('open')}>Open</Kies><Kies on={status === 'resolved'} onClick={() => setStatus('resolved')}>Afgerond (30 dagen)</Kies>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>} />
       {kop}
       <Msg kind="info">De SOC kijkt alleen naar een deel van de meldingen van Kaseya SIEM (de regels die de SOC bewaakt). Al het andere, en alles van SaaS Alerts (geen SOC), handelen we zelf af onder Meldingen. Bij een SOC-melding: lees wat de SOC vond, doe wat ze vragen (bijv. wachtwoord resetten) en handel hem hier af; het ticket dat de SOC in Autotask aanmaakte rond je af.</Msg>
@@ -536,8 +554,13 @@ function Fortify({ kop, st }) {
   const [tenants, setTenants] = useState([]);
   const laad = (fresh) => Promise.all([api('siem.fortify.overzicht', {}, { quiet: true }), fresh ? api('siem.klanten', { fresh: true, withTenants: true }, { quiet: true }) : api('siem.klanten', { withTenants: true }, { quiet: true })])
     .then(([o, k]) => { setD(o); setTenants(k.tenants || []); }).catch((e) => setD({ error: e.message, customers: [] }));
+  const [ff, setFf] = useState('alle');
+  const [fq, setFq] = useState('');
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="klanten breed"><Loading text="Klanten met Fortify ophalen..." /></div>;
+  const FFN = { alle: () => true, gekoppeld: (x) => !!x.tid, los: (x) => !x.tid, gebruikt: (x) => (x.applied || 0) + (x.dismissed || 0) > 0 };
+  const ftel = (k) => d.customers.filter(FFN[k]).length;
+  const flijst = d.customers.filter(FFN[ff]).filter((x) => !fq.trim() || `${x.name} ${x.tenant || ''}`.toLowerCase().includes(fq.trim().toLowerCase()));
   const koppel = async (x) => {
     const r = await openModal((close) => <Koppelen x={x} tenants={tenants} close={close} />, { wide: true });
     if (r && await act('siem.koppel', { platform: x.platform, customerId: x.id, name: x.name, ...r }, { msg: 'Koppelen...' })) laad(true);
@@ -549,25 +572,33 @@ function Fortify({ kop, st }) {
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></div>} />
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <FortifyUitleg />
-      <div className="card" style={{ padding: 0, marginTop: 12 }}>
-        <table className="vastkop">
-          <thead><tr><th>Klant (in het platform)</th><th>Platform</th><th>Microsoft 365</th><th>Autotask</th><th className="r">Via Fortify</th><th /></tr></thead>
-          <tbody>{d.customers.map((x) => (
-            <tr key={`${x.platform}:${x.id}`}>
-              <td><b>{x.name}</b></td>
-              <td>{x.platformName}</td>
-              <td>{x.tid ? <>{x.tenant || 'gekoppeld'}{x.manual && <small className="hint"> (handmatig)</small>}</> : <Chip k="o">niet gekoppeld</Chip>}</td>
-              <td>{x.companyId != null ? <button type="button" className="linkknop" onClick={() => openBedrijf(x.companyId)}>bedrijf</button> : <span className="hint">-</span>}</td>
-              <td className="r"><small>{x.applied ? `${x.applied} toegepast` : ''}{x.dismissed ? `${x.applied ? ', ' : ''}${x.dismissed} genegeerd` : ''}{!x.applied && !x.dismissed ? '-' : ''}{x.last ? <><br /><span className="hint">{x.last}</span></> : ''}</small></td>
-              <td className="r" style={{ whiteSpace: 'nowrap' }}>
+      <KpiRij>
+        <Kpi icon={Building2} n={d.customers.length} l="Klanten" s="in Kaseya SIEM en SaaS Alerts" k="b" on={ff === 'alle'} onClick={() => setFf('alle')} />
+        <Kpi icon={Link2} n={ftel('gekoppeld')} l="Gekoppeld aan Microsoft 365" s="Secure Score met Fortify-acties" k="g" on={ff === 'gekoppeld'} onClick={() => setFf(ff === 'gekoppeld' ? 'alle' : 'gekoppeld')} />
+        <Kpi icon={Link2} n={ftel('los')} l="Niet gekoppeld" s="koppel aan de Microsoft 365-klant" k={ftel('los') ? 'o' : 'g'} on={ff === 'los'} onClick={() => setFf(ff === 'los' ? 'alle' : 'los')} />
+        <Kpi icon={ShieldCheck} n={d.customers.reduce((a, x) => a + (x.applied || 0), 0)} l="Toegepast via Fortify" s={`${ftel('gebruikt')} klant(en) · ${d.customers.reduce((a, x) => a + (x.dismissed || 0), 0)} genegeerd`} k="c" on={ff === 'gebruikt'} onClick={() => setFf(ff === 'gebruikt' ? 'alle' : 'gebruikt')} />
+      </KpiRij>
+      <FortifyUitleg kort />
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={fq} onChange={(e) => setFq(e.target.value)} placeholder="Zoek klant..." /></div>
+        <span className="hint" style={{ margin: '0 0 0 auto' }}>{flijst.length} klant(en)</span>
+      </div>
+      <div className="cd-lijst">
+        {!flijst.length && <div className="rk-leeg"><ShieldCheck size={34} /><b>Geen klanten in deze selectie</b><span>{d.customers.length ? 'Kies een andere tegel of wis het zoeken.' : 'Geen klanten gevonden in de gekoppelde platforms.'}</span></div>}
+        {flijst.map((x) => (
+          <div key={`${x.platform}:${x.id}`} className={`cd-kaart bk-kaart b-${x.tid ? 'ok' : 'warn'}`}>
+            <div className="cd-rij">
+              <Avatar t={x.name} />
+              <span className="cd-naam"><b>{x.name}</b><small>{x.platformName}{x.companyId != null ? ' · ' : ''}{x.companyId != null && <button type="button" className="linkknop" onClick={() => openBedrijf(x.companyId)}>bedrijf in Autotask</button>}</small></span>
+              <span className="bk-controle">{x.tid ? <><b>{x.tenant || 'gekoppeld'}</b><small>Microsoft 365{x.manual ? ' · handmatig gekoppeld' : ''}</small></> : <><b className="bk-uitkomst k-o">Niet gekoppeld</b><small>Microsoft 365-klant onbekend</small></>}</span>
+              <span className="sm-fortify">{x.applied || x.dismissed ? <><b>{x.applied || 0}</b><small>toegepast{x.dismissed ? ` · ${x.dismissed} genegeerd` : ''}{x.last ? ` · ${x.last}` : ''}</small></> : <small>nog niets via Fortify</small>}</span>
+              <span className="bk-acties">
                 {x.tid && <Btn s v="p" icon={ShieldCheck} onClick={() => naarM365({ tid: x.tid, company: x.tenant || x.name, view: 'securescore' })} title="Secure Score van deze klant met de Fortify-acties">Secure Score</Btn>}
                 <Btn s icon={ExternalLink} onClick={() => openUrl(x.actionsUrl)}>Fortify</Btn>
-                {(st.directie || st.admin) && <Btn s icon={Link2} onClick={() => koppel(x)}>Koppelen</Btn>}
-              </td>
-            </tr>))}</tbody>
-        </table>
-        {!d.customers.length && <div className="hint" style={{ padding: 14 }}>Geen klanten gevonden in de gekoppelde platforms.</div>}
+                {(st.directie || st.admin) && <Btn s icon={Link2} onClick={() => koppel(x)}>{x.tid ? 'Koppeling' : 'Koppelen'}</Btn>}
+              </span>
+            </div>
+          </div>))}
       </div>
     </div>);
 }

@@ -118,8 +118,8 @@ function Meldingen({ kop, openApparaat }) {
     <div className="klanten breed">
       <Hero icon={ShieldAlert} titel="Datto EDR" sub={`Meldingen van Datto EDR: beoordelen, afhandelen en reageren (isoleren e.d.). Bijgewerkt ${d.at} · elke minuut live.`}
         acties={<>
-          <Btn v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
-          <Btn v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
+          <Btn s v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
+          <Btn s v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
           <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
         {ERNST.map(([k, l]) => (

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Layers, Minus, Package, Plus, Save, Search, Smartphone, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, Kies } from './ui.jsx';
 import { KlantKiezen } from './ContractDocs.jsx';
 
 const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -76,8 +76,8 @@ function AboVenster({ t, close }) {
       <div className="hint" style={{ marginTop: 0 }}>Gaat direct op het standaard servicedeskcontract van de klant (Full Service of Time &amp; Materials) en komt
         {t.id ? ' via dit ticket' : ' via een Ready to Invoice-ticket'} bij Facturatie &gt; Abonnementswijzigingen om in Exact te verwerken.</div>
       <div className="btns" style={{ margin: '8px 0' }}>
-        <Btn s v={kind === 'abonnement' ? 'p' : ''} icon={Smartphone} onClick={() => { setKind('abonnement'); setKeuze({}); }}>Abonnement</Btn>
-        <Btn s v={kind === 'pakket' ? 'p' : ''} icon={Package} onClick={() => { setKind('pakket'); setKeuze({}); }}>Pakket (per gebruiker)</Btn>
+        <Kies on={kind === 'abonnement'} icon={Smartphone} onClick={() => { setKind('abonnement'); setKeuze({}); }}>Abonnement</Kies>
+        <Kies on={kind === 'pakket'} icon={Package} onClick={() => { setKind('pakket'); setKeuze({}); }}>Pakket (per gebruiker)</Kies>
       </div>
       <AbonnementKeuze kind={kind} value={keuze} onChange={setKeuze} />
       <div className="btns" style={{ margin: '10px 0 0', alignItems: 'center' }}>

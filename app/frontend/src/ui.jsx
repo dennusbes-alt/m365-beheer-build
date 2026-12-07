@@ -35,6 +35,11 @@ export const Btn = ({ v = '', s, w, icon: I, children, ...p }) => (
   <button className={cx('btn', v, s && 's', w && 'w')} {...p}>{I && <I size={s ? 14 : 16} />}{children}</button>
 );
 
+// v2.122.3: keuzeknop (één van een paar opties). Opeenvolgende Kies-knoppen vormen samen de navy keuzebalk (zoals SubNav), de gekozen optie is wit.
+export const Kies = ({ on, icon: I, children, className, ...p }) => (
+  <button type="button" role="radio" aria-checked={!!on} className={cx('kies', on && 'on', className)} {...p}><span>{I && <I size={14} />}{children}</span></button>
+);
+
 export function Field({ label, value, onChange, type = 'text', ...p }) {
   return (
     <div>

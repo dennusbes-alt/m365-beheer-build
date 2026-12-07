@@ -5,7 +5,7 @@ import Offertes from './Offertes.jsx';
 import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, Kies } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
@@ -358,9 +358,9 @@ function ProjectVenster({ o, close }) {
         <label className="f"><b>Contract voor dit project</b></label>
         {t.fixedContract ? <Msg kind="ok">De vaste prijs is al vastgelegd: <b>{t.fixed?.linked?.name}</b>{t.fixed?.linked?.amount ? ` (${eur(t.fixed.linked.amount)})` : ''}. Het project krijgt dat contract; je hoeft hier niets te kiezen.</Msg> : <>
           <div className="btns">
-            <Btn s v={!v.vast && !v.contractId ? 'p' : ''} onClick={() => setV({ ...v, vast: false, contractId: null })}>Geen (uren volgens nacalculatie)</Btn>
+            <Kies on={!v.vast && !v.contractId} onClick={() => setV({ ...v, vast: false, contractId: null })}>Geen (uren volgens nacalculatie)</Kies>
             {(t.fixed?.others || []).map((k) => <Btn key={k.id} s v={v.contractId === k.id ? 'p' : ''} onClick={() => setV({ ...v, vast: false, contractId: k.id })} title="Bestaand vaste prijs-contract van deze klant">{k.name}{k.amount ? ` (${eur(k.amount)})` : ''}</Btn>)}
-            <Btn s v={v.vast ? 'p' : ''} onClick={() => setV({ ...v, vast: true, contractId: null })}>Nieuwe vaste prijs (fixed price-contract)</Btn>
+            <Kies on={v.vast} onClick={() => setV({ ...v, vast: true, contractId: null })}>Nieuwe vaste prijs (fixed price-contract)</Kies>
           </div>
           {v.vast && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
             <div><label className="f">Vaste prijs (excl. btw)</label><input type="number" step="0.01" autoFocus value={v.amount} onChange={z('amount')} style={{ width: 160 }} placeholder="bijv. migratieprijs" /></div>
@@ -468,9 +468,9 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
         <span><b>Bedrijf aanmaken in Pax8</b> <span className="hint" style={{ margin: 0 }}>(om licenties te kunnen bestellen; de contactpersoon wordt Admin, Billing en Technical{x.pax8 && !pax8Klaar ? '. Pax8 eist adres, postcode, plaats en e-mail en telefoon van de contactpersoon' : ''})</span></span></label>}
       <div style={{ marginTop: 8 }}><b>Dienstverlening</b></div>
       <div className="btns" style={{ marginTop: 4 }}>
-        <Btn s v={x.full && cfg.pakket !== false ? 'p' : ''} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: true }); }}>Full Service (pakket)</Btn>
-        <Btn s v={x.full && cfg.pakket === false ? 'p' : ''} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: false }); }}>Geen pakket: uurtje factuurtje + losse diensten</Btn>
-        <Btn s v={!x.full ? 'p' : ''} onClick={() => setX({ ...x, full: false })}>Nog geen contract</Btn>
+        <Kies on={x.full && cfg.pakket !== false} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: true }); }}>Full Service (pakket)</Kies>
+        <Kies on={x.full && cfg.pakket === false} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: false }); }}>Geen pakket: uurtje factuurtje + losse diensten</Kies>
+        <Kies on={!x.full} onClick={() => setX({ ...x, full: false })}>Nog geen contract</Kies>
       </div>
       {x.full && (
         <div className="card" style={{ padding: 10, marginTop: 6 }}>
@@ -483,7 +483,7 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
         <div style={{ marginTop: 10 }}><b>Daarna verder met</b> <span className="hint" style={{ margin: 0 }}>(salestraject: offerte, dan NDA, verwerkersovereenkomst en SLA)</span></div>
         <div className="btns" style={{ marginTop: 4 }}>
           {[['offerte', 'Offerte maken'], ['docs', 'Contractdocumenten maken (NDA, VWO, SLA)'], ['beide', 'Offerte en daarna contractdocumenten'], ['', 'Niets, alleen de klant']].map(([k, l]) => (
-            <Btn s key={k} v={x.vervolg === k ? 'p' : ''} onClick={() => setX({ ...x, vervolg: k })}>{l}</Btn>))}
+            <Kies key={k} on={x.vervolg === k} onClick={() => setX({ ...x, vervolg: k })}>{l}</Kies>))}
         </div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ ...Object.fromEntries(Object.entries(v).map(([k, w]) => [k, w.trim()])), rmm: x.rmm && !!rmm?.configured, pax8: x.pax8 && !!px?.allowed,

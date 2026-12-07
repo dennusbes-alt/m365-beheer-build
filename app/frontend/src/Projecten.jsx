@@ -6,7 +6,7 @@ import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
@@ -272,7 +272,7 @@ function Project({ id, terug, template = false }) {
       {!template && <AfnameKaart project={ctx.project} />}
       {p.description && <div className="pr-omschrijving prd-omschrijving">{p.description}</div>}
       <div className="btns prd-filter" style={{ margin: '10px 0' }}>
-        {[['open', 'Open taken'], ['mijn', 'Mijn taken'], ['alle', 'Alle taken']].map(([k, l]) => <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>)}
+        {[['open', 'Open taken'], ['mijn', 'Mijn taken'], ['alle', 'Alle taken']].map(([k, l]) => <Kies key={k} on={toon === k} onClick={() => setToon(k)}>{l}</Kies>)}
       </div>
       {groepen.map(([f, l]) => (
         <div key={f ? f.id : 'los'} className="pr-fase prd-fase">
@@ -343,7 +343,7 @@ export function TijdTaak({ t, close, minuten = null }) {
     <>
       <h3>Tijd boeken · {t.title}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{minuten ? `Tijd uit de timer: ${minuten} min (afgerond op het kwartier). ` : ''}Standaard tot nu (afgerond op het kwartier); kies een andere datum en begintijd als je achteraf boekt.</div>
-      <div className="btns" style={{ alignItems: 'center' }}>{[15, 30, 45, 60, 90, 120, 240].map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+      <div className="btns" style={{ alignItems: 'center' }}>{[15, 30, 45, 60, 90, 120, 240].map((m) => <Kies key={m} on={min === m} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}
         <input type="number" min={15} step={15} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> min</div>
       <label className="f">Wanneer</label>
       <div className="btns" style={{ alignItems: 'center' }}><Wanneer x={{ ...wanneer, min }} zet={(k, v) => setWanneer((o) => ({ ...o, [k]: v }))} /></div>
@@ -399,8 +399,8 @@ function ProjectVenster({ close, templateId = '' }) {
     <>
       <h3><BriefcaseBusiness size={18} style={{ verticalAlign: -3 }} /> Nieuw project</h3>
       <div className="btns" style={{ margin: 0 }}>
-        <Btn s v={!intern ? 'p' : ''} onClick={() => setV({ ...v, kind: 'client' })}>Klantproject</Btn>
-        <Btn s v={intern ? 'p' : ''} onClick={() => setV({ ...v, kind: 'internal' })}>Intern project</Btn></div>
+        <Kies on={!intern} onClick={() => setV({ ...v, kind: 'client' })}>Klantproject</Kies>
+        <Kies on={intern} onClick={() => setV({ ...v, kind: 'internal' })}>Intern project</Kies></div>
       {!intern && <><label className="f">Klant</label>
         {bedrijf ? <div className="btns" style={{ margin: 0 }}><b>{bedrijf.name}</b><button className="linkknop" onClick={() => setBedrijf(null)}>andere klant</button></div> : <>
           <div className="ts-zoek"><Search size={14} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek de klant in Autotask..." /></div>

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, ListTodo, Mail, Send, StickyNote } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, toast } from './overlays.jsx';
-import { Btn, Card, Chip } from './ui.jsx';
+import { Btn, Card, Chip, Kies } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
@@ -115,8 +115,8 @@ export function Invoer({ d, t, klaar, acties }) {
       <div className="tv-invoer-opties">
         {(modus === 'tijd' || modus === 'afronden') && <>
           <span className="hint" style={{ margin: 0 }}>Tijd</span>
-          {(t.monitoring ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Btn key={m} s v={+x.min === m ? 'p' : ''} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
-          {modus === 'afronden' && <Btn s v={x.min === 0 ? 'p' : ''} onClick={() => zet('min', 0)} title="Bijv. een mededeling of opzegging: alleen afronden, geen tijd">Geen tijd</Btn>}
+          {(t.monitoring ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Kies key={m} on={+x.min === m} onClick={() => zet('min', m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}
+          {modus === 'afronden' && <Kies on={x.min === 0} onClick={() => zet('min', 0)} title="Bijv. een mededeling of opzegging: alleen afronden, geen tijd">Geen tijd</Kies>}
           {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
           <input type="number" min={0} max={960} value={x.min ?? ''} onChange={(e) => zet('min', +e.target.value)} style={{ width: 70 }} />
           <Wanneer x={x} zet={zet} />

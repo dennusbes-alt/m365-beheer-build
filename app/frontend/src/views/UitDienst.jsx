@@ -25,7 +25,7 @@ export default function UitDienst() {
     const opNaam = naam ? users.filter((u) => String(u.name || '').toLowerCase() === naam) : [];
     if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
   }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const terug = vooraf?.ticket && <Btn v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
+  const terug = vooraf?.ticket && <Btn s v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };

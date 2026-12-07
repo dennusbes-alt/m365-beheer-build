@@ -7,7 +7,7 @@ import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, Exte
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Loading } from './ui.jsx';
+import { Btn, Loading, Kies } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
@@ -401,7 +401,7 @@ function Blok({ bron, start, minuten, bestaand, close }) {
         <label className="f" style={{ margin: 0 }}>tot</label><input type="time" step={900} value={tot} onChange={(e) => setTot(e.target.value)} style={{ width: 120 }} />
         <span className="hint" style={{ margin: 0 }}>{duur > 0 ? `${Math.floor(duur / 60)}:${String(duur % 60).padStart(2, '0')} uur` : 'eindtijd na begintijd'}</span>
       </div>
-      <div className="btns" style={{ marginTop: 6 }}>{[15, 30, 45, 60, 90, 120].map((m) => <Btn key={m} s v={duur === m ? 'p' : ''} onClick={() => snel(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}</div>
+      <div className="btns" style={{ marginTop: 6 }}>{[15, 30, 45, 60, 90, 120].map((m) => <Kies key={m} on={duur === m} onClick={() => snel(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}</div>
       <label className="f">Wat heb je gedaan?{soort === 'algemeen' ? ' (optioneel)' : ''}</label>
       <textarea rows={4} autoFocus value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={soort === 'algemeen' ? 'Bijv. teamoverleg' : 'Bijv. Outlook-profiel opnieuw aangemaakt, werkt weer'} />
       {!bestaand && soort !== 'algemeen' && <div style={{ marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap' }}>{soort === 'ticket' && <NiveauKeuze value={niveau} onChange={setNiveau} />}<BuitenContract value={buiten} onChange={setBuiten} taak={soort === 'taak'} /></div>}

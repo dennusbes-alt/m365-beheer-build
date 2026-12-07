@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
 
 const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -62,8 +62,8 @@ function NieuweTodo({ vooraf, close }) {
         </select>
         <label className="f">Soort</label>
         <div className="btns" style={{ margin: 0 }}>
-          <Btn s v={v.kind === 'bellen' ? 'p' : ''} icon={Phone} onClick={() => setV({ ...v, kind: 'bellen' })}>Terugbelverzoek</Btn>
-          <Btn s v={v.kind === 'vraag' ? 'p' : ''} icon={ListTodo} onClick={() => setV({ ...v, kind: 'vraag' })}>Vraag / overig</Btn>
+          <Kies on={v.kind === 'bellen'} icon={Phone} onClick={() => setV({ ...v, kind: 'bellen' })}>Terugbelverzoek</Kies>
+          <Kies on={v.kind === 'vraag'} icon={ListTodo} onClick={() => setV({ ...v, kind: 'vraag' })}>Vraag / overig</Kies>
         </div>
         <label className="f">Klant (optioneel)</label>
         {bedrijf ? (

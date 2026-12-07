@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpDown, Building2, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, List as ListIcon, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { DataTabel } from './MgInzicht.jsx';
 import { doorgeven, openBedrijf, startTab } from './store.jsx';
@@ -262,6 +262,51 @@ function Catalogus({ klant, vooraf, voegToe }) {
     </Card>);
 }
 
+// Gegevens die Pax8 bij het bestellen vraagt: Nederlandse titel + uitleg, automatisch ingevuld waar de app het weet
+// (vorige bestelling van de klant, klantkoppeling, partner-ID van Justdata). Ingevulde velden staan ingeklapt.
+const HERKOMST = { vorige: 'van de vorige bestelling', koppeling: 'uit de klantkoppeling', partner: 'Justdata-gegeven (voor elke klant gelijk)', vandaag: 'vandaag' };
+const hostVan = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+
+function Pax8Veld({ v, w, zet, auto }) {
+  const [meer, setMeer] = useState(false);
+  return (
+    <div className={`pv-veld${w ? ' ok' : ''}`}>
+      <div className="pv-kop">
+        {w ? <CheckCircle2 size={17} className="pv-ic ok" /> : <span className="pv-ic open" />}
+        <div className="pv-titel"><b>{v.title}</b>{auto && w && <span className="pv-auto"><Sparkles size={12} />{HERKOMST[auto] || 'automatisch'}</span>}</div>
+      </div>
+      {v.help && <div className="pv-uitleg">{v.help}</div>}
+      {v.options?.length ? (
+        <div className="pv-keuzes">{v.options.map((o) => <button type="button" key={o} className={w === o ? 'on' : ''} onClick={() => zet(o)}>{/^yes\b/i.test(o) ? <b>Ja</b> : /^no\b/i.test(o) ? <b>Nee</b> : null}{o.replace(/^(yes|no)\b[,:]?\s*/i, '') || o}</button>)}</div>
+      ) : <input className="pv-invoer" type={v.kind === 'mca_datum' || /date/i.test(v.key) ? 'date' : v.kind === 'mca_mail' ? 'email' : 'text'} value={w || ''} onChange={(e) => zet(e.target.value)}
+        placeholder={v.kind === 'kvk' ? 'Bijv. 12345678' : v.kind === 'tenant' ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : ''} />}
+      {(v.pax8Text || v.links?.length > 0) && <button type="button" className="pv-meer" onClick={() => setMeer(!meer)}>{meer ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Toelichting van Pax8</button>}
+      {meer && <div className="pv-pax8"><i>{v.pax8Label}</i>{v.pax8Text && <span>{v.pax8Text}</span>}
+        {v.links?.map((l) => <button type="button" key={l.url} className="pv-link" onClick={() => act('open.url', { url: l.url }).catch(() => { navigator.clipboard?.writeText(l.url); toast('Link gekopieerd.', 'g'); })} title={l.url}><Link2 size={12} />{hostVan(l.url)}</button>)}</div>}
+    </div>);
+}
+
+function Pax8Gegevens({ velden, prov, setProv, herkomst, klant }) {
+  const auto = velden.filter((v) => herkomst[v.key] && String(prov[v.key] ?? '').trim());
+  const rest = velden.filter((v) => !auto.includes(v));
+  const [open, setOpen] = useState(false);
+  const zet = (k) => (w) => setProv({ ...prov, [k]: w });
+  const leeg = velden.filter((v) => !String(prov[v.key] ?? '').trim()).length;
+  return (
+    <div className="pv-blok">
+      <div className="pv-blokkop"><ClipboardCheck size={18} /><div><b>Gegevens die Pax8 nodig heeft</b>
+        <span>{leeg ? `Nog ${leeg} van ${velden.length} in te vullen voor ${klant.replace(/\.$/, '')}.` : `Alles is ingevuld voor ${klant.replace(/\.$/, '')}. Controleer het eventueel en zet het in de winkelmand.`}</span></div>
+        <span className={`pv-teller${leeg ? '' : ' ok'}`}>{velden.length - leeg}/{velden.length}</span></div>
+      {rest.map((v) => <Pax8Veld key={v.key} v={v} w={prov[v.key]} zet={zet(v.key)} auto={herkomst[v.key]} />)}
+      {auto.length > 0 && <>
+        <button type="button" className="pv-autokop" onClick={() => setOpen(!open)}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          <Sparkles size={15} /><b>{auto.length} automatisch ingevuld</b><span>{auto.map((v) => v.title.replace(/ \(.*\)$/, '')).join(' · ')}</span><em>{open ? 'Verbergen' : 'Bekijken of wijzigen'}</em></button>
+        {open && auto.map((v) => <Pax8Veld key={v.key} v={v} w={prov[v.key]} zet={zet(v.key)} auto={herkomst[v.key]} />)}
+      </>}
+      <div className="pv-voet">De app onthoudt wat je hier invult: bij de volgende bestelling voor {klant} staat het al klaar, het partner-ID van Justdata voor elke klant.</div>
+    </div>);
+}
+
 function ProductVenster({ p, klant, qty, close }) {
   const [d, setD] = useState(null);
   const [opt, setOpt] = useState('');
@@ -278,7 +323,8 @@ function ProductVenster({ p, klant, qty, close }) {
   if (!d) return <Loading text="Bestelopties..." />;
   if (d.error) return <><Msg kind="err">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close(null)}>Sluiten</button></div></>;
   const o = d.options.find((x) => x.key === opt);
-  const verplicht = d.provisioning.filter((v) => !(v.key === 'msDomain' && /yes/i.test(prov.msCustExists || '')) && !(v.key === 'msTenantId' && /no/i.test(prov.msCustExists || '')));
+  const bestaat = String(prov[d.provisioning.find((v) => v.kind === 'bestaat')?.key] || prov.msCustExists || '');
+  const verplicht = d.provisioning.filter((v) => !((v.kind === 'domein' || v.key === 'msDomain') && /^yes/i.test(bestaat)) && !((v.kind === 'tenant' || v.key === 'msTenantId') && /^no/i.test(bestaat)));
   const leeg = verplicht.filter((v) => !String(prov[v.key] ?? '').trim());
   const ok = o && n >= 1 && (!d.requiresCommitment || o.commitmentTermId) && !leeg.length;
   return (
@@ -304,19 +350,7 @@ function ProductVenster({ p, klant, qty, close }) {
         <div><label className="f">Aantal</label><input type="number" min={1} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} style={{ width: 90 }} /></div>
         {o && <div className="hint" style={{ margin: 0 }}>Inkoop {eur((Number(o.buy) || 0) * n)} · verkoop {eur((Number(o.sell) || 0) * n)} per termijn</div>}
       </div>
-      {d.provisioning.length > 0 && <>
-        <label className="f" style={{ marginTop: 12 }}><b>Gegevens die Pax8 nodig heeft</b></label>
-        {d.provisioning.map((v) => {
-          if (!verplicht.includes(v)) return null;
-          return (
-            <div key={v.key} style={{ marginBottom: 6 }}>
-              <label className="f">{v.label}{v.description ? <span className="hint" style={{ margin: 0 }}> · {v.description}</span> : null}</label>
-              {v.options?.length ? <select value={prov[v.key] || ''} onChange={(e) => setProv({ ...prov, [v.key]: e.target.value })} style={{ width: 360 }}><option value="">Kies...</option>{v.options.map((w) => <option key={w} value={w}>{w}</option>)}</select>
-                : <input type={/date/i.test(v.key) ? 'date' : /email/i.test(v.key) ? 'email' : 'text'} value={prov[v.key] || ''} onChange={(e) => setProv({ ...prov, [v.key]: e.target.value })} style={{ width: 360 }} />}
-            </div>);
-        })}
-        {leeg.length > 0 && <div className="hint">Nog in te vullen: {leeg.map((v) => v.label).join(', ')}.</div>}
-      </>}
+      {d.provisioning.length > 0 && <Pax8Gegevens velden={verplicht} prov={prov} setProv={setProv} herkomst={d.sources || {}} klant={klant.name} />}
       {d.dependencies?.length > 0 && <Msg kind="info">Afhankelijk van: {d.dependencies.map((g) => `${g.name}${g.products.length ? ` (${g.products.map((y) => y.name).join(', ')})` : ''}`).join('; ')}. Zorg dat de klant dat al heeft of bestel het mee.</Msg>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ productId: d.productId, name: d.name || p.name, quantity: n, option: o, provisioning: Object.fromEntries(verplicht.map((v) => [v.key, prov[v.key]])) })}>In winkelmand</button></div>
@@ -585,7 +619,7 @@ function AboVenster({ s, close }) {
       </Card>
       <Card title="Opzeggen" icon={Trash2}>
         <div className="btns">
-          {[['nu', 'Per direct'], ['einde', 'Einde termijn'], ['datum', 'Op datum']].map(([k, l]) => <Btn s key={k} v={wanneer === k ? 'p' : ''} onClick={() => setWanneer(k)}>{l}</Btn>)}
+          {[['nu', 'Per direct'], ['einde', 'Einde termijn'], ['datum', 'Op datum']].map(([k, l]) => <Kies key={k} on={wanneer === k} onClick={() => setWanneer(k)}>{l}</Kies>)}
           {wanneer === 'datum' && <input type="date" value={dat} onChange={(e) => setDat(e.target.value)} />}
           <Btn s v="d" disabled={s.status === 'Cancelled' || (wanneer === 'datum' && !dat)} onClick={zegOp}>Opzeggen</Btn>
         </div>
@@ -600,34 +634,101 @@ function AboVenster({ s, close }) {
 }
 
 // ---------------------------------------------------------------- 4. Bestelhistorie
+// Wie bestelde: medewerker (e-mailadres), via de app, of automatisch door Pax8 ('systemadmin': geen persoon)
+const WIE = {
+  app: ['Via de app', 'g', 'Besteld met deze app; de medewerker staat erbij.'],
+  persoon: ['Medewerker in de Pax8-portal', 'b', 'Door een medewerker in de Pax8-portal besteld.'],
+  systeem: ['Automatisch door Pax8', 'mu', 'Niet door een medewerker: Pax8 maakte deze bestelling zelf ("systemadmin"). Meestal een automatische verlenging of omzetting (bijv. naar New Commerce), een proefversie die overgaat, of een bestelling via een koppeling.'],
+};
+const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+const kortProduct = (t) => String(t || '').replace(/\s*\[New Commerce Experience\]\s*/i, '');
+
 function Historie() {
   const [d, setD] = useState(null);
   const [wg, setWg] = useState('orders');
+  const [wie, setWie] = useState('');
+  const [per, setPer] = useState('365');
+  const [klant, setKlant] = useState('');
+  const [q, setQ] = useState('');
+  const [meer, setMeer] = useState(80);
   const laad = (fresh) => api('px.inkoop.bestellingen', { fresh }, { quiet: !fresh }).then(setD).catch((e) => setD({ error: e.message || String(e) }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <Loading text="Bestellingen ophalen..." />;
   if (d.error) return <Msg kind="err">{d.error}</Msg>;
-  const klanten = [...new Set(d.orders.map((x) => x.company).filter(Boolean))].sort().map((x) => [x, x]);
+  const klanten = [...new Set(d.orders.map((x) => x.company).filter(Boolean))].sort();
   const soorten = { bestelling: 'Bestelling', wijziging: 'Aantal gewijzigd', opzegging: 'Opzegging', bedrijf: 'Bedrijf aangemaakt' };
-  const recent = d.orders.filter((r) => r.date && (Date.now() - new Date(r.date).getTime()) / 864e5 <= 30).length;
+  const dagen = (r) => (r.date ? (Date.now() - new Date(r.date).getTime()) / 864e5 : 99999);
+  const soortVan = (r) => r.byKind || (r.viaApp ? 'app' : 'persoon');
+  const tel = (k) => d.orders.filter((r) => soortVan(r) === k).length;
+  const zk = q.trim().toLowerCase();
+  const lijst = d.orders.filter((r) => (!wie || (wie === 'mens' ? soortVan(r) !== 'systeem' : soortVan(r) === wie)) && (!per || dagen(r) <= Number(per))
+    && (!klant || r.company === klant) && (!zk || `${r.company} ${r.what} ${r.by} ${r.id}`.toLowerCase().includes(zk)));
+  const groepen = [];
+  lijst.slice(0, meer).forEach((r) => {
+    const m = (r.date || '').slice(0, 7);
+    if (!groepen.length || groepen[groepen.length - 1].m !== m) groepen.push({ m, rijen: [] });
+    groepen[groepen.length - 1].rijen.push(r);
+  });
+  const maandNaam2 = (m) => (m ? `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}` : 'Zonder datum');
   return (
     <>
       <KpiRij>
-        <Kpi icon={ShoppingCart} n={d.orders.length} l="Bestellingen" s="uit Pax8 (app en portal)" k="b" on={wg === 'orders'} onClick={() => setWg('orders')} />
-        <Kpi icon={CalendarClock} n={recent} l="Laatste 30 dagen" s="bestellingen" k="c" />
-        <Kpi icon={Sparkles} n={d.orders.filter((x) => x.viaApp).length} l="Via de app" s={`${d.orders.filter((x) => !x.viaApp).length} via de Pax8-portal`} k="g" />
+        <Kpi icon={ShoppingCart} n={d.orders.length} l="Bestellingen" s={d.orders.length ? `nieuwste ${datum(d.orders[0].date)}` : 'uit Pax8'} k="b" on={wg === 'orders' && !wie} onClick={() => { setWg('orders'); setWie(''); }} />
+        <Kpi icon={CalendarClock} n={d.orders.filter((r) => dagen(r) <= 30).length} l="Laatste 30 dagen" s="bestellingen" k="c" on={wg === 'orders' && per === '30'} onClick={() => { setWg('orders'); setPer(per === '30' ? '365' : '30'); }} />
+        <Kpi icon={Users} n={tel('persoon') + tel('app')} l="Door medewerkers" s={`${tel('app')} via de app · ${tel('persoon')} in de portal`} k="g" on={wg === 'orders' && wie === 'mens'} onClick={() => { setWg('orders'); setWie(wie === 'mens' ? '' : 'mens'); }} />
+        <Kpi icon={RefreshCw} n={tel('systeem')} l="Automatisch door Pax8" s="verlenging, omzetting, koppeling" k="n" on={wg === 'orders' && wie === 'systeem'} onClick={() => { setWg('orders'); setWie(wie === 'systeem' ? '' : 'systeem'); }} />
         <Kpi icon={History} n={d.log.length} l="Logboek app" s="besteld, gewijzigd, opgezegd" k="p" on={wg === 'log'} onClick={() => setWg('log')} />
       </KpiRij>
-      <div className="px-uitleg"><History size={16} /><span>Bestellingen uit Pax8 (ook die in de Pax8-portal zijn gedaan) en het logboek van wat er via de app is besteld, gewijzigd en opgezegd.</span>
-        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-      <Pills v={wg} set={setWg} opties={[['orders', 'Bestellingen', d.orders.length, ShoppingCart], ['log', 'Logboek app', d.log.length, History]]} />
-      {wg === 'orders' ? <DataTabel titel="Pax8-bestellingen" kolommen={[
+      <div className="px-abobalk">
+        <Pills v={wg} set={setWg} opties={[['orders', 'Bestellingen', d.orders.length, ShoppingCart], ['tabel', 'Tabel (export)', null, ListIcon], ['log', 'Logboek app', d.log.length, History]]} />
+        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
+      </div>
+      {wg === 'orders' && <>
+        <div className="cd-balk">
+          <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant, product, besteller of bestelnummer..." /></div>
+          <div className="rk-pills" style={{ margin: 0 }}>
+            {[['', 'Iedereen'], ['mens', 'Medewerkers'], ['app', 'Via de app'], ['systeem', 'Automatisch (Pax8)']].map(([k, l]) => <button type="button" key={k} className={wie === k ? 'on' : ''} onClick={() => setWie(k)}>{l}</button>)}
+          </div>
+          <div className="rk-pills" style={{ margin: 0 }}>
+            {[['30', '30 dagen'], ['90', '3 maanden'], ['365', 'Jaar'], ['', 'Alles']].map(([k, l]) => <button type="button" key={k} className={per === k ? 'on' : ''} onClick={() => setPer(k)}>{l}</button>)}
+          </div>
+          <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', maxWidth: 240 }}><option value="">Alle klanten</option>{klanten.map((k) => <option key={k} value={k}>{k}</option>)}</select>
+        </div>
+        {wie === 'systeem' && <div className="px-uitleg"><RefreshCw size={16} /><span><b>Automatisch door Pax8</b> (in Pax8 heet dat "systemadmin"): {WIE.systeem[2].replace(/^Niet door een medewerker: Pax8 maakte deze bestelling zelf \("systemadmin"\)\. /, '')} Er hoeft niemand iets te doen; controleer alleen of het aantal en de termijn nog kloppen.</span></div>}
+        <div className="cd-lijst">
+          {!lijst.length && <div className="rk-leeg"><History size={34} /><b>Geen bestellingen in deze selectie</b><span>Kies een andere periode of wie, of wis het zoeken.</span></div>}
+          {groepen.map((g) => (
+            <div key={g.m} className="ph-maand">
+              <div className="ph-maandkop"><CalendarClock size={15} />{maandNaam2(g.m)}<span>{lijst.filter((r) => (r.date || '').slice(0, 7) === g.m).length} bestelling(en)</span></div>
+              {g.rijen.map((r) => {
+                const sw = soortVan(r);
+                return (
+                  <div key={r.id} className={`ph-order w-${sw}`}>
+                    <span className="ph-datum"><b>{(r.date || '').slice(8, 10)}</b><small>{MAANDEN[Number((r.date || '').slice(5, 7)) - 1]?.slice(0, 3)}</small></span>
+                    <Logo t={r.company || '?'} klein />
+                    <span className="ph-wat"><b>{r.company || 'Onbekende klant'}</b>
+                      <span className="ph-regels">{(r.lines || []).map((y, i) => <span key={i} className="ph-regel"><em>{y.qty}x</em>{kortProduct(y.product)}{y.billingTerm && <small>{y.billingTerm === 'Annual' ? 'jaar' : y.billingTerm === 'Monthly' ? 'maand' : y.billingTerm}</small>}</span>)}</span></span>
+                    <span className={`ph-wie w-${sw}`} title={WIE[sw][2]}>
+                      {sw === 'systeem' ? <RefreshCw size={14} /> : sw === 'app' ? <Sparkles size={14} /> : <Users size={14} />}
+                      <span><b>{sw === 'systeem' ? 'Automatisch door Pax8' : r.by || 'onbekend'}</b><small>{sw === 'systeem' ? 'geen medewerker (systemadmin)' : WIE[sw][0]}{r.at && r.at.length > 10 ? ` · ${r.at.slice(11, 16)}` : ''}</small></span>
+                    </span>
+                    <button type="button" className="ph-nr" title="Bestelnummer kopiëren" onClick={() => { navigator.clipboard?.writeText(r.id); toast('Bestelnummer gekopieerd.', 'g'); }}>#{String(r.id).slice(0, 8)}</button>
+                  </div>);
+              })}
+            </div>))}
+          {lijst.length > meer && <div style={{ textAlign: 'center' }}><Btn onClick={() => setMeer(meer + 150)}>Meer tonen ({lijst.length - meer} over)</Btn></div>}
+        </div>
+      </>}
+      {wg === 'tabel' && <DataTabel titel="Pax8-bestellingen" kolommen={[
         { k: 'date', l: 'Datum', f: (r) => datum(r.date) }, { k: 'company', l: 'Klant' }, { k: 'what', l: 'Wat' },
-        { k: 'by', l: 'Besteld door' }, { k: 'viaApp', l: 'Via', v: (r) => (r.viaApp ? 'app' : 'Pax8'), f: (r) => (r.viaApp ? <Chip k="g">app</Chip> : <Chip>Pax8-portal</Chip>) }, { k: 'id', l: 'Bestelnummer', f: (r) => <span className="hint">{r.id}</span> }]}
+        { k: 'by', l: 'Besteld door', f: (r) => (soortVan(r) === 'systeem' ? 'Automatisch door Pax8' : r.by) },
+        { k: 'byKind', l: 'Soort', v: (r) => WIE[soortVan(r)][0], f: (r) => <Chip k={WIE[soortVan(r)][1]} title={WIE[soortVan(r)][2]}>{WIE[soortVan(r)][0]}</Chip> },
+        { k: 'id', l: 'Bestelnummer', f: (r) => <span className="hint">{r.id}</span> }]}
         rijen={d.orders} zoek={['company', 'what', 'by', 'id']} sort={['date', 'desc']} max={100}
-        filters={[{ k: 'c', l: 'Klant', opties: klanten, fn: (r, w) => r.company === w }, { k: 'v', l: 'Via', opties: [['app', 'App'], ['pax8', 'Pax8-portal']], fn: (r, w) => (w === 'app' ? r.viaApp : !r.viaApp) },
-          { k: 'p', l: 'Periode', opties: [['30', 'Laatste 30 dagen'], ['90', 'Laatste 90 dagen'], ['365', 'Laatste jaar']], fn: (r, w) => r.date && (Date.now() - new Date(r.date).getTime()) / 864e5 <= Number(w) }]} />
-        : <DataTabel titel="Pax8-logboek app" kolommen={[
+        filters={[{ k: 'c', l: 'Klant', opties: klanten.map((x) => [x, x]), fn: (r, w) => r.company === w },
+          { k: 'w', l: 'Wie', opties: Object.entries(WIE).map(([k, [l]]) => [k, l]), fn: (r, w) => soortVan(r) === w },
+          { k: 'p', l: 'Periode', opties: [['30', 'Laatste 30 dagen'], ['90', 'Laatste 90 dagen'], ['365', 'Laatste jaar']], fn: (r, w) => dagen(r) <= Number(w) }]} />}
+      {wg === 'log' && <DataTabel titel="Pax8-logboek app" kolommen={[
           { k: 'at', l: 'Wanneer', f: (r) => `${datum(r.at.slice(0, 10))} ${r.at.slice(11)}` }, { k: 'by', l: 'Wie' }, { k: 'kind', l: 'Soort', f: (r) => soorten[r.kind] || r.kind }, { k: 'text', l: 'Wat' }]}
           rijen={d.log.map((x, i) => ({ ...x, id: i }))} zoek={['text', 'by']} sort={['at', 'desc']} max={100}
           filters={[{ k: 's', l: 'Soort', opties: Object.entries(soorten), fn: (r, w) => r.kind === w }, { k: 'w', l: 'Wie', opties: [...new Set(d.log.map((x) => x.by).filter(Boolean))].map((x) => [x, x]), fn: (r, w) => r.by === w }]} />}

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, GitMerge, Link2, Puzzle, Unlink } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { naast, openTicket } from './store.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
@@ -110,8 +110,8 @@ function ProblemKiezen({ tickets, metKandidaten, close }) {
       <div className="hint" style={{ marginTop: 0 }}>Komt een storing terug, of hebben meerdere meldingen dezelfde oorzaak? Maak er een problem van. De incidenten blijven bestaan (en hun tijd wordt op elk incident gefactureerd); het problem gaat naar de tweede lijn, die de oorzaak oplost en daarna alle incidenten tegelijk kan afronden.</div>
       {d.fout && <Msg kind="warn">{d.fout}</Msg>}
       <div className="btns" style={{ margin: '6px 0' }}>
-        <Btn s v={wijze === 'nieuw' ? 'p' : ''} onClick={() => setWijze('nieuw')}>Nieuw problem</Btn>
-        <Btn s v={wijze === 'bestaand' ? 'p' : ''} disabled={!(d.problems || []).length} onClick={() => setWijze('bestaand')}>Aan bestaand problem koppelen ({(d.problems || []).length})</Btn>
+        <Kies on={wijze === 'nieuw'} onClick={() => setWijze('nieuw')}>Nieuw problem</Kies>
+        <Kies on={wijze === 'bestaand'} disabled={!(d.problems || []).length} onClick={() => setWijze('bestaand')}>Aan bestaand problem koppelen ({(d.problems || []).length})</Kies>
       </div>
       {wijze === 'nieuw' ? <>
         <label className="f">Titel van het problem</label>

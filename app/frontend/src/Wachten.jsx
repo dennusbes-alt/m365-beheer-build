@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Building, PauseCircle, Play, Truck } from 'lucide-react';
 import { act } from './api.js';
 import { openModal, toast } from './overlays.jsx';
-import { Btn, Chip } from './ui.jsx';
+import { Btn, Chip, Kies } from './ui.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 export const WACHT = { leverancier: 'Wachten op leverancier', derde: 'Wachten op derde partij', collega: 'Wachten op collega' };
@@ -48,8 +48,8 @@ function WachtVenster({ t, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{t.number} · {t.title}</div>
       <label className="f">Waarop wacht het ticket?</label>
       <div className="btns" style={{ margin: 0 }}>
-        <Btn s v={soort === 'leverancier' ? 'p' : ''} icon={Truck} onClick={() => setSoort('leverancier')}>Leverancier (product)</Btn>
-        <Btn s v={soort === 'derde' ? 'p' : ''} icon={Building} onClick={() => setSoort('derde')}>Derde partij (bijv. Microsoft support)</Btn>
+        <Kies on={soort === 'leverancier'} icon={Truck} onClick={() => setSoort('leverancier')}>Leverancier (product)</Kies>
+        <Kies on={soort === 'derde'} icon={Building} onClick={() => setSoort('derde')}>Derde partij (bijv. Microsoft support)</Kies>
       </div>
       <label className="f">Reden / referentie</label>
       <input value={reden} onChange={(e) => setReden(e.target.value)} autoFocus style={{ width: '100%' }}

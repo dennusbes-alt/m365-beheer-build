@@ -11,7 +11,7 @@ import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs, Kies } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
@@ -178,7 +178,7 @@ function NieuwTicket({ o, itglue }) {
                   <Btn s icon={UserPlus} onClick={nieuwContact}>Nieuwe contactpersoon</Btn>
                 </div>)}
               <label className="f">Soort ticket</label>
-              <div className="btns">{SOORTEN.map(([k, l]) => <Btn key={k} s v={soort === k ? 'p' : ''} onClick={() => setSoort(k)}>{l}</Btn>)}</div>
+              <div className="btns">{SOORTEN.map(([k, l]) => <Kies key={k} on={soort === k} onClick={() => setSoort(k)}>{l}</Kies>)}</div>
               <label className="f">Onderwerp</label>
               <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="Bijv. Outlook start niet op bij de receptie" maxLength={250} style={{ width: '100%' }} />
               <label className="f">Beschrijving</label>
@@ -433,8 +433,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
         <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
         <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de timer van het ticket loopt mee">Meekijken</Btn>
-        <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }}
-          title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
+        <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
         {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond, of Afgerond met een licentie-/telefoniewijziging (Ready to Invoice)">Afronden</Btn>}
         {t.url && <Btn s icon={ExternalLink} onClick={() => open(t.url)} title="Openen in Autotask" />}
         {itglue && <Btn s icon={BookOpen} onClick={vastleggen} title="Oplossing vastleggen in IT Glue">IT Glue</Btn>}
@@ -524,7 +523,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       {sessie && !sessie.concept && !minuten && <Msg kind="info">Er loopt al een registratie op dit ticket: sinds {sessie.start}, {sessie.count} actie(s), {sessie.minutes} min. Die wordt hierin opgenomen (één tijdregel, nooit dubbel). Vul de totale tijd in.</Msg>}
       <label className="f">Tijd</label>
       <div className="btns" style={{ alignItems: 'center' }}>
-        {(mon ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Btn key={m} s v={min === m ? 'p' : ''} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Btn>)}
+        {(mon ? MON_MIN : [15, 30, 45, 60, 90, 120]).map((m) => <Kies key={m} on={min === m} onClick={() => setMin(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}
         <input type="number" min={1} max={960} value={min} onChange={(e) => setMin(+e.target.value)} style={{ width: 90 }} /> <span className="hint" style={{ margin: 0 }}>minuten</span>
       </div>
       {mon && <div className="hint" style={{ margin: '4px 0 0' }}>Monitoring-alert: boek de echte tijd, tot op de minuut (geen afronding op een kwartier).</div>}
@@ -641,8 +640,8 @@ function Afronden({ tickets, close }) {
             <><textarea rows={2} style={{ width: '100%' }} value={rijen[i].text} onChange={(e) => zet(i, 'text', e.target.value)} autoFocus={i === 0}
               placeholder="Oplossing (optioneel: leeg = wat al in het ticket staat, bijv. je laatste notitie)" /><Schrijfhulp tekst={rijen[i].text} soort={'oplossing'} titel={t.title} onVervang={(w) => zet(i, 'text', w)} /></>
             <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
-              {(t.monitoring ? MON_MIN : [15, 30, 45, 60]).map((m) => <Btn key={m} s v={rijen[i].minutes === m ? 'p' : ''} onClick={() => zet(i, 'minutes', m)}>{m} min</Btn>)}
-              <Btn s v={rijen[i].minutes === 0 ? 'p' : ''} onClick={() => zet(i, 'minutes', 0)} title="Bijv. een mededeling of opzegging die alleen doorgegeven hoeft te worden">Geen tijd</Btn>
+              {(t.monitoring ? MON_MIN : [15, 30, 45, 60]).map((m) => <Kies key={m} on={rijen[i].minutes === m} onClick={() => zet(i, 'minutes', m)}>{m} min</Kies>)}
+              <Kies on={rijen[i].minutes === 0} onClick={() => zet(i, 'minutes', 0)} title="Bijv. een mededeling of opzegging die alleen doorgegeven hoeft te worden">Geen tijd</Kies>
               {t.monitoring && <span className="hint" style={{ margin: 0 }}>monitoring: tot op de minuut</span>}
               <input type="number" min={0} max={960} value={rijen[i].minutes} onChange={(e) => zet(i, 'minutes', +e.target.value)} style={{ width: 80 }} />
               <Wanneer x={{ eerder: rijen[i].eerder, begin: rijen[i].begin, min: rijen[i].minutes }} zet={(k, v) => zet(i, k, v)} />

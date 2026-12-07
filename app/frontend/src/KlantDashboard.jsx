@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, RefreshCw, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, useVulHoogte } from './ui.jsx';
+import { Btn, Card, Chip, Loading, useVulHoogte, Kies } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { Hero } from './Rijk.jsx';
 
@@ -27,7 +27,7 @@ export default function KlantDashboards() {
   const kies = (x) => { setId(x); try { localStorage.setItem('kd.id', x); } catch { /* geen opslag */ } };
   return (
     <>
-      {l.dashboards.length > 1 && <div className="btns" style={{ marginBottom: 10 }}>{l.dashboards.map((d) => <Btn key={d.id} s v={d.id === actief ? 'p' : ''} onClick={() => kies(d.id)}>{d.name}</Btn>)}</div>}
+      {l.dashboards.length > 1 && <div className="btns" style={{ marginBottom: 10 }}>{l.dashboards.map((d) => <Kies key={d.id} on={d.id === actief} onClick={() => kies(d.id)}>{d.name}</Kies>)}</div>}
       <KlantDashboard key={actief} id={actief} />
     </>);
 }
@@ -140,7 +140,7 @@ function Bewerken({ v: start, close }) {
       <label className="f">Bedrijven die beginnen met (optioneel)</label><input value={v.prefix} onChange={(e) => setV({ ...v, prefix: e.target.value })} placeholder="bijv. CBS " style={{ width: 200 }} />
       <label className="f">Bedrijf zoeken</label>
       <div className="btns" style={{ margin: 0 }}>
-        <Btn s v={doel === 'parent' ? 'p' : ''} onClick={() => setDoel('parent')}>als hoofdbedrijf</Btn><Btn s v={doel === 'los' ? 'p' : ''} onClick={() => setDoel('los')}>als los onderdeel</Btn>
+        <Kies on={doel === 'parent'} onClick={() => setDoel('parent')}>als hoofdbedrijf</Kies><Kies on={doel === 'los'} onClick={() => setDoel('los')}>als los onderdeel</Kies>
         <div className="ts-zoek" style={{ flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => zoek(e.target.value)} placeholder="Zoek in Autotask..." /></div></div>
       {lijst.length > 0 && <div className="list" style={{ maxHeight: 180, marginTop: 4 }}>{lijst.map((b) => <div key={b.id} className="li" onClick={() => kies(b)}><span className="m"><b>{b.name}</b></span></div>)}</div>}
       {(v.extra || []).length > 0 && <div style={{ marginTop: 6 }}>{v.extra.map((x) => <Chip key={x.id}>{x.name} <button className="linkknop" onClick={() => setV({ ...v, extra: v.extra.filter((y) => y.id !== x.id) })}><X size={11} /></button></Chip>)}</div>}

@@ -4,7 +4,7 @@ import { startTab } from '../store.jsx';
 import { AppWindow, Fingerprint, KeyRound, Laptop, Plus, QrCode, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, Users } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
-import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer, Kies } from '../ui.jsx';
 
 const INTENT = { required: ['Verplicht', 'g'], available: ['Beschikbaar', ''], uninstall: ['Verwijderen', 'r'], availableWithoutEnrollment: ['Beschikbaar (zonder inschrijving)', ''] };
 
@@ -36,9 +36,9 @@ function Toewijzen({ titel, huidig, app, close }) {
       </tbody></table>
       <label className="f">Toevoegen</label>
       <div className="btns">
-        {app && Object.entries(INTENT).filter(([k]) => k !== 'availableWithoutEnrollment').map(([k, [l]]) => <Btn key={k} s v={intent === k ? 'p' : ''} onClick={() => setIntent(k)}>{l}</Btn>)}
-        <Btn s v={soort === 'group' ? 'p' : ''} onClick={() => setSoort('group')}>Groep</Btn>
-        <Btn s v={soort === 'exclude' ? 'p' : ''} onClick={() => setSoort('exclude')}>Groep uitsluiten</Btn>
+        {app && Object.entries(INTENT).filter(([k]) => k !== 'availableWithoutEnrollment').map(([k, [l]]) => <Kies key={k} on={intent === k} onClick={() => setIntent(k)}>{l}</Kies>)}
+        <Kies on={soort === 'group'} onClick={() => setSoort('group')}>Groep</Kies>
+        <Kies on={soort === 'exclude'} onClick={() => setSoort('exclude')}>Groep uitsluiten</Kies>
         <Btn s onClick={() => voeg({ kind: 'all_users', name: 'Alle gebruikers', intent })}>+ Alle gebruikers</Btn>
         <Btn s onClick={() => voeg({ kind: 'all_devices', name: 'Alle apparaten', intent })}>+ Alle apparaten</Btn>
       </div>
@@ -281,7 +281,7 @@ function Mdm({ d, ververs }) {
   return (
     <Card title="Automatische inschrijving (Windows)" icon={Laptop}>
       <div className="hint" style={{ marginTop: 0 }}>Wie zijn Windows-apparaat bij het aanmelden met een werkaccount (of via Autopilot) automatisch in Intune krijgt (MDM-gebruikersbereik).</div>
-      <div className="btns">{[['none', 'Niemand'], ['selected', 'Groepen'], ['all', 'Iedereen']].map(([k, l]) => <Btn key={k} v={scope === k ? 'p' : ''} onClick={() => setScope(k)}>{l}</Btn>)}</div>
+      <div className="btns">{[['none', 'Niemand'], ['selected', 'Groepen'], ['all', 'Iedereen']].map(([k, l]) => <Kies key={k} on={scope === k} onClick={() => setScope(k)}>{l}</Kies>)}</div>
       {scope === 'selected' && (
         <div className="row" style={{ marginTop: 10 }}>
           <div><label className="f">Gekozen groepen</label>
@@ -326,7 +326,7 @@ function Hello({ w, ververs }) {
   return (
     <Card title="Windows Hello for Business (bij inschrijving)" icon={Fingerprint}>
       <div className="hint" style={{ marginTop: 0 }}>Geldt voor alle Windows-apparaten die in Intune worden ingeschreven: aanmelden met pincode, vingerafdruk of gezichtsherkenning in plaats van een wachtwoord.</div>
-      <div className="btns">{[['enabled', 'Ingeschakeld'], ['disabled', 'Uitgeschakeld'], ['notConfigured', 'Niet geconfigureerd']].map(([k, l]) => <Btn key={k} v={v.state === k ? 'p' : ''} onClick={() => z('state', k)}>{l}</Btn>)}</div>
+      <div className="btns">{[['enabled', 'Ingeschakeld'], ['disabled', 'Uitgeschakeld'], ['notConfigured', 'Niet geconfigureerd']].map(([k, l]) => <Kies key={k} on={v.state === k} onClick={() => z('state', k)}>{l}</Kies>)}</div>
       {v.state === 'enabled' && (
         <>
           <div className="row" style={{ marginTop: 10 }}>
@@ -402,7 +402,7 @@ function AndroidNieuw({ close }) {
     <>
       <h3>Nieuw Android-inschrijvingsprofiel</h3>
       <label className="f">Soort</label>
-      <div className="btns">{Object.entries(MODUS).map(([k, l]) => <Btn key={k} v={mode === k ? 'p' : ''} onClick={() => setMode(k)}>{l}</Btn>)}</div>
+      <div className="btns">{Object.entries(MODUS).map(([k, l]) => <Kies key={k} on={mode === k} onClick={() => setMode(k)}>{l}</Kies>)}</div>
       <label className="f">Naam</label><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={MODUS[mode]} />
       <label className="f">Token geldig (dagen, max. 90)</label><input type="number" min={1} max={90} value={days} onChange={(e) => setDays(Math.min(90, Math.max(1, +e.target.value)))} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" onClick={() => close({ mode, name: name || MODUS[mode], days })}>Aanmaken</button></div>

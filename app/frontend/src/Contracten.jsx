@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FileSignature, PackagePlus, Plus, Receipt, Search, ShieldCheck, Ticket, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading } from './ui.jsx';
+import { Btn, Chip, Loading, Kies } from './ui.jsx';
 import { eur } from './Voorraad.jsx';
 import { GebruikerKiezen } from './Contact.jsx';
 
@@ -132,8 +132,8 @@ function VastePrijs({ close }) {
       <textarea rows={3} value={v.description} onChange={z('description')} placeholder="Wat is er afgesproken, wanneer, waar?" />
       <label className="f">Ticket</label>
       <div className="btns">
-        <Btn s v={v.assign === 'queue' ? 'p' : ''} onClick={() => setV({ ...v, assign: 'queue' })}>In de servicedeskqueue</Btn>
-        <Btn s v={v.assign === 'me' ? 'p' : ''} onClick={() => setV({ ...v, assign: 'me' })}>Op mijn naam</Btn>
+        <Kies on={v.assign === 'queue'} onClick={() => setV({ ...v, assign: 'queue' })}>In de servicedeskqueue</Kies>
+        <Kies on={v.assign === 'me'} onClick={() => setV({ ...v, assign: 'me' })}>Op mijn naam</Kies>
       </div>
       <div className="hint">Een gewoon ticket (geen project){v.assign === 'queue' ? ', status New in de L1-queue: de servicedesk pakt het op' : ', op jouw naam (In Progress)'}.
         {Number(bedrag || 0) > 0 ? ' Met de vaste prijs maakt de app een Fixed Price-contract (met mijlpaal) en koppelt dat aan het ticket.' : ' Vul een vaste prijs in, dan komt er een Fixed Price-contract aan het ticket.'}</div>

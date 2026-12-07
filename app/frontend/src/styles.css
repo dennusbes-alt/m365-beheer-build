@@ -4114,3 +4114,69 @@ tr.sa-standrij > td { padding-top: 0 }
 @media (max-width: 1300px) { .sa-kaart .cd-stand { display: none } }
 .sa-kaart .cd-naam { flex: 1 1 260px }
 .sa-kaart .cd-naam b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+
+/* v2.122.3 Kies (ui.jsx): opeenvolgende keuzeknoppen = één navy keuzebalk, gekozen optie wit (zoals SubNav) */
+.kies { display: inline-flex; align-items: stretch; border: 0; margin: 0; padding: 4px 1px; background: linear-gradient(135deg, #0b5a8c 0%, var(--navy) 100%); cursor: pointer; font: 700 12.5px/1.15 Lato, sans-serif; border-radius: 0 }
+.kies > span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px; color: rgba(255, 255, 255, .86); white-space: nowrap; transition: background .15s, color .15s }
+.kies:hover > span { background: rgba(255, 255, 255, .13); color: #fff }
+.kies.on > span { background: #fff; color: var(--navy); box-shadow: 0 2px 7px rgba(0, 0, 0, .2) }
+.kies.on > span svg { color: var(--hd) }
+.kies:disabled { cursor: default } .kies:disabled > span { opacity: .45 } .kies:disabled:hover > span { background: none }
+.kies:not(.kies + .kies) { border-radius: 11px 0 0 11px; padding-left: 4px }
+.kies:not(:has(+ .kies)) { border-radius: 0 11px 11px 0; padding-right: 4px }
+.kies:not(.kies + .kies):not(:has(+ .kies)) { border-radius: 11px }
+.kies:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
+/* in een knoppenrij sluiten keuzeknoppen op elkaar aan; andere elementen houden hun afstand */
+.btns:has(> .kies) { column-gap: 0 }
+.btns:has(> .kies) > :not(.kies) { margin-left: 8px }
+.btns:has(> .kies) > :first-child { margin-left: 0 }
+.btns:has(> .kies) > .kies:not(.kies + .kies):not(:first-child) { margin-left: 8px }
+
+/* v2.122.3 Pax8 bestelhistorie: per maand, wie bestelde duidelijk */
+.ph-maand { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px }
+.ph-maandkop { display: flex; align-items: center; gap: 8px; font-weight: 800; color: #003f6b; font-size: 14px; text-transform: capitalize; padding: 6px 2px 2px }
+.ph-maandkop span { margin-left: auto; font-weight: 600; color: var(--mu); font-size: 12px; text-transform: none }
+.ph-order { display: grid; grid-template-columns: 48px 34px minmax(200px, 1fr) minmax(190px, 260px) auto; gap: 12px; align-items: center; background: #fff; border: 1px solid var(--bd); border-left: 4px solid #1b7ea9; border-radius: 12px; padding: 10px 14px }
+.ph-order.w-app { border-left-color: #2e9e5b } .ph-order.w-systeem { border-left-color: #9aa8b4; background: #fafcfd }
+.ph-datum { display: flex; flex-direction: column; align-items: center; line-height: 1.05; background: #eef5fa; border-radius: 10px; padding: 6px 0; color: #003f6b }
+.ph-datum b { font-size: 18px } .ph-datum small { font-size: 11px; text-transform: uppercase; color: var(--mu) }
+.ph-wat { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.ph-wat > b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ph-regels { display: flex; flex-wrap: wrap; gap: 4px 6px }
+.ph-regel { display: inline-flex; gap: 5px; align-items: center; background: #f2f6f9; border-radius: 7px; padding: 2px 8px; font-size: 12.5px }
+.ph-regel em { font-style: normal; font-weight: 800; color: #003f6b } .ph-regel small { color: var(--mu) }
+.ph-wie { display: flex; gap: 8px; align-items: center; min-width: 0; cursor: help }
+.ph-wie > svg { flex: none; color: #1b7ea9 } .ph-wie.w-app > svg { color: #2e9e5b } .ph-wie.w-systeem > svg { color: #8394a2 }
+.ph-wie > span { display: flex; flex-direction: column; min-width: 0 }
+.ph-wie b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .ph-wie small { color: var(--mu); font-size: 11.5px }
+.ph-wie.w-systeem b { color: #5b6b78 }
+.ph-nr { border: 0; background: none; color: var(--mu); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: 6px } .ph-nr:hover { background: #eef5fa; color: #003f6b }
+@media (max-width: 900px) { .ph-order { grid-template-columns: 44px 1fr; } .ph-order .px-logo, .ph-nr { display: none } .ph-wie { grid-column: 2 } }
+
+/* v2.122.3 Pax8 bestelvenster: gegevens voor Pax8 begeleidend */
+.pv-blok { margin-top: 14px; border-radius: 14px; border: 1px solid #d6e4ee; background: #f6fafd; overflow: hidden }
+.pv-blokkop { display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: linear-gradient(135deg, #003f6b, #1b7ea9); color: #fff }
+.pv-blokkop > div { display: flex; flex-direction: column; flex: 1 } .pv-blokkop span { font-size: 12.5px; opacity: .85 }
+.pv-teller { flex: none; background: rgba(255,255,255,.18); border-radius: 20px; padding: 3px 11px; font-weight: 800; font-size: 13px }
+.pv-teller.ok { background: #2e9e5b }
+.pv-veld { margin: 10px 12px; padding: 12px 14px; background: #fff; border: 1px solid var(--bd); border-left: 4px solid #f39c12; border-radius: 12px }
+.pv-veld.ok { border-left-color: #2e9e5b }
+.pv-kop { display: flex; gap: 9px; align-items: center }
+.pv-ic { flex: none } .pv-ic.ok { color: #2e9e5b } .pv-ic.open { width: 15px; height: 15px; border-radius: 50%; border: 2px solid #f39c12; margin: 1px }
+.pv-titel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center } .pv-titel b { color: #003f6b }
+.pv-auto { display: inline-flex; gap: 4px; align-items: center; font-size: 11.5px; background: #e8f6ee; color: #23784a; border-radius: 20px; padding: 2px 9px }
+.pv-uitleg { color: var(--mu); font-size: 13px; margin: 4px 0 8px 26px }
+.pv-invoer { width: calc(100% - 26px) !important; max-width: 420px; margin-left: 26px; box-sizing: border-box }
+.pv-keuzes button b { margin-right: 6px }
+.pv-keuzes { display: flex; flex-direction: column; gap: 6px; margin-left: 26px }
+.pv-keuzes button { text-align: left; border: 1px solid #cfdde8; background: #fff; border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13px; cursor: pointer; color: #26323c }
+.pv-keuzes button:hover { border-color: #1b7ea9 } .pv-keuzes button.on { background: linear-gradient(135deg, #003f6b, #1b7ea9); color: #fff; border-color: transparent }
+.pv-meer { display: inline-flex; gap: 4px; align-items: center; border: 0; background: none; color: #1b7ea9; font: inherit; font-size: 12px; cursor: pointer; margin: 8px 0 0 22px; padding: 2px 4px }
+.pv-pax8 { margin: 4px 0 0 26px; padding: 8px 10px; background: #f3f6f8; border-radius: 8px; font-size: 12px; color: #55636e; display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.pv-pax8 i { width: 100%; font-style: normal; font-weight: 700 } .pv-pax8 > span { width: 100% }
+.pv-link { display: inline-flex; gap: 4px; align-items: center; border: 1px solid #cfdde8; background: #fff; border-radius: 20px; padding: 2px 9px; font: inherit; font-size: 11.5px; color: #1b7ea9; cursor: pointer }
+.pv-autokop { display: flex; gap: 8px; align-items: center; width: calc(100% - 24px); margin: 10px 12px; padding: 10px 14px; border: 1px dashed #9fcbb2; background: #f1faf4; border-radius: 12px; font: inherit; font-size: 13px; cursor: pointer; text-align: left; color: #23784a }
+.pv-autokop span { flex: 1; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .pv-autokop em { font-style: normal; color: #1b7ea9; font-weight: 700; flex: none }
+.pv-voet { padding: 8px 16px 12px; font-size: 12px; color: var(--mu) }
+.pv-veld input.pv-invoer { border: 1px solid #cfdde8; border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13.5px; background: #fff; display: block }
+.pv-meer { display: flex; width: fit-content }

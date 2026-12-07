@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
 
 from . import h_pax8 as P
 from .clients import ApiFout
@@ -275,8 +277,8 @@ def px_inkoop_product(c: Ctx, b: dict) -> dict:
         pv = P._req('GET', f'/products/{pid}/provision-details') or {}   # noqa: SLF001
     except ApiFout:
         pv = {}
-    velden = [{'key': x.get('key'), 'label': x.get('label') or x.get('key'), 'description': x.get('description') or '', 'type': x.get('valueType') or 'Input',
-               'options': x.get('possibleValues') or []} for x in ((pv.get('content') or []) if isinstance(pv, dict) else []) if x.get('key')]
+    velden = [_veld_nl({'key': x.get('key'), 'label': x.get('label') or x.get('key'), 'description': x.get('description') or '', 'type': x.get('valueType') or 'Input',
+                        'options': x.get('possibleValues') or []}) for x in ((pv.get('content') or []) if isinstance(pv, dict) else []) if x.get('key')]
     if velden:
         log.info('Pax8-inkoop: provisioning-velden %s: %s', uit.get('name'), [v['key'] for v in velden])
     try:
@@ -285,9 +287,230 @@ def px_inkoop_product(c: Ctx, b: dict) -> dict:
         heeft = {}
     for o in opties:   # wat de klant van dit product al per termijn afneemt
         o['customerQty'] = heeft.get(o['label'], 0)
-    uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=_standaard_velden(c, b, velden),
+    standaard, herkomst = _voorinvullen(c, b, velden)
+    uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=standaard, sources=herkomst,
                customerTerms=_soorten_lijst(heeft))
     return uit
+
+
+PROV_SLEUTEL = 'pax8-provisioning'   # {companies: {pax8CompanyId: {key: waarde}}, partner: {key: waarde}}
+_LINK = re.compile(r'<a\b[^>]*href\s*=\s*["\']?([^"\'\s>]+)["\']?[^>]*>(.*?)</a\s*>', re.I | re.S)
+
+# Soorten velden die Pax8 vraagt, herkend op sleutel + label (Pax8 noemt ze per product anders).
+# soort: (Nederlandse titel, uitleg, partnerbreed = voor elke klant dezelfde waarde)
+SOORTEN = {
+    'mpn': ('Partner-ID van Justdata (PLA / MPN ID)', 'Het Partner Location ID van Justdata bij Microsoft. Dit is voor elke klant hetzelfde; de app onthoudt het na de eerste bestelling.', True),
+    'tenant': ('Microsoft-tenant van de klant (Tenant ID)', 'De Microsoft 365-omgeving van de klant waar de licenties in komen. Bij een bestaande klant vult de app dit zelf in.', False),
+    'bestaat': ('Heeft de klant al Microsoft 365?', 'Bij een bestaande klant: ja. Alleen bij een gloednieuwe klant zonder Microsoft-omgeving maakt Pax8 een nieuwe tenant aan.', False),
+    'domein': ('Naam voor de nieuwe tenant (.onmicrosoft.com)', 'Alleen bij een nieuwe klant zonder Microsoft-omgeving: het voorvoegsel van het nieuwe onmicrosoft.com-domein.', False),
+    'kvk': ('KvK-nummer van de klant (Company Registration Number)', 'Microsoft vraagt het inschrijvingsnummer van het bedrijf; in Nederland is dat het KvK-nummer (8 cijfers). Na de eerste bestelling onthoudt de app het per klant.', False),
+    'gdap': ('Beheerrechten (GDAP) via Pax8', 'Moet Pax8 een GDAP-relatie (beheerrechten op de tenant) voor de klant aanvragen? Justdata regelt GDAP zelf in deze app (klantenoverzicht > GDAP), dus meestal is dat niet nodig. Bij twijfel: neem dezelfde keuze als bij de vorige bestelling.', False),
+    'mca_voornaam': ('Voornaam contactpersoon (Microsoft-klantovereenkomst)', 'Wie bij de klant akkoord gaat met de Microsoft Customer Agreement; meestal de contactpersoon van de klant.', False),
+    'mca_achternaam': ('Achternaam contactpersoon (Microsoft-klantovereenkomst)', 'Wie bij de klant akkoord gaat met de Microsoft Customer Agreement.', False),
+    'mca_mail': ('E-mailadres contactpersoon (Microsoft-klantovereenkomst)', 'E-mailadres van wie akkoord gaat met de Microsoft Customer Agreement.', False),
+    'mca_tel': ('Telefoonnummer contactpersoon (Microsoft-klantovereenkomst)', 'Telefoonnummer van wie akkoord gaat met de Microsoft Customer Agreement.', False),
+    'mca_datum': ('Datum van akkoord (Microsoft-klantovereenkomst)', 'De datum waarop de klant akkoord ging; standaard vandaag.', False),
+}
+
+
+def _veld_soort(key: str, label: str) -> str:
+    k, l = key.lower(), label.lower()
+    t = f'{k} {l}'
+    if 'mpn' in t or 'pla id' in t or 'partner network' in t or 'partnerid' in k:
+        return 'mpn'
+    if 'gdap' in t or 'granular' in t:
+        return 'gdap'
+    if 'registration' in t or 'kvk' in t or 'chamber' in t:
+        return 'kvk'
+    if 'tenant' in t:
+        return 'tenant'
+    if 'domain' in t or 'prefix' in t:
+        return 'domein'
+    if 'exist' in k or 'have a microsoft' in l or 'microsoft account' in l:
+        return 'bestaat'
+    if 'mca' in t or 'accept' in t:
+        if 'first' in t:
+            return 'mca_voornaam'
+        if 'last' in t:
+            return 'mca_achternaam'
+        if 'mail' in t:
+            return 'mca_mail'
+        if 'phone' in t:
+            return 'mca_tel'
+        if 'date' in t:
+            return 'mca_datum'
+    return ''
+
+
+def _tekst_zonder_html(t: str) -> tuple[str, list]:
+    """Pax8 stuurt uitleg met losse HTML (<a href=...>, <br>): maak er leesbare tekst + aparte links van."""
+    links = [{'url': u.strip(), 'text': re.sub(r'<[^>]+>', '', x).strip() or u.strip()} for u, x in _LINK.findall(t or '')]
+    t = _LINK.sub(lambda m: re.sub(r'<[^>]+>', '', m.group(2)).strip(), t or '')
+    t = re.sub(r'<br\s*/?>', ' ', t, flags=re.I)
+    t = re.sub(r'<[^>]*>?', '', t)
+    t = re.sub(r'https?://\S+', '', t) if links else t
+    t = re.sub(r'\s+', ' ', t).replace(' .', '.').strip(' .:-') + ('.' if t.strip() else '')
+    gezien, uniek = set(), []
+    for x in links:
+        if x['url'].startswith('http') and x['url'] not in gezien:
+            gezien.add(x['url'])
+            uniek.append(x)
+    return t, uniek
+
+
+def _veld_nl(v: dict) -> dict:
+    """Voeg een Nederlandse titel en uitleg toe; de (opgeschoonde) tekst van Pax8 blijft beschikbaar als toelichting."""
+    soort = _veld_soort(str(v['key']), str(v['label']))
+    lab, _ = _tekst_zonder_html(str(v['label']))
+    oms, links = _tekst_zonder_html(str(v.get('description') or ''))
+    l2, links2 = _tekst_zonder_html(str(v['label']))
+    v.update(kind=soort, pax8Label=lab.rstrip('.'), pax8Text=oms, links=links + [x for x in links2 if x not in links])
+    if soort in SOORTEN:
+        v['title'], v['help'], v['partner'] = SOORTEN[soort]
+    else:
+        v['title'], v['help'], v['partner'] = lab.rstrip('.'), '', False
+    v['options'] = [str(o) for o in v.get('options') or []]
+    return v
+
+
+def _prov_stand() -> dict:
+    try:
+        d = json.loads(GEDEELD.lees_raw(PROV_SLEUTEL, 300) or '{}')
+    except Exception:   # noqa: BLE001
+        d = {}
+    d.setdefault('companies', {})
+    d.setdefault('partner', {})
+    return d
+
+
+def _prov_onthouden(cid: str, lines: list) -> None:
+    """Na een geslaagde bestelling: ingevulde gegevens per klant (en partnerbrede zoals het MPN ID) onthouden voor de volgende keer."""
+    waarden: dict = {}
+    for x in lines or []:
+        for k, w in (x.get('provisioning') or {}).items():
+            if w not in (None, '', []):
+                waarden[str(k)] = w if isinstance(w, str) else str(w[0] if isinstance(w, list) else w)
+    if not waarden:
+        return
+    try:
+        with P._lock:   # noqa: SLF001
+            d = json.loads(GEDEELD.lees_raw(PROV_SLEUTEL, 0) or '{}')
+            d.setdefault('companies', {}).setdefault(cid, {}).update(waarden)
+            for k, w in waarden.items():
+                if _veld_soort(k, '') == 'mpn':
+                    d.setdefault('partner', {})[k] = w
+            GEDEELD.schrijf_raw(PROV_SLEUTEL, json.dumps(d, separators=(',', ':')))
+    except Exception as e:   # noqa: BLE001
+        log.warning('Pax8-inkoop: gegevens niet onthouden: %s', e)
+
+
+def _uit_orders(orders: list) -> dict:
+    """{key: waarde} uit provisioningDetails van bestellingen (nieuwste eerst wint)."""
+    uit: dict = {}
+    for o in orders:
+        for r in o.get('lineItems') or []:
+            for pd in r.get('provisioningDetails') or []:
+                k, w = pd.get('key'), pd.get('values')
+                w = (w[0] if isinstance(w, list) and w else w) if w not in (None, '', []) else None
+                if k and w not in (None, '') and k not in uit:
+                    uit[str(k)] = str(w)
+    return uit
+
+
+def _vorige_waarden(cid: str) -> dict:
+    """Wat bij eerdere bestellingen van deze klant is ingevuld (zoals Pax8 zelf ook doet), 10 min onthouden."""
+    if not cid:
+        return {}
+    item = _C.get(('prov', cid))
+    if item and time.time() - item[0] < 600:
+        return item[1]
+    try:
+        j = P._req('GET', '/orders', params={'companyId': cid, 'page': 0, 'size': 50, 'sort': 'createdDate,desc'}) or {}   # noqa: SLF001
+        orders = (j.get('content') or []) if isinstance(j, dict) else []
+        orders = [o for o in orders if str(o.get('companyId') or cid) == cid]
+        orders.sort(key=lambda o: str(o.get('createdDate') or ''), reverse=True)
+        uit = _uit_orders(orders)
+    except ApiFout:
+        uit = {}
+    _C[('prov', cid)] = (time.time(), uit)
+    return uit
+
+
+def _partner_waarden() -> dict:
+    """Partnerbrede gegevens (MPN/PLA ID) uit de recente bestellingen van alle klanten, 1 uur onthouden."""
+    item = _C.get('prov_partner')
+    if item and time.time() - item[0] < 3600:
+        return item[1]
+    try:
+        alle = _uit_orders(_nieuwste_orders(1))
+    except ApiFout:
+        alle = {}
+    uit = {k: w for k, w in alle.items() if _veld_soort(k, '') == 'mpn'}
+    _C['prov_partner'] = (time.time(), uit)
+    return uit
+
+
+def _tenant_van(c: Ctx, b: dict, cid: str) -> str:
+    """Tenant-ID via de Autotask-koppeling, anders via de GDAP-klant met dezelfde naam als het Pax8-bedrijf."""
+    at_id = b.get('autotaskCompanyId')
+    if at_id not in (None, ''):
+        from .h_autotask import _klanten
+        for t, k in _klanten().items():   # tenantId -> {companyId, name}
+            if isinstance(k, dict) and str(k.get('companyId')) == str(at_id):
+                return t
+    naam = str(b.get('companyName') or next((x['name'] for x in _bedrijven_alle() if x['id'] == cid), '') or '')
+    if not naam:
+        return ''
+    try:
+        from .h_rmm import zelfde_naam
+        from .context import API
+        lijst = getattr(c.staat, 'klanten', None) or (API['customers'](c, {}) or {}).get('customers') or []   # GDAP-klantenoverzicht
+        for k in lijst:
+            kn = str(k.get('name') or k.get('displayName') or '')
+            t = k.get('tenantId') or k.get('id')
+            if kn and t and zelfde_naam(kn, naam):
+                return str(t)
+    except Exception as e:   # noqa: BLE001
+        log.info("Pax8-inkoop: tenant op naam niet gevonden: %s", e)
+    return ''
+
+
+def _voorinvullen(c: Ctx, b: dict, velden: list) -> tuple[dict, dict]:
+    """Alles wat de app al weet invullen, met de herkomst per veld (getoond in het bestelvenster)."""
+    cid = str(b.get('companyId') or '')
+    uit = _standaard_velden(c, b, velden)
+    herkomst = {k: 'koppeling' for k in uit}
+    if 'mca2020EffectiveDate' in uit:
+        herkomst['mca2020EffectiveDate'] = 'vandaag'
+    stand = _prov_stand()
+    eerder = {**(stand['companies'].get(cid) or {})}
+    for k, w in _vorige_waarden(cid).items():
+        eerder.setdefault(k, w)
+    partner = {**_partner_waarden(), **stand['partner']}
+    tid = ''
+    for v in velden:
+        k, soort = v['key'], v.get('kind')
+        if soort in ('mca_datum',):
+            continue
+        if k in eerder and soort not in ('mca_datum',) and (not v['options'] or eerder[k] in v['options']):
+            if k not in uit or soort in ('kvk', 'gdap', 'mpn'):
+                uit[k], herkomst[k] = eerder[k], 'vorige'
+        if soort == 'mpn' and not uit.get(k):
+            w = partner.get(k) or next((w for kk, w in partner.items() if _veld_soort(kk, '') == 'mpn'), '')
+            if w:
+                uit[k], herkomst[k] = w, 'partner'
+        if soort == 'tenant' and not uit.get(k):
+            tid = tid or _tenant_van(c, b, cid)
+            if tid:
+                uit[k], herkomst[k] = tid, 'koppeling'
+    # bestaande klant: 'heeft al Microsoft' = ja als er een tenant bekend is
+    if any(uit.get(v['key']) for v in velden if v.get('kind') == 'tenant'):
+        for v in velden:
+            if v.get('kind') == 'bestaat' and not uit.get(v['key']):
+                ja = next((o for o in v['options'] if o.lower().startswith('yes')), '')
+                if ja:
+                    uit[v['key']], herkomst[v['key']] = ja, 'koppeling'
+    return uit, herkomst
 
 
 def _standaard_velden(c: Ctx, b: dict, velden: list) -> dict:
@@ -508,6 +731,8 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
     except ApiFout as e:
         raise ApiFout(f'Niet besteld: {_fout(e)}') from e
     P._log_velden('order', r)   # noqa: SLF001
+    _prov_onthouden(body['companyId'], b.get('lines') or [])
+    _C.pop(('prov', body['companyId']), None)
     oid = r.get('id') or ''
     namen = {str(x['productId']): str(x.get('name') or '') for x in b.get('lines') or []}
     wat = ', '.join(f"{x['quantity']}x {namen.get(x['productId']) or x['productId']}" for x in body['lineItems'])
@@ -668,7 +893,7 @@ def px_inkoop_bestellingen(c: Ctx, b: dict) -> dict:
     if item and not b.get('fresh') and time.time() - item[0] < 300:
         r = item[1]
     else:
-        r = P._alle('/orders', {}, 3)   # noqa: SLF001
+        r = _nieuwste_orders()
         _C['orders'] = (time.time(), r)
     namen = {x['id']: x['name'] for x in _bedrijven_alle()}
     prod = {str(x['id']): x['name'] for x in (catalogus() or [])}
@@ -685,10 +910,58 @@ def px_inkoop_bestellingen(c: Ctx, b: dict) -> dict:
         if app and app.get('lines'):
             for reg, a in zip(regels, app['lines']):
                 reg['product'] = a.get('product') or reg['product']
-        orders.append({'id': x.get('id'), 'date': str(x.get('createdDate') or '')[:10], 'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''),
-                       'by': (app or {}).get('by') or x.get('orderedByUserEmail') or x.get('orderedBy') or '', 'lines': regels,
+        door = (app or {}).get('by') or x.get('orderedByUserEmail') or x.get('orderedBy') or ''
+        orders.append({'id': x.get('id'), 'date': str(x.get('createdDate') or '')[:10], 'at': str(x.get('createdDate') or '')[:16].replace('T', ' '),
+                       'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''),
+                       'by': door, 'byKind': 'app' if app else _soort_besteller(door), 'lines': regels,
                        'what': ', '.join(f"{y['qty']}x {y['product']}" for y in regels), 'viaApp': bool(app)})
-    return {'orders': orders, 'log': list(reversed(eigen))[:300]}
+    orders.sort(key=lambda o: o.get('at') or '', reverse=True)
+    return {'orders': orders, 'log': list(reversed(eigen))[:300], 'pages': (_C.get('orders_info') or {})}
+
+
+SYSTEEM = {'systemadmin', 'system', 'system admin', 'pax8', 'pax8 system', 'automation', 'api'}
+
+
+def _soort_besteller(door: str) -> str:
+    """'persoon' (e-mailadres of naam van een medewerker) of 'systeem' (Pax8 zelf: systemadmin, automatisch, koppeling)."""
+    w = (door or '').strip().lower()
+    if not w or w in SYSTEEM or w.startswith('system') or 'pax8' in w and '@' not in w:
+        return 'systeem'
+    return 'persoon'
+
+
+def _nieuwste_orders(n_pag: int = 6) -> list[dict]:
+    """De nieuwste bestellingen (max. n_pag x 200). Pax8 geeft /orders standaard oudste eerst: vraag aflopend op datum en
+    val terug op de laatste pagina's als Pax8 de sortering negeert. Eerder haalde de app de oudste 600 (alles uit 2024)."""
+    j = P._req('GET', '/orders', params={'page': 0, 'size': 200, 'sort': 'createdDate,desc'})   # noqa: SLF001
+    eerste = (j.get('content') or []) if isinstance(j, dict) else []
+    tot = int(((j.get('page') or {}).get('totalPages') if isinstance(j, dict) else 0) or 0)
+    datums = [str(x.get('createdDate') or '') for x in eerste if x.get('createdDate')]
+    aflopend = len(datums) < 2 or datums[0] >= datums[-1]
+    if tot <= 1:
+        paginas = []
+    elif aflopend:
+        paginas = list(range(1, min(tot, n_pag)))
+    else:   # sortering genegeerd: oudste eerst, dus de laatste pagina's ophalen
+        eerste = []
+        paginas = list(range(max(0, tot - n_pag), tot))
+    _C['orders_info'] = {'total': tot, 'sorted': aflopend}
+    log.info('Pax8-bestellingen: %s pagina(s), %s', tot, 'aflopend gesorteerd' if aflopend else 'oudste eerst (laatste pagina\'s opgehaald)')
+    uit = list(eerste)
+    if paginas:
+        def pagina(n: int) -> list[dict]:
+            r = P._req('GET', '/orders', params={'page': n, 'size': 200, 'sort': 'createdDate,desc' if aflopend else None})   # noqa: SLF001
+            return (r.get('content') or []) if isinstance(r, dict) else []
+        with ThreadPoolExecutor(max_workers=min(6, len(paginas))) as ex:
+            for rij in ex.map(pagina, paginas):
+                uit += rij
+    gezien, schoon = set(), []
+    for x in uit:
+        if x.get('id') in gezien:
+            continue
+        gezien.add(x.get('id'))
+        schoon.append(x)
+    return schoon
 
 
 # ---------------------------------------------------------------- klantenoverzicht (alle licenties per klant, verschil met vorige maand)
