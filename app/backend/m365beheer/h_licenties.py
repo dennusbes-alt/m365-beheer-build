@@ -169,7 +169,8 @@ def lic_lijst(c: Ctx, b: dict) -> dict:
     if not is_directie(c.staat):   # iedereen ziet wat open staat en wie het al oppakt; afgeronde alleen de eigen aanvragen
         lijst = [x for x in lijst if x.get('status') != 'afgerond' or x.get('byMail') == ik]
     lijst.sort(key=lambda x: ({'open': 0, 'opgepakt': 1}.get(x.get('status'), 2), x.get('at') or ''))
-    return {'requests': lijst, 'canOrder': is_directie(c.staat), 'me': ik}
+    from .rechten import is_pax8_inkoop
+    return {'requests': lijst, 'canOrder': is_directie(c.staat), 'me': ik, 'pax8Inkoop': is_pax8_inkoop(c.staat)}
 
 
 @api('lic.aanvragen')

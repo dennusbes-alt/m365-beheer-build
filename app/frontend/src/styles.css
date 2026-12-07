@@ -3734,3 +3734,42 @@ tr.sa-standrij > td { padding-top: 0 }
 .mgv-st-won { background: #e3f5ea; color: #1d7a43 } .mgv-st-lost { background: #fde8e5; color: #b3261e } .mgv-st-open { background: #e5f4fb; color: #0b6d94 }
 @media (min-width: 1900px) { .mgv-modellen { grid-template-columns: repeat(4, 1fr) } }
 @media (max-width: 1599px) { .mgv-tabs button span { display: none } .mgv-tabs button { min-width: 0 } }
+
+/* v2.122 Pax8 (inkoop, klantenoverzicht, bestelhistorie) */
+.px8 .tabs { margin-bottom: 12px; }
+.px-stappen { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.px-stappen span { padding: 5px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--line, #dfe3e8); font-size: 13px; color: var(--mu, #6b7280); }
+.px-stappen span.nu { background: var(--hd); border-color: var(--hd); color: #fff; font-weight: 700; }
+.px-stappen span.klaar { background: var(--grl); border-color: transparent; color: var(--gr); }
+.px-klantbalk { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--hd) 8%, var(--card)); margin-bottom: 10px; }
+.px-bestel { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; align-items: start; }
+.px-mand { position: sticky; top: 8px; }
+@media (max-width: 1250px) { .px-bestel { grid-template-columns: 1fr; } .px-mand { position: static; } }
+.px-cat { max-height: 62vh; overflow: auto; }
+.px-cat table, .px-hist { width: 100%; border-collapse: collapse; }
+.px-cat th { position: sticky; top: 0; background: var(--card); color: var(--tx, #323841); cursor: pointer; text-align: left; font-size: 12px; padding: 6px; border-bottom: 1px solid var(--line, #dfe3e8); user-select: none; }
+.px-cat td, .px-hist td, .px-hist th { padding: 6px; border-bottom: 1px solid var(--line, #eef0f3); vertical-align: top; text-align: left; }
+.px-cat .r, .px-hist .r { text-align: right; }
+.px-klanten { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin-top: 10px; max-height: 60vh; overflow: auto; }
+.px-klant { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #dfe3e8); background: var(--card); cursor: pointer; color: inherit; font: inherit; }
+.px-klant:hover { border-color: var(--hd); background: color-mix(in srgb, var(--hd) 5%, var(--card)); }
+.px-optie { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; border-radius: 6px; }
+.px-optie:hover { background: color-mix(in srgb, var(--hd) 8%, var(--card)); }
+.px-opties { display: grid; gap: 6px; }
+.px-optiekaart { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, #dfe3e8); cursor: pointer; }
+.px-optiekaart > span { display: flex; flex-direction: column; }
+.px-optiekaart.on { border-color: var(--hd); background: color-mix(in srgb, var(--hd) 7%, var(--card)); }
+.px-prijs { text-align: right; font-weight: 700; }
+.px-mandregel { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line, #eef0f3); }
+.px-mandnaam { display: flex; flex-direction: column; min-width: 0; grid-column: 1 / -1; overflow-wrap: anywhere; }
+.px-aantal { display: flex; gap: 3px; align-items: center; }
+.px-aantal input { width: 54px; text-align: center; }
+.px-bedrag { display: flex; flex-direction: column; text-align: right; font-weight: 700; }
+.px-totaal { display: flex; gap: 10px; align-items: baseline; justify-content: flex-end; padding-top: 8px; font-size: 15px; }
+.px-uitleg { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.px-uitleg > .hint { flex: 1; min-width: 260px; }
+.px-klantnaam { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.px-delta { display: inline-block; min-width: 30px; padding: 1px 8px; border-radius: 999px; font-weight: 800; font-size: 12px; text-align: center; line-height: 18px; }
+.px-delta.plus { background: var(--grl); color: var(--gr); }
+.px-delta.min { background: var(--rdl); color: var(--rd); }
+.px-delta.nul { background: color-mix(in srgb, var(--mu, #6b7280) 12%, transparent); color: var(--mu, #6b7280); }

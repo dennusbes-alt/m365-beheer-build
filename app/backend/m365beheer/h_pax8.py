@@ -1,5 +1,5 @@
 """Pax8: actuele inkoop- en verkoopprijzen van licenties (maand en jaar), gekoppeld aan de Autotask-diensten, en wat er per
-klant in Pax8 loopt naast het Autotask-contract. De app bestelt NIETS in Pax8 (keuze Justdata): bestellen blijft handwerk in Pax8.
+klant in Pax8 loopt naast het Autotask-contract. Bestellen, wijzigen en opzeggen in Pax8: h_pax8inkoop (v2.122, alleen PAX8_INKOOP).
 
 - Koppeling (alleen app-beheerder): client ID + secret uit Pax8 > Integrations > API credentials; gedeeld 'pax8'.
   Token: POST https://api.pax8.com/v1/token (terugval https://token-manager.pax8.com/oauth/token), client_credentials,

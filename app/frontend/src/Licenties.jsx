@@ -1,7 +1,7 @@
 // Licentieaanvragen (Pax8-abonnementen): aanvragen vanuit een ticket (+N of -N), de directie pakt op, bestelt in Pax8 en rondt af
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { CalendarRange, CheckCircle2, Hand, KeyRound, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
+import { CalendarRange, CheckCircle2, Hand, KeyRound, ShoppingCart, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees, opWijziging } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -527,6 +527,10 @@ function Rij({ x, d, laad, focus }) {
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
         {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
         {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && <Btn s icon={ShoppingCart} title="Naar Pax8 > Bestellen, klant en product al ingevuld" onClick={() => {
+          doorgeven.pax8 = { autotaskId: x.companyId, productId: x.productId || '', qty: x.qty, what: wat(x), requestId: x.id };
+          window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn>}
+        {x.pax8Order && <Chip k="g" title={`Besteld in Pax8 door ${x.pax8Order.by} op ${x.pax8Order.at}`}>In Pax8 besteld</Chip>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>{isTel(x) ? 'Besteld bij IPOne' : 'Licentie besteld'}</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}
       </span>

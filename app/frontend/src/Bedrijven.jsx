@@ -11,6 +11,7 @@ import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv } from './ui.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
+import { Pax8Kaart } from './Pax8Bedrijf.jsx';
 import { FullService } from './Contracten.jsx';
 import { contractKopie } from './ContractKopie.jsx';
 import { naarDatto, naarM365, useM365 } from './koppelingen.js';
@@ -353,7 +354,10 @@ function Gegevens({ d, laad }) {
           <Btn s onClick={actief}>{b.active ? 'Op inactief zetten' : 'Weer actief maken'}</Btn>
           <Btn s v="d" icon={Trash2} onClick={async () => { if (await bedrijfVerwijderen(b.id, b.companyName, !!d.site?.uid)) laad(); }}>Bedrijf verwijderen</Btn></div>}
       </Card>
-      <DattoKaart d={d} laad={laad} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        <DattoKaart d={d} laad={laad} />
+        <Pax8Kaart companyId={d.company.id} naam={d.company.companyName} />
+      </div>
     </div>);
 }
 

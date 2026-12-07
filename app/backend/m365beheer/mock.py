@@ -1143,7 +1143,7 @@ _RCH.DIRECTIE.add(__import__('hashlib').sha256(b'beheerder@voorbeeld.nl').hexdig
 _RCH.FACTURATIE.add(__import__('hashlib').sha256(b'beheerder@voorbeeld.nl').hexdigest())
 _RCH.SALES_INZIEN.add(__import__('hashlib').sha256(b'beheerder@voorbeeld.nl').hexdigest())
 _RCH.SALES_INVOEREN.add(__import__('hashlib').sha256(b'beheerder@voorbeeld.nl').hexdigest())
-API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True}
+API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True, 'sales': True, 'pax8Inkoop': True}
 API['bk.keys.status'] = (lambda f: lambda c, b: {**f(c, b), 'admin': True})(API['bk.keys.status'])
 
 
@@ -2097,7 +2097,7 @@ API['pr.afsluiten'] = _pr_afsluiten
 API['pr.fase.nieuw'] = _pr_fase_nieuw
 API['pr.taak.weg'] = _pr_taak_weg
 API['pr.fase.weg'] = _pr_fase_weg
-API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True, 'sales': True, 'salesEdit': True}
+API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True, 'sales': True, 'salesEdit': True, 'pax8Inkoop': True}
 
 
 # ---------- v2.35.2: notities, bijlagen en nieuwe klant bij saleskansen (nagebootst) ----------
@@ -2507,7 +2507,7 @@ def _fa_met_kosten(f):
 
 
 _HFA.ophalen = _fa_met_kosten(_HFA.ophalen)
-API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True, 'sales': True, 'salesEdit': True}
+API['app.rol'] = lambda c, b: {'admin': True, 'justdata': True, 'directie': True, 'billing': True, 'sales': True, 'salesEdit': True, 'pax8Inkoop': True}
 
 _sdm_oud = API['sd.melding']
 API['sd.melding'] = lambda c, b: {**_sdm_oud(c, b), **_HSDN._bestellingen(c)}
@@ -2821,6 +2821,89 @@ def _nep_pax8(methode, pad, params=None, body=None, sl=None):
 
 
 _HP8._req = _nep_pax8
+
+# v2.122: Pax8-inkoop (bestellen, wijzigen, opzeggen) nagebootst
+_P8_PROD += [{'id': 'p-e3', 'name': 'Microsoft 365 E3', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0LFLZ', 'requiresCommitment': True},
+             {'id': 'p-inky', 'name': 'Inky Phish Fence', 'vendorName': 'INKY', 'vendorSku': 'INKY-PF'},
+             {'id': 'p-acr', 'name': 'Acronis Cyber Protect Cloud - per workstation', 'vendorName': 'Acronis', 'vendorSku': 'ACR-WS'},
+             {'id': 'p-teams', 'name': 'Microsoft Teams Essentials', 'vendorName': 'Microsoft', 'vendorSku': 'CFQ7TTC0RM8K', 'requiresCommitment': True}]
+_P8_BEDR[3]['status'] = 'Inactive'
+_P8_ORDERS: list = [{'id': 'o-1', 'companyId': 'c1', 'createdDate': '2026-11-20', 'orderedByUserEmail': 'directie@voorbeeld.nl',
+                     'lineItems': [{'productId': 'p-bp', 'quantity': 2, 'billingTerm': 'Monthly'}]}]
+
+
+def _nep_pax8_inkoop(methode, pad, params=None, body=None, sl=None):
+    import copy as _copy
+    pg = lambda l: {'content': l, 'page': {'size': 200, 'totalElements': len(l), 'totalPages': 1, 'number': 0}}  # noqa: E731
+    delen = pad.strip('/').split('/')
+    if methode == 'GET' and pad == '/products':
+        q = str((params or {}).get('search') or '').lower()
+        return pg([x for x in _P8_PROD if not q or q in x['name'].lower()])
+    if methode == 'GET' and len(delen) == 2 and delen[0] == 'products':
+        return next((x for x in _P8_PROD if x['id'] == delen[1]), {})
+    if pad.endswith('/dependencies'):
+        return {'commitmentDependencies': [{'id': 'cm-1y', 'term': '1-Year', 'autoRenew': True, 'allowForQuantityIncrease': True, 'allowForQuantityDecrease': False,
+                                            'allowForEarlyCancellation': False, 'cancellationFeeApplied': True},
+                                           {'id': 'cm-m', 'term': 'Monthly', 'autoRenew': True, 'allowForQuantityIncrease': True, 'allowForQuantityDecrease': True,
+                                            'allowForEarlyCancellation': True, 'cancellationFeeApplied': False}], 'productDependencies': []}
+    if pad.endswith('/provision-details'):
+        if delen[1] in ('p-inky', 'p-acr'):
+            return {'content': []}
+        return {'content': [
+            {'key': 'msCustExists', 'label': 'Does the customer have a Microsoft account?', 'valueType': 'Single-Value',
+             'possibleValues': ['No, the customer does not have a Microsoft account', 'Yes, the customer has and can log into their Microsoft account']},
+            {'key': 'msTenantId', 'label': 'Microsoft Customer Tenant ID', 'valueType': 'Input', 'description': 'Alleen bij een bestaande tenant'},
+            {'key': 'msDomain', 'label': 'Desired .onmicrosoft.com Customer Domain Prefix', 'valueType': 'Input', 'description': 'Alleen bij een nieuwe tenant'},
+            {'key': 'mca2020FirstName', 'label': 'MCA acceptance: first name', 'valueType': 'Input'},
+            {'key': 'mca2020LastName', 'label': 'MCA acceptance: last name', 'valueType': 'Input'},
+            {'key': 'mca2020Email', 'label': 'MCA acceptance: email', 'valueType': 'Input'},
+            {'key': 'mca2020EffectiveDate', 'label': 'Date of Acceptance', 'valueType': 'Input', 'description': 'YYYY-MM-DD'}]}
+    if pad == '/orders' and methode == 'POST':
+        for r in body.get('lineItems') or []:
+            if r['productId'] in ('p-e3', 'p-teams') and not r.get('commitmentTermId'):
+                raise ApiFout('Pax8 422: {"type":"x","message":"Invalid order","status":422,"details":[{"message":"commitmentTermId is required for this product"}]}', 422)
+            pd = {x['key']: x['values'][0] for x in r.get('provisioningDetails') or []}
+            if r['productId'].startswith('p-') and r['productId'] not in ('p-inky', 'p-acr') and not (pd.get('msTenantId') or pd.get('msDomain')):
+                raise ApiFout('Pax8 422: {"type":"x","message":"Invalid order","status":422,"details":[{"message":"msTenantId or msDomain is required"}]}', 422)
+        if str((params or {}).get('isMock')) == 'true':
+            return {}
+        o = {'id': f'o-{len(_P8_ORDERS) + 1}', 'createdDate': time.strftime('%Y-%m-%d'), **_copy.deepcopy(body)}
+        _P8_ORDERS.insert(0, o)
+        for r in body['lineItems']:
+            p = next((x for x in _P8_PROD if x['id'] == r['productId']), {})
+            _P8_ABO.setdefault(body['companyId'], []).append({'id': f"s{sum(len(v) for v in _P8_ABO.values()) + 1}", 'productId': r['productId'], 'productName': p.get('name', ''),
+                                                             'quantity': r['quantity'], 'billingTerm': r['billingTerm'], 'startDate': time.strftime('%Y-%m-%d'),
+                                                             'commitmentTerm': {'term': '1-Year' if r.get('commitmentTermId') == 'cm-1y' else 'Monthly', 'endDate': '2027-12-07'},
+                                                             'price': 10.0, 'partnerCost': 8.0, 'status': 'Active'})
+        return o
+    if pad == '/orders':
+        return pg(_P8_ORDERS)
+    if pad == '/companies' and methode == 'POST':
+        n = {'id': f'c{len(_P8_BEDR) + 1}', 'name': body['name'], 'website': body.get('website'), 'externalId': body.get('externalId'), 'status': 'Active', 'address': body['address']}
+        _P8_BEDR.append(n)
+        return n
+    if delen[0] == 'subscriptions' and len(delen) >= 2:
+        sub = next((x for v in _P8_ABO.values() for x in v if x['id'] == delen[1]), None)
+        if not sub:
+            raise ApiFout('Pax8 404: niet gevonden', 404)
+        cid = next(k for k, v in _P8_ABO.items() if sub in v)
+        if len(delen) == 3:
+            return {'content': [dict(sub, updatedDate='2026-12-01'), dict(sub, quantity=max(1, sub['quantity'] - 2), updatedDate='2026-06-01')]}
+        if methode == 'PUT':
+            if sub.get('commitmentTerm', {}).get('term') == '1-Year' and body['quantity'] < sub['quantity']:
+                raise ApiFout('Pax8 422: {"message":"Invalid subscription update","details":[{"message":"Quantity decrease is not allowed outside the cancellation window"}]}', 422)
+            sub['quantity'] = body['quantity']
+            return dict(sub, companyId=cid)
+        if methode == 'DELETE':
+            sub['status'] = 'PendingCancel' if (params or {}).get('cancelDate') else 'Cancelled'
+            return {}
+        return dict(sub, companyId=cid)
+    return _nep_pax8(methode, pad, params, body, sl)
+
+
+_HP8._req = _nep_pax8_inkoop
+from . import h_pax8inkoop as _HPI  # noqa: E402
+_HPI.is_pax8_inkoop = lambda staat: True
 _HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
 API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
                                   'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw',
@@ -5335,3 +5418,21 @@ class _NepSlaAt:
 _NEP_SLA_AT = _NepSlaAt()
 from . import h_sla as _HSLA  # noqa: E402
 _HSLA._at = lambda: _NEP_SLA_AT
+
+# v2.122: klantenoverzicht Pax8 met verschil t.o.v. vorige maand
+_P8_ABO['c1'][0]['startDate'] = '2025-03-01'
+_P8_ABO['c1'][1]['startDate'] = '2026-06-10'
+_P8_ABO['c1'].append({'id': 's3', 'productId': 'p-inky', 'productName': 'Inky Phish Fence', 'quantity': 15, 'billingTerm': 'Monthly',
+                      'commitmentTerm': {'term': 'Monthly'}, 'price': 3.5, 'partnerCost': 2.4, 'status': 'Active', 'startDate': '2026-12-02'})
+_P8_ABO['c2'] = [{'id': 's4', 'productId': 'p-bs', 'productName': 'Microsoft 365 Business Standard', 'quantity': 8, 'billingTerm': 'Annual',
+                  'commitmentTerm': {'term': '1-Year', 'endDate': '2027-05-01'}, 'price': 148.2, 'partnerCost': 118.56, 'status': 'Active', 'startDate': '2026-05-01'},
+                 {'id': 's5', 'productId': 'p-ex1', 'productName': 'Exchange Online (Plan 1)', 'quantity': 2, 'billingTerm': 'Monthly',
+                  'commitmentTerm': {'term': 'Monthly'}, 'price': 4.8, 'partnerCost': 3.84, 'status': 'Cancelled', 'startDate': '2025-01-01', 'endDate': '2026-12-03'}]
+_P8_ABO['c3'] = [{'id': 's6', 'productId': 'p-bp', 'productName': 'Microsoft 365 Business Premium', 'quantity': 5, 'billingTerm': 'Monthly',
+                  'commitmentTerm': {'term': '3-Year', 'endDate': '2028-02-01'}, 'price': 21.0, 'partnerCost': 16.8, 'status': 'Active', 'startDate': '2025-02-01'},
+                 {'id': 's7', 'productId': 'p-acr', 'productName': 'Acronis Cyber Protect Cloud - per workstation', 'quantity': 6, 'billingTerm': 'Monthly',
+                  'commitmentTerm': {'term': 'Monthly'}, 'price': 6.0, 'partnerCost': 4.1, 'status': 'PendingCancel', 'startDate': '2024-09-01', 'endDate': '2026-12-31'}]
+_RAW['pax8-maandstand'] = _json.dumps({'2026-11': {'at': '2026-11-30 17:12', 'c': {
+    'c1': {'p-bp|1j|Monthly': 10, 'p-ex1|maand|Monthly': 3},
+    'c2': {'p-bs|1j|Annual': 8, 'p-ex1|maand|Monthly': 2},
+    'c3': {'p-bp|3j|Monthly': 5, 'p-acr|maand|Monthly': 6}}}})

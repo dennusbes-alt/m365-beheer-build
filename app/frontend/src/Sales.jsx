@@ -428,10 +428,13 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
   // Direct mee regelen: site in Datto RMM en (optioneel) Full Service-contract als standaardcontract voor tickets
   const [rmm, setRmm] = useState(null);       // {configured}
   const eerste = new Date(); eerste.setDate(1);
-  const [x, setX] = useState({ rmm: rmmStandaard, full: false, vervolg: vervolgKeuze ? 'offerte' : '' });
+  const [x, setX] = useState({ rmm: rmmStandaard, pax8: true, full: false, vervolg: vervolgKeuze ? 'offerte' : '' });
+  const [px, setPx] = useState(null);   // {allowed}: Pax8-bedrijf mee aanmaken (inkoop, sales, directie)
   const [cfg, setCfg] = useState(STANDAARD_CFG);
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
   useEffect(() => { api('rmm.status', {}, { quiet: true }).then((s) => setRmm({ configured: !!s.configured })).catch(() => setRmm({ configured: false })); }, []);
+  useEffect(() => { api('px.inkoop.bedrijf.stand', {}, { quiet: true }).then((s) => setPx({ allowed: !!s.allowed })).catch(() => setPx({ allowed: false })); }, []);
+  const pax8Klaar = v.address.trim() && v.postalCode.trim() && v.city.trim() && /@/.test(v.email) && (v.contactPhone.trim() || v.phone.trim());
   const ok = v.name.trim().length >= 2 && v.phone.trim() && v.firstName.trim() && v.lastName.trim();
   const veld = (k, l, w = 220, type = 'text') => <div><label className="f">{l}</label><input type={type} value={v[k]} onChange={z(k)} style={{ width: w }} /></div>;
   return (
@@ -446,6 +449,8 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
       <label className="f" style={{ marginTop: 12 }}><b>Direct mee regelen</b></label>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}><input type="checkbox" checked={x.rmm && !!rmm?.configured} disabled={!rmm?.configured} onChange={(e) => setX({ ...x, rmm: e.target.checked })} />
         <span><b>Site aanmaken in Datto RMM</b>{rmm && !rmm.configured && <span className="hint" style={{ margin: 0 }}> (Datto RMM is nog niet gekoppeld: Servicedesk &gt; Instellingen)</span>}</span></label>
+      {px?.allowed && <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', marginTop: 4 }}><input type="checkbox" checked={x.pax8} onChange={(e) => setX({ ...x, pax8: e.target.checked })} />
+        <span><b>Bedrijf aanmaken in Pax8</b> <span className="hint" style={{ margin: 0 }}>(om licenties te kunnen bestellen; de contactpersoon wordt Admin, Billing en Technical{x.pax8 && !pax8Klaar ? '. Pax8 eist adres, postcode, plaats en e-mail en telefoon van de contactpersoon' : ''})</span></span></label>}
       <div style={{ marginTop: 8 }}><b>Dienstverlening</b></div>
       <div className="btns" style={{ marginTop: 4 }}>
         <Btn s v={x.full && cfg.pakket !== false ? 'p' : ''} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: true }); }}>Full Service (pakket)</Btn>
@@ -466,20 +471,25 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
             <Btn s key={k} v={x.vervolg === k ? 'p' : ''} onClick={() => setX({ ...x, vervolg: k })}>{l}</Btn>))}
         </div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ ...Object.fromEntries(Object.entries(v).map(([k, w]) => [k, w.trim()])), rmm: x.rmm && !!rmm?.configured,
+        <button className="btn p" disabled={!ok} onClick={() => close({ ...Object.fromEntries(Object.entries(v).map(([k, w]) => [k, w.trim()])), rmm: x.rmm && !!rmm?.configured, pax8: x.pax8 && !!px?.allowed,
           full: x.full ? { cfg, ...per } : null, vervolg: x.vervolg })}>Klant aanmaken{x.vervolg ? ' en verder' : ''}</button></div>
     </>);
 }
 
 // Klant aanmaken in Autotask, daarna (als gekozen) de site in Datto RMM en het Full Service-contract. Geeft {company, contact, done}.
 export async function nieuweKlantMaken(r, omschrijving = '') {
-  const { rmm, full, vervolg, ...klant } = r;
+  const { rmm, pax8, full, vervolg, ...klant } = r;
   const x = await act('sa.bedrijf.nieuw', klant, { msg: 'Klant en contactpersoon aanmaken in Autotask...' });
   if (!x) return null;
   const done = [{ ok: true, t: `Klant ${x.company.name} met primaire contactpersoon ${x.contact.name} in Autotask` }];
   if (rmm) {
     const s = await act('rmm.site.nieuw', { name: x.company.name, description: omschrijving }, { msg: 'Site aanmaken in Datto RMM...' });
     done.push(s ? { ok: true, t: `Site ${s.site.name} ${s.exists ? 'bestond al' : 'aangemaakt'} in Datto RMM`, url: s.site.url } : { ok: false, t: 'Site in Datto RMM niet aangemaakt (zie melding)' });
+  }
+  if (pax8) {
+    const p = await act('px.inkoop.bedrijf.nieuw', { autotaskCompanyId: x.company.id, company: { name: x.company.name, street: klant.address || '', postalCode: klant.postalCode || '', city: klant.city || '', country: 'NL', phone: klant.phone || '', website: klant.web || '' },
+      contact: { firstName: klant.firstName, lastName: klant.lastName, email: klant.email || '', phone: klant.contactPhone || klant.phone || '' } }, { msg: 'Bedrijf aanmaken in Pax8...' });
+    done.push(p ? { ok: true, t: `Bedrijf ${p.name} aangemaakt in Pax8${p.status ? ` (${p.status})` : ''}` } : { ok: false, t: 'Bedrijf niet aangemaakt in Pax8 (zie melding); kan later via het bedrijfsvenster > Pax8' });
   }
   if (full) {
     const c = await act('sa.contract.samenstellen', { companyId: x.company.id, companyName: x.company.name, ...full }, { msg: 'Full Service-contract samenstellen in Autotask...' });

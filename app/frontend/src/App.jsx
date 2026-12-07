@@ -30,10 +30,10 @@ const START_IMPORTS = {
   servicedesk: () => import('./Servicedesk.jsx'), bedrijven: () => import('./Bedrijven.jsx'), projecten: () => import('./Projecten.jsx'),
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
   dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
-  facturatie: () => import('./Facturatie.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'),
+  facturatie: () => import('./Facturatie.jsx'), pax8: () => import('./Pax8Inkoop.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'),
 };
-const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties] =
-  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties'].map((k) => lazy(START_IMPORTS[k]));
+const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop] =
+  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
 const Mark = lazy(() => import('./Mark.jsx'));   // AI companion (v2.100), pas geladen na het inloggen
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
@@ -230,10 +230,11 @@ export default function App() {
   const [billing, setBilling] = useState(false);     // Facturatie alleen voor wie facturen goedkeurt
   const [sales, setSales] = useState(false);         // Sales: invoeren (sales) of inzien + project maken (beheerder)
   const [administratie, setAdministratie] = useState(false);   // declaraties afhandelen
+  const [pax8Inkoop, setPax8Inkoop] = useState(false);         // Pax8: bestellen, klantenoverzicht, bestelhistorie (vier vaste personen)
   const [alleenAdm, setAlleenAdm] = useState(false);           // de administratie zonder Autotask: alleen Facturatie en Declaraties
   useEffect(() => {
-    if (!user) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setAdministratie(false); setAlleenAdm(false); return; }
-    api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales));
+    if (!user) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setPax8Inkoop(false); setAdministratie(false); setAlleenAdm(false); return; }
+    api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales)); setPax8Inkoop(!!(x && x.pax8Inkoop));
       setAdministratie(!!(x && x.administratie)); setAlleenAdm(!!(x && x.alleenAdministratie)); if (x && x.alleenAdministratie) setEersteState('declaraties'); })
       .catch(() => { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); });
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -498,7 +499,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
 
   // Zoekbalk bovenin: schermen van de klant (alleen als er een klant open is), tabbladen van het startscherm, klanten, gegevens, tickets
   const starttabs = [['technisch', 'Microsoft 365 beheer (klantenoverzicht)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
-    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []),
+    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8 (licenties bestellen)', KeyRound]] : []),
     ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])];
   // Bel bovenin: nieuwe tickets in de servicedeskqueue die nog niemand heeft opgepakt (triage)
   const naarL1 = () => { zetTab('servicedesk', 'l1'); try { localStorage.setItem('sd.tab', 'l1'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
@@ -576,7 +577,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
     ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
     ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
-    ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
+    ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8', KeyRound]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
     ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
   ];
   const labelVan = Object.fromEntries(groepen.flatMap(([g, t]) => t.map(([k, l]) => [k, [g, l]])));
@@ -627,6 +628,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'documentatie' && justdata ? <Documentatie />
             : eerste === 'projecten' && justdata ? <Projecten key={projectGen} />
             : eerste === 'voorraad' && justdata ? <Voorraad />
+            : eerste === 'pax8' && justdata && pax8Inkoop ? <Pax8Inkoop />
             : eerste === 'sales' && justdata && sales ? <Sales beheerder={appBeheer} onVoorraad={() => setEerste('voorraad')} onProject={(id) => { doorgeven.project = id; setProjectGen((g) => g + 1); setEerste('projecten'); }} />
             : eerste === 'instellingen' && justdata && appBeheer ? <Instellingen klanten={klanten} />
               : <Klanten klanten={klanten} huidig={info && info.tenantId} onPick={kies} onRefresh={() => laadKlanten(true)}

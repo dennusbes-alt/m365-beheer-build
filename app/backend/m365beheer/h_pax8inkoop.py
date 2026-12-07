@@ -1,0 +1,804 @@
+"""Pax8-inkoop in de app (v2.122): licenties en andere Pax8-producten bestellen, wijzigen en opzeggen zonder in te loggen in Pax8.
+Alleen voor `rechten.PAX8_INKOOP` (vier vaste personen, SHA-256 van het adres; geen namen in de code). Acties 'px.inkoop.*'.
+
+Stappen zoals Pax8 ze eist (Partner API v1, devx.pax8.com):
+1. Klant: een ACTIEF Pax8-bedrijf. Nieuw bedrijf = POST /companies met adres (land ISO-2), telefoon, website, de drie vlaggen en een
+   contactpersoon die primair is voor Admin, Billing en Technical (anders blijft het bedrijf Inactive en kan er niet besteld worden).
+   Koppeling Autotask-bedrijf <-> Pax8-bedrijf in 'pax8-koppeling'.companies (zelfde als h_pax8).
+2. Product: GET /products (hele catalogus 12 uur in het geheugen, op de achtergrond geladen; zoeken via ?search tot hij er is).
+3. Bestelopties per product, altijd vers: GET /products/{id}/pricing?companyId= (billingTerm, commitmentTerm, prijzen per staffel),
+   /dependencies (verbintenissen met id: commitmentTermId bij requiresCommitment; afhankelijke producten) en /provision-details
+   (velden die bij de bestelling horen, bijv. Microsoft: bestaande tenant of nieuwe .onmicrosoft.com-naam en de MCA-acceptatie).
+4. Controleren: POST /orders?isMock=true (Pax8 valideert zonder te bestellen). 5. Bestellen: POST /orders (zelfde inhoud).
+6. Daarna: abonnementen (GET /subscriptions) aantal wijzigen (PUT {quantity}), opzeggen (DELETE ?cancelDate=), historie.
+   Microsoft NCE: binnen 7 dagen na bestellen/verlengen kan minderen of opzeggen nog; daarna pas per einde termijn (Pax8 weigert anders).
+Elke bestelling, wijziging en opzegging komt in GEDEELD 'pax8-inkoop-log' (laatste 500) en in het activiteitenlog. Komt een bestelling
+uit een licentieaanvraag, dan krijgt de aanvraag de bestelling erbij (`pax8Order`); afronden (contract in Autotask) blijft lic.afronden.
+NIET getest met een echte Pax8-koppeling: veldnamen van provision-details/dependencies en het antwoord van /orders worden gelogd.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from datetime import date, datetime, timedelta, timezone
+
+from . import h_pax8 as P
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import PAX8_INKOOP_MELDING, is_directie, is_pax8_inkoop, is_sales
+
+log = logging.getLogger('m365beheer')
+_lock = threading.Lock()
+_CAT: dict = {'items': None, 'at': 0.0, 'busy': False, 'error': ''}
+_C: dict = {}
+LOG_SLEUTEL = 'pax8-inkoop-log'
+BILLING = ['Monthly', 'Annual', '2-Year', '3-Year', 'One-Time', 'Trial', 'Activation']
+BILLING_NL = {'Monthly': 'per maand', 'Annual': 'per jaar vooraf', '2-Year': 'per 2 jaar', '3-Year': 'per 3 jaar', 'One-Time': 'eenmalig', 'Trial': 'proef',
+              'Activation': 'activatie'}
+
+
+def _eis(c: Ctx) -> None:
+    _zet_auth(c)
+    if not is_pax8_inkoop(c.staat):
+        raise ApiFout(PAX8_INKOOP_MELDING)
+    if not P._sleutels():   # noqa: SLF001
+        raise ApiFout('Pax8 is nog niet gekoppeld (Instellingen > Pax8).')
+
+
+def mag_bedrijf(staat) -> bool:
+    """Pax8-bedrijf aanmaken (geen bestelling): inkoop, sales en directie (ook vanuit Sales en het bedrijfsvenster)."""
+    return is_pax8_inkoop(staat) or is_sales(staat) or is_directie(staat)
+
+
+def _eis_bedrijf(c: Ctx) -> None:
+    _zet_auth(c)
+    if not mag_bedrijf(c.staat):
+        raise ApiFout('Een Pax8-bedrijf aanmaken is voor inkoop, sales en directie.')
+    if not P._sleutels():   # noqa: SLF001
+        raise ApiFout('Pax8 is nog niet gekoppeld (Instellingen > Pax8).')
+
+
+def _ik(c: Ctx) -> tuple[str, str]:
+    try:
+        acc = c.staat.auth.account or {}
+        return str(acc.get('name') or acc.get('username') or ''), str(acc.get('username') or '').lower()
+    except Exception:  # noqa: BLE001
+        return '', ''
+
+
+def _fout(e: ApiFout) -> str:
+    """Pax8-fout leesbaar: {message, details: [{message}]} uit de tekst halen."""
+    t = str(e)
+    try:
+        j = json.loads(t[t.index('{'):])
+        delen = [str(j.get('message') or '')] + [str(d.get('message') or '') for d in (j.get('details') or []) if isinstance(d, dict)]
+        tekst = '; '.join(x for x in delen if x)
+        if tekst:
+            return f'Pax8: {tekst}'
+    except (ValueError, AttributeError):
+        pass
+    return t
+
+
+def _logregel(c: Ctx, soort: str, tekst: str, extra: dict | None = None) -> None:
+    naam, _ = _ik(c)
+    with _lock:
+        try:
+            lijst = json.loads(GEDEELD.lees_raw(LOG_SLEUTEL, 0) or '[]')
+        except ValueError:
+            lijst = []
+        lijst.append({'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'kind': soort, 'text': tekst[:500], **(extra or {})})
+        GEDEELD.schrijf_raw(LOG_SLEUTEL, json.dumps(lijst[-500:], separators=(',', ':')))
+    c.L(tekst)
+
+
+# ---------------------------------------------------------------- catalogus
+def _laad_catalogus() -> None:
+    try:
+        r = P._alle('/products', {'sort': 'name'}, 80)   # noqa: SLF001
+        if r:
+            P._log_velden('product', r[0])   # noqa: SLF001
+        _CAT.update(items=[{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': x.get('vendorSku') or x.get('sku') or '',
+                            'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in r if x.get('id')],
+                    at=time.time(), error='')
+        log.info('Pax8-inkoop: catalogus geladen (%d producten)', len(_CAT['items']))
+    except ApiFout as e:
+        _CAT['error'] = str(e)[:200]
+    finally:
+        _CAT['busy'] = False
+
+
+def catalogus(wacht: bool = False) -> list | None:
+    if _CAT['items'] is not None and time.time() - _CAT['at'] < 43200:
+        return _CAT['items']
+    if not _CAT['busy']:
+        _CAT['busy'] = True
+        if wacht:
+            _laad_catalogus()
+            return _CAT['items']
+        threading.Thread(target=_laad_catalogus, daemon=True, name='pax8-catalogus').start()
+    return _CAT['items']   # oude lijst (of None) tot de nieuwe binnen is
+
+
+def _afgenomen() -> dict:
+    """{productId: {qty, customers}} van wat Justdata nu afneemt (lopende abonnementen)."""
+    uit: dict = {}
+    for x in P._alle_abonnementen():   # noqa: SLF001
+        d = uit.setdefault(str(x['productId']), {'qty': 0, 'customers': set()})
+        d['qty'] += x['qty']
+        d['customers'].add(x.get('companyId'))
+    return {k: {'qty': v['qty'], 'customers': len(v['customers'])} for k, v in uit.items()}
+
+
+@api('px.inkoop.catalogus')
+def px_inkoop_catalogus(c: Ctx, b: dict) -> dict:
+    """{q, vendor, alleenAfgenomen}: producten zoeken. Max. 400 regels; leveranciers met aantallen voor het filter."""
+    _eis(c)
+    q = str(b.get('q') or '').strip().lower()
+    cat = catalogus()
+    bron = 'catalogus'
+    if cat is None:   # catalogus wordt nog geladen: zoeken via Pax8 zelf
+        bron = 'zoeken'
+        cat = []
+        if len(q) >= 2:
+            j = P._req('GET', '/products', params={'search': q, 'page': 0, 'size': 100})   # noqa: SLF001
+            cat = [{'id': x.get('id'), 'name': x.get('name') or '', 'vendor': x.get('vendorName') or '', 'sku': x.get('vendorSku') or x.get('sku') or '',
+                    'desc': (x.get('shortDescription') or '')[:240], 'commit': bool(x.get('requiresCommitment'))} for x in (j.get('content') or [])]
+    try:
+        af = _afgenomen()
+    except ApiFout:
+        af = {}
+    woorden = q.split()
+    lev = str(b.get('vendor') or '')
+    rijen = []
+    for x in cat:
+        tekst = f"{x['name']} {x['vendor']} {x['sku']}".lower()
+        if woorden and not all(w in tekst for w in woorden):
+            continue
+        a = af.get(str(x['id']))
+        if b.get('alleenAfgenomen') and not a:
+            continue
+        rijen.append({**x, 'ownQty': a['qty'] if a else 0, 'ownCustomers': a['customers'] if a else 0})
+    leveranciers: dict = {}
+    for x in rijen:
+        leveranciers[x['vendor']] = leveranciers.get(x['vendor'], 0) + 1
+    if lev:
+        rijen = [x for x in rijen if x['vendor'] == lev]
+    rijen.sort(key=lambda x: (-x['ownCustomers'], x['name'].lower()))
+    return {'products': rijen[:400], 'total': len(rijen), 'vendors': sorted(leveranciers.items(), key=lambda v: -v[1])[:60], 'source': bron,
+            'loading': bool(_CAT['busy']), 'error': _CAT['error']}
+
+
+
+
+@api('px.inkoop.product')
+def px_inkoop_product(c: Ctx, b: dict) -> dict:
+    """{productId, companyId (Pax8)}: alles wat nodig is om te bestellen, altijd vers uit Pax8."""
+    _eis(c)
+    pid = str(b['productId'])
+    cid = str(b.get('companyId') or '')
+    uit: dict = {'productId': pid}
+    try:
+        p = P._req('GET', f'/products/{pid}') or {}   # noqa: SLF001
+        uit.update(name=p.get('name') or '', vendor=p.get('vendorName') or '', sku=p.get('vendorSku') or p.get('sku') or '',
+                   desc=p.get('shortDescription') or '', requiresCommitment=bool(p.get('requiresCommitment')))
+    except ApiFout:
+        x = next((y for y in (catalogus() or []) if str(y['id']) == pid), {})
+        uit.update(name=x.get('name') or '', vendor=x.get('vendor') or '', sku=x.get('sku') or '', desc=x.get('desc') or '', requiresCommitment=bool(x.get('commit')))
+    pr = P._req('GET', f'/products/{pid}/pricing', params={'companyId': cid} if cid else None) or {}   # noqa: SLF001
+    prijzen = (pr.get('content') or []) if isinstance(pr, dict) else (pr or [])
+    if prijzen:
+        P._log_velden('inkoop-prijs', prijzen[0])   # noqa: SLF001
+    try:
+        dep = P._req('GET', f'/products/{pid}/dependencies') or {}   # noqa: SLF001
+    except ApiFout:
+        dep = {}
+    verbintenissen = [{'id': x.get('id'), 'term': str(x.get('term') or ''), 'autoRenew': x.get('autoRenew'), 'up': x.get('allowForQuantityIncrease'),
+                       'down': x.get('allowForQuantityDecrease'), 'earlyCancel': x.get('allowForEarlyCancellation'), 'fee': x.get('cancellationFeeApplied')}
+                      for x in (dep.get('commitmentDependencies') or []) if isinstance(dep, dict)]
+    if verbintenissen:
+        P._log_velden('inkoop-verbintenis', (dep.get('commitmentDependencies') or [{}])[0])   # noqa: SLF001
+    afh = [{'name': g.get('name') or '', 'products': [{'id': y.get('id'), 'name': y.get('name') or ''} for y in (g.get('products') or [])]}
+           for g in ((dep.get('productDependencies') or []) if isinstance(dep, dict) else [])]
+    inst = P._koppeling()['settings']   # noqa: SLF001
+    opties = []
+    for i, x in enumerate(prijzen):
+        rates = sorted(x.get('rates') or [], key=lambda r: float(r.get('startQuantityRange') or 0))
+        commit = str(x.get('commitmentTerm') or '')
+        match = next((v for v in verbintenissen if v['term'].strip().lower() == commit.strip().lower()), None)
+        if not match and commit and verbintenissen:   # '1-Year' vs '1 Year' e.d.
+            norm = lambda s: ''.join(ch for ch in s.lower() if ch.isalnum())   # noqa: E731
+            match = next((v for v in verbintenissen if norm(v['term']) == norm(commit)), None)
+        buy = rates[0].get('partnerBuyRate') if rates else None
+        sell = rates[0].get('suggestedRetailPrice') if rates else None
+        if inst.get('verkoop') == 'marge' and buy is not None:
+            sell = round(float(buy) * (1 + float(inst.get('marge') or 0) / 100), 2)
+        opties.append({'key': f'o{i}', 'billingTerm': x.get('billingTerm') or 'Monthly', 'commitmentTerm': commit, 'months': x.get('commitmentTermInMonths'),
+                       'label': _soort({'billingTerm': x.get('billingTerm') or 'Monthly', 'commitmentTerm': {'term': commit, 'termInMonths': x.get('commitmentTermInMonths')}},
+                                       P._termijn({'billingTerm': x.get('billingTerm'), 'commitmentTerm': commit}))['soort'],   # noqa: SLF001
+                       'billingLabel': BILLING_NL.get(x.get('billingTerm') or '', x.get('billingTerm') or ''),
+                       'commitmentTermId': match['id'] if match else None, 'rules': match, 'unit': x.get('unitOfMeasurement') or '', 'type': x.get('type') or '',
+                       'buy': buy, 'sell': sell, 'chargeType': rates[0].get('chargeType') if rates else '',
+                       'tiers': [{'from': r.get('startQuantityRange'), 'to': r.get('endQuantityRange'), 'buy': r.get('partnerBuyRate'), 'sell': r.get('suggestedRetailPrice')} for r in rates]})
+    try:
+        pv = P._req('GET', f'/products/{pid}/provision-details') or {}   # noqa: SLF001
+    except ApiFout:
+        pv = {}
+    velden = [{'key': x.get('key'), 'label': x.get('label') or x.get('key'), 'description': x.get('description') or '', 'type': x.get('valueType') or 'Input',
+               'options': x.get('possibleValues') or []} for x in ((pv.get('content') or []) if isinstance(pv, dict) else []) if x.get('key')]
+    if velden:
+        log.info('Pax8-inkoop: provisioning-velden %s: %s', uit.get('name'), [v['key'] for v in velden])
+    uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=_standaard_velden(c, b, velden))
+    return uit
+
+
+def _standaard_velden(c: Ctx, b: dict, velden: list) -> dict:
+    """Voorinvullen: Microsoft-tenant van de gekoppelde klant, en de MCA-acceptatie (contactpersoon die gekozen is)."""
+    keys = {v['key'] for v in velden}
+    uit: dict = {}
+    at_id = b.get('autotaskCompanyId')
+    tid = ''
+    if at_id not in (None, ''):
+        from .h_autotask import _klanten
+        for t, k in _klanten().items():   # tenantId -> {companyId, name}
+            if isinstance(k, dict) and str(k.get('companyId')) == str(at_id):
+                tid = t
+                break
+    if tid:
+        if 'msTenantId' in keys:
+            uit['msTenantId'] = tid
+        ja = next((o for v in velden if v['key'] == 'msCustExists' for o in v['options'] if o.lower().startswith('yes')), '')
+        if ja:
+            uit['msCustExists'] = ja
+    if 'mca2020EffectiveDate' in keys:
+        uit['mca2020EffectiveDate'] = date.today().isoformat()
+    ct = b.get('contact') or {}
+    for veld, bron in (('mca2020FirstName', 'firstName'), ('mca2020LastName', 'lastName'), ('mca2020Email', 'email')):
+        if veld in keys and ct.get(bron):
+            uit[veld] = str(ct[bron])
+    return uit
+
+
+# ---------------------------------------------------------------- klanten (Pax8-bedrijven)
+def _bedrijven_alle(vers: bool = False) -> list[dict]:
+    item = _C.get('bedr')
+    if item and not vers and time.time() - item[0] < 900:
+        return item[1]
+    r = P._alle('/companies', {'sort': 'name'}, 40)   # noqa: SLF001
+    uit = [{'id': x.get('id'), 'name': x.get('name') or '', 'status': x.get('status') or 'Active', 'externalId': str(x.get('externalId') or ''),
+            'website': x.get('website') or '', 'city': (x.get('address') or {}).get('city') or '', 'approval': bool(x.get('orderApprovalRequired'))} for x in r]
+    _C['bedr'] = (time.time(), uit)
+    return uit
+
+
+@api('px.inkoop.start')
+def px_inkoop_start(c: Ctx, b: dict) -> dict:
+    """Pax8-bedrijven met hun Autotask-koppeling en abonnementstellers; start ook het laden van de catalogus."""
+    _eis(c)
+    catalogus()
+    k = P._koppeling()   # noqa: SLF001
+    omgekeerd = {v: kk for kk, v in k['companies'].items()}
+    bedr = _bedrijven_alle(bool(b.get('fresh')))
+    try:
+        abo = P._alle_abonnementen()   # noqa: SLF001
+    except ApiFout:
+        abo = []
+    per: dict = {}
+    for x in abo:
+        d = per.setdefault(x.get('companyId'), {'subs': 0, 'qty': 0})
+        d['subs'] += 1
+        d['qty'] += x['qty']
+    for x in bedr:
+        at_id = omgekeerd.get(x['id']) or (x['externalId'] if x['externalId'].isdigit() else '')
+        x.update(autotaskId=int(at_id) if str(at_id).isdigit() else None, **per.get(x['id'], {'subs': 0, 'qty': 0}))
+    naam, mail = _ik(c)
+    return {'companies': bedr, 'me': {'name': naam, 'email': mail}, 'catalogLoading': bool(_CAT['busy']), 'catalogCount': len(_CAT['items'] or [])}
+
+
+@api('px.inkoop.bedrijf.voorstel')
+def px_inkoop_bedrijf_voorstel(c: Ctx, b: dict) -> dict:
+    """{autotaskCompanyId}: gegevens uit Autotask om een Pax8-bedrijf aan te maken, plus de contactpersonen om uit te kiezen."""
+    _eis_bedrijf(c)
+    from .h_autotask import _at
+    at = _at()
+    cid = int(b['autotaskCompanyId'])
+    co = at.req('GET', f'Companies/{cid}').get('item') or {}
+    try:
+        cts = at.query('Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}, {'op': 'eq', 'field': 'isActive', 'value': 1}], limiet=200)
+    except (ApiFout, AttributeError, TypeError):
+        cts = []
+    web = str(co.get('webAddress') or '').replace('https://', '').replace('http://', '').strip('/')
+    return {'company': {'name': co.get('companyName') or '', 'street': co.get('address1') or '', 'street2': co.get('address2') or '', 'city': co.get('city') or '',
+                        'postalCode': co.get('postalCode') or '', 'stateOrProvince': co.get('state') or '', 'country': 'NL', 'phone': co.get('phone') or '',
+                        'website': web, 'externalId': str(cid)},
+            'contacts': [{'id': x.get('id'), 'firstName': x.get('firstName') or '', 'lastName': x.get('lastName') or '', 'email': x.get('emailAddress') or '',
+                          'phone': x.get('phone') or x.get('mobilePhone') or '', 'primary': bool(x.get('primaryContact'))} for x in cts]}
+
+
+@api('px.inkoop.bedrijf.stand')
+def px_inkoop_bedrijf_stand(c: Ctx, b: dict) -> dict:
+    """{autotaskCompanyId, name}: staat dit Autotask-bedrijf al in Pax8 (koppeling, externalId of dezelfde naam)? Voor het bedrijfsvenster en Sales."""
+    _zet_auth(c)
+    if not mag_bedrijf(c.staat) or not P._sleutels():   # noqa: SLF001
+        return {'allowed': False}
+    cid = str(int(b['autotaskCompanyId'])) if str(b.get('autotaskCompanyId') or '').lstrip('-').isdigit() else ''
+    k = P._koppeling()   # noqa: SLF001
+    bedr = _bedrijven_alle()
+    pid = k['companies'].get(cid) if cid else None
+    x = next((y for y in bedr if pid and y['id'] == pid), None) or next((y for y in bedr if cid and y['externalId'] == cid), None)
+    if not x and b.get('name'):
+        from .h_rmm import zelfde_naam
+        x = next((y for y in bedr if zelfde_naam(y['name'], str(b['name']))), None)
+        if x:
+            return {'allowed': True, 'linked': None, 'match': x}
+    return {'allowed': True, 'linked': x}
+
+
+@api('px.inkoop.bedrijf.koppel')
+def px_inkoop_bedrijf_koppel(c: Ctx, b: dict) -> dict:
+    """{autotaskCompanyId, pax8Id}: bestaand Pax8-bedrijf aan het Autotask-bedrijf koppelen."""
+    _eis_bedrijf(c)
+    with P._lock:   # noqa: SLF001
+        k = P._koppeling(True)   # noqa: SLF001
+        k['companies'][str(int(b['autotaskCompanyId']))] = str(b['pax8Id'])
+        P._bewaar(k)   # noqa: SLF001
+    return {'ok': True}
+
+
+@api('px.inkoop.bedrijf.nieuw')
+def px_inkoop_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
+    """{autotaskCompanyId?, company: {...}, contact: {firstName, lastName, email, phone}}: Pax8-bedrijf aanmaken (direct actief: de contactpersoon is
+    primair voor Admin, Billing en Technical) en koppelen aan het Autotask-bedrijf."""
+    _eis_bedrijf(c)
+    co = b.get('company') or {}
+    ct = b.get('contact') or {}
+    for veld, l in (('name', 'naam'), ('street', 'adres'), ('city', 'plaats'), ('postalCode', 'postcode'), ('phone', 'telefoon')):
+        if not str(co.get(veld) or '').strip():
+            raise ApiFout(f'Vul de {l} van het bedrijf in (verplicht bij Pax8).')
+    for veld, l in (('firstName', 'voornaam'), ('lastName', 'achternaam'), ('email', 'e-mailadres'), ('phone', 'telefoon')):
+        if not str(ct.get(veld) or '').strip():
+            raise ApiFout(f'Vul de {l} van de contactpersoon in (Pax8 activeert het bedrijf pas met een contactpersoon).')
+    land = str(co.get('country') or 'NL').strip().upper()[:2]
+    body = {'name': str(co['name']).strip(), 'address': {'street': co['street'].strip(), 'street2': str(co.get('street2') or '').strip() or None, 'city': co['city'].strip(),
+                                                          'stateOrProvince': str(co.get('stateOrProvince') or '').strip() or None, 'postalCode': co['postalCode'].strip(), 'country': land},
+            'phone': str(co['phone']).strip(), 'website': str(co.get('website') or '').strip() or 'n.v.t.', 'billOnBehalfOfEnabled': bool(co.get('billOnBehalfOf', False)),
+            'selfServiceAllowed': False, 'orderApprovalRequired': False,
+            'contacts': [{'firstName': ct['firstName'].strip(), 'lastName': ct['lastName'].strip(), 'email': ct['email'].strip(), 'phone': str(ct['phone']).strip(),
+                          'types': [{'type': t, 'primary': True} for t in ('Admin', 'Billing', 'Technical')]}]}
+    if co.get('externalId'):
+        body['externalId'] = str(co['externalId'])
+    try:
+        r = P._req('POST', '/companies', body=body) or {}   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(_fout(e)) from e
+    pid = r.get('id')
+    if pid and b.get('autotaskCompanyId') not in (None, ''):
+        with P._lock:   # noqa: SLF001
+            k = P._koppeling(True)   # noqa: SLF001
+            k['companies'][str(int(b['autotaskCompanyId']))] = str(pid)
+            P._bewaar(k)   # noqa: SLF001
+    _C.pop('bedr', None)
+    P._CACHE.pop('bedrijven', None)   # noqa: SLF001
+    _logregel(c, 'bedrijf', f"Pax8: bedrijf {body['name']} aangemaakt ({r.get('status') or 'status onbekend'}).", {'companyId': pid})
+    return {'id': pid, 'status': r.get('status') or '', 'name': body['name']}
+
+
+# ---------------------------------------------------------------- bestellen
+def _regels(b: dict) -> list[dict]:
+    uit = []
+    for i, x in enumerate(b.get('lines') or [], 1):
+        qty = int(float(x.get('quantity') or 0))
+        if qty < 1:
+            raise ApiFout('Elk product moet een aantal van minimaal 1 hebben.')
+        r = {'productId': str(x['productId']), 'lineItemNumber': i, 'quantity': qty, 'billingTerm': str(x.get('billingTerm') or 'Monthly')}
+        if r['billingTerm'] not in BILLING:
+            raise ApiFout(f"Onbekende factureringstermijn: {r['billingTerm']}.")
+        if x.get('commitmentTermId'):
+            r['commitmentTermId'] = str(x['commitmentTermId'])
+        if x.get('parentSubscriptionId'):
+            r['parentSubscriptionId'] = str(x['parentSubscriptionId'])
+        if x.get('parentLineItemNumber'):
+            r['parentLineItemNumber'] = int(x['parentLineItemNumber'])
+        pd = [{'key': str(k), 'values': v if isinstance(v, list) else [str(v)]} for k, v in (x.get('provisioning') or {}).items() if v not in (None, '', [])]
+        if pd:
+            r['provisioningDetails'] = pd
+        uit.append(r)
+    if not uit:
+        raise ApiFout('Kies minstens één product.')
+    return uit
+
+
+def _order_body(c: Ctx, b: dict) -> dict:
+    if not b.get('companyId'):
+        raise ApiFout('Kies eerst de klant (Pax8-bedrijf).')
+    bedr = next((x for x in _bedrijven_alle() if x['id'] == b['companyId']), None)
+    if bedr and str(bedr.get('status')) != 'Active':
+        raise ApiFout(f"Het Pax8-bedrijf {bedr['name']} is nog niet actief ({bedr.get('status')}): Pax8 vraagt eerst een contactpersoon voor Admin, Billing en Technical.")
+    _, mail = _ik(c)
+    body = {'companyId': str(b['companyId']), 'orderedBy': 'Pax8 Partner', 'lineItems': _regels(b)}
+    if mail:
+        body['orderedByUserEmail'] = mail
+    return body
+
+
+@api('px.inkoop.controleer')
+def px_inkoop_controleer(c: Ctx, b: dict) -> dict:
+    """Proefbestelling (isMock=true): Pax8 controleert alles zonder te bestellen."""
+    _eis(c)
+    body = _order_body(c, b)
+    try:
+        r = P._req('POST', '/orders', params={'isMock': 'true'}, body=body) or {}   # noqa: SLF001
+    except ApiFout as e:
+        return {'ok': False, 'error': _fout(e)}
+    P._log_velden('order-proef', r)   # noqa: SLF001
+    return {'ok': True}
+
+
+@api('px.inkoop.bestel')
+def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
+    """{companyId, companyName, lines, requestId?, confirm}: eerst nog een keer controleren (isMock), dan echt bestellen in Pax8."""
+    _eis(c)
+    if not b.get('confirm'):
+        raise ApiFout('Bevestig de bestelling.')
+    body = _order_body(c, b)
+    try:
+        P._req('POST', '/orders', params={'isMock': 'true'}, body=body)   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+    try:
+        r = P._req('POST', '/orders', body=body) or {}   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(f'Niet besteld: {_fout(e)}') from e
+    P._log_velden('order', r)   # noqa: SLF001
+    oid = r.get('id') or ''
+    namen = {str(x['productId']): str(x.get('name') or '') for x in b.get('lines') or []}
+    wat = ', '.join(f"{x['quantity']}x {namen.get(x['productId']) or x['productId']}" for x in body['lineItems'])
+    klant = str(b.get('companyName') or '')
+    _logregel(c, 'bestelling', f"Pax8: besteld voor {klant}: {wat}.", {'orderId': oid, 'companyId': body['companyId'], 'company': klant,
+                                                                          'lines': [{'product': namen.get(x['productId']) or '', **{k: x[k] for k in ('productId', 'quantity', 'billingTerm')}} for x in body['lineItems']]})
+    for k in ('abo_alle',):
+        P._CACHE.pop(k, None)   # noqa: SLF001
+    P._CACHE.pop(('abo', body['companyId']), None)   # noqa: SLF001
+    _C.pop('subs', None)
+    _C.pop('orders', None)
+    aanvraag = ''
+    if b.get('requestId'):
+        aanvraag = _aanvraag_bijwerken(c, str(b['requestId']), oid, wat)
+    return {'orderId': oid, 'what': wat, 'request': aanvraag}
+
+
+def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str) -> str:
+    from . import h_licenties as L
+    naam, _ = _ik(c)
+    with L._lock:   # noqa: SLF001
+        lijst = L._stand(True)   # noqa: SLF001
+        o = next((x for x in lijst if x.get('id') == rid), None)
+        if not o:
+            return ''
+        o['pax8Order'] = {'id': oid, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'what': wat}
+        if o.get('status') == 'open':
+            o.update(status='opgepakt', pickedBy=naam, pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
+        L._bewaar(lijst)   # noqa: SLF001
+    return rid
+
+
+# ---------------------------------------------------------------- abonnementen
+def _sub(x: dict, namen: dict) -> dict:
+    ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else {}
+    t = P.sub_termijn(x)
+    eind = str((ct or {}).get('endDate') or x.get('endDate') or '')[:10]
+    start = str(x.get('startDate') or x.get('billingStart') or x.get('createdDate') or '')[:10]
+    return {'id': x.get('id'), 'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''), 'productId': x.get('productId'),
+            'product': x.get('productName') or '', 'qty': int(float(x.get('quantity') or 0)), 'status': x.get('status') or '', 'billingTerm': x.get('billingTerm') or '',
+            'term': t, 'termLabel': _soort(x, t)['soort'], 'commitment': str((ct or {}).get('term') or (x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), str) else '') or ''),
+            'commitmentEnd': eind, 'start': start, 'price': x.get('price'), 'cost': x.get('partnerCost'),
+            'monthCost': round(float(x.get('partnerCost') or 0) * int(float(x.get('quantity') or 0)) / (12 if x.get('billingTerm') == 'Annual' else 1), 2) if x.get('partnerCost') is not None else None,
+            'nceWindow': _binnen_7_dagen(x), 'vendorId': str(x.get('vendorSubscriptionId') or '')}
+
+
+def _binnen_7_dagen(x: dict) -> bool:
+    """Microsoft NCE: binnen 7 dagen na bestellen of verlengen mag minderen/opzeggen nog (globaal: laatste wijziging of start)."""
+    for veld in ('startDate', 'updatedDate', 'billingStart'):
+        s = str(x.get(veld) or '')[:10]
+        try:
+            if s and date.today() - date.fromisoformat(s) <= timedelta(days=7):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+@api('px.inkoop.abonnementen')
+def px_inkoop_abonnementen(c: Ctx, b: dict) -> dict:
+    """Alle abonnementen (ook opgezegd als `cancelled`), met bedrijfsnamen. 5 minuten onthouden."""
+    _eis(c)
+    r = _alle_subs(bool(b.get('fresh')))
+    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    subs = [_sub(x, namen) for x in r]
+    if not b.get('cancelled'):
+        subs = [x for x in subs if x['status'] not in ('Cancelled', 'Converted')]
+    if b.get('companyId'):
+        subs = [x for x in subs if x['companyId'] == b['companyId']]
+    return {'subscriptions': subs}
+
+
+def _sub_vers(sid: str) -> dict:
+    try:
+        return P._req('GET', f'/subscriptions/{sid}') or {}   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(_fout(e)) from e
+
+
+@api('px.inkoop.wijzig')
+def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
+    """{id, quantity}: aantal van een abonnement aanpassen (direct; Pax8 kent geen wijziging in de toekomst)."""
+    _eis(c)
+    sid = str(b['id'])
+    nieuw = int(float(b.get('quantity') or 0))
+    if nieuw < 1:
+        raise ApiFout('Minimaal 1. Wil je alles opzeggen, gebruik dan Opzeggen.')
+    oud = _sub_vers(sid)
+    try:
+        r = P._req('PUT', f'/subscriptions/{sid}', body={'quantity': nieuw}) or {}   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(_fout(e)) from e
+    _C.pop('subs', None)
+    P._CACHE.pop('abo_alle', None)   # noqa: SLF001
+    P._CACHE.pop(('abo', oud.get('companyId')), None)   # noqa: SLF001
+    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    klant = namen.get(oud.get('companyId'), '')
+    _logregel(c, 'wijziging', f"Pax8: {oud.get('productName') or 'abonnement'} bij {klant} van {int(float(oud.get('quantity') or 0))} naar {nieuw}.",
+              {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'from': oud.get('quantity'), 'to': nieuw})
+    return {'subscription': _sub({**oud, **r}, namen)}
+
+
+@api('px.inkoop.opzeggen')
+def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
+    """{id, when: 'nu'|'einde'|'JJJJ-MM-DD', confirm}: abonnement opzeggen (DELETE, optioneel met cancelDate)."""
+    _eis(c)
+    if not b.get('confirm'):
+        raise ApiFout('Bevestig het opzeggen.')
+    sid = str(b['id'])
+    oud = _sub_vers(sid)
+    wanneer = str(b.get('when') or 'nu')
+    params = None
+    if wanneer == 'einde':
+        ct = oud.get('commitmentTerm') if isinstance(oud.get('commitmentTerm'), dict) else {}
+        eind = str((ct or {}).get('endDate') or oud.get('endDate') or '')[:10]
+        if not eind:
+            raise ApiFout('Pax8 geeft geen einddatum van de termijn; kies een datum.')
+        wanneer = eind
+    if wanneer != 'nu':
+        try:
+            d = date.fromisoformat(wanneer[:10])
+        except ValueError as e:
+            raise ApiFout('Ongeldige datum.') from e
+        params = {'cancelDate': datetime(d.year, d.month, d.day, tzinfo=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    try:
+        P._req('DELETE', f'/subscriptions/{sid}', params=params)   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(_fout(e)) from e
+    _C.pop('subs', None)
+    P._CACHE.pop('abo_alle', None)   # noqa: SLF001
+    P._CACHE.pop(('abo', oud.get('companyId')), None)   # noqa: SLF001
+    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    klant = namen.get(oud.get('companyId'), '')
+    _logregel(c, 'opzegging', f"Pax8: {oud.get('productName') or 'abonnement'} ({int(float(oud.get('quantity') or 0))}) bij {klant} opgezegd "
+              f"{'per direct' if wanneer == 'nu' else 'per ' + '-'.join(reversed(wanneer[:10].split('-')))}.",
+              {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'date': wanneer})
+    return {'cancelled': True, 'date': wanneer}
+
+
+@api('px.inkoop.historie')
+def px_inkoop_historie(c: Ctx, b: dict) -> dict:
+    _eis(c)
+    try:
+        r = P._req('GET', f"/subscriptions/{b['id']}/history") or {}   # noqa: SLF001
+    except ApiFout as e:
+        raise ApiFout(_fout(e)) from e
+    rij = (r.get('content') or []) if isinstance(r, dict) else (r or [])
+    return {'history': [{'date': str(x.get('updatedDate') or x.get('createdDate') or x.get('startDate') or '')[:10], 'qty': x.get('quantity'), 'status': x.get('status'),
+                         'billingTerm': x.get('billingTerm'), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'product': x.get('productName') or ''} for x in rij]}
+
+
+# ---------------------------------------------------------------- bestellingen en logboek
+@api('px.inkoop.bestellingen')
+def px_inkoop_bestellingen(c: Ctx, b: dict) -> dict:
+    """Bestellingen uit Pax8 (laatste 600) met klant- en productnamen, plus het eigen logboek (wie deed wat in de app)."""
+    _eis(c)
+    item = _C.get('orders')
+    if item and not b.get('fresh') and time.time() - item[0] < 300:
+        r = item[1]
+    else:
+        r = P._alle('/orders', {}, 3)   # noqa: SLF001
+        _C['orders'] = (time.time(), r)
+    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    prod = {str(x['id']): x['name'] for x in (catalogus() or [])}
+    try:
+        eigen = json.loads(GEDEELD.lees_raw(LOG_SLEUTEL, 60) or '[]')
+    except ValueError:
+        eigen = []
+    via_app = {x.get('orderId'): x for x in eigen if x.get('orderId')}
+    orders = []
+    for x in r:
+        regels = [{'product': prod.get(str(y.get('productId')), str(y.get('productId') or '')), 'qty': y.get('quantity'), 'billingTerm': y.get('billingTerm') or ''}
+                  for y in (x.get('lineItems') or [])]
+        app = via_app.get(x.get('id'))
+        if app and app.get('lines'):
+            for reg, a in zip(regels, app['lines']):
+                reg['product'] = a.get('product') or reg['product']
+        orders.append({'id': x.get('id'), 'date': str(x.get('createdDate') or '')[:10], 'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''),
+                       'by': (app or {}).get('by') or x.get('orderedByUserEmail') or x.get('orderedBy') or '', 'lines': regels,
+                       'what': ', '.join(f"{y['qty']}x {y['product']}" for y in regels), 'viaApp': bool(app)})
+    return {'orders': orders, 'log': list(reversed(eigen))[:300]}
+
+
+# ---------------------------------------------------------------- klantenoverzicht (alle licenties per klant, verschil met vorige maand)
+STAND_SLEUTEL = 'pax8-maandstand'
+LOOPTIJD_NL = {'maand': 'maand', '1j': '1 jaar', '2j': '2 jaar', '3j': '3 jaar', 'geen': 'geen'}
+BETALING_NL = {'Monthly': 'maand', 'Annual': 'jaar', '2-Year': '2 jaar', '3-Year': '3 jaar', 'One-Time': 'eenmalig', 'Trial': 'proef', 'Activation': 'activatie'}
+
+
+def _alle_subs(vers: bool = False) -> list[dict]:
+    """Alle Pax8-abonnementen (alle statussen, ruw), 5 minuten onthouden; gedeeld met px.inkoop.abonnementen."""
+    item = _C.get('subs')
+    if item and not vers and time.time() - item[0] < 300:
+        return item[1]
+    r = P._alle('/subscriptions', {}, 80)   # noqa: SLF001
+    _C['subs'] = (time.time(), r)
+    return r
+
+
+def _looptijd(x: dict, term: str) -> str:
+    """Verbintenis van een abonnement: maand, 1j, 2j, 3j of geen (eenmalig/proef)."""
+    ct = x.get('commitmentTerm')
+    tekst = str((ct.get('term') or ct.get('name') or '') if isinstance(ct, dict) else (ct or '')).lower()
+    maanden = (ct.get('termInMonths') if isinstance(ct, dict) else None) or 0
+    try:
+        maanden = int(maanden)
+    except (TypeError, ValueError):
+        maanden = 0
+    if '3' in tekst and 'year' in tekst or maanden == 36:
+        return '3j'
+    if '2' in tekst and 'year' in tekst or maanden == 24:
+        return '2j'
+    if 'year' in tekst or 'annual' in tekst or maanden == 12 or term in ('year', 'yearUpfront'):
+        return '1j'
+    if x.get('billingTerm') in ('One-Time', 'Trial', 'Activation'):
+        return 'geen'
+    return 'maand'
+
+
+def _soort(x: dict, term: str) -> dict:
+    lt = _looptijd(x, term)
+    bt = x.get('billingTerm') or ('Annual' if term == 'yearUpfront' else 'Monthly')
+    betaal = BETALING_NL.get(bt, str(bt).lower())
+    label = BETALING_NL.get(bt, bt) if lt == 'geen' else f"{'jaar' if lt == '1j' else LOOPTIJD_NL[lt]}-{betaal}"
+    return {'looptijd': lt, 'looptijdLabel': LOOPTIJD_NL[lt], 'betaling': bt, 'betalingLabel': 'per ' + betaal if betaal not in ('eenmalig', 'proef', 'activatie') else betaal,
+            'soort': label}
+
+
+def _maand_eerder(m: str) -> str:
+    j, mm = int(m[:4]), int(m[5:7])
+    return f'{j - 1}-12' if mm == 1 else f'{j}-{mm - 1:02d}'
+
+
+def _standen() -> dict:
+    try:
+        return json.loads(GEDEELD.lees_raw(STAND_SLEUTEL, 300) or '{}')
+    except ValueError:
+        return {}
+
+
+def _stand_bewaren(nu: dict) -> None:
+    """Stand van deze maand (laatst gezien = eind van de maand) gedeeld bewaren; hooguit eens per 30 minuten, 15 maanden terug."""
+    m = date.today().strftime('%Y-%m')
+    if time.time() - _C.get('stand_at', 0) < 1800:
+        return
+    _C['stand_at'] = time.time()
+    with _lock:
+        try:
+            d = json.loads(GEDEELD.lees_raw(STAND_SLEUTEL, 0) or '{}')
+        except (ValueError, ApiFout):
+            return   # niet vers te lezen: niets overschrijven
+        d[m] = {'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'c': nu}
+        for k in sorted(d)[:-15]:
+            d.pop(k, None)
+        GEDEELD.schrijf_raw(STAND_SLEUTEL, json.dumps(d, separators=(',', ':')))
+
+
+@api('px.inkoop.klanten')
+def px_inkoop_klanten(c: Ctx, b: dict) -> dict:
+    """Alle Pax8-klanten met alle licenties die ze afnemen, verdeeld naar looptijd en betaalperiode, met het verschil met vorige maand.
+    Vorige maand = de bewaarde stand van vorige maand (GEDEELD 'pax8-maandstand', bijgewerkt bij elk overzicht); is die er nog niet,
+    dan geschat uit de abonnementen zelf (nieuw deze maand = erbij, deze maand opgezegd = eraf; aantalwijzigingen dan niet zichtbaar)."""
+    _eis(c)
+    ruw = _alle_subs(bool(b.get('fresh')))
+    bedr = _bedrijven_alle(bool(b.get('fresh')))
+    namen = {x['id']: x['name'] for x in bedr}
+    k = P._koppeling()   # noqa: SLF001
+    omgekeerd = {v: kk for kk, v in k['companies'].items()}
+    deze = date.today().strftime('%Y-%m')
+    vorige = _maand_eerder(deze)
+    standen = _standen()
+    oud = (standen.get(vorige) or {}).get('c')
+    if oud is None:   # oudere maand als er geen stand van vorige maand is
+        eerder = [m for m in sorted(standen) if m < deze]
+        oud = (standen.get(eerder[-1]) or {}).get('c') if eerder else None
+        basis = eerder[-1] if eerder else ''
+    else:
+        basis = vorige
+    geschat = oud is None
+    regels: list[dict] = []
+    nu: dict = {}
+    schat: dict = {}
+    for x in ruw:
+        st = x.get('status') or ''
+        term = P.sub_termijn(x)
+        s = _soort(x, term)
+        sleutel = f"{x.get('productId')}|{s['looptijd']}|{s['betaling']}"
+        qty = int(float(x.get('quantity') or 0))
+        cid = x.get('companyId')
+        start = str(x.get('startDate') or x.get('createdDate') or '')[:7]
+        eind = str(x.get('endDate') or x.get('cancelledDate') or '')[:7]
+        actief = st not in ('Cancelled', 'Converted', 'Inactive', 'Deleted')
+        if geschat:   # schatting stand vorige maand
+            was = (st in ('Cancelled', 'Converted') and eind == deze) or (actief and start and start < deze)
+            if was:
+                schat.setdefault(cid, {})[sleutel] = schat.get(cid, {}).get(sleutel, 0) + qty
+        if not actief:
+            continue
+        nu.setdefault(cid, {})[sleutel] = nu.get(cid, {}).get(sleutel, 0) + qty
+        kost = x.get('partnerCost')
+        prijs = x.get('price')
+        per = 12 if x.get('billingTerm') == 'Annual' else 36 if x.get('billingTerm') == '3-Year' else 24 if x.get('billingTerm') == '2-Year' else 1
+        ct = x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), dict) else {}
+        regels.append({'id': x.get('id'), 'companyId': cid, 'company': namen.get(cid, ''), 'productId': x.get('productId'), 'product': x.get('productName') or '',
+                       'qty': qty, 'status': st, 'key': sleutel, **s, 'term': term, 'start': str(x.get('startDate') or '')[:10],
+                       'commitmentEnd': str((ct or {}).get('endDate') or x.get('commitmentEndDate') or '')[:10],
+                       'cancelDate': str(x.get('cancelledDate') or x.get('endDate') or '')[:10] if st == 'PendingCancel' else '',
+                       'cost': kost, 'price': prijs,
+                       'monthCost': round(float(kost) * qty / per, 2) if kost not in (None, '') else None,
+                       'monthPrice': round(float(prijs) * qty / per, 2) if prijs not in (None, '') else None})
+    if geschat:
+        oud = schat
+    if not b.get('noSave'):
+        try:
+            _stand_bewaren(nu)
+        except ApiFout as e:
+            log.info('Pax8-maandstand niet bewaard: %s', e)
+    # verschil per regel (product + looptijd + betaling) en per klant
+    for r in regels:
+        voor = (oud.get(r['companyId']) or {}).get(r['key'], 0)
+        r['prev'] = voor
+    klanten = []
+    alle_cids = set(nu) | {cid for cid in oud if any(oud[cid].values())}
+    weg_regels = []
+    for cid in alle_cids:
+        nu_c, oud_c = nu.get(cid) or {}, oud.get(cid) or {}
+        for sl, q in oud_c.items():   # helemaal weg sinds vorige maand
+            if q and sl not in nu_c:
+                pid, lt, bt = sl.split('|')
+                naam = next((y.get('productName') for y in ruw if str(y.get('productId')) == pid and y.get('productName')), '') or pid
+                weg_regels.append({'id': f'weg-{cid}-{sl}', 'companyId': cid, 'company': namen.get(cid, ''), 'productId': pid, 'product': naam, 'qty': 0, 'prev': q,
+                                   'status': 'Weg', 'key': sl, 'looptijd': lt, 'looptijdLabel': LOOPTIJD_NL.get(lt, lt), 'betaling': bt,
+                                   'betalingLabel': 'per ' + BETALING_NL.get(bt, bt), 'soort': f"{'jaar' if lt == '1j' else LOOPTIJD_NL.get(lt, lt)}-{BETALING_NL.get(bt, bt)}",
+                                   'gone': True, 'monthCost': 0, 'monthPrice': 0})
+        mijn = [r for r in regels if r['companyId'] == cid]
+        tot, voor = sum(nu_c.values()), sum(oud_c.values())
+        at_id = omgekeerd.get(cid) or next((x['externalId'] for x in bedr if x['id'] == cid and x['externalId'].isdigit()), '')
+        status = next((x['status'] for x in bedr if x['id'] == cid), '')
+        per_soort: dict = {}
+        for r in mijn:
+            per_soort[r['soort']] = per_soort.get(r['soort'], 0) + r['qty']
+        klanten.append({'id': cid, 'name': namen.get(cid, '') or '(onbekend bedrijf)', 'status': status, 'autotaskId': int(at_id) if str(at_id).isdigit() else None,
+                        'qty': tot, 'prev': voor, 'diff': tot - voor, 'products': len({r['productId'] for r in mijn}), 'subs': len(mijn),
+                        'monthCost': round(sum(r['monthCost'] or 0 for r in mijn), 2), 'monthPrice': round(sum(r['monthPrice'] or 0 for r in mijn), 2),
+                        'perSoort': per_soort, 'changed': sum(1 for sl in set(nu_c) | set(oud_c) if nu_c.get(sl, 0) != oud_c.get(sl, 0)),
+                        'pendingCancel': sum(1 for r in mijn if r['status'] == 'PendingCancel')})
+    klanten.sort(key=lambda x: x['name'].lower())
+    return {'customers': klanten, 'lines': regels + weg_regels, 'month': deze, 'base': basis, 'estimated': geschat,
+            'baseAt': (standen.get(basis) or {}).get('at', '') if basis else ''}

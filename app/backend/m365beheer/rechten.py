@@ -116,6 +116,20 @@ def is_besteller(staat) -> bool:
     return is_justdata(staat) and _mail_hash(staat) in BESTELLERS
 
 
+# Pax8-inkoop (v2.122): bestellen, wijzigen en opzeggen in Pax8 vanuit de app. Vier vaste personen (geen namen in de code).
+PAX8_INKOOP = {
+    '62b36bcb8a45b1bbb8bcadef2283a06babcbfd2d59a13b83648aa503bbdef002',
+    'c36616a4d9ecec6997ff24c28829bfa31fc5518ceec0960e8904f75ac4a2fdba',
+    'b9ffabb8f0405dc58fb97ac8528e221baa343b85c169fcd9572ac620609c7be6',
+    'ae1f674dd99920105154e4c37a53c88cc35f639ab53d7f0c263396afab0e49a7',
+}
+PAX8_INKOOP_MELDING = 'Bestellen in Pax8 is alleen voor de mensen die de inkoop doen.'
+
+
+def is_pax8_inkoop(staat) -> bool:
+    return is_justdata(staat) and _mail_hash(staat) in PAX8_INKOOP
+
+
 def eis_autotask(c: Ctx) -> None:
     """Tabblad Autotask (instellingen, medewerkers, sleutels): de vier van DIRECTIE. Andere koppelingen blijven van de app-beheerder."""
     if not is_directie(c.staat):
@@ -132,4 +146,4 @@ def app_rol(c: Ctx, b: dict) -> dict:
     adm = is_administratie(c.staat)
     return {'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
             'administratie': adm, 'alleenAdministratie': bool(adm and not is_directie(c.staat)),
-            'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat)}
+            'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat), 'pax8Inkoop': is_pax8_inkoop(c.staat)}
