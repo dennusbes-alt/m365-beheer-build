@@ -1,7 +1,7 @@
 // Bestelproces (v2.116.20): één onderdeel in Voorraad van aanvraag tot uitgeleverd. Bestellijst, pakbonnen/facturen, verzendmails en
 // track & trace horen bij dezelfde bestelling; elke bestelling hoort bij een ticket, een project(taak), een offerte of de voorraad.
 import { useEffect, useRef, useState } from 'react';
-import { ClipboardList, FileText, FolderKanban, Link2, Mail, Package, PackageCheck, Search, ShoppingCart, Ticket, Trash2, Truck, Undo2, Warehouse } from 'lucide-react';
+import { ClipboardList, FileText, FolderKanban, Link2, Mail, Package, PackageCheck, RefreshCw, Search, ShoppingCart, Ticket, Trash2, Truck, Undo2, Upload, Warehouse } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip } from './ui.jsx';
@@ -51,6 +51,7 @@ export function Bestelproces({ d, laad, acties }) {
   const [alleRecent, setAlleRecent] = useState(false);
   const [teControleren, setTeControleren] = useState(0);
   const postvak = useRef(null);
+  const inbox = useRef(null);
   const docs = d.docs || {};
   const maandTerug = new Date(Date.now() - 30 * 86400000).toISOString();
   const alle = d.orders.filter((o) => o.status !== 'binnen' || (o.receivedAt || '') >= maandTerug.slice(0, 16));
@@ -127,7 +128,11 @@ export function Bestelproces({ d, laad, acties }) {
     <div className="mg-kaart bp vr-bestel">
       <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
         <b className="bp-titel"><ShoppingCart size={17} /> Bestelproces</b>
-        <span className="hint" style={{ margin: 0 }}>Van aanvraag tot uitgeleverd: pakbonnen, facturen, verzendmails en track &amp; trace komen vanzelf bij de bestelling, die hoort bij een ticket, project(taak), offerte of de voorraad.</span>
+        <span className="hint" style={{ margin: 0, flex: '1 1 320px' }}>Van aanvraag tot uitgeleverd: pakbonnen, facturen, verzendmails en track &amp; trace komen vanzelf bij de bestelling, die hoort bij een ticket, project(taak), offerte of de voorraad.</span>
+        <div className="btns" style={{ margin: 0 }}>
+          <Btn s icon={RefreshCw} onClick={() => inbox.current?.nalopen()} title="Nieuwe pakbonnen, facturen en verzendmails nu uit het postvak halen">Postvak nalopen</Btn>
+          <Btn s icon={Upload} onClick={() => inbox.current?.inlezen()} title="PDF of foto van een pakbon of factuur inlezen">Pakbon/factuur inlezen</Btn>
+        </div>
       </div>
       <div className="bp-fasen">{FASEN.map(([k, l, s]) => (
         <button type="button" key={k} className={`bp-fase bp-${k} ${filter === k ? 'on' : ''} ${tel[k] ? '' : 'leeg'}`} onClick={() => setFilter(filter === k ? '' : k)}>
@@ -160,7 +165,7 @@ export function Bestelproces({ d, laad, acties }) {
       </>}
 
       <div ref={postvak} className="bp-postvak">
-        <PakbonKaart ingebed onChange={() => laad(true)} onTel={setTeControleren} />
+        <PakbonKaart ref={inbox} ingebed onChange={() => laad(true)} onTel={setTeControleren} />
       </div>
     </div>);
 }

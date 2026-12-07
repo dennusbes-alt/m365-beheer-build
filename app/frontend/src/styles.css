@@ -3699,3 +3699,19 @@ tr.sa-standrij > td { padding-top: 0 }
 .bp-postvak { margin-top: 22px; padding-top: 14px; border-top: 2px solid var(--line, #e3e8ee); scroll-margin-top: 80px }
 .bp-inbox-kop { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 6px }
 .bp-inbox-kop .linkknop { margin-left: auto }
+
+/* v2.121.10: Voorraad: bestellijst en voorraad als tabbladen; op een breed scherm (widescreen, tweede scherm) naast elkaar */
+.vr-tabs { display: flex; gap: 8px; margin: 4px 0 14px; position: sticky; top: 38px; z-index: 6; padding: 6px 0; background: var(--bg, #f3f6f9) }
+.vr-tabs button { flex: 1 1 0; display: flex; align-items: center; gap: 8px; padding: 11px 16px; border: 1px solid var(--bd, #dbe3ea); border-radius: 12px; background: #fff; font: inherit; font-weight: 800; font-size: 15px; color: var(--navy); cursor: pointer; text-align: left }
+.vr-tabs button span { font-weight: 600; font-size: 12.5px; color: var(--mu, #6b7785); margin-left: auto }
+.vr-tabs button.on { background: var(--navy, #003f6b); border-color: var(--navy, #003f6b); color: #fff }
+.vr-tabs button.on span { color: rgba(255, 255, 255, .8) }
+.vr-twee.vr-tab-bestel .vr-kol-voorraad, .vr-twee.vr-tab-voorraad .vr-kol-bestel { display: none }
+.vr-kol-voorraad .vr-producten { overflow-x: auto }
+@media (min-width: 1900px) {
+  .klanten.breed.vr-pagina { max-width: 2700px }
+  .vr-tabs { display: none }
+  .vr-twee { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start }
+  .vr-twee.vr-tab-bestel .vr-kol-voorraad, .vr-twee.vr-tab-voorraad .vr-kol-bestel { display: block }
+  .vr-twee .mg-kaart { margin-top: 0 }
+}

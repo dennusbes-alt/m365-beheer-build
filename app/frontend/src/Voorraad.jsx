@@ -24,6 +24,7 @@ export default function Voorraad() {
   const [merk, setMerk] = useState('');
   const [sel, setSel] = useState([]);
   const [psel, setPsel] = useState([]);   // gekozen producten (bulk)
+  const [tab, setTab] = useState('bestel');   // v2.121.10: bestellijst of voorraad (op een breed scherm naast elkaar)
   const laad = (fresh) => lees('vr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
@@ -109,7 +110,7 @@ export default function Voorraad() {
   };
 
   return (
-    <div className="mg klanten breed">
+    <div className="mg klanten breed vr-pagina">
       <Hero icon={Package} titel="Voorraad" sub="Producten en aantallen in Autotask (Inventory), inkoop via inkooporders en wat er besteld moet worden"
         acties={<>
             {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
@@ -119,17 +120,23 @@ export default function Voorraad() {
             <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
             {d.canReset && <Btn icon={Eraser} onClick={opschonen} title="Eenmalig: de huidige voorraadregels in Autotask weghalen">Autotask-voorraad opschonen</Btn>}
             <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg${t.delivered ? ` · ${t.delivered} bezorgd: meld Binnen` : ''} · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => document.querySelector('.vr-bestel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
-        <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); document.querySelector('.vr-producten')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
+        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg${t.delivered ? ` · ${t.delivered} bezorgd: meld Binnen` : ''} · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => setTab('bestel')} />
+        <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); setTab('voorraad'); }} />
         <Kpi icon={Boxes} n={t.units || 0} l="Stuks op voorraad" s="alle producten samen" k="b" />
         <Kpi icon={Euro} n={eur(t.value)} l="Waarde (inkoop)" s="excl. btw" k="g" />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
 
-      <Bestelproces d={d} laad={laad} acties={{ besteld, ontvangen, weg: bestellingWeg }} />
+      <div className="vr-tabs" role="tablist">
+        <button type="button" role="tab" className={tab === 'bestel' ? 'on' : ''} onClick={() => setTab('bestel')}><ShoppingCart size={16} /> Bestellijst <span>{(d.orders || []).filter((o) => o.status !== 'binnen').length} open</span></button>
+        <button type="button" role="tab" className={tab === 'voorraad' ? 'on' : ''} onClick={() => setTab('voorraad')}><Package size={16} /> Voorraad <span>{d.products.length} producten · {d.products.filter((p) => p.stock > 0).length} op voorraad</span></button>
+      </div>
+      <div className={`vr-twee vr-tab-${tab}`}>
+      <div className="vr-kol-bestel"><Bestelproces d={d} laad={laad} acties={{ besteld, ontvangen, weg: bestellingWeg }} /></div>
 
-      <div className="mg-kaart vr-producten">
+      <div className="vr-kol-voorraad"><div className="mg-kaart vr-producten">
+        <div className="bp-kop" style={{ marginTop: 0 }}><Package size={16} /> Voorraad <span>{d.products.length} producten</span></div>
         <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
           <div className="rk-pills" style={{ margin: 0 }}>{[['alle', `Alle (${d.products.length})`], ['op', `Op voorraad (${d.products.filter((p) => p.stock > 0).length})`], ['leeg', `Niet op voorraad (${d.products.filter((p) => p.stock <= 0).length})`]].map(([k, l]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{l}</button>)}</div>
           <div className="btns" style={{ alignItems: 'center' }}>
@@ -175,6 +182,7 @@ export default function Voorraad() {
             </tr>))}</tbody>
         </table>
         {!lijst.length && <div className="hint" style={{ padding: 10 }}>{d.products.length ? 'Geen producten in deze selectie.' : 'Nog geen producten. Voeg ze toe met Nieuw product.'}</div>}
+      </div></div>
       </div>
 
     </div>);

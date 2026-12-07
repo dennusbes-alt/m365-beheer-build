@@ -1,6 +1,6 @@
 // Pakbonnen, facturen en verzendberichten (Voorraad): automatisch ingelezen uit het pakbonnenpostvak of zelf geüpload.
 // Wat niet zeker is, staat onder 'Te controleren': nalopen, corrigeren en verwerken (alles komt als 'besteld' op de bestellijst).
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Inbox, PackageCheck, Plus, RefreshCw, Scissors, Truck, Undo2, Upload, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -100,10 +100,13 @@ export async function meldLevering(orders, titel) {
 }
 
 /** Kaart bovenaan Voorraad: te controleren documenten, recent ingelezen, uploaden en postvak nu nalopen. */
-export function PakbonKaart({ onChange, ingebed, onTel }) {
+export const PakbonKaart = forwardRef(function PakbonKaart({ onChange, ingebed, onTel }, ref) {
   const [d, setD] = useState(null);
   const [alles, setAlles] = useState(false);
   const bestand = useRef(null);
+  const nuRef = useRef(null);
+  // v2.121.10: knoppen bovenaan de bestellijst gebruiken dezelfde acties (postvak nalopen, pakbon/factuur inlezen)
+  useImperativeHandle(ref, () => ({ nalopen: () => nuRef.current?.(), inlezen: () => bestand.current?.click() }), []);
   const laad = (fresh) => api('vr.pb.lijst', { fresh: !!fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, docs: [] }));
   useEffect(() => { laad(false); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
   const aantalControle = (d?.docs || []).filter((x) => x.status === 'controle').length;
@@ -146,6 +149,7 @@ export function PakbonKaart({ onChange, ingebed, onTel }) {
     const x = await act('vr.pb.nu', {}, { msg: 'Pakbonnenpostvak nalopen...' });
     if (x) { toast(x.count ? `${x.count} nieuw bericht(en) ingelezen.` : 'Geen nieuwe berichten.', 'g'); klaar(); }
   };
+  nuRef.current = nu;
   const ongedaan = async (x) => {
     if (!await ask(`Verwerking van ${SOORT[x.kind] || 'dit document'} ${x.number || ''} ongedaan maken?\n\nNieuwe bestellingen gaan van de bestellijst, gekoppelde bestellingen worden weer zoals ze waren. Een inkooporder in Autotask blijft staan.`, 'Ongedaan maken')) return;
     if (await act('vr.pb.ongedaan', { id: x.id }, { msg: 'Terugdraaien...' })) klaar();
@@ -219,7 +223,7 @@ export function PakbonKaart({ onChange, ingebed, onTel }) {
         {alles && rest.slice(0, 25).map((x) => regel(x, false))}
       </div>}
     </div>);
-}
+});
 
 export function ControleVenster({ id, kan, close }) {
   const [d, setD] = useState(null);
