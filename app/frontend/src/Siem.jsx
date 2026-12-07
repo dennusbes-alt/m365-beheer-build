@@ -139,7 +139,7 @@ function Meldingen({ kop, soc, naarSoc, start }) {
       {(d.errors || []).map((f) => <Msg key={f} kind="warn">{f}</Msg>)}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {soc?.open > 0 && <div className="siem-soc-balk" role="button" onClick={naarSoc}><Headset size={18} /><b>{soc.open} open SOC-melding{soc.open === 1 ? '' : 'en'}</b><span>De SOC van Kaseya heeft iets onderzocht en verwacht mogelijk actie van ons. Bekijk ze eerst.</span><ChevronRight size={16} /></div>}
-      <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
+      <div className="headrow rk-filterbalk">
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={stand} onChange={(e) => setStand(e.target.value)} style={{ width: 'auto' }}>
             <option value="open">Open</option><option value="suppressed">Onderdrukt</option><option value="handled">Afgehandeld</option><option value="alle">Alles</option></select>

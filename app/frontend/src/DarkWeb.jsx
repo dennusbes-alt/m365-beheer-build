@@ -77,7 +77,7 @@ export default function DarkWeb() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {!d.error && !alle.length && <Msg kind="info">Geen lekken gevonden in deze periode. {st?.admin ? 'Is de Autotask-koppeling in Dark Web ID al ingesteld? Zie Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt de koppeling in onder Instellingen > Dark Web ID en BullPhish ID.'}
         {d.canImport && <> Historie van voor de koppeling? <button type="button" className="linkknop" onClick={inlezen}>Lees de Compromise List-exports in</button>.</>}</Msg>}
-      <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
+      <div className="headrow rk-filterbalk">
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={stand} onChange={(e) => setStand(e.target.value)} style={{ width: 'auto' }}>
             <option value="open">Open</option><option value="nietgemaild">Open, nog niet geinformeerd</option><option value="klaar">Afgerond</option><option value="alle">Alles</option></select>

@@ -3971,3 +3971,146 @@ tr.sa-standrij > td { padding-top: 0 }
 .cd-kop { display: flex; gap: 6px; align-items: center; color: var(--navy) }
 .cd-kop svg { color: var(--hd) }
 @media (max-width: 1000px) { .cd-werk { grid-template-columns: 1fr 1fr } }
+
+/* v2.122.2 navigatie- en filterknoppen als de balk van Kaseya SIEM (SubNav): navy balk, actieve knop wit.
+   Geldt voor alle knoppenrijen die wit waren (rk-pills, filters, bh-filters, mon-filters, vr-tabs). */
+.rk-pills, .filters, .bh-filters, .mon-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; width: fit-content; max-width: 100%;
+  padding: 4px; border-radius: 12px; background: linear-gradient(135deg, #0b5a8c 0%, var(--navy) 100%); box-shadow: 0 6px 18px -12px rgba(0, 63, 107, .55) }
+.rk-pills button, .filters button, .bh-filters button, .mon-filters button { display: inline-flex; align-items: center; gap: 6px; border: 0 !important; background: transparent;
+  color: rgba(255, 255, 255, .84); font: 700 13px/1.1 Lato, sans-serif; padding: 8px 13px; border-radius: 9px; cursor: pointer; box-shadow: none; transition: background .15s, color .15s }
+.rk-pills button:hover, .filters button:hover, .bh-filters button:hover, .mon-filters button:hover { background: rgba(255, 255, 255, .12); color: #fff }
+.rk-pills button.on, .filters button.on, .bh-filters button.on, .mon-filters button.aan { background: #fff; color: var(--navy); box-shadow: 0 2px 8px rgba(0, 0, 0, .18) }
+.rk-pills button svg, .filters button svg, .bh-filters button svg { color: inherit; opacity: .85 }
+.rk-pills button.on svg, .filters button.on svg, .bh-filters button.on svg { color: var(--hd); opacity: 1 }
+.rk-pills button span, .filters button span, .bh-filters button em { background: rgba(255, 255, 255, .16); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 11.5px; font-weight: 700; font-style: normal }
+.rk-pills button.on span, .filters button.on span, .bh-filters button.on em { background: var(--acl); color: var(--navy) }
+.bh-filters button.let:not(.on) em { background: #f59e0b; color: #fff }
+.mon-filters button:disabled { opacity: .4 }
+.rk-pills button.k-o svg { background: none !important }
+.px8 .px-pills { margin: 0 0 14px }
+/* Grote tabbladen van Voorraad: zelfde balk, knoppen blijven even breed */
+.vr-tabs { gap: 3px; padding: 4px; border-radius: 12px; background: linear-gradient(135deg, #0b5a8c 0%, var(--navy) 100%); box-shadow: 0 6px 18px -12px rgba(0, 63, 107, .55) }
+.vr-tabs button { border: 0; background: transparent; color: rgba(255, 255, 255, .84); border-radius: 9px; padding: 9px 14px }
+.vr-tabs button:hover { background: rgba(255, 255, 255, .12); color: #fff }
+.vr-tabs button span { color: rgba(255, 255, 255, .7) }
+.vr-tabs button.on { background: #fff; color: var(--navy); box-shadow: 0 2px 8px rgba(0, 0, 0, .18) }
+.vr-tabs button.on span { color: var(--mu) }
+
+/* v2.122.2 Verkoopkansen in de stijl van Contractdocumenten */
+.sa-kansen .rk-kpis.licht { margin-top: 0 }
+.sa-snel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px }
+.sa-snel-l { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--mu); margin-right: 2px }
+.sa-snel button { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #cfe3f0; background: linear-gradient(180deg, #fff, #f3f9fc); color: var(--navy);
+  font: 700 13px/1 Lato, sans-serif; padding: 9px 13px; border-radius: 10px; cursor: pointer; transition: border-color .15s, box-shadow .15s }
+.sa-snel button svg { color: var(--hd) }
+.sa-snel button:hover { border-color: var(--cy); box-shadow: 0 4px 14px -8px rgba(0, 63, 107, .45) }
+.sa-filter { margin: 0 0 12px }
+.sa-kaart.s-open { border-left-color: var(--hd) }
+.sa-kaart.s-sales { border-left-color: var(--or) }
+.sa-kaart.s-klant { border-left-color: var(--cy) }
+.sa-kaart.s-final { border-left-color: #7d3c98 }
+.sa-kaart.s-project { border-left-color: var(--gr) }
+.sa-kaart.gekozen { background: #f2f9fd; border-color: var(--cy) }
+.sa-kaart .cd-rij > input[type=checkbox] { width: 17px; height: 17px; flex: none }
+.sa-chips { display: flex; gap: 5px }
+.sa-bedrag { display: flex; flex-direction: column; align-items: flex-end; min-width: 120px; line-height: 1.25 }
+.sa-bedrag b { color: var(--navy); font-size: 16px; font-weight: 900 }
+.sa-bedrag small { color: var(--mu); font-size: 11.5px }
+.sa-kans { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 70px; position: relative }
+.sa-kans::before { content: ''; width: 100%; height: 7px; border-radius: 4px; background: #e3e9ee }
+.sa-kans i { position: absolute; top: 0; left: 0; height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--hd), var(--cy)) }
+.sa-kans small { font-size: 11px; font-weight: 800; color: var(--navy) }
+.sa-kaart .cd-stand { min-width: 150px }
+.sa-acties { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end }
+.sa-pijl { color: var(--mu2); cursor: pointer }
+.sa-omschr { padding: 0 14px 10px 66px; margin-top: -6px; color: var(--mu); font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.sa-proces { padding: 8px 14px 10px 62px; border-top: 1px dashed #e3ebf1; background: #fafcfd; cursor: pointer }
+@media (max-width: 1100px) { .sa-omschr, .sa-proces { padding-left: 14px } .sa-kans { display: none } }
+
+/* v2.122.2 Pax8 klantenoverzicht en abonnementen als kaarten */
+.px-klbalk .rk-pills { flex: 0 1 auto }
+.px-sort { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--hd) }
+.px-sort select { width: auto; font-weight: 700; color: var(--navy) }
+.px-klkaart.s-plus { border-left-color: var(--gr) }
+.px-klkaart.s-min { border-left-color: var(--rd) }
+.px-klkaart.s-gelijk { border-left-color: var(--hd) }
+.px-klkaart.s-leeg { border-left-color: var(--bd2) }
+.px-klmix { display: flex; flex: 0 1 300px; justify-content: flex-end }
+.px-klqty, .px-kldelta { display: flex; flex-direction: column; align-items: center; min-width: 64px; line-height: 1.2 }
+.px-klqty b { font-size: 20px; font-weight: 900; color: var(--navy) }
+.px-klqty small, .px-kldelta small { font-size: 11px; color: var(--mu) }
+.px-klgeld { display: flex; flex-direction: column; align-items: flex-end; min-width: 150px; line-height: 1.25 }
+.px-klgeld b { font-size: 15.5px; font-weight: 900; color: var(--navy) }
+.px-klgeld small { font-size: 11.5px; color: var(--mu) }
+.px-klgeld em { font-style: normal; font-weight: 800; color: var(--gr) } .px-klgeld em.neg { color: var(--rd) }
+.px-klbar { display: block; width: 100%; height: 5px; border-radius: 3px; background: #e8eef3; margin-top: 4px; overflow: hidden }
+.px-klbar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--hd), var(--cy)) }
+.px-abobalk { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 4px }
+.px-abobalk .rk-pills { margin: 0 }
+.px-abokaart { border-left-color: var(--hd) }
+.px-abokop { display: flex; gap: 12px; align-items: center; padding: 12px 14px; background: linear-gradient(90deg, #f3f9fc, #fff); border-bottom: 1px solid #e6eef4; flex-wrap: wrap }
+.px-aborijen { display: flex; flex-direction: column }
+.px-abo { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-top: 1px solid #eef3f6; background: #fff; padding: 9px 14px 9px 64px; font: inherit; cursor: pointer; transition: background .12s }
+.px-abo:first-child { border-top: 0 }
+.px-abo:hover { background: #f3f9fd }
+.px-abo.st-PendingCancel { background: #fffaf2 } .px-abo.st-Cancelled { opacity: .6 }
+.px-abo-prod { flex: 1; min-width: 200px; display: flex; flex-direction: column; line-height: 1.3 }
+.px-abo-prod b { color: var(--navy); font-size: 13.5px }
+.px-abo-prod small { color: var(--mu); font-size: 11.5px }
+.px-abo-chips { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; justify-content: flex-end }
+.px-abo-qty { display: flex; flex-direction: column; align-items: center; min-width: 50px; line-height: 1.1 }
+.px-abo-qty b { font-size: 17px; font-weight: 900; color: var(--navy) } .px-abo-qty small { font-size: 10.5px; color: var(--mu) }
+.px-abo-eur { min-width: 90px; text-align: right; font-weight: 800; color: var(--navy) } .px-abo-eur small { font-weight: 600; color: var(--mu); margin-left: 3px }
+.px-abo-pijl { color: var(--mu2) }
+@media (max-width: 900px) { .px-abo { padding-left: 14px } }
+
+/* v2.122.2 Back-upoverzicht als kaarten */
+.bk-alles { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; color: var(--navy); font-size: 13px; cursor: pointer }
+.bk-kaart.b-ok { border-left-color: var(--gr) }
+.bk-kaart.b-warn { border-left-color: var(--or) }
+.bk-kaart.b-err { border-left-color: var(--rd) }
+.bk-kaart.gekozen { background: #f2f9fd; border-color: var(--cy) }
+.bk-kaart .cd-rij > input[type=checkbox] { width: 17px; height: 17px; flex: none }
+.bk-status { min-width: 110px }
+.bk-verdeling { display: flex; flex-direction: column; gap: 4px; width: 230px }
+.bk-balk { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #e8eef3 }
+.bk-balk i { display: block; height: 100% }
+.bk-balk .v-ok, .bk-verdeling em.v-ok { background: var(--gr) } .bk-balk .v-warn, .bk-verdeling em.v-warn { background: var(--or) }
+.bk-balk .v-err, .bk-verdeling em.v-err { background: var(--rd) } .bk-balk .v-mu, .bk-verdeling em.v-mu { background: #9fb1bf }
+.bk-verdeling small { display: flex; gap: 5px; flex-wrap: wrap }
+.bk-verdeling em { font-style: normal; font-size: 11px; font-weight: 800; color: #fff; border-radius: 999px; padding: 1px 7px }
+.bk-controle { display: flex; flex-direction: column; min-width: 180px; line-height: 1.3 }
+.bk-controle small { font-size: 11.5px; color: var(--mu) }
+.bk-uitkomst { font-size: 12.5px; font-weight: 800 } .bk-uitkomst.k-g { color: var(--gr) } .bk-uitkomst.k-o { color: var(--or) } .bk-uitkomst.k-r { color: var(--rd) } .bk-uitkomst.k-mu, .bk-uitkomst.k-b { color: var(--hd) }
+.bk-acties { display: flex; gap: 5px; align-items: center; min-width: 150px; justify-content: flex-end }
+.bk-gedaan { display: inline-flex; gap: 5px; align-items: center; font-size: 12.5px; font-weight: 800; color: var(--gr); background: var(--grl); border-radius: 999px; padding: 5px 11px }
+@media (max-width: 1200px) { .bk-verdeling { width: 150px } .bk-controle { display: none } }
+
+/* v2.122.2 filterbalk (EDR, SIEM, Dark Web): één paneel, keuzelijsten als pillen; een gekozen filter wordt navy */
+.rk-filterbalk { margin: 4px 0 10px; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border-radius: 14px; background: linear-gradient(180deg, #f2f8fc, #e8f2f8); border: 1px solid #d3e4ef }
+.rk-filterbalk .btns { margin: 0; gap: 6px }
+.rk-filterbalk select { border-radius: 999px; border: 1px solid #c9dceb; background-color: #fff; color: var(--navy); font-weight: 700; font-size: 12.5px; padding: 6px 30px 6px 12px; height: auto; min-height: 0 }
+.rk-filterbalk select:hover { border-color: var(--cy) }
+.rk-filterbalk select:has(option:checked:not([value=""])) { background-color: var(--navy); border-color: var(--navy); color: #fff }
+.rk-filterbalk select:has(option:checked:not([value=""])) option { color: var(--tx); background: #fff }
+.rk-filterbalk select[aria-label="Sorteren"] { background-color: #fff !important; color: var(--navy) !important; border-color: #c9dceb !important }
+.rk-filterbalk .search, .rk-filterbalk input[type=search], .rk-filterbalk input[type=text] { background: #fff }
+/* meldingrijen: wit met gekleurde streep in plaats van een volledig gekleurde kaart */
+.edr-rij, .edr-rij.edr-low, .edr-rij.edr-medium, .edr-rij.edr-high { background: #fff; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 40, 70, .05) }
+.edr-rij.edr-critical { background: linear-gradient(90deg, #fdf0ee, #fff 45%) }
+.edr-rij.edr-high { border-left-color: var(--or) !important }
+.edr-rij.edr-medium { border-left-color: #e0a53a !important }
+.edr-rij .sdq-titel { color: var(--navy); font-weight: 800 }
+.edr-rij:hover { box-shadow: 0 6px 16px -10px rgba(0, 63, 107, .45), inset 0 0 0 1px #cfe3ef }
+.edr-rij.gekozen { background: #eef8fd; box-shadow: inset 0 0 0 2px var(--cy) }
+.edr-rij.rustig { background: #f7fafc }
+.sd-twee .sdq-bulk { border-radius: 12px; background: linear-gradient(135deg, #0b5a8c 0%, var(--navy) 100%); color: #fff; border: 0 }
+.sd-twee .sdq-bulk label, .sd-twee .sdq-bulk b { color: #fff }
+/* Verkoopkansen: alles op één regel houden */
+.sa-kaart .cd-rij { flex-wrap: nowrap }
+.sa-kaart .cd-naam { min-width: 0 }
+.sa-kaart .cd-naam b, .sa-kaart .cd-naam small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sa-acties { flex-wrap: nowrap }
+@media (max-width: 1300px) { .sa-kaart .cd-stand { display: none } }
+.sa-kaart .cd-naam { flex: 1 1 260px }
+.sa-kaart .cd-naam b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }

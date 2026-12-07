@@ -2,7 +2,7 @@
 // Zo komt elk project met een volledige aanlevering vanuit sales binnen.
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import Offertes from './Offertes.jsx';
-import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
+import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
@@ -12,7 +12,7 @@ import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
 import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen, offerteMaken } from './Offerte.jsx';
 import { doorgeven, openTicket, startTab } from './store.jsx';
-import { Hero, Kpi } from './Rijk.jsx';
+import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
 
@@ -127,70 +127,85 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
       onBulk={async (a) => { if (a === 'final') { await definitief(geopend); return; } if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
   }
 
+  const stapVan = (o) => (o.project || o.work ? 'project' : o.final ? 'final' : o.process?.waitCustomer ? 'klant' : o.process?.action ? 'sales' : 'open');
+  const STAP_TEKST = { project: 'Project of ticket loopt', final: 'Definitief, nog geen project', klant: 'Wacht op klant', sales: 'Sales aan zet', open: 'Open kans' };
+  const STAP_NR = { open: 1, sales: 2, klant: 2, final: 3, project: 4 };
+  const WERK = [['Kans invoeren', 'klant, bedrag, verwachte datum en aanlevering', Plus], ['Offerte en documenten', 'offerte, NDA, verwerkersovereenkomst, SLA', FileText],
+    ['Definitief', 'gewonnen: contract voor de maandabonnementen', CheckCircle2], ['Project of ticket', 'het werk wordt ingepland en uitgevoerd', FolderPlus]];
+  const FILTERS = [['open', 'Open', (d.opportunities || []).filter((o) => !o.final).length, TrendingUp], ['sales', 'Sales aan zet', t.action || 0, Pencil],
+    ['klant', 'Wacht op klant', t.waitCustomer || 0, Building2], ['final', 'Nog geen project', t.noProject || 0, FolderPlus], ['project', 'Project of ticket', null, BriefcaseBusiness], ['alle', 'Alle', (d.opportunities || []).length, null]];
   return (
-    <div className="mg klanten breed">
-      <Hero icon={TrendingUp} titel="Sales" sub={`Verkoopkansen uit Autotask · ${d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'} · stand ${d.at}`}
-        acties={<>
-            {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
-            {d.canEdit && <Btn icon={Building2} onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract">Nieuwe klant</Btn>}
-            {d.canEdit && <Btn icon={Receipt} onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie">Vaste prijs-ticket</Btn>}
-            {d.canEdit && <Btn icon={Receipt} onClick={async () => { await offerteKiezen(); naarDocs(); }} title="Offerte voor een (nieuwe) klant; vanuit een kans staat de offerte ook op de kanspagina">Offerte maken</Btn>}
-            {d.canEdit && <Btn icon={FileText} onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant; daarna terug te vinden onder Contractdocumenten">Contractdocumenten maken</Btn>}
-            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        <Kpi icon={TrendingUp} n={eur(t.pipeline || 0)} l="Open pipeline" s={`${t.open || 0} kans(en) · klik: open kansen`} k="c" on={toon === 'open'} onClick={() => setToon('open')} />
-        <Kpi icon={Scale} n={eur(t.weighted || 0)} l="Gewogen (x kans)" s="bedrag x slagingskans" k="b" />
-        <Kpi icon={Trophy} n={eur(t.wonAmount || 0)} l="Definitief (12 mnd)" s={`${t.won || 0} kans(en) · klik: met project`} k="g" on={toon === 'project'} onClick={() => setToon(toon === 'project' ? 'open' : 'project')} />
-        <Kpi icon={FolderPlus} n={t.noProject || 0} l="Nog geen project" s="definitief, wacht op project" k={t.noProject ? 'o' : 'g'} on={toon === 'final'} onClick={() => setToon(toon === 'final' ? 'open' : 'final')} />
-      </Hero>
+    <div className="mg klanten breed sa-kansen">
+      <KpiRij>
+        <Kpi icon={TrendingUp} n={eur(t.pipeline || 0)} l="Open pipeline" s={`${t.open || 0} open kans(en)`} k="c" on={toon === 'open'} onClick={() => setToon('open')} />
+        <Kpi icon={Scale} n={eur(t.weighted || 0)} l="Gewogen" s="bedrag x slagingskans" k="b" />
+        <Kpi icon={Pencil} n={t.action || 0} l="Sales aan zet" s="offerte of document klaarzetten" k={t.action ? 'o' : 'n'} on={toon === 'sales'} onClick={() => setToon(toon === 'sales' ? 'open' : 'sales')} />
+        <Kpi icon={Building2} n={t.waitCustomer || 0} l="Wacht op klant" s="akkoord of handtekening" k="b" on={toon === 'klant'} onClick={() => setToon(toon === 'klant' ? 'open' : 'klant')} />
+        <Kpi icon={Trophy} n={eur(t.wonAmount || 0)} l="Definitief (12 mnd)" s={`${t.won || 0} kans(en) gewonnen`} k="g" on={toon === 'project'} onClick={() => setToon(toon === 'project' ? 'open' : 'project')} />
+        <Kpi icon={FolderPlus} n={t.noProject || 0} l="Nog geen project" s="definitief, wacht op project" k={t.noProject ? 'r' : 'g'} on={toon === 'final'} onClick={() => setToon(toon === 'final' ? 'open' : 'final')} />
+      </KpiRij>
+      <div className="cd-werk">
+        {WERK.map(([l, s2, I], i) => <div key={l} className="cd-werkstap"><span className="cd-werknr">{i + 1}</span><I size={18} /><span><b>{l}</b><small>{s2}</small></span></div>)}
+      </div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {bestel > 0 && <div className="msg warn" style={{ display: 'flex', gap: 10, alignItems: 'center' }}><ShoppingCart size={16} /><span style={{ flex: 1 }}><b>{bestel} product(en) te bestellen</b> op de bestellijst (niet op voorraad, aangevraagd door collega's).</span>
         {onVoorraad && <Btn s v="p" onClick={onVoorraad}>Naar de bestellijst</Btn>}</div>}
-      <div className="mg-kaart">
-        <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-          <div className="btns">
-            {[['open', 'Open'], ['klant', `Wacht op klant (${t.waitCustomer || 0})`], ['sales', `Sales aan zet (${t.action || 0})`], ['final', `Definitief, nog geen project (${t.noProject || 0})`], ['project', 'Project of ticket'], ['alle', 'Alle']].map(([k, l]) => (
-              <Btn key={k} s v={toon === k ? 'p' : ''} onClick={() => setToon(k)}>{l}</Btn>))}
-          </div>
-          <div style={{ width: 260 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek kans of klant..." /></div>
-        </div>
-        {d.canStatus && (
-          <div className="sdq-bulk">
-            <AllesVink ids={lijst.map((o) => o.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
-            {sel.length > 0 && <>
-              <b>{sel.length} gekozen</b>
-              <Btn s v="p" icon={CheckCircle2} onClick={() => bulk('final', sel)}>Definitief</Btn>
-              <Btn s icon={ThumbsDown} onClick={() => bulk('lost', sel)}>Verloren</Btn>
-              <Btn s icon={Trash2} onClick={() => bulk('delete', sel)}>Verwijderen</Btn>
-            </>}
-          </div>)}
-        <table style={{ width: '100%' }}>
-          <thead><tr>{d.canStatus && <th style={{ width: 28 }} />}<th>Kans</th><th>Klant</th><th>Fase</th><th style={{ textAlign: 'right' }}>Bedrag</th><th style={{ textAlign: 'right' }}>Kans</th><th>Verwacht</th><th>Status</th><th style={{ textAlign: 'right' }}>Acties</th></tr></thead>
-          <tbody>{lijst.map((o) => (<Fragment key={o.id}>
-            <tr className={`klikrij${o.process ? ' sa-metstand' : ''}`} onClick={() => setOpen(o.id)} title="Openklikken: alles zien en bewerken">
-              {d.canStatus && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} /></td>}
-              <td><b>{o.title}</b>{o.description && <div className="hint" style={{ margin: 0, maxWidth: 360, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.description}</div>}</td>
-              <td>{o.company}{o.contact && <div className="hint" style={{ margin: 0 }}>{o.contact}</div>}</td>
-              <td>{o.stageLabel || '-'}</td>
-              <td style={{ textAlign: 'right' }}><b>{eur(o.amount)}</b>{o.monthly ? <div className="hint" style={{ margin: 0 }}>{eur(o.monthly)} p/m</div> : null}</td>
-              <td style={{ textAlign: 'right' }}>{o.probability}%</td>
-              <td>{o.final ? datum(o.closed) : datum(o.close)}</td>
-              <td>{o.project ? <Chip k="g" title={o.project.name}>project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}</td>
-              <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                <div className="btns" style={{ justifyContent: 'flex-end', margin: 0 }}>
-                  <Btn s icon={Pencil} onClick={() => setOpen(o.id)}>Openen</Btn>
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek kans of klant..." /></div>
+        <span className="hint" style={{ margin: 0, flex: 1 }}>Stand {d.at} · {d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'}</span>
+        <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe kans</Btn>}
+      </div>
+      {d.canEdit && (
+        <div className="sa-snel">
+          <span className="sa-snel-l">Snel maken</span>
+          <button type="button" onClick={losseKlant} title="Nieuwe klant in Autotask, met Datto RMM-site en Full Service-contract"><Building2 size={15} />Nieuwe klant</button>
+          <button type="button" onClick={() => vastePrijsTicket()} title="Bijv. Nieuwe computer: product uit de voorraad + vaste prijs installatie"><Receipt size={15} />Vaste prijs-ticket</button>
+          <button type="button" onClick={async () => { await offerteKiezen(); naarDocs(); }} title="Offerte voor een (nieuwe) klant; vanuit een kans staat de offerte ook op de kanspagina"><Receipt size={15} />Offerte</button>
+          <button type="button" onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="NDA, verwerkersovereenkomst en SLA op naam van een (nieuwe) klant"><FileText size={15} />Contractdocumenten</button>
+        </div>)}
+      <div className="rk-pills sa-filter">{FILTERS.map(([k, l, n, I]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{I && <I size={14} />}{l}{n != null && <span>{n}</span>}</button>)}</div>
+      {d.canStatus && lijst.length > 0 && (
+        <div className="sdq-bulk">
+          <AllesVink ids={lijst.map((o) => o.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
+          {sel.length > 0 && <>
+            <b>{sel.length} gekozen</b>
+            <Btn s v="p" icon={CheckCircle2} onClick={() => bulk('final', sel)}>Definitief</Btn>
+            <Btn s icon={ThumbsDown} onClick={() => bulk('lost', sel)}>Verloren</Btn>
+            <Btn s icon={Trash2} onClick={() => bulk('delete', sel)}>Verwijderen</Btn>
+          </>}
+        </div>)}
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><TrendingUp size={34} /><b>{(d.opportunities || []).length ? 'Geen kansen in deze selectie' : 'Nog geen verkoopkansen'}</b>
+          <span>{(d.opportunities || []).length ? 'Kies een andere tegel of filter, of wis het zoeken.' : d.canEdit ? 'Begin met Nieuwe kans.' : 'Sales voert de kansen in.'}</span></div>}
+        {lijst.map((o) => {
+          const st = stapVan(o);
+          return (
+            <div key={o.id} className={`cd-kaart sa-kaart s-${st}${sel.includes(o.id) ? ' gekozen' : ''}`}>
+              <div className="cd-rij" onClick={() => setOpen(o.id)} title="Openklikken: alles zien en bewerken">
+                {d.canStatus && <input type="checkbox" checked={sel.includes(o.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((x) => (e.target.checked ? [...x, o.id] : x.filter((y) => y !== o.id)))} />}
+                <Avatar t={o.company || o.title} />
+                <span className="cd-naam"><b>{o.title}</b><small>{o.company}{o.contact ? ` · ${o.contact}` : ''}{o.stageLabel ? ` · ${o.stageLabel}` : ''}</small></span>
+                <span className="sa-chips">
+                  {o.project ? <Chip k="g" title={o.project.name}>project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
+                </span>
+                <span className="sa-bedrag"><b>{eur(o.amount)}</b><small>{o.monthly ? `${eur(o.monthly)} p/m · ` : ''}{o.final ? `definitief ${datum(o.closed)}` : `verwacht ${datum(o.close)}`}</small></span>
+                <span className="sa-kans" title={`Slagingskans ${o.probability}%`}><i style={{ width: `${Math.max(0, Math.min(100, Number(o.probability) || 0))}%` }} /><small>{o.probability}%</small></span>
+                <span className="cd-stand"><span className="cd-stappen">{[1, 2, 3, 4].map((n) => <i key={n} className={n <= STAP_NR[st] ? 'a' : ''} />)}</span><small>{STAP_TEKST[st]}</small></span>
+                <span className="sa-acties" onClick={(e) => e.stopPropagation()}>
                   {d.canStatus && !o.final && <Btn s icon={CheckCircle2} onClick={() => definitief(o)}>Definitief</Btn>}
                   {d.canStatus && !o.final && <Btn s icon={ThumbsDown} onClick={() => bulk('lost', [o.id])} title="Kans verloren: op verloren zetten (nieuwe klant wordt opgeruimd)">Verloren</Btn>}
                   {o.work?.kind === 'ticket' && <Btn s icon={BriefcaseBusiness} onClick={() => openTicket(o.work.id)} title="Het werk van deze werkofferte loopt in dit ticket">Ticket</Btn>}
                   {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={() => project(o)}
                     title={o.final ? 'Klantproject maken' : 'Definitief maken en er meteen een klantproject van maken'}>Project maken</Btn>}
                   {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Project</Btn>}
-                </div>
-              </td>
-            </tr>
-            {o.process && <tr className="klikrij sa-standrij" onClick={() => setOpen(o.id)}><td colSpan={d.canStatus ? 9 : 8}><StandKort p={o.process} /></td></tr>}
-          </Fragment>))}</tbody>
-        </table>
-        {!lijst.length && <div className="hint" style={{ padding: 10 }}>Geen kansen in deze selectie.</div>}
+                  <ChevronRight size={17} className="sa-pijl" onClick={() => setOpen(o.id)} />
+                </span>
+              </div>
+              {o.description && <div className="sa-omschr" onClick={() => setOpen(o.id)}>{o.description}</div>}
+              {o.process && <div className="sa-proces" onClick={() => setOpen(o.id)}><StandKort p={o.process} /></div>}
+            </div>);
+        })}
       </div>
     </div>);
 }

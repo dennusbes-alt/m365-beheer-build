@@ -1,14 +1,14 @@
 // E-mailbeveiliging (DMARC via EasyDMARC): alle klanten en domeinen in één overzicht, problemen in gewone taal,
 // falende afzenders per domein en een PDF-rapportage per klant.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, XCircle, Building2, ChevronDown, ChevronRight, Copy, FileText, Info, KeyRound, MailCheck, RefreshCw, ShieldCheck, Ticket, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, XCircle, Building2, ChevronDown, ChevronRight, Copy, FileText, Info, KeyRound, MailCheck, RefreshCw, Search, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { zetTab } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { nieuwTicketSnel } from './SnelTicket.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
-import { Hero, Kpi, Samenvatting, TeDoen } from './Rijk.jsx';
+import { Avatar, Hero, Kpi, Samenvatting, TeDoen } from './Rijk.jsx';
 
 const Inky = lazy(() => import('./Inky.jsx'));
 
@@ -149,29 +149,34 @@ function Dmarc() {
         <TeDoen items={acties} leeg="Niets te doen: alle domeinen zijn goed ingesteld." />
       </>}
 
-      <Card title={`Per klant (${orgs.length}${filter !== 'alle' ? ` · ${{ err: 'actie nodig', warn: 'aandacht', ok: 'in orde' }[filter]}` : ''})`} icon={Building2}
-        right={<div className="btns" style={{ margin: 0, alignItems: 'center' }}>{filter !== 'alle' && <Btn s onClick={() => setFilter('alle')}>Alle klanten</Btn>}<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of domein..." /></div>}>
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant of domein..." /></div>
+        <div className="rk-pills" style={{ margin: 0 }}>{[['alle', 'Alle klanten'], ['err', 'Actie nodig'], ['warn', 'Aandacht'], ['ok', 'In orde']].map(([k, l]) => <button type="button" key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>
+        <span className="hint" style={{ margin: '0 0 0 auto' }}>{orgs.length} klant(en) · klik open voor de domeinen</span>
+      </div>
+      <div className="cd-lijst">
         {orgs.map((o) => {
           const isOpen = open[o.id];
           return (
-            <div key={o.id} className={`dm-klant s-${o.status}`}>
-              <div className="dm-klant-kop" onClick={() => setOpen((x) => ({ ...x, [o.id]: !x[o.id] }))}>
-                <div className="dm-klant-naam">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} <b>{o.name}</b>
+            <div key={o.id} className={`cd-kaart bk-kaart b-${o.status}${isOpen ? ' open' : ''}`}>
+              <div className="cd-rij" onClick={() => setOpen((x) => ({ ...x, [o.id]: !x[o.id] }))}>
+                <Avatar t={o.name} />
+                <span className="cd-naam"><b>{o.name}</b>
                   <small>{o.domains.length} domein{o.domains.length === 1 ? '' : 'en'}{o.counts.err ? ` · ${o.counts.err} actie nodig` : ''}{o.counts.warn ? ` · ${o.counts.warn} aandacht` : ''}</small>
-                  {o.error && <small style={{ color: 'var(--rd)' }}>{o.error}</small>}</div>
-                <Verdeling passed={o.passed} failed={o.failed} pct={o.compliance} />
-                <div className="btns" style={{ margin: 0, justifyContent: 'flex-end' }} onClick={(e) => e.stopPropagation()}>
-                  <Chip k={ST[o.status][1]}>{ST[o.status][0]}</Chip>
-                  <Btn s icon={FileText} onClick={() => rapport(o)}>Rapport (PDF)</Btn></div>
+                  {o.error && <small style={{ color: 'var(--rd)' }}>{o.error}</small>}</span>
+                <span className="bk-status"><Chip k={ST[o.status][1]}>{ST[o.status][0]}</Chip></span>
+                <span className="dm-kaart-verd"><Verdeling passed={o.passed} failed={o.failed} pct={o.compliance} /></span>
+                <span className="bk-acties" onClick={(e) => e.stopPropagation()}><Btn s icon={FileText} onClick={() => rapport(o)}>Rapport (PDF)</Btn></span>
+                {isOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
               </div>
-              {isOpen && <div className="dm-klant-body">
+              {isOpen && <div className="cd-detail">
                 {o.domains.map((x) => <Domein key={x.domain} x={x} dagen={d.days} />)}
                 {!o.domains.length && <div className="hint">Geen domeinen bij deze klant in EasyDMARC.</div>}</div>}
             </div>);
         })}
-        {!orgs.length && <div className="hint" style={{ padding: 8 }}>Geen klanten gevonden.</div>}
+        {!orgs.length && <div className="rk-leeg"><MailCheck size={34} /><b>Geen klanten in deze selectie</b><span>Kies een ander filter of wis het zoeken.</span></div>}
         <div className="hint"><b>Geslaagd</b> = mail die de DMARC-controle haalt (SPF of DKIM klopt en hoort bij het afzenderdomein). <b>Gefaald</b> = mail uit naam van het domein die de controle niet haalt: een eigen dienst die niet goed is ingesteld, of iemand die het domein misbruikt (spoofing). Klik een klant open voor de domeinen; "Wie faalt er?" laat zien welke afzender het is.</div>
-      </Card>
+      </div>
     </div>
   );
 }

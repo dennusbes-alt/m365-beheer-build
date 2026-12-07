@@ -1,12 +1,12 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, csv, dt } from './ui.jsx';
-import { Hero, TegelKpi } from './Rijk.jsx';
+import { Btn, Card, Chip, Loading, csv, dt } from './ui.jsx';
+import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
 
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
 const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d5dee6' };
@@ -361,30 +361,44 @@ export default function Backup() {
       {fout && <Msg kind="warn">{fout}</Msg>}
       {Object.entries(d.errors || {}).map(([k, v]) => <Msg key={k} kind="warn"><b>{k}:</b> {v}</Msg>)}
 
-      <Card title={`Klanten (${lijst.length})`} icon={ShieldCheck} right={<SearchBox value={q} onChange={setQ} placeholder="Zoek klant of apparaat..." />}>
-        <table className="vastkop">
-          <thead><tr><th style={{ width: 28 }}><input type="checkbox" checked={lijst.length > 0 && lijst.every((k) => kies.includes(k.name))}
-            onChange={(e) => setKies(e.target.checked ? lijst.map((k) => k.name) : [])} /></th>
-            <th>Klant</th><th>Status</th><th>Onderdelen</th><th>Bronnen</th><th>Laatste controle</th><th /></tr></thead>
-          <tbody>{lijst.map((k) => {
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant of apparaat..." /></div>
+        <label className="bk-alles"><input type="checkbox" checked={lijst.length > 0 && lijst.every((k) => kies.includes(k.name))}
+          onChange={(e) => setKies(e.target.checked ? lijst.map((k) => k.name) : [])} />Alles selecteren ({lijst.length})</label>
+        <span className="hint" style={{ margin: '0 0 0 auto' }}>Goed = geslaagd in de laatste 26 uur · waarschuwing = 26-72 uur of gedeeltelijk · fout = mislukt, ouder dan 3 dagen of offline</span>
+      </div>
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><ShieldCheck size={34} /><b>{d.busy && !klanten.length ? 'Back-ups worden opgehaald' : 'Geen klanten in deze selectie'}</b>
+          <span>{d.busy && !klanten.length ? 'Klanten verschijnen hier zodra de eerste bron klaar is.' : 'Kies een andere tegel of wis het zoeken.'}</span></div>}
+        {lijst.map((k) => {
             const c = laatste[sleutel(k.name)];
             const isOpen = open[k.name];
+            const gedaan = vandaagGedaan(k);
+            const totaal = Math.max(1, k.items.length);
+            const overig = (k.counts.unknown || 0) + (k.counts.paused || 0);
             return (
-              <Fragment key={k.name}>
-                <tr>
-                  <td><input type="checkbox" checked={kies.includes(k.name)} onChange={(e) => setKies((x) => (e.target.checked ? [...x, k.name] : x.filter((y) => y !== k.name)))} /></td>
-                  <td className="tegelklik" onClick={() => setOpen((o) => ({ ...o, [k.name]: !o[k.name] }))}>
-                    {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} <b>{k.name}</b></td>
-                  <td><Chip k={ST[k.status]?.[1]}>{ST[k.status]?.[0]}</Chip></td>
-                  <td><small>{k.counts.ok > 0 && <Chip k="g">{k.counts.ok} goed</Chip>}{k.counts.warn > 0 && <Chip k="o">{k.counts.warn} waarsch.</Chip>}
-                    {k.counts.err > 0 && <Chip k="r">{k.counts.err} fout</Chip>}{(k.counts.unknown + k.counts.paused) > 0 && <Chip k="mu">{k.counts.unknown + k.counts.paused} overig</Chip>}</small></td>
-                  <td><small className="hint">{k.sources.map((s) => s.replace('Datto ', '')).join(', ')}</small></td>
-                  <td>{c ? <><Chip k={KLEUR[c.result] || 'mu'}>{c.result}</Chip><br /><small className="hint">{dt(c.at)} · {c.by}{c.ticket ? ` · ticket ${c.ticket}` : ''}</small></> : <small className="hint">nog nooit</small>}</td>
-                  <td>{vandaagGedaan(k) ? <CheckCircle2 size={18} style={{ color: 'var(--gr)' }} title="Vandaag gecontroleerd" /> : <span style={{ display: 'inline-flex', gap: 4 }}><Btn s v="p" onClick={() => afvinken([k.name])}>Afvinken</Btn>
-                    <Btn s onClick={() => afvinken([k.name], true)} title="Afvinken met afwijking of opmerking">...</Btn></span>}</td>
-                </tr>
+              <div key={k.name} className={`cd-kaart bk-kaart b-${k.status}${isOpen ? ' open' : ''}${kies.includes(k.name) ? ' gekozen' : ''}`}>
+                <div className="cd-rij" onClick={() => setOpen((o) => ({ ...o, [k.name]: !o[k.name] }))}>
+                  <input type="checkbox" checked={kies.includes(k.name)} onClick={(e) => e.stopPropagation()} onChange={(e) => setKies((x) => (e.target.checked ? [...x, k.name] : x.filter((y) => y !== k.name)))} />
+                  <Avatar t={k.name} />
+                  <span className="cd-naam"><b>{k.name}</b><small>{k.sources.map((x) => x.replace('Datto ', '')).join(', ')} · {k.items.length} onderde{k.items.length === 1 ? 'el' : 'len'}</small></span>
+                  <span className="bk-status"><Chip k={ST[k.status]?.[1]}>{ST[k.status]?.[0]}</Chip></span>
+                  <span className="bk-verdeling" title={`${k.counts.ok} goed · ${k.counts.warn} waarschuwing · ${k.counts.err} fout · ${overig} overig`}>
+                    <span className="bk-balk">{[['ok', k.counts.ok], ['warn', k.counts.warn], ['err', k.counts.err], ['mu', overig]].filter(([, n]) => n > 0)
+                      .map(([x, n]) => <i key={x} className={`v-${x}`} style={{ width: `${(n / totaal) * 100}%` }} />)}</span>
+                    <small>{k.counts.ok > 0 && <em className="v-ok">{k.counts.ok} goed</em>}{k.counts.warn > 0 && <em className="v-warn">{k.counts.warn} waarsch.</em>}
+                      {k.counts.err > 0 && <em className="v-err">{k.counts.err} fout</em>}{overig > 0 && <em className="v-mu">{overig} overig</em>}</small>
+                  </span>
+                  <span className="bk-controle">{c ? <><b className={`bk-uitkomst k-${KLEUR[c.result] || 'mu'}`}>{c.result}</b><small>{dt(c.at)} · {c.by}</small></> : <small>nog nooit gecontroleerd</small>}</span>
+                  <span className="bk-acties" onClick={(e) => e.stopPropagation()}>
+                    {gedaan ? <span className="bk-gedaan"><CheckCircle2 size={16} />vandaag gedaan</span> : <>
+                      <Btn s v="p" icon={ClipboardCheck} onClick={() => afvinken([k.name])}>Afvinken</Btn>
+                      <Btn s onClick={() => afvinken([k.name], true)} title="Afvinken met afwijking of opmerking">...</Btn></>}
+                  </span>
+                  {isOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                </div>
                 {isOpen && (
-                  <tr><td /><td colSpan={6} style={{ background: 'var(--bg)' }}>
+                  <div className="cd-detail">
                     {(() => {
                       const eigen = k.items.map((i) => i.key).filter(Boolean);
                       const gekozen = eigen.filter((x) => kiesItem.includes(x));
@@ -410,15 +424,12 @@ export default function Backup() {
                     </table>
                     {[...new Set(k.items.filter((i) => i.saasId).map((i) => String(i.saasId)))].map((sid) => <SaasSeats key={sid} id={sid} klant={k.name} />)}
                     {c && c.note && <div className="hint">Laatste opmerking ({c.by}): {c.note}</div>}
-                  </td></tr>
+                  </div>
                 )}
-              </Fragment>
+              </div>
             );
-          })}</tbody>
-        </table>
-        {!lijst.length && <div className="hint">{d.busy && !klanten.length ? 'Back-ups worden opgehaald; klanten verschijnen hier zodra de eerste bron klaar is.' : 'Geen klanten in deze selectie.'}</div>}
-        <div className="hint">Goed = geslaagde back-up in de laatste 26 uur. Waarschuwing = 26-72 uur of gedeeltelijk geslaagd. Fout = mislukt of ouder dan 3 dagen, of appliance offline.</div>
-      </Card>
+          })}
+      </div>
     </div>
   );
 }

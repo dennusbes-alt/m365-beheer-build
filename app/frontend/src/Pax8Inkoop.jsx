@@ -3,7 +3,7 @@
 // per looptijd en betaalperiode, met het verschil met vorige maand), Abonnementen (aantal wijzigen, opzeggen, historie) en Bestelhistorie.
 // Een Pax8-bedrijf aanmaken (`Pax8BedrijfNieuw`) wordt ook gebruikt in Sales (nieuwe klant) en in het bedrijfsvenster.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Building2, CalendarClock, CheckCircle2, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle } from 'lucide-react';
+import { ArrowRight, ArrowUpDown, Building2, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, List as ListIcon, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
@@ -63,7 +63,7 @@ export default function Pax8Inkoop() {
   const nieuw = async () => { if (await pax8BedrijfMaken({})) { await laad(true); setGen((g) => g + 1); } };
   const TABS = [['bestellen', 'Bestellen', null, ShoppingCart], ['klanten', 'Klantenoverzicht', null, Users], ['abonnementen', 'Abonnementen', null, KeyRound], ['historie', 'Bestelhistorie', null, History]];
   return (
-    <div className="px8">
+    <div className="px8 klanten breed">
       <Hero icon={Package} titel="Pax8" sub="Licenties bestellen, per klant overzien en abonnementen beheren, rechtstreeks in Pax8"
         acties={<><Btn icon={RefreshCw} onClick={() => { laad(true); setGen((g) => g + 1); }}>Vernieuwen</Btn><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw Pax8-bedrijf</Btn></>}>
         <Kpi icon={ShoppingCart} n={c.length || (start ? 0 : '…')} l="Pax8-klanten" s="klik: bestellen voor een klant" k="c" on={tab === 'bestellen'} onClick={() => setTab('bestellen')} />
@@ -378,8 +378,9 @@ function Klantenoverzicht() {
         <Kpi n={eur(tot.cost)} l="Inkoop per maand" s={`verkoop ${eur(tot.price)}`} k="n" />
       </KpiRij>
       <div className="px-uitleg"><CalendarClock size={16} /><span>{basis}</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-      <Pills v={wg} set={setWg} opties={[['klanten', 'Per klant', d.customers.length, Users], ['regels', 'Alle licenties', d.lines.length, KeyRound]]} />
-      {wg === 'klanten' ? <>
+      <Pills v={wg} set={setWg} opties={[['klanten', 'Per klant', d.customers.length, Users], ['tabel', 'Tabel per klant', null, ListIcon], ['regels', 'Alle licenties', d.lines.length, KeyRound]]} />
+      {wg === 'klanten' ? <KlantKaarten d={d} soorten={soorten} kies={kies} setKies={setKies} kolRegel={kolRegel} filterSoort={filterSoort} />
+        : wg === 'tabel' ? <>
         <DataTabel titel="Pax8-licenties per klant" sub={`stand ${maandNaam(d.month)}`} kolommen={kolKlant} rijen={d.customers} zoek={['name']} sort={['name', 'asc']} max={200}
           filters={[filterVerschil((r) => r.diff), { k: 'st', l: 'Status', opties: [['opz', 'Met opzegging'], ['inact', 'Niet actief in Pax8'], ['leeg', 'Zonder licenties']], fn: (r, w) => (w === 'opz' ? r.pendingCancel > 0 : w === 'inact' ? r.status && r.status !== 'Active' : r.qty === 0) },
             { k: 'heeft', l: 'Heeft', opties: soorten.map((s) => [s, s]), fn: (r, w) => (r.perSoort[w] || 0) > 0 }]}
@@ -394,11 +395,70 @@ function Klantenoverzicht() {
     </>);
 }
 
+// Klantenoverzicht als kaarten: per klant licenties (nu en vorige maand), mix van termijnen, inkoop/verkoop/marge; openklikken = licenties van de klant
+const KL_FILTERS = [['alle', 'Alle'], ['gewijzigd', 'Gewijzigd'], ['meer', 'Meer'], ['minder', 'Minder'], ['opz', 'Opzegging gepland'], ['inact', 'Niet actief'], ['leeg', 'Zonder licenties']];
+const KL_FN = { alle: () => true, gewijzigd: (r) => r.diff !== 0, meer: (r) => r.diff > 0, minder: (r) => r.diff < 0, opz: (r) => r.pendingCancel > 0,
+  inact: (r) => r.status && r.status !== 'Active', leeg: (r) => r.qty === 0 };
+const KL_SORT = { naam: ['Naam', (a, b) => a.name.localeCompare(b.name)], qty: ['Meeste licenties', (a, b) => b.qty - a.qty], diff: ['Grootste wijziging', (a, b) => Math.abs(b.diff) - Math.abs(a.diff)],
+  verkoop: ['Hoogste verkoop p/m', (a, b) => b.monthPrice - a.monthPrice], marge: ['Hoogste marge p/m', (a, b) => (b.monthPrice - b.monthCost) - (a.monthPrice - a.monthCost)] };
+function KlantKaarten({ d, soorten, kies, setKies, kolRegel, filterSoort }) {
+  const [q, setQ] = useState('');
+  const [f, setF] = useState('alle');
+  const [sort, setSort] = useState('naam');
+  const [meer, setMeer] = useState(60);
+  const zoek = q.trim().toLowerCase();
+  const n = (k) => d.customers.filter(KL_FN[k]).length;
+  const lijst = d.customers.filter(KL_FN[f]).filter((r) => !zoek || r.name.toLowerCase().includes(zoek)).sort(KL_SORT[sort][1]);
+  const maxPrijs = Math.max(1, ...d.customers.map((r) => r.monthPrice || 0));
+  return (
+    <>
+      <div className="cd-balk px-klbalk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
+        <div className="rk-pills" style={{ margin: 0 }}>{KL_FILTERS.filter(([k]) => k === 'alle' || n(k)).map(([k, l]) => <button type="button" key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}<span>{n(k)}</span></button>)}</div>
+        <label className="px-sort"><ArrowUpDown size={14} /><select value={sort} onChange={(e) => setSort(e.target.value)}>{Object.entries(KL_SORT).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      </div>
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><Users size={34} /><b>Geen klanten in deze selectie</b><span>Kies een ander filter of wis het zoeken.</span></div>}
+        {lijst.slice(0, meer).map((r) => {
+          const open = kies === r.id;
+          const marge = r.monthPrice - r.monthCost;
+          const mix = soorten.filter((s) => r.perSoort[s]).map((s) => [s, r.perSoort[s]]);
+          return (
+            <div key={r.id} className={`cd-kaart px-klkaart ${r.diff > 0 ? 's-plus' : r.diff < 0 ? 's-min' : r.qty ? 's-gelijk' : 's-leeg'}${open ? ' open' : ''}`}>
+              <div className="cd-rij" onClick={() => setKies(open ? null : r.id)}>
+                <Logo t={r.name} />
+                <span className="cd-naam"><b>{r.name}</b>
+                  <small>{r.products} product{r.products === 1 ? '' : 'en'}{r.status && r.status !== 'Active' ? ` · ${r.status} in Pax8` : ''}{r.pendingCancel > 0 ? ` · ${r.pendingCancel} opzegging gepland` : ''}</small></span>
+                <span className="px-klmix">{mix.length ? <Termen lijst={mix} /> : <span className="hint" style={{ margin: 0 }}>geen licenties</span>}</span>
+                <span className="px-klqty"><b>{r.qty}</b><small>licenties</small></span>
+                <span className="px-kldelta"><Delta n={r.diff} title={`Vorige maand ${r.prev}, nu ${r.qty}`} /><small>was {r.prev}</small></span>
+                <span className="px-klgeld" title={`Inkoop ${eur(r.monthCost)} · verkoop ${eur(r.monthPrice)} · marge ${eur(marge)} per maand`}>
+                  <b>{eur(r.monthPrice)}</b><small>p/m · marge <em className={marge < 0 ? 'neg' : ''}>{eur(marge)}</em></small>
+                  <i className="px-klbar"><i style={{ width: `${Math.max(2, (r.monthPrice / maxPrijs) * 100)}%` }} /></i></span>
+                {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+              </div>
+              {open && (
+                <div className="cd-detail">
+                  <div className="btns" style={{ margin: '0 0 10px' }}>
+                    <Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: r.id }; window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })); }}>Bestellen voor {r.name}</Btn>
+                    {r.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(r.autotaskId)}>Bedrijf openen</Btn>}
+                    <span className="hint" style={{ margin: '0 0 0 auto' }}>Inkoop {eur(r.monthCost)} · verkoop {eur(r.monthPrice)} per maand</span>
+                  </div>
+                  <DataTabel titel={`Pax8-licenties ${r.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === r.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} />
+                </div>)}
+            </div>);
+        })}
+        {lijst.length > meer && <div style={{ textAlign: 'center' }}><Btn onClick={() => setMeer(meer + 100)}>Meer tonen ({lijst.length - meer} over)</Btn></div>}
+      </div>
+    </>);
+}
+
 // ---------------------------------------------------------------- 3. Abonnementen (wijzigen, opzeggen, historie)
 function Abonnementen() {
   const [d, setD] = useState(null);
   const [opgezegd, setOpgezegd] = useState(false);
   const [snel, setSnel] = useState('alle');
+  const [weergave, setWeergave] = useState('kaarten');
   const laad = (fresh) => api('px.inkoop.abonnementen', { cancelled: opgezegd, fresh }, { quiet: !fresh }).then(setD).catch((e) => setD({ error: e.message || String(e) }));
   useEffect(() => { laad(false); }, [opgezegd]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Abonnementen ophalen..." />;
@@ -421,15 +481,75 @@ function Abonnementen() {
       </KpiRij>
       <div className="px-uitleg"><KeyRound size={16} /><span>Klik op een abonnement om het aantal te wijzigen, op te zeggen of de historie te zien. Microsoft (NCE): minderen of opzeggen kan alleen in de eerste 7 dagen na bestellen of verlengen; daarna per einde termijn.</span>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-      <Pills v={opgezegd ? 'ook' : 'lopend'} set={(k) => setOpgezegd(k === 'ook')} opties={[['lopend', 'Lopend'], ['ook', 'Ook opgezegde']]} />
-      <DataTabel titel="Pax8-abonnementen" kolommen={[
+      <div className="px-abobalk">
+        <Pills v={weergave} set={setWeergave} opties={[['kaarten', 'Per klant', null, Users], ['tabel', 'Tabel', null, ListIcon]]} />
+        <Pills v={opgezegd ? 'ook' : 'lopend'} set={(k) => setOpgezegd(k === 'ook')} opties={[['lopend', 'Lopend'], ['ook', 'Ook opgezegde']]} />
+      </div>
+      {weergave === 'kaarten' ? <AboKaarten subs={subs} open={open} /> : <DataTabel titel="Pax8-abonnementen" kolommen={[
         { k: 'company', l: 'Klant' }, { k: 'product', l: 'Product', f: (r) => <span><b>{r.product}</b>{r.nceWindow && <Chip k="g" title="Binnen 7 dagen na bestellen/verlengen: minderen en opzeggen kan nog">7-dagenvenster</Chip>}</span> },
         { k: 'termLabel', l: 'Termijn', f: (r) => <span className={`px-term t-${termKleur(r.termLabel)}`} title={SOORT_UITLEG[r.termLabel] || ''}>{r.termLabel}</span> }, { k: 'qty', l: 'Aantal', r: true, som: 'n' },
         { k: 'status', l: 'Status', f: (r) => <Chip k={r.status === 'Active' ? 'g' : r.status === 'PendingCancel' ? 'o' : r.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[r.status] || r.status}</Chip> }, { k: 'start', l: 'Sinds', f: (r) => datum(r.start) },
         { k: 'commitmentEnd', l: 'Einde termijn', f: (r) => datum(r.commitmentEnd) }, { k: 'monthCost', l: 'Inkoop p/m', r: true, som: 'eur', f: (r) => eur(r.monthCost) }]}
         rijen={subs} zoek={['company', 'product']} sort={['company', 'asc']} max={150} onRij={open}
         filters={[{ k: 'c', l: 'Klant', opties: uniek('company'), fn: (r, w) => r.company === w }, { k: 't', l: 'Termijn', opties: uniek('termLabel'), fn: (r, w) => r.termLabel === w },
-          { k: 's', l: 'Status', opties: uniek('status'), fn: (r, w) => r.status === w }, { k: 'p', l: 'Product', opties: uniek('product'), fn: (r, w) => r.product === w }]} />
+          { k: 's', l: 'Status', opties: uniek('status'), fn: (r, w) => r.status === w }, { k: 'p', l: 'Product', opties: uniek('product'), fn: (r, w) => r.product === w }]} />}
+    </>);
+}
+
+// Abonnementen per klant als kaarten; klik op een regel = wijzigen, opzeggen, historie
+function AboKaarten({ subs, open }) {
+  const [q, setQ] = useState('');
+  const [term, setTerm] = useState('');
+  const [meer, setMeer] = useState(40);
+  const zoek = q.trim().toLowerCase();
+  const termen = [...new Set(subs.map((x) => x.termLabel).filter(Boolean))].sort(soortSort);
+  const gefilterd = subs.filter((x) => (!term || x.termLabel === term) && (!zoek || `${x.company} ${x.product}`.toLowerCase().includes(zoek)));
+  const groepen = Object.values(gefilterd.reduce((m, x) => { (m[x.company] = m[x.company] || { naam: x.company, subs: [] }).subs.push(x); return m; }, {}))
+    .sort((a, b) => a.naam.localeCompare(b.naam));
+  const kort = (t) => String(t || '').replace(/\s*\[New Commerce Experience\]\s*/i, '');
+  return (
+    <>
+      <div className="cd-balk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant of product..." /></div>
+        <div className="rk-pills" style={{ margin: 0 }}>
+          <button type="button" className={!term ? 'on' : ''} onClick={() => setTerm('')}>Alle termijnen<span>{subs.length}</span></button>
+          {termen.map((t) => <button type="button" key={t} className={term === t ? 'on' : ''} onClick={() => setTerm(term === t ? '' : t)}>{t}<span>{subs.filter((x) => x.termLabel === t).length}</span></button>)}
+        </div>
+        <span className="hint" style={{ margin: '0 0 0 auto' }}>{groepen.length} klant(en) · {gefilterd.length} abonnement(en)</span>
+      </div>
+      <div className="cd-lijst">
+        {!groepen.length && <div className="rk-leeg"><KeyRound size={34} /><b>Geen abonnementen in deze selectie</b><span>Kies een andere tegel of termijn, of wis het zoeken.</span></div>}
+        {groepen.slice(0, meer).map((g) => {
+          const qty = g.subs.reduce((a, x) => a + (x.qty || 0), 0);
+          const kosten = g.subs.reduce((a, x) => a + (x.monthCost || 0), 0);
+          const mix = Object.entries(g.subs.reduce((m, x) => { m[x.termLabel] = (m[x.termLabel] || 0) + (x.qty || 0); return m; }, {})).sort((a, b) => soortSort(a[0], b[0]));
+          return (
+            <div key={g.naam} className="cd-kaart px-abokaart">
+              <div className="px-abokop">
+                <Logo t={g.naam} />
+                <span className="cd-naam"><b>{g.naam}</b><small>{g.subs.length} abonnement{g.subs.length === 1 ? '' : 'en'} · {qty} licentie{qty === 1 ? '' : 's'}</small></span>
+                <Termen lijst={mix} r />
+                <span className="px-klgeld"><b>{eur(kosten)}</b><small>inkoop p/m</small></span>
+              </div>
+              <div className="px-aborijen">
+                {g.subs.map((x) => (
+                  <button type="button" key={x.id} className={`px-abo st-${x.status}`} onClick={() => open(x)} title="Aantal wijzigen, opzeggen of historie">
+                    <span className="px-abo-prod"><b>{kort(x.product)}</b>
+                      <small>sinds {datum(x.start)}{x.commitmentEnd ? ` · termijn tot ${datum(x.commitmentEnd)}` : ''}</small></span>
+                    <span className="px-abo-chips">
+                      {x.nceWindow && <Chip k="g" title="Binnen 7 dagen na bestellen/verlengen: minderen en opzeggen kan nog">7-dagenvenster</Chip>}
+                      {x.status !== 'Active' && <Chip k={x.status === 'PendingCancel' ? 'o' : x.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[x.status] || x.status}</Chip>}
+                      <span className={`px-term t-${termKleur(x.termLabel)}`} title={SOORT_UITLEG[x.termLabel] || ''}>{x.termLabel}</span>
+                    </span>
+                    <span className="px-abo-qty"><b>{x.qty}</b><small>stuks</small></span>
+                    <span className="px-abo-eur">{eur(x.monthCost)}<small>p/m</small></span>
+                    <ChevronRight size={16} className="px-abo-pijl" />
+                  </button>))}
+              </div>
+            </div>);
+        })}
+        {groepen.length > meer && <div style={{ textAlign: 'center' }}><Btn onClick={() => setMeer(meer + 60)}>Meer klanten tonen ({groepen.length - meer} over)</Btn></div>}
+      </div>
     </>);
 }
 

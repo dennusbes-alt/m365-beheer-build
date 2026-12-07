@@ -130,7 +130,7 @@ function Meldingen({ kop, openApparaat }) {
       </Hero>
       {kop}
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="headrow" style={{ margin: '4px 0 8px', flexWrap: 'wrap', gap: 8 }}>
+      <div className="headrow rk-filterbalk">
         <div className="btns" style={{ alignItems: 'center' }}>
           <select value={ernst} onChange={(e) => setErnst(e.target.value)} style={{ width: 'auto' }}><option value="">Alle ernst</option>{ERNST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           {(d.orgs || []).length > 1 && <select value={org} onChange={(e) => setOrg(e.target.value)} style={{ width: 'auto', maxWidth: 240 }}>
@@ -368,7 +368,7 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
           <SearchBox value={q} onChange={setQ} placeholder="Zoek computer, klant, IP of besturingssysteem..." />
           <div className="btns" style={{ alignItems: 'center', marginTop: 6 }}>
             <span className="hint" style={{ margin: 0 }}>Licentie:</span>
-            {[['', 'alle'], ['zonderedr', 'zonder EDR'], ['zonderav', 'zonder AV'], ['geen', 'zonder licentie']].map(([k, l]) => <Btn key={k} s v={licFilter === k ? 'p' : ''} onClick={() => setLicFilter(k)}>{l}</Btn>)}
+            <div className="rk-pills" style={{ margin: 0 }}>{[['', 'Alle'], ['zonderedr', 'Zonder EDR'], ['zonderav', 'Zonder AV'], ['geen', 'Zonder licentie']].map(([k, l]) => <button type="button" key={k} className={licFilter === k ? 'on' : ''} onClick={() => setLicFilter(k)}>{l}</button>)}</div>
           </div>
           <div className="btns sdq-bulk" style={{ alignItems: 'center', marginTop: 6 }}>
             <AllesVink ids={lijst.filter((x) => x.id).map((x) => x.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />

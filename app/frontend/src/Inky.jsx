@@ -7,7 +7,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronRight, ExternalLi
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Tabs, csv } from './ui.jsx';
-import { Hero, Kpi, KpiRij, Samenvatting, TeDoen } from './Rijk.jsx';
+import { Avatar, Hero, Kpi, KpiRij, Samenvatting, TeDoen } from './Rijk.jsx';
 import { Lijn, Staven, nl } from './Grafiek.jsx';
 
 const DREIG = { neutral: ['Veilig', 'g'], caution: ['Verdacht', 'o'], danger: ['Gevaarlijk', 'r'] };
@@ -193,24 +193,32 @@ function Overzicht({ periode, klant, setKlant, naar, gemeld }) {
           <Staven rijen={Object.entries(redenen).sort((a, b) => b[1] - a[1]).slice(0, 8)} kleur="hd" />
         </Card>
       </div>
-      <Card title={`Per klant (${rijen.length})`} icon={Mail} right={<Btn s onClick={export_}>CSV</Btn>}>
-        {d.busy && !rijen.length && <Loading text="Klanten ophalen bij INKY..." />}
-        <table className="vastkop">
-          <thead><tr><Th k="name">Klant</Th><Th k="total" r>Berichten</Th><Th k="caution" r>Verdacht</Th><Th k="danger" r>Gevaarlijk</Th><Th k="pct" r>% gevaarlijk</Th>
-            <Th k="open" r>Gemeld open</Th><Th k="top">Meest voorkomende reden</Th></tr></thead>
-          <tbody>{sorted.map((t) => (
-            <tr key={t.id} className="tegelklik" onClick={() => setKlant(klant === t.id ? '' : t.id)} style={klant === t.id ? { background: 'rgba(0,174,239,.08)' } : undefined}>
-              <td><b>{t.name}</b>{t.error && <><br /><small style={{ color: 'var(--rd)' }}>{t.error}</small></>}<br /><small className="hint">{t.domains.join(', ')}</small></td>
-              <td className="r">{nl(t.total)}</td>
-              <td className="r" style={{ color: t.caution ? 'var(--or)' : undefined }}>{nl(t.caution)}</td>
-              <td className="r" style={{ color: t.danger ? 'var(--rd)' : undefined, fontWeight: t.danger ? 700 : undefined }}>{nl(t.danger)}</td>
-              <td className="r">{pc(t.danger, t.total)}</td>
-              <td className="r">{t.open ? <Chip k="o">{t.open}</Chip> : <span className="hint">0</span>}</td>
-              <td><small>{t.top}</small></td>
-            </tr>))}</tbody>
-        </table>
-        <div className="hint">Klik een klant om alle tabbladen op die klant te filteren (nogmaals klikken = alle klanten).</div>
-      </Card>
+      <div className="cd-balk" style={{ marginTop: 14 }}>
+        <b className="ik-kop"><Mail size={16} />Per klant ({rijen.length})</b>
+        <span className="hint" style={{ margin: 0, flex: 1 }}>Klik een klant om alle tabbladen op die klant te filteren (nogmaals klikken = alle klanten).</span>
+        <Btn s onClick={export_}>CSV</Btn>
+      </div>
+      {d.busy && !rijen.length && <Loading text="Klanten ophalen bij INKY..." />}
+      <div className="cd-lijst">
+        {sorted.map((t) => {
+          const tot2 = Math.max(1, t.total || 0);
+          const st = t.danger ? 'err' : t.caution ? 'warn' : 'ok';
+          return (
+            <div key={t.id} className={`cd-kaart bk-kaart b-${st}${klant === t.id ? ' gekozen' : ''}`}>
+              <div className="cd-rij" onClick={() => setKlant(klant === t.id ? '' : t.id)}>
+                <Avatar t={t.name} />
+                <span className="cd-naam"><b>{t.name}</b><small>{t.domains.join(', ')}</small>{t.error && <small style={{ color: 'var(--rd)' }}>{t.error}</small>}</span>
+                <span className="bk-verdeling" title={`${nl(t.neutral)} veilig · ${nl(t.caution)} verdacht · ${nl(t.danger)} gevaarlijk`}>
+                  <span className="bk-balk">{[['ok', t.neutral], ['warn', t.caution], ['err', t.danger]].filter(([, n]) => n > 0).map(([x, n]) => <i key={x} className={`v-${x}`} style={{ width: `${(n / tot2) * 100}%` }} />)}</span>
+                  <small><em className="v-warn">{nl(t.caution)} verdacht</em><em className="v-err">{nl(t.danger)} gevaarlijk</em></small>
+                </span>
+                <span className="px-klqty"><b>{nl(t.total)}</b><small>berichten · {pc(t.danger, t.total)}</small></span>
+                <span className="ik-reden"><small>Meest voorkomend</small>{t.top || '-'}</span>
+                <span className="bk-acties">{t.open ? <Chip k="o">{t.open} gemeld open</Chip> : <span className="bk-gedaan"><CheckCircle2 size={15} />niets gemeld</span>}</span>
+              </div>
+            </div>);
+        })}
+      </div>
     </>);
 }
 
