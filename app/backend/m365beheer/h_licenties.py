@@ -16,6 +16,7 @@ import json
 import re
 import logging
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -354,6 +355,49 @@ def lic_klant(c: Ctx, b: dict) -> dict:
     rijen.sort(key=lambda x: (x['product'].lower(), x['term']))
     return {'licenses': rijen, 'messages': meld, 'at': datetime.now().strftime('%H:%M'), 'microsoft': m is not None, 'pax8': p8 is not None}
 
+
+
+_VRIJ: dict = {}
+
+
+def vrije_licenties(staat, tid: str, vers: bool = False) -> list[dict]:
+    """Microsoft 365-licenties van de klant met aantallen (gekocht, in gebruik, vrij); 10 min onthouden."""
+    item = _VRIJ.get(tid)
+    if item and not vers and time.time() - item[0] < 600:
+        return item[1]
+    skus = [{'id': s['id'], 'name': s['name'], 'part': s.get('part') or '', 'total': s['total'], 'used': s['used'], 'free': max(0, s['free'])}
+            for s in _ms_licenties(staat, tid)['skus']]
+    _VRIJ[tid] = (time.time(), skus)
+    return skus
+
+
+def zelfde_licentie(a: str, b: str) -> bool:
+    ka, kb = _kern(a), _kern(b)
+    return bool(ka and kb) and (ka == kb or (len(ka) >= 2 and ka <= kb) or (len(kb) >= 2 and kb <= ka))
+
+
+@api('lic.vrij')
+def lic_vrij(c: Ctx, b: dict) -> dict:
+    """{companyId? | tid? | pax8Id?, company?, product?, fresh?}: welke licenties de klant in Microsoft 365 nog vrij (niet toegewezen) heeft.
+    Via de centrale klantkoppeling (Autotask <-> Microsoft 365 <-> Pax8). Met product: `match` = dezelfde licentie met vrije plekken."""
+    from .h_koppel import _m365, _vul, klant
+    _zet_auth(c)
+    _vul(c)
+    k = klant(c.staat, b.get('companyId'), str(b.get('tid') or ''), str(b.get('pax8Id') or ''), str(b.get('company') or ''))
+    tid = k['tid']
+    if not tid:
+        return {'tid': '', 'licenses': [], 'match': [], 'reason': 'Deze klant is nog niet aan een Microsoft 365-tenant gekoppeld (Instellingen > Klantkoppelingen).'}
+    m = next((x for x in _m365(c.staat) if x['id'] == tid), {})
+    if m and m.get('access') is False:
+        return {'tid': tid, 'tenant': m.get('name') or '', 'licenses': [], 'match': [], 'reason': f"Geen toegang tot Microsoft 365 van {m.get('name') or 'de klant'} (GDAP)."}
+    try:
+        skus = vrije_licenties(c.staat, tid, bool(b.get('fresh')))
+    except Exception as e:   # noqa: BLE001
+        return {'tid': tid, 'tenant': m.get('name') or k['tenant'], 'licenses': [], 'match': [], 'reason': f'Microsoft 365 is nu niet te lezen: {str(e)[:160]}'}
+    prod = re.sub(r'\s*\[[^\]]*\]', '', str(b.get('product') or '')).strip()
+    match = [s for s in skus if prod and zelfde_licentie(prod, s['name'])]
+    return {'tid': tid, 'tenant': m.get('name') or k['tenant'], 'licenses': [s for s in skus if s['total'] > 0], 'match': match,
+            'free': [s for s in skus if s['free'] > 0], 'at': datetime.now().strftime('%H:%M')}
 
 def voor_tickets() -> dict:
     """{ticketId: laatste aanvraag} voor de ticketlijst en het ticketvenster (iedereen ziet of hij al wordt opgepakt en door wie)."""

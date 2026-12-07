@@ -132,3 +132,134 @@ def doc_klant(c: Ctx, b: dict) -> dict:
     return {'org': o['name'], 'orgId': o['id'], 'supported': r['supported'], 'error': r['error'], 'folders': vaste + sorted(top, key=lambda x: x['name'].lower()),
             'loose': los, 'assets': sorted(assets, key=lambda x: (x['type'], x['title'].lower())), 'assetsLoading': not IG._INDEX.get('t'),
             'total': len(r['docs']) + len(assets), 'at': datetime.now().strftime('%H:%M')}
+
+
+# ---------------------------------------------------------------- Mappen beheren (v2.122.4): toevoegen, hernoemen en verwijderen (ook in bulk)
+def _mappen_org(c: Ctx, b: dict) -> tuple[dict, list[dict]]:
+    from .h_docitglue import _org
+    _zet_auth(c)
+    o = _org(str(b.get('org') or ''))
+    return o, _ruw(o['id'], True)['folders']
+
+
+def _vaste_ids(org_id) -> set:
+    """De 9 vaste mappen van de app: niet hernoemen of verwijderen (de app maakt ze anders opnieuw en zet er documenten in)."""
+    from . import h_itgluemap as MAP
+    namen = {MAP.naam(k) for k, _, _ in MAP.MAPPEN}
+    return {str(m['id']) for m in _ruw(org_id, False)['folders'] if not m['parent'] and m['name'] in namen}
+
+
+def _klaar(org_id) -> None:
+    with _lock:
+        _CACHE.pop(str(org_id), None)
+
+
+@api('doc.map.nieuw')
+def doc_map_nieuw(c: Ctx, b: dict) -> dict:
+    """{org, names: [..] of name, parent?}: een of meer nieuwe mappen (in de gekozen map, anders bovenaan)."""
+    from . import h_itgluemap as MAP
+    o, mappen = _mappen_org(c, b)
+    parent = str(b.get('parent') or '') or None
+    if parent and parent not in {str(m['id']) for m in mappen}:
+        raise ApiFout('De bovenliggende map bestaat niet meer; vernieuw de lijst.')
+    namen = [str(x).strip()[:250] for x in (b.get('names') or [b.get('name')]) if str(x or '').strip()]
+    if not namen:
+        raise ApiFout('Geef de map een naam.')
+    al = {m['name'].lower() for m in mappen if str(m['parent'] or '') == str(parent or '')}
+    gemaakt, fout = [], []
+    for n in namen:
+        if n.lower() in al:
+            fout.append(f'{n}: bestaat al op deze plek')
+            continue
+        try:
+            MAP._maak_map(o['id'], n, parent)
+            gemaakt.append(n)
+            al.add(n.lower())
+        except ApiFout as e:
+            fout.append(f'{n}: {e}')
+    _klaar(o['id'])
+    if gemaakt:
+        c.L(f"IT Glue {o['name']}: map{'pen' if len(gemaakt) > 1 else ''} {', '.join(gemaakt)} aangemaakt.")
+    return {'made': gemaakt, 'errors': fout}
+
+
+@api('doc.map.hernoem')
+def doc_map_hernoem(c: Ctx, b: dict) -> dict:
+    """{org, items: [{id, name}]}: mappen hernoemen."""
+    from . import h_itglue as IG
+    o, mappen = _mappen_org(c, b)
+    per = {str(m['id']): m for m in mappen}
+    vast = _vaste_ids(o['id'])
+    klaar, fout = [], []
+    for x in b.get('items') or []:
+        mid, n = str(x.get('id') or ''), str(x.get('name') or '').strip()[:250]
+        m = per.get(mid)
+        if not m:
+            fout.append(f'{mid}: bestaat niet meer')
+            continue
+        if not n or n == m['name']:
+            continue
+        if mid in vast:
+            fout.append(f"{m['name']}: vaste map van de app, de naam blijft zo")
+            continue
+        try:
+            IG._req('PATCH', f"/organizations/{o['id']}/relationships/document_folders/{mid}",
+                    body={'data': {'type': 'document-folders', 'attributes': {'name': n}}})
+            klaar.append(f"{m['name']} -> {n}")
+        except ApiFout as e:
+            fout.append(f"{m['name']}: {e}")
+    _klaar(o['id'])
+    if klaar:
+        c.L(f"IT Glue {o['name']}: hernoemd: {'; '.join(klaar)}.")
+    return {'done': klaar, 'errors': fout}
+
+
+@api('doc.map.weg')
+def doc_map_weg(c: Ctx, b: dict) -> dict:
+    """{org, ids, force?}: mappen verwijderen. Een map met documenten (ook in submappen) alleen met force; submappen gaan mee."""
+    from . import h_itgluemap as MAP
+    from .h_documentatie import _probeer
+    o, mappen = _mappen_org(c, b)
+    per = {str(m['id']): m for m in mappen}
+    kids: dict = {}
+    for m in mappen:
+        if m['parent']:
+            kids.setdefault(str(m['parent']), []).append(str(m['id']))
+    docs = _ruw(o['id'], False)['docs']
+
+    def onder(mid):
+        return [mid] + [y for k in kids.get(mid, []) for y in onder(k)]
+    vast = _vaste_ids(o['id'])
+    gekozen = [str(i) for i in b.get('ids') or [] if str(i) in per]
+    # alleen de bovenste van de keuze (een submap van een gekozen map gaat vanzelf mee)
+    alle = {x for i in gekozen for x in onder(i)}
+    top = [i for i in gekozen if not any(i in onder(j)[1:] for j in gekozen if j != i)]
+    if any(i in vast for i in top):
+        raise ApiFout('De vaste mappen van de app (1 t/m 9) kun je niet verwijderen; de app maakt ze anders opnieuw aan.')
+    met_docs = sum(1 for d in docs if str(d.get('folder')) in alle)
+    if met_docs and not b.get('force'):
+        return {'needForce': True, 'documents': met_docs, 'folders': len(alle)}
+    klaar, fout = [], []
+    for i in top:
+        volgorde = list(reversed(onder(i)))   # eerst de diepste submappen
+        for mid in volgorde:
+            try:
+                _probeer([('DELETE', f"/organizations/{o['id']}/relationships/document_folders/{mid}", None),
+                          ('DELETE', f"/organizations/{o['id']}/relationships/document_folders",
+                           {'data': [{'type': 'document-folders', 'attributes': {'id': int(mid)}}]})], 'map verwijderen')
+                if mid == i:
+                    klaar.append(per[mid]['name'])
+            except ApiFout as e:
+                fout.append(f"{per[mid]['name']}: {e}")
+                break
+    with MAP._lock:   # onthouden map-id's (bijv. projectmappen) van verwijderde mappen vergeten
+        d = MAP.GEDEELD.lees_json('itglue-mappen', 0)
+        e_ = d.get(str(o['id'])) or {}
+        if any(str(v) in alle for v in e_.values()):
+            d[str(o['id'])] = {k: v for k, v in e_.items() if str(v) not in alle}
+            MAP.GEDEELD.schrijf_raw('itglue-mappen', d)
+        MAP._GEHEUGEN.pop(str(o['id']), None)
+    _klaar(o['id'])
+    if klaar:
+        c.L(f"IT Glue {o['name']}: map{'pen' if len(klaar) > 1 else ''} {', '.join(klaar)} verwijderd{f' (met {met_docs} documenten)' if met_docs else ''}.")
+    return {'done': klaar, 'errors': fout}

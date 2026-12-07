@@ -2,10 +2,10 @@
 // een Justdata-mailbox; de app leest die en toont of medewerkers de trainingen echt volgen en hoe de phishingtests gingen.
 // Alleen inzage; export als PDF voor de klant en CSV per medewerker.
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Building2, FileDown, FileText, FileUp, GraduationCap, Link2, Mail, RefreshCw, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Building2, CalendarClock, CalendarPlus, CheckCircle2, ChevronDown, ChevronRight, FileDown, FileText, FileUp, GraduationCap, Link2, Mail, Pencil, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Check, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
+import { Btn, Check, Chip, Loading, SubNav, csv } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -30,86 +30,114 @@ function Trend({ punten, veld }) {
   return <svg width={w} height={h + 2} aria-label="Verloop"><polyline points={xy} fill="none" stroke="var(--hd)" strokeWidth="1.6" /></svg>;
 }
 
+// v2.122.4: nieuwe opmaak (klantkaarten zoals Pax8) en campagneplanning per klant (ontvangers en schema; zie h_bpcampagne.py).
+const KLEUREN = ['#1b7ea9', '#00aeef', '#1b8a55', '#7c4dbd', '#c2410c', '#0f766e', '#b45309', '#be185d', '#003f6b', '#4f46e5'];
+const kleurVan = (t) => KLEUREN[[...String(t || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KLEUREN.length];
+const initialen = (t) => String(t || '?').replace(/\b(b\.?v\.?|bv|holding|de|het|van)\b/gi, '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const Logo = ({ t }) => <span className="px-logo" style={{ background: kleurVan(t) }}>{initialen(t)}</span>;
+const PLAN_ST = { sent: ['verzonden', 'mu'], opened: ['geopend', 'b'], clicked: ['geklikt', 'o'], submitted: ['gegevens ingevuld', 'r'], reported: ['gemeld', 'g'],
+  started: ['gestart', 'b'], completed: ['voltooid', 'g'], failed: ['niet geslaagd', 'r'], missing: ['niet ontvangen', 'o'] };
+const SOORT_I = { phishing: Mail, training: GraduationCap };
+
+const KL_FILTERS = [
+  ['alle', 'Alle klanten', () => true],
+  ['aandacht', 'Extra aandacht', (k) => k.riskUsers > 0],
+  ['nooit', 'Nooit begonnen', (k) => k.neverStarted > 0],
+  ['inrichten', 'In BullPhish inrichten', (k) => k.setupDue > 0],
+  ['gepland', 'Met planning', (k) => k.plans > 0],
+  ['zonder', 'Zonder planning', (k) => !k.plans],
+  ['oud', 'Rapport oud', (k) => k.ageDays > 10 && !k.imported],
+];
+const KL_SORT = {
+  naam: ['Klant (A-Z)', (a, b) => a.name.localeCompare(b.name, 'nl')],
+  users: ['Meeste medewerkers', (a, b) => (b.users || 0) - (a.users || 0)],
+  deelname: ['Laagste deelname eerst', (a, b) => (a.participation ?? 101) - (b.participation ?? 101)],
+  nooit: ['Meeste nooit begonnen', (a, b) => (b.neverStarted || 0) - (a.neverStarted || 0)],
+  klik: ['Hoogste klikpercentage', (a, b) => (b.clickRate ?? -1) - (a.clickRate ?? -1)],
+  risico: ['Meeste extra aandacht', (a, b) => (b.riskUsers || 0) - (a.riskUsers || 0)],
+  volgende: ['Eerstvolgende campagne', (a, b) => String(a.nextPlan?.[0] || '9999').localeCompare(String(b.nextPlan?.[0] || '9999'))],
+  oud: ['Oudste rapport eerst', (a, b) => String(a.received || '9999').localeCompare(String(b.received || '9999'))],
+};
+
 export default function BullPhish() {
   const [st, setSt] = useState(null);
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
+  const [f, setF] = useState('alle');
   const [sorteer, setSorteer] = useState('naam');
   const [open, setOpen] = useState(null);
   const laad = (fresh) => api('bp.overzicht', { fresh: !!fresh }, { quiet: true, achter: !fresh }).then(setD).catch((e) => setD({ error: e.message, customers: [], totals: {} }));
-  useEffect(() => { api('bp.status', {}, { quiet: true }).then((s) => { setSt(s); if (s.configured) laad(false); }).catch(() => setSt({})); }, []);
+  useEffect(() => { api('bp.status', {}, { quiet: true }).then((s) => { setSt(s); laad(false); }).catch(() => setSt({})); }, []);
   if (!st) return <div className="klanten breed"><Loading /></div>;
   const inlezen = async () => { if (await exportsInlezen()) { const s = await api('bp.status', {}, { quiet: true }).catch(() => st); setSt(s); setD(null); laad(true); } };
-  if (!st.configured) return <div className="klanten breed"><h2>BullPhish ID</h2><Msg kind="info">Nog niet ingesteld. {st.admin ? 'Stel de mailbox voor de BullPhish-rapporten in onder Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt dit in onder Instellingen > Dark Web ID en BullPhish ID.'}
-    {st.canImport && <> Of lees eerst de historie in uit de gebruikersrapporten (CSV) van BullPhish ID.</>}</Msg>
-    {st.canImport && <Btn v="p" icon={FileUp} onClick={inlezen}>Exports inlezen</Btn>}</div>;
-  if (open) return <Klant sleutel={open} terug={() => setOpen(null)} st={st} herlaad={() => laad(true)} />;
+  if (open) return <Klant sleutel={open.key} basis={open} terug={() => { setOpen(null); laad(false); }} st={st} herlaad={() => laad(true)} />;
   if (!d) return <div className="klanten breed"><Loading text="BullPhish-rapporten uit de mailbox lezen..." /></div>;
   const t = d.totals || {};
-  const SORT = {
-    naam: (a, b) => a.name.localeCompare(b.name, 'nl'),
-    users: (a, b) => (b.users || 0) - (a.users || 0),
-    deelname: (a, b) => (a.participation ?? 101) - (b.participation ?? 101),
-    nooit: (a, b) => (b.neverStarted || 0) - (a.neverStarted || 0),
-    klik: (a, b) => (b.clickRate ?? -1) - (a.clickRate ?? -1),
-    risico: (a, b) => (b.riskUsers || 0) - (a.riskUsers || 0),
-    oud: (a, b) => String(a.received || '').localeCompare(String(b.received || '')),
-  };
-  const lijst = d.customers.filter((k) => !q || `${k.name} ${k.domain}`.toLowerCase().includes(q.toLowerCase())).sort(SORT[sorteer] || SORT.naam);
-  const tegel = (n, l, I, rood, sk) => (
-    <button type="button" className={'db-tegel' + (rood && n ? ' rood' : '') + (sorteer === sk ? ' on' : '')} title="Klik: klanten hierop sorteren" onClick={() => setSorteer(sorteer === sk ? 'naam' : sk)}>
-      <I size={20} /><b>{n ?? 0}</b><span>{l}</span></button>);
+  const alle = [...d.customers, ...(d.planOnly || []).map((k) => ({ ...k, planOnly: true }))];
+  const fn = (KL_FILTERS.find((x) => x[0] === f) || KL_FILTERS[0])[2];
+  const zoek = q.trim().toLowerCase();
+  const lijst = alle.filter(fn).filter((k) => !zoek || `${k.name} ${k.domain}`.toLowerCase().includes(zoek)).sort(KL_SORT[sorteer][1]);
+  const nieuw = async () => { if (await campagneVenster({ klanten: alle })) laad(false); };
   return (
     <div className="klanten breed">
-      <Hero icon={GraduationCap} titel="BullPhish ID" sub={<>Volgen medewerkers van klanten de security awareness-trainingen echt, en hoe gaan de phishingtests? {st.mailbox ? ` Uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : ' Uit ingelezen exports.'} Bijgewerkt {d.at || ''}.</>}
+      <Hero icon={GraduationCap} titel="BullPhish ID" sub={<>Security awareness per klant: volgen medewerkers de trainingen, hoe gaan de phishingtests en wat staat er gepland.
+        {st.mailbox ? ` Uitkomsten uit de rapporten die BullPhish naar ${st.mailbox} mailt${st.imports ? ' en ingelezen exports' : ''}.` : st.imports ? ' Uitkomsten uit ingelezen exports.' : ''} {d.at ? `Bijgewerkt ${d.at}.` : ''}</>}
         acties={<>
+          <Btn v="p" icon={CalendarPlus} onClick={nieuw}>Campagne plannen</Btn>
           {st.canImport && <Btn icon={FileUp} onClick={inlezen} title="Training- en Phishing-gebruikersrapporten (CSV) van BullPhish ID inlezen">Exports inlezen</Btn>}
-          <Btn icon={FileDown} onClick={() => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport'],
-            ...d.customers.map((k) => [k.name, k.domain, k.users, k.participation, k.completionRate, k.fullyTrained, k.neverStarted, k.phishSent, k.clickRate, k.submitRate, k.riskUsers, k.received])])}>CSV</Btn>
+          <Btn icon={FileDown} onClick={() => csv('bullphish-klanten.csv', [['Klant', 'Domein', 'Medewerkers', 'Doet mee %', 'Afgerond %', 'Alles afgerond', 'Nooit begonnen', 'Phishing verstuurd', 'Klik %', 'Ingevuld %', 'Extra aandacht', 'Laatste rapport', 'Geplande campagnes', 'Eerstvolgende'],
+            ...alle.map((k) => [k.name, k.domain, k.users ?? '', k.participation ?? '', k.completionRate ?? '', k.fullyTrained ?? '', k.neverStarted ?? '', k.phishSent ?? '', k.clickRate ?? '', k.submitRate ?? '', k.riskUsers ?? '', k.received || '', k.plans || 0, k.nextPlan ? `${datum(k.nextPlan[0])} ${k.nextPlan[1]}` : ''])])}>CSV</Btn>
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        {tegel(t.customers, 'Klanten', Building2, false, 'naam')}
-        {tegel(t.users, 'Medewerkers met BullPhish', Users, false, 'users')}
-        {tegel(t.trainingUsers ? `${Math.round((t.anyCompleted * 100) / t.trainingUsers)}%` : '-', 'Doet mee aan training', GraduationCap, false, 'deelname')}
-        {tegel(t.neverStarted, 'Nooit begonnen', GraduationCap, true, 'nooit')}
-        {tegel(t.phishSent ? `${Math.round((t.phishClicked * 100) / t.phishSent)}%` : '-', 'Klikt op phishing', Mail, false, 'klik')}
-        {tegel(t.riskUsers, 'Extra aandacht', ShieldAlert, true, 'risico')}
+        <Kpi icon={Building2} n={alle.length} l="Klanten" k="b" onClick={() => setF('alle')} />
+        <Kpi icon={Users} n={t.users ?? 0} l="Medewerkers met BullPhish" k="c" onClick={() => setSorteer('users')} />
+        <Kpi icon={GraduationCap} n={t.trainingUsers ? `${Math.round((t.anyCompleted * 100) / t.trainingUsers)}%` : '-'} l="Doet mee aan training" k="g" onClick={() => setSorteer('deelname')} />
+        <Kpi icon={GraduationCap} n={t.neverStarted ?? 0} l="Nooit begonnen" k={t.neverStarted ? 'r' : 'g'} onClick={() => setF('nooit')} />
+        <Kpi icon={Mail} n={t.phishSent ? `${Math.round((t.phishClicked * 100) / t.phishSent)}%` : '-'} l="Klikt op phishing" k="o" onClick={() => setSorteer('klik')} />
+        <Kpi icon={CalendarClock} n={t.setupDue ?? 0} l={`In BullPhish inrichten (${t.plans || 0} gepland)`} k={t.setupDue ? 'r' : 'g'} onClick={() => setF('inrichten')} />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {!d.error && !d.customers.length && <Msg kind="info">Nog geen rapporten gevonden{st.mailbox ? ` in ${st.mailbox}` : ''}. Stel in BullPhish per klant een automatisch gebruikersrapport in (zie Instellingen &gt; Dark Web ID en BullPhish ID){st.canImport ? ', of lees de exports in' : ''}.</Msg>}
-      {t.scanner > 0 && <Msg kind="warn">Bij {t.scanner} klant{t.scanner === 1 ? '' : 'en'} klikt (bijna) iedereen op elke phishingtest. Dat zijn vrijwel zeker geen mensen maar een linkscanner (bijv. Microsoft Defender Safe Links) die elke link opent. Zet de BullPhish-afzenders en -domeinen op de uitzonderingslijst (Safe Links en Advanced Delivery / phishing-simulatie), anders zeggen de klikcijfers niets.</Msg>}
-      {t.stale > 0 && <Msg kind="warn">Van {t.stale} klant(en) is het laatste rapport ouder dan 10 dagen: controleer de automatische rapporten in BullPhish.</Msg>}
-      <div className="headrow" style={{ margin: '4px 0 8px' }}><span className="hint" style={{ margin: 0 }}>Doet mee = minstens een training afgerond. Afgerond = afgeronde trainingen van alle verstuurde. Klik = geklikt of gegevens ingevuld.</span>
-        <div className="btns" style={{ alignItems: 'center' }}><select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
-          {[['naam', 'Klant (A-Z)'], ['users', 'Meeste medewerkers'], ['deelname', 'Laagste deelname eerst'], ['nooit', 'Meeste nooit begonnen'], ['klik', 'Hoogste klikpercentage'], ['risico', 'Meeste extra aandacht'], ['oud', 'Oudste rapport eerst']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-          <div style={{ width: 300 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /></div></div></div>
-      <div className="card" style={{ padding: 0 }}>
-        <table className="vastkop">
-          <thead><tr><th>Klant</th><th className="r">Medewerkers</th><th>Doet mee</th><th>Afgerond</th><th className="r">Nooit begonnen</th><th className="r">Phishing</th><th>Klikt</th><th className="r">Ingevuld</th><th className="r">Extra aandacht</th><th>Laatste rapport</th><th /></tr></thead>
-          <tbody>{lijst.map((k) => (
-            <tr key={k.key} className="tegelklik" onClick={() => setOpen(k.key)}>
-              <td><b>{k.name}</b><br /><small className="hint">{k.imported ? `uit export${k.period ? ` · ${k.period}` : ''}` : k.domain}{k.manual ? ' · handmatig gekoppeld' : ''}</small></td>
-              <td className="r">{k.users || <span className="hint">nog geen deelnemers</span>}</td>
-              <td style={{ minWidth: 120 }}><Chip k={kl(k.participation)}>{pct(k.participation)}</Chip> <small className="hint">{k.anyCompleted}/{k.trainingUsers}</small><Balk v={k.participation} k={kl(k.participation)} /></td>
-              <td style={{ minWidth: 110 }}><Chip k={kl(k.completionRate)}>{pct(k.completionRate)}</Chip> <Trend punten={k.trend} veld="completionRate" /></td>
-              <td className="r">{k.neverStarted ? <b style={{ color: 'var(--rd)' }}>{k.neverStarted}</b> : 0}</td>
-              <td className="r">{k.phishSent || '-'}</td>
-              <td><Chip k={klOm(k.clickRate)}>{pct(k.clickRate)}</Chip>{k.scannerSuspect && <> <Chip k="o" title="Vrijwel zeker een linkscanner, geen mensen">scanner?</Chip></>}</td>
-              <td className="r">{k.phishSubmitted || 0}</td>
-              <td className="r">{k.riskUsers ? <b style={{ color: 'var(--rd)' }}>{k.riskUsers}</b> : 0}</td>
-              <td><small>{k.received?.slice(0, 10).split('-').reverse().join('-')}</small>{k.ageDays > 10 && !k.imported && <><br /><Chip k="o">{k.ageDays} dagen oud</Chip></>}</td>
-              <td className="r" style={{ whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
-                <Btn s icon={FileText} title="Rapport voor de klant (PDF)" onClick={() => act('bp.pdf', { key: k.key, users: true }, { msg: 'Rapport maken...' })}>PDF</Btn></td>
-            </tr>))}</tbody>
-        </table>
+      {!st.configured && <Msg kind="info">De rapporten van BullPhish worden nog niet ingelezen. {st.admin ? 'Stel de mailbox in onder Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt dit in onder Instellingen > Dark Web ID en BullPhish ID.'} Campagnes plannen kan al wel.</Msg>}
+      {t.scanner > 0 && <Msg kind="warn">Bij {t.scanner} klant{t.scanner === 1 ? '' : 'en'} klikt (bijna) iedereen op elke phishingtest. Dat is vrijwel zeker een linkscanner (bijv. Microsoft Defender Safe Links) en geen mensen. Zet de BullPhish-afzenders op de uitzonderingslijst (Safe Links en Advanced Delivery / phishing-simulatie).</Msg>}
+      {t.setupDue > 0 && <Msg kind="warn">{t.setupDue} geplande ronde{t.setupDue === 1 ? '' : 's'} start{t.setupDue === 1 ? '' : 'en'} binnen 7 dagen en {t.setupDue === 1 ? 'is' : 'zijn'} nog niet in BullPhish ingericht. BullPhish heeft geen koppeling: richt de campagne in het BullPhish-portaal in en vink hem daarna af in de klant.</Msg>}
+      <div className="cd-balk px-klbalk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant of domein..." /></div>
+        <div className="rk-pills" style={{ margin: 0 }}>{KL_FILTERS.map(([k, l, fx]) => { const n = alle.filter(fx).length; return (k === 'alle' || n) ? <button type="button" key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}<span>{n}</span></button> : null; })}</div>
+        <label className="px-sort"><ArrowUpDown size={14} /><select value={sorteer} onChange={(e) => setSorteer(e.target.value)} aria-label="Sorteren">{Object.entries(KL_SORT).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      </div>
+      <div className="cd-lijst">
+        {!lijst.length && <div className="rk-leeg"><GraduationCap size={34} /><b>Geen klanten in deze selectie</b><span>{alle.length ? 'Kies een ander filter of wis het zoeken.' : 'Nog geen rapporten en geen planning. Plan een campagne of lees de exports in.'}</span></div>}
+        {lijst.map((k) => (
+          <div key={k.key} className={`cd-kaart bp-kaart ${k.riskUsers ? 's-mislukt' : k.planOnly ? 's-gemaakt' : (k.participation ?? 0) >= 80 ? 's-getekend' : 's-tekenen'}`}>
+            <div className="cd-rij" onClick={() => setOpen(k)}>
+              <Logo t={k.name} />
+              <span className="cd-naam"><b>{k.name}</b>
+                <small>{k.planOnly ? 'nog geen rapport uit BullPhish' : k.imported ? `uit export${k.period ? ` · ${k.period}` : ''}` : k.domain}{k.manual ? ' · handmatig gekoppeld' : ''}{k.users ? ` · ${k.users} medewerkers` : ''}</small></span>
+              {!k.planOnly && <>
+                <span className="bp-maat" title="Doet mee = minstens één training afgerond"><small>Doet mee</small><b className={`bp-t-${kl(k.participation)}`}>{pct(k.participation)}</b><Balk v={k.participation} k={kl(k.participation)} /></span>
+                <span className="bp-maat" title="Afgeronde trainingen van alle verstuurde"><small>Afgerond</small><b className={`bp-t-${kl(k.completionRate)}`}>{pct(k.completionRate)}</b><Trend punten={k.trend || []} veld="completionRate" /></span>
+                <span className="bp-maat" title="Geklikt of gegevens ingevuld"><small>Klikt</small><b className={`bp-t-${klOm(k.clickRate)}`}>{pct(k.clickRate)}</b>{k.scannerSuspect ? <Chip k="o">scanner?</Chip> : <small>{k.phishSent || 0} verstuurd</small>}</span>
+                <span className="bp-maat"><small>Aandacht</small><b className={k.riskUsers ? 'bp-t-r' : 'bp-t-g'}>{k.riskUsers || 0}</b><small>{k.neverStarted || 0} nooit begonnen</small></span></>}
+              <span className="bp-plan">{k.nextPlan ? <><small>Volgende campagne</small><b>{datum(k.nextPlan[0])}</b><small>{k.nextPlan[1]}</small></> : <small className="hint">geen planning</small>}
+                {k.setupDue > 0 && <Chip k="r">{k.setupDue} inrichten</Chip>}</span>
+              <ChevronRight size={17} />
+            </div>
+          </div>))}
       </div>
     </div>);
 }
 
-function Klant({ sleutel, terug, st, herlaad }) {
+function Klant({ sleutel, basis, terug, st, herlaad }) {
   const [d, setD] = useState(null);
+  const [plan, setPlan] = useState(null);
+  const [deel, setDeel] = useState(basis.planOnly ? 'campagnes' : 'overzicht');
   const [filter, setFilter] = useState('');
   const [q, setQ] = useState('');
-  const laad = () => api('bp.klant', { key: sleutel }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  const [openU, setOpenU] = useState(null);
+  const laad = () => {
+    if (!basis.planOnly) api('bp.klant', { key: sleutel }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+    else setD({ ...basis, report: { users: [], training: [], phishing: [] }, history: [] });
+    api('bp.plan.lijst', { key: sleutel }, { quiet: true }).then(setPlan).catch(() => setPlan({ items: [], recipients: [] }));
+  };
   useEffect(() => { laad(); }, [sleutel]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading /></div>;
   if (d.error) return <div className="klanten breed"><Btn s icon={ArrowLeft} onClick={terug}>Terug</Btn><Msg kind="warn">{d.error}</Msg></div>;
@@ -124,58 +152,222 @@ function Klant({ sleutel, terug, st, herlaad }) {
     const x = await openModal((close) => <Koppelen d={d} close={close} />);
     if (x && await act('bp.koppel', { key: sleutel, ...x }, { msg: 'Koppelen...' })) { toast('Gekoppeld.', 'g'); laad(); herlaad(); }
   };
-  const tegel = (n, l, k, I = Users) => <Kpi icon={I} n={n} l={l} k={k === 'mu' ? 'c' : k} />;
+  const klant = { key: sleutel, name: d.name, companyId: d.companyId, tid: d.tid };
+  const nieuw = async (item) => { if (await campagneVenster({ klant, item, ontvangers: plan?.recipients || [] })) laad(); };
+  const items = plan?.items || [];
+  const due = items.reduce((n, p) => n + p.setupDue.length, 0);
+  // per ontvanger alle campagnes uit het rapport (training en phishing), nieuwste eerst
+  const camps = [...r.training.map((c) => ({ ...c, kind: 'training' })), ...r.phishing.map((c) => ({ ...c, kind: 'phishing' }))].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const vanU = (g) => camps.map((c) => ({ ...c, status: g.camps?.[c.kind]?.[`${c.name}|${c.date}`] || '' })).filter((c) => c.status);
   return (
     <div className="klanten breed">
       <div className="btns" style={{ marginBottom: 8 }}><Btn s icon={ArrowLeft} onClick={terug}>Alle klanten</Btn></div>
-      <Hero icon={GraduationCap} titel={d.name} sub={`BullPhish ID · ${d.domain} · rapport van ${d.received} (${r.file})`}
+      <Hero icon={GraduationCap} titel={d.name} sub={basis.planOnly ? 'BullPhish ID · nog geen rapport ontvangen; de planning staat hieronder.' : `BullPhish ID · ${d.domain} · rapport van ${d.received} (${r.file})`}
         acties={<>
-          <Btn v="p" icon={FileText} onClick={pdf}>Rapport voor de klant (PDF)</Btn>
-          <Btn icon={FileDown} onClick={() => csv(`bullphish-${d.domain}.csv`, [['Naam', 'E-mail', 'Functie', 'Trainingen ontvangen', 'Afgerond', 'Niet geslaagd', 'Afgerond %', 'Phishingtests', 'Geklikt', 'Gegevens ingevuld', 'Beoordeling'],
-            ...r.users.map((g) => [g.name, g.email, g.position, g.trAssigned, g.trCompleted, g.trFailed, g.trRate ?? '', g.phTargeted, g.phClicked, g.phSubmitted, RISICO[g.risk][0]])])}>CSV per medewerker</Btn>
+          <Btn v="p" icon={CalendarPlus} onClick={() => nieuw(null)}>Campagne plannen</Btn>
+          {!basis.planOnly && <Btn icon={FileText} onClick={pdf}>Rapport (PDF)</Btn>}
+          {!basis.planOnly && <Btn icon={FileDown} onClick={() => csv(`bullphish-${d.domain}.csv`, [['Naam', 'E-mail', 'Functie', 'Trainingen ontvangen', 'Afgerond', 'Niet geslaagd', 'Afgerond %', 'Phishingtests', 'Geklikt', 'Gegevens ingevuld', 'Beoordeling'],
+            ...r.users.map((g) => [g.name, g.email, g.position, g.trAssigned, g.trCompleted, g.trFailed, g.trRate ?? '', g.phTargeted, g.phClicked, g.phSubmitted, RISICO[g.risk][0]])])}>CSV</Btn>}
           {d.tid && <Btn s icon={ShieldCheck} onClick={() => naarM365({ tid: d.tid, company: d.name, view: 'users' })}>Microsoft 365</Btn>}
           {d.companyId != null && <Btn s icon={Building2} onClick={() => openBedrijf(d.companyId)}>Bedrijf</Btn>}
-          {(st.directie || st.admin) && <Btn s icon={Link2} onClick={koppel}>Koppelen</Btn>}</>}>
-        {tegel(d.users, 'Medewerkers met BullPhish', 'b')}
-        {tegel(pct(d.participation), `Doet mee aan training (${d.anyCompleted}/${d.trainingUsers})`, kl(d.participation), GraduationCap)}
-        {tegel(pct(d.completionRate), `Trainingen afgerond (${d.completedAssignments}/${d.assignments})`, kl(d.completionRate), GraduationCap)}
-        {tegel(d.neverStarted, 'Nooit begonnen', d.neverStarted ? 'r' : 'g')}
-        {tegel(pct(d.clickRate), `Klikt op phishing (${d.phishClicked}/${d.phishSent})${d.scannerSuspect ? ' · vermoedelijk linkscanner' : ''}`, d.scannerSuspect ? 'o' : klOm(d.clickRate), Mail)}
-        {tegel(d.phishSubmitted, 'Gegevens ingevuld', d.phishSubmitted ? 'r' : 'g', ShieldAlert)}
+          {!basis.planOnly && (st.directie || st.admin) && <Btn s icon={Link2} onClick={koppel}>Koppelen</Btn>}</>}>
+        {!basis.planOnly && <>
+          <Kpi icon={Users} n={d.users} l="Medewerkers met BullPhish" k="b" />
+          <Kpi icon={GraduationCap} n={pct(d.participation)} l={`Doet mee aan training (${d.anyCompleted}/${d.trainingUsers})`} k={kl(d.participation) === 'mu' ? 'c' : kl(d.participation)} />
+          <Kpi icon={GraduationCap} n={pct(d.completionRate)} l={`Trainingen afgerond (${d.completedAssignments}/${d.assignments})`} k={kl(d.completionRate) === 'mu' ? 'c' : kl(d.completionRate)} />
+          <Kpi icon={Mail} n={pct(d.clickRate)} l={`Klikt op phishing (${d.phishClicked}/${d.phishSent})${d.scannerSuspect ? ' · vermoedelijk linkscanner' : ''}`} k={d.scannerSuspect ? 'o' : klOm(d.clickRate) === 'mu' ? 'c' : klOm(d.clickRate)} />
+          <Kpi icon={ShieldAlert} n={d.phishSubmitted} l="Gegevens ingevuld" k={d.phishSubmitted ? 'r' : 'g'} /></>}
+        <Kpi icon={CalendarClock} n={items.length} l={due ? `Campagnes · ${due} nog inrichten` : 'Geplande campagnes'} k={due ? 'r' : 'c'} onClick={() => setDeel('campagnes')} />
       </Hero>
-      <div className="sd-twee" style={{ marginTop: 12 }}>
-        <div className="card" style={{ padding: 0 }}>
-          <div style={{ padding: '10px 12px 0' }}><b><GraduationCap size={15} style={{ verticalAlign: -2 }} /> Trainingen</b></div>
-          <table className="vastkop"><thead><tr><th>Training</th><th>Datum</th><th className="r">Ontvangers</th><th className="r">Afgerond</th><th className="r">Niet geslaagd</th><th className="r">Nog open</th><th>Afgerond</th></tr></thead>
-            <tbody>{r.training.map((c) => <tr key={c.name + c.date}><td>{c.name}</td><td>{datum(c.date)}</td><td className="r">{c.targets}</td><td className="r">{c.completed}</td><td className="r">{c.failed}</td><td className="r">{c.started + c.notStarted}</td><td><Chip k={kl(c.rate)}>{c.rate}%</Chip></td></tr>)}</tbody></table>
-          {!r.training.length && <div className="hint" style={{ padding: 12 }}>Geen trainingen in dit rapport.</div>}
+      <SubNav value={deel} onChange={setDeel} items={[!basis.planOnly && ['overzicht', 'Overzicht', GraduationCap, 0, 'Trainingen, phishingtests en verloop'],
+        ['campagnes', 'Campagnes en planning', CalendarClock, due || items.length, 'Ontvangers en schema per campagne'], !basis.planOnly && ['ontvangers', 'Per ontvanger', Users, r.users.length, 'Alle campagnes per medewerker']]} />
+      {deel === 'overzicht' && <>
+        <div className="sd-twee" style={{ marginTop: 12 }}>
+          <CampTabel titel="Trainingen" I={GraduationCap} lijst={r.training} soort="training" />
+          <CampTabel titel="Phishingtests" I={Mail} lijst={r.phishing} soort="phishing" />
         </div>
-        <div className="card" style={{ padding: 0 }}>
-          <div style={{ padding: '10px 12px 0' }}><b><Mail size={15} style={{ verticalAlign: -2 }} /> Phishingtests</b></div>
-          <table className="vastkop"><thead><tr><th>Phishingtest</th><th>Datum</th><th className="r">Verstuurd</th><th className="r">Geopend</th><th className="r">Geklikt</th><th className="r">Ingevuld</th><th>Klik</th></tr></thead>
-            <tbody>{r.phishing.map((c) => <tr key={c.name + c.date}><td>{c.name}</td><td>{datum(c.date)}</td><td className="r">{c.sent}</td><td className="r">{c.opened}</td><td className="r">{c.clicked}</td><td className="r">{c.submitted}</td><td><Chip k={klOm(c.clickRate)}>{c.clickRate}%</Chip></td></tr>)}</tbody></table>
-          {!r.phishing.length && <div className="hint" style={{ padding: 12 }}>Geen phishingtests in dit rapport.</div>}
+        {d.history.length > 1 && <div className="card" style={{ marginTop: 12 }}><b>Verloop over de rapporten</b>
+          <table className="vastkop" style={{ marginTop: 6 }}><thead><tr><th>Rapport</th><th className="r">Medewerkers</th><th>Doet mee</th><th>Afgerond</th><th>Klikt</th></tr></thead>
+            <tbody>{[...d.history].reverse().map((h) => <tr key={h.received}><td>{h.received}</td><td className="r">{h.users}</td><td>{pct(h.participation)}</td><td>{pct(h.completionRate)}</td><td>{pct(h.clickRate)}</td></tr>)}</tbody></table></div>}
+      </>}
+      {deel === 'campagnes' && <Campagnes items={items} laad={laad} bewerk={nieuw} />}
+      {deel === 'ontvangers' && <>
+        <div className="cd-balk px-klbalk" style={{ marginTop: 12 }}>
+          <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek medewerker..." /></div>
+          <div className="rk-pills" style={{ margin: 0 }}>{[['', 'Iedereen'], ['risico', 'Extra aandacht'], ['niets', 'Nog geen training afgerond'], ['geklikt', 'Geklikt op phishing'], ['klaar', 'Alles afgerond']].map(([k, l]) => <button type="button" key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>
         </div>
+        <div className="cd-lijst">
+          {!users.length && <div className="rk-leeg"><Users size={34} /><b>Geen medewerkers in deze selectie</b></div>}
+          {users.map((g) => {
+            const o = openU === g.email;
+            const lijstU = o ? vanU(g) : [];
+            return (
+              <div key={g.email} className={`cd-kaart ${g.risk === 'hoog' ? 's-mislukt' : g.risk === 'middel' ? 's-tekenen' : 's-getekend'}${o ? ' open' : ''}`}>
+                <div className="cd-rij" onClick={() => setOpenU(o ? null : g.email)}>
+                  <Logo t={g.name} />
+                  <span className="cd-naam"><b>{g.name}</b><small>{g.email}{g.position ? ` · ${g.position}` : ''}</small></span>
+                  <span className="bp-maat"><small>Training</small>{g.trAssigned ? <Chip k={kl(g.trRate)}>{g.trCompleted}/{g.trAssigned} afgerond</Chip> : <span className="hint">-</span>}</span>
+                  <span className="bp-maat"><small>Phishing</small>{g.phTargeted ? (g.phSubmitted ? <Chip k="r">{g.phSubmitted}x ingevuld</Chip> : g.phClicked ? <Chip k="o">{g.phClicked}x geklikt</Chip> : <Chip k="g">niet geklikt</Chip>) : <span className="hint">-</span>}</span>
+                  <Chip k={RISICO[g.risk][1]}>{RISICO[g.risk][0]}</Chip>
+                  {o ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                </div>
+                {o && <div className="cd-detail">
+                  {!lijstU.length ? <span className="hint">Geen campagnes voor deze medewerker in het laatste rapport.</span>
+                    : <table className="vastkop"><thead><tr><th>Campagne</th><th>Soort</th><th>Datum</th><th>Uitkomst</th></tr></thead>
+                      <tbody>{lijstU.map((c) => { const [l, k] = PLAN_ST[c.status] || [c.status, 'mu']; return <tr key={c.kind + c.name + c.date}><td>{c.name}</td><td>{c.kind === 'training' ? 'Training' : 'Phishingtest'}</td><td>{datum(c.date)}</td><td><Chip k={k}>{l}</Chip></td></tr>; })}</tbody></table>}
+                </div>}
+              </div>);
+          })}
+        </div>
+      </>}
+    </div>);
+}
+
+function CampTabel({ titel, I, lijst, soort }) {
+  return (
+    <div className="card" style={{ padding: 0 }}>
+      <div style={{ padding: '10px 12px 0' }}><b><I size={15} style={{ verticalAlign: -2 }} /> {titel}</b></div>
+      {soort === 'training'
+        ? <table className="vastkop"><thead><tr><th>Training</th><th>Datum</th><th className="r">Ontvangers</th><th className="r">Afgerond</th><th className="r">Niet geslaagd</th><th className="r">Nog open</th><th>Afgerond</th></tr></thead>
+          <tbody>{lijst.map((c) => <tr key={c.name + c.date}><td>{c.name}</td><td>{datum(c.date)}</td><td className="r">{c.targets}</td><td className="r">{c.completed}</td><td className="r">{c.failed}</td><td className="r">{c.started + c.notStarted}</td><td><Chip k={kl(c.rate)}>{c.rate}%</Chip></td></tr>)}</tbody></table>
+        : <table className="vastkop"><thead><tr><th>Phishingtest</th><th>Datum</th><th className="r">Verstuurd</th><th className="r">Geopend</th><th className="r">Geklikt</th><th className="r">Ingevuld</th><th>Klik</th></tr></thead>
+          <tbody>{lijst.map((c) => <tr key={c.name + c.date}><td>{c.name}</td><td>{datum(c.date)}</td><td className="r">{c.sent}</td><td className="r">{c.opened}</td><td className="r">{c.clicked}</td><td className="r">{c.submitted}</td><td><Chip k={klOm(c.clickRate)}>{c.clickRate}%</Chip></td></tr>)}</tbody></table>}
+      {!lijst.length && <div className="hint" style={{ padding: 12 }}>Geen {titel.toLowerCase()} in dit rapport.</div>}
+    </div>);
+}
+
+function Campagnes({ items, laad, bewerk }) {
+  const [open, setOpen] = useState(null);
+  const ingericht = async (p, rondes, on = true) => { if (await act('bp.plan.ingericht', { id: p.id, rounds: rondes, on }, { msg: 'Opslaan...' })) laad(); };
+  const weg = async (p) => { if (await ask(`Campagne "${p.name}" uit de planning halen? In BullPhish zelf verandert niets.`, 'Uit planning', true) && await act('bp.plan.weg', { id: p.id }, { msg: 'Weghalen...' })) { toast('Uit de planning gehaald.', 'g'); laad(); } };
+  if (!items.length) return <div className="rk-leeg" style={{ marginTop: 12 }}><CalendarClock size={34} /><b>Nog geen campagnes gepland</b>
+    <span>Plan per klant welke phishingtests en trainingen er lopen, voor wie en wanneer. De app waarschuwt als een ronde nog in BullPhish moet worden ingericht en toont daarna per ontvanger de uitkomst.</span>
+    <Btn v="p" icon={CalendarPlus} onClick={() => bewerk(null)}>Campagne plannen</Btn></div>;
+  return (
+    <div className="cd-lijst" style={{ marginTop: 12 }}>
+      <div className="hint" style={{ margin: 0 }}>BullPhish ID heeft geen koppeling om campagnes te starten: richt elke ronde in het BullPhish-portaal in en vink hem hier af. De uitkomst per ontvanger komt uit de rapporten.</div>
+      {items.map((p) => {
+        const o = open === p.id;
+        const I = SOORT_I[p.kind] || Mail;
+        const ont = p.recipients?.mode === 'users' ? `${p.recipients.users.length} gekozen medewerker${p.recipients.users.length === 1 ? '' : 's'}` : p.recipients?.mode === 'group' ? `groep "${p.recipients.group}"` : 'alle medewerkers';
+        return (
+          <div key={p.id} className={`cd-kaart ${p.setupDue.length ? 's-mislukt' : !p.active ? '' : p.done ? 's-getekend' : 's-tekenen'}${o ? ' open' : ''}`}>
+            <div className="cd-rij" onClick={() => setOpen(o ? null : p.id)}>
+              <span className={`bp-soort ${p.kind}`}><I size={18} /></span>
+              <span className="cd-naam"><b>{p.name}</b><small>{p.kindLabel} · {ont} · {p.repeatLabel.toLowerCase()}{p.count ? ` (${p.count} rondes)` : ''} vanaf {datum(p.start)}{!p.active ? ' · gepauzeerd' : ''}</small></span>
+              <span className="bp-plan">{p.next ? <><small>Volgende ronde</small><b>{datum(p.next)}</b><small>{p.time || ''}</small></> : <small className="hint">{p.done ? 'afgelopen' : 'geen ronde meer'}</small>}</span>
+              {p.setupDue.length > 0 && <Chip k="r">inrichten: {p.setupDue.map(datum).join(', ')}</Chip>}
+              {p.notSeen.length > 0 && <Chip k="o" title="Geen campagne gevonden in de rapporten rond deze datum">niet gezien: {p.notSeen.map(datum).join(', ')}</Chip>}
+              {p.results.length > 0 && <Chip k="g">{p.results.length} ronde{p.results.length === 1 ? '' : 's'} met uitkomst</Chip>}
+              {o ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+            </div>
+            {o && <div className="cd-detail">
+              <div className="btns" style={{ margin: '0 0 10px' }}>
+                {p.setupDue.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={() => ingericht(p, p.setupDue)}>In BullPhish ingericht</Btn>}
+                <Btn s icon={Pencil} onClick={() => bewerk(p)}>Bewerken</Btn>
+                <Btn s v="d" icon={Trash2} onClick={() => weg(p)}>Uit planning</Btn>
+                <span className="hint" style={{ margin: '0 0 0 auto' }}>Gepland door {p.createdBy || 'onbekend'}{p.updated ? ` · bijgewerkt ${p.updated}` : ''}</span>
+              </div>
+              {p.note && <div className="hint" style={{ marginTop: 0, whiteSpace: 'pre-wrap' }}>{p.note}</div>}
+              <div className="bp-rondes">{p.rounds.map((rd) => {
+                const res = p.results.find((x) => x.round === rd);
+                const klaar = (p.setup || []).includes(rd);
+                const toekomst = rd > new Date().toISOString().slice(0, 10);
+                return <button type="button" key={rd} className={`bp-ronde${klaar ? ' ok' : ''}${res ? ' res' : ''}${toekomst ? ' toekomst' : ''}`} title={klaar ? 'Ingericht in BullPhish (klik om terug te zetten)' : 'Klik: ingericht in BullPhish'}
+                  onClick={() => ingericht(p, [rd], !klaar)}><b>{datum(rd)}</b><small>{res ? 'uitkomst bekend' : klaar ? 'ingericht' : toekomst ? 'gepland' : 'niet ingericht'}</small></button>;
+              })}</div>
+              {p.results.map((x) => (
+                <div key={x.round} className="card" style={{ padding: 0, marginTop: 10 }}>
+                  <div style={{ padding: '10px 12px 4px' }}><b>Ronde {datum(x.round)}</b> <span className="hint">· in BullPhish: {x.campaign} ({datum(x.date)}) · {x.targets} ontvangers{p.kind === 'phishing' && x.clickRate != null ? ` · klik ${x.clickRate}%` : x.rate != null ? ` · afgerond ${x.rate}%` : ''}</span></div>
+                  <table className="vastkop"><thead><tr><th>Ontvanger</th><th>E-mail</th><th>Uitkomst</th></tr></thead>
+                    <tbody>{x.users.map((u) => { const [l, k] = PLAN_ST[u.status] || [u.status, 'mu']; return <tr key={u.email}><td>{u.name}</td><td><small>{u.email}</small></td><td><Chip k={k}>{l}</Chip></td></tr>; })}</tbody></table>
+                </div>))}
+            </div>}
+          </div>);
+      })}
+    </div>);
+}
+
+// Venster: campagne plannen of bewerken (klant, soort, naam, ontvangers, schema).
+export function campagneVenster({ klant, klanten, item, ontvangers = [] }) {
+  return openModal((close) => <CampagneVenster klant={klant} klanten={klanten} item={item} ontvangers={ontvangers} close={close} />);
+}
+
+function CampagneVenster({ klant, klanten, item, ontvangers: basisOntv, close }) {
+  const vandaag = new Date().toISOString().slice(0, 10);
+  const [k, setK] = useState(klant || (item ? { key: item.key, name: item.company, companyId: item.companyId, tid: item.tid } : null));
+  const [x, setX] = useState(() => ({ kind: 'phishing', name: '', start: vandaag, time: '09:00', repeat: 'quarter', count: 0, note: '', active: true, ...(item || {}),
+    recipients: { mode: 'all', group: '', users: [], ...(item?.recipients || {}) } }));
+  const [ontv, setOntv] = useState(basisOntv);
+  const [q, setQ] = useState('');
+  const [extra, setExtra] = useState('');
+  const [nieuwKlant, setNieuwKlant] = useState(false);
+  const [tenants, setTenants] = useState([]);
+  const [bezig, setBezig] = useState(false);
+  useEffect(() => { if (k?.key && !klant && !item) api('bp.plan.lijst', { key: k.key }, { quiet: true }).then((r) => setOntv(r.recipients || [])).catch(() => setOntv([])); }, [k?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (nieuwKlant && !tenants.length) api('customers', {}, { quiet: true }).then((r) => setTenants((r.customers || []).filter((t) => !t.own && t.domain))).catch(() => {}); }, [nieuwKlant]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zet = (v) => setX((o) => ({ ...o, ...v }));
+  const zetR = (v) => setX((o) => ({ ...o, recipients: { ...o.recipients, ...v } }));
+  const gekozen = new Set(x.recipients.users);
+  const wissel = (e) => zetR({ users: gekozen.has(e) ? x.recipients.users.filter((u) => u !== e) : [...x.recipients.users, e] });
+  const zoek = q.trim().toLowerCase();
+  const zichtbaar = ontv.filter((u) => !zoek || `${u.name} ${u.email} ${u.position}`.toLowerCase().includes(zoek));
+  const losse = x.recipients.users.filter((e) => !ontv.some((u) => u.email === e));
+  const voegToe = () => { const nw = extra.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(s)); if (nw.length) { zetR({ users: [...new Set([...x.recipients.users, ...nw])] }); setExtra(''); } };
+  const opslaan = async () => {
+    setBezig(true);
+    const r = await act('bp.plan.opslaan', { item: { ...x, key: k?.key, company: k?.name, companyId: k?.companyId, tid: k?.tid } }, { msg: 'Campagne opslaan...' });
+    setBezig(false);
+    if (r) { toast(item ? 'Campagne bijgewerkt.' : 'Campagne gepland. Richt de eerste ronde in BullPhish in en vink hem af.', 'g'); close(true); }
+  };
+  return (
+    <div className="bp-venster">
+      <h3><CalendarPlus size={18} style={{ verticalAlign: -3 }} /> {item ? 'Campagne bewerken' : 'Campagne plannen'}{k ? ` · ${k.name}` : ''}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>BullPhish ID heeft geen koppeling: de app plant en controleert, de campagne zelf richt je in het BullPhish-portaal in. Zo zie je per klant wat er loopt, voor wie, en per ontvanger de uitkomst.</div>
+      {!klant && !item && <>
+        <label className="f">Klant</label>
+        {!nieuwKlant ? <div className="row" style={{ gap: 8 }}>
+          <select value={k?.key || ''} onChange={(e) => { const v = (klanten || []).find((c) => c.key === e.target.value); setK(v ? { key: v.key, name: v.name, companyId: v.companyId, tid: v.tid } : null); }} style={{ flex: 1 }}>
+            <option value="">Kies de klant...</option>{(klanten || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'nl')).map((c) => <option key={c.key} value={c.key}>{c.name} ({c.domain})</option>)}</select>
+          <Btn s onClick={() => setNieuwKlant(true)}>Andere klant</Btn></div>
+          : <div className="row" style={{ gap: 8 }}>
+            <select value={k?.tid || ''} onChange={(e) => { const t = tenants.find((c) => c.id === e.target.value); setK(t ? { key: String(t.domain).toLowerCase(), name: t.name, tid: t.id } : null); }} style={{ flex: 1 }}>
+              <option value="">Kies de Microsoft 365-klant...</option>{tenants.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.domain})</option>)}</select>
+            <Btn s onClick={() => setNieuwKlant(false)}>Terug</Btn></div>}
+      </>}
+      <label className="f">Soort</label>
+      <div className="rk-pills" style={{ margin: 0 }}>{[['phishing', 'Phishingtest', Mail], ['training', 'Training', GraduationCap]].map(([v, l, I]) => <button type="button" key={v} className={x.kind === v ? 'on' : ''} onClick={() => zet({ kind: v })}><I size={14} /> {l}</button>)}</div>
+      <label className="f">{x.kind === 'phishing' ? 'Naam (phishing-kit of campagnenaam in BullPhish)' : 'Naam (cursus of campagnenaam in BullPhish)'}</label>
+      <input value={x.name} onChange={(e) => zet({ name: e.target.value })} placeholder={x.kind === 'phishing' ? 'bijv. Microsoft 365 wachtwoord verlopen' : 'bijv. Phishing herkennen'} style={{ width: '100%' }} />
+      <div className="bp-schema">
+        <div><label className="f">Eerste ronde</label><input type="date" value={x.start} onChange={(e) => zet({ start: e.target.value })} /></div>
+        <div><label className="f">Tijd</label><input type="time" value={x.time} onChange={(e) => zet({ time: e.target.value })} /></div>
+        <div><label className="f">Herhalen</label><select value={x.repeat} onChange={(e) => zet({ repeat: e.target.value })}>
+          {[['once', 'Eenmalig'], ['month', 'Elke maand'], ['quarter', 'Elk kwartaal'], ['half', 'Elk halfjaar'], ['year', 'Elk jaar']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+        {x.repeat !== 'once' && <div><label className="f">Aantal rondes</label><input type="number" min={0} max={60} value={x.count || ''} placeholder="doorlopend" onChange={(e) => zet({ count: +e.target.value || 0 })} style={{ width: 110 }} /></div>}
       </div>
-      {d.history.length > 1 && <div className="card" style={{ marginTop: 12 }}><b>Verloop over de rapporten</b>
-        <table className="vastkop" style={{ marginTop: 6 }}><thead><tr><th>Rapport</th><th className="r">Medewerkers</th><th>Doet mee</th><th>Afgerond</th><th>Klikt</th></tr></thead>
-          <tbody>{[...d.history].reverse().map((h) => <tr key={h.received}><td>{h.received}</td><td className="r">{h.users}</td><td>{pct(h.participation)}</td><td>{pct(h.completionRate)}</td><td>{pct(h.clickRate)}</td></tr>)}</tbody></table></div>}
-      <div className="card" style={{ padding: 0, marginTop: 12 }}>
-        <div className="headrow" style={{ padding: '10px 12px', flexWrap: 'wrap', gap: 8 }}>
-          <b><Users size={15} style={{ verticalAlign: -2 }} /> Per medewerker ({users.length})</b>
-          <div className="btns" style={{ alignItems: 'center' }}>
-            <select value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 'auto' }}>
-              <option value="">Iedereen</option><option value="risico">Extra aandacht</option><option value="niets">Nog geen training afgerond</option>
-              <option value="geklikt">Geklikt op phishing</option><option value="klaar">Alles afgerond</option></select>
-            <div style={{ width: 260 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek medewerker..." /></div>
-          </div>
+      <label className="f">Ontvangers</label>
+      <div className="rk-pills" style={{ margin: 0 }}>{[['all', 'Alle medewerkers'], ['group', 'Groep in BullPhish'], ['users', 'Gekozen medewerkers']].map(([v, l]) => <button type="button" key={v} className={x.recipients.mode === v ? 'on' : ''} onClick={() => zetR({ mode: v })}>{l}</button>)}</div>
+      {x.recipients.mode === 'group' && <input value={x.recipients.group} onChange={(e) => zetR({ group: e.target.value })} placeholder="Naam van de groep in BullPhish, bijv. Financiële administratie" style={{ width: '100%', marginTop: 8 }} />}
+      {x.recipients.mode === 'users' && <div className="bp-ontv">
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <div className="ts-zoek cd-zoek" style={{ flex: 1 }}><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek medewerker..." /></div>
+          <span className="hint" style={{ margin: 0 }}>{x.recipients.users.length} gekozen</span>
+          {ontv.length > 0 && <Btn s onClick={() => zetR({ users: [...new Set([...x.recipients.users, ...zichtbaar.map((u) => u.email)])] })}>Alle zichtbare</Btn>}
+          {x.recipients.users.length > 0 && <Btn s onClick={() => zetR({ users: [] })}>Niemand</Btn>}
         </div>
-        <table className="vastkop"><thead><tr><th>Naam</th><th>E-mail</th><th>Functie</th><th>Training</th><th>Phishing</th><th>Beoordeling</th></tr></thead>
-          <tbody>{users.map((g) => <tr key={g.email}><td><b>{g.name}</b></td><td><small>{g.email}</small></td><td><small>{g.position}</small></td>
-            <td>{g.trAssigned ? <><Chip k={kl(g.trRate)}>{g.trCompleted}/{g.trAssigned} afgerond</Chip>{g.trFailed ? <> <Chip k="o">{g.trFailed} niet geslaagd</Chip></> : null}</> : <span className="hint">-</span>}</td>
-            <td>{g.phTargeted ? <>{g.phSubmitted ? <Chip k="r">{g.phSubmitted}x ingevuld</Chip> : g.phClicked ? <Chip k="o">{g.phClicked}x geklikt</Chip> : <Chip k="g">niet geklikt</Chip>} <small className="hint">van {g.phTargeted}</small></> : <span className="hint">-</span>}</td>
-            <td><Chip k={RISICO[g.risk][1]}>{RISICO[g.risk][0]}</Chip></td></tr>)}</tbody></table>
-      </div>
+        <div className="bp-ontvlijst">
+          {!ontv.length && <span className="hint">Nog geen medewerkers bekend uit de rapporten van deze klant. Voeg e-mailadressen hieronder toe.</span>}
+          {zichtbaar.map((u) => <label key={u.email} className={gekozen.has(u.email) ? 'on' : ''}><input type="checkbox" checked={gekozen.has(u.email)} onChange={() => wissel(u.email)} /><span><b>{u.name}</b><small>{u.email}{u.position ? ` · ${u.position}` : ''}</small></span></label>)}
+          {losse.map((e) => <label key={e} className="on"><input type="checkbox" checked onChange={() => wissel(e)} /><span><b>{e}</b><small>handmatig toegevoegd</small></span></label>)}
+        </div>
+        <div className="row" style={{ gap: 8, marginTop: 6 }}><input value={extra} onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && voegToe()} placeholder="E-mailadressen toevoegen (meerdere met komma's)" style={{ flex: 1 }} /><Btn s onClick={voegToe}>Toevoegen</Btn></div>
+      </div>}
+      <label className="f">Notitie (optioneel)</label>
+      <textarea value={x.note} onChange={(e) => zet({ note: e.target.value })} rows={2} placeholder="bijv. afgestemd met de klant, niet in de vakantieperiode" style={{ width: '100%' }} />
+      {item && <Check checked={x.active} onChange={(v) => zet({ active: v })}>Actief (uitzetten = pauzeren, geen waarschuwingen meer)</Check>}
+      <div className="foot"><button className="btn" onClick={() => close(false)}>Annuleren</button>
+        <button className="btn p" disabled={bezig || !k || !x.name.trim()} onClick={opslaan}>{item ? 'Opslaan' : 'Plannen'}</button></div>
     </div>);
 }
 

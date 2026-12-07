@@ -21,7 +21,7 @@ const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') 
 
 // Sales in twee onderdelen: Verkoopkansen (pipeline, definitief, project) en Contractdocumenten (NDA, VWO, SLA: maken, laten tekenen, getekend)
 export default function Sales(props) {
-  const [deel, setDeel] = useState(() => { let w = 'kansen'; try { w = localStorage.getItem('sa.deel') || w; } catch { /* geen opslag */ } return startTab('sales', w); });
+  const [deel, setDeel] = useState(() => { let w = 'kansen'; try { w = localStorage.getItem('sa.deel') || w; } catch { /* geen opslag */ } return doorgeven.kans ? 'kansen' : startTab('sales', w); });
   const [wacht, setWacht] = useState(null);
   const [oa, setOa] = useState(0);
   useEffect(() => { api('oa.lijst', {}, { quiet: true }).then((r) => setOa(r.myActions || 0)).catch(() => {}); }, []);
@@ -45,7 +45,7 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
   const [toon, setToon] = useState('open');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
-  const [open, setOpen] = useState(null);   // id van de opengeklikte kans
+  const [open, setOpen] = useState(() => { const x = doorgeven.kans; delete doorgeven.kans; return x || null; });   // id van de opengeklikte kans (ook vanuit Mijn dag)
   const [startOfferte, setStartOfferte] = useState(null);   // nieuwe kans: kanspagina opent meteen de offerte
   const [bestel, setBestel] = useState(null);   // aantal te bestellen producten (bestellijst Voorraad)
   const laad = (fresh) => lees('sa.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
@@ -449,9 +449,17 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
   const [per, setPer] = useState({ start: eerste.toISOString().slice(0, 10), months: 12 });
   useEffect(() => { api('rmm.status', {}, { quiet: true }).then((s) => setRmm({ configured: !!s.configured })).catch(() => setRmm({ configured: false })); }, []);
   useEffect(() => { api('px.inkoop.bedrijf.stand', {}, { quiet: true }).then((s) => setPx({ allowed: !!s.allowed })).catch(() => setPx({ allowed: false })); }, []);
-  const pax8Klaar = v.address.trim() && v.postalCode.trim() && v.city.trim() && /@/.test(v.email) && (v.contactPhone.trim() || v.phone.trim());
-  const ok = v.name.trim().length >= 2 && v.phone.trim() && v.firstName.trim() && v.lastName.trim();
-  const veld = (k, l, w = 220, type = 'text') => <div><label className="f">{l}</label><input type={type} value={v[k]} onChange={z(k)} style={{ width: w }} /></div>;
+  // Pax8 eist deze velden; zolang 'Bedrijf aanmaken in Pax8' aan staat zijn ze verplicht en rood zolang ze leeg zijn
+  const PAX8_EIS = [['address', 'adres'], ['postalCode', 'postcode'], ['city', 'plaats'], ['email', 'e-mail contactpersoon']];
+  const pax8Mist = PAX8_EIS.filter(([k]) => (k === 'email' ? !/@.+\./.test(v.email) : !v[k].trim())).map(([, l]) => l);
+  const metPax8 = x.pax8 && !!px?.allowed;
+  const pax8Klaar = !pax8Mist.length;
+  const ok = v.name.trim().length >= 2 && v.phone.trim() && v.firstName.trim() && v.lastName.trim() && (!metPax8 || pax8Klaar);
+  const verplicht = (k) => (k === 'name' || k === 'phone' || k === 'firstName' || k === 'lastName') || (metPax8 && PAX8_EIS.some(([e]) => e === k));
+  const leegVeld = (k) => verplicht(k) && (k === 'email' ? !/@.+\./.test(v.email) : !String(v[k]).trim());
+  const veld = (k, l, w = 220, type = 'text') => <div><label className="f">{l}{verplicht(k) && <span className="verplicht-ster" title={metPax8 && PAX8_EIS.some(([e]) => e === k) ? 'Verplicht voor Pax8' : 'Verplicht'}> *</span>}</label>
+    <input type={type} value={v[k]} onChange={z(k)} style={{ width: w }} className={leegVeld(k) ? 'veld-leeg' : ''}
+      placeholder={k === 'web' && /@.+\./.test(v.email) ? `bijv. ${v.email.split('@')[1]}` : ''} /></div>;
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Building2 size={18} />Nieuwe klant</h3>
@@ -465,7 +473,8 @@ export function NieuweKlant({ naam, close, rmmStandaard = true, vervolgKeuze = t
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}><input type="checkbox" checked={x.rmm && !!rmm?.configured} disabled={!rmm?.configured} onChange={(e) => setX({ ...x, rmm: e.target.checked })} />
         <span><b>Site aanmaken in Datto RMM</b>{rmm && !rmm.configured && <span className="hint" style={{ margin: 0 }}> (Datto RMM is nog niet gekoppeld: Servicedesk &gt; Instellingen)</span>}</span></label>
       {px?.allowed && <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', marginTop: 4 }}><input type="checkbox" checked={x.pax8} onChange={(e) => setX({ ...x, pax8: e.target.checked })} />
-        <span><b>Bedrijf aanmaken in Pax8</b> <span className="hint" style={{ margin: 0 }}>(om licenties te kunnen bestellen; de contactpersoon wordt Admin, Billing en Technical{x.pax8 && !pax8Klaar ? '. Pax8 eist adres, postcode, plaats en e-mail en telefoon van de contactpersoon' : ''})</span></span></label>}
+        <span><b>Bedrijf aanmaken in Pax8</b> <span className="hint" style={{ margin: 0 }}>(om licenties te kunnen bestellen; de contactpersoon wordt Admin, Billing en Technical. Velden met * zijn verplicht voor Pax8. Geen website? Dan neemt de app het domein van het e-mailadres.)</span></span></label>}
+      {metPax8 && !pax8Klaar && <div className="px-eis"><b>Nog nodig voor Pax8:</b> {pax8Mist.join(', ')}. Of zet het vinkje uit en maak het bedrijf later aan in Pax8.</div>}
       <div style={{ marginTop: 8 }}><b>Dienstverlening</b></div>
       <div className="btns" style={{ marginTop: 4 }}>
         <Kies on={x.full && cfg.pakket !== false} onClick={() => { setX({ ...x, full: true }); setCfg({ ...cfg, pakket: true }); }}>Full Service (pakket)</Kies>

@@ -123,16 +123,18 @@ def structuur(org_id, toepassen: bool = True) -> dict:
     IG = _ig()
     mappen = _mappen_van(org_id)
     top = [m for m in mappen if not m['parent']]
+    ouders = {m['parent'] for m in mappen if m['parent']}   # mappen met submappen = eigen indeling (bijv. een IT Glue-sjabloon): niet overnemen op een losse woordtreffer
     uit, gedaan = {}, []
     for k, label, rx in MAPPEN:
         doel = naam(k)
         m = next((x for x in top if x['name'] == doel), None) or next((x for x in top if _schoon(x['name']) == label.lower()), None) \
-            or next((x for x in top if re.search(rx, _schoon(x['name']), re.I)), None)
+            or next((x for x in top if x['id'] not in ouders and re.search(rx, _schoon(x['name']), re.I)), None)
         if m and m['name'] != doel and toepassen:
             try:
                 IG._req('PATCH', f"/organizations/{org_id}/relationships/document_folders/{m['id']}",
                         body={'data': {'type': 'document-folders', 'attributes': {'name': doel}}})
                 gedaan.append(f"'{m['name']}' hernoemd naar '{doel}'")
+                log.info('IT Glue-map %s: %s hernoemd naar %s', org_id, m['name'], doel)
                 m = {**m, 'name': doel}
             except ApiFout as e:
                 log.info('IT Glue-map hernoemen (%s): %s', m['name'], e)

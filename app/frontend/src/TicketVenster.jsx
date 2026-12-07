@@ -16,6 +16,7 @@ import { WachtKnop } from './Wachten.jsx';
 import { collegaInschakelen } from './Collega.jsx';
 import { nieuweTodo } from './Todo.jsx';
 import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
+import VrijeLicenties from './VrijeLicenties.jsx';
 import { abonnementWijzigen } from './Abonnementen.jsx';
 import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
@@ -27,7 +28,7 @@ import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
 import { ProblemChip, ProblemKaart, problemMaken, samenvoegen } from './Problem.jsx';
 import { useConsole } from './consoleKnop.js';
 import { langlopendZetten } from './ServicedeskL.jsx';
-import { naast, openBedrijf, openTicket } from './store.jsx';
+import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr, naarM365, useM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { Invoer, OpenPunten } from './TicketInvoer.jsx';
@@ -483,7 +484,13 @@ function Acties({ d, t, omg, klaar, onClose }) {
       <Groep titel="Klant wil iets afnemen">
         <Actie icon={ClipboardList} titel="Offerte aanvragen bij sales" v="p" uitleg="Prijs nog afspreken of een grotere klus (producten, licenties, telefonie, abonnementen, arbeid): sales maakt de offerte, de directie keurt goed, na akkoord van de klant regelt de app bestellen, contract en facturatie"
           onClick={() => offerteAanvragen(t).then((x) => x && klaar())} />
-        <Actie icon={KeyRound} titel="Licentie aanvragen (Pax8)" uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
+        <Actie icon={KeyRound} titel="Vrije licenties bij de klant" uitleg="Eerst kijken: is er in Microsoft 365 nog een licentie vrij (niet toegewezen)? Dan hoeft er niets besteld te worden"
+          onClick={() => openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />Licenties van {t.company}</h3>
+            <VrijeLicenties companyId={t.companyId} company={t.company} /><div className="foot"><button className="btn p" onClick={() => close(null)}>Sluiten</button></div></>, { wide: true })} />
+        {d.directie && <Actie icon={KeyRound} v="p" titel="Zelf bestellen in Pax8 (directie)" uitleg="Direct bestellen of opzeggen in Pax8 voor deze klant; tijd en acties komen vanzelf in dit ticket, daarna terug naar het ticket"
+          onClick={() => { api('tl.open', { id: t.id }, { quiet: true }).catch(() => {}); doorgeven.pax8 = { autotaskId: t.companyId, ticketId: t.id, ticketNumber: t.number || '', ticketTitle: t.title || '', what: t.title || '' };
+            if (onClose) onClose(); window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }} />}
+        <Actie icon={KeyRound} titel={d.directie ? 'Licentie aanvragen (Pax8, via de lijst)' : 'Licentie aanvragen (Pax8)'} uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
         <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie aanvragen (IPOne)" uitleg="Vaste telefonie of mobiel; de app stelt voor wat deze klant al heeft" onClick={() => telefonieAanvragen(t, 1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie opzeggen (IPOne)" uitleg="Bijv. uit dienst: de directie zegt op bij IPOne en past het contract aan" onClick={() => telefonieAanvragen(t, -1).then(klaar)} />

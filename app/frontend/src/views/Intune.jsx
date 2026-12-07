@@ -74,6 +74,8 @@ export function Profielen() {
           <div className="row" style={{ marginTop: 8 }}>
             <select value={plat} onChange={(e) => setPlat(e.target.value)}><option value="">Alle platforms</option>{plats.map((x) => <option key={x}>{x}</option>)}</select>
             <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+            <Btn s v="p" icon={Plus} onClick={async () => { const { NieuwProfiel } = await import('./ProfielEditor.jsx'); const r = await openModal((close) => <NieuwProfiel profielen={d.profiles} close={close} />, { wide: true });
+              if (r) { setD(null); await laad(true); if (r.id) setSel(r.id); } }}>Nieuw profiel</Btn>
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 330px)' }}>
             {shown.slice(0, MAX_RIJEN).map((x) => (

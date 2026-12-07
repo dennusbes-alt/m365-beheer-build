@@ -324,6 +324,10 @@ ACTIES = {
     'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
+    'px.inkoop.bestel': ('ticketId', lambda b, d, r: f"Zelf besteld in Pax8 voor {_kort(b.get('companyName'), 80)}: {_kort((d or {}).get('what'), 200)}."),
+    'px.inkoop.wijzig': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement aangepast.'),
+    'px.inkoop.opzeggen': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement opgezegd.'),
+    'px.inkoop.opzeg.uitvoeren': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 400) or 'Pax8-licenties opgezegd of verlaagd.'),
     'lic.aanvragen': ('ticketId', lambda b, d, r: f"{'Telefonie' if b.get('soort') == 'telefonie' else 'Licentie'} {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
     'lic.oppakken': ('ticketId', lambda b, d, r: f"{'Telefonie' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Licentie'}{'' if (d.get('request') or {}).get('qty', 0) > 0 else ' opzegging'} in behandeling genomen: "
                      f"{abs((d.get('request') or {}).get('qty', 0))}x {(d.get('request') or {}).get('product', '')}."),
@@ -435,8 +439,9 @@ def los(k: str, alles: bool = False) -> None:
         sessie_los('taak' if k.startswith('taak:') else 'ticket', int(k.split(':')[-1]))
 
 
-def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
-    """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen)."""
+def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> bool:
+    """Aangeroepen door de server na elke geslaagde actie (ook leesacties uit ACTIES, zoals advies opvragen).
+    Geeft True als de actie bij een ticket hoorde (anders kan de server hem bij het gekozen ticket/de taak bovenin zetten)."""
     if naam in ACT_TIMER:
         tk = b.get('ticketId') or (d or {}).get('ticketId') or ((d or {}).get('session') or {}).get('ticketId')
         if tk and not b.get('noTicket'):
@@ -446,7 +451,7 @@ def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
                 pass
     reg = ACTIES.get(naam)
     if not reg:
-        return
+        return False
     sleutel, fn = reg[0], reg[1]
     alleen_lopend = len(reg) > 2 and reg[2]   # correcties: alleen in een lopende registratie, starten zelf geen nieuwe tijd
     ids = _ids(b, 'id') if sleutel in ('id', 'ids') else ([b.get(sleutel)] if b.get(sleutel) else [])
@@ -454,21 +459,22 @@ def na_actie(naam: str, b: dict, d: dict, regels: list[str]) -> None:
         v = (d or {}).get(sleutel) or ((d or {}).get('request') or {}).get(sleutel)
         ids = [v] if v else []
     if not ids:
-        return
+        return False
     try:
         tekst = fn(b, d or {}, regels or []).strip()
     except Exception:  # noqa: BLE001
         tekst = _log(regels)
     if not tekst:
-        return
+        return True
     for i in ids:
         try:
             if alleen_lopend and not stand(int(i)):
                 continue
             # licenties aanschaffen/opzeggen is geen specialistisch werk: altijd het Level 1-tarief
-            voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''), niveau='l1' if naam.startswith('lic.') else None)
+            voeg(int(i), tekst, nummer=str(b.get('ticketNumber') or ''), niveau='l1' if naam.startswith(('lic.', 'px.')) else None)
         except (TypeError, ValueError):
             continue
+    return True
 
 
 _NIVEAU_KEUZE: dict = {}   # ticket -> 'l1'/'l2' zoals de medewerker het koos (ook als er nog geen sessie loopt)
@@ -518,10 +524,16 @@ def actief() -> dict | None:
     return _ACTIEF.get('ticket')
 
 
-def koppel_actie(naam: str, b: dict, regels: list[str]) -> None:
-    """Server: na een geslaagde actie die niet zelf bij een ticket hoort en niet in ACTIES staat."""
+# Pax8 bestellen/wijzigen/opzeggen zonder ticket in de aanroep: naar het gekozen ticket of de projecttaak bovenin
+PX_KOPPEL = ('px.inkoop.bestel', 'px.inkoop.wijzig', 'px.inkoop.opzeggen', 'px.inkoop.opzeg.uitvoeren', 'px.inkoop.gepland.weg')
+
+
+def koppel_actie(naam: str, b: dict, regels: list[str], d: dict | None = None) -> None:
+    """Server: na een geslaagde actie die niet zelf bij een ticket hoort (of een ACTIES-actie zonder ticket, zoals Pax8 zonder ticketId)."""
     t = actief()
-    if not t or naam in ACTIES or not naam.startswith(KOPPEL) or naam.startswith(NIET_KOPPELEN):
+    if not t:
+        return
+    if naam not in PX_KOPPEL and (naam in ACTIES or not naam.startswith(KOPPEL) or naam.startswith(NIET_KOPPELEN)):
         return
     if any(b.get(k) for k in ('ticketId', 'ticket_id')):   # actie heeft al een eigen ticket
         return
@@ -529,10 +541,28 @@ def koppel_actie(naam: str, b: dict, regels: list[str]) -> None:
     if naam.startswith(('sd.', 'tl.', 'lic.', 'sc.')) and (b.get('id') or b.get('ids') or b.get('items')):
         return
     tekst = _log(regels)
+    if naam in PX_KOPPEL and naam in ACTIES:
+        try:
+            tekst = ACTIES[naam][1](b, d or {}, regels or []).strip() or tekst
+        except Exception:  # noqa: BLE001
+            pass
     if tekst:
         soort = 'taak' if t.get('soort') == 'taak' else 'ticket'
+        if naam in PX_KOPPEL:
+            _px_notitie(t, soort, tekst)
         voeg(int(t['id']), tekst[:1500], nummer=str(t.get('number') or ''), soort=soort)
         activiteit_start(int(t['id']), nummer=str(t.get('number') or '') if soort == 'ticket' else '', soort=soort, titel=str(t.get('title') or ''), project=t.get('projectId'))
+
+
+def _px_notitie(t: dict, soort: str, tekst: str) -> None:
+    """Pax8-actie zonder eigen ticket: ook als notitie op het gekozen ticket of de projecttaak (zoals vanuit een ticket)."""
+    def doe():
+        try:
+            from . import h_autotask as A
+            A._notitie(A._at(), int(t['id']), 'Pax8', tekst[:3000], A._instellingen(), soort=soort)   # noqa: SLF001
+        except Exception as e:  # noqa: BLE001 - de Pax8-actie zelf is gelukt; tijd en omschrijving staan in de registratie
+            log.info('Pax8: notitie op %s %s mislukt: %s', soort, t.get('id'), e)
+    threading.Thread(target=doe, daemon=True).start()
 
 
 @api('tl.actief.set')

@@ -37,9 +37,14 @@ function Pax8BedrijfNieuw({ autotaskCompanyId, naam, close }) {
   const ok = co.name.trim() && co.street.trim() && co.postalCode.trim() && co.city.trim() && co.phone.trim() && ct.firstName.trim() && ct.lastName.trim() && /@/.test(ct.email) && ct.phone.trim();
   const maak = async () => {
     const r = await act('px.inkoop.bedrijf.nieuw', { autotaskCompanyId: at, company: { ...co, externalId: at != null ? String(at) : '' }, contact: ct }, { msg: 'Bedrijf aanmaken in Pax8...' });
-    if (r) { toast(`${r.name} staat in Pax8${r.status ? ` (${r.status})` : ''}.`, 'g'); close(r); }
+    if (r) { toast(r.existing ? `${r.name} stond al in Pax8 (zelfde website) en is nu gekoppeld.` : `${r.name} staat in Pax8${r.status ? ` (${r.status})` : ''}.`, 'g'); close(r); }
   };
-  const veld = (obj, zet, k, l, w = 200, type = 'text') => <div><label className="f">{l}</label><input type={type} value={obj[k] || ''} onChange={z(zet, obj, k)} style={{ width: w }} /></div>;
+  const EIS = { name: 1, street: 1, postalCode: 1, city: 1, phone: 1, firstName: 1, lastName: 1, email: 1 };
+  const veld = (obj, zet, k, l, w = 200, type = 'text') => {
+    const eis = EIS[k] || (k === 'phone');
+    const leeg = eis && (k === 'email' ? !/@/.test(obj[k] || '') : !String(obj[k] || '').trim());
+    return <div><label className="f">{l}{eis && <span className="verplicht-ster" title="Verplicht voor Pax8"> *</span>}</label><input type={type} value={obj[k] || ''} onChange={z(zet, obj, k)} style={{ width: w }} className={leeg ? 'veld-leeg' : ''} /></div>;
+  };
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Building2 size={18} />Nieuw bedrijf in Pax8</h3>
@@ -61,7 +66,8 @@ function Pax8BedrijfNieuw({ autotaskCompanyId, naam, close }) {
           {v.contacts.map((x) => <option key={x.id} value={x.id}>{x.firstName} {x.lastName}{x.email ? ` · ${x.email}` : ''}{x.primary ? ' (primair)' : ''}</option>)}
         </select>)}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, flexWrap: 'wrap' }}>{veld(ct, setCt, 'firstName', 'Voornaam', 160)}{veld(ct, setCt, 'lastName', 'Achternaam', 180)}{veld(ct, setCt, 'email', 'E-mail', 240, 'email')}{veld(ct, setCt, 'phone', 'Telefoon', 150)}</div>
-      {!ok && <div className="hint">Pax8 eist: naam, adres, postcode, plaats, telefoon en een contactpersoon met e-mail en telefoon.</div>}
+      {!ok && <div className="px-eis"><b>Nog nodig voor Pax8</b> (velden met *): naam, adres, postcode, plaats, telefoon en een contactpersoon met e-mail en telefoon.</div>}
+      <div className="hint">Geen website? Laat leeg: de app gebruikt het domein van het e-mailadres. Staat dat domein al in Pax8, dan koppelt de app dat bestaande bedrijf.</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={!ok} onClick={maak}>Aanmaken in Pax8</button></div>
     </>);
 }

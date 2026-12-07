@@ -231,6 +231,11 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
     bekend = {k['id'] for k in s.klanten}
     recent = [i for i in (lokaal.lees('voorkeuren.json', {}) or {}).get('recent', []) if i in bekend]
     s.vooraf_openen(recent)
+    try:
+        from .h_koppel import koppel_achter
+        koppel_achter(s)   # Autotask <-> Microsoft 365 <-> Pax8 automatisch koppelen
+    except Exception as e:  # noqa: BLE001
+        log.info('Klantkoppeling: %s', e)
     auto_toegang(s)   # na goedkeuring van een GDAP-relatie: AdminAgents en koppeling vanzelf regelen
     return s.klanten, ''
 

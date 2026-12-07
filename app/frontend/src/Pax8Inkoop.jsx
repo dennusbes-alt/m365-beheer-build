@@ -3,14 +3,18 @@
 // per looptijd en betaalperiode, met het verschil met vorige maand), Abonnementen (aantal wijzigen, opzeggen, historie) en Bestelhistorie.
 // Een Pax8-bedrijf aanmaken (`Pax8BedrijfNieuw`) wordt ook gebruikt in Sales (nieuwe klant) en in het bedrijfsvenster.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpDown, Building2, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, List as ListIcon, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle } from 'lucide-react';
+import { ArrowRight, ArrowUpDown, Building2, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, List as ListIcon, ClipboardCheck, Euro, History, KeyRound, Link2, Minus, Package, Plus, RefreshCw, Search, ShoppingCart, Sparkles, Trash2, Users, XCircle, UserX, Ticket } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { DataTabel } from './MgInzicht.jsx';
-import { doorgeven, openBedrijf, startTab } from './store.jsx';
+import { doorgeven, openBedrijf, openTicket, startTab } from './store.jsx';
+import { KoppelRegel } from './ActiefTicket.jsx';
 import { pax8BedrijfMaken } from './Pax8Bedrijf.jsx';
+import { Gepland, opzeggen } from './Pax8Opzeggen.jsx';
+import Ongebruikt from './Pax8Ongebruikt.jsx';
+import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
 const eur = (v) => (v == null || v === '' ? '-' : `€ ${Number(v).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
@@ -35,7 +39,7 @@ const initialen = (t) => String(t || '?').replace(/\b(b\.?v\.?|bv|holding|de|het
 const LEV_KLEUR = { microsoft: '#0078d4', inky: '#6d28d9', acronis: '#d22630', foxit: '#ea580c', adobe: '#dc2626', dropbox: '#0061ff', google: '#1a73e8', sophos: '#005bc8' };
 const levKleur = (v) => LEV_KLEUR[String(v || '').toLowerCase().split(/\s/)[0]] || kleurVan(v);
 export function Logo({ t, kleur, klein }) { return <span className={`px-logo${klein ? ' klein' : ''}`} style={{ background: kleur || kleurVan(t) }}>{initialen(t)}</span>; }
-const Pills = ({ v, set, opties }) => (
+export const Pills = ({ v, set, opties }) => (
   <div className="rk-pills px-pills">{opties.map(([k, l, n, I]) => <button type="button" key={k} className={v === k ? 'on' : ''} onClick={() => set(k)}>{I && <I size={14} />}{l}{n != null && <span>{n}</span>}</button>)}</div>);
 const termKleur = (s) => (s === 'maand-maand' ? 'mm' : /-jaar$|^jaar-jaar/.test(s) ? 'jj' : 'jm');
 const Termen = ({ lijst, r }) => <span className={`px-termen${r ? ' r' : ''}`}>{lijst.map(([s, n]) => <span key={s} className={`px-term t-${termKleur(s)}`} title={SOORT_UITLEG[s] || s}>{n}x {s}</span>)}</span>;
@@ -44,6 +48,35 @@ export function Delta({ n, title }) {
   if (n == null) return null;
   const k = n > 0 ? 'plus' : n < 0 ? 'min' : 'nul';
   return <span className={`px-delta ${k}`} title={title || 'Verschil met vorige maand'}>{n > 0 ? `+${n}` : n < 0 ? `${n}` : '0'}</span>;
+}
+
+// Vanuit een ticket (directie bestelt zelf): alle Pax8-acties gaan met ticketId, zodat tijd en acties in het ticket komen.
+export const PX_TICKET = { t: null };
+const zetPxTicket = (t) => { PX_TICKET.t = t; window.dispatchEvent(new CustomEvent('px-ticket')); };
+const tk = () => (PX_TICKET.t ? { ticketId: PX_TICKET.t.id, ticketNumber: PX_TICKET.t.number } : {});
+
+function TerugNaarTicket() {
+  const [t, setT] = useState(PX_TICKET.t);
+  useEffect(() => { const f = () => setT(PX_TICKET.t); f(); window.addEventListener('px-ticket', f); return () => window.removeEventListener('px-ticket', f); }, []);
+  if (!t) return <KoppelRegel wat="Bestellen, wijzigen en opzeggen in Pax8" />;
+  return (
+    <div className="px-ticketbalk"><Ticket size={16} /><span>Je werkt voor ticket <b>{t.number || t.id}</b>{t.title ? ` · ${t.title}` : ''}. Bestellen, wijzigen en opzeggen komen met tijd en notitie vanzelf in het ticket.</span>
+      <Btn s v="p" icon={Ticket} onClick={() => terugNaarTicket()}>Terug naar ticket</Btn><Btn s onClick={() => zetPxTicket(null)}>Loskoppelen</Btn></div>);
+}
+
+async function terugNaarTicket() {
+  const t = PX_TICKET.t;
+  if (!t) return;
+  const r = await api('tl.stand', { id: t.id }, { quiet: true }).catch(() => null);
+  const s = r?.session;
+  const ok = await openModal((close) => <>
+    <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Ticket size={18} />Geregistreerd op ticket {t.number || t.id}</h3>
+    {s ? <><div className="hint" style={{ marginTop: 0 }}>Sinds {s.start}: <b>{s.minutes} minuten</b> (per kwartier naar boven){s.saved ? ', opgeslagen in Autotask' : ', wordt opgeslagen'}.</div>
+      <div className="oz-uitkomst">{s.items.map((i, n) => <div key={n} className="ok"><CheckCircle2 size={15} /><span>{i.at} {i.text}</span></div>)}</div>
+      <div className="hint">Klopt iets niet? In het ticket kun je de tijdregel en notities corrigeren.</div></>
+      : <div className="hint">Er is nog niets geregistreerd op dit ticket.</div>}
+    <div className="foot"><button className="btn" onClick={() => close(null)}>Hier blijven</button><button className="btn p" onClick={() => close(true)}>Naar het ticket</button></div></>);
+  if (ok) { zetPxTicket(null); openTicket(t.id); }
 }
 
 export default function Pax8Inkoop() {
@@ -61,7 +94,7 @@ export default function Pax8Inkoop() {
   const met = c.filter((x) => x.qty > 0);
   const tot = c.reduce((a, x) => ({ subs: a.subs + (x.subs || 0), qty: a.qty + (x.qty || 0) }), { subs: 0, qty: 0 });
   const nieuw = async () => { if (await pax8BedrijfMaken({})) { await laad(true); setGen((g) => g + 1); } };
-  const TABS = [['bestellen', 'Bestellen', null, ShoppingCart], ['klanten', 'Klantenoverzicht', null, Users], ['abonnementen', 'Abonnementen', null, KeyRound], ['historie', 'Bestelhistorie', null, History]];
+  const TABS = [['bestellen', 'Bestellen', null, ShoppingCart], ['klanten', 'Klantenoverzicht', null, Users], ['abonnementen', 'Abonnementen', null, KeyRound], ['ongebruikt', 'Ongebruikt', null, UserX], ['historie', 'Bestelhistorie', null, History]];
   return (
     <div className="px8 klanten breed">
       <Hero icon={Package} titel="Pax8" sub="Licenties bestellen, per klant overzien en abonnementen beheren, rechtstreeks in Pax8"
@@ -71,11 +104,13 @@ export default function Pax8Inkoop() {
         <Kpi icon={KeyRound} n={start ? tot.qty : '…'} l="Licenties" s={start ? `${tot.subs} lopende abonnementen` : ''} k="g" on={tab === 'abonnementen'} onClick={() => setTab('abonnementen')} />
         <Kpi icon={History} n={<ArrowRight size={20} />} l="Bestelhistorie" s="bestellingen en logboek" k="p" on={tab === 'historie'} onClick={() => setTab('historie')} />
       </Hero>
+      <TerugNaarTicket />
       <Pills v={tab} set={setTab} opties={TABS} />
       {start?.error && <Msg kind="err">{start.error}</Msg>}
       {tab === 'bestellen' && <Bestellen key={gen} naar={setTab} d={start} laad={laad} nieuw={nieuw} />}
       {tab === 'klanten' && <Klantenoverzicht key={gen} />}
       {tab === 'abonnementen' && <Abonnementen key={gen} />}
+      {tab === 'ongebruikt' && <Ongebruikt key={gen} />}
       {tab === 'historie' && <Historie key={gen} />}
     </div>);
 }
@@ -85,7 +120,7 @@ function Bestellen({ naar, d, laad, nieuw }) {
   const [klant, setKlant] = useState(null);
   const [q, setQ] = useState('');
   const [mand, setMand] = useState([]);
-  const [vooraf] = useState(() => { const x = doorgeven.pax8; delete doorgeven.pax8; return x || null; });
+  const [vooraf] = useState(() => { const x = doorgeven.pax8; delete doorgeven.pax8; if (x?.ticketId) zetPxTicket({ id: x.ticketId, number: x.ticketNumber, title: x.ticketTitle }); return x || null; });
   const [check, setCheck] = useState(null);   // {ok, error} van de proefbestelling
   useEffect(() => {   // voorinvulling (licentieaanvraag, bedrijfsvenster, klantenoverzicht)
     if (!vooraf || klant || !d?.companies) return;
@@ -97,7 +132,7 @@ function Bestellen({ naar, d, laad, nieuw }) {
   if (d.error) return null;
   const regels = mand.map((x, i) => ({ ...x, lineItemNumber: i + 1 }));
   const totaal = regels.reduce((s, x) => ({ buy: s.buy + (Number(x.option.buy) || 0) * x.quantity, sell: s.sell + (Number(x.option.sell) || 0) * x.quantity }), { buy: 0, sell: 0 });
-  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '',
+  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '', ...tk(),
     lines: regels.map((x) => ({ productId: x.productId, name: x.name, quantity: x.quantity, billingTerm: x.option.billingTerm, commitmentTermId: x.option.commitmentTermId, provisioning: x.provisioning, termLabel: x.option.label })) });
   const controleer = async () => { const r = await act('px.inkoop.controleer', body(), { msg: 'Pax8 controleert de bestelling...' }); if (r) setCheck(r); };
   const bestel = async () => {
@@ -108,7 +143,9 @@ function Bestellen({ naar, d, laad, nieuw }) {
       setMand([]); setCheck(null);
       openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--ok, #16a34a)" />Besteld bij Pax8</h3>
         <div className="pre">{r.what}{r.orderId ? `\n\nBestelnummer: ${r.orderId}` : ''}{r.request ? '\n\nDe licentieaanvraag is bijgewerkt (besteld). Rond hem af in Servicedesk > Licenties: dan wordt het contract in Autotask aangepast.' : ''}</div>
-        <div className="foot"><button className="btn" onClick={() => { close(true); naar('historie'); }}>Naar bestelhistorie</button><button className="btn p" onClick={() => close(true)}>Klaar</button></div></>);
+        {PX_TICKET.t ? <div className="hint">Staat met tijd en notitie op ticket {PX_TICKET.t.number || PX_TICKET.t.id}.</div> : <KoppelRegel wat="De bestelling" />}
+        <div className="foot"><button className="btn" onClick={() => { close(true); naar('historie'); }}>Naar bestelhistorie</button>
+          {PX_TICKET.t ? <button className="btn p" onClick={() => { close(true); terugNaarTicket(); }}>Terug naar ticket</button> : <button className="btn p" onClick={() => close(true)}>Klaar</button>}</div></>);
     }
   };
   return (
@@ -165,6 +202,32 @@ function Bestellen({ naar, d, laad, nieuw }) {
     </>);
 }
 
+// Pax8-bedrijf handmatig aan een Autotask-bedrijf koppelen (zoeken; voorstel op naam)
+async function koppelAutotask(x) {
+  return openModal((close) => <KoppelVenster x={x} close={close} />);
+}
+function KoppelVenster({ x, close }) {
+  const [q, setQ] = useState(x.name.replace(/\s+(b\.?v\.?|bv|holding|groep)\.?$/i, ''));
+  const [lijst, setLijst] = useState(null);
+  useEffect(() => {
+    if (q.trim().length < 2) { setLijst([]); return undefined; }
+    const t = setTimeout(() => api('sd.bedrijven', { q }, { quiet: true }).then((r) => setLijst(r.companies || [])).catch(() => setLijst([])), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const koppel = async (a) => { if (await act('px.inkoop.bedrijf.koppel', { autotaskCompanyId: a.id, pax8Id: x.id }, { msg: 'Koppelen...' })) { toast(`${x.name} gekoppeld aan ${a.name}.`, 'g'); close(true); } };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Link2 size={18} />{x.name} koppelen aan Autotask</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Kies het Autotask-bedrijf dat bij dit Pax8-bedrijf hoort{x.website ? ` (website ${x.website})` : ''}.</div>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek in Autotask..." autoFocus />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+        {lijst === null ? <Loading /> : !lijst.length ? <div className="hint">Niets gevonden. Probeer een deel van de naam.</div>
+          : lijst.slice(0, 10).map((a) => <button key={a.id} className="px-optie" onClick={() => koppel(a)}><Building2 size={14} />{a.name}</button>)}
+      </div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button></div>
+    </>);
+}
+
 function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
   const [f, setF] = useState('alle');
   const FILTER = { alle: () => true, met: (x) => x.qty > 0, zonder: (x) => !x.qty, los: (x) => x.autotaskId == null, inact: (x) => x.status !== 'Active' };
@@ -180,13 +243,17 @@ function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
         <SearchBox value={q} onChange={setQ} placeholder="Zoek de klant in Pax8 (naam, plaats, website)..." autoFocus />
         <Pills v={f} set={setF} opties={[['alle', 'Alle', n('alle')], ['met', 'Met licenties', n('met')], ['zonder', 'Zonder abonnement', n('zonder')], ['los', 'Niet gekoppeld', n('los')], ['inact', 'Niet actief', n('inact')]].filter(([k, , c]) => k === 'alle' || c)} />
       </div>
+      {f === 'los' && <div className="px-uitleg"><Link2 size={16} /><span>Deze Pax8-bedrijven zijn nog niet aan een Autotask-bedrijf gekoppeld. Gekoppeld weet de app de Microsoft-tenant, het contract en de contactpersoon,
+        zodat bestellen bijna vanzelf gaat. De app koppelt automatisch op website en naam; wat niet zeker is, koppel je hier met een klik.</span>
+        <Btn s v="p" icon={Link2} onClick={async () => { const r = await act('px.inkoop.koppel.auto', {}, { msg: 'Koppelen op website en naam...' }); if (r) { toast(r.count ? `${r.count} bedrijf/bedrijven gekoppeld. ${r.open.length} nog handmatig.` : `Geen nieuwe zekere koppelingen gevonden; ${r.open.length} nog handmatig.`, r.count ? 'g' : 'i'); ververs(); } }}>Automatisch koppelen</Btn></div>}
       <div className="px-klanten">
         {zicht.slice(0, 150).map((x) => (
           <button key={x.id} className={`px-klant${x.status !== 'Active' ? ' inact' : ''}`} onClick={() => kies(x)}>
             <Logo t={x.name} />
             <span className="px-klant-t"><b>{x.name}</b>
               <span className="px-klant-sub">{x.city || x.website || 'Pax8-bedrijf'}</span>
-              <span className="px-klant-chips">{x.status !== 'Active' && <Chip k="o">{x.status}</Chip>}{x.autotaskId == null && <Chip title="Nog niet gekoppeld aan een Autotask-bedrijf"><Link2 size={11} /> geen koppeling</Chip>}</span></span>
+              <span className="px-klant-chips">{x.status !== 'Active' && <Chip k="o">{x.status}</Chip>}{x.autotaskId == null && <span role="button" tabIndex={0} className="px-koppelknop" title="Aan een Autotask-bedrijf koppelen"
+                onClick={(e) => { e.stopPropagation(); koppelAutotask(x).then((ok) => ok && ververs()); }}><Link2 size={11} /> koppelen</span>}</span></span>
             <span className={`px-klant-n${x.qty ? '' : ' nul'}`}><b>{x.qty || 0}</b><span>{x.subs ? `${x.subs} abo` : 'geen abo'}</span></span>
           </button>))}
         {!zicht.length && <div className="px-leeg"><Search size={28} /><b>Niets gevonden</b><span>Staat de klant nog niet in Pax8? Gebruik 'Nieuw Pax8-bedrijf'.</span></div>}
@@ -264,7 +331,7 @@ function Catalogus({ klant, vooraf, voegToe }) {
 
 // Gegevens die Pax8 bij het bestellen vraagt: Nederlandse titel + uitleg, automatisch ingevuld waar de app het weet
 // (vorige bestelling van de klant, klantkoppeling, partner-ID van Justdata). Ingevulde velden staan ingeklapt.
-const HERKOMST = { vorige: 'van de vorige bestelling', koppeling: 'uit de klantkoppeling', partner: 'Justdata-gegeven (voor elke klant gelijk)', vandaag: 'vandaag' };
+const HERKOMST = { vorige: 'van de vorige bestelling', koppeling: 'uit de klantkoppeling', contact: 'primaire contactpersoon in Autotask', partner: 'Justdata-gegeven (voor elke klant gelijk)', vandaag: 'vandaag' };
 const hostVan = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 
 function Pax8Veld({ v, w, zet, auto }) {
@@ -332,6 +399,7 @@ function ProductVenster({ p, klant, qty, close }) {
       <div className="px-vkop"><Logo t={d.vendor || d.name} kleur={levKleur(d.vendor)} /><div><h3>{d.name || p.name}</h3>
         <div className="px-vkop-sub">{d.vendor}{d.sku ? ` · ${d.sku}` : ''} · voor <b>{klant.name}</b></div></div></div>
       {d.desc && <div className="hint">{d.desc}</div>}
+      <VrijWaarschuwing pax8Id={klant.id} companyId={klant.autotaskId} company={klant.name} product={d.name || p.name} />
       {d.customerTerms?.length > 0 && <Msg kind="info">{klant.name} neemt dit al af: {d.customerTerms.map(([s, n]) => `${n}x ${s}`).join(', ')}. De termijn die de klant het meest heeft staat voorgekozen.</Msg>}
       <label className="f">Termijn en betaling</label>
       {!d.options.length && <Msg kind="warn">Pax8 geeft geen prijzen voor dit product bij deze klant.</Msg>}
@@ -421,9 +489,9 @@ function Klantenoverzicht() {
           onRij={(r) => setKies(r.id === kies ? null : r.id)} leeg="Geen klanten." />
         {k && <Card title={k.name} icon={Building2} className="px-detail" right={<div className="btns"><Delta n={k.diff} /><span className="hint" style={{ margin: 0 }}>{k.prev} → {k.qty}</span>{k.autotaskId != null && <Btn s onClick={() => openBedrijf(k.autotaskId)}>Bedrijf openen</Btn>}
           <Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: k.id }; window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })); }}>Bestellen</Btn><Btn s icon={XCircle} onClick={() => setKies(null)}>Sluiten</Btn></div>}>
-          <DataTabel titel={`Pax8-licenties ${k.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === k.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} />
+          <DataTabel titel={`Pax8-licenties ${k.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === k.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} onRij={zegOpRegel} />
         </Card>}
-      </> : <DataTabel titel="Alle Pax8-licenties" sub={`stand ${maandNaam(d.month)}`} kolommen={kolRegel(true)} rijen={d.lines} zoek={['company', 'product']} sort={['company', 'asc']} max={100}
+      </> : <DataTabel titel="Alle Pax8-licenties" sub={`stand ${maandNaam(d.month)} · klik op een regel om op te zeggen of te minderen`} kolommen={kolRegel(true)} rijen={d.lines} zoek={['company', 'product']} sort={['company', 'asc']} max={100} onRij={zegOpRegel}
         filters={[{ k: 'kl', l: 'Klant', opties: d.customers.map((x) => [x.id, x.name]), fn: (r, w) => r.companyId === w }, filterSoort, filterLooptijd, filterBetaling, filterVerschil((r) => r.qty - r.prev),
           { k: 'pr', l: 'Product', opties: [...new Set(d.lines.map((x) => x.product))].sort().map((s) => [s, s]), fn: (r, w) => r.product === w }]} />}
     </>);
@@ -435,6 +503,7 @@ const KL_FN = { alle: () => true, gewijzigd: (r) => r.diff !== 0, meer: (r) => r
   inact: (r) => r.status && r.status !== 'Active', leeg: (r) => r.qty === 0 };
 const KL_SORT = { naam: ['Naam', (a, b) => a.name.localeCompare(b.name)], qty: ['Meeste licenties', (a, b) => b.qty - a.qty], diff: ['Grootste wijziging', (a, b) => Math.abs(b.diff) - Math.abs(a.diff)],
   verkoop: ['Hoogste verkoop p/m', (a, b) => b.monthPrice - a.monthPrice], marge: ['Hoogste marge p/m', (a, b) => (b.monthPrice - b.monthCost) - (a.monthPrice - a.monthCost)] };
+const zegOpRegel = (x) => { if (!String(x.id).startsWith('weg-') && x.status !== 'PendingCancel') opzeggen([{ id: x.id }], tk()); };
 function KlantKaarten({ d, soorten, kies, setKies, kolRegel, filterSoort }) {
   const [q, setQ] = useState('');
   const [f, setF] = useState('alle');
@@ -475,10 +544,11 @@ function KlantKaarten({ d, soorten, kies, setKies, kolRegel, filterSoort }) {
                 <div className="cd-detail">
                   <div className="btns" style={{ margin: '0 0 10px' }}>
                     <Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: r.id }; window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })); }}>Bestellen voor {r.name}</Btn>
+                    <Btn s v="d" icon={Trash2} onClick={() => opzeggen(d.lines.filter((x) => x.companyId === r.id && !String(x.id).startsWith('weg-') && x.status !== 'PendingCancel').map((x) => ({ id: x.id })), { kiezen: true, ...tk(), titel: `Opzeggen of minderen bij ${r.name}` })}>Opzeggen / minderen</Btn>
                     {r.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(r.autotaskId)}>Bedrijf openen</Btn>}
                     <span className="hint" style={{ margin: '0 0 0 auto' }}>Inkoop {eur(r.monthCost)} · verkoop {eur(r.monthPrice)} per maand</span>
                   </div>
-                  <DataTabel titel={`Pax8-licenties ${r.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === r.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} />
+                  <DataTabel titel={`Pax8-licenties ${r.name}`} sub={maandNaam(d.month)} kolommen={kolRegel(false)} rijen={d.lines.filter((x) => x.companyId === r.id)} zoek={['product']} sort={['product', 'asc']} filters={[filterSoort]} max={200} onRij={zegOpRegel} />
                 </div>)}
             </div>);
         })}
@@ -515,6 +585,7 @@ function Abonnementen() {
       </KpiRij>
       <div className="px-uitleg"><KeyRound size={16} /><span>Klik op een abonnement om het aantal te wijzigen, op te zeggen of de historie te zien. Microsoft (NCE): minderen of opzeggen kan alleen in de eerste 7 dagen na bestellen of verlengen; daarna per einde termijn.</span>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
+      <Gepland ver={d} />
       <div className="px-abobalk">
         <Pills v={weergave} set={setWeergave} opties={[['kaarten', 'Per klant', null, Users], ['tabel', 'Tabel', null, ListIcon]]} />
         <Pills v={opgezegd ? 'ook' : 'lopend'} set={(k) => setOpgezegd(k === 'ook')} opties={[['lopend', 'Lopend'], ['ook', 'Ook opgezegde']]} />
@@ -595,12 +666,12 @@ function AboVenster({ s, close }) {
   useEffect(() => { api('px.inkoop.historie', { id: s.id }, { quiet: true }).then((r) => setHist(r.history)).catch(() => setHist([])); }, [s.id]);
   const wijzig = async () => {
     if (n < s.qty && !s.nceWindow && !await ask(`Minderen van ${s.qty} naar ${n}? Buiten het 7-dagenvenster weigert Pax8 dit bij Microsoft-jaarlicenties meestal.`, 'Toch proberen')) return;
-    if (await act('px.inkoop.wijzig', { id: s.id, quantity: n }, { msg: 'Aantal wijzigen in Pax8...' })) { toast(`${s.product}: nu ${n}.`, 'g'); close(true); }
+    if (await act('px.inkoop.wijzig', { id: s.id, quantity: n, ...tk() }, { msg: 'Aantal wijzigen in Pax8...' })) { toast(`${s.product}: nu ${n}.`, 'g'); close(true); }
   };
   const zegOp = async () => {
     const w = wanneer === 'datum' ? dat : wanneer;
     if (!await ask(`${s.product} (${s.qty}) bij ${s.company} opzeggen ${w === 'nu' ? 'per direct' : w === 'einde' ? `per einde termijn${s.commitmentEnd ? ` (${datum(s.commitmentEnd)})` : ''}` : `per ${datum(w)}`}?`, 'Opzeggen', true)) return;
-    if (await act('px.inkoop.opzeggen', { id: s.id, when: w, confirm: true }, { msg: 'Opzeggen in Pax8...' })) { toast('Opzegging doorgegeven aan Pax8.', 'g'); close(true); }
+    if (await act('px.inkoop.opzeggen', { id: s.id, when: w, confirm: true, ...tk() }, { msg: 'Opzeggen in Pax8...' })) { toast('Opzegging doorgegeven aan Pax8.', 'g'); close(true); }
   };
   return (
     <>
@@ -617,12 +688,15 @@ function AboVenster({ s, close }) {
           <Btn s v="p" disabled={n === s.qty || s.status === 'Cancelled'} onClick={wijzig}>Wijzigen in Pax8</Btn>
         </div>
       </Card>
-      <Card title="Opzeggen" icon={Trash2}>
+      <Card title="Opzeggen of minderen" icon={Trash2}>
+        <div className="oz-cta"><span>De app kijkt wat kan: per direct (binnen 7 dagen of zonder termijn), per einde termijn, of minderen klaarzetten tot na de verlenging. Met tijdlijn en wat het bespaart.</span>
+          <Btn v="p" icon={Trash2} disabled={s.status === 'Cancelled' || s.status === 'PendingCancel'} onClick={async () => { if (await opzeggen([{ id: s.id }], tk())) close(true); }}>Begeleid opzeggen of minderen</Btn></div>
+        <details><summary className="hint">Zelf kiezen (handmatig)</summary>
         <div className="btns">
           {[['nu', 'Per direct'], ['einde', 'Einde termijn'], ['datum', 'Op datum']].map(([k, l]) => <Kies key={k} on={wanneer === k} onClick={() => setWanneer(k)}>{l}</Kies>)}
           {wanneer === 'datum' && <input type="date" value={dat} onChange={(e) => setDat(e.target.value)} />}
           <Btn s v="d" disabled={s.status === 'Cancelled' || (wanneer === 'datum' && !dat)} onClick={zegOp}>Opzeggen</Btn>
-        </div>
+        </div></details>
       </Card>
       <Card title="Historie" icon={History}>
         {!hist ? <Loading /> : !hist.length ? <div className="hint" style={{ margin: 0 }}>Geen historie.</div>

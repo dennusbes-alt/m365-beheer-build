@@ -5453,3 +5453,9 @@ _RAW['pax8-maandstand'] = _json.dumps({'2026-11': {'at': '2026-11-30 17:12', 'c'
 _P8_ABO['c1'].append({'id': 's8', 'productId': 'p-bp', 'productName': 'Microsoft 365 Business Premium', 'quantity': 4, 'billingTerm': 'Monthly',
                       'commitment': {'term': 'Monthly'}, 'price': 26.4, 'partnerCost': 21.12, 'status': 'Active', 'startDate': '2026-10-01'})
 _P8_PROD[0]['vendorSku'] = '{"productId": "CFQ7TTC0LCHC", "skuId": "0002"}'
+
+
+# ---------- Vrije licenties (v2.122.4): Microsoft 365-licenties per klant zonder Graph
+from . import h_licenties as _HLICV  # noqa: E402
+_HLICV._ms_licenties = lambda staat, tid: {'subs': [], 'skus': [{'id': s['sku'], 'name': s['name'], 'part': s['part'], 'total': s['bought'], 'used': s['assigned'], 'free': s['free']}
+                                                               for s in _HADMX.klant_overzicht(None, tid, '')['skus'] if s['paid']]}

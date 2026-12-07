@@ -148,6 +148,23 @@ VERS_SEC = 45             # jonger: direct het bekende antwoord
 OUD_SEC = 1800            # tot 30 min: direct het bekende antwoord tonen en op de achtergrond verversen
 
 
+def _sales(c) -> dict:
+    """Voor sales en directie: open kansen (te laat / binnenkort sluiten), pipeline en definitief zonder project."""
+    from .context import API
+    from .rechten import is_sales
+    if not is_sales(c.staat):
+        return {}
+    r = API['sa.overzicht'](c, {})
+    vandaag = datetime.now().strftime('%Y-%m-%d')
+    over14 = (datetime.now() + timedelta(days=14)).strftime('%Y-%m-%d')
+    open_ = [o for o in r.get('opportunities') or [] if not o.get('final')]
+    kort = lambda o: {k: o.get(k) for k in ('id', 'title', 'company', 'companyId', 'owner', 'amount', 'monthly', 'probability', 'close', 'stageLabel')}  # noqa: E731
+    return {'totals': r.get('totals') or {}, 'late': [kort(o) for o in open_ if o.get('close') and o['close'] < vandaag],
+            'soon': [kort(o) for o in open_ if o.get('close') and vandaag <= o['close'] <= over14],
+            'open': [kort(o) for o in sorted(open_, key=lambda o: -(o.get('amount') or 0))[:12]],
+            'noProject': [kort(o) for o in r.get('opportunities') or [] if o.get('final') and not o.get('project')][:8]}
+
+
 def _tellers(uit: dict) -> dict:
     t = uit.get('tickets') or []
     return {'tickets': len(t), 'late': sum(1 for x in t if x.get('overdue')), 'waiting': sum(1 for x in t if x.get('waiting')),
@@ -162,7 +179,7 @@ def _start(c, at, ik, sleutel, achter: bool = False):
     delen = {'tickets': lambda: _tickets(at, ik), 'todos': lambda: _todos(c, at, ik), 'calls': lambda: _servicecalls(at, ik), 'tasks': lambda: _taken(at, ik),
              'licenses': lambda: _licenties(c, ik), 'today': lambda: _vandaag(c, at, ik), 'orders': lambda: _bestellingen(c, ik),
              'klant': lambda: __import__('m365beheer.h_klantdashboard', fromlist=['x']).op_mijn_dag(c),
-             'offers': lambda: __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_mijn_dag(c)}
+             'offers': lambda: __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_mijn_dag(c), 'sales': lambda: _sales(c)}
     job = {'parts': {}, 'errors': {}, 'pending': set(delen), 'started': time.time()}
     _JOBS[sleutel] = job
 
@@ -173,19 +190,29 @@ def _start(c, at, ik, sleutel, achter: bool = False):
                 job['parts'][k] = f()
         except Exception as e:  # noqa: BLE001 - één onderdeel mag de rest niet tegenhouden
             log.info('Mijn dag %s: %s', k, e)
-            job['parts'][k] = {} if k in ('licenses', 'orders', 'offers') else []
+            job['parts'][k] = {} if k in ('licenses', 'orders', 'offers', 'sales') else []
             job['errors'][k] = str(e)[:160]
         finally:
             job['pending'].discard(k)
             if not job['pending']:
                 uit = {'me': ik['name'], 'at': datetime.now().strftime('%H:%M'), 'errors': dict(job['errors']), **job['parts']}
                 uit['counts'] = _tellers(uit)
+                uit['focusDefault'] = _focus(c)
                 _CACHE[sleutel] = (time.time(), uit)
                 _JOBS.pop(sleutel, None)
                 log.info('Mijn dag klaar in %.1f s', time.time() - job['started'])
     for k, f in delen.items():   # Autotask zelf begrenst gelijktijdige verzoeken (AT_SLOT); SharePoint-onderdelen wachten daar niet op
         threading.Thread(target=een, args=(k, f), daemon=True, name=f'mijndag-{k}').start()
     return job
+
+
+def _focus(c) -> str:
+    """Standaardindeling van Mijn dag: 'sales' voor wie sales invoert (rechten), anders 'servicedesk'. De medewerker kan zelf wisselen."""
+    try:
+        from .rechten import mag_sales_invoeren
+        return 'sales' if mag_sales_invoeren(c.staat) else 'servicedesk'
+    except Exception:   # noqa: BLE001
+        return 'servicedesk'
 
 
 @api('dash.mijn')
@@ -218,12 +245,13 @@ def dash_mijn(c: Ctx, b: dict) -> dict:
     if not job['pending'] and sleutel in _CACHE and _CACHE[sleutel][0] >= job['started']:
         return _CACHE[sleutel][1]
     uit = {'me': ik['name'], 'at': oud.get('at') or datetime.now().strftime('%H:%M'), 'errors': dict(job['errors'])}
-    for k in ('tickets', 'todos', 'calls', 'tasks', 'licenses', 'orders', 'klant'):
+    for k in ('tickets', 'todos', 'calls', 'tasks', 'licenses', 'orders', 'klant', 'offers', 'sales'):
         if k in job['parts']:
             uit[k] = job['parts'][k]
         elif k in oud:
             uit[k] = oud[k]
     uit['counts'] = _tellers(uit)
+    uit['focusDefault'] = _focus(c)
     uit['pending'] = sorted(k for k in job['pending'] if k not in oud)   # nog leeg op het scherm
     uit['refreshing'] = bool(job['pending'])
     return uit

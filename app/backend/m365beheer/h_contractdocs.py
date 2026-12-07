@@ -898,7 +898,82 @@ def afspraken(cid: int) -> dict | None:
     if 'nda' in heeft:
         n = data.get('nda') or {}
         uit['nda'] = {'jaren': n.get('jaren'), 'perSchending': n.get('perSchending'), 'perDag': n.get('perDag'), 'maximum': n.get('maximum')}
+    if 'sla' in heeft:   # v2.122.4: de werkafspraken uit de SLA zelf (zelfde tekst als het document dat de klant kreeg)
+        try:
+            uit['slaSecties'] = sla_secties(dict(data), j)
+        except Exception as e:  # noqa: BLE001 - zonder deze hoofdstukken blijft de rest van het document gewoon staan
+            log.info('Afspraken en procedures: SLA-hoofdstukken niet gelezen: %s', e)
+    o = data.get('offerte') if isinstance(data.get('offerte'), dict) else {}
+    if any(str(r.get('naam') or '').strip() for r in o.get('regels') or []):
+        uit['offerte'] = offerte_overzicht(dict(data))
     return uit
+
+
+# Hoofdstukken van de SLA die de servicedesk in IT Glue nodig heeft (juridische delen zoals rangorde en aansprakelijkheid niet)
+SLA_IN_ITGLUE = ('1.3', '1.4', '2.1', '2.3', '2.4', '3.1', '3.3', '3.4', '4.1', '4.2', '5.1', '5.2', '5.3', '6.1', '6.2', '6.3', '6.4',
+                 '7.1', '7.2', '7.3', '8.1', '8.2', '8.3', '8.4', '9.1', '9.2', '9.3', '10.1', '10.3', '10.4')
+
+
+def sla_secties(k: dict, j: dict) -> list[dict]:
+    """De SLA zoals hij voor deze klant wordt opgesteld, opgedeeld in hoofdstukken [{h1, kop, blokken}]; alleen de hoofdstukken uit
+    SLA_IN_ITGLUE en de klantbijlagen A en B. Blokken: ('p', tekst), ('lijst', items), ('tabel', kolommen, rijen)."""
+    from .h_contractdocs_tekst import sla
+    doc = sla(k, j)
+    uit, h1, huidig, bijlage = [], '', None, False
+    for bl in doc.get('blokken') or []:
+        if not isinstance(bl, tuple) or not bl:
+            continue
+        soort = bl[0]
+        if soort == 'h1':
+            h1 = str(bl[1])
+            bijlage = h1.startswith('Bijlage')
+            huidig = {'h1': h1, 'kop': h1, 'blokken': []} if bijlage else None
+            if huidig:
+                uit.append(huidig)
+            continue
+        if soort == 'h2':
+            nr = str(bl[1]).split(' ', 1)[0]
+            if bijlage:
+                huidig = {'h1': h1, 'kop': str(bl[1]), 'blokken': []}
+                uit.append(huidig)
+            elif nr in SLA_IN_ITGLUE:
+                huidig = {'h1': h1, 'kop': str(bl[1]), 'blokken': []}
+                uit.append(huidig)
+            else:
+                huidig = None
+            continue
+        if soort in ('pagina', 'titel'):
+            if h1.startswith('Vaststelling'):
+                huidig = None
+            continue
+        if huidig is None:
+            continue
+        if soort in ('p', 'klein') and len(bl) > 1 and str(bl[1]).strip():
+            huidig['blokken'].append(('p', str(bl[1]).strip()))
+        elif soort == 'lijst' and len(bl) > 1:
+            huidig['blokken'].append(('lijst', [str(x) for x in bl[1]]))
+        elif soort == 'tabel' and len(bl) > 2:
+            huidig['blokken'].append(('tabel', [str(x) for x in bl[1]], [[str(c) for c in r] for r in bl[2]]))
+    return [s for s in uit if s['blokken'] and not s['h1'].startswith('Vaststelling')]
+
+
+def offerte_overzicht(k: dict) -> dict:
+    """Wat de klant volgens de (getekende) offerte afneemt: regels per groep met aantal en periode, en de uurtarieven L1/L2."""
+    from .h_contractdocs_tekst import groep_van, tarieven
+    o = k.get('offerte') or {}
+    regels = []
+    for r in o.get('regels') or []:
+        if not str(r.get('naam') or '').strip():
+            continue
+        try:
+            n = float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            n = 0.0
+        regels.append([groep_van(r), str(r.get('naam') or ''), str(r.get('omschrijving') or ''), (str(int(n)) if n.is_integer() else str(n).replace('.', ',')),
+                       {'maand': 'per maand', 'jaar': 'per jaar', 'eenmalig': 'eenmalig'}.get(r.get('periode') or 'maand', str(r.get('periode') or ''))])
+    tr = tarieven(o)
+    return {'nummer': o.get('nummer') or '', 'titel': o.get('titel') or 'Offerte', 'regels': regels, 'l1': tr.get('l1'), 'l2': tr.get('l2'),
+            'definitief': ((o.get('contract') or {}).get('at') or '')}
 
 
 @api('sa.docs.map')

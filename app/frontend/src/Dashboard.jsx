@@ -1,7 +1,7 @@
 // Mijn dag: persoonlijk dashboard (startpagina). Alles wat jij moet opvolgen: tickets, to-do's, service calls, projecttaken,
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket, ClipboardList } from 'lucide-react';
+import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket, ClipboardList, TrendingUp, Euro, Headset } from 'lucide-react';
 import { naarOfferte } from './Offertes.jsx';
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
@@ -9,6 +9,7 @@ import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { StatusChip } from './TicketStatus.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
+import { usePrefs, zetPrefs } from './Layout.jsx';
 
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
 const naar = (tab, extra = {}) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab, ...extra } }));
@@ -30,6 +31,34 @@ function Regel({ rood, oranje, onClick, titel, sub, rechts, naast: nv }) {
   return (
     <div className={'db-regel' + (rood ? ' rood' : oranje ? ' oranje' : '')} onClick={onClick} role={onClick ? 'button' : undefined} data-naast={nv || undefined}>
       <span className="m"><b>{titel}</b>{sub && <small>{sub}</small>}</span>{rechts}
+    </div>);
+}
+
+const eurK = (n) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n || 0);
+const naarKans = (id) => { doorgeven.kans = id; naar('sales'); };
+const kansRegel = (o, extra) => <Regel key={o.id} {...extra} onClick={() => naarKans(o.id)} titel={o.title}
+  sub={[o.company, o.stageLabel, o.close && `sluit ${o.close.split('-').reverse().join('-')}`, `${o.probability}%`, o.owner].filter(Boolean).join(' · ')}
+  rechts={<b style={{ whiteSpace: 'nowrap' }}>{eurK(o.amount)}</b>} />;
+
+// Sales en directie: kansen en offertes eerst (tickets, to-do's en service calls blijven eronder zichtbaar)
+function SalesBlokken({ d }) {
+  const s = d.sales || {};
+  const t = s.totals || {};
+  if (!s.totals) return (d.pending || []).includes('sales') ? <Loading text="Kansen ophalen..." /> : null;
+  return (
+    <div className="db-raster">
+      <Blok icon={TrendingUp} titel="Kansen: actie nodig" n={(s.late || []).length + (s.soon || []).length} leeg="Geen kansen die nu aandacht vragen." actie={<button className="linkknop" onClick={() => naar('sales')}>naar Sales</button>}>
+        {(s.late || []).length > 0 && <div className="db-sub">Sluitdatum voorbij</div>}
+        {(s.late || []).map((o) => kansRegel(o, { rood: true }))}
+        {(s.soon || []).length > 0 && <div className="db-sub">Sluit binnen 14 dagen</div>}
+        {(s.soon || []).map((o) => kansRegel(o, { oranje: true }))}
+      </Blok>
+      <Blok icon={Euro} titel={`Pipeline ${eurK(t.pipeline)}`} n={t.open} leeg="Geen open kansen." actie={<span className="hint" style={{ margin: 0 }}>gewogen {eurK(t.weighted)}</span>}>
+        {(s.open || []).map((o) => kansRegel(o, {}))}
+      </Blok>
+      {(s.noProject || []).length > 0 && <Blok icon={BriefcaseBusiness} titel="Definitief, nog geen project" n={s.noProject.length}>
+        {s.noProject.map((o) => kansRegel(o, { oranje: true }))}
+      </Blok>}
     </div>);
 }
 
@@ -207,6 +236,7 @@ function DagPlanning({ d }) {
 }
 
 export default function Dashboard() {
+  const prefs = usePrefs();
   const [d, setD] = useState(null);
   const volgende = useRef(null);
   const vul = useVulHoogte();
@@ -231,11 +261,19 @@ export default function Dashboard() {
   const vandaag = (d.calls || []).filter((x) => x.today);
   const later = (d.calls || []).filter((x) => !x.today);
   const uur = new Date().getHours();
+  const focus = prefs['dash.focus'] || d.focusDefault || 'servicedesk';
+  const sales = focus === 'sales';
+  const st = d.sales?.totals || {};
+  const wissel = <div className="rk-pills db-focus" style={{ margin: 0 }} title="Indeling van Mijn dag (wordt onthouden)">
+    <button type="button" className={!sales ? 'on' : ''} onClick={() => zetPrefs({ 'dash.focus': 'servicedesk' })}><Headset size={14} />Servicedesk</button>
+    <button type="button" className={sales ? 'on' : ''} onClick={() => zetPrefs({ 'dash.focus': 'sales' })}><TrendingUp size={14} />Sales en directie</button></div>;
   return (
     <div className="klanten breed">
       <Hero icon={LayoutDashboard} titel={`${uur < 12 ? 'Goedemorgen' : uur < 18 ? 'Goedemiddag' : 'Goedenavond'}${d.me ? `, ${d.me.split(' ')[0]}` : ''}`}
         sub={`Alles wat jij moet opvolgen · ${new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' })} · bijgewerkt ${d.at}`}
-        acties={<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn>}>
+        acties={<>{wissel}<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn></>}>
+        {sales && <Tegel icon={TrendingUp} n={st.open ?? '…'} label="Open kansen" sub={st.pipeline != null ? `${eurK(st.pipeline)} pipeline` : ''} kleur="g" onClick={() => naar('sales')} />}
+        {sales && <Tegel icon={ClipboardList} n={(d.offers?.todo || []).length} label="Offertes: jouw actie" sub={(d.offers?.mine || []).length ? `${d.offers.mine.length} van jou lopend` : ''} rood={(d.offers?.todo || []).length > 0} onClick={() => naar('servicedesk', { sd: 'offertes' })} />}
         <Tegel icon={Ticket} n={c.tickets || 0} label="Mijn tickets" sub={c.late ? `${c.late} te laat` : c.waiting ? `${c.waiting} wacht` : ''} rood={c.late > 0} onClick={() => naar('servicedesk', { sd: 'mijn' })} />
         <Tegel icon={ListTodo} n={c.todos || 0} label="To-do's" sub={c.todosLate ? `${c.todosLate} verlopen` : ''} rood={c.todosLate > 0} onClick={() => naar('servicedesk', { sd: 'todo' })} />
         <Tegel icon={CalendarClock} n={c.callsToday || 0} label="Service calls vandaag" sub={later.length ? `${later.length} later deze week` : ''} onClick={() => (vandaag[0]?.ticketId ? openTicket(vandaag[0].ticketId) : null)} />
@@ -245,6 +283,8 @@ export default function Dashboard() {
       </Hero>
       {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden opgehaald: {Object.entries(d.errors).map(([k, v]) => `${k} (${v})`).join('; ')}</Msg>}
 
+      {sales && <SalesBlokken d={d} />}
+      {sales && <div className="dp-alles">Ook voor jou: tickets, to-do's en planning</div>}
       <DagPlanning d={d} />
       {(d.klant || []).map((k) => <KlantBlok key={k.id} k={k} />)}
       <div className="dp-alles">Alles op een rij</div>

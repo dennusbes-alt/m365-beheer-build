@@ -2,9 +2,9 @@
 // Klantdossier (dekking, verouderd, dubbel, vergelijking met Datto RMM en Autotask), automatische documenten uit de app,
 // Verloopt binnenkort (IT Glue expirations, direct een ticket) en Vraag de documentatie (AI met bronnen).
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, FolderTree, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Trash2, Wand2, XCircle } from 'lucide-react';
+import { AlertTriangle, Archive, Pencil, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, FolderTree, CalendarClock, CheckCircle2, Copy, ExternalLink, FileText, Gauge, MessageSquareText, RefreshCw, Search, Sparkles, Ticket, Trash2, Wand2, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, askType, toast } from './overlays.jsx';
+import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading } from './ui.jsx';
 import { openTicket } from './store.jsx';
 
@@ -15,18 +15,21 @@ const kleur = (s) => (s >= 80 ? 'g' : s >= 55 ? 'o' : 'r');
 // ---------------------------------------------------------------- Documenten per map (v2.116.4): alles direct in de app
 // Links de mappen (de 9 vaste mappen van elke klant, overige mappen, zonder map en overige documentatie), in het midden de documenten
 // van de gekozen map, rechts het document zelf, netjes opgemaakt. Zoeken gaat door alle mappen heen.
-function MapRij({ m, diepte = 0, kies, gekozen }) {
+function MapRij({ m, diepte = 0, kies, gekozen, beheer }) {
   const [open, setOpen] = useState(diepte === 0 && m.children?.some((x) => x.id === gekozen));
   const kinderen = m.children || [];
+  const vink = beheer && m.id && !m.key;   // vaste mappen van de app (1 t/m 9) en 'Zonder map' niet
   return (
     <>
-      <button type="button" className={`dv-map${gekozen === (m.id || m.key) ? ' on' : ''}${m.present === false ? ' leeg' : ''}`} style={{ paddingLeft: 10 + diepte * 16 }} onClick={() => { kies(m); if (kinderen.length) setOpen(true); }}>
+      <button type="button" className={`dv-map${gekozen === (m.id || m.key) ? ' on' : ''}${m.present === false ? ' leeg' : ''}${vink && beheer.sel.includes(m.id) ? ' gekozen' : ''}`} style={{ paddingLeft: 10 + diepte * 16 }} onClick={() => { kies(m); if (kinderen.length) setOpen(true); }}>
+        {beheer && (vink ? <input type="checkbox" checked={beheer.sel.includes(m.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => beheer.setSel(e.target.checked ? [...beheer.sel, m.id] : beheer.sel.filter((i) => i !== m.id))} title="Kiezen om te hernoemen of te verwijderen" />
+          : <span className="dv-vink-leeg" title={m.key ? 'Vaste map van de app: niet te hernoemen of te verwijderen' : ''} />)}
         {kinderen.length > 0 ? <span className="dv-pijl" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span> : <span className="dv-pijl" />}
         {gekozen === (m.id || m.key) ? <FolderOpen size={16} /> : <Folder size={16} />}
         <span className="dv-map-n">{m.name}</span>
         <span className="dv-tel">{m.present === false ? 'nog niet aangemaakt' : m.count}</span>
       </button>
-      {open && kinderen.map((k) => <MapRij key={k.id} m={k} diepte={diepte + 1} kies={kies} gekozen={gekozen} />)}
+      {open && kinderen.map((k) => <MapRij key={k.id} m={k} diepte={diepte + 1} kies={kies} gekozen={gekozen} beheer={beheer} />)}
     </>);
 }
 
@@ -36,8 +39,10 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
   const [map, setMap] = useState(null);
   const [doc, setDoc] = useState(null);
   const [q, setQ] = useState('');
+  const [beheer, setBeheer] = useState(false);
+  const [mapSel, setMapSel] = useState([]);
   const laad = (fresh = false) => api('doc.klant', { org, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
-  useEffect(() => { setD(null); setMap(null); setDoc(null); setQ(''); setSel([]); laad(); }, [org]);
+  useEffect(() => { setD(null); setMap(null); setDoc(null); setQ(''); setSel([]); setMapSel([]); setBeheer(false); laad(); }, [org]);
   useEffect(() => { setSel([]); }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (vers) laad(true); }, [vers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d?.assetsLoading) { const t = setTimeout(() => laad(), 5000); return () => clearTimeout(t); } return undefined; }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,6 +61,35 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
     : huidig ? [...huidig.docs.map((x) => ({ ...x, map: huidig.name })), ...(huidig.children || []).flatMap(plat)] : [];
   const ontbreekt = d.folders.filter((f) => f.key && !f.present).length;
   const weg = async (actie, ids) => { if (await onBulk(actie, ids, alleDocs.filter((x) => ids.includes(x.id)).map((x) => x.title))) { setSel([]); if (ids.includes(doc)) setDoc(null); laad(true); } };
+  const alleMapKnopen = d.folders.flatMap(function v(m) { return [m, ...(m.children || []).flatMap(v)]; });
+  const uitkomst = (r, wat) => { if (!r) return; const n = (r.made || r.done || []).length; if (n) toast(`${n} map${n === 1 ? '' : 'pen'} ${wat}.`, 'g'); if (r.errors?.length) toast(r.errors.join(' · '), 'r'); };
+  const nieuweMap = async () => {
+    const ouder = huidig && huidig.id ? huidig : null;
+    const namen = await openModal((close) => <NieuweMap ouder={ouder} close={close} />);
+    if (!namen?.length) return;
+    const r = await act('doc.map.nieuw', { org, names: namen, parent: ouder?.id || null }, { msg: 'Map aanmaken in IT Glue...' });
+    uitkomst(r, 'aangemaakt'); if (r) laad(true);
+  };
+  const hernoem = async () => {
+    const mappen = alleMapKnopen.filter((m) => mapSel.includes(m.id));
+    const items = await openModal((close) => <Hernoemen mappen={mappen} close={close} />, { wide: true });
+    if (!items?.length) return;
+    const r = await act('doc.map.hernoem', { org, items }, { msg: 'Hernoemen in IT Glue...' });
+    uitkomst(r, 'hernoemd'); if (r) { setMapSel([]); laad(true); }
+  };
+  const mapWeg = async () => {
+    const namen = alleMapKnopen.filter((m) => mapSel.includes(m.id)).map((m) => m.name);
+    let r = await act('doc.map.weg', { org, ids: mapSel }, { msg: 'Controleren...' });
+    if (r?.needForce) {
+      if (!await askType(`In ${namen.length === 1 ? `de map '${namen[0]}'` : `deze ${namen.length} mappen`} (met submappen, ${r.folders} in totaal) staan ${r.documents} document${r.documents === 1 ? '' : 'en'}. Die worden in IT Glue mee verwijderd. Typ VERWIJDER om door te gaan.`, 'VERWIJDER', 'Verwijderen')) return;
+      r = await act('doc.map.weg', { org, ids: mapSel, force: true }, { msg: 'Mappen verwijderen in IT Glue...' });
+    } else if (r && !(r.done || []).length && !(r.errors || []).length) return;
+    uitkomst(r, 'verwijderd'); if (r) { setMapSel([]); if (mapSel.includes(map)) setMap(null); laad(true); }
+  };
+  const mapWegVraag = async () => {
+    const namen = alleMapKnopen.filter((m) => mapSel.includes(m.id)).map((m) => m.name);
+    if (await askType(`${namen.length === 1 ? `Map '${namen[0]}'` : `${namen.length} mappen (${namen.slice(0, 5).join(', ')}${namen.length > 5 ? ', ...' : ''})`} met hun submappen verwijderen uit IT Glue? Dit kan niet ongedaan worden gemaakt. Typ VERWIJDER.`, 'VERWIJDER', 'Verwijderen')) await mapWeg();
+  };
   const aanmaken = async () => {
     const r = await act('doc.structuur', { org, apply: true }, { msg: 'Mappen aanmaken in IT Glue...' });
     if (r) { toast(r.done?.length ? `Mappen bij ${org}: ${r.done.join('; ')}.` : 'De mappenstructuur was al compleet.', 'g'); laad(true); }
@@ -69,12 +103,20 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
         {onNieuwInMap && <Btn s v="p" icon={FilePlus2} disabled={!huidig || huidig.key === 'assets' || huidig.key === 'los' || huidig.present === false}
           title={!huidig ? 'Kies eerst links de map waar het document in komt' : huidig.present === false ? 'Deze map bestaat nog niet in IT Glue: maak de mappen eerst aan' : `Nieuw document in ${huidig.name}`}
           onClick={async () => { const r = await onNieuwInMap(huidig); if (r) laad(true); }}>Nieuw document{huidig && huidig.id ? ` in ${huidig.name.replace(/^\d+\.\s*/, '')}` : ''}</Btn>}
+        {d.supported && <Btn s icon={FolderTree} v={beheer ? 'p' : undefined} onClick={() => { setBeheer(!beheer); setMapSel([]); }} title="Mappen toevoegen, hernoemen of verwijderen (ook meerdere tegelijk)">{beheer ? 'Klaar met mappen' : 'Mappen beheren'}</Btn>}
         {d.supported && ontbreekt > 0 && <Btn s icon={FolderPlus} onClick={aanmaken} title="De vaste mappen die nog ontbreken aanmaken in IT Glue">{ontbreekt} map{ontbreekt === 1 ? '' : 'pen'} aanmaken</Btn>}
       </div>
       {!d.supported && d.error && <div className="hint" style={{ margin: '0 0 6px' }}>{d.error}</div>}
       <div className={`dv-raster${doc ? ' met-doc' : ''}`}>
         <div className="dv-mappen">
-          {d.folders.map((m) => <MapRij key={m.id || m.key} m={m} kies={(x) => { setMap(x.id || x.key); setDoc(null); setQ(''); }} gekozen={ql ? null : map} />)}
+          {beheer && <div className="dv-mapbeheer">
+            <Btn s v="p" icon={FolderPlus} onClick={nieuweMap} title={huidig?.id ? `Nieuwe map in ${huidig.name}` : 'Nieuwe map bovenaan (kies eerst een map om er een submap in te maken)'}>{huidig?.id ? 'Submap' : 'Nieuwe map'}</Btn>
+            <Btn s icon={Pencil} disabled={!mapSel.length} onClick={hernoem}>Hernoemen{mapSel.length ? ` (${mapSel.length})` : ''}</Btn>
+            <Btn s v="d" icon={Trash2} disabled={!mapSel.length} onClick={mapWegVraag}>Verwijderen{mapSel.length ? ` (${mapSel.length})` : ''}</Btn>
+            {(() => { const ids = alleMapKnopen.filter((m) => m.id && !m.key).map((m) => m.id); return ids.length > 0 && <AllesVink ids={ids} value={mapSel} onChange={setMapSel} label="Alle mappen" />; })()}
+            <span className="hint" style={{ margin: 0 }}>De vaste mappen 1 t/m 9 blijven altijd staan.</span>
+          </div>}
+          {d.folders.map((m) => <MapRij key={m.id || m.key} m={m} kies={(x) => { setMap(x.id || x.key); setDoc(null); setQ(''); }} gekozen={ql ? null : map} beheer={beheer ? { sel: mapSel, setSel: setMapSel } : null} />)}
           {extra.length > 0 && <div className="dv-scheid" />}
           {extra.map((m) => <MapRij key={m.key} m={m} kies={(x) => { setMap(x.key); setDoc(null); setQ(''); }} gekozen={ql ? null : map} />)}
         </div>
@@ -107,6 +149,41 @@ function Verkenner({ org, Lezer, vers, onNieuwInMap, onBulk }) {
 }
 
 // ---------------------------------------------------------------- Klantdossier
+function NieuweMap({ ouder, close }) {
+  const [t, setT] = useState('');
+  const namen = t.split('\n').map((x) => x.trim()).filter(Boolean);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FolderPlus size={18} />{ouder ? `Submap in ${ouder.name}` : 'Nieuwe map'}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Eén naam per regel; meerdere regels = meerdere mappen tegelijk. {ouder ? '' : 'Kies eerst links een map als de nieuwe map daarin moet komen.'}</div>
+      <textarea autoFocus rows={4} value={t} onChange={(e) => setT(e.target.value)} placeholder={'bijv. Leveranciers\nContracten'} style={{ width: '100%' }} />
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!namen.length} onClick={() => close(namen)}>{namen.length > 1 ? `${namen.length} mappen aanmaken` : 'Aanmaken'}</button></div>
+    </>);
+}
+
+function Hernoemen({ mappen, close }) {
+  const [namen, setNamen] = useState(() => Object.fromEntries(mappen.map((m) => [m.id, m.name])));
+  const [zoek, setZoek] = useState('');
+  const [door, setDoor] = useState('');
+  const vervang = () => { if (zoek) setNamen((o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.split(zoek).join(door)]))); };
+  const gewijzigd = mappen.filter((m) => (namen[m.id] || '').trim() && namen[m.id].trim() !== m.name);
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Pencil size={18} />{mappen.length === 1 ? 'Map hernoemen' : `${mappen.length} mappen hernoemen`}</h3>
+      {mappen.length > 1 && <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 8 }}>
+        <div><label className="f">Zoeken naar</label><input value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="bijv. (e.g." /></div>
+        <div><label className="f">Vervangen door</label><input value={door} onChange={(e) => setDoor(e.target.value)} placeholder="leeg = weghalen" /></div>
+        <Btn s onClick={vervang} disabled={!zoek}>In alle namen vervangen</Btn></div>}
+      <div className="dv-hernoem">{mappen.map((m) => (
+        <div key={m.id} className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <span className="hint" style={{ margin: 0, width: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.name}>{m.name}</span>
+          <input value={namen[m.id] || ''} onChange={(e) => setNamen({ ...namen, [m.id]: e.target.value })} style={{ flex: 1 }} autoFocus={mappen.length === 1} /></div>))}</div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!gewijzigd.length} onClick={() => close(gewijzigd.map((m) => ({ id: m.id, name: namen[m.id].trim() })))}>{gewijzigd.length > 1 ? `${gewijzigd.length} mappen hernoemen` : 'Hernoemen'}</button></div>
+    </>);
+}
+
 export function Dossier({ org, onLees, onNieuw, onBulk, Lezer, onNieuwInMap }) {
   const [vers, setVers] = useState(0);
   const [d, setD] = useState(null);

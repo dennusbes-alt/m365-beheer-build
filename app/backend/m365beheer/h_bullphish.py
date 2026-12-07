@@ -208,7 +208,7 @@ def rapport(secties: list[dict]) -> dict:
     for c_ in phishing:
         c_['scannerSuspect'] = c_['sent'] >= 5 and c_['clickRate'] >= 90
     for g in lijst:
-        g.pop('training'), g.pop('phishing')
+        g['camps'] = {'training': g.pop('training'), 'phishing': g.pop('phishing')}   # per ontvanger de status per campagne (campagneplanning)
     training.sort(key=lambda x: x['date'], reverse=True)
     phishing.sort(key=lambda x: x['date'], reverse=True)
     return {'users': lijst, 'training': training, 'phishing': phishing, 'totals': totaal}
@@ -341,6 +341,12 @@ def _klant(c: Ctx, sleutel: str, r: dict, tenants: list[dict], kaart: dict) -> d
     k = (A._klanten() or {}).get(tid) if tid else None
     cid = (h.get('companyId') if h.get('companyId') is not None else r.get('companyId') if r.get('companyId') is not None
            else (k.get('companyId') if isinstance(k, dict) else k))
+    if cid is None and tid:   # centrale klantkoppeling (Microsoft 365 <-> Autotask <-> Pax8), ook voor nieuwe klanten
+        try:
+            from .h_koppel import klant as koppel_klant
+            cid = koppel_klant(c.staat, None, tid, '', '').get('companyId')
+        except Exception:  # noqa: BLE001 - zonder koppeling gewoon zonder bedrijf
+            pass
     naam = h.get('name') or r.get('company') or (t or {}).get('name') or r['orgHint'] or r['domain']
     return {'key': sleutel, 'name': naam, 'tid': tid, 'companyId': cid, 'manual': bool(h)}
 
@@ -424,11 +430,22 @@ def bp_overzicht(c: Ctx, b: dict) -> dict:
     per = _per_klant(c, bool(b.get('fresh')))
     rijen = sorted((_rij(k) for k in per.values()), key=lambda r: r['name'].lower())
     som = lambda k: sum(r[k] or 0 for r in rijen)  # noqa: E731
-    return {'customers': rijen, 'at': datetime.now().strftime('%H:%M'),
+    from .h_bpcampagne import per_klant as plannen
+    pl = plannen(c)
+    for r in rijen:   # campagneplanning per klant: eerstvolgende ronde en wat nog in BullPhish moet worden ingericht
+        p = pl.pop(r['key'], [])
+        r['plans'] = len(p)
+        r['nextPlan'] = min(((x['next'], x['name'], x['kind']) for x in p if x['next'] and x.get('active', True)), default=None)
+        r['setupDue'] = sum(len(x['setupDue']) for x in p)
+    alleen = [{'key': k, 'name': p[0].get('company') or k, 'domain': k, 'companyId': p[0].get('companyId'), 'tid': p[0].get('tid') or '', 'plans': len(p),
+               'nextPlan': min(((x['next'], x['name'], x['kind']) for x in p if x['next']), default=None), 'setupDue': sum(len(x['setupDue']) for x in p)}
+              for k, p in pl.items() if k]
+    return {'customers': rijen, 'planOnly': alleen, 'at': datetime.now().strftime('%H:%M'),
             'totals': {'customers': len(rijen), 'users': som('users'), 'trainingUsers': som('trainingUsers'), 'anyCompleted': som('anyCompleted'),
                        'fullyTrained': som('fullyTrained'), 'neverStarted': som('neverStarted'), 'phishSent': som('phishSent'),
                        'phishClicked': som('phishClicked'), 'phishSubmitted': som('phishSubmitted'), 'riskUsers': som('riskUsers'),
-                       'stale': sum(1 for r in rijen if (r['ageDays'] or 0) > 10 and not r['imported']), 'scanner': sum(1 for r in rijen if r.get('scannerSuspect'))}}
+                       'stale': sum(1 for r in rijen if (r['ageDays'] or 0) > 10 and not r['imported']), 'scanner': sum(1 for r in rijen if r.get('scannerSuspect')),
+                       'plans': sum(r['plans'] for r in rijen + alleen), 'setupDue': sum(r['setupDue'] for r in rijen + alleen)}}
 
 
 @api('bp.klant')

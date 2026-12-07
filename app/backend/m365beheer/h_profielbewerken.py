@@ -290,3 +290,76 @@ def in_setting_instance(c: Ctx, b: dict) -> dict:
     except (TypeError, ValueError) as e:
         raise ApiFout('Vul een geldige waarde in.') from e
 
+
+
+# ---------------------------------------------------------------- nieuw profiel (v2.122.4)
+PLATFORM = {'windows10': ('windows10', 'mdm'), 'macOS': ('macOS', 'mdm'), 'iOS': ('iOS', 'mdm'), 'linux': ('linux', 'linuxMdm')}
+WEG_BIJ_KOPIE = {'id', 'createdDateTime', 'lastModifiedDateTime', 'version', 'assignments', 'deviceStatusOverview', 'userStatusOverview', 'deviceSettingStateSummaries',
+                 'deviceStatuses', 'userStatuses', 'groupAssignments', 'deviceConfigurationStateSummaries', 'supportsScopeTags', 'settingCount', 'creationSource',
+                 'isAssigned', 'priorityMetaData'}
+
+
+@api('in.profile.new')
+def in_profile_new(c: Ctx, b: dict) -> dict:
+    """{mode: 'sc'|'gp'|'copy', name, desc, platform?, settings?: [settingInstance], from?: {kind, id}}: nieuw configuratieprofiel.
+    sc = settings catalog met de gekozen instellingen; gp = leeg beheersjabloon (ADMX); copy = kopie van een bestaand profiel in deze tenant.
+    Het nieuwe profiel is nog aan niemand toegewezen."""
+    naam = str(b.get('name') or '').strip()
+    if not naam:
+        raise ApiFout('Geef het profiel een naam.')
+    oms = str(b.get('desc') or '')
+    mode = str(b.get('mode') or '')
+    if mode == 'sc':
+        plat, tech = PLATFORM.get(str(b.get('platform') or 'windows10'), PLATFORM['windows10'])
+        inst = [x for x in (b.get('settings') or []) if isinstance(x, dict)]
+        if not inst:
+            raise ApiFout('Kies minstens een instelling (Intune maakt geen leeg settings catalog-profiel).')
+        body = {'name': naam, 'description': oms, 'platforms': plat, 'technologies': tech, 'roleScopeTagIds': ['0'],
+                'settings': [{'@odata.type': '#microsoft.graph.deviceManagementConfigurationSetting', 'settingInstance': x} for x in inst]}
+        try:
+            r = _probeer(c, lambda: c.g.post(PADB['sc'], body))
+        except ApiFout as e:
+            raise ApiFout(f'Intune maakte het profiel niet aan: {str(e)[:300]}', e.status) from e
+        c.L(f"Configuratieprofiel '{naam}' aangemaakt (settings catalog, {plat}, {len(inst)} instelling(en)).")
+        return {'id': (r or {}).get('id'), 'kind': 'sc'}
+    if mode == 'gp':
+        r = _probeer(c, lambda: c.g.post(PADB['gp'], {'displayName': naam, 'description': oms}))
+        c.L(f"Beheersjabloon '{naam}' aangemaakt (nog leeg).")
+        return {'id': (r or {}).get('id'), 'kind': 'gp'}
+    if mode == 'copy':
+        van = b.get('from') or {}
+        soort, pid = str(van.get('kind') or ''), str(van.get('id') or '')
+        if soort not in PADB:
+            raise ApiFout('Kies het profiel dat je wilt kopieren.')
+        if soort in ('dc', 'cp'):
+            p = _probeer(c, lambda: c.g.get(f'{PADB[soort]}/{pid}' + ('?$expand=scheduledActionsForRule($expand=scheduledActionConfigurations)' if soort == 'cp' else '')))
+            body = {k: v for k, v in p.items() if k not in WEG_BIJ_KOPIE and (not k.startswith('@') or k == '@odata.type')}
+            body['displayName'], body['description'] = naam, oms
+            if soort == 'cp':
+                regels = p.get('scheduledActionsForRule') or [{'ruleName': 'PasswordRequired', 'scheduledActionConfigurations': [{'actionType': 'block', 'gracePeriodHours': 0}]}]
+                body['scheduledActionsForRule'] = [{'ruleName': x.get('ruleName') or 'PasswordRequired', 'scheduledActionConfigurations': [
+                    {k: v for k, v in a.items() if k in ('actionType', 'gracePeriodHours', 'notificationTemplateId', 'notificationMessageCCList')}
+                    for a in x.get('scheduledActionConfigurations') or [{'actionType': 'block', 'gracePeriodHours': 0}]]} for x in regels]
+            r = _probeer(c, lambda: c.g.post(PADB[soort], body))
+        elif soort in ('sc', 'es'):
+            d = _probeer(c, lambda: parallel({'p': lambda: c.g.get(f'{PADB[soort]}/{pid}'), 's': lambda: c.g.all(f'{PADB[soort]}/{pid}/settings?$top=1000')}))
+            for k in ('p', 's'):
+                if isinstance(d[k], Exception):
+                    raise d[k]
+            p = d['p']
+            body = {'name': naam, 'description': oms, 'platforms': p.get('platforms'), 'technologies': p.get('technologies'), 'roleScopeTagIds': p.get('roleScopeTagIds') or ['0'],
+                    'settings': [{'@odata.type': '#microsoft.graph.deviceManagementConfigurationSetting', 'settingInstance': s.get('settingInstance')} for s in d['s']]}
+            if (p.get('templateReference') or {}).get('templateId'):
+                body['templateReference'] = {'templateId': p['templateReference']['templateId']}
+            r = _probeer(c, lambda: c.g.post(PADB[soort], body))
+        else:
+            vals = _probeer(c, lambda: c.g.all(f'{PADB[soort]}/{pid}/definitionValues?$expand=definition($select=id)'))
+            r = _probeer(c, lambda: c.g.post(PADB['gp'], {'displayName': naam, 'description': oms}))
+            nid = (r or {}).get('id')
+            if nid and vals:
+                _probeer(c, lambda: c.g.post(f"{PADB['gp']}/{nid}/updateDefinitionValues", {'added': [
+                    {'definition@odata.bind': f"{BETA}/deviceManagement/groupPolicyDefinitions('{(x.get('definition') or {}).get('id')}')", 'enabled': bool(x.get('enabled'))}
+                    for x in vals if (x.get('definition') or {}).get('id')], 'updated': [], 'deletedIds': []}))
+        c.L(f"Configuratieprofiel '{naam}' aangemaakt als kopie.")
+        return {'id': (r or {}).get('id'), 'kind': soort}
+    raise ApiFout('Kies wat voor profiel je wilt maken.')

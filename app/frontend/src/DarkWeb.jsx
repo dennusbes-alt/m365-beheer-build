@@ -6,7 +6,7 @@ import { AlertTriangle, Building2, CheckCircle2, Copy, Eye, FileUp, KeyRound, Ma
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Check, Chip, Loading, SearchBox } from './ui.jsx';
-import { Hero } from './Rijk.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
 import { naast, openBedrijf, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { exportsInlezen } from './Importeren.jsx';
@@ -44,8 +44,9 @@ export default function DarkWeb() {
   if (!d) return <div className="klanten breed"><Loading text="Dark Web ID-lekken ophalen uit Autotask..." /></div>;
   const c = d.counts || {};
   const alle = d.leaks || [];
-  const lijst = alle.filter((e) => (stand === 'open' ? e.open : stand === 'klaar' ? !e.open : stand === 'nietgemaild' ? e.open && e.email && !e.handled?.mails?.length : true)
-    && (!risico || e.risk === risico) && (!klant || String(e.companyId) === klant)
+  const STAND = { open: (e) => e.open, nietgemaild: (e) => e.open && e.email && !e.handled?.mails?.length, klaar: (e) => !e.open, alle: () => true };
+  const inStand = alle.filter(STAND[stand]);
+  const lijst = inStand.filter((e) => (!risico || e.risk === risico) && (!klant || String(e.companyId) === klant)
     && (!q || `${e.value} ${e.company} ${e.origin} ${e.breach} ${e.source} ${e.number}`.toLowerCase().includes(q.toLowerCase())));
   const inlezen = async () => { if (await exportsInlezen()) { setD(null); laad(true); } };
   const gekozen = alle.filter((e) => sel.includes(e.ticketId));
@@ -58,35 +59,30 @@ export default function DarkWeb() {
     const r = await openModal((close) => <Afhandelen items={gekozen} close={close} />, { wide: true });
     if (r) verder();
   };
-  const tegel = (k, n, l, I, rood, on, fn) => (
-    <button key={k} type="button" className={'db-tegel' + (rood && n ? ' rood' : '') + (on ? ' on' : '')} onClick={fn}><I size={20} /><b>{n || 0}</b><span>{l}</span></button>);
+  const n = (f) => alle.filter(f).length;
   return (
     <div className="klanten breed">
       <Hero icon={KeyRound} titel="Dark Web ID" sub={`Gelekte e-mailadressen en wachtwoorden van klanten, uit de tickets die Dark Web ID in Autotask maakt en uit ingelezen exports. Bijgewerkt ${d.at || ''}.`}
         acties={<>
-          <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }}>{[30, 90, 180, 365, 730, 3650].map((n) => <option key={n} value={n}>{n === 3650 ? 'Alles' : n < 365 ? `Laatste ${n} dagen` : n === 365 ? 'Laatste jaar' : `Laatste ${n / 365} jaar`}</option>)}</select>
+          <select value={dagen} onChange={(e) => setDagen(+e.target.value)} style={{ width: 'auto' }} aria-label="Periode">{[30, 90, 180, 365, 730, 3650].map((x) => <option key={x} value={x}>{x === 3650 ? 'Alles' : x < 365 ? `Laatste ${x} dagen` : x === 365 ? 'Laatste jaar' : `Laatste ${x / 365} jaar`}</option>)}</select>
           {d.canImport && <Btn icon={FileUp} onClick={inlezen} title="Compromise List-exports van Dark Web ID inlezen (historie)">Exports inlezen</Btn>}
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        {tegel('hoog', c.high, 'Wachtwoord gelekt (open)', KeyRound, true, risico === 'hoog', () => { setStand('open'); setRisico(risico === 'hoog' ? '' : 'hoog'); })}
-        {tegel('nm', c.notInformed, 'Nog niet geinformeerd', Mail, true, stand === 'nietgemaild', () => setStand(stand === 'nietgemaild' ? 'open' : 'nietgemaild'))}
-        {tegel('open', c.open, 'Open lekken', ShieldAlert, false, stand === 'open' && !risico, () => { setStand('open'); setRisico(''); })}
-        {tegel('pers', c.people, 'Personen', User, false, false, () => {})}
-        {tegel('kl', c.customers, 'Klanten', Building2, false, false, () => {})}
-        {tegel('klaar', c.done, 'Afgerond', CheckCircle2, false, stand === 'klaar', () => setStand(stand === 'klaar' ? 'open' : 'klaar'))}
+        <Kpi icon={KeyRound} n={c.high || 0} l="Wachtwoord gelekt (open)" k={c.high ? 'r' : 'g'} on={risico === 'hoog'} onClick={() => { setStand('open'); setRisico(risico === 'hoog' ? '' : 'hoog'); }} />
+        <Kpi icon={Mail} n={c.notInformed || 0} l="Nog niet geinformeerd" k={c.notInformed ? 'o' : 'g'} on={stand === 'nietgemaild'} onClick={() => setStand(stand === 'nietgemaild' ? 'open' : 'nietgemaild')} />
+        <Kpi icon={ShieldAlert} n={c.open || 0} l="Open lekken" k="b" on={stand === 'open' && !risico} onClick={() => { setStand('open'); setRisico(''); }} />
+        <Kpi icon={User} n={c.people || 0} l="Personen" k="c" />
+        <Kpi icon={Building2} n={c.customers || 0} l="Klanten" k="c" />
+        <Kpi icon={CheckCircle2} n={c.done || 0} l="Afgerond" k="g" on={stand === 'klaar'} onClick={() => setStand(stand === 'klaar' ? 'open' : 'klaar')} />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {!d.error && !alle.length && <Msg kind="info">Geen lekken gevonden in deze periode. {st?.admin ? 'Is de Autotask-koppeling in Dark Web ID al ingesteld? Zie Instellingen > Dark Web ID en BullPhish ID.' : 'De app-beheerder stelt de koppeling in onder Instellingen > Dark Web ID en BullPhish ID.'}
         {d.canImport && <> Historie van voor de koppeling? <button type="button" className="linkknop" onClick={inlezen}>Lees de Compromise List-exports in</button>.</>}</Msg>}
-      <div className="headrow rk-filterbalk">
-        <div className="btns" style={{ alignItems: 'center' }}>
-          <select value={stand} onChange={(e) => setStand(e.target.value)} style={{ width: 'auto' }}>
-            <option value="open">Open</option><option value="nietgemaild">Open, nog niet geinformeerd</option><option value="klaar">Afgerond</option><option value="alle">Alles</option></select>
-          <select value={risico} onChange={(e) => setRisico(e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Elk risico</option><option value="hoog">Hoog (wachtwoord gelekt)</option><option value="middel">Middel</option><option value="laag">Laag (domein/IP)</option></select>
-          {d.customers.length > 1 && <select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ width: 'auto', maxWidth: 280 }}>
-            <option value="">Alle klanten</option>{d.customers.map((k) => <option key={k.companyId} value={String(k.companyId)}>{k.company} ({k.open} open{k.high ? `, ${k.high} hoog` : ''})</option>)}</select>}
-        </div>
-        <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek e-mail, klant, bron, ticket..." /></div>
+      <div className="cd-balk px-klbalk">
+        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek e-mail, klant, bron, ticket..." /></div>
+        <div className="rk-pills" style={{ margin: 0 }}>{[['open', 'Open'], ['nietgemaild', 'Nog niet geinformeerd'], ['klaar', 'Afgerond'], ['alle', 'Alles']].map(([k, l]) => <button type="button" key={k} className={stand === k ? 'on' : ''} onClick={() => setStand(k)}>{l}<span>{n(STAND[k])}</span></button>)}</div>
+        <div className="rk-pills" style={{ margin: 0 }}>{[['', 'Elk risico'], ['hoog', 'Hoog'], ['middel', 'Middel'], ['laag', 'Laag']].map(([k, l]) => <button type="button" key={k} className={risico === k ? 'on' : ''} title={k === 'hoog' ? 'Wachtwoord gelekt' : k === 'laag' ? 'Domein of IP-adres' : undefined} onClick={() => setRisico(k)}>{l}{k && <span>{inStand.filter((e) => e.risk === k).length}</span>}</button>)}</div>
+        {d.customers.length > 1 && <label className="px-sort"><Building2 size={14} /><select value={klant} onChange={(e) => setKlant(e.target.value)} style={{ maxWidth: 260 }} aria-label="Klant">
+          <option value="">Alle klanten</option>{d.customers.map((k) => <option key={k.companyId} value={String(k.companyId)}>{k.company} ({k.open} open{k.high ? `, ${k.high} hoog` : ''})</option>)}</select></label>}
       </div>
       <div className="sd-twee">
         <div>
@@ -94,23 +90,24 @@ export default function DarkWeb() {
             <AllesVink ids={lijst.map((e) => e.ticketId)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
             {sel.length > 0 && <><b>{sel.length} gekozen</b><Btn s v="p" icon={CheckCircle2} onClick={bulk}>Afhandelen</Btn></>}
           </div>
-          <div className="sdq-lijst">
+          <div className="cd-lijst">
+            {!lijst.length && alle.length > 0 && <div className="rk-leeg"><ShieldAlert size={34} /><b>Geen lekken in deze selectie</b><span>Kies een ander filter of wis het zoeken.</span></div>}
             {lijst.map((e) => (
-              <div key={e.ticketId} className={'sdq-rij edr-rij' + (open === e.ticketId ? ' gekozen' : '') + ` edr-${RIJ[e.risk] || 'medium'}` + (e.open ? '' : ' rustig')} onClick={() => setOpen(e.ticketId)}>
-                <input type="checkbox" checked={sel.includes(e.ticketId)} onClick={(x) => x.stopPropagation()} onChange={(x) => setSel((s) => (x.target.checked ? [...s, e.ticketId] : s.filter((k) => k !== e.ticketId)))} />
-                <div className="sdq-hoofd">
-                  <div className="sdq-titel"><Chip k={RISICO[e.risk][1]}>{RISICO[e.risk][0]}</Chip> {e.value}</div>
-                  <div className="sdq-meta">
-                    <b>{e.company || 'onbekend bedrijf'}</b>{(e.origin || e.breach || e.source) && <span>{e.origin || e.breach || e.source}</span>}
-                    {e.foundText && <span>gevonden {e.foundText}</span>}
+              <div key={e.ticketId} className={`cd-kaart dw-kaart ${e.risk === 'hoog' ? 's-mislukt' : e.risk === 'middel' ? 's-tekenen' : ''}${e.open ? '' : ' s-getekend rustig'}${open === e.ticketId ? ' open' : ''}`}>
+                <div className="cd-rij" onClick={() => setOpen(e.ticketId)}>
+                  <input type="checkbox" checked={sel.includes(e.ticketId)} onClick={(x) => x.stopPropagation()} onChange={(x) => setSel((s) => (x.target.checked ? [...s, e.ticketId] : s.filter((k) => k !== e.ticketId)))} />
+                  <span className={`dw-icoon r-${e.risk}`}>{e.password ? <KeyRound size={18} /> : <Mail size={18} />}</span>
+                  <span className="cd-naam"><b style={{ wordBreak: 'break-all' }}>{e.value}</b>
+                    <small>{e.company || 'onbekend bedrijf'}{(e.origin || e.breach || e.source) ? ` · ${e.origin || e.breach || e.source}` : ''}{e.foundText ? ` · gevonden ${e.foundText}` : ''}{!e.imported ? ` · ${e.number} · ${e.status}` : ''}</small></span>
+                  <span className="dw-chips">
+                    <Chip k={RISICO[e.risk][1]}>{RISICO[e.risk][0]}</Chip>
                     {e.password && <Chip k="r"><KeyRound size={11} /> wachtwoord</Chip>}{ERG.test(e.compromise || '') && <Chip k="r"><AlertTriangle size={11} /> {e.breach || e.compromise}</Chip>}{e.old && <Chip k="mu">oud lek</Chip>}
                     {e.imported && <Chip k="b" title="Uit een ingelezen Compromise List (geen Autotask-ticket)"><FileUp size={11} /> uit export</Chip>}
                     {e.handled?.mails?.length ? <Chip k="g" title={e.handled.mails.map((m) => `${m.at} door ${m.by}`).join('\n')}><Mail size={11} /> geinformeerd</Chip> : e.open && e.email && <Chip k="o">nog niet geinformeerd</Chip>}
-                    {!e.imported && <span>{e.number} · {e.status}</span>}
-                  </div>
+                  </span>
+                  {e.open && <span onClick={(x) => x.stopPropagation()}><Btn s icon={Zap} onClick={() => snel(e)} title="Gebruiker informeren en ticket afronden">Snel afhandelen</Btn></span>}
                 </div>
               </div>))}
-            {!lijst.length && alle.length > 0 && <div className="hint" style={{ padding: 14 }}>Geen lekken in deze selectie.</div>}
           </div>
         </div>
         <div>{open ? <Detail key={open} id={open} snel={snel} onKlaar={verder} />

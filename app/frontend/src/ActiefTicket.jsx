@@ -15,6 +15,39 @@ export const zetActiefTicket = async (t) => {
   if (t && r) toast(t.soort === 'taak' ? `Je werkt nu aan de projecttaak '${t.title}': de timer loopt; acties in de app komen op deze taak.` : `Je werkt nu aan ${t.number}: de timer loopt; acties in de app komen in dit ticket.`, 'g');
 };
 
+// Regel in een onderdeel (bijv. Pax8 bestellen/opzeggen): waar komt deze actie terecht (gekozen ticket of projecttaak bovenin),
+// met een knop om te koppelen of te wisselen. ticket = vast ticket van het onderdeel zelf (dan alleen ter info).
+export function useActief() {
+  const [t, setT] = useState(undefined);
+  useEffect(() => {
+    let weg = false;
+    api('tl.actief', {}, { quiet: true, achter: true }).then((r) => { if (!weg) setT(r.ticket || null); }).catch(() => { if (!weg) setT(null); });
+    const op = (e) => setT(e.detail || null);
+    window.addEventListener('jd-actief', op);
+    return () => { weg = true; window.removeEventListener('jd-actief', op); };
+  }, []);
+  return t;
+}
+
+export function KoppelRegel({ wat = 'Deze actie', ticket = null }) {
+  const t = useActief();
+  const kies = async () => {
+    const r = await openModal((close) => <TicketKiezen close={close} titel="Koppelen aan ticket of project" uitleg={`${wat} komt met tijd en een notitie op het ticket of de projecttaak die je kiest.`} />, { wide: true });
+    if (r) zetActiefTicket(r);
+  };
+  if (ticket) return null;
+  if (t === undefined) return null;
+  const taak = t?.soort === 'taak';
+  return (
+    <div className={`koppelregel${t ? ' aan' : ''}`}>
+      {t ? (taak ? <BriefcaseBusiness size={15} /> : <Ticket size={15} />) : <Link2 size={15} />}
+      <span>{t ? <>{wat} komt met tijd en notitie op {taak ? <>projecttaak <b>{t.title}</b>{t.project ? ` (${t.project})` : ''}</> : <>ticket <b>{t.number || t.id}</b>{t.title ? ` · ${t.title}` : ''}</>}.</>
+        : <>{wat} is nog niet gekoppeld aan een ticket of project. Koppel het, dan komen tijd en een notitie daar vanzelf op.</>}</span>
+      <button type="button" className="btn s" onClick={kies}>{t ? 'Ander ticket of project' : 'Koppelen aan ticket of project'}</button>
+      {t && <button type="button" className="btn s" onClick={() => zetActiefTicket(null)}>Loskoppelen</button>}
+    </div>);
+}
+
 export default function ActiefTicket() {
   const [t, setT] = useState(null);
   const [s, setS] = useState(null);

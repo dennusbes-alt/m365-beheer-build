@@ -7,6 +7,7 @@ import { act, api, lees, opWijziging } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
+import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
 const isTel = (x) => x && x.soort === 'telefonie';
 const wat = (x) => `${x.qty > 0 ? 'Bestellen: +' : 'Opzeggen: '}${x.qty} ${x.product}${x.termLabel && !String(x.product).includes('(') ? ` (${x.termLabel})` : ''}${x.forWho ? ` voor ${x.forWho}` : ''}`;
@@ -338,6 +339,7 @@ function Aanvraag({ t, teken, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. De directie bestelt het in Pax8 en past het contract aan.</div>
       <label className="f">Welke licentie?</label>
       <LicentieKeuze value={l} onChange={setL} autoFocus />
+      {teken > 0 && t.companyId != null && (l.product || '').trim() && <VrijWaarschuwing companyId={t.companyId} company={t.company} product={l.product} />}
       <label className="f">Aantal</label>
       <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
         <Btn s icon={Minus} onClick={() => setV({ ...v, qty: n - 1 === 0 ? -1 : n - 1 })} />

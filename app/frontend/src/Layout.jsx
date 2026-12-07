@@ -13,13 +13,13 @@ export const GROEP_ICOON = { Werk: Briefcase, Klanten: Users, Bewaking: ShieldCh
 // ---------------------------------------------------------------- voorkeuren
 let _prefs = null;
 const _luisteraars = new Set();
-function zetPrefs(p) {
+export function zetPrefs(p) {
   _prefs = { ..._prefs, ...p };
   _luisteraars.forEach((f) => f(_prefs));
   try { localStorage.setItem('sb.prefs', JSON.stringify(_prefs)); } catch { /* geen opslag */ }
   act('prefs.ui.set', p, { quiet: true, nobusy: true });
 }
-function usePrefs() {
+export function usePrefs() {
   const [p, setP] = useState(() => {
     if (!_prefs) { try { _prefs = JSON.parse(localStorage.getItem('sb.prefs') || '{}'); } catch { _prefs = {}; } }
     return _prefs;

@@ -26,9 +26,10 @@ import TelefonieInstellingen from './Telefonie.jsx';
 import { SignifyKoppeling } from './Signify.jsx';
 import { AbonnementenInstellingen } from './Abonnementen.jsx';
 import SlaInstellingen from './Sla.jsx';
+import Klantkoppelingen from './Koppelingen.jsx';
 
 const DELEN = [
-  ['autotask', 'Autotask', Ticket], ['sla', 'SLA (standaard)', ShieldCheck], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
+  ['koppelingen', 'Klantkoppelingen', ArrowRightLeft], ['autotask', 'Autotask', Ticket], ['sla', 'SLA (standaard)', ShieldCheck], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
   ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['signify', 'Signify (ondertekenen)', FileSignature], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['abonnementen', 'Abonnementen (Intune-beheer, Secudoc)', Smartphone], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
@@ -47,7 +48,8 @@ export default function Instellingen({ klanten }) {
               <I size={16} />{l}</button>))}
         </div>
         <div style={{ minWidth: 0 }}>
-          {deel === 'autotask' ? <><ToegangCollegas /><div style={{ height: 14 }} /><AutotaskInstellingen klanten={klanten} /></>
+          {deel === 'koppelingen' ? <Klantkoppelingen />
+            : deel === 'autotask' ? <><ToegangCollegas /><div style={{ height: 14 }} /><AutotaskInstellingen klanten={klanten} /></>
             : deel === 'sla' ? <SlaInstellingen />
             : deel === 'servicedesk' ? <><Inrichting /><div style={{ height: 14 }} /><UrenInstellingen /></>
               : deel === 'rmm' ? <><RmmKoppeling /><div style={{ height: 14 }} /><Omgevingen /></>

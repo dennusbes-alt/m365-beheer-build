@@ -656,6 +656,14 @@ def tenant_van(staat, company_id=None, naam: str = '', email: str = '', tid: str
         l = [k for k in klanten if not k.get('own') and str(k.get('domain') or '').lower() == dom]
         if len(l) == 1:
             return l[0]
+    try:   # centrale klantkoppeling: via het Pax8-bedrijf (zelfde website/naam) van dit Autotask-bedrijf
+        from .h_koppel import klant
+        if company_id not in (None, ''):
+            r = klant(staat, company_id, naam=naam)
+            if r.get('tid') in per_id:
+                return per_id[r['tid']]
+    except Exception:  # noqa: BLE001
+        pass
     return None
 
 

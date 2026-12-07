@@ -545,6 +545,34 @@ def _contractafspraken(af: dict) -> str:
     if bij:
         h += kop('Bijzondere afspraken')
         h += gegevens(bij)
+    o = af.get('offerte')
+    if o:
+        h += kop('Afgenomen volgens de offerte')
+        h += noot(f"{o['titel']}{(' ' + o['nummer']) if o.get('nummer') else ''}{(' · definitief ' + o['definitief']) if o.get('definitief') else ''}. "
+                  'Wat hier staat hoort bij de afspraak; ander werk is meerwerk tegen de uurtarieven hieronder.')
+        h += tabel(['Soort', 'Dienst of product', 'Omschrijving', 'Aantal', 'Periode'], o['regels'])
+        if o.get('l1') or o.get('l2'):
+            h += gegevens([('Level 1 support (eerste lijn)', f"{_eur(o.get('l1'))} per uur"), ('Level 2 support (tweede lijn)', f"{_eur(o.get('l2'))} per uur"),
+                           ('Afronding', 'Werk buiten het pakket per kwartier')])
+    secties = af.get('slaSecties') or []
+    if secties:
+        h += kop('Werkafspraken uit de SLA')
+        h += noot('Letterlijk uit de SLA zoals die voor deze klant is opgesteld (de juridische hoofdstukken, zoals rangorde en aansprakelijkheid, '
+                  'staan alleen in de SLA zelf). Klantspecifieke afspraken staan in bijlage A en B.')
+        vorige = ''
+        for s in secties:
+            if s['h1'] != vorige:
+                h += f'<h3 style="color:#1b7ea9;margin:16px 0 4px">{e(s["h1"])}</h3>'
+                vorige = s['h1']
+            if s['kop'] != s['h1']:
+                h += f'<p style="margin:10px 0 2px"><strong>{e(s["kop"])}</strong></p>'
+            for bl in s['blokken']:
+                if bl[0] == 'p':
+                    h += f'<p style="margin:2px 0 6px">{e(bl[1])}</p>'
+                elif bl[0] == 'lijst':
+                    h += lijst(bl[1])
+                elif bl[0] == 'tabel':
+                    h += tabel(bl[1], bl[2])
     return h
 
 
@@ -561,6 +589,10 @@ def procedures(klant: str, contracten: list[dict], nieuw: list[str], uit: list[s
         delen += ['Privacy en geheimhouding']
     if af and (af.get('afwijkingen') or af.get('calamiteitenroute') or af.get('vestigingen')):
         delen += ['Bijzondere afspraken']
+    if af and af.get('offerte'):
+        delen += ['Afgenomen volgens de offerte']
+    if af and af.get('slaSecties'):
+        delen += ['Werkafspraken uit de SLA']
     h += inhoud(delen + ['Contracten', 'Diensten per contract', 'Melden en servicedesk', 'Nieuwe medewerker', 'Medewerker uit dienst', 'Wijzigingen', 'Facturatie'])
     h += tegels([('lopende contracten', len(actief), ''), ('diensten en pakketten', sum(len(k.get('services') or []) for k in actief), ''),
                  ('standaardcontract', next((k['name'] for k in actief if k.get('default')), 'geen'), '')])

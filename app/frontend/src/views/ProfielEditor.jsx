@@ -119,7 +119,7 @@ function Admx({ d, w, setW, weg, setWeg, q }) {
   });
 }
 
-function Toevoegen({ d, p, onKies }) {
+export function Toevoegen({ d, p, onKies }) {
   const [q, setQ] = useState('');
   const [l, setL] = useState([]);
   const [bezig, setBezig] = useState(false);
@@ -145,4 +145,50 @@ function Toevoegen({ d, p, onKies }) {
       : <div className="list" style={{ maxHeight: 260 }}>{l.map((x) => <div key={x.id} className="li" onClick={() => kies(x)}><span className="m"><b>{x.name}</b><small>{[x.category || x.scope, x.desc].filter(Boolean).join(' · ')}</small></span><Plus size={15} /></div>)}
         {q.trim().length >= 2 && !bezig && !l.length && <div className="li empty">Niets gevonden. Groepen en lijsten met onderdelen voeg je toe in het Intune-beheercentrum.</div>}</div>}
   </div>;
+}
+
+// Nieuw configuratieprofiel: settings catalog (platform + instellingen zoeken), leeg beheersjabloon (ADMX) of kopie van een bestaand profiel.
+const PLATFORMS = [['windows10', 'Windows'], ['macOS', 'macOS'], ['iOS', 'iOS/iPadOS'], ['linux', 'Linux']];
+export function NieuwProfiel({ profielen, close }) {
+  const [mode, setMode] = useState('sc');
+  const [naam, setNaam] = useState('');
+  const [oms, setOms] = useState('');
+  const [plat, setPlat] = useState('windows10');
+  const [inst, setInst] = useState([]);
+  const [van, setVan] = useState('');
+  const kopieBron = (profielen || []).find((x) => `${x.kind}:${x.id}` === van);
+  const klaar = naam.trim() && (mode === 'sc' ? inst.length > 0 : mode === 'copy' ? !!kopieBron : true);
+  const maak = async () => {
+    const body = { mode, name: naam.trim(), desc: oms, platform: plat, settings: inst.map((x) => x.instance), ...(mode === 'copy' ? { from: { kind: kopieBron.kind, id: kopieBron.id } } : {}) };
+    const r = await act('in.profile.new', body, { msg: 'Profiel aanmaken in Intune...' });
+    if (r) { toast(`Profiel '${naam.trim()}' aangemaakt. Wijs het nu toe aan groepen.`, 'g'); close(r); }
+  };
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Plus size={18} />Nieuw configuratieprofiel</h3>
+      <div className="rk-pills" style={{ marginTop: 0 }}>{[['sc', 'Settings catalog'], ['copy', 'Kopie van bestaand profiel'], ['gp', 'Beheersjabloon (ADMX)']].map(([k, l]) =>
+        <button type="button" key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+      <div className="hint">{mode === 'sc' ? 'De moderne manier: kies het platform en zoek de instellingen die je wilt vastleggen (bijv. camera, BitLocker, OneDrive, schermvergrendeling).'
+        : mode === 'copy' ? 'Maakt een kopie met dezelfde instellingen, bijvoorbeeld om een variant voor een andere groep te maken.' : 'Een leeg beheersjabloon; daarna voeg je via Instellingen bewerken de ADMX-instellingen toe.'}</div>
+      <label className="f">Naam</label>
+      <input value={naam} onChange={(e) => setNaam(e.target.value)} placeholder="Bijv. Windows - Basisbeveiliging" style={{ width: '100%' }} autoFocus />
+      <label className="f">Omschrijving (optioneel)</label>
+      <input value={oms} onChange={(e) => setOms(e.target.value)} style={{ width: '100%' }} />
+      {mode === 'sc' && <>
+        <label className="f">Platform</label>
+        <div className="rk-pills" style={{ margin: 0 }}>{PLATFORMS.map(([k, l]) => <button type="button" key={k} className={plat === k ? 'on' : ''} onClick={() => { setPlat(k); setInst([]); }}>{l}</button>)}</div>
+        <label className="f">Instellingen ({inst.length})</label>
+        {inst.map((x, i) => <div key={i} className="li" style={{ cursor: 'default' }}><span className="m"><b>{x.name}</b><small>{x.label}</small></span>
+          <Btn s icon={Trash2} onClick={() => setInst(inst.filter((_, j) => j !== i))} /></div>)}
+        <Toevoegen d={{ kind: 'sc', platforms: plat }} p={{ platform: (PLATFORMS.find(([k]) => k === plat) || [])[1] }} onKies={(x) => setInst([...inst, x])} />
+      </>}
+      {mode === 'copy' && <>
+        <label className="f">Kopie van</label>
+        <select value={van} onChange={(e) => { setVan(e.target.value); const b = (profielen || []).find((x) => `${x.kind}:${x.id}` === e.target.value); if (b && !naam) setNaam(`${b.name} (kopie)`); }} style={{ width: '100%' }}>
+          <option value="">Kies een profiel...</option>
+          {(profielen || []).map((x) => <option key={`${x.kind}:${x.id}`} value={`${x.kind}:${x.id}`}>{x.name} ({x.platform} · {x.type})</option>)}
+        </select>
+      </>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><Btn v="p" icon={Plus} disabled={!klaar} onClick={maak}>Aanmaken</Btn></div>
+    </>);
 }

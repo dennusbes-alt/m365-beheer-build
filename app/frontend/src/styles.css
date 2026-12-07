@@ -4180,3 +4180,134 @@ tr.sa-standrij > td { padding-top: 0 }
 .pv-voet { padding: 8px 16px 12px; font-size: 12px; color: var(--mu) }
 .pv-veld input.pv-invoer { border: 1px solid #cfdde8; border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13.5px; background: #fff; display: block }
 .pv-meer { display: flex; width: fit-content }
+
+/* v2.122.4 verplichte velden (Pax8 e.d.) */
+.verplicht-ster { color: #c53030; font-weight: 800 }
+input.veld-leeg { border-color: #f0a3a3 !important; background: #fff8f8 }
+.px-eis { margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: #fff6e6; border: 1px solid #f6d49a; color: #7a4b00; font-size: 13px }
+.px-koppelknop { display: inline-flex; gap: 4px; align-items: center; font-size: 11.5px; padding: 2px 9px; border-radius: 20px; background: #e6f2f9; color: #1b7ea9; font-weight: 700; cursor: pointer }
+.px-koppelknop:hover { background: #1b7ea9; color: #fff }
+
+/* Klantkoppelingen (Instellingen) */
+.kp-tellers { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0; color: #323841; }
+.kp-tellers b { color: #003f6b; font-size: 18px; margin-right: 4px; }
+.kp-lijst { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.kp-kop, .kp-rij { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.kp-kop span { font-size: 12px; font-weight: 700; color: #6b7480; text-transform: uppercase; letter-spacing: .04em; padding: 0 10px; }
+.kp-cel { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid #e3e8ee; background: #fff; min-width: 0; }
+.kp-cel > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kp-cel small { color: #6b7480; }
+.kp-ok { border-left: 4px solid #2e9e5b; }
+.kp-ok > svg { color: #2e9e5b; }
+.kp-mist { border-left: 4px solid #e0a100; background: #fffaf0; }
+.kp-mist > svg { color: #e0a100; }
+.kp-leeg { color: #8a6a00; font-style: italic; }
+@media (max-width: 900px) { .kp-kop { display: none; } .kp-rij { grid-template-columns: 1fr; padding-bottom: 8px; border-bottom: 1px solid #e3e8ee; } }
+
+/* Pax8: terug naar ticket, begeleid opzeggen, ongebruikt, vrije licenties */
+.px-ticketbalk { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 0 0 12px; border-radius: 12px; background: #e6f3fa; border: 1px solid #b6dcef; color: #003f6b; flex-wrap: wrap; }
+.px-ticketbalk span { flex: 1; min-width: 200px; }
+.koppelregel { display: flex; align-items: center; gap: 10px; padding: 9px 14px; margin: 0 0 12px; border-radius: 12px; background: #fff8eb; border: 1px solid #f3d9a4; color: #6b4a00; flex-wrap: wrap; font-size: 13px; }
+.koppelregel.aan { background: #e6f3fa; border-color: #b6dcef; color: #003f6b; }
+.koppelregel span { flex: 1; min-width: 200px; }
+.oz-lijst { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; padding-right: 4px; }
+.oz-kaart { border: 1px solid #e3e8ee; border-radius: 12px; padding: 10px 12px; background: #fff; }
+.oz-kaart.on { border-color: #1b7ea9; box-shadow: 0 0 0 1px #1b7ea9 inset; }
+.oz-kaart.uit { opacity: .6; }
+.oz-kop { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.oz-kop > span { flex: 1; display: flex; flex-direction: column; }
+.oz-kop small { color: #6b7480; }
+.oz-chip { font-size: 12px; background: #fff4db; color: #8a6a00; border-radius: 999px; padding: 2px 8px; }
+.oz-advies { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; font-size: 13px; background: #f3f6f9; color: #323841; }
+.oz-advies.k-venster, .oz-advies.k-direct { background: #e9f7ef; color: #1b6b3f; }
+.oz-advies.k-jaar, .oz-advies.k-maand { background: #fff7e6; color: #7a5600; }
+.oz-keuzes { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.oz-aantal { display: inline-flex; gap: 6px; align-items: center; }
+.oz-aantal input { width: 64px; text-align: center; }
+.oz-tijdlijn { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-top: 10px; font-size: 12px; color: #6b7480; }
+.oz-balk { position: relative; height: 10px; border-radius: 999px; background: #eef1f5; }
+.oz-balk i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
+.oz-balk i.loopt { background: linear-gradient(90deg, #f0b429, #e07b00); }
+.oz-balk i.direct { background: #2e9e5b; }
+.oz-balk b { position: absolute; top: -4px; width: 4px; height: 18px; border-radius: 2px; background: #003f6b; transform: translateX(-2px); }
+.oz-eind { grid-column: 2; color: #323841; }
+.oz-overzicht { display: flex; flex-direction: column; gap: 8px; }
+.oz-tegels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 6px; }
+.oz-tegels > div { border-radius: 12px; background: #f3f8fb; padding: 12px; display: flex; flex-direction: column; }
+.oz-tegels b { font-size: 22px; color: #003f6b; }
+.oz-tegels span { font-size: 12px; color: #6b7480; }
+.oz-regel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; border: 1px solid #e3e8ee; }
+.oz-regel span { flex: 1; }
+.oz-regel em { font-style: normal; color: #1b6b3f; white-space: nowrap; }
+.oz-regel .g { color: #2e9e5b; } .oz-regel .o { color: #e07b00; }
+.oz-uitkomst { display: flex; flex-direction: column; gap: 6px; }
+.oz-uitkomst > div { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: #f3f6f9; }
+.oz-uitkomst .ok svg { color: #2e9e5b; } .oz-uitkomst .fout { background: #fdecec; } .oz-uitkomst .fout svg { color: #c0392b; }
+.oz-cta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.oz-cta span { flex: 1; min-width: 220px; font-size: 13px; color: #323841; }
+.oz-gepland { border: 1px solid #f0d08a; background: #fffaf0; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.oz-gepland > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.oz-gepland small { color: #6b7480; }
+.oz-ong .cd-rij { cursor: default; }
+.oz-ong.gekozen { border-color: #1b7ea9; box-shadow: 0 0 0 1px #1b7ea9 inset; }
+.oz-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.oz-alles { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.oz-zonder { margin-top: 12px; color: #323841; }
+.oz-zonder summary { cursor: pointer; color: #6b7480; }
+.vl-let { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin: 8px 0; border-radius: 12px; background: #fff7e6; border: 1px solid #f0d08a; color: #5c4300; flex-wrap: wrap; }
+.vl-let > div { flex: 1; min-width: 220px; font-size: 13px; }
+.vl-let > svg { color: #e07b00; }
+.vl-ok { display: flex; gap: 6px; align-items: center; font-size: 12px; color: #1b6b3f; margin: 6px 0; }
+.vl { display: flex; flex-direction: column; gap: 6px; }
+.vl-kop { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.vl-kop small { color: #6b7480; }
+.vl-rij { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #e3e8ee; border-radius: 10px; }
+.vl-rij.vrij { border-left: 4px solid #2e9e5b; background: #f3fbf6; }
+.vl-naam { flex: 1; }
+
+/* Mijn dag: indeling kiezen */
+.db-focus button { display: inline-flex; gap: 6px; align-items: center; }
+
+/* BullPhish ID (v2.122.4): klantkaarten, campagneplanning */
+.bp-kaart .cd-rij { gap: 16px }
+.bp-maat { display: flex; flex-direction: column; min-width: 92px; line-height: 1.25 }
+.bp-maat small { color: var(--mu); font-size: 11.5px }
+.bp-maat b { font-size: 17px; font-weight: 900 }
+.bp-maat .bp-balk { width: 84px; margin-top: 3px }
+.bp-t-g { color: var(--gr) } .bp-t-o { color: var(--or) } .bp-t-r { color: var(--rd) } .bp-t-mu { color: var(--mu) }
+.bp-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 150px; line-height: 1.25 }
+.bp-plan small { color: var(--mu); font-size: 11.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bp-plan b { color: var(--navy) }
+.bp-soort { flex: none; width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: #fff; background: var(--hd) }
+.bp-soort.training { background: #1b8a55 }
+.bp-rondes { display: flex; flex-wrap: wrap; gap: 6px }
+.bp-ronde { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--bd); background: #fff; cursor: pointer; line-height: 1.2; font: inherit }
+.bp-ronde small { color: var(--mu); font-size: 11px }
+.bp-ronde:not(.toekomst):not(.ok):not(.res) { border-color: var(--or); background: #fff7ed }
+.bp-ronde.ok { border-color: var(--gr); background: #f0faf4 }
+.bp-ronde.res { border-color: var(--hd); background: #eef7fc }
+.bp-ronde:hover { box-shadow: 0 4px 12px -8px rgba(0, 63, 107, .6) }
+.bp-venster { width: 640px; max-width: 100% }
+.bp-venster input, .bp-venster select, .bp-venster textarea { max-width: 100%; box-sizing: border-box }
+.bp-schema { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end }
+.bp-ontv { margin-top: 8px }
+.bp-ontvlijst { max-height: 240px; overflow: auto; border: 1px solid var(--bd); border-radius: 10px; margin-top: 6px; background: #fff }
+.bp-ontvlijst > .hint { display: block; padding: 10px; margin: 0 }
+.bp-ontvlijst label { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #f0f4f7; cursor: pointer }
+.bp-ontvlijst label.on { background: #eef7fc }
+.bp-ontvlijst label span { display: flex; flex-direction: column; line-height: 1.25 }
+.bp-ontvlijst label small { color: var(--mu); font-size: 11.5px }
+
+/* Dark Web ID (v2.122.4): lekken als kaarten */
+.dw-kaart .cd-rij { padding: 10px 12px; gap: 10px }
+.dw-kaart.rustig { opacity: .72 }
+.dw-icoon { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: var(--mu) }
+.dw-icoon.r-hoog { background: var(--rd) } .dw-icoon.r-middel { background: var(--or) } .dw-icoon.r-laag { background: #7a8794 }
+.dw-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 360px }
+
+/* IT Glue-mappen beheren (v2.122.4) */
+.dv-mapbeheer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; margin-bottom: 6px; border: 1px dashed var(--bd2); border-radius: 10px; background: #f7fbfd }
+.dv-map input[type=checkbox] { margin: 0 4px 0 0; flex: none }
+.dv-vink-leeg { width: 17px; flex: none }
+.dv-map.gekozen { background: #eef7fc }
+.dv-hernoem { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto }
