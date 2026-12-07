@@ -509,6 +509,11 @@ def _code_uit_url(url: str) -> str:
     return _code(m.group(1)) if m else ''
 
 
+def _is_vervoerder(naam: str) -> bool:
+    t = str(naam or '').lower()
+    return any(re.search(rf'\b{k}', t) for k, _ in VERVOERDERS)
+
+
 def vervoerder(naam: str, url: str = '') -> str:
     """Vaste schrijfwijze (PostNL, DHL, ...), herkend aan de naam of de volglink; anders de naam zoals in de mail."""
     t = f"{naam or ''} {url or ''}".lower()
@@ -860,9 +865,23 @@ def koppel_zending(at, doc: dict) -> dict:
     if doc['lines']:
         return koppel_doc(at, doc)
     ids = set()
-    if doc.get('supplier'):   # voorstel (te controleren): openstaande bestellingen van die afzender
-        van = [o for o in alle if o.get('status') == 'besteld' and o.get('supplier') and zelfde_naam(o['supplier'], doc['supplier'])]
+    namen = [x for x in (doc.get('supplier'), doc.get('fromName')) if x and not _is_vervoerder(x)]
+    if namen:   # voorstel (te controleren): openstaande bestellingen van die afzender
+        van = [o for o in alle if o.get('status') == 'besteld' and o.get('supplier') and any(zelfde_naam(o['supplier'], n) for n in namen)]
         ids = {o['id'] for o in van} if len(van) <= 3 else set()
+        # v2.121.11: precies één openstaande bestelling (één inkooporder) bij deze leverancier, besteld vóór de mail en nog zonder
+        # ander pakket: dan is het zeker genoeg om alleen de leverstatus automatisch bij te werken (voorraad verandert niet).
+        if van and len({o.get('poId') or o.get('poNumber') or o.get('supplierRef') or o['id'] for o in van}) == 1:
+            ander = any(_code((o.get('delivery') or {}).get('code')) not in ('', code) for o in van)
+            ontv = str(doc.get('received') or '')
+            voor_mail = all(str(o.get('orderedAt') or '')[:16] <= ontv[:16] or not ontv for o in van)
+            if not ander and voor_mail:
+                ids = {o['id'] for o in van}
+                _zet_levering(ids, d, doc['id'])
+                doc.update(orderIds=sorted(ids), status='verwerkt', processedAt=nu, processedBy='Automatisch', statusUpdate=True,
+                           note=f"Enige openstaande bestelling bij {van[0]['supplier']}: leverstatus automatisch bijgewerkt"
+                                f"{f' ({code})' if code else ''}.")
+                return doc
     doc['orderIds'] = sorted(ids)
     return doc
 

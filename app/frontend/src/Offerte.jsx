@@ -86,7 +86,7 @@ export function OfferteKaart({ o, s, herlaad }) {
   const open = async () => { await offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); };
   const akkoord = async (aan) => {
     if (!aan && !await ask('Akkoord op de offerte weer weghalen?', 'Weghalen')) return;
-    if (await act('sa.docs.getekend', { companyId: o.companyId, doc: 'offerte', signed: aan }, { nobusy: true })) { toast(aan ? 'Offerte staat op akkoord.' : 'Akkoord weggehaald.', 'g'); herlaad(); }
+    if (await act('sa.docs.getekend', { companyId: o.companyId, opportunityId: o.id || null, doc: 'offerte', signed: aan }, { nobusy: true })) { toast(aan ? 'Offerte staat op akkoord.' : 'Akkoord weggehaald.', 'g'); herlaad(); }
   };
   return (
     <>

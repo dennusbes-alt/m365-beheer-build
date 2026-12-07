@@ -192,8 +192,8 @@ def ophalen(van0: date, tot: date) -> dict:
         f_nieuw = ex.submit(q, 'Tickets', per('createDate'), TV, 15000, 15000)
         f_af = ex.submit(q, 'Tickets', per('completedDate'), TV, 15000, 15000)
         f_open = ex.submit(q, 'Tickets', [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], TV, 5000, 5000)
-        f_tch = ex.submit(veilig, q, 'TicketCharges', per('datePurchased'), ['id', 'ticketID', 'name', 'unitQuantity', 'unitPrice', 'unitCost', 'isBillableToCompany', 'datePurchased'], 10000, 10000, standaard=[])
-        f_pch = ex.submit(veilig, q, 'ProjectCharges', per('datePurchased'), ['id', 'projectID', 'name', 'unitQuantity', 'unitPrice', 'unitCost', 'isBillableToCompany', 'datePurchased'], 10000, 10000, standaard=[])
+        f_tch = ex.submit(veilig, q, 'TicketCharges', per('datePurchased'), ['id', 'ticketID', 'name', 'productID', 'unitQuantity', 'unitPrice', 'unitCost', 'isBillableToCompany', 'datePurchased'], 10000, 10000, standaard=[])
+        f_pch = ex.submit(veilig, q, 'ProjectCharges', per('datePurchased'), ['id', 'projectID', 'name', 'productID', 'unitQuantity', 'unitPrice', 'unitCost', 'isBillableToCompany', 'datePurchased'], 10000, 10000, standaard=[])
         f_mp = ex.submit(veilig, q, 'ContractMilestones', per('dateDue'), ['id', 'contractID', 'amount', 'dateDue', 'status', 'title'], 5000, 5000, standaard=[])
         f_con = ex.submit(veilig, q, 'Contracts', [{'op': 'gte', 'field': 'endDate', 'value': iso(van0)}],
                           ['id', 'companyID', 'contractName', 'contractType', 'status', 'startDate', 'endDate', 'isDefaultContract'], 10000, 10000, standaard=[])
@@ -218,7 +218,8 @@ def ophalen(van0: date, tot: date) -> dict:
     # kansen
     from .h_sales import statussen
     st = veilig(statussen, at, standaard={}) or {}
-    kv = ['id', 'title', 'companyID', 'ownerResourceID', 'amount', 'probability', 'status', 'closedDate', 'createDate']
+    kv = ['id', 'title', 'companyID', 'ownerResourceID', 'amount', 'probability', 'status', 'closedDate', 'createDate', 'cost', 'stage', 'source', 'rating',
+          'projectedCloseDate']
     kansen = []
     if st.get('active') is not None:
         kansen += [{**k, 'kind': 'open'} for k in veilig(q, 'Opportunities', [{'op': 'eq', 'field': 'status', 'value': st['active']}], kv, 2000, standaard=[]) or []]
@@ -226,6 +227,13 @@ def ophalen(van0: date, tot: date) -> dict:
     if dicht:
         for k in veilig(q, 'Opportunities', [{'op': 'in', 'field': 'status', 'value': dicht}, *per('closedDate')], kv, 3000, standaard=[]) or []:
             kansen.append({**k, 'kind': 'won' if int(k.get('status') or 0) in set(st.get('wonAll') or []) else 'lost'})
+    # v2.121.11 sales: ook kansen die in de periode zijn aangemaakt (instroom), wat hun stand nu ook is
+    bekend = {k['id'] for k in kansen}
+    for k in veilig(q, 'Opportunities', per('createDate'), kv, 3000, standaard=[]) or []:
+        if k['id'] not in bekend:
+            s_ = int(k.get('status') or 0)
+            kansen.append({**k, 'kind': 'won' if s_ in set(st.get('wonAll') or []) else 'lost' if s_ in set(st.get('lost') or []) else
+                           'open' if s_ == st.get('active') else 'anders'})
     # namen
     cids = ({t.get('companyID') for t in tickets.values()} | {p.get('companyID') for p in projecten.values()} | {k.get('companyID') for k in kontrakt.values()}
             | {k.get('companyID') for k in kansen} | {x.get('companyID') for x in bi or []})
@@ -247,13 +255,67 @@ def ophalen(van0: date, tot: date) -> dict:
         log.info('Management cijfers: rollen: %s', e)
     pl = at.picklists('Contracts')
     i = inrichting()
+    extra_ = veilig(_extra, at, r_ := {'charges': tch + pch, 'eenheden': su + bu, 'kansen': kansen}, standaard={}) or {}
     return {'tijd': tijd, 'tickets': tickets, 'open': [t['id'] for t in open_], 'taken': taken, 'projecten': projecten, 'takenAf': taf,
             'charges': [{**x, 'kind': 'ticket'} for x in tch] + [{**x, 'kind': 'project'} for x in pch], 'mijlpalen': mp, 'blokken': blk,
             'contracten': kontrakt, 'eenheden': su + bu, 'billing': bi, 'kansen': kansen, 'bedrijven': bedrijven, 'res': res,
             'echte': [m['id'] for m in echte], 'rollen': rollen,
             'contractsoort': {str(p['value']): p.get('label') or '' for p in pl.get('contractType', [])},
             'i': {k: i.get(k) for k in ('tariefL1', 'tariefL2', 'l1', 'l2', 'l1Leads')}, 'intern': int(inst.get('internCompanyID') or 0),
-            'web': getattr(at, 'web', '')}
+            'web': getattr(at, 'web', ''), **extra_}
+
+
+def _extra(at, r: dict) -> dict:
+    """v2.121.11: namen en leveranciers van producten en diensten, keuzelijsten van kansen en de stand per kans (offertes),
+    voor de financiele stromen en de salesrapportage. Elk onderdeel los: een fout laat de rest staan."""
+    from .h_management import _in
+    uit: dict = {'producten': {}, 'diensten': {}, 'bundels': {}, 'leveranciers': {}, 'kanslabels': {}, 'kansstand': {}}
+
+    def stil(naam, fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            log.info('Management cijfers (%s): %s', naam, str(e)[:160])
+    pids = {x.get('productID') for x in r['charges'] if x.get('productID')}
+    vids: set = set()
+
+    def producten():
+        for p in _in(at, 'Products', pids, ['id', 'name', 'manufacturerName', 'unitCost', 'unitPrice']):
+            uit['producten'][p['id']] = {'name': p.get('name') or '', 'brand': p.get('manufacturerName') or ''}
+        for pv in at.query('ProductVendors', [{'op': 'in', 'field': 'productID', 'value': sorted(pids)[:500]}], ['productID', 'vendorID', 'isDefault'], 3000) if pids else []:
+            if pv.get('vendorID') and (pv.get('isDefault') or 'vendor' not in uit['producten'].get(pv['productID'], {})):
+                uit['producten'].setdefault(pv['productID'], {})['vendor'] = pv['vendorID']
+                vids.add(pv['vendorID'])
+
+    def diensten():
+        sids = {u.get('serviceID') for u in r['eenheden'] if u.get('serviceID')}
+        for d in _in(at, 'Services', sids, ['id', 'name', 'vendorCompanyID', 'unitCost', 'unitPrice']):
+            uit['diensten'][d['id']] = {'name': d.get('name') or '', 'vendor': d.get('vendorCompanyID')}
+            if d.get('vendorCompanyID'):
+                vids.add(d['vendorCompanyID'])
+        bids = {u.get('serviceBundleID') for u in r['eenheden'] if u.get('serviceBundleID')}
+        for d in _in(at, 'ServiceBundles', bids, ['id', 'name']):
+            uit['bundels'][d['id']] = {'name': d.get('name') or ''}
+        vids.update(u.get('vendorCompanyID') for u in r['eenheden'] if u.get('vendorCompanyID'))
+
+    def labels():
+        pl = at.picklists('Opportunities')
+        uit['kanslabels'] = {veld: {str(p['value']): p.get('label') or '' for p in pl.get(veld, [])} for veld in ('stage', 'source', 'rating')}
+
+    def stand_kansen():
+        from .h_kansstand import stand
+        ks = [{'id': k['id'], 'companyId': k.get('companyID'), 'final': k['kind'] != 'open'} for k in r['kansen'] if k.get('id')]
+        uit['kansstand'] = {kid: {'next': (v.get('next') or {}).get('text') or '', 'wait': (v.get('next') or {}).get('wait') or '',
+                                  'offer': next((x['label'] for x in v.get('items') or [] if x.get('doc') == 'offerte' or x.get('kind') == 'offerte'), '')}
+                            for kid, v in stand(ks).items()}
+    for naam, fn in (('producten', producten), ('diensten', diensten), ('kanslabels', labels), ('stand per kans', stand_kansen)):
+        stil(naam, fn)
+
+    def namen():
+        for b in _in(at, 'Companies', vids - {None}, ['id', 'companyName']):
+            uit['leveranciers'][b['id']] = b.get('companyName') or ''
+    stil('leveranciers', namen)
+    return uit
 
 
 # ---------------------------------------------------------------- berekenen (geen Autotask hier)
@@ -562,6 +624,17 @@ def _periode_cijfers(r: dict, van: date, tot: date, inst: dict) -> dict:
         'openList': sorted(({'title': k.get('title') or '', 'company': (r['bedrijven'].get(k.get('companyID')) or {}).get('companyName', ''),
                              'amount': round(_f(k.get('amount'))), 'probability': _f(k.get('probability')),
                              'owner': (r['res'].get(k.get('ownerResourceID')) or {}).get('name', '')} for k in open_k), key=lambda x: -x['amount'])}
+    from .h_mgstromen import sales, stromen
+    try:
+        fin['streams'] = stromen(r, van, tot, inst)
+    except Exception as e:  # noqa: BLE001 - de rest van Management moet altijd komen
+        log.exception('Management: financiele stromen')
+        fin['streams'] = {'error': str(e)[:200]}
+    try:
+        fin['sales'] = sales(r, van, tot)
+    except Exception as e:  # noqa: BLE001
+        log.exception('Management: salesrapportage')
+        fin['sales'] = {'error': str(e)[:200]}
     return {'financial': fin, 'employees': medewerkers, 'customers': klanten, 'workdays': werkdagen}
 
 

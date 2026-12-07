@@ -1970,7 +1970,7 @@ def _sa_opslaan(c, b):
                     'probability': b.get('probability', 50), 'close': b.get('close') or '2026-12-31', 'closed': '', 'stage': b.get('stage'), 'stageLabel': 'Kennismaking',
                     'status': 'Active', 'final': False, 'description': b.get('description', ''), 'created': '2026-11-28', 'project': None})
     c.L('(testmodus) Saleskans opgeslagen.')
-    return {'id': 1}
+    return {'id': b.get('id') or _SA[-1]['id']}
 
 
 API['sa.opties'] = lambda c, b: {'stages': [{'value': 1, 'label': 'Kennismaking'}, {'value': 2, 'label': 'Offerte verstuurd'}, {'value': 3, 'label': 'Akkoord'}],
@@ -4554,7 +4554,7 @@ def _abo_wijzig(c, b):
 
 def _off_def(c, b):
     cid = int(b['companyId'])
-    rec = _HCD._json(f'contractdocs:{cid}', vers=True)
+    rec, _ = _HCD.bij_kans(_HCD._json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
     data = dict(rec.get('data') or {})
     o = dict(data.get('offerte') or {})
     calc, let_op = _HCD._offerte_calc(o, 'tm' if b.get('kind') == 'tm' else 'full')
@@ -4564,7 +4564,8 @@ def _off_def(c, b):
     o['contract'] = {'at': time.strftime('%d-%m-%Y %H:%M'), 'by': 'Testgebruiker', 'kind': b.get('kind'), 'contracts': cons,
                      'monthly': calc['monthly'], 'yearly': calc['yearly'], 'setup': calc['setup'], 'errors': let_op}
     data['offerte'] = o
-    _HCD._bewaar(cid, data=data, signed=None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': time.strftime('%d-%m-%Y'), 'by': 'Testgebruiker'}))
+    _HCD._bewaar(cid, data=data, signed=None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': time.strftime('%d-%m-%Y'), 'by': 'Testgebruiker'}),
+                 kans=b.get('opportunityId'))
     c.L(f"(testmodus) Offerte definitief: {', '.join(x['name'] for x in cons)} ({len(calc['lines'])} regel(s), € {calc['monthly']:.2f} p/m).")
     return {'contract': o['contract'], 'errors': let_op, 'won': bool(b.get('won'))}
 
@@ -5145,9 +5146,19 @@ def _mock_mgcijfers(van0, tot):
         contracten[900 + i] = {'id': 900 + i, 'companyID': cid, 'contractName': f"{soorten[typ]} - {bedrijven[cid]['companyName']}", 'contractType': typ,
                                'status': 1, 'startDate': '2025-01-01', 'endDate': '2027-12-31', 'isDefaultContract': True}
         if typ == '7':
-            for s in range(rnd.randint(2, 4)):
-                eenheden.append({'contractID': 900 + i, 'units': rnd.randint(18, 70), 'price': rnd.choice([12.5, 22, 39, 55, 79]), 'cost': rnd.choice([6, 10.4, 18, 25]),
+            gebr = rnd.randint(8, 45)
+            eenheden.append({'contractID': 900 + i, 'serviceBundleID': rnd.choice([71, 72, 73]), 'units': gebr, 'price': rnd.choice([39, 55, 79]),
+                             'cost': rnd.choice([9, 14, 21]), 'startDate': '2025-01-01T00:00:00Z', 'endDate': '2027-12-31T00:00:00Z'})
+            for s in range(rnd.randint(1, 3)):
+                sid = rnd.choice([81, 82, 83, 84])
+                eenheden.append({'contractID': 900 + i, 'serviceID': sid, 'units': rnd.randint(2, gebr), 'price': {81: 20.6, 82: 12.5, 83: 5.5, 84: 2.0}[sid],
+                                 'cost': {81: 17.3, 82: 10.2, 83: 4.1, 84: 0}[sid], 'vendorCompanyID': {81: 501, 82: 501, 83: 502, 84: None}[sid],
                                  'startDate': '2025-01-01T00:00:00Z', 'endDate': '2027-12-31T00:00:00Z'})
+        elif typ == '1':   # Time & Materials met een los 'Diensten'-contract voor licenties
+            contracten[950 + i] = {'id': 950 + i, 'companyID': cid, 'contractName': f"Diensten - {bedrijven[cid]['companyName']}", 'contractType': '7',
+                                   'status': 1, 'startDate': '2025-01-01', 'endDate': '2027-12-31', 'isDefaultContract': False}
+            eenheden.append({'contractID': 950 + i, 'serviceID': 81, 'units': rnd.randint(3, 12), 'price': 20.6, 'cost': 17.3, 'vendorCompanyID': 501,
+                             'startDate': '2025-01-01T00:00:00Z', 'endDate': '2027-12-31T00:00:00Z'})
     gewicht = [5, 2, 3, 6, 2, 1, 4, 2]
     klanten = sorted(c for c in bedrijven if c)
     tickets, tijd, open_, charges, mp, bi, taf = {}, [], [], [], [], [], []
@@ -5193,9 +5204,11 @@ def _mock_mgcijfers(van0, tot):
             if rnd.random() < 0.35:
                 t = rnd.choice(dag_tickets)
                 n = rnd.randint(1, 3)
-                charges.append({'kind': 'ticket', 'ticketID': t['id'], 'name': 'Product', 'unitQuantity': n, 'unitPrice': rnd.choice([89, 249, 1199]),
+                pid = rnd.choice([301, 302, 303, 304])
+                prijs = {301: 1199, 302: 249, 303: 89, 304: 159}[pid]
+                charges.append({'kind': 'ticket', 'ticketID': t['id'], 'name': 'Product', 'productID': pid, 'unitQuantity': n, 'unitPrice': prijs,
                                 'unitCost': 0, 'isBillableToCompany': True, 'datePurchased': f'{d}T00:00:00Z'})
-                charges[-1]['unitCost'] = round(charges[-1]['unitPrice'] * 0.78, 2)
+                charges[-1]['unitCost'] = round(prijs * {301: 0.82, 302: 0.7, 303: 0.62, 304: 1.04}[pid], 2) if pid != 303 or rnd.random() < 0.7 else 0
         if d.day == 1:
             mp.append({'contractID': 907, 'amount': 2400, 'dateDue': f'{d}T00:00:00Z', 'status': 1, 'title': 'Termijn'})
             if rnd.random() < 0.6:
@@ -5204,21 +5217,35 @@ def _mock_mgcijfers(van0, tot):
     for x in bi:
         t = tickets.get(next((y['ticketID'] for y in tijd if y['id'] == x['timeEntryID']), None))
         x['companyID'] = t['companyID'] if t else 201
-    kansen = [{'id': 1, 'title': 'Migratie naar Microsoft 365', 'companyID': 204, 'ownerResourceID': 101, 'amount': 14500, 'probability': 60, 'status': 1, 'kind': 'open'},
-              {'id': 2, 'title': 'Nieuwe laptops', 'companyID': 206, 'ownerResourceID': 104, 'amount': 8200, 'probability': 80, 'status': 1, 'kind': 'open'},
-              {'id': 3, 'title': 'Beveiliging op orde', 'companyID': 200, 'ownerResourceID': 101, 'amount': 6900, 'probability': 40, 'status': 1, 'kind': 'open'}]
-    for i in range(rnd.randint(4, 9)):
+    kansen = [{'id': 1, 'title': 'Migratie naar Microsoft 365', 'companyID': 204, 'ownerResourceID': 101, 'amount': 14500, 'cost': 6000, 'probability': 60, 'status': 1,
+               'kind': 'open', 'stage': 2, 'source': 1, 'createDate': f'{vandaag - _td(days=40)}T00:00:00Z', 'projectedCloseDate': f'{vandaag + _td(days=20)}T00:00:00Z'},
+              {'id': 2, 'title': 'Nieuwe laptops', 'companyID': 206, 'ownerResourceID': 104, 'amount': 8200, 'cost': 6900, 'probability': 80, 'status': 1, 'kind': 'open',
+               'stage': 3, 'source': 2, 'createDate': f'{vandaag - _td(days=12)}T00:00:00Z', 'projectedCloseDate': f'{vandaag - _td(days=5)}T00:00:00Z'},
+              {'id': 3, 'title': 'Beveiliging op orde', 'companyID': 200, 'ownerResourceID': 101, 'amount': 6900, 'probability': 40, 'status': 1, 'kind': 'open',
+               'stage': 1, 'source': 3, 'createDate': f'{vandaag - _td(days=130)}T00:00:00Z', 'projectedCloseDate': f'{vandaag + _td(days=75)}T00:00:00Z'}]
+    for i in range(rnd.randint(6, 12)):
         dd = van0 + _td(days=rnd.randint(0, max(1, (min(tot, vandaag) - van0).days - 1)))
-        kansen.append({'id': 10 + i, 'title': rnd.choice(['Werkplekken vervangen', 'Full Service-contract', 'Netwerk vernieuwen', 'Back-up uitbreiden']),
-                       'companyID': rnd.choice(klanten), 'ownerResourceID': rnd.choice([101, 104]), 'amount': rnd.choice([2500, 4800, 9600, 12000]),
-                       'probability': 100, 'status': 2, 'closedDate': f'{dd}T00:00:00Z', 'kind': 'won' if rnd.random() < 0.65 else 'lost'})
+        bedrag = rnd.choice([2500, 4800, 9600, 12000])
+        kansen.append({'id': 10 + i, 'title': rnd.choice(['Werkplekken vervangen', 'Full Service-contract', 'Netwerk vernieuwen', 'Back-up uitbreiden', 'Upgrade naar Extra Veilig']),
+                       'companyID': rnd.choice(klanten), 'ownerResourceID': rnd.choice([101, 104]), 'amount': bedrag, 'cost': round(bedrag * rnd.uniform(0.3, 0.7)),
+                       'probability': 100, 'status': 2, 'closedDate': f'{dd}T00:00:00Z', 'createDate': f'{dd - _td(days=rnd.randint(5, 70))}T00:00:00Z',
+                       'stage': rnd.choice([1, 2, 3]), 'source': rnd.choice([1, 2, 3, 4]), 'kind': 'won' if rnd.random() < 0.65 else 'lost'})
     taken = {8000 + i: {'id': 8000 + i, 'projectID': 61 + i % 2, 'title': 'Taak'} for i in range(6)}
     projecten = {61: {'id': 61, 'companyID': 200, 'projectName': 'Migratie naar Microsoft 365'}, 62: {'id': 62, 'companyID': 203, 'projectName': 'Beveiliging op orde'}}
     return {'tijd': tijd, 'tickets': tickets, 'open': open_, 'taken': taken, 'projecten': projecten, 'takenAf': taf, 'charges': charges, 'mijlpalen': mp,
             'contracten': contracten, 'eenheden': eenheden, 'billing': bi, 'kansen': kansen, 'bedrijven': bedrijven,
             'blokken': [{'contractID': 904, 'hours': 40, 'hourlyRate': 95, 'datePurchased': f'{van0 + _td(days=20)}T00:00:00Z'}, {'contractID': 904, 'hours': 40, 'hourlyRate': 95, 'datePurchased': f'{tot - _td(days=40)}T00:00:00Z'}],
             'res': {k: {'name': n, 'email': '', 'norm': norm} for k, (n, norm) in res.items()}, 'echte': list(res), 'rollen': {1: 95.0},
-            'contractsoort': soorten, 'i': {'tariefL1': 75.0, 'tariefL2': 127.5, 'l1': [102, 103], 'l2': [101, 104], 'l1Leads': []}, 'intern': 0, 'web': ''}
+            'contractsoort': soorten, 'i': {'tariefL1': 75.0, 'tariefL2': 127.5, 'l1': [102, 103], 'l2': [101, 104], 'l1Leads': []}, 'intern': 0, 'web': '',
+            'producten': {301: {'name': 'HP EliteBook 840 G11', 'brand': 'HP', 'vendor': 503}, 302: {'name': 'Monitor 24 inch P24 G5', 'brand': 'HP', 'vendor': 503},
+                          303: {'name': 'Logitech MX Keys', 'brand': 'Logitech', 'vendor': 504}, 304: {'name': 'USB-C Dock G5', 'brand': 'HP', 'vendor': 503}},
+            'diensten': {81: {'name': 'Microsoft 365 Business Premium (maand-jaar)', 'vendor': 501}, 82: {'name': 'Exchange Online Plan 1 (maand-jaar)', 'vendor': 501},
+                         83: {'name': 'Inky - e-mailbeveiliging', 'vendor': 502}, 84: {'name': 'Telefoon- en tabletbeheer (Intune)', 'vendor': None}},
+            'bundels': {71: {'name': 'Basis'}, 72: {'name': 'Extra Veilig'}, 73: {'name': 'Extra Veilig++'}},
+            'leveranciers': {501: 'Pax8', 502: 'Kaseya', 503: 'Copaco', 504: 'Bol.com zakelijk'},
+            'kanslabels': {'stage': {'1': 'Kennismaking', '2': 'Offerte', '3': 'Onderhandeling'}, 'source': {'1': 'Bestaande klant', '2': 'Website', '3': 'Netwerk', '4': 'Partner'},
+                           'rating': {}},
+            'kansstand': {1: {'next': 'Offerte: In bewerking', 'wait': 'sales', 'offer': 'In bewerking'}, 2: {'next': 'Offerte: wacht op ondertekening', 'wait': 'klant', 'offer': 'Wacht op ondertekening'}}}
 
 
 _HMC.ophalen = lambda van0, tot: (time.sleep(1.2), _mock_mgcijfers(van0, tot))[1]

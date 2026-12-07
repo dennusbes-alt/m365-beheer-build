@@ -2,13 +2,14 @@
 // Eigen uitstraling (hero + grafieken uit Grafiek.jsx); export naar PDF (organisatie of klant) en CSV.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Scale, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
-  RefreshCw, Search, Ticket, TrendingUp, Users, Wallet } from 'lucide-react';
+  RefreshCw, Search, Ticket, TrendingUp, Trophy, Users, Wallet } from 'lucide-react';
 import { act, api } from './api.js';
 import MgApparaten from './MgApparaten.jsx';
 import LicentieVergelijk from './LicentieVergelijk.jsx';
 import ContractControle from './ContractControle.jsx';
 import Klantrapportages from './Klantrapportages.jsx';
 import { Financieel, Klanten as MgKlanten, Medewerkers, Punten } from './MgInzicht.jsx';
+import { MgSales } from './MgVerdienen.jsx';
 import { toast } from './overlays.jsx';
 import { Btn, Loading, csv } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, PALET, Spark, Staven, nl } from './Grafiek.jsx';
@@ -62,6 +63,7 @@ const Tabs = ({ tab, setTab }) => (
   <div className="mg-tabs">
     <button type="button" className={tab === 'org' ? 'aan' : ''} onClick={() => setTab('org')}><Gauge size={15} />Overzicht</button>
     <button type="button" className={tab === 'financieel' ? 'aan' : ''} onClick={() => setTab('financieel')}><Wallet size={15} />Financieel</button>
+    <button type="button" className={tab === 'sales' ? 'aan' : ''} onClick={() => setTab('sales')}><Trophy size={15} />Sales</button>
     <button type="button" className={tab === 'medewerkers' ? 'aan' : ''} onClick={() => setTab('medewerkers')}><Users size={15} />Medewerkers</button>
     <button type="button" className={tab === 'klanten' ? 'aan' : ''} onClick={() => setTab('klanten')}><TrendingUp size={15} />Klanten</button>
     <span className="mg-tabs-tus" />
@@ -79,8 +81,8 @@ export default function Management({ klanten }) {
   // naar een ander onderdeel binnen Management, eventueel direct met een klant of medewerker open
   const ga = (t, item) => { setFocus(item && (item.customer != null || item.employee != null) ? { ...item, n: Date.now() } : null); setTab(t || 'org'); window.scrollTo?.(0, 0); };
   const tabs = <Tabs tab={tab} setTab={(t) => ga(t)} />;
-  if (['financieel', 'medewerkers', 'klanten'].includes(tab)) {
-    const D = { financieel: Financieel, medewerkers: Medewerkers, klanten: MgKlanten }[tab];
+  if (['financieel', 'sales', 'medewerkers', 'klanten'].includes(tab)) {
+    const D = { financieel: Financieel, sales: MgSales, medewerkers: Medewerkers, klanten: MgKlanten }[tab];
     return <div className="mg"><D tabs={tabs} ga={ga} focus={focus} /></div>;
   }
   return (
@@ -188,7 +190,8 @@ function Organisatie({ klanten, tabs, ga }) {
         </div>, bezig)}
 
       <div className="mgi-snel">
-        <button type="button" onClick={() => ga('financieel')}><Wallet size={20} /><b>Financieel</b><span>omzet, marge, MRR, sales en vergelijking per periode</span></button>
+        <button type="button" onClick={() => ga('financieel')}><Wallet size={20} /><b>Financieel</b><span>omzet, marge, waar we aan verdienen en waar het geld heen gaat</span></button>
+        <button type="button" onClick={() => ga('sales')}><Trophy size={20} /><b>Sales</b><span>pipeline, gewonnen/verloren, verkopers, bronnen en verwachting</span></button>
         <button type="button" onClick={() => ga('medewerkers')}><Users size={20} /><b>Medewerkers</b><span>productiviteit en toegevoegde waarde per medewerker</span></button>
         <button type="button" onClick={() => ga('klanten')}><TrendingUp size={20} /><b>Klanten</b><span>omzet, dekking en toegevoegde waarde per klant</span></button>
         <button type="button" onClick={() => ga('rapportages')}><FileText size={20} /><b>Klantrapportages</b><span>rapportage per klant als PDF</span></button>

@@ -507,7 +507,7 @@ export function DocStatus({ companyId, company, opportunityId, staat, docs, name
     if (r) { toast(r.via === 'signify' ? `Herinnering via Signify naar ${r.to}.` : `Herinnering per e-mail naar ${r.to} (met verwijzing naar de mail van Signify).`, 'g'); if (herlaad) herlaad(); }
   };
   const bijwerken = async (k) => {
-    const r = await openModal((close) => <StatusVenster companyId={companyId} doc={k} naam={namen[k] || k} close={close} />);
+    const r = await openModal((close) => <StatusVenster companyId={companyId} opportunityId={opportunityId} doc={k} naam={namen[k] || k} close={close} />);
     if (r && herlaad) herlaad();
   };
   return (
@@ -553,11 +553,11 @@ export function DocStatus({ companyId, company, opportunityId, staat, docs, name
     </div>);
 }
 
-function StatusVenster({ companyId, doc, naam, close }) {
+function StatusVenster({ companyId, opportunityId, doc, naam, close }) {
   const [v, setV] = useState({ kind: 'getekend', via: 'e-mail', date: new Date().toISOString().slice(0, 10), note: '' });
   const z = (k) => (w) => setV({ ...v, [k]: w });
   const opslaan = async () => {
-    const r = await act('sa.docs.status', { companyId, docs: [doc], ...v }, { msg: 'Status bijwerken...' });
+    const r = await act('sa.docs.status', { companyId, opportunityId: opportunityId || null, docs: [doc], ...v }, { msg: 'Status bijwerken...' });
     if (r) { toast('Status bijgewerkt.', 'g'); close(r); }
   };
   return (

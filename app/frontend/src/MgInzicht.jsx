@@ -8,15 +8,16 @@ import { openModal, toast } from './overlays.jsx';
 import { openBedrijf } from './store.jsx';
 import { Btn, Loading, csv } from './ui.jsx';
 import { Donut, Kolommen, Staven, nl } from './Grafiek.jsx';
+import { FinTabs, Verdienen, useFinTab } from './MgVerdienen.jsx';
 
 export const eur = (v, d = 0) => (v == null ? '-' : `${v < 0 ? '-' : ''}€ ${nl(Math.abs(v), d)}`);
 export const pc = (v) => (v == null ? '-' : `${nl(v, v % 1 ? 1 : 0)}%`);
-const uur = (v) => (v == null ? '-' : nl(v, v % 1 ? 1 : 0));
+export const uur = (v) => (v == null ? '-' : nl(v, v % 1 ? 1 : 0));
 const duur = (h) => (h == null ? '-' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 24 ? `${nl(h, h < 10 && h % 1 ? 1 : 0)} uur` : `${nl(h / 24, 1)} dagen`);
 const groei = (nu, toen) => (toen ? Math.round(((nu - toen) * 1000) / Math.abs(toen)) / 10 : null);
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
 const zet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* geen opslag */ } };
-const datumNl = (s) => (s ? s.split('-').reverse().join('-') : '');
+export const datumNl = (s) => (s ? s.split('-').reverse().join('-') : '');
 
 // ================================================================ periode
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -84,12 +85,12 @@ export function Kaart({ icon: I, titel, uitleg, extra, children, kleur, style })
       {children}
     </div>);
 }
-const Kpi = ({ l, n, s, delta, kleur, onClick }) => (
+export const Kpi = ({ l, n, s, delta, kleur, onClick }) => (
   <div className={`mg-kpi ${onClick ? 'klik' : ''}`} onClick={onClick} role={onClick ? 'button' : undefined}>
     <div className="l">{l}</div><div className="n" style={kleur ? { color: kleur } : undefined}>{n}</div>
     <div className="s"><span>{s}{delta != null && <> <em className={delta >= 0 ? 'op' : 'af'}>{delta >= 0 ? '+' : ''}{nl(delta, 0)}%</em></>}</span></div>
   </div>);
-const Tegel = ({ l, n, s, k = 'hd', icon: I }) => (
+export const Tegel = ({ l, n, s, k = 'hd', icon: I }) => (
   <div className={`mgi-tegel mgi-t-${k}`}>{I && <I size={18} />}<div><div className="l">{l}</div><div className="n">{n}</div>{s && <div className="s">{s}</div>}</div></div>);
 
 /** Sorteerbare en filterbare tabel. kolommen: [{k, l, v(r) (sorteren/export), f(r) (tonen), r (rechts), som (totaalregel: 'eur'|'uur'|'n')}] */
@@ -189,7 +190,7 @@ const GA_NAAR = { backup: 'Naar Back-up', dmarc: 'Naar E-mailbeveiliging', servi
   klanten: 'Naar Klanten', medewerkers: 'Naar Medewerkers', financieel: 'Naar Financieel', instellingen: 'Kostprijzen instellen' };
 
 // ================================================================ hero met periode en export
-function Hero({ titel, sub, tabs, p, setP, c, deel, kpis, extra }) {
+export function Hero({ titel, sub, tabs, p, setP, c, deel, kpis, extra }) {
   const pdf = (part) => act('mg.cijfers.pdf', { from: c.van, to: c.tot, part }, { msg: part === 'alles' ? 'Managementrapport opstellen...' : 'Rapport opstellen...' });
   return (
     <div className="mg-hero">
@@ -209,7 +210,7 @@ function Hero({ titel, sub, tabs, p, setP, c, deel, kpis, extra }) {
     </div>);
 }
 
-function Wacht({ c }) {
+export function Wacht({ c }) {
   if (c.s?.configured === false) return <Kaart><div className="hint">Autotask is niet gekoppeld.</div></Kaart>;
   if (c.s?.error && !c.d) return <Kaart><div className="hint" style={{ color: 'var(--rd)' }}>{c.s.error}</div></Kaart>;
   return <Loading text="Cijfers ophalen uit Autotask (tijdregels, tickets, contracten, producten, kansen)..." />;
@@ -308,6 +309,8 @@ export function klantVenster(k, c) {
 export function Financieel({ tabs, ga }) {
   const [p, setP] = usePeriode();
   const c = { ...useCijfers(p) };
+  c.instellingen = () => instellingenVenster(c);
+  const [ft, setFt] = useFinTab();
   const d = c.d; const f = d?.financial; const v = f?.prev || {};
   const kpis = f && <>
     <Kpi l="Omzet" n={eur(f.revenue)} s={`vorige periode ${eur(v.revenue)}`} delta={groei(f.revenue, v.revenue)} />
@@ -324,7 +327,9 @@ export function Financieel({ tabs, ga }) {
   return (
     <>
       <Hero titel="Financieel" sub="omzet, marge, terugkerende omzet en sales" tabs={tabs} p={p} setP={setP} c={c} deel="financieel" kpis={kpis} />
-      {!f ? <Wacht c={c} /> : (
+      {f && <FinTabs tab={ft} setTab={setFt} st={f.streams} />}
+      {!f ? <Wacht c={c} /> : ft !== 'overzicht' ? (
+        <div style={{ opacity: c.oud || c.s?.busy ? 0.6 : 1, transition: 'opacity .2s' }}><Verdienen tab={ft} st={f.streams} d={d} c={c} /></div>) : (
         <div style={{ opacity: c.oud || c.s?.busy ? 0.6 : 1, transition: 'opacity .2s' }}>
           {d.points.some((x) => ['Financieel', 'Instellingen'].includes(x.area)) && <Kaart icon={AlertTriangle} titel="Wat vraagt aandacht?" kleur="rood">
             <Punten punten={d.points.filter((x) => ['Financieel', 'Instellingen'].includes(x.area))} onItem={(x) => ga('klanten', x)} onGo={(x) => (x.tab === 'instellingen' ? instellingenVenster(c) : ga(x.tab))} /></Kaart>}

@@ -376,7 +376,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
         justdata = {'name': jn, 'email': jm}
     kopie = [m.strip() for m in re.split(r'[,;\s]+', str(inst.get('kopie') or '')) if _mail_ok(m.strip())]
     kopie = [m for m in kopie if m.lower() not in {klant['email'].lower(), (justdata or {}).get('email', '').lower()}]
-    CD._bewaar(cid, data)
+    CD._bewaar(cid, data, kans=kid)
     k, jj = dict(data), dict(j)
     klantnaam = k.get('naam') or b.get('company') or f'klant {cid}'
     bestanden, namen = [], []
@@ -408,7 +408,8 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
     except ApiFout as e:
         fout = str(e)[:400]
         _bijwerken(did, lambda x: _gebeurtenis({**(x or rec), 'status': 'DRAFT', 'error': fout}, f'Versturen mislukt: {fout[:160]}'))
-        CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': True, 'attached': False})
+        CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': True, 'attached': False},
+                   kans=kid)
         raise
     ontv = [{'id': x.get('id'), 'name': x.get('name'), 'email': x.get('email'), 'role': x.get('role'), 'status': x.get('status'), 'order': x.get('orderNumber')}
             for x in (r.get('recipients') or [])]
@@ -422,7 +423,7 @@ def sa_sign_versturen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Signify: contactpersoon bijwerken: %s', e)
     CD._bewaar(cid, history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': docs, 'formats': ['signify'], 'concept': False,
-                             'attached': False, 'signify': did})
+                             'attached': False, 'signify': did}, kans=kid)
     if b.get('replaces'):   # opnieuw versturen (v2.104.13): de oude envelop intrekken zodat er maar één te tekenen is
         oud = int(b['replaces'])
         try:
@@ -562,7 +563,7 @@ def _archiveren(did: str, wie: str = 'app') -> dict:
     for key in rec.get('docs') or []:
         try:
             CD._bewaar(int(rec['companyId']), signed=(key, {'at': nu.strftime('%d-%m-%Y'), 'by': f"Signify ({getekend_door})" if getekend_door else 'Signify',
-                                                           'signify': int(did)}))
+                                                           'signify': int(did)}), kans=rec.get('opportunityId'))
         except Exception as e:  # noqa: BLE001
             fouten.append(str(e)[:120])
     if fouten:
@@ -684,7 +685,8 @@ def sa_sign_herinneren(c: Ctx, b: dict) -> dict:
     try:
         if rec.get('companyId'):
             CD._bewaar(int(rec['companyId']), status=(rec.get('docs') or [], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'kind': 'herinnerd',
-                                                                              'via': 'signify', 'note': f"aan {namen}" + ('' if via == 'signify' else ' (eigen e-mail)')}))
+                                                                              'via': 'signify', 'note': f"aan {namen}" + ('' if via == 'signify' else ' (eigen e-mail)')}),
+                       kans=rec.get('opportunityId'))
     except Exception as e:  # noqa: BLE001
         log.info('Signify herinnering in de historie: %s', e)
     c.L(f"Signify: herinnering voor '{rec.get('title')}' aan {namen}.")
@@ -728,7 +730,8 @@ def weghalen(c: Ctx, did: int, reden: str = '', force: bool = False) -> dict:
         if rec.get('companyId'):
             CD._bewaar(int(rec['companyId']), history={'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie(c), 'docs': rec.get('docs') or [],
                                                        'formats': ['signify-weg'], 'concept': False, 'attached': False,
-                                                       'removed': {'title': rec.get('title'), 'status': rec.get('status'), 'reason': reden}})
+                                                       'removed': {'title': rec.get('title'), 'status': rec.get('status'), 'reason': reden}},
+                       kans=rec.get('opportunityId'))
     except Exception as e:  # noqa: BLE001 - historie is extra
         log.info('Signify weghalen: historie bijwerken: %s', e)
     c.L(f"Signify: '{rec.get('title') or did}' weggehaald (ook in Signify).")

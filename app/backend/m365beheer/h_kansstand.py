@@ -89,14 +89,23 @@ def _documenten(per_kans: dict, kansen: list[dict]) -> None:
             kid = None
         if kid not in ids:
             kandidaten = open_per_bedrijf.get(str(cid)) or []
-            if kid is not None or len(kandidaten) != 1:
-                continue
-            kid = kandidaten[0]
+            kid = kandidaten[0] if kid is None and len(kandidaten) == 1 else None
         try:
             rec = CD._json(f'contractdocs:{int(cid)}')
         except ValueError:
             continue
-        for key, st in CD.doc_staat(rec, CD._enveloppen(int(cid))).items():
+        env = CD._enveloppen(int(cid))
+        # v2.121.11: NDA/VWO/SLA bij de kans van de contractdocumenten, de offerte bij zijn eigen kans
+        per_kans_offerte = bool(rec.get('offertes')) or bool(CD._eigenaar(rec))
+        regels = []
+        if kid is not None:
+            regels += [(kid, key, st) for key, st in CD.doc_staat(*CD.bij_kans(rec, env, None)).items() if not (key == 'offerte' and per_kans_offerte)]
+        for k in CD.offertes_per_kans(rec):
+            if int(k) in ids:
+                st = CD.doc_staat(*CD.bij_kans(rec, env, k)).get('offerte')
+                if st:
+                    regels.append((int(k), 'offerte', st))
+        for kid, key, st in regels:
             stand = st.get('state')
             wait = {'wacht': 'klant', 'getekend': 'klaar', 'geweigerd': 'sales', 'gemaakt': 'sales', 'concept': 'sales', 'ingetrokken': 'sales',
                     'verlopen': 'sales'}.get(stand, '')

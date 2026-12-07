@@ -10,7 +10,7 @@ import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
-import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen } from './Offerte.jsx';
+import { OfferteKaart, SalesStappen, offerteDefinitief, offerteKiezen, offerteMaken } from './Offerte.jsx';
 import { doorgeven, openTicket, startTab } from './store.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 
@@ -46,6 +46,7 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(null);   // id van de opengeklikte kans
+  const [startOfferte, setStartOfferte] = useState(null);   // nieuwe kans: kanspagina opent meteen de offerte
   const [bestel, setBestel] = useState(null);   // aantal te bestellen producten (bestellijst Voorraad)
   const laad = (fresh) => lees('sa.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
   useEffect(() => { api('vr.overzicht', {}, { quiet: true }).then((r) => setBestel(r.totals?.toOrder || 0)).catch(() => {}); }, []);
@@ -71,7 +72,14 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
 
   const bewerk = async (o) => {
     const r = await openModal((close) => <KansVenster o={o} opt={opt} close={close} />, { wide: true });
-    if (r && await act('sa.opslaan', r, { msg: o ? 'Kans opslaan...' : 'Kans invoeren in Autotask...' })) { toast(o ? 'Kans bijgewerkt.' : 'Kans ingevoerd.', 'g'); laad(true); }
+    if (!r) return;
+    const { offerte, ...kans } = r;
+    const x = await act('sa.opslaan', kans, { msg: o ? 'Kans opslaan...' : 'Kans invoeren in Autotask...' });
+    if (!x) return;
+    toast(o ? 'Kans bijgewerkt.' : 'Kans ingevoerd.', 'g');
+    await laad(true);
+    // Nieuwe kans met offerte: kanspagina openen en meteen het offertevenster (pakket, licenties, producten, arbeid)
+    if (!o && offerte && x.id) { setStartOfferte(x.id); setOpen(x.id); }
   };
   // Definitief: definitief (eenmalig) bedrag, daarna het contract voor de maandabonnementen (Full Service of Time & Materials)
   const definitief = async (o) => {
@@ -115,6 +123,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
   const geopend = open && (d.opportunities || []).find((o) => o.id === open);
   if (geopend) {
     return <KansPagina o={geopend} opt={opt} d={d} beheerder={beheerder} naarOfferte={naarOfferte} onTerug={() => setOpen(null)} onOpslaan={() => laad(true)}
+      startOfferte={startOfferte === geopend.id} onOfferteGestart={() => setStartOfferte(null)}
       onBulk={async (a) => { if (a === 'final') { await definitief(geopend); return; } if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
   }
 
@@ -192,6 +201,7 @@ function KansVenster({ o, opt, close }) {
     : { title: '', companyId: null, company: '', contactId: '', amount: '', onetime: '', monthly: '', months: 12, cost: '', probability: 50, close: '', stage: '', description: '' });
   const [zoek, setZoek] = useState('');
   const [nieuwK, setNieuwK] = useState(false);
+  const [metOfferte, setMetOfferte] = useState(true);   // nieuwe kans: daarna direct de offerte maken
   const [klaarK, setKlaarK] = useState(null);   // na een nieuwe klant: wat er allemaal is geregeld (Autotask, Datto RMM, Full Service)
   const [bedr, setBedr] = useState([]);
   const [contacten, setContacten] = useState([]);
@@ -245,7 +255,7 @@ function KansVenster({ o, opt, close }) {
         <div><label className="f">Kosten (optioneel)</label><input type="number" min={0} step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 150 }} placeholder="inkoop / uren derden" /></div>
         {Number(v.cost) > 0 && totaal > 0 && <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }} className="hint">marge {eur(totaal - Number(v.cost))} ({Math.round(((totaal - Number(v.cost)) / totaal) * 100)}%)</div>}
       </div>
-      <div className="hint" style={{ marginTop: 4 }}>Maandabonnementen (pakket, licenties) horen niet op de kans: die komen na Definitief op het Full Service- of Time &amp; Materials-contract van de klant (Level 1 € 75, Level 2 € 127,50 per uur).</div>
+      <div className="hint" style={{ marginTop: 4 }}>Een los bedrag (bijv. migratie of inrichting) vul je hier in. Pakket, licenties, abonnementen, producten en arbeid zet je in de offerte bij deze kans; maandabonnementen komen na Definitief op het Full Service- of Time &amp; Materials-contract van de klant (Level 1 € 75, Level 2 € 127,50 per uur).</div>
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Slagingskans (%)</label><input type="number" min={0} max={100} value={v.probability} onChange={z('probability')} style={{ width: 110 }} /></div>
         <div><label className="f">Verwachte afsluitdatum</label><input type="date" value={v.close} onChange={z('close')} style={{ width: 170 }} /></div>
@@ -258,10 +268,12 @@ function KansVenster({ o, opt, close }) {
       </div>
       <label className="f">Aanlevering voor het project (wat is er afgesproken, scope, wensen, contactmomenten)</label>
       <textarea rows={5} value={v.description} onChange={z('description')} placeholder="Dit wordt de projectomschrijving als er een project van wordt gemaakt." />
+      {!o && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={metOfferte} onChange={(e) => setMetOfferte(e.target.checked)} />
+        <span><b>Daarna direct de offerte maken</b> (pakket, licenties, producten, arbeid; als PDF om te laten tekenen). Kan ook later op de kanspagina.</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ ...(o ? { id: o.id, amount: Number(v.amount || 0) } : { onetime: Number(v.onetime || 0) }), source: v.source ? +v.source : null, rating: v.rating ? +v.rating : null,
+        <button className="btn p" disabled={!ok} onClick={() => close({ ...(!o ? { offerte: metOfferte, company: v.company } : {}), ...(o ? { id: o.id, amount: Number(v.amount || 0) } : { onetime: Number(v.onetime || 0) }), source: v.source ? +v.source : null, rating: v.rating ? +v.rating : null,
           title: v.title.trim(), companyId: v.companyId, contactId: v.contactId ? +v.contactId : null, cost: Number(v.cost || 0), probability: Number(v.probability || 0),
-          close: v.close || null, stage: v.stage ? +v.stage : null, description: v.description })}>{o ? 'Opslaan' : 'Invoeren'}</button></div>
+          close: v.close || null, stage: v.stage ? +v.stage : null, description: v.description })}>{o ? 'Opslaan' : metOfferte ? 'Invoeren en offerte maken' : 'Invoeren'}</button></div>
     </>);
 }
 
@@ -512,12 +524,18 @@ async function losseKlant() {
 }
 
 // Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken
-function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onBulk, onProjectMaken, onProject }) {
+function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onBulk, onProjectMaken, onProject, startOfferte, onOfferteGestart }) {
   const [sleutel, setSleutel] = useState(0);   // formulier opnieuw opbouwen na opslaan
   const [docs, setDocs] = useState(null);   // stand van offerte en contractdocumenten (salesstappen)
   const [docsGen, setDocsGen] = useState(0);
   const laadDocs = () => { setDocsGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch(() => setDocs({ error: true })); };
   useEffect(() => { if (!o.offer) laadDocs(); }, [o.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Net ingevoerde kans met 'daarna direct de offerte maken'
+  useEffect(() => {
+    if (!startOfferte || !o.companyId) return;
+    onOfferteGestart();
+    offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id }).then(() => laadDocs());
+  }, [startOfferte]); // eslint-disable-line react-hooks/exhaustive-deps
   const opslaan = async (r) => {
     if (!r) { onTerug(); return; }
     if (await act('sa.opslaan', r, { msg: 'Kans opslaan in Autotask...' })) { toast('Kans bijgewerkt.', 'g'); onOpslaan(); setSleutel((x) => x + 1); }
