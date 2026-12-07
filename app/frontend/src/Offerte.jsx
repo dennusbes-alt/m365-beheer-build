@@ -104,7 +104,10 @@ export function OfferteKaart({ o, s, herlaad }) {
           {off.contract && <div className="card" style={{ padding: '6px 10px', marginTop: 6, borderColor: 'var(--gr)' }}>
             <b style={{ color: 'var(--gr)' }}><CheckCircle2 size={14} /> Definitief</b> <span className="hint" style={{ margin: 0 }}>{off.contract.at} door {off.contract.by}</span>
             <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>
-            {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}</div>}
+            {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}
+            {(off.regels || []).some((r) => String(r.key || '').startsWith('lic.') || String(r.code || '').toUpperCase().startsWith('M')) && <div className="btns" style={{ marginTop: 6 }}>
+              <Btn s v="p" icon={Receipt} onClick={async () => { const { offerteBestellen } = await import('./Pax8Inkoop.jsx'); offerteBestellen({ companyId: o.companyId, opportunityId: o.id, company: o.company }); }}
+                title="De offerte is goedgekeurd: bestel de licenties uit de offerte in Pax8 voor deze klant">Licenties bestellen in Pax8</Btn></div>}</div>}
           {['gemaakt', 'verstuurd', 'akkoord'].includes(st.k) && !off.contract && <div className="btns" style={{ marginTop: 6 }}>
             <Btn s v="p" icon={FileSignature} onClick={async () => { if (await offerteDefinitief({ o, s })) herlaad(); }}
               title="De klant gaat akkoord: maak het contract in Autotask volgens deze offerte">Definitief maken: contract in Autotask</Btn>

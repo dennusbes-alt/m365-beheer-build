@@ -108,6 +108,18 @@ def _ik_naam(at) -> str:
         return ''
 
 
+def per_ticket() -> dict:
+    """{ticketId: aantal maandwijzigingen}: een ticket met een geregistreerde licentie-/abonnementswijziging rondt af als Ready to Invoice. Faalt nooit."""
+    uit: dict = {}
+    try:
+        for y in _lees(False).get('items', []):
+            if str(y.get('ticketId') or '').isdigit():
+                uit[int(y['ticketId'])] = uit.get(int(y['ticketId']), 0) + 1
+    except Exception:  # noqa: BLE001
+        pass
+    return uit
+
+
 def toevoegen(x: dict) -> dict:
     nu = datetime.now()
     e = {'id': uuid.uuid4().hex[:10], 'ts': nu.timestamp(), 'at': nu.strftime('%Y-%m-%d %H:%M'), 'month': nu.strftime('%Y-%m'), 'exact': None, **x}

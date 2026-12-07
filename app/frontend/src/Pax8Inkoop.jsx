@@ -116,11 +116,28 @@ export default function Pax8Inkoop() {
 }
 
 // ---------------------------------------------------------------- 1. Bestellen
-function Bestellen({ naar, d, laad, nieuw }) {
+// Sales (v2.122.5): licenties bestellen voor de klant van een definitieve offerte. sa.offerte.pax8 geeft de licentieregels en het
+// Pax8-bedrijf en opent voor sales tijdelijk het bestellen voor alleen die klant. Het contract staat er al (gemaakt bij 'definitief').
+export async function offerteBestellen({ companyId, opportunityId, company }) {
+  const r = await api('sa.offerte.pax8', { companyId, opportunityId: opportunityId || null }, { msg: 'Offerte en Pax8-klant ophalen...' }).catch((e) => { toast(e.message || String(e), 'r'); return null; });
+  if (!r) return null;
+  if (!r.pax8) {
+    return openModal((close) => <><h3>Licenties bestellen: {company || r.company}</h3>
+      <Msg kind="warn">Deze klant staat nog niet (gekoppeld) in Pax8. Maak het Pax8-bedrijf aan, of vraag de inkoop hem in Pax8 te koppelen aan het Autotask-bedrijf.</Msg>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Sluiten</button>
+        <button className="btn p" onClick={async () => { close(null); if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam: company || r.company })) offerteBestellen({ companyId, opportunityId, company }); }}>Pax8-bedrijf aanmaken</button></div></>);
+  }
+  return openModal((close) => <div className="px8 px-offerte"><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ShoppingCart size={18} />Licenties bestellen volgens offerte {r.number}: {r.pax8.name}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>De offerte is definitief ({r.definitief}); het contract in Autotask staat er al. Bestel hier de licenties in Pax8: Pax8 levert en factureert.</div>
+    <Bestellen naar={() => close(true)} d={{ companies: [r.pax8] }} laad={() => {}} nieuw={() => {}} offer={{ ...r, autotaskId: companyId, opportunityId }} />
+    <div className="foot"><button className="btn" onClick={() => close(null)}>Sluiten</button></div></div>, { wide: true });
+}
+
+function Bestellen({ naar, d, laad, nieuw, offer = null }) {
   const [klant, setKlant] = useState(null);
   const [q, setQ] = useState('');
   const [mand, setMand] = useState([]);
-  const [vooraf] = useState(() => { const x = doorgeven.pax8; delete doorgeven.pax8; if (x?.ticketId) zetPxTicket({ id: x.ticketId, number: x.ticketNumber, title: x.ticketTitle }); return x || null; });
+  const [vooraf] = useState(() => { if (offer) return { pax8Id: offer.pax8.id }; const x = doorgeven.pax8; delete doorgeven.pax8; if (x?.ticketId) zetPxTicket({ id: x.ticketId, number: x.ticketNumber, title: x.ticketTitle }); return x || null; });
   const [check, setCheck] = useState(null);   // {ok, error} van de proefbestelling
   useEffect(() => {   // voorinvulling (licentieaanvraag, bedrijfsvenster, klantenoverzicht)
     if (!vooraf || klant || !d?.companies) return;
@@ -132,7 +149,7 @@ function Bestellen({ naar, d, laad, nieuw }) {
   if (d.error) return null;
   const regels = mand.map((x, i) => ({ ...x, lineItemNumber: i + 1 }));
   const totaal = regels.reduce((s, x) => ({ buy: s.buy + (Number(x.option.buy) || 0) * x.quantity, sell: s.sell + (Number(x.option.sell) || 0) * x.quantity }), { buy: 0, sell: 0 });
-  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '', ...tk(),
+  const body = () => ({ companyId: klant.id, companyName: klant.name, requestId: vooraf?.requestId || '', ...tk(), ...(offer ? { offerte: { companyId: offer.autotaskId, opportunityId: offer.opportunityId || null } } : {}),
     lines: regels.map((x) => ({ productId: x.productId, name: x.name, quantity: x.quantity, billingTerm: x.option.billingTerm, commitmentTermId: x.option.commitmentTermId, provisioning: x.provisioning, termLabel: x.option.label })) });
   const controleer = async () => { const r = await act('px.inkoop.controleer', body(), { msg: 'Pax8 controleert de bestelling...' }); if (r) setCheck(r); };
   const bestel = async () => {
@@ -143,7 +160,8 @@ function Bestellen({ naar, d, laad, nieuw }) {
       setMand([]); setCheck(null);
       openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--ok, #16a34a)" />Besteld bij Pax8</h3>
         <div className="pre">{r.what}{r.orderId ? `\n\nBestelnummer: ${r.orderId}` : ''}{r.request ? '\n\nDe licentieaanvraag is bijgewerkt (besteld). Rond hem af in Servicedesk > Licenties: dan wordt het contract in Autotask aangepast.' : ''}</div>
-        {PX_TICKET.t ? <div className="hint">Staat met tijd en notitie op ticket {PX_TICKET.t.number || PX_TICKET.t.id}.</div> : <KoppelRegel wat="De bestelling" />}
+        {r.contract && <div className="hint">{r.contract}</div>}
+        {offer ? null : PX_TICKET.t ? <div className="hint">Staat met tijd en notitie op ticket {PX_TICKET.t.number || PX_TICKET.t.id}.</div> : <KoppelRegel wat="De bestelling" />}
         <div className="foot"><button className="btn" onClick={() => { close(true); naar('historie'); }}>Naar bestelhistorie</button>
           {PX_TICKET.t ? <button className="btn p" onClick={() => { close(true); terugNaarTicket(); }}>Terug naar ticket</button> : <button className="btn p" onClick={() => close(true)}>Klaar</button>}</div></>);
     }
@@ -167,12 +185,12 @@ function Bestellen({ naar, d, laad, nieuw }) {
             <div className="px-cijfer"><b>{klant.qty || 0}</b><span>licenties</span></div>
             <div className="px-klantbalk-act">
               {klant.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(klant.autotaskId)}>Bedrijf openen</Btn>}
-              <Btn s onClick={() => { if (!mand.length || window.confirm('Winkelmand leegmaken en een andere klant kiezen?')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>
+              {!offer && <Btn s onClick={() => { if (!mand.length || window.confirm('Winkelmand leegmaken en een andere klant kiezen?')) { setKlant(null); setMand([]); } }}>Andere klant</Btn>}
             </div>
           </div>
           {klant.status !== 'Active' && <Msg kind="warn">Dit Pax8-bedrijf is niet actief ({klant.status}). Pax8 laat pas bestellen als er een contactpersoon voor Admin, Billing en Technical is: vul die aan in Pax8 of maak het bedrijf opnieuw aan via 'Nieuw Pax8-bedrijf'.</Msg>}
           <div className="px-bestel">
-            <Catalogus klant={klant} vooraf={vooraf} voegToe={(x) => setMand((m) => [...m, x])} />
+            <Catalogus klant={klant} vooraf={vooraf} offer={offer} mand={mand} voegToe={(x) => setMand((m) => [...m, x])} />
             <Card title={`Winkelmand${mand.length ? ` (${mand.length})` : ''}`} icon={ShoppingCart} className="px-mand">
               {!mand.length ? <div className="px-leeg"><ShoppingCart size={30} /><b>Nog leeg</b><span>Kies links een product. Wat {klant.name} al afneemt staat bovenaan.</span></div>
                 : <>
@@ -261,7 +279,9 @@ function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
     </Card>);
 }
 
-function Catalogus({ klant, vooraf, voegToe }) {
+const TERM_LABEL = { month: ['maand', 'maand-maand'], year: ['jaar-maand'], yearUpfront: ['jaar-jaar'] };
+
+function Catalogus({ klant, vooraf, voegToe, offer = null, mand = [] }) {
   const [q, setQ] = useState('');
   const [lev, setLev] = useState('');
   const [toon, setToon] = useState('alle');   // alle | klant | wij
@@ -276,8 +296,8 @@ function Catalogus({ klant, vooraf, voegToe }) {
   }, [q, lev, af, alleenKlant, klant.id]);
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => setQ((x) => `${x}`), 3000); return () => clearTimeout(t); } return undefined; }, [d]);
   useEffect(() => { if (vooraf?.productId) kies({ id: vooraf.productId, name: vooraf.what || '' }, vooraf.qty); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const kies = async (p, qty) => {
-    const r = await openModal((close) => <ProductVenster p={p} klant={klant} qty={qty} close={close} />, { wide: true });
+  const kies = async (p, qty, term) => {
+    const r = await openModal((close) => <ProductVenster p={p} klant={klant} qty={qty} term={term} close={close} />, { wide: true });
     if (r) { voegToe(r); toast(`${r.quantity}x ${r.name} in de winkelmand.`, 'g'); }
   };
   const rijen = useMemo(() => {
@@ -299,6 +319,23 @@ function Catalogus({ klant, vooraf, voegToe }) {
       <Pills v={toon} set={setToon} opties={[['alle', 'Alle producten', null, Package], ['klant', `Bij ${klant.name}`, nKlant, Building2], ['wij', 'Wat Justdata afneemt', null, Sparkles]]} />
       {d?.loading && <div className="hint">De volledige Pax8-catalogus wordt op de achtergrond geladen{d.source === 'zoeken' ? '; tot die tijd zoekt de app rechtstreeks in Pax8 (typ minstens 2 tekens)' : ''}.</div>}
       {d?.error && <Msg kind="err">{d.error}</Msg>}
+      {offer && (offer.lines || []).length > 0 && (
+        <div className="px-top">
+          <div className="px-top-kop"><Sparkles size={16} />Licenties in offerte {offer.number}<span>klik om te bestellen (aantal en termijn uit de offerte)</span></div>
+          <div className="px-top-lijst">
+            {offer.lines.map((x, i) => {
+              const al = mand.some((m) => m.productId === x.productId);
+              return x.productId ? (
+                <button key={i} type="button" className={`px-top-kaart${al ? ' on' : ''}`} onClick={() => kies({ id: x.productId, name: x.productName || x.name }, x.qty, x.term)} title={al ? 'Staat al in de winkelmand' : 'Kiezen'}>
+                  <span className="px-top-nr">{al ? <CheckCircle2 size={13} /> : i + 1}</span>
+                  <span className="px-top-tekst"><b>{x.name}</b>{x.termLabel && <small>{x.termLabel}</small>}</span>
+                  <span className="px-top-aantal">{x.qty}</span>
+                </button>)
+                : <div key={i} className="px-top-kaart" title="Niet aan een Pax8-product gekoppeld: zoek het product hieronder">
+                  <span className="px-top-nr">{i + 1}</span><span className="px-top-tekst"><b>{x.name}</b><small>zoek hieronder in de catalogus</small></span><span className="px-top-aantal">{x.qty}</span></div>;
+            })}
+          </div>
+        </div>)}
       {d?.customerTop?.length > 0 && !q && (
         <div className="px-top">
           <div className="px-top-kop"><Sparkles size={16} />Meest afgenomen door {klant.name}<span>klik om opnieuw te bestellen</span></div>
@@ -342,9 +379,12 @@ function Pax8Veld({ v, w, zet, auto }) {
         {w ? <CheckCircle2 size={17} className="pv-ic ok" /> : <span className="pv-ic open" />}
         <div className="pv-titel"><b>{v.title}</b>{auto && w && <span className="pv-auto"><Sparkles size={12} />{HERKOMST[auto] || 'automatisch'}</span>}</div>
       </div>
-      {v.help && <div className="pv-uitleg">{v.help}</div>}
-      {v.options?.length ? (
-        <div className="pv-keuzes">{v.options.map((o) => <button type="button" key={o} className={w === o ? 'on' : ''} onClick={() => zet(o)}>{/^yes\b/i.test(o) ? <b>Ja</b> : /^no\b/i.test(o) ? <b>Nee</b> : null}{o.replace(/^(yes|no)\b[,:]?\s*/i, '') || o}</button>)}</div>
+      {v.help && <div className="pv-uitleg">{v.info && v.kind === 'gdap' ? 'Pax8 biedt aan een GDAP-relatie aan te vragen. Justdata regelt GDAP zelf in deze app, dus dit is alleen ter informatie.' : v.help}</div>}
+      {v.info ? (
+        <label className="pv-akkoord"><input type="checkbox" checked={w === v.options[0]} onChange={(e) => zet(e.target.checked ? v.options[0] : '')} />
+          <span><b>Gelezen</b><small>{v.optionLabels?.[0]}</small></span></label>
+      ) : v.options?.length ? (
+        <div className="pv-keuzes">{v.options.map((o, i) => { const l = v.optionLabels?.[i] || o; return <button type="button" key={o} className={w === o ? 'on' : ''} onClick={() => zet(o)}>{/^yes\b/i.test(l) ? <b>Ja</b> : /^no\b/i.test(l) ? <b>Nee</b> : null}{l.replace(/^(yes|no)\b[,:]?\s*/i, '') || l}</button>; })}</div>
       ) : <input className="pv-invoer" type={v.kind === 'mca_datum' || /date/i.test(v.key) ? 'date' : v.kind === 'mca_mail' ? 'email' : 'text'} value={w || ''} onChange={(e) => zet(e.target.value)}
         placeholder={v.kind === 'kvk' ? 'Bijv. 12345678' : v.kind === 'tenant' ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : ''} />}
       {(v.pax8Text || v.links?.length > 0) && <button type="button" className="pv-meer" onClick={() => setMeer(!meer)}>{meer ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Toelichting van Pax8</button>}
@@ -353,28 +393,40 @@ function Pax8Veld({ v, w, zet, auto }) {
     </div>);
 }
 
-function Pax8Gegevens({ velden, prov, setProv, herkomst, klant }) {
-  const auto = velden.filter((v) => herkomst[v.key] && String(prov[v.key] ?? '').trim());
-  const rest = velden.filter((v) => !auto.includes(v));
+function Pax8Gegevens({ velden, optioneel = [], prov, setProv, herkomst, klant }) {
+  // velden = wat Pax8 echt vraagt (optional false) + wat de app al wist en meestuurt (optional true, ingevuld)
+  const gevuld = (v) => String(prov[v.key] ?? '').trim();
+  const nodig = velden.filter((v) => !v.optional);
+  const auto = velden.filter((v) => v.optional || (herkomst[v.key] && gevuld(v)));
+  const rest = nodig.filter((v) => !auto.includes(v));
   const [open, setOpen] = useState(false);
+  const [meer, setMeer] = useState(false);
   const zet = (k) => (w) => setProv({ ...prov, [k]: w });
-  const leeg = velden.filter((v) => !String(prov[v.key] ?? '').trim()).length;
+  const leeg = nodig.filter((v) => !gevuld(v)).length;
+  const k = klant.replace(/\.$/, '');
   return (
     <div className="pv-blok">
-      <div className="pv-blokkop"><ClipboardCheck size={18} /><div><b>Gegevens die Pax8 nodig heeft</b>
-        <span>{leeg ? `Nog ${leeg} van ${velden.length} in te vullen voor ${klant.replace(/\.$/, '')}.` : `Alles is ingevuld voor ${klant.replace(/\.$/, '')}. Controleer het eventueel en zet het in de winkelmand.`}</span></div>
-        <span className={`pv-teller${leeg ? '' : ' ok'}`}>{velden.length - leeg}/{velden.length}</span></div>
+      {nodig.length ? (
+        <div className="pv-blokkop"><ClipboardCheck size={18} /><div><b>Gegevens die Pax8 nodig heeft</b>
+          <span>{leeg ? `Nog ${leeg} van ${nodig.length} in te vullen voor ${k}.` : `Alles is ingevuld voor ${k}. Controleer het eventueel en zet het in de winkelmand.`}</span></div>
+          <span className={`pv-teller${leeg ? '' : ' ok'}`}>{nodig.length - leeg}/{nodig.length}</span></div>
+      ) : (
+        <div className="pv-blokkop"><CheckCircle2 size={18} /><div><b>Niets in te vullen</b>
+          <span>Pax8 heeft geen extra gegevens nodig voor {k}{auto.length ? '; wat de app al weet gaat vanzelf mee' : ''}.</span></div></div>
+      )}
       {rest.map((v) => <Pax8Veld key={v.key} v={v} w={prov[v.key]} zet={zet(v.key)} auto={herkomst[v.key]} />)}
       {auto.length > 0 && <>
         <button type="button" className="pv-autokop" onClick={() => setOpen(!open)}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          <Sparkles size={15} /><b>{auto.length} automatisch ingevuld</b><span>{auto.map((v) => v.title.replace(/ \(.*\)$/, '')).join(' · ')}</span><em>{open ? 'Verbergen' : 'Bekijken of wijzigen'}</em></button>
+          <Sparkles size={15} /><b>{auto.length} al bekend</b><span>{auto.map((v) => v.title.replace(/ \(.*\)$/, '')).join(' · ')}</span><em>{open ? 'Verbergen' : 'Bekijken of wijzigen'}</em></button>
         {open && auto.map((v) => <Pax8Veld key={v.key} v={v} w={prov[v.key]} zet={zet(v.key)} auto={herkomst[v.key]} />)}
       </>}
-      <div className="pv-voet">De app onthoudt wat je hier invult: bij de volgende bestelling voor {klant} staat het al klaar, het partner-ID van Justdata voor elke klant.</div>
+      {optioneel.length > 0 && <button type="button" className="pv-meer" onClick={() => setMeer(!meer)}>{meer ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Niet nodig voor deze klant ({optioneel.length} optionele velden)</button>}
+      {meer && optioneel.map((v) => <Pax8Veld key={v.key} v={v} w={prov[v.key]} zet={zet(v.key)} auto={herkomst[v.key]} />)}
+      {nodig.length > 0 && <div className="pv-voet">De app onthoudt wat je hier invult: bij de volgende bestelling voor {klant} staat het al klaar, het partner-ID van Justdata voor elke klant.</div>}
     </div>);
 }
 
-function ProductVenster({ p, klant, qty, close }) {
+function ProductVenster({ p, klant, qty, term, close }) {
   const [d, setD] = useState(null);
   const [opt, setOpt] = useState('');
   const [n, setN] = useState(Math.max(1, Number(qty) || 1));
@@ -383,7 +435,8 @@ function ProductVenster({ p, klant, qty, close }) {
     api('px.inkoop.product', { productId: p.id, companyId: klant.id, autotaskCompanyId: klant.autotaskId }, { msg: 'Bestelopties ophalen bij Pax8...' }).then((r) => {
       setD(r); setProv(r.defaults || {});
       const meest = [...r.options].sort((a, b) => (b.customerQty || 0) - (a.customerQty || 0))[0];
-      const voorkeur = (meest?.customerQty ? meest : null) || r.options.find((o) => o.label === 'jaar-maand') || r.options[0];
+      const uitOfferte = term ? r.options.find((o) => (TERM_LABEL[term] || []).includes(o.label)) : null;
+      const voorkeur = uitOfferte || (meest?.customerQty ? meest : null) || r.options.find((o) => o.label === 'jaar-maand') || r.options[0];
       if (voorkeur) setOpt(voorkeur.key);
     }).catch((e) => setD({ error: e.message || String(e) }));
   }, [p.id, klant.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -391,7 +444,10 @@ function ProductVenster({ p, klant, qty, close }) {
   if (d.error) return <><Msg kind="err">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close(null)}>Sluiten</button></div></>;
   const o = d.options.find((x) => x.key === opt);
   const bestaat = String(prov[d.provisioning.find((v) => v.kind === 'bestaat')?.key] || prov.msCustExists || '');
-  const verplicht = d.provisioning.filter((v) => !((v.kind === 'domein' || v.key === 'msDomain') && /^yes/i.test(bestaat)) && !((v.kind === 'tenant' || v.key === 'msTenantId') && /^no/i.test(bestaat)));
+  const geldig = d.provisioning.filter((v) => !((v.kind === 'domein' || v.key === 'msDomain') && /^yes/i.test(bestaat)) && !((v.kind === 'tenant' || v.key === 'msTenantId') && /^no/i.test(bestaat)));
+  const verplicht = geldig.filter((v) => !v.optional);   // alleen wat Pax8 bij de proefbestelling echt vroeg
+  const optioneel = geldig.filter((v) => v.optional && !(d.sources?.[v.key] && String(prov[v.key] ?? '').trim()));
+  const zichtbaar = [...verplicht, ...geldig.filter((v) => v.optional && d.sources?.[v.key] && String(prov[v.key] ?? '').trim())];
   const leeg = verplicht.filter((v) => !String(prov[v.key] ?? '').trim());
   const ok = o && n >= 1 && (!d.requiresCommitment || o.commitmentTermId) && !leeg.length;
   return (
@@ -418,10 +474,10 @@ function ProductVenster({ p, klant, qty, close }) {
         <div><label className="f">Aantal</label><input type="number" min={1} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} style={{ width: 90 }} /></div>
         {o && <div className="hint" style={{ margin: 0 }}>Inkoop {eur((Number(o.buy) || 0) * n)} · verkoop {eur((Number(o.sell) || 0) * n)} per termijn</div>}
       </div>
-      {d.provisioning.length > 0 && <Pax8Gegevens velden={verplicht} prov={prov} setProv={setProv} herkomst={d.sources || {}} klant={klant.name} />}
+      {d.provisioning.length > 0 && <Pax8Gegevens velden={zichtbaar} optioneel={optioneel} prov={prov} setProv={setProv} herkomst={d.sources || {}} klant={klant.name} />}
       {d.dependencies?.length > 0 && <Msg kind="info">Afhankelijk van: {d.dependencies.map((g) => `${g.name}${g.products.length ? ` (${g.products.map((y) => y.name).join(', ')})` : ''}`).join('; ')}. Zorg dat de klant dat al heeft of bestel het mee.</Msg>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ productId: d.productId, name: d.name || p.name, quantity: n, option: o, provisioning: Object.fromEntries(verplicht.map((v) => [v.key, prov[v.key]])) })}>In winkelmand</button></div>
+        <button className="btn p" disabled={!ok} onClick={() => close({ productId: d.productId, name: d.name || p.name, quantity: n, option: o, provisioning: Object.fromEntries(geldig.filter((v) => String(prov[v.key] ?? '').trim()).map((v) => [v.key, prov[v.key]])) })}>In winkelmand</button></div>
     </>);
 }
 

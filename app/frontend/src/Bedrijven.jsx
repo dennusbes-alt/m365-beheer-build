@@ -12,7 +12,7 @@ import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
 import { Pax8Kaart } from './Pax8Bedrijf.jsx';
-import { FullService } from './Contracten.jsx';
+import { ContractOpMaat, FullService } from './Contracten.jsx';
 import { contractKopie } from './ContractKopie.jsx';
 import { naarDatto, naarM365, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
@@ -465,10 +465,16 @@ function Contracten({ d, laad }) {
     <Card title="Contracten" icon={FileText} right={<div className="btns" style={{ margin: 0 }}>
       <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
       {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
-      {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('full')}>Nieuw contract</Btn>}
+      {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('keuze')}>Nieuw contract</Btn>}
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
-      {nieuw && <div style={{ marginBottom: 12 }}>
+      {nieuw === 'keuze' && <div className="contract-keuze">
+        <button type="button" onClick={() => setNieuw('full')}><b>Volgens het aanbod</b><span>Full Service met pakket, of Time &amp; Materials (uurtje factuurtje), met de prijzen van nu</span></button>
+        <button type="button" onClick={() => setNieuw('maat')}><b>Op maat (Recurring Service)</b><span>Eigen diensten en eigen prijzen per regel: voor historische klanten met oude tarieven of maatwerk</span></button>
+        <button type="button" className="annuleer" onClick={() => setNieuw(null)}>Annuleren</button>
+      </div>}
+      {nieuw === 'maat' && <div style={{ marginBottom: 12 }}><ContractOpMaat o={{ companyId: d.company.id, company: d.company.companyName }} close={(ok) => { setNieuw(null); if (ok) laad(); }} /></div>}
+      {nieuw && !['keuze', 'maat'].includes(nieuw) && <div style={{ marginBottom: 12 }}>
         <FullService key={nieuw} huidig={d.contracts.find((k) => k.active && k.default)?.name || ''} o={{ companyId: d.company.id, company: d.company.companyName }} pakket={nieuw === 'full'} close={(ok) => { setNieuw(null); if (ok) laad(); }} />
       </div>}
       <div className="btns" style={{ margin: '0 0 8px', alignItems: 'center', flexWrap: 'nowrap' }}>

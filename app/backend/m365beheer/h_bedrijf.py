@@ -854,3 +854,72 @@ def bd_contract_kopie(c: Ctx, b: dict) -> dict:
     c.L(f"Contract '{oud.get('contractName')}' overgezet naar '{naam}' ({start} t/m {eind}): {', '.join(gedaan) or 'alleen de eigenschappen'}"
         + (f"; standaardcontract (was: {', '.join(af)})" if af else '; standaardcontract' if b.get('default') else '') + '.')
     return {'id': nid, 'name': naam, 'done': gedaan, 'errors': fouten, 'wasDefault': af}
+
+
+# ---------------------------------------------------------------- contract op maat (v2.122.6)
+@api('bd.contract.opmaat')
+def bd_contract_opmaat(c: Ctx, b: dict) -> dict:
+    """Recurring Service-contract met eigen regels en prijzen (historische klanten met oude tarieven, of maatwerk). Alleen de directie.
+    b: {companyId, companyName, name, start (JJJJ-MM-DD), months, default, setup, description,
+        lines: [{kind: service|bundle, itemId? | newService: {name, price, cost}, qty, price}]}.
+    Elke regel gaat met zijn eigen prijs per eenheid (adjustedPrice) en aantal op het contract (contract_aanpassen, dus ook naar Exact)."""
+    from datetime import datetime as _dt
+    from . import h_autotask as A
+    from .h_contracten import enig_standaard
+    from .h_licenties import _nieuwe_dienst, contract_aanpassen
+    from .h_prijzen import _contract
+    from .h_wijzigingen import los, ticket_context
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    company = int(b['companyId'])
+    klant = str(b.get('companyName') or '')
+    naam = str(b.get('name') or '').strip() or f'Contract op maat - {klant}'.strip(' -')
+    try:
+        start = _dt.fromisoformat(str(b.get('start') or date.today().isoformat())[:10])
+    except ValueError as e:
+        raise ApiFout('Ongeldige startdatum.') from e
+    maanden = max(1, min(120, int(b.get('months') or 12)))
+    regels = [x for x in b.get('lines') or [] if int(x.get('qty') or 0) > 0 and (x.get('itemId') or (x.get('newService') or {}).get('name'))]
+    if not regels:
+        raise ApiFout('Voeg minstens één dienst of pakket met een aantal toe.')
+    standaard = bool(b.get('default'))
+    cid = _contract(at, company, naam, 'full', start, maanden, False, float(b.get('setup') or 0),
+                    str(b.get('description') or 'Contract op maat (eigen afspraken en tarieven).'))
+    uit, fouten = [], []
+    with ticket_context(source='contract-opmaat', by=str(A._ik(at).get('name') or '')):
+        for x in regels:
+            soort = 'bundle' if x.get('kind') == 'bundle' else 'service'
+            try:
+                if x.get('newService'):
+                    ns = x['newService']
+                    item = _nieuwe_dienst(at, str(ns['name']).strip()[:150], float(ns.get('price') or x.get('price') or 0), float(ns.get('cost') or 0))
+                    soort = 'service'
+                else:
+                    item = int(x['itemId'])
+                prijs = x.get('price')
+                contract_aanpassen(at, cid, soort, item, int(x['qty']), None if prijs in (None, '') else float(prijs))
+                uit.append(f"{int(x['qty'])}x {x.get('name') or (x.get('newService') or {}).get('name') or item}"
+                           + (f" à € {float(prijs):.2f}" if prijs not in (None, '') else ''))
+            except (ApiFout, ValueError, KeyError) as e:
+                fouten.append(f"{x.get('name') or 'regel'}: {str(e)[:160]}")
+    if standaard:
+        enig_standaard(at, company, cid, fouten)
+    maand = sum(float(x.get('price') or 0) * int(x.get('qty') or 0) for x in regels)
+    los(at, company, klant, 'contract', f"Nieuw contract op maat: {naam}; € {maand:.2f} per maand" + (f", setup € {float(b.get('setup') or 0):.2f}" if b.get('setup') else '')
+        + f". Regels: {'; '.join(uit)}", 0, contract=naam, source='contract')
+    c.L(f"Contract op maat voor {klant}: {naam} ({len(uit)} regel(s), € {maand:.2f} per maand)" + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
+    return {'contract': {'id': cid, 'name': naam}, 'lines': uit, 'errors': fouten, 'monthly': round(maand, 2)}
+
+
+@api('bd.contract.opties')
+def bd_contract_opties(c: Ctx, b: dict) -> dict:
+    """Keuzes voor een contract op maat: alle actieve diensten en pakketten (service bundles) met hun standaardprijs."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis(c)
+    at = A._at()
+    srv = at.query('Services', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice', 'unitCost'], 2000, 2000)
+    bun = at.query('ServiceBundles', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'name', 'unitPrice'], 500)
+    return {'services': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'kind': 'service'} for x in srv], key=lambda x: x['name'].lower()),
+            'bundles': sorted([{'id': x['id'], 'name': x.get('name') or '', 'price': x.get('unitPrice'), 'kind': 'bundle'} for x in bun], key=lambda x: x['name'].lower())}

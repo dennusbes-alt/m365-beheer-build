@@ -17,6 +17,30 @@ export async function opzeggen(items, opt = {}) {
   return openModal((close) => <Wizard items={items} kiezen={!!opt.kiezen} ticketId={opt.ticketId} titel={opt.titel} close={close} />, { wide: true });
 }
 
+// Vanuit een ticket (wie mag opzeggen): alle lopende Pax8-abonnementen van de klant van het ticket in de wizard, niets voorgeselecteerd.
+export async function zelfOpzeggen(t) {
+  const st = await api('px.inkoop.start', {}, { msg: 'Pax8-klant zoeken...' }).catch((e) => { toast(e.message || String(e), 'r'); return null; });
+  if (!st) return null;
+  const k = (st.companies || []).find((x) => x.autotaskId != null && String(x.autotaskId) === String(t.companyId));
+  if (!k) { toast(`${t.company || 'Deze klant'} is in Pax8 niet gekoppeld aan het Autotask-bedrijf. Koppel hem in Pax8 > Bestellen (Niet gekoppeld).`, 'o'); return null; }
+  const r = await api('px.inkoop.abonnementen', { companyId: k.id }, { msg: 'Licenties ophalen bij Pax8...' }).catch((e) => { toast(e.message || String(e), 'r'); return null; });
+  const subs = (r?.subscriptions || []).filter((s) => s.status !== 'PendingCancel' && s.qty > 0);
+  if (!subs.length) { toast(`${k.name} heeft geen lopende licenties in Pax8.`, 'o'); return null; }
+  return opzeggen(subs.map((s) => ({ id: s.id })), { kiezen: true, ticketId: t.id, titel: `Opzeggen of minderen bij ${k.name} (ticket ${t.number || t.id})` });
+}
+
+// Hoeveel van deze licentie in Microsoft 365 van de klant in gebruik is (balk), zodat je ziet welke het meest gebruikt wordt.
+function Gebruik({ s, meest }) {
+  if (s.used == null) return <span className="oz-gebruik onbekend" title="Microsoft 365 van deze klant is niet te lezen of de licentie is daar niet gevonden">gebruik onbekend</span>;
+  const tot = Math.max(s.total || 0, s.used || 0, 1);
+  return (
+    <span className="oz-gebruik" title={`${s.used} van ${s.total} toegewezen aan medewerkers in Microsoft 365; ${s.free} vrij`}>
+      {meest && <span className="oz-meest">meest gebruikt</span>}
+      <span className="oz-gbalk"><i style={{ width: `${Math.round((s.used / tot) * 100)}%` }} /></span>
+      <small><b>{s.used}</b> in gebruik{s.free > 0 ? ` · ${s.free} vrij` : ''}</small>
+    </span>);
+}
+
 function Tijdlijn({ s, keuze }) {
   const a = s.advice || {};
   const doel = keuze.when === 'nu' ? new Date().toISOString().slice(0, 10) : keuze.when === 'einde' ? (a.date || s.commitmentEnd) : keuze.when;
@@ -51,7 +75,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
   if (!d) return <Loading text="Abonnementen ophalen..." />;
   if (d.error) return <><Msg kind="err">{d.error}</Msg><div className="foot"><button className="btn" onClick={() => close(null)}>Sluiten</button></div></>;
   const zet = (id, x) => setKeuze((k) => ({ ...k, [id]: { ...k[id], ...x } }));
-  const subs = d.subscriptions;
+  const subs = [...d.subscriptions].sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
   const gekozen = subs.filter((s) => keuze[s.id]?.on);
   const weg = (s) => { const k = keuze[s.id]; return k.mode === 'opzeggen' ? s.qty : Math.max(0, s.qty - (k.qty || 0)); };
   const perStuk = (s) => (s.monthCost != null && s.qty ? s.monthCost / s.qty : null);
@@ -87,7 +111,8 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
             <div key={s.id} className={`oz-kaart${k.on ? ' on' : ''}`}>
               <label className="oz-kop"><input type="checkbox" checked={k.on} onChange={(e) => zet(s.id, { on: e.target.checked })} />
                 <span><b>{kort(s.product)}</b><small>{s.company} · {s.qty} stuks · <span className={`px-term t-${s.termLabel === 'maand-maand' ? 'mm' : /-jaar$/.test(s.termLabel) ? 'jj' : 'jm'}`}>{s.termLabel}</span>{s.monthCost != null ? ` · ${eur(s.monthCost)} inkoop p/m` : ''}</small></span>
-                {s.planned && <span className="oz-chip">al klaargezet: naar {s.planned.to}</span>}</label>
+                {s.planned && <span className="oz-chip">al klaargezet: naar {s.planned.to}</span>}
+                <Gebruik s={s} meest={subs.some((y) => y.usageRank === 2) && s.usageRank === 1} /></label>
               {k.on && <>
                 <div className={`oz-advies k-${a.kind}`}><CalendarClock size={15} /><span>{a.reason}</span></div>
                 <div className="oz-keuzes">

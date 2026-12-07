@@ -99,7 +99,7 @@ def _req(methode: str, pad: str, params: dict | None = None, body=None, sl: dict
             continue
         break
     if r.status_code >= 400:
-        raise ApiFout(f'Pax8 {r.status_code}: {r.text[:200]}', r.status_code)
+        raise ApiFout(f'Pax8 {r.status_code}: {r.text[:1500]}', r.status_code)
     try:
         return r.json() if r.content else {}
     except ValueError:
@@ -1088,6 +1088,7 @@ def opwarmen() -> None:
         return
     _probeer(_catalogus)
     _probeer(lambda: licentieprijzen(__import__('m365beheer.h_prijzen', fromlist=['x']).model()[0]))
+    _probeer(lambda: __import__('m365beheer.h_pax8contract', fromlist=['x']).gepland_uitvoeren())   # opzeggingen per einde termijn: contract op de datum
 
 
 def _probeer(fn) -> None:

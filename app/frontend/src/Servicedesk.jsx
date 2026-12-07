@@ -615,7 +615,7 @@ export async function afrondenTickets(tickets) {
 }
 
 function Afronden({ tickets, close }) {
-  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete' })));
+  const [rijen, setRijen] = useState(() => tickets.map((t) => ({ id: t.id, minutes: klokMinuten('ticket', t.id, !!t.monitoring) || (t.monitoring ? 5 : 15), text: '', end: (t.monthChanges || t.license || /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`)) ? 'invoice' : 'complete' })));
   const heeftMon = tickets.some((t) => t.monitoring);
   const zet = (i, k, v) => setRijen((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const alle = (k, v) => setRijen((l) => l.map((x) => ({ ...x, [k]: v })));

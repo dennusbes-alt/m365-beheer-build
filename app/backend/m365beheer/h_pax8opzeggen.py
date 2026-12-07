@@ -77,7 +77,39 @@ def px_inkoop_advies(c: Ctx, b: dict) -> dict:
     for s in uit:
         if s.get('id') in plan:
             s['planned'] = plan[s['id']]
+    gebruik_erbij(c, uit)
     return {'subscriptions': uit, 'today': date.today().isoformat()}
+
+
+def gebruik_erbij(c: Ctx, subs: list[dict]) -> None:
+    """v2.122.5: per abonnement hoeveel er in Microsoft 365 van de klant in gebruik en vrij zijn (used/total/free), zodat je ziet welke
+    licentie het meest gebruikt wordt (de klant weet dat vaak zelf niet). Lukt het niet (geen tenant, geen toegang), dan zonder."""
+    from .h_licenties import _kern, _ms_licenties
+    from .h_omgevingen import tenant_van
+    from .h_pax8contract import autotask_bedrijf
+    per: dict = {}
+    for s in subs:
+        pid = s.get('companyId')
+        if not pid or s.get('error'):
+            continue
+        if pid not in per:
+            try:
+                at_id, naam = autotask_bedrijf(str(pid))
+                k = tenant_van(c.staat, at_id, naam or s.get('company') or '') if at_id is not None or naam else None
+                m = _ms_licenties(c.staat, k['id']) if k and k.get('access') is not False else None
+                per[pid] = {_kern(x['name']): x for x in (m or {}).get('skus') or []} if m else None
+            except Exception as e:  # noqa: BLE001
+                log.info('Pax8 opzeggen: gebruik in Microsoft 365 (%s): %s', s.get('company'), e)
+                per[pid] = None
+        skus = per[pid]
+        if skus is None:
+            continue
+        sku = skus.get(_kern(s.get('product') or ''))
+        if sku:
+            s.update(used=sku.get('used'), total=sku.get('total'), free=sku.get('free'))
+    rang = sorted([s for s in subs if s.get('used') is not None], key=lambda s: -(s['used'] or 0))
+    for i, s in enumerate(rang):
+        s['usageRank'] = i + 1
 
 
 @api('px.inkoop.opzeg.uitvoeren')
@@ -148,6 +180,11 @@ def px_inkoop_gepland_weg(c: Ctx, b: dict) -> dict:
 
 def uitvoeren() -> int:
     """Geplande verlagingen uitvoeren zodra het abonnement in het 7-dagenvenster na de verlenging zit. Geeft het aantal uitgevoerd."""
+    try:   # opzeggingen per einde termijn: de contractwijziging in Autotask op de opzegdatum
+        from .h_pax8contract import gepland_uitvoeren
+        gepland_uitvoeren()
+    except Exception as e:   # noqa: BLE001
+        log.info('Pax8-contract gepland: %s', e)
     open_ = [x for x in _gepland() if not x.get('done')]
     vandaag = date.today().isoformat()
     klaar = 0
@@ -162,7 +199,11 @@ def uitvoeren() -> int:
             if not _binnen_7_dagen(ruw):
                 continue
             P._req('PUT', f"/subscriptions/{x['id']}", body={'quantity': int(x['to'])})   # noqa: SLF001
-            _markeer(x['key'], f"uitgevoerd {datetime.now().strftime('%d-%m-%Y %H:%M')}")
+            from .h_pax8contract import verwerken
+            contract = verwerken(str(ruw.get('companyId') or x.get('companyId') or ''), [{'productId': ruw.get('productId'), 'productName': ruw.get('productName') or x.get('product'),
+                                                                                         'term': P.sub_termijn(ruw), 'delta': int(x['to']) - int(float(ruw.get('quantity') or x.get('from') or 0))}],
+                                 {'ticketId': x.get('ticketId')} if x.get('ticketId') else None, door=x.get('by') or '', bron='pax8-gepland')
+            _markeer(x['key'], f"uitgevoerd {datetime.now().strftime('%d-%m-%Y %H:%M')}" + (f'. {contract}' if contract else ''))
             log.info('Pax8: geplande verlaging uitgevoerd (%s naar %s)', x.get('product'), x.get('to'))
             klaar += 1
         except Exception as e:   # noqa: BLE001

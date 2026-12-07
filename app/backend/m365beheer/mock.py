@@ -2916,6 +2916,8 @@ def _nep_pax8_inkoop(methode, pad, params=None, body=None, sl=None):
 _HP8._req = _nep_pax8_inkoop
 from . import h_pax8inkoop as _HPI  # noqa: E402
 _HPI.is_pax8_inkoop = lambda staat: True
+from . import rechten as _RCHPX
+_RCHPX.is_pax8_inkoop = lambda staat: True   # ook voor ticketvenster en bestellen vanuit een offerte
 _HGN._relaties = lambda c, vers=False: [{'id': 'r-oud', 'status': 'expired', 'endDateTime': '2026-10-01T00:00:00Z', 'customer': {'tenantId': 't-oud', 'displayName': 'Fysiotherapie Beweeg'}}]
 API['gdap.nieuw'] = lambda c, b: (c.L(f"(testmodus) Nieuwe GDAP-relatie voor {b.get('name')}"), {'id': 'rel-nieuw', 'name': f"Justdata {b.get('name')} 202611292100",
                                   'link': 'https://admin.microsoft.com/AdminPortal/Home#/partners/invitation/granularAdminRelationships/rel-nieuw',
@@ -3394,7 +3396,7 @@ def _sd_detail(c, b):
                        'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5,
                        'orders': __import__('m365beheer.h_voorraad', fromlist=['x']).voor_tickets().get(tid),
                        'offers': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_tickets().get(tid)},
-            'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True,
+            'notes': [], 'times': [], 'session': stand(tid), 'me': {'id': 30, 'name': 'Beheerder Test'}, 'directie': True, 'pax8': True,
             'statuses': [{'value': 1, 'label': 'New'}, {'value': 8, 'label': 'In Progress'}, {'value': 9, 'label': 'Escalated'}, {'value': 5, 'label': 'Complete'}],
             'priorities': [{'value': 2, 'label': 'Medium'}], 'queues': [{'value': 29682833, 'label': 'Servicedesk (L1)'}, {'value': 29682834, 'label': 'Escalatie (L2)'}],
             'resources': [{'key': str(k), 'id': k, 'roleId': None, 'name': v, 'shared': False} for k, v in _SD_MENSEN.items()]}

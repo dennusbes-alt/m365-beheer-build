@@ -45,7 +45,9 @@ BILLING_NL = {'Monthly': 'per maand', 'Annual': 'per jaar vooraf', '2-Year': 'pe
 def _eis(c: Ctx) -> None:
     _zet_auth(c)
     if not is_pax8_inkoop(c.staat):
-        raise ApiFout(PAX8_INKOOP_MELDING)
+        from .h_pax8contract import offer_vergunning   # sales na een definitieve offerte (sa.offerte.pax8): tijdelijk voor die klant
+        if not (is_sales(c.staat) and offer_vergunning(c.staat)):
+            raise ApiFout(PAX8_INKOOP_MELDING)
     if not P._sleutels():   # noqa: SLF001
         raise ApiFout('Pax8 is nog niet gekoppeld (Instellingen > Pax8).')
 
@@ -309,8 +311,53 @@ def px_inkoop_product(c: Ctx, b: dict) -> dict:
     for o in opties:   # wat de klant van dit product al per termijn afneemt
         o['customerQty'] = heeft.get(o['label'], 0)
     standaard, herkomst = _voorinvullen(c, b, velden)
+    nodig, proef = _wat_nodig(cid, pid, opties, velden, standaard, bool(uit.get('requiresCommitment')))
+    for v in velden:
+        v['optional'] = v['key'] not in nodig
     uit.update(options=opties, commitments=verbintenissen, dependencies=afh, provisioning=velden, defaults=standaard, sources=herkomst,
-               customerTerms=_soorten_lijst(heeft))
+               customerTerms=_soorten_lijst(heeft), check=proef)
+    return uit
+
+
+# Bij een bestaande klant (al Microsoft-abonnementen in Pax8) kent Pax8 de tenant en het akkoord al; dit hoeft dan niet opnieuw.
+NIET_BIJ_BESTAAND = {'mpn', 'tenant', 'bestaat', 'domein', 'kvk', 'gdap', 'mca_voornaam', 'mca_achternaam', 'mca_mail', 'mca_tel', 'mca_datum'}
+
+
+def _wat_nodig(cid: str, pid: str, opties: list, velden: list, standaard: dict, commit: bool) -> tuple[set, str]:
+    """Welke gegevens Pax8 echt nodig heeft: een proefbestelling (isMock) met alleen wat de app al weet.
+    Lukt die, dan hoeft er niets ingevuld te worden; weigert Pax8, dan alleen de velden die Pax8 noemt. 10 min onthouden."""
+    if not velden:
+        return set(), 'geen'
+    sleutels = {v['key'] for v in velden}
+    try:
+        bestaand = bool(klant_gebruik(cid)) if cid else False
+    except ApiFout:
+        bestaand = False
+    regel = {v['key'] for v in velden if not (bestaand and (v.get('kind') in NIET_BIJ_BESTAAND or v.get('info')))} - {k for k, w in standaard.items() if w}
+    regel = {k for k in regel if not next((v for v in velden if v['key'] == k and v.get('info')), None)}
+    if not cid or not opties:
+        return regel, 'regel'
+    item = _C.get(('nodig', cid, pid))
+    if item and time.time() - item[0] < 600 and item[1][0] <= sleutels:
+        return item[1]
+    o = next((x for x in opties if x.get('commitmentTermId')), None) if commit else None
+    o = o or opties[0]
+    lijn = {'productId': pid, 'lineItemNumber': 1, 'quantity': 1, 'billingTerm': o.get('billingTerm') or 'Monthly'}
+    if o.get('commitmentTermId'):
+        lijn['commitmentTermId'] = str(o['commitmentTermId'])
+    pd = [{'key': k, 'values': [str(w)]} for k, w in standaard.items() if w not in (None, '') and k in sleutels]
+    if pd:
+        lijn['provisioningDetails'] = pd
+    try:
+        P._req('POST', '/orders', params={'isMock': 'true'}, body={'companyId': cid, 'orderedBy': 'Pax8 Partner', 'lineItems': [lijn]})   # noqa: SLF001
+        uit = (set(), 'ok')
+    except ApiFout as e:
+        t = str(e).lower()
+        log.info('Pax8-inkoop: proefbestelling zonder extra gegevens geweigerd: %s', _fout(e)[:400])
+        genoemd = {v['key'] for v in velden if v['key'].lower() in t or (len(v.get('pax8Label') or '') > 6 and v['pax8Label'].lower() in t)}
+        genoemd -= {k for k, w in standaard.items() if w}
+        uit = (genoemd, 'velden') if genoemd else (regel, 'regel')
+    _C[('nodig', cid, pid)] = (time.time(), uit)
     return uit
 
 
@@ -391,6 +438,15 @@ def _veld_nl(v: dict) -> dict:
     else:
         v['title'], v['help'], v['partner'] = lab.rstrip('.'), '', False
     v['options'] = [str(o) for o in v.get('options') or []]
+    # Pax8 zet soms een hele HTML-tekst (bijv. uitleg over GDAP of opzegbeleid) als keuzewaarde: leesbaar maken, waarde blijft gelijk.
+    labels, extra = [], []
+    for o in v['options']:
+        tekst, lk = _tekst_zonder_html(o)
+        labels.append(tekst or o)
+        extra += lk
+    v['optionLabels'] = labels
+    v['links'] = [x for x in v['links'] + [x for x in extra if x not in v['links']] if '${' not in x['url'] and '{' not in x['url']]
+    v['info'] = len(v['options']) == 1 and len(labels[0]) > 80   # akkoord/gelezen-veld: één lange tekst
     return v
 
 
@@ -906,6 +962,8 @@ def _order_body(c: Ctx, b: dict) -> dict:
     bedr = next((x for x in _bedrijven_alle() if x['id'] == b['companyId']), None)
     if bedr and str(bedr.get('status')) != 'Active':
         raise ApiFout(f"Het Pax8-bedrijf {bedr['name']} is nog niet actief ({bedr.get('status')}): Pax8 vraagt eerst een contactpersoon voor Admin, Billing en Technical.")
+    from .h_pax8contract import offer_controle
+    offer_controle(c, b)
     _, mail = _ik(c)
     body = {'companyId': str(b['companyId']), 'orderedBy': 'Pax8 Partner', 'lineItems': _regels(b)}
     if mail:
@@ -955,11 +1013,21 @@ def px_inkoop_bestel(c: Ctx, b: dict) -> dict:
     P._CACHE.pop(('abo', body['companyId']), None)   # noqa: SLF001
     _C.pop('subs', None)
     _C.pop('orders', None)
+    from .h_pax8contract import verwerken
+    naam_ik, _ = _ik(c)
+    if b.get('offer'):   # vanuit Sales na een goedgekeurde offerte: het contract is bij 'definitief' al volgens de offerte gemaakt
+        contract = f"Contract: de licenties staan al op het contract volgens offerte {b['offer'].get('number') or ''}.".replace('  ', ' ')
+    else:
+        contract = verwerken(body['companyId'], [{'productId': x.get('productId'), 'productName': x.get('name'), 'billingTerm': x.get('billingTerm'),
+                                                  'termLabel': x.get('termLabel'), 'delta': int(x.get('quantity') or 0)} for x in b.get('lines') or []],
+                             {'ticketId': b.get('ticketId'), 'ticketNumber': b.get('ticketNumber')}, door=naam_ik, bron='pax8-bestelling')
     aanvraag = ''
     if b.get('requestId'):
-        aanvraag = _aanvraag_bijwerken(c, str(b['requestId']), oid, wat)
-    _ticket_notitie(b, 'Besteld in Pax8', f"Besteld in Pax8 voor {klant}: {wat}." + (f" Bestelnummer {oid}." if oid else ''))
-    return {'orderId': oid, 'what': wat, 'request': aanvraag, 'ticketId': b.get('ticketId') or None}
+        aanvraag = _aanvraag_bijwerken(c, str(b['requestId']), oid, wat, contract)
+    _ticket_notitie(b, 'Besteld in Pax8', f"Besteld in Pax8 voor {klant}: {wat}." + (f" Bestelnummer {oid}." if oid else '') + (f"\n{contract}" if contract else ''))
+    if contract:
+        c.L(contract)
+    return {'orderId': oid, 'what': wat, 'contract': contract, 'request': aanvraag, 'ticketId': b.get('ticketId') or None}
 
 
 def _ticket_notitie(b: dict, titel: str, tekst: str) -> None:
@@ -973,7 +1041,7 @@ def _ticket_notitie(b: dict, titel: str, tekst: str) -> None:
         log.info('Pax8: notitie op ticket %s mislukt: %s', b.get('ticketId'), e)
 
 
-def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str) -> str:
+def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = '') -> str:
     from . import h_licenties as L
     naam, _ = _ik(c)
     with L._lock:   # noqa: SLF001
@@ -982,6 +1050,8 @@ def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str) -> str:
         if not o:
             return ''
         o['pax8Order'] = {'id': oid, 'at': datetime.now().strftime('%Y-%m-%d %H:%M'), 'by': naam, 'what': wat}
+        if contract and 'niet aangepast' not in contract:   # contract al bijgewerkt bij het bestellen: lic.afronden doet het niet nog eens
+            o['pax8Contract'] = contract
         if o.get('status') == 'open':
             o.update(status='opgepakt', pickedBy=naam, pickedAt=datetime.now().strftime('%Y-%m-%d %H:%M'))
         L._bewaar(lijst)   # noqa: SLF001
@@ -1054,6 +1124,13 @@ def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
     namen = {x['id']: x['name'] for x in _bedrijven_alle()}
     klant = namen.get(oud.get('companyId'), '')
     tekst = f"Pax8: {oud.get('productName') or 'abonnement'} bij {klant} van {int(float(oud.get('quantity') or 0))} naar {nieuw}."
+    from .h_pax8contract import verwerken
+    naam_ik, _ = _ik(c)
+    contract = verwerken(str(oud.get('companyId') or ''), [{'productId': oud.get('productId'), 'productName': oud.get('productName'), 'term': P.sub_termijn(oud),
+                                                           'delta': nieuw - int(float(oud.get('quantity') or 0))}],
+                         {'ticketId': b.get('ticketId'), 'ticketNumber': b.get('ticketNumber')}, door=naam_ik, bron='pax8-wijziging')
+    if contract:
+        tekst += f' {contract}'
     _logregel(c, 'wijziging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'from': oud.get('quantity'), 'to': nieuw})
     _ticket_notitie(b, 'Pax8-abonnement aangepast', tekst)
     return {'subscription': _sub({**oud, **r}, namen), 'what': tekst}
@@ -1092,6 +1169,13 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
     klant = namen.get(oud.get('companyId'), '')
     tekst = (f"Pax8: {oud.get('productName') or 'abonnement'} ({int(float(oud.get('quantity') or 0))}) bij {klant} opgezegd "
              f"{'per direct' if wanneer == 'nu' else 'per ' + '-'.join(reversed(wanneer[:10].split('-')))}.")
+    from .h_pax8contract import verwerken
+    naam_ik, _ = _ik(c)
+    contract = verwerken(str(oud.get('companyId') or ''), [{'productId': oud.get('productId'), 'productName': oud.get('productName'), 'term': P.sub_termijn(oud),
+                                                           'delta': -int(float(oud.get('quantity') or 0))}],
+                         {'ticketId': b.get('ticketId'), 'ticketNumber': b.get('ticketNumber')}, None if wanneer == 'nu' else wanneer[:10], naam_ik, 'pax8-opzegging')
+    if contract:
+        tekst += f' {contract}'
     _logregel(c, 'opzegging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'date': wanneer})
     _ticket_notitie(b, 'Pax8-abonnement opgezegd', tekst)
     return {'cancelled': True, 'date': wanneer, 'what': tekst}

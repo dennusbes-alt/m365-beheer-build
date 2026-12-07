@@ -208,6 +208,79 @@ export function StandaardKeuze({ value, onChange, huidig }) {
     </div>);
 }
 
+// Contract op maat (v2.122.6, directie): Recurring Service met eigen regels en prijzen per eenheid. Voor historische klanten met oude
+// tarieven (die wel een nieuw aanbod krijgen, maar nu correct in Autotask moeten staan) en voor maatwerk. bd.contract.opmaat.
+export function ContractOpMaat({ o, close }) {
+  const [opt, setOpt] = useState(null);
+  const vandaag = new Date().toISOString().slice(0, 10);
+  const [v, setV] = useState({ name: `Contract op maat - ${o.company || ''}`.replace(/ - $/, ''), start: vandaag, months: 12, default: false, setup: '', description: '' });
+  const [regels, setRegels] = useState([{ key: 'r0', kind: 'service', itemId: '', qty: 1, price: '' }]);
+  const [uit, setUit] = useState(null);
+  useEffect(() => { api('bd.contract.opties', {}, { quiet: true }).then(setOpt).catch((e) => setOpt({ error: e.message || String(e) })); }, []);
+  if (!opt) return <Loading text="Diensten en pakketten ophalen uit Autotask..." />;
+  if (opt.error) return <><Msg kind="err">{opt.error}</Msg><div className="btns"><Btn onClick={() => close(false)}>Sluiten</Btn></div></>;
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const zet = (i, x) => setRegels(regels.map((r, j) => (j === i ? { ...r, ...x } : r)));
+  const lijst = (k) => (k === 'bundle' ? opt.bundles : opt.services);
+  const kies = (i, r, id) => {
+    if (id === 'nieuw') { zet(i, { itemId: 'nieuw', newName: '' }); return; }
+    const x = lijst(r.kind).find((y) => String(y.id) === String(id));
+    zet(i, { itemId: id, name: x?.name || '', price: r.price === '' && x?.price != null ? String(x.price) : r.price, std: x?.price });
+  };
+  const geldig = regels.filter((r) => Number(r.qty) > 0 && (r.itemId === 'nieuw' ? (r.newName || '').trim() : r.itemId));
+  const maand = geldig.reduce((a, r) => a + (Number(String(r.price).replace(',', '.')) || 0) * (Number(r.qty) || 0), 0);
+  const maak = async () => {
+    const lines = geldig.map((r) => ({ kind: r.itemId === 'nieuw' ? 'service' : r.kind, qty: Number(r.qty), price: r.price === '' ? null : Number(String(r.price).replace(',', '.')),
+      name: r.itemId === 'nieuw' ? r.newName : r.name, ...(r.itemId === 'nieuw' ? { newService: { name: r.newName, price: Number(String(r.price).replace(',', '.')) || 0 } } : { itemId: Number(r.itemId) }) }));
+    const x = await act('bd.contract.opmaat', { companyId: o.companyId, companyName: o.company, ...v, setup: Number(String(v.setup).replace(',', '.')) || 0, lines }, { msg: 'Contract maken in Autotask...' });
+    if (x) { setUit(x); toast(`Contract '${x.contract.name}' aangemaakt.`, x.errors?.length ? 'o' : 'g'); }
+  };
+  if (uit) return (
+    <div className="card" style={{ padding: 12 }}>
+      <h3 style={{ marginTop: 0 }}>Contract aangemaakt: {uit.contract.name}</h3>
+      <div className="list">{uit.lines.map((l) => <div key={l} className="li"><span className="m">{l}</span></div>)}</div>
+      <div className="hint">{eur(uit.monthly)} per maand. Het nieuwe contract staat bij de abonnementswijzigingen voor Exact.</div>
+      {uit.errors?.length > 0 && <Msg kind="warn">Niet gelukt: {uit.errors.join('; ')}</Msg>}
+      <div className="btns"><Btn v="p" onClick={() => close(true)}>Klaar</Btn></div>
+    </div>);
+  return (
+    <div className="card" style={{ padding: 12 }}>
+      <h3 style={{ marginTop: 0 }}>Contract op maat (Recurring Service)</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Voor klanten met eigen afspraken of oude tarieven: kies de diensten en pakketten en vul per regel de prijs per eenheid in die deze klant betaalt. Leeg = de standaardprijs van de dienst.</div>
+      <div className="frm2">
+        <label className="f">Naam van het contract<input value={v.name} onChange={z('name')} /></label>
+        <label className="f">Start<input type="date" value={v.start} onChange={z('start')} /></label>
+        <label className="f">Looptijd (maanden)<input type="number" min={1} max={120} value={v.months} onChange={z('months')} /></label>
+        <label className="f">Eenmalig / setup (€, optioneel)<input value={v.setup} onChange={z('setup')} placeholder="0" /></label>
+      </div>
+      <label className="f">Omschrijving (optioneel)<input value={v.description} onChange={z('description')} placeholder="Bijv. historische tarieven volgens afspraak van 2021" style={{ width: '100%' }} /></label>
+      <table className="tbl opmaat-tbl" style={{ marginTop: 10 }}><thead><tr><th>Soort</th><th>Dienst of pakket</th><th>Aantal</th><th>Prijs per eenheid p/m</th><th>Per maand</th><th /></tr></thead>
+        <tbody>{regels.map((r, i) => (
+          <tr key={r.key}>
+            <td><select value={r.kind} onChange={(e) => zet(i, { kind: e.target.value, itemId: '', name: '' })}><option value="service">Dienst</option><option value="bundle">Pakket</option></select></td>
+            <td>{r.itemId === 'nieuw' ? <input value={r.newName || ''} onChange={(e) => zet(i, { newName: e.target.value })} placeholder="Naam van de nieuwe dienst" autoFocus />
+              : <select value={r.itemId} onChange={(e) => kies(i, r, e.target.value)} style={{ width: '100%' }}>
+                <option value="">Kies...</option>
+                {lijst(r.kind).map((x) => <option key={x.id} value={x.id}>{x.name}{x.price != null ? ` (standaard ${eur(x.price)})` : ''}</option>)}
+                {r.kind === 'service' && <option value="nieuw">+ Nieuwe dienst aanmaken</option>}</select>}</td>
+            <td><input type="number" min={1} value={r.qty} onChange={(e) => zet(i, { qty: e.target.value })} style={{ width: 70 }} /></td>
+            <td><input value={r.price} onChange={(e) => zet(i, { price: e.target.value })} placeholder={r.std != null ? String(r.std) : 'prijs'} style={{ width: 100 }} />
+              {r.std != null && r.price !== '' && Number(String(r.price).replace(',', '.')) !== Number(r.std) && <div className="hint" style={{ margin: 0 }}>afwijkend (standaard {eur(r.std)})</div>}</td>
+            <td>{eur((Number(String(r.price).replace(',', '.')) || 0) * (Number(r.qty) || 0))}</td>
+            <td>{regels.length > 1 && <Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} />}</td>
+          </tr>))}</tbody></table>
+      <div className="btns" style={{ alignItems: 'center' }}>
+        <Btn s icon={Plus} onClick={() => setRegels([...regels, { key: `r${Date.now()}`, kind: 'service', itemId: '', qty: 1, price: '' }])}>Regel toevoegen</Btn>
+        <span style={{ marginLeft: 'auto' }}>Totaal <b>{eur(maand)}</b> per maand{Number(String(v.setup).replace(',', '.')) ? ` + ${eur(Number(String(v.setup).replace(',', '.')))} eenmalig` : ''}</span>
+      </div>
+      <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={v.default} onChange={z('default')} /><span>Standaardcontract van de klant (nieuwe tickets, tijd en licenties komen hierop; het vinkje gaat bij het huidige standaardcontract weg)</span></label>
+      <div className="btns" style={{ marginTop: 8 }}>
+        <Btn onClick={() => close(false)}>Annuleren</Btn>
+        <Btn v="p" icon={FileSignature} disabled={!geldig.length || !v.name.trim()} onClick={maak}>Contract aanmaken in Autotask</Btn>
+      </div>
+    </div>);
+}
+
 export function FullService({ o, uitgesloten = [], close, pakket = true, huidig: huidig0 = null }) {
   const [huidig, setHuidig] = useState(huidig0);
   const [std, setStd] = useState(huidig0 ? null : huidig0 === '' ? true : null);   // is er al een standaardcontract, dan bewust kiezen

@@ -136,6 +136,8 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     lijsten = heeft_lijst([t['id'] for t in r])
     from .h_licenties import voor_tickets
     lic = voor_tickets()
+    from .h_wijzigingen import per_ticket
+    mw = per_ticket()
     from .h_voorraad import voor_tickets as _bestel
     from .h_offerteaanvraag import voor_tickets as _offer
     try:
@@ -170,7 +172,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'assignedId': t.get('assignedResourceID'), 'age': (nu - c).days if c else None,
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
                     if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
-                    'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']),
+                    'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']), 'monthChanges': mw.get(t['id'], 0),
                     'orders': bestel.get(t['id']), 'offers': offer.get(t['id']),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID'),
                     'contact': f"{(contacten.get(t.get('contactID')) or {}).get('firstName') or ''} {(contacten.get(t.get('contactID')) or {}).get('lastName') or ''}".strip(),

@@ -24,6 +24,11 @@ log = logging.getLogger('m365beheer')
 WEG = '(verwijderd)'
 
 
+
+def _mw(tid) -> int:
+    from .h_wijzigingen import per_ticket
+    return per_ticket().get(int(tid), 0)
+
 def _t(v):
     try:
         d = datetime.fromisoformat(str(v).replace('Z', '+00:00'))
@@ -115,9 +120,9 @@ def detail(c: Ctx, b: dict) -> dict:
                        'assignedId': t.get('assignedResourceID'), 'assignedRoleId': A.rol_van(t), 'assigned': mensen.get(t.get('assignedResourceID'), ''),
                        'created': _fmt(t.get('createDate')), 'due': _fmt(t.get('dueDateTime')), 'resolution': t.get('resolution') or '',
                        'waiting': wacht.get(str(t.get('status')), ''), 'longRunning': str(tid) in langlopend(), 'checklist': tid in heeft_lijst([tid]),
-                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'orders': _veilig(_bestel).get(tid), 'offers': _veilig(_offer).get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
+                       'url': _link(at, tid), 'license': voor_tickets().get(tid), 'monthChanges': _mw(tid), 'orders': _veilig(_bestel).get(tid), 'offers': _veilig(_offer).get(tid), 'hours': round(sum(x['minutes'] for x in tlijst) / 60, 2),
                        **_probleem(at, t)},
-            'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie,
+            'notes': nlijst, 'times': tlijst, 'session': stand(tid), 'me': {'id': ik['id'], 'name': ik['name']}, 'directie': directie, 'pax8': __import__('m365beheer.rechten', fromlist=['x']).is_pax8_inkoop(c.staat),
             'statuses': [{'value': p['value'], 'label': p['label']} for p in pl.get('status', []) if p.get('isActive', True)],
             'priorities': [{'value': p['value'], 'label': p['label']} for p in pl.get('priority', []) if p.get('isActive', True)],
             'queues': [{'value': p['value'], 'label': p['label']} for p in pl.get('queueID', []) if p.get('isActive', True)],

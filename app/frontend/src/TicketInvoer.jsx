@@ -38,7 +38,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const zet = (k, v) => setX((o) => ({ ...o, [k]: v }));
   const kies = (m) => {
     setModus(m);
-    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id, !!t.monitoring) || d.session?.minutes || (t.monitoring ? 5 : 15), end: o.end || (/licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`) ? 'invoice' : 'complete'), ...o }));
+    if (m === 'tijd' || m === 'afronden') setX((o) => ({ min: o.min || klokMinuten('ticket', t.id, !!t.monitoring) || d.session?.minutes || (t.monitoring ? 5 : 15), end: o.end || ((t.monthChanges || t.license || /licen|telefon|ipone|simkaart|mobiel abonnement/i.test(`${t.title} ${t.description || ''}`)) ? 'invoice' : 'complete'), ...o }));
     if (m === 'tijd' && !opties.statussen) api('sd.statussen', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, statussen: r.statuses }))).catch(() => {});
     if (m === 'todo' && !opties.todo) {
       api('sd.todo.opties', {}, { quiet: true }).then((r) => setOpties((o) => ({ ...o, todo: r }))).catch((e) => setOpties((o) => ({ ...o, todo: { error: e.message } })));

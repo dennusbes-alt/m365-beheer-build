@@ -640,6 +640,8 @@ def _afronden_contract(at, b: dict, o: dict) -> tuple[str, int, str]:
     qty = int(b.get('qty') or o['qty'])
     soort = str(b.get('kind') or 'service')
     regel = ''
+    if o.get('pax8Contract') and not b.get('forceContract'):   # v2.122.5: bij het bestellen in Pax8 al op het contract gezet
+        return o['pax8Contract'] + ' (bij het bestellen in Pax8)', qty, 'none'
     if b.get('items') is not None:   # licentie (dienst) en/of pakket (bundle) en Kaseya, elk met eigen aantal
         soort = 'none'
         if not b.get('contractId') and b['items']:
@@ -737,7 +739,7 @@ def lic_afronden(c: Ctx, b: dict) -> dict:
     with ticket_context(ticketId=o.get('ticketId'), ticketNumber=o.get('ticketNumber') or '', aanvraag=o['id'], forWho=o.get('forWho') or '',
                         kind='telefonie' if is_tel(o) else None, by=ik['name'], source='aanvraag') as reg:
         regel, qty, soort = _afronden_contract(at, b, o)
-    if not reg.get('n'):   # afgerond zonder contractwijziging: toch als wijziging voor Exact (dan zie je hem en vink je hem af)
+    if not reg.get('n') and not o.get('pax8Contract'):   # afgerond zonder contractwijziging: toch als wijziging voor Exact (dan zie je hem en vink je hem af)
         los(at, o.get('companyId'), o.get('company') or '', 'telefonie' if is_tel(o) else 'licentie', f"{o['qty']:+d} {o['product']} (geen contractwijziging in Autotask)",
             o['qty'], o.get('ticketId'), o.get('ticketNumber') or '', source='aanvraag', by=ik['name'])
     with _lock:

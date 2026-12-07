@@ -218,7 +218,11 @@ export function LicentieOpzegKeuze({ t, value, onChange }) {
   const laad = (fresh) => { setD(null); api('lic.klant', { companyId: t.companyId, company: t.company || '', email: t.contact?.email || '', fresh }, { quiet: true }).then(setD).catch((e) => setD({ licenses: [], messages: [e.message] })); };
   useEffect(() => { laad(true); }, [t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text={`Licenties van ${t.company || 'de klant'} ophalen uit Microsoft 365 en Pax8...`} />;
-  const groepen = [...new Set(d.licenses.map((x) => x.product))];
+  // meest gebruikt bovenaan: de licentie die de meeste medewerkers hebben (vaak die van een medewerker die uit dienst gaat)
+  const gebruikVan = (g) => d.licenses.find((x) => x.product === g)?.used ?? -1;
+  const groepen = [...new Set(d.licenses.map((x) => x.product))].sort((a, b) => gebruikVan(b) - gebruikVan(a));
+  const maxGebruik = Math.max(1, ...groepen.map(gebruikVan));
+  const meerdere = groepen.filter((g) => gebruikVan(g) > 0).length > 1;
   if (vrij || !d.licenses.length) return (
     <div>
       {(d.messages || []).map((m) => <Msg key={m} kind="warn">{m}</Msg>)}
@@ -229,14 +233,15 @@ export function LicentieOpzegKeuze({ t, value, onChange }) {
   const kies = (x) => onChange({ row: x, qty: 1 });
   return (
     <div className="lo">
-      <div className="lo-kop"><span>Klik op de licentie die eraf moet. Stand van nu ({d.at}).</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
+      <div className="lo-kop"><span>Klik op de licentie die eraf moet. Meest gebruikt bovenaan: de balk laat zien hoeveel medewerkers hem in Microsoft 365 hebben. Stand van nu ({d.at}).</span><Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
       {groepen.map((g) => {
         const l = d.licenses.filter((x) => x.product === g);
         const een = l[0];
         return (
           <div key={g} className="lo-groep">
-            <div className="lo-naam"><b>{g}</b>
-              {een.used != null ? <span><Chip k="mu">{een.used} in gebruik</Chip><Chip k={een.free > 0 ? 'g' : 'o'}>{een.free > 0 ? `${een.free} vrij` : 'geen vrij'}</Chip></span>
+            <div className="lo-naam"><b>{g}</b>{meerdere && g === groepen[0] && een.used > 0 && <span className="oz-meest">meest gebruikt</span>}
+              {een.used != null ? <span className="lo-gebruik"><span className="oz-gbalk"><i style={{ width: `${Math.round((een.used / maxGebruik) * 100)}%` }} /></span>
+                <Chip k="mu">{een.used} in gebruik</Chip><Chip k={een.free > 0 ? 'g' : 'o'}>{een.free > 0 ? `${een.free} vrij` : 'geen vrij'}</Chip></span>
                 : <span className="hint" style={{ margin: 0 }}>gebruik niet te zien</span>}</div>
             {l.map((x) => (
               <button key={x.key} type="button" className={'lo-rij' + (value.row?.key === x.key ? ' on' : '')} onClick={() => kies(x)}>
