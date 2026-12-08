@@ -114,7 +114,7 @@ function Lijst({ onOpen, onTemplates }) {
   const dagenTot = (p) => (p.end ? (new Date(String(p.end).slice(0, 10)).getTime() - nu) / 864e5 : Infinity);
   const SOORT = {
     mijn: (p) => d.mine.includes(p.id), alle: () => true, laat: (p) => p.late,
-    binnenkort: (p) => !p.late && dagenTot(p) <= 14, bijna: (p) => p.tasks > 0 && pct(p.done, p.tasks) >= 80, start: (p) => !p.done,
+    geen: (p) => !p.leadId, binnenkort: (p) => !p.late && dagenTot(p) <= 14, bijna: (p) => p.tasks > 0 && pct(p.done, p.tasks) >= 80, start: (p) => !p.done,
   };
   const SORTEER = {
     eind: (a, b) => String(a.end || '9').localeCompare(String(b.end || '9')),
@@ -141,6 +141,7 @@ function Lijst({ onOpen, onTemplates }) {
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
         <Kpi icon={UserCheck} n={tel('mijn')} l="Mijn projecten" s="projectleider of taken op mij" k="c" on={toon === 'mijn'} onClick={() => kies('mijn')} />
         <Kpi icon={BriefcaseBusiness} n={d.projects.length} l="Alle actieve" s={`${klanten.length} klant(en)`} k="b" on={toon === 'alle'} onClick={() => kies('alle')} />
+        {tel('geen') > 0 && <Kpi icon={AlertTriangle} n={tel('geen')} l="Zonder projectleider" s="niemand ziet dit als eigen project: wijs iemand toe" k="r" on={toon === 'geen'} onClick={() => kies(toon === 'geen' ? 'alle' : 'geen')} />}
         <Kpi icon={AlertTriangle} n={tel('laat')} l="Over de einddatum" s={tel('laat') ? 'bijsturen of einddatum aanpassen' : 'alles op schema'} k={tel('laat') ? 'r' : 'g'} on={toon === 'laat'} onClick={() => kies(toon === 'laat' ? 'alle' : 'laat')} />
         <Kpi icon={CalendarClock} n={tel('binnenkort')} l="Eindigt binnen 14 dagen" s="afronding plannen" k="o" on={toon === 'binnenkort'} onClick={() => kies(toon === 'binnenkort' ? 'alle' : 'binnenkort')} />
         <Kpi icon={Gauge} n={tel('bijna')} l="Bijna klaar" s="80% of meer van de taken af" k="g" on={toon === 'bijna'} onClick={() => kies(toon === 'bijna' ? 'alle' : 'bijna')} />
@@ -167,7 +168,7 @@ function Lijst({ onOpen, onTemplates }) {
           <div key={p.id} className={'pr-kaart' + (p.late ? ' laat' : '')} onClick={() => onOpen(p.id)}>
             <div className="pr-kop"><input type="checkbox" checked={sel.includes(p.id)} onClick={(e) => e.stopPropagation()}
               onChange={() => setSel((x) => (x.includes(p.id) ? x.filter((i) => i !== p.id) : [...x, p.id]))} title="Selecteren" /><BriefcaseBusiness size={16} /><b>{p.name}</b></div>
-            <div className="hint" style={{ margin: 0 }}>{p.number} · {p.company}</div>
+            <div className="hint" style={{ margin: 0 }}>{p.number} · {p.company}{!p.leadId && <span style={{ marginLeft: 6 }}><Chip k="o">geen projectleider</Chip></span>}</div>
             <div className="pr-balk"><i style={{ width: `${pct(p.done, p.tasks)}%` }} /></div>
             <div className="sdq-meta">
               <span>{p.done}/{p.tasks} taken af ({pct(p.done, p.tasks)}%)</span>
@@ -248,7 +249,7 @@ function Project({ id, terug, template = false }) {
             {d.projectStatuses.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
           <select value={p.leadId || ''} onChange={(e) => e.target.value && projectWijzig({ leadId: +e.target.value })} title="Projectleider" style={{ width: 'auto' }}>
-            <option value="">Projectleider...</option>{d.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            <option value="">Geen projectleider: kies wie het uitvoert...</option>{d.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
           {!template && <Btn s v="p" icon={Mail} onClick={() => ctx.onBericht({ kind: 'voortgang' })} title="E-mail aan de klant vanuit je eigen mailbox, met het voortgangs- of faserapport als PDF">Klant informeren</Btn>}
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>

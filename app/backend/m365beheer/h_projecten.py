@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -60,6 +61,43 @@ def _mensen(at) -> list[dict]:
     return uit
 
 
+def meld_leider(c: Ctx, at, pid: int, lead, naam: str = '') -> None:
+    """v2.123.9: wordt iemand anders projectleider, dan krijgt die een e-mail (op de achtergrond; een fout houdt de wijziging nooit tegen)."""
+    from . import h_autotask as A
+    if not lead:
+        return
+    try:
+        ik = A._ik(at)
+        if int(lead) in (A.eigen_resources(at, ik) | {ik['id']}):
+            return
+    except Exception:  # noqa: BLE001
+        return
+    from . import h_mail as M
+    van = M.afzender(c.staat)
+    door = (A._ik(at) or {}).get('name') or van
+
+    def stuur():
+        try:
+            r = at.req('GET', f'Resources/{int(lead)}').get('item') or {}
+            aan = str(r.get('email') or '').strip()
+            p = at.req('GET', f'Projects/{int(pid)}').get('item') or {}
+            titel = naam or p.get('projectName') or 'Project'
+            bedr = ''
+            if p.get('companyID') is not None:
+                bedr = (at.req('GET', f"Companies/{int(p['companyID'])}").get('item') or {}).get('companyName') or ''
+            if not aan:
+                log.info('Projectleider %s heeft geen e-mailadres in Autotask: geen melding', lead)
+                return
+            inh = M.opmaak(f'Je bent projectleider: {titel}', f'{door} heeft jou projectleider gemaakt van dit project. Je vindt het in Justdata beheer onder Projecten > Mijn projecten.',
+                           [('Project', f"{p.get('projectNumber') or ''} {titel}".strip()), ('Klant', bedr),
+                            ('Start', str(p.get('startDateTime') or '')[:10]), ('Gepland klaar', str(p.get('endDateTime') or '')[:10])],
+                           tekst=str(p.get('description') or '')[:1500])
+            M.verstuur(van, [aan], f'Projectleider: {titel}', inh)
+        except Exception as e:  # noqa: BLE001
+            log.info('Melding aan projectleider lukt niet: %s', str(e)[:160])
+    threading.Thread(target=stuur, daemon=True).start()
+
+
 # ---------------------------------------------------------------- overzicht
 @api('pr.overzicht')
 def pr_overzicht(c: Ctx, b: dict) -> dict:
@@ -105,8 +143,13 @@ def pr_overzicht(c: Ctx, b: dict) -> dict:
                             'opportunityId': p.get('opportunityID')})
         p_lijst.sort(key=lambda p: (p['end'] or '9999', p['name'].lower()))
         _CACHE['ov'] = (time.time(), p_lijst)
-    mijn = [p['id'] for p in p_lijst if ik['id'] in p['members'] or p['leadId'] == ik['id']]
-    return {'projects': p_lijst, 'mine': mijn, 'me': ik['id'], 'at': datetime.now().strftime('%H:%M')}
+    try:
+        eigen = A.eigen_resources(at, ik) | {ik['id']}
+    except Exception:  # noqa: BLE001
+        eigen = {ik['id']}
+    mijn = [p['id'] for p in p_lijst if eigen & set(p['members']) or p['leadId'] in eigen]
+    return {'projects': p_lijst, 'mine': mijn, 'me': ik['id'], 'noLead': [p['id'] for p in p_lijst if not p['leadId']],
+            'at': datetime.now().strftime('%H:%M')}
 
 
 @api('pr.project')
@@ -400,6 +443,8 @@ def pr_status(c: Ctx, b: dict) -> dict:
     at.req('PATCH', 'Projects', body)
     _CACHE.pop('ov', None)
     c.L('Project bijgewerkt.')
+    if b.get('leadId'):
+        meld_leider(c, at, int(b['id']), b['leadId'])
     try:
         from .h_documentatie import plan
         plan(int(b['id']), 'project bijgewerkt')
@@ -479,8 +524,9 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     naam = str(b.get('name') or kans.get('title') or 'Project').strip()[:100]
     body = {'projectName': naam, 'companyID': kans['companyID'], 'projectType': klant, 'status': status, 'startDateTime': _iso(start), 'endDateTime': _iso(eind),
             'opportunityID': kans['id'], 'description': (str(b.get('description') or '') or str(kans.get('description') or ''))[:7900] or None}
-    if b.get('leadId'):
-        body['projectLeadResourceID'] = int(b['leadId'])
+    if not b.get('leadId'):   # v2.123.9: een project zonder projectleider is voor niemand vindbaar
+        raise ApiFout('Kies een projectleider: wie voert dit project uit?')
+    body['projectLeadResourceID'] = int(b['leadId'])
     from .h_contracten import vast_contract, vast_van_kans
     vast = vast_van_kans(at, kans['id'])
     if vast['linked']:   # vaste prijs (bijv. migratie) die al bij de kans is vastgelegd: nooit nog een keer
@@ -508,6 +554,7 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     _CACHE.pop('ov', None)
     from . import h_sales
     h_sales.vergeet()
+    meld_leider(c, at, int(pid), b['leadId'], naam)
     c.L(f"Project '{naam}' aangemaakt van saleskans" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
     try:
         from .h_documentatie import plan
@@ -641,6 +688,7 @@ def pr_nieuw(c: Ctx, b: dict) -> dict:
         fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
         _soort_vastleggen(at, b['templateId'], int(pid))
     _CACHE.pop('ov', None)
+    meld_leider(c, at, int(pid), body['projectLeadResourceID'], naam)
     c.L(f"Project '{naam}' aangemaakt" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
     try:
         from .h_documentatie import plan

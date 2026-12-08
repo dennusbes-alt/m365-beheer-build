@@ -384,8 +384,8 @@ function ProjectVenster({ o, close }) {
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Start</label><input type="date" value={v.start} onChange={z('start')} style={{ width: 170 }} /></div>
           <div><label className="f">Gepland klaar</label><input type="date" value={v.end} onChange={z('end')} style={{ width: 170 }} /></div>
-          <div><label className="f">Projectleider</label><select value={v.leadId} onChange={z('leadId')} style={{ width: 'auto', minWidth: 220 }}>
-            <option value="">Later kiezen</option>{t.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+          <div><label className="f">Projectleider (voert het project uit) *</label><select value={v.leadId} onChange={z('leadId')} style={{ width: 'auto', minWidth: 220 }}>
+            <option value="">Kies de projectleider...</option>{t.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
         </div>
         <label className="f">Projectomschrijving (aanlevering van sales)</label>
         <textarea rows={5} value={v.description} onChange={z('description')} />
@@ -404,7 +404,8 @@ function ProjectVenster({ o, close }) {
         </>}
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!t || !v.name.trim() || !v.start || !v.end || v.end < v.start || (v.vast && !(Number(v.amount) > 0))}
+        {t && !v.leadId && <span className="hint" style={{ marginRight: 'auto' }}>Kies eerst de projectleider: die krijgt een e-mail en ziet het project bij Mijn projecten.</span>}
+        <button className="btn p" disabled={!t || !v.leadId || !v.name.trim() || !v.start || !v.end || v.end < v.start || (v.vast && !(Number(v.amount) > 0))}
           onClick={() => close({ name: v.name.trim(), templateId: v.templateId || null, start: v.start, end: v.end, leadId: v.leadId ? +v.leadId : null, description: v.description,
             contractId: v.contractId || null, fixedAmount: v.vast ? Number(v.amount) : null, fixedHours: v.vast ? Number(v.hours || 0) : null })}>Project maken</button></div>
     </>);
