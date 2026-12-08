@@ -179,7 +179,7 @@ function DefinitiefOfferte({ o, s, close }) {
   return <DefinitiefContract o={o} s={s} close={close} />;
 }
 
-// v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst + leverticket.
+// v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst op dat werkticket (v2.123.12; alleen hardware = leverticket).
 // v2.123.8: hardware van de offerte die al op voorraad ligt, gaat direct op het leverticket (niets bestellen)
 function useHardwareVoorraad(hw) {
   const [stock, setStock] = useState(null);   // {productId: aantal}
@@ -203,7 +203,7 @@ function useHardwareVoorraad(hw) {
           <label key={r.code} className="chk" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, opacity: genoeg ? 1 : 0.75 }}>
             <input type="checkbox" checked={aan} disabled={!genoeg} onChange={(e) => setUitV(e.target.checked ? [...uitV, String(r.code)] : uitV.filter((x) => x !== String(r.code)))} />
             <span>{r.aantal}x {r.naam} · {n === null ? 'niet gekoppeld aan een voorraadproduct: wordt besteld (ligt het er al? Daarna in Voorraad op "Uit voorraad")'
-              : genoeg ? (aan ? `uit de voorraad (${n} op voorraad), direct op het leverticket` : `bestellen (${n} op voorraad)`) : `bestellen (${n} op voorraad, te weinig)`}</span>
+              : genoeg ? (aan ? `uit de voorraad (${n} op voorraad), direct op het ticket` : `bestellen (${n} op voorraad)`) : `bestellen (${n} op voorraad, te weinig)`}</span>
           </label>);
       })}
     </div>);
@@ -231,10 +231,10 @@ function DefinitiefKlus({ o, s, close }) {
         <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--gr)" />Opdracht definitief: {o.company}</h3>
         <div className="list">
           {(c.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>Vaste prijs (eenmalig), geen looptijd en niet het standaardcontract</div></span></div>)}
-          {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket in de L1-queue; uren hierop vallen onder de vaste prijs</div></span></div>}
-          {c.deliveryTicket && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
+          {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket in de L1-queue; uren hierop vallen onder de vaste prijs{c.deliveryTicket && c.deliveryTicket.id === c.workTicket.id ? '. De hardware komt ook op dit ticket.' : ''}</div></span></div>}
+          {c.deliveryTicket && c.deliveryTicket.id !== c.workTicket?.id && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
         </div>
-        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het leverticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
+        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het ticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
         {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) staan op de bestellijst in Voorraad, gekoppeld aan deze offerte.</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
         <div className="foot"><button className="btn p" onClick={() => close(uit)}>Klaar</button></div>
@@ -281,7 +281,7 @@ function DefinitiefContract({ o, s, close }) {
         <div className="list">{(uit.contract.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b>
           <div className="hint" style={{ margin: 0 }}>{x.kind === 'full' ? 'Full Service (Recurring Service), standaardcontract' : x.kind === 'tm' ? 'Time & Materials (uurtje factuurtje)' : 'Losse diensten (Recurring Service)'}</div></span></div>)}</div>
         <div className="hint">Het nieuwe contract staat op Ready to Invoice: Facturatie &gt; Abonnementswijzigingen om in Exact te verwerken.{uit.won ? ' De kans staat op gewonnen.' : ''}</div>
-        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het leverticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
+        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het ticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
         {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) uit de offerte staan op de bestellijst in Voorraad, gekoppeld aan deze offerte en klant. Pakbonnen, verzendmails en binnenkomst komen daar vanzelf bij; koppel ze in Voorraad aan het project of de projecttaak (bijv. de oplevering).</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
         <div className="hint"><b>Volgende stap:</b> contractdocumenten (NDA, verwerkersovereenkomst, SLA) laten tekenen en het project maken.</div>

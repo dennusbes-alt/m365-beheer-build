@@ -146,7 +146,8 @@ def _kans_van_project(at, pid: int) -> tuple:
     try:
         from .h_contractdocs import _json, bij_kans
         rec, _ = bij_kans(_json(f'contractdocs:{int(cid)}'), None, kans)
-        return kans, ((rec.get('data') or {}).get('offerte') or {}).get('leverTicket')
+        of = (rec.get('data') or {}).get('offerte') or {}
+        return kans, of.get('leverTicket') or of.get('werkTicket')
     except Exception as e:  # noqa: BLE001
         log.info('Leverticket bij project %s: %s', pid, e)
         return kans, None

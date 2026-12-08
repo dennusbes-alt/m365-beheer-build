@@ -30,7 +30,7 @@ export function ProjectProducten({ project, taken }) {
         <h3 style={{ margin: 0 }}><span><Boxes size={17} />Producten en bestellingen</span></h3>
         <Btn s v="p" icon={PackagePlus} onClick={() => open()}>Product / bestellen</Btn></div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {d.deliveryTicket?.id && <div className="hint" style={{ margin: '0 0 6px' }}>Hardware uit de offerte loopt via leverticket{' '}
+      {d.deliveryTicket?.id && <div className="hint" style={{ margin: '0 0 6px' }}>Hardware uit de offerte loopt via ticket{' '}
         <button type="button" className="linkknop" onClick={() => openTicket(d.deliveryTicket.id)}>{d.deliveryTicket.ticketNumber || d.deliveryTicket.title}</button>: bij binnenkomst komt het daarop en wordt het gefactureerd.</div>}
       {!d.charges.length && !onderweg.length && <div className="hint" style={{ margin: 0 }}>Nog geen producten op dit project. Zet hardware uit de voorraad op het project of een taak (bijv. de oplevering), of laat het bestellen: bij binnenkomst komt het hier vanzelf op.</div>}
       {onderweg.map((o) => { const f = fase(o); return (

@@ -480,13 +480,15 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     if hw:
         from .h_bestelproces import uit_offerte
         try:
-            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=_leverticket(at, cid, nummer, o), voorraad=b.get('fromStock') or [])
+            # v2.123.12: eenmalige opdracht = alles op het werkticket (vaste prijs), geen apart leverticket dat je weer moet koppelen
+            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=o.get('werkTicket') or _leverticket(at, cid, nummer, o),
+                                  voorraad=b.get('fromStock') or [])
         except Exception as e:  # noqa: BLE001
             fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
     o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': 'klus', 'contracts': contracten,
                      'monthly': 0, 'yearly': 0, 'setup': round(werk_bedrag + sum(bedrag(r) for r in hw), 2), 'errors': fouten[:20],
-                     'workTicket': o.get('werkTicket'), 'deliveryTicket': o.get('leverTicket')}
+                     'workTicket': o.get('werkTicket'), 'deliveryTicket': o.get('leverTicket') or (o.get('werkTicket') if hw else None)}
     data['offerte'] = o
     signed = None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': datetime.now().strftime('%d-%m-%Y'), 'by': ik})
     wat = ', '.join([x['name'] for x in contracten] + ([f"{len(hw)} product(en) op de bestellijst"] if hw else [])) or 'geen regels met een bedrag'
