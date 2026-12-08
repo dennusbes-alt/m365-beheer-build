@@ -431,7 +431,7 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
 
 
 def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) -> dict:
-    """v2.122.11: eenmalige klus (producten, werk, inrichting): GEEN contract met looptijd of verlenging en niet het standaardcontract.
+    """v2.122.11: eenmalige opdracht (producten, werk, inrichting): GEEN contract met looptijd of verlenging en niet het standaardcontract.
     - Werk en eenmalige kosten (arbeid L, S/X): een vaste prijs-contract (Fixed Price, mijlpaal = het offertebedrag) met een werkticket
       'Uitvoering offerte <nr>' in de L1-queue; uren op dat ticket vallen onder de vaste prijs.
     - Hardware (P): op de bestellijst met het leverticket (bij binnenkomst op het ticket tegen de offerteprijs, gefactureerd na levering)."""
@@ -1237,7 +1237,7 @@ def _versie(cid: int, vid: str) -> dict:
 
 @api('sa.offerte.definitief.terug')
 def sa_offerte_definitief_terug(c: Ctx, b: dict) -> dict:
-    """v2.123: 'Definitief' terugdraaien als het verkeerd ging (bijv. contract in plaats van een eenmalige klus). De offerte is daarna weer
+    """v2.123: 'Definitief' terugdraaien als het verkeerd ging (bijv. contract in plaats van een eenmalige opdracht). De offerte is daarna weer
     niet definitief en kan opnieuw definitief gemaakt worden. Met inactive: de contracten die de app toen maakte op Inactief (Autotask kan
     contracten niet verwijderen) en niet meer standaardcontract. Tickets en de bestellijst blijven staan (zelf nakijken).
     b: {companyId, opportunityId?, inactive}"""

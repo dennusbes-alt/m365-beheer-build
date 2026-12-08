@@ -89,7 +89,7 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
   // Losse offerte -> verkooptraject: kans aanmaken; de kans neemt de offerte (met alle versies) vanzelf over
   const vanOfferte = async (x) => {
     const r = await act('sa.opslaan', { title: x.titel ? `${x.titel}` : `Offerte ${x.nummer || x.company}`, companyId: x.companyId, probability: 50, onetime: 0,
-      description: `Verkooptraject bij offerte ${x.nummer || ''} (${x.soort === 'klus' ? 'eenmalige klus' : 'servicecontract'}).`.replace('  ', ' ') }, { msg: 'Kans aanmaken in Autotask...' });
+      description: `Verkooptraject bij offerte ${x.nummer || ''} (${x.soort === 'klus' ? 'eenmalige opdracht' : 'servicecontract'}).`.replace('  ', ' ') }, { msg: 'Kans aanmaken in Autotask...' });
     if (!r?.id) return;
     await act('sa.offerte.koppel', { companyId: x.companyId, opportunityId: r.id }, { msg: 'Offerte aan de kans koppelen...' });
     toast(`Verkooptraject gemaakt voor ${x.company}; de offerte hoort er nu bij.`, 'g');
@@ -150,7 +150,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
   const stapVan = (o) => (o.project || o.work ? 'project' : o.final ? 'final' : o.process?.waitCustomer ? 'klant' : o.process?.action ? 'sales' : 'open');
   const STAP_TEKST = { project: 'Project of ticket loopt', final: 'Definitief, nog geen project', klant: 'Wacht op klant', sales: 'Sales aan zet', open: 'Open kans' };
   const STAP_NR = { open: 1, sales: 2, klant: 2, final: 3, project: 4 };
-  const WERK = [['Klant', 'bestaande klant of nieuwe (prospect)', Building2], ['Wat verkoop je?', 'servicecontract of eenmalige klus', Plus], ['Offerte', 'maken, versturen, akkoord', FileText],
+  const WERK = [['Klant', 'bestaande klant of nieuwe (prospect)', Building2], ['Wat verkoop je?', 'servicecontract of eenmalige opdracht', Plus], ['Offerte', 'maken, versturen, akkoord', FileText],
     ['Na akkoord', 'klant, contract of opdracht, bestellen, licenties', CheckCircle2], ['Uitvoering', 'werkticket of project', FolderPlus]];
   const FILTERS = [['open', 'Open', (d.opportunities || []).filter((o) => !o.final).length, TrendingUp], ['sales', 'Sales aan zet', t.action || 0, Pencil],
     ['klant', 'Wacht op klant', t.waitCustomer || 0, Building2], ['final', 'Nog geen project', t.noProject || 0, FolderPlus], ['project', 'Project of ticket', null, BriefcaseBusiness], ['alle', 'Alle', (d.opportunities || []).length, null]];
@@ -191,7 +191,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
           {los.map((x) => (
             <div key={x.companyId} className="sdq-rij" style={{ alignItems: 'center', gap: 10 }}>
               <Avatar t={x.company} />
-              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige klus, ${eur(x.totals.eenmalig)}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
+              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige opdracht, ${eur(x.totals.eenmalig)}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
               <Btn s v="p" onClick={() => vanOfferte(x)}>Verkooptraject maken</Btn>
             </div>))}
         </div>)}

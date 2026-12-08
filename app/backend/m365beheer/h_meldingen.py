@@ -66,9 +66,8 @@ def _servicecalls(at, ik: dict) -> list[dict]:
 
 
 def _reacties(at, ik: dict, klaar: set) -> list[dict]:
-    from .h_autotask import mijn_filter
-    mijn = at.query('Tickets', mijn_filter(ik) + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar],
-                    ['id', 'ticketNumber', 'title'], 300)
+    from .h_autotask import mijn_tickets
+    mijn = mijn_tickets(at, ik, [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id', 'ticketNumber', 'title'], 300)
     if not mijn:
         return []
     per = {t['id']: t for t in mijn}
@@ -89,9 +88,9 @@ def _reacties(at, ik: dict, klaar: set) -> list[dict]:
 
 def _toegewezen(at, ik: dict, klaar: set) -> list[dict]:
     sinds = _z(datetime.now(timezone.utc) - timedelta(hours=8))
-    from .h_autotask import mijn_filter
-    r = at.query('Tickets', mijn_filter(ik) + [{'op': 'gte', 'field': 'lastActivityDate', 'value': sinds}]
-                 + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id', 'ticketNumber', 'title', 'createDate', 'lastActivityDate', 'creatorResourceID'], 50)
+    from .h_autotask import mijn_tickets
+    r = mijn_tickets(at, ik, [{'op': 'gte', 'field': 'lastActivityDate', 'value': sinds}]
+                     + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id', 'ticketNumber', 'title', 'createDate', 'lastActivityDate', 'creatorResourceID'], 50, False)
     # Alleen tickets die je niet zelf hebt aangemaakt (anders is het geen nieuws)
     return [{'id': f"tk-{t['id']}", 'kind': 'ticket', 'title': f"Ticket {t.get('ticketNumber', '')} staat op jouw naam", 'text': t.get('title') or '',
              'at': '', 'ticketId': t['id'], 'go': 'mijn'} for t in r if t.get('creatorResourceID') != ik['id']]

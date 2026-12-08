@@ -399,6 +399,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
             {t.kind === 'problem' && <Chip k="pu" title="Problem: oorzaak achter meerdere incidenten"><Puzzle size={11} /> problem</Chip>}
             {t.problemId && <button type="button" className="chip pu" style={{ cursor: 'pointer', border: 0 }} onClick={() => openTicket(t.problemId)} title="Hoort bij een problem: openen"><Puzzle size={11} /> bij problem</button>}
             {t.longRunning && <Chip k="mu" title="Langlopend: buiten de SLA, telt niet mee in de cijfers"><Hourglass size={11} /> langlopend</Chip>}
+            {t.meewerken && <Chip k="mu" title="Je staat als tweede behandelaar op dit ticket">meewerken</Chip>}
             <LopendChips t={t} />
             {tr &&(tr.eersteLijn ? <Chip k="g" title={tr.reden}>eerste lijn kan dit · ±{tr.minuten} min</Chip> : <Chip k="mu" title={tr.reden}>tweede lijn</Chip>)}
           </div>
@@ -831,6 +832,7 @@ function MijnTickets({ itglue, ai }) {
                           <LopendChips t={t} mini />
                           {t.waiting && <span className="mt-mini">wacht: {t.waiting}</span>}
                           {t.longRunning && <span className="mt-mini">langlopend</span>}
+                          {t.meewerken && <span className="mt-mini">meewerken</span>}
                         </span>
                       </span>
                       <span className="kl"><b>{t.company}</b>{t.contact && <small>{t.contact}</small>}</span>

@@ -35,9 +35,8 @@ def _z(d: datetime) -> str:
 
 
 def _tickets(at, ik):
-    from .h_servicedesk import _tickets as T
-    from .h_autotask import mijn_filter
-    lijst = T(at, mijn_filter(ik))
+    from .h_servicedesk import _mijn
+    lijst = _mijn(at, ik)
     return [{k: t.get(k) for k in ('id', 'number', 'title', 'company', 'companyId', 'status', 'priority', 'overdue', 'waiting', 'due', 'created', 'age',
                                     'isNew', 'longRunning', 'license', 'orders', 'offers','kind', 'type', 'url', 'dueAt', 'lastActivity', 'createdAt', 'hours', 'contact')} for t in lijst]
 
@@ -101,9 +100,13 @@ def _servicecalls(at, ik):
 def _taken(at, ik):
     from .h_projecten import KLAAR
     from .h_management import _in
-    from .h_autotask import mijn_filter
-    r = at.query('Tasks', mijn_filter(ik) + [{'op': 'noteq', 'field': 'status', 'value': KLAAR}],
-                 ['id', 'title', 'projectID', 'status', 'endDateTime', 'startDateTime', 'estimatedHours', 'remainingHours'], 300)
+    from .h_autotask import mijn_varianten
+    per = {}
+    for f in mijn_varianten(at, ik):   # v2.123.3: eigen resource met elke rol, gedeelde resource met mijn rol
+        for x in at.query('Tasks', f + [{'op': 'noteq', 'field': 'status', 'value': KLAAR}],
+                          ['id', 'title', 'projectID', 'status', 'endDateTime', 'startDateTime', 'estimatedHours', 'remainingHours'], 300):
+            per.setdefault(x.get('id'), x)
+    r = list(per.values())
     pr = {x['id']: x for x in _in(at, 'Projects', {x.get('projectID') for x in r} - {None}, ['id', 'projectName', 'projectNumber', 'companyID', 'status'])}
     bd = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {p.get('companyID') for p in pr.values()} - {None}, ['id', 'companyName'])}
     st = {str(p['value']): p['label'] for p in at.picklists('Tasks').get('status', [])}

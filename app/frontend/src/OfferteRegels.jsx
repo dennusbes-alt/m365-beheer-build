@@ -41,7 +41,7 @@ export const offerteTotalen = (regels) => {
 };
 const leeg = (w) => w === undefined || w === null || String(w).trim() === '';
 
-// v2.122.11: eenmalige klus (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)? Keuze o.soort;
+// v2.122.11: eenmalige opdracht (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)? Keuze o.soort;
 // zonder keuze: klus als alle regels hardware (P), arbeid (L) of eenmalig zijn. Een klus heeft geen looptijd of verlenging: alles eenmalig.
 // Zelfde regel als h_contractdocs_tekst.is_klus.
 export function isKlus(o) {
@@ -141,7 +141,7 @@ export function OfferteRegels({ v, setV }) {
                   <td><input type="number" min="0" step={g === 'Arbeid' ? 0.25 : 1} value={r.aantal ?? ''} onChange={(e) => zetRegel(i, 'aantal', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} />
                     {g === 'Arbeid' && <div className="hint" style={{ margin: 0 }}>uur</div>}</td>
                   <td><input type="number" step="0.01" value={r.prijs ?? ''} onChange={(e) => zetRegel(i, 'prijs', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} /></td>
-                  <td><select value={klus ? 'eenmalig' : r.periode || 'maand'} disabled={klus} title={klus ? 'Eenmalige klus: alles is eenmalig' : undefined} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
+                  <td><select value={klus ? 'eenmalig' : r.periode || 'maand'} disabled={klus} title={klus ? 'Eenmalige opdracht: alles is eenmalig' : undefined} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
                     <option value="maand">per maand</option><option value="jaar">per jaar</option><option value="eenmalig">eenmalig</option></select></td>
                   <td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{PER[r.periode || 'maand']}</td>
                   <td><button type="button" className="ib" title="Regel weghalen" onClick={() => zetRegels(regels.filter((_, j) => j !== i))}><Trash2 size={14} /></button></td>

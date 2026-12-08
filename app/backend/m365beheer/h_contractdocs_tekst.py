@@ -788,14 +788,14 @@ KLUS_VOORWAARDEN = ('Dit is een eenmalige opdracht: er is geen contract met een 
 
 
 def is_klus(o: dict) -> bool:
-    """v2.122.11: eenmalige klus (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)?
+    """v2.122.11: eenmalige opdracht (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)?
     Keuze in de offerte (`soort` 'klus' / 'contract'); zonder keuze: klus als alle regels hardware, arbeid of eenmalig zijn.
     Een klus heeft geen looptijd, verlenging of ingangsdatum: alles is eenmalig."""
     soort = str((o or {}).get('soort') or '')
     regels = [r for r in (o or {}).get('regels') or [] if str(r.get('naam') or '').strip()]
     if soort == 'klus':
         return True
-    if soort == 'contract':   # v2.123: een 'contract' zonder één doorlopende regel is een eenmalige klus (nooit looptijd of verlenging)
+    if soort == 'contract':   # v2.123: een 'contract' zonder één doorlopende regel is een eenmalige opdracht (nooit looptijd of verlenging)
         return bool(regels) and all(r.get('periode') == 'eenmalig' for r in regels)
     return bool(regels) and all(str(r.get('code') or '')[:1].upper() in KLUS_CODES or r.get('periode') == 'eenmalig' for r in regels)
 

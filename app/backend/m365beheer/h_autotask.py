@@ -334,7 +334,7 @@ def _ik(at: Autotask) -> dict:
     # inloggen, Mijn dag en Servicedesk wachtten daarop). Bekend van de vorige keer (max. 7 dagen) = direct, en op de achtergrond controleren.
     from . import lokaal
     bekend = (lokaal.lees(_IK_BESTAND, {}) or {}).get(mail)
-    if isinstance(bekend, dict) and bekend.get('id') and bekend.get('v') == 2 and time.time() - float(bekend.get('t') or 0) < 7 * 86400:
+    if isinstance(bekend, dict) and bekend.get('id') and bekend.get('v') == 3 and time.time() - float(bekend.get('t') or 0) < 7 * 86400:
         with _ik_lock:
             if not (_AT.get('me', {}).get('mail') == mail and _AT['me'].get('id')):
                 _AT['me'] = {**bekend, 'mail': mail, 't': time.time()}
@@ -395,6 +395,10 @@ def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
         except ApiFout:
             pass
     gedeeld = bool(gedeeld and vast_rol and (op_naam or anderen))
+    if gedeeld and str(res.get('email') or '').strip().lower() == mail:
+        # v2.123.3: een resource met jouw eigen e-mailadres is nooit gedeeld: al zijn tickets zijn van jou, met elke rol
+        # (bijv. Level II Engineer in de Level I-queue). Dit ging mis bij een collega met meerdere rollen.
+        gedeeld = False
     resnaam = f"{res.get('firstName', '')} {res.get('lastName', '')}".strip()
     _AT['me'] = {'mail': mail, 'id': res['id'], 'name': (naam.split('|')[0].strip() or resnaam) if gedeeld else resnaam, 'role': rol,
                  'shared': gedeeld, 'key': f"{res['id']}:{rol}" if gedeeld else str(res['id']), 't': time.time()}
@@ -402,7 +406,7 @@ def _ik_ophalen(at: Autotask, a, mail: str) -> dict:
         log.info('Autotask: %s werkt als gedeelde servicedeskmedewerker met eigen rol %s', mail, rol)
     from . import lokaal   # alleen id's, naam en rol (geen sleutels of klantgegevens)
     alle = lokaal.lees(_IK_BESTAND, {}) or {}
-    alle[mail] = {**{k: _AT['me'][k] for k in ('id', 'name', 'role', 'shared', 'key', 't')}, 'v': 2}   # v2: 'shared' alleen bij echt gedeelde resource
+    alle[mail] = {**{k: _AT['me'][k] for k in ('id', 'name', 'role', 'shared', 'key', 't')}, 'v': 3}   # v2: 'shared' alleen bij echt gedeelde resource
     lokaal.schrijf(_IK_BESTAND, alle)
     return _AT['me']
 
@@ -452,6 +456,71 @@ def mijn_filter(ik: dict, rol_veld: str = 'assignedResourceRoleID', res_veld: st
     if ik.get('shared') and ik.get('role'):
         f.append({'op': 'eq', 'field': rol_veld, 'value': ik['role']})
     return f
+
+
+_EIGEN: dict = {}
+
+
+def eigen_resources(at, ik: dict) -> set:
+    """Resource-id's die helemaal van deze medewerker zijn (alle rollen): de eigen resource op e-mailadres en de gekoppelde resource
+    als die niet gedeeld is. Een echt gedeelde servicedesk-resource telt alleen met de eigen rol (zie mijn_varianten). 10 min onthouden."""
+    mail = str(ik.get('mail') or '').lower()
+    s = (mail, ik.get('key'))
+    item = _EIGEN.get(s)
+    if item and time.time() - item[0] < 600:
+        return set(item[1])
+    ids = set() if ik.get('shared') else {int(ik['id'])}
+    if mail:
+        try:
+            for r in at.query('Resources', [{'op': 'eq', 'field': 'email', 'value': mail}, {'op': 'eq', 'field': 'isActive', 'value': True}], ['id'], 5):
+                if r.get('id') is not None:   # eigen e-mailadres = altijd jouw resource, alle rollen
+                    ids.add(int(r['id']))
+        except ApiFout as e:
+            log.info('Eigen Autotask-resource op e-mail: %s', str(e)[:160])
+    _EIGEN[s] = (time.time(), sorted(ids))
+    return ids
+
+
+def mijn_varianten(at, ik: dict) -> list[list[dict]]:
+    """v2.123.3: alle filters waarmee een ticket 'van mij' is. Een ticket op jouw eigen resource is altijd van jou, met welke rol ook
+    (bijv. Level II Engineer in de Level I-queue); bij een gedeelde servicedesk-resource daarnaast resource + jouw rol."""
+    uit = []
+    eigen = sorted(eigen_resources(at, ik))
+    if eigen:
+        uit.append([{'op': 'in', 'field': 'assignedResourceID', 'value': eigen}] if len(eigen) > 1 else
+                   [{'op': 'eq', 'field': 'assignedResourceID', 'value': eigen[0]}])
+    if ik.get('shared'):
+        uit.append(mijn_filter(ik))
+    return uit or [mijn_filter(ik)]
+
+
+def mijn_tickets(at, ik: dict, extra: list | None = None, velden: list | None = None, max_: int = 500, meewerken: bool = True) -> list[dict]:
+    """Tickets op mijn naam (alle varianten samengevoegd) plus, met meewerken, tickets waar ik tweede behandelaar ben
+    (TicketSecondaryResources). extra = aanvullende filters (status, datum). Tickets waar ik meewerk krijgen '_meewerken'."""
+    extra = list(extra or [])
+    if velden and 'id' not in velden:
+        velden = ['id'] + list(velden)
+    per: dict = {}
+    for f in mijn_varianten(at, ik):
+        for t in at.query('Tickets', f + extra, velden, max_, max_):
+            per.setdefault(t.get('id'), t)
+    if meewerken:
+        try:
+            eigen = sorted(eigen_resources(at, ik))
+            sec = []
+            if eigen:
+                sec += at.query('TicketSecondaryResources', [{'op': 'in', 'field': 'resourceID', 'value': eigen}], ['ticketID'], 1000, 1000)
+            if ik.get('shared') and ik.get('role'):
+                sec += at.query('TicketSecondaryResources', [{'op': 'eq', 'field': 'resourceID', 'value': ik['id']},
+                                                             {'op': 'eq', 'field': 'roleID', 'value': ik['role']}], ['ticketID'], 1000, 1000)
+            los = sorted({int(x['ticketID']) for x in sec if x.get('ticketID') is not None} - {i for i in per if i is not None})
+            for i in range(0, len(los), 400):
+                for t in at.query('Tickets', [{'op': 'in', 'field': 'id', 'value': los[i:i + 400]}] + extra, velden, 500, 500):
+                    if t.get('id') not in per:
+                        per[t.get('id')] = {**t, '_meewerken': True}
+        except ApiFout as e:
+            log.info('Tickets waar ik meewerk: %s', str(e)[:160])
+    return list(per.values())
 
 
 def tijd_filter(ik: dict) -> list[dict]:

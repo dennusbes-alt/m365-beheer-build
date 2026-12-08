@@ -346,6 +346,24 @@ def sd_ticket(c: Ctx, b: dict) -> dict:
     return {'ticket': {**t, 'url': _link(at, t['id'])}, 'booked': geboekt}
 
 
+def _mijn(at, ik: dict) -> list[dict]:
+    """v2.123.3: alle open tickets die van mij zijn (eigen resource met elke rol, gedeelde resource met mijn rol, en waar ik meewerk)."""
+    from . import h_autotask as A
+    inst = A._instellingen()
+    klaar = A._klaar(at, 'Tickets') | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
+    klaar |= {p['value'] for p in at.picklists('Tickets').get('status', []) if re.search(r'invoic|factur|billing|bill\b', str(p.get('label') or ''), re.I)}
+    ids = A.mijn_tickets(at, ik, [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], ['id'])
+    mee = {t['id'] for t in ids if t.get('_meewerken')}
+    alle = sorted(t['id'] for t in ids if t.get('id') is not None)
+    uit = []
+    for i in range(0, len(alle), 400):
+        uit += _tickets(at, [{'op': 'in', 'field': 'id', 'value': alle[i:i + 400]}])
+    for t in uit:
+        if t.get('id') in mee:
+            t['meewerken'] = True
+    return uit
+
+
 @api('sd.mijn')
 def sd_mijn(c: Ctx, b: dict) -> dict:
     """Open tickets op jouw naam, met oplossingen uit IT Glue."""
@@ -358,7 +376,7 @@ def sd_mijn(c: Ctx, b: dict) -> dict:
     if item and not b.get('fresh') and time.time() - item[0] < VERS:
         return item[1]
     begin = time.time()
-    lijst = _met_kennis(_tickets(at, A.mijn_filter(ik)))
+    lijst = _met_kennis(_mijn(at, ik))
     uit = {'tickets': lijst, 'me': ik['name'], 'at': datetime.now().strftime('%H:%M')}
     _CACHE[s] = (time.time(), uit)
     log.info('Servicedesk mijn tickets: %d in %.1f s', len(lijst), time.time() - begin)

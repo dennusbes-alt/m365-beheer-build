@@ -29,8 +29,9 @@ function KlantZoeken({ waarde, onKies }) {
 }
 
 // ================================================================ vaste prijs-ticket (bijv. Nieuwe computer = product + 2 uur installatie)
-export async function vastePrijsTicket() {
-  const r = await openModal((close) => <VastePrijs close={close} />, { wide: true });
+export async function vastePrijsTicket(vooraf) {
+  // vooraf = {id, name, contactId?}: klant al gekozen (bijv. in het verkooptraject), nooit opnieuw vragen
+  const r = await openModal((close) => <VastePrijs close={close} vooraf={vooraf} />, { wide: true });
   if (!r) return null;
   const x = await act('sa.vasteprijs', r, { msg: 'Contract, ticket en producten aanmaken in Autotask...' });
   if (x) {
@@ -41,14 +42,14 @@ export async function vastePrijsTicket() {
   return x;
 }
 
-function VastePrijs({ close }) {
-  const [klant, setKlant] = useState(null);
+function VastePrijs({ close, vooraf }) {
+  const [klant, setKlant] = useState(vooraf?.id != null ? { id: vooraf.id, name: vooraf.name } : null);
   const [contacten, setContacten] = useState([]);
   const [opt, setOpt] = useState(null);
   const [prods, setProds] = useState(null);
   const [orders, setOrders] = useState([]);
   const [nieuw, setNieuw] = useState(null);   // formulier nieuw product
-  const [v, setV] = useState({ contactId: '', title: '', description: '', hours: 2, amount: '', assign: 'queue' });
+  const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: '', description: '', hours: 2, amount: '', assign: 'queue' });
   const [regels, setRegels] = useState([]);   // [{p?, nieuw?, order?, qty, status: voorraad|bestellen|besteld}]
   const [q, setQ] = useState('');
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });

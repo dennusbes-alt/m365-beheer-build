@@ -114,7 +114,7 @@ export function OfferteKaart({ o, s, herlaad }) {
                 {off.contract.deliveryTicket && <> · leverticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.deliveryTicket.id); }}>{off.contract.deliveryTicket.ticketNumber || off.contract.deliveryTicket.title}</a></>}</div>
               : <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>}
             {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}
-            <div className="hint" style={{ margin: '4px 0 0' }}>Ging dit verkeerd (bijv. contract terwijl het een losse klus is)? <button type="button" className="linkknop" onClick={async () => { if (await definitiefTerug({ o, off })) herlaad(); }}>Definitief terugdraaien</button></div>
+            <div className="hint" style={{ margin: '4px 0 0' }}>Ging dit verkeerd (bijv. contract terwijl het een eenmalige opdracht is)? <button type="button" className="linkknop" onClick={async () => { if (await definitiefTerug({ o, off })) herlaad(); }}>Definitief terugdraaien</button></div>
             {(off.regels || []).some((r) => String(r.key || '').startsWith('lic.') || String(r.code || '').toUpperCase().startsWith('M')) && <div className="btns" style={{ marginTop: 6 }}>
               <Btn s v="p" icon={Receipt} onClick={async () => { const { offerteBestellen } = await import('./Pax8Inkoop.jsx'); offerteBestellen({ companyId: o.companyId, opportunityId: o.id, company: o.company }); }}
                 title="De offerte is goedgekeurd: bestel de licenties uit de offerte in Pax8 voor deze klant">Licenties bestellen in Pax8</Btn></div>}</div>}
@@ -179,7 +179,7 @@ function DefinitiefOfferte({ o, s, close }) {
   return <DefinitiefContract o={o} s={s} close={close} />;
 }
 
-// v2.122.11: eenmalige klus: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst + leverticket.
+// v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst + leverticket.
 function DefinitiefKlus({ o, s, close }) {
   const off = s?.data?.offerte || {};
   const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
@@ -211,7 +211,7 @@ function DefinitiefKlus({ o, s, close }) {
   return (
     <>
       <h3>Opdracht definitief maken: {o.company}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige klus</b> ({off.nummer || 'offerte'}): er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige opdracht</b> ({off.nummer || 'offerte'}): er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.</div>
       <div className="list" style={{ margin: '8px 0' }}>
         <div className="li"><Receipt size={15} /><span className="m"><b>Werk en eenmalige kosten: {eur(werk.reduce((a, r) => a + bedrag(r), 0))}</b>
           <div className="hint" style={{ margin: 0 }}>{werk.length ? `Vaste prijs-opdracht in Autotask met een werkticket (${werk.map((r) => r.naam).join(', ')})` : 'Geen werk in de offerte'}</div></span></div>
@@ -409,7 +409,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
   }
 
   // v2.122.12: de offerte in vaste stappen (feedback: één groot formulier was onduidelijk; soort, ingangsdatum en verlenging gingen mis).
-  // 1 Soort (verplicht: eenmalige klus of doorlopend contract) · 2 Klant · 3 Regels · 4 Afspraken (datums/looptijd per soort) · 5 Controleren
+  // 1 Soort (verplicht: eenmalige opdracht of doorlopend contract) · 2 Klant · 3 Regels · 4 Afspraken (datums/looptijd per soort) · 5 Controleren
   const STAPPEN = [{ k: 'soort', l: 'Soort offerte' }, { k: 'klant', l: 'Klant' }, { k: 'regels', l: 'Producten en diensten' }, { k: 'afspraken', l: klus ? 'Uitvoering' : 'Looptijd en ingang' }, { k: 'controle', l: 'Controleren en maken' }];
   const nu = Math.max(0, STAPPEN.findIndex((x) => x.k === deel));
   const eur2 = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -422,12 +422,12 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
     afspraken: klus || (!leeg(v.ingangsdatum) && Number(o.looptijdMaanden) > 0 && typeof o.verlengen === 'boolean'),
     controle: false,
   };
-  if (!o.soort) mist.unshift('soort offerte (eenmalige klus of doorlopend contract)');
+  if (!o.soort) mist.unshift('soort offerte (eenmalige opdracht of doorlopend contract)');
   if (!klus && o.soort && !stapKlaar.afspraken) mist.push('ingangsdatum, looptijd en verlenging (stap 4)');
   const signalen = [];
-  if (klus && doorlopend.length) signalen.push(`Er staan doorlopende regels in een eenmalige klus (${doorlopend.map((r) => r.naam).join(', ')}). Is dit toch een contract? Kies dan bij stap 1 'Doorlopend contract', of haal deze regels weg.`);
+  if (klus && doorlopend.length) signalen.push(`Er staan doorlopende regels in een eenmalige opdracht (${doorlopend.map((r) => r.naam).join(', ')}). Is dit toch een contract? Kies dan bij stap 1 'Doorlopend contract', of haal deze regels weg.`);
   const geenDoorlopend = o.soort === 'contract' && klus;
-  if (geenDoorlopend) signalen.push('Je koos een doorlopend contract, maar er staat geen enkele regel per maand of per jaar in (alleen eenmalige regels zoals arbeid en producten). Daarom wordt dit een eenmalige klus: geen looptijd, ingangsdatum of verlenging. Is het toch een contract? Voeg dan het pakket, een licentie of een abonnement toe.');
+  if (geenDoorlopend) signalen.push('Je koos een doorlopend contract, maar er staat geen enkele regel per maand of per jaar in (alleen eenmalige regels zoals arbeid en producten). Daarom wordt dit een eenmalige opdracht: geen looptijd, ingangsdatum of verlenging. Is het toch een contract? Voeg dan het pakket, een licentie of een abonnement toe.');
   const allesNu = [...mist, ...jMist];
   const Rij = ({ l, w, sterk }) => <tr><td style={{ color: 'var(--grijs, #6b7785)', width: 200, padding: '3px 8px 3px 0' }}>{l}</td><td style={{ padding: '3px 0', fontWeight: sterk ? 700 : 400 }}>{w}</td></tr>;
   return (
@@ -446,15 +446,15 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
 
       {deel === 'soort' && <div className="card" style={{ padding: '10px 12px' }}>
         <b style={{ color: 'var(--navy)' }}>Wat voor offerte is dit?</b>
-        <div className="hint" style={{ marginTop: 2 }}>Dit bepaalt wat er in de offerte staat. Kies bewust: een losse klus heeft nooit een looptijd of verlenging.</div>
+        <div className="hint" style={{ marginTop: 2 }}>Dit bepaalt wat er in de offerte staat. Kies bewust: een eenmalige opdracht heeft nooit een looptijd of verlenging.</div>
         <div className="sm-pakketten" style={{ margin: '8px 0 4px' }}>
           <button type="button" className={`sm-pakket${o.soort === 'klus' ? ' on' : ''}`} onClick={() => zetSoort('klus')}>
-            <b>Eenmalige klus</b><span>Producten, hardware, werk of inrichting (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren: geen looptijd, ingangsdatum of verlenging. Alles is eenmalig.</span></button>
+            <b>Eenmalige opdracht</b><span>Producten, hardware, werk of inrichting (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren: geen looptijd, ingangsdatum of verlenging. Alles is eenmalig.</span></button>
           <button type="button" className={`sm-pakket${o.soort === 'contract' ? ' on' : ''}`} onClick={() => zetSoort('contract')}>
             <b>Doorlopend contract</b><span>Beheerpakket, Microsoft-licenties en abonnementen: maandelijks gefactureerd, met een ingangsdatum, looptijd en (eventueel) verlenging.</span></button>
         </div>
-        {o.soort === 'contract' && klus && <Msg kind="warn">Er staan alleen eenmalige regels in (bijv. arbeid en producten). Zonder pakket, licentie of abonnement per maand is dit een <b>eenmalige klus</b>: de offerte krijgt geen looptijd of verlenging.</Msg>}
-        {!o.soort && regels.some((r) => !leeg(r.naam)) && <Msg kind="info">Op basis van de regels lijkt dit een <b>{isKlus({ ...o, soort: undefined }) ? 'eenmalige klus' : 'doorlopend contract'}</b>. Kies hierboven om te bevestigen.</Msg>}
+        {o.soort === 'contract' && klus && <Msg kind="warn">Er staan alleen eenmalige regels in (bijv. arbeid en producten). Zonder pakket, licentie of abonnement per maand is dit een <b>eenmalige opdracht</b>: de offerte krijgt geen looptijd of verlenging.</Msg>}
+        {!o.soort && regels.some((r) => !leeg(r.naam)) && <Msg kind="info">Op basis van de regels lijkt dit een <b>{isKlus({ ...o, soort: undefined }) ? 'eenmalige opdracht' : 'doorlopend contract'}</b>. Kies hierboven om te bevestigen.</Msg>}
       </div>}
 
       {deel === 'klant' && <div className="card" style={{ padding: '8px 12px' }}>
@@ -487,7 +487,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
       {deel === 'afspraken' && <div className="card" style={{ padding: '8px 12px' }}>
         {klus ? <>
           <b style={{ color: 'var(--navy)' }}>Wanneer wordt het uitgevoerd?</b>
-          <div className="hint" style={{ marginTop: 2 }}>Eenmalige klus: er komt <b>geen</b> looptijd, ingangsdatum of verlenging in de offerte. Hardware wordt na akkoord besteld; het werk komt als vaste prijs op een werkticket.</div>
+          <div className="hint" style={{ marginTop: 2 }}>Eenmalige opdracht: er komt <b>geen</b> looptijd, ingangsdatum of verlenging in de offerte. Hardware wordt na akkoord besteld; het werk komt als vaste prijs op een werkticket.</div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{fld('Gewenste uitvoering (optioneel)', o.uitvoerdatum, zo('uitvoerdatum'), { type: 'date', w: 190 })}</div>
         </> : <>
           <b style={{ color: 'var(--navy)' }}>Wanneer gaat het contract in en hoe lang loopt het?</b>
@@ -517,7 +517,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
         <div className="card" style={{ padding: '8px 12px' }}>
           <b style={{ color: 'var(--navy)' }}>Zo komt het in de offerte</b>
           <table style={{ marginTop: 4, fontSize: 13 }}><tbody>
-            <Rij l="Soort" w={!o.soort ? 'nog niet gekozen' : klus ? `Eenmalige klus (geen looptijd of verlenging)${o.soort === 'contract' ? ': er staan geen doorlopende regels in' : ''}` : 'Doorlopend contract'} sterk />
+            <Rij l="Soort" w={!o.soort ? 'nog niet gekozen' : klus ? `Eenmalige opdracht (geen looptijd of verlenging)${o.soort === 'contract' ? ': er staan geen doorlopende regels in' : ''}` : 'Doorlopend contract'} sterk />
             <Rij l="Aan" w={`${v.naam || '—'}${v.ondertekenaar ? `, t.a.v. ${v.ondertekenaar}` : ''}`} />
             <Rij l="Titel / nummer" w={`${o.titel || '—'} · ${o.nummer || '—'}`} />
             {klus ? <Rij l="Gewenste uitvoering" w={o.uitvoerdatum ? datumNl(o.uitvoerdatum) : 'niet ingevuld (staat niet in de offerte)'} />

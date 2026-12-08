@@ -1,6 +1,6 @@
 // v2.123: Sales als één logisch proces. Elke keuze bepaalt de volgende stappen:
 //   1 Klant: bestaande klant of nieuwe klant (prospect in Autotask)
-//   2 Wat verkoop je: doorlopend servicecontract of eenmalige klus (losse artikelen, hardware, werk)
+//   2 Wat verkoop je: doorlopend servicecontract of eenmalige opdracht (losse artikelen, hardware, werk)
 //   3 Kans (titel, verwachte datum, aanlevering)  ->  4 Offerte (soort staat al vast)  ->  5 Naar de klant  ->  6 Akkoord
 //   7 Na akkoord, alleen wat bij de keuzes hoort: prospect wordt klant (Customer, Datto RMM-site, Pax8-bedrijf), contract of opdracht in Autotask
 //     (met bestellijst voor hardware), NDA/VWO/SLA (contract), licenties bestellen in Pax8 (als er licenties in staan), project (optioneel).
@@ -20,7 +20,7 @@ import { openTicket } from './store.jsx';
 const heeftKlant = (id) => id !== null && id !== undefined && id !== '';
 const SOORT = {
   contract: { l: 'Doorlopend servicecontract', k: 'Beheerpakket (Full Service) of uurtje-factuurtje, Microsoft-licenties en abonnementen per maand. Met ingangsdatum, looptijd en verlenging. Eenmalige setup of hardware mag erbij.' },
-  klus: { l: 'Eenmalige klus of losse artikelen', k: 'Hardware, producten of werk (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren tegen een vaste prijs: geen looptijd, ingangsdatum of verlenging.' },
+  klus: { l: 'Eenmalige opdracht of losse artikelen', k: 'Hardware, producten of werk (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren tegen een vaste prijs: geen looptijd, ingangsdatum of verlenging.' },
 };
 
 // ---------------------------------------------------------------- welke stappen horen bij dit traject
@@ -39,9 +39,9 @@ export function trajectStappen({ o, s, soort: soortIn, nieuw: nieuwIn }) {
   const akkoord = st.k === 'akkoord' || !!def || !!o?.final;
   const stappen = [
     { k: 'kans', l: 'Kans in Autotask', klaar: true, t: 'Klant, titel, verwachte datum en de aanlevering voor de uitvoering.' },
-    { k: 'offerte', l: soort ? `Offerte (${soort === 'klus' ? 'eenmalige klus' : 'servicecontract'})` : 'Offerte: kies wat je verkoopt', klaar: gemaakt,
+    { k: 'offerte', l: soort ? `Offerte (${soort === 'klus' ? 'eenmalige opdracht' : 'servicecontract'})` : 'Offerte: kies wat je verkoopt', klaar: gemaakt,
       t: soort === 'klus' ? 'Wat je levert en doet, alles eenmalig. Geen looptijd of verlenging.' : soort === 'contract' ? 'Pakket, licenties en abonnementen per maand, met ingangsdatum, looptijd en verlenging.'
-        : 'Kies in de offerte eerst: doorlopend servicecontract of eenmalige klus. Dat bepaalt de rest van het traject.' },
+        : 'Kies in de offerte eerst: doorlopend servicecontract of eenmalige opdracht. Dat bepaalt de rest van het traject.' },
     { k: 'versturen', l: 'Naar de klant', klaar: ['verstuurd', 'akkoord'].includes(st.k) || akkoord, na: true, t: 'Via Signify laten tekenen of per e-mail versturen.' },
     { k: 'akkoord', l: 'Akkoord van de klant', klaar: akkoord, na: true, t: 'Getekend via Signify werkt zichzelf bij; akkoord per mail of telefoon leg je zelf vast.' },
   ];
@@ -237,7 +237,7 @@ function NieuwTraject({ close }) {
       setV((w) => (w.title.trim() ? w : { ...w, title: off.titel ? `${off.titel} ${klant.name}`.trim() : w.title }));
     }).catch(() => {});
   }, [klant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kies = (s) => { setSoort(s); if (!v.title.trim() || /^(Servicecontract|Eenmalige klus) /.test(v.title)) setV({ ...v, title: `${s === 'klus' ? 'Eenmalige klus' : 'Servicecontract'} ${klant?.name || ''}`.trim() }); };
+  const kies = (s) => { setSoort(s); if (!v.title.trim() || /^(Servicecontract|Eenmalige opdracht) /.test(v.title)) setV({ ...v, title: `${s === 'klus' ? 'Eenmalige opdracht' : 'Servicecontract'} ${klant?.name || ''}`.trim() }); };
   const nr = STAPPEN_NT.findIndex(([k]) => k === stap);
   const ok = { klant: !!klant, wat: !!soort, kans: v.title.trim().length >= 3, plan: true };
   const plan = soort ? trajectStappen({ o: { prospect: !!klant?.prospect }, s: null, soort, nieuw: !!klant?.prospect }).stappen : [];
@@ -281,7 +281,7 @@ function NieuwTraject({ close }) {
         {!klant?.prospect && <div className="card" style={{ padding: '8px 12px', marginTop: 10 }}>
           <b style={{ fontSize: 13 }}>Geen offerte nodig?</b>
           <div className="hint" style={{ margin: '2px 0 6px' }}>Is de klant al akkoord (bijv. één nieuwe pc met installatie)? Maak dan direct een vaste prijs-ticket. Een licentie erbij of eraf voor een bestaande klant gaat via een ticket &gt; Licentie, niet via sales.</div>
-          <Btn s icon={Receipt} onClick={() => { close(null); vastePrijsTicket(); }}>Vaste prijs-ticket maken</Btn>
+          <Btn s icon={Receipt} onClick={() => { close(null); vastePrijsTicket({ id: klant.id, name: klant.name, contactId: v.contactId || klant.contact?.id || '' }); }}>Vaste prijs-ticket maken</Btn>
         </div>}
       </>}
 

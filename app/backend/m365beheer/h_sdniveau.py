@@ -522,8 +522,8 @@ def _melding_bereken(c: Ctx, i: dict) -> dict:
         try:
             ik = A._ik(at)
             recent = (datetime.now(timezone.utc) - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M:%SZ')
-            return at.query('Tickets', A.mijn_filter(ik) + [{'op': 'gte', 'field': 'lastActivityDate', 'value': recent}]
-                            + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], velden, 50)
+            return A.mijn_tickets(at, ik, [{'op': 'gte', 'field': 'lastActivityDate', 'value': recent}]
+                                  + [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], velden, 50, False)
         except ApiFout:
             return []
     # Nieuwe tickets = precies wat de L1-queue als 'nieuw of nog niemand' toont (zelfde lijst als sd.queue, zonder monitoring-alerts
