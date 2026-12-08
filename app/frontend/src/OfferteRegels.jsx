@@ -41,6 +41,15 @@ export const offerteTotalen = (regels) => {
 };
 const leeg = (w) => w === undefined || w === null || String(w).trim() === '';
 
+// v2.122.11: eenmalige klus (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)? Keuze o.soort;
+// zonder keuze: klus als alle regels hardware (P), arbeid (L) of eenmalig zijn. Een klus heeft geen looptijd of verlenging: alles eenmalig.
+// Zelfde regel als h_contractdocs_tekst.is_klus.
+export function isKlus(o) {
+  if (o?.soort === 'klus' || o?.soort === 'contract') return o.soort === 'klus';
+  const r = (o?.regels || []).filter((x) => String(x.naam || '').trim());
+  return r.length > 0 && r.every((x) => ['P', 'L', 'S', 'X'].includes(String(x.code || '').slice(0, 1).toUpperCase()) || x.periode === 'eenmalig');
+}
+
 const SOORTEN = [
   { k: 'samen', l: 'Pakket + licenties', icon: Calculator, uitleg: 'Beheerpakket (Basis / Extra Veilig / Extra Veilig++), Microsoft 365-licenties en abonnementen samenstellen zoals op de offertepagina' },
   { k: 'lic', l: 'Licentie', icon: Shield, uitleg: 'Losse Microsoft 365-licentie uit Pax8, per termijn' },
@@ -55,6 +64,8 @@ const SOORTEN = [
 export function OfferteRegels({ v, setV }) {
   const o = v.offerte || {};
   const regels = o.regels || [];
+  const klus = isKlus(o);
+  const stdPeriode = klus ? 'eenmalig' : 'maand';
   const [open, setOpen] = useState('');
   // bevestigen binnen de offerte: een gewoon venster (ask) zou het offertevenster sluiten (de app toont één venster tegelijk)
   const [vraag, setVraag] = useState(null);
@@ -65,11 +76,11 @@ export function OfferteRegels({ v, setV }) {
   const zetO = (w) => setV({ ...v, offerte: { ...o, ...w } });
   const zetRegels = (n) => zetO({ regels: n });
   const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
-  const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: 'maand', ...r, code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
+  const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...(klus ? { periode: 'eenmalig' } : {}), code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
   // meerdere regels tegelijk (import): elke regel een eigen volgnummer
   const erbijMeer = (lijst, pre) => {
     const n = [...regels];
-    lijst.forEach((r) => n.push({ omschrijving: '', aantal: 1, periode: 'maand', ...r, code: volgendeCode(n, pre) }));
+    lijst.forEach((r) => n.push({ omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...(klus ? { periode: 'eenmalig' } : {}), code: volgendeCode(n, pre) }));
     zetRegels(n);
   };
   const tarieven = { ...TARIEVEN, ...Object.fromEntries(Object.entries(o.tarieven || {}).filter(([, w]) => Number(w) > 0)) };
@@ -93,7 +104,7 @@ export function OfferteRegels({ v, setV }) {
         <span className="hint" style={{ margin: 0 }}>Toevoegen:</span>
         {SOORTEN.map((s) => <button key={s.k} type="button" title={s.uitleg} className={`btn s${open === s.k ? ' p' : ''}`} onClick={() => setOpen(open === s.k ? '' : s.k)}>
           <s.icon size={14} /> {s.l}</button>)}
-        <Btn s icon={Plus} onClick={() => zetRegels([...regels, { code: '', naam: '', omschrijving: '', aantal: 1, prijs: 0, periode: 'maand' }])}>Vrije regel</Btn>
+        <Btn s icon={Plus} onClick={() => zetRegels([...regels, { code: '', naam: '', omschrijving: '', aantal: 1, prijs: 0, periode: stdPeriode }])}>Vrije regel</Btn>
         {regels.length > 0 && <span style={{ marginLeft: 'auto' }}><Btn s icon={Trash2} onClick={allesWeg}>Alle regels verwijderen</Btn></span>}
       </div>
       {open && <div className="card or-paneel">
@@ -103,7 +114,7 @@ export function OfferteRegels({ v, setV }) {
         {open === 'abo' && <AboPaneel erbij={erbij} />}
         {open === 'tel' && <TelefoniePaneel erbij={erbij} />}
         {open === 'prod' && <ProductPaneel erbij={erbij} erbijMeer={erbijMeer} />}
-        {open === 'arbeid' && <ArbeidPaneel erbij={erbij} tarieven={tarieven} zetTarieven={(w) => zetO({ tarieven: { ...tarieven, ...w } })} />}
+        {open === 'arbeid' && <ArbeidPaneel erbij={erbij} klus={klus} tarieven={tarieven} zetTarieven={(w) => zetO({ tarieven: { ...tarieven, ...w } })} />}
         {open === 'eenmalig' && <div className="btns">{EENMALIG.map((x) => <Btn s key={x.naam} onClick={() => erbij({ ...x, periode: 'eenmalig' }, 'X')}>+ {x.naam}</Btn>)}
           <Btn s onClick={() => erbij({ naam: 'Eenmalige kosten', aantal: 1, prijs: 0, periode: 'eenmalig' }, 'X')}>+ Andere eenmalige kosten</Btn></div>}
       </div>}
@@ -129,7 +140,7 @@ export function OfferteRegels({ v, setV }) {
                   <td><input type="number" min="0" step={g === 'Arbeid' ? 0.25 : 1} value={r.aantal ?? ''} onChange={(e) => zetRegel(i, 'aantal', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} />
                     {g === 'Arbeid' && <div className="hint" style={{ margin: 0 }}>uur</div>}</td>
                   <td><input type="number" step="0.01" value={r.prijs ?? ''} onChange={(e) => zetRegel(i, 'prijs', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} /></td>
-                  <td><select value={r.periode || 'maand'} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
+                  <td><select value={klus ? 'eenmalig' : r.periode || 'maand'} disabled={klus} title={klus ? 'Eenmalige klus: alles is eenmalig' : undefined} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
                     <option value="maand">per maand</option><option value="jaar">per jaar</option><option value="eenmalig">eenmalig</option></select></td>
                   <td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{PER[r.periode || 'maand']}</td>
                   <td><button type="button" className="ib" title="Regel weghalen" onClick={() => zetRegels(regels.filter((_, j) => j !== i))}><Trash2 size={14} /></button></td>
@@ -139,7 +150,8 @@ export function OfferteRegels({ v, setV }) {
         </tbody>
       </table>
       <div style={{ display: 'flex', gap: 18, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 8, fontWeight: 700, color: 'var(--navy)' }}>
-        {t.eenmalig > 0 && <span>Eenmalig {eur(t.eenmalig)}</span>}<span>Maandelijks {eur(t.maand)}</span>{t.jaar > 0 && <span>Jaarlijks {eur(t.jaar)}</span>}
+        {klus ? <span>Totaal eenmalig {eur(t.eenmalig + t.maand + t.jaar)}</span>
+          : <>{t.eenmalig > 0 && <span>Eenmalig {eur(t.eenmalig)}</span>}<span>Maandelijks {eur(t.maand)}</span>{t.jaar > 0 && <span>Jaarlijks {eur(t.jaar)}</span>}</>}
         <span className="hint" style={{ margin: 0, fontWeight: 400 }}>excl. btw · arbeid buiten de offerte: L1 {eur(tarieven.l1)} / L2 {eur(tarieven.l2)} per uur</span>
       </div>
     </>);
@@ -310,7 +322,7 @@ function ProductPaneel({ erbij, erbijMeer }) {
     </>);
 }
 
-function ArbeidPaneel({ erbij, tarieven, zetTarieven }) {
+function ArbeidPaneel({ erbij, tarieven, zetTarieven, klus }) {
   const [niveau, setNiveau] = useState('l2');
   const [uren, setUren] = useState(4);
   const [wat, setWat] = useState('');
@@ -328,7 +340,7 @@ function ArbeidPaneel({ erbij, tarieven, zetTarieven }) {
       <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div style={{ flex: 1, minWidth: 220 }}><label className="f">Werkzaamheden</label><input autoFocus value={wat} onChange={(e) => setWat(e.target.value)} placeholder="bijv. migratie en inrichting" style={{ width: '100%' }} /></div>
         <div><label className="f">Uren</label><Aantal value={uren} onChange={setUren} step={0.25} w={90} /></div>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={maand} onChange={(e) => setMaand(e.target.checked)} />vaste uren per maand</label>
+        {!klus && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={maand} onChange={(e) => setMaand(e.target.checked)} />vaste uren per maand</label>}
         <Btn v="p" disabled={!(Number(uren) > 0)} onClick={() => erbij({ naam: `${label[niveau]}${wat.trim() ? `: ${wat.trim()}` : ''}`, omschrijving: `${eur(tarieven[niveau])} per uur${maand ? ', per maand' : ''}`,
           aantal: Number(uren), prijs: tarieven[niveau], periode: maand ? 'maand' : 'eenmalig', niveau, unit: 'uur' }, 'L')}>Arbeid toevoegen ({eur((Number(uren) || 0) * tarieven[niveau])}{maand ? '/mnd' : ''})</Btn>
       </div>

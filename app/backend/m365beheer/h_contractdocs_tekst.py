@@ -776,7 +776,31 @@ def sla(k: dict, j: dict) -> dict:
 OFFERTE_INTRO = ('Bedankt voor het prettige gesprek en de mogelijkheid om een offerte uit te brengen. Hierbij ontvangt u ons voorstel voor '
                  'het beheer en de beveiliging van uw ICT-omgeving, met de tarieven en voorwaarden. Heeft u vragen of wilt u iets aanpassen, '
                  'neem dan gerust contact met ons op.')
+KLUS_INTRO = ('Bedankt voor het prettige gesprek en de mogelijkheid om een offerte uit te brengen. Hierbij ontvangt u ons voorstel voor '
+              'de levering en de werkzaamheden, met de prijzen en voorwaarden. Dit is een eenmalige opdracht. Heeft u vragen of wilt u iets '
+              'aanpassen, neem dan gerust contact met ons op.')
 PERIODE = {'maand': '/mnd', 'jaar': '/jaar', 'eenmalig': ''}
+
+
+KLUS_CODES = ('P', 'L', 'S', 'X')
+KLUS_VOORWAARDEN = ('Dit is een eenmalige opdracht: er is geen contract met een looptijd of verlenging. Hardware wordt na akkoord besteld en bij '
+                    'levering gefactureerd; werkzaamheden worden na uitvoering gefactureerd volgens deze offerte.')   # hardware/producten, arbeid, eenmalige kosten
+
+
+def is_klus(o: dict) -> bool:
+    """v2.122.11: eenmalige klus (producten, werk, inrichting) of doorlopend contract (pakket, licenties, abonnementen)?
+    Keuze in de offerte (`soort` 'klus' / 'contract'); zonder keuze: klus als alle regels hardware, arbeid of eenmalig zijn.
+    Een klus heeft geen looptijd, verlenging of ingangsdatum: alles is eenmalig."""
+    soort = str((o or {}).get('soort') or '')
+    if soort in ('klus', 'contract'):
+        return soort == 'klus'
+    regels = [r for r in (o or {}).get('regels') or [] if str(r.get('naam') or '').strip()]
+    return bool(regels) and all(str(r.get('code') or '')[:1].upper() in KLUS_CODES or r.get('periode') == 'eenmalig' for r in regels)
+
+
+def klus_regels(regels: list[dict]) -> list[dict]:
+    """Bij een klus is alles eenmalig (ook arbeid die per ongeluk 'per maand' stond)."""
+    return [{**r, 'periode': 'eenmalig'} for r in regels or []]
 
 
 def offerte_totalen(regels: list[dict]) -> dict:
@@ -796,6 +820,9 @@ def offerte(k: dict, j: dict) -> dict:
     nummer = o.get('nummer') or ''
     titel = o.get('titel') or 'Offerte systeembeheer'
     regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
+    klus = is_klus(o)
+    if klus:
+        regels = klus_regels(regels)
     tot = offerte_totalen(regels)
     aan = [K]
     if k.get('ondertekenaar'):
@@ -811,11 +838,16 @@ def offerte(k: dict, j: dict) -> dict:
         gegevens.append(['Offertenummer', nummer])
     if o.get('geldigDagen'):
         gegevens.append(['Geldig tot', datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True)])
-    if o.get('looptijdMaanden'):
-        gegevens.append(['Looptijd', f"{int(o['looptijdMaanden'])} maanden, daarna steeds stilzwijgend met dezelfde periode verlengd"
-                         if o.get('verlengen', True) else f"{int(o['looptijdMaanden'])} maanden"])
-    if k.get('ingangsdatum'):
-        gegevens.append(['Gewenste ingangsdatum', datum_nl(k.get('ingangsdatum'), True)])
+    if klus:
+        gegevens.append(['Soort opdracht', 'Eenmalige opdracht (geen contract of looptijd)'])
+        if o.get('uitvoerdatum'):
+            gegevens.append(['Gewenste uitvoering', datum_nl(o.get('uitvoerdatum'), True)])
+    else:
+        if o.get('looptijdMaanden'):
+            gegevens.append(['Looptijd', f"{int(o['looptijdMaanden'])} maanden, daarna steeds stilzwijgend met dezelfde periode verlengd"
+                             if o.get('verlengen', True) else f"{int(o['looptijdMaanden'])} maanden"])
+        if k.get('ingangsdatum'):
+            gegevens.append(['Gewenste ingangsdatum', datum_nl(k.get('ingangsdatum'), True)])
     rijen = []
     vorige = None
     for r in sorted(regels, key=lambda x: _groep_volgorde(groep_van(x))):   # v2.109: per groep (pakket, licenties, abonnementen, ...)
@@ -828,7 +860,7 @@ def offerte(k: dict, j: dict) -> dict:
         aantal = r.get('aantal') or 0
         aantal = int(aantal) if float(aantal).is_integer() else aantal
         rijen.append([str(r.get('code') or ''), naam, str(aantal), f"{eur(r.get('prijs'))}{p}", f"{eur(float(r.get('prijs') or 0) * float(r.get('aantal') or 0))}{p}"])
-    bl = [('titel', titel, f'{K} • {datum}', o.get('intro') or OFFERTE_INTRO),
+    bl = [('titel', titel, f'{K} • {datum}', o.get('intro') or (KLUS_INTRO if klus else OFFERTE_INTRO)),
           ('tabel', ['Gegevens', ''], gegevens, [1, 3.2]),
           ('h2', 'Producten en diensten'),
           ('tabel', ['Artikel', 'Omschrijving', 'Aantal', 'Prijs', 'Totaal'], rijen or [['', 'Nog geen regels', '', '', '']], [0.8, 3.2, 0.6, 1.1, 1.1])]
@@ -840,7 +872,8 @@ def offerte(k: dict, j: dict) -> dict:
     bl += [('h2', 'Tarieven arbeid'), ('tabel', ['Soort werk', 'Tarief (excl. btw)'],
             [['Level 1 support (eerste lijn: vragen, storingen, gebruikers en werkplekken)', f"{eur(tr['l1'])} per uur"],
              ['Level 2 support (tweede lijn: servers, netwerk, security en projecten)', f"{eur(tr['l2'])} per uur"]], [3.2, 1.4]),
-           ('klein', 'Werk dat niet onder het pakket valt (of zonder pakket) wordt per kwartier gefactureerd tegen deze tarieven.')]
+           ('klein', 'Meerwerk buiten deze offerte wordt per kwartier gefactureerd tegen deze tarieven.' if klus else
+                     'Werk dat niet onder het pakket valt (of zonder pakket) wordt per kwartier gefactureerd tegen deze tarieven.')]
     bl.append(('klein', 'Alle bedragen zijn exclusief btw. Licenties van Microsoft volgen de prijzen en voorwaarden van Microsoft; '
                         'een jaarcommitment kan tussentijds niet worden verlaagd.'))
     if o.get('inbegrepen'):
@@ -850,10 +883,10 @@ def offerte(k: dict, j: dict) -> dict:
     bl += [('h2', 'Voorwaarden'),
            ('p', f"Op deze offerte en de overeenkomst die daaruit volgt zijn de {j.get('avTitel') or 'algemene voorwaarden'} van "
                  f"{j.get('naam') or 'Justdata'} van toepassing{(', versie van ' + datum_nl(j.get('avDatum'), True)) if j.get('avDatum') else ''}. "
-                 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
-                 'die samen met deze offerte de overeenkomst vormen.'),
+                 + (KLUS_VOORWAARDEN if klus else 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
+                    'die samen met deze offerte de overeenkomst vormen.')),
            ('h2', 'Akkoord en ondertekening'),
-           ('p', f'Door ondertekening gaat {K} akkoord met deze offerte.'),
+           ('p', f'Door ondertekening gaat {K} akkoord met deze offerte' + (' en geeft opdracht voor de uitvoering.' if klus else '.')),
            _teken(j, k, datum_nl(k.get('documentdatum')))]
     return {'key': 'offerte', 'titel': titel, 'kop': f'{titel} {K}'.strip(), 'bestand': f"Offerte {nummer + ' ' if nummer else ''}Justdata - {k.get('kort') or K}",
             'blokken': bl, 'offerte': _offerte_model(k, j, o, regels, tot, titel, nummer)}
@@ -916,6 +949,7 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
     from .h_offerte_pdf import eur2, uitleg
     from .h_prijzen import INBEGREPEN
     K = k.get('naam') or k.get('kort') or ''
+    klus = is_klus(o)
     per = {'maand': '/mnd', 'jaar': '/jaar', 'eenmalig': ''}
     groepen: dict = {}
     sub: dict = {}
@@ -951,6 +985,12 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
               ('Beveiligingspakket', NIVEAU_NAAM.get(niveau, '') or ('Op maat' if lijst else ''))]
     if o.get('looptijdMaanden'):
         config.append(('Looptijd', f"{int(o['looptijdMaanden'])} maanden"))
+    if klus:   # eenmalige opdracht: geen pakket, gebruikers of looptijd
+        uren = sum(float(r.get('aantal') or 0) for r in regels if str(r.get('code') or '')[:1].upper() == 'L')
+        hw = sum(1 for r in regels if str(r.get('code') or '')[:1].upper() == 'P')
+        config = [('Soort opdracht', 'Eenmalig'), ('Contract', 'Geen (geen looptijd)'),
+                  ('Hardware', f"{hw} product(en)" if hw else ''), ('Arbeid', (f"{uren:g} uur".replace('.', ',')) if uren else ''),
+                  ('Gewenste uitvoering', datum_nl(o.get('uitvoerdatum'), True) if o.get('uitvoerdatum') else '')]
     config = [(a, b) for a, b in config if b not in (None, '')]
     licenties = []
     for r in groepen.get('Microsoft 365-licenties', []):
@@ -963,12 +1003,18 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
                 n = _re.sub(r'\s*\([^)]*\)\s*$', '', n)
                 break
         licenties.append(f"{n}: {r['aantal']}x{(' ' + termijn) if termijn else ''}")
-    tegels = [('Maandelijks totaal', eur2(tot['maand']), 'per maand, excl. btw', True)]
-    tegels.append(('Eenmalige kosten', eur2(tot['eenmalig']), 'setup, inrichting en migratie' if tot['eenmalig'] else 'geen', False))
-    if tot['jaar']:
-        tegels.append(('Jaarlijks (vooraf)', eur2(tot['jaar']), 'jaarlicenties, eens per jaar', False))
+    if klus:
+        hw_t = sum(float(r.get('prijs') or 0) * float(r.get('aantal') or 0) for r in regels if str(r.get('code') or '')[:1].upper() == 'P')
+        tegels = [('Totaal', eur2(tot['eenmalig']), 'eenmalig, excl. btw', True), ('Hardware en producten', eur2(hw_t), 'bij levering', False),
+                  ('Werkzaamheden', eur2(tot['eenmalig'] - hw_t), 'na uitvoering', False)]
     else:
-        tegels.append(('Eerste jaar totaal', eur2(tot['eenmalig'] + 12 * tot['maand']), 'eenmalig + 12 maanden', False))
+        tegels = [('Maandelijks totaal', eur2(tot['maand']), 'per maand, excl. btw', True)]
+    if not klus:
+        tegels.append(('Eenmalige kosten', eur2(tot['eenmalig']), 'setup, inrichting en migratie' if tot['eenmalig'] else 'geen', False))
+        if tot['jaar']:
+            tegels.append(('Jaarlijks (vooraf)', eur2(tot['jaar']), 'jaarlicenties, eens per jaar', False))
+        else:
+            tegels.append(('Eerste jaar totaal', eur2(tot['eenmalig'] + 12 * tot['maand']), 'eenmalig + 12 maanden', False))
     som = [(lab, w, h) for lab, w, h in (('Eenmalig', eur2(tot['eenmalig']) if tot['eenmalig'] else '', False),
                                           ('Maandelijks', f"{eur2(tot['maand'])}/mnd" if tot['maand'] else '', True),
                                           ('Jaarlijks (vooraf)', f"{eur2(tot['jaar'])}/jaar" if tot['jaar'] else '', False)) if w]
@@ -992,14 +1038,16 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
         secties.append({'titel': 'Ook inbegrepen' if secties else 'Wat is inbegrepen', 'items': [(x, uitleg(x)) for x in rest]})
     meta = [('Offertenummer', nummer), ('Datum', datum_nl(k.get('documentdatum'), True)),
             ('Geldig tot', datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True) if o.get('geldigDagen') else ''),
-            ('Ingangsdatum', datum_nl(k.get('ingangsdatum'), True) if k.get('ingangsdatum') else ''),
-            ('Looptijd', (f"{int(o['looptijdMaanden'])} mnd" + (', verlengt' if o.get('verlengen', True) else '')) if o.get('looptijdMaanden') else '')]
+            ('Ingangsdatum', datum_nl(k.get('ingangsdatum'), True) if k.get('ingangsdatum') and not klus else ''),
+            ('Looptijd', 'eenmalige opdracht' if klus else (f"{int(o['looptijdMaanden'])} mnd" + (', verlengt' if o.get('verlengen', True) else ''))
+             if o.get('looptijdMaanden') else '')]
     voorwaarden = (f"Op deze offerte en de overeenkomst die daaruit volgt zijn de {j.get('avTitel') or 'algemene voorwaarden'} van "
                    f"{j.get('naam') or 'Justdata'} van toepassing{(', versie van ' + datum_nl(j.get('avDatum'), True)) if j.get('avDatum') else ''}. "
-                   + (f"De looptijd is {int(o['looptijdMaanden'])} maanden" + (', daarna wordt de overeenkomst steeds stilzwijgend met dezelfde periode verlengd'
-                                                                             if o.get('verlengen', True) else '') + '. ' if o.get('looptijdMaanden') else '')
-                   + 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
-                     'die samen met deze offerte de overeenkomst vormen.')
+                   + (KLUS_VOORWAARDEN if klus else
+                      (f"De looptijd is {int(o['looptijdMaanden'])} maanden" + (', daarna wordt de overeenkomst steeds stilzwijgend met dezelfde periode verlengd'
+                                                                              if o.get('verlengen', True) else '') + '. ' if o.get('looptijdMaanden') else '')
+                      + 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
+                        'die samen met deze offerte de overeenkomst vormen.'))
     teken = []
     if str(j.get('ondertekenaar') or '').strip():
         teken.append((0, {'voor': f"Voor {j.get('naam') or 'Justdata B.V.'}", 'naam': j.get('ondertekenaar') or '', 'functie': j.get('functie') or '',
@@ -1008,7 +1056,7 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
                       'plaats': '', 'datum': ''}))
     return {'titel': titel, 'nummer': nummer, 'datum': datum_nl(k.get('documentdatum'), True), 'geldigDagen': int(o.get('geldigDagen') or 30),
             'geldigTot': datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True) if o.get('geldigDagen') else '',
-            'intro': o.get('intro') or OFFERTE_INTRO, 'akkoord': bool(o.get('akkoord')),
+            'intro': o.get('intro') or (KLUS_INTRO if klus else OFFERTE_INTRO), 'akkoord': bool(o.get('akkoord')), 'klus': klus,
             'klant': {'naam': K, 'tav': f"t.a.v. {k['ondertekenaar']}" if k.get('ondertekenaar') else '', 'adres': _adres(k),
                       'email': o.get('email') or '', 'telefoon': o.get('telefoon') or ''},
             'meta': meta, 'config': config, 'licenties': licenties, 'tegels': tegels, 'groepen': lijst, 'som': som, 'inbegrepen': secties,

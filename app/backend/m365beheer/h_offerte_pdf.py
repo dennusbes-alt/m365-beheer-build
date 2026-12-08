@@ -58,6 +58,8 @@ UITLEG = {
 WAAROM = ('Deze offerte is gebaseerd op actuele marktprijzen, bewezen technologie en onze ervaring in het MKB. We combineren moderne '
           'standaarden (Microsoft 365, NIS2-gerichte beveiliging) met een praktische aanpak en vaste aanspreekpunten. De prijzen zijn '
           'transparant: u weet vooraf wat u per maand betaalt en wat eenmalig is.')
+WAAROM_KLUS = ('Deze offerte is gebaseerd op actuele marktprijzen, bewezen apparatuur en onze ervaring in het MKB. U weet vooraf wat de '
+               'levering en de werkzaamheden kosten; er is geen doorlopend contract.')
 PILLS = ('ICT', 'Voip', 'Cloud', 'Web', 'Security')
 
 
@@ -412,7 +414,9 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     # ------------------------------------------------------------ pagina 2: kostenopbouw, per groep een eigen blok
     p.add_page()
     kop('Kostenopbouw')
-    tekst('Alle onderdelen van deze offerte per groep. Maandbedragen worden maandelijks gefactureerd, jaarbedragen eens per jaar '
+    tekst('Alle onderdelen van deze eenmalige opdracht per groep. Hardware wordt bij levering gefactureerd, werkzaamheden na uitvoering. '
+          'Er is geen contract met een looptijd of verlenging.' if o.get('klus') else
+          'Alle onderdelen van deze offerte per groep. Maandbedragen worden maandelijks gefactureerd, jaarbedragen eens per jaar '
           'vooraf, eenmalige kosten na levering of oplevering. Arbeid wordt gefactureerd op de werkelijk bestede tijd.', 8.8, GRIJS, 4.5)
     p.ln(3)
     p.set_draw_color(*RAND)
@@ -513,9 +517,9 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.set_font('Lato', '', 7.4)
     p.set_text_color(*GRIJS)
     p.set_xy(tx + 6, by + bh - 6)
-    p.cell(bw - 12, 3.8, 'Werk buiten het pakket: per kwartier, tegen deze tarieven.')
+    p.cell(bw - 12, 3.8, 'Meerwerk buiten deze offerte: per kwartier, tegen deze tarieven.' if o.get('klus') else 'Werk buiten het pakket: per kwartier, tegen deze tarieven.')
     p.set_y(by + bh + 3)
-    tekst('Alle bedragen zijn exclusief btw. Microsoft-licenties volgen de prijzen en voorwaarden van Microsoft; een jaarcommitment '
+    tekst('Alle bedragen zijn exclusief btw.' if o.get('klus') else 'Alle bedragen zijn exclusief btw. Microsoft-licenties volgen de prijzen en voorwaarden van Microsoft; een jaarcommitment '
           'kan tussentijds niet worden verlaagd.', 7.8, GRIJS, 4)
 
     # ------------------------------------------------------------ wat zit erin: per onderdeel een blok in twee kolommen
@@ -580,7 +584,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
 
     # waarom Justdata (kader)
     p.set_font('Lato', '', 9.2)
-    regels_w = len(p.multi_cell(W - 14, 4.8, WAAROM, dry_run=True, output='LINES'))
+    regels_w = len(p.multi_cell(W - 14, 4.8, (WAAROM_KLUS if o.get('klus') else WAAROM), dry_run=True, output='LINES'))
     hw = 14 + regels_w * 4.8
     ruimte(hw + 6)
     p.ln(3)
@@ -596,7 +600,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.set_font('Lato', '', 9.2)
     p.set_text_color(*LEI)
     p.set_xy(L + 7, y + 10.5)
-    p.multi_cell(W - 14, 4.8, WAAROM, new_x='LMARGIN', new_y='NEXT')
+    p.multi_cell(W - 14, 4.8, (WAAROM_KLUS if o.get('klus') else WAAROM), new_x='LMARGIN', new_y='NEXT')
     p.set_y(y + hw + 4)
 
     # Voorwaarden en ondertekening blijven samen: nooit een pagina met alleen de handtekening
@@ -625,7 +629,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.set_font('Lato', '', 8.6)
     p.set_text_color(*GRIJS)
     p.set_xy(L + 7, y + 12)
-    p.cell(W - 14, 5, f"Door ondertekening gaat {o['klant']['naam']} akkoord met deze offerte.")
+    p.cell(W - 14, 5, f"Door ondertekening gaat {o['klant']['naam']} akkoord met deze offerte" + (' en geeft opdracht voor de uitvoering.' if o.get('klus') else '.'))
     kw2 = (W - 14 - 8) / 2
     for k, (wie, x) in enumerate(partijen):   # wie: 0 = Justdata, 1 = klant (ANKER)
         x0 = L + 7 + k * (kw2 + 8)

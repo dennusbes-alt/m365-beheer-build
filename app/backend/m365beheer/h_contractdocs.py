@@ -385,6 +385,9 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
         raise ApiFout('De offerte heeft nog geen regels.')
     if o.get('contract') and not b.get('again'):
         raise ApiFout(f"Deze offerte is al definitief ({o['contract'].get('at')}): {', '.join(x['name'] for x in o['contract'].get('contracts') or [])}.")
+    from .h_contractdocs_tekst import is_klus
+    if b.get('kind') == 'klus' or (b.get('kind') in (None, '') and is_klus(o)):
+        return _definitief_klus(c, b, cid, rec, data, o)
     soort = 'tm' if b.get('kind') == 'tm' else 'full'
     calc, let_op = _offerte_calc(o, soort)
     if soort == 'full' and not any(x['key'].split('.')[0] in ('base', 'extra', 'extraPlus') for x in calc['lines']):
@@ -424,6 +427,81 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
             fouten.append(f'kans op gewonnen: {str(e)[:140]}')
             gewonnen = False
     c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
+    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
+
+
+def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) -> dict:
+    """v2.122.11: eenmalige klus (producten, werk, inrichting): GEEN contract met looptijd of verlenging en niet het standaardcontract.
+    - Werk en eenmalige kosten (arbeid L, S/X): een vaste prijs-contract (Fixed Price, mijlpaal = het offertebedrag) met een werkticket
+      'Uitvoering offerte <nr>' in de L1-queue; uren op dat ticket vallen onder de vaste prijs.
+    - Hardware (P): op de bestellijst met het leverticket (bij binnenkomst op het ticket tegen de offerteprijs, gefactureerd na levering)."""
+    from datetime import timezone
+    from . import h_autotask as A
+    from .h_contracten import vast_contract
+    from .h_contractdocs_tekst import klus_regels
+    at = A._at()
+    nummer = str(o.get('nummer') or '')
+    klant = str(data.get('naam') or '')
+    regels = klus_regels([r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()])
+    werk = [r for r in regels if str(r.get('code') or '')[:1].upper() != 'P']
+    hw = [r for r in regels if str(r.get('code') or '')[:1].upper() == 'P']
+
+    def bedrag(r):
+        try:
+            return float(r.get('prijs') or 0) * float(r.get('aantal') or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    werk_bedrag = round(sum(bedrag(r) for r in werk), 2)
+    uren = round(sum(float(r.get('aantal') or 0) for r in werk if str(r.get('code') or '')[:1].upper() == 'L'), 2)
+    fouten: list[str] = []
+    contracten: list[dict] = []
+    if werk_bedrag > 0 and not o.get('werkContract'):
+        try:
+            start = datetime.fromisoformat(str(b.get('start') or o.get('uitvoerdatum') or date.today().isoformat())[:10]).replace(tzinfo=timezone.utc)
+        except ValueError:
+            start = datetime.now(timezone.utc)
+        oms = '\n'.join(f"- {r.get('aantal') or 1}x {r.get('naam')}" for r in werk)
+        vc = vast_contract(at, cid, f"Offerte {nummer} - {klant}".strip(' -')[:100], werk_bedrag, uren, start, 3,
+                           f"Eenmalige opdracht volgens offerte {nummer} (akkoord klant).\n{oms}", b.get('opportunityId'))
+        if vc.get('milestoneError'):
+            fouten.append(f"mijlpaal vaste prijs: {vc['milestoneError']}")
+        o['werkContract'] = {'id': vc['id'], 'name': vc['name']}
+        try:
+            t = A._nieuw_ticket(at, cid, f'Uitvoering offerte {nummer}'.strip(), f'Eenmalige opdracht volgens offerte {nummer} (akkoord klant). '
+                                f'Vaste prijs: EUR {werk_bedrag:.2f}{f" ({uren:g} uur)" if uren else ""}.\n\n{oms}',
+                                A._ik(at), A._instellingen(), contract=int(vc['id']), zelf=False)
+            o['werkTicket'] = {'id': t.get('id'), 'ticketNumber': t.get('number') or '', 'title': f'Uitvoering offerte {nummer}'.strip()}
+        except ApiFout as e:
+            fouten.append(f'werkticket: {str(e)[:140]}')
+    if o.get('werkContract'):
+        contracten.append({**o['werkContract'], 'kind': 'fixed'})
+    besteld = {'ordered': 0, 'already': 0}
+    if hw:
+        from .h_bestelproces import uit_offerte
+        try:
+            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=_leverticket(at, cid, nummer, o))
+        except Exception as e:  # noqa: BLE001
+            fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
+    ik = str((c.staat.auth.account or {}).get('name') or '')
+    o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': 'klus', 'contracts': contracten,
+                     'monthly': 0, 'yearly': 0, 'setup': round(werk_bedrag + sum(bedrag(r) for r in hw), 2), 'errors': fouten[:20],
+                     'workTicket': o.get('werkTicket'), 'deliveryTicket': o.get('leverTicket')}
+    data['offerte'] = o
+    signed = None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': datetime.now().strftime('%d-%m-%Y'), 'by': ik})
+    wat = ', '.join([x['name'] for x in contracten] + ([f"{len(hw)} product(en) op de bestellijst"] if hw else [])) or 'geen regels met een bedrag'
+    _bewaar(cid, data=data, signed=signed, kans=b.get('opportunityId'),
+            status=(['offerte'], {'at': datetime.now().isoformat(timespec='minutes'), 'by': _door(c), 'kind': 'notitie', 'via': 'handmatig',
+                                  'note': 'Definitief (eenmalige opdracht): ' + wat}))
+    gewonnen = None
+    if b.get('won') and b.get('opportunityId'):
+        try:
+            from .h_sales import maak_definitief
+            maak_definitief(at, int(b['opportunityId']))
+            gewonnen = True
+        except ApiFout as e:
+            fouten.append(f'kans op gewonnen: {str(e)[:140]}')
+            gewonnen = False
+    c.L(f"Offerte {nummer} definitief (eenmalige opdracht): {wat}.")
     return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
 
 

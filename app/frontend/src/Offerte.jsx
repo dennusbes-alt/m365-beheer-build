@@ -10,8 +10,9 @@ import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { SignifyVersturen, signifyStatus } from './Signify.jsx';
+import { openTicket } from './store.jsx';
 import { DocStatus, MailVersturen, contractDocs, klantKiezenOfNieuw } from './ContractDocs.jsx';
-import { OfferteRegels, offerteTotalen } from './OfferteRegels.jsx';
+import { OfferteRegels, isKlus, offerteTotalen } from './OfferteRegels.jsx';
 
 const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
@@ -57,18 +58,21 @@ export function SalesStappen({ o, s }) {
     contract: !!s?.data?.offerte?.contract || (!!o.final && !!o.project),
     project: !!o.project,
   };
-  const huidig = SALES_STAPPEN.find((x) => !klaar[x.k])?.k;
+  const klus = isKlus(s?.data?.offerte);
+  const stappen = klus ? SALES_STAPPEN.filter((x) => x.k !== 'docs').map((x) => (x.k === 'contract' ? { ...x, l: 'Opdracht in Autotask' } : x)) : SALES_STAPPEN;
+  const huidig = stappen.find((x) => !klaar[x.k])?.k;
   const uitleg = {
     offerte: 'Maak de offerte (pakket, licenties, bedragen) en stuur hem naar de klant.',
     akkoord: 'Wacht op akkoord: laat tekenen via Signify of vink af als de klant per e-mail akkoord gaf.',
     docs: `Maak de contractdocumenten (NDA, verwerkersovereenkomst, SLA) en laat ze tekenen${ondertekend ? ` (${ondertekend} van 3 getekend)` : ''}.`,
-    contract: "Klik bij de offerte op 'Definitief maken': de app maakt het contract in Autotask (Full Service of Time & Materials) en zet het op Ready to Invoice voor Exact.",
+    contract: klus ? "Klik bij de offerte op 'Definitief maken': de app bestelt de hardware en maakt het werkticket met de vaste prijs (geen contract of looptijd)."
+      : "Klik bij de offerte op 'Definitief maken': de app maakt het contract in Autotask (Full Service of Time & Materials) en zet het op Ready to Invoice voor Exact.",
     project: 'Maak het project voor de uitvoering.',
   }[huidig];
   return (
     <div className="mg-kaart" style={{ marginBottom: 12, padding: '10px 14px' }}>
       <div className="sa-stappen">
-        {SALES_STAPPEN.map((x, i) => (
+        {stappen.map((x, i) => (
           <div key={x.k} className={'sa-stap' + (klaar[x.k] ? ' klaar' : huidig === x.k ? ' nu' : '')}>
             <span className="nr">{klaar[x.k] ? <CheckCircle2 size={14} /> : i + 1}</span>{x.l}
           </div>))}
@@ -82,6 +86,7 @@ export function OfferteKaart({ o, s, herlaad }) {
   if (!o.companyId) return null;
   const st = offerteStand(s);
   const off = s?.data?.offerte || {};
+  const klus = isKlus(off);
   const t = offerteTotalen(off.regels);
   const open = async () => { await offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); };
   const akkoord = async (aan) => {
@@ -103,19 +108,23 @@ export function OfferteKaart({ o, s, herlaad }) {
           </div>
           {off.contract && <div className="card" style={{ padding: '6px 10px', marginTop: 6, borderColor: 'var(--gr)' }}>
             <b style={{ color: 'var(--gr)' }}><CheckCircle2 size={14} /> Definitief</b> <span className="hint" style={{ margin: 0 }}>{off.contract.at} door {off.contract.by}</span>
-            <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>
+            {off.contract.kind === 'klus'
+              ? <div>Eenmalige opdracht: {(off.contract.contracts || []).length ? <>vaste prijs <b>{off.contract.contracts.map((x) => x.name).join(', ')}</b></> : 'geen werk met een bedrag'}
+                {off.contract.workTicket && <> · werkticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.workTicket.id); }}>{off.contract.workTicket.ticketNumber || off.contract.workTicket.title}</a></>}
+                {off.contract.deliveryTicket && <> · leverticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.deliveryTicket.id); }}>{off.contract.deliveryTicket.ticketNumber || off.contract.deliveryTicket.title}</a></>}</div>
+              : <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>}
             {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}
             {(off.regels || []).some((r) => String(r.key || '').startsWith('lic.') || String(r.code || '').toUpperCase().startsWith('M')) && <div className="btns" style={{ marginTop: 6 }}>
               <Btn s v="p" icon={Receipt} onClick={async () => { const { offerteBestellen } = await import('./Pax8Inkoop.jsx'); offerteBestellen({ companyId: o.companyId, opportunityId: o.id, company: o.company }); }}
                 title="De offerte is goedgekeurd: bestel de licenties uit de offerte in Pax8 voor deze klant">Licenties bestellen in Pax8</Btn></div>}</div>}
           {['gemaakt', 'verstuurd', 'akkoord'].includes(st.k) && !off.contract && <div className="btns" style={{ marginTop: 6 }}>
             <Btn s v="p" icon={FileSignature} onClick={async () => { if (await offerteDefinitief({ o, s })) herlaad(); }}
-              title="De klant gaat akkoord: maak het contract in Autotask volgens deze offerte">Definitief maken: contract in Autotask</Btn>
+              title={klus ? 'De klant gaat akkoord: hardware bestellen en het werk inplannen (geen contract)' : 'De klant gaat akkoord: maak het contract in Autotask volgens deze offerte'}>{klus ? 'Definitief maken: opdracht in Autotask' : 'Definitief maken: contract in Autotask'}</Btn>
             {st.k !== 'akkoord' && <Btn s icon={CheckCircle2} onClick={() => akkoord(true)} title="Alleen vastleggen dat de klant akkoord ging (nog geen contract)">Alleen akkoord vastleggen</Btn>}</div>}
           {!['geen', 'concept', ''].includes(st.k) && <div style={{ marginTop: 6 }}>
             <DocStatus companyId={o.companyId} company={o.company} opportunityId={o.id} staat={s.docState || {}} docs={['offerte']} namen={{ offerte: 'Offerte' }} herlaad={herlaad} compact />
           </div>}
-          {st.k === 'akkoord' && <div className="btns" style={{ marginTop: 6 }}>
+          {st.k === 'akkoord' && !klus && <div className="btns" style={{ marginTop: 6 }}>
             <Btn s v="p" icon={FileText} onClick={async () => { await contractDocs({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); }}>Volgende stap: contractdocumenten</Btn>
             <Btn s onClick={() => akkoord(false)}>Akkoord weghalen</Btn></div>}
         </>)}
@@ -128,6 +137,58 @@ export function offerteDefinitief({ o, s }) {
 }
 
 function DefinitiefOfferte({ o, s, close }) {
+  const off = s?.data?.offerte || {};
+  if (isKlus(off)) return <DefinitiefKlus o={o} s={s} close={close} />;
+  return <DefinitiefContract o={o} s={s} close={close} />;
+}
+
+// v2.122.11: eenmalige klus: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst + leverticket.
+function DefinitiefKlus({ o, s, close }) {
+  const off = s?.data?.offerte || {};
+  const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
+  const bedrag = (r) => (Number(r.prijs) || 0) * (Number(r.aantal) || 0);
+  const hw = regels.filter((r) => String(r.code || '').toUpperCase().startsWith('P'));
+  const werk = regels.filter((r) => !String(r.code || '').toUpperCase().startsWith('P'));
+  const [start, setStart] = useState(String(off.uitvoerdatum || new Date().toISOString()).slice(0, 10));
+  const [won, setWon] = useState(!!o.id && !o.final);
+  const [uit, setUit] = useState(null);
+  const maak = async () => {
+    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind: 'klus', start, won }, { msg: 'Opdracht verwerken in Autotask...' });
+    if (r) { setUit(r); toast('Opdracht verwerkt in Autotask.', r.errors?.length ? 'o' : 'g'); }
+  };
+  if (uit) {
+    const c = uit.contract || {};
+    return (
+      <>
+        <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--gr)" />Opdracht definitief: {o.company}</h3>
+        <div className="list">
+          {(c.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>Vaste prijs (eenmalig), geen looptijd en niet het standaardcontract</div></span></div>)}
+          {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket in de L1-queue; uren hierop vallen onder de vaste prijs</div></span></div>}
+          {c.deliveryTicket && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
+        </div>
+        {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) staan op de bestellijst in Voorraad, gekoppeld aan deze offerte.</Msg>}
+        {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
+        <div className="foot"><button className="btn p" onClick={() => close(uit)}>Klaar</button></div>
+      </>);
+  }
+  return (
+    <>
+      <h3>Opdracht definitief maken: {o.company}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige klus</b> ({off.nummer || 'offerte'}): er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.</div>
+      <div className="list" style={{ margin: '8px 0' }}>
+        <div className="li"><Receipt size={15} /><span className="m"><b>Werk en eenmalige kosten: {eur(werk.reduce((a, r) => a + bedrag(r), 0))}</b>
+          <div className="hint" style={{ margin: 0 }}>{werk.length ? `Vaste prijs-opdracht in Autotask met een werkticket (${werk.map((r) => r.naam).join(', ')})` : 'Geen werk in de offerte'}</div></span></div>
+        <div className="li"><Receipt size={15} /><span className="m"><b>Hardware: {eur(hw.reduce((a, r) => a + bedrag(r), 0))}</b>
+          <div className="hint" style={{ margin: 0 }}>{hw.length ? `Op de bestellijst met een leverticket; gefactureerd bij levering (${hw.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})` : 'Geen hardware in de offerte'}</div></span></div>
+      </div>
+      <div><label className="f">Gewenste uitvoering</label><input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ width: 160 }} /></div>
+      {o.id && !o.final && <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={won} onChange={(e) => setWon(e.target.checked)} />Kans op gewonnen (definitief) zetten</label>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" onClick={maak}>Opdracht verwerken in Autotask</button></div>
+    </>);
+}
+
+function DefinitiefContract({ o, s, close }) {
   const off = s?.data?.offerte || {};
   const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
   const heeftPakket = regels.some((r) => /^[BVE]/i.test(String(r.code || '')) || /^(base|extra)/.test(String(r.key || '')));
@@ -192,7 +253,12 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   const huidig = useRef(null);
   useEffect(() => { signifyStatus().then(setSign); }, []);
   useEffect(() => {
-    api('sa.docs.lees', { companyId, opportunityId }).then((x) => { setS(x); setV(x.data); bewaard.current = JSON.stringify(x.data); }).catch((e) => setFout(e.message));
+    api('sa.docs.lees', { companyId, opportunityId }).then((x) => {
+      setS(x); bewaard.current = JSON.stringify(x.data);
+      // eenmalige klus zonder expliciete keuze (bijv. een offerte van voor v2.122.11): vastleggen en alles eenmalig (geen 'per maand' meer)
+      const of = x.data?.offerte;
+      setV(of && !of.soort && isKlus(of) ? { ...x.data, offerte: { ...of, soort: 'klus', verlengen: false, regels: (of.regels || []).map((r) => ({ ...r, periode: 'eenmalig' })) } } : x.data);
+    }).catch((e) => setFout(e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   huidig.current = v;
   // Sluiten zonder op te slaan (Esc, Sluiten): wat je invulde wordt toch bewaard bij de klant (zoals een concept)
@@ -203,6 +269,8 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
   if (fout) return <><h3>Offerte</h3><Msg kind="warn">{fout}</Msg><div className="foot"><button className="btn p" onClick={() => close()}>Sluiten</button></div></>;
   if (!s || !v) return <><h3>Offerte voor {company}</h3><Loading text="Gegevens ophalen uit Autotask..." /></>;
   const o = v.offerte || {};
+  const klus = isKlus(o);
+  const zetSoort = (soort) => setV({ ...v, offerte: { ...o, soort, ...(soort === 'klus' ? { verlengen: false, regels: (o.regels || []).map((r) => ({ ...r, periode: 'eenmalig' })) } : { verlengen: o.verlengen ?? true }) } });
   const zo = (k) => (w) => setV({ ...v, offerte: { ...o, [k]: w } });
   const z = (k) => (w) => setV({ ...v, [k]: w });
   const regels = o.regels || [];
@@ -290,15 +358,23 @@ function OfferteVenster({ companyId, company, opportunityId, close }) {
 
       <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
         <b style={{ color: 'var(--navy)' }}>Offerte</b>
+        <div className="sm-pakketten" style={{ margin: '6px 0 8px' }}>
+          <button type="button" className={`sm-pakket${klus ? ' on' : ''}`} onClick={() => zetSoort('klus')}>
+            <b>Eenmalige klus</b><span>Producten, hardware, werk of inrichting (bijv. wifi, router, pc): eenmalig, geen looptijd of verlenging</span></button>
+          <button type="button" className={`sm-pakket${!klus ? ' on' : ''}`} onClick={() => zetSoort('contract')}>
+            <b>Doorlopend contract</b><span>Beheerpakket, licenties en abonnementen: maandelijks, met looptijd en verlenging</span></button>
+        </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {fld('Titel', o.titel, zo('titel'), { w: 240, flex: 1 })}
           {fld('Offertenummer', o.nummer, zo('nummer'), { w: 160 })}
           {fld('Datum', v.documentdatum, z('documentdatum'), { type: 'date', w: 140 })}
           {fld('Geldig (dagen)', o.geldigDagen, zo('geldigDagen'), { type: 'number', w: 100 })}
-          {fld('Looptijd (maanden)', o.looptijdMaanden, zo('looptijdMaanden'), { type: 'number', w: 120 })}
-          {fld('Gewenste ingangsdatum', v.ingangsdatum, z('ingangsdatum'), { type: 'date', w: 150 })}
+          {klus ? fld('Gewenste uitvoering', o.uitvoerdatum, zo('uitvoerdatum'), { type: 'date', w: 150 })
+            : <>{fld('Looptijd (maanden)', o.looptijdMaanden, zo('looptijdMaanden'), { type: 'number', w: 120 })}
+              {fld('Gewenste ingangsdatum', v.ingangsdatum, z('ingangsdatum'), { type: 'date', w: 150 })}</>}
         </div>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" checked={o.verlengen !== false} onChange={(e) => zo('verlengen')(e.target.checked)} />Na de looptijd stilzwijgend verlengen</label>
+        {klus ? <div className="hint" style={{ margin: '6px 0 0' }}>Eenmalige klus: geen looptijd, ingangsdatum of verlenging. Alle regels zijn eenmalig; hardware wordt na akkoord besteld, het werk komt als vaste prijs op een werkticket.</div>
+          : <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" checked={o.verlengen !== false} onChange={(e) => zo('verlengen')(e.target.checked)} />Na de looptijd stilzwijgend verlengen</label>}
         <label className="f">Inleiding (leeg = standaardtekst)</label>
         <textarea rows={3} value={o.intro || ''} onChange={(e) => zo('intro')(e.target.value)} style={{ width: '100%' }} placeholder="Bedankt voor het prettige gesprek ..." />
       </div>
