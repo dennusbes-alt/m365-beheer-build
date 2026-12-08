@@ -49,7 +49,7 @@ function VastePrijs({ close, vooraf }) {
   const [prods, setProds] = useState(null);
   const [orders, setOrders] = useState([]);
   const [nieuw, setNieuw] = useState(null);   // formulier nieuw product
-  const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: '', description: '', hours: 2, amount: '', assign: 'queue' });
+  const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: '', description: '', hours: 2, amount: null, level: 'l2', assign: 'queue' });
   const [regels, setRegels] = useState([]);   // [{p?, nieuw?, order?, qty, status: voorraad|bestellen|besteld}]
   const [q, setQ] = useState('');
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
@@ -59,9 +59,13 @@ function VastePrijs({ close, vooraf }) {
   }, []);
   useEffect(() => { if (klant) api('at.contacten', { companyId: klant.id }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => setContacten([])); }, [klant]);
   // Standaard vaste prijs = uren x tarief (als het tarief bekend is), daarna vrij aan te passen
-  const tarief = opt?.rate;
+  // v2.124.4: tarief Level 1 of Level 2 kiezen; het bedrag volgt het voorstel tot je het zelf aanpast (dan blijft jouw bedrag
+  // staan, ook leeg tijdens het typen). 'Voorstel overnemen' zet het terug.
+  const tarieven = { l1: opt?.rateL1, l2: opt?.rateL2 ?? opt?.rate };
+  const tarief = tarieven[v.level] || null;
   const voorstel = tarief ? Math.round(Number(v.hours || 0) * tarief * 100) / 100 : '';
-  const bedrag = v.amount === '' ? voorstel : v.amount;
+  const eigen = v.amount !== null;
+  const bedrag = eigen ? v.amount : voorstel;
   const prijsVan = (r) => Number(r.p?.price ?? r.nieuw?.price ?? (r.order && (prods || []).find((p) => p.id === r.order.productId)?.price) ?? 0);
   const producten = regels.reduce((s, r) => s + prijsVan(r) * (parseInt(r.qty, 10) || 1), 0);
   const zoekIn = (t) => q && t.toLowerCase().includes(q.toLowerCase());
@@ -125,8 +129,15 @@ function VastePrijs({ close, vooraf }) {
         </div>)}
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Installatie (uren)</label><input type="number" step="0.25" min={0} value={v.hours} onChange={z('hours')} style={{ width: 110 }} /></div>
-        <div><label className="f">Vaste prijs installatie (excl. btw)</label><input type="number" step="0.01" value={bedrag} onChange={z('amount')} style={{ width: 170 }} placeholder="0 = geen vaste prijs" /></div>
-        <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>{tarief ? <span className="hint" style={{ margin: 0 }}>voorstel {v.hours || 0} x {eur(tarief)} · </span> : null}
+        <div><label className="f">Tarief</label>
+          <div className="btns" style={{ margin: 0 }}>
+            <Kies on={v.level === 'l1'} onClick={() => setV({ ...v, level: 'l1' })}>Level 1{tarieven.l1 ? ` · ${eur(tarieven.l1)}/u` : ''}</Kies>
+            <Kies on={v.level === 'l2'} onClick={() => setV({ ...v, level: 'l2' })}>Level 2{tarieven.l2 ? ` · ${eur(tarieven.l2)}/u` : ''}</Kies>
+          </div></div>
+        <div><label className="f">Vaste prijs installatie (excl. btw)</label><input type="number" step="0.01" min={0} value={bedrag} onChange={(e) => setV({ ...v, amount: e.target.value })} style={{ width: 170 }} placeholder="leeg of 0 = geen vaste prijs" /></div>
+        <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>
+          {tarief ? <span className="hint" style={{ margin: 0 }}>voorstel {v.hours || 0} uur x {eur(tarief)} = {eur(voorstel)}{eigen && Number(bedrag) !== voorstel ? <> · <button className="linkknop" onClick={() => setV({ ...v, amount: null })}>voorstel overnemen</button></> : null} · </span>
+            : <span className="hint" style={{ margin: 0 }}>{v.level === 'l1' ? 'Level 1' : 'Level 2'}-tarief onbekend: vul het bedrag zelf in · </span>}
           Totaal <b>{eur(Number(bedrag || 0) + producten)}</b> excl. btw</div>
       </div>
       <label className="f">Omschrijving / afspraken (optioneel)</label>
@@ -140,7 +151,7 @@ function VastePrijs({ close, vooraf }) {
         {Number(bedrag || 0) > 0 ? ' Met de vaste prijs maakt de app een Fixed Price-contract (met mijlpaal) en koppelt dat aan het ticket.' : ' Vul een vaste prijs in, dan komt er een Fixed Price-contract aan het ticket.'}</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
-          hours: Number(v.hours || 0), amount: Number(bedrag || 0), assign: v.assign,
+          hours: Number(v.hours || 0), amount: Number(bedrag || 0), level: v.level, assign: v.assign,
           products: regels.map((r) => ({ productId: r.p?.id || null, new: r.nieuw || null, orderId: r.order?.id || null, qty: Math.max(1, parseInt(r.qty, 10) || 1), status: r.status, supplier: r.supplier || '', contactId: r.contactId || null })) })}>
           <Ticket size={14} /> Aanmaken</button></div>
     </>);

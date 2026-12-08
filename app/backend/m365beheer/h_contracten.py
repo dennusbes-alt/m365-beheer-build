@@ -216,7 +216,19 @@ def sa_contract_opties(c: Ctx, b: dict) -> dict:
     if b.get('opportunityId'):
         uit['projectContract'] = (vast_van_kans(at, int(b['opportunityId']))['linked'] or {}).get('id')
     from .h_sdniveau import inrichting
-    uit['rate'] = inrichting().get('tariefL2') or inrichting().get('tariefL1')
+    inr = inrichting()
+    uit['rate'] = inr.get('tariefL2') or inr.get('tariefL1')
+    # v2.124.4: installatie tegen het Level 1- of Level 2-tarief (inrichting, anders het uurtarief van de rol in Autotask)
+    uit['rateL1'], uit['rateL2'] = inr.get('tariefL1'), inr.get('tariefL2')
+    if not uit['rateL1'] or not uit['rateL2']:
+        try:
+            from .h_prijzen import _rollen_l1_l2
+            from . import h_autotask as _A
+            rollen = _rollen_l1_l2(_A._at())
+            uit['rateL1'] = uit['rateL1'] or (rollen.get('l1') or {}).get('hourlyRate')
+            uit['rateL2'] = uit['rateL2'] or (rollen.get('l2') or {}).get('hourlyRate')
+        except Exception as e:  # noqa: BLE001
+            log.info('Tarieven L1/L2: %s', str(e)[:120])
     return uit
 
 
@@ -331,7 +343,8 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     bedrag = float(b.get('amount') or 0)
     con = vast_contract(at, company, f'Vaste prijs - {titel}'[:100], bedrag, float(b.get('hours') or 0), omschrijving=str(b.get('description') or '')) if bedrag > 0 else None
     ik, inst = A._ik(at), A._instellingen()
-    oms = (str(b.get('description') or '').strip() or titel) + (f"\n\nVaste prijs: € {bedrag:.2f} ({float(b.get('hours') or 0):g} uur)" if con else '')
+    niv = {'l1': ', Level 1-tarief', 'l2': ', Level 2-tarief'}.get(str(b.get('level') or ''), '')
+    oms = (str(b.get('description') or '').strip() or titel) + (f"\n\nVaste prijs: € {bedrag:.2f} ({float(b.get('hours') or 0):g} uur{niv})" if con else '')
     t = A._nieuw_ticket(at, company, titel[:250], oms, ik, inst, int(b['contactId']) if b.get('contactId') else None,
                         contract=con['id'] if con else None, zelf=b.get('assign') == 'me')
     besteld, onderweg, gekoppeld, fouten = [], [], [], []
