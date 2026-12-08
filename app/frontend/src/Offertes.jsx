@@ -2,7 +2,7 @@
 // keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useState } from 'react';
-import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, UserCheck, Wrench, X, KeyRound } from 'lucide-react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
@@ -121,16 +121,17 @@ export function AfnameStrip({ t, gen }) {
   const offertes = d.offers.filter((o) => !['afgewezen', 'ingetrokken'].includes(o.status));
   const c = d.contract;
   const regels = [
-    ['Contract', c ? `${c.name || 'contract'}${c.type ? ` (${c.type})` : ''}` : d.contract === null ? 'geen contract: uurtje factuurtje' : '', c ? (c.fixed ? 'b' : 'g') : ''],
-    ['Producten op het ticket', d.charges?.length ? d.charges.map((x) => x.what + (x.billed ? ' (gefactureerd)' : '')).join(', ') : d.charges ? 'geen' : '', d.charges?.length ? 'g' : ''],
-    ['Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()})`).join(', ') : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : ''],
-    ['Licentie / abonnement', lic.length ? licTekst(lic) : 'geen gekoppeld aan dit ticket', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
-    ...(tel.length ? [['Telefonie', licTekst(tel), tel.some((x) => x.status !== 'afgerond') ? 'o' : 'g']] : []),
-    ['Offerte', offertes.length ? offertes.map((o) => `${o.nr} (${o.statusLabel.toLowerCase()})`).join(', ') : 'geen', offertes.length ? 'b' : ''],
-  ].filter((r) => r[1]);
+    [ScrollText, 'Contract', c ? `${c.name || 'contract'}${c.type ? ` (${c.type})` : ''}` : d.contract === null ? 'geen (uurtje factuurtje)' : '', c ? (c.fixed ? 'b' : 'g') : ''],
+    [Package, 'Producten', d.charges?.length ? d.charges.map((x) => x.what + (x.billed ? ' (gefactureerd)' : '')).join(', ') : d.charges ? 'geen' : '', d.charges?.length ? 'g' : ''],
+    [Truck, 'Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()})`).join(', ') : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : ''],
+    [KeyRound, 'Licentie', lic.length ? licTekst(lic) : 'geen', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
+    ...(tel.length ? [[Phone, 'Telefonie', licTekst(tel), tel.some((x) => x.status !== 'afgerond') ? 'o' : 'g']] : []),
+    [FileText, 'Offerte', offertes.length ? offertes.map((o) => `${o.nr} (${o.statusLabel.toLowerCase()})`).join(', ') : 'geen', offertes.length ? 'b' : ''],
+  ].filter((r) => r[2]);
   return (
-    <div className="oa-samen" title="Wat er aan dit ticket hangt; de details staan onder Acties">{regels.map(([l, v, k]) => (
-      <span key={l} className={'oa-samen-r' + (k ? ' ' + k : ' leeg')}><span>{l}:</span> <b>{v}</b></span>))}</div>);
+    <div className="oa-samen">{regels.map(([Icoon, l, v, k]) => (
+      <div key={l} className={'oa-samen-r ' + (k || 'leeg')} title={`${l}: ${v}`}>
+        <i><Icoon size={15} /></i><span><small>{l}</small><b>{v}</b></span></div>))}</div>);
 }
 
 export function naarOfferte(id) {
