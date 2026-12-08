@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FolderKanban, Users, Building2, Check as CheckIcon, ChevronLeft, ChevronRight, Clock, Link2, ListChecks, RefreshCw, Search, Settings, SkipForward, Ticket, Trash2, User, UserPlus, UserX, Wand, X } from 'lucide-react';
 import { vergeetAtNamen } from './koppelingen.js';
 import { act, api } from './api.js';
+import { getUsers } from './store.jsx';
 import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
@@ -272,6 +273,17 @@ function ContactStap({ info, onKies, onTerug, terugTekst = 'Terug' }) {
   const [q, setQ] = useState('');
   const [nieuw, setNieuw] = useState(null);
   const [bezig, setBezig] = useState(false);
+  const [m365, setM365] = useState(null);   // {adres: actief} van de Microsoft 365-gebruikers van deze klant
+  const [alles, setAlles] = useState(false);
+  useEffect(() => {
+    // Alleen echte, actieve medewerkers voorop (feedback): Autotask-contacten vergelijken met de Microsoft 365-accounts van de klant
+    if (info?.tenantId) Promise.resolve(getUsers()).then((us) => {
+      const m = {};
+      (us || []).forEach((u) => [u.mail, u.upn, ...(u.aliases || [])].forEach((a) => { const k = String(a || '').replace(/^smtp:/i, '').toLowerCase(); if (k) m[k] = m[k] || !!u.on; }));
+      setM365(m);
+    }).catch(() => setM365({}));
+    else setM365({});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     (async () => {
       try {
@@ -282,7 +294,14 @@ function ContactStap({ info, onKies, onTerug, terugTekst = 'Terug' }) {
     })();
   }, []);
   const z = q.trim().toLowerCase();
-  const zichtbaar = (lijst || []).filter((c) => !z || `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(z));
+  // Systeem-, test- en functieadressen (backup-report, noreply, 'unknown') zijn geen medewerkers
+  const systeem = (c) => /\b(unknown|onbekend|test)\b/i.test(c.name || '') || /^(backup|report|noreply|no-reply|alert|alerts|monitor|monitoring|scan|scanner|printer|postmaster|mailer|system|systeem|helpdesk|support|test)[^@]*@/i.test(c.email || '');
+  const metM365 = !!m365 && (lijst || []).some((c) => c.email && m365[c.email.toLowerCase()] === true);   // geen enkele treffer = niet op Microsoft 365 filteren
+  const actief = (c) => !systeem(c) && (!metM365 || (c.email && m365[c.email.toLowerCase()] === true));
+  const gewoon = (lijst || []).filter(actief);
+  const overig = (lijst || []).length - gewoon.length;
+  const basis = alles || z ? (lijst || []) : gewoon;
+  const zichtbaar = basis.filter((c) => !z || `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(z));
   const begin = () => {
     // Zoektekst als startpunt: e-mailadres of naam
     const d = { firstName: '', lastName: '', email: '', phone: '' };
@@ -328,12 +347,15 @@ function ContactStap({ info, onKies, onTerug, terugTekst = 'Terug' }) {
         <div className="li" onClick={() => onKies(null)} style={{ cursor: 'pointer' }}>
           <UserX size={15} style={{ flex: 'none', color: 'var(--mu)' }} /><span className="m"><b>Geen contactpersoon</b><small>Ticket zonder contactpersoon aanmaken</small></span></div>
         {!lijst ? <Loading text="Contactpersonen ophalen..." /> : zichtbaar.length ? zichtbaar.slice(0, 250).map((c) => (
-          <div key={c.id} className="li" onClick={() => onKies(c)} style={{ cursor: 'pointer' }}>
-            <User size={15} style={{ flex: 'none', color: 'var(--hd)' }} />
-            <span className="m"><b>{c.name}</b><small>{[c.email, c.phone, c.title].filter(Boolean).join(' · ') || 'geen gegevens'}</small></span></div>))
+          <div key={c.id} className="li" onClick={() => onKies(c)} style={{ cursor: 'pointer', opacity: actief(c) ? 1 : 0.7 }}>
+            <User size={15} style={{ flex: 'none', color: actief(c) ? 'var(--hd)' : 'var(--mu)' }} />
+            <span className="m"><b>{c.name}</b><small>{[c.email, c.phone, c.title].filter(Boolean).join(' · ') || 'geen gegevens'}{!actief(c) ? (systeem(c) ? ' · systeem- of testadres' : metM365 ? ' · geen actief Microsoft 365-account' : '') : ''}</small></span></div>))
           : <div className="li empty">{z ? 'Niet gevonden. ' : 'Geen contactpersonen bij dit bedrijf. '}
             <button className="linkknop" onClick={begin}>Nieuwe contactpersoon aanmaken</button></div>}
       </div>
+      {lijst && overig > 0 && !z && <div className="hint" style={{ marginTop: 6 }}>
+        {alles ? 'Alle contactpersonen uit Autotask.' : `Alleen actieve medewerkers${metM365 ? ' (met een actief Microsoft 365-account)' : ''}.`}{' '}
+        <button className="linkknop" onClick={() => setAlles(!alles)}>{alles ? 'Alleen actieve medewerkers' : `Ook de overige ${overig} tonen`}</button></div>}
       {onTerug && <div className="foot"><button className="btn" onClick={onTerug}>{terugTekst}</button></div>}
     </>
   );
