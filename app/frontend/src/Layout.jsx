@@ -3,7 +3,7 @@
 // Voorkeuren (ingeklapt, geopende groep) staan lokaal in voorkeuren.json (prefs.ui): localStorage is na een herstart leeg.
 // Ctrl+klik / middenklik op een menu-item opent het onderdeel in een nieuw venster (data-naast, api.js).
 import { Component, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Briefcase, ChevronDown, ChevronRight, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, RefreshCw, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BarChart3, Briefcase, ChevronDown, ChevronRight, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, RefreshCw, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import logo from './assets/logo-wit.png';   // wit/cyaan logo voor de navy zijbalk
 import { act, api } from './api.js';
 
@@ -162,10 +162,25 @@ export function Topbar({ mobiel, onMenu, zoek, midden, rechts, user, versie, onA
 }
 
 // kruimelpad: [{label, onClick?}]
+// Terug naar het vorige scherm (v2.124): de app onthoudt welke schermen je opende (window.__jdTerug, gezet in App.jsx).
+// Ook met Alt+pijl links en de terugknop van de muis.
+export function TerugKnop() {
+  const [kan, setKan] = useState(() => !!(typeof window !== 'undefined' && window.__jdKanTerug));
+  useEffect(() => {
+    const f = (e) => setKan(!!e.detail);
+    window.addEventListener('jd-kan-terug', f);
+    return () => window.removeEventListener('jd-kan-terug', f);
+  }, []);
+  return (
+    <button type="button" className="bc-terug" disabled={!kan} onClick={() => window.__jdTerug && window.__jdTerug()}
+      title={kan ? 'Terug naar het vorige scherm (Alt+pijl links)' : 'Nog geen vorig scherm'}><ArrowLeft size={14} />Terug</button>);
+}
+
 export function Breadcrumbs({ pad }) {
   if (!pad || !pad.length) return null;
   return (
     <nav className="bc" aria-label="Kruimelpad">
+      <TerugKnop />
       {pad.map((x, i) => (
         <span key={i} className="bc-stap">
           {i > 0 && <ChevronRight size={13} className="bc-sep" />}

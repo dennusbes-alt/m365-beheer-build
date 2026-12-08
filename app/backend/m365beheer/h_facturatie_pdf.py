@@ -69,12 +69,16 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = maand (b
     p.set_font('LatoBlack', '', 14)
     p.set_text_color(*NAVY)
     p.cell(B, 7, k['name'], new_x='LMARGIN', new_y='NEXT')
+    if k.get('invoiceLabel'):
+        p.set_font('Lato', 'B', 10)
+        p.set_text_color(*BLAUW)
+        p.cell(B, 6, str(k['invoiceLabel'])[:110], new_x='LMARGIN', new_y='NEXT')
     p.set_font('Lato', '', 9.5)
     p.set_text_color(*LEI)
     datums = [l['date'] for l in k['lines'] if l['date']]
     periode = f"{_datum(min(datums))} t/m {_datum(max(datums))}" if datums else '-'
     p.cell(B, 5.5, f"Periode werkzaamheden: {periode}   |   {_uur(k['hours'])} uur   |   {len(k['tickets'])} ticket(s)", new_x='LMARGIN', new_y='NEXT')
-    if k.get('approved'):
+    if k.get('approved') and k['approved'].get('by'):
         a = k['approved']
         p.cell(B, 5.5, f"Goedgekeurd door {a.get('by') or '-'} op {str(a.get('at') or '').replace('T', ' ')}", new_x='LMARGIN', new_y='NEXT')
     p.ln(4)
@@ -122,20 +126,6 @@ def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = maand (b
     p.set_draw_color(*RAND)
     p.line(20, p.get_y(), 190, p.get_y())
     p.ln(3)
-
-    # Tickets op Ready to Invoice (bijv. licenties)
-    rti = [t for t in k['tickets'] if t['rti']]
-    if rti:
-        if p.get_y() > p.h - 50:
-            p.add_page()
-        p.set_font('Lato', 'B', 9.5)
-        p.set_text_color(*NAVY)
-        p.cell(B, 6, 'Te factureren via Exact (bijv. licentiewijzigingen)', new_x='LMARGIN', new_y='NEXT')
-        p.set_font('Lato', '', 8.8)
-        p.set_text_color(*LEI)
-        for t in rti:
-            p.cell(B, 5, f"  {t['number']}  {t['title'][:110]}", new_x='LMARGIN', new_y='NEXT')
-        p.ln(3)
 
     # Totalen
     if p.get_y() > p.h - 45:

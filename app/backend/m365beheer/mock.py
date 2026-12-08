@@ -1841,9 +1841,11 @@ def _fa_ophalen(*_a):
     regels = [(101, 701, 33, 1.0, 'Outlook-profiel opnieuw aangemaakt', None), (101, 701, 31, 0.5, 'Exchange-regel gecontroleerd', None),
               (101, 702, 31, 3.0, 'Intune-inschrijving laptops verkoop', None), (102, 703, 34, 0.25, 'Wachtwoord opnieuw ingesteld', None),
               (102, 704, 32, 4.0, 'Firewall-configuratie VPN aangepast', None), (102, 704, 32, 2.0, 'VPN-tunnel getest met klant', None),
-              (103, 705, 33, 0.75, 'Printer opnieuw geïnstalleerd', None), (101, 706, 33, 2.0, 'Werk binnen contract (telt niet)', 9001)]
+              (103, 705, 33, 0.75, 'Printer opnieuw geïnstalleerd', None), (101, 706, 33, 2.0, 'Werk binnen contract (telt niet)', 9001),
+              (103, 708, 32, 1.5, 'Netwerkswitch vervangen (bleef liggen uit een eerdere maand)', None)]
     for i, (comp, tk, res, uur, tekst, con) in enumerate(regels):
-        tijd.append({'id': n + i, 'ticketID': tk, 'taskID': None, 'resourceID': res, 'roleID': 1 if res in (31, 32) else 2, 'dateWorked': f'2026-11-{10 + i:02d}T00:00:00Z',
+        tijd.append({'id': n + i, 'ticketID': tk, 'taskID': None, 'resourceID': res, 'roleID': 1 if res in (31, 32) else 2,
+                     'dateWorked': f'2026-11-{10 + i:02d}T00:00:00Z' if tk != 708 else '2026-09-22T00:00:00Z',
                      'hoursWorked': uur, 'hoursToBill': uur, 'summaryNotes': tekst, 'contractID': con})
     tickets = {701: {'id': 701, 'ticketNumber': 'T20261110.0701', 'title': 'Outlook en Exchange problemen', 'companyID': 101},
                702: {'id': 702, 'ticketNumber': 'T20261112.0702', 'title': 'Laptops verkoop inschrijven', 'companyID': 101},
@@ -1851,9 +1853,26 @@ def _fa_ophalen(*_a):
                704: {'id': 704, 'ticketNumber': 'T20261114.0704', 'title': 'VPN valt weg', 'companyID': 102},
                705: {'id': 705, 'ticketNumber': 'T20261116.0705', 'title': 'Printer offline', 'companyID': 103},
                706: {'id': 706, 'ticketNumber': 'T20261117.0706', 'title': 'Regulier beheer', 'companyID': 101},
-               707: {'id': 707, 'ticketNumber': 'T20261120.0707', 'title': 'Licentie Business Premium toegevoegd (2x)', 'companyID': 103}}
-    return {'tijd': tijd, 'rti': [707], 'contracten': {9001: {'id': 9001, 'contractType': 7, 'contractName': 'Full service'}}, 'tm': {1}, 'tickets': tickets,
-            'taken': {}, 'projecten': {}, 'bedrijven': {101: 'Bakkerij De Korenaar B.V.', 102: 'Advocatenkantoor De Wit', 103: 'Installatiebedrijf Bos'},
+               707: {'id': 707, 'ticketNumber': 'T20261120.0707', 'title': 'Licentie Business Premium toegevoegd (2x)', 'companyID': 103},
+               708: {'id': 708, 'ticketNumber': 'T20260922.0708', 'title': 'Switch in de werkplaats defect', 'companyID': 103, 'status': 5, 'completedDate': '2026-09-23T10:00:00Z'},
+               720: {'id': 720, 'ticketNumber': 'T20261103.0720', 'title': 'Nieuwe firewall plaatsen (vaste prijs)', 'companyID': 102, 'status': 5,
+                     'contractID': 9020, 'completedDate': '2026-11-19T15:00:00Z'},
+               721: {'id': 721, 'ticketNumber': 'T20261125.0721', 'title': 'Wifi kantoor uitbreiden (vaste prijs)', 'companyID': 101, 'status': 8, 'contractID': 9021}}
+    for t in tickets.values():   # afgerond, behalve de VPN-storing (loopt nog: 'ticket nog open')
+        t.setdefault('status', 8 if t['id'] == 704 else 5)
+    projecten = {7301: {'id': 7301, 'projectName': 'Migratie fileserver naar SharePoint', 'companyID': 101, 'contractID': 9022, 'status': 5, 'completedDateTime': '2026-11-27T16:00:00Z'},
+                 7302: {'id': 7302, 'projectName': 'Nieuwe werkplekken kantoor', 'companyID': 103, 'contractID': 9023, 'status': 2}}
+    vaste = {9020: {'id': 9020, 'contractName': 'Offerte 2026-041 - Advocatenkantoor De Wit', 'companyID': 102},
+             9021: {'id': 9021, 'contractName': 'Vaste prijs - Wifi kantoor uitbreiden', 'companyID': 101},
+             9022: {'id': 9022, 'contractName': 'Offerte 2026-038 - Migratie fileserver', 'companyID': 101},
+             9023: {'id': 9023, 'contractName': 'Offerte 2026-044 - Werkplekken', 'companyID': 103}}
+    mijl = [{'id': 9420 + i, 'contractID': c, 'title': vaste[c]['contractName'], 'amount': a, 'dateDue': '2026-11-01T00:00:00Z', 'status': 1, 'contract': vaste[c],
+             'ticketId': tk, 'projectId': pid} for i, (c, a, tk, pid) in enumerate([(9020, 1450.0, 720, None), (9021, 890.0, 721, None), (9022, 3200.0, None, 7301), (9023, 2400.0, None, 7302)])]
+    pcharges = [{'id': 9601, 'projectID': 7301, 'name': 'Synology NAS (back-up tijdens migratie)', 'productID': 803, 'unitQuantity': 1, 'unitPrice': 649.0, 'datePurchased': '2026-11-05T10:00:00Z'}]
+    return {'tijd': tijd, 'rti': [707], 'contracten': {9001: {'id': 9001, 'contractType': 7, 'contractName': 'Full service'},
+                                                       **{c: {'id': c, 'contractType': 3, 'contractName': v['contractName']} for c, v in vaste.items()}}, 'tm': {1}, 'tickets': tickets,
+            'mijlpalen': mijl, 'pcharges': pcharges, 'klaarT': {'5'}, 'klaarP': {'5'},
+            'taken': {}, 'projecten': projecten, 'bedrijven': {101: 'Bakkerij De Korenaar B.V.', 102: 'Advocatenkantoor De Wit', 103: 'Installatiebedrijf Bos'},
             'mensen': _SD_MENSEN, 'rollen': {1: {'id': 1, 'name': 'Engineer', 'hourlyRate': 115}, 2: {'id': 2, 'name': 'Servicedesk', 'hourlyRate': 75}},
             'link': lambda tid: '', 'eind': {'complete': 5, 'invoice': 12}, 'alGeboekt': 12.5, 'geboektBekend': True}
 
@@ -2501,8 +2520,12 @@ def _fa_met_kosten(f):
         tk = {t.get('contractID'): t for t in _V.get('Tickets', []) if t.get('contractID')}
         for t in tk.values():
             r['tickets'].setdefault(t['id'], t)
-        r['mijlpalen'] = [{**m, 'contract': con.get(m.get('contractID')) or {}, 'ticketId': (tk.get(m.get('contractID')) or {}).get('id')}
-                          for m in _V['ContractMilestones'] if m.get('status') != 2]
+        pj = {p.get('contractID'): p for p in _V.get('Projects', []) if p.get('contractID')}
+        for pr in pj.values():
+            r['projecten'].setdefault(pr['id'], pr)
+        r['mijlpalen'] = (r.get('mijlpalen') or []) + [{**m, 'contract': con.get(m.get('contractID')) or {}, 'ticketId': (tk.get(m.get('contractID')) or {}).get('id'),
+                                                       'projectId': (pj.get(m.get('contractID')) or {}).get('id')}
+                                                      for m in _V['ContractMilestones'] if m.get('status') != 2]
         return r
     return g
 
@@ -3456,6 +3479,7 @@ def _fa_nul_filter(van, tot):
     weg = {str(v['id']) for v in _HFA._stand()['nul']}
     r['tijd'] = [x for x in r['tijd'] if str(x['id']) not in weg]
     r['charges'] = [x for x in r.get('charges') or [] if f"p{x['id']}" not in weg]
+    r['pcharges'] = [x for x in r.get('pcharges') or [] if f"q{x['id']}" not in weg]
     return r
 
 

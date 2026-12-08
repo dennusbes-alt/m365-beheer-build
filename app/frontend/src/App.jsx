@@ -256,6 +256,39 @@ export default function App() {
   useEffect(() => {   // verversen (Ctrl+R / F5): terug naar dit scherm
     zetScherm(fase === 'app' && info?.tenantId ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '');
   }, [fase, info, view, eerste]);
+  // Terugknop (v2.124): geschiedenis van geopende schermen (startscherm-tabblad of Microsoft 365-scherm bij een klant), max. 50.
+  const geschiedenis = useRef([]);
+  const plekNu = fase === 'app' && info?.tenantId ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
+  useEffect(() => {
+    if (!plekNu) return;
+    const h = geschiedenis.current;
+    // de eerste seconden na het opstarten (rol nog onbekend, scherm wordt hersteld) vervangen in plaats van een stap toevoegen
+    if (h.length <= 1 && Date.now() - (geschiedenis.t0 || (geschiedenis.t0 = Date.now())) < 4000) h.splice(0, h.length, plekNu);
+    else if (h[h.length - 1] !== plekNu) { h.push(plekNu); if (h.length > 50) h.shift(); }
+    window.__jdKanTerug = h.length > 1;
+    window.dispatchEvent(new CustomEvent('jd-kan-terug', { detail: h.length > 1 }));
+  }, [plekNu]);
+  const terugNaar = () => {
+    const h = geschiedenis.current;
+    if (h.length < 2) return;
+    h.pop();
+    const doel = h[h.length - 1];
+    window.__jdKanTerug = h.length > 1;
+    window.dispatchEvent(new CustomEvent('jd-kan-terug', { detail: h.length > 1 }));
+    const [soort, a, b] = doel.split(':');
+    if (soort === 'start') { setEerste(a); setFase('klanten'); }
+    else if (soort === 'm365') {
+      if (info && info.tenantId === a) { setView(b); setFase('app'); }
+      else window.dispatchEvent(new CustomEvent('jd-m365-open', { detail: { tid: a, view: b } }));
+    }
+  };
+  useEffect(() => {   // Alt+pijl links en de terugknop van de muis (knop 4)
+    const toets = (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); window.__jdTerug && window.__jdTerug(); } };
+    const muis = (e) => { if (e.button === 3) { e.preventDefault(); window.__jdTerug && window.__jdTerug(); } };
+    window.addEventListener('keydown', toets);
+    window.addEventListener('mouseup', muis);
+    return () => { window.removeEventListener('keydown', toets); window.removeEventListener('mouseup', muis); };
+  }, []);
   const wachtM365 = useRef(null);   // tweede venster op een Microsoft 365-scherm: openen zodra het klantenoverzicht er is
   const [m365Gen, setM365Gen] = useState(0);
   useEffect(() => {
@@ -600,6 +633,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const strips = <>{justdata && !alleenAdm && <KlokBalk strip />}{justdata && <Suspense fallback={null}><MeekijkBalk /></Suspense>}</>;
 
   if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
+  if (typeof window !== 'undefined') window.__jdTerug = terugNaar;
   let inhoud;
   if (fase === 'boot') inhoud = <div className="splash"><Loading text="Starten..." /></div>;
   else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase('klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;
