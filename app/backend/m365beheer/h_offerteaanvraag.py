@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta
@@ -909,4 +910,36 @@ def oa_afname(c: Ctx, b: dict) -> dict:
                 lic.append({'id': x['id'], 'what': f"{naam_soort(x)}: {x.get('qty', 0):+d} {x.get('product') or ''}", 'status': x.get('status'),
                             'statusLabel': {'open': 'Wacht op de directie', 'opgepakt': f"Opgepakt door {x.get('pickedBy') or 'directie'}", 'afgerond': 'Verwerkt op het contract'}.get(x.get('status'), x.get('status')),
                             'offer': x.get('offerNr') or '', 'at': x.get('at')})
-    return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat)}
+    return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat),
+            **(_ticket_contract(int(tid)) if tid else {})}
+
+
+_TC: dict = {}   # ticketId -> (tijd, {contract, charges}); 60 s, zodat het ticketvenster niet bij elke opbouw Autotask vraagt
+
+
+def _ticket_contract(tid: int) -> dict:
+    """Op welk contract het ticket staat (vaste prijs, Time & Materials, Full Service of geen) en welke producten erop staan.
+    Voor de samenvatting bovenaan 'Loopt buiten dit ticket'. Fout = leeg (de kaart werkt dan gewoon zonder)."""
+    import time
+    from . import h_autotask as A
+    oud = _TC.get(tid)
+    if oud and time.time() - oud[0] < 60:
+        return oud[1]
+    uit: dict = {'contract': None, 'charges': []}
+    try:
+        if A._sleutel() is None:
+            return {}
+        at = A._at()
+        t = at.req('GET', f'Tickets/{tid}').get('item') or {}
+        if t.get('contractID'):
+            k = at.req('GET', f"Contracts/{int(t['contractID'])}").get('item') or {}
+            soort = next((p['label'] for p in at.picklists('Contracts').get('contractType', []) if str(p['value']) == str(k.get('contractType'))), '')
+            uit['contract'] = {'id': k.get('id'), 'name': k.get('contractName') or '', 'type': soort,
+                               'fixed': bool(re.search(r'fixed|vaste', soort + ' ' + str(k.get('contractName') or ''), re.I))}
+        ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}])
+        uit['charges'] = [{'what': f"{float(x.get('unitQuantity') or 1):g}x {x.get('name') or 'product'}", 'billed': bool(x.get('isBilled'))} for x in ch]
+    except Exception as e:  # noqa: BLE001 - alleen een samenvatting
+        log.info('Contract/producten van ticket %s: %s', tid, str(e)[:160])
+        return {}   # onbekend: dan geen regel 'geen contract' tonen
+    _TC[tid] = (time.time(), uit)
+    return uit

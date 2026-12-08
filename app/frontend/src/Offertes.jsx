@@ -109,6 +109,30 @@ export function AfnameKaart({ t, project, onActie }) {
     </Card>);
 }
 
+// In één oogopslag: contract van het ticket, producten erop, bestellingen, licenties/abonnementen en offertes (ja of nee).
+export function AfnameStrip({ t, gen }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { if (t?.id) api('oa.afname', { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD(null)); }, [t?.id, gen]);
+  if (!d) return null;
+  const lic = d.licenses.filter((x) => !/telefonie/i.test(x.what));
+  const tel = d.licenses.filter((x) => /telefonie/i.test(x.what));
+  const licTekst = (l) => l.map((x) => `${x.what.replace(/^[^:]*:\s*/, '')} (${x.status === 'afgerond' ? 'op het contract, maandelijks' : x.status === 'opgepakt' ? 'opgepakt' : 'aangevraagd'})`).join(', ');
+  const lopendeOrders = d.orders.filter((x) => x.status !== 'binnen');
+  const offertes = d.offers.filter((o) => !['afgewezen', 'ingetrokken'].includes(o.status));
+  const c = d.contract;
+  const regels = [
+    ['Contract', c ? `${c.name || 'contract'}${c.type ? ` (${c.type})` : ''}` : d.contract === null ? 'geen contract: uurtje factuurtje' : '', c ? (c.fixed ? 'b' : 'g') : ''],
+    ['Producten op het ticket', d.charges?.length ? d.charges.map((x) => x.what + (x.billed ? ' (gefactureerd)' : '')).join(', ') : d.charges ? 'geen' : '', d.charges?.length ? 'g' : ''],
+    ['Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()})`).join(', ') : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : ''],
+    ['Licentie / abonnement', lic.length ? licTekst(lic) : 'geen gekoppeld aan dit ticket', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
+    ...(tel.length ? [['Telefonie', licTekst(tel), tel.some((x) => x.status !== 'afgerond') ? 'o' : 'g']] : []),
+    ['Offerte', offertes.length ? offertes.map((o) => `${o.nr} (${o.statusLabel.toLowerCase()})`).join(', ') : 'geen', offertes.length ? 'b' : ''],
+  ].filter((r) => r[1]);
+  return (
+    <div className="oa-samen" title="Wat er aan dit ticket hangt; de details staan onder Acties">{regels.map(([l, v, k]) => (
+      <span key={l} className={'oa-samen-r' + (k ? ' ' + k : ' leeg')}><span>{l}:</span> <b>{v}</b></span>))}</div>);
+}
+
 export function naarOfferte(id) {
   doorgeven.offerte = id;
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'offertes' } }));

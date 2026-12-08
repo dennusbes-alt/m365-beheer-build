@@ -22,7 +22,7 @@ import { zelfOpzeggen } from './Pax8Opzeggen.jsx';
 import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
-import { AfnameKaart, offerteAanvragen } from './Offertes.jsx';
+import { AfnameKaart, AfnameStrip, offerteAanvragen } from './Offertes.jsx';
 import { LopendChips } from './Lopend.jsx';
 import { serviceCall } from './Planning.jsx';
 import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
@@ -119,10 +119,12 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
       <div className="tv-body">
         <div className="tv-links">
           {/* v2.116: beschrijving (ingekort) en alle acties bovenaan, zodat je niet hoeft te scrollen; daarna invoer, advies en tijdlijn */}
-          <LicentieKaart t={tk} l={t.license} omg={omg} />
-          <AfnameKaart key={`af-${gen || 0}`} t={tk} onActie={klaar} />
+          {/* v2.124.8: één regel met wat er aan het ticket hangt (contract, producten, bestelling, licentie, offerte); de kaarten zelf onder Acties */}
+          <AfnameStrip t={tk} gen={gen} />
+          <LicentieKaart t={tk} l={t.license} omg={omg} />{/* alleen bij een actie die nu kan (bijv. gebruiker aanmaken): blijft boven */}
           <Beschrijving t={t} wijzig={wijzig} />
           <Card title="Acties" icon={ListChecks} className="tv-acties-kaart"><Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} /></Card>
+          <AfnameKaart key={`af-${gen || 0}`} t={tk} onActie={klaar} />
           <Invoer d={d} t={tk} klaar={klaar} />
           <OpenPunten t={t} gen={gen} klaar={klaar} />
           <ProblemKaart t={t} klaar={klaar} />
