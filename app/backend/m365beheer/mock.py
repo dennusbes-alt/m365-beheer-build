@@ -2316,6 +2316,12 @@ def _v_q(entiteit, filters, velden=None, max_=500, limiet=2000):
         return _oud_q(entiteit, filters, velden, max_, limiet)
     uit = list(_V[entiteit])
     for f in filters:
+        if f.get('op') == 'or':   # of-groep: minstens één deelfilter past
+            ok = set()
+            for g in f.get('items') or []:
+                ok |= {id(x) for x in _v_q(entiteit, [g], None, 10**6)}
+            uit = [x for x in uit if id(x) in ok]
+            continue
         w, veld = f.get('value'), f['field']
         if f['op'] == 'eq':
             uit = [x for x in uit if x.get(veld) == w or str(x.get(veld)).lower() == str(w).lower()]
@@ -2325,6 +2331,8 @@ def _v_q(entiteit, filters, velden=None, max_=500, limiet=2000):
             uit = [x for x in uit if x.get(veld) is not None]
         elif f['op'] == 'gte':
             uit = [x for x in uit if str(x.get(veld) or '') >= str(w)]
+        elif f['op'] in ('contains', 'beginsWith'):
+            uit = [x for x in uit if str(w).lower() in str(x.get(veld) or '').lower()]
     return uit[:max_]
 
 

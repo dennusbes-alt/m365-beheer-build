@@ -4395,3 +4395,26 @@ input.veld-leeg { border-color: #f0a3a3 !important; background: #fff8f8 }
 .oa-samen-r.leeg > i { color: var(--mu2) } .oa-samen-r.leeg b { font-weight: 600; color: var(--mu) }
 button.oa-samen-r { font: inherit; text-align: left; cursor: pointer; background: transparent; border-top: 0; border-right: 0; border-bottom: 0 }
 button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decoration: underline; text-decoration-color: #9fcfe6; text-underline-offset: 2px }
+
+/* v2.125 zoekvenster: uitklappen met filters per onderdeel, sorteren, alleen open, recent geopend */
+.gz-res.gz-groot { width: min(860px, 92vw); max-height: 76vh; padding: 0; display: flex; flex-direction: column; overflow: hidden }
+.gz-balk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--bd); background: #f4f9fc }
+.gz-filters { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto }
+.gz-f { border: 1px solid transparent; background: transparent; color: var(--mu); font: inherit; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px }
+.gz-f:hover { background: var(--acl); color: var(--navy) }
+.gz-f.on { background: var(--hd); color: #fff }
+.gz-f em { font-style: normal; font-size: 11px; font-weight: 800; background: rgba(0, 63, 107, .1); color: inherit; border-radius: 999px; padding: 0 6px }
+.gz-f.on em { background: rgba(255, 255, 255, .25) }
+.gz-opties { display: flex; align-items: center; gap: 10px; flex: none }
+.gz-opties select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--bd2); border-radius: 8px; background: #fff; color: var(--navy) }
+.gz-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--navy); cursor: pointer; white-space: nowrap }
+.gz-lijst { overflow: auto; padding: 6px }
+.gz-tip { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mu); padding: 6px 10px 2px }
+.gz-grp { display: flex; align-items: center; gap: 8px }
+.gz-grp span { font-size: 10.5px; color: var(--mu2); letter-spacing: 0 }
+.gz-meer { margin-left: auto; border: 0; background: none; color: var(--hd); font: inherit; font-size: 12px; font-weight: 700; text-transform: none; letter-spacing: 0; cursor: pointer; padding: 0 }
+.gz-leeg .gz-meer { margin-left: 8px }
+.gz-tijd { flex: none; font-size: 12px; color: var(--mu); white-space: nowrap }
+.gz-chip { flex: none; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--mu) }
+.gz-chip.r { background: var(--rdl); color: var(--rd) }
+.gz-it.dicht b { color: var(--mu); font-weight: 600 }
