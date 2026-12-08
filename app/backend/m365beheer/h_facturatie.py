@@ -288,6 +288,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
     klanten: dict = {}
     afgekeurd: list = []   # afgekeurd en (nog) niet gecorrigeerd: niet op de factuur
     loopt: list = []       # vaste prijs waarvan het ticket/project nog niet is afgerond
+    wachten: list = []     # tijdregels waarvan de week nog niet is goedgekeurd (tijdgoedkeuring): niet op de factuur, komen later vanzelf
 
     def klant(cid):
         return klanten.setdefault(cid, {'id': cid, 'name': r['bedrijven'].get(cid, f'Bedrijf {cid}'), 'lines': [], 'tickets': {}, 'groupMap': {}})
@@ -357,6 +358,12 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
         tarief = (inr['tariefL1'] if n in ('l1', 'l1lead') else inr['tariefL2'] if n == 'l2' else None) or float(rol.get('hourlyRate') or 0)
         if na_uren:
             tarief = na_uren_tarief()
+        if not _tijd_ok({'kind': 'hours', 'id': x['id'], 'resourceId': x.get('resourceID'), 'date': str(x.get('dateWorked') or '')[:10]}):
+            wachten.append({'id': x['id'], 'companyId': cid, 'company': r['bedrijven'].get(cid, ''), 'date': str(x.get('dateWorked') or '')[:10],
+                            'ticketId': x.get('ticketID'), 'ref': (t or {}).get('ticketNumber') or ((proj or {}).get('projectName') or ''),
+                            'title': (t or {}).get('title') or (taak or {}).get('title') or '', 'employee': r['mensen'].get(x.get('resourceID'), ''),
+                            'notes': notities, 'hours': round(uren, 2), 'amount': round(uren * tarief, 2)})
+            continue
         k = klant(cid)
         sl, info = t_groep(k, t) if t else p_groep(proj)
         regel(k, {'id': x['id'], 'kind': 'hours', 'afterHours': na_uren, 'date': str(x.get('dateWorked') or '')[:10], 'ticketId': x.get('ticketID'),
@@ -464,6 +471,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
                       'earlier': sum(k['earlierLines'] for k in uit),
                       'running': round(sum(x['amount'] for x in loopt), 2)},
            'running': sorted(loopt, key=lambda x: (x['company'].lower(), x['ref'])),
+           'waiting': sorted(wachten, key=lambda x: (x['employee'], x['date'])),
            'history': [{k: v for k, v in b.items() if k not in ('ids',)} for b in sorted(st['verwerkt'], key=lambda b: b.get('at', ''), reverse=True)[:40]],
            'invoiceStatus': r['eind']['invoice'] is not None, 'postedHours': r.get('alGeboekt', 0), 'postedKnown': r.get('geboektBekend', True),
            'carryMonths': OVERLOOP,
@@ -484,15 +492,8 @@ def _tijd_ok(l: dict) -> bool:
 @api('fa.overzicht')
 def fa_overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    d = overzicht(b.get('period'), bool(b.get('fresh')))
-    klanten = []
-    for k in d['customers']:   # per regel: is de tijd al goedgekeurd door de goedkeurder? (kopie: het overzicht zelf blijft in de cache)
-        ok = {str(l['id']): _tijd_ok(l) for l in k['lines']}
-        lines = [{**l, 'timeOk': ok[str(l['id'])]} for l in k['lines']]
-        facturen = [{**f, 'lines': [{**l, 'timeOk': ok[str(l['id'])]} for l in f['lines']], 'waitingTime': sum(1 for l in f['lines'] if not ok[str(l['id'])])}
-                    for f in k['invoices']]
-        klanten.append({**k, 'lines': lines, 'invoices': facturen, 'waitingTime': sum(1 for l in lines if not l['timeOk'])})
-    return {**d, 'customers': klanten, 'waitingTime': sum(k['waitingTime'] for k in klanten)}
+    # tijdregels die op de tijdgoedkeuring wachten staan al apart ('waiting') en nooit op een factuur
+    return overzicht(b.get('period'), bool(b.get('fresh')))
 
 
 def _klant(c: Ctx, b: dict) -> tuple[dict, dict]:
@@ -579,11 +580,6 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
     from .h_tarieven import tijd_goedkeuren
     at = A._at()
     alle_tijd = [l for _, f in paren for l in f['lines'] if l.get('kind') == 'hours' and str(l['id']).isdigit()]
-    wacht = [l for l in alle_tijd if not _tijd_ok(l)]
-    if wacht and not b.get('undo'):
-        wie_ = sorted({l.get('employee') or '?' for l in wacht})
-        raise ApiFout(f"{len(wacht)} tijdregel(s) zijn nog niet goedgekeurd in de tijdgoedkeuring ({', '.join(wie_)}). "
-                      'Eerst de week goedkeuren (Servicedesk > Tijd goedkeuren), daarna pas Approve & Post.')
     tijd_ids = [l['id'] for l in alle_tijd]
     at_res = tijd_goedkeuren(at, tijd_ids, A._ik(at), intrekken=bool(b.get('undo'))) if tijd_ids else {'ok': 0, 'errors': []}
     code = d['period']['code']

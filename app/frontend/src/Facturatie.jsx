@@ -171,8 +171,8 @@ function FacturatieUren() {
       {d.postedKnown === false && <Msg kind="warn">Autotask gaf niet door welke uren al zijn goedgekeurd en geboekt (BillingItems); er kunnen al gefactureerde uren tussen staan.</Msg>}
       {d.postedKnown !== false && d.postedHours > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Niet getoond: {nl(d.postedHours, 1)} uur die in Autotask al is goedgekeurd en geboekt (Approve and Post) of gefactureerd.</div>}
       {t.earlier > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{t.earlier} regel(s) uit een eerdere maand die nog niet zijn verwerkt (open posten, tot {d.carryMonths || 3} maanden terug), gemarkeerd met 'uit &lt;maand&gt;'.</div>}
-      <div className="hint" style={{ margin: '0 0 8px' }}>Keur uren pas goed als de timesheets van die week zijn goedgekeurd (Servicedesk &gt; Tijd goedkeuren). Na goedkeuren in Autotask nog Approve &amp; Post (kan niet via de API).</div>
-      {d.waitingTime > 0 && <Msg kind="warn">{d.waitingTime} tijdregel(s) wachten nog op de tijdgoedkeuring (Servicedesk &gt; Tijd goedkeuren). Facturen met zulke regels kun je pas goedkeuren als de week van de medewerker is goedgekeurd.</Msg>}
+      <div className="hint" style={{ margin: '0 0 8px' }}>Werkwijze: goedkeuren, factuur in Exact maken en 'Verwerkt in Exact' afvinken. Daarna één keer per maand in Autotask Approve &amp; Post t/m het einde van die maand.</div>
+      {(d.waiting || []).length > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{d.waiting.length} tijdregel(s) wachten nog op de tijdgoedkeuring en staan daarom niet op de facturen (onderaan, 'Wacht op tijdgoedkeuring'). Ze komen vanzelf op een factuur zodra de week van de medewerker is goedgekeurd.</div>}
 
       {hist && (
         <div className="mg-kaart">
@@ -214,7 +214,7 @@ function FacturatieUren() {
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={kSel.includes(k.id)} onChange={(e) => setKSel((s) => (e.target.checked ? [...s, k.id] : s.filter((x) => x !== k.id)))} /></td>
                 <td>{open[k.id] ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</td>
                 <td><b>{k.name}</b><div className="hint" style={{ margin: 0 }}>{k.groups.length === 1 ? '1 onderdeel' : `${k.groups.length} onderdelen`}: {k.groups.map((g) => g.type.toLowerCase()).filter((x, i, a) => a.indexOf(x) === i).join(', ')} · {k.invoices.length > 1 ? `${k.invoices.length} facturen` : 'totaalfactuur'}
-                  {k.earlierLines ? ` · ${k.earlierLines} uit eerdere maand` : ''}{k.noRate ? ` · ${k.noRate} zonder tarief` : ''}{k.waitingTime ? ` · ${k.waitingTime} wacht op tijdgoedkeuring` : ''}{k.lines.some((l) => l.corrected) ? ' · gecorrigeerd na afkeuren' : ''}</div></td>
+                  {k.earlierLines ? ` · ${k.earlierLines} uit eerdere maand` : ''}{k.noRate ? ` · ${k.noRate} zonder tarief` : ''}{k.lines.some((l) => l.corrected) ? ' · gecorrigeerd na afkeuren' : ''}</div></td>
                 <td style={{ textAlign: 'right' }}>{nl(k.hours, 2)}</td>
                 <td style={{ textAlign: 'right' }}>{eur(k.subtotal)}</td>
                 <td style={{ textAlign: 'right' }}><b style={{ fontSize: 15 }}>{eur(k.total)}</b></td>
@@ -249,6 +249,19 @@ function FacturatieUren() {
                 <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.projectId ? <button className="linkknop" onClick={() => openProject(x.projectId)}>Project {x.ref}</button> : x.ref}
                   <div className="hint" style={{ margin: 0 }}>{x.title}</div></td>
                 <td>{x.contract}</td><td style={{ textAlign: 'right' }}>{eur(x.amount)}</td><td><Chip k="o">{x.reason}</Chip></td></tr>))}</tbody>
+          </table>
+        </div>)}
+
+      {(d.waiting || []).length > 0 && (
+        <div className="mg-kaart">
+          <h3><span><Clock size={17} />Wacht op tijdgoedkeuring ({d.waiting.length} · {eur(d.waiting.reduce((s, x) => s + x.amount, 0))})</span></h3>
+          <div className="hint" style={{ marginTop: 0 }}>De week van de medewerker is nog niet goedgekeurd (Servicedesk &gt; Tijd goedkeuren). Deze regels staan niet op de facturen hierboven en komen vanzelf terug zodra de week is goedgekeurd.</div>
+          <table style={{ width: '100%' }}>
+            <thead><tr><th>Datum</th><th>Klant</th><th>Ticket</th><th>Medewerker</th><th>Werkzaamheden</th><th style={{ textAlign: 'right' }}>Uren</th><th style={{ textAlign: 'right' }}>Bedrag</th></tr></thead>
+            <tbody>{d.waiting.map((x) => (
+              <tr key={x.id}><td>{datum(x.date)}</td><td>{x.company}</td>
+                <td>{x.ticketId ? <button className="linkknop" onClick={() => openTicket(x.ticketId)}>{x.ref}</button> : x.ref} <span className="hint" style={{ margin: 0 }}>{x.title}</span></td>
+                <td>{x.employee}</td><td>{x.notes}</td><td style={{ textAlign: 'right' }}>{nl(x.hours, 2)}</td><td style={{ textAlign: 'right' }}>{eur(x.amount)}</td></tr>))}</tbody>
           </table>
         </div>)}
 
@@ -301,7 +314,7 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
           <div className="headrow" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
             <div><b style={{ fontSize: 15 }}>{meer ? `Factuur ${f.n}: ` : ''}{f.label}</b>
               <div className="hint" style={{ margin: 0 }}>{f.lines.length} regel(s){f.hours ? ` · ${nl(f.hours, 2)} uur` : ''} · {eur(f.subtotal)} excl. btw · btw {eur(f.vat)} · <b>{eur(f.total)}</b> incl. btw
-                {f.waitingTime ? ` · ${f.waitingTime} wacht op tijdgoedkeuring` : ''}{f.openLines ? ` · ${f.openLines} op een open ticket` : ''}</div></div>
+                {f.openLines ? ` · ${f.openLines} op een open ticket` : ''}</div></div>
             <div className="btns" style={{ margin: 0 }}>
               {goedF(f) ? <Chip k="g" title={String(f.approved.at || '').replace('T', ' ')}>goedgekeurd · {f.approved.by}</Chip>
                 : f.approved ? <Chip k="o" title="Er zijn regels bijgekomen of weggevallen">gewijzigd na goedkeuring</Chip> : <Chip k="mu">nog goedkeuren</Chip>}
