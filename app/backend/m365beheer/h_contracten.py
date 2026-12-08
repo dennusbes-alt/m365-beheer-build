@@ -418,6 +418,27 @@ def sa_vp_opties(c: Ctx, b: dict) -> dict:
     return opties(c, {'companyId': b['companyId']})
 
 
+def _maandwijziging(c: Ctx, at, company: int, klant: str, t: dict, naam: str, n: int, x: dict) -> None:
+    """Licentie/dienst van een vaste prijs-ticket als afgeronde wijziging in de licentiehistorie, zodat hij in Facturatie >
+    Maandwijzigingen staat (maandelijks via het contract, nooit via de vaste prijs)."""
+    import uuid
+    from . import h_autotask as A
+    from . import h_licenties as L
+    try:
+        ik = A._ik(at)
+        with L._lock:
+            lijst = L._stand(True)
+            nu = datetime.now()
+            lijst.append({'id': uuid.uuid4().hex[:10], 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': ik['name'], 'byMail': L._mail(c), 'byId': ik['id'],
+                          'companyId': int(company), 'company': klant[:100], 'product': naam[:150], 'qty': int(n), 'note': 'Vaste prijs-ticket',
+                          'ticketId': int(t['id']), 'ticketNumber': t.get('number') or '', 'status': 'afgerond', 'doneBy': ik['name'],
+                          'doneAt': nu.strftime('%Y-%m-%d %H:%M'), 'doneTs': nu.timestamp(), 'result': f'{n:+d} {naam} op het contract (vaste prijs-ticket)', 'auto': True,
+                          **({'serviceId': int(x['id'])} if x.get('kind') != 'bundle' else {'soort': 'pakket'})})
+            L._bewaar(lijst)
+    except Exception as e:  # noqa: BLE001 - de contractwijziging is gelukt; alleen de historie ontbreekt dan
+        log.info('Maandwijziging vaste prijs vastleggen: %s', str(e)[:160])
+
+
 def _vp_diensten(c: Ctx, at, company: int, b: dict, t: dict, fouten: list) -> list[str]:
     """Licenties/diensten (bijv. 2x tabletbeheer) en pakketten maandelijks op het contract van de klant (nooit op de vaste prijs).
     contractId: gekozen contract, 'nieuw-tm' (klant heeft er geen) of leeg = het standaardcontract. Weigert een Time & Materials-contract
@@ -464,6 +485,7 @@ def _vp_diensten(c: Ctx, at, company: int, b: dict, t: dict, fouten: list) -> li
                 log.info('Vaste prijs %s: T&M weigerde de dienst (%s), op het dienstencontract', naam, str(e)[:80])
                 wat = contract_aanpassen(at, dc, soort, int(x['id']), n) + f" op 'Diensten - {klant}'"
             uit.append(f"{n}x {naam} ({wat})")
+            _maandwijziging(c, at, company, klant, t, naam, n, x)
         except ApiFout as e:
             fouten.append(f'{naam}: {str(e)[:140]}')
     if uit:

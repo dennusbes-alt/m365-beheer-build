@@ -138,7 +138,7 @@ function VastePrijs({ close, vooraf }) {
             <Btn s onClick={() => setNieuw(null)}>Annuleren</Btn></div>
         </div>)}
       {klant && <>
-        <label className="f">Licenties en diensten <span className="hint" style={{ display: 'inline', margin: 0 }}>(maandelijks, op het contract van de klant, niet in de vaste prijs)</span></label>
+        <label className="f">Licenties en diensten <span className="hint" style={{ display: 'inline', margin: 0 }}>(maandwijziging op het servicedeskcontract van de klant, nooit op het vaste prijs-contract; staan daarna bij Facturatie &gt; Maandwijzigingen)</span></label>
         {lo === null ? <Loading text="Contracten en diensten ophalen..." /> : lo.error ? <Msg kind="warn">{lo.error}</Msg> : <>
           {diensten.map((d, i) => (
             <div key={`${d.kind}${d.id}`} style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '4px 0' }}>
