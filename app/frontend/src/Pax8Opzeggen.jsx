@@ -2,7 +2,7 @@
 // Per abonnement kiest de app wat kan: per direct (7-dagenvenster of geen termijn), per einde termijn (jaar/maand), of minderen
 // klaarzetten tot direct na de verlenging. Tijdlijn per abonnement, besparing en tot wanneer de klant nog betaalt.
 import { useEffect, useState } from 'react';
-import { CalendarClock, CheckCircle2, Clock, Minus, Plus, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, Clock, FileText, Minus, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
@@ -24,7 +24,7 @@ export async function zelfOpzeggen(t) {
   const k = (st.companies || []).find((x) => x.autotaskId != null && String(x.autotaskId) === String(t.companyId));
   if (!k) { toast(`${t.company || 'Deze klant'} is in Pax8 niet gekoppeld aan het Autotask-bedrijf. Koppel hem in Pax8 > Bestellen (Niet gekoppeld).`, 'o'); return null; }
   const r = await api('px.inkoop.abonnementen', { companyId: k.id }, { msg: 'Licenties ophalen bij Pax8...' }).catch((e) => { toast(e.message || String(e), 'r'); return null; });
-  const subs = (r?.subscriptions || []).filter((s) => s.status !== 'PendingCancel' && s.qty > 0);
+  const subs = (r?.subscriptions || []).filter((s) => s.status !== 'PendingCancel' && !s.endingOn && s.qty > 0);
   if (!subs.length) { toast(`${k.name} heeft geen lopende licenties in Pax8.`, 'o'); return null; }
   return opzeggen(subs.map((s) => ({ id: s.id })), { kiezen: true, ticketId: t.id, titel: `Opzeggen of minderen bij ${k.name} (ticket ${t.number || t.id})` });
 }
@@ -72,7 +72,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
       setD(r);
       const k = {};
       r.subscriptions.forEach((s) => {
-        if (s.error || s.status === 'PendingCancel' || s.status === 'Cancelled') return;
+        if (s.error || s.status === 'PendingCancel' || s.endingOn || s.status === 'Cancelled') return;
         const it = items.find((x) => String(x.id) === String(s.id)) || {};
         const weg = Math.min(s.qty, it.remove || s.qty);
         k[s.id] = { on: !kiezen, mode: weg < s.qty ? 'minder' : 'opzeggen', qty: s.qty - weg, when: s.advice?.now ? 'nu' : 'einde' };
@@ -98,7 +98,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} />Doorgegeven aan Pax8</h3>
       <div className="oz-uitkomst">{uit.map((x) => <div key={x.id} className={x.ok ? 'ok' : 'fout'}>{x.ok ? (x.planned ? <Clock size={15} /> : <CheckCircle2 size={15} />) : <XCircle size={15} />}<span>{x.text}</span></div>)}</div>
-      {uit.some((x) => x.planned) && <div className="hint">Klaargezet = de app voert de verlaging zelf uit direct na de verlenging (Servicedesk ziet dit in Pax8 &gt; Abonnementen &gt; Gepland).</div>}
+      {uit.some((x) => x.planned) && <div className="hint">Klaargezet = de app voert de verlaging zelf uit direct na de verlenging (zichtbaar in Pax8 &gt; Abonnementen &gt; Wat er nog gaat gebeuren).</div>}
       <div className="foot"><button className="btn p" onClick={() => close(true)}>Klaar</button></div>
     </>);
   return (
@@ -113,7 +113,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
         {subs.map((s) => {
           const k = keuze[s.id];
           if (s.error) return <Msg key={s.id} kind="warn">{s.error}</Msg>;
-          if (!k) return <div key={s.id} className="oz-kaart uit"><b>{kort(s.product)}</b> · {s.company}<span className="hint" style={{ margin: 0 }}> · {s.status === 'PendingCancel' ? 'opzegging al doorgegeven' : 'opgezegd'}</span></div>;
+          if (!k) return <div key={s.id} className="oz-kaart uit"><b>{kort(s.product)}</b> · {s.company}<span className="hint" style={{ margin: 0 }}> · {s.status === 'PendingCancel' || s.endingOn ? `al opgezegd, loopt af op ${nl(s.endingOn || s.commitmentEnd)}` : 'opgezegd'}</span></div>;
           const a = s.advice || {};
           return (
             <div key={s.id} className={`oz-kaart${k.on ? ' on' : ''}`}>
@@ -170,7 +170,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
               {perStuk(s) != null && <em>{eur(perStuk(s) * weg(s))} p/m</em>}
             </div>);
         })}
-        <Msg kind="info">Dit gaat echt naar Pax8. Opzeggen per einde termijn kun je tot die datum in Pax8 nog terugdraaien; klaargezette verlagingen annuleer je in Pax8 &gt; Abonnementen &gt; Gepland.</Msg>
+        <Msg kind="info">Dit gaat echt naar Pax8. De app leest daarna in Pax8 na of de opzegging is vastgelegd en toont alles onder Pax8 &gt; Abonnementen &gt; Wat er nog gaat gebeuren. Een opzegging terugdraaien kan alleen in de Pax8-portal; klaargezette verlagingen annuleer je in de app.</Msg>
       </div>}
       <div className="foot"><button className="btn" onClick={() => (stap === 2 ? setStap(1) : close(null))}>{stap === 2 ? 'Terug' : 'Annuleren'}</button>
         {stap === 1 ? <Btn v="p" disabled={!geldig} onClick={() => setStap(2)}>Verder ({gekozen.length})</Btn> : <Btn v="d" icon={Trash2} onClick={uitvoeren}>Doorgeven aan Pax8</Btn>}</div>
@@ -188,5 +188,61 @@ export function Gepland({ ver }) {
     <div className="oz-gepland">
       <b><Clock size={15} /> Klaargezet: {d.length} verlaging(en) na de verlenging</b>
       {d.map((x) => <div key={x.key}><span>{kort(x.product)} bij {x.company}: van {x.from} naar {x.to}, na {nl(x.due)} <small>(door {x.by})</small></span><Btn s onClick={() => weg(x)}>Annuleren</Btn></div>)}
+    </div>);
+}
+
+// Alles wat nog gaat gebeuren met Pax8-abonnementen (Pax8 > Abonnementen, bovenaan)
+const dagenNog = (d) => Math.max(0, Math.round((new Date(`${d}T12:00:00`) - new Date()) / 86400000));
+export function Toekomst({ ver, compact }) {
+  const [d, setD] = useState(null);
+  const laad = () => api('px.inkoop.toekomst', {}, { quiet: true }).then(setD).catch(() => setD({ ending: [], unconfirmed: [], reductions: [], contract: [] }));
+  useEffect(() => { laad(); }, [ver]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return null;
+  const { ending = [], unconfirmed = [], reductions = [], contract = [] } = d;
+  if (!ending.length && !unconfirmed.length && !reductions.length && !contract.length) return null;
+  const annuleer = async (x) => { if (await act('px.inkoop.gepland.weg', { key: x.key }, { msg: 'Annuleren...' })) laad(); };
+  const STAND = {
+    wacht: (x) => <span className="tk-stand wacht"><Clock size={13} />Wacht op de verlenging. De app geeft het door tussen {nl(x.from)} en {nl(x.until)}.</span>,
+    nu: (x) => <span className="tk-stand nu"><RefreshCw size={13} />Wordt nu doorgegeven (tot en met {nl(x.until)}).{x.lastError ? ` Laatste poging ${x.lastTry}: ${x.lastError}` : ''}</span>,
+    'te-laat': (x) => <span className="tk-stand laat"><XCircle size={13} />Niet gelukt voor {nl(x.until)}{x.lastError ? ` (${x.lastError})` : ''}. Pas het aantal zelf aan in Pax8 en annuleer dit dan.</span>,
+  };
+  return (
+    <div className={`tk-blok${compact ? ' compact' : ''}`}>
+      <div className="tk-kop"><CalendarClock size={17} /><b>Wat er nog gaat gebeuren</b><span>alles wat al is doorgegeven en op een latere datum ingaat</span></div>
+      {ending.length > 0 && <div className="tk-groep">
+        <div className="tk-gkop"><XCircle size={15} />Loopt af <em>{ending.length}</em><span>Opgezegd en nog actief tot de einddatum. Zo staat het in Pax8; tot die dag betaalt de klant door.</span></div>
+        {ending.map((s) => (
+          <div key={s.id} className="tk-rij">
+            <span className="tk-wat"><b>{kort(s.product)}</b><small>{s.company} · {s.qty} licentie{s.qty === 1 ? '' : 's'}{s.by ? ` · opgezegd door ${s.by}` : ''}</small></span>
+            <span className="tk-datum"><b>{nl(s.endingOn)}</b><small>nog {dagenNog(s.endingOn)} dagen</small></span>
+            <span className="tk-ok" title="De einddatum staat zo in Pax8"><CheckCircle2 size={14} />vastgelegd in Pax8</span>
+          </div>))}
+      </div>}
+      {unconfirmed.length > 0 && <div className="tk-groep let">
+        <div className="tk-gkop"><AlertTriangle size={15} />Nog niet zichtbaar in Pax8 <em>{unconfirmed.length}</em><span>Doorgegeven, maar Pax8 laat (nog) geen einddatum zien. De app kijkt elke 30 minuten opnieuw; staat het er na een dag nog niet, controleer het dan in Pax8.</span></div>
+        {unconfirmed.map((x) => (
+          <div key={`${x.id}${x.at}`} className="tk-rij">
+            <span className="tk-wat"><b>{kort(x.product)}</b><small>{x.company} · {x.qty} licentie{x.qty === 1 ? '' : 's'} · door {x.by} op {x.at}</small></span>
+            <span className="tk-datum"><b>{nl(x.date)}</b><small>gevraagd</small></span>
+            <span className="tk-let"><AlertTriangle size={14} />niet bevestigd</span>
+          </div>))}
+      </div>}
+      {reductions.length > 0 && <div className="tk-groep">
+        <div className="tk-gkop"><Clock size={15} />Klaargezet: minder licenties na de verlenging <em>{reductions.length}</em><span>Pax8 kan een verlaging niet vooruit plannen. De app geeft hem zelf door direct na de verlenging, en controleert daarna in Pax8 of het nieuwe aantal klopt. Dit gebeurt zolang iemand met Pax8-rechten de app open heeft.</span></div>
+        {reductions.map((x) => (
+          <div key={x.key} className={`tk-rij st-${x.state}`}>
+            <span className="tk-wat"><b>{kort(x.product)}</b><small>{x.company} · van {x.from} naar {x.to} ({x.from - x.to} eraf) · door {x.by}</small>{STAND[x.state]?.(x)}</span>
+            <span className="tk-datum"><b>{nl(x.due)}</b><small>verlenging</small></span>
+            <Btn s onClick={() => annuleer(x)}>Annuleren</Btn>
+          </div>))}
+      </div>}
+      {contract.length > 0 && <div className="tk-groep">
+        <div className="tk-gkop"><FileText size={15} />Contract in Autotask wordt aangepast <em>{contract.length}</em><span>Bij een opzegging per einde termijn blijft de licentie tot die dag op het contract; daarna haalt de app hem eraf (en zet het bij de maandwijzigingen).</span></div>
+        {contract.map((x) => (
+          <div key={x.key} className="tk-rij">
+            <span className="tk-wat"><b>{x.klant}</b><small>{(x.lines || []).map((l) => `${l.delta > 0 ? '+' : ''}${l.delta} ${kort(l.productName)}`).join(', ')}</small></span>
+            <span className="tk-datum"><b>{nl(x.due)}</b><small>nog {dagenNog(x.due)} dagen</small></span>
+          </div>))}
+      </div>}
     </div>);
 }

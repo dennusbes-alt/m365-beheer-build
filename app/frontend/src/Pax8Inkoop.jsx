@@ -12,7 +12,7 @@ import { DataTabel } from './MgInzicht.jsx';
 import { doorgeven, openBedrijf, openTicket, startTab } from './store.jsx';
 import { KoppelRegel } from './ActiefTicket.jsx';
 import { pax8BedrijfMaken } from './Pax8Bedrijf.jsx';
-import { Gepland, opzeggen } from './Pax8Opzeggen.jsx';
+import { Gepland, Toekomst, opzeggen } from './Pax8Opzeggen.jsx';
 import Ongebruikt from './Pax8Ongebruikt.jsx';
 import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
@@ -28,7 +28,7 @@ const SOORT_UITLEG = {
   'jaar-jaar': 'jaarverbintenis, per jaar vooraf betalen',
 };
 
-const STATUS_NL = { Active: 'actief', PendingCancel: 'opzegging gepland', Cancelled: 'opgezegd', Converted: 'omgezet', Trial: 'proef', Inactive: 'inactief' };
+const STATUS_NL = { Active: 'actief', PendingCancel: 'loopt af', Cancelled: 'opgezegd', Converted: 'omgezet', Trial: 'proef', Inactive: 'inactief' };
 const verbintenis = (t) => { const s = String(t || '').toLowerCase(); const n = (s.match(/\d+/) || [])[0];
   return !s || /month/.test(s) ? 'maandelijks opzegbaar' : /year/.test(s) ? `verbintenis ${n && n !== '1' ? `${n} jaar` : '1 jaar'}` : `verbintenis ${t}`; };
 
@@ -509,7 +509,7 @@ function Klantenoverzicht() {
   ];
   const kolRegel = (metKlant) => [
     ...(metKlant ? [{ k: 'company', l: 'Klant' }] : []),
-    { k: 'product', l: 'Product', f: (r) => <span><b>{r.product}</b>{r.gone && <Chip k="r">weg sinds vorige maand</Chip>}{r.status === 'PendingCancel' && <Chip k="o">opzegging{r.cancelDate ? ` per ${datum(r.cancelDate)}` : ''}</Chip>}</span> },
+    { k: 'product', l: 'Product', f: (r) => <span><b>{r.product}</b>{r.gone && <Chip k="r">weg sinds vorige maand</Chip>}{(r.status === 'PendingCancel' || r.endingOn) && <Chip k="o">loopt af{r.endingOn || r.cancelDate ? ` ${datum(r.endingOn || r.cancelDate)}` : ''}</Chip>}</span> },
     { k: 'soort', l: 'Soort', t: 'Looptijd-betaling', f: (r) => <Chip k={r.soort === 'maand-maand' ? '' : r.soort.endsWith('-jaar') ? 'g' : 'b'} title={SOORT_UITLEG[r.soort] || ''}>{r.soort}</Chip> },
     { k: 'looptijdLabel', l: 'Looptijd' },
     { k: 'betalingLabel', l: 'Betaling' },
@@ -559,7 +559,7 @@ const KL_FN = { alle: () => true, gewijzigd: (r) => r.diff !== 0, meer: (r) => r
   inact: (r) => r.status && r.status !== 'Active', leeg: (r) => r.qty === 0 };
 const KL_SORT = { naam: ['Naam', (a, b) => a.name.localeCompare(b.name)], qty: ['Meeste licenties', (a, b) => b.qty - a.qty], diff: ['Grootste wijziging', (a, b) => Math.abs(b.diff) - Math.abs(a.diff)],
   verkoop: ['Hoogste verkoop p/m', (a, b) => b.monthPrice - a.monthPrice], marge: ['Hoogste marge p/m', (a, b) => (b.monthPrice - b.monthCost) - (a.monthPrice - a.monthCost)] };
-const zegOpRegel = (x) => { if (!String(x.id).startsWith('weg-') && x.status !== 'PendingCancel') opzeggen([{ id: x.id }], tk()); };
+const zegOpRegel = (x) => { if (!String(x.id).startsWith('weg-') && x.status !== 'PendingCancel' && !x.endingOn) opzeggen([{ id: x.id }], tk()); };
 function KlantKaarten({ d, soorten, kies, setKies, kolRegel, filterSoort }) {
   const [q, setQ] = useState('');
   const [f, setF] = useState('alle');
@@ -600,7 +600,7 @@ function KlantKaarten({ d, soorten, kies, setKies, kolRegel, filterSoort }) {
                 <div className="cd-detail">
                   <div className="btns" style={{ margin: '0 0 10px' }}>
                     <Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: r.id }; window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })); }}>Bestellen voor {r.name}</Btn>
-                    <Btn s v="d" icon={Trash2} onClick={() => opzeggen(d.lines.filter((x) => x.companyId === r.id && !String(x.id).startsWith('weg-') && x.status !== 'PendingCancel').map((x) => ({ id: x.id })), { kiezen: true, ...tk(), titel: `Opzeggen of minderen bij ${r.name}` })}>Opzeggen / minderen</Btn>
+                    <Btn s v="d" icon={Trash2} onClick={() => opzeggen(d.lines.filter((x) => x.companyId === r.id && !String(x.id).startsWith('weg-') && x.status !== 'PendingCancel' && !x.endingOn).map((x) => ({ id: x.id })), { kiezen: true, ...tk(), titel: `Opzeggen of minderen bij ${r.name}` })}>Opzeggen / minderen</Btn>
                     {r.autotaskId != null && <Btn s icon={Building2} onClick={() => openBedrijf(r.autotaskId)}>Bedrijf openen</Btn>}
                     <span className="hint" style={{ margin: '0 0 0 auto' }}>Inkoop {eur(r.monthCost)} · verkoop {eur(r.monthPrice)} per maand</span>
                   </div>
@@ -624,7 +624,7 @@ function Abonnementen() {
   if (!d) return <Loading text="Abonnementen ophalen..." />;
   if (d.error) return <Msg kind="err">{d.error}</Msg>;
   const alle = d.subscriptions;
-  const SNEL = { alle: () => true, venster: (x) => x.nceWindow, opzeg: (x) => x.status === 'PendingCancel', mm: (x) => x.termLabel === 'maand-maand', jaar: (x) => x.termLabel !== 'maand-maand' };
+  const SNEL = { alle: () => true, venster: (x) => x.nceWindow, opzeg: (x) => x.status === 'PendingCancel' || !!x.endingOn, mm: (x) => x.termLabel === 'maand-maand', jaar: (x) => x.termLabel !== 'maand-maand' };
   const subs = alle.filter(SNEL[snel]);
   const open = async (s) => { if (await openModal((close) => <AboVenster s={s} close={close} />, { wide: true })) laad(true); };
   const uniek = (k) => [...new Set(subs.map((x) => x[k]).filter(Boolean))].sort().map((x) => [x, x]);
@@ -635,13 +635,13 @@ function Abonnementen() {
       <KpiRij>
         <Kpi icon={KeyRound} n={alle.length} l="Abonnementen" s={`${alle.reduce((a, x) => a + x.qty, 0)} licenties`} k="b" on={snel === 'alle'} onClick={() => setSnel('alle')} />
         <Kpi icon={CheckCircle2} n={n('venster')} l="In 7-dagenvenster" s="minderen/opzeggen kan nog" k="g" on={snel === 'venster'} onClick={() => setSnel(snel === 'venster' ? 'alle' : 'venster')} />
-        <Kpi icon={XCircle} n={n('opzeg')} l="Opzegging gepland" s="loopt af per einddatum" k="o" on={snel === 'opzeg'} onClick={() => setSnel(snel === 'opzeg' ? 'alle' : 'opzeg')} />
+        <Kpi icon={XCircle} n={n('opzeg')} l="Loopt af" s="opgezegd, nog actief" k="o" on={snel === 'opzeg'} onClick={() => setSnel(snel === 'opzeg' ? 'alle' : 'opzeg')} />
         <Kpi icon={CalendarClock} n={n('jaar')} l="Met jaarverbintenis" s={`${n('mm')} maand-maand`} k="p" on={snel === 'jaar'} onClick={() => setSnel(snel === 'jaar' ? 'alle' : 'jaar')} />
         <Kpi icon={Euro} n={eur(kosten)} l="Inkoop per maand" s="lopende abonnementen" k="c" />
       </KpiRij>
       <div className="px-uitleg"><KeyRound size={16} /><span>Klik op een abonnement om het aantal te wijzigen, op te zeggen of de historie te zien. Microsoft (NCE): minderen of opzeggen kan alleen in de eerste 7 dagen na bestellen of verlengen; daarna per einde termijn.</span>
         <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></div>
-      <Gepland ver={d} />
+      <Toekomst ver={d} />
       <div className="px-abobalk">
         <Pills v={weergave} set={setWeergave} opties={[['kaarten', 'Per klant', null, Users], ['tabel', 'Tabel', null, ListIcon]]} />
         <Pills v={opgezegd ? 'ook' : 'lopend'} set={(k) => setOpgezegd(k === 'ook')} opties={[['lopend', 'Lopend'], ['ook', 'Ook opgezegde']]} />
@@ -649,7 +649,7 @@ function Abonnementen() {
       {weergave === 'kaarten' ? <AboKaarten subs={subs} open={open} /> : <DataTabel titel="Pax8-abonnementen" kolommen={[
         { k: 'company', l: 'Klant' }, { k: 'product', l: 'Product', f: (r) => <span><b>{r.product}</b>{r.nceWindow && <Chip k="g" title="Binnen 7 dagen na bestellen/verlengen: minderen en opzeggen kan nog">7-dagenvenster</Chip>}</span> },
         { k: 'termLabel', l: 'Termijn', f: (r) => <span className={`px-term t-${termKleur(r.termLabel)}`} title={SOORT_UITLEG[r.termLabel] || ''}>{r.termLabel}</span> }, { k: 'qty', l: 'Aantal', r: true, som: 'n' },
-        { k: 'status', l: 'Status', f: (r) => <Chip k={r.status === 'Active' ? 'g' : r.status === 'PendingCancel' ? 'o' : r.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[r.status] || r.status}</Chip> }, { k: 'start', l: 'Sinds', f: (r) => datum(r.start) },
+        { k: 'status', l: 'Status', f: (r) => (r.endingOn ? <Chip k="o">loopt af {datum(r.endingOn)}</Chip> : <Chip k={r.status === 'Active' ? 'g' : r.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[r.status] || r.status}</Chip>) }, { k: 'start', l: 'Sinds', f: (r) => datum(r.start) },
         { k: 'commitmentEnd', l: 'Einde termijn', f: (r) => datum(r.commitmentEnd) }, { k: 'monthCost', l: 'Inkoop p/m', r: true, som: 'eur', f: (r) => eur(r.monthCost) }]}
         rijen={subs} zoek={['company', 'product']} sort={['company', 'asc']} max={150} onRij={open}
         filters={[{ k: 'c', l: 'Klant', opties: uniek('company'), fn: (r, w) => r.company === w }, { k: 't', l: 'Termijn', opties: uniek('termLabel'), fn: (r, w) => r.termLabel === w },
@@ -699,7 +699,7 @@ function AboKaarten({ subs, open }) {
                       <small>sinds {datum(x.start)}{x.commitmentEnd ? ` · termijn tot ${datum(x.commitmentEnd)}` : ''}</small></span>
                     <span className="px-abo-chips">
                       {x.nceWindow && <Chip k="g" title="Binnen 7 dagen na bestellen/verlengen: minderen en opzeggen kan nog">7-dagenvenster</Chip>}
-                      {x.status !== 'Active' && <Chip k={x.status === 'PendingCancel' ? 'o' : x.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[x.status] || x.status}</Chip>}
+                      {x.endingOn ? <Chip k="o" title="Opgezegd; tot deze datum actief en betaald">loopt af {datum(x.endingOn)}</Chip> : x.status !== 'Active' && <Chip k={x.status === 'Cancelled' ? 'r' : ''}>{STATUS_NL[x.status] || x.status}</Chip>}
                       <span className={`px-term t-${termKleur(x.termLabel)}`} title={SOORT_UITLEG[x.termLabel] || ''}>{x.termLabel}</span>
                     </span>
                     <span className="px-abo-qty"><b>{x.qty}</b><small>stuks</small></span>
@@ -746,7 +746,7 @@ function AboVenster({ s, close }) {
       </Card>
       <Card title="Opzeggen of minderen" icon={Trash2}>
         <div className="oz-cta"><span>De app kijkt wat kan: per direct (binnen 7 dagen of zonder termijn), per einde termijn, of minderen klaarzetten tot na de verlenging. Met tijdlijn en wat het bespaart.</span>
-          <Btn v="p" icon={Trash2} disabled={s.status === 'Cancelled' || s.status === 'PendingCancel'} onClick={async () => { if (await opzeggen([{ id: s.id }], tk())) close(true); }}>Begeleid opzeggen of minderen</Btn></div>
+          <Btn v="p" icon={Trash2} disabled={s.status === 'Cancelled' || s.status === 'PendingCancel' || !!s.endingOn} onClick={async () => { if (await opzeggen([{ id: s.id }], tk())) close(true); }}>Begeleid opzeggen of minderen</Btn></div>
         <details><summary className="hint">Zelf kiezen (handmatig)</summary>
         <div className="btns">
           {[['nu', 'Per direct'], ['einde', 'Einde termijn'], ['datum', 'Op datum']].map(([k, l]) => <Kies key={k} on={wanneer === k} onClick={() => setWanneer(k)}>{l}</Kies>)}

@@ -2908,6 +2908,7 @@ def _nep_pax8_inkoop(methode, pad, params=None, body=None, sl=None):
             return dict(sub, companyId=cid)
         if methode == 'DELETE':
             sub['status'] = 'PendingCancel' if (params or {}).get('cancelDate') else 'Cancelled'
+            sub['endDate'] = str((params or {}).get('cancelDate') or time.strftime('%Y-%m-%d'))
             return {}
         return dict(sub, companyId=cid)
     return _nep_pax8(methode, pad, params, body, sl)

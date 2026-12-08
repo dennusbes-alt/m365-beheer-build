@@ -1067,7 +1067,7 @@ def _sub(x: dict, namen: dict) -> dict:
     return {'id': x.get('id'), 'companyId': x.get('companyId'), 'company': namen.get(x.get('companyId'), ''), 'productId': x.get('productId'),
             'product': x.get('productName') or '', 'qty': int(float(x.get('quantity') or 0)), 'status': x.get('status') or '', 'billingTerm': x.get('billingTerm') or '',
             'term': t, 'termLabel': _soort(x, t)['soort'], 'commitment': str((ct or {}).get('term') or (x.get('commitmentTerm') if isinstance(x.get('commitmentTerm'), str) else '') or ''),
-            'commitmentEnd': eind, 'endEstimated': berekend, 'start': start, 'price': x.get('price'), 'cost': x.get('partnerCost'),
+            'commitmentEnd': eind, 'endEstimated': berekend, 'start': start, 'endingOn': P.loopt_af(x), 'price': x.get('price'), 'cost': x.get('partnerCost'),
             'monthCost': round(float(x.get('partnerCost') or 0) * int(float(x.get('quantity') or 0)) / (12 if x.get('billingTerm') == 'Annual' else 1), 2) if x.get('partnerCost') is not None else None,
             'nceWindow': _binnen_7_dagen(x), 'vendorId': str(x.get('vendorSubscriptionId') or '')}
 
@@ -1144,14 +1144,20 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
         raise ApiFout('Bevestig het opzeggen.')
     sid = str(b['id'])
     oud = _sub_vers(sid)
+    if P.loopt_af(oud):
+        raise ApiFout(f"Dit abonnement is al opgezegd en loopt af op {'-'.join(reversed(P.loopt_af(oud).split('-')))}.")
     wanneer = str(b.get('when') or 'nu')
     params = None
     if wanneer == 'einde':
-        eind = P.termijn_einde(oud)[0]
+        eind, _ = P.termijn_einde(oud)
         if not eind:
             raise ApiFout('Pax8 geeft geen einddatum van de termijn; kies een datum.')
         wanneer = eind
-    if wanneer != 'nu':
+        ruw_eind = str(((oud.get('commitmentTerm') if isinstance(oud.get('commitmentTerm'), dict) else None)
+                        or (oud.get('commitment') if isinstance(oud.get('commitment'), dict) else None) or {}).get('endDate') or '')
+        if ruw_eind[:10] == eind and 'T' in ruw_eind:   # precies de einddatum zoals Pax8 hem kent (NCE: alleen die datum mag)
+            params = {'cancelDate': ruw_eind}
+    if wanneer != 'nu' and not params:
         try:
             d = date.fromisoformat(wanneer[:10])
         except ValueError as e:
@@ -1161,6 +1167,7 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
         P._req('DELETE', f'/subscriptions/{sid}', params=params)   # noqa: SLF001
     except ApiFout as e:
         raise ApiFout(_fout(e)) from e
+    bevestigd, pax8_eind = _opzegging_controleren(sid, wanneer)
     _C.pop('subs', None)
     P._CACHE.pop('abo_alle', None)   # noqa: SLF001
     P._CACHE.pop(('abo', oud.get('companyId')), None)   # noqa: SLF001
@@ -1168,6 +1175,9 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
     klant = namen.get(oud.get('companyId'), '')
     tekst = (f"Pax8: {oud.get('productName') or 'abonnement'} ({int(float(oud.get('quantity') or 0))}) bij {klant} opgezegd "
              f"{'per direct' if wanneer == 'nu' else 'per ' + '-'.join(reversed(wanneer[:10].split('-')))}.")
+    tekst += (f" Gecontroleerd in Pax8: {'stopt' if wanneer == 'nu' else 'loopt af op'} {'-'.join(reversed(pax8_eind.split('-'))) if pax8_eind else 'vandaag'}."
+              if bevestigd else ' LET OP: Pax8 liet de opzegging nog niet zien; de app controleert het opnieuw (Pax8 > Abonnementen > Loopt af).')
+    _opzegging_bewaren(oud, klant, wanneer, bevestigd, pax8_eind, b.get('ticketId'), _ik(c)[0])
     from .h_pax8contract import verwerken
     naam_ik, _ = _ik(c)
     contract = verwerken(str(oud.get('companyId') or ''), [{'productId': oud.get('productId'), 'productName': oud.get('productName'), 'term': P.sub_termijn(oud),
@@ -1177,7 +1187,76 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
         tekst += f' {contract}'
     _logregel(c, 'opzegging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'date': wanneer})
     _ticket_notitie(b, 'Pax8-abonnement opgezegd', tekst)
-    return {'cancelled': True, 'date': wanneer, 'what': tekst}
+    return {'cancelled': True, 'date': wanneer, 'what': tekst, 'confirmed': bevestigd, 'endDate': pax8_eind}
+
+
+OPZEG_SLEUTEL = 'pax8-opzeggingen'   # opzeggingen via de app, met de controle in Pax8
+
+
+def _opzegging_controleren(sid: str, wanneer: str, pogingen: int = 4) -> tuple[bool, str]:
+    """Na DELETE (Pax8 antwoordt alleen 204): lees het abonnement terug. Bevestigd = opgezegd (Cancelled/PendingCancel) of een einddatum
+    (endDate) op de gevraagde dag. Geeft (bevestigd, einddatum volgens Pax8)."""
+    for i in range(pogingen):
+        try:
+            x = _sub_vers(sid)
+        except ApiFout:
+            x = {}
+        st = str(x.get('status') or '')
+        e = str(x.get('endDate') or '')[:10]
+        if st == 'Cancelled' or (wanneer == 'nu' and st == 'PendingCancel'):
+            return True, e
+        if e and (wanneer == 'nu' or _dagen_verschil(e, wanneer[:10]) <= 1 or st == 'PendingCancel'):
+            return True, e
+        if i < pogingen - 1:
+            time.sleep(1.5)
+    log.warning('Pax8-opzegging %s (%s) nog niet zichtbaar in Pax8', sid, wanneer)
+    return False, ''
+
+
+def _dagen_verschil(a: str, b: str) -> int:
+    try:
+        return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
+    except ValueError:
+        return 99
+
+
+def _opzegging_bewaren(oud: dict, klant: str, wanneer: str, bevestigd: bool, eind: str, ticket, door: str) -> None:
+    try:
+        with _lock:
+            lijst = json.loads(GEDEELD.lees_raw(OPZEG_SLEUTEL, 0) or '[]')
+            lijst.append({'id': str(oud.get('id')), 'companyId': oud.get('companyId'), 'company': klant, 'product': oud.get('productName') or '',
+                          'qty': int(float(oud.get('quantity') or 0)), 'date': wanneer[:10] if wanneer != 'nu' else date.today().isoformat(),
+                          'confirmed': bevestigd, 'pax8End': eind, 'by': door, 'ticketId': ticket or None, 'at': datetime.now().strftime('%Y-%m-%d %H:%M')})
+            GEDEELD.schrijf_raw(OPZEG_SLEUTEL, json.dumps(lijst[-400:]))
+    except Exception as e:   # noqa: BLE001
+        log.info('Pax8-opzegging bewaren: %s', e)
+
+
+def opzeggingen_nacontroleren() -> int:
+    """Nog niet bevestigde opzeggingen opnieuw in Pax8 nalezen (achtergrond, vanuit de Pax8-taken)."""
+    try:
+        lijst = json.loads(GEDEELD.lees_raw(OPZEG_SLEUTEL, 300) or '[]')
+    except ValueError:
+        return 0
+    open_ = [x for x in lijst if not x.get('confirmed') and not x.get('missing')]
+    if not open_:
+        return 0
+    n = 0
+    uit = {}
+    for x in open_[-30:]:
+        ok, e = _opzegging_controleren(x['id'], x.get('date') or 'nu', 1)
+        uit[(x['id'], x.get('at'))] = (ok, e)
+        n += ok
+    with _lock:
+        lijst = json.loads(GEDEELD.lees_raw(OPZEG_SLEUTEL, 0) or '[]')
+        for x in lijst:
+            r = uit.get((x['id'], x.get('at')))
+            if r:
+                x['checkedAt'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+                if r[0]:
+                    x.update(confirmed=True, pax8End=r[1])
+        GEDEELD.schrijf_raw(OPZEG_SLEUTEL, json.dumps(lijst[-400:]))
+    return n
 
 
 @api('px.inkoop.historie')
@@ -1292,8 +1371,11 @@ def _vers_of_bekend(sleutel: str, haal, vers: bool, ttl: int, oud: int = 6 * 360
             nu = _C.get(sleutel)
             if nu and nu is not item and time.time() - nu[0] < ttl:   # net door een ander opgehaald
                 return nu[1]
+            t0 = time.time()
             w = haal()
             _C[sleutel] = (time.time(), w)
+            if time.time() - t0 > 1:
+                log.info('Pax8 %s opgehaald in %.1f s', sleutel, time.time() - t0)
             return w
     if item and not vers and leeftijd < oud:
         if not slot.locked():
@@ -1324,9 +1406,17 @@ def opwarmen(staat) -> None:
         return
     t0 = time.time()
     catalogus()
-    _bedrijven_alle()
-    _alle_subs()
-    P._alle_abonnementen()   # noqa: SLF001
+    from .clients import Draden
+    with Draden(max_workers=2) as ex:   # bedrijven en abonnementen tegelijk
+        f = ex.submit(_alle_subs)
+        _bedrijven_alle()
+        f.result()
+    P._alle_abonnementen()   # noqa: SLF001  (uit dezelfde lijst, geen extra ophaalactie)
+    try:   # het abonnementenscherm en het overzicht 'wat er nog gaat gebeuren' ook alvast
+        from .h_pax8opzeggen import uitvoeren_achter
+        uitvoeren_achter()
+    except Exception:   # noqa: BLE001
+        pass
     log.info('Pax8-inkoop vooraf geladen in %.1f s', time.time() - t0)
 
 
@@ -1435,18 +1525,20 @@ def px_inkoop_klanten(c: Ctx, b: dict) -> dict:
         per = 12 if x.get('billingTerm') == 'Annual' else 36 if x.get('billingTerm') == '3-Year' else 24 if x.get('billingTerm') == '2-Year' else 1
         regels.append({'id': x.get('id'), 'companyId': cid, 'company': namen.get(cid, ''), 'productId': x.get('productId'), 'product': x.get('productName') or '',
                        'qty': qty, 'status': st, 'key': sleutel, **s, 'term': term, 'start': str(x.get('startDate') or '')[:10],
-                       'commitmentEnd': P.termijn_einde(x)[0], 'endEstimated': P.termijn_einde(x)[1],
-                       'cancelDate': str(x.get('cancelledDate') or x.get('endDate') or '')[:10] if st == 'PendingCancel' else '',
+                       **dict(zip(('commitmentEnd', 'endEstimated'), P.termijn_einde(x))),
+                       'cancelDate': (af := P.loopt_af(x)), 'endingOn': af,
                        'cost': kost, 'price': prijs, 'nceWindow': _binnen_7_dagen(x),
                        'monthCost': round(float(kost) * qty / per, 2) if kost not in (None, '') else None,
                        'monthPrice': round(float(prijs) * qty / per, 2) if prijs not in (None, '') else None})
     if geschat:
         oud = schat
-    if not b.get('noSave'):
-        try:
-            _stand_bewaren(nu)
-        except ApiFout as e:
-            log.info('Pax8-maandstand niet bewaard: %s', e)
+    if not b.get('noSave'):   # op de achtergrond: het overzicht wacht nooit op SharePoint
+        def bewaar(nu=nu):
+            try:
+                _stand_bewaren(nu)
+            except Exception as e:   # noqa: BLE001
+                log.info('Pax8-maandstand niet bewaard: %s', e)
+        threading.Thread(target=bewaar, daemon=True, name='pax8-stand').start()
     # verschil per regel (product + looptijd + betaling) en per klant
     for r in regels:
         voor = (oud.get(r['companyId']) or {}).get(r['key'], 0)

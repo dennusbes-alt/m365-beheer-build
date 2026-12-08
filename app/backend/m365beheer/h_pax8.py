@@ -342,6 +342,19 @@ def termijn_einde(x: dict) -> tuple[str, bool]:
     return d.isoformat(), berekend
 
 
+def loopt_af(x: dict) -> str:
+    """Opgezegd maar nog actief: de datum waarop het abonnement stopt (JJJJ-MM-DD), anders ''. Pax8 zet bij een (geplande)
+    opzegging `endDate`; status is dan PendingCancel of nog Active met een einddatum in de toekomst."""
+    from datetime import date as _d
+    st = str(x.get('status') or '')
+    if st in ('Cancelled', 'Converted') or str(x.get('billingTerm') or '') == 'Trial':
+        return ''
+    e = str(x.get('endDate') or '')[:10]
+    if st == 'PendingCancel':
+        return e or termijn_einde(x)[0]
+    return e if e and e >= _d.today().isoformat() else ''
+
+
 def laatste_verlenging(x: dict) -> str:
     """Begin van de lopende termijn (einde min één termijn): Microsoft laat minderen/opzeggen toe tot 7 dagen daarna."""
     from datetime import date as _d
@@ -492,12 +505,16 @@ def termijnen_vooraf(subs: list[dict]) -> None:
 
 
 def _alle_abonnementen() -> list[dict]:
-    """Alle lopende Pax8-abonnementen van alle klanten (30 min): welke producten en termijnen Justdata echt afneemt."""
+    """Alle lopende Pax8-abonnementen van alle klanten (uit _alle_subs, direct): welke producten en termijnen Justdata echt afneemt."""
     item = _CACHE.get('abo_alle')
-    if item and time.time() - item[0] < 1800:
+    if item and time.time() - item[0] < 60:   # afgeleid van de gedeelde lijst (die zelf direct antwoordt en ververst)
         return item[1]
-    r = _alle('/subscriptions', {'status': 'Active'}, 60)
-    termijnen_vooraf(r)
+    try:   # dezelfde lijst als het Pax8-scherm (één ophaalactie, bekend = direct, op de achtergrond verversen)
+        from .h_pax8inkoop import _alle_subs
+        r = [x for x in _alle_subs() if str(x.get('status') or '') not in ('Cancelled', 'Converted')]
+    except ApiFout:
+        r = _alle('/subscriptions', {'status': 'Active'}, 60)
+        termijnen_vooraf(r)
     uit = []
     for x in r:
         t = sub_termijn(x)

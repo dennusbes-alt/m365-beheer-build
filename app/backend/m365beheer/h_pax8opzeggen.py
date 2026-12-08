@@ -35,11 +35,15 @@ def advies(s: dict) -> dict:
     eind = str(s.get('commitmentEnd') or '')[:10]
     label = str(s.get('termLabel') or s.get('soort') or '')
     calc = ' (berekend, Pax8 gaf geen actuele einddatum)' if s.get('endEstimated') else ''
-    if s.get('status') == 'PendingCancel':
-        return {'kind': 'gepland', 'now': False, 'date': str(s.get('cancelDate') or eind), 'reduceNow': False, 'reason': 'De opzegging is al doorgegeven.'}
+    if s.get('status') == 'PendingCancel' or s.get('endingOn'):
+        return {'kind': 'gepland', 'now': False, 'date': str(s.get('endingOn') or s.get('cancelDate') or eind), 'reduceNow': False, 'reason': 'Al opgezegd: loopt af op ' + _nl(str(s.get('endingOn') or eind)) + '.'}
     if s.get('nceWindow'):
         return {'kind': 'venster', 'now': True, 'date': vandaag, 'reduceNow': True,
                 'reason': 'Binnen 7 dagen na bestellen of verlengen: per direct opzeggen of minderen kan nog; Microsoft rekent dan naar rato.'}
+    if s.get('endEstimated') and eind:   # Pax8 gaf geen einddatum: per direct proberen mag (Pax8 weigert als het niet mag), of per de berekende datum
+        return {'kind': 'onzeker', 'now': True, 'date': eind, 'reduceNow': True,
+                'reason': f"Pax8 geeft voor dit abonnement geen einddatum. Berekend uit de startdatum: {_nl(eind)}. Per direct opzeggen kan als Pax8 het toestaat; "
+                          'na het doorgeven controleert de app in Pax8 wat er echt is vastgelegd.'}
     if not eind or eind <= vandaag:
         return {'kind': 'direct', 'now': True, 'date': vandaag, 'reduceNow': True,
                 'reason': 'Geen lopende termijn bekend: per direct opzeggen of minderen (Pax8 meldt het als dat toch niet mag).'}
@@ -190,7 +194,7 @@ def uitvoeren() -> int:
     vandaag = date.today().isoformat()
     klaar = 0
     for x in open_:
-        if x.get('due') and x['due'] > vandaag:
+        if x.get('due') and _dag_na(x['due']) > vandaag:   # Pax8: pas na het einde van de termijn (+ ~24 uur) verlagen
             continue
         try:
             ruw = _sub_vers(x['id'])
@@ -199,7 +203,13 @@ def uitvoeren() -> int:
                 continue
             if not _binnen_7_dagen(ruw):
                 continue
+            if int(float(ruw.get('quantity') or 0)) <= int(x['to']):
+                _markeer(x['key'], f"al {int(float(ruw.get('quantity') or 0))} in Pax8, niets te doen")
+                continue
             P._req('PUT', f"/subscriptions/{x['id']}", body={'quantity': int(x['to'])})   # noqa: SLF001
+            na = _sub_vers(x['id'])
+            if int(float(na.get('quantity') or 0)) != int(x['to']):
+                raise ApiFout(f"Pax8 toont na het doorgeven {na.get('quantity')} i.p.v. {x['to']}")
             from .h_pax8contract import verwerken
             contract = verwerken(str(ruw.get('companyId') or x.get('companyId') or ''), [{'productId': ruw.get('productId'), 'productName': ruw.get('productName') or x.get('product'),
                                                                                          'term': P.sub_termijn(ruw), 'delta': int(x['to']) - int(float(ruw.get('quantity') or x.get('from') or 0))}],
@@ -209,7 +219,79 @@ def uitvoeren() -> int:
             klaar += 1
         except Exception as e:   # noqa: BLE001
             log.info('Pax8: geplande verlaging nog niet gelukt: %s', _fout(e) if isinstance(e, ApiFout) else e)
+            _poging(x['key'], _fout(e) if isinstance(e, ApiFout) else str(e))
+    try:
+        from .h_pax8inkoop import opzeggingen_nacontroleren
+        opzeggingen_nacontroleren()
+    except Exception as e:   # noqa: BLE001
+        log.info('Pax8-opzeggingen nacontroleren: %s', e)
     return klaar
+
+
+def _dag_na(d: str) -> str:
+    from datetime import timedelta
+    try:
+        return (date.fromisoformat(d[:10]) + timedelta(days=1)).isoformat()
+    except ValueError:
+        return d
+
+
+def _poging(key: str, fout: str) -> None:
+    with _lock:
+        lijst = _gepland(True)
+        for x in lijst:
+            if x.get('key') == key:
+                x['lastTry'], x['lastError'] = datetime.now().strftime('%Y-%m-%d %H:%M'), fout[:200]
+        GEDEELD.schrijf_raw(GEPLAND, json.dumps(lijst[-400:]))
+
+
+def _stand_verlaging(x: dict) -> dict:
+    """wacht (voor de verlenging) / nu (in het venster: de app voert het uit) / te-laat (venster voorbij, niet gelukt)."""
+    from datetime import timedelta
+    vandaag = date.today()
+    try:
+        due = date.fromisoformat(str(x.get('due'))[:10])
+    except ValueError:
+        return {'state': 'onbekend', 'from': '', 'until': ''}
+    van, tot = due + timedelta(days=1), due + timedelta(days=7)
+    st = 'wacht' if vandaag < van else 'nu' if vandaag <= tot else 'te-laat'
+    return {'state': st, 'from': van.isoformat(), 'until': tot.isoformat()}
+
+
+@api('px.inkoop.toekomst')
+def px_inkoop_toekomst(c: Ctx, b: dict) -> dict:
+    """Alles wat nog gaat gebeuren: lopen af (opgezegd, nog actief, volgens Pax8), klaargezette verlagingen (de app voert ze uit na de
+    verlenging) en contractwijzigingen op een datum. Met per opzegging of Pax8 het bevestigde."""
+    _eis(c)
+    from .h_pax8inkoop import OPZEG_SLEUTEL
+    uitvoeren_achter()
+    namen = {x['id']: x['name'] for x in _bedrijven_alle()}
+    try:
+        via_app = json.loads(GEDEELD.lees_raw(OPZEG_SLEUTEL, 60) or '[]')
+    except ValueError:
+        via_app = []
+    app_per_id = {}
+    for x in via_app:
+        app_per_id[str(x.get('id'))] = x
+    lopen_af = []
+    for ruw in _alle_subs(bool(b.get('fresh'))):
+        s = _sub(ruw, namen)
+        if not s.get('endingOn'):
+            continue
+        a = app_per_id.get(str(s['id'])) or {}
+        lopen_af.append({**s, 'by': a.get('by') or '', 'ticketId': a.get('ticketId'), 'viaApp': bool(a)})
+    lopen_af.sort(key=lambda s: s['endingOn'])
+    gezien = {str(s['id']) for s in lopen_af}
+    vandaag = date.today().isoformat()
+    onbevestigd = [x for x in via_app if not x.get('confirmed') and str(x.get('id')) not in gezien and (x.get('date') or '') >= vandaag]
+    verlagingen = [{**x, **_stand_verlaging(x)} for x in _gepland() if not x.get('done')]
+    verlagingen.sort(key=lambda x: str(x.get('due')))
+    try:
+        from .h_pax8contract import _gepland as contract_gepland
+        contract = [x for x in contract_gepland() if not x.get('done')]
+    except Exception:   # noqa: BLE001
+        contract = []
+    return {'ending': lopen_af, 'unconfirmed': onbevestigd, 'reductions': verlagingen, 'contract': contract, 'today': vandaag}
 
 
 def _markeer(key: str, uitkomst: str) -> None:
