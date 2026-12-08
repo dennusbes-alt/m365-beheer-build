@@ -31,12 +31,21 @@ SOORTEN = {
 
 
 def statussen(at) -> dict:
-    """{soort: {'value', 'label'} | None} uit de ticketstatus-picklist."""
+    """{soort: {'value', 'label'} | None} uit de ticketstatus-picklist. Ontbreekt de eigen status, dan: leverancier -> derde partij,
+    bij leverancier/derde anders een algemene wachtstatus (wait/wacht/on hold/pending, niet die van de klant). None = geen
+    passende status: dan zet wacht() alleen een notitie (geen fout)."""
     pl = at.picklists('Tickets').get('status', [])
     uit = {}
     for soort, (_, patroon) in SOORTEN.items():
         p = next((p for p in pl if re.search(r'wait|wacht', str(p.get('label') or ''), re.I) and re.search(patroon, str(p.get('label') or ''), re.I)), None)
         uit[soort] = {'value': p['value'], 'label': p['label']} if p else None
+    alg = next((p for p in pl if re.search(r'wait|wacht|on ?hold|pending', str(p.get('label') or ''), re.I)
+                and not re.search(SOORTEN['klant'][1], str(p.get('label') or ''), re.I)), None)
+    if not uit['leverancier'] and uit['derde']:
+        uit['leverancier'] = uit['derde']
+    for soort in ('leverancier', 'derde'):   # collega niet: die moet herkenbaar blijven (licentieaanvragen hervatten)
+        if not uit[soort] and alg:
+            uit[soort] = {'value': alg['value'], 'label': alg['label']}
     return uit
 
 
@@ -55,14 +64,24 @@ def _stand(vers: bool = False) -> dict:
         return {}
 
 
+def doel(at, soort: str) -> dict | None:
+    return statussen(at).get(soort)
+
+
 def wacht(at, tid: int, soort: str, reden: str, ik: dict, inst: dict) -> str:
-    """Ticket op een wachtstatus zetten (vorige status onthouden + notitie). Geeft het label terug."""
+    """Ticket op een wachtstatus zetten (vorige status onthouden + notitie). Geeft het label terug.
+    Is er in Autotask geen passende wachtstatus, dan blijft de status zoals hij is en komt alleen de notitie op het ticket
+    (geen fout: het ticket, de bestelling of de aanvraag is gewoon gelukt)."""
     from . import h_autotask as A
-    st = statussen(at).get(soort)
+    st = doel(at, soort)
     naam = SOORTEN[soort][0]
     if not st:
-        raise ApiFout(f"De status '{naam}' bestaat nog niet in Autotask. Maak hem aan in Autotask (Admin > Service Desk > Ticket Statuses, "
-                      f"bijv. 'Waiting {'Vendor' if soort == 'leverancier' else 'Third Party' if soort == 'derde' else 'Colleague'}') en stel daar in dat de SLA stilstaat.")
+        log.info("Wachten ticket %s: geen wachtstatus in Autotask ('%s'); alleen een notitie.", tid, naam)
+        try:
+            A._notitie(at, int(tid), f"{naam} - {ik['name']}", f"{naam}." + (f"\nReden: {reden}" if reden else ''), inst)
+        except ApiFout as e:
+            log.info('Notitie bij wachten (ticket %s): %s', tid, e)
+        return f'{naam.lower()} (als notitie; status ongewijzigd)'
     t = at.req('GET', f'Tickets/{int(tid)}').get('item') or {}
     if not t:
         raise ApiFout('Ticket niet gevonden.')
@@ -254,14 +273,17 @@ def bijwerken() -> list[str]:
         return []
     wil = gewenst()
     onth = _onthouden()
-    werk = [(tid, s) for tid, s in wil.items() if (onth.get(str(tid)) or {}).get('soort') != s[0]]
+    opnieuw = {k for k, v in onth.items() if v.get('skip') == 'geen status'}   # eerder geen status: opnieuw proberen zodra die er is
+    werk = [(tid, s) for tid, s in wil.items() if (onth.get(str(tid)) or {}).get('soort') != s[0] or str(tid) in opnieuw]
     werk += [(int(k), None) for k in onth if int(k) not in wil]
     if not werk:
         return []
     at = A._at()
+    werk = [(tid, w) for tid, w in werk if not (w and str(tid) in opnieuw and (onth[str(tid)].get('soort') == w[0]) and not doel(at, w[0]))]
+    if not werk:
+        return []
     ik, inst = A._ik(at), A._instellingen()
     auto_ik = {**ik, 'name': f"{ik.get('name') or 'Justdata beheer'} (automatisch)"}
-    st = statussen(at)
     e = A.eindstatussen(at, inst)
     klaar = {str(x) for x in A._klaar(at, 'Tickets') | {e.get('complete'), e.get('invoice')} if x is not None}
     uit, nieuw, weg = [], {}, []
@@ -289,20 +311,18 @@ def bijwerken() -> list[str]:
             weg.append(str(tid))
             continue
         soort, reden = w
-        gebruik = soort if st.get(soort) else ('derde' if soort == 'leverancier' and st.get('derde') else None)
-        if not gebruik:
-            log.info("Automatische wachtstatus ticket %s: status '%s' bestaat niet in Autotask.", t.get('ticketNumber'), SOORTEN[soort][0])
+        d_st = doel(at, soort)
+        if not d_st:   # geen wachtstatus in Autotask: stil overslaan (één keer per stand, dus geen herhaalde notities)
             nieuw[str(tid)] = {'soort': soort, 'status': None, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'skip': 'geen status'}
             continue
-        doel = st[gebruik]
-        if str(t.get('status')) != str(doel['value']):
+        if str(t.get('status')) != str(d_st['value']):
             try:
-                wacht(at, int(tid), gebruik, reden, auto_ik, inst)
-                uit.append(f"Ticket {t.get('ticketNumber')}: {doel['label']} ({reden})")
+                wacht(at, int(tid), soort, reden, auto_ik, inst)
+                uit.append(f"Ticket {t.get('ticketNumber')}: {d_st['label']} ({reden})")
             except ApiFout as fout:
                 log.info('Automatische wachtstatus ticket %s: %s', tid, fout)
                 continue
-        nieuw[str(tid)] = {'soort': soort, 'status': doel['value'], 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
+        nieuw[str(tid)] = {'soort': soort, 'status': d_st['value'], 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
     with _lock:
         d = _onthouden(True)
         d.update(nieuw)

@@ -313,7 +313,6 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     - status: 'voorraad' = uit de voorraad (te weinig = rest op de bestellijst); 'bestellen' = op de bestellijst; 'besteld' = al besteld (onderweg).
     - orderId: een bestaande bestelling (open of onderweg) wordt aan dit ticket gekoppeld (niet nog eens besteld).
     Het product komt altijd op het ticket (charge). Is er iets te bestellen of onderweg, dan wacht het ticket op de leverancier."""
-    from datetime import datetime as _dt
     from . import h_autotask as A
     from . import h_voorraad as V
     _zet_auth(c)   # v2.124.5: iedere medewerker (geen _eis): geen onnodig werk naar de directie
@@ -380,16 +379,11 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
                 fouten.append(str(e)[:160])
         if not tekort:
             continue
-        r = V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'], 'contactId': x.get('contactId'),
-                               'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True})
+        V.vr_bestellen(c, {'productId': p['id'], 'qty': tekort, 'ticketId': t['id'], 'ticketNumber': t['number'], 'contactId': x.get('contactId'),
+                           'note': 'Voor vaste prijs-ticket (product staat al op het ticket)', 'charged': True,
+                           'status': 'besteld' if status == 'besteld' else None, 'supplier': x.get('supplier')})
         wachten = True
-        if status == 'besteld':   # sales heeft het al besteld: meteen 'onderweg'
-            with V._lock:
-                st = V._stand(True)
-                oo = next((y for y in st['orders'] if y['id'] == r['order']['id']), None)
-                if oo:
-                    oo.update(status='besteld', orderedAt=_dt.now().isoformat(timespec='minutes'), orderedBy=ik['name'], supplier=str(x.get('supplier') or '')[:100] or None)
-                    V._bewaar(st)
+        if status == 'besteld':   # sales heeft het al besteld: meteen 'onderweg' (zonder bestelaanvraag)
             onderweg.append(p['name'])
         else:
             besteld.append(p['name'])

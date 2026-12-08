@@ -515,11 +515,17 @@ def vr_bestellen(c: Ctx, b: dict) -> dict:
         o['source'] = 'ticket'
     elif b.get('quoteNumber'):
         o.update(quoteNumber=str(b['quoteNumber'])[:40], opportunityId=int(b['opportunityId']) if b.get('opportunityId') else None, source='offerte')
+    al = b.get('status') == 'besteld'   # al besteld (bijv. vanuit het vaste prijs-ticket): meteen onderweg, geen bestelaanvraag aan sales
+    if al:
+        o.update(status='besteld', orderedAt=o['at'], orderedBy=o['by'], supplier=str(b.get('supplier') or '')[:100] or None)
     with _lock:
         st = _stand(True)
         st['orders'].append(o)
         _bewaar(st)
-    c.L(f"Op de bestellijst: {o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}" + (f" (ticket {o['ticketNumber']})" if o['ticketNumber'] else '') + '.')
+    wat = f"{o['qty']}x {(o['brand'] + ' ' + o['name']).strip()}" + (f" (ticket {o['ticketNumber']})" if o['ticketNumber'] else '')
+    c.L(f"Al besteld, onderweg: {wat}." if al else f"Op de bestellijst: {wat}.")
+    if al:
+        return {'order': _vorm_order(o), 'mail': None, 'waitError': ''}
     # v2.121.5: de ticketstatus volgt de bestelling vanzelf (h_wachten.bijwerken): te bestellen = wachten op collega (sales),
     # besteld = wachten op leverancier, binnen = weer In Progress. Vinkje uit = deze bestelling verandert de status niet.
     return {'order': _vorm_order(o), 'mail': _bestelmail(c, o), 'waitError': ''}
