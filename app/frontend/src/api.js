@@ -111,6 +111,7 @@ async function uitvoeren(name, body, opts) {
       throw Object.assign(new Error('Klant gewisseld'), { stale: true });
     }
     toonLog(j.log);
+    if (!j.ok && j.relogin) window.dispatchEvent(new Event('jd-aanmelden'));   // aanmelding verlopen: balk 'Opnieuw aanmelden'
     if (!j.ok) throw Object.assign(new Error(j.error || 'Onbekende fout'), { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
     if (TICKET_WIJZIGING.has(name)) gewijzigd(name);
     if (j.stale && opts.onVers) {   // bekend antwoord direct getoond; het verse antwoord erachteraan (achtergrond)

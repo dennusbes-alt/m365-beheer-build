@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, ListTodo, Mail, Send, StickyNote } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Kies } from './ui.jsx';
+import { Btn, Card, Chip, Kies, Tijd } from './ui.jsx';
 import { serviceCall } from './Planning.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
@@ -142,8 +142,8 @@ export function Invoer({ d, t, klaar, acties }) {
           <select value={x.who || ''} onChange={(e) => zet('who', e.target.value)} style={{ width: 'auto', minWidth: 170 }}>
             <option value="" disabled>Wie?</option>{(opties.call?.people || []).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select>
           <input type="date" value={x.datum || ''} onChange={(e) => zet('datum', e.target.value)} style={{ width: 'auto' }} />
-          <input type="time" value={x.van || ''} onChange={(e) => zet('van', e.target.value)} style={{ width: 'auto' }} /><span className="hint" style={{ margin: 0 }}>tot</span>
-          <input type="time" value={x.tot || ''} onChange={(e) => zet('tot', e.target.value)} style={{ width: 'auto' }} />
+          <Tijd value={x.van || ''} onChange={(e) => zet('van', e.target.value)} style={{ width: 'auto' }} /><span className="hint" style={{ margin: 0 }}>tot</span>
+          <Tijd value={x.tot || ''} onChange={(e) => zet('tot', e.target.value)} style={{ width: 'auto' }} />
           <Btn s onClick={() => serviceCall(t).then(klaar)} title="Bestaande service calls van dit ticket bekijken of verplaatsen">Alle service calls</Btn>
         </>)}
         {modus === 'oplossing' && <input value={x.trefwoorden || ''} onChange={(e) => zet('trefwoorden', e.target.value)} placeholder="Trefwoorden (optioneel)" style={{ width: 220 }} />}
@@ -166,7 +166,7 @@ export function Wanneer({ x, zet }) {
         <option value="">Tot nu</option><option value="ja">Andere datum / tijd</option></select>
       {x.eerder && <>
         <input type="date" value={(x.begin || '').slice(0, 10)} max={vandaag} onChange={(e) => zet('begin', `${e.target.value}T${(x.begin || 'T09:00').slice(11, 16) || '09:00'}`)} style={{ width: 'auto' }} aria-label="Datum" />
-        <input type="time" step={900} value={(x.begin || '').slice(11, 16)} onChange={(e) => zet('begin', `${(x.begin || vandaag).slice(0, 10)}T${e.target.value}`)} style={{ width: 'auto' }} aria-label="Begintijd" />
+        <Tijd value={(x.begin || '').slice(11, 16)} onChange={(e) => zet('begin', `${(x.begin || vandaag).slice(0, 10)}T${e.target.value}`)} style={{ width: 'auto' }} aria-label="Begintijd" />
         {x.begin && x.min > 0 && <span className="hint" style={{ margin: 0 }}>tot {eindTijd(x.begin, x.min)}</span>}
       </>}
     </span>);

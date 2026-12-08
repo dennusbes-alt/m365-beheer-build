@@ -1,5 +1,5 @@
 // Herbruikbare bouwstenen voor de schermen.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
@@ -257,4 +257,28 @@ export function useVulHoogte() {
     return () => { cancelAnimationFrame(raf); ro.disconnect(); mo.disconnect(); window.removeEventListener('resize', meet); };
   }, [el]);
   return ref;
+}
+
+// Tijd altijd 24 uur (uu:mm). Het systeemveld <input type="time"> volgt de taal van de computer en toont op Engelse Macs 12:00 PM.
+// Typen mag vrij (930, 9.30, 9:30, 13); bij verlaten wordt het uu:mm. onChange krijgt alleen geldige tijden.
+const _uuMm = (s) => {
+  const t = String(s || '').trim().replace(/[.,h ]/g, ':');
+  let m = t.match(/^(\d{1,2}):(\d{1,2})$/) || t.match(/^(\d{1,2})$/);
+  if (!m && /^\d{3,4}$/.test(t)) m = [t, t.slice(0, -2), t.slice(-2)];
+  if (!m) return null;
+  const u = +m[1], mi = +(m[2] || 0);
+  if (u > 23 || mi > 59) return null;
+  return `${String(u).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+};
+const KWARTIEREN = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
+export function Tijd({ value, onChange, style, kwartier = true, ...p }) {
+  const [tekst, setTekst] = useState(value || '');
+  const lijst = `tijden-${useId().replace(/:/g, '')}`;
+  useEffect(() => { setTekst(value || ''); }, [value]);
+  return (<>
+    <input type="text" inputMode="numeric" placeholder="uu:mm" maxLength={5} value={tekst} list={kwartier ? lijst : undefined} style={{ width: 90, ...style }} {...p}
+      onChange={(e) => { setTekst(e.target.value); const v = _uuMm(e.target.value); if (v && /^\d{1,2}[:.]\d{2}$/.test(e.target.value.trim())) onChange?.({ target: { value: v } }); }}
+      onBlur={(e) => { const v = _uuMm(tekst); if (v) { setTekst(v); if (v !== value) onChange?.({ target: { value: v } }); } else setTekst(value || ''); p.onBlur?.(e); }} />
+    {kwartier && <datalist id={lijst}>{KWARTIEREN.map((k) => <option key={k} value={k} />)}</datalist>}
+  </>);
 }

@@ -25,7 +25,7 @@ from .rechten import (DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUS
 log = logging.getLogger('m365beheer')
 
 # Acties die het venster naar voren moeten halen (na inloggen in de browser)
-NAAR_VOREN = {'auth.login'}   # alleen na inloggen in de browser; wisselen van klant laat het venster met rust
+NAAR_VOREN = {'auth.login', 'auth.opnieuw'}   # alleen na inloggen in de browser; wisselen van klant laat het venster met rust
 
 # Na deze wijzigingen wordt de cache van de betreffende klant geleegd (ook als de actie deels mislukte)
 ONGELDIG = {
@@ -254,6 +254,9 @@ class App:
             else:
                 log.error('FOUT (%s): %s\n%s', naam, e, traceback.format_exc())
             res = {'ok': False, 'error': str(e) or e.__class__.__name__, 'log': c.log}
+            from .auth import AANMELD_TEKST
+            if AANMELD_TEKST in res['error'] or 'AADSTS70043' in res['error'] or 'interaction_required' in res['error']:
+                res.update(error=AANMELD_TEKST, relogin=True)   # aanmelding verlopen door het aanmeldbeleid: balk 'Opnieuw aanmelden'
             if getattr(e, 'klant_login', False):   # SharePoint: inloggen met een klantaccount aanbieden
                 res['klantLogin'] = True
             if getattr(e, 'gdap_status', ''):   # GDAP-uitleg: link (bijv. goedkeuringslink voor de klant) meesturen

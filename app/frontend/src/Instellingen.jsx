@@ -34,15 +34,48 @@ const DELEN = [
   ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['signify', 'Signify (ondertekenen)', FileSignature], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['abonnementen', 'Abonnementen (Intune-beheer, Secudoc)', Smartphone], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
+// Zoeken in Instellingen: op de naam van het onderdeel en op wat erin staat (trefwoorden).
+const TREFWOORDEN = {
+  koppelingen: 'klant koppelen tenant microsoft 365 autotask pax8 datto site bedrijf gdap',
+  autotask: 'api sleutel key gebruiker integratiecode toegang collega ticket status prioriteit queue contactpersoon werksoort billing code medewerkers resource',
+  sla: 'reactietijd oplostijd deadline prioriteit service level',
+  servicedesk: 'level 1 2 l1 l2 queue wachtrij triage tarief uurtarief tweede eerste lijn monitoring contracturen uren timesheet week',
+  rmm: 'datto rmm apparaten computers domeincontroller server component installatie ad gebruiker kopieren omgeving api platform pinotage',
+  kennis: 'it glue documentatie ai anthropic claude advies kennis tweede lijn kennislog',
+  mail: 'e-mail mail.send bestelmail bestellingen cc servicedesk postvak proefmail',
+  agenda: 'agenda outlook service call calendars planning medewerker',
+  backup: 'back-up backup datto bcdr endpoint saas unitrends',
+  dmarc: 'easydmarc dmarc spf dkim inky e-mailbeveiliging phishing',
+  edr: 'datto edr antivirus infocyte isolatie token',
+  siem: 'siem saas alerts rocketcyber soc',
+  darkweb: 'dark web id bullphish phishing training export',
+  pax8: 'pax8 licenties prijzen microsoft abonnementen inkoop marge diensten bestellen',
+  signify: 'ondertekenen handtekening offerte contract',
+  kaseya: 'kaseya diensten factuur inkoop rmm edr inky back-up',
+  abonnementen: 'abonnementen intune beheer secudoc maandelijks',
+  telefonie: 'ipone telefonie bellen telefoon nummers',
+  klantdashboards: 'klantdashboard dashboard kijkers organisatie mijn dag blokuren',
+};
+const normaal = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 export default function Instellingen({ klanten }) {
   const [deel, setDeel] = useState(() => { try { return localStorage.getItem('inst.deel') || 'autotask'; } catch { return 'autotask'; } });
   const kies = (d) => { setDeel(d); try { localStorage.setItem('inst.deel', d); } catch { /* geen opslag */ } };
+  const [q, setQ] = useState('');
+  const woorden = normaal(q).split(/\s+/).filter(Boolean);
+  const zichtbaar = woorden.length ? DELEN.filter(([k, l]) => { const t = normaal(`${l} ${k} ${TREFWOORDEN[k] || ''}`); return woorden.every((w) => t.includes(w)); }) : DELEN;
   return (
     <div className="klanten breed">
       <Hero icon={InstIcoon} titel="Instellingen" sub={`Koppelingen en instellingen voor iedereen bij Justdata. Alleen de directie kan dit zien en wijzigen. Nu: ${(DELEN.find(([k]) => k === deel) || [])[1] || ''}`} />
       <div style={{ display: 'grid', gridTemplateColumns: '230px 1fr', gap: 16, alignItems: 'start' }}>
         <div className="card" style={{ padding: 6, position: 'sticky', top: 8 }}>
-          {DELEN.map(([k, l, I]) => (
+          <div style={{ position: 'relative', margin: '2px 2px 6px' }}>
+            <Search size={14} style={{ position: 'absolute', left: 8, top: 9, color: '#8a94a0' }} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoeken in instellingen" style={{ width: '100%', paddingLeft: 28 }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && zichtbaar[0]) kies(zichtbaar[0][0]); if (e.key === 'Escape') setQ(''); }} />
+          </div>
+          {!zichtbaar.length && <div className="hint" style={{ padding: '4px 8px' }}>Niets gevonden voor '{q}'.</div>}
+          {zichtbaar.map(([k, l, I]) => (
             <button key={k} type="button" onClick={() => kies(k)} className="li" style={{ width: '100%', border: 0, gap: 8, cursor: 'pointer', borderRadius: 8, justifyContent: 'flex-start', textAlign: 'left',
               background: deel === k ? '#e6f3fa' : 'transparent', color: deel === k ? '#003f6b' : '#323841', fontWeight: deel === k ? 700 : 400 }}>
               <I size={16} />{l}</button>))}

@@ -393,6 +393,9 @@ def lic_vrij(c: Ctx, b: dict) -> dict:
     try:
         skus = vrije_licenties(c.staat, tid, bool(b.get('fresh')))
     except Exception as e:   # noqa: BLE001
+        from .auth import AANMELD_TEKST, AanmeldenNodig
+        if isinstance(e, AanmeldenNodig) or 'AADSTS70043' in str(e) or 'interaction_required' in str(e):
+            return {'tid': tid, 'tenant': m.get('name') or k['tenant'], 'licenses': [], 'match': [], 'reason': AANMELD_TEKST, 'relogin': True}
         return {'tid': tid, 'tenant': m.get('name') or k['tenant'], 'licenses': [], 'match': [], 'reason': f'Microsoft 365 is nu niet te lezen: {str(e)[:160]}'}
     prod = re.sub(r'\s*\[[^\]]*\]', '', str(b.get('product') or '')).strip()
     match = [s for s in skus if prod and zelfde_licentie(prod, s['name'])]

@@ -81,6 +81,20 @@ class KoppelingNodig(LoginFout):
     """De app is in deze klant-tenant nog niet toegestaan; koppeling.py lost dit automatisch op."""
 
 
+# Aanmelding verlopen door het aanmeldbeleid (voorwaardelijke toegang: aanmeldfrequentie, MFA opnieuw): stil lukt niet meer.
+AANMELD_CODES = ('AADSTS70043', 'AADSTS700082', 'AADSTS50173', 'AADSTS50133', 'AADSTS50076', 'AADSTS50079', 'AADSTS50078', 'AADSTS50158', 'AADSTS50132')
+AANMELD_TEKST = 'Je Microsoft-aanmelding is verlopen door het aanmeldbeleid (bijvoorbeeld elke zoveel uur opnieuw aanmelden). Meld je opnieuw aan; daarna werkt alles weer.'
+
+
+class AanmeldenNodig(LoginFout):
+    """Stil een token halen lukt niet meer: de beheerder moet zich opnieuw aanmelden (auth.opnieuw)."""
+
+
+def _aanmelden_nodig(res: dict | None) -> bool:
+    tekst = ' '.join(str((res or {}).get(k) or '') for k in ('error', 'error_description', 'error_codes', 'suberror'))
+    return 'interaction_required' in tekst or any(c in tekst or c[7:] in tekst for c in AANMELD_CODES)
+
+
 def _fout(res: dict) -> str:
     code = res.get('error', '')
     tekst = (res.get('error_description') or code or 'Onbekende fout').split('\r\n')[0]
@@ -88,6 +102,8 @@ def _fout(res: dict) -> str:
         return 'Je account heeft geen toegang tot deze klant. Controleer of er een actieve GDAP-relatie is met de juiste rollen.'
     if code == 'access_denied' or 'AADSTS65004' in tekst:
         return 'Inloggen is geannuleerd.'
+    if _aanmelden_nodig(res):
+        return AANMELD_TEKST
     return tekst
 
 
@@ -186,6 +202,18 @@ class Auth:
         self.naam = claims.get('name', '')   # weergavenaam (o.a. rol op een gedeelde servicedesk-resource herkennen)
         return {'name': claims.get('name', ''), 'upn': claims.get('preferred_username', ''), 'tid': self.home_tenant}
 
+    def opnieuw(self) -> None:
+        """Opnieuw aanmelden met hetzelfde account (aanmelding verlopen door het aanmeldbeleid). Nieuwe vernieuwingstokens in het
+        geheugen; opgeslagen toegangstokens worden gewist zodat alles met de verse aanmelding verder gaat."""
+        if not self.account:
+            raise LoginFout('Je bent niet ingelogd.')
+        res = self._interactief(CLIENT_ID, 'organizations', SCOPES['graph'])
+        oid = (res.get('id_token_claims') or {}).get('oid', '')
+        if oid and not str(self.account.get('home_account_id') or '').startswith(oid):
+            raise LoginFout('Meld je opnieuw aan met hetzelfde account als waarmee je bent ingelogd.')
+        with self.lock:
+            self._memo.clear()
+
     def login_exchange(self) -> None:
         """Exchange-token voor de eigen tenant: stil via dezelfde app (geen tweede browserlogin)."""
         self.token(self.home_tenant, 'exo', interactief=True)
@@ -215,6 +243,8 @@ class Auth:
                     # de foutpagina AADSTS90099), maar laten koppelen via Partner Center.
                     raise KoppelingNodig(_fout(res or {}))
                 if not interactief:
+                    if _aanmelden_nodig(res):
+                        raise AanmeldenNodig(AANMELD_TEKST)
                     raise LoginFout(_fout(res or {'error_description': 'Geen geldig token.'}))
                 res = self._interactief(client, tenant, scopes)
             self._memo[sleutel] = (res['access_token'], time.time() + int(res.get('expires_in') or 600))

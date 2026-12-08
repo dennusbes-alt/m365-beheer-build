@@ -7,7 +7,7 @@ import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, Exte
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Loading, Kies } from './ui.jsx';
+import { Btn, Loading, Kies, Tijd } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
@@ -397,8 +397,8 @@ function Blok({ bron, start, minuten, bestaand, close }) {
       <div className="hint" style={{ marginTop: 0 }}><b>{titel}</b>{(bestaand || bron).company ? ` · ${(bestaand || bron).company}` : ''} · {datumNl(s0)}</div>
       {bestaand && bestaand.locked && <Msg kind="info">{bestaand.lockReason || 'Deze tijdregel is al goedgekeurd of gefactureerd; Autotask staat wijzigen niet meer toe.'}</Msg>}
       <div className="btns" style={{ alignItems: 'center', marginTop: 8 }}>
-        <label className="f" style={{ margin: 0 }}>Van</label><input type="time" step={900} value={van} onChange={(e) => setVan(e.target.value)} style={{ width: 120 }} />
-        <label className="f" style={{ margin: 0 }}>tot</label><input type="time" step={900} value={tot} onChange={(e) => setTot(e.target.value)} style={{ width: 120 }} />
+        <label className="f" style={{ margin: 0 }}>Van</label><Tijd value={van} onChange={(e) => setVan(e.target.value)} style={{ width: 120 }} />
+        <label className="f" style={{ margin: 0 }}>tot</label><Tijd value={tot} onChange={(e) => setTot(e.target.value)} style={{ width: 120 }} />
         <span className="hint" style={{ margin: 0 }}>{duur > 0 ? `${Math.floor(duur / 60)}:${String(duur % 60).padStart(2, '0')} uur` : 'eindtijd na begintijd'}</span>
       </div>
       <div className="btns" style={{ marginTop: 6 }}>{[15, 30, 45, 60, 90, 120].map((m) => <Kies key={m} on={duur === m} onClick={() => snel(m)}>{m < 60 ? `${m} min` : `${m / 60} uur`}</Kies>)}</div>
@@ -475,8 +475,8 @@ function SnelTicket({ start, close }) {
           <div style={{ flex: '1 1 220px', minWidth: 200 }}><label className="f">Contactpersoon</label>
             <select value={v.contactId} onChange={z('contactId')} style={{ width: '100%' }}><option value="">Geen</option>{contacten.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
           <div style={{ flex: 'none' }}><label className="f">Datum</label><input type="date" value={v.datum} onChange={z('datum')} style={{ width: 160 }} /></div>
-          <div style={{ flex: 'none' }}><label className="f">Van</label><input type="time" step={900} value={v.van} onChange={z('van')} style={{ width: 110 }} /></div>
-          <div style={{ flex: 'none' }}><label className="f">Tot</label><input type="time" step={900} value={v.tot} onChange={z('tot')} style={{ width: 110 }} /></div>
+          <div style={{ flex: 'none' }}><label className="f">Van</label><Tijd value={v.van} onChange={z('van')} style={{ width: 110 }} /></div>
+          <div style={{ flex: 'none' }}><label className="f">Tot</label><Tijd value={v.tot} onChange={z('tot')} style={{ width: 110 }} /></div>
           <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }}><span className="hint" style={{ margin: 0 }}>{duur > 0 ? `${Math.floor(duur / 60)}:${String(duur % 60).padStart(2, '0')} uur` : 'eindtijd na begintijd'}</span></div>
         </div>
         <label className="f">Onderwerp</label>

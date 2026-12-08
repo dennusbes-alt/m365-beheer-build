@@ -385,7 +385,7 @@ function Pax8Veld({ v, w, zet, auto }) {
           <span><b>Gelezen</b><small>{v.optionLabels?.[0]}</small></span></label>
       ) : v.options?.length ? (
         <div className="pv-keuzes">{v.options.map((o, i) => { const l = v.optionLabels?.[i] || o; return <button type="button" key={o} className={w === o ? 'on' : ''} onClick={() => zet(o)}>{/^yes\b/i.test(l) ? <b>Ja</b> : /^no\b/i.test(l) ? <b>Nee</b> : null}{l.replace(/^(yes|no)\b[,:]?\s*/i, '') || l}</button>; })}</div>
-      ) : <input className="pv-invoer" type={v.kind === 'mca_datum' || /date/i.test(v.key) ? 'date' : v.kind === 'mca_mail' ? 'email' : 'text'} value={w || ''} onChange={(e) => zet(e.target.value)}
+      ) : <input className="pv-invoer" type={v.kind === 'mca_datum' || /date/i.test(v.key) ? 'date' : (v.kind === 'mca_mail' || v.kind === 'ct_mail') ? 'email' : 'text'} value={w || ''} onChange={(e) => zet(e.target.value)}
         placeholder={v.kind === 'kvk' ? 'Bijv. 12345678' : v.kind === 'tenant' ? 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' : ''} />}
       {(v.pax8Text || v.links?.length > 0) && <button type="button" className="pv-meer" onClick={() => setMeer(!meer)}>{meer ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Toelichting van Pax8</button>}
       {meer && <div className="pv-pax8"><i>{v.pax8Label}</i>{v.pax8Text && <span>{v.pax8Text}</span>}

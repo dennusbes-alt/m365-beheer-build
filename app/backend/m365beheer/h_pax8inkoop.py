@@ -378,7 +378,19 @@ SOORTEN = {
     'mca_mail': ('E-mailadres contactpersoon (Microsoft-klantovereenkomst)', 'E-mailadres van wie akkoord gaat met de Microsoft Customer Agreement.', False),
     'mca_tel': ('Telefoonnummer contactpersoon (Microsoft-klantovereenkomst)', 'Telefoonnummer van wie akkoord gaat met de Microsoft Customer Agreement.', False),
     'mca_datum': ('Datum van akkoord (Microsoft-klantovereenkomst)', 'De datum waarop de klant akkoord ging; standaard vandaag.', False),
+    'onderwijs': ('Soort onderwijsklant', 'Onderwijslicenties (Education) mogen alleen naar onderwijsklanten; Microsoft controleert dat. Kies wat de klant is. '
+                  'Bij twijfel: een school of opleiding is een onderwijsinstelling. De app onthoudt de keuze per klant.', False),
+    'ct_voornaam': ('Voornaam contactpersoon bij de klant', 'Microsoft gebruikt deze contactpersoon voor de controle (bijv. of de klant recht heeft op onderwijslicenties). '
+                    'De app vult de (primaire) contactpersoon van de klant in.', False),
+    'ct_achternaam': ('Achternaam contactpersoon bij de klant', 'Zie hierboven: de contactpersoon bij de klant voor Microsoft.', False),
+    'ct_mail': ('E-mailadres contactpersoon bij de klant', 'Het zakelijke e-mailadres van de contactpersoon; Microsoft kan daar een controle-e-mail naartoe sturen.', False),
+    'ct_tel': ('Telefoonnummer contactpersoon bij de klant', 'Telefoonnummer van de contactpersoon bij de klant.', False),
 }
+
+# Keuzes bij 'Soort onderwijsklant' in gewone taal (waarde naar Pax8 blijft de Engelse tekst).
+ONDERWIJS_NL = (('board', 'Schoolbestuur of administratiekantoor van het onderwijs'), ('administrative', 'Schoolbestuur of administratiekantoor van het onderwijs'),
+                ('institution', 'Onderwijsinstelling (school, hogeschool, universiteit, opleiding)'), ('librar', 'Openbare bibliotheek'),
+                ('museum', 'Museum'), ('hospital', 'Academisch ziekenhuis'), ('non-profit', 'Non-profit onderwijsorganisatie'))
 
 
 def _veld_soort(key: str, label: str) -> str:
@@ -407,6 +419,17 @@ def _veld_soort(key: str, label: str) -> str:
             return 'mca_tel'
         if 'date' in t:
             return 'mca_datum'
+    if 'education' in t or 'categor' in t or 'academic' in t:
+        return 'onderwijs'
+    if 'contact' in t or 'first name' in t or 'last name' in t:   # bijv. 'Microsoft Contact First Name' bij onderwijslicenties
+        if 'first' in t:
+            return 'ct_voornaam'
+        if 'last' in t:
+            return 'ct_achternaam'
+        if 'mail' in t:
+            return 'ct_mail'
+        if 'phone' in t:
+            return 'ct_tel'
     return ''
 
 
@@ -444,6 +467,8 @@ def _veld_nl(v: dict) -> dict:
         tekst, lk = _tekst_zonder_html(o)
         labels.append(tekst or o)
         extra += lk
+    if soort == 'onderwijs':
+        labels = [next((nl for w, nl in ONDERWIJS_NL if w in o.lower()), lb) for o, lb in zip(v['options'], labels)]
     v['optionLabels'] = labels
     v['links'] = [x for x in v['links'] + [x for x in extra if x not in v['links']] if '${' not in x['url'] and '{' not in x['url']]
     v['info'] = len(v['options']) == 1 and len(labels[0]) > 80   # akkoord/gelezen-veld: één lange tekst
@@ -608,9 +633,9 @@ def _voorinvullen(c: Ctx, b: dict, velden: list) -> tuple[dict, dict]:
             w = partner.get(k) or next((w for kk, w in partner.items() if _veld_soort(kk, '') == 'mpn'), '')
             if w:
                 uit[k], herkomst[k] = w, 'partner'
-        if soort in ('mca_voornaam', 'mca_achternaam', 'mca_mail', 'mca_tel') and not uit.get(k):
-            pc = _primair_contact(b)
-            w = pc.get({'mca_voornaam': 'firstName', 'mca_achternaam': 'lastName', 'mca_mail': 'email', 'mca_tel': 'phone'}[soort])
+        if soort in ('mca_voornaam', 'mca_achternaam', 'mca_mail', 'mca_tel', 'ct_voornaam', 'ct_achternaam', 'ct_mail', 'ct_tel') and not uit.get(k):
+            pc = b.get('contact') or _primair_contact(b)
+            w = pc.get({'voornaam': 'firstName', 'achternaam': 'lastName', 'mail': 'email', 'tel': 'phone'}[soort.split('_')[1]])
             if w:
                 uit[k], herkomst[k] = w, 'contact'
         if soort == 'tenant' and not uit.get(k):

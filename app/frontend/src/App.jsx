@@ -13,6 +13,7 @@ import Klanten from './Klanten.jsx';
 // Meekijkbalk uitgesteld: Rmm.jsx trekt Datto RMM/EDR-code mee die bij het starten niet nodig is
 const MeekijkBalk = lazy(() => import('./Rmm.jsx').then((m) => ({ default: m.MeekijkBalk })));
 import { InlogMelding } from './InlogMelding.jsx';
+import { AanmeldBalk } from './Aanmelden.jsx';
 import { BedrijfVensterHost, TicketVensterHost, vensterVooraf } from './Vensters.jsx';
 import { verversen, zetScherm } from './verversen.js';
 import Dashboard from './Dashboard.jsx';
@@ -679,6 +680,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       {inhoud}
       {actOpen && <Activiteit onClose={() => setActOpen(false)} />}
       {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><InlogMelding /></>}
+      {fase !== 'login' && fase !== 'boot' && <AanmeldBalk />}
       {justdata && !alleenAdm && (fase === 'klanten' || fase === 'app') && <Suspense fallback={null}><Mark functies={functies} /></Suspense>}
       <Overlays />
     </AppCtx.Provider>

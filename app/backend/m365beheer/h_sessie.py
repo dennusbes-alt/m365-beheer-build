@@ -102,6 +102,14 @@ def login(c: Ctx, b: dict) -> dict:
     return {'user': s.beheerder, 'exo': exo}
 
 
+@api('auth.opnieuw')
+def opnieuw(c: Ctx, b: dict) -> dict:
+    """Opnieuw aanmelden met hetzelfde account (aanmelding verlopen door voorwaardelijke toegang / aanmeldfrequentie)."""
+    c.staat.auth.opnieuw()
+    c.L('Opnieuw aangemeld bij Microsoft.')
+    return {}
+
+
 @api('auth.logout')
 def logout(c: Ctx, b: dict) -> dict:
     c.staat.reset()

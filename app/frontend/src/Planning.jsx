@@ -5,7 +5,7 @@ import { CalendarCheck2, CalendarClock, CalendarPlus, CalendarX2, Save } from 'l
 import { act, api } from './api.js';
 import MailInrichten from './MailInrichten.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, Tijd } from './ui.jsx';
 
 const pad = (n) => String(n).padStart(2, '0');
 const lokaal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -79,8 +79,8 @@ function ServiceCall({ t, close }) {
         </>}
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Datum</label><input type="date" value={v.datum} onChange={z('datum')} style={{ width: 160 }} /></div>
-          <div><label className="f">Van</label><input type="time" step={900} value={v.van} onChange={z('van')} style={{ width: 110 }} /></div>
-          <div><label className="f">Tot</label><input type="time" step={900} value={v.tot} onChange={z('tot')} style={{ width: 110 }} /></div>
+          <div><label className="f">Van</label><Tijd value={v.van} onChange={z('van')} style={{ width: 110 }} /></div>
+          <div><label className="f">Tot</label><Tijd value={v.tot} onChange={z('tot')} style={{ width: 110 }} /></div>
           <div style={{ alignSelf: 'flex-end', paddingBottom: 6 }} className="btns">{[0.5, 1, 2, 4].map((u) => <Btn key={u} s onClick={() => duur(u)}>{u < 1 ? '30 min' : `${u} uur`}</Btn>)}</div>
         </div>
         <label className="f">Wat gaat er gebeuren?</label>

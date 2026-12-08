@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, Building2, CalendarClock, CalendarPlus, CheckCircle2, ChevronDown, ChevronRight, FileDown, FileText, FileUp, GraduationCap, Link2, Mail, Pencil, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Check, Chip, Loading, SubNav, csv } from './ui.jsx';
+import { Btn, Check, Chip, Loading, SubNav, csv, Tijd } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { openBedrijf } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -341,7 +341,7 @@ function CampagneVenster({ klant, klanten, item, ontvangers: basisOntv, close })
       <input value={x.name} onChange={(e) => zet({ name: e.target.value })} placeholder={x.kind === 'phishing' ? 'bijv. Microsoft 365 wachtwoord verlopen' : 'bijv. Phishing herkennen'} style={{ width: '100%' }} />
       <div className="bp-schema">
         <div><label className="f">Eerste ronde</label><input type="date" value={x.start} onChange={(e) => zet({ start: e.target.value })} /></div>
-        <div><label className="f">Tijd</label><input type="time" value={x.time} onChange={(e) => zet({ time: e.target.value })} /></div>
+        <div><label className="f">Tijd</label><Tijd value={x.time} onChange={(e) => zet({ time: e.target.value })} /></div>
         <div><label className="f">Herhalen</label><select value={x.repeat} onChange={(e) => zet({ repeat: e.target.value })}>
           {[['once', 'Eenmalig'], ['month', 'Elke maand'], ['quarter', 'Elk kwartaal'], ['half', 'Elk halfjaar'], ['year', 'Elk jaar']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
         {x.repeat !== 'once' && <div><label className="f">Aantal rondes</label><input type="number" min={0} max={60} value={x.count || ''} placeholder="doorlopend" onChange={(e) => zet({ count: +e.target.value || 0 })} style={{ width: 110 }} /></div>}

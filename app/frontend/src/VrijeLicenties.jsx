@@ -1,11 +1,12 @@
 // Vrije (niet toegewezen) Microsoft 365-licenties van een klant: bij bestellen in Pax8, bij een licentieaanvraag en in het ticket.
 // Werkt via de centrale klantkoppeling (Autotask <-> Microsoft 365 <-> Pax8): geef companyId, tid of pax8Id.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, RefreshCw, Users } from 'lucide-react';
+import { CheckCircle2, KeyRound, LogIn, RefreshCw, Users } from 'lucide-react';
 import { api } from './api.js';
 import { Msg } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 import { naarM365 } from './koppelingen.js';
+import { aanmelden } from './Aanmelden.jsx';
 
 export function useVrij({ companyId, company, pax8Id, tid, product }) {
   const [d, setD] = useState(null);
@@ -35,7 +36,7 @@ export function VrijWaarschuwing(p) {
 export default function VrijeLicenties(p) {
   const [d, laad] = useVrij(p);
   if (!d) return <Loading text="Licenties in Microsoft 365 ophalen..." />;
-  if (d.reason) return <Msg kind="warn">{d.reason}</Msg>;
+  if (d.reason) return <Msg kind="warn">{d.reason}{d.relogin && <div className="btns" style={{ marginTop: 6 }}><Btn s icon={LogIn} onClick={() => aanmelden().then(() => laad(true)).catch(() => {})}>Opnieuw aanmelden</Btn></div>}</Msg>;
   const l = [...(d.licenses || [])].sort((a, b) => b.free - a.free || a.name.localeCompare(b.name, 'nl'));
   const vrij = l.filter((s) => s.free > 0);
   return (
