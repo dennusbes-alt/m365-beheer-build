@@ -49,6 +49,9 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
   const [open, setOpen] = useState(() => { const x = doorgeven.kans; delete doorgeven.kans; return x || null; });   // id van de opengeklikte kans (ook vanuit Mijn dag)
   const [startOfferte, setStartOfferte] = useState(null);   // nieuwe kans: kanspagina opent meteen de offerte ({id, soort})
   const [bestel, setBestel] = useState(null);   // aantal te bestellen producten (bestellijst Voorraad)
+  const [los, setLos] = useState([]);   // v2.123.2: lopende offertes zonder kans (oude losse Offerte-knop)
+  const laadLos = () => api('sa.offertes.los', { fresh: true }, { quiet: true }).then((r) => setLos(r.offers || [])).catch(() => {});
+  useEffect(() => { laadLos(); }, []);
   const laad = (fresh) => lees('sa.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
   useEffect(() => { api('vr.overzicht', {}, { quiet: true }).then((r) => setBestel(r.totals?.toOrder || 0)).catch(() => {}); }, []);
   useEffect(() => { laad(false); api('sa.opties', {}, { quiet: true }).then(setOpt).catch(() => setOpt({ stages: [], ratings: [], sources: [], canEdit: false })); }, []);
@@ -83,6 +86,15 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
     if (!o && offerte && x.id) { setStartOfferte({ id: x.id }); setOpen(x.id); }
   };
   // v2.123: nieuw verkooptraject: klant (bestaand/prospect) -> wat verkoop je -> kans -> meteen de offerte met de gekozen soort
+  // Losse offerte -> verkooptraject: kans aanmaken; de kans neemt de offerte (met alle versies) vanzelf over
+  const vanOfferte = async (x) => {
+    const r = await act('sa.opslaan', { title: x.titel ? `${x.titel}` : `Offerte ${x.nummer || x.company}`, companyId: x.companyId, probability: 50, onetime: 0,
+      description: `Verkooptraject bij offerte ${x.nummer || ''} (${x.soort === 'klus' ? 'eenmalige klus' : 'servicecontract'}).`.replace('  ', ' ') }, { msg: 'Kans aanmaken in Autotask...' });
+    if (!r?.id) return;
+    await act('sa.offerte.koppel', { companyId: x.companyId, opportunityId: r.id }, { msg: 'Offerte aan de kans koppelen...' });
+    toast(`Verkooptraject gemaakt voor ${x.company}; de offerte hoort er nu bij.`, 'g');
+    await laad(true); laadLos(); setOpen(r.id);
+  };
   const traject = async () => {
     const r = await nieuwTraject();
     if (!r?.id) return;
@@ -171,6 +183,17 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
           <button type="button" onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="Alleen NDA, verwerkersovereenkomst en SLA (bijv. vernieuwen voor een bestaande klant)"><FileText size={15} />Alleen contractdocumenten</button>
           <button type="button" onClick={losseKlant} title="Alleen een klant aanmaken in Autotask, met Datto RMM-site, zonder kans"><Building2 size={15} />Alleen klant aanmaken</button>
           <button type="button" onClick={() => bewerk(null)} title="Losse kans zonder stappen (oude werkwijze)"><Plus size={15} />Losse kans</button>
+        </div>)}
+      {d.canEdit && los.length > 0 && (
+        <div className="mg-kaart" style={{ marginBottom: 12, borderLeft: '4px solid var(--or, #f59e0b)' }}>
+          <b style={{ color: 'var(--navy)' }}>Offertes zonder verkooptraject ({los.length})</b>
+          <div className="hint" style={{ margin: '2px 0 6px' }}>Gemaakt met de oude losse Offerte-knop, nog niet getekend of definitief. Maak er met één klik een verkooptraject van: de kans neemt de offerte met alle versies over, daarna zie je de volgende stappen.</div>
+          {los.map((x) => (
+            <div key={x.companyId} className="sdq-rij" style={{ alignItems: 'center', gap: 10 }}>
+              <Avatar t={x.company} />
+              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige klus, ${eur(x.totals.eenmalig)}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
+              <Btn s v="p" onClick={() => vanOfferte(x)}>Verkooptraject maken</Btn>
+            </div>))}
         </div>)}
       <div className="rk-pills sa-filter">{FILTERS.map(([k, l, n, I]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{I && <I size={14} />}{l}{n != null && <span>{n}</span>}</button>)}</div>
       {d.canStatus && lijst.length > 0 && (

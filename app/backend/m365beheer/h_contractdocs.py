@@ -1137,6 +1137,52 @@ def op_orde(cids: list | None = None) -> dict:
     return uit
 
 
+@api('sa.offertes.los')
+def sa_offertes_los(c: Ctx, b: dict) -> dict:
+    """v2.123.2: lopende offertes zonder kans (gemaakt met de oude losse Offerte-knop): regels, niet getekend, niet definitief en bij geen
+    kans. Verkoopkansen toont ze met 'Verkooptraject maken'; de nieuwe kans neemt de offerte dan vanzelf over (_oude_hoort_bij)."""
+    from .h_contractdocs_tekst import is_klus, offerte_totalen
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        return {'offers': []}
+    uit = []
+    for cid, i in _json(INDEX, vers=bool(b.get('fresh'))).items():
+        try:
+            rec = _json(f'contractdocs:{int(cid)}', vers=bool(b.get('fresh')))
+        except ValueError:
+            continue
+        o = (rec.get('data') or {}).get('offerte')
+        if not _heeft_regels(o) or o.get('contract') or (rec.get('signed') or {}).get('offerte') or _eigenaar(rec):
+            continue
+        regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
+        klus = is_klus(o)
+        t = offerte_totalen([{**r, 'periode': 'eenmalig'} for r in regels] if klus else regels)
+        hist = [h for h in rec.get('history') or [] if 'offerte' in (h.get('docs') or [])]
+        uit.append({'companyId': int(cid), 'company': (rec.get('data') or {}).get('naam') or i.get('company') or f'Bedrijf {cid}',
+                    'nummer': o.get('nummer') or '', 'titel': o.get('titel') or '', 'soort': 'klus' if klus else 'contract', 'regels': len(regels),
+                    'totals': t, 'made': bool(hist), 'last': str((hist[0] if hist else {}).get('at') or '')[:10]})
+    uit.sort(key=lambda x: x['last'], reverse=True)
+    return {'offers': uit}
+
+
+@api('sa.offerte.koppel')
+def sa_offerte_koppel(c: Ctx, b: dict) -> dict:
+    """{companyId, opportunityId}: de lopende offerte zonder kans hoort vanaf nu bij deze kans (verkooptraject gemaakt vanuit de losse offerte)."""
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie koppelen een offerte aan een kans.')
+    cid, k = int(b['companyId']), _okey(b.get('opportunityId'))
+    if not k:
+        raise ApiFout('Geen kans opgegeven.')
+    d = _json(f'contractdocs:{cid}', vers=True)   # altijd vers lezen voor schrijven
+    if _eigenaar(d) and _eigenaar(d) != k:
+        raise ApiFout('Deze offerte hoort al bij een andere kans.')
+    d['offerteKans'] = int(k)
+    GEDEELD.schrijf_raw(f'contractdocs:{cid}', json.dumps(d, ensure_ascii=False, separators=(',', ':')))
+    c.L(f"Offerte {((d.get('data') or {}).get('offerte') or {}).get('nummer') or ''} gekoppeld aan kans {k}.".replace('  ', ' '))
+    return {}
+
+
 @api('sa.docs.overzicht')
 def sa_docs_overzicht(c: Ctx, b: dict) -> dict:
     """Alle klanten met contractdocumenten: stap in het proces, laatste versie, getekend, Signify-enveloppen."""
