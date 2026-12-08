@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -297,6 +298,19 @@ def main() -> None:
                     if nu.netloc == doel.netloc and nu.path.rstrip('/') == doel.path.rstrip('/'):
                         stand['ok'] = True   # web remote van dit apparaat is open
                         return
+                    if nu.netloc.endswith('datto.com') and stand.get('fout', 0) < 2:
+                        # v2.123.6: foutpagina van de Datto-login (bijv. 'Response code: 500' op auth.datto.com, meestal een verlopen
+                        # inlogpoging): de inlog opnieuw beginnen vanaf de web remote-link in plaats van op de foutpagina te blijven.
+                        try:
+                            tekst = str(w.evaluate_js("document.body ? document.body.innerText.slice(0, 600) : ''") or '')
+                        except Exception:
+                            tekst = ''
+                        if _re.search(r'problem serving this page|response code:\s*5\d\d|something went wrong', tekst, _re.I):
+                            stand['fout'] = stand.get('fout', 0) + 1
+                            logging.getLogger('m365beheer').info('Meekijken: foutpagina van Datto (%s), inloggen opnieuw starten (%d)', nu.netloc, stand['fout'])
+                            time.sleep(1.5 * stand['fout'])
+                            w.load_url(url)
+                            return
                     if stand['ok'] or stand['n'] >= 4 or not nu.netloc:
                         return
                     if _re.search(r'login|signin|sso|oauth|auth|idp|microsoftonline|okta|mfa|2fa|verify', nu.netloc + nu.path, _re.I):
