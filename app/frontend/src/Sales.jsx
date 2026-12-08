@@ -11,7 +11,7 @@ import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTick
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
 import { OfferteKaart, offerteDefinitief, offerteMaken } from './Offerte.jsx';
-import { Traject, nieuwTraject } from './Verkooptraject.jsx';
+import { Traject, nieuwTraject, trajectStappen } from './Verkooptraject.jsx';
 import { doorgeven, openTicket, startTab } from './store.jsx';
 import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
@@ -612,18 +612,27 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
     if (!r) { onTerug(); return; }
     if (await act('sa.opslaan', r, { msg: 'Kans opslaan in Autotask...' })) { toast('Kans bijgewerkt.', 'g'); onOpslaan(); setSleutel((x) => x + 1); }
   };
+  // v2.123.5: met een offerte loopt definitief via de offerte (eenmalige opdracht = vaste prijs + werkticket, geen project nodig);
+  // de knoppen bovenin volgen dat, zodat niemand denkt dat er een project moet komen.
+  const tr = docs && !docs.error && !o.offer && heeftKlant(o.companyId) ? trajectStappen({ o, s: docs }) : null;
+  const metOfferte = !!tr && ['gemaakt', 'verstuurd', 'akkoord'].includes(tr.st.k);
+  const klus = metOfferte && tr.soort === 'klus';
+  const viaOfferte = async () => { if (await offerteDefinitief({ o, s: docs })) { laadDocs(); onOpslaan(); } };
   return (
     <div className="mg klanten breed">
       <div className="btns" style={{ alignItems: 'center', marginBottom: 10 }}>
         <Btn s icon={ChevronLeft} onClick={onTerug}>Alle kansen</Btn>
         <h2 style={{ margin: '0 0 0 6px', flex: 1, minWidth: 0 }}>{o.title}</h2>
         {o.project ? <Chip k="g">project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
-        {d.canStatus && !o.final && !o.offer && <><Btn s icon={ThumbsDown} onClick={() => onBulk('lost')}>Verloren</Btn><Btn s icon={CheckCircle2} onClick={() => onBulk('final')}>Definitief</Btn></>}
+        {d.canStatus && !o.final && !o.offer && <><Btn s icon={ThumbsDown} onClick={() => onBulk('lost')}>Verloren</Btn>
+          {metOfferte ? !tr.def && <Btn s v="p" icon={CheckCircle2} onClick={viaOfferte} title={klus ? 'Vaste prijs-opdracht met werkticket (en hardware op de bestellijst); geen project nodig' : 'Contract in Autotask volgens de offerte'}>{klus ? 'Definitief: werkticket maken' : 'Definitief: contract maken'}</Btn>
+            : <Btn s icon={CheckCircle2} onClick={() => onBulk('final')}>Definitief</Btn>}</>}
         {d.canStatus && <Btn s icon={Trash2} onClick={() => onBulk('delete')}>Verwijderen</Btn>}
         {d.canStatus && heeftKlant(o.companyId) && /lost|verloren/i.test(o.status || '') && <Btn s v="d" icon={Trash2} onClick={() => bedrijfVerwijderen(o.companyId, o.company)}
           title="Verloren kans: de klant (prospect) opruimen in Autotask en eventueel in Datto RMM">Klant verwijderen</Btn>}
         {o.work?.kind === 'ticket' && <Btn s icon={BriefcaseBusiness} onClick={() => openTicket(o.work.id)}>Ticket openen</Btn>}
-        {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={onProjectMaken}>Project maken</Btn>}
+        {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v={metOfferte ? undefined : 'p'} icon={FolderPlus} onClick={onProjectMaken}
+          title={klus ? 'Alleen bij groter werk met meerdere fasen; het werk loopt anders via het werkticket' : undefined}>{klus ? 'Toch een project' : 'Project maken'}</Btn>}
         {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
       </div>
       {o.offer ? <WerkofferteKans o={o} naarOfferte={naarOfferte} /> : <Traject o={o} s={docs} herlaad={laadDocs} onOpslaan={onOpslaan} onProjectMaken={onProjectMaken} magProject={d.canProject ?? beheerder} />}
