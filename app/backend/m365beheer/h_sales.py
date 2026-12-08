@@ -161,7 +161,7 @@ def sa_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     _eis_invoeren(c)
     titel = str(b.get('title') or '').strip()
-    if len(titel) < 3 or not b.get('companyId'):
+    if len(titel) < 3 or not A._heeft_bedrijf(b):   # bedrijf 0 = Justdata zelf, ook geldig
         raise ApiFout('Vul de klant en een korte titel in.')
     at = A._at()
     ik = A._ik(at)

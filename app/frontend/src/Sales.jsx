@@ -210,6 +210,8 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
     </div>);
 }
 
+const heeftKlant = (id) => id !== null && id !== undefined && id !== '';   // Autotask-bedrijf 0 = Justdata zelf, ook een klant
+
 function KansVenster({ o, opt, close }) {
   const [v, setV] = useState(o ? { title: o.title, companyId: o.companyId, company: o.company, contactId: o.contactId || '', amount: o.amount, monthly: o.monthly || '', months: '',
     onetime: '', cost: o.cost || '', probability: o.probability, close: o.close, stage: o.stage || '', description: o.description }
@@ -230,18 +232,18 @@ function KansVenster({ o, opt, close }) {
   }, [zoek]);
   // Contactpersonen van de klant; een net aangemaakte contactpersoon blijft erin, ook als Autotask hem nog niet teruggeeft
   useEffect(() => {
-    if (!v.companyId) return;
+    if (!heeftKlant(v.companyId)) return;
     api('at.contacten', { companyId: v.companyId, fresh: true }, { quiet: true })
       .then((r) => setContacten((oud) => [...(r.contacts || []), ...oud.filter((c) => c.id && !(r.contacts || []).some((x) => x.id === c.id))]))
       .catch(() => {});
   }, [v.companyId]);
   const totaal = o ? Number(v.amount || 0) : Number(v.onetime || 0);
-  const ok = v.title.trim().length >= 3 && v.companyId && totaal >= 0;
+  const ok = v.title.trim().length >= 3 && heeftKlant(v.companyId) && totaal >= 0;
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><TrendingUp size={18} />{o ? 'Kans wijzigen' : 'Nieuwe saleskans'}</h3>
       <label className="f">Klant</label>
-      {v.companyId ? <div className="btns" style={{ alignItems: 'center' }}><b>{v.company}</b>{!o && <button className="linkknop" onClick={() => { setContacten([]); setV({ ...v, companyId: null, company: '', contactId: '' }); }}>andere klant</button>}</div> : (
+      {heeftKlant(v.companyId) ? <div className="btns" style={{ alignItems: 'center' }}><b>{v.company}</b>{!o && <button className="linkknop" onClick={() => { setContacten([]); setV({ ...v, companyId: null, company: '', contactId: '' }); }}>andere klant</button>}</div> : (
         <>
           <div className="btns" style={{ alignItems: 'center', margin: 0 }}>
             <div className="ts-zoek" style={{ flex: 1 }}><Search size={14} /><input autoFocus value={zoek} onChange={(e) => setZoek(e.target.value)} placeholder="Zoek klant in Autotask..." /></div>
@@ -258,7 +260,7 @@ function KansVenster({ o, opt, close }) {
           <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>{bedr.map((b) => <button key={b.id} type="button" className="ts-proj" onClick={() => setV({ ...v, companyId: b.id, company: b.name })}><b>{b.name}</b></button>)}</div>
         </>)}
       {klaarK && <KlantKlaar done={klaarK} />}
-      {v.companyId && <>
+      {heeftKlant(v.companyId) && <>
         <label className="f">Contactpersoon</label>
         <select value={v.contactId || ''} onChange={z('contactId')} style={{ width: 'auto', minWidth: 260 }}>
           <option value="">Geen</option>{contacten.map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}
@@ -299,7 +301,7 @@ function DefinitiefVenster({ o, close }) {
   const [proj, setProj] = useState(!!o._naarProject);
   const [docs, setDocs] = useState(null);   // offerte van deze klant: contract volgens de offerte (v2.105)
   useEffect(() => {
-    if (!o.companyId) return;
+    if (!heeftKlant(o.companyId)) return;
     api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then((x) => {
       setDocs(x);
       const off = x?.data?.offerte || {};
@@ -562,11 +564,11 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
   const [sleutel, setSleutel] = useState(0);   // formulier opnieuw opbouwen na opslaan
   const [docs, setDocs] = useState(null);   // stand van offerte en contractdocumenten (salesstappen)
   const [docsGen, setDocsGen] = useState(0);
-  const laadDocs = () => { setDocsGen((g) => g + 1); if (o.companyId) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch(() => setDocs({ error: true })); };
+  const laadDocs = () => { setDocsGen((g) => g + 1); if (heeftKlant(o.companyId)) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch(() => setDocs({ error: true })); };
   useEffect(() => { if (!o.offer) laadDocs(); }, [o.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Net ingevoerde kans met 'daarna direct de offerte maken'
   useEffect(() => {
-    if (!startOfferte || !o.companyId) return;
+    if (!startOfferte || !heeftKlant(o.companyId)) return;
     onOfferteGestart();
     offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id }).then(() => laadDocs());
   }, [startOfferte]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -582,7 +584,7 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
         {o.project ? <Chip k="g">project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
         {d.canStatus && !o.final && !o.offer && <><Btn s icon={ThumbsDown} onClick={() => onBulk('lost')}>Verloren</Btn><Btn s icon={CheckCircle2} onClick={() => onBulk('final')}>Definitief</Btn></>}
         {d.canStatus && <Btn s icon={Trash2} onClick={() => onBulk('delete')}>Verwijderen</Btn>}
-        {d.canStatus && o.companyId && /lost|verloren/i.test(o.status || '') && <Btn s v="d" icon={Trash2} onClick={() => bedrijfVerwijderen(o.companyId, o.company)}
+        {d.canStatus && heeftKlant(o.companyId) && /lost|verloren/i.test(o.status || '') && <Btn s v="d" icon={Trash2} onClick={() => bedrijfVerwijderen(o.companyId, o.company)}
           title="Verloren kans: de klant (prospect) opruimen in Autotask en eventueel in Datto RMM">Klant verwijderen</Btn>}
         {o.work?.kind === 'ticket' && <Btn s icon={BriefcaseBusiness} onClick={() => openTicket(o.work.id)}>Ticket openen</Btn>}
         {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={onProjectMaken}>Project maken</Btn>}
@@ -595,8 +597,8 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
           <div className="hint" style={{ marginTop: 0 }}>{o.company}{o.contact ? ` · ${o.contact}` : ''} · {eur(o.amount)} · {o.probability}% · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}</div>
           {d.canEdit ? <KansVenster key={sleutel} o={o} opt={opt} close={opslaan} inline /> : <div className="pr-omschrijving">{o.description || 'Geen omschrijving.'}</div>}
         </div>
-        <div>{o.companyId && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><OfferteKaart o={o} s={docs} herlaad={laadDocs} /></div>}
-          {o.companyId && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart key={docsGen} o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
+        <div>{heeftKlant(o.companyId) && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><OfferteKaart o={o} s={docs} herlaad={laadDocs} /></div>}
+          {heeftKlant(o.companyId) && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart key={docsGen} o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
       </div>
     </div>);
 }
