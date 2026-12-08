@@ -233,12 +233,21 @@ def sd_inrichting_set(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- queues en triage
+LEVERING = re.compile(r'^\s*Levering hardware offerte\b', re.I)
+
+
+def is_levering(t: dict) -> bool:
+    """v2.123.15: hardwareticket uit een offerte (tot v2.123.14 door de app gemaakt): geen servicedeskwerk, dus niet in de queue,
+    triage, Monitoring, SLA en klantcijfers. Bij de klant en in Voorraad blijft het te vinden."""
+    return bool(LEVERING.match(str((t or {}).get('title') or '')))
+
+
 def _queue_tickets(queue, max_: int = 300) -> list[dict]:
     from . import h_autotask as A
     from .h_servicedesk import _tickets
     if not queue:
         return []
-    return _tickets(A._at(), [{'op': 'eq', 'field': 'queueID', 'value': int(queue)}], max_)
+    return [t for t in _tickets(A._at(), [{'op': 'eq', 'field': 'queueID', 'value': int(queue)}], max_) if not t.get('delivery')]
 
 
 def _sorteer_triage(lijst: list[dict]) -> list[dict]:
@@ -741,6 +750,7 @@ def _kpi_ophalen(van: datetime, tot: datetime) -> dict:
         f_tijd = ex.submit(at.query, 'TimeEntries', per('dateWorked'),
                            ['id', 'resourceID', 'hoursWorked', 'hoursToBill', 'isNonBillable', 'ticketID', 'taskID', 'roleID', 'dateWorked'], 10000, 10000)
         nieuw, af, open_, tijd = f_nieuw.result(), f_af.result(), f_open.result(), f_tijd.result()
+    nieuw, af, open_ = ([t for t in x if not is_levering(t)] for x in (nieuw, af, open_))   # hardwaretickets tellen niet mee
     bekend = {t['id'] for t in nieuw + af + open_}
     los = _in(at, 'Tickets', {x.get('ticketID') for x in tijd if x.get('ticketID') and x.get('ticketID') not in bekend}, ['id', 'companyID', 'queueID'])
     rids = {t.get(v) for t in nieuw + af + open_ for v in ('assignedResourceID', 'completedByResourceID')} | {x.get('resourceID') for x in tijd}

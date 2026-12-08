@@ -249,7 +249,7 @@ def _bereken(c: Ctx, d: dict, vers: bool = False) -> dict:
         return r
     with ThreadPoolExecutor(max_workers=2) as ex:
         ft, fb = ex.submit(tickets), ex.submit(blokuren)
-        tk = ft.result()
+        tk = [t for t in ft.result() if not t.get('delivery')]   # hardwaretickets: geen meldingen van de klant
         try:
             blok = fb.result()
         except ApiFout as e:

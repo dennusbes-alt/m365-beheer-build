@@ -85,10 +85,11 @@ def at_statistiek(dagen: int) -> dict:
     van = nu - timedelta(days=dagen)
     iso = van.strftime('%Y-%m-%dT%H:%M:%SZ')
     klaar = A._klaar(at, 'Tickets') | ({inst['statusKlaar']} if inst.get('statusKlaar') else set())
-    tv = ['id', 'companyID', 'status', 'priority', 'queueID', 'createDate', 'completedDate', 'assignedResourceID', 'source']
-    nieuw = at.query('Tickets', [{'op': 'gte', 'field': 'createDate', 'value': iso}], tv, 10000, 10000)
-    afgerond = at.query('Tickets', [{'op': 'gte', 'field': 'completedDate', 'value': iso}], tv, 10000, 10000)
-    open_ = at.query('Tickets', [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], tv, 10000, 10000)
+    tv = ['id', 'companyID', 'status', 'priority', 'queueID', 'createDate', 'completedDate', 'assignedResourceID', 'source', 'title']
+    from .h_sdniveau import is_levering
+    nieuw = [t for t in at.query('Tickets', [{'op': 'gte', 'field': 'createDate', 'value': iso}], tv, 10000, 10000) if not is_levering(t)]
+    afgerond = [t for t in at.query('Tickets', [{'op': 'gte', 'field': 'completedDate', 'value': iso}], tv, 10000, 10000) if not is_levering(t)]
+    open_ = [t for t in at.query('Tickets', [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], tv, 10000, 10000) if not is_levering(t)]
     tijd = at.query('TimeEntries', [{'op': 'gte', 'field': 'dateWorked', 'value': iso}],
                     ['id', 'ticketID', 'taskID', 'resourceID', 'hoursWorked', 'isNonBillable', 'dateWorked'], 20000, 20000)
     # Bedrijf bij elke tijdregel: via het ticket, of via taak -> project

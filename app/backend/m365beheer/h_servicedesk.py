@@ -130,7 +130,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
     lab = lambda veld: {str(p['value']): p['label'] for p in pl.get(veld, [])}  # noqa: E731
     st, pr, qu, ts, bron = lab('status'), lab('priority'), lab('queueID'), lab('ticketType'), lab('source')
     nu = datetime.now(timezone.utc)
-    from .h_sdniveau import langlopend
+    from .h_sdniveau import langlopend, is_levering
     lang = langlopend()
     from .h_afvinklijst import heeft_lijst
     lijsten = heeft_lijst([t['id'] for t in r])
@@ -157,7 +157,8 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
         rid, rol = t.get('assignedResourceID'), t.get('assignedResourceRoleID')
         rolnaam = rolnamen.get(rol, '') if rid else ''
         naam = mensen.get(rid, '')
-        uit.append({'longRunning': str(t['id']) in lang, 'queueId': t.get('queueID'), 'queue': qu.get(str(t.get('queueID')), ''), 'statusId': t.get('status'), 'priorityId': t.get('priority'),
+        lev = is_levering(t)
+        uit.append({'longRunning': str(t['id']) in lang, 'delivery': lev, 'queueId': t.get('queueID'), 'queue': qu.get(str(t.get('queueID')), ''), 'statusId': t.get('status'), 'priorityId': t.get('priority'),
                     'isNew': bool(re.fullmatch(r'\s*(new|nieuw)\s*', st.get(str(t.get('status')), ''), re.I)), 'unassigned': not t.get('assignedResourceID'),
                     'escalated': bool(re.search(r'escal|geëscal|geescal', st.get(str(t.get('status')), ''), re.I)),
                     'monitoring': _is_mon(t.get('queueID')),
@@ -171,7 +172,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'source': bron.get(str(t.get('source')), ''),
                     'assignedId': t.get('assignedResourceID'), 'age': (nu - c).days if c else None,
                     'created': c.astimezone().strftime('%d-%m-%Y') if c else '', 'due': (_tijd(t.get('dueDateTime')) or nu).astimezone().strftime('%d-%m-%Y')
-                    if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht,
+                    if t.get('dueDateTime') else '', 'overdue': bool(t.get('dueDateTime') and _tijd(t['dueDateTime']) < nu) and str(t['id']) not in lang and str(t.get('status')) not in wacht and not lev,
                     'waiting': wacht.get(str(t.get('status')), ''), 'license': lic.get(t['id']), 'monthChanges': mw.get(t['id'], 0),
                     'orders': bestel.get(t['id']), 'offers': offer.get(t['id']),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID'),

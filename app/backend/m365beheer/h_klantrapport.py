@@ -79,6 +79,8 @@ def _tijd(v) -> datetime | None:
 
 
 # ---------------------------------------------------------------- ophalen (Autotask)
+from .h_sdniveau import is_levering  # noqa: E402
+
 _TV = ['id', 'ticketNumber', 'title', 'status', 'priority', 'queueID', 'issueType', 'source', 'createDate', 'completedDate',
        'firstResponseDateTime', 'assignedResourceID', 'contactID', 'lastActivityDate']
 
@@ -103,7 +105,8 @@ def ophalen(company: int, van: datetime, tot: datetime) -> dict:
     for f in ([{'op': 'gte', 'field': 'createDate', 'value': iso}], [{'op': 'gte', 'field': 'completedDate', 'value': iso}],
               [{'op': 'noteq', 'field': 'status', 'value': w} for w in klaar], [{'op': 'gte', 'field': 'lastActivityDate', 'value': iso}]):
         for t in at.query('Tickets', bedrijf + f, _TV, 10000, 10000):
-            tickets[t['id']] = t
+            if not is_levering(t):   # hardwaretickets zijn geen vragen of meldingen van de klant
+                tickets[t['id']] = t
     tv = ['id', 'ticketID', 'taskID', 'resourceID', 'hoursWorked', 'isNonBillable', 'dateWorked']
     datum = [{'op': 'gte', 'field': 'dateWorked', 'value': iso}]
     tijd = _blokken(at, 'TimeEntries', 'ticketID', list(tickets), datum, tv)
