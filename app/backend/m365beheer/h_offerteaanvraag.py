@@ -910,6 +910,18 @@ def oa_afname(c: Ctx, b: dict) -> dict:
                 lic.append({'id': x['id'], 'what': f"{naam_soort(x)}: {x.get('qty', 0):+d} {x.get('product') or ''}", 'status': x.get('status'),
                             'statusLabel': {'open': 'Wacht op de directie', 'opgepakt': f"Opgepakt door {x.get('pickedBy') or 'directie'}", 'afgerond': 'Verwerkt op het contract'}.get(x.get('status'), x.get('status')),
                             'offer': x.get('offerNr') or '', 'at': x.get('at')})
+    if tid:   # v2.124.11: ook wat direct op het contract is gezet (abonnement/licentie/pakket +/- vanuit dit ticket, vaste prijs-ticket)
+        try:
+            from .h_wijzigingen import SOORTEN as MW_SOORT, _lees as mw_lees
+            al = {x['id'] for x in lic}
+            for y in mw_lees(False).get('items', []):
+                if str(y.get('ticketId') or '') != tid or (y.get('requestId') and y['requestId'] in al):
+                    continue
+                lic.append({'id': 'mw' + str(y.get('id')), 'what': f"{MW_SOORT.get(y.get('kind'), 'Abonnement')}: {int(y.get('qty') or 0):+d} {y.get('item') or ''}",
+                            'status': 'afgerond', 'statusLabel': 'Verwerkt in Exact' if y.get('exact') else 'Op het contract',
+                            'offer': '', 'at': y.get('at'), 'contract': y.get('contract') or ''})
+        except Exception as e:  # noqa: BLE001
+            log.info('Maandwijzigingen bij ticket %s: %s', tid, str(e)[:160])
     return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat),
             **(_ticket_contract(int(tid)) if tid else {})}
 

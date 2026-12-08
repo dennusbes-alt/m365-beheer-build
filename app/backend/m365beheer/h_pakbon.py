@@ -1361,3 +1361,28 @@ def te_controleren() -> int:
         return sum(1 for x in _lees()['docs'] if x.get('status') == 'controle')
     except Exception:  # noqa: BLE001
         return 0
+
+
+@api('vr.tt.zet')
+def vr_tt_zet(c: Ctx, b: dict) -> dict:
+    """{orderId, code, carrier?, url?, postcode?}: track & trace met de hand bij een bestelling zetten (bijv. vanuit het ticket, als de
+    verzendmail niet automatisch binnenkwam). Iedereen met een Justdata-login. Volglink: de opgegeven link, anders die van de vervoerder."""
+    from .h_backup import _zet_auth
+    from .h_voorraad import _stand, _vorm_order
+    _zet_auth(c)
+    oid = str(b.get('orderId') or '')
+    o = next((x for x in _stand(True)['orders'] if x['id'] == oid), None)
+    if not o:
+        raise ApiFout('Bestelling niet gevonden (ververs het ticket).')
+    ruw = str(b.get('url') or '').strip()
+    url = _schone_url(ruw) if ruw.startswith('http') else ''
+    code = _code(b.get('code')) or _code_uit_url(url)
+    if not code and not url:
+        raise ApiFout('Vul de track & trace-code of de volglink in.')
+    carrier = vervoerder(str(b.get('carrier') or ''), url)
+    d = {'carrier': carrier, 'code': code, 'url': url or volglink(carrier, code, str(b.get('postcode') or '')), 'status': 'onderweg',
+         'date': '', 'window': '', 'important': '', 'at': datetime.now().isoformat(timespec='minutes'), 'manual': True}
+    _zet_levering({oid}, d, 'handmatig')
+    c.L(f"Track & trace bij {o.get('qty') or 1}x {o.get('name') or 'bestelling'}: {carrier or 'vervoerder'} {code}".strip() + '.')
+    o = next((x for x in _stand(True)['orders'] if x['id'] == oid), o)
+    return {'order': _vorm_order(o) | {'delivery': o.get('delivery')}}

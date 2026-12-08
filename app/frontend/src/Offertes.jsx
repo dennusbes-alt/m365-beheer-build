@@ -97,7 +97,9 @@ export function AfnameKaart({ t, project, onActie }) {
                 x.po && `inkooporder ${x.po}`, x.supplierRef && `kenmerk ${x.supplierRef}`,
                 x.status === 'besteld' && x.expected && `verwacht ${x.expected}`,
                 x.receivedAt && `binnen ${x.receivedAt}${x.receivedBy ? ` (${x.receivedBy})` : ''}`].filter(Boolean).join(' · ')}</small>
-              {x.status === 'besteld' && x.delivery && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}><Levering d={x.delivery} /></span>}
+              {x.status === 'besteld' && (x.delivery || !project) && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                {x.delivery && <Levering d={x.delivery} />}
+                {!x.delivery?.code && <Btn s icon={Truck} onClick={async () => { if (await ttInvullen(x)) { laad(); if (onActie) onActie(); } }}>{x.delivery ? 'Track & trace aanvullen' : 'Track & trace invullen'}</Btn>}</span>}
               {x.note && <small>Opmerking: {x.note}</small>}
               <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}</small></span>
               <Chip k={x.color || (x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : '')}>{x.statusLabel}</Chip></div>))}
@@ -123,15 +125,45 @@ export function AfnameStrip({ t, gen }) {
   const regels = [
     [ScrollText, 'Contract', c ? `${c.name || 'contract'}${c.type ? ` (${c.type})` : ''}` : d.contract === null ? 'geen (uurtje factuurtje)' : '', c ? (c.fixed ? 'b' : 'g') : ''],
     [Package, 'Producten', d.charges?.length ? d.charges.map((x) => x.what + (x.billed ? ' (gefactureerd)' : '')).join(', ') : d.charges ? 'geen' : '', d.charges?.length ? 'g' : ''],
-    [Truck, 'Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()})`).join(', ') : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : ''],
-    [KeyRound, 'Licentie', lic.length ? licTekst(lic) : 'geen', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
+    [Truck, 'Bestelling', lopendeOrders.length ? lopendeOrders.map((x) => `${x.what} (${x.statusLabel.toLowerCase()}${x.status === 'besteld'
+      ? (x.delivery?.code || x.delivery?.url ? ` · ${[x.delivery.carrier, x.delivery.code].filter(Boolean).join(' ') || 'track & trace'}` : ' · nog geen track & trace') : ''})`).join(', ')
+      : d.orders.length ? 'alles binnen' : 'geen', lopendeOrders.length ? 'o' : d.orders.length ? 'g' : '', lopendeOrders.find((x) => x.delivery?.url)?.delivery.url],
+    [KeyRound, 'Licentie / abonnement', lic.length ? licTekst(lic) : 'geen', lic.some((x) => x.status !== 'afgerond') ? 'o' : lic.length ? 'g' : ''],
     ...(tel.length ? [[Phone, 'Telefonie', licTekst(tel), tel.some((x) => x.status !== 'afgerond') ? 'o' : 'g']] : []),
     [FileText, 'Offerte', offertes.length ? offertes.map((o) => `${o.nr} (${o.statusLabel.toLowerCase()})`).join(', ') : 'geen', offertes.length ? 'b' : ''],
   ].filter((r) => r[2]);
   return (
-    <div className="oa-samen">{regels.map(([Icoon, l, v, k]) => (
-      <div key={l} className={'oa-samen-r ' + (k || 'leeg')} title={`${l}: ${v}`}>
-        <i><Icoon size={15} /></i><span><small>{l}</small><b>{v}</b></span></div>))}</div>);
+    <div className="oa-samen">{regels.map(([Icoon, l, v, k, url]) => {
+      const inhoud = <><i><Icoon size={15} /></i><span><small>{l}</small><b>{v}</b></span></>;
+      return url
+        ? <button type="button" key={l} className={'oa-samen-r klik ' + (k || 'leeg')} title={`${l}: ${v}. Klik om de zending te volgen.`} onClick={() => act('open.url', { url }, { nobusy: true, quiet: true })}>{inhoud}</button>
+        : <div key={l} className={'oa-samen-r ' + (k || 'leeg')} title={`${l}: ${v}`}>{inhoud}</div>;
+    })}</div>);
+}
+
+// v2.124.11: track & trace met de hand bij een bestelling (als de verzendmail niet vanzelf binnenkwam)
+async function ttInvullen(x) {
+  return openModal((close) => <TtVenster x={x} close={close} />);
+}
+function TtVenster({ x, close }) {
+  const [v, setV] = useState({ code: '', carrier: '', url: '', postcode: '' });
+  const zet = (k) => (e) => setV((o) => ({ ...o, [k]: e.target.value }));
+  const ok = v.code.trim().length >= 6 || /^https?:\/\//.test(v.url.trim());
+  const opslaan = async () => { const r = await act('vr.tt.zet', { orderId: x.id, ...v }, { msg: 'Track & trace opslaan...' }); if (r) { toast('Track & trace staat bij de bestelling.', 'g'); close(r); } };
+  return (<>
+    <h3><Truck size={18} /> Track &amp; trace</h3>
+    <div className="hint" style={{ marginTop: 0 }}>{x.what}. Komt de verzendmail van de leverancier binnen, dan vult de app dit ook vanzelf aan.</div>
+    <label className="f">Track &amp; trace-code</label>
+    <input value={v.code} onChange={zet('code')} placeholder="bijv. 3SABCD1234567" autoFocus style={{ width: '100%' }} />
+    <label className="f">Vervoerder</label>
+    <select value={v.carrier} onChange={zet('carrier')} style={{ width: '100%' }}><option value="">Weet ik niet / staat in de link</option>
+      {['PostNL', 'DHL', 'DPD', 'UPS', 'GLS', 'FedEx', 'TNT', 'Budbee', 'Trunkrs'].map((c) => <option key={c}>{c}</option>)}</select>
+    {v.carrier === 'PostNL' && <><label className="f">Postcode van het afleveradres (voor de PostNL-link)</label>
+      <input value={v.postcode} onChange={zet('postcode')} placeholder="1234AB" style={{ width: '100%' }} /></>}
+    <label className="f">Volglink (optioneel)</label>
+    <input value={v.url} onChange={zet('url')} placeholder="https://..." style={{ width: '100%' }} />
+    <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button><button className="btn p" disabled={!ok} onClick={opslaan}>Opslaan</button></div>
+  </>);
 }
 
 export function naarOfferte(id) {
