@@ -38,7 +38,7 @@ from .h_backup import GEDEELD, _zet_auth
 
 log = logging.getLogger('m365beheer')
 BTW = 0.21
-OVERLOOP = 3   # maanden terug waarin niet-verwerkte uren en producten blijven staan (open posten)
+OVERLOOP = 6   # maanden terug waarin niet-verwerkte uren en producten blijven staan (open posten)
 _lock = threading.Lock()
 _CACHE: dict = {}
 
@@ -75,20 +75,24 @@ def _wie(c: Ctx) -> str:
 MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december']
 
 
-def periode(code: str | None) -> dict:
-    """'prev' (standaard: vorige kalendermaand), 'cur' (deze maand tot nu) of 'JJJJ-MM'. 'vanaf' = begin van de open posten."""
+def periode(code: str | None = None) -> dict:
+    """v2.124.2 (keuze gebruiker): geen maandkeuze meer. Facturatie toont alles wat nu openstaat om te factureren (geleverd product,
+    afgeronde vaste prijs en uren zijn direct te factureren), van OVERLOOP maanden terug tot en met vandaag. 'code' blijft voor de
+    sleutels van goedkeuring en indeling ('klant@open#n')."""
     nu = datetime.now()
-    if code and len(str(code)) == 7 and str(code)[4] == '-':
-        j, m = int(str(code)[:4]), int(str(code)[5:7])
-    elif code == 'cur':
-        j, m = nu.year, nu.month
-    else:
-        j, m = (nu.year, nu.month - 1) if nu.month > 1 else (nu.year - 1, 12)
-    van = datetime(j, m, 1)
-    tot = datetime(j + (m == 12), m % 12 + 1, 1)
-    jv, mv = (j, m - OVERLOOP) if m > OVERLOOP else (j - 1, m - OVERLOOP + 12)
-    return {'code': f'{j}-{m:02d}', 'label': f'{MAANDEN[m - 1]} {j}', 'van': van.strftime('%Y-%m-%dT00:00:00Z'), 'tot': tot.strftime('%Y-%m-%dT00:00:00Z'),
-            'vanaf': datetime(jv, mv, 1).strftime('%Y-%m-%dT00:00:00Z'), 'lopend': (j, m) == (nu.year, nu.month)}
+    tot = datetime(nu.year, nu.month, nu.day) + timedelta(days=1)
+    jv, mv = (nu.year, nu.month - OVERLOOP) if nu.month > OVERLOOP else (nu.year - 1, nu.month - OVERLOOP + 12)
+    vanaf = datetime(jv, mv, 1).strftime('%Y-%m-%dT00:00:00Z')
+    return {'code': 'open', 'label': f'openstaand t/m {nu:%d-%m-%Y}', 'van': vanaf, 'tot': tot.strftime('%Y-%m-%dT00:00:00Z'), 'vanaf': vanaf, 'lopend': True}
+
+
+def _bereik(lines: list) -> str:
+    """Periode van de regels op een factuur, bijv. '03-11-2026 t/m 28-11-2026'."""
+    ds = sorted(l['date'] for l in lines if l.get('date'))
+    if not ds:
+        return datetime.now().strftime('%d-%m-%Y')
+    f = lambda x: '-'.join(reversed(x[:10].split('-')))  # noqa: E731
+    return f(ds[0]) if ds[0] == ds[-1] else f'{f(ds[0])} t/m {f(ds[-1])}'
 
 
 def _maand_label(datum: str) -> str:
@@ -476,7 +480,7 @@ def overzicht(code: str | None, vers: bool = False) -> dict:
            'invoiceStatus': r['eind']['invoice'] is not None, 'postedHours': r.get('alGeboekt', 0), 'postedKnown': r.get('geboektBekend', True),
            'carryMonths': OVERLOOP,
            'rejected': sorted(afgekeurd, key=lambda a: (a.get('employee') or '', a.get('date') or '')),
-           'writtenOff': [v for v in reversed(st['nul']) if v.get('period') == p['code']][:100]}
+           'writtenOff': list(reversed(st['nul']))[:100]}
     _CACHE[sleutel] = (time.time(), res)
     return res
 
@@ -614,7 +618,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
     for t in f['tickets']:
         ls = [l for l in f['lines'] if l.get('ticketId') == t['id']]
         tekst = (f"Gefactureerd in Exact{(' - factuur ' + ref) if ref else ''} op {datetime.now():%d-%m-%Y} door {wie}.\n"
-                 f"Periode: {d['period']['label']}. Op deze factuur: {sum(x['hours'] for x in ls):.2f} uur, EUR {sum(x['amount'] for x in ls):.2f} excl. btw.")
+                 f"Periode: {_bereik(f['lines'])}. Op deze factuur: {sum(x['hours'] for x in ls):.2f} uur, EUR {sum(x['amount'] for x in ls):.2f} excl. btw.")
         try:
             A._notitie(at, int(t['id']), kop, tekst, A._instellingen())
         except ApiFout as e:
@@ -627,7 +631,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
                 fout.append(f"{t.get('number') or t['id']}: {str(e)[:120]}")
     for pid in f.get('projects') or []:
         ls = [l for l in f['lines'] if l.get('projectId') == pid]
-        tekst = (f"Gefactureerd in Exact{(' - factuur ' + ref) if ref else ''} op {datetime.now():%d-%m-%Y} door {wie}. Periode: {d['period']['label']}. "
+        tekst = (f"Gefactureerd in Exact{(' - factuur ' + ref) if ref else ''} op {datetime.now():%d-%m-%Y} door {wie}. Periode: {_bereik(f['lines'])}. "
                  f"Op deze factuur: {sum(x['hours'] for x in ls):.2f} uur, EUR {sum(x['amount'] for x in ls):.2f} excl. btw.")
         try:
             inst = A._instellingen()
@@ -665,7 +669,7 @@ def _verwerk(c: Ctx, at, d: dict, k: dict, f: dict, ref: str, sluiten: bool) -> 
         st = _stand(True)
         st['verwerkt'].append({'id': uuid.uuid4().hex[:10], 'company': k['id'], 'name': k['name'], 'invoice': f['n'], 'label': f['label'], 'groups': f['groups'],
                                'ids': f['ids'], 'tickets': [t['id'] for t in f['tickets']], 'projects': f.get('projects') or [],
-                               'hours': f['hours'], 'total': f['total'], 'subtotal': f['subtotal'], 'ref': ref[:60], 'period': d['period']['label'],
+                               'hours': f['hours'], 'total': f['total'], 'subtotal': f['subtotal'], 'ref': ref[:60], 'period': _bereik(f['lines']),
                                'periodCode': d['period']['code'], 'by': wie, 'at': datetime.now().isoformat(timespec='minutes')})
         st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}#{f['n']}", None)
         st['goedgekeurd'].pop(f"{k['id']}@{d['period']['code']}", None)
@@ -737,12 +741,13 @@ def fa_pdf(c: Ctx, b: dict) -> dict:
     if not map_.is_dir():
         map_ = Path.home()
     naam = re.sub(r'[^A-Za-z0-9 _.-]+', '', k['name']).strip().replace(' ', '-')[:60] or 'klant'
-    pad = map_ / f"Factuurspecificatie-{naam}-{d['period']['code']}{extra}.pdf"
+    dag = datetime.now().strftime('%Y-%m-%d')
+    pad = map_ / f"Factuurspecificatie-{naam}-{dag}{extra}.pdf"
     n = 2
     while pad.exists():
-        pad = pad.with_name(f"Factuurspecificatie-{naam}-{d['period']['code']}{extra}-{n}.pdf")
+        pad = pad.with_name(f"Factuurspecificatie-{naam}-{dag}{extra}-{n}.pdf")
         n += 1
-    pad.write_bytes(maak_pdf(doc, d['period']['label'], _wie(c)))
+    pad.write_bytes(maak_pdf(doc, _bereik(doc['lines']), _wie(c)))
     c.L(f'Factuurspecificatie opgeslagen: {pad}')
     _openen(pad)
     return {'path': str(pad)}

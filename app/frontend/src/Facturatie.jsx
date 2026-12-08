@@ -42,7 +42,7 @@ export default function Facturatie() {
 
 function FacturatieUren() {
   const [d, setD] = useState(null);
-  const [periode, setPeriode] = useState('prev');   // standaard de vorige maand (op 1 november: oktober)
+  const periode = 'open';   // v2.124.2: geen maandkeuze, alles wat openstaat
   const [open, setOpen] = useState({});
   const [q, setQ] = useState('');
   const [toon, setToon] = useState('alle');
@@ -53,25 +53,11 @@ function FacturatieUren() {
   const laad = (fresh, pr = periode) => api('fa.overzicht', { period: pr, fresh: !!fresh }, { quiet: true }).then((x) => { setD(x); setKSel([]); setLSel([]); setASel([]); })
     .catch((e) => setD({ error: e.message, customers: [] }));
   useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const maanden = (() => {   // vorige maand, deze maand, daarna 10 maanden terug
-    const NL = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
-    const nu = new Date(); const uit = [];
-    for (let i = 0; i <= 11; i += 1) {
-      const d0 = new Date(nu.getFullYear(), nu.getMonth() - i, 1);
-      const code = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}`;
-      uit.push([i === 1 ? 'prev' : i === 0 ? 'cur' : code, `${NL[d0.getMonth()]} ${d0.getFullYear()}${i === 1 ? ' (vorige maand)' : i === 0 ? ' (deze maand, loopt nog)' : ''}`]);
-    }
-    return [uit[1], uit[0], ...uit.slice(2)];
-  })();
-
   const hero = (inhoud) => (
     <div className="mg-hero" style={{ marginTop: 0 }}>
       <div className="mg-top">
-        <div><h2>Facturatie</h2><div className="mg-sub">Producten, uurtje factuurtje en vaste prijzen per klant t/m {d?.period ? d.period.label : 'de maand'}, nog niet gefactureerd · per klant één totaalfactuur of onderdelen los · goedkeuren, in Exact zetten en afvinken{d && d.at ? ` · stand ${d.at}` : ''}</div></div>
+        <div><h2>Facturatie</h2><div className="mg-sub">Alles wat openstaat om te factureren: geleverde producten, uurtje factuurtje en afgeronde vaste prijzen · per klant één totaalfactuur of onderdelen los, wanneer je wilt · goedkeuren, in Exact zetten en afvinken{d && d.at ? ` · stand ${d.at}` : ''}</div></div>
         <div className="mg-acties">
-          <select value={periode} onChange={(e) => { setPeriode(e.target.value); setD(null); laad(false, e.target.value); }} style={{ width: 'auto' }}>
-            {maanden.map(([v, l]) => <option key={v} value={v}>Factureren t/m {l}</option>)}
-          </select>
           {d && d.customers && d.customers.length > 0 && <Btn icon={Download} onClick={() => exporteer(d)}>CSV</Btn>}
           <Btn icon={History} onClick={() => setHist(!hist)}>Verwerkt</Btn>
           <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
@@ -159,7 +145,7 @@ function FacturatieUren() {
     <div className="mg klanten breed">
       {hero(
         <div className="rk-kpis">
-          <Kpi icon={Euro} n={eur(t.subtotal)} l={`Te factureren${d.period ? ` t/m ${d.period.label}` : ''}`} s={`${eur(t.total)} incl. btw · ${nl(t.invoices || 0)} factuur/facturen`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
+          <Kpi icon={Euro} n={eur(t.subtotal)} l="Openstaand te factureren" s={`${eur(t.total)} incl. btw · ${nl(t.invoices || 0)} factuur/facturen`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />
           <Kpi icon={Clock} n={eur(t.hoursAmount || 0)} l="Uurtje factuurtje" s={`${nl(t.hours, 1)} uur buiten contract`} k="b" />
           <Kpi icon={Package} n={eur(t.products || 0)} l="Producten" s="ticket en project, ook onder Full Service" k="b" />
           <Kpi icon={Layers} n={eur(t.fixed || 0)} l="Vaste prijs (afgerond)" s={t.running ? `${eur(t.running)} loopt nog` : 'ticket of project klaar'} k="b" />
@@ -170,8 +156,7 @@ function FacturatieUren() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.postedKnown === false && <Msg kind="warn">Autotask gaf niet door welke uren al zijn goedgekeurd en geboekt (BillingItems); er kunnen al gefactureerde uren tussen staan.</Msg>}
       {d.postedKnown !== false && d.postedHours > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>Niet getoond: {nl(d.postedHours, 1)} uur die in Autotask al is goedgekeurd en geboekt (Approve and Post) of gefactureerd.</div>}
-      {t.earlier > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{t.earlier} regel(s) uit een eerdere maand die nog niet zijn verwerkt (open posten, tot {d.carryMonths || 3} maanden terug), gemarkeerd met 'uit &lt;maand&gt;'.</div>}
-      <div className="hint" style={{ margin: '0 0 8px' }}>Werkwijze: goedkeuren, factuur in Exact maken en 'Verwerkt in Exact' afvinken. Daarna één keer per maand in Autotask Approve &amp; Post t/m het einde van die maand.</div>
+      <div className="hint" style={{ margin: '0 0 8px' }}>Werkwijze: goedkeuren, factuur in Exact maken en 'Verwerkt in Exact' afvinken. Daarna in Autotask Approve &amp; Post, alleen voor wat je hier als verwerkt hebt afgevinkt.</div>
       {(d.waiting || []).length > 0 && <div className="hint" style={{ margin: '0 0 10px' }}>{d.waiting.length} tijdregel(s) wachten nog op de tijdgoedkeuring en staan daarom niet op de facturen (onderaan, 'Wacht op tijdgoedkeuring'). Ze komen vanzelf op een factuur zodra de week van de medewerker is goedgekeurd.</div>}
 
       {hist && (
@@ -179,7 +164,7 @@ function FacturatieUren() {
           <h3><span><History size={17} />Verwerkt in Exact (laatste 40)</span></h3>
           {(d.history || []).length ? (
             <table style={{ width: '100%' }}>
-              <thead><tr><th>Klant</th><th>Factuur</th><th>Periode</th><th>Verwerkt</th><th>Door</th><th>Factuurnummer</th><th style={{ textAlign: 'right' }}>Totaal</th><th /></tr></thead>
+              <thead><tr><th>Klant</th><th>Factuur</th><th>Werk</th><th>Verwerkt</th><th>Door</th><th>Factuurnummer</th><th style={{ textAlign: 'right' }}>Totaal</th><th /></tr></thead>
               <tbody>{d.history.map((b) => (
                 <tr key={b.id}><td><b>{b.name}</b></td><td>{b.label || 'Totaalfactuur'}</td><td>{b.period || ''}</td><td>{b.at.replace('T', ' ')}</td><td>{b.by}</td><td>{b.ref || '-'}</td><td style={{ textAlign: 'right' }}>{eur(b.total)}</td>
                   <td style={{ textAlign: 'right' }}><Btn s icon={Undo2} onClick={() => terug(b)}>Terugzetten</Btn></td></tr>))}</tbody>
@@ -282,7 +267,7 @@ function FacturatieUren() {
 
       {(d.writtenOff || []).length > 0 && (
         <div className="mg-kaart">
-          <h3><span><Ban size={17} />Niet gefactureerd (€ 0) deze maand ({d.writtenOff.length})</span></h3>
+          <h3><span><Ban size={17} />Niet gefactureerd (€ 0), laatste {d.writtenOff.length}</span></h3>
           <table style={{ width: '100%' }}>
             <thead><tr><th>Klant</th><th>Ticket</th><th>Medewerker</th><th style={{ textAlign: 'right' }}>Uren</th><th style={{ textAlign: 'right' }}>Was</th><th>Reden</th><th /></tr></thead>
             <tbody>{d.writtenOff.map((x) => (

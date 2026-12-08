@@ -26,7 +26,7 @@ def _datum(s: str) -> str:
         return s
 
 
-def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = maand (bijv. 'oktober 2026')
+def maak_pdf(k: dict, dagen: str, door: str = '') -> bytes:   # dagen = periode van de regels (bijv. '01-10-2026 t/m 30-11-2026')
     from fpdf import FPDF
     nu = datetime.now()
 
