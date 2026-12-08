@@ -110,11 +110,12 @@ export function OfferteKaart({ o, s, herlaad }) {
             <b style={{ color: 'var(--gr)' }}><CheckCircle2 size={14} /> Definitief</b> <span className="hint" style={{ margin: 0 }}>{off.contract.at} door {off.contract.by}</span>
             {off.contract.kind === 'klus'
               ? <div>Eenmalige opdracht: {(off.contract.contracts || []).length ? <>vaste prijs <b>{off.contract.contracts.map((x) => x.name).join(', ')}</b></> : 'geen werk met een bedrag'}
-                {off.contract.workTicket && <> · werkticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.workTicket.id); }}>{off.contract.workTicket.ticketNumber || off.contract.workTicket.title}</a></>}
-                {off.contract.deliveryTicket && <> · leverticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.deliveryTicket.id); }}>{off.contract.deliveryTicket.ticketNumber || off.contract.deliveryTicket.title}</a></>}</div>
+                {off.contract.project ? <> · uitgevoerd via project <b>{`${off.contract.project.number || ''} ${off.contract.project.name || ''}`.trim()}</b></>
+                  : off.contract.workTicket && <> · uitgevoerd via ticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.workTicket.id); }}>{off.contract.workTicket.ticketNumber || off.contract.workTicket.title}</a>{off.contract.workTicket.assignee ? ` (${off.contract.workTicket.assignee})` : ''}</>}
+                {off.contract.deliveryTicket && String(off.contract.deliveryTicket.id) !== String(off.contract.workTicket?.id) && <> · hardware op ticket <a href="#" onClick={(e) => { e.preventDefault(); openTicket(off.contract.deliveryTicket.id); }}>{off.contract.deliveryTicket.ticketNumber || off.contract.deliveryTicket.title}</a></>}</div>
               : <div>Contract in Autotask: <b>{(off.contract.contracts || []).map((x) => x.name).join(', ')}</b> · op Ready to Invoice voor Exact</div>}
             {(off.contract.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {off.contract.errors.join('; ')}</Msg>}
-            <div className="hint" style={{ margin: '4px 0 0' }}>Ging dit verkeerd (bijv. contract terwijl het een eenmalige opdracht is)? <button type="button" className="linkknop" onClick={async () => { if (await definitiefTerug({ o, off })) herlaad(); }}>Definitief terugdraaien</button></div>
+            {!off.contract.project && !o.project && <div className="hint" style={{ margin: '4px 0 0' }}>Ging dit verkeerd (bijv. contract terwijl het een eenmalige opdracht is)? <button type="button" className="linkknop" onClick={async () => { if (await definitiefTerug({ o, off })) herlaad(); }}>Definitief terugdraaien</button></div>}
             {(off.regels || []).some((r) => String(r.key || '').startsWith('lic.') || String(r.code || '').toUpperCase().startsWith('M')) && <div className="btns" style={{ marginTop: 6 }}>
               <Btn s v="p" icon={Receipt} onClick={async () => { const { offerteBestellen } = await import('./Pax8Inkoop.jsx'); offerteBestellen({ companyId: o.companyId, opportunityId: o.id, company: o.company }); }}
                 title="De offerte is goedgekeurd: bestel de licenties uit de offerte in Pax8 voor deze klant">Licenties bestellen in Pax8</Btn></div>}</div>}
@@ -179,7 +180,8 @@ function DefinitiefOfferte({ o, s, close }) {
   return <DefinitiefContract o={o} s={s} close={close} />;
 }
 
-// v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst op dat werkticket (v2.123.12; alleen hardware = leverticket).
+// v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs via een ticket OF een project (v2.123.14, altijd met wie het uitvoert);
+// hardware gaat mee naar dat ticket of project (alleen hardware = leverticket).
 // v2.123.8: hardware van de offerte die al op voorraad ligt, gaat direct op het leverticket (niets bestellen)
 function useHardwareVoorraad(hw) {
   const [stock, setStock] = useState(null);   // {productId: aantal}
@@ -203,7 +205,7 @@ function useHardwareVoorraad(hw) {
           <label key={r.code} className="chk" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, opacity: genoeg ? 1 : 0.75 }}>
             <input type="checkbox" checked={aan} disabled={!genoeg} onChange={(e) => setUitV(e.target.checked ? [...uitV, String(r.code)] : uitV.filter((x) => x !== String(r.code)))} />
             <span>{r.aantal}x {r.naam} · {n === null ? 'niet gekoppeld aan een voorraadproduct: wordt besteld (ligt het er al? Daarna in Voorraad op "Uit voorraad")'
-              : genoeg ? (aan ? `uit de voorraad (${n} op voorraad), direct op het ticket` : `bestellen (${n} op voorraad)`) : `bestellen (${n} op voorraad, te weinig)`}</span>
+              : genoeg ? (aan ? `uit de voorraad (${n} op voorraad), direct geleverd` : `bestellen (${n} op voorraad)`) : `bestellen (${n} op voorraad, te weinig)`}</span>
           </label>);
       })}
     </div>);
@@ -220,8 +222,19 @@ function DefinitiefKlus({ o, s, close }) {
   const [won, setWon] = useState(!!o.id && !o.final);
   const [uit, setUit] = useState(null);
   const hv = useHardwareVoorraad(hw);
+  // v2.123.14: het werk loopt via een ticket OF via een project, en er is altijd iemand die het uitvoert
+  const werkBedrag = werk.reduce((a, r) => a + bedrag(r), 0);
+  const [via, setVia] = useState('');
+  const [wie, setWie] = useState('');
+  const [tpl, setTpl] = useState('');
+  const [eind, setEind] = useState('');
+  const [keuzes, setKeuzes] = useState(null);
+  useEffect(() => { if (werkBedrag > 0) api('pr.templates', { opportunityId: o.id || null }, { quiet: true }).then(setKeuzes).catch(() => setKeuzes({ templates: [], people: [] })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const kanMaken = hv.klaar && (werkBedrag <= 0 || (via && wie));
   const maak = async () => {
-    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind: 'klus', start, won, fromStock: hv.uitV }, { msg: 'Opdracht verwerken in Autotask...' });
+    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind: 'klus', start, won, fromStock: hv.uitV,
+      via: werkBedrag > 0 ? via : '', assignee: via === 'ticket' ? wie : null, leadId: via === 'project' ? wie : null, templateId: via === 'project' ? tpl || null : null,
+      end: via === 'project' ? eind || null : null }, { msg: via === 'project' ? 'Opdracht en project maken in Autotask...' : 'Opdracht verwerken in Autotask...' });
     if (r) { setUit(r); toast('Opdracht verwerkt in Autotask.', r.errors?.length ? 'o' : 'g'); }
   };
   if (uit) {
@@ -231,7 +244,8 @@ function DefinitiefKlus({ o, s, close }) {
         <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CheckCircle2 size={18} color="var(--gr)" />Opdracht definitief: {o.company}</h3>
         <div className="list">
           {(c.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b><div className="hint" style={{ margin: 0 }}>Vaste prijs (eenmalig), geen looptijd en niet het standaardcontract</div></span></div>)}
-          {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket in de L1-queue; uren hierop vallen onder de vaste prijs{c.deliveryTicket && c.deliveryTicket.id === c.workTicket.id ? '. De hardware komt ook op dit ticket.' : ''}</div></span></div>}
+          {c.project && <div className="li"><FileText size={15} /><span className="m"><b>Project {c.project.number} {c.project.name}</b><div className="hint" style={{ margin: 0 }}>Het werk{hw.length ? ' en de hardware' : ''} lopen via dit project, op naam van de projectleider (die kreeg een e-mail). Er is geen ticket gemaakt; uren in het project vallen onder de vaste prijs.</div></span></div>}
+          {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket{c.workTicket.assignee ? ` op naam van ${c.workTicket.assignee}` : ''}; uren hierop vallen onder de vaste prijs{c.deliveryTicket && c.deliveryTicket.id === c.workTicket.id ? '. De hardware komt ook op dit ticket.' : ''}</div></span></div>}
           {c.deliveryTicket && c.deliveryTicket.id !== c.workTicket?.id && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
         </div>
         {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het ticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
@@ -246,15 +260,35 @@ function DefinitiefKlus({ o, s, close }) {
       <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige opdracht</b> ({off.nummer || 'offerte'}): er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.</div>
       <div className="list" style={{ margin: '8px 0' }}>
         <div className="li"><Receipt size={15} /><span className="m"><b>Werk en eenmalige kosten: {eur(werk.reduce((a, r) => a + bedrag(r), 0))}</b>
-          <div className="hint" style={{ margin: 0 }}>{werk.length ? `Vaste prijs-opdracht in Autotask met een werkticket (${werk.map((r) => r.naam).join(', ')})` : 'Geen werk in de offerte'}</div></span></div>
+          <div className="hint" style={{ margin: 0 }}>{werk.length ? `Vaste prijs-opdracht in Autotask (${werk.map((r) => r.naam).join(', ')})` : 'Geen werk in de offerte'}</div></span></div>
         <div className="li"><Receipt size={15} /><span className="m"><b>Hardware: {eur(hw.reduce((a, r) => a + bedrag(r), 0))}</b>
-          <div className="hint" style={{ margin: 0 }}>{hw.length ? `Op de bestellijst met een leverticket; gefactureerd bij levering (${hw.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})` : 'Geen hardware in de offerte'}</div></span></div>
+          <div className="hint" style={{ margin: 0 }}>{!hw.length ? 'Geen hardware in de offerte'
+            : `Op de bestellijst; bij binnenkomst ${werkBedrag <= 0 ? 'op een leverticket' : via === 'project' ? 'op het project' : via === 'ticket' ? 'op het werkticket' : 'op het ticket of project dat je hieronder kiest'} (${hw.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})`}</div></span></div>
       </div>
+      {werkBedrag > 0 && <>
+        <b style={{ fontSize: 13 }}>Hoe wordt het werk uitgevoerd?</b>
+        <div className="sm-pakketten" style={{ margin: '6px 0' }}>
+          <button type="button" className={`sm-pakket${via === 'ticket' ? ' on' : ''}`} onClick={() => { setVia('ticket'); setWie(''); }}>
+            <b>Via een ticket</b><span>Klein werk. Eén ticket op de vaste prijs{hw.length ? ', met de hardware erop' : ''}, op naam van wie het uitvoert. Geen project.</span></button>
+          <button type="button" className={`sm-pakket${via === 'project' ? ' on' : ''}`} disabled={!o.id} onClick={() => { setVia('project'); setWie(''); }}>
+            <b>Via een project</b><span>{o.id ? `Groter werk met fasen en taken. Eén project op de vaste prijs${hw.length ? ', met de hardware erbij' : ''}. Geen ticket.` : 'Kan alleen bij een saleskans'}</span></button>
+        </div>
+        {via && (!keuzes ? <Loading text="Medewerkers ophalen..." /> : <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 240 }}><label className="f">{via === 'ticket' ? 'Wie voert het uit?' : 'Projectleider (voert het uit)'}</label>
+            <select value={wie} onChange={(e) => setWie(e.target.value)}><option value="">{via === 'ticket' ? 'Kies wie het uitvoert...' : 'Kies de projectleider...'}</option>
+              {(keuzes.people || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+          {via === 'project' && <div style={{ minWidth: 220 }}><label className="f">Template</label>
+            <select value={tpl} onChange={(e) => setTpl(e.target.value)}><option value="">Geen template (leeg project)</option>
+              {(keuzes.templates || []).map((x) => <option key={x.id} value={x.id}>{x.name}{x.std ? ' (wordt aangemaakt)' : ''}</option>)}</select></div>}
+          {via === 'project' && <div><label className="f">Einddatum (optioneel)</label><input type="date" value={eind} onChange={(e) => setEind(e.target.value)} style={{ width: 160 }} /></div>}
+        </div>)}
+        {via && !wie && keuzes && <div className="hint">{via === 'ticket' ? 'Een werkticket zonder behandelaar ziet niemand: kies wie het uitvoert.' : 'Een project zonder projectleider is voor niemand vindbaar: kies wie het uitvoert.'}</div>}
+      </>}
       {hv.blok}
       <div><label className="f">Gewenste uitvoering</label><input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ width: 160 }} /></div>
       {o.id && !o.final && <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={won} onChange={(e) => setWon(e.target.checked)} />Kans op gewonnen (definitief) zetten</label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!hv.klaar} onClick={maak}>Opdracht verwerken in Autotask</button></div>
+        <button className="btn p" disabled={!kanMaken} onClick={maak}>{via === 'project' ? 'Opdracht en project maken in Autotask' : 'Opdracht verwerken in Autotask'}</button></div>
     </>);
 }
 

@@ -555,13 +555,19 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     from . import h_sales
     h_sales.vergeet()
     meld_leider(c, at, int(pid), b['leadId'], naam)
+    werk = {}
+    try:   # v2.123.14: project OF ticket: had de opdracht al een werkticket, dan neemt het project het werk over
+        from .h_contractdocs import werk_naar_project
+        werk = werk_naar_project(c, at, int(kans['companyID']), kans['id'], int(pid))
+    except Exception as e:  # noqa: BLE001 - het project staat er; dit mag het nooit tegenhouden
+        log.info('Werkticket naar project %s: %s', pid, e)
     c.L(f"Project '{naam}' aangemaakt van saleskans" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
     try:
         from .h_documentatie import plan
         plan(int(pid), 'nieuw project')
     except Exception:  # noqa: BLE001 - documentatie mag een wijziging nooit hinderen
         pass
-    return {'id': pid, 'phases': fasen_n, 'tasks': taken_n, 'errors': fouten[:10]}
+    return {'id': pid, 'phases': fasen_n, 'tasks': taken_n, 'errors': fouten[:10], 'workTicket': werk or None}
 
 
 def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:

@@ -456,6 +456,17 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     uren = round(sum(float(r.get('aantal') or 0) for r in werk if str(r.get('code') or '')[:1].upper() == 'L'), 2)
     fouten: list[str] = []
     contracten: list[dict] = []
+    # v2.123.14: het werk loopt via een ticket OF via een project, nooit allebei, en altijd met iemand die het uitvoert
+    via = str(b.get('via') or '')
+    if werk_bedrag > 0 and not o.get('werkContract'):
+        if via not in ('ticket', 'project'):
+            raise ApiFout('Kies hoe het werk wordt uitgevoerd: via een ticket (klein werk) of via een project (groter werk).')
+        if via == 'ticket' and not b.get('assignee'):
+            raise ApiFout('Kies wie het ticket uitvoert.')
+        if via == 'project' and not b.get('leadId'):
+            raise ApiFout('Kies de projectleider: wie voert dit project uit?')
+        if via == 'project' and not b.get('opportunityId'):
+            raise ApiFout('Een project kan alleen bij een saleskans. Kies "via een ticket" of maak eerst een kans.')
     if werk_bedrag > 0 and not o.get('werkContract'):
         try:
             start = datetime.fromisoformat(str(b.get('start') or o.get('uitvoerdatum') or date.today().isoformat())[:10]).replace(tzinfo=timezone.utc)
@@ -467,13 +478,31 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
         if vc.get('milestoneError'):
             fouten.append(f"mijlpaal vaste prijs: {vc['milestoneError']}")
         o['werkContract'] = {'id': vc['id'], 'name': vc['name']}
-        try:
-            t = A._nieuw_ticket(at, cid, f'Uitvoering offerte {nummer}'.strip(), f'Eenmalige opdracht volgens offerte {nummer} (akkoord klant). '
-                                f'Vaste prijs: EUR {werk_bedrag:.2f}{f" ({uren:g} uur)" if uren else ""}.\n\n{oms}',
-                                A._ik(at), A._instellingen(), contract=int(vc['id']), zelf=False)
-            o['werkTicket'] = {'id': t.get('id'), 'ticketNumber': t.get('number') or '', 'title': f'Uitvoering offerte {nummer}'.strip()}
-        except ApiFout as e:
-            fouten.append(f'werkticket: {str(e)[:140]}')
+        if via == 'ticket':
+            try:
+                t = A._nieuw_ticket(at, cid, f'Uitvoering offerte {nummer}'.strip(), f'Eenmalige opdracht volgens offerte {nummer} (akkoord klant). '
+                                    f'Vaste prijs: EUR {werk_bedrag:.2f}{f" ({uren:g} uur)" if uren else ""}.\n\n{oms}',
+                                    A._ik(at), A._instellingen(), contract=int(vc['id']), zelf=False)
+                o['werkTicket'] = {'id': t.get('id'), 'ticketNumber': t.get('number') or '', 'title': f'Uitvoering offerte {nummer}'.strip()}
+                try:   # nooit een werkticket zonder behandelaar
+                    A.wijs_ticket_toe(at, int(t['id']), int(b['assignee']))
+                    o['werkTicket']['assignee'] = next((m['name'] for m in A.echte_resources(at) if m['id'] == int(b['assignee'])), '')
+                except (ApiFout, KeyError, TypeError, ValueError) as e:
+                    fouten.append(f'werkticket toewijzen: {str(e)[:140]}')
+            except ApiFout as e:
+                fouten.append(f'werkticket: {str(e)[:140]}')
+        else:
+            from .h_projecten import pr_vankans
+            try:
+                pr = pr_vankans(c, {'opportunityId': b['opportunityId'], 'leadId': b['leadId'], 'templateId': b.get('templateId') or None,
+                                    'name': b.get('projectName') or f'Offerte {nummer} - {klant}'.strip(' -'), 'start': start.strftime('%Y-%m-%d'),
+                                    'end': b.get('end') or None, 'description': f"Eenmalige opdracht volgens offerte {nummer} (akkoord klant). "
+                                    f"Vaste prijs: EUR {werk_bedrag:.2f}{f' ({uren:g} uur)' if uren else ''}.\n\n{oms}"})
+                pj = (at.req('GET', f"Projects/{int(pr['id'])}") or {}).get('item') or {}
+                o['werkProject'] = {'id': int(pr['id']), 'number': pj.get('projectNumber') or '', 'name': pj.get('projectName') or ''}
+                fouten += [f'template: {x}' for x in pr.get('errors') or []]
+            except ApiFout as e:
+                fouten.append(f'project maken: {str(e)[:160]} (maak het project via "Project maken")')
     if o.get('werkContract'):
         contracten.append({**o['werkContract'], 'kind': 'fixed'})
     besteld = {'ordered': 0, 'already': 0}
@@ -481,14 +510,19 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
         from .h_bestelproces import uit_offerte
         try:
             # v2.123.12: eenmalige opdracht = alles op het werkticket (vaste prijs), geen apart leverticket dat je weer moet koppelen
-            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=o.get('werkTicket') or _leverticket(at, cid, nummer, o),
-                                  voorraad=b.get('fromStock') or [])
+            if o.get('werkProject'):   # v2.123.14: uitvoering via een project: de hardware hoort bij het project, geen ticket erbij
+                besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, project=o['werkProject'], voorraad=b.get('fromStock') or [])
+            else:
+                besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=o.get('werkTicket') or _leverticket(at, cid, nummer, o),
+                                      voorraad=b.get('fromStock') or [])
         except Exception as e:  # noqa: BLE001
             fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
     o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': 'klus', 'contracts': contracten,
                      'monthly': 0, 'yearly': 0, 'setup': round(werk_bedrag + sum(bedrag(r) for r in hw), 2), 'errors': fouten[:20],
-                     'workTicket': o.get('werkTicket'), 'deliveryTicket': o.get('leverTicket') or (o.get('werkTicket') if hw else None)}
+                     'workTicket': o.get('werkTicket'), 'project': o.get('werkProject'),
+                     'via': 'project' if o.get('werkProject') else 'ticket' if o.get('werkTicket') else '',
+                     'deliveryTicket': o.get('leverTicket') or (o.get('werkTicket') if hw and not o.get('werkProject') else None)}
     data['offerte'] = o
     signed = None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': datetime.now().strftime('%d-%m-%Y'), 'by': ik})
     wat = ', '.join([x['name'] for x in contracten] + ([f"{len(hw)} product(en) op de bestellijst"] if hw else [])) or 'geen regels met een bedrag'
@@ -507,6 +541,83 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     c.L(f"Offerte {nummer} definitief (eenmalige opdracht): {wat}.")
     return {'contract': o['contract'], 'errors': fouten + list(besteld.get('stockErrors') or []), 'won': gewonnen, 'ordered': besteld['ordered'],
             'fromStock': besteld.get('fromStock') or []}
+
+
+def werk_naar_project(c: Ctx, at, cid: int, kans, pid: int) -> dict:
+    """v2.123.14: project OF ticket. Wordt van een kans met een werkticket ('Uitvoering offerte ...') alsnog een project gemaakt, dan neemt het
+    project het werk over: bestellingen die nog moeten komen gaan naar het project en het werkticket wordt gesloten met een notitie. Staat er
+    al tijd of hardware op het ticket, dan blijft het open (alleen de notitie) en zegt de uitkomst waarom."""
+    from . import h_autotask as A
+    rec, _ = bij_kans(_json(f'contractdocs:{int(cid)}', vers=True), [], kans)
+    data = dict(rec.get('data') or {})
+    o = dict(data.get('offerte') or {})
+    t = o.get('werkTicket')
+    if not t or not t.get('id') or (o.get('werkNaarProject') or {}).get('closed'):
+        return {}
+    tid = int(t['id'])
+    pj = (at.req('GET', f'Projects/{int(pid)}') or {}).get('item') or {}
+    proj = {'id': int(pid), 'number': pj.get('projectNumber') or '', 'name': pj.get('projectName') or ''}
+    # bestellingen die nog niet binnen zijn: naar het project
+    from .h_voorraad import _lock, _stand, _bewaar as v_bewaar
+    verplaatst = 0
+    with _lock:
+        st = _stand(True)
+        for x in st['orders']:
+            if str(x.get('ticketId') or '') == str(tid) and not x.get('receivedAt') and not x.get('charged') and x.get('status') not in ('weg', 'verwijderd'):
+                for k in ('ticketId', 'ticketNumber', 'ticketTitle'):
+                    x.pop(k, None)
+                x.update(projectId=int(pid), projectName=proj['name'][:150])
+                verplaatst += 1
+        if verplaatst:
+            v_bewaar(st)
+    tijd = at.query('TimeEntries', [{'op': 'eq', 'field': 'ticketID', 'value': tid}], ['id'], 5)
+    hw = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}], ['id'], 5)
+    pnaam = f"{proj['number']} {proj['name']}".strip()
+    tekst = f"Het werk van offerte {o.get('nummer') or ''} loopt via project {pnaam}. Boek tijd en plan het werk daar.".replace('  ', ' ')
+    closed, reden = False, ''
+    if tijd or hw:
+        reden = 'er staat al tijd op het ticket' if tijd else 'er staat al hardware op het ticket'
+        tekst += f" Dit ticket blijft open omdat {reden}."
+    inst = A._instellingen()
+    try:
+        A._notitie(at, tid, 'Werk loopt via het project', tekst, inst)
+    except ApiFout as e:
+        log.info('Notitie werkticket %s: %s', tid, e)
+    if not (tijd or hw):
+        klaar = A.eindstatussen(at, inst).get('complete')
+        try:
+            at.req('PATCH', 'Tickets', {'id': tid, 'status': klaar, 'resolution': tekst[:3000]})
+            closed = True
+        except ApiFout as e:
+            reden = f'sluiten lukte niet: {str(e)[:140]}'
+    o['werkNaarProject'] = {'project': proj, 'closed': closed, 'reason': reden, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'moved': verplaatst}
+    o['werkProject'] = proj
+    if o.get('contract'):
+        o['contract'] = {**o['contract'], 'project': proj, 'via': 'project', 'workTicketClosed': closed}
+        if (o['contract'].get('deliveryTicket') or {}).get('id') == tid and not hw:
+            o['contract']['deliveryTicket'] = None
+    data['offerte'] = o
+    _bewaar(cid, data=data, kans=kans)
+    c.L(f"Werkticket {t.get('ticketNumber') or tid}: werk loopt via project {pnaam}" + ('; ticket gesloten' if closed else f'; ticket blijft open ({reden})')
+        + (f'; {verplaatst} bestelling(en) naar het project' if verplaatst else '') + '.')
+    return {'ticket': t, 'closed': closed, 'reason': reden, 'moved': verplaatst, 'project': proj}
+
+
+@api('sa.werk.naarproject')
+def sa_werk_naarproject(c: Ctx, b: dict) -> dict:
+    """{companyId, opportunityId}: het werkticket van een opdracht die ook een project heeft, laten overnemen door dat project."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie.')
+    at = A._at()
+    pr = at.query('Projects', [{'op': 'eq', 'field': 'opportunityID', 'value': int(b['opportunityId'])}], ['id'], 1)
+    if not pr:
+        raise ApiFout('Deze kans heeft (nog) geen project.')
+    uit = werk_naar_project(c, at, int(b['companyId']), b['opportunityId'], int(pr[0]['id']))
+    if not uit:
+        raise ApiFout('Er is geen open werkticket om over te nemen.')
+    return uit
 
 
 def _leverticket(at, cid: int, nummer: str, o: dict) -> dict | None:
@@ -1256,6 +1367,8 @@ def sa_offerte_definitief_terug(c: Ctx, b: dict) -> dict:
     k = o.get('contract')
     if not k:
         raise ApiFout('Deze offerte is niet definitief.')
+    if k.get('project'):
+        raise ApiFout('Van deze opdracht is al een project gemaakt. Sluit eerst het project (Projecten > afsluiten) als het niet doorgaat.')
     fouten, uit = [], []
     if b.get('inactive'):
         at = A._at()
