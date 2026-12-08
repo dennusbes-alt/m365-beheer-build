@@ -476,12 +476,17 @@ def lic_opties(c: Ctx, b: dict) -> dict:
     """Contracten van de klant (standaard eerst) met de diensten en pakketten die er echt op staan (naam, prijs, huidig aantal,
     inhoud van het pakket), alle actieve diensten en pakketten, en een voorstel: de dienst die het best bij de aangevraagde
     licentie past (licenties zijn losse services naast het pakket)."""
+    _zet_auth(c)
+    _eis(c)
+    return opties(c, b)
+
+
+def opties(c: Ctx, b: dict) -> dict:
+    """Inhoud van lic.opties zonder de directie-eis (v2.124.5: ook voor het vaste prijs-ticket van iedere medewerker)."""
     from . import h_autotask as A
     from .h_bedrijf import _eenheden
     from .h_contracten import _actief
     from .h_management import _in
-    _zet_auth(c)
-    _eis(c)
     at = A._at()
     company = int(b['companyId'])
     from .clients import Draden as ThreadPoolExecutor

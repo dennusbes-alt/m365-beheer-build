@@ -149,6 +149,9 @@ function NieuwTicket({ o, itglue }) {
         {klaar && <Msg kind="ok"><b>Ticket {klaar.number}</b> is aangemaakt op jouw naam; de tijd loopt in het ticket. <button className="linkknop" onClick={() => openTicket(klaar.id)}>Ticket openen</button>
           {klaar.url && <> <button className="linkknop" onClick={() => open(klaar.url)}>Openen in Autotask</button></>}
           {' '}<button className="linkknop" onClick={() => productenOpTicket(klaar)}>Product toevoegen</button></Msg>}
+        <div className="hint" style={{ margin: '0 0 8px' }}>Producten met installatie voor een vaste prijs, eventueel met licenties (bijv. 2 tablets + 2x tabletbeheer + 2 uur installatie)?{' '}
+          <button className="linkknop" onClick={() => import('./Contracten.jsx').then((m) => m.vastePrijsTicket(bedrijf ? { id: bedrijf.id, name: bedrijf.name } : undefined))
+            .then((x) => { if (x?.ticket) openTicket(x.ticket.id); })}><b>Vaste prijs-ticket maken</b></button></div>
         <Card title="Nieuw ticket" icon={Ticket}>
           <label className="f">Klant</label>
           {bedrijf ? (

@@ -64,6 +64,8 @@ DIRECT = {'sd.opties', 'sd.queue', 'sd.mijn', 'sd.ticket.detail', 'sd.ticket.ope
           'pr.template.lijst', 'ts.bronnen', 'ts.periode', 'sa.overzicht', 'bd.detail', 'bd.contract', 'bd.lijst', 'omg.lijst', 'rmm.siteapparaten', 'rmm.apparaten', 'sc.opties', 'lic.lijst',
           'kd.lijst', 'vr.overzicht', 'sd.todo.opties', 'sa.contract.opties', 'px.keuze'}
 # wijziging met dit voorvoegsel -> onderdelen waarvan het onthouden antwoord niet meer geldt
+# v2.124.5: vaste prijs-ticket (producten, installatie, licenties) mag iedere medewerker; de rest van Sales niet
+SA_IEDEREEN = {'sa.vasteprijs', 'sa.vp.opties', 'sa.contract.opties'}
 RAAKT = {'sd.': ('sd.', 'bd.detail'), 'at.': ('sd.', 'bd.detail'), 'lic.': ('sd.', 'lic.', 'bd.'), 'vr.': ('vr.', 'sd.', 'sa.contract'), 'sc.': ('sd.', 'sc.'), 'lijst.': ('sd.',), 'pr.': ('pr.', 'sa.', 'ts.'),
          'ts.': ('ts.', 'pr.', 'sd.'), 'bd.': ('bd.', 'sa.', 'sd.'), 'sa.': ('sa.', 'bd.', 'pr.'), 'ks.': ('bd.', 'sa.'), 'sla.': ('sla.', 'bd.', 'sd.'), 'px.': ('bd.', 'sa.', 'px.'), 'rmm.verplaatsen': ('rmm.', 'sd.', 'omg.'), 'rmm.opruimen': ('rmm.', 'sd.', 'omg.'), 'rmm.ticket': ('sd.',), 'rmm.sessie.boek': ('sd.',), 'omg.': ('omg.', 'sd.', 'rmm.'),
          'kd.': ('kd.',), 'ig.': ('sd.mijn',), 'mail.': ('sd.',), 'fa.': ('sd.', 'ts.'), 'bk.': ('sd.',), 'tg.': ('tg.', 'ts.', 'sd.', 'fa.'), 'tel.': ('tel.', 'lic.'), 'mg.lic.': ('bd.', 'lic.', 'px.'), 'oa.': ('oa.', 'sd.', 'vr.', 'lic.', 'sa.', 'pr.', 'dash.')}
@@ -236,7 +238,7 @@ class App:
             return {'ok': False, 'error': DIRECTIE_MELDING, 'log': []}
         if naam.startswith('fa.') and not is_facturatie(self.staat):
             return {'ok': False, 'error': FACTURATIE_MELDING, 'log': []}
-        if naam.startswith('sa.') and not is_sales(self.staat):
+        if naam.startswith('sa.') and naam not in SA_IEDEREEN and not is_sales(self.staat):
             return {'ok': False, 'error': SALES_MELDING, 'log': []}
         begin = time.perf_counter()
         try:

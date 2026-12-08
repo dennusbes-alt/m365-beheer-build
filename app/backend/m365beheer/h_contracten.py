@@ -316,8 +316,7 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
     from datetime import datetime as _dt
     from . import h_autotask as A
     from . import h_voorraad as V
-    _zet_auth(c)
-    _eis(c)
+    _zet_auth(c)   # v2.124.5: iedere medewerker (geen _eis): geen onnodig werk naar de directie
     at = A._at()
     company = int(b.get('companyId') or 0)
     titel = str(b.get('title') or '').strip()
@@ -400,10 +399,80 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
             _wacht(at, t['id'], 'leverancier', 'Wacht op producten: ' + ', '.join(besteld + onderweg + gekoppeld), ik, inst)
         except ApiFout as e:
             fouten.append(f'ticket op wachten: {str(e)[:120]}')
+    diensten = _vp_diensten(c, at, company, b, t, fouten)
     A.lijst_wissen(company)
-    c.L(f"Vaste prijs-ticket {t['number']} aangemaakt: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '') + '.')
+    c.L(f"Vaste prijs-ticket {t['number']} aangemaakt: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '')
+        + (f", op het contract: {'; '.join(diensten)}" if diensten else '') + '.')
     from .h_servicedesk import _link
-    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'onTheWay': onderweg, 'linked': gekoppeld, 'errors': fouten}
+    return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'onTheWay': onderweg, 'linked': gekoppeld, 'services': diensten,
+            'errors': fouten}
+
+
+@api('sa.vp.opties')
+def sa_vp_opties(c: Ctx, b: dict) -> dict:
+    """Contracten, diensten en pakketten van de klant voor het vaste prijs-ticket (iedere medewerker; alleen lezen)."""
+    from .h_licenties import opties
+    _zet_auth(c)
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies de klant.')
+    return opties(c, {'companyId': b['companyId']})
+
+
+def _vp_diensten(c: Ctx, at, company: int, b: dict, t: dict, fouten: list) -> list[str]:
+    """Licenties/diensten (bijv. 2x tabletbeheer) en pakketten maandelijks op het contract van de klant (nooit op de vaste prijs).
+    contractId: gekozen contract, 'nieuw-tm' (klant heeft er geen) of leeg = het standaardcontract. Weigert een Time & Materials-contract
+    een dienst, dan op 'Diensten - klant' (zoals bij licenties en Kaseya). Notitie op het ticket met wat er is bijgekomen."""
+    from .h_licenties import contract_aanpassen
+    from .h_prijzen import diensten_contract, tm_contract
+    items = [x for x in (b.get('services') or []) if x.get('id') and int(x.get('qty') or 0)]
+    if not items:
+        return []
+    klant = ''
+    try:
+        klant = (at.req('GET', f'Companies/{company}').get('item') or {}).get('companyName') or ''
+    except ApiFout:
+        pass
+    keuze = b.get('serviceContractId')
+    try:
+        if str(keuze) == 'nieuw-tm':
+            cid = tm_contract(at, company, klant)
+        elif keuze:
+            cid = int(keuze)
+        else:
+            r = at.query('Contracts', [{'op': 'eq', 'field': 'companyID', 'value': company}, {'op': 'eq', 'field': 'isDefaultContract', 'value': True},
+                                       {'op': 'eq', 'field': 'status', 'value': _actief(at)}], ['id'], 1)
+            cid = r[0]['id'] if r else tm_contract(at, company, klant)
+    except ApiFout as e:
+        fouten.append(f'contract voor de licenties: {str(e)[:140]}')
+        return []
+    uit, dc = [], None
+    for x in items:
+        soort = 'bundle' if x.get('kind') == 'bundle' else 'service'
+        n = int(x['qty'])
+        naam = str(x.get('name') or x['id'])
+        try:
+            try:
+                wat = contract_aanpassen(at, cid if dc is None else dc, soort, int(x['id']), n)
+            except ApiFout as e:
+                if dc is not None or soort == 'bundle':
+                    raise
+                con = at.req('GET', f'Contracts/{cid}').get('item') or {}
+                typ = next((str(q.get('label') or '') for q in at.picklists('Contracts').get('contractType', []) if str(q['value']) == str(con.get('contractType'))), '')
+                if not re.search(r'time|material|t\s*&\s*m', typ, re.I):
+                    raise
+                dc = diensten_contract(at, company, klant)
+                log.info('Vaste prijs %s: T&M weigerde de dienst (%s), op het dienstencontract', naam, str(e)[:80])
+                wat = contract_aanpassen(at, dc, soort, int(x['id']), n) + f" op 'Diensten - {klant}'"
+            uit.append(f"{n}x {naam} ({wat})")
+        except ApiFout as e:
+            fouten.append(f'{naam}: {str(e)[:140]}')
+    if uit:
+        try:
+            from . import h_autotask as A
+            A._notitie(at, t['id'], 'Licenties/diensten op het contract', 'Maandelijks op het contract van de klant gezet:\n' + '\n'.join(uit), A._instellingen())
+        except Exception as e:  # noqa: BLE001
+            log.info('Notitie licenties vaste prijs: %s', str(e)[:120])
+    return uit
 
 
 # ---------------------------------------------------------------- nieuw Full Service-contract voor alle Recurring Service-klanten

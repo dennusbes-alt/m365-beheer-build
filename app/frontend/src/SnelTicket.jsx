@@ -73,6 +73,8 @@ function SnelTicket({ close, vooraf = null }) {
   return (
     <>
       <h3><Ticket size={18} style={{ verticalAlign: -3 }} /> Nieuw ticket</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Producten + installatie voor een vaste prijs (met licenties)?{' '}
+        <button className="linkknop" onClick={() => { close(null); import('./Contracten.jsx').then((m) => m.vastePrijsTicket()).then((x) => { if (x?.ticket) openTicket(x.ticket.id); }); }}>Vaste prijs-ticket</button></div>
       <label className="f">Klant</label>
       {bedrijf ? (
         <div className="btns" style={{ margin: 0 }}><b>{bedrijf.name}</b><button className="linkknop" onClick={() => { setBedrijf(null); setContacten(null); setContact(''); }}>andere klant</button></div>

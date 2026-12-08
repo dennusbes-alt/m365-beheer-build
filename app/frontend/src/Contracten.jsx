@@ -35,7 +35,7 @@ export async function vastePrijsTicket(vooraf) {
   if (!r) return null;
   const x = await act('sa.vasteprijs', r, { msg: 'Contract, ticket en producten aanmaken in Autotask...' });
   if (x) {
-    toast(`Ticket ${x.ticket.number} aangemaakt${x.contract ? ' met vaste prijs-contract' : ''}.${x.ordered?.length ? ` Op de bestellijst: ${x.ordered.join(', ')}.` : ''}${x.onTheWay?.length ? ` Onderweg: ${x.onTheWay.join(', ')}.` : ''}${x.linked?.length ? ` Gekoppeld: ${x.linked.join(', ')}.` : ''}${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`,
+    toast(`Ticket ${x.ticket.number} aangemaakt${x.contract ? ' met vaste prijs-contract' : ''}.${x.ordered?.length ? ` Op de bestellijst: ${x.ordered.join(', ')}.` : ''}${x.onTheWay?.length ? ` Onderweg: ${x.onTheWay.join(', ')}.` : ''}${x.linked?.length ? ` Gekoppeld: ${x.linked.join(', ')}.` : ''}${x.services?.length ? ` Op het contract: ${x.services.join('; ')}.` : ''}${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`,
       x.errors?.length ? 'e' : 'g');
     if (x.contract?.milestoneError) toast(`De vaste prijs (mijlpaal) kon niet aan het contract worden toegevoegd: ${x.contract.milestoneError}`, 'e');
   }
@@ -52,7 +52,17 @@ function VastePrijs({ close, vooraf }) {
   const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: '', description: '', hours: 2, amount: null, level: 'l2', assign: 'queue' });
   const [regels, setRegels] = useState([]);   // [{p?, nieuw?, order?, qty, status: voorraad|bestellen|besteld}]
   const [q, setQ] = useState('');
+  // v2.124.5: licenties/diensten (maandelijks op het contract van de klant), bijv. 2x tabletbeheer
+  const [lo, setLo] = useState(null);          // sa.vp.opties: contracten, diensten, pakketten
+  const [diensten, setDiensten] = useState([]);   // [{kind, id, name, price, qty}]
+  const [dq, setDq] = useState('');
+  const [sCon, setSCon] = useState('');
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  useEffect(() => {
+    setLo(null); setDiensten([]); setSCon('');
+    if (klant) api('sa.vp.opties', { companyId: klant.id }, { quiet: true }).then((r) => { setLo(r); const d = (r.contracts || []).find((c) => c.default && c.kind !== 'other') || (r.contracts || []).find((c) => c.kind !== 'other'); setSCon(d ? String(d.id) : 'nieuw-tm'); })
+      .catch((e) => setLo({ error: e.message, contracts: [], services: [], bundles: [] }));
+  }, [klant]);
   useEffect(() => {
     api('vr.overzicht', {}, { quiet: true }).then((r) => { setProds(r.products); setOrders((r.orders || []).filter((o) => o.status === 'open' || o.status === 'besteld')); }).catch(() => setProds([]));
     api('sa.contract.opties', {}, { quiet: true }).then(setOpt).catch(() => setOpt({}));
@@ -127,6 +137,32 @@ function VastePrijs({ close, vooraf }) {
           <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" disabled={!nieuw.name.trim() || nieuw.price === ''} onClick={() => { setRegels([...regels, { nieuw: { ...nieuw, cost: Number(nieuw.cost || 0), price: Number(nieuw.price || 0) }, qty: 1, status: 'bestellen' }]); setNieuw(null); setQ(''); }}>Toevoegen</Btn>
             <Btn s onClick={() => setNieuw(null)}>Annuleren</Btn></div>
         </div>)}
+      {klant && <>
+        <label className="f">Licenties en diensten <span className="hint" style={{ display: 'inline', margin: 0 }}>(maandelijks, op het contract van de klant, niet in de vaste prijs)</span></label>
+        {lo === null ? <Loading text="Contracten en diensten ophalen..." /> : lo.error ? <Msg kind="warn">{lo.error}</Msg> : <>
+          {diensten.map((d, i) => (
+            <div key={`${d.kind}${d.id}`} style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '4px 0' }}>
+              <input type="number" min={1} value={d.qty} onChange={(e) => setDiensten(diensten.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} style={{ width: 70 }} />
+              <span style={{ flex: 1 }}>{d.name}{d.kind === 'bundle' ? <> <Chip k="b">pakket</Chip></> : null}{d.price != null ? <span className="hint" style={{ margin: 0 }}> · {eur(d.price)} p/m per stuk</span> : null}</span>
+              <Btn s icon={Trash2} onClick={() => setDiensten(diensten.filter((_, j) => j !== i))} />
+            </div>))}
+          <div className="ts-zoek"><Search size={14} /><input value={dq} onChange={(e) => setDq(e.target.value)} placeholder="Zoek licentie of dienst, bijv. tabletbeheer, Business Premium..." /></div>
+          {dq.trim().length > 1 && <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
+            {[...(lo.bundles || []).map((x) => ({ ...x, kind: 'bundle' })), ...(lo.services || []).map((x) => ({ ...x, kind: 'service' }))]
+              .filter((x) => dq.toLowerCase().split(/\s+/).every((w) => x.name.toLowerCase().includes(w)) && !diensten.some((d) => d.kind === x.kind && d.id === x.id)).slice(0, 10)
+              .map((x) => <button key={`${x.kind}${x.id}`} type="button" className="ts-proj" onClick={() => { setDiensten([...diensten, { kind: x.kind, id: x.id, name: x.name, price: x.pax8?.sell ?? x.price ?? null, qty: Math.max(1, regels.reduce((s2, r) => s2 + (parseInt(r.qty, 10) || 0), 0)) }]); setDq(''); }}>
+                <b>{x.name}</b>{x.kind === 'bundle' ? ' · pakket' : ''}{(x.pax8?.sell ?? x.price) != null ? ` · ${eur(x.pax8?.sell ?? x.price)} p/m` : ''}</button>)}
+          </div>}
+          {diensten.length > 0 && <div className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6 }}>
+            <span className="hint" style={{ margin: 0 }}>Op contract</span>
+            <select value={sCon} onChange={(e) => setSCon(e.target.value)} style={{ width: 'auto', minWidth: 260 }}>
+              {(lo.contracts || []).filter((c) => c.kind !== 'other').map((c) => <option key={c.id} value={c.id}>{c.name}{c.default ? ' (standaard)' : ''}{c.typeLabel ? ` · ${c.typeLabel}` : ''}</option>)}
+              <option value="nieuw-tm">+ Nieuw Time & Materials-contract</option>
+            </select>
+            <span className="hint" style={{ margin: 0 }}>· maandelijks <b>{eur(diensten.reduce((s2, d) => s2 + Number(d.price || 0) * (parseInt(d.qty, 10) || 0), 0))}</b> excl. btw</span>
+          </div>}
+        </>}
+      </>}
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Installatie (uren)</label><input type="number" step="0.25" min={0} value={v.hours} onChange={z('hours')} style={{ width: 110 }} /></div>
         <div><label className="f">Tarief</label>
@@ -152,6 +188,7 @@ function VastePrijs({ close, vooraf }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
           hours: Number(v.hours || 0), amount: Number(bedrag || 0), level: v.level, assign: v.assign,
+          services: diensten.map((d) => ({ kind: d.kind, id: d.id, name: d.name, qty: Math.max(1, parseInt(d.qty, 10) || 1) })), serviceContractId: diensten.length ? sCon : null,
           products: regels.map((r) => ({ productId: r.p?.id || null, new: r.nieuw || null, orderId: r.order?.id || null, qty: Math.max(1, parseInt(r.qty, 10) || 1), status: r.status, supplier: r.supplier || '', contactId: r.contactId || null })) })}>
           <Ticket size={14} /> Aanmaken</button></div>
     </>);
