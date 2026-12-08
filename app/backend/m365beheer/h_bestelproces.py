@@ -111,12 +111,45 @@ def vr_project(c: Ctx, b: dict) -> dict:
         voorraad = INV.stand(at)
     except ApiFout:
         voorraad = {}
-    orders = [_vorm_order(o) for o in st['orders'] if str(o.get('projectId')) == str(pid)]
-    return {'charges': [{'id': x['id'], 'name': x.get('name') or '', 'task': str(x.get('description') or '').removeprefix('Taak: ') if str(x.get('description') or '').startswith('Taak: ') else '',
-                         'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),
-                         'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
-                         'billed': bool(x.get('isBilled'))} for x in ch],
-            'orders': orders, 'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']]}
+    # v2.123.11: hardware uit de offerte van de kans van dit project (bestellijst + leverticket) hoort er ook bij
+    kans, lever = _kans_van_project(at, pid)
+    eigen = [o for o in st['orders'] if str(o.get('projectId')) == str(pid) or (kans and str(o.get('opportunityId')) == str(kans))]
+    orders = [{**_vorm_order(o), 'viaQuote': bool(kans and str(o.get('projectId')) != str(pid))} for o in eigen]
+    tickets = {int(o['ticketId']): (o.get('ticketNumber') or '') for o in eigen if o.get('ticketId') and str(o.get('projectId')) != str(pid)}
+    if lever and lever.get('id'):
+        tickets.setdefault(int(lever['id']), lever.get('ticketNumber') or '')
+    tch = []
+    if tickets:
+        try:
+            tch = at.query('TicketCharges', [{'op': 'in', 'field': 'ticketID', 'value': list(tickets)}],
+                           ['id', 'ticketID', 'name', 'productID', 'unitQuantity', 'unitPrice', 'datePurchased', 'isBilled'], 300)
+        except ApiFout as e:
+            log.info('TicketCharges leverticket project %s: %s', pid, e)
+    vorm = lambda x, **k: {'id': x['id'], 'name': x.get('name') or '', 'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),  # noqa: E731
+                           'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
+                           'billed': bool(x.get('isBilled')), **k}
+    return {'charges': [vorm(x, task=str(x.get('description') or '').removeprefix('Taak: ') if str(x.get('description') or '').startswith('Taak: ') else '') for x in ch]
+            + [vorm(x, task='', ticketId=x.get('ticketID'), ticketNumber=tickets.get(x.get('ticketID'), '')) for x in tch],
+            'orders': orders, 'opportunityId': kans, 'deliveryTicket': lever,
+            'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']]}
+
+
+def _kans_van_project(at, pid: int) -> tuple:
+    """(opportunityId, leverticket {id, ticketNumber, title} | None) van het project; fouten = (None, None)."""
+    try:
+        p = at.req('GET', f'Projects/{int(pid)}').get('item') or {}
+    except ApiFout:
+        return None, None
+    kans, cid = p.get('opportunityID'), p.get('companyID')
+    if not kans or cid is None:
+        return kans, None
+    try:
+        from .h_contractdocs import _json, bij_kans
+        rec, _ = bij_kans(_json(f'contractdocs:{int(cid)}'), None, kans)
+        return kans, ((rec.get('data') or {}).get('offerte') or {}).get('leverTicket')
+    except Exception as e:  # noqa: BLE001
+        log.info('Leverticket bij project %s: %s', pid, e)
+        return kans, None
 
 
 @api('vr.project.product')
