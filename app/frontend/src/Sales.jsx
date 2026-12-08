@@ -636,7 +636,7 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
           title={klus ? 'Alleen bij groter werk met meerdere fasen; het werk loopt anders via het werkticket' : undefined}>{klus ? 'Toch een project' : 'Project maken'}</Btn>}
         {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
       </div>
-      {o.offer ? <WerkofferteKans o={o} naarOfferte={naarOfferte} /> : <Traject o={o} s={docs} herlaad={laadDocs} onOpslaan={onOpslaan} onProjectMaken={onProjectMaken} magProject={d.canProject ?? beheerder} />}
+      {o.offer ? <WerkofferteKans o={o} naarOfferte={naarOfferte} /> : <Traject o={o} s={docs} herlaad={laadDocs} onOpslaan={onOpslaan} onProjectMaken={onProjectMaken} onProject={onProject} magProject={d.canProject ?? beheerder} />}
       <KansStand p={o.process} naarOfferte={naarOfferte} />
       <div className="sa-pagina">
         <div className="mg-kaart">

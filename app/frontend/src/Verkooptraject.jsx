@@ -46,8 +46,13 @@ export function trajectStappen({ o, s, soort: soortIn, nieuw: nieuwIn }) {
     { k: 'akkoord', l: 'Akkoord van de klant', klaar: akkoord, na: true, t: 'Getekend via Signify werkt zichzelf bij; akkoord per mail of telefoon leg je zelf vast.' },
   ];
   if (nieuw) stappen.push({ k: 'klant', l: 'Prospect wordt klant', klaar: !o?.prospect, na: true, t: 'Klant (Customer) in Autotask, site in Datto RMM en bedrijf in Pax8 (om licenties te kunnen bestellen).' });
+  const tnr = (t) => t?.ticketNumber || 'ticket';
+  const eenTicket = def?.workTicket && def?.deliveryTicket && String(def.workTicket.id) === String(def.deliveryTicket.id);
+  const klusKlaar = def && (def.workTicket || def.deliveryTicket)
+    ? `Verwerkt. ${def.workTicket ? `Het werk (vaste prijs)${hardware.length && (eenTicket || !def.deliveryTicket) ? ' en de hardware' : ''} staat op ticket ${tnr(def.workTicket)}` : ''}${def.deliveryTicket && !eenTicket ? `${def.workTicket ? '; de' : 'De'} hardware op ticket ${tnr(def.deliveryTicket)}` : ''}. De kans staat op gewonnen.`
+    : null;
   stappen.push({ k: 'definitief', l: soort === 'klus' ? 'Opdracht in Autotask' : 'Contract in Autotask', klaar: !!def, na: true,
-    t: soort === 'klus' ? `Vaste prijs-opdracht met werkticket${hardware.length ? `; hardware (${hardware.length}) op de bestellijst met leverticket` : ''}. Kans op gewonnen.`
+    t: soort === 'klus' ? (klusKlaar || `Maakt een vaste prijs-opdracht met een werkticket${hardware.length ? `; de hardware (${hardware.length}) komt op hetzelfde ticket en op de bestellijst` : ''}. Kans op gewonnen.`)
       : `Full Service of Time & Materials met precies de offerteregels, op Ready to Invoice voor Exact${hardware.length ? `; hardware (${hardware.length}) op de bestellijst` : ''}. Kans op gewonnen.` });
   if (soort !== 'klus') {
     stappen.push({ k: 'docs', l: 'NDA · verwerkersovereenkomst · SLA', klaar: getekend === 3, na: true, opt: !nieuw,
@@ -55,16 +60,17 @@ export function trajectStappen({ o, s, soort: soortIn, nieuw: nieuwIn }) {
   }
   if (licenties) stappen.push({ k: 'pax8', l: 'Licenties bestellen in Pax8', klaar: false, los: true, na: true, t: 'De licenties uit de offerte bestellen; Pax8 levert en factureert. Kan pas als de klant in Pax8 staat.' });
   stappen.push({ k: 'project', l: soort === 'klus' ? 'Project (alleen bij groter werk)' : 'Project voor de uitvoering', klaar: !!o?.project, opt: true, na: true,
-    t: soort === 'klus' ? 'Het werk loopt al via het werkticket; maak alleen een project bij werk met meerdere fasen.' : 'Onboarding, migratie of inrichting als project met fasen en taken.' });
+    t: o?.project ? `Project ${o.project.number || ''} ${o.project.name || ''}`.trim() + ' is gemaakt. Plan en registreer het werk daar.'
+      : soort === 'klus' ? 'Niet nodig: het werk loopt al via het werkticket. Maak alleen een project bij werk met meerdere fasen.' : 'Onboarding, migratie of inrichting als project met fasen en taken.' });
   const huidig = stappen.find((x) => !x.klaar && !x.opt && !x.los) || stappen.find((x) => !x.klaar && x.opt && !(x.k === 'project' && !def));
-  return { stappen, huidig: huidig?.k, soort, nieuw, off, st, def };
+  return { stappen, huidig: huidig?.k, soort, nieuw, off, st, def, eenTicket };
 }
 
 // ---------------------------------------------------------------- stappenplan op de kanspagina
-export function Traject({ o, s, herlaad, onProjectMaken, onOpslaan, magProject }) {
+export function Traject({ o, s, herlaad, onProjectMaken, onOpslaan, magProject, onProject }) {
   if (!heeftKlant(o.companyId)) return null;
   if (!s) return <div className="mg-kaart" style={{ marginBottom: 12 }}><Loading text="Stand van het traject ophalen..." /></div>;
-  const { stappen, huidig, soort, off, st, def } = trajectStappen({ o, s });
+  const { stappen, huidig, soort, off, st, def, eenTicket } = trajectStappen({ o, s });
   const k = { companyId: o.companyId, company: o.company, opportunityId: o.id };
   const akkoordZet = async (aan) => {
     if (!aan && !await ask('Akkoord op de offerte weghalen? Daarna kun je de offerte aanpassen en opnieuw laten tekenen.', 'Weghalen')) return;
@@ -88,7 +94,7 @@ export function Traject({ o, s, herlaad, onProjectMaken, onOpslaan, magProject }
   const corrigeer = {
     offerte: ['Aanpassen / opnieuw maken', doe.offerte],
     akkoord: !def && st.k === 'akkoord' ? ['Akkoord weghalen', () => akkoordZet(false)] : null,
-    definitief: def ? ['Terugdraaien', async () => { if (await definitiefTerug({ o, off })) herlaad(); }] : null,
+    definitief: def && !o.project ? ['Opdracht ongedaan maken', async () => { if (await definitiefTerug({ o, off })) herlaad(); }] : null,
     docs: ['Openen', doe.docs],
   };
   const kanNu = (x) => (x.k === 'project' ? magProject : true) && !(x.na && !['gemaakt', 'verstuurd', 'akkoord'].includes(st.k) && x.k !== 'docs');
@@ -112,10 +118,11 @@ export function Traject({ o, s, herlaad, onProjectMaken, onOpslaan, magProject }
             <span className="nr">{x.klaar ? <CheckCircle2 size={14} /> : i + 1}</span>
             <span className="m"><b>{x.l}</b>{x.opt && !x.klaar && <span className="hint" style={{ margin: '0 0 0 6px' }}>optioneel</span>}<small>{x.t}</small></span>
             <span className="a">
-              {x.klaar && corrigeer[x.k] && <button type="button" className="linkknop" onClick={corrigeer[x.k][1]}>{corrigeer[x.k][0]}</button>}
               {!x.klaar && x.k !== huidig && doe[x.k] && kanNu(x) && <Btn s onClick={doe[x.k]}>{knop[x.k]}</Btn>}
-              {x.k === 'definitief' && def?.workTicket && <button type="button" className="linkknop" onClick={() => openTicket(def.workTicket.id)}>werkticket</button>}
-              {x.k === 'definitief' && def?.deliveryTicket && <button type="button" className="linkknop" onClick={() => openTicket(def.deliveryTicket.id)}>leverticket</button>}
+              {x.k === 'definitief' && def?.workTicket && <Btn s onClick={() => openTicket(def.workTicket.id)}>Ticket {def.workTicket.ticketNumber || 'openen'}</Btn>}
+              {x.k === 'definitief' && def?.deliveryTicket && !eenTicket && <Btn s onClick={() => openTicket(def.deliveryTicket.id)}>Hardware: ticket {def.deliveryTicket.ticketNumber || 'openen'}</Btn>}
+              {x.k === 'project' && o.project && onProject && <Btn s onClick={() => onProject(o.project.id)}>Project openen</Btn>}
+              {x.klaar && corrigeer[x.k] && <button type="button" className="linkknop" style={{ fontSize: 12, opacity: 0.75 }} onClick={corrigeer[x.k][1]}>{corrigeer[x.k][0]}</button>}
             </span>
           </div>))}
       </div>
