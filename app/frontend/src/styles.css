@@ -4364,25 +4364,25 @@ input.veld-leeg { border-color: #f0a3a3 !important; background: #fff8f8 }
 
 /* Pax8: wat er nog gaat gebeuren (loopt af, klaargezet, contract) */
 .tk-blok { border: 1px solid #d5dde5; border-radius: 12px; background: #fff; margin: 0 0 14px; overflow: hidden; }
-.tk-kop { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: #003f6b; color: #fff; }
-.tk-kop b { font-size: 15px; }
-.tk-kop span { color: #c9dceb; font-size: 12.5px; margin-left: 6px; }
-.tk-groep { padding: 10px 16px 12px; border-top: 1px solid #e6ebf0; }
-.tk-groep.let { background: #fff8ec; }
-.tk-gkop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; color: #003f6b; margin-bottom: 6px; }
-.tk-gkop em { font-style: normal; background: #e7f1f8; color: #003f6b; border-radius: 10px; padding: 0 8px; font-size: 12px; }
-.tk-gkop span { flex-basis: 100%; font-weight: 400; color: #5b6672; font-size: 12.5px; }
-.tk-rij { display: grid; grid-template-columns: 1fr 130px auto; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 8px; }
-.tk-rij:nth-child(odd) { background: #f7f9fb; }
-.tk-wat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.tk-wat small { color: #5b6672; }
-.tk-datum { display: flex; flex-direction: column; text-align: right; }
-.tk-datum small { color: #5b6672; font-size: 12px; }
+.tk-blok .tk-kop { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: #003f6b; color: #fff; }
+.tk-blok .tk-kop b { font-size: 15px; }
+.tk-blok .tk-kop span { color: #c9dceb; font-size: 12.5px; margin-left: 6px; }
+.tk-blok .tk-groep { padding: 10px 16px 12px; border-top: 1px solid #e6ebf0; }
+.tk-blok .tk-groep.let { background: #fff8ec; }
+.tk-blok .tk-gkop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; color: #003f6b; margin-bottom: 6px; }
+.tk-blok .tk-gkop em { font-style: normal; background: #e7f1f8; color: #003f6b; border-radius: 10px; padding: 0 8px; font-size: 12px; }
+.tk-blok .tk-gkop span { flex-basis: 100%; font-weight: 400; color: #5b6672; font-size: 12.5px; }
+.tk-blok .tk-rij { display: grid; grid-template-columns: 1fr 130px auto; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 8px; }
+.tk-blok .tk-rij:nth-child(odd) { background: #f7f9fb; }
+.tk-blok .tk-wat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tk-blok .tk-wat small { color: #5b6672; }
+.tk-blok .tk-datum { display: flex; flex-direction: column; text-align: right; }
+.tk-blok .tk-datum small { color: #5b6672; font-size: 12px; }
 .tk-ok { display: inline-flex; align-items: center; gap: 4px; color: #1e7b45; font-size: 12.5px; white-space: nowrap; }
 .tk-let { display: inline-flex; align-items: center; gap: 4px; color: #b45309; font-size: 12.5px; white-space: nowrap; }
 .tk-stand { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; margin-top: 3px; }
 .tk-stand.wacht { color: #1b7ea9; } .tk-stand.nu { color: #b45309; } .tk-stand.laat { color: #b91c1c; font-weight: 700; }
-.tk-rij.st-te-laat { background: #fdecec; }
+.tk-blok .tk-rij.st-te-laat { background: #fdecec; }
 
 /* v2.124.8: wat er aan het ticket hangt: één rustige balk in huisstijl (strak, zakelijk, compact zodat Acties zonder scrollen in beeld blijft) */
 .oa-samen { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); background: var(--acl); border: 1px solid #cbe6f3; border-radius: 12px; overflow: hidden }
