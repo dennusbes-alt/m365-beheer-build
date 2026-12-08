@@ -108,6 +108,12 @@ def is_sales(staat) -> bool:
     return is_justdata(staat) and _mail_hash(staat) in SALES_INZIEN
 
 
+def is_verkoper(staat) -> bool:
+    """v2.123.10: de verkoper zelf (SALES_INVOEREN). Offertes en sales-stappen staan altijd op zijn naam ('aan jou', meldingen, Mijn dag);
+    de rest van de directie mag wel ingrijpen (is_sales), maar krijgt die stappen niet als eigen actie."""
+    return is_justdata(staat) and _mail_hash(staat) in SALES_INVOEREN
+
+
 def mag_sales_invoeren(staat) -> bool:
     return is_sales(staat)
 

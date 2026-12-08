@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from .clients import ApiFout
 from .context import API, Ctx, api
 from .h_backup import GEDEELD, _zet_auth
-from .rechten import is_beheerder, is_directie, is_sales
+from .rechten import is_beheerder, is_directie, is_sales, is_verkoper
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
@@ -166,7 +166,8 @@ def actiepunt(o: dict) -> dict:
 def _mag_actie(c: Ctx, o: dict, mail: str) -> bool:
     p = actiepunt(o)['who']
     # De app-beheerder mag alles, ook een eigen offerte goedkeuren (testen en ingrijpen); anderen keuren hun eigen offerte nooit zelf goed.
-    return (p == 'sales' and is_sales(c.staat)) or (p == 'directie' and is_directie(c.staat) and (o.get('salesMail') != mail or is_beheerder(c.staat))) \
+    # v2.123.10: sales-stappen zijn altijd van de verkoper (niet van de rest van de directie)
+    return (p == 'sales' and is_verkoper(c.staat)) or (p == 'directie' and is_directie(c.staat) and (o.get('salesMail') != mail or is_beheerder(c.staat))) \
         or (p == 'aanvrager' and (o.get('byMail') == mail or is_sales(c.staat)))
 
 
