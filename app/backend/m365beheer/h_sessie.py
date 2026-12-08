@@ -8,7 +8,7 @@ from .clients import Draden as ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import __version__, lokaal
-from .clients import ACHTER_POOL, POOL, ApiFout, Graph, parallel, achtergrond_fn
+from .clients import ACHTER_POOL, POOL, ApiFout, Graph, achtergrond, parallel, achtergrond_fn
 from .common import voorladen
 from .gdap import KOPPEL_ROLLEN, STATUS_NL, effectieve_rollen, goedkeuringslink
 from .context import Ctx, Tenant, api
@@ -308,6 +308,24 @@ _GEPROBEERD: set = set()     # klanten waarvoor de app deze sessie al automatisc
 _WACHTER: dict = {'loopt': False}
 
 
+_WACHTEND: dict = {'vorige': None}
+
+
+def _relaties_veranderd(s) -> bool:
+    """Is er iets veranderd aan de wachtende GDAP-relaties (goedgekeurd, geactiveerd, nieuw, weg)? Eén lichte opvraging."""
+    a = s.auth
+    p = Graph(lambda: a.token(a.home_tenant, 'partner'))
+    with achtergrond():
+        rels = p.all_of('/tenantRelationships/delegatedAdminRelationships?$top=300&$select=id,status',
+                        '/tenantRelationships/delegatedAdminRelationships?$select=id,status')
+    nu = frozenset((r.get('id'), r.get('status')) for r in rels if r.get('status') in ('created', 'approvalPending', 'activating'))
+    vorige, _WACHTEND['vorige'] = _WACHTEND['vorige'], nu
+    if vorige is not None and nu != vorige:
+        log.info('GDAP-wachter: wachtende relaties veranderd (%d -> %d)', len(vorige), len(nu))
+        return True
+    return False
+
+
 def auto_toegang(s) -> None:
     """Automatisch (op de achtergrond, eens per klant per sessie): bij klanten met een actieve GDAP-relatie maar zonder toegang de
     groep AdminAgents toewijzen aan alle rollen van de relatie (behalve Global Administrator) en de app koppelen. Daarnaast elke
@@ -324,11 +342,18 @@ def auto_toegang(s) -> None:
             _WACHTER['loopt'] = True
 
             def wacht() -> None:
+                # v2.124.3: alleen de lijst met relaties bekijken (1 aanvraag). Het hele klantenoverzicht (~150 aanvragen) pas
+                # opnieuw ophalen als een wachtende relatie echt van status veranderd is.
                 try:
+                    try:
+                        _relaties_veranderd(s)   # beginstand vastleggen
+                    except Exception as e:  # noqa: BLE001
+                        log.info("GDAP-wachter: %s", e)
                     while s.auth.ingelogd and any((k.get('pending') or {}).get('status') in ('approvalPending', 'activating') for k in (s.klanten or [])):
                         time.sleep(600)
                         try:
-                            _start_klanten(s, opnieuw=True)   # opnieuw ophalen; goedgekeurd = actief -> auto_toegang
+                            if _relaties_veranderd(s):
+                                _start_klanten(s, opnieuw=True)   # goedgekeurd = actief -> auto_toegang
                         except Exception as e:  # noqa: BLE001
                             log.info('GDAP-wachter: %s', e)
                 finally:

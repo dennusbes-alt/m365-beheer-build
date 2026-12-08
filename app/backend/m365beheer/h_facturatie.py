@@ -279,11 +279,19 @@ def _facturen(k: dict, indeling: dict, st: dict, code: str) -> list[dict]:
 
 
 def overzicht(code: str | None, vers: bool = False) -> dict:
+    """v2.124.3: bekend overzicht (< 15 min) direct, ouder dan 2 min op de achtergrond bijwerken (`refreshing`: de interface
+    vraagt dan zo nog eens). Na goedkeuren/verwerken/indelen leegt `_bewaar` de cache, dan wordt het meteen opnieuw berekend."""
     p = periode(code)
     sleutel = ('ov', p['code'])
+    from .snel import swr
     item = _CACHE.get(sleutel)
-    if item and not vers and time.time() - item[0] < 120:
-        return item[1]
+    oud = bool(item and not vers and time.time() - item[0] >= 120)
+    res = swr(_CACHE, sleutel, lambda: _overzicht(p, vers), 120, 900, vers)
+    return {**res, 'refreshing': True} if oud else res
+
+
+def _overzicht(p: dict, vers: bool) -> dict:
+    sleutel = ('ov', p['code'])
     from .h_sdniveau import inrichting, niveau
     r = ophalen(p['vanaf'], p['tot'])
     st = _stand(vers)

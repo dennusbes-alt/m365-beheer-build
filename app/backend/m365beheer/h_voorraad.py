@@ -48,7 +48,8 @@ def _stand(vers: bool = False) -> dict:
         d = json.loads(w) if w else {}
     except ValueError:
         d = {}
-    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or []}   # aantallen: Autotask Inventory (INV.stand)
+    # priceOpen (v2.124.3): binnen gemeld zonder prijs {productId: {name, by, at, tickets: [ticketId]}}; sales/administratie vult hem later in
+    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {}}   # aantallen: Autotask Inventory (INV.stand)
 
 
 def _bewaar(d: dict) -> None:
@@ -196,6 +197,7 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         log.info('Documenten bij bestellingen: %s', e)
     return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
+            'priceOpen': st.get('priceOpen') or {}, 'canPrice': mag_prijs(c),
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
                        'ordered': sum(1 for o in orders if o['status'] == 'besteld'),
@@ -218,6 +220,9 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
         if not body['name']:
             raise ApiFout('Vul de productnaam in.')
         at.req('PATCH', 'Products', body)
+        if body['unitPrice'] > 0 and str(pid) in (_stand().get('priceOpen') or {}):
+            prijs_doorzetten(at, pid, body['unitPrice'], body['unitCost'])
+            _prijs_klaar(pid)
     if b.get('stock') not in (None, ''):
         INV.zet(at, pid, int(b['stock']), 'Telling (Justdata beheer)')
     _CACHE.pop('prod', None)
@@ -707,7 +712,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     pid = int(b['productId']) if b.get('productId') else o.get('productId')
     if not pid:
         pid = nieuw_product(at, {'brand': b.get('brand', o.get('brand')), 'name': b.get('name') or o.get('name'), 'model': b.get('model'), 'sku': b.get('sku'),
-                                 'cost': b.get('cost'), 'price': b.get('price')})
+                                 'cost': b.get('cost') if b.get('cost') not in (None, '') else o.get('cost'), 'price': b.get('price')})
         with _lock:   # direct vastleggen: mislukt hierna iets, dan maakt een nieuwe poging geen tweede product aan
             st = _stand(True)
             for x in st['orders']:
@@ -791,6 +796,11 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             log.info('Binnengekomen product op project zetten: %s', e)
             c.L(f"Let op: op voorraad gezet, maar niet op project {o.get('projectName') or o['projectId']} ({e}).")
+    if not float(p.get('price') or 0) and not (o.get('price') and (op_ticket or op_project)):
+        # v2.124.3: binnen gemeld zonder verkoopprijs (wie het binnen meldt weet die vaak niet): markeren voor sales/administratie.
+        # Zodra de prijs is ingevuld (vr.prijs) krijgen de tickets waar het al zonder prijs op staat de prijs ook.
+        prijs_open_markeren(int(pid), (str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip(), o.get('ticketId') if op_ticket else None)
+        c.L('Prijs nog niet bekend: sales/administratie krijgt een melding om hem in te vullen.')
     if o.get('contactId') and o.get('ticketId') and (op_ticket or al_op_ticket):   # binnen = uitgeleverd: aan de gebruiker toewijzen
         try:
             toewijzen(at, int(o['ticketId']), p, int(o['contactId']), aantal)
@@ -941,6 +951,78 @@ def _per_stuk(c, at, items: list) -> dict:
     _CACHE.pop('prod', None)
     c.L(f"{len(ok)} product(en) per stuk bijgewerkt" + (f", {len(fouten)} niet" if fouten else '') + '.')
     return {'ok': len(ok), 'errors': fouten}
+
+
+def mag_prijs(c: Ctx) -> bool:
+    """Prijzen invullen: sales (incl. directie/app-beheerder) en de administratie."""
+    from .rechten import is_administratie
+    return is_sales(c.staat) or is_administratie(c.staat)
+
+
+def prijs_open_markeren(pid: int, naam: str, ticket_id=None) -> None:
+    with _lock:
+        st = _stand(True)
+        po = st.setdefault('priceOpen', {})
+        x = po.setdefault(str(pid), {'name': naam, 'by': _wie()['name'], 'at': datetime.now().isoformat(timespec='minutes'), 'tickets': []})
+        if ticket_id and int(ticket_id) not in x['tickets']:
+            x['tickets'].append(int(ticket_id))
+        _bewaar(st)
+
+
+def prijs_doorzetten(at, pid: int, prijs: float, kost: float | None) -> tuple[int, list[str]]:
+    """Nieuwe prijs ook op de tickets waar het product nog zonder prijs (0) en niet gefactureerd op staat."""
+    st = _stand(True)
+    x = (st.get('priceOpen') or {}).get(str(pid))
+    bijgewerkt, fouten = 0, []
+    if not x:
+        return 0, []
+    for tid in x.get('tickets') or []:
+        try:
+            ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': int(tid)}, {'op': 'eq', 'field': 'productID', 'value': int(pid)}],
+                          ['id', 'unitPrice', 'unitCost', 'isBilled'], 50)
+            for c_ in ch:
+                if c_.get('isBilled') or float(c_.get('unitPrice') or 0):
+                    continue
+                body = {'id': c_['id'], 'unitPrice': round(float(prijs), 2)}
+                if kost is not None and not float(c_.get('unitCost') or 0):
+                    body['unitCost'] = round(float(kost), 2)
+                at.req('PATCH', 'TicketCharges', body)
+                bijgewerkt += 1
+            _CACHE.pop(('charges', int(tid)), None)
+        except ApiFout as e:
+            fouten.append(f'ticket {tid}: {str(e)[:120]}')
+    return bijgewerkt, fouten
+
+
+def _prijs_klaar(pid: int) -> None:
+    with _lock:
+        st = _stand(True)
+        if (st.get('priceOpen') or {}).pop(str(pid), None) is not None:
+            _bewaar(st)
+
+
+@api('vr.prijs')
+def vr_prijs(c: Ctx, b: dict) -> dict:
+    """{productId, cost?, price}: prijs van een product invullen (sales en administratie), ook op de tickets waar het zonder prijs op staat."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    if not mag_prijs(c):
+        raise ApiFout('Prijzen invullen doen sales en de administratie.')
+    pid = int(b.get('productId') or 0)
+    if not pid or b.get('price') in (None, ''):
+        raise ApiFout('Vul de verkoopprijs in.')
+    at = A._at()
+    prijs = float(b['price'])
+    kost = float(b['cost']) if b.get('cost') not in (None, '') else None
+    body = {'id': pid, 'unitPrice': round(prijs, 2)}
+    if kost is not None:
+        body['unitCost'] = round(kost, 2)
+    at.req('PATCH', 'Products', body)
+    _CACHE.pop('prod', None)
+    n, fouten = prijs_doorzetten(at, pid, prijs, kost)
+    _prijs_klaar(pid)
+    c.L(f"Prijs ingevuld: {b.get('name') or pid}" + (f", ook op {n} ticketregel(s) gezet" if n else '') + (f"; niet gelukt: {'; '.join(fouten)}" if fouten else '') + '.')
+    return {'charges': n, 'errors': fouten}
 
 
 @api('vr.product.bulkwijzig')

@@ -50,7 +50,10 @@ function FacturatieUren() {
   const [kSel, setKSel] = useState([]);   // gekozen klanten
   const [lSel, setLSel] = useState([]);   // gekozen regels (over alle klanten)
   const [aSel, setASel] = useState([]);   // gekozen afgekeurde regels
-  const laad = (fresh, pr = periode) => api('fa.overzicht', { period: pr, fresh: !!fresh }, { quiet: true }).then((x) => { setD(x); setKSel([]); setLSel([]); setASel([]); })
+  // v2.124.3: het bekende overzicht komt direct; 'refreshing' = de backend werkt het bij, dan zo de verse versie (selectie blijft staan)
+  const bijwerken = (pr, n = 0) => setTimeout(() => api('fa.overzicht', { period: pr }, { quiet: true, achter: true })
+    .then((y) => { if (y.refreshing && n < 10) bijwerken(pr, n + 1); else setD(y); }).catch(() => {}), 4000);
+  const laad = (fresh, pr = periode) => api('fa.overzicht', { period: pr, fresh: !!fresh }, { quiet: true }).then((x) => { setD(x); setKSel([]); setLSel([]); setASel([]); if (x.refreshing) bijwerken(pr); })
     .catch((e) => setD({ error: e.message, customers: [] }));
   useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const hero = (inhoud) => (

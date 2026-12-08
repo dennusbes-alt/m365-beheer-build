@@ -80,6 +80,12 @@ export default function Voorraad() {
     const r = await openModal((close) => <OpschoonVenster close={close} />, { wide: true });
     if (r) laad(true);
   };
+  const prijsInvullen = async (pid, name, p = null) => {
+    const r = await openModal((close) => <PrijsVenster name={name} p={p || d.products.find((x) => x.id === pid)} close={close} />);
+    if (!r) return;
+    const x = await act('vr.prijs', { productId: pid, name, ...r }, { msg: 'Prijs opslaan...' });
+    if (x) { toast(`Prijs opgeslagen${x.charges ? `, ook op ${x.charges} ticketregel(s) gezet` : ''}.${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors?.length ? 'e' : 'g'); laad(true); }
+  };
   const ontvangen = async (o, uitVoorraad = false) => {
     const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} uitVoorraad={uitVoorraad} />, { wide: true });
     if (!r) return;
@@ -127,6 +133,11 @@ export default function Voorraad() {
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
+      {Object.keys(d.priceOpen || {}).length > 0 && <Msg kind="warn">
+        <b>Prijs nog invullen:</b> {Object.entries(d.priceOpen).map(([pid, x]) => <span key={pid} style={{ marginRight: 10 }}>{x.name} <span className="hint" style={{ display: 'inline', margin: 0 }}>(binnen gemeld door {x.by || 'een collega'}{x.tickets?.length ? `, op ${x.tickets.length} ticket(s)` : ''})</span>
+          {d.canPrice && <> <button className="linkknop" onClick={() => prijsInvullen(+pid, x.name)}>invullen</button></>}</span>)}
+        {!d.canPrice && <div className="hint" style={{ margin: '4px 0 0' }}>Sales of de administratie vult de prijs in; de tickets krijgen hem dan vanzelf.</div>}
+      </Msg>}
 
       <div className="vr-tabs" role="tablist">
         <button type="button" role="tab" className={tab === 'bestel' ? 'on' : ''} onClick={() => setTab('bestel')}><ShoppingCart size={16} /> Bestellijst <span>{(d.orders || []).filter((o) => o.status !== 'binnen').length} open</span></button>
@@ -163,7 +174,7 @@ export default function Voorraad() {
               <td><b>{p.name}</b>{p.description && <div className="hint" style={{ margin: 0, maxWidth: 320, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.description}</div>}</td>
               <td>{[p.model, p.sku].filter(Boolean).join(' · ') || '-'}</td>
               <td style={{ textAlign: 'right' }}>{eur(p.cost)}</td>
-              <td style={{ textAlign: 'right' }}><b>{eur(p.price)}</b></td>
+              <td style={{ textAlign: 'right' }}>{d.priceOpen?.[p.id] ? (d.canPrice ? <button className="linkknop" onClick={() => prijsInvullen(p.id, p.name, p)}><Chip k="o">prijs invullen</Chip></button> : <Chip k="o">prijs volgt</Chip>) : <b>{eur(p.price)}</b>}</td>
               <td style={{ textAlign: 'right' }}>{p.price ? `${nl(((p.price - p.cost) / p.price) * 100, 0)}%` : '-'}</td>
               <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                 <span className="vr-teller">
@@ -243,10 +254,25 @@ export function BestelVenster({ p, ticket, close, standaard }) {
     </>);
 }
 
+function PrijsVenster({ name, p, close }) {
+  const [v, setV] = useState({ cost: p?.cost ? String(p.cost) : '', price: p?.price ? String(p.price) : '' });
+  return (
+    <>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Euro size={18} />Prijs invullen: {name}</h3>
+      <div className="row" style={{ gap: 12 }}>
+        <div><label className="f">Inkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.cost} onChange={(e) => setV({ ...v, cost: e.target.value })} style={{ width: 150 }} /></div>
+        <div><label className="f">Verkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.price} autoFocus onChange={(e) => setV({ ...v, price: e.target.value })} style={{ width: 150 }} /></div>
+      </div>
+      <div className="hint">Ook op de tickets waar dit product nog zonder prijs op staat (niet gefactureerd).</div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={v.price === ''} onClick={() => close({ price: Number(v.price), ...(v.cost !== '' ? { cost: Number(v.cost) } : {}) })}><CheckCircle2 size={14} /> Opslaan</button></div>
+    </>);
+}
+
 function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
   const bestaand = o.productId ? producten.find((p) => p.id === o.productId) : null;
   const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : '');
-  const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: '', price: '' });
+  const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: o.cost != null ? String(o.cost) : '', price: '' });
   const [hervat, setHervat] = useState(true);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const nieuw = !koppel;
@@ -272,14 +298,15 @@ function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
             <div><label className="f">Verkoopprijs (excl. btw)</label><input type="number" step="0.01" value={v.price} onChange={z('price')} style={{ width: 150 }} /></div>
             <div><label className="f">Artikelnummer</label><input value={v.sku} onChange={z('sku')} style={{ width: 160 }} /></div>
           </div>
-          <div className="hint">Het product komt in Autotask (zodat het op tickets en de factuur kan).</div>
+          <div className="hint">Het product komt in Autotask (zodat het op tickets en de factuur kan). <b>Weet je de prijs niet? Laat hem leeg</b>: je kunt gewoon verder,
+            sales/de administratie krijgt een melding en vult hem later in. De tickets waar het al op staat krijgen de prijs dan vanzelf.</div>
         </>}
       </>}
       {o.ticketNumber && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={hervat} onChange={(e) => setHervat(e.target.checked)} />
         <span>Ticket {o.ticketNumber} <b>hervatten</b> (wachten op leverancier is voorbij)</span></label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={nieuw && !bestaand && (!v.name.trim() || v.price === '')}
-          onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), cost: Number(v.cost || 0), price: Number(v.price || 0) }) })}>
+        <button className="btn p" disabled={nieuw && !bestaand && !v.name.trim()}
+          onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), ...(v.cost !== '' ? { cost: Number(v.cost) } : {}), ...(v.price !== '' ? { price: Number(v.price) } : {}) }) })}>
           <CheckCircle2 size={14} /> {uitVoorraad ? 'Uit voorraad leveren' : 'Binnen melden'}</button></div>
     </>);
 }

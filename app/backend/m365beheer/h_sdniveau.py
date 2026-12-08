@@ -268,19 +268,19 @@ def sd_queue(c: Ctx, b: dict) -> dict:
     if not q:
         return {'needSetup': True, 'tickets': []}
     sleutel = ('q', welke)
-    item = _CACHE.get(sleutel)
-    if item and not b.get('fresh') and time.time() - item[0] < 20:
-        lijst = item[1]
-    else:
-        mq = i.get('monQueue') if welke == 'l1' else None
+    mq = i.get('monQueue') if welke == 'l1' else None
+
+    def ophalen():
         if mq:   # L1-triage: echte tickets en monitoring-alerts tegelijk ophalen, alerts gemarkeerd
             with ThreadPoolExecutor(max_workers=2) as ex:
                 f_t, f_m = ex.submit(_queue_tickets, q), ex.submit(_queue_tickets, mq)
                 echt, alerts = f_t.result(), f_m.result()
-            lijst = _sorteer_triage([{**t, 'monitoring': False} for t in echt] + [{**t, 'monitoring': True} for t in alerts])
-        else:
-            lijst = _sorteer_triage(_queue_tickets(q))
-        _CACHE[sleutel] = (time.time(), lijst)
+            return _sorteer_triage([{**t, 'monitoring': False} for t in echt] + [{**t, 'monitoring': True} for t in alerts])
+        return _sorteer_triage(_queue_tickets(q))
+    # v2.124.3: live verversen (elke 45 s) en openen wachten nooit meer op Autotask als er een beeld is van < 10 min:
+    # dat komt direct, bijwerken gebeurt op de achtergrond (was gemiddeld 4,6 s, soms 21 s). Na een wijziging: fresh.
+    from .snel import swr
+    lijst = swr(_CACHE, sleutel, ophalen, 20, 600, bool(b.get('fresh')))
     grens = i['triageMin'] / 60
     echt = [t for t in lijst if not t.get('monitoring')]
     mon = [t for t in lijst if t.get('monitoring')]
@@ -516,7 +516,12 @@ def sd_melding(c: Ctx, b: dict) -> dict:
                     _MELD_BEZIG.clear()
             threading.Thread(target=achtergrond_fn(werk), daemon=True, name='sd-melding').start()
         return {**item[1], **_bestellingen(c)}
-    return _melding_bereken(c, i)
+    try:
+        return _melding_bereken(c, i)
+    except ApiFout as e:
+        # v2.124.3: geen verbinding (bijv. internet even weg): stil, de bel probeert het over een minuut opnieuw (was een FOUT met traceback)
+        log.info('Ticketmeldingen: %s', str(e)[:160])
+        return {**(item[1] if item else {'tickets': [], 'mine': []}), **_bestellingen(c)}
 
 
 _MELD_BEZIG = threading.Event()

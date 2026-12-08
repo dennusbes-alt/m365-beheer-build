@@ -134,6 +134,17 @@ def _voorraad(naam: str) -> list[dict]:
     return uit
 
 
+def _prijzen(c: Ctx) -> list[dict]:
+    """Binnen gemeld zonder prijs (v2.124.3): sales en administratie vullen de prijs in."""
+    from .h_voorraad import _stand, mag_prijs
+    if not mag_prijs(c):
+        return []
+    return [{'id': f"vr-prijs-{pid}", 'kind': 'voorraad', 'title': 'Prijs invullen', 'urgent': True,
+             'text': f"{x.get('name') or 'Product'}: binnen gemeld door {x.get('by') or 'een collega'} zonder prijs"
+                     + (f", staat op {len(x['tickets'])} ticket(s)" if x.get('tickets') else '') + '.',
+             'at': (x.get('at') or '')[11:16], 'go': 'voorraad'} for pid, x in (_stand().get('priceOpen') or {}).items()]
+
+
 def _offertes(c: Ctx) -> list[dict]:
     from .h_offerteaanvraag import meldingen
     return meldingen(c)
@@ -282,6 +293,7 @@ def _bereken(c: Ctx) -> dict:
     items += veilig(_licenties, c, mail) + veilig(_voorraad, ik['name']) + veilig(_wachten, ik['name']) + veilig(_tijdgoedkeuring, ik) + veilig(_soc) + veilig(_darkweb)
     items += veilig(_signify, c.staat)
     items += veilig(_offertes, c)
+    items += veilig(_prijzen, c)
     volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'offerte': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}

@@ -53,9 +53,40 @@ def toewijzingen(p: Graph, rel_id: str) -> list[dict]:
     return [a for a in p.all(f'{REL}/{rel_id}/accessAssignments') if a.get('status') not in ('deleted', 'deleting', 'error')]
 
 
+_AA_CACHE: dict[str, tuple[float, list]] = {}
+AA_TTL = 1800
+
+
+def _heeft_toegang(aa: list, mijn: set[str]) -> bool:
+    return any(a.get('status') == 'active' and (a.get('accessContainer') or {}).get('accessContainerId') in mijn for a in aa)
+
+
+def vergeet_toewijzingen(rel_id: str | None = None) -> None:
+    if rel_id:
+        _AA_CACHE.pop(rel_id, None)
+    else:
+        _AA_CACHE.clear()
+
+
 def effectieve_rollen(p: Graph, relaties: list[dict], mijn: set[str]) -> dict[str, set[str]]:
     """Per klant: de rol-ID's die jij via je groepen werkelijk hebt (alle relaties, parallel opgehaald)."""
-    r = parallel({rel['id']: (lambda rid=rel['id']: toewijzingen(p, rid)) for rel in relaties})
+    # v2.124.3: per relatie ~1,5 s bij Microsoft en ~150 relaties. Relaties waar je al toegang hebt veranderen zelden: die
+    # 30 minuten onthouden. Relaties zonder toegang (daar kan net iets geregeld zijn) worden altijd vers opgehaald.
+    nu = time.time()
+    r: dict = {}
+    vers_nodig = []
+    for rel in relaties:
+        c = _AA_CACHE.get(rel['id'])
+        if c and nu - c[0] < AA_TTL and _heeft_toegang(c[1], mijn):
+            r[rel['id']] = c[1]
+        else:
+            vers_nodig.append(rel['id'])
+    if vers_nodig:
+        vers = parallel({rid: (lambda rid=rid: toewijzingen(p, rid)) for rid in vers_nodig})
+        for rid, aa in vers.items():
+            r[rid] = aa
+            if not isinstance(aa, Exception):
+                _AA_CACHE[rid] = (nu, aa)
     uit: dict[str, set[str]] = {}
     for rel in relaties:
         tid = (rel.get('customer') or {}).get('tenantId')

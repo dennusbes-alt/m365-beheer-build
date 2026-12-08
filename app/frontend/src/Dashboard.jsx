@@ -2,7 +2,8 @@
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket, ClipboardList, TrendingUp, Euro, Headset } from 'lucide-react';
-import { naarOfferte } from './Offertes.jsx';
+// v2.124.3: niet uit Offertes.jsx importeren (dat trok offertes, contracten, voorraad en pakbonnen (~270 kB) in het startbestand)
+function naarOfferte(id) { doorgeven.offerte = id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'offertes' } })); }
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';

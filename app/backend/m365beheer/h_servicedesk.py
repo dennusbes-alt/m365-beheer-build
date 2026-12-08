@@ -373,15 +373,15 @@ def sd_mijn(c: Ctx, b: dict) -> dict:
     at = A._at()
     ik = A._ik(at)
     s = ('mijn', ik.get('key') or ik['id'])
-    item = _CACHE.get(s)
-    if item and not b.get('fresh') and time.time() - item[0] < VERS:
-        return item[1]
-    begin = time.time()
-    lijst = _met_kennis(_mijn(at, ik))
-    uit = {'tickets': lijst, 'me': ik['name'], 'at': datetime.now().strftime('%H:%M')}
-    _CACHE[s] = (time.time(), uit)
-    log.info('Servicedesk mijn tickets: %d in %.1f s', len(lijst), time.time() - begin)
-    return uit
+
+    def ophalen():
+        begin = time.time()
+        lijst = _met_kennis(_mijn(at, ik))
+        log.info('Servicedesk mijn tickets: %d in %.1f s', len(lijst), time.time() - begin)
+        return {'tickets': lijst, 'me': ik['name'], 'at': datetime.now().strftime('%H:%M')}
+    # v2.124.3: bekend beeld (< 10 min) direct, bijwerken op de achtergrond (duurde 10-17 s)
+    from .snel import swr
+    return swr(_CACHE, s, ophalen, VERS, 600, bool(b.get('fresh')))
 
 
 @api('sd.eerstelijn')

@@ -87,7 +87,7 @@ export function Bestelproces({ d, laad, acties }) {
                 <b className="bp-naam">{o.qty}x {naam(o)}</b>
                 <span className={`bp-label bp-${f}`}>{FASEN.find(([k]) => k === f)?.[1]}</span>
                 <Stappen f={f} />
-                {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij binnenkomst worden de prijzen gevraagd">nieuw product</Chip>}
+                {!o.productId && <Chip k="mu" title="Bestaat nog niet in de productlijst; bij binnenkomst kun je de prijzen invullen (of later door sales/administratie)">nieuw product</Chip>}
                 {o.partOf && o.status !== 'binnen' && <Chip k="o" title="Deellevering: dit deel moet nog komen">nog te leveren</Chip>}
               </div>
               <div className="bp-r2">
