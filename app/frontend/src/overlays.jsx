@@ -87,7 +87,7 @@ export function ask(text, okText = 'Doorgaan', danger = false, title = 'Bevestig
       <div className="pre">{text}</div>
       <div className="foot">
         <button className="btn" onClick={() => close(false)}>Annuleren</button>
-        <button className={'btn ' + (danger ? 'd' : 'p')} onClick={() => close(true)} autoFocus>{okText}</button>
+        <button className={'btn ' + (danger ? 'd' : 'p')} data-bevestig="1" onClick={() => close(true)} autoFocus>{okText}</button>
       </div>
     </>
   )).then(Boolean);
@@ -164,7 +164,7 @@ export function Overlays() {
         && (b.textContent.trim() === 'Sluiten' || /^Sluiten( \(Esc\))?$/.test(b.getAttribute('title') || '') && !b.textContent.trim()));
       const boven = knoppen.some((b) => !b.closest('.foot'));
       setEigenX(boven);
-      knoppen.forEach((b) => { const dubbel = !boven && b.closest('.foot') && b.textContent.trim() === 'Sluiten'; b.style.display = dubbel ? 'none' : ''; });
+      knoppen.forEach((b) => { const dubbel = !boven && b.closest('.foot') && b.textContent.trim() === 'Sluiten' && !b.dataset.bevestig && !b.classList.contains('p') && !b.classList.contains('d');   // v2.123.4: een bevestigknop 'Sluiten' nooit verbergen b.style.display = dubbel ? 'none' : ''; });
     };
     kijk();
     const mo = new MutationObserver(kijk);

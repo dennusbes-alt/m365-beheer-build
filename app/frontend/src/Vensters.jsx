@@ -190,7 +190,7 @@ export function TicketVensterHost() {
   const sluit = async (key) => {
     const v = lijstRef.current.find((x) => x.key === key);
     const k = klokVan(v);
-    if (v && v.soort === 'console' && !await ask(`Console op ${v.cname} sluiten? De sessie op de computer stopt meteen, ook een opdracht die nog loopt.`, 'Sluiten')) return;
+    if (v && v.soort === 'console' && !await ask(`Console op ${v.cname} sluiten? De sessie op de computer stopt meteen, ook een opdracht die nog loopt.`, 'Console sluiten', true)) return;
     if (k) {
       const keus = await klokBijSluiten(k[0], k[1], v.label);
       if (keus === null) { focus(key); return; }   // terug naar het ticket
