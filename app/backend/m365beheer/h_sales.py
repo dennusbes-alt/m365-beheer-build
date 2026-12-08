@@ -110,11 +110,14 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
         alle = [o for o in (f_o.result() if f_o else []) + (f_w.result() if f_w else []) if o['id'] not in weg]
         f_p = ex.submit(at.query, 'Projects', [{'op': 'in', 'field': 'opportunityID', 'value': [o['id'] for o in alle]}],
                         ['id', 'projectName', 'opportunityID', 'projectNumber'], 1000) if alle else None
-        f_b = ex.submit(_in, at, 'Companies', {o.get('companyID') for o in alle}, ['id', 'companyName'])
+        f_b = ex.submit(_in, at, 'Companies', {o.get('companyID') for o in alle}, ['id', 'companyName', 'companyType'])
         f_m = ex.submit(_in, at, 'Resources', {o.get('ownerResourceID') for o in alle}, ['id', 'firstName', 'lastName'])
         f_c = ex.submit(_in, at, 'Contacts', {o.get('contactID') for o in alle}, ['id', 'firstName', 'lastName'])
         per_kans = {p['opportunityID']: p for p in (f_p.result() if f_p else [])}
-        bedr = {x['id']: x.get('companyName') or '' for x in f_b.result()}
+        bedr_r = f_b.result()
+        bedr = {x['id']: x.get('companyName') or '' for x in bedr_r}
+        pros = prospect_typen(at)
+        prospect = {x['id'] for x in bedr_r if getal(x.get('companyType')) in pros}
         mensen = {x['id']: naam(x) for x in f_m.result()}
         contacten = {x['id']: naam(x) for x in f_c.result()}
     lab = lambda veld: {str(p['value']): p['label'] for p in _pl(at, veld)}  # noqa: E731
@@ -127,7 +130,7 @@ def sa_overzicht(c: Ctx, b: dict) -> dict:
                     'amount': float(o.get('amount') or 0), 'cost': float(o.get('cost') or 0), 'monthly': float(o.get('monthlyRevenue') or 0),
                     'probability': int(o.get('probability') or 0), 'close': str(o.get('projectedCloseDate') or '')[:10], 'closed': str(o.get('closedDate') or '')[:10],
                     'stage': o.get('stage'), 'stageLabel': stg.get(str(o.get('stage')), ''), 'status': sts.get(str(o.get('status')), ''),
-                    'final': getal(o.get('status')) in st['wonAll'], 'description': o.get('description') or '', 'created': str(o.get('createDate') or '')[:10],
+                    'final': getal(o.get('status')) in st['wonAll'], 'prospect': o.get('companyID') in prospect, 'description': o.get('description') or '', 'created': str(o.get('createDate') or '')[:10],
                     'project': {'id': p['id'], 'name': p.get('projectName') or '', 'number': p.get('projectNumber') or ''} if p else None})
     uit.sort(key=lambda o: (o['final'], o['close'] or '9999'))
     open_l = [o for o in uit if not o['final']]
@@ -471,10 +474,12 @@ def sa_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
     bestaand = at.query('Companies', [{'op': 'eq', 'field': 'companyName', 'value': naam}], ['id', 'companyName'], 5)
     if bestaand:
         raise ApiFout(f"Er bestaat al een bedrijf '{bestaand[0].get('companyName')}' in Autotask. Zoek het op bij Klant.")
-    soorten = at.picklists('Companies').get('companyType', [])
-    klant = next((p['value'] for p in soorten if re.fullmatch(r'\s*(customer|klant)\s*', str(p.get('label') or ''), re.I)), None)
+    klant = klant_type(at)
     if klant is None:
         raise ApiFout("Autotask kent geen bedrijfstype 'Customer'.")
+    pros = sorted(prospect_typen(at))
+    if b.get('prospect') and pros:   # v2.123: nieuwe klant in een verkooptraject = prospect tot de klant akkoord geeft
+        klant = pros[0]
     body = {'companyName': naam[:100], 'companyType': klant, 'ownerResourceID': ik['id'], 'phone': str(b['phone']).strip()[:25],
             'address1': str(b.get('address') or '').strip()[:150] or None, 'postalCode': str(b.get('postalCode') or '').strip()[:30] or None,
             'city': str(b.get('city') or '').strip()[:50] or None, 'webAddress': str(b.get('web') or '').strip()[:255] or None}
@@ -496,8 +501,47 @@ def sa_bedrijf_nieuw(c: Ctx, b: dict) -> dict:
             raise
         rc = at.req('POST', 'Contacts', contact)
     A.lijst_wissen(cid)
-    c.L(f'Nieuwe klant {naam} aangemaakt in Autotask met primaire contactpersoon {vn} {an}.')
-    return {'company': {'id': cid, 'name': naam}, 'contact': {'id': (rc or {}).get('itemId'), 'name': f'{vn} {an}'}}
+    c.L(f"Nieuwe {'prospect' if b.get('prospect') and pros else 'klant'} {naam} aangemaakt in Autotask met primaire contactpersoon {vn} {an}.")
+    return {'prospect': bool(b.get('prospect') and pros), 'company': {'id': cid, 'name': naam}, 'contact': {'id': (rc or {}).get('itemId'), 'name': f'{vn} {an}'}}
+
+
+def klant_type(at):
+    soorten = at.picklists('Companies').get('companyType', [])
+    return next((p['value'] for p in soorten if re.fullmatch(r'\s*(customer|klant)\s*', str(p.get('label') or ''), re.I)), None)
+
+
+def prospect_typen(at) -> set:
+    """Bedrijfstypen die nog geen klant zijn (Prospect, Lead)."""
+    soorten = at.picklists('Companies').get('companyType', [])
+    return {getal(p['value']) for p in soorten if re.fullmatch(r'\s*(prospect|lead)\s*', str(p.get('label') or ''), re.I)}
+
+
+@api('sa.klant.activeren')
+def sa_klant_activeren(c: Ctx, b: dict) -> dict:
+    """{companyId}: v2.123 de prospect gaf akkoord en wordt klant (bedrijfstype Customer). Datto RMM-site en Pax8-bedrijf doet de interface daarna."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    _eis_invoeren(c)
+    if not A._heeft_bedrijf(b):
+        raise ApiFout('Geen bedrijf gekozen.')
+    at = A._at()
+    klant = klant_type(at)
+    if klant is None:
+        raise ApiFout("Autotask kent geen bedrijfstype 'Customer'.")
+    cid = int(b['companyId'])
+    at.req('PATCH', 'Companies', {'id': cid, 'companyType': klant})
+    try:   # onthouden dat dit traject een nieuwe klant was (stappen NDA/VWO/SLA blijven dan verplicht)
+        from .h_contractdocs import _bewaar, _json, bij_kans
+        rec, _ = bij_kans(_json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
+        data = dict(rec.get('data') or {})
+        data['nieuweKlant'] = {'at': datetime.now().strftime('%d-%m-%Y'), 'by': str((c.staat.auth.account or {}).get('name') or '')}
+        _bewaar(cid, data=data, kans=b.get('opportunityId'))
+    except Exception as e:  # noqa: BLE001 - alleen een markering voor het stappenplan
+        log.info('Nieuwe klant markeren in contractdocs: %s', e)
+    _CACHE.clear()
+    A.lijst_wissen(int(b['companyId']))
+    c.L(f"Prospect {b.get('company') or b['companyId']} is nu klant (Customer) in Autotask.")
+    return {}
 
 
 def vergeet() -> None:

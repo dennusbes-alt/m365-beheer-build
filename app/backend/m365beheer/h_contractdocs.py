@@ -1189,6 +1189,67 @@ def _versie(cid: int, vid: str) -> dict:
     return h
 
 
+@api('sa.offerte.definitief.terug')
+def sa_offerte_definitief_terug(c: Ctx, b: dict) -> dict:
+    """v2.123: 'Definitief' terugdraaien als het verkeerd ging (bijv. contract in plaats van een eenmalige klus). De offerte is daarna weer
+    niet definitief en kan opnieuw definitief gemaakt worden. Met inactive: de contracten die de app toen maakte op Inactief (Autotask kan
+    contracten niet verwijderen) en niet meer standaardcontract. Tickets en de bestellijst blijven staan (zelf nakijken).
+    b: {companyId, opportunityId?, inactive}"""
+    from . import h_autotask as A
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie draaien een definitieve offerte terug.')
+    cid = int(b['companyId'])
+    rec, _ = bij_kans(_json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
+    data = dict(rec.get('data') or {})
+    o = dict(data.get('offerte') or {})
+    k = o.get('contract')
+    if not k:
+        raise ApiFout('Deze offerte is niet definitief.')
+    fouten, uit = [], []
+    if b.get('inactive'):
+        at = A._at()
+        inactief = next((p['value'] for p in at.picklists('Contracts').get('status', []) if re.fullmatch(r'\s*(inactive|inactief)\s*', str(p.get('label') or ''), re.I)), 0)
+        for x in k.get('contracts') or []:
+            try:
+                at.req('PATCH', 'Contracts', {'id': int(x['id']), 'status': inactief, 'isDefaultContract': False})
+                uit.append(x.get('name') or str(x['id']))
+            except (ApiFout, KeyError, ValueError) as e:
+                fouten.append(f"{x.get('name') or x.get('id')}: {str(e)[:150]}")
+    o['eerderDefinitief'] = ([{**k, 'undoneAt': datetime.now().strftime('%d-%m-%Y %H:%M'), 'undoneBy': str((c.staat.auth.account or {}).get('name') or '')}]
+                             + list(o.get('eerderDefinitief') or []))[:10]
+    o.pop('contract', None)
+    data['offerte'] = o
+    _bewaar(cid, data=data, kans=b.get('opportunityId'))
+    tickets = [t for t in (k.get('workTicket'), k.get('deliveryTicket')) if t]
+    c.L(f"Definitieve offerte {o.get('nummer') or ''} teruggedraaid" + (f"; op inactief: {', '.join(uit)}" if uit else '') + '.')
+    return {'inactive': uit, 'errors': fouten, 'tickets': tickets, 'ordered': bool(k.get('ordered') or tickets)}
+
+
+@api('sa.docs.versie.terug')
+def sa_docs_versie_terug(c: Ctx, b: dict) -> dict:
+    """v2.122.12: de offerte terugzetten naar een eerder gemaakte versie (momentopname bij 'Offerte maken' / e-mail). Alleen de offerte
+    (regels, soort, looptijd, titel, ...) en de ingangsdatum; klantgegevens en de andere documenten blijven zoals ze nu zijn.
+    b: {companyId, opportunityId?, id}"""
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie wijzigen een offerte.')
+    cid = int(b['companyId'])
+    h = _versie(cid, str(b.get('id') or ''))
+    oud = (h.get('data') or {}).get('offerte')
+    if not oud:
+        raise ApiFout('Van deze versie zijn de offertegegevens niet bewaard.')
+    rec, _ = bij_kans(_json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
+    data = dict(rec.get('data') or {})
+    nu = dict(data.get('offerte') or {})
+    data['offerte'] = {**json.loads(json.dumps(oud)), **{k: nu[k] for k in ('contract', 'werkContract', 'werkTicket', 'leverTicket') if k in nu}}
+    if (h.get('data') or {}).get('ingangsdatum'):
+        data['ingangsdatum'] = h['data']['ingangsdatum']
+    _bewaar(cid, data=data, kans=b.get('opportunityId'))
+    c.L(f"Offerte teruggezet naar de versie van {str(h.get('at') or '')[:16].replace('T', ' ')}.")
+    return {'data': data}
+
+
 @api('sa.docs.versie.open')
 def sa_docs_versie_open(c: Ctx, b: dict) -> dict:
     """Een versie openen: staan de bestanden nog op deze computer, dan de map; anders opnieuw maken uit de momentopname."""

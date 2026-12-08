@@ -792,9 +792,11 @@ def is_klus(o: dict) -> bool:
     Keuze in de offerte (`soort` 'klus' / 'contract'); zonder keuze: klus als alle regels hardware, arbeid of eenmalig zijn.
     Een klus heeft geen looptijd, verlenging of ingangsdatum: alles is eenmalig."""
     soort = str((o or {}).get('soort') or '')
-    if soort in ('klus', 'contract'):
-        return soort == 'klus'
     regels = [r for r in (o or {}).get('regels') or [] if str(r.get('naam') or '').strip()]
+    if soort == 'klus':
+        return True
+    if soort == 'contract':   # v2.123: een 'contract' zonder één doorlopende regel is een eenmalige klus (nooit looptijd of verlenging)
+        return bool(regels) and all(r.get('periode') == 'eenmalig' for r in regels)
     return bool(regels) and all(str(r.get('code') or '')[:1].upper() in KLUS_CODES or r.get('periode') == 'eenmalig' for r in regels)
 
 
@@ -845,7 +847,7 @@ def offerte(k: dict, j: dict) -> dict:
     else:
         if o.get('looptijdMaanden'):
             gegevens.append(['Looptijd', f"{int(o['looptijdMaanden'])} maanden, daarna steeds stilzwijgend met dezelfde periode verlengd"
-                             if o.get('verlengen', True) else f"{int(o['looptijdMaanden'])} maanden"])
+                             if o.get('verlengen') is True else f"{int(o['looptijdMaanden'])} maanden"])
         if k.get('ingangsdatum'):
             gegevens.append(['Gewenste ingangsdatum', datum_nl(k.get('ingangsdatum'), True)])
     rijen = []
@@ -1039,13 +1041,13 @@ def _offerte_model(k: dict, j: dict, o: dict, regels: list, tot: dict, titel: st
     meta = [('Offertenummer', nummer), ('Datum', datum_nl(k.get('documentdatum'), True)),
             ('Geldig tot', datum_nl(_plus_dagen(k.get('documentdatum'), int(o['geldigDagen'])), True) if o.get('geldigDagen') else ''),
             ('Ingangsdatum', datum_nl(k.get('ingangsdatum'), True) if k.get('ingangsdatum') and not klus else ''),
-            ('Looptijd', 'eenmalige opdracht' if klus else (f"{int(o['looptijdMaanden'])} mnd" + (', verlengt' if o.get('verlengen', True) else ''))
+            ('Soort' if klus else 'Looptijd', 'Eenmalige opdracht' if klus else (f"{int(o['looptijdMaanden'])} mnd" + (', verlengt' if o.get('verlengen') is True else ''))
              if o.get('looptijdMaanden') else '')]
     voorwaarden = (f"Op deze offerte en de overeenkomst die daaruit volgt zijn de {j.get('avTitel') or 'algemene voorwaarden'} van "
                    f"{j.get('naam') or 'Justdata'} van toepassing{(', versie van ' + datum_nl(j.get('avDatum'), True)) if j.get('avDatum') else ''}. "
                    + (KLUS_VOORWAARDEN if klus else
                       (f"De looptijd is {int(o['looptijdMaanden'])} maanden" + (', daarna wordt de overeenkomst steeds stilzwijgend met dezelfde periode verlengd'
-                                                                              if o.get('verlengen', True) else '') + '. ' if o.get('looptijdMaanden') else '')
+                                                                              if o.get('verlengen') is True else '') + '. ' if o.get('looptijdMaanden') else '')
                       + 'Na akkoord ontvangt u de geheimhoudingsovereenkomst, de verwerkersovereenkomst en de Service Level Agreement, '
                         'die samen met deze offerte de overeenkomst vormen.'))
     teken = []

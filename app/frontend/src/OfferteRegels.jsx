@@ -45,8 +45,9 @@ const leeg = (w) => w === undefined || w === null || String(w).trim() === '';
 // zonder keuze: klus als alle regels hardware (P), arbeid (L) of eenmalig zijn. Een klus heeft geen looptijd of verlenging: alles eenmalig.
 // Zelfde regel als h_contractdocs_tekst.is_klus.
 export function isKlus(o) {
-  if (o?.soort === 'klus' || o?.soort === 'contract') return o.soort === 'klus';
   const r = (o?.regels || []).filter((x) => String(x.naam || '').trim());
+  if (o?.soort === 'klus') return true;
+  if (o?.soort === 'contract') return r.length > 0 && r.every((x) => x.periode === 'eenmalig');   // v2.123: zonder doorlopende regel nooit een contract
   return r.length > 0 && r.every((x) => ['P', 'L', 'S', 'X'].includes(String(x.code || '').slice(0, 1).toUpperCase()) || x.periode === 'eenmalig');
 }
 
@@ -64,7 +65,7 @@ const SOORTEN = [
 export function OfferteRegels({ v, setV }) {
   const o = v.offerte || {};
   const regels = o.regels || [];
-  const klus = isKlus(o);
+  const klus = o?.soort === 'klus' || (!o?.soort && isKlus(o));
   const stdPeriode = klus ? 'eenmalig' : 'maand';
   const [open, setOpen] = useState('');
   // bevestigen binnen de offerte: een gewoon venster (ask) zou het offertevenster sluiten (de app toont één venster tegelijk)
