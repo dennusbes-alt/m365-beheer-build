@@ -178,6 +178,12 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     except ApiFout as e:
         fout = f'Voorraad uit Autotask niet gelezen: {str(e)[:200]}'
     prods = [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
+    try:   # v2.123.7: bestellingen uit een offerte met het verkeerde product herstellen (eenmalig per 10 min)
+        from .h_bestelproces import herstel_offerte_bestellingen
+        if herstel_offerte_bestellingen({p['id']: p for p in prods}):
+            st = _stand(True)
+    except Exception as e:  # noqa: BLE001
+        log.info('Bestellijst herstellen: %s', str(e)[:160])
     orders = sorted((_vorm_order(o) for o in st['orders']), key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2), o.get('at') or ''))
     open_ = [o for o in orders if o['status'] == 'open']
     from .rechten import is_directie

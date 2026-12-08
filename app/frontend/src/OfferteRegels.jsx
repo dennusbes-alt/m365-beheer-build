@@ -76,7 +76,16 @@ export function OfferteRegels({ v, setV }) {
   const antwoord = (ja) => { vraag?.res(ja); setVraag(null); };
   const zetO = (w) => setV({ ...v, offerte: { ...o, ...w } });
   const zetRegels = (n) => zetO({ regels: n });
-  const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => (j === i ? { ...r, [k]: w } : r)));
+  // v2.123.7: naam van een regel met product gewijzigd en het product staat er niet meer in = de koppeling vervalt
+  // (anders kwam er bij definitief maken het oude product op de bestellijst, bijv. drie keer hetzelfde)
+  const woorden = (t) => String(t || '').toLowerCase().match(/[a-z0-9]+/g)?.filter((x) => x.length > 1) || [];
+  const past = (naam, pnaam) => { const pw = woorden(pnaam); if (!pw.length) return true; const rw = new Set(woorden(naam)); const s = pw.filter((x) => rw.has(x)).length; return s >= Math.max(1, Math.ceil(pw.length * 0.75)) || (s >= 2 && s >= Math.ceil(rw.size * 0.75)); };
+  const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => {
+    if (j !== i) return r;
+    const n = { ...r, [k]: w };
+    if (k === 'naam' && r.productId && !past(w, r.productNaam || r.naam)) { delete n.productId; delete n.productNaam; if (r.productOms && r.omschrijving === r.productOms) n.omschrijving = ''; delete n.productOms; }
+    return n;
+  }));
   const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...(klus ? { periode: 'eenmalig' } : {}), code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
   // meerdere regels tegelijk (import): elke regel een eigen volgnummer
   const erbijMeer = (lijst, pre) => {
@@ -273,7 +282,7 @@ function ProductPaneel({ erbij, erbijMeer }) {
   }
   const naam = (p) => [p.brand, p.name].filter(Boolean).join(' ');
   const gevonden = q.trim() ? prods.filter((p) => `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 20) : prods.slice(0, 8);
-  const metProduct = (p) => erbij({ naam: naam(p), omschrijving: [p.model, p.sku].filter(Boolean).join(' · '), aantal: Number(n) || 1, prijs: p.price || 0, periode: 'eenmalig', productId: p.id }, 'P');
+  const metProduct = (p) => { const oms = [p.model, p.sku].filter(Boolean).join(' · '); erbij({ naam: naam(p), omschrijving: oms, aantal: Number(n) || 1, prijs: p.price || 0, periode: 'eenmalig', productId: p.id, productNaam: naam(p), productOms: oms }, 'P'); };
   const maak = async (inAutotask) => {
     const b = { ...nieuw, cost: Number(nieuw.cost || 0), price: Number(nieuw.price || 0) };
     let id = null;

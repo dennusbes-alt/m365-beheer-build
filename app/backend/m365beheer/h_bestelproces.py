@@ -204,6 +204,67 @@ def vr_koppel(c: Ctx, b: dict) -> dict:
     return {'order': uit, 'warning': let_op}
 
 
+def _woorden(t) -> set:
+    import re
+    return {w for w in re.findall(r'[a-z0-9]+', str(t or '').lower()) if len(w) > 1}
+
+
+def past_bij(naam, p: dict | None) -> bool:
+    """v2.123.7: hoort het gekoppelde product echt bij deze offerteregel? De productnaam (zonder merk) moet grotendeels in de regel staan.
+    Een regel die gekopieerd of hernoemd is (bijv. drie regels met hetzelfde product maar een andere naam en prijs) houdt anders het
+    verkeerde product, en dan staat op de bestellijst drie keer hetzelfde."""
+    if not p:
+        return False
+    pw = _woorden(p.get('name')) - _woorden(p.get('brand'))
+    if not pw:
+        return True
+    rw = _woorden(naam) - _woorden(p.get('brand'))
+    samen = len(pw & rw)
+    # driekwart van de productwoorden in de regel, of een ingekorte naam: driekwart van de regelwoorden in het product (min. 2)
+    return samen >= max(1, -(-len(pw) * 3 // 4)) or (samen >= 2 and samen >= -(-len(rw) * 3 // 4))
+
+
+_HERSTEL: dict = {'t': 0.0}
+
+
+def herstel_offerte_bestellingen(prods: dict) -> int:
+    """Open bestellingen uit een offerte waarvan het gekoppelde product niet bij de offerteregel past: naam uit de regel, geen product.
+    Hooguit eens per 10 minuten (op de achtergrond vanuit vr.overzicht)."""
+    import time
+    if time.time() - _HERSTEL['t'] < 600:
+        return 0
+    _HERSTEL['t'] = time.time()
+    from .h_voorraad import _lock, _stand, _bewaar
+    from .h_contractdocs import _json, offertes_per_kans
+    regels_van: dict = {}
+
+    def regel(cid, nummer, lijn):
+        if cid not in regels_van:
+            rec = _json(f'contractdocs:{cid}')
+            offs = list(offertes_per_kans(rec).values()) + [(rec.get('data') or {}).get('offerte') or {}]
+            regels_van[cid] = {(str(o.get('nummer') or ''), str(r.get('code') or '')): r for o in offs for r in (o.get('regels') or [])}
+        return regels_van[cid].get((str(nummer), str(lijn)))
+
+    n = 0
+    with _lock:
+        st = _stand(True)
+        for o in st['orders']:
+            if o.get('source') != 'offerte' or o.get('status') != 'open' or not o.get('productId') or o.get('companyId') is None:
+                continue
+            try:
+                r = regel(o['companyId'], o.get('quoteNumber'), o.get('quoteLine'))
+            except Exception:  # noqa: BLE001 - herstel is een extra; nooit de lijst laten mislukken
+                r = None
+            if r and str(r.get('naam') or '').strip() and not past_bij(r['naam'], prods.get(o['productId'])):
+                o.update(name=str(r['naam']).strip()[:200], brand='', productId=None)
+                n += 1
+        if n:
+            _bewaar(st)
+    if n:
+        log.info('Bestellijst: %d bestelling(en) uit een offerte hersteld (product hoorde niet bij de offerteregel)', n)
+    return n
+
+
 def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[dict], ticket: dict | None = None) -> dict:
     """Hardware-regels (code P) van een definitieve offerte op de bestellijst: met klant, offertenummer en kans, zodat pakbon, verzendmail
     en binnenkomst bij die offerte horen. Regels die al op de lijst staan (zelfde offerte + regel) worden niet dubbel gezet.
@@ -232,6 +293,8 @@ def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[di
                 al += 1
                 continue
             p = prods.get(int(r['productId'])) if r.get('productId') else None
+            if p and not past_bij(r.get('naam'), p):
+                p = None   # v2.123.7: gekoppeld product hoort niet bij deze regel: de naam van de regel telt
             o = {'id': uuid.uuid4().hex[:10], 'at': datetime.now().isoformat(timespec='minutes'), 'by': _wie()['name'],
                  'brand': (p or {}).get('brand') or '', 'name': (p or {}).get('name') or str(r['naam']).strip()[:200], 'qty': aantal,
                  'note': f"Offerte {nummer}".strip() + (f": {r['omschrijving']}" if r.get('omschrijving') else ''), 'productId': (p or {}).get('id'),
