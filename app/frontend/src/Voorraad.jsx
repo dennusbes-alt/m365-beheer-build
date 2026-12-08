@@ -80,10 +80,10 @@ export default function Voorraad() {
     const r = await openModal((close) => <OpschoonVenster close={close} />, { wide: true });
     if (r) laad(true);
   };
-  const ontvangen = async (o) => {
-    const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} />, { wide: true });
+  const ontvangen = async (o, uitVoorraad = false) => {
+    const r = await openModal((close) => <BinnenVenster o={o} producten={d.products} close={close} uitVoorraad={uitVoorraad} />, { wide: true });
     if (!r) return;
-    const x = await act('vr.binnen', { id: o.id, ...r }, { msg: 'Op voorraad zetten...' });
+    const x = await act('vr.binnen', { id: o.id, ...r, ...(uitVoorraad ? { fromStock: true } : {}) }, { msg: uitVoorraad ? 'Uit de voorraad leveren...' : 'Op voorraad zetten...' });
     if (x) { toast((x.ticket ? `Binnen en op ticket ${o.ticketNumber} gezet.` : x.project ? `Binnen en op project ${o.projectName || ''} gezet${o.taskTitle ? ` (taak ${o.taskTitle})` : ''}.` : 'Binnen en op voorraad gezet.') + (x.resumed ? ` Ticket hervat (${x.resumed}).` : ''), 'g'); laad(true); }
   };
   const bulkNieuw = async () => {
@@ -243,7 +243,7 @@ export function BestelVenster({ p, ticket, close, standaard }) {
     </>);
 }
 
-function BinnenVenster({ o, producten, close }) {
+function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
   const bestaand = o.productId ? producten.find((p) => p.id === o.productId) : null;
   const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : '');
   const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: '', price: '' });
@@ -252,9 +252,11 @@ function BinnenVenster({ o, producten, close }) {
   const nieuw = !koppel;
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />Binnengekomen</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><PackageCheck size={18} />{uitVoorraad ? 'Uit de voorraad leveren' : 'Binnengekomen'}</h3>
+      {uitVoorraad && <Msg kind="info">Het product ligt er al: er wordt niets besteld. {bestaand ? <>Op voorraad volgens de app: <b>{bestaand.stock ?? 0}</b>. </> : null}
+        Staat er te weinig in de voorraad (bijv. nog niet ingevoerd), dan vult de app alleen het tekort aan, zodat de voorraad daarna klopt.</Msg>}
       <div className="hint" style={{ marginTop: 0 }}>{o.qty}x {naam(o)}{o.ticketNumber ? <> · gaat direct op ticket <b>{o.ticketNumber}</b>{o.company ? ` (${o.company})` : ''}</> : o.projectId ? <> · gaat direct op project <b>{o.projectName}</b>{o.taskTitle ? ` (taak ${o.taskTitle})` : ''}</> : ' · gaat op voorraad'}{o.price != null && (o.ticketNumber || o.projectId) ? <> · tegen de offerteprijs <b>{`€ ${Number(o.price).toFixed(2).replace('.', ',')}`}</b> per stuk{o.quoteNumber ? ` (offerte ${o.quoteNumber})` : ''}</> : null}</div>
-      <label className="f">Aantal binnen</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} />
+      <label className="f">{uitVoorraad ? "Aantal" : "Aantal binnen"}</label><input type="number" min={1} value={v.qty} onChange={z('qty')} style={{ width: 90 }} />
       {!bestaand && <>
         <label className="f">Product</label>
         <select value={koppel} onChange={(e) => setKoppel(e.target.value)} style={{ width: 'auto', minWidth: 320 }}>
@@ -278,7 +280,7 @@ function BinnenVenster({ o, producten, close }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={nieuw && !bestaand && (!v.name.trim() || v.price === '')}
           onClick={() => close({ resume: !!o.ticketNumber && hervat, qty: Math.max(1, parseInt(v.qty, 10) || 1), ...(bestaand ? {} : koppel ? { productId: +koppel } : { brand: v.brand.trim(), name: v.name.trim(), sku: v.sku.trim(), cost: Number(v.cost || 0), price: Number(v.price || 0) }) })}>
-          <CheckCircle2 size={14} /> Binnen melden</button></div>
+          <CheckCircle2 size={14} /> {uitVoorraad ? 'Uit voorraad leveren' : 'Binnen melden'}</button></div>
     </>);
 }
 

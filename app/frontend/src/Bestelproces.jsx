@@ -118,6 +118,8 @@ export function Bestelproces({ d, laad, acties }) {
               {lv && <Btn s v={f === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={async () => { if (await meldLevering(lv.mee, `${DOCSOORT[docs[lv.id].kind]} ${docs[lv.id].number || ''}`.trim())) laad(true); }}
                 title={`Zelfde levering: ${lv.mee.map((x) => `${x.qty}x ${naam(x)}`).join(', ')}. Alles in één keer binnen melden.`}>Hele levering ({lv.mee.length})</Btn>}
               <Btn s v={f === 'bezorgd' && !lv ? 'p' : undefined} icon={PackageCheck} onClick={() => acties.ontvangen(o)} title={f === 'bezorgd' ? 'Bezorgd volgens de vervoerder: controleer en meld binnen' : 'Binnengekomen: op voorraad en op het ticket/project'}>{lv ? 'Alleen deze' : 'Binnen'}</Btn>
+              {o.status === 'open' && (o.ticketId || o.projectId) && <Btn s icon={Package} onClick={() => acties.ontvangen(o, true)}
+                title="Ligt al op voorraad: niets bestellen, direct op het ticket/project (de voorraad wordt bijgewerkt)">Uit voorraad</Btn>}
               <Btn s icon={Trash2} onClick={() => acties.weg(o)} title="Van de bestellijst halen" />
             </div>}
           </div>);

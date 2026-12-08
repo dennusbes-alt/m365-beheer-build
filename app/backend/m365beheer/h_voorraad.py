@@ -720,7 +720,19 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
     kost = float(b['cost']) if b.get('cost') not in (None, '') else o.get('cost')
     # ontvangen in Autotask: op de inkooporder (Autotask boekt zelf bij), anders gewoon bijboeken op de voorraadlocatie
     ontv_fout = ''
-    if o.get('poItemId'):
+    uit_voorraad = bool(b.get('fromStock'))
+    if uit_voorraad:
+        # v2.123.8: lag al op voorraad (niets besteld): niet bijboeken; staat er in Autotask te weinig (voorraad nog niet ingevoerd),
+        # dan alleen het tekort bijboeken, zodat de voorraad na levering op het ticket klopt en nooit negatief wordt
+        try:
+            heb = int(INV.stand(at, True).get(str(int(pid)), 0) or 0)
+        except ApiFout:
+            heb = 0
+        tekort = max(0, aantal - heb)
+        if tekort:
+            INV.bijboeken(at, int(pid), tekort, kost, 'Lag al op voorraad (nog niet ingevoerd)')
+            c.L(f"Voorraad aangevuld met {tekort} (lag er al, stond nog niet in de voorraad).")
+    elif o.get('poItemId'):
         ontv_fout = INV.ontvangen(at, int(o['poItemId']), aantal, int(pid), kost, f"Inkooporder {o.get('poNumber') or ''}".strip())
     else:
         INV.bijboeken(at, int(pid), aantal, kost, 'Binnen (Justdata beheer)')
@@ -747,6 +759,8 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
                     st['orders'].append(rest)
                     rest_id = rest['id']
                 x.update(status='binnen', receivedAt=datetime.now().isoformat(timespec='minutes'), receivedBy=_wie()['name'], productId=int(pid), qty=aantal)
+                if uit_voorraad:
+                    x['fromStock'] = True
         _bewaar(st)
     if rest_id:
         c.L(f"Deels binnen: {aantal} op voorraad, de rest blijft op de bestellijst staan.")
@@ -783,7 +797,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
             c.L(f"Toegewezen aan {_contactnaam(at, o['contactId'])} (Configuration Item).")
         except ApiFout as e:
             c.L(f"Let op: {e}")
-    c.L(f"Binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else
+    c.L(f"{'Uit voorraad' if uit_voorraad else 'Binnen'}: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}" + (f", op ticket {o.get('ticketNumber')} gezet" if op_ticket else f", stond al op ticket {o.get('ticketNumber')}" if al_op_ticket else
                                                                            (f", op project {o.get('projectName') or o['projectId']} gezet" + (f" (taak {o['taskTitle']})" if o.get('taskTitle') else '')) if op_project else ', op voorraad') + '.')
     hervat = ''
     if o.get('ticketId') and b.get('resume'):   # ticket wachtte op dit product: weer oppakken

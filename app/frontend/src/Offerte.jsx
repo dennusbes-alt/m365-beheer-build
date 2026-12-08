@@ -180,6 +180,36 @@ function DefinitiefOfferte({ o, s, close }) {
 }
 
 // v2.122.11: eenmalige opdracht: geen contract met looptijd of verlenging. Werk = vaste prijs + werkticket; hardware = bestellijst + leverticket.
+// v2.123.8: hardware van de offerte die al op voorraad ligt, gaat direct op het leverticket (niets bestellen)
+function useHardwareVoorraad(hw) {
+  const [stock, setStock] = useState(null);   // {productId: aantal}
+  const [uitV, setUitV] = useState([]);   // codes van regels die uit de voorraad komen
+  useEffect(() => {
+    if (!hw.some((r) => r.productId)) { setStock({}); return; }
+    api('vr.overzicht', {}, { quiet: true }).then((d) => {
+      const m = {}; (d.products || []).forEach((p) => { m[p.id] = Number(p.stock) || 0; });
+      setStock(m);
+      setUitV(hw.filter((r) => r.productId && (m[r.productId] || 0) >= (Number(r.aantal) || 1)).map((r) => String(r.code)));
+    }).catch(() => setStock({}));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const blok = hw.length > 0 && (
+    <div style={{ margin: '8px 0' }}>
+      <b style={{ fontSize: 13 }}>Hardware: uit voorraad of bestellen?</b>
+      {stock === null ? <Loading text="Voorraad bekijken..." /> : hw.map((r) => {
+        const n = r.productId ? stock[r.productId] || 0 : null;
+        const genoeg = n !== null && n >= (Number(r.aantal) || 1);
+        const aan = uitV.includes(String(r.code));
+        return (
+          <label key={r.code} className="chk" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, opacity: genoeg ? 1 : 0.75 }}>
+            <input type="checkbox" checked={aan} disabled={!genoeg} onChange={(e) => setUitV(e.target.checked ? [...uitV, String(r.code)] : uitV.filter((x) => x !== String(r.code)))} />
+            <span>{r.aantal}x {r.naam} · {n === null ? 'niet gekoppeld aan een voorraadproduct: wordt besteld (ligt het er al? Daarna in Voorraad op "Uit voorraad")'
+              : genoeg ? (aan ? `uit de voorraad (${n} op voorraad), direct op het leverticket` : `bestellen (${n} op voorraad)`) : `bestellen (${n} op voorraad, te weinig)`}</span>
+          </label>);
+      })}
+    </div>);
+  return { blok, uitV, klaar: stock !== null };
+}
+
 function DefinitiefKlus({ o, s, close }) {
   const off = s?.data?.offerte || {};
   const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
@@ -189,8 +219,9 @@ function DefinitiefKlus({ o, s, close }) {
   const [start, setStart] = useState(String(off.uitvoerdatum || new Date().toISOString()).slice(0, 10));
   const [won, setWon] = useState(!!o.id && !o.final);
   const [uit, setUit] = useState(null);
+  const hv = useHardwareVoorraad(hw);
   const maak = async () => {
-    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind: 'klus', start, won }, { msg: 'Opdracht verwerken in Autotask...' });
+    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind: 'klus', start, won, fromStock: hv.uitV }, { msg: 'Opdracht verwerken in Autotask...' });
     if (r) { setUit(r); toast('Opdracht verwerkt in Autotask.', r.errors?.length ? 'o' : 'g'); }
   };
   if (uit) {
@@ -203,6 +234,7 @@ function DefinitiefKlus({ o, s, close }) {
           {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Werkticket in de L1-queue; uren hierop vallen onder de vaste prijs</div></span></div>}
           {c.deliveryTicket && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
         </div>
+        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het leverticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
         {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) staan op de bestellijst in Voorraad, gekoppeld aan deze offerte.</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
         <div className="foot"><button className="btn p" onClick={() => close(uit)}>Klaar</button></div>
@@ -218,10 +250,11 @@ function DefinitiefKlus({ o, s, close }) {
         <div className="li"><Receipt size={15} /><span className="m"><b>Hardware: {eur(hw.reduce((a, r) => a + bedrag(r), 0))}</b>
           <div className="hint" style={{ margin: 0 }}>{hw.length ? `Op de bestellijst met een leverticket; gefactureerd bij levering (${hw.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})` : 'Geen hardware in de offerte'}</div></span></div>
       </div>
+      {hv.blok}
       <div><label className="f">Gewenste uitvoering</label><input type="date" value={start} onChange={(e) => setStart(e.target.value)} style={{ width: 160 }} /></div>
       {o.id && !o.final && <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={won} onChange={(e) => setWon(e.target.checked)} />Kans op gewonnen (definitief) zetten</label>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" onClick={maak}>Opdracht verwerken in Autotask</button></div>
+        <button className="btn p" disabled={!hv.klaar} onClick={maak}>Opdracht verwerken in Autotask</button></div>
     </>);
 }
 
@@ -236,8 +269,9 @@ function DefinitiefContract({ o, s, close }) {
   const [won, setWon] = useState(!!o.id && !o.final);
   const [uit, setUit] = useState(null);
   const t = offerteTotalen(regels);
+  const hv = useHardwareVoorraad(regels.filter((r) => String(r.code || '').toUpperCase().startsWith('P')));
   const maak = async () => {
-    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind, start, months: maanden, default: std, won }, { msg: 'Contract maken in Autotask...' });
+    const r = await act('sa.offerte.definitief', { companyId: o.companyId, opportunityId: o.id || null, kind, start, months: maanden, default: std, won, fromStock: hv.uitV }, { msg: 'Contract maken in Autotask...' });
     if (r) { setUit(r); toast(`Contract gemaakt: ${(r.contract.contracts || []).map((x) => x.name).join(', ')}.`, r.errors?.length ? 'o' : 'g'); }
   };
   if (uit) {
@@ -247,6 +281,7 @@ function DefinitiefContract({ o, s, close }) {
         <div className="list">{(uit.contract.contracts || []).map((x) => <div key={x.id} className="li"><FileText size={15} /><span className="m"><b>{x.name}</b>
           <div className="hint" style={{ margin: 0 }}>{x.kind === 'full' ? 'Full Service (Recurring Service), standaardcontract' : x.kind === 'tm' ? 'Time & Materials (uurtje factuurtje)' : 'Losse diensten (Recurring Service)'}</div></span></div>)}</div>
         <div className="hint">Het nieuwe contract staat op Ready to Invoice: Facturatie &gt; Abonnementswijzigingen om in Exact te verwerken.{uit.won ? ' De kans staat op gewonnen.' : ''}</div>
+        {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het leverticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
         {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) uit de offerte staan op de bestellijst in Voorraad, gekoppeld aan deze offerte en klant. Pakbonnen, verzendmails en binnenkomst komen daar vanzelf bij; koppel ze in Voorraad aan het project of de projecttaak (bijv. de oplevering).</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
         <div className="hint"><b>Volgende stap:</b> contractdocumenten (NDA, verwerkersovereenkomst, SLA) laten tekenen en het project maken.</div>
@@ -271,8 +306,9 @@ function DefinitiefContract({ o, s, close }) {
       <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}><input type="checkbox" checked={std} onChange={(e) => setStd(e.target.checked)} />Standaard servicedeskcontract van de klant (nieuwe tickets, tijd en elke +/- komen hierop)</label>
       {o.id && !o.final && <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}><input type="checkbox" checked={won} onChange={(e) => setWon(e.target.checked)} />Kans op gewonnen (definitief) zetten</label>}
       {kind === 'tm' && heeftPakket && <Msg kind="warn">De pakketregels uit de offerte gaan niet op een Time &amp; Materials-contract.</Msg>}
+      {hv.blok}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" onClick={maak}>Contract maken in Autotask</button></div>
+        <button className="btn p" disabled={!hv.klaar} onClick={maak}>Contract maken in Autotask</button></div>
     </>);
 }
 

@@ -265,7 +265,7 @@ def herstel_offerte_bestellingen(prods: dict) -> int:
     return n
 
 
-def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[dict], ticket: dict | None = None) -> dict:
+def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[dict], ticket: dict | None = None, voorraad=None) -> dict:
     """Hardware-regels (code P) van een definitieve offerte op de bestellijst: met klant, offertenummer en kans, zodat pakbon, verzendmail
     en binnenkomst bij die offerte horen. Regels die al op de lijst staan (zelfde offerte + regel) worden niet dubbel gezet.
     v2.118: met de offerteprijs ('price') en een leverticket als bestemming: zonder ticket kwam de hardware bij binnenkomst alleen op
@@ -277,6 +277,40 @@ def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[di
         prods = {p['id']: p for p in producten(A._at())}
     except ApiFout:
         prods = {}
+    # v2.123.8: regels die volgens de verkoper uit de voorraad komen (voorraad = codes) en een passend product + genoeg voorraad hebben:
+    # direct op het leverticket (tegen de offerteprijs, afgeboekt), niet op de bestellijst
+    geleverd, lever_fout = [], []
+    if voorraad and ticket and ticket.get('id'):
+        from .h_voorraad import ticket_product
+        from . import h_inventaris as INV
+        at = A._at()
+        try:
+            stand = INV.stand(at, True)
+        except ApiFout:
+            stand = {}
+        for i, r in enumerate(regels):
+            code = str(r.get('code') or i)
+            if code not in {str(x) for x in voorraad} or str(r.get('code') or '')[:1].upper() != 'P':
+                continue
+            p = prods.get(int(r['productId'])) if r.get('productId') else None
+            if not p or not past_bij(r.get('naam'), p):
+                continue
+            try:
+                aantal = max(1, int(round(float(r.get('aantal') or 1))))
+                if int(stand.get(str(p['id']), 0) or 0) < aantal:
+                    lever_fout.append(f"{r.get('naam')}: te weinig op voorraad, besteld")
+                    continue
+                ticket_product(at, int(ticket['id']), p, aantal, float(r['prijs']) if float(r.get('prijs') or 0) > 0 else None)
+                stand[str(p['id'])] = int(stand.get(str(p['id']), 0) or 0) - aantal
+                geleverd.append({'code': code, 'name': str(r.get('naam') or '').strip(), 'qty': aantal})
+            except (ApiFout, TypeError, ValueError) as e:
+                lever_fout.append(f"{r.get('naam')}: niet uit de voorraad geleverd ({str(e)[:100]}), besteld")
+        if geleverd:
+            c.L(f"Offerte {nummer}: uit de voorraad op ticket {ticket.get('ticketNumber') or ticket['id']}: "
+                + ', '.join(f"{x['qty']}x {x['name']}" for x in geleverd) + '.')
+        for x in lever_fout:
+            c.L(f'Let op: {x}.')
+    uit_lev = {x['code'] for x in geleverd}
     gezet, al = [], 0
     with _lock:
         st = _stand(True)
@@ -289,6 +323,8 @@ def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[di
             except (TypeError, ValueError):
                 aantal = 1
             sleutel = (nummer, str(r.get('code') or i))
+            if sleutel[1] in uit_lev:
+                continue   # al uit de voorraad op het leverticket gezet
             if sleutel in bestaand:
                 al += 1
                 continue
@@ -313,4 +349,4 @@ def uit_offerte(c: Ctx, cid: int, klant: str, nummer: str, kans, regels: list[di
             _bewaar(st)
     if gezet:
         c.L(f"Offerte {nummer}: {len(gezet)} product(en) op de bestellijst in Voorraad.")
-    return {'ordered': len(gezet), 'already': al}
+    return {'ordered': len(gezet), 'already': al, 'fromStock': geleverd, 'stockErrors': lever_fout}

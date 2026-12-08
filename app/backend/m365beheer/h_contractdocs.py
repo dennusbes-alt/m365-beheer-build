@@ -405,7 +405,7 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
         from .h_bestelproces import uit_offerte
         try:
             besteld = uit_offerte(c, cid, str(data.get('naam') or ''), nummer, b.get('opportunityId'), o.get('regels') or [],
-                                  ticket=_leverticket(at, cid, nummer, o))
+                                  ticket=_leverticket(at, cid, nummer, o), voorraad=b.get('fromStock') or [])
         except Exception as e:  # noqa: BLE001
             fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
@@ -427,7 +427,8 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
             fouten.append(f'kans op gewonnen: {str(e)[:140]}')
             gewonnen = False
     c.L(f"Offerte {nummer} definitief: {', '.join(x['name'] for x in o['contract']['contracts'])}.")
-    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
+    return {'contract': o['contract'], 'errors': fouten + list(besteld.get('stockErrors') or []), 'won': gewonnen, 'ordered': besteld['ordered'],
+            'fromStock': besteld.get('fromStock') or []}
 
 
 def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) -> dict:
@@ -479,7 +480,7 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     if hw:
         from .h_bestelproces import uit_offerte
         try:
-            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=_leverticket(at, cid, nummer, o))
+            besteld = uit_offerte(c, cid, klant, nummer, b.get('opportunityId'), regels, ticket=_leverticket(at, cid, nummer, o), voorraad=b.get('fromStock') or [])
         except Exception as e:  # noqa: BLE001
             fouten.append(f'hardware op de bestellijst zetten: {str(e)[:140]}')
     ik = str((c.staat.auth.account or {}).get('name') or '')
@@ -502,7 +503,8 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
             fouten.append(f'kans op gewonnen: {str(e)[:140]}')
             gewonnen = False
     c.L(f"Offerte {nummer} definitief (eenmalige opdracht): {wat}.")
-    return {'contract': o['contract'], 'errors': fouten, 'won': gewonnen, 'ordered': besteld['ordered']}
+    return {'contract': o['contract'], 'errors': fouten + list(besteld.get('stockErrors') or []), 'won': gewonnen, 'ordered': besteld['ordered'],
+            'fromStock': besteld.get('fromStock') or []}
 
 
 def _leverticket(at, cid: int, nummer: str, o: dict) -> dict | None:
