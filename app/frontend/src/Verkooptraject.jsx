@@ -210,6 +210,7 @@ function NieuwTraject({ close }) {
   const [bedr, setBedr] = useState([]);
   const [contacten, setContacten] = useState([]);
   const [soort, setSoort] = useState('');
+  const [los, setLos] = useState(null);   // lopende offerte van deze klant zonder kans: wordt onderdeel van dit traject
   const morgen30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
   const [v, setV] = useState({ title: '', contactId: '', close: morgen30, probability: 50, description: '' });
   const t = useRef(null);
@@ -222,6 +223,19 @@ function NieuwTraject({ close }) {
   useEffect(() => {
     if (!klant || !heeftKlant(klant.id) || klant.contact) return;
     api('at.contacten', { companyId: klant.id, fresh: true }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => {});
+  }, [klant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Bestaande klant: ligt er al een offerte zonder kans (bijv. gemaakt met de oude losse Offerte-knop)? Die neemt de kans vanzelf over.
+  useEffect(() => {
+    setLos(null);
+    if (!klant || klant.prospect || !heeftKlant(klant.id)) return;
+    api('sa.docs.lees', { companyId: klant.id }, { quiet: true }).then((x) => {
+      const off = x?.data?.offerte || {};
+      if (!(off.regels || []).some((r) => String(r.naam || '').trim()) || off.contract || x?.signed?.offerte) return;
+      const sr = isKlus(off) ? 'klus' : 'contract';
+      setLos({ nummer: off.nummer || '', titel: off.titel || '', soort: sr, regels: (off.regels || []).filter((r) => String(r.naam || '').trim()).length });
+      setSoort((w) => w || sr);
+      setV((w) => (w.title.trim() ? w : { ...w, title: off.titel ? `${off.titel} ${klant.name}`.trim() : w.title }));
+    }).catch(() => {});
   }, [klant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const kies = (s) => { setSoort(s); if (!v.title.trim() || /^(Servicecontract|Eenmalige klus) /.test(v.title)) setV({ ...v, title: `${s === 'klus' ? 'Eenmalige klus' : 'Servicecontract'} ${klant?.name || ''}`.trim() }); };
   const nr = STAPPEN_NT.findIndex(([k]) => k === stap);
@@ -258,6 +272,7 @@ function NieuwTraject({ close }) {
           }} /></div> : null}
       </>}
 
+      {los && <Msg kind="info"><b>Er ligt al een offerte voor {klant?.name}</b>{los.nummer ? ` (${los.nummer}${los.titel ? `, ${los.titel}` : ''})` : ''} met {los.regels} regel(s), nog zonder kans. Die wordt de offerte van dit traject, met alle eerdere versies; je kunt hem daarna corrigeren of opnieuw maken.</Msg>}
       {stap === 'wat' && <>
         <div className="hint" style={{ marginTop: 0 }}>Dit bepaalt de offerte en alles wat na akkoord gebeurt.</div>
         <div className="sm-pakketten">
@@ -294,7 +309,7 @@ function NieuwTraject({ close }) {
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
         {nr > 0 && <Btn onClick={() => setStap(STAPPEN_NT[nr - 1][0])}>Vorige</Btn>}
         {stap !== 'plan' ? <button className="btn p" disabled={!ok[stap]} onClick={() => setStap(STAPPEN_NT[nr + 1][0])}>Volgende: {STAPPEN_NT[nr + 1][1]}</button>
-          : <button className="btn p" onClick={maak}>Kans aanmaken en offerte maken</button>}
+          : <button className="btn p" onClick={maak}>{los ? 'Kans aanmaken en de offerte openen' : 'Kans aanmaken en offerte maken'}</button>}
       </div>
     </>);
 }
