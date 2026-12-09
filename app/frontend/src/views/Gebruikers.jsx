@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
+import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
+import MedewerkersRapport from './MedewerkersRapport.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
@@ -41,7 +42,8 @@ export default function Gebruikers() {
 
   return (
     <>
-      <h2>Gebruikers beheren</h2>
+      <h2 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>Gebruikers beheren
+        <span style={{ marginLeft: 'auto' }}><Btn s icon={FileText} onClick={() => openModal((close) => <MedewerkersRapport close={close} />, { xl: true })}>Rapport actieve medewerkers</Btn></span></h2>
       <p className="sub">Kies een gebruiker om gegevens, aliassen, groepen, licenties, OneDrive, gedeelde postvakken en MFA aan te passen. Vink gebruikers aan voor acties op meerdere tegelijk.</p>
       {users && <KopTegels>
         <Kpi icon={Users} n={users.length} l="Alle gebruikers" s={`${users.filter((u) => u.on && !u.guest).length} actieve medewerkers`} k="c" on={toon === 'alle'} onClick={() => setToon('alle')} />

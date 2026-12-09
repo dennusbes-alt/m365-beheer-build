@@ -2344,7 +2344,7 @@ def _v_req(methode, pad, body=None):
     delen = pad.strip('/').split('/')
     if methode == 'POST':
         ent = _KIND.get(delen[-1], delen[-1] if delen[-1] in _V else '__oud') if len(delen) == 3 else delen[0]
-    elif methode == 'DELETE' and len(delen) >= 3:
+    elif methode in ('DELETE', 'PATCH') and len(delen) >= 3:
         ent = _KIND.get(delen[2], delen[0])
     else:
         ent = delen[0]
@@ -5509,3 +5509,23 @@ if _os.environ.get('M365_ROL') == 'administratie':
     _R_ADM._mail_hash = lambda staat: ''
     API['app.rol'] = lambda c, b: {'admin': False, 'justdata': True, 'directie': False, 'billing': True, 'administratie': True,
                                    'alleenAdministratie': True, 'sales': False, 'salesEdit': False, 'pax8Inkoop': False}
+
+
+# ---------- Rapport actieve medewerkers: de echte h_medewerkersrapport draait op de nep-Graph ----------
+from . import h_medewerkersrapport as _HMW  # noqa: E402
+_HMW._skus = lambda c: [{**SKUS[0], 'id': 'x', 'kind': 'betaald'}]
+_HMW._gedeeld = lambda c: [{'mail': u['upn']} for u in _users(_dom())[2:3]]
+
+
+def _mw_ctx(c):
+    ns = _nep_ctx(c)
+    ns.t.naam = next((k['name'] for k in KLANTEN if k['id'] == STAAT['tenant']), 'Testklant')
+    return ns
+
+
+API['mw.rapport'] = lambda c, b: _HMW.mw_rapport(_mw_ctx(c), b)
+API['mw.keuze'] = lambda c, b: _HMW.mw_keuze(_mw_ctx(c), b)
+API['mw.pdf'] = lambda c, b: _HMW.mw_pdf(_mw_ctx(c), b)
+
+from . import h_rapport as _HRP  # noqa: E402
+_HRP._openen = lambda pad: None   # testmodus: geen PDF's openen

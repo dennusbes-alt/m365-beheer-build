@@ -423,7 +423,17 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
     return {'charges': [{'id': x['id'], 'name': x.get('name') or '', 'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),
                          'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
                          'billable': x.get('isBillableToCompany') is not False, 'billed': bool(x.get('isBilled'))} for x in ch],
-            'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_}
+            'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_,
+            # v2.126: lopende bestellingen die (nog) niet bij dit ticket horen, om alsnog te koppelen
+            'linkable': [_vorm_order(o) for o in st['orders'] if o.get('status') in ('open', 'besteld') and str(o.get('ticketId')) != str(tid)],
+            'companyId': _bedrijf_van(at, tid) if b.get('companyId') in (None, '') else b['companyId']}
+
+
+def _bedrijf_van(at, tid: int):
+    try:
+        return (at.req('GET', f'Tickets/{int(tid)}').get('item') or {}).get('companyID')
+    except ApiFout:
+        return None
 
 
 @api('vr.ticket.product')
@@ -1133,3 +1143,82 @@ def vr_at_leegmaken(c: Ctx, b: dict) -> dict:
     c.L(f"Autotask-voorraad opgeschoond: {r['deleted']} regel(s) verwijderd" + (f", {r['zeroed']} op 0 gezet (Autotask weigerde verwijderen)" if r['zeroed'] else '')
         + (f", {len(r['errors'])} fout" if r['errors'] else '') + '.')
     return r
+
+
+# ---------------------------------------------------------------- v2.126: corrigeren op het ticket (verkeerd aantal, bestelling vergeten te koppelen)
+@api('vr.ticket.product.aantal')
+def vr_ticket_product_aantal(c: Ctx, b: dict) -> dict:
+    """{ticketId, id, qty}: aantal van een product op het ticket wijzigen (niet als het al gefactureerd is).
+    Hoort het product bij een bestelling voor dit ticket, dan verandert de voorraad niet (het komt van de bestelling); anders
+    gaat het verschil van de voorraad af of er weer bij."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    tid, cid, n = int(b['ticketId']), int(b['id']), int(b.get('qty') or 0)
+    if n < 1:
+        raise ApiFout('Het aantal moet minstens 1 zijn (gebruik anders weghalen).')
+    ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'id', 'value': cid}], ['id', 'productID', 'unitQuantity', 'isBilled', 'name'], 1)
+    if not ch:
+        raise ApiFout('Niet gevonden op het ticket.')
+    if ch[0].get('isBilled'):
+        raise ApiFout('Dit product is al gefactureerd; het aantal kan niet meer gewijzigd worden.')
+    oud = int(round(float(ch[0].get('unitQuantity') or 0)))
+    if oud == n:
+        return {'qty': n}
+    try:
+        at.req('PATCH', f'Tickets/{tid}/Charges', {'id': cid, 'unitQuantity': float(n)})
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        at.req('PATCH', 'TicketCharges', {'id': cid, 'unitQuantity': float(n)})
+    pid = ch[0].get('productID')
+    van_bestelling = pid and any(str(o.get('ticketId')) == str(tid) and str(o.get('productId')) == str(pid) for o in _stand()['orders'])
+    fout = ''
+    if pid and not van_bestelling:
+        try:
+            if n > oud:
+                INV.afboeken(at, int(pid), n - oud, f'Geleverd op ticket {tid} (aantal gecorrigeerd)')
+            else:
+                INV.bijboeken(at, int(pid), oud - n, reden=f'Terug van ticket {tid} (aantal gecorrigeerd)')
+        except ApiFout as e:
+            fout = f'Aantal aangepast, maar de Autotask-voorraad niet: {str(e)[:160]}'
+    _CACHE.pop(('charges', tid), None)
+    c.L(f"Aantal van {ch[0].get('name') or 'product'} op ticket {b.get('ticketNumber') or tid} gewijzigd: {oud} -> {n}"
+        + (' (komt van de bestelling, voorraad ongewijzigd)' if van_bestelling else '') + '.')
+    return {'qty': n, 'stockError': fout}
+
+
+@api('vr.bestelling.koppel')
+def vr_bestelling_koppel(c: Ctx, b: dict) -> dict:
+    """{ticketId, orderId, charge?: bool, qty?}: een bestelling die al loopt (aangevraagd of onderweg) aan dit ticket koppelen.
+    charge = het product ook op het ticket zetten (qty, standaard het aantal van de bestelling; niet van de voorraad).
+    Als het binnen is, komt het dan niet nog een keer op het ticket. Het ticket gaat op wachten op leverancier."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    tid = int(b['ticketId'])
+    t = _ticket_info(at, tid)
+    with _lock:
+        st = _stand(True)
+        o = next((x for x in st['orders'] if x['id'] == b.get('orderId')), None)
+        if not o:
+            raise ApiFout('Deze bestelling staat niet meer op de lijst (ververs).')
+        if o.get('status') not in ('open', 'besteld'):
+            raise ApiFout('Deze bestelling is al binnen; zet het product gewoon uit de voorraad op het ticket.')
+        vorige = o.get('ticketNumber') if str(o.get('ticketId') or '') not in ('', str(tid)) else ''
+        p = next((x for x in producten(at) if o.get('productId') and x['id'] == int(o['productId'])), None)
+        charge = bool(b.get('charge')) and p is not None
+        o.update(ticketId=tid, ticketNumber=t['number'], ticketTitle=t['title'], charged=charge or (bool(o.get('charged')) and not vorige))
+        _bewaar(st)
+    r = None
+    if charge:
+        n = max(1, int(b.get('qty') or o.get('qty') or 1))
+        r = ticket_product(at, tid, p, n, voorraad=False)
+    try:
+        from .h_wachten import wacht as _wacht
+        _wacht(at, tid, 'leverancier', f"Wacht op {o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}", A.ik_namens(at), A._instellingen())
+    except ApiFout as e:
+        log.info('Ticket %s op wachten na koppelen bestelling: %s', tid, e)
+    c.L(f"Bestelling {o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()} gekoppeld aan ticket {t['number']}"
+        + (f' (was bij {vorige})' if vorige else '') + (f", {int(b.get('qty') or o.get('qty') or 1)}x op het ticket gezet" if charge else '') + '.')
+    return {'previous': vorige, 'charge': r}

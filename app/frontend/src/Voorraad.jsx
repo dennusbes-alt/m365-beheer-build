@@ -323,7 +323,7 @@ function TicketProducten({ t, close }) {
   const [bestel, setBestel] = useState(null);
   const [gewijzigd, setGewijzigd] = useState(false);
   const [voor, setVoor] = useState(t.contactId || null);   // gebruiker bij de klant (Configuration Item in Autotask)
-  const laad = () => api('vr.ticket', { ticketId: t.id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, charges: [], products: [], orders: [] }));
+  const laad = () => api('vr.ticket', { ticketId: t.id, companyId: t.companyId ?? null }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, charges: [], products: [], orders: [] }));
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = (d?.products || []).filter((p) => !q || `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.toLowerCase())).slice(0, 40);
   const toevoegen = async (force) => {
@@ -354,11 +354,13 @@ function TicketProducten({ t, close }) {
             {d.charges.map((c) => (
               <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid var(--bd)' }}>
                 <span style={{ flex: 1 }}>{nl(c.qty, 0)}x {c.name}{!c.billable && <Chip k="mu">niet factureerbaar</Chip>}{c.billed && <Chip k="g">gefactureerd</Chip>}</span>
+                {!c.billed && <AantalWijzig c={c} t={t} klaar={() => { setGewijzigd(true); laad(); }} />}
                 <b>{eur(c.amount)}</b>{!c.billed && <Btn s icon={Trash2} onClick={() => weg(c)} title="Van het ticket halen" />}
               </div>))}
             <div style={{ textAlign: 'right', marginTop: 4 }}>Producten samen <b>{eur(totaal)}</b> excl. btw</div>
           </div>)}
         {d.orders.length > 0 && <Msg kind="info">Besteld voor dit ticket: {d.orders.map((o) => `${o.qty}x ${naam(o)} (${o.status === 'besteld' ? 'besteld' : 'nog bestellen'})`).join(', ')}</Msg>}
+        <Corrigeren t={t} d={d} klaar={() => { setGewijzigd(true); laad(); }} />
         {bestel ? <div className="card" style={{ padding: 12 }}><BestelVenster p={bestel.p} standaard={bestel.q} ticket={t} close={bestellen} /></div>
           : kies ? (
             <div className="card" style={{ padding: 12 }}>
@@ -390,6 +392,102 @@ function TicketProducten({ t, close }) {
       </>}
       <div className="foot"><button className="btn p" onClick={() => close(gewijzigd)}>Klaar</button></div>
     </>);
+}
+
+// v2.126: aantal van een product op het ticket corrigeren (bijv. 1 i.p.v. 2 gekozen bij het aanmaken)
+function AantalWijzig({ c, t, klaar }) {
+  const [n, setN] = useState(String(nl(c.qty, 0)));
+  const anders = (parseInt(n, 10) || 0) !== Math.round(c.qty);
+  const opslaan = async () => {
+    const x = await act('vr.ticket.product.aantal', { ticketId: t.id, ticketNumber: t.number, id: c.id, qty: parseInt(n, 10) || 1 }, { msg: 'Aantal aanpassen...' });
+    if (x) { toast(x.stockError || `Aantal aangepast naar ${x.qty}.`, x.stockError ? 'e' : 'g'); klaar(); }
+  };
+  return <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+    <input type="number" min={1} value={n} onChange={(e) => setN(e.target.value)} style={{ width: 60 }} title="Aantal wijzigen" />
+    {anders && <Btn s v="p" onClick={opslaan}>Opslaan</Btn>}
+  </span>;
+}
+
+// v2.126: achteraf corrigeren op het ticket: een bestelling die al loopt koppelen, en licenties/diensten op het contract bijstellen
+// (bijv. bij een vaste prijs-ticket 1 i.p.v. 2 gekozen).
+function Corrigeren({ t, d, klaar }) {
+  const [open, setOpen] = useState('');
+  const [q, setQ] = useState('');
+  const [kies, setKies] = useState(null);   // {o, qty, charge}
+  const [lo, setLo] = useState(null);
+  const [dq, setDq] = useState('');
+  const [dienst, setDienst] = useState(null);   // {kind, id, name, qty}
+  const [sCon, setSCon] = useState('');
+  const companyId = t.companyId ?? d.companyId;
+  useEffect(() => {
+    if (open !== 'dienst' || lo || companyId == null) return;
+    api('sa.vp.opties', { companyId }, { quiet: true }).then((r) => {
+      setLo(r);
+      const c = (r.contracts || []).find((x) => x.default && x.kind !== 'other') || (r.contracts || []).find((x) => x.kind !== 'other');
+      setSCon(c ? String(c.id) : 'nieuw-tm');
+    }).catch((e) => setLo({ error: e.message }));
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lijst = (d.linkable || []).filter((o) => !q || `${o.brand} ${o.name} ${o.company || ''} ${o.ticketNumber || ''} ${o.supplier || ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
+  const koppel = async () => {
+    const x = await act('vr.bestelling.koppel', { ticketId: t.id, orderId: kies.o.id, charge: kies.charge, qty: parseInt(kies.qty, 10) || 1 }, { msg: 'Bestelling koppelen...' });
+    if (x) { toast(`Bestelling gekoppeld aan ${t.number}${x.previous ? ` (stond bij ${x.previous})` : ''}.`, 'g'); setKies(null); setOpen(''); klaar(); }
+  };
+  const dienstOpslaan = async () => {
+    const n = parseInt(dienst.qty, 10) || 0;
+    if (!n) return;
+    const x = await act('sa.vp.dienst', { ticketId: t.id, services: [{ kind: dienst.kind, id: dienst.id, name: dienst.name, qty: n }], serviceContractId: sCon }, { msg: 'Contract bijwerken...' });
+    if (x) { toast(`Op het contract: ${x.services.join('; ')}${x.errors?.length ? ` · niet gelukt: ${x.errors.join('; ')}` : ''}`, x.errors?.length ? 'e' : 'g'); setDienst(null); setOpen(''); klaar(); }
+  };
+  const alle = lo && !lo.error ? [...(lo.bundles || []).map((x) => ({ ...x, kind: 'bundle' })), ...(lo.services || []).map((x) => ({ ...x, kind: 'service' }))] : [];
+  return (
+    <div className="card vrk-corr">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <b style={{ marginRight: 'auto' }}>Corrigeren</b>
+        <Btn s icon={Truck} v={open === 'order' ? 'p' : ''} onClick={() => setOpen(open === 'order' ? '' : 'order')}>Lopende bestelling koppelen</Btn>
+        <Btn s icon={Package} v={open === 'dienst' ? 'p' : ''} onClick={() => setOpen(open === 'dienst' ? '' : 'dienst')}>Licentie / dienst bijstellen</Btn>
+      </div>
+      {open === 'order' && (kies ? (
+        <div style={{ marginTop: 8 }}>
+          <b>{kies.o.qty}x {naam(kies.o)}</b> <Chip k={kies.o.status === 'besteld' ? 'g' : 'o'}>{kies.o.status === 'besteld' ? 'onderweg' : 'aangevraagd'}</Chip>
+          {kies.o.ticketNumber && <Msg kind="warn">Deze bestelling hoort nu bij ticket {kies.o.ticketNumber}; na koppelen hoort hij bij {t.number}. Staat het product daar al op, haal het daar dan weg.</Msg>}
+          <label className="vrk-chk"><input type="checkbox" checked={kies.charge} onChange={(e) => setKies({ ...kies, charge: e.target.checked })} />Product ook op dit ticket zetten
+            {kies.charge && <> · aantal <input type="number" min={1} value={kies.qty} onChange={(e) => setKies({ ...kies, qty: e.target.value })} style={{ width: 60 }} /></>}</label>
+          <div className="hint" style={{ margin: '2px 0 0' }}>Staat het product al op het ticket (met een te laag aantal)? Vink dit dan uit en pas hierboven het aantal aan.</div>
+          <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={() => setKies(null)}>Terug</Btn><Btn s v="p" icon={Truck} onClick={koppel}>Koppelen aan {t.number}</Btn></div>
+        </div>) : <>
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek bestelling (product, klant, ticket, leverancier)..." />
+        <div className="list" style={{ maxHeight: 220, marginTop: 6 }}>
+          {lijst.map((o) => (
+            <div key={o.id} className="li" onClick={() => setKies({ o, qty: o.qty || 1, charge: !(d.charges || []).some((c) => /* al op het ticket? */ c.name && naam(o) && c.name.toLowerCase().includes(String(o.name || '').toLowerCase())) })}>
+              <span className="m"><b>{o.qty}x {naam(o)}</b><span className="hint" style={{ margin: 0 }}>{o.company ? ` · ${o.company}` : ''}{o.ticketNumber ? ` · bij ${o.ticketNumber}` : ' · zonder ticket'}{o.supplier ? ` · ${o.supplier}` : ''}</span></span>
+              <Chip k={o.status === 'besteld' ? 'g' : 'o'}>{o.status === 'besteld' ? 'onderweg' : 'aangevraagd'}</Chip>
+            </div>))}
+          {!lijst.length && <div className="li empty">Geen lopende bestellingen{q ? ' gevonden' : ''}.</div>}
+        </div></>)}
+      {open === 'dienst' && (companyId == null ? <Msg kind="warn">De klant van dit ticket is niet bekend.</Msg> : lo === null ? <Loading text="Contracten en diensten ophalen..." /> : lo.error ? <Msg kind="warn">{lo.error}</Msg> : dienst ? (
+        <div style={{ marginTop: 8 }}>
+          <b>{dienst.name}</b>
+          <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+            <span>Erbij (+) of eraf (-)</span>
+            <input type="number" value={dienst.qty} onChange={(e) => setDienst({ ...dienst, qty: e.target.value })} style={{ width: 70 }} />
+            <span>op</span>
+            <select value={sCon} onChange={(e) => setSCon(e.target.value)} style={{ width: 'auto', minWidth: 240 }}>
+              {(lo.contracts || []).filter((c) => c.kind !== 'other').map((c) => <option key={c.id} value={c.id}>{c.name}{c.default ? ' (standaard)' : ''}</option>)}
+              <option value="nieuw-tm">+ Nieuw Time &amp; Materials-contract</option>
+            </select>
+          </div>
+          <div className="hint">Bijv. 1 telefonielicentie gekozen maar het moeten er 2 zijn: vul <b>1</b> in. Komt als maandwijziging bij dit ticket (Facturatie &gt; Maandwijzigingen).</div>
+          <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={() => setDienst(null)}>Terug</Btn><Btn s v="p" disabled={!(parseInt(dienst.qty, 10) || 0)} onClick={dienstOpslaan}>Contract bijwerken</Btn></div>
+        </div>) : <>
+        <SearchBox value={dq} onChange={setDq} placeholder="Zoek licentie of dienst (bijv. telefonie)..." />
+        <div className="list" style={{ maxHeight: 220, marginTop: 6 }}>
+          {alle.filter((x) => dq.toLowerCase().split(/\s+/).every((w) => x.name.toLowerCase().includes(w))).slice(0, 15).map((x) => (
+            <div key={`${x.kind}${x.id}`} className="li" onClick={() => setDienst({ kind: x.kind, id: x.id, name: x.name, qty: 1 })}>
+              <span className="m"><b>{x.name}</b>{x.kind === 'bundle' && <Chip k="b">pakket</Chip>}</span>
+              {x.qty != null && <span className="hint" style={{ margin: 0 }}>nu {x.qty} op het contract</span>}
+            </div>))}
+        </div></>)}
+    </div>);
 }
 
 // ---------------------------------------------------------------- bulk: meerdere producten toevoegen (ook plakken uit Excel) en wijzigen

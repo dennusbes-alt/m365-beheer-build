@@ -4418,3 +4418,23 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .gz-chip { flex: none; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--mu) }
 .gz-chip.r { background: var(--rdl); color: var(--rd) }
 .gz-it.dicht b { color: var(--mu); font-weight: 600 }
+
+/* Rapport actieve medewerkers (MedewerkersRapport.jsx) */
+.mwr-tegels{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.mwr-t{background:var(--bg);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column}
+.mwr-t b{font-size:22px;color:#003f6b;line-height:1.1}.mwr-t span{font-size:12px;color:var(--mu)}
+.mwr-hoofd{background:#003f6b}.mwr-hoofd b,.mwr-hoofd span{color:#fff}
+.mwr-lijst{max-height:46vh;overflow:auto;border:1px solid var(--ln,#e3e8ee);border-radius:10px;margin-top:8px}
+.mwr-rij{display:grid;grid-template-columns:26px minmax(0,1.4fr) minmax(0,1fr) 110px;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--ln,#eef1f4);cursor:pointer}
+.mwr-rij small{display:block;color:var(--mu);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mwr-rij .mwr-reden{color:#a86400;white-space:normal}
+.mwr-kop{position:sticky;top:0;background:var(--bg);z-index:1;font-size:12px;color:var(--mu);cursor:default}
+.mwr-kop .allesvink{grid-column:1 / span 2}
+.mwr-uit{opacity:.55}.mwr-uit b{text-decoration:line-through}
+.mwr-lic{display:flex;flex-wrap:wrap;gap:4px}.mwr-dat{font-size:12px;color:var(--mu)}
+.mwr-opties{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 6px}.mwr-label{font-size:12.5px;color:var(--mu)}
+.mwr-noot{width:100%;margin-bottom:8px}
+
+/* Voorraad: corrigeren op het ticket (v2.126) */
+.vrk-corr{padding:10px;margin-bottom:10px}
+.vrk-chk{display:flex;gap:6px;align-items:center;margin-top:8px}

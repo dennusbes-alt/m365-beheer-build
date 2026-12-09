@@ -554,3 +554,21 @@ def bd_fullservice_nieuw(c: Ctx, b: dict) -> dict:
     h_tarieven._SC.clear()
     c.L(f"Nieuw Full Service-contract aangemaakt voor {len(klaar)} klant(en)" + (f"; {len(fouten)} niet gelukt" if fouten else '') + '.')
     return {'created': klaar, 'errors': fouten}
+
+
+@api('sa.vp.dienst')
+def sa_vp_dienst(c: Ctx, b: dict) -> dict:
+    """v2.126: licenties/diensten van een (vaste prijs-)ticket achteraf corrigeren: {ticketId, services: [{id, kind, qty (+/-), name}],
+    serviceContractId?}. Zelfde werkwijze als bij het aanmaken (contract van de klant, maandwijziging bij dit ticket, notitie)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    t = at.req('GET', f"Tickets/{int(b['ticketId'])}").get('item') or {}
+    if not t or t.get('companyID') is None:
+        raise ApiFout('Ticket niet gevonden.')
+    fouten: list = []
+    uit = _vp_diensten(c, at, int(t['companyID']), b, {'id': t['id'], 'number': t.get('ticketNumber') or ''}, fouten)
+    if not uit and fouten:
+        raise ApiFout('; '.join(fouten))
+    c.L(f"Licenties/diensten bij ticket {t.get('ticketNumber') or t['id']} gecorrigeerd: {'; '.join(uit)}" + (f" (niet gelukt: {'; '.join(fouten)})" if fouten else '') + '.')
+    return {'services': uit, 'errors': fouten}
