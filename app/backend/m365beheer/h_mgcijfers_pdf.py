@@ -230,7 +230,7 @@ def maak(d: dict, deel: str, titel: str, door: str = '', overzicht: dict | None 
     p.set_fill_color(*CYAAN)
     p.rect(0, 203, 210, 2, 'F')
     try:
-        p.image(str(MAP / 'logo.png'), 15, 18, h=16)
+        p.image(str(MAP / 'logo-wit.png'), 15, 18, h=16)
     except Exception:  # noqa: BLE001
         pass
     p.set_xy(15, 90)

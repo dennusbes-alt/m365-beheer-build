@@ -255,9 +255,7 @@ def maak_pdf(d: dict, door: str = '') -> bytes:
     p.rect(0, 0, 210, 112, 'F')
     p.set_fill_color(*NAVY)
     p.rect(0, 112, 210, 3, 'F')
-    p.set_fill_color(*WIT)
-    p.rect(20, 18, 82, 24, 'F')
-    p.image(str(MAP / 'logo.png'), x=24, y=22, h=16)
+    p.image(str(MAP / 'logo-wit.png'), x=24, y=22, h=16)
     p.set_xy(20, 56)
     p.set_font('LatoBlack', '', 30)
     p.set_text_color(*WIT)
@@ -540,7 +538,7 @@ def maak_deel_pdf(titel: str, sub: str, staven: list, eenheid: str, koppen: list
     p.set_fill_color(*NAVY)
     p.rect(0, 0, 210, 34, 'F')
     try:
-        p.image(str(MAP / 'logo.png'), 20, 9, h=14)
+        p.image(str(MAP / 'logo-wit.png'), 20, 9, h=14)
     except Exception:  # noqa: BLE001
         pass
     p.set_xy(20, 40)

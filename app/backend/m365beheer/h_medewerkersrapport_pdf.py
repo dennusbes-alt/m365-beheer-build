@@ -36,9 +36,7 @@ def maak_pdf(klant: str, rijen: list[dict], kol: dict, notitie: str = '') -> byt
     # Kop: band met logo, titel en klant
     p.set_fill_color(*BLAUW)
     p.rect(0, 0, p.w, 38, 'F')
-    p.set_fill_color(255, 255, 255)
-    p.rect(p.w - 16 - 60.1, 10, 60.1, 18, 'F')
-    p.image(str(MAP / 'logo.png'), x=p.w - 16 - 57.1, y=12.5, h=13)
+    p.image(str(MAP / 'logo-wit.png'), x=p.w - 16 - 57.1, y=12.5, h=13)
     p.set_xy(16, 10)
     p.set_font('LatoBlack', '', 20)
     p.set_text_color(255, 255, 255)
