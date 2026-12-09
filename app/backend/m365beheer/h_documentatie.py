@@ -339,7 +339,14 @@ def doc_overzicht(c: Ctx, b: dict) -> dict:
     vorm = lambda d: {'id': d['id'], 'title': d['title'], 'org': d['org'] or 'Algemeen', 'type': d['type'], 'updated': d['updated'], 'url': d['url'],  # noqa: E731
                       'own': d['type'] in EIGEN.values(), 'isDoc': str(d['id']).startswith('d'), 'snippet': re.sub(r'\s+', ' ', d['text'])[:180]}
     volgorde = (lambda d: d.get('updated') or '') if recent else (lambda d: (d['type'], d['title'].lower()))
-    return {'configured': True, 'loading': not klaar, 'orgs': sorted(({'name': k, 'count': v} for k, v in per_org.items()), key=lambda x: x['name'].lower()),
+    # v2.126.13: dezelfde klant twee keer in IT Glue (bijv. 'A.P.K. de Polder' en 'APK de Polder'): bij elkaar melden
+    sleutel = lambda n: re.sub(r'[^a-z0-9]', '', n.lower())  # noqa: E731
+    per_sleutel: dict = {}
+    for k in per_org:
+        per_sleutel.setdefault(sleutel(k), []).append(k)
+    tweeling = lambda k: [{'name': n, 'count': per_org[n]} for n in per_sleutel.get(sleutel(k), []) if n != k]  # noqa: E731
+    return {'configured': True, 'loading': not klaar,
+            'orgs': sorted(({'name': k, 'count': v, 'twins': tweeling(k)} for k, v in per_org.items()), key=lambda x: x['name'].lower()),
             'docs': [vorm(d) for d in sorted(lijst, key=volgorde, reverse=recent)[:500]], 'total': len(docs), 'recent': recent,
             'types': sorted(({'name': k, 'count': v} for k, v in soorten.items()), key=lambda x: -x['count'])}
 

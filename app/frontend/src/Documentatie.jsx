@@ -85,7 +85,9 @@ export default function Documentatie() {
   };
   const exporteer = () => csv(`documentatie${org ? `-${org}` : ''}.csv`, [['Titel', 'Klant', 'Soort', 'Bijgewerkt', 'IT Glue'],
     ...docs.filter((x) => !sel.length || sel.includes(x.id)).map((x) => [x.title, x.org, x.type, datumNl(x.updated), x.url])]);
-  const orgs = d.orgs.filter((o) => !zoekOrg || o.name.toLowerCase().includes(zoekOrg.toLowerCase()));
+  const kaal = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');   // 'apk' vindt ook 'A.P.K. de Polder'
+  const orgs = d.orgs.filter((o) => !zoekOrg || o.name.toLowerCase().includes(zoekOrg.toLowerCase()) || kaal(o.name).includes(kaal(zoekOrg)));
+  const tweeling = (d.orgs.find((o) => o.name === org) || {}).twins || [];
   const groepen = {};
   docs.forEach((x) => { (groepen[x.type] = groepen[x.type] || []).push(x); });
   const recentAantal = (d.docs || []).filter((x) => relatief(x.updated).d <= 30).length;
@@ -109,7 +111,7 @@ export default function Documentatie() {
               <span className="dc-org-ic"><Clock size={16} /></span><span className="m"><b>Recent bijgewerkt</b><div className="hint" style={{ margin: 0 }}>alle klanten</div></span></div>
             {orgs.map((o) => (
               <div key={o.name} className={`li dc-org${org === o.name ? ' on' : ''}`} onClick={() => { setOrg(o.name); setQ(''); setTool('dossier'); }}>
-                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b><OpOrde s={oporde[o.name]} /></span>{!d.loading && <span className="dc-tel">{o.count}</span>}</div>))}
+                <Avatar name={o.name} sq size={30} /><span className="m"><b>{o.name}</b><OpOrde s={oporde[o.name]} />{(o.twins || []).length > 0 && <div className="dc-dubbel">staat twee keer in IT Glue</div>}</span>{!d.loading && <span className="dc-tel">{o.count}</span>}</div>))}
           </div>
         </div>
         <div className="dc-rechts">
@@ -117,6 +119,12 @@ export default function Documentatie() {
             {[['dossier', org ? ClipboardCheck : FileText, org ? 'Klantdossier' : 'Alle klanten'], ['verloopt', Clock, 'Verloopt binnenkort'], ['vraag', Lightbulb, 'Vraag de documentatie']]
               .map(([k, I, l]) => <button type="button" key={k} className={tool === k ? 'on' : ''} onClick={() => setTool(k)}><I size={13} />{l}</button>)}
           </div>
+          {org && tweeling.length > 0 && (
+            <div className="dc-dubbel-balk">
+              <b>{org} staat meer dan eens in IT Glue.</b> Er is niets weg: de documenten kunnen bij de andere organisatie staan.
+              {tweeling.map((t) => <Btn key={t.name} s onClick={() => { setOrg(t.name); setTool('dossier'); }}>Open {t.name} ({t.count} documenten)</Btn>)}
+              <div className="hint" style={{ margin: 0 }}>Voeg de twee in IT Glue samen of zet de lege op inactief, zodat alles bij één organisatie staat.</div>
+            </div>)}
           {tool === 'dossier' && org && <Dossier org={org} onLees={(x) => lees(x)} onNieuw={nieuwSoort} onBulk={bulk} Lezer={DocLezer} onNieuwInMap={nieuwInMap} />}
           {tool === 'verloopt' && <Verloopt org={org} />}
           {tool === 'vraag' && <Vraag org={org} onLees={(x) => lees(x)} />}
