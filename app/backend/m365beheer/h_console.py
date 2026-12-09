@@ -142,9 +142,25 @@ def component(vers: bool = False) -> dict | None:
 
 
 # ---------------------------------------------------------------- rechten
+_OM = {'klaar': False}
+
+
 def wie() -> str:
+    # v2.126.4: standaard alle Justdata-medewerkers (servicedesk L1/L2 werkt met de console). De oude standaard 'directie' wordt eenmalig
+    # omgezet (markering 'console-rechten-v2'); daarna geldt weer wat de directie in Instellingen kiest.
     w = GEDEELD.lees_raw('console-rechten', 300)
-    return w if w in ('directie', 'l2', 'iedereen') else 'directie'
+    if not _OM['klaar']:
+        try:
+            if not GEDEELD.lees_raw('console-rechten-v2', 0):
+                GEDEELD.schrijf_raw('console-rechten-v2', '1')
+                if w in (None, '', 'directie'):
+                    GEDEELD.schrijf_raw('console-rechten', 'iedereen')
+                    w = 'iedereen'
+                    log.info('Console: toegang eenmalig omgezet naar alle Justdata-medewerkers.')
+            _OM['klaar'] = True
+        except Exception as e:  # noqa: BLE001 - lukt het niet, dan volgende keer opnieuw
+            log.info('Console: omzetten toegang niet gelukt: %s', e)
+    return w if w in ('directie', 'l2', 'iedereen') else 'iedereen'
 
 
 def mag(c: Ctx) -> bool:
@@ -165,7 +181,7 @@ def mag(c: Ctx) -> bool:
 
 def _eis(c: Ctx) -> None:
     if not mag(c):
-        raise ApiFout('Je hebt geen toegang tot de console. De directie stelt in wie dat mag (Instellingen > Datto RMM).')
+        raise ApiFout('Je hebt geen toegang tot de console. De directie stelt in wie dat mag (Instellingen > Datto RMM en klantomgevingen).')
 
 
 def _sessie(c: Ctx, b: dict) -> dict:
