@@ -5598,6 +5598,36 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
         return {'data': uit}
     if pad.startswith('/v1/connector/consoles/H5/'):
         raise ApiFout('UniFi 408: Device ID: test, Error: timeout', 408)
+    mk = _re.match(r'/v1/connector/consoles/(H\d)/proxy/network/api/s/([^/]+)/(.*)', pad)
+    if mk:   # klassieke Network-API (VLAN per poort)
+        k = int(mk.group(1)[1]) - 1
+        rest = mk.group(3)
+        if rest == 'rest/networkconf':
+            return {'data': [{'_id': 'n1', 'name': 'Kantoor', 'purpose': 'corporate', 'attr_no_delete': True},
+                             {'_id': 'n2', 'name': 'Gasten', 'purpose': 'guest', 'vlan_enabled': True, 'vlan': 20},
+                             {'_id': 'n3', 'name': 'Camera en IoT', 'purpose': 'corporate', 'vlan_enabled': True, 'vlan': 30},
+                             {'_id': 'w1', 'name': 'Internet 1', 'purpose': 'wan'}]}
+        if rest == 'rest/portconf':
+            return {'data': [{'_id': 'pAll', 'name': 'All', 'forward': 'all'}, {'_id': 'pCam', 'name': 'Camera', 'forward': 'native', 'native_networkconf_id': 'n3'}]}
+        if rest == 'stat/device':
+            uit = []
+            for d in _un_devs(k):
+                if 'USW' not in d['model']:
+                    continue
+                pt = [{'port_idx': q, 'name': f'Port {q}', 'up': bool(q % 3), 'is_uplink': q == 8,
+                       **({'native_networkconf_id': 'n1', 'tagged_vlan_mgmt': 'auto'} if q in (1, 8) else
+                          {'portconf_id': 'pCam'} if q in (5, 6) else
+                          {'native_networkconf_id': 'n2', 'tagged_vlan_mgmt': 'block_all'} if q == 4 else
+                          {'native_networkconf_id': 'n1', 'tagged_vlan_mgmt': 'custom', 'excluded_networkconf_ids': ['n2']} if q == 2 else
+                          {'native_networkconf_id': 'n1', 'tagged_vlan_mgmt': 'block_all'})} for q in range(1, 9)]
+                uit.append({'mac': d['macAddress'], 'name': d['name'], 'port_table': pt, 'port_overrides': [{'port_idx': 3, 'name': 'Printer receptie'}]})
+            return {'data': uit}
+        if rest == 'stat/sta':
+            sw = _un_devs(k)[1]['macAddress']
+            return {'data': [{'mac': f'aa:bb:cc:0{k}:{q:02x}:01', 'name': n, 'vlan': [None, 30, 20][q % 3] if q < 6 else None, 'network': ['Kantoor', 'Camera en IoT', 'Gasten'][q % 3],
+                              'sw_mac': sw if q % 3 == 0 else None, 'sw_port': (q // 3) + 1 if q % 3 == 0 else None}
+                             for q, n in enumerate(['LT-ANNA', 'Camera 1', 'Gast', 'NAS', 'Camera 2', 'Telefoon', 'Printer'])]}
+        return {'data': []}
     m = _re.match(r'/v1/connector/consoles/(H\d)/network/integration/v1/(.*)', pad)
     if not m:
         raise ApiFout('404 niet gevonden', 404)

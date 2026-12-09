@@ -4479,7 +4479,7 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-regel span { color: #5b6775 } .un-regel b { text-align: right; color: var(--navy) }
 .un-tabel { font-size: 13px }
 .un-th, .un-tr { display: grid; grid-template-columns: 2.2fr 1.4fr 1.1fr 1.3fr 1.5fr .9fr 40px; gap: 8px; align-items: center; padding: 7px 8px }
-.un-th.c, .un-tr.c { grid-template-columns: 2fr 1.1fr 1.4fr .9fr 1.4fr 1fr } .un-th.n, .un-tr.n { grid-template-columns: 1.8fr .5fr 1.3fr 1fr 1.7fr 1.2fr .6fr 90px }
+.un-th.c, .un-tr.c { grid-template-columns: 1.8fr 1fr 1.3fr 1.4fr .8fr 1.3fr .9fr } .un-th.n, .un-tr.n { grid-template-columns: 1.8fr .5fr 1.3fr 1fr 1.7fr 1.2fr .6fr .6fr 90px }
 .un-th { background: var(--navy); color: #fff; font-weight: 700; border-radius: 8px 8px 0 0; font-size: 12px }
 .un-tr { border-bottom: 1px solid var(--bd); cursor: default } .un-tabel > div > .un-tr { cursor: pointer }
 .un-tr:hover, .un-tr.on { background: var(--acl) } .un-tr span { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; flex-wrap: wrap }
@@ -4510,3 +4510,13 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-voortgang { position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #5b6775; margin: 6px 2px 8px; padding-bottom: 5px }
 .un-voortgang > span { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--cy); border-radius: 2px; transition: width .4s }
 .un-draai { animation: rot 1s linear infinite }
+
+/* v2.127.2 UniFi: VLAN per poort */
+.un-pv { font-weight: 700; font-size: 10px }
+.un-vlegenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #5b6775; align-items: center }
+.un-vlegenda span { display: inline-flex; align-items: center; gap: 5px } .un-vlegenda b { color: var(--navy) }
+.un-vlegenda i { width: 10px; height: 10px; border-radius: 3px; display: inline-block }
+.un-link { background: none; border: 0; color: var(--hd); cursor: pointer; font-size: 12px; padding: 0; text-decoration: underline }
+.un-ptabel { margin-top: 4px } .un-th.p, .un-tr.p { grid-template-columns: .6fr 1.2fr 1.4fr 1.3fr .9fr 1.6fr; font-size: 12px }
+.un-vstip { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none }
+.un-app:has(.un-ptabel) { grid-column: 1 / -1 }

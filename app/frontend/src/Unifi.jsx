@@ -124,7 +124,7 @@ function Site({ s, herlaad }) {
   // details (poorten, radio's, belasting, adresbereik) vullen zich op de achtergrond aan: elke 2,5 s bijwerken zolang dat loopt
   useEffect(() => {
     if (!d?.detailsBusy) return undefined;
-    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
+    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, clients: r.clients?.length ? r.clients : o.clients, vlanError: r.vlanError, vlanPorts: r.vlanPorts, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
     return () => clearTimeout(t);
   }, [d, s.key]);
   const koppel = async () => {
@@ -158,7 +158,7 @@ function Site({ s, herlaad }) {
     {!d ? <Loading text="Gegevens ophalen bij de console..." /> : d.error && d.connector !== false ? <Msg kind="warn">{d.error}</Msg> : <>
       {!d.connector && <Msg kind="info">{d.error || 'Van deze console zijn alleen de basisgegevens beschikbaar.'}</Msg>}
       <SubNav items={[['overzicht', 'Overzicht'], ['apparaten', `Apparaten (${d.devices.length})`], ...(d.connector ? [['clients', `Verbonden (${d.clients.length})`], ['wifi', `Wifi (${d.wifi.length})`], ['netwerken', `Netwerken (${d.networks.length})`]] : [])]} value={tab} onChange={setTab} />
-      {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
+      {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'vlans' ? "VLAN's per poort" : d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
       {tab === 'overzicht' ? <Overzicht d={d} />
         : tab === 'apparaten' ? <Apparaten d={d} s={s} laad={laad} />
           : tab === 'clients' ? <Clients d={d} />
@@ -241,6 +241,7 @@ function Apparaten({ d, s, laad }) {
       </Card>); })}
     {!lijst.length && <Msg kind="info">Geen apparaten gevonden.</Msg>}
     {!d.connector && <div className="hint">Poorten, radio's en belasting komen via de UniFi-cloud van de console; die geeft deze console niet.</div>}
+    {d.connector && !d.detailsBusy && !d.vlanPorts && d.vlanError && <Msg kind="info">VLAN's per poort zijn niet op te halen bij deze console: {d.vlanError}. De VLAN bij verbonden apparaten wordt afgeleid uit hun IP-adres.</Msg>}
   </>);
 }
 
@@ -271,29 +272,66 @@ function ApparaatKaart({ x, d, herstart, poe }) {
           <span>CPU <i><em style={{ width: `${cpu}%` }} className={cpu > 85 ? 'hoog' : ''} /></i> {cpu}%</span>
           <span>Geheugen <i><em style={{ width: `${mem}%` }} className={mem > 85 ? 'hoog' : ''} /></i> {mem}%</span>
         </div>)}
-      {x.ports?.length > 0 && (
-        <div className="un-poorten">{x.ports.map((p) => (
-          <div key={p.idx} className={`un-poort ${p.state === 'UP' ? 'up' : 'down'}`} title={`Poort ${p.idx}: ${p.state === 'UP' ? `${p.speed || '?'} Mbit/s` : 'niet in gebruik'}${p.poe ? ` · PoE ${p.poe === 'UP' ? 'levert stroom' : 'uit'}` : ''}`}>
-            <b>{p.idx}</b><small>{p.state === 'UP' ? (p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed || '?'}M`) : '-'}</small>
-            {p.poeOn && p.poe === 'UP' && <button type="button" title="PoE uit en weer aan" onClick={() => poe(x, p)}><Power size={10} /></button>}
-          </div>))}</div>)}
+      {x.ports?.length > 0 && <Poorten x={x} poe={poe} />}
       {!x.basic && x.state === 'ONLINE' && <div className="un-app-acties"><Btn s icon={Power} onClick={() => herstart(x)}>Herstarten</Btn></div>}
     </div>);
+}
+
+const VKLEUR = ['#1b7ea9', '#1b8a55', '#a86400', '#7b3fa0', '#c0392b', '#00838f', '#5d6d7e', '#b03a8c', '#2e7d32', '#6d4c41'];
+const vkleur = (v) => (v == null ? '#8a97a5' : v === 1 ? '#003f6b' : VKLEUR[v % VKLEUR.length]);
+const taggedTekst = (t) => (t === 'alle' ? "alle VLAN's (trunk)" : t === 'geen' || !t ? 'geen' : Array.isArray(t) ? (t.length ? t.map((v) => `VLAN ${v}`).join(', ') : 'geen') : String(t));
+const reeks = (nrs) => { const a = [...nrs].sort((x, y) => x - y); const r = []; for (let i = 0; i < a.length; i++) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; r.push(j > i + 1 ? `${a[i]}-${a[j]}` : j === i + 1 ? `${a[i]}, ${a[j]}` : `${a[i]}`); i = j; } return r.join(', '); };
+
+function Poorten({ x, poe }) {
+  const [lijst, setLijst] = useState(false);
+  const metVlan = x.ports.some((p) => p.native !== undefined);
+  const groepen = {};
+  x.ports.forEach((p) => { if (p.native === undefined) return; const k = `${p.native ?? '-'}|${p.nativeName || ''}`; (groepen[k] = groepen[k] || []).push(p.idx); });
+  const trunks = x.ports.filter((p) => p.tagged && p.tagged !== 'geen' && !(Array.isArray(p.tagged) && !p.tagged.length));
+  const titel = (p) => [`Poort ${p.idx}${p.label ? ` (${p.label})` : ''}: ${p.state === 'UP' ? `${p.speed || '?'} Mbit/s` : 'niet in gebruik'}`,
+    p.native !== undefined ? `VLAN ${p.native ?? '-'}${p.nativeName ? ` ${p.nativeName}` : ''} (untagged)` : '',
+    p.tagged ? `Tagged: ${taggedTekst(p.tagged)}` : '', p.profile ? `Profiel: ${p.profile}` : '',
+    p.poe ? `PoE ${p.poe === 'UP' ? 'levert stroom' : 'uit'}` : '', p.clients?.length ? `Aangesloten: ${p.clients.join(', ')}` : ''].filter(Boolean).join('\n');
+  return (<>
+    <div className="un-poorten">{x.ports.map((p) => (
+      <div key={p.idx} className={`un-poort ${p.state === 'UP' ? 'up' : 'down'}`} title={titel(p)} style={p.native !== undefined ? { borderBottom: `3px solid ${vkleur(p.native)}` } : undefined}>
+        <b>{p.idx}</b><small>{p.state === 'UP' ? (p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed || '?'}M`) : '-'}</small>
+        {p.native !== undefined && <small className="un-pv" style={{ color: vkleur(p.native) }}>{p.tagged === 'alle' ? 'trunk' : `V${p.native ?? '-'}`}{p.tagged && p.tagged !== 'alle' && p.tagged !== 'geen' && p.tagged.length ? '+' : ''}</small>}
+        {p.poeOn && p.poe === 'UP' && <button type="button" title="PoE uit en weer aan" onClick={() => poe(x, p)}><Power size={10} /></button>}
+      </div>))}</div>
+    {metVlan && (
+      <div className="un-vlegenda">
+        {Object.entries(groepen).sort((a, b) => (+a[0].split('|')[0] || 0) - (+b[0].split('|')[0] || 0)).map(([k, nrs]) => { const [v, n] = k.split('|'); return (
+          <span key={k}><i style={{ background: vkleur(v === '-' ? null : +v) }} /><b>VLAN {v}{n ? ` ${n}` : ''}</b> poort {reeks(nrs)}</span>); })}
+        {trunks.length > 0 && <span><i style={{ background: 'transparent', border: '1px dashed #5b6775' }} /><b>Tagged</b> {trunks.map((p) => `${p.idx}: ${taggedTekst(p.tagged)}`).join(' · ')}</span>}
+        <button type="button" className="un-link" onClick={() => setLijst(!lijst)}>{lijst ? 'Lijst verbergen' : 'Alle poorten als lijst'}</button>
+      </div>)}
+    {lijst && (
+      <div className="un-tabel un-ptabel">
+        <div className="un-th p"><span>Poort</span><span>Status</span><span>VLAN (untagged)</span><span>Tagged</span><span>Profiel</span><span>Aangesloten</span></div>
+        {x.ports.map((p) => (
+          <div key={p.idx} className="un-tr p"><span><b>{p.idx}</b>{p.label && <small>{p.label}</small>}</span>
+            <span>{p.state === 'UP' ? `${p.speed >= 1000 ? `${p.speed / 1000} Gbit/s` : `${p.speed || '?'} Mbit/s`}${p.poe === 'UP' ? ' · PoE' : ''}` : 'niet in gebruik'}{p.uplinkPort && <Chip k="b">uplink</Chip>}</span>
+            <span style={{ color: vkleur(p.native) }}><b>{p.native != null ? `VLAN ${p.native}` : '-'}</b>{p.nativeName ? ` ${p.nativeName}` : ''}</span>
+            <span>{taggedTekst(p.tagged)}</span><span>{p.profile || '-'}</span><span>{(p.clients || []).join(', ') || '-'}</span></div>))}
+      </div>)}
+  </>);
 }
 
 function Clients({ d }) {
   const [q, setQ] = useState('');
   const [soort, setSoort] = useState('');
   const lijst = useMemo(() => d.clients.filter((c) => (!soort || (soort === 'gast' ? c.guest : c.type === soort))
-    && (!q || `${c.name} ${c.ip} ${c.mac} ${c.uplink}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => String(a.name).localeCompare(b.name)), [d, q, soort]);
+    && (!q || `${c.name} ${c.ip} ${c.mac} ${c.uplink} ${c.network || ''} ${c.vlan != null ? `vlan ${c.vlan}` : ''}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => String(a.name).localeCompare(b.name)), [d, q, soort]);
   const tel = (f) => d.clients.filter(f).length;
   return (
     <Card title="Verbonden apparaten" icon={Users} right={<SubNav items={[['', `Alles (${d.clients.length})`], ['WIRELESS', `Wifi (${tel((c) => c.type === 'WIRELESS')})`], ['WIRED', `Kabel (${tel((c) => c.type === 'WIRED')})`], ['gast', `Gasten (${tel((c) => c.guest)})`]]} value={soort} onChange={setSoort} />}>
-      <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, IP- of MAC-adres..." />
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, IP-, MAC-adres of VLAN..." />
       <div className="un-tabel" style={{ marginTop: 8 }}>
-        <div className="un-th c"><span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>Verbinding</span><span>Via</span><span>Sinds</span></div>
+        <div className="un-th c"><span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>VLAN / netwerk</span><span>Verbinding</span><span>Via</span><span>Sinds</span></div>
         {lijst.slice(0, 400).map((c) => (
           <div key={c.id} className="un-tr c"><span><b>{c.name || '-'}</b>{c.guest && <Chip k="p">gast</Chip>}</span><span>{c.ip || '-'}</span><span>{c.mac}</span>
+            <span style={{ color: vkleur(c.vlan) }}>{c.vlan != null ? <><b>VLAN {c.vlan}</b> {c.network}</> : '-'}</span>
             <span>{c.type === 'WIRELESS' ? <><Wifi size={12} /> wifi</> : c.type === 'WIRED' ? <><Plug size={12} /> kabel</> : c.type.toLowerCase()}</span><span>{c.uplink || '-'}</span><span>{sinds(c.since)}</span></div>))}
       </div>
       {lijst.length > 400 && <div className="hint">De eerste 400 van {lijst.length}; zoek om te filteren.</div>}
@@ -383,13 +421,14 @@ function Netwerken({ d, s, laad }) {
   return (
     <Card title="Netwerken en VLAN's" icon={Network}>
       <div className="un-tabel">
-        <div className="un-th n"><span>Naam</span><span>VLAN</span><span>Adresbereik</span><span>Gateway</span><span>DHCP</span><span>DNS</span><span>Status</span><span /></div>
+        <div className="un-th n"><span>Naam</span><span>VLAN</span><span>Adresbereik</span><span>Gateway</span><span>DHCP</span><span>DNS</span><span>Verbonden</span><span>Status</span><span /></div>
         {d.networks.map((x) => (
           <div key={x.id || x.name} className="un-tr n">
-            <span><b>{x.name}</b>{x.default && <Chip k="b">standaard</Chip>}{x.isolation && <Chip k="p">geïsoleerd</Chip>}{x.internet === false && <Chip k="o">geen internet</Chip>}</span>
+            <span><i className="un-vstip" style={{ background: vkleur(x.vlan ?? 1) }} /><b>{x.name}</b>{x.default && <Chip k="b">standaard</Chip>}{x.isolation && <Chip k="p">geïsoleerd</Chip>}{x.internet === false && <Chip k="o">geen internet</Chip>}</span>
             <span>{x.vlan ?? '-'}</span><span>{x.subnet || (d.detailsBusy ? '...' : '-')}</span><span>{x.gatewayIp || '-'}</span>
             <span>{x.dhcp === 'SERVER' ? `${x.dhcpStart || '?'} - ${x.dhcpStop || '?'}` : x.dhcp === 'RELAY' ? `doorgestuurd naar ${(x.relay || []).join(', ')}` : x.detail ? 'uit' : '-'}</span>
             <span>{x.dns?.length ? x.dns.join(', ') : x.detail ? 'automatisch' : '-'}</span>
+            <span>{x.clients ?? '-'}</span>
             <span><Chip k={x.enabled ? 'g' : 'mu'}>{x.enabled ? 'aan' : 'uit'}</Chip></span>
             <span>{d.connector && x.id && String(x.management).toUpperCase() === 'GATEWAY' && <Btn s icon={Pencil} onClick={() => wijzig(x)}>Wijzigen</Btn>}</span>
           </div>))}

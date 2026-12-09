@@ -478,6 +478,14 @@ def _unifi(unifi: list[dict]) -> str:
                      (d.get('version') or '') + (' (update beschikbaar)' if d.get('updatable') else ''),
                      status('online', 'g') if d.get('state') == 'ONLINE' else status(str(d.get('state') or 'onbekend').lower(), 'r')] for d in devs],
                    'Geen netwerkapparatuur gevonden in UniFi.')
+        for d in devs:   # v2.127.2: VLAN per switchpoort (alleen poorten in gebruik of met een afwijkende VLAN)
+            pts = [p for p in d.get('ports') or [] if 'native' in p and (p.get('state') == 'UP' or p.get('tagged') not in ('geen', '', None) or (p.get('native') not in (None, 1)))]
+            if pts:
+                h += f"<p><b>{e(d.get('name') or '')}</b> - VLAN per poort</p>"
+                h += tabel(['Poort', 'VLAN (untagged)', 'Tagged', 'Profiel', 'Aangesloten'],
+                           [[f"{p.get('idx')}{(' (' + p['label'] + ')') if p.get('label') else ''}", f"VLAN {p.get('native')} {p.get('nativeName') or ''}".strip() if p.get('native') is not None else '',
+                             "alle VLAN's (trunk)" if p.get('tagged') == 'alle' else ', '.join(f'VLAN {v}' for v in p['tagged']) if isinstance(p.get('tagged'), list) and p['tagged'] else 'geen',
+                             p.get('profile') or '', ', '.join(p.get('clients') or [])] for p in pts])
         nets = u.get('networks') or []
         if nets:
             h += tabel(['Netwerk', 'VLAN', 'Adresbereik', 'Gateway', 'DHCP', 'DNS', 'Bijzonderheden'],

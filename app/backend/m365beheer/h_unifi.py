@@ -533,14 +533,14 @@ def _net_detail(x: dict) -> dict:
             'detail': True}
 
 
-def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool = False) -> dict:
+def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool = False, lname: str = 'default') -> dict:
     """Achtergrond: details van netwerken en apparaten, daarna de belasting (CPU/geheugen/uptime). 5 min geldig."""
     with _lock:
         j = _JOBS.get(key)
         if j and (j['bezig'] or (not vers and time.time() - j['t'] < 300)):
             return j
-        j = {'bezig': True, 't': time.time(), 'dev': (j or {}).get('dev', {}), 'net': (j or {}).get('net', {}), 'stage': 'netwerken',
-             'todo': len(devs) * 2 + len(nets), 'done': 0}
+        j = {'bezig': True, 't': time.time(), 'dev': (j or {}).get('dev', {}), 'net': (j or {}).get('net', {}), 'stage': 'vlans',
+             'todo': len(devs) * 2 + len(nets) + 4, 'done': 0, 'vlan': (j or {}).get('vlan'), 'vlanError': (j or {}).get('vlanError', '')}
         _JOBS[key] = j
     namen = {d.get('id'): d.get('name') for d in devs}
     p = f'v1/sites/{lid}'
@@ -560,6 +560,17 @@ def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool
         from .clients import achtergrond
         try:
             with achtergrond():
+                try:
+                    j['vlan'] = _vlans_ophalen(host, lname or 'default', devs)
+                    j['vlanError'] = ''
+                except ApiFout as e:
+                    log.info('UniFi-VLAN %s: %s', key, e)
+                    j['vlanError'] = str(e)
+                except Exception as e:  # noqa: BLE001
+                    log.warning('UniFi-VLAN %s: %s', key, e, exc_info=True)
+                    j['vlanError'] = 'VLAN per poort kon niet worden verwerkt (zie logboek).'
+                j['done'] += 4
+                j['stage'] = 'netwerken'
                 for n in nets:
                     r = stap(lambda: _net(host, f"{p}/networks/{n.get('id')}"))
                     if r:
@@ -585,12 +596,150 @@ def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool
     return j
 
 
+# ---------------------------------------------------------------- VLAN's per poort (klassieke Network-API)
+# De officiele Integration API kent geen VLAN per switchpoort en geen VLAN per client. De klassieke Network-API van de console wel:
+# rest/networkconf (netwerken: _id, name, vlan), rest/portconf (poortprofielen), stat/device (port_table met native_networkconf_id,
+# tagged_vlan_mgmt auto|block_all|custom, excluded_networkconf_ids, portconf_id, port_overrides) en stat/sta (clients met vlan,
+# network, sw_mac, sw_port). Via de connector: /v1/connector/consoles/{host}/proxy/network/api/s/{site}/... NIET getest met een
+# echte console: of de connector met een API-sleutel deze paden doorlaat. Lukt het niet, dan `vlanError` en blijft de rest werken.
+_KLASSIEK_GEEN: dict = {}
+
+
+def _klassiek(host: str, site: str, pad: str) -> list:
+    g = _KLASSIEK_GEEN.get(host)
+    if g and time.time() - g[0] < 1800:
+        raise ApiFout(g[1])
+    try:
+        j = _req('GET', f'/v1/connector/consoles/{host}/proxy/network/api/s/{site}/{pad}', timeout=28, pogingen=2)
+    except ApiFout as e:
+        if getattr(e, 'status', 0) in (401, 403, 404, 405) or _is_timeout(e):
+            _KLASSIEK_GEEN[host] = (time.time(), f'VLAN per poort niet beschikbaar via de UniFi-cloud ({e})')
+        raise
+    d = j.get('data') if isinstance(j, dict) else j
+    return d if isinstance(d, list) else []
+
+
+def _vlan_label(n: dict | None) -> dict:
+    if not n:
+        return {}
+    v = n.get('vlan') if n.get('vlan_enabled', True) and n.get('vlan') not in (None, '') else (1 if n.get('purpose') in ('corporate', 'guest', None) else None)
+    try:
+        v = int(v) if v is not None else None
+    except (TypeError, ValueError):
+        v = None
+    return {'vlan': v, 'name': n.get('name') or ''}
+
+
+def _vlans_ophalen(host: str, lname: str, devs: list) -> dict:
+    """Per apparaat-id: {poort-idx: {native, nativeName, tagged ('alle' | 'geen' | [vlan's]), profile, clients[]}} + vlan per client-MAC."""
+    nets = _klassiek(host, lname, 'rest/networkconf')
+    _log_velden('klassiek-netwerk', nets[0] if nets else {})
+    time.sleep(_TEMPO)
+    try:
+        profielen = {x.get('_id'): x for x in _klassiek(host, lname, 'rest/portconf')}
+    except ApiFout:
+        profielen = {}
+    time.sleep(_TEMPO)
+    kdevs = _klassiek(host, lname, 'stat/device')
+    if kdevs:
+        _log_velden('klassiek-apparaat', kdevs[0])
+        pt = next((x.get('port_table')[0] for x in kdevs if x.get('port_table')), None)
+        _log_velden('klassiek-poort', pt or {})
+    time.sleep(_TEMPO)
+    try:
+        sta = _klassiek(host, lname, 'stat/sta')
+    except ApiFout:
+        sta = []
+    if sta:
+        _log_velden('klassiek-client', sta[0])
+    per_id = {n.get('_id'): n for n in nets}
+    lan = [n for n in nets if n.get('purpose') in ('corporate', 'guest', 'vlan-only')]
+    alle = sorted({x['vlan'] for x in (_vlan_label(n) for n in lan) if x.get('vlan')})
+    mac_id = {str(d.get('macAddress') or '').lower(): d.get('id') for d in devs}
+    op_poort: dict = {}
+    client_vlan: dict = {}
+    for c in sta:
+        mac = str(c.get('mac') or '').lower()
+        v = c.get('vlan')
+        if v in (None, '') and c.get('network_id') in per_id:
+            v = _vlan_label(per_id[c.get('network_id')]).get('vlan')
+        client_vlan[mac] = {'vlan': v, 'network': c.get('network') or (per_id.get(c.get('network_id')) or {}).get('name') or ''}
+        if c.get('sw_mac') and c.get('sw_port') is not None:
+            op_poort.setdefault((str(c['sw_mac']).lower(), int(c['sw_port'])), []).append(c.get('name') or c.get('hostname') or c.get('mac'))
+    uit: dict = {}
+    for kd in kdevs:
+        did = mac_id.get(str(kd.get('mac') or '').lower())
+        if not did:
+            continue
+        over = {o.get('port_idx'): o for o in kd.get('port_overrides') or []}
+        poorten = {}
+        for pt in kd.get('port_table') or []:
+            idx = pt.get('port_idx')
+            x = {**pt, **{k: v for k, v in (over.get(idx) or {}).items() if v is not None}}
+            prof = profielen.get(x.get('portconf_id')) or {}
+            native = x.get('native_networkconf_id') or prof.get('native_networkconf_id')
+            mgmt = x.get('tagged_vlan_mgmt') or prof.get('tagged_vlan_mgmt')
+            fwd = x.get('forward') or prof.get('forward')
+            if mgmt == 'block_all' or fwd in ('native', 'disabled'):
+                tagged = 'geen'
+            elif mgmt == 'custom' or fwd == 'customize':
+                weg = set(x.get('excluded_networkconf_ids') or prof.get('excluded_networkconf_ids') or [])
+                mee = x.get('tagged_networkconf_ids') or prof.get('tagged_networkconf_ids')
+                ids = mee if mee else [n.get('_id') for n in lan if n.get('_id') not in weg]
+                tagged = sorted({_vlan_label(per_id.get(i)).get('vlan') for i in ids if i != native and _vlan_label(per_id.get(i)).get('vlan')})
+            elif mgmt == 'auto' or fwd == 'all':
+                tagged = 'alle'
+            else:
+                tagged = ''
+            nl = _vlan_label(per_id.get(native)) if native else ({'vlan': 1, 'name': next((n.get('name') for n in lan if n.get('attr_no_delete') or n.get('is_default')), 'Default')} if not prof else {})
+            poorten[idx] = {'native': nl.get('vlan'), 'nativeName': nl.get('name') or '', 'tagged': tagged, 'profile': prof.get('name') or '',
+                            'label': x.get('name') if x.get('name') and not re.fullmatch(r'Port \d+', str(x.get('name'))) else '',
+                            'uplinkPort': bool(x.get('is_uplink')), 'clients': op_poort.get((str(kd.get('mac') or '').lower(), idx), [])[:6],
+                            'allVlans': len(alle)}
+        uit[did] = poorten
+    return {'ports': uit, 'clients': client_vlan, 'vlans': alle}
+
+
 def _samenvoegen(uit: dict) -> dict:
     j = _JOBS.get(uit['site']['key']) or {}
     for d in uit.get('devices') or []:
         d.update((j.get('dev') or {}).get(d['id'], {}))
     for n in uit.get('networks') or []:
         n.update((j.get('net') or {}).get(n['id'], {}))
+    vl = j.get('vlan') or {}
+    for d in uit.get('devices') or []:
+        pv = (vl.get('ports') or {}).get(d['id']) or {}
+        if pv and d.get('ports'):
+            d['ports'] = [{**p, **(pv.get(p.get('idx')) or {})} for p in d['ports']]
+        elif pv and not d.get('ports'):
+            d['vlanPorts'] = [{'idx': k, **v} for k, v in sorted(pv.items(), key=lambda x: x[0] or 0)]
+    subnetten = []
+    for n in uit.get('networks') or []:
+        try:
+            if n.get('subnet'):
+                subnetten.append((ipaddress.ip_network(n['subnet'], strict=False), n))
+        except ValueError:
+            pass
+    for c in uit.get('clients') or []:
+        k = (vl.get('clients') or {}).get(str(c.get('mac') or '').lower())
+        if k and k.get('vlan') is not None:
+            c['vlan'], c['network'] = k['vlan'], k.get('network') or ''
+            continue
+        try:
+            ip = ipaddress.ip_address(c.get('ip')) if c.get('ip') else None
+        except ValueError:
+            ip = None
+        n = next((n for net, n in subnetten if ip and ip in net), None)
+        if n:
+            c['vlan'], c['network'] = n.get('vlan') if n.get('vlan') is not None else 1, n.get('name') or ''
+    per_vlan: dict = {}
+    for c in uit.get('clients') or []:
+        if c.get('vlan') is not None:
+            per_vlan[c['vlan']] = per_vlan.get(c['vlan'], 0) + 1
+    for n in uit.get('networks') or []:
+        n['clients'] = per_vlan.get(n.get('vlan') if n.get('vlan') is not None else 1, 0) if per_vlan else None
+    uit['vlanError'] = j.get('vlanError', '')
+    uit['vlanPorts'] = bool(vl.get('ports'))
     uit['detailsBusy'] = bool(j.get('bezig'))
     uit['progress'] = {'done': j.get('done', 0), 'todo': j.get('todo', 0), 'stage': j.get('stage', '')}
     return uit
@@ -706,7 +855,7 @@ def un_site(c: Ctx, b: dict) -> dict:
     key = str(b.get('key') or '')
     d = _site_data(key, bool(b.get('fresh')))
     if d.get('localSiteId') and d.get('_ruw'):
-        _job_start(key, d['site']['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'], bool(b.get('fresh')))
+        _job_start(key, d['site']['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'], bool(b.get('fresh')), d['site'].get('localName') or 'default')
     return _naar_buiten(d)
 
 
@@ -718,7 +867,8 @@ def un_site_details(c: Ctx, b: dict) -> dict:
     if not d:
         return {'devices': [], 'networks': [], 'detailsBusy': False}
     u = _naar_buiten(d[1])
-    return {'devices': u.get('devices') or [], 'networks': u.get('networks') or [], 'detailsBusy': u['detailsBusy'], 'progress': u['progress']}
+    return {'devices': u.get('devices') or [], 'networks': u.get('networks') or [], 'clients': u.get('clients') or [], 'detailsBusy': u['detailsBusy'],
+            'progress': u['progress'], 'vlanError': u.get('vlanError', ''), 'vlanPorts': u.get('vlanPorts', False)}
 
 
 def _site_lid(b: dict) -> tuple:
@@ -900,7 +1050,7 @@ def voor_documentatie(c: Ctx, company_id, naam: str, wacht: float = 60) -> list[
             try:
                 d = _site_data(site['key'])
                 if d.get('localSiteId') and d.get('_ruw'):
-                    _job_start(site['key'], site['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'])
+                    _job_start(site['key'], site['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'], lname=site.get('localName') or 'default')
                     eind = time.time() + wacht
                     while (_JOBS.get(site['key']) or {}).get('bezig') and time.time() < eind:
                         time.sleep(1)
