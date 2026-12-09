@@ -5756,14 +5756,14 @@ def _pf_toestand():
                  {'id': 'opt1', 'enable': True, 'range_from': '192.168.20.100', 'range_to': '192.168.20.150', 'dnsserver': [], 'staticmap': []}],
         'leases': [{'ip': ip, 'mac': mac, 'hostname': h, 'if': 'opt1' if ip.startswith('192.168.20') else 'lan', 'starts': '2026/12/09 07:12:00', 'ends': '2026/12/09 09:12:00',
                     'online_status': 'active/online' if on else 'idle/offline', 'active_status': 'active'} for ip, mac, h, on in leases],
-        'rules': [{'id': i, 'interface': [ifc], 'type': t, 'protocol': p, 'source': s, 'destination': d, 'destination_port': port, 'descr': ds, 'disabled': dis}
+        'rules': [{'id': i, 'interface': [ifc], 'type': t, 'protocol': p, 'source': s, 'destination': d, 'destination_port': port, 'descr': ds, 'disabled': dis, 'tracker': 1700000000 + i, 'ipprotocol': 'inet'}
                   for i, (ifc, t, p, s, d, port, ds, dis) in enumerate([
-                      ('wan', 'pass', 'tcp', 'any', 'wanip', '443', 'RDP Gateway (HTTPS)', False), ('wan', 'pass', 'udp', 'any', 'wanip', '1194', 'OpenVPN', False),
-                      ('wan', 'pass', 'tcp', 'Justdata_kantoor', 'wanip', '8443', 'Beheer alleen vanaf Justdata', False),
+                      ('wan', 'pass', 'tcp', 'any', 'wan:ip', '443', 'RDP Gateway (HTTPS)', False), ('wan', 'pass', 'udp', 'any', 'wan:ip', '1194', 'OpenVPN', False),
+                      ('wan', 'pass', 'tcp', 'Justdata_kantoor', 'wan:ip', '8443', 'Beheer alleen vanaf Justdata', False),
                       ('lan', 'pass', 'any', 'lan', 'any', None, 'Standaard LAN naar alles', False), ('opt1', 'block', 'any', 'opt1', 'lan', None, 'Back-up-VLAN niet naar LAN', False),
                       ('opt1', 'pass', 'tcp', 'opt1', 'any', '443', 'Back-up naar cloud', False), ('lan', 'pass', 'tcp', 'lan', 'any', '25', 'Oude SMTP-relay (tijdelijk)', True)])],
-        'nat': [{'id': 0, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wanip', 'destination_port': '443', 'target': '192.168.10.22', 'local_port': '443', 'descr': 'RDP Gateway', 'disabled': False},
-                {'id': 1, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wanip', 'destination_port': '3389', 'target': '192.168.10.22', 'local_port': '3389', 'descr': 'RDP direct (oud)', 'disabled': True}],
+        'nat': [{'id': 0, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wan:ip', 'destination_port': '443', 'target': '192.168.10.22', 'local_port': '443', 'descr': 'RDP Gateway', 'disabled': False},
+                {'id': 1, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wan:ip', 'destination_port': '3389', 'target': '192.168.10.22', 'local_port': '3389', 'descr': 'RDP direct (oud)', 'disabled': True}],
         'users': [{'id': 0, 'name': 'admin', 'descr': 'System Administrator', 'scope': 'system', 'disabled': False, 'priv': ['page-all']},
                   {'id': 1, 'name': 'vpn.beheer', 'descr': 'OpenVPN Justdata', 'scope': 'user', 'disabled': False, 'cert': ['c1']},
                   {'id': 2, 'name': 'vpn.leverancier', 'descr': 'OpenVPN leverancier ERP', 'scope': 'user', 'disabled': True, 'cert': ['c2']},
@@ -5798,6 +5798,35 @@ def _pf_certs_start():
     return [{'id': 0, 'refid': 'ca1', 'descr': 'Klant-OpenVPN-CA', 'crt': ca_crt, 'prv': ca_prv}], certs
 
 
+def _pf_zoek(t, p):
+    """Zoeken zoals de REST API: alle meegegeven velden moeten kloppen."""
+    from urllib.parse import parse_qsl
+    q = {k: v for k, v in parse_qsl(p.split('?', 1)[1]) if k != 'limit'}
+    return [x for x in t['nat' if '/port_forwards' in p else 'rules'] if all(str(x.get(k) if x.get(k) is not None else 'null') == v for k, v in q.items())]
+
+
+def _pf_zet(lijst, x, plek):
+    if x is not None and plek is not None:
+        lijst.remove(x)
+        lijst.insert(plek, x)
+    for n, y in enumerate(lijst):
+        y['id'] = n
+
+
+def _pf_fout(t, b):
+    """Adrescontrole van de REST API (FilterAddressField): any, IP, netwerk, alias, interface of interface:ip."""
+    import ipaddress as _ip
+    for k in ('source', 'destination'):
+        a = str(b.get(k) or 'any').lstrip('!')
+        if a in ('any', '(self)', 'Justdata_kantoor') or a.removesuffix(':ip') in ('wan', 'lan', 'opt1', 'opt2'):
+            continue
+        try:
+            _ip.ip_network(a, strict=False)
+        except ValueError:
+            return {'s': 400, 'b': json.dumps({'code': 400, 'message': f'Field `{k}` received invalid value `{a}`'}), 'e': ''}
+    return None
+
+
 def _pf_verwerk(fid, r):
     if fid not in _PF_T:
         _PF_T[fid] = _pf_toestand()
@@ -5826,6 +5855,8 @@ def _pf_verwerk(fid, r):
             return ok(t['leases'])
         if p.endswith('/services/dhcp_servers'):
             return ok(t['dhcp'])
+        if '/firewall/rules?' in p or '/port_forwards?' in p:
+            return ok(_pf_zoek(t, p))
         if p.endswith('/firewall/rules'):
             return ok(t['rules'])
         if p.endswith('/nat/port_forwards'):
@@ -5867,18 +5898,27 @@ def _pf_verwerk(fid, r):
         return ok({})
     lijst = {'/api/v2/firewall/rule': 'rules', '/api/v2/firewall/nat/port_forward': 'nat', '/api/v2/user': 'users'}.get(p)
     if lijst and m == 'PATCH':
-        x = next(x for x in t[lijst] if x['id'] == b['id'])
-        x.update({k: v for k, v in b.items() if k not in ('id', 'password')})
+        x = next((x for x in t[lijst] if x['id'] == b.get('id')), None)
+        if not x:
+            return {'s': 400, 'b': json.dumps({'code': 400, 'message': 'Field `id` is required.'}), 'e': ''}
+        if lijst != 'users' and (mis := _pf_fout(t, b)):
+            return mis
+        x.update({k: v for k, v in b.items() if k not in ('id', 'password', 'placement')})
+        _pf_zet(t[lijst], x, b.get('placement'))
         return ok(x)
-    if p.startswith('/api/v2/firewall/nat/port_forward?id=') and m == 'DELETE':
-        i = int(p.split('=')[1])
-        t['nat'] = [x for x in t['nat'] if x['id'] != i]
-        for n, x in enumerate(t['nat']):
-            x['id'] = n
-        return ok({})
+    if m == 'DELETE' and ('/port_forwards?' in p or '/firewall/rules?' in p):
+        weg, k = _pf_zoek(t, p), 'nat' if '/port_forwards?' in p else 'rules'
+        uit_ = [dict(x) for x in weg]
+        t[k][:] = [x for x in t[k] if x not in weg]
+        _pf_zet(t[k], None, None)
+        return ok(uit_)
     if lijst in ('nat', 'rules') and m == 'POST':
-        t[lijst].append({**b, 'id': len(t[lijst])})
-        return ok({'id': len(t[lijst]) - 1})
+        if mis := _pf_fout(t, b):
+            return mis
+        x = {**{k: v for k, v in b.items() if k != 'placement'}, 'id': len(t[lijst]), 'tracker': 1800000000 + len(t[lijst])}
+        t[lijst].append(x)
+        _pf_zet(t[lijst], x, b.get('placement'))
+        return ok({'id': x['id']})
     if lijst == 'users' and m == 'POST':
         t['users'].append({'id': len(t['users']), 'name': b['name'], 'descr': b.get('descr'), 'scope': 'user', 'disabled': False, 'cert': b.get('cert') or []})
         return ok({})
@@ -5912,6 +5952,8 @@ def _pf_uitvoer(fw, v):
         def rep(m):
             o = vorig.get(int(m.group(1)))
             for n in m.group(2).split('.'):
+                if isinstance(o, list):
+                    o = o[0] if len(o) == 1 else None
                 o = (o or {}).get(n) if isinstance(o, dict) else None
             return json.dumps(o)
         return json.loads(_re.sub(r'"@@(\d+):([A-Za-z0-9_.]+)@@"', rep, t))

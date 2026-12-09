@@ -27,8 +27,12 @@ import json
 import logging
 import re
 import secrets
+import shutil
+import subprocess
+import sys
 import threading
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -38,6 +42,7 @@ from cryptography.hazmat.primitives import hashes, padding as sympad
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from . import vpninstaller
 from .clients import ApiFout
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
@@ -69,7 +74,8 @@ LEES = {
 NA = {   # na een wijziging alleen deze lijsten opnieuw lezen
     'dhcp.vast': ('dhcp', 'leases'), 'dhcp.weg': ('dhcp', 'leases'), 'regel': ('rules',), 'nat': ('nat',),
     'gebruiker': ('users',), 'gebruiker.nieuw': ('users',), 'wachtwoord': ('users',), 'dienst': ('services',), 'herstart': (),
-    'nat.nieuw': ('nat', 'rules'), 'nat.wijzig': ('nat',), 'nat.weg': ('nat', 'rules'),
+    'nat.nieuw': ('nat', 'rules'), 'nat.wijzig': ('nat', 'rules'), 'nat.weg': ('nat', 'rules'),
+    'regel.nieuw': ('rules',), 'regel.wijzig': ('rules',), 'regel.weg': ('rules',),
     'vpn.nieuw': ('users', 'certs'), 'cert.vernieuw': ('users', 'certs'), 'cert.nieuw': ('users', 'certs'),
 }
 CERT_DAGEN = 3650     # standaard looptijd van een gebruikerscertificaat (zoals pfSense)
@@ -80,9 +86,14 @@ BIJNA = 30            # 'verloopt binnenkort'
 def _instellingen(vers: bool = False) -> dict:
     w = GEDEELD.lees_raw('pfsense', 0 if vers else 120)
     try:
-        return json.loads(w) if w else {}
+        d = json.loads(w) if w else {}
     except ValueError:
         return {}
+    for fw in d.get('firewalls') or []:
+        # Al gekoppeld op deze server: de API-sleutel staat daar nog, ook als een latere voorbereiding de stand terugzette.
+        if fw.get('state') == 'sleutel' and fw.get('linkedAt') and fw.get('pub'):
+            fw['state'] = 'gekoppeld'
+    return d
 
 
 def _wijzig(fn) -> dict:
@@ -177,27 +188,42 @@ def _doel(fw: dict) -> str:
     return f"{sch}://{fw['address']}:{int(fw.get('port') or (80 if sch == 'http' else 443))}"
 
 
-def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str = '', na=None) -> str:
-    """Start een Datto-job op de server van de klant. soort 'init' of een werksoort. na(job) draait als hij klaar is."""
+def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str = '', na=None, eerst: str = '') -> str:
+    """Start een Datto-job op de server van de klant. soort 'init' of een werksoort. na(job) draait als hij klaar is.
+    eerst = id van de voorbereiding waarop gewacht wordt (de sleutel blijft zolang alleen in het geheugen)."""
     jid = secrets.token_hex(8)
     job = {'id': jid, 'fw': fw['id'], 'soort': soort, 'state': 'wacht', 'start': time.time(), 'by': wie, 'error': '', 'result': None}
-    variabelen = {'Actie': 'init', 'Verzoek': ''}
-    priv = None
-    if soort != 'init':
-        if not fw.get('pub'):
-            raise ApiFout('De server van deze firewall is nog niet voorbereid. Kies Opnieuw koppelen.')
+    if soort != 'init' and not eerst and not fw.get('pub'):
+        raise ApiFout('De server van deze firewall is nog niet voorbereid. Kies Opnieuw voorbereiden.')
+    if eerst:
+        job['fase'] = 'voorbereiden'
+    _JOBS[jid] = job
+
+    def verzoek_voor(doel: dict) -> tuple:
+        if soort == 'init':
+            return None, {'Actie': 'init', 'Verzoek': ''}
         priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        verzoek = {'t': _doel(fw), 'reqs': reqs or [], 'pub': _pub_van(priv), 'nr': secrets.token_hex(12), 'exp': int(time.time()) + 7200}
+        verzoek = {'t': _doel(doel), 'reqs': reqs or [], 'pub': _pub_van(priv), 'nr': secrets.token_hex(12), 'exp': int(time.time()) + 7200}
         if key:
             verzoek['k'] = key
-        variabelen = {'Actie': 'run', 'Verzoek': _envelop(fw['pub'], json.dumps(verzoek).encode())}
-    _JOBS[jid] = job
+        return priv, {'Actie': 'run', 'Verzoek': _envelop(doel['pub'], json.dumps(verzoek).encode())}
 
     def draai() -> None:
         from .clients import achtergrond
         try:
             with achtergrond():
-                tekst = UITVOER(fw, variabelen) if UITVOER else _datto(fw, soort, variabelen)
+                doel = fw
+                if eerst:
+                    while _JOBS[eerst]['state'] == 'wacht':
+                        time.sleep(0.5)
+                    if _JOBS[eerst]['state'] == 'fout':
+                        raise ApiFout(_JOBS[eerst]['error'])
+                    doel = _fw(fw['id'], True)
+                    if not doel.get('pub'):
+                        raise ApiFout('De server is nog niet voorbereid. Kies Opnieuw voorbereiden.')
+                    job['fase'] = ''
+                priv, variabelen = verzoek_voor(doel)
+                tekst = UITVOER(doel, variabelen) if UITVOER else _datto(doel, soort, variabelen)
             if soort == 'init':
                 m = re.search(r'JDPF-PUB:([A-Za-z0-9+/=]+)\|([A-Za-z0-9+/=]+)\|?(\S*)', tekst or '')
                 if not m:
@@ -351,7 +377,8 @@ def _vorm(ruw: dict, vorige: dict | None) -> dict:
                         'type': _v(x, 'type', standaard='pass'), 'proto': _v(x, 'protocol', standaard='any'), 'ipv': _v(x, 'ipprotocol'),
                         'src': _adres(_v(x, 'source')), 'srcPort': _v(x, 'source_port'), 'dst': _adres(_v(x, 'destination')), 'dstPort': _v(x, 'destination_port'),
                         'descr': _v(x, 'descr', standaard=''), 'disabled': bool(_v(x, 'disabled', standaard=False)), 'log': bool(_v(x, 'log', standaard=False)),
-                        'floating': bool(_v(x, 'floating', standaard=False))} for x in _lijst(g('rules'))]
+                        'floating': bool(_v(x, 'floating', standaard=False)), 'assoc': _v(x, 'associated_rule_id', standaard=''),
+                        'gw': _v(x, 'gateway', standaard=''), 'sched': _v(x, 'sched', standaard='')} for x in _lijst(g('rules'))]
     if g('nat') is not None:
         st['nat'] = [{'id': _v(x, 'id'), 'iface': _v(x, 'interface'), 'proto': _v(x, 'protocol'), 'src': _adres(_v(x, 'source')), 'dst': _adres(_v(x, 'destination')),
                       'srcRaw': _v(x, 'source', standaard='any') if not isinstance(_v(x, 'source'), dict) else _adres(_v(x, 'source')),
@@ -514,9 +541,15 @@ def _ververs(fw: dict, wie: str = '', sleutels: list | None = None) -> str:
     return jid
 
 
+def _inrichting(fid: str) -> dict | None:
+    """De laatste voorbereiding of koppeling van deze firewall in deze app (loopt of net klaar/mislukt)."""
+    j = next((x for x in reversed(list(_JOBS.values())) if x['fw'] == fid and x['soort'] in ('init', 'koppelen')), None)
+    return {k: j.get(k) for k in ('id', 'soort', 'state', 'error', 'fase')} | {'seconds': int((j.get('end') or time.time()) - j['start'])} if j else None
+
+
 def _naar_buiten(fw: dict) -> dict:
     return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
-                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError')} | {'prepared': bool(fw.get('pub'))}
+                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost')} | {'prepared': bool(fw.get('pub'))}
 
 
 def _samenvatting(st: dict | None) -> dict:
@@ -540,6 +573,7 @@ def pf_lijst(c: Ctx, b: dict) -> dict:
         x = _naar_buiten(fw)
         x['summary'] = _samenvatting((_STAND.get(fw['id']) or (0, None))[1])
         x['busy'] = bool(_BEZIG.get(fw['id']))
+        x['setup'] = _inrichting(fw['id'])
         uit.append(x)
     _backup_bewaker_start()
     return {'firewalls': sorted(uit, key=lambda x: (str(x.get('companyName') or '').lower(), str(x.get('name') or ''))),
@@ -556,7 +590,7 @@ def pf_status(c: Ctx, b: dict) -> dict:
     if fw.get('state') == 'gekoppeld' and not jid and (b.get('vers') or not st or time.time() - (st.get('ts') or 0) > STAND_VERS):
         jid = _ververs(fw, _wie(c))
     job = _JOBS.get(jid) if jid else None
-    return {'firewall': _naar_buiten(fw), 'stand': st, 'busy': bool(job and job['state'] == 'wacht'),
+    return {'firewall': _naar_buiten(fw), 'stand': st, 'busy': bool(job and job['state'] == 'wacht'), 'setup': _inrichting(fw['id']), 'exe': vpninstaller.kan(),
             'job': {k: job.get(k) for k in ('id', 'state', 'error', 'start', 'soort')} if job else None}
 
 
@@ -569,6 +603,8 @@ def pf_job(c: Ctx, b: dict) -> dict:
     uit['seconds'] = int((j.get('end') or time.time()) - j['start'])
     if j['state'] == 'klaar' and j.get('uitkomst') is not None:
         uit['result'] = j['uitkomst']
+        if 'inline' in j['uitkomst']:   # bevat de private sleutel: een keer doorgeven, niet in het geheugen houden
+            j['uitkomst'] = {k: v for k, v in j['uitkomst'].items() if k != 'inline'}
     return uit
 
 
@@ -618,7 +654,11 @@ def pf_toevoegen(c: Ctx, b: dict) -> dict:
 def _init(fw: dict) -> str:
     def na(job):
         r = job['result']
-        _zet_fw(fw['id'], pub=r['pub'], state='sleutel', serverName=r.get('server') or fw.get('deviceName'), prepError='')
+        nu = _fw(fw['id'], True)
+        if nu.get('deviceUid') != fw.get('deviceUid'):
+            return   # intussen een andere server gekozen
+        # Al gekoppeld (ook als dat tijdens deze job gebeurde): zo laten, de API-sleutel staat nog op de server.
+        _zet_fw(fw['id'], pub=r['pub'], state='gekoppeld' if nu.get('linkedAt') else 'sleutel', serverName=r.get('server') or fw.get('deviceName'), prepError='')
     return _job(fw, 'init', na=na)
 
 
@@ -627,8 +667,12 @@ def pf_voorbereiden(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     _eis_directie(c)
     fw = _fw(str(b.get('id') or ''), True)
-    if b.get('deviceUid'):
-        fw = _zet_fw(fw['id'], deviceUid=str(b['deviceUid']), deviceName=str(b.get('deviceName') or ''), pub=None, state='voorbereiden')
+    if b.get('deviceUid') and str(b['deviceUid']) != str(fw.get('deviceUid')):   # andere server: daar staat de API-sleutel niet
+        fw = _zet_fw(fw['id'], deviceUid=str(b['deviceUid']), deviceName=str(b.get('deviceName') or ''), pub=None, state='voorbereiden', linkedAt=None)
+    else:
+        loopt = _inrichting(fw['id'])
+        if loopt and loopt['state'] == 'wacht':   # nooit twee tegelijk
+            return {'job': loopt['id']}
     return {'job': _init(fw)}
 
 
@@ -654,8 +698,14 @@ def pf_koppel(c: Ctx, b: dict) -> dict:
         _zet_fw(fw['id'], state='gekoppeld', version=(v or {}).get('version') if isinstance(v, dict) else None, pin=job['result'].get('pin') or '',
                 linkedAt=datetime.now().strftime('%d-%m-%Y %H:%M'), linkedBy=wie, missing=[])
         job['uitkomst'] = {'version': (v or {}).get('version') if isinstance(v, dict) else None}
-    jid = _job(fw, 'koppelen', [{'m': 'GET', 'p': LEES['version']}], key=sleutel, wie=wie, na=na)
-    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: API-sleutel versleuteld naar {fw.get('deviceName')} gestuurd om te koppelen.")
+    eerst = ''
+    if not fw.get('pub'):   # server nog niet klaar: wachten op de lopende voorbereiding, of er een starten
+        loopt = _inrichting(fw['id'])
+        if loopt and loopt['state'] == 'wacht' and loopt['soort'] == 'koppelen':
+            raise ApiFout('Deze firewall wordt al gekoppeld. Wacht tot dat klaar is.')
+        eerst = loopt['id'] if loopt and loopt['state'] == 'wacht' else _init(fw)
+    jid = _job(fw, 'koppelen', [{'m': 'GET', 'p': LEES['version']}], key=sleutel, wie=wie, na=na, eerst=eerst)
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: API-sleutel gaat versleuteld naar {fw.get('deviceName')} om te koppelen" + (' zodra die is voorbereid.' if eerst else '.'))
     return {'job': jid}
 
 
@@ -725,6 +775,9 @@ def pf_actie(c: Ctx, b: dict) -> dict:
     dhcp.vast {items: [{iface, mac, ip, hostname, descr}]}   vast DHCP-adres (ook in bulk)
     dhcp.weg  {items: [{iface, id, mac}]}                    vaste toewijzing weghalen
     regel     {items: [id], disabled: bool}                  firewallregel(s) aan/uit (daarna toepassen)
+    regel.nieuw {regel: {type, iface, ipv, proto, src, srcPort, dst, dstPort, descr, disabled, log}, plek: ''|'boven'|'onder'|<id>}
+    regel.wijzig {ruleId, regel, plek}                       alleen wat echt verandert gaat naar de pfSense
+    regel.weg {items: [id]}                                  firewallregel(s) verwijderen
     nat       {items: [id], disabled: bool}                  port forward(s) aan/uit
     gebruiker {items: [id], disabled: bool}                  (VPN-)gebruiker(s) aan/uit
     gebruiker.nieuw {name, password, descr}                  lokale gebruiker (bijv. OpenVPN)
@@ -739,6 +792,7 @@ def pf_actie(c: Ctx, b: dict) -> dict:
     soort = str(b.get('soort') or '')
     items = b.get('items') or []
     reqs, wat, toepassen = [], '', ''
+    ctl, plekctl = set(), set()   # stappen die eerst controleren of een regel nog dezelfde is (zie _controle)
     if soort == 'dhcp.vast':
         gezien = set()
         for x in items[:100]:
@@ -764,9 +818,13 @@ def pf_actie(c: Ctx, b: dict) -> dict:
         pad = {'regel': '/api/v2/firewall/rule', 'nat': '/api/v2/firewall/nat/port_forward', 'gebruiker': '/api/v2/user'}[soort]
         uit = bool(b.get('disabled'))
         for i in sorted({int(x) for x in items}, reverse=True)[:200]:
-            reqs.append({'m': 'PATCH', 'p': pad, 'b': {'id': i, 'disabled': uit}})
+            if soort == 'gebruiker':
+                reqs.append({'m': 'PATCH', 'p': pad, 'b': {'id': i, 'disabled': uit}})
+            else:
+                n = _controle(reqs, ctl, soort, st, i)
+                reqs.append({'m': 'PATCH', 'p': pad, 'als': n, 'b': {'id': f'@@{n}:data.id@@', 'disabled': uit}})
         naam = {'regel': 'firewallregel(s)', 'nat': 'port forward(s)', 'gebruiker': 'gebruiker(s)'}[soort]
-        wat = f"{len(reqs)} {naam} {'uitgezet' if uit else 'aangezet'} ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
+        wat = f"{len(set(map(str, items)))} {naam} {'uitgezet' if uit else 'aangezet'} ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
         toepassen = '/api/v2/firewall/apply' if soort in ('regel', 'nat') else ''
     elif soort == 'gebruiker.nieuw':
         naam = str(b.get('name') or '').strip()
@@ -790,24 +848,53 @@ def pf_actie(c: Ctx, b: dict) -> dict:
         wat = f"dienst(en) {', '.join(str(x) for x in (b.get('labels') or items)[:8])}: {act}"
     elif soort in ('nat.nieuw', 'nat.wijzig'):
         x = b.get('nat') or {}
-        body = _nat_body(x, st)
         if soort == 'nat.wijzig':
-            body['id'] = int(b.get('natId'))
-            reqs.append({'m': 'PATCH', 'p': '/api/v2/firewall/nat/port_forward', 'b': body})
+            oud = _uit_stand(st, 'nat', b.get('natId'))
+            # bestemming (bijv. een virtueel WAN-adres) behouden zolang de interface gelijk blijft
+            body = _nat_body({**x, 'dst': oud.get('dstRaw') if str(x.get('iface')) == str(oud.get('iface')) else ''}, st)
+            n = _controle(reqs, ctl, 'nat', st, oud['id'])
+            body['id'] = f'@@{n}:data.id@@'
+            reqs.append({'m': 'PATCH', 'p': '/api/v2/firewall/nat/port_forward', 'als': n, 'b': body})
             wat = f"port forward '{body['descr']}' gewijzigd ({body['protocol']} {body['destination_port']} -> {body['target']}:{body['local_port']})"
         else:
+            body = _nat_body(x, st)
             reqs.append({'m': 'POST', 'p': '/api/v2/firewall/nat/port_forward', 'b': body})
             if x.get('rule', True):   # bijbehorende firewallregel (zonder regel komt het verkeer er niet door)
                 reqs.append({'m': 'POST', 'p': '/api/v2/firewall/rule', 'als': 0, 'b': {
                     'type': 'pass', 'interface': [body['interface']], 'ipprotocol': 'inet', 'protocol': body['protocol'], 'source': body['source'],
-                    'destination': body['target'], 'destination_port': body['local_port'], 'descr': f"NAT {body['descr']}"[:120]}})
+                    'destination': body['target'], 'destination_port': _lokale_reeks(body), 'descr': f"NAT {body['descr']}"[:120]}})
             wat = f"port forward '{body['descr']}' aangemaakt ({body['protocol']} {body['destination_port']} -> {body['target']}:{body['local_port']}{', met firewallregel' if x.get('rule', True) else ''})"
         toepassen = '/api/v2/firewall/apply'
     elif soort == 'nat.weg':
         ids = sorted({int(i) for i in items}, reverse=True)   # van achter naar voren: pfSense nummert na verwijderen opnieuw
         for i in ids[:100]:
-            reqs.append({'m': 'DELETE', 'p': f'/api/v2/firewall/nat/port_forward?id={i}'})
+            reqs.append({'m': 'DELETE', 'p': _precies('nat', st, i)})
         wat = f"{len(reqs)} port forward(s) verwijderd ({', '.join(str(x) for x in (b.get('labels') or items)[:8])}); bijbehorende firewallregels blijven staan"
+        toepassen = '/api/v2/firewall/apply'
+    elif soort in ('regel.nieuw', 'regel.wijzig'):
+        x, plek = b.get('regel') or {}, str(b.get('plek') if b.get('plek') is not None else '')
+        oud = _uit_stand(st, 'regel', b.get('ruleId')) if soort == 'regel.wijzig' else None
+        body = _regel_body(x, st, oud)
+        naam = str(x.get('descr') or '').strip() or f"{x.get('src') or 'any'} -> {x.get('dst') or 'any'}"
+        anker = _plek(st, oud, str((oud or {}).get('iface') or body.get('interface', [''])[0]), plek)
+        if anker is not None:
+            n = _controle(reqs, plekctl, 'regel', st, anker)
+            body['placement'] = f'@@{n}:data.id@@'
+        if oud:
+            if not body:
+                raise ApiFout('Er is niets gewijzigd.')
+            n = _controle(reqs, ctl, 'regel', st, oud['id'])
+            reqs.append({'m': 'PATCH', 'p': '/api/v2/firewall/rule', 'als': n, 'b': {**body, 'id': f'@@{n}:data.id@@'}})
+            wat = f"firewallregel '{naam}' gewijzigd ({', '.join(k for k in body)})"
+        else:
+            reqs.append({'m': 'POST', 'p': '/api/v2/firewall/rule', 'b': body})
+            wat = (f"firewallregel '{naam}' aangemaakt op {body['interface'][0]} ({body['type']} {body['protocol'] or 'any'} "
+                   f"{body['source']} -> {body['destination']}{' poort ' + str(body['destination_port']) if body.get('destination_port') else ''})")
+        toepassen = '/api/v2/firewall/apply'
+    elif soort == 'regel.weg':
+        for i in sorted({int(i) for i in items}, reverse=True)[:100]:   # van achter naar voren: pfSense nummert opnieuw
+            reqs.append({'m': 'DELETE', 'p': _precies('regel', st, i)})
+        wat = f"{len(reqs)} firewallregel(s) verwijderd ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
         toepassen = '/api/v2/firewall/apply'
     elif soort == 'vpn.nieuw':
         naam = str(b.get('name') or '').strip()
@@ -857,14 +944,31 @@ def pf_actie(c: Ctx, b: dict) -> dict:
 
     def na(job):
         res = job['result'].get('results') or []
-        fout = []
+        fout, leeg = [], set()
+        n_doen = n_schrijf - len(ctl) - len(plekctl)
         renew404 = soort == 'cert.vernieuw' and any(r.get('s') == 404 and q['p'].endswith('/renew') for r, q in zip(res, reqs))
         if renew404:   # deze REST API kent vernieuwen niet: onthouden en meteen een nieuw certificaat maken
             _zet_fw(fw['id'], noRenew=True)
             b2 = {**b, 'soort': 'cert.nieuw'}
             job['uitkomst'] = {'next': pf_actie(c, b2)['job'], 'ok': 0, 'failed': []}
             return
-        for q, r in zip(reqs[:n_schrijf], res[:n_schrijf]):
+        for nr, (q, r) in enumerate(zip(reqs[:n_schrijf], res[:n_schrijf])):
+            if nr in plekctl or q.get('als') in leeg:
+                continue
+            if nr in ctl or (q['m'] == 'DELETE' and q['p'].startswith('/api/v2/firewall/')):
+                try:
+                    d = _data(r)
+                except ApiFout as e:
+                    fout.append(str(e))
+                    leeg.add(nr)
+                    continue
+                if d == 404:
+                    fout.append(f"deze functie ontbreekt in de REST API van deze pfSense ({q['p'].split('?')[0]})")
+                    leeg.add(nr)
+                elif not d:
+                    fout.append('de regel is intussen in pfSense zelf gewijzigd of verplaatst en daarom niet aangepast; de lijst is nu ververst, probeer het opnieuw')
+                    leeg.add(nr)
+                continue
             if r.get('e') == 'overgeslagen':
                 fout.append('overgeslagen omdat de stap ervoor mislukte')
                 continue
@@ -880,9 +984,17 @@ def pf_actie(c: Ctx, b: dict) -> dict:
                 fout.append(f'toepassen: {e}')
         if sl:
             _verwerk_lees(fw, sl, {'results': res[n_schrijf + (1 if toepassen else 0):], 'server': job['result'].get('server')})
-        job['uitkomst'] = {'ok': n_schrijf - len([f for f in fout if not f.startswith('toepassen')]), 'failed': fout[:10]}
+        n_fout = len(fout)
+        for nr in plekctl:
+            try:
+                goed = bool(_data(res[nr])) if nr < len(res) else False
+            except ApiFout:
+                goed = False
+            if not goed and not n_fout:
+                fout.append('de gekozen plek in de lijst is intussen verschoven; controleer de volgorde')
+        job['uitkomst'] = {'ok': n_doen - len([f for f in fout[:n_fout] if not f.startswith('toepassen')]), 'failed': fout[:10]}
         log.info('%s: %s door %s (%d gelukt, %d fout)', label, wat, wie or '?', job['uitkomst']['ok'], len(fout))
-        if fout and len(fout) >= n_schrijf:
+        if n_fout and n_fout >= n_doen:
             raise ApiFout(fout[0])
     jid = _job(fw, soort, reqs, wie=wie, na=na)
     c.L(f"{label}: {wat} (via Datto op {fw.get('deviceName')}).")
@@ -890,6 +1002,139 @@ def pf_actie(c: Ctx, b: dict) -> dict:
 
 
 _POORT = re.compile(r'^\d{1,5}(:\d{1,5})?$|^[A-Za-z_][A-Za-z0-9_]{0,31}$')
+_NAAM = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,31}$')
+
+
+def _poort(x, leeg: bool = False) -> str | None:
+    """Nummer, reeks (8000:8010 of 8000-8010) of alias. leeg = niets/any mag (alle poorten)."""
+    t = re.sub(r'^(\d+)\s*[-:]\s*(\d+)$', r'\1:\2', str(x if x is not None else '').strip())
+    if leeg and t.lower() in ('', 'any', '*'):
+        return None
+    if not _POORT.match(t) or any(not 1 <= int(n) <= 65535 for n in t.split(':') if n.isdigit()):
+        raise ApiFout(f"Poort '{t}': een nummer (443), een reeks (8000:8010) of een alias.")
+    if ':' in t and int(t.split(':')[0]) > int(t.split(':')[1]):
+        raise ApiFout(f"Poortreeks '{t}': het eerste nummer moet het laagste zijn.")
+    return t
+
+
+def _filteradres(x, st: dict, wat: str) -> str:
+    """Adres zoals de REST API het kent: any, IP, netwerk, alias, interface (lan = heel het netwerk, lan:ip = alleen het adres), (self);
+    met ! ervoor = alles behalve."""
+    t = str(x or 'any').strip() or 'any'
+    kaal = t[1:].strip() if t.startswith('!') else t
+    if kaal.lower() in ('any', '*', 'alle'):
+        if t.startswith('!'):
+            raise ApiFout(f"{wat}: '!' kan niet samen met any.")
+        return 'any'
+    if kaal in ('(self)', 'l2tp', 'pppoe'):
+        return t
+    ifs = {str(i.get('id')) for i in st.get('interfaces') or []}
+    if kaal.removesuffix(':ip') in ifs:
+        return ('!' if t.startswith('!') else '') + kaal
+    try:
+        kaal = str(ipaddress.ip_network(kaal, strict=False)) if '/' in kaal else str(ipaddress.ip_address(kaal))
+    except ValueError:
+        if not _NAAM.match(kaal):
+            raise ApiFout(f"{wat} '{x}': any, een IP-adres, een netwerk (192.168.1.0/24), een alias of een interface.") from None
+    return ('!' if t.startswith('!') else '') + kaal
+
+
+def _uit_stand(st: dict, soort: str, i) -> dict:
+    r = next((x for x in st.get('rules' if soort == 'regel' else 'nat') or [] if str(x.get('id')) == str(i)), None)
+    if not r:
+        raise ApiFout('Deze regel staat niet meer in de lijst; ververs eerst.')
+    return r
+
+
+def _precies(soort: str, st: dict, i) -> str:
+    """Zoekpad dat precies een regel aanwijst. Het id is alleen de plek in de lijst: wijzigt iemand intussen iets in pfSense zelf, dan wijst
+    hetzelfde id naar een andere regel. Daarom moet ook het kenmerk kloppen (tracker, bij NAT het doel en de poort); anders geen treffer."""
+    r = _uit_stand(st, soort, i)
+    w = lambda v: quote(str(v if v not in (None, '') else 'null'), safe='')  # noqa: E731
+    if soort == 'regel':
+        return f"/api/v2/firewall/rules?id={int(r['id'])}&tracker={w(r.get('tracker'))}&limit=1"
+    return f"/api/v2/firewall/nat/port_forwards?id={int(r['id'])}&target={w(r.get('target'))}&destination_port={w(r.get('port'))}&limit=1"
+
+
+def _controle(reqs: list, ctl: set, soort: str, st: dict, i) -> int:
+    reqs.append({'m': 'GET', 'p': _precies(soort, st, i)})
+    ctl.add(len(reqs) - 1)
+    return len(reqs) - 1
+
+
+def _plek(st: dict, oud: dict | None, iface: str, plek: str) -> int | None:
+    """Regel (id) waarvan de nieuwe plek wordt overgenomen; None = plek niet wijzigen (nieuw: onderaan). pfSense haalt de regel eerst weg
+    en zet hem dan op 'placement': schuift hij omlaag, dan is dat een plek lager dan de regel waar hij boven moet komen."""
+    if not plek or (plek == 'onder' and not oud):
+        return None
+    alle = sorted(int(r['id']) for r in st.get('rules') or [])
+    zelfde = sorted(int(r['id']) for r in st.get('rules') or [] if r.get('iface') == iface and not r.get('floating') and not (oud and r['id'] == oud['id']))
+    if not zelfde:
+        return None
+    if plek == 'onder':
+        voor = zelfde[-1] + 1
+    elif plek == 'boven':
+        voor = zelfde[0]
+    else:
+        voor = int(_uit_stand(st, 'regel', plek)['id'])
+    if not oud:
+        return voor
+    nu = int(oud['id'])
+    doel = voor - 1 if nu < voor else voor
+    return None if doel == nu or doel not in alle else doel
+
+
+def _regel_body(x: dict, st: dict, oud: dict | None) -> dict:
+    """Firewallregel voor de REST API. Bij wijzigen alleen de velden die echt veranderen, zodat geavanceerde opties (gateway, schema,
+    limiters) van een bestaande regel blijven staan."""
+    soort = str(x.get('type') or 'pass')
+    if soort not in ('pass', 'block', 'reject'):
+        raise ApiFout('Actie: toestaan, blokkeren of weigeren.')
+    iface = str(x.get('iface') or '').strip()
+    if not oud or (not oud.get('floating') and iface != str(oud.get('iface'))):
+        if not iface or (st.get('interfaces') and not any(str(i.get('id')) == iface for i in st['interfaces']) and iface not in {r.get('iface') for r in st.get('rules') or []}):
+            raise ApiFout(f"Interface '{iface}' bestaat niet op deze pfSense.")
+    ipv = str(x.get('ipv') or 'inet')
+    if ipv not in ('inet', 'inet6', 'inet46'):
+        raise ApiFout('IP-versie: IPv4, IPv6 of beide.')
+    proto = str(x.get('proto') or 'any').lower()
+    if proto not in ('any', 'tcp', 'udp', 'tcp/udp', 'icmp', 'esp', 'ah', 'gre', 'ipv6', 'igmp', 'pim', 'ospf', 'carp', 'pfsync'):
+        raise ApiFout(f"Protocol '{proto}' kan niet.")
+    poorten = proto in ('tcp', 'udp', 'tcp/udp')
+    bron, doel = _filteradres(x.get('src'), st, 'Bron'), _filteradres(x.get('dst'), st, 'Bestemming')
+    for a in (bron, doel):
+        try:
+            v = ipaddress.ip_network(a.lstrip('!'), strict=False).version
+        except ValueError:
+            continue
+        if ipv == 'inet46' or (v == 6) != (ipv == 'inet6'):
+            raise ApiFout(f"{a} past niet bij de gekozen IP-versie.")
+    nieuw = {'type': soort, 'interface': [iface], 'ipprotocol': ipv, 'protocol': None if proto == 'any' else proto, 'source': bron, 'destination': doel,
+             'descr': re.sub(r'[\r\n]+', ' ', str(x.get('descr') or '')).strip()[:200], 'disabled': bool(x.get('disabled')), 'log': bool(x.get('log'))}
+    if poorten:
+        nieuw.update(source_port=_poort(x.get('srcPort'), leeg=True), destination_port=_poort(x.get('dstPort'), leeg=True))
+    if not oud:
+        for k, v in (('gateway', x.get('gw')), ('sched', x.get('sched'))):   # bij kopieren op dezelfde firewall
+            if v and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(v)):
+                nieuw[k] = str(v)
+        return nieuw
+    was = {'type': oud.get('type'), 'interface': [oud.get('iface')], 'ipprotocol': oud.get('ipv') or 'inet', 'protocol': None if oud.get('proto') in (None, '', 'any') else oud['proto'],
+           'source': oud.get('src'), 'destination': oud.get('dst'), 'descr': oud.get('descr') or '', 'disabled': bool(oud.get('disabled')), 'log': bool(oud.get('log')),
+           'source_port': str(oud['srcPort']) if oud.get('srcPort') else None, 'destination_port': str(oud['dstPort']) if oud.get('dstPort') else None}
+    if oud.get('floating'):
+        nieuw.pop('interface')
+    anders = {k: v for k, v in nieuw.items() if v != was[k]}
+    if 'protocol' in anders and poorten:   # van bijv. any naar tcp: poorten altijd meesturen
+        anders.update(source_port=nieuw['source_port'], destination_port=nieuw['destination_port'])
+    return anders
+
+
+def _lokale_reeks(body: dict) -> str:
+    """Interne poorten van een port forward: bij extern 5000:5010 naar 6000 is dat 6000:6010 (voor de firewallregel)."""
+    van, _, tot = body['destination_port'].partition(':')
+    if not tot or not body['local_port'].isdigit():
+        return body['local_port']
+    return f"{body['local_port']}:{int(body['local_port']) + int(tot) - int(van)}"
 
 
 def _nat_body(x: dict, st: dict) -> dict:
@@ -899,23 +1144,20 @@ def _nat_body(x: dict, st: dict) -> dict:
     proto = str(x.get('proto') or 'tcp').lower()
     if proto not in ('tcp', 'udp', 'tcp/udp', 'icmp', 'any'):
         raise ApiFout('Protocol: tcp, udp of tcp/udp.')
-    poort, lpoort = str(x.get('port') or '').strip(), str(x.get('localPort') or x.get('port') or '').strip()
-    if proto in ('tcp', 'udp', 'tcp/udp') and (not _POORT.match(poort) or not _POORT.match(lpoort)):
-        raise ApiFout("Poort: een nummer (443), een reeks (8000:8010) of een alias.")
+    if proto not in ('tcp', 'udp', 'tcp/udp'):
+        raise ApiFout('Port forwards met dit protocol wijzig je in pfSense zelf.')
+    poort = _poort(x.get('port'))
+    lpoort = _poort(x.get('localPort') or poort)
+    if lpoort.split(':')[0].isdigit():   # bij een reeks wil pfSense alleen het eerste nummer
+        lpoort = lpoort.split(':')[0]
     doel = str(x.get('target') or '').strip()
     try:
         ipaddress.ip_address(doel)
     except ValueError:
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,31}', doel):
             raise ApiFout(f"'{doel}' is geen geldig intern IP-adres of alias.") from None
-    bron = str(x.get('src') or 'any').strip() or 'any'
-    if bron != 'any':
-        try:
-            ipaddress.ip_network(bron, strict=False)
-        except ValueError:
-            if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,31}', bron):
-                raise ApiFout(f"Bron '{bron}': any, een IP-adres/netwerk of een alias.") from None
-    return {'interface': iface, 'ipprotocol': 'inet', 'protocol': proto, 'source': bron, 'destination': str(x.get('dst') or 'wanip').strip() or 'wanip',
+    bron = _filteradres(x.get('src'), st, 'Bron')
+    return {'interface': iface, 'ipprotocol': 'inet', 'protocol': proto, 'source': bron, 'destination': str(x.get('dst') or '').strip() or f'{iface}:ip',
             'destination_port': poort, 'target': doel, 'local_port': lpoort, 'descr': str(x.get('descr') or '').strip()[:120] or f'{proto} {poort} naar {doel}',
             'disabled': bool(x.get('disabled'))}
 
@@ -998,14 +1240,88 @@ def _config_geheimen(r) -> dict:
     return uit
 
 
+VPN_SOORTEN = ('exe', 'inline', 'windows', 'viscosity')
+
+
+def _vpn_bestand(map_: Path, basis: str, soort: str, tekst: str, titel: str) -> Path:
+    """Een bestand per soort. Windows met CRLF, de rest met LF (ook als de app zelf op Windows draait)."""
+    if soort == 'exe':
+        return vpninstaller.maak(map_ / f'{basis}-installer.exe', basis, tekst, titel)
+    if soort == 'viscosity':   # bundel zoals de pfSense-export: map <naam>.visc met config.conf, in een zip
+        kop = f'#viscosity startonopen false\n#viscosity dhcp true\n#viscosity dnssupport true\n#viscosity name {titel}\n'
+        doel = map_ / f'{basis}-viscosity.visc.zip'
+        with zipfile.ZipFile(doel, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f'{basis}.visc/config.conf', kop + tekst)
+        return doel
+    doel = map_ / f'{basis}-{soort}.ovpn'
+    doel.write_bytes((tekst.replace('\n', '\r\n') if soort == 'windows' else tekst).encode('utf-8'))
+    return doel
+
+
+_PAKKET: dict = {}   # job-id -> {bestandsnaam: pad}; alleen zelf gemaakte bestanden zijn te verplaatsen of aan te wijzen
+
+
+def _pakket(b: dict) -> Path:
+    p = (_PAKKET.get(str(b.get('job'))) or {}).get(str(b.get('file')))
+    if not p or not p.is_file():
+        raise ApiFout('Dit VPN-bestand staat niet meer op de oude plek. Maak het pakket opnieuw.')
+    return p
+
+
+@api('pf.vpn.opslaan')
+def pf_vpn_opslaan(c: Ctx, b: dict) -> dict:
+    """{job, file}: venster 'Opslaan als'; het bestand verhuist van Downloads naar de gekozen plek (de private sleutel staat zo maar op een plek)."""
+    p = _pakket(b)
+    try:
+        import webview
+        w = webview.windows[0] if webview.windows else None
+    except Exception:  # noqa: BLE001
+        w = None
+    if not w:
+        raise ApiFout(f'Opslaan als kan hier niet; het bestand staat in {p.parent}.')
+    soort = getattr(getattr(webview, 'FileDialog', None), 'SAVE', None) or webview.SAVE_DIALOG
+    types = ('Viscosity bundel (*.zip)',) if p.suffix == '.zip' else ('Windows installer (*.exe)',) if p.suffix == '.exe' else ('OpenVPN configuratie (*.ovpn)', 'Alle bestanden (*.*)')
+    naar = w.create_file_dialog(soort, directory=str(p.parent), save_filename=p.name, file_types=types)
+    naar = naar[0] if isinstance(naar, (list, tuple)) and naar else naar
+    if not naar:
+        return {'cancelled': True, 'path': str(p.parent)}
+    doel = Path(naar)
+    if not doel.suffix:
+        doel = doel.with_suffix(p.suffix)
+    if doel.resolve() != p.resolve():
+        try:
+            shutil.move(str(p), str(doel))
+        except OSError as e:
+            raise ApiFout(f'Opslaan op die plek lukte niet: {e}') from e
+        _PAKKET[str(b['job'])][str(b['file'])] = doel
+    return {'path': str(doel.parent), 'name': doel.name}
+
+
+@api('pf.vpn.tonen')
+def pf_vpn_tonen(c: Ctx, b: dict) -> dict:
+    """{job, file}: het VPN-bestand aanwijzen in Verkenner of Finder."""
+    p = _pakket(b)
+    if sys.platform == 'darwin':
+        subprocess.Popen(['/usr/bin/open', '-R', str(p)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif sys.platform == 'win32':
+        subprocess.Popen(f'explorer.exe /select,"{p}"', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    return {}
+
+
 @api('pf.vpn.export')
 def pf_vpn_export(c: Ctx, b: dict) -> dict:
-    """{id, userId, refid?, serverId?, host}: OpenVPN-configuratie (.ovpn met CA, certificaat, sleutel en TLS-sleutel) naar Downloads.
-    Werkt met OpenVPN Connect en OpenVPN GUI (importeren). Het pfSense-installatiepakket (.exe) maakt de REST API niet."""
+    """{id, userId of userName, refid?, serverId?, host, soorten: [exe|inline|windows|viscosity]}: OpenVPN-configuratie met CA, certificaat,
+    sleutel en TLS-sleutel naar Downloads. 'exe' = Windows-installer met OpenVPN erin (vpninstaller.py; de REST API kan dat niet zelf),
+    'inline' = los .ovpn-bestand (Mac, telefoon) en de tekst om te kopieren."""
     _zet_auth(c)
     fw = _fw(str(b.get('id') or ''))
     st = _stand(fw['id']) or {}
-    u = next((x for x in st.get('users') or [] if str(x['id']) == str(b.get('userId'))), None)
+    soorten = [x for x in VPN_SOORTEN if x in (b.get('soorten') or ['windows'])]
+    if not soorten:
+        raise ApiFout('Kies minstens een soort VPN-bestand.')
+    if 'exe' in soorten and not vpninstaller.kan():
+        raise ApiFout('Een Windows-installer (.exe) maken kan alleen in de Windows-versie van de app.')
+    u = next((x for x in st.get('users') or [] if (x.get('name') == b['userName'] if b.get('userName') else str(x['id']) == str(b.get('userId')))), None)
     if not u:
         raise ApiFout('Gebruiker niet gevonden; ververs eerst.')
     cert = next((x for x in u.get('certs') or [] if x['refid'] == b.get('refid')), None) or next(iter(sorted(u.get('certs') or [], key=lambda x: -(x.get('days') or -99999))), None)
@@ -1041,13 +1357,14 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
         if not map_.is_dir():
             map_ = Path.home()
         veilig = re.sub(r'[^A-Za-z0-9._-]', '-', f"{fw['companyName']}-{u['name']}")[:80].strip('-')
-        doel = map_ / f'{veilig}.ovpn'
-        doel.write_text(tekst, encoding='utf-8')
-        job['uitkomst'] = {'path': str(doel), 'name': doel.name, 'user': u['name'], 'valid': cert.get('notAfter')}
-        log.info("pfSense '%s': OpenVPN-pakket van %s geexporteerd door %s", fw['name'], u['name'], wie or '?')
+        titel = re.sub(r'[\r\n]+', ' ', f"{fw['companyName']} VPN")
+        namen = [_vpn_bestand(map_, veilig, s, tekst, titel).name for s in soorten]
+        _PAKKET[jid] = {n: map_ / n for n in namen}
+        job['uitkomst'] = {'path': str(map_), 'files': namen, 'exportJob': jid, 'user': u['name'], 'valid': cert.get('notAfter')} | ({'inline': tekst} if 'inline' in soorten else {})
+        log.info("pfSense '%s': OpenVPN-pakket van %s (%s) geexporteerd door %s", fw['name'], u['name'], ', '.join(soorten), wie or '?')
     jid = _job(fw, 'vpn.export', [{'m': 'GET', 'p': LEES['certs']}, {'m': 'GET', 'p': LEES['cas']}, {'m': 'GET', 'p': LEES['ovpncfg']},
                                   {'m': 'POST', 'p': '/api/v2/diagnostics/command_prompt', 'b': {'command': 'cat /conf/config.xml'}}], wie=wie, na=na)
-    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} wordt gemaakt.")
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} ({', '.join(soorten)}) wordt gemaakt.")
     return {'job': jid}
 
 
