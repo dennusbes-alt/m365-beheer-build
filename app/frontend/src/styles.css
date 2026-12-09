@@ -4520,3 +4520,12 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-ptabel { margin-top: 4px } .un-th.p, .un-tr.p { grid-template-columns: .6fr 1.2fr 1.4fr 1.3fr .9fr 1.6fr; font-size: 12px }
 .un-vstip { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none }
 .un-app:has(.un-ptabel) { grid-column: 1 / -1 }
+
+/* v2.127.3 UniFi: acties per verbonden apparaat */
+.un-th.c.k, .un-tr.c.k { grid-template-columns: 26px 1.8fr 1fr 1.3fr 1.4fr .8fr 1.3fr .9fr }
+.un-tr.c.uit { opacity: .6 } .un-tr.c:hover { background: #eef6fb }
+.un-tr.c small { display: block; color: #8a97a5; font-size: 11px; font-weight: 400 }
+.un-bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; padding: 6px 0 }
+.un-cv { display: grid; grid-template-columns: 1fr 1fr; gap: 22px } .un-cv-kop { display: flex; gap: 4px; margin-bottom: 6px }
+.un-cv-acties { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px } .un-cv textarea { width: 100%; resize: vertical }
+@media (max-width: 900px) { .un-cv { grid-template-columns: 1fr } }

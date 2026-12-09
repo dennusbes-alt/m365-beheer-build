@@ -540,7 +540,7 @@ def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool
         if j and (j['bezig'] or (not vers and time.time() - j['t'] < 300)):
             return j
         j = {'bezig': True, 't': time.time(), 'dev': (j or {}).get('dev', {}), 'net': (j or {}).get('net', {}), 'stage': 'vlans',
-             'todo': len(devs) * 2 + len(nets) + 4, 'done': 0, 'vlan': (j or {}).get('vlan'), 'vlanError': (j or {}).get('vlanError', '')}
+             'todo': len(devs) * 2 + len(nets) + 5, 'done': 0, 'vlan': (j or {}).get('vlan'), 'vlanError': (j or {}).get('vlanError', '')}
         _JOBS[key] = j
     namen = {d.get('id'): d.get('name') for d in devs}
     p = f'v1/sites/{lid}'
@@ -569,7 +569,7 @@ def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool
                 except Exception as e:  # noqa: BLE001
                     log.warning('UniFi-VLAN %s: %s', key, e, exc_info=True)
                     j['vlanError'] = 'VLAN per poort kon niet worden verwerkt (zie logboek).'
-                j['done'] += 4
+                j['done'] += 5
                 j['stage'] = 'netwerken'
                 for n in nets:
                     r = stap(lambda: _net(host, f"{p}/networks/{n.get('id')}"))
@@ -663,7 +663,7 @@ def _vlans_ophalen(host: str, lname: str, devs: list) -> dict:
         v = c.get('vlan')
         if v in (None, '') and c.get('network_id') in per_id:
             v = _vlan_label(per_id[c.get('network_id')]).get('vlan')
-        client_vlan[mac] = {'vlan': v, 'network': c.get('network') or (per_id.get(c.get('network_id')) or {}).get('name') or ''}
+        client_vlan[mac] = {'vlan': v, 'network': c.get('network') or (per_id.get(c.get('network_id')) or {}).get('name') or '', **_sta_info(c, kdevs)}
         if c.get('sw_mac') and c.get('sw_port') is not None:
             op_poort.setdefault((str(c['sw_mac']).lower(), int(c['sw_port'])), []).append(c.get('name') or c.get('hostname') or c.get('mac'))
     uit: dict = {}
@@ -697,7 +697,41 @@ def _vlans_ophalen(host: str, lname: str, devs: list) -> dict:
                             'uplinkPort': bool(x.get('is_uplink')), 'clients': op_poort.get((str(kd.get('mac') or '').lower(), idx), [])[:6],
                             'allVlans': len(alle)}
         uit[did] = poorten
-    return {'ports': uit, 'clients': client_vlan, 'vlans': alle}
+    time.sleep(_TEMPO)
+    try:
+        users = _users(host, lname)
+    except ApiFout:
+        users = {}
+    netconf = [{'id': n.get('_id'), 'name': n.get('name') or '', 'vlan': _vlan_label(n).get('vlan'), 'subnet': n.get('ip_subnet') or ''} for n in lan]
+    return {'ports': uit, 'clients': client_vlan, 'vlans': alle, 'users': users, 'netconf': netconf}
+
+
+def _sta_info(c: dict, kdevs: list) -> dict:
+    """Extra gegevens van een verbonden apparaat uit de klassieke API (stat/sta)."""
+    namen = {str(d.get('mac') or '').lower(): d.get('name') or d.get('model') for d in kdevs}
+    return {k: v for k, v in {
+        'hostname': c.get('hostname') or '', 'vendor': c.get('oui') or '', 'ssid': c.get('essid') or '', 'signal': c.get('signal'), 'channel': c.get('channel'),
+        'radio': c.get('radio_proto') or '', 'ap': namen.get(str(c.get('ap_mac') or '').lower(), ''), 'switch': namen.get(str(c.get('sw_mac') or '').lower(), ''),
+        'port': c.get('sw_port'), 'uptime': c.get('uptime'), 'rxBytes': c.get('rx_bytes'), 'txBytes': c.get('tx_bytes'),
+        'satisfaction': c.get('satisfaction'), 'networkId': c.get('network_id') or '', 'authorized': c.get('authorized'),
+    }.items() if v not in (None, '')}
+
+
+def _users(host: str, lname: str) -> dict:
+    """Bekende apparaten (rest/user): naam, notitie, vast IP, geblokkeerd, lokale DNS. Per MAC."""
+    lijst = _klassiek(host, lname, 'rest/user')
+    if lijst:
+        _log_velden('klassiek-user', lijst[0])
+    uit = {}
+    for u in lijst:
+        mac = str(u.get('mac') or '').lower()
+        if not mac:
+            continue
+        uit[mac] = {'userId': u.get('_id'), 'alias': u.get('name') or '', 'note': u.get('note') or '', 'fixed': bool(u.get('use_fixedip')),
+                    'fixedIp': u.get('fixed_ip') or '', 'fixedNet': u.get('network_id') or '', 'blocked': bool(u.get('blocked')),
+                    'dns': u.get('local_dns_record') or '' if u.get('local_dns_record_enabled') else '', 'hostname': u.get('hostname') or '',
+                    'vendor': u.get('oui') or '', 'lastSeen': u.get('last_seen'), 'lastIp': u.get('last_ip') or ''}
+    return uit
 
 
 def _samenvoegen(uit: dict) -> dict:
@@ -720,6 +754,23 @@ def _samenvoegen(uit: dict) -> dict:
                 subnetten.append((ipaddress.ip_network(n['subnet'], strict=False), n))
         except ValueError:
             pass
+    users = vl.get('users') or {}
+    gezien = set()
+    for c in uit.get('clients') or []:
+        m = str(c.get('mac') or '').lower()
+        gezien.add(m)
+        c.update({k: v for k, v in ((vl.get('clients') or {}).get(m) or {}).items() if k not in ('vlan', 'network')})
+        if m in users:
+            c.update(users[m])
+            if users[m]['alias']:
+                c['name'] = users[m]['alias']
+    if users:   # niet verbonden, maar wel met vast IP of geblokkeerd: hoort er compleet bij
+        for m, u in users.items():
+            if m not in gezien and (u['fixed'] or u['blocked']):
+                uit.setdefault('clients', []).append({'id': f'u-{m}', 'name': u['alias'] or u['hostname'] or m, 'ip': u['fixedIp'] or u['lastIp'], 'mac': m,
+                                                      'type': '', 'since': '', 'guest': False, 'uplink': '', 'offline': True, **u})
+    uit['netconf'] = vl.get('netconf') or []
+    uit['manage'] = bool(vl.get('users')) or bool(vl.get('netconf'))
     for c in uit.get('clients') or []:
         k = (vl.get('clients') or {}).get(str(c.get('mac') or '').lower())
         if k and k.get('vlan') is not None:
@@ -868,7 +919,8 @@ def un_site_details(c: Ctx, b: dict) -> dict:
         return {'devices': [], 'networks': [], 'detailsBusy': False}
     u = _naar_buiten(d[1])
     return {'devices': u.get('devices') or [], 'networks': u.get('networks') or [], 'clients': u.get('clients') or [], 'detailsBusy': u['detailsBusy'],
-            'progress': u['progress'], 'vlanError': u.get('vlanError', ''), 'vlanPorts': u.get('vlanPorts', False)}
+            'progress': u['progress'], 'vlanError': u.get('vlanError', ''), 'vlanPorts': u.get('vlanPorts', False),
+            'netconf': u.get('netconf') or [], 'manage': u.get('manage', False)}
 
 
 def _site_lid(b: dict) -> tuple:
@@ -1028,6 +1080,189 @@ def un_net_opslaan(c: Ctx, b: dict) -> dict:
         _JOBS.pop(site['key'], None)
     c.L(f"UniFi: netwerk '{n.get('name')}' bij {site['company'] or site['name']} gewijzigd ({', '.join(wat)}).")
     return {'ok': True, 'changed': True}
+
+
+# ---------------------------------------------------------------- acties per verbonden apparaat (v2.127.3)
+# Via de klassieke Network-API van de console (de Integration API kent alleen gasttoegang): rest/user/{id} (naam, notitie, vast IP
+# use_fixedip/fixed_ip/network_id, lokale DNS local_dns_record), cmd/stamgr (block-sta, unblock-sta, kick-sta, forget-sta,
+# authorize-guest, unauthorize-guest). Na een actie worden alleen de bekende apparaten (rest/user) opnieuw gelezen; _samenvoegen voegt
+# die bij elke opvraging samen, dus de site-cache blijft staan. NIET getest met een echte console.
+_MAC = re.compile(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$')
+
+
+def _klassiek_schrijf(host: str, lname: str, methode: str, pad: str, body) -> dict:
+    return _req(methode, f'/v1/connector/consoles/{host}/proxy/network/api/s/{lname}/{pad}', body=body, timeout=28, pogingen=1) or {}
+
+
+def _ververs_users(site: dict) -> None:
+    j = _JOBS.get(site['key'])
+    if j and j.get('vlan') is not None:
+        try:
+            j['vlan']['users'] = _users(site['hostId'], site.get('localName') or 'default')
+        except ApiFout as e:
+            log.info('UniFi-users verversen: %s', e)
+
+
+def _macs(b: dict) -> list:
+    m = [str(x).strip().lower() for x in (b.get('macs') or ([b['mac']] if b.get('mac') else []))]
+    if not m or any(not _MAC.match(x) for x in m):
+        raise ApiFout('Kies een of meer apparaten (geldig MAC-adres).')
+    return m[:200]
+
+
+_ACTIES = {'block': ('block-sta', 'geblokkeerd'), 'unblock': ('unblock-sta', 'gedeblokkeerd'), 'reconnect': ('kick-sta', 'opnieuw laten verbinden'),
+           'guest': ('authorize-guest', 'gasttoegang gegeven'), 'unguest': ('unauthorize-guest', 'gasttoegang ingetrokken')}
+
+
+@api('un.client.actie')
+def un_client_actie(c: Ctx, b: dict) -> dict:
+    """Blokkeren, deblokkeren, opnieuw laten verbinden, vergeten, gasttoegang geven/intrekken; voor een of meer apparaten."""
+    _zet_auth(c)
+    site = _site_vind(str(b.get('key') or ''))
+    macs, actie = _macs(b), str(b.get('action') or '')
+    host, ln = site['hostId'], site.get('localName') or 'default'
+    ok, fout = [], []
+    if actie == 'forget':
+        try:
+            _klassiek_schrijf(host, ln, 'POST', 'cmd/stamgr', {'cmd': 'forget-sta', 'macs': macs})
+            ok = macs
+        except ApiFout as e:
+            fout = [(m, str(e)) for m in macs]
+        wat = 'vergeten (uit de lijst met bekende apparaten)'
+    elif actie in _ACTIES:
+        cmd, wat = _ACTIES[actie]
+        for m in macs:
+            body = {'cmd': cmd, 'mac': m}
+            if actie == 'guest':
+                body['minutes'] = max(10, min(int(b.get('minutes') or 480), 60 * 24 * 30))
+            try:
+                _klassiek_schrijf(host, ln, 'POST', 'cmd/stamgr', body)
+                ok.append(m)
+            except ApiFout as e:
+                fout.append((m, str(e)))
+            if len(macs) > 1:
+                time.sleep(0.3)
+    else:
+        raise ApiFout('Onbekende actie.')
+    namen = b.get('names') or {}
+    if ok:
+        c.L(f"UniFi bij {site['company'] or site['name']}: {', '.join(namen.get(m) or m for m in ok[:10])}{' en meer' if len(ok) > 10 else ''} {wat}.")
+    _ververs_users(site)
+    if fout and not ok:
+        raise ApiFout(f'Lukt niet: {fout[0][1]}')
+    return {'ok': len(ok), 'failed': [{'mac': m, 'error': e} for m, e in fout]}
+
+
+def _user_id(site: dict, mac: str) -> str | None:
+    host, ln = site['hostId'], site.get('localName') or 'default'
+    u = _users(host, ln).get(mac)
+    if u:
+        return u['userId']
+    r = _klassiek_schrijf(host, ln, 'POST', 'group/user', {'objects': [{'data': {'mac': mac}}]})   # nog niet bekend: aanmaken
+    d = (r.get('data') or [{}])[0] if isinstance(r, dict) else {}
+    return ((d.get('data') or [{}])[0].get('_id') if isinstance(d.get('data'), list) else d.get('_id')) or (_users(host, ln).get(mac) or {}).get('userId')
+
+
+def _check_ip(ip: str, net: dict | None, site_data: dict | None, mac: str) -> None:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError as e:
+        raise ApiFout(f"'{ip}' is geen geldig IP-adres.") from e
+    if net and net.get('subnet'):
+        n = ipaddress.ip_network(net['subnet'], strict=False)
+        if a not in n:
+            raise ApiFout(f"{ip} valt niet in het netwerk {net.get('name')} ({net['subnet']}).")
+        if a in (n.network_address, n.broadcast_address) or str(a) == net['subnet'].split('/')[0]:
+            raise ApiFout(f'{ip} is het netwerk- of gateway-adres.')
+    for x in (site_data or {}).get('clients') or []:
+        if x.get('mac') != mac and (x.get('fixedIp') == ip or (x.get('ip') == ip and not x.get('offline'))):
+            raise ApiFout(f"{ip} is al in gebruik door {x.get('name') or x.get('mac')}.")
+
+
+@api('un.client.opslaan')
+def un_client_opslaan(c: Ctx, b: dict) -> dict:
+    """Naam, notitie, vast IP-adres (aan/uit, netwerk) en lokale DNS-naam van een apparaat."""
+    _zet_auth(c)
+    site = _site_vind(str(b.get('key') or ''))
+    mac = _macs(b)[0]
+    data = _naar_buiten(_site_data(site['key']))   # gebruikers worden live samengevoegd (_samenvoegen), lijsten uit de cache
+    netten = {n['id']: n for n in data.get('netconf') or []}
+    body, wat = {}, []
+    if b.get('name') is not None:
+        body['name'] = str(b['name']).strip()[:64]
+        wat.append(f"naam '{body['name']}'" if body['name'] else 'naam gewist')
+    if b.get('note') is not None:
+        body['note'] = str(b['note'])[:500]
+        body['noted'] = bool(body['note'])
+    if b.get('fixed') is not None:
+        if b['fixed']:
+            ip = str(b.get('fixedIp') or '').strip()
+            net = netten.get(b.get('networkId')) if b.get('networkId') else None
+            if not net:
+                raise ApiFout('Kies het netwerk (VLAN) voor het vaste IP-adres.')
+            _check_ip(ip, net, data, mac)
+            body.update(use_fixedip=True, fixed_ip=ip, network_id=net['id'])
+            wat.append(f"vast IP {ip} ({net['name']})")
+        else:
+            body['use_fixedip'] = False
+            wat.append('vast IP uit')
+    if b.get('dns') is not None:
+        dns = str(b['dns']).strip().lower()
+        if dns and not re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*', dns):
+            raise ApiFout(f"'{dns}' is geen geldige DNS-naam.")
+        body.update(local_dns_record_enabled=bool(dns), local_dns_record=dns)
+        wat.append(f'DNS-naam {dns}' if dns else 'DNS-naam uit')
+    if not body:
+        return {'ok': True, 'changed': False}
+    uid = _user_id(site, mac)
+    if not uid:
+        raise ApiFout('Dit apparaat is (nog) niet bekend bij de console.')
+    _klassiek_schrijf(site['hostId'], site.get('localName') or 'default', 'PUT', f'rest/user/{uid}', body)
+    c.L(f"UniFi bij {site['company'] or site['name']}: {b.get('label') or mac} gewijzigd ({', '.join(wat) or 'notitie'}).")
+    _ververs_users(site)
+    return {'ok': True, 'changed': True}
+
+
+@api('un.client.vastip')
+def un_client_vastip(c: Ctx, b: dict) -> dict:
+    """Bulk: het huidige IP-adres van elk gekozen apparaat vastzetten (in zijn eigen netwerk), of het vaste IP weghalen."""
+    _zet_auth(c)
+    site = _site_vind(str(b.get('key') or ''))
+    macs = _macs(b)
+    data = _naar_buiten(_site_data(site['key']))   # gebruikers worden live samengevoegd (_samenvoegen), lijsten uit de cache
+    per_mac = {x.get('mac'): x for x in data.get('clients') or []}
+    netten = data.get('netconf') or []
+    host, ln = site['hostId'], site.get('localName') or 'default'
+    ok, fout = [], []
+    for m in macs:
+        x = per_mac.get(m) or {}
+        try:
+            if b.get('off'):
+                body = {'use_fixedip': False}
+            else:
+                ip = x.get('ip')
+                if not ip:
+                    raise ApiFout('geen huidig IP-adres')
+                a = ipaddress.ip_address(ip)
+                net = next((n for n in netten if n.get('id') == x.get('networkId')), None) or next(
+                    (n for n in netten if n.get('subnet') and a in ipaddress.ip_network(n['subnet'], strict=False)), None)
+                if not net:
+                    raise ApiFout('netwerk niet gevonden')
+                body = {'use_fixedip': True, 'fixed_ip': ip, 'network_id': net['id']}
+            uid = _user_id(site, m)
+            if not uid:
+                raise ApiFout('niet bekend bij de console')
+            _klassiek_schrijf(host, ln, 'PUT', f'rest/user/{uid}', body)
+            ok.append(f"{x.get('name') or m}{'' if b.get('off') else ' = ' + body['fixed_ip']}")
+        except (ApiFout, ValueError) as e:
+            fout.append({'mac': m, 'name': x.get('name') or m, 'error': str(e)})
+        time.sleep(0.3)
+    if ok:
+        c.L(f"UniFi bij {site['company'] or site['name']}: vast IP {'uit voor' if b.get('off') else 'vastgezet:'} {', '.join(ok[:15])}{' en meer' if len(ok) > 15 else ''}.")
+    _ververs_users(site)
+    if fout and not ok:
+        raise ApiFout(f"Lukt niet: {fout[0]['error']}")
+    return {'ok': len(ok), 'failed': fout}
 
 
 # ---------------------------------------------------------------- automatische netwerkdocumentatie (IT Glue)

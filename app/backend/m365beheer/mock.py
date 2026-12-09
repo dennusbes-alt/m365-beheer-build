@@ -5545,6 +5545,7 @@ _HUN._bedrijven = lambda: {101: 'Bakkerij De Korenaar B.V.', 102: 'Installatiebe
 _HUN._TEMPO = 0.15
 _UN_OUD = ['Tandarts Zuid', 'Kapsalon Lisa', 'Garage Noord', 'Default', 'Bloemist Oost', 'Fysio Centrum']   # oude eigen controller met sites van meerdere klanten
 _UN_WIFI: dict = {}
+_UN_USERS: dict = {}
 _UN_NET: dict = {}
 _UN_HOSTS = [('H1', 'Bakkerij De Korenaar', 'UDM Pro'), ('H2', 'Installatiebedrijf Bos', 'UCG Ultra'), ('H3', 'Advocatenkantoor De Wit', 'UDM SE'), ('H4', 'Vestiging Noord', 'UX')]
 
@@ -5602,10 +5603,31 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
     if mk:   # klassieke Network-API (VLAN per poort)
         k = int(mk.group(1)[1]) - 1
         rest = mk.group(3)
+        gebr = _UN_USERS.setdefault(k, {f'aa:bb:cc:0{k}:{q:02x}:01': {'_id': f'u{k}{q}', 'mac': f'aa:bb:cc:0{k}:{q:02x}:01', 'name': '', 'oui': 'Dell' if q % 2 else 'Apple',
+                                                                    'use_fixedip': q == 4, 'fixed_ip': f'192.168.{k + 1}.104' if q == 4 else '', 'network_id': 'n1' if q == 4 else ''} for q in range(14)})
+        if k == 0 and 'aa:bb:cc:00:99:01' not in gebr:
+            gebr['aa:bb:cc:00:99:01'] = {'_id': 'u099', 'mac': 'aa:bb:cc:00:99:01', 'name': 'Oude laptop', 'blocked': True, 'last_ip': '192.168.1.199'}
+        if methode == 'POST' and rest == 'cmd/stamgr':
+            for m in body.get('macs') or [body.get('mac')]:
+                if body['cmd'] in ('block-sta', 'unblock-sta'):
+                    gebr.setdefault(m, {'_id': 'u' + m[-5:], 'mac': m})['blocked'] = body['cmd'] == 'block-sta'
+                if body['cmd'] == 'forget-sta':
+                    gebr.pop(m, None)
+            return {'meta': {'rc': 'ok'}, 'data': []}
+        if methode == 'POST' and rest == 'group/user':
+            m = body['objects'][0]['data']['mac']
+            gebr[m] = {'_id': 'u' + m[-5:], 'mac': m}
+            return {'data': [{'data': [gebr[m]]}]}
+        if methode == 'PUT' and rest.startswith('rest/user/'):
+            u = next(x for x in gebr.values() if x['_id'] == rest.split('/')[-1])
+            u.update(body)
+            return {'data': [u]}
+        if rest == 'rest/user':
+            return {'data': list(gebr.values())}
         if rest == 'rest/networkconf':
-            return {'data': [{'_id': 'n1', 'name': 'Kantoor', 'purpose': 'corporate', 'attr_no_delete': True},
-                             {'_id': 'n2', 'name': 'Gasten', 'purpose': 'guest', 'vlan_enabled': True, 'vlan': 20},
-                             {'_id': 'n3', 'name': 'Camera en IoT', 'purpose': 'corporate', 'vlan_enabled': True, 'vlan': 30},
+            return {'data': [{'_id': 'n1', 'name': 'Kantoor', 'purpose': 'corporate', 'attr_no_delete': True, 'ip_subnet': f'192.168.{k + 1}.1/24'},
+                             {'_id': 'n2', 'name': 'Gasten', 'purpose': 'guest', 'vlan_enabled': True, 'vlan': 20, 'ip_subnet': '10.20.0.1/24'},
+                             {'_id': 'n3', 'name': 'Camera en IoT', 'purpose': 'corporate', 'vlan_enabled': True, 'vlan': 30, 'ip_subnet': '10.30.0.1/24'},
                              {'_id': 'w1', 'name': 'Internet 1', 'purpose': 'wan'}]}
         if rest == 'rest/portconf':
             return {'data': [{'_id': 'pAll', 'name': 'All', 'forward': 'all'}, {'_id': 'pCam', 'name': 'Camera', 'forward': 'native', 'native_networkconf_id': 'n3'}]}

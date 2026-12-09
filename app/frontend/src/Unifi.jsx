@@ -3,11 +3,11 @@
 // PoE uit/aan), verbonden apparaten, wifi (wachtwoord inzien/wijzigen), netwerken/VLAN's (adresbereik, DHCP, DNS wijzigen), VPN en firewall. Netwerkrapport (PDF) voor de klant.
 // Koppeling (API-sleutel) alleen de app-beheerder (UnifiKoppeling, Instellingen). Openen vanuit het bedrijfsvenster: naarNetwerk().
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Network, Pencil, Plug, Power, RefreshCw, RotateCcw, Router,
-  Search, Server, Shield, Users, Wifi, WifiOff } from 'lucide-react';
+import { AlertTriangle, Ban, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Lock, Network, Pencil, Plug, Power, RefreshCw, RotateCcw, Router,
+  Search, Server, Shield, Trash2, Unlock, UserCheck, UserX, Users, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { Lijn } from './Grafiek.jsx';
 import { doorgeven, openBedrijf } from './store.jsx';
@@ -124,7 +124,7 @@ function Site({ s, herlaad }) {
   // details (poorten, radio's, belasting, adresbereik) vullen zich op de achtergrond aan: elke 2,5 s bijwerken zolang dat loopt
   useEffect(() => {
     if (!d?.detailsBusy) return undefined;
-    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, clients: r.clients?.length ? r.clients : o.clients, vlanError: r.vlanError, vlanPorts: r.vlanPorts, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
+    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, clients: r.clients?.length ? r.clients : o.clients, vlanError: r.vlanError, vlanPorts: r.vlanPorts, netconf: r.netconf, manage: r.manage, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
     return () => clearTimeout(t);
   }, [d, s.key]);
   const koppel = async () => {
@@ -161,7 +161,7 @@ function Site({ s, herlaad }) {
       {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'vlans' ? "VLAN's per poort" : d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
       {tab === 'overzicht' ? <Overzicht d={d} />
         : tab === 'apparaten' ? <Apparaten d={d} s={s} laad={laad} />
-          : tab === 'clients' ? <Clients d={d} />
+          : tab === 'clients' ? <Clients d={d} s={s} laad={laad} />
             : tab === 'wifi' ? <WifiLijst d={d} s={s} laad={laad} />
               : <Netwerken d={d} s={s} laad={laad} />}
     </>}
@@ -318,24 +318,154 @@ function Poorten({ x, poe }) {
   </>);
 }
 
-function Clients({ d }) {
+const bytes = (b) => (b == null ? '-' : b > 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : b > 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.round(b / 1e3)} kB`);
+const BULK = [['vastip', 'Vast IP (huidig adres)', Lock], ['reconnect', 'Opnieuw laten verbinden', RefreshCw], ['guest', 'Gasttoegang geven', UserCheck],
+  ['unguest', 'Gasttoegang intrekken', UserX], ['block', 'Blokkeren', Ban], ['unblock', 'Deblokkeren', CheckCircle2], ['vastipuit', 'Vast IP weghalen', Unlock], ['forget', 'Vergeten', Trash2]];
+
+function Clients({ d, s, laad }) {
   const [q, setQ] = useState('');
   const [soort, setSoort] = useState('');
-  const lijst = useMemo(() => d.clients.filter((c) => (!soort || (soort === 'gast' ? c.guest : c.type === soort))
-    && (!q || `${c.name} ${c.ip} ${c.mac} ${c.uplink} ${c.network || ''} ${c.vlan != null ? `vlan ${c.vlan}` : ''}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => String(a.name).localeCompare(b.name)), [d, q, soort]);
+  const [sel, setSel] = useState([]);
+  const lijst = useMemo(() => d.clients.filter((c) => (!soort || (soort === 'gast' ? c.guest : soort === 'vast' ? c.fixed : soort === 'blok' ? c.blocked : c.type === soort))
+    && (!q || `${c.name} ${c.ip} ${c.mac} ${c.uplink} ${c.vendor || ''} ${c.hostname || ''} ${c.network || ''} ${c.vlan != null ? `vlan ${c.vlan}` : ''}`.toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => (a.offline ? 1 : 0) - (b.offline ? 1 : 0) || String(a.name).localeCompare(b.name, 'nl', { numeric: true })), [d, q, soort]);
   const tel = (f) => d.clients.filter(f).length;
+  const zicht = lijst.slice(0, 400);
+  const gekozen = d.clients.filter((c) => sel.includes(c.mac));
+  const namen = Object.fromEntries(gekozen.map((c) => [c.mac, c.name]));
+  const bulk = async (a) => {
+    const n = gekozen.length;
+    const [, label] = BULK.find((x) => x[0] === a);
+    let minutes;
+    if (a === 'guest') { minutes = await openModal((close) => <GastDuur close={close} n={n} />); if (!minutes) return; }
+    else if (!await ask(`${label}: ${n} ${n === 1 ? 'apparaat' : 'apparaten'}?\n\n${gekozen.slice(0, 12).map((c) => `• ${c.name}${c.ip ? ` (${c.ip})` : ''}`).join('\n')}${n > 12 ? `\n• en ${n - 12} meer` : ''}${UITLEG[a] ? `\n\n${UITLEG[a]}` : ''}`, label, ['block', 'forget', 'vastipuit'].includes(a))) return;
+    const r = a === 'vastip' || a === 'vastipuit'
+      ? await act('un.client.vastip', { key: s.key, macs: sel, off: a === 'vastipuit' }, { msg: `${label}...` })
+      : await act('un.client.actie', { key: s.key, macs: sel, action: a, minutes, names: namen }, { msg: `${label}...` });
+    if (r) {
+      toast(`${label}: ${r.ok} gelukt${r.failed?.length ? `, ${r.failed.length} niet (${r.failed.map((f) => `${f.name || f.mac}: ${f.error}`).slice(0, 3).join('; ')})` : ''}.`, r.failed?.length ? 'o' : 'g');
+      setSel([]); laad(false);
+    }
+  };
+  const open = (c) => openModal((close) => <ClientVenster c={c} d={d} s={s} close={close} laad={laad} />, { wide: true });
   return (
-    <Card title="Verbonden apparaten" icon={Users} right={<SubNav items={[['', `Alles (${d.clients.length})`], ['WIRELESS', `Wifi (${tel((c) => c.type === 'WIRELESS')})`], ['WIRED', `Kabel (${tel((c) => c.type === 'WIRED')})`], ['gast', `Gasten (${tel((c) => c.guest)})`]]} value={soort} onChange={setSoort} />}>
-      <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, IP-, MAC-adres of VLAN..." />
+    <Card title="Verbonden apparaten" icon={Users} right={<SubNav items={[['', `Alles (${d.clients.length})`], ['WIRELESS', `Wifi (${tel((c) => c.type === 'WIRELESS')})`], ['WIRED', `Kabel (${tel((c) => c.type === 'WIRED')})`], ['gast', `Gasten (${tel((c) => c.guest)})`],
+      ...(d.manage ? [['vast', `Vast IP (${tel((c) => c.fixed)})`], ['blok', `Geblokkeerd (${tel((c) => c.blocked)})`]] : [])]} value={soort} onChange={setSoort} />}>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, IP-, MAC-adres, fabrikant of VLAN..." />
+      {d.manage && (
+        <div className="bulkbalk un-bulk">
+          <AllesVink ids={zicht.map((c) => c.mac)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
+          {sel.length > 0 && BULK.map(([k, l, I]) => <Btn key={k} s v={['block', 'forget'].includes(k) ? 'd' : undefined} icon={I} onClick={() => bulk(k)}>{l}</Btn>)}
+          {!sel.length && <span className="hint" style={{ margin: 0 }}>Vink apparaten aan voor acties in bulk, of klik op een apparaat voor alle gegevens en acties.</span>}
+        </div>)}
+      {!d.manage && d.connector && !d.detailsBusy && <Msg kind="info">Acties per apparaat (vast IP, blokkeren, naam) lopen via de console zelf; die geeft deze gegevens niet via de UniFi-cloud{d.vlanError ? ` (${d.vlanError})` : ''}.</Msg>}
       <div className="un-tabel" style={{ marginTop: 8 }}>
-        <div className="un-th c"><span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>VLAN / netwerk</span><span>Verbinding</span><span>Via</span><span>Sinds</span></div>
-        {lijst.slice(0, 400).map((c) => (
-          <div key={c.id} className="un-tr c"><span><b>{c.name || '-'}</b>{c.guest && <Chip k="p">gast</Chip>}</span><span>{c.ip || '-'}</span><span>{c.mac}</span>
+        <div className={`un-th c${d.manage ? ' k' : ''}`}>{d.manage && <span />}<span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>VLAN / netwerk</span><span>Verbinding</span><span>Via</span><span>Sinds</span></div>
+        {zicht.map((c) => (
+          <div key={c.id} className={`un-tr c${d.manage ? ' k' : ''}${c.offline ? ' uit' : ''}`} onClick={() => open(c)} style={{ cursor: 'pointer' }}>
+            {d.manage && <span onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(c.mac)} onChange={(e) => setSel(e.target.checked ? [...sel, c.mac] : sel.filter((x) => x !== c.mac))} /></span>}
+            <span><b>{c.name || '-'}</b>{c.guest && <Chip k="p">gast</Chip>}{c.fixed && <Chip k="b" title={`Vast IP ${c.fixedIp}`}>vast IP</Chip>}{c.blocked && <Chip k="r">geblokkeerd</Chip>}{c.offline && <Chip k="mu">niet verbonden</Chip>}{c.vendor && <small>{c.vendor}</small>}</span>
+            <span>{c.fixed && c.fixedIp && c.fixedIp !== c.ip ? <>{c.ip || '-'} <small>vast: {c.fixedIp}</small></> : c.ip || '-'}</span><span>{c.mac}</span>
             <span style={{ color: vkleur(c.vlan) }}>{c.vlan != null ? <><b>VLAN {c.vlan}</b> {c.network}</> : '-'}</span>
-            <span>{c.type === 'WIRELESS' ? <><Wifi size={12} /> wifi</> : c.type === 'WIRED' ? <><Plug size={12} /> kabel</> : c.type.toLowerCase()}</span><span>{c.uplink || '-'}</span><span>{sinds(c.since)}</span></div>))}
+            <span>{c.type === 'WIRELESS' ? <><Wifi size={12} /> wifi</> : c.type === 'WIRED' ? <><Plug size={12} /> kabel</> : String(c.type || '-').toLowerCase()}</span>
+            <span>{c.uplink || c.ap || c.switch || '-'}{c.port != null && c.switch ? ` poort ${c.port}` : ''}</span><span>{c.offline ? '' : sinds(c.since)}</span></div>))}
       </div>
       {lijst.length > 400 && <div className="hint">De eerste 400 van {lijst.length}; zoek om te filteren.</div>}
     </Card>);
+}
+
+const UITLEG = {
+  block: 'Het apparaat kan geen verbinding meer maken met dit netwerk (wifi en kabel via UniFi) tot het weer gedeblokkeerd wordt.',
+  forget: 'UniFi vergeet de apparaten: naam, notitie, vast IP en geschiedenis verdwijnen. Verbonden apparaten komen terug als nieuw apparaat.',
+  reconnect: 'Wifi-apparaten worden even losgekoppeld en verbinden direct opnieuw (handig na een wijziging of bij een vastgelopen verbinding).',
+  vastip: 'Het huidige IP-adres van elk apparaat wordt vast toegewezen in zijn eigen netwerk. Het adres verandert dan niet meer.',
+  vastipuit: 'Het vaste IP-adres vervalt; het apparaat krijgt bij de volgende verbinding weer een adres uit DHCP.',
+  unguest: 'Gasten moeten zich opnieuw aanmelden op het gastportaal.',
+};
+
+function GastDuur({ close, n }) {
+  const [u, setU] = useState(8);
+  return (<>
+    <h3>Gasttoegang geven aan {n} {n === 1 ? 'apparaat' : 'apparaten'}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Voor apparaten op een gastnetwerk met gastportaal: ze krijgen direct toegang zonder aanmelden.</div>
+    <label className="f">Hoe lang</label>
+    <select value={u} onChange={(e) => setU(+e.target.value)}>{[[1, '1 uur'], [4, '4 uur'], [8, '8 uur (werkdag)'], [24, '1 dag'], [168, '1 week'], [720, '30 dagen']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" onClick={() => close(u * 60)}>Toegang geven</Btn></div>
+  </>);
+}
+
+function ClientVenster({ c, d, s, close, laad }) {
+  const netten = d.netconf || [];
+  const huidig = netten.find((n) => n.id === (c.fixedNet || c.networkId)) || netten.find((n) => n.vlan === c.vlan) || netten[0];
+  const [v, setV] = useState({ name: c.alias || '', note: c.note || '', fixed: !!c.fixed, fixedIp: c.fixedIp || c.ip || '', networkId: huidig?.id || '', dns: c.dns || '' });
+  const [bezig, setBezig] = useState(false);
+  const z = (k) => (e) => setV({ ...v, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e });
+  const net = netten.find((n) => n.id === v.networkId);
+  const gewijzigd = v.name !== (c.alias || '') || v.note !== (c.note || '') || v.fixed !== !!c.fixed || (v.fixed && (v.fixedIp !== (c.fixedIp || '') || v.networkId !== (c.fixedNet || ''))) || v.dns !== (c.dns || '');
+  const opslaan = async () => {
+    setBezig(true);
+    const body = { key: s.key, mac: c.mac, label: c.name };
+    if (v.name !== (c.alias || '')) body.name = v.name;
+    if (v.note !== (c.note || '')) body.note = v.note;
+    if (v.fixed !== !!c.fixed || (v.fixed && (v.fixedIp !== (c.fixedIp || '') || v.networkId !== (c.fixedNet || '')))) Object.assign(body, { fixed: v.fixed, fixedIp: v.fixedIp.trim(), networkId: v.networkId });
+    if (v.dns !== (c.dns || '')) body.dns = v.dns;
+    const r = await act('un.client.opslaan', body, { msg: 'Opslaan in UniFi...' });
+    setBezig(false);
+    if (r) { toast(`${v.name || c.name} is bijgewerkt.${body.fixed && c.ip !== v.fixedIp ? ' Het nieuwe adres geldt zodra het apparaat opnieuw verbindt.' : ''}`, 'g'); laad(false); close(true); }
+  };
+  const actie = async (a, label, gevaar) => {
+    let minutes;
+    if (a === 'guest') { minutes = await openModal((cl) => <GastDuur close={cl} n={1} />); if (!minutes) return; }
+    else if (!await ask(`${c.name}: ${label.toLowerCase()}?${UITLEG[a] ? `\n\n${UITLEG[a]}` : ''}`, label, gevaar)) return;
+    if (await act('un.client.actie', { key: s.key, macs: [c.mac], action: a, minutes, names: { [c.mac]: c.name } }, { msg: `${label}...` })) { toast(`${c.name}: ${label.toLowerCase()}.`, 'g'); laad(false); close(true); }
+  };
+  const poort = d.devices.find((x) => x.name === c.switch);
+  const poe = async () => {
+    if (!await ask(`Stroom (PoE) van poort ${c.port} op ${poort.name} uit en weer aan zetten?\n\n${c.name} start daardoor opnieuw.`, 'Uit en aan', true)) return;
+    if (await act('un.port.cycle', { key: s.key, deviceId: poort.id, port: c.port, name: poort.name, localSiteId: d.localSiteId }, { msg: 'PoE uit en aan...' })) toast(`Poort ${c.port} start opnieuw.`, 'g');
+  };
+  const ipFout = v.fixed && net?.subnet && !/^(\d{1,3}\.){3}\d{1,3}$/.test(v.fixedIp.trim()) ? 'Geen geldig IP-adres.' : '';
+  return (<>
+    <h3>{c.name}</h3>
+    <div className="un-cv">
+      <div>
+        <div className="un-cv-kop">{c.offline ? <Chip k="mu">niet verbonden</Chip> : <Chip k="g">verbonden</Chip>}{c.blocked && <Chip k="r">geblokkeerd</Chip>}{c.guest && <Chip k="p">gast</Chip>}{c.fixed && <Chip k="b">vast IP</Chip>}</div>
+        <Regel l="IP-adres" v={c.ip || '-'} />
+        <Regel l="MAC-adres" v={c.mac} />
+        {c.vendor && <Regel l="Fabrikant" v={c.vendor} />}
+        {c.hostname && <Regel l="Hostnaam" v={c.hostname} />}
+        <Regel l="VLAN / netwerk" v={c.vlan != null ? `VLAN ${c.vlan} ${c.network || ''}` : '-'} />
+        <Regel l="Verbinding" v={c.type === 'WIRELESS' ? `wifi${c.ssid ? ` · ${c.ssid}` : ''}${c.radio ? ` · ${c.radio}` : ''}${c.channel ? ` · kanaal ${c.channel}` : ''}` : c.type === 'WIRED' ? 'kabel' : '-'} />
+        <Regel l="Via" v={`${c.uplink || c.ap || c.switch || '-'}${c.port != null && c.switch ? ` · poort ${c.port}` : ''}`} />
+        {c.signal != null && <Regel l="Signaal" v={`${c.signal} dBm${c.signal > -60 ? ' (goed)' : c.signal > -72 ? ' (redelijk)' : ' (zwak)'}`} />}
+        {c.satisfaction != null && <Regel l="Kwaliteit" v={`${c.satisfaction}%`} />}
+        {c.uptime != null && <Regel l="Verbonden sinds" v={`${duur(c.uptime)} geleden`} />}
+        {(c.rxBytes != null || c.txBytes != null) && <Regel l="Verkeer" v={`${bytes(c.rxBytes)} ontvangen · ${bytes(c.txBytes)} verstuurd`} />}
+        <div className="un-cv-acties">
+          {c.type === 'WIRELESS' && !c.offline && <Btn s icon={RefreshCw} onClick={() => actie('reconnect', 'Opnieuw laten verbinden')}>Opnieuw verbinden</Btn>}
+          {poort && c.port != null && <Btn s icon={Power} onClick={poe}>PoE-poort {c.port} uit/aan</Btn>}
+          {c.guest && <><Btn s icon={UserCheck} onClick={() => actie('guest', 'Gasttoegang geven')}>Gasttoegang</Btn><Btn s icon={UserX} onClick={() => actie('unguest', 'Gasttoegang intrekken')}>Intrekken</Btn></>}
+          {c.blocked ? <Btn s icon={CheckCircle2} onClick={() => actie('unblock', 'Deblokkeren')}>Deblokkeren</Btn> : <Btn s v="d" icon={Ban} onClick={() => actie('block', 'Blokkeren', true)}>Blokkeren</Btn>}
+          <Btn s v="d" icon={Trash2} onClick={() => actie('forget', 'Vergeten', true)}>Vergeten</Btn>
+        </div>
+      </div>
+      <div>
+        <label className="f">Naam in UniFi</label><input value={v.name} onChange={z('name')} placeholder={c.hostname || c.mac} />
+        <label className="f">Notitie</label><textarea rows={2} value={v.note} onChange={z('note')} placeholder="Bijv. printer receptie, eigenaar, serienummer" />
+        <Check checked={v.fixed} onChange={z('fixed')}>Vast IP-adres</Check>
+        {v.fixed && (
+          <div className="un-velden">
+            <span><label className="f">Netwerk (VLAN)</label>
+              <select value={v.networkId} onChange={z('networkId')}>{netten.map((n) => <option key={n.id} value={n.id}>{n.vlan != null ? `VLAN ${n.vlan} · ` : ''}{n.name}{n.subnet ? ` (${n.subnet})` : ''}</option>)}</select></span>
+            <span><label className="f">IP-adres</label><input value={v.fixedIp} onChange={z('fixedIp')} placeholder={net?.subnet?.split('/')[0] || ''} /></span>
+          </div>)}
+        <label className="f">Lokale DNS-naam <span className="hint">(optioneel, bijv. printer-receptie)</span></label><input value={v.dns} onChange={z('dns')} />
+        {ipFout && <Msg kind="warn">{ipFout}</Msg>}
+        {v.fixed && net && c.vlan != null && net.vlan !== c.vlan && <Msg kind="warn">Het apparaat zit nu op VLAN {c.vlan}; het vaste adres geldt in {net.name}. Dat werkt alleen als het apparaat op dat netwerk verbindt.</Msg>}
+      </div>
+    </div>
+    <div className="foot"><Btn onClick={() => close(null)}>Sluiten</Btn><Btn v="p" disabled={!gewijzigd || !!ipFout || bezig} onClick={opslaan}>Opslaan in UniFi</Btn></div>
+  </>);
 }
 
 const kopieer = (t) => { navigator.clipboard?.writeText(t); toast('Gekopieerd.', 'g'); };
