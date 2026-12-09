@@ -33,9 +33,9 @@ export async function vastePrijsTicket(vooraf) {
   // vooraf = {id, name, contactId?}: klant al gekozen (bijv. in het verkooptraject), nooit opnieuw vragen
   const r = await openModal((close) => <VastePrijs close={close} vooraf={vooraf} />, { wide: true });
   if (!r) return null;
-  const x = await act('sa.vasteprijs', r, { msg: 'Contract, ticket en producten aanmaken in Autotask...' });
+  const x = await act('sa.vasteprijs', r, { msg: vooraf?.ticket ? 'Vaste prijs-contract maken en aan het ticket koppelen...' : 'Contract, ticket en producten aanmaken in Autotask...' });
   if (x) {
-    toast(`Ticket ${x.ticket.number} aangemaakt${x.contract ? ' met vaste prijs-contract' : ''}.${x.ordered?.length ? ` Op de bestellijst: ${x.ordered.join(', ')}.` : ''}${x.onTheWay?.length ? ` Onderweg: ${x.onTheWay.join(', ')}.` : ''}${x.linked?.length ? ` Gekoppeld: ${x.linked.join(', ')}.` : ''}${x.services?.length ? ` Op het contract: ${x.services.join('; ')}.` : ''}${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`,
+    toast(`Ticket ${x.ticket.number} ${vooraf?.ticket ? 'staat nu op een vaste prijs-contract' : `aangemaakt${x.contract ? ' met vaste prijs-contract' : ''}`}.${x.ordered?.length ? ` Op de bestellijst: ${x.ordered.join(', ')}.` : ''}${x.onTheWay?.length ? ` Onderweg: ${x.onTheWay.join(', ')}.` : ''}${x.linked?.length ? ` Gekoppeld: ${x.linked.join(', ')}.` : ''}${x.services?.length ? ` Op het contract: ${x.services.join('; ')}.` : ''}${x.errors?.length ? ` Niet gelukt: ${x.errors.join('; ')}` : ''}`,
       x.errors?.length ? 'e' : 'g');
     if (x.contract?.milestoneError) toast(`De vaste prijs (mijlpaal) kon niet aan het contract worden toegevoegd: ${x.contract.milestoneError}`, 'e');
   }
@@ -49,7 +49,7 @@ function VastePrijs({ close, vooraf }) {
   const [prods, setProds] = useState(null);
   const [orders, setOrders] = useState([]);
   const [nieuw, setNieuw] = useState(null);   // formulier nieuw product
-  const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: '', description: '', hours: 2, amount: null, level: 'l2', assign: 'queue' });
+  const [v, setV] = useState({ contactId: vooraf?.contactId ? String(vooraf.contactId) : '', title: vooraf?.ticket?.title || '', description: '', hours: 2, amount: null, level: 'l2', assign: 'queue' });
   const [regels, setRegels] = useState([]);   // [{p?, nieuw?, order?, qty, status: voorraad|bestellen|besteld}]
   const [q, setQ] = useState('');
   // v2.124.5: licenties/diensten (maandelijks op het contract van de klant), bijv. 2x tabletbeheer
@@ -82,13 +82,15 @@ function VastePrijs({ close, vooraf }) {
   const gevonden = (prods || []).filter((p) => zoekIn(`${p.brand} ${p.name} ${p.model} ${p.sku}`)).slice(0, 8);
   const gevondenO = orders.filter((o) => zoekIn(`${o.brand} ${o.name} ${o.company || ''} ${o.ticketNumber || ''}`) && !regels.some((r) => r.order?.id === o.id)).slice(0, 6);
   const zet = (i, x) => setRegels(regels.map((r, j) => (j === i ? { ...r, ...x } : r)));
-  const ok = klant && v.title.trim();
+  const tk = vooraf?.ticket;   // v2.126.9: bestaand ticket omzetten naar vaste prijs
+  const ok = klant && v.title.trim() && (!tk || Number(bedrag || 0) > 0);
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Receipt size={18} />Vaste prijs-ticket</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Receipt size={18} />{tk ? `Vaste prijs voor ticket ${tk.number}` : 'Vaste prijs-ticket'}</h3>
+      {tk && <Msg kind="info">Het ticket blijft hetzelfde: de app maakt een vaste prijs-contract (met mijlpaal) en zet het ticket daarop. Eerder geboekte tijd blijft op het vorige contract. Producten en diensten hieronder komen op dit ticket.</Msg>}
       <div className="hint" style={{ marginTop: 0 }}>Bijvoorbeeld <b>Nieuwe computer</b> = de computer uit de voorraad + installatie voor een vaste prijs. De app maakt een vaste prijs-contract (nooit het standaardcontract), het ticket op dat contract en zet de producten erop. Uren op dit ticket worden niet apart gefactureerd.</div>
-      <label className="f">Klant</label>
-      <KlantZoeken waarde={klant} onKies={(b) => { setKlant(b); setContacten([]); setV({ ...v, contactId: '' }); }} />
+      {!tk && <label className="f">Klant</label>}
+      {!tk && <KlantZoeken waarde={klant} onKies={(b) => { setKlant(b); setContacten([]); setV({ ...v, contactId: '' }); }} />}
       {klant && <>
         <label className="f">Contactpersoon</label>
         <select value={v.contactId} onChange={z('contactId')} style={{ width: 'auto', minWidth: 260 }}>
@@ -183,19 +185,19 @@ function VastePrijs({ close, vooraf }) {
       </div>
       <label className="f">Omschrijving / afspraken (optioneel)</label>
       <textarea rows={3} value={v.description} onChange={z('description')} placeholder="Wat is er afgesproken, wanneer, waar?" />
-      <label className="f">Ticket</label>
+      {!tk && <><label className="f">Ticket</label>
       <div className="btns">
         <Kies on={v.assign === 'queue'} onClick={() => setV({ ...v, assign: 'queue' })}>In de servicedeskqueue</Kies>
         <Kies on={v.assign === 'me'} onClick={() => setV({ ...v, assign: 'me' })}>Op mijn naam</Kies>
       </div>
       <div className="hint">Een gewoon ticket (geen project){v.assign === 'queue' ? ', status New in de L1-queue: de servicedesk pakt het op' : ', op jouw naam (In Progress)'}.
-        {Number(bedrag || 0) > 0 ? ' Met de vaste prijs maakt de app een Fixed Price-contract (met mijlpaal) en koppelt dat aan het ticket.' : ' Vul een vaste prijs in, dan komt er een Fixed Price-contract aan het ticket.'}</div>
+        {Number(bedrag || 0) > 0 ? ' Met de vaste prijs maakt de app een Fixed Price-contract (met mijlpaal) en koppelt dat aan het ticket.' : ' Vul een vaste prijs in, dan komt er een Fixed Price-contract aan het ticket.'}</div></>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ok} onClick={() => close({ companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
+        <button className="btn p" disabled={!ok} onClick={() => close({ ticketId: tk?.id || null, companyId: klant.id, contactId: v.contactId ? +v.contactId : null, title: v.title.trim(), description: v.description,
           hours: Number(v.hours || 0), amount: Number(bedrag || 0), level: v.level, assign: v.assign,
           services: diensten.map((d) => ({ kind: d.kind, id: d.id, name: d.name, qty: Math.max(1, parseInt(d.qty, 10) || 1) })), serviceContractId: diensten.length ? sCon : null,
           products: regels.map((r) => ({ productId: r.p?.id || null, new: r.nieuw || null, orderId: r.order?.id || null, qty: Math.max(1, parseInt(r.qty, 10) || 1), status: r.status, supplier: r.supplier || '', contactId: r.contactId || null })) })}>
-          <Ticket size={14} /> Aanmaken</button></div>
+          <Ticket size={14} /> {tk ? 'Vaste prijs maken' : 'Aanmaken'}</button></div>
     </>);
 }
 

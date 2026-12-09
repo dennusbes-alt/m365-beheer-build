@@ -339,12 +339,41 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
         if x.get('productId') and int(x['productId']) not in prods:
             raise ApiFout('Een gekozen product bestaat niet meer (ververs de lijst).')
     bedrag = float(b.get('amount') or 0)
+    bestaand = None
+    if b.get('ticketId'):   # v2.126.9: een binnengekomen ticket (verzoek) wordt alsnog een vaste prijs-ticket
+        bestaand = (at.req('GET', f"Tickets/{int(b['ticketId'])}").get('item') or {})
+        if not bestaand:
+            raise ApiFout('Ticket niet gevonden in Autotask.')
+        if int(bestaand.get('companyID') or 0) != company:
+            raise ApiFout('Het ticket hoort bij een andere klant.')
+        if bedrag <= 0:
+            raise ApiFout('Vul de vaste prijs in.')
+        oud_con = bestaand.get('contractID')
+        if oud_con:
+            try:
+                oc = at.req('GET', f'Contracts/{int(oud_con)}').get('item') or {}
+                if int(oc.get('contractType') or 0) == 3:   # 3 = Fixed Price
+                    raise ApiFout(f"Dit ticket staat al op een vaste prijs-contract ({oc.get('contractName') or oud_con}). Pas daar het bedrag aan.")
+            except ApiFout as e:
+                if 'vaste prijs-contract' in str(e):
+                    raise
     con = vast_contract(at, company, f'Vaste prijs - {titel}'[:100], bedrag, float(b.get('hours') or 0), omschrijving=str(b.get('description') or '')) if bedrag > 0 else None
     ik, inst = A._ik(at), A._instellingen()
     niv = {'l1': ', Level 1-tarief', 'l2': ', Level 2-tarief'}.get(str(b.get('level') or ''), '')
     oms = (str(b.get('description') or '').strip() or titel) + (f"\n\nVaste prijs: € {bedrag:.2f} ({float(b.get('hours') or 0):g} uur{niv})" if con else '')
-    t = A._nieuw_ticket(at, company, titel[:250], oms, ik, inst, int(b['contactId']) if b.get('contactId') else None,
-                        contract=con['id'] if con else None, zelf=b.get('assign') == 'me')
+    if bestaand:
+        t = {'id': int(bestaand['id']), 'number': bestaand.get('ticketNumber') or ''}
+        try:
+            at.req('PATCH', 'Tickets', {'id': t['id'], 'contractID': int(con['id'])})
+        except ApiFout as e:
+            raise ApiFout(f"Het vaste prijs-contract is gemaakt ({con.get('name') or con['id']}), maar kon niet aan het ticket worden gekoppeld: {str(e)[:200]}") from e
+        try:
+            A._notitie(at, t['id'], 'Vaste prijs afgesproken', oms + ('\n\nEerder geboekte tijd blijft op het vorige contract staan.' if bestaand.get('contractID') else ''), inst)
+        except ApiFout as e:
+            log.info('Notitie vaste prijs: %s', e)
+    else:
+        t = A._nieuw_ticket(at, company, titel[:250], oms, ik, inst, int(b['contactId']) if b.get('contactId') else None,
+                            contract=con['id'] if con else None, zelf=b.get('assign') == 'me')
     besteld, onderweg, gekoppeld, fouten = [], [], [], []
     wachten = False
     for x in regels:
@@ -395,7 +424,7 @@ def sa_vasteprijs(c: Ctx, b: dict) -> dict:
             fouten.append(f'ticket op wachten: {str(e)[:120]}')
     diensten = _vp_diensten(c, at, company, b, t, fouten)
     A.lijst_wissen(company)
-    c.L(f"Vaste prijs-ticket {t['number']} aangemaakt: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '')
+    c.L(f"Vaste prijs-ticket {t['number']} {'omgezet naar vaste prijs' if bestaand else 'aangemaakt'}: {titel}" + (f" (€ {bedrag:.2f} vast)" if con else '') + (f", {len(regels)} product(en)" if regels else '')
         + (f", op het contract: {'; '.join(diensten)}" if diensten else '') + '.')
     from .h_servicedesk import _link
     return {'ticket': {**t, 'url': _link(at, t['id'])}, 'contract': con, 'ordered': besteld, 'onTheWay': onderweg, 'linked': gekoppeld, 'services': diensten,

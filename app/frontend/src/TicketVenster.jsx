@@ -486,6 +486,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
         {t.kind === 'problem' && <div className="hint" style={{ margin: '2px 0 6px' }}>Dit is een problem: koppel incidenten en rond af in de kaart 'Incidenten van dit problem'.</div>}
       </Groep>}
       <Groep titel="Klant wil iets afnemen">
+        <Actie icon={Receipt} titel="Vaste prijs maken van dit ticket" uitleg="Prijs is al afgesproken met de klant (bijv. installatie of een klus): de app maakt een vaste prijs-contract en zet dit ticket daarop, eventueel met producten"
+          onClick={() => import('./Contracten.jsx').then((m) => m.vastePrijsTicket({ id: t.companyId, name: t.company, contactId: t.contactId || '', ticket: { id: t.id, number: t.number, title: t.title } })).then((x) => x && klaar())} />
         <Actie icon={ClipboardList} titel="Offerte aanvragen bij sales" v="p" uitleg="Prijs nog afspreken of een grotere klus (producten, licenties, telefonie, abonnementen, arbeid): sales maakt de offerte, de directie keurt goed, na akkoord van de klant regelt de app bestellen, contract en facturatie"
           onClick={() => offerteAanvragen(t).then((x) => x && klaar())} />
         <Actie icon={KeyRound} titel="Vrije licenties bij de klant" uitleg="Eerst kijken: is er in Microsoft 365 nog een licentie vrij (niet toegewezen)? Dan hoeft er niets besteld te worden"
