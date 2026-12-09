@@ -304,3 +304,133 @@ def connectors_delete(c: Ctx, b: dict) -> dict:
     c.x.run(cmd, Identity=b['id'])
     c.L('Connector verwijderd.')
     return {}
+
+
+# ---------------- Quarantaine (v2.126.8) ----------------
+Q_TYPES = {'Spam': 'Spam', 'HighConfSpam': 'Spam (hoge zekerheid)', 'Bulk': 'Bulk', 'Phish': 'Phishing', 'HighConfPhish': 'Phishing (hoge zekerheid)',
+           'Malware': 'Malware', 'TransportRule': 'Transportregel', 'SPOMalware': 'Malware (SharePoint)', 'FileTypeBlock': 'Geblokkeerd bestandstype'}
+
+
+def _q_fout(e: Exception) -> ApiFout:
+    t = str(e)
+    if 'not recognized' in t.lower() or 'access' in t.lower() or 'denied' in t.lower() or 'permission' in t.lower():
+        return ApiFout('Quarantaine beheren lukt niet bij deze klant: de GDAP-rol Security Administrator of Exchange Administrator ontbreekt '
+                       f'(of is nog niet actief). Melding van Exchange: {t[:200]}')
+    return ApiFout(t)
+
+
+def _q_rij(r: dict) -> dict:
+    ont = r.get('RecipientAddress')
+    soort = _s(r.get('QuarantineTypes') or r.get('Type'))
+    return {'id': _s(r.get('Identity')), 'received': _s(r.get('ReceivedTime')), 'sender': _s(r.get('SenderAddress')),
+            'recipients': [_s(x) for x in ont] if isinstance(ont, list) else [x for x in _s(ont).split(',') if x],
+            'subject': _s(r.get('Subject')), 'type': soort, 'typeNl': Q_TYPES.get(soort, soort), 'status': _s(r.get('ReleaseStatus')),
+            'expires': _s(r.get('Expires')), 'messageId': _s(r.get('MessageId')), 'policy': _s(r.get('PolicyName')),
+            'direction': _s(r.get('Direction')), 'size': r.get('Size'), 'released': [_s(x) for x in (r.get('ReleasedUser') or [])]
+            if isinstance(r.get('ReleasedUser'), list) else []}
+
+
+@api('quar.list')
+def quar_list(c: Ctx, b: dict) -> dict:
+    """Berichten in quarantaine (tot 30 dagen terug). Afzender/ontvanger mag een adres, domein of deel met * zijn: exacte adressen gaan
+    naar Exchange, de rest filteren we hier. {sender, recipient, subject, messageId, type, status, start, end}"""
+    import fnmatch
+    nu = datetime.now(timezone.utc)
+    start = _tijd(_datum(b.get('start')) or _iso(nu - timedelta(days=7)))
+    eind = _tijd(_datum(b.get('end'), eind=True) or _iso(nu))
+    p: dict = {'StartReceivedDate': _iso(start), 'EndReceivedDate': _iso(eind), 'PageSize': 1000}
+    na: dict = {}
+    for veld, param in (('sender', 'SenderAddress'), ('recipient', 'RecipientAddress')):
+        if not b.get(veld):
+            continue
+        w = [_adres_patroon(x) for x in _lijst(b[veld])]
+        if any('*' in x for x in w):
+            na[veld] = [x.lower() for x in w]
+        else:
+            p[param] = w
+    if str(b.get('messageId') or '').strip():
+        p = {'MessageId': str(b['messageId']).strip()}   # Message-ID gaat niet samen met de andere filters
+    if b.get('type'):
+        p['QuarantineTypes'] = _lijst(b['type'])
+    if b.get('status'):
+        p['ReleaseStatus'] = _lijst(b['status'])
+    uit: list[dict] = []
+    try:
+        for pagina in range(1, 6):   # hooguit 5000 berichten
+            rijen = c.x.run('Get-QuarantineMessage', **p, Page=pagina)
+            uit.extend(_q_rij(r) for r in rijen)
+            if len(rijen) < 1000:
+                break
+    except ApiFout as e:
+        raise _q_fout(e) from e
+    if na.get('sender'):
+        uit = [m for m in uit if any(fnmatch.fnmatch(m['sender'].lower(), w) for w in na['sender'])]
+    if na.get('recipient'):
+        uit = [m for m in uit if any(fnmatch.fnmatch(x.lower(), w) for x in m['recipients'] for w in na['recipient'])]
+    if str(b.get('subject') or '').strip():
+        t = str(b['subject']).strip().lower()
+        uit = [m for m in uit if t in m['subject'].lower()]
+    uit.sort(key=lambda m: m['received'], reverse=True)
+    return {'messages': uit, 'types': Q_TYPES, 'truncated': len(uit) >= 5000}
+
+
+@api('quar.preview')
+def quar_preview(c: Ctx, b: dict) -> dict:
+    try:
+        r = c.x.een('Preview-QuarantineMessage', Identity=b['id']) or {}
+    except ApiFout as e:
+        raise _q_fout(e) from e
+    body = _s(r.get('Body'))
+    return {'subject': _s(r.get('Subject')), 'sender': _s(r.get('SenderAddress')), 'body': body[:200000], 'html': bool(r.get('IsHtml', '<' in body[:200])),
+            'attachments': [_s(a) for a in (r.get('AttachmentNames') or [])] if isinstance(r.get('AttachmentNames'), list) else []}
+
+
+@api('quar.release')
+def quar_release(c: Ctx, b: dict) -> dict:
+    """{ids: [...], users?: [...] (anders alle ontvangers), allowSender?: bool, report?: bool (vals alarm melden bij Microsoft)}"""
+    ids = [str(i) for i in (b.get('ids') or []) if i]
+    if not ids:
+        raise ApiFout('Kies minimaal één bericht.')
+    ok, fout = 0, []
+    for i in ids:
+        p: dict = {'Identity': i}
+        if b.get('users'):
+            p['User'] = _lijst(b['users'])
+        else:
+            p['ReleaseToAll'] = True
+        if b.get('allowSender'):
+            p['AllowSender'] = True
+        if b.get('report'):
+            p['ReportFalsePositive'] = True
+        try:
+            c.x.run('Release-QuarantineMessage', **p)
+            ok += 1
+        except ApiFout as e:
+            t = str(e)
+            if 'already' in t.lower() and 'released' in t.lower():
+                ok += 1
+                continue
+            fout.append(str(_q_fout(e)))
+    if ok:
+        c.L(f'{ok} bericht(en) vrijgegeven uit quarantaine' + (' (afzender voortaan toegestaan)' if b.get('allowSender') else '') + '.')
+    if fout and not ok:
+        raise ApiFout(fout[0])
+    return {'ok': ok, 'failed': len(fout), 'errors': fout[:5]}
+
+
+@api('quar.delete')
+def quar_delete(c: Ctx, b: dict) -> dict:
+    ids = [str(i) for i in (b.get('ids') or []) if i]
+    if not ids:
+        raise ApiFout('Kies minimaal één bericht.')
+    ok, fout = 0, []
+    for i in ids:
+        try:
+            c.x.run('Delete-QuarantineMessage', Identity=i, Confirm=False)
+            ok += 1
+        except ApiFout as e:
+            fout.append(str(_q_fout(e)))
+    if fout and not ok:
+        raise ApiFout(fout[0])
+    c.L(f'{ok} bericht(en) uit quarantaine verwijderd.')
+    return {'ok': ok, 'failed': len(fout)}

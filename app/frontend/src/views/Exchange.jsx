@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { ArrowDownToLine, ArrowUpFromLine, Cable, Download, Plus, RefreshCw, Route, Search, Trash2, Workflow } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Cable, Download, Eye, Plus, RefreshCw, Route, Search, ShieldAlert, Trash2, Unlock, Workflow } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { useApp } from '../store.jsx';
@@ -14,8 +14,8 @@ export default function Exchange() {
     <>
       <h2>Exchange</h2>
       <p className="sub">Berichten traceren, e-mailstroomregels en connectors beheren.</p>
-      <Tabs value={tab} onChange={setTab} scherm="exchange" tabs={[['trace', 'Message trace', Route], ['regels', 'Regels', Workflow], ['connectors', 'Connectors', Cable]]} />
-      {tab === 'trace' ? <Trace /> : tab === 'regels' ? <Regels /> : <Connectors />}
+      <Tabs value={tab} onChange={setTab} scherm="exchange" tabs={[['trace', 'Message trace', Route], ['quarantaine', 'Quarantaine', ShieldAlert], ['regels', 'Regels', Workflow], ['connectors', 'Connectors', Cable]]} />
+      {tab === 'trace' ? <Trace /> : tab === 'quarantaine' ? <Quarantaine /> : tab === 'regels' ? <Regels /> : <Connectors />}
     </>
   );
 }
@@ -103,6 +103,7 @@ function TraceDetail({ m, close }) {
         <div><label>Grootte</label><div>{Math.round((m.size || 0) / 1024)} kB</div></div><div><label>Van IP</label><div>{m.fromIp || '-'}</div></div>
       </div>
       <div className="hint" style={{ wordBreak: 'break-all' }}>Message-ID: {m.messageId}</div>
+      {/quarant/i.test(m.status || '') && <QInTrace m={m} />}
       {!d ? <Loading /> : (
         <table style={{ marginTop: 10 }}>
           <thead><tr><th>Tijd</th><th>Gebeurtenis</th><th>Details</th></tr></thead>
@@ -113,6 +114,147 @@ function TraceDetail({ m, close }) {
       <div className="foot"><Btn v="p" onClick={() => close()}>Sluiten</Btn></div>
     </>
   );
+}
+
+// ---------------- Quarantaine (v2.126.8) ----------------
+const Q_STATUS = { NotReleased: ['Niet vrijgegeven', 'o'], Released: ['Vrijgegeven', 'g'], Requested: ['Vrijgave aangevraagd', 'b'], Denied: ['Geweigerd', 'r'],
+  PreparingToRelease: ['Wordt vrijgegeven', 'b'], Error: ['Fout', 'r'] };
+const qChip = (s) => { const x = Q_STATUS[s] || [s || '-', 'mu']; return <Chip k={x[1]}>{x[0]}</Chip>; };
+
+// Vrijgeven / bekijken / verwijderen: gedeeld door het quarantaine-overzicht en het message-trace-detail
+async function qVrijgeven(ms, klaar) {
+  const r = await openModal((close) => <QVrijgeven ms={ms} close={close} />);
+  if (!r) return;
+  const x = await act('quar.release', { ids: ms.map((m) => m.id), users: r.users, allowSender: r.allowSender, report: r.report }, { msg: 'Vrijgeven uit quarantaine...' });
+  if (x) { toast(x.failed ? `${x.ok} vrijgegeven, ${x.failed} niet: ${(x.errors || []).join('; ')}` : `${x.ok} bericht(en) vrijgegeven; ze staan zo in het postvak.`, x.failed ? 'e' : 'g'); klaar && klaar(); }
+}
+async function qVerwijderen(ms, klaar) {
+  if (!await ask(`${ms.length} bericht(en) definitief uit quarantaine verwijderen? Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', true)) return;
+  const x = await act('quar.delete', { ids: ms.map((m) => m.id) }, { msg: 'Verwijderen...' });
+  if (x) { toast(`${x.ok} bericht(en) verwijderd.`, 'g'); klaar && klaar(); }
+}
+const qBekijken = (m) => openModal((close) => <QVoorbeeld m={m} close={close} />, { wide: true });
+
+function QVrijgeven({ ms, close }) {
+  const ontv = [...new Set(ms.flatMap((m) => m.recipients || []))];
+  const [alle, setAlle] = useState(true);
+  const [wie, setWie] = useState(ontv);
+  const [allow, setAllow] = useState(false);
+  const [report, setReport] = useState(false);
+  const afz = [...new Set(ms.map((m) => m.sender))];
+  return (
+    <>
+      <h3>{ms.length === 1 ? 'Bericht vrijgeven' : `${ms.length} berichten vrijgeven`}</h3>
+      {ms.length === 1 && <div className="hint" style={{ marginTop: 0 }}><b>{ms[0].subject || '(geen onderwerp)'}</b><br />van {ms[0].sender} · {ms[0].typeNl}</div>}
+      {ms.some((m) => /Malware|Phish/i.test(m.type || '')) && <Msg kind="warn">Dit bericht is als {ms.find((m) => /Malware|Phish/i.test(m.type || '')).typeNl.toLowerCase()} herkend. Geef het alleen vrij als je zeker weet dat het veilig is.</Msg>}
+      <label className="chk"><input type="radio" checked={alle} onChange={() => setAlle(true)} /><span>Naar alle ontvangers{ontv.length ? ` (${ontv.join(', ')})` : ''}</span></label>
+      {ontv.length > 1 && <label className="chk"><input type="radio" checked={!alle} onChange={() => setAlle(false)} /><span>Alleen naar:</span></label>}
+      {!alle && <div style={{ marginLeft: 24 }}>{ontv.map((o) => <label key={o} className="chk"><input type="checkbox" checked={wie.includes(o)} onChange={(e) => setWie(e.target.checked ? [...wie, o] : wie.filter((x) => x !== o))} /><span>{o}</span></label>)}</div>}
+      <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={allow} onChange={(e) => setAllow(e.target.checked)} /><span>Afzender voortaan toestaan ({afz.join(', ')})</span></label>
+      <label className="chk"><input type="checkbox" checked={report} onChange={(e) => setReport(e.target.checked)} /><span>Bij Microsoft melden als vals alarm</span></label>
+      <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn>
+        <Btn v="p" icon={Unlock} disabled={!alle && !wie.length} onClick={() => close({ users: alle ? null : wie, allowSender: allow, report })}>Vrijgeven</Btn></div>
+    </>);
+}
+
+function QVoorbeeld({ m, close }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { act('quar.preview', { id: m.id }, { quiet: true }).then((x) => setD(x || { error: 'Voorbeeld niet beschikbaar.' })); }, [m]);
+  return (
+    <>
+      <h3>{m.subject || '(geen onderwerp)'}</h3>
+      <div className="kv" style={{ marginBottom: 10 }}>
+        <div><label>Afzender</label><div>{m.sender}</div></div><div><label>Ontvanger(s)</label><div>{(m.recipients || []).join(', ')}</div></div>
+        <div><label>Ontvangen</label><div>{dt(m.received)}</div></div><div><label>Reden</label><div>{m.typeNl}{m.policy ? ` (${m.policy})` : ''}</div></div>
+        <div><label>Status</label><div>{qChip(m.status)}</div></div><div><label>Verloopt</label><div>{m.expires ? dt(m.expires) : '-'}</div></div>
+      </div>
+      {!d ? <Loading text="Voorbeeld ophalen..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
+        {d.attachments?.length > 0 && <div className="hint">Bijlagen: {d.attachments.join(', ')}</div>}
+        {d.html ? <iframe title="voorbeeld" sandbox="" srcDoc={d.body} style={{ width: '100%', height: 420, border: '1px solid var(--bd)', borderRadius: 6, background: '#fff' }} />
+          : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 420, overflow: 'auto' }}>{d.body}</pre>}
+      </>}
+      <div className="foot"><Btn icon={Trash2} onClick={() => qVerwijderen([m], () => close())}>Verwijderen</Btn>
+        {m.status !== 'Released' && <Btn v="p" icon={Unlock} onClick={() => qVrijgeven([m], () => close())}>Vrijgeven</Btn>}
+        <Btn onClick={() => close()}>Sluiten</Btn></div>
+    </>);
+}
+
+// In het message-trace-detail: het bericht in quarantaine opzoeken (op Message-ID) en direct vrijgeven
+function QInTrace({ m }) {
+  const [q, setQ] = useState(null);
+  const laad = () => act('quar.list', { messageId: m.messageId }, { quiet: true }).then((x) => setQ(x ? x.messages : [])).catch(() => setQ([]));
+  useEffect(() => { laad(); }, [m.messageId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (q === null) return <Loading text="Quarantaine controleren..." />;
+  if (!q.length) return <Msg kind="info">Dit bericht staat niet (meer) in quarantaine, of is al verlopen. Zoek eventueel in het tabblad Quarantaine.</Msg>;
+  return (
+    <div className="card" style={{ padding: 10, margin: '8px 0' }}>
+      <b>In quarantaine</b> · {q[0].typeNl}{q[0].policy ? ` (${q[0].policy})` : ''} · {qChip(q[0].status)}
+      <div className="btns" style={{ marginTop: 6 }}>
+        {q[0].status !== 'Released' && <Btn s v="p" icon={Unlock} onClick={() => qVrijgeven(q, laad)}>Vrijgeven</Btn>}
+        <Btn s icon={Eye} onClick={() => qBekijken(q[0])}>Bekijken</Btn>
+        <Btn s icon={Trash2} onClick={() => qVerwijderen(q, laad)}>Verwijderen</Btn></div>
+    </div>);
+}
+
+function Quarantaine() {
+  const [f, setF] = useState({ sender: '', recipient: '', subject: '', type: '', status: 'NotReleased', messageId: '', start: vandaag(7), end: vandaag(0) });
+  const [r, setR] = useState(null);
+  const [bezig, setBezig] = useState(false);
+  const [sel, setSel] = useState([]);
+  const [filter, setFilter] = useState('');
+  const z = (k) => (v) => setF({ ...f, [k]: v });
+  const zoek = async () => {
+    setBezig(true); setSel([]);
+    const x = await act('quar.list', f);
+    setBezig(false);
+    if (x) setR(x.messages);
+  };
+  useEffect(() => { zoek(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const zicht = (r || []).filter((m) => !filter.trim() || filter.toLowerCase().split(/\s+/).every((w) => `${m.sender} ${m.recipients.join(' ')} ${m.subject} ${m.typeNl} ${m.policy}`.toLowerCase().includes(w)));
+  const gekozen = zicht.filter((m) => sel.includes(m.id));
+  return (
+    <>
+      <Card>
+        <div className="row">
+          <Field label="Afzender (adres of domein)" value={f.sender} onChange={z('sender')} placeholder="naam@domein.nl of domein.nl" />
+          <Field label="Ontvanger (adres of domein)" value={f.recipient} onChange={z('recipient')} placeholder="naam@domein.nl of domein.nl" />
+          <Field label="Onderwerp bevat" value={f.subject} onChange={z('subject')} />
+        </div>
+        <div className="row">
+          <div><label className="f">Van</label><input type="date" value={f.start} min={vandaag(30)} max={vandaag(0)} onChange={(e) => z('start')(e.target.value)} /></div>
+          <div><label className="f">Tot en met</label><input type="date" value={f.end} min={vandaag(30)} max={vandaag(0)} onChange={(e) => z('end')(e.target.value)} /></div>
+          <div><label className="f">Reden</label><select value={f.type} onChange={(e) => z('type')(e.target.value)}><option value="">Alle</option>
+            {Object.entries({ Spam: 'Spam', HighConfSpam: 'Spam (hoge zekerheid)', Bulk: 'Bulk', Phish: 'Phishing', HighConfPhish: 'Phishing (hoge zekerheid)', Malware: 'Malware', TransportRule: 'Transportregel' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+          <div><label className="f">Status</label><select value={f.status} onChange={(e) => z('status')(e.target.value)}><option value="">Alle</option>
+            {Object.entries(Q_STATUS).slice(0, 4).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
+          <div className="n"><Btn v="p" icon={Search} onClick={zoek} disabled={bezig}>Zoeken</Btn></div>
+        </div>
+        <div className="hint">Berichten blijven standaard 15 tot 30 dagen in quarantaine. Afzender of ontvanger mag een heel domein zijn (bijv. <b>switchnetwork.nl</b>) of een deel met *.</div>
+      </Card>
+      {bezig ? <Loading text="Quarantaine doorzoeken..." /> : r && (
+        <Card title={`${r.length} bericht(en) in quarantaine`} icon={ShieldAlert}
+          right={<div className="btns" style={{ margin: 0 }}>
+            {gekozen.length > 0 && <><Btn s v="p" icon={Unlock} onClick={() => qVrijgeven(gekozen, zoek)}>{gekozen.length} vrijgeven</Btn>
+              <Btn s icon={Trash2} onClick={() => qVerwijderen(gekozen, zoek)}>{gekozen.length} verwijderen</Btn></>}
+            <Btn s icon={RefreshCw} onClick={zoek}>Vernieuwen</Btn></div>}>
+          <div className="ts-zoek" style={{ marginBottom: 8 }}><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter in de resultaten (afzender, ontvanger, onderwerp, reden)..." /></div>
+          <table>
+            <thead><tr><th><input type="checkbox" checked={zicht.length > 0 && gekozen.length === zicht.length} onChange={(e) => setSel(e.target.checked ? zicht.map((m) => m.id) : [])} /></th>
+              <th>Ontvangen</th><th>Afzender</th><th>Ontvanger</th><th>Onderwerp</th><th>Reden</th><th>Status</th><th /></tr></thead>
+            <tbody>{zicht.slice(0, 500).map((m) => (
+              <tr key={m.id} className="click" onClick={() => qBekijken(m)}>
+                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(m.id)} onChange={(e) => setSel(e.target.checked ? [...sel, m.id] : sel.filter((x) => x !== m.id))} /></td>
+                <td style={{ whiteSpace: 'nowrap' }}>{dt(m.received)}</td><td>{m.sender}</td><td>{m.recipients.join(', ')}</td><td>{m.subject}</td>
+                <td><Chip k={/Malware|Phish/i.test(m.type) ? 'r' : 'o'}>{m.typeNl}</Chip></td><td>{qChip(m.status)}</td>
+                <td style={{ whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                  {m.status !== 'Released' && <Btn s icon={Unlock} title="Vrijgeven" onClick={() => qVrijgeven([m], zoek)} />}
+                  <Btn s icon={Eye} title="Bekijken" onClick={() => qBekijken(m)} /></td>
+              </tr>))}
+              {!zicht.length && <tr><td colSpan={8} className="hint">Geen berichten in quarantaine gevonden.</td></tr>}</tbody>
+          </table>
+          {zicht.length > 500 && <div className="hint">Toont 500 van {zicht.length}; verfijn de zoekopdracht.</div>}
+        </Card>)}
+    </>);
 }
 
 // ---------------- Regels ----------------

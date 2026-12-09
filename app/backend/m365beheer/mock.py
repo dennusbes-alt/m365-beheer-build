@@ -296,6 +296,13 @@ def _trace(c, b):
 
 
 API['trace.search'] = _trace
+API['quar.list'] = lambda c, b: {'messages': [{'id': f'q{i}', 'received': f'2026-11-2{i}T10:00:00Z', 'sender': f'factuur@leverancier{i}.nl', 'recipients': ['anna@voorbeeld.nl'],
+    'subject': f'Factuur {2000 + i}', 'type': ['HighConfPhish', 'Spam', 'Malware'][i % 3], 'typeNl': ['Phishing (hoge zekerheid)', 'Spam', 'Malware'][i % 3],
+    'status': 'NotReleased', 'expires': '2026-12-20T10:00:00Z', 'messageId': f'<m{i}@extern.nl>', 'policy': 'Default', 'direction': 'Inbound', 'size': 1, 'released': []}
+    for i in range(1, 6)], 'truncated': False}
+API['quar.preview'] = lambda c, b: {'subject': 'Factuur', 'sender': 'factuur@leverancier1.nl', 'body': '<p>Beste Anna, zie de factuur in de bijlage.</p>', 'html': True, 'attachments': ['factuur.pdf']}
+API['quar.release'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': 0, 'errors': []}
+API['quar.delete'] = lambda c, b: {'ok': len(b.get('ids') or []), 'failed': 0}
 
 
 # ---------- Administratie (v2.7) ----------
