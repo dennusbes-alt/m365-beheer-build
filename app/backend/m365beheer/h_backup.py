@@ -1193,8 +1193,9 @@ def vergeet_koppelingen() -> None:
     _AUTH.clear()
     _ROOT.clear()
     try:
-        from . import h_edr
+        from . import h_edr, h_unifi
         h_edr.vergeet()
+        h_unifi.vergeet()
     except Exception:  # noqa: BLE001
         pass
     try:

@@ -136,6 +136,7 @@ export const FUNCTIES = [
   { l: 'Fortify en Secure Score (Kaseya SIEM / SaaS Alerts)', v: 'start:siem', k: 'fortify secure score beveiligingsscore template snapshot apply dismiss', h: 'Bewaking > Kaseya SIEM > Fortify en Secure Score, of Microsoft 365 beheer > Secure Score' },
   { l: 'Dark Web ID (gelekte e-mailadressen en wachtwoorden)', v: 'start:darkweb', k: 'dark web darkweb id lek datalek gelekt wachtwoord breach compromise id agent', h: '' },
   { l: 'BullPhish ID (security awareness training en phishingtests)', v: 'start:bullphish', k: 'bullphish phishing simulatie training awareness cursus security awareness rapport klant', h: '' },
+  { l: 'Netwerk per klant (UniFi): internet, apparaten, wifi, netwerken, rapport', v: 'start:unifi', k: 'unifi ubiquiti netwerk wifi wlan ssid switch router gateway access point ap poe vlan internet storing offline firmware clients netwerkrapport', h: '' },
   { l: 'Datto EDR (meldingen, isoleren, apparaten per klant)', v: 'start:edr', k: 'edr datto edr endpoint detection alert melding isoleren isolatie ransomware virus dreiging infocyte', h: '' },
   { l: 'E-mailbeveiliging (DMARC)', v: 'start:dmarc', k: 'dmarc spf dkim e-mailbeveiliging easydmarc rapport', h: '' },
   { l: 'INKY: spam en phishing (inkomende mail)', v: 'start:dmarc', k: 'inky spamfilter spam phishing inkomend gemeld reported mail observaties quarantaine blokkeren allow block rapport', h: 'E-mailbeveiliging > INKY (inkomend)' },
@@ -167,7 +168,7 @@ export const FUNCTIES = [
 
 // Voor het AI-advies bij een ticket: welke functies de app heeft (nummer | wat | waar), zodat de AI kan zeggen waar je het in de app doet.
 const START_NAAM = { servicedesk: 'Servicedesk', instellingen: 'Instellingen', management: 'Management', voorraad: 'Voorraad', sales: 'Sales', facturatie: 'Facturatie',
-  backup: 'Back-up', dmarc: 'E-mailbeveiliging', documentatie: 'Documentatie', bedrijven: 'Bedrijven', projecten: 'Projecten', edr: 'Datto EDR', siem: 'Kaseya SIEM', darkweb: 'Dark Web ID', bullphish: 'BullPhish ID' };
+  backup: 'Back-up', dmarc: 'E-mailbeveiliging', documentatie: 'Documentatie', bedrijven: 'Bedrijven', projecten: 'Projecten', edr: 'Datto EDR', unifi: 'Netwerk (UniFi)', siem: 'Kaseya SIEM', darkweb: 'Dark Web ID', bullphish: 'BullPhish ID' };
 export const functiesVoorAi = () => FUNCTIES.map((f, nr) => ({ nr, l: f.l, w: f.v === 'mark' ? 'Rechtsonder' : f.v.startsWith('start:') ? (START_NAAM[f.v.slice(6)] || f.v.slice(6)) : 'Microsoft 365 van de klant' }));
 
 // Een functie openen vanuit een ticket: Microsoft 365-functies bij de klant van het ticket, andere op het startscherm (met tabblad)

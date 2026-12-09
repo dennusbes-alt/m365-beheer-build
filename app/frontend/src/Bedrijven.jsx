@@ -3,7 +3,7 @@
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactBewerken } from './Contact.jsx';
-import { Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight } from 'lucide-react';
+import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
@@ -15,7 +15,7 @@ import { dashboardVoor } from './KlantDashboard.jsx';
 import { Pax8Kaart } from './Pax8Bedrijf.jsx';
 import { ContractOpMaat, FullService } from './Contracten.jsx';
 import { contractKopie } from './ContractKopie.jsx';
-import { naarDatto, naarM365, useM365 } from './koppelingen.js';
+import { naarDatto, naarM365, naarNetwerk, useM365 } from './koppelingen.js';
 import { Pax8Klant } from './Pax8.jsx';
 import { kaseyaOpContract } from './Kaseya.jsx';
 import { ContractDocsKaart } from './ContractDocs.jsx';
@@ -284,6 +284,8 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   const laad = () => lees('bd.detail', { id }, (r) => { setD(r); setFout(''); }).catch((e) => setFout(e.message));
   const [kds, setKds] = useState([]);
   const m365 = useM365({ companyId: id, company: d?.company?.companyName || '' });
+  const [net, setNet] = useState(null);   // UniFi-locaties van dit bedrijf
+  useEffect(() => { api('un.klant', { companyId: id }, { quiet: true }).then(setNet).catch(() => setNet(null)); }, [id]);
   useEffect(() => { api('kd.lijst', {}, { quiet: true }).then((r) => setKds(r.dashboards || [])).catch(() => {}); }, []);
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (onMin) return undefined; const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose, onMin]);
@@ -317,6 +319,8 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
           {d.canSales && <Kpi icon={FileText} n={!d.docs ? '?' : d.docs.state === 'ja' ? 'Op orde' : d.docs.state === 'bezig' ? 'Wacht op klant' : 'Niet op orde'} l="Contractdocumenten"
             s={d.docs?.state === 'ja' ? 'NDA, verwerkersovereenkomst, SLA getekend' : d.docs?.text || 'NDA, verwerkersovereenkomst, SLA'}
             k={d.docs?.state === 'ja' ? 'g' : d.docs?.state === 'bezig' ? 'b' : 'o'} on={tab === 'documenten'} onClick={() => setTab('documenten')} />}
+          {net?.sites?.length > 0 && (() => { const off = net.sites.reduce((a, s) => a + s.counts.offline, 0); const st = net.sites.some((s) => s.state === 'err') ? 'err' : net.sites.some((s) => s.state === 'warn') ? 'warn' : 'ok';
+            return <Kpi icon={Network} n={st === 'ok' ? 'In orde' : st === 'err' ? 'Storing' : 'Aandacht'} l="Netwerk (UniFi)" s={`${net.sites.length} locatie(s)${off ? ` · ${off} offline` : ''} · klik: netwerk`} k={st === 'ok' ? 'g' : st === 'err' ? 'r' : 'o'} onClick={() => { naarNetwerk(b.id); onClose(); }} />; })()}
           {d.site && <Kpi icon={Server} n={d.site.uid ? 'Gekoppeld' : 'Ontbreekt'} l="Datto RMM" s={d.site.uid ? `${d.site.name} · klik: apparaten` : 'niet in Datto RMM'} k={d.site.uid ? 'g' : 'o'} onClick={d.site.uid ? () => naarDatto(d.site.name) : undefined} />}
         </div>
       </div>

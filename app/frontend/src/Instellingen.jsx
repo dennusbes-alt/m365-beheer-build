@@ -16,6 +16,7 @@ import { KlantDashboardsInstellen } from './KlantDashboard.jsx';
 import { DmarcKoppeling } from './Dmarc.jsx';
 import { InkyKoppeling } from './Inky.jsx';
 import { EdrKoppeling } from './Edr.jsx';
+import { UnifiKoppeling } from './Unifi.jsx';
 import { SiemKoppeling } from './Siem.jsx';
 import { DarkWebKoppeling } from './DarkWeb.jsx';
 import { BullPhishKoppeling } from './BullPhish.jsx';
@@ -31,7 +32,7 @@ import Klantkoppelingen from './Koppelingen.jsx';
 const DELEN = [
   ['koppelingen', 'Klantkoppelingen', ArrowRightLeft], ['autotask', 'Autotask', Ticket], ['sla', 'SLA (standaard)', ShieldCheck], ['servicedesk', 'Servicedesk', Headset], ['rmm', 'Datto RMM en klantomgevingen', MonitorSmartphone],
   ['kennis', 'IT Glue, AI en tweede lijn', Bot], ['mail', 'E-mail', Mail], ['agenda', 'Agenda (service calls)', CalendarClock],
-  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['signify', 'Signify (ondertekenen)', FileSignature], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['abonnementen', 'Abonnementen (Intune-beheer, Secudoc)', Smartphone], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
+  ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['unifi', 'UniFi (netwerk)', ShieldAlert], ['siem', 'Kaseya SIEM en SaaS Alerts', ShieldAlert], ['darkweb', 'Dark Web ID en BullPhish ID', ShieldAlert], ['pax8', 'Pax8 (licentieprijzen)', ArrowRightLeft], ['signify', 'Signify (ondertekenen)', FileSignature], ['kaseya', 'Kaseya (diensten en factuur)', Layers], ['abonnementen', 'Abonnementen (Intune-beheer, Secudoc)', Smartphone], ['telefonie', 'Telefonie (IPOne)', Phone], ['klantdashboards', 'Klantdashboards', LayoutDashboard],
 ];
 
 // Zoeken in Instellingen: op de naam van het onderdeel en op wat erin staat (trefwoorden).
@@ -47,6 +48,7 @@ const TREFWOORDEN = {
   backup: 'back-up backup datto bcdr endpoint saas unitrends',
   dmarc: 'easydmarc dmarc spf dkim inky e-mailbeveiliging phishing',
   edr: 'datto edr antivirus infocyte isolatie token',
+  unifi: 'unifi ubiquiti netwerk wifi switch router api sleutel',
   siem: 'siem saas alerts rocketcyber soc',
   darkweb: 'dark web id bullphish phishing training export',
   pax8: 'pax8 licenties prijzen microsoft abonnementen inkoop marge diensten bestellen',
@@ -92,6 +94,7 @@ export default function Instellingen({ klanten }) {
                       : deel === 'backup' ? <BackupKoppelingen />
                       : deel === 'klantdashboards' ? <KlantDashboardsInstellen />
                       : deel === 'edr' ? <EdrKoppeling />
+                      : deel === 'unifi' ? <UnifiKoppeling />
                       : deel === 'siem' ? <SiemKoppeling />
                       : deel === 'darkweb' ? <><DarkWebKoppeling /><BullPhishKoppeling /><IngelezenExports /></>
                       : deel === 'kaseya' ? <><KaseyaProducten /><div style={{ height: 14 }} /><KaseyaKlanten /></>

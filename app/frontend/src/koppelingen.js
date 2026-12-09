@@ -31,6 +31,11 @@ export const naarDatto = (naam) => {
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'apparaten' } }));
 };
 
+export const naarNetwerk = (companyId) => {   // Bewaking > Netwerk (UniFi) met deze klant geopend
+  doorgeven.unifiKlant = companyId;
+  window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'unifi' } }));
+  setTimeout(() => window.dispatchEvent(new CustomEvent('jd-unifi', { detail: { companyId } })), 0);
+};
 export const naarEdr = (hostname) => {   // Bewaking > Datto EDR met dit apparaat geopend
   doorgeven.edrApparaat = String(hostname || '');
   window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'edr' } }));

@@ -4455,3 +4455,37 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .dc-org.on .dc-dubbel{color:#fcd34d}
 .dc-dubbel-balk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;margin-bottom:10px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;color:#7c2d12;font-size:13px}
 .dc-dubbel-balk .hint{flex-basis:100%}
+
+/* Netwerk (UniFi) */
+.un-stip { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; background: #1b8a55 }
+.un-stip.warn { background: #e8a000 } .un-stip.err { background: #c0392b }
+.un-rij { display: flex; align-items: center; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--bd); cursor: pointer }
+.un-rij:hover { background: var(--acl) } .un-rij .m { flex: 1; min-width: 0 }
+.un-kop { display: flex; align-items: center; gap: 12px; padding: 14px 18px; margin-bottom: 10px; border-top: 3px solid var(--cy) } .un-kop .m { flex: 1 }
+.un-site { padding: 14px 16px; margin: 10px 0 }
+.un-site-kop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap } .un-site-kop .m { flex: 1; min-width: 200px }
+.un-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: #e6f4ec; color: #1b8a55 }
+.un-ic.warn { background: #fff4e0; color: #a86400 } .un-ic.err { background: #fbe9e7; color: #c0392b } .un-ic.mu { background: #eef1f4; color: #8a97a5 }
+.un-redenen { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 0; color: #a86400; font-size: 13px; font-weight: 600 }
+.un-redenen span { display: inline-flex; align-items: center; gap: 5px }
+.un-tegels { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 12px 0 4px }
+.un-tegel { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 10px 12px; border-radius: 10px; background: #f4f8fb; border-left: 3px solid var(--hd) }
+.un-tegel svg { grid-row: span 2; color: var(--hd) } .un-tegel b { font-size: 18px; color: var(--navy) } .un-tegel span { font-size: 12px; color: #5b6775 }
+.un-tegel small { grid-column: 1 / -1; font-size: 11px; color: #8a97a5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.un-tegel.k-g { border-left-color: #1b8a55 } .un-tegel.k-o { border-left-color: #e8a000 } .un-tegel.k-r { border-left-color: #c0392b } .un-tegel.k-c { border-left-color: var(--cy) }
+.un-tegel.k-o svg { color: #a86400 } .un-tegel.k-r svg { color: #c0392b } .un-tegel.k-g svg { color: #1b8a55 }
+.un-twee { display: grid; grid-template-columns: 1fr 1fr; gap: 12px } @media (max-width: 1000px) { .un-twee { grid-template-columns: 1fr } }
+.un-regel { display: flex; justify-content: space-between; gap: 14px; padding: 6px 0; border-bottom: 1px dashed var(--bd); font-size: 13px }
+.un-regel span { color: #5b6775 } .un-regel b { text-align: right; color: var(--navy) }
+.un-tabel { font-size: 13px }
+.un-th, .un-tr { display: grid; grid-template-columns: 2.2fr 1.4fr 1.1fr 1.3fr 1.5fr .9fr 40px; gap: 8px; align-items: center; padding: 7px 8px }
+.un-th.c, .un-tr.c { grid-template-columns: 2fr 1.1fr 1.4fr .9fr 1.4fr 1fr } .un-th.n, .un-tr.n { grid-template-columns: 2fr .6fr 1.5fr 1fr .8fr }
+.un-th { background: var(--navy); color: #fff; font-weight: 700; border-radius: 8px 8px 0 0; font-size: 12px }
+.un-tr { border-bottom: 1px solid var(--bd); cursor: default } .un-tabel > div > .un-tr { cursor: pointer }
+.un-tr:hover, .un-tr.on { background: var(--acl) } .un-tr span { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; flex-wrap: wrap }
+.un-tr small { color: #8a97a5; flex-basis: 100% }
+.un-detail { padding: 10px 14px 14px; background: #f8fbfd; border-bottom: 1px solid var(--bd) } .un-regels { max-width: 560px }
+.un-poorten { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px }
+.un-poort { position: relative; width: 46px; padding: 5px 0; border-radius: 7px; text-align: center; background: #eef1f4; color: #8a97a5; display: flex; flex-direction: column; font-size: 11px }
+.un-poort.up { background: #e6f4ec; color: #1b8a55 } .un-poort b { font-size: 12px }
+.un-poort button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--bd); background: #fff; color: #a86400; display: grid; place-items: center; cursor: pointer; padding: 0 }

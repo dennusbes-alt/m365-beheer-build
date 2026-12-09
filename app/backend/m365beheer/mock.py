@@ -5536,3 +5536,101 @@ API['mw.pdf'] = lambda c, b: _HMW.mw_pdf(_mw_ctx(c), b)
 
 from . import h_rapport as _HRP  # noqa: E402
 _HRP._openen = lambda pad: None   # testmodus: geen PDF's openen
+
+
+# ---------- UniFi (nagebootst): nep-API, de echte verwerking in h_unifi draait erop ----------
+from . import h_unifi as _HUN  # noqa: E402
+_HUN._sleutel = lambda: 'x' * 30
+_HUN._bedrijven = lambda: {101: 'Bakkerij De Korenaar B.V.', 102: 'Installatiebedrijf Bos', 103: 'Advocatenkantoor De Wit'}
+_UN_HOSTS = [('H1', 'Bakkerij De Korenaar', 'UDM Pro'), ('H2', 'Installatiebedrijf Bos', 'UCG Ultra'), ('H3', 'Advocatenkantoor De Wit', 'UDM SE'), ('H4', 'Vestiging Noord', 'UX')]
+
+
+def _un_site(h, naam, gw, i):
+    st = [dict(totalDevice=6, offlineDevice=0, offlineGatewayDevice=0, pendingUpdateDevice=0, wifiClient=23, wiredClient=11, guestClient=2, criticalNotification=0),
+          dict(totalDevice=9, offlineDevice=1, offlineGatewayDevice=0, pendingUpdateDevice=3, wifiClient=31, wiredClient=19, guestClient=0, criticalNotification=0),
+          dict(totalDevice=5, offlineDevice=0, offlineGatewayDevice=0, pendingUpdateDevice=0, wifiClient=12, wiredClient=8, guestClient=0, criticalNotification=1),
+          dict(totalDevice=3, offlineDevice=0, offlineGatewayDevice=0, pendingUpdateDevice=1, wifiClient=4, wiredClient=2, guestClient=0, criticalNotification=0)][i]
+    return {'siteId': f'S{i + 1}', 'hostId': h, 'meta': {'desc': 'Default', 'name': 'default', 'timezone': 'Europe/Amsterdam'},
+            'statistics': {'counts': {**st, 'gatewayDevice': 1, 'wifiDevice': 3, 'wiredDevice': 2, 'wanConfiguration': 2, 'lanConfiguration': 3, 'wifiConfiguration': 2},
+                           'gateway': {'shortname': gw, 'ipsMode': 'ips', 'inspectionState': 'on', 'ipsSignature': {'rulesCount': 53031}},
+                           'internetIssues': [{'type': 'highLatency'}] if i == 2 else [], 'ispInfo': {'name': ['KPN', 'Ziggo', 'Odido', 'KPN'][i]},
+                           'percentages': {'wanUptime': [100, 99.8, 96.4, 100][i]}}, 'permission': 'admin', 'isOwner': True}
+
+
+def _un_devs(i):
+    basis = [('Router', 'UDM Pro', 'ONLINE'), ('Switch kantoor', 'USW Pro 24 PoE', 'ONLINE'), ('Switch magazijn', 'USW Lite 8 PoE', 'ONLINE'),
+             ('AP kantine', 'U6 Pro', 'ONLINE'), ('AP kantoor', 'U6 Lite', 'OFFLINE' if i == 1 else 'ONLINE'), ('AP buiten', 'U6 Mesh', 'ONLINE')]
+    return [{'id': f'D{i}{j}', 'name': n, 'model': m, 'ipAddress': f'192.168.{i + 1}.{j + 1}', 'macAddress': f'70:a7:41:0{i}:0{j}:aa', 'state': s,
+             'firmwareVersion': '4.1.13' if j else '4.0.21', 'firmwareUpdatable': i == 1 and j in (1, 3, 4), 'features': ['switching'] if 'USW' in m else ['accessPoint'] if 'U6' in m else ['gateway']}
+            for j, (n, m, s) in enumerate(basis)]
+
+
+def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen=3):
+    import re as _re
+    if pad == '/v1/hosts':
+        return {'data': [{'id': h, 'type': 'console', 'ipAddress': f'203.0.113.{k + 10}', 'reportedState': {'name': n, 'version': '4.1.13', 'state': 'connected'}}
+                         for k, (h, n, _) in enumerate(_UN_HOSTS)]}
+    if pad == '/v1/sites':
+        return {'data': [_un_site(h, n, g, k) for k, (h, n, g) in enumerate(_UN_HOSTS)]}
+    if pad == '/v1/devices':
+        return {'data': [{'hostId': h, 'hostName': n, 'devices': [{'id': d['id'], 'mac': d['macAddress'], 'name': d['name'], 'model': d['model'], 'ip': d['ipAddress'],
+                                                                     'status': d['state'].lower(), 'version': d['firmwareVersion'], 'updateAvailable': '4.1.20' if d['firmwareUpdatable'] else None,
+                                                                     'productLine': 'network', 'isConsole': d['name'] == 'Router'} for d in _un_devs(k)]}
+                         for k, (h, n, _) in enumerate(_UN_HOSTS)]}
+    m = _re.match(r'/v1/isp-metrics/(5m|1h)', pad)
+    if m:
+        import datetime as _dt
+        n = 288 if m.group(1) == '5m' else 168
+        stap = 5 if m.group(1) == '5m' else 60
+        nu = _dt.datetime(2026, 12, 9, 12, 0)
+        uit = []
+        for k in range(4):
+            uit.append({'siteId': f'S{k + 1}', 'hostId': _UN_HOSTS[k][0], 'periods': [{'metricTime': (nu - _dt.timedelta(minutes=stap * (n - q))).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                        'data': {'wan': {'avgLatency': [9, 14, 48, 11][k] + (q * 7 % 11) + (40 if k == 2 and q % 37 < 4 else 0), 'maxLatency': 90 if k == 2 else 30,
+                                         'packetLoss': 1.4 if k == 2 and q % 9 == 0 else 0, 'uptime': 100 if not (k == 2 and q % 50 == 0) else 70,
+                                         'downtime': 0 if not (k == 2 and q % 50 == 0) else 2, 'download_kbps': 250000, 'upload_kbps': 40000,
+                                         'ispName': ['KPN', 'Ziggo', 'Odido', 'KPN'][k]}}} for q in range(n)]})
+        return {'data': uit}
+    m = _re.match(r'/v1/connector/consoles/(H\d)/network/integration/v1/(.*)', pad)
+    if not m:
+        raise ApiFout('404 niet gevonden', 404)
+    k = int(m.group(1)[1]) - 1
+    rest = m.group(2)
+    if methode == 'POST':
+        return {}
+    if rest == 'sites':
+        return {'data': [{'id': f'L{k}', 'internalReference': 'default', 'name': 'Default'}], 'totalCount': 1}
+    devs = _un_devs(k)
+    if rest.endswith('/devices'):
+        return {'data': devs, 'totalCount': len(devs)}
+    mm = _re.search(r'/devices/(D\d+)(/statistics/latest)?$', rest)
+    if mm:
+        d = next(x for x in devs if x['id'] == mm.group(1))
+        if mm.group(2):
+            return {'cpuUtilizationPct': 12.5, 'memoryUtilizationPct': 48.1, 'uptimeSec': 864000, 'uplink': {'rxRateBps': 1200000, 'txRateBps': 800000}} if d['state'] == 'ONLINE' else {}
+        poorten = [{'idx': q, 'state': 'UP' if q % 3 else 'DOWN', 'speedMbps': 1000 if q % 3 else None, 'maxSpeedMbps': 1000, 'connector': 'RJ45',
+                    'poe': {'enabled': True, 'state': 'UP' if q % 2 else 'DOWN', 'standard': '802.3at', 'type': 2}} for q in range(1, 9)] if 'USW' in d['model'] else []
+        radios = [{'frequencyGHz': 2.4, 'channel': 6, 'channelWidthMHz': 20, 'wlanStandard': '802.11ax'}, {'frequencyGHz': 5, 'channel': 44, 'channelWidthMHz': 80, 'wlanStandard': '802.11ax'}] if 'U6' in d['model'] else []
+        return {**d, 'interfaces': {'ports': poorten, 'radios': radios}, 'uplink': {'deviceId': devs[0]['id']} if d is not devs[0] else {}, 'adoptedAt': '2025-03-01T10:00:00Z'}
+    if rest.endswith('/clients'):
+        namen = ['LT-ANNA', 'LT-PIET', 'iPhone van Sanne', 'Printer begane grond', 'NAS', 'TV vergaderruimte', 'LT-KEES', 'Galaxy-S24', 'Telefoon receptie', 'Camera ingang']
+        return {'data': [{'id': f'C{k}{q}', 'name': namen[q % len(namen)] + ('' if q < len(namen) else f' {q}'), 'ipAddress': f'192.168.{k + 1}.{100 + q}',
+                          'macAddress': f'aa:bb:cc:0{k}:{q:02x}:01', 'type': 'WIRELESS' if q % 3 else 'WIRED', 'connectedAt': '2026-12-09T07:5%d:00Z' % (q % 10),
+                          'access': {'type': 'GUEST' if q == 7 else 'DEFAULT'}, 'uplinkDeviceId': devs[3 + q % 3]['id'] if q % 3 else devs[1]['id']} for q in range(14)], 'totalCount': 14}
+    if rest.endswith('/networks'):
+        return {'data': [{'id': 'N1', 'name': 'Kantoor', 'vlanId': 1, 'enabled': True, 'default': True, 'management': 'GATEWAY', 'ipSubnet': f'192.168.{k + 1}.0/24'},
+                         {'id': 'N2', 'name': 'Gasten', 'vlanId': 20, 'enabled': True, 'management': 'GATEWAY', 'ipSubnet': '10.20.0.0/24'},
+                         {'id': 'N3', 'name': 'Camera en IoT', 'vlanId': 30, 'enabled': True, 'management': 'GATEWAY', 'ipSubnet': '10.30.0.0/24'}]}
+    if rest.endswith('/wifi/broadcasts'):
+        return {'data': [{'id': 'W1', 'name': 'Kantoor', 'enabled': True, 'securityConfiguration': {'type': 'WPA2_WPA3_PERSONAL'}, 'network': {'name': 'Kantoor'}, 'broadcastingFrequenciesGHz': [2.4, 5]},
+                         {'id': 'W2', 'name': 'Gasten', 'enabled': True, 'securityConfiguration': {'type': 'OPEN' if k == 2 else 'WPA2_PERSONAL'}, 'network': {'name': 'Gasten'}, 'clientIsolationEnabled': True}]}
+    if rest.endswith('/wans'):
+        return {'data': [{'id': 'WAN1', 'name': 'Internet 1'}, {'id': 'WAN2', 'name': 'Internet 2 (4G)'}]}
+    if rest.endswith('/vpn/servers'):
+        return {'data': [{'id': 'V1', 'name': 'Thuiswerken', 'type': 'WIREGUARD', 'enabled': True}]} if k != 3 else {'data': []}
+    if rest.endswith('/firewall/policies'):
+        return {'data': [{'id': f'F{q}'} for q in range(12)]}
+    return {'data': []}
+
+
+_HUN._req = _un_req
