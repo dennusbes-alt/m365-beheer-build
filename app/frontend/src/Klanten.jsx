@@ -48,7 +48,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
   const lijst = useMemo(() => {
     const t = q.trim().toLowerCase();
     let l = klanten.filter((k) => !t || k.name.toLowerCase().includes(t) || (k.domain || '').toLowerCase().includes(t) || k.id.toLowerCase().startsWith(t)
-      || (atNaam[k.id] || '').toLowerCase().includes(t));   // ook op de naam in Autotask (klantkoppeling)
+      || (atNaam[k.id] || k.atName || '').toLowerCase().includes(t));   // ook op de naam in Autotask (klantkoppeling)
     if (filter === 'fav') l = l.filter((k) => favSet.has(k.id));
     if (filter === 'recent') l = recent.map((id) => l.find((k) => k.id === id)).filter(Boolean);
     if (filter === 'verloopt') l = l.filter((k) => k.days != null && k.days <= 30);
@@ -97,7 +97,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         <Avatar name={k.name} sq size={compact ? 36 : 42} />
         <div className="m">
           <b>{k.name}{k.own && <Chip k="mu"><Home size={11} />eigen tenant</Chip>}{k.id === huidig && <Chip k="g">huidige klant</Chip>}</b>
-          <small>{k.domain || k.id}{atNaam[k.id] && atNaam[k.id].toLowerCase() !== k.name.toLowerCase() && <> · in Autotask: <b>{atNaam[k.id]}</b></>}</small>
+          <small>{k.domain || k.id}{(atNaam[k.id] || k.atName) && (atNaam[k.id] || k.atName).toLowerCase() !== k.name.toLowerCase() && <> · in Autotask: <b>{atNaam[k.id] || k.atName}</b></>}</small>
         </div>
         <div className="meta">
           {k.access === false && k.pending && !k.fixable && (

@@ -17,7 +17,7 @@ export function useAtNamen() {
     let weg = false;
     if (Date.now() - atNamen.t > 300000) {
       atNamen.p = atNamen.p || api('at.klantnamen', {}, { quiet: true, nobusy: true, tenant: '' })
-        .then((r) => { atNamen = { t: Date.now(), n: r?.names || {}, p: null }; return atNamen.n; })
+        .then((r) => { const n = r?.names || {}; atNamen = { t: Object.keys(n).length ? Date.now() : 0, n: Object.keys(n).length ? n : atNamen.n, p: null }; return atNamen.n; })   // leeg (nog niet ingelogd/geladen): niet onthouden
         .catch(() => { atNamen.p = null; return atNamen.n; });
       atNamen.p.then((x) => { if (!weg) setN(x); });
     }

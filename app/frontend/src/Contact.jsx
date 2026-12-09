@@ -84,3 +84,37 @@ export function GebruikerKiezen({ companyId, company, value, onChange, label = '
         </div>)}
     </div>);
 }
+
+// Contactpersoon bewerken (bedrijfsvenster en ticketvenster): alle gegevens, actief en primair
+export const CVELDEN = [['firstName', 'Voornaam'], ['lastName', 'Achternaam'], ['title', 'Functie'], ['emailAddress', 'E-mail'], ['mobilePhone', 'Mobiel'], ['phone', 'Telefoon'],
+  ['extension', 'Toestel'], ['alternatePhone', 'Ander nummer'], ['emailAddress2', 'Tweede e-mail'], ['roomNumber', 'Kamer']];
+
+export function ContactBewerken({ c, close }) {
+  const [v, setV] = useState(() => Object.fromEntries(CVELDEN.map(([k]) => [k, c?.[k] || ''])));
+  const [actief, setActief] = useState(c ? c.active : true);
+  const [primair, setPrimair] = useState(!!c?.primary);
+  return (
+    <>
+      <h3>{c ? c.name : 'Nieuwe contactpersoon'}</h3>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 12px' }}>
+        {CVELDEN.map(([k, l]) => <div key={k}><label className="f">{l}</label><input value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} autoFocus={k === 'firstName'} /></div>)}
+      </div>
+      {c && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={actief} onChange={(e) => { setActief(e.target.checked); if (!e.target.checked) setPrimair(false); }} /><span>Actief (uit dienst = uitvinken)</span></label>}
+      <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={primair} disabled={!actief} onChange={(e) => setPrimair(e.target.checked)} />
+        <span>Primaire contactpersoon{c?.primary ? '' : ' (de huidige primaire wordt dan een gewone contactpersoon)'}</span></label>
+      {c?.primary && !primair && <div className="hint" style={{ margin: '4px 0 0' }}>Het bedrijf heeft daarna geen primaire contactpersoon meer.</div>}
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
+        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim()} onClick={() => close({ fields: v, active: actief, primary: primair })}>Opslaan</button></div>
+    </>);
+}
+
+// v2.126.6: vanuit een ticket de gegevens van de contactpersoon aanpassen (naam, telefoon, e-mail, ...)
+export async function contactBewerken(companyId, contactId) {
+  const c = await api('bd.contact.lees', { id: contactId }, { quiet: true }).catch((e) => { toast(e.message, 'e'); return null; });
+  if (!c) return false;
+  const r = await openModal((close) => <ContactBewerken c={c} close={close} />, { wide: true });
+  if (!r) return false;
+  const x = await act('bd.contact.opslaan', { companyId: c.companyId ?? companyId, id: contactId, fields: r.fields, active: r.active, primary: r.primary }, { msg: 'Opslaan in Autotask...' });
+  if (x) toast(x.changed ? 'Contactpersoon bijgewerkt in Autotask.' : 'Er was niets gewijzigd.', 'g');
+  return !!x;
+}

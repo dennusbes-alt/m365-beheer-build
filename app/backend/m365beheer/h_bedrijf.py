@@ -289,6 +289,18 @@ def bd_opslaan(c: Ctx, b: dict) -> dict:
     return {'changed': True}
 
 
+@api('bd.contact.lees')
+def bd_contact_lees(c: Ctx, b: dict) -> dict:
+    """{id}: alle gegevens van één contactpersoon (om te bewerken vanuit een ticket)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    x = A._at().req('GET', f"Contacts/{int(b['id'])}").get('item') or {}
+    if not x:
+        raise ApiFout('Contactpersoon niet gevonden in Autotask.')
+    return {'id': x['id'], 'companyId': x.get('companyID'), 'name': f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip(),
+            'active': bool(int(x.get('isActive') or 0)), 'primary': bool(x.get('primaryContact')), **{v: x.get(v) or '' for v in CONTACT_VELDEN}}
+
+
 @api('bd.contact.opslaan')
 def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
     """{companyId, id?, fields, active?, primary?}: contactpersoon wijzigen of aanmaken (iedereen).
@@ -332,6 +344,7 @@ def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
         if body.get('primaryContact') and not int(body.get('isActive', oud.get('isActive')) or 0):
             raise ApiFout('Een inactieve contactpersoon kan geen primaire contactpersoon zijn.')
         patch(int(b['id']), body)
+        A.lijst_wissen(cid, ('c',))   # keuzelijst contactpersonen (ticket, nieuw ticket) direct met de nieuwe naam
         if body.get('primaryContact'):
             vorige_primair_weg(int(b['id']))
         naam = f"{oud.get('firstName', '')} {oud.get('lastName', '')}".strip()
@@ -350,6 +363,7 @@ def bd_contact_opslaan(c: Ctx, b: dict) -> dict:
             raise
         r = at.req('POST', 'Contacts', body)
     nid = r.get('itemId') if isinstance(r, dict) else None
+    A.lijst_wissen(cid, ('c',))
     if primair and nid:
         vorige_primair_weg(int(nid))
     c.L(f"Contactpersoon {velden['firstName']} {velden['lastName']} aangemaakt" + (' als primaire contactpersoon' if primair else '') + '.')

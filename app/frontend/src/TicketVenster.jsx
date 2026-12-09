@@ -11,7 +11,7 @@ import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
-import { ContactSnel, contactInfo } from './Contact.jsx';
+import { ContactSnel, contactBewerken, contactInfo } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { collegaInschakelen } from './Collega.jsx';
 import { nieuweTodo } from './Todo.jsx';
@@ -333,6 +333,7 @@ function Gegevens({ d, t, wijzig }) {
           </select>
           <Btn s icon={UserPlus} onClick={nieuwContact} title="Nieuwe contactpersoon aanmaken" />
           {t.contactId && <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres" />}
+          {t.contactId && <Btn s icon={Pencil} onClick={async () => { if (await contactBewerken(t.companyId, t.contactId)) { setContacten(null); api('at.contacten', { companyId: t.companyId, companyName: t.company, fresh: true }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => {}); wijzig({}, 'Bijwerken...'); } }} title="Gegevens van deze contactpersoon aanpassen (naam, telefoon, e-mail)" />}
         </div>
         {t.contact && (
           <div className="tv-contact">

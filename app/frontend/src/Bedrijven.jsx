@@ -2,6 +2,7 @@
 // open tickets en de Datto RMM-site. Iedereen kan alles inzien en contactpersonen bewerken; het bedrijf zelf en de contracten
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ContactBewerken } from './Contact.jsx';
 import { Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
@@ -379,9 +380,6 @@ function DattoKaart({ d, laad }) {
 }
 
 // ---------------------------------------------------------------- contactpersonen (iedereen mag bewerken)
-const CVELDEN = [['firstName', 'Voornaam'], ['lastName', 'Achternaam'], ['title', 'Functie'], ['emailAddress', 'E-mail'], ['mobilePhone', 'Mobiel'], ['phone', 'Telefoon'],
-  ['extension', 'Toestel'], ['alternatePhone', 'Ander nummer'], ['emailAddress2', 'Tweede e-mail'], ['roomNumber', 'Kamer']];
-
 function Contacten({ d, laad }) {
   const [alle, setAlle] = useState(false);
   const bewerk = async (c) => {
@@ -423,25 +421,6 @@ function AccountKnop({ bedrijf, mail }) {
   return <span onMouseEnter={() => klant?.ok && vraag()} onClick={(e) => e.stopPropagation()}><Btn s icon={Users} disabled={uit}
     onClick={async () => { const x = await vraag(); if (x.tid && x.user !== false) naarM365({ companyId: bedrijf.id, company: bedrijf.companyName, view: 'users', zoek: { soort: 'user', q: mail } }); }}
     title={uit ? (r?.user === false ? r.reason : klant?.reason) || 'Controleren...' : 'Microsoft 365-account van deze persoon'} /></span>;
-}
-
-function ContactBewerken({ c, close }) {
-  const [v, setV] = useState(() => Object.fromEntries(CVELDEN.map(([k]) => [k, c?.[k] || ''])));
-  const [actief, setActief] = useState(c ? c.active : true);
-  const [primair, setPrimair] = useState(!!c?.primary);
-  return (
-    <>
-      <h3>{c ? c.name : 'Nieuwe contactpersoon'}</h3>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 12px' }}>
-        {CVELDEN.map(([k, l]) => <div key={k}><label className="f">{l}</label><input value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: '100%' }} autoFocus={k === 'firstName'} /></div>)}
-      </div>
-      {c && <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={actief} onChange={(e) => { setActief(e.target.checked); if (!e.target.checked) setPrimair(false); }} /><span>Actief (uit dienst = uitvinken)</span></label>}
-      <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={primair} disabled={!actief} onChange={(e) => setPrimair(e.target.checked)} />
-        <span>Primaire contactpersoon{c?.primary ? '' : ' (de huidige primaire wordt dan een gewone contactpersoon)'}</span></label>
-      {c?.primary && !primair && <div className="hint" style={{ margin: '4px 0 0' }}>Het bedrijf heeft daarna geen primaire contactpersoon meer.</div>}
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!v.firstName.trim() || !v.lastName.trim()} onClick={() => close({ fields: v, active: actief, primary: primair })}>Opslaan</button></div>
-    </>);
 }
 
 // ---------------------------------------------------------------- contracten (directie bewerkt, de rest ziet)

@@ -236,6 +236,15 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
                       'team': team.get(k['id'], True) if k['rels'] else True,
                       'pending': k.get('pending')})
     lijst.sort(key=lambda x: x['name'].lower())
+    try:   # v2.126.6: Autotask-naam (klantkoppeling) direct mee, zodat zoeken op de Autotask-naam altijd werkt
+        from .h_autotask import _klanten as _at_klanten
+        from .rechten import is_justdata
+        atn = {t: str(v.get('name') or '') for t, v in _at_klanten().items() if isinstance(v, dict)} if is_justdata(s) else {}
+        for k in lijst:
+            if atn.get(k['id']):
+                k['atName'] = atn[k['id']]
+    except Exception as e:  # noqa: BLE001
+        log.info('Autotask-namen bij klanten: %s', e)
     eigen_naam = 'Eigen tenant'
     if isinstance(r['org'], dict):
         eigen_naam = (r['org'].get('value') or [{}])[0].get('displayName') or eigen_naam
