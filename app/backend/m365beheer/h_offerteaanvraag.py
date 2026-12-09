@@ -56,12 +56,35 @@ ONDERWERPEN = {'product': 'Producten / hardware', 'licentie': 'Licenties', 'abon
 
 
 # ---------------------------------------------------------------- opslag
+def contact_naam(v) -> str:
+    """v2.126.10: alleen de naam van de contactpersoon. Het ticket gaf soms het hele contact mee ({'name': ..., 'email': ...}),
+    dat kwam letterlijk op de offerte ('T.a.v. {'name': ...}')."""
+    if isinstance(v, dict):
+        return str(v.get('name') or v.get('naam') or '').strip()[:120]
+    t = str(v or '').strip()
+    if t.startswith('{') and 'name' in t:
+        import ast
+        try:
+            d = ast.literal_eval(t)
+            if isinstance(d, dict):
+                return str(d.get('name') or '').strip()[:120]
+        except (ValueError, SyntaxError):
+            import re
+            m = re.search(r"['\"]name['\"]\s*:\s*['\"]([^'\"]*)", t)
+            return m.group(1).strip()[:120] if m else ''
+    return t[:120]
+
+
 def _stand(vers: bool = False) -> list:
     w = GEDEELD.lees_raw(SLEUTEL, 0 if vers else 20)
     try:
-        return json.loads(w) if w else []
+        lijst = json.loads(w) if w else []
     except ValueError:
         return []
+    for o in lijst if isinstance(lijst, list) else []:   # oude offertes met het hele contact als naam
+        if isinstance(o, dict) and o.get('contactName') and not isinstance(o['contactName'], str) or (isinstance(o, dict) and str(o.get('contactName') or '').startswith('{')):
+            o['contactName'] = contact_naam(o['contactName'])
+    return lijst
 
 
 def _bewaar(lijst: list) -> None:
@@ -347,7 +370,7 @@ def oa_nieuw(c: Ctx, b: dict) -> dict:
     at = A._at()
     o: dict = {'id': uuid.uuid4().hex[:10], 'at': _nu(), 'title': titel[:150], 'need': wat[:4000],
                'subjects': [s for s in (b.get('subjects') or []) if s in ONDERWERPEN], 'wanted': str(b.get('wanted') or '')[:10],
-               'contactId': int(b['contactId']) if b.get('contactId') else None, 'contactName': str(b.get('contactName') or '')[:120]}
+               'contactId': int(b['contactId']) if b.get('contactId') else None, 'contactName': contact_naam(b.get('contactName'))}
     if b.get('ticketId'):
         t = (at.req('GET', f"Tickets/{int(b['ticketId'])}") or {}).get('item') or {}
         if not t:

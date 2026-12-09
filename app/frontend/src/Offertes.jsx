@@ -54,7 +54,7 @@ function AanvraagVenster({ t, close }) {
       <input type="date" value={v.wanted} onChange={z('wanted')} />
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <button className="btn p" disabled={!ok} onClick={() => close({ ...v, title: v.title.trim(), need: v.need.trim(), ticketId: t.id || null, projectId: t.projectId || null,
-          taskId: t.taskId || null, companyId: t.companyId, companyName: t.company || '', contactId: t.contactId || null, contactName: t.contact || '' })}>Aanvragen bij sales</button></div>
+          taskId: t.taskId || null, companyId: t.companyId, companyName: t.company || '', contactId: t.contactId || null, contactName: (typeof t.contact === 'object' ? t.contact?.name : t.contact) || t.contactName || '' })}>Aanvragen bij sales</button></div>
     </>);
 }
 

@@ -98,7 +98,7 @@ def oa_verzend_opties(c: Ctx, b: dict) -> dict:
     inst = S.instellingen()
     van = OA._mail(c)
     return {'contacts': _contacten(o.get('companyId')) if o.get('companyId') not in (None, '') else [],
-            'contactId': o.get('contactId'), 'contactName': o.get('contactName') or '', 'from': van,
+            'contactId': o.get('contactId'), 'contactName': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).contact_naam(o.get('contactName')), 'from': van,
             'signify': {'configured': S.gekoppeld(), 'justdataSigns': bool(inst.get('justdataTekent')), 'justdataName': j.get('ondertekenaar') or '',
                         'justdataMail': inst.get('justdataMail') or '', 'order': S.VOLGORDES.get(inst.get('volgorde') or 'klant', '')},
             'mailText': _mailtekst(o, '{naam}', van, OA._ik(c)['name']), 'signText': _signtekst(o, '{naam}'),

@@ -85,8 +85,9 @@ def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraa
     p.cell(B, 7, str(o.get('company') or ''), new_x='LMARGIN', new_y='NEXT')
     p.set_font('Lato', '', 9.5)
     p.set_text_color(*LEI)
-    if o.get('contactName'):
-        p.cell(B, 5.5, f"T.a.v. {o['contactName']}", new_x='LMARGIN', new_y='NEXT')
+    from .h_offerteaanvraag import contact_naam
+    if contact_naam(o.get('contactName')):
+        p.cell(B, 5.5, f"T.a.v. {contact_naam(o['contactName'])}", new_x='LMARGIN', new_y='NEXT')
     p.ln(3)
     p.set_font('Lato', 'B', 11)
     p.cell(B, 6, str(o.get('title') or ''), new_x='LMARGIN', new_y='NEXT')
@@ -167,7 +168,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraa
     p.ln(8)
     y = p.get_y()
     kw = (B - 10) / 2
-    for k, (wie, kop, naam) in enumerate(((1, 'Voor akkoord (klant)', o.get('contactName') or ''), (0, 'Namens Justdata', o.get('salesBy') or ''))):
+    for k, (wie, kop, naam) in enumerate(((1, 'Voor akkoord (klant)', contact_naam(o.get('contactName'))), (0, 'Namens Justdata', o.get('salesBy') or ''))):
         x0 = 20 + k * (kw + 10)
         p.set_font('Lato', 'B', 9.5)
         p.set_text_color(*NAVY)
