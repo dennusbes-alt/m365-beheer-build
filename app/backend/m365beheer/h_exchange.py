@@ -319,12 +319,19 @@ def _q_fout(e: Exception) -> ApiFout:
     return ApiFout(t)
 
 
+def _q_status(v) -> str:
+    """Exchange geeft de status soms in hoofdletters (NOTRELEASED): altijd de vaste schrijfwijze."""
+    t = _s(v)
+    vast = {x.lower(): x for x in ('NotReleased', 'Released', 'Requested', 'Denied', 'PreparingToRelease', 'Error', 'Approved')}
+    return vast.get(t.lower(), t)
+
+
 def _q_rij(r: dict) -> dict:
     ont = r.get('RecipientAddress')
     soort = _s(r.get('QuarantineTypes') or r.get('Type'))
     return {'id': _s(r.get('Identity')), 'received': _s(r.get('ReceivedTime')), 'sender': _s(r.get('SenderAddress')),
             'recipients': [_s(x) for x in ont] if isinstance(ont, list) else [x for x in _s(ont).split(',') if x],
-            'subject': _s(r.get('Subject')), 'type': soort, 'typeNl': Q_TYPES.get(soort, soort), 'status': _s(r.get('ReleaseStatus')),
+            'subject': _s(r.get('Subject')), 'type': soort, 'typeNl': Q_TYPES.get(soort, soort), 'status': _q_status(r.get('ReleaseStatus')),
             'expires': _s(r.get('Expires')), 'messageId': _s(r.get('MessageId')), 'policy': _s(r.get('PolicyName')),
             'direction': _s(r.get('Direction')), 'size': r.get('Size'), 'released': [_s(x) for x in (r.get('ReleasedUser') or [])]
             if isinstance(r.get('ReleasedUser'), list) else []}
@@ -391,19 +398,29 @@ def quar_release(c: Ctx, b: dict) -> dict:
     ids = [str(i) for i in (b.get('ids') or []) if i]
     if not ids:
         raise ApiFout('Kies minimaal één bericht.')
-    ok, fout = 0, []
+    ok, fout, zonder_extra = 0, [], False
     for i in ids:
         p: dict = {'Identity': i}
         if b.get('users'):
             p['User'] = _lijst(b['users'])
         else:
             p['ReleaseToAll'] = True
-        if b.get('allowSender'):
+        if b.get('allowSender') and not zonder_extra:
             p['AllowSender'] = True
-        if b.get('report'):
+        if b.get('report') and not zonder_extra:
             p['ReportFalsePositive'] = True
         try:
-            c.x.run('Release-QuarantineMessage', **p)
+            try:
+                c.x.run('Release-QuarantineMessage', **p)
+            except ApiFout as e:
+                # v2.126.11: AllowSender/ReportFalsePositive roepen intern Get-HostedContentFilterPolicy aan; die is via GDAP soms niet
+                # beschikbaar ('not recognized'). Dan gewoon vrijgeven; de afzender zetten we daarna zelf op de toegestane lijst.
+                if ('AllowSender' in p or 'ReportFalsePositive' in p) and 'not recognized' in str(e).lower():
+                    zonder_extra = True
+                    p.pop('AllowSender', None), p.pop('ReportFalsePositive', None)
+                    c.x.run('Release-QuarantineMessage', **p)
+                else:
+                    raise
             ok += 1
         except ApiFout as e:
             t = str(e)
@@ -411,11 +428,25 @@ def quar_release(c: Ctx, b: dict) -> dict:
                 ok += 1
                 continue
             fout.append(str(_q_fout(e)))
+    toegestaan: list[str] = []
+    if ok and b.get('allowSender') and zonder_extra:
+        afz = sorted({str(s).strip().lower() for s in (b.get('senders') or []) if str(s).strip()})
+        if afz:
+            try:   # Tenant Allow/Block List: afzender toestaan (30 dagen na laatste gebruik, zoals Microsoft aanraadt)
+                c.x.run('New-TenantAllowBlockListItems', ListType='Sender', Entries=afz, Allow=True, RemoveAfter=45,
+                        Notes='Toegestaan bij vrijgeven uit quarantaine (Justdata beheer)')
+                toegestaan = afz
+            except ApiFout as e:
+                try:
+                    c.x.run('New-TenantAllowBlockListItems', ListType='Sender', Entries=afz, Allow=True, NoExpiration=True)
+                    toegestaan = afz
+                except ApiFout as e2:
+                    fout.append(f'Vrijgegeven, maar de afzender kon niet worden toegestaan: {str(e2 or e)[:200]}')
     if ok:
-        c.L(f'{ok} bericht(en) vrijgegeven uit quarantaine' + (' (afzender voortaan toegestaan)' if b.get('allowSender') else '') + '.')
+        c.L(f'{ok} bericht(en) vrijgegeven uit quarantaine' + (' (afzender voortaan toegestaan)' if b.get('allowSender') and (toegestaan or not zonder_extra) else '') + '.')
     if fout and not ok:
         raise ApiFout(fout[0])
-    return {'ok': ok, 'failed': len(fout), 'errors': fout[:5]}
+    return {'ok': ok, 'failed': len([f for f in fout if not f.startswith('Vrijgegeven')]), 'errors': fout[:5], 'allowed': toegestaan}
 
 
 @api('quar.delete')

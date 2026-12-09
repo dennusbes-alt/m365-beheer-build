@@ -117,7 +117,7 @@ function TraceDetail({ m, close }) {
 }
 
 // ---------------- Quarantaine (v2.126.8) ----------------
-const Q_STATUS = { NotReleased: ['Niet vrijgegeven', 'o'], Released: ['Vrijgegeven', 'g'], Requested: ['Vrijgave aangevraagd', 'b'], Denied: ['Geweigerd', 'r'],
+const Q_STATUS = { NotReleased: ['Niet vrijgegeven', 'o'], Released: ['Vrijgegeven', 'g'], Approved: ['Vrijgegeven', 'g'], Requested: ['Vrijgave aangevraagd', 'b'], Denied: ['Geweigerd', 'r'],
   PreparingToRelease: ['Wordt vrijgegeven', 'b'], Error: ['Fout', 'r'] };
 const qChip = (s) => { const x = Q_STATUS[s] || [s || '-', 'mu']; return <Chip k={x[1]}>{x[0]}</Chip>; };
 
@@ -125,8 +125,11 @@ const qChip = (s) => { const x = Q_STATUS[s] || [s || '-', 'mu']; return <Chip k
 async function qVrijgeven(ms, klaar) {
   const r = await openModal((close) => <QVrijgeven ms={ms} close={close} />);
   if (!r) return;
-  const x = await act('quar.release', { ids: ms.map((m) => m.id), users: r.users, allowSender: r.allowSender, report: r.report }, { msg: 'Vrijgeven uit quarantaine...' });
-  if (x) { toast(x.failed ? `${x.ok} vrijgegeven, ${x.failed} niet: ${(x.errors || []).join('; ')}` : `${x.ok} bericht(en) vrijgegeven; ze staan zo in het postvak.`, x.failed ? 'e' : 'g'); klaar && klaar(); }
+  const x = await act('quar.release', { ids: ms.map((m) => m.id), users: r.users, allowSender: r.allowSender, report: r.report, senders: [...new Set(ms.map((m) => m.sender))] }, { msg: 'Vrijgeven uit quarantaine...' });
+  if (x) {
+    toast(x.failed ? `${x.ok} vrijgegeven, ${x.failed} niet: ${(x.errors || []).join('; ')}` : `${x.ok} bericht(en) vrijgegeven; ze staan zo in het postvak.${x.allowed?.length ? ` Toegestaan: ${x.allowed.join(', ')}.` : ''}${x.errors?.length ? ` ${x.errors.join('; ')}` : ''}`, x.failed || x.errors?.length ? 'e' : 'g');
+    klaar && setTimeout(klaar, 4000);   // Exchange zet de status pas na een paar seconden op Vrijgegeven
+  }
 }
 async function qVerwijderen(ms, klaar) {
   if (!await ask(`${ms.length} bericht(en) definitief uit quarantaine verwijderen? Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', true)) return;
