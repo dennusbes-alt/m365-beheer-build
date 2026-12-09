@@ -1,9 +1,9 @@
 // Bewaking > Netwerk (UniFi): per klant het netwerk inzichtelijk. Links alle klanten (status, apparaten, clients), rechts per
 // locatie (UniFi-site): overzicht met internetverbinding en aandachtspunten, apparaten (poorten, radio's, belasting, herstarten,
-// PoE uit/aan), verbonden apparaten, wifi, netwerken/VLAN's, VPN en firewall. Netwerkrapport (PDF) voor de klant.
+// PoE uit/aan), verbonden apparaten, wifi (wachtwoord inzien/wijzigen), netwerken/VLAN's (adresbereik, DHCP, DNS wijzigen), VPN en firewall. Netwerkrapport (PDF) voor de klant.
 // Koppeling (API-sleutel) alleen de app-beheerder (UnifiKoppeling, Instellingen). Openen vanuit het bedrijfsvenster: naarNetwerk().
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Building2, CheckCircle2, ExternalLink, FileText, Globe, Link2, Network, Plug, Power, RefreshCw, RotateCcw, Router,
+import { AlertTriangle, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Network, Pencil, Plug, Power, RefreshCw, RotateCcw, Router,
   Search, Server, Shield, Users, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
@@ -121,6 +121,12 @@ function Site({ s, herlaad }) {
   const [tab, setTab] = useState('overzicht');
   const laad = (fresh) => api('un.site', { key: s.key, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(false); }, [s.key]);
+  // details (poorten, radio's, belasting, adresbereik) vullen zich op de achtergrond aan: elke 2,5 s bijwerken zolang dat loopt
+  useEffect(() => {
+    if (!d?.detailsBusy) return undefined;
+    const t = setTimeout(() => api('un.site.details', { key: s.key }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, devices: r.devices.length ? r.devices : o.devices, networks: r.networks.length ? r.networks : o.networks, detailsBusy: r.detailsBusy, progress: r.progress } : o))).catch(() => {}), 2500);
+    return () => clearTimeout(t);
+  }, [d, s.key]);
   const koppel = async () => {
     const r = await openModal((close) => <BedrijfKiezen s={s} close={close} />);
     if (r && await act('un.toewijzen', { key: s.key, companyId: r.id ?? '', companyName: r.name || '' }, { msg: 'Koppeling opslaan...' })) { toast(r.id != null ? `Gekoppeld aan ${r.name}.` : 'Koppeling opgeheven.', 'g'); herlaad(); }
@@ -131,6 +137,7 @@ function Site({ s, herlaad }) {
       <div className="un-site-kop">
         <span className={`un-ic ${s.state}`}><Router size={20} /></span>
         <div className="m"><b>{s.name}</b><div className="hint" style={{ margin: 0 }}>Console {s.host}{s.hostIp ? ` · ${s.hostIp}` : ''}{s.hostVersion ? ` · UniFi OS ${s.hostVersion}` : ''}{s.gateway.model ? ` · ${s.gateway.model}` : ''}</div></div>
+        {s.multi && <Chip k="p" title="Deze console beheert sites van meerdere klanten (bijv. een oude eigen UniFi-server); de klant wordt alleen op naam van de site gezocht.">gedeelde controller ({s.siblings} sites)</Chip>}
         <Chip k={KL[s.state]}>{NAAM[s.state]}</Chip>
         <div className="btns">
           <Btn s icon={Link2} onClick={koppel} title="Aan welk Autotask-bedrijf hoort deze locatie?">{s.company ? (s.assigned ? s.company : `${s.company} (op naam)`) : 'Koppelen aan bedrijf'}</Btn>
@@ -148,14 +155,15 @@ function Site({ s, herlaad }) {
         <Tegel icon={RotateCcw} n={n.updates} l="firmware-updates" s="klaar om te installeren" k={n.updates ? 'o' : 'g'} />
       </div>
     </div>
-    {!d ? <Loading text="Details ophalen bij de console..." /> : d.error ? <Msg kind="warn">{d.error}</Msg> : <>
+    {!d ? <Loading text="Gegevens ophalen bij de console..." /> : d.error && d.connector !== false ? <Msg kind="warn">{d.error}</Msg> : <>
       {!d.connector && <Msg kind="info">{d.error || 'Van deze console zijn alleen de basisgegevens beschikbaar.'}</Msg>}
       <SubNav items={[['overzicht', 'Overzicht'], ['apparaten', `Apparaten (${d.devices.length})`], ...(d.connector ? [['clients', `Verbonden (${d.clients.length})`], ['wifi', `Wifi (${d.wifi.length})`], ['netwerken', `Netwerken (${d.networks.length})`]] : [])]} value={tab} onChange={setTab} />
+      {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
       {tab === 'overzicht' ? <Overzicht d={d} />
         : tab === 'apparaten' ? <Apparaten d={d} s={s} laad={laad} />
           : tab === 'clients' ? <Clients d={d} />
-            : tab === 'wifi' ? <WifiLijst d={d} />
-              : <Netwerken d={d} />}
+            : tab === 'wifi' ? <WifiLijst d={d} s={s} laad={laad} />
+              : <Netwerken d={d} s={s} laad={laad} />}
     </>}
   </>);
 }
@@ -201,49 +209,76 @@ function Overzicht({ d }) {
 const Regel = ({ l, v }) => <div className="un-regel"><span>{l}</span><b>{v}</b></div>;
 
 const STAAT = { ONLINE: ['g', 'online'], OFFLINE: ['r', 'offline'], UPDATING: ['b', 'wordt bijgewerkt'], PENDING_ADOPTION: ['o', 'nog toevoegen'], ADOPTING: ['b', 'wordt toegevoegd'], GETTING_READY: ['b', 'start op'] };
+const SOORT = [['gateway', 'Router en gateway', Router], ['switch', 'Switches', Server], ['ap', 'Wifi-punten', Wifi], ['overig', 'Overige apparaten', Plug]];
+const procent = (v) => (v == null ? null : Math.round(v));
 
 function Apparaten({ d, s, laad }) {
-  const [open, setOpen] = useState('');
+  const [q, setQ] = useState('');
+  const [alleenProblemen, setAP] = useState(false);
   const herstart = async (x) => {
-    if (!await ask(`${x.name} herstarten?\n\nHet apparaat is ongeveer 2 minuten weg. ${/UDM|UCG|UXG|gateway/i.test(`${x.model} ${(x.features || []).join(' ')}`) ? 'Dit is de router: de hele locatie is zo lang zonder internet.' : 'Apparaten die erop aangesloten zijn, verliezen zo lang de verbinding.'}`, 'Herstarten', true)) return;
+    if (!await ask(`${x.name} herstarten?\n\nHet apparaat is ongeveer 2 minuten weg. ${x.kind === 'gateway' ? 'Dit is de router: de hele locatie is zo lang zonder internet.' : 'Apparaten die erop aangesloten zijn, verliezen zo lang de verbinding.'}`, 'Herstarten', true)) return;
     if (await act('un.device.restart', { key: s.key, deviceId: x.id, name: x.name, localSiteId: d.localSiteId }, { msg: 'Herstart sturen...' })) toast(`${x.name} wordt herstart.`, 'g');
   };
   const poe = async (x, p) => {
     if (!await ask(`Stroom (PoE) van poort ${p.idx} op ${x.name} uit en weer aan zetten?\n\nHet apparaat op die poort (wifi-punt, camera, telefoon) start daardoor opnieuw.`, 'Uit en aan', true)) return;
     if (await act('un.port.cycle', { key: s.key, deviceId: x.id, port: p.idx, name: x.name, localSiteId: d.localSiteId }, { msg: 'PoE uit en aan...' })) toast(`Poort ${p.idx} start opnieuw.`, 'g');
   };
-  const lijst = [...d.devices].sort((a, b) => (a.state === 'OFFLINE' ? 0 : 1) - (b.state === 'OFFLINE' ? 0 : 1) || String(a.name).localeCompare(b.name));
+  const lijst = d.devices.filter((x) => (!q || `${x.name} ${x.model} ${x.ip} ${x.mac} ${x.uplink || ''}`.toLowerCase().includes(q.toLowerCase()))
+    && (!alleenProblemen || x.state !== 'ONLINE' || x.updatable))
+    .sort((a, b) => (a.state === 'ONLINE' ? 1 : 0) - (b.state === 'ONLINE' ? 1 : 0) || String(a.name).localeCompare(b.name, 'nl', { numeric: true }));
+  const off = d.devices.filter((x) => x.state !== 'ONLINE').length;
+  const upd = d.devices.filter((x) => x.updatable).length;
+  return (<>
+    <div className="card un-appbalk">
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek apparaat op naam, model, IP- of MAC-adres..." />
+      <Check checked={alleenProblemen} onChange={setAP}>Alleen offline of met update ({off + upd})</Check>
+      <span className="hint" style={{ margin: 0 }}>{d.devices.length} apparaten · {off} offline · {upd} met update</span>
+      <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
+    </div>
+    {SOORT.map(([k, titel, I]) => { const groep = lijst.filter((x) => (x.kind || 'overig') === k); return !groep.length ? null : (
+      <Card key={k} title={`${titel} (${groep.length})`} icon={I}>
+        <div className="un-apps">{groep.map((x) => <ApparaatKaart key={x.id} x={x} d={d} herstart={herstart} poe={poe} />)}</div>
+      </Card>); })}
+    {!lijst.length && <Msg kind="info">Geen apparaten gevonden.</Msg>}
+    {!d.connector && <div className="hint">Poorten, radio's en belasting komen via de UniFi-cloud van de console; die geeft deze console niet.</div>}
+  </>);
+}
+
+function ApparaatKaart({ x, d, herstart, poe }) {
+  const [k, l] = STAAT[x.state] || ['mu', String(x.state || '-').toLowerCase()];
+  const cpu = procent(x.cpu);
+  const mem = procent(x.mem);
+  const up = (x.ports || []).filter((p) => p.state === 'UP').length;
   return (
-    <Card title="Netwerkapparatuur" icon={Router} right={<Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>}>
-      <div className="un-tabel">
-        <div className="un-th"><span>Naam</span><span>Model</span><span>IP-adres</span><span>Firmware</span><span>Belasting</span><span>Status</span><span /></div>
-        {lijst.map((x) => { const [k, l] = STAAT[x.state] || ['mu', String(x.state || '-').toLowerCase()]; return (
-          <div key={x.id}>
-            <div className={`un-tr${open === x.id ? ' on' : ''}`} onClick={() => setOpen(open === x.id ? '' : x.id)}>
-              <span><b>{x.name}</b>{x.uplink && <small>via {x.uplink}</small>}</span><span>{x.model}</span><span>{x.ip || '-'}</span>
-              <span>{x.version}{x.updatable && <Chip k="o">update</Chip>}</span>
-              <span>{x.cpu != null ? `CPU ${Math.round(x.cpu)}% · geh. ${Math.round(x.mem)}%` : '-'}</span>
-              <span><Chip k={k}>{l}</Chip></span>
-              <span>{!x.basic && x.state === 'ONLINE' && <button type="button" className="btn s" title="Herstarten" onClick={(e) => { e.stopPropagation(); herstart(x); }}><Power size={13} /></button>}</span>
-            </div>
-            {open === x.id && (
-              <div className="un-detail">
-                <div className="un-regels">
-                  <Regel l="MAC-adres" v={x.mac || '-'} /><Regel l="Aan sinds" v={duur(x.uptime)} /><Regel l="Doorvoer uplink" v={`${snel(x.rx)} in · ${snel(x.tx)} uit`} />
-                  {x.adopted && <Regel l="Toegevoegd" v={sinds(x.adopted)} />}
-                  {x.radios?.length > 0 && <Regel l="Radio's" v={x.radios.map((r) => `${String(r.ghz).replace('.', ',')} GHz${r.channel ? ` kanaal ${r.channel}` : ''}${r.width ? ` (${r.width} MHz)` : ''}`).join(' · ')} />}
-                </div>
-                {x.ports?.length > 0 && (
-                  <div className="un-poorten">{x.ports.map((p) => (
-                    <div key={p.idx} className={`un-poort ${p.state === 'UP' ? 'up' : 'down'}`} title={`Poort ${p.idx}: ${p.state === 'UP' ? `${p.speed || '?'} Mbit/s` : 'niet in gebruik'}${p.poe ? ` · PoE ${p.poe === 'UP' ? 'levert stroom' : 'uit'}` : ''}`}>
-                      <b>{p.idx}</b><small>{p.state === 'UP' ? (p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed || '?'}M`) : '-'}</small>
-                      {p.poeOn && p.poe === 'UP' && <button type="button" title="PoE uit en weer aan" onClick={() => poe(x, p)}><Power size={10} /></button>}
-                    </div>))}</div>)}
-              </div>)}
-          </div>); })}
+    <div className={`un-app ${x.state === 'ONLINE' ? '' : 'uit'}`}>
+      <div className="un-app-kop">
+        <span className={`un-stip ${x.state === 'ONLINE' ? 'ok' : 'err'}`} />
+        <div className="m"><b>{x.name}</b><small>{x.model}{x.uplink ? ` · via ${x.uplink}` : ''}</small></div>
+        <Chip k={k}>{l}</Chip>
       </div>
-      {!d.connector && <div className="hint">Poorten, radio's en belasting komen via de UniFi-cloud van de console; die geeft deze console niet.</div>}
-    </Card>);
+      <div className="un-app-regels">
+        <span>IP-adres</span><b>{x.ip || '-'}</b>
+        <span>MAC-adres</span><b>{x.mac || '-'}</b>
+        <span>Firmware</span><b>{x.version || '-'}{x.updatable && <Chip k="o">update beschikbaar</Chip>}</b>
+        <span>Aan sinds</span><b>{x.stats ? duur(x.uptime) : x.state === 'ONLINE' && d.detailsBusy ? '...' : '-'}</b>
+        {x.kind !== 'switch' && <><span>Verbonden</span><b>{x.clients || 0} apparaten</b></>}
+        {x.kind === 'switch' && <><span>Poorten</span><b>{x.ports?.length ? `${up} van ${x.ports.length} in gebruik` : x.state === 'ONLINE' && d.detailsBusy ? '...' : '-'}</b></>}
+        {(x.rx != null || x.tx != null) && <><span>Uplink</span><b>{snel(x.rx)} in · {snel(x.tx)} uit</b></>}
+        {x.radios?.length > 0 && <><span>Radio's</span><b>{x.radios.map((r) => `${String(r.ghz).replace('.', ',')} GHz${r.channel ? ` kan. ${r.channel}` : ''}${r.width ? ` ${r.width} MHz` : ''}`).join(' · ')}</b></>}
+      </div>
+      {cpu != null && (
+        <div className="un-meters">
+          <span>CPU <i><em style={{ width: `${cpu}%` }} className={cpu > 85 ? 'hoog' : ''} /></i> {cpu}%</span>
+          <span>Geheugen <i><em style={{ width: `${mem}%` }} className={mem > 85 ? 'hoog' : ''} /></i> {mem}%</span>
+        </div>)}
+      {x.ports?.length > 0 && (
+        <div className="un-poorten">{x.ports.map((p) => (
+          <div key={p.idx} className={`un-poort ${p.state === 'UP' ? 'up' : 'down'}`} title={`Poort ${p.idx}: ${p.state === 'UP' ? `${p.speed || '?'} Mbit/s` : 'niet in gebruik'}${p.poe ? ` · PoE ${p.poe === 'UP' ? 'levert stroom' : 'uit'}` : ''}`}>
+            <b>{p.idx}</b><small>{p.state === 'UP' ? (p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed || '?'}M`) : '-'}</small>
+            {p.poeOn && p.poe === 'UP' && <button type="button" title="PoE uit en weer aan" onClick={() => poe(x, p)}><Power size={10} /></button>}
+          </div>))}</div>)}
+      {!x.basic && x.state === 'ONLINE' && <div className="un-app-acties"><Btn s icon={Power} onClick={() => herstart(x)}>Herstarten</Btn></div>}
+    </div>);
 }
 
 function Clients({ d }) {
@@ -265,30 +300,136 @@ function Clients({ d }) {
     </Card>);
 }
 
-function WifiLijst({ d }) {
+const kopieer = (t) => { navigator.clipboard?.writeText(t); toast('Gekopieerd.', 'g'); };
+
+function WifiLijst({ d, s, laad }) {
+  const [pw, setPw] = useState({});
+  const toon = async (w) => {
+    if (pw[w.id]) { setPw({ ...pw, [w.id]: undefined }); return; }
+    const r = await act('un.wifi.lees', { key: s.key, id: w.id, localSiteId: d.localSiteId }, { msg: 'Wachtwoord ophalen...', quiet: true });
+    if (r) setPw({ ...pw, [w.id]: r });
+  };
+  const wijzig = async (w) => {
+    const r = await act('un.wifi.lees', { key: s.key, id: w.id, localSiteId: d.localSiteId }, { msg: 'Wifi-instellingen ophalen...', quiet: true });
+    if (!r) return;
+    const nieuw = await openModal((close) => <WifiVenster w={r} close={close} />);
+    if (nieuw && await act('un.wifi.opslaan', { key: s.key, id: w.id, localSiteId: d.localSiteId, ...nieuw }, { msg: 'Wifi wijzigen...' })) {
+      toast(`${r.name} is gewijzigd. Apparaten maken opnieuw verbinding.`, 'g'); setPw({}); laad(true);
+    }
+  };
   return (
     <Card title="Wifi-netwerken" icon={Wifi}>
-      {d.wifi.map((w) => { const open = String(w.security).toUpperCase() === 'OPEN'; return (
-        <div key={w.name} className="un-rij">
-          <span className={`un-ic ${w.enabled ? (open && !w.guest ? 'warn' : 'ok') : 'mu'}`}><Wifi size={16} /></span>
-          <span className="m"><b>{w.name}</b><div className="hint" style={{ margin: 0 }}>{BEV[String(w.security).toUpperCase()] || w.security || 'beveiliging onbekend'}{w.network ? ` · netwerk ${w.network}` : ''}{w.bands?.length ? ` · ${w.bands.map((b) => `${String(b).replace('.', ',')} GHz`).join(' + ')}` : ''}{w.hidden ? ' · verborgen' : ''}</div></span>
-          {open && <Chip k={w.guest ? 'mu' : 'o'}>{w.guest ? 'open gastnetwerk' : 'geen wachtwoord'}</Chip>}
-          <Chip k={w.enabled ? 'g' : 'mu'}>{w.enabled ? 'aan' : 'uit'}</Chip>
+      {d.wifi.map((w) => { const open = String(w.security).toUpperCase() === 'OPEN'; const p = pw[w.id]; return (
+        <div key={w.id || w.name} className="un-wifi">
+          <div className="un-rij">
+            <span className={`un-ic ${w.enabled ? (open && !w.guest ? 'warn' : 'ok') : 'mu'}`}><Wifi size={16} /></span>
+            <span className="m"><b>{w.name}</b><div className="hint" style={{ margin: 0 }}>{BEV[String(w.security).toUpperCase()] || w.security || 'beveiliging onbekend'}{w.network ? ` · netwerk ${w.network}` : ''}{w.bands?.length ? ` · ${w.bands.map((b) => `${String(b).replace('.', ',')} GHz`).join(' + ')}` : ''}{w.hidden ? ' · verborgen' : ''}</div></span>
+            {open && <Chip k={w.guest ? 'mu' : 'o'}>{w.guest ? 'open gastnetwerk' : 'geen wachtwoord'}</Chip>}
+            <Chip k={w.enabled ? 'g' : 'mu'}>{w.enabled ? 'aan' : 'uit'}</Chip>
+            {d.connector && w.id && <div className="btns">
+              {!open && <Btn s icon={p ? EyeOff : Eye} onClick={() => toon(w)}>{p ? 'Verbergen' : 'Wachtwoord'}</Btn>}
+              <Btn s icon={Pencil} onClick={() => wijzig(w)}>Wijzigen</Btn>
+            </div>}
+          </div>
+          {p && (
+            <div className="un-pw">
+              {p.passphrase ? <><span>Wachtwoord</span><code>{p.passphrase}</code><Btn s icon={Copy} onClick={() => kopieer(p.passphrase)}>Kopiëren</Btn></>
+                : p.keys?.length ? <><span>Wachtwoorden (per groep)</span><code>{p.keys.join('  ·  ')}</code></>
+                  : <span className="hint" style={{ margin: 0 }}>{p.personal ? 'UniFi geeft het wachtwoord niet terug via de API; bekijk het in UniFi zelf.' : 'Dit netwerk gebruikt geen gewoon wachtwoord (bijv. enterprise met RADIUS).'}</span>}
+            </div>)}
         </div>); })}
       {!d.wifi.length && <div className="hint">Geen wifi-netwerken.</div>}
+      {d.wifi.length > 0 && <div className="hint">Het inzien van een wachtwoord wordt vastgelegd in het activiteitenlog en de registratie van het ticket.</div>}
     </Card>);
 }
 
-function Netwerken({ d }) {
+function WifiVenster({ w, close }) {
+  const [naam, setNaam] = useState(w.name || '');
+  const [pw, setPwd] = useState('');
+  const [aan, setAan] = useState(!!w.enabled);
+  const [verborgen, setVerborgen] = useState(!!w.hidden);
+  const [iso, setIso] = useState(!!w.isolation);
+  const fout = pw && (pw.length < 8 || pw.length > 63) ? 'Een wifi-wachtwoord is 8 tot 63 tekens.' : !naam.trim() ? 'Vul een naam in.' : '';
+  return (<>
+    <h3>Wifi '{w.name}' wijzigen</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Na opslaan zet UniFi de wijziging op alle wifi-punten. Bij een nieuwe naam of een nieuw wachtwoord moeten apparaten opnieuw verbinden.</div>
+    <label className="f">Naam (SSID)</label><input value={naam} maxLength={32} onChange={(e) => setNaam(e.target.value)} />
+    {w.personal && <><label className="f">Nieuw wachtwoord <span className="hint">(leeg = niet wijzigen)</span></label>
+      <div className="un-pwrij"><input value={pw} onChange={(e) => setPwd(e.target.value)} placeholder="Minimaal 8 tekens" />
+        <Btn s onClick={() => setPwd(nieuwWachtwoord())}>Bedenk er een</Btn></div></>}
+    <Check checked={aan} onChange={setAan}>Netwerk aan</Check>
+    <Check checked={verborgen} onChange={setVerborgen}>Naam verbergen (niet zichtbaar in de lijst met netwerken)</Check>
+    <Check checked={iso} onChange={setIso}>Apparaten van elkaar scheiden (gastnetwerk: gebruikers zien elkaar niet)</Check>
+    {!aan && w.enabled && <Msg kind="warn">Uitzetten: alle apparaten op dit netwerk verliezen direct de verbinding.</Msg>}
+    {fout && <Msg kind="warn">{fout}</Msg>}
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn>
+      <Btn v="p" disabled={!!fout} onClick={() => close({ name: naam, passphrase: pw || undefined, enabled: aan, hidden: verborgen, isolation: iso })}>Opslaan</Btn></div>
+  </>);
+}
+
+function nieuwWachtwoord() {
+  const w = ['Zon', 'Maan', 'Wolk', 'Boom', 'Fiets', 'Haven', 'Molen', 'Duin', 'Brug', 'Toren', 'Polder', 'Tulp'];
+  const r = (n) => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+  return `${w[r(w.length)]}${w[r(w.length)]}${w[r(w.length)]}-${1000 + r(9000)}`;
+}
+
+function Netwerken({ d, s, laad }) {
+  const wijzig = async (x) => {
+    const r = await act('un.net.lees', { key: s.key, id: x.id, localSiteId: d.localSiteId }, { msg: 'Netwerk ophalen...', quiet: true });
+    if (!r) return;
+    const nieuw = await openModal((close) => <NetVenster n={r} close={close} />);
+    if (nieuw && await act('un.net.opslaan', { key: s.key, id: x.id, localSiteId: d.localSiteId, ...nieuw }, { msg: 'Netwerk wijzigen...' })) { toast(`${r.name} is gewijzigd.`, 'g'); laad(true); }
+  };
   return (
     <Card title="Netwerken en VLAN's" icon={Network}>
       <div className="un-tabel">
-        <div className="un-th n"><span>Naam</span><span>VLAN</span><span>Adresbereik</span><span>Beheer</span><span>Status</span></div>
+        <div className="un-th n"><span>Naam</span><span>VLAN</span><span>Adresbereik</span><span>Gateway</span><span>DHCP</span><span>DNS</span><span>Status</span><span /></div>
         {d.networks.map((x) => (
-          <div key={x.name} className="un-tr n"><span><b>{x.name}</b>{x.default && <Chip k="b">standaard</Chip>}</span><span>{x.vlan ?? '-'}</span><span>{x.subnet || '-'}</span><span>{String(x.management || '-').toLowerCase()}</span>
-            <span><Chip k={x.enabled ? 'g' : 'mu'}>{x.enabled ? 'aan' : 'uit'}</Chip></span></div>))}
+          <div key={x.id || x.name} className="un-tr n">
+            <span><b>{x.name}</b>{x.default && <Chip k="b">standaard</Chip>}{x.isolation && <Chip k="p">geïsoleerd</Chip>}{x.internet === false && <Chip k="o">geen internet</Chip>}</span>
+            <span>{x.vlan ?? '-'}</span><span>{x.subnet || (d.detailsBusy ? '...' : '-')}</span><span>{x.gatewayIp || '-'}</span>
+            <span>{x.dhcp === 'SERVER' ? `${x.dhcpStart || '?'} - ${x.dhcpStop || '?'}` : x.dhcp === 'RELAY' ? `doorgestuurd naar ${(x.relay || []).join(', ')}` : x.detail ? 'uit' : '-'}</span>
+            <span>{x.dns?.length ? x.dns.join(', ') : x.detail ? 'automatisch' : '-'}</span>
+            <span><Chip k={x.enabled ? 'g' : 'mu'}>{x.enabled ? 'aan' : 'uit'}</Chip></span>
+            <span>{d.connector && x.id && String(x.management).toUpperCase() === 'GATEWAY' && <Btn s icon={Pencil} onClick={() => wijzig(x)}>Wijzigen</Btn>}</span>
+          </div>))}
       </div>
+      <div className="hint">Netwerken die door de gateway beheerd worden kun je hier wijzigen; de rest in UniFi zelf.</div>
     </Card>);
+}
+
+function NetVenster({ n, close }) {
+  const [v, setV] = useState({ name: n.name || '', gatewayIp: n.gatewayIp || '', prefix: n.prefix || '', dhcpStart: n.dhcpStart || '', dhcpStop: n.dhcpStop || '',
+    dns: (n.dns || []).join(', '), lease: n.lease ? Math.round(n.lease / 3600) : '', enabled: !!n.enabled, internet: n.internet !== false, isolation: !!n.isolation });
+  const z = (k) => (e) => setV({ ...v, [k]: e?.target ? e.target.value : e });
+  const ipOk = (t) => !t || /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(t.trim()) && t.split('.').every((x) => +x <= 255);
+  const fout = !v.name.trim() ? 'Vul een naam in.' : ![v.gatewayIp, v.dhcpStart, v.dhcpStop].every(ipOk) ? 'Een IP-adres klopt niet.' : v.prefix && (+v.prefix < 8 || +v.prefix > 30) ? 'Subnet tussen /8 en /30.' : '';
+  return (<>
+    <h3>Netwerk '{n.name}' wijzigen</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Wijzigingen aan adressen en DHCP gelden direct op de gateway. Apparaten krijgen een nieuw adres zodra hun lease afloopt of ze opnieuw verbinden.</div>
+    <label className="f">Naam</label><input value={v.name} onChange={z('name')} />
+    <div className="un-velden">
+      <span><label className="f">Gateway-adres</label><input value={v.gatewayIp} onChange={z('gatewayIp')} placeholder="192.168.1.1" /></span>
+      <span><label className="f">Subnet (/)</label><input value={v.prefix} onChange={z('prefix')} placeholder="24" /></span>
+    </div>
+    {n.dhcp === 'SERVER' ? <>
+      <div className="un-velden">
+        <span><label className="f">DHCP vanaf</label><input value={v.dhcpStart} onChange={z('dhcpStart')} /></span>
+        <span><label className="f">DHCP tot</label><input value={v.dhcpStop} onChange={z('dhcpStop')} /></span>
+      </div>
+      <div className="un-velden">
+        <span><label className="f">DNS-servers <span className="hint">(leeg = automatisch)</span></label><input value={v.dns} onChange={z('dns')} placeholder="1.1.1.1, 8.8.8.8" /></span>
+        <span><label className="f">Leasetijd (uur)</label><input value={v.lease} onChange={z('lease')} /></span>
+      </div></> : <div className="hint">DHCP: {n.dhcp === 'RELAY' ? `doorgestuurd naar ${(n.relay || []).join(', ')}` : 'uit'} (wijzigen in UniFi zelf).</div>}
+    <Check checked={v.enabled} onChange={z('enabled')}>Netwerk aan</Check>
+    <Check checked={v.internet} onChange={z('internet')}>Toegang tot internet</Check>
+    <Check checked={v.isolation} onChange={z('isolation')}>Geïsoleerd (geen verkeer naar andere netwerken)</Check>
+    {(!v.enabled && n.enabled) && <Msg kind="warn">Uitzetten: alles op dit netwerk verliest direct de verbinding.</Msg>}
+    {n.default && <Msg kind="warn">Dit is het standaardnetwerk: een fout adres kan de toegang tot de apparatuur zelf afsluiten.</Msg>}
+    {fout && <Msg kind="warn">{fout}</Msg>}
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn>
+      <Btn v="p" disabled={!!fout} onClick={() => close({ ...v, prefix: v.prefix ? +v.prefix : undefined, lease: v.lease ? +v.lease : undefined })}>Opslaan</Btn></div>
+  </>);
 }
 
 function BedrijfKiezen({ s, close }) {

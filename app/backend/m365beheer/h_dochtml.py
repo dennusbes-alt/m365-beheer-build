@@ -393,7 +393,8 @@ def contacten(lijst: list[dict], klant: str, bedrijf: dict | None = None) -> str
 
 
 # ---------------------------------------------------------------- Netwerk
-def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict]) -> str:
+def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict], unifi: list[dict] | None = None) -> str:
+    unifi = unifi or []
     extern: dict = {}
     intern: dict = {}
     for d in devs:
@@ -405,12 +406,16 @@ def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict]) 
             if m and not ip.startswith(('169.254', '127.')):
                 intern.setdefault(m.group(1) + '.0/24', []).append(d['name'])
     net_cfg = [x for x in configs if re.search(r'firewall|router|switch|access ?point|wifi|wlan|modem|nas\b|printer|ups\b', f"{x.get('type')} {x.get('name')}", re.I)]
-    h = kopblok(f'Netwerk - {klant}', 'Datto RMM, DNS (live opgevraagd) en IT Glue',
-                'Internetverbindingen (openbare IP-adressen), interne netwerken, domeinen en DNS (mail), en netwerkapparatuur.')
-    h += inhoud(['Samenvatting', 'Internet en openbare IP-adressen', 'Interne netwerken', 'Domeinen en DNS', 'Netwerkapparatuur', 'Nog vast te leggen'])
+    h = kopblok(f'Netwerk - {klant}', ('UniFi, ' if unifi else '') + 'Datto RMM, DNS (live opgevraagd) en IT Glue',
+                'Internetverbindingen (openbare IP-adressen), interne netwerken, domeinen en DNS (mail), en netwerkapparatuur.'
+                + (' Netwerkapparatuur, VLAN\'s, DHCP en wifi komen rechtstreeks uit UniFi.' if unifi else ''))
+    h += inhoud(['Samenvatting'] + (['UniFi-netwerk per locatie'] if unifi else []) + ['Internet en openbare IP-adressen', 'Interne netwerken', 'Domeinen en DNS', 'Netwerkapparatuur', 'Nog vast te leggen'])
     zwak = sum(1 for d in dns if not d.get('spf') or not d.get('dmarc'))
     h += tegels([('openbare IP-adressen', len(extern), ''), ('interne netwerken', len(intern), ''), ('domeinen', len(dns), ''),
-                 ('domeinen zonder SPF of DMARC', zwak, _ROOD if zwak else _GROEN), ('netwerkapparaten in IT Glue', len(net_cfg), '')])
+                 ('domeinen zonder SPF of DMARC', zwak, _ROOD if zwak else _GROEN), ('netwerkapparaten in IT Glue', len(net_cfg), '')]
+                + ([('UniFi-locaties', len(unifi), ''), ('UniFi-apparaten', sum(len(u.get('devices') or []) for u in unifi), '')] if unifi else []))
+    if unifi:
+        h += _unifi(unifi)
     h += kop('Internet en openbare IP-adressen')
     h += tabel(['Openbaar IP-adres', 'Apparaten erachter', 'Voorbeelden'],
                [[ip, len(n), ', '.join(sorted(n)[:6]) + (' ...' if len(n) > 6 else '')] for ip, n in sorted(extern.items(), key=lambda x: -len(x[1]))],
@@ -437,8 +442,60 @@ def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict]) 
                                                                                      for x in sorted(net_cfg, key=lambda x: str(x.get('name')).lower())],
                'Geen netwerkapparatuur in IT Glue (firewall, switches, access points).')
     h += kop('Nog vast te leggen')
-    h += noot('Wat de app niet kan uitlezen en in een eigen document in deze map hoort: internetprovider en abonnement, firewall-beheer (wie, hoe), '
-              'VLAN\'s, wifi-netwerken (namen; wachtwoorden staan alleen in IT Glue Passwords), VPN en externe toegang, en een netwerktekening.')
+    if unifi:
+        h += noot('Wat de app niet kan uitlezen en in een eigen document in deze map hoort: abonnement bij de internetprovider, firewall-beheer (wie, hoe), '
+                  'externe toegang en een netwerktekening. Wifi-wachtwoorden staan alleen in IT Glue Passwords (en in UniFi).')
+    else:
+        h += noot('Wat de app niet kan uitlezen en in een eigen document in deze map hoort: internetprovider en abonnement, firewall-beheer (wie, hoe), '
+                  'VLAN\'s, wifi-netwerken (namen; wachtwoorden staan alleen in IT Glue Passwords), VPN en externe toegang, en een netwerktekening.')
+    return h
+
+
+_UN_BEV = {'WPA2_PERSONAL': 'WPA2', 'WPA3_PERSONAL': 'WPA3', 'WPA2_WPA3_PERSONAL': 'WPA2/WPA3', 'WPA2_ENTERPRISE': 'WPA2 Enterprise',
+           'WPA3_ENTERPRISE': 'WPA3 Enterprise', 'WPA2_WPA3_ENTERPRISE': 'WPA2/WPA3 Enterprise', 'OPEN': 'Open (geen wachtwoord)'}
+_UN_SOORT = {'gateway': 'Router/gateway', 'switch': 'Switch', 'ap': 'Wifi-punt', 'overig': 'Overig'}
+
+
+def _unifi(unifi: list[dict]) -> str:
+    """Hoofdstuk UniFi per locatie (v2.127.1): internet, apparatuur, netwerken/VLAN's met DHCP, wifi en VPN."""
+    h = kop('UniFi-netwerk per locatie')
+    for u in unifi:
+        s = u.get('site') or {}
+        m7 = u.get('isp7d') or {}
+        h += f"<h3>{e(s.get('name') or 'Locatie')}</h3>"
+        h += gegevens([('Console', f"{s.get('host') or ''}{(' (' + s['hostIp'] + ')') if s.get('hostIp') else ''}{(' - UniFi OS ' + s['hostVersion']) if s.get('hostVersion') else ''}"),
+                       ('Gateway', (s.get('gateway') or {}).get('model') or ''), ('Internetprovider', s.get('isp') or m7.get('isp') or ''),
+                       ('Internetlijnen', ', '.join(w.get('name') or '' for w in u.get('wans') or []) or ''),
+                       ('Beschikbaarheid internet (7 dagen)', f"{str(m7['uptime']).replace('.', ',')}%" if m7.get('uptime') is not None else ''),
+                       ('Inbraakdetectie (IPS)', 'aan' if (s.get('gateway') or {}).get('ips') not in (None, '', 'disabled') else 'uit'),
+                       ('Firewallregels', u.get('firewall') if u.get('firewall') is not None else ''),
+                       ('Status', ', '.join(s.get('reasons') or []) or 'in orde')])
+        if not u.get('connector'):
+            h += noot('Van deze console zijn alleen de basisgegevens beschikbaar (geen details via de UniFi-cloud).')
+        devs = sorted(u.get('devices') or [], key=lambda d: (['gateway', 'switch', 'ap', 'overig'].index(d.get('kind') or 'overig') if (d.get('kind') or 'overig') in _UN_SOORT else 3, str(d.get('name')).lower()))
+        h += tabel(['Naam', 'Soort', 'Model', 'IP-adres', 'MAC-adres', 'Firmware', 'Status'],
+                   [[d.get('name') or '', _UN_SOORT.get(d.get('kind') or 'overig', ''), d.get('model') or '', d.get('ip') or '', d.get('mac') or '',
+                     (d.get('version') or '') + (' (update beschikbaar)' if d.get('updatable') else ''),
+                     status('online', 'g') if d.get('state') == 'ONLINE' else status(str(d.get('state') or 'onbekend').lower(), 'r')] for d in devs],
+                   'Geen netwerkapparatuur gevonden in UniFi.')
+        nets = u.get('networks') or []
+        if nets:
+            h += tabel(['Netwerk', 'VLAN', 'Adresbereik', 'Gateway', 'DHCP', 'DNS', 'Bijzonderheden'],
+                       [[n.get('name') or '', n.get('vlan') if n.get('vlan') is not None else '', n.get('subnet') or '', n.get('gatewayIp') or '',
+                         f"{n.get('dhcpStart')} - {n.get('dhcpStop')}" if n.get('dhcp') == 'SERVER' else ('relay naar ' + ', '.join(n.get('relay') or [])) if n.get('dhcp') == 'RELAY' else ('uit' if n.get('detail') else ''),
+                         ', '.join(n.get('dns') or []) or ('automatisch' if n.get('detail') else ''),
+                         ', '.join(x for x in ['standaardnetwerk' if n.get('default') else '', 'geisoleerd' if n.get('isolation') else '',
+                                               'geen internet' if n.get('internet') is False else '', 'uit' if not n.get('enabled', True) else ''] if x)] for n in nets])
+        wifi = u.get('wifi') or []
+        if wifi:
+            h += tabel(['Wifi-netwerk', 'Beveiliging', 'Netwerk (VLAN)', 'Frequenties', 'Bijzonderheden'],
+                       [[w.get('name') or '', _UN_BEV.get(str(w.get('security') or '').upper(), w.get('security') or ''), w.get('network') or '',
+                         ' + '.join(f"{str(b).replace('.', ',')} GHz" for b in w.get('bands') or []),
+                         ', '.join(x for x in ['verborgen' if w.get('hidden') else '', 'gastnetwerk' if w.get('guest') else '', 'uit' if not w.get('enabled', True) else ''] if x)] for w in wifi])
+        vpn = [f"{v.get('name')} ({str(v.get('type') or '').lower()})" for v in u.get('vpn') or []] + [f"{v.get('name')} (site-to-site)" for v in u.get('tunnels') or []]
+        if vpn:
+            h += gegevens([('VPN', ', '.join(vpn))])
+    h += noot('Bijgewerkt uit UniFi bij elke automatische update van de documentatie. Wifi-wachtwoorden staan niet in dit document.')
     return h
 
 

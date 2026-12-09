@@ -514,12 +514,22 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
             raise ApiFout('Geen actieve contactpersonen in Autotask.')
         return DH.contacten(lijst, o['name'], d.get('company'))
     if soort == 'netwerk':
-        devs = API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or []
-        doms = _domeinen(c, bed, o['name'])
-        configs = _org_gegevens(o['id']).get('configurations') or []
-        if not devs and not doms and not configs:
-            raise ApiFout('Geen netwerkgegevens (geen Datto-apparaten, domeinen of configuraties).')
-        return DH.netwerk(o['name'], devs, _dns_info(doms), configs)
+        # v2.127.1: elke bron los (een bron die faalt of ontbreekt houdt de rest niet tegen) en UniFi erbij als de klant dat heeft
+        from .h_unifi import voor_documentatie
+
+        def los(naam, fn, standaard):
+            try:
+                return fn()
+            except Exception as e:  # noqa: BLE001
+                log.info('Netwerkdocumentatie %s: %s niet beschikbaar: %s', o['name'], naam, e)
+                return standaard
+        devs = los('Datto RMM', lambda: API['rmm.siteapparaten'](c, {'companyId': bed['id'] if bed else None, 'companyName': o['name']}).get('devices') or [], [])
+        doms = los('domeinen', lambda: _domeinen(c, bed, o['name']), [])
+        configs = los('IT Glue-configuraties', lambda: _org_gegevens(o['id']).get('configurations') or [], [])
+        unifi = voor_documentatie(c, bed['id'] if bed else None, o['name'])
+        if not devs and not doms and not configs and not unifi:
+            raise ApiFout('Geen netwerkgegevens (geen UniFi, Datto-apparaten, domeinen of configuraties).')
+        return DH.netwerk(o['name'], devs, los('DNS', lambda: _dns_info(doms), []), configs, unifi)
     if soort == 'toegang':
         try:
             f = _m365_vast(c, bed['id'] if bed else None, o['name'])

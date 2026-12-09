@@ -19,6 +19,7 @@ NIET getest met een echte UniFi-sleutel: veldnamen worden bij de eerste opvragin
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
@@ -281,8 +282,11 @@ def _sites(vers: bool = False) -> list[dict]:
         naam = desc if desc and desc.lower() not in ('default', 'standaard') else hnaam or desc
         key = f"{s.get('hostId')}|{s.get('siteId')}"
         t = toew.get(key)
-        cid, cnaam = (t.get('companyId'), t.get('companyName')) if t else _klant_bij(naam, hnaam, bedr)
         eigen = len(sites_per_host.get(s.get('hostId')) or []) == 1    # apparatenlijst per host = per site als de console één site heeft
+        # v2.127.1: een console met meerdere sites (bijv. een oude eigen UniFi-server/inform-adres met sites van veel klanten) zegt
+        # niets over de klant: dan alleen op naam van de site koppelen, nooit op naam van de console
+        weinig = len(sites_per_host.get(s.get('hostId')) or []) <= 3   # eigen console van één klant met een paar locaties
+        cid, cnaam = (t.get('companyId'), t.get('companyName')) if t else _klant_bij(naam if (weinig or naam != hnaam) else '', hnaam if weinig else '', bedr)
         gw = st.get('gateway') or {}
         rs = h.get('reportedState') or {}
         uit.append({
@@ -303,7 +307,8 @@ def _sites(vers: bool = False) -> list[dict]:
             'issues': [str(x.get('type') if isinstance(x, dict) else x) for x in st.get('internetIssues') or []][:10],
             'metrics': {k: v for k, v in (isp.get(str(s.get('siteId'))) or {}).items() if k != 'points'},
             'devices': devs_host.get(s.get('hostId')) if eigen else None,
-            'permission': s.get('permission') or '', 'owner': bool(s.get('isOwner')),
+            'permission': s.get('permission') or '', 'owner': bool(s.get('isOwner')), 'multi': len(sites_per_host.get(s.get('hostId')) or []) > 3,
+            'siblings': len(sites_per_host.get(s.get('hostId')) or []),
         })
     for x in uit:
         x['state'], x['reasons'] = _beoordeel(x)
@@ -405,18 +410,33 @@ def un_toewijzen(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- details per site (via de connector)
+# v2.127.1 snelheid: een console mag 100 verzoeken per minuut via de cloud. Eerst alleen de lijsten (8 verzoeken tegelijk), daarna
+# op de achtergrond per netwerk en per apparaat de details (poorten, radio's, uplink, adresbereik) en de belasting, rustig na elkaar
+# (`_TEMPO`). Het scherm vraagt die aanvulling op met un.site.details. Werkt de connector niet (time-out, bijv. een eigen UniFi-server),
+# dan 10 minuten niet opnieuw proberen (`_GEEN`).
+_GEEN: dict = {}
+_JOBS: dict = {}
+_TEMPO = 0.8
+SITE_VERS, SITE_OUD = 180, 900
+
+
+def _is_timeout(e: ApiFout) -> bool:
+    return getattr(e, 'status', 0) in (408, 504) or 'timeout' in str(e).lower() or 'time-out' in str(e).lower()
+
+
 def _net(host: str, pad: str, methode: str = 'GET', params: dict | None = None, body=None):
     """Network Integration API van één console via de cloud-connector."""
     varianten = [_PAD[host]] if host in _PAD else ['network/integration', 'proxy/network/integration']
     laatste = None
     for v in varianten:
         try:
-            j = _req(methode, f'/v1/connector/consoles/{host}/{v}/{pad.lstrip("/")}', params=params, body=body, timeout=30, pogingen=2)
+            j = _req(methode, f'/v1/connector/consoles/{host}/{v}/{pad.lstrip("/")}', params=params, body=body, timeout=28,
+                     pogingen=2 if methode == 'GET' else 1)
             _PAD[host] = v
             return j
         except ApiFout as e:
             laatste = e
-            if getattr(e, 'status', None) not in (404, 400) and '404' not in str(e):
+            if _is_timeout(e) or getattr(e, 'status', None) not in (404, 400):
                 raise
     raise laatste or ApiFout('UniFi-console niet bereikbaar.')
 
@@ -425,8 +445,7 @@ def _pagina(host: str, pad: str, max_n: int = 2000) -> list:
     uit, off = [], 0
     while off < max_n:
         j = _net(host, pad, params={'offset': off, 'limit': 200})
-        d = j.get('data') if isinstance(j, dict) else j
-        d = d or []
+        d = (j.get('data') if isinstance(j, dict) else j) or []
         uit += d
         tot = j.get('totalCount') if isinstance(j, dict) else None
         off += 200
@@ -436,7 +455,15 @@ def _pagina(host: str, pad: str, max_n: int = 2000) -> list:
 
 
 def _lokale_site(host: str, naam: str) -> dict:
-    sites = _cache(('lsites', host), 600, lambda: _pagina(host, 'v1/sites'))
+    g = _GEEN.get(host)
+    if g and time.time() - g[0] < 600:
+        raise ApiFout(g[1], 408)
+    try:
+        sites = _cache(('lsites', host), 600, lambda: _pagina(host, 'v1/sites'))
+    except ApiFout as e:
+        if _is_timeout(e):
+            _GEEN[host] = (time.time(), 'De console reageert niet via de UniFi-cloud (time-out)')
+        raise
     if sites:
         _log_velden('lokale site', sites[0])
     return next((s for s in sites if str(s.get('internalReference') or '') == naam), None) or (sites[0] if len(sites) == 1 else
@@ -451,30 +478,146 @@ def _veilig(fn, standaard):
         return standaard
 
 
-@api('un.site')
-def un_site(c: Ctx, b: dict) -> dict:
-    """Alles van één site: apparaten (met poorten, radio's en belasting), clients, netwerken, wifi, WAN, VPN en firewall,
-    plus de internetverbinding over 24 uur en 7 dagen. 60 s onthouden."""
-    _zet_auth(c)
-    key = str(b.get('key') or '')
+def soort_van(model: str, features) -> str:
+    f = ' '.join(features if isinstance(features, list) else list(features or {})).lower()
+    m = str(model or '').upper()
+    if 'gateway' in f or 'routing' in f or re.match(r'(UDM|UCG|UXG|USG|UDR|UDW|UX\b|UX7|EFG|UCK)', m):
+        return 'gateway'
+    if 'switching' in f or re.match(r'(USW|US-|US |USL|ECS|USP)', m):
+        return 'switch'
+    if 'accesspoint' in f or re.match(r'(U6|U7|UAP|UAC|AC |U-|UWB|UMA|E7|NANO|BEAM|IW)', m):
+        return 'ap'
+    return 'overig'
+
+
+def _dev_basis(d: dict) -> dict:
+    feat = d.get('features') if isinstance(d.get('features'), list) else list((d.get('features') or {}).keys())
+    return {'id': d.get('id'), 'name': d.get('name') or d.get('model'), 'model': d.get('model') or '', 'ip': d.get('ipAddress') or '',
+            'mac': d.get('macAddress') or '', 'state': str(d.get('state') or '').upper(), 'version': d.get('firmwareVersion') or '',
+            'updatable': bool(d.get('firmwareUpdatable')), 'features': feat, 'kind': soort_van(d.get('model'), feat)}
+
+
+def _dev_detail(dd: dict, namen: dict) -> dict:
+    intf = dd.get('interfaces') if isinstance(dd.get('interfaces'), dict) else {}
+    poorten = [{'idx': x.get('idx'), 'state': x.get('state'), 'speed': x.get('speedMbps'), 'max': x.get('maxSpeedMbps'), 'connector': x.get('connector'),
+                'poe': (x.get('poe') or {}).get('state') if x.get('poe') else None, 'poeOn': bool((x.get('poe') or {}).get('enabled'))}
+               for x in intf.get('ports') or []]
+    radios = [{'ghz': x.get('frequencyGHz'), 'channel': x.get('channel'), 'width': x.get('channelWidthMHz'), 'standard': x.get('wlanStandard')}
+              for x in intf.get('radios') or []]
+    up = (dd.get('uplink') or {}).get('deviceId')
+    return {'ports': poorten, 'radios': radios, 'uplinkId': up, 'uplink': namen.get(up, '') if up else '', 'adopted': dd.get('adoptedAt') or '',
+            'provisioned': dd.get('provisionedAt') or '', 'detail': True}
+
+
+def _dev_stats(st: dict) -> dict:
+    return {'cpu': st.get('cpuUtilizationPct'), 'mem': st.get('memoryUtilizationPct'), 'uptime': st.get('uptimeSec'),
+            'rx': (st.get('uplink') or {}).get('rxRateBps'), 'tx': (st.get('uplink') or {}).get('txRateBps'), 'lastSeen': st.get('lastHeartbeatAt') or '',
+            'load': st.get('loadAverage5Min'), 'stats': True}
+
+
+def _net_detail(x: dict) -> dict:
+    v4 = x.get('ipv4Configuration') or {}
+    dh = v4.get('dhcpConfiguration') or {}
+    rng = dh.get('ipAddressRange') or {}
+    gw = v4.get('hostIpAddress') or ''
+    subnet = gw
+    if gw and v4.get('prefixLength'):
+        try:
+            subnet = str(ipaddress.ip_network(f"{gw}/{v4.get('prefixLength')}", strict=False))
+        except ValueError:
+            subnet = f"{gw}/{v4.get('prefixLength')}"
+    return {'subnet': subnet, 'gatewayIp': gw, 'prefix': v4.get('prefixLength'),
+            'dhcp': str(dh.get('mode') or '').upper(), 'dhcpStart': rng.get('start') or '', 'dhcpStop': rng.get('stop') or '',
+            'dns': dh.get('dnsServerIpAddressesOverride') or [], 'lease': dh.get('leaseTimeSeconds'), 'domain': dh.get('domainName') or '',
+            'relay': dh.get('dhcpServerIpAddresses') or [], 'internet': x.get('internetAccessEnabled'), 'isolation': x.get('isolationEnabled'),
+            'detail': True}
+
+
+def _job_start(key: str, host: str, lid: str, devs: list, nets: list, vers: bool = False) -> dict:
+    """Achtergrond: details van netwerken en apparaten, daarna de belasting (CPU/geheugen/uptime). 5 min geldig."""
+    with _lock:
+        j = _JOBS.get(key)
+        if j and (j['bezig'] or (not vers and time.time() - j['t'] < 300)):
+            return j
+        j = {'bezig': True, 't': time.time(), 'dev': (j or {}).get('dev', {}), 'net': (j or {}).get('net', {}), 'stage': 'netwerken',
+             'todo': len(devs) * 2 + len(nets), 'done': 0}
+        _JOBS[key] = j
+    namen = {d.get('id'): d.get('name') for d in devs}
+    p = f'v1/sites/{lid}'
+
+    def stap(fn):
+        t0 = time.time()
+        try:
+            return fn()
+        except ApiFout as e:
+            log.info('UniFi-detail %s: %s', key, e)
+            return None
+        finally:
+            j['done'] += 1
+            time.sleep(max(0.0, _TEMPO - (time.time() - t0)))
+
+    def werk():
+        from .clients import achtergrond
+        try:
+            with achtergrond():
+                for n in nets:
+                    r = stap(lambda: _net(host, f"{p}/networks/{n.get('id')}"))
+                    if r:
+                        _log_velden('netwerk-detail', r)
+                        j['net'][n.get('id')] = _net_detail(r)
+                j['stage'] = 'apparaten'
+                for d in sorted(devs, key=lambda d: soort_van(d.get('model'), d.get('features')) != 'switch'):
+                    r = stap(lambda: _net(host, f"{p}/devices/{d.get('id')}"))
+                    if r:
+                        _log_velden('apparaat-detail', r)
+                        j['dev'].setdefault(d.get('id'), {}).update(_dev_detail(r, namen))
+                j['stage'] = 'belasting'
+                for d in devs:
+                    if str(d.get('state') or '').upper() != 'ONLINE':
+                        j['done'] += 1
+                        continue
+                    r = stap(lambda: _net(host, f"{p}/devices/{d.get('id')}/statistics/latest"))
+                    if r:
+                        j['dev'].setdefault(d.get('id'), {}).update(_dev_stats(r))
+        finally:
+            j.update(bezig=False, t=time.time(), stage='klaar')
+    threading.Thread(target=werk, daemon=True, name=f'unifi-{key[-8:]}').start()
+    return j
+
+
+def _samenvoegen(uit: dict) -> dict:
+    j = _JOBS.get(uit['site']['key']) or {}
+    for d in uit.get('devices') or []:
+        d.update((j.get('dev') or {}).get(d['id'], {}))
+    for n in uit.get('networks') or []:
+        n.update((j.get('net') or {}).get(n['id'], {}))
+    uit['detailsBusy'] = bool(j.get('bezig'))
+    uit['progress'] = {'done': j.get('done', 0), 'todo': j.get('todo', 0), 'stage': j.get('stage', '')}
+    return uit
+
+
+def _site_vind(key: str) -> dict:
     site = next((s for s in _sites() if s['key'] == key), None)
     if not site:
         raise ApiFout('Deze site staat niet (meer) in UniFi.')
-    k = ('site', key)
-    item = _CACHE.get(k)
-    if item and time.time() - item[0] < 60 and not b.get('fresh'):
-        return item[1]
+    return site
+
+
+def _site_lijsten(site: dict) -> dict:
+    """De lijsten van één site (8 verzoeken tegelijk); details komen daarna via de achtergrond."""
     host = site['hostId']
     uit = {'site': site, 'connector': True, 'error': ''}
     try:
         ls = _lokale_site(host, site['localName'])
     except ApiFout as e:
         ls = {}
-        uit.update(connector=False, error=f'De console geeft geen details via de UniFi-cloud ({e}). Firmware 5.0.3 of hoger is nodig, en een sleutel van de organisatie.')
+        eigen = ' Dit lijkt een eigen UniFi-server (inform-adres) met sites van meerdere klanten.' if site.get('multi') else ''
+        uit.update(connector=False, error=f'Van deze console zijn alleen de basisgegevens beschikbaar: {e}.{eigen} '
+                                          'Details per apparaat vragen een console met UniFi OS (firmware 5.0.3 of hoger) die via de UniFi-cloud bereikbaar is.')
     lid = ls.get('id')
     if lid:
         p = f'v1/sites/{lid}'
-        with ThreadPoolExecutor(6) as ex:
+        with ThreadPoolExecutor(8) as ex:
             f = {n: ex.submit(_veilig, fn, []) for n, fn in {
                 'devices': lambda: _pagina(host, f'{p}/devices', 500), 'clients': lambda: _pagina(host, f'{p}/clients', 3000),
                 'networks': lambda: _pagina(host, f'{p}/networks', 500), 'wifi': lambda: _pagina(host, f'{p}/wifi/broadcasts', 200),
@@ -484,80 +627,113 @@ def un_site(c: Ctx, b: dict) -> dict:
         devs = ruw['devices']
         if devs:
             _log_velden('netwerk-apparaat', devs[0])
-
-        def detail(d):   # poorten/radio's/uplink + laatste statistieken (CPU, geheugen, uptime, doorvoer)
-            dd = _veilig(lambda: _net(host, f"{p}/devices/{d.get('id')}"), {}) or {}
-            st = _veilig(lambda: _net(host, f"{p}/devices/{d.get('id')}/statistics/latest"), {}) or {}
-            return dd, st
-        with ThreadPoolExecutor(4) as ex:
-            details = list(ex.map(detail, devs[:60]))
         namen = {d.get('id'): d.get('name') for d in devs}
-        apparaten = []
-        for i, d in enumerate(devs):
-            dd, st = details[i] if i < len(details) else ({}, {})
-            intf = (dd.get('interfaces') or {}) if isinstance(dd.get('interfaces'), dict) else {}
-            poorten = [{'idx': x.get('idx'), 'state': x.get('state'), 'speed': x.get('speedMbps'), 'max': x.get('maxSpeedMbps'), 'connector': x.get('connector'),
-                        'poe': (x.get('poe') or {}).get('state') if x.get('poe') else None, 'poeOn': bool((x.get('poe') or {}).get('enabled'))}
-                       for x in intf.get('ports') or []]
-            radios = [{'ghz': x.get('frequencyGHz'), 'channel': x.get('channel'), 'width': x.get('channelWidthMHz'), 'standard': x.get('wlanStandard')}
-                      for x in intf.get('radios') or []]
-            up = (dd.get('uplink') or {}).get('deviceId')
-            apparaten.append({'id': d.get('id'), 'name': d.get('name') or d.get('model'), 'model': d.get('model') or '', 'ip': d.get('ipAddress') or '',
-                              'mac': d.get('macAddress') or '', 'state': str(d.get('state') or '').upper(), 'version': d.get('firmwareVersion') or '',
-                              'updatable': bool(d.get('firmwareUpdatable')), 'features': d.get('features') if isinstance(d.get('features'), list) else list((dd.get('features') or {}).keys()),
-                              'ports': poorten, 'radios': radios, 'uplink': namen.get(up, '') if up else '', 'uplinkId': up,
-                              'cpu': st.get('cpuUtilizationPct'), 'mem': st.get('memoryUtilizationPct'), 'uptime': st.get('uptimeSec'),
-                              'rx': (st.get('uplink') or {}).get('rxRateBps'), 'tx': (st.get('uplink') or {}).get('txRateBps'),
-                              'adopted': dd.get('adoptedAt') or '', 'lastSeen': st.get('lastHeartbeatAt') or ''})
         cl = ruw['clients']
         if cl:
             _log_velden('client', cl[0])
         clients = [{'id': x.get('id'), 'name': x.get('name') or x.get('hostname') or x.get('macAddress') or '', 'ip': x.get('ipAddress') or '',
                     'mac': x.get('macAddress') or '', 'type': str(x.get('type') or '').upper(), 'since': x.get('connectedAt') or '',
-                    'guest': str(((x.get('access') or {}).get('type')) or '').upper() == 'GUEST', 'uplink': namen.get(x.get('uplinkDeviceId'), '')}
-                   for x in cl]
+                    'guest': str(((x.get('access') or {}).get('type')) or '').upper() == 'GUEST', 'uplink': namen.get(x.get('uplinkDeviceId'), ''),
+                    'uplinkId': x.get('uplinkDeviceId')} for x in cl]
+        per_dev: dict = {}
+        for c in clients:
+            if c['uplinkId']:
+                per_dev[c['uplinkId']] = per_dev.get(c['uplinkId'], 0) + 1
+        apparaten = [{**_dev_basis(d), 'clients': per_dev.get(d.get('id'), 0)} for d in devs]
         if ruw['networks']:
             _log_velden('netwerk', ruw['networks'][0])
         if ruw['wifi']:
             _log_velden('wifi', ruw['wifi'][0])
-        netwerken = [{'name': x.get('name'), 'vlan': x.get('vlanId'), 'enabled': x.get('enabled', True), 'default': bool(x.get('default')),
-                      'management': x.get('management') or '', 'subnet': x.get('ipSubnet') or (x.get('ipv4Configuration') or {}).get('hostIpAddress') or ''}
-                     for x in ruw['networks']]
-
-        def beveiliging(w):
-            s = w.get('securityConfiguration') or {}
-            return s.get('type') or w.get('security') or ''
-        wifi = [{'name': x.get('name'), 'enabled': x.get('enabled', True), 'security': beveiliging(x), 'type': x.get('type') or '',
-                 'network': ((x.get('network') or {}).get('name') if isinstance(x.get('network'), dict) else '') or '',
-                 'hidden': bool(x.get('hideName') or x.get('hidden')), 'bands': x.get('broadcastingFrequenciesGHz') or [],
-                 'guest': bool(x.get('clientIsolationEnabled') or re.search(r'gast|guest', str(x.get('name')), re.I))}
+        netwerken = [{'id': x.get('id'), 'name': x.get('name'), 'vlan': x.get('vlanId'), 'enabled': x.get('enabled', True), 'default': bool(x.get('default')),
+                      'management': x.get('management') or ''} for x in ruw['networks']]
+        wifi = [{'id': x.get('id'), 'name': x.get('name'), 'enabled': x.get('enabled', True), 'security': (x.get('securityConfiguration') or {}).get('type') or '',
+                 'type': x.get('type') or '', 'network': ((x.get('network') or {}).get('name') if isinstance(x.get('network'), dict) else '') or '',
+                 'networkId': (x.get('network') or {}).get('networkId') if isinstance(x.get('network'), dict) else None,
+                 'hidden': bool(x.get('hideName')), 'bands': x.get('broadcastingFrequenciesGHz') or [],
+                 'guest': bool(x.get('clientIsolationEnabled') or re.search(r'gast|guest|free', str(x.get('name')), re.I))}
                 for x in ruw['wifi']]
+        for w in wifi:   # netwerknaam bij de wifi (de lijst geeft vaak alleen het id)
+            if not w['network'] and w['networkId']:
+                w['network'] = next((n['name'] for n in netwerken if n['id'] == w['networkId']), '')
         uit.update(devices=apparaten, clients=clients, networks=netwerken, wifi=wifi,
                    wans=[{'name': x.get('name'), 'id': x.get('id')} for x in ruw['wans']],
                    vpn=[{'name': x.get('name'), 'type': x.get('type') or '', 'enabled': x.get('enabled', True)} for x in ruw['vpn']],
                    tunnels=[{'name': x.get('name'), 'type': x.get('type') or '', 'enabled': x.get('enabled', True)} for x in ruw['tunnels']],
-                   firewall=len(ruw['firewall']), localSiteId=lid)
+                   firewall=len(ruw['firewall']), localSiteId=lid, _ruw={'devs': devs, 'nets': ruw['networks']})
     else:
         uit.update(devices=[{'id': d['id'], 'name': d['name'], 'model': d['model'], 'ip': d['ip'], 'mac': d['mac'], 'state': d['status'].upper(),
-                             'version': d['version'], 'updatable': d['update'], 'ports': [], 'radios': [], 'basic': True}
+                             'version': d['version'], 'updatable': d['update'], 'features': [], 'kind': soort_van(d['model'], []), 'basic': True}
                             for d in site.get('devices') or []], clients=[], networks=[], wifi=[], wans=[], vpn=[], tunnels=[], firewall=None)
     for duur in ('24h', '7d'):
-        m = _isp(duur).get(str(site['siteId'])) or {}
-        uit[f'isp{duur}'] = m
+        uit[f'isp{duur}'] = _isp(duur).get(str(site['siteId'])) or {}
     uit['url'] = f"https://unifi.ui.com/consoles/{host}/network/default/dashboard"
-    _CACHE[k] = (time.time(), uit)
+    uit['at'] = time.time()
     return uit
+
+
+def _site_data(key: str, vers: bool = False) -> dict:
+    """Stale-while-revalidate: tot 3 min direct, tot 15 min direct + op de achtergrond verversen."""
+    k = ('site', key)
+    item = _CACHE.get(k)
+    leeftijd = time.time() - item[0] if item else 1e9
+    if item and not vers and leeftijd < SITE_OUD:
+        if leeftijd >= SITE_VERS and not item[1].get('_ververs'):
+            item[1]['_ververs'] = True
+
+            def ververs():
+                from .clients import achtergrond
+                try:
+                    with achtergrond():
+                        _CACHE[k] = (time.time(), _site_lijsten(_site_vind(key)))
+                except Exception as e:  # noqa: BLE001
+                    log.info('UniFi-site verversen: %s', e)
+                    item[1]['_ververs'] = False
+            threading.Thread(target=ververs, daemon=True).start()
+        return item[1]
+    d = _site_lijsten(_site_vind(key))
+    _CACHE[k] = (time.time(), d)
+    return d
+
+
+def _naar_buiten(d: dict) -> dict:
+    return _samenvoegen({k: (json.loads(json.dumps(v)) if isinstance(v, (list, dict)) else v) for k, v in d.items() if not k.startswith('_')})
+
+
+@api('un.site')
+def un_site(c: Ctx, b: dict) -> dict:
+    """Alles van één site. Lijsten direct (onthouden), details van apparaten en netwerken vullen zich op de achtergrond aan."""
+    _zet_auth(c)
+    key = str(b.get('key') or '')
+    d = _site_data(key, bool(b.get('fresh')))
+    if d.get('localSiteId') and d.get('_ruw'):
+        _job_start(key, d['site']['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'], bool(b.get('fresh')))
+    return _naar_buiten(d)
+
+
+@api('un.site.details')
+def un_site_details(c: Ctx, b: dict) -> dict:
+    """Wat de achtergrond al aan details heeft (apparaten en netwerken), voor het scherm dat zich aanvult."""
+    _zet_auth(c)
+    d = _CACHE.get(('site', str(b.get('key') or '')))
+    if not d:
+        return {'devices': [], 'networks': [], 'detailsBusy': False}
+    u = _naar_buiten(d[1])
+    return {'devices': u.get('devices') or [], 'networks': u.get('networks') or [], 'detailsBusy': u['detailsBusy'], 'progress': u['progress']}
+
+
+def _site_lid(b: dict) -> tuple:
+    site = _site_vind(str(b.get('key') or ''))
+    lid = b.get('localSiteId') or _lokale_site(site['hostId'], site['localName']).get('id')
+    if not lid:
+        raise ApiFout('Deze console geeft geen details via de UniFi-cloud; wijzig dit in UniFi zelf.')
+    return site, lid
 
 
 @api('un.device.restart')
 def un_device_restart(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    site = next((s for s in _sites() if s['key'] == str(b.get('key') or '')), None)
-    if not site:
-        raise ApiFout('Deze site staat niet (meer) in UniFi.')
-    lid = b.get('localSiteId') or _lokale_site(site['hostId'], site['localName']).get('id')
+    site, lid = _site_lid(b)
     _net(site['hostId'], f"v1/sites/{lid}/devices/{b.get('deviceId')}/actions", 'POST', body={'action': 'RESTART'})
-    _CACHE.pop(('site', site['key']), None)
     c.L(f"UniFi: {b.get('name') or 'apparaat'} bij {site['company'] or site['name']} wordt herstart.")
     return {'ok': True}
 
@@ -565,13 +741,178 @@ def un_device_restart(c: Ctx, b: dict) -> dict:
 @api('un.port.cycle')
 def un_port_cycle(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
-    site = next((s for s in _sites() if s['key'] == str(b.get('key') or '')), None)
-    if not site:
-        raise ApiFout('Deze site staat niet (meer) in UniFi.')
-    lid = b.get('localSiteId') or _lokale_site(site['hostId'], site['localName']).get('id')
+    site, lid = _site_lid(b)
     _net(site['hostId'], f"v1/sites/{lid}/devices/{b.get('deviceId')}/interfaces/ports/{int(b.get('port'))}/actions", 'POST', body={'action': 'POWER_CYCLE'})
     c.L(f"UniFi: PoE van poort {b.get('port')} op {b.get('name') or 'switch'} bij {site['company'] or site['name']} uit en weer aan gezet.")
     return {'ok': True}
+
+
+# ---------------------------------------------------------------- wifi en netwerken inzien en wijzigen (keuze Justdata)
+# Wifi-wachtwoorden worden nooit in de lijst of het logboek meegestuurd: alleen op verzoek per netwerk (un.wifi.lees, telt in de
+# werkregistratie als 'wifi-wachtwoord ingezien'). Wijzigen = het volledige object lezen, de gekozen velden aanpassen en terugzetten
+# (PUT verwacht het hele object). NIET getest met een echte console: of PUT alleen-lezen velden weigert.
+_ALLEEN_LEZEN = ('id', 'metadata')
+
+
+def _schoon(d: dict) -> dict:
+    return {k: v for k, v in (d or {}).items() if k not in _ALLEEN_LEZEN}
+
+
+@api('un.wifi.lees')
+def un_wifi_lees(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    site, lid = _site_lid(b)
+    w = _net(site['hostId'], f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}")
+    _log_velden('wifi-detail', w)
+    sec = w.get('securityConfiguration') or {}
+    c.L(f"UniFi: wifi-wachtwoord van '{w.get('name')}' bij {site['company'] or site['name']} ingezien.")
+    return {'id': w.get('id'), 'name': w.get('name'), 'enabled': w.get('enabled', True), 'security': sec.get('type') or '',
+            'passphrase': sec.get('passphrase') or '', 'keys': [k.get('passphrase') or k.get('key') for k in sec.get('presharedKeys') or [] if isinstance(k, dict)],
+            'hidden': bool(w.get('hideName')), 'isolation': bool(w.get('clientIsolationEnabled')),
+            'personal': 'PERSONAL' in str(sec.get('type') or '').upper()}
+
+
+@api('un.wifi.opslaan')
+def un_wifi_opslaan(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    site, lid = _site_lid(b)
+    pad = f"v1/sites/{lid}/wifi/broadcasts/{b.get('id')}"
+    w = _net(site['hostId'], pad)
+    body = _schoon(w)
+    wat = []
+    if b.get('name') is not None and str(b['name']).strip() and str(b['name']).strip() != w.get('name'):
+        body['name'] = str(b['name']).strip()[:32]
+        wat.append(f"naam '{body['name']}'")
+    if b.get('passphrase'):
+        pw = str(b['passphrase'])
+        if not 8 <= len(pw) <= 63:
+            raise ApiFout('Een wifi-wachtwoord is 8 tot 63 tekens.')
+        sec = dict(body.get('securityConfiguration') or {})
+        if 'PERSONAL' not in str(sec.get('type') or '').upper():
+            raise ApiFout('Dit wifi-netwerk heeft geen gewoon wachtwoord (open of enterprise); wijzig de beveiliging in UniFi.')
+        sec['passphrase'] = pw
+        body['securityConfiguration'] = sec
+        wat.append('nieuw wachtwoord')
+    for veld, sleutel, tekst in (('enabled', 'enabled', 'aan/uit'), ('hidden', 'hideName', 'verborgen'), ('isolation', 'clientIsolationEnabled', 'apparaten gescheiden')):
+        if b.get(veld) is not None and bool(b[veld]) != bool(w.get(sleutel)):
+            body[sleutel] = bool(b[veld])
+            wat.append(f"{tekst}: {'ja' if b[veld] else 'nee'}")
+    if not wat:
+        return {'ok': True, 'changed': False}
+    _net(site['hostId'], pad, 'PUT', body=body)
+    _CACHE.pop(('site', site['key']), None)
+    c.L(f"UniFi: wifi '{w.get('name')}' bij {site['company'] or site['name']} gewijzigd ({', '.join(wat)}).")
+    return {'ok': True, 'changed': True}
+
+
+@api('un.net.lees')
+def un_net_lees(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    site, lid = _site_lid(b)
+    n = _net(site['hostId'], f"v1/sites/{lid}/networks/{b.get('id')}")
+    return {'id': n.get('id'), 'name': n.get('name'), 'vlan': n.get('vlanId'), 'enabled': n.get('enabled', True), 'default': bool(n.get('default')),
+            'management': n.get('management') or '', **_net_detail(n)}
+
+
+def _ip(v: str) -> str:
+    v = str(v or '').strip()
+    if v and not re.fullmatch(r'(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})', v) or any(int(x) > 255 for x in re.findall(r'\d+', v)):
+        raise ApiFout(f"'{v}' is geen geldig IPv4-adres.")
+    return v
+
+
+@api('un.net.opslaan')
+def un_net_opslaan(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    site, lid = _site_lid(b)
+    pad = f"v1/sites/{lid}/networks/{b.get('id')}"
+    n = _net(site['hostId'], pad)
+    body = _schoon(n)
+    wat = []
+    if b.get('name') and str(b['name']).strip() != n.get('name'):
+        body['name'] = str(b['name']).strip()
+        wat.append(f"naam '{body['name']}'")
+    for veld, sleutel, tekst in (('enabled', 'enabled', 'aan'), ('internet', 'internetAccessEnabled', 'internettoegang'), ('isolation', 'isolationEnabled', 'geïsoleerd')):
+        if b.get(veld) is not None and bool(b[veld]) != bool(n.get(sleutel)):
+            body[sleutel] = bool(b[veld])
+            wat.append(f"{tekst}: {'ja' if b[veld] else 'nee'}")
+    v4 = dict(body.get('ipv4Configuration') or {})
+    if b.get('gatewayIp') and _ip(b['gatewayIp']) != v4.get('hostIpAddress'):
+        v4['hostIpAddress'] = _ip(b['gatewayIp'])
+        wat.append(f"gateway {v4['hostIpAddress']}")
+    if b.get('prefix') and int(b['prefix']) != v4.get('prefixLength'):
+        if not 8 <= int(b['prefix']) <= 30:
+            raise ApiFout('Het subnet (prefix) moet tussen /8 en /30 liggen.')
+        v4['prefixLength'] = int(b['prefix'])
+        wat.append(f"subnet /{v4['prefixLength']}")
+    dh = dict(v4.get('dhcpConfiguration') or {})
+    if str(dh.get('mode') or '').upper() == 'SERVER':
+        rng = dict(dh.get('ipAddressRange') or {})
+        if b.get('dhcpStart') and _ip(b['dhcpStart']) != rng.get('start'):
+            rng['start'] = _ip(b['dhcpStart'])
+            wat.append(f"DHCP vanaf {rng['start']}")
+        if b.get('dhcpStop') and _ip(b['dhcpStop']) != rng.get('stop'):
+            rng['stop'] = _ip(b['dhcpStop'])
+            wat.append(f"DHCP tot {rng['stop']}")
+        if rng:
+            dh['ipAddressRange'] = rng
+        if b.get('dns') is not None:
+            dns = [_ip(x) for x in re.split(r'[\s,;]+', str(b['dns'])) if x.strip()][:4]
+            if dns != (dh.get('dnsServerIpAddressesOverride') or []):
+                if dns:
+                    dh['dnsServerIpAddressesOverride'] = dns
+                else:
+                    dh.pop('dnsServerIpAddressesOverride', None)
+                wat.append(f"DNS {', '.join(dns) or 'automatisch'}")
+        if b.get('lease') and int(b['lease']) * 3600 != dh.get('leaseTimeSeconds'):
+            dh['leaseTimeSeconds'] = int(b['lease']) * 3600
+            wat.append(f"leasetijd {b['lease']} uur")
+        v4['dhcpConfiguration'] = dh
+    if v4:
+        body['ipv4Configuration'] = v4
+    if not wat:
+        return {'ok': True, 'changed': False}
+    _net(site['hostId'], pad, 'PUT', body=body)
+    _CACHE.pop(('site', site['key']), None)
+    with _lock:
+        _JOBS.pop(site['key'], None)
+    c.L(f"UniFi: netwerk '{n.get('name')}' bij {site['company'] or site['name']} gewijzigd ({', '.join(wat)}).")
+    return {'ok': True, 'changed': True}
+
+
+# ---------------------------------------------------------------- automatische netwerkdocumentatie (IT Glue)
+def voor_documentatie(c: Ctx, company_id, naam: str, wacht: float = 60) -> list[dict]:
+    """UniFi-gegevens van een klant voor de automatische netwerkdocumentatie (h_docitglue/h_dochtml). Geeft NOOIT een fout:
+    geen koppeling, geen UniFi bij deze klant of een console die niet antwoordt = lege lijst of alleen de basisgegevens.
+    Klant = sites met dat Autotask-bedrijf (toewijzing of naam), anders sites met dezelfde naam. Wacht tot `wacht` s op de details
+    (adresbereik, DHCP, poorten). Wifi-wachtwoorden gaan nooit mee (horen in IT Glue Passwords)."""
+    try:
+        _zet_auth(c)
+        if not _sleutel():
+            return []
+        from .h_rmm import zelfde_naam
+        sites = _sites()
+        mijn = [x for x in sites if company_id is not None and x['companyId'] is not None and str(x['companyId']) == str(company_id)]
+        if not mijn and naam:
+            mijn = [x for x in sites if zelfde_naam(naam, x['company'] or x['name'])]
+        uit = []
+        for site in mijn[:10]:
+            try:
+                d = _site_data(site['key'])
+                if d.get('localSiteId') and d.get('_ruw'):
+                    _job_start(site['key'], site['hostId'], d['localSiteId'], d['_ruw']['devs'], d['_ruw']['nets'])
+                    eind = time.time() + wacht
+                    while (_JOBS.get(site['key']) or {}).get('bezig') and time.time() < eind:
+                        time.sleep(1)
+                uit.append(_naar_buiten(d))
+            except Exception as e:  # noqa: BLE001
+                log.info('UniFi-documentatie %s: %s', site.get('name'), e)
+                uit.append({'site': site, 'connector': False, 'error': str(e), 'devices': [], 'clients': [], 'networks': [], 'wifi': [], 'wans': [],
+                            'vpn': [], 'tunnels': [], 'firewall': None})
+        return uit
+    except Exception as e:  # noqa: BLE001
+        log.info('UniFi-documentatie %s: %s', naam, e)
+        return []
 
 
 # ---------------------------------------------------------------- netwerkrapport voor de klant

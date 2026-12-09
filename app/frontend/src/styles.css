@@ -4479,7 +4479,7 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-regel span { color: #5b6775 } .un-regel b { text-align: right; color: var(--navy) }
 .un-tabel { font-size: 13px }
 .un-th, .un-tr { display: grid; grid-template-columns: 2.2fr 1.4fr 1.1fr 1.3fr 1.5fr .9fr 40px; gap: 8px; align-items: center; padding: 7px 8px }
-.un-th.c, .un-tr.c { grid-template-columns: 2fr 1.1fr 1.4fr .9fr 1.4fr 1fr } .un-th.n, .un-tr.n { grid-template-columns: 2fr .6fr 1.5fr 1fr .8fr }
+.un-th.c, .un-tr.c { grid-template-columns: 2fr 1.1fr 1.4fr .9fr 1.4fr 1fr } .un-th.n, .un-tr.n { grid-template-columns: 1.8fr .5fr 1.3fr 1fr 1.7fr 1.2fr .6fr 90px }
 .un-th { background: var(--navy); color: #fff; font-weight: 700; border-radius: 8px 8px 0 0; font-size: 12px }
 .un-tr { border-bottom: 1px solid var(--bd); cursor: default } .un-tabel > div > .un-tr { cursor: pointer }
 .un-tr:hover, .un-tr.on { background: var(--acl) } .un-tr span { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; flex-wrap: wrap }
@@ -4489,3 +4489,24 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-poort { position: relative; width: 46px; padding: 5px 0; border-radius: 7px; text-align: center; background: #eef1f4; color: #8a97a5; display: flex; flex-direction: column; font-size: 11px }
 .un-poort.up { background: #e6f4ec; color: #1b8a55 } .un-poort b { font-size: 12px }
 .un-poort button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--bd); background: #fff; color: #a86400; display: grid; place-items: center; cursor: pointer; padding: 0 }
+
+/* v2.127.1 UniFi: apparaten als kaarten per soort, wifi-wachtwoord, voortgang details */
+.un-appbalk { display: flex; align-items: center; gap: 14px; flex-wrap: wrap } .un-appbalk .search { flex: 1; min-width: 260px }
+.un-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px }
+.un-app { border: 1px solid var(--bd); border-radius: 10px; padding: 12px; background: #fff; display: flex; flex-direction: column; gap: 8px }
+.un-app.uit { border-color: #e9b8b2; background: #fff8f7 }
+.un-app-kop { display: flex; align-items: center; gap: 8px } .un-app-kop .m { flex: 1; min-width: 0 }
+.un-app-kop b { display: block; color: var(--navy); font-size: 14px } .un-app-kop small { color: #8a97a5; font-size: 12px }
+.un-app-regels { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; row-gap: 3px; font-size: 12.5px }
+.un-app-regels span { color: #5b6775 } .un-app-regels b { color: var(--navy); font-weight: 600; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere }
+.un-meters { display: flex; gap: 14px; font-size: 12px; color: #5b6775 } .un-meters span { display: flex; align-items: center; gap: 6px; flex: 1 }
+.un-meters i { flex: 1; height: 6px; border-radius: 3px; background: #e6ebf0; overflow: hidden } .un-meters em { display: block; height: 100%; background: var(--cy) } .un-meters em.hoog { background: #c0392b }
+.un-app .un-poorten { margin-top: 0 } .un-app-acties { display: flex; justify-content: flex-end; gap: 6px }
+.un-wifi { border-bottom: 1px solid var(--bd) } .un-wifi .un-rij { border-bottom: 0; cursor: default }
+.un-pw { display: flex; align-items: center; gap: 10px; padding: 0 8px 10px 48px; font-size: 13px } .un-pw span { color: #5b6775 }
+.un-pw code { background: #f4f8fb; border: 1px solid var(--bd); border-radius: 6px; padding: 4px 10px; font-size: 14px; color: var(--navy); user-select: all }
+.un-pwrij { display: flex; gap: 8px } .un-pwrij input { flex: 1 }
+.un-velden { display: grid; grid-template-columns: 1fr 1fr; gap: 10px } .un-velden input { width: 100% }
+.un-voortgang { position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #5b6775; margin: 6px 2px 8px; padding-bottom: 5px }
+.un-voortgang > span { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--cy); border-radius: 2px; transition: width .4s }
+.un-draai { animation: rot 1s linear infinite }

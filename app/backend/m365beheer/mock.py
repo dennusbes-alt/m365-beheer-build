@@ -5541,7 +5541,11 @@ _HRP._openen = lambda pad: None   # testmodus: geen PDF's openen
 # ---------- UniFi (nagebootst): nep-API, de echte verwerking in h_unifi draait erop ----------
 from . import h_unifi as _HUN  # noqa: E402
 _HUN._sleutel = lambda: 'x' * 30
-_HUN._bedrijven = lambda: {101: 'Bakkerij De Korenaar B.V.', 102: 'Installatiebedrijf Bos', 103: 'Advocatenkantoor De Wit'}
+_HUN._bedrijven = lambda: {101: 'Bakkerij De Korenaar B.V.', 102: 'Installatiebedrijf Bos', 103: 'Advocatenkantoor De Wit', 104: 'Justdata', 105: 'Tandarts Zuid'}
+_HUN._TEMPO = 0.15
+_UN_OUD = ['Tandarts Zuid', 'Kapsalon Lisa', 'Garage Noord', 'Default', 'Bloemist Oost', 'Fysio Centrum']   # oude eigen controller met sites van meerdere klanten
+_UN_WIFI: dict = {}
+_UN_NET: dict = {}
 _UN_HOSTS = [('H1', 'Bakkerij De Korenaar', 'UDM Pro'), ('H2', 'Installatiebedrijf Bos', 'UCG Ultra'), ('H3', 'Advocatenkantoor De Wit', 'UDM SE'), ('H4', 'Vestiging Noord', 'UX')]
 
 
@@ -5569,9 +5573,10 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
     import re as _re
     if pad == '/v1/hosts':
         return {'data': [{'id': h, 'type': 'console', 'ipAddress': f'203.0.113.{k + 10}', 'reportedState': {'name': n, 'version': '4.1.13', 'state': 'connected'}}
-                         for k, (h, n, _) in enumerate(_UN_HOSTS)]}
+                         for k, (h, n, _) in enumerate(_UN_HOSTS)] + [{'id': 'H5', 'type': 'network-server', 'ipAddress': '203.0.113.99', 'reportedState': {'name': 'Controller Justdata', 'version': '9.0.114', 'state': 'connected'}}]}
     if pad == '/v1/sites':
-        return {'data': [_un_site(h, n, g, k) for k, (h, n, g) in enumerate(_UN_HOSTS)]}
+        oud = [{**_un_site('H5', 'x', 'USG', 3), 'siteId': f'O{q}', 'meta': {'desc': n, 'name': f'site{q}', 'timezone': 'Europe/Amsterdam'}} for q, n in enumerate(_UN_OUD)]
+        return {'data': [_un_site(h, n, g, k) for k, (h, n, g) in enumerate(_UN_HOSTS)] + oud}
     if pad == '/v1/devices':
         return {'data': [{'hostId': h, 'hostName': n, 'devices': [{'id': d['id'], 'mac': d['macAddress'], 'name': d['name'], 'model': d['model'], 'ip': d['ipAddress'],
                                                                      'status': d['state'].lower(), 'version': d['firmwareVersion'], 'updateAvailable': '4.1.20' if d['firmwareUpdatable'] else None,
@@ -5591,6 +5596,8 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
                                          'downtime': 0 if not (k == 2 and q % 50 == 0) else 2, 'download_kbps': 250000, 'upload_kbps': 40000,
                                          'ispName': ['KPN', 'Ziggo', 'Odido', 'KPN'][k]}}} for q in range(n)]})
         return {'data': uit}
+    if pad.startswith('/v1/connector/consoles/H5/'):
+        raise ApiFout('UniFi 408: Device ID: test, Error: timeout', 408)
     m = _re.match(r'/v1/connector/consoles/(H\d)/network/integration/v1/(.*)', pad)
     if not m:
         raise ApiFout('404 niet gevonden', 404)
@@ -5598,6 +5605,29 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
     rest = m.group(2)
     if methode == 'POST':
         return {}
+    mw = _re.search(r'/wifi/broadcasts/(W\d)$', rest)
+    if mw:
+        w = _UN_WIFI.setdefault((k, mw.group(1)), {'id': mw.group(1), 'name': 'Kantoor' if mw.group(1) == 'W1' else 'Gasten', 'enabled': True, 'type': 'STANDARD', 'hideName': False,
+                                                  'clientIsolationEnabled': mw.group(1) == 'W2', 'metadata': {'origin': 'USER'},
+                                                  'securityConfiguration': {'type': 'OPEN', 'radiusConfiguration': None} if (k == 2 and mw.group(1) == 'W2') else
+                                                  {'type': 'WPA2_PERSONAL', 'passphrase': 'Voorbeeld-wachtwoord-1', 'pmfMode': 'OPTIONAL'}})
+        if methode == 'PUT':
+            assert 'id' not in body and 'metadata' not in body
+            w.update(body)
+        return w
+    mn = _re.search(r'/networks/(N\d)$', rest)
+    if mn:
+        q = int(mn.group(1)[1])
+        n = _UN_NET.setdefault((k, q), {'id': mn.group(1), 'name': ['Kantoor', 'Gasten', 'Camera en IoT'][q - 1], 'vlanId': [1, 20, 30][q - 1], 'enabled': True, 'default': q == 1,
+                                        'management': 'GATEWAY', 'internetAccessEnabled': q != 3, 'isolationEnabled': q == 2, 'metadata': {'origin': 'USER'},
+                                        'ipv4Configuration': {'hostIpAddress': f'192.168.{k + 1}.1' if q == 1 else f'10.{q}0.0.1', 'prefixLength': 24,
+                                                              'dhcpConfiguration': {'mode': 'SERVER', 'ipAddressRange': {'start': f'192.168.{k + 1}.100' if q == 1 else f'10.{q}0.0.10',
+                                                                                    'stop': f'192.168.{k + 1}.250' if q == 1 else f'10.{q}0.0.200'}, 'leaseTimeSeconds': 86400,
+                                                                                    **({'dnsServerIpAddressesOverride': ['1.1.1.1', '9.9.9.9']} if q == 2 else {})}}})
+        if methode == 'PUT':
+            assert 'id' not in body
+            n.update(body)
+        return n
     if rest == 'sites':
         return {'data': [{'id': f'L{k}', 'internalReference': 'default', 'name': 'Default'}], 'totalCount': 1}
     devs = _un_devs(k)
