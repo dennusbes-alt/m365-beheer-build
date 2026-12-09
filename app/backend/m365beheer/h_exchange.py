@@ -3,8 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import logging
+
 from .clients import ApiFout, parallel
 from .context import Ctx, api
+
+log = logging.getLogger('m365beheer')
 
 
 def _s(v) -> str:
@@ -45,6 +49,20 @@ def _iso(d: datetime) -> str:
     return d.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def _adres_patroon(w: str) -> str:
+    """'domein.nl' / '@domein.nl' -> '*@domein.nl'; volledig adres blijft; '*' mag de gebruiker zelf gebruiken."""
+    w = w.strip()
+    if '*' in w:
+        return w
+    if w.startswith('@'):
+        return '*' + w
+    if '@' not in w and '.' in w:
+        return '*@' + w
+    if '@' not in w:
+        return f'*{w}*'
+    return w
+
+
 @api('trace.search')
 def trace_search(c: Ctx, b: dict) -> dict:
     """Berichten zoeken, tot 90 dagen terug. Een langere periode dan 10 dagen wordt automatisch opgedeeld in blokken van
@@ -61,10 +79,19 @@ def trace_search(c: Ctx, b: dict) -> dict:
     if eind <= start:
         raise ApiFout('De einddatum moet na de begindatum liggen.')
     filt = {}
-    if b.get('sender'):
-        filt['SenderAddress'] = _lijst(b['sender'])
-    if b.get('recipient'):
-        filt['RecipientAddress'] = _lijst(b['recipient'])
+    # v2.126.5: afzender/ontvanger mag ook een domein zijn (domein.nl, @domein.nl of *@domein.nl) of een deel van een adres (*info*).
+    # Exchange krijgt dan een wildcard; weigert Exchange die, dan zonder dat filter opvragen en hier filteren (`na`).
+    na: dict = {}
+    for veld, param in (('sender', 'SenderAddress'), ('recipient', 'RecipientAddress')):
+        if not b.get(veld):
+            continue
+        waarden = [_adres_patroon(w) for w in _lijst(b[veld])]
+        filt[param] = waarden
+        if any('*' in w for w in waarden):
+            na[param] = waarden
+    for veld, param in (('messageId', 'MessageId'), ('fromIp', 'FromIP'), ('toIp', 'ToIP')):
+        if str(b.get(veld) or '').strip():
+            filt[param] = str(b[veld]).strip()
     if b.get('status'):
         filt['Status'] = _lijst(b['status'])
     if b.get('subject'):
@@ -80,6 +107,11 @@ def trace_search(c: Ctx, b: dict) -> dict:
                 raise ApiFout('not recognized')
             rijen = x.run('Get-MessageTraceV2', **p)
         except ApiFout as e:
+            if any(k in p for k in na) and 'not recognized' not in str(e).lower():   # wildcard geweigerd: zonder adresfilter, hier filteren
+                log.info('Message trace: wildcard geweigerd (%s), zonder adresfilter opnieuw', str(e)[:160])
+                for k in na:
+                    filt.pop(k, None)
+                return blok(van, tot, diepte)
             if 'not recognized' not in str(e).lower() and not ('is not' in str(e).lower() and 'cmdlet' in str(e).lower()):
                 raise
             oud['v'] = True
@@ -109,6 +141,10 @@ def trace_search(c: Ctx, b: dict) -> dict:
     for f in fouten[:3]:
         c.L(f'FOUT bij een deel van de periode: {f}')
     gezien, uit = set(), []
+    import fnmatch
+    for param, waarden in na.items():   # altijd nog eens zelf controleren (ook als Exchange de wildcard wel deed)
+        veld = 'SenderAddress' if param == 'SenderAddress' else 'RecipientAddress'
+        rijen = [m for m in rijen if any(fnmatch.fnmatch(_s(m.get(veld)).lower(), w.lower()) for w in waarden)]
     for m in rijen:
         sleutel = (_s(m.get('MessageTraceId')), _s(m.get('RecipientAddress')), _s(m.get('Received')))
         if sleutel in gezien:

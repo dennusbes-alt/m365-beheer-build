@@ -61,6 +61,19 @@ def _heeft_toegang(aa: list, mijn: set[str]) -> bool:
     return any(a.get('status') == 'active' and (a.get('accessContainer') or {}).get('accessContainerId') in mijn for a in aa)
 
 
+def groep_toegang(relaties: list[dict], groep: str) -> dict[str, bool]:
+    """v2.126.5: per klant: heeft de groep (AdminAgents) een actieve toewijzing met een koppelrol? Alleen uit wat effectieve_rollen al
+    ophaalde (_AA_CACHE), dus zonder extra aanvragen."""
+    uit: dict[str, bool] = {}
+    for rel in relaties:
+        tid = (rel.get('customer') or {}).get('tenantId')
+        aa = (_AA_CACHE.get(rel['id']) or (0, []))[1]
+        ok = any(a.get('status') == 'active' and (a.get('accessContainer') or {}).get('accessContainerId') == groep
+                 and KOPPEL_ROLLEN & {x['roleDefinitionId'] for x in (a.get('accessDetails') or {}).get('unifiedRoles') or []} for a in aa)
+        uit[tid] = uit.get(tid, False) or ok
+    return uit
+
+
 def vergeet_toewijzingen(rel_id: str | None = None) -> None:
     if rel_id:
         _AA_CACHE.pop(rel_id, None)
@@ -178,12 +191,16 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
     mijn = info.mijn_groepen()
     # Heb je via bestaande toewijzingen al ALLE rollen van de relatie (behalve Global Administrator)? Dan hoeft er niets te gebeuren.
     # (v2.104.6: eerder was alleen de koppelrol genoeg, waardoor bij een nieuwe relatie Exchange, gebruikers enz. konden ontbreken.)
+    # v2.126.5: het gaat om de groep AdminAgents (daar zitten alle collega's in), niet alleen om jezelf. De directie had bij sommige
+    # klanten toegang via een andere groep; dan regelde de app niets en kregen collega's bij die klanten geen toegang.
     if relaties:
-        eff = effectieve_rollen(p, relaties, mijn).get(tid, set())
+        eff = effectieve_rollen(p, relaties, {groep}).get(tid, set())
         if KOPPEL_ROLLEN & eff:
             beste = _beste_relatie(relaties)
             nodig = {x['roleDefinitionId'] for x in (beste.get('accessDetails') or {}).get('unifiedRoles') or []} - {GLOBAL_ADMIN}
             if nodig - GEWEIGERD.get(beste['id'], set()) <= eff:
+                if groep not in mijn and not (KOPPEL_ROLLEN & effectieve_rollen(p, relaties, mijn).get(tid, set())):
+                    raise GdapMelding(f'Je account zit niet in de groep {GROEP_NAAM} in de Justdata-tenant. Vraag de directie om je toe te voegen.')
                 return False
     bruikbaar = [r for r in relaties if KOPPEL_ROLLEN & {x['roleDefinitionId'] for x in (r.get('accessDetails') or {}).get('unifiedRoles') or []}]
     if not bruikbaar:
@@ -211,7 +228,7 @@ def toegang_regelen(info: GdapInfo, tid: str, voortgang=None, max_sec: int = 300
     if bestaand:
         heeft = {x['roleDefinitionId'] for x in (bestaand.get('accessDetails') or {}).get('unifiedRoles') or []}
         if set(gewenst) - GEWEIGERD.get(rel['id'], set()) <= heeft and bestaand.get('status') == 'active':
-            if groep not in mijn:
+            if groep not in mijn and not (KOPPEL_ROLLEN & effectieve_rollen(p, relaties, mijn).get(tid, set())):
                 raise GdapMelding(f'Je account zit niet in de groep {GROEP_NAAM}. Vraag een beheerder om je toe te voegen.')
             return False
         oud = _minuten_oud(bestaand)

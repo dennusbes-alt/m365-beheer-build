@@ -114,6 +114,7 @@ async function uitvoeren(name, body, opts) {
     if (!j.ok && j.relogin) window.dispatchEvent(new Event('jd-aanmelden'));   // aanmelding verlopen: balk 'Opnieuw aanmelden'
     if (!j.ok) throw Object.assign(new Error(j.error || 'Onbekende fout'), { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
     if (TICKET_WIJZIGING.has(name)) gewijzigd(name);
+    if (name === 'sd.ticket' || name === 'ts.ticket' || name === 'rmm.ticket') setTimeout(() => gewijzigd(name, true), 8000);   // v2.126.5: Autotask zoekt een net aangemaakt ticket soms pas na een paar seconden
     if (j.stale && opts.onVers) {   // bekend antwoord direct getoond; het verse antwoord erachteraan (achtergrond)
       uitvoeren(name, { ...(body || {}), _vers: true }, { quiet: true, nobusy: true, achter: true, tenant }).then((d) => opts.onVers(d)).catch(() => {});
     }
@@ -132,12 +133,13 @@ async function uitvoeren(name, body, opts) {
 // tegelijk zijn kortlevende lijsten (vers.py), dus dit haalt de nieuwe stand op. Samengevoegd: meerdere acties = één keer verversen.
 const TICKET_WIJZIGING = new Set(['sd.afsluiten', 'sd.contact.mail', 'sd.escaleren', 'sd.hervat', 'sd.langlopend', 'sd.merge', 'sd.notitie', 'sd.notitie.weg', 'sd.notitie.wijzig', 'sd.problem.afronden', 'sd.problem.koppel', 'sd.problem.los', 'sd.soort', 'sd.status', 'sd.terugnaarl1', 'sd.ticket', 'sd.ticket.wijzig', 'sd.tijd', 'sd.tijd.weg', 'sd.tijd.wijzig', 'sd.todo.klaar', 'sd.todo.nieuw', 'sd.triage', 'sd.tweede.add', 'sd.tweede.weg', 'sd.verberg', 'sd.wacht', 'sd.changes.stem', 'at.boek', 'lic.aanvragen', 'lic.afronden', 'lic.oppakken', 'lic.weg', 'lijst.vink', 'sc.nieuw', 'sc.verwijder', 'sc.wijzig', 'vr.ticket.product', 'vr.ticket.product.weg', 'vr.bestellen', 'vr.besteld', 'vr.binnen', 'vr.bestelling.weg', 'ts.ticket', 'ts.nieuw', 'ts.wijzig', 'ts.verwijder', 'rmm.ticket', 'rmm.sessie.boek', 'edr.afhandelen', 'pr.afsluiten', 'pr.taak', 'pr.taak.nieuw', 'pr.taak.weg']);   // alleen echte wijzigingen (nooit leesacties die steeds draaien, zoals tl.klokken)
 let wijzigTimer = null;
-function gewijzigd(naam) {
+function gewijzigd(naam, laat = false) {
+  if (laat) { window.dispatchEvent(new CustomEvent('jd-gewijzigd', { detail: { naam, laat } })); return; }
   clearTimeout(wijzigTimer);
   wijzigTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('jd-gewijzigd', { detail: { naam } })), 350);
 }
 // In een scherm: useEffect(() => opWijziging(() => laad(true)), []);
-export const opWijziging = (fn) => { const f = () => fn(); window.addEventListener('jd-gewijzigd', f); return () => window.removeEventListener('jd-gewijzigd', f); };
+export const opWijziging = (fn) => { const f = (e) => fn(e?.detail || {}); window.addEventListener('jd-gewijzigd', f); return () => window.removeEventListener('jd-gewijzigd', f); };
 
 // Zelfde als api(), maar geeft null terug bij een fout (melding is al getoond).
 export const act = async (name, body, opts) => { try { return await api(name, body, opts); } catch { return null; } };

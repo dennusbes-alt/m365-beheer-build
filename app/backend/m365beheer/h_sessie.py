@@ -160,6 +160,7 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
         'contracten': lambda: p.all('/contracts?$select=customerId,defaultDomainName,displayName&$top=999'),
         'org': lambda: p.get('/organization?$select=displayName'),
         'mijn': lambda: {g['id'] for g in p.all('/me/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999')},
+        'aa': lambda: ((p.get("/groups?$filter=displayName eq 'AdminAgents'&$select=id").get('value') or [{}])[0]).get('id'),
     })
     per: dict[str, dict] = {}
     fout = ''
@@ -171,6 +172,14 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
     # Werkelijke rechten: alleen rollen die via een toegangstoewijzing aan een van jouw groepen gelden
     mijn = r['mijn'] if isinstance(r['mijn'], set) else set()
     effectief = effectieve_rollen(p, rels, mijn) if mijn else {}
+    aa_id = r['aa'] if isinstance(r['aa'], str) else None
+    if aa_id:   # v2.126.5: hebben de collega's (groep AdminAgents) toegang? Anders regelt auto_toegang dat (ook als jij zelf al toegang hebt)
+        from .gdap import groep_toegang
+        if aa_id not in mijn:
+            effectieve_rollen(p, rels, {aa_id})   # toewijzingen van relaties waar jij wel toegang hebt staan al in de cache
+        team = groep_toegang(rels, aa_id)
+    else:
+        team = {}
     nu = datetime.now(timezone.utc)
     for rel in rels:
         cu = rel.get('customer') or {}
@@ -224,6 +233,7 @@ def _klanten_ophalen(s) -> tuple[list[dict], str]:
         regelbaar = bool(KOPPEL_ROLLEN & k['relrollen'])
         lijst.append({'id': k['id'], 'name': k['name'], 'domain': k['domain'], 'roles': rollen, 'end': k['end'][:10],
                       'days': dagen, 'missing': ontbreekt, 'own': False, 'access': toegang, 'fixable': regelbaar,
+                      'team': team.get(k['id'], True) if k['rels'] else True,
                       'pending': k.get('pending')})
     lijst.sort(key=lambda x: x['name'].lower())
     eigen_naam = 'Eigen tenant'
@@ -338,6 +348,28 @@ def auto_toegang(s) -> None:
             _GEPROBEERD.update(k['id'] for k in doel)
             log.info('GDAP: automatisch toegang regelen voor %d klant(en)', len(doel))
             _start_klus(s, doel)
+        team = [k for k in (s.klanten or []) if not k.get('own') and k.get('access') and k.get('team') is False and k.get('fixable')
+                and ('t:' + k['id']) not in _GEPROBEERD]
+        if team:   # v2.126.5: jij hebt toegang, je collega's (AdminAgents) niet: toewijzing aan AdminAgents regelen
+            _GEPROBEERD.update('t:' + k['id'] for k in team)
+            log.info('GDAP: toegang voor de collega-groep (AdminAgents) regelen bij %d klant(en)', len(team))
+
+            def voor_team(lijst=team) -> None:
+                from .clients import achtergrond
+                from .gdap import GdapInfo, toegang_regelen
+                info = GdapInfo(Graph(lambda: s.auth.token(s.auth.home_tenant, 'partner')))
+
+                def een(k):
+                    try:
+                        with achtergrond():
+                            toegang_regelen(info, k['id'], max_sec=240)
+                        k['team'] = True
+                        log.info('GDAP: AdminAgents heeft nu toegang bij %s', k['name'])
+                    except Exception as e:  # noqa: BLE001
+                        log.info('GDAP: AdminAgents bij %s niet geregeld: %s', k['name'], str(e)[:200])
+                with ThreadPoolExecutor(max_workers=3) as ex:
+                    list(ex.map(een, lijst))
+            threading.Thread(target=voor_team, daemon=True, name='gdap-team').start()
         if not _WACHTER['loopt'] and any((k.get('pending') or {}).get('status') in ('approvalPending', 'activating') for k in (s.klanten or [])):
             _WACHTER['loopt'] = True
 

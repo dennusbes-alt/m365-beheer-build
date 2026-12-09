@@ -27,7 +27,9 @@ const statusChip = (s) => { const x = STATUS[s] || [s, 'mu']; return <Chip k={x[
 const vandaag = (d = 0) => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
 
 function Trace() {
-  const [f, setF] = useState({ sender: '', recipient: '', subject: '', status: '', start: vandaag(2), end: vandaag(0) });
+  const [f, setF] = useState({ sender: '', recipient: '', subject: '', status: '', messageId: '', fromIp: '', start: vandaag(2), end: vandaag(0) });
+  const [filter, setFilter] = useState('');
+  const [meer, setMeer] = useState(false);
   const [r, setR] = useState(null);
   const [bezig, setBezig] = useState(false);
   const z = (k) => (v) => setF({ ...f, [k]: v });
@@ -48,8 +50,8 @@ function Trace() {
     <>
       <Card>
         <div className="row">
-          <Field label="Afzender" value={f.sender} onChange={z('sender')} placeholder="naam@domein.nl (meerdere: komma)" />
-          <Field label="Ontvanger" value={f.recipient} onChange={z('recipient')} placeholder="naam@domein.nl" />
+          <Field label="Afzender (adres of domein)" value={f.sender} onChange={z('sender')} placeholder="naam@domein.nl of domein.nl (meerdere: komma)" />
+          <Field label="Ontvanger (adres of domein)" value={f.recipient} onChange={z('recipient')} placeholder="naam@domein.nl of domein.nl" />
           <Field label="Onderwerp bevat" value={f.subject} onChange={z('subject')} />
         </div>
         <div className="row">
@@ -59,15 +61,23 @@ function Trace() {
             <option value="">Alle</option>{Object.entries(STATUS).slice(0, 6).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></div>
           <div className="n"><Btn v="p" icon={Search} onClick={zoek} disabled={bezig}>Zoeken</Btn></div>
         </div>
-        <div className="hint">Je kunt tot 90 dagen terugzoeken. Een langere periode dan 10 dagen wordt automatisch in delen opgevraagd.</div>
+        {meer && <div className="row">
+          <Field label="Message-ID" value={f.messageId} onChange={z('messageId')} placeholder="<...@...>" />
+          <Field label="Van IP-adres" value={f.fromIp} onChange={z('fromIp')} placeholder="bijv. 203.0.113.10" />
+        </div>}
+        <div className="hint">Afzender of ontvanger mag een heel domein zijn (bijv. <b>switchnetwork.nl</b>) of een deel van een adres met * (bijv. <b>*factuur*</b>). Status 'Alle' toont ook geblokkeerde, in quarantaine en als spam gemarkeerde berichten. Je kunt tot 90 dagen terugzoeken; een langere periode dan 10 dagen wordt automatisch in delen opgevraagd.
+          {' '}<a href="#" onClick={(e) => { e.preventDefault(); setMeer(!meer); }}>{meer ? 'Minder zoekopties' : 'Meer zoekopties (Message-ID, IP-adres)'}</a></div>
       </Card>
       {bezig ? <Loading text="Berichten zoeken..." /> : r && (
         <Card title={`${r.length} bericht(en)`} icon={Route}
           right={<Btn s icon={Download} onClick={exporteer}>Exporteren (CSV)</Btn>}>
+          <div className="ts-zoek" style={{ marginBottom: 8 }}><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter in de resultaten (afzender, ontvanger, onderwerp, status, IP)..." /></div>
+          {r.length > 0 && <div className="btns" style={{ margin: '0 0 8px' }}>{Object.entries(r.reduce((a, m) => { a[m.status] = (a[m.status] || 0) + 1; return a; }, {})).map(([s, n]) => (
+            <button key={s} type="button" className="btn s" onClick={() => setFilter(filter === s ? '' : s)} title="Filter op deze status">{statusChip(s)} {n}</button>))}</div>}
           {meta && meta.truncated && <Msg kind="warn">Er zijn meer dan {r.length} berichten gevonden; verfijn de zoekopdracht om alles te zien.</Msg>}
           <table>
             <thead><tr><th>Ontvangen</th><th>Afzender</th><th>Ontvanger</th><th>Onderwerp</th><th>Status</th></tr></thead>
-            <tbody>{r.slice(0, 500).map((m, i) => (
+            <tbody>{r.filter((m) => !filter.trim() || filter.toLowerCase().split(/\s+/).every((w) => `${m.sender} ${m.recipient} ${m.subject} ${m.status} ${m.fromIp}`.toLowerCase().includes(w))).slice(0, 500).map((m, i) => (
               <tr key={i} className="click" onClick={() => detail(m)}>
                 <td style={{ whiteSpace: 'nowrap' }}>{dt(m.received)}</td><td>{m.sender}</td><td>{m.recipient}</td><td>{m.subject}</td><td>{statusChip(m.status)}</td>
               </tr>))}
