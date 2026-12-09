@@ -576,11 +576,41 @@ def _naar_buiten(fw: dict) -> dict:
                                    'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'klokMarge', 'docAt')} | {'prepared': bool(fw.get('pub'))}
 
 
+def _gateways(st: dict | None) -> list[dict]:
+    """Gateways met een eigen oordeel ('check'). pfSense zet een gateway al op 'down' als het controle-adres geen ping beantwoordt, terwijl internet
+    gewoon werkt. Deze stand kwam zelf via Datto (dus over internet) binnen: is er geen andere werkende lijn, dan doet deze het aantoonbaar.
+    ok = goed, info = niets aan de hand (met uitleg), warn = tweede lijn antwoordt niet, err = de netwerkpoort heeft geen verbinding."""
+    gw = (st or {}).get('gateways') or []
+    stat = lambda g: str(g.get('status') or '').lower()  # noqa: E731
+    goed = lambda g: stat(g) in ('online', 'none', '')  # noqa: E731
+    poort = {str(i.get('ip')): i for i in (st or {}).get('interfaces') or [] if i.get('ip')}
+    v6 = lambda g: ':' in f"{g.get('ip') or ''}{g.get('monitor') or ''}" or str(g.get('name') or '').upper().endswith(('6', 'V6'))  # noqa: E731
+    ander = any(stat(g) == 'online' and not v6(g) for g in gw)
+    uit = []
+    for g in gw:
+        i = poort.get(str(g.get('ip') or '')) or {}
+        mon = g.get('monitor') or 'onbekend'
+        if goed(g):
+            k, t = 'ok', ''
+        elif 'force' in f"{stat(g)} {g.get('sub') or ''}".lower():
+            k, t = 'info', 'In pfSense met de hand uitgezet.'
+        elif i and str(i.get('status') or '').lower() in ('down', 'no carrier'):
+            k, t = 'err', f"De netwerkpoort {i.get('name') or ''} heeft geen verbinding."
+        elif v6(g):
+            k, t = 'info', 'IPv6-gateway zonder antwoord. Gebruikt de klant geen IPv6, dan is dit normaal.'
+        elif ander:
+            k, t = 'warn', f'Controle-adres {mon} antwoordt niet via deze lijn. Internet loopt via de andere lijn; controleer of deze lijn nog in gebruik is.'
+        else:
+            k, t = 'info', f'Internet werkt. Alleen het controle-adres {mon} beantwoordt de ping van pfSense niet. Kies in pfSense bij System > Routing een ander Monitor IP, bijvoorbeeld 1.1.1.1.'
+        uit.append({**g, 'check': k, 'note': t})
+    return uit
+
+
 def _samenvatting(st: dict | None) -> dict:
     if not st:
         return {}
-    gw = st.get('gateways') or []
-    return {'at': st.get('at'), 'version': st.get('version'), 'gwDown': sum(1 for x in gw if str(x.get('status') or '').lower() not in ('online', 'none', '')),
+    gw = _gateways(st)
+    return {'at': st.get('at'), 'version': st.get('version'), 'gwDown': sum(1 for x in gw if x['check'] == 'err'), 'gwWarn': sum(1 for x in gw if x['check'] == 'warn'),
             'gateways': len(gw), 'cpu': st.get('cpu'), 'mem': st.get('mem'), 'leases': len(st.get('leases') or []),
             'vpn': sum(x.get('conns') or 0 for x in (st.get('vpn') or {}).get('openvpn') or []),
             'servicesDown': sum(1 for x in st.get('services') or [] if not x.get('running')), 'errors': len(st.get('errors') or {}),
@@ -620,9 +650,9 @@ def _punten(fw: dict, st: dict | None) -> list[dict]:
         p.append({'level': 'warn', 'text': f"De klok van {fw.get('deviceName')} loopt meer dan {'een dag' if fw['klokMarge'] > 90 * 3600 else 'twee uur'} voor. Zet de tijd van die server goed.", 'tab': ''})
     if not st:
         return p
-    for g in st.get('gateways') or []:
-        if str(g.get('status') or '').lower() not in ('online', 'none', ''):
-            p.append({'level': 'err', 'text': f"Gateway {g.get('name')} is {g.get('status')}" + (f" (verlies {g['loss']})" if g.get('loss') else ''), 'tab': 'overzicht'})
+    for g in _gateways(st):
+        if g['check'] in ('err', 'warn'):
+            p.append({'level': g['check'], 'text': f"Gateway {g.get('name')}: {g['note']}", 'tab': 'overzicht'})
     for x in st.get('services') or []:
         if not x.get('running'):
             p.append({'level': 'err', 'text': f"Dienst {x.get('descr') or x.get('name')} draait niet", 'tab': 'diensten'})
@@ -703,7 +733,7 @@ def pf_status(c: Ctx, b: dict) -> dict:
     if fw.get('state') == 'gekoppeld' and not jid and (b.get('vers') or not st or time.time() - (st.get('ts') or 0) > STAND_VERS):
         jid = _ververs(fw, _wie(c))
     job = _JOBS.get(jid) if jid else None
-    return {'firewall': _naar_buiten(fw), 'stand': st, 'busy': bool(job and job['state'] == 'wacht'), 'setup': _inrichting(fw['id']), 'exe': vpninstaller.kan(),
+    return {'firewall': _naar_buiten(fw), 'stand': {**st, 'gateways': _gateways(st)} if st else st, 'busy': bool(job and job['state'] == 'wacht'), 'setup': _inrichting(fw['id']), 'exe': vpninstaller.kan(),
             'job': {k: job.get(k) for k in ('id', 'state', 'error', 'start', 'soort')} if job else None}
 
 
@@ -1709,7 +1739,7 @@ def voor_documentatie(company_id, naam: str = '') -> list[dict]:
         mijn = [f for f in fws if company_id is not None and str(f.get('companyId')) == str(company_id)]
         if not mijn and naam:
             mijn = [f for f in fws if f.get('companyName') and zelfde_naam(naam, f['companyName'])]
-        return [{'firewall': _naar_buiten(f), 'stand': st} for f in mijn if (st := _stand(f['id']))]
+        return [{'firewall': _naar_buiten(f), 'stand': {**st, 'gateways': _gateways(st)}} for f in mijn if (st := _stand(f['id']))]
     except Exception as e:  # noqa: BLE001
         log.info('pfSense-documentatie %s: %s', naam, e)
         return []

@@ -6004,10 +6004,13 @@ from . import h_scherm as _HTV  # noqa: E402
 def _tv_tickets(van, open_ook):
     d = _kpi_nep()
     tv = lambda s: _dt.fromisoformat(s.replace('Z', '+00:00')) if s else None  # noqa: E731
-    lab = {'1': 'New', '5': 'Complete', '8': 'In Progress', '7': 'Waiting Customer', '12': 'Wachten op leverancier'}
+    lab = {'1': 'New', '5': 'Complete', '8': 'In Progress', '7': 'Waiting Customer', '12': 'Wachten op leverancier', '9': 'Planned'}
+    for i, t in enumerate(d['tickets']):
+        if t['status'] == 8 and i % 4 == 0:
+            t['status'] = 9
     return {'nieuw': [t for t in d['tickets'] if tv(t['createDate']) >= van], 'af': [t for t in d['tickets'] if t['completedDate'] and tv(t['completedDate']) >= van],
             'open': [t for t in d['tickets'] if t['status'] != 5][-70:] if open_ook else [], 'status': lab, 'priority': {'1': 'High', '2': 'Medium', '3': 'Low', '4': 'Critical'},
-            'type': {'1': 'Incident'}, 'monQueue': 3, 'mensen': {str(k): n for k, (n, _) in d['mensen'].items()}}
+            'type': {'1': 'Incident'}, 'monQueue': 3, 'l1Queue': 1, 'l2Queue': 2, 'leden': list(d['mensen']), 'mensen': {str(k): n for k, (n, _) in d['mensen'].items()}}
 
 
 def _tv_planning():

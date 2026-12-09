@@ -524,7 +524,7 @@ def _pfsense(lijst: list[dict]) -> str:
                    [[f"{i.get('name')} ({i.get('id')})", i.get('if') or '', f"{i['ip']}/{i.get('subnet')}" if i.get('ip') else (i.get('type') or ''), i.get('vlan') or '', i.get('status') or '']
                     for i in st.get('interfaces') or []], 'Geen interfaces gelezen.')
         if st.get('gateways'):
-            h += tabel(['Gateway', 'Adres', 'Controle-IP', 'Status'], [[g.get('name') or '', g.get('ip') or '', g.get('monitor') or '', g.get('status') or ''] for g in st['gateways']])
+            h += tabel(['Gateway', 'Adres', 'Controle-IP', 'Status'], [[g.get('name') or '', g.get('ip') or '', g.get('monitor') or '', 'in gebruik, controle-IP antwoordt niet' if g.get('check') == 'info' else g.get('status') or ''] for g in st['gateways']])
         dh = [d for d in st.get('dhcp') or [] if d.get('enable')]
         if dh:
             h += tabel(['DHCP op', 'Reeks', 'Vaste adressen'], [[ifn.get(d.get('iface'), d.get('iface')), f"{d.get('from')} - {d.get('to')}", len(d.get('static') or [])] for d in dh])

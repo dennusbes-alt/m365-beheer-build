@@ -76,7 +76,7 @@ export default function Pfsense({ wissel }) {
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   const fws = d.firewalls.filter((f) => !q || `${f.companyName} ${f.name} ${f.address} ${f.deviceName}`.toLowerCase().includes(q.toLowerCase()));
   const gek = d.firewalls.find((f) => f.id === kies);
-  const aandacht = d.firewalls.filter((f) => f.summary?.gwDown || f.summary?.servicesDown || f.summary?.certsSoon || f.state !== 'gekoppeld');
+  const aandacht = d.firewalls.filter((f) => f.summary?.gwDown || f.summary?.gwWarn || f.summary?.servicesDown || f.summary?.certsSoon || f.state !== 'gekoppeld');
   const toon = (b) => setBlok(blok === b ? '' : b);
   const toevoegen = () => openModal((close) => <Toevoegen close={close} component={d.component} />, { wide: true }).then((r) => { if (r) { laad(true); setKies(r.id); } });
   return (
@@ -96,9 +96,9 @@ export default function Pfsense({ wissel }) {
           <div className="list dc-klantlijst" style={{ marginTop: 8 }}>
             {fws.map((f) => (
               <div key={f.id} className={`li dc-org${kies === f.id ? ' on' : ''}`} onClick={() => open(f.id)}>
-                <span className={`un-stip ${f.state !== 'gekoppeld' ? 'warn' : f.summary?.gwDown || f.summary?.servicesDown ? 'err' : f.summary?.certsSoon ? 'warn' : 'ok'}`} />
+                <span className={`un-stip ${f.state !== 'gekoppeld' ? 'warn' : f.summary?.gwDown || f.summary?.servicesDown ? 'err' : f.summary?.certsSoon || f.summary?.gwWarn ? 'warn' : 'ok'}`} />
                 <span className="m"><b>{f.companyName}</b><div className="hint" style={{ margin: 0 }}>{f.name} · {f.address}{f.version ? ` · ${f.version}` : ''}</div></span>
-                {f.setup?.state === 'wacht' ? <Chip k="b">{f.setup.soort === 'koppelen' ? 'koppelen...' : 'voorbereiden...'}</Chip> : f.state !== 'gekoppeld' ? <Chip k={f.prepError && !f.prepared ? 'r' : 'o'}>{f.state === 'sleutel' ? 'sleutel nodig' : f.prepError && !f.prepared ? 'voorbereiden mislukt' : 'voorbereiden'}</Chip> : f.summary?.gwDown ? <Chip k="r">gateway down</Chip> : f.summary?.certsSoon ? <Chip k="o">{f.summary.certsSoon} cert.</Chip> : null}
+                {f.setup?.state === 'wacht' ? <Chip k="b">{f.setup.soort === 'koppelen' ? 'koppelen...' : 'voorbereiden...'}</Chip> : f.state !== 'gekoppeld' ? <Chip k={f.prepError && !f.prepared ? 'r' : 'o'}>{f.state === 'sleutel' ? 'sleutel nodig' : f.prepError && !f.prepared ? 'voorbereiden mislukt' : 'voorbereiden'}</Chip> : f.summary?.gwDown ? <Chip k="r">lijn los</Chip> : f.summary?.gwWarn ? <Chip k="o">controleer lijn</Chip> : f.summary?.certsSoon ? <Chip k="o">{f.summary.certsSoon} cert.</Chip> : null}
               </div>))}
             {!fws.length && <div className="hint">{d.firewalls.length ? 'Geen firewalls gevonden.' : 'Nog geen pfSense toegevoegd.'}</div>}
           </div>
@@ -314,7 +314,8 @@ function Overzicht({ st }) {
     <Card title="Internet (gateways)" icon={Network}>
       {(st.gateways || []).length ? <div className="un-tabel"><div className="un-th pf-g"><span>Gateway</span><span>Adres</span><span>Controle-IP</span><span>Vertraging</span><span>Verlies</span><span>Status</span></div>
         {st.gateways.map((g) => <div key={g.name} className="un-tr pf-g"><span><b>{g.name}</b></span><span>{g.ip || '-'}</span><span>{g.monitor || '-'}</span><span>{g.delay || '-'}</span><span>{g.loss || '-'}</span>
-          <span>{String(g.status).toLowerCase() === 'online' ? <Chip k="g">online</Chip> : <Chip k="r">{g.status}{g.sub && g.sub !== 'none' ? ` (${g.sub})` : ''}</Chip>}</span></div>)}</div> : <div className="hint">Geen gateways gelezen.</div>}
+          <span><Chip k={{ ok: 'g', info: 'mu', warn: 'o', err: 'r' }[g.check] || 'mu'}>{{ ok: 'online', info: 'ping zonder antwoord', warn: 'antwoordt niet', err: 'geen verbinding' }[g.check] || g.status}</Chip></span>
+          {g.note && <small className="hint" style={{ gridColumn: '1 / -1' }}>{g.note}</small>}</div>)}</div> : <div className="hint">Geen gateways gelezen.</div>}
     </Card>
     <Card title="Interfaces en VLAN's" icon={Network}>
       <div className="un-tabel"><div className="un-th pf-i"><span>Interface</span><span>Poort</span><span>Adres</span><span>VLAN</span><span>Snelheid</span><span>Status</span></div>

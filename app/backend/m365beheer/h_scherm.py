@@ -2,7 +2,7 @@
 
 - Alleen lezen, via de gedeelde Autotask-koppeling: het account heeft zelf geen Autotask-medewerker, geen GDAP en geen licentie nodig.
 - Er lopen klanten langs: nooit klantnamen, onderwerpen, contactpersonen of bedragen, en geen alarmkleuren. Wel alles wat het team nodig
-  heeft: drukte, wachtrij (alleen ticketnummers), wie waarmee bezig is, de planning van vandaag, trend, service en back-ups.
+  heeft: tickets per medewerker, wat nog te verdelen is (alleen ticketnummers), afspraken van vandaag, trend, service en back-ups.
 - Antwoordt direct met de laatst bekende stand; bijwerken gebeurt op de achtergrond (VERS per onderdeel).
 """
 from __future__ import annotations
@@ -62,7 +62,8 @@ def ophalen_tickets(van: datetime, open_ook: bool) -> dict:
     pl = at.picklists('Tickets')
     lab = lambda veld: {str(p['value']): p.get('label') or '' for p in pl.get(veld, [])}  # noqa: E731
     i = inrichting()
-    return {**uit, 'status': lab('status'), 'priority': lab('priority'), 'type': lab('ticketType'), 'monQueue': i.get('monQueue'), 'mensen': _mensen(at)}
+    return {**uit, 'status': lab('status'), 'priority': lab('priority'), 'type': lab('ticketType'), 'monQueue': i.get('monQueue'),
+            'l1Queue': i.get('l1Queue'), 'l2Queue': i.get('l2Queue'), 'leden': [*i.get('l1Leads', []), *i.get('l1', []), *i.get('l2', [])], 'mensen': _mensen(at)}
 
 
 def _mensen(at) -> dict:
@@ -102,40 +103,77 @@ def _wie(t: dict, mensen: dict, af: bool = False) -> str:
     return mensen.get(f'{rid}:{rol}') or mensen.get(str(rid)) or '' if rid else ''
 
 
+def _stap(label: str) -> str:
+    """Waar staat een ticket: todo (nog niet gestart), waiting (wacht op een ander), planned (ingepland) of busy (bezig)."""
+    n = label.lower()
+    return 'waiting' if re.search(r'wait|wacht|hold', n) else 'planned' if re.search(r'plan|schedul', n) else 'todo' if re.match(r'\s*(new|nieuw)\b', n) else 'busy'
+
+
+STAPPEN = ('todo', 'busy', 'planned', 'waiting')
+
+
 def reken_nu(r: dict) -> dict:
+    """Telt altijd op: open = op naam (team + overig) + te verdelen; per medewerker open = de vier stappen samen."""
     nu = datetime.now(timezone.utc)
     mon = r.get('monQueue')
     alert = lambda t: bool(mon) and t.get('queueID') == mon  # noqa: E731
-    st = lambda t: r['status'].get(str(t.get('status')), '')  # noqa: E731
+    prio = lambda t: _teller(r['priority'].get(str(t.get('priority')), ''))  # noqa: E731
+    leeg = lambda naam: {'name': naam, 'open': 0, **dict.fromkeys(STAPPEN, 0), 'done': 0}  # noqa: E731
     open_ = [t for t in r['open'] if not alert(t)]
-    wacht = [t for t in open_ if re.search(r'wait|wacht|hold', st(t), re.I)]
-    actief = [t for t in open_ if t not in wacht]
-    vrij = sorted([t for t in actief if not t.get('assignedResourceID')], key=lambda t: (0 if _teller(r['priority'].get(str(t.get('priority')), '')) == 'met voorrang' else 1, str(t.get('createDate') or '')))
-    einde = _middernacht() + timedelta(days=1)
-    vandaag = [t for t in actief if (d := _tijd(t.get('dueDateTime'))) and d < einde]
     af = [t for t in r['af'] if not alert(t)]
+    vrij = sorted([t for t in open_ if not t.get('assignedResourceID')], key=lambda t: (prio(t) != 'met voorrang', str(t.get('createDate') or '')))
     team: dict = {}
-
-    def p(naam):
-        return team.setdefault(naam, {'name': naam, 'open': 0, 'busy': 0, 'waiting': 0, 'done': 0})
+    for k, naam in r['mensen'].items():   # servicedesk altijd in beeld, ook zonder tickets
+        if k.split(':')[0] in {str(x) for x in r.get('leden') or []}:
+            team[naam] = leeg(naam)
+    rest = leeg('Overige collega\'s')     # toegewezen aan iemand die niet (meer) in de lijst met medewerkers staat
     for t in open_:
-        if naam := _wie(t, r['mensen']):
-            x = p(naam)
+        if t.get('assignedResourceID'):
+            naam = _wie(t, r['mensen'])
+            x = team.setdefault(naam, leeg(naam)) if naam else rest
             x['open'] += 1
-            x['waiting'] += t in wacht
-            x['busy'] += bool(re.search(r'progress|behandeling|bezig', st(t), re.I))
+            x[_stap(r['status'].get(str(t.get('status')), ''))] += 1
     for t in af:
-        if naam := _wie(t, r['mensen'], True):
-            p(naam)['done'] += 1
-    rij = []
-    for t in vrij[:8]:
-        d = _tijd(t.get('createDate'))
-        rij.append({'number': t.get('ticketNumber') or '', 'prio': _teller(r['priority'].get(str(t.get('priority')), '')), 'kind': _soort(r['type'].get(str(t.get('ticketType')), '')),
-                    'minutes': int((nu - d).total_seconds() // 60) if d else None})
-    return {'open': len(open_), 'active': len(actief), 'waiting': len(wacht), 'free': len(vrij), 'today': len(vandaag),
-            'created': sum(1 for t in r['nieuw'] if not alert(t)), 'resolved': len(af), 'queue': rij,
-            'team': sorted(team.values(), key=lambda x: (-x['done'], -x['open'], x['name'].lower()))[:12],
+        naam = _wie(t, r['mensen'], True)
+        (team.setdefault(naam, leeg(naam)) if naam else rest)['done'] += 1
+    naam_open = sum(x['open'] for x in team.values()) + rest['open']
+    in_queue = lambda q: sum(1 for t in vrij if q and t.get('queueID') == q)  # noqa: E731
+    l1, l2 = in_queue(r.get('l1Queue')), in_queue(r.get('l2Queue'))
+    vandaag = _middernacht()
+    rij = [{'number': t.get('ticketNumber') or '', 'prio': prio(t), 'kind': _soort(r['type'].get(str(t.get('ticketType')), '')),
+            'today': bool((d := _tijd(t.get('createDate'))) and d >= vandaag), 'minutes': int((nu - d).total_seconds() // 60) if d else None} for t in vrij[:8]]
+    return {'open': len(open_), 'assigned': naam_open, 'free': len(vrij), 'freeL1': l1, 'freeL2': l2, 'freeOther': len(vrij) - l1 - l2,
+            'freePrio': sum(1 for t in vrij if prio(t) == 'met voorrang'), 'freeToday': sum(1 for t in vrij if (d := _tijd(t.get('createDate'))) and d >= vandaag),
+            'todo': sum(x['todo'] for x in team.values()) + rest['todo'], 'created': sum(1 for t in r['nieuw'] if not alert(t)), 'resolved': len(af), 'queue': rij,
+            'team': [*team.values(), *([rest] if rest['open'] or rest['done'] else [])],
             'monitoring': {'open': sum(1 for t in r['open'] if alert(t)), 'resolved': sum(1 for t in r['af'] if alert(t))}}
+
+
+RIJEN = 12   # zoveel medewerkers passen leesbaar op het scherm; de rest telt mee in een laatste regel
+
+
+def team_met_planning(nu: dict | None, planning: dict | None) -> dict | None:
+    """Afspraak van vandaag bij de medewerker zetten (nu bezig of de eerstvolgende), drukste bovenaan."""
+    if not nu:
+        return None
+    team = {x['name']: {**x, 'next': '', 'nextNow': False} for x in nu['team']}
+    los = 0
+    for a in (planning or {}).get('calls') or []:
+        if a['state'] == 'klaar':
+            continue
+        los += not a['people']
+        for naam in a['people']:
+            x = team.setdefault(naam, {'name': naam, 'open': 0, **dict.fromkeys(STAPPEN, 0), 'done': 0, 'next': '', 'nextNow': False})
+            if not x['next']:
+                x['nextNow'] = a['state'] == 'nu'
+                x['next'] = f"tot {a['to']}" if x['nextNow'] and a['to'] else a['from']
+    rest = [x for x in team.values() if x['name'].startswith('Overige')]
+    mensen = sorted((x for x in team.values() if x not in rest), key=lambda x: (-x['open'], -x['done'], x['name'].lower()))
+    buiten = mensen[RIJEN - 1:] + rest if len(mensen) + len(rest) > RIJEN else rest
+    toon = mensen[:RIJEN - 1] if len(mensen) + len(rest) > RIJEN else mensen
+    if buiten and any(x['open'] or x['done'] for x in buiten):
+        toon = [*toon, {'name': "Overige collega's", 'rest': True, 'next': '', 'nextNow': False, **{k: sum(x[k] for x in buiten) for k in ('open', *STAPPEN, 'done')}}]
+    return {**nu, 'team': toon, 'callsFree': los, 'calls': len((planning or {}).get('calls') or [])}
 
 
 def _soort(label: str) -> str:
@@ -178,7 +216,7 @@ def reken_planning(calls: list[dict]) -> dict:
     for x in calls:
         a, b = _tijd(x['start']), _tijd(x['end'])
         if a:
-            uit.append({'from': a.astimezone().strftime('%H:%M'), 'to': b.astimezone().strftime('%H:%M') if b else '', 'who': ', '.join(x['who']), 'number': x['number'],
+            uit.append({'from': a.astimezone().strftime('%H:%M'), 'to': b.astimezone().strftime('%H:%M') if b else '', 'who': ', '.join(x['who']), 'people': x['who'], 'number': x['number'],
                         'state': 'klaar' if x['done'] or (b and b < nu) else 'nu' if a <= nu else 'straks', '_s': a})
     uit.sort(key=lambda x: x.pop('_s'))
     return {'calls': uit}
@@ -232,7 +270,8 @@ def tv_data(c: Ctx, b: dict) -> dict:
         _ververs(d)
     fouten = [x[1] for x in _FOUT.values()]
     vers = _STAND.get('nu', (0, None))[0]
-    return {**{k: _STAND.get(k, (0, None))[1] for k in VERS}, 'backup': _backup(c), 'at': datetime.fromtimestamp(vers).strftime('%H:%M') if vers else '',
+    deel = {k: _STAND.get(k, (0, None))[1] for k in VERS}
+    return {**deel, 'nu': team_met_planning(deel['nu'], deel['planning']), 'backup': _backup(c), 'at': datetime.fromtimestamp(vers).strftime('%H:%M') if vers else '',
             'age': int(time.time() - vers) if vers else None, 'problem': fouten[0] if fouten else '', 'relogin': any(AANMELD_TEKST in f for f in fouten),
             'version': __version__}
 

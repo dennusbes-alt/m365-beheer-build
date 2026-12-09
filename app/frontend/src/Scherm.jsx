@@ -39,16 +39,8 @@ function useWakker() {
   }, []);
 }
 
-function Getal({ label, waarde, sub, hoofd }) {
-  return <div className={'jdtv-getal' + (hoofd ? ' hoofd' : '')}><span>{label}</span><b>{nl(waarde)}</b><small>{sub}</small></div>;
-}
-
-function Kaart({ titel, rechts, children, className = '' }) {
-  return <section className={'jdtv-kaart ' + className}><header><h2>{titel}</h2>{rechts}</header>{children}</section>;
-}
-
 function Trend({ dagen }) {
-  const W = 1120; const H = 250; const boven = 26; const onder = 30;
+  const W = 900; const H = 210; const boven = 26; const onder = 30;
   const mx = Math.max(4, ...dagen.flatMap((d) => [d.created, d.resolved]));
   const vak = W / dagen.length; const b = Math.min(26, vak * 0.3); const ph = H - boven - onder;
   const staaf = (x, v, k) => {
@@ -73,17 +65,45 @@ function Trend({ dagen }) {
     </svg>);
 }
 
-function Meter({ pct, label }) {
-  const r = 42; const o = 2 * Math.PI * r;
+// Vaste volgorde en kleur per stap; de kolomkoppen zijn tegelijk de legenda
+const STAPPEN = [['todo', 'Niet opgepakt'], ['busy', 'Bezig'], ['planned', 'Gepland'], ['waiting', 'Wacht op reactie']];
+
+function Team({ team, naam }) {
+  const max = Math.max(1, ...team.map((x) => x.open));
+  const som = (k) => team.reduce((t, x) => t + x[k], 0);
   return (
-    <div className="jdtv-meter">
-      <svg viewBox="0 0 100 100" role="img" aria-label={`${label}: ${pct == null ? 'onbekend' : pct + '%'}`}>
-        <circle className="jdtv-mb" cx="50" cy="50" r={r} />
-        {pct != null && pct > 0 && <circle className="jdtv-mv" cx="50" cy="50" r={r} strokeDasharray={`${(o * pct) / 100} ${o}`} transform="rotate(-90 50 50)" />}
-        <text x="50" y="58">{pct == null ? '-' : `${pct}%`}</text>
-      </svg>
-      <span>{label}</span>
+    <div className="jdtv-team" style={{ '--rijen': team.length }}>
+      <div className="jdtv-tr kop"><span>Medewerker</span><span className="r">Open</span><span />
+        {STAPPEN.map(([k, l]) => <span key={k} className="r"><i className={'st-' + k} />{l}</span>)}
+        <span className="r">Vandaag opgelost</span><span className="r">Afspraak</span></div>
+      <div className="jdtv-tb">{team.map((x) => (
+        <div key={x.name} className={'jdtv-tr' + (x.open ? '' : ' vrij')}>
+          <b className="nm">{x.rest ? x.name : naam(x.name)}</b>
+          <strong className="r">{x.open}</strong>
+          <div className="jdtv-balk" role="img" aria-label={STAPPEN.map(([k, l]) => `${l} ${x[k]}`).join(', ')}>
+            {STAPPEN.map(([k]) => x[k] > 0 && <i key={k} className={'st-' + k} style={{ width: `${(100 * x[k]) / max}%` }} />)}</div>
+          {STAPPEN.map(([k]) => <span key={k} className={'r' + (x[k] ? '' : ' nul')}>{x[k]}</span>)}
+          <span className={'r op' + (x.done ? '' : ' nul')}>{x.done}</span>
+          <span className={'r afs' + (x.nextNow ? ' nu' : '')}>{x.next || ''}</span>
+        </div>))}</div>
+      <div className="jdtv-tr som"><b>Samen</b><strong className="r">{som('open')}</strong><span />
+        {STAPPEN.map(([k]) => <span key={k} className="r">{som(k)}</span>)}<span className="r">{som('done')}</span><span /></div>
     </div>);
+}
+
+function Verdelen({ n }) {
+  return (
+    <section className="jdtv-verdeel">
+      <h2>Nog te verdelen</h2>
+      {n.free === 0 ? <div className="alles"><b>Alles is verdeeld</b><p>Elk ticket heeft een collega.</p></div> : <>
+        <div className="groot">{nl(n.free)}</div>
+        <p>{n.free === 1 ? 'ticket heeft' : 'tickets hebben'} nog geen collega{n.freeToday ? `, ${nl(n.freeToday)} van vandaag` : ''}</p>
+        <dl>{[['Eerste lijn', n.freeL1], ['Tweede lijn', n.freeL2], ['Overig', n.freeOther]].filter(([, v]) => v > 0).map(([l, v]) => <div key={l}><dt>{l}</dt><dd>{nl(v)}</dd></div>)}</dl>
+        <h3>Als eerste oppakken</h3>
+        <ul>{n.queue.slice(0, n.callsFree || (n.freeL1 && n.freeL2 && n.freeOther) ? 3 : 5).map((q) => <li key={q.number}><b>{q.number}</b><span>{q.prio === 'met voorrang' ? 'met voorrang' : q.today ? 'van vandaag' : q.kind}</span></li>)}</ul></>}
+      <div className="opgepakt"><b>{nl(n.todo)}</b><span>wel op naam,<br />nog niet opgepakt</span></div>
+      {n.callsFree > 0 && <p className="afspraak">{n.callsFree} {n.callsFree === 1 ? 'afspraak' : 'afspraken'} nog zonder collega</p>}
+    </section>);
 }
 
 const leeg = (t) => <p className="jdtv-leeg">{t}</p>;
@@ -93,82 +113,64 @@ export default function Scherm({ tv }) {
   const [d, setD] = useState(null);
   const [weg, setWeg] = useState(false);
   const mislukt = useRef(Date.now());
+  const versie = useRef('');
   useWakker();
   useEffect(() => {
-    let stop = false; let t = null;
+    let stop = false; let t = null; let ronde = 0;
     const haal = async () => {
+      const r = ++ronde;   // een nieuwere ronde neemt het over: nooit twee lussen naast elkaar
       let pauze = 20000;
       try {
-        const x = await api('tv.data', {}, { quiet: true, nobusy: true });
-        if (stop) return;
+        // Nooit blijven wachten op een antwoord dat niet komt (netwerk weg, pc uit slaapstand)
+        const x = await Promise.race([api('tv.data', {}, { quiet: true, nobusy: true }), new Promise((_, nee) => { setTimeout(() => nee(new Error('geen antwoord')), 25000); })]);
+        if (stop || r !== ronde) return;
+        if (versie.current && x.version !== versie.current) { location.reload(); return; }   // app bijgewerkt: nieuwe pagina laden
+        versie.current = x.version;
         setD(x); setWeg(false);
         if (!x.nu || !x.trend || !x.planning) pauze = 2000;
         if (x.nu && !x.relogin && !(x.problem && x.age > 900)) mislukt.current = Date.now();
         // Aanmelding verlopen of al een kwartier geen gegevens: het scherm meldt zichzelf opnieuw aan
         if (tv && Date.now() - mislukt.current > (x.relogin ? 60000 : 15 * 60000)) { gaAanmelden(); return; }
-      } catch { if (!stop) setWeg(true); }
-      if (!stop) t = setTimeout(haal, pauze);
+      } catch { if (!stop && r === ronde) setWeg(true); }
+      if (!stop && r === ronde) t = setTimeout(haal, pauze);
     };
     haal();
-    return () => { stop = true; clearTimeout(t); };
+    const nu = () => { if (document.visibilityState === 'visible') { clearTimeout(t); haal(); } };   // scherm weer aan of netwerk terug: meteen verversen
+    window.addEventListener('online', nu); document.addEventListener('visibilitychange', nu);
+    return () => { stop = true; clearTimeout(t); window.removeEventListener('online', nu); document.removeEventListener('visibilitychange', nu); };
   }, [tv]);
 
-  const n = d?.nu; const tr = d?.trend; const pl = d?.planning;
-  const naam = korte((n?.team || []).map((x) => x.name));
-  const team = (n?.team || []).slice(0, 8);
-  const maxT = Math.max(1, ...team.map((x) => x.open));
-  const calls = (pl?.calls || []);
-  const eerst = Math.max(0, Math.min(calls.findIndex((c) => c.state !== 'klaar'), calls.length - 5));   // wat nu en straks komt
-  const toon = calls.slice(eerst === -1 ? Math.max(0, calls.length - 5) : eerst).slice(0, 5);
+  const n = d?.nu; const tr = d?.trend;
+  const naam = korte((n?.team || []).filter((x) => !x.rest).map((x) => x.name));
   const oud = weg || (d?.age ?? 0) > 600;
   return (
     <div className="jdtv">
-      <div className="jdtv-kop"><img src={logo} alt="Justdata" /><div><h1>Servicedesk</h1><p>Zo staan we er vandaag voor</p></div><Klok /></div>
+      <div className="jdtv-kop"><img src={logo} alt="Justdata" /><h1>Servicedesk</h1><Klok /></div>
 
-      <div className="jdtv-getallen">
-        <Getal hoofd label="Opgelost vandaag" waarde={n?.resolved} sub={tr ? `${nl(tr.weekResolved)} deze week` : ''} />
-        <Getal label="Nieuw vandaag" waarde={n?.created} sub="binnengekomen vragen" />
-        <Getal label="In behandeling" waarde={n ? n.active - n.free : null} sub={n ? `${nl(n.today)} staan voor vandaag op de planning` : ''} />
-        <Getal label="Op te pakken" waarde={n?.free} sub="nog zonder collega" />
-        <Getal label="Wacht op reactie" waarde={n?.waiting} sub="klant, leverancier of collega" />
-      </div>
-
-      <div className="jdtv-midden">
-        <Kaart titel="Laatste tien werkdagen" className="jdtv-ktrend" rechts={<div className="jdtv-legenda"><span><i className="a" />Nieuw</span><span><i className="b" />Opgelost</span></div>}>
-          {tr ? <Trend dagen={tr.days} /> : leeg('Gegevens worden opgehaald...')}
-        </Kaart>
-        <Kaart titel="Onze service" className="jdtv-kservice">
-          <div className="jdtv-meters"><Meter pct={tr?.slaPct} label="binnen afspraak" /><Meter pct={tr?.sameDayPct} label="binnen een dag klaar" /></div>
-          <div className="jdtv-reactie"><b>{tr?.responseMin == null ? '-' : duur(tr.responseMin)}</b><span>gebruikelijke eerste reactie</span></div>
-        </Kaart>
-      </div>
+      <main className="jdtv-hoofd">
+        <section className="jdtv-ploeg">
+          <header><h2>Tickets per medewerker</h2>{n && <p><b>{nl(n.open)}</b> open, waarvan <b>{nl(n.assigned)}</b> op naam en <b>{nl(n.free)}</b> te verdelen</p>}</header>
+          {!n ? leeg('Gegevens worden opgehaald...') : !n.team.length ? leeg('Nog geen tickets op naam.') : <Team team={n.team} naam={naam} />}
+        </section>
+        {n ? <Verdelen n={n} /> : <section className="jdtv-verdeel"><h2>Nog te verdelen</h2></section>}
+      </main>
 
       <div className="jdtv-onder">
-        <Kaart titel="Ons team" className="jdtv-kteam" rechts={<span className="jdtv-sub">op naam, waarvan bezig · vandaag opgelost</span>}>
-          {!n ? leeg('Gegevens worden opgehaald...') : !team.length ? leeg('Nog geen vragen op naam.') : (
-            <div className="jdtv-team">{team.map((x) => (
-              <div key={x.name} className="jdtv-rij"><b>{naam(x.name)}</b>
-                <div className="jdtv-balk"><i style={{ width: `${(100 * x.open) / maxT}%` }}><u style={{ width: `${x.open ? (100 * x.busy) / x.open : 0}%` }} /></i></div>
-                <span className="jdtv-n">{x.open}</span><span className="jdtv-k">{x.busy} bezig</span><span className="jdtv-af">{x.done ? `${x.done} klaar` : '-'}</span></div>))}
-            </div>)}
-        </Kaart>
-        <Kaart titel="Planning vandaag" rechts={calls.length ? <span className="jdtv-sub">{calls.length} {calls.length === 1 ? 'afspraak' : 'afspraken'}</span> : null}>
-          {!pl ? leeg('Gegevens worden opgehaald...') : !calls.length ? leeg('Geen afspraken gepland.') : (
-            <ul className="jdtv-lijst">{toon.map((c, i) => (
-              <li key={i} className={'s-' + c.state}><b>{c.from}</b><span>{c.who || 'Nog in te delen'}<small>{c.number}{c.to ? ` · tot ${c.to}` : ''}</small></span>
-                <em>{c.state === 'nu' ? 'nu bezig' : c.state === 'klaar' ? 'klaar' : 'straks'}</em></li>))}</ul>)}
-        </Kaart>
-        <Kaart titel="Op te pakken" rechts={n && n.free > 5 ? <span className="jdtv-sub">5 van {n.free}</span> : null}>
-          {!n ? leeg('Gegevens worden opgehaald...') : !n.queue.length ? leeg('Alles is opgepakt.') : (
-            <ul className="jdtv-lijst">{n.queue.slice(0, 5).map((q) => (
-              <li key={q.number}><span>{q.number}<small>{q.kind} · {q.prio}</small></span><em>{q.minutes == null || q.minutes >= 1440 ? 'ligt klaar' : duur(q.minutes)}</em></li>))}</ul>)}
-        </Kaart>
+        <section className="jdtv-dagcijfers"><h2>Vandaag</h2>
+          <div><span><b>{nl(n?.created)}</b>binnengekomen</span><span><b>{nl(n?.resolved)}</b>opgelost</span><span><b>{nl(n?.calls)}</b>{n?.calls === 1 ? 'afspraak' : 'afspraken'}</span></div></section>
+        <section className="jdtv-ktrend"><header><h2>Laatste tien werkdagen</h2><div className="jdtv-legenda"><span><i className="a" />Binnengekomen</span><span><i className="b" />Opgelost</span></div></header>
+          {tr ? <Trend dagen={tr.days} /> : leeg('Gegevens worden opgehaald...')}</section>
+        <section className="jdtv-service"><h2>Onze service</h2>
+          <dl><div><dt>Eerste reactie, meestal binnen</dt><dd>{tr?.responseMin == null ? '-' : duur(tr.responseMin)}</dd></div>
+            <div><dt>Opgelost binnen een dag</dt><dd>{tr?.sameDayPct == null ? '-' : `${tr.sameDayPct}%`}</dd></div>
+            <div><dt>Binnen de afspraak</dt><dd>{tr?.slaPct == null ? '-' : `${tr.slaPct}%`}</dd></div>
+            <div><dt>Opgelost deze week</dt><dd>{nl(tr?.weekResolved)}</dd></div></dl></section>
       </div>
 
       <div className="jdtv-voet">
-        <span>{d?.backup ? <>Back-ups in orde: <b>{nl(d.backup.ok)}</b></> : 'Back-ups worden dagelijks gecontroleerd'}</span>
-        <span>{n ? <>Automatische bewaking: <b>{nl(n.monitoring.resolved)}</b> meldingen afgehandeld vandaag, <b>{nl(n.monitoring.open)}</b> in behandeling</> : ''}</span>
-        <span>{oud ? 'Verbinding wordt hersteld · ' : ''}{d?.at ? `Bijgewerkt om ${d.at}` : ''}{d?.version ? ` · v${d.version}` : ''}</span>
+        <span>{d?.backup ? <>Back-ups in orde: <b>{nl(d.backup.ok)}</b></> : ''}</span>
+        <span>{n ? <>Automatische bewaking: <b>{nl(n.monitoring.open)}</b> open, <b>{nl(n.monitoring.resolved)}</b> vandaag afgehandeld</> : ''}</span>
+        <span>{oud ? 'Verbinding wordt hersteld · ' : ''}{d?.at ? `Vernieuwt vanzelf, laatst om ${d.at}` : ''}{d?.version ? ` · v${d.version}` : ''}</span>
       </div>
     </div>);
 }
