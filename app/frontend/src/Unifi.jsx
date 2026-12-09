@@ -2,7 +2,7 @@
 // locatie (UniFi-site): overzicht met internetverbinding en aandachtspunten, apparaten (poorten, radio's, belasting, herstarten,
 // PoE uit/aan), verbonden apparaten, wifi (wachtwoord inzien/wijzigen), netwerken/VLAN's (adresbereik, DHCP, DNS wijzigen), VPN en firewall. Netwerkrapport (PDF) voor de klant.
 // Koppeling (API-sleutel) alleen de app-beheerder (UnifiKoppeling, Instellingen). Openen vanuit het bedrijfsvenster: naarNetwerk().
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Ban, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Lock, Network, Pencil, Plug, Power, RefreshCw, RotateCcw, Router,
   Search, Server, Shield, Trash2, Unlock, UserCheck, UserX, Users, Wifi, WifiOff } from 'lucide-react';
 import { act, api } from './api.js';
@@ -21,7 +21,22 @@ const snel = (bps) => (bps == null ? '-' : bps > 1e6 ? `${(bps / 1e6).toFixed(1)
 const duur = (s) => { if (!s) return '-'; const d = Math.floor(s / 86400); const u = Math.floor((s % 86400) / 3600); return d ? `${d} d ${u} u` : `${u} u ${Math.floor((s % 3600) / 60)} m`; };
 const sinds = (t) => { const x = Date.parse(t || ''); return isNaN(x) ? '' : new Date(x).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 
-export default function Unifi() {
+const Pfsense = lazy(() => import('./Pfsense.jsx'));
+
+// Netwerk heeft twee delen: klantnetwerken (UniFi) en servernetwerken (pfSense, via Datto). Keuze onthouden.
+export default function Netwerk() {
+  const [soort, setSoort] = useState(() => (doorgeven.unifiKlant != null ? 'unifi' : localStorage.getItem('net.soort') || 'unifi'));
+  const kies = (x) => { setSoort(x); localStorage.setItem('net.soort', x); };
+  const wissel = (
+    <span className="pf-wissel">
+      <button type="button" className={soort === 'unifi' ? 'on' : ''} onClick={() => kies('unifi')}><Wifi size={14} /> Klantnetwerken</button>
+      <button type="button" className={soort === 'pfsense' ? 'on' : ''} onClick={() => kies('pfsense')}><Server size={14} /> Servernetwerken</button>
+    </span>);
+  useEffect(() => { const h = () => kies('unifi'); window.addEventListener('jd-unifi', h); return () => window.removeEventListener('jd-unifi', h); }, []);
+  return soort === 'pfsense' ? <Suspense fallback={<div className="klanten breed"><Loading /></div>}><Pfsense wissel={wissel} /></Suspense> : <Unifi wissel={wissel} />;
+}
+
+function Unifi({ wissel }) {
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('');
@@ -32,7 +47,7 @@ export default function Unifi() {
   useEffect(() => { const h = (e) => { setKlant(`${e.detail.companyId}`); setSite(''); }; window.addEventListener('jd-unifi', h); return () => window.removeEventListener('jd-unifi', h); }, []);
   if (!d) return <div className="klanten breed"><Loading text="Netwerken ophalen uit UniFi..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
-  if (!d.configured) return <div className="klanten breed"><Hero icon={Network} titel="Netwerk (UniFi)" sub="Netwerken van alle klanten via UniFi." />{d.admin ? <UnifiKoppeling klaar={() => laad(true)} /> : <Msg kind="info">UniFi is nog niet gekoppeld. De app-beheerder koppelt dit onder Instellingen &gt; UniFi.</Msg>}</div>;
+  if (!d.configured) return <div className="klanten breed"><Hero icon={Network} titel="Netwerk (UniFi)" sub="Netwerken van alle klanten via UniFi." acties={wissel} />{d.admin ? <UnifiKoppeling klaar={() => laad(true)} /> : <Msg kind="info">UniFi is nog niet gekoppeld. De app-beheerder koppelt dit onder Instellingen &gt; UniFi.</Msg>}</div>;
   const t = d.totals;
   const lijst = d.customers.filter((g) => (!q || `${g.name} ${g.sites.map((s) => `${s.name} ${s.host} ${s.isp}`).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
     && (!filter || (filter === 'aandacht' ? g.state !== 'ok' : filter === 'los' ? !g.linked : filter === 'updates' ? g.updates > 0 : filter === 'offline' ? g.offline > 0 : true)));
@@ -41,7 +56,7 @@ export default function Unifi() {
   return (
     <div className="klanten breed">
       <Hero icon={Network} titel="Netwerk (UniFi)" sub={<>Alle netwerken van klanten uit UniFi · stand {d.at}. Internetverbinding, apparaten, wifi en netwerken per locatie.</>}
-        acties={<Btn icon={RefreshCw} onClick={() => { setD({ ...d }); laad(true); }}>Vernieuwen</Btn>}>
+        acties={<>{wissel}<Btn icon={RefreshCw} onClick={() => { setD({ ...d }); laad(true); }}>Vernieuwen</Btn></>}>
         <Kpi icon={Building2} n={t.customers} l="klanten" s={`${t.sites} locaties · ${t.consoles} consoles`} k="b" on={!filter} onClick={() => setFilter('')} />
         <Kpi icon={AlertTriangle} n={t.problems + t.attention} l="vragen aandacht" s={t.problems ? `${t.problems} met storing` : 'geen storingen'} k={t.problems ? 'r' : t.attention ? 'o' : 'g'} on={filter === 'aandacht'} onClick={() => kiesFilter('aandacht')} />
         <Kpi icon={WifiOff} n={t.offline} l="apparaten offline" s={`van ${t.devices} apparaten`} k={t.offline ? 'r' : 'g'} on={filter === 'offline'} onClick={() => kiesFilter('offline')} />

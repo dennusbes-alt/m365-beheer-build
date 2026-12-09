@@ -5716,3 +5716,225 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
 
 
 _HUN._req = _un_req
+
+
+# ---------- pfSense (nagebootst): de Datto-job + server-script in Python, de echte versleuteling en verwerking van h_pfsense ----------
+from . import h_pfsense as _HPF  # noqa: E402
+import base64  # noqa: E402
+import json  # noqa: E402
+import datetime as _pf_dt  # noqa: E402
+from cryptography import x509 as _pf_x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes as _pf_h, serialization as _pf_ser  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa as _pf_rsa  # noqa: E402
+
+_PF_SRV = _pf_rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_PF_BEST: dict = {}
+_PF_GEBRUIKT: set = set()
+_HPF._schrijf_bestand = lambda pad, data: _PF_BEST.__setitem__(pad, data)
+_HPF._lees_bestand = lambda pad: _PF_BEST.get(pad)
+
+
+def _pf_backups(c, b):
+    fw = _HPF._fw(str(b.get('id') or ''))
+    pre = f"{_HPF.MAP}/{fw['id']}/backups/"
+    return {'items': sorted([{'name': k[len(pre):-4], 'size': len(v), 'at': '2026-12-09T08:00:00Z', 'by': 'Justdata beheer'} for k, v in _PF_BEST.items() if k.startswith(pre)],
+                            key=lambda x: x['name'], reverse=True)}
+
+
+API['pf.backups'] = _pf_backups
+
+
+def _pf_toestand():
+    leases = [('192.168.10.21', '00:15:5d:0a:01:21', 'SRV-DC01', True), ('192.168.10.22', '00:15:5d:0a:01:22', 'SRV-APP01', True),
+              ('192.168.10.23', '00:15:5d:0a:01:23', 'SRV-SQL01', True), ('192.168.10.150', '3c:ec:ef:11:22:33', 'idrac-host01', True),
+              ('192.168.10.151', '3c:ec:ef:11:22:34', 'idrac-host02', False), ('192.168.20.101', 'b8:27:eb:44:55:66', 'nas-backup', True),
+              ('192.168.10.160', '00:50:56:aa:bb:cc', 'vcenter', True)]
+    return {
+        'dhcp': [{'id': 'lan', 'enable': True, 'range_from': '192.168.10.100', 'range_to': '192.168.10.199', 'dnsserver': ['192.168.10.21'], 'domain': 'klant.local',
+                  'staticmap': [{'id': 0, 'mac': '00:15:5d:0a:01:21', 'ipaddr': '192.168.10.21', 'hostname': 'SRV-DC01', 'descr': 'Domeincontroller'},
+                                {'id': 1, 'mac': '00:15:5d:0a:01:22', 'ipaddr': '192.168.10.22', 'hostname': 'SRV-APP01', 'descr': ''}]},
+                 {'id': 'opt1', 'enable': True, 'range_from': '192.168.20.100', 'range_to': '192.168.20.150', 'dnsserver': [], 'staticmap': []}],
+        'leases': [{'ip': ip, 'mac': mac, 'hostname': h, 'if': 'opt1' if ip.startswith('192.168.20') else 'lan', 'starts': '2026/12/09 07:12:00', 'ends': '2026/12/09 09:12:00',
+                    'online_status': 'active/online' if on else 'idle/offline', 'active_status': 'active'} for ip, mac, h, on in leases],
+        'rules': [{'id': i, 'interface': [ifc], 'type': t, 'protocol': p, 'source': s, 'destination': d, 'destination_port': port, 'descr': ds, 'disabled': dis}
+                  for i, (ifc, t, p, s, d, port, ds, dis) in enumerate([
+                      ('wan', 'pass', 'tcp', 'any', 'wanip', '443', 'RDP Gateway (HTTPS)', False), ('wan', 'pass', 'udp', 'any', 'wanip', '1194', 'OpenVPN', False),
+                      ('wan', 'pass', 'tcp', 'Justdata_kantoor', 'wanip', '8443', 'Beheer alleen vanaf Justdata', False),
+                      ('lan', 'pass', 'any', 'lan', 'any', None, 'Standaard LAN naar alles', False), ('opt1', 'block', 'any', 'opt1', 'lan', None, 'Back-up-VLAN niet naar LAN', False),
+                      ('opt1', 'pass', 'tcp', 'opt1', 'any', '443', 'Back-up naar cloud', False), ('lan', 'pass', 'tcp', 'lan', 'any', '25', 'Oude SMTP-relay (tijdelijk)', True)])],
+        'nat': [{'id': 0, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wanip', 'destination_port': '443', 'target': '192.168.10.22', 'local_port': '443', 'descr': 'RDP Gateway', 'disabled': False},
+                {'id': 1, 'interface': 'wan', 'protocol': 'tcp', 'source': 'any', 'destination': 'wanip', 'destination_port': '3389', 'target': '192.168.10.22', 'local_port': '3389', 'descr': 'RDP direct (oud)', 'disabled': True}],
+        'users': [{'id': 0, 'name': 'admin', 'descr': 'System Administrator', 'scope': 'system', 'disabled': False, 'priv': ['page-all']},
+                  {'id': 1, 'name': 'vpn.beheer', 'descr': 'OpenVPN Justdata', 'scope': 'user', 'disabled': False, 'cert': ['c1']},
+                  {'id': 2, 'name': 'vpn.leverancier', 'descr': 'OpenVPN leverancier ERP', 'scope': 'user', 'disabled': True, 'cert': ['c2']},
+                  {'id': 3, 'name': 'j.jansen', 'descr': 'Thuiswerker', 'scope': 'user', 'disabled': False, 'cert': ['c3']}],
+        'services': [{'id': i, 'name': n, 'description': d, 'status': st} for i, (n, d, st) in enumerate([
+            ('unbound', 'DNS Resolver', True), ('dhcpd', 'DHCP Service', True), ('openvpn', 'OpenVPN server: Thuiswerken', True), ('ntpd', 'NTP clock sync', True), ('syslogd', 'System Logger', True)])],
+    }
+
+
+_PF_T: dict = {}
+_PF_CAKEY = _pf_rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _pf_cert(cn, dagen_geleden, dagen_geldig, ca=False):
+    naam = _pf_x509.Name([_pf_x509.NameAttribute(_pf_x509.NameOID.COMMON_NAME, cn)])
+    uitgever = _pf_x509.Name([_pf_x509.NameAttribute(_pf_x509.NameOID.COMMON_NAME, 'Klant-OpenVPN-CA')])
+    k = _PF_CAKEY if ca else _pf_rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    begin = _pf_dt.datetime.now(_pf_dt.timezone.utc) - _pf_dt.timedelta(days=dagen_geleden)
+    c = (_pf_x509.CertificateBuilder().subject_name(naam).issuer_name(uitgever).public_key(k.public_key()).serial_number(_pf_x509.random_serial_number())
+         .not_valid_before(begin).not_valid_after(begin + _pf_dt.timedelta(days=dagen_geldig)).sign(_PF_CAKEY, _pf_h.SHA256()))
+    pem = c.public_bytes(_pf_ser.Encoding.PEM)
+    prv = k.private_bytes(_pf_ser.Encoding.PEM, _pf_ser.PrivateFormat.PKCS8, _pf_ser.NoEncryption())
+    return base64.b64encode(pem).decode(), base64.b64encode(prv).decode()
+
+
+def _pf_certs_start():
+    ca_crt, ca_prv = _pf_cert('Klant-OpenVPN-CA', 2000, 3650, ca=True)
+    certs = []
+    for i, (cn, oud, geldig) in enumerate([('fw-klant-server', 800, 3650), ('vpn.beheer', 380, 365), ('vpn.leverancier', 700, 3650), ('j.jansen', 360, 375)]):
+        crt, prv = _pf_cert(cn, oud, geldig)
+        certs.append({'id': i, 'refid': f'c{i}', 'descr': cn, 'caref': 'ca1', 'type': 'server' if i == 0 else 'user', 'crt': crt, 'prv': prv})
+    return [{'id': 0, 'refid': 'ca1', 'descr': 'Klant-OpenVPN-CA', 'crt': ca_crt, 'prv': ca_prv}], certs
+
+
+def _pf_verwerk(fid, r):
+    if fid not in _PF_T:
+        _PF_T[fid] = _pf_toestand()
+        _PF_T[fid]['cas'], _PF_T[fid]['certs'] = _pf_certs_start()
+    t = _PF_T[fid]
+    m, p, b = r['m'], r['p'], r.get('b') or {}
+    ok = lambda d: {'s': 200, 'b': json.dumps({'code': 200, 'status': 'ok', 'data': d}), 'e': ''}  # noqa: E731
+    if m == 'GET':
+        if p.endswith('/status/system'):
+            return ok({'cpu_usage': 6.2, 'mem_usage': 34, 'disk_usage': 12, 'uptime': '41 Days 03 Hours 12 Minutes', 'platform': 'pfSense', 'cpu_model': 'Intel Atom C3558', 'cpu_count': 4, 'temp_c': 48})
+        if p.endswith('/system/version'):
+            return ok({'version': '2.7.2-RELEASE', 'base': '2.7.2', 'patch': '0'})
+        if p.endswith('/status/interfaces'):
+            return ok([{'name': 'wan', 'descr': 'WAN', 'hwif': 'igb0', 'status': 'up', 'ipaddr': '203.0.113.20', 'subnet': 29, 'gateway': '203.0.113.17', 'macaddr': '00:08:a2:01:02:03', 'media': '1000baseT <full-duplex>', 'inerrs': 0, 'outerrs': 0},
+                       {'name': 'lan', 'descr': 'LAN servers', 'hwif': 'igb1', 'status': 'up', 'ipaddr': '192.168.10.1', 'subnet': 24, 'macaddr': '00:08:a2:01:02:04', 'media': '1000baseT <full-duplex>'},
+                       {'name': 'opt1', 'descr': 'BACKUP', 'hwif': 'igb1.20', 'status': 'up', 'ipaddr': '192.168.20.1', 'subnet': 24, 'vlan_tag': 20},
+                       {'name': 'opt2', 'descr': 'IDRAC', 'hwif': 'igb1.30', 'status': 'down', 'ipaddr': '192.168.30.1', 'subnet': 24, 'vlan_tag': 30}])
+        if p.endswith('/api/v2/interfaces'):
+            return ok([{'id': 'wan', 'if': 'igb0', 'descr': 'WAN', 'enable': True, 'typev4': 'static'}, {'id': 'lan', 'if': 'igb1', 'descr': 'LAN servers', 'enable': True, 'typev4': 'static'}])
+        if p.endswith('/status/gateways'):
+            return ok([{'name': 'WAN_GW', 'srcip': '203.0.113.20', 'monitorip': '1.1.1.1', 'delay': '4.1ms', 'loss': '0.0%', 'status': 'online'},
+                       {'name': 'WAN2_4G', 'srcip': '10.64.1.2', 'monitorip': '8.8.8.8', 'delay': '0ms', 'loss': '100.0%', 'status': 'down', 'substatus': 'highloss'}])
+        if p.endswith('/interface/vlans'):
+            return ok([{'if': 'igb1', 'tag': 20, 'vlanif': 'igb1.20', 'descr': 'Back-up'}, {'if': 'igb1', 'tag': 30, 'vlanif': 'igb1.30', 'descr': 'iDRAC / beheer'}])
+        if p.endswith('/dhcp_server/leases'):
+            return ok(t['leases'])
+        if p.endswith('/services/dhcp_servers'):
+            return ok(t['dhcp'])
+        if p.endswith('/firewall/rules'):
+            return ok(t['rules'])
+        if p.endswith('/nat/port_forwards'):
+            return ok(t['nat'])
+        if p.endswith('/firewall/aliases'):
+            return ok([{'name': 'Justdata_kantoor', 'type': 'host', 'address': ['198.51.100.10', '198.51.100.11'], 'descr': 'Kantoor Justdata'}])
+        if p.endswith('/status/openvpn/servers'):
+            return ok([{'name': 'Thuiswerken', 'port': '1194', 'mode': 'server_user', 'conns': [{'common_name': 'vpn.beheer'}]}])
+        if p.endswith('/status/ipsec/sas'):
+            return ok([{'con_id': 'Kantoor-Datacenter', 'remote_host': '198.51.100.50', 'state': 'ESTABLISHED', 'child_sas': [{}, {}]}])
+        if p.endswith('/users'):
+            return ok(t['users'])
+        if p.endswith('/system/certificates'):
+            return ok(t['certs'])
+        if p.endswith('/system/certificate_authorities'):
+            return ok(t['cas'])
+        if p.endswith('/vpn/openvpn/servers'):
+            return ok([{'vpnid': 1, 'description': 'Thuiswerken', 'mode': 'server_tls_user', 'protocol': 'UDP4', 'local_port': '1194', 'interface': 'wan', 'caref': 'ca1',
+                        'certref': 'c0', 'dev_mode': 'tun', 'tls_type': 'crypt', 'digest': 'SHA256', 'data_ciphers': ['AES-256-GCM', 'AES-128-GCM'],
+                        'tls': base64.b64encode(b'-----BEGIN OpenVPN Static key V1-----\n' + b'0123456789abcdef' * 16 + b'\n-----END OpenVPN Static key V1-----').decode()}])
+        if p.endswith('/status/services'):
+            return ok(t['services'])
+        return {'s': 404, 'b': json.dumps({'code': 404, 'message': 'Endpoint not found'}), 'e': ''}
+    if p.endswith('/system/certificate/generate'):
+        crt, prv = _pf_cert(b['dn_commonname'], 0, int(b.get('lifetime') or 3650))
+        nr = len(t['certs'])
+        t['certs'].append({'id': nr, 'refid': f'n{nr}', 'descr': b['descr'], 'caref': b['caref'], 'type': 'user', 'crt': crt, 'prv': prv})
+        return ok({'refid': f'n{nr}', 'descr': b['descr']})
+    if p.endswith('/system/certificate/renew'):
+        return {'s': 404, 'b': json.dumps({'code': 404, 'message': 'Endpoint not found'}), 'e': ''}   # oudere REST API: app maakt dan een nieuw certificaat
+    if p.startswith('/api/v2/services/dhcp_server/static_mapping'):
+        if m == 'POST':
+            d = next(x for x in t['dhcp'] if x['id'] == b['parent_id'])
+            d['staticmap'].append({'id': len(d['staticmap']), 'mac': b['mac'], 'ipaddr': b['ipaddr'], 'hostname': b.get('hostname'), 'descr': b.get('descr')})
+            return ok(b)
+        q = dict(x.split('=') for x in p.split('?', 1)[1].split('&'))
+        d = next(x for x in t['dhcp'] if x['id'] == q['parent_id'])
+        d['staticmap'] = [x for x in d['staticmap'] if str(x['id']) != q['id']]
+        return ok({})
+    lijst = {'/api/v2/firewall/rule': 'rules', '/api/v2/firewall/nat/port_forward': 'nat', '/api/v2/user': 'users'}.get(p)
+    if lijst and m == 'PATCH':
+        x = next(x for x in t[lijst] if x['id'] == b['id'])
+        x.update({k: v for k, v in b.items() if k not in ('id', 'password')})
+        return ok(x)
+    if p.startswith('/api/v2/firewall/nat/port_forward?id=') and m == 'DELETE':
+        i = int(p.split('=')[1])
+        t['nat'] = [x for x in t['nat'] if x['id'] != i]
+        for n, x in enumerate(t['nat']):
+            x['id'] = n
+        return ok({})
+    if lijst in ('nat', 'rules') and m == 'POST':
+        t[lijst].append({**b, 'id': len(t[lijst])})
+        return ok({'id': len(t[lijst]) - 1})
+    if lijst == 'users' and m == 'POST':
+        t['users'].append({'id': len(t['users']), 'name': b['name'], 'descr': b.get('descr'), 'scope': 'user', 'disabled': False, 'cert': b.get('cert') or []})
+        return ok({})
+    if p.endswith('/diagnostics/command_prompt'):
+        return ok({'output': '<?xml version="1.0"?>\n<pfsense>\n  <version>23.9</version>\n  <system><hostname>fw-klant</hostname></system>\n</pfsense>\n'})
+    if p.endswith('/apply') or p.endswith('/status/service') or p.endswith('/diagnostics/reboot'):
+        return ok({})
+    return {'s': 404, 'b': '{}', 'e': ''}
+
+
+def _pf_uitvoer(fw, v):
+    from cryptography.hazmat.primitives.asymmetric import padding as _pad
+    time.sleep(1.5)   # een Datto-job duurt in het echt 30-90 s
+    if v['Actie'] == 'init':
+        pub = _HPF._pub_van(_PF_SRV)
+        return f"JDPF-PUB:{pub['n']}|{pub['e']}|{fw.get('deviceName') or 'SRV'}"
+    d = [base64.b64decode(x) for x in v['Verzoek'].split('|')]
+    sl = _PF_SRV.decrypt(d[0], _pad.OAEP(mgf=_pad.MGF1(_HPF.hashes.SHA1()), algorithm=_HPF.hashes.SHA1(), label=None))
+    dec = _HPF.Cipher(_HPF.algorithms.AES(sl[:32]), _HPF.modes.CBC(d[1])).decryptor()
+    u = _HPF.sympad.PKCS7(128).unpadder()
+    verzoek = json.loads(u.update(dec.update(d[2]) + dec.finalize()) + u.finalize())
+    if verzoek['nr'] in _PF_GEBRUIKT:
+        return 'FOUT: dit verzoek is al uitgevoerd.'
+    _PF_GEBRUIKT.add(verzoek['nr'])
+    vorig, uitk = {}, []
+    import re as _re
+
+    def vul(x):
+        t = json.dumps(x)
+
+        def rep(m):
+            o = vorig.get(int(m.group(1)))
+            for n in m.group(2).split('.'):
+                o = (o or {}).get(n) if isinstance(o, dict) else None
+            return json.dumps(o)
+        return json.loads(_re.sub(r'"@@(\d+):([A-Za-z0-9_.]+)@@"', rep, t))
+    for i, r in enumerate(verzoek['reqs']):
+        if r.get('als') is not None and not (vorig.get(int(r['als'])) or {}).get('code', 999) < 300:
+            uitk.append({'s': 0, 'b': '', 'e': 'overgeslagen'})
+            continue
+        x = _pf_verwerk(fw['id'], vul(r))
+        try:
+            vorig[i] = json.loads(x['b'])
+        except ValueError:
+            pass
+        uitk.append(x)
+    res = {'ok': True, 'server': fw.get('deviceName'), 'pin': 'AB12CD34EF56', 'err': '', 'results': uitk}
+    # versleutelen voor de app: zelfde opbouw als het script (gzip + envelop)
+    import gzip as _gz
+    return 'JDPF-RES:\n' + _HPF._envelop(verzoek['pub'], _gz.compress(json.dumps(res).encode())) + '\nJDPF-END'
+
+
+_HPF.UITVOER = _pf_uitvoer
+_HPF.component = lambda vers=False: 'comp-pf'
+_RAW['pfsense'] = json.dumps({'firewalls': [
+    {'id': 'pf1', 'companyId': 104, 'companyName': 'Advocatenkantoor De Wit', 'name': 'pfSense serverruimte', 'address': '192.168.10.1', 'port': 8443, 'scheme': 'https',
+     'deviceUid': 'd-4', 'deviceName': 'DEWIT-SRV01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF56'},
+    {'id': 'pf2', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'pfSense hosting', 'address': '10.10.0.1', 'port': 443, 'scheme': 'https',
+     'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'state': 'sleutel', 'pub': _HPF._pub_van(_PF_SRV)}]})

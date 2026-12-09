@@ -527,9 +527,11 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
         doms = los('domeinen', lambda: _domeinen(c, bed, o['name']), [])
         configs = los('IT Glue-configuraties', lambda: _org_gegevens(o['id']).get('configurations') or [], [])
         unifi = voor_documentatie(c, bed['id'] if bed else None, o['name'])
-        if not devs and not doms and not configs and not unifi:
+        from .h_pfsense import voor_documentatie as pf_doc
+        pfs = pf_doc(bed['id'] if bed else None, o['name'])
+        if not devs and not doms and not configs and not unifi and not pfs:
             raise ApiFout('Geen netwerkgegevens (geen UniFi, Datto-apparaten, domeinen of configuraties).')
-        return DH.netwerk(o['name'], devs, los('DNS', lambda: _dns_info(doms), []), configs, unifi)
+        return DH.netwerk(o['name'], devs, los('DNS', lambda: _dns_info(doms), []), configs, unifi, pfs)
     if soort == 'toegang':
         try:
             f = _m365_vast(c, bed['id'] if bed else None, o['name'])

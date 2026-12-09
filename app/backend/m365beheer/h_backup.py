@@ -1196,6 +1196,8 @@ def vergeet_koppelingen() -> None:
         from . import h_edr, h_unifi
         h_edr.vergeet()
         h_unifi.vergeet()
+        from . import h_pfsense
+        h_pfsense.vergeet()
     except Exception:  # noqa: BLE001
         pass
     try:

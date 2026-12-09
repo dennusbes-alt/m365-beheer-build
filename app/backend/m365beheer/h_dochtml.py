@@ -393,8 +393,9 @@ def contacten(lijst: list[dict], klant: str, bedrijf: dict | None = None) -> str
 
 
 # ---------------------------------------------------------------- Netwerk
-def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict], unifi: list[dict] | None = None) -> str:
+def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict], unifi: list[dict] | None = None, pfsense: list[dict] | None = None) -> str:
     unifi = unifi or []
+    pfsense = pfsense or []
     extern: dict = {}
     intern: dict = {}
     for d in devs:
@@ -406,16 +407,18 @@ def netwerk(klant: str, devs: list[dict], dns: list[dict], configs: list[dict], 
             if m and not ip.startswith(('169.254', '127.')):
                 intern.setdefault(m.group(1) + '.0/24', []).append(d['name'])
     net_cfg = [x for x in configs if re.search(r'firewall|router|switch|access ?point|wifi|wlan|modem|nas\b|printer|ups\b', f"{x.get('type')} {x.get('name')}", re.I)]
-    h = kopblok(f'Netwerk - {klant}', ('UniFi, ' if unifi else '') + 'Datto RMM, DNS (live opgevraagd) en IT Glue',
+    h = kopblok(f'Netwerk - {klant}', ('UniFi, ' if unifi else '') + ('pfSense, ' if pfsense else '') + 'Datto RMM, DNS (live opgevraagd) en IT Glue',
                 'Internetverbindingen (openbare IP-adressen), interne netwerken, domeinen en DNS (mail), en netwerkapparatuur.'
                 + (' Netwerkapparatuur, VLAN\'s, DHCP en wifi komen rechtstreeks uit UniFi.' if unifi else ''))
-    h += inhoud(['Samenvatting'] + (['UniFi-netwerk per locatie'] if unifi else []) + ['Internet en openbare IP-adressen', 'Interne netwerken', 'Domeinen en DNS', 'Netwerkapparatuur', 'Nog vast te leggen'])
+    h += inhoud(['Samenvatting'] + (['UniFi-netwerk per locatie'] if unifi else []) + (['Servernetwerk (pfSense)'] if pfsense else []) + ['Internet en openbare IP-adressen', 'Interne netwerken', 'Domeinen en DNS', 'Netwerkapparatuur', 'Nog vast te leggen'])
     zwak = sum(1 for d in dns if not d.get('spf') or not d.get('dmarc'))
     h += tegels([('openbare IP-adressen', len(extern), ''), ('interne netwerken', len(intern), ''), ('domeinen', len(dns), ''),
                  ('domeinen zonder SPF of DMARC', zwak, _ROOD if zwak else _GROEN), ('netwerkapparaten in IT Glue', len(net_cfg), '')]
                 + ([('UniFi-locaties', len(unifi), ''), ('UniFi-apparaten', sum(len(u.get('devices') or []) for u in unifi), '')] if unifi else []))
     if unifi:
         h += _unifi(unifi)
+    if pfsense:
+        h += _pfsense(pfsense)
     h += kop('Internet en openbare IP-adressen')
     h += tabel(['Openbaar IP-adres', 'Apparaten erachter', 'Voorbeelden'],
                [[ip, len(n), ', '.join(sorted(n)[:6]) + (' ...' if len(n) > 6 else '')] for ip, n in sorted(extern.items(), key=lambda x: -len(x[1]))],
@@ -504,6 +507,48 @@ def _unifi(unifi: list[dict]) -> str:
         if vpn:
             h += gegevens([('VPN', ', '.join(vpn))])
     h += noot('Bijgewerkt uit UniFi bij elke automatische update van de documentatie. Wifi-wachtwoorden staan niet in dit document.')
+    return h
+
+
+def _pfsense(lijst: list[dict]) -> str:
+    """Hoofdstuk pfSense (v2.128.0): laatste stand per firewall, zonder wachtwoorden of sleutels."""
+    h = kop('Servernetwerk (pfSense)')
+    for x in lijst:
+        fw, st = x.get('firewall') or {}, x.get('stand') or {}
+        ifn = {i.get('id'): i.get('name') for i in st.get('interfaces') or []}
+        h += f"<h3>{e(fw.get('name') or 'pfSense')}</h3>"
+        h += gegevens([('Beheeradres (LAN)', f"{fw.get('scheme') or 'https'}://{fw.get('address')}:{fw.get('port')}"), ('Versie', st.get('version') or ''),
+                       ('Platform', st.get('platform') or ''), ('Beheer via', f"Datto RMM op {fw.get('deviceName') or ''} (REST API)"),
+                       ('Laatste configuratieback-up', fw.get('lastBackup') or 'nog geen'), ('Stand van', st.get('at') or '')])
+        h += tabel(['Interface', 'Poort', 'Adres', 'VLAN', 'Status'],
+                   [[f"{i.get('name')} ({i.get('id')})", i.get('if') or '', f"{i['ip']}/{i.get('subnet')}" if i.get('ip') else (i.get('type') or ''), i.get('vlan') or '', i.get('status') or '']
+                    for i in st.get('interfaces') or []], 'Geen interfaces gelezen.')
+        if st.get('gateways'):
+            h += tabel(['Gateway', 'Adres', 'Controle-IP', 'Status'], [[g.get('name') or '', g.get('ip') or '', g.get('monitor') or '', g.get('status') or ''] for g in st['gateways']])
+        dh = [d for d in st.get('dhcp') or [] if d.get('enable')]
+        if dh:
+            h += tabel(['DHCP op', 'Reeks', 'Vaste adressen'], [[ifn.get(d.get('iface'), d.get('iface')), f"{d.get('from')} - {d.get('to')}", len(d.get('static') or [])] for d in dh])
+            vast = [(ifn.get(d.get('iface'), d.get('iface')), m) for d in dh for m in d.get('static') or []]
+            if vast:
+                h += tabel(['Naam', 'IP-adres', 'MAC-adres', 'Netwerk', 'Omschrijving'], [[m.get('hostname') or '', m.get('ip') or '', m.get('mac') or '', n, m.get('descr') or ''] for n, m in vast])
+        if st.get('nat'):
+            h += tabel(['Port forward', 'Interface', 'Extern', 'Naar', 'Bron', 'Status'],
+                       [[r.get('descr') or '', ifn.get(r.get('iface'), r.get('iface')), f"{r.get('proto')} {r.get('port')}", f"{r.get('target')}:{r.get('localPort')}", r.get('src') or '',
+                         'uit' if r.get('disabled') else 'aan'] for r in st['nat']])
+        ovpn = st.get('ovpnServers') or []
+        if ovpn:
+            h += tabel(['OpenVPN-server', 'Protocol en poort', 'Modus', 'Status'],
+                       [[v.get('name') or '', f"{str(v.get('proto') or '').upper()} {v.get('port') or ''}", v.get('mode') or '', 'uit' if v.get('disabled') else 'aan'] for v in ovpn])
+        us = [u for u in st.get('users') or [] if u.get('name') != 'admin']
+        if us:
+            def cert(u):
+                c = sorted(u.get('certs') or [], key=lambda c: -(c.get('days') if c.get('days') is not None else -99999))
+                return (status(f"verlopen {c[0]['notAfter']}", 'r') if (c[0].get('days') or 0) < 0 else f"geldig tot {c[0].get('notAfter')}") if c and c[0].get('notAfter') else ''
+            h += tabel(['VPN-gebruiker', 'Omschrijving', 'Certificaat', 'Status'], [[u.get('name') or '', u.get('descr') or '', cert(u), 'uit' if u.get('disabled') else 'aan'] for u in us])
+        tun = [f"IPsec {t.get('name')} ({t.get('remote')})" for t in (st.get('vpn') or {}).get('ipsec') or []] + [f"WireGuard {t.get('name')}" for t in (st.get('vpn') or {}).get('wireguard') or []]
+        if tun:
+            h += gegevens([('Site-to-site VPN', ', '.join(tun))])
+        h += noot(f"{len(st.get('rules') or [])} firewallregels. Wachtwoorden, VPN-sleutels en de API-sleutel staan niet in dit document.")
     return h
 
 

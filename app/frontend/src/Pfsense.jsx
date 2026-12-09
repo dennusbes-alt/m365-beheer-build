@@ -1,0 +1,625 @@
+// Bewaking > Netwerk > Servernetwerken (pfSense), los van de klantnetwerken van UniFi. Alles loopt via een Datto-job op een server van de
+// klant (component 'Justdata pfSense'), versleuteld; de beheerkant van de pfSense hoeft niet open op internet. Een opdracht duurt daardoor
+// 30-90 seconden: het scherm toont direct de laatste stand en volgt lopende opdrachten in een balk bovenaan.
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Ban, CheckCircle2, Download, FileText, Key, KeyRound, Lock, Network, Plus, Power, RefreshCw, RotateCcw, Server, Shield,
+  ShieldCheck, Trash2, Unlock, UserPlus, Users } from 'lucide-react';
+import { act, api } from './api.js';
+import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
+import { AllesVink, Btn, Card, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { Hero, Kpi } from './Rijk.jsx';
+
+const pct = (v) => (v == null || v === '' ? '-' : `${String(Math.round(+v * 10) / 10).replace('.', ',')}%`);
+const KLEUR = (v) => (v == null ? '' : v > 85 ? 'r' : v > 65 ? 'o' : 'g');
+const certChip = (c) => (!c ? <Chip k="mu">geen certificaat</Chip> : c.days < 0 ? <Chip k="r">verlopen {c.notAfter}</Chip> : c.days <= 30 ? <Chip k="o">verloopt {c.notAfter}</Chip> : <Chip k="g">geldig tot {c.notAfter}</Chip>);
+const besteCert = (u) => [...(u.certs || [])].sort((a, b) => (b.days ?? -1e9) - (a.days ?? -1e9))[0];
+const nieuwWw = () => { const t = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; const a = new Uint32Array(14); crypto.getRandomValues(a); const w = [...a].map((x) => t[x % t.length]).join(''); return /[A-Z]/.test(w) && /[a-z]/.test(w) && /\d/.test(w) ? w : nieuwWw(); };
+
+// ---------------------------------------------------------------- lopende Datto-opdrachten volgen
+function useOpdrachten(naKlaar) {
+  const [lijst, setLijst] = useState([]);
+  const ref = useRef(lijst);
+  ref.current = lijst;
+  useEffect(() => {
+    if (!lijst.some((x) => x.state === 'wacht')) return undefined;
+    const t = setInterval(async () => {
+      const nieuw = await Promise.all(ref.current.map(async (x) => {
+        if (x.state !== 'wacht') return x;
+        try {
+          const r = await api('pf.job', { job: x.job }, { quiet: true });
+          if (r.state === 'klaar' && r.result?.next) return { ...x, job: r.result.next, seconds: r.seconds };
+          if (r.state === 'klaar') { toast(`${x.label}: klaar.${r.result?.failed?.length ? ` Niet gelukt: ${r.result.failed.join('; ')}` : ''}`, r.result?.failed?.length ? 'o' : 'g'); x.klaar?.(r.result); naKlaar?.(x); }
+          if (r.state === 'fout') toast(`${x.label}: ${r.error}`, 'r');
+          return { ...x, state: r.state === 'onbekend' ? 'fout' : r.state, error: r.error, seconds: r.seconds };
+        } catch { return x; }
+      }));
+      setLijst(nieuw.filter((x) => x.state === 'wacht' || Date.now() - x.t < 20000));
+    }, 3000);
+    return () => clearInterval(t);
+  }, [lijst]);
+  const volg = (job, label, klaar) => job && setLijst((l) => [...l, { job, label, klaar, state: 'wacht', t: Date.now() }]);
+  return [lijst, volg];
+}
+
+function OpdrachtBalk({ lijst }) {
+  if (!lijst.length) return null;
+  return (
+    <div className="pf-opdrachten">{lijst.map((x) => (
+      <div key={x.job} className={`pf-opdracht ${x.state}`}>
+        {x.state === 'wacht' ? <RefreshCw size={13} className="spin-ic" /> : x.state === 'klaar' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+        <b>{x.label}</b>
+        <span>{x.state === 'wacht' ? `via Datto op de server van de klant${x.seconds ? ` · ${x.seconds} s` : ''} (meestal 30-90 s)` : x.state === 'klaar' ? 'klaar' : x.error}</span>
+      </div>))}
+    </div>);
+}
+
+// ---------------------------------------------------------------- hoofdscherm
+export default function Pfsense({ wissel }) {
+  const [d, setD] = useState(null);
+  const [q, setQ] = useState('');
+  const [kies, setKies] = useState('');
+  const laad = (fresh) => api('pf.lijst', { fresh }, { quiet: !!d }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(false); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
+  if (!d) return <div className="klanten breed"><Loading text="Servernetwerken ophalen..." /></div>;
+  if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
+  const fws = d.firewalls.filter((f) => !q || `${f.companyName} ${f.name} ${f.address} ${f.deviceName}`.toLowerCase().includes(q.toLowerCase()));
+  const gek = d.firewalls.find((f) => f.id === kies);
+  const aandacht = d.firewalls.filter((f) => f.summary?.gwDown || f.summary?.servicesDown || f.summary?.certsSoon || f.state !== 'gekoppeld');
+  const toevoegen = () => openModal((close) => <Toevoegen close={close} component={d.component} />, { wide: true }).then((r) => { if (r) { laad(true); setKies(r.id); } });
+  return (
+    <div className="klanten breed">
+      <Hero icon={Server} titel="Servernetwerken (pfSense)" sub="Firewalls van serveromgevingen, veilig via Datto op een server van de klant. Los van de klantnetwerken in UniFi."
+        acties={<>{wissel}{d.directie && <Btn icon={Plus} onClick={toevoegen}>pfSense toevoegen</Btn>}<Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></>}>
+        <Kpi icon={Server} n={d.firewalls.length} l="firewalls" s={`${d.firewalls.filter((f) => f.state === 'gekoppeld').length} gekoppeld`} k="b" />
+        <Kpi icon={AlertTriangle} n={aandacht.length} l="vragen aandacht" s="gateway, dienst, certificaat of koppeling" k={aandacht.length ? 'o' : 'g'} />
+        <Kpi icon={KeyRound} n={d.firewalls.reduce((n, f) => n + (f.summary?.certsSoon || 0), 0)} l="VPN-certificaten" s="verlopen of binnen 30 dagen" k={d.firewalls.some((f) => f.summary?.certsSoon) ? 'o' : 'g'} />
+        <Kpi icon={Users} n={d.firewalls.reduce((n, f) => n + (f.summary?.vpn || 0), 0)} l="VPN-verbindingen" s="nu verbonden (OpenVPN)" k="c" />
+      </Hero>
+      {!d.component && <Msg kind="info">Het Datto-component <b>Justdata pfSense</b> staat nog niet in de Datto ComStore. Zonder dat component kan de app geen pfSense bereiken. {d.directie ? 'Kies pfSense toevoegen voor de uitleg.' : 'Vraag de directie om het aan te maken.'}</Msg>}
+      <div className="dc-raster">
+        <div className="card dc-klanten">
+          <SearchBox value={q} onChange={setQ} placeholder="Zoek klant, firewall of adres..." />
+          <div className="list dc-klantlijst" style={{ marginTop: 8 }}>
+            {fws.map((f) => (
+              <div key={f.id} className={`li dc-org${kies === f.id ? ' on' : ''}`} onClick={() => setKies(f.id)}>
+                <span className={`un-stip ${f.state !== 'gekoppeld' ? 'warn' : f.summary?.gwDown || f.summary?.servicesDown ? 'err' : f.summary?.certsSoon ? 'warn' : 'ok'}`} />
+                <span className="m"><b>{f.companyName}</b><div className="hint" style={{ margin: 0 }}>{f.name} · {f.address}{f.version ? ` · ${f.version}` : ''}</div></span>
+                {f.state !== 'gekoppeld' ? <Chip k="o">{f.state === 'sleutel' ? 'sleutel nodig' : 'voorbereiden'}</Chip> : f.summary?.gwDown ? <Chip k="r">gateway down</Chip> : f.summary?.certsSoon ? <Chip k="o">{f.summary.certsSoon} cert.</Chip> : null}
+              </div>))}
+            {!fws.length && <div className="hint">{d.firewalls.length ? 'Geen firewalls gevonden.' : 'Nog geen pfSense toegevoegd.'}</div>}
+          </div>
+        </div>
+        <div className="dc-rechts">
+          {gek ? <Firewall key={gek.id} f={gek} alle={d.firewalls} directie={d.directie} herlaad={() => laad(true)} weg={() => { setKies(''); laad(true); }} />
+            : <Card title="Servernetwerken" icon={Server}><div className="hint">Kies links een firewall. Alles wat je hier doet, gaat als versleutelde Datto-job naar een server in hetzelfde netwerk als de pfSense; die voert het uit en stuurt het antwoord versleuteld terug. Datto en internet zien geen sleutels of wachtwoorden.</div></Card>}
+        </div>
+      </div>
+    </div>);
+}
+
+// ---------------------------------------------------------------- toevoegen en koppelen (directie)
+function Toevoegen({ close, component }) {
+  const [v, setV] = useState({ companyId: null, companyName: '', name: 'pfSense', address: '', scheme: 'https', port: '' });
+  const [q, setQ] = useState('');
+  const [bedrijven, setBedrijven] = useState([]);
+  const [servers, setServers] = useState(null);
+  useEffect(() => {
+    if (v.companyId != null || q.trim().length < 2) { setBedrijven([]); return undefined; }
+    const t = setTimeout(() => api('sd.bedrijven', { q: q.trim() }, { quiet: true }).then((r) => setBedrijven(r.companies || [])).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [q, v.companyId]);
+  useEffect(() => {
+    if (v.companyId == null) return;
+    setServers(null);
+    api('rmm.siteapparaten', { companyId: v.companyId, companyName: v.companyName, servers: true }, { quiet: true }).then((r) => setServers(r.devices || [])).catch(() => setServers([]));
+  }, [v.companyId]);
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const opslaan = async () => {
+    const r = await act('pf.toevoegen', v, { msg: 'Toevoegen...' });
+    if (r) { toast('Toegevoegd. De server wordt nu voorbereid via Datto; daarna vul je de API-sleutel in.', 'g'); close(r); }
+  };
+  return (<>
+    <h3>pfSense toevoegen</h3>
+    {!component && <Msg kind="warn">Maak eerst in Datto RMM het component: Components &gt; New Component &gt; Scripts &gt; PowerShell, naam precies <b>Justdata pfSense</b>, met twee variabelen (String): <b>Actie</b> en <b>Verzoek</b>. Plak het script <code>server/datto/Justdata-pfsense.ps1</code> uit de app-map. Daarna Vernieuwen.</Msg>}
+    <div className="pf-stappen">
+      <div><b>1. Klant</b>
+        {v.companyId != null ? <div className="pf-gekozen">{v.companyName} <button type="button" className="un-link" onClick={() => setV({ ...v, companyId: null, deviceUid: '' })}>wijzigen</button></div> : (<>
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek het bedrijf in Autotask..." />
+          <div className="list" style={{ maxHeight: 180, overflow: 'auto' }}>{bedrijven.map((b) => <div key={b.id} className="li" onClick={() => setV({ ...v, companyId: b.id, companyName: b.name })}><span className="m"><b>{b.name}</b></span></div>)}</div>
+        </>)}
+      </div>
+      <div><b>2. Server van de klant (Datto)</b>
+        <div className="hint" style={{ marginTop: 0 }}>Een Windows-server in hetzelfde netwerk als de pfSense. Die voert de opdrachten uit. Staat de beheerkant van de pfSense op IP beperkt, geef dan het LAN-adres van deze server toegang.</div>
+        {v.companyId == null ? <div className="hint">Kies eerst de klant.</div> : !servers ? <Loading /> : !servers.length ? <Msg kind="warn">Geen apparaten van deze klant in Datto RMM gevonden.</Msg> : (
+          <select value={v.deviceUid || ''} onChange={(e) => { const s = servers.find((x) => x.uid === e.target.value); setV({ ...v, deviceUid: s?.uid || '', deviceName: s?.name || '' }); }}>
+            <option value="">Kies de server...</option>
+            {servers.map((s) => <option key={s.uid} value={s.uid}>{s.name}{s.online ? '' : ' (offline)'} · {s.os || s.type}{s.ip ? ` · ${s.ip}` : ''}</option>)}
+          </select>)}
+      </div>
+      <div><b>3. De pfSense</b>
+        <div className="pf-velden">
+          <span><label className="f">Naam</label><input value={v.name} onChange={z('name')} placeholder="bijv. pfSense serverruimte" /></span>
+          <span><label className="f">LAN-adres (vanaf de server)</label><input value={v.address} onChange={z('address')} placeholder="192.168.10.1" /></span>
+          <span><label className="f">Verbinding</label><select value={v.scheme} onChange={z('scheme')}><option value="https">https (ook met eigen certificaat)</option><option value="http">http</option></select></span>
+          <span><label className="f">Poort</label><input value={v.port} onChange={z('port')} placeholder={v.scheme === 'http' ? '80' : '443'} /></span>
+        </div>
+        <div className="hint">Een eigen certificaat van de pfSense (melding 'verbinding onveilig' in de browser) is prima: de app legt het bij het koppelen vast en vertrouwt daarna alleen die pfSense.</div>
+      </div>
+    </div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={v.companyId == null || !v.deviceUid || !v.address || !component} onClick={opslaan}>Toevoegen en server voorbereiden</Btn></div>
+  </>);
+}
+
+function Koppelen({ f, volg, herlaad }) {
+  const [key, setKey] = useState('');
+  const koppel = async () => {
+    const r = await act('pf.koppel', { id: f.id, apiKey: key.trim() }, { msg: 'Versleuteld versturen...' });
+    if (r) { setKey(''); volg(r.job, 'Koppelen en testen', () => herlaad()); }
+  };
+  const opnieuw = async () => { const r = await act('pf.voorbereiden', { id: f.id }, { msg: 'Voorbereiden...' }); if (r) volg(r.job, 'Server voorbereiden', () => herlaad()); };
+  return (
+    <Card title={f.state === 'gekoppeld' ? 'Opnieuw koppelen' : 'Koppelen'} icon={Key}>
+      {!f.prepared ? (<><Msg kind="info">De server {f.deviceName} wordt voorbereid (eigen sleutelpaar). Dat is een Datto-job van meestal 30-90 seconden.</Msg>
+        <Btn s icon={RefreshCw} onClick={opnieuw}>Opnieuw voorbereiden</Btn></>) : (<>
+        <ol className="pf-uitleg">
+          <li>Installeer op de pfSense het REST API-pakket (eenmalig): <i>Diagnostics &gt; Command Prompt</i>, en voer uit:<br />
+            <code>pkg-static add https://github.com/pfrest/pfSense-pkg-RESTAPI/releases/latest/download/pfSense-&lt;versie&gt;-pkg-RESTAPI.pkg</code><br />
+            met &lt;versie&gt; = jouw pfSense-versie (bijv. 2.7.2 of 24.11; staat op het dashboard). Na een pfSense-update het pakket opnieuw installeren.</li>
+          <li><i>System &gt; REST API &gt; Settings</i>: aan, authenticatie <b>API Key</b>, toegestane interfaces alleen LAN.</li>
+          <li><i>System &gt; REST API &gt; Keys</i>: nieuwe sleutel (bijv. voor admin), kopieer de sleutel en plak hem hieronder.</li>
+          <li>Staat de beheerkant op IP beperkt: het LAN-adres van {f.deviceName} moet erbij.</li>
+        </ol>
+        <label className="f">API-sleutel</label>
+        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="plak de sleutel" autoComplete="off" />
+        <div className="hint">De sleutel gaat versleuteld voor {f.deviceName} via Datto en wordt alleen daar bewaard (Windows-beveiliging van de server). Niet in Datto, niet in de app.</div>
+        <div className="un-app-acties"><Btn v="p" icon={Lock} disabled={key.trim().length < 16} onClick={koppel}>Koppelen en testen</Btn><Btn s icon={RefreshCw} onClick={opnieuw}>Server opnieuw voorbereiden</Btn></div>
+      </>)}
+    </Card>);
+}
+
+// ---------------------------------------------------------------- een firewall
+function Firewall({ f, alle, directie, herlaad, weg }) {
+  const [d, setD] = useState(null);
+  const [tab, setTab] = useState('overzicht');
+  const laad = (vers) => api('pf.status', { id: f.id, vers }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  const [opdrachten, volg] = useOpdrachten(() => { laad(false); herlaad(); });
+  const wasBezig = useRef(false);
+  useEffect(() => { if (wasBezig.current && d && !d.busy) herlaad(); wasBezig.current = !!d?.busy; }, [d]);
+  useEffect(() => { laad(false); }, [f.id]);
+  useEffect(() => { if (!d?.busy) return undefined; const t = setTimeout(() => laad(false), 4000); return () => clearTimeout(t); }, [d]);
+  if (!d) return <Loading />;
+  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  const fw = d.firewall;
+  const st = d.stand;
+  const doe = async (body, label, opts = {}) => {
+    const r = await act('pf.actie', { id: f.id, ...body }, { msg: 'Versturen naar de server...' });
+    if (r) volg(r.job, label, opts.klaar);
+    return r;
+  };
+  const props = { f: fw, st, doe, volg, directie, laad, alle: (alle || []).filter((x) => x.state === 'gekoppeld') };
+  return (<>
+    <div className="card pf-kop">
+      <div className="pf-kop-t">
+        <h3><Shield size={18} /> {fw.name} <span className="hint" style={{ fontWeight: 400 }}>{fw.companyName}</span></h3>
+        <div className="hint" style={{ margin: 0 }}>{fw.scheme || 'https'}://{fw.address}:{fw.port} · via {fw.deviceName} (Datto){fw.version ? ` · pfSense ${fw.version}` : ''}{st?.at ? ` · stand ${st.at}` : ''}{fw.lastBackup ? ` · back-up ${fw.lastBackup}` : ''}</div>
+      </div>
+      <div className="pf-kop-a">
+        {d.busy && <span className="pf-bezig"><RefreshCw size={13} className="spin-ic" /> wordt bijgewerkt via Datto...</span>}
+        {fw.state === 'gekoppeld' && <Btn s icon={RefreshCw} disabled={d.busy} onClick={() => laad(true)}>Vernieuwen</Btn>}
+      </div>
+    </div>
+    <OpdrachtBalk lijst={opdrachten} />
+    {d.job?.state === 'fout' && <Msg kind="warn">Laatste opvraging mislukt: {d.job.error}</Msg>}
+    {fw.state !== 'gekoppeld' ? (directie ? <Koppelen f={fw} volg={volg} herlaad={() => { laad(false); herlaad(); }} /> : <Msg kind="info">Deze firewall is nog niet gekoppeld. De directie maakt de koppeling af.</Msg>) : !st ? <Loading text="Eerste stand ophalen via Datto (30-90 s)..." /> : (<>
+      {Object.keys(st.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(st.errors).map(([k, v]) => `${k}: ${v}`).join(' · ')}</Msg>}
+      <SubNav value={tab} onChange={setTab} items={[['overzicht', 'Overzicht'], ['dhcp', `DHCP (${(st.leases || []).length})`], ['firewall', `Firewall (${(st.rules || []).length})`],
+        ['nat', `NAT (${(st.nat || []).length})`], ['vpn', `OpenVPN (${(st.users || []).filter((u) => u.name !== 'admin').length})`], ['diensten', 'Diensten'], ['backup', "Back-ups"],
+        directie && ['instellingen', 'Instellingen']]} />
+      {tab === 'overzicht' ? <Overzicht {...props} /> : tab === 'dhcp' ? <Dhcp {...props} /> : tab === 'firewall' ? <Regels {...props} soort="regel" lijst={st.rules || []} />
+        : tab === 'nat' ? <Nat {...props} /> : tab === 'vpn' ? <Vpn {...props} /> : tab === 'diensten' ? <Diensten {...props} />
+          : tab === 'backup' ? <Backups {...props} /> : <Instellingen {...props} herlaad={herlaad} weg={weg} />}
+    </>)}
+  </>);
+}
+
+function Overzicht({ st }) {
+  const meter = (l, v) => <div className="pf-meter"><span>{l}</span><div><i className={`k-${KLEUR(v)}`} style={{ width: `${Math.min(100, +v || 0)}%` }} /></div><b>{pct(v)}</b></div>;
+  return (<>
+    <Card title="Systeem" icon={Server}>
+      <div className="pf-twee">
+        <div>
+          <div className="un-regel"><span>Versie</span><b>{st.version || '-'}{st.patch && st.patch !== '0' ? ` p${st.patch}` : ''}</b></div>
+          <div className="un-regel"><span>Platform</span><b>{st.platform || '-'}{st.cpuModel ? ` · ${st.cpuModel}` : ''}{st.cpuCount ? ` (${st.cpuCount} kernen)` : ''}</b></div>
+          <div className="un-regel"><span>Aan sinds</span><b>{st.uptime || '-'}</b></div>
+          {st.temp != null && <div className="un-regel"><span>Temperatuur</span><b>{st.temp} °C</b></div>}
+          <div className="un-regel"><span>Uitgevoerd via</span><b>{st.server || '-'}</b></div>
+        </div>
+        <div>{meter('Processor', st.cpu)}{meter('Geheugen', st.mem)}{meter('Schijf', st.disk)}{st.swap != null && meter('Swap', st.swap)}</div>
+      </div>
+    </Card>
+    <Card title="Internet (gateways)" icon={Network}>
+      {(st.gateways || []).length ? <div className="un-tabel"><div className="un-th pf-g"><span>Gateway</span><span>Adres</span><span>Controle-IP</span><span>Vertraging</span><span>Verlies</span><span>Status</span></div>
+        {st.gateways.map((g) => <div key={g.name} className="un-tr pf-g"><span><b>{g.name}</b></span><span>{g.ip || '-'}</span><span>{g.monitor || '-'}</span><span>{g.delay || '-'}</span><span>{g.loss || '-'}</span>
+          <span>{String(g.status).toLowerCase() === 'online' ? <Chip k="g">online</Chip> : <Chip k="r">{g.status}{g.sub && g.sub !== 'none' ? ` (${g.sub})` : ''}</Chip>}</span></div>)}</div> : <div className="hint">Geen gateways gelezen.</div>}
+    </Card>
+    <Card title="Interfaces en VLAN's" icon={Network}>
+      <div className="un-tabel"><div className="un-th pf-i"><span>Interface</span><span>Poort</span><span>Adres</span><span>VLAN</span><span>Snelheid</span><span>Status</span></div>
+        {(st.interfaces || []).map((i) => <div key={i.id} className="un-tr pf-i"><span><b>{i.name}</b> <small className="hint">{i.id}</small></span><span>{i.if || '-'}</span>
+          <span>{i.ip ? `${i.ip}/${i.subnet}` : i.type || '-'}{i.gateway ? <small> gw {i.gateway}</small> : ''}</span><span>{i.vlan || (st.vlans || []).find((x) => x.if === i.if)?.tag || '-'}</span>
+          <span>{i.media || '-'}</span><span>{String(i.status).toLowerCase() === 'up' ? <Chip k="g">up</Chip> : <Chip k="mu">{i.status || '-'}</Chip>}</span></div>)}</div>
+    </Card>
+    {((st.vpn?.ipsec || []).length > 0 || (st.vpn?.wireguard || []).length > 0 || (st.vpn?.openvpnClients || []).length > 0) && (
+      <Card title="Site-to-site VPN" icon={Lock}>
+        {(st.vpn.ipsec || []).map((x) => <div key={x.name} className="un-regel"><span>IPsec {x.name} ({x.remote})</span><b>{String(x.state).toUpperCase() === 'ESTABLISHED' ? <Chip k="g">verbonden · {x.child} tunnels</Chip> : <Chip k="r">{x.state || 'niet verbonden'}</Chip>}</b></div>)}
+        {(st.vpn.openvpnClients || []).map((x) => <div key={x.name} className="un-regel"><span>OpenVPN-client {x.name}</span><b>{x.status}</b></div>)}
+        {(st.vpn.wireguard || []).map((x) => <div key={x.name} className="un-regel"><span>WireGuard {x.name}{x.descr ? ` (${x.descr})` : ''}</span><b>{x.enabled ? `aan · poort ${x.port}` : 'uit'}</b></div>)}
+      </Card>)}
+  </>);
+}
+
+// ---------------------------------------------------------------- DHCP: verbonden apparaten en vaste adressen
+function Dhcp({ st, doe }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState([]);
+  const [vsel, setVsel] = useState([]);
+  const ifn = (id) => (st.interfaces || []).find((i) => i.id === id)?.name || id;
+  const leases = (st.leases || []).filter((l) => !q || `${l.hostname} ${l.ip} ${l.mac} ${ifn(l.iface)}`.toLowerCase().includes(q.toLowerCase()));
+  const vast = (st.dhcp || []).flatMap((d) => (d.static || []).map((m) => ({ ...m, iface: d.iface, key: `${d.iface}|${m.id}` })));
+  const vastZelfde = async () => {
+    const items = leases.filter((l) => sel.includes(l.mac) && !l.static).map((l) => ({ iface: l.iface, mac: l.mac, ip: l.ip, hostname: l.hostname }));
+    if (!items.length) { toast('Deze apparaten hebben al een vast adres.', 'o'); return; }
+    const binnen = items.filter((x) => { const d = (st.dhcp || []).find((y) => y.iface === x.iface); return d && d.from && ipNr(x.ip) >= ipNr(d.from) && ipNr(x.ip) <= ipNr(d.to); });
+    if (binnen.length) { toast(`${binnen.map((x) => x.hostname || x.ip).join(', ')} zit(ten) in de DHCP-reeks; geef die een adres buiten de reeks via 'Vast adres...'.`, 'o'); return; }
+    if (await ask(`Huidig adres vastzetten voor ${items.length} apparaat/apparaten?\n\n${items.map((x) => `• ${x.hostname || x.mac}: ${x.ip}`).join('\n')}`, 'Vastzetten')) {
+      doe({ soort: 'dhcp.vast', items }, `Vast adres voor ${items.length} apparaat/apparaten`); setSel([]);
+    }
+  };
+  const vastKiezen = (l) => openModal((close) => <VastVenster l={l} st={st} close={close} />).then((x) => x && doe({ soort: 'dhcp.vast', items: [x] }, `Vast adres ${x.ip} voor ${x.hostname || x.mac}`));
+  const weg = async () => {
+    const items = vast.filter((m) => vsel.includes(m.key)).map((m) => ({ iface: m.iface, id: m.id, mac: m.mac, label: m.hostname || m.ip }));
+    if (await ask(`${items.length} vaste toewijzing(en) weghalen?\n\n${items.map((x) => `• ${x.label}`).join('\n')}\n\nDe apparaten krijgen bij de volgende verlenging een adres uit de DHCP-reeks.`, 'Weghalen', true)) {
+      doe({ soort: 'dhcp.weg', items }, `${items.length} vaste toewijzing(en) weghalen`); setVsel([]);
+    }
+  };
+  return (<>
+    <Card title="Verbonden apparaten (DHCP)" icon={Network}>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op naam, IP- of MAC-adres..." />
+      <div className="bulkbalk un-bulk">
+        <AllesVink ids={leases.map((l) => l.mac)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
+        {sel.length > 0 ? <Btn s icon={Lock} onClick={vastZelfde}>Huidig adres vastzetten</Btn> : <span className="hint" style={{ margin: 0 }}>Vink apparaten aan om hun adres in bulk vast te zetten, of kies 'Vast adres...' per apparaat.</span>}
+      </div>
+      <div className="un-tabel">
+        <div className="un-th pf-l"><span /><span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>Netwerk</span><span>Status</span><span /></div>
+        {leases.map((l) => (
+          <div key={`${l.mac}${l.ip}`} className="un-tr pf-l"><span><input type="checkbox" checked={sel.includes(l.mac)} onChange={(e) => setSel(e.target.checked ? [...sel, l.mac] : sel.filter((x) => x !== l.mac))} /></span>
+            <span><b>{l.hostname || '-'}</b>{l.static && <Chip k="b">vast</Chip>}</span><span>{l.ip}</span><span>{l.mac}</span><span>{ifn(l.iface)}</span>
+            <span>{l.online ? <Chip k="g">online</Chip> : <Chip k="mu">offline</Chip>}</span>
+            <span>{!l.static && <Btn s onClick={() => vastKiezen(l)}>Vast adres...</Btn>}</span></div>))}
+      </div>
+    </Card>
+    <Card title={`Vaste adressen (${vast.length})`} icon={Lock}>
+      {vast.length > 0 && <div className="bulkbalk un-bulk"><AllesVink ids={vast.map((m) => m.key)} value={vsel} onChange={setVsel} label={vsel.length ? `${vsel.length} gekozen` : 'Alles selecteren'} />{vsel.length > 0 && <Btn s v="d" icon={Trash2} onClick={weg}>Weghalen</Btn>}</div>}
+      <div className="un-tabel">
+        <div className="un-th pf-l"><span /><span>Naam</span><span>IP-adres</span><span>MAC-adres</span><span>Netwerk</span><span>Omschrijving</span><span /></div>
+        {vast.map((m) => <div key={m.key} className="un-tr pf-l"><span><input type="checkbox" checked={vsel.includes(m.key)} onChange={(e) => setVsel(e.target.checked ? [...vsel, m.key] : vsel.filter((x) => x !== m.key))} /></span>
+          <span><b>{m.hostname || '-'}</b></span><span>{m.ip}</span><span>{m.mac}</span><span>{ifn(m.iface)}</span><span>{m.descr || ''}</span><span /></div>)}
+      </div>
+      <div className="hint">DHCP-reeksen: {(st.dhcp || []).filter((x) => x.enable).map((x) => `${ifn(x.iface)} ${x.from} - ${x.to}`).join(' · ') || '-'}</div>
+    </Card>
+  </>);
+}
+const ipNr = (ip) => String(ip || '').split('.').reduce((n, x) => n * 256 + (+x || 0), 0);
+
+function VastVenster({ l, st, close }) {
+  const d = (st.dhcp || []).find((x) => x.iface === l.iface);
+  const [v, setV] = useState({ ip: '', hostname: l.hostname || '', descr: '' });
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  return (<>
+    <h3>Vast adres voor {l.hostname || l.mac}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Nu {l.ip} op {l.iface}. {d?.from ? `Kies een adres buiten de DHCP-reeks (${d.from} - ${d.to}).` : ''} Het nieuwe adres geldt als het apparaat zijn adres verlengt (of na opnieuw verbinden).</div>
+    <div className="pf-velden">
+      <span><label className="f">IP-adres</label><input autoFocus value={v.ip} onChange={z('ip')} placeholder={l.ip} /></span>
+      <span><label className="f">Naam</label><input value={v.hostname} onChange={z('hostname')} /></span>
+    </div>
+    <label className="f">Omschrijving</label><input value={v.descr} onChange={z('descr')} placeholder="bijv. SQL-server ERP" />
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!/^(\d{1,3}\.){3}\d{1,3}$/.test(v.ip.trim())} onClick={() => close({ iface: l.iface, mac: l.mac, ip: v.ip.trim(), hostname: v.hostname, descr: v.descr })}>Vastzetten</Btn></div>
+  </>);
+}
+
+// ---------------------------------------------------------------- firewallregels en port forwards
+function Regels({ soort, lijst, doe, st }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState([]);
+  const ifn = (id) => String(id || '').split(', ').map((x) => (st.interfaces || []).find((i) => i.id === x)?.name || x).join(', ');
+  const zicht = lijst.filter((r) => !q || `${r.descr} ${r.src} ${r.dst} ${r.port || r.dstPort || ''} ${r.target || ''} ${ifn(r.iface)}`.toLowerCase().includes(q.toLowerCase()));
+  const naam = soort === 'nat' ? 'port forward' : 'regel';
+  const zet = async (uit) => {
+    const items = lijst.filter((r) => sel.includes(r.id));
+    if (await ask(`${items.length} ${naam}(s) ${uit ? 'uitzetten' : 'aanzetten'} en direct toepassen?\n\n${items.map((r) => `• ${r.descr || `${r.src} -> ${r.dst}`}`).join('\n')}${uit ? '\n\nVerkeer dat via deze regels liep, stopt direct.' : ''}`, uit ? 'Uitzetten' : 'Aanzetten', uit)) {
+      doe({ soort, items: items.map((r) => r.id), disabled: uit, labels: items.map((r) => r.descr || r.id) }, `${items.length} ${naam}(s) ${uit ? 'uit' : 'aan'}`); setSel([]);
+    }
+  };
+  const groepen = soort === 'nat' ? [['', zicht]] : Object.entries(zicht.reduce((g, r) => { (g[r.floating ? 'Floating' : ifn(r.iface)] ||= []).push(r); return g; }, {}));
+  return (
+    <Card title={soort === 'nat' ? 'Port forwards (NAT)' : 'Firewallregels'} icon={ShieldCheck}>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op omschrijving, adres of poort..." />
+      <div className="bulkbalk un-bulk">
+        <AllesVink ids={zicht.map((r) => r.id)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
+        {sel.length > 0 ? <><Btn s icon={CheckCircle2} onClick={() => zet(false)}>Aanzetten</Btn><Btn s v="d" icon={Ban} onClick={() => zet(true)}>Uitzetten</Btn></>
+          : <span className="hint" style={{ margin: 0 }}>Regels toevoegen of de volgorde wijzigen doe je in pfSense zelf; hier zet je regels aan of uit (direct toegepast).</span>}
+      </div>
+      {groepen.map(([g, rs]) => (
+        <div key={g} style={{ marginTop: 6 }}>
+          {g && <div className="pf-groep">{g}</div>}
+          <div className="un-tabel">
+            <div className={`un-th ${soort === 'nat' ? 'pf-n' : 'pf-r'}`}><span /><span>Omschrijving</span>{soort === 'nat' ? <><span>Interface</span><span>Poort extern</span><span>Naar</span><span>Bron</span></> : <><span>Actie</span><span>Bron</span><span>Bestemming</span><span>Poort</span></>}<span>Status</span></div>
+            {rs.map((r) => (
+              <div key={r.id} className={`un-tr ${soort === 'nat' ? 'pf-n' : 'pf-r'}${r.disabled ? ' uit' : ''}`}>
+                <span><input type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} /></span>
+                <span><b>{r.descr || '(geen omschrijving)'}</b></span>
+                {soort === 'nat' ? <><span>{ifn(r.iface)}</span><span>{r.proto} {r.port}</span><span>{r.target}:{r.localPort}</span><span>{r.src}</span></>
+                  : <><span>{r.type === 'pass' ? <Chip k="g">toestaan</Chip> : r.type === 'block' ? <Chip k="r">blokkeren</Chip> : <Chip k="o">{r.type}</Chip>}</span><span>{r.src}</span><span>{r.dst}</span><span>{r.proto}{r.dstPort ? ` ${r.dstPort}` : ''}</span></>}
+                <span>{r.disabled ? <Chip k="mu">uit</Chip> : <Chip k="g">aan</Chip>}</span></div>))}
+          </div>
+        </div>))}
+    </Card>);
+}
+
+// ---------------------------------------------------------------- port forwards: inzien, nieuw, bewerken, kopieren (ook naar een andere pfSense), verwijderen
+function Nat({ f, st, doe, volg, alle }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState([]);
+  const lijst = st.nat || [];
+  const ifn = (id) => (st.interfaces || []).find((i) => i.id === id)?.name || id;
+  const zicht = lijst.filter((r) => !q || `${r.descr} ${r.src} ${r.port} ${r.target} ${r.localPort} ${ifn(r.iface)}`.toLowerCase().includes(q.toLowerCase()));
+  const gekozen = lijst.filter((r) => sel.includes(r.id));
+  const venster = async (soort, r) => {
+    const v = await openModal((close) => <NatVenster soort={soort} r={r} st={st} f={f} alle={alle} close={close} />, { wide: true });
+    if (!v) return;
+    if (soort === 'wijzig') { doe({ soort: 'nat.wijzig', natId: r.id, nat: v.nat }, `Port forward '${v.nat.descr || v.nat.port}' wijzigen`); return; }
+    if (v.doel === f.id) { doe({ soort: 'nat.nieuw', nat: v.nat }, `Port forward '${v.nat.descr || v.nat.port}' aanmaken`); return; }
+    const naar = alle.find((x) => x.id === v.doel);
+    const res = await act('pf.actie', { id: v.doel, soort: 'nat.nieuw', nat: v.nat }, { msg: 'Versturen naar de server...' });
+    if (res) volg(res.job, `Port forward '${v.nat.descr || v.nat.port}' naar ${naar?.companyName} - ${naar?.name}`);
+  };
+  const zet = async (uit) => {
+    if (await ask(`${gekozen.length} port forward(s) ${uit ? 'uitzetten' : 'aanzetten'} en direct toepassen?\n\n${gekozen.map((r) => `• ${r.descr || r.port}`).join('\n')}`, uit ? 'Uitzetten' : 'Aanzetten', uit)) {
+      doe({ soort: 'nat', items: gekozen.map((r) => r.id), disabled: uit, labels: gekozen.map((r) => r.descr || r.id) }, `${gekozen.length} port forward(s) ${uit ? 'uit' : 'aan'}`); setSel([]);
+    }
+  };
+  const weg = async (rs) => {
+    if (await ask(`${rs.length} port forward(s) verwijderen en direct toepassen?\n\n${rs.map((r) => `• ${r.descr || '(geen omschrijving)'}: ${r.proto} ${r.port} -> ${r.target}:${r.localPort}`).join('\n')}\n\nVerkeer via deze poorten stopt direct. De bijbehorende firewallregels blijven staan (zet die zo nodig uit onder Firewall).`, 'Verwijderen', true)) {
+      doe({ soort: 'nat.weg', items: rs.map((r) => r.id), labels: rs.map((r) => r.descr || r.port) }, `${rs.length} port forward(s) verwijderen`); setSel([]);
+    }
+  };
+  return (
+    <Card title="Port forwards (NAT)" icon={ShieldCheck} right={<Btn icon={Plus} onClick={() => venster('nieuw', null)}>Nieuwe port forward</Btn>}>
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op omschrijving, poort of intern adres..." />
+      <div className="bulkbalk un-bulk">
+        <AllesVink ids={zicht.map((r) => r.id)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
+        {sel.length > 0 ? <><Btn s icon={CheckCircle2} onClick={() => zet(false)}>Aanzetten</Btn><Btn s icon={Ban} onClick={() => zet(true)}>Uitzetten</Btn><Btn s v="d" icon={Trash2} onClick={() => weg(gekozen)}>Verwijderen</Btn></>
+          : <span className="hint" style={{ margin: 0 }}>Bewerken, kopiëren (ook naar een andere pfSense) of verwijderen per regel; aan/uit en verwijderen ook in bulk. Alles wordt direct toegepast.</span>}
+      </div>
+      <div className="un-tabel">
+        <div className="un-th pf-n"><span /><span>Omschrijving</span><span>Interface</span><span>Poort extern</span><span>Naar</span><span>Bron</span><span>Status</span><span /></div>
+        {zicht.map((r) => (
+          <div key={r.id} className={`un-tr pf-n${r.disabled ? ' uit' : ''}`}>
+            <span><input type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} /></span>
+            <span><b>{r.descr || '(geen omschrijving)'}</b></span><span>{ifn(r.iface)}</span><span>{r.proto} {r.port}</span><span>{r.target}:{r.localPort}</span><span>{r.src}</span>
+            <span>{r.disabled ? <Chip k="mu">uit</Chip> : <Chip k="g">aan</Chip>}</span>
+            <span className="pf-knoppen"><Btn s onClick={() => venster('wijzig', r)}>Bewerken</Btn><Btn s onClick={() => venster('kopie', r)}>Kopiëren</Btn><Btn s v="d" icon={Trash2} onClick={() => weg([r])} /></span>
+          </div>))}
+        {!zicht.length && <div className="hint">Geen port forwards.</div>}
+      </div>
+    </Card>);
+}
+
+function NatVenster({ soort, r, st, f, alle, close }) {
+  const ifs = (st.interfaces || []).filter((i) => i.id);
+  const [v, setV] = useState({ iface: r?.iface || 'wan', proto: r?.proto || 'tcp', src: r?.srcRaw || (r?.src === 'any' ? 'any' : r?.src) || 'any', port: r?.port || '', target: r?.target || '',
+    localPort: r?.localPort || '', descr: soort === 'kopie' ? `${r?.descr || ''} (kopie)`.trim() : r?.descr || '', disabled: !!r?.disabled, rule: true });
+  const [doel, setDoel] = useState(f.id);
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const poortOk = (x) => /^\d{1,5}(:\d{1,5})?$|^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(String(x).trim());
+  const ok = poortOk(v.port) && (!v.localPort || poortOk(v.localPort)) && v.target.trim();
+  const dubbel = soort !== 'wijzig' && doel === f.id && (st.nat || []).find((x) => x.iface === v.iface && String(x.port) === v.port.trim() && x.proto === v.proto);
+  return (<>
+    <h3>{soort === 'wijzig' ? 'Port forward bewerken' : soort === 'kopie' ? 'Port forward kopiëren' : 'Nieuwe port forward'}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Verkeer van buiten op de externe poort gaat naar het interne adres. Wordt direct toegepast op de pfSense.</div>
+    {soort === 'kopie' && alle.length > 1 && (<><label className="f">Op firewall</label>
+      <select value={doel} onChange={(e) => setDoel(e.target.value)}>{alle.map((x) => <option key={x.id} value={x.id}>{x.companyName} - {x.name}{x.id === f.id ? ' (deze)' : ''}</option>)}</select></>)}
+    <div className="pf-velden">
+      <span><label className="f">Omschrijving</label><input autoFocus value={v.descr} onChange={z('descr')} placeholder="bijv. RDP Gateway" /></span>
+      <span><label className="f">Interface</label>{doel === f.id ? <select value={v.iface} onChange={z('iface')}>{ifs.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.id})</option>)}</select> : <input value={v.iface} onChange={z('iface')} />}</span>
+      <span><label className="f">Protocol</label><select value={v.proto} onChange={z('proto')}>{['tcp', 'udp', 'tcp/udp'].map((x) => <option key={x}>{x}</option>)}</select></span>
+      <span><label className="f">Externe poort</label><input value={v.port} onChange={z('port')} placeholder="443 of 8000:8010" /></span>
+      <span><label className="f">Intern adres</label><input value={v.target} onChange={z('target')} placeholder="192.168.10.22 of alias" /></span>
+      <span><label className="f">Interne poort</label><input value={v.localPort} onChange={z('localPort')} placeholder={v.port || 'zelfde'} /></span>
+      <span><label className="f">Alleen vanaf (bron)</label><input value={v.src} onChange={z('src')} placeholder="any, IP, netwerk of alias" /></span>
+    </div>
+    <label className="pf-vink"><input type="checkbox" checked={!v.disabled} onChange={(e) => setV({ ...v, disabled: !e.target.checked })} /> Aan</label>
+    {soort !== 'wijzig' && <label className="pf-vink"><input type="checkbox" checked={v.rule} onChange={z('rule')} /> Bijbehorende firewallregel aanmaken (anders komt het verkeer er niet door)</label>}
+    {v.src === 'any' && /^(3389|22|445|1433|3306)$/.test(v.port.trim()) && <Msg kind="warn">Poort {v.port} open voor de hele wereld is riskant. Beperk de bron tot vaste IP-adressen of een alias.</Msg>}
+    {dubbel && <Msg kind="warn">Er is al een port forward op {v.iface} {v.proto} {v.port}: '{dubbel.descr}'.</Msg>}
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!ok} onClick={() => close({ doel, nat: { ...v, port: v.port.trim(), localPort: (v.localPort || v.port).trim(), target: v.target.trim(), src: v.src.trim() || 'any' } })}>{soort === 'wijzig' ? 'Opslaan en toepassen' : 'Aanmaken en toepassen'}</Btn></div>
+  </>);
+}
+
+// ---------------------------------------------------------------- OpenVPN-gebruikers en certificaten
+function Vpn({ f, st, doe, volg }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState([]);
+  const users = (st.users || []).filter((u) => u.name !== 'admin' && (!q || `${u.name} ${u.descr}`.toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => (besteCert(a)?.days ?? -1e9) - (besteCert(b)?.days ?? -1e9));
+  const servers = (st.ovpnServers || []).filter((x) => !x.disabled);
+  const verbonden = new Set((st.vpn?.openvpn || []).flatMap((x) => x.users || []));
+  const gekozen = users.filter((u) => sel.includes(u.id));
+  const exporteer = async (u) => {
+    const host = await openModal((close) => <ExportVenster u={u} f={f} st={st} close={close} />);
+    if (!host) return;
+    const r = await act('pf.vpn.export', { id: f.id, userId: u.id, host: host.host, serverId: host.serverId }, { msg: 'Pakket aanvragen...' });
+    if (r) volg(r.job, `OpenVPN-pakket ${u.name}`, (x) => x?.path && toast(`${x.name} staat in Downloads (certificaat geldig tot ${x.valid}).`, 'g'));
+  };
+  const vernieuw = async (lijst) => {
+    const r = await openModal((close) => <VernieuwVenster lijst={lijst} close={close} />);
+    if (r) { doe({ soort: 'cert.vernieuw', items: lijst.map((u) => ({ userId: u.id, refid: besteCert(u)?.refid })), days: r.days, labels: lijst.map((u) => u.name) }, `Certificaat vernieuwen: ${lijst.map((u) => u.name).join(', ')}`); setSel([]); }
+  };
+  const aanuit = async (uit) => {
+    if (await ask(`${gekozen.length} gebruiker(s) ${uit ? 'uitzetten (kunnen niet meer inloggen op de VPN)' : 'aanzetten'}?\n\n${gekozen.map((u) => `• ${u.name}`).join('\n')}`, uit ? 'Uitzetten' : 'Aanzetten', uit)) {
+      doe({ soort: 'gebruiker', items: gekozen.map((u) => u.id), disabled: uit, labels: gekozen.map((u) => u.name) }, `${gekozen.length} gebruiker(s) ${uit ? 'uit' : 'aan'}`); setSel([]);
+    }
+  };
+  const wachtwoord = async (u) => {
+    const pw = await openModal((close) => <WachtwoordVenster u={u} close={close} />);
+    if (pw) doe({ soort: 'wachtwoord', items: [u.id], password: pw, labels: [u.name] }, `Wachtwoord ${u.name}`);
+  };
+  const nieuw = async () => {
+    const v = await openModal((close) => <NieuwVpn st={st} close={close} />, { wide: true });
+    if (v) doe({ soort: 'vpn.nieuw', ...v }, `Nieuwe VPN-gebruiker ${v.name}`, { klaar: () => toast(`${v.name} is aangemaakt. Kies nu 'Pakket' om het VPN-bestand te maken.`, 'g') });
+  };
+  return (<>
+    <Card title="OpenVPN-gebruikers" icon={Users} right={<Btn icon={UserPlus} onClick={nieuw}>Nieuwe VPN-gebruiker</Btn>}>
+      {!servers.length && <Msg kind="info">Geen actieve OpenVPN-server gelezen op deze pfSense.</Msg>}
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek gebruiker..." />
+      <div className="bulkbalk un-bulk">
+        <AllesVink ids={users.map((u) => u.id)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
+        {sel.length > 0 ? <><Btn s icon={RotateCcw} onClick={() => vernieuw(gekozen)}>Certificaat vernieuwen</Btn><Btn s icon={CheckCircle2} onClick={() => aanuit(false)}>Aanzetten</Btn><Btn s v="d" icon={Ban} onClick={() => aanuit(true)}>Uitzetten</Btn></>
+          : <span className="hint" style={{ margin: 0 }}>Verlopen en bijna verlopen certificaten staan bovenaan. Vink ze aan om ze in een keer te vernieuwen.</span>}
+      </div>
+      <div className="un-tabel">
+        <div className="un-th pf-u"><span /><span>Gebruiker</span><span>Certificaat</span><span>Status</span><span /></div>
+        {users.map((u) => { const c = besteCert(u); return (
+          <div key={u.id} className={`un-tr pf-u${u.disabled ? ' uit' : ''}`}>
+            <span><input type="checkbox" checked={sel.includes(u.id)} onChange={(e) => setSel(e.target.checked ? [...sel, u.id] : sel.filter((x) => x !== u.id))} /></span>
+            <span><b>{u.name}</b>{u.descr && <small>{u.descr}</small>}</span>
+            <span>{certChip(c)}{(u.certs || []).length > 1 && <small>{u.certs.length} certificaten</small>}</span>
+            <span>{u.disabled ? <Chip k="mu">uit</Chip> : verbonden.has(u.name) ? <Chip k="g">nu verbonden</Chip> : <Chip k="b">aan</Chip>}</span>
+            <span className="pf-knoppen"><Btn s icon={Download} disabled={!c} onClick={() => exporteer(u)}>Pakket</Btn><Btn s icon={RotateCcw} onClick={() => vernieuw([u])}>Vernieuwen</Btn><Btn s icon={Key} onClick={() => wachtwoord(u)}>Wachtwoord</Btn></span>
+          </div>); })}
+      </div>
+    </Card>
+    <Card title="OpenVPN-servers" icon={Server}>
+      {(st.ovpnServers || []).map((x) => { const s_ = (st.vpn?.openvpn || []).find((y) => y.name === x.name); return (
+        <div key={x.id} className="un-regel"><span>{x.name} · {String(x.proto || '').toUpperCase()} {x.port} · {x.mode}</span><b>{x.disabled ? 'uit' : `${s_?.conns ?? 0} verbonden`}</b></div>); })}
+      {!(st.ovpnServers || []).length && <div className="hint">Geen OpenVPN-servers.</div>}
+    </Card>
+  </>);
+}
+
+function NieuwVpn({ st, close }) {
+  const servers = (st.ovpnServers || []).filter((x) => !x.disabled);
+  const [v, setV] = useState({ name: '', descr: '', password: nieuwWw(), days: 3650, serverId: servers[0]?.id ?? '' });
+  const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const ca = (st.cas || []).find((c) => c.refid === servers.find((s_) => String(s_.id) === String(v.serverId))?.caref) || (st.cas || [])[0];
+  return (<>
+    <h3>Nieuwe VPN-gebruiker</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Maakt de gebruiker en een eigen gebruikerscertificaat (zelfde naam, CA van de gekozen OpenVPN-server) in een keer. Daarna kies je 'Pakket' voor het VPN-bestand.</div>
+    <div className="pf-velden">
+      <span><label className="f">Gebruikersnaam</label><input autoFocus value={v.name} onChange={z('name')} placeholder="bijv. j.jansen" /></span>
+      <span><label className="f">Omschrijving</label><input value={v.descr} onChange={z('descr')} placeholder="naam of functie" /></span>
+      <span><label className="f">Wachtwoord</label><span className="pf-pw"><input value={v.password} onChange={z('password')} /><Btn s onClick={() => setV({ ...v, password: nieuwWw() })}>Nieuw</Btn><Btn s onClick={() => { navigator.clipboard?.writeText(v.password); toast('Gekopieerd.', 'g'); }}>Kopiëren</Btn></span></span>
+      <span><label className="f">OpenVPN-server</label><select value={v.serverId} onChange={z('serverId')}>{servers.map((s_) => <option key={s_.id} value={s_.id}>{s_.name}</option>)}</select></span>
+      <span><label className="f">Certificaat geldig</label><select value={v.days} onChange={z('days')}>{[[365, '1 jaar'], [730, '2 jaar'], [1095, '3 jaar'], [1825, '5 jaar'], [3650, '10 jaar (standaard pfSense)']].map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select></span>
+    </div>
+    <div className="hint">CA: {ca ? `${ca.descr || ca.cn}${ca.notAfter ? ` (geldig tot ${ca.notAfter})` : ''}` : 'onbekend - ververs eerst'}. Het wachtwoord gaat versleuteld naar de pfSense en wordt nergens bewaard; geef het via een veilige weg door.</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={!/^[A-Za-z0-9._-]{2,32}$/.test(v.name) || v.password.length < 12 || !ca} onClick={() => close({ ...v, days: +v.days, caref: ca?.refid })}>Aanmaken</Btn></div>
+  </>);
+}
+
+function VernieuwVenster({ lijst, close }) {
+  const [days, setDays] = useState(3650);
+  return (<>
+    <h3>Certificaat vernieuwen</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Voor {lijst.map((u) => u.name).join(', ')}. Er komt een nieuw certificaat bij dezelfde CA; het oude hangt daarna niet meer aan de gebruiker. Daarna moet de gebruiker het nieuwe VPN-pakket krijgen (knop 'Pakket').</div>
+    <label className="f">Geldig</label>
+    <select value={days} onChange={(e) => setDays(+e.target.value)}>{[[365, '1 jaar'], [730, '2 jaar'], [1095, '3 jaar'], [1825, '5 jaar'], [3650, '10 jaar (standaard pfSense)']].map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" onClick={() => close({ days })}>Vernieuwen</Btn></div>
+  </>);
+}
+
+function ExportVenster({ u, f, st, close }) {
+  const servers = (st.ovpnServers || []).filter((x) => !x.disabled);
+  const wan = (st.interfaces || []).find((i) => i.id === (servers[0]?.iface || 'wan'))?.ip || '';
+  const [host, setHost] = useState(f.vpnHost || wan);
+  const [serverId, setServerId] = useState(servers.find((s_) => s_.caref === besteCert(u)?.caref)?.id ?? servers[0]?.id ?? '');
+  return (<>
+    <h3>VPN-pakket voor {u.name}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Een .ovpn-bestand met alles erin (CA, certificaat, sleutel en TLS-sleutel). Openen met OpenVPN Connect of OpenVPN GUI (importeren); de gebruiker logt in met gebruikersnaam en wachtwoord. Het bestand komt in Downloads: deel het via een veilige weg.</div>
+    <div className="pf-velden">
+      <span><label className="f">Adres waarop de VPN bereikbaar is</label><input value={host} onChange={(e) => setHost(e.target.value)} placeholder="vpn.klant.nl of extern IP" /></span>
+      <span><label className="f">OpenVPN-server</label><select value={serverId} onChange={(e) => setServerId(e.target.value)}>{servers.map((s_) => <option key={s_.id} value={s_.id}>{s_.name} ({String(s_.proto || '').toUpperCase()} {s_.port})</option>)}</select></span>
+    </div>
+    <div className="hint">Certificaat: {besteCert(u)?.notAfter ? `geldig tot ${besteCert(u).notAfter}` : 'onbekend'}. Het adres wordt onthouden voor deze firewall.</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Download} disabled={!host.trim()} onClick={() => close({ host: host.trim(), serverId })}>Pakket maken</Btn></div>
+  </>);
+}
+
+function WachtwoordVenster({ u, close }) {
+  const [pw, setPw] = useState(nieuwWw());
+  return (<>
+    <h3>Wachtwoord van {u.name}</h3>
+    <span className="pf-pw"><input value={pw} onChange={(e) => setPw(e.target.value)} /><Btn s onClick={() => setPw(nieuwWw())}>Nieuw</Btn><Btn s onClick={() => { navigator.clipboard?.writeText(pw); toast('Gekopieerd.', 'g'); }}>Kopiëren</Btn></span>
+    <div className="hint">Minimaal 12 tekens met hoofdletter, kleine letter en cijfer. Het wachtwoord wordt nergens bewaard.</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" disabled={pw.length < 12} onClick={() => close(pw)}>Wijzigen</Btn></div>
+  </>);
+}
+
+// ---------------------------------------------------------------- diensten, back-ups, instellingen
+function Diensten({ st, doe }) {
+  const [sel, setSel] = useState([]);
+  const lijst = st.services || [];
+  const herstart = async (items) => {
+    if (await ask(`${items.map((x) => x.descr || x.name).join(', ')} herstarten?\n\nDe dienst is een paar seconden weg (bijv. DNS of VPN).`, 'Herstarten', true)) {
+      doe({ soort: 'dienst', items: items.map((x) => x.id), action: 'restart', labels: items.map((x) => x.descr || x.name) }, `Herstarten: ${items.map((x) => x.name).join(', ')}`); setSel([]);
+    }
+  };
+  return (
+    <Card title="Diensten" icon={Server}>
+      <div className="bulkbalk un-bulk"><AllesVink ids={lijst.map((x) => x.id)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />{sel.length > 0 && <Btn s icon={RefreshCw} onClick={() => herstart(lijst.filter((x) => sel.includes(x.id)))}>Herstarten</Btn>}</div>
+      <div className="un-tabel"><div className="un-th pf-d"><span /><span>Dienst</span><span>Naam</span><span>Status</span><span /></div>
+        {lijst.map((x) => <div key={x.id} className="un-tr pf-d"><span><input type="checkbox" checked={sel.includes(x.id)} onChange={(e) => setSel(e.target.checked ? [...sel, x.id] : sel.filter((y) => y !== x.id))} /></span>
+          <span><b>{x.descr || x.name}</b></span><span>{x.name}</span><span>{x.running ? <Chip k="g">draait</Chip> : <Chip k="r">gestopt</Chip>}</span><span><Btn s icon={RefreshCw} onClick={() => herstart([x])}>Herstarten</Btn></span></div>)}
+      </div>
+    </Card>);
+}
+
+function Backups({ f, directie, volg }) {
+  const [l, setL] = useState(null);
+  const laad = () => api('pf.backups', { id: f.id }, { quiet: true }).then((r) => setL(r.items)).catch((e) => setL({ error: e.message }));
+  useEffect(() => { laad(); }, [f.id]);
+  const nu = async () => { const r = await act('pf.backup', { id: f.id }, { msg: 'Back-up starten...' }); if (r) volg(r.job, 'Configuratieback-up', (x) => { toast(x?.changed === false ? 'Back-up gemaakt: niets gewijzigd sinds de vorige.' : 'Nieuwe back-up opgeslagen.', 'g'); laad(); }); };
+  const download = async (x) => {
+    if (!await ask(`Back-up ${x.name} opslaan in Downloads?\n\nDe configuratie bevat wachtwoord-hashes, VPN-sleutels en certificaten. Bewaar of deel hem alleen veilig.`, 'Opslaan')) return;
+    const r = await act('pf.backup.download', { id: f.id, name: x.name }, { msg: 'Ontsleutelen...' });
+    if (r) toast(`${r.name} staat in Downloads.`, 'g');
+  };
+  return (
+    <Card title="Configuratieback-ups" icon={FileText} right={<Btn icon={Download} onClick={nu}>Nu back-up maken</Btn>}>
+      <div className="hint" style={{ marginTop: 0 }}>Elke dag automatisch (een nieuwe versie alleen als er iets is gewijzigd), versleuteld opgeslagen in SharePoint van Justdata. {f.backupChanged ? `Laatste wijziging gezien: ${f.backupChanged}.` : ''}</div>
+      {!l ? <Loading /> : l.error ? <Msg kind="warn">{l.error}</Msg> : !l.length ? <div className="hint">Nog geen back-ups.</div> : (
+        <div className="un-tabel"><div className="un-th pf-b"><span>Back-up</span><span>Grootte</span><span /></div>
+          {l.map((x) => <div key={x.name} className="un-tr pf-b"><span><b>{x.name.replace(/^config-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\.xml$/, '$3-$2-$1 $4:$5')}</b> <small>{x.name}</small></span><span>{Math.round((x.size || 0) / 1024)} kB</span>
+            <span>{directie ? <Btn s icon={Download} onClick={() => download(x)}>Opslaan</Btn> : <small className="hint">alleen directie</small>}</span></div>)}
+        </div>)}
+    </Card>);
+}
+
+function Instellingen({ f, st, doe, volg, herlaad, weg }) {
+  const [naam, setNaam] = useState(f.name);
+  const bewaar = async () => { if (await act('pf.wijzig', { id: f.id, name: naam }, { msg: 'Opslaan...' })) { toast('Opgeslagen.', 'g'); herlaad(); } };
+  const verwijder = async () => { if (await askType(`${f.name} van ${f.companyName} uit de app halen? De pfSense zelf verandert niet; de API-sleutel blijft op ${f.deviceName} tot je die intrekt in pfSense.`, 'VERWIJDER', 'Verwijderen') && await act('pf.verwijder', { id: f.id }, { msg: 'Verwijderen...' })) weg(); };
+  const herstart = async () => { if (await askType(`${f.name} van ${f.companyName} herstarten? Alle servers van de klant zijn 1-3 minuten zonder internet en VPN.`, 'HERSTART', 'Herstarten')) doe({ soort: 'herstart' }, 'pfSense herstarten'); };
+  return (<>
+    <Card title="Instellingen" icon={Key}>
+      <label className="f">Naam</label><span className="pf-pw"><input value={naam} onChange={(e) => setNaam(e.target.value)} /><Btn s onClick={bewaar} disabled={!naam.trim() || naam === f.name}>Opslaan</Btn></span>
+      <div className="un-regel"><span>Klant</span><b>{f.companyName}</b></div>
+      <div className="un-regel"><span>Adres</span><b>{f.scheme || 'https'}://{f.address}:{f.port}</b></div>
+      <div className="un-regel"><span>Uitgevoerd via</span><b>{f.deviceName}</b></div>
+      <div className="un-regel"><span>Certificaat pfSense (vastgelegd)</span><b>{f.pin ? `${f.pin.slice(0, 16)}...` : '-'}</b></div>
+      <div className="un-regel"><span>Gekoppeld</span><b>{f.linkedAt || '-'}{f.linkedBy ? ` door ${f.linkedBy}` : ''}</b></div>
+      {(f.missing || []).length > 0 && <div className="hint">Niet aanwezig in de REST API van deze pfSense: {f.missing.join(', ')}.</div>}
+      <div className="un-app-acties"><Btn s v="d" icon={Power} onClick={herstart}>pfSense herstarten</Btn><Btn s v="d" icon={Trash2} onClick={verwijder}>Uit de app halen</Btn></div>
+    </Card>
+    <Koppelen f={f} volg={volg} herlaad={herlaad} />
+  </>);
+}

@@ -4529,3 +4529,36 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-cv { display: grid; grid-template-columns: 1fr 1fr; gap: 22px } .un-cv-kop { display: flex; gap: 4px; margin-bottom: 6px }
 .un-cv-acties { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px } .un-cv textarea { width: 100%; resize: vertical }
 @media (max-width: 900px) { .un-cv { grid-template-columns: 1fr } }
+
+/* v2.128.0 servernetwerken (pfSense) */
+.pf-wissel { display: inline-flex; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); border-radius: 9px; padding: 3px; gap: 3px }
+.pf-wissel button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; opacity: .85 }
+.pf-wissel button.on { background: #fff; color: var(--navy); opacity: 1; font-weight: 700 }
+.pf-opdrachten { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px }
+.pf-opdracht { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; background: #eef6fb; border: 1px solid #cfe4f1; font-size: 13px; color: var(--navy) }
+.pf-opdracht span { color: #5b6775 } .pf-opdracht.klaar { background: #edf8f1; border-color: #bfe3cc } .pf-opdracht.fout { background: #fdeeee; border-color: #f1c4c4 }
+.pf-kop { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; margin-bottom: 10px; flex-wrap: wrap }
+.pf-kop h3 { margin: 0 0 3px; display: flex; align-items: center; gap: 8px } .pf-kop-a { display: flex; align-items: center; gap: 10px }
+.pf-bezig { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #5b6775 }
+.pf-twee { display: grid; grid-template-columns: 1fr 1fr; gap: 24px } @media (max-width: 1100px) { .pf-twee { grid-template-columns: 1fr } }
+.pf-meter { display: grid; grid-template-columns: 90px 1fr 54px; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px }
+.pf-meter > div { height: 8px; background: #e8eef3; border-radius: 6px; overflow: hidden } .pf-meter i { display: block; height: 100%; background: #1b8a55 }
+.pf-meter i.k-o { background: #e8a000 } .pf-meter i.k-r { background: #c0392b } .pf-meter b { text-align: right; color: var(--navy) }
+.un-th.pf-g, .un-tr.pf-g { grid-template-columns: 1.4fr 1.2fr 1.2fr .8fr .7fr 1fr }
+.un-th.pf-i, .un-tr.pf-i { grid-template-columns: 1.4fr .8fr 1.6fr .6fr 1.2fr .7fr }
+.un-th.pf-l, .un-tr.pf-l { grid-template-columns: 28px 1.6fr 1fr 1.3fr 1fr 1.3fr 110px }
+.un-th.pf-r, .un-tr.pf-r { grid-template-columns: 28px 2fr .9fr 1.3fr 1.3fr 1fr .6fr }
+.un-th.pf-n, .un-tr.pf-n { grid-template-columns: 28px 1.8fr .8fr 1fr 1.4fr 1fr .6fr 220px }
+.un-th.pf-u, .un-tr.pf-u { grid-template-columns: 28px 1.6fr 1.4fr .9fr 330px }
+.un-th.pf-d, .un-tr.pf-d { grid-template-columns: 28px 1.6fr 1fr .8fr 120px }
+.un-th.pf-b, .un-tr.pf-b { grid-template-columns: 2fr .6fr 120px }
+.un-tr.pf-r.uit > span:not(.pf-knoppen), .un-tr.pf-n.uit > span:not(.pf-knoppen), .un-tr.pf-u.uit > span:not(.pf-knoppen) { opacity: .55 }
+.pf-knoppen { justify-content: flex-end; flex-wrap: nowrap !important }
+.pf-groep { font-weight: 700; color: var(--navy); font-size: 13px; padding: 8px 8px 2px }
+.pf-stappen { display: flex; flex-direction: column; gap: 14px } .pf-stappen > div > b { display: block; margin-bottom: 6px; color: var(--navy) }
+.pf-gekozen { display: flex; gap: 10px; align-items: center; font-weight: 700 }
+.pf-velden { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px } .pf-velden > span { display: flex; flex-direction: column }
+.pf-pw { display: flex; gap: 6px; align-items: center } .pf-pw input { flex: 1; font-family: monospace }
+.pf-vink { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-top: 8px }
+.pf-uitleg { font-size: 13px; line-height: 1.6; padding-left: 18px; margin: 0 0 10px } .pf-uitleg code { font-size: 12px; background: #f4f8fb; padding: 2px 5px; border-radius: 4px; word-break: break-all }
+.pf-spin, .spin-ic { animation: rot 1s linear infinite }

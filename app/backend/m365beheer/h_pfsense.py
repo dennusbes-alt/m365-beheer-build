@@ -1,0 +1,1144 @@
+"""Servernetwerken (pfSense) per klant, onder Bewaking > Netwerk (los van UniFi).
+
+Route (keuze Justdata, veiligst): de app praat NOOIT rechtstreeks met een pfSense. Een Datto-job met het component
+'Justdata pfSense' (script server/datto/Justdata-pfsense.ps1) draait op een server van de klant in hetzelfde netwerk en praat
+daar met de REST API van de pfSense (pakket pfSense-pkg-RESTAPI v2, header X-API-Key). De beheerkant van de pfSense hoeft dus
+niet open op internet.
+- Eenmalig per firewall 'init': de server maakt een eigen RSA-sleutelpaar (geheim deel DPAPI LocalMachine op de server) en geeft het
+  openbare deel; de app bewaart dat bij de firewall (GEDEELD 'pfsense').
+- Elke opdracht is een envelop voor die server (RSA-OAEP-SHA1 + AES-256-CBC + HMAC-SHA256, verloopt na 2 uur, nonce = eenmalig)
+  met daarin het pfSense-adres, de REST-verzoeken en een openbare sleutel die de app per job maakt; het antwoord komt gzip +
+  versleuteld voor die sleutel terug in de Datto-uitvoer (JDPF-RES: ... JDPF-END). Datto ziet dus geen API-sleutel, wachtwoord of
+  configuratie. De API-sleutel van de pfSense gaat een keer mee (koppelen) en staat daarna alleen op de server (DPAPI).
+- Het certificaat van de pfSense wordt bij het koppelen vastgepind (vingerafdruk op de server en in de app).
+Gegevens: laatste stand per firewall in het geheugen en versleuteld (Fernet, sleutel in GEDEELD 'pfsense') in SharePoint
+'Justdata beheer/pfSense/<id>/stand.bin'; configuratieback-ups (config.xml via /api/v2/diagnostics/command_prompt) versleuteld in
+dezelfde map, dagelijks automatisch (alleen bij wijziging een nieuwe versie). NIET getest met een echte pfSense of Datto-job:
+veldnamen van de REST API v2 worden bij de eerste stand gelogd ('pfSense-<soort>: velden').
+"""
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import re
+import secrets
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes, padding as sympad
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from .clients import ApiFout
+from .context import Ctx, api
+from .h_backup import GEDEELD, _zet_auth
+from .rechten import is_directie
+
+log = logging.getLogger('m365beheer')
+_lock = threading.Lock()
+_JOBS: dict[str, dict] = {}
+_STAND: dict[str, tuple[float, dict]] = {}
+_BEZIG: dict[str, str] = {}          # firewall-id -> job-id van de lopende verversing
+_GELOGD: set = set()
+_CACHE: dict = {}
+STAND_VERS = 15 * 60                  # ouder: op de achtergrond verversen
+JOB_MAX = 15 * 60
+BACKUP_ELKE = 24 * 3600
+MAP = 'Justdata beheer/pfSense'
+UITVOER = None                        # testmodus: vervangt de Datto-job (mock.py)
+
+# Leesverzoeken (REST API v2). Ontbreekt een pad op een firewall (404), dan wordt het onthouden en overgeslagen.
+LEES = {
+    'system': '/api/v2/status/system', 'version': '/api/v2/system/version', 'ifstatus': '/api/v2/status/interfaces',
+    'interfaces': '/api/v2/interfaces', 'gateways': '/api/v2/status/gateways', 'vlans': '/api/v2/interface/vlans',
+    'leases': '/api/v2/status/dhcp_server/leases', 'dhcp': '/api/v2/services/dhcp_servers', 'rules': '/api/v2/firewall/rules',
+    'nat': '/api/v2/firewall/nat/port_forwards', 'aliases': '/api/v2/firewall/aliases', 'ovpn': '/api/v2/status/openvpn/servers',
+    'ovpnc': '/api/v2/status/openvpn/clients', 'ipsec': '/api/v2/status/ipsec/sas', 'wg': '/api/v2/vpn/wireguard/tunnels',
+    'users': '/api/v2/users', 'services': '/api/v2/status/services', 'certs': '/api/v2/system/certificates',
+    'cas': '/api/v2/system/certificate_authorities', 'ovpncfg': '/api/v2/vpn/openvpn/servers',
+}
+NA = {   # na een wijziging alleen deze lijsten opnieuw lezen
+    'dhcp.vast': ('dhcp', 'leases'), 'dhcp.weg': ('dhcp', 'leases'), 'regel': ('rules',), 'nat': ('nat',),
+    'gebruiker': ('users',), 'gebruiker.nieuw': ('users',), 'wachtwoord': ('users',), 'dienst': ('services',), 'herstart': (),
+    'nat.nieuw': ('nat', 'rules'), 'nat.wijzig': ('nat',), 'nat.weg': ('nat', 'rules'),
+    'vpn.nieuw': ('users', 'certs'), 'cert.vernieuw': ('users', 'certs'), 'cert.nieuw': ('users', 'certs'),
+}
+CERT_DAGEN = 3650     # standaard looptijd van een gebruikerscertificaat (zoals pfSense)
+BIJNA = 30            # 'verloopt binnenkort'
+
+
+# ---------------------------------------------------------------- gedeelde instellingen
+def _instellingen(vers: bool = False) -> dict:
+    w = GEDEELD.lees_raw('pfsense', 0 if vers else 120)
+    try:
+        return json.loads(w) if w else {}
+    except ValueError:
+        return {}
+
+
+def _wijzig(fn) -> dict:
+    """Vers lezen, aanpassen, opslaan (nooit op een oude kopie verder bouwen)."""
+    with _lock:
+        d = _instellingen(True)
+        d.setdefault('firewalls', [])
+        uit = fn(d)
+        GEDEELD.schrijf_raw('pfsense', json.dumps(d))
+        return uit if uit is not None else d
+
+
+def _fw(fid: str, vers: bool = False) -> dict:
+    fw = next((x for x in _instellingen(vers).get('firewalls') or [] if x.get('id') == fid), None)
+    if not fw:
+        raise ApiFout('Deze firewall staat niet (meer) in de app.')
+    return fw
+
+
+def _zet_fw(fid: str, **velden) -> dict:
+    def fn(d):
+        fw = next((x for x in d['firewalls'] if x.get('id') == fid), None)
+        if fw is None:
+            raise ApiFout('Deze firewall staat niet (meer) in de app.')
+        fw.update(velden)
+        return fw
+    return _wijzig(fn)
+
+
+def _fernet() -> Fernet:
+    d = _instellingen()
+    if not d.get('dataKey'):
+        d = _wijzig(lambda x: x.setdefault('dataKey', Fernet.generate_key().decode()) and None)
+    return Fernet(d['dataKey'].encode())
+
+
+# ---------------------------------------------------------------- versleuteling (zelfde opbouw als het script)
+def _b64(b: bytes) -> str:
+    return base64.b64encode(b).decode()
+
+
+def _int(b64: str) -> int:
+    return int.from_bytes(base64.b64decode(b64), 'big')
+
+
+def _envelop(pub: dict, plat: bytes) -> str:
+    sleutel = rsa.RSAPublicNumbers(_int(pub['e']), _int(pub['n'])).public_key()
+    sl = secrets.token_bytes(64)
+    iv = secrets.token_bytes(16)
+    p = sympad.PKCS7(128).padder()
+    data = p.update(plat) + p.finalize()
+    e = Cipher(algorithms.AES(sl[:32]), modes.CBC(iv)).encryptor()
+    ct = e.update(data) + e.finalize()
+    mac = hmac.new(sl[32:], iv + ct, hashlib.sha256).digest()
+    gewikkeld = sleutel.encrypt(sl, padding.OAEP(mgf=padding.MGF1(hashes.SHA1()), algorithm=hashes.SHA1(), label=None))
+    return '|'.join(_b64(x) for x in (gewikkeld, iv, ct, mac))
+
+
+def _open(priv, tekst: str) -> bytes:
+    d = [base64.b64decode(x) for x in tekst.strip().split('|')]
+    sl = priv.decrypt(d[0], padding.OAEP(mgf=padding.MGF1(hashes.SHA1()), algorithm=hashes.SHA1(), label=None))
+    if not hmac.compare_digest(hmac.new(sl[32:], d[1] + d[2], hashlib.sha256).digest(), d[3]):
+        raise ApiFout('Het antwoord van de server is niet echt (waarmerk klopt niet).')
+    dec = Cipher(algorithms.AES(sl[:32]), modes.CBC(d[1])).decryptor()
+    data = dec.update(d[2]) + dec.finalize()
+    u = sympad.PKCS7(128).unpadder()
+    return gzip.decompress(u.update(data) + u.finalize())
+
+
+def _pub_van(priv) -> dict:
+    n = priv.public_key().public_numbers()
+    return {'n': _b64(n.n.to_bytes(256, 'big')), 'e': _b64(n.e.to_bytes(3, 'big'))}
+
+
+# ---------------------------------------------------------------- Datto-jobs
+def component(vers: bool = False) -> str:
+    item = _CACHE.get('comp')
+    if item and time.time() - item[0] < 600 and not vers:
+        return item[1]
+    uid = ''
+    try:
+        from .h_omgevingen import _componentenlijst
+        uid = next((x['uid'] for x in _componentenlijst(vers) if re.search(r'justdata\s*pf\s*sense', x['name'], re.I)), '')
+    except Exception as e:  # noqa: BLE001
+        log.info('Component Justdata pfSense zoeken: %s', e)
+    _CACHE['comp'] = (time.time(), uid)
+    return uid
+
+
+def _doel(fw: dict) -> str:
+    sch = 'http' if fw.get('scheme') == 'http' else 'https'
+    return f"{sch}://{fw['address']}:{int(fw.get('port') or (80 if sch == 'http' else 443))}"
+
+
+def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str = '', na=None) -> str:
+    """Start een Datto-job op de server van de klant. soort 'init' of een werksoort. na(job) draait als hij klaar is."""
+    jid = secrets.token_hex(8)
+    job = {'id': jid, 'fw': fw['id'], 'soort': soort, 'state': 'wacht', 'start': time.time(), 'by': wie, 'error': '', 'result': None}
+    variabelen = {'Actie': 'init', 'Verzoek': ''}
+    priv = None
+    if soort != 'init':
+        if not fw.get('pub'):
+            raise ApiFout('De server van deze firewall is nog niet voorbereid. Kies Opnieuw koppelen.')
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        verzoek = {'t': _doel(fw), 'reqs': reqs or [], 'pub': _pub_van(priv), 'nr': secrets.token_hex(12), 'exp': int(time.time()) + 7200}
+        if key:
+            verzoek['k'] = key
+        variabelen = {'Actie': 'run', 'Verzoek': _envelop(fw['pub'], json.dumps(verzoek).encode())}
+    _JOBS[jid] = job
+
+    def draai() -> None:
+        from .clients import achtergrond
+        try:
+            with achtergrond():
+                tekst = UITVOER(fw, variabelen) if UITVOER else _datto(fw, soort, variabelen)
+            if soort == 'init':
+                m = re.search(r'JDPF-PUB:([A-Za-z0-9+/=]+)\|([A-Za-z0-9+/=]+)\|?(\S*)', tekst or '')
+                if not m:
+                    raise ApiFout(_fout_uit(tekst) or 'De server gaf geen sleutel terug.')
+                job['result'] = {'pub': {'n': m.group(1), 'e': m.group(2)}, 'server': m.group(3)}
+            else:
+                m = re.search(r'JDPF-RES:\s*(.*?)\s*JDPF-END', tekst or '', re.S)
+                if not m:
+                    raise ApiFout(_fout_uit(tekst) or 'De server gaf geen antwoord terug.')
+                res = json.loads(_open(priv, re.sub(r'\s+', '', m.group(1))))
+                if not res.get('ok'):
+                    raise ApiFout(res.get('err') or 'onbekende fout op de server')
+                job['result'] = res
+            if na:
+                na(job)
+            job['state'] = 'klaar'
+        except Exception as e:  # noqa: BLE001
+            job['state'], job['error'] = 'fout', str(e)[:400]
+            log.info('pfSense-job %s (%s) %s: %s', soort, fw.get('name'), jid, str(e)[:300])
+        finally:
+            job['end'] = time.time()
+            if _BEZIG.get(fw['id']) == jid:
+                _BEZIG.pop(fw['id'], None)
+    threading.Thread(target=draai, daemon=True, name=f'pf-{jid}').start()
+    return jid
+
+
+def _fout_uit(tekst: str) -> str:
+    m = re.search(r'FOUT:\s*(.+)', tekst or '')
+    return m.group(1).strip()[:300] if m else ''
+
+
+def _datto(fw: dict, soort: str, variabelen: dict) -> str:
+    from .h_omgevingen import _quickjob, _resultaat, _stdout_volledig
+    comp = component()
+    if not comp:
+        raise ApiFout("Het Datto-component 'Justdata pfSense' staat nog niet in de Datto ComStore (script server/datto/Justdata-pfsense.ps1).")
+    j = _quickjob(fw['deviceUid'], f"pfSense {fw.get('name') or ''}: {soort} (Justdata beheer)", comp, variabelen)
+    eind = time.time() + JOB_MAX
+    while time.time() < eind:
+        time.sleep(6)
+        r = _resultaat(j['uid'], fw['deviceUid'])
+        if r['ok'] is not None or r['status'] in ('completed', 'failed', 'expired'):
+            tekst = _stdout_volledig(j['uid'], fw['deviceUid'])
+            if r['ok'] is False and 'JDPF-' not in tekst:
+                raise ApiFout(_fout_uit(tekst) or f"De Datto-job op {fw.get('deviceName')} is mislukt.")
+            return tekst
+    raise ApiFout(f"De Datto-job op {fw.get('deviceName')} is na 15 minuten nog niet klaar (staat de server aan?).")
+
+
+# ---------------------------------------------------------------- REST-antwoorden omzetten
+def _data(r: dict):
+    if not r:
+        return None
+    if r.get('e'):
+        raise ApiFout(r['e'])
+    try:
+        j = json.loads(r.get('b') or 'null')
+    except ValueError:
+        j = None
+    if r.get('s') == 404:
+        return 404
+    if r.get('s') in (401, 403):
+        raise ApiFout('De pfSense weigert de API-sleutel (401/403). Maak een nieuwe sleutel en koppel opnieuw.')
+    if not (200 <= int(r.get('s') or 0) < 300):
+        msg = (j or {}).get('message') if isinstance(j, dict) else ''
+        raise ApiFout(f"pfSense gaf {r.get('s')}: {msg or str(r.get('b'))[:160]}")
+    return j.get('data') if isinstance(j, dict) and 'data' in j else j
+
+
+def _v(x: dict, *namen, standaard=None):
+    for n in namen:
+        if isinstance(x, dict) and x.get(n) not in (None, ''):
+            return x[n]
+    return standaard
+
+
+def _lijst(x) -> list:
+    return x if isinstance(x, list) else list(x.values()) if isinstance(x, dict) else []
+
+
+def _velden(soort: str, lijst) -> None:
+    eerste = (lijst[0] if isinstance(lijst, list) and lijst else lijst) if lijst not in (None, 404) else None
+    if isinstance(eerste, dict) and soort not in _GELOGD:
+        _GELOGD.add(soort)
+        log.info('pfSense-%s: velden %s', soort, sorted(eerste.keys())[:60])
+
+
+def _adres(x) -> str:
+    if isinstance(x, dict):
+        return ' '.join(str(v) for v in (x.get('network') or x.get('address') or x.get('any') and 'alle', x.get('port')) if v) or 'alle'
+    return str(x or 'alle')
+
+
+def _vorm(ruw: dict, vorige: dict | None) -> dict:
+    """Ruwe REST-gegevens -> stand voor de interface en documentatie. Onbekende/ontbrekende onderdelen blijven uit de vorige stand."""
+    st = dict(vorige or {})
+    fouten = {}
+    for k, v in ruw.items():
+        if isinstance(v, Exception):
+            fouten[k] = str(v)[:200]
+    g = lambda k: None if isinstance(ruw.get(k), Exception) or ruw.get(k) == 404 else ruw.get(k)  # noqa: E731
+    for k in ruw:
+        _velden(k, g(k))
+    s = g('system')
+    if isinstance(s, dict):
+        st.update(cpu=_v(s, 'cpu_usage', 'cpu'), mem=_v(s, 'mem_usage', 'memory_usage'), disk=_v(s, 'disk_usage'), swap=_v(s, 'swap_usage'),
+                  uptime=_v(s, 'uptime'), platform=_v(s, 'platform', 'system_platform'), serial=_v(s, 'serial', 'netgate_id'),
+                  temp=_v(s, 'temp_c', 'temperature'), cpuModel=_v(s, 'cpu_model'), cpuCount=_v(s, 'cpu_count'), bios=_v(s, 'bios_version'))
+    ve = g('version')
+    if isinstance(ve, dict):
+        st.update(version=_v(ve, 'version'), base=_v(ve, 'base'), patch=_v(ve, 'patch'), buildtime=_v(ve, 'buildtime'))
+    if g('ifstatus') is not None or g('interfaces') is not None:
+        cfg = {str(_v(i, 'id', 'if')): i for i in _lijst(g('interfaces'))}
+        uit = []
+        for i in _lijst(g('ifstatus')) or list(cfg.values()):
+            c = cfg.get(str(_v(i, 'name', 'id'))) or {}
+            uit.append({'id': _v(i, 'name', 'id'), 'name': _v(i, 'descr', standaard=_v(c, 'descr', standaard=_v(i, 'name', 'id'))), 'if': _v(i, 'hwif', 'if', standaard=_v(c, 'if')),
+                        'status': _v(i, 'status', standaard='up' if c.get('enable') else ''), 'ip': _v(i, 'ipaddr', standaard=_v(c, 'ipaddr')),
+                        'subnet': _v(i, 'subnet', standaard=_v(c, 'subnet')), 'gateway': _v(i, 'gateway', standaard=_v(c, 'gateway')),
+                        'mac': _v(i, 'macaddr'), 'media': _v(i, 'media'), 'type': _v(c, 'typev4'), 'vlan': _v(i, 'vlan_tag'),
+                        'inErr': _v(i, 'inerrs'), 'outErr': _v(i, 'outerrs'), 'inBytes': _v(i, 'inbytes'), 'outBytes': _v(i, 'outbytes')})
+        st['interfaces'] = uit
+    if g('gateways') is not None:
+        st['gateways'] = [{'name': _v(x, 'name'), 'ip': _v(x, 'srcip'), 'monitor': _v(x, 'monitorip'), 'delay': _v(x, 'delay'), 'loss': _v(x, 'loss'),
+                           'status': _v(x, 'status'), 'sub': _v(x, 'substatus')} for x in _lijst(g('gateways'))]
+    if g('vlans') is not None:
+        st['vlans'] = [{'tag': _v(x, 'tag'), 'parent': _v(x, 'if'), 'if': _v(x, 'vlanif'), 'descr': _v(x, 'descr', standaard='')} for x in _lijst(g('vlans'))]
+    if g('dhcp') is not None:
+        st['dhcp'] = [{'iface': _v(x, 'id', 'interface'), 'enable': bool(_v(x, 'enable', standaard=False)), 'from': _v(x, 'range_from'), 'to': _v(x, 'range_to'),
+                       'dns': _v(x, 'dnsserver', standaard=[]), 'domain': _v(x, 'domain'), 'gateway': _v(x, 'gateway'), 'lease': _v(x, 'defaultleasetime'),
+                       'static': [{'id': _v(m, 'id'), 'mac': str(_v(m, 'mac', standaard='')).lower(), 'ip': _v(m, 'ipaddr'), 'hostname': _v(m, 'hostname', standaard=''),
+                                   'descr': _v(m, 'descr', standaard='')} for m in _lijst(_v(x, 'staticmap', standaard=[]))]} for x in _lijst(g('dhcp'))]
+    if g('leases') is not None:
+        vast = {m['mac'] for d in st.get('dhcp') or [] for m in d['static']}
+        st['leases'] = [{'ip': _v(x, 'ip'), 'mac': str(_v(x, 'mac', standaard='')).lower(), 'hostname': _v(x, 'hostname', standaard=''), 'iface': _v(x, 'if', 'interface'),
+                         'start': _v(x, 'starts'), 'end': _v(x, 'ends'), 'online': str(_v(x, 'online_status', standaard='')).lower().startswith('online'),
+                         'state': _v(x, 'active_status', 'act'), 'descr': _v(x, 'descr', standaard=''),
+                         'static': str(_v(x, 'mac', standaard='')).lower() in vast or _v(x, 'active_status') == 'static'} for x in _lijst(g('leases'))]
+    if g('rules') is not None:
+        st['rules'] = [{'id': _v(x, 'id'), 'tracker': _v(x, 'tracker'), 'iface': ', '.join(map(str, _v(x, 'interface', standaard=[]) if isinstance(_v(x, 'interface'), list) else [_v(x, 'interface', standaard='')])),
+                        'type': _v(x, 'type', standaard='pass'), 'proto': _v(x, 'protocol', standaard='any'), 'ipv': _v(x, 'ipprotocol'),
+                        'src': _adres(_v(x, 'source')), 'srcPort': _v(x, 'source_port'), 'dst': _adres(_v(x, 'destination')), 'dstPort': _v(x, 'destination_port'),
+                        'descr': _v(x, 'descr', standaard=''), 'disabled': bool(_v(x, 'disabled', standaard=False)), 'log': bool(_v(x, 'log', standaard=False)),
+                        'floating': bool(_v(x, 'floating', standaard=False))} for x in _lijst(g('rules'))]
+    if g('nat') is not None:
+        st['nat'] = [{'id': _v(x, 'id'), 'iface': _v(x, 'interface'), 'proto': _v(x, 'protocol'), 'src': _adres(_v(x, 'source')), 'dst': _adres(_v(x, 'destination')),
+                      'srcRaw': _v(x, 'source', standaard='any') if not isinstance(_v(x, 'source'), dict) else _adres(_v(x, 'source')),
+                      'dstRaw': _v(x, 'destination', standaard='wanip') if not isinstance(_v(x, 'destination'), dict) else _adres(_v(x, 'destination')),
+                      'srcPort': _v(x, 'source_port'), 'reflection': _v(x, 'natreflection'), 'ruleId': _v(x, 'associated_rule_id'),
+                      'port': _v(x, 'destination_port'), 'target': _v(x, 'target'), 'localPort': _v(x, 'local_port'), 'descr': _v(x, 'descr', standaard=''),
+                      'disabled': bool(_v(x, 'disabled', standaard=False))} for x in _lijst(g('nat'))]
+    if g('aliases') is not None:
+        st['aliases'] = [{'name': _v(x, 'name'), 'type': _v(x, 'type'), 'n': len(_lijst(_v(x, 'address', standaard=[]))), 'descr': _v(x, 'descr', standaard='')} for x in _lijst(g('aliases'))]
+    vpn = dict(st.get('vpn') or {})
+    if g('ovpn') is not None:
+        vpn['openvpn'] = [{'name': _v(x, 'name', 'description'), 'port': _v(x, 'port'), 'mode': _v(x, 'mode'), 'conns': len(_lijst(_v(x, 'conns', standaard=[]))),
+                           'users': [_v(c, 'common_name', 'user_name') for c in _lijst(_v(x, 'conns', standaard=[]))][:50]} for x in _lijst(g('ovpn'))]
+    if g('ovpnc') is not None:
+        vpn['openvpnClients'] = [{'name': _v(x, 'name', 'description'), 'status': _v(x, 'status', 'state'), 'remote': _v(x, 'remote_host')} for x in _lijst(g('ovpnc'))]
+    if g('ipsec') is not None:
+        vpn['ipsec'] = [{'name': _v(x, 'con_id', 'name', 'description'), 'remote': _v(x, 'remote_host', 'remote-host'), 'state': _v(x, 'state'),
+                         'child': len(_lijst(_v(x, 'child_sas', 'child-sas', standaard=[])))} for x in _lijst(g('ipsec'))]
+    if g('wg') is not None:
+        vpn['wireguard'] = [{'name': _v(x, 'name'), 'port': _v(x, 'listenport'), 'enabled': bool(_v(x, 'enabled', standaard=True)), 'descr': _v(x, 'descr', standaard='')} for x in _lijst(g('wg'))]
+    st['vpn'] = vpn
+    if g('users') is not None:
+        st['users'] = [{'id': _v(x, 'id'), 'name': _v(x, 'name'), 'descr': _v(x, 'descr', standaard=''), 'disabled': bool(_v(x, 'disabled', standaard=False)),
+                        'scope': _v(x, 'scope'), 'priv': _v(x, 'priv', standaard=[]), 'expires': _v(x, 'expires', standaard='')}
+                       for x in _lijst(g('users')) if _v(x, 'scope') != 'system' or _v(x, 'name') == 'admin']
+    if g('cas') is not None:
+        st['cas'] = [{'refid': _v(x, 'refid'), 'descr': _v(x, 'descr', standaard=''), **_cert_info(_v(x, 'crt'))} for x in _lijst(g('cas'))]
+    if g('certs') is not None:
+        st['certs'] = [{'id': _v(x, 'id'), 'refid': _v(x, 'refid'), 'descr': _v(x, 'descr', standaard=''), 'caref': _v(x, 'caref'), 'type': _v(x, 'type'),
+                        **_cert_info(_v(x, 'crt'))} for x in _lijst(g('certs'))]
+    if g('ovpncfg') is not None:
+        st['ovpnServers'] = [{'id': _v(x, 'vpnid', 'id'), 'name': _v(x, 'description', standaard=f"OpenVPN {_v(x, 'vpnid', 'id')}"), 'mode': _v(x, 'mode'),
+                              'proto': _v(x, 'protocol'), 'port': _v(x, 'local_port'), 'iface': _v(x, 'interface'), 'caref': _v(x, 'caref'), 'certref': _v(x, 'certref'),
+                              'dev': _v(x, 'dev_mode'), 'tlsType': _v(x, 'tls_type'), 'disabled': bool(_v(x, 'disable', standaard=False))} for x in _lijst(g('ovpncfg'))]
+    if st.get('users') is not None and st.get('certs') is not None and (g('users') is not None or g('certs') is not None):
+        per = {c['refid']: c for c in st['certs']}
+        ruw_users = {str(_v(x, 'id')): x for x in _lijst(g('users'))} if g('users') is not None else {}
+        for u in st['users']:
+            refs = _v(ruw_users.get(str(u['id'])) or {}, 'cert', standaard=None)
+            if refs is not None:
+                u['certrefs'] = refs if isinstance(refs, list) else [refs]
+            u['certs'] = [{k: per[r].get(k) for k in ('refid', 'cn', 'notAfter', 'days', 'caref', 'descr')} for r in u.get('certrefs') or [] if r in per]
+    if g('services') is not None:
+        st['services'] = [{'id': _v(x, 'id'), 'name': _v(x, 'name'), 'descr': _v(x, 'description', 'descr', standaard=''), 'running': bool(_v(x, 'status', standaard=False))}
+                          for x in _lijst(g('services'))]
+    st['errors'] = {**{k: v for k, v in (st.get('errors') or {}).items() if k not in ruw}, **fouten}
+    st['missing'] = sorted({*(st.get('missing') or []), *[k for k, v in ruw.items() if v == 404]} - {k for k, v in ruw.items() if v not in (404,) and not isinstance(v, Exception)})
+    return st
+
+
+def _pem(x) -> bytes | None:
+    """pfSense bewaart certificaten/sleutels als base64 van de PEM-tekst; de REST API geeft soms de PEM zelf."""
+    if not x:
+        return None
+    t = str(x).strip()
+    if '-----BEGIN' in t:
+        return t.encode()
+    try:
+        d = base64.b64decode(t)
+        return d if b'-----BEGIN' in d else None
+    except ValueError:
+        return None
+
+
+def _cert_info(crt) -> dict:
+    pem = _pem(crt)
+    if not pem:
+        return {}
+    try:
+        from cryptography import x509
+        c = x509.load_pem_x509_certificate(pem)
+        eind = c.not_valid_after_utc
+        cn = next((a.value for a in c.subject if a.oid == x509.NameOID.COMMON_NAME), '')
+        return {'cn': cn, 'notAfter': eind.strftime('%d-%m-%Y'), 'days': int((eind.timestamp() - time.time()) // 86400)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _verwerk_lees(fw: dict, sleutels: list, res: dict) -> dict:
+    ruw = {}
+    for k, r in zip(sleutels, res.get('results') or []):
+        try:
+            ruw[k] = _data(r)
+        except ApiFout as e:
+            ruw[k] = e
+    if ruw and all(isinstance(v, Exception) for v in ruw.values()):
+        raise next(iter(ruw.values()))
+    vorige = (_STAND.get(fw['id']) or (0, None))[1] or _stand_bestand(fw['id'])
+    st = _vorm(ruw, vorige)
+    st.update(at=datetime.now().strftime('%d-%m-%Y %H:%M'), ts=time.time(), server=res.get('server') or fw.get('deviceName'))
+    _STAND[fw['id']] = (time.time(), st)
+    threading.Thread(target=_stand_bewaar, args=(fw['id'], st), daemon=True).start()
+    return st
+
+
+# ---------------------------------------------------------------- opslag in SharePoint (versleuteld)
+def _sp():
+    from .h_declaratie import _graph
+    return _graph()
+
+
+def _schrijf_bestand(pad: str, data: bytes) -> None:
+    from .h_declaratie import _upload
+    g, site = _sp()
+    _upload(g, site, pad, _fernet().encrypt(data))
+
+
+def _lees_bestand(pad: str) -> bytes | None:
+    from .clients import GB
+    g, site = _sp()
+    r = g.s.get(f"{GB}/sites/{site}/drive/root:/{quote(pad)}:/content", headers={'Authorization': 'Bearer ' + g._token()}, timeout=60)
+    if r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise ApiFout(f'Bestand lezen in SharePoint lukte niet ({r.status_code}).')
+    try:
+        return _fernet().decrypt(r.content)
+    except InvalidToken as e:
+        raise ApiFout('Het bestand kon niet worden ontsleuteld.') from e
+
+
+def _stand_bewaar(fid: str, st: dict) -> None:
+    try:
+        _schrijf_bestand(f'{MAP}/{fid}/stand.bin', gzip.compress(json.dumps(st).encode()))
+    except Exception as e:  # noqa: BLE001
+        log.info('pfSense-stand bewaren (%s): %s', fid, e)
+
+
+def _stand_bestand(fid: str) -> dict | None:
+    try:
+        b = _lees_bestand(f'{MAP}/{fid}/stand.bin')
+        if b:
+            st = json.loads(gzip.decompress(b))
+            _STAND.setdefault(fid, (st.get('ts') or 0, st))
+            return st
+    except Exception as e:  # noqa: BLE001
+        log.info('pfSense-stand lezen (%s): %s', fid, e)
+    return None
+
+
+def _stand(fid: str) -> dict | None:
+    item = _STAND.get(fid)
+    return item[1] if item else _stand_bestand(fid)
+
+
+# ---------------------------------------------------------------- lezen en verversen
+def _ververs(fw: dict, wie: str = '', sleutels: list | None = None) -> str:
+    if _BEZIG.get(fw['id']) and (_JOBS.get(_BEZIG[fw['id']]) or {}).get('state') == 'wacht':
+        return _BEZIG[fw['id']]
+    weg = set(fw.get('missing') or [])
+    sl = [k for k in (sleutels or LEES) if k not in weg]
+    reqs = [{'m': 'GET', 'p': LEES[k]} for k in sl]
+
+    def na(job):
+        st = _verwerk_lees(fw, sl, job['result'])
+        if set(st.get('missing') or []) != weg:
+            _zet_fw(fw['id'], missing=st.get('missing') or [])
+    jid = _job(fw, 'lezen', reqs, wie=wie, na=na)
+    _BEZIG[fw['id']] = jid
+    return jid
+
+
+def _naar_buiten(fw: dict) -> dict:
+    return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
+                                   'lastBackup', 'backupChanged', 'pin', 'missing')} | {'prepared': bool(fw.get('pub'))}
+
+
+def _samenvatting(st: dict | None) -> dict:
+    if not st:
+        return {}
+    gw = st.get('gateways') or []
+    return {'at': st.get('at'), 'version': st.get('version'), 'gwDown': sum(1 for x in gw if str(x.get('status') or '').lower() not in ('online', 'none', '')),
+            'gateways': len(gw), 'cpu': st.get('cpu'), 'mem': st.get('mem'), 'leases': len(st.get('leases') or []),
+            'vpn': sum(x.get('conns') or 0 for x in (st.get('vpn') or {}).get('openvpn') or []),
+            'servicesDown': sum(1 for x in st.get('services') or [] if not x.get('running')), 'errors': len(st.get('errors') or {}),
+            'certsSoon': sum(1 for u in st.get('users') or [] if not u.get('disabled') and u.get('certs')
+                             and max((x.get('days') if x.get('days') is not None else -99999) for x in u['certs']) <= BIJNA)}
+
+
+@api('pf.lijst')
+def pf_lijst(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    d = _instellingen(bool(b.get('fresh')))
+    uit = []
+    for fw in d.get('firewalls') or []:
+        x = _naar_buiten(fw)
+        x['summary'] = _samenvatting((_STAND.get(fw['id']) or (0, None))[1])
+        x['busy'] = bool(_BEZIG.get(fw['id']))
+        uit.append(x)
+    _backup_bewaker_start()
+    return {'firewalls': sorted(uit, key=lambda x: (str(x.get('companyName') or '').lower(), str(x.get('name') or ''))),
+            'component': bool(component()), 'directie': is_directie(c.staat)}
+
+
+@api('pf.status')
+def pf_status(c: Ctx, b: dict) -> dict:
+    """{id, vers}: laatste stand direct, en verversen via Datto als hij ouder is dan 15 min (of bij vers)."""
+    _zet_auth(c)
+    fw = _fw(str(b.get('id') or ''))
+    st = _stand(fw['id'])
+    jid = _BEZIG.get(fw['id'])
+    if fw.get('state') == 'gekoppeld' and not jid and (b.get('vers') or not st or time.time() - (st.get('ts') or 0) > STAND_VERS):
+        jid = _ververs(fw, _wie(c))
+    job = _JOBS.get(jid) if jid else None
+    return {'firewall': _naar_buiten(fw), 'stand': st, 'busy': bool(job and job['state'] == 'wacht'),
+            'job': {k: job.get(k) for k in ('id', 'state', 'error', 'start', 'soort')} if job else None}
+
+
+@api('pf.job')
+def pf_job(c: Ctx, b: dict) -> dict:
+    j = _JOBS.get(str(b.get('job') or ''))
+    if not j:
+        return {'state': 'onbekend'}
+    uit = {k: j.get(k) for k in ('id', 'state', 'error', 'start', 'end', 'soort')}
+    uit['seconds'] = int((j.get('end') or time.time()) - j['start'])
+    if j['state'] == 'klaar' and j.get('uitkomst') is not None:
+        uit['result'] = j['uitkomst']
+    return uit
+
+
+# ---------------------------------------------------------------- toevoegen, koppelen, verwijderen (directie)
+def _eis_directie(c: Ctx) -> None:
+    if not is_directie(c.staat):
+        raise ApiFout('Een firewall toevoegen, koppelen of verwijderen mag alleen de directie.')
+
+
+def _check_adres(a: str) -> str:
+    a = str(a or '').strip().lower()
+    a = re.sub(r'^https?://', '', a).split('/')[0]
+    try:
+        ipaddress.ip_address(a)
+        return a
+    except ValueError:
+        if re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*', a):
+            return a
+    raise ApiFout(f"'{a}' is geen geldig IP-adres of hostnaam van de pfSense.")
+
+
+@api('pf.toevoegen')
+def pf_toevoegen(c: Ctx, b: dict) -> dict:
+    """{companyId, companyName, name, address, port, deviceUid, deviceName}: firewall vastleggen en de server voorbereiden (init-job)."""
+    _zet_auth(c)
+    _eis_directie(c)
+    if not b.get('deviceUid'):
+        raise ApiFout('Kies de server van de klant waarop de Datto-job draait.')
+    if b.get('companyId') in (None, ''):
+        raise ApiFout('Kies de klant.')
+    if not component():
+        raise ApiFout("Maak eerst in Datto RMM het component 'Justdata pfSense' (zie de uitleg in het venster).")
+    adres = _check_adres(b.get('address'))
+    schema = 'http' if b.get('scheme') == 'http' else 'https'
+    poort = int(b.get('port') or (80 if schema == 'http' else 443))
+    if not 1 <= poort <= 65535:
+        raise ApiFout('Ongeldige poort.')
+    fw = {'id': secrets.token_hex(6), 'companyId': int(b['companyId']), 'companyName': str(b.get('companyName') or ''), 'name': str(b.get('name') or 'pfSense').strip()[:60],
+          'address': adres, 'port': poort, 'scheme': schema, 'deviceUid': str(b['deviceUid']), 'deviceName': str(b.get('deviceName') or ''), 'state': 'voorbereiden',
+          'addedAt': datetime.now().strftime('%d-%m-%Y %H:%M'), 'addedBy': _wie(c)}
+    _wijzig(lambda d: d['firewalls'].append(fw))
+    jid = _init(fw)
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']} toegevoegd; server {fw['deviceName']} wordt voorbereid via Datto.")
+    return {'id': fw['id'], 'job': jid}
+
+
+def _init(fw: dict) -> str:
+    def na(job):
+        r = job['result']
+        _zet_fw(fw['id'], pub=r['pub'], state='sleutel', serverName=r.get('server') or fw.get('deviceName'))
+    return _job(fw, 'init', na=na)
+
+
+@api('pf.voorbereiden')
+def pf_voorbereiden(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    _eis_directie(c)
+    fw = _fw(str(b.get('id') or ''), True)
+    if b.get('deviceUid'):
+        fw = _zet_fw(fw['id'], deviceUid=str(b['deviceUid']), deviceName=str(b.get('deviceName') or ''), pub=None, state='voorbereiden')
+    return {'job': _init(fw)}
+
+
+@api('pf.koppel')
+def pf_koppel(c: Ctx, b: dict) -> dict:
+    """{id, apiKey, address?, port?}: API-sleutel een keer naar de server (versleuteld), certificaat vastpinnen en testen."""
+    _zet_auth(c)
+    _eis_directie(c)
+    fw = _fw(str(b.get('id') or ''), True)
+    sleutel = str(b.get('apiKey') or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9._\-]{16,200}', sleutel):
+        raise ApiFout('Plak de API-sleutel die je in pfSense hebt gemaakt (System > REST API > Keys).')
+    if b.get('address'):
+        fw = _zet_fw(fw['id'], address=_check_adres(b['address']), port=int(b.get('port') or fw.get('port') or 443),
+                     scheme='http' if b.get('scheme') == 'http' else 'https')
+    wie = _wie(c)
+
+    def na(job):
+        res = job['result']['results']
+        v = _data(res[0])
+        if v == 404:
+            raise ApiFout('De pfSense antwoordt, maar het REST API-pakket (v2) is er niet: installeer pfSense-pkg-RESTAPI.')
+        _zet_fw(fw['id'], state='gekoppeld', version=(v or {}).get('version') if isinstance(v, dict) else None, pin=job['result'].get('pin') or '',
+                linkedAt=datetime.now().strftime('%d-%m-%Y %H:%M'), linkedBy=wie, missing=[])
+        job['uitkomst'] = {'version': (v or {}).get('version') if isinstance(v, dict) else None}
+    jid = _job(fw, 'koppelen', [{'m': 'GET', 'p': LEES['version']}], key=sleutel, wie=wie, na=na)
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: API-sleutel versleuteld naar {fw.get('deviceName')} gestuurd om te koppelen.")
+    return {'job': jid}
+
+
+@api('pf.wijzig')
+def pf_wijzig(c: Ctx, b: dict) -> dict:
+    """{id, name?, companyId?, companyName?}: naam of klant aanpassen."""
+    _zet_auth(c)
+    _eis_directie(c)
+    velden = {}
+    if b.get('name'):
+        velden['name'] = str(b['name']).strip()[:60]
+    if b.get('companyId') not in (None, ''):
+        velden.update(companyId=int(b['companyId']), companyName=str(b.get('companyName') or ''))
+    fw = _zet_fw(str(b.get('id') or ''), **velden)
+    c.L(f"pfSense '{fw['name']}' gewijzigd.")
+    return {'ok': True}
+
+
+@api('pf.verwijder')
+def pf_verwijder(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    _eis_directie(c)
+    fid = str(b.get('id') or '')
+    fw = _fw(fid, True)
+    _wijzig(lambda d: d.__setitem__('firewalls', [x for x in d['firewalls'] if x.get('id') != fid]))
+    _STAND.pop(fid, None)
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']} uit de app gehaald (de sleutel blijft op {fw.get('deviceName')} tot je die map leegt).")
+    return {'ok': True}
+
+
+def _wie(c: Ctx) -> str:
+    try:
+        from .h_omgevingen import _wie as w
+        return w() or ''
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+# ---------------------------------------------------------------- beheren (iedereen met Justdata-login)
+def _ip_in(ip: str, iface: str, st: dict) -> None:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError as e:
+        raise ApiFout(f"'{ip}' is geen geldig IP-adres.") from e
+    i = next((x for x in st.get('interfaces') or [] if str(x.get('id')) == str(iface)), None)
+    if i and i.get('ip') and i.get('subnet'):
+        n = ipaddress.ip_network(f"{i['ip']}/{i['subnet']}", strict=False)
+        if a not in n:
+            raise ApiFout(f"{ip} valt niet in {i.get('name')} ({n}).")
+        if str(a) == i['ip'] or a in (n.network_address, n.broadcast_address):
+            raise ApiFout(f'{ip} is het adres van de pfSense zelf of het netwerk-/broadcastadres.')
+    for d in st.get('dhcp') or []:
+        if str(d.get('iface')) == str(iface) and d.get('from') and d.get('to'):
+            try:
+                if ipaddress.ip_address(d['from']) <= a <= ipaddress.ip_address(d['to']):
+                    raise ApiFout(f"{ip} ligt in de DHCP-reeks ({d['from']} - {d['to']}); kies een adres daarbuiten.")
+            except ValueError:
+                pass
+        for m in d.get('static') or []:
+            if m.get('ip') == ip:
+                raise ApiFout(f"{ip} is al vast toegewezen aan {m.get('hostname') or m.get('mac')}.")
+
+
+@api('pf.actie')
+def pf_actie(c: Ctx, b: dict) -> dict:
+    """{id, soort, ...}: wijziging op de pfSense via Datto. Soorten:
+    dhcp.vast {items: [{iface, mac, ip, hostname, descr}]}   vast DHCP-adres (ook in bulk)
+    dhcp.weg  {items: [{iface, id, mac}]}                    vaste toewijzing weghalen
+    regel     {items: [id], disabled: bool}                  firewallregel(s) aan/uit (daarna toepassen)
+    nat       {items: [id], disabled: bool}                  port forward(s) aan/uit
+    gebruiker {items: [id], disabled: bool}                  (VPN-)gebruiker(s) aan/uit
+    gebruiker.nieuw {name, password, descr}                  lokale gebruiker (bijv. OpenVPN)
+    wachtwoord {items: [id], password}                       wachtwoord van een gebruiker
+    dienst    {items: [id], action: restart|start|stop}      dienst herstarten
+    herstart  {}                                             de pfSense zelf herstarten"""
+    _zet_auth(c)
+    fw = _fw(str(b.get('id') or ''))
+    if fw.get('state') != 'gekoppeld':
+        raise ApiFout('Deze firewall is nog niet gekoppeld.')
+    st = _stand(fw['id']) or {}
+    soort = str(b.get('soort') or '')
+    items = b.get('items') or []
+    reqs, wat, toepassen = [], '', ''
+    if soort == 'dhcp.vast':
+        gezien = set()
+        for x in items[:100]:
+            mac = str(x.get('mac') or '').strip().lower()
+            if not re.fullmatch(r'[0-9a-f]{2}(:[0-9a-f]{2}){5}', mac):
+                raise ApiFout(f"'{x.get('mac')}' is geen geldig MAC-adres.")
+            ip = str(x.get('ip') or '').strip()
+            if ip in gezien:
+                raise ApiFout(f'{ip} staat dubbel in de keuze.')
+            gezien.add(ip)
+            _ip_in(ip, x.get('iface'), st)
+            host = re.sub(r'[^A-Za-z0-9-]', '-', str(x.get('hostname') or ''))[:63].strip('-')
+            reqs.append({'m': 'POST', 'p': '/api/v2/services/dhcp_server/static_mapping',
+                         'b': {'parent_id': x.get('iface'), 'mac': mac, 'ipaddr': ip, 'hostname': host, 'descr': str(x.get('descr') or '')[:120]}})
+        wat = f"vast DHCP-adres voor {len(reqs)} apparaat/apparaten ({', '.join(f'{x.get('hostname') or x.get('mac')} = {x.get('ip')}' for x in items[:8])})"
+        toepassen = '/api/v2/services/dhcp_server/apply'
+    elif soort == 'dhcp.weg':
+        for x in items[:100]:
+            reqs.append({'m': 'DELETE', 'p': f"/api/v2/services/dhcp_server/static_mapping?parent_id={quote(str(x.get('iface')))}&id={quote(str(x.get('id')))}"})
+        wat = f"{len(reqs)} vaste DHCP-toewijzing(en) weggehaald ({', '.join(str(x.get('label') or x.get('mac') or x.get('id')) for x in items[:8])})"
+        toepassen = '/api/v2/services/dhcp_server/apply'
+    elif soort in ('regel', 'nat', 'gebruiker'):
+        pad = {'regel': '/api/v2/firewall/rule', 'nat': '/api/v2/firewall/nat/port_forward', 'gebruiker': '/api/v2/user'}[soort]
+        uit = bool(b.get('disabled'))
+        for i in sorted({int(x) for x in items}, reverse=True)[:200]:
+            reqs.append({'m': 'PATCH', 'p': pad, 'b': {'id': i, 'disabled': uit}})
+        naam = {'regel': 'firewallregel(s)', 'nat': 'port forward(s)', 'gebruiker': 'gebruiker(s)'}[soort]
+        wat = f"{len(reqs)} {naam} {'uitgezet' if uit else 'aangezet'} ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
+        toepassen = '/api/v2/firewall/apply' if soort in ('regel', 'nat') else ''
+    elif soort == 'gebruiker.nieuw':
+        naam = str(b.get('name') or '').strip()
+        if not re.fullmatch(r'[A-Za-z0-9._-]{2,32}', naam):
+            raise ApiFout('Gebruikersnaam: 2-32 tekens, letters, cijfers, punt, streepje of underscore.')
+        _sterk(b.get('password'))
+        reqs.append({'m': 'POST', 'p': '/api/v2/user', 'b': {'name': naam, 'password': b['password'], 'descr': str(b.get('descr') or '')[:120],
+                                                              'priv': [p for p in (b.get('priv') or []) if re.fullmatch(r'[a-z0-9-]+', str(p))]}})
+        wat = f"gebruiker {naam} aangemaakt"
+    elif soort == 'wachtwoord':
+        _sterk(b.get('password'))
+        for i in items[:20]:
+            reqs.append({'m': 'PATCH', 'p': '/api/v2/user', 'b': {'id': int(i), 'password': b['password']}})
+        wat = f"wachtwoord gewijzigd van {', '.join(str(x) for x in (b.get('labels') or items)[:8])}"
+    elif soort == 'dienst':
+        act = str(b.get('action') or 'restart')
+        if act not in ('restart', 'start', 'stop'):
+            raise ApiFout('Onbekende dienstactie.')
+        for i in items[:30]:
+            reqs.append({'m': 'POST', 'p': '/api/v2/status/service', 'b': {'id': int(i), 'action': act}})
+        wat = f"dienst(en) {', '.join(str(x) for x in (b.get('labels') or items)[:8])}: {act}"
+    elif soort in ('nat.nieuw', 'nat.wijzig'):
+        x = b.get('nat') or {}
+        body = _nat_body(x, st)
+        if soort == 'nat.wijzig':
+            body['id'] = int(b.get('natId'))
+            reqs.append({'m': 'PATCH', 'p': '/api/v2/firewall/nat/port_forward', 'b': body})
+            wat = f"port forward '{body['descr']}' gewijzigd ({body['protocol']} {body['destination_port']} -> {body['target']}:{body['local_port']})"
+        else:
+            reqs.append({'m': 'POST', 'p': '/api/v2/firewall/nat/port_forward', 'b': body})
+            if x.get('rule', True):   # bijbehorende firewallregel (zonder regel komt het verkeer er niet door)
+                reqs.append({'m': 'POST', 'p': '/api/v2/firewall/rule', 'als': 0, 'b': {
+                    'type': 'pass', 'interface': [body['interface']], 'ipprotocol': 'inet', 'protocol': body['protocol'], 'source': body['source'],
+                    'destination': body['target'], 'destination_port': body['local_port'], 'descr': f"NAT {body['descr']}"[:120]}})
+            wat = f"port forward '{body['descr']}' aangemaakt ({body['protocol']} {body['destination_port']} -> {body['target']}:{body['local_port']}{', met firewallregel' if x.get('rule', True) else ''})"
+        toepassen = '/api/v2/firewall/apply'
+    elif soort == 'nat.weg':
+        ids = sorted({int(i) for i in items}, reverse=True)   # van achter naar voren: pfSense nummert na verwijderen opnieuw
+        for i in ids[:100]:
+            reqs.append({'m': 'DELETE', 'p': f'/api/v2/firewall/nat/port_forward?id={i}'})
+        wat = f"{len(reqs)} port forward(s) verwijderd ({', '.join(str(x) for x in (b.get('labels') or items)[:8])}); bijbehorende firewallregels blijven staan"
+        toepassen = '/api/v2/firewall/apply'
+    elif soort == 'vpn.nieuw':
+        naam = str(b.get('name') or '').strip()
+        if not re.fullmatch(r'[A-Za-z0-9._-]{2,32}', naam):
+            raise ApiFout('Gebruikersnaam: 2-32 tekens, letters, cijfers, punt, streepje of underscore.')
+        if any(u.get('name') == naam for u in st.get('users') or []):
+            raise ApiFout(f'Gebruiker {naam} bestaat al op deze pfSense.')
+        _sterk(b.get('password'))
+        ca = _ca_kiezen(st, b.get('caref'), b.get('serverId'))
+        reqs.append({'m': 'POST', 'p': '/api/v2/system/certificate/generate', 'b': _cert_body(naam, ca, b.get('days'))})
+        reqs.append({'m': 'POST', 'p': '/api/v2/user', 'als': 0, 'b': {'name': naam, 'password': b['password'], 'descr': str(b.get('descr') or '')[:120],
+                                                                        'cert': ['@@0:data.refid@@']}})
+        wat = f"OpenVPN-gebruiker {naam} met eigen certificaat aangemaakt (CA {ca.get('descr') or ca.get('cn') or ca['refid']})"
+    elif soort in ('cert.vernieuw', 'cert.nieuw'):
+        # vernieuwen: eerst de renew-functie van de REST API; ontbreekt die (of soort cert.nieuw), dan een nieuw certificaat
+        # met dezelfde naam bij dezelfde CA aanmaken en aan de gebruiker hangen (het oude valt daarmee weg bij de gebruiker).
+        per = {str(u['id']): u for u in st.get('users') or []}
+        nieuw = soort == 'cert.nieuw' or fw.get('noRenew')
+        for x in items[:50]:
+            u = per.get(str(x.get('userId')))
+            if not u:
+                raise ApiFout('Gebruiker niet gevonden; ververs eerst.')
+            oud = next((c for c in u.get('certs') or [] if c['refid'] == x.get('refid')), None) or (u.get('certs') or [None])[0]
+            if nieuw or not oud:
+                ca = _ca_kiezen(st, (oud or {}).get('caref'), b.get('serverId'))
+                i = len(reqs)
+                reqs.append({'m': 'POST', 'p': '/api/v2/system/certificate/generate', 'b': _cert_body(u['name'], ca, b.get('days'))})
+                andere = [r for r in u.get('certrefs') or [] if oud and r != oud['refid'] and r]
+                reqs.append({'m': 'PATCH', 'p': '/api/v2/user', 'als': i, 'b': {'id': int(u['id']), 'cert': andere + [f'@@{i}:data.refid@@']}})
+            else:
+                reqs.append({'m': 'POST', 'p': '/api/v2/system/certificate/renew', 'b': {'certref': oud['refid'], 'reusekey': False}})
+        wat = f"certificaat {'opnieuw gemaakt' if nieuw else 'vernieuwd'} voor {', '.join(str(x) for x in (b.get('labels') or [x.get('userId') for x in items])[:10])}"
+    elif soort == 'herstart':
+        reqs.append({'m': 'POST', 'p': '/api/v2/diagnostics/reboot', 'b': {}})
+        wat = 'de pfSense herstart'
+    else:
+        raise ApiFout('Onbekende actie.')
+    if not reqs:
+        raise ApiFout('Kies minstens een onderdeel.')
+    n_schrijf = len(reqs)
+    if toepassen:
+        reqs.append({'m': 'POST', 'p': toepassen, 'b': {}})
+    sl = [k for k in NA.get(soort, ()) if k not in set(fw.get('missing') or [])]
+    reqs += [{'m': 'GET', 'p': LEES[k]} for k in sl]
+    wie = _wie(c)
+    label = f"pfSense '{fw['name']}' van {fw['companyName']}"
+
+    def na(job):
+        res = job['result'].get('results') or []
+        fout = []
+        renew404 = soort == 'cert.vernieuw' and any(r.get('s') == 404 and q['p'].endswith('/renew') for r, q in zip(res, reqs))
+        if renew404:   # deze REST API kent vernieuwen niet: onthouden en meteen een nieuw certificaat maken
+            _zet_fw(fw['id'], noRenew=True)
+            b2 = {**b, 'soort': 'cert.nieuw'}
+            job['uitkomst'] = {'next': pf_actie(c, b2)['job'], 'ok': 0, 'failed': []}
+            return
+        for q, r in zip(reqs[:n_schrijf], res[:n_schrijf]):
+            if r.get('e') == 'overgeslagen':
+                fout.append('overgeslagen omdat de stap ervoor mislukte')
+                continue
+            try:
+                if _data(r) == 404:
+                    fout.append(f"deze functie ontbreekt in de REST API van deze pfSense ({q['p'].split('?')[0]})")
+            except ApiFout as e:
+                fout.append(str(e))
+        if toepassen and len(res) > n_schrijf:
+            try:
+                _data(res[n_schrijf])
+            except ApiFout as e:
+                fout.append(f'toepassen: {e}')
+        if sl:
+            _verwerk_lees(fw, sl, {'results': res[n_schrijf + (1 if toepassen else 0):], 'server': job['result'].get('server')})
+        job['uitkomst'] = {'ok': n_schrijf - len([f for f in fout if not f.startswith('toepassen')]), 'failed': fout[:10]}
+        log.info('%s: %s door %s (%d gelukt, %d fout)', label, wat, wie or '?', job['uitkomst']['ok'], len(fout))
+        if fout and len(fout) >= n_schrijf:
+            raise ApiFout(fout[0])
+    jid = _job(fw, soort, reqs, wie=wie, na=na)
+    c.L(f"{label}: {wat} (via Datto op {fw.get('deviceName')}).")
+    return {'job': jid}
+
+
+_POORT = re.compile(r'^\d{1,5}(:\d{1,5})?$|^[A-Za-z_][A-Za-z0-9_]{0,31}$')
+
+
+def _nat_body(x: dict, st: dict) -> dict:
+    iface = str(x.get('iface') or 'wan')
+    if st.get('interfaces') and not any(str(i.get('id')) == iface for i in st['interfaces']):
+        raise ApiFout(f'Interface {iface} bestaat niet op deze pfSense.')
+    proto = str(x.get('proto') or 'tcp').lower()
+    if proto not in ('tcp', 'udp', 'tcp/udp', 'icmp', 'any'):
+        raise ApiFout('Protocol: tcp, udp of tcp/udp.')
+    poort, lpoort = str(x.get('port') or '').strip(), str(x.get('localPort') or x.get('port') or '').strip()
+    if proto in ('tcp', 'udp', 'tcp/udp') and (not _POORT.match(poort) or not _POORT.match(lpoort)):
+        raise ApiFout("Poort: een nummer (443), een reeks (8000:8010) of een alias.")
+    doel = str(x.get('target') or '').strip()
+    try:
+        ipaddress.ip_address(doel)
+    except ValueError:
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,31}', doel):
+            raise ApiFout(f"'{doel}' is geen geldig intern IP-adres of alias.") from None
+    bron = str(x.get('src') or 'any').strip() or 'any'
+    if bron != 'any':
+        try:
+            ipaddress.ip_network(bron, strict=False)
+        except ValueError:
+            if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,31}', bron):
+                raise ApiFout(f"Bron '{bron}': any, een IP-adres/netwerk of een alias.") from None
+    return {'interface': iface, 'ipprotocol': 'inet', 'protocol': proto, 'source': bron, 'destination': str(x.get('dst') or 'wanip').strip() or 'wanip',
+            'destination_port': poort, 'target': doel, 'local_port': lpoort, 'descr': str(x.get('descr') or '').strip()[:120] or f'{proto} {poort} naar {doel}',
+            'disabled': bool(x.get('disabled'))}
+
+
+def _ca_kiezen(st: dict, caref=None, server_id=None) -> dict:
+    cas = st.get('cas') or []
+    if not cas:
+        raise ApiFout('Er zijn nog geen certificaatautoriteiten bekend van deze pfSense. Kies Vernieuwen en probeer het daarna opnieuw.')
+    if caref:
+        ca = next((x for x in cas if x['refid'] == caref), None)
+        if ca:
+            return ca
+    srv = [x for x in st.get('ovpnServers') or [] if not x.get('disabled') and (server_id is None or str(x['id']) == str(server_id))]
+    ca = next((x for s_ in srv for x in cas if x['refid'] == s_.get('caref')), None)
+    return ca or cas[0]
+
+
+def _cert_body(naam: str, ca: dict, dagen=None) -> dict:
+    d = int(dagen or CERT_DAGEN)
+    if not 1 <= d <= 3650:
+        raise ApiFout('Looptijd: 1 tot 3650 dagen.')
+    return {'descr': naam, 'caref': ca['refid'], 'keytype': 'RSA', 'keylen': 2048, 'digest_alg': 'sha256', 'lifetime': d,
+            'dn_commonname': naam, 'type': 'user'}
+
+
+# ---------------------------------------------------------------- OpenVPN-pakket voor een gebruiker (.ovpn met alles erin)
+def _ovpn(srv_ruw: dict, ca_pem: bytes, crt_pem: bytes, key_pem: bytes, host: str, auth_user: bool, server_cn: str = '') -> str:
+    proto = str(_v(srv_ruw, 'protocol', standaard='UDP4')).lower()
+    tcp = proto.startswith('tcp')
+    proto = ('tcp4-client' if '4' in proto else 'tcp6-client' if '6' in proto else 'tcp-client') if tcp else (proto if proto in ('udp4', 'udp6', 'udp') else 'udp4')
+    ciphers = _v(srv_ruw, 'data_ciphers', standaard=['AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305'])
+    if isinstance(ciphers, str):
+        ciphers = [x for x in re.split(r'[,:\s]+', ciphers) if x]
+    r = ['dev ' + str(_v(srv_ruw, 'dev_mode', standaard='tun')), 'persist-tun', 'persist-key', f"data-ciphers {':'.join(ciphers)}",
+         f"data-ciphers-fallback {_v(srv_ruw, 'data_ciphers_fallback', standaard='AES-256-CBC')}", f"auth {_v(srv_ruw, 'digest', standaard='SHA256')}",
+         'tls-client', 'client', 'resolv-retry infinite', f"remote {host} {_v(srv_ruw, 'local_port', standaard='1194')} {proto}", 'nobind',
+         'verb 3']
+    if server_cn and '"' not in server_cn:
+        r.append(f'verify-x509-name "{server_cn}" name')   # zoals de export van pfSense: alleen deze server vertrouwen
+    if auth_user:
+        r.append('auth-user-pass')
+    r.append('remote-cert-tls server')
+    if not tcp:
+        r.append('explicit-exit-notify')
+    r += ['<ca>', ca_pem.decode().strip(), '</ca>', '<cert>', crt_pem.decode().strip(), '</cert>', '<key>', key_pem.decode().strip(), '</key>']
+    tls = _v(srv_ruw, 'tls')
+    if tls:
+        t = str(tls).strip()
+        if 'BEGIN OpenVPN' not in t:
+            try:
+                t = base64.b64decode(t).decode().strip()
+            except ValueError:
+                t = ''
+        if t:
+            soort = 'tls-crypt' if str(_v(srv_ruw, 'tls_type', standaard='auth')).lower() == 'crypt' else 'tls-auth'
+            if soort == 'tls-auth':
+                r.append('key-direction 1')
+            r += [f'<{soort}>', t, f'</{soort}>']
+    return '\n'.join(r) + '\n'
+
+
+@api('pf.vpn.export')
+def pf_vpn_export(c: Ctx, b: dict) -> dict:
+    """{id, userId, refid?, serverId?, host}: OpenVPN-configuratie (.ovpn met CA, certificaat, sleutel en TLS-sleutel) naar Downloads.
+    Werkt met OpenVPN Connect en OpenVPN GUI (importeren). Het pfSense-installatiepakket (.exe) maakt de REST API niet."""
+    _zet_auth(c)
+    fw = _fw(str(b.get('id') or ''))
+    st = _stand(fw['id']) or {}
+    u = next((x for x in st.get('users') or [] if str(x['id']) == str(b.get('userId'))), None)
+    if not u:
+        raise ApiFout('Gebruiker niet gevonden; ververs eerst.')
+    cert = next((x for x in u.get('certs') or [] if x['refid'] == b.get('refid')), None) or next(iter(sorted(u.get('certs') or [], key=lambda x: -(x.get('days') or -99999))), None)
+    if not cert:
+        raise ApiFout(f"{u['name']} heeft geen certificaat. Maak eerst een certificaat (Certificaat vernieuwen).")
+    host = _check_adres(b.get('host') or fw.get('vpnHost') or '')
+    if host != fw.get('vpnHost'):
+        _zet_fw(fw['id'], vpnHost=host)
+    wie = _wie(c)
+
+    def na(job):
+        res = job['result'].get('results') or []
+        certs, cas, srvs = (_lijst(_data(r)) for r in res[:3])
+        crt = next((x for x in certs if _v(x, 'refid') == cert['refid']), None)
+        if not crt or not _pem(_v(crt, 'prv')):
+            raise ApiFout('De private sleutel van dit certificaat staat niet op de pfSense (extern aangemaakt?). Maak een nieuw certificaat.')
+        ca = next((x for x in cas if _v(x, 'refid') == _v(crt, 'caref')), None)
+        actief = [x for x in srvs if not _v(x, 'disable', standaard=False)]
+        srv = next((x for x in actief if str(_v(x, 'vpnid', 'id')) == str(b.get('serverId'))), None) or \
+            next((x for x in actief if _v(x, 'caref') == _v(crt, 'caref')), None) or (actief or [None])[0]
+        if not ca or not srv:
+            raise ApiFout('Geen passende OpenVPN-server of CA gevonden op deze pfSense.')
+        tekst = _ovpn(srv, _pem(_v(ca, 'crt')), _pem(_v(crt, 'crt')), _pem(_v(crt, 'prv')), host,
+                      'user' in str(_v(srv, 'mode', standaard='server_tls_user')),
+                      _cert_info(_v(next((x for x in certs if _v(x, 'refid') == _v(srv, 'certref')), {}), 'crt')).get('cn', ''))
+        map_ = Path.home() / 'Downloads'
+        if not map_.is_dir():
+            map_ = Path.home()
+        veilig = re.sub(r'[^A-Za-z0-9._-]', '-', f"{fw['companyName']}-{u['name']}")[:80].strip('-')
+        doel = map_ / f'{veilig}.ovpn'
+        doel.write_text(tekst, encoding='utf-8')
+        job['uitkomst'] = {'path': str(doel), 'name': doel.name, 'user': u['name'], 'valid': cert.get('notAfter')}
+        log.info("pfSense '%s': OpenVPN-pakket van %s geexporteerd door %s", fw['name'], u['name'], wie or '?')
+    jid = _job(fw, 'vpn.export', [{'m': 'GET', 'p': LEES['certs']}, {'m': 'GET', 'p': LEES['cas']}, {'m': 'GET', 'p': LEES['ovpncfg']}], wie=wie, na=na)
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} wordt gemaakt.")
+    return {'job': jid}
+
+
+def _sterk(pw) -> None:
+    pw = str(pw or '')
+    if len(pw) < 12 or not re.search(r'[A-Z]', pw) or not re.search(r'[a-z]', pw) or not re.search(r'\d', pw):
+        raise ApiFout('Wachtwoord: minimaal 12 tekens met hoofdletter, kleine letter en cijfer.')
+
+
+# ---------------------------------------------------------------- configuratieback-ups
+def _backup_job(fw: dict, wie: str = 'automatisch') -> str:
+    def na(job):
+        r = (job['result'].get('results') or [None])[0]
+        d = _data(r)
+        if d == 404:
+            raise ApiFout('Deze pfSense kent /api/v2/diagnostics/command_prompt niet (REST API v2 bijwerken).')
+        xml = str((d or {}).get('output') if isinstance(d, dict) else d or '')
+        if '<pfsense' not in xml[:500]:
+            raise ApiFout('De pfSense gaf geen geldige configuratie terug.')
+        h = hashlib.sha256(xml.encode()).hexdigest()
+        oud = _fw(fw['id'], True)
+        nu = datetime.now()
+        if oud.get('backupHash') == h:
+            _zet_fw(fw['id'], lastBackup=nu.strftime('%d-%m-%Y %H:%M'), lastBackupTs=time.time())
+            job['uitkomst'] = {'changed': False}
+            return
+        naam = f"config-{nu.strftime('%Y%m%d-%H%M')}.xml"
+        _schrijf_bestand(f"{MAP}/{fw['id']}/backups/{naam}.bin", gzip.compress(xml.encode()))
+        _zet_fw(fw['id'], lastBackup=nu.strftime('%d-%m-%Y %H:%M'), lastBackupTs=time.time(), backupHash=h,
+                backupChanged=nu.strftime('%d-%m-%Y %H:%M') if oud.get('backupHash') else oud.get('backupChanged'))
+        if oud.get('backupHash'):
+            log.info("pfSense '%s' van %s: configuratie gewijzigd sinds de vorige back-up (%s)", fw['name'], fw['companyName'], naam)
+        job['uitkomst'] = {'changed': bool(oud.get('backupHash')), 'name': naam}
+    return _job(fw, 'backup', [{'m': 'POST', 'p': '/api/v2/diagnostics/command_prompt', 'b': {'command': 'cat /conf/config.xml'}}], wie=wie, na=na)
+
+
+@api('pf.backup')
+def pf_backup(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    fw = _fw(str(b.get('id') or ''))
+    if fw.get('state') != 'gekoppeld':
+        raise ApiFout('Deze firewall is nog niet gekoppeld.')
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: configuratieback-up gestart.")
+    return {'job': _backup_job(fw, _wie(c))}
+
+
+@api('pf.backups')
+def pf_backups(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    fw = _fw(str(b.get('id') or ''))
+    g, site = _sp()
+    try:
+        r = g.get(f"/sites/{site}/drive/root:/{quote(f'{MAP}/{fw['id']}/backups')}:/children?$select=name,size,createdDateTime,createdBy&$top=200")
+    except ApiFout as e:
+        if e.status == 404:
+            return {'items': []}
+        raise
+    items = [{'name': x['name'][:-4], 'size': x.get('size'), 'at': x.get('createdDateTime'), 'by': ((x.get('createdBy') or {}).get('user') or {}).get('displayName')}
+             for x in r.get('value') or [] if x['name'].endswith('.bin')]
+    return {'items': sorted(items, key=lambda x: x['name'], reverse=True)}
+
+
+@api('pf.backup.download')
+def pf_backup_download(c: Ctx, b: dict) -> dict:
+    """{id, name}: back-up ontsleutelen naar Downloads (bevat wachtwoord-hashes en VPN-sleutels: alleen de directie)."""
+    _zet_auth(c)
+    _eis_directie(c)
+    fw = _fw(str(b.get('id') or ''))
+    naam = str(b.get('name') or '')
+    if not re.fullmatch(r'config-\d{8}-\d{4}\.xml', naam):
+        raise ApiFout('Ongeldige naam.')
+    data = _lees_bestand(f"{MAP}/{fw['id']}/backups/{naam}.bin")
+    if not data:
+        raise ApiFout('Deze back-up bestaat niet meer.')
+    map_ = Path.home() / 'Downloads'
+    if not map_.is_dir():
+        map_ = Path.home()
+    veilig = re.sub(r'[^A-Za-z0-9 ._-]', '', f"{fw['companyName']} {fw['name']}")[:60].strip() or 'pfsense'
+    doel = map_ / f'{veilig} {naam}'
+    doel.write_bytes(gzip.decompress(data))
+    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: back-up {naam} opgeslagen in Downloads.")
+    return {'path': str(doel), 'name': doel.name}
+
+
+_BEWAKER: dict = {}
+
+
+def _backup_bewaker_start() -> None:
+    """Een keer per uur kijken welke gekoppelde firewalls langer dan een dag geen back-up hebben (gedeeld tijdstip, vers gelezen)."""
+    if _BEWAKER.get('t'):
+        return
+
+    def lus() -> None:
+        from .clients import achtergrond
+        time.sleep(90)
+        while True:
+            try:
+                with achtergrond():
+                    for fw in _instellingen(True).get('firewalls') or []:
+                        if fw.get('state') == 'gekoppeld' and time.time() - float(fw.get('lastBackupTs') or 0) > BACKUP_ELKE \
+                                and time.time() - float(fw.get('backupTry') or 0) > 6 * 3600:
+                            _zet_fw(fw['id'], backupTry=time.time())   # andere apps van collega's slaan hem dan over
+                            _backup_job(fw)
+                            time.sleep(30)
+            except Exception as e:  # noqa: BLE001
+                log.info('pfSense-back-upbewaker: %s', e)
+            time.sleep(3600)
+    _BEWAKER['t'] = threading.Thread(target=lus, daemon=True, name='pf-backup')
+    _BEWAKER['t'].start()
+
+
+def vergeet() -> None:
+    """Afmelden: standen (klantgegevens) uit het geheugen."""
+    _STAND.clear()
+    _CACHE.clear()
+
+
+# ---------------------------------------------------------------- documentatie (IT Glue)
+def voor_documentatie(company_id, naam: str = '') -> list[dict]:
+    """Laatste stand van de pfSense(s) van een klant, zonder Datto-job (die duurt te lang). Geeft NOOIT een fout."""
+    try:
+        uit = []
+        for fw in _instellingen().get('firewalls') or []:
+            if company_id is not None and str(fw.get('companyId')) == str(company_id) and fw.get('state') == 'gekoppeld':
+                st = _stand(fw['id'])
+                if st:
+                    uit.append({'firewall': _naar_buiten(fw), 'stand': st})
+        return uit
+    except Exception as e:  # noqa: BLE001
+        log.info('pfSense-documentatie %s: %s', naam, e)
+        return []
