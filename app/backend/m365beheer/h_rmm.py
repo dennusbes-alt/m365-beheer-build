@@ -196,7 +196,7 @@ def _apparaten(vers: bool = False) -> list[dict]:
     wachtte elke eerste klik 15-30 s op Datto); anders ophalen."""
     item = _APP_CACHE.get('dev')
     oud = time.time() - item[0] if item else None
-    if item and not vers and oud < 120:
+    if item and not vers and oud < 40:   # v2.126.4: online/offline moet snel kloppen (scherm vraagt elke 30 s)
         return item[1]
     if item and not vers and oud < 8 * 3600:
         if not _APP_CACHE.get('devBezig'):
@@ -361,6 +361,11 @@ def rmm_apparaat(c: Ctx, b: dict) -> dict:
         ruw = _req('GET', f'/api/v2/device/{uid}')
         _log_velden('apparaat-detail', ruw)
         d = _vorm(ruw)
+        item = _APP_CACHE.get('dev')   # v2.126.4: de lijst meteen dezelfde online-stand geven
+        if item:
+            for x in item[1]:
+                if x['uid'] == uid:
+                    x.update(online=d['online'], lastSeen=d['lastSeen'] or x['lastSeen'], user=d['user'] or x['user'])
     except ApiFout:
         d = next((x for x in _apparaten() if x['uid'] == uid), None)
         if not d:

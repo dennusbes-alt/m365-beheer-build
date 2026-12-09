@@ -3,7 +3,7 @@
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useState } from 'react';
 import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
-import { act, api, lees } from './api.js';
+import { act, api, lees, rust } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365, useM365 } from './koppelingen.js';
@@ -269,6 +269,16 @@ export function Apparaten() {
     if (t.length === 1) setSel(t[0]);
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel) { setDet(null); api('rmm.apparaat', { uid: sel.uid }, { quiet: true }).then(setDet).catch(() => setDet({ device: sel, company: null })); } }, [sel]);
+  // v2.126.4: online/offline werkt zichzelf bij (lijst elke 30 s, gekozen apparaat elke 15 s), zonder op Vernieuwen te klikken
+  useEffect(() => {
+    let t; const tik = () => { t = setTimeout(() => { if (!document.hidden) lees('rmm.apparaten', { q, all: true }, (x) => setD(x), { achter: true }).catch(() => {}); tik(); }, rust(30000)); };
+    tik(); return () => clearTimeout(t);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!sel) return undefined;
+    let t; const tik = () => { t = setTimeout(() => { if (!document.hidden) api('rmm.apparaat', { uid: sel.uid }, { quiet: true, achter: true }).then((n) => setDet((o) => (o && o.device?.uid === sel.uid ? { ...o, ...n } : o))).catch(() => {}); tik(); }, rust(15000)); };
+    tik(); return () => clearTimeout(t);
+  }, [sel]);
   if (d && d.configured === false) return <Msg kind="info">Datto RMM is nog niet gekoppeld. De app-beheerder doet dit onder Servicedesk &gt; Instellingen.</Msg>;
   const x = det?.device || sel;
   const rij = (l, w) => (w ? <div className="mk-rij"><span>{l}</span><b>{w}</b></div> : null);

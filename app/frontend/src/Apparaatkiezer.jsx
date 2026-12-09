@@ -3,7 +3,7 @@
 // - een: klik = kiezen (details rechts), dubbelklik = meteen doorgaan;  meer: aanvinken, ook per klant en alles tegelijk.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, Laptop, RefreshCw, Server, Wifi, WifiOff } from 'lucide-react';
-import { lees } from './api.js';
+import { lees, rust } from './api.js';
 import { Msg } from './overlays.jsx';
 import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
 import { EdrBlok } from './Edr.jsx';
@@ -34,6 +34,11 @@ export function ApparaatKiezer({ companyId, company, meer = false, value, onChan
       .catch((e) => setD({ error: e.message, devices: [] }));
   };
   useEffect(() => { laad(false); }, [alle, companyId, company]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // v2.126.4: online/offline werkt zichzelf bij
+    let t; const tik = () => { t = setTimeout(() => { const n = beurt.current; const zet = (x) => { if (beurt.current === n && x) setD(x); };
+      if (!document.hidden) (alle ? lees('rmm.apparaten', { all: true }, zet, { achter: true }) : lees('rmm.siteapparaten', { companyId, companyName: company }, zet, { achter: true })).catch(() => {}); tik(); }, rust(30000)); };
+    tik(); return () => clearTimeout(t);
+  }, [alle, companyId, company]); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = d?.devices || [];
   const gekozen = meer ? value || [] : value ? [value] : [];
   const aan = (x) => gekozen.some((y) => y.uid === x.uid);
