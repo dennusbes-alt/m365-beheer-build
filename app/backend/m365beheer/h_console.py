@@ -164,24 +164,17 @@ def wie() -> str:
 
 
 def mag(c: Ctx) -> bool:
+    """v2.126.5 (keuze Justdata): iedereen met een Justdata-login gebruikt de console (PowerShell, CMD, bestanden, RDP, services, register,
+    logboeken), behalve de administratie. Hangt niet meer af van een gedeelde instelling (die gaf collega's na de update nog geen toegang)."""
+    from .rechten import is_administratie, is_justdata
     if is_directie(c.staat):
         return True
-    w = wie()
-    if w == 'iedereen':
-        return True
-    if w == 'l2':
-        from . import h_autotask as A
-        try:
-            at = A._at()
-            return bool(A.mijn_niveau(at, A._ik(at))['l2'])
-        except ApiFout:
-            return False
-    return False
+    return is_justdata(c.staat) and not is_administratie(c.staat)
 
 
 def _eis(c: Ctx) -> None:
     if not mag(c):
-        raise ApiFout('Je hebt geen toegang tot de console. De directie stelt in wie dat mag (Instellingen > Datto RMM en klantomgevingen).')
+        raise ApiFout('De console is er voor de servicedesk en de directie (niet voor de administratie).')
 
 
 def _sessie(c: Ctx, b: dict) -> dict:
@@ -344,7 +337,7 @@ def con_status(c: Ctx, b: dict) -> dict:
     except ApiFout as e:
         return {'allowed': m, 'ready': False, 'reason': str(e), 'directie': is_directie(c.staat), 'who': wie()}
     mist = [v for v in ('ConsoleRelay', 'ConsoleSession', 'ConsoleToken', 'ConsoleBoot', 'ConsoleKey') if v not in (comp or {}).get('variables', [])]
-    reden = ('Je hebt geen toegang tot de console (de directie stelt dit in).' if not m else "Het Datto-component 'Justdata console' bestaat nog niet." if not comp
+    reden = ('De console is er voor de servicedesk en de directie.' if not m else "Het Datto-component 'Justdata console' bestaat nog niet." if not comp
              else f"Het component 'Justdata console' mist variabele(n): {', '.join(mist)}." if mist else '')
     return {'allowed': m, 'ready': not reden, 'reason': reden, 'directie': is_directie(c.staat), 'who': wie()}
 

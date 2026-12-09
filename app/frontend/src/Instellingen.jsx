@@ -205,8 +205,7 @@ function ConsoleInstellen() {
       {s.ready ? <Msg kind="ok">Het component Justdata console staat klaar in Datto.</Msg> : <Msg kind="warn">{s.reason} Maak het eenmalig aan in Datto RMM: Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell, naam precies <b>Justdata console</b>, script
         <b> Justdata-console.ps1</b>, timeout <b>7500</b> seconden en de variabelen (String, standaardwaarde -): <b>ConsoleRelay, ConsoleSession, ConsoleToken, ConsoleBoot, ConsoleKey</b>.</Msg>}
       <label className="f">Wie mag de console gebruiken?</label>
-      <select value={s.who} onChange={async (e) => { const r = await act('con.rechten.set', { who: e.target.value }); if (r) setS({ ...s, who: r.who }); }} style={{ width: 'auto', minWidth: 280 }}>
-        <option value="directie">Alleen de directie</option><option value="l2">Directie en Level 2</option><option value="iedereen">Alle Justdata-medewerkers</option></select>
+      <div>Iedereen van Justdata (servicedesk en directie), behalve de administratie.</div>
       <div className="hint">De console werkt als SYSTEM: volledige beheerrechten op de computer van de klant. Elke sessie hoort bij een ticket en de opdrachten komen als interne notitie op dat ticket.</div>
       <div className="btns">
         <Btn s v={s.ready ? '' : 'p'} onClick={async () => { const r = await act('con.script', {}); if (r) navigator.clipboard.writeText(r.text).then(() => toast('Script gekopieerd: plak het in het Datto-component.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e')); }}>Script kopiëren</Btn>
