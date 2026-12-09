@@ -47,6 +47,9 @@ if sys.platform == 'darwin':
             'NSHighResolutionCapable': True,
         },
     )
+elif sys.platform.startswith('linux'):
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='justdata-beheer', console=True, upx=False)
+    coll = COLLECT(exe, a.binaries, a.datas, name=NAAM, upx=False)
 else:
     from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
                                                      VarFileInfo, VarStruct, VSVersionInfo)

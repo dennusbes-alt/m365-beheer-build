@@ -36,6 +36,8 @@ const START_IMPORTS = {
 const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi] =
   ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
+const Scherm = lazy(() => import('./Scherm.jsx'));   // dashboard op de tv (v2.129.0)
+const SchermLogin = lazy(() => import('./Scherm.jsx').then((m) => ({ default: m.SchermLogin })));
 const Mark = lazy(() => import('./Mark.jsx'));   // AI companion (v2.100), pas geladen na het inloggen
 export const startVooraf = () => {   // als het rustig is: alles alvast inladen, zodat wisselen direct gaat
   const doe = () => {
@@ -224,6 +226,7 @@ export default function App() {
   const [fase, setFase] = useState('boot');   // boot | login | klanten | app
   const [user, setUser] = useState(null);
   const [klanten, setKlanten] = useState(null);
+  const [tv, setTv] = useState(null);   // Linux: aanmelden in dit venster zelf
   // Eerste scherm: technisch beheer (klant kiezen), back-up, e-mailbeveiliging, management of Autotask; keuze onthouden
   const [appBeheer, setAppBeheer] = useState(false);
   const [justdata, setJustdata] = useState(false);   // Back-up, e-mailbeveiliging en Autotask alleen met een Justdata-login
@@ -234,7 +237,7 @@ export default function App() {
   const [pax8Inkoop, setPax8Inkoop] = useState(false);         // Pax8: bestellen, klantenoverzicht, bestelhistorie (vier vaste personen)
   const [alleenAdm, setAlleenAdm] = useState(false);           // de administratie zonder Autotask: alleen Facturatie en Declaraties
   useEffect(() => {
-    if (!user) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setPax8Inkoop(false); setAdministratie(false); setAlleenAdm(false); return; }
+    if (!user || user.scherm) { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); setPax8Inkoop(false); setAdministratie(false); setAlleenAdm(false); return; }
     api('app.rol', {}, { quiet: true }).then((x) => { setAppBeheer(!!(x && x.admin)); setJustdata(!!(x && x.justdata)); setDirectie(!!(x && x.directie)); setBilling(!!(x && x.billing)); setSales(!!(x && x.sales)); setPax8Inkoop(!!(x && x.pax8Inkoop));
       setAdministratie(!!(x && x.administratie)); setAlleenAdm(!!(x && x.alleenAdministratie)); if (x && x.alleenAdministratie) setEersteState('declaraties'); })
       .catch(() => { setAppBeheer(false); setJustdata(false); setDirectie(false); setBilling(false); setSales(false); });
@@ -318,7 +321,8 @@ export default function App() {
     addEventListener('pagehide', bye);
     act('auth.status', {}, { nobusy: true, quiet: true }).then((s) => {
       if (s) setVersie(s.version || '');
-      if (s && s.loggedIn) { setUser(s.user); setFase('klanten'); } else setFase('login');
+      if (s && s.tv) setTv({ bekend: !!s.tvAccount });
+      if (s && s.loggedIn) { setUser(s.user); setFase(s.user?.scherm ? 'scherm' : 'klanten'); } else setFase('login');
     });
     // Updatecontrole: loopt op de achtergrond; server onbereikbaar = gewoon doorgaan
     act('update.status', {}, { nobusy: true, quiet: true }).then((u) => {
@@ -636,7 +640,9 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   if (typeof window !== 'undefined') window.__jdTerug = terugNaar;
   let inhoud;
   if (fase === 'boot') inhoud = <div className="splash"><Loading text="Starten..." /></div>;
-  else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase('klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;
+  else if (fase === 'scherm') inhoud = <Suspense fallback={null}><Scherm tv={!!tv} /></Suspense>;
+  else if (fase === 'login' && tv) inhoud = <Suspense fallback={null}><SchermLogin bekend={tv.bekend} /></Suspense>;
+  else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase(u?.scherm ? 'scherm' : 'klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;
   else if (fase === 'klanten') {
     const [g, l] = labelVan[eerste] || labelVan.technisch || ['', ''];
     inhoud = (
@@ -715,7 +721,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
       {inhoud}
       {actOpen && <Activiteit onClose={() => setActOpen(false)} />}
       {justdata && fase !== 'login' && fase !== 'boot' && <><TicketVensterHost /><BedrijfVensterHost /><InlogMelding /></>}
-      {fase !== 'login' && fase !== 'boot' && <AanmeldBalk />}
+      {fase !== 'login' && fase !== 'boot' && fase !== 'scherm' && <AanmeldBalk />}
       {justdata && !alleenAdm && (fase === 'klanten' || fase === 'app') && <Suspense fallback={null}><Mark functies={functies} /></Suspense>}
       <Overlays />
     </AppCtx.Provider>

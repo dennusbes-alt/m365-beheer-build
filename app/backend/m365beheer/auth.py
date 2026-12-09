@@ -120,6 +120,7 @@ class Auth:
         self._apps: dict[tuple[str, str], msal.PublicClientApplication] = {}
         self.account: dict | None = None        # MSAL-account van de beheerder
         self.home_tenant: str = ''
+        self.geen_browser = False               # scherm (tv_linux): nooit een losse browser openen
         self.naam: str = ''
         self._memo: dict[tuple[str, str], tuple[str, float]] = {}   # (soort, tenant) -> (token, verloopt)
         self._http_cache: dict = {}                                  # MSAL-discovery, gedeeld door alle klanten
@@ -165,6 +166,8 @@ class Auth:
 
     def _interactief(self, client: str, tenant: str, scopes: list[str], prompt: str | None = None) -> dict:
         app = self._app(client, tenant)
+        if self.geen_browser:   # scherm (tv): aanmelden kan alleen in het venster zelf
+            raise AanmeldenNodig(AANMELD_TEKST)
         hint = (self.account or {}).get('username')
         with self.login_lock:
             kw = dict(scopes=scopes, prompt=prompt, login_hint=hint if not prompt else None, timeout=300)
@@ -194,6 +197,27 @@ class Auth:
         if not CLIENT_ID:
             raise LoginFout('De app-registratie ontbreekt in deze versie (appid.py). Neem contact op met de beheerder.')
         res = self._interactief(CLIENT_ID, 'organizations', SCOPES['graph'], prompt='select_account')
+        return self._vastleggen(res)
+
+    def login_begin(self, poort: int, hint: str = '', ander: bool = False) -> dict:
+        """Scherm (tv, v2.129.0): aanmelden in het eigen browservenster van het scherm; dat komt terug op de server van de app."""
+        if not CLIENT_ID:
+            raise LoginFout('De app-registratie ontbreekt in deze versie (appid.py). Neem contact op met de beheerder.')
+        kw = {'prompt': 'select_account'} if ander else {'login_hint': hint} if hint else {}
+        flow = self._app(CLIENT_ID, 'organizations').initiate_auth_code_flow(SCOPES['graph'], redirect_uri=f'http://localhost:{poort}', response_mode='form_post', **kw)
+        if 'auth_uri' not in flow:
+            raise LoginFout(_fout(flow))
+        return flow
+
+    def login_eind(self, flow: dict, antwoord: dict) -> dict:
+        res = self._app(CLIENT_ID, 'organizations').acquire_token_by_auth_code_flow(flow, antwoord)
+        if 'access_token' not in res:
+            raise LoginFout(_fout(res))
+        with self.lock:
+            self._memo.clear()
+        return self._vastleggen(res)
+
+    def _vastleggen(self, res: dict) -> dict:
         claims = res.get('id_token_claims') or {}
         app = self._app(CLIENT_ID, 'organizations')
         accounts = [a for a in app.get_accounts() if a.get('home_account_id', '').startswith(claims.get('oid', '~'))]

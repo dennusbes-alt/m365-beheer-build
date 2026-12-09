@@ -17,7 +17,7 @@ except ImportError:   # pragma: no cover
 
 # Koppelingen die alleen voor Justdata zijn (Datto, Unitrends/UniView, Autotask, EasyDMARC en de afvinklijst):
 # alleen bruikbaar als de ingelogde Microsoft-account thuishoort in de Justdata-tenant.
-JUSTDATA_ACTIES = ('dc.', 'bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'un.', 'siem.', 'dw.', 'bp.', 'px.', 'ks.', 'sla.', 'ik.', 'con.', 'tel.', 'tg.', 'mark.', 'toegang.', 'abo.', 'cap.', 'oa.', 'koppel.', 'zk.', 'pf.')
+JUSTDATA_ACTIES = ('tv.', 'dc.', 'bk.', 'at.', 'dm.', 'mg.', 'sd.', 'ig.', 'adv.', 'fa.', 'ts.', 'sa.', 'pr.', 'rmm.', 'vr.', 'sc.', 'kennis.', 'doc.', 'lijst.', 'mail.', 'lic.', 'meld.', 'omg.', 'tl.', 'app.mail.', 'bd.', 'dash.', 'kd.', 'edr.', 'un.', 'siem.', 'dw.', 'bp.', 'px.', 'ks.', 'sla.', 'ik.', 'con.', 'tel.', 'tg.', 'mark.', 'toegang.', 'abo.', 'cap.', 'oa.', 'koppel.', 'zk.', 'pf.')
 JUSTDATA_MELDING = ('Back-up, e-mailbeveiliging en Autotask zijn alleen beschikbaar als je inlogt met een Justdata-account.')
 
 
@@ -77,6 +77,16 @@ def _mail_hash(staat) -> str:
     except Exception:  # noqa: BLE001
         return ''
     return hashlib.sha256(mail.encode('utf-8')).hexdigest() if mail else ''
+
+
+# v2.129.0: account voor het scherm in de zaak (tv): ziet alleen het schermdashboard (h_scherm) en kan verder niets, ook niet via de API.
+SCHERM = {'c7a204bd4b7cd1619a54d80ad77bbf4f237ce30f406f46535d9ef192e7a1a9d8'}
+SCHERM_ACTIES = ('tv.', 'auth.', 'update.')
+SCHERM_MELDING = 'Dit account toont alleen het dashboard op het scherm.'
+
+
+def is_scherm(staat) -> bool:
+    return _mail_hash(staat) in SCHERM
 
 
 # Facturatie (uren buiten full-service-contracten goedkeuren, factuurspecificatie, verwerkt in Exact): app-beheerder + één directielid.
@@ -161,6 +171,6 @@ def eis_beheerder(c: Ctx) -> None:
 @api('app.rol')
 def app_rol(c: Ctx, b: dict) -> dict:
     adm = is_administratie(c.staat)
-    return {'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
+    return {'scherm': is_scherm(c.staat), 'admin': is_beheerder(c.staat), 'justdata': is_justdata(c.staat), 'directie': is_directie(c.staat), 'billing': is_facturatie(c.staat),
             'administratie': adm, 'alleenAdministratie': bool(adm and not is_directie(c.staat)),
             'sales': is_sales(c.staat), 'salesEdit': mag_sales_invoeren(c.staat), 'pax8Inkoop': is_pax8_inkoop(c.staat)}

@@ -48,6 +48,7 @@ echo.
 set "JDZELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $p = Start-Process -FilePath $env:JDZELF -ArgumentList 'beheer' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { exit 1223 }"
 if errorlevel 1 goto mislukt
+@@GEBRUIKER@@
 tasklist /fi "imagename eq openvpn-gui.exe" 2>nul | find /i "openvpn-gui.exe" >nul
 if errorlevel 1 (start "" "%BIN%\openvpn-gui.exe") else (start "" "%BIN%\openvpn-gui.exe" --command rescan)
 echo   Klaar. Klik rechtsonder bij de klok op het OpenVPN-pictogram
@@ -168,7 +169,15 @@ def msi() -> Path:
         return p
 
 
-def maak(doel: Path, naam: str, tekst: str, titel: str) -> Path:
+def _gebruiker_regel(naam: str, gebruiker: str) -> str:
+    """OpenVPN GUI vult de gebruikersnaam alvast in (pfSense let op hoofdletters). De GUI bewaart hem als UTF-16 in het register."""
+    if not gebruiker:
+        return 'rem'
+    waarde = (gebruiker + '\0').encode('utf-16-le').hex().upper()
+    return f'reg add "HKCU\\Software\\OpenVPN-GUI\\configs\\{naam}" /v username /t REG_BINARY /d {waarde} /f >nul 2>nul'
+
+
+def maak(doel: Path, naam: str, tekst: str, titel: str, gebruiker: str = '') -> Path:
     """doel = pad van de exe, naam = naam van de verbinding in OpenVPN, tekst = de .ovpn-configuratie."""
     if not kan():
         raise ApiFout('Een Windows-installer (.exe) maken kan alleen in de Windows-versie van de app.')
@@ -179,7 +188,7 @@ def maak(doel: Path, naam: str, tekst: str, titel: str) -> Path:
     try:
         shutil.copyfile(bron, werk / 'openvpn.msi')
         (werk / 'client.ovpn').write_bytes(tekst.replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-8'))
-        (werk / 'installeer.cmd').write_bytes(INSTALLEER.replace('@@NAAM@@', naam).replace('\n', '\r\n').encode('ascii'))
+        (werk / 'installeer.cmd').write_bytes(INSTALLEER.replace('@@NAAM@@', naam).replace('@@GEBRUIKER@@', _gebruiker_regel(naam, gebruiker)).replace('\n', '\r\n').encode('ascii'))
         uit = werk / 'uit.exe'
         sed = SED.replace('@@DOEL@@', str(uit)).replace('@@MAP@@', str(werk) + '\\').replace('@@TITEL@@', re.sub(r'[^A-Za-z0-9 .&()-]', ' ', titel)[:60])
         (werk / 'pakket.sed').write_bytes(sed.replace('\n', '\r\n').encode('mbcs'))

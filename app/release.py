@@ -4,7 +4,7 @@
     python release.py publiceren [opties]          zet de gebouwde release(s) online
 
 Opties bij publiceren:
-    --platform windows|mac|alle   (standaard: alles wat in de uitvoermap (zie uitvoer_map) klaarligt voor de huidige versie)
+    --platform windows|mac|linux|alle   (standaard: alles wat in de uitvoermap (zie uitvoer_map) klaarligt voor de huidige versie)
     --notities "punt 1; punt 2"   wat is er nieuw (zichtbaar in de updatemelding)
     --verplicht                   gebruikers moeten bijwerken voordat ze verder kunnen
     --ja                          niet om bevestiging vragen
@@ -42,7 +42,7 @@ def uitvoer_map() -> Path:
 DOMEIN = 'm365admin.justsecure.nl'
 WEBROOT = f'htdocs/{DOMEIN}'        # relatief aan de thuismap van de SSH-gebruiker
 INSTALLER = HIER / 'installer'
-INSTALLER_BESTANDEN = ['index.html', 'install-windows.ps1', 'install-mac.sh',
+INSTALLER_BESTANDEN = ['index.html', 'install-windows.ps1', 'install-mac.sh', 'install-linux.sh', 'linux-icoon.png',
                        'Installeer-Microsoft-365-beheer.cmd', 'Installeer-Microsoft-365-beheer.command',
                        'mac-bouwen.md']
 
@@ -116,7 +116,7 @@ def klaarliggend(v: str, platform: str | None) -> list[dict]:
 def status(args) -> None:
     s = Server()
     print(f'Lokale versie: {versie()}')
-    for plat in ('windows', 'mac'):
+    for plat in ('windows', 'mac', 'linux'):
         m = s.lees_json(f'{WEBROOT}/updates/{plat}/latest.json')
         if m:
             archs = ', '.join(m.get('files', {}))
@@ -128,7 +128,7 @@ def status(args) -> None:
 
 
 def publiceren(args) -> None:
-    v = versie()
+    v = args.versie or versie()
     klaar = klaarliggend(v, args.platform)
     if not klaar:
         sys.exit(f'Geen gebouwde release voor versie {v} gevonden in de uitvoermap (zie uitvoer_map). Draai eerst bouwen.py.')
@@ -144,7 +144,7 @@ def publiceren(args) -> None:
         sys.exit('Afgebroken.')
 
     s = Server()
-    s.ssh(f'mkdir -p {WEBROOT}/updates/windows {WEBROOT}/updates/mac {WEBROOT}/download')
+    s.ssh(f'mkdir -p {WEBROOT}/updates/windows {WEBROOT}/updates/mac {WEBROOT}/updates/linux {WEBROOT}/download')
     # 1. Zip-bestanden
     for i in klaar:
         remote = f"{WEBROOT}/updates/{i['platform']}/{i['file']}"
@@ -225,8 +225,9 @@ def main() -> None:
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('status').set_defaults(fn=status)
     p = sub.add_parser('publiceren')
-    p.add_argument('--platform', choices=['windows', 'mac', 'alle'])
+    p.add_argument('--platform', choices=['windows', 'mac', 'linux', 'alle'])
     p.add_argument('--notities', default='')
+    p.add_argument('--versie', default='', help='een eerder gebouwde versie (bijv. een Mac-bouw die later klaar is)')
     p.add_argument('--verplicht', action='store_true')
     p.add_argument('--ja', action='store_true')
     p.set_defaults(fn=publiceren)

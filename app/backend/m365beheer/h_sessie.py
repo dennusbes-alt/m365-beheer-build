@@ -12,6 +12,7 @@ from .clients import ACHTER_POOL, POOL, ApiFout, Graph, achtergrond, parallel, a
 from .common import voorladen
 from .gdap import KOPPEL_ROLLEN, STATUS_NL, effectieve_rollen, goedkeuringslink
 from .context import Ctx, Tenant, api
+from .rechten import is_scherm
 
 log = logging.getLogger('m365beheer')
 
@@ -72,7 +73,8 @@ def _partner(c: Ctx) -> Graph:
 @api('auth.status')
 def status(c: Ctx, b: dict) -> dict:
     s = c.staat
-    return {'loggedIn': s.auth.ingelogd, 'user': s.beheerder, 'tenant': s.tenant.id if s.tenant else None, 'version': __version__}
+    return {'loggedIn': s.auth.ingelogd, 'user': s.beheerder, 'tenant': s.tenant.id if s.tenant else None, 'version': __version__, 'tv': s.auth.geen_browser,
+            'tvAccount': bool((lokaal.lees('scherm.json', {}) or {}).get('account')) if s.auth.geen_browser else False}
 
 
 @api('auth.login')
@@ -81,6 +83,28 @@ def login(c: Ctx, b: dict) -> dict:
     from .h_backup import vergeet_koppelingen
     vergeet_koppelingen()          # niets van een vorige login meenemen
     s.beheerder = s.auth.login()
+    if is_scherm(s):   # tv-account: alleen het dashboard, dus geen klanten (GDAP), Exchange of opwarmen
+        s.beheerder = {**s.beheerder, 'scherm': True}
+        return {'user': s.beheerder, 'exo': False}
+    return {'user': s.beheerder, 'exo': _na_login(c, s)}
+
+
+def tv_klaar(s, flow: dict, antwoord: dict) -> None:
+    """Aanmelding vanaf het scherm (Linux) afronden. Alleen de accountnaam wordt onthouden (aanmelden gaat de volgende keer vanzelf via het
+    browserprofiel van het scherm); tokens staan zoals altijd alleen in het geheugen."""
+    from .h_backup import vergeet_koppelingen
+    vorige = (s.beheerder or {}).get('upn')
+    nieuw = s.auth.login_eind(flow, antwoord)
+    if vorige != nieuw.get('upn'):
+        vergeet_koppelingen()
+    s.beheerder = {**nieuw, **({'scherm': True} if is_scherm(s) else {})}
+    if is_scherm(s):
+        lokaal.schrijf('scherm.json', {'account': nieuw.get('upn') or ''})
+    else:
+        _na_login(Ctx(s, 'auth.login'), s)
+
+
+def _na_login(c: Ctx, s) -> bool:
     # Klantenoverzicht al ophalen terwijl de gebruiker de Exchange-login in de browser afrondt
     fut = _start_klanten(s)
 
@@ -99,7 +123,7 @@ def login(c: Ctx, b: dict) -> dict:
     except Exception as e:  # zonder Exchange werkt een deel van de app nog
         exo = False
         c.log.append(f'FOUT Exchange-login: {e}')
-    return {'user': s.beheerder, 'exo': exo}
+    return exo
 
 
 @api('auth.opnieuw')
@@ -113,6 +137,7 @@ def opnieuw(c: Ctx, b: dict) -> dict:
 @api('auth.logout')
 def logout(c: Ctx, b: dict) -> dict:
     c.staat.reset()
+    lokaal.wis('scherm.json')
     from .h_backup import vergeet_koppelingen
     vergeet_koppelingen()   # sleutels en gegevens van Datto, Unitrends, Autotask en EasyDMARC uit het geheugen
     return {}

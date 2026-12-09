@@ -78,6 +78,7 @@ NA = {   # na een wijziging alleen deze lijsten opnieuw lezen
     'regel.nieuw': ('rules',), 'regel.wijzig': ('rules',), 'regel.weg': ('rules',),
     'vpn.nieuw': ('users', 'certs'), 'cert.vernieuw': ('users', 'certs'), 'cert.nieuw': ('users', 'certs'),
 }
+MARGES = (7200, 36 * 3600, 400 * 86400)   # geldigheid van een verzoek; ruimer alleen als de klok van de server voorloopt
 CERT_DAGEN = 3650     # standaard looptijd van een gebruikerscertificaat (zoals pfSense)
 BIJNA = 30            # 'verloopt binnenkort'
 
@@ -199,11 +200,11 @@ def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str
         job['fase'] = 'voorbereiden'
     _JOBS[jid] = job
 
-    def verzoek_voor(doel: dict) -> tuple:
+    def verzoek_voor(doel: dict, marge: int) -> tuple:
         if soort == 'init':
             return None, {'Actie': 'init', 'Verzoek': ''}
         priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        verzoek = {'t': _doel(doel), 'reqs': reqs or [], 'pub': _pub_van(priv), 'nr': secrets.token_hex(12), 'exp': int(time.time()) + 7200}
+        verzoek = {'t': _doel(doel), 'reqs': reqs or [], 'pub': _pub_van(priv), 'nr': secrets.token_hex(12), 'exp': int(time.time()) + marge}
         if key:
             verzoek['k'] = key
         return priv, {'Actie': 'run', 'Verzoek': _envelop(doel['pub'], json.dumps(verzoek).encode())}
@@ -222,8 +223,26 @@ def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str
                     if not doel.get('pub'):
                         raise ApiFout('De server is nog niet voorbereid. Kies Opnieuw voorbereiden.')
                     job['fase'] = ''
-                priv, variabelen = verzoek_voor(doel)
-                tekst = UITVOER(doel, variabelen) if UITVOER else _datto(doel, soort, variabelen)
+                # v2.129.0: loopt de klok van de server voor, dan noemt het script elk verzoek verlopen (er is dan nog niets uitgevoerd).
+                # Opnieuw met een ruimere geldigheid en die per firewall onthouden; herhaling blijft geblokkeerd door het eenmalige nummer.
+                eerder = int(doel.get('klokMarge') or 0)
+                for marge in [m for m in MARGES if m >= eerder]:
+                    priv, variabelen = verzoek_voor(doel, marge)
+                    try:
+                        tekst = UITVOER(doel, variabelen) if UITVOER else _datto(doel, soort, variabelen)
+                    except ApiFout as e:
+                        if 'verzoek is verlopen' not in str(e):
+                            raise
+                        tekst = 'FOUT: dit verzoek is verlopen.'
+                    if 'verzoek is verlopen' not in _fout_uit(tekst):
+                        if soort != 'init' and marge != (eerder or MARGES[0]):
+                            _zet_fw(fw['id'], klokMarge=marge)
+                        break
+                    job['fase'] = 'klok'
+                    log.info("pfSense '%s': klok van %s loopt meer dan %d uur voor", fw.get('name'), fw.get('deviceName'), marge // 3600)
+                else:
+                    raise ApiFout(f"De klok van {fw.get('deviceName')} staat helemaal verkeerd (meer dan een jaar vooruit). Zet datum en tijd van die server goed.")
+                job['fase'] = ''
             if soort == 'init':
                 m = re.search(r'JDPF-PUB:([A-Za-z0-9+/=]+)\|([A-Za-z0-9+/=]+)\|?(\S*)', tekst or '')
                 if not m:
@@ -276,6 +295,9 @@ def _datto(fw: dict, soort: str, variabelen: dict) -> str:
             if r['ok'] is False and 'JDPF-' not in tekst:
                 ruw = (r.get('output') or tekst or '').strip()
                 log.info("pfSense '%s': Datto-job mislukt, uitvoer: %s", fw.get('name'), ruw[-1500:])
+                _CACHE.pop('comp', None)   # net een nieuw component geplaatst: niet nog 10 minuten het oude gebruiken
+                if 'verzoek is verlopen' in _fout_uit(ruw):
+                    return ruw
                 kort = _fout_uit(ruw) or next((x.strip() for x in reversed(ruw.splitlines()) if x.strip() and not x.startswith('[')), '')
                 raise ApiFout(f"De Datto-job op {fw.get('deviceName')} is mislukt" + (f": {kort[:300]}" if kort else
                               ". Bekijk de uitvoer in Datto RMM (apparaat > Activity).") + ' Zet het nieuwste script in het component en kies Opnieuw voorbereiden.')
@@ -412,7 +434,7 @@ def _vorm(ruw: dict, vorige: dict | None) -> dict:
     if g('ovpncfg') is not None:
         st['ovpnServers'] = [{'id': _v(x, 'vpnid', 'id'), 'name': _v(x, 'description', standaard=f"OpenVPN {_v(x, 'vpnid', 'id')}"), 'mode': _v(x, 'mode'),
                               'proto': _v(x, 'protocol'), 'port': _v(x, 'local_port'), 'iface': _v(x, 'interface'), 'caref': _v(x, 'caref'), 'certref': _v(x, 'certref'),
-                              'dev': _v(x, 'dev_mode'), 'tlsType': _v(x, 'tls_type'), 'disabled': bool(_v(x, 'disable', standaard=False))} for x in _lijst(g('ovpncfg'))]
+                              'dev': _v(x, 'dev_mode'), 'auth': _v(x, 'authmode', standaard=''), 'tlsType': _v(x, 'tls_type'), 'disabled': bool(_v(x, 'disable', standaard=False))} for x in _lijst(g('ovpncfg'))]
     if st.get('users') is not None and st.get('certs') is not None and (g('users') is not None or g('certs') is not None):
         per = {c['refid']: c for c in st['certs']}
         ruw_users = {str(_v(x, 'id')): x for x in _lijst(g('users'))} if g('users') is not None else {}
@@ -470,6 +492,7 @@ def _verwerk_lees(fw: dict, sleutels: list, res: dict) -> dict:
     st = _vorm(ruw, vorige)
     st.update(at=datetime.now().strftime('%d-%m-%Y %H:%M'), ts=time.time(), server=res.get('server') or fw.get('deviceName'))
     _STAND[fw['id']] = (time.time(), st)
+    _doc_na_lezen(fw, st)
     threading.Thread(target=_stand_bewaar, args=(fw['id'], st), daemon=True).start()
     return st
 
@@ -549,7 +572,7 @@ def _inrichting(fid: str) -> dict | None:
 
 def _naar_buiten(fw: dict) -> dict:
     return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
-                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost')} | {'prepared': bool(fw.get('pub'))}
+                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'klokMarge', 'docAt')} | {'prepared': bool(fw.get('pub'))}
 
 
 def _samenvatting(st: dict | None) -> dict:
@@ -564,6 +587,95 @@ def _samenvatting(st: dict | None) -> dict:
                              and max((x.get('days') if x.get('days') is not None else -99999) for x in u['certs']) <= BIJNA)}
 
 
+_LADEN: set = set()
+
+
+def _standen_laden(fws: list) -> bool:
+    """Na het starten van de app staan de standen alleen in SharePoint: op de achtergrond ophalen. Geeft of er nog iets komt."""
+    nodig = [f['id'] for f in fws if f.get('state') == 'gekoppeld' and f['id'] not in _STAND and f['id'] not in _LADEN]
+    _LADEN.update(nodig)
+
+    def run():
+        from .clients import achtergrond
+        with achtergrond():
+            for fid in nodig:
+                if not _stand_bestand(fid):
+                    _STAND.setdefault(fid, (0, None))
+    if nodig:
+        threading.Thread(target=run, daemon=True, name='pf-standen').start()
+    return any(f.get('state') == 'gekoppeld' and f['id'] not in _STAND for f in fws)
+
+
+def _besteld(certs: list) -> dict | None:
+    return max(certs, key=lambda x: x.get('days') if x.get('days') is not None else -99999) if certs else None
+
+
+def _punten(fw: dict, st: dict | None) -> list[dict]:
+    """Waarom een firewall aandacht vraagt, in gewone taal, met het tabblad waar het staat."""
+    p = []
+    if fw.get('state') != 'gekoppeld':
+        p.append({'level': 'warn', 'text': 'Nog niet gekoppeld: ' + ('de API-sleutel ontbreekt' if fw.get('state') == 'sleutel' else 'de server is nog niet voorbereid'), 'tab': ''})
+    if fw.get('klokMarge'):
+        p.append({'level': 'warn', 'text': f"De klok van {fw.get('deviceName')} loopt meer dan {'een dag' if fw['klokMarge'] > 90 * 3600 else 'twee uur'} voor. Zet de tijd van die server goed.", 'tab': ''})
+    if not st:
+        return p
+    for g in st.get('gateways') or []:
+        if str(g.get('status') or '').lower() not in ('online', 'none', ''):
+            p.append({'level': 'err', 'text': f"Gateway {g.get('name')} is {g.get('status')}" + (f" (verlies {g['loss']})" if g.get('loss') else ''), 'tab': 'overzicht'})
+    for x in st.get('services') or []:
+        if not x.get('running'):
+            p.append({'level': 'err', 'text': f"Dienst {x.get('descr') or x.get('name')} draait niet", 'tab': 'diensten'})
+    n = [c for c in _certs(fw, st) if c['days'] <= BIJNA]
+    if n:
+        op = sum(1 for c in n if c['days'] < 0)
+        p.append({'level': 'err' if op else 'warn', 'text': f"{len(n)} VPN-certificaat/certificaten: {op} verlopen, {len(n) - op} binnen {BIJNA} dagen", 'tab': 'vpn'})
+    return p
+
+
+def _certs(fw: dict, st: dict | None) -> list[dict]:
+    """Per actieve VPN-gebruiker het langst geldige certificaat (zoals de telling in _samenvatting)."""
+    uit = []
+    for u in (st or {}).get('users') or []:
+        c = _besteld(u.get('certs') or [])
+        if c and not u.get('disabled') and c.get('days') is not None:
+            uit.append({'fw': fw['id'], 'company': fw.get('companyName'), 'firewall': fw.get('name'), 'user': u.get('name'), 'descr': u.get('descr') or '',
+                        'notAfter': c.get('notAfter'), 'days': c['days'] - int(max(0, time.time() - (st.get('ts') or time.time())) // 86400)})
+    return uit
+
+
+@api('pf.overzicht')
+def pf_overzicht(c: Ctx, b: dict) -> dict:
+    """Wat er achter de cijfers bovenaan zit: aandachtspunten, VPN-certificaten en verbonden gebruikers van alle firewalls (laatste stand)."""
+    _zet_auth(c)
+    fws = _instellingen().get('firewalls') or []
+    laden = _standen_laden(fws)
+    uit, certs, conns = [], [], []
+    for fw in fws:
+        st = (_STAND.get(fw['id']) or (0, None))[1]
+        s = _samenvatting(st)
+        uit.append({**{k: fw.get(k) for k in ('id', 'companyName', 'name', 'address', 'deviceName', 'state', 'version')}, 'at': s.get('at') or '', 'cpu': s.get('cpu'),
+                    'mem': s.get('mem'), 'vpn': s.get('vpn') or 0, 'busy': bool(_BEZIG.get(fw['id'])), 'issues': _punten(fw, st)})
+        certs += _certs(fw, st)
+        for srv in ((st or {}).get('vpn') or {}).get('openvpn') or []:
+            namen = srv.get('users') or []
+            for u in namen + [None] * max(0, (srv.get('conns') or 0) - len(namen)):
+                conns.append({'fw': fw['id'], 'company': fw.get('companyName'), 'firewall': fw.get('name'), 'server': srv.get('name') or 'OpenVPN', 'user': u or 'onbekend', 'at': s.get('at') or ''})
+    return {'firewalls': sorted(uit, key=lambda x: (-len(x['issues']), str(x['companyName'] or '').lower())), 'certs': sorted(certs, key=lambda x: x['days']),
+            'conns': sorted(conns, key=lambda x: (str(x['company'] or '').lower(), str(x['user']).lower())), 'loading': laden, 'soon': BIJNA}
+
+
+@api('pf.ververs')
+def pf_ververs(c: Ctx, b: dict) -> dict:
+    """Alle gekoppelde firewalls opnieuw uitlezen (elk een eigen Datto-job)."""
+    _zet_auth(c)
+    n = 0
+    for fw in _instellingen().get('firewalls') or []:
+        if fw.get('state') == 'gekoppeld' and not _BEZIG.get(fw['id']):
+            _ververs(fw, _wie(c))
+            n += 1
+    return {'started': n}
+
+
 @api('pf.lijst')
 def pf_lijst(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
@@ -575,8 +687,8 @@ def pf_lijst(c: Ctx, b: dict) -> dict:
         x['busy'] = bool(_BEZIG.get(fw['id']))
         x['setup'] = _inrichting(fw['id'])
         uit.append(x)
-    _backup_bewaker_start()
-    return {'firewalls': sorted(uit, key=lambda x: (str(x.get('companyName') or '').lower(), str(x.get('name') or ''))),
+    start(c.staat)
+    return {'loading': _standen_laden(d.get('firewalls') or []), 'firewalls': sorted(uit, key=lambda x: (str(x.get('companyName') or '').lower(), str(x.get('name') or ''))),
             'component': bool(component()), 'directie': is_directie(c.staat)}
 
 
@@ -658,7 +770,7 @@ def _init(fw: dict) -> str:
         if nu.get('deviceUid') != fw.get('deviceUid'):
             return   # intussen een andere server gekozen
         # Al gekoppeld (ook als dat tijdens deze job gebeurde): zo laten, de API-sleutel staat nog op de server.
-        _zet_fw(fw['id'], pub=r['pub'], state='gekoppeld' if nu.get('linkedAt') else 'sleutel', serverName=r.get('server') or fw.get('deviceName'), prepError='')
+        _zet_fw(fw['id'], pub=r['pub'], state='gekoppeld' if nu.get('linkedAt') else 'sleutel', serverName=r.get('server') or fw.get('deviceName'), prepError='', klokMarge=0)
     return _job(fw, 'init', na=na)
 
 
@@ -897,10 +1009,10 @@ def pf_actie(c: Ctx, b: dict) -> dict:
         wat = f"{len(reqs)} firewallregel(s) verwijderd ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
         toepassen = '/api/v2/firewall/apply'
     elif soort == 'vpn.nieuw':
-        naam = str(b.get('name') or '').strip()
+        naam = str(b.get('name') or '').strip().lower()   # pfSense let op hoofdletters bij het inloggen: altijd kleine letters
         if not re.fullmatch(r'[A-Za-z0-9._-]{2,32}', naam):
             raise ApiFout('Gebruikersnaam: 2-32 tekens, letters, cijfers, punt, streepje of underscore.')
-        if any(u.get('name') == naam for u in st.get('users') or []):
+        if any(str(u.get('name')).lower() == naam for u in st.get('users') or []):
             raise ApiFout(f'Gebruiker {naam} bestaat al op deze pfSense.')
         _sterk(b.get('password'))
         ca = _ca_kiezen(st, b.get('caref'), b.get('serverId'))
@@ -1243,10 +1355,10 @@ def _config_geheimen(r) -> dict:
 VPN_SOORTEN = ('exe', 'inline', 'windows', 'viscosity')
 
 
-def _vpn_bestand(map_: Path, basis: str, soort: str, tekst: str, titel: str) -> Path:
+def _vpn_bestand(map_: Path, basis: str, soort: str, tekst: str, titel: str, gebruiker: str = '') -> Path:
     """Een bestand per soort. Windows met CRLF, de rest met LF (ook als de app zelf op Windows draait)."""
     if soort == 'exe':
-        return vpninstaller.maak(map_ / f'{basis}-installer.exe', basis, tekst, titel)
+        return vpninstaller.maak(map_ / f'{basis}-installer.exe', basis, tekst, titel, gebruiker)
     if soort == 'viscosity':   # bundel zoals de pfSense-export: map <naam>.visc met config.conf, in een zip
         kop = f'#viscosity startonopen false\n#viscosity dhcp true\n#viscosity dnssupport true\n#viscosity name {titel}\n'
         doel = map_ / f'{basis}-viscosity.visc.zip'
@@ -1353,12 +1465,13 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
         tekst = _ovpn(srv, _pem(_v(ca, 'crt')), _pem(_v(crt, 'crt')), _pem(_v(crt, 'prv')), host,
                       'user' in str(_v(srv, 'mode', standaard='server_tls_user')),
                       _cert_info(_v(next((x for x in certs if _v(x, 'refid') == _v(srv, 'certref')), {}), 'crt')).get('cn', ''))
+        tekst = f"# Gebruikersnaam: {re.sub(r'[^ -~]', '?', u['name'])} (let op hoofdletters)\n" + tekst
         map_ = Path.home() / 'Downloads'
         if not map_.is_dir():
             map_ = Path.home()
         veilig = re.sub(r'[^A-Za-z0-9._-]', '-', f"{fw['companyName']}-{u['name']}")[:80].strip('-')
         titel = re.sub(r'[\r\n]+', ' ', f"{fw['companyName']} VPN")
-        namen = [_vpn_bestand(map_, veilig, s, tekst, titel).name for s in soorten]
+        namen = [_vpn_bestand(map_, veilig, s, tekst, titel, u['name']).name for s in soorten]
         _PAKKET[jid] = {n: map_ / n for n in namen}
         job['uitkomst'] = {'path': str(map_), 'files': namen, 'exportJob': jid, 'user': u['name'], 'valid': cert.get('notAfter')} | ({'inline': tekst} if 'inline' in soorten else {})
         log.info("pfSense '%s': OpenVPN-pakket van %s (%s) geexporteerd door %s", fw['name'], u['name'], ', '.join(soorten), wie or '?')
@@ -1452,6 +1565,16 @@ def pf_backup_download(c: Ctx, b: dict) -> dict:
 _BEWAKER: dict = {}
 
 
+_STAAT: dict = {}
+
+
+def start(staat) -> None:
+    """Na inloggen of bij het openen van het scherm: dagelijkse back-up en uitlezen (alleen als er firewalls zijn)."""
+    _STAAT['staat'] = staat
+    if _instellingen().get('firewalls'):
+        _backup_bewaker_start()
+
+
 def _backup_bewaker_start() -> None:
     """Een keer per uur kijken welke gekoppelde firewalls langer dan een dag geen back-up hebben (gedeeld tijdstip, vers gelezen)."""
     if _BEWAKER.get('t'):
@@ -1469,6 +1592,12 @@ def _backup_bewaker_start() -> None:
                             _zet_fw(fw['id'], backupTry=time.time())   # andere apps van collega's slaan hem dan over
                             _backup_job(fw)
                             time.sleep(30)
+                        # v2.129.0: een keer per dag uitlezen, zodat de netwerkdocumentatie in IT Glue actueel blijft zonder dat iemand het scherm opent
+                        if fw.get('state') == 'gekoppeld' and time.time() - float(fw.get('readTry') or 0) > BACKUP_ELKE \
+                                and time.time() - ((_stand(fw['id']) or {}).get('ts') or 0) > BACKUP_ELKE:
+                            _zet_fw(fw['id'], readTry=time.time())
+                            _ververs(fw)
+                            time.sleep(30)
             except Exception as e:  # noqa: BLE001
                 log.info('pfSense-back-upbewaker: %s', e)
             time.sleep(3600)
@@ -1480,19 +1609,58 @@ def vergeet() -> None:
     """Afmelden: standen (klantgegevens) uit het geheugen."""
     _STAND.clear()
     _CACHE.clear()
+    _LADEN.clear()
+    _DOCSTAND.clear()
+    _STAAT.clear()
 
 
 # ---------------------------------------------------------------- documentatie (IT Glue)
-def voor_documentatie(company_id, naam: str = '') -> list[dict]:
-    """Laatste stand van de pfSense(s) van een klant, zonder Datto-job (die duurt te lang). Geeft NOOIT een fout."""
+_DOCSTAND: dict = {}
+_DOCDELEN = ('version', 'platform', 'interfaces', 'gateways', 'dhcp', 'nat', 'ovpnServers', 'users', 'vpn')
+_DOCNIET = {'status', 'sub', 'delay', 'loss', 'days', 'media', 'inErr', 'outErr', 'inBytes', 'outBytes', 'conns', 'state', 'child'}   # wisselt vanzelf
+
+
+def _docafdruk(st: dict) -> str:
+    def kaal(x):
+        if isinstance(x, dict):
+            return {k: kaal(v) for k, v in x.items() if k not in _DOCNIET}
+        return [kaal(v) for v in x] if isinstance(x, list) else x
+    d = {k: kaal(st.get(k)) for k in _DOCDELEN}
+    for srv in (d.get('vpn') or {}).get('openvpn') or []:
+        srv.pop('users', None)   # wie er nu verbonden is
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _doc_na_lezen(fw: dict, st: dict) -> None:
+    """v2.129.0: is er op de pfSense iets veranderd dat in de netwerkdocumentatie staat, dan werkt de app dat document bij. Alleen bij
+    klanten die in IT Glue al netwerkdocumentatie hebben; de app maakt het niet aan om alleen een pfSense. Afdruk gedeeld (docHash)."""
     try:
-        uit = []
-        for fw in _instellingen().get('firewalls') or []:
-            if company_id is not None and str(fw.get('companyId')) == str(company_id) and fw.get('state') == 'gekoppeld':
-                st = _stand(fw['id'])
-                if st:
-                    uit.append({'firewall': _naar_buiten(fw), 'stand': st})
-        return uit
+        afdruk = _docafdruk(st)
+        if not _STAAT.get('staat') or (_DOCSTAND.get(fw['id']) or fw.get('docHash')) == afdruk:
+            return
+        _DOCSTAND[fw['id']] = afdruk
+        from .h_docitglue import bijwerken_als_bestaat
+
+        def klaar(gelukt: bool) -> None:
+            if gelukt:
+                _zet_fw(fw['id'], docHash=afdruk, docAt=datetime.now().strftime('%d-%m-%Y %H:%M'))
+            else:
+                _DOCSTAND.pop(fw['id'], None)
+        bijwerken_als_bestaat(Ctx(_STAAT['staat'], 'doc.auto'), fw.get('companyName') or '', 'netwerk', klaar)
+    except Exception as e:  # noqa: BLE001
+        log.info('pfSense-documentatie na lezen (%s): %s', fw.get('name'), e)
+
+
+def voor_documentatie(company_id, naam: str = '') -> list[dict]:
+    """Laatste stand van de pfSense(s) van een klant, zonder Datto-job (die duurt te lang). Klant = het gekozen Autotask-bedrijf, anders
+    dezelfde naam. Geeft NOOIT een fout; geen pfSense = lege lijst en dus geen hoofdstuk."""
+    try:
+        from .h_rmm import zelfde_naam
+        fws = [f for f in _instellingen().get('firewalls') or [] if f.get('state') == 'gekoppeld']
+        mijn = [f for f in fws if company_id is not None and str(f.get('companyId')) == str(company_id)]
+        if not mijn and naam:
+            mijn = [f for f in fws if f.get('companyName') and zelfde_naam(naam, f['companyName'])]
+        return [{'firewall': _naar_buiten(f), 'stand': st} for f in mijn if (st := _stand(f['id']))]
     except Exception as e:  # noqa: BLE001
         log.info('pfSense-documentatie %s: %s', naam, e)
         return []

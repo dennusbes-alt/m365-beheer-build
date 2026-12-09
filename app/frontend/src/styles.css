@@ -2410,7 +2410,7 @@ body { background: var(--bg) }
   color: #fff; text-align: left; font: inherit; min-width: 0; transition: background .15s, border-color .15s, transform .15s }
 .rk-kpi.klik { cursor: pointer }
 .rk-kpi.klik:hover { background: rgba(255, 255, 255, .13); transform: translateY(-1px) }
-.rk-kpi.on { background: #fff; color: var(--navy); border-color: #fff; box-shadow: 0 6px 18px -8px rgba(0, 0, 0, .45) }
+.rk-kpi.on, .rk-kpi.klik.on:hover { background: #fff; color: var(--navy); border-color: #fff; box-shadow: 0 6px 18px -8px rgba(0, 0, 0, .45) }
 .rk-kpi-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: rgba(255, 255, 255, .12) }
 .rk-kpi-tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.2 }
 .rk-kpi-n { font-size: 22px; font-weight: 900 }
@@ -4552,6 +4552,9 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-th.pf-n, .un-tr.pf-n { grid-template-columns: 28px 1.8fr .8fr 1fr 1.4fr 1fr .6fr 220px }
 .un-th.pf-u, .un-tr.pf-u { grid-template-columns: 28px 1.6fr 1.4fr .9fr 330px }
 .un-th.pf-d, .un-tr.pf-d { grid-template-columns: 28px 1.6fr 1fr .8fr 120px }
+.pf-overzicht { padding: 0 0 14px; margin-bottom: 14px } .pf-overzicht > .searchbox, .pf-overzicht > .pf-olijst, .pf-overzicht > .loading { margin: 0 18px } .pf-olijst { margin-top: 10px !important; max-height: 460px; overflow: auto }
+.pf-okop { font-weight: 700; margin: 12px 0 4px } button.un-tr { width: 100%; background: none; border-width: 0 0 1px; text-align: left; font: inherit; color: inherit; cursor: pointer }
+.un-th.pf-of, .un-tr.pf-of { grid-template-columns: 1.6fr 1.5fr .8fr 1.1fr .5fr 1.2fr 1fr } .un-th.pf-oc, .un-tr.pf-oc { grid-template-columns: 1.5fr 1.6fr 1fr 1fr } .un-tr.pf-op { grid-template-columns: 90px 1.4fr 2.4fr }
 .un-th.pf-b, .un-tr.pf-b { grid-template-columns: 2fr .6fr 120px }
 .un-tr.pf-r.uit > span:not(.pf-knoppen), .un-tr.pf-n.uit > span:not(.pf-knoppen), .un-tr.pf-u.uit > span:not(.pf-knoppen) { opacity: .55 }
 .pf-knoppen { justify-content: flex-end; flex-wrap: nowrap !important }
@@ -4565,3 +4568,6 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .pf-vink { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-top: 8px }
 .pf-uitleg { font-size: 13px; line-height: 1.6; padding-left: 18px; margin: 0 0 10px } .pf-uitleg code { font-size: 12px; background: #f4f8fb; padding: 2px 5px; border-radius: 4px; word-break: break-all }
 .pf-spin, .spin-ic { animation: rot 1s linear infinite }
+.pf-login { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--acl); color: var(--navy); font-size: 13.5px }
+.pf-login code { font-size: 15px; font-weight: 700; background: #fff; border-radius: 6px; padding: 3px 9px; user-select: all }
+.pf-login small { flex-basis: 100% }

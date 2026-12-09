@@ -33,7 +33,7 @@ WEERGAVE = 'Justdata Beheer App'   # naam in Startmenu, bureaublad, Apps, Launch
 
 
 def kanaal() -> str:
-    return 'mac' if sys.platform == 'darwin' else 'windows'
+    return 'mac' if sys.platform == 'darwin' else 'linux' if sys.platform.startswith('linux') else 'windows'
 
 
 def architectuur() -> str:
@@ -126,6 +126,8 @@ class Updater:
         log.info('Update %s gedownload, installeren na afsluiten.', self.resultaat.get('latest'))
         if sys.platform == 'darwin':
             self._mac(zip_, doel, tmp)
+        elif sys.platform.startswith('linux'):
+            self._linux(zip_, doel, tmp)
         else:
             self._windows(zip_, doel, tmp, str(self.resultaat.get('latest') or ''))
         if self.stoppen:
@@ -185,6 +187,45 @@ rm -rf "{tmp}"
 ''', encoding='utf-8')
         script.chmod(0o755)
         subprocess.Popen(['/bin/bash', str(script)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+    @staticmethod
+    def _linux(zip_: Path, doel: Path, tmp: Path) -> None:
+        """Uitpakken (met uitvoerrechten) en na het afsluiten de map omwisselen; lukt dat niet, dan blijft de oude versie staan."""
+        import shlex
+        import shutil
+        import zipfile
+        nieuw = doel.parent / (doel.name + '.nieuw')
+        shutil.rmtree(nieuw, ignore_errors=True)
+        with zipfile.ZipFile(zip_) as z:
+            for i in z.infolist():
+                deel = i.filename.split('/', 1)[1] if '/' in i.filename else ''
+                if not deel or i.is_dir():
+                    continue
+                p = (nieuw / deel).resolve()
+                if not p.is_relative_to(nieuw.resolve()):
+                    raise RuntimeError('Het updatebestand heeft een ongeldige inhoud.')
+                p.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(i) as bron, open(p, 'wb') as uit:
+                    shutil.copyfileobj(bron, uit)
+                p.chmod((i.external_attr >> 16) & 0o777 or 0o644)
+        exe = nieuw / Path(sys.executable).name
+        if not exe.is_file():
+            shutil.rmtree(nieuw, ignore_errors=True)
+            raise RuntimeError('Het updatebestand heeft niet de verwachte inhoud.')
+        exe.chmod(0o755)
+        q = lambda p: shlex.quote(str(p))  # noqa: E731
+        start = ' '.join(shlex.quote(a) for a in [str(doel / exe.name), *sys.argv[1:]])
+        script = tmp / 'bijwerken.sh'
+        script.write_text(f'''#!/bin/bash
+for i in $(seq 60); do kill -0 {os.getpid()} 2>/dev/null || break; sleep 1; done
+rm -rf {q(str(doel) + '.oud')}
+mv {q(doel)} {q(str(doel) + '.oud')} && mv {q(nieuw)} {q(doel)} || mv {q(str(doel) + '.oud')} {q(doel)}
+rm -rf {q(str(doel) + '.oud')} {q(tmp)}
+exec {start}
+''', encoding='utf-8')
+        env = {k: v for k, v in os.environ.items() if k not in ('LD_LIBRARY_PATH', 'LD_LIBRARY_PATH_ORIG') and not k.startswith('_PYI')}
+        subprocess.Popen(['/bin/bash', str(script)], env=env, cwd=str(Path.home()), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 UPDATER = Updater()

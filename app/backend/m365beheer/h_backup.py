@@ -1139,6 +1139,11 @@ def opwarmen(staat) -> None:
         rapportplanner(staat)   # geplande klantrapportages versturen (elke 15 minuten kijken)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from .h_pfsense import start as pfsense
+        pfsense(staat)   # dagelijkse back-up en uitlezen van de pfSenses (ook voor de netwerkdocumentatie)
+    except Exception:  # noqa: BLE001
+        pass
     c = SimpleNamespace(staat=staat)
     taken = [lambda: CONTROLES.lijst(c, 45)]
     if _taken():
@@ -1217,7 +1222,7 @@ def vergeet_koppelingen() -> None:
         d.clear()
     with _job_lock:
         _JOB.update(bezig=False, start=0.0, eind=0.0, bronnen={})
-    for naam in ('h_dmarc', 'h_autotask', 'h_itglue', 'h_advies', 'h_servicecall', 'h_rmm', 'h_voorraad', 'h_inventaris', 'h_sales', 'h_todo', 'h_meldingen', 'h_inlog'):
+    for naam in ('h_dmarc', 'h_autotask', 'h_itglue', 'h_advies', 'h_servicecall', 'h_rmm', 'h_voorraad', 'h_inventaris', 'h_sales', 'h_todo', 'h_meldingen', 'h_inlog', 'h_scherm'):
         try:
             import importlib
             importlib.import_module(f'.{naam}', __package__).vergeet()

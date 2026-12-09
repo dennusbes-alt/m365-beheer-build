@@ -13,14 +13,15 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from concurrent.futures import Future
 
+from . import lokaal
 from .clients import achtergrond
 from .context import API, Ctx, Staat, VERS
 from .rechten import (alleen_administratie, DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
-                      is_sales)
+                      is_sales, is_scherm, SCHERM_ACTIES, SCHERM_MELDING)
 
 log = logging.getLogger('m365beheer')
 
@@ -52,7 +53,7 @@ SNEL = {'dom.list', 'health.overview', 'health.messages', 'mig.batches', 'mig.en
 # Acties die niets wijzigen: die maken de antwoordcache niet ongeldig
 LEES = SNEL | {'mw.rapport', 'mw.pdf', 'oa.lijst', 'oa.afname', 'oa.verzend.opties', 'oa.verzending', 'gdap.check', 'toegang.status', 'rmm.weg.open', 'rmm.weg.stand', 'info', 'activity', 'job.status', 'tenant.progress', 'gdap.status', 'update.status', 'auth.status', 'ping', 'prefs.get', 'prefs.ui', 'prefs.ui.set', 'prefs.fout',
                'customers', 'adm.status', 'tenant.prefetch', 'user.get', 'user.groups', 'user.mfa', 'user.sharedscan', 'group.members',
-               'cal.get', 'dev.get', 'dev.groups', 'dev.bitlocker', 'trace.search', 'trace.detail', 'quar.list', 'quar.preview', 'un.site', 'un.klant', 'un.site.details', 'un.net.lees', 'pf.lijst', 'pf.status', 'pf.job', 'pf.backups', 'threat.get', 'dkim.get', 'dom.get',
+               'cal.get', 'dev.get', 'dev.groups', 'dev.bitlocker', 'trace.search', 'trace.detail', 'quar.list', 'quar.preview', 'un.site', 'un.klant', 'un.site.details', 'un.net.lees', 'tv.data', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.backups', 'threat.get', 'dkim.get', 'dom.get',
                'mig.users', 'mig.check', 'health.issue', 'auto.status', 'auto.lijst', 'auto.blokken', 'user.template', 'user.onedrive', 'dev.bitlocker.zoek', 'mig.endpoint.test', 'ar.get', 'ret.mailbox', 'fwd.get', 'rd.nen.pdf', 'bk.keys.status', 'bk.overzicht', 'bk.controles', 'dm.overzicht', 'dm.afzenders', 'dm.status', 'con.status', 'con.stroom', 'con.script', 'print.overzicht', 'print.jobs', 'print.share.access', 'pst.kies', 'pst.scan', 'pst.job', 'fk.status', 'fk.sources', 'fk.libraries', 'fk.job', 'pk.status', 'pk.sources', 'pk.count', 'pk.job', 'mig.app', 'drive.status', 'drive.job', 'drive.sources', 'drive.sites', 'drive.libraries', 'ct.status', 'ct.mailboxes', 'in.profile.detail', 'in.setting.search', 'apps.list', 'apps.reg.detail', 'apps.sp.detail', 'apps.apis', 'apps.deleted', 'apps.gallery', 'con.svc', 'con.svc.doe', 'con.evt', 'con.evt.logs', 'con.reg', 'con.reg.zoek', 'con.reg.zet', 'con.reg.nieuw', 'con.reg.weg', 'rmm.agent', 'rmm.agent.download', 'rmm.agent.tonen', 'con.best', 'con.best.stand', 'con.best.stuk', 'con.best.op', 'con.best.neer', 'con.best.stop', 'con.best.stopactie', 'con.best.tonen', 'con.rdp.info', 'con.rdp.wachtwoorden', 'con.rdp.aanwijzen', 'con.rdp.start', 'con.rdp.stand', 'con.rdp.stop', 'con.rdp.tonen', 'at.inlog.stand', 'omg.m365', 'lic.klant', 'bd.contract.kopie.info', 'pr.template.lijst', 'app.rol', 'at.status', 'at.opties', 'at.bedrijven', 'at.tickets', 'at.taken', 'at.contacten', 'mg.overzicht', 'mg.cijfers', 'mg.instellingen', 'sd.opties', 'sd.bedrijven', 'sd.mijn', 'sd.zoek', 'bk.saas.seats', 'sd.queue', 'sd.melding', 'sd.changes', 'sd.kpi', 'sd.inrichting', 'fa.overzicht', 'fa.pdf', 'ts.periode', 'ts.bronnen', 'ts.projecten', 'sa.opties', 'sa.overzicht', 'sa.docs.lees', 'sa.sign.lijst', 'sa.sign.status', 'sa.docs.overzicht', 'lic.mw.lijst', 'lic.ticket', 'sa.notities', 'sa.contract.opties', 'sa.prijzen', 'vr.overzicht', 'vr.ticket', 'vr.project', 'vr.leveranciers', 'vr.pb.doc', 'vr.at.inventaris', 'sc.opties', 'sc.lijst', 'sc.agenda', 'kennis.log', 'adv.kennis', 'doc.overzicht', 'doc.lees', 'doc.project.stand', 'lijst.ticket', 'mail.instellingen', 'rmm.apparaten', 'rmm.apparaat', 'rmm.sessie', 'rmm.sessies', 'at.klantnamen', 'omg.adusers', 'sd.merge.kandidaten', 'sd.problem.lijst', 'sd.problem.incidenten', 'rmm.status', 'pr.overzicht', 'pr.project', 'pr.templates', 'pr.werk', 'pr.klant.opties', 'app.actie', 'doc.dossier', 'doc.klant', 'doc.verloopt', 'doc.auto.status', 'doc.oporde', 'sd.zoek', 'zk.zoek', 'zk.recent', 'sd.eerstelijn', 'sd.resources', 'ig.status', 'ig.zoek', 'adv.status', 'adv.ticket', 'adv.schrijfhulp', 'sd.statussen', 'sd.contact', 'ts.uren', 'sd.todo.opties', 'sd.todo.lijst', 'sd.todo.melding', 'sd.wacht.opties', 'sd.collega.opties', 'lic.lijst', 'lic.opties', 'lic.wijzigingen', 'tel.keuze', 'tel.catalogus', 'tg.mijn', 'tg.lijst', 'tg.week', 'tg.instellingen', 'mg.lic.vergelijk', 'meld.lijst', 'mg.apparaten.status', 'omg.lijst', 'tl.open', 'tl.stand', 'tl.actief', 'kd.lijst', 'kd.data', 'bd.contact.zoek', 'bd.contact.lees', 'dash.mijn', 'cap.overzicht', 'cap.zoek', 'rmm.sites', 'rmm.componenten.lijst', 'edr.status', 'dw.status', 'dw.lijst', 'dw.detail', 'dw.mailvoorbeeld', 'dw.test', 'dw.import.voorbeeld', 'dw.import.lijst', 'bp.status', 'bp.overzicht', 'bp.klant', 'bp.test', 'bp.plan.lijst', 'siem.status', 'siem.klanten', 'siem.meldingen', 'siem.melding', 'siem.soc', 'siem.soc.detail', 'siem.onderdruk.lijst', 'siem.fortify.klant', 'siem.fortify.overzicht', 'edr.alerts', 'edr.alert', 'edr.taak', 'edr.apparaat', 'edr.apparaten', 'edr.api', 'edr.beleid.lijst', 'edr.beleid', 'edr.beleid.voor', 'px.status', 'koppel.klant', 'lic.vrij', 'px.inkoop.ongebruikt', 'px.inkoop.gepland', 'px.inkoop.toekomst', 'px.inkoop.advies', 'px.inkoop.start', 'px.inkoop.catalogus', 'px.inkoop.product', 'px.inkoop.abonnementen', 'px.inkoop.bestellingen', 'px.inkoop.historie', 'px.inkoop.bedrijf.voorstel', 'px.inkoop.klanten', 'sa.offerte.pax8', 'px.inkoop.bedrijf.stand', 'px.diensten', 'px.licenties', 'px.producten', 'px.klant', 'gdap.ontbrekend', 'ks.lijst', 'sla.status', 'abo.lijst', 'abo.stand', 'ks.telling', 'ks.klanten', 'ks.factuur.lees', 'mg.kc.status', 'px.opruimen', 'px.keuze', 'meld.gezien', 'sa.diensten', 'bd.lijst', 'bd.detail', 'bd.contract', 'bd.contract.opties', 'app.mail.status', 'app.rechten.status', 'sd.ticket.detail', 'sd.ticket.keuzes', 'omg.instellingen', 'omg.job', 'omg.tenant', 'rmm.componenten', 'rmm.siteapparaten', 'spm.klantstatus', 'spm.app.status', 'spm.toegangskaart', 'mg.kwartalen', 'mg.klant', 'mg.rp.opties', 'mg.rp.data', 'mg.rp.mailvoorbeeld', 'mark.status', 'mark.vraag', 'mark.voorkeur', 'at.bk.status', 'spm.sites', 'spm.libs', 'spm.folders', 'spm.perms', 'spm.groupusers', 'at.medewerkers', 'in.profiles', 'in.profile.status', 'in.apps', 'in.app.status', 'in.store.search', 'in.enroll', 'in.android.qr', 'ca.list', 'ca.apps'}
 
 
@@ -87,6 +88,8 @@ class App:
         self.laatste_ping = time.time()
         self.bye_op: float | None = None
         self.stop = threading.Event()
+        self.tv = False                  # Linux-scherm (tv_linux): aanmelden in hetzelfde browservenster, zonder dat venster ooit te verlaten
+        self.tv_flow: dict | None = None
         self.naar_voren: Callable[[], None] | None = None
         # Tweede venster in DEZELFDE app (zelfde Python-proces, dus dezelfde login): gezet door main.py (pywebview).
         # Zonder eigen venster (browser/dev) opent de interface zelf een tabblad op hetzelfde adres.
@@ -234,6 +237,8 @@ class App:
             if naam.endswith('.status'):
                 return {'ok': True, 'data': {'configured': False, 'justdata': False, 'session': None, 'admin': False}, 'log': []}
             return {'ok': False, 'error': JUSTDATA_MELDING, 'log': []}
+        if is_scherm(self.staat) and not naam.startswith(SCHERM_ACTIES) and naam != 'app.rol':   # tv-account: alleen het dashboard
+            return {'ok': False, 'error': SCHERM_MELDING, 'log': []}
         if naam.startswith('mg.') and not is_directie(self.staat):
             return {'ok': False, 'error': DIRECTIE_MELDING, 'log': []}
         if naam.startswith('fa.') and not is_facturatie(self.staat):
@@ -263,6 +268,8 @@ class App:
                 res['klantLogin'] = True
             if getattr(e, 'gdap_status', ''):   # GDAP-uitleg: link (bijv. goedkeuringslink voor de klant) meesturen
                 res.update(link=getattr(e, 'link', ''), gdap=e.gdap_status)
+        if is_scherm(self.staat):
+            return res   # geen ticketregistratie, recent geopend of andere nabewerking
         geen_tijd = alleen_administratie(self.staat)   # v2.125.1: administratie zonder Autotask-account boekt geen tijd
         if res.get('ok') and is_justdata(self.staat) and not geen_tijd:   # elke actie op/voor een ticket: tekst + tijd in dat ticket (per kwartier)
             try:
@@ -352,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         pad = u.path
         cookie_zetten = False
+        if self.app.tv and pad in ('/', '/aanmelden') and self._aanmelden(pad, parse_qs(u.query)):
+            return None
         if pad in ('/', '/index.html'):
             via_url = parse_qs(u.query).get('t', [''])[0] == self.app.token
             via_cookie = f'm365t={self.app.token}' in [c.strip() for c in self.headers.get('Cookie', '').split(';')]
@@ -373,8 +382,44 @@ class Handler(BaseHTTPRequestHandler):
             extra['Set-Cookie'] = f'm365t={self.app.token}; HttpOnly; SameSite=Strict; Path=/'
         self._stuur(200, type_, bestand.read_bytes(), extra)
 
+    def _door(self, adres: str) -> bool:
+        self._stuur(303, 'text/plain; charset=utf-8', b'', {'Location': adres})
+        return True
+
+    def _aanmelden(self, pad: str, q: dict) -> bool:
+        """Scherm (tv): aanmelden bij Microsoft in hetzelfde venster. /aanmelden stuurt door naar Microsoft; die komt terug op
+        http://localhost:<poort>/ (form_post; dezelfde openbare-client-aanmelding met PKCE als het gewone inloggen)."""
+        from .h_sessie import tv_klaar
+        start = f'http://127.0.0.1:{self.app.port}/?t={self.app.token}'
+        een = {k: v[0] for k, v in q.items()}
+        if pad == '/aanmelden':
+            if f'm365t={self.app.token}' not in [c.strip() for c in self.headers.get('Cookie', '').split(';')]:
+                return False
+            try:
+                self.app.tv_flow = self.app.staat.auth.login_begin(self.app.port, str((lokaal.lees('scherm.json', {}) or {}).get('account') or ''), een.get('ander') == '1')
+                return self._door(self.app.tv_flow['auth_uri'])
+            except Exception as e:  # noqa: BLE001 - bijv. nog geen netwerk na het opstarten
+                log.info('Scherm aanmelden: %s', e)
+                return self._door(start + '&fout=' + quote(str(e)[:200]))
+        flow = self.app.tv_flow
+        if not flow or not een.get('state') or not ('code' in een or 'error' in een):
+            return False
+        self.app.tv_flow = None
+        try:
+            self.app.direct_wissen()
+            tv_klaar(self.app.staat, flow, een)
+            return self._door(start)
+        except Exception as e:  # noqa: BLE001
+            log.info('Scherm aanmelden: %s', e)
+            return self._door(start + '&fout=' + quote(str(e)[:200]))
+
     def do_POST(self) -> None:  # noqa: N802
         pad = urlparse(self.path).path
+        if self.app.tv and pad == '/' and self._host_ok():   # Microsoft stuurt de aanmelding van het scherm terug (form_post)
+            lengte = min(int(self.headers.get('Content-Length') or 0), 100_000)
+            if self._aanmelden(pad, parse_qs(self.rfile.read(lengte).decode('utf-8', 'replace'))):
+                return None
+            return self._weiger()
         if pad == '/api/_instantie':   # de app werd nog een keer gestart (bijv. Shift+klik op de taakbalk): venster in deze sessie
             sleutel = self.headers.get('X-Instantie') or ''
             if not self._host_ok() or not secrets.compare_digest(sleutel, self.app.instantie_sleutel) or not self.app.nieuw_venster:

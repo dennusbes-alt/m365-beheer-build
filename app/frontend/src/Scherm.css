@@ -1,0 +1,77 @@
+/* Schermdashboard (tv). --u schaalt alles mee: 1920x1080 = 10px. Kleuren gecontroleerd op kleurenblindheid en contrast (donker vlak). */
+.jdtv { --u: min(.5208vw, .9259vh); --vlak: #0b3350; --rand: rgba(255, 255, 255, .09); --in: #f3f9fd; --in2: #a9c6d8; --op: #2a97cf; --nw: #b98a1f;
+  position: fixed; inset: 0; z-index: 5; display: grid; grid-template-rows: auto auto minmax(0, 1.08fr) minmax(0, 1.2fr) auto; gap: calc(var(--u) * 2); padding: calc(var(--u) * 3) calc(var(--u) * 4) calc(var(--u) * 2);
+  background: radial-gradient(120% 90% at 85% 0, #0e4468 0, #06263d 60%); color: var(--in); font-size: calc(var(--u) * 2); line-height: 1.25; overflow: hidden; font-variant-numeric: tabular-nums }
+.jdtv h1, .jdtv h2, .jdtv p, .jdtv ul { margin: 0; padding: 0 }
+.jdtv-kop { display: flex; align-items: center; gap: calc(var(--u) * 3) }
+.jdtv-kop img { height: calc(var(--u) * 6) }
+.jdtv-kop > div:nth-child(2) { border-left: 1px solid rgba(255, 255, 255, .22); padding-left: calc(var(--u) * 3) }
+.jdtv-kop h1 { font-size: calc(var(--u) * 3.8); font-weight: 900; line-height: 1.1; color: #fff }
+.jdtv-kop p { color: var(--in2); font-size: calc(var(--u) * 2) }
+.jdtv-klok { margin-left: auto; display: flex; align-items: baseline; gap: calc(var(--u) * 3) }
+.jdtv-datum { color: var(--in2); font-size: calc(var(--u) * 2.4) }
+.jdtv-tijd { font-size: calc(var(--u) * 6.4); font-weight: 900; line-height: 1 }
+.jdtv-getallen { display: grid; grid-template-columns: 1.25fr repeat(4, 1fr); gap: calc(var(--u) * 2) }
+.jdtv-getal { background: var(--vlak); border: 1px solid var(--rand); border-radius: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4); display: grid }
+.jdtv-getal.hoofd { background: linear-gradient(120deg, #1b7ea9, #14608a) }
+.jdtv-getal span { font-size: calc(var(--u) * 2); color: var(--in2) }
+.jdtv-getal.hoofd span, .jdtv-getal.hoofd small { color: #e2f3fc }
+.jdtv-getal b { font-size: calc(var(--u) * 7); font-weight: 900; line-height: 1.1 }
+.jdtv-getal small { font-size: calc(var(--u) * 1.7); color: var(--in2); min-height: 1.25em }
+.jdtv-midden { display: grid; grid-template-columns: 2fr 1fr; gap: calc(var(--u) * 2); min-height: 0 }
+.jdtv-onder { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: calc(var(--u) * 2); min-height: 0 }
+.jdtv-kaart { background: var(--vlak); border: 1px solid var(--rand); border-radius: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden }
+.jdtv-kaart > header { display: flex; align-items: baseline; justify-content: space-between; gap: calc(var(--u) * 2); margin-bottom: calc(var(--u) * 1.2) }
+.jdtv-kaart h2 { font-size: calc(var(--u) * 2.3); font-weight: 900; color: #fff }
+.jdtv-sub { color: var(--in2); font-size: calc(var(--u) * 1.6) }
+.jdtv-leeg { margin: auto !important; color: var(--in2); font-size: calc(var(--u) * 2.2) }
+.jdtv-legenda { display: flex; gap: calc(var(--u) * 2.4); color: var(--in2); font-size: calc(var(--u) * 1.8) }
+.jdtv-legenda i { display: inline-block; width: calc(var(--u) * 1.4); height: calc(var(--u) * 1.4); border-radius: 3px; margin-right: calc(var(--u) * .8) }
+.jdtv-legenda .a, .jdtv-nieuw { background: var(--nw); fill: var(--nw) }
+.jdtv-legenda .b, .jdtv-op { background: var(--op); fill: var(--op) }
+.jdtv-trend { flex: 1; min-height: 0; width: 100% }
+.jdtv-trend text { fill: var(--in2); font-size: 14px; text-anchor: middle }
+.jdtv-trend .jdtv-wa { fill: var(--in); font-size: 14px; font-weight: 700 }
+.jdtv-trend .jdtv-dag.nu { fill: #fff; font-weight: 700 }
+.jdtv-lijn { stroke: rgba(255, 255, 255, .07) } .jdtv-as { stroke: rgba(255, 255, 255, .25) }
+.jdtv-kservice { justify-content: space-between }
+.jdtv-meters { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 2); align-items: center; min-height: 0 }
+.jdtv-meter { text-align: center; color: var(--in2); font-size: calc(var(--u) * 1.8) }
+.jdtv-meter svg { display: block; height: calc(var(--u) * 13.5); margin: 0 auto calc(var(--u) * .6) }
+.jdtv-meter circle { fill: none; stroke-width: 9 } .jdtv-mb { stroke: rgba(255, 255, 255, .1) } .jdtv-mv { stroke: var(--op); stroke-linecap: round }
+.jdtv-meter text { fill: #fff; font-size: 23px; font-weight: 900; text-anchor: middle }
+.jdtv-reactie { display: flex; align-items: baseline; gap: calc(var(--u) * 1.4); justify-content: center; border-top: 1px solid var(--rand); padding-top: calc(var(--u) * 1.2); color: var(--in2) }
+.jdtv-reactie b { font-size: calc(var(--u) * 3.2); color: #fff; font-weight: 900 }
+.jdtv-team { flex: 1; display: grid; grid-auto-rows: minmax(0, calc(var(--u) * 5)); align-content: space-evenly; min-height: 0 }
+.jdtv-rij { display: grid; grid-template-columns: calc(var(--u) * 15) 1fr calc(var(--u) * 4) calc(var(--u) * 8) calc(var(--u) * 8); gap: calc(var(--u) * 1.2); align-items: center }
+.jdtv-rij b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.jdtv-balk { height: calc(var(--u) * 1.4); border-radius: 99px; background: rgba(255, 255, 255, .06) }
+.jdtv-balk i { display: block; height: 100%; border-radius: 99px; background: rgba(42, 151, 207, .42); overflow: hidden }
+.jdtv-balk u { display: block; height: 100%; background: var(--op) }
+.jdtv-n { text-align: right; font-weight: 900 } .jdtv-k { color: var(--in2); font-size: calc(var(--u) * 1.7) }
+.jdtv-af { text-align: right; font-size: calc(var(--u) * 1.8); font-weight: 700 }
+.jdtv-lijst { list-style: none; flex: 1; display: grid; align-content: start; grid-auto-rows: minmax(0, calc(var(--u) * 5.8)); min-height: 0 }
+.jdtv-lijst li { display: flex; align-items: center; gap: calc(var(--u) * 1.8); border-top: 1px solid var(--rand); min-width: 0 }
+.jdtv-lijst li:first-child { border-top: 0 }
+.jdtv-lijst li > b { font-size: calc(var(--u) * 2.2) }
+.jdtv-lijst li > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.jdtv-lijst small { display: block; color: var(--in2); font-size: calc(var(--u) * 1.6) }
+.jdtv-lijst em { font-style: normal; color: var(--in2); font-size: calc(var(--u) * 1.8); white-space: nowrap }
+.jdtv-lijst .s-nu em { background: var(--op); color: #04202f; font-weight: 900; border-radius: 99px; padding: calc(var(--u) * .3) calc(var(--u) * 1.2) }
+.jdtv-lijst .s-klaar { opacity: .6 }
+.jdtv-voet { display: flex; justify-content: space-between; gap: calc(var(--u) * 3); color: var(--in2); font-size: calc(var(--u) * 1.7) }
+.jdtv-voet b { color: var(--in) }
+.jdtv-login { display: grid; grid-template-rows: none; place-items: center; text-align: center; font-size: 20px }
+.jdtv-login > div { display: grid; gap: 22px; justify-items: center; max-width: 620px }
+.jdtv-login img { height: 84px } .jdtv-login h1 { font-size: 40px; font-weight: 900 }
+.jdtv-login button { border: 0; border-radius: 12px; background: #00aeef; color: #00263d; font-weight: 900; padding: 16px 34px; cursor: pointer }
+.jdtv-login button:focus-visible { outline: 3px solid #fff; outline-offset: 3px }
+.jdtv-login button.stil { background: none; color: var(--in2); font-weight: 400; padding: 4px }
+.jdtv-fout { color: #f3d9a4; font-size: 16px }
+/* Klein of staand venster (meekijken op een laptop): gewoon scrollen */
+@media (max-width: 1000px), (max-aspect-ratio: 5/4) {
+  .jdtv { --u: 8px; position: fixed; display: block; overflow: auto; padding: 18px }
+  .jdtv > * { margin-bottom: 16px } .jdtv-kop, .jdtv-voet, .jdtv-klok { flex-wrap: wrap }
+  .jdtv-getallen { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)) } .jdtv-midden, .jdtv-onder { grid-template-columns: 1fr }
+  .jdtv-rij { grid-auto-rows: 40px } .jdtv-team { grid-auto-rows: 40px } .jdtv-lijst { grid-auto-rows: 50px }
+}

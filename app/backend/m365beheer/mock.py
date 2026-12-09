@@ -5980,3 +5980,37 @@ _RAW['pfsense'] = json.dumps({'firewalls': [
      'deviceUid': 'd-4', 'deviceName': 'DEWIT-SRV01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF56'},
     {'id': 'pf2', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'pfSense hosting', 'address': '10.10.0.1', 'port': 443, 'scheme': 'https',
      'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'state': 'sleutel', 'pub': _HPF._pub_van(_PF_SRV)}]})
+
+
+# ---------- v2.129.0: schermdashboard (tv); met M365_SCHERM=1 is de testlogin het schermaccount ----------
+import os as _os  # noqa: E402
+from . import h_scherm as _HTV  # noqa: E402
+
+
+def _tv_tickets(van, open_ook):
+    d = _kpi_nep()
+    tv = lambda s: _dt.fromisoformat(s.replace('Z', '+00:00')) if s else None  # noqa: E731
+    lab = {'1': 'New', '5': 'Complete', '8': 'In Progress', '7': 'Waiting Customer', '12': 'Wachten op leverancier'}
+    return {'nieuw': [t for t in d['tickets'] if tv(t['createDate']) >= van], 'af': [t for t in d['tickets'] if t['completedDate'] and tv(t['completedDate']) >= van],
+            'open': [t for t in d['tickets'] if t['status'] != 5][-70:] if open_ook else [], 'status': lab, 'priority': {'1': 'High', '2': 'Medium', '3': 'Low', '4': 'Critical'},
+            'type': {'1': 'Incident'}, 'monQueue': 3, 'mensen': {str(k): n for k, (n, _) in d['mensen'].items()}}
+
+
+def _tv_planning():
+    nu = _dt.now(_tz.utc)
+    return [{'start': (nu + _td(hours=u)).isoformat(), 'end': (nu + _td(hours=u + 1)).isoformat(), 'done': False, 'who': [w], 'number': f'T20261209.{n:04d}'}
+            for u, w, n in ((-3, 'Servicedesk C', 12), (-.4, 'Tweede Lijn A', 31), (1, 'Servicedesk D', 40), (1.5, 'Tweede Lijn B', 44))]
+
+
+_HTV.ophalen_tickets, _HTV.ophalen_planning = _tv_tickets, _tv_planning
+if _os.environ.get('M365_SCHERM'):
+    from . import rechten as _RTV
+    import hashlib as _hl
+    _RTV.SCHERM = {_hl.sha256(b'beheerder@voorbeeld.nl').hexdigest()}
+    _login_tv = API['auth.login']
+
+    def _l_tv(c, b):
+        r = _login_tv(c, b)
+        c.staat.beheerder = {**c.staat.beheerder, 'scherm': True}
+        return {**r, 'user': c.staat.beheerder}
+    API['auth.login'] = _l_tv

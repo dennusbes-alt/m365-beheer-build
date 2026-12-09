@@ -13,7 +13,7 @@ import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_inky, h_intune, h_spmappen, h_spapp, h_ca, h_management, h_klantrapport, h_klantrapportage, h_mark, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_contractdocs, h_signify, h_toegang, h_wijzigingen, h_projecten, h_projecttemplates, h_projectwerk, h_projectklant, h_docitglue, h_docklant, h_itgluemap, h_oplevering, h_console, h_verkenner, h_rdp, h_problem, h_apparaatbeheer, h_print, h_apps, h_profielbewerken, h_crosstenant, h_drive, h_m365kopie, h_postvakkopie, h_pst, h_inlog, h_rmm, h_voorraad, h_inventaris, h_todo, h_ticketlog, h_ticket, h_appinrichting, h_bedrijf, h_reactiemail, h_mailantwoord, h_pakbon, h_productimport, h_bestelproces, h_taakticket, h_mgcijfers, h_dashboard, h_capaciteit, h_klantdashboard, h_edr, h_edrbeleid, h_unifi, h_pfsense, h_siem, h_darkweb, h_bullphish, h_importexport, h_pax8, h_pax8inkoop, h_pax8opzeggen, h_pax8contract, h_koppel, h_bpcampagne, h_gdapnieuw, h_kaseya, h_sla, h_abonnementen, h_kaseyacontrole, h_wachten, h_zoeken, h_licenties, h_offerteaanvraag, h_offerteverzend, h_ipone, h_tijdgoedkeuring, h_licentievergelijk, h_meldingen, h_apparatenrapport, h_omgevingen, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_declaratie, h_tweede, h_zelftest, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers, h_medewerkersrapport,  # noqa: F401  (registreert de API)
+from . import (__version__, h_administratie, h_afwezig, h_apparaten, h_compliance, h_readiness, h_retentie, h_rapport, h_backup, h_autotask, h_dmarc, h_inky, h_intune, h_spmappen, h_spapp, h_ca, h_management, h_klantrapport, h_klantrapportage, h_mark, h_itglue, h_servicedesk, h_sdniveau, h_facturatie, h_timesheet, h_sales, h_contractdocs, h_signify, h_toegang, h_wijzigingen, h_projecten, h_projecttemplates, h_projectwerk, h_projectklant, h_docitglue, h_docklant, h_itgluemap, h_oplevering, h_console, h_verkenner, h_rdp, h_problem, h_apparaatbeheer, h_print, h_apps, h_profielbewerken, h_crosstenant, h_drive, h_m365kopie, h_postvakkopie, h_pst, h_inlog, h_rmm, h_voorraad, h_inventaris, h_todo, h_ticketlog, h_ticket, h_appinrichting, h_bedrijf, h_reactiemail, h_mailantwoord, h_pakbon, h_productimport, h_bestelproces, h_taakticket, h_mgcijfers, h_dashboard, h_capaciteit, h_klantdashboard, h_edr, h_edrbeleid, h_unifi, h_pfsense, h_scherm, h_siem, h_darkweb, h_bullphish, h_importexport, h_pax8, h_pax8inkoop, h_pax8opzeggen, h_pax8contract, h_koppel, h_bpcampagne, h_gdapnieuw, h_kaseya, h_sla, h_abonnementen, h_kaseyacontrole, h_wachten, h_zoeken, h_licenties, h_offerteaanvraag, h_offerteverzend, h_ipone, h_tijdgoedkeuring, h_licentievergelijk, h_meldingen, h_apparatenrapport, h_omgevingen, h_contracten, h_servicecall, h_prijzen, h_kennis, h_documentatie, h_afvinklijst, h_mail, h_declaratie, h_tweede, h_zelftest, h_advies, h_auto_blokken, rechten, h_authenticatie, h_bedreiging, h_exchange, h_gebruikers, h_medewerkersrapport,  # noqa: F401  (registreert de API)
                h_domeinen, h_gebruikers_bulk, h_groepen, h_automatisering, h_health, h_huisstijl, h_migratie, h_sessie, h_sharepoint, klussen, voorkeuren)
 from .server import App, bewaak_browser
 from .updater import UPDATER, naam_bijwerken
@@ -178,6 +178,7 @@ def main() -> None:
     ap.add_argument('--browser', action='store_true', help='Open in de standaardbrowser in plaats van een eigen venster')
     ap.add_argument('--dev', action='store_true', help='Ontwikkelmodus: vaste poort 8765, geen venster')
     ap.add_argument('--mock', action='store_true', help='Testgegevens gebruiken (geen Microsoft-verbinding)')
+    ap.add_argument('--scherm', action='store_true', help='Linux: schermvullend op de tv, met het schermaccount')
     ap.add_argument('--actie', default='', help='Vanuit de taakbalk: ticket (nieuw ticket) of venster (nieuw venster)')
     # Onbekende argumenten negeren: een oude snelkoppeling kan nog argumenten meegeven, en dan mag de app niet stilletjes stoppen
     args, onbekend = ap.parse_known_args()
@@ -198,6 +199,12 @@ def main() -> None:
     from . import taakbalk
     if sys.platform == 'win32' and not args.dev and not args.browser and andere_instantie(args.actie):
         return   # de app draaide al: daar is een nieuw venster geopend (zelfde login), deze start stopt
+    linux = sys.platform.startswith('linux') and not args.dev and not args.browser
+    if linux:
+        from . import tv_linux
+        if not tv_linux.alleen():
+            print('De app draait al op deze computer.')
+            return
     if args.actie == 'ticket':
         taakbalk.voeg_toe('ticket')   # na het inloggen opent de app het venster Nieuw ticket
     taakbalk.instellen()
@@ -211,7 +218,13 @@ def main() -> None:
         bewaak_browser(app) if not os.environ.get('M365_GEEN_STOP') else app.stop.wait()
         return
 
-    if not args.browser:
+    if linux:
+        app.tv = app.staat.auth.geen_browser = True
+        if tv_linux.start(app, url, args.scherm):
+            return
+        app.tv = app.staat.auth.geen_browser = False
+        print('Geen Chrome of Chromium gevonden; de standaardbrowser wordt gebruikt.')
+    elif not args.browser:
         try:
             # Een venster dat je niet ziet (geminimaliseerd of achter een ander venster) tekent niet en krijgt geen voorrang (v2.82): met de
             # vroegere opties (GPU altijd aan, nooit afremmen) werden Windows Verkenner en de taakbalk traag zolang de app open stond.

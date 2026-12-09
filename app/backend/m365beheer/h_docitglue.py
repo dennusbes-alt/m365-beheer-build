@@ -529,7 +529,7 @@ def _opbouwen(c: Ctx, o: dict, soort: str) -> str:
         unifi = voor_documentatie(c, bed['id'] if bed else None, o['name'])
         from .h_pfsense import voor_documentatie as pf_doc
         pfs = pf_doc(bed['id'] if bed else None, o['name'])
-        if not devs and not doms and not configs and not unifi and not pfs:
+        if not devs and not doms and not configs and not unifi:   # alleen een pfSense is geen reden voor een nieuw document
             raise ApiFout('Geen netwerkgegevens (geen UniFi, Datto-apparaten, domeinen of configuraties).')
         return DH.netwerk(o['name'], devs, los('DNS', lambda: _dns_info(doms), []), configs, unifi, pfs)
     if soort == 'toegang':
@@ -792,6 +792,33 @@ def na_wijziging(c: Ctx, klant: str, soort: str) -> None:
         except Exception as e:  # noqa: BLE001
             log.info('Documentatie bijwerken na wijziging (%s, %s): %s', klant, soort, e)
     threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-na-wijziging').start()
+
+
+def bijwerken_als_bestaat(c: Ctx, klant: str, soort: str, klaar=None) -> None:
+    """v2.129.0: het automatische document bijwerken, maar alleen als de klant het in IT Glue al heeft (nooit aanmaken). klaar(gelukt)."""
+    def run():
+        from . import h_itglue as IG
+        from .h_rmm import zelfde_naam
+        ok = False
+        try:
+            if IG._sleutel() is None:
+                return
+            o = IG._organisatie(klant) or next((x for x in actieve_orgs() if zelfde_naam(klant, x['name'])), None)
+            if not o or not (GEDEELD.lees_json('doc-auto', 0).get(str(o['id'])) or {}).get(soort):
+                log.info('%s van %s niet bijgewerkt: de klant heeft dit document niet in IT Glue', AUTO.get(soort, soort), klant)
+                return
+            maak_auto(c, o, soort)
+            ok = True
+            log.info('IT Glue: %s van %s bijgewerkt na een wijziging in het netwerk', AUTO[soort], o['name'])
+        except Exception as e:  # noqa: BLE001
+            log.info('Documentatie bijwerken (%s, %s): %s', klant, soort, e)
+        finally:
+            if klaar:
+                try:
+                    klaar(ok)
+                except Exception as e:  # noqa: BLE001
+                    log.info('Documentatie bijwerken, afronden: %s', e)
+    threading.Thread(target=achtergrond_fn(run), daemon=True, name='doc-als-bestaat').start()
 
 
 _SCORE_JOB = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fouten': [], 'eind': ''}
