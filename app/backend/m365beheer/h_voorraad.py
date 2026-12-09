@@ -220,7 +220,14 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
                 'description': str(b.get('description') or '').strip()[:2000] or None}
         if not body['name']:
             raise ApiFout('Vul de productnaam in.')
+        oud = next((x for x in producten(at) if x['id'] == pid), None)
         at.req('PATCH', 'Products', body)
+        if oud:
+            n, ff = charges_bijwerken(at, pid, oud, {'brand': body['manufacturerName'] or '', 'name': body['name'], 'price': body['unitPrice'], 'cost': body['unitCost']})
+            if n:
+                c.L(f'Ook bijgewerkt op {n} ticketregel(s) die nog niet gefactureerd zijn.')
+            for f in ff[:3]:
+                c.L(f'Niet bijgewerkt op een ticket: {f}')
         if body['unitPrice'] > 0 and str(pid) in (_stand().get('priceOpen') or {}):
             prijs_doorzetten(at, pid, body['unitPrice'], body['unitCost'])
             _prijs_klaar(pid)
@@ -229,6 +236,54 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
     _CACHE.pop('prod', None)
     c.L(f"Product {'gewijzigd' if b.get('id') else 'toegevoegd'}: {(str(b.get('brand') or '') + ' ' + str(b.get('name') or '')).strip()}.")
     return {'id': pid}
+
+
+def _charge_naam(p: dict) -> str:
+    return (f"{p.get('brand') or ''} {p.get('name') or ''}".strip() or 'Product')[:100]
+
+
+def _charge_patch(at, tid, body: dict) -> None:
+    try:
+        at.req('PATCH', f'Tickets/{int(tid)}/Charges', body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        at.req('PATCH', 'TicketCharges', body)
+
+
+def charges_bijwerken(at, pid: int, oud: dict, nieuw: dict) -> tuple[int, list[str]]:
+    """v2.126.1: product in de voorraad gewijzigd (naam, merk, prijs): ook op de ticketregels die nog niet gefactureerd zijn.
+    Alleen wat nog gelijk was aan de oude productgegevens (een bewust afwijkende prijs op een ticket blijft staan)."""
+    oud_naam, nieuw_naam = _charge_naam(oud), _charge_naam(nieuw)
+    op, np_ = round(float(oud.get('price') or 0), 2), round(float(nieuw.get('price') or 0), 2)
+    oc, nc = round(float(oud.get('cost') or 0), 2), round(float(nieuw.get('cost') or 0), 2)
+    if oud_naam == nieuw_naam and op == np_ and oc == nc:
+        return 0, []
+    try:
+        ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'productID', 'value': int(pid)}, {'op': 'eq', 'field': 'isBilled', 'value': False}],
+                      ['id', 'ticketID', 'name', 'unitPrice', 'unitCost', 'isBilled'], 500)
+    except ApiFout as e:
+        return 0, [str(e)[:120]]
+    n, fouten = 0, []
+    for x in ch:
+        if x.get('isBilled'):
+            continue
+        body = {'id': x['id']}
+        if str(x.get('name') or '') == oud_naam and oud_naam != nieuw_naam:
+            body['name'] = nieuw_naam
+        if round(float(x.get('unitPrice') or 0), 2) in (op, 0) and op != np_:
+            body['unitPrice'] = np_
+        if round(float(x.get('unitCost') or 0), 2) in (oc, 0) and oc != nc:
+            body['unitCost'] = nc
+        if len(body) == 1:
+            continue
+        try:
+            _charge_patch(at, x['ticketID'], body)
+            n += 1
+            _CACHE.pop(('charges', int(x['ticketID'])), None)
+        except ApiFout as e:
+            fouten.append(f"ticket {x.get('ticketID')}: {str(e)[:120]}")
+    return n, fouten
 
 
 def nieuw_product(at, b: dict) -> int:
@@ -410,7 +465,7 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
     tid = int(b['ticketId'])
     try:
         ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}],
-                      ['id', 'name', 'productID', 'unitQuantity', 'unitPrice', 'datePurchased', 'isBillableToCompany', 'isBilled'], 200)
+                      ['id', 'name', 'productID', 'unitQuantity', 'unitPrice', 'unitCost', 'datePurchased', 'isBillableToCompany', 'isBilled'], 200)
     except ApiFout as e:
         log.info('TicketCharges ophalen: %s', e)
         ch = []
@@ -420,9 +475,19 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
     except ApiFout:
         voorraad = {}
     open_ = [_vorm_order(o) for o in st['orders'] if str(o.get('ticketId')) == str(tid) and o.get('status') != 'binnen']
+    alle_p = {p['id']: p for p in producten(at)}
+
+    def verouderd(x) -> dict | None:   # naam of prijs wijkt af van het product in de voorraad (bijv. product achteraf gecorrigeerd)
+        p = alle_p.get(x.get('productID'))
+        if not p or x.get('isBilled'):
+            return None
+        if str(x.get('name') or '') != _charge_naam(p) or round(float(x.get('unitPrice') or 0), 2) != round(float(p.get('price') or 0), 2):
+            return {'name': _charge_naam(p), 'price': round(float(p.get('price') or 0), 2)}
+        return None
     return {'charges': [{'id': x['id'], 'name': x.get('name') or '', 'qty': float(x.get('unitQuantity') or 0), 'price': float(x.get('unitPrice') or 0),
                          'amount': round(float(x.get('unitQuantity') or 0) * float(x.get('unitPrice') or 0), 2), 'date': str(x.get('datePurchased') or '')[:10],
-                         'billable': x.get('isBillableToCompany') is not False, 'billed': bool(x.get('isBilled'))} for x in ch],
+                         'billable': x.get('isBillableToCompany') is not False, 'billed': bool(x.get('isBilled')), 'productId': x.get('productID'),
+                         'current': verouderd(x)} for x in ch],
             'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_,
             # v2.126: lopende bestellingen die (nog) niet bij dit ticket horen, om alsnog te koppelen
             'linkable': [_vorm_order(o) for o in st['orders'] if o.get('status') in ('open', 'besteld') and str(o.get('ticketId')) != str(tid)],
@@ -479,9 +544,34 @@ def vr_ticket_product_weg(c: Ctx, b: dict) -> dict:
         if e.status not in (404, 405):
             raise
         at.req('DELETE', f'TicketCharges/{cid}')
-    if ch[0].get('productID'):
-        INV.bijboeken(at, int(ch[0]['productID']), int(round(float(ch[0].get('unitQuantity') or 0))), reden=f'Terug van ticket {tid}')
-    c.L('Product van het ticket gehaald en terug op voorraad.')
+    pid = ch[0].get('productID')
+    van_bestelling = pid and any(str(o.get('ticketId')) == str(tid) and str(o.get('productId')) == str(pid) and o.get('status') in ('open', 'besteld')
+                                 for o in _stand()['orders'])
+    if pid and not van_bestelling:
+        INV.bijboeken(at, int(pid), int(round(float(ch[0].get('unitQuantity') or 0))), reden=f'Terug van ticket {tid}')
+    _CACHE.pop(('charges', tid), None)
+    c.L('Product van het ticket gehaald' + (' (komt van een bestelling die nog loopt: voorraad ongewijzigd).' if van_bestelling else ' en terug op voorraad.'))
+    return {'stock': not van_bestelling}
+
+
+@api('vr.ticket.product.bijwerken')
+def vr_ticket_product_bijwerken(c: Ctx, b: dict) -> dict:
+    """{ticketId, id}: naam en prijs van een ticketregel gelijk maken aan het product in de voorraad (niet als het gefactureerd is)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    at = A._at()
+    tid, cid = int(b['ticketId']), int(b['id'])
+    ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'id', 'value': cid}], ['id', 'productID', 'isBilled', 'name'], 1)
+    if not ch or not ch[0].get('productID'):
+        raise ApiFout('Niet gevonden op het ticket (of geen product uit de voorraad).')
+    if ch[0].get('isBilled'):
+        raise ApiFout('Deze regel is al gefactureerd en kan niet meer gewijzigd worden.')
+    p = next((x for x in producten(at, True) if x['id'] == int(ch[0]['productID'])), None)
+    if not p:
+        raise ApiFout('Het product staat niet (meer) in de voorraad.')
+    _charge_patch(at, tid, {'id': cid, 'name': _charge_naam(p), 'unitPrice': round(float(p.get('price') or 0), 2), 'unitCost': round(float(p.get('cost') or 0), 2)})
+    _CACHE.pop(('charges', tid), None)
+    c.L(f"Ticketregel bijgewerkt: {ch[0].get('name') or ''} -> {_charge_naam(p)} (€ {float(p.get('price') or 0):.2f}).")
     return {}
 
 
@@ -1210,15 +1300,21 @@ def vr_bestelling_koppel(c: Ctx, b: dict) -> dict:
         charge = bool(b.get('charge')) and p is not None
         o.update(ticketId=tid, ticketNumber=t['number'], ticketTitle=t['title'], charged=charge or (bool(o.get('charged')) and not vorige))
         _bewaar(st)
-    r = None
+    r, al = None, False
     if charge:
-        n = max(1, int(b.get('qty') or o.get('qty') or 1))
-        r = ticket_product(at, tid, p, n, voorraad=False)
+        try:   # staat dit product al op het ticket, dan niet nog eens (het aantal pas je daar aan)
+            al = bool(at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}, {'op': 'eq', 'field': 'productID', 'value': int(p['id'])}], ['id'], 1))
+        except ApiFout:
+            al = False
+        if not al:
+            n = max(1, int(b.get('qty') or o.get('qty') or 1))
+            r = ticket_product(at, tid, p, n, voorraad=False)
     try:
         from .h_wachten import wacht as _wacht
         _wacht(at, tid, 'leverancier', f"Wacht op {o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()}", A.ik_namens(at), A._instellingen())
     except ApiFout as e:
         log.info('Ticket %s op wachten na koppelen bestelling: %s', tid, e)
     c.L(f"Bestelling {o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()} gekoppeld aan ticket {t['number']}"
-        + (f' (was bij {vorige})' if vorige else '') + (f", {int(b.get('qty') or o.get('qty') or 1)}x op het ticket gezet" if charge else '') + '.')
-    return {'previous': vorige, 'charge': r}
+        + (f' (was bij {vorige})' if vorige else '') + (f", {int(b.get('qty') or o.get('qty') or 1)}x op het ticket gezet" if r else '')
+        + (' (product stond al op het ticket: niet dubbel gezet)' if al else '') + '.')
+    return {'previous': vorige, 'charge': r, 'alreadyOnTicket': al}

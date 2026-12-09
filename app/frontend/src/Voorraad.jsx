@@ -336,11 +336,10 @@ function TicketProducten({ t, close }) {
     const x = r && await act('vr.bestellen', { ...r, contactId: r.contactId || voor || null }, { msg: 'Op de bestellijst zetten en sales mailen...' });
     if (x) { toast(x.mail ? `Op de bestellijst gezet. ${x.mail}` : 'Op de bestellijst gezet en sales per e-mail ingelicht. Als het binnen is komt het op dit ticket.', x.mail ? 'e' : 'g'); laad(); }
   };
-  const weg = async (ch) => {
-    if (!await ask(`${ch.name} van het ticket halen? Het gaat terug op voorraad.`, 'Weghalen')) return;
+  const weg = async (ch, vanBestelling) => {
+    if (!await ask(`${nl(ch.qty, 0)}x ${ch.name} van het ticket halen?${vanBestelling ? ' Het komt van een bestelling die nog loopt, dus de voorraad verandert niet.' : ' Het gaat terug op voorraad.'}`, 'Weghalen')) return;
     if (await act('vr.ticket.product.weg', { ticketId: t.id, id: ch.id }, { msg: 'Bijwerken...' })) { setGewijzigd(true); laad(); }
   };
-  const totaal = (d?.charges || []).reduce((s, c) => s + (c.billable ? c.amount : 0), 0);
   const tekort = kies && kies.p.stock < (parseInt(kies.qty, 10) || 1);
   return (
     <>
@@ -348,18 +347,7 @@ function TicketProducten({ t, close }) {
       <div className="hint" style={{ marginTop: 0 }}>{t.title}{t.company ? ` · ${t.company}` : ''}. Het product wordt gefactureerd (verkoopprijs) samen met de uren, ook als de uren onder een contract vallen.</div>
       {!d ? <Loading text="Producten ophalen..." /> : <>
         {d.error && <Msg kind="warn">{d.error}</Msg>}
-        {d.charges.length > 0 && (
-          <div className="card" style={{ padding: 10, marginBottom: 10 }}>
-            <b>Op dit ticket</b>
-            {d.charges.map((c) => (
-              <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid var(--bd)' }}>
-                <span style={{ flex: 1 }}>{nl(c.qty, 0)}x {c.name}{!c.billable && <Chip k="mu">niet factureerbaar</Chip>}{c.billed && <Chip k="g">gefactureerd</Chip>}</span>
-                {!c.billed && <AantalWijzig c={c} t={t} klaar={() => { setGewijzigd(true); laad(); }} />}
-                <b>{eur(c.amount)}</b>{!c.billed && <Btn s icon={Trash2} onClick={() => weg(c)} title="Van het ticket halen" />}
-              </div>))}
-            <div style={{ textAlign: 'right', marginTop: 4 }}>Producten samen <b>{eur(totaal)}</b> excl. btw</div>
-          </div>)}
-        {d.orders.length > 0 && <Msg kind="info">Besteld voor dit ticket: {d.orders.map((o) => `${o.qty}x ${naam(o)} (${o.status === 'besteld' ? 'besteld' : 'nog bestellen'})`).join(', ')}</Msg>}
+        <OpTicket t={t} d={d} weg={weg} klaar={() => { setGewijzigd(true); laad(); }} />
         <Corrigeren t={t} d={d} klaar={() => { setGewijzigd(true); laad(); }} />
         {bestel ? <div className="card" style={{ padding: 12 }}><BestelVenster p={bestel.p} standaard={bestel.q} ticket={t} close={bestellen} /></div>
           : kies ? (
@@ -392,6 +380,71 @@ function TicketProducten({ t, close }) {
       </>}
       <div className="foot"><button className="btn p" onClick={() => close(gewijzigd)}>Klaar</button></div>
     </>);
+}
+
+// v2.126.1: wat er op dit ticket staat, per product: aantal op het ticket, waar het vandaan komt (voorraad, aangevraagd, onderweg)
+// en wat er niet klopt (meer besteld dan op het ticket, dubbele regels, naam/prijs wijkt af van de voorraad), met de knop om het op te lossen.
+function OpTicket({ t, d, weg, klaar }) {
+  const orders = d.orders || [];
+  const groepen = [];
+  const per = {};
+  (d.charges || []).forEach((c) => {
+    const k = c.productId ? `p${c.productId}` : `c${c.id}`;
+    if (!per[k]) { per[k] = { k, productId: c.productId, name: c.name, charges: [], orders: [] }; groepen.push(per[k]); }
+    per[k].charges.push(c);
+  });
+  orders.forEach((o) => {
+    const k = o.productId ? `p${o.productId}` : `o${o.id}`;
+    if (!per[k]) { per[k] = { k, productId: o.productId, name: naam(o), charges: [], orders: [] }; groepen.push(per[k]); }
+    per[k].orders.push(o);
+  });
+  if (!groepen.length) return null;
+  const totaal = (d.charges || []).reduce((s2, c) => s2 + (c.billable ? c.amount : 0), 0);
+  const bijwerken = async (c) => { if (await act('vr.ticket.product.bijwerken', { ticketId: t.id, id: c.id }, { msg: 'Bijwerken...' })) { toast('Naam en prijs gelijk aan de voorraad.', 'g'); klaar(); } };
+  const bestellingWeg = async (o) => {
+    if (!await ask(`Bestelling ${o.qty}x ${naam(o)} weghalen? Doe dit alleen als hij niet (meer) nodig is of dubbel staat${o.status === 'besteld' ? '; hij is al besteld, dus zeg hem ook af bij de leverancier' : ''}.`, 'Bestelling weghalen', true)) return;
+    if (await act('vr.bestelling.weg', { id: o.id }, { msg: 'Bijwerken...' })) klaar();
+  };
+  return (
+    <div className="card vrk-op">
+      <b>Op dit ticket</b>
+      {groepen.map((g) => {
+        const op = g.charges.reduce((s2, c) => s2 + c.qty, 0);
+        const besteld = g.orders.filter((o) => o.status === 'besteld').reduce((s2, o) => s2 + (o.qty || 0), 0);
+        const aangevraagd = g.orders.filter((o) => o.status !== 'besteld').reduce((s2, o) => s2 + (o.qty || 0), 0);
+        const komt = besteld + aangevraagd;
+        return (
+          <div key={g.k} className="vrk-groep">
+            <div className="vrk-kop">
+              <b>{g.name}</b>
+              <span className="vrk-tel">Op het ticket: <b>{nl(op, 0)}</b></span>
+              {komt > 0 && <span className="vrk-tel">{besteld > 0 && <Chip k="g">{besteld} onderweg</Chip>}{aangevraagd > 0 && <Chip k="o">{aangevraagd} aangevraagd</Chip>}</span>}
+              {!komt && op > 0 && g.productId && <span className="vrk-tel"><Chip k="mu">uit de voorraad</Chip></span>}
+            </div>
+            {g.charges.length > 1 && <Msg kind="warn">Dit product staat {g.charges.length} keer op het ticket (samen {nl(op, 0)}). Haal de regel weg die te veel is.</Msg>}
+            {komt > 0 && op > komt && <Msg kind="warn">Er staan er {nl(op, 0)} op het ticket, maar er komen er {komt} via bestellingen. Klopt het aantal op het ticket?</Msg>}
+            {komt > 0 && op === 0 && g.productId && <Msg kind="warn">Er {komt === 1 ? 'komt' : 'komen'} er {komt} via bestellingen voor dit ticket, maar het product staat nog niet op het ticket (wordt dus niet gefactureerd).
+              {' '}<Btn s v="p" onClick={async () => { if (await act('vr.bestelling.koppel', { ticketId: t.id, orderId: g.orders[0].id, charge: true, qty: komt }, { msg: 'Op het ticket zetten...' })) klaar(); }}>{komt}x op het ticket zetten</Btn>
+              {g.orders.length > 1 && ' Of haal eerst de bestelling weg die dubbel is.'}</Msg>}
+            {komt > op && op > 0 && <Msg kind="warn">Er {komt === 1 ? 'komt' : 'komen'} er {komt} via bestellingen, maar er {op === 1 ? 'staat' : 'staan'} er {nl(op, 0)} op het ticket. Pas het aantal op het ticket aan, of haal de bestelling weg die te veel is.</Msg>}
+            {g.charges.map((c) => (
+              <div key={c.id} className="vrk-regel">
+                <span style={{ flex: 1 }}>Ticketregel{c.name !== g.name ? `: ${c.name}` : ''}{!c.billable && <Chip k="mu">niet factureerbaar</Chip>}{c.billed && <Chip k="g">gefactureerd</Chip>}</span>
+                {!c.billed && <AantalWijzig key={c.qty} c={c} t={t} klaar={klaar} />}
+                <b>{eur(c.amount)}</b>
+                {!c.billed && <Btn s icon={Trash2} onClick={() => weg(c, komt > 0)} title="Deze regel van het ticket halen" />}
+                {c.current && <div className="vrk-oud">In de voorraad heet dit nu <b>{c.current.name}</b> ({eur(c.current.price)} per stuk).
+                  {' '}<Btn s v="p" onClick={() => bijwerken(c)}>Ticketregel bijwerken</Btn></div>}
+              </div>))}
+            {g.orders.map((o) => (
+              <div key={o.id} className="vrk-regel">
+                <span style={{ flex: 1 }}>Bestelling {o.qty}x · {o.status === 'besteld' ? `besteld${o.supplier ? ` bij ${o.supplier}` : ''}, onderweg` : 'aangevraagd, nog niet besteld'}{o.orderedAt ? ` · ${String(o.orderedAt).slice(0, 10)}` : ''}</span>
+                <Btn s icon={Trash2} onClick={() => bestellingWeg(o)} title="Bestelling weghalen (dubbel of niet nodig)" />
+              </div>))}
+          </div>);
+      })}
+      <div style={{ textAlign: 'right', marginTop: 6 }}>Producten samen <b>{eur(totaal)}</b> excl. btw</div>
+    </div>);
 }
 
 // v2.126: aantal van een product op het ticket corrigeren (bijv. 1 i.p.v. 2 gekozen bij het aanmaken)
@@ -429,7 +482,7 @@ function Corrigeren({ t, d, klaar }) {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = (d.linkable || []).filter((o) => !q || `${o.brand} ${o.name} ${o.company || ''} ${o.ticketNumber || ''} ${o.supplier || ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
   const koppel = async () => {
-    const x = await act('vr.bestelling.koppel', { ticketId: t.id, orderId: kies.o.id, charge: kies.charge, qty: parseInt(kies.qty, 10) || 1 }, { msg: 'Bestelling koppelen...' });
+    const x = await act('vr.bestelling.koppel', { ticketId: t.id, orderId: kies.o.id, charge: !kies.op, qty: kies.o.qty || 1 }, { msg: 'Bestelling koppelen...' });
     if (x) { toast(`Bestelling gekoppeld aan ${t.number}${x.previous ? ` (stond bij ${x.previous})` : ''}.`, 'g'); setKies(null); setOpen(''); klaar(); }
   };
   const dienstOpslaan = async () => {
@@ -450,15 +503,15 @@ function Corrigeren({ t, d, klaar }) {
         <div style={{ marginTop: 8 }}>
           <b>{kies.o.qty}x {naam(kies.o)}</b> <Chip k={kies.o.status === 'besteld' ? 'g' : 'o'}>{kies.o.status === 'besteld' ? 'onderweg' : 'aangevraagd'}</Chip>
           {kies.o.ticketNumber && <Msg kind="warn">Deze bestelling hoort nu bij ticket {kies.o.ticketNumber}; na koppelen hoort hij bij {t.number}. Staat het product daar al op, haal het daar dan weg.</Msg>}
-          <label className="vrk-chk"><input type="checkbox" checked={kies.charge} onChange={(e) => setKies({ ...kies, charge: e.target.checked })} />Product ook op dit ticket zetten
-            {kies.charge && <> · aantal <input type="number" min={1} value={kies.qty} onChange={(e) => setKies({ ...kies, qty: e.target.value })} style={{ width: 60 }} /></>}</label>
-          <div className="hint" style={{ margin: '2px 0 0' }}>Staat het product al op het ticket (met een te laag aantal)? Vink dit dan uit en pas hierboven het aantal aan.</div>
+          <div className="hint" style={{ margin: '6px 0 0' }}>{kies.op
+            ? <>Dit product staat al op het ticket ({nl(kies.op, 0)}x); er komt geen tweede regel bij. Klopt het aantal niet, pas het dan aan bij 'Op dit ticket'.</>
+            : <>Het product komt met {kies.o.qty}x op het ticket (van de bestelling, niet van de voorraad). Als het binnen is, komt het er niet nog een keer op.</>}</div>
           <div className="btns" style={{ marginTop: 6 }}><Btn s onClick={() => setKies(null)}>Terug</Btn><Btn s v="p" icon={Truck} onClick={koppel}>Koppelen aan {t.number}</Btn></div>
         </div>) : <>
         <SearchBox value={q} onChange={setQ} placeholder="Zoek bestelling (product, klant, ticket, leverancier)..." />
         <div className="list" style={{ maxHeight: 220, marginTop: 6 }}>
           {lijst.map((o) => (
-            <div key={o.id} className="li" onClick={() => setKies({ o, qty: o.qty || 1, charge: !(d.charges || []).some((c) => /* al op het ticket? */ c.name && naam(o) && c.name.toLowerCase().includes(String(o.name || '').toLowerCase())) })}>
+            <div key={o.id} className="li" onClick={() => setKies({ o, qty: o.qty || 1, op: (d.charges || []).filter((c) => o.productId && c.productId === o.productId).reduce((s2, c) => s2 + c.qty, 0) })}>
               <span className="m"><b>{o.qty}x {naam(o)}</b><span className="hint" style={{ margin: 0 }}>{o.company ? ` · ${o.company}` : ''}{o.ticketNumber ? ` · bij ${o.ticketNumber}` : ' · zonder ticket'}{o.supplier ? ` · ${o.supplier}` : ''}</span></span>
               <Chip k={o.status === 'besteld' ? 'g' : 'o'}>{o.status === 'besteld' ? 'onderweg' : 'aangevraagd'}</Chip>
             </div>))}
