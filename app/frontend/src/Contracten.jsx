@@ -107,6 +107,11 @@ function VastePrijs({ close, vooraf }) {
             <option value="bestellen">Nog bestellen</option>
             <option value="besteld">Al besteld (onderweg)</option>
           </select>}
+          {!r.order && r.p && r.status !== 'voorraad' && orders.some((o) => o.productId === r.p.id && !regels.some((x) => x.order?.id === o.id)) && (
+            <div className="vp-onderweg">Dit product is al besteld of aangevraagd. Hoort het bij een van deze bestellingen? Koppel die dan, anders wordt het dubbel besteld:
+              {orders.filter((o) => o.productId === r.p.id && !regels.some((x) => x.order?.id === o.id)).map((o) => (
+                <Btn key={o.id} s v="p" onClick={() => zet(i, { order: o, qty: o.qty, status: o.status, p: null })}>{o.qty}x {o.status === 'besteld' ? `onderweg${o.supplier ? ` (${o.supplier})` : ''}` : 'aangevraagd'}{o.ticketNumber ? ` · nu bij ${o.ticketNumber}` : ''}</Btn>))}
+            </div>)}
           {r.status === 'besteld' && !r.order && <input value={r.supplier || ''} onChange={(e) => zet(i, { supplier: e.target.value })} placeholder="Leverancier (optioneel)" style={{ width: 170 }} />}
           <Btn s icon={Trash2} onClick={() => setRegels(regels.filter((_, j) => j !== i))} />
           {klant && <div style={{ flexBasis: '100%', paddingLeft: 78 }}><GebruikerKiezen companyId={klant.id} company={klant.name} value={r.contactId} onChange={(cid) => zet(i, { contactId: cid })} label="" /></div>}

@@ -4448,3 +4448,5 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .vrk-regel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0 4px 12px;font-size:13px;color:var(--mu)}
 .vrk-regel b{color:var(--tx,#323841)}
 .vrk-oud{flex-basis:100%;background:#fff7e6;border-radius:8px;padding:6px 8px;color:#7a4b00}
+
+.vp-onderweg{flex-basis:100%;background:#fff7e6;border-radius:8px;padding:6px 8px;color:#7a4b00;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}

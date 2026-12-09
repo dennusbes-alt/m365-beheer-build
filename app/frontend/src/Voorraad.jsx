@@ -402,7 +402,8 @@ function OpTicket({ t, d, weg, klaar }) {
   const totaal = (d.charges || []).reduce((s2, c) => s2 + (c.billable ? c.amount : 0), 0);
   const bijwerken = async (c) => { if (await act('vr.ticket.product.bijwerken', { ticketId: t.id, id: c.id }, { msg: 'Bijwerken...' })) { toast('Naam en prijs gelijk aan de voorraad.', 'g'); klaar(); } };
   const bestellingWeg = async (o) => {
-    if (!await ask(`Bestelling ${o.qty}x ${naam(o)} weghalen? Doe dit alleen als hij niet (meer) nodig is of dubbel staat${o.status === 'besteld' ? '; hij is al besteld, dus zeg hem ook af bij de leverancier' : ''}.`, 'Bestelling weghalen', true)) return;
+    const echt = o.supplier || o.poNumber || o.poId;
+    if (!await ask(`Bestelling ${o.qty}x ${naam(o)} weghalen?${echt ? ` Hij is besteld${o.supplier ? ` bij ${o.supplier}` : ''}${o.poNumber ? ` (inkooporder ${o.poNumber})` : ''}: zeg hem ook af bij de leverancier als hij echt niet nodig is.` : ' Er hangt geen leverancier of inkooporder aan, dus er hoeft niets afgezegd te worden.'}`, 'Bestelling weghalen', true)) return;
     if (await act('vr.bestelling.weg', { id: o.id }, { msg: 'Bijwerken...' })) klaar();
   };
   return (
@@ -412,15 +413,20 @@ function OpTicket({ t, d, weg, klaar }) {
         const op = g.charges.reduce((s2, c) => s2 + c.qty, 0);
         const besteld = g.orders.filter((o) => o.status === 'besteld').reduce((s2, o) => s2 + (o.qty || 0), 0);
         const aangevraagd = g.orders.filter((o) => o.status !== 'besteld').reduce((s2, o) => s2 + (o.qty || 0), 0);
-        const komt = besteld + aangevraagd;
+        // spookbestelling: 'al besteld' ingevoerd zonder leverancier/inkooporder, terwijl er een echte bestelling van hetzelfde product bij dit ticket hoort
+        const echt = (o) => !!(o.supplier || o.poNumber || o.poId);
+        const spook = g.orders.some(echt) ? g.orders.filter((o) => o.status === 'besteld' && !echt(o)) : [];
+        const komt = besteld + aangevraagd - spook.reduce((s2, o) => s2 + (o.qty || 0), 0);
         return (
           <div key={g.k} className="vrk-groep">
             <div className="vrk-kop">
               <b>{g.name}</b>
               <span className="vrk-tel">Op het ticket: <b>{nl(op, 0)}</b></span>
-              {komt > 0 && <span className="vrk-tel">{besteld > 0 && <Chip k="g">{besteld} onderweg</Chip>}{aangevraagd > 0 && <Chip k="o">{aangevraagd} aangevraagd</Chip>}</span>}
+              {komt > 0 && <span className="vrk-tel">{besteld - spook.reduce((s2, o) => s2 + (o.qty || 0), 0) > 0 && <Chip k="g">{besteld - spook.reduce((s2, o) => s2 + (o.qty || 0), 0)} onderweg</Chip>}{aangevraagd > 0 && <Chip k="o">{aangevraagd} aangevraagd</Chip>}</span>}
               {!komt && op > 0 && g.productId && <span className="vrk-tel"><Chip k="mu">uit de voorraad</Chip></span>}
             </div>
+            {spook.map((o) => <Msg key={o.id} kind="warn">De bestelling van {o.qty}x zonder leverancier en zonder inkooporder is waarschijnlijk dubbel ingevoerd (als 'al besteld' bij het aanmaken van het ticket); de echte bestelling staat eronder of erboven. Er hoeft niets afgezegd te worden.
+              {' '}<Btn s v="p" onClick={() => bestellingWeg(o)}>Deze dubbele bestelling weghalen</Btn></Msg>)}
             {g.charges.length > 1 && <Msg kind="warn">Dit product staat {g.charges.length} keer op het ticket (samen {nl(op, 0)}). Haal de regel weg die te veel is.</Msg>}
             {komt > 0 && op > komt && <Msg kind="warn">Er staan er {nl(op, 0)} op het ticket, maar er komen er {komt} via bestellingen. Klopt het aantal op het ticket?</Msg>}
             {komt > 0 && op === 0 && g.productId && <Msg kind="warn">Er {komt === 1 ? 'komt' : 'komen'} er {komt} via bestellingen voor dit ticket, maar het product staat nog niet op het ticket (wordt dus niet gefactureerd).
