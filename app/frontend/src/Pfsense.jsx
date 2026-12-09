@@ -649,6 +649,19 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
       doe({ soort: 'gebruiker', items: gekozen.map((u) => u.id), disabled: uit, labels: gekozen.map((u) => u.name) }, `${gekozen.length} gebruiker(s) ${uit ? 'uit' : 'aan'}`); setSel([]);
     }
   };
+  const verwijder = async (lijst) => {
+    const alleen = await openModal((close) => <VerwijderVenster lijst={lijst} servers={servers} verbonden={verbonden} close={close} />);
+    if (!alleen) return;
+    doe({ soort: 'vpn.weg', items: lijst.map((u) => u.id), alleen: alleen === 'cert' ? 'cert' : undefined, labels: lijst.map((u) => u.name) },
+      `${alleen === 'cert' ? 'Certificaat' : 'VPN-gebruiker'} verwijderen: ${lijst.map((u) => u.name).join(', ')}`); setSel([]);
+  };
+  const bezet = new Set((st.users || []).flatMap((u) => u.certrefs || []));
+  const los = (st.certs || []).filter((c) => c.type === 'user' && !bezet.has(c.refid));
+  const [selC, setSelC] = useState([]);
+  const losWeg = async (lijst) => {
+    if (!await ask(`${lijst.length} los(se) certificaat/certificaten verwijderen?\n\n${lijst.map((c) => `• ${c.descr || c.cn}`).join('\n')}\n\nDit kan niet ongedaan worden gemaakt. Certificaten die nog ergens op de pfSense in gebruik zijn, weigert pfSense zelf.`, 'Verwijderen', true)) return;
+    doe({ soort: 'cert.weg', items: lijst.map((c) => c.refid), labels: lijst.map((c) => c.descr || c.cn) }, `${lijst.length} certificaat/certificaten verwijderen`); setSelC([]);
+  };
   const vreemd = servers.map((x) => x.auth).filter((a) => a?.length).map(String).find((a) => !/local database/i.test(a));   // VPN controleert bij bijv. AD
   const wachtwoord = async (u) => {
     const pw = await openModal((close) => <WachtwoordVenster u={u} extern={vreemd} close={close} />);
@@ -670,7 +683,7 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
       <SearchBox value={q} onChange={setQ} placeholder="Zoek gebruiker..." />
       <div className="bulkbalk un-bulk">
         <AllesVink ids={users.map((u) => u.id)} value={sel} onChange={setSel} label={sel.length ? `${sel.length} gekozen` : 'Alles selecteren'} />
-        {sel.length > 0 ? <><Btn s icon={RotateCcw} onClick={() => vernieuw(gekozen)}>Certificaat vernieuwen</Btn><Btn s icon={CheckCircle2} onClick={() => aanuit(false)}>Aanzetten</Btn><Btn s v="d" icon={Ban} onClick={() => aanuit(true)}>Uitzetten</Btn></>
+        {sel.length > 0 ? <><Btn s icon={RotateCcw} onClick={() => vernieuw(gekozen)}>Certificaat vernieuwen</Btn><Btn s icon={CheckCircle2} onClick={() => aanuit(false)}>Aanzetten</Btn><Btn s icon={Ban} onClick={() => aanuit(true)}>Uitzetten</Btn><Btn s v="d" icon={Trash2} onClick={() => verwijder(gekozen)}>Verwijderen</Btn></>
           : <span className="hint" style={{ margin: 0 }}>Verlopen en bijna verlopen certificaten staan bovenaan. Vink ze aan om ze in een keer te vernieuwen.</span>}
       </div>
       <div className="un-tabel">
@@ -681,10 +694,23 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
             <span><b>{u.name}</b>{u.descr && <small>{u.descr}</small>}</span>
             <span>{certChip(c)}{(u.certs || []).length > 1 && <small>{u.certs.length} certificaten</small>}</span>
             <span>{u.disabled ? <Chip k="mu">uit</Chip> : verbonden.has(u.name) ? <Chip k="g">nu verbonden</Chip> : <Chip k="b">aan</Chip>}</span>
-            <span className="pf-knoppen"><Btn s icon={Download} disabled={!c} onClick={() => exporteer(u)}>Pakket</Btn><Btn s icon={RotateCcw} onClick={() => vernieuw([u])}>Vernieuwen</Btn><Btn s icon={Key} onClick={() => wachtwoord(u)}>Wachtwoord</Btn></span>
+            <span className="pf-knoppen"><Btn s icon={Download} disabled={!c} onClick={() => exporteer(u)}>Pakket</Btn><Btn s icon={RotateCcw} onClick={() => vernieuw([u])}>Vernieuwen</Btn><Btn s icon={Key} onClick={() => wachtwoord(u)}>Wachtwoord</Btn><Btn s icon={Trash2} onClick={() => verwijder([u])}>Verwijderen</Btn></span>
           </div>); })}
       </div>
     </Card>
+    {los.length > 0 && <Card title={`Losse gebruikerscertificaten (${los.length})`} icon={KeyRound}>
+      <div className="hint" style={{ marginTop: 0 }}>Deze certificaten horen niet (meer) bij een gebruiker, bijvoorbeeld van iemand die al weg is of van voor een vernieuwing.</div>
+      {los.length > 1 && <div className="bulkbalk un-bulk">
+        <AllesVink ids={los.map((c) => c.refid)} value={selC} onChange={setSelC} label={selC.length ? `${selC.length} gekozen` : 'Alles selecteren'} />
+        {selC.length > 0 && <Btn s v="d" icon={Trash2} onClick={() => losWeg(los.filter((c) => selC.includes(c.refid)))}>Verwijderen</Btn>}
+      </div>}
+      <div className="un-tabel">{los.map((c) => (
+        <div key={c.refid} className="un-tr pf-los">
+          <span><input type="checkbox" checked={selC.includes(c.refid)} onChange={(e) => setSelC(e.target.checked ? [...selC, c.refid] : selC.filter((x) => x !== c.refid))} /></span>
+          <span><b>{c.descr || c.cn}</b>{c.cn && c.cn !== c.descr && <small>{c.cn}</small>}</span><span>{certChip(c)}</span>
+          <span className="pf-knoppen"><Btn s icon={Trash2} onClick={() => losWeg([c])}>Verwijderen</Btn></span>
+        </div>))}</div>
+    </Card>}
     <Card title="OpenVPN-servers" icon={Server}>
       {(st.ovpnServers || []).map((x) => { const s_ = (st.vpn?.openvpn || []).find((y) => y.name === x.name); return (
         <div key={x.id} className="un-regel"><span>{x.name} · {String(x.proto || '').toUpperCase()} {x.port} · {x.mode}</span><b>{x.disabled ? 'uit' : `${s_?.conns ?? 0} verbonden`}</b></div>); })}
@@ -744,6 +770,26 @@ function ExportVenster({ u, f, st, exe, close }) {
     </div>
     <div className="hint">Certificaat: {besteCert(u)?.notAfter ? `geldig tot ${besteCert(u).notAfter}` : 'onbekend'}. Het adres wordt onthouden voor deze firewall.</div>
     <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="p" icon={Download} disabled={!host.trim() || !soorten.length} onClick={() => close({ host: host.trim(), serverId, soorten })}>Pakket maken</Btn></div>
+  </>);
+}
+
+// uit dienst: gebruiker en certificaat samen weg (standaard), of alleen het certificaat
+function VerwijderVenster({ lijst, servers, verbonden, close }) {
+  const [wat, setWat] = useState('alles');
+  const beheer = lijst.filter((u) => (u.priv || []).length);
+  const nu = lijst.filter((u) => verbonden.has(u.name));
+  const alleenCert = servers.filter((x) => x.mode === 'server_tls');
+  const geen = lijst.filter((u) => !(u.certs || []).length);
+  return (<>
+    <h3>{lijst.length === 1 ? `${lijst[0].name} verwijderen` : `${lijst.length} gebruikers verwijderen`}</h3>
+    {lijst.length > 1 && <div className="hint" style={{ marginTop: 0 }}>{lijst.map((u) => u.name).join(', ')}</div>}
+    <label className="pf-kies"><input type="radio" name="pfweg" checked={wat === 'alles'} onChange={() => setWat('alles')} /> <span><b>Gebruiker en certificaat</b> (uit dienst): kan niet meer inloggen op de VPN</span></label>
+    <label className="pf-kies"><input type="radio" name="pfweg" disabled={geen.length > 0} checked={wat === 'cert'} onChange={() => setWat('cert')} /> <span><b>Alleen het certificaat</b>: de gebruiker blijft bestaan</span></label>
+    {beheer.length > 0 && wat === 'alles' && <Msg kind="warn">{beheer.map((u) => u.name).join(', ')} heeft ook rechten op de pfSense zelf. Hangt de API-sleutel van deze app aan dit account, dan werkt de koppeling daarna niet meer.</Msg>}
+    {alleenCert.length > 0 && <Msg kind="warn">{alleenCert.map((x) => x.name).join(', ')} controleert alleen het certificaat. Verwijderen houdt iemand met een kopie van het VPN-bestand daar niet tegen: trek het certificaat eerst in op de pfSense (System &gt; Certificates &gt; Revocation).</Msg>}
+    {nu.length > 0 && <Msg kind="info">{nu.map((u) => u.name).join(', ')} is nu verbonden. Die verbinding kan nog even openblijven; herstart OpenVPN bij Diensten om hem direct te verbreken.</Msg>}
+    <div className="hint">Dit kan niet ongedaan worden gemaakt. Een nieuw account krijgt een nieuw certificaat en een nieuw VPN-bestand.</div>
+    <div className="foot"><Btn onClick={() => close(null)}>Annuleren</Btn><Btn v="d" icon={Trash2} onClick={() => close(wat)}>Verwijderen</Btn></div>
   </>);
 }
 

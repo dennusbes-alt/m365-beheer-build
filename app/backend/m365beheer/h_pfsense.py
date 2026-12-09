@@ -77,6 +77,7 @@ NA = {   # na een wijziging alleen deze lijsten opnieuw lezen
     'nat.nieuw': ('nat', 'rules'), 'nat.wijzig': ('nat', 'rules'), 'nat.weg': ('nat', 'rules'),
     'regel.nieuw': ('rules',), 'regel.wijzig': ('rules',), 'regel.weg': ('rules',),
     'vpn.nieuw': ('users', 'certs'), 'cert.vernieuw': ('users', 'certs'), 'cert.nieuw': ('users', 'certs'),
+    'vpn.weg': ('users', 'certs'), 'cert.weg': ('certs', 'users'),
 }
 MARGES = (7200, 36 * 3600, 400 * 86400)   # geldigheid van een verzoek; ruimer alleen als de klok van de server voorloopt
 CERT_DAGEN = 3650     # standaard looptijd van een gebruikerscertificaat (zoals pfSense)
@@ -890,6 +891,8 @@ def pf_actie(c: Ctx, b: dict) -> dict:
     regel.nieuw {regel: {type, iface, ipv, proto, src, srcPort, dst, dstPort, descr, disabled, log}, plek: ''|'boven'|'onder'|<id>}
     regel.wijzig {ruleId, regel, plek}                       alleen wat echt verandert gaat naar de pfSense
     regel.weg {items: [id]}                                  firewallregel(s) verwijderen
+    vpn.weg   {items: [userId], alleen?: 'cert'}             VPN-gebruiker(s) met certificaat verwijderen, of alleen het certificaat
+    cert.weg  {items: [refid]}                               losse gebruikerscertificaten (zonder gebruiker) verwijderen
     nat       {items: [id], disabled: bool}                  port forward(s) aan/uit
     gebruiker {items: [id], disabled: bool}                  (VPN-)gebruiker(s) aan/uit
     gebruiker.nieuw {name, password, descr}                  lokale gebruiker (bijv. OpenVPN)
@@ -931,7 +934,8 @@ def pf_actie(c: Ctx, b: dict) -> dict:
         uit = bool(b.get('disabled'))
         for i in sorted({int(x) for x in items}, reverse=True)[:200]:
             if soort == 'gebruiker':
-                reqs.append({'m': 'PATCH', 'p': pad, 'b': {'id': i, 'disabled': uit}})
+                n = _controle(reqs, ctl, soort, st, i)
+                reqs.append({'m': 'PATCH', 'p': pad, 'als': n, 'b': {'id': f'@@{n}:data.id@@', 'disabled': uit}})
             else:
                 n = _controle(reqs, ctl, soort, st, i)
                 reqs.append({'m': 'PATCH', 'p': pad, 'als': n, 'b': {'id': f'@@{n}:data.id@@', 'disabled': uit}})
@@ -949,7 +953,8 @@ def pf_actie(c: Ctx, b: dict) -> dict:
     elif soort == 'wachtwoord':
         _sterk(b.get('password'))
         for i in items[:20]:
-            reqs.append({'m': 'PATCH', 'p': '/api/v2/user', 'b': {'id': int(i), 'password': b['password']}})
+            n = _controle(reqs, ctl, 'gebruiker', st, i)
+            reqs.append({'m': 'PATCH', 'p': '/api/v2/user', 'als': n, 'b': {'id': f'@@{n}:data.id@@', 'password': b['password']}})
         wat = f"wachtwoord gewijzigd van {', '.join(str(x) for x in (b.get('labels') or items)[:8])}"
     elif soort == 'dienst':
         act = str(b.get('action') or 'restart')
@@ -1039,6 +1044,38 @@ def pf_actie(c: Ctx, b: dict) -> dict:
             else:
                 reqs.append({'m': 'POST', 'p': '/api/v2/system/certificate/renew', 'b': {'certref': oud['refid'], 'reusekey': False}})
         wat = f"certificaat {'opnieuw gemaakt' if nieuw else 'vernieuwd'} voor {', '.join(str(x) for x in (b.get('labels') or [x.get('userId') for x in items])[:10])}"
+    elif soort == 'vpn.weg':
+        # Op naam en refid (uniek), nooit op id: dat is alleen de plek in de lijst en schuift op na elke verwijdering.
+        alleen = b.get('alleen') == 'cert'
+        weg = [_uit_stand(st, 'gebruiker', i) for i in dict.fromkeys(str(x) for x in items[:50])]
+        if any(u.get('scope') == 'system' or u.get('name') == 'admin' for u in weg):
+            raise ApiFout('Het beheeraccount van de pfSense kan niet worden verwijderd.')
+        namen = {u['name'] for u in weg}
+        delen = {r for u in st.get('users') or [] if u['name'] not in namen for r in u.get('certrefs') or []}   # ook bij een ander in gebruik
+        soorten = {x['refid']: x.get('type') for x in st.get('certs') or []}
+        al = set()
+        for u in weg:
+            if alleen:
+                if not any(u.get('certrefs') or []):
+                    raise ApiFout(f"{u['name']} heeft geen certificaat.")
+                n = _controle(reqs, ctl, 'gebruiker', st, u['id'])
+                reqs.append({'m': 'PATCH', 'p': '/api/v2/user', 'als': n, 'b': {'id': f'@@{n}:data.id@@', 'cert': []}})
+            else:
+                reqs.append({'m': 'DELETE', 'p': f"/api/v2/users?name={quote(u['name'], safe='')}&limit=1"})
+            stap = len(reqs) - 1
+            for r in u.get('certrefs') or []:
+                if r and r not in delen and r not in al and r in soorten and soorten[r] != 'server':
+                    al.add(r)
+                    reqs.append({'m': 'DELETE', 'als': stap, 'p': f"/api/v2/system/certificates?refid={quote(str(r), safe='')}&limit=1"})
+        wat = f"{'certificaat' if alleen else 'VPN-gebruiker met certificaat'} verwijderd: {', '.join(u['name'] for u in weg[:10])}"
+    elif soort == 'cert.weg':
+        per = {x['refid']: x for x in st.get('certs') or []}
+        bezet = {r for u in st.get('users') or [] for r in u.get('certrefs') or []}
+        for r in dict.fromkeys(str(x) for x in items[:100]):
+            if r not in per or r in bezet or per[r].get('type') == 'server':
+                raise ApiFout('Dit certificaat is niet (meer) los te verwijderen; ververs eerst.')
+            reqs.append({'m': 'DELETE', 'p': f"/api/v2/system/certificates?refid={quote(r, safe='')}&limit=1"})
+        wat = f"{len(reqs)} los(se) gebruikerscertificaat/-certificaten verwijderd ({', '.join(str(x) for x in (b.get('labels') or items)[:8])})"
     elif soort == 'herstart':
         reqs.append({'m': 'POST', 'p': '/api/v2/diagnostics/reboot', 'b': {}})
         wat = 'de pfSense herstart'
@@ -1067,7 +1104,10 @@ def pf_actie(c: Ctx, b: dict) -> dict:
         for nr, (q, r) in enumerate(zip(reqs[:n_schrijf], res[:n_schrijf])):
             if nr in plekctl or q.get('als') in leeg:
                 continue
-            if nr in ctl or (q['m'] == 'DELETE' and q['p'].startswith('/api/v2/firewall/')):
+            if r.get('e') == 'overgeslagen' and q['m'] == 'DELETE':
+                leeg.add(nr)   # de stap ervoor mislukte en is al gemeld
+                continue
+            if nr in ctl or (q['m'] == 'DELETE' and q['p'].startswith(('/api/v2/firewall/', '/api/v2/users?', '/api/v2/system/certificates?'))):
                 try:
                     d = _data(r)
                 except ApiFout as e:
@@ -1076,6 +1116,11 @@ def pf_actie(c: Ctx, b: dict) -> dict:
                     continue
                 if d == 404:
                     fout.append(f"deze functie ontbreekt in de REST API van deze pfSense ({q['p'].split('?')[0]})")
+                    leeg.add(nr)
+                elif not d and '/certificates?' in q['p']:
+                    pass   # was al weg
+                elif not d and q['p'].startswith('/api/v2/users?'):
+                    fout.append('de gebruiker staat niet meer zo op de pfSense en is daarom niet aangepast; de lijst is nu ververst')
                     leeg.add(nr)
                 elif not d:
                     fout.append('de regel is intussen in pfSense zelf gewijzigd of verplaatst en daarom niet aangepast; de lijst is nu ververst, probeer het opnieuw')
@@ -1152,7 +1197,9 @@ def _filteradres(x, st: dict, wat: str) -> str:
 
 
 def _uit_stand(st: dict, soort: str, i) -> dict:
-    r = next((x for x in st.get('rules' if soort == 'regel' else 'nat') or [] if str(x.get('id')) == str(i)), None)
+    r = next((x for x in st.get({'regel': 'rules', 'gebruiker': 'users'}.get(soort, 'nat')) or [] if str(x.get('id')) == str(i)), None)
+    if not r and soort == 'gebruiker':
+        raise ApiFout('Deze gebruiker staat niet meer in de lijst; ververs eerst.')
     if not r:
         raise ApiFout('Deze regel staat niet meer in de lijst; ververs eerst.')
     return r
@@ -1163,6 +1210,8 @@ def _precies(soort: str, st: dict, i) -> str:
     hetzelfde id naar een andere regel. Daarom moet ook het kenmerk kloppen (tracker, bij NAT het doel en de poort); anders geen treffer."""
     r = _uit_stand(st, soort, i)
     w = lambda v: quote(str(v if v not in (None, '') else 'null'), safe='')  # noqa: E731
+    if soort == 'gebruiker':
+        return f"/api/v2/users?name={w(r.get('name'))}&limit=1"
     if soort == 'regel':
         return f"/api/v2/firewall/rules?id={int(r['id'])}&tracker={w(r.get('tracker'))}&limit=1"
     return f"/api/v2/firewall/nat/port_forwards?id={int(r['id'])}&target={w(r.get('target'))}&destination_port={w(r.get('port'))}&limit=1"

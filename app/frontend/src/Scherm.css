@@ -61,7 +61,7 @@
 .jdtv-lijst .s-klaar { opacity: .6 }
 .jdtv-voet { display: flex; justify-content: space-between; gap: calc(var(--u) * 3); color: var(--in2); font-size: calc(var(--u) * 1.7) }
 .jdtv-voet b { color: var(--in) }
-.jdtv-login { display: grid; grid-template-rows: none; place-items: center; text-align: center; font-size: 20px }
+.jdtv.jdtv-login { display: grid; grid-template: none; place-content: center; place-items: center; text-align: center; font-size: 20px }
 .jdtv-login > div { display: grid; gap: 22px; justify-items: center; max-width: 620px }
 .jdtv-login img { height: 84px } .jdtv-login h1 { font-size: 40px; font-weight: 900 }
 .jdtv-login button { border: 0; border-radius: 12px; background: #00aeef; color: #00263d; font-weight: 900; padding: 16px 34px; cursor: pointer }

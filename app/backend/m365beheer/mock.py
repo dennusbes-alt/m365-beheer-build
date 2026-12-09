@@ -5719,6 +5719,8 @@ _HUN._req = _un_req
 
 
 # ---------- pfSense (nagebootst): de Datto-job + server-script in Python, de echte versleuteling en verwerking van h_pfsense ----------
+from urllib.parse import unquote as _ontcijfer  # noqa: E402
+
 from . import h_pfsense as _HPF  # noqa: E402
 import base64  # noqa: E402
 import json  # noqa: E402
@@ -5867,6 +5869,8 @@ def _pf_verwerk(fid, r):
             return ok([{'name': 'Thuiswerken', 'port': '1194', 'mode': 'server_user', 'conns': [{'common_name': 'vpn.beheer'}]}])
         if p.endswith('/status/ipsec/sas'):
             return ok([{'con_id': 'Kantoor-Datacenter', 'remote_host': '198.51.100.50', 'state': 'ESTABLISHED', 'child_sas': [{}, {}]}])
+        if '/users?name=' in p:
+            return ok([x for x in t['users'] if x['name'] == _ontcijfer(p.split('name=')[1].split('&')[0])])
         if p.endswith('/users'):
             return ok(t['users'])
         if p.endswith('/system/certificates'):
@@ -5906,6 +5910,16 @@ def _pf_verwerk(fid, r):
         x.update({k: v for k, v in b.items() if k not in ('id', 'password', 'placement')})
         _pf_zet(t[lijst], x, b.get('placement'))
         return ok(x)
+    if m == 'DELETE' and p.startswith(('/api/v2/users?name=', '/api/v2/system/certificates?refid=')):
+        k, veld = ('users', 'name') if '/users?' in p else ('certs', 'refid')
+        w = _ontcijfer(p.split(f'{veld}=')[1].split('&')[0])
+        if k == 'certs' and any(w in (u.get('cert') or []) for u in t['users']):
+            return {'s': 403, 'b': json.dumps({'code': 403, 'message': 'Certificate cannot be deleted because it is in use by one or more services.'}), 'e': ''}
+        weg = [x for x in t[k] if x[veld] == w]
+        t[k][:] = [x for x in t[k] if x not in weg]
+        for i, x in enumerate(t[k]):
+            x['id'] = i   # pfSense nummert opnieuw
+        return ok([{'id': x['id'], veld: x[veld]} for x in weg])
     if m == 'DELETE' and ('/port_forwards?' in p or '/firewall/rules?' in p):
         weg, k = _pf_zoek(t, p), 'nat' if '/port_forwards?' in p else 'rules'
         uit_ = [dict(x) for x in weg]

@@ -4550,7 +4550,8 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .un-th.pf-r, .un-tr.pf-r { grid-template-columns: 28px 1.6fr 84px 1.2fr 1.1fr .9fr 62px 220px }
 .pf-bestand { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #eef2f5; flex-wrap: wrap } .pf-bestand > span { display: flex; gap: 6px } .pf-bestand > span:first-child { flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere } .pf-bestand small { color: #5b6775 }
 .un-th.pf-n, .un-tr.pf-n { grid-template-columns: 28px 1.8fr .8fr 1fr 1.4fr 1fr .6fr 220px }
-.un-th.pf-u, .un-tr.pf-u { grid-template-columns: 28px 1.6fr 1.4fr .9fr 330px }
+.un-th.pf-u, .un-tr.pf-u { grid-template-columns: 28px minmax(80px, 1.2fr) minmax(130px, 1fr) minmax(106px, .7fr) minmax(230px, 440px) }
+.un-tr.pf-los { grid-template-columns: 28px 1.6fr 1.4fr 130px }
 .un-th.pf-d, .un-tr.pf-d { grid-template-columns: 28px 1.6fr 1fr .8fr 120px }
 .pf-overzicht { padding: 0 0 14px; margin-bottom: 14px } .pf-overzicht > .searchbox, .pf-overzicht > .pf-olijst, .pf-overzicht > .loading { margin: 0 18px } .pf-olijst { margin-top: 10px !important; max-height: 460px; overflow: auto }
 .pf-okop { font-weight: 700; margin: 12px 0 4px } button.un-tr { width: 100%; background: none; border-width: 0 0 1px; text-align: left; font: inherit; color: inherit; cursor: pointer }
@@ -4571,3 +4572,5 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .pf-login { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--acl); color: var(--navy); font-size: 13.5px }
 .pf-login code { font-size: 15px; font-weight: 700; background: #fff; border-radius: 6px; padding: 3px 9px; user-select: all }
 .pf-login small { flex-basis: 100% }
+.pf-kies { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; margin: 8px 0; border: 1px solid var(--bd); border-radius: 10px; cursor: pointer }
+.pf-kies:has(input:checked) { border-color: var(--cy); background: var(--acl) } .pf-kies input { margin-top: 3px }

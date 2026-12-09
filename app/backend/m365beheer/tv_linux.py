@@ -7,6 +7,7 @@ bijwerken, nooit in slaap), maar zonder --scherm werkt dezelfde app ook als gewo
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -56,6 +57,31 @@ def opdracht(url: str, scherm: bool) -> list[str] | None:
         return [pad, '--new-instance', '--profile', str(prof), *(['--kiosk'] if scherm else []), url]
     return [pad, f'--user-data-dir={prof}', '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--lang=nl', '--disable-session-crashed-bubble',
             '--hide-crash-restore-bubble', '--noerrdialogs', '--disable-features=Translate', *(['--kiosk', url] if scherm else ['--start-maximized', f'--app={url}'])]
+
+
+FIREFOX_STIL = {   # geen balken, vragen of welkomstpagina's over het dashboard
+    'datareporting.policy.dataSubmissionEnabled': False, 'datareporting.policy.firstRunURL': '', 'datareporting.healthreport.uploadEnabled': False,
+    'toolkit.telemetry.reportingpolicy.firstRun': False, 'browser.translations.automaticallyPopup': False, 'browser.translations.enable': False,
+    'browser.aboutwelcome.enabled': False, 'browser.shell.checkDefaultBrowser': False, 'browser.sessionstore.resume_from_crash': False,
+    'browser.startup.homepage_override.mstone': 'ignore', 'signon.rememberSignons': False, 'termsofuse.bypassNotification': True}
+
+
+def stil_profiel(pad: str, firefox: bool) -> None:
+    """Eigen browserprofiel: vertaalvenster, meldingsbalken en wachtwoord bewaren uit. Cookies blijven zoals ze zijn."""
+    prof = profiel(pad, firefox)
+    try:
+        prof.mkdir(parents=True, exist_ok=True)
+        if firefox:
+            (prof / 'user.js').write_text(''.join(f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in FIREFOX_STIL.items()), encoding='utf-8')
+            return
+        p = prof / 'Default' / 'Preferences'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        d = json.loads(p.read_text(encoding='utf-8')) if p.is_file() else {}
+        d.setdefault('translate', {})['enabled'] = False
+        d['credentials_enable_service'] = False
+        p.write_text(json.dumps(d), encoding='utf-8')
+    except (OSError, ValueError) as e:
+        log.info('Browserprofiel instellen: %s', e)
 
 
 def schoon_milieu() -> dict:
@@ -126,6 +152,7 @@ def start(app, url: str, scherm: bool) -> bool:
     if merk and shutil.which('pkill'):   # achtergebleven browser van een vorige keer: die zou het adres van toen blijven tonen
         subprocess.run(['pkill', '-f', '--', f'--user-data-dir={merk}'], capture_output=True, check=False)
         time.sleep(1)
+    stil_profiel(*browser())
     kort = 0
     while not app.stop.is_set():
         begin = time.time()
