@@ -217,6 +217,11 @@ def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str
         except Exception as e:  # noqa: BLE001
             job['state'], job['error'] = 'fout', str(e)[:400]
             log.info('pfSense-job %s (%s) %s: %s', soort, fw.get('name'), jid, str(e)[:300])
+            if soort == 'init':
+                try:
+                    _zet_fw(fw['id'], prepError=str(e)[:400])
+                except Exception:  # noqa: BLE001
+                    pass
         finally:
             job['end'] = time.time()
             if _BEZIG.get(fw['id']) == jid:
@@ -243,7 +248,11 @@ def _datto(fw: dict, soort: str, variabelen: dict) -> str:
         if r['ok'] is not None or r['status'] in ('completed', 'failed', 'expired'):
             tekst = _stdout_volledig(j['uid'], fw['deviceUid'])
             if r['ok'] is False and 'JDPF-' not in tekst:
-                raise ApiFout(_fout_uit(tekst) or f"De Datto-job op {fw.get('deviceName')} is mislukt.")
+                ruw = (r.get('output') or tekst or '').strip()
+                log.info("pfSense '%s': Datto-job mislukt, uitvoer: %s", fw.get('name'), ruw[-1500:])
+                kort = _fout_uit(ruw) or next((x.strip() for x in reversed(ruw.splitlines()) if x.strip() and not x.startswith('[')), '')
+                raise ApiFout(f"De Datto-job op {fw.get('deviceName')} is mislukt" + (f": {kort[:300]}" if kort else
+                              ". Bekijk de uitvoer in Datto RMM (apparaat > Activity).") + ' Zet het nieuwste script in het component en kies Opnieuw voorbereiden.')
             return tekst
     raise ApiFout(f"De Datto-job op {fw.get('deviceName')} is na 15 minuten nog niet klaar (staat de server aan?).")
 
@@ -507,7 +516,7 @@ def _ververs(fw: dict, wie: str = '', sleutels: list | None = None) -> str:
 
 def _naar_buiten(fw: dict) -> dict:
     return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
-                                   'lastBackup', 'backupChanged', 'pin', 'missing')} | {'prepared': bool(fw.get('pub'))}
+                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError')} | {'prepared': bool(fw.get('pub'))}
 
 
 def _samenvatting(st: dict | None) -> dict:
@@ -609,7 +618,7 @@ def pf_toevoegen(c: Ctx, b: dict) -> dict:
 def _init(fw: dict) -> str:
     def na(job):
         r = job['result']
-        _zet_fw(fw['id'], pub=r['pub'], state='sleutel', serverName=r.get('server') or fw.get('deviceName'))
+        _zet_fw(fw['id'], pub=r['pub'], state='sleutel', serverName=r.get('server') or fw.get('deviceName'), prepError='')
     return _job(fw, 'init', na=na)
 
 
@@ -968,6 +977,27 @@ def _ovpn(srv_ruw: dict, ca_pem: bytes, crt_pem: bytes, key_pem: bytes, host: st
     return '\n'.join(r) + '\n'
 
 
+def _config_geheimen(r) -> dict:
+    """Uit config.xml: private sleutels per certificaat-refid en TLS-sleutels per OpenVPN-server (vpnid). Nooit een fout."""
+    uit = {'prv': {}, 'tls': {}}
+    try:
+        import xml.etree.ElementTree as ET
+        d = _data(r) if r else None
+        tekst = (d or {}).get('output') if isinstance(d, dict) else None
+        if not tekst:
+            return uit
+        root = ET.fromstring(tekst)
+        for c in root.iter('cert'):
+            if c.findtext('refid') and c.findtext('prv'):
+                uit['prv'][c.findtext('refid')] = c.findtext('prv').strip()
+        for o in root.iter('openvpn-server'):
+            if o.findtext('vpnid') and o.findtext('tls'):
+                uit['tls'][o.findtext('vpnid').strip()] = o.findtext('tls').strip()
+    except Exception as e:  # noqa: BLE001
+        log.info('pfSense config.xml lezen voor VPN-pakket: %s', e)
+    return uit
+
+
 @api('pf.vpn.export')
 def pf_vpn_export(c: Ctx, b: dict) -> dict:
     """{id, userId, refid?, serverId?, host}: OpenVPN-configuratie (.ovpn met CA, certificaat, sleutel en TLS-sleutel) naar Downloads.
@@ -990,14 +1020,20 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
         res = job['result'].get('results') or []
         certs, cas, srvs = (_lijst(_data(r)) for r in res[:3])
         crt = next((x for x in certs if _v(x, 'refid') == cert['refid']), None)
+        # De REST API geeft geheime velden (prv, tls) standaard niet door; dan uit config.xml (stap 4, versleuteld onderweg).
+        cfg = _config_geheimen(res[3] if len(res) > 3 else None)
+        if crt is not None and not _pem(_v(crt, 'prv')) and cfg['prv'].get(cert['refid']):
+            crt = {**crt, 'prv': cfg['prv'][cert['refid']]}
         if not crt or not _pem(_v(crt, 'prv')):
-            raise ApiFout('De private sleutel van dit certificaat staat niet op de pfSense (extern aangemaakt?). Maak een nieuw certificaat.')
+            raise ApiFout('De private sleutel van dit certificaat staat niet op de pfSense (buiten pfSense gemaakt?). Kies Vernieuwen voor een nieuw certificaat.')
         ca = next((x for x in cas if _v(x, 'refid') == _v(crt, 'caref')), None)
         actief = [x for x in srvs if not _v(x, 'disable', standaard=False)]
         srv = next((x for x in actief if str(_v(x, 'vpnid', 'id')) == str(b.get('serverId'))), None) or \
             next((x for x in actief if _v(x, 'caref') == _v(crt, 'caref')), None) or (actief or [None])[0]
         if not ca or not srv:
             raise ApiFout('Geen passende OpenVPN-server of CA gevonden op deze pfSense.')
+        if not _v(srv, 'tls') and cfg['tls'].get(str(_v(srv, 'vpnid', 'id'))):
+            srv = {**srv, 'tls': cfg['tls'][str(_v(srv, 'vpnid', 'id'))]}
         tekst = _ovpn(srv, _pem(_v(ca, 'crt')), _pem(_v(crt, 'crt')), _pem(_v(crt, 'prv')), host,
                       'user' in str(_v(srv, 'mode', standaard='server_tls_user')),
                       _cert_info(_v(next((x for x in certs if _v(x, 'refid') == _v(srv, 'certref')), {}), 'crt')).get('cn', ''))
@@ -1009,7 +1045,8 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
         doel.write_text(tekst, encoding='utf-8')
         job['uitkomst'] = {'path': str(doel), 'name': doel.name, 'user': u['name'], 'valid': cert.get('notAfter')}
         log.info("pfSense '%s': OpenVPN-pakket van %s geexporteerd door %s", fw['name'], u['name'], wie or '?')
-    jid = _job(fw, 'vpn.export', [{'m': 'GET', 'p': LEES['certs']}, {'m': 'GET', 'p': LEES['cas']}, {'m': 'GET', 'p': LEES['ovpncfg']}], wie=wie, na=na)
+    jid = _job(fw, 'vpn.export', [{'m': 'GET', 'p': LEES['certs']}, {'m': 'GET', 'p': LEES['cas']}, {'m': 'GET', 'p': LEES['ovpncfg']},
+                                  {'m': 'POST', 'p': '/api/v2/diagnostics/command_prompt', 'b': {'command': 'cat /conf/config.xml'}}], wie=wie, na=na)
     c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} wordt gemaakt.")
     return {'job': jid}
 

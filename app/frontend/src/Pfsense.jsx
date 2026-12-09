@@ -84,7 +84,7 @@ export default function Pfsense({ wissel }) {
               <div key={f.id} className={`li dc-org${kies === f.id ? ' on' : ''}`} onClick={() => setKies(f.id)}>
                 <span className={`un-stip ${f.state !== 'gekoppeld' ? 'warn' : f.summary?.gwDown || f.summary?.servicesDown ? 'err' : f.summary?.certsSoon ? 'warn' : 'ok'}`} />
                 <span className="m"><b>{f.companyName}</b><div className="hint" style={{ margin: 0 }}>{f.name} · {f.address}{f.version ? ` · ${f.version}` : ''}</div></span>
-                {f.state !== 'gekoppeld' ? <Chip k="o">{f.state === 'sleutel' ? 'sleutel nodig' : 'voorbereiden'}</Chip> : f.summary?.gwDown ? <Chip k="r">gateway down</Chip> : f.summary?.certsSoon ? <Chip k="o">{f.summary.certsSoon} cert.</Chip> : null}
+                {f.state !== 'gekoppeld' ? <Chip k={f.prepError && !f.prepared ? 'r' : 'o'}>{f.state === 'sleutel' ? 'sleutel nodig' : f.prepError && !f.prepared ? 'voorbereiden mislukt' : 'voorbereiden'}</Chip> : f.summary?.gwDown ? <Chip k="r">gateway down</Chip> : f.summary?.certsSoon ? <Chip k="o">{f.summary.certsSoon} cert.</Chip> : null}
               </div>))}
             {!fws.length && <div className="hint">{d.firewalls.length ? 'Geen firewalls gevonden.' : 'Nog geen pfSense toegevoegd.'}</div>}
           </div>
@@ -159,13 +159,17 @@ function Koppelen({ f, volg, herlaad }) {
   const opnieuw = async () => { const r = await act('pf.voorbereiden', { id: f.id }, { msg: 'Voorbereiden...' }); if (r) volg(r.job, 'Server voorbereiden', () => herlaad()); };
   return (
     <Card title={f.state === 'gekoppeld' ? 'Opnieuw koppelen' : 'Koppelen'} icon={Key}>
-      {!f.prepared ? (<><Msg kind="info">De server {f.deviceName} wordt voorbereid (eigen sleutelpaar). Dat is een Datto-job van meestal 30-90 seconden.</Msg>
+      {!f.prepared ? (<>{f.prepError ? <Msg kind="warn">Voorbereiden op {f.deviceName} is mislukt: {f.prepError}</Msg>
+        : <Msg kind="info">De server {f.deviceName} wordt voorbereid (eigen sleutelpaar). Dat is een Datto-job van meestal 30-90 seconden.</Msg>}
         <Btn s icon={RefreshCw} onClick={opnieuw}>Opnieuw voorbereiden</Btn></>) : (<>
         <ol className="pf-uitleg">
           <li>Installeer op de pfSense het REST API-pakket (eenmalig): <i>Diagnostics &gt; Command Prompt</i>, en voer uit:<br />
             <code>pkg-static add https://github.com/pfrest/pfSense-pkg-RESTAPI/releases/latest/download/pfSense-&lt;versie&gt;-pkg-RESTAPI.pkg</code><br />
-            met &lt;versie&gt; = jouw pfSense-versie (bijv. 2.7.2 of 24.11; staat op het dashboard). Na een pfSense-update het pakket opnieuw installeren.</li>
-          <li><i>System &gt; REST API &gt; Settings</i>: aan, authenticatie <b>API Key</b>, toegestane interfaces alleen LAN.</li>
+            met &lt;versie&gt; = jouw pfSense-versie van het dashboard (2.8.1 of nieuwer). Voor <b>2.7.2</b>, 24.03 en 24.11 werkt 'latest' niet; gebruik dan:<br />
+            <code>pkg-static add https://github.com/pfrest/pfSense-pkg-RESTAPI/releases/download/v2.4.3/pfSense-2.7.2-pkg-RESTAPI.pkg</code><br />
+            Voor <b>2.8.0</b>: <code>pkg-static add https://github.com/pfrest/pfSense-pkg-RESTAPI/releases/download/v2.7.7/pfSense-2.8.0-pkg-RESTAPI.pkg</code><br />
+            Na een pfSense-update het pakket opnieuw installeren.</li>
+          <li><i>System &gt; REST API &gt; Settings</i>: aan, Read Only uit, Allowed Interfaces alleen <b>LAN</b>, Authentication Methods alleen <b>Key</b>. Expose Sensitive Fields en Override Sensitive Fields niet aanzetten (niet nodig).</li>
           <li><i>System &gt; REST API &gt; Keys</i>: nieuwe sleutel (bijv. voor admin), kopieer de sleutel en plak hem hieronder.</li>
           <li>Staat de beheerkant op IP beperkt: het LAN-adres van {f.deviceName} moet erbij.</li>
         </ol>

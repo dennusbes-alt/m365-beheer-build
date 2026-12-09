@@ -19,13 +19,14 @@ Beveiliging:
 - Het antwoord gaat versleuteld terug met een sleutel die alleen de app op dat moment heeft: in de Datto-uitvoer staat niets leesbaars.
 #>
 $ErrorActionPreference = 'Stop'
+trap { Write-Output ("FOUT: " + $_.Exception.Message + " (regel " + $_.InvocationInfo.ScriptLineNumber + ")"); exit 1 }
 Add-Type -AssemblyName System.Security
 $map = Join-Path $env:ProgramData 'Justdata\pfsense'
 if ($env:JDPF_TESTMAP) { $map = $env:JDPF_TESTMAP; New-Item -ItemType Directory -Path $map -Force | Out-Null }   # alleen voor de test van de app
-if (-not (Test-Path $map)) {
-    New-Item -ItemType Directory -Path $map -Force | Out-Null
-    & icacls $map /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' *> $null
-}
+if (-not (Test-Path $map)) { New-Item -ItemType Directory -Path $map -Force | Out-Null }
+# Rechten op SID (S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators), want op een Nederlandse Windows heten ze anders
+# (SYSTEEM); elke keer opnieuw, zodat ook een eerder half gezette map wordt hersteld.
+if (-not $env:JDPF_TESTMAP) { & icacls $map /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /inheritance:r *> $null }
 function Bewaar([string]$naam, [byte[]]$data) {
     $p = [System.Security.Cryptography.ProtectedData]::Protect($data, $null, 'LocalMachine')
     [IO.File]::WriteAllBytes((Join-Path $map $naam), $p)
@@ -38,7 +39,12 @@ function Lees([string]$naam) {
 function Hash([string]$t) { $s = [System.Security.Cryptography.SHA256]::Create(); return (-join ($s.ComputeHash([Text.Encoding]::UTF8.GetBytes($t)) | ForEach-Object { $_.ToString('x2') })).Substring(0, 24) }
 
 # ---- eigen sleutelpaar
-$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048)
+# Sleutel in het geheugen en in de machine-store (SYSTEM heeft op sommige servers geen bruikbaar gebruikersprofiel voor sleutels);
+# niets blijft in de Windows-sleutelopslag staan: het paar staat alleen versleuteld (DPAPI) in server.key.
+$csp = New-Object System.Security.Cryptography.CspParameters
+$csp.Flags = [System.Security.Cryptography.CspProviderFlags]::UseMachineKeyStore
+$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048, $csp)
+$rsa.PersistKeyInCsp = $false
 $bestaand = Lees 'server.key'
 if ($bestaand) { $rsa.FromXmlString([Text.Encoding]::UTF8.GetString($bestaand)) } else { Bewaar 'server.key' ([Text.Encoding]::UTF8.GetBytes($rsa.ToXmlString($true))) }
 
