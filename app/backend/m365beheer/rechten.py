@@ -93,6 +93,17 @@ def is_administratie(staat) -> bool:
         return False
 
 
+def alleen_administratie(staat) -> bool:
+    """v2.125.1: de administratie zonder eigen Autotask-account (en geen directie): geen tijdregistratie, Autotask-handelingen namens
+    de directie (`h_autotask.ik_namens`), in de app altijd op haar eigen naam."""
+    return is_justdata(staat) and is_administratie(staat) and not is_directie(staat)
+
+
+def is_voorraadbeheer(staat) -> bool:
+    """Producten, prijzen, pakbonnen en bestellingen beheren: sales/directie en de administratie."""
+    return is_sales(staat) or (is_justdata(staat) and is_administratie(staat))
+
+
 def is_facturatie(staat) -> bool:
     return is_justdata(staat) and (_mail_hash(staat) in FACTURATIE or is_administratie(staat))
 

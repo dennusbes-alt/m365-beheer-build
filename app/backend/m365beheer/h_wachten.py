@@ -282,7 +282,7 @@ def bijwerken() -> list[str]:
     werk = [(tid, w) for tid, w in werk if not (w and str(tid) in opnieuw and (onth[str(tid)].get('soort') == w[0]) and not doel(at, w[0]))]
     if not werk:
         return []
-    ik, inst = A._ik(at), A._instellingen()
+    ik, inst = A.ik_namens(at), A._instellingen()
     auto_ik = {**ik, 'name': f"{ik.get('name') or 'Justdata beheer'} (automatisch)"}
     e = A.eindstatussen(at, inst)
     klaar = {str(x) for x in A._klaar(at, 'Tickets') | {e.get('complete'), e.get('invoice')} if x is not None}

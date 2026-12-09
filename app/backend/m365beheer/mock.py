@@ -5494,3 +5494,18 @@ _P8_PROD[0]['vendorSku'] = '{"productId": "CFQ7TTC0LCHC", "skuId": "0002"}'
 from . import h_licenties as _HLICV  # noqa: E402
 _HLICV._ms_licenties = lambda staat, tid: {'subs': [], 'skus': [{'id': s['sku'], 'name': s['name'], 'part': s['part'], 'total': s['bought'], 'used': s['assigned'], 'free': s['free']}
                                                                for s in _HADMX.klant_overzicht(None, tid, '')['skus'] if s['paid']]}
+
+
+# ---------- v2.125.1: testen als de administratie zonder Autotask-account (M365_ROL=administratie) ----------
+if _os.environ.get('M365_ROL') == 'administratie':
+    from . import h_autotask as _HA_ADM, h_declaratie as _HDC_ADM, rechten as _R_ADM
+
+    def _geen_ik(at):
+        raise ApiFout('Er is geen Autotask-medewerker gekoppeld aan deze login.')
+    _HA_ADM._ik = _geen_ik
+    _HDC_ADM.is_administratie = lambda staat: True
+    _R_ADM.is_directie = lambda staat: False
+    _R_ADM.is_beheerder = lambda staat: False
+    _R_ADM._mail_hash = lambda staat: ''
+    API['app.rol'] = lambda c, b: {'admin': False, 'justdata': True, 'directie': False, 'billing': True, 'administratie': True,
+                                   'alleenAdministratie': True, 'sales': False, 'salesEdit': False, 'pax8Inkoop': False}

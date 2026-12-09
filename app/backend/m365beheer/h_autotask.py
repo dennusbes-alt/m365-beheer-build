@@ -347,6 +347,38 @@ def _ik(at: Autotask) -> dict:
 
 
 _IK_BESTAND = 'autotask-medewerker.json'
+_NAMENS: dict = {}
+
+
+def ik_namens(at: Autotask) -> dict:
+    """v2.125.1: wie in Autotask een handeling doet (goedkeuren, leverancier/inkooporder, ticket hervatten). Eigen resource als die er
+    is; heeft de ingelogde geen Autotask-account (de administratie), dan namens de directie: een actieve resource waarvan het
+    e-mailadres in FACTURATIE staat (app-beheerder eerst). 'name' blijft altijd de naam van wie ingelogd is."""
+    try:
+        return _ik(at)
+    except ApiFout:
+        pass
+    a = _AUTH.get('auth')
+    acc = (a.account or {}) if a else {}
+    naam = str(getattr(a, 'naam', '') or acc.get('name') or acc.get('username') or '').split('|')[0].strip()
+    if not _NAMENS.get('id') or time.time() - _NAMENS.get('t', 0) > 3600:
+        import hashlib
+        from .rechten import BEHEERDERS, FACTURATIE
+        res = at.query('Resources', [{'op': 'eq', 'field': 'isActive', 'value': True}], ['id', 'firstName', 'lastName', 'email'], 500)
+        h = {r['id']: hashlib.sha256(str(r.get('email') or '').strip().lower().encode('utf-8')).hexdigest() for r in res}
+        kies = [r for r in res if h[r['id']] in BEHEERDERS] + [r for r in res if h[r['id']] in FACTURATIE]
+        if not kies:
+            raise ApiFout('Geen Autotask-medewerker gevonden om dit namens de directie te doen.')
+        rol = None
+        try:
+            rollen = at.query('ResourceServiceDeskRoles', [{'op': 'eq', 'field': 'resourceID', 'value': kies[0]['id']}, {'op': 'eq', 'field': 'isActive', 'value': True}], None, 20)
+            rol = next((x['roleID'] for x in rollen if x.get('isDefault')), rollen[0]['roleID'] if rollen else None)
+        except ApiFout:
+            pass
+        _NAMENS.update(id=kies[0]['id'], role=rol, t=time.time())
+        log.info('Autotask: handelingen zonder eigen account gaan namens resource %s', kies[0]['id'])
+    return {'id': _NAMENS['id'], 'name': naam, 'role': _NAMENS.get('role'), 'shared': False, 'key': str(_NAMENS['id']), 'namens': True,
+            'mail': str(acc.get('username') or '').lower()}
 _ik_lock = threading.Lock()
 
 

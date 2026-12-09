@@ -103,7 +103,7 @@ def _bedrijfsnaam(at, cid) -> str:
 def _ik_naam(at) -> str:
     try:
         from . import h_autotask as A
-        return str(A._ik(at).get('name') or '')
+        return str(A.ik_namens(at).get('name') or '')
     except Exception:  # noqa: BLE001
         return ''
 
@@ -154,7 +154,7 @@ def rti_ticket(at, company_id, company: str, tekst: str) -> tuple:
                         return int(bekend['id']), bekend.get('number') or ''
                 except ApiFout as e:
                     log.info('Ready to Invoice-ticket %s: %s', bekend.get('id'), e)
-            ik = A._ik(at)
+            ik = A.ik_namens(at)
             titel = f"Abonnementswijzigingen {MAANDEN[nu.month - 1]} {nu.year}: verwerken in Exact"
             oms = ('Wijzigingen in wat deze klant per maand afneemt (licenties, abonnementen, pakketten, telefonie, nieuwe contracten). '
                    'Verwerken in Exact via Facturatie > Abonnementswijzigingen; daarna gaat dit ticket vanzelf naar Complete.\n\n' + tekst)

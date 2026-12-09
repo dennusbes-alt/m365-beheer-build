@@ -26,7 +26,7 @@ from . import h_inventaris as INV
 from .clients import ApiFout
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
-from .rechten import is_sales
+from .rechten import is_sales, is_voorraadbeheer  # noqa: F401
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
@@ -68,17 +68,18 @@ def _ts(s) -> float:
 
 
 def _eis_beheer(c: Ctx) -> None:
-    if not is_sales(c.staat):
+    if not is_voorraadbeheer(c.staat):
         raise ApiFout('Producten en prijzen wijzigen doen sales en de app-beheerder.')
 
 
 def _wie() -> dict:
     from . import h_autotask as A
     try:
-        ik = A._ik(A._at())
+        ik = A.ik_namens(A._at())
         return {'id': ik['id'], 'name': ik['name']}
     except ApiFout:
-        return {'id': None, 'name': ''}
+        a = A._AUTH.get('auth')
+        return {'id': None, 'name': str(((a.account or {}) if a else {}).get('name') or '')}
 
 
 def _materiaalcode(at) -> int | None:
@@ -196,7 +197,7 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
                           'supplier': x.get('supplierMatch') or x.get('supplier') or ''} for x in _lees()['docs'] if x.get('id') in nodig}
     except Exception as e:  # noqa: BLE001
         log.info('Documenten bij bestellingen: %s', e)
-    return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_sales(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
+    return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_voorraadbeheer(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
             'priceOpen': st.get('priceOpen') or {}, 'canPrice': mag_prijs(c),
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
@@ -609,7 +610,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
     at = A._at()
     lev = None
     if b.get('newSupplier'):
-        lev = INV.leverancier_nieuw(at, b['newSupplier'].get('name'), b['newSupplier'].get('phone'), A._ik(at))
+        lev = INV.leverancier_nieuw(at, b['newSupplier'].get('name'), b['newSupplier'].get('phone'), A.ik_namens(at))
         c.L(f"Leverancier {lev['name']} aangemaakt in Autotask.")
     elif b.get('supplierId'):
         lev = next((x for x in INV.leveranciers(at) if x['id'] == int(b['supplierId'])), None) or {'id': int(b['supplierId']), 'name': str(b.get('supplier') or '')}
@@ -640,7 +641,7 @@ def vr_besteld(c: Ctx, b: dict) -> dict:
     regel_van = [o['id'] for o in kies if pid_van.get(o['id'])]   # zelfde volgorde als regels: elke bestelling haar eigen inkoopregel
     if lev and regels:
         try:
-            po = INV.inkooporder(at, lev['id'], regels, A._ik(at), f'Besteld via Justdata beheer door {wie}')
+            po = INV.inkooporder(at, lev['id'], regels, A.ik_namens(at), f'Besteld via Justdata beheer door {wie}')
         except ApiFout as e:
             po_fout = str(e)[:200]
             log.info('Inkooporder aanmaken: %s', e)
@@ -823,7 +824,7 @@ def vr_binnen(c: Ctx, b: dict) -> dict:
             from .h_wachten import gewenst
             if soort_van(at, t.get('status')) and int(o['ticketId']) not in gewenst():   # loopt er nog iets anders, dan regelt h_wachten de status
                 hervat = _hervat(at, int(o['ticketId']), f"Product binnen: {aantal}x {(str(p.get('brand') or '') + ' ' + str(p.get('name') or '')).strip()}. Het ticket kan weer verder.",
-                                 A._ik(at), A._instellingen())
+                                 A.ik_namens(at), A._instellingen())
         except ApiFout as e:
             log.info('Ticket hervatten na binnenkomst: %s', e)
     return {'productId': pid, 'ticket': bool(op_ticket) or al_op_ticket, 'project': bool(op_project), 'resumed': hervat}
@@ -839,7 +840,7 @@ def vr_bestelling_weg(c: Ctx, b: dict) -> dict:
         o = next((x for x in st['orders'] if x['id'] == b.get('id')), None)
         if not o:
             raise ApiFout('Niet gevonden.')
-        if not is_sales(c.staat) and o.get('by') != wie:
+        if not is_voorraadbeheer(c.staat) and o.get('by') != wie:
             raise ApiFout('Alleen sales of wie het op de lijst zette kan het weghalen.')
         st['orders'] = [x for x in st['orders'] if x['id'] != o['id']]
         _bewaar(st)
@@ -962,7 +963,7 @@ def _per_stuk(c, at, items: list) -> dict:
 def mag_prijs(c: Ctx) -> bool:
     """Prijzen invullen: sales (incl. directie/app-beheerder) en de administratie."""
     from .rechten import is_administratie
-    return is_sales(c.staat) or is_administratie(c.staat)
+    return is_voorraadbeheer(c.staat) or is_administratie(c.staat)
 
 
 def prijs_open_markeren(pid: int, naam: str, ticket_id=None) -> None:

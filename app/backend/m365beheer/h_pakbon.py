@@ -933,7 +933,7 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
     from .h_voorraad import _bewaar, _lock, _stand, nieuw_product, producten
     lev_id, lev_naam = doc.get('supplierId'), doc.get('supplierMatch') or doc.get('supplier') or ''
     if nieuwe_lev and str(nieuwe_lev.get('name') or '').strip():
-        ik = A._ik(at)   # noqa: SLF001
+        ik = A.ik_namens(at)   # noqa: SLF001
         lev = INV.leverancier_nieuw(at, nieuwe_lev['name'], nieuwe_lev.get('phone') or '', ik)
         lev_id, lev_naam = lev['id'], lev['name']
     elif lev_id:
@@ -1082,7 +1082,7 @@ def verwerk(at, doc: dict, regels: list, nieuwe_lev: dict | None, wie: str) -> d
         try:
             po = INV.inkooporder(at, lev_id, [{'productId': r['productId'], 'qty': int(r['qty']), 'cost': float(r.get('cost') or 0), 'ticketId': o.get('ticketId'),
                                                'memo': f"{soort} {doc.get('number') or ''} ({ref})".strip()} for o, r, _ in po_regels],
-                                 A._ik(at), f"Uit {soort} {doc.get('number') or ''} van {lev_naam}, verwerkt door {wie}")   # noqa: SLF001
+                                 A.ik_namens(at), f"Uit {soort} {doc.get('number') or ''} van {lev_naam}, verwerkt door {wie}")   # noqa: SLF001
             # elke bestelling haar eigen inkoopregel (op positie): twee regels met hetzelfde product (bijv. voor twee tickets) = twee items
             lijst = po.get('lijst') or []
             item_van = {}
@@ -1170,15 +1170,15 @@ def _doc(did: str) -> dict:
 
 
 def _eis_verwerken(c: Ctx) -> None:
-    from .rechten import is_sales
-    if not is_sales(c.staat):
+    from .rechten import is_sales, is_voorraadbeheer  # noqa: F401
+    if not is_voorraadbeheer(c.staat):
         raise ApiFout('Verwerken op de bestellijst doen sales en de directie (zij bestellen).')
 
 
 @api('vr.pb.lijst')
 def vr_pb_lijst(c: Ctx, b: dict) -> dict:
     from .h_servicecall import _geheim
-    from .rechten import is_sales
+    from .rechten import is_sales, is_voorraadbeheer  # noqa: F401
     _zet_auth(c)
     start()
     st = _lees(bool(b.get('fresh')))
@@ -1193,7 +1193,7 @@ def vr_pb_lijst(c: Ctx, b: dict) -> dict:
              'openOrders': len((set(x.get('orderIds') or []) - set(x.get('backorder') or [])) & open_ids) if x.get('status') == 'verwerkt' and x.get('kind') in ('pakbon', 'zending', 'factuur') else 0}
              for x in docs[:60]]
     return {'docs': licht, 'toCheck': sum(1 for x in docs if x.get('status') == 'controle'), 'box': _box(), 'mailReady': bool(_geheim()),
-            'canProcess': is_sales(c.staat), 'lastCheck': datetime.fromtimestamp(_STAND['laatst']).strftime('%H:%M') if _STAND['laatst'] else ''}
+            'canProcess': is_voorraadbeheer(c.staat), 'lastCheck': datetime.fromtimestamp(_STAND['laatst']).strftime('%H:%M') if _STAND['laatst'] else ''}
 
 
 @api('vr.pb.doc')

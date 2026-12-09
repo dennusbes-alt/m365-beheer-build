@@ -19,7 +19,7 @@ from concurrent.futures import Future
 
 from .clients import achtergrond
 from .context import API, Ctx, Staat, VERS
-from .rechten import (DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
+from .rechten import (alleen_administratie, DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
                       is_sales)
 
 log = logging.getLogger('m365beheer')
@@ -263,7 +263,8 @@ class App:
                 res['klantLogin'] = True
             if getattr(e, 'gdap_status', ''):   # GDAP-uitleg: link (bijv. goedkeuringslink voor de klant) meesturen
                 res.update(link=getattr(e, 'link', ''), gdap=e.gdap_status)
-        if res.get('ok') and is_justdata(self.staat):   # elke actie op/voor een ticket: tekst + tijd in dat ticket (per kwartier)
+        geen_tijd = alleen_administratie(self.staat)   # v2.125.1: administratie zonder Autotask-account boekt geen tijd
+        if res.get('ok') and is_justdata(self.staat) and not geen_tijd:   # elke actie op/voor een ticket: tekst + tijd in dat ticket (per kwartier)
             try:
                 from .h_ticketlog import ACTIES, koppel_actie, na_actie
                 if naam in ACTIES:
@@ -284,7 +285,7 @@ class App:
                 plan()
             except Exception as e:  # noqa: BLE001
                 log.info('Automatische wachtstatus plannen: %s', e)
-        if res.get('ok') and naam not in LEES and tid and is_justdata(self.staat):
+        if res.get('ok') and naam not in LEES and tid and is_justdata(self.staat) and not geen_tijd:
             try:
                 from .h_autotask import registreer
                 registreer(self.staat, tid, naam, c.log)

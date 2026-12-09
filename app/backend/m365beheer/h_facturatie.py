@@ -67,7 +67,7 @@ def _bewaar(d: dict) -> None:
 def _wie(c: Ctx) -> str:
     try:
         from . import h_autotask as A
-        return A._ik(A._at())['name']
+        return A.ik_namens(A._at())['name']
     except ApiFout:
         return str((c.staat.auth.account or {}).get('name') or (c.staat.auth.account or {}).get('username') or '')
 
@@ -593,7 +593,7 @@ def fa_goedkeuren(c: Ctx, b: dict) -> dict:
     at = A._at()
     alle_tijd = [l for _, f in paren for l in f['lines'] if l.get('kind') == 'hours' and str(l['id']).isdigit()]
     tijd_ids = [l['id'] for l in alle_tijd]
-    at_res = tijd_goedkeuren(at, tijd_ids, A._ik(at), intrekken=bool(b.get('undo'))) if tijd_ids else {'ok': 0, 'errors': []}
+    at_res = tijd_goedkeuren(at, tijd_ids, A.ik_namens(at), intrekken=bool(b.get('undo'))) if tijd_ids else {'ok': 0, 'errors': []}
     code = d['period']['code']
     with _lock:
         st = _stand(True)

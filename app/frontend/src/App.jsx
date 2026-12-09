@@ -243,7 +243,7 @@ export default function App() {
   // Meldingen van nieuwe servicedesktickets (alleen voor de triage-verantwoordelijken; de backend zegt of je dat bent)
   const meldingen = useMeldingen(justdata);
   const [eerste0, setEersteState] = useState('dashboard');   // start altijd op Mijn dag (persoonlijk dashboard)
-  const eerste = alleenAdm ? (eerste0 === 'facturatie' ? 'facturatie' : 'declaraties') : eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
+  const eerste = alleenAdm ? (['facturatie', 'voorraad'].includes(eerste0) ? eerste0 : 'declaraties') : eerste0 === 'dashboard' && !justdata ? 'technisch' : eerste0;
   const setEerste = (v) => { setEersteState(v); try { localStorage.setItem('m365-eerste', v); } catch { /* geen opslag */ } };
   const [info, setInfo] = useState(null);
   const [view, setView] = useState('users');
@@ -607,7 +607,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   );
 
   // Zijbalk: menugroepen met alleen de onderdelen waarvoor je rechten hebt (zelfde voorwaarden als de schermen hieronder)
-  const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['declaraties', 'Declaraties', Receipt]]]] : [
+  const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['voorraad', 'Voorraad', Package], ['declaraties', 'Declaraties', Receipt]]]] : [
     ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
     ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
     ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
@@ -646,7 +646,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
           {balk && <div className="klanten" style={{ paddingBottom: 0 }}>{balk}</div>}
           <Foutgrens sleutel={`start:${eerste}:${ververst}`}>
           <Suspense fallback={<Loading text="Openen..." />}>
-          {alleenAdm ? (eerste === 'facturatie' ? <Facturatie /> : <Declaraties />)
+          {alleenAdm ? (eerste === 'facturatie' ? <Facturatie /> : eerste === 'voorraad' ? <Voorraad /> : <Declaraties />)
             : eerste === 'declaraties' && justdata && (administratie || directie) ? <Declaraties />
             : !klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
