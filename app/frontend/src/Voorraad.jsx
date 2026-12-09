@@ -323,7 +323,7 @@ function TicketProducten({ t, close }) {
   const [bestel, setBestel] = useState(null);
   const [gewijzigd, setGewijzigd] = useState(false);
   const [voor, setVoor] = useState(t.contactId || null);   // gebruiker bij de klant (Configuration Item in Autotask)
-  const laad = () => api('vr.ticket', { ticketId: t.id, companyId: t.companyId ?? null }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, charges: [], products: [], orders: [] }));
+  const laad = () => api('vr.ticket', { ticketId: t.id, companyId: t.companyId ?? null }, { quiet: true }).then((r) => { setD(r); if (r.repaired?.length) { setGewijzigd(true); toast('Automatisch rechtgezet: ' + r.repaired.join(' '), 'g'); } }).catch((e) => setD({ error: e.message, charges: [], products: [], orders: [] }));
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const lijst = (d?.products || []).filter((p) => !q || `${p.brand} ${p.name} ${p.model} ${p.sku}`.toLowerCase().includes(q.toLowerCase())).slice(0, 40);
   const toevoegen = async (force) => {

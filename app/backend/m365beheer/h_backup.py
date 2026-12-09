@@ -1159,6 +1159,7 @@ def opwarmen(staat) -> None:
             taken.insert(0, mijn_dag)
             taken.append(lambda: (__import__('m365beheer.h_pax8', fromlist=['x']).opwarmen(), __import__('m365beheer.h_pax8', fromlist=['x']).auto_bijwerken()))
             taken.append(lambda: __import__('m365beheer.h_pax8inkoop', fromlist=['x']).opwarmen(staat))   # Pax8-scherm direct gevuld
+            taken.append(lambda: __import__('m365beheer.h_voorraad', fromlist=['x']).herstel_alles(h_autotask._at()))   # v2.126.3: tickets en voorraad rechtzetten
             def vooraf():   # bedrijfsnamen, apparaten en eigen tickets: daarna openen die schermen direct
                 from . import h_management, h_omgevingen, h_rmm
                 h_management.alle_bedrijven(h_autotask._at())

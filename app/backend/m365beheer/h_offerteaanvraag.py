@@ -914,12 +914,25 @@ def oa_afname(c: Ctx, b: dict) -> dict:
         try:
             from .h_wijzigingen import SOORTEN as MW_SOORT, _lees as mw_lees
             al = {x['id'] for x in lic}
+            samen: dict = {}   # v2.126.3: dezelfde licentie/dienst op hetzelfde contract = één regel met het totaal (+1 en +1 = +2)
             for y in mw_lees(False).get('items', []):
                 if str(y.get('ticketId') or '') != tid or (y.get('requestId') and y['requestId'] in al):
                     continue
-                lic.append({'id': 'mw' + str(y.get('id')), 'what': f"{MW_SOORT.get(y.get('kind'), 'Abonnement')}: {int(y.get('qty') or 0):+d} {y.get('item') or ''}",
-                            'status': 'afgerond', 'statusLabel': 'Verwerkt in Exact' if y.get('exact') else 'Op het contract',
-                            'offer': '', 'at': y.get('at'), 'contract': y.get('contract') or ''})
+                k = (y.get('kind'), str(y.get('item') or ''), str(y.get('contract') or ''))
+                if k in samen:
+                    z = samen[k]
+                    z['n'] += int(y.get('qty') or 0)
+                    z['exact'] = z['exact'] and bool(y.get('exact'))
+                    z['at'] = max(str(z['at'] or ''), str(y.get('at') or ''))
+                    continue
+                samen[k] = {'id': 'mw' + str(y.get('id')), 'kind': y.get('kind'), 'item': y.get('item') or '', 'contract': y.get('contract') or '',
+                            'n': int(y.get('qty') or 0), 'exact': bool(y.get('exact')), 'at': y.get('at')}
+            for z in samen.values():
+                if not z['n']:
+                    continue   # +1 en -1 heffen elkaar op
+                lic.append({'id': z['id'], 'what': f"{MW_SOORT.get(z['kind'], 'Abonnement')}: {z['n']:+d} {z['item']}",
+                            'status': 'afgerond', 'statusLabel': 'Verwerkt in Exact' if z['exact'] else 'Op het contract',
+                            'offer': '', 'at': z['at'], 'contract': z['contract']})
         except Exception as e:  # noqa: BLE001
             log.info('Maandwijzigingen bij ticket %s: %s', tid, str(e)[:160])
     return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat),

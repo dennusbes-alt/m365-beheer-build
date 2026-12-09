@@ -279,6 +279,15 @@ class App:
             if naam in VOLG:   # v2.125: recent geopend (zoekbalk)
                 from .h_zoeken import na_actie as _recent
                 _recent(self.staat, naam, body, res.get('data') or {})
+        if res.get('ok') and naam == 'sd.ticket.detail' and is_justdata(self.staat) and body.get('id'):
+            def _herstel(tid=body.get('id')):   # v2.126.3: producten/bestellingen van dit ticket rechtzetten bij openen
+                try:
+                    from . import h_autotask as _A, h_voorraad as _V
+                    if any(str(o.get('ticketId')) == str(tid) for o in _V._stand()['orders']):
+                        _V.herstel_ticket(_A._at(), int(tid))
+                except Exception as e:  # noqa: BLE001
+                    log.info('Herstel bij openen ticket %s: %s', tid, e)
+            threading.Thread(target=_herstel, daemon=True, name='ticket-herstel').start()
         if res.get('ok') and naam not in LEES and naam.startswith(('vr.', 'oa.', 'lic.')) and is_justdata(self.staat):
             try:   # v2.121.5: ticketstatus volgt bestellingen, offertes en licentieaanvragen (op de achtergrond)
                 from .h_wachten import plan

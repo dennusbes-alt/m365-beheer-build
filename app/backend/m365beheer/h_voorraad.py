@@ -49,7 +49,8 @@ def _stand(vers: bool = False) -> dict:
     except ValueError:
         d = {}
     # priceOpen (v2.124.3): binnen gemeld zonder prijs {productId: {name, by, at, tickets: [ticketId]}}; sales/administratie vult hem later in
-    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {}}   # aantallen: Autotask Inventory (INV.stand)
+    return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {},
+            'customPrice': d.get('customPrice') or {}}   # v2.126.3: ticketregels met een bewust afwijkende prijs {chargeId: prijs}   # aantallen: Autotask Inventory (INV.stand)
 
 
 def _bewaar(d: dict) -> None:
@@ -173,6 +174,10 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     at = A._at()
+    try:
+        herstel_alles(at)
+    except Exception as e:  # noqa: BLE001
+        log.info('Voorraad: achtergrondherstel niet gestart: %s', e)
     st = _stand(bool(b.get('fresh')))
     voorraad, fout = {}, ''
     try:
@@ -236,6 +241,17 @@ def vr_product_opslaan(c: Ctx, b: dict) -> dict:
     _CACHE.pop('prod', None)
     c.L(f"Product {'gewijzigd' if b.get('id') else 'toegevoegd'}: {(str(b.get('brand') or '') + ' ' + str(b.get('name') or '')).strip()}.")
     return {'id': pid}
+
+
+def _charges_weg(tid) -> None:
+    """Ticketregels gewijzigd: eigen cache en het overzicht in het ticketvenster (oa.afname) direct bijwerken."""
+    _CACHE.pop(('charges', int(tid)), None)
+    try:
+        from .h_offerteaanvraag import _TC
+        _TC.pop(int(tid), None)
+        _TC.pop(str(tid), None)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _charge_naam(p: dict) -> str:
@@ -463,6 +479,11 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     tid = int(b['ticketId'])
+    hersteld = []
+    try:
+        hersteld = herstel_ticket(at, tid)
+    except Exception as e:  # noqa: BLE001 - herstel mag het venster nooit blokkeren
+        log.info('Voorraad: automatisch herstel ticket %s mislukt: %s', tid, e)
     try:
         ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}],
                       ['id', 'name', 'productID', 'unitQuantity', 'unitPrice', 'unitCost', 'datePurchased', 'isBillableToCompany', 'isBilled'], 200)
@@ -491,6 +512,7 @@ def vr_ticket(c: Ctx, b: dict) -> dict:
             'products': [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at) if p['id'] not in st['hidden']], 'orders': open_,
             # v2.126: lopende bestellingen die (nog) niet bij dit ticket horen, om alsnog te koppelen
             'linkable': [_vorm_order(o) for o in st['orders'] if o.get('status') in ('open', 'besteld') and str(o.get('ticketId')) != str(tid)],
+            'repaired': hersteld,
             'companyId': _bedrijf_van(at, tid) if b.get('companyId') in (None, '') else b['companyId']}
 
 
@@ -515,6 +537,11 @@ def vr_ticket_product(c: Ctx, b: dict) -> dict:
     if op < aantal and not b.get('force'):
         raise ApiFout(f"Er {'is' if op == 1 else 'zijn'} er nog {op} op voorraad. Zet de rest op de bestellijst, of voeg het toch toe als het er wel is.")
     r = ticket_product(at, int(b['ticketId']), p, aantal, float(b['price']) if b.get('price') not in (None, '') else None)
+    if b.get('price') not in (None, '') and round(float(b['price']), 2) != round(float(p.get('price') or 0), 2) and r.get('id'):
+        with _lock:   # bewust andere prijs voor deze klant: het automatisch herstel laat die staan
+            st = _stand(True)
+            st['customPrice'][str(r['id'])] = round(float(b['price']), 2)
+            _bewaar(st)
     wie = ''
     if b.get('contactId'):
         try:
@@ -549,7 +576,7 @@ def vr_ticket_product_weg(c: Ctx, b: dict) -> dict:
                                  for o in _stand()['orders'])
     if pid and not van_bestelling:
         INV.bijboeken(at, int(pid), int(round(float(ch[0].get('unitQuantity') or 0))), reden=f'Terug van ticket {tid}')
-    _CACHE.pop(('charges', tid), None)
+    _charges_weg(tid)
     c.L('Product van het ticket gehaald' + (' (komt van een bestelling die nog loopt: voorraad ongewijzigd).' if van_bestelling else ' en terug op voorraad.'))
     return {'stock': not van_bestelling}
 
@@ -570,7 +597,7 @@ def vr_ticket_product_bijwerken(c: Ctx, b: dict) -> dict:
     if not p:
         raise ApiFout('Het product staat niet (meer) in de voorraad.')
     _charge_patch(at, tid, {'id': cid, 'name': _charge_naam(p), 'unitPrice': round(float(p.get('price') or 0), 2), 'unitCost': round(float(p.get('cost') or 0), 2)})
-    _CACHE.pop(('charges', tid), None)
+    _charges_weg(tid)
     c.L(f"Ticketregel bijgewerkt: {ch[0].get('name') or ''} -> {_charge_naam(p)} (€ {float(p.get('price') or 0):.2f}).")
     return {}
 
@@ -1272,7 +1299,7 @@ def vr_ticket_product_aantal(c: Ctx, b: dict) -> dict:
                 INV.bijboeken(at, int(pid), oud - n, reden=f'Terug van ticket {tid} (aantal gecorrigeerd)')
         except ApiFout as e:
             fout = f'Aantal aangepast, maar de Autotask-voorraad niet: {str(e)[:160]}'
-    _CACHE.pop(('charges', tid), None)
+    _charges_weg(tid)
     c.L(f"Aantal van {ch[0].get('name') or 'product'} op ticket {b.get('ticketNumber') or tid} gewijzigd: {oud} -> {n}"
         + (' (komt van de bestelling, voorraad ongewijzigd)' if van_bestelling else '') + '.')
     return {'qty': n, 'stockError': fout}
@@ -1318,3 +1345,131 @@ def vr_bestelling_koppel(c: Ctx, b: dict) -> dict:
         + (f' (was bij {vorige})' if vorige else '') + (f", {int(b.get('qty') or o.get('qty') or 1)}x op het ticket gezet" if r else '')
         + (' (product stond al op het ticket: niet dubbel gezet)' if al else '') + '.')
     return {'previous': vorige, 'charge': r, 'alreadyOnTicket': al}
+
+
+# ---------------------------------------------------------------- v2.126.3: automatisch herstel (ticket en voorraad altijd gelijk)
+_HERSTEL = {'bezig': False, 'laatst': 0.0}
+
+
+def _echte_order(o: dict) -> bool:
+    return bool(o.get('supplier') or o.get('poNumber') or o.get('poId') or o.get('supplierId'))
+
+
+def herstel_ticket(at, tid: int, notitie: bool = True) -> list[str]:
+    """Zet producten en bestellingen van een ticket recht, zonder dat iemand iets hoeft te doen:
+    1. dubbel ingevoerde bestelling: 'al besteld' zonder leverancier/inkooporder terwijl er een echte bestelling van hetzelfde product
+       voor dit ticket loopt -> weg (er is niets besteld, dus niets af te zeggen);
+    2. hetzelfde product meer dan eens op het ticket en samen meer dan er via de bestellingen voor dit ticket komt -> de regels die te veel
+       zijn eraf (alleen als het precies uitkomt en niets gefactureerd is; geen voorraadmutatie, het komt van de bestelling);
+    3. naam of prijs van een ticketregel wijkt af van het product in de voorraad -> gelijk gemaakt (niet bij een bewust andere prijs).
+    Geeft de herstelde punten terug; die komen ook als notitie op het ticket."""
+    tid = int(tid)
+    uit: list[str] = []
+    # 1. dubbele 'al besteld'-bestellingen
+    with _lock:
+        st = _stand(True)
+        voor = [o for o in st['orders'] if str(o.get('ticketId')) == str(tid) and o.get('status') in ('open', 'besteld')]
+        weg = []
+        for o in voor:
+            if o.get('status') != 'besteld' or _echte_order(o) or not o.get('productId'):
+                continue
+            if any(x is not o and _echte_order(x) and str(x.get('productId')) == str(o['productId']) for x in voor):
+                weg.append(o['id'])
+                uit.append(f"Dubbele bestelling {o.get('qty') or 1}x {(str(o.get('brand') or '') + ' ' + str(o.get('name') or '')).strip()} weggehaald "
+                           '(was als al besteld ingevoerd zonder leverancier; de echte bestelling loopt).')
+        if weg:
+            st['orders'] = [o for o in st['orders'] if o['id'] not in weg]
+            _bewaar(st)
+        voor = [o for o in voor if o['id'] not in weg]
+        eigen = st.get('customPrice') or {}
+    try:
+        ch = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}],
+                      ['id', 'name', 'productID', 'unitQuantity', 'unitPrice', 'unitCost', 'isBilled', 'datePurchased'], 200)
+    except ApiFout:
+        ch = []
+    # 2. te veel op het ticket t.o.v. wat er via bestellingen voor dit ticket komt
+    per: dict = {}
+    for x in ch:
+        if x.get('productID'):
+            per.setdefault(int(x['productID']), []).append(x)
+    for pid, regels in per.items():
+        komt = sum(int(o.get('qty') or 0) for o in voor if str(o.get('productId')) == str(pid))
+        if len(regels) < 2 or not komt or any(r.get('isBilled') for r in regels):
+            continue
+        totaal = sum(int(round(float(r.get('unitQuantity') or 0))) for r in regels)
+        if totaal <= komt:
+            continue
+        nieuwste_eerst = sorted(regels, key=lambda r: (str(r.get('datePurchased') or ''), r['id']), reverse=True)
+        te_veel, eraf = totaal - komt, []
+        for r in nieuwste_eerst:   # alleen hele regels die precies het teveel vormen
+            q = int(round(float(r.get('unitQuantity') or 0)))
+            if q <= te_veel - sum(int(round(float(e.get('unitQuantity') or 0))) for e in eraf):
+                eraf.append(r)
+            if sum(int(round(float(e.get('unitQuantity') or 0))) for e in eraf) == te_veel:
+                break
+        if sum(int(round(float(e.get('unitQuantity') or 0))) for e in eraf) != te_veel or len(eraf) >= len(regels):
+            continue
+        for r in eraf:
+            try:
+                try:
+                    at.req('DELETE', f"Tickets/{tid}/Charges/{r['id']}")
+                except ApiFout as e:
+                    if e.status not in (404, 405):
+                        raise
+                    at.req('DELETE', f"TicketCharges/{r['id']}")
+                uit.append(f"{int(round(float(r.get('unitQuantity') or 0)))}x {r.get('name') or 'product'} stond dubbel op het ticket: weggehaald "
+                           f"(er komen er {komt} via de bestelling).")
+                ch = [x for x in ch if x['id'] != r['id']]
+            except ApiFout as e:
+                log.info('Herstel ticket %s: dubbele regel %s niet weg: %s', tid, r['id'], e)
+    # 3. naam/prijs gelijk aan de voorraad
+    prods = {p['id']: p for p in producten(at)}
+    for x in ch:
+        p = prods.get(x.get('productID'))
+        if not p or x.get('isBilled'):
+            continue
+        body = {'id': x['id']}
+        if str(x.get('name') or '') != _charge_naam(p):
+            body['name'] = _charge_naam(p)
+        prijs = round(float(p.get('price') or 0), 2)
+        if str(x['id']) not in eigen and prijs > 0 and round(float(x.get('unitPrice') or 0), 2) != prijs:
+            body['unitPrice'] = prijs
+            body['unitCost'] = round(float(p.get('cost') or 0), 2)
+        if len(body) == 1:
+            continue
+        try:
+            _charge_patch(at, tid, body)
+            uit.append(f"{x.get('name') or 'Product'} bijgewerkt naar de voorraad: {_charge_naam(p)}"
+                       + (f" (€ {prijs:.2f} per stuk)" if 'unitPrice' in body else '') + '.')
+        except ApiFout as e:
+            log.info('Herstel ticket %s: regel %s niet bijgewerkt: %s', tid, x['id'], e)
+    if uit:
+        _charges_weg(tid)
+        log.info('Voorraad: ticket %s automatisch hersteld: %s', tid, ' | '.join(uit))
+        if notitie:
+            try:
+                from . import h_autotask as A
+                A._notitie(at, tid, 'Producten automatisch rechtgezet', 'De app heeft producten en bestellingen van dit ticket rechtgezet:\n- ' + '\n- '.join(uit), A._instellingen())
+            except Exception as e:  # noqa: BLE001
+                log.info('Herstelnotitie ticket %s: %s', tid, str(e)[:120])
+    return uit
+
+
+def herstel_alles(at) -> None:
+    """Op de achtergrond (hooguit eens per 30 min): alle tickets met een lopende bestelling nalopen."""
+    if _HERSTEL['bezig'] or time.time() - _HERSTEL['laatst'] < 1800:
+        return
+    _HERSTEL['bezig'] = True
+
+    def doe():
+        try:
+            tids = sorted({int(o['ticketId']) for o in _stand(True)['orders'] if o.get('ticketId') and o.get('status') in ('open', 'besteld')})
+            for t_ in tids:
+                try:
+                    herstel_ticket(at, t_)
+                except Exception as e:  # noqa: BLE001
+                    log.info('Herstel ticket %s: %s', t_, e)
+        finally:
+            _HERSTEL['bezig'], _HERSTEL['laatst'] = False, time.time()
+    threading.Thread(target=doe, daemon=True, name='voorraad-herstel').start()
+
