@@ -6,12 +6,12 @@ import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  ClipboardList, Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
+  ClipboardList, Laptop, Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
-import { ContactSnel, contactBewerken, contactInfo } from './Contact.jsx';
+import { ContactSnel, MailNaar, contactBewerken, contactInfo, useTicketContact } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { collegaInschakelen } from './Collega.jsx';
 import { nieuweTodo } from './Todo.jsx';
@@ -19,6 +19,7 @@ import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
 import VrijeLicenties from './VrijeLicenties.jsx';
 import { abonnementWijzigen } from './Abonnementen.jsx';
 import { zelfOpzeggen } from './Pax8Opzeggen.jsx';
+import { ophogen } from './Pax8Ophogen.jsx';
 import { nieuweGebruiker, omgevingenVergeten, uitDienst, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
@@ -28,6 +29,7 @@ import { serviceCall } from './Planning.jsx';
 import { consoleTicket, meekijkenTicket } from './Rmm.jsx';
 import { ProblemChip, ProblemKaart, problemMaken, samenvoegen } from './Problem.jsx';
 import { useConsole } from './consoleKnop.js';
+import { vpnMailen } from './VpnMail.jsx';
 import { langlopendZetten } from './ServicedeskL.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr, naarM365, useM365 } from './koppelingen.js';
@@ -72,6 +74,11 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   useEffect(() => { const x = setInterval(() => api('tl.stand', { id }, { quiet: true }).then((r) => setD((o) => (o ? { ...o, session: r.session } : o))).catch(() => {}), 20000); return () => clearInterval(x); }, [id]);
   const ververs = () => setGen((g) => g + 1);
   const klaar = (ok) => { if (ok !== false) setTimeout(ververs, 400); };
+  useEffect(() => {   // contactpersoon gewijzigd vanuit een venster dat mailt
+    const op = (e) => { if (String(e.detail?.id) === String(id)) setTimeout(ververs, 400); };
+    window.addEventListener('jd-ticket-vers', op);
+    return () => window.removeEventListener('jd-ticket-vers', op);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {   // 'Boeken' bij de timer bovenin
     const op = (e) => { if (e.detail?.key === String(id) && d?.ticket) boekTicketTijd(d.ticket, d.session, null, ververs); };
     window.addEventListener('jd-klok-boek', op);
@@ -476,6 +483,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
         <Actie icon={UserMinus} titel="Medewerker uit dienst" uitleg={heeftServer ? `Licentie opzeggen (Pax8), serveraccount uitschakelen op ${cfg.dc} en Microsoft 365 uit dienst` : 'Licentie opzeggen (Pax8) en Microsoft 365 uit dienst'}
           onClick={() => uitDienst(t, omg).then(klaar)} />
         {heeftServer && <Actie icon={Server} titel="Serveraccount aanmaken" uitleg={`Kopie van een bestaande gebruiker op ${cfg.dc}${cfg.domain ? ` (${cfg.domain})` : ''}, via Datto RMM${cfg.auto ? ' (domeincontroller automatisch herkend)' : ''}`} onClick={() => nieuweGebruiker(t, omg, { alleenServer: true }).then(klaar)} />}
+        <Actie icon={Laptop} titel="Thuiswerken (VPN en server)" uitleg="VPN-gebruiker aanmaken of kiezen en de contactpersoon van het ticket het VPN-bestand en de verbinding met de server (.rdp) mailen"
+          onClick={() => vpnMailen({ ticket: t }).then(klaar)} />
         <Actie icon={MonitorDown} titel="Datto-component uitvoeren" uitleg={heeftInstall ? `Op gekozen computer(s), bijv. de vaste set ${cfg.installLabel ? `'${cfg.installLabel}' ` : ''}van deze klant: ${cfg.install.join(', ')}` : 'Een of meer componenten (bijv. Office, printer) op gekozen computer(s) via Datto RMM'}
           onClick={() => componentUitvoeren(t, [], heeftInstall ? cfg.install : [], heeftInstall ? cfg.installLabel : '').then(klaar)} />
         {!heeftServer && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}
@@ -495,12 +504,14 @@ function Acties({ d, t, omg, klaar, onClose }) {
         <Actie icon={KeyRound} titel="Vrije licenties bij de klant" uitleg="Eerst kijken: is er in Microsoft 365 nog een licentie vrij (niet toegewezen)? Dan hoeft er niets besteld te worden"
           onClick={() => openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />Licenties van {t.company}</h3>
             <VrijeLicenties companyId={t.companyId} company={t.company} /><div className="foot"><button className="btn p" onClick={() => close(null)}>Sluiten</button></div></>, { wide: true })} />
+        {d.pax8 && <Actie icon={KeyRound} v="p" titel="Zelf ophogen in Pax8" uitleg="De klant heeft de licentie al en er moet er een bij (bijv. van 2 naar 3): op het abonnement dat al loopt. Contract, tijd en notitie gaan vanzelf mee"
+          onClick={() => { api('tl.open', { id: t.id }, { quiet: true }).catch(() => {}); ophogen({ companyId: t.companyId, company: t.company, ticketId: t.id, ticketNumber: t.number || '' }).then((r) => r && klaar && klaar()); }} />}
         {d.pax8 && <Actie icon={KeyRound} v="p" titel="Zelf opzeggen of minderen in Pax8" uitleg="De licenties van deze klant in Pax8: kies wat eraf gaat, met advies over de termijn. Het contract in Autotask gaat mee omlaag; tijd en notitie komen in dit ticket"
           onClick={() => { api('tl.open', { id: t.id }, { quiet: true }).catch(() => {}); zelfOpzeggen(t).then((r) => r && klaar && klaar()); }} />}
         {(d.directie || d.pax8) && <Actie icon={KeyRound} v="p" titel="Zelf bestellen in Pax8" uitleg="Direct bestellen of opzeggen in Pax8 voor deze klant; tijd en acties komen vanzelf in dit ticket, daarna terug naar het ticket"
           onClick={() => { api('tl.open', { id: t.id }, { quiet: true }).catch(() => {}); doorgeven.pax8 = { autotaskId: t.companyId, ticketId: t.id, ticketNumber: t.number || '', ticketTitle: t.title || '', what: t.title || '' };
             if (onClose) onClose(); window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }} />}
-        <Actie icon={KeyRound} titel={d.directie ? 'Licentie aanvragen (Pax8, via de lijst)' : 'Licentie aanvragen (Pax8)'} uitleg="De directie bestelt; het ticket wacht tot het besteld is" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
+        <Actie icon={KeyRound} titel={d.directie ? 'Licentie aanvragen (Pax8, via de lijst)' : 'Licentie aanvragen (Pax8)'} uitleg="Lopende licentie ophogen of een nieuwe bestellen. De directie regelt het; het ticket wacht zolang" onClick={() => licentieAanvragen(t, 1).then(klaar)} />
         <Actie icon={KeyRound} titel="Licentie opzeggen (Pax8)" uitleg="Bijv. uit dienst: de directie zegt op en past het contract aan" onClick={() => licentieAanvragen(t, -1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie aanvragen (IPOne)" uitleg="Vaste telefonie of mobiel; de app stelt voor wat deze klant al heeft" onClick={() => telefonieAanvragen(t, 1).then(klaar)} />
         <Actie icon={Phone} titel="Telefonie opzeggen (IPOne)" uitleg="Bijv. uit dienst: de directie zegt op bij IPOne en past het contract aan" onClick={() => telefonieAanvragen(t, -1).then(klaar)} />
@@ -521,16 +532,17 @@ function Acties({ d, t, omg, klaar, onClose }) {
 }
 
 function Informeren({ t, close }) {
+  const [naar, setNaar] = useTicketContact(t);
   const [v, setV] = useState('');
   const [min, setMin] = useState(() => standaardTijd(t));
   return (
     <>
       <h3>Klant informeren · {t.number}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}. Antwoorden komen via het servicedeskpostvak in het ticket.</div>
-      {!t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
+      <div className="hint" style={{ marginTop: 0 }}>Antwoorden komen via het servicedeskpostvak in het ticket.</div>
+      <MailNaar t={t} contact={naar} onChange={setNaar} />
       <><textarea rows={7} value={v} onChange={(e) => setV(e.target.value)} autoFocus style={{ width: '100%' }} placeholder="Bijv. We hebben uw account aangemaakt; u ontvangt de inloggegevens telefonisch." /><Schrijfhulp tekst={v} soort={'klant'} titel={''} onVervang={setV} /></>
       <TijdErbij t={t} value={min} onChange={setMin} />
-      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !t.contactId} onClick={() => close({ text: v.trim(), min })}>{min > 0 ? `Versturen + ${min} min` : 'Versturen'}</button></div>
+      <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" disabled={v.trim().length < 5 || !naar?.email} onClick={() => close({ text: v.trim(), min })}>{min > 0 ? `Versturen + ${min} min` : 'Versturen'}</button></div>
     </>);
 }
 

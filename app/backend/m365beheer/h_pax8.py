@@ -1006,7 +1006,7 @@ def abonnementen(pax8_id: str, vers: bool = False) -> list[dict]:
         t = sub_termijn(x)
         uit.append({'id': x.get('id'), 'vendorId': str(x.get('vendorSubscriptionId') or ''), 'productId': x.get('productId'), 'product': x.get('productName') or '', 'qty': int(x.get('quantity') or 0),
                     'term': t, 'termLabel': TERMEN.get(t, t), 'price': x.get('price'), 'cost': x.get('partnerCost'), 'status': x.get('status') or '',
-                    'end': termijn_einde(x)[0]})
+                    'end': termijn_einde(x)[0], 'ending': loopt_af(x)})
     _CACHE[sleutel] = (time.time(), uit)
     return uit
 

@@ -1066,6 +1066,14 @@ def _ticket_notitie(b: dict, titel: str, tekst: str) -> None:
         log.info('Pax8: notitie op ticket %s mislukt: %s', b.get('ticketId'), e)
 
 
+def _aanvraag_vrij(rid: str) -> None:
+    """v2.135: een aanvraag wordt maar een keer in Pax8 verwerkt (ook als twee collega's tegelijk klikken)."""
+    from . import h_licenties as L
+    o = next((x for x in L._stand(True) if x.get('id') == rid), None)   # noqa: SLF001
+    if not o or o.get('status') == 'afgerond' or o.get('pax8Order'):
+        raise ApiFout('Deze aanvraag is al verwerkt of ingetrokken (misschien door een collega). Vernieuw de lijst.')
+
+
 def _aanvraag_bijwerken(c: Ctx, rid: str, oid: str, wat: str, contract: str = '') -> str:
     from . import h_licenties as L
     naam, _ = _ik(c)
@@ -1132,13 +1140,18 @@ def _sub_vers(sid: str) -> dict:
 
 @api('px.inkoop.wijzig')
 def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
-    """{id, quantity}: aantal van een abonnement aanpassen (direct; Pax8 kent geen wijziging in de toekomst)."""
+    """{id, quantity | delta, requestId?}: aantal van een abonnement aanpassen (direct; Pax8 kent geen wijziging in de toekomst).
+    delta (bijv. 1) telt op bij het aantal dat Pax8 nu geeft: zo overschrijf je nooit een wijziging van een collega."""
     _eis(c)
     sid = str(b['id'])
-    nieuw = int(float(b.get('quantity') or 0))
+    if b.get('requestId'):
+        _aanvraag_vrij(str(b['requestId']))
+    oud = _sub_vers(sid)
+    nieuw = int(float(oud.get('quantity') or 0)) + int(b['delta']) if b.get('delta') else int(float(b.get('quantity') or 0))
     if nieuw < 1:
         raise ApiFout('Minimaal 1. Wil je alles opzeggen, gebruik dan Opzeggen.')
-    oud = _sub_vers(sid)
+    if nieuw > int(float(oud.get('quantity') or 0)) and (P.loopt_af(oud) or str(oud.get('status') or '') in ('Cancelled', 'Converted')):
+        raise ApiFout('Dit abonnement is opgezegd en kan niet worden opgehoogd. Bestel de licentie nieuw.')
     try:
         r = P._req('PUT', f'/subscriptions/{sid}', body={'quantity': nieuw}) or {}   # noqa: SLF001
     except ApiFout as e:
@@ -1158,7 +1171,9 @@ def px_inkoop_wijzig(c: Ctx, b: dict) -> dict:
         tekst += f' {contract}'
     _logregel(c, 'wijziging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'from': oud.get('quantity'), 'to': nieuw})
     _ticket_notitie(b, 'Pax8-abonnement aangepast', tekst)
-    return {'subscription': _sub({**oud, **r}, namen), 'what': tekst}
+    if b.get('requestId'):
+        _aanvraag_bijwerken(c, str(b['requestId']), '', tekst, contract)
+    return {'subscription': _sub({**oud, **r}, namen), 'what': tekst, 'contract': contract}
 
 
 @api('px.inkoop.opzeggen')
@@ -1212,7 +1227,7 @@ def px_inkoop_opzeggen(c: Ctx, b: dict) -> dict:
         tekst += f' {contract}'
     _logregel(c, 'opzegging', tekst, {'subscriptionId': sid, 'companyId': oud.get('companyId'), 'company': klant, 'date': wanneer})
     _ticket_notitie(b, 'Pax8-abonnement opgezegd', tekst)
-    return {'cancelled': True, 'date': wanneer, 'what': tekst, 'confirmed': bevestigd, 'endDate': pax8_eind}
+    return {'cancelled': True, 'date': wanneer, 'what': tekst, 'confirmed': bevestigd, 'endDate': pax8_eind, 'contract': contract}
 
 
 OPZEG_SLEUTEL = 'pax8-opzeggingen'   # opzeggingen via de app, met de controle in Pax8

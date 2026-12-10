@@ -571,9 +571,14 @@ def _inrichting(fid: str) -> dict | None:
     return {k: j.get(k) for k in ('id', 'soort', 'state', 'error', 'fase')} | {'seconds': int((j.get('end') or time.time()) - j['start'])} if j else None
 
 
+def _updates():
+    from . import h_pfupdate   # die module gebruikt deze
+    return h_pfupdate
+
+
 def _naar_buiten(fw: dict) -> dict:
     return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
-                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'klokMarge', 'docAt')} | {'prepared': bool(fw.get('pub'))}
+                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'rdpHost', 'klokMarge', 'docAt')} | {'prepared': bool(fw.get('pub')), 'update': _updates().naar_buiten(fw)}
 
 
 def _gateways(st: dict | None) -> list[dict]:
@@ -648,6 +653,7 @@ def _punten(fw: dict, st: dict | None) -> list[dict]:
         p.append({'level': 'warn', 'text': 'Nog niet gekoppeld: ' + ('de API-sleutel ontbreekt' if fw.get('state') == 'sleutel' else 'de server is nog niet voorbereid'), 'tab': ''})
     if fw.get('klokMarge'):
         p.append({'level': 'warn', 'text': f"De klok van {fw.get('deviceName')} loopt meer dan {'een dag' if fw['klokMarge'] > 90 * 3600 else 'twee uur'} voor. Zet de tijd van die server goed.", 'tab': ''})
+    p += _updates().punten(fw)
     if not st:
         return p
     for g in _gateways(st):
@@ -742,7 +748,7 @@ def pf_job(c: Ctx, b: dict) -> dict:
     j = _JOBS.get(str(b.get('job') or ''))
     if not j:
         return {'state': 'onbekend'}
-    uit = {k: j.get(k) for k in ('id', 'state', 'error', 'start', 'end', 'soort')}
+    uit = {k: j.get(k) for k in ('id', 'state', 'error', 'start', 'end', 'soort', 'fase')}
     uit['seconds'] = int((j.get('end') or time.time()) - j['start'])
     if j['state'] == 'klaar' and j.get('uitkomst') is not None:
         uit['result'] = j['uitkomst']
@@ -862,6 +868,9 @@ def pf_wijzig(c: Ctx, b: dict) -> dict:
         velden['name'] = str(b['name']).strip()[:60]
     if b.get('companyId') not in (None, ''):
         velden.update(companyId=int(b['companyId']), companyName=str(b.get('companyName') or ''))
+    if 'rdpHost' in b:   # adres van de server in het .rdp-bestand voor thuiswerkers
+        from .h_vpnmail import _rdp_adres
+        velden['rdpHost'] = _rdp_adres(b['rdpHost']) if str(b['rdpHost'] or '').strip() else ''
     fw = _zet_fw(str(b.get('id') or ''), **velden)
     c.L(f"pfSense '{fw['name']}' gewijzigd.")
     return {'ok': True}
@@ -1505,6 +1514,11 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
     sleutel en TLS-sleutel naar Downloads. 'exe' = Windows-installer met OpenVPN erin (vpninstaller.py; de REST API kan dat niet zelf),
     'inline' = los .ovpn-bestand (Mac, telefoon) en de tekst om te kopieren."""
     _zet_auth(c)
+    return {'job': vpn_config(c, b)}
+
+
+def vpn_config(c: Ctx, b: dict, mailen=None) -> str:
+    """Zie pf.vpn.export. mailen(tekst) (h_vpnmail): de configuratie daaraan geven in plaats van bestanden in Downloads te zetten."""
     fw = _fw(str(b.get('id') or ''))
     st = _stand(fw['id']) or {}
     soorten = [x for x in VPN_SOORTEN if x in (b.get('soorten') or ['windows'])]
@@ -1545,6 +1559,10 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
                       'user' in str(_v(srv, 'mode', standaard='server_tls_user')),
                       _cert_info(_v(next((x for x in certs if _v(x, 'refid') == _v(srv, 'certref')), {}), 'crt')).get('cn', ''))
         tekst = f"# Gebruikersnaam: {re.sub(r'[^ -~]', '?', u['name'])} (let op hoofdletters)\n" + tekst
+        if mailen:
+            mailen(tekst)
+            job['uitkomst'] = {}
+            return
         map_ = Path.home() / 'Downloads'
         if not map_.is_dir():
             map_ = Path.home()
@@ -1556,8 +1574,9 @@ def pf_vpn_export(c: Ctx, b: dict) -> dict:
         log.info("pfSense '%s': OpenVPN-pakket van %s (%s) geexporteerd door %s", fw['name'], u['name'], ', '.join(soorten), wie or '?')
     jid = _job(fw, 'vpn.export', [{'m': 'GET', 'p': LEES['certs']}, {'m': 'GET', 'p': LEES['cas']}, {'m': 'GET', 'p': LEES['ovpncfg']},
                                   {'m': 'POST', 'p': '/api/v2/diagnostics/command_prompt', 'b': {'command': 'cat /conf/config.xml'}}], wie=wie, na=na)
-    c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} ({', '.join(soorten)}) wordt gemaakt.")
-    return {'job': jid}
+    if not mailen:
+        c.L(f"pfSense '{fw['name']}' van {fw['companyName']}: OpenVPN-pakket voor {u['name']} ({', '.join(soorten)}) wordt gemaakt.")
+    return jid
 
 
 def _sterk(pw) -> None:
@@ -1652,6 +1671,7 @@ def start(staat) -> None:
     _STAAT['staat'] = staat
     if _instellingen().get('firewalls'):
         _backup_bewaker_start()
+        _updates()._lus_start()
 
 
 def _backup_bewaker_start() -> None:

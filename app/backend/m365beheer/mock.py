@@ -933,6 +933,8 @@ def _bk_overzicht(c, b):
         rij('Unitrends', 'Installatiebedrijf Bos', 'UEB-BOS (appliance)', 'Appliance', 'ok', None),
         rij('Unitrends', 'Installatiebedrijf Bos', 'FILESRV', 'Windows', 'ok', 9),
         rij('UniView Endpoint Backup', 'Bakkerij De Korenaar', 'SRV-DC02', 'Server', 'ok', 5),
+        rij('Datto BCDR', 'Justdata', 'Backup2 (appliance)', 'Appliance', 'ok', 0.1),
+        rij('Datto BCDR', 'Nog geen klant gekozen', 'aio', 'Agent', 'ok', 1),
         rij('Datto SaaS Protection', 'Stichting Zorgpunt', 'Microsoft 365 - SharePoint', 'SaaS', 'ok', None),
         rij('Datto Endpoint Backup', 'Stichting Zorgpunt', 'PC-RECEPTIE', 'Endpoint', 'paused', None, 'Back-up staat op pauze.'),
     ] + [rij('Datto Endpoint Backup', 'Justdata', n, 'Endpoint', st, h) for n, st, h in (
@@ -944,6 +946,8 @@ def _bk_overzicht(c, b):
         if it['source'] == 'Datto SaaS Protection':
             it['saasId'] = 'saas-' + it['customer'].split()[-1].lower()
         it['key'] = _hb.item_sleutel(it)
+        if it['kind'] != 'Appliance':
+            it['week'] = _hb._week([(nu - timedelta(hours=1 + 24 * k), 'ok' if it['status'] == 'ok' else it['status']) for k in range(1 if 'BCDR' in it['source'] else 6)], nu)
         if toew.get(it['key']):
             it.update(origin=it['customer'], customer=toew[it['key']])
     volgorde = {'err': 0, 'warn': 1, 'unknown': 2, 'paused': 3, 'ok': 4}
@@ -1134,6 +1138,14 @@ class _NepAutotask:
             nid = 500 + len(self.contacten) + 1
             self.contacten.append({**body, 'id': nid})
             return {'itemId': nid}
+        soort, _, nr = pad.partition('/')   # v2.135: gegevens voor de VPN-mail en de procedure op het ticket
+        if methode == 'GET' and nr.isdigit():
+            if soort == 'Contacts':
+                return {'item': next((x for x in self.contacten if x['id'] == int(nr)), None)}
+            if soort == 'Tickets':
+                return {'item': {'id': int(nr), 'ticketNumber': f'T20261127.{int(nr):04d}', 'companyID': 101, 'contactID': 502, 'status': 2}}
+            if soort == 'Companies':
+                return {'item': {'id': int(nr), 'companyName': 'Bakkerij De Korenaar B.V.' if nr == '101' else 'Installatiebedrijf Bos'}}
         return {}
 
 
@@ -3558,7 +3570,7 @@ def _m365_mock(c, b):
     if 'Wit' in str(b.get('company')):
         return {'tid': None, 'reason': f"{b['company']} staat niet in Microsoft 365 beheer (geen GDAP-relatie), of is nog niet gekoppeld."}
     weg = 'pieter' in str(b.get('email'))
-    return {'tid': b.get('tid') or next((k['id'] for k in (c.staat.klanten or []) if not k.get('own')), 't1'), 'name': 'Bakkerij De Korenaar', 'access': True,
+    return {'tid': b.get('tid') or {101: 't-1111', 102: 't-6666', 103: 't-6666'}.get(b.get('companyId')) or 't-1111', 'name': 'Bakkerij De Korenaar', 'access': True,
             'user': None if not b.get('email') else not weg, 'device': True, 'reason': f"{b['email']} bestaat niet (meer) in Microsoft 365 van Bakkerij De Korenaar." if weg else ''}
 
 
@@ -5235,6 +5247,22 @@ def _at_req_120(methode, pad, body=None):
 
 
 _NEP_AT.req = _at_req_120
+_at_req_v135 = _NEP_AT.req
+
+
+def _at_req_135(methode, pad, body=None):
+    """v2.135: contactpersoon bij ticket 104 en losse contactpersonen en bedrijven (VPN-mail, procedure op het ticket)."""
+    r = _at_req_v135(methode, pad, body)
+    soort, _, nr = pad.partition('/')
+    if methode == 'GET' and nr.isdigit() and soort in ('Tickets', 'Contacts', 'Companies'):
+        vast = {'Tickets': {'id': int(nr), 'ticketNumber': f'T20261128.{int(nr):04d}', 'companyID': 101, 'contactID': 501, 'status': 8},
+                'Contacts': next((x for x in _NEP_AT.contacten if x['id'] == int(nr)), {}),
+                'Companies': {'id': int(nr), 'companyName': 'Bakkerij De Korenaar B.V.' if nr == '101' else 'Advocatenkantoor De Wit'}}[soort]
+        return {**(r or {}), 'item': {**vast, **{k: v for k, v in ((r or {}).get('item') or {}).items() if v is not None}}}
+    return r
+
+
+_NEP_AT.req = _at_req_135
 
 
 def _bp_project_info(at, pid, taak=None):
@@ -5852,7 +5880,7 @@ def _pf_verwerk(fid, r):
         if p.endswith('/status/system'):
             return ok({'cpu_usage': 6.2, 'mem_usage': 34, 'disk_usage': 12, 'uptime': '41 Days 03 Hours 12 Minutes', 'platform': 'pfSense', 'cpu_model': 'Intel Atom C3558', 'cpu_count': 4, 'temp_c': 48})
         if p.endswith('/system/version'):
-            return ok({'version': '2.7.2-RELEASE', 'base': '2.7.2', 'patch': '0'})
+            return ok({'version': _PF_JD.get(fid, {}).get('v', '2.7.2-RELEASE'), 'base': _PF_JD.get(fid, {}).get('v', '2.7.2').split('-')[0], 'patch': '0'})
         if p.endswith('/status/interfaces'):
             return ok([{'name': 'wan', 'descr': 'WAN', 'hwif': 'igb0', 'status': 'up', 'ipaddr': '203.0.113.20', 'subnet': 29, 'gateway': '203.0.113.17', 'macaddr': '00:08:a2:01:02:03', 'media': '1000baseT <full-duplex>', 'inerrs': 0, 'outerrs': 0},
                        {'name': 'lan', 'descr': 'LAN servers', 'hwif': 'igb1', 'status': 'up', 'ipaddr': '192.168.10.1', 'subnet': 24, 'macaddr': '00:08:a2:01:02:04', 'media': '1000baseT <full-duplex>'},
@@ -5948,11 +5976,63 @@ def _pf_verwerk(fid, r):
     if lijst == 'users' and m == 'POST':
         t['users'].append({'id': len(t['users']), 'name': b['name'], 'descr': b.get('descr'), 'scope': 'user', 'disabled': False, 'cert': b.get('cert') or []})
         return ok({})
+    if p.endswith('/diagnostics/command_prompt') and 'jd' in b['command']:
+        return ok({'output': _pf_jd(fid, b['command'])})
     if p.endswith('/diagnostics/command_prompt'):
         return ok({'output': '<?xml version="1.0"?>\n<pfsense>\n  <version>23.9</version>\n  <system><hostname>fw-klant</hostname></system>\n</pfsense>\n'})
     if p.endswith('/apply') or p.endswith('/status/service') or p.endswith('/diagnostics/reboot'):
         return ok({})
     return {'s': 404, 'b': '{}', 'e': ''}
+
+
+_PF_JD: dict = {}   # firewall -> wat het updatescript in de testmodus heeft staan
+
+
+def _pf_jd(fid, c):
+    """Nep-firewall voor h_pfupdate: zet bestanden echt in elkaar, controleert de vingerafdruk en speelt de update versneld na."""
+    import hashlib as _hl
+    import re as _re
+    d = _PF_JD.setdefault(fid, {'f': {}, 'v': '2.7.2-RELEASE'})
+    f = d['f']
+    if m := _re.match(r"printf %s '([^']*)' >> (\S+)", c):
+        f[m[2]] = f.get(m[2], '') + m[1]
+        return ''
+    if 'echo GEZET' in c:
+        pad = _re.search(r'rm -f (\S+)\.b64', c)[1]
+        data = base64.b64decode(f.pop(pad + '.b64', ''))
+        if _hl.sha256(data).hexdigest() != _re.search(r'= ([0-9a-f]{64})', c)[1]:
+            return ''
+        f[pad] = data
+        return 'GEZET'
+    if c.startswith('rm -f /conf/jd/plan.json'):
+        f.pop('/conf/jd/plan.json', None)
+        d.pop('s', None)
+        return ''
+    if 'jd.php weg' in c:
+        if (d.get('s') or {}).get('state') == 'gepland':
+            d['s'] = {**d['s'], 'state': 'weg', 'tekst': 'Geannuleerd'}
+        return json.dumps(d.get('s') or {})
+    if 'jd.php plan' in c:
+        p = json.loads(f['/conf/jd/plan.json'])
+        d['s'] = {'id': p['id'], 'state': 'gepland' if p['at'] > time.time() else 'bezig', 'tekst': 'Gestart', 'nu': d['v'], 'ts': time.time(), 'doel': p['versie'], 'at': p['at']}
+        return json.dumps(d['s'])
+    if c.startswith('cat /conf/jd/stand.json'):
+        s = d.get('s') or {}
+        if s.get('state') in ('gepland', 'bezig') and time.time() > max(s['at'], s['ts']) + 20:
+            d['v'] = s['doel'] + '-RELEASE'
+            d['s'] = s = {**s, 'state': 'klaar', 'tekst': f"Bijgewerkt naar {d['v']}", 'nu': d['v']}
+        return json.dumps(s)
+    if 'cat /tmp/jd-kijk.json' in c:
+        nu = d['v'].split('-')[0]
+        return json.dumps({'ts': time.time(), 'versie': d['v'], 'repo': '2_7_2', 'rc': 0, 'nieuw': '', 'uit': 'Your system is up to date', 'vrij': 9100, 'api': '2.4_3', 'ha': False, 'carp': 0,
+                           'pakketten': ['openvpn-client-export', 'RESTAPI'], 'wg': 0, 'bezig': False, 'repos': [] if nu != '2.7.2' else [
+                               {'name': '2_7_2', 'descr': 'Current Stable Version (2.7.2)'}, {'name': '2_8_1', 'descr': 'Latest Stable Version (2.8.1)'}, {'name': 'devel', 'descr': 'Latest Development Snapshots (2.9.0 DEVEL)'},
+                               {'name': '2_8_0', 'descr': 'Previous Stable Version (2.8.0)'}, {'name': 'plus', 'descr': 'Upgrade to pfSense Plus (25.07)'}]})
+    return ''
+
+
+from . import h_pfupdate as _HPU  # noqa: E402
+_HPU.api_pakketten = lambda: {v: {'url': 'https://example.com/x.pkg', 'sha': ''} for v in ('2.7.2', '2.8.1')}
 
 
 def _pf_uitvoer(fw, v):
@@ -6005,7 +6085,9 @@ _RAW['pfsense'] = json.dumps({'firewalls': [
     {'id': 'pf1', 'companyId': 104, 'companyName': 'Advocatenkantoor De Wit', 'name': 'pfSense serverruimte', 'address': '192.168.10.1', 'port': 8443, 'scheme': 'https',
      'deviceUid': 'd-4', 'deviceName': 'DEWIT-SRV01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF56'},
     {'id': 'pf2', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'pfSense hosting', 'address': '10.10.0.1', 'port': 443, 'scheme': 'https',
-     'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'state': 'sleutel', 'pub': _HPF._pub_van(_PF_SRV)}]})
+     'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'state': 'sleutel', 'pub': _HPF._pub_van(_PF_SRV)},
+    {'id': 'pf3', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'pfSense kantoor', 'address': '192.168.40.1', 'port': 443, 'scheme': 'https',
+     'deviceUid': 'd-1', 'deviceName': 'KOR-DC01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF57'}]})
 
 
 # ---------- v2.129.0: schermdashboard (tv); met M365_SCHERM=1 is de testlogin het schermaccount ----------
@@ -6050,6 +6132,8 @@ def _mock_telproc():
     import hashlib
     from . import h_licenties as L, h_telproc as T
     T.KLANTEN.add(hashlib.sha256(b'installatiebedrijf').hexdigest())
+    from . import h_svproc as S
+    S.SERVER.add(hashlib.sha256(b'bakkerij').hexdigest())   # klant met een server: langere procedure
     T.WACHT = (0, 4, 4, 4, 30)
     daan, keer = {}, {}   # wat er in de testmodus in Microsoft 365 is gedaan; de eerste controle is het postvak er nog niet
 
@@ -6311,7 +6395,8 @@ def _mock_draytek():
         '203.0.113.10': {'model': 'Vigor2865ac', 'v': '4.5.2_STD', 'up': '212:04:10', 'bind': {'192.168.1.20': ('00-50-7f-22-33-55', 'printer')}, 'on': True, 'strikt': False},
         '203.0.113.20': {'model': 'Vigor2927', 'v': '4.5.3.1', 'up': '31:10:00', 'bind': {}, 'on': False, 'strikt': False},
         '203.0.113.30': {'model': 'Vigor2862n', 'v': '3.7.4_MDM1', 'up': '3021:00:00', 'bind': {}, 'on': False, 'strikt': False},
-        '203.0.113.40': {'model': 'Vigor2136ax', 'v': '5.3.1', 'up': '90:00:00', 'bind': {}, 'on': False, 'strikt': False}}
+        '203.0.113.40': {'model': 'Vigor2136ax', 'v': '5.3.1', 'up': '90:00:00', 'bind': {}, 'on': False, 'strikt': False},
+        '203.0.113.60': {'model': 'Vigor2925n', 'v': '3.9.8.6', 'up': '4100:00:00', 'bind': {}, 'on': False, 'strikt': False}}
 
     def antwoord(r, regel):
         if regel == 'sys version':
@@ -6368,7 +6453,12 @@ def _mock_draytek():
     WEB.firmware = firmware
     basis = 'https://www.draytek.nl/storage/test/'
     FW.lijst = lambda vers=False: [{'series': s, 'suffix': '', 'version': v, 'date': dd, 'zip': basis + z, 'notes': basis + 'notities.pdf'} for s, v, dd, z in (
-        ('2865', '4.5.3.3', '2026-10-14', 'a.zip'), ('2927', '4.5.3.1', '2026-12-03', 'b.zip'), ('2862', '3.9.9.14', '2026-12-07', 'c.zip'), ('2136', '5.4.5', '2026-11-19', 'd.zip'))]
+        ('2865', '4.5.3.3', '2026-10-14', 'a.zip'), ('2927', '4.5.3.1', '2026-12-03', 'b.zip'), ('2862', '3.9.9.14', '2026-12-07', 'c.zip'), ('2136', '5.4.5', '2026-11-19', 'd.zip'), ('2925', '3.9.8.6', '2025-08-19', 'e.zip'))]
+    from . import draytek_oud as OUD
+    OUD.levensduur = lambda wacht=True: {'tabel': [{'series': s, 'suffix': '', 'status': st, 'eos': '', 'eol': e, 'new': n, 'bron': OUD.TABEL} for s, st, e, n in (
+        ('2865', 'Available', '', ''), ('2927', 'Available', '', ''), ('2136', 'Available', '', ''), ('2862', 'End of Sale', '2028-05-12', 'Vigor2865 Series'))],
+        'ouder': [{'series': '2925', 'suffix': '', 'status': 'End of Life', 'eos': '', 'eol': '', 'new': 'Vigor 2927 / 2927ax', 'bron': OUD.OUDER}]}
+    OUD.lekken = lambda m, v, d, wacht=True: [{'id': 'CVE-2024-00001', 'score': 9.8, 'date': '2026-01-10'}] if '2925' in m else []
 
     def kies(modelnaam, nu, z=None):
         n, s, t = FW.nieuwste(modelnaam), FW.model(modelnaam)[0], FW.variant(nu)
@@ -6386,7 +6476,8 @@ def _mock_draytek():
         {'id': 'dt2', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'Winkel', 'host': '203.0.113.20', **vast},
         {'id': 'dt3', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'Bakkerij', 'host': '203.0.113.30', **vast},
         {'id': 'dt4', 'companyId': 105, 'companyName': 'Installatiebedrijf Bos', 'name': 'Magazijn', 'host': '203.0.113.40', **vast},
-        {'id': 'dt5', 'companyId': 105, 'companyName': 'Installatiebedrijf Bos', 'name': 'Buitenlocatie', 'host': '203.0.113.50', **vast}]})
+        {'id': 'dt5', 'companyId': 105, 'companyName': 'Installatiebedrijf Bos', 'name': 'Buitenlocatie', 'host': '203.0.113.50', **vast},
+        {'id': 'dt6', 'companyId': 104, 'companyName': 'Advocatenkantoor De Wit', 'name': 'Archief', 'host': '203.0.113.60', **vast}]})
     best: dict = {}
     D._sp = lambda: (None, '')
     from . import h_declaratie as _HDEC

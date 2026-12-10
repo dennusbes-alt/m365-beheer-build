@@ -13,6 +13,7 @@ import { doorgeven, openBedrijf, openTicket, startTab } from './store.jsx';
 import { KoppelRegel } from './ActiefTicket.jsx';
 import { pax8BedrijfMaken } from './Pax8Bedrijf.jsx';
 import { Gepland, Toekomst, opzeggen } from './Pax8Opzeggen.jsx';
+import { lopendeAbonnementen, ophogen } from './Pax8Ophogen.jsx';
 import Ongebruikt from './Pax8Ongebruikt.jsx';
 import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
@@ -144,6 +145,10 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
     const k = d.companies.find((x) => (vooraf.pax8Id && x.id === vooraf.pax8Id) || (vooraf.autotaskId != null && x.autotaskId === Number(vooraf.autotaskId)));
     if (k) setKlant(k);
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [lopend, setLopend] = useState([]);   // abonnementen die al lopen: ophogen gaat voor een tweede abonnement
+  const laadLopend = () => { if (klant && !offer) lopendeAbonnementen(klant.id, true).then(setLopend).catch(() => setLopend([])); };
+  useEffect(() => { setLopend([]); laadLopend(); }, [klant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hoogOp = async (s) => { if (await ophogen({ pax8Id: klant.id, company: klant.name, subId: s?.id, aantal: vooraf?.qty, requestId: vooraf?.requestId, ...tk() })) { laadLopend(); if (laad) laad(true); } };
   useEffect(() => { setCheck(null); }, [mand, klant]);
   if (!d) return <Loading text="Pax8-klanten ophalen..." />;
   if (d.error) return null;
@@ -189,8 +194,10 @@ function Bestellen({ naar, d, laad, nieuw, offer = null }) {
             </div>
           </div>
           {klant.status !== 'Active' && <Msg kind="warn">Dit Pax8-bedrijf is niet actief ({klant.status}). Pax8 laat pas bestellen als er een contactpersoon voor Admin, Billing en Technical is: vul die aan in Pax8 of maak het bedrijf opnieuw aan via 'Nieuw Pax8-bedrijf'.</Msg>}
+          {lopend.length > 0 && <div className="po-lopend"><KeyRound size={16} /><span><b>Heeft {klant.name} de licentie al?</b> Zet er dan een bij op het abonnement dat loopt, in plaats van een nieuw abonnement te bestellen.</span>
+            <Btn s v="p" icon={Plus} onClick={() => hoogOp(null)}>Lopende licenties ophogen ({lopend.length})</Btn></div>}
           <div className="px-bestel">
-            <Catalogus klant={klant} vooraf={vooraf} offer={offer} mand={mand} voegToe={(x) => setMand((m) => [...m, x])} />
+            <Catalogus lopend={lopend} hoogOp={hoogOp} klant={klant} vooraf={vooraf} offer={offer} mand={mand} voegToe={(x) => setMand((m) => [...m, x])} />
             <Card title={`Winkelmand${mand.length ? ` (${mand.length})` : ''}`} icon={ShoppingCart} className="px-mand">
               {!mand.length ? <div className="px-leeg"><ShoppingCart size={30} /><b>Nog leeg</b><span>Kies links een product. Wat {klant.name} al afneemt staat bovenaan.</span></div>
                 : <>
@@ -281,7 +288,7 @@ function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
 
 const TERM_LABEL = { month: ['maand', 'maand-maand'], year: ['jaar-maand'], yearUpfront: ['jaar-jaar'] };
 
-function Catalogus({ klant, vooraf, voegToe, offer = null, mand = [] }) {
+function Catalogus({ lopend = [], hoogOp, klant, vooraf, voegToe, offer = null, mand = [] }) {
   const [q, setQ] = useState('');
   const [lev, setLev] = useState('');
   const [toon, setToon] = useState('alle');   // alle | klant | wij
@@ -297,7 +304,8 @@ function Catalogus({ klant, vooraf, voegToe, offer = null, mand = [] }) {
   useEffect(() => { if (d?.loading) { const t = setTimeout(() => setQ((x) => `${x}`), 3000); return () => clearTimeout(t); } return undefined; }, [d]);
   useEffect(() => { if (vooraf?.productId) kies({ id: vooraf.productId, name: vooraf.what || '' }, vooraf.qty); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const kies = async (p, qty, term) => {
-    const r = await openModal((close) => <ProductVenster p={p} klant={klant} qty={qty} term={term} close={close} />, { wide: true });
+    const r = await openModal((close) => <ProductVenster p={p} klant={klant} qty={qty} term={term} lopend={lopend.filter((s) => s.productId === p.id)} close={close} />, { wide: true });
+    if (r?.ophogen) { hoogOp(r.ophogen); return; }
     if (r) { voegToe(r); toast(`${r.quantity}x ${r.name} in de winkelmand.`, 'g'); }
   };
   const rijen = useMemo(() => {
@@ -426,7 +434,7 @@ function Pax8Gegevens({ velden, optioneel = [], prov, setProv, herkomst, klant }
     </div>);
 }
 
-function ProductVenster({ p, klant, qty, term, close }) {
+function ProductVenster({ p, klant, qty, term, lopend = [], close }) {
   const [d, setD] = useState(null);
   const [opt, setOpt] = useState('');
   const [n, setN] = useState(Math.max(1, Number(qty) || 1));
@@ -456,7 +464,9 @@ function ProductVenster({ p, klant, qty, term, close }) {
         <div className="px-vkop-sub">{d.vendor}{d.sku ? ` · ${d.sku}` : ''} · voor <b>{klant.name}</b></div></div></div>
       {d.desc && <div className="hint">{d.desc}</div>}
       <VrijWaarschuwing pax8Id={klant.id} companyId={klant.autotaskId} company={klant.name} product={d.name || p.name} />
-      {d.customerTerms?.length > 0 && <Msg kind="info">{klant.name} neemt dit al af: {d.customerTerms.map(([s, n]) => `${n}x ${s}`).join(', ')}. De termijn die de klant het meest heeft staat voorgekozen.</Msg>}
+      {lopend.length > 0 ? <Msg kind="info"><b>{klant.name} heeft dit al lopen.</b> Meestal wil je dat abonnement ophogen en geen tweede bestellen.
+        <div className="btns" style={{ marginTop: 6 }}>{lopend.map((s) => <Btn key={s.id} s v="p" icon={Plus} onClick={() => close({ ophogen: s })}>Ophogen: nu {s.qty} stuks, {s.termLabel}</Btn>)}</div></Msg>
+        : d.customerTerms?.length > 0 && <Msg kind="info">{klant.name} neemt dit al af: {d.customerTerms.map(([s, n]) => `${n}x ${s}`).join(', ')}. De termijn die de klant het meest heeft staat voorgekozen.</Msg>}
       <label className="f">Termijn en betaling</label>
       {!d.options.length && <Msg kind="warn">Pax8 geeft geen prijzen voor dit product bij deze klant.</Msg>}
       <div className="px-opties">

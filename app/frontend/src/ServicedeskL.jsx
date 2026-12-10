@@ -71,7 +71,7 @@ export function Queue({ level, rol, me, onAfronden }) {
   const gefilterd = filterTickets(basis, tf);
   const gesorteerd = sortering === 'queue' ? (omgekeerd ? [...gefilterd].reverse() : gefilterd) : sorteerTickets(gefilterd, sortering, omgekeerd);   // 'queue' = triagevolgorde van de server
   const mijnKey = mijnId ? (d.tickets.find((t) => t.assignedId === mijnId)?.assignedKey || String(mijnId)) : '';
-  const SNEL = [['triage', level === 'l1' ? 'Triage' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
+  const SNEL = [['triage', level === 'l1' ? 'Nieuw / te verdelen' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
     ['mij', 'Van mij'], ['laat', 'Over de deadline'], ['hoog', 'Hoge prioriteit'], ['wacht', 'Wacht']];
   // Echte tickets altijd boven de monitoring-alerts (die hebben minder haast); binnen elke groep de gekozen sortering
   const lijst = [...gesorteerd.filter((t) => !t.monitoring), ...gesorteerd.filter((t) => t.monitoring)];
@@ -106,14 +106,14 @@ export function Queue({ level, rol, me, onAfronden }) {
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
       <QueueDashboard level={level} d={d} ander={ander} acties={acties} />
-      <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Triage: alle tickets van de servicedesk' : 'Alle escalaties'}</h3>
+      <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Tickets van de servicedesk' : 'Alle escalaties'}</h3>
       <div className="tf-kop">
         <div className="rk-pills" style={{ margin: 0 }}>
           {SNEL.map(([k, l]) => <button type="button" key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l} <span>{naZoeken.filter((t) => snel(t, k)).length}</span></button>)}
         </div>
         <div className="btns" style={{ alignItems: 'center', margin: 0 }}>
           <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek nummer, onderwerp, klant, contact, behandelaar..." /></div>
-          <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Triagevolgorde (zoals de server)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
+          <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Belangrijkste eerst (nieuw, te laat, prioriteit)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
           <span className="hint" style={{ margin: 0 }}>live · {d.at}</span>
           <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
         </div>
@@ -129,7 +129,7 @@ export function Queue({ level, rol, me, onAfronden }) {
           {mijnId && <Btn s v="p" icon={Hand} onClick={() => oppakken(sel)}>Oppakken</Btn>}
           <select defaultValue="" onChange={(e) => { toewijzen(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }}>
             <option value="">Toewijzen aan...</option>
-            {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}{m.lead ? ' (triage)' : ''}</option>)}
+            {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}{m.lead ? ' (verdeelt tickets)' : ''}</option>)}
           </select>
           <select defaultValue="" onChange={(e) => { prioriteit(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }}>
             <option value="">Prioriteit...</option>
@@ -331,13 +331,13 @@ export function Inrichting() {
     <div className="card" style={{ padding: 18 }}>
       <h3 style={{ marginTop: 0 }}><ShieldCheck size={18} /> Inrichting servicedesk (L1 / L2)</h3>
       <div className="hint" style={{ marginTop: 0 }}>Alle nieuwe tickets uit de app landen in de L1-queue. L1 escaleert naar de L2-queue. Medewerkers en tarieven komen uit Autotask; er staan geen namen in de app zelf.</div>
-      {(s.auto || []).length > 0 && <Msg kind="info">Automatisch overgenomen uit Autotask: {s.auto.join(', ')}. Pas het hieronder aan en sla op om het vast te zetten (bijv. wie de triage doet en meldingen krijgt).</Msg>}
+      {(s.auto || []).length > 0 && <Msg kind="info">Automatisch overgenomen uit Autotask: {s.auto.join(', ')}. Pas het hieronder aan en sla op om het vast te zetten (bijv. wie de nieuwe tickets verdeelt en meldingen krijgt).</Msg>}
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
         <div><label className="f">Queue L1 (servicedesk)</label><select value={s.l1Queue || ''} onChange={z('l1Queue')}><option value="">Kies...</option>{d.queues.map((q) => <option key={q.value} value={q.value}>{q.label}</option>)}</select></div>
         <div><label className="f">Queue L2 (escalatie)</label><select value={s.l2Queue || ''} onChange={z('l2Queue')}><option value="">Kies...</option>{d.queues.map((q) => <option key={q.value} value={q.value}>{q.label}</option>)}</select></div>
-        <div><label className="f">Queue monitoring-alerts (apart in de L1-triage)</label><select value={s.monQueue || ''} onChange={z('monQueue')}><option value="">Geen</option>{d.queues.map((q) => <option key={q.value} value={q.value}>{q.label}</option>)}</select></div>
+        <div><label className="f">Queue monitoring-alerts (apart getoond bij de servicedesk)</label><select value={s.monQueue || ''} onChange={z('monQueue')}><option value="">Geen</option>{d.queues.map((q) => <option key={q.value} value={q.value}>{q.label}</option>)}</select></div>
       </div>
-      <label className="f">L1: verantwoordelijk voor triage (krijgen meldingen van nieuwe tickets)</label>{lijst('l1Leads')}
+      <label className="f">L1: wie verdeelt de nieuwe tickets (krijgen er een melding van)</label>{lijst('l1Leads')}
       <label className="f">L1: ondersteuning servicedesk</label>{lijst('l1')}
       <label className="f">L2: specialisten (escalaties) · standaard Level 2-tarief, kunnen wisselen naar Level 1</label>{lijst('l2')}
       <label className="f">Level 1 die ook als Level 2 mag boeken · standaard Level 1-tarief, kunnen wisselen naar Level 2</label>{lijst('l2Keuze')}
@@ -350,7 +350,7 @@ export function Inrichting() {
         <div><label className="f">Tarief after hours / emergency (€ ex btw)</label><input type="number" min={0} step="0.5" value={s.tariefAfter ?? ''} onChange={z('tariefAfter')} style={{ width: 160 }} /></div>
         <div><label className="f">Doel: % door L1</label><input type="number" min={50} max={100} value={s.doelL1} onChange={z('doelL1')} style={{ width: 110 }} /></div>
         <div><label className="f">Max. % escalaties</label><input type="number" min={0} max={100} value={s.escalatieMax} onChange={z('escalatieMax')} style={{ width: 110 }} /></div>
-        <div><label className="f">Triage binnen (min)</label><input type="number" min={1} max={480} value={s.triageMin} onChange={z('triageMin')} style={{ width: 110 }} /></div>
+        <div><label className="f">Nieuw ticket verdeeld binnen (min)</label><input type="number" min={1} max={480} value={s.triageMin} onChange={z('triageMin')} style={{ width: 110 }} /></div>
         <div><label className="f">Doel: % deadlines gehaald</label><input type="number" min={50} max={100} value={s.doelDeadline ?? 90} onChange={z('doelDeadline')} style={{ width: 110 }} /></div>
         <div><label className="f">Eerste reactie binnen (min)</label><input type="number" min={5} max={1440} value={s.doelReactieMin ?? 60} onChange={z('doelReactieMin')} style={{ width: 110 }} /></div>
       </div>

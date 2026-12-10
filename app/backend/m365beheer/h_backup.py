@@ -20,8 +20,9 @@ import re
 import sys
 import threading
 import time
+import zlib
 from .clients import Draden as ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from . import lokaal
@@ -430,7 +431,10 @@ def _datto_alle(pad: str, params: dict | None = None) -> list[dict]:
 
 
 def _week(punten: list, nu: datetime) -> list[dict]:
-    """Afgelopen 7 dagen per dag: 'ok' (minstens één geslaagde back-up), 'err' (alleen mislukt), 'warn' (gedeeltelijk) of '' (niets)."""
+    """Afgelopen 7 dagen per dag: 'ok' (minstens één geslaagde back-up), 'err' (alleen mislukt), 'warn' (gedeeltelijk), '' (geen back-up) of
+    '?' (niet bekend: Datto geeft alleen de laatste paar back-ups door, dus over de dagen daarvoor zegt de lijst niets)."""
+    eerste = min((t for t, _ in punten if t), default=None)
+    eerste = eerste.astimezone().date().isoformat() if eerste else '9999'
     dagen = {(nu - timedelta(days=i)).astimezone().date().isoformat(): [] for i in range(6, -1, -1)}
     for t, k in punten:
         if t:
@@ -439,9 +443,113 @@ def _week(punten: list, nu: datetime) -> list[dict]:
                 dagen[d].append(k)
     uit = []
     for d, ks in dagen.items():
-        s = 'ok' if 'ok' in ks else 'warn' if 'warn' in ks else 'err' if 'err' in ks else ''
+        s = 'ok' if 'ok' in ks else 'warn' if 'warn' in ks else 'err' if 'err' in ks else '?' if d < eerste else ''
         uit.append({'d': d, 's': s, 'n': len(ks)})
     return uit
+
+
+ALGEMEEN = re.compile(r'^(srv|server|dc|ad|fs|file|files|ts|rds|rdp|app|sql|db|hv|hyperv|host|exch|exchange|mail|print|web|vm|win|esx|nas|data|backup|test|[-_ 0-9])+$')
+
+
+def _eigen_naam(naam, wederverkoper='') -> bool:
+    """Is dit geen klant maar Justdata zelf? Datto vult de wederverkoper in als er bij een BCDR-apparaat geen klant staat."""
+    n = str(naam or '').strip().lower()
+    return not n or n == str(wederverkoper or '').strip().lower() or bool(re.match(r'justdata\b', n))
+
+
+NOG = 'Nog geen klant gekozen'
+
+
+def _klantzoeker():
+    """v2.135: zoek(server) -> klantnaam of ''. Voor onderdelen die in Datto op naam van Justdata staan. Volgorde: 1. de klantnaam in de
+    servernaam (KLANT-DC), 2. de computer met dezelfde naam in Datto RMM; IP en domein beslissen als een naam als DC01 vaker voorkomt."""
+    per_naam: dict = {}
+    sites: dict = {}
+    bedrijven: list = []
+    try:
+        from . import h_rmm as R
+        if R._sleutels():   # noqa: SLF001
+            for p in R._apparaten():   # noqa: SLF001
+                per_naam.setdefault(str(p.get('name') or '').split('.')[0].lower(), []).append(p)
+                sites[(p.get('siteUid') or '', p.get('site') or '')] = p.get('site') or ''
+    except Exception as e:  # noqa: BLE001 - zonder Datto RMM verder op naam
+        log.info('Back-up: Datto RMM niet te lezen: %s', str(e)[:120])
+    try:
+        from . import h_autotask as A
+        from .h_management import alle_bedrijven
+        bedrijven = [n for n in alle_bedrijven(A._at()).values() if n]   # noqa: SLF001
+    except Exception as e:  # noqa: BLE001
+        log.info('Back-up: Autotask-bedrijven niet te lezen: %s', str(e)[:120])
+    from .h_rmm import naam_woorden, zelfde_naam
+
+    def klantnaam(site) -> str:
+        try:
+            from . import h_rmm as R
+            return (R._bedrijf(*site) or {}).get('name') or site[1]   # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            return site[1]
+
+    def uit_naam(naam: str) -> str:
+        """'KLANT-RDS' -> de klant, alleen als er precies een past. Klanten uit Datto RMM gaan voor op de lange bedrijvenlijst."""
+        w = [re.sub(r'(?<=\w{4})bv$', '', x) for x in re.findall(r'[a-z]+', str(naam or '').lower()) if not ALGEMEEN.match(x)]
+        for woord in dict.fromkeys([' '.join(w), *w[:1]]):
+            if len(woord.replace(' ', '')) < 3:
+                continue
+            kaal = woord.replace(' ', '')
+            namen = [(n, s) for s, n in sites.items()] + [(n, None) for n in bedrijven]
+            for lijst in (namen[:len(sites)], namen[len(sites):]):
+                gelijk = [x for x in lijst if not _eigen_naam(x[0]) and ''.join(re.findall(r'[a-z0-9]+', ' '.join(sorted(naam_woorden(x[0]), key=x[0].lower().find)))) == kaal]
+                m = gelijk or ([x for x in lijst if not _eigen_naam(x[0]) and zelfde_naam(woord, x[0])] if len(kaal) >= 4 else [])
+                m = {klantnaam(s) if s else n for n, s in m}
+                if len(m) == 1:
+                    return m.pop()
+        return ''
+
+    def zoek(a: dict) -> str:
+        vol = str(_veld(a, 'fqdn', 'hostname', 'name', 'agentName', standaard='') or '').strip().lower()
+        uit = uit_naam(str(a.get('name') or '').split('.')[0] or vol.split('.')[0])
+        if uit:
+            return uit
+        naam, _, domein = vol.partition('.')
+        ip = str(a.get('localIp') or '')
+        punten: dict = {}
+        for k in {naam, str(a.get('name') or '').split('.')[0].strip().lower()} - {''}:
+            for p in per_naam.get(k, []):
+                s = 1 + 2 * bool(ip and p.get('ip') == ip) + 2 * bool(domein and str(p.get('domain') or '').lower() in (domein, domein.split('.')[0]))
+                if s == 1 and ALGEMEEN.match(k):   # DC01 komt bij veel klanten voor: alleen met hetzelfde IP of domein
+                    continue
+                sl = (p.get('siteUid') or '', p.get('site') or '')
+                punten[sl] = max(punten.get(sl, 0), s)
+        top = [k for k, w in punten.items() if w == max(punten.values())]
+        return klantnaam(top[0]) if len(top) == 1 else ''
+    zoek.naam = uit_naam
+    return zoek
+
+
+def _bcdr_klanten(apparaten: list[dict]) -> None:
+    """Apparaten zonder eigen klant in Datto: de klant per server bepalen (`_klant` per server, `klant` voor het apparaat zelf). Een apparaat
+    met servers van meer klanten is van Justdata; de servers staan dan bij hun eigen klant. Niet te vinden = apart, klaar om toe te wijzen."""
+    open_ = []
+    for x in apparaten:
+        d = x['d']
+        x['klant'] = next((str(w).strip() for w in (d.get('clientCompanyName'), d.get('organizationName'), d.get('clientName'), d.get('customerName'))
+                           if not _eigen_naam(w, d.get('resellerCompanyName'))), '')
+        if not x['klant']:
+            open_.append(x)
+    if not open_:
+        return
+    zoek = _klantzoeker()
+    gevonden = niet = 0
+    for x in open_:
+        for a in x['assets'] or []:
+            a['_klant'] = zoek(a)
+        echt = {a['_klant'] for a in x['assets'] or [] if a['_klant']}
+        toestel = str(_veld(x['d'], 'name', 'hostname', standaard='') or '')
+        x['klant'] = echt.pop() if len(echt) == 1 else 'Justdata' if echt else zoek.naam(toestel) or NOG
+        for a in x['assets'] or []:
+            a['_klant'] = a['_klant'] or (NOG if x['klant'] == 'Justdata' else x['klant'])
+            gevonden, niet = gevonden + (a['_klant'] != NOG), niet + (a['_klant'] == NOG)
+    log.info('Back-up BCDR: %d van %d apparaten zonder klant in Datto; servers bij een klant gezet: %d, nog te kiezen: %d', len(open_), len(apparaten), gevonden, niet)
 
 
 def _bcdr(nu: datetime) -> list[dict]:
@@ -449,9 +557,15 @@ def _bcdr(nu: datetime) -> list[dict]:
     if apparaten:
         _velden_loggen('BCDR-apparaat', apparaten[0])
 
-    def per(d: dict) -> list[dict]:
+    def lees(d: dict) -> dict:
+        try:
+            return {'d': d, 'assets': _datto_alle(f"/bcdr/device/{_veld(d, 'serialNumber', 'serial', standaard='')}/asset"), 'fout': ''}
+        except ApiFout as e:
+            return {'d': d, 'assets': [], 'fout': str(e)}
+
+    def per(x: dict) -> list[dict]:
+        d, assets, klant = x['d'], x['assets'], x['klant']
         serie = _veld(d, 'serialNumber', 'serial', standaard='')
-        klant = _veld(d, 'clientCompanyName', 'organizationName', 'clientName', 'customerName', 'resellerCompanyName', standaard='(onbekende klant)')
         naam = _veld(d, 'name', 'hostname', standaard=serie)
         gezien = _tijd(_veld(d, 'lastSeenDate', 'lastSeen', 'lastCheckin'))
         regels = []
@@ -462,10 +576,8 @@ def _bcdr(nu: datetime) -> list[dict]:
                        'message': ('Appliance niet online gezien sinds ' + gezien.strftime('%d-%m %H:%M')) if offline and gezien else
                                   ('Appliance nooit online gezien.' if not gezien else ''),
                        'alerts': int(_veld(d, 'alertCount', standaard=0) or 0)})
-        try:
-            assets = _datto_alle(f'/bcdr/device/{serie}/asset')
-        except ApiFout as e:
-            regels[0].update(status='warn', message=f'Agents konden niet worden gelezen: {e}')
+        if x['fout']:
+            regels[0].update(status='warn', message=f"Agents konden niet worden gelezen: {x['fout']}")
             return regels
         if assets:
             _velden_loggen('BCDR-agent', assets[0])
@@ -494,14 +606,16 @@ def _bcdr(nu: datetime) -> list[dict]:
             schot = str(_veld(a, 'lastScreenshotAttemptStatus', standaard='')).lower()
             if status == 'ok' and schot in ('false', 'failed', '0'):
                 status, melding = 'warn', 'Screenshotverificatie mislukt.'
-            regels.append({'source': 'Datto BCDR', 'customer': klant, 'name': _veld(a, 'name', 'agentName', 'hostname', 'volume', standaard='?'),
+            regels.append({'source': 'Datto BCDR', 'customer': a.get('_klant') or klant, 'name': _veld(a, 'name', 'agentName', 'hostname', 'volume', standaard='?'),
                            'kind': 'Share' if str(a.get('type', '')).lower() == 'share' else 'Agent', 'device': naam,
                            'last': laatste.isoformat() if laatste else '', 'lastOk': laatste_ok.isoformat() if laatste_ok else '',
                            'offsite': (_tijd(_veld(a, 'latestOffsite', 'lastOffsite')) or None) and _tijd(_veld(a, 'latestOffsite', 'lastOffsite')).isoformat(),
                            'status': status, 'message': melding, 'week': _week(punten, nu), 'serial': serie, 'restore': 'bcdr'})
         return regels
     with ThreadPoolExecutor(max_workers=3) as ex:
-        return [x for l in ex.map(per, apparaten) for x in l]
+        gelezen = list(ex.map(lees, apparaten))
+    _bcdr_klanten(gelezen)
+    return [y for x in gelezen for y in per(x)]
 
 
 def _dtc(nu: datetime) -> list[dict]:
@@ -509,9 +623,14 @@ def _dtc(nu: datetime) -> list[dict]:
     if assets:
         _velden_loggen('Endpoint-asset', assets[0])
     uit = []
+    zoek = None
     for a in assets:
         if a.get('isArchived') or a.get('archived'):
             continue
+        klant = _veld(a, 'organizationName', 'clientName', 'customerName', 'companyName', standaard='(onbekende klant)')
+        if _eigen_naam(klant):   # staat in Datto onder Justdata: kijken van welke klant de computer is
+            zoek = zoek or _klantzoeker()
+            klant = zoek(a) or klant
         hist = [h for h in (a.get('last10Backups') or []) if isinstance(h, dict)]
         if hist:
             _velden_loggen('Endpoint-backup', hist[0])
@@ -538,7 +657,7 @@ def _dtc(nu: datetime) -> list[dict]:
         if status == 'ok' and a.get('screenshotSuccess') is False:
             status, melding = 'warn', 'Screenshotverificatie mislukt.'
         punten = [(_tijd(_veld(h, 'timestamp', 'endTime', 'startTime', 'time')), _klasse(_veld(h, 'status', 'state', 'result', 'backupStatus', standaard=''))) for h in hist]
-        uit.append({'source': 'Datto Endpoint Backup', 'customer': _veld(a, 'organizationName', 'clientName', 'customerName', 'companyName', standaard='(onbekende klant)'),
+        uit.append({'source': 'Datto Endpoint Backup', 'customer': klant,
                     'name': _veld(a, 'hostname', 'name', 'agentName', standaard='?'), 'kind': 'Endpoint',
                     'last': laatste_ok.isoformat() if laatste_ok else '', 'lastOk': laatste_ok.isoformat() if laatste_ok else '', 'status': status, 'message': melding,
                     'week': _week(punten, nu), 'restore': 'dtc'})
@@ -937,6 +1056,10 @@ def _start() -> None:
             items = fn(nu)
             with _job_lock:
                 _JOB['bronnen'][naam].update(status='klaar', items=items, sec=round(time.time() - begin))
+            try:
+                _dagen_bewaren(items)
+            except Exception as e:  # noqa: BLE001
+                log.info('Back-up: dagen bewaren: %s', str(e)[:120])
         except Exception as e:  # noqa: BLE001
             log.info('Back-up %s niet gelukt: %s', naam, str(e)[:300])
             with _job_lock:
@@ -972,21 +1095,73 @@ def toewijzingen_opslaan(m: dict) -> None:
     GEDEELD.schrijf_raw('backup-toewijzing', json.dumps(m) if m else None)
 
 
+# v2.135: wat de app per dag heeft gezien, gedeeld met collega's. Zo blijft de week compleet, ook al geeft Datto alleen de laatste back-ups door.
+DAGEN = 'backup-dagen'
+_LETTER = {'ok': 'o', 'warn': 'w', 'err': 'e'}
+_DAG_LOCK = threading.Lock()
+
+
+def _dagsleutel(it: dict) -> str:
+    return format(zlib.crc32(item_sleutel(it).encode()), '08x')
+
+
+def _dagen_lezen(vers: bool = False) -> dict:
+    try:
+        w = GEDEELD.lees_raw(DAGEN, 0 if vers else 300)
+        return json.loads(w) if w else {}
+    except Exception:  # noqa: BLE001 - dan alleen wat de bron zelf geeft
+        if vers:
+            raise
+        return {}
+
+
+def _dagen_bewaren(items: list) -> None:
+    """{dag: {onderdeel: letter}}: alleen schrijven als er iets nieuws bij komt (een dag kan van mislukt naar geslaagd gaan)."""
+    nieuw = {}
+    for it in items:
+        for x in it.get('week') or []:
+            if x['s'] in _LETTER:
+                nieuw[(x['d'], _dagsleutel(it))] = _LETTER[x['s']]
+    beter = lambda a, b: 'ewo'.index(a) > 'ewo'.index(b) if b else True  # noqa: E731
+    bekend = _dagen_lezen()
+    if not any(beter(v, (bekend.get(d) or {}).get(k)) for (d, k), v in nieuw.items()):
+        return
+    with _DAG_LOCK:
+        al = _dagen_lezen(True)
+        grens = (date.today() - timedelta(days=8)).isoformat()
+        al = {d: v for d, v in al.items() if d >= grens}
+        for (d, k), v in nieuw.items():
+            if d >= grens and beter(v, al.get(d, {}).get(k)):
+                al.setdefault(d, {})[k] = v
+        GEDEELD.schrijf_raw(DAGEN, json.dumps(al, separators=(',', ':')))
+
+
+def _week_aanvullen(it: dict, dagen: dict) -> dict:
+    if not any(x['s'] == '?' for x in it.get('week') or []):
+        return it
+    k = _dagsleutel(it)
+    woord = {v: n for n, v in _LETTER.items()}
+    return {**it, 'week': [{**x, 's': woord.get((dagen.get(x['d']) or {}).get(k), '?')} if x['s'] == '?' else x for x in it['week']]}
+
+
 def _stand() -> dict:
     with _job_lock:
         bronnen = {k: dict(v) for k, v in _JOB['bronnen'].items()}
         bezig = _JOB['bezig']
         eind = _JOB['eind']
-    toew = toewijzingen()
+    toew, dagen = toewijzingen(), _dagen_lezen()
     items = []
     for v in bronnen.values():
         if v['status'] == 'fout':
             continue
         for it in v['items']:
             sl = item_sleutel(it)
-            it = {**it, 'key': sl}
-            if toew.get(sl):
-                it.update(origin=it['customer'], customer=toew[sl])
+            it = {**_week_aanvullen(it, dagen), 'key': sl}
+            doel = toew.get(sl)
+            if not doel and it.get('source') == 'Datto BCDR' and it.get('device') and it['customer'] in (NOG, '(onbekende klant)'):
+                doel = toew.get(f"datto bcdr||{it['device']} (appliance)".lower())   # apparaat toegewezen: ook de servers waarvan de klant niet bekend is
+            if doel:
+                it.update(origin=it['customer'], customer=doel)
             items.append(it)
     klanten: dict[str, dict] = {}
     volgorde = {'err': 0, 'warn': 1, 'unknown': 2, 'paused': 3, 'ok': 4}

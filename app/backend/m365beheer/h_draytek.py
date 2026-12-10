@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import draytek_cli as CLI, draytek_fw as FW, draytek_web as WEB
+from . import draytek_cli as CLI, draytek_fw as FW, draytek_oud as OUD, draytek_web as WEB
 from .clients import ApiFout, achtergrond
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
@@ -186,12 +186,16 @@ def _lees_achter(r: dict) -> None:
 
 
 # ---------------------------------------------------------------- oordeel
-def _punten(r: dict, fw: dict) -> list[dict]:
+def _punten(r: dict, fw: dict, oud: dict | None = None) -> list[dict]:
     s, p = r.get('sum') or {}, []
     if not s:
         return [{'level': 'warn', 'text': 'Nog niet uitgelezen.'}]
     if fw['state'] in ('achter', 'ver'):
         p.append({'level': 'err' if fw['state'] == 'ver' else 'warn', 'text': f"Firmware {s['version']} loopt achter; nieuwste is {fw['latest']} van {fw['date']}.", 'soort': 'fw'})
+    v = oud if oud is not None else OUD.oordeel(s.get('model') or '', s.get('version') or '', fw, False)
+    o = r.get('offerte') or {}
+    if v['nodig']:
+        p.append({'level': 'err', 'text': 'Deze router kan niet verder worden bijgewerkt en moet worden vervangen. ' + (f"Offerteaanvraag {o['nr']} staat bij sales." if o.get('nr') else 'De app vraagt vanzelf een offerte aan.'), 'soort': 'oud'})
     elif fw['state'] == 'onbekend' and FW.lijst():
         p.append({'level': 'warn', 'text': 'Dit model staat niet meer in de firmwarelijst van DrayTek: waarschijnlijk geen beveiligingsupdates meer. Plan vervanging.', 'soort': 'fw'})
     for w in s.get('wans') or []:
@@ -210,8 +214,10 @@ def _naar_buiten(r: dict, d: dict) -> dict:
     s = r.get('sum') or {}
     fw = FW.stand(s.get('model') or '', s.get('version') or '')
     serie = FW.model(s.get('model'))[0]
+    oud = OUD.oordeel(s.get('model') or '', s.get('version') or '', fw, False)
+    o = r.get('offerte') or {}
     return {k: r.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'host', 'ssh', 'web', 'user', 'addedAt', 'addedBy', 'backupAt', 'fwAt', 'fwVan')} | {
-        'sum': s, 'fw': {**fw, 'app': not str(s.get('version') or '').startswith('5.'), 'proven': serie in d['modellen']}, 'points': _punten(r, fw), 'error': _FOUT.get(r['id']) or '',
+        'vervang': oud, 'offerte': {k: o.get(k) for k in ('nr', 'id', 'ticketId', 'ticketNumber', 'at', 'mailFout')} if o.get('nr') else None, 'sum': s, 'fw': {**fw, 'app': not str(s.get('version') or '').startswith('5.'), 'proven': serie in d['modellen']}, 'points': _punten(r, fw, oud), 'error': _FOUT.get(r['id']) or '',
         'busy': _BEZIG.get(r['id']), 'task': next((_taak_uit(t) for t in d['taken'] if t['router'] == r['id'] and t['state'] in ('gepland', 'bezig')), None)}
 
 
@@ -226,6 +232,7 @@ def dt_lijst(c: Ctx, b: dict) -> dict:
     start(c.staat)
     if b.get('fresh'):
         FW.lijst(True)
+    _oud_vooraf()
     d = _doc(bool(b.get('fresh')))
     namen = {r['id']: f"{r['companyName']} - {r['name']}" for r in d['routers']}
     return {'routers': sorted((_naar_buiten(r, d) for r in d['routers']), key=lambda x: (x['companyName'].lower(), x['name'].lower())), 'directie': is_directie(c.staat),
@@ -724,6 +731,195 @@ def dt_taak_weg(c: Ctx, b: dict) -> dict:
     return {'ok': True}
 
 
+# ---------------------------------------------------------------- aan vervanging toe: offerteaanvraag bij sales
+AUTO = {'name': 'Justdata beheer (automatisch)', 'mail': '', 'id': None}
+_OUD_BEZIG = threading.Lock()
+
+
+def _oud_vooraf() -> None:
+    """Levensduur en lekken op de achtergrond ophalen, zodat het scherm nooit op DrayTek of NVD wacht."""
+    if not _OUD_BEZIG.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            for s in {((r.get('sum') or {}).get('model'), (r.get('sum') or {}).get('version')) for r in _doc()['routers']}:
+                if all(s):
+                    OUD.oordeel(*s, FW.stand(*s))
+        except Exception as e:  # noqa: BLE001
+            log.info('DrayTek-levensduur: %s', str(e)[:160])
+        finally:
+            _OUD_BEZIG.release()
+    threading.Thread(target=run, daemon=True, name='dt-oud').start()
+
+
+def _aanvraagtekst(rs: list[dict], oordelen: dict) -> tuple[str, str]:
+    """(titel, omschrijving) voor sales, in gewone taal en met alles wat nodig is voor een passende offerte."""
+    een = len(rs) == 1
+    modellen = ', '.join(sorted({(r.get('sum') or {}).get('model') or 'DrayTek' for r in rs}))
+    titel = f"{'Router' if een else f'{len(rs)} routers'} vervangen: {modellen}" + (f" ({rs[0]['name']})" if een else '')
+    t = [f"De klant heeft {'een DrayTek-router' if een else f'{len(rs)} DrayTek-routers'} waarvoor geen verdere beveiligingsupdates meer komen. Bijwerken helpt niet meer: de laatste firmware staat er al op. "
+         f"Graag een offerte voor {'een vervangende router' if een else 'vervangende routers'}, inclusief installatie."]
+    for r in rs:
+        s, v = r.get('sum') or {}, oordelen[r['id']]
+        wans = [w for w in s.get('wans') or [] if w.get('enabled')]
+        t += ['', f"{r['name']}: {s.get('model')}", f"- Firmware nu: {s.get('version')} (dit is de laatste versie)."]
+        t += [f'- {x}' for x in v['redenen']]
+        if v['nieuw']:
+            t.append(f"- Opvolger volgens DrayTek: {v['nieuw']}.")
+        if wans:
+            t.append(f"- Internet: {len(wans)} aansluiting{'en' if len(wans) > 1 else ''} in gebruik ({', '.join(str(w.get('line') or 'WAN' + str(w.get('n'))) for w in wans)}).")
+        if s.get('clients'):
+            t.append(f"- Ongeveer {s['clients']} apparaten op het netwerk.")
+        if re.search(r'(n|ac|ax)(plus|\+)?$', FW.model(s.get('model'))[1], re.I):
+            t.append('- Deze router heeft ingebouwde wifi. Ga na of de nieuwe router ook wifi moet hebben, of dat er aparte accesspoints zijn.')
+    t += ['', f"Voor de offerte: {'de nieuwe router' if een else 'de nieuwe routers'}, en arbeid voor het overzetten van de instellingen (internet, VPN, vaste IP-adressen en poorten), plaatsen en testen buiten kantooruren, en het veilig wissen van de oude apparatuur."]
+    bron = sorted({b for r in rs for b in oordelen[r['id']]['bronnen']})
+    if bron:
+        t += ['', 'Bronnen: ' + ' , '.join(bron)]
+    return titel[:150], '\n'.join(t)[:4000]
+
+
+def _bestaande_aanvraag(OA, rs: list[dict]) -> dict | None:
+    """Heeft een collega voor deze klant al een lopende aanvraag voor (een van) deze routers? Dan geen tweede."""
+    zoek = re.compile('|'.join(['draytek', 'router'] + [re.escape(FW.model((r.get('sum') or {}).get('model'))[0]) for r in rs if (r.get('sum') or {}).get('model')]), re.I)
+    return next((o for o in OA._stand(True) if o.get('status') in OA.OPEN and str(o.get('companyId')) == str(rs[0]['companyId']) and zoek.search(f"{o.get('title')} {o.get('need')}")), None)
+
+
+def _offerte_maken(c, rs: list[dict], oordelen: dict, ik: dict) -> dict:
+    """Een ticket en een offerteaanvraag voor een of meer routers van dezelfde klant. Elke stap wordt meteen onthouden: na een fout gaat hij verder
+    waar hij was, zonder tweede ticket of tweede aanvraag."""
+    from . import h_autotask as A, h_offerteaanvraag as OA
+    from .h_servicedesk import SOORTEN
+    titel, wat = _aanvraagtekst(rs, oordelen)
+    nu = datetime.now().strftime('%d-%m-%Y %H:%M')
+    o = _bestaande_aanvraag(OA, rs)
+    fout = ''
+    if not o:
+        at = A._at()
+        half = next((r['offerte'] for r in rs if (r.get('offerte') or {}).get('ticketId') and not r['offerte'].get('nr')), None)
+        if half:
+            t = {'id': half['ticketId'], 'number': half.get('ticketNumber') or ''}
+        else:
+            inst = A._instellingen()
+            t = A._nieuw_ticket(at, int(rs[0]['companyId']), titel, wat, ik, inst, zelf=False)
+            for r in rs:
+                _zet(r['id'], offerte={'ticketId': t['id'], 'ticketNumber': t['number'], 'at': nu})
+            try:
+                soort = next((p['value'] for p in at.picklists('Tickets').get('ticketType', []) if re.search(SOORTEN['service'], str(p.get('label') or ''), re.I)), None)
+                if soort is not None:
+                    at.req('PATCH', 'Tickets', {'id': t['id'], 'ticketType': soort})
+                from .h_wachten import wacht
+                wacht(at, t['id'], 'collega', 'sales maakt een offerte voor een nieuwe router', ik, inst)   # niet in de triage van de eerste lijn
+            except ApiFout as e:
+                log.info('Ticket %s voor een routervervanging op wachten zetten: %s', t['number'], e)
+        o = {'id': secrets.token_hex(5), 'at': OA._nu(), 'title': titel, 'need': wat, 'subjects': ['product', 'arbeid'], 'wanted': '', 'contactId': None, 'contactName': '',
+             'ticketId': t['id'], 'ticketNumber': t['number'], 'ticketTitle': titel, 'companyId': rs[0]['companyId'], 'company': rs[0]['companyName']}
+        fout = OA.vastleggen(c, o, ik, f"{'Een router' if len(rs) == 1 else 'Meer routers'} van {rs[0]['companyName']} {'kan' if len(rs) == 1 else 'kunnen'} niet verder worden bijgewerkt en {'is' if len(rs) == 1 else 'zijn'} aan vervanging toe.")
+    for r in rs:
+        _zet(r['id'], offerte={'id': o['id'], 'nr': o['nr'], 'ticketId': o.get('ticketId'), 'ticketNumber': o.get('ticketNumber') or '', 'at': nu, 'model': (r.get('sum') or {}).get('model'),
+                               'mailFout': fout, 'mailAt': time.time()})
+    log.info('DrayTek: offerteaanvraag %s voor %d router(s)%s', o['nr'], len(rs), f' (mail: {fout})' if fout else '')
+    return o
+
+
+def _claim_offerte() -> bool:
+    merk = secrets.token_hex(6)
+
+    def fn(d):
+        if time.time() - (d.get('offerteClaim') or {}).get('ts', 0) < 900:
+            return False
+        d['offerteClaim'] = {'merk': merk, 'ts': time.time()}
+        return True
+    if not _wijzig(fn):
+        return False
+    time.sleep(CLAIM)   # twee apps tegelijk: wie het laatst schreef, doet het
+    return (_doc(True).get('offerteClaim') or {}).get('merk') == merk
+
+
+def _vervangen() -> int:
+    """Routers die aan vervanging toe zijn en nog geen aanvraag hebben: per klant een aanvraag. Een keer per router, ook na intrekken of afwijzen."""
+    from types import SimpleNamespace
+    from .rechten import is_justdata
+    staat = _STAAT.get('staat')
+    if staat is None or not is_justdata(staat):
+        return 0
+    c = SimpleNamespace(staat=staat)
+    d = _doc()
+    _mail_opnieuw(c, d)
+    groep: dict = {}
+    oordelen = {}
+    for r in d['routers']:
+        s = r.get('sum') or {}
+        if (r.get('offerte') or {}).get('nr') and r['offerte'].get('model') in (None, s.get('model')):   # ander model = de router is vervangen
+            continue
+        if not s.get('model') or time.time() - (s.get('ts') or 0) > 14 * 86400 or r.get('companyId') in (None, ''):
+            continue
+        v = OUD.oordeel(s['model'], s.get('version') or '', FW.stand(s['model'], s.get('version') or ''))
+        if v['nodig']:
+            oordelen[r['id']] = v
+            groep.setdefault(str(r['companyId']), []).append(r['id'])
+    if not groep or not _claim_offerte():
+        return 0
+    n = 0
+    for ids in groep.values():
+        vers = [r for r in _doc(True)['routers'] if r['id'] in ids and not ((r.get('offerte') or {}).get('nr') and r['offerte'].get('model') in (None, (r.get('sum') or {}).get('model')))]
+        if not vers:
+            continue
+        try:
+            _offerte_maken(c, vers, oordelen, AUTO)
+            n += 1
+        except Exception as e:  # noqa: BLE001
+            log.info('DrayTek-offerteaanvraag: %s', str(e)[:200], exc_info=not isinstance(e, ApiFout))
+    _wijzig(lambda x: x.pop('offerteClaim', None) and None)
+    return n
+
+
+def _mail_opnieuw(c, d: dict) -> None:
+    """De aanvraag staat er, maar de mail aan sales lukte niet: elke zes uur opnieuw, zolang sales hem nog niet heeft opgepakt."""
+    from . import h_offerteaanvraag as OA
+    gehad = set()
+    for r in d['routers']:
+        o = r.get('offerte') or {}
+        if not o.get('mailFout') or o['nr'] in gehad or time.time() - (o.get('mailAt') or 0) < 6 * 3600:
+            continue
+        gehad.add(o['nr'])
+        zelfde = [x['id'] for x in d['routers'] if (x.get('offerte') or {}).get('nr') == o['nr']]
+        for i in zelfde:
+            _zet(i, offerte={**o, 'mailAt': time.time()})
+        a = next((x for x in OA._stand() if x['id'] == o.get('id')), None)
+        fout = OA.mail_sales(c, a, f"Een router van {a.get('company')} is aan vervanging toe.") if a and a['status'] == 'aangevraagd' else ''
+        for i in zelfde:
+            _zet(i, offerte={**o, 'mailAt': time.time(), 'mailFout': fout})
+
+
+@api('dt.offerte')
+def dt_offerte(c: Ctx, b: dict) -> dict:
+    """{id}: met de hand een offerte voor een nieuwe router aanvragen, ook als hij nog net niet aan vervanging toe is."""
+    _zet_auth(c)
+    from . import h_offerteaanvraag as OA
+    r = _r(b.get('id'), True)
+    s = r.get('sum') or {}
+    if not s.get('model'):
+        raise ApiFout('Lees de router eerst uit: dan staan model en firmware in de aanvraag.')
+    if (r.get('offerte') or {}).get('nr'):
+        raise ApiFout(f"Voor deze router is al een offerte aangevraagd: {r['offerte']['nr']}.")
+    fw = FW.stand(s['model'], s.get('version') or '')
+    if fw['state'] in ('achter', 'ver'):
+        raise ApiFout(f"Voor deze router is nog nieuwere firmware ({fw['latest']}). Werk hem eerst bij.")
+    v = OUD.oordeel(s['model'], s.get('version') or '', fw)
+    if not v['nodig']:
+        v = {**v, 'redenen': ['Aangevraagd door een medewerker van Justdata.' + (f" DrayTek garandeert beveiligingsupdates tot {OUD.nl(v['eol'])}." if v['eol'] else '')]}
+    if not _claim_offerte():
+        raise ApiFout('Er wordt net een aanvraag gemaakt. Wacht een minuut en kijk of hij er al staat.')
+    try:
+        o = _offerte_maken(c, [_r(r['id'], True)], {r['id']: v}, OA._ik(c))
+    finally:
+        _wijzig(lambda x: x.pop('offerteClaim', None) and None)
+    c.L(f"DrayTek '{r['name']}' van {r['companyName']}: offerte aangevraagd voor een nieuwe router ({o['nr']}).")
+    return {'nr': o['nr'], 'ticketId': o.get('ticketId'), 'mailError': (_r(r['id'], True).get('offerte') or {}).get('mailFout') or ''}
+
+
 # ---------------------------------------------------------------- planner
 def _ronde() -> None:
     """Een keer kijken wat er moet gebeuren. Alleen routers die vanaf deze pc bereikbaar zijn."""
@@ -765,11 +961,15 @@ def start(staat) -> None:
 
     def lus():
         time.sleep(60)
+        kijk = 0.0
         while True:
             try:
                 if _STAAT.get('staat') is not None and _doc()['routers']:
                     with achtergrond():
                         _ronde()
+                        if time.time() - kijk > 3600:
+                            kijk = time.time()
+                            _vervangen()
             except Exception as e:  # noqa: BLE001
                 log.info('DrayTek-planner: %s', str(e)[:160])
             time.sleep(60)
@@ -794,6 +994,13 @@ def melding() -> list[dict]:
         sleutel = '-'.join(sorted(f"{r['id'][:4]}{f['latest']}" for r, f in achter))[:200]
         uit.append({'id': f'dt-fw-{sleutel}', 'kind': 'draytek', 'go': 'draytek', 'urgent': True, 'at': '', 'title': f"{len(achter)} DrayTek-router{'s' if len(achter) > 1 else ''} met verouderde firmware",
                     'text': f"{', '.join(namen[r['id']] for r, _ in achter[:3])}{' en meer' if len(achter) > 3 else ''} · bijwerken of inplannen"})
+    weg = {}
+    for r in d['routers']:
+        o = r.get('offerte') or {}
+        if o.get('nr') and time.time() - (o.get('mailAt') or 0) < 7 * 86400:
+            weg.setdefault(o['nr'], []).append(namen[r['id']])
+    for nr, wie in weg.items():
+        uit.append({'id': f'dt-oud-{nr}', 'kind': 'draytek', 'go': 'draytek', 'urgent': False, 'at': '', 'title': f"DrayTek aan vervanging toe: offerte {nr} aangevraagd", 'text': ', '.join(wie[:3])})
     for t in d['taken']:
         if t['state'] == 'fout' and time.time() - t['at'] < 3 * 86400 and t['router'] in namen:
             uit.append({'id': f"dt-{t['id']}", 'kind': 'draytek', 'go': 'draytek', 'urgent': True, 'at': '', 'title': f"DrayTek {namen[t['router']]}: {'firmware' if t['soort'] == 'firmware' else 'herstart'} niet gelukt", 'text': t['text'][:160]})

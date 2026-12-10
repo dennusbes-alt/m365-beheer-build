@@ -208,6 +208,11 @@ def meerv(n: int, een: str = 'update', meer: str = 'updates') -> str:
     return f'{n} {een if n == 1 else meer}'
 
 
+def mooi(naam: str) -> str:
+    '''Naam van een Intune-beleid zonder de technische staart (id en type) die sommige hulpmiddelen erachter zetten.'''
+    return re.sub(r'\s*([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|#microsoft\.graph\.\w+)', '', str(naam), flags=re.I).strip() or 'Update-ring'
+
+
 def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
     """beheer: datto / intune / geen / prive / onbekend, met uitleg; dubbel = Datto en Intune allebei."""
     st = str(d.get('patchRaw') or '').lower().replace(' ', '')
@@ -228,7 +233,7 @@ def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
             t += f" {meerv(niet)} niet goedgekeurd."
         if raakt:
             d['dubbel'] = True
-            t += f" Let op: deze computer krijgt ook updates via Intune ({', '.join(raakt[:2])})."
+            t += f" Let op: deze computer krijgt ook updates via Intune ({', '.join(mooi(x) for x in raakt[:2])})."
         d['beheerWhy'] = t.strip()
         return
     lok = d.get('lokaal') or {}
@@ -236,7 +241,7 @@ def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
         d['beheer'], d['beheerWhy'] = 'prive', 'Privéapparaat.'
         return
     if raakt:
-        d['beheer'], d['beheerWhy'] = 'intune', f"Via {', '.join(raakt[:2])}.{mee}"
+        d['beheer'], d['beheerWhy'] = 'intune', f"Via {', '.join(mooi(x) for x in raakt[:2])}.{mee}"
         return
     if lok.get('mode') == 'aan' and (lok['s'] == 'ok' or lok.get('was')):
         d['beheer'], d['beheerWhy'] = 'lokaal', 'Windows installeert zelf volgens de instellingen van Justdata (ingesteld via Datto RMM).' + (' Een aanpassing staat klaar.' if lok['s'] in ('wacht', 'bezig') else f" Aanpassen lukte niet: {lok.get('text')}" if lok['s'] == 'fout' else '')
@@ -260,7 +265,7 @@ def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
     if d['server']:
         d['beheerWhy'] = t + '.'
     elif d['iid']:
-        d['beheerWhy'] = t + (f", en hij valt buiten het updatebeleid in Intune ({', '.join(ring[:2])})." if ring else ', en in Intune is geen updatebeleid ingesteld.')
+        d['beheerWhy'] = t + (f", en hij valt buiten het updatebeleid in Intune ({', '.join(mooi(x) for x in ring[:2])})." if ring else ', en in Intune is geen updatebeleid ingesteld.')
     else:
         d['beheerWhy'] = t + ', en deze computer staat niet in Intune.'
 

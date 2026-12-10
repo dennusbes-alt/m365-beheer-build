@@ -177,7 +177,7 @@ def _tickets(at, filters: list, max_: int = 500) -> list[dict]:
                     'orders': bestel.get(t['id']), 'offers': offer.get(t['id']),
                     'url': _link(at, t['id']), 'type': ts.get(str(t.get('ticketType')), ''), 'kind': soort_van(ts.get(str(t.get('ticketType')), '')), 'checklist': t['id'] in lijsten, 'problemId': t.get('problemTicketID'),
                     'contact': f"{(contacten.get(t.get('contactID')) or {}).get('firstName') or ''} {(contacten.get(t.get('contactID')) or {}).get('lastName') or ''}".strip(),
-                    'contactEmail': (contacten.get(t.get('contactID')) or {}).get('emailAddress') or ''})
+                    'contactId': t.get('contactID'), 'contactEmail': (contacten.get(t.get('contactID')) or {}).get('emailAddress') or ''})
     uit.sort(key=lambda x: (not x['overdue'], -(x['age'] or 0)))
     return uit
 
@@ -667,7 +667,7 @@ def klant_mailen(at, t: dict, ik: dict, van: str, bericht: str, inst: dict, extr
     from . import h_autotask as A
     from . import h_mail as M
     if not t.get('contactID'):
-        raise ApiFout('Dit ticket heeft geen contactpersoon om te informeren.')
+        raise ApiFout('Dit ticket heeft nog geen contactpersoon. Kies er een of maak hem aan.')
     ct = at.req('GET', f"Contacts/{t['contactID']}").get('item') or {}
     adres = str(ct.get('emailAddress') or '').strip()
     naam = f"{ct.get('firstName') or ''} {ct.get('lastName') or ''}".strip()

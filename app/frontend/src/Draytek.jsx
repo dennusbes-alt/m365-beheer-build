@@ -1,8 +1,9 @@
 // Bewaking > Netwerk > DrayTek: routers van klanten, rechtstreeks via hun publieke IP-adres (alleen op kantoor of via de VPN van Justdata).
 // Links alle routers, rechts een router: overzicht, apparaten (IP aan MAC binden), poorten, taken en back-ups. Firmware is altijd .all.
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, CheckCircle2, Download, ExternalLink, FolderOpen, Globe, Link2, Pencil, Plus, Power, RefreshCw, Router, ShieldCheck, Trash2, Unlink, Upload, Users } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, Globe, Link2, Pencil, Plus, Power, RefreshCw, Router, ShieldCheck, Trash2, Unlink, Upload, Users } from 'lucide-react';
 import { act, api } from './api.js';
+import { openTicket } from './store.jsx';
 import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, SubNav, Tijd } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
@@ -32,7 +33,7 @@ export default function Draytek({ wissel }) {
   if (!d) return <div className="klanten breed"><Loading text="Routers ophalen..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   const rs = d.routers;
-  const groep = { achter, fout: (r) => !!r.error, taak: (r) => !!r.task };
+  const groep = { achter, fout: (r) => !!r.error, taak: (r) => !!r.task, oud: (r) => r.vervang?.nodig || !!r.offerte };
   const lijst = rs.filter((r) => (!q || `${r.companyName} ${r.name} ${r.host} ${r.sum.model}`.toLowerCase().includes(q.toLowerCase())) && (!filter || groep[filter](r)));
   const gek = rs.find((r) => r.id === kies);
   const n = (k) => rs.filter(groep[k]).length;
@@ -45,6 +46,7 @@ export default function Draytek({ wissel }) {
         acties={<>{wissel}{d.directie && <Btn icon={Plus} onClick={toevoegen}>Router toevoegen</Btn>}<Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn></>}>
         <Kpi icon={Router} n={rs.length} l="routers" s="alle klanten" k="b" on={!filter} onClick={() => setFilter('')} />
         <Kpi icon={Upload} n={n('achter')} l="firmware loopt achter" s="vergeleken met draytek.nl" k={n('achter') ? 'o' : 'g'} on={filter === 'achter'} onClick={() => zet('achter')} />
+        <Kpi icon={FileText} n={n('oud')} l="aan vervanging toe" s="offerte via sales" k={n('oud') ? 'o' : 'g'} on={filter === 'oud'} onClick={() => zet('oud')} />
         <Kpi icon={CalendarClock} n={n('taak')} l="gepland of bezig" s="firmware en herstarts" k="c" on={filter === 'taak'} onClick={() => zet('taak')} />
         <Kpi icon={AlertTriangle} n={n('fout')} l="niet uit te lezen" s="geen verbinding of fout" k={n('fout') ? 'r' : 'g'} on={filter === 'fout'} onClick={() => zet('fout')} />
       </Hero>
@@ -59,7 +61,7 @@ export default function Draytek({ wissel }) {
               <div key={r.id} className={`li dc-org${kies === r.id ? ' on' : ''}`} onClick={() => setKies(r.id)}>
                 <span className={`un-stip ${r.error ? 'err' : r.points.some((p) => p.level !== 'info') ? 'warn' : 'ok'}`} />
                 <span className="m"><b>{r.companyName}</b><div className="hint" style={{ margin: 0 }}>{r.name} · {r.sum.model || r.host}{r.sum.version ? ` · ${r.sum.version}` : ''}</div></span>
-                {r.busy ? <Chip k="b">bezig</Chip> : r.task ? <Chip k="b">gepland</Chip> : r.error ? <Chip k="r">fout</Chip> : achter(r) ? <Chip k={r.fw.state === 'ver' ? 'r' : 'o'}>update</Chip> : null}
+                {r.busy ? <Chip k="b">bezig</Chip> : r.task ? <Chip k="b">gepland</Chip> : r.error ? <Chip k="r">fout</Chip> : achter(r) ? <Chip k={r.fw.state === 'ver' ? 'r' : 'o'}>update</Chip> : r.vervang?.nodig ? <Chip k="r">vervangen</Chip> : null}
               </div>))}
             {!lijst.length && <div className="hint">{rs.length ? 'Geen routers gevonden.' : 'Nog geen DrayTek toegevoegd.'}</div>}
           </div>
@@ -127,6 +129,31 @@ function Detail({ r, d, herlaad, weg }) {
   </>);
 }
 
+// Laatste firmware staat erop, maar die is te oud of lek: dan vraagt de app zelf een offerte aan bij sales. Met de hand kan altijd.
+function Vervangen({ r, herlaad, vast }) {
+  const v = r.vervang || {};
+  const o = r.offerte;
+  const vraag = async () => {
+    if (!await ask(`Offerte aanvragen voor een nieuwe router bij ${r.companyName}?\n\nDe app maakt een ticket en een offerteaanvraag met model, firmware en aansluitingen, en mailt sales.`, 'Offerte aanvragen')) return;
+    const x = await act('dt.offerte', { id: r.id }, { msg: 'Offerteaanvraag maken...' });
+    if (x) { toast(x.mailError ? `Aanvraag ${x.nr} staat klaar, maar de mail aan sales lukte niet: ${x.mailError}` : `Aanvraag ${x.nr} staat bij sales.`, x.mailError ? 'o' : 'g'); herlaad(); }
+  };
+  if (!r.sum.model) return null;
+  return (
+    <Card title="Vervanging" icon={FileText} right={o ? <Chip k="b">offerte aangevraagd</Chip> : v.nodig ? <Chip k="r">aan vervanging toe</Chip> : <Chip k="mu">{v.status === 'Available' ? 'wordt nog geleverd' : 'niet nodig'}</Chip>}>
+      {v.nodig && <ul className="dty-redenen">{v.redenen.map((x) => <li key={x}>{x}</li>)}</ul>}
+      <div className="dty-feiten">
+        <span><small>Beveiligingsupdates gegarandeerd tot</small><b>{v.eol ? v.eol.split('-').reverse().join('-') : v.status === 'End of Life' ? 'gestopt' : 'geen einddatum bekend'}</b></span>
+        {v.nieuw && <span><small>Opvolger volgens DrayTek</small><b>{v.nieuw}</b></span>}
+        {o && <span><small>Offerteaanvraag</small><b>{o.nr}</b><small>{o.at}</small></span>}
+      </div>
+      {o ? <div className="dty-balk"><span className="hint" style={{ margin: 0 }}>{o.mailFout ? `De mail aan sales is nog niet verstuurd (${o.mailFout}). De app probeert het opnieuw.` : 'Sales heeft een mail gekregen met alle gegevens.'}</span>
+        {o.ticketId && <Btn s onClick={() => openTicket(o.ticketId)}>Ticket {o.ticketNumber}</Btn>}</div>
+        : !achter(r) && <div className="dty-balk"><span className="hint" style={{ margin: 0 }}>{v.nodig ? 'De app vraagt de offerte vanzelf aan, meestal binnen een uur. Nu meteen kan ook.' : 'De app vraagt vanzelf een offerte aan zodra er geen nieuwere firmware meer is en de laatste te oud of onveilig is.'}</span>
+          <Btn s v={v.nodig ? 'p' : undefined} icon={FileText} disabled={vast} onClick={vraag}>Offerte aanvragen</Btn></div>}
+    </Card>);
+}
+
 function Overzicht({ r, st, herlaad, vast }) {
   const s = r.sum;
   return (<>
@@ -144,6 +171,7 @@ function Overzicht({ r, st, herlaad, vast }) {
         </div>) : <div className="hint">DrayTek levert voor dit model geen .all-bestand. De app signaleert hier alleen; bijwerken doe je op de beheerpagina.</div>)}
       {r.fw.app && <div className="hint">De app gebruikt alleen een .all-bestand, dat de instellingen laat staan. Een .rst-bestand kan de app niet versturen. Vooraf maakt hij altijd een back-up.</div>}
     </Card>
+    <Vervangen r={r} herlaad={herlaad} vast={vast} />
     <Card title="Toestand" icon={Router} right={s.at ? <span className="hint" style={{ margin: 0 }}>uitgelezen {s.at}</span> : null}>
       <div className="dty-feiten">
         <span><small>Aan sinds</small><b>{duur(s.uptime)}</b></span>

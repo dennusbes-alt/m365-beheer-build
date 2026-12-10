@@ -323,6 +323,7 @@ ACTIES = {
     'sd.terugnaarl1': ('id', lambda b, d, r: f"Terug naar de servicedesk (L1): {_kort(b.get('text'), 400)}"),
     'sd.langlopend': ('ids', lambda b, d, r: _log(r)),
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
+    'pf.vpn.mail': ('ticketId', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
     'px.inkoop.bestel': ('ticketId', lambda b, d, r: f"Zelf besteld in Pax8 voor {_kort(b.get('companyName'), 80)}: {_kort((d or {}).get('what'), 200)}."),
     'px.inkoop.wijzig': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement aangepast.'),
@@ -348,7 +349,7 @@ ACTIES = {
     'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Het serveraccount {b.get('sam', '')} van de medewerker die uit dienst gaat uitgeschakeld"
                                f"{' en uit alle groepen gehaald' if b.get('removeGroups') else ''}."),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Programma's en instellingen op de computer {b.get('deviceName', '')} geïnstalleerd (op afstand)."),
-    **{f'tel.proc.{k}': ('ticketId', lambda b, d, r: _log(r)) for k in ('start', 'm365', 'niet', 'stap', 'terug', 'stoppen', 'mail', 'besteld')},
+    **{f'tel.proc.{k}': ('ticketId', lambda b, d, r: _log(r)) for k in ('start', 'm365', 'niet', 'stap', 'terug', 'stoppen', 'mail', 'besteld', 'server', 'thuis', 'vpn.weg', 'vpn.geen', 'gegevens.mail')},
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
     'adv.ticket': ('id', lambda b, d, r: 'Uitgezocht hoe het probleem op te lossen is.'),
     'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),
@@ -518,7 +519,7 @@ _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
 KOPPEL = ('bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'siem.', 'dw.')
 NIET_KOPPELEN = ('oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
-                 'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web')
+                 'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.update.kijk', 'pf.vpn.klant', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web')
 
 
 def actief() -> dict | None:

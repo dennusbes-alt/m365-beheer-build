@@ -357,6 +357,26 @@ def oa_lijst(c: Ctx, b: dict) -> dict:
             'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat), 'me': mail, 'statuses': STATUS, 'subjects': ONDERWERPEN}
 
 
+def vastleggen(c, o: dict, ik: dict, inleiding: str = '') -> str:
+    """Aanvraag opslaan met een nummer, notitie op het ticket en mail aan sales. Geeft de mailfout terug ('' = verstuurd).
+    Ook voor aanvragen die de app zelf doet (verouderde router); c hoeft dan alleen 'staat' te hebben."""
+    wat = o['need']
+    o.update(by=ik['name'], byMail=ik['mail'], byId=ik['id'])
+    _historie(o, ik, 'aangevraagd', wat)
+    with _lock:
+        lijst = _stand(True)
+        o['nr'] = _volgend_nummer(lijst)
+        lijst.append(o)
+        _bewaar(lijst)
+    _notitie(o, f"Offerte aangevraagd bij sales: {o['nr']} {o['title']}", f"{ik['name']} vraagt een offerte aan bij sales.\n\nWat is nodig:\n{wat}"
+             + (f"\n\nGewenst: {o['wanted']}" if o.get('wanted') else '') + '\n\nDe stand is te volgen in Justdata beheer (ticketvenster of Servicedesk > Offertes).')
+    return mail_sales(c, o, inleiding or f"{ik['name']} vraagt een offerte aan voor {o.get('company') or 'een klant'}.")
+
+
+def mail_sales(c, o: dict, inleiding: str) -> str:
+    return _mail_sturen(c, [_sales_mail()], 'Nieuwe offerteaanvraag', inleiding, o)
+
+
 @api('oa.nieuw')
 def oa_nieuw(c: Ctx, b: dict) -> dict:
     """{ticketId? | projectId?+taskId?, companyId, companyName, title, need, subjects[], wanted?, contactId?, contactName?}."""
@@ -395,16 +415,7 @@ def oa_nieuw(c: Ctx, b: dict) -> dict:
             except ApiFout:
                 pass
     ik = _ik(c)
-    o.update(by=ik['name'], byMail=ik['mail'], byId=ik['id'])
-    _historie(o, ik, 'aangevraagd', wat)
-    with _lock:
-        lijst = _stand(True)
-        o['nr'] = _volgend_nummer(lijst)
-        lijst.append(o)
-        _bewaar(lijst)
-    _notitie(o, f"Offerte aangevraagd bij sales: {o['nr']} {titel}", f"{ik['name']} vraagt een offerte aan bij sales.\n\nWat is nodig:\n{wat}"
-             + (f"\n\nGewenst: {o['wanted']}" if o.get('wanted') else '') + '\n\nDe stand is te volgen in Justdata beheer (ticketvenster of Servicedesk > Offertes).')
-    fout = _mail_sturen(c, [_sales_mail()], 'Nieuwe offerteaanvraag', f"{ik['name']} vraagt een offerte aan voor {o.get('company') or 'een klant'}.", o)
+    fout = vastleggen(c, o, ik)
     c.L(f"Offerte aangevraagd bij sales: {o['nr']} {titel} ({o.get('company') or ''}).")
     return {'request': _vorm(c, o, ik['mail']), 'mailError': fout}
 

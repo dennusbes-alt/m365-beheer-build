@@ -22,7 +22,7 @@ log = logging.getLogger('m365beheer')
 COMPONENT = re.compile(r'windows[\s-]*updatebeheer', re.I)
 SCRIPT = 'Windows-updatebeheer.ps1'
 TUSSEN = 0.7          # seconden tussen twee opdrachten: Datto staat 100 schrijfacties per minuut toe
-LOOP_SEC = 3600
+LOOP_SEC = 1200
 WACHT = 60
 _BEZIG = threading.Lock()
 _WEK = threading.Event()
@@ -164,7 +164,7 @@ def sturen(staat, datto: list | None = None, keren: int = 12) -> None:
 
 
 def planner(staat) -> None:
-    """Elk uur: computers die nog wachten alsnog instellen zodra ze online zijn (doet niets zonder directie-login)."""
+    """Elke 20 minuten: computers die nog wachten alsnog instellen zodra ze online zijn (doet niets zonder directie-login)."""
     _PLANNER['staat'] = staat
     if _PLANNER.get('gestart'):
         return

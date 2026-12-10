@@ -40,7 +40,7 @@ const TREFWOORDEN = {
   koppelingen: 'klant koppelen tenant microsoft 365 autotask pax8 datto site bedrijf gdap',
   autotask: 'api sleutel key gebruiker integratiecode toegang collega ticket status prioriteit queue contactpersoon werksoort billing code medewerkers resource',
   sla: 'reactietijd oplostijd deadline prioriteit service level',
-  servicedesk: 'level 1 2 l1 l2 queue wachtrij triage tarief uurtarief tweede eerste lijn monitoring contracturen uren timesheet week',
+  servicedesk: 'level 1 2 l1 l2 queue wachtrij triage verdelen tarief uurtarief tweede eerste lijn monitoring contracturen uren timesheet week',
   rmm: 'datto rmm apparaten computers domeincontroller server component installatie ad gebruiker kopieren omgeving api platform pinotage',
   kennis: 'it glue documentatie ai anthropic claude advies kennis tweede lijn kennislog',
   mail: 'e-mail mail.send bestelmail bestellingen cc servicedesk postvak proefmail',

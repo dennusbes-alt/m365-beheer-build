@@ -7,6 +7,7 @@ import { ask, Msg, openModal } from './overlays.jsx';
 import { Btn, Chip, csv, Loading, norm, SearchBox } from './ui.jsx';
 import { BulkBalk } from './Rijk.jsx';
 import { nieuweGdap } from './GdapNieuw.jsx';
+import KlantFilter, { past as pastKlant } from './KlantFilter.jsx';
 
 const WAT = { instellen: ['Geen patchbeheer', 'r'], lezen: ['Intune niet te lezen', 'o'], server: ['Servers zonder patchbeheer', 'o'], leeg: ['Geen computers bekend', 'o'], wacht: ['Wacht tot online', 'b'], dubbel: ['Dubbel beheerd', 'o'], ok: ['In orde', 'g'], nvt: ['Niet van toepassing', 'mu'] };
 const DAG = ['elke dag', 'zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
@@ -110,6 +111,7 @@ function Klant({ r, may, close }) {
       {r.set && <Msg kind="ok"><span>Patchbeheer ingesteld op {r.set.at} door {r.set.by || 'onbekend'}: {NIVEAU[r.set.level]?.[0].replace(' (aanbevolen)', '').toLowerCase()}, werktijd {uur(r.set.from)} tot {uur(r.set.to)}{r.set.server && r.set.server !== 'nee' ? `, servers ${DAG[r.set.server.split('-')[0]]} om ${uur(r.set.server.split('-')[1])}` : ''}.</span></Msg>}
       {r.nvt && <Msg kind="info"><span>Wij beheren hier geen updates: {r.nvt.reason} ({r.nvt.by || 'onbekend'}, {r.nvt.at}).</span></Msg>}
       {!r.tasks.length && !r.nvt && <Msg kind="ok">Van elke computer is geregeld wie de updates doet.</Msg>}
+      {r.silent?.length > 0 && <div className="hint">{pc(r.silent.length)} {r.silent.length === 1 ? 'is' : 'zijn'} al meer dan twee weken niet online geweest ({r.silent.join(', ')}). Patchbeheer staat klaar en komt erop zodra ze weer aan gaan. Niet meer in gebruik? Haal ze dan uit Datto RMM.</div>}
       {r.tasks.map((t) => (
         <div key={t.kind} className={`wub-taak ${t.kind}`}>
           <div><b>{WAT[t.kind][0]}</b><div>{t.text}</div>{t.errors.length > 0 && <div className="wu-lijst">{t.errors.map((x) => <div key={x}>{x}</div>)}</div>}{t.names.length > 0 && <details><summary>Welke computers?</summary>{t.names.join(', ')}</details>}</div>
@@ -140,7 +142,7 @@ function Nvt({ r, close }) {
     </>);
 }
 
-export default function PatchKlanten({ d, st, Tabel, naarComputers, forceer, herlaad, volg }) {
+export default function PatchKlanten({ d, st, Tabel, kf, klantKeuze, naarComputers, forceer, herlaad, volg }) {
   const [wat, setWat] = useState('');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(new Set());
@@ -148,9 +150,11 @@ export default function PatchKlanten({ d, st, Tabel, naarComputers, forceer, her
   const rows = d.customers || [];
   const vast = st?.force?.bezig || st?.busy;
   const heeft = (r, w) => (['ok', 'nvt'].includes(w) ? r.state === w : r.tasks.some((t) => t.kind === w));
-  const rijen = useMemo(() => rows.filter((r) => (!wat || heeft(r, wat)) && norm(r.name).includes(norm(q).trim())), [rows, wat, q]);
+  const rijen = useMemo(() => rows.filter((r) => (!wat || heeft(r, wat)) && pastKlant(kf, r.key) && norm(r.name).includes(norm(q).trim())), [rows, wat, q, kf]);
+  const andere = (x) => { klantKeuze(x); setSel((o) => new Set([...o].filter((k) => pastKlant(x, k)))); };
   const goed = rows.filter((r) => r.state === 'ok').length;
   const tel = rows.filter((r) => r.state !== 'nvt').length;
+  const wacht = rows.filter((r) => r.state === 'wacht');
   const gekozen = rows.filter((r) => sel.has(r.key));
   const instelbaar = gekozen.filter((r) => taak(r, 'instellen') || taak(r, 'server') || r.set);
   const instellen = async (lijst) => {
@@ -188,7 +192,7 @@ export default function PatchKlanten({ d, st, Tabel, naarComputers, forceer, her
   const vakken = [['', 'Alle klanten', 'mu'], ...Object.entries(WAT).map(([k, [l, c]]) => [k, l, c])];
   return (
     <>
-      {tel > 0 && <div className={`wub-doel${goed === tel ? ' klaar' : ''}`}><div><b>{goed} van {tel} klanten volledig geregeld</b><span>{goed === tel ? 'Bij elke klant worden alle computers bijgewerkt.' : `Nog ${kl(tel - goed)} te gaan. Klik op een klant om te zien wat er nodig is.`}</span></div><div className="wu-balk"><i style={{ width: `${(goed * 100) / tel}%`, background: '#1b8a55' }} /></div></div>}
+      {tel > 0 && <div className={`wub-doel${goed === tel ? ' klaar' : ''}`}><div><b>{goed} van {tel} klanten volledig geregeld</b><span>{goed === tel ? 'Bij elke klant worden alle computers bijgewerkt.' : `${wacht.length ? `${kl(wacht.length)} ${wacht.length === 1 ? 'is' : 'zijn'} ook ingesteld en ${wacht.length === 1 ? 'wacht' : 'wachten'} alleen nog op ${pc(wacht.reduce((s, r) => s + taak(r, 'wacht').n, 0))} die nu uit ${wacht.reduce((s, r) => s + taak(r, 'wacht').n, 0) === 1 ? 'staat' : 'staan'}; dat gaat vanzelf. ` : ''}${tel - goed - wacht.length ? `Bij ${kl(tel - goed - wacht.length)} moet nog iets gebeuren. Klik op een klant om te zien wat.` : ''}`}</span></div><div className="wu-balk"><i style={{ width: `${(goed * 100) / tel}%`, background: '#1b8a55' }} /><i style={{ width: `${(wacht.length * 100) / tel}%`, background: '#1b7ea9' }} /></div></div>}
       <div className="wub-vakken" role="group" aria-label="Filter op wat er moet gebeuren">
         {vakken.map(([k, l, c]) => { const x = k ? rows.filter((r) => heeft(r, k)) : rows; const m = ['instellen', 'wacht', 'dubbel'].includes(k) ? x.reduce((s, r) => s + taak(r, k).n, 0) : 0;
           return (k && !['instellen', 'ok'].includes(k) && !x.length ? null : <button key={k} type="button" className={`${c}${wat === k ? ' on' : ''}`} aria-pressed={wat === k} onClick={() => setWat(k)}><b>{x.length}</b><span>{l}</span><small>{m ? pc(m) : k === 'ok' ? 'niets te doen' : ' '}</small></button>); })}
@@ -199,9 +203,9 @@ export default function PatchKlanten({ d, st, Tabel, naarComputers, forceer, her
           <Btn s onClick={() => setDicht(id)}>Gelezen</Btn>
         </div>)}
       {d.policy?.busy && <div className="hint">Het patchbeleid uit Datto wordt nog gelezen ({st?.policy?.done ?? d.policy.done} van {d.policy.total}); aantallen kunnen nog veranderen.</div>}
-      <div className="wu-filters"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /><span className="wu-rest">{rijen.length} van {rows.length} klanten</span>
-        <Btn s icon={Download} disabled={!rijen.length} onClick={() => csv('patchbeheer-per-klant.csv', [['Klant', 'Computers', 'Servers', 'Bijgewerkt', 'Via Datto', 'Via Intune', 'Ingesteld door Justdata', 'Niemand', 'Niet te bepalen', 'Datto alleen controleren', 'Loopt achter', 'Windows 10', 'Wat te doen'],
-          ...rijen.map((r) => [r.name, r.pcs, r.servers, r.ok, r.by.datto, r.by.intune, r.by.lokaal, r.by.geen, r.by.onbekend, r.audit, r.behind, r.w10, r.tasks.map((t) => t.text).join(' ') || 'In orde'])])}>CSV</Btn></div>
+      <div className="wu-filters"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /><KlantFilter klanten={rows.map((r) => [r.key, r.name]).sort((a, b) => a[1].localeCompare(b[1], 'nl'))} value={kf} onChange={andere} /><span className="wu-rest">{rijen.length} van {rows.length} klanten</span>
+        <Btn s icon={Download} disabled={!rijen.length} onClick={() => csv('patchbeheer-per-klant.csv', [['Klant', 'Computers', 'Servers', 'Bijgewerkt', 'Komt vanzelf', 'Via Datto', 'Via Intune', 'Ingesteld door Justdata', 'Niemand', 'Niet te bepalen', 'Datto alleen controleren', 'Loopt achter', 'Windows 10', 'Wat te doen'],
+          ...rijen.map((r) => [r.name, r.pcs, r.servers, r.ok, r.plan, r.by.datto, r.by.intune, r.by.lokaal, r.by.geen, r.by.onbekend, r.audit, r.behind, r.w10, r.tasks.map((t) => t.text).join(' ') || 'In orde'])])}>CSV</Btn></div>
       <BulkBalk n={sel.size} wis={() => setSel(new Set())}>
         {d.may ? <Btn s v="p" icon={Settings2} disabled={!instelbaar.length || vast} onClick={() => instellen(instelbaar)}>Patchbeheer instellen ({instelbaar.length})</Btn> : <span>Alleen de directie kan patchbeheer instellen.</span>}
       </BulkBalk>
@@ -212,7 +216,7 @@ export default function PatchKlanten({ d, st, Tabel, naarComputers, forceer, her
           { k: 'taak', l: 'Wat moet er gebeuren', w: (r) => Object.keys(WAT).indexOf(r.state) * 10000 - (r.tasks[0]?.n || 0), c: (r) => (r.tasks.length ? <div className="wub-doe"><div>{r.tasks.map((t) => <div key={t.kind}><Chip k={WAT[t.kind][1]}>{WAT[t.kind][0]}</Chip><small>{t.text}</small></div>)}</div>{knop(r)}</div> : r.nvt ? <><Chip k="mu">Niet van toepassing</Chip><small>{r.nvt.reason}</small></> : <Chip k="g">{r.set ? 'In orde, hier ingesteld' : 'In orde'}</Chip>) },
           { k: 'door', l: 'Wie regelt de updates', w: (r) => -r.by.geen, c: (r) => <><span className="wub-door">{DOOR.map(([k, l, c]) => (r.by[k] ? <Chip key={k} k={c}>{r.by[k]} {l}</Chip> : null))}</span>{r.audit > 0 && <small>{r.audit} in Datto op alleen controleren</small>}</> },
           { k: 'total', l: 'Computers', r: true, w: (r) => r.pcs, c: (r) => <>{r.pcs}{r.servers > 0 && <small>+ {r.servers} server{r.servers === 1 ? '' : 's'}</small>}</> },
-          { k: 'pct', l: 'Bijgewerkt', w: (r) => (r.pcs ? r.ok / r.pcs : 2), c: (r) => (r.pcs ? <><div className="wu-balk"><i style={{ width: `${(r.ok * 100) / r.pcs}%`, background: '#1b8a55' }} /><i style={{ width: `${((r.behind + r.old) * 100) / r.pcs}%`, background: '#c0392b' }} /></div><small>{r.ok} van {r.pcs}</small></> : '-') },
+          { k: 'pct', l: 'Bijgewerkt', w: (r) => (r.pcs ? r.ok / r.pcs : 2), c: (r) => (r.pcs ? <><div className="wu-balk"><i style={{ width: `${(r.ok * 100) / r.pcs}%`, background: '#1b8a55' }} /><i style={{ width: `${(r.plan * 100) / r.pcs}%`, background: '#1b7ea9' }} /><i style={{ width: `${((r.behind + r.old) * 100) / r.pcs}%`, background: '#c0392b' }} /></div><small>{r.ok} van {r.pcs}{r.plan > 0 && `, ${r.plan} komt vanzelf`}</small></> : '-') },
           { k: 'behind', l: 'Loopt achter', r: true, w: (r) => -r.behind, c: (r) => r.behind || '-' },
           { k: 'w10', l: 'Windows 10', r: true, w: (r) => -r.w10, c: (r) => r.w10 || '-' }]} />
     </>);

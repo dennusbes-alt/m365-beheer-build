@@ -154,6 +154,8 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
     mis = [d for d in geen if d not in wacht and not d['server']]
     intune, lokaal = [d for d in mis if d['iid']], [d for d in mis if not d['iid']]
     srv = [d for d in geen if d['server'] and d not in wacht]
+    stil = [d for d in wacht if (d.get('days') or 0) > 14]   # ingesteld, maar al weken niet gezien: houdt 'in orde' niet tegen
+    wacht = [d for d in wacht if d not in stil]
     taken = []
     if mis:
         audit, fouten = sum(1 for d in intune if d['audit']), [f"{d['name']}: {d['lokaal']['text']}" for d in lokaal if (d.get('lokaal') or {}).get('s') == 'fout']
@@ -181,13 +183,14 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
             if w:
                 bel.setdefault((p['name'], w), set()).add(d['name'])
     achter = [d for d in pcs if d['status'] in ('behind', 'reboot')]
+    plan = [d for d in pcs if d['status'] == 'plan']
     nvt = (doc.get('nvt') or {}).get(o['key'])
     if nvt:
         taken = []
     return {'key': o['key'], 'tid': o['tid'] or (fout or {}).get('tid', ''), 'name': o['name'], 'total': len(dev), 'servers': len(dev) - len(pcs),
             'by': {b: sum(1 for d in dev if d['beheer'] == b) for b in ('datto', 'intune', 'lokaal', 'geen', 'onbekend', 'prive')}, 'audit': sum(1 for d in dev if d['audit']),
-            'ok': sum(1 for d in pcs if d['status'] == 'ok'), 'pcs': len(pcs), 'behind': len(achter), 'old': sum(1 for d in pcs if d['status'] == 'old'), 'w10': o['n']['w10'],
-            'force': [d['id'] for d in achter if d['via']], 'noIntune': zonder, 'tasks': taken, 'state': 'nvt' if nvt else taken[0]['kind'] if taken else 'ok', 'nvt': nvt,
+            'ok': sum(1 for d in pcs if d['status'] == 'ok'), 'pcs': len(pcs), 'plan': len(plan), 'silent': [d['name'] for d in stil], 'behind': len(achter), 'old': sum(1 for d in pcs if d['status'] == 'old'), 'w10': o['n']['w10'],
+            'force': [d['id'] for d in achter + plan if d['via']], 'noIntune': zonder, 'tasks': taken, 'state': 'nvt' if nvt else taken[0]['kind'] if taken else 'ok', 'nvt': nvt,
             'policies': [{'name': n, 'why': w, 'n': len(v)} for (n, w), v in bel.items()], 'set': _van(doc, o)}
 
 

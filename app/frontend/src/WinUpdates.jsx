@@ -10,14 +10,15 @@ import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, csv, Loading, norm, SearchBox, SubNav } from './ui.jsx';
 import { BulkBalk, Hero, Kpi } from './Rijk.jsx';
 import PatchKlanten from './WinBeheer.jsx';
+import KlantFilter, { GEEN, past as pastKlant } from './KlantFilter.jsx';
 
-const STAND = { ok: ['Bijgewerkt', 'g'], behind: ['Update nodig', 'r'], reboot: ['Herstart nodig', 'o'], old: ['Windows te oud', 'r'], unknown: ['Onbekend', 'mu'] };
+const STAND = { ok: ['Bijgewerkt', 'g'], plan: ['Komt vanzelf', 'b'], behind: ['Loopt achter', 'r'], reboot: ['Herstart nodig', 'o'], old: ['Windows te oud', 'r'], unknown: ['Onbekend', 'mu'] };
 const ELIG = { ja: ['Geschikt', 'g'], nee: ['Niet geschikt', 'r'], onbekend: ['Nog controleren', 'o'] };
 const RONDE = { klaar: ['Klaar', 'g'], bezig: ['Bezig', 'b'], gepland: ['Gepland', 'b'], herstart: ['Wacht op herstart', 'o'], weg: ['Lang niet online', 'mu'], fout: ['Niet gelukt', 'r'] };
 const ROUTE = { intune: 'Intune', datto: 'Datto RMM' };
 const BEHEER = { datto: ['Datto-patchbeheer', 'g'], intune: ['Intune', 'b'], lokaal: ['Ingesteld door Justdata', 'g'], geen: ['Geen patchbeheer', 'r'], onbekend: ['Niet te bepalen', 'mu'], prive: ['Privéapparaat', 'mu'] };
 const BVOLG = { geen: 0, onbekend: 1, intune: 2, datto: 3, lokaal: 3, prive: 4 };
-const VOLG = { behind: 0, reboot: 1, old: 2, unknown: 3, ok: 4, nee: 2, onbekend: 1, ja: 0 };
+const VOLG = { behind: 0, reboot: 1, old: 2, plan: 2.5, unknown: 3, ok: 4, nee: 2, onbekend: 1, ja: 0 };
 const gezien = (d) => (d.online || d.days === 0 ? 'vandaag' : d.days == null ? 'onbekend' : d.days === 1 ? 'gisteren' : `${d.days} dagen geleden`);
 const kortV = (v) => String(v || '').replace(', version ', ' ');
 const dagNl = (s) => (s ? s.split('-').reverse().join('-') : '');
@@ -264,7 +265,7 @@ export default function WinUpdates({ klanten }) {
   const [d, setD] = useState(null);
   const [st, setSt] = useState(null);
   const [tab, setTab] = useState('pc');
-  const [f, setF] = useState({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '' });
+  const [f, setF] = useState({ q: '', kf: GEEN, status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '' });
   const [sel, setSel] = useState(new Set());
   const [open, setOpen] = useState('');
   const timer = useRef(null);
@@ -306,11 +307,12 @@ export default function WinUpdates({ klanten }) {
   const zet = (x) => setF((o) => ({ ...o, ...x }));
   const rijen = useMemo(() => {
     const t = norm(f.q).trim();
-    return alle.filter((x) => (!t || [x.name, x.user, x.org, x.release, x.build, x.model].some((y) => norm(y).includes(t))) && (!f.org || x.orgKey === f.org) && (!f.weg || (f.weg === 'ja' ? x.away : !x.away)) && (!f.beheer || (f.beheer === 'dubbel' ? x.dubbel : x.beheer === f.beheer))
+    return alle.filter((x) => (!t || [x.name, x.user, x.org, x.release, x.build, x.model].some((y) => norm(y).includes(t))) && pastKlant(f.kf, x.orgKey) && (!f.weg || (f.weg === 'ja' ? x.away : !x.away)) && (!f.beheer || (f.beheer === 'dubbel' ? x.dubbel : x.beheer === f.beheer))
       && (w11 ? x.w10 && (!f.elig || x.elig === f.elig) && (!f.via || (f.via === 'geen' ? !x.via11 : x.via11 === f.via))
         : (!f.soort || (f.soort === 'server') === x.server) && (!f.status || x.status === f.status) && (!f.via || (f.via === 'geen' ? !x.via && x.status !== 'ok' : x.via === f.via))));
   }, [alle, f, w11]);
   const kies = (ids, aan) => setSel((o) => { const n = new Set(o); ids.forEach((i) => (aan ? n.add(i) : n.delete(i))); return n; });
+  const klantKeuze = (kf) => { zet({ kf }); const weg = new Set(alle.filter((x) => !pastKlant(kf, x.orgKey)).map((x) => x.id)); setSel((o) => new Set([...o].filter((i) => !weg.has(i)))); };   // overgeslagen klanten ook uit de selectie
   const wissel = (t) => { setTab(t); setSel(new Set()); setF((o) => ({ ...o, via: '', status: '', elig: '' })); };
 
   if (!d) return <div className="klanten breed"><Loading text="Windows-updates laden..." /></div>;
@@ -318,7 +320,11 @@ export default function WinUpdates({ klanten }) {
   const bezig = st?.busy;
   const n = d.n;
   const mis = (d.customers || []).filter((x) => !['ok', 'nvt'].includes(x.state));
-  const hier = mis.filter((x) => x.state === 'instellen').length;
+  const aantalK = (...s) => mis.filter((x) => s.includes(x.state)).length;
+  const hier = aantalK('instellen');
+  const actie = aantalK('instellen', 'server', 'dubbel');
+  const verdeling = [[hier, 'patchbeheer nog niet (overal) ingesteld', 'r'], [aantalK('server'), 'alleen de servers nog instellen', 'o'], [aantalK('dubbel'), 'dubbel beheerd (Datto en Intune)', 'o'], [aantalK('wacht'), 'ingesteld, wacht op computers die uit staan', 'b'],
+    [aantalK('lezen'), 'Intune niet te lezen, dus niet te beoordelen', 'mu'], [aantalK('leeg'), 'geen computers bekend', 'mu']].filter((x) => x[0]);
   const gekozen = alle.filter((x) => sel.has(x.id));
   const past = async (soort, lijst) => {
     const ids = lijst || gekozen.map((x) => x.id);
@@ -330,7 +336,7 @@ export default function WinUpdates({ klanten }) {
     await laad();
     volg();
   };
-  const filter = (t, x) => { if (tab !== t) wissel(t); setF({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '', ...x }); };
+  const filter = (t, x) => { if (tab !== t) wissel(t); setF({ q: '', kf: GEEN, status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '', ...x }); };
   const pcs = alle.filter((x) => !x.server);
   const tel = (s) => pcs.filter((x) => x.status === s).length;
   const exporteer = () => csv(w11 ? 'windows-10-naar-11.csv' : 'windows-updates.csv', [['Computer', 'Klant', 'Gebruiker', 'Windows', 'Build', 'Laatst gezien', 'Beheerd door', 'Uitleg beheer', ...(w11 ? ['Geschikt', 'Uitleg'] : ['Stand', 'Uitleg', 'Kan via', 'Waarom niet'])],
@@ -359,20 +365,24 @@ export default function WinUpdates({ klanten }) {
             {d.releases.map((r, i) => <option key={r.release} value={r.release}>{i === 0 ? 'Nieuwste: ' : ''}{dagNl(r.release)}{r.kb.length ? ` (${r.kb.join(', ')})` : ''}</option>)}</select>}
           <Btn icon={RefreshCw} disabled={bezig} onClick={ophalen}>{bezig ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
         <Kpi icon={CheckCircle2} n={tel('ok')} l="bijgewerkt" s={`van ${pcs.length} computers`} k="g" on={tab === 'pc' && f.status === 'ok'} onClick={() => filter('pc', { status: 'ok' })} />
-        <Kpi icon={ShieldAlert} n={tel('behind')} l="update nodig" s="missen deze update" k="r" on={tab === 'pc' && f.status === 'behind'} onClick={() => filter('pc', { status: 'behind' })} />
+        <Kpi icon={CalendarClock} n={tel('plan')} l="komt vanzelf" s="patchbeheer staat aan" k="b" on={tab === 'pc' && f.status === 'plan'} onClick={() => filter('pc', { status: 'plan' })} />
+        <Kpi icon={ShieldAlert} n={tel('behind')} l="loopt achter" s="hier moet iets gebeuren" k="r" on={tab === 'pc' && f.status === 'behind'} onClick={() => filter('pc', { status: 'behind' })} />
         <Kpi icon={RotateCcw} n={tel('reboot')} l="herstart nodig" s="update staat klaar" k="o" on={tab === 'pc' && f.status === 'reboot'} onClick={() => filter('pc', { status: 'reboot' })} />
         <Kpi icon={MonitorUp} n={n.w10} l="Windows 10" s={`${n.w11} geschikt voor 11`} k="p" on={w11} onClick={() => filter('w11', {})} />
         <Kpi icon={Clock} n={pcs.filter((x) => x.away && x.status !== 'ok').length} l="lang niet online" s="langer dan 14 dagen" k="n" on={tab === 'pc' && f.weg === 'ja'} onClick={() => filter('pc', { weg: 'ja' })} />
         <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="bekijk per klant" k="o" on={tab === 'klant'} onClick={() => wissel('klant')} />
       </Hero>
-      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['klant', 'Patchbeheer per klant', Building2, mis.length || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
+      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['klant', 'Patchbeheer per klant', Building2, actie || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
       {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} {st.force.wat || 'computers'}{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
       {st?.force?.fout && <Msg kind="err">{st.force.fout}</Msg>}
       <DattoKlaarzetten d={d} opnieuw={laad} />
       {d.dattoError && <Msg kind="warn">Datto RMM: {d.dattoError}</Msg>}
       {d.policy?.error && <Msg kind="warn">{d.policy.error} Geef de API-gebruiker in Datto RMM het recht Policies: View.</Msg>}
       {d.policy?.busy && !bezig && <div className="hint" style={{ marginTop: 8 }}>Patchbeleid uit Datto lezen: {st?.policy?.done ?? d.policy.done} van {d.policy.total} computers. Je kunt gewoon verder werken.</div>}
-      {tab !== 'klant' && d.ready && mis.length > 0 && <Msg kind="warn"><div className="wub-regel"><span>Bij <b>{mis.length} van {d.customers.length} klanten</b> is het patchbeheer nog niet op orde{hier ? `; bij ${hier} daarvan stel je het hier direct in` : ''}.</span><Btn s v="p" onClick={() => wissel('klant')}>Per klant oplossen</Btn></div></Msg>}
+      {tab !== 'klant' && d.ready && mis.length > 0 && <Msg kind={hier ? 'warn' : 'info'}><div className="wub-regel"><span>{hier ? <>Bij <b>{hier} van {d.customers.length} klanten</b> moet je patchbeheer nog instellen.</> : <b>Bij elke klant waar het kan, is patchbeheer ingesteld.</b>}
+        <span className="wub-verdeling"><Chip k="g">{d.customers.filter((x) => x.state === 'ok').length} in orde</Chip>{verdeling.map(([x, l, k]) => <Chip key={l} k={k}>{x} {l}</Chip>)}</span>
+        {d.policy?.busy && <small>Het patchbeleid uit Datto wordt nog gelezen; deze aantallen kunnen nog iets veranderen.</small>}</span><Btn s v="p" onClick={() => wissel('klant')}>Per klant oplossen</Btn></div></Msg>}
+      {tab !== 'w11' && d.ready && tel('plan') > 0 && d.release && <div className="hint" style={{ marginTop: 8 }}>De app vergelijkt met de update van {dagNl(d.release.release)}. Kort nadat Microsoft een update uitbrengt is bijna niemand bijgewerkt: patchbeheer wacht eerst een paar dagen en installeert hem daarna vanzelf. Die computers staan onder 'Komt vanzelf'. Alleen 'Loopt achter' vraagt om actie.</div>}
       {d.ready && !d.catalog && <Msg kind="warn">De updatelijst van Microsoft is niet op te halen. De app vergelijkt nu met de nieuwste versie die bij een van de klanten draait; forceren via Intune kan dan niet.</Msg>}
 
       {(tab === 'pc' || w11) && (
@@ -383,7 +393,7 @@ export default function WinUpdates({ klanten }) {
           {w11 && d.may && <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={d.auto} onChange={async (e) => { const r = await act('wu.auto', { on: e.target.checked }); if (r) { await laad(); volg(); } }} /><span>Automatisch controleren (via Datto alleen lezen; bij klanten zonder Datto zet de app het meten in Intune aan)</span></label>}
           <div className="wu-filters">
             <SearchBox value={f.q} onChange={(q) => zet({ q })} placeholder="Zoek computer, gebruiker of klant..." />
-            <Keuze label="Klant" value={f.org} onChange={(org) => zet({ org })} alles="Alle klanten" opties={orgs} />
+            <KlantFilter klanten={orgs} value={f.kf} onChange={klantKeuze} />
             {!w11 && <Keuze label="Soort" value={f.soort} onChange={(soort) => zet({ soort })} alles="Computers en servers" opties={[['pc', 'Alleen computers'], ['server', 'Alleen servers']]} />}
             {w11 ? <Keuze label="Geschikt" value={f.elig} onChange={(elig) => zet({ elig })} alles="Geschikt en niet" opties={Object.entries(ELIG).map(([k, [l]]) => [k, l])} />
               : <Keuze label="Stand" value={f.status} onChange={(status) => zet({ status })} alles="Alle standen" opties={Object.entries(STAND).map(([k, [l]]) => [k, l])} />}
@@ -403,7 +413,7 @@ export default function WinUpdates({ klanten }) {
             : <Schema key={tab} rijen={rijen} kolommen={w11 ? kolW11 : kolUpd} sorteer={[w11 ? 'elig' : 'status', 1]} kies={kies} gekozen={sel} leeg={alle.length ? 'Geen computers met deze filters.' : 'Geen Windows-computers gevonden.'} />}
         </>)}
 
-      {tab === 'klant' && (d.ready ? <PatchKlanten d={d} st={st} Tabel={Schema} herlaad={laad} volg={volg} naarComputers={(x) => filter('pc', { org: x.key, soort: '' })} forceer={(ids) => past('update', ids)} />
+      {tab === 'klant' && (d.ready ? <PatchKlanten d={d} st={st} Tabel={Schema} herlaad={laad} volg={volg} kf={f.kf} klantKeuze={klantKeuze} naarComputers={(x) => filter('pc', { kf: { modus: 'alleen', keys: [x.key] }, soort: '' })} forceer={(ids) => past('update', ids)} />
         : <Loading text={`Stand ophalen bij alle klanten: ${st?.done ?? 0} van ${st?.total ?? 0}...`} />)}
 
       {tab === 'voortgang' && (

@@ -14,7 +14,7 @@ const dagenTot = (d) => (d ? Math.round((new Date(d) - new Date(new Date().toISO
 const kort = (t) => String(t || '').replace(/\s*\[New Commerce Experience\]\s*/i, '');
 
 export async function opzeggen(items, opt = {}) {
-  return openModal((close) => <Wizard items={items} kiezen={!!opt.kiezen} ticketId={opt.ticketId} titel={opt.titel} close={close} />, { wide: true });
+  return openModal((close) => <Wizard items={items} kiezen={!!opt.kiezen} ticketId={opt.ticketId} requestId={opt.requestId} titel={opt.titel} close={close} />, { wide: true });
 }
 
 // Vanuit een ticket (wie mag opzeggen): alle lopende Pax8-abonnementen van de klant van het ticket in de wizard, niets voorgeselecteerd.
@@ -26,7 +26,7 @@ export async function zelfOpzeggen(t) {
   const r = await api('px.inkoop.abonnementen', { companyId: k.id }, { msg: 'Licenties ophalen bij Pax8...' }).catch((e) => { toast(e.message || String(e), 'r'); return null; });
   const subs = (r?.subscriptions || []).filter((s) => s.status !== 'PendingCancel' && !s.endingOn && s.qty > 0);
   if (!subs.length) { toast(`${k.name} heeft geen lopende licenties in Pax8.`, 'o'); return null; }
-  return opzeggen(subs.map((s) => ({ id: s.id })), { kiezen: true, ticketId: t.id, titel: `Opzeggen of minderen bij ${k.name} (ticket ${t.number || t.id})` });
+  return opzeggen(subs.map((s) => ({ id: s.id })), { kiezen: true, ticketId: t.id, requestId: t.requestId, titel: `Opzeggen of minderen bij ${k.name} (ticket ${t.number || t.id})` });
 }
 
 // Hoeveel van deze licentie in Microsoft 365 van de klant in gebruik is (balk), zodat je ziet welke het meest gebruikt wordt.
@@ -62,7 +62,7 @@ function Tijdlijn({ s, keuze }) {
     </div>);
 }
 
-function Wizard({ items, kiezen, ticketId, titel, close }) {
+function Wizard({ items, kiezen, ticketId, requestId, titel, close }) {
   const [d, setD] = useState(null);
   const [stap, setStap] = useState(1);
   const [keuze, setKeuze] = useState({});
@@ -74,7 +74,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
       r.subscriptions.forEach((s) => {
         if (s.error || s.status === 'PendingCancel' || s.endingOn || s.status === 'Cancelled') return;
         const it = items.find((x) => String(x.id) === String(s.id)) || {};
-        const weg = Math.min(s.qty, it.remove || s.qty);
+        const weg = Math.min(s.qty, it.remove || (kiezen ? 1 : s.qty));   // zelf kiezen: voorstel is er 1 minderen, niet alles
         k[s.id] = { on: !kiezen, mode: weg < s.qty ? 'minder' : 'opzeggen', qty: s.qty - weg, when: s.advice?.now ? 'nu' : 'einde' };
       });
       setKeuze(k);
@@ -90,7 +90,7 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
   const besparing = gekozen.reduce((a, s) => a + (perStuk(s) || 0) * weg(s), 0);
   const geldig = gekozen.length && gekozen.every((s) => keuze[s.id].mode === 'opzeggen' || (keuze[s.id].qty >= 1 && keuze[s.id].qty < s.qty));
   const uitvoeren = async () => {
-    const r = await act('px.inkoop.opzeg.uitvoeren', { confirm: true, ticketId: ticketId || null,
+    const r = await act('px.inkoop.opzeg.uitvoeren', { confirm: true, ticketId: ticketId || null, requestId: requestId || '',
       items: gekozen.map((s) => ({ id: s.id, product: s.product, mode: keuze[s.id].mode, qty: keuze[s.id].qty, when: keuze[s.id].when })) }, { msg: 'Doorgeven aan Pax8...' });
     if (r) { setUit(r.results); const ok = r.results.filter((x) => x.ok).length; toast(`${ok} van ${r.results.length} verwerkt.`, ok === r.results.length ? 'g' : 'o'); }
   };
@@ -127,11 +127,11 @@ function Wizard({ items, kiezen, ticketId, titel, close }) {
                   <div className="oz-vraag"><span className="oz-vraag-t">Wat wil je doen?</span>
                     {s.qty < 2 ? <div className="oz-enig"><CheckCircle2 size={15} />De licentie opzeggen (er is er maar 1, minderen kan dus niet).</div> : <>
                       <Optie aan={k.mode === 'opzeggen'} kies={() => zet(s.id, { mode: 'opzeggen' })} titel={`Alle ${s.qty} licenties opzeggen`} uitleg="Het abonnement stopt helemaal bij de klant." />
-                      <Optie aan={k.mode === 'minder'} kies={() => zet(s.id, { mode: 'minder', qty: Math.max(1, Math.min(s.qty - 1, k.qty || s.qty - 1)) })} titel="Een deel opzeggen (minder licenties)"
+                      <Optie aan={k.mode === 'minder'} kies={() => zet(s.id, { mode: 'minder', qty: Math.max(1, Math.min(s.qty - 1, k.qty || s.qty - 1)) })} titel="Minderen (een deel opzeggen)"
                         uitleg="De klant houdt het abonnement, met minder licenties.">
-                        {k.mode === 'minder' && <span className="oz-aantal">Houden: <button className="btn s" onClick={() => zet(s.id, { qty: Math.max(1, k.qty - 1) })}><Minus size={12} /></button>
-                          <input type="number" min={1} max={s.qty - 1} value={k.qty} onChange={(e) => zet(s.id, { qty: Math.max(1, Math.min(s.qty - 1, Number(e.target.value) || 1)) })} />
-                          <button className="btn s" onClick={() => zet(s.id, { qty: Math.min(s.qty - 1, k.qty + 1) })}><Plus size={12} /></button> <small>van de {s.qty} ({s.qty - k.qty} eraf)</small></span>}
+                        {k.mode === 'minder' && <span className="oz-aantal">Eraf: <button className="btn s" onClick={() => zet(s.id, { qty: Math.min(s.qty - 1, k.qty + 1) })}><Minus size={12} /></button>
+                          <input type="number" min={1} max={s.qty - 1} value={s.qty - k.qty} onChange={(e) => zet(s.id, { qty: s.qty - Math.max(1, Math.min(s.qty - 1, Number(e.target.value) || 1)) })} />
+                          <button className="btn s" onClick={() => zet(s.id, { qty: Math.max(1, k.qty - 1) })}><Plus size={12} /></button> <small>van de {s.qty}; er blijven er {k.qty}</small></span>}
                       </Optie></>}
                   </div>
                   <div className="oz-vraag"><span className="oz-vraag-t">Wanneer gaat het in?</span>

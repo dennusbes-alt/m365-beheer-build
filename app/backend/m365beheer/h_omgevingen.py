@@ -285,6 +285,9 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
                          'door': wie, 'notitie': False}
     from .h_inlog import nieuw_server
     inlog = nieuw_server(b.get('ticketId'), str(b.get('ticketNumber') or ''), weergave, sam, pw, s.get('domain') or '', str(s.get('deviceName') or ''), tpl)
+    if b.get('procRun'):   # stap van de vaste procedure op het ticket: die volgt de job tot hij klaar is
+        from .h_svproc import server_gestart
+        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'])
     c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
     return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server', 'inlog': inlog}
 
@@ -504,6 +507,9 @@ def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
                     {'SamAccountName': sam, 'Description': oms, 'ResetPassword': 'false' if b.get('resetPassword') is False else 'true',
                      'RemoveGroups': 'true' if b.get('removeGroups') else 'false'})
     _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"AD-account {sam} uitgeschakeld op {s.get('deviceName')}", 'door': _wie(), 'notitie': False}
+    if b.get('procRun'):
+        from .h_svproc import server_gestart
+        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'])
     c.L(f"AD-account {sam} uitschakelen aangevraagd op {s.get('deviceName')} (Datto-job).")
     return {'job': job, 'device': s.get('deviceName')}
 

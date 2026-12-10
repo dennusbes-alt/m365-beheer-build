@@ -11,6 +11,7 @@ import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
+import { MailNaar, useTicketContact } from './Contact.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 const MET_TIJD = ['notitie', 'klant', 'todo', 'call', 'oplossing'];   // acties waar de tijd meteen bij geboekt kan worden
@@ -55,7 +56,8 @@ export function Invoer({ d, t, klaar, acties }) {
   // Ready to Invoice = afgerond met een licentie-/telefoniewijziging: dan moet ingevuld zijn welke (of het ticket heeft er al een)
   const wijzigingNodig = (modus === 'afronden' || (modus === 'tijd' && x.afrond)) && x.end === 'invoice';
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
-  const kan = !bezig && !leeg && (modus !== 'klant' || t.contactId) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
+  const [naar, setNaar] = useTicketContact(t);
+  const kan = !bezig && !leeg && (modus !== 'klant' || naar?.email) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
     && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0) && !(wijzigingNodig && !wijzigingOk(x.wijz));
   const tmin = MET_TIJD.includes(modus) ? (x.tmin ?? standaardTijd(t, d.session)) : 0;
   const verstuur = async () => {
@@ -109,8 +111,8 @@ export function Invoer({ d, t, klaar, acties }) {
       <div className="tv-modi">{MODI.map(([k, l, I]) => <button key={k} type="button" className={modus === k ? 'on' : ''} onClick={() => kies(k)}><I size={14} />{l}</button>)}</div>
       {modus === 'notitie' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel (optioneel)" style={{ width: '100%', marginBottom: 6 }} />}
       {modus === 'oplossing' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel van de werkinstructie" style={{ width: '100%', marginBottom: 6 }} />}
-      {modus === 'klant' && <div className="hint" style={{ margin: '0 0 6px' }}>Aan {t.contact?.name || 'de contactpersoon'}{t.contact?.email ? ` (${t.contact.email})` : ''}; komt ook als notitie op het ticket. Antwoorden komen via het servicedeskpostvak in het ticket.</div>}
-      {modus === 'klant' && !t.contactId && <Msg kind="warn">Dit ticket heeft nog geen contactpersoon; kies die eerst bij Gegevens.</Msg>}
+      {modus === 'klant' && <div className="hint" style={{ margin: '0 0 6px' }}>Komt ook als notitie op het ticket. Antwoorden komen via het servicedeskpostvak in het ticket.</div>}
+      {modus === 'klant' && <MailNaar t={t} contact={naar} onChange={setNaar} />}
       <><textarea rows={modus === 'oplossing' ? 6 : 4} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder={PLACEHOLDER[modus] + (modus === 'tijd' ? ' (optioneel)' : '')} style={{ width: '100%' }} /><Schrijfhulp tekst={tekst} soort={{ notitie: 'notitie', tijd: 'tijd', klant: 'klant', todo: 'notitie', call: 'notitie', oplossing: 'oplossing', afronden: 'oplossing' }[modus]} titel={t.title} onVervang={setTekst} /></>
       <div className="tv-invoer-opties">
         {(modus === 'tijd' || modus === 'afronden') && <>

@@ -47,6 +47,7 @@ UIT = [('blokkeren', 'Aanmelden geblokkeerd'), ('sessies', 'Alle sessies afgemel
 
 # alleen bij klanten met een vaste telefonie-werkwijze (h_telproc); vinkt zichzelf af als die werkwijze klaar is
 TELEFONIE = ('telefonie', 'Telefonie geregeld volgens de vaste procedure (bovenaan in het ticket)')
+SERVERKLANT = ('telefonie', 'Serveraccount en thuiswerken (VPN) geregeld volgens de vaste procedure (bovenaan in het ticket)')   # zelfde sleutel: vinkt zichzelf af
 
 
 def _stand(vers: bool = False) -> dict:
@@ -205,7 +206,8 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
         if run:
             if c is not None and run['status'] == 'open' and 'm365' not in run['klaar']:   # stap 1 is net gedaan: zelf controleren of het klopt
                 threading.Thread(target=achtergrond_fn(lambda: h_telproc.volg(c, staat, run['id'], email)), daemon=True, name='procedure').start()
-            sjabloon = [*sjabloon, TELEFONIE]
+            if (run.get('variant') or 'tel') != 'm365':
+                sjabloon = [*sjabloon, SERVERKLANT if run.get('variant') == 'server' else TELEFONIE]
             if not h_telproc.open_op_ticket(ticket['id']):   # was al helemaal geregeld
                 gedaan = gedaan | {'telefonie'}
     except Exception as e:  # noqa: BLE001

@@ -76,12 +76,12 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const escal = echt.filter((t) => t.escalated).length;
   // Actiepunten (v2.116.4): op volgorde van wat eerst moet, rustig opgemaakt; dringend deel apart in de balk
   const punten = [
-    { k: 'nieuw', volg: 2, icon: Inbox, l: L1 ? 'Nieuw / niet opgepakt' : 'Op te pakken', n: nieuw.length, deel: triageLaat.length, st: staat(nieuw.length, triageLaat.length),
+    { k: 'nieuw', volg: 2, icon: Inbox, l: L1 ? 'Nieuw / te verdelen' : 'Op te pakken', n: nieuw.length, deel: triageLaat.length, st: staat(nieuw.length, triageLaat.length),
       sub: L1 ? (triageLaat.length ? `${triageLaat.length} langer dan ${triageMin} min zonder behandelaar` : `alles binnen ${triageMin} min`) : `nieuw, geëscaleerd en nog open${escal ? ` · ${escal} geëscaleerd` : ''}`,
       ok: 'niets op te pakken', klik: () => toon(L1 ? 'Nieuwe tickets' : 'Op te pakken: nieuw, geëscaleerd en nog open', nieuw, { sort: 'hours', richting: -1 }) },
-    ...(L1 ? [{ k: 'triage', volg: 1, icon: Timer, l: `Triage > ${triageMin} min`, n: triageLaat.length, deel: triageLaat.length, st: staat(triageLaat.length, true),
+    ...(L1 ? [{ k: 'triage', volg: 1, icon: Timer, l: `Wacht langer dan ${triageMin} min`, n: triageLaat.length, deel: triageLaat.length, st: staat(triageLaat.length, true),
       sub: `nog niemand op gezet · oudste wacht ${duur(oudsteTriage)}`, ok: 'elk nieuw ticket op tijd opgepakt',
-      klik: () => toon(`Triage te laat (> ${triageMin} min)`, triageLaat, { sort: 'hours', richting: -1 }) }] : []),
+      klik: () => toon(`Te verdelen: wacht langer dan ${triageMin} min`, triageLaat, { sort: 'hours', richting: -1 }) }] : []),
     { k: 'laat', volg: 3, icon: AlertTriangle, l: 'Over de deadline', n: laat.length, deel: laatLos, st: staat(laat.length, true),
       sub: `SLA verlopen${laatLos ? ` · ${laatLos} zonder behandelaar` : ''}${overUren.length ? ` · tot ${duur(Math.max(...overUren))} over tijd` : ''}`, ok: 'geen verlopen SLA',
       klik: () => toon('Over de deadline', laat) },
@@ -105,7 +105,7 @@ export function QueueDashboard({ level, d, ander, acties }) {
             <div><b>Volgorde</b><span>De punten staan op volgorde van wat het eerst moet. Een rode streep = nu actie nodig, oranje = binnenkort oppakken, een vinkje = in orde.</span></div>
             <div><b>De balk</b><span>Laat zien hoeveel van de open tickets het betreft; het donkere deel is het dringendste deel (bijv. langer dan {triageMin} minuten zonder behandelaar).</span></div>
             <div><b>Klikken</b><span>Op een punt klikken opent de lijst met die tickets. Daar kun je filteren, sorteren, selecteren en in één keer toewijzen of afronden.</span></div>
-            <div><b>Triage</b><span>Elk nieuw ticket moet binnen {triageMin} minuten een behandelaar hebben. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
+            <div><b>Te verdelen</b><span>Nieuwe tickets waar nog niemand op staat. Elk nieuw ticket moet binnen {triageMin} minuten een behandelaar hebben. Wacht een ticket op de klant, een leverancier of een collega, dan telt het niet als te laat.</span></div>
           </div>)}
         <div className="qd-punten">
           {[...punten].sort((a, b) => (!!b.n - !!a.n) || (a.st === 'actie' ? -1 : 0) - (b.st === 'actie' ? -1 : 0) || a.volg - b.volg).map((x, i) => (
@@ -141,8 +141,8 @@ export function QueueDashboard({ level, d, ander, acties }) {
         </div>
 
         <div className="card qd-kaart">
-          <h3><Flame size={17} /><span style={{ flex: 1 }}>Kritisch</span><Btn s onClick={() => toon('Kritisch: te laat, hoge prioriteit of triage verlopen', kritiek)}>Alles ({kritiek.length})</Btn></h3>
-          <div className="qd-uitleg">Te laat, hoge prioriteit zonder behandelaar of triage verlopen: deze eerst.</div>
+          <h3><Flame size={17} /><span style={{ flex: 1 }}>Kritisch</span><Btn s onClick={() => toon('Kritisch: te laat, hoge prioriteit of te lang niet verdeeld', kritiek)}>Alles ({kritiek.length})</Btn></h3>
+          <div className="qd-uitleg">Te laat, hoge prioriteit zonder behandelaar, of te lang niet verdeeld: deze eerst.</div>
           {!kritiek.length && <div className="hint">Geen kritische tickets.</div>}
           {[...kritiek].sort((a, b) => (b.overdue - a.overdue) || (hoog(b.priority) - hoog(a.priority)) || b.hours - a.hours).slice(0, 6).map((t) => <MiniRij key={t.id} t={t} rood acties={acties} />)}
         </div>

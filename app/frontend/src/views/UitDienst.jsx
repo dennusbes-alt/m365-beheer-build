@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, LogOut, Mailbox, Phone, Ticket, UserMinus, UserRound } from 'lucide-react';
+import { ClipboardCheck, LogOut, Mailbox, ListChecks, Ticket, UserMinus, UserRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { clearCache, doorgeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
@@ -28,9 +28,12 @@ export default function UitDienst() {
     const opNaam = naam ? users.filter((u) => String(u.name || '').toLowerCase() === naam) : [];
     if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
   }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const vast = useProcedure(vooraf?.company || info.tenant);   // klant met vaste afspraken: de keuzes staan vast, daarna volgt telefonie
+  const proc = useProcedure(vooraf?.company || info.tenant);
+  const verder = proc || (vooraf?.runId ? 'm365' : '');   // hierna volgt nog een stap van de procedure
+  const hierna = proc === 'tel' ? 'telefonie' : 'de procedure';
+  const vast = proc === 'tel';   // klant met vaste afspraken: de keuzes staan vast, daarna volgt telefonie
   useEffect(() => { if (vast) setO((x) => ({ ...x, ...VAST })); }, [vast]);
-  const terug = vooraf?.ticket && (!vast || !klaar) && <Btn s v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
+  const terug = vooraf?.ticket && (!verder || !klaar) && <Btn s v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };
@@ -76,8 +79,8 @@ export default function UitDienst() {
         <div className="btns" style={{ marginTop: 6 }}>{terug}</div></Msg>}
       {klaar && <Msg kind="ok"><b>{klaar}</b> is uit dienst gemeld. Bekijk de details in "Activiteit" rechtsboven.{vooraf?.ticket ? ` Alles staat met tijd in ticket ${vooraf.ticket.number}.` : ''}
         {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}
-        {vast && (vooraf?.ticket ? <div style={{ marginTop: 8 }}><b>Je bent er nog niet: nu stap 2, telefonie.</b><div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Phone} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met telefonie</Btn></div></div>
-          : <div style={{ marginTop: 8 }}><b>Je bent er nog niet: hierna hoort altijd telefonie.</b> De app zet de procedure klaar op het ticket van deze medewerker (onderwerp 'Uit dienst: {klaar}', of het ticket waar je aan werkt).</div>)}</Msg>}
+        {verder && (vooraf?.ticket ? <div style={{ marginTop: 8 }}><b>Je bent er nog niet: ga verder met {hierna}.</b><div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={ListChecks} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met {hierna}</Btn></div></div>
+          : <div style={{ marginTop: 8 }}><b>Je bent er nog niet: maak de vaste procedure af.</b> De app zet de procedure klaar op het ticket van deze medewerker (onderwerp 'Uit dienst: {klaar}', of het ticket waar je aan werkt).</div>)}</Msg>}
       <div className="cols">
         <div>
           <Card title="1. Medewerker" icon={UserRound}>

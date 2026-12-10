@@ -288,7 +288,7 @@ def _dagen(w) -> int | None:
 
 
 def _beoordeel(d: dict, ref: dict) -> None:
-    """status: ok / behind / reboot / old (Windows-versie te oud) / unknown, met een reden in gewone taal."""
+    """status: ok / behind / reboot / plan (komt vanzelf, zie _volgorde) / old (Windows-versie te oud) / unknown, met een reden in gewone taal."""
     v = tuple(d['v'])
     if len(v) >= 4:
         build, ubr = v[2], v[3]
@@ -330,6 +330,26 @@ def _beoordeel(d: dict, ref: dict) -> None:
         d['status'], d['reason'] = 'behind', 'Er staan updates klaar volgens Datto.'
     else:
         d['status'], d['reason'] = 'unknown', 'Datto heeft geen patchgegevens van deze computer, dus niet bekend wat er mist.'
+
+
+GEWOON = 16   # dagen: zo lang mag een gewone uitrol duren (wachttijd, uiterste datum en respijt bij 'rustig' samen 15)
+
+
+def _volgorde(d: dict, upd: dict | None, vorige: dict, sinds: int | None) -> None:
+    """Mist hij de update, maar staat patchbeheer aan en is het nog op tijd? Dan 'plan' (komt vanzelf) in plaats van 'behind'.
+    Op tijd: de nieuwste update is net uit en die van de maand ervoor staat erop, of patchbeheer is hier pas net ingesteld."""
+    if d['status'] != 'behind' or d['beheer'] not in ('datto', 'intune', 'lokaal'):
+        return
+    uit = _dagen((upd or {}).get('release'))
+    v = d['v']
+    maand = len(v) >= 4 and v[2] in vorige and v[3] >= min(vorige[v[2]])
+    wie = {'datto': 'Datto', 'intune': 'Intune', 'lokaal': 'Windows zelf'}[d['beheer']]
+    if uit is not None and uit <= GEWOON and (maand or len(v) < 4):
+        d['status'], d['reason'] = 'plan', f"{wie} installeert dit vanzelf. De update is {'vandaag' if not uit else 'gisteren' if uit == 1 else f'{uit} dagen geleden'} uitgebracht."
+    elif sinds is not None and sinds <= GEWOON:
+        d['status'], d['reason'] = 'plan', f"{wie} werkt deze computer bij. Patchbeheer staat hier pas {'sinds vandaag' if not sinds else 'sinds gisteren' if sinds == 1 else f'{sinds} dagen'} aan. {d['reason']}"
+    else:
+        d['reason'] += f' {wie} had dit al moeten doen: kijk waarom het niet lukt.'
 
 
 def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
@@ -457,10 +477,14 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
         if eerste is not o and not o['tid']:
             eerste['devices'] += o['devices']
             o['devices'] = []
+    al_uit = [r for r in _JOB['catalogus'] if upd and r['release'] < upd['release'] and (_dagen(r['release']) or 0) - (_dagen(upd['release']) or 0) >= 20]
+    vorige = al_uit[0]['builds'] if al_uit else {}
     dicht = {f.get('org') for f in _JOB['fouten'].values()} | {BH.sleutelnaam(f['name']) for f in _JOB['fouten'].values()}
     PB.sites(datto)
     for o in orgs.values():
         blind = not o['tid'] and (o['key'] in dicht or BH.sleutelnaam(o['name']) in dicht)   # klant heeft misschien Intune, maar dat is niet te lezen
+        gezet = (BH._van(doc, o) or {}).get('at')
+        sinds = _dagen('-'.join(reversed(str(gezet)[:10].split('-')))) if gezet else None   # bewaard als dd-mm-jjjj
         for d in o['devices']:
             vers = _DATTO_BUILD.get(d['uid'])
             if vers and (len(d['v']) < 4 or (vers[0], vers[1]) > (d['v'][2], d['v'][3])):   # net gemeten door het component
@@ -474,12 +498,13 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
             _beoordeel(d, ref)
             d['lokaal'] = lokaal.get(d['uid']) if d['uid'] else None
             PB.bepaal(d, o['ring'], blind)
+            _volgorde(d, upd, vorige, sinds)
             _route(d, o['lic'], upd, comp)
             d['meting'] = (_JOB['intune'].get(d['tid']) or {}).get('meting', '') if d['iid'] else ''
             W11.route(d, o['lic'], comp11, gecontroleerd.get(d['uid']) if d['uid'] else None)
             d['away'] = d['days'] is None or d['days'] > WEG_DAGEN
             d.pop('v')
-        o['devices'].sort(key=lambda d: ({'behind': 0, 'reboot': 1, 'old': 2, 'unknown': 3, 'ok': 4}[d['status']], d['server'], d['name'].lower()))
+        o['devices'].sort(key=lambda d: ({'behind': 0, 'reboot': 1, 'old': 2, 'plan': 3, 'unknown': 4, 'ok': 5}[d['status']], d['server'], d['name'].lower()))
         o['n'] = _tel(o['devices'])
         o.pop('ring', None)
     lijst = [o for o in orgs.values() if o['devices']]
@@ -487,12 +512,15 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
     return lijst, upd, comp
 
 
+MIST = ('behind', 'reboot', 'plan')   # heeft de gekozen update nog niet
+
+
 def _tel(dev: list) -> dict:
-    n = {s: sum(1 for d in dev if d['status'] == s) for s in ('ok', 'behind', 'reboot', 'old', 'unknown')}
+    n = {s: sum(1 for d in dev if d['status'] == s) for s in ('ok', 'plan', 'behind', 'reboot', 'old', 'unknown')}
     return {**n, 'total': len(dev), 'w10': sum(1 for d in dev if d['w10']), 'w11': sum(1 for d in dev if d['w10'] and d['elig'] == 'ja'),
-            'w11plan': sum(1 for d in dev if d['via11']), 'away': sum(1 for d in dev if d['status'] != 'ok' and d['away']), 'force': sum(1 for d in dev if d['via'] and d['beheer'] != 'datto' and d['status'] in ('behind', 'reboot')),
+            'w11plan': sum(1 for d in dev if d['via11']), 'away': sum(1 for d in dev if d['status'] != 'ok' and d['away']), 'force': sum(1 for d in dev if d['via'] and d['beheer'] != 'datto' and d['status'] in MIST),
             'geen': sum(1 for d in dev if d['beheer'] == 'geen'), 'patch': sum(1 for d in dev if d['beheer'] == 'datto'), 'dubbel': sum(1 for d in dev if d['dubbel']),
-            'intune': sum(1 for d in dev if d['via'] == 'intune' and d['status'] in ('behind', 'reboot')), 'datto': sum(1 for d in dev if d['via'] == 'datto' and d['status'] in ('behind', 'reboot'))}
+            'intune': sum(1 for d in dev if d['via'] == 'intune' and d['status'] in MIST), 'datto': sum(1 for d in dev if d['via'] == 'datto' and d['status'] in MIST)}
 
 
 INTERN = ('lokaal', 'entraId', 'userId', 'trust', 'patch', 'patchRaw', 'patchPend', 'patchNot', 'osText', 'iid', 'w11', 'ltsc', 'meting')

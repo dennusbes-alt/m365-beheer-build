@@ -18,7 +18,7 @@ import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
 import { naast, startTab, zetTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
-import { ContactSnel, contactInfo } from './Contact.jsx';
+import { ContactSnel, MailNaar, contactInfo, useTicketContact } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
 import { LopendChips } from './Lopend.jsx';
 import { StatusChip } from './TicketStatus.jsx';
@@ -504,6 +504,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
   const [tekst, setTekst] = useState('');
   const [notitie, setNotitie] = useState(false);
   const [informeer, setInformeer] = useState(false);   // ticketcontact per e-mail informeren (komt ook als notitie op het ticket)
+  const [naar, setNaar] = useTicketContact(t);
   const [bericht, setBericht] = useState('');
   const [status, setStatus] = useState('');
   const [statussen, setStatussen] = useState([]);
@@ -546,7 +547,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       <label className="chk" style={{ marginTop: 10 }}><input type="checkbox" checked={notitie} onChange={(e) => setNotitie(e.target.checked)} /><span>Ook als notitie op het ticket zetten</span></label>
       <label className="chk" style={{ marginTop: 6 }}><input type="checkbox" checked={informeer} onChange={(e) => { setInformeer(e.target.checked); if (e.target.checked && !bericht) setBericht(tekst); }} />
         <span>Contactpersoon van het ticket informeren (e-mail; komt ook als notitie op het ticket)</span></label>
-      {informeer && <><textarea rows={4} style={{ width: '100%', marginTop: 4 }} value={bericht} onChange={(e) => setBericht(e.target.value)}
+      {informeer && <><MailNaar t={t} contact={naar} onChange={setNaar} /><textarea rows={4} style={{ width: '100%', marginTop: 4 }} value={bericht} onChange={(e) => setBericht(e.target.value)}
         placeholder="Bericht aan de klant, bijv.: We hebben uw Outlook-profiel opnieuw ingesteld; Outlook start weer normaal op." /><Schrijfhulp tekst={bericht} soort={'klant'} titel={t.title} onVervang={setBericht} /></>}
       <label className="f">Is het ticket klaar?</label>
       <div className="btns" style={{ margin: 0 }}>
@@ -567,7 +568,7 @@ export function TijdBoeken({ t, ai: aiAan, close, sessie, vrij = false, minuten 
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {minuten != null && <button className="btn" style={{ marginRight: 'auto' }} onClick={() => close({ skip: true })} title="Geen tijd boeken, bijv. bij een mededeling: de timer gaat weg">Niets boeken</button>}
-        <button className="btn p" disabled={!min || (eind === 'invoice' && !wijzigingOk(wijz))} title={eind === 'invoice' && !wijzigingOk(wijz) ? 'Vul eerst in welke licentie of telefonie erbij of eraf ging' : eind ? 'Boeken en het ticket afronden' : ''} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: !eind && status ? +status : null, end: eind || null, resolution: eind ? oplossing.trim() : '', changes: eind === 'invoice' ? wijzigingVelden(wijz) : [], notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>{eind ? 'Boeken en afronden' : 'Boeken'}</button></div>
+        <button className="btn p" disabled={!min || (informeer && !naar?.email) || (eind === 'invoice' && !wijzigingOk(wijz))} title={informeer && !naar?.email ? 'Kies eerst naar wie het bericht gaat' : eind === 'invoice' && !wijzigingOk(wijz) ? 'Vul eerst in welke licentie of telefonie erbij of eraf ging' : eind ? 'Boeken en het ticket afronden' : ''} onClick={() => close({ minutes: min, text: tekst.trim().length >= 5 ? tekst.trim() : (tekst.trim() ? `${tekst.trim()} (via Justdata beheer)` : ''), note: notitie, outside: buiten, status: !eind && status ? +status : null, end: eind || null, resolution: eind ? oplossing.trim() : '', changes: eind === 'invoice' ? wijzigingVelden(wijz) : [], notify: informeer && !!bericht.trim(), message: bericht.trim(), niveau: niveau || null, start: wanneer.eerder && wanneer.begin ? wanneer.begin : null })}>{eind ? 'Boeken en afronden' : 'Boeken'}</button></div>
     </>);
 }
 

@@ -119,12 +119,15 @@ def gebruik_erbij(c: Ctx, subs: list[dict]) -> None:
 
 @api('px.inkoop.opzeg.uitvoeren')
 def px_inkoop_opzeg_uitvoeren(c: Ctx, b: dict) -> dict:
-    """{items: [{id, mode: 'opzeggen'|'minder', qty?, when: 'nu'|'einde'|'JJJJ-MM-DD'}], ticketId?, confirm}: per abonnement uitvoeren.
+    """{items: [{id, mode: 'opzeggen'|'minder', qty?, when: 'nu'|'einde'|'JJJJ-MM-DD'}], ticketId?, requestId?, confirm}: per abonnement uitvoeren.
     Minderen buiten het 7-dagenvenster = geplande verlaging (direct na de verlenging uitgevoerd door de app)."""
-    from .h_pax8inkoop import px_inkoop_opzeggen, px_inkoop_wijzig
+    from .h_pax8inkoop import _aanvraag_bijwerken, _aanvraag_vrij, px_inkoop_opzeggen, px_inkoop_wijzig
     _eis(c)
     if not b.get('confirm'):
         raise ApiFout('Bevestig het opzeggen.')
+    if b.get('requestId'):
+        _aanvraag_vrij(str(b['requestId']))
+    contracten = []
     tk = {'ticketId': b['ticketId']} if b.get('ticketId') else {}
     namen = {x['id']: x['name'] for x in _bedrijven_alle()}
     uit, wat = [], []
@@ -138,17 +141,22 @@ def px_inkoop_opzeg_uitvoeren(c: Ctx, b: dict) -> dict:
                     raise ApiFout(f"Nieuw aantal ({n}) is niet lager dan nu ({s['qty']}).")
                 if advies(s)['reduceNow']:
                     r = px_inkoop_wijzig(c, {'id': sid, 'quantity': n, **tk})
+                    contracten.append(r.get('contract') or '')
                     uit.append({'id': sid, 'ok': True, 'text': r.get('what') or f"{s['product']}: nu {n}."})
                 else:
                     t = _plannen(c, s, n, b.get('ticketId'))
+                    contracten.append('Contract: wordt aangepast zodra de verlaging in Pax8 ingaat.')
                     uit.append({'id': sid, 'ok': True, 'planned': True, 'text': t})
             else:
                 wanneer = str(it.get('when') or ('nu' if advies(s)['now'] else 'einde'))
                 r = px_inkoop_opzeggen(c, {'id': sid, 'when': wanneer, 'confirm': True, **tk})
+                contracten.append(r.get('contract') or '')
                 uit.append({'id': sid, 'ok': True, 'text': r.get('what') or 'Opgezegd.'})
             wat.append(uit[-1]['text'])
         except ApiFout as e:
             uit.append({'id': sid, 'ok': False, 'text': f"{it.get('product') or sid}: {e}"})
+    if b.get('requestId') and wat:   # licentieaanvraag (-N): het contract is hier al geregeld, afronden doet het niet nog eens
+        _aanvraag_bijwerken(c, str(b['requestId']), '', ' '.join(wat), ' '.join(x for x in contracten if x))
     return {'results': uit, 'what': ' '.join(wat)}
 
 

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, CircleDot, FileText, History, Mail, NotebookPen, PackageCheck, PlayCircle, Save, Send, Sparkles, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
+import { ContactSnel } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 
@@ -165,6 +166,8 @@ export function KlantBericht({ d, v, opties, start, close }) {
   const [fase, setFase] = useState(start.phaseId ?? (start.kind === 'oplevering' && v.klaar ? 'oplevering' : start.kind === 'fase' ? (v.phases.filter((f) => f.state === 'af').slice(-1)[0]?.id ?? 'project') : 'project'));
   const fObj = v.phases.find((f) => String(f.id) === String(fase));
   const [aan, setAan] = useState(() => { const c = (opties.contacts || []).find((x) => x.primary) || (opties.contacts || [])[0]; return c ? [c.email] : []; });
+  const [contacten, setContacten] = useState(opties.contacts || []);
+  const [erbij, setErbij] = useState(false);
   const [extra, setExtra] = useState('');
   const [cc, setCc] = useState('');
   const [rap, setRap] = useState(!['vraag', 'planning', 'vrij'].includes(start.kind || 'voortgang'));
@@ -206,11 +209,14 @@ export function KlantBericht({ d, v, opties, start, close }) {
       <div className="pk-2">
         <div>
           <label className="f">Aan</label>
-          {(opties.contacts || []).length ? (
-            <div className="pk-aan">{opties.contacts.map((c) => (
+          {contacten.length ? (
+            <div className="pk-aan">{contacten.map((c) => (
               <label key={c.id} className={aan.includes(c.email) ? 'aan' : ''}><input type="checkbox" checked={aan.includes(c.email)} onChange={(e) => setAan(e.target.checked ? [...aan, c.email] : aan.filter((x) => x !== c.email))} />
                 <span><b>{c.name}</b>{c.primary && <Chip k="b">primair</Chip>}<br /><small>{c.email}{c.title ? ` · ${c.title}` : ''}</small></span></label>))}</div>)
             : <div className="hint">Geen contactpersonen met een e-mailadres bij {p.company || 'deze klant'}; vul hieronder een adres in.</div>}
+          {erbij ? <ContactSnel mailNodig bedrijf={{ id: p.companyId, name: p.company }} onAnnuleer={() => setErbij(false)}
+            onKlaar={(c) => { setContacten((l) => [...l.filter((x) => x.id !== c.id), c]); setAan((l) => [...new Set([...l, c.email])]); setErbij(false); }} />
+            : p.companyId != null && <button type="button" className="linkknop" onClick={() => setErbij(true)}>Nieuwe contactpersoon aanmaken</button>}
           <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Ander e-mailadres (meerdere met ; of ,)" style={{ marginTop: 6 }} />
           <label className="f">Cc</label>
           <input value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Bijv. een collega" />

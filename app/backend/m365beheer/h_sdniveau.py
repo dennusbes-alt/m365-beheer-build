@@ -396,7 +396,7 @@ def sd_triage(c: Ctx, b: dict) -> dict:
     from .h_servicedesk import _CACHE as SDC
     SDC.clear()
     ok = sum(1 for r in res if r['ok'])
-    c.L(f'Triage: {ok} ticket(s) bijgewerkt' + (f', {len(res) - ok} niet gelukt' if ok < len(res) else '') + '.')
+    c.L(f'Tickets verdelen: {ok} ticket(s) bijgewerkt' + (f', {len(res) - ok} niet gelukt' if ok < len(res) else '') + '.')
     return {'results': res, 'ok': ok, 'failed': len(res) - ok}
 
 

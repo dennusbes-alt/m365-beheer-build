@@ -1,4 +1,5 @@
 """Vaste procedure bij nieuwe medewerker / uit dienst: eerst Microsoft 365, dan telefonie (v2.130 en v2.132, 'tel.proc.').
+Sinds v2.135 ook voor klanten met een server en (als aanbod) voor alle andere klanten: zie h_svproc. Dit bestand bewaart en bewaakt ze allemaal.
 
 Geldt alleen voor de klant(en) in KLANTEN (SHA-256 van het eerste woord van de bedrijfsnaam: geen klantnamen in de code). Bij alle andere
 klanten geeft `info` {active: False} en verandert er niets.
@@ -129,6 +130,9 @@ def _m365_stap(r: dict) -> dict:
 
 def stappen(r: dict, abo: dict | None) -> list[dict]:
     """Microsoft 365 en daarna telefonie. Procedures die al klaar waren voordat Microsoft 365 erbij hoorde, houden hun oude stappen."""
+    if (r.get('variant') or 'tel') != 'tel':
+        from .h_svproc import stappen as sv
+        return sv(r)
     tel = [{**s, 'deel': 'tel'} for s in _tel_stappen(r, abo)]
     return tel if r.get('status') != 'open' and 'm365' not in (r.get('klaar') or {}) else [_m365_stap(r), *tel]
 
@@ -198,9 +202,10 @@ def _beeld(r: dict, abo: dict | None) -> dict:
     for s in st:
         s['klaar'] = (r.get('klaar') or {}).get(s['key'])
     nu = next((s['key'] for s in st if not s['klaar']), None)
-    vast = r['soort'] == 'uit' or bool(r.get('bron'))
-    m = r.get('m365') or {}
-    return {**r, 'm365': {**m, 'bezig': (m.get('bezig') or 0) > datetime.now().timestamp() - 300} if m else None,
+    from .h_svproc import JOB_MAX, stand_fasen, van
+    vast = r['soort'] == 'uit' or bool(r.get('bron')) or van(r) != 'tel'
+    m, sv, t = r.get('m365') or {}, r.get('server') or {}, datetime.now().timestamp()
+    return {**r, 'variant': van(r), 'fasen': stand_fasen(r, st), 'server': {**sv, 'bezig': (sv.get('bezig') or 0) > t - JOB_MAX} if sv else None, 'm365': {**m, 'bezig': (m.get('bezig') or 0) > datetime.now().timestamp() - 300} if m else None,
             'stappen': st, 'nu': nu, 'compleet': vast, 'gedaan': sum(1 for s in st if s['klaar'])}
 
 
@@ -234,15 +239,25 @@ def _zelfde(a: str, b: str) -> bool:
 @api('tel.proc.info')
 def info(c: Ctx, b: dict) -> dict:
     """{companyId, company, ticketId?, title?, kort?}: geldt de procedure, wat loopt er op dit ticket, welke extensies zijn volgens de app vrij."""
-    if not geldt(b.get('company')):
-        return {'active': False}
+    from .h_svproc import fasen, synct, variant, wat
+    v_ = variant(b.get('company'))
     if b.get('kort'):
-        return {'active': True}
-    _zet_auth(c)
-    d = _lees(bool(b.get('fresh')))
-    abo = abonnement(b.get('companyId'), str(b.get('company') or ''), d)
+        return {'active': bool(v_), 'variant': v_}
     tid = int(b['ticketId']) if b.get('ticketId') else None
     soort = soort_van_titel(b.get('title')) if tid else ''
+    if not v_ and not tid:
+        return {'active': False}
+    _zet_auth(c)
+    if not v_:   # gewone klant: de korte procedure aanbieden als het ticket erover gaat, nooit verplicht
+        d = _lees(bool(b.get('fresh')))
+        runs = [_beeld(r, None) for r in d['runs'] if r['ticketId'] == tid and r['status'] != 'gestopt']
+        if not soort and not runs:
+            return {'active': False}
+        return {'active': True, 'variant': 'm365', 'vast': False, 'wat': wat('m365'), 'expects': soort, 'skipped': (d['verwacht'].get(str(tid)) or {}).get('niet') or '', 'runs': runs, 'pool': [],
+                'fasen': {s: fasen('m365', s) for s in ('nieuw', 'uit')}}
+    d = _lees(bool(b.get('fresh')))
+    abo = abonnement(b.get('companyId'), str(b.get('company') or ''), d) if v_ == 'tel' else None
+    sync = v_ == 'server' and synct(b.get('companyId'))
     v = d['verwacht'].get(str(tid)) if tid else None
     if soort and not v and not any(r['ticketId'] == tid for r in d['runs']):   # onthouden: dit ticket kan niet af zonder procedure
         try:
@@ -252,15 +267,17 @@ def info(c: Ctx, b: dict) -> dict:
                 _schrijf(d2)
         except Exception as e:  # noqa: BLE001 - het ticket moet altijd opengaan
             log.info('Procedure verwacht op ticket: %s', str(e)[:160])
-    return {'active': True, 'expects': '' if (v or {}).get('niet') else soort or (v or {}).get('soort', ''), 'skipped': (v or {}).get('niet') or '', 'portal': PORTAAL, 'free': VRIJ, 'product': abo, 'canSet': is_directie(c.staat),
+    return {'active': True, 'variant': v_, 'vast': True, 'wat': wat(v_), 'fasen': {s: fasen(v_, s, sync) for s in ('nieuw', 'uit')}, 'expects': '' if (v or {}).get('niet') else soort or (v or {}).get('soort', ''), 'skipped': (v or {}).get('niet') or '', 'portal': PORTAAL, 'free': VRIJ, 'product': abo, 'canSet': is_directie(c.staat),
             'runs': [_beeld(r, abo) for r in d['runs'] if tid and r['ticketId'] == tid and r['status'] != 'gestopt'],
             'pool': [v for v in d['vrij'] if v['status'] == 'vrij']}
 
 
-def begin(soort: str, ticket_id, nummer: str, company_id, company: str, naam: str, email: str = '', by: str = '', run_id: str = '') -> dict | None:
+def begin(soort: str, ticket_id, nummer: str, company_id, company: str, naam: str, email: str = '', by: str = '', run_id: str = '', kort: bool = False) -> dict | None:
     """Werkwijze klaarzetten op het ticket. Loopt er al een voor dezelfde medewerker, dan die (alleen leeg e-mailadres aanvullen)."""
     naam, email = _schoon(naam)[:100], str(email or '').strip()[:120]
-    if not geldt(company) or not ticket_id:
+    from .h_svproc import synct, variant
+    v_ = variant(company) or ('m365' if kort else '')
+    if not ticket_id or not (v_ or run_id):
         return None
     with _lock:
         d = _lees(True)
@@ -274,7 +291,9 @@ def begin(soort: str, ticket_id, nummer: str, company_id, company: str, naam: st
                 al['email'] = email
                 _schrijf(d)
             return al
-        r = {'id': uuid.uuid4().hex[:10], 'ts': datetime.now().timestamp(), 'at': _nu(), 'by': by, 'soort': soort, 'ticketId': int(ticket_id), 'ticketNumber': nummer or '',
+        if not v_:
+            return None
+        r = {'id': uuid.uuid4().hex[:10], 'variant': v_, 'sync': v_ == 'server' and synct(company_id), 'ts': datetime.now().timestamp(), 'at': _nu(), 'by': by, 'soort': soort, 'ticketId': int(ticket_id), 'ticketNumber': nummer or '',
              'companyId': company_id, 'company': str(company or '')[:100], 'naam': naam, 'email': email, 'bron': '', 'esim': '', 'velden': {}, 'klaar': {}, 'status': 'open'}
         d['runs'].append(r)
         _schrijf(d)
@@ -286,7 +305,9 @@ def begin(soort: str, ticket_id, nummer: str, company_id, company: str, naam: st
 def start(c: Ctx, b: dict) -> dict:
     """{soort: nieuw|uit, ticketId, ticketNumber, companyId, company, naam, email}"""
     _zet_auth(c)
-    if not geldt(b.get('company')):
+    from .h_svproc import variant, wat
+    v_ = variant(b.get('company'))
+    if not v_ and not b.get('kort'):
         raise ApiFout('Voor deze klant geldt geen vaste procedure.')
     if b.get('soort') not in ('nieuw', 'uit'):
         raise ApiFout('Kies nieuwe medewerker of uit dienst.')
@@ -296,8 +317,8 @@ def start(c: Ctx, b: dict) -> dict:
         raise ApiFout('Open dit vanuit een ticket, zodat alle stappen worden vastgelegd.')
     if b.get('email') and not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', str(b['email']).strip()):
         raise ApiFout('Dit e-mailadres klopt niet.')
-    r = begin(b['soort'], b['ticketId'], str(b.get('ticketNumber') or ''), b.get('companyId'), b['company'], b['naam'], b.get('email') or '', _ik(c))
-    c.L(f"Procedure {'nieuwe medewerker' if r['soort'] == 'nieuw' else 'uit dienst'} gestart voor {r['naam']}: eerst Microsoft 365, daarna telefonie.")
+    r = begin(b['soort'], b['ticketId'], str(b.get('ticketNumber') or ''), b.get('companyId'), b['company'], b['naam'], b.get('email') or '', _ik(c), kort=bool(b.get('kort')))
+    c.L(f"Procedure {'nieuwe medewerker' if r['soort'] == 'nieuw' else 'uit dienst'} gestart voor {r['naam']}: {wat(r.get('variant') or 'tel')}.")
     return {'run': _beeld(r, abonnement(r['companyId'], r['company']))}
 
 
@@ -337,9 +358,12 @@ def m365_stand(staat, r: dict, email: str = '') -> dict:
         p.append({'ok': bool(goed), 'tekst': wel if goed else niet})
     if r['soort'] == 'uit':
         punt(not u.get('accountEnabled'), 'Aanmelden is geblokkeerd', 'Aanmelden is nog niet geblokkeerd')
-        punt(pv and pv.get('RecipientTypeDetails') == 'SharedMailbox', 'Het postvak is een gedeeld postvak', 'Het postvak is nog geen gedeeld postvak' if pv else 'Er is geen postvak gevonden')
+        eigen = (r.get('variant') or 'tel') == 'tel'   # gedeeld postvak en _Archief_ zijn afspraken met die klant
+        if eigen:
+            punt(pv and pv.get('RecipientTypeDetails') == 'SharedMailbox', 'Het postvak is een gedeeld postvak', 'Het postvak is nog geen gedeeld postvak' if pv else 'Er is geen postvak gevonden')
         punt(not lic, 'De licenties zijn verwijderd', 'Er staan nog licenties op het account')
-        punt(str(u.get('displayName') or '').lower().startswith(ARCHIEF.lower()), f'{ARCHIEF} staat voor de naam', f'{ARCHIEF} staat nog niet voor de naam')
+        if eigen:
+            punt(str(u.get('displayName') or '').lower().startswith(ARCHIEF.lower()), f'{ARCHIEF} staat voor de naam', f'{ARCHIEF} staat nog niet voor de naam')
     else:
         punt(u.get('accountEnabled'), 'De medewerker kan aanmelden', 'Aanmelden staat uit')
         punt(lic, 'Er is een licentie toegewezen', 'Er is nog geen licentie toegewezen')
@@ -421,7 +445,7 @@ def m365(c: Ctx, b: dict) -> dict:
         if len(reden) < 10:
             raise ApiFout('Schrijf in een paar woorden waarom je toch doorgaat.')
         if r['soort'] == 'nieuw' and not (email or r.get('email')):
-            raise ApiFout('Vul het nieuwe e-mailadres in: telefonie heeft dat nodig.')
+            raise ApiFout('Vul het nieuwe e-mailadres in: dat is nodig voor de volgende stap.')
         return _rond_stap_af(c, {'id': r['id'], 'ticketId': r['ticketId'], 'stap': 'm365'},
                              {'email': email or r.get('email') or '', 'm365': {**r['m365'], 'reden': reden[:300], 'bezig': 0}})
     uit = _controleer(c, c.staat, r, email)
@@ -493,8 +517,15 @@ def _klaar(c: Ctx, r: dict, st: list[dict]) -> None:
     v = r['velden']
     m = r.get('m365') or {}
     ms = [f"Microsoft 365, niet volledig volgens de controle. Reden: {m['reden']}"] if m.get('reden') else ['Microsoft 365 gecontroleerd: ' + '; '.join(x['tekst'] for x in m.get('punten') or []) + '.'] if m.get('punten') else []
-    regels = [f"Medewerker: {r['naam']}" + (f" ({r['email']})" if r.get('email') else ''), f"Extensie: {v.get('ext', '')}", f"Mobiel nummer: {v.get('nummer', '')}", *ms]
-    if r['soort'] == 'uit':
+    from .h_svproc import samenvatting, van
+    regels = [f"Medewerker: {r['naam']}" + (f" ({r['email']})" if r.get('email') else '')]
+    if van(r) != 'tel':
+        regels += [*ms, *samenvatting(r)]
+    else:
+        regels += [f"Extensie: {v.get('ext', '')}", f"Mobiel nummer: {v.get('nummer', '')}", *ms]
+    if van(r) != 'tel':
+        pass
+    elif r['soort'] == 'uit':
         regels.append(f"De extensie heet nu '{VRIJ}' en is NIET opgezegd; de directie loopt de vrije extensies eind van de maand na.")
     else:
         regels.append('Bestaande vrije extensie hergebruikt, niets besteld.' if r['bron'] == 'vrij' else 'Nieuw abonnement besteld' + (f": {r['abonnement']}." if r.get('abonnement') else '.'))
@@ -518,7 +549,7 @@ def _rond_stap_af(c: Ctx, b: dict, extra: dict | None = None) -> dict:
     with _lock:
         d = _lees(True)
         r = _run(d, b['id'], b.get('ticketId'))
-        abo = abonnement(r['companyId'], r['company'], d)
+        abo = abonnement(r['companyId'], r['company'], d) if (r.get('variant') or 'tel') == 'tel' else None
         beeld = _beeld(r, abo)
         if beeld['nu'] != b.get('stap'):
             raise ApiFout('Deze stap is al gedaan of nog niet aan de beurt (misschien door een collega). Het overzicht is bijgewerkt.')
@@ -542,10 +573,11 @@ def _rond_stap_af(c: Ctx, b: dict, extra: dict | None = None) -> dict:
             r['status'], r['doneAt'] = 'klaar', _nu()
             na = _beeld(r, abo)
         _schrijf(d)
-    c.L(f"{'Microsoft 365' if s['key'] == 'm365' else 'Telefonie'} {r['naam']}: {s['titel']}.")
+    from .h_svproc import wat
+    c.L(f"{ {'m365': 'Microsoft 365', 'tel': 'Telefonie'}.get(s['deel'], 'Procedure')} {r['naam']}: {s['titel']}.")
     if r['status'] == 'klaar':
         _klaar(c, r, na['stappen'])
-        c.L(f"Microsoft 365 en telefonie voor {r['naam']} zijn helemaal geregeld.")
+        c.L(f"{wat(r.get('variant') or 'tel')} voor {r['naam']}: helemaal geregeld.")
     return {'run': na}
 
 
@@ -559,8 +591,11 @@ def stap(c: Ctx, b: dict) -> dict:
         if len(hoe) < 5:
             raise ApiFout('Verstuur de e-sim via de app, of vul in hoe en aan wie je hem hebt gegeven.')
         extra = {'verstuurd': hoe[:200]}
+    from .h_svproc import EIGEN_KNOP
+    if b.get('stap') in EIGEN_KNOP:
+        raise ApiFout(f"Gebruik de knoppen bij deze stap ({EIGEN_KNOP[b['stap']]}).")
     if b.get('stap') == 'm365':
-        raise ApiFout('Laat de app controleren of Microsoft 365 klopt; dan gaat telefonie open.')
+        raise ApiFout('Laat de app controleren of Microsoft 365 klopt; dan gaat de volgende stap open.')
     if b.get('stap') == 'afronden':
         raise ApiFout("Gebruik de knop 'Besteld', dan komt het abonnement ook op het contract.")
     return _rond_stap_af(c, b, extra)
@@ -585,10 +620,12 @@ def terug(c: Ctx, b: dict) -> dict:
         for s in st[n:]:
             if r['klaar'].pop(s['key'], None):
                 _pool(d, r, s['key'], True, '')
+        for s in st[n:]:   # v2.135: uitkomst van de stappen bij serverklanten
+            r.pop(s['key'], None) if s['key'] in ('server', 'thuis', 'vpn', 'gegevens') else None
         if st[n]['key'] == 'zoek':
             r['bron'], r['esim'], r['velden'] = '', '', {}
         _schrijf(d)
-    c.L(f"Telefonie {r['naam']}: terug naar '{st[n]['titel']}'.")
+    c.L(f"Procedure {r['naam']}: terug naar '{st[n]['titel']}'.")
     return {'run': _beeld(r, abo)}
 
 
@@ -703,10 +740,10 @@ def eis_klaar(ticket_id) -> None:
     """Een ticket met een lopende procedure, of een waarop die nog moet beginnen, kan nog niet worden afgerond."""
     namen = open_op_ticket(ticket_id) and open_op_ticket(ticket_id, True)   # vers nakijken: een collega kan hem net hebben afgerond
     if namen:
-        raise ApiFout(f"De procedure voor {' en '.join(namen)} (Microsoft 365 en telefonie) is nog niet klaar. Open het ticket en doorloop bovenaan de laatste stappen, "
+        raise ApiFout(f"De procedure voor {' en '.join(namen)} is nog niet klaar. Open het ticket en doorloop bovenaan de laatste stappen, "
                       'of stop de procedure daar met een reden.')
     if _vergeten(ticket_id) and _vergeten(ticket_id, True):
-        raise ApiFout('Dit ticket gaat over een medewerker in of uit dienst. Open het ticket en start bovenaan de procedure (Microsoft 365 en telefonie), '
+        raise ApiFout('Dit ticket gaat over een medewerker in of uit dienst. Open het ticket en start bovenaan de procedure, '
                       'of geef daar aan waarom die niet nodig is.')
 
 
@@ -732,6 +769,7 @@ def overzicht(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     d = _lees(bool(b.get('fresh')))
     mnd = date.today().isoformat()[:7]
+    d['runs'] = [r for r in d['runs'] if (r.get('variant') or 'tel') == 'tel']   # dit overzicht gaat over telefonie
     laatste = max(d['runs'] + d['vrij'], key=lambda x: x.get('ts', 0), default=None)
     if not laatste:   # nog geen ticket met deze werkwijze: de klant uit de Autotask-koppeling
         from . import h_autotask as A

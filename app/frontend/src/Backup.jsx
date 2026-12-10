@@ -10,9 +10,9 @@ import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
 
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
 const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d5dee6' };
-// Afgelopen 7 dagen als blokjes (groen = geslaagd, oranje = gedeeltelijk, rood = mislukt, grijs = geen back-up)
+// Afgelopen 7 dagen als blokjes (groen = geslaagd, oranje = gedeeltelijk, rood = mislukt, grijs = geen back-up, gestreept = niet bekend)
 export const Week = ({ w }) => (!w || !w.length ? <span className="hint" style={{ margin: 0 }}>-</span> : (
-  <span className="bk-week">{w.map((d) => <i key={d.d} style={{ background: DAGKLEUR[d.s] }} title={`${d.d.split('-').reverse().join('-')}: ${d.s === 'ok' ? 'geslaagd' : d.s === 'warn' ? 'gedeeltelijk' : d.s === 'err' ? 'mislukt' : 'geen back-up'}${d.n ? ` (${d.n}x)` : ''}`} />)}</span>));
+  <span className="bk-week">{w.map((d) => <i key={d.d} className={d.s === '?' ? 'onb' : ''} style={d.s === '?' ? undefined : { background: DAGKLEUR[d.s] }} title={`${d.d.split('-').reverse().join('-')}: ${d.s === 'ok' ? 'geslaagd' : d.s === 'warn' ? 'gedeeltelijk' : d.s === 'err' ? 'mislukt' : d.s === '?' ? 'niet bekend (Datto geeft alleen de laatste back-ups door)' : 'geen back-up'}${d.n ? ` (${d.n}x)` : ''}`} />)}</span>));
 const openUrl = (url) => act('open.url', { url }, { nobusy: true, quiet: true });
 
 // Restore: terugzetten gebeurt in de Datto-portal (geen API); de app legt het vast op een ticket (actief, bestaand of snel nieuw)
@@ -405,7 +405,7 @@ export default function Backup() {
                       const terug = k.items.filter((i) => i.origin && kiesItem.includes(i.key)).map((i) => i.key);
                       return (
                         <div className={`btns${gekozen.length || terug.length ? ' sdq-bulk' : ''}`} style={{ margin: '4px 0 8px', alignItems: 'center', minHeight: 32 }}>
-                          <small className="hint" style={{ margin: 0 }}>Staan hier apparaten van meerdere klanten? Selecteer ze en wijs ze toe aan de juiste klant; dat geldt daarna voor iedereen.</small>
+                          <small className="hint" style={{ margin: 0 }}>{k.name === 'Nog geen klant gekozen' ? 'Van deze onderdelen kon de app niet zien van welke klant ze zijn. Selecteer ze en wijs ze toe; dat hoeft maar één keer en geldt voor iedereen.' : 'Hoort hier iets bij een andere klant? Selecteer het en wijs het toe; dat geldt daarna voor iedereen.'}{k.items.some((i) => (i.week || []).some((x) => x.s === '?')) && ' Gestreepte dagen zijn niet bekend: Datto geeft alleen de laatste back-ups door. De app onthoudt ze vanaf nu, dus na een week is dit compleet.'}</small>
                           {gekozen.length > 0 && <Btn s v="p" icon={UserCheck} onClick={() => toewijzen(gekozen)}>{gekozen.length} toewijzen aan klant...</Btn>}
                           {terug.length > 0 && <Btn s icon={Undo2} onClick={() => toewijzen(terug, '')}>{terug.length} terugzetten</Btn>}
                         </div>);

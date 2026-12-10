@@ -1,6 +1,6 @@
 // Contactgegevens bij een ticket: contactpersoon, klant en locatie (bellen, mailen, langsgaan), elk met een kopieerknop.
 import { useEffect, useState } from 'react';
-import { Contact as ContactIcoon, Copy, UserPlus } from 'lucide-react';
+import { Contact as ContactIcoon, Copy, Mail, UserPlus } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Loading } from './ui.jsx';
@@ -34,13 +34,14 @@ function ContactInfo({ t, close }) {
 
 // Snel een contactpersoon aanmaken in Autotask (in een venster of formulier): alleen naam verplicht, e-mail en telefoon optioneel.
 // onKlaar(contact) na aanmaken; onAnnuleer() terug.
-export function ContactSnel({ bedrijf, onKlaar, onAnnuleer, start = '' }) {
+// mailNodig: de contactpersoon krijgt direct een e-mail, dus het e-mailadres is dan verplicht.
+export function ContactSnel({ bedrijf, onKlaar, onAnnuleer, start = '', mailNodig = false }) {
   const w = start.trim().split(/\s+/);
   const [v, setV] = useState({ firstName: start.includes('@') ? '' : w[0] || '', lastName: start.includes('@') ? '' : w.slice(1).join(' '),
     email: start.includes('@') ? start.trim() : '', phone: '' });
   const [bezig, setBezig] = useState(false);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
-  const mailOk = !v.email.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email.trim());
+  const mailOk = (!mailNodig && !v.email.trim()) || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email.trim());
   const maak = async () => {
     setBezig(true);
     const r = await act('at.contact.nieuw', { ...v, companyId: bedrijf.id, companyName: bedrijf.name }, { msg: 'Contactpersoon aanmaken in Autotask...' });
@@ -54,7 +55,7 @@ export function ContactSnel({ bedrijf, onKlaar, onAnnuleer, start = '' }) {
         <div><label className="f">Voornaam</label><input value={v.firstName} onChange={z('firstName')} autoFocus style={{ width: '100%' }} /></div>
         <div><label className="f">Achternaam</label><input value={v.lastName} onChange={z('lastName')} style={{ width: '100%' }} /></div>
         <div><label className="f">Telefoon of 06-nummer (optioneel)</label><input type="text" inputMode="tel" value={v.phone} onChange={z('phone')} style={{ width: '100%' }} /></div>
-        <div><label className="f">E-mailadres (optioneel)</label><input type="text" inputMode="email" value={v.email} onChange={z('email')} style={{ width: '100%' }} /></div>
+        <div><label className="f">E-mailadres{mailNodig ? '' : ' (optioneel)'}</label><input type="text" inputMode="email" value={v.email} onChange={z('email')} style={{ width: '100%' }} /></div>
       </div>
       <div className="btns" style={{ marginTop: 8 }}><Btn s onClick={onAnnuleer}>Annuleren</Btn>
         <Btn s v="p" icon={UserPlus} disabled={bezig || !v.firstName.trim() || !v.lastName.trim() || !mailOk} onClick={maak}>Aanmaken en kiezen</Btn></div>
@@ -62,7 +63,7 @@ export function ContactSnel({ bedrijf, onKlaar, onAnnuleer, start = '' }) {
 }
 
 // Product toewijzen aan een gebruiker (contactpersoon) van het bedrijf; bestaat die nog niet, dan hier aanmaken (inline, geen tweede venster)
-export function GebruikerKiezen({ companyId, company, value, onChange, label = 'Voor welke gebruiker (optioneel)' }) {
+export function GebruikerKiezen({ companyId, company, value, onChange, label = 'Voor welke gebruiker (optioneel)', leeg = 'Niet aan een gebruiker toewijzen', mailNodig = false }) {
   const [lijst, setLijst] = useState(null);
   const [nieuw, setNieuw] = useState(false);
   useEffect(() => {
@@ -70,19 +71,66 @@ export function GebruikerKiezen({ companyId, company, value, onChange, label = '
     api('at.contacten', { companyId, companyName: company }, { quiet: true }).then((r) => setLijst(r.contacts || [])).catch(() => setLijst([]));
   }, [companyId, company]);
   if (companyId == null) return null;
+  const gekozen = (lijst || []).find((c) => c.id === value);
   return (
     <div style={{ marginTop: 6 }}>
       {label && <label className="f">{label}</label>}
-      {nieuw ? <ContactSnel bedrijf={{ id: companyId, name: company }} onAnnuleer={() => setNieuw(false)}
-        onKlaar={(c) => { setLijst((l) => [c, ...(l || [])]); onChange(c.id); setNieuw(false); }} /> : (
+      {nieuw ? <ContactSnel mailNodig={mailNodig} bedrijf={{ id: companyId, name: company }} onAnnuleer={() => setNieuw(false)}
+        onKlaar={(c) => { setLijst((l) => [c, ...(l || []).filter((x) => x.id !== c.id)]); onChange(c.id, c); setNieuw(false); }} /> : (
         <div className="btns" style={{ margin: 0 }}>
-          <select value={value || ''} onChange={(e) => onChange(e.target.value ? +e.target.value : null)} style={{ minWidth: 240 }}>
-            <option value="">{lijst === null ? 'Ophalen...' : 'Niet aan een gebruiker toewijzen'}</option>
-            {(lijst || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : ''}</option>)}
+          <select value={value || ''} onChange={(e) => onChange(e.target.value ? +e.target.value : null, (lijst || []).find((c) => String(c.id) === e.target.value))} style={{ minWidth: 240 }}>
+            <option value="">{lijst === null ? 'Ophalen...' : leeg}</option>
+            {(lijst || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.email ? ` (${c.email})` : mailNodig ? ' - geen e-mailadres' : ''}</option>)}
           </select>
-          <Btn s icon={UserPlus} onClick={() => setNieuw(true)}>Nieuwe gebruiker</Btn>
+          <Btn s icon={UserPlus} onClick={() => setNieuw(true)}>{mailNodig ? 'Nieuwe contactpersoon' : 'Nieuwe gebruiker'}</Btn>
         </div>)}
+      {mailNodig && !nieuw && gekozen && !gekozen.email && <AdresAanvullen key={gekozen.id} companyId={companyId} contact={gekozen}
+        onKlaar={(c) => { setLijst((l) => (l || []).map((x) => (x.id === c.id ? c : x))); onChange(c.id, c); }} />}
     </div>);
+}
+
+// De gekozen contactpersoon heeft nog geen e-mailadres: hier invullen, het wordt in Autotask bewaard
+function AdresAanvullen({ companyId, contact, onKlaar }) {
+  const [v, setV] = useState('');
+  const [bezig, setBezig] = useState(false);
+  const bewaar = async () => {
+    setBezig(true);
+    const r = await act('bd.contact.opslaan', { companyId, id: contact.id, fields: { emailAddress: v.trim() } }, { msg: 'E-mailadres opslaan in Autotask...' });
+    setBezig(false);
+    if (r) onKlaar({ ...contact, email: v.trim() });
+  };
+  return (
+    <div className="mnr-adres"><label className="f" htmlFor="mnr-adres">{contact.name} heeft nog geen e-mailadres. Vul het in; de app bewaart het in Autotask.</label>
+      <div className="btns" style={{ margin: 0 }}><input type="text" id="mnr-adres" inputMode="email" value={v} onChange={(e) => setV(e.target.value)} placeholder="naam@klant.nl" />
+        <Btn s v="p" disabled={bezig || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim())} onClick={bewaar}>Opslaan</Btn></div></div>);
+}
+
+/** Contactpersoon van een ticket voor een venster dat mailt: [contact | null, zetten]. Werkt voor het ticketvenster en voor de ticketlijsten. */
+export function useTicketContact(t) {
+  const [nieuw, setNieuw] = useState(null);
+  useEffect(() => { setNieuw(null); }, [t.id, t.contactId]);
+  const c = typeof t.contact === 'object' ? t.contact : t.contact ? { name: t.contact, email: t.contactEmail || '' } : null;
+  return [nieuw || (t.contactId ? { name: '', email: '', ...c, id: t.contactId } : null), setNieuw];
+}
+
+/** 'Naar' bij alles wat naar de contactpersoon van een ticket gaat: tonen, een andere kiezen, een nieuwe aanmaken of het e-mailadres aanvullen.
+ *  De keuze komt meteen op het ticket, want daar gaat de mail naartoe. */
+export function MailNaar({ t, contact, onChange }) {
+  const [kies, setKies] = useState(false);
+  const zet = async (id, c) => {
+    if (!id || !c) return;
+    if (id !== contact?.id && !await act('sd.ticket.wijzig', { id: t.id, contactId: id }, { msg: 'Contactpersoon op het ticket zetten...' })) return;
+    onChange(c); setKies(false);
+    window.dispatchEvent(new CustomEvent('jd-ticket-vers', { detail: { id: t.id } }));
+  };
+  if (contact && !kies) return (
+    <div className="mnr"><div className="vpm-naar"><Mail size={14} /> Naar <b>{contact.name || 'de contactpersoon van het ticket'}</b>{contact.email ? ` (${contact.email})` : ''}
+      {t.companyId != null && <button type="button" className="linkknop" onClick={() => setKies(true)}>Andere of nieuwe contactpersoon</button>}</div>
+      {!contact.email && t.companyId != null && <AdresAanvullen key={contact.id} companyId={t.companyId} contact={contact} onKlaar={(c) => zet(c.id, c)} />}</div>);
+  return (
+    <div className="mnr">{!contact && <Msg kind="info">Dit ticket heeft nog geen contactpersoon. Kies er een, of maak hem hier aan; hij komt meteen op het ticket.</Msg>}
+      <GebruikerKiezen companyId={t.companyId} company={t.company} value={contact?.id || null} onChange={zet} label="Naar welke contactpersoon" leeg="Kies een contactpersoon" mailNodig />
+      {contact && <button type="button" className="linkknop" onClick={() => setKies(false)}>Toch {contact.name || 'de huidige contactpersoon'}</button>}</div>);
 }
 
 // Contactpersoon bewerken (bedrijfsvenster en ticketvenster): alle gegevens, actief en primair

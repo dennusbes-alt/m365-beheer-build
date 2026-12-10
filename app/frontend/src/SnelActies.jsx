@@ -117,7 +117,7 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
                   <div key={`${g}${m.id}`} className="wijs-rij">
                     <button type="button" role="menuitem" className={`${String(t?.assignedId) === rid(m) ? 'nu' : ''}${isHoofd ? ' kies' : ''}`}
                       onClick={() => klikNaam(m)} title={mee.length ? 'Als behandelaar kiezen' : 'Direct toewijzen als behandelaar'}>
-                      {isHoofd && <Check size={12} style={{ marginRight: 4, verticalAlign: -1 }} />}{m.name}{m.lead ? <small> · triage</small> : null}{o?.me && rid(m) === String(o.me.id) ? <small> · ik</small> : null}</button>
+                      {isHoofd && <Check size={12} style={{ marginRight: 4, verticalAlign: -1 }} />}{m.name}{m.lead ? <small> · verdeelt tickets</small> : null}{o?.me && rid(m) === String(o.me.id) ? <small> · ik</small> : null}</button>
                     {kanMee && <button type="button" className={`wijs-mee${isMee ? ' on' : ''}`} disabled={String(t?.assignedId) === rid(m) && !hoofd} onClick={() => toggleMee(m)}
                       title="Ook (of alleen) als tweede behandelaar: werkt mee aan het ticket (optioneel)"><Users size={12} /> mee</button>}
                   </div>);

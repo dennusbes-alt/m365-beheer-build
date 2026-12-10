@@ -6,7 +6,7 @@ import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
-import { LicentieKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
+import { LicentieBijKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { useM365 } from './koppelingen.js';
 import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
@@ -117,11 +117,11 @@ export const uitDienst = async (t, omg, opts = {}) => {
 
 function UitDienstVenster({ t, omg, opts, close }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
-  const heeftServer = (omg?.server || []).includes(String(t.companyId));
+  const heeftServer = !opts.alleenM365 && (omg?.server || []).includes(String(t.companyId));   // alleenM365: in de procedure is de server een eigen stap
   const vo = opts.vooraf || {};
   const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', email: vo.email || '' });
   const run = useRef(opts.runId || '');
-  const [doen, setDoen] = useState({ lic: true, server: heeftServer, m365: true });
+  const [doen, setDoen] = useState(opts.alleenServer ? { lic: false, server: true, m365: false } : { lic: true, server: heeftServer, m365: true });
   const [lic, setLic] = useState({ row: null, qty: 1 });
   const m365 = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = m365 === undefined || m365.ok;
@@ -144,7 +144,7 @@ function UitDienstVenster({ t, omg, opts, close }) {
     run.current = opts.runId || await telStart(tp, t, 'uit', naam, v.email);
     try {
       if (doen.server) {
-        const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups },
+        const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups, procRun: opts.alleenServer ? opts.runId : '' },
           { msg: 'Datto-job starten op de domeincontroller...' });
         if (r) { setJobs([{ ...r.job, component: `AD-account ${srv.sam} uitschakelen op ${r.device}` }]); gedaan.push('server'); }
       }
@@ -169,22 +169,22 @@ function UitDienstVenster({ t, omg, opts, close }) {
     </>);
   return (
     <>
-      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Medewerker uit dienst</h3>
+      <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />{opts.alleenServer ? 'Serveraccount uitschakelen' : 'Medewerker uit dienst'}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. {t.projectTask ? 'Werkticket van een projecttaak: de tijd komt op de projecttaak.' : 'Alles wat je hier en in Microsoft 365 doet, komt met tijd op dit ticket.'}</div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input type="text" value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
         <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input type="text" value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
         <div style={{ flex: 1.4, minWidth: 220 }}><label className="f">E-mailadres (optioneel)</label><input type="text" value={v.email} onChange={z('email')} placeholder="Om de medewerker in Microsoft 365 direct te kiezen" style={{ width: '100%' }} /></div>
       </div>
-      <div className="card" style={{ padding: 10, marginTop: 10 }}>
+      {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 10 }}>
         <Check checked={doen.lic} onChange={(x) => setDoen({ ...doen, lic: x })}><b><KeyRound size={14} /> Licentie opzeggen (Pax8)</b><div className="hint" style={{ margin: 0 }}>De directie zegt op en past het contract aan; het ticket wacht zolang op collega.</div></Check>
         {doen.lic && <div style={{ margin: '6px 0 0' }}>
           <LicentieOpzegKeuze t={t} value={lic} onChange={setLic} />
           {(lic.row || lic.vrij) && <div className="btns" style={{ margin: '6px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Aantal eraf</span>
-            <input type="number" min={1} max={lic.row?.qty} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>}
+            <input type="number" min={1} max={lic.row?.qty} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} />{lic.row && <span className="hint" style={{ margin: 0 }}>van {lic.row.qty}: daarna nog {Math.max(0, lic.row.qty - (+lic.qty || 0))}</span>}</div>}
           <LicentieOpzegUitleg v={lic} />
         </div>}
-      </div>
+      </div>}
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.server} onChange={(x) => setDoen({ ...doen, server: x })}><b><Server size={14} /> Serveraccount uitschakelen</b><div className="hint" style={{ margin: 0 }}>AD-account op {cfg.dc || 'de domeincontroller'} uitschakelen via Datto RMM (niet verwijderen, dus terug te draaien), met een willekeurig nieuw wachtwoord.</div></Check>
         {doen.server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px', alignItems: 'flex-end' }}>
@@ -194,9 +194,9 @@ function UitDienstVenster({ t, omg, opts, close }) {
           <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
         </div>}
       </div>}
-      <div className="card" style={{ padding: 10, marginTop: 8 }}>
+      {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>
-      </div>
+      </div>}
       <TelProcHint tp={tp} />
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <Btn v="p" icon={UserMinus} disabled={!kan} onClick={start}>{bezig ? 'Bezig...' : doen.lic || doen.server ? 'Uitvoeren' : 'Microsoft 365 openen'}</Btn></div>
@@ -215,12 +215,13 @@ export const omgevingenVergeten = () => { _omg = null; _omgT = 0; };
 
 function NieuweGebruiker({ t, omg, opts, close }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
-  const heeftServer = (omg?.server || []).includes(String(t.companyId));
+  const heeftServer = !opts.alleenM365 && (omg?.server || []).includes(String(t.companyId));   // alleenM365: in de procedure is de server een eigen stap
   const vo = opts.vooraf || {};
   const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', mobile: vo.mobile || '', title: vo.title || '' });
   const [licKeuze, setLicKeuze] = useState(opts.alleenServer ? 'geen' : opts.besteld ? 'vrij' : '');   // '' = nog kiezen, 'vrij' of 'bestellen'
   const [server, setServer] = useState(heeftServer && (opts.alleenServer || !(opts.besteld && vo.server)));
   const [m365W, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
+  const inProc = !!(opts.alleenM365 || (opts.alleenServer && opts.runId));
   const bestaat = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = bestaat === undefined || bestaat.ok;
   const run = useRef(opts.runId || '');
@@ -242,7 +243,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   };
   const serverStarten = async () => {
     const r = await act('omg.servergebruiker', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, template: srv.template.trim(), firstName: v.given.trim(),
-      lastName: v.sur.trim(), sam: srv.sam, password: srv.pw }, { msg: 'Datto-job starten op de domeincontroller...' });
+      lastName: v.sur.trim(), sam: srv.sam, password: srv.pw, procRun: opts.alleenServer ? opts.runId || '' : '' }, { msg: 'Datto-job starten op de domeincontroller...' });
     if (r) setJobs([{ ...r.job, component: `Servergebruiker ${srv.sam}@${r.domain} op ${r.device}` }]);
     return !!r;
   };
@@ -272,7 +273,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
         {klaar.includes('lic') && <Msg kind="ok">Bestelling doorgegeven ({lic.qty}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). Het ticket wacht op de directie. Zodra de licentie besteld is krijg je een melding;
           open dan het ticket en klik op <b>Gebruiker nu aanmaken</b> (alles staat dan al ingevuld).</Msg>}
         {cfg.sync && klaar.includes('server') && <Msg kind="info">Deze klant synchroniseert met Microsoft 365 (Entra Connect): het Microsoft 365-account verschijnt na de synchronisatie vanzelf. Wijs daarna de licentie toe.</Msg>}
-        <div className="foot"><button className="btn" onClick={() => close(true)}>Sluiten</button>
+        <div className="foot"><button className={inProc ? 'btn p' : 'btn'} onClick={() => close(true)}>{inProc ? 'Terug naar de procedure' : 'Sluiten'}</button>
           {licKeuze === 'vrij' && m365 && <button className="btn p" onClick={naarM365}><Cloud size={14} /> Verder: Microsoft 365-account</button>}</div>
       </> : <>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -286,14 +287,14 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           <label className="f" style={{ marginTop: 12 }}>1. Is er een Microsoft 365-licentie voor deze medewerker?</label>
           <div className="ng-keuze">
             <button type="button" className={licKeuze === 'vrij' ? 'on' : ''} onClick={() => setLicKeuze('vrij')}><CheckCircle2 size={18} /><span><b>Ja, er is een licentie vrij</b><small>Dan maak je het account nu aan.</small></span></button>
-            <button type="button" className={licKeuze === 'bestellen' ? 'on' : ''} onClick={() => setLicKeuze('bestellen')}><KeyRound size={18} /><span><b>Nee, eerst bestellen (Pax8)</b><small>Nu alleen de bestelling doorgeven; het account maak je na het bestellen.</small></span></button>
+            <button type="button" className={licKeuze === 'bestellen' ? 'on' : ''} onClick={() => setLicKeuze('bestellen')}><KeyRound size={18} /><span><b>Nee, er moet er een bij (Pax8)</b><small>Lopende licentie ophogen of een nieuwe bestellen; het account maak je daarna.</small></span></button>
           </div>
         </>}
         {opts.besteld && <Msg kind="ok">De licentie is besteld. Maak nu het account aan.{vo.server ? ' Het serveraccount is eerder al aangemaakt.' : ''}</Msg>}
 
         {licKeuze && <>
           {!opts.alleenServer && <label className="f" style={{ marginTop: 12 }}>2. Wat moet er gebeuren?</label>}
-          <div className="card" style={{ padding: 10, marginTop: 6, opacity: heeftServer ? 1 : 0.7 }}>
+          {!opts.alleenM365 && <div className="card" style={{ padding: 10, marginTop: 6, opacity: heeftServer ? 1 : 0.7 }}>
             <Check checked={server} onChange={(x) => setServer(x && heeftServer)}><Server size={14} /> <b>Serveraccount (Active Directory)</b>
               {heeftServer ? <> op {cfg.dc}{cfg.domain ? ` (${cfg.domain})` : ''}{cfg.auto ? <span className="hint" style={{ margin: 0 }}> · automatisch herkend in Datto ({cfg.reason})</span> : null}</> : null}</Check>
             {!heeftServer && <div className="hint" style={{ margin: '2px 0 0' }}>Voor deze klant is geen domeincontroller ingesteld (geen serveromgeving, of nog niet ingericht: ticketvenster &gt; Klantomgeving &gt; Nu instellen).</div>}
@@ -304,7 +305,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
                 <Btn s icon={RefreshCw} onClick={() => setSrv({ ...srv, pw: genPw() })} title="Nieuw wachtwoord" /></div></div>
             </div>}
             {server && <div className="hint">Een kopie zoals in Active Directory: zelfde OU, groepen, afdeling, aanmeldscript en basismap. UPN: {srv.sam || '...'}@{cfg.domain || '(domein van de server)'}.</div>}
-          </div>
+          </div>}
 
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, opacity: licKeuze === 'bestellen' ? 0.6 : 1 }}>
             <Check checked={m365 && licKeuze !== 'bestellen'} disabled={!kanM365} onChange={(x) => licKeuze !== 'bestellen' && setM365(x)}><Cloud size={14} /> <b>Microsoft 365-account</b></Check>
@@ -314,9 +315,9 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           </div>}
 
           {licKeuze === 'bestellen' && <div className="card" style={{ padding: 10, marginTop: 8 }}>
-            <b><KeyRound size={14} /> Licentie bestellen (Pax8)</b>
+            <b><KeyRound size={14} /> Licentie erbij (Pax8)</b>
             <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-              <div style={{ flex: 1, minWidth: 240 }}><label className="f">Licentie</label><LicentieKeuze value={lic} onChange={(x) => setLic({ ...x, qty: lic.qty })} /></div>
+              <div style={{ flex: 1, minWidth: 240 }}><label className="f">Licentie</label><LicentieBijKeuze t={t} value={lic} onChange={(x) => setLic({ ...x, qty: lic.qty })} /></div>
               <div><label className="f">Aantal</label><input type="number" min={1} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>
             </div>
             <div className="hint">De directie bestelt in Pax8 en past het contract aan; het ticket wacht zolang op collega. Iedereen ziet in het ticket wie de bestelling oppakt.</div>

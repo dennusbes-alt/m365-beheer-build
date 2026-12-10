@@ -2,12 +2,13 @@
 // klant (component 'Justdata pfSense'), versleuteld; de beheerkant van de pfSense hoeft niet open op internet. Een opdracht duurt daardoor
 // 30-90 seconden: het scherm toont direct de laatste stand en volgt lopende opdrachten in een balk bovenaan.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Ban, CheckCircle2, Download, FileText, FolderOpen, Key, KeyRound, Lock, Network, Plus, Power, RefreshCw, RotateCcw, Server, Shield,
+import { AlertTriangle, Ban, CheckCircle2, Download, FileText, Laptop, Mail, FolderOpen, Key, KeyRound, Lock, Network, Plus, Power, RefreshCw, RotateCcw, Server, Shield,
   ShieldCheck, Trash2, Unlock, UserPlus, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, askType, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
+import { vpnMailen } from './VpnMail.jsx';
 
 const pct = (v) => (v == null || v === '' ? '-' : `${String(Math.round(+v * 10) / 10).replace('.', ',')}%`);
 const KLEUR = (v) => (v == null ? '' : v > 85 ? 'r' : v > 65 ? 'o' : 'g');
@@ -281,17 +282,18 @@ function Firewall({ begin, f, alle, directie, herlaad, weg }) {
       </div>
     </div>
     <OpdrachtBalk lijst={opdrachten} />
+    {fw.update?.plan?.loopt && tab !== 'update' && <Msg kind="info"><div className="dty-balk"><span><b>{fw.update.plan.state === 'gepland' ? `Update naar ${fw.update.plan.versie} gepland op ${fw.update.plan.when}` : `Update naar ${fw.update.plan.versie} loopt`}</b>{fw.update.plan.state === 'gepland' ? '' : `: ${fw.update.plan.tekst}`}</span><Btn s onClick={() => setTab('update')}>Bekijken</Btn></div></Msg>}
     {pakketten.map((p) => <PakketKlaar key={p.id} p={p} weg={() => setPakketten((l) => l.filter((x) => x.id !== p.id))} />)}
     {!!fw.klokMarge && <Msg kind="warn">De klok van {fw.deviceName} loopt voor. De app houdt er rekening mee en werkt gewoon, maar zet de datum en tijd van die server goed (aanmelden en certificaten hebben daar ook last van).</Msg>}
     {d.job?.state === 'fout' && <Msg kind="warn">Laatste opvraging mislukt: {d.job.error}</Msg>}
     {fw.state !== 'gekoppeld' ? (directie ? <Koppelen f={fw} setup={d.setup} volg={volg} herlaad={() => { laad(false); herlaad(); }} /> : <Msg kind="info">Deze firewall is nog niet gekoppeld. De directie maakt de koppeling af.</Msg>) : !st ? <Loading text="Eerste stand ophalen via Datto (30-90 s)..." /> : (<>
       {Object.keys(st.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden gelezen: {Object.entries(st.errors).map(([k, v]) => `${k}: ${v}`).join(' · ')}</Msg>}
       <SubNav value={tab} onChange={setTab} items={[['overzicht', 'Overzicht'], ['dhcp', `DHCP (${(st.leases || []).length})`], ['firewall', `Firewall (${(st.rules || []).length})`],
-        ['nat', `NAT (${(st.nat || []).length})`], ['vpn', `OpenVPN (${(st.users || []).filter((u) => u.name !== 'admin').length})`], ['diensten', 'Diensten'], ['backup', "Back-ups"],
+        ['nat', `NAT (${(st.nat || []).length})`], ['vpn', `OpenVPN (${(st.users || []).filter((u) => u.name !== 'admin').length})`], ['diensten', 'Diensten'], ['update', fw.update?.beste && !fw.update.plan?.loopt ? 'Update (nieuw)' : 'Update'], ['backup', "Back-ups"],
         directie && ['instellingen', 'Instellingen']]} />
       {tab === 'overzicht' ? <Overzicht {...props} /> : tab === 'dhcp' ? <Dhcp {...props} /> : tab === 'firewall' ? <Regels {...props} />
         : tab === 'nat' ? <Nat {...props} /> : tab === 'vpn' ? <Vpn {...props} /> : tab === 'diensten' ? <Diensten {...props} />
-          : tab === 'backup' ? <Backups {...props} /> : <Instellingen {...props} herlaad={herlaad} weg={weg} />}
+          : tab === 'update' ? <Bijwerken {...props} /> : tab === 'backup' ? <Backups {...props} /> : <Instellingen {...props} herlaad={herlaad} weg={weg} />}
     </>)}
   </>);
 }
@@ -641,6 +643,7 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
     const v = await openModal((close) => <ExportVenster u={u} f={f} st={st} exe={exe} close={close} />);
     if (v) maak(u.name, { userId: u.id, ...v });
   };
+  const mailen = (u) => vpnMailen({ firewall: f, gebruiker: u?.name }).then(() => laad(false));
   const vernieuw = async (lijst) => {
     const r = await openModal((close) => <VernieuwVenster lijst={lijst} close={close} />);
     if (r) { doe({ soort: 'cert.vernieuw', items: lijst.map((u) => ({ userId: u.id, refid: besteCert(u)?.refid })), days: r.days, labels: lijst.map((u) => u.name) }, `Certificaat vernieuwen: ${lijst.map((u) => u.name).join(', ')}`); setSel([]); }
@@ -679,7 +682,7 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
     } });
   };
   return (<>
-    <Card title="OpenVPN-gebruikers" icon={Users} right={<Btn icon={UserPlus} onClick={nieuw}>Nieuwe VPN-gebruiker</Btn>}>
+    <Card title="OpenVPN-gebruikers" icon={Users} right={<><Btn icon={Laptop} onClick={() => mailen()}>Thuiswerken regelen</Btn> <Btn icon={UserPlus} onClick={nieuw}>Nieuwe VPN-gebruiker</Btn></>}>
       {!servers.length && <Msg kind="info">Geen actieve OpenVPN-server gelezen op deze pfSense.</Msg>}
       <SearchBox value={q} onChange={setQ} placeholder="Zoek gebruiker..." />
       <div className="bulkbalk un-bulk">
@@ -695,7 +698,7 @@ function Vpn({ f, st, doe, volg, setPakketten, exe }) {
             <span><b>{u.name}</b>{u.descr && <small>{u.descr}</small>}</span>
             <span>{certChip(c)}{(u.certs || []).length > 1 && <small>{u.certs.length} certificaten</small>}</span>
             <span>{u.disabled ? <Chip k="mu">uit</Chip> : verbonden.has(u.name) ? <Chip k="g">nu verbonden</Chip> : <Chip k="b">aan</Chip>}</span>
-            <span className="pf-knoppen"><Btn s icon={Download} disabled={!c} onClick={() => exporteer(u)}>Pakket</Btn><Btn s icon={RotateCcw} onClick={() => vernieuw([u])}>Vernieuwen</Btn><Btn s icon={Key} onClick={() => wachtwoord(u)}>Wachtwoord</Btn><Btn s icon={Trash2} onClick={() => verwijder([u])}>Verwijderen</Btn></span>
+            <span className="pf-knoppen"><Btn s icon={Download} disabled={!c} onClick={() => exporteer(u)}>Pakket</Btn><Btn s icon={Mail} disabled={!c || u.disabled} title="VPN-bestand en de verbinding met de server (.rdp) mailen naar een contactpersoon" onClick={() => mailen(u)}>Mailen</Btn><Btn s icon={RotateCcw} onClick={() => vernieuw([u])}>Vernieuwen</Btn><Btn s icon={Key} onClick={() => wachtwoord(u)}>Wachtwoord</Btn><Btn s icon={Trash2} onClick={() => verwijder([u])}>Verwijderen</Btn></span>
           </div>); })}
       </div>
     </Card>
@@ -825,6 +828,70 @@ function Diensten({ st, doe }) {
     </Card>);
 }
 
+// Update binnen de huidige versie of overstap naar een nieuwe uitgave. De firewall voert hem zelf uit: de app mag intussen dicht.
+function Bijwerken({ f, laad, volg }) {
+  const u = f.update || {};
+  const k = u.check;
+  const p = u.plan;
+  const [kies, setKies] = useState('');
+  const gekozen = (k?.opties || []).find((o) => o.versie === (kies || u.beste));
+  useEffect(() => { if (!p?.loopt) return undefined; const t = setInterval(() => laad(false), 20000); return () => clearInterval(t); }, [p?.loopt]);
+  const controleer = async () => { const r = await act('pf.update.kijk', { id: f.id }, { msg: 'Controle starten...' }); if (r) volg(r.job, 'Controleren op updates', () => laad(false)); };
+  const start = async () => {
+    const w = await openModal((close) => <UpdateMoment f={f} k={k} o={gekozen} close={close} />, { wide: true });
+    if (!w) return;
+    const r = await act('pf.update.start', { id: f.id, versie: gekozen.versie, at: w.at }, { msg: 'Update klaarzetten...' });
+    if (r) { volg(r.job, w.at ? `Back-up maken en update naar ${gekozen.versie} plannen` : `Back-up maken en update naar ${gekozen.versie} starten`, () => laad(false)); laad(false); }
+  };
+  const annuleer = async () => {
+    if (p.loopt && !await ask(`De geplande update van ${f.name} naar ${p.versie} annuleren?`, 'Update annuleren')) return;
+    const r = await act('pf.update.weg', { id: f.id }, { msg: 'Even geduld...' });
+    if (r?.job) volg(r.job, 'Geplande update annuleren', () => laad(false)); else if (r) laad(false);
+  };
+  return (<>
+    {p && <Card title="Update" icon={RefreshCw} right={<Chip k={{ klaar: 'g', fout: 'r', gemist: 'r', weg: 'mu' }[p.state] || 'b'}>{{ klaarzetten: 'wordt klaargezet', gepland: 'gepland', bezig: 'bezig', herstart: 'herstarten', klaar: 'gelukt', fout: 'niet gelukt', gemist: 'overgeslagen', weg: 'geannuleerd' }[p.state] || p.state}</Chip>}>
+      <div className="un-regel"><span>Versie</span><b>{p.van} naar {p.versie}</b></div>
+      <div className="un-regel"><span>{p.state === 'gepland' ? 'Gepland op' : 'Gestart'}</span><b>{p.when === 'nu' ? 'direct' : p.when}{p.by ? ` door ${p.by}` : ''}</b></div>
+      {p.tekst && <div className="un-regel"><span>Stand</span><b>{p.tekst}</b></div>}
+      {p.loopt && p.state !== 'gepland' && <div className="hint">De firewall voert de update zelf uit, start een of meer keren opnieuw op en zet daarna het beheerpakket terug. Dat duurt meestal 10 tot 40 minuten. De app mag intussen dicht.</div>}
+      {p.state === 'gepland' && <div className="hint">De firewall wacht zelf tot dit moment. De app hoeft dan niet open te staan.</div>}
+      {(p.state === 'gepland' || !p.loopt) && <div className="un-app-acties"><Btn s onClick={annuleer}>{p.state === 'gepland' ? 'Update annuleren' : 'Melding weghalen'}</Btn></div>}
+    </Card>}
+    {!p?.loopt && <Card title="Beschikbare versies" icon={Download} right={<Btn s icon={RefreshCw} onClick={controleer}>Controleren op updates</Btn>}>
+      <div className="un-regel"><span>Draait nu</span><b>pfSense {k?.versie || f.version || '-'}</b></div>
+      {!k ? <div className="hint">Nog niet gecontroleerd. De app doet dat ook vanzelf, elke drie dagen. Controleren wijzigt niets aan de firewall.</div> : (<>
+        <div className="un-regel"><span>Gecontroleerd</span><b>{k.at}</b></div>
+        {k.fout && <Msg kind="warn">{k.fout}</Msg>}
+        {(k.blok || []).map((x) => <Msg key={x} kind="warn">{x}</Msg>)}
+        {!k.opties?.length ? !k.fout && <div className="hint">Deze firewall is helemaal bijgewerkt. Er is geen nieuwere stabiele versie.</div> : <div className="pf-soorten">{k.opties.map((o) => (
+          <label key={o.versie} className={gekozen === o ? 'on' : ''} style={o.ok ? undefined : { opacity: 0.65 }}>
+            <input type="radio" name="pf-versie" disabled={!o.ok} checked={gekozen === o} onChange={() => setKies(o.versie)} />
+            <span><b>pfSense {o.versie}{o.versie === u.beste ? ' (aanbevolen)' : ''}</b><small>{o.ok ? o.soort === 'uitgave' ? 'Nieuwe uitgave: grotere stap, plan hem buiten werktijd.' : 'Update binnen de huidige uitgave.' : o.waarom}</small></span>
+          </label>))}</div>}
+        {gekozen && !k.blok?.length && <div className="un-app-acties">{k.oud ? <span className="hint" style={{ margin: 0 }}>De controle is ouder dan een dag. Controleer eerst opnieuw.</span> : <Btn v="p" icon={RefreshCw} onClick={start}>Bijwerken naar {gekozen.versie}...</Btn>}</div>}
+      </>)}
+      <div className="hint">De app maakt altijd eerst een back-up van de configuratie. Lukt die niet, dan gaat de update niet door. Alleen stabiele versies worden aangeboden.</div>
+    </Card>}
+  </>);
+}
+
+function UpdateMoment({ f, k, o, close }) {
+  const d0 = new Date(); if (d0.getHours() >= 21) d0.setDate(d0.getDate() + 1);
+  const [nu, setNu] = useState(false);
+  const [dag, setDag] = useState(`${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`);
+  const [tijd, setTijd] = useState('21:00');
+  return (<><h3>{f.companyName}: pfSense bijwerken naar {o.versie}</h3>
+    <Msg kind="warn">Alle servers achter deze firewall zijn tijdens de update zonder internet en VPN. Reken op 10 tot 40 minuten. Doe dit buiten werktijd en zorg dat iemand er zo nodig bij kan.</Msg>
+    {(k.letop || []).map((x) => <div key={x} className="hint">{x}</div>)}
+    <div className="pf-soorten">
+      <label className={nu ? '' : 'on'}><input type="radio" checked={!nu} onChange={() => setNu(false)} /><span><b>Plannen</b><small>De firewall voert de update zelf uit; de app hoeft niet open te blijven.</small></span></label>
+      <label className={nu ? 'on' : ''}><input type="radio" checked={nu} onChange={() => setNu(true)} /><span><b>Nu bijwerken</b><small>Direct na de back-up.</small></span></label>
+    </div>
+    {!nu && <div className="pf-pw" style={{ marginTop: 10 }}><input type="date" value={dag} onChange={(e) => setDag(e.target.value)} /><input type="time" value={tijd} onChange={(e) => setTijd(e.target.value)} /></div>}
+    <div className="acties" style={{ marginTop: 14, display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => close(null)}>Niet doen</Btn>
+      <Btn v={nu ? 'd' : 'p'} disabled={!nu && (!dag || !tijd)} onClick={() => close({ at: nu ? '' : `${dag}T${tijd}` })}>{nu ? 'Nu bijwerken' : 'Update plannen'}</Btn></div></>);
+}
+
 function Backups({ f, directie, volg }) {
   const [l, setL] = useState(null);
   const laad = () => api('pf.backups', { id: f.id }, { quiet: true }).then((r) => setL(r.items)).catch((e) => setL({ error: e.message }));
@@ -848,12 +915,16 @@ function Backups({ f, directie, volg }) {
 
 function Instellingen({ f, setup, laad, st, doe, volg, herlaad, weg }) {
   const [naam, setNaam] = useState(f.name);
+  const [rdp, setRdp] = useState(f.rdpHost || '');
+  const bewaarRdp = async () => { if (await act('pf.wijzig', { id: f.id, rdpHost: rdp }, { msg: 'Opslaan...' })) { toast('Opgeslagen.', 'g'); laad(false); } };
   const bewaar = async () => { if (await act('pf.wijzig', { id: f.id, name: naam }, { msg: 'Opslaan...' })) { toast('Opgeslagen.', 'g'); herlaad(); } };
   const verwijder = async () => { if (await askType(`${f.name} van ${f.companyName} uit de app halen? De pfSense zelf verandert niet; de API-sleutel blijft op ${f.deviceName} tot je die intrekt in pfSense.`, 'VERWIJDER', 'Verwijderen') && await act('pf.verwijder', { id: f.id }, { msg: 'Verwijderen...' })) weg(); };
   const herstart = async () => { if (await askType(`${f.name} van ${f.companyName} herstarten? Alle servers van de klant zijn 1-3 minuten zonder internet en VPN.`, 'HERSTART', 'Herstarten')) doe({ soort: 'herstart' }, 'pfSense herstarten'); };
   return (<>
     <Card title="Instellingen" icon={Key}>
       <label className="f">Naam</label><span className="pf-pw"><input value={naam} onChange={(e) => setNaam(e.target.value)} /><Btn s onClick={bewaar} disabled={!naam.trim() || naam === f.name}>Opslaan</Btn></span>
+      <label className="f">Adres van de server voor thuiswerkers (.rdp)</label><span className="pf-pw"><input value={rdp} onChange={(e) => setRdp(e.target.value)} placeholder="bijv. 10.0.0.10" /><Btn s onClick={bewaarRdp} disabled={rdp.trim() === (f.rdpHost || '')}>Opslaan</Btn></span>
+      <div className="hint">Dit adres komt in het verbindingsbestand dat met de VPN wordt meegemaild.</div>
       <div className="un-regel"><span>Klant</span><b>{f.companyName}</b></div>
       <div className="un-regel"><span>Adres</span><b>{f.scheme || 'https'}://{f.address}:{f.port}</b></div>
       <div className="un-regel"><span>Uitgevoerd via</span><b>{f.deviceName}</b></div>

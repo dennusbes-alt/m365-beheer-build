@@ -102,7 +102,14 @@ def wijziging_tekst(o: dict, fase: str, wie: str = '', extra: list | None = None
         if sub.get('qty') is not None and fase != 'verwerkt':
             regels.append(f"Nu bij de klant: {sub.get('qty')} stuks" + (f" ({sub.get('used')} in gebruik, {sub.get('free')} vrij)" if sub.get('used') is not None else '')
                           + f"; daarna {max(0, int(sub.get('qty') or 0) + qty)}")
-    if qty > 0 and term in ('year', 'yearUpfront'):
+    if qty > 0 and sub.get('qty') is not None:   # v2.135: erbij op een abonnement dat al loopt
+        if fase != 'verwerkt':
+            regels.append(f"Ophogen van het lopende abonnement: van {sub['qty']} naar {int(sub['qty'] or 0) + qty} stuks (geen nieuw abonnement bestellen)")
+        if term in ('year', 'yearUpfront'):
+            regels.append('Looptijd: loopt mee met het jaarcontract' + (f" tot {_dmj(eind)}" if eind else '') + '; eerder opzeggen kan niet. Laat de klant dit weten.')
+        elif term == 'month':
+            regels.append('Looptijd: maandelijks opzegbaar.')
+    elif qty > 0 and term in ('year', 'yearUpfront'):
         regels.append('Looptijd: jaarcontract: vast voor 12 maanden vanaf de bestelling (eerder opzeggen kan niet). Laat de klant dit weten.')
     elif qty > 0 and term == 'month':
         regels.append('Looptijd: maandelijks opzegbaar.')
@@ -220,13 +227,14 @@ def lic_aanvragen(c: Ctx, b: dict) -> dict:
         o.update(serviceId=int(b['serviceId']), productId=str(b.get('productId') or ''), term=str(b.get('term') or ''),
                  termLabel=str(b.get('termLabel') or '')[:80])
     ab = b.get('subscription')
-    if isinstance(ab, dict) and qty < 0:   # opzeggen: precies dit abonnement (voor wie het in Pax8 doet)
+    if isinstance(ab, dict):   # ophogen of minderen: precies dit lopende abonnement (voor wie het in Pax8 doet)
         o['subscription'] = {k_: ab.get(k_) for k_ in ('key', 'source', 'qty', 'used', 'free', 'end')}
         if not o.get('productId') and ab.get('productId'):
             o.update(productId=str(ab['productId']), term=str(ab.get('term') or ''), termLabel=str(ab.get('termLabel') or '')[:80])
         if ab.get('term') and not o.get('term'):
             o['term'] = str(ab.get('term'))
-        o['until'] = opzegbaar(str(ab.get('term') or o.get('term') or ''), str(ab.get('end') or ''))   # ook voor het overzicht en Ready to Invoice
+        if qty < 0:
+            o['until'] = opzegbaar(str(ab.get('term') or o.get('term') or ''), str(ab.get('end') or ''))   # ook voor het overzicht en Ready to Invoice
     nu_ = b.get('newUser')
     if isinstance(nu_, dict) and (nu_.get('given') or nu_.get('sur')):   # nieuwe medewerker: na het bestellen verder met aanmaken
         o['newUser'] = {k: str(nu_.get(k) or '')[:100] for k in ('given', 'sur', 'title', 'mobile')} | {'server': bool(nu_.get('server')), 'm365': bool(nu_.get('m365', True))}
@@ -333,7 +341,7 @@ def lic_klant(c: Ctx, b: dict) -> dict:
         rijen.append({'key': str(x['id']), 'source': 'pax8', 'product': re.sub(r'\s*\[[^\]]*\]', '', x['product']).strip(), 'productId': x['productId'], 'term': x['term'], 'short': P.KORT.get(x['term'], ''),
                       'termLabel': x['termLabel'], 'qty': x['qty'], 'end': x['end'], 'serviceId': diensten.get((x['productId'], x['term'])),
                       'total': sku['total'] if sku else None, 'used': sku['used'] if sku else None, 'free': sku['free'] if sku else None,
-                      'pending': open_.get((str(x['productId']), x['term']), 0)})
+                      'pending': open_.get((str(x['productId']), x['term']), 0), 'ending': x.get('ending') or ''})
     for sku in skus:   # wel in Microsoft 365, niet gevonden in Pax8
         if sku['id'] in gebruikt or sku['total'] <= 0:
             continue

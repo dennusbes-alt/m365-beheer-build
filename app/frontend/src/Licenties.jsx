@@ -73,7 +73,7 @@ export function TelefonieKeuze({ t, value, onChange }) {
 export async function telefonieAanvragen(t, teken = 1, gewoon = false) {
   if (!gewoon && t.id) {
     const w = await api('tel.proc.info', { companyId: t.companyId, company: t.company || '', ticketId: t.id }, { quiet: true }).catch(() => null);
-    if (w?.active) return (await import('./TelProc.jsx')).telefonieWerkwijze(t, { soort: teken < 0 ? 'uit' : 'nieuw' });
+    if (w?.variant === 'tel') return (await import('./TelProc.jsx')).telefonieWerkwijze(t, { soort: teken < 0 ? 'uit' : 'nieuw' });
   }
   const r = await openModal((close) => <TelefonieVenster t={t} teken={teken} close={close} />, { wide: true });
   if (!r) return false;
@@ -211,8 +211,36 @@ export function LicentieKeuze({ value, onChange, autoFocus }) {
 }
 
 const licKlaar = (v) => !!(v.serviceId || (v.product || '').trim());
-const licVelden = (v) => ({ product: (v.product || '').trim(), ...(v.serviceId ? { serviceId: v.serviceId, productId: v.productId, term: v.term, termLabel: v.termLabel } : {}) });
+const licVelden = (v) => ({ product: (v.product || '').trim(), ...(v.serviceId ? { serviceId: v.serviceId, productId: v.productId, term: v.term, termLabel: v.termLabel } : {}), ...(v.row ? { subscription: { ...v.row, termLabel: v.row.short } } : {}) });
 export { licKlaar, licVelden };
+
+// Erbij: eerst de licenties die de klant al heeft lopen (ophogen, bijv. van 2 naar 3), anders een andere licentie kiezen.
+// value/onChange: {row?, product, serviceId, ...}; row = het lopende Pax8-abonnement.
+export function LicentieBijKeuze({ t, value, onChange }) {
+  const [d, setD] = useState(null);
+  const [anders, setAnders] = useState(false);
+  useEffect(() => { let weg = false; setD(null); api('lic.klant', { companyId: t.companyId, company: t.company || '', email: t.contact?.email || '' }, { quiet: true }).then((r) => !weg && setD(r)).catch(() => !weg && setD({ licenses: [] })); return () => { weg = true; }; }, [t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Loading text={`Licenties van ${t.company || 'de klant'} ophalen...`} />;
+  const l = d.licenses.filter((x) => x.source === 'pax8' && !x.ending).sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
+  if (!l.length) return <LicentieKeuze value={value} onChange={(x) => onChange({ ...x, row: null })} />;
+  const kies = (x) => { setAnders(false); onChange({ row: x, product: x.product, productId: x.productId, serviceId: x.serviceId || undefined, term: x.term, termLabel: x.short }); };
+  return (
+    <div className="lo">
+      <div className="lo-kop"><span>Dit heeft {t.company || 'de klant'} al. Klik erop om er licenties bij te zetten op het abonnement dat al loopt.</span></div>
+      <div className="lo-groep">{l.map((x) => { const on = value.row?.key === x.key; return (
+        <button key={x.key} type="button" className={`lo-rij${on ? ' on' : ''}`} onClick={() => kies(x)}>
+          <span className="lo-vink">{on ? <CheckCircle2 size={17} /> : <i />}</span>
+          <span className="lo-aantal"><b>{x.qty}</b> stuks</span>
+          <span className="lo-vorm"><b>{x.product}</b><small>{x.short || OPZEGBAAR[x.termGuess] || ''}{x.end && JAAR.includes(x.termGuess) ? `, loopt tot ${dmj(x.end)}` : ''}</small></span>
+          <span className="lo-eind" />
+          {x.free != null ? <Chip k={x.free > 0 ? 'g' : 'mu'}>{x.free > 0 ? `${x.free} nog vrij` : 'geen vrij'}</Chip> : <span />}
+        </button>); })}
+        <button type="button" className={`lo-rij${anders ? ' on' : ''}`} onClick={() => { setAnders(true); onChange({ row: null, product: '' }); }}>
+          <span className="lo-vink">{anders ? <CheckCircle2 size={17} /> : <i />}</span><span className="lo-aantal"><Plus size={16} /></span><span className="lo-vorm"><b>Andere licentie</b><small>Nieuw abonnement bestellen</small></span><span /><span /></button></div>
+      {anders && <LicentieKeuze value={value} onChange={(x) => onChange({ ...x, row: null })} autoFocus />}
+      {value.row && JAAR.includes(value.row.termGuess) && <div className="hint" style={{ margin: 0 }}>Jaarcontract: de extra licentie loopt mee{value.row.end ? ` tot ${dmj(value.row.end)}` : ''} en kan er niet eerder af. Laat de klant dit weten.</div>}
+    </div>);
+}
 
 const dmj = (d) => String(d || '').slice(0, 10).split('-').reverse().join('-');
 
@@ -250,13 +278,13 @@ export function LicentieOpzegKeuze({ t, value, onChange }) {
                 <Chip k="mu">{een.used} in gebruik</Chip><Chip k={een.free > 0 ? 'g' : 'o'}>{een.free > 0 ? `${een.free} vrij` : 'geen vrij'}</Chip></span>
                 : <span className="hint" style={{ margin: 0 }}>gebruik niet te zien</span>}</div>
             {l.map((x) => (
-              <button key={x.key} type="button" className={'lo-rij' + (value.row?.key === x.key ? ' on' : '')} onClick={() => kies(x)}>
+              <button key={x.key} type="button" className={'lo-rij' + (value.row?.key === x.key ? ' on' : '')} disabled={!!x.ending} onClick={() => kies(x)}>
                 <span className="lo-vink">{value.row?.key === x.key ? <CheckCircle2 size={17} /> : <i />}</span>
                 <span className="lo-aantal"><b>{x.qty}</b> stuks</span>
                 <span className="lo-vorm"><b>{x.short || (x.termGuess === 'year?' ? 'vermoedelijk jaarcontract' : x.termGuess === 'month?' ? 'vermoedelijk per maand' : 'vorm onbekend')}</b>
                   <small>{OPZEGBAAR[x.termGuess] || 'de directie ziet de vorm in Pax8'}</small></span>
                 <span className="lo-eind">{x.end ? <>{JAAR.includes(x.termGuess) ? 'vast tot' : 'loopt tot'}<br /><b>{dmj(x.end)}</b></> : ''}</span>
-                {x.pending > 0 && <Chip k="o">{x.pending} al aangevraagd</Chip>}
+                {x.ending ? <Chip k="o">al opgezegd per {dmj(x.ending)}</Chip> : x.pending > 0 && <Chip k="o">{x.pending} al aangevraagd</Chip>}
               </button>))}
           </div>);
       })}
@@ -349,14 +377,14 @@ function Aanvraag({ t, teken, close }) {
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />{teken < 0 ? 'Licentie(s) afzeggen aanvragen' : 'Licentie aanvragen'}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. De directie bestelt het in Pax8 en past het contract aan.</div>
       <label className="f">Welke licentie?</label>
-      <LicentieKeuze value={l} onChange={setL} autoFocus />
+      {teken > 0 && t.companyId != null ? <LicentieBijKeuze t={t} value={l} onChange={setL} /> : <LicentieKeuze value={l} onChange={setL} autoFocus />}
       {teken > 0 && t.companyId != null && (l.product || '').trim() && <VrijWaarschuwing companyId={t.companyId} company={t.company} product={l.product} />}
       <label className="f">Aantal</label>
       <div className="btns" style={{ margin: 0, alignItems: 'center' }}>
         <Btn s icon={Minus} onClick={() => setV({ ...v, qty: n - 1 === 0 ? -1 : n - 1 })} />
         <input type="number" value={v.qty} onChange={z('qty')} style={{ width: 90, textAlign: 'center' }} />
         <Btn s icon={Plus} onClick={() => setV({ ...v, qty: n + 1 === 0 ? 1 : n + 1 })} />
-        <span className="hint" style={{ margin: 0 }}>{n > 0 ? `${n} erbij` : n < 0 ? `${-n} eraf (bijv. uit dienst)` : ''}</span>
+        <span className="hint" style={{ margin: 0 }}>{n > 0 && l.row ? `erbij: van ${l.row.qty} naar ${l.row.qty + n}` : n > 0 ? `${n} erbij` : n < 0 ? `${-n} eraf (bijv. uit dienst)` : ''}</span>
       </div>
       <label className="f">Opmerking (optioneel)</label>
       <input value={v.note} onChange={z('note')} placeholder="Bijv. voor nieuwe medewerker Jan, per maandag" style={{ width: '100%' }} />
@@ -531,6 +559,14 @@ function Rij({ x, d, laad, focus }) {
     const y = await act('lic.afronden', r, { msg: 'Contract aanpassen en afronden...' });
     if (y) { toast(`Afgerond.${y.resumed ? ` Ticket hervat (${y.resumed}).` : ''}`, 'g'); laad(); }
   };
+  const lopend = x.subscription?.source === 'pax8' && x.subscription.key;   // v2.135: gaat over een abonnement dat al loopt
+  const ref = { ticketId: x.ticketId || null, ticketNumber: x.ticketNumber || '', requestId: x.id };
+  const hoogOp = async () => { const m = await import('./Pax8Ophogen.jsx'); if (await m.ophogen({ companyId: x.companyId, company: x.company, subId: lopend, aantal: x.qty, ...ref })) laad(); };
+  const minder = async () => {
+    const m = await import('./Pax8Opzeggen.jsx');
+    const titel = `${wat(x)} bij ${x.company}`;
+    if (lopend ? await m.opzeggen([{ id: lopend, remove: -x.qty }], { ...ref, titel }) : await m.zelfOpzeggen({ ...ref, id: x.ticketId, number: x.ticketNumber, companyId: x.companyId, company: x.company })) laad();
+  };
   const weg = async () => { if (await ask(`Aanvraag ${wat(x)} intrekken?`, 'Intrekken') && await act('lic.weg', { id: x.id }, { msg: 'Intrekken...' })) laad(); };
   return (
     <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#eef7fc' } : {}) }}>
@@ -540,10 +576,12 @@ function Rij({ x, d, laad, focus }) {
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
         {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
         {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
-        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && <Btn s icon={ShoppingCart} title="Naar Pax8 > Bestellen, klant en product al ingevuld" onClick={() => {
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && lopend && <Btn s v="p" icon={Plus} onClick={hoogOp}>Ophogen in Pax8 ({x.subscription.qty} naar {x.subscription.qty + x.qty})</Btn>}
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) < 0 && !x.pax8Order && <Btn s v="p" icon={Minus} onClick={minder}>{x.subscription?.qty > -x.qty ? `Minderen in Pax8 (${x.subscription.qty} naar ${x.subscription.qty + x.qty})` : 'Opzeggen in Pax8'}</Btn>}
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && !lopend && <Btn s icon={ShoppingCart} title="Naar Pax8 > Bestellen, klant en product al ingevuld" onClick={() => {
           doorgeven.pax8 = { autotaskId: x.companyId, productId: x.productId || '', qty: x.qty, what: wat(x), requestId: x.id };
           window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn>}
-        {x.pax8Order && <Chip k="g" title={`Besteld in Pax8 door ${x.pax8Order.by} op ${x.pax8Order.at}`}>In Pax8 besteld</Chip>}
+        {x.pax8Order && <Chip k="g" title={`Door ${x.pax8Order.by} op ${x.pax8Order.at}: ${x.pax8Order.what || ''}`}>Verwerkt in Pax8</Chip>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>{isTel(x) ? 'Besteld bij IPOne' : 'Licentie besteld'}</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}
       </span>
