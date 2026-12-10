@@ -14,6 +14,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timedelta
 
 from .clients import ApiFout, achtergrond_fn
 from .context import Ctx, api
@@ -48,24 +49,41 @@ def _vraag(pad: str, **params) -> dict:
 
 
 # ---------------------------------------------------------------- beleid
+def _moment(s: dict) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(s.get('startDate') or '')[:19])   # in het echt '2025-08-07 06:41:38'
+    except ValueError:
+        return None
+
+
+def _voorbij(s: dict) -> bool:
+    """Eenmalig gepland en dat moment is geweest: dit beleid installeert niets meer."""
+    d = _moment(s)
+    return 'once' in str(s.get('scheduleType') or '').lower() and bool(d) and d < datetime.now() - timedelta(days=2)
+
+
 def _wanneer(s: dict) -> str:
     """Schema in gewone taal. De waarden van Datto zijn niet gedocumenteerd: wat onbekend is, blijft weg."""
     t = str(s.get('scheduleType') or '').lower()
+    if 'once' in t:
+        d = _moment(s)
+        return f'eenmalig op {d:%d-%m-%Y %H:%M}' if d else 'eenmalig'
     uit = next((nl for en, nl in (('dai', 'dagelijks'), ('week', 'wekelijks'), ('month', 'maandelijks'), ('year', 'jaarlijks')) if en in t), '')
     dagen = [nl for en, nl in DAGEN.items() if en in str(s.get('daysOfWeek') or '').lower()]
     if 0 < len(dagen) < 7:
         uit = (uit or 'wekelijks') + ' op ' + ', '.join(dagen)
-    m = re.search(r'T(\d\d:\d\d)', str(s.get('startDate') or ''))
+    m = re.search(r'[T ](\d\d:\d\d)', str(s.get('startDate') or ''))
     return uit + (f' vanaf {m[1]}' if m and uit else '')
 
 
 def _kort(p: dict) -> dict:
     ap, s, rb = p.get('approval') or {}, p.get('schedule') or {}, p.get('rebootBehavior') or {}
-    if 'beleid' not in _GELOGD:
-        _GELOGD.add('beleid')
+    soort = f"{s.get('scheduleType')}/{ap.get('auditOnly')}/{p.get('enabled')}"
+    if soort not in _GELOGD and len(_GELOGD) < 15:   # elke soort schema een keer, om de waarden te kunnen nakijken
+        _GELOGD.add(soort)
         log.info('Datto-patchbeleid: schema %s, goedkeuring %s', s, {k: ap.get(k) for k in ('allPatches', 'windowsUpdate', 'auditOnly')})
     return {'name': p.get('policyName') or 'Patchbeleid', 'on': p.get('enabled') is not False, 'audit': bool(ap.get('auditOnly')) or 'audit' in str(s.get('scheduleType') or '').lower(),
-            'when': _wanneer(s), 'reboot': bool(rb.get('forceReboot')), 'site': ((p.get('ownerSite') or {}).get('name') or '')}
+            'past': _voorbij(s), 'when': _wanneer(s), 'reboot': bool(rb.get('forceReboot')), 'site': ((p.get('ownerSite') or {}).get('name') or '')}
 
 
 def _ophalen(uid: str) -> list[dict]:
@@ -132,16 +150,24 @@ def heeft(status: str) -> bool:
     return str(status or '').lower().replace(' ', '') not in ('', 'nopolicy')
 
 
+def _werkt(p: dict) -> bool:
+    return p['on'] and not p['audit'] and not p['past']
+
+
 def _actief(uid: str, status: str) -> bool:
     if not uid or not heeft(status):
         return False
     b = _bekend(uid)
-    return any(p['on'] and not p['audit'] for p in b) if b else True   # beleid onbekend: voorzichtig, Datto is leidend
+    return any(_werkt(p) for p in b) if b else True   # beleid onbekend: voorzichtig, Datto is leidend
 
 
-def ringen(g) -> list[str]:
+def configs(g) -> list[dict]:
+    return g.all('https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$expand=assignments')
+
+
+def ringen(lijst: list) -> list[str]:
     """Toegewezen update-ringen in Intune bij deze klant."""
-    return [str(x.get('displayName') or 'Update-ring') for x in g.all('https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$expand=assignments')
+    return [str(x.get('displayName') or 'Update-ring') for x in lijst
             if 'windowsupdateforbusiness' in str(x.get('@odata.type') or '').lower() and x.get('assignments')]
 
 
@@ -178,12 +204,14 @@ def bepaal(d: dict, ring: list | None) -> None:
         d['beheer'], d['beheerWhy'] = 'onbekend', 'De update-instellingen in Intune zijn niet te lezen.'
         return
     d['beheer'] = 'geen'
-    d['beheerWhy'] = 'Datto controleert alleen (audit only) en installeert niets.' if d['uid'] and heeft(st) else 'Geen patchbeleid in Datto en geen update-ring in Intune; alleen wat Windows zelf doet.'
+    b = _bekend(d['uid']) or [] if d['uid'] and heeft(st) else []
+    d['beheerWhy'] = ('Het patchbeleid in Datto was eenmalig en dat moment is voorbij; er wordt niets meer geïnstalleerd.' if any(p['on'] and not p['audit'] and p['past'] for p in b)
+                      else 'Datto controleert alleen (audit only) en installeert niets.') if b else 'Geen patchbeleid in Datto en geen update-ring in Intune; alleen wat Windows zelf doet.'
 
 
 def tekst(uid: str) -> str:
     """Beleid van deze computer in een regel, voor zover bekend."""
-    return '; '.join(f"{p['name']}{' (' + p['when'] + ')' if p['when'] else ''}" for p in _bekend(uid) or [] if p['on'] and not p['audit'])
+    return '; '.join(f"{p['name']}{' (' + p['when'] + ')' if p['when'] else ''}" for p in _bekend(uid) or [] if _werkt(p))
 
 
 # ---------------------------------------------------------------- updates per computer

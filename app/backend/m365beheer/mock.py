@@ -6057,9 +6057,10 @@ class _WuGraph:
 
     def __init__(self, tid):
         self.tid, self.groepen, self.beleid, self.log = tid, {}, {'quality': {}, 'feature': {}}, []
+        self.configs = []
 
     def _pcs(self):
-        n = {'t-1111': 9, 't-2222': 7, 't-3333': 5}.get(self.tid, 4)
+        n = {'t-1111': 9, 't-2222': 8, 't-3333': 5}.get(self.tid, 4)
         vers = ['10.0.26200.10248', '10.0.26200.9820', '10.0.19045.6456', '10.0.26100.9820', '10.0.26100.10248', '10.0.19045.6456', '10.0.22631.5909', '10.0.19045.6456', '10.0.26300.9901']
         uit = []
         for i in range(n):
@@ -6089,9 +6090,11 @@ class _WuGraph:
                     q('2026-11-10', '2026.11 B Security Updates for Windows', [(26100, 9820, 'KB5130001'), (26200, 9820, 'KB5130001'), (26300, 9820, 'KB5130001'), (22631, 7600, 'KB5130002')]),
                     f('Windows 11, version 26H2', '2029-10-09'), f('Windows 11, version 26H1', '2029-03-13'), f('Windows 11, version 25H2', '2028-10-10'), f('Windows 10, version 22H2', '2025-10-14')]
         if 'metricDevices' in pad:
-            if self.tid == 't-2222':
+            if self.tid == 't-2222' and not any(x.get('assignments') for x in self.configs):
                 raise ApiFout('Endpoint analytics is not enabled', 400)
             return [{'deviceId': d['id'], 'upgradeEligibility': 'notCapable' if i == 7 else 'capable', 'tpmCheckFailed': i == 7, 'processorFamilyCheckFailed': i == 7} for i, d in enumerate(self._pcs())]
+        if pad.startswith('/deviceManagement/deviceConfigurations') and self.configs:
+            return self.configs
         if pad.startswith('/deviceManagement/deviceConfigurations'):
             return [{'@odata.type': '#microsoft.graph.windowsUpdateForBusinessConfiguration', 'displayName': 'Ring breed', 'featureUpdatesDeferralPeriodInDays': 30, 'assignments': [{'id': 'a1'}]}] if self.tid == 't-1111' else []
         for k in ('quality', 'feature'):
@@ -6116,6 +6119,14 @@ class _WuGraph:
             self.groepen[g['id']] = g
             return g
         if pad.endswith('/syncDevice'):
+            return {}
+        if pad == '/deviceManagement/deviceConfigurations':
+            assert body['@odata.type'] == '#microsoft.graph.windowsHealthMonitoringConfiguration' and body['allowDeviceHealthMonitoring'] == 'enabled', body
+            self.configs.append({**body, 'id': f'c{len(self.configs) + 1}', 'assignments': []})
+            return self.configs[-1]
+        if pad.startswith('/deviceManagement/deviceConfigurations/') and pad.endswith('/assign'):
+            assert body['assignments'][0]['target']['@odata.type'] == '#microsoft.graph.allDevicesAssignmentTarget', body
+            next(x for x in self.configs if x['id'] == pad.split('/')[3])['assignments'] = body['assignments']
             return {}
         for k in ('quality', 'feature'):
             basis = f'/deviceManagement/windows{k.title()}UpdateProfiles'
@@ -6224,12 +6235,13 @@ def _mock_winupdates():
         return oud(methode, pad, sl, **kw)
     _HRMM._req = req
     O._CACHE.pop('comp', None)
-    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.w11.controle', 'wu.w11.plan'):
+    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.componenten', 'wu.auto', 'wu.w11.controle', 'wu.w11.plan'):
         if n in _ECHT_WU:
             API[n] = _ECHT_WU[n]
 
 
-from . import h_win11 as _HW11, h_winupdates as _HWU, h_wupatch as _HWP  # noqa: E402
-_ECHT_WU = {'wu.patch': _HWP.wu_patch, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
+from . import h_win11 as _HW11, h_winupdates as _HWU, h_wumeting as _HWM, h_wupatch as _HWP  # noqa: E402
+_HWM.WACHT, _HWM.TUSSEN = 3, .3
+_ECHT_WU = {'wu.auto': _HWM.wu_auto, 'wu.patch': _HWP.wu_patch, 'wu.componenten': _HWU.wu_componenten, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
             'wu.vooraf': _HWU.wu_vooraf, 'wu.forceer': _HWU.wu_forceer, 'wu.opruimen': _HWU.wu_opruimen, 'wu.w11.controle': _HW11.w11_controle, 'wu.w11.plan': _HW11.w11_plan}
 _mock_winupdates()

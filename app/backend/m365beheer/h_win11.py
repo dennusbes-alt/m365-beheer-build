@@ -74,7 +74,10 @@ def route(d: dict, lic, comp: str, gemeten: dict | None) -> None:
         d['check11'] = datto
         d['why11'] = 'Nog niet bekend of deze computer Windows 11 aankan.' + (
             '' if datto else ' Privéapparaat.' if prive else " Het Datto-component 'Windows 11-upgrade' is nog niet klaargezet." if d['uid'] and not comp
-            else ' Staat uit of is offline.' if d['uid'] else ' Niet in Datto RMM; zet bij de klant Eindpuntanalyse aan in Intune.')
+            else ' Staat nu uit; de app controleert hem zodra hij online gezien wordt.' if d['uid']
+            else ' Intune meet dit; de uitslag komt meestal binnen een dag nadat de computer opnieuw is gestart.' if d['meting'] == 'aan'
+            else ' Deze klant heeft het meten in Intune zelf uitgeschakeld.' if d['meting'] == 'geweigerd'
+            else ' Niet in Datto RMM; de meting in Intune staat nog uit.')
         return
     if d['beheer'] != 'datto' and d['iid'] and not prive and lic is not False and d['entraId'] and d['trust'] in ('AzureAd', 'ServerAd'):
         d['via11'] = 'intune'

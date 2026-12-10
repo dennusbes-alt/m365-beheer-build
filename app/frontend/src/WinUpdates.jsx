@@ -172,7 +172,7 @@ function Beheer({ x, close }) {
       {p?.datto && <>
         {p.error && <Msg kind="warn">Niet alles is te lezen: {p.error}</Msg>}
         <label className="f">Patchbeleid in Datto</label>
-        {p.policies.length ? <div className="wu-lijst">{p.policies.map((y, i) => <div key={i}><b>{y.name}</b>{!y.on && ' (uitgeschakeld)'}<small>{[y.audit ? 'controleert alleen, installeert niets' : y.when || 'schema staat in Datto', !y.audit && (y.reboot ? 'herstart automatisch' : 'geen gedwongen herstart')].filter(Boolean).join(' · ')}</small></div>)}</div>
+        {p.policies.length ? <div className="wu-lijst">{p.policies.map((y, i) => <div key={i}><b>{y.name}</b>{!y.on && ' (uitgeschakeld)'}<small>{[y.audit ? 'controleert alleen, installeert niets' : y.past ? `${y.when}; voorbij, installeert niets meer` : y.when || 'schema staat in Datto', !y.audit && (y.reboot ? 'herstart automatisch' : 'geen gedwongen herstart')].filter(Boolean).join(' · ')}</small></div>)}</div>
           : <div className="hint">{p.error ? 'Niet te lezen.' : 'Geen beleid gevonden.'}</div>}
         <Updates titel="Staan klaar voor het volgende patchmoment" rij={p.pending} leeg={p.error ? 'Niet te lezen.' : 'Geen.'} />
         <Updates titel="Niet goedgekeurd in het beleid" rij={p.denied} leeg={p.error ? 'Niet te lezen.' : 'Geen.'} />
@@ -182,9 +182,27 @@ function Beheer({ x, close }) {
     </>);
 }
 
-function DattoKlaarzetten({ d }) {
+function DattoKlaarzetten({ d, opnieuw }) {
+  const [bezig, setBezig] = useState(false);
   const mis = [['update', 'Windows-update forceren', d.componentMissing, [['RebootHours', '24']]], ['w11', 'Windows 11-upgrade', d.component11Missing, [['Mode', 'controle'], ['Version', '25H2'], ['StartAt', 'direct']]]].filter((x) => x[2]);
-  if (!d.may || !d.datto || !mis.length) return null;
+  const tonen = d.may && d.datto && mis.length > 0;
+  const kijk = async (stil) => {
+    setBezig(true);
+    try {
+      const r = await api('wu.componenten', {}, { quiet: true });
+      if (!r.update && !r.w11) toast('Beide componenten staan klaar in Datto RMM.', 'g'); else if (!stil) toast('Nog niet compleet: zie de melding.', 'e');
+      await opnieuw();
+    } catch (e) { if (!stil) toast(e.message, 'e'); }
+    setBezig(false);
+  };
+  useEffect(() => {   // terug uit Datto: meteen opnieuw kijken
+    if (!tonen) return undefined;
+    let laatst = Date.now();
+    const f = () => { if (Date.now() - laatst > 15000) { laatst = Date.now(); kijk(true); } };
+    window.addEventListener('focus', f);
+    return () => window.removeEventListener('focus', f);
+  }, [tonen]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!tonen) return null;
   const kopieer = async (which) => { const r = await act('wu.script', { which }); if (r) navigator.clipboard.writeText(r.text).then(() => toast('Script gekopieerd.', 'g')).catch(() => toast('Kopiëren lukte niet.', 'e')); };
   return (
     <Msg kind="warn">
@@ -192,9 +210,10 @@ function DattoKlaarzetten({ d }) {
         <b>Eenmalig klaarzetten in Datto RMM</b> (Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell). Zonder dit werkt alleen Intune.
         {mis.map(([k, naam, wat, va]) => (
           <div key={k} style={{ marginTop: 8 }}>
-            <b>{naam}</b>: {wat} Timeout 3 uur. Variabelen (String): {va.map(([n, s]) => `${n} (standaard ${s})`).join(', ')}.{' '}
+            <b>{naam}</b>: {wat} Timeout 10800 seconden (3 uur). Variabelen (String): {va.map(([n, s]) => `${n} (standaard ${s})`).join(', ')}.{' '}
             <Btn s icon={Copy} onClick={() => kopieer(k)}>Script kopiëren</Btn>
           </div>))}
+        <div style={{ marginTop: 10 }}><Btn s icon={RefreshCw} disabled={bezig} onClick={() => kijk(false)}>{bezig ? 'Kijken in Datto...' : 'Al aangemaakt? Opnieuw controleren'}</Btn></div>
       </div>
     </Msg>);
 }
@@ -257,7 +276,7 @@ export default function WinUpdates({ klanten }) {
       if (!leeft.current) return;
       setSt(x);
       if (x.busy || x.force.bezig) timer.current = setTimeout(volg, 1500);
-      else { await laad(); if (leeft.current && x.policy?.busy) timer.current = setTimeout(volg, 15000); }   // het patchbeleid komt na het overzicht binnen
+      else { await laad(); if (leeft.current && (x.policy?.busy || x.measure?.busy)) timer.current = setTimeout(volg, 15000); }   // het patchbeleid komt na het overzicht binnen
     } catch { timer.current = setTimeout(volg, 4000); }
   };
   const ophalen = async () => {
@@ -266,7 +285,7 @@ export default function WinUpdates({ klanten }) {
   };
   useEffect(() => {
     leeft.current = true;
-    laad().then((x) => { if (!x || !leeft.current) return; if (x.busy || x.force.bezig || x.policy?.busy) volg(); else if (!x.ready) ophalen(); });
+    laad().then((x) => { if (!x || !leeft.current) return; if (x.busy || x.force.bezig || x.policy?.busy || x.measure?.busy) volg(); else if (!x.ready) ophalen(); });
     return () => { leeft.current = false; clearTimeout(timer.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const loopt = (d?.rounds || []).some((r) => r.n.bezig && !r.cleaned);
@@ -343,16 +362,20 @@ export default function WinUpdates({ klanten }) {
       <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['klant', 'Per klant', Building2, d.orgs.length || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
       {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} computers{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
       {st?.force?.fout && <Msg kind="err">{st.force.fout}</Msg>}
-      <DattoKlaarzetten d={d} />
+      <DattoKlaarzetten d={d} opnieuw={laad} />
       {d.dattoError && <Msg kind="warn">Datto RMM: {d.dattoError}</Msg>}
       {d.policy?.error && <Msg kind="warn">{d.policy.error} Geef de API-gebruiker in Datto RMM het recht Policies: View.</Msg>}
       {d.policy?.busy && !bezig && <div className="hint" style={{ marginTop: 8 }}>Patchbeleid uit Datto lezen: {st?.policy?.done ?? d.policy.done} van {d.policy.total} computers. Je kunt gewoon verder werken.</div>}
       {d.errors.length > 0 && <Msg kind="warn"><details><summary>Bij {d.errors.length} klant{d.errors.length === 1 ? '' : 'en'} kon Intune niet worden gelezen. Computers uit Datto RMM staan er wel bij.</summary>{d.errors.map((e) => <div key={e.name}><b>{e.name}</b>: {e.text}</div>)}</details></Msg>}
+      {d.noIntune?.length > 0 && <details className="wu-over"><summary>{d.noIntune.length} klant{d.noIntune.length === 1 ? ' gebruikt' : 'en gebruiken'} geen Intune; daar telt alleen Datto RMM</summary><div className="wu-lijst"><div>{d.noIntune.join(', ')}</div></div></details>}
       {d.ready && !d.catalog && <Msg kind="warn">De updatelijst van Microsoft is niet op te halen. De app vergelijkt nu met de nieuwste versie die bij een van de klanten draait; forceren via Intune kan dan niet.</Msg>}
 
       {(tab === 'pc' || w11) && (
         <>
-          {w11 && <Msg kind="info">Windows 10 krijgt geen gewone updates meer. Geschikte computers plan je hier in voor Windows 11. Staat er "Nog controleren", laat de app dan eerst nagaan of de computer het aankan.</Msg>}
+          {w11 && <Msg kind="info">Windows 10 krijgt geen gewone updates meer. Geschikte computers plan je hier in voor Windows 11. {d.auto ? 'De app zoekt zelf uit welke computers het aankunnen; je hoeft daar niets voor te doen.' : 'Staat er "Nog controleren", laat de app dan eerst nagaan of de computer het aankan.'}</Msg>}
+          {w11 && d.auto && (st?.measure?.busy ? <div className="hint" style={{ marginTop: 8 }}>{st.measure.text || 'Bezig met beoordelen'}. Je kunt gewoon verder werken.</div> : null)}
+          {w11 && d.measureErrors?.length > 0 && <Msg kind="warn"><details><summary>Bij {d.measureErrors.length} klant{d.measureErrors.length === 1 ? '' : 'en'} kon de app het meten niet aanzetten in Intune. Over een week probeert de app het opnieuw.</summary>{d.measureErrors.map((e) => <div key={e.name}><b>{e.name}</b>: {e.text}</div>)}</details></Msg>}
+          {w11 && d.may && <label className="chk" style={{ marginTop: 8 }}><input type="checkbox" checked={d.auto} onChange={async (e) => { const r = await act('wu.auto', { on: e.target.checked }); if (r) { await laad(); volg(); } }} /><span>Automatisch controleren (via Datto alleen lezen; bij klanten zonder Datto zet de app het meten in Intune aan)</span></label>}
           <div className="wu-filters">
             <SearchBox value={f.q} onChange={(q) => zet({ q })} placeholder="Zoek computer, gebruiker of klant..." />
             <Keuze label="Klant" value={f.org} onChange={(org) => zet({ org })} alles="Alle klanten" opties={orgs} />
