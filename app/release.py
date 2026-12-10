@@ -192,6 +192,9 @@ def publiceren(args) -> None:
     # 3. Installers en downloadpagina
     for naam in INSTALLER_BESTANDEN:
         s.upload(INSTALLER / naam, f'{WEBROOT}/download/{naam}')
+    sys.path.insert(0, str(INSTALLER))
+    from maak_deb import maak
+    s.upload(maak(Path(tempfile.gettempdir()) / 'Justdata-scherm.deb'), f'{WEBROOT}/download/Justdata-scherm.deb')   # Linux: dubbelklikken
     s.upload(HIER / 'frontend' / 'src' / 'assets' / 'logo.png', f'{WEBROOT}/download/logo.png')
     s.ssh(f'chmod 775 {WEBROOT}/updates {WEBROOT}/updates/* {WEBROOT}/download && chmod 664 {WEBROOT}/download/*')
     print('Installers en downloadpagina bijgewerkt.')

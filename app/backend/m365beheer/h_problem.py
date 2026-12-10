@@ -2,7 +2,10 @@
 
 Samenvoegen: de REST-API van Autotask kent GEEN merge-actie (alleen de webinterface). De app doet daarom wat Autotask zelf doet
 (help 'Merging tickets'), met wat de API toestaat:
-- alleen tickets van hetzelfde bedrijf, nooit Problem- of Change Request-tickets, maximaal 25 tegelijk;
+- alleen tickets van hetzelfde bedrijf, nooit Problem-tickets, maximaal 25 tegelijk. Change requests en service requests mogen wel
+  (v2.129.4): de beperking van Autotask geldt alleen voor hun eigen merge-scherm;
+- een ticket op een vaste prijs-contract blijft altijd bestaan (anders raakt de prijsafspraak los van het werk); twee met elk een
+  eigen vaste prijs kunnen niet samen;
 - tijdregels gaan naar het blijvende ticket (PATCH ticketID); weigert Autotask dat (bijv. al gefactureerd), dan blijven ze op het
   oude ticket staan (ze worden gewoon gefactureerd) en dat staat in de notitie;
 - notities en de omschrijving komen als interne notitie op het blijvende ticket ('Samengevoegd: T...'), bijlagen tot 6 MB gaan mee,
@@ -27,7 +30,7 @@ log = logging.getLogger(__name__)
 MAX_SAMEN = 25
 MAX_BIJLAGE = 6 * 1024 * 1024
 _VELDEN = ['id', 'ticketNumber', 'title', 'description', 'companyID', 'contactID', 'ticketType', 'status', 'priority', 'queueID',
-           'assignedResourceID', 'problemTicketID', 'createDate']
+           'assignedResourceID', 'problemTicketID', 'createDate', 'contractID']
 _CACHE: dict = {}
 
 
@@ -77,18 +80,38 @@ def _wis(*companies) -> None:
 
 
 # ================================================================ samenvoegen
+def _vaste(at, tickets) -> dict:
+    """{ticket-id: contractnaam} van de tickets op een vaste prijs-contract."""
+    per = {t['id']: t.get('contractID') for t in tickets if t.get('contractID')}
+    if not per:
+        return {}
+    from .h_contracten import soort
+    from .h_management import _in
+    vast = str(soort(at, 'fixed'))
+    con = {x['id']: x.get('contractName') or 'vaste prijs' for x in _in(at, 'Contracts', set(per.values()), ['id', 'contractName', 'contractType']) if str(x.get('contractType')) == vast}
+    return {i: con[k] for i, k in per.items() if k in con}
+
+
 @api('sd.merge.kandidaten')
 def sd_merge_kandidaten(c: Ctx, b: dict) -> dict:
-    """{id}: open tickets van hetzelfde bedrijf om mee samen te voegen of als incident aan een problem te koppelen, plus de open problems."""
+    """{id}: open tickets van hetzelfde bedrijf om mee samen te voegen of als incident aan een problem te koppelen, plus de open problems.
+    {ids}: alleen welke van deze tickets een vaste prijs hebben (`fixed`: {id: contractnaam})."""
     from . import h_autotask as A
     from .h_servicedesk import _tickets
     _zet_auth(c)
     at = A._at()
+    if b.get('ids'):
+        return {'fixed': _vaste(at, _haal(at, b['ids']).values())}
     t = at.req('GET', f"Tickets/{int(b['id'])}").get('item') or {}
     if not t:
         raise ApiFout('Ticket niet gevonden.')
     lijst = [x for x in _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': t.get('companyID')}], 300) if x['id'] != t['id']]
-    return {'tickets': lijst, 'problems': open_problemen(at), 'self': {'kind': _kind(at, t), 'problemId': t.get('problemTicketID')}}
+    try:
+        vast = _vaste(at, _haal(at, [t['id'], *(x['id'] for x in lijst)]).values())
+    except ApiFout as e:   # bij het samenvoegen zelf wordt het opnieuw (streng) gecontroleerd
+        log.info('Samenvoegen: vaste prijs niet op te vragen (%s)', str(e)[:120])
+        vast = {}
+    return {'tickets': lijst, 'fixed': vast, 'problems': open_problemen(at), 'self': {'kind': _kind(at, t), 'problemId': t.get('problemTicketID')}}
 
 
 def _kind(at, t: dict) -> str:
@@ -117,11 +140,16 @@ def sd_merge(c: Ctx, b: dict) -> dict:
     if len(bronnen) != len(bron_ids):
         raise ApiFout('Niet alle tickets zijn gevonden; vernieuw en probeer het opnieuw.')
     for t in [doel] + bronnen:
-        if _is(at, t, 'problem') or _is(at, t, 'change'):
-            raise ApiFout(f"{t.get('ticketNumber')} is een {'problem' if _is(at, t, 'problem') else 'change request'}; die kunnen in Autotask niet worden samengevoegd.")
+        if _is(at, t, 'problem'):
+            raise ApiFout(f"{t.get('ticketNumber')} is een problem; koppel het andere ticket daar als incident aan in plaats van samenvoegen.")
     andere = [t for t in bronnen if t.get('companyID') != doel.get('companyID')]
     if andere:
         raise ApiFout(f"Alleen tickets van hetzelfde bedrijf kunnen worden samengevoegd ({', '.join(t.get('ticketNumber') or '' for t in andere)} hoort bij een ander bedrijf).")
+    vast = _vaste(at, [doel, *bronnen])
+    if len(vast) > 1:
+        raise ApiFout(f"{' en '.join(sorted(t.get('ticketNumber') or '' for t in [doel, *bronnen] if t['id'] in vast))} hebben elk een eigen vaste prijs; die kunnen niet worden samengevoegd.")
+    if vast and doel_id not in vast:
+        raise ApiFout(f"{alle[next(iter(vast))].get('ticketNumber')} heeft een vaste prijs en moet blijven bestaan. Kies dat ticket als het ticket dat blijft.")
     klaar = _klaar(at)
     complete = A.eindstatussen(at, A._instellingen())['complete']
     if complete is None:
@@ -134,7 +162,10 @@ def sd_merge(c: Ctx, b: dict) -> dict:
     for v in verslag:
         regels.append(f"- {v['number']} {v['title']}: {v['notes']} notitie(s), {v['times']} tijdregel(s), {v['files']} bijlage(n) overgenomen"
                       + (f"; {v['timesKept']} tijdregel(s) bleven op {v['number']} (Autotask stond verplaatsen niet toe)" if v['timesKept'] else '')
-                      + (f"; {v['filesKept']} bijlage(n) niet overgenomen (te groot of geweigerd)" if v['filesKept'] else '') + '.')
+                      + (f"; {v['filesKept']} bijlage(n) niet overgenomen (te groot of geweigerd)" if v['filesKept'] else '')
+                      + (f"; {v['number']} kon niet op Complete worden gezet, sluit dat ticket zelf af" if v['stillOpen'] else '') + '.')
+    if vast and any(v['times'] for v in verslag):
+        regels.append('Let op: tijd die al op het andere ticket was geboekt, houdt zijn eigen contract en valt niet vanzelf onder de vaste prijs.')
     _intern(at, doel_id, f'Tickets samengevoegd: {nummers}', '\n'.join(regels))
     _wis(doel.get('companyID'))
     from .h_ticketlog import los, _klok_sleutel
@@ -194,9 +225,14 @@ def _voeg_samen(at, t: dict, doel: dict, complete, klaar: set) -> dict:
     # 5. het samengevoegde ticket: notitie en Complete
     _intern(at, tid, f'Samengevoegd in {dnr}', f"Dit ticket is samengevoegd in {dnr} ({doel.get('title') or ''}). Werk verder in {dnr}."
             + (f"\n{bleef} tijdregel(s) staan nog op dit ticket (gefactureerd of door Autotask niet te verplaatsen)." if bleef else ''))
+    open_ = False
     if str(t.get('status')) not in {str(k) for k in klaar}:
-        at.req('PATCH', 'Tickets', {'id': tid, 'status': complete})
-    return {'id': tid, 'number': nr, 'title': t.get('title') or '', 'notes': len(eigen), 'times': weg, 'timesKept': bleef, 'files': mee, 'filesKept': niet}
+        try:
+            at.req('PATCH', 'Tickets', {'id': tid, 'status': complete})
+        except ApiFout as e:   # alles is al overgenomen: niet afbreken, wel duidelijk melden (bijv. een change die nog op goedkeuring wacht)
+            log.info('Samenvoegen: %s niet op Complete (%s)', nr, str(e)[:200])
+            open_ = True
+    return {'stillOpen': open_, 'id': tid, 'number': nr, 'title': t.get('title') or '', 'notes': len(eigen), 'times': weg, 'timesKept': bleef, 'files': mee, 'filesKept': niet}
 
 
 def _bijlagen(at, tid: int) -> list[dict]:

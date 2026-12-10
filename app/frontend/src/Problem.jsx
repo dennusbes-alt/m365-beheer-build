@@ -8,14 +8,19 @@ import { Btn, Chip, Loading, SearchBox, Kies } from './ui.jsx';
 import { naast, openTicket } from './store.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
-const kan = (t) => t && t.kind !== 'problem' && t.kind !== 'change';   // Autotask: problems en change requests nooit samenvoegen
+const kan = (t) => t && t.kind !== 'problem';   // een problem krijgt incidenten; wijzigingen en service requests mogen wel (v2.129.4)
+const SOORT = { incident: 'Incident', service: 'Service request', change: 'Wijziging' };
+
+const plat = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();   // 'kubra' vindt ook 'Kübra'
+const contact = (x) => (typeof x?.contact === 'string' ? x.contact : x?.contact?.name || '');   // lijst = naam, ticketvenster = object
+const zoekt = (x, q) => plat(q).split(/\s+/).every((w) => plat(`${x.number} ${x.title} ${x.contact || ''} ${x.contactEmail || ''} ${x.assigned || ''}`).includes(w));
 
 // ---------------------------------------------------------------- samenvoegen
 // Vanuit één ticket: kies de andere tickets (zelfde klant) en welk ticket blijft. Vanuit een selectie (tickets): alleen kiezen welk blijft.
 export async function samenvoegen(t, gekozen = null) {
   if (gekozen) {
     const fout = gekozen.find((x) => !kan(x));
-    if (fout) { toast(`${fout.number} is een ${fout.kind === 'problem' ? 'problem' : 'change request'}; die kunnen in Autotask niet worden samengevoegd.`, 'e'); return false; }
+    if (fout) { toast(`${fout.number} is een problem. Koppel het andere ticket daar als incident aan.`, 'e'); return false; }
     if (new Set(gekozen.map((x) => String(x.companyId))).size > 1) { toast('Alleen tickets van dezelfde klant kunnen worden samengevoegd.', 'e'); return false; }
   }
   const r = await openModal((close) => <Samenvoegen t={t} gekozen={gekozen} close={close} />, { wide: true });
@@ -23,20 +28,29 @@ export async function samenvoegen(t, gekozen = null) {
   const x = await act('sd.merge', { targetId: r.doel, ids: r.ids }, { msg: 'Tickets samenvoegen in Autotask...' });
   if (!x) return false;
   const kept = x.merged.reduce((n, m) => n + (m.timesKept || 0), 0);
-  toast(`${x.merged.length} ticket(s) samengevoegd in ${x.target.number}${kept ? `; ${kept} tijdregel(s) bleven op het oude ticket (gefactureerd)` : ''}.`, 'g');
+  const open = x.merged.filter((m) => m.stillOpen).map((m) => m.number);
+  toast(`${x.merged.length} ticket(s) samengevoegd in ${x.target.number}${kept ? `; ${kept} tijdregel(s) bleven op het oude ticket (gefactureerd)` : ''}${open.length ? `. Autotask liet ${open.join(', ')} niet afsluiten: rond dat ticket zelf af` : ''}.`, open.length ? '' : 'g');
   return x;
 }
 
 function Samenvoegen({ t, gekozen, close }) {
   const [d, setD] = useState(gekozen ? { tickets: gekozen } : null);
   const [sel, setSel] = useState(() => new Set(gekozen ? gekozen.map((x) => x.id) : []));
-  const [doel, setDoel] = useState(() => (gekozen ? [...gekozen].sort((a, b) => (b.age || 0) - (a.age || 0))[0]?.id : t.id));
+  const [keus, setDoel] = useState(() => (gekozen ? [...gekozen].sort((a, b) => (b.age || 0) - (a.age || 0))[0]?.id : t.id));
   const [q, setQ] = useState('');
-  useEffect(() => { if (!gekozen) api('sd.merge.kandidaten', { id: t.id }, { quiet: true }).then(setD).catch((e) => setD({ tickets: [], fout: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (gekozen) api('sd.merge.kandidaten', { ids: gekozen.map((x) => x.id) }, { quiet: true }).then((x) => setD({ tickets: gekozen, fixed: x.fixed })).catch(() => {});
+    else api('sd.merge.kandidaten', { id: t.id }, { quiet: true }).then(setD).catch((e) => setD({ tickets: [], fout: e.message }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Open tickets van deze klant ophalen..." />;
-  const lijst = (d.tickets || []).filter(kan).filter((x) => !q || `${x.number} ${x.title}`.toLowerCase().includes(q.toLowerCase()));
+  const lijst = (d.tickets || []).filter(kan).filter((x) => zoekt(x, q))
+    .sort((a, b) => (b.contact && b.contact === contact(t) ? 1 : 0) - (a.contact && a.contact === contact(t) ? 1 : 0));   // zelfde contactpersoon eerst
+  const vast = (x) => d.fixed?.[x.id];
   const betrokken = gekozen ? gekozen : [t, ...(d.tickets || []).filter((x) => sel.has(x.id))];
+  const prijs = betrokken.filter(vast);
+  const doel = prijs.length === 1 ? prijs[0].id : betrokken.some((x) => x.id === keus) ? keus : betrokken[0]?.id;   // vaste prijs blijft altijd bestaan
   const ids = betrokken.map((x) => x.id).filter((i) => i !== doel);
+  const info = (x) => [SOORT[x.kind], vast(x) && 'vaste prijs', contact(x), x.status, x.assigned, x.created].filter(Boolean).join(' · ');
   const blijft = betrokken.find((x) => x.id === doel);
   return (
     <>
@@ -45,14 +59,14 @@ function Samenvoegen({ t, gekozen, close }) {
       {d.fout && <Msg kind="warn">{d.fout}</Msg>}
       {!gekozen && <>
         <label className="f">Welke tickets van {t.company || 'deze klant'} zijn hetzelfde als {t.number}?</label>
-        <SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer of onderwerp" />
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek op contactpersoon, nummer of onderwerp" />
         <div className="list" style={{ maxHeight: 260, marginTop: 6 }}>
           {lijst.map((x) => (
             <label key={x.id} className={`li${sel.has(x.id) ? ' on' : ''}`}>
               <input type="checkbox" checked={sel.has(x.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); return n; })} />
-              <span className="m"><b>{x.title}</b><small>{[x.number, x.status, x.assigned, x.created].filter(Boolean).join(' · ')}</small></span>
+              <span className="m"><b>{x.title}</b><small>{x.number} · {info(x)}</small></span>
             </label>))}
-          {!lijst.length && <div className="li empty">Geen andere open tickets van deze klant (problems en change requests kunnen niet).</div>}
+          {!lijst.length && <div className="li empty">{q ? `Geen open ticket van deze klant gevonden met '${q}'.` : 'Geen andere open tickets van deze klant.'} Afgeronde tickets en tickets die klaarstaan voor facturatie staan hier niet bij.</div>}
         </div>
       </>}
       {betrokken.length > 1 && <>
@@ -60,14 +74,16 @@ function Samenvoegen({ t, gekozen, close }) {
         <div className="list" style={{ maxHeight: 220 }}>
           {betrokken.map((x) => (
             <label key={x.id} className={`li${doel === x.id ? ' on' : ''}`}>
-              <input type="radio" name="blijft" checked={doel === x.id} onChange={() => setDoel(x.id)} />
-              <span className="m"><b>{x.number} · {x.title}</b><small>{x.id === t?.id && !gekozen ? 'dit ticket' : [x.status, x.assigned].filter(Boolean).join(' · ')}</small></span>
+              <input type="radio" name="blijft" checked={doel === x.id} disabled={prijs.length > 0} onChange={() => setDoel(x.id)} />
+              <span className="m"><b>{x.number} · {x.title}</b><small>{x.id === t?.id && !gekozen ? 'dit ticket · ' : ''}{info(x)}</small></span>
             </label>))}
         </div>
+        {prijs.length > 1 ? <Msg kind="warn">{prijs.map((x) => x.number).join(' en ')} hebben elk een eigen vaste prijs en kunnen niet worden samengevoegd.</Msg>
+          : prijs.length === 1 && <Msg kind="info"><b>{prijs[0].number}</b> heeft een vaste prijs en blijft daarom altijd bestaan. Tijd die al op het andere ticket is geboekt, houdt zijn eigen contract en valt niet vanzelf onder de vaste prijs.</Msg>}
         <Msg kind="info"><b>{ids.length}</b> ticket(s) gaan op in <b>{blijft?.number}</b> en krijgen de status Complete. Gefactureerde tijd blijft op het oude ticket staan (dat staat in de notitie). Dit is in Autotask niet terug te draaien.</Msg>
       </>}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <button className="btn p" disabled={!ids.length || !doel} onClick={() => close({ doel, ids })}><GitMerge size={15} /> {ids.length ? `${ids.length} samenvoegen in ${blijft?.number}` : 'Samenvoegen'}</button></div>
+        <button className="btn p" disabled={!ids.length || !doel || prijs.length > 1} onClick={() => close({ doel, ids })}><GitMerge size={15} /> {ids.length ? `${ids.length} samenvoegen in ${blijft?.number}` : 'Samenvoegen'}</button></div>
     </>);
 }
 
@@ -196,13 +212,13 @@ function IncidentKiezen({ t, close }) {
   useEffect(() => { api('sd.merge.kandidaten', { id: t.id }, { quiet: true }).then(setD).catch((e) => setD({ tickets: [], fout: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Open tickets ophalen..." />;
   const lijst = (d.tickets || []).filter((x) => x.kind !== 'problem' && x.kind !== 'change' && String(x.problemId || '') !== String(t.id))
-    .filter((x) => !q || `${x.number} ${x.title}`.toLowerCase().includes(q.toLowerCase()));
+    .filter((x) => zoekt(x, q));
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Link2 size={18} />Incidenten koppelen aan {t.number}</h3>
       <div className="hint" style={{ marginTop: 0 }}>Open tickets van {t.company}. Een ticket dat al bij een ander problem hoort, wordt verplaatst (een incident hoort bij hooguit één problem).</div>
       {d.fout && <Msg kind="warn">{d.fout}</Msg>}
-      <SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer of onderwerp" />
+      <SearchBox value={q} onChange={setQ} placeholder="Zoek op contactpersoon, nummer of onderwerp" />
       <div className="list" style={{ maxHeight: 320, marginTop: 6 }}>
         {lijst.map((x) => (
           <label key={x.id} className={`li${sel.has(x.id) ? ' on' : ''}`}>

@@ -3613,9 +3613,14 @@ API['sd.ticket.detail'] = _sd_detail_pb
 
 
 def _pb_kandidaten(c, b):
-    tid = int(b['id'])
+    tid = int(b.get('id') or 0)
     alle = [t for q in (29682833, 29682834) for t in _sdq_pb(q)]
-    return {'tickets': [t for t in alle if t['id'] != tid], 'problems': _pb_lijst(), 'self': {}}
+    if b.get('ids'):
+        return {'fixed': {}}
+    rest = [t for t in alle if t['id'] != tid]
+    if rest:
+        rest[0] = {**rest[0], 'kind': 'change', 'contact': 'Kübra Voorbeeld', 'title': 'Robot leveren en installeren'}
+    return {'tickets': rest, 'fixed': {rest[0]['id']: 'Vaste prijs - Robot'} if rest else {}, 'problems': _pb_lijst(), 'self': {}}
 
 
 def _pb_merge(c, b):

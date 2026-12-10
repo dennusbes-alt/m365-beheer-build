@@ -119,10 +119,11 @@ def main() -> None:
     print(f'Microsoft 365 beheer {v} bouwen voor {plat} ({arch})')
 
     fe = HIER / 'frontend'
-    stap('Frontend bouwen (React)')
-    if not (fe / 'node_modules').is_dir():
-        run(['npm', 'ci', '--no-audit', '--no-fund'], fe)
-    run(['npm', 'run', 'build'], fe)
+    if not os.environ.get('M365_FRONTEND_KLAAR'):   # Linux bouwt de interface vooraf, buiten de oude container
+        stap('Frontend bouwen (React)')
+        if not (fe / 'node_modules').is_dir():
+            run(['npm', 'ci', '--no-audit', '--no-fund'], fe)
+        run(['npm', 'run', 'build'], fe)
 
     stap('Python-app bouwen (PyInstaller)')
     # Bouwen buiten OneDrive: sneller, en OneDrive kan geen bestanden vergrendelen tijdens het bouwen
