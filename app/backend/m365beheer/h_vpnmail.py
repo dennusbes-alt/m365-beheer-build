@@ -39,8 +39,8 @@ def _rdp_adres(a) -> str:
 
 def rdp_bestand(adres: str, gebruiker: str = '') -> bytes:
     """Verbindingsbestand voor Extern bureaublad (Windows, en de Windows App op een Mac). Vraagt altijd zelf om het wachtwoord; schijven van de
-    laptop worden bewust niet gedeeld met de server."""
-    regels = [f'full address:s:{adres}', 'prompt for credentials:i:1', 'screen mode id:i:2', 'use multimon:i:0', 'smart sizing:i:1', 'dynamic resolution:i:1',
+    laptop worden bewust niet gedeeld met de server. Opent op alle beeldschermen (wens van de gebruiker, v2.136.0)."""
+    regels = [f'full address:s:{adres}', 'prompt for credentials:i:1', 'screen mode id:i:2', 'use multimon:i:1', 'span monitors:i:0', 'smart sizing:i:0', 'dynamic resolution:i:1',
               'session bpp:i:32', 'compression:i:1', 'networkautodetect:i:1', 'bandwidthautodetect:i:1', 'autoreconnection enabled:i:1',
               'authentication level:i:2', 'enablecredsspsupport:i:1', 'negotiate security layer:i:1', 'redirectclipboard:i:1', 'redirectprinters:i:1',
               'redirectsmartcards:i:0', 'drivestoredirect:s:', 'audiomode:i:0', 'audiocapturemode:i:1', 'gatewayusagemethod:i:0']

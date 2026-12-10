@@ -322,6 +322,9 @@ def _data(r: dict):
         raise ApiFout('De pfSense weigert de API-sleutel (401/403). Maak een nieuwe sleutel en koppel opnieuw.')
     if not (200 <= int(r.get('s') or 0) < 300):
         msg = (j or {}).get('message') if isinstance(j, dict) else ''
+        if r.get('s') == 405 and 'method `GET`' in str(msg):   # wij lezen alleen waar dat kan: dit was een opdracht die onderweg een leesverzoek werd
+            raise ApiFout("Deze pfSense stuurt door van http naar https en het script in Datto volgt dat nog niet goed. Er is niets gewijzigd. Vervang in Datto RMM "
+                          "één keer het script van het component 'Justdata pfSense' door het nieuwe (knop Script kopiëren) en probeer het opnieuw.")
         raise ApiFout(f"pfSense gaf {r.get('s')}: {msg or str(r.get('b'))[:160]}")
     return j.get('data') if isinstance(j, dict) and 'data' in j else j
 
@@ -773,6 +776,15 @@ def _check_adres(a: str) -> str:
         if re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*', a):
             return a
     raise ApiFout(f"'{a}' is geen geldig IP-adres of hostnaam van de pfSense.")
+
+
+@api('pf.script')
+def pf_script(c: Ctx, b: dict) -> dict:
+    """Het script voor het Datto-component (om te kopiëren)."""
+    import sys
+    from pathlib import Path
+    basis = Path(getattr(sys, '_MEIPASS', '')) / 'm365beheer' / 'datto' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'server' / 'datto'
+    return {'text': (basis / 'Justdata-pfsense.ps1').read_text(encoding='utf-8-sig')}
 
 
 @api('pf.toevoegen')

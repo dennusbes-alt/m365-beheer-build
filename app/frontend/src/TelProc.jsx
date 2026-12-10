@@ -10,6 +10,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { GegevensStap, ServerStap, ThuisStap, VpnWegStap } from './ServerProc.jsx';
+import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
 
 const PORTAAL = 'Kubus';
@@ -295,6 +296,8 @@ function M365Stap({ s, run, t, omg, doe, opnieuw, close }) {
     else a.nieuweGebruiker(t, om, lic?.status === 'afgerond' ? { runId: run.id, alleenM365, vooraf: lic.newUser, licId: lic.id, besteld: true } : { runId: run.id, alleenM365, vooraf: { given, sur: rest.join(' ') } });
   };
   const controleer = () => doe('tel.proc.m365', { email: mail.trim() }, 'Controleren in Microsoft 365...');
+  const geenLic = !uit && !!m?.punten?.some((p) => !p.ok && /geen licentie toegewezen/i.test(p.tekst));   // daar komt niemand vanzelf voorbij: laten zien wat er vrij is
+  const [vrij, vrijOpnieuw] = useLicentiesNu(t, geenLic);
   const wacht = lic && lic.status !== 'afgerond';
   const bestaat = !uit && (!!m?.punten?.[0]?.ok || !!run.sync);   // het account is er al: nooit een tweede aanmaken, alleen herstellen wat nog niet klopt
   const herstel = () => { close(true); naarM365({ companyId: t.companyId, company: t.company, view: 'users', zoek: { soort: 'user', q: run.email || mail.trim() } }); };
@@ -307,6 +310,9 @@ function M365Stap({ s, run, t, omg, doe, opnieuw, close }) {
       {m && (m.bezig ? <Msg kind="info"><Loader2 size={15} className="draai" /> <b>De app controleert of alles klopt.</b> Dat kan een paar minuten duren; daarna ga je vanzelf verder. Je kunt dit venster sluiten.</Msg>
         : <Msg kind="warn"><b>{m.fout ? 'De controle is niet gelukt.' : 'Microsoft 365 is nog niet helemaal klaar.'}</b> {m.fout}</Msg>)}
       {m?.punten?.length > 0 && <ul className="telp-punten">{m.punten.map((p) => <li key={p.tekst} className={p.ok ? 'ok' : m.bezig ? 'nog' : 'nee'}>{p.ok ? <Vink size={15} /> : m.bezig ? <Loader2 size={15} className="draai" /> : <X size={15} />}{p.tekst}</li>)}</ul>}
+      {geenLic && <div className="nlv-mis"><Msg kind="warn"><b>Deze medewerker heeft nog geen licentie.</b> {vrij?.ok && !vrij.vrij ? 'Er is er ook geen een vrij. Vraag op het ticket een licentie aan; wijs hem daarna toe.' : 'Wijs er een toe, daarna gaat de app vanzelf verder.'}</Msg>
+        <LicentiesNu d={vrij} opnieuw={vrijOpnieuw} />
+        <div className="btns">{vrij?.ok && !vrij.vrij ? <Btn v="p" icon={Plus} onClick={() => import('./Licenties.jsx').then((a) => a.licentieAanvragen(t))}>Licentie aanvragen</Btn> : <Btn v={m.bezig ? 'p' : ''} icon={Cloud} onClick={herstel}>Licentie toewijzen</Btn>}</div></div>}
       {bestaat && m && !m.bezig && <p className="telp-intro">Herstel wat hierboven een kruisje heeft in Microsoft 365 en klik daarna op Controleren.</p>}
       {!m?.bezig && <div className="btns telp-knop">{bestaat ? <Btn v="p" icon={Cloud} onClick={herstel}>{run.sync ? 'Microsoft 365 openen' : 'Gebruiker openen in Microsoft 365'}</Btn>
         : <Btn v={wacht ? '' : 'p'} icon={Cloud} onClick={naar}>{uit ? 'Uit dienst melden in Microsoft 365' : 'Aanmaken in Microsoft 365'}</Btn>}</div>}

@@ -111,19 +111,33 @@ else {
         })
     }
     $nr = -1
+    $basis = $doel.TrimEnd('/')   # stuurt de pfSense door (http naar https), dan verder op dat adres
     foreach ($r in @($v.reqs)) {
         $nr++
         $res = [ordered]@{ s = 0; b = ''; e = '' }
         if ($r.als -ne $null -and -not ($vorig[[int]$r.als] -and $vorig[[int]$r.als].code -lt 300)) { $res.e = 'overgeslagen'; $uit.results += $res; continue }
         try {
-            $w = [Net.HttpWebRequest]::Create($doel.TrimEnd('/') + (& $vul ([string]$r.p)))
-            $w.Method = $r.m; $w.Timeout = 60000; $w.ReadWriteTimeout = 120000; $w.Accept = 'application/json'
-            $w.Headers.Add('X-API-Key', $sleutel)
-            if ($null -ne $r.b) {
-                $bytes = [Text.Encoding]::UTF8.GetBytes((& $vul ($r.b | ConvertTo-Json -Depth 20 -Compress)))
-                $w.ContentType = 'application/json'; $s = $w.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
+            $pad = & $vul ([string]$r.p)
+            $bytes = $null
+            if ($null -ne $r.b) { $bytes = [Text.Encoding]::UTF8.GetBytes((& $vul ($r.b | ConvertTo-Json -Depth 20 -Compress))) }
+            # Doorverwijzing zelf volgen: Windows maakt van een POST anders stilletjes een GET zonder inhoud. Alleen naar https op hetzelfde
+            # adres, zodat de API-sleutel nooit ergens anders terechtkomt. Een doorverwezen opdracht is nog niet uitgevoerd.
+            for ($poging = 0; $poging -lt 3; $poging++) {
+                $w = [Net.HttpWebRequest]::Create($basis + $pad)
+                $w.AllowAutoRedirect = $false
+                $w.Method = $r.m; $w.Timeout = 60000; $w.ReadWriteTimeout = 120000; $w.Accept = 'application/json'
+                $w.Headers.Add('X-API-Key', $sleutel)
+                if ($null -ne $bytes) {
+                    $w.ContentType = 'application/json'; $s = $w.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
+                }
+                try { $a = $w.GetResponse() } catch [Net.WebException] { $a = $_.Exception.Response; if (-not $a) { throw } }
+                if (@(301, 302, 307, 308) -notcontains [int]$a.StatusCode) { break }
+                $van = New-Object Uri($basis + $pad); $naar = New-Object Uri($van, [string]$a.Headers['Location']); $a.Close()
+                if ($naar.Scheme -ne 'https' -or $naar.Host -ne $van.Host -or $naar.PathAndQuery -ne $van.PathAndQuery -or $poging -eq 2) {
+                    throw "de pfSense stuurt door naar $($naar.GetLeftPart([UriPartial]::Authority)); koppel hem opnieuw op dat adres"
+                }
+                $basis = $naar.GetLeftPart([UriPartial]::Authority)
             }
-            try { $a = $w.GetResponse() } catch [Net.WebException] { $a = $_.Exception.Response; if (-not $a) { throw } }
             $res.s = [int]$a.StatusCode
             $res.b = (New-Object IO.StreamReader($a.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd()
             $a.Close()

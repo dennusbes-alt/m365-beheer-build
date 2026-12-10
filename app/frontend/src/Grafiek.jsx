@@ -157,9 +157,9 @@ export function Donut({ delen, midden, sub, maat = 170, legenda = true, pct = tr
 }
 
 // Halve-cirkelmeter 0-100%
-export function Meter({ pct, label, drempels = [95, 85], maat = 190 }) {
+export function Meter({ pct, label, drempels = [95, 85], maat = 190, kleur = '' }) {
   const r = maat / 2 - 10; const cx = maat / 2; const cy = maat / 2 + 4;
-  const k = pct == null ? 'mu2' : pct >= drempels[0] ? 'gr' : pct >= drempels[1] ? 'or' : 'rd';
+  const k = kleur || (pct == null ? 'mu2' : pct >= drempels[0] ? 'gr' : pct >= drempels[1] ? 'or' : 'rd');
   const boog = (p) => { const a = Math.PI * (1 - p / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
   const [ex, ey] = boog(Math.max(0.5, Math.min(100, pct || 0)));
   return (

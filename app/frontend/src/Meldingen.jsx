@@ -2,11 +2,11 @@
 // en tickets die lang wachten. Elke melding is aanklikbaar en springt naar het juiste onderdeel (en het juiste ticket).
 // Nieuwe meldingen geven ook een toast en een bureaubladmelding. Gezien = onthouden in localStorage.
 import { useEffect, useRef, useState } from 'react';
-import { Router, BellRing, CalendarClock, Check, FileSignature, Hourglass, KeyRound, ListTodo, MessageSquareReply, Package, ShieldAlert, Ticket, X, ClipboardList } from 'lucide-react';
+import { Router, Wifi, BellRing, CalendarClock, Check, FileSignature, Hourglass, KeyRound, ListTodo, MessageSquareReply, Package, ShieldAlert, Ticket, X, ClipboardList } from 'lucide-react';
 import { api, rust } from './api.js';
 import { toast } from './overlays.jsx';
 
-const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass, soc: ShieldAlert, darkweb: KeyRound, draytek: Router, signify: FileSignature, offerte: ClipboardList };
+const ICOON = { todo: ListTodo, servicecall: CalendarClock, reactie: MessageSquareReply, ticket: Ticket, licentie: KeyRound, voorraad: Package, wachten: Hourglass, soc: ShieldAlert, darkweb: KeyRound, draytek: Router, orbi: Wifi, signify: FileSignature, offerte: ClipboardList };
 // Gelezen meldingen staan in de app zelf (meld.gezien, lokaal bestand per gebruiker): localStorage is na een herstart leeg,
 // omdat de app elke keer op een andere poort draait.
 let _gezien = new Set();
@@ -30,7 +30,12 @@ export function useMeldingCentrum(aan, naar) {
         const ids = new Set(lijst.map((x) => x.id));
         if (getoond.current) {
           const gz = leesGezien();
-          lijst.filter((x) => !getoond.current.has(x.id) && !gz.has(x.id)).slice(0, 3).forEach((x) => {
+          const nieuw = lijst.filter((x) => !getoond.current.has(x.id) && !gz.has(x.id));
+          // Komt er veel tegelijk binnen, dan één melding met het aantal (anders lijkt het alsof er van alles misgaat)
+          if (nieuw.length > 2) {
+            toast(`${nieuw.length} nieuwe meldingen. Klik op de bel om ze te bekijken.`, 'g');
+            try { if (window.Notification && Notification.permission === 'granted') { const n = new Notification('Justdata beheer', { body: `${nieuw.length} nieuwe meldingen`, tag: 'jd-veel' }); n.onclick = () => window.focus(); } } catch { /* geen meldingen */ }
+          } else nieuw.forEach((x) => {
             toast(`${x.title}${x.text ? `: ${x.text}` : ''}`, 'g');
             try {
               if (window.Notification && Notification.permission === 'granted') {

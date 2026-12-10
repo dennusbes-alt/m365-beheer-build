@@ -9,6 +9,7 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { LicentieBijKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { useM365 } from './koppelingen.js';
+import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
 import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
@@ -230,6 +231,10 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const m365 = m365W && kanM365;
   const [srv, setSrv] = useState({ template: cfg.template || '', sam: vo.given ? sam(vo.given, vo.sur || '') : '', samHand: false, pw: genPw() });
   const [lic, setLic] = useState({ product: '', qty: 1 });
+  const [vrij, vrijOpnieuw] = useLicentiesNu(t, !opts.alleenServer);   // live uit Microsoft: zo weet de medewerker wat er vrij is
+  const [sku, setSku] = useState('');
+  const op = !!vrij?.ok && !vrij.vrij;   // zeker weten dat er niets vrij is
+  useEffect(() => { if (op && licKeuze === 'vrij' && !opts.besteld) setLicKeuze(''); }, [op]); // eslint-disable-line react-hooks/exhaustive-deps
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
   const [klaar, setKlaar] = useState(null);
@@ -238,7 +243,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const serverOk = !server || (srv.template.trim() && srv.sam && srv.pw.length >= 10);
   const naarM365 = () => {
     window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title }, licId: opts.licId || null,
-      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), pw: server ? srv.pw : '', runId: run.current, company: t.company } } }));
+      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), skus: licKeuze === 'vrij' && sku ? [sku] : [], pw: server ? srv.pw : '', runId: run.current, company: t.company } } }));
     close(true);
   };
   const serverStarten = async () => {
@@ -285,12 +290,13 @@ function NieuweGebruiker({ t, omg, opts, close }) {
 
         {!opts.alleenServer && !opts.besteld && <>
           <label className="f" style={{ marginTop: 12 }}>1. Is er een Microsoft 365-licentie voor deze medewerker?</label>
+          <LicentiesNu d={vrij} opnieuw={vrijOpnieuw} value={sku} onChange={(x) => { setSku(x); if (x) setLicKeuze('vrij'); }} />
           <div className="ng-keuze">
-            <button type="button" className={licKeuze === 'vrij' ? 'on' : ''} onClick={() => setLicKeuze('vrij')}><CheckCircle2 size={18} /><span><b>Ja, er is een licentie vrij</b><small>Dan maak je het account nu aan.</small></span></button>
+            <button type="button" disabled={op} className={licKeuze === 'vrij' ? 'on' : ''} onClick={() => setLicKeuze('vrij')}><CheckCircle2 size={18} /><span><b>{op ? 'Er is geen licentie vrij' : 'Ja, er is een licentie vrij'}</b><small>{op ? 'Alle licenties van deze klant zijn in gebruik. Vraag er een aan.' : 'Dan maak je het account nu aan. Klik hierboven op de licentie om hem alvast te kiezen.'}</small></span></button>
             <button type="button" className={licKeuze === 'bestellen' ? 'on' : ''} onClick={() => setLicKeuze('bestellen')}><KeyRound size={18} /><span><b>Nee, er moet er een bij (Pax8)</b><small>Lopende licentie ophogen of een nieuwe bestellen; het account maak je daarna.</small></span></button>
           </div>
         </>}
-        {opts.besteld && <Msg kind="ok">De licentie is besteld. Maak nu het account aan.{vo.server ? ' Het serveraccount is eerder al aangemaakt.' : ''}</Msg>}
+        {opts.besteld && <><Msg kind="ok">De licentie is besteld. Maak nu het account aan.{vo.server ? ' Het serveraccount is eerder al aangemaakt.' : ''}</Msg><LicentiesNu d={vrij} opnieuw={vrijOpnieuw} value={sku} onChange={setSku} /></>}
 
         {licKeuze && <>
           {!opts.alleenServer && <label className="f" style={{ marginTop: 12 }}>2. Wat moet er gebeuren?</label>}

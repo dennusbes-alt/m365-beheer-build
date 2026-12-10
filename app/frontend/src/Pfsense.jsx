@@ -14,6 +14,7 @@ const pct = (v) => (v == null || v === '' ? '-' : `${String(Math.round(+v * 10) 
 const KLEUR = (v) => (v == null ? '' : v > 85 ? 'r' : v > 65 ? 'o' : 'g');
 const certChip = (c) => (!c ? <Chip k="mu">geen certificaat</Chip> : c.days < 0 ? <Chip k="r">verlopen {c.notAfter}</Chip> : c.days <= 30 ? <Chip k="o">verloopt {c.notAfter}</Chip> : <Chip k="g">geldig tot {c.notAfter}</Chip>);
 const besteCert = (u) => [...(u.certs || [])].sort((a, b) => (b.days ?? -1e9) - (a.days ?? -1e9))[0];
+const kopieerScript = async () => { const r = await act('pf.script', {}); if (r) navigator.clipboard.writeText(r.text).then(() => toast('Script gekopieerd. Plak het in Datto RMM in het component Justdata pfSense, over het oude heen.', 'g')).catch(() => toast('Kopiëren lukte niet.', 'r')); };
 // pfSense let op hoofdletters in de gebruikersnaam en meldt anders 'onjuist wachtwoord'
 function LogIn({ naam }) {
   return (
@@ -57,6 +58,7 @@ function OpdrachtBalk({ lijst }) {
         {x.state === 'wacht' ? <RefreshCw size={13} className="spin-ic" /> : x.state === 'klaar' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
         <b>{x.label}</b>
         <span>{x.state === 'wacht' ? `via Datto op de server van de klant${x.seconds ? ` · ${x.seconds} s` : ''} (meestal 30-90 s)` : x.state === 'klaar' ? 'klaar' : x.error}</span>
+        {x.state === 'fout' && /Script kopiëren/.test(x.error || '') && <Btn s v="p" onClick={kopieerScript}>Script kopiëren</Btn>}
       </div>))}
     </div>);
 }
@@ -182,7 +184,7 @@ function Toevoegen({ close, component }) {
   };
   return (<>
     <h3>pfSense toevoegen</h3>
-    {!component && <Msg kind="warn">Maak eerst in Datto RMM het component: Components &gt; New Component &gt; Scripts &gt; PowerShell, naam precies <b>Justdata pfSense</b>, met twee variabelen (String): <b>Actie</b> en <b>Verzoek</b>. Plak het script <code>server/datto/Justdata-pfsense.ps1</code> uit de app-map. Daarna Vernieuwen.</Msg>}
+    {!component && <Msg kind="warn">Maak eerst in Datto RMM het component: Components &gt; New Component &gt; Scripts &gt; PowerShell, naam precies <b>Justdata pfSense</b>, met twee variabelen (String): <b>Actie</b> en <b>Verzoek</b>. Plak het script en kies daarna Vernieuwen. <Btn s onClick={kopieerScript}>Script kopiëren</Btn></Msg>}
     <div className="pf-stappen">
       <div><b>1. Klant</b>
         {v.companyId != null ? <div className="pf-gekozen">{v.companyName} <button type="button" className="un-link" onClick={() => setV({ ...v, companyId: null, deviceUid: '' })}>wijzigen</button></div> : (<>
@@ -861,7 +863,7 @@ function Bijwerken({ f, laad, volg }) {
       <div className="un-regel"><span>Draait nu</span><b>pfSense {k?.versie || f.version || '-'}</b></div>
       {!k ? <div className="hint">Nog niet gecontroleerd. De app doet dat ook vanzelf, elke drie dagen. Controleren wijzigt niets aan de firewall.</div> : (<>
         <div className="un-regel"><span>Gecontroleerd</span><b>{k.at}</b></div>
-        {k.fout && <Msg kind="warn">{k.fout}</Msg>}
+        {k.fout && <Msg kind="warn">{k.fout}{/Script kopiëren/.test(k.fout) && <> <Btn s onClick={kopieerScript}>Script kopiëren</Btn></>}</Msg>}
         {(k.blok || []).map((x) => <Msg key={x} kind="warn">{x}</Msg>)}
         {!k.opties?.length ? !k.fout && <div className="hint">Deze firewall is helemaal bijgewerkt. Er is geen nieuwere stabiele versie.</div> : <div className="pf-soorten">{k.opties.map((o) => (
           <label key={o.versie} className={gekozen === o ? 'on' : ''} style={o.ok ? undefined : { opacity: 0.65 }}>

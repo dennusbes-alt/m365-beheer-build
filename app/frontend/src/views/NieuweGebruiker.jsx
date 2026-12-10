@@ -15,12 +15,14 @@ const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boole
 function Instellingen({ data, info, skus, setSkus, groepen, setGroepen, shared, setShared, r, setR }) {
   const skuItems = data.skus.map((s) => ({ v: s.id, l: s.name, s: `${s.kind === 'gratis' && s.total >= 1000 ? 'geen limiet' : `${s.free} vrij`}${s.mailbox ? ' · met postvak' : s.mailbox === false ? ' · geen postvak' : ''}` }));
   const metPostvak = skus.some((id) => (data.skus.find((s) => s.id === id) || {}).mailbox !== false);
+  const op = data.skus.filter((s) => skus.includes(s.id) && s.kind !== 'gratis' && s.free <= 0);
   const mailGroepen = groepen.filter((id) => { const g = data.groepen.find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }).length;
   return (
     <>
       <Card title="Licenties" icon={KeyRound}>
         <CheckList items={skuItems} value={skus} onChange={setSkus} height={170} placeholder="Zoek licentie..." />
         <div className="hint">Voor een postvak (en dus distributielijsten en gedeelde postvakken) is een licentie met Exchange nodig: bijv. Exchange Online, Business Basic, Standard of Premium, E3/E5, A1/A3.</div>
+        {op.length > 0 && <Msg kind="warn">Van {op.map((s) => s.name).join(' en ')} is geen licentie vrij ({op[0].used} van {op[0].total} in gebruik). Het account komt er dan wel, maar zonder deze licentie. Vraag er eerst een aan via het ticket.</Msg>}
         {skus.length > 0 && !metPostvak && <Msg kind="warn">De gekozen licentie bevat geen Exchange-postvak. Distributielijsten en gedeelde postvakken worden overgeslagen; kies er een licentie met postvak bij als dat wel nodig is.</Msg>}
       </Card>
       <Card title="Groepen" icon={Users}>
@@ -66,7 +68,7 @@ export default function NieuweGebruiker() {
   const { info } = useApp();
   const [modus, setModus] = useState(() => startTab('nieuw', 'een'));
   const [data, setData] = useState(null);
-  const [skus, setSkus] = useState([]);
+  const [skus, setSkus] = useState(() => doorgeven.nieuweGebruiker?.skus || []);   // in het ticket al gekozen (vrije) licentie
   const [groepen, setGroepen] = useState([]);
   const [shared, setShared] = useState([]);
   const [r, setR] = useState({ full: true, send: true, auto: true, per: {} });
@@ -74,7 +76,7 @@ export default function NieuweGebruiker() {
 
   useEffect(() => {
     Promise.all([getSkus(), api('groups.list', { fresh: false }), info.exo !== false ? getShared() : []])
-      .then(([s, g, sh]) => setData({ skus: s, groepen: g.groups.filter((x) => x.type !== 'Gedeeld postvak' && x.edit), shared: sh }))
+      .then(([s, g, sh]) => { setSkus((x) => x.filter((id) => s.some((y) => y.id === id))); setData({ skus: s, groepen: g.groups.filter((x) => x.type !== 'Gedeeld postvak' && x.edit), shared: sh }); })
       .catch(() => setData({ skus: [], groepen: [], shared: [] }));
   }, [info.exo]);
 
@@ -144,6 +146,8 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (!await ask(`Gebruiker ${upn} aanmaken?\n\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}`, 'Aanmaken')) return;
     const postvak = gemeen.skus.some((id) => ((props.data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
     const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (props.data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
+    const op = (props.data?.skus || []).filter((s) => gemeen.skus.includes(s.id) && s.kind !== 'gratis' && s.free <= 0);
+    if (op.length && !await ask(`Van ${op.map((s) => s.name).join(' en ')} is geen licentie vrij. Het account wordt dan zonder deze licentie aangemaakt. Toch doorgaan?`, 'Toch aanmaken', true)) return;
     if (vast && !gemeen.skus.length && !await ask('Je hebt geen licentie gekozen. Zonder licentie komt er geen postvak en kan de procedure niet verder. Toch aanmaken?', 'Toch aanmaken', true)) return;
     const d = await act('user.create', { ...f, ...gemeen, procRun: vooraf?.runId || '', name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });

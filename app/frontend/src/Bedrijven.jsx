@@ -319,8 +319,8 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
           {d.canSales && <Kpi icon={FileText} n={!d.docs ? '?' : d.docs.state === 'ja' ? 'Op orde' : d.docs.state === 'bezig' ? 'Wacht op klant' : 'Niet op orde'} l="Contractdocumenten"
             s={d.docs?.state === 'ja' ? 'NDA, verwerkersovereenkomst, SLA getekend' : d.docs?.text || 'NDA, verwerkersovereenkomst, SLA'}
             k={d.docs?.state === 'ja' ? 'g' : d.docs?.state === 'bezig' ? 'b' : 'o'} on={tab === 'documenten'} onClick={() => setTab('documenten')} />}
-          {net?.sites?.length > 0 && (() => { const off = net.sites.reduce((a, s) => a + s.counts.offline, 0); const st = net.sites.some((s) => s.state === 'err') ? 'err' : net.sites.some((s) => s.state === 'warn') ? 'warn' : 'ok';
-            return <Kpi icon={Network} n={st === 'ok' ? 'In orde' : st === 'err' ? 'Storing' : 'Aandacht'} l="Netwerk (UniFi)" s={`${net.sites.length} locatie(s)${off ? ` · ${off} offline` : ''} · klik: netwerk`} k={st === 'ok' ? 'g' : st === 'err' ? 'r' : 'o'} onClick={() => { naarNetwerk(b.id); onClose(); }} />; })()}
+          {net?.sites?.length > 0 && (() => { const off = net.sites.reduce((a, s) => a + s.counts.offline, 0); const st = net.sites.some((s) => s.state === 'err') ? 'err' : net.sites.some((s) => s.state === 'warn') ? 'warn' : net.sites.every((s) => s.state === 'rust') ? 'rust' : 'ok';
+            return <Kpi icon={Network} n={st === 'ok' ? 'Werkt' : st === 'err' ? 'Geen verbinding' : st === 'rust' ? 'Niet in gebruik' : 'Internet niet goed'} l="Netwerk (UniFi)" s={`${net.sites.length} locatie(s)${off ? ` · ${off} uit` : ''} · klik: netwerk`} k={st === 'ok' ? 'g' : st === 'err' ? 'r' : st === 'rust' ? 'b' : 'o'} onClick={() => { naarNetwerk(b.id); onClose(); }} />; })()}
           {d.site && <Kpi icon={Server} n={d.site.uid ? 'Gekoppeld' : 'Ontbreekt'} l="Datto RMM" s={d.site.uid ? `${d.site.name} · klik: apparaten` : 'niet in Datto RMM'} k={d.site.uid ? 'g' : 'o'} onClick={d.site.uid ? () => naarDatto(d.site.name) : undefined} />}
         </div>
       </div>

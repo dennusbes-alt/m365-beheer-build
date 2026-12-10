@@ -22,7 +22,10 @@ export function useMeldingen(aan) {
         const ids = new Set(r.tickets.map((x) => x.id));
         if (gezien.current) {
           const nieuw = r.tickets.filter((x) => !gezien.current.has(x.id));
-          nieuw.slice(0, 3).forEach((x) => {
+          if (nieuw.length > 2) {   // veel tegelijk: één melding met het aantal
+            toast(`${nieuw.length} nieuwe tickets in de servicedesk.`, 'g');
+            try { if (window.Notification && Notification.permission === 'granted') new Notification('Nieuwe servicedesktickets', { body: `${nieuw.length} nieuwe tickets` }); } catch { /* geen meldingen */ }
+          } else nieuw.forEach((x) => {
             toast(`Nieuw ticket in de servicedesk: ${x.number} ${x.title}${x.company ? ` (${x.company})` : ''}`, 'g');
             try { if (window.Notification && Notification.permission === 'granted') new Notification('Nieuw servicedeskticket', { body: `${x.title}\n${x.company}` }); } catch { /* geen meldingen */ }
           });

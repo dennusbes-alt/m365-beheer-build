@@ -5539,7 +5539,7 @@ _P8_PROD[0]['vendorSku'] = '{"productId": "CFQ7TTC0LCHC", "skuId": "0002"}'
 
 # ---------- Vrije licenties (v2.122.4): Microsoft 365-licenties per klant zonder Graph
 from . import h_licenties as _HLICV  # noqa: E402
-_HLICV._ms_licenties = lambda staat, tid: {'subs': [], 'skus': [{'id': s['sku'], 'name': s['name'], 'part': s['part'], 'total': s['bought'], 'used': s['assigned'], 'free': s['free']}
+_HLICV._ms_licenties = lambda staat, tid: {'subs': [], 'skus': [{'id': next((x['id'] for x in SKUS if x['name'] == s['name']), s['sku']), 'name': s['name'], 'part': s['part'], 'total': s['bought'], 'used': s['assigned'], 'free': s['free']}
                                                                for s in _HADMX.klant_overzicht(None, tid, '')['skus'] if s['paid']]}
 
 
@@ -5617,6 +5617,8 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
                          for k, (h, n, _) in enumerate(_UN_HOSTS)] + [{'id': 'H5', 'type': 'network-server', 'ipAddress': '203.0.113.99', 'reportedState': {'name': 'Controller Justdata', 'version': '9.0.114', 'state': 'connected'}}]}
     if pad == '/v1/sites':
         oud = [{**_un_site('H5', 'x', 'USG', 3), 'siteId': f'O{q}', 'meta': {'desc': n, 'name': f'site{q}', 'timezone': 'Europe/Amsterdam'}} for q, n in enumerate(_UN_OUD)]
+        for q, w in ((1, dict(offlineDevice=3, offlineGatewayDevice=1, wifiClient=0, wiredClient=0)), (3, dict(totalDevice=0, wifiClient=0, wiredClient=0, gatewayDevice=0)), (5, dict(offlineDevice=3, offlineGatewayDevice=1, wifiClient=0, wiredClient=0))):
+            oud[q]['statistics']['counts'].update(w)   # uitgevallen, leeg en al langer uit
         return {'data': [_un_site(h, n, g, k) for k, (h, n, g) in enumerate(_UN_HOSTS)] + oud}
     if pad == '/v1/devices':
         return {'data': [{'hostId': h, 'hostName': n, 'devices': [{'id': d['id'], 'mac': d['macAddress'], 'name': d['name'], 'model': d['model'], 'ip': d['ipAddress'],
@@ -6081,6 +6083,7 @@ def _pf_uitvoer(fw, v):
 
 _HPF.UITVOER = _pf_uitvoer
 _HPF.component = lambda vers=False: 'comp-pf'
+_RAW['unifi-uit'] = json.dumps({'H5|O5': int(time.time()) - 30 * 86400, 'H5|O1': int(time.time()) - 5400})
 _RAW['pfsense'] = json.dumps({'firewalls': [
     {'id': 'pf1', 'companyId': 104, 'companyName': 'Advocatenkantoor De Wit', 'name': 'pfSense serverruimte', 'address': '192.168.10.1', 'port': 8443, 'scheme': 'https',
      'deviceUid': 'd-4', 'deviceName': 'DEWIT-SRV01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF56'},
@@ -6088,6 +6091,50 @@ _RAW['pfsense'] = json.dumps({'firewalls': [
      'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'state': 'sleutel', 'pub': _HPF._pub_van(_PF_SRV)},
     {'id': 'pf3', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'pfSense kantoor', 'address': '192.168.40.1', 'port': 443, 'scheme': 'https',
      'deviceUid': 'd-1', 'deviceName': 'KOR-DC01', 'state': 'gekoppeld', 'version': '2.7.2-RELEASE', 'linkedAt': '01-12-2026 10:00', 'pub': _HPF._pub_van(_PF_SRV), 'pin': 'AB12CD34EF57'}]})
+
+
+# ---------- Netgear Orbi (nagebootst): de echte verwerking van h_orbi op een nep-Orbi; niets gaat het netwerk op ----------
+from . import h_orbi as _HOB, mock_orbi as _MOB  # noqa: E402
+
+_ORBI = {'ob1': _MOB.Orbi(), 'ob2': _MOB.Orbi()}
+
+
+def _ob_uitvoer(o, device, v):
+    import gzip as _gz
+    import re as _re
+    from cryptography.hazmat.primitives.asymmetric import padding as _pad
+    time.sleep(1.5)   # een Datto-job duurt in het echt 30-90 s
+    if v['Actie'] == 'init':
+        pub = _HPF._pub_van(_PF_SRV)
+        return f"JDPF-PUB:{pub['n']}|{pub['e']}|{device['name']}"
+    if v['Actie'] == 'verbruik':
+        n, e = v['Verzoek'].split('|')
+        f = 1 + sum(map(ord, device['name'])) % 5
+        r = {'ok': True, 'server': device['name'], 'bron': 'windows', 'down': int(f * 1.31e9), 'up': int(f * 1.1e8), 'sinds': '', 'gw': '', 'err': '',
+             'apps': [{'n': 'OneDrive.exe', 'd': int(f * 7e8), 'u': int(f * 8e7)}, {'n': 'msedge.exe', 'd': int(f * 4e8), 'u': int(f * 2e7)}, {'n': 'System', 'd': int(f * 2.1e8), 'u': int(f * 1e7)}]}
+        return 'JDPF-RES:\n' + _HPF._envelop({'n': n, 'e': e}, _gz.compress(json.dumps(r).encode())) + '\nJDPF-END'
+    d = [base64.b64decode(x) for x in v['Verzoek'].split('|')]
+    sl = _PF_SRV.decrypt(d[0], _pad.OAEP(mgf=_pad.MGF1(_HPF.hashes.SHA1()), algorithm=_HPF.hashes.SHA1(), label=None))
+    dec = _HPF.Cipher(_HPF.algorithms.AES(sl[:32]), _HPF.modes.CBC(d[1])).decryptor()
+    u = _HPF.sympad.PKCS7(128).unpadder()
+    verzoek = json.loads(u.update(dec.update(d[2]) + dec.finalize()) + u.finalize())
+    nep = _ORBI.setdefault(o['id'], _MOB.Orbi())
+    res = {'ok': True, 'err': '', 'mac': '020000000001', 'basis': 'http://192.168.1.1:5000', 'results': nep.voer_uit(verzoek['reqs'])}
+    if verzoek.get('k') == 'fout':   # in de testmodus: wachtwoord 'fout' = geweigerd
+        res = {'ok': False, 'err': 'Het wachtwoord van de Orbi klopt niet. Er is maar een poging gedaan.', 'results': []}
+    return 'JDPF-RES:\n' + _HPF._envelop(verzoek['pub'], _gz.compress(json.dumps(res).encode())) + '\nJDPF-END'
+
+
+def _ob_dagen():
+    from datetime import date as _d, timedelta as _tdl
+    return {(_d.today() - _tdl(days=i)).isoformat(): g for i, g in enumerate([16.1, 12.22, 9.4, 3.1, 2.2, 14.8, 18.9, 20.3, 11.7, 8.8])}
+
+
+_HOB.UITVOER = _ob_uitvoer
+_HOB.component = lambda vers=False: 'comp-orbi'
+_RAW['orbi'] = json.dumps({'orbis': [
+    {'id': 'ob1', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'Orbi winkel', 'address': '192.168.1.1', 'deviceUid': 'd-1', 'deviceName': 'KOR-LT-001', 'limitGb': 20,
+     'state': 'gekoppeld', 'model': 'RBR850', 'linkedAt': '01-12-2026 10:00', 'linkedDay': '2026-12-01', 'pub': _HPF._pub_van(_PF_SRV), 'days': _ob_dagen()}]})
 
 
 # ---------- v2.129.0: schermdashboard (tv); met M365_SCHERM=1 is de testlogin het schermaccount ----------

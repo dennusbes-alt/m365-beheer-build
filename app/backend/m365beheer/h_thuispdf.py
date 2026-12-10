@@ -201,6 +201,7 @@ def maak_pdf(klant: str, ovpn: str, rdp: str = '', naam: str = '', rdp_user: boo
               ('OpenVPN maakt geen verbinding', 'Controleer of u internet heeft door een website te openen. Op sommige openbare netwerken, zoals in een hotel, is VPN geblokkeerd. Probeer dan de hotspot van uw telefoon.')]
     if rdp:
         vragen.append(('De server opent niet', 'Kijk eerst of het schuifje in OpenVPN Connect groen is. Zonder VPN is de server thuis niet bereikbaar.'))
+        vragen.append(('Ik wil de server op één beeldscherm', f'De server opent op al uw beeldschermen. Liever op één? Klik met de rechtermuisknop op **{rdp}**, kies **Bewerken** en haal bij **Weergave** het vinkje weg bij het gebruik van alle beeldschermen. Klik daarna bij **Algemeen** op **Opslaan**.'))
     vragen.append(('Het lukt nog steeds niet', 'Beantwoord de e-mail waar deze handleiding bij zat. Schrijf erbij bij welke stap het misgaat en wat er op het scherm staat. Een foto van de melding helpt ons.'))
     kop('Lukt het niet?', '', 55)
     for v, a in vragen:

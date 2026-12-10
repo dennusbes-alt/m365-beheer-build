@@ -1350,6 +1350,11 @@ def opwarmen(staat) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        from .h_orbi import start as orbi
+        orbi(staat)   # Orbi's: dataverbruik en satellieten elk half uur
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from .h_wulokaal import planner as updateplanner
         updateplanner(staat)   # patchbeheer instellen op computers die eerder uit stonden (elk uur)
     except Exception:  # noqa: BLE001
@@ -1415,6 +1420,8 @@ def vergeet_koppelingen() -> None:
         h_pfsense.vergeet()
         from . import h_draytek
         h_draytek.vergeet()
+        from . import h_orbi
+        h_orbi.vergeet()
         from . import h_winupdates
         h_winupdates.vergeet()
     except Exception:  # noqa: BLE001

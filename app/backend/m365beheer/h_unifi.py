@@ -310,8 +310,14 @@ def _sites(vers: bool = False) -> list[dict]:
             'permission': s.get('permission') or '', 'owner': bool(s.get('isOwner')), 'multi': len(sites_per_host.get(s.get('hostId')) or []) > 3,
             'siblings': len(sites_per_host.get(s.get('hostId')) or []),
         })
+    ongebruikt = GEDEELD.lees_json('unifi-niet-gebruik', 120) or {}
     for x in uit:
-        x['state'], x['reasons'] = _beoordeel(x)
+        x['unused'] = x['key'] in ongebruikt
+    _sinds_wanneer(uit, hosts)
+    for x in uit:
+        x['state'], x['reasons'], s = _beoordeel(x)
+        x['since'] = datetime.fromtimestamp(s).strftime('%d-%m-%Y %H:%M') if s else ''
+        x.pop('downSince', None)
     return uit
 
 
@@ -323,29 +329,95 @@ def _nl(v) -> str:
     return f'{v:g}'.replace('.', ',')
 
 
-def _beoordeel(x: dict) -> tuple:
-    """err/warn/ok + redenen in gewone taal."""
+LANG = 7 * 86400
+VOLG = {'err': 0, 'warn': 1, 'ok': 2, 'rust': 3}
+
+
+def _tijd(x) -> float:
+    try:
+        return datetime.fromisoformat(str(x).replace('Z', '+00:00')).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _beoordeel(x: dict, nu: float = 0) -> tuple:
+    """(stand, redenen, sinds). v2.136.0: de stand gaat alleen over 'doet dit netwerk het nu':
+    err = nu geen verbinding, warn = werkt maar de internetverbinding is nu slecht, ok = werkt, rust = al langer dan een week uit, leeg of door
+    iemand op 'niet in gebruik' gezet. Een los apparaat dat uit staat, oude internetmeldingen en updates zijn opmerkingen, geen storing."""
+    nu = nu or time.time()
     n, m, r = x['counts'], x['metrics'] or {}, []
-    if not x['hostOnline']:
-        r.append(('err', 'console niet verbonden met UniFi'))
-    if n['offlineGateway']:
-        r.append(('err', 'gateway (router) offline'))
-    if n['offline'] and n['offline'] > n['offlineGateway']:
-        r.append(('warn', _mv(n['offline'] - n['offlineGateway'], 'apparaat', 'apparaten') + ' offline'))
-    if x['wanUptime'] is not None and x['wanUptime'] < 99:
-        r.append(('err' if x['wanUptime'] < 95 else 'warn', f"internet {_nl(x['wanUptime'])}% beschikbaar (24 uur)"))
-    if m.get('loss') and m['loss'] >= 1:
-        r.append(('warn', f"pakketverlies {_nl(m['loss'])}%"))
-    if m.get('latency') and m['latency'] >= 60:
-        r.append(('warn', f"hoge vertraging ({_nl(m['latency'])} ms)"))
-    if x['issues']:
-        r.append(('warn', 'internetstoringen gemeld'))
-    if n['critical']:
-        r.append(('warn', _mv(n['critical'], 'kritieke melding', 'kritieke meldingen')))
-    if n['updates']:
-        r.append(('info', _mv(n['updates'], 'firmware-update', 'firmware-updates') + ' klaar'))
-    st = 'err' if any(k == 'err' for k, _ in r) else 'warn' if any(k == 'warn' for k, _ in r) else 'ok'
-    return st, [t for _, t in r]
+    clients = n['wifiClients'] + n['wiredClients']
+    weg = not x['hostOnline'] or (n['devices'] > 0 and n['offline'] >= n['devices']) or (n['gateways'] > 0 and n['offlineGateway'] >= n['gateways'] and not clients)
+    sinds = x.get('downSince') or 0
+    if x.get('unused'):
+        st = 'rust'
+        r.append('op niet in gebruik gezet')
+    elif not n['devices']:
+        st = 'rust'
+        r.append('geen apparaten in UniFi')
+    elif weg:
+        st = 'rust' if sinds and nu - sinds > LANG else 'err'
+        r.append('de console heeft geen verbinding met UniFi' if not x['hostOnline'] else 'alle apparaten staan uit' if n['offline'] >= n['devices'] else 'de router heeft geen verbinding')
+    else:
+        st = 'ok'
+        if n['gateways'] and x['wanUptime'] is not None and x['wanUptime'] < 99:
+            st = 'warn'
+            r.append(f"internet {_nl(x['wanUptime'])}% beschikbaar (24 uur)")
+        if m.get('loss') and m['loss'] >= 2:
+            st = 'warn'
+            r.append(f"pakketverlies {_nl(m['loss'])}%")
+        if m.get('latency') and m['latency'] >= 100:
+            st = 'warn'
+            r.append(f"hoge vertraging ({_nl(m['latency'])} ms)")
+        if n['offline']:
+            r.append(f"{n['offline']} van {_mv(n['devices'], 'apparaat', 'apparaten')} uit")
+        if n['critical']:
+            r.append(_mv(n['critical'], 'melding', 'meldingen') + ' in UniFi')
+        if n['updates']:
+            r.append(_mv(n['updates'], 'firmware-update', 'firmware-updates') + ' klaar')
+    return st, r, sinds if weg else 0
+
+
+def _sinds_wanneer(sites: list[dict], hosts: dict) -> None:
+    """Sinds wanneer heeft een locatie geen verbinding? Uit UniFi (console), uit de internetmetingen van 7 dagen, anders wanneer de app het voor
+    het eerst zag (gedeeld 'unifi-uit'). Zonder tijd blijft het een gewone storing: liever een keer te veel gemeld dan een uitval verstopt."""
+    weg = {x['key']: x for x in sites if _beoordeel({**x, 'unused': False, 'downSince': 0})[0] == 'err'}
+    gezien = GEDEELD.lees_json('unifi-uit', 120) or {}
+    nu = time.time()
+    metingen = _isp('7d') if any(x['counts']['gateways'] for x in weg.values()) else {}
+    for k, x in weg.items():
+        tijden = [float(gezien.get(k) or nu)]
+        if not x['hostOnline'] and (t := _tijd((hosts.get(x['hostId']) or {}).get('lastConnectionStateChange'))):
+            tijden.append(t)
+        punten = (metingen.get(str(x['siteId'])) or {}).get('points') or []
+        if punten:   # alleen als UniFi voor deze locatie echt metingen heeft
+            op = [_tijd(y['t']) for y in punten if y.get('up')]
+            tijden.append(max(op) if op else nu - LANG - 3600)
+        x['downSince'] = min(tijden)
+    bekend = {x['key'] for x in sites}
+    if set(weg) - set(gezien) or (set(gezien) & bekend) - set(weg):
+        try:
+            vers = GEDEELD.lees_json('unifi-uit', 0) or {}
+            GEDEELD.schrijf_raw('unifi-uit', json.dumps({k: vers.get(k) or gezien.get(k) or int(nu) for k in (set(vers) - bekend) | set(weg)}))
+        except Exception as e:  # noqa: BLE001 - volgende keer opnieuw
+            log.info('UniFi: uitval onthouden: %s', str(e)[:160])
+
+
+@api('un.gebruik')
+def un_gebruik(c: Ctx, b: dict) -> dict:
+    """{key, unused}: een locatie op 'niet in gebruik' zetten (telt niet mee als storing) of weer in gebruik nemen. Verandert niets in UniFi."""
+    _zet_auth(c)
+    key = str(b.get('key') or '')
+    if '|' not in key:
+        raise ApiFout('Onbekende locatie.')
+    alles = GEDEELD.lees_json('unifi-niet-gebruik', 0) or {}
+    if b.get('unused'):
+        alles[key] = {'by': (c.staat.auth.account or {}).get('username', ''), 'at': datetime.now().isoformat(timespec='seconds')}
+    else:
+        alles.pop(key, None)
+    GEDEELD.schrijf_raw('unifi-niet-gebruik', json.dumps(alles))
+    c.L('UniFi-locatie op niet in gebruik gezet.' if b.get('unused') else 'UniFi-locatie weer in gebruik genomen.')
+    return {'ok': True}
 
 
 @api('un.overzicht')
@@ -361,19 +433,20 @@ def un_overzicht(c: Ctx, b: dict) -> dict:
         g = klanten.setdefault(k, {'id': k, 'companyId': s['companyId'], 'name': s['company'] or s['name'], 'linked': s['companyId'] is not None, 'sites': []})
         g['sites'].append(s)
     lijst = []
-    volg = {'err': 0, 'warn': 1, 'ok': 2}
+    volg = VOLG
     for g in klanten.values():
         som = lambda k: sum(x['counts'][k] for x in g['sites'])  # noqa: E731
         g.update(devices=som('devices'), offline=som('offline'), updates=som('updates'), clients=som('wifiClients') + som('wiredClients'),
                  state=min((x['state'] for x in g['sites']), key=lambda s: volg[s]))
         g['sites'].sort(key=lambda x: (volg[x['state']], x['name'].lower()))
         lijst.append(g)
-    lijst.sort(key=lambda g: (volg[g['state']], g['name'].lower()))
+    lijst.sort(key=lambda g: g['name'].lower())   # op naam: het is een overzicht van netwerken, geen storingslijst
     tel = lambda k: sum(s['counts'][k] for s in sites)  # noqa: E731
     return {'configured': True, 'admin': is_beheerder(c.staat), 'customers': lijst, 'at': datetime.now().strftime('%H:%M'),
             'totals': {'customers': len(lijst), 'sites': len(sites), 'devices': tel('devices'), 'offline': tel('offline'), 'updates': tel('updates'),
                        'clients': tel('wifiClients') + tel('wiredClients'), 'problems': sum(1 for s in sites if s['state'] == 'err'),
-                       'attention': sum(1 for s in sites if s['state'] == 'warn'), 'unlinked': sum(1 for g in lijst if not g['linked']),
+                       'attention': sum(1 for s in sites if s['state'] == 'warn'), 'quiet': sum(1 for s in sites if s['state'] == 'rust'),
+                       'working': sum(1 for s in sites if s['state'] in ('ok', 'warn')), 'unlinked': sum(1 for g in lijst if not g['linked']),
                        'consoles': len({s['hostId'] for s in sites})}}
 
 

@@ -373,7 +373,8 @@ def vrije_licenties(staat, tid: str, vers: bool = False) -> list[dict]:
     item = _VRIJ.get(tid)
     if item and not vers and time.time() - item[0] < 600:
         return item[1]
-    skus = [{'id': s['id'], 'name': s['name'], 'part': s.get('part') or '', 'total': s['total'], 'used': s['used'], 'free': max(0, s['free'])}
+    skus = [{'id': s['id'], 'name': s['name'], 'part': s.get('part') or '', 'total': s['total'], 'used': s['used'], 'free': max(0, s['free']),
+             'kind': s.get('kind') or '', 'mailbox': s.get('mailbox')}
             for s in _ms_licenties(staat, tid)['skus']]
     _VRIJ[tid] = (time.time(), skus)
     return skus

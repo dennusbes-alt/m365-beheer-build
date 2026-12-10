@@ -4788,3 +4788,34 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .mnr { margin: 6px 0 8px }
 .mnr .vpm-naar { flex-wrap: wrap }
 .mnr-adres input { max-width: 300px }
+
+/* Vrije licenties bij een nieuwe medewerker */
+.nlv-blok { border: 1px solid var(--bd); border-radius: 10px; padding: 8px 10px; margin: 6px 0 8px; display: flex; flex-direction: column; gap: 5px; max-height: 300px; overflow: auto; background: #fff }
+.nlv-kop { display: flex; align-items: center; gap: 8px; color: var(--navy) } .nlv-kop > span { flex: 1 }
+.nlv-rij { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: #f2f9f5; text-align: left; font: inherit; color: var(--sl) }
+button.nlv-rij { cursor: pointer } button.nlv-rij:hover, .nlv-rij.on { border-color: var(--hd) } .nlv-rij.op { background: #f6f7f9; color: #5b6775 }
+.nlv-aantal { min-width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; background: #1f7a4d; color: #fff } .nlv-rij.op .nlv-aantal { background: #dfe4ea; color: #4a5563 }
+.nlv-naam { flex: 1; min-width: 0 } .nlv-naam b, .nlv-naam small { display: block } .nlv-naam small { color: #5b6775 } .nlv-rij em { font-style: normal; font-size: 13px; font-weight: 700; color: #1f7a4d } .nlv-rij.op em { color: #5b6775; font-weight: 400 }
+.ng-keuze button:disabled { opacity: .6; cursor: not-allowed }
+
+/* Netgear Orbi (Netwerk > Orbi) */
+.ob-data { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center } @media (max-width: 900px) { .ob-data { grid-template-columns: minmax(0, 1fr); justify-items: center } .ob-data > div { width: 100% } }
+.ob-net { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px }
+.ob-kast { border: 1px solid var(--bd); border-top: 4px solid #1f7a4d; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; min-width: 0 } .ob-kast.warn { border-top-color: #c77700 } .ob-kast.err { border-top-color: #b3261e; background: #fdf4f3 }
+.ob-kast > b { display: flex; align-items: center; gap: 7px; color: var(--navy) } .ob-kast small { color: #5b6775 } .ob-kast .ob-sta { font-weight: 700; color: #1f7a4d } .ob-kast.warn .ob-sta { color: #8a4b00 } .ob-kast.err .ob-sta { color: #b3261e }
+.ob-pc { border-top: 1px solid var(--bd); padding: 8px 2px } .ob-pc summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none } .ob-pc summary::-webkit-details-marker { display: none } .ob-pc summary > span:nth-of-type(1) { flex: 1; min-width: 0 }
+.ob-app { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 6px 0 2px 22px; font-size: 13.5px }
+.ob-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px } .ob-form input, .ob-form select { width: 100%; box-sizing: border-box } .ob-form .heel { grid-column: 1 / -1 }
+
+/* UniFi: overzicht van alle netwerken (v2.136.0) */
+.un-stip.rust { background: #9aa6b2 } .un-ic.rust { background: #eef1f4; color: #5b6775 } .un-redenen.rustig { color: #5b6775; font-weight: 400 }
+.unl-terug { display: flex; align-items: center; gap: 10px; margin-bottom: 10px } .unl-terug > span { flex: 1 } .unl-terug select { max-width: 320px }
+.unl-balk { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap } .unl-balk .search { flex: 1; min-width: 260px } .unl-balk select { width: auto; max-width: 280px }
+.unl-naam { background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; min-width: 0 } .unl-naam b { color: var(--navy) } .unl-naam:hover b { text-decoration: underline }
+.unl-naam small, .unl-tabel small { display: block; color: #5b6775; font-size: 12.5px; font-weight: 400 }
+.unl-mis { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--bd) } .unl-mis:last-child { border-bottom: 0 } .unl-mis .unl-naam { flex: 1 }
+.unl-tabel { overflow-x: auto } .unl-tabel table { width: 100%; border-collapse: collapse; font-size: 14px } .unl-tabel th { text-align: left; font-size: 12.5px; color: #5b6775; font-weight: 700; padding: 8px 10px; border-bottom: 2px solid var(--bd); white-space: nowrap }
+.unl-tabel td { padding: 9px 10px; border-bottom: 1px solid var(--bd); vertical-align: top } .unl-tabel tbody tr { cursor: pointer } .unl-tabel tbody tr:hover { background: var(--acl) }
+.unl-tabel th:nth-child(n+5), .unl-tabel td:nth-child(n+5) { text-align: right; font-variant-numeric: tabular-nums }
+.unl-staat { display: inline-flex; align-items: center; gap: 7px; color: #166b42; font-weight: 600; white-space: nowrap } .unl-staat.warn { color: #8a4b00 } .unl-staat.err { color: #b3261e }
+.unl-rust summary { cursor: pointer; display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; color: #5b6775 } .unl-rust summary b { color: var(--navy) } .unl-rust[open] summary { margin-bottom: 8px }
