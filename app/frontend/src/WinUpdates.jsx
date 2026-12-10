@@ -9,13 +9,14 @@ import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, csv, Loading, norm, SearchBox, SubNav } from './ui.jsx';
 import { BulkBalk, Hero, Kpi } from './Rijk.jsx';
+import PatchKlanten from './WinBeheer.jsx';
 
 const STAND = { ok: ['Bijgewerkt', 'g'], behind: ['Update nodig', 'r'], reboot: ['Herstart nodig', 'o'], old: ['Windows te oud', 'r'], unknown: ['Onbekend', 'mu'] };
 const ELIG = { ja: ['Geschikt', 'g'], nee: ['Niet geschikt', 'r'], onbekend: ['Nog controleren', 'o'] };
 const RONDE = { klaar: ['Klaar', 'g'], bezig: ['Bezig', 'b'], gepland: ['Gepland', 'b'], herstart: ['Wacht op herstart', 'o'], weg: ['Lang niet online', 'mu'], fout: ['Niet gelukt', 'r'] };
 const ROUTE = { intune: 'Intune', datto: 'Datto RMM' };
-const BEHEER = { datto: ['Datto-patchbeheer', 'g'], intune: ['Intune', 'b'], geen: ['Geen patchbeheer', 'r'], onbekend: ['Niet te bepalen', 'mu'], prive: ['Privéapparaat', 'mu'] };
-const BVOLG = { geen: 0, onbekend: 1, intune: 2, datto: 3, prive: 4 };
+const BEHEER = { datto: ['Datto-patchbeheer', 'g'], intune: ['Intune', 'b'], lokaal: ['Ingesteld door Justdata', 'g'], geen: ['Geen patchbeheer', 'r'], onbekend: ['Niet te bepalen', 'mu'], prive: ['Privéapparaat', 'mu'] };
+const BVOLG = { geen: 0, onbekend: 1, intune: 2, datto: 3, lokaal: 3, prive: 4 };
 const VOLG = { behind: 0, reboot: 1, old: 2, unknown: 3, ok: 4, nee: 2, onbekend: 1, ja: 0 };
 const gezien = (d) => (d.online || d.days === 0 ? 'vandaag' : d.days == null ? 'onbekend' : d.days === 1 ? 'gisteren' : `${d.days} dagen geleden`);
 const kortV = (v) => String(v || '').replace(', version ', ' ');
@@ -166,7 +167,7 @@ function Beheer({ x, close }) {
       <h3>{x.name}: wie regelt de updates?</h3>
       <div><Chip k={BEHEER[b][1]}>{BEHEER[b][0]}</Chip> {x.org}</div>
       <div style={{ marginTop: 8 }}>{p?.beheerWhy || x.beheerWhy}</div>
-      {b === 'geen' && <Msg kind="warn">Richt in Datto RMM een patchbeleid op deze computer, of wijs in Intune een update-ring toe. Tot die tijd kun je de update hier forceren als de kolom Forceren dat aangeeft.</Msg>}
+      {b === 'geen' && <Msg kind="warn">Dit los je op bij het tabblad Patchbeheer per klant. Tot die tijd kun je de update hier forceren als de kolom Forceren dat aangeeft.</Msg>}
       {fout && <Msg kind="err">{fout}</Msg>}
       {!p && !fout && <Loading text="Gegevens uit Datto ophalen..." />}
       {p?.datto && <>
@@ -184,13 +185,14 @@ function Beheer({ x, close }) {
 
 function DattoKlaarzetten({ d, opnieuw }) {
   const [bezig, setBezig] = useState(false);
-  const mis = [['update', 'Windows-update forceren', d.componentMissing, [['RebootHours', '24']]], ['w11', 'Windows 11-upgrade', d.component11Missing, [['Mode', 'controle'], ['Version', '25H2'], ['StartAt', 'direct']]]].filter((x) => x[2]);
+  const mis = [['update', 'Windows-update forceren', d.componentMissing, [['RebootHours', '24']]], ['w11', 'Windows 11-upgrade', d.component11Missing, [['Mode', 'controle'], ['Version', '25H2'], ['StartAt', 'direct']]],
+    ['beheer', 'Windows-updatebeheer', d.componentBeheerMissing, [['Mode', 'aan'], ['Settings', '3;3;2;8;18;ja;nee']]]].filter((x) => x[2]);
   const tonen = d.may && d.datto && mis.length > 0;
   const kijk = async (stil) => {
     setBezig(true);
     try {
       const r = await api('wu.componenten', {}, { quiet: true });
-      if (!r.update && !r.w11) toast('Beide componenten staan klaar in Datto RMM.', 'g'); else if (!stil) toast('Nog niet compleet: zie de melding.', 'e');
+      if (!r.update && !r.w11 && !r.beheer) toast('Alle componenten staan klaar in Datto RMM.', 'g'); else if (!stil) toast('Nog niet compleet: zie de melding.', 'e');
       await opnieuw();
     } catch (e) { if (!stil) toast(e.message, 'e'); }
     setBezig(false);
@@ -207,7 +209,7 @@ function DattoKlaarzetten({ d, opnieuw }) {
   return (
     <Msg kind="warn">
       <div>
-        <b>Eenmalig klaarzetten in Datto RMM</b> (Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell). Zonder dit werkt alleen Intune.
+        <b>Eenmalig klaarzetten in Datto RMM</b> (Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell). Zonder dit werkt alleen Intune, en kun je klanten zonder Intune niet instellen.
         {mis.map(([k, naam, wat, va]) => (
           <div key={k} style={{ marginTop: 8 }}>
             <b>{naam}</b>: {wat} Timeout 10800 seconden (3 uur). Variabelen (String): {va.map(([n, s]) => `${n} (standaard ${s})`).join(', ')}.{' '}
@@ -313,9 +315,11 @@ export default function WinUpdates({ klanten }) {
   if (d.error) return <div className="klanten breed"><Msg kind="err">{d.error}</Msg><Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Opnieuw proberen</Btn></div>;
   const bezig = st?.busy;
   const n = d.n;
+  const mis = (d.customers || []).filter((x) => !['ok', 'nvt'].includes(x.state));
+  const hier = mis.filter((x) => x.state === 'instellen').length;
   const gekozen = alle.filter((x) => sel.has(x.id));
-  const past = async (soort) => {
-    const ids = gekozen.map((x) => x.id);
+  const past = async (soort, lijst) => {
+    const ids = lijst || gekozen.map((x) => x.id);
     const r = await openModal((close) => <Toepassen soort={soort} ids={ids} d={d} close={close} />, { wide: true });
     if (!r) return;
     setSel(new Set());
@@ -357,17 +361,16 @@ export default function WinUpdates({ klanten }) {
         <Kpi icon={RotateCcw} n={tel('reboot')} l="herstart nodig" s="update staat klaar" k="o" on={tab === 'pc' && f.status === 'reboot'} onClick={() => filter('pc', { status: 'reboot' })} />
         <Kpi icon={MonitorUp} n={n.w10} l="Windows 10" s={`${n.w11} geschikt voor 11`} k="p" on={w11} onClick={() => filter('w11', {})} />
         <Kpi icon={Clock} n={pcs.filter((x) => x.away && x.status !== 'ok').length} l="lang niet online" s="langer dan 14 dagen" k="n" on={tab === 'pc' && f.weg === 'ja'} onClick={() => filter('pc', { weg: 'ja' })} />
-        <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="ook niet via Intune" k="o" on={tab === 'pc' && f.beheer === 'geen'} onClick={() => filter('pc', { beheer: 'geen' })} />
+        <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="bekijk per klant" k="o" on={tab === 'klant'} onClick={() => wissel('klant')} />
       </Hero>
-      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['klant', 'Per klant', Building2, d.orgs.length || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
-      {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} computers{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
+      <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['klant', 'Patchbeheer per klant', Building2, mis.length || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
+      {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} {st.force.wat || 'computers'}{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
       {st?.force?.fout && <Msg kind="err">{st.force.fout}</Msg>}
       <DattoKlaarzetten d={d} opnieuw={laad} />
       {d.dattoError && <Msg kind="warn">Datto RMM: {d.dattoError}</Msg>}
       {d.policy?.error && <Msg kind="warn">{d.policy.error} Geef de API-gebruiker in Datto RMM het recht Policies: View.</Msg>}
       {d.policy?.busy && !bezig && <div className="hint" style={{ marginTop: 8 }}>Patchbeleid uit Datto lezen: {st?.policy?.done ?? d.policy.done} van {d.policy.total} computers. Je kunt gewoon verder werken.</div>}
-      {d.errors.length > 0 && <Msg kind="warn"><details><summary>Bij {d.errors.length} klant{d.errors.length === 1 ? '' : 'en'} kon Intune niet worden gelezen. Computers uit Datto RMM staan er wel bij.</summary>{d.errors.map((e) => <div key={e.name}><b>{e.name}</b>: {e.text}</div>)}</details></Msg>}
-      {d.noIntune?.length > 0 && <details className="wu-over"><summary>{d.noIntune.length} klant{d.noIntune.length === 1 ? ' gebruikt' : 'en gebruiken'} geen Intune; daar telt alleen Datto RMM</summary><div className="wu-lijst"><div>{d.noIntune.join(', ')}</div></div></details>}
+      {tab !== 'klant' && d.ready && mis.length > 0 && <Msg kind="warn"><div className="wub-regel"><span>Bij <b>{mis.length} van {d.customers.length} klanten</b> is het patchbeheer nog niet op orde{hier ? `; bij ${hier} daarvan stel je het hier direct in` : ''}.</span><Btn s v="p" onClick={() => wissel('klant')}>Per klant oplossen</Btn></div></Msg>}
       {d.ready && !d.catalog && <Msg kind="warn">De updatelijst van Microsoft is niet op te halen. De app vergelijkt nu met de nieuwste versie die bij een van de klanten draait; forceren via Intune kan dan niet.</Msg>}
 
       {(tab === 'pc' || w11) && (
@@ -398,18 +401,8 @@ export default function WinUpdates({ klanten }) {
             : <Schema key={tab} rijen={rijen} kolommen={w11 ? kolW11 : kolUpd} sorteer={[w11 ? 'elig' : 'status', 1]} kies={kies} gekozen={sel} leeg={alle.length ? 'Geen computers met deze filters.' : 'Geen Windows-computers gevonden.'} />}
         </>)}
 
-      {tab === 'klant' && (
-        <>
-          <div className="wu-filters"><SearchBox value={f.q} onChange={(q) => zet({ q })} placeholder="Zoek klant..." /><span className="wu-rest">Klik op een klant voor de computers.</span></div>
-          <Schema rijen={d.orgs.filter((o) => norm(o.name).includes(norm(f.q).trim()))} sleutel={(o) => o.key} sorteer={['behind', -1]} leeg="Geen klanten gevonden." onRij={(o) => filter('pc', { org: o.key, soort: '' })} kolommen={[
-            { k: 'name', l: 'Klant', w: (o) => o.name, c: (o) => <b>{o.name}</b> },
-            { k: 'total', l: 'Computers', r: true, w: (o) => o.n.total, c: (o) => o.n.total },
-            { k: 'pct', l: 'Bijgewerkt', w: (o) => o.n.ok / o.n.total, c: (o) => <><div className="wu-balk"><i style={{ width: `${(o.n.ok * 100) / o.n.total}%`, background: '#1b8a55' }} /><i style={{ width: `${(o.n.reboot * 100) / o.n.total}%`, background: '#e8a000' }} /><i style={{ width: `${((o.n.behind + o.n.old) * 100) / o.n.total}%`, background: '#c0392b' }} /></div><small>{Math.round((o.n.ok * 100) / o.n.total)}%</small></> },
-            { k: 'patch', l: 'Via Datto', r: true, w: (o) => o.n.patch, c: (o) => o.n.patch || '-' }, { k: 'geen', l: 'Zonder beheer', r: true, w: (o) => o.n.geen, c: (o) => (o.n.geen ? <b style={{ color: 'var(--rd)' }}>{o.n.geen}</b> : '-') },
-            { k: 'behind', l: 'Update nodig', r: true, w: (o) => o.n.behind, c: (o) => o.n.behind || '-' }, { k: 'reboot', l: 'Herstart nodig', r: true, w: (o) => o.n.reboot, c: (o) => o.n.reboot || '-' },
-            { k: 'w10', l: 'Windows 10', r: true, w: (o) => o.n.w10, c: (o) => o.n.w10 || '-' }, { k: 'w11', l: 'Geschikt voor 11', r: true, w: (o) => o.n.w11, c: (o) => o.n.w11 || '-' },
-            { k: 'force', l: 'Te forceren', r: true, w: (o) => o.n.force, c: (o) => o.n.force || '-' }]} />
-        </>)}
+      {tab === 'klant' && (d.ready ? <PatchKlanten d={d} st={st} Tabel={Schema} herlaad={laad} volg={volg} naarComputers={(x) => filter('pc', { org: x.key, soort: '' })} forceer={(ids) => past('update', ids)} />
+        : <Loading text={`Stand ophalen bij alle klanten: ${st?.done ?? 0} van ${st?.total ?? 0}...`} />)}
 
       {tab === 'voortgang' && (
         <div style={{ marginTop: 12 }}>

@@ -1144,6 +1144,11 @@ def opwarmen(staat) -> None:
         pfsense(staat)   # dagelijkse back-up en uitlezen van de pfSenses (ook voor de netwerkdocumentatie)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from .h_wulokaal import planner as updateplanner
+        updateplanner(staat)   # patchbeheer instellen op computers die eerder uit stonden (elk uur)
+    except Exception:  # noqa: BLE001
+        pass
     c = SimpleNamespace(staat=staat)
     taken = [lambda: CONTROLES.lijst(c, 45)]
     if _taken():

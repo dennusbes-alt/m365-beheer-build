@@ -348,7 +348,7 @@ ACTIES = {
     'omg.serveruitschakelen': ('ticketId', lambda b, d, r: f"Het serveraccount {b.get('sam', '')} van de medewerker die uit dienst gaat uitgeschakeld"
                                f"{' en uit alle groepen gehaald' if b.get('removeGroups') else ''}."),
     'omg.installatie': ('ticketId', lambda b, d, r: f"Programma's en instellingen op de computer {b.get('deviceName', '')} geïnstalleerd (op afstand)."),
-    **{f'tel.proc.{k}': ('ticketId', lambda b, d, r: _log(r)) for k in ('start', 'stap', 'terug', 'stoppen', 'mail', 'besteld')},
+    **{f'tel.proc.{k}': ('ticketId', lambda b, d, r: _log(r)) for k in ('start', 'm365', 'niet', 'stap', 'terug', 'stoppen', 'mail', 'besteld')},
     'lijst.vink': ('ticketId', lambda b, d, r: _log(r) or 'Afvinklijst bijgewerkt.'),
     'adv.ticket': ('id', lambda b, d, r: 'Uitgezocht hoe het probleem op te lossen is.'),
     'adv.kennis': ('ticketId', lambda b, d, r: f"Bekende oplossing uit IT Glue bekeken: {_kort(b.get('docTitle'), 120)}" if b.get('docTitle') else 'Bekende oplossing uit IT Glue bekeken.'),

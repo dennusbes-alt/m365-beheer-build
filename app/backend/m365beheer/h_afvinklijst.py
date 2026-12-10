@@ -46,7 +46,7 @@ UIT = [('blokkeren', 'Aanmelden geblokkeerd'), ('sessies', 'Alle sessies afgemel
        ('itglue', 'IT Glue bijgewerkt (accounts, apparaten, wachtwoorden)')]
 
 # alleen bij klanten met een vaste telefonie-werkwijze (h_telproc); vinkt zichzelf af als die werkwijze klaar is
-TELEFONIE = ('telefonie', 'Telefonie geregeld volgens de vaste werkwijze (kaart Telefonie in het ticket)')
+TELEFONIE = ('telefonie', 'Telefonie geregeld volgens de vaste procedure (bovenaan in het ticket)')
 
 
 def _stand(vers: bool = False) -> dict:
@@ -171,7 +171,7 @@ def _intern(at) -> int | None:
     return None
 
 
-def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str = '') -> dict | None:
+def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str = '', c=None, run_id: str = '') -> dict | None:
     """Afvinklijst aanmaken (ticket + checklist + beschrijving + IT Glue)."""
     from . import h_autotask as A
     klant = (A._klanten().get(tid) or {})
@@ -201,7 +201,10 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
     sjabloon = NIEUW if soort == 'nieuw' else UIT
     try:   # klant met een vaste telefonie-werkwijze: stap erbij en de werkwijze klaarzetten op dit ticket
         from . import h_telproc
-        if h_telproc.begin(soort, ticket['id'], ticket.get('number', ''), klant.get('companyId'), klant.get('name') or '', medewerker, email):
+        run = h_telproc.begin(soort, ticket['id'], ticket.get('number', ''), klant.get('companyId'), klant.get('name') or '', medewerker, email, run_id=run_id)
+        if run:
+            if c is not None and run['status'] == 'open' and 'm365' not in run['klaar']:   # stap 1 is net gedaan: zelf controleren of het klopt
+                threading.Thread(target=achtergrond_fn(lambda: h_telproc.volg(c, staat, run['id'], email)), daemon=True, name='procedure').start()
             sjabloon = [*sjabloon, TELEFONIE]
             if not h_telproc.open_op_ticket(ticket['id']):   # was al helemaal geregeld
                 gedaan = gedaan | {'telefonie'}
@@ -233,6 +236,11 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
     return l
 
 
+def h_schoon(naam) -> str:
+    from .h_telproc import _schoon   # na uit dienst staat _Archief_ voor de naam
+    return _schoon(naam)
+
+
 def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> None:
     """Vanuit server.py na een geslaagde actie: bij nieuwe gebruiker of uit dienst de afvinklijst (achtergrond)."""
     if actie == 'user.create':
@@ -244,7 +252,7 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
         try:
             u = c.g.get(f"/users/{body['id']}?$select=displayName,userPrincipalName") if c is not None else {}
             email = str((u or {}).get('userPrincipalName') or '')
-            naam = (u or {}).get('displayName') or (u or {}).get('userPrincipalName') or str(body.get('id'))
+            naam = h_schoon((u or {}).get('displayName')) or (u or {}).get('userPrincipalName') or str(body.get('id'))
         except Exception:  # noqa: BLE001
             naam = str(body.get('name') or body.get('id') or 'medewerker')
     else:
@@ -252,9 +260,12 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
 
     def werk():
         try:
-            maak(staat, tid, soort, naam, gedaan, email)
+            maak(staat, tid, soort, naam, gedaan, email, c, str(body.get('procRun') or ''))
         except Exception as e:  # noqa: BLE001
             log.info('Afvinklijst %s %s: %s', soort, naam, e)
+        if body.get('procRun') and c is not None:   # ook als de afvinklijst niet lukte moet de procedure verder kunnen (doet niets als het al loopt of klaar is)
+            from . import h_telproc
+            h_telproc.volg_als(c, staat, str(body['procRun']), naam, email)
     threading.Thread(target=achtergrond_fn(werk), daemon=True).start()
 
 

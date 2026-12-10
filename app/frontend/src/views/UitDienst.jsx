@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, LogOut, Mailbox, Ticket, UserMinus, UserRound } from 'lucide-react';
+import { ClipboardCheck, LogOut, Mailbox, Phone, Ticket, UserMinus, UserRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { clearCache, doorgeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
+import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
 
 const START = { debtt: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
+
+const VAST = { ...START, ren: true };
 
 export default function UitDienst() {
   const { info } = useApp();
@@ -25,7 +28,9 @@ export default function UitDienst() {
     const opNaam = naam ? users.filter((u) => String(u.name || '').toLowerCase() === naam) : [];
     if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
   }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const terug = vooraf?.ticket && <Btn s v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
+  const vast = useProcedure(vooraf?.company || info.tenant);   // klant met vaste afspraken: de keuzes staan vast, daarna volgt telefonie
+  useEffect(() => { if (vast) setO((x) => ({ ...x, ...VAST })); }, [vast]);
+  const terug = vooraf?.ticket && (!vast || !klaar) && <Btn s v={klaar ? 'p' : ''} icon={Ticket} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn>;
   if (!users) return <Loading text="Gebruikers ophalen..." />;
   const z = (k) => (v) => setO((x) => {
     const n = { ...x, [k]: v };
@@ -38,8 +43,10 @@ export default function UitDienst() {
     const rename = o.ren ? o.pre : '';
     if (o.ren && !rename.trim()) return toast('Vul de tekst in die voor de naam moet komen.', 'e');
     if (o.shared && info.exo === false) return toast('Exchange Online is niet verbonden: omzetten naar gedeeld postvak kan niet.', 'e');
-    const b = { id: sel.id, rename, revoke: o.revoke, shared: o.shared, block: o.block, groups: o.groups, licenses: o.licenses, access: o.shared ? acc : [], ...r };
+    const b = { id: sel.id, name: sel.name, procRun: vooraf?.runId || '', rename, revoke: o.revoke, shared: o.shared, block: o.block, groups: o.groups, licenses: o.licenses, access: o.shared ? acc : [], ...r };
     const t = [`${sel.name} uit dienst melden bij ${info.tenant}?`, ''];
+    const deel = (x) => String(x || '').toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !['van', 'den', 'der', 'het'].includes(w));
+    if (vooraf?.name && !deel(vooraf.name).some((w) => deel(sel.name).includes(w))) t.push(`LET OP: het ticket gaat over ${vooraf.name}, je hebt ${sel.name} gekozen.`, '');
     if (b.shared) t.push('- postvak wordt gedeeld postvak');
     if (b.rename) t.push(`- hernoemd naar: ${b.rename}${sel.name}`);
     if (b.block) t.push('- aanmelden geblokkeerd');
@@ -68,7 +75,9 @@ export default function UitDienst() {
       {vooraf?.ticket && !klaar && <Msg kind="info">Vanuit ticket {vooraf.ticket.number}{vooraf.name ? ` (${vooraf.name})` : ''}: wat je hier doet komt met tijd op dat ticket.{!sel && vooraf.name ? ' Kies de medewerker in de lijst.' : ''}
         <div className="btns" style={{ marginTop: 6 }}>{terug}</div></Msg>}
       {klaar && <Msg kind="ok"><b>{klaar}</b> is uit dienst gemeld. Bekijk de details in "Activiteit" rechtsboven.{vooraf?.ticket ? ` Alles staat met tijd in ticket ${vooraf.ticket.number}.` : ''}
-        {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}</Msg>}
+        {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}
+        {vast && (vooraf?.ticket ? <div style={{ marginTop: 8 }}><b>Je bent er nog niet: nu stap 2, telefonie.</b><div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Phone} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met telefonie</Btn></div></div>
+          : <div style={{ marginTop: 8 }}><b>Je bent er nog niet: hierna hoort altijd telefonie.</b> De app zet de procedure klaar op het ticket van deze medewerker (onderwerp 'Uit dienst: {klaar}', of het ticket waar je aan werkt).</div>)}</Msg>}
       <div className="cols">
         <div>
           <Card title="1. Medewerker" icon={UserRound}>
@@ -86,14 +95,17 @@ export default function UitDienst() {
         </div>
         <div>
           <Card title="2. Wat moet er gebeuren?" icon={ClipboardCheck}>
+            {vast && <Msg kind="info"><b>Vaste afspraken voor deze klant.</b> Deze keuzes staan vast, zodat het altijd hetzelfde gaat. Kies alleen nog wie toegang krijgt tot het postvak.</Msg>}
+            {!vast && (
             <Check checked={o.debtt} onChange={z('debtt')}><b>Is dit een medewerker van Debtt?</b><div className="hint" style={{ margin: 0 }}>Zet _Archief_ voor de naam, maakt er een gedeeld postvak van, haalt de licentie eraf en meldt alle sessies af.</div></Check>
-            <Check checked={o.ren} onChange={z('ren')}>Gebruiker hernoemen (tekst voor de weergavenaam zetten)</Check>
-            {o.ren && <input type="text" value={o.pre} onChange={(e) => z('pre')(e.target.value)} style={{ margin: '0 0 8px 26px', width: 'calc(100% - 26px)' }} />}
-            <Check checked={o.shared} onChange={z('shared')} disabled={info.exo === false}><b>Postvak omzetten naar gedeeld postvak</b><div className="hint" style={{ margin: 0 }}>Gebeurt voor het verwijderen van de licentie. Zonder omzetten verdwijnt het postvak na 30 dagen.</div></Check>
-            <Check checked={o.block} onChange={z('block')}>Aanmelden blokkeren</Check>
-            <Check checked={o.revoke} onChange={z('revoke')}>Alle sessies afmelden (de gebruiker wordt overal uitgelogd)</Check>
-            <Check checked={o.groups} onChange={z('groups')}>Verwijderen uit groepen en distributielijsten</Check>
-            <Check checked={o.licenses} onChange={z('licenses')}>Licenties verwijderen</Check>
+            )}
+            <Check checked={o.ren} onChange={z('ren')} disabled={vast}>Gebruiker hernoemen (tekst voor de weergavenaam zetten)</Check>
+            {o.ren && <input type="text" value={o.pre} disabled={vast} onChange={(e) => z('pre')(e.target.value)} style={{ margin: '0 0 8px 26px', width: 'calc(100% - 26px)' }} />}
+            <Check checked={o.shared} onChange={z('shared')} disabled={vast || info.exo === false}><b>Postvak omzetten naar gedeeld postvak</b><div className="hint" style={{ margin: 0 }}>Gebeurt voor het verwijderen van de licentie. Zonder omzetten verdwijnt het postvak na 30 dagen.</div></Check>
+            <Check checked={o.block} onChange={z('block')} disabled={vast}>Aanmelden blokkeren</Check>
+            <Check checked={o.revoke} onChange={z('revoke')} disabled={vast}>Alle sessies afmelden (de gebruiker wordt overal uitgelogd)</Check>
+            <Check checked={o.groups} onChange={z('groups')} disabled={vast}>Verwijderen uit groepen en distributielijsten</Check>
+            <Check checked={o.licenses} onChange={z('licenses')} disabled={vast}>Licenties verwijderen</Check>
           </Card>
           {o.shared && info.exo !== false && (
             <Card title="3. Wie krijgt toegang tot het gedeelde postvak?" icon={Mailbox}>

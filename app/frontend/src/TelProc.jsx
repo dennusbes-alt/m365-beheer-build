@@ -1,72 +1,155 @@
-// Vaste werkwijze telefonie bij nieuwe medewerker / uit dienst (backend h_telproc.py). Alleen bij klanten waarvoor die geldt:
+// Vaste procedure bij nieuwe medewerker / uit dienst: eerst Microsoft 365, dan telefonie (backend h_telproc.py). Alleen bij klanten waarvoor die geldt:
 // tel.proc.info geeft bij elke andere klant {active: false} en dan toont dit bestand niets.
 // - TelProcKaart: kaart in het ticket (stand per medewerker, of de twee startknoppen als het ticket erover gaat)
 // - telefonieWerkwijze: het stappenvenster; één stap tegelijk, voortgang gedeeld, een collega kan verder waar je was
 // - VrijeExtensies: overzicht voor de directie (Servicedesk > Licenties), eind van de maand nalopen
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check as Vink, ChevronRight, Copy, ExternalLink, FileUp, Phone, PhoneOff, Plus, RefreshCw, Send, Smartphone, Ticket, Trash2, UserMinus, UserPlus } from 'lucide-react';
+import { ArrowRight, Check as Vink, ChevronRight, Cloud, Copy, ExternalLink, FileUp, ListChecks, Loader2, Lock, Phone, PhoneOff, Plus, RefreshCw, Send, Smartphone, Ticket, Trash2, UserMinus, UserPlus, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { openTicket } from './store.jsx';
+import { doorgeven, openTicket } from './store.jsx';
+import { naarM365 } from './koppelingen.js';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
 
 const PORTAAL = 'Kubus';
 const dag = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : '');
 const moment = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
 const opent = (url) => act('open.url', { url }, { nobusy: true });
-const haalInfo = (t, fresh) => api('tel.proc.info', { companyId: t.companyId, company: t.company || '', ticketId: t.id || null, fresh: !!fresh }, { quiet: true });
+const haalInfo = (t, fresh) => api('tel.proc.info', { companyId: t.companyId, company: t.company || '', ticketId: t.id || null, title: t.title || '', fresh: !!fresh }, { quiet: true });
 
 export function useTelProc(t, gen = 0) {
   const [d, setD] = useState(null);
+  const [tel, setTel] = useState(0);
   useEffect(() => {
     let weg = false;
-    haalInfo(t, gen > 0).then((r) => { if (!weg) setD(r); }).catch(() => {});
-    return () => { weg = true; };
-  }, [t.id, t.companyId, t.company, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+    let tm;
+    haalInfo(t, gen > 0 || tel > 0).then((r) => {
+      if (weg) return;
+      setD(r);
+      if ((r.runs || []).some((x) => x.status === 'open' && x.m365?.bezig)) tm = setTimeout(() => setTel((n) => n + 1), 6000);   // de app controleert Microsoft 365
+    }).catch(() => {});
+    return () => { weg = true; clearTimeout(tm); };
+  }, [t.id, t.companyId, t.company, gen, tel]); // eslint-disable-line react-hooks/exhaustive-deps
   return d;
 }
 
-// Vanuit 'Nieuwe gebruiker' en 'Medewerker uit dienst': de telefonie staat dan meteen klaar op het ticket
-export async function telStart(tp, t, soort, naam, email = '') {
-  if (!tp?.active || !t.id || !naam) return;
-  await act('tel.proc.start', { soort, naam, email: String(email || '').trim(), ticketId: t.id, ticketNumber: t.number, companyId: t.companyId, company: t.company }, { nobusy: true });
+// Geldt de vaste procedure voor dit bedrijf? Voor de schermen van Microsoft 365 (daar is geen ticket nodig)
+export function useProcedure(company) {
+  const [aan, setAan] = useState(false);
+  useEffect(() => {
+    let weg = false;
+    if (company) api('tel.proc.info', { company, kort: true }, { quiet: true }).then((r) => { if (!weg) setAan(!!r.active); }).catch(() => {});
+    return () => { weg = true; };
+  }, [company]);
+  return aan;
 }
 
-export function TelProcHint({ tp, soort }) {
+// Nieuwe gebruiker / Medewerker uit dienst, waar je ook klikt: bij een klant met de vaste procedure altijd via de procedure
+export async function viaProcedure(t, soort) {
+  if (!t.id) return null;
+  const d = await api('tel.proc.info', { company: t.company || '', kort: true }, { quiet: true }).catch(() => null);
+  return d?.active ? { uit: await telefonieWerkwijze(t, { soort }) } : null;
+}
+
+// Vanuit 'Nieuwe gebruiker' en 'Medewerker uit dienst': de procedure staat op het ticket; geeft het id terug
+export async function telStart(tp, t, soort, naam, email = '') {
+  if (!tp?.active || !t.id || !naam) return '';
+  const r = await act('tel.proc.start', { soort, naam, email: String(email || '').trim(), ticketId: t.id, ticketNumber: t.number, companyId: t.companyId, company: t.company }, { nobusy: true });
+  return r?.run?.id || '';
+}
+
+export function TelProcHint({ tp }) {
   if (!tp?.active) return null;
-  return <Msg kind="info"><b>Telefonie hoort hier altijd bij.</b> {soort === 'uit' ? 'De extensie wordt hernoemd en blijft bestaan, de webgebruiker gaat weg.' : 'Elke medewerker krijgt een extensie en een mobiel nummer.'} De stappen
-    staan na deze stap klaar in het ticket, in de kaart Telefonie. Vraag telefonie niet apart aan en zeg niets op.</Msg>;
+  return <Msg kind="info"><b>Dit is stap 1 van 2: Microsoft 365.</b> Stap 2, telefonie, gaat daarna vanzelf open in het ticket. Vraag telefonie niet apart aan en zeg niets op.</Msg>;
+}
+
+// Terug uit Microsoft 365: het ticket opent en de procedure gaat verder waar je was
+export function verderMetProcedure(ticketId, runId) {
+  doorgeven.procedure = { ticketId, runId: runId || '' };
+  openTicket(ticketId);
+  setTimeout(() => window.dispatchEvent(new CustomEvent('jd-procedure')), 600);
 }
 
 // ---------------------------------------------------------------- Kaart in het ticket
 const GAAT_OVER = /uit ?dienst|nieuwe? (medewerker|collega|gebruiker|werknemer)|in ?dienst|on-?boarding|off-?boarding|telefo|extensie|toestel|e-?sim|simkaart|mobiel|webgebruiker|kubus|vertrek|laatste werkdag|eerste werkdag|account (aanmaken|verwijderen)/i;
 const GAAT_UIT = /uit ?dienst|off-?boarding|vertrek|laatste werkdag|verwijderen|opzeg/i;
+const WAT = { nieuw: 'Nieuwe medewerker', uit: 'Medewerker uit dienst' };
 
-export function TelProcKaart({ t, gen, klaar }) {
-  const d = useTelProc(t, gen);
-  const tekst = `${t.title} ${t.description || ''}`;
-  if (!d?.active || (!d.runs.length && !GAAT_OVER.test(tekst))) return null;
-  const open = (o) => telefonieWerkwijze(t, o).then((x) => x && klaar());
-  const uit = GAAT_UIT.test(t.title);
-  const bezig = d.runs.some((r) => r.status === 'open');
+// 'Nieuwe medewerker: Anna de Vries per maandag' -> 'Anna de Vries' (voorstel; de medewerker kijkt het na)
+export function naamUitTitel(titel) {
+  const s = String(titel || '').replace(/^.*?(uit ?dienst( melden)?|nieuwe? (medewerker|collega|werknemer|gebruiker)|in ?dienst|on-?boarding|off-?boarding)\s*[:\-–]?\s*/i, '')
+    .split(/\s+(?:per|vanaf|met ingang|m\.?i\.?v\.?|start|begint|op|in|is|gaat|uit|kan|heeft)\b|[,;(\d|]|\s[-–]\s/i)[0].trim();
+  const w = s.split(/\s+/);
+  return w.length >= 2 && w.length <= 6 && /^\p{Lu}/u.test(w[0]) && /^\p{Lu}/u.test(w[w.length - 1]) ? s : '';
+}
+
+// De twee onderdelen van de procedure, altijd in deze volgorde
+function Fasen({ run, soort }) {
+  const uit = (run?.soort || soort) === 'uit';
+  const s1 = run?.stappen.find((s) => s.key === 'm365');
+  const tel = run?.stappen.filter((s) => s.deel !== 'm365') || [];
+  const af1 = !!s1?.klaar; const af2 = run?.status === 'klaar';
+  const n = tel.filter((s) => s.klaar).length;
+  const vak = (nr, st, Icoon, titel, tekst) => <li className={st} aria-current={st === 'nu' ? 'step' : undefined}><span className="telp-nr">{st === 'af' ? <Vink size={15} /> : st === 'slot' ? <Lock size={13} /> : nr}</span>
+    <span className="telp-fase-t"><b><Icoon size={15} /> Stap {nr}: {titel}</b><small>{tekst}</small></span></li>;
   return (
-    <Card title="Telefonie" icon={Phone} className={`telp-kaart${bezig ? ' bezig' : ''}`}
-      right={d.runs.length > 0 && <Btn s icon={Plus} onClick={() => open({ soort: uit ? 'uit' : 'nieuw' })}>Nog een medewerker</Btn>}>
-      {!d.runs.length && <>
-        <p className="telp-intro">Elke medewerker van {t.company} heeft een extensie en een mobiel nummer. Gaat dit ticket over iemand die begint of vertrekt? Start hier; de app wijst je stap voor stap de weg.</p>
+    <ol className="telp-fasen">
+      {vak(1, af1 || (af2 && !s1) ? 'af' : 'nu', Cloud, 'Microsoft 365', af1 ? `Klaar: ${s1.klaar.by}, ${moment(s1.klaar.at)}` : run?.m365?.bezig ? 'De app controleert of het klopt...'
+        : uit ? 'Blokkeren, postvak gedeeld maken, licenties eraf' : 'Account, licentie en e-mailadres')}
+      {vak(2, af2 ? 'af' : af1 ? 'nu' : 'slot', Phone, 'Telefonie', af2 ? `Klaar op ${moment(run.doneAt)}` : af1 ? (n ? `${n} stap${n === 1 ? '' : 'pen'} gedaan` : 'Nu aan de beurt')
+        : uit ? 'Kan na Microsoft 365: extensie vrijmaken' : 'Kan zodra het e-mailadres bestaat')}
+    </ol>);
+}
+
+export function TelProcKaart({ t, gen, klaar, omg }) {
+  const d = useTelProc(t, gen);
+  const [niet, setNiet] = useState(null);
+  const open = (o) => telefonieWerkwijze(t, { omg, ...o }).then((x) => x && klaar());
+  useEffect(() => {   // terug uit Microsoft 365: meteen verder
+    const op = () => { const p = doorgeven.procedure; if (p && String(p.ticketId) === String(t.id)) { delete doorgeven.procedure; open(p.runId ? { runId: p.runId } : { verder: true }); } };
+    op();
+    window.addEventListener('jd-procedure', op);
+    return () => window.removeEventListener('jd-procedure', op);
+  }, [t.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tekst = `${t.title} ${t.description || ''}`;
+  if (!d?.active || (!d.runs.length && (d.skipped || (!d.expects && !GAAT_OVER.test(tekst))))) return null;
+  const uit = d.expects ? d.expects === 'uit' : GAAT_UIT.test(t.title);
+  const bezig = d.runs.some((r) => r.status === 'open');
+  const naam = naamUitTitel(t.title);
+  const nietNodig = async () => { if (await act('tel.proc.niet', { ticketId: t.id, reden: niet }, { msg: 'Vastleggen...' })) { setNiet(null); klaar(); } };
+  return (
+    <Card title={d.runs.length || d.expects ? `Procedure: ${d.runs.length ? 'in dienst en uit dienst' : WAT[uit ? 'uit' : 'nieuw'].toLowerCase()}` : 'Gaat iemand in of uit dienst?'} icon={ListChecks} className={`telp-kaart${bezig || (d.expects && !d.runs.length) ? ' bezig' : ''}`}
+      right={d.runs.length > 0 && <Btn s icon={Plus} onClick={() => open({ soort: uit ? 'uit' : 'nieuw', nieuw: true })}>Nog een medewerker</Btn>}>
+      {!d.runs.length && (d.expects ? <>
+        <p className="telp-intro">Bij {t.company} doe je altijd deze twee onderdelen, in deze volgorde. De app leidt je er stap voor stap doorheen.</p>
+        <Fasen soort={uit ? 'uit' : 'nieuw'} />
+        <div className="btns telp-knop"><Btn v="p" icon={uit ? UserMinus : UserPlus} onClick={() => open({ soort: uit ? 'uit' : 'nieuw', naam })}>{uit ? 'Uit dienst starten' : 'Nieuwe medewerker starten'}{naam ? `: ${naam}` : ''}</Btn>
+          <button type="button" className="linkknop" onClick={() => open({ soort: uit ? 'nieuw' : 'uit', naam })}>Het is juist {uit ? 'een nieuwe medewerker' : 'iemand die uit dienst gaat'}</button>
+          <button type="button" className="linkknop" onClick={() => setNiet('')}>Dit ticket gaat hier niet over</button></div>
+        {niet !== null && <div className="telp-stop"><label className="f" htmlFor="telp-niet">Waarom is de procedure hier niet nodig?</label>
+          <input type="text" id="telp-niet" value={niet} onChange={(e) => setNiet(e.target.value)} autoFocus placeholder="Bijv. het gaat alleen om een printerprobleem" />
+          <div className="btns"><Btn s onClick={() => setNiet(null)}>Toch starten</Btn><Btn s v="p" disabled={niet.trim().length < 5} onClick={nietNodig}>Vastleggen</Btn></div></div>}
+      </> : <>
+        <p className="telp-intro">Bij {t.company} horen Microsoft 365 en telefonie altijd bij elkaar. Start hier; de app wijst je stap voor stap de weg.</p>
         <div className="telp-start">
-          <button type="button" className={uit ? '' : 'on'} onClick={() => open({ soort: 'nieuw' })}><UserPlus size={20} /><span><b>Nieuwe medewerker</b><small>Vrije extensie gebruiken of een nieuwe bestellen</small></span><ArrowRight size={16} /></button>
-          <button type="button" className={uit ? 'on' : ''} onClick={() => open({ soort: 'uit' })}><UserMinus size={20} /><span><b>Medewerker uit dienst</b><small>Extensie vrijmaken, niet opzeggen</small></span><ArrowRight size={16} /></button>
+          <button type="button" className={uit ? '' : 'on'} onClick={() => open({ soort: 'nieuw' })}><UserPlus size={20} /><span><b>Nieuwe medewerker</b><small>1. Microsoft 365-account, 2. telefonie</small></span><ArrowRight size={16} /></button>
+          <button type="button" className={uit ? 'on' : ''} onClick={() => open({ soort: 'uit' })}><UserMinus size={20} /><span><b>Medewerker uit dienst</b><small>1. Microsoft 365 uit dienst, 2. telefonie</small></span><ArrowRight size={16} /></button>
         </div>
-      </>}
-      {d.runs.map((r) => (
-        <div key={r.id} className="telp-run">
-          {r.soort === 'uit' ? <UserMinus size={18} /> : <UserPlus size={18} />}
-          <span className="telp-run-t"><b>{r.naam}</b><small>{r.soort === 'uit' ? 'Uit dienst' : 'Nieuwe medewerker'}{r.status === 'klaar' ? ` · klaar op ${moment(r.doneAt)}` : ` · nu: ${r.stappen.find((s) => s.key === r.nu)?.titel || ''}`}</small></span>
-          {r.status === 'klaar' ? <Chip k="g">Telefonie geregeld</Chip> : <Chip k="o">{r.compleet ? `${r.gedaan} van ${r.stappen.length} gedaan` : 'nog te doen'}</Chip>}
-          <Btn s v={r.status === 'klaar' ? '' : 'p'} onClick={() => open({ runId: r.id })}>{r.status === 'klaar' ? 'Bekijken' : r.gedaan ? 'Verder' : 'Beginnen'}</Btn>
-        </div>))}
-      {bezig && <div className="hint" style={{ margin: '8px 0 0' }}>Het ticket kan pas worden afgerond als de telefonie klaar is.</div>}
+      </>)}
+      {d.runs.map((r) => {
+        const s = r.stappen.find((x) => x.key === r.nu);
+        return (
+          <div key={r.id} className="telp-blok">
+            <div className="telp-run">
+              {r.soort === 'uit' ? <UserMinus size={18} /> : <UserPlus size={18} />}
+              <span className="telp-run-t"><b>{r.naam}</b><small>{WAT[r.soort]}{r.status === 'klaar' ? ` · klaar op ${moment(r.doneAt)}` : s ? ` · nu: ${s.titel}` : ''}</small></span>
+              {r.status === 'klaar' && <Chip k="g">Helemaal geregeld</Chip>}
+              <Btn s={r.status === 'klaar'} v={r.status === 'klaar' ? '' : 'p'} onClick={() => open({ runId: r.id })}>{r.status === 'klaar' ? 'Bekijken' : r.nu === 'm365' ? 'Stap 1: Microsoft 365' : 'Verder met telefonie'}</Btn>
+            </div>
+            {r.status !== 'klaar' && <Fasen run={r} />}
+          </div>);
+      })}
+      {(bezig || (d.expects && !d.runs.length)) && <div className="hint" style={{ margin: '8px 0 0' }}>Het ticket kan pas worden afgerond als Microsoft 365 en telefonie allebei klaar zijn.</div>}
     </Card>);
 }
 
@@ -80,20 +163,29 @@ function Werkwijze({ t, o, close }) {
   const gewijzigd = useRef(false);
   const laad = () => haalInfo(t, true).then((r) => {
     setD(r);
-    if (o.runId || run) setRun(r.runs.find((x) => x.id === (run?.id || o.runId)) || null);
+    const id = run?.id || o.runId;
+    // zonder keuze: loopt er al precies een procedure (van deze soort), dan daarmee verder
+    const lopend = r.runs.filter((x) => x.status === 'open' && (!o.soort || x.soort === o.soort));
+    const x = id ? r.runs.find((y) => y.id === id) : !o.nieuw && lopend.length === 1 ? lopend[0] : null;
+    setRun(x || null); if (x) setNieuw(false);
   }).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // de app controleert Microsoft 365 op de achtergrond: meekijken tot het klaar is
+    if (run?.status !== 'open' || run.nu !== 'm365' || !run.m365?.bezig) return undefined;
+    const tm = setTimeout(laad, 5000);
+    return () => clearTimeout(tm);
+  }, [run, d]); // eslint-disable-line react-hooks/exhaustive-deps
   const zet = (r) => { gewijzigd.current = true; setRun(r); setNieuw(false); };
   const dicht = () => close(gewijzigd.current || null);
-  if (!d) return <Loading text="Werkwijze openen..." />;
+  if (!d) return <Loading text="Procedure openen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn p" onClick={dicht}>Sluiten</button></div></>;
-  if (nieuw || !run) return <Starten t={t} d={d} soort0={o.soort} zet={zet} close={close} dicht={dicht} />;
-  return <Stappen t={t} d={d} run={run} zet={zet} opnieuw={laad} dicht={dicht} />;
+  if (nieuw || !run) return <Starten t={t} d={d} soort0={o.soort} naam0={o.naam} zet={zet} close={close} dicht={dicht} />;
+  return <Stappen t={t} d={d} run={run} omg={o.omg} zet={zet} opnieuw={laad} dicht={dicht} close={close} />;
 }
 
-function Starten({ t, d, soort0, zet, close, dicht }) {
+function Starten({ t, d, soort0, naam0, zet, close, dicht }) {
   const [soort, setSoort] = useState(soort0 || '');
-  const [naam, setNaam] = useState('');
+  const [naam, setNaam] = useState(naam0 || '');
   const [email, setEmail] = useState('');
   const start = async () => {
     const r = await act('tel.proc.start', { soort, naam, email: email.trim(), ticketId: t.id, ticketNumber: t.number, companyId: t.companyId, company: t.company }, { msg: 'Stappen klaarzetten...' });
@@ -107,19 +199,19 @@ function Starten({ t, d, soort0, zet, close, dicht }) {
   const lopend = d.runs.filter((r) => r.status === 'open');
   return (
     <div className="telp" data-geen-concept>
-      <h3><Phone size={18} /> Telefonie bij {t.company}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number}. Alleen voor deze klant geldt deze vaste werkwijze.</div>
-      {lopend.length > 0 && <Msg kind="info">Op dit ticket loopt al telefonie voor {lopend.map((r) => r.naam).join(' en ')}. Start hier alleen als het om een andere medewerker gaat.</Msg>}
+      <h3><ListChecks size={18} /> Procedure in dienst en uit dienst bij {t.company}</h3>
+      <div className="hint" style={{ marginTop: 0 }}>Ticket {t.number}. Altijd eerst Microsoft 365, daarna telefonie. De app leidt je er stap voor stap doorheen.</div>
+      {lopend.length > 0 && <Msg kind="info">Op dit ticket loopt al een procedure voor {lopend.map((r) => r.naam).join(' en ')}. Start hier alleen als het om een andere medewerker gaat.</Msg>}
       <label className="f">Wat is er aan de hand?</label>
       <div className="telp-start">
-        <button type="button" className={soort === 'nieuw' ? 'on' : ''} onClick={() => setSoort('nieuw')}><UserPlus size={20} /><span><b>Nieuwe medewerker</b><small>Eerst kijken of er een extensie vrij is, anders een nieuwe bestellen</small></span></button>
-        <button type="button" className={soort === 'uit' ? 'on' : ''} onClick={() => setSoort('uit')}><UserMinus size={20} /><span><b>Medewerker uit dienst</b><small>Extensie hernoemen naar '{d.free}' en de webgebruiker verwijderen</small></span></button>
+        <button type="button" className={soort === 'nieuw' ? 'on' : ''} onClick={() => setSoort('nieuw')}><UserPlus size={20} /><span><b>Nieuwe medewerker</b><small>1. Microsoft 365-account met licentie, 2. extensie en mobiel nummer</small></span></button>
+        <button type="button" className={soort === 'uit' ? 'on' : ''} onClick={() => setSoort('uit')}><UserMinus size={20} /><span><b>Medewerker uit dienst</b><small>1. Microsoft 365 blokkeren, 2. extensie vrijmaken en webgebruiker verwijderen</small></span></button>
       </div>
       {soort && <div className="telp-velden">
-        <div><label className="f">Voor- en achternaam</label><input type="text" value={naam} onChange={(e) => setNaam(e.target.value)} autoFocus placeholder="Zoals het in Kubus (komt te) staan" /></div>
-        <div><label className="f">{soort === 'nieuw' ? 'Nieuw e-mailadres (mag later)' : 'E-mailadres (optioneel)'}</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="naam@bedrijf.nl" /></div>
+        <div><label className="f">Voor- en achternaam</label><input type="text" value={naam} onChange={(e) => setNaam(e.target.value)} autoFocus placeholder="Bijv. Anna de Vries" /></div>
+        <div><label className="f">{soort === 'nieuw' ? 'Nieuw e-mailadres (alleen als het al bestaat)' : 'E-mailadres (als je het weet)'}</label><input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="naam@bedrijf.nl" /></div>
       </div>}
-      <div className="foot"><button type="button" className="linkknop" style={{ marginRight: 'auto' }} onClick={anders}>Iets anders nodig, bijvoorbeeld een extra nummer</button>
+      <div className="foot"><button type="button" className="linkknop" style={{ marginRight: 'auto' }} onClick={anders}>Alleen iets voor telefonie nodig, bijvoorbeeld een extra nummer</button>
         <button className="btn" onClick={dicht}>Annuleren</button>
         <button className="btn p" disabled={!soort || naam.trim().length < 3} onClick={start}>Beginnen <ArrowRight size={14} /></button></div>
     </div>);
@@ -132,7 +224,7 @@ function Kopie({ label, tekst }) {
   return <div className="telp-kopie"><small>{label}</small><b>{tekst}</b><Btn s icon={ok ? Vink : Copy} onClick={k}>{ok ? 'Gekopieerd' : 'Kopiëren'}</Btn></div>;
 }
 
-function Stappen({ t, d, run, zet, opnieuw, dicht }) {
+function Stappen({ t, d, run, omg, zet, opnieuw, dicht, close }) {
   const [stop, setStop] = useState(null);
   const klaar = run.status === 'klaar';
   const v = run.velden || {};
@@ -145,35 +237,83 @@ function Stappen({ t, d, run, zet, opnieuw, dicht }) {
   const stoppen = async () => { if (await act('tel.proc.stoppen', { id: run.id, ticketId: run.ticketId, reden: stop }, { msg: 'Stoppen...' })) { zet(null); dicht(); } };
   return (
     <div className="telp" data-geen-concept>
-      <h3>{run.soort === 'uit' ? <UserMinus size={18} /> : <UserPlus size={18} />} {run.soort === 'uit' ? 'Telefonie uit dienst' : 'Telefonie nieuwe medewerker'}: {run.naam}</h3>
+      <h3>{run.soort === 'uit' ? <UserMinus size={18} /> : <UserPlus size={18} />} {WAT[run.soort]}: {run.naam}</h3>
+      <Fasen run={run} />
       <div className="telp-feiten">
         <span>Ticket {run.ticketNumber}</span>{v.ext && <span>Extensie <b>{v.ext}</b></span>}{v.nummer && <span>Mobiel <b>{v.nummer}</b></span>}{run.email && <span>{run.email}</span>}
-        <Btn s icon={ExternalLink} onClick={() => opent(d.portal)}>{PORTAAL} openen</Btn>
+        {run.nu !== 'm365' && <Btn s icon={ExternalLink} onClick={() => opent(d.portal)}>{PORTAAL} openen</Btn>}
       </div>
-      {klaar && <Msg kind="ok"><b>Alles is geregeld.</b> {run.soort === 'uit' ? `Extensie ${v.ext} staat op de lijst met vrije extensies. Er is niets opgezegd; dat doet de directie eind van de maand.`
+      {klaar && <Msg kind="ok"><b>Microsoft 365 en telefonie zijn allebei geregeld.</b> {run.soort === 'uit' ? `Extensie ${v.ext} staat op de lijst met vrije extensies. Er is niets opgezegd; dat doet de directie eind van de maand.`
         : run.bron === 'nieuw' ? "Het abonnement staat al op het contract en bij de maandwijzigingen; vul dat bij het afronden niet nog een keer in." : 'Er is niets besteld: de vrije extensie is hergebruikt.'} De samenvatting staat als notitie op het ticket.</Msg>}
       <ol className="telp-stappen">
         {run.stappen.map((s, i) => {
           const nu = s.key === run.nu && !klaar;
+          if (s.deel === 'tel' && run.nu === 'm365') return null;   // pas in beeld als Microsoft 365 klopt
           return (
             <li key={s.key} className={s.klaar ? 'af' : nu ? 'nu' : 'later'} aria-current={nu ? 'step' : undefined}>
-              <span className="telp-nr">{s.klaar ? <Vink size={15} /> : i + 1}</span>
+              <span className="telp-nr">{s.klaar ? <Vink size={15} /> : s.deel === 'm365' ? 1 : run.stappen[0].deel === 'm365' ? `2.${i}` : i + 1}</span>
               <div className="telp-in">
                 <div className="telp-kop"><b>{s.titel}</b>
                   {s.klaar && <small>{s.klaar.by}, {moment(s.klaar.at)}</small>}
-                  {s.klaar && !klaar && i > besteld && <button type="button" className="linkknop" onClick={() => doe('tel.proc.terug', { stap: s.key }, 'Terug naar deze stap...')}>opnieuw doen</button>}</div>
-                {nu && <Stap key={s.key} s={s} run={run} d={d} t={t} doe={doe} />}
+                  {s.klaar && !klaar && i > besteld && s.key !== 'm365' && <button type="button" className="linkknop" onClick={() => doe('tel.proc.terug', { stap: s.key }, 'Terug naar deze stap...')}>opnieuw doen</button>}</div>
+                {s.key === 'm365' && s.klaar && run.m365?.reden && <small className="telp-reden">Doorgegaan zonder goedgekeurde controle: {run.m365.reden}</small>}
+                {nu && (s.key === 'm365' ? <M365Stap s={s} run={run} t={t} omg={omg} doe={doe} opnieuw={opnieuw} close={close} /> : <Stap key={s.key} s={s} run={run} d={d} t={t} doe={doe} />)}
               </div>
             </li>);
         })}
-        {!run.compleet && <li className="later"><span className="telp-nr">…</span><div className="telp-in"><div className="telp-kop"><b>De volgende stappen hangen af van je antwoord</b></div></div></li>}
+        {run.nu === 'm365' && <li className="later"><span className="telp-nr"><Lock size={13} /></span><div className="telp-in"><div className="telp-kop"><b>Telefonie gaat open als Microsoft 365 klopt</b></div></div></li>}
+        {!run.compleet && run.nu !== 'm365' && <li className="later"><span className="telp-nr">…</span><div className="telp-in"><div className="telp-kop"><b>De volgende stappen hangen af van je antwoord</b></div></div></li>}
       </ol>
-      {stop !== null && <div className="telp-stop"><label className="f">Waarom hoeft de telefonie niet geregeld te worden?</label>
+      {stop !== null && <div className="telp-stop"><label className="f">Waarom hoeft de procedure niet verder?</label>
         <input type="text" value={stop} onChange={(e) => setStop(e.target.value)} autoFocus placeholder="Bijv. medewerker begint toch niet" />
-        <div className="btns"><Btn s onClick={() => setStop(null)}>Toch doorgaan</Btn><Btn s v="d" disabled={stop.trim().length < 5} onClick={stoppen}>Werkwijze stoppen</Btn></div></div>}
-      <div className="foot">{!klaar && stop === null && <button type="button" className="linkknop" style={{ marginRight: 'auto' }} onClick={() => setStop('')}>Telefonie is niet nodig</button>}
+        <div className="btns"><Btn s onClick={() => setStop(null)}>Toch doorgaan</Btn><Btn s v="d" disabled={stop.trim().length < 5} onClick={stoppen}>Procedure stoppen</Btn></div></div>}
+      <div className="foot">{!klaar && stop === null && <button type="button" className="linkknop" style={{ marginRight: 'auto' }} onClick={() => setStop('')}>Procedure stoppen</button>}
         {!klaar && <span className="hint" style={{ margin: 0 }}>Je voortgang is bewaard; een collega kan verder waar jij was.</span>}
         <button className={klaar ? 'btn p' : 'btn'} onClick={dicht}>{klaar ? 'Terug naar ticket' : 'Later verder'}</button></div>
+    </div>);
+}
+
+// Stap 1: Microsoft 365. De knop opent het juiste scherm, ingevuld; daarna controleert de app bij de klant of het echt klopt.
+function M365Stap({ s, run, t, omg, doe, opnieuw, close }) {
+  const [mail, setMail] = useState(run.email || '');
+  const [reden, setReden] = useState(null);
+  const uit = run.soort === 'uit';
+  const m = run.m365;
+  const l = t.license;   // licentieaanvraag op dit ticket (nieuwe medewerker zonder vrije licentie)
+  const lic = !uit && l?.newUser && l.qty > 0 && !l.userCreated ? l : null;
+  const naar = async () => {
+    const om = omg || await api('omg.lijst', {}, { quiet: true }).catch(() => null);
+    const a = await import('./TicketActies.jsx');
+    const [given, ...rest] = run.naam.split(' ');
+    close(true);
+    if (uit) a.uitDienst(t, om, { runId: run.id, vooraf: { given, sur: rest.join(' '), email: run.email } });
+    else a.nieuweGebruiker(t, om, lic?.status === 'afgerond' ? { runId: run.id, vooraf: lic.newUser, licId: lic.id, besteld: true } : { runId: run.id, vooraf: { given, sur: rest.join(' ') } });
+  };
+  const controleer = () => doe('tel.proc.m365', { email: mail.trim() }, 'Controleren in Microsoft 365...');
+  const wacht = lic && lic.status !== 'afgerond';
+  const bestaat = !uit && !!m?.punten?.[0]?.ok;   // het account is er al: nooit een tweede aanmaken, alleen herstellen wat nog niet klopt
+  const herstel = () => { close(true); naarM365({ companyId: t.companyId, company: t.company, view: 'users', zoek: { soort: 'user', q: run.email || mail.trim() } }); };
+  return (
+    <div className="telp-stap">
+      {!m?.bezig && !bestaat && <ul>{s.uitleg.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {s.let_op && !m?.bezig && <Msg kind="warn">{s.let_op}</Msg>}
+      {wacht && <Msg kind="info"><b>De licentie is aangevraagd en moet nog worden besteld door de directie.</b> Je krijgt een melding zodra hij er is. Open dan dit ticket en ga hier verder.</Msg>}
+      {lic?.status === 'afgerond' && <Msg kind="ok">De licentie is besteld. Je kunt het account nu aanmaken.</Msg>}
+      {m && (m.bezig ? <Msg kind="info"><Loader2 size={15} className="draai" /> <b>De app controleert of alles klopt.</b> Dat kan een paar minuten duren; telefonie gaat daarna vanzelf open. Je kunt dit venster sluiten.</Msg>
+        : <Msg kind="warn"><b>{m.fout ? 'De controle is niet gelukt.' : 'Microsoft 365 is nog niet helemaal klaar.'}</b> {m.fout}</Msg>)}
+      {m?.punten?.length > 0 && <ul className="telp-punten">{m.punten.map((p) => <li key={p.tekst} className={p.ok ? 'ok' : m.bezig ? 'nog' : 'nee'}>{p.ok ? <Vink size={15} /> : m.bezig ? <Loader2 size={15} className="draai" /> : <X size={15} />}{p.tekst}</li>)}</ul>}
+      {bestaat && !m.bezig && <p className="telp-intro">Herstel wat hierboven een kruisje heeft in Microsoft 365 en klik daarna op Controleren.</p>}
+      {!m?.bezig && <div className="btns telp-knop">{bestaat ? <Btn v="p" icon={Cloud} onClick={herstel}>Gebruiker openen in Microsoft 365</Btn>
+        : <Btn v={wacht ? '' : 'p'} icon={Cloud} onClick={naar}>{uit ? 'Uit dienst melden in Microsoft 365' : 'Aanmaken in Microsoft 365'}</Btn>}</div>}
+      {!m?.bezig && <div className="telp-controle">
+        <div><label className="f" htmlFor="telp-m365">Al gedaan? Laat de app het controleren</label><input type="text" inputMode="email" id="telp-m365" value={mail} onChange={(e) => setMail(e.target.value)} placeholder={uit ? 'E-mailadres van de medewerker' : 'Nieuw e-mailadres van de medewerker'} /></div>
+        <Btn icon={RefreshCw} onClick={controleer}>Controleren</Btn>
+      </div>}
+      {m && !m.bezig && (reden === null ? <button type="button" className="linkknop" onClick={() => setReden('')}>De controle klopt niet, maar ik moet toch verder</button>
+        : <div className="telp-stop"><label className="f" htmlFor="telp-reden">Waarom kun je toch verder? Dit komt op het ticket.</label>
+          <input type="text" id="telp-reden" value={reden} onChange={(e) => setReden(e.target.value)} autoFocus placeholder="Bijv. deze medewerker had nooit een Microsoft 365-account" />
+          <div className="btns"><Btn s onClick={() => setReden(null)}>Annuleren</Btn><Btn s v="p" disabled={reden.trim().length < 10} onClick={() => doe('tel.proc.m365', { email: mail.trim(), reden }, 'Vastleggen...')}>Toch naar telefonie</Btn></div></div>)}
+      {m?.bezig && <button type="button" className="linkknop" onClick={opnieuw}>Nu kijken of het klaar is</button>}
     </div>);
 }
 

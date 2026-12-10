@@ -26,6 +26,8 @@ TUSSEN = 0.3          # seconden tussen twee aanvragen: hooguit 200 per minuut
 _BELEID: dict = {}    # uid -> (tijd, [samenvatting])
 _W11: dict = {}       # uid -> (tijd, upgrade naar Windows 11 staat al goedgekeurd)
 _LOOP: dict = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fout': ''}
+_SITE: dict = {}       # uid -> organisatie in Datto
+_ANDERE: dict = {}     # organisatie -> beleid, als alle gelezen computers daar hetzelfde beeld geven: niets installeren
 _SLOT = threading.Lock()
 _LAATST = [0.0]
 _GELOGD: set = set()
@@ -34,6 +36,8 @@ DAGEN = {'mon': 'ma', 'tue': 'di', 'wed': 'wo', 'thu': 'do', 'fri': 'vr', 'sat':
 
 def vergeet() -> None:
     _BELEID.clear()
+    _SITE.clear()
+    _ANDERE.clear()
     _W11.clear()
     _LOOP.update(klaar=0, totaal=0, fout='')
 
@@ -111,6 +115,10 @@ def haal(uids: list, maximaal: int = 60) -> None:
 def verrijken(datto: list) -> None:
     """Na het ophalen van het overzicht: op de achtergrond het beleid per computer lezen (o.a. 'alleen controleren' herkennen)."""
     rij = sorted((x for x in datto or [] if heeft(x['patchRaw']) and _bekend(x['uid']) is None), key=lambda x: (x['server'], x['patch'] == 'ok'))
+    gezien: dict = {}
+    for x in rij:   # van elke klant eerst een paar computers: daarmee is het beeld per klant snel bekend
+        gezien[x['org']] = x['_nr'] = gezien.get(x['org'], -1) + 1
+    rij.sort(key=lambda x: x['_nr'] if x['_nr'] < 3 else 3)
     if _LOOP['bezig'] or not rij:
         return
     _LOOP.update(bezig=True, klaar=0, totaal=len(rij), fout='')
@@ -154,10 +162,37 @@ def _werkt(p: dict) -> bool:
     return p['on'] and not p['audit'] and not p['past']
 
 
+def sites(datto: list) -> None:
+    _SITE.clear()
+    _SITE.update({x['uid']: x['org'] for x in datto})
+    per: dict = {}
+    for u, o in _SITE.items():
+        b = _bekend(u)
+        if b:
+            per.setdefault(o, []).append(b)
+    _ANDERE.clear()
+    _ANDERE.update({o: l[0] for o, l in per.items() if not any(_werkt(p) for b in l for p in b)})
+
+
+def onzeker(d: dict) -> bool:
+    """Er is een beleid in Datto, maar van deze computer is nog niet gelezen welk."""
+    return bool(d['uid']) and heeft(d.get('patchRaw')) and _bekend(d['uid']) is None
+
+
+def _beleid(uid: str) -> list[dict] | None:
+    """Beleid van deze computer; nog niet gelezen = dat van andere computers van dezelfde klant, als die allemaal alleen controleren."""
+    b = _bekend(uid)
+    return b if b is not None else _ANDERE.get(_SITE.get(uid))
+
+
+def alleen_controle(b: list | None) -> bool:
+    return bool(b) and not any(_werkt(p) for p in b) and any(p['on'] and p['audit'] for p in b)
+
+
 def _actief(uid: str, status: str) -> bool:
     if not uid or not heeft(status):
         return False
-    b = _bekend(uid)
+    b = _beleid(uid)
     return any(_werkt(p) for p in b) if b else True   # beleid onbekend: voorzichtig, Datto is leidend
 
 
@@ -165,20 +200,18 @@ def configs(g) -> list[dict]:
     return g.all('https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$expand=assignments')
 
 
-def ringen(lijst: list) -> list[str]:
-    """Toegewezen update-ringen in Intune bij deze klant."""
-    return [str(x.get('displayName') or 'Update-ring') for x in lijst
-            if 'windowsupdateforbusiness' in str(x.get('@odata.type') or '').lower() and x.get('assignments')]
-
-
 def meerv(n: int, een: str = 'update', meer: str = 'updates') -> str:
     return f'{n} {een if n == 1 else meer}'
 
 
-def bepaal(d: dict, ring: list | None) -> None:
+def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
     """beheer: datto / intune / geen / prive / onbekend, met uitleg; dubbel = Datto en Intune allebei."""
     st = str(d.get('patchRaw') or '').lower().replace(' ', '')
     d['dubbel'] = False
+    raakt = [] if ring is None or not d['iid'] else d.get('rings') or []   # ringen die deze computer echt raken
+    b = _beleid(d['uid']) or [] if d['uid'] and heeft(st) else []
+    d['audit'] = alleen_controle(b)
+    mee = ' Datto controleert alleen.' if d['audit'] else ''
     if _actief(d['uid'], st):
         d['beheer'] = 'datto'
         klaar, niet = d.get('patchPend') or 0, d.get('patchNot') or 0
@@ -189,24 +222,43 @@ def bepaal(d: dict, ring: list | None) -> None:
              'fullypatched': 'Datto ziet geen ontbrekende updates, Microsoft wel: waarschijnlijk uitgesteld of niet goedgekeurd in het beleid.' if mist else ''}.get(st, '')
         if niet and mist:
             t += f" {meerv(niet)} niet goedgekeurd."
-        if d['iid'] and ring:
+        if raakt:
             d['dubbel'] = True
-            t += f" Let op: deze klant heeft ook een update-ring in Intune ({', '.join(ring[:2])})."
+            t += f" Let op: deze computer krijgt ook updates via Intune ({', '.join(raakt[:2])})."
         d['beheerWhy'] = t.strip()
         return
+    lok = d.get('lokaal') or {}
     if d['owner'] == 'personal':
         d['beheer'], d['beheerWhy'] = 'prive', 'Privéapparaat.'
         return
-    if d['iid'] and ring:
-        d['beheer'], d['beheerWhy'] = 'intune', f"Update-ring: {', '.join(ring[:2])}."
+    if raakt:
+        d['beheer'], d['beheerWhy'] = 'intune', f"Via {', '.join(raakt[:2])}.{mee}"
+        return
+    if lok.get('mode') == 'aan' and (lok['s'] == 'ok' or lok.get('was')):
+        d['beheer'], d['beheerWhy'] = 'lokaal', 'Windows installeert zelf volgens de instellingen van Justdata (ingesteld via Datto RMM).' + (' Een aanpassing staat klaar.' if lok['s'] in ('wacht', 'bezig') else f" Aanpassen lukte niet: {lok.get('text')}" if lok['s'] == 'fout' else '')
         return
     if d['iid'] and ring is None:
-        d['beheer'], d['beheerWhy'] = 'onbekend', 'De update-instellingen in Intune zijn niet te lezen.'
+        d['beheer'], d['beheerWhy'] = 'onbekend', 'De update-instellingen in Intune zijn niet te lezen.' + mee
+        return
+    if blind and not d['server']:
+        d['beheer'], d['beheerWhy'] = 'onbekend', ('Datto controleert alleen, dus Intune hoort dit te doen. Intune is bij deze klant niet te lezen.' if d['audit'] else 'Geen werkend patchbeleid in Datto; Intune is bij deze klant niet te lezen.')
         return
     d['beheer'] = 'geen'
-    b = _bekend(d['uid']) or [] if d['uid'] and heeft(st) else []
-    d['beheerWhy'] = ('Het patchbeleid in Datto was eenmalig en dat moment is voorbij; er wordt niets meer geïnstalleerd.' if any(p['on'] and not p['audit'] and p['past'] for p in b)
-                      else 'Datto controleert alleen (audit only) en installeert niets.') if b else 'Geen patchbeleid in Datto en geen update-ring in Intune; alleen wat Windows zelf doet.'
+    if lok.get('mode') == 'aan':
+        d['beheerWhy'] = f"Instellen via Datto RMM lukte niet: {lok.get('text')}" if lok['s'] == 'fout' else 'Wordt nu ingesteld via Datto RMM.' if lok['s'] == 'bezig' else 'Staat klaar: wordt ingesteld zodra deze computer online is.'
+        return
+    if d['audit']:
+        t = 'Datto controleert alleen en installeert niets'
+    elif any(p['on'] and p['past'] for p in b):
+        t = 'Het patchbeleid in Datto was eenmalig en is voorbij'
+    else:
+        t = 'Geen werkend patchbeleid in Datto' if d['uid'] else 'Niet in Datto'
+    if d['server']:
+        d['beheerWhy'] = t + '.'
+    elif d['iid']:
+        d['beheerWhy'] = t + (f", en hij valt buiten het updatebeleid in Intune ({', '.join(ring[:2])})." if ring else ', en in Intune is geen updatebeleid ingesteld.')
+    else:
+        d['beheerWhy'] = t + ', en deze computer staat niet in Intune.'
 
 
 def tekst(uid: str) -> str:

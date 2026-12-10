@@ -9,7 +9,7 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { LicentieKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { useM365 } from './koppelingen.js';
-import { TelProcHint, telStart, useTelProc } from './TelProc.jsx';
+import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -88,7 +88,7 @@ export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeh
   const gekozen = users.find((u) => u.sam.toLowerCase() === zoek);
   return (
     <div style={{ position: 'relative', width }}>
-      <input value={value} onChange={(e) => { onChange(e.target.value.trim(), null); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)}
+      <input type="text" value={value} onChange={(e) => { onChange(e.target.value.trim(), null); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)}
         placeholder={d?.busy ? 'Lijst ophalen van de server...' : placeholder} style={{ width: '100%' }} />
       <div className="hint" style={{ margin: '2px 0 0', fontSize: 11.5 }}>
         {d?.busy ? <><span className="spin" style={{ width: 10, height: 10 }} /> Gebruikers eenmalig ophalen op {d.dc} via Datto (daarna direct beschikbaar, ook voor collega's)</>
@@ -109,18 +109,24 @@ export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeh
     </div>);
 }
 
-export const uitDienst = (t, omg) => openModal((close) => <UitDienstVenster t={t} omg={omg} close={close} />, { wide: true });
+// opts: {runId, vooraf: {given, sur, email}} vanuit de vaste procedure; zonder runId gaat een klant met zo'n procedure eerst daarheen
+export const uitDienst = async (t, omg, opts = {}) => {
+  const p = opts.runId ? null : await viaProcedure(t, 'uit');
+  return p ? p.uit : openModal((close) => <UitDienstVenster t={t} omg={omg} opts={opts} close={close} />, { wide: true });
+};
 
-function UitDienstVenster({ t, omg, close }) {
+function UitDienstVenster({ t, omg, opts, close }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
-  const [v, setV] = useState({ given: '', sur: '', email: '' });
+  const vo = opts.vooraf || {};
+  const [v, setV] = useState({ given: vo.given || '', sur: vo.sur || '', email: vo.email || '' });
+  const run = useRef(opts.runId || '');
   const [doen, setDoen] = useState({ lic: true, server: heeftServer, m365: true });
   const [lic, setLic] = useState({ row: null, qty: 1 });
   const m365 = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = m365 === undefined || m365.ok;
   const tp = useTelProc(t);
-  const [srv, setSrv] = useState({ sam: '', hand: false, groups: false });
+  const [srv, setSrv] = useState({ sam: vo.given && vo.sur ? sam(vo.given, vo.sur) : '', hand: false, groups: false });
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
   const [klaar, setKlaar] = useState(null);
@@ -128,14 +134,14 @@ function UitDienstVenster({ t, omg, close }) {
   const naam = `${v.given.trim()} ${v.sur.trim()}`.trim();
   const naarM365 = () => {
     window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { view: 'uit', companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title },
-      user: { name: naam, email: v.email.trim() } } }));
+      user: { name: naam, email: v.email.trim(), runId: run.current, company: t.company } } }));
     close(true);
   };
   const kan = naam && !bezig && (doen.lic || doen.server || (doen.m365 && kanM365)) && (!doen.lic || opzegKlaar(lic)) && (!doen.server || srv.sam);
   const start = async () => {
     setBezig(true);
     const gedaan = [];
-    await telStart(tp, t, 'uit', naam, v.email);
+    run.current = opts.runId || await telStart(tp, t, 'uit', naam, v.email);
     try {
       if (doen.server) {
         const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups },
@@ -166,9 +172,9 @@ function UitDienstVenster({ t, omg, close }) {
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserMinus size={18} />Medewerker uit dienst</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number} · ` : ''}{t.company}. {t.projectTask ? 'Werkticket van een projecttaak: de tijd komt op de projecttaak.' : 'Alles wat je hier en in Microsoft 365 doet, komt met tijd op dit ticket.'}</div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
-        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
-        <div style={{ flex: 1.4, minWidth: 220 }}><label className="f">E-mailadres (optioneel)</label><input value={v.email} onChange={z('email')} placeholder="Om de medewerker in Microsoft 365 direct te kiezen" style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input type="text" value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input type="text" value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
+        <div style={{ flex: 1.4, minWidth: 220 }}><label className="f">E-mailadres (optioneel)</label><input type="text" value={v.email} onChange={z('email')} placeholder="Om de medewerker in Microsoft 365 direct te kiezen" style={{ width: '100%' }} /></div>
       </div>
       <div className="card" style={{ padding: 10, marginTop: 10 }}>
         <Check checked={doen.lic} onChange={(x) => setDoen({ ...doen, lic: x })}><b><KeyRound size={14} /> Licentie opzeggen (Pax8)</b><div className="hint" style={{ margin: 0 }}>De directie zegt op en past het contract aan; het ticket wacht zolang op collega.</div></Check>
@@ -191,7 +197,7 @@ function UitDienstVenster({ t, omg, close }) {
       <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>
       </div>
-      <TelProcHint tp={tp} soort="uit" />
+      <TelProcHint tp={tp} />
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <Btn v="p" icon={UserMinus} disabled={!kan} onClick={start}>{bezig ? 'Bezig...' : doen.lic || doen.server ? 'Uitvoeren' : 'Microsoft 365 openen'}</Btn></div>
     </>);
@@ -201,7 +207,10 @@ function UitDienstVenster({ t, omg, close }) {
 // Logische volgorde: is er een licentie? Nee = eerst alleen de bestelling doorgeven (en eventueel hardware en het serveraccount);
 // na het bestellen komt er een melding en staat in het ticket 'Gebruiker nu aanmaken'. Ja = direct het Microsoft 365-scherm (ingevuld).
 // opts: {alleenServer, vooraf: {given, sur, title, mobile}, licId, besteld}
-export const nieuweGebruiker = (t, omg, opts = {}) => openModal((close) => <NieuweGebruiker t={t} omg={omg} opts={opts} close={close} />, { wide: true });
+export const nieuweGebruiker = async (t, omg, opts = {}) => {
+  const p = opts.runId || opts.alleenServer || opts.besteld ? null : await viaProcedure(t, 'nieuw');
+  return p ? p.uit : openModal((close) => <NieuweGebruiker t={t} omg={omg} opts={opts} close={close} />, { wide: true });
+};
 export const omgevingenVergeten = () => { _omg = null; _omgT = 0; };
 
 function NieuweGebruiker({ t, omg, opts, close }) {
@@ -214,6 +223,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const [m365W, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
   const bestaat = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = bestaat === undefined || bestaat.ok;
+  const run = useRef(opts.runId || '');
   const tpW = useTelProc(t);
   const tp = opts.alleenServer ? null : tpW;
   const m365 = m365W && kanM365;
@@ -227,7 +237,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const serverOk = !server || (srv.template.trim() && srv.sam && srv.pw.length >= 10);
   const naarM365 = () => {
     window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title }, licId: opts.licId || null,
-      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), pw: server ? srv.pw : '' } } }));
+      user: { given: v.given.trim(), sur: v.sur.trim(), mobile: v.mobile.trim(), title: v.title.trim(), pw: server ? srv.pw : '', runId: run.current, company: t.company } } }));
     close(true);
   };
   const serverStarten = async () => {
@@ -239,7 +249,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const uitvoeren = async () => {
     setBezig(true);
     const gedaan = [];
-    await telStart(tp, t, 'nieuw', `${v.given.trim()} ${v.sur.trim()}`);
+    run.current = opts.runId || await telStart(tp, t, 'nieuw', `${v.given.trim()} ${v.sur.trim()}`);
     if (server && await serverStarten()) gedaan.push('server');
     if (licKeuze === 'bestellen') {
       const r = await act('lic.aanvragen', { ...licVelden(lic), qty: +lic.qty || 1, note: `Nieuwe gebruiker ${v.given.trim()} ${v.sur.trim()}`, ticketId: t.id,
@@ -266,10 +276,10 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           {licKeuze === 'vrij' && m365 && <button className="btn p" onClick={naarM365}><Cloud size={14} /> Verder: Microsoft 365-account</button>}</div>
       </> : <>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Functie (optioneel)</label><input value={v.title} onChange={z('title')} style={{ width: '100%' }} /></div>
-          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Mobiel (optioneel)</label><input value={v.mobile} onChange={z('mobile')} style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Voornaam</label><input type="text" value={v.given} onChange={z('given')} autoFocus style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Achternaam</label><input type="text" value={v.sur} onChange={z('sur')} style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Functie (optioneel)</label><input type="text" value={v.title} onChange={z('title')} style={{ width: '100%' }} /></div>
+          <div style={{ flex: 1, minWidth: 160 }}><label className="f">Mobiel (optioneel)</label><input type="text" value={v.mobile} onChange={z('mobile')} style={{ width: '100%' }} /></div>
         </div>
 
         {!opts.alleenServer && !opts.besteld && <>
@@ -289,8 +299,8 @@ function NieuweGebruiker({ t, omg, opts, close }) {
             {!heeftServer && <div className="hint" style={{ margin: '2px 0 0' }}>Voor deze klant is geen domeincontroller ingesteld (geen serveromgeving, of nog niet ingericht: ticketvenster &gt; Klantomgeving &gt; Nu instellen).</div>}
             {server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
               <div style={{ flex: '0 0 auto' }}><label className="f">Kopie van (bestaande collega)</label><AdKiezer companyId={t.companyId} value={srv.template} onChange={(x) => setSrv({ ...srv, template: x })} placeholder="Kies een collega met dezelfde rechten" width={260} /></div>
-              <div style={{ flex: '0 0 auto' }}><label className="f">Nieuwe gebruikersnaam</label><input value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.slice(0, 20), samHand: true })} style={{ width: 180 }} /></div>
-              <div style={{ flex: '0 0 auto' }}><label className="f">Tijdelijk wachtwoord</label><div className="btns" style={{ margin: 0 }}><input value={srv.pw} onChange={(e) => setSrv({ ...srv, pw: e.target.value })} style={{ width: 170, fontFamily: 'monospace' }} />
+              <div style={{ flex: '0 0 auto' }}><label className="f">Nieuwe gebruikersnaam</label><input type="text" value={srv.sam} onChange={(e) => setSrv({ ...srv, sam: e.target.value.slice(0, 20), samHand: true })} style={{ width: 180 }} /></div>
+              <div style={{ flex: '0 0 auto' }}><label className="f">Tijdelijk wachtwoord</label><div className="btns" style={{ margin: 0 }}><input type="text" value={srv.pw} onChange={(e) => setSrv({ ...srv, pw: e.target.value })} style={{ width: 170, fontFamily: 'monospace' }} />
                 <Btn s icon={RefreshCw} onClick={() => setSrv({ ...srv, pw: genPw() })} title="Nieuw wachtwoord" /></div></div>
             </div>}
             {server && <div className="hint">Een kopie zoals in Active Directory: zelfde OU, groepen, afdeling, aanmeldscript en basismap. UPN: {srv.sam || '...'}@{cfg.domain || '(domein van de server)'}.</div>}
@@ -314,7 +324,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}><Package size={14} /><span style={{ flex: 1 }}><b>Hardware nodig?</b> <span className="hint" style={{ margin: 0 }}>Bijv. laptop of headset: zoek in de voorraad of laat het bestellen.</span></span>
             <Btn s icon={Package} onClick={() => productenOpTicket(t)}>Voorraad / bestellen</Btn></div>}
         </>}
-        <TelProcHint tp={tp} soort="nieuw" />
+        <TelProcHint tp={tp} />
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
           <button className="btn p" disabled={!kan} onClick={uitvoeren}><Play size={14} /> {knop}</button></div>
       </>}

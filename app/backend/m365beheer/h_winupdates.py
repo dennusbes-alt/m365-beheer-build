@@ -32,7 +32,7 @@ from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 from .h_compliance import WINDOWS, _dt, _versie
 from .rechten import is_directie
-from . import h_wumeting as MT, h_wupatch as PB
+from . import h_wubeheer as BH, h_wulokaal as LO, h_wumeting as MT, h_wupatch as PB
 
 log = logging.getLogger('m365beheer')
 BETA = 'https://graph.microsoft.com/beta'
@@ -44,10 +44,11 @@ COMPONENT = re.compile(r'windows[\s-]*update[\s-]*forceren', re.I)
 INTUNE_ROLLEN = {'3a2c62db-5318-420d-8d74-23affee5d9d5', '62e90394-69f5-4237-9190-012177145e10'}   # Intune Administrator, Global Administrator
 WEG_DAGEN = 14     # zo lang niet gezien = 'lang niet online'
 SCRIPT = 'Windows-update-forceren.ps1'
+MAANDEN = 'januari februari maart april mei juni juli augustus september oktober november december'.split()
 
 _JOB: dict = {'bezig': False, 'start': 0.0, 'eind': 0.0, 'totaal': 0, 'klaar': 0, 'nu': '', 'intune': {}, 'datto': None, 'dattoFout': '',
               'fouten': {}, 'zonder': {}, 'catalogus': [], 'versies': []}
-_FORCEER: dict = {'bezig': False, 'tekst': '', 'klaar': 0, 'totaal': 0, 'fout': '', 'ronde': ''}
+_FORCEER: dict = {'bezig': False, 'tekst': '', 'klaar': 0, 'totaal': 0, 'fout': '', 'ronde': '', 'wat': 'computers', 'uitslag': []}
 _DATTO_BUILD: dict = {}    # uid -> (build, ubr) uit de uitvoer van het component
 _lock = threading.Lock()
 _schrijf = threading.Lock()
@@ -73,7 +74,7 @@ def _catalogus(g) -> list[dict]:
         dag = str(x.get('releaseDateTime') or '')[:10]
         if len(dag) != 10:
             continue
-        r = per.setdefault(dag, {'release': dag, 'name': x.get('displayName') or dag, 'kb': [], 'expedite': False, 'builds': {}})
+        r = per.setdefault(dag, {'release': dag, 'name': f'Beveiligingsupdate van {int(dag[8:])} {MAANDEN[int(dag[5:7]) - 1]} {dag[:4]}', 'kb': [], 'expedite': False, 'builds': {}})
         r['expedite'] = r['expedite'] or bool(x.get('isExpeditable'))
         if x.get('kbArticleId'):
             r['kb'].append(str(x['kbArticleId']))
@@ -87,7 +88,7 @@ def _catalogus(g) -> list[dict]:
     uit = []
     for r in per.values():
         if r['builds']:
-            uit.append({**r, 'kb': sorted({k if k.upper().startswith('KB') else 'KB' + k for k in r['kb']}), 'builds': {b: sorted(u) for b, u in r['builds'].items()}})
+            uit.append({**r, 'kb': sorted({'KB' + m[1] for m in (re.fullmatch(r'(?:KB)?(\d{6,8})', k.strip(), re.I) for k in r['kb']) if m}), 'builds': {b: sorted(u) for b, u in r['builds'].items()}})
     return sorted(uit, key=lambda r: r['release'], reverse=True)
 
 
@@ -117,7 +118,7 @@ def _intune_klant(staat, k: dict) -> dict:
     g = _open(staat, k['id'], k['name']).g
     vraag = {
         'dev': lambda: g.all("/deviceManagement/managedDevices?$filter=operatingSystem eq 'Windows'&$select=id,deviceName,operatingSystem,osVersion,"
-                             'userDisplayName,userPrincipalName,lastSyncDateTime,azureADDeviceId,managedDeviceOwnerType,model,manufacturer'),
+                             'userId,userDisplayName,userPrincipalName,lastSyncDateTime,azureADDeviceId,managedDeviceOwnerType,model,manufacturer'),
         'entra': lambda: g.all('/devices?$select=id,deviceId,displayName,operatingSystem,trustType&$top=999'),
         'sku': lambda: g.all('/subscribedSkus'),
         'w11': lambda: W11.geschikt(g),
@@ -145,13 +146,15 @@ def _intune_klant(staat, k: dict) -> dict:
             continue
         e = entra.get(str(d.get('azureADDeviceId') or '').lower()) or {}
         x = {'iid': d['id'], 'name': d.get('deviceName') or '', 'user': d.get('userDisplayName') or d.get('userPrincipalName') or '', 'osv': d.get('osVersion') or '',
-             'last': d.get('lastSyncDateTime') or '', 'owner': str(d.get('managedDeviceOwnerType') or '').lower(), 'entraId': e.get('id') or '',
+             'last': d.get('lastSyncDateTime') or '', 'owner': str(d.get('managedDeviceOwnerType') or '').lower(), 'entraId': e.get('id') or '', 'userId': d.get('userId') or '',
              'trust': e.get('trustType') or '', 'os': e.get('operatingSystem') or 'Windows', 'model': ' '.join(str(v) for v in (d.get('manufacturer'), d.get('model')) if v),
              'w11': w11.get(d['id'])}
         oud = per.get(x['name'].lower())
         if not oud or x['last'] > oud['last']:   # opnieuw geinstalleerd: zelfde naam twee keer, de laatst geziene telt
             per[x['name'].lower()] = x
-    return {'devices': list(per.values()), 'lic': lic, 'ring': PB.ringen(r['ring']) if isinstance(r['ring'], list) else None, 'meting': MT.meting(r['ring'], r['w11'])}
+    bron = BH.bronnen(g, r['ring']) if isinstance(r['ring'], list) else None
+    BH.toepassen(per.values(), bron or [])
+    return {'devices': list(per.values()), 'lic': lic, 'bron': bron, 'ring': None if bron is None else [x['name'] for x in bron], 'meting': MT.meting(r['ring'], r['w11'])}
 
 
 def _datto() -> list[dict]:
@@ -173,11 +176,36 @@ def _datto() -> list[dict]:
     return uit
 
 
+def _lees(staat, k: dict, fouten: dict, zonder: dict) -> None:
+    """Een klant uit Intune lezen; het resultaat, de fout (met oorzaak) of 'geen Intune' vastleggen."""
+    from .h_apparatenrapport import _org_van_tenant
+    org, naam = f"t{k['id']}", k['name']
+    try:
+        org, naam = _org_van_tenant(k['id'], k['name'])
+        if k.get('access', True) is False:
+            raise ApiFout('Geen toegang: de GDAP-relatie mist de rol Application Administrator of is verlopen.')
+        _JOB['intune'][k['id']] = {'name': k['name'], 'org': org, 'orgName': naam, **_intune_klant(staat, k)}
+        fouten.pop(k['id'], None)
+    except GeenIntune:
+        zonder[k['id']] = {'name': k['name'], 'org': org, 'why': 'Gebruikt geen Intune'}
+        fouten.pop(k['id'], None)
+        _JOB['intune'].pop(k['id'], None)
+    except Exception as e:  # noqa: BLE001
+        log.info('Windows-updates bij %s niet gelezen: %s', k['name'], str(e)[:300])
+        _JOB['intune'].pop(k['id'], None)
+        soort, tekst = BH.waarom(staat, k, str(e))
+        if soort == 'licentie':
+            zonder[k['id']] = {'name': k['name'], 'org': org, 'why': tekst}
+            fouten.pop(k['id'], None)
+        else:
+            fouten[k['id']] = {'name': k['name'], 'org': org, 'orgName': naam, 'kind': soort, 'text': tekst}
+
+
 @api('wu.start')
 def wu_start(c: Ctx, b: dict) -> dict:
     """{customers: [{id, name, access}]}: stand van alle klanten op de achtergrond ophalen (alleen lezen)."""
     _zet_auth(c)
-    klanten = [k for k in (b.get('customers') or []) if k.get('id') and k.get('access', True)]
+    klanten = [k for k in (b.get('customers') or []) if k.get('id')]
     with _lock:
         if _JOB['bezig']:
             return _stand()
@@ -196,17 +224,8 @@ def wu_start(c: Ctx, b: dict) -> dict:
             _JOB['klaar'] += 1
 
     def een(k):
-        from .h_apparatenrapport import _org_van_tenant
         try:
-            org, naam = _org_van_tenant(k['id'], k['name'])
-            _JOB['intune'][k['id']] = {'name': k['name'], 'org': org, 'orgName': naam, **_intune_klant(staat, k)}
-        except GeenIntune:
-            zonder[k['id']] = k['name']
-            _JOB['intune'].pop(k['id'], None)
-        except Exception as e:  # noqa: BLE001
-            fouten[k['id']] = {'name': k['name'], 'text': _leesbaar(str(e))}
-            log.info('Windows-updates bij %s niet gelezen: %s', k['name'], str(e)[:300])
-            _JOB['intune'].pop(k['id'], None)
+            _lees(staat, k, fouten, zonder)
         finally:
             _JOB['klaar'] += 1
             _JOB['nu'] = k['name']
@@ -227,6 +246,7 @@ def wu_start(c: Ctx, b: dict) -> dict:
         finally:
             MT.automatisch(staat)   # start alleen een thread; voor 'bezig' uit gaat, zodat het scherm blijft volgen
             _JOB.update(bezig=False, eind=time.time(), fouten=fouten, zonder=zonder)
+            BH.bijhouden(staat)
             log.info('Windows-updates: Datto %d, Intune %d klant(en), %d zonder Intune, %d fout(en), catalogus %s', len(_JOB['datto'] or []), len(_JOB['intune']), len(zonder), len(fouten),
                      (_JOB['catalogus'] or [{}])[0].get('release') or 'niet beschikbaar')
     threading.Thread(target=alles, daemon=True, name='winupdates').start()
@@ -360,14 +380,14 @@ def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
 def _component_stand(naam: re.Pattern = COMPONENT) -> tuple[str, str]:
     """(uid, '') als het Datto-component klaar is voor gebruik, anders ('', wat er mist)."""
     from .h_omgevingen import _componentenlijst
-    nodig = ('RebootHours',) if naam is COMPONENT else ('Mode', 'Version', 'StartAt')
+    heet, nodig = ('Windows-update forceren', ('RebootHours',)) if naam is COMPONENT else ('Windows-updatebeheer', ('Mode', 'Settings')) if naam is LO.COMPONENT else ('Windows 11-upgrade', ('Mode', 'Version', 'StartAt'))
     try:
         x = next((x for x in _componentenlijst() if naam.search(x['name'])), None)
     except Exception as e:  # noqa: BLE001
         log.info('Datto-component zoeken: %s', str(e)[:120])
         return '', 'De componenten van Datto RMM zijn niet op te vragen.'
     if not x:
-        return '', f"Niet gevonden in Datto RMM; de naam moet '{'Windows-update forceren' if naam is COMPONENT else 'Windows 11-upgrade'}' zijn."
+        return '', f"Niet gevonden in Datto RMM; de naam moet '{heet}' zijn."
     mist = [v for v in nodig if v.lower() not in {str(y).lower() for y in x.get('variables') or []}]
     return ('', f"Aangemaakt, maar zonder de variabele {' en '.join(mist)}.") if mist else (x['uid'], '')
 
@@ -391,9 +411,10 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
     comp = _component() if _JOB['datto'] else ''
     comp11 = _component(W11.COMPONENT) if _JOB['datto'] else ''
     try:
-        gecontroleerd = _doc().get('w11') or {}
+        doc = _doc()
     except Exception:  # noqa: BLE001
-        gecontroleerd = {}
+        doc = {}
+    gecontroleerd, lokaal = doc.get('w11') or {}, doc.get('lokaal') or {}
     orgs: dict = {}
     datto = list(_JOB['datto'] or [])
     per_org: dict = {}
@@ -417,7 +438,7 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
             gebruikt.add(x['uid'])
         o = orgs[k['org']]
         o['devices'].append({'id': 'i' + d['iid'], 'iid': d['iid'], 'uid': x['uid'] if x else '', 'tid': tid, 'name': d['name'], 'user': d['user'], 'owner': d['owner'],
-                             'entraId': d['entraId'], 'trust': d['trust'], 'model': d['model'], 'w11': d.get('w11'), 'v': _versie(d['osv']), 'online': x['online'] if x else None,
+                             'entraId': d['entraId'], 'userId': d.get('userId', ''), 'rings': d.get('rings') or [], 'trust': d['trust'], 'model': d['model'], 'w11': d.get('w11'), 'v': _versie(d['osv']), 'online': x['online'] if x else None,
                              'reboot': bool(x and x['reboot']), 'patch': x['patch'] if x else '', **({k2: x[k2] for k2 in ('patchRaw', 'patchPend', 'patchNot')} if x else {}), 'server': bool(x and x['server']) or 'server' in d['os'].lower(),
                              'days': min([z for z in (_dagen(d['last']), _dagen(x['lastMs']) if x else None, 0 if x and x['online'] else None) if z is not None], default=None)})
     for x in datto:
@@ -432,11 +453,14 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
     op_naam: dict = {}
     for sleutel in sorted(orgs, key=lambda x: not orgs[x]['tid']):
         o = orgs[sleutel]
-        eerste = op_naam.setdefault(re.sub(r'\W', '', re.sub(r'\bb\.?v\.?$', '', o['name'].strip().lower())), o)
+        eerste = op_naam.setdefault(BH.sleutelnaam(o['name']), o)
         if eerste is not o and not o['tid']:
             eerste['devices'] += o['devices']
             o['devices'] = []
+    dicht = {f.get('org') for f in _JOB['fouten'].values()} | {BH.sleutelnaam(f['name']) for f in _JOB['fouten'].values()}
+    PB.sites(datto)
     for o in orgs.values():
+        blind = not o['tid'] and (o['key'] in dicht or BH.sleutelnaam(o['name']) in dicht)   # klant heeft misschien Intune, maar dat is niet te lezen
         for d in o['devices']:
             vers = _DATTO_BUILD.get(d['uid'])
             if vers and (len(d['v']) < 4 or (vers[0], vers[1]) > (d['v'][2], d['v'][3])):   # net gemeten door het component
@@ -448,7 +472,8 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
             d['w10'] = not d['server'] and (10240 <= build < 22000 if build else bool(re.search(r'windows 10\b', tekst, re.I)))
             d['ltsc'] = 'ltsc' in tekst.lower() or 'ltsb' in tekst.lower()
             _beoordeel(d, ref)
-            PB.bepaal(d, o['ring'])
+            d['lokaal'] = lokaal.get(d['uid']) if d['uid'] else None
+            PB.bepaal(d, o['ring'], blind)
             _route(d, o['lic'], upd, comp)
             d['meting'] = (_JOB['intune'].get(d['tid']) or {}).get('meting', '') if d['iid'] else ''
             W11.route(d, o['lic'], comp11, gecontroleerd.get(d['uid']) if d['uid'] else None)
@@ -470,7 +495,7 @@ def _tel(dev: list) -> dict:
             'intune': sum(1 for d in dev if d['via'] == 'intune' and d['status'] in ('behind', 'reboot')), 'datto': sum(1 for d in dev if d['via'] == 'datto' and d['status'] in ('behind', 'reboot'))}
 
 
-INTERN = ('entraId', 'trust', 'patch', 'patchRaw', 'patchPend', 'patchNot', 'osText', 'iid', 'w11', 'ltsc', 'meting')
+INTERN = ('lokaal', 'entraId', 'userId', 'trust', 'patch', 'patchRaw', 'patchPend', 'patchNot', 'osText', 'iid', 'w11', 'ltsc', 'meting')
 
 
 @api('wu.overzicht')
@@ -491,10 +516,12 @@ def wu_overzicht(c: Ctx, b: dict) -> dict:
         doc = {}
     mis = sorted(({'name': _JOB['intune'][t]['name'], 'text': x['error']} for t, x in (doc.get('meting') or {}).items()
                   if x.get('error') and (_JOB['intune'].get(t) or {}).get('meting') == 'uit'), key=lambda x: x['name'].lower())
-    return {**_stand(), 'auto': doc.get('auto') is not False, 'measureErrors': mis, 'may': is_directie(c.staat), 'datto': bool(_JOB['datto']), 'componentMissing': '' if comp or not _JOB['datto'] else _component_stand()[1], 'dattoError': _JOB['dattoFout'], 'errors': sorted(_JOB['fouten'].values(), key=lambda x: x['name'].lower()), 'noIntune': sorted(_JOB['zonder'].values(), key=str.lower),
+    return {**_stand(), 'auto': doc.get('auto') is not False, 'measureErrors': mis, 'may': is_directie(c.staat), 'datto': bool(_JOB['datto']), 'componentMissing': '' if comp or not _JOB['datto'] else _component_stand()[1], 'dattoError': _JOB['dattoFout'], 'errors': sorted(_JOB['fouten'].values(), key=lambda x: x['name'].lower()), 'noIntune': sorted((x['name'] for x in _JOB['zonder'].values()), key=str.lower),
             'release': upd and {k: upd[k] for k in ('release', 'name', 'kb', 'expedite')}, 'catalog': bool(_JOB['catalogus']),
             'versions': _JOB['versies'] or ['Windows 11, version 25H2'], 'component11Missing': _component_stand(W11.COMPONENT)[1] if _JOB['datto'] else '',
+            'componentBeheerMissing': _component_stand(LO.COMPONENT)[1] if _JOB['datto'] else '',
             'releases': [{k: r[k] for k in ('release', 'name', 'kb', 'expedite')} for r in _JOB['catalogus'][:6]],
+            'customers': BH.klanten(orgs, doc) if _JOB['eind'] else [],
             'orgs': [{**o, 'devices': [{k: v for k, v in d.items() if k not in INTERN} for d in o['devices']]} for o in orgs], 'n': _tel(alle), 'rounds': rondes}
 
 
@@ -504,17 +531,17 @@ def wu_componenten(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     from . import h_win11 as W11
     _componenten_vers()
-    return {'update': _component_stand()[1], 'w11': _component_stand(W11.COMPONENT)[1]}
+    return {'update': _component_stand()[1], 'w11': _component_stand(W11.COMPONENT)[1], 'beheer': _component_stand(LO.COMPONENT)[1]}
 
 
 @api('wu.script')
 def wu_script(c: Ctx, b: dict) -> dict:
-    """{which: 'update' | 'w11'}: het script voor het Datto-component (om te kopieren)."""
+    """{which: 'update' | 'w11' | 'beheer'}: het script voor het Datto-component (om te kopieren)."""
     import sys
     from pathlib import Path
     basis = Path(getattr(sys, '_MEIPASS', '')) / 'm365beheer' / 'datto' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / 'server' / 'datto'
     from .h_win11 import SCRIPT as SCRIPT11
-    return {'text': (basis / (SCRIPT11 if b.get('which') == 'w11' else SCRIPT)).read_text(encoding='utf-8-sig')}
+    return {'text': (basis / ({'w11': SCRIPT11, 'beheer': LO.SCRIPT}.get(b.get('which'), SCRIPT))).read_text(encoding='utf-8-sig')}
 
 
 # ---------------------------------------------------------------- rondes (gedeeld)
@@ -676,6 +703,14 @@ def wu_forceer(c: Ctx, b: dict) -> dict:
     return {'id': rid, 'devices': len(gekozen), 'skipped': len(ids) - len(gekozen)}
 
 
+def _rol_mist(g) -> bool:
+    try:
+        rollen = {str(r.get('roleTemplateId') or '') for r in g.all('/me/transitiveMemberOf/microsoft.graph.directoryRole?$select=id,roleTemplateId')}
+    except ApiFout:
+        return False   # bij GDAP niet altijd op te vragen: dan beslist Microsoft bij het uitvoeren zelf
+    return bool(rollen) and not rollen & INTUNE_ROLLEN
+
+
 @api('wu.vooraf')
 def wu_vooraf(c: Ctx, b: dict) -> dict:
     """{devices: [id], kind: 'update' | 'w11' | 'w11check', release?}: nagaan of het straks lukt, zonder iets te wijzigen.
@@ -690,7 +725,7 @@ def wu_vooraf(c: Ctx, b: dict) -> dict:
     reden = 'why' if kind == 'update' else 'why11'
     ids = {str(i) for i in b.get('devices') or []}
     if kind != 'w11check':   # eerst het beleid weten: 'alleen controleren' telt niet als patchbeheer
-        PB.haal([d['uid'] for o in _organisaties('')[0] for d in o['devices'] if d['id'] in ids and d['beheer'] == 'datto' and not d['server']])
+        PB.haal([d['uid'] for o in _organisaties('')[0] for d in o['devices'] if d['id'] in ids and PB.onzeker(d) and not d['server']])
     orgs, _, comp = _organisaties(str(b.get('release') or ''))
     if kind != 'update':
         comp = _component(W11.COMPONENT)
@@ -724,12 +759,7 @@ def wu_vooraf(c: Ctx, b: dict) -> dict:
                 ring = W11.uitstel(cx.g)
                 if ring:
                     let_op.append({'org': naam, 'text': ring})
-            rollen = None
-            try:
-                rollen = {str(r.get('roleTemplateId') or '') for r in cx.g.all('/me/transitiveMemberOf/microsoft.graph.directoryRole?$select=id,roleTemplateId')}
-            except ApiFout:
-                pass   # bij GDAP niet altijd op te vragen: dan beslist Microsoft bij het uitvoeren zelf
-            if rollen and not rollen & INTUNE_ROLLEN:
+            if _rol_mist(cx.g):
                 return 'jouw rol bij deze klant mag geen Intune-beleid maken'
             return ''
         except Exception as e:  # noqa: BLE001
@@ -756,7 +786,7 @@ def _ronde_starten(c: Ctx, meta: dict, gekozen: list, comp: str) -> str:
         if _FORCEER['bezig']:
             raise ApiFout('Er wordt al iets klaargezet. Wacht tot dat klaar is.')
         rid = datetime.now().strftime('%Y%m%d%H%M%S')
-        _FORCEER.update(bezig=True, tekst='Voorbereiden', klaar=0, totaal=len(gekozen), fout='', ronde=rid)
+        _FORCEER.update(bezig=True, tekst='Voorbereiden', klaar=0, totaal=len(gekozen), fout='', ronde=rid, wat='computers', uitslag=[])
     from .h_omgevingen import _wie
     try:
         wie = _wie() or str((c.staat.auth.account or {}).get('name') or '')
@@ -863,7 +893,7 @@ def _groep(c: Ctx, dev: list, naam: str, uitleg: str) -> tuple[str, dict]:
                 except ApiFout as e:
                     if 'already exist' not in str(e).lower():
                         mis[d['id']] = 'Niet in de updategroep gezet: ' + str(e)[:160]
-    if len(mis) == len(dev):
+    if dev and len(mis) == len(dev):
         raise ApiFout('geen enkele computer kon in de updategroep worden gezet. ' + next(iter(mis.values())))
     return gid, mis
 

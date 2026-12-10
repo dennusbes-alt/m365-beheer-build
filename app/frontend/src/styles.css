@@ -4601,6 +4601,28 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .telp-run-t { flex: 1; min-width: 180px }
 .telp-run-t b, .telp-run-t small { display: block }
 .telp-run-t small { color: var(--mu) }
+.telp-blok + .telp-blok { border-top: 1px solid var(--bd); margin-top: 10px }
+.telp-fasen { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px }
+.telp-fasen > li { display: flex; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--bd); border-radius: 10px; background: #fff }
+.telp-fasen > .nu { border-color: var(--hd); background: #eef7fc }
+.telp-fasen > .slot { background: #f6f8f9 }
+.telp-fasen .af .telp-nr { background: var(--gr); border-color: var(--gr); color: #fff }
+.telp-fasen .nu .telp-nr { background: var(--hd); border-color: var(--hd); color: #fff }
+.telp-fase-t { min-width: 0 }
+.telp-fase-t b { display: flex; gap: 6px; align-items: center; color: var(--navy) }
+.telp-fase-t small { display: block; color: var(--mu) }
+.telp-fasen > .slot b { color: var(--mu) }
+.telp-knop { align-items: center; gap: 8px 18px; flex-wrap: wrap; margin: 10px 0 4px }
+.telp-controle { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid var(--bd) }
+.telp-controle > div { flex: 0 1 340px }
+.telp-controle input { width: 100% }
+.telp-stap ul.telp-punten { list-style: none; padding: 0 }
+.telp-punten li { display: flex; gap: 8px; align-items: center }
+.telp-punten .ok svg { color: var(--gr) }
+.telp-punten .nog { color: var(--mu) }
+.telp-stap ul.telp-punten { max-width: none }
+.telp-punten .nee { font-weight: 700; color: var(--rd) }
+.telp-reden { display: block; color: var(--or) }
 .telp-feiten { display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; color: var(--mu); margin: 0 0 12px }
 .telp-feiten b { color: var(--navy) }
 .telp-feiten .btn { margin-left: auto }
@@ -4679,3 +4701,25 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .wu-info:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
 .wu-beleid { border: 1px solid var(--bd); border-left: 4px solid #1b8a55; border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px }
 .wu-beleid summary { cursor: pointer; color: #5b6775; margin: 6px 0 }
+
+/* v2.133: Windows-updates > Patchbeheer per klant (wub-) */
+.wub-vakken { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 }
+.wub-vakken button { all: unset; box-sizing: border-box; cursor: pointer; flex: 1 1 150px; background: #fff; border: 1px solid var(--bd); border-top: 4px solid #9aa7b4; border-radius: 10px; padding: 10px 14px }
+.wub-vakken button.r { border-top-color: #c0392b } .wub-vakken button.o { border-top-color: #e8a000 } .wub-vakken button.g { border-top-color: #1b8a55 }
+.wub-vakken button.on { background: #e6f5fc; border-left-color: var(--cy); border-right-color: var(--cy); border-bottom-color: var(--cy) }
+.wub-vakken button:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
+.wub-vakken b { font-size: 22px; color: var(--navy); margin-right: 8px } .wub-vakken span { font-weight: 700; font-size: 13.5px } .wub-vakken small { display: block; color: #66758a }
+.wub-regel { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; width: 100% }
+.wub-door { display: inline-flex; flex-wrap: wrap; gap: 5px }
+.wub-doe { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; min-width: 300px } .wub-doe .btn { flex: none } .wub-doe > div > div + div { margin-top: 7px }
+.wub-doel { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; background: #fff; border: 1px solid var(--bd); border-left: 4px solid #e8a000; border-radius: 10px; padding: 12px 16px; margin: 12px 0 }
+.wub-doel.klaar { border-left-color: #1b8a55 } .wub-doel b { display: block; font-size: 17px; color: var(--navy) } .wub-doel span { color: #5b6775; font-size: 13.5px } .wub-doel .wu-balk { flex: 1 1 220px; height: 12px }
+.wub-uitslag { background: #fff; border: 1px solid var(--bd); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 13.5px }
+.wub-uitslag > div { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0 } .wub-uitslag svg { flex: none; margin-top: 2px } .wub-uitslag .btn { margin-top: 6px }
+.wub-klant { border: 1px solid var(--bd); border-radius: 8px; padding: 8px 12px; margin-top: 8px; font-size: 13.5px } .wub-klant summary { cursor: pointer } .wub-klant > div { margin-top: 6px }
+.wub-kies { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px }
+.wub-kies label { position: relative; display: block; border: 1px solid var(--bd); border-radius: 10px; padding: 10px 12px 10px 36px; cursor: pointer; font-weight: 400; font-size: 13px; margin: 0 }
+.wub-kies label.on { border-color: var(--cy); background: #e6f5fc } .wub-kies input { position: absolute; left: 12px; top: 13px; width: auto; margin: 0 }
+.wub-kies b, .wub-kies span, .wub-kies small { display: block } .wub-kies b { font-size: 14px; color: var(--navy) } .wub-kies small { color: #66758a; margin-top: 4px }
+.wub-taak { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; border: 1px solid var(--bd); border-left: 4px solid #e8a000; border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px }
+.wub-taak.instellen { border-left-color: #c0392b } .wub-taak .btn { flex: none } .wub-taak summary { cursor: pointer; color: #5b6775; margin-top: 4px }

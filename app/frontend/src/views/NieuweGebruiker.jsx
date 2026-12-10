@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { naast, startTab } from '../store.jsx';
-import { FolderLock, ClipboardPaste, Copy, KeyRound, Mailbox, Plus, RefreshCw, Trash2, UserPlus, Users, UsersRound, X } from 'lucide-react';
+import { FolderLock, ClipboardPaste, Copy, KeyRound, Mailbox, Plus, RefreshCw, Trash2, UserPlus, Users, UsersRound, X, Phone } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, openTicket, useApp } from '../store.jsx';
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
+import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 
 const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
@@ -120,6 +121,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
   const [vooraf] = useState(() => { const x = doorgeven.nieuweGebruiker; delete doorgeven.nieuweGebruiker; return x || null; });
   const [f, setF] = useState(() => (vooraf ? { ...LEEG, given: vooraf.given || '', sur: vooraf.sur || '', name: [vooraf.given, vooraf.sur].filter(Boolean).join(' '),
     alias: aliasVan(vooraf.given, vooraf.sur), title: vooraf.title || '', mobile: vooraf.mobile || '' } : LEEG));
+  const vast = useProcedure(vooraf?.company || info.tenant);   // klant met een vaste procedure: hierna volgt altijd telefonie
   const [dom, setDom] = useState(info.defaultDomain);
   const [pw, setPw] = useState(() => (vooraf && vooraf.pw) || genPw());
   const [hand, setHand] = useState({ name: false, alias: false });
@@ -140,7 +142,8 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     if (!await ask(`Gebruiker ${upn} aanmaken?\n\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}`, 'Aanmaken')) return;
     const postvak = gemeen.skus.some((id) => ((props.data?.skus || []).find((s) => s.id === id) || {}).mailbox !== false);
     const wacht = postvak && (gemeen.shared.length > 0 || gemeen.groups.some((id) => { const g = (props.data?.groepen || []).find((x) => x.id === id); return g && !['M365', 'Beveiliging'].includes(g.type); }));
-    const d = await act('user.create', { ...f, ...gemeen, name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
+    if (vast && !gemeen.skus.length && !await ask('Je hebt geen licentie gekozen. Zonder licentie komt er geen postvak en kan telefonie niet verder. Toch aanmaken?', 'Toch aanmaken', true)) return;
+    const d = await act('user.create', { ...f, ...gemeen, procRun: vooraf?.runId || '', name: f.name.trim() || `${f.given} ${f.sur}`, alias: f.alias.trim(), domain: dom, password: pw },
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;
     clearCache('users', 'skus');
@@ -151,13 +154,16 @@ function Een({ info, props, gemeen, kopieer, reset }) {
     return (
       <Card>
         <Msg kind="ok"><b>{res.upn}</b> is aangemaakt.{vooraf?.ticket ? ` Alles wat je hebt gedaan staat met tijd in ticket ${vooraf.ticket.number}.` : ''}</Msg>
-        {vooraf?.ticket && <div className="btns" style={{ marginBottom: 8 }}><Btn v="p" icon={UserPlus} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn></div>}
+        {vast && <Msg kind="info"><b>Je bent er nog niet: nu stap 2, telefonie.</b> {vooraf?.ticket ? `Bewaar eerst hieronder het tijdelijke wachtwoord. De app controleert intussen of ${res.upn} werkt.`
+          : 'De app zet de procedure klaar op het ticket van deze medewerker (onderwerp \'Nieuwe medewerker\', of het ticket waar je aan werkt).'}
+          {vooraf?.ticket && <div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Phone} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met telefonie</Btn></div>}</Msg>}
+        {!vast && vooraf?.ticket && <div className="btns" style={{ marginBottom: 8 }}><Btn v="p" icon={UserPlus} {...naast('ticket', vooraf.ticket.id)} onClick={() => openTicket(vooraf.ticket.id)}>Terug naar ticket {vooraf.ticket.number}</Btn></div>}
         <label className="f">Tijdelijk wachtwoord</label>
         <div className="row"><div className="pw">{res.pw}</div>
           <div className="n"><Btn icon={Copy} onClick={() => navigator.clipboard.writeText(`${res.upn}\n${res.pw}`).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt.', 'e'))}>Inloggegevens kopiëren</Btn></div></div>
         {res.problems.length > 0 && <Msg kind="warn"><b>Let op, dit is niet gelukt:</b><br />{res.problems.map((p) => <div key={p}>{p}</div>)}</Msg>}
         <div style={{ marginTop: 16 }} className="btns">
-          <Btn v="p" icon={UserPlus} onClick={() => { setRes(null); setF(LEEG); setPw(genPw()); setHand({ name: false, alias: false }); }}>Nog een gebruiker (zelfde instellingen)</Btn>
+          <Btn v={vast ? '' : 'p'} icon={UserPlus} onClick={() => { setRes(null); setF(LEEG); setPw(genPw()); setHand({ name: false, alias: false }); }}>Nog een gebruiker (zelfde instellingen)</Btn>
           <Btn onClick={() => { setRes(null); setF(LEEG); setPw(genPw()); setHand({ name: false, alias: false }); reset(); }}>Nieuwe gebruiker vanaf leeg</Btn>
         </div>
         {app && (
@@ -219,6 +225,7 @@ function Plakken({ close }) {
 }
 
 function Bulk({ info, props, gemeen, kopieer }) {
+  const vast = useProcedure(info.tenant);
   const [rijen, setRijen] = useState([leegRij(), leegRij(), leegRij()]);
   const [dom, setDom] = useState(info.defaultDomain);
   const [loc, setLoc] = useState('NL');
@@ -259,6 +266,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
   return (
     <div className="cols2" style={{ gridTemplateColumns: 'minmax(0, 1.5fr) minmax(320px, 1fr)' }}>
       <div>
+        {vast && <Msg kind="warn"><b>Maak medewerkers bij deze klant een voor een aan, vanuit hun ticket.</b> Bij iedere medewerker hoort ook telefonie. Alleen via het ticket leidt de app je door beide onderdelen.</Msg>}
         <Card title={`Gebruikers (${geldig.length})`} icon={UsersRound}
           right={<div className="btns"><Btn s icon={ClipboardPaste} onClick={plak}>Plakken uit Excel</Btn><Btn s icon={Copy} onClick={() => kopieer(null)}>Kopiëren van medewerker</Btn></div>}>
           <div style={{ overflowX: 'auto' }}>

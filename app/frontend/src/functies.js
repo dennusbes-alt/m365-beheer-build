@@ -141,6 +141,7 @@ export const FUNCTIES = [
   { l: 'Netwerk per klant (UniFi): internet, apparaten, wifi, netwerken, rapport', v: 'start:unifi', k: 'unifi ubiquiti netwerk wifi wlan ssid switch router gateway access point ap poe vlan internet storing offline firmware clients netwerkrapport', h: '' },
   { l: 'Datto EDR (meldingen, isoleren, apparaten per klant)', v: 'start:edr', k: 'edr datto edr endpoint detection alert melding isoleren isolatie ransomware virus dreiging infocyte', h: '' },
   { l: 'Windows-updates van alle klanten: overzicht en forceren', v: 'start:winupdates', k: 'windows update updates forceren versneld expedite beveiligingslek patch patches zero day kb intune datto achter herstart', h: '' },
+  { l: 'Patchbeheer per klant: wie regelt de updates, en instellen via Intune', v: 'start:winupdates', k: 'patchbeheer patchen patch management update-ring updatering wufb intune datto audit beleid klant', h: 'Windows-updates > Patchbeheer per klant' },
   { l: 'Windows 10 naar Windows 11: controleren en upgrade inplannen', v: 'start:winupdates', k: 'windows 10 windows 11 upgrade inplannen geschikt tpm feature update functie-update', h: 'Windows-updates > Windows 10 naar 11' },
   { l: 'E-mailbeveiliging (DMARC)', v: 'start:dmarc', k: 'dmarc spf dkim e-mailbeveiliging easydmarc rapport', h: '' },
   { l: 'INKY: spam en phishing (inkomende mail)', v: 'start:dmarc', k: 'inky spamfilter spam phishing inkomend gemeld reported mail observaties quarantaine blokkeren allow block rapport', h: 'E-mailbeveiliging > INKY (inkomend)' },
