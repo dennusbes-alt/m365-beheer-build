@@ -212,7 +212,9 @@ function DattoKlaarzetten({ d, opnieuw }) {
         <b>Eenmalig klaarzetten in Datto RMM</b> (Automation &gt; Components &gt; Create Component &gt; Scripts &gt; PowerShell). Zonder dit werkt alleen Intune, en kun je klanten zonder Intune niet instellen.
         {mis.map(([k, naam, wat, va]) => (
           <div key={k} style={{ marginTop: 8 }}>
-            <b>{naam}</b>: {wat} Timeout 10800 seconden (3 uur). Variabelen (String): {va.map(([n, s]) => `${n} (standaard ${s})`).join(', ')}.{' '}
+            <b>{naam}</b>: {wat} Plak het script, zet de timeout op 10800 seconden en voeg onder Variables deze {va.length === 1 ? 'variabele' : 'variabelen'} toe:
+            <table className="wub-vars"><thead><tr><th>Name</th><th>Type</th><th>Default value</th></tr></thead><tbody>{va.map(([n, w]) => <tr key={n}><td><code>{n}</code></td><td>String</td><td><code>{w}</code></td></tr>)}</tbody></table>
+            <small>Neem de namen precies zo over en laat Default value niet leeg. De app stuurt later zelf de juiste waarden mee.</small>{' '}
             <Btn s icon={Copy} onClick={() => kopieer(k)}>Script kopiëren</Btn>
           </div>))}
         <div style={{ marginTop: 10 }}><Btn s icon={RefreshCw} disabled={bezig} onClick={() => kijk(false)}>{bezig ? 'Kijken in Datto...' : 'Al aangemaakt? Opnieuw controleren'}</Btn></div>

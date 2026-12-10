@@ -22,6 +22,7 @@ const duur = (s) => { if (!s) return '-'; const d = Math.floor(s / 86400); const
 const sinds = (t) => { const x = Date.parse(t || ''); return isNaN(x) ? '' : new Date(x).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 
 const Pfsense = lazy(() => import('./Pfsense.jsx'));
+const Draytek = lazy(() => import('./Draytek.jsx'));
 
 // Netwerk heeft twee delen: klantnetwerken (UniFi) en servernetwerken (pfSense, via Datto). Keuze onthouden.
 export default function Netwerk() {
@@ -31,8 +32,11 @@ export default function Netwerk() {
     <span className="pf-wissel">
       <button type="button" className={soort === 'unifi' ? 'on' : ''} onClick={() => kies('unifi')}><Wifi size={14} /> Klantnetwerken</button>
       <button type="button" className={soort === 'pfsense' ? 'on' : ''} onClick={() => kies('pfsense')}><Server size={14} /> Servernetwerken</button>
+      <button type="button" className={soort === 'draytek' ? 'on' : ''} onClick={() => kies('draytek')}><Router size={14} /> DrayTek</button>
     </span>);
   useEffect(() => { const h = () => kies('unifi'); window.addEventListener('jd-unifi', h); return () => window.removeEventListener('jd-unifi', h); }, []);
+  useEffect(() => { const h = (e) => kies(e.detail); window.addEventListener('jd-net', h); return () => window.removeEventListener('jd-net', h); }, []);
+  if (soort === 'draytek') return <Suspense fallback={<div className="klanten breed"><Loading /></div>}><Draytek wissel={wissel} /></Suspense>;
   return soort === 'pfsense' ? <Suspense fallback={<div className="klanten breed"><Loading /></div>}><Pfsense wissel={wissel} /></Suspense> : <Unifi wissel={wissel} />;
 }
 

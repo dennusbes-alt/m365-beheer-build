@@ -119,20 +119,50 @@ def rechten_bijwerken(c: Ctx, mail: str, wie: str, full: bool, send: bool, erbij
             (r[soort].add if erbij else r[soort].discard)(wie.lower())
 
 
-def _gebruikers_ophalen(g) -> list[dict]:
-    l = []
-    for u in g.all('/users?$select=id,displayName,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType&$top=999'):
-        if not u.get('userPrincipalName'):
-            continue
-        l.append({'id': u['id'], 'name': u.get('displayName') or '', 'upn': u['userPrincipalName'], 'on': u.get('accountEnabled') is not False,
-                  'lic': [x['skuId'] for x in u.get('assignedLicenses') or []], 'title': u.get('jobTitle') or '',
-                  'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest'})
-    return sorted(l, key=lambda x: x['name'].lower())
+_G_VELDEN = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType'
+_GEWIJZIGD: dict = {}      # (tenant, gebruiker) -> tijd van de wijziging
+NALOOP_SEC = 3600
+
+
+def gebruiker_gewijzigd(tid: str, *ids) -> None:
+    """De gebruikerslijst van Microsoft loopt na een wijziging achter (soms tientallen minuten), ook bij opnieuw ophalen; een enkele
+    gebruiker opvragen klopt wel direct. Deze gebruikers leest de app daarom een uur lang apart na."""
+    nu = time.time()
+    for k in [k for k, t in list(_GEWIJZIGD.items()) if nu - t > NALOOP_SEC]:
+        _GEWIJZIGD.pop(k, None)
+    for i in ids:
+        if i:
+            _GEWIJZIGD[(tid, i)] = nu
+
+
+def _gebruiker_rij(u: dict) -> dict:
+    return {'id': u['id'], 'name': u.get('displayName') or '', 'upn': u['userPrincipalName'], 'on': u.get('accountEnabled') is not False,
+            'lic': [x['skuId'] for x in u.get('assignedLicenses') or []], 'title': u.get('jobTitle') or '',
+            'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest'}
+
+
+def _gebruikers_ophalen(g, tid: str = '') -> list[dict]:
+    l = {u['id']: _gebruiker_rij(u) for u in g.all(f'/users?$select={_G_VELDEN}&$top=999') if u.get('userPrincipalName')}
+    nu = time.time()
+    na = sorted(((t, i) for (w, i), t in list(_GEWIJZIGD.items()) if w == tid and nu - t < NALOOP_SEC), reverse=True)[:40]
+
+    def lees(i: str):
+        try:
+            return g.get(f'/users/{i}?$select={_G_VELDEN}')
+        except ApiFout as e:
+            return False if e.status == 404 else None   # verwijderd / nu even niet te lezen
+    if tid and na:
+        for i, u in parallel({i: (lambda i=i: lees(i)) for _, i in na}).items():
+            if u is False:
+                l.pop(i, None)
+            elif u and u.get('userPrincipalName'):
+                l[i] = _gebruiker_rij(u)
+    return sorted(l.values(), key=lambda x: x['name'].lower())
 
 
 def gebruikers(c: Ctx, vers: bool = False) -> list[dict]:
-    g = c.g
-    return c.t.cache('users', lambda: _gebruikers_ophalen(g), TTL_LIJST, vers)
+    g, tid = c.g, c.t.id
+    return c.t.cache('users', lambda: _gebruikers_ophalen(g, tid), TTL_LIJST, vers)
 
 
 def _licenties_ophalen(g) -> list[dict]:
@@ -155,7 +185,7 @@ def voorladen(c: Ctx) -> None:
     """Na het openen van een klant: gebruikers, licenties en groepen alvast ophalen."""
     t, g = c.t, c.g
     from .h_apparaten import _apparaten   # Intune-apparaten worden vaak direct na het wisselen geopend (synchroniseren e.d.)
-    t.voorladen({'users': lambda: _gebruikers_ophalen(g), 'skus': lambda: _licenties_ophalen(g), 'groepen': lambda: _groepen_ophalen(g),
+    t.voorladen({'users': lambda: _gebruikers_ophalen(g, t.id), 'skus': lambda: _licenties_ophalen(g), 'groepen': lambda: _groepen_ophalen(g),
                  'apparaten': lambda: _apparaten(g)})
 
     def exo_lijsten() -> None:   # zodra Exchange klaar is: gedeelde postvakken (en hun rechten) ophalen

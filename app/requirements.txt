@@ -6,3 +6,4 @@ fpdf2==2.8.3
 keyring==25.6.0
 anthropic==2.14.0
 libpff-python==20261030
+paramiko==3.5.1

@@ -166,10 +166,36 @@ function Gegevens({ u, info, herlaad }) {
   );
 }
 
+// Het adres is al in gebruik: laten zien bij wie, en aanbieden om het te verplaatsen
+function AdresBezet({ x, naar, close }) {
+  return (
+    <>
+      <h3>{x.alias} is al in gebruik</h3>
+      <Msg kind="warn"><span>Het adres hoort nu bij <b>{x.name}</b> ({x.kind}{x.on === false ? ', aanmelden geblokkeerd' : ''}) en is daar {x.primary ? 'het primaire adres' : 'een alias'}. Een adres kan maar op één plek staan.</span></Msg>
+      {x.can ? (
+        <>
+          <div><b>Verplaatsen naar {naar} betekent:</b></div>
+          <ul>
+            <li>Nieuwe e-mail aan {x.alias} komt voortaan bij {naar} binnen.</li>
+            {x.primary && x.next && <li>{x.name} krijgt {x.next} als primair adres.</li>}
+            {x.login && <li>De inlognaam van {x.name} verandert naar een onmicrosoft.com-adres, omdat {x.alias} nu de inlognaam is.</li>}
+            <li>Bestaande e-mail van {x.name} blijft staan.</li>
+          </ul>
+        </>) : <div>Verplaatsen kan hier niet. {x.why}</div>}
+      <div className="foot">
+        <button type="button" className={`btn${x.can ? '' : ' p'}`} onClick={() => close(false)}>{x.can ? 'Annuleren' : 'Sluiten'}</button>
+        {x.can && <button type="button" className="btn p" onClick={() => close(true)}>Verplaatsen</button>}
+      </div>
+    </>);
+}
+
 function Aliassen({ u, info, herlaad }) {
   const [lp, setLp] = useState('');
   const [dom, setDom] = useState(info.defaultDomain);
-  const run = async (action, alias) => { if (await act('user.alias', { upn: u.upn, action, alias })) herlaad(); };
+  const run = async (action, alias) => {
+    const r = await act('user.alias', { upn: u.upn, action, alias }, action === 'move' ? { msg: 'Adres verplaatsen...' } : undefined);
+    if (r?.conflict) { if (await openModal((close) => <AdresBezet x={r.conflict} naar={u.name} close={close} />)) run('move', alias); } else if (r) { setLp(''); herlaad(); }
+  };
   return (
     <>
       {info.exo === false && <Msg kind="warn">Exchange Online is niet verbonden: aliassen aanpassen werkt niet.</Msg>}

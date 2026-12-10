@@ -209,13 +209,40 @@ def _notities(at, pid: int) -> list[dict]:
 
 
 # ---------------------------------------------------------------- wijzigen
-def _patch_taak(at, pid: int, body: dict) -> None:
+# 'billingCodeID is a required field when a Resource (primary/secondary) is assigned to a Task'; zelfde voor departmentID
+MISTFOUT = re.compile(r'(billingCodeID|departmentID|roleID)\s+is a required field', re.I)
+
+
+def _patch_ruw(at, pid: int, body: dict) -> None:
     try:
         at.req('PATCH', f'Projects/{pid}/Tasks', body)
     except ApiFout as e:
         if e.status not in (404, 405):
             raise
         at.req('PATCH', 'Tasks', body)
+
+
+def _patch_taak(at, pid: int, body: dict) -> None:
+    """Taak wijzigen. Mist een taak (bijv. uit een template) het werktype of de afdeling, dan weigert Autotask elke wijziging, ook
+    afronden. De app vult die dan aan en probeert het opnieuw; medewerker en rol blijven zoals ze waren."""
+    try:
+        return _patch_ruw(at, pid, body)
+    except ApiFout as e:
+        if not MISTFOUT.search(str(e)) or body.get('billingCodeID'):
+            raise
+        fout = e
+    from . import h_autotask as A
+    taak = at.req('GET', f"Tasks/{int(body['id'])}").get('item') or {}
+    rid = body.get('assignedResourceID') or taak.get('assignedResourceID')
+    if rid:
+        _wijs_taak(at, lambda x: _patch_ruw(at, pid, {**body, 'assignedResourceID': rid, **x}), rid, taak, pid, A.rol_van(taak))
+    else:   # alleen een tweede medewerker op de taak
+        afd = taak.get('departmentID') or next(iter(_afdelingen(at)), None)
+        code = taak.get('billingCodeID') or _werktype(at, pid)
+        if not afd or not code:
+            raise fout
+        _patch_ruw(at, pid, {**body, 'billingCodeID': code, 'departmentID': afd})
+    log.info('Projecttaak %s: werktype en afdeling aangevuld', body['id'])
 
 
 def _werktype(at, pid: int | None = None):

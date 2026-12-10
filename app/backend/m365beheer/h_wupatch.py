@@ -101,9 +101,13 @@ def _bekend(uid: str) -> list[dict] | None:
     return x[1] if x and time.time() - x[0] < TTL else None
 
 
-def haal(uids: list, maximaal: int = 60) -> None:
-    """Beleid van een paar computers nu ophalen (voor het venster Toepassen). Lukt het niet, dan telt de patchstatus."""
+def haal(uids: list, maximaal: int = 60, seconden: float = 0) -> None:
+    """Beleid van een paar computers nu ophalen (voor het venster Toepassen). Lukt het niet, dan telt de patchstatus.
+    seconden: hooguit zo lang bezig blijven; Datto staat maar een paar aanvragen per seconde toe."""
+    eind = time.time() + seconden if seconden else 0
     for u in [u for u in uids if u and _bekend(u) is None][:maximaal]:
+        if eind and time.time() > eind:
+            return
         try:
             _ophalen(u)
         except ApiFout as e:

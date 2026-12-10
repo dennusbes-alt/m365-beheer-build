@@ -381,7 +381,7 @@ class Staat:
                 # Ook de lijsten die je na het wisselen het eerst ziet alvast ophalen: dan staat het eerste scherm direct vol
                 from .common import _gebruikers_ophalen, _groepen_ophalen, _licenties_ophalen
                 g = Graph(lambda: self.auth.token(tid, 'graph', interactief=False))   # nooit een browserlogin vanaf de achtergrond
-                t.voorladen({'users': lambda: _gebruikers_ophalen(g), 'skus': lambda: _licenties_ophalen(g), 'groepen': lambda: _groepen_ophalen(g)})
+                t.voorladen({'users': lambda: _gebruikers_ophalen(g, tid), 'skus': lambda: _licenties_ophalen(g), 'groepen': lambda: _groepen_ophalen(g)})
             except Exception:
                 pass
             finally:

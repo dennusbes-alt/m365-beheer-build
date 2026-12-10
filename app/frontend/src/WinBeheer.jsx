@@ -1,6 +1,6 @@
 // Windows-updates > Patchbeheer per klant: wie regelt de updates, wat ontbreekt er en wat moet er gebeuren. Instellen via Intune kan hier
 // (h_wubeheer, één of meer klanten tegelijk, altijd eerst een controle) en voor computers buiten Intune via Datto RMM (h_wulokaal). Datto op 'alleen controleren' is bij klanten met Intune normaal: Intune moet het dan doen.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, KeyRound, ListChecks, Settings2, Undo2, Wrench, XCircle, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal } from './overlays.jsx';
@@ -24,16 +24,25 @@ function Instellen({ keys, nu, close }) {
   const [fout, setFout] = useState('');
   const [f, setF] = useState({ level: nu?.level || 'normaal', from: nu?.from ?? 8, to: nu?.to ?? 18, drivers: nu?.drivers ?? true, server: nu?.server || 'nee' });
   const [bezig, setBezig] = useState(false);
-  const kijk = () => { setV(null); setFout(''); api('wu.beheer.vooraf', { keys }, { quiet: true }).then((r) => {
+  const loop = useRef('');
+  const [st, setSt] = useState(null);
+  const kijk = () => { setV(null); setFout(''); setSt(null); const id = `${Date.now()}-${Math.random()}`; loop.current = id; api('wu.beheer.vooraf', { keys, id }, { quiet: true }).then((r) => {
+    if (loop.current !== id) return;
     const k = r.customers.filter((x) => x.ok);
     if (!nu && k.length && k.every((x) => x.servers.length && !x.new.length && !x.local.length)) setF((o) => ({ ...o, server: '1-3' }));   // alleen servers over
     setV(r);
-  }).catch((e) => setFout(e.message)); };
-  useEffect(kijk, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }).catch((e) => { if (loop.current === id) setFout(e.message); }); };
+  useEffect(() => { kijk(); return () => { loop.current = ''; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (v || fout || keys.length < 4) return undefined;
+    const t = setInterval(() => api('wu.beheer.vooraf.stand', { id: loop.current }, { quiet: true }).then((x) => x.total && setSt(x)).catch(() => {}), 1000);
+    return () => clearInterval(t);
+  }, [v, fout]); // eslint-disable-line react-hooks/exhaustive-deps
   const wel = (v?.customers || []).filter((x) => x.ok);
   const niet = (v?.customers || []).filter((x) => !x.ok);
   const som = (k) => wel.reduce((s, x) => s + x[k].length, 0);
   const srv = som('servers');
+  const nog = wel.reduce((s, x) => s + (x.unread || 0), 0);
   const viaDatto = som('local') + (f.server === 'nee' ? 0 : srv);
   const n = som('new') + viaDatto;
   const [dag, sUur] = f.server === 'nee' ? ['1', '3'] : f.server.split('-');
@@ -43,9 +52,10 @@ function Instellen({ keys, nu, close }) {
   return (
     <>
       <h3>Patchbeheer instellen</h3>
-      {fout ? <Msg kind="err">{fout}</Msg> : !v ? <Loading text={`Vooraf controleren bij ${kl(keys.length)}. Er verandert nog niets...`} /> : (
+      {fout ? <Msg kind="err">{fout}</Msg> : !v ? <Loading text={`Vooraf controleren${st ? `: ${st.done} van ${kl(st.total)} klaar` : ` bij ${kl(keys.length)}`}. Er verandert nog niets...`} /> : (
         <>
-          {wel.length > 0 && <Msg kind="ok"><span><b>{kl(wel.length)} gecontroleerd en klaar om in te stellen.</b> {!n ? 'Nu komen er geen computers bij. De instellingen worden aangepast.' : <>{pc(n)} {n === 1 ? 'krijgt' : 'krijgen'} voortaan automatisch updates{som('new') > 0 && viaDatto > 0 ? ` (${som('new')} via Intune, ${viaDatto} via Datto RMM)` : viaDatto > 0 ? ' via Datto RMM' : ' via Intune'}.</>} Computers die er later bij komen gaan vanzelf mee.</span></Msg>}
+          {wel.length > 0 && <Msg kind="ok"><span><b>{kl(wel.length)} gecontroleerd en klaar om in te stellen.</b> {!n ? (nog ? '' : 'Nu komen er geen computers bij. De instellingen worden aangepast.') : <>{pc(n)} {n === 1 ? 'krijgt' : 'krijgen'} voortaan automatisch updates{som('new') > 0 && viaDatto > 0 ? ` (${som('new')} via Intune, ${viaDatto} via Datto RMM)` : viaDatto > 0 ? ' via Datto RMM' : ' via Intune'}.</>} Computers die er later bij komen gaan vanzelf mee.</span></Msg>}
+          {nog > 0 && <Msg kind="info"><span>Van <b>{pc(nog)}</b> leest de app het patchbeleid uit Datto pas tijdens het instellen, steeds voordat er bij die klant iets verandert. Werkt Datto een computer al bij, dan blijft dat zo; anders gaat hij mee. Dat lezen loopt op de achtergrond en kan bij veel klanten een tijd duren.</span></Msg>}
           {viaDatto > 0 && v.componentMissing && <Msg kind="warn">Voor computers buiten Intune is eerst het component Windows-updatebeheer in Datto RMM nodig. {v.componentMissing} Sluit dit venster en volg de gele melding bovenaan het scherm; dat hoeft maar één keer.</Msg>}
           {wel.map((x) => (
             <details key={x.key} className="wub-klant" open={wel.length === 1}>

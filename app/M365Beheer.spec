@@ -16,6 +16,7 @@ verborgen = [m for m in collect_submodules('m365beheer') if not m.endswith('.moc
 # Kluis voor API-sleutels (back-up): keyring kiest zijn backend dynamisch; win32ctypes laadt zijn kern ook dynamisch
 verborgen += collect_submodules('keyring.backends') + (collect_submodules('win32ctypes') if sys.platform == 'win32' else [])
 verborgen += ['pypff']   # v2.90: PST-lezer (libpff-python), wordt pas bij een PST-import geladen
+verborgen += ['paramiko']   # v2.134: SSH naar DrayTek-routers, wordt pas bij gebruik geladen
 
 a = Analysis(
     ['backend/run.py'],

@@ -1145,6 +1145,11 @@ def opwarmen(staat) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        from .h_draytek import start as draytek
+        draytek(staat)   # geplande firmware en herstarts, en twee keer per dag uitlezen
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from .h_wulokaal import planner as updateplanner
         updateplanner(staat)   # patchbeheer instellen op computers die eerder uit stonden (elk uur)
     except Exception:  # noqa: BLE001
@@ -1208,6 +1213,8 @@ def vergeet_koppelingen() -> None:
         h_unifi.vergeet()
         from . import h_pfsense
         h_pfsense.vergeet()
+        from . import h_draytek
+        h_draytek.vergeet()
         from . import h_winupdates
         h_winupdates.vergeet()
     except Exception:  # noqa: BLE001

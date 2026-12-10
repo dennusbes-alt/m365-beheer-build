@@ -6283,7 +6283,7 @@ def _mock_winupdates():
         return oud(methode, pad, sl, **kw)
     _HRMM._req = req
     O._CACHE.pop('comp', None)
-    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.beheer.vooraf', 'wu.beheer.zet', 'wu.beheer.uit', 'wu.beheer.lezen', 'wu.beheer.nvt', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.componenten', 'wu.auto', 'wu.w11.controle', 'wu.w11.plan'):
+    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.beheer.vooraf', 'wu.beheer.vooraf.stand', 'wu.beheer.zet', 'wu.beheer.uit', 'wu.beheer.lezen', 'wu.beheer.nvt', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.componenten', 'wu.auto', 'wu.w11.controle', 'wu.w11.plan'):
         if n in _ECHT_WU:
             API[n] = _ECHT_WU[n]
 
@@ -6293,6 +6293,119 @@ _HWM.WACHT, _HWM.TUSSEN = 3, .3
 from . import h_wulokaal as _HWL  # noqa: E402
 _HWL.WACHT, _HWL.TUSSEN = 2, .1
 from . import h_wubeheer as _HWB  # noqa: E402
-_ECHT_WU = {'wu.beheer.vooraf': _HWB.vooraf, 'wu.beheer.zet': _HWB.zet, 'wu.beheer.uit': _HWB.uit, 'wu.beheer.lezen': _HWB.lezen, 'wu.beheer.nvt': _HWB.nvt, 'wu.auto': _HWM.wu_auto, 'wu.patch': _HWP.wu_patch, 'wu.componenten': _HWU.wu_componenten, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
+_ECHT_WU = {'wu.beheer.vooraf': _HWB.vooraf, 'wu.beheer.vooraf.stand': _HWB.vooraf_stand, 'wu.beheer.zet': _HWB.zet, 'wu.beheer.uit': _HWB.uit, 'wu.beheer.lezen': _HWB.lezen, 'wu.beheer.nvt': _HWB.nvt, 'wu.auto': _HWM.wu_auto, 'wu.patch': _HWP.wu_patch, 'wu.componenten': _HWU.wu_componenten, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
             'wu.vooraf': _HWU.wu_vooraf, 'wu.forceer': _HWU.wu_forceer, 'wu.opruimen': _HWU.wu_opruimen, 'wu.w11.controle': _HW11.w11_controle, 'wu.w11.plan': _HW11.w11_plan}
 _mock_winupdates()
+
+
+# ---------- DrayTek (nagebootst): de echte verwerking van h_draytek op nep-routers; niets gaat het netwerk op ----------
+def _mock_draytek():
+    import threading as _th
+    import time as _t
+    from . import h_draytek as D, draytek_cli as CLI, draytek_fw as FW, draytek_web as WEB
+    D._STAAT['mock'] = True
+    D.OVER, D.CLAIM = .3, 0
+    toe = {
+        '203.0.113.10': {'model': 'Vigor2865ac', 'v': '4.5.2_STD', 'up': '212:04:10', 'bind': {'192.168.1.20': ('00-50-7f-22-33-55', 'printer')}, 'on': True, 'strikt': False},
+        '203.0.113.20': {'model': 'Vigor2927', 'v': '4.5.3.1', 'up': '31:10:00', 'bind': {}, 'on': False, 'strikt': False},
+        '203.0.113.30': {'model': 'Vigor2862n', 'v': '3.7.4_MDM1', 'up': '3021:00:00', 'bind': {}, 'on': False, 'strikt': False},
+        '203.0.113.40': {'model': 'Vigor2136ax', 'v': '5.3.1', 'up': '90:00:00', 'bind': {}, 'on': False, 'strikt': False}}
+
+    def antwoord(r, regel):
+        if regel == 'sys version':
+            return f"Router Model: {r['model']}   Version: {r['v']} English\nFirmware Build Date/Time: Mon Mar 2 2026 10:00:00\nRouter Name: DrayTek"
+        if regel == 'show status':
+            return (f"System Uptime:{r['up']}\nLAN Status\nPrimary DNS:8.8.8.8 Secondary DNS:1.1.1.1\nIP Address:192.168.1.1 Tx Rate:1 Rx Rate:2\n"
+                    "WAN 1 Status: Connected\nEnable:Yes Line:VDSL2 Name:glas\nMode:PPPoE Up Time:200:01:02 IP:203.0.113.10 GW IP:203.0.113.1\nTX Packets:1\n"
+                    "WAN 2 Status: Disconnected\nEnable:No Line:Ethernet Name:\nMode:--- Up Time:00:00:00 IP:--- GW IP:---")
+        if regel == 'show lan':
+            return '[V]LAN1 192.168.1.1 255.255.255.0 [V] 192.168.1.10 100 192.168.1.1\n[X]LAN2 192.168.2.1 255.255.255.0 [V] 192.168.2.10 100 192.168.2.1'
+        if regel == 'srv dhcp status':
+            return 'DHCP server: Running\nIndex IP Address MAC Address Leased Time HOST ID\n1 192.168.1.20 00-50-7F-22-33-55 23:10:11 printer-balie\n2 192.168.1.31 3C-EC-EF-11-22-33 10:00:00 LAPTOP-01\n3 192.168.1.32 3C-EC-EF-11-22-34 11:00:00 LAPTOP-02'
+        if regel == 'ip arp status':
+            return '[ARP Table]\nIP Address MAC Address Netbios Name Interface\n192.168.1.20 00-50-7F-22-33-55 printer-balie LAN1\n192.168.1.5 B8-27-EB-44-55-66 NAS01 LAN1'
+        if regel == 'ip bindmac show':
+            kop = f"ip bind mac function is turned {'ON' if r['on'] else 'OFF'}\nip bind mac function is {'STRICT ON' if r['strikt'] else 'STRICT OFF'}\nShow all IP Bind MAC entries.\n"
+            return kop + ''.join(f'IP : {i} bind MAC : {m} Comment : {k}\n' for i, (m, k) in r['bind'].items())
+        if regel == 'mngt accesslist list':
+            return '%Access list :\nIndex IP address Subnet mask\n1 198.51.100.4 255.255.255.255'
+        if regel == 'srv nat portmap table':
+            return 'NAT Port Redirection Configuration Table:\nIndex Service Name Protocol Public Port Private IP Private Port\n1 camera 6 8080 192.168.1.5 80\n2 rdp 6 3390 192.168.1.31 3389\n3 0 0 0.0.0.0 0'
+        if regel == 'show session':
+            return '% Maximum Session Number: 50000\n% Maximum Session Usage: 900\n% Current Session Usage: 341'
+        if regel.startswith('ip bindmac add '):
+            d = regel.split()
+            r['bind'][d[3]] = (d[4], d[5] if len(d) > 5 else '')
+        elif regel.startswith('ip bindmac del '):
+            r['bind'].pop(regel.split()[3], None)
+        elif regel.startswith('ip bindmac '):
+            w = regel.split()[2]
+            r.update({'strikt': w == 'strict_on'} if w.startswith('strict') else {'on': w == 'on'})
+        elif regel in ('sys reboot', 'exec reboot_system 0'):
+            r['up'] = '0:00:40'
+        elif regel != 'sys commit':
+            return '% Unknown command'
+        return ''
+
+    def opdrachten(host, poort, user, ww, regels, pin='', wacht=25):
+        _t.sleep(.4)
+        if host not in toe:
+            raise CLI.niet_bereikbaar(host, poort)
+        return [antwoord(toe[host], x) for x in regels], 'SHA256:test'
+    CLI.opdrachten = opdrachten
+    CLI.bereikbaar = lambda host, poort, wacht=4: host in toe
+    WEB.certificaat = lambda host, poort: 'SHA256:test'
+    WEB.VENSTER = lambda url: None
+    WEB.backup = lambda r, ww: b'nep-configuratie ' * 100
+
+    def firmware(r, ww, fw, meld=lambda t: None):
+        FW.bewaak(fw['file'], fw['data'], fw['series'], fw['version'])
+        meld('Firmware versturen naar de router...')
+        _t.sleep(1.5)
+        toe[r['host']].update(v=fw['version'], up='0:00:40')
+    WEB.firmware = firmware
+    basis = 'https://www.draytek.nl/storage/test/'
+    FW.lijst = lambda vers=False: [{'series': s, 'suffix': '', 'version': v, 'date': dd, 'zip': basis + z, 'notes': basis + 'notities.pdf'} for s, v, dd, z in (
+        ('2865', '4.5.3.3', '2026-10-14', 'a.zip'), ('2927', '4.5.3.1', '2026-12-03', 'b.zip'), ('2862', '3.9.9.14', '2026-12-07', 'c.zip'), ('2136', '5.4.5', '2026-11-19', 'd.zip'))]
+
+    def kies(modelnaam, nu, z=None):
+        n, s, t = FW.nieuwste(modelnaam), FW.model(modelnaam)[0], FW.variant(nu)
+        v = n['version'] + (f'_{t}' if t else '')
+        return {'zip': n['zip'], 'path': 'x.all', 'file': f"v{s}_{v.replace('.', '')}.all", 'version': v, 'variant': t, 'size': 1, 'series': s}
+
+    def haal(modelnaam, nu):
+        f = kies(modelnaam, nu)
+        return {**f, 'data': b'\0\0\0\0r' + FW.MERK + f"v{f['series']}".encode() + b'\0' * 6 + f['version'].encode() + b'\0' * 9}
+    FW.kies, FW.haal = kies, haal
+    sleutel = D.Fernet.generate_key()
+    vast = {'ssh': 22, 'web': 443, 'user': 'admin', 'pinSsh': 'SHA256:test', 'pinWeb': 'SHA256:test', 'addedAt': '01-12-2026 10:00', 'pw': D.Fernet(sleutel).encrypt(b'nep').decode()}
+    _RAW['draytek'] = json.dumps({'dataKey': sleutel.decode(), 'taken': [], 'modellen': {}, 'routers': [
+        {'id': 'dt1', 'companyId': 104, 'companyName': 'Advocatenkantoor De Wit', 'name': 'Hoofdkantoor', 'host': '203.0.113.10', **vast},
+        {'id': 'dt2', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'Winkel', 'host': '203.0.113.20', **vast},
+        {'id': 'dt3', 'companyId': 101, 'companyName': 'Bakkerij De Korenaar B.V.', 'name': 'Bakkerij', 'host': '203.0.113.30', **vast},
+        {'id': 'dt4', 'companyId': 105, 'companyName': 'Installatiebedrijf Bos', 'name': 'Magazijn', 'host': '203.0.113.40', **vast},
+        {'id': 'dt5', 'companyId': 105, 'companyName': 'Installatiebedrijf Bos', 'name': 'Buitenlocatie', 'host': '203.0.113.50', **vast}]})
+    best: dict = {}
+    D._sp = lambda: (None, '')
+    from . import h_declaratie as _HDEC
+    echt = _HDEC._upload
+    _HDEC._upload = lambda g, site, pad, data: best.__setitem__(pad, data) if pad.startswith(D.MAP) else echt(g, site, pad, data)
+    API['dt.backups'] = lambda c, b: {'items': sorted(({'name': k.split('/')[-1][:-4], 'size': len(v), 'at': ''} for k, v in best.items() if f"/{b.get('id')}/" in k), key=lambda i: i['name'], reverse=True)}
+    API['dt.backup.download'] = lambda c, b: {'name': str(b.get('name'))}
+
+    def lees_alles():
+        for r in D._doc()['routers']:
+            try:
+                with D._Bezig(r['id'], 'lezen', 'Router uitlezen...', 5):
+                    D._lees(r)
+            except Exception:  # noqa: BLE001
+                pass
+    _th.Thread(target=lees_alles, daemon=True).start()
+
+
+_mock_draytek()
+
+# v2.134: een alias die met 'bezet' begint, hoort in de testmodus al bij iemand anders
+_ALIAS_GOED = API['user.alias']
+API['user.alias'] = lambda c, b: {'conflict': {'alias': b['alias'], 'name': 'Petra Voorbeeld', 'kind': 'gebruiker', 'primary': True, 'next': 'petra@voorbeeld.nl', 'on': False, 'can': True, 'why': '', 'login': True}} \
+    if b.get('action') == 'add' and str(b.get('alias') or '').startswith('bezet') else _ALIAS_GOED(c, b)

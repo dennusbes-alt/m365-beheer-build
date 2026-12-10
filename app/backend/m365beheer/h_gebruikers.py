@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import common as C
@@ -35,6 +36,10 @@ def user_get(c: Ctx, b: dict) -> dict:
     for l in u.get('assignedLicenses') or []:
         st = [s for s in states if s.get('skuId') == l['skuId']]
         lic.append({'sku': l['skuId'], 'direct': any(not s.get('assignedByGroup') for s in st) or not st})
+    item = c.t._cache.get('users')   # wijkt de lijst af van wat er echt staat, dan deze gebruiker voortaan apart nalezen
+    if item and any(x['id'] == u['id'] and x['on'] != (u.get('accountEnabled') is not False) for x in item[1]):
+        C.gebruiker_gewijzigd(c.t.id, u['id'])
+        c.t.weg('users')
     return {'id': u['id'], 'name': u.get('displayName') or '', 'given': u.get('givenName') or '', 'sur': u.get('surname') or '',
             'upn': u.get('userPrincipalName') or '', 'mail': u.get('mail') or '', 'title': u.get('jobTitle') or '',
             'dept': u.get('department') or '', 'office': u.get('officeLocation') or '', 'mobile': u.get('mobilePhone') or '',
@@ -99,13 +104,99 @@ def user_password(c: Ctx, b: dict) -> dict:
     return {'password': ww}
 
 
+_POSTVAK = {'UserMailbox', 'SharedMailbox', 'RoomMailbox', 'EquipmentMailbox'}
+_SOORT = {'UserMailbox': 'postvak', 'SharedMailbox': 'gedeeld postvak', 'RoomMailbox': 'ruimte', 'EquipmentMailbox': 'apparatuur', 'GroupMailbox': 'Microsoft 365-groep',
+          'MailUniversalDistributionGroup': 'distributielijst', 'MailUniversalSecurityGroup': 'beveiligingsgroep', 'MailContact': 'contactpersoon', 'MailUser': 'e-mailgebruiker', 'GuestMailUser': 'gast'}
+
+
+def _adres_bij(c: Ctx, adres: str) -> dict | None:
+    """Wie heeft dit e-mailadres nu? None = niet te vinden."""
+    try:
+        r = c.x.een('Get-Recipient', Identity=adres)
+    except ApiFout:
+        return None
+    if not r:
+        return None
+    soort = str(r.get('RecipientTypeDetails') or '')
+    adressen = [str(x) for x in r.get('EmailAddresses') or []]
+    if not any(x.lower() == f'smtp:{adres}' for x in adressen):
+        return None
+    primair = any(x == f'SMTP:{x[5:]}' and x[5:].lower() == adres for x in adressen)
+    rest = [x[5:] for x in adressen if x.lower().startswith('smtp:') and x[5:].lower() != adres]
+    rest.sort(key=lambda x: (x.lower().endswith('.onmicrosoft.com'), x.lower()))
+    uid = str(r.get('ExternalDirectoryObjectId') or '')
+    uit = {'id': uid, 'name': r.get('DisplayName') or '', 'kind': _SOORT.get(soort, soort), 'primary': primair, 'next': rest[0] if rest else '', 'upn': '', 'on': None, 'can': soort in _POSTVAK, 'why': ''}
+    if not uit['can']:
+        uit['why'] = 'Haal het adres daar eerst zelf weg.'
+        return uit
+    u = c.g.get(f'/users/{uid}?$select=id,userPrincipalName,accountEnabled,onPremisesSyncEnabled')
+    uit.update(upn=u.get('userPrincipalName') or '', on=u.get('accountEnabled') is not False)
+    if u.get('onPremisesSyncEnabled'):
+        uit.update(can=False, why='Dit account komt uit de eigen server van de klant (Active Directory). Haal het adres daar weg.')
+    elif uit['upn'].lower() == adres and uit['on'] and soort == 'UserMailbox':
+        uit.update(can=False, why='Het is de inlognaam van een actieve gebruiker. Wijzig eerst die inlognaam.')
+    elif primair and not rest:
+        uit.update(can=False, why='Het is daar het enige adres. Geef dat postvak eerst een ander adres.')
+    uit['login'] = uit['upn'].lower() == adres   # de inlognaam moet dan ook anders
+    return uit
+
+
+def _alias_verplaatsen(c: Ctx, upn: str, adres: str) -> None:
+    """Adres weghalen bij wie het heeft en bij deze gebruiker zetten. Lukt het laatste niet, dan gaat het terug."""
+    bij = _adres_bij(c, adres)
+    if not bij:
+        raise ApiFout(f'Het is niet te vinden wie {adres} nu heeft. Zoek het op in het Exchange-beheercentrum (ook bij verwijderde postvakken).')
+    if not bij['can']:
+        raise ApiFout(f"Het adres {adres} kan niet worden weggehaald bij {bij['name']}. {bij['why']}")
+    if bij['login']:
+        domein = next((d['id'] for d in c.t.domeinen if str(d['id']).lower().endswith('.onmicrosoft.com') and '.mail.' not in str(d['id']).lower()), '')
+        if not domein:
+            raise ApiFout('Het onmicrosoft.com-domein van deze klant is niet gevonden, dus de inlognaam is niet te wijzigen.')
+        nieuw = f"{adres.split('@')[0]}.{bij['id'][:4]}@{domein}"
+        c.g.patch(f"/users/{bij['id']}", {'userPrincipalName': nieuw})
+        C.gebruiker_gewijzigd(c.t.id, bij['id'])
+        c.L(f"Inlognaam van {bij['name']} is nu {nieuw}.")
+    if bij['primary']:
+        c.x.run('Set-Mailbox', Identity=bij['id'], WindowsEmailAddress=bij['next'] or nieuw)
+        c.L(f"{bij['name']} heeft nu {bij['next'] or nieuw} als primair adres.")
+    c.x.run('Set-Mailbox', Identity=bij['id'], EmailAddresses=hashtabel(Remove=f'smtp:{adres}'))
+    c.L(f"{adres} weggehaald bij {bij['name']}.")
+    for poging in range(8):   # Exchange geeft een adres niet altijd direct vrij
+        try:
+            c.x.run('Set-Mailbox', Identity=upn, EmailAddresses=hashtabel(Add=f'smtp:{adres}'))
+            return
+        except ApiFout as e:
+            if poging == 7 or 'al in gebruik' not in str(e):
+                try:
+                    c.x.run('Set-Mailbox', Identity=bij['id'], EmailAddresses=hashtabel(Add=f'smtp:{adres}'))
+                    terug = f"Het adres staat weer bij {bij['name']}."
+                except ApiFout:
+                    terug = f"LET OP: het adres staat nu bij niemand, ook niet meer bij {bij['name']}. Probeer het over een paar minuten opnieuw toe te voegen."
+                raise ApiFout(f'Toevoegen lukte niet: {e} {terug}') from e
+            time.sleep(WACHT_ADRES)
+
+
+WACHT_ADRES = 5
+
+
 @api('user.alias')
 def user_alias(c: Ctx, b: dict) -> dict:
+    """{upn, action: add|remove|primary|move, alias}. Is een adres bij add al bezet, dan geen fout maar {conflict: wie het heeft}; met move
+    gaat het adres daar weg en naar deze gebruiker."""
     a = str(b.get('alias') or '').strip().lower()
     upn = b['upn']
     actie = b.get('action')
     if actie == 'add':
-        c.x.run('Set-Mailbox', Identity=upn, EmailAddresses=hashtabel(Add=f'smtp:{a}'))
+        try:
+            c.x.run('Set-Mailbox', Identity=upn, EmailAddresses=hashtabel(Add=f'smtp:{a}'))
+        except ApiFout as e:
+            bij = _adres_bij(c, a) if 'al in gebruik' in str(e) or 'Invalid Operation' in str(e) else None
+            if not bij:
+                raise
+            return {'conflict': {'alias': a, **bij}}
+        c.L(f'Alias {a} toegevoegd.')
+    elif actie == 'move':
+        _alias_verplaatsen(c, upn, a)
         c.L(f'Alias {a} toegevoegd.')
     elif actie == 'remove':
         c.x.run('Set-Mailbox', Identity=upn, EmailAddresses=hashtabel(Remove=f'smtp:{a}'))

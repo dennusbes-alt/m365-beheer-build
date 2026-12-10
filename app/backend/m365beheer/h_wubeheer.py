@@ -19,6 +19,8 @@ import threading
 import time
 from datetime import datetime
 
+from concurrent.futures import wait
+
 from .clients import ApiFout, Draden as ThreadPoolExecutor, achtergrond_fn
 from .context import Ctx, api
 from .h_backup import _zet_auth
@@ -37,6 +39,9 @@ STANDEN = {'snel': (0, 2, 1), 'normaal': (3, 3, 2), 'rustig': (7, 5, 3)}
 FUNCTIE_UITSTEL = 60    # nieuwe Windows-versies pas na 60 dagen
 _INSTELLING = re.compile(r'update[_/](allowautoupdate|configuredeadlineforqualityupdates|deferqualityupdates|scheduledinstall)', re.I)
 _BIJ = threading.Lock()
+MAX_VOORAF = 90   # seconden voor de hele controle vooraf; een klant die dan nog niet klaar is, wordt overgeslagen
+_VOORAF: dict = {'klaar': 0, 'totaal': 0, 'id': ''}
+_TEL = threading.Lock()
 
 
 # ---------------------------------------------------------------- wat regelt Intune bij deze klant
@@ -252,21 +257,31 @@ def _lokaal(o: dict, servers: bool, ook_ingesteld: bool = False) -> list:
             and (d['beheer'] == 'geen' or ook_ingesteld and d['beheer'] == 'lokaal')]
 
 
+@api('wu.beheer.vooraf.stand')
+def vooraf_stand(c: Ctx, b: dict) -> dict:
+    """Hoever is de controle vooraf ({id} uit hetzelfde venster)."""
+    _eis(c)
+    return {'done': _VOORAF['klaar'], 'total': _VOORAF['totaal']} if b.get('id') and b['id'] == _VOORAF['id'] else {'done': 0, 'total': 0}
+
+
 @api('wu.beheer.vooraf')
 def vooraf(c: Ctx, b: dict) -> dict:
-    """{keys}: nagaan wat er bij deze klanten gaat gebeuren en of het kan. Wijzigt niets."""
+    """{keys, id}: nagaan wat er bij deze klanten gaat gebeuren en of het kan. Wijzigt niets.
+    Bij veel klanten wordt het Datto-patchbeleid hier niet gelezen (honderden aanvragen achter elkaar, dat duurde vijf minuten);
+    dat gebeurt bij het instellen zelf, per klant en altijd voordat er iets verandert."""
     _eis(c)
     from . import h_winupdates as W
     from .h_intune import _probeer
     comp = W._component_stand(LO.COMPONENT)[1]
 
     def een(key: str) -> dict:
-        r = {'key': key, 'name': '', 'ok': False, 'why': '', 'new': [], 'local': [], 'servers': [], 'skip': [], 'exists': False, 'notes': []}
+        r = {'key': key, 'name': '', 'ok': False, 'why': '', 'new': [], 'local': [], 'servers': [], 'skip': [], 'exists': False, 'notes': [], 'unread': 0}
         try:
             o = _org(key)
             r['name'] = o['name']
-            PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 25)
-            o = _org(key)
+            if len(keys) <= 3:
+                PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 25, 8)
+                o = _org(key)
             alles = _lokaal(o, True, True)
             r['local'], r['servers'] = [d['name'] for d in alles if not d['server']], [d['name'] for d in alles if d['server']]
             if o['tid']:
@@ -287,7 +302,7 @@ def vooraf(c: Ctx, b: dict) -> dict:
                         r['new'], r['skip'] = [d['name'] for d in wel], [{'name': d['name'], 'why': w} for d, w in niet]
                 except Exception as e:  # noqa: BLE001
                     r['why'] = 'Intune: ' + W._leesbaar(str(e))
-            nog = sum(1 for d in o['devices'] if PB.onzeker(d))
+            nog = r['unread'] = sum(1 for d in o['devices'] if PB.onzeker(d))
             if nog:
                 r['notes'].append(f"Van {_pl(nog)} wordt het patchbeleid in Datto nog gelezen; dat gebeurt voor het instellen. Wie in Datto op alleen controleren staat, gaat dan ook mee.")
             r['ok'] = not r['why'] and bool(r['new'] or r['exists'] or r['local'] or r['servers'] or nog)
@@ -295,12 +310,28 @@ def vooraf(c: Ctx, b: dict) -> dict:
                 r['why'] = 'Hier is niets in te stellen: elke computer wordt al bijgewerkt.'
         except Exception as e:  # noqa: BLE001
             r['why'] = W._leesbaar(str(e))
+        finally:
+            if _VOORAF['id'] == loop:
+                with _TEL:
+                    _VOORAF['klaar'] += 1
         return r
     keys = list(dict.fromkeys(str(t) for t in b.get('keys') or []))
     if not keys:
         raise ApiFout('Kies minimaal één klant.')
-    with ThreadPoolExecutor(max_workers=4, thread_name_prefix='wubeheer') as ex:
-        uit = list(ex.map(een, keys))
+    loop = str(b.get('id') or time.time())
+    _VOORAF.update(klaar=0, totaal=len(keys), id=loop)
+    ex = ThreadPoolExecutor(max_workers=8, thread_name_prefix='wubeheer')
+    taken = {k: ex.submit(een, k) for k in keys}
+    wait(taken.values(), timeout=MAX_VOORAF)
+    ex.shutdown(wait=False, cancel_futures=True)
+    uit = []
+    for k, f in taken.items():
+        if f.done() and not f.cancelled():
+            uit.append(f.result())
+            continue
+        naam = next((o['name'] for o in W._organisaties('')[0] if k in (o['key'], o['tid'])), '')
+        log.info('Updatebeheer: controle vooraf bij %s duurde te lang', naam or k)
+        uit.append({'key': k, 'name': naam, 'ok': False, 'why': 'De controle duurde hier te lang. Probeer deze klant apart.', 'new': [], 'local': [], 'servers': [], 'skip': [], 'exists': False, 'notes': [], 'unread': 0})
     return {'customers': uit, 'levels': {k: {'defer': v[0], 'deadline': v[1], 'grace': v[2]} for k, v in STANDEN.items()}, 'feature': FUNCTIE_UITSTEL, 'componentMissing': comp}
 
 

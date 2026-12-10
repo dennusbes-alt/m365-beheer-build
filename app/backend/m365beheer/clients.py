@@ -1,7 +1,9 @@
 """HTTP-clients voor Microsoft Graph en Exchange Online (REST, zonder PowerShell)."""
 from __future__ import annotations
 
+import json
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -315,8 +317,20 @@ def _exo_fout(r: requests.Response) -> str:
     except ValueError:
         tekst = r.text or r.reason
     # Exchange plakt er vaak technische delen voor: "|Microsoft.Exchange...|Echte melding"
+    if tekst.lstrip().startswith('{'):   # soms staat de hele foutstructuur als JSON in de melding
+        try:
+            j = json.loads(tekst)
+            binnen = ((j.get('InnerError') or {}).get('Properties') or {}).get('message') or {}
+            tekst = ' '.join(str(x).strip() for x in (j.get('Message') or ((j.get('Properties') or {}).get('message') or {}).get('Value'), binnen.get('Value')) if x) or tekst
+        except (ValueError, AttributeError):
+            m = re.search(r'"Message"\s*:\s*"((?:[^"\\]|\\.)+)"', tekst)
+            tekst = m[1].replace('\\"', '"') if m else tekst
     if '|' in tekst:
         tekst = tekst.split('|')[-1]
+    m = re.search(r'proxy address "?(?:smtp:)?([^"\s]+)"? is already being used by .*? of "([^"]+)"', tekst, re.I)
+    if m:
+        n = re.search(r'display name "([^"]+)"', tekst)
+        return f"Het adres {m[1]} is al in gebruik bij {n[1].strip() + ' (' + m[2] + ')' if n else m[2]}."
     return tekst.strip() or f'Exchange-fout ({r.status_code})'
 
 
