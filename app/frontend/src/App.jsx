@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap } from 'lucide-react';
+import { Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -30,11 +30,11 @@ import { toegangControleren } from './ToegangCheck.jsx';
 const START_IMPORTS = {
   servicedesk: () => import('./Servicedesk.jsx'), bedrijven: () => import('./Bedrijven.jsx'), projecten: () => import('./Projecten.jsx'),
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
-  dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), unifi: () => import('./Unifi.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
+  dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), winupdates: () => import('./WinUpdates.jsx'), unifi: () => import('./Unifi.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
   facturatie: () => import('./Facturatie.jsx'), pax8: () => import('./Pax8Inkoop.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'),
 };
-const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi] =
-  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi'].map((k) => lazy(START_IMPORTS[k]));
+const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi, WinUpdates] =
+  ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi', 'winupdates'].map((k) => lazy(START_IMPORTS[k]));
 const ServicedeskIcon = Headset;
 const Scherm = lazy(() => import('./Scherm.jsx'));   // dashboard op de tv (v2.129.0)
 const SchermLogin = lazy(() => import('./Scherm.jsx').then((m) => ({ default: m.SchermLogin })));
@@ -614,7 +614,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['voorraad', 'Voorraad', Package], ['declaraties', 'Declaraties', Receipt]]]] : [
     ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
     ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen]] : [])]],
-    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['unifi', 'Netwerk', Network], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
+    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['winupdates', 'Windows-updates', MonitorUp], ['unifi', 'Netwerk', Network], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
     ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8', KeyRound]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
     ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
   ];
@@ -662,6 +662,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'dmarc' && justdata ? <Dmarc />
       : eerste === 'edr' && justdata ? <Edr />
       : eerste === 'unifi' && justdata ? <Unifi />
+      : eerste === 'winupdates' && justdata ? <WinUpdates klanten={klanten} />
       : eerste === 'siem' && justdata ? <Siem />
       : eerste === 'darkweb' && justdata ? <DarkWeb />
       : eerste === 'bullphish' && justdata ? <BullPhish />

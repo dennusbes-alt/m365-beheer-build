@@ -6049,3 +6049,173 @@ def _mock_telproc():
 
 
 _mock_telproc()
+
+
+# ---------- v2.131: Windows-updates (de echte verwerking van h_winupdates/h_win11 op een nep-Graph en nep-Datto) ----------
+class _WuGraph:
+    """Onthoudt groepen en beleid per klant en controleert de aanvragen zoals Microsoft dat doet."""
+
+    def __init__(self, tid):
+        self.tid, self.groepen, self.beleid, self.log = tid, {}, {'quality': {}, 'feature': {}}, []
+
+    def _pcs(self):
+        n = {'t-1111': 9, 't-2222': 7, 't-3333': 5}.get(self.tid, 4)
+        vers = ['10.0.26200.10248', '10.0.26200.9820', '10.0.19045.6456', '10.0.26100.9820', '10.0.26100.10248', '10.0.19045.6456', '10.0.22631.5909', '10.0.19045.6456', '10.0.26300.9901']
+        uit = []
+        for i in range(n):
+            naam = 'KOR-PC-RECEPTIE' if self.tid == 't-1111' and i == 5 else f"{self.tid[2:4]}-LT-{i + 1:03d}"
+            uit.append({'id': f'{self.tid}-m{i}', 'deviceName': naam, 'operatingSystem': 'Windows', 'osVersion': vers[i], 'userDisplayName': NAMEN[i % len(NAMEN)],
+                        'lastSyncDateTime': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - (40 if i == 3 else i % 3) * 86400)),
+                        'azureADDeviceId': f'{self.tid}-a{i}', 'managedDeviceOwnerType': 'personal' if i == 6 else 'company', 'manufacturer': 'Lenovo', 'model': 'ThinkPad T14'})
+        return uit
+
+    def all(self, pad):
+        pad = pad.split('graph.microsoft.com/beta')[-1]
+        if pad.startswith('/deviceManagement/managedDevices'):
+            return self._pcs()
+        if pad.startswith('/devices'):
+            return [{'id': f"obj-{d['azureADDeviceId']}", 'deviceId': d['azureADDeviceId'], 'displayName': d['deviceName'], 'operatingSystem': 'Windows', 'trustType': 'AzureAd'} for d in self._pcs()]
+        if pad.startswith('/subscribedSkus'):
+            from .h_winupdates import PLAN
+            return [{'capabilityStatus': 'Enabled', 'servicePlans': [{'servicePlanId': PLAN if self.tid != 't-2222' else 'x'}]}]
+        if pad.startswith('/deviceManagement/windowsUpdateCatalogItems'):
+            def q(dag, naam, b):
+                return {'@odata.type': '#microsoft.graph.windowsQualityUpdateCatalogItem', 'displayName': naam, 'releaseDateTime': dag + 'T18:00:00Z', 'classification': 'security',
+                        'isExpeditable': True, 'productRevisions': [{'osBuild': {'buildNumber': x, 'updateBuildRevision': u}, 'knowledgeBaseArticle': {'articleId': kb}} for x, u, kb in b]}
+
+            def f(v, eind):
+                return {'@odata.type': '#microsoft.graph.windowsFeatureUpdateCatalogItem', 'displayName': v, 'version': v, 'endOfSupportDate': eind + 'T00:00:00Z'}
+            return [q('2026-12-08', '2026.12 B Security Updates for Windows', [(26100, 10248, 'KB5135566'), (26200, 10248, 'KB5135566'), (26300, 10248, 'KB5135566'), (22631, 7711, 'KB5131087')]),
+                    q('2026-11-10', '2026.11 B Security Updates for Windows', [(26100, 9820, 'KB5130001'), (26200, 9820, 'KB5130001'), (26300, 9820, 'KB5130001'), (22631, 7600, 'KB5130002')]),
+                    f('Windows 11, version 26H2', '2029-10-09'), f('Windows 11, version 26H1', '2029-03-13'), f('Windows 11, version 25H2', '2028-10-10'), f('Windows 10, version 22H2', '2025-10-14')]
+        if 'metricDevices' in pad:
+            if self.tid == 't-2222':
+                raise ApiFout('Endpoint analytics is not enabled', 400)
+            return [{'deviceId': d['id'], 'upgradeEligibility': 'notCapable' if i == 7 else 'capable', 'tpmCheckFailed': i == 7, 'processorFamilyCheckFailed': i == 7} for i, d in enumerate(self._pcs())]
+        if pad.startswith('/deviceManagement/deviceConfigurations'):
+            return [{'@odata.type': '#microsoft.graph.windowsUpdateForBusinessConfiguration', 'displayName': 'Ring breed', 'featureUpdatesDeferralPeriodInDays': 30}] if self.tid == 't-1111' else []
+        for k in ('quality', 'feature'):
+            if pad.startswith(f'/deviceManagement/windows{k.title()}UpdateProfiles'):
+                return list(self.beleid[k].values())
+        if pad.startswith('/groups?'):
+            naam = pad.split("displayName eq '")[1].split("'")[0]
+            return [g for g in self.groepen.values() if g['displayName'] == naam]
+        if pad.startswith('/groups/'):
+            return [{'id': i} for i in self.groepen[pad.split('/')[2]]['leden']]
+        return []
+
+    def get(self, pad):
+        return {'value': self.all(pad)}
+
+    def post(self, pad, body=None):
+        pad = pad.split('graph.microsoft.com/beta')[-1]
+        self.log.append(('POST', pad, body))
+        if pad == '/groups':
+            assert body['securityEnabled'] and not body['mailEnabled'] and len(body['mailNickname']) <= 64 and ' ' not in body['mailNickname'], body
+            g = {**body, 'id': f'g{len(self.groepen) + 1}', 'leden': []}
+            self.groepen[g['id']] = g
+            return g
+        if pad.endswith('/syncDevice'):
+            return {}
+        for k in ('quality', 'feature'):
+            basis = f'/deviceManagement/windows{k.title()}UpdateProfiles'
+            if pad == basis:
+                if self.tid == 't-3333':
+                    raise ApiFout('An error has occurred - Operation not allowed for this tenant', 400)
+                assert body['@odata.type'] == f'#microsoft.graph.windows{k.title()}UpdateProfile'
+                if k == 'quality':
+                    u = body['expeditedUpdateSettings']
+                    assert u['daysUntilForcedReboot'] in (0, 1, 2) and u['qualityUpdateRelease'].endswith('T00:00:00Z')
+                else:
+                    assert body['featureUpdateVersion'].startswith('Windows 11, version ')
+                p = {**body, 'id': f'{k}-{len(self.beleid[k]) + 1}'}
+                self.beleid[k][p['id']] = p
+                return p
+            if pad.startswith(basis) and pad.endswith('/assign'):
+                doel = body['assignments'][0]
+                assert doel['target']['groupId'] in self.groepen and doel['@odata.type'].endswith('ProfileAssignment')
+                self.beleid[k][pad.split('/')[3]]['groep'] = doel['target']['groupId']
+                return {}
+        raise ApiFout(f'onbekend pad {pad}', 404)
+
+    def patch(self, pad, body):
+        pad = pad.split('graph.microsoft.com/beta')[-1]
+        self.log.append(('PATCH', pad, body))
+        if pad.startswith('/groups/'):
+            leden = [x.rsplit('/', 1)[1] for x in body['members@odata.bind']]
+            assert len(leden) <= 20
+            self.groepen[pad.split('/')[2]]['leden'] += leden
+        else:
+            self.beleid['quality'][pad.rsplit('/', 1)[1]].update(body)
+        return {}
+
+    def delete(self, pad):
+        pad = pad.split('graph.microsoft.com/beta')[-1]
+        self.log.append(('DELETE', pad, None))
+        d = self.groepen if pad.startswith('/groups/') else self.beleid['quality' if 'Quality' in pad else 'feature']
+        del d[pad.rsplit('/', 1)[1]]
+        return {}
+
+
+_WU_GRAPH: dict = {}
+_WU_JOBS: dict = {}
+
+
+def _mock_winupdates():
+    from types import SimpleNamespace
+    from . import h_omgevingen as O, h_winupdates as W
+
+    def open_(staat, tid, naam):
+        if tid == 't-5555':
+            raise ApiFout('Geen toegang tot deze klant.')
+        return SimpleNamespace(staat=staat, g=_WU_GRAPH.setdefault(tid, _WuGraph(tid)), t=SimpleNamespace(id=tid, naam=naam), tid=tid)
+    W._open = open_
+    for i, (naam, site, os_, aan, extra) in enumerate([
+            ('22-LT-003', 's-n', 'Microsoft Windows 10 Pro 10.0.19045', True, {}), ('22-LT-006', 's-n', 'Microsoft Windows 10 Pro 10.0.19045', True, {}),
+            ('22-LT-002', 's-n', 'Microsoft Windows 11 Pro 10.0.26200', True, {'rebootRequired': True}), ('22-LT-004', 's-n', 'Microsoft Windows 11 Pro 10.0.26100', False, {}),
+            ('33-LT-002', 's-t', 'Microsoft Windows 11 Pro 10.0.26200', True, {}), ('33-LT-003', 's-t', 'Microsoft Windows 10 Pro 10.0.19045', True, {}),
+            ('NOORD-SRV01', 's-n', 'Microsoft Windows Server 2022 Standard 10.0.20348', True, {'deviceType': {'category': 'Server'}, 'patchManagement': {'patchStatus': 'ApprovedPending'}}),
+            ('BOS-PC-010', 's-2', 'Microsoft Windows 10 Pro 10.0.19045', True, {}), ('BOS-PC-011', 's-2', 'Microsoft Windows 10 Enterprise LTSC 10.0.19044', True, {})]):
+        _NEP_DEV.append({'uid': f'wu-{i}', 'hostname': naam, 'siteName': {'s-n': 'Incassobureau Noord', 's-t': 'Tandartspraktijk Smit', 's-2': 'Installatiebedrijf Bos'}[site], 'siteUid': site, 'online': aan,
+                         'operatingSystem': os_, 'deviceType': {'category': 'Desktop'}, 'patchManagement': {'patchStatus': 'ApprovedPending'}, 'lastLoggedInUser': 'AzureAD\\gebruiker', **extra})
+    oud = _HRMM._req
+    comps = [{'uid': 'c-wu', 'name': 'Windows-update forceren', 'variables': [{'name': 'RebootHours'}]},
+             {'uid': 'c-w11', 'name': 'Windows 11-upgrade', 'variables': [{'name': 'Mode'}, {'name': 'Version'}, {'name': 'StartAt'}]}]
+
+    def req(methode, pad, sl=None, **kw):
+        if pad.startswith('/api/v2/account/components'):
+            r = oud(methode, pad, sl, **kw) or {}
+            return {**r, 'components': [*(r.get('components') or []), *comps]}
+        if methode == 'PUT' and pad.endswith('/quickjob') and kw['json']['jobComponent']['componentUid'] in ('c-wu', 'c-w11'):
+            jc = kw['json']['jobComponent']
+            var = {v['name']: v['value'] for v in jc['variables']}
+            assert all(var.values()) and set(var) == {v['name'] for c in comps if c['uid'] == jc['componentUid'] for v in c['variables']}, var
+            uid = f'wuj-{len(_WU_JOBS) + 1}'
+            _WU_JOBS[uid] = (time.time(), pad.split('/')[4], jc['componentUid'], var)
+            return {'job': {'uid': uid}}
+        if pad.startswith('/api/v2/job/wuj-'):
+            j = _WU_JOBS[pad.split('/')[4]]
+            klaar = time.time() - j[0] > 2
+            if pad.endswith('/stdout'):
+                if j[2] == 'c-wu':
+                    return [{'stdData': 'BUILD=26200.9820\nGeinstalleerd: KB5135566\nBUILD=26200.9820\nHERSTART=ja\nKLAAR'}]
+                if j[3]['Mode'] == 'controle':
+                    return [{'stdData': 'CONTROLE=nee: geen TPM 2.0\nKLAAR' if j[1] == 'wu-1' else 'CONTROLE=ok\nKLAAR'}]
+                return [{'stdData': f"CONTROLE=ok\nGEPLAND={j[3]['StartAt']}\nKLAAR"}]
+            if pad.endswith('/stderr'):
+                return []
+            if '/results/' in pad:
+                return {'componentResults': [{'componentStatus': 'success'}], 'jobDeploymentStatus': 'success'} if klaar else {}
+            return {'job': {'uid': pad.split('/')[4], 'status': 'completed' if klaar else 'active'}}
+        return oud(methode, pad, sl, **kw)
+    _HRMM._req = req
+    O._CACHE.pop('comp', None)
+    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.forceer', 'wu.opruimen', 'wu.w11.controle', 'wu.w11.plan'):
+        if n in _ECHT_WU:
+            API[n] = _ECHT_WU[n]
+
+
+from . import h_win11 as _HW11, h_winupdates as _HWU  # noqa: E402
+_ECHT_WU = {'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
+            'wu.vooraf': _HWU.wu_vooraf, 'wu.forceer': _HWU.wu_forceer, 'wu.opruimen': _HWU.wu_opruimen, 'wu.w11.controle': _HW11.w11_controle, 'wu.w11.plan': _HW11.w11_plan}
+_mock_winupdates()

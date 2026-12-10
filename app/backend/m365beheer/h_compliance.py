@@ -299,6 +299,8 @@ def ss_apply(c: Ctx, b: dict) -> dict:
 
 # build: (naam, einde ondersteuning Home/Pro, einde Enterprise/Education)
 WINDOWS = {
+    28000: ('Windows 11 26H1', '2028-03-14', '2029-03-13'),
+    26300: ('Windows 11 26H2', '2028-10-10', '2029-10-09'),
     26200: ('Windows 11 25H2', '2027-10-12', '2028-10-10'),
     26100: ('Windows 11 24H2', '2026-10-13', '2027-10-12'),
     22631: ('Windows 11 23H2', '2025-11-11', '2026-11-10'),

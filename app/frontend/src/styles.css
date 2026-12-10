@@ -4641,3 +4641,36 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .telp-tabel { overflow-x: auto }
 .telp-som { margin: 0 0 6px }
 .telp-som small { color: var(--mu) }
+
+/* Windows-updates (WinUpdates.jsx) */
+.wu-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 10px }
+.wu-filters .search { flex: 1 1 170px; max-width: 320px; margin: 0 }
+.wu-filters select { width: auto; max-width: 158px; margin: 0 }
+.wu-over { margin-top: 10px; font-size: 13.5px } .wu-over summary { cursor: pointer; color: #5b6775 }
+.wu-filters .wu-rest { margin-left: auto; color: #5b6775; font-size: 13px }
+.wu-kader { background: #fff; border: 1px solid var(--bd); border-radius: 12px; overflow: auto; max-height: calc(100vh - 250px); min-height: 220px }
+.wu-kader table { font-size: 13px; min-width: 880px }
+.wu-kader td { padding: 8px 10px; border-bottom: 1px solid #edf2f6; vertical-align: top }
+.wu-kader tbody tr:hover { background: #f5fafd }
+.wu-kader tbody tr.on { background: #e6f5fc }
+.wu-kader tr.klik { cursor: pointer }
+.wu-kader td small { display: block; color: #66758a; font-size: 12px; line-height: 1.4 }
+.wu-kader th:first-child, .wu-kader td:first-child { width: 34px }
+.wu-kader table.zonder th:first-child, .wu-kader table.zonder td:first-child { width: auto }
+.wu-kader th button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px }
+.wu-kader th button:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
+.wu-balk { display: flex; height: 8px; border-radius: 5px; overflow: hidden; background: #eef2f5; min-width: 120px }
+.wu-balk i { display: block }
+.wu-leeg { padding: 34px 16px; text-align: center; color: #66758a }
+.wu-ronde { background: #fff; border: 1px solid var(--bd); border-radius: 12px; margin: 0 0 12px; overflow: hidden }
+.wu-ronde-kop { display: flex; gap: 12px; align-items: center; padding: 12px 16px; flex-wrap: wrap; cursor: pointer }
+.wu-ronde-kop .m { flex: 1; min-width: 240px }
+.wu-ronde-kop .m b { display: block; color: var(--navy) }
+.wu-ronde-kop .m small { color: #66758a }
+.wu-ronde .wu-kader { border: 0; border-top: 1px solid var(--bd); border-radius: 0; max-height: 420px; min-height: 0 }
+.wu-kies { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 2px }
+.wu-kies input[type=date], .wu-kies input[type=time], .wu-kies select { width: auto }
+.wu-lijst { max-height: 190px; overflow: auto; border: 1px solid var(--bd); border-radius: 8px; margin-top: 6px; font-size: 13px }
+.wu-lijst div { padding: 6px 10px; border-bottom: 1px solid #edf2f6 }
+.wu-lijst div:last-child { border: 0 }
+.wu-lijst small { color: #66758a; display: block }

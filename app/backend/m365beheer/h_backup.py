@@ -1203,6 +1203,8 @@ def vergeet_koppelingen() -> None:
         h_unifi.vergeet()
         from . import h_pfsense
         h_pfsense.vergeet()
+        from . import h_winupdates
+        h_winupdates.vergeet()
     except Exception:  # noqa: BLE001
         pass
     try:
