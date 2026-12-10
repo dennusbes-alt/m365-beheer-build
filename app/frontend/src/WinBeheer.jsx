@@ -12,7 +12,7 @@ import KlantFilter, { past as pastKlant } from './KlantFilter.jsx';
 const WAT = { instellen: ['Geen patchbeheer', 'r'], lezen: ['Intune niet te lezen', 'o'], server: ['Servers zonder patchbeheer', 'o'], leeg: ['Geen computers bekend', 'o'], wacht: ['Wacht tot online', 'b'], dubbel: ['Dubbel beheerd', 'o'], ok: ['In orde', 'g'], nvt: ['Niet van toepassing', 'mu'] };
 const DAG = ['elke dag', 'zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
 const uur = (n) => `${String(n).padStart(2, '0')}:00`;
-const DOOR = [['datto', 'Datto', 'g'], ['intune', 'Intune', 'b'], ['lokaal', 'Justdata', 'g'], ['geen', 'niemand', 'r'], ['onbekend', 'niet te bepalen', 'mu'], ['prive', 'privé', 'mu']];
+const DOOR = [['datto', 'Datto', 'g'], ['intune', 'Intune', 'b'], ['lokaal', 'Justdata', 'g'], ['wacht', 'staat klaar', 'mu'], ['geen', 'niemand', 'r'], ['onbekend', 'niet te bepalen', 'mu'], ['prive', 'privé', 'mu']];
 const NIVEAU = { snel: ['Snel', 'Voor klanten die altijd direct bij willen zijn.'], normaal: ['Normaal (aanbevolen)', 'Eerst een paar dagen wachten, zodat Microsoft fouten in een update kan herstellen.'], rustig: ['Rustig', 'Voor klanten met gevoelige programma\'s.'] };
 const pc = (n) => `${n} computer${n === 1 ? '' : 's'}`;
 const kl = (n) => `${n} klant${n === 1 ? '' : 'en'}`;
@@ -107,7 +107,7 @@ function Klant({ r, may, close }) {
     <>
       <h3>{r.name}</h3>
       <div className="wub-door">{DOOR.map(([k, l, c]) => (r.by[k] ? <Chip key={k} k={c}>{r.by[k]} {l}</Chip> : null))}{r.noIntune && <Chip k="mu">{r.noIntune}</Chip>}</div>
-      {r.audit > 0 && <div className="hint">Bij {pc(r.audit)} staat Datto op alleen controleren. Dat is goed zolang Intune de updates regelt.</div>}
+      {r.audit > 0 && <div className="hint">Bij {pc(r.audit)} staat Datto op alleen controleren. {r.noIntune ? (r.set ? 'De app regelt de updates daarom op de computers zelf.' : 'Deze klant heeft geen Intune, dus stel hier patchbeheer in.') : 'Dat is goed zolang Intune de updates regelt.'}</div>}
       {r.set && <Msg kind="ok"><span>Patchbeheer ingesteld op {r.set.at} door {r.set.by || 'onbekend'}: {NIVEAU[r.set.level]?.[0].replace(' (aanbevolen)', '').toLowerCase()}, werktijd {uur(r.set.from)} tot {uur(r.set.to)}{r.set.server && r.set.server !== 'nee' ? `, servers ${DAG[r.set.server.split('-')[0]]} om ${uur(r.set.server.split('-')[1])}` : ''}.</span></Msg>}
       {r.nvt && <Msg kind="info"><span>Wij beheren hier geen updates: {r.nvt.reason} ({r.nvt.by || 'onbekend'}, {r.nvt.at}).</span></Msg>}
       {!r.tasks.length && !r.nvt && <Msg kind="ok">Van elke computer is geregeld wie de updates doet.</Msg>}
@@ -204,8 +204,8 @@ export default function PatchKlanten({ d, st, Tabel, kf, klantKeuze, naarCompute
         </div>)}
       {d.policy?.busy && <div className="hint">Het patchbeleid uit Datto wordt nog gelezen ({st?.policy?.done ?? d.policy.done} van {d.policy.total}); aantallen kunnen nog veranderen.</div>}
       <div className="wu-filters"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant..." /><KlantFilter klanten={rows.map((r) => [r.key, r.name]).sort((a, b) => a[1].localeCompare(b[1], 'nl'))} value={kf} onChange={andere} /><span className="wu-rest">{rijen.length} van {rows.length} klanten</span>
-        <Btn s icon={Download} disabled={!rijen.length} onClick={() => csv('patchbeheer-per-klant.csv', [['Klant', 'Computers', 'Servers', 'Bijgewerkt', 'Komt vanzelf', 'Via Datto', 'Via Intune', 'Ingesteld door Justdata', 'Niemand', 'Niet te bepalen', 'Datto alleen controleren', 'Loopt achter', 'Windows 10', 'Wat te doen'],
-          ...rijen.map((r) => [r.name, r.pcs, r.servers, r.ok, r.plan, r.by.datto, r.by.intune, r.by.lokaal, r.by.geen, r.by.onbekend, r.audit, r.behind, r.w10, r.tasks.map((t) => t.text).join(' ') || 'In orde'])])}>CSV</Btn></div>
+        <Btn s icon={Download} disabled={!rijen.length} onClick={() => csv('patchbeheer-per-klant.csv', [['Klant', 'Computers', 'Servers', 'Bijgewerkt', 'Komt vanzelf', 'Via Datto', 'Via Intune', 'Ingesteld door Justdata', 'Staat klaar', 'Niemand', 'Niet te bepalen', 'Datto alleen controleren', 'Loopt achter', 'Windows 10', 'Wat te doen'],
+          ...rijen.map((r) => [r.name, r.pcs, r.servers, r.ok, r.plan, r.by.datto, r.by.intune, r.by.lokaal, r.by.wacht, r.by.geen, r.by.onbekend, r.audit, r.behind, r.w10, r.tasks.map((t) => t.text).join(' ') || 'In orde'])])}>CSV</Btn></div>
       <BulkBalk n={sel.size} wis={() => setSel(new Set())}>
         {d.may ? <Btn s v="p" icon={Settings2} disabled={!instelbaar.length || vast} onClick={() => instellen(instelbaar)}>Patchbeheer instellen ({instelbaar.length})</Btn> : <span>Alleen de directie kan patchbeheer instellen.</span>}
       </BulkBalk>

@@ -49,6 +49,8 @@ GRAPH_RECHTEN = [
     'Application.ReadWrite.All', 'AppRoleAssignment.ReadWrite.All',
     # v2.89: app-registraties en Enterprise-apps (gedelegeerde toestemmingen beheren)
     'DelegatedPermissionGrant.ReadWrite.All',
+    # v2.137: scripts in Intune (Datto RMM vanzelf op elke computer)
+    'DeviceManagementScripts.ReadWrite.All',
 ]
 GRAPH_SCOPES = ['https://graph.microsoft.com/' + r for r in GRAPH_RECHTEN]   # voor opzetten_app.py
 SHAREPOINT_RECHTEN = ['AllSites.FullControl']   # SharePoint-beheer (sites, delen) via de SharePoint-beheer-API

@@ -3,16 +3,15 @@
 // PoE uit/aan), verbonden apparaten, wifi (wachtwoord inzien/wijzigen), netwerken/VLAN's (adresbereik, DHCP, DNS wijzigen), VPN en firewall. Netwerkrapport (PDF) voor de klant.
 // Koppeling (API-sleutel) alleen de app-beheerder (UnifiKoppeling, Instellingen). Openen vanuit het bedrijfsvenster: naarNetwerk().
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Ban, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Lock, Network, Pencil, Plug, Power, RefreshCw, RotateCcw, Router,
-  Search, Server, Shield, Trash2, Unlock, UserCheck, UserX, Users, Wifi, WifiOff } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Ban, Building2, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, FileText, Globe, Link2, Lock, Network, Pencil, Plug, Power, RadioTower, RefreshCw, RotateCcw, Router,
+  Search, Server, Shield, Trash2, Unlock, UserCheck, UserX, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Card, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
-import { Hero, Kpi } from './Rijk.jsx';
+import { Avatar, Hero, Kpi } from './Rijk.jsx';
 import { Lijn } from './Grafiek.jsx';
 import { doorgeven, openBedrijf } from './store.jsx';
 
-const KL = { err: 'r', warn: 'o', ok: 'g', rust: 'mu' };
 const NAAM = { err: 'Geen verbinding', warn: 'Internet niet goed', ok: 'Werkt', rust: 'Niet in gebruik' };
 const naamVan = (s) => (s.state === 'rust' && !s.unused ? (s.counts.devices ? 'Al langer uit' : 'Leeg') : NAAM[s.state]);
 const toonLocatie = (g, s) => g.sites.length > 1 || !g.name.toLowerCase().startsWith(s.name.toLowerCase());   // zelfde naam niet twee keer tonen
@@ -45,56 +44,65 @@ export default function Netwerk() {
   return soort === 'pfsense' ? <Suspense fallback={<div className="klanten breed"><Loading /></div>}><Pfsense wissel={wissel} /></Suspense> : <Unifi wissel={wissel} />;
 }
 
+const IN_GEBRUIK = { ok: 0, warn: 1, err: 2 };
+const som = (rijen, k) => rijen.reduce((a, { s }) => a + (s.counts[k] || 0), 0);
+const isUit = (x) => x.status && x.status !== 'online';
+
 function Unifi({ wissel }) {
   const [d, setD] = useState(null);
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState('');
+  const [beeld, setBeeld] = useState('');   // welk overzicht: '' = alle netwerken, anders de sleutel van het getal waarop is geklikt
   const [klant, setKlant] = useState(doorgeven.unifiKlant != null ? `${doorgeven.unifiKlant}` : '');
   const [site, setSite] = useState('');
+  const [naar, setNaar] = useState(null);   // {tab, soort}: direct op het juiste tabblad van een locatie openen
   const laad = (fresh) => api('un.overzicht', { fresh }, { quiet: !!d }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(false); doorgeven.unifiKlant = undefined; const t = setInterval(() => laad(false), 120000); return () => clearInterval(t); }, []);
-  useEffect(() => { const h = (e) => { setKlant(`${e.detail.companyId}`); setSite(''); }; window.addEventListener('jd-unifi', h); return () => window.removeEventListener('jd-unifi', h); }, []);
+  useEffect(() => { const h = (e) => { setKlant(`${e.detail.companyId}`); setSite(''); setNaar(null); }; window.addEventListener('jd-unifi', h); return () => window.removeEventListener('jd-unifi', h); }, []);
   if (!d) return <div className="klanten breed"><Loading text="Netwerken ophalen uit UniFi..." /></div>;
   if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
   if (!d.configured) return <div className="klanten breed"><Hero icon={Network} titel="Netwerk (UniFi)" sub="Netwerken van alle klanten via UniFi." acties={wissel} />{d.admin ? <UnifiKoppeling klaar={() => laad(true)} /> : <Msg kind="info">UniFi is nog niet gekoppeld. De app-beheerder koppelt dit onder Instellingen &gt; UniFi.</Msg>}</div>;
-  const t = d.totals;
-  const zoek = (g, s) => !q || `${g.name} ${s.name} ${s.host} ${s.isp} ${s.gateway.model}`.toLowerCase().includes(q.toLowerCase());
   const gekozen = d.customers.find((g) => g.id === klant || `${g.companyId}` === klant);
-  const open = (g, s) => { setKlant(g.id); setSite(s?.key || ''); setQ(''); };
+  const open = (g, s, tab, soort) => { setKlant(g.id); setSite(s?.key || ''); setNaar(tab ? { tab, soort } : null); window.scrollTo?.(0, 0); };
   const ververs = <Btn icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>;
   if (gekozen) return (
     <div className="klanten breed">
-      <div className="unl-terug"><Btn icon={ArrowLeft} onClick={() => { setKlant(''); setSite(''); }}>Alle netwerken</Btn>
-        <select aria-label="Andere klant kiezen" value={gekozen.id} onChange={(e) => { setKlant(e.target.value); setSite(''); }}>{d.customers.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select><span />{ververs}</div>
-      <Klant g={gekozen} site={site} setSite={setSite} herlaad={() => laad(true)} />
+      <div className="unl-terug"><Btn icon={ArrowLeft} onClick={() => { setKlant(''); setSite(''); setNaar(null); }}>Alle netwerken</Btn>
+        <select aria-label="Andere klant kiezen" value={gekozen.id} onChange={(e) => { setKlant(e.target.value); setSite(''); setNaar(null); }}>{d.customers.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select><span /></div>
+      <Klant g={gekozen} site={site} setSite={(k) => { setSite(k); setNaar(null); }} naar={naar} herlaad={() => laad(true)} />
     </div>);
-  const rijen = d.customers.flatMap((g) => g.sites.map((s) => ({ g, s }))).filter(({ g, s }) => zoek(g, s));
-  const mis = rijen.filter(({ s }) => s.state === 'err');
-  const inGebruik = rijen.filter(({ s }) => s.state !== 'rust');
-  const rust = rijen.filter(({ s }) => s.state === 'rust');
-  const FILTERS = [['', 'Alle netwerken', () => true], ['warn', 'Internet niet goed', ({ s }) => s.state === 'warn'], ['uit', 'Met apparaten uit', ({ s }) => s.counts.offline > 0], ['updates', 'Firmware-update klaar', ({ s }) => s.counts.updates > 0], ['los', 'Niet gekoppeld aan klant', ({ g }) => !g.linked]];
-  const toon = inGebruik.filter((FILTERS.find((f) => f[0] === filter) || FILTERS[0])[2]);
+  const zoek = ({ g, s }) => !q || `${g.name} ${s.name} ${s.host} ${s.isp} ${s.gateway.model} ${(s.devices || []).map((x) => `${x.name} ${x.ip}`).join(' ')}`.toLowerCase().includes(q.toLowerCase());
+  const alles = d.customers.flatMap((g) => g.sites.map((s) => ({ g, s })));
+  const actief = alles.filter(({ s }) => s.state !== 'rust');
+  const werkt = actief.filter(({ s }) => s.state !== 'err');
+  const rust = alles.filter(({ s }) => s.state === 'rust').filter(zoek);
+  const mis = actief.length - werkt.length;
+  const getal = { werkt: werkt.length, err: mis, clients: som(werkt, 'wifiClients') + som(werkt, 'wiredClients'), apparaten: som(werkt, 'devices'), uit: som(werkt, 'offline'), updates: som(werkt, 'updates') };
+  const kies = (k) => { setBeeld(beeld === k ? '' : k); };
+  const kpi = (k) => ({ n: getal[k].toLocaleString('nl-NL'), on: beeld === k, onClick: () => kies(k) });
   const gebruik = async (s, unused) => { if (await act('un.gebruik', { key: s.key, unused }, { msg: 'Opslaan...' })) { toast(unused ? `${s.name} staat nu onder Niet in gebruik.` : `${s.name} telt weer mee.`, 'g'); laad(false); } };
+  const TITEL = { '': 'Alle netwerken', werkt: 'Netwerken die werken', err: 'Geen verbinding', clients: 'Waar zitten de meeste apparaten op', apparaten: 'Netwerkapparatuur per netwerk', uit: 'Apparatuur die uit staat', updates: 'Firmware-updates die klaarstaan' };
+  const basis = (beeld === 'err' ? actief.filter(({ s }) => s.state === 'err') : beeld ? werkt : actief).filter(zoek)
+    .sort((a, b) => IN_GEBRUIK[a.s.state] - IN_GEBRUIK[b.s.state] || a.g.name.localeCompare(b.g.name, 'nl') || a.s.name.localeCompare(b.s.name, 'nl'));
+  const kaarten = (rijen) => <div className="unn-raster">{rijen.map(({ g, s }) => <NetKaart key={s.key} g={g} s={s} open={open} gebruik={gebruik} />)}</div>;
+  const groep = (st, titel) => { const r = basis.filter(({ s }) => s.state === st); return r.length > 0 && <section key={st}><h3 className={`unn-kop ${st}`}><span className={`un-stip ${st}`} />{titel}<em>{r.length}</em></h3>{kaarten(r)}</section>; };
   return (
     <div className="klanten breed">
-      <Hero icon={Network} titel="Klantnetwerken" sub={`Alle UniFi-netwerken per klant. Stand ${d.at}.`} acties={<>{wissel}{ververs}</>}>
-        <Kpi icon={Building2} n={t.customers} l="klanten" s={`${t.sites} locaties`} k="b" />
-        <Kpi icon={CheckCircle2} n={t.working} l="netwerken werken" s="nu verbonden" k="g" />
-        <Kpi icon={WifiOff} n={t.problems} l="zonder verbinding" s={t.problems ? 'sinds kort, zie hieronder' : 'alles is bereikbaar'} k={t.problems ? 'r' : 'g'} />
-        <Kpi icon={Users} n={t.clients} l="verbonden apparaten" s="wifi en kabel, nu" k="c" />
+      <Hero icon={Network} titel="Klantnetwerken" sub={`${d.totals.customers} klanten, stand van ${d.at}. Klik op een getal voor dat overzicht.`} acties={<>{wissel}{ververs}</>}>
+        <Kpi icon={CheckCircle2} l="netwerken werken" s={`van de ${actief.length} in gebruik`} k="g" {...kpi('werkt')} />
+        <Kpi icon={WifiOff} l="zonder verbinding" s={mis ? 'bekijk welke' : 'alles is bereikbaar'} k={mis ? 'r' : 'g'} {...kpi('err')} />
+        <Kpi icon={Users} l="verbonden apparaten" s="per netwerk" k="c" {...kpi('clients')} />
+        <Kpi icon={Router} l="netwerkapparaten" s="routers, switches, wifi" k="b" {...kpi('apparaten')} />
+        <Kpi icon={Power} l="apparaten uit" s={getal.uit ? 'welke en waar' : 'alles staat aan'} k={getal.uit ? 'o' : 'g'} {...kpi('uit')} />
+        <Kpi icon={RotateCcw} l="firmware-updates" s="klaar om te installeren" k="p" {...kpi('updates')} />
       </Hero>
-      {mis.length > 0 && <Card title={`Nu zonder verbinding (${mis.length})`} icon={WifiOff}>
-        {mis.map(({ g, s }) => (
-          <div key={s.key} className="unl-mis"><button type="button" className="unl-naam" onClick={() => open(g, s)}><b>{g.name}{toonLocatie(g, s) ? ` · ${s.name}` : ''}</b><small>{s.reasons[0]}{s.since ? `, sinds ${s.since}` : ''}</small></button>
-            <Btn s onClick={() => gebruik(s, true)} title="Bestaat dit netwerk niet meer? Dan telt het niet langer mee als storing. In UniFi verandert niets.">Niet meer in gebruik</Btn></div>))}
-      </Card>}
-      <Card title={`Netwerken (${toon.length})`} icon={Network}>
-        <div className="unl-balk"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant, locatie, provider of router..." />
-          <select aria-label="Filter" value={filter} onChange={(e) => setFilter(e.target.value)}>{FILTERS.map(([k, l, f]) => <option key={k} value={k}>{l} ({inGebruik.filter(f).length})</option>)}</select></div>
-        {toon.length ? <NetTabel rijen={toon} open={open} /> : <div className="hint">Geen netwerken gevonden.</div>}
-      </Card>
-      {rust.length > 0 && <details className="card unl-rust" open={!!q || undefined}>
-        <summary><b>Niet in gebruik, leeg of al langer uit ({rust.length})</b><span>Langer dan een week geen verbinding, zonder apparaten of door jullie zo gezet.</span></summary>
+      <div className="unn-balk"><h2>{TITEL[beeld]}</h2>{beeld && <Btn s icon={X} onClick={() => setBeeld('')}>Alle netwerken tonen</Btn>}
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek klant, locatie, provider of apparaat..." /></div>
+      {beeld === 'clients' ? <Ranglijst rijen={basis} open={open} />
+        : ['apparaten', 'uit', 'updates'].includes(beeld) ? <Apparatuur rijen={basis} soort={beeld} open={open} />
+          : <>{groep('ok', 'Werkt')}{groep('warn', 'Werkt, maar het internet is niet goed')}{groep('err', 'Geen verbinding')}</>}
+      {!basis.length && <div className="card unn-leeg">{q ? 'Niets gevonden. Pas de zoekterm aan.' : beeld === 'err' ? 'Alle netwerken zijn bereikbaar.' : 'Geen netwerken.'}</div>}
+      {!beeld && rust.length > 0 && <details className="card unl-rust" open={!!q || undefined}>
+        <summary><b>Niet in gebruik, leeg of al langer uit ({rust.length})</b></summary>
         {rust.map(({ g, s }) => (
           <div key={s.key} className="unl-mis"><button type="button" className="unl-naam" onClick={() => open(g, s)}><b>{g.name}{toonLocatie(g, s) ? ` · ${s.name}` : ''}</b><small>{s.reasons[0]}{s.since ? `, sinds ${s.since}` : ''}</small></button>
             {s.unused ? <Btn s onClick={() => gebruik(s, false)}>Weer in gebruik</Btn> : s.counts.devices > 0 && <Btn s onClick={() => gebruik(s, true)}>Niet meer in gebruik</Btn>}</div>))}
@@ -102,42 +110,87 @@ function Unifi({ wissel }) {
     </div>);
 }
 
-function NetTabel({ rijen, open }) {
-  return (
-    <div className="unl-tabel"><table>
-      <thead><tr><th>Klant en locatie</th><th>Verbinding</th><th>Router</th><th>Internet</th><th>Switches</th><th>Wifi-punten</th><th>Nu verbonden</th></tr></thead>
-      <tbody>{rijen.map(({ g, s }) => {
-        const n = s.counts;
-        return (
-          <tr key={s.key} onClick={() => open(g, s)}>
-            <td><button type="button" className="unl-naam"><b>{g.name}</b>{toonLocatie(g, s) && <small>{s.name}</small>}</button></td>
-            <td><span className={`unl-staat ${s.state}`}><span className={`un-stip ${s.state}`} />{NAAM[s.state]}</span>{s.reasons.length > 0 && <small>{s.reasons.join(', ')}</small>}</td>
-            <td>{n.gateways ? s.gateway.model || 'UniFi-router' : 'geen UniFi-router'}</td>
-            <td>{s.isp || '-'}</td>
-            <td>{n.wiredDevices || '-'}</td><td>{n.wifiDevices || '-'}</td>
-            <td>{n.wifiClients + n.wiredClients}</td>
-          </tr>);
-      })}</tbody></table></div>);
+const UUR = ['niet gemeten', 'goed', 'matig', 'geen internet'];
+// De laatste 24 uur in blokjes, zoals een statuspagina
+function Uren({ u }) {
+  if (!u?.some(Boolean)) return <div className="unn-uren" title="Nog geen metingen per uur">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</div>;
+  const nu = new Date();
+  return <div className="unn-uren" role="img" aria-label={`Internet laatste 24 uur: ${u.filter((x) => x === 1).length} uur goed, ${u.filter((x) => x > 1).length} uur niet goed`}>{u.map((x, i) => { const t = new Date(nu - (23 - i) * 36e5); return <i key={i} className={`u${x}`} title={`rond ${String(t.getHours()).padStart(2, '0')}:00: ${UUR[x]}`} />; })}</div>;
 }
 
-function Klant({ g, site, setSite, herlaad }) {
+// Een locatie: stand, internet van de laatste dag en de aantallen. Elk getal opent het bijbehorende tabblad.
+function NetKaart({ g, s, open, gebruik }) {
+  const n = s.counts;
+  const m = s.metrics || {};
+  const weg = s.state === 'err';
+  const G = ({ icon: I, v, l, tab, soort }) => <button type="button" className={v ? '' : 'nul'} onClick={() => open(g, s, tab, soort)} title={`${l} bekijken`}><I size={15} /><b>{v}</b><span>{l}</span></button>;
+  const up = s.wanUptime ?? m.uptime;
+  return (
+    <article className={`unn-kaart ${s.state}`}>
+      <button type="button" className="unn-titel" onClick={() => open(g, s)}>
+        <Avatar t={g.name} /><span><b>{g.name}</b><small>{[toonLocatie(g, s) && s.name, s.isp].filter(Boolean).join(' · ') || s.host}</small></span>
+        <em>{weg ? 'Geen verbinding' : s.state === 'warn' ? 'Internet matig' : 'Werkt'}</em>
+      </button>
+      {weg ? <p className="unn-weg">{s.reasons[0]}{s.since ? `, sinds ${s.since}` : ''}.</p> : n.gateways > 0 ? <div className="unn-net">
+        <Uren u={m.hours} />
+        <div><span>Internet <b>{pct(up)}</b></span>{m.latency != null && <span>Vertraging <b>{String(m.latency).replace('.', ',')} ms</b></span>}{m.loss != null && <span>Verlies <b>{pct(m.loss)}</b></span>}</div>
+      </div> : <div className="unn-net"><div><span>Geen UniFi-router: het internet wordt hier niet gemeten.</span></div></div>}
+      <div className="unn-getal">
+        <G icon={Wifi} v={n.wifiClients} l="via wifi" tab="clients" soort="WIRELESS" /><G icon={Plug} v={n.wiredClients} l="via kabel" tab="clients" soort="WIRED" />
+        <G icon={RadioTower} v={n.wifiDevices} l="wifi-punten" tab="apparaten" /><G icon={Server} v={n.wiredDevices} l="switches" tab="apparaten" />
+      </div>
+      <div className="unn-voet">
+        <span>{n.gateways ? s.gateway.model || 'UniFi-router' : 'geen UniFi-router'}</span>
+        {n.gateways > 0 && <span>{s.gateway.ips && s.gateway.ips !== 'disabled' ? 'inbraakdetectie aan' : 'inbraakdetectie uit'}</span>}
+        {n.ssids > 0 && <span>{n.ssids} {n.ssids === 1 ? 'wifi-netwerk' : 'wifi-netwerken'}</span>}
+        {n.guests > 0 && <span>{n.guests} {n.guests === 1 ? 'gast' : 'gasten'}</span>}
+        {!weg && n.offline > 0 && <button type="button" className="uit" onClick={() => open(g, s, 'apparaten')}>{n.offline} uit</button>}
+        {n.updates > 0 && <button type="button" onClick={() => open(g, s, 'apparaten')}>{n.updates} {n.updates === 1 ? 'update' : 'updates'}</button>}
+        {weg && <button type="button" onClick={() => gebruik(s, true)} title="Bestaat dit netwerk niet meer? Dan telt het niet langer mee als storing. In UniFi verandert niets.">Niet meer in gebruik</button>}
+      </div>
+    </article>);
+}
+
+// Verbonden apparaten per netwerk, meeste bovenaan
+function Ranglijst({ rijen, open }) {
+  const r = rijen.map((x) => ({ ...x, n: x.s.counts.wifiClients + x.s.counts.wiredClients })).sort((a, b) => b.n - a.n);
+  const max = Math.max(1, ...r.map((x) => x.n));
+  return (
+    <div className="card unn-rang">
+      <div className="unn-legenda"><span className="wifi">via wifi</span><span className="kabel">via kabel</span></div>
+      {r.map(({ g, s, n }) => (
+        <button type="button" key={s.key} onClick={() => open(g, s, 'clients')} title={`${s.counts.wifiClients} via wifi, ${s.counts.wiredClients} via kabel`}>
+          <span><b>{g.name}</b>{toonLocatie(g, s) && <small>{s.name}</small>}</span>
+          <i><u className="wifi" style={{ width: `${(s.counts.wifiClients / max) * 100}%` }} /><u className="kabel" style={{ width: `${(s.counts.wiredClients / max) * 100}%` }} /></i>
+          <strong>{n}</strong><small>{s.counts.wifiClients} wifi · {s.counts.wiredClients} kabel{s.counts.guests ? ` · ${s.counts.guests} gast` : ''}</small>
+        </button>))}
+    </div>);
+}
+
+// Alle apparatuur, wat uit staat of waar een update voor is, per netwerk
+function Apparatuur({ rijen, soort, open }) {
+  const f = { uit: isUit, updates: (x) => x.update, apparaten: () => true }[soort];
+  const tel = { uit: 'offline', updates: 'updates', apparaten: 'devices' }[soort];
+  const r = rijen.filter(({ s }) => s.counts[tel] > 0).sort((a, b) => a.g.name.localeCompare(b.g.name, 'nl'));
+  if (!r.length) return <div className="card unn-leeg">{soort === 'uit' ? 'Alle apparatuur staat aan.' : soort === 'updates' ? 'Er staan geen updates klaar.' : 'Geen apparatuur gevonden.'}</div>;
+  return <div className="unn-lijst">{r.map(({ g, s }) => {
+    const l = (s.devices || []).filter(f);
+    return (
+      <div key={s.key} className="card">
+        <button type="button" className="unn-titel" onClick={() => open(g, s, 'apparaten')}><Avatar t={g.name} klein /><span><b>{g.name}</b>{toonLocatie(g, s) && <small>{s.name}</small>}</span><em>{s.counts[tel]}</em></button>
+        {l.map((x) => <div key={x.id} className="unn-app"><span className={`un-stip ${isUit(x) ? 'err' : 'ok'}`} /><b>{x.name}</b><span>{x.model}</span><span>{soort === 'updates' ? `${x.version || '?'}${x.updateTo ? ` naar ${x.updateTo}` : ''}` : soort === 'uit' ? `staat uit${x.ip ? ` · ${x.ip}` : ''}` : `${x.ip || ''}`}</span></div>)}
+        {!l.length && <div className="hint" style={{ margin: 0 }}>Klik op de naam om te zien welke apparaten dit zijn.</div>}
+      </div>);
+  })}</div>;
+}
+
+function Klant({ g, site, setSite, naar, herlaad }) {
   const s = g.sites.find((x) => x.key === site) || g.sites[0];
   const rapport = async () => {
     const r = await openModal((close) => <RapportKeuze g={g} close={close} />);
     if (r) await act('un.pdf', { keys: r.keys, clients: r.clients, company: g.name }, { msg: 'Netwerkrapport maken (alle details ophalen)...' });
   };
-  return (<>
-    <div className="card un-kop">
-      <div className="m"><h2 style={{ margin: 0 }}>{g.name}</h2>
-        <div className="hint" style={{ margin: 0 }}>{g.sites.length} locatie(s) · {g.devices} apparaten · {g.clients} verbonden apparaten{g.linked ? '' : ' · nog niet gekoppeld aan een Autotask-bedrijf'}</div></div>
-      <div className="btns">
-        <Btn s v="p" icon={FileText} onClick={rapport} title="PDF voor de klant: internetverbinding, apparaten, wifi en netwerken">Netwerkrapport</Btn>
-        {g.companyId != null && <Btn s icon={Building2} onClick={() => openBedrijf(g.companyId)}>Bedrijf</Btn>}
-      </div>
-    </div>
-    {g.sites.length > 1 && <SubNav items={g.sites.map((x) => [x.key, <><span className={`un-stip ${x.state}`} /> {x.name}</>])} value={s.key} onChange={setSite} />}
-    <Site s={s} herlaad={herlaad} key={s.key} />
-  </>);
+  return <Site s={s} g={g} naar={naar} setSite={setSite} rapport={rapport} herlaad={herlaad} key={`${s.key}${naar?.tab || ''}${naar?.soort || ''}`} />;
 }
 
 function RapportKeuze({ g, close }) {
@@ -152,9 +205,11 @@ function RapportKeuze({ g, close }) {
   </>);
 }
 
-function Site({ s, herlaad }) {
+function Site({ s, g, naar, setSite, rapport, herlaad }) {
   const [d, setD] = useState(null);
-  const [tab, setTab] = useState('overzicht');
+  const [tab, setTab] = useState(naar?.tab || 'overzicht');
+  const [soort, setSoort] = useState(naar?.soort || '');
+  const ga = (t2, k = '') => { setSoort(k); setTab(t2); };
   const laad = (fresh) => api('un.site', { key: s.key, fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(false); }, [s.key]);
   // details (poorten, radio's, belasting, adresbereik) vullen zich op de achtergrond aan: elke 2,5 s bijwerken zolang dat loopt
@@ -169,35 +224,27 @@ function Site({ s, herlaad }) {
   };
   const n = s.counts;
   return (<>
-    <div className="card un-site">
-      <div className="un-site-kop">
-        <span className={`un-ic ${s.state}`}><Router size={20} /></span>
-        <div className="m"><b>{s.name}</b><div className="hint" style={{ margin: 0 }}>Console {s.host}{s.hostIp ? ` · ${s.hostIp}` : ''}{s.hostVersion ? ` · UniFi OS ${s.hostVersion}` : ''}{s.gateway.model ? ` · ${s.gateway.model}` : ''}</div></div>
-        {s.multi && <Chip k="p" title="Deze console beheert sites van meerdere klanten (bijv. een oude eigen UniFi-server); de klant wordt alleen op naam van de site gezocht.">gedeelde controller ({s.siblings} sites)</Chip>}
-        <Chip k={KL[s.state]}>{naamVan(s)}{s.since ? ` sinds ${s.since}` : ''}</Chip>
-        <div className="btns">
-          <Btn s icon={Link2} onClick={koppel} title="Aan welk Autotask-bedrijf hoort deze locatie?">{s.company ? (s.assigned ? s.company : `${s.company} (op naam)`) : 'Koppelen aan bedrijf'}</Btn>
-          <Btn s icon={ExternalLink} onClick={() => openUrl(d?.url || `https://unifi.ui.com/consoles/${s.hostId}/network/default/dashboard`)}>Openen in UniFi</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }} title="Vernieuwen" />
-        </div>
-      </div>
-      {s.reasons.length > 0 && <div className={`un-redenen${s.state === 'ok' || s.state === 'rust' ? ' rustig' : ''}`}>{s.reasons.map((r) => <span key={r}>{r}</span>)}</div>}
-      <div className="un-tegels">
-        <Tegel icon={Globe} n={pct(s.wanUptime)} l="internet (24 uur)" s={s.isp || 'provider onbekend'} k={s.wanUptime != null && s.wanUptime < 99 ? 'o' : 'g'} />
-        <Tegel icon={Router} n={`${n.devices - n.offline}/${n.devices}`} l="apparaten online" s={n.offline ? `${n.offline} uit` : 'alles online'} k={n.offline ? 'o' : 'g'} />
-        <Tegel icon={Wifi} n={n.wifiClients} l="via wifi" s={`${n.wifiDevices} wifi-punten${n.guests ? ` · ${n.guests} gasten` : ''}`} k="c" />
-        <Tegel icon={Plug} n={n.wiredClients} l="met kabel" s={`${n.wiredDevices} switches`} k="b" />
-        <Tegel icon={Shield} n={s.gateway.ips && s.gateway.ips !== 'disabled' ? 'Aan' : 'Uit'} l="inbraakdetectie (IPS)" s={s.gateway.rules ? `${s.gateway.rules.toLocaleString('nl-NL')} regels` : 'op de gateway'} k={s.gateway.ips && s.gateway.ips !== 'disabled' ? 'g' : 'o'} />
-        <Tegel icon={RotateCcw} n={n.updates} l="firmware-updates" s="klaar om te installeren" k={n.updates ? 'o' : 'g'} />
-      </div>
-    </div>
+    <Hero icon={Router} titel={`${g.name}${toonLocatie(g, s) ? ` · ${s.name}` : ''}`} sub={[naamVan(s) + (s.since ? ` sinds ${s.since}` : ''), s.isp, s.gateway.model, s.hostIp, s.hostVersion && `UniFi OS ${s.hostVersion}`].filter(Boolean).join(' · ')}
+      acties={<><Btn v="p" icon={FileText} onClick={rapport} title="PDF voor de klant: internetverbinding, apparaten, wifi en netwerken">Netwerkrapport</Btn>
+        {g.companyId != null && <Btn icon={Building2} onClick={() => openBedrijf(g.companyId)}>Bedrijf</Btn>}
+        <Btn icon={Link2} onClick={koppel} title={`Aan welk Autotask-bedrijf hoort deze locatie?${s.company ? ` Nu: ${s.company}${s.assigned ? '' : ' (op naam gevonden)'}` : ''}`}>{s.company ? 'Koppeling' : 'Koppelen aan bedrijf'}</Btn>
+        <Btn icon={ExternalLink} onClick={() => openUrl(d?.url || `https://unifi.ui.com/consoles/${s.hostId}/network/default/dashboard`)}>UniFi</Btn>
+        <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }} title="Vernieuwen" /></>}>
+      <Kpi icon={Globe} n={pct(s.wanUptime)} l="internet (24 uur)" s={s.isp || 'provider onbekend'} k={s.wanUptime != null && s.wanUptime < 99 ? 'o' : 'g'} onClick={() => ga('overzicht')} />
+      <Kpi icon={Wifi} n={n.wifiClients} l="via wifi" s={n.guests ? `waarvan ${n.guests} gasten` : 'nu verbonden'} k="c" onClick={() => ga('clients', 'WIRELESS')} />
+      <Kpi icon={Plug} n={n.wiredClients} l="via kabel" s="nu verbonden" k="b" onClick={() => ga('clients', 'WIRED')} />
+      <Kpi icon={Router} n={`${n.devices - n.offline}/${n.devices}`} l="netwerkapparaten aan" s={`${n.wifiDevices} wifi-punten, ${n.wiredDevices} switches`} k={n.offline ? 'o' : 'g'} onClick={() => ga('apparaten')} />
+      <Kpi icon={RotateCcw} n={n.updates} l="firmware-updates" s={n.updates ? 'klaar om te installeren' : 'alles is bijgewerkt'} k={n.updates ? 'p' : 'g'} onClick={() => ga('apparaten', 'let')} />
+    </Hero>
+    {g.sites.length > 1 && <SubNav items={g.sites.map((x) => [x.key, <><span className={`un-stip ${x.state}`} /> {x.name}</>])} value={s.key} onChange={setSite} />}
+    {s.multi && <div className="hint">Deze console beheert {s.siblings} locaties van meerdere klanten; de klant is op de naam van de locatie gezocht.</div>}
     {!d ? <Loading text="Gegevens ophalen bij de console..." /> : d.error && d.connector !== false ? <Msg kind="warn">{d.error}</Msg> : <>
       {!d.connector && <Msg kind="info">{d.error || 'Van deze console zijn alleen de basisgegevens beschikbaar.'}</Msg>}
-      <SubNav items={[['overzicht', 'Overzicht'], ['apparaten', `Apparaten (${d.devices.length})`], ...(d.connector ? [['clients', `Verbonden (${d.clients.length})`], ['wifi', `Wifi (${d.wifi.length})`], ['netwerken', `Netwerken (${d.networks.length})`]] : [])]} value={tab} onChange={setTab} />
+      <SubNav items={[['overzicht', 'Overzicht'], ['apparaten', `Apparaten (${d.devices.length})`], ...(d.connector ? [['clients', `Verbonden (${d.clients.length})`], ['wifi', `Wifi (${d.wifi.length})`], ['netwerken', `Netwerken (${d.networks.length})`]] : [])]} value={tab} onChange={(k) => ga(k)} />
       {d.detailsBusy && d.progress?.todo > 0 && <div className="un-voortgang"><RefreshCw size={12} className="un-draai" /> Details aanvullen ({d.progress.stage === 'vlans' ? "VLAN's per poort" : d.progress.stage === 'netwerken' ? 'adresbereik van de netwerken' : d.progress.stage === 'apparaten' ? 'poorten en radio\'s' : 'belasting en uptime'}) · {Math.round((d.progress.done / d.progress.todo) * 100)}%<span style={{ width: `${Math.round((d.progress.done / d.progress.todo) * 100)}%` }} /></div>}
       {tab === 'overzicht' ? <Overzicht d={d} />
-        : tab === 'apparaten' ? <Apparaten d={d} s={s} laad={laad} />
-          : tab === 'clients' ? <Clients d={d} s={s} laad={laad} />
+        : tab === 'apparaten' ? <Apparaten key={soort} d={d} s={s} laad={laad} let={soort === 'let'} />
+          : tab === 'clients' ? <Clients key={soort} d={d} s={s} laad={laad} begin={soort} />
             : tab === 'wifi' ? <WifiLijst d={d} s={s} laad={laad} />
               : <Netwerken d={d} s={s} laad={laad} />}
     </>}
@@ -248,9 +295,9 @@ const STAAT = { ONLINE: ['g', 'online'], OFFLINE: ['r', 'offline'], UPDATING: ['
 const SOORT = [['gateway', 'Router en gateway', Router], ['switch', 'Switches', Server], ['ap', 'Wifi-punten', Wifi], ['overig', 'Overige apparaten', Plug]];
 const procent = (v) => (v == null ? null : Math.round(v));
 
-function Apparaten({ d, s, laad }) {
+function Apparaten({ d, s, laad, let: let_ }) {
   const [q, setQ] = useState('');
-  const [alleenProblemen, setAP] = useState(false);
+  const [alleenProblemen, setAP] = useState(!!let_);
   const herstart = async (x) => {
     if (!await ask(`${x.name} herstarten?\n\nHet apparaat is ongeveer 2 minuten weg. ${x.kind === 'gateway' ? 'Dit is de router: de hele locatie is zo lang zonder internet.' : 'Apparaten die erop aangesloten zijn, verliezen zo lang de verbinding.'}`, 'Herstarten', true)) return;
     if (await act('un.device.restart', { key: s.key, deviceId: x.id, name: x.name, localSiteId: d.localSiteId }, { msg: 'Herstart sturen...' })) toast(`${x.name} wordt herstart.`, 'g');
@@ -358,9 +405,9 @@ const bytes = (b) => (b == null ? '-' : b > 1e9 ? `${(b / 1e9).toFixed(1).replac
 const BULK = [['vastip', 'Vast IP (huidig adres)', Lock], ['reconnect', 'Opnieuw laten verbinden', RefreshCw], ['guest', 'Gasttoegang geven', UserCheck],
   ['unguest', 'Gasttoegang intrekken', UserX], ['block', 'Blokkeren', Ban], ['unblock', 'Deblokkeren', CheckCircle2], ['vastipuit', 'Vast IP weghalen', Unlock], ['forget', 'Vergeten', Trash2]];
 
-function Clients({ d, s, laad }) {
+function Clients({ d, s, laad, begin }) {
   const [q, setQ] = useState('');
-  const [soort, setSoort] = useState('');
+  const [soort, setSoort] = useState(begin || '');
   const [sel, setSel] = useState([]);
   const lijst = useMemo(() => d.clients.filter((c) => (!soort || (soort === 'gast' ? c.guest : soort === 'vast' ? c.fixed : soort === 'blok' ? c.blocked : c.type === soort))
     && (!q || `${c.name} ${c.ip} ${c.mac} ${c.uplink} ${c.vendor || ''} ${c.hostname || ''} ${c.network || ''} ${c.vlan != null ? `vlan ${c.vlan}` : ''}`.toLowerCase().includes(q.toLowerCase())))

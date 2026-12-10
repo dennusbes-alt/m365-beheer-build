@@ -343,7 +343,7 @@ def _volgorde(d: dict, upd: dict | None, vorige: dict, sinds: int | None) -> Non
     uit = _dagen((upd or {}).get('release'))
     v = d['v']
     maand = len(v) >= 4 and v[2] in vorige and v[3] >= min(vorige[v[2]])
-    wie = {'datto': 'Datto', 'intune': 'Intune', 'lokaal': 'Windows zelf'}[d['beheer']]
+    wie = {'datto': 'Datto', 'intune': 'Intune', 'lokaal': 'De app' if (d.get('lokaal') or {}).get('home') else 'Windows zelf'}[d['beheer']]
     if uit is not None and uit <= GEWOON and (maand or len(v) < 4):
         d['status'], d['reason'] = 'plan', f"{wie} installeert dit vanzelf. De update is {'vandaag' if not uit else 'gisteren' if uit == 1 else f'{uit} dagen geleden'} uitgebracht."
     elif sinds is not None and sinds <= GEWOON:
@@ -434,7 +434,7 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
         doc = _doc()
     except Exception:  # noqa: BLE001
         doc = {}
-    gecontroleerd, lokaal = doc.get('w11') or {}, doc.get('lokaal') or {}
+    gecontroleerd, lokaal = doc.get('w11') or {}, LO.home_omzetten(doc.get('lokaal') or {}) if comp else doc.get('lokaal') or {}
     orgs: dict = {}
     datto = list(_JOB['datto'] or [])
     per_org: dict = {}

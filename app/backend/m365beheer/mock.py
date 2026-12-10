@@ -1273,6 +1273,47 @@ API['in.enroll'] = lambda c, b: (time.sleep(0.3), _IN_ENROLL)[1]
 for _k in ('in.profile.assign', 'in.profile.delete', 'in.app.assign', 'in.app.delete', 'in.app.add', 'in.whfb.set', 'in.esp.set', 'in.restrict.set', 'in.limit.set',
            'in.mdm.set', 'in.android.create', 'in.android.token', 'in.android.delete'):
     API[_k] = (lambda k: lambda c, b: (c.L(f'{k} uitgevoerd (testmodus).'), {})[1])(_k)
+# Standaardinrichting (v2.137): de echte code op een nagebootste Intune-omgeving
+from . import h_klantstandaard as _KS, mock_intune as _MI  # noqa: E402
+_STD: dict = {}
+_KS_DOE = _KS._uitvoeren
+_STD_UPD = {'ok': False}
+
+
+def _std_ctx(c):
+    g = _STD.setdefault(c.tid, _MI.NepIntune())
+    return SimpleNamespace(g=g, L=c.L, tid=c.tid, naam=c.naam, t=SimpleNamespace(id=c.tid, naam='Testklant', cache=lambda k, fn, ttl=0, vers=False: fn(), weg=lambda *a: None, rechten_nu=lambda: ''),
+                           staat=c.staat)
+
+
+def _std_updates_zet(c, f):
+    _STD_UPD['ok'] = True
+    return 'Via Intune ingesteld voor 6 computers.'
+
+
+_KS._updates = lambda c, f: [_KS._punt('Updates zijn geregeld voor elke computer', 'ok' if _STD_UPD['ok'] else 'mist', 'Via Intune' if _STD_UPD['ok'] else '6 computers zonder patchbeheer')]
+_KS._updates_zet = _std_updates_zet
+_KS._uitvoeren = lambda c, k, b: (time.sleep(0.6), _KS_DOE(_std_ctx(c), k, b))[1]
+API['std.stand'] = lambda c, b: (time.sleep(0.5), _KS.std_stand(_std_ctx(c), b))[1]
+API['std.zet'] = lambda c, b: _KS.std_zet(_std_ctx(c), b)
+_STD_KOPIE: dict = {}
+_KS.V._opslaan, _KS.V._laden = _STD_KOPIE.__setitem__, _STD_KOPIE.get
+API['std.vervangen'] = lambda c, b: _KS.V.std_vervangen(_std_ctx(c), b)
+API['std.terug'] = lambda c, b: _KS.V.std_terug(_std_ctx(c), b)
+API['std.sleutels'] = lambda c, b: _KS.std_sleutels(_std_ctx(c), b)
+_KS.D.sites = lambda tid, naam: [{'uid': '11111111-2222-4333-8444-555555555555', 'name': 'Testklant'}, {'uid': '11111111-2222-4333-8444-666666666666', 'name': 'Testklant filiaal'}]
+_KS.D.adres = lambda uid: f'https://pinotage.rmm.datto.com/download-agent/windows/{uid}'
+API['std.namen'] = lambda c, b: (time.sleep(0.4), _KS.D.std_namen(_std_ctx(c), b))[1]
+
+
+def _std_hernoem(c, b):
+    g = _std_ctx(c).g
+    for x in b['items']:
+        g.post(f"/deviceManagement/managedDevices/{x['id']}/setDeviceName", {'deviceName': x['new']})
+    return _KS.klussen.start(c, 'Computers een andere naam geven', b['items'], lambda sub, x: {'tekst': f"Heet na de volgende herstart {x['new']}."}, lambda x: x['new'])
+
+
+API['std.hernoem'] = _std_hernoem
 API['in.android.qr'] = lambda c, b: {'name': 'Volledig beheerd', 'token': 'ABCDEFGH', 'expires': '2027-01-20T08:00:00Z', 'qr': ''}
 
 # ---------- Back-upcontrole als sessie (v2.19)
@@ -5630,7 +5671,7 @@ def _un_req(methode, pad, key=None, params=None, body=None, timeout=40, pogingen
         import datetime as _dt
         n = 288 if m.group(1) == '5m' else 168
         stap = 5 if m.group(1) == '5m' else 60
-        nu = _dt.datetime(2026, 12, 9, 12, 0)
+        nu = _dt.datetime.utcnow()
         uit = []
         for k in range(4):
             uit.append({'siteId': f'S{k + 1}', 'hostId': _UN_HOSTS[k][0], 'periods': [{'metricTime': (nu - _dt.timedelta(minutes=stap * (n - q))).strftime('%Y-%m-%dT%H:%M:%SZ'),

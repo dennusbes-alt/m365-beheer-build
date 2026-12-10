@@ -154,6 +154,7 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
     mis = [d for d in geen if d not in wacht and not d['server']]
     intune, lokaal = [d for d in mis if d['iid']], [d for d in mis if not d['iid']]
     srv = [d for d in geen if d['server'] and d not in wacht]
+    klaargezet = len(wacht)
     stil = [d for d in wacht if (d.get('days') or 0) > 14]   # ingesteld, maar al weken niet gezien: houdt 'in orde' niet tegen
     wacht = [d for d in wacht if d not in stil]
     taken = []
@@ -188,7 +189,7 @@ def _rij(o: dict, fout: dict | None, zonder: str, doc: dict) -> dict:
     if nvt:
         taken = []
     return {'key': o['key'], 'tid': o['tid'] or (fout or {}).get('tid', ''), 'name': o['name'], 'total': len(dev), 'servers': len(dev) - len(pcs),
-            'by': {b: sum(1 for d in dev if d['beheer'] == b) for b in ('datto', 'intune', 'lokaal', 'geen', 'onbekend', 'prive')}, 'audit': sum(1 for d in dev if d['audit']),
+            'by': {**{b: sum(1 for d in dev if d['beheer'] == b) for b in ('datto', 'intune', 'lokaal', 'onbekend', 'prive')}, 'geen': len(geen) - klaargezet, 'wacht': klaargezet}, 'audit': sum(1 for d in dev if d['audit']),
             'ok': sum(1 for d in pcs if d['status'] == 'ok'), 'pcs': len(pcs), 'plan': len(plan), 'silent': [d['name'] for d in stil], 'behind': len(achter), 'old': sum(1 for d in pcs if d['status'] == 'old'), 'w10': o['n']['w10'],
             'force': [d['id'] for d in achter + plan if d['via']], 'noIntune': zonder, 'tasks': taken, 'state': 'nvt' if nvt else taken[0]['kind'] if taken else 'ok', 'nvt': nvt,
             'policies': [{'name': n, 'why': w, 'n': len(v)} for (n, w), v in bel.items()], 'set': _van(doc, o)}
@@ -376,6 +377,24 @@ def _opnieuw_lezen(cx: Ctx, tid: str, uitgezonderd: set | None = None) -> None:
     toepassen(k['devices'], bron)
 
 
+def ring_zetten(cx: Ctx, body: dict, gid: str) -> None:
+    """De update-ring van de app maken of bijwerken: voor alle apparaten, min de groep met uitzonderingen."""
+    from . import h_winupdates as W
+    g = cx.g
+    oud = next((x for x in PB.configs(g) if _is_ring(x) and x.get('displayName') == NAAM), None)
+    if oud:
+        g.patch(f"{PAD}/{oud['id']}", body)
+    pid = oud['id'] if oud else g.post(PAD, body)['id']
+    try:
+        W._nog_eens(lambda: g.post(f'{PAD}/{pid}/assign', {'assignments': [
+            {'target': {'@odata.type': '#microsoft.graph.allDevicesAssignmentTarget'}},
+            {'target': {'@odata.type': '#microsoft.graph.exclusionGroupAssignmentTarget', 'groupId': gid}}]}))
+    except ApiFout:
+        if not oud:   # niets half achterlaten
+            g.delete(f'{PAD}/{pid}')
+        raise
+
+
 def _een(staat, tid: str, body: dict) -> int:
     from . import h_winupdates as W
     from .h_intune import _probeer
@@ -390,20 +409,7 @@ def _een(staat, tid: str, body: dict) -> int:
     g = cx.g
     gid = _probeer(cx, lambda: _uitzonderen(cx, [d for d, _ in niet]))
 
-    def zet() -> None:
-        oud = next((x for x in PB.configs(g) if _is_ring(x) and x.get('displayName') == NAAM), None)
-        if oud:
-            g.patch(f"{PAD}/{oud['id']}", body)
-        pid = oud['id'] if oud else g.post(PAD, body)['id']
-        try:
-            W._nog_eens(lambda: g.post(f'{PAD}/{pid}/assign', {'assignments': [
-                {'target': {'@odata.type': '#microsoft.graph.allDevicesAssignmentTarget'}},
-                {'target': {'@odata.type': '#microsoft.graph.exclusionGroupAssignmentTarget', 'groupId': gid}}]}))
-        except ApiFout:
-            if not oud:   # niets half achterlaten
-                g.delete(f'{PAD}/{pid}')
-            raise
-    _probeer(cx, zet)
+    _probeer(cx, lambda: ring_zetten(cx, body, gid))
     _opnieuw_lezen(cx, tid, {d['entraId'] for d, _ in niet if d['entraId']})
     if NAAM not in W._JOB['intune'][tid]['ring']:
         raise ApiFout('Microsoft heeft de instelling niet overgenomen. Probeer het over een paar minuten opnieuw.')

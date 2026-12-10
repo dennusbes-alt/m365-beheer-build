@@ -1,0 +1,184 @@
+"""Nagebootste Intune-omgeving (Graph) voor de testmodus en voor Scripts/tests/test_klantstandaard.py: onthoudt wat er wordt gemaakt en toegewezen."""
+from __future__ import annotations
+
+import base64
+import copy
+import re
+import threading
+
+from .clients import ApiFout
+
+G = '#microsoft.graph.'
+ALLE = {'target': {'@odata.type': G + 'allDevicesAssignmentTarget'}}
+CONF = '/deviceManagement/deviceEnrollmentConfigurations'
+SOORTEN = {'/deviceManagement/configurationPolicies': 'sc', '/deviceManagement/deviceConfigurations': 'dc', '/deviceManagement/groupPolicyConfigurations': 'gp',
+           '/deviceManagement/intents': 'intents', '/deviceAppManagement/mobileApps': 'apps', CONF: 'conf', '/deviceManagement/windowsAutopilotDeploymentProfiles': 'ap', '/groups': 'groepen',
+           '/deviceManagement/deviceManagementScripts': 'scr'}
+
+
+def keuze(did: str, v: str, kids: list | None = None) -> dict:
+    return {'settingInstance': {'@odata.type': G + 'deviceManagementConfigurationChoiceSettingInstance', 'settingDefinitionId': did,
+                                'choiceSettingValue': {'value': did + v, 'children': kids or []}}}
+
+
+class NepIntune:
+    """weiger: {(methode, stuk van het pad): (status, tekst)} om fouten van Microsoft na te doen."""
+
+    def __init__(self, bestaand: bool = True, licentie: bool = True):
+        self.n = 0
+        self.slot = threading.Lock()
+        self.weiger: dict = {}
+        self.gedaan: list = []
+        self.mdm = 'none' if bestaand else 'none'
+        plannen = ['INTUNE_A', 'OFFICE_BUSINESS', 'EXCHANGE_S_STANDARD'] if licentie else ['OFFICE_BUSINESS', 'INTUNE_O365']
+        self.sku = [{'skuPartNumber': 'SPB' if licentie else 'O365_BUSINESS_PREMIUM', 'capabilityStatus': 'Enabled', 'consumedUnits': 14, 'prepaidUnits': {'enabled': 15},
+                     'servicePlans': [{'servicePlanName': p} for p in plannen]}]
+        self.d: dict = {k: {} for k in SOORTEN.values()}
+        self.d['conf'] = {
+            'hello': {'@odata.type': G + 'deviceEnrollmentWindowsHelloForBusinessConfiguration', 'id': 'hello', 'priority': 0, 'state': 'notConfigured', 'pinMinimumLength': 4, 'pinMaximumLength': 127},
+            'esp': {'@odata.type': G + 'windows10EnrollmentCompletionPageConfiguration', 'id': 'esp', 'priority': 0, 'showInstallationProgress': False},
+            'bep': {'@odata.type': G + 'deviceEnrollmentPlatformRestrictionsConfiguration', 'id': 'bep', 'priority': 0, 'windowsRestriction': {'platformBlocked': False, 'personalDeviceEnrollmentBlocked': True}}}
+        self.dev, self.keys = [], []
+        if not bestaand:
+            return
+        self.d['groepen'] = {'g1': {'id': 'g1', 'displayName': 'Intune - Laptops'}}
+        od = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_'
+        self.d['sc'] = {'p1': {'id': 'p1', 'name': 'Windows - OneDrive', 'platforms': 'windows10', 'assignments': [copy.deepcopy(ALLE)],
+                               'settings': [keuze(od + 'silentaccountconfig', '_1'), keuze(od + 'filesondemandenabled', '_1')]}}
+        self.d['sc']['p3'] = {'id': 'p3', 'name': 'Windows - Basis (oud)', 'platforms': 'windows10', 'technologies': 'mdm', 'assignments': [copy.deepcopy(ALLE)],
+                              'settings': [keuze(od + 'filesondemandenabled', '_1'), keuze('device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_browsersignin', '_0'),
+                                           keuze('device_vendor_msft_policy_config_start_hidepeoplebar', '_1')]}
+        self.d['sc']['p4'] = {'id': 'p4', 'name': 'OneDrive test', 'platforms': 'windows10', 'technologies': 'mdm', 'assignments': [], 'settings': [keuze(od + 'silentaccountconfig', '_1')]}
+        self.d['gp'] = {'gp1': {'id': 'gp1', 'displayName': 'OneDrive ADMX', 'assignments': [copy.deepcopy(ALLE)], 'waarden': [
+            {'id': 'v1', 'enabled': True, 'definition': {'id': 'def1', 'displayName': 'Use OneDrive Files On-Demand'}, 'presentationValues': []},
+            {'id': 'v2', 'enabled': True, 'definition': {'id': 'def2', 'displayName': 'Limit the sync app upload speed'}, 'presentationValues': []}]}}
+        self.d['dc'] = {'p2': {'id': 'p2', '@odata.type': G + 'windows10EndpointProtectionConfiguration', 'displayName': 'Windows - Versleuteling', 'assignments': [copy.deepcopy(ALLE)],
+                               'bitLockerEncryptDevice': True, 'bitLockerSystemDrivePolicy': {'startupAuthenticationRequired': True, 'startupAuthenticationTpmPinUsage': 'required'}}}
+        self.d['apps'] = {'a1': {'id': 'a1', '@odata.type': G + 'officeSuiteApp', 'displayName': 'Office 365', 'productIds': ['o365BusinessRetail'], 'excludedApps': {'outlook': True, 'access': True}, 'assignments': [
+            {'intent': 'required', 'target': {'@odata.type': G + 'groupAssignmentTarget', 'groupId': 'g1'}}]}}
+        self.d['apps']['a2'] = {'id': 'a2', '@odata.type': G + 'win32LobApp', 'displayName': 'Foxit Reader 12 (pakket)', 'assignments': [{'intent': 'required', **copy.deepcopy(ALLE)}]}
+        self.dev = [{'id': f'm{i}', 'deviceName': f'LT-{i:02}', 'azureADDeviceId': f'e{i}', 'isEncrypted': i < 4, 'managedDeviceOwnerType': 'company'} for i in range(6)]
+        self.dev[2].update(deviceName='DESKTOP-4F7K2LQ'); self.dev[3].update(deviceName='LAPTOP-R92XNV1'); self.dev[4].update(deviceName='DESKTOP-9QX1ZZ7', joinType='hybridAzureADJoined')
+        for i, d in enumerate(self.dev):
+            d.setdefault('joinType', 'azureADJoined')
+            d.update(serialNumber=f'PF3K{i}XY{i}', userDisplayName=['Anouk de Wit', 'Bram Smit', 'Carla Vos', 'Daan Kok', 'Eva Mol', 'Finn Pol'][i], lastSyncDateTime='2026-12-09T08:00:00Z')
+        self.d['scr'] = {'s1': {'id': 's1', '@odata.type': G + 'deviceManagementScript', 'displayName': 'RMM installeren', 'fileName': 'rmm.ps1', 'runAsAccount': 'system', 'assignments': [copy.deepcopy(ALLE)],
+                                'scriptContent': base64.b64encode(b'iwr https://pinotage.centrastage.net/csm/profile/downloadAgent/99999999-0000-4000-8000-000000000009 -OutFile a.exe; ./a.exe').decode()}}
+        self.keys = [{'deviceId': 'e0'}, {'deviceId': 'e1'}]
+
+    # ---- pad ontleden
+    def _pad(self, p: str) -> tuple:
+        p = re.sub(r'^https://graph\.microsoft\.com/(beta|v1\.0)', '', p)
+        p, _, vraag = p.partition('?')
+        p = re.sub(r"\('([^']+)'\)", r'/\1', p)
+        for basis, soort in SOORTEN.items():
+            if p == basis or p.startswith(basis + '/'):
+                rest = [x for x in p[len(basis):].split('/') if x]
+                return soort, (rest[0] if rest else ''), '/'.join(rest[1:]), vraag
+        return p, '', '', vraag
+
+    def _check(self, m: str, p: str, body=None) -> None:
+        for (mm, stuk), (st, tekst) in self.weiger.items():
+            if mm == m and stuk in p:
+                raise ApiFout(tekst, st)
+        if m != 'GET':
+            self.gedaan.append((m, p, body))
+
+    def _een(self, soort: str, oid: str) -> dict:
+        if oid not in self.d[soort]:
+            raise ApiFout('Resource not found', 404)
+        return self.d[soort][oid]
+
+    # ---- Graph
+    def all(self, p: str) -> list:
+        self._check('GET', p)
+        soort, oid, sub, vraag = self._pad(p)
+        if soort == '/subscribedSkus':
+            return self.sku
+        if soort == '/deviceManagement/managedDevices':
+            return copy.deepcopy(self.dev)
+        if soort == '/informationProtection/bitlocker/recoveryKeys':
+            return self.keys
+        if sub == 'settings':
+            return copy.deepcopy(self._een(soort, oid).get('settings') or [])
+        if sub == 'definitionValues':
+            return copy.deepcopy(self._een(soort, oid).get('waarden') or [])
+        if soort == 'groepen' and 'displayName eq' in vraag:
+            naam = re.search(r"displayName eq '([^']+)'", vraag)[1]
+            return [copy.deepcopy(g) for g in self.d['groepen'].values() if g['displayName'] == naam]
+        if soort in self.d and not oid:
+            return [{k: v for k, v in copy.deepcopy(x).items() if k not in ('settings', 'scriptContent')} for x in self.d[soort].values()]
+        raise ApiFout('Resource not found for the segment ' + p, 404)
+
+    def get(self, p: str) -> dict:
+        self._check('GET', p)
+        if 'mobileDeviceManagementPolicies' in p:
+            return {'value': [{'id': '0000000a-0000-0000-c000-000000000000', 'appliesTo': self.mdm, 'includedGroups': []}]}
+        if 'deviceRegistrationPolicy' in p:
+            return {'azureADJoin': {'allowedToJoin': {'@odata.type': G + 'allDeviceRegistrationMembership'}}}
+        soort, oid, sub, _ = self._pad(p)
+        if soort in self.d and oid and not sub:
+            return {k: v for k, v in copy.deepcopy(self._een(soort, oid)).items() if k not in ('settings', 'waarden')}
+        raise ApiFout('Resource not found', 404)
+
+    def post(self, p: str, body=None) -> dict:
+        if 'getByIds' in p:
+            return {'value': [g for i, g in self.d['groepen'].items() if i in body['ids']]}
+        self._check('POST', p, body)
+        soort, oid, sub, _ = self._pad(p)
+        if 'rotateBitLockerKeys' in p:
+            d = next(x for x in self.dev if f"/{x['id']}/" in p)
+            self.keys.append({'deviceId': d['azureADDeviceId']})
+            return {}
+        if 'setDeviceName' in p:
+            next(x for x in self.dev if f"/{x['id']}/" in p)['deviceName'] = body['deviceName']
+            return {}
+        with self.slot:
+            if not oid:
+                self.n += 1
+                oid = f'n{self.n}'
+                self.d[soort][oid] = {**copy.deepcopy(body), 'id': oid, 'assignments': []}
+                return copy.deepcopy(self.d[soort][oid])
+            x = self._een(soort, oid)
+            if sub == 'assign':
+                x['assignments'] = copy.deepcopy(body.get('assignments') or body.get('mobileAppAssignments') or body.get('deviceManagementScriptAssignments') or [])
+            elif sub == 'assignments':
+                self.n += 1
+                x['assignments'].append({**copy.deepcopy(body), 'id': f'toe{self.n}'})
+            elif sub == 'updateDefinitionValues':
+                x['waarden'] = [w for w in x.get('waarden') or [] if w['id'] not in body['deletedIds']] + [
+                    {'id': f'w{i}', 'enabled': w['enabled'], 'definition': {'id': w['definition@odata.bind'].split("'")[1], 'displayName': w['definition@odata.bind'].split("'")[1]}, 'presentationValues': []}
+                    for i, w in enumerate(body['added'])]
+            else:
+                raise ApiFout('Resource not found', 404)
+        return {}
+
+    def patch(self, p: str, body: dict) -> dict:
+        self._check('PATCH', p, body)
+        if 'mobileDeviceManagementPolicies' in p:
+            self.mdm = body['appliesTo']
+            return {}
+        soort, oid, _, _ = self._pad(p)
+        self._een(soort, oid).update(copy.deepcopy(body))
+        return {}
+
+    def req(self, m: str, p: str, body=None, headers=None) -> dict:
+        if m != 'PUT':
+            raise ApiFout('Niet nagebootst', 400)
+        self._check(m, p, body)
+        soort, oid, _, _ = self._pad(p)
+        oud = self._een(soort, oid)
+        self.d[soort][oid] = {**copy.deepcopy(body), 'id': oid, 'assignments': oud['assignments']}
+        return {}
+
+    def delete(self, p: str) -> dict:
+        self._check('DELETE', p)
+        soort, oid, sub, _ = self._pad(p)
+        x = self._een(soort, oid)
+        if sub.startswith('assignments/'):
+            x['assignments'] = [a for a in x['assignments'] if a['id'] != sub.split('/')[1]]
+            return {}
+        if soort == 'ap' and x['assignments']:
+            raise ApiFout('Profile is assigned', 400)
+        self.d[soort].pop(oid)
+        return {}

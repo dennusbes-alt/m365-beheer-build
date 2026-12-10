@@ -56,6 +56,7 @@ export const FUNCTIES = [
   { l: 'Anti-phishing', v: 'bedreiging', t: 'phish', k: 'phishing anti-phishing impersonatie spoofing', h: '' },
   { l: 'DKIM', v: 'bedreiging', t: 'dkim', k: 'dkim ondertekenen cname selector', h: '' },
   // ---------- Apparaten
+  { l: 'Standaardinrichting (Intune in één keer goed)', v: 'istandaard', k: 'standaard inrichting intune nieuwe klant business premium onedrive office edge foxit bitlocker windows hello autopilot updates inrichten automatisch datto rmm agent computernaam naam sjabloon desktop hernoemen', h: 'Controleren en ontbrekende onderdelen inrichten' },
   { l: 'Apparaten (Intune)', v: 'apparaten', k: 'apparaten laptop pc telefoon intune devices synchroniseren', h: '' },
   { l: 'BitLocker-herstelsleutel', v: 'apparaten', k: 'bitlocker herstelsleutel recovery key sleutel blauw scherm versleuteling', h: 'Zoek op sleutel-ID of kies het apparaat' },
   { l: 'Apparaat herstarten, wissen of verwijderen', v: 'apparaten', k: 'herstarten reboot wissen wipe verwijderen retire buiten gebruik', h: 'Kies het apparaat of vink er meerdere aan' },

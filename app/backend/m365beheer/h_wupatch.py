@@ -243,6 +243,10 @@ def bepaal(d: dict, ring: list | None, blind: bool = False) -> None:
     if raakt:
         d['beheer'], d['beheerWhy'] = 'intune', f"Via {', '.join(mooi(x) for x in raakt[:2])}.{mee}"
         return
+    if lok.get('mode') == 'aan' and lok.get('home'):
+        from .h_wulokaal import home_tekst
+        d['beheer'], d['beheerWhy'] = 'lokaal', home_tekst(lok)
+        return
     if lok.get('mode') == 'aan' and (lok['s'] == 'ok' or lok.get('was')):
         d['beheer'], d['beheerWhy'] = 'lokaal', 'Windows installeert zelf volgens de instellingen van Justdata (ingesteld via Datto RMM).' + (' Een aanpassing staat klaar.' if lok['s'] in ('wacht', 'bezig') else f" Aanpassen lukte niet: {lok.get('text')}" if lok['s'] == 'fout' else '')
         return

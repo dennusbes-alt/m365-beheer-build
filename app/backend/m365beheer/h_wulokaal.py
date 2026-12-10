@@ -5,6 +5,8 @@ bewaart wat er stond (Mode=uit zet dat terug). Nodig omdat de Datto-API geen pat
 
 Stand per computer gedeeld in 'windows-updates' > lokaal {uid: {name, mode: aan|uit, s: wacht|bezig|ok|fout, set, job, at, text}}:
 - wacht = klaargezet; `sturen` geeft de opdracht zodra de computer online is (na elk ophalen en elk uur, alleen met een directie-login).
+- Windows Home negeert elk updatebeleid. Meldt het component dat, dan krijgt de regel 'home' en laat de app zelf elke week 'Windows-update forceren' draaien
+  (`_home_geven`, zelfde component als Nu bijwerken, dus er hoeft niets nieuws in Datto): {last: laatste keer, hjob, hok, htext}. Wordt de computer Pro, dan volgt gewoon het beleid.
 - Eerst wordt gedeeld vastgelegd wie een computer oppakt, dan pas gestart: collega's doen nooit hetzelfde werk dubbel.
 """
 from __future__ import annotations
@@ -24,6 +26,8 @@ SCRIPT = 'Windows-updatebeheer.ps1'
 TUSSEN = 0.7          # seconden tussen twee opdrachten: Datto staat 100 schrijfacties per minuut toe
 LOOP_SEC = 1200
 WACHT = 60
+HOME_DAGEN, HOME_OPNIEUW = 7, 1   # elke week; na een mislukte poging de volgende dag weer
+_HOME = re.compile(r'windows home', re.I)
 _BEZIG = threading.Lock()
 _WEK = threading.Event()
 _PLANNER: dict = {}
@@ -33,11 +37,25 @@ def nu() -> str:
     return datetime.now().strftime('%Y-%m-%d %H:%M')
 
 
+def home_omzetten(al: dict) -> dict:
+    """Computers die eerder op Windows Home vastliepen, vallen nu onder de wekelijkse ronde."""
+    for r in al.values():
+        if r['s'] == 'fout' and r['mode'] == 'aan' and _HOME.search(r.get('text') or ''):
+            r.update(s='ok', home=True, text='')
+    return al
+
+
 def zet_klaar(doc: dict, dev: list, modus: str, instel: str = '') -> None:
     """In de gedeelde stand: deze computers moeten (aan of uit)."""
-    al = doc.setdefault('lokaal', {})
+    al = home_omzetten(doc.setdefault('lokaal', {}))
     for d in dev:
         oud = al.get(d['uid'])
+        if oud and oud.get('home'):   # op de computer zelf staat niets ingesteld
+            if modus == 'uit':
+                al.pop(d['uid'])
+            else:
+                oud.update(set=instel)
+            continue
         if modus == 'uit' and (not oud or oud['mode'] == 'aan' and oud['s'] == 'wacht' and not oud.get('was')):
             al.pop(d['uid'], None)   # er is op de computer nog nooit iets ingesteld
             continue
@@ -56,6 +74,8 @@ def uitkomst(x: dict) -> dict | None:
     if x.get('status') == 'expired' and not t:
         return {'s': 'wacht', 'text': ''}   # was toch niet online: later opnieuw
     m = re.search(r'FOUT:?\s*(.+)', t)
+    if m and _HOME.search(m[1]):
+        return {'s': 'ok', 'home': True, 'text': ''}
     return {'s': 'fout', 'text': (m[1].strip() if m else 'De Datto-job is mislukt.')[:220]}
 
 
@@ -140,6 +160,80 @@ def _geven(datto: list) -> int:
     return len(klaar)
 
 
+def _home_aan_de_beurt(r: dict) -> bool:
+    if not r.get('home') or r['mode'] != 'aan' or r.get('hjob'):
+        return False
+    grens = datetime.now() - timedelta(days=HOME_DAGEN if r.get('hok', True) else HOME_OPNIEUW)
+    return (r.get('last') or '') < grens.strftime('%Y-%m-%d %H:%M')
+
+
+def _home(datto: list) -> int:
+    """Windows Home: uitslagen ophalen en de wekelijkse ronde starten bij wie online is. Geeft hoeveel er nog lopen."""
+    from . import h_winupdates as W
+    from .h_omgevingen import _quickjob, _resultaat
+    per = {x['uid']: x for x in datto}
+    al = W._doc(True).get('lokaal') or {}
+    if not any(r.get('home') or r['s'] == 'fout' and _HOME.search(r.get('text') or '') for r in al.values()):
+        return 0
+    klaar, grens = {}, (datetime.now() - timedelta(hours=36)).strftime('%Y-%m-%d %H:%M')
+    for uid, r in al.items():
+        if not r.get('hjob'):
+            continue
+        x = None
+        try:
+            x = W._uitkomst(_resultaat(r['hjob'], uid)) if r['hjob'] != '?' else None
+        except Exception as e:  # noqa: BLE001
+            log.info('Windows Home: uitslag van %s: %s', r['name'], str(e)[:120])
+        if x:
+            klaar[uid] = (r['hjob'], x['jobOk'], x.get('text') or '')
+            if x.get('build'):
+                W._DATTO_BUILD[uid] = tuple(x['build'])
+        elif (r.get('last') or '') < grens:
+            klaar[uid] = (r['hjob'], False, 'Geen uitslag gekregen van Datto.')
+    mijn: dict = {}
+    comp = W._component()
+
+    def zet(doc):
+        mijn.clear()
+        rijen = home_omzetten(doc.get('lokaal') or {})
+        for uid, (job, ok, tekst) in klaar.items():
+            if (rijen.get(uid) or {}).get('hjob') == job:
+                rijen[uid].update(hjob='', hok=ok, htext=tekst)
+        for uid, r in rijen.items():
+            d = per.get(uid)
+            if r.get('home') and d and re.search(r'\b(pro|enterprise|education)\b', d['os'], re.I):   # inmiddels overgezet: gewoon beleid
+                for k in ('home', 'hjob', 'hok', 'htext', 'last'):
+                    r.pop(k, None)
+                r.update(s='wacht', at=nu())
+            elif comp and d and d['online'] and _home_aan_de_beurt(r):
+                r.update(hjob='?', last=nu())   # eerst gedeeld vastleggen, dan pas starten
+                mijn[uid] = r['name']
+    W._doc_zetten(zet)
+    gestart: dict = {}
+    for uid, naam in mijn.items():
+        try:
+            gestart[uid] = {'hjob': _quickjob(uid, f'Windows-updates (Windows Home) - {naam}', comp, {'RebootHours': '24'})['uid']}
+        except Exception as e:  # noqa: BLE001
+            log.info('Windows Home bij %s: %s', naam, str(e)[:160])
+            gestart[uid] = {'hjob': '', 'hok': False, 'htext': 'Datto: ' + str(e)[:200]}
+        time.sleep(TUSSEN)
+    if gestart:
+        W._doc_zetten(lambda doc: [doc['lokaal'][u].update(x) for u, x in gestart.items() if u in (doc.get('lokaal') or {})])
+        log.info('Windows Home: wekelijkse updates gestart bij %d computer(s)', len(gestart))
+    return sum(1 for x in gestart.values() if x['hjob'])
+
+
+def home_tekst(r: dict) -> str:
+    """Uitleg bij een computer met Windows Home."""
+    t = 'Windows Home: de app installeert de beveiligingsupdates elke week via Datto RMM.'
+    if r.get('hjob'):
+        return t + ' Is nu bezig.'
+    if not r.get('last'):
+        return t + ' De eerste keer begint zodra de computer online is.'
+    dag = '-'.join(reversed(r['last'][:10].split('-')))
+    return t + (f" Laatst op {dag}" + (f": {r['htext']}" if r.get('htext') else '.') if r.get('hok', True) else f" Op {dag} lukte het niet: {r.get('htext')} Morgen probeert de app het opnieuw.")
+
+
 def sturen(staat, datto: list | None = None, keren: int = 12) -> None:
     """Op de achtergrond: opdrachten geven en een kwartier lang de uitslagen volgen."""
     from . import h_winupdates as W
@@ -150,7 +244,9 @@ def sturen(staat, datto: list | None = None, keren: int = 12) -> None:
         try:
             for _ in range(keren):
                 _WEK.clear()
-                nog = _ophalen() + _geven((datto if datto is not None else W._JOB['datto']) or [])
+                lijst = (datto if datto is not None else W._JOB['datto']) or []
+                nog = _ophalen() + _geven(lijst)
+                nog += _home(lijst)
                 if not nog and not _WEK.is_set():
                     break
                 _WEK.wait(WACHT)   # nieuwe opdrachten tussendoor gaan meteen mee
@@ -176,7 +272,8 @@ def planner(staat) -> None:
             time.sleep(LOOP_SEC)
             st = _PLANNER['staat']
             try:
-                if is_directie(st) and any(r['s'] in ('wacht', 'bezig') for r in (W._doc(True).get('lokaal') or {}).values()):
+                if is_directie(st) and any(r['s'] in ('wacht', 'bezig') or r.get('hjob') or _home_aan_de_beurt(r)
+                                           for r in home_omzetten(W._doc(True).get('lokaal') or {}).values()):
                     sturen(st, W._datto())
             except Exception as e:  # noqa: BLE001
                 log.info('Updatebeheer via Datto, planner: %s', str(e)[:160])

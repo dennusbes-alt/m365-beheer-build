@@ -171,6 +171,25 @@ def _pub_van(priv) -> dict:
 
 
 # ---------------------------------------------------------------- Datto-jobs
+_OUD: set = set()     # componenten in Datto die nog het script van voor v2.136 hebben (volgt een doorverwijzing van http naar https niet)
+
+
+def _script_gezien(fw: dict, reqs: list, res: dict) -> None:
+    """Komt een opdracht (geen leesverzoek) als GET bij de pfSense aan, dan heeft dit component het oude script. Lukt hij, dan is het in orde."""
+    uit = [r for q, r in zip(reqs, res.get('results') or []) if q.get('m') != 'GET' and r]
+    oud = any(r.get('s') == 405 and 'method `GET`' in str(r.get('b')) for r in uit)
+    if not oud and not any(200 <= int(r.get('s') or 0) < 300 for r in uit):
+        return
+    uid = (_CACHE.get('comp') or (0, ''))[1]
+    if uid and oud and uid not in _OUD:
+        _OUD.add(uid)
+        _CACHE.pop('comp', None)
+    elif not oud:
+        _OUD.discard(uid)
+    if bool(fw.get('scriptOud')) != oud:
+        _zet_fw(fw['id'], scriptOud=oud)
+
+
 def component(vers: bool = False) -> str:
     item = _CACHE.get('comp')
     if item and time.time() - item[0] < 600 and not vers:
@@ -178,7 +197,9 @@ def component(vers: bool = False) -> str:
     uid = ''
     try:
         from .h_omgevingen import _componentenlijst
-        uid = next((x['uid'] for x in _componentenlijst(vers) if re.search(r'justdata\s*pf\s*sense', x['name'], re.I)), '')
+        kan = [x['uid'] for x in _componentenlijst(vers) if re.search(r'justdata\s*pf\s*sense', x['name'], re.I)]
+        uid = next((u for u in kan if u not in _OUD), kan[0] if kan else '')   # staan er twee, dan niet die met het oude script
+        _CACHE['compN'] = len(kan)
     except Exception as e:  # noqa: BLE001
         log.info('Component Justdata pfSense zoeken: %s', e)
     _CACHE['comp'] = (time.time(), uid)
@@ -257,6 +278,7 @@ def _job(fw: dict, soort: str, reqs: list | None = None, key: str = '', wie: str
                 if not res.get('ok'):
                     raise ApiFout(res.get('err') or 'onbekende fout op de server')
                 job['result'] = res
+                _script_gezien(_fw(fw['id']), reqs or [], res)
             if na:
                 na(job)
             job['state'] = 'klaar'
@@ -323,8 +345,10 @@ def _data(r: dict):
     if not (200 <= int(r.get('s') or 0) < 300):
         msg = (j or {}).get('message') if isinstance(j, dict) else ''
         if r.get('s') == 405 and 'method `GET`' in str(msg):   # wij lezen alleen waar dat kan: dit was een opdracht die onderweg een leesverzoek werd
-            raise ApiFout("Deze pfSense stuurt door van http naar https en het script in Datto volgt dat nog niet goed. Er is niets gewijzigd. Vervang in Datto RMM "
-                          "één keer het script van het component 'Justdata pfSense' door het nieuwe (knop Script kopiëren) en probeer het opnieuw.")
+            n = _CACHE.get('compN') or 1
+            raise ApiFout("Het component 'Justdata pfSense' in Datto RMM heeft nog het oude script. Er is niets gewijzigd. Klik op Script kopiëren, open in Datto RMM het bestaande "
+                          "component (Edit), haal het hele script weg, plak het nieuwe en klik op Save. Probeer het daarna opnieuw."
+                          + (f" Let op: er staan {n} componenten met deze naam, laat er één over." if n > 1 else ''))
         raise ApiFout(f"pfSense gaf {r.get('s')}: {msg or str(r.get('b'))[:160]}")
     return j.get('data') if isinstance(j, dict) and 'data' in j else j
 
@@ -581,7 +605,7 @@ def _updates():
 
 def _naar_buiten(fw: dict) -> dict:
     return {k: fw.get(k) for k in ('id', 'companyId', 'companyName', 'name', 'address', 'port', 'scheme', 'deviceUid', 'deviceName', 'state', 'version', 'linkedAt', 'linkedBy',
-                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'rdpHost', 'klokMarge', 'docAt')} | {'prepared': bool(fw.get('pub')), 'update': _updates().naar_buiten(fw)}
+                                   'lastBackup', 'backupChanged', 'pin', 'missing', 'prepError', 'vpnHost', 'rdpHost', 'klokMarge', 'docAt', 'scriptOud')} | {'prepared': bool(fw.get('pub')), 'update': _updates().naar_buiten(fw)}
 
 
 def _gateways(st: dict | None) -> list[dict]:

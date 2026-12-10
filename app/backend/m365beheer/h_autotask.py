@@ -63,6 +63,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'ca.save': ('Beleid voor voorwaardelijke toegang ingesteld', 10), 'ca.state': ('Beleid voor voorwaardelijke toegang aan/uit gezet', 3),
     'ca.delete': ('Beleid voor voorwaardelijke toegang verwijderd', 3), 'ca.loc.save': ('Benoemde locatie ingesteld', 5), 'ca.loc.delete': ('Benoemde locatie verwijderd', 2),
     'in.profile.assign': ('Intune-configuratieprofiel toegewezen', 5), 'in.profile.delete': ('Intune-configuratieprofiel verwijderd', 3),
+    'std.zet': ('Intune ingericht volgens de standaard', 30), 'std.terug': ('Intune-onderdeel teruggezet', 5), 'std.hernoem': ('Computers een andere naam gegeven', 10), 'std.sleutels': ('BitLocker-sleutels opnieuw opgeslagen', 5),
     'in.app.add': ('App toegevoegd aan Intune', 10), 'in.app.assign': ('Intune-app toegewezen', 5), 'in.app.delete': ('Intune-app verwijderd', 3),
     'in.whfb.set': ('Windows Hello for Business ingesteld', 10), 'in.esp.set': ('Inschrijvingsstatuspagina ingesteld', 5),
     'in.restrict.set': ('Inschrijvingsbeperking gewijzigd', 5), 'in.limit.set': ('Apparaatlimiet gewijzigd', 2), 'in.mdm.set': ('Automatische Windows-inschrijving ingesteld', 5),

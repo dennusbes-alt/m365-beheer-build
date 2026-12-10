@@ -295,6 +295,13 @@ def in_store_search(c: Ctx, b: dict) -> dict:
     return {'results': [{'id': d.get('PackageIdentifier'), 'name': d.get('PackageName'), 'publisher': d.get('Publisher')} for d in data[:30] if d.get('PackageIdentifier')]}
 
 
+def _office_product(c: Ctx) -> str:
+    """Business Premium hoort bij 'Apps for business': met de verkeerde soort kan Office niet worden geactiveerd."""
+    from .h_klantstandaard import product
+    p = product(c.g.all('/subscribedSkus'))
+    return p[0].lower() + p[1:]
+
+
 @api('in.app.add')
 def in_app_add(c: Ctx, b: dict) -> dict:
     """App toevoegen: Microsoft Store-app (winget), Microsoft 365 Apps of Microsoft Edge; optioneel direct verplicht toewijzen."""
@@ -308,7 +315,7 @@ def in_app_add(c: Ctx, b: dict) -> dict:
     elif soort == 'm365':
         body = {'@odata.type': '#microsoft.graph.officeSuiteApp', 'displayName': 'Microsoft 365 Apps voor Windows', 'publisher': 'Microsoft',
                 'description': 'Microsoft 365 Apps (Word, Excel, PowerPoint, Outlook, OneNote, Teams)', 'isFeatured': False,
-                'productIds': ['o365ProPlusRetail'], 'officePlatformArchitecture': 'x64', 'updateChannel': 'current', 'autoAcceptEula': True,
+                'productIds': [_office_product(c)], 'officePlatformArchitecture': 'x64', 'updateChannel': 'current', 'autoAcceptEula': True,
                 'useSharedComputerActivation': bool(b.get('shared')), 'localesToInstall': ['nl-nl'] + (['en-us'] if b.get('english') else []),
                 'excludedApps': {'groove': True, 'infoPath': True, 'sharePointDesigner': True, 'lync': True, 'access': not b.get('access'),
                                  'publisher': not b.get('publisherApp'), 'bing': True, 'teams': False, 'oneDrive': False, 'outlook': False,

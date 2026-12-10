@@ -186,6 +186,26 @@ def _basis(vers: bool = False) -> dict:
     return _cache('basis', 90, ophalen)
 
 
+def _uren(punten: list, nu: float = 0) -> list:
+    """De laatste 24 uur per uur, oudste eerst: 0 niets gemeten, 1 goed, 2 matig (verlies, vertraging of even weg), 3 geen internet."""
+    nu = nu or time.time()
+    uit: list = [[] for _ in range(24)]
+    for p in punten:
+        i = 23 - int((nu - _tijd(p['t'])) // 3600)
+        if 0 <= i < 24:
+            uit[i].append(p)
+
+    def stand(l: list) -> int:
+        op = [p['up'] for p in l if p['up'] is not None]
+        if not l or not op:
+            return 1 if any(p['lat'] for p in l) else 0
+        gem = sum(op) / len(op)
+        lat = [p['lat'] for p in l if p['lat'] is not None]
+        loss = [p['loss'] or 0 for p in l]
+        return 3 if gem < 50 else 2 if gem < 99 or sum(loss) / len(loss) >= 2 or (lat and sum(lat) / len(lat) >= 100) else 1
+    return [stand(l) for l in uit]
+
+
 def _isp(duur: str = '24h') -> dict:
     """ISP-metingen per site: {siteId: {latency, maxLatency, loss, uptime, downtime, down, up, isp, punten:[...]}}."""
     def ophalen():
@@ -209,7 +229,8 @@ def _isp(duur: str = '24h') -> dict:
             gem = lambda k: round(sum(x[k] or 0 for x in punten) / max(1, sum(1 for x in punten if x[k] is not None)), 1)  # noqa: E731
             uit[str(s.get('siteId'))] = {'latency': gem('lat'), 'maxLatency': max((x['max'] or 0) for x in punten), 'loss': gem('loss'),
                                          'uptime': gem('up'), 'downtime': sum((x['down'] or 0) for x in punten),
-                                         'isp': next((x['isp'] for x in reversed(punten) if x['isp']), ''), 'points': punten[-200:]}
+                                         'isp': next((x['isp'] for x in reversed(punten) if x['isp']), ''), 'points': punten[-300:],
+                                         **({'hours': _uren(punten)} if duur == '24h' else {})}
         return uit
     return _cache(('isp', duur), 600, ophalen)
 
