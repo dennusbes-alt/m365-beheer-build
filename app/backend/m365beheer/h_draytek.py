@@ -154,6 +154,12 @@ def _lees(r: dict) -> dict:
     except ApiFout as e:
         _FOUT[r['id']] = str(e)
         raise
+    if not r.get('pinWeb'):   # bij het toevoegen was de beheerpagina niet bereikbaar; de router zelf is net via zijn SSH-sleutel herkend
+        try:
+            r['pinWeb'] = WEB.certificaat(r['host'], r['web'])
+            _zet(r['id'], pinWeb=r['pinWeb'])
+        except ApiFout as e:
+            log.info('DrayTek beheerpagina: %s', str(e)[:160])
     st.update(ts=time.time(), at=datetime.now().strftime('%d-%m-%Y %H:%M'))
     _STAND[r['id']] = st
     _FOUT.pop(r['id'], None)
@@ -173,8 +179,8 @@ def _lees_achter(r: dict) -> None:
                 with _Bezig(r['id'], 'lezen', 'Router uitlezen...'):
                     _lees(r)
             except Exception as e:  # noqa: BLE001
-                _FOUT.setdefault(r['id'], str(e)[:300])
-                log.info('DrayTek uitlezen: %s', str(e)[:160])
+                _FOUT.setdefault(r['id'], str(e)[:300] if isinstance(e, ApiFout) else 'Het uitlezen is niet gelukt door een fout in de app. Probeer Uitlezen; blijft dit zo, stuur dan het logboek mee.')
+                log.info('DrayTek uitlezen: %s', str(e)[:160], exc_info=not isinstance(e, ApiFout))
     _BEZIG[r['id']] = {'soort': 'lezen', 'tekst': 'Router uitlezen...', 'at': time.time()}
     threading.Thread(target=run, daemon=True, name='dt-lezen').start()
 

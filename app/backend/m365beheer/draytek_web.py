@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import draytek_fw as FW
 from .clients import ApiFout
-from .draytek_cli import SleutelAnders, niet_bereikbaar
+from .draytek_cli import SleutelAnders
 
 log = logging.getLogger('m365beheer')
 VENSTER = None   # main.py: fn(url) -> onzichtbaar venster met evaluate_js en destroy
@@ -33,7 +33,10 @@ GROOT = 200 * 1024
 NIET_DOOR = {'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding', 'strict-transport-security', 'set-cookie', 'content-security-policy', 'x-frame-options', 'te', 'upgrade'}
 
 
-def _context() -> ssl.SSLContext:
+_OUD: set = set()   # (host, poort) van oudere routers die de nieuwe vorm van heronderhandelen niet kennen
+
+
+def _context(oud: bool = False) -> ssl.SSLContext:
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     c.check_hostname = False
     c.verify_mode = ssl.CERT_NONE   # eigen certificaat van de router: in plaats daarvan de vastgelegde vingerafdruk
@@ -42,17 +45,24 @@ def _context() -> ssl.SSLContext:
         c.set_ciphers('DEFAULT:@SECLEVEL=0')
     except (ValueError, ssl.SSLError):
         pass
+    if oud:
+        c.options |= ssl.OP_LEGACY_SERVER_CONNECT
     return c
 
 
 def _verbind(host: str, poort: int, pin: str, wacht: float = 30) -> tuple[http.client.HTTPSConnection, str]:
-    v = http.client.HTTPSConnection(host, int(poort), timeout=wacht, context=_context())
+    oud = (host, int(poort)) in _OUD
+    v = http.client.HTTPSConnection(host, int(poort), timeout=wacht, context=_context(oud))
     try:
         v.connect()
     except ssl.SSLError as e:
+        v.close()
+        if not oud and 'LEGACY_RENEGOTIATION' in str(e).upper():   # o.a. Vigor 2860: alleen voor deze router toestaan
+            _OUD.add((host, int(poort)))
+            return _verbind(host, poort, pin, wacht)
         raise ApiFout(f'De beheerpagina van de router geeft geen beveiligde verbinding: {str(e)[:100]}') from e
     except OSError as e:
-        raise niet_bereikbaar(host, poort) from e
+        raise ApiFout(f'De beheerpagina op {host}:{poort} is niet bereikbaar. Controleer of HTTPS aan staat bij System Maintenance > Management en of de poort klopt.') from e
     vinger = 'SHA256:' + hashlib.sha256(v.sock.getpeercert(True) or b'').hexdigest()
     if pin and pin != vinger:
         v.close()

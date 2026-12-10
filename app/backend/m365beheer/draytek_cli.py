@@ -173,7 +173,7 @@ def apparaten_lees(dhcp: str, arp: str) -> list[dict]:
 
 
 def bind_lees(t: str) -> dict:
-    b = [{'ip': m[1], 'mac': mac_toon(m[2]), 'comment': m[3].strip()} for m in re.finditer(rf'IP\s*:\s*{IP}\s+bind MAC\s*:\s*{MAC}(?:\s+Comment\s*:\s*([^\n]*))?', t, re.I)]
+    b = [{'ip': m[1], 'mac': mac_toon(m[2]), 'comment': (m[3] or '').strip()} for m in re.finditer(rf'IP\s*:\s*{IP}\s+bind MAC\s*:\s*{MAC}(?:\s+Comment\s*:\s*([^\n]*))?', t, re.I)]
     strikt = bool(re.search(r'strict[^\n]{0,40}\bON\b', t, re.I))
     return {'on': strikt or bool(re.search(r'turned\s+ON', t, re.I)), 'strict': strikt, 'items': b}
 
@@ -208,10 +208,24 @@ LEES = {'versie': 'sys version', 'status': 'show status', 'lan': 'show lan', 'dh
 def stand(uitvoer: dict) -> dict:
     v = versie_lees(uitvoer.get('versie') or '')
     ok = lambda k: bool(uitvoer.get(k)) and not onbekend(uitvoer[k])  # noqa: E731
-    return {**v, **status_lees(uitvoer.get('status') or ''), 'lans': lans_lees(uitvoer.get('lan') or ''), 'clients': apparaten_lees(uitvoer.get('dhcp') or '', uitvoer.get('arp') or ''),
-            'bind': bind_lees(uitvoer.get('bind') or '') if ok('bind') else None, 'access': toegang_lees(uitvoer['toegang']) if ok('toegang') and re.search(r'access list', uitvoer['toegang'], re.I) else None,
-            'ports': poorten_lees(uitvoer.get('poorten') or '') if ok('poorten') else None, 'sessions': sessies_lees(uitvoer.get('sessies') or ''),
-            'missing': [k for k in LEES if not ok(k)]}
+    mis = [k for k in LEES if not ok(k)]
+
+    def deel(naam, fn, anders):
+        """Elk model schrijft het net anders op: een onderdeel dat niet te lezen is, mag de rest niet tegenhouden."""
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            log.warning('DrayTek %s %s: onderdeel %s niet te lezen: %s: %s', v['model'], v['version'], naam, type(e).__name__, str(e)[:120])
+            if naam not in mis:
+                mis.append(naam)
+            return anders
+    u = lambda k: uitvoer.get(k) or ''  # noqa: E731
+    return {**v, **deel('status', lambda: status_lees(u('status')), {'uptime': None, 'wans': []}), 'lans': deel('lan', lambda: lans_lees(u('lan')), []),
+            'clients': deel('dhcp', lambda: apparaten_lees(u('dhcp'), u('arp')), []),
+            'bind': deel('bind', lambda: bind_lees(u('bind')), None) if ok('bind') else None,
+            'access': deel('toegang', lambda: toegang_lees(u('toegang')), None) if ok('toegang') and re.search(r'access list', u('toegang'), re.I) else None,
+            'ports': deel('poorten', lambda: poorten_lees(u('poorten')), None) if ok('poorten') else None, 'sessions': deel('sessies', lambda: sessies_lees(u('sessies')), {'max': None, 'now': None}),
+            'missing': mis}
 
 
 def herstart_opdracht(vers: str) -> str:
