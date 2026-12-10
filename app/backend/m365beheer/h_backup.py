@@ -4,7 +4,8 @@ en Unitrends (UniView), met een gedeelde afvinklijst in SharePoint (Justdata).
 - API-sleutels staan in de kluis van het besturingssysteem (Windows Referentiebeheer / Mac-sleutelhanger) via keyring,
   nooit in bestanden van de app en nooit in het logboek.
 - Datto: https://api.datto.com/v1, basic auth met openbare + geheime sleutel (Partner Portal > Admin > Integrations).
-- Unitrends: OAuth2 client credentials op https://login.backup.net/connect/token, API https://public-api.backup.net.
+- Unitrends: OAuth2 client credentials op https://login.backup.net/connect/token, API https://public-api.backup.net (beschrijving:
+  https://apidoc-public-api.backup.net). Twee losse delen: /v1 = back-up via een appliance, /api/epb/v1 = Endpoint Backup (rechtstreeks naar de cloud).
 - Datto documenteert de veldnamen van de antwoorden niet openbaar: velden worden daarom flexibel gelezen (meerdere
   mogelijke namen) en bij de eerste opvraging worden de veldNAMEN (niet de waarden) in het logboek gezet.
 """
@@ -838,7 +839,9 @@ def _ut_alle(pad: str, params: dict | None = None) -> list[dict]:
         if r.status_code >= 400:
             raise ApiFout(f'Unitrends {r.status_code}: {r.text[:200]}', r.status_code)
         items = r.json() if r.content else []
-        uit.extend(items if isinstance(items, list) else [])
+        if not isinstance(items, list):   # nooit stil als 'niets gevonden' tonen
+            raise ApiFout('Unitrends gaf een onverwacht antwoord bij ' + pad)
+        uit.extend(items)
         totaal = int(r.headers.get('Paging-Total-Pages') or 1)
         if pagina >= totaal or not items:
             break
@@ -854,12 +857,13 @@ def _unitrends(nu: datetime) -> list[dict]:
         fs = ex.submit(_ut_alle, '/v1/assets', {'include[backups]': 'last'})
         fb = ex.submit(_ut_alle, '/v1/backups', {'status': 'Successful', 'start_time_from': van})
         klanten, apps, assets, gelukt = fk.result(), fa.result(), fs.result(), fb.result()
+    log.info('Back-up Unitrends: %d klanten, %d appliances, %d onderdelen, %d geslaagde back-ups in 7 dagen', len(klanten), len(apps), len(assets), len(gelukt))
     namen = {k.get('id'): k.get('name') or '(onbekende klant)' for k in klanten}
     laatste_ok: dict[str, datetime] = {}
     for b in gelukt:
         t = _tijd(b.get('complete_time') or b.get('start_time'))
-        k = b.get('asset_key') or b.get('asset_tag')
-        if t and (k not in laatste_ok or t > laatste_ok[k]):
+        k = b.get('asset_key')   # asset_tag is het nummer van de appliance, niet van de server
+        if t and k and (k not in laatste_ok or t > laatste_ok[k]):
             laatste_ok[k] = t
     uit = []
     for a in apps:
@@ -868,7 +872,9 @@ def _unitrends(nu: datetime) -> list[dict]:
                     'message': '' if a.get('is_online') else 'Appliance offline.'})
     for s in assets:
         lb = s.get('last_backup') or {}
-        ok_t = laatste_ok.get(s.get('key')) or laatste_ok.get(s.get('asset_tag'))
+        ok_t = laatste_ok.get(s.get('key'))
+        if _klasse(lb.get('status')) == 'ok':
+            ok_t = ok_t or _tijd(lb.get('complete_time') or lb.get('start_time'))
         fout = '' if _klasse(lb.get('status')) in ('ok', 'unknown') else f"Laatste back-up: {lb.get('status')}"
         status, melding = _beoordeel(ok_t, nu, fout)
         if not lb and not ok_t:
@@ -876,6 +882,25 @@ def _unitrends(nu: datetime) -> list[dict]:
         uit.append({'source': 'Unitrends', 'customer': namen.get(s.get('customer_id'), '(onbekende klant)'), 'name': s.get('name') or s.get('asset_tag') or '?',
                     'kind': s.get('type') or 'Asset', 'last': (_tijd(lb.get('start_time')) or '') and _tijd(lb.get('start_time')).isoformat(),
                     'lastOk': ok_t.isoformat() if ok_t else '', 'status': status, 'message': melding, 'restore': 'unitrends'})
+    return uit
+
+
+def _uniview_epb(nu: datetime) -> list[dict]:
+    """UniView Endpoint Backup: servers en pc's die rechtstreeks naar de cloud gaan. Staat NIET in /v1/assets."""
+    assets = _ut_alle('/api/epb/v1/assets')
+    log.info('Back-up UniView Endpoint Backup: %d onderdelen, statussen %s', len(assets), sorted({str(a.get('status')) for a in assets})[:12])
+    uit = []
+    for a in assets:
+        ok_t, online = _tijd(a.get('lastSuccessfulBackupTimestamp')), _tijd(a.get('lastOnlineTimestamp'))
+        if a.get('backupEnabled') is False:
+            status, melding = 'paused', 'Back-up staat uit in UniView.'
+        else:
+            status, melding = _beoordeel(ok_t, nu, f"Status in UniView: {a.get('status')}" if _klasse(a.get('status')) == 'err' else '')
+            if status in ('warn', 'err') and online and (nu - online) > timedelta(hours=OK_UUR):
+                melding += f' Laatst online: {int((nu - online).total_seconds() // 86400)} dag(en) geleden.'
+        uit.append({'source': 'UniView Endpoint Backup', 'customer': a.get('customerName') or '(onbekende klant)', 'name': a.get('name') or a.get('id') or '?', 'uid': a.get('id') or '',
+                    'kind': 'Server' if 'server' in str(a.get('os') or '').lower() else 'Endpoint', 'last': ok_t.isoformat() if ok_t else '', 'lastOk': ok_t.isoformat() if ok_t else '',
+                    'status': status, 'message': melding, 'restore': 'unitrends'})
     return uit
 
 
@@ -893,7 +918,7 @@ def _taken() -> dict:
     if _sleutels('datto'):
         t.update({'Datto BCDR': _bcdr, 'Datto Endpoint Backup': _dtc, 'Datto SaaS Protection': _saas})
     if _sleutels('unitrends'):
-        t['Unitrends'] = _unitrends
+        t.update({'Unitrends': _unitrends, 'UniView Endpoint Backup': _uniview_epb})
     return t
 
 
@@ -932,7 +957,7 @@ def _start() -> None:
 # Datto Endpoint Backup kent alleen de Datto-organisatie; staan de apparaten van veel klanten in één organisatie
 # (bijv. die van Justdata zelf), dan wijs je ze hier per apparaat toe aan de echte klant. Gedeeld via SharePoint.
 def item_sleutel(it: dict) -> str:
-    return f"{it.get('source') or ''}|{it.get('device') or ''}|{it.get('name') or ''}".lower()
+    return f"{it.get('source') or ''}|{it.get('device') or it.get('uid') or ''}|{it.get('name') or ''}".lower()
 
 
 def toewijzingen() -> dict:

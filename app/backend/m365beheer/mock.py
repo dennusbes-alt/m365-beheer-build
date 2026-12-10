@@ -932,6 +932,7 @@ def _bk_overzicht(c, b):
         rij('Datto SaaS Protection', 'Advocatenkantoor De Wit', 'Microsoft 365 - Exchange', 'SaaS', 'ok', None),
         rij('Unitrends', 'Installatiebedrijf Bos', 'UEB-BOS (appliance)', 'Appliance', 'ok', None),
         rij('Unitrends', 'Installatiebedrijf Bos', 'FILESRV', 'Windows', 'ok', 9),
+        rij('UniView Endpoint Backup', 'Bakkerij De Korenaar', 'SRV-DC02', 'Server', 'ok', 5),
         rij('Datto SaaS Protection', 'Stichting Zorgpunt', 'Microsoft 365 - SharePoint', 'SaaS', 'ok', None),
         rij('Datto Endpoint Backup', 'Stichting Zorgpunt', 'PC-RECEPTIE', 'Endpoint', 'paused', None, 'Back-up staat op pauze.'),
     ] + [rij('Datto Endpoint Backup', 'Justdata', n, 'Endpoint', st, h) for n, st, h in (
@@ -958,8 +959,9 @@ def _bk_overzicht(c, b):
         uit.append(k)
     uit.sort(key=lambda k: (volgorde[k['status']], k['name']))
     time.sleep(0.6)
-    return {'customers': uit, 'errors': {}, 'sources': ['Datto BCDR', 'Datto Endpoint Backup', 'Datto SaaS Protection', 'Unitrends'], 'at': '12:00', 'configured': True,
-            'busy': False, 'progress': {'Datto BCDR': {'status': 'klaar', 'count': 3, 'sec': 17}, 'Datto Endpoint Backup': {'status': 'klaar', 'count': 4, 'sec': 1}, 'Datto SaaS Protection': {'status': 'klaar', 'count': 4, 'sec': 29}}}
+    return {'customers': uit, 'errors': {}, 'sources': ['Datto BCDR', 'Datto Endpoint Backup', 'Datto SaaS Protection', 'Unitrends', 'UniView Endpoint Backup'], 'at': '12:00', 'configured': True,
+            'busy': False, 'progress': {'Datto BCDR': {'status': 'klaar', 'count': 3, 'sec': 17}, 'Datto Endpoint Backup': {'status': 'klaar', 'count': 4, 'sec': 1}, 'Datto SaaS Protection': {'status': 'klaar', 'count': 4, 'sec': 29},
+                                          'Unitrends': {'status': 'klaar', 'count': 2, 'sec': 1}, 'UniView Endpoint Backup': {'status': 'klaar', 'count': 1, 'sec': 1}}}
 
 
 def _bk_afvinken(c, b):

@@ -308,7 +308,8 @@ def werkplekken(devs: list[dict], klant: str, intune: list[dict] | None = None) 
 
 # ---------------------------------------------------------------- Back-up en herstel
 _BK = {'ok': ('in orde', 'g'), 'warn': ('aandacht', 'o'), 'err': ('mislukt', 'r'), 'unknown': ('onbekend', ''), 'paused': ('gepauzeerd', 'o')}
-_BRON_UITLEG = {'bcdr': 'Lokaal back-uptoestel met kopie in de Datto-cloud: volledige servers (image), herstel van bestanden of de hele server, ook virtueel opstarten bij uitval.',
+_BRON_UITLEG = {'uniview': 'Back-up van servers en pc\'s rechtstreeks naar de cloud via UniView (Unitrends).',
+                'bcdr': 'Lokaal back-uptoestel met kopie in de Datto-cloud: volledige servers (image), herstel van bestanden of de hele server, ook virtueel opstarten bij uitval.',
                 'endpoint': 'Back-up van losse pc\'s en servers naar de Datto-cloud (image), herstel van bestanden of het hele apparaat.',
                 'saas': 'Back-up van Microsoft 365: postvakken, OneDrive, SharePoint en Teams, meerdere keren per dag.',
                 'unitrends': 'Back-up van servers en virtuele machines via Unitrends.'}
