@@ -113,6 +113,20 @@ def maak_msi(app_map: Path, uit: Path, v: str, werk: Path) -> Path | None:
     return msi
 
 
+MAC_MENU = '''
+import AppKit, Foundation
+from m365beheer import spelling
+from webview.platforms import cocoa
+assert spelling.rechtsklik_mac(), 'aanzetten lukte niet'
+w = cocoa.BrowserView.WebKitHost.alloc().initWithFrame_(Foundation.NSMakeRect(0, 0, 100, 100))
+m = AppKit.NSMenu.alloc().init()
+m.addItemWithTitle_action_keyEquivalent_('Plak', 'paste:', '')
+w.willOpenMenu_withEvent_(m, None)
+assert m.numberOfItems() == 1, 'menu is nog leeg'
+print('Rechtermuismenu: goed')
+'''
+
+
 def main() -> None:
     from m365beheer.updater import architectuur, kanaal
     v, plat, arch = versie(), kanaal(), architectuur()
@@ -124,6 +138,10 @@ def main() -> None:
         if not (fe / 'node_modules').is_dir():
             run(['npm', 'ci', '--no-audit', '--no-fund'], fe)
         run(['npm', 'run', 'build'], fe)
+
+    if sys.platform == 'darwin':   # rechtermuismenu (plakken) echt aan? pywebview maakt het anders leeg (v2.130.1)
+        stap('Rechtermuismenu op de Mac controleren')
+        run([sys.executable, '-c', MAC_MENU], cwd=HIER / 'backend')
 
     stap('Python-app bouwen (PyInstaller)')
     # Bouwen buiten OneDrive: sneller, en OneDrive kan geen bestanden vergrendelen tijdens het bouwen

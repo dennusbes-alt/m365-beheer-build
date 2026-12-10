@@ -86,3 +86,19 @@ def rechtsklik_aan() -> None:
             log.warning('Rechtermuismenu aanzetten lukte niet: %s', e)
     on_webview_ready._jd = True
     ec.EdgeChrome.on_webview_ready = on_webview_ready
+
+
+def rechtsklik_mac() -> bool:
+    """Rechtermuismenu op de Mac aan (v2.130.1). pywebview maakt het menu buiten debug altijd leeg, waardoor knippen, kopieren en
+    plakken met de rechtermuisknop nergens werkte. De interface laat het menu alleen toe in invoervelden en bij geselecteerde tekst."""
+    try:
+        import objc
+        from webview.platforms import cocoa
+
+        def willOpenMenu_withEvent_(self, menu, event):  # noqa: N802
+            return None   # menu van macOS laten staan
+        objc.classAddMethods(cocoa.BrowserView.WebKitHost, [willOpenMenu_withEvent_])
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning('Rechtermuismenu op de Mac aanzetten lukte niet: %s', e)
+        return False

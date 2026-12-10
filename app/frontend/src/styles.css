@@ -2143,6 +2143,12 @@ select option { color: var(--tx); font-weight: 400; background: #fff }
 @keyframes mark-punt { 0%, 80%, 100% { opacity: .3; transform: scale(.8) } 40% { opacity: 1; transform: scale(1.1) } }
 @media print { .mark-dicht, .mark-paneel { display: none } }
 
+/* v2.130.1: rechtsklik op niet-selecteerbare tekst = eigen menu 'Kopiëren' (kopieren.js) */
+.kopm { position: fixed; z-index: 100000; background: #fff; border: 1px solid #d9e6ef; border-radius: 11px; box-shadow: 0 12px 34px rgba(0, 63, 107, .22); padding: 6px; max-width: 340px }
+.kopm button { display: flex; flex-direction: column; gap: 2px; width: 100%; border: 0; background: none; font: inherit; color: #323841; text-align: left; padding: 7px 12px; border-radius: 7px; cursor: pointer }
+.kopm button:hover { background: #e6f2f9 }
+.kopm span { font-size: 12px; color: #5d7486; overflow-wrap: anywhere }
+
 /* v2.100.1: tekst is weer te selecteren in het app-venster (pywebview text_select); knoppen en tabbladen blijven onselecteerbaar */
 button, .btn, [role=tab], .tabs, .grp, .chip, .mark-bol { -webkit-user-select: none; user-select: none }
 

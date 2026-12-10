@@ -156,5 +156,6 @@ if (typeof document !== 'undefined') {
     if (bewerkbaar(el) || (el?.closest && el.closest('textarea,input,[contenteditable="true"]'))) return;
     if (String(window.getSelection?.() || '').trim()) return;
     e.preventDefault();
+    import('./kopieren.js').then((m) => m.kopieMenu(e));   // knoppen, chips en kolomkoppen: 'Kopiëren' (v2.130.1)
   });
 }

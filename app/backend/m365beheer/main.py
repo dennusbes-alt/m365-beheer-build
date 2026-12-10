@@ -374,6 +374,9 @@ def main() -> None:
                     from . import spelling   # Nederlandse spellingscontrole + rechtsklik met suggesties (v2.103.3)
                     spelling.profiel_instellen(profiel)
                     spelling.rechtsklik_aan()
+                if sys.platform == 'darwin':
+                    from . import spelling
+                    spelling.rechtsklik_mac()
                 webview.start(private_mode=False, storage_path=str(profiel))
             except TypeError:   # oudere pywebview zonder storage_path
                 webview.start(private_mode=False)

@@ -13,7 +13,7 @@ const SOORT = { incident: 'Incident', service: 'Service request', change: 'Wijzi
 
 const plat = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();   // 'kubra' vindt ook 'Kübra'
 const contact = (x) => (typeof x?.contact === 'string' ? x.contact : x?.contact?.name || '');   // lijst = naam, ticketvenster = object
-const zoekt = (x, q) => plat(q).split(/\s+/).every((w) => plat(`${x.number} ${x.title} ${x.contact || ''} ${x.contactEmail || ''} ${x.assigned || ''}`).includes(w));
+const zoekt = (x, q) => plat(q).replace(/(\S)\s*[(<][^()<>]*@[^()<>]*[)>]/g, '$1').split(/\s+/).every((w) => plat(`${x.number} ${x.title} ${x.contact || ''} ${x.contactEmail || ''} ${x.assigned || ''}`).includes(w));
 
 // ---------------------------------------------------------------- samenvoegen
 // Vanuit één ticket: kies de andere tickets (zelfde klant) en welk ticket blijft. Vanuit een selectie (tickets): alleen kiezen welk blijft.
