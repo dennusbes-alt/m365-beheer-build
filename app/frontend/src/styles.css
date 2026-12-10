@@ -4574,3 +4574,64 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .pf-login small { flex-basis: 100% }
 .pf-kies { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; margin: 8px 0; border: 1px solid var(--bd); border-radius: 10px; cursor: pointer }
 .pf-kies:has(input:checked) { border-color: var(--cy); background: var(--acl) } .pf-kies input { margin-top: 3px }
+
+/* Vaste telefonie-werkwijze (TelProc.jsx) */
+.telp h3 { display: flex; gap: 8px; align-items: center }
+.telp-kaart.bezig { border-left: 4px solid var(--or) }
+.telp-intro { margin: 0 0 10px; max-width: 70ch }
+.telp-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin: 4px 0 10px }
+.telp-start button { display: flex; gap: 10px; align-items: center; text-align: left; padding: 12px 14px; border: 2px solid var(--bd); border-radius: 10px; background: #fff; color: var(--sl); cursor: pointer }
+.telp-start button:hover { border-color: var(--bd2) }
+.telp-start button.on { border-color: var(--hd); background: #eef7fc }
+.telp-start button:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
+.telp-start button > svg { flex: none; color: var(--hd) }
+.telp-start span { flex: 1; min-width: 0 }
+.telp-start b, .telp-start small { display: block }
+.telp-start b { color: var(--navy) }
+.telp-start small { color: var(--mu) }
+.telp-run { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0 }
+.telp-run + .telp-run { border-top: 1px solid var(--bd) }
+.telp-run > svg { flex: none; color: var(--hd) }
+.telp-run-t { flex: 1; min-width: 180px }
+.telp-run-t b, .telp-run-t small { display: block }
+.telp-run-t small { color: var(--mu) }
+.telp-feiten { display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; color: var(--mu); margin: 0 0 12px }
+.telp-feiten b { color: var(--navy) }
+.telp-feiten .btn { margin-left: auto }
+.telp-stappen { list-style: none; margin: 12px 0; padding: 0 }
+.telp-stappen > li { display: flex; gap: 12px; padding: 0 0 14px; position: relative }
+.telp-stappen > li:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--bd) }
+.telp-stappen > li.af:not(:last-child)::before { background: var(--gr) }
+.telp-nr { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13.5px; background: #fff; border: 2px solid var(--bd2); color: var(--mu); position: relative }
+.telp-stappen .af .telp-nr { background: var(--gr); border-color: var(--gr); color: #fff }
+.telp-stappen .nu .telp-nr { background: var(--hd); border-color: var(--hd); color: #fff }
+.telp-in { flex: 1; min-width: 0; padding-top: 3px }
+.telp-kop { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: baseline }
+.telp-kop small { color: var(--mu) }
+.telp-stappen .later .telp-kop b { color: var(--mu); font-weight: 400 }
+.telp-stappen .nu .telp-kop b { color: var(--navy); font-size: 17px }
+.telp-stap { margin-top: 8px; padding: 14px 16px; border: 1px solid var(--bd2); border-radius: 10px; background: #f8fbfd }
+.telp-stap ul { margin: 10px 0; padding-left: 20px; max-width: 75ch }
+.telp-stap ul li { margin: 3px 0 }
+.telp-pad { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--navy) }
+.telp-pad span { display: inline-flex; align-items: center; gap: 4px }
+.telp-pad svg { color: var(--mu) }
+.telp-kopies { display: grid; gap: 6px; margin: 10px 0 }
+.telp-kopie { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 6px 6px 12px; background: #fff; border: 1px solid var(--bd); border-radius: 8px }
+.telp-kopie small { color: var(--mu); min-width: 130px }
+.telp-kopie b { flex: 1; min-width: 120px; user-select: text; overflow-wrap: anywhere }
+.telp-velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; margin: 4px 0 12px }
+.telp-velden input, .telp-mail > input, .telp-stop input { width: 100% }
+.telp-abo { display: flex; gap: 12px; align-items: center; padding: 12px 14px; margin: 10px 0; border: 2px solid var(--gr); border-radius: 10px; background: #fff }
+.telp-abo.twijfel { border-color: var(--or) }
+.telp-abo svg { flex: none; color: var(--gr) }
+.telp-abo b, .telp-abo small { display: block }
+.telp-abo b { font-size: 17px; color: var(--navy); user-select: text }
+.telp-abo small { color: var(--mu) }
+.telp-stop { padding: 10px 14px 4px; border: 1px solid var(--bd2); border-radius: 10px }
+.telp .card + .card, .telp-twee { margin-top: 14px }
+.telp-twee { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 14px }
+.telp-twee .card + .card { margin-top: 0 }
+.telp-tabel { overflow-x: auto }
+.telp-som { margin: 0 0 6px }
+.telp-som small { color: var(--mu) }

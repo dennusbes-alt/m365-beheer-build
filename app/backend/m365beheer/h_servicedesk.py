@@ -495,6 +495,11 @@ def sd_afsluiten(c: Ctx, b: dict) -> dict:
         x['_start'] = _start_lokaal(x.get('start'), int(x.get('minutes') or 0))
         if x.get('end') not in ('complete', 'invoice'):
             raise ApiFout('Kies bij elk ticket Complete of Ready to Invoice.')
+        from .h_telproc import eis_klaar
+        try:   # klant met een vaste telefonie-werkwijze: eerst alle stappen klaar
+            eis_klaar(x['id'])
+        except ApiFout as e:
+            raise ApiFout(f"Ticket {x.get('number') or x['id']}: {e}") from None
         if x['end'] == 'invoice':   # welke licentie/telefonie? anders geen Ready to Invoice
             from .h_licenties import afronden_controleren
             try:
@@ -560,6 +565,8 @@ def sd_tijd(c: Ctx, b: dict) -> dict:
     eind_keuze = b.get('end') if b.get('end') in ('complete', 'invoice') else None
     st = None
     if eind_keuze:   # eerst controleren, zodat er bij een ontbrekende status ook geen tijd geboekt wordt
+        from .h_telproc import eis_klaar
+        eis_klaar(t['id'])
         st = A.eindstatussen(at, inst).get(eind_keuze)
         if st is None:
             raise ApiFout("De status 'Ready to Invoice' bestaat niet in Autotask; er is niets geboekt." if eind_keuze == 'invoice' else 'Er is geen afgeronde status gevonden in Autotask; er is niets geboekt.')
@@ -732,6 +739,8 @@ def sd_status(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     at = A._at()
     t = _ticket(at, b['id'])
+    from .h_telproc import eis_klaar_status
+    eis_klaar_status(at, t['id'], b['status'])
     at.req('PATCH', 'Tickets', {'id': t['id'], 'status': int(b['status'])})
     _CACHE.clear()
     lab = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}

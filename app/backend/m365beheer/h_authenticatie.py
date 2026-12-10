@@ -111,7 +111,7 @@ def open_url(c: Ctx, b: dict) -> dict:
     host = (u.hostname or '').lower()
     toegestaan = {'portal.azure.com', 'entra.microsoft.com', 'admin.microsoft.com', 'security.microsoft.com', 'admin.exchange.microsoft.com',
                   'partner.microsoft.com', 'intune.microsoft.com', 'endpoint.microsoft.com', 'purview.microsoft.com',
-                  'compliance.microsoft.com', 'learn.microsoft.com', 'unifi.ui.com'}
+                  'compliance.microsoft.com', 'learn.microsoft.com', 'unifi.ui.com', 'kubus.justdata.nl'}
     # Servicedesk: tickets in Autotask en kennisdocumenten in IT Glue
     if u.scheme != 'https' or not (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com', 'postnl.nl', '.postnl.nl', '.dhl.com', '.dhl.nl', '.dhl.de', '.dpd.nl', '.dpd.com', '.ups.com', '.gls-info.nl', '.gls-group.eu', '.gls-group.com', '.fedex.com', '.trunkrs.nl', '.budbee.com', '.dhlparcel.nl', '.dhlecommerce.nl', '.sendcloud.sc', '.sendcloud.com', '.myparcel.me', '.myparcel.nl'))):
         raise ApiFout('Deze link mag de app niet openen.')

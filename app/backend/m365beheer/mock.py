@@ -1745,7 +1745,9 @@ def _sdq(queue, max_=300):
           t(103, 'Printer op de tweede verdieping offline', 'Installatiebedrijf Bos', 33, 3, st='In Progress'),
           t(104, 'Nieuwe medewerker per 1 december: Sanne', 'Bakkerij De Korenaar', 34, 26, st='In Progress', prio='Low'),
           t(105, 'Datto: back-up mislukt op SRV-APP01', 'Bakkerij De Korenaar', None, 1.5, prio='High'),
-          t(106, 'Teams-vergadering geen geluid', 'Stichting Zorgpunt', 30, 5, st='In Progress')]
+          t(106, 'Teams-vergadering geen geluid', 'Stichting Zorgpunt', 30, 5, st='In Progress'),
+          t(107, 'Nieuwe medewerker: Lotte Verhoeven per maandag', 'Installatiebedrijf Bos', 30, 2, st='In Progress'),
+          t(108, 'Medewerker uit dienst: Tom Willems', 'Installatiebedrijf Bos', 30, 2.5, st='In Progress')]
     l2 = [t(201, 'Intune: laptops schrijven niet in', 'Stichting Zorgpunt', 31, 30, st='In Progress', q=29682834),
           t(202, 'Firewall: VPN-tunnel valt weg', 'Advocatenkantoor De Wit', None, 4, q=29682834, prio='High'),
           t(203, 'Migratie fileserver naar SharePoint', 'Installatiebedrijf Bos', 32, 120, st='In Progress', q=29682834, due=72),
@@ -4111,7 +4113,7 @@ def _tg_installeer():
                        'rejectedAt': (_dt.now() - _td(days=5)).strftime('%Y-%m-%d %H:%M')}}}))
     # telefonie: een paar telefonieaanvragen en wijzigingen voor het maandoverzicht
     nu = _dt.now()
-    _HBK.GEDEELD.schrijf_raw('ipone-klanten', _j.dumps({'customers': {'Bakkerij De Korenaar': {'BUNDLE_3078': 4, 'BUNDLE_3837': 3}}}))
+    _HBK.GEDEELD.schrijf_raw('ipone-klanten', _j.dumps({'customers': {'Bakkerij De Korenaar': {'BUNDLE_3078': 4, 'BUNDLE_3837': 3}, 'Installatiebedrijf Bos': {'BUNDLE_3894': 12, 'BUNDLE_3897': 3}}, 'at': _dt.now().strftime('%d-%m-%Y')}))
     _HBK.GEDEELD.schrijf_raw('licentie-aanvragen', _j.dumps([
         {'id': 'tel0000001', 'at': nu.strftime('%Y-%m-%d %H:%M'), 'by': 'Eerste Lijn A', 'byMail': 'a@voorbeeld.nl', 'byId': 31, 'companyId': 501, 'company': 'Bakkerij De Korenaar',
          'product': 'Vaste telefonie GO! Contact gebruiker uitgebreid - PAYGO', 'qty': 1, 'note': 'Nieuwe medewerker per maandag', 'ticketId': 101, 'ticketNumber': 'T20261128.0101',
@@ -6036,3 +6038,14 @@ if _os.environ.get('M365_SCHERM'):
         c.staat.beheerder = {**c.staat.beheerder, 'scherm': True}
         return {**r, 'user': c.staat.beheerder}
     API['auth.login'] = _l_tv
+
+
+# ---------- v2.130: vaste telefonie-werkwijze: in de testmodus voor 'Installatiebedrijf Bos' (tickets 107 en 108) ----------
+def _mock_telproc():
+    import hashlib
+    from . import h_licenties as L, h_telproc as T
+    T.KLANTEN.add(hashlib.sha256(b'installatiebedrijf').hexdigest())
+    L.afronden_vastleggen = lambda c, at, tid, ch: [f"+{x['qty']} {x['product']} op 'Diensten' (testmodus)" for x in ch]
+
+
+_mock_telproc()

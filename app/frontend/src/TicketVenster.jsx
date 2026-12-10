@@ -38,6 +38,7 @@ import { TweedeBehandelaars } from './Tweede.jsx';
 import { TijdKlok, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
+import { TelProcKaart } from './TelProc.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
@@ -122,6 +123,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           {/* v2.124.8: één regel met wat er aan het ticket hangt (contract, producten, bestelling, licentie, offerte); de kaarten zelf onder Acties */}
           <AfnameStrip t={tk} gen={gen} />
           <LicentieKaart t={tk} l={t.license} omg={omg} />{/* alleen bij een actie die nu kan (bijv. gebruiker aanmaken): blijft boven */}
+          <TelProcKaart t={tk} gen={gen} klaar={klaar} />{/* alleen bij een klant met een vaste telefonie-werkwijze */}
           <Beschrijving t={t} wijzig={wijzig} />
           <Card title="Acties" icon={ListChecks} className="tv-acties-kaart"><Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} /></Card>
           <AfnameKaart key={`af-${gen || 0}`} t={tk} onActie={klaar} />

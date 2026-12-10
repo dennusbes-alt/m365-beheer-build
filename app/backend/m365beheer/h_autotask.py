@@ -1848,6 +1848,8 @@ def at_boek(c: Ctx, b: dict) -> dict:
     sluit = b.get('sluit')
     if sluit in ('complete', 'invoice') and s and (s.get('ticket') or ticket) and (s.get('ticket') or ticket).get('soort') != 'taak':
         t = s.get('ticket') or ticket
+        from .h_telproc import eis_klaar
+        eis_klaar(t['id'])
         at = _at()
         inst = _instellingen()
         status = eindstatussen(at, inst)[sluit]

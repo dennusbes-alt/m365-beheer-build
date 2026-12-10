@@ -188,6 +188,9 @@ def wijzig(c: Ctx, b: dict) -> dict:
     if 'resolution' in b and str(b['resolution'] or '').strip() != (t.get('resolution') or '').strip():
         body['resolution'] = str(b['resolution'] or '').strip()[:7900]
         wat.append('oplossing bijgewerkt')
+    if b.get('status') not in (None, '') and str(b['status']) != str(t.get('status')):
+        from .h_telproc import eis_klaar_status
+        eis_klaar_status(at, t['id'], b['status'])
     for veld, sleutel, naam in (('status', 'status', 'status'), ('priority', 'priority', 'prioriteit'), ('queueID', 'queueId', 'queue')):
         if b.get(sleutel) not in (None, '') and str(b[sleutel]) != str(t.get(veld)):
             body[veld] = int(b[sleutel])

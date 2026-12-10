@@ -9,6 +9,7 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { LicentieKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { useM365 } from './koppelingen.js';
+import { TelProcHint, telStart, useTelProc } from './TelProc.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -118,6 +119,7 @@ function UitDienstVenster({ t, omg, close }) {
   const [lic, setLic] = useState({ row: null, qty: 1 });
   const m365 = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = m365 === undefined || m365.ok;
+  const tp = useTelProc(t);
   const [srv, setSrv] = useState({ sam: '', hand: false, groups: false });
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
@@ -133,6 +135,7 @@ function UitDienstVenster({ t, omg, close }) {
   const start = async () => {
     setBezig(true);
     const gedaan = [];
+    await telStart(tp, t, 'uit', naam, v.email);
     try {
       if (doen.server) {
         const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups },
@@ -188,6 +191,7 @@ function UitDienstVenster({ t, omg, close }) {
       <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>
       </div>
+      <TelProcHint tp={tp} soort="uit" />
       <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
         <Btn v="p" icon={UserMinus} disabled={!kan} onClick={start}>{bezig ? 'Bezig...' : doen.lic || doen.server ? 'Uitvoeren' : 'Microsoft 365 openen'}</Btn></div>
     </>);
@@ -210,6 +214,8 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const [m365W, setM365] = useState(!opts.alleenServer && !(heeftServer && cfg.sync));
   const bestaat = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = bestaat === undefined || bestaat.ok;
+  const tpW = useTelProc(t);
+  const tp = opts.alleenServer ? null : tpW;
   const m365 = m365W && kanM365;
   const [srv, setSrv] = useState({ template: cfg.template || '', sam: vo.given ? sam(vo.given, vo.sur || '') : '', samHand: false, pw: genPw() });
   const [lic, setLic] = useState({ product: '', qty: 1 });
@@ -233,6 +239,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const uitvoeren = async () => {
     setBezig(true);
     const gedaan = [];
+    await telStart(tp, t, 'nieuw', `${v.given.trim()} ${v.sur.trim()}`);
     if (server && await serverStarten()) gedaan.push('server');
     if (licKeuze === 'bestellen') {
       const r = await act('lic.aanvragen', { ...licVelden(lic), qty: +lic.qty || 1, note: `Nieuwe gebruiker ${v.given.trim()} ${v.sur.trim()}`, ticketId: t.id,
@@ -307,6 +314,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}><Package size={14} /><span style={{ flex: 1 }}><b>Hardware nodig?</b> <span className="hint" style={{ margin: 0 }}>Bijv. laptop of headset: zoek in de voorraad of laat het bestellen.</span></span>
             <Btn s icon={Package} onClick={() => productenOpTicket(t)}>Voorraad / bestellen</Btn></div>}
         </>}
+        <TelProcHint tp={tp} soort="nieuw" />
         <div className="foot"><button className="btn" onClick={() => close()}>Annuleren</button>
           <button className="btn p" disabled={!kan} onClick={uitvoeren}><Play size={14} /> {knop}</button></div>
       </>}

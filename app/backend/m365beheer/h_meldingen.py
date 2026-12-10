@@ -294,6 +294,8 @@ def _bereken(c: Ctx) -> dict:
     items += veilig(_signify, c.staat)
     items += veilig(_offertes, c)
     items += veilig(_prijzen, c)
+    from .h_telproc import melding as _vrije_extensies
+    items += veilig(_vrije_extensies, c)
     volgorde = {'soc': 0, 'darkweb': 1, 'signify': 2, 'servicecall': 0, 'todo': 1, 'licentie': 2, 'offerte': 2, 'tijd': 2, 'reactie': 3, 'ticket': 4, 'voorraad': 5, 'wachten': 6}
     items.sort(key=lambda x: (volgorde.get(x['kind'], 9), x.get('at') or ''))
     uit = {'items': items}

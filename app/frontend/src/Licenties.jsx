@@ -68,7 +68,13 @@ export function TelefonieKeuze({ t, value, onChange }) {
     </div>);
 }
 
-export async function telefonieAanvragen(t, teken = 1) {
+// Klant met een vaste telefonie-werkwijze (nieuwe medewerker / uit dienst): die opent vanzelf in plaats van de gewone aanvraag.
+// gewoon = toch de gewone aanvraag (bijv. extra nummer).
+export async function telefonieAanvragen(t, teken = 1, gewoon = false) {
+  if (!gewoon && t.id) {
+    const w = await api('tel.proc.info', { companyId: t.companyId, company: t.company || '', ticketId: t.id }, { quiet: true }).catch(() => null);
+    if (w?.active) return (await import('./TelProc.jsx')).telefonieWerkwijze(t, { soort: teken < 0 ? 'uit' : 'nieuw' });
+  }
   const r = await openModal((close) => <TelefonieVenster t={t} teken={teken} close={close} />, { wide: true });
   if (!r) return false;
   const x = await act('lic.aanvragen', r, { msg: 'Telefonie aanvragen...' });
@@ -546,6 +552,7 @@ function Rij({ x, d, laad, focus }) {
 
 // Maandwijzigingen (Wijzigingen.jsx; lazy: Wijzigingen.jsx gebruikt zelf LicentieKeuze uit dit bestand)
 const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
+const VrijeExtensies = lazy(() => import('./TelProc.jsx').then((m) => ({ default: m.VrijeExtensies })));
 
 export default function Licenties() {
   const [weergave, setWeergave] = useState('open');
@@ -554,8 +561,9 @@ export default function Licenties() {
       <div className="rk-pills" style={{ margin: '0 0 10px' }}>
         <button type="button" className={weergave === 'open' ? 'on' : ''} onClick={() => setWeergave('open')}><KeyRound size={13} /> Aanvragen (licenties en telefonie)</button>
         <button type="button" className={weergave === 'maand' ? 'on' : ''} onClick={() => setWeergave('maand')}><CalendarRange size={13} /> Maandwijzigingen (Exact)</button>
+        <button type="button" className={weergave === 'vrij' ? 'on' : ''} onClick={() => setWeergave('vrij')}><Phone size={13} /> Vrije extensies</button>
       </div>
-      {weergave === 'maand' ? <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense> : <Aanvragen />}
+      {weergave === 'vrij' ? <Suspense fallback={<Loading text="Laden..." />}><VrijeExtensies /></Suspense> : weergave === 'maand' ? <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense> : <Aanvragen />}
     </>);
 }
 

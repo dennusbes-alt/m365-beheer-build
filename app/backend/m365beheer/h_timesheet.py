@@ -244,6 +244,9 @@ def ts_nieuw(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
     _zet_auth(c)
     wijz = []
+    if b.get('kind') in (None, 'ticket') and b.get('close'):
+        from .h_telproc import eis_klaar
+        eis_klaar(b.get('refId'))
     if b.get('kind') in (None, 'ticket') and b.get('close') == 'invoice':   # welke licentie/telefonie? (vóór het boeken)
         from .h_licenties import afronden_controleren
         wijz = afronden_controleren(b.get('refId'), b.get('changes'))

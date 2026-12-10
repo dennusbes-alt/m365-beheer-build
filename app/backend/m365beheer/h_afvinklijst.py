@@ -45,6 +45,9 @@ UIT = [('blokkeren', 'Aanmelden geblokkeerd'), ('sessies', 'Alle sessies afgemel
        ('backup', 'Back-up van de gebruiker behouden of gestopt volgens afspraak'), ('autotask', 'Contactpersoon in Autotask op inactief'),
        ('itglue', 'IT Glue bijgewerkt (accounts, apparaten, wachtwoorden)')]
 
+# alleen bij klanten met een vaste telefonie-werkwijze (h_telproc); vinkt zichzelf af als die werkwijze klaar is
+TELEFONIE = ('telefonie', 'Telefonie geregeld volgens de vaste werkwijze (kaart Telefonie in het ticket)')
+
 
 def _stand(vers: bool = False) -> dict:
     w = GEDEELD.lees_raw('afvinklijsten', 0 if vers else 60)
@@ -168,7 +171,7 @@ def _intern(at) -> int | None:
     return None
 
 
-def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | None:
+def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str = '') -> dict | None:
     """Afvinklijst aanmaken (ticket + checklist + beschrijving + IT Glue)."""
     from . import h_autotask as A
     klant = (A._klanten().get(tid) or {})
@@ -196,6 +199,14 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | No
     if ticket.get('soort') == 'taak':   # een projecttaak heeft geen checklist
         return None
     sjabloon = NIEUW if soort == 'nieuw' else UIT
+    try:   # klant met een vaste telefonie-werkwijze: stap erbij en de werkwijze klaarzetten op dit ticket
+        from . import h_telproc
+        if h_telproc.begin(soort, ticket['id'], ticket.get('number', ''), klant.get('companyId'), klant.get('name') or '', medewerker, email):
+            sjabloon = [*sjabloon, TELEFONIE]
+            if not h_telproc.open_op_ticket(ticket['id']):   # was al helemaal geregeld
+                gedaan = gedaan | {'telefonie'}
+    except Exception as e:  # noqa: BLE001
+        log.info('Afvinklijst, telefonie-werkwijze: %s', e)
     l = {'ticketId': int(ticket['id']), 'ticketNumber': ticket.get('number', ''), 'tid': tid, 'soort': soort, 'medewerker': medewerker,
          'company': klant.get('name') or '', 'org': (t_obj.naam if t_obj else '') or klant.get('name') or '', 'at': datetime.now().isoformat(timespec='minutes'),
          'items': [{'key': k, 'tekst': tekst, 'done': k in gedaan, 'atId': None} for k, tekst in sjabloon]}
@@ -225,11 +236,14 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set) -> dict | No
 def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> None:
     """Vanuit server.py na een geslaagde actie: bij nieuwe gebruiker of uit dienst de afvinklijst (achtergrond)."""
     if actie == 'user.create':
+        email = str((data or {}).get('upn') or '')
         soort, naam, gedaan = 'nieuw', str(body.get('name') or (data or {}).get('upn') or ''), _gedaan_nieuw(body, data or {})
     elif actie == 'offboard' and not (data or {}).get('confirm'):
+        email = ''
         soort, naam, gedaan = 'uit', '', _gedaan_uit(body)
         try:
             u = c.g.get(f"/users/{body['id']}?$select=displayName,userPrincipalName") if c is not None else {}
+            email = str((u or {}).get('userPrincipalName') or '')
             naam = (u or {}).get('displayName') or (u or {}).get('userPrincipalName') or str(body.get('id'))
         except Exception:  # noqa: BLE001
             naam = str(body.get('name') or body.get('id') or 'medewerker')
@@ -238,7 +252,7 @@ def na_actie(staat, tid: str, actie: str, body: dict, data: dict, c=None) -> Non
 
     def werk():
         try:
-            maak(staat, tid, soort, naam, gedaan)
+            maak(staat, tid, soort, naam, gedaan, email)
         except Exception as e:  # noqa: BLE001
             log.info('Afvinklijst %s %s: %s', soort, naam, e)
     threading.Thread(target=achtergrond_fn(werk), daemon=True).start()
@@ -319,6 +333,9 @@ def lijst_vink(c: Ctx, b: dict) -> dict:
         if not l:
             raise ApiFout('Geen afvinklijst bij dit ticket.')
         i = l['items'][int(b['index'])]
+        if i['key'] == 'telefonie' and b.get('done') and not b.get('vanzelf'):
+            from .h_telproc import eis_klaar
+            eis_klaar(l['ticketId'])
         i['done'] = bool(b.get('done'))
         _bewaar(d)
     if i.get('atId'):
@@ -340,6 +357,16 @@ def lijst_vink(c: Ctx, b: dict) -> dict:
         _bewaar(d)
     c.L(f"Afvinklijst {l['medewerker']}: '{i['tekst']}' {'afgevinkt' if i['done'] else 'weer open'}.")
     return {'list': l, 'errors': fout}
+
+
+def vink_sleutel(c: Ctx, ticket_id, sleutel: str) -> None:
+    """Een stap afvinken op sleutel (bijv. telefonie klaar); geen lijst of al afgevinkt = niets doen."""
+    l = _stand().get(str(int(ticket_id)))
+    if not l or (sleutel == 'telefonie' and __import__('m365beheer.h_telproc', fromlist=['x']).open_op_ticket(ticket_id)):
+        return   # twee medewerkers op een ticket: pas afvinken als de telefonie van allebei klaar is
+    n = next((n for n, i in enumerate(l['items']) if i['key'] == sleutel and not i['done']), None)
+    if n is not None:
+        lijst_vink(c, {'ticketId': ticket_id, 'index': n, 'done': True, 'vanzelf': True})
 
 
 def heeft_lijst(ticket_ids) -> set:
