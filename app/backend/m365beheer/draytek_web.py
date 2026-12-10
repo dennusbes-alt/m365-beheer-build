@@ -87,6 +87,8 @@ class Tussenpost:
         self.verstuurd = 0.0               # firmware aangekomen bij de router
         self.bezig = False                 # firmware is onderweg
         self.fout = ''
+        self.vraag = False                 # op de knop Backup geklikt: het eerstvolgende bestand is de back-up
+        self.paden: list = []              # laatste aanvragen (pad, code, soort, grootte), voor het logboek
         post = self
 
         class H(BaseHTTPRequestHandler):
@@ -207,8 +209,10 @@ class Tussenpost:
                 self.fout = f'De router weigerde het firmwarebestand (code {r.status}).'
             else:
                 self.verstuurd = time.time()
-        cd = (r.getheader('Content-Disposition') or '').lower()
-        if r.status == 200 and len(data) > 500 and ('.cfg' in cd or h.path.split('?')[0].lower().endswith('.cfg') or ('attachment' in cd and not self.fw)):
+        cd, soort = (r.getheader('Content-Disposition') or '').lower(), (r.getheader('Content-Type') or '').lower().split(';')[0].strip()
+        self.paden = self.paden[-30:] + [(h.command, h.path.split('?')[0][:60], r.status, soort, len(data))]
+        bestand = self.vraag and not self.fw and not re.match(r'text/|image/|font/|application/(x-)?(javascript|json|xml|x-font|font)', soort or 'text/') and b'<html' not in data[:400].lower()
+        if r.status == 200 and len(data) > 500 and (bestand or '.cfg' in cd or h.path.split('?')[0].lower().endswith('.cfg') or ('attachment' in cd and not self.fw)):
             self.vangst = data
             return self._antwoord(h, 204)
         self._antwoord(h, r.status, data, uit)
@@ -222,9 +226,13 @@ JS = r"""
   function alle(s) { var u = []; F.forEach(function (f) { try { Array.prototype.forEach.call(f.document.querySelectorAll(s), function (e) { u.push([f, e]); }); } catch (e) {} }); return u; }
   function tekst(e) { return String(e.value || e.textContent || '').replace(/\s+/g, ' ').trim(); }
   function knop(re) { return alle('input[type=button],input[type=submit],button,a.btn,a.button').filter(function (x) { return zicht(x[1]) && !x[1].disabled && re.test(tekst(x[1])); })[0]; }
-  function link(re) { return alle('a,li,span,td').filter(function (x) { return re.test(tekst(x[1])) && x[1].children.length < 2; }); }
+  function link(re) { return alle('a,li,span,td,th,div,p,b,font,label,dt,dd,h1,h2,h3,h4').filter(function (x) {
+    return re.test(tekst(x[1])) && !Array.prototype.some.call(x[1].children, function (c) { return re.test(tekst(c)); }); }); }
+  function klik(x) { ['mouseover', 'mousedown', 'mouseup'].forEach(function (n) { x[1].dispatchEvent(new x[0].MouseEvent(n, { bubbles: true, cancelable: true, view: x[0] })); }); x[1].click(); }
   function zet(f, e, v) { e.value = v; ['input', 'change', 'keyup'].forEach(function (n) { e.dispatchEvent(new f.Event(n, { bubbles: true })); }); }
-  function ja() { F.forEach(function (f) { try { f.confirm = function () { return true; }; f.alert = function (m) { window.top.__jdMeld = String(m); }; } catch (e) {} }); }
+  function ja() { F.forEach(function (f) { try { f.confirm = function () { return true; }; f.alert = function (m) { window.top.__jdMeld = String(m); };
+    f.open = function (u) { if (u && !/^(javascript|about):/i.test(u)) f.location.href = u; return f; };
+    Array.prototype.forEach.call(f.document.querySelectorAll('[target=_blank],[target=_new]'), function (e) { e.removeAttribute('target'); }); } catch (e) {} }); }
   var A = __ARGS__, R = {};
   ja();
   if (A.doe === 'kijk') {
@@ -242,7 +250,11 @@ JS = r"""
     R.ok = !!(u && p && k); if (R.ok) { zet(u[0], u[1], A.u); zet(p[0], p[1], A.p); k[1].click(); }
   } else if (A.doe === 'menu') {
     var re = new RegExp('^' + A.naam + '$', 'i'), l = link(re), z = l.filter(function (x) { return zicht(x[1]); })[0];
-    if (z) { z[1].click(); R.ok = true; } else { var s = link(/^system maintenance$/i).filter(function (x) { return zicht(x[1]); })[0]; if (s) s[1].click(); R.ok = false; }
+    var T = window.top, nu = Date.now(); if (T.__jdNaam !== A.naam) { T.__jdNaam = A.naam; T.__jdOpen = 0; T.__jdKeer = 0; }
+    R.ok = false;
+    if (z) { klik(z); R.ok = true; }
+    else if (T.__jdKeer >= 3 && l.length) { klik(l[0]); R.ok = true; }   // staat er wel, maar het uitklappen is niet te zien
+    else if (nu - T.__jdOpen > A.rust) { var s = link(/^system maintenance$/i); s = s.filter(function (x) { return zicht(x[1]); })[0] || s[0]; if (s) { T.__jdOpen = nu; T.__jdKeer++; klik(s); } }   // niet steeds klikken: dat klapt het menu weer dicht
   } else if (A.doe === 'bestand') {
     var b = alle('input[type=file]')[0]; R.ok = !!b && !!knop(/^upgrade$/i);
     if (R.ok && !window.top.__jdBestand) { window.top.__jdBestand = 'laden';
@@ -250,10 +262,21 @@ JS = r"""
         var t = new b[0].DataTransfer(); t.items.add(new b[0].File([d], A.naam, { type: 'application/octet-stream' })); b[1].files = t.files;
         b[1].dispatchEvent(new b[0].Event('change', { bubbles: true })); window.top.__jdBestand = b[1].files[0] && b[1].files[0].name === A.naam ? 'klaar' : 'fout';
       }).catch(function () { window.top.__jdBestand = 'fout'; }); }
-  } else if (A.doe === 'knop') { var q = knop(new RegExp('^(' + A.naam + ')$', 'i')); R.ok = !!q; if (q) q[1].click(); }
+  } else if (A.doe === 'knop') { var q = knop(new RegExp('^(' + A.naam + ')$', 'i')); R.ok = !!q; if (q) klik(q); }
+  else if (A.doe === 'vorm') {   // voor het logboek: hoe is dit menu opgebouwd (geen ingevulde waarden)
+    R.menu = alle('a,li,span,td,div,input[type=button],input[type=submit],button,input[type=file]').filter(function (x) { return x[1].type === 'file' || (tekst(x[1]).length < 60 && /backup|firmware|maintenance|upgrade/i.test(tekst(x[1]))); })
+      .map(function (x) { var e = x[1]; return [x[0].location.pathname, e.tagName, e.id || e.className || '', tekst(e).slice(0, 30), zicht(e) ? 'zichtbaar' : 'verborgen', String(e.getAttribute('onclick') || e.getAttribute('href') || '').slice(0, 70)].join(' | '); }).slice(0, 25);
+  }
   return JSON.stringify(R);
 })()
 """
+
+
+MENU_BACKUP, MENU_FW = r'(configuration|config) backup( */ *restore| and restore)?', r'firmware (upgrade|update)'
+
+
+def _heeft(w, naam: str) -> bool:
+    return any(re.fullmatch(naam, x, re.I) for x in _js(w, 'kijk').get('knoppen') or [])
 
 
 def _js(w, doe: str, **a) -> dict:
@@ -278,7 +301,10 @@ def _tot(fn, wacht: float, post: Tussenpost):
 
 def _vreemd(w, post: Tussenpost, stap: str) -> ApiFout:
     k = _js(w, 'kijk')
-    log.warning('DrayTek-pagina niet herkend bij %s: knoppen %s, paginas %s', stap, k.get('knoppen'), k.get('paginas'))
+    log.warning('DrayTek-pagina niet herkend bij %s: knoppen %s, paginas %s, melding %s', stap, k.get('knoppen'), k.get('paginas'), k.get('alert') or k.get('melding'))
+    for x in _js(w, 'vorm').get('menu') or []:
+        log.info('DrayTek-menu: %s', x)
+    log.info('DrayTek-verkeer: %s', post.paden[-12:])
     return ApiFout(f"De beheerpagina van deze router werkt anders dan de app verwacht (bij {stap}). Er is niets gewijzigd.")
 
 
@@ -318,8 +344,13 @@ def _sessie(r: dict, ww: str, werk, fw: dict | None = None):
 def backup(r: dict, ww: str) -> bytes:
     """Het configuratiebestand (.cfg) van de router."""
     def werk(w, post):
-        if not _tot(lambda: _js(w, 'menu', naam='(configuration|config) backup').get('ok'), 40, post) or not _tot(lambda: _js(w, 'knop', naam='back ?up').get('ok'), 30, post):
+        if not _tot(lambda: _js(w, 'menu', naam=MENU_BACKUP, rust=STAP * 3000).get('ok'), 40, post):
             raise _vreemd(w, post, 'Configuration Backup')
+        if not _tot(lambda: _js(w, 'kijk').get('knoppen') and _heeft(w, 'back ?up'), 30, post):
+            raise _vreemd(w, post, 'de knop Backup')
+        post.vraag = True
+        if not _js(w, 'knop', naam='back ?up').get('ok'):
+            raise _vreemd(w, post, 'de knop Backup')
         if not _tot(lambda: post.vangst, 60, post):
             raise _vreemd(w, post, 'het ophalen van de back-up')
         return post.vangst
@@ -331,7 +362,7 @@ def firmware(r: dict, ww: str, fw: dict, meld=lambda t: None) -> None:
     FW.bewaak(fw['file'], fw['data'], fw['series'], fw['version'])
 
     def werk(w, post):
-        if not _tot(lambda: _js(w, 'menu', naam='firmware upgrade').get('ok'), 40, post) or not _tot(lambda: _js(w, 'bestand', naam=fw['file']).get('ok'), 30, post):
+        if not _tot(lambda: _js(w, 'menu', naam=MENU_FW, rust=STAP * 3000).get('ok'), 40, post) or not _tot(lambda: _js(w, 'bestand', naam=fw['file']).get('ok'), 30, post):
             raise _vreemd(w, post, 'Firmware Upgrade')
         if _tot(lambda: (_js(w, 'kijk').get('bestand') or '') in ('klaar', 'fout') and _js(w, 'kijk')['bestand'], 60, post) != 'klaar':
             raise _vreemd(w, post, 'het kiezen van het bestand')
