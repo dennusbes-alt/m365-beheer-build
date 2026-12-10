@@ -237,7 +237,7 @@ def _vorm(d: dict) -> dict:
             'lastSeen': _v(d, 'lastSeen', 'lastSeenDate', standaard=''), 'os': _v(d, 'operatingSystem', 'os', standaard=''),
             'type': soort.get('category') or soort.get('type') or _v(d, 'deviceClass', standaard=''), 'ip': _v(d, 'intIpAddress', 'internalIp', standaard=''),
             'extIp': _v(d, 'extIpAddress', 'externalIp', standaard=''), 'av': av.get('antivirusProduct') or av.get('antivirusStatus') or '',
-            'avStatus': av.get('antivirusStatus') or '', 'patch': pm.get('patchStatus') or '', 'reboot': bool(_v(d, 'rebootRequired', standaard=False)),
+            'avStatus': av.get('antivirusStatus') or '', 'patch': pm.get('patchStatus') or '', 'patchPend': pm.get('patchesApprovedPending') or 0, 'patchNot': pm.get('patchesNotApproved') or 0, 'reboot': bool(_v(d, 'rebootRequired', standaard=False)),
             'portal': _v(d, 'portalUrl', standaard=''), 'remote': _v(d, 'webRemoteUrl', 'remoteUrl', standaard=''), 'domain': _v(d, 'domain', standaard='')}
 
 

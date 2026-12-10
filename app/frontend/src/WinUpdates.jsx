@@ -1,9 +1,10 @@
 // Bewaking > Windows-updates: alle Windows-computers van alle klanten in één schema (zoeken, filteren, sorteren), een beveiligingsupdate
 // forceren, Windows 10 naar 11 inplannen en de voortgang volgen. Intune of Datto RMM: de server kiest per computer (h_winupdates, h_win11).
+// Patchbeheer van Datto RMM is leidend (h_wupatch): kolom 'Beheerd door'; forceren kan daar alleen met een bewuste keuze (spoed) en via Datto.
 // Toepassen gaat altijd via één venster dat eerst bij de klanten controleert of het kan; er verandert niets voordat je bevestigt.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Building2, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, Clock, Copy, Download, ListChecks, MonitorUp, RefreshCw, RotateCcw, Search, ShieldAlert,
-  Undo2, Zap } from 'lucide-react';
+  ShieldOff, Undo2, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, csv, Loading, norm, SearchBox, SubNav } from './ui.jsx';
@@ -13,6 +14,8 @@ const STAND = { ok: ['Bijgewerkt', 'g'], behind: ['Update nodig', 'r'], reboot: 
 const ELIG = { ja: ['Geschikt', 'g'], nee: ['Niet geschikt', 'r'], onbekend: ['Nog controleren', 'o'] };
 const RONDE = { klaar: ['Klaar', 'g'], bezig: ['Bezig', 'b'], gepland: ['Gepland', 'b'], herstart: ['Wacht op herstart', 'o'], weg: ['Lang niet online', 'mu'], fout: ['Niet gelukt', 'r'] };
 const ROUTE = { intune: 'Intune', datto: 'Datto RMM' };
+const BEHEER = { datto: ['Datto-patchbeheer', 'g'], intune: ['Intune', 'b'], geen: ['Geen patchbeheer', 'r'], onbekend: ['Niet te bepalen', 'mu'], prive: ['Privéapparaat', 'mu'] };
+const BVOLG = { geen: 0, onbekend: 1, intune: 2, datto: 3, prive: 4 };
 const VOLG = { behind: 0, reboot: 1, old: 2, unknown: 3, ok: 4, nee: 2, onbekend: 1, ja: 0 };
 const gezien = (d) => (d.online || d.days === 0 ? 'vandaag' : d.days == null ? 'onbekend' : d.days === 1 ? 'gisteren' : `${d.days} dagen geleden`);
 const kortV = (v) => String(v || '').replace(', version ', ' ');
@@ -74,15 +77,17 @@ function Toepassen({ soort, ids, d, close }) {
   const [bezig, setBezig] = useState(false);
   const kijk = () => { setV(null); setFout(''); api('wu.vooraf', { devices: ids, kind: soort, release: d.release?.release || '' }, { quiet: true }).then(setV).catch((e) => setFout(e.message)); };
   useEffect(kijk, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const n = v?.ok.length || 0;
-  const klanten = new Set((v?.ok || []).map((x) => x.org)).size;
-  const via = (k) => (v?.ok || []).filter((x) => x.via === k).length;
+  const [spoed, setSpoed] = useState(false);
+  const wel = [...(v?.ok || []), ...(spoed ? v?.policy || [] : [])];
+  const n = wel.length;
+  const klanten = new Set(wel.map((x) => x.org)).size;
+  const via = (k) => wel.filter((x) => x.via === k).length;
   const start = soort === 'w11' && wanneer === 'datum' ? `${dag}T${tijd}` : '';
   const verleden = !!start && !(new Date(start) > new Date());
   const doe = async () => {
     setBezig(true);
-    const dev = v.ok.map((x) => x.id);
-    const r = soort === 'update' ? await act('wu.forceer', { devices: dev, release: d.release?.release || '', days: dagen })
+    const dev = wel.map((x) => x.id);
+    const r = soort === 'update' ? await act('wu.forceer', { devices: dev, release: d.release?.release || '', days: dagen, policy: spoed })
       : soort === 'w11' ? await act('wu.w11.plan', { devices: dev, version: versie, start }) : await act('wu.w11.controle', { devices: dev });
     setBezig(false);
     if (r) close(r);
@@ -93,11 +98,18 @@ function Toepassen({ soort, ids, d, close }) {
       <h3>{titel}</h3>
       {fout ? <Msg kind="err">{fout}</Msg> : !v ? <Loading text={`Vooraf controleren bij de klanten (${ids.length} computers). Er verandert nog niets...`} /> : (
         <>
-          <Msg kind={n ? 'ok' : 'warn'}>{n ? <span><b>{n} computer{n === 1 ? '' : 's'} bij {klanten} klant{klanten === 1 ? '' : 'en'}</b> gecontroleerd en klaar om te starten{via('intune') && via('datto') ? ` (${via('intune')} via Intune, ${via('datto')} via Datto RMM)` : via('intune') ? ' via Intune' : ' via Datto RMM'}.</span> : 'Geen van de gekozen computers kan nu worden meegenomen.'}</Msg>
+          <Msg kind={n ? 'ok' : 'warn'}>{n ? <span><b>{n} computer{n === 1 ? '' : 's'} bij {klanten} klant{klanten === 1 ? '' : 'en'}</b> gecontroleerd en klaar om te starten{via('intune') && via('datto') ? ` (${via('intune')} via Intune, ${via('datto')} via Datto RMM)` : via('intune') ? ' via Intune' : ' via Datto RMM'}.</span> : v.policy?.length ? 'De gekozen computers worden al bijgewerkt door Datto-patchbeheer. Je hoeft niets te doen, tenzij het haast heeft.' : 'Geen van de gekozen computers kan nu worden meegenomen.'}</Msg>
           {n > 0 && (
-            <div className="wu-lijst">{v.ok.map((x) => <div key={x.id}><b>{x.name}</b> · {x.org} · {ROUTE[x.via]}{x.note && <small>{x.note}</small>}</div>)}</div>)}
+            <div className="wu-lijst">{wel.map((x) => <div key={x.id}><b>{x.name}</b> · {x.org} · {ROUTE[x.via]}{x.note && <small>{x.note}</small>}</div>)}</div>)}
+          {v.policy?.length > 0 && (
+            <div className="wu-beleid">
+              <b>{v.policy.length} computer{v.policy.length === 1 ? ' wordt' : 's worden'} bijgewerkt door Datto-patchbeheer</b>
+              <div>Datto installeert de updates op het eigen patchmoment. Alleen bij haast zet je ze hier nu door. Dat gaat via Datto en ook updates die in het beleid zijn uitgesteld of niet goedgekeurd, worden dan geïnstalleerd.</div>
+              <details><summary>Welke computers en welk beleid?</summary><div className="wu-lijst">{v.policy.map((x) => <div key={x.id}><b>{x.name}</b> · {x.org}{x.note && <small>{x.note}</small>}</div>)}</div></details>
+              <label className="chk"><input type="checkbox" checked={spoed} onChange={(e) => setSpoed(e.target.checked)} /><span>Het heeft haast: ook deze {v.policy.length === 1 ? 'computer' : `${v.policy.length} computers`} nu bijwerken</span></label>
+            </div>)}
           {v.not.length > 0 && (
-            <details className="wu-over" open={!n}>
+            <details className="wu-over" open={!n && !v.policy?.length}>
               <summary>{v.not.length} computer{v.not.length === 1 ? ' wordt' : 's worden'} overgeslagen (bekijk waarom)</summary>
               <div className="wu-lijst">{v.not.map((x) => <div key={x.id}><b>{x.name}</b> · {x.org}<small>{x.why}</small></div>)}</div>
             </details>)}
@@ -133,6 +145,40 @@ function Toepassen({ soort, ids, d, close }) {
         {fout && <button type="button" className="btn p" onClick={kijk}>Opnieuw controleren</button>}
         {v && n > 0 && <button type="button" className="btn p" disabled={bezig || verleden} onClick={doe}>{bezig ? 'Starten...' : soort === 'update' ? `Forceren op ${n} computer${n === 1 ? '' : 's'}` : soort === 'w11' ? `Inplannen voor ${n} computer${n === 1 ? '' : 's'}` : `${n} computer${n === 1 ? '' : 's'} controleren`}</button>}
       </div>
+    </>);
+}
+
+// ---------- wie regelt de updates van deze computer? ----------
+function Updates({ titel, rij, leeg }) {
+  return (
+    <>
+      <label className="f">{titel}{rij.length ? ` (${rij.length})` : ''}</label>
+      {rij.length ? <div className="wu-lijst">{rij.map((p, i) => <div key={i}>{p.title}<small>{[p.cat.join(', '), p.date && `uitgebracht ${dagNl(p.date)}`].filter(Boolean).join(' · ')}</small></div>)}</div> : <div className="hint">{leeg}</div>}
+    </>);
+}
+function Beheer({ x, close }) {
+  const [p, setP] = useState(null);
+  const [fout, setFout] = useState('');
+  useEffect(() => { let aan = true; api('wu.patch', { id: x.id }, { quiet: true }).then((r) => aan && setP(r)).catch((e) => aan && setFout(e.message)); return () => { aan = false; }; }, [x.id]);
+  const b = p?.beheer || x.beheer;
+  return (
+    <>
+      <h3>{x.name}: wie regelt de updates?</h3>
+      <div><Chip k={BEHEER[b][1]}>{BEHEER[b][0]}</Chip> {x.org}</div>
+      <div style={{ marginTop: 8 }}>{p?.beheerWhy || x.beheerWhy}</div>
+      {b === 'geen' && <Msg kind="warn">Richt in Datto RMM een patchbeleid op deze computer, of wijs in Intune een update-ring toe. Tot die tijd kun je de update hier forceren als de kolom Forceren dat aangeeft.</Msg>}
+      {fout && <Msg kind="err">{fout}</Msg>}
+      {!p && !fout && <Loading text="Gegevens uit Datto ophalen..." />}
+      {p?.datto && <>
+        {p.error && <Msg kind="warn">Niet alles is te lezen: {p.error}</Msg>}
+        <label className="f">Patchbeleid in Datto</label>
+        {p.policies.length ? <div className="wu-lijst">{p.policies.map((y, i) => <div key={i}><b>{y.name}</b>{!y.on && ' (uitgeschakeld)'}<small>{[y.audit ? 'controleert alleen, installeert niets' : y.when || 'schema staat in Datto', !y.audit && (y.reboot ? 'herstart automatisch' : 'geen gedwongen herstart')].filter(Boolean).join(' · ')}</small></div>)}</div>
+          : <div className="hint">{p.error ? 'Niet te lezen.' : 'Geen beleid gevonden.'}</div>}
+        <Updates titel="Staan klaar voor het volgende patchmoment" rij={p.pending} leeg={p.error ? 'Niet te lezen.' : 'Geen.'} />
+        <Updates titel="Niet goedgekeurd in het beleid" rij={p.denied} leeg={p.error ? 'Niet te lezen.' : 'Geen.'} />
+        <div className="hint">Goedkeuren en het schema wijzigen doe je in Datto RMM; dat kan niet vanuit deze app.</div>
+      </>}
+      <div className="foot"><button type="button" className="btn p" onClick={() => close(null)}>Sluiten</button></div>
     </>);
 }
 
@@ -195,7 +241,7 @@ export default function WinUpdates({ klanten }) {
   const [d, setD] = useState(null);
   const [st, setSt] = useState(null);
   const [tab, setTab] = useState('pc');
-  const [f, setF] = useState({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '' });
+  const [f, setF] = useState({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '' });
   const [sel, setSel] = useState(new Set());
   const [open, setOpen] = useState('');
   const timer = useRef(null);
@@ -210,7 +256,8 @@ export default function WinUpdates({ klanten }) {
       const x = await api('wu.stand', {}, { quiet: true });
       if (!leeft.current) return;
       setSt(x);
-      if (x.busy || x.force.bezig) timer.current = setTimeout(volg, 1500); else await laad();
+      if (x.busy || x.force.bezig) timer.current = setTimeout(volg, 1500);
+      else { await laad(); if (leeft.current && x.policy?.busy) timer.current = setTimeout(volg, 15000); }   // het patchbeleid komt na het overzicht binnen
     } catch { timer.current = setTimeout(volg, 4000); }
   };
   const ophalen = async () => {
@@ -219,7 +266,7 @@ export default function WinUpdates({ klanten }) {
   };
   useEffect(() => {
     leeft.current = true;
-    laad().then((x) => { if (!x || !leeft.current) return; if (x.busy || x.force.bezig) volg(); else if (!x.ready) ophalen(); });
+    laad().then((x) => { if (!x || !leeft.current) return; if (x.busy || x.force.bezig || x.policy?.busy) volg(); else if (!x.ready) ophalen(); });
     return () => { leeft.current = false; clearTimeout(timer.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const loopt = (d?.rounds || []).some((r) => r.n.bezig && !r.cleaned);
@@ -236,7 +283,7 @@ export default function WinUpdates({ klanten }) {
   const zet = (x) => setF((o) => ({ ...o, ...x }));
   const rijen = useMemo(() => {
     const t = norm(f.q).trim();
-    return alle.filter((x) => (!t || [x.name, x.user, x.org, x.release, x.build, x.model].some((y) => norm(y).includes(t))) && (!f.org || x.orgKey === f.org) && (!f.weg || (f.weg === 'ja' ? x.away : !x.away))
+    return alle.filter((x) => (!t || [x.name, x.user, x.org, x.release, x.build, x.model].some((y) => norm(y).includes(t))) && (!f.org || x.orgKey === f.org) && (!f.weg || (f.weg === 'ja' ? x.away : !x.away)) && (!f.beheer || (f.beheer === 'dubbel' ? x.dubbel : x.beheer === f.beheer))
       && (w11 ? x.w10 && (!f.elig || x.elig === f.elig) && (!f.via || (f.via === 'geen' ? !x.via11 : x.via11 === f.via))
         : (!f.soort || (f.soort === 'server') === x.server) && (!f.status || x.status === f.status) && (!f.via || (f.via === 'geen' ? !x.via && x.status !== 'ok' : x.via === f.via))));
   }, [alle, f, w11]);
@@ -258,19 +305,20 @@ export default function WinUpdates({ klanten }) {
     await laad();
     volg();
   };
-  const filter = (t, x) => { if (tab !== t) wissel(t); setF({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '', ...x }); };
+  const filter = (t, x) => { if (tab !== t) wissel(t); setF({ q: '', org: '', status: '', via: '', soort: 'pc', elig: '', weg: '', beheer: '', ...x }); };
   const pcs = alle.filter((x) => !x.server);
   const tel = (s) => pcs.filter((x) => x.status === s).length;
-  const exporteer = () => csv(w11 ? 'windows-10-naar-11.csv' : 'windows-updates.csv', [['Computer', 'Klant', 'Gebruiker', 'Windows', 'Build', 'Laatst gezien', ...(w11 ? ['Geschikt', 'Uitleg'] : ['Stand', 'Uitleg', 'Kan via', 'Waarom niet'])],
-    ...rijen.map((x) => [x.name, x.org, x.user, x.release, x.build, gezien(x), ...(w11 ? [ELIG[x.elig]?.[0] || '', x.why11 || x.eligWhy] : [STAND[x.status][0], x.reason, ROUTE[x.via] || '', x.why])])]);
+  const exporteer = () => csv(w11 ? 'windows-10-naar-11.csv' : 'windows-updates.csv', [['Computer', 'Klant', 'Gebruiker', 'Windows', 'Build', 'Laatst gezien', 'Beheerd door', 'Uitleg beheer', ...(w11 ? ['Geschikt', 'Uitleg'] : ['Stand', 'Uitleg', 'Kan via', 'Waarom niet'])],
+    ...rijen.map((x) => [x.name, x.org, x.user, x.release, x.build, gezien(x), BEHEER[x.beheer][0], x.beheerWhy, ...(w11 ? [ELIG[x.elig]?.[0] || '', x.why11 || x.eligWhy] : [STAND[x.status][0], x.reason, ROUTE[x.via] || '', x.why])])]);
   const kolPc = [
     { k: 'name', l: 'Computer', w: (x) => x.name, c: (x) => <><b>{x.name}</b>{x.server && <> <Chip k="mu">server</Chip></>}{x.user && <small>{x.user}</small>}</> },
     { k: 'org', l: 'Klant', w: (x) => x.org, c: (x) => x.org },
     { k: 'release', l: 'Windows', w: (x) => `${x.release} ${x.build}`, c: (x) => <>{x.release}{x.build && <small>{x.build}</small>}</> },
-    { k: 'days', l: 'Laatst gezien', w: (x) => (x.online ? -1 : x.days), c: (x) => <span style={x.away ? { color: 'var(--or)' } : undefined}>{gezien(x)}</span> }];
+    { k: 'days', l: 'Laatst gezien', w: (x) => (x.online ? -1 : x.days), c: (x) => <span style={x.away ? { color: 'var(--or)' } : undefined}>{gezien(x)}</span> },
+    { k: 'beheer', l: 'Beheerd door', w: (x) => BVOLG[x.beheer] - (x.dubbel ? 0.5 : 0), c: (x) => <><button type="button" className="wu-info" title="Beleid en openstaande updates bekijken" onClick={(e) => { e.stopPropagation(); openModal((close) => <Beheer x={x} close={close} />, { wide: true }); }}><Chip k={BEHEER[x.beheer][1]}>{BEHEER[x.beheer][0]}</Chip></button>{x.dubbel && <> <Chip k="o">dubbel</Chip></>}{x.beheer !== 'prive' && <small>{x.beheerWhy}</small>}</> }];
   const kolUpd = [...kolPc,
     { k: 'status', l: 'Stand', w: (x) => VOLG[x.status], c: (x) => <><Chip k={STAND[x.status][1]}>{STAND[x.status][0]}</Chip><small>{x.reason}</small></> },
-    { k: 'via', l: 'Forceren', w: (x) => x.via || (x.status === 'ok' ? 'zz' : 'z'), c: (x) => (x.via ? <>{`Kan via ${ROUTE[x.via]}`}</> : x.status === 'ok' ? <small>Niet nodig</small> : <small>{x.why}</small>) }];
+    { k: 'via', l: 'Forceren', w: (x) => x.via || (x.status === 'ok' ? 'zz' : 'z'), c: (x) => (x.status !== 'ok' && x.via && x.beheer === 'datto' ? <>Niet nodig<small>Datto regelt dit; bij haast kan het nu.</small></> : x.via ? <>{`Kan via ${ROUTE[x.via]}`}</> : x.status === 'ok' ? <small>Niet nodig</small> : <small>{x.why}</small>) }];
   const kolW11 = [...kolPc,
     { k: 'elig', l: 'Windows 11', w: (x) => VOLG[x.elig], c: (x) => <><Chip k={ELIG[x.elig][1]}>{ELIG[x.elig][0]}</Chip>{x.eligWhy && <small>{x.eligWhy}</small>}</> },
     { k: 'via11', l: 'Inplannen', w: (x) => x.via11 || 'z', c: (x) => (x.via11 ? `Kan via ${ROUTE[x.via11]}` : <small>{x.why11}{x.check11 && x.elig === 'onbekend' ? ' Selecteer hem en kies Controleren.' : ''}</small>) }];
@@ -290,12 +338,15 @@ export default function WinUpdates({ klanten }) {
         <Kpi icon={RotateCcw} n={tel('reboot')} l="herstart nodig" s="update staat klaar" k="o" on={tab === 'pc' && f.status === 'reboot'} onClick={() => filter('pc', { status: 'reboot' })} />
         <Kpi icon={MonitorUp} n={n.w10} l="Windows 10" s={`${n.w11} geschikt voor 11`} k="p" on={w11} onClick={() => filter('w11', {})} />
         <Kpi icon={Clock} n={pcs.filter((x) => x.away && x.status !== 'ok').length} l="lang niet online" s="langer dan 14 dagen" k="n" on={tab === 'pc' && f.weg === 'ja'} onClick={() => filter('pc', { weg: 'ja' })} />
+        <Kpi icon={ShieldOff} n={pcs.filter((x) => x.beheer === 'geen').length} l="geen patchbeheer" s="ook niet via Intune" k="o" on={tab === 'pc' && f.beheer === 'geen'} onClick={() => filter('pc', { beheer: 'geen' })} />
       </Hero>
       <SubNav value={tab} onChange={wissel} items={[['pc', 'Computers', MonitorUp, alle.length || undefined], ['w11', 'Windows 10 naar 11', CalendarClock, n.w10 || undefined], ['klant', 'Per klant', Building2, d.orgs.length || undefined], ['voortgang', 'Voortgang', ListChecks, d.rounds.filter((r) => !r.cleaned && r.n.klaar < r.devices.length).length || undefined]]} />
       {st?.force?.bezig && <Msg kind="info"><span><b>Bezig met klaarzetten:</b> {st.force.klaar} van {st.force.totaal} computers{st.force.tekst ? ` (${st.force.tekst})` : ''}.</span></Msg>}
       {st?.force?.fout && <Msg kind="err">{st.force.fout}</Msg>}
       <DattoKlaarzetten d={d} />
       {d.dattoError && <Msg kind="warn">Datto RMM: {d.dattoError}</Msg>}
+      {d.policy?.error && <Msg kind="warn">{d.policy.error} Geef de API-gebruiker in Datto RMM het recht Policies: View.</Msg>}
+      {d.policy?.busy && !bezig && <div className="hint" style={{ marginTop: 8 }}>Patchbeleid uit Datto lezen: {st?.policy?.done ?? d.policy.done} van {d.policy.total} computers. Je kunt gewoon verder werken.</div>}
       {d.errors.length > 0 && <Msg kind="warn"><details><summary>Bij {d.errors.length} klant{d.errors.length === 1 ? '' : 'en'} kon Intune niet worden gelezen. Computers uit Datto RMM staan er wel bij.</summary>{d.errors.map((e) => <div key={e.name}><b>{e.name}</b>: {e.text}</div>)}</details></Msg>}
       {d.ready && !d.catalog && <Msg kind="warn">De updatelijst van Microsoft is niet op te halen. De app vergelijkt nu met de nieuwste versie die bij een van de klanten draait; forceren via Intune kan dan niet.</Msg>}
 
@@ -308,6 +359,7 @@ export default function WinUpdates({ klanten }) {
             {!w11 && <Keuze label="Soort" value={f.soort} onChange={(soort) => zet({ soort })} alles="Computers en servers" opties={[['pc', 'Alleen computers'], ['server', 'Alleen servers']]} />}
             {w11 ? <Keuze label="Geschikt" value={f.elig} onChange={(elig) => zet({ elig })} alles="Geschikt en niet" opties={Object.entries(ELIG).map(([k, [l]]) => [k, l])} />
               : <Keuze label="Stand" value={f.status} onChange={(status) => zet({ status })} alles="Alle standen" opties={Object.entries(STAND).map(([k, [l]]) => [k, l])} />}
+            <Keuze label="Beheerd door" value={f.beheer} onChange={(beheer) => zet({ beheer })} alles="Elk beheer" opties={[...Object.entries(BEHEER).map(([k, [l]]) => [k, l]), ['dubbel', 'Datto en Intune dubbel']]} />
             <Keuze label="Kan via" value={f.via} onChange={(via) => zet({ via })} alles="Elke route" opties={[['intune', 'Kan via Intune'], ['datto', 'Kan via Datto RMM'], ['geen', 'Kan niet automatisch']]} />
             <Keuze label="Laatst gezien" value={f.weg} onChange={(weg) => zet({ weg })} alles="Online en niet" opties={[['nee', 'Recent online'], ['ja', 'Lang niet online']]} />
             <span className="wu-rest">{rijen.length} van {w11 ? n.w10 : alle.length}</span>
@@ -330,9 +382,10 @@ export default function WinUpdates({ klanten }) {
             { k: 'name', l: 'Klant', w: (o) => o.name, c: (o) => <b>{o.name}</b> },
             { k: 'total', l: 'Computers', r: true, w: (o) => o.n.total, c: (o) => o.n.total },
             { k: 'pct', l: 'Bijgewerkt', w: (o) => o.n.ok / o.n.total, c: (o) => <><div className="wu-balk"><i style={{ width: `${(o.n.ok * 100) / o.n.total}%`, background: '#1b8a55' }} /><i style={{ width: `${(o.n.reboot * 100) / o.n.total}%`, background: '#e8a000' }} /><i style={{ width: `${((o.n.behind + o.n.old) * 100) / o.n.total}%`, background: '#c0392b' }} /></div><small>{Math.round((o.n.ok * 100) / o.n.total)}%</small></> },
+            { k: 'patch', l: 'Via Datto', r: true, w: (o) => o.n.patch, c: (o) => o.n.patch || '-' }, { k: 'geen', l: 'Zonder beheer', r: true, w: (o) => o.n.geen, c: (o) => (o.n.geen ? <b style={{ color: 'var(--rd)' }}>{o.n.geen}</b> : '-') },
             { k: 'behind', l: 'Update nodig', r: true, w: (o) => o.n.behind, c: (o) => o.n.behind || '-' }, { k: 'reboot', l: 'Herstart nodig', r: true, w: (o) => o.n.reboot, c: (o) => o.n.reboot || '-' },
             { k: 'w10', l: 'Windows 10', r: true, w: (o) => o.n.w10, c: (o) => o.n.w10 || '-' }, { k: 'w11', l: 'Geschikt voor 11', r: true, w: (o) => o.n.w11, c: (o) => o.n.w11 || '-' },
-            { k: 'away', l: 'Lang niet online', r: true, w: (o) => o.n.away, c: (o) => o.n.away || '-' }, { k: 'force', l: 'Te forceren', r: true, w: (o) => o.n.force, c: (o) => o.n.force || '-' }]} />
+            { k: 'force', l: 'Te forceren', r: true, w: (o) => o.n.force, c: (o) => o.n.force || '-' }]} />
         </>)}
 
       {tab === 'voortgang' && (

@@ -5,6 +5,7 @@
   organisatie (Autotask-bedrijf), anders alleen als de naam bij alle klanten maar een keer voorkomt.
 - Maatstaf = de updatecatalogus van Microsoft (Graph beta windowsUpdateCatalogItems: per update het patchniveau per Windows-versie),
   niet het nieuwste apparaat van de klant zelf. Zonder catalogus: het hoogste patchniveau bij alle klanten samen.
+- Patchbeheer van Datto RMM is leidend (h_wupatch.py): op zulke computers nooit Intune, en forceren alleen met `policy` (spoed), via Datto.
 - Forceren (alleen directie), per computer een route:
     intune  versneld beleid (windowsQualityUpdateProfiles, Expedite) op een eigen groep met precies de gekozen computers; gaat voor het
             uitstel in update-ringen. Vereist Intune, Entra (hybrid) joined en een licentie met `PLAN` (o.a. Business Premium, E3, E5).
@@ -31,6 +32,7 @@ from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 from .h_compliance import WINDOWS, _dt, _versie
 from .rechten import is_directie
+from . import h_wupatch as PB
 
 log = logging.getLogger('m365beheer')
 BETA = 'https://graph.microsoft.com/beta'
@@ -55,6 +57,7 @@ def vergeet() -> None:
     """Bij afmelden: niets van klanten in het geheugen laten staan."""
     _JOB.update(intune={}, datto=None, dattoFout='', fouten={}, catalogus=[], versies=[], eind=0.0, totaal=0, klaar=0)
     _DATTO_BUILD.clear()
+    PB.vergeet()
 
 
 # ---------------------------------------------------------------- ophalen
@@ -103,6 +106,7 @@ def _intune_klant(staat, k: dict) -> dict:
         'entra': lambda: g.all('/devices?$select=id,deviceId,displayName,operatingSystem,trustType&$top=999'),
         'sku': lambda: g.all('/subscribedSkus'),
         'w11': lambda: W11.geschikt(g),
+        'ring': lambda: PB.ringen(g),
     }
     if not _JOB['catalogus']:
         vraag['cat'] = lambda: _catalogus(g)
@@ -130,7 +134,7 @@ def _intune_klant(staat, k: dict) -> dict:
         oud = per.get(x['name'].lower())
         if not oud or x['last'] > oud['last']:   # opnieuw geinstalleerd: zelfde naam twee keer, de laatst geziene telt
             per[x['name'].lower()] = x
-    return {'devices': list(per.values()), 'lic': lic}
+    return {'devices': list(per.values()), 'lic': lic, 'ring': r['ring'] if isinstance(r['ring'], list) else None}
 
 
 def _datto() -> list[dict]:
@@ -147,7 +151,7 @@ def _datto() -> list[dict]:
         except Exception:  # noqa: BLE001
             b = None
         uit.append({'uid': d['uid'], 'name': str(d['name']), 'user': str(d['user'] or '').split('\\')[-1], 'os': str(d['os']), 'online': d['online'], 'lastMs': d['lastSeen'],
-                    'patch': _patch(d), 'patchRaw': d['patch'], 'reboot': bool(d.get('reboot')), 'server': 'server' in f"{d['os']} {d['type']}".lower(),
+                    'patch': _patch(d), 'patchRaw': d['patch'], 'patchPend': d.get('patchPend') or 0, 'patchNot': d.get('patchNot') or 0, 'reboot': bool(d.get('reboot')), 'server': 'server' in f"{d['os']} {d['type']}".lower(),
                     'org': f"c{b['id']}" if b else f"s{d['siteUid']}", 'orgName': (b or {}).get('name') or d['site']})
     return uit
 
@@ -193,6 +197,7 @@ def wu_start(c: Ctx, b: dict) -> dict:
                 f = ex.submit(achtergrond_fn(datto))
                 list(ex.map(achtergrond_fn(een), klanten))
                 f.result()
+            PB.verrijken(_JOB['datto'])
             _jobs_bijwerken()
         except Exception as e:  # noqa: BLE001
             log.warning('Windows-updates ophalen: %s', e)
@@ -207,7 +212,7 @@ def wu_start(c: Ctx, b: dict) -> dict:
 def _stand() -> dict:
     return {'busy': _JOB['bezig'], 'total': _JOB['totaal'], 'done': _JOB['klaar'], 'now': _JOB['nu'], 'ready': bool(_JOB['eind']),
             'at': datetime.fromtimestamp(_JOB['eind']).strftime('%d-%m-%Y %H:%M') if _JOB['eind'] else '',
-            'old': bool(_JOB['eind']) and time.time() - _JOB['eind'] > 3600, 'force': dict(_FORCEER)}
+            'old': bool(_JOB['eind']) and time.time() - _JOB['eind'] > 3600, 'force': dict(_FORCEER), 'policy': PB.stand()}
 
 
 @api('wu.stand')
@@ -280,7 +285,7 @@ def _beoordeel(d: dict, ref: dict) -> None:
     elif p == 'achter':
         d['status'], d['reason'] = 'behind', 'Er staan updates klaar volgens Datto.'
     else:
-        d['status'], d['reason'] = 'unknown', 'Datto heeft geen updatebeleid of gegevens voor deze computer.'
+        d['status'], d['reason'] = 'unknown', 'Datto heeft geen patchgegevens van deze computer, dus niet bekend wat er mist.'
 
 
 def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
@@ -295,6 +300,12 @@ def _route(d: dict, lic, upd: dict | None, comp: str) -> None:
         d['why'] = 'Plan de upgrade naar Windows 11 in.' if d['w10'] else 'Windows-versie te oud: eerst upgraden.'
         return
     redenen = []
+    if d['beheer'] == 'datto':   # nooit Intune eroverheen; alleen met spoed (policy) en dan via Datto
+        if comp and d['online']:
+            d['via'] = 'datto'
+        else:
+            d['why'] = 'Datto-patchbeheer regelt dit. Met spoed nu installeren kan niet: ' + ('de computer staat uit of is offline.' if comp else "het Datto-component 'Windows-update forceren' is nog niet klaargezet.")
+        return
     if d['iid']:
         if d['owner'] == 'personal':
             redenen.append('privéapparaat')
@@ -363,7 +374,7 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
         aantal[d['name'].lower()] = aantal.get(d['name'].lower(), 0) + 1
     gebruikt = set()
     for tid, k in list(_JOB['intune'].items()):
-        orgs.setdefault(k['org'], {'key': k['org'], 'name': k['orgName'], 'tid': tid, 'lic': k['lic'], 'devices': []})
+        orgs.setdefault(k['org'], {'key': k['org'], 'name': k['orgName'], 'tid': tid, 'lic': k['lic'], 'ring': k.get('ring'), 'devices': []})
     for tid, k, d in intune:
         n = d['name'].lower()
         x = per_org.get((k['org'], n))
@@ -374,16 +385,16 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
         o = orgs[k['org']]
         o['devices'].append({'id': 'i' + d['iid'], 'iid': d['iid'], 'uid': x['uid'] if x else '', 'tid': tid, 'name': d['name'], 'user': d['user'], 'owner': d['owner'],
                              'entraId': d['entraId'], 'trust': d['trust'], 'model': d['model'], 'w11': d.get('w11'), 'v': _versie(d['osv']), 'online': x['online'] if x else None,
-                             'reboot': bool(x and x['reboot']), 'patch': x['patch'] if x else '', 'server': bool(x and x['server']) or 'server' in d['os'].lower(),
+                             'reboot': bool(x and x['reboot']), 'patch': x['patch'] if x else '', **({k2: x[k2] for k2 in ('patchRaw', 'patchPend', 'patchNot')} if x else {}), 'server': bool(x and x['server']) or 'server' in d['os'].lower(),
                              'days': min([z for z in (_dagen(d['last']), _dagen(x['lastMs']) if x else None, 0 if x and x['online'] else None) if z is not None], default=None)})
     for x in datto:
         if x['uid'] in gebruikt:
             continue
-        o = orgs.setdefault(x['org'], {'key': x['org'], 'name': x['orgName'], 'tid': '', 'lic': None, 'devices': []})
+        o = orgs.setdefault(x['org'], {'key': x['org'], 'name': x['orgName'], 'tid': '', 'lic': None, 'ring': None, 'devices': []})
         m = re.search(r'10\.0\.(\d{5})(?:\.(\d+))?', x['os'])
         o['devices'].append({'id': 'd' + x['uid'], 'iid': '', 'uid': x['uid'], 'tid': '', 'name': x['name'], 'user': x['user'], 'owner': '', 'entraId': '', 'trust': '',
                              'model': '', 'osText': x['os'], 'v': (10, 0, int(m[1]), int(m[2])) if m and m[2] else (), 'online': x['online'], 'reboot': x['reboot'],
-                             'patch': x['patch'], 'server': x['server'], 'days': 0 if x['online'] else _dagen(x['lastMs'])})
+                             'patch': x['patch'], **{k2: x[k2] for k2 in ('patchRaw', 'patchPend', 'patchNot')}, 'server': x['server'], 'days': 0 if x['online'] else _dagen(x['lastMs'])})
     # zelfde klant uit Intune en uit Datto (nog niet aan hetzelfde Autotask-bedrijf gekoppeld): een regel
     op_naam: dict = {}
     for sleutel in sorted(orgs, key=lambda x: not orgs[x]['tid']):
@@ -404,12 +415,14 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
             d['w10'] = not d['server'] and (10240 <= build < 22000 if build else bool(re.search(r'windows 10\b', tekst, re.I)))
             d['ltsc'] = 'ltsc' in tekst.lower() or 'ltsb' in tekst.lower()
             _beoordeel(d, ref)
+            PB.bepaal(d, o['ring'])
             _route(d, o['lic'], upd, comp)
             W11.route(d, o['lic'], comp11, gecontroleerd.get(d['uid']) if d['uid'] else None)
             d['away'] = d['days'] is None or d['days'] > WEG_DAGEN
             d.pop('v')
         o['devices'].sort(key=lambda d: ({'behind': 0, 'reboot': 1, 'old': 2, 'unknown': 3, 'ok': 4}[d['status']], d['server'], d['name'].lower()))
         o['n'] = _tel(o['devices'])
+        o.pop('ring', None)
     lijst = [o for o in orgs.values() if o['devices']]
     lijst.sort(key=lambda o: (-(o['n']['behind'] + o['n']['reboot']), -o['n']['old'], o['name'].lower()))
     return lijst, upd, comp
@@ -418,11 +431,12 @@ def _organisaties(release: str = '') -> tuple[list[dict], dict | None, str]:
 def _tel(dev: list) -> dict:
     n = {s: sum(1 for d in dev if d['status'] == s) for s in ('ok', 'behind', 'reboot', 'old', 'unknown')}
     return {**n, 'total': len(dev), 'w10': sum(1 for d in dev if d['w10']), 'w11': sum(1 for d in dev if d['w10'] and d['elig'] == 'ja'),
-            'w11plan': sum(1 for d in dev if d['via11']), 'away': sum(1 for d in dev if d['status'] != 'ok' and d['away']), 'force': sum(1 for d in dev if d['via'] and d['status'] in ('behind', 'reboot')),
+            'w11plan': sum(1 for d in dev if d['via11']), 'away': sum(1 for d in dev if d['status'] != 'ok' and d['away']), 'force': sum(1 for d in dev if d['via'] and d['beheer'] != 'datto' and d['status'] in ('behind', 'reboot')),
+            'geen': sum(1 for d in dev if d['beheer'] == 'geen'), 'patch': sum(1 for d in dev if d['beheer'] == 'datto'), 'dubbel': sum(1 for d in dev if d['dubbel']),
             'intune': sum(1 for d in dev if d['via'] == 'intune' and d['status'] in ('behind', 'reboot')), 'datto': sum(1 for d in dev if d['via'] == 'datto' and d['status'] in ('behind', 'reboot'))}
 
 
-INTERN = ('entraId', 'trust', 'patch', 'osText', 'iid', 'w11', 'ltsc')
+INTERN = ('entraId', 'trust', 'patch', 'patchRaw', 'patchPend', 'patchNot', 'osText', 'iid', 'w11', 'ltsc')
 
 
 @api('wu.overzicht')
@@ -586,7 +600,8 @@ def _uitkomst(x: dict) -> dict | None:
 # ---------------------------------------------------------------- forceren
 @api('wu.forceer')
 def wu_forceer(c: Ctx, b: dict) -> dict:
-    """{devices: [id], release: 'JJJJ-MM-DD', days: 0|1|2}: de update nu laten installeren; herstart afgedwongen na `days` dagen."""
+    """{devices: [id], release: 'JJJJ-MM-DD', days: 0|1|2, policy?: bool}: de update nu laten installeren; herstart afgedwongen na `days` dagen.
+    Computers met Datto-patchbeheer alleen met policy=true (spoed): normaal regelt het beleid het."""
     _zet_auth(c)
     if not is_directie(c.staat):
         raise ApiFout('Alleen de directie kan updates forceren.')
@@ -603,7 +618,7 @@ def wu_forceer(c: Ctx, b: dict) -> dict:
     orgs, upd, comp = _organisaties(rel)
     if (upd or {}).get('release', '') != rel:
         raise ApiFout('Deze update staat niet meer in de lijst van Microsoft. Vernieuw het overzicht en kies opnieuw.')
-    gekozen = [{**d, 'orgName': o['name']} for o in orgs for d in o['devices'] if d['id'] in ids and d['via'] and d['status'] != 'ok']
+    gekozen = [{**d, 'orgName': o['name']} for o in orgs for d in o['devices'] if d['id'] in ids and d['via'] and d['status'] != 'ok' and (b.get('policy') is True or d['beheer'] != 'datto')]
     if not gekozen:
         raise ApiFout('Bij geen van de gekozen computers kan de update geforceerd worden.')
     rid = _ronde_starten(c, {'kind': 'update', 'release': rel, 'name': (upd or {}).get('name') or '', 'days': dagen}, gekozen, comp)
@@ -615,7 +630,7 @@ def wu_forceer(c: Ctx, b: dict) -> dict:
 @api('wu.vooraf')
 def wu_vooraf(c: Ctx, b: dict) -> dict:
     """{devices: [id], kind: 'update' | 'w11' | 'w11check', release?}: nagaan of het straks lukt, zonder iets te wijzigen.
-    ok: [{id, name, org, via, note}], not: [{id, name, org, why}]."""
+    ok: [{id, name, org, via, note}], not: [{id, name, org, why}], policy: [{id, name, org, note}] = Datto-patchbeheer regelt het, alleen met spoed."""
     _zet_auth(c)
     if not is_directie(c.staat):
         raise ApiFout('Alleen de directie kan dit.')
@@ -625,10 +640,12 @@ def wu_vooraf(c: Ctx, b: dict) -> dict:
     veld = {'update': 'via', 'w11': 'via11', 'w11check': 'check11'}[kind]
     reden = 'why' if kind == 'update' else 'why11'
     ids = {str(i) for i in b.get('devices') or []}
+    if kind != 'w11check':   # eerst het beleid weten: 'alleen controleren' telt niet als patchbeheer
+        PB.haal([d['uid'] for o in _organisaties('')[0] for d in o['devices'] if d['id'] in ids and d['beheer'] == 'datto' and not d['server']])
     orgs, _, comp = _organisaties(str(b.get('release') or ''))
     if kind != 'update':
         comp = _component(W11.COMPONENT)
-    wel, niet = [], []
+    wel, niet, beleid, gevraagd = [], [], [], 0
     for o in orgs:
         for d in o['devices']:
             if d['id'] not in ids:
@@ -636,7 +653,15 @@ def wu_vooraf(c: Ctx, b: dict) -> dict:
             rij = {'id': d['id'], 'name': d['name'], 'org': o['name'], 'tid': d['tid'], 'datto': bool(d['uid'] and d['online'] and comp and d['owner'] != 'personal'), 'note': ''}
             if not d[veld] or kind == 'update' and d['status'] == 'ok':
                 niet.append({**rij, 'why': 'Is al bijgewerkt.' if kind == 'update' and d['status'] == 'ok' else d[reden] or ('Al gecontroleerd: geschikt.' if kind == 'w11check' and d['elig'] == 'ja' else 'Niet van toepassing.')})
+            elif kind == 'update' and d['beheer'] == 'datto':
+                t = PB.tekst(d['uid'])
+                beleid.append({**rij, 'via': 'datto', 'note': ' '.join(x for x in (f'Beleid: {t}.' if t else '', d['beheerWhy']) if x)})
             else:
+                if kind == 'w11' and d['beheer'] == 'datto' and gevraagd < 100:
+                    gevraagd += 1
+                    if PB.win11_via_beleid(d['uid']):
+                        niet.append({**rij, 'why': 'Staat al goedgekeurd in Datto-patchbeheer: dat installeert Windows 11 op het volgende patchmoment.'})
+                        continue
                 wel.append({**rij, 'via': d[veld] if kind != 'w11check' else 'datto'})
     pad = PROFIEL if kind == 'update' else W11.PROFIEL
 
@@ -673,7 +698,7 @@ def wu_vooraf(c: Ctx, b: dict) -> dict:
             x = {**x, 'via': 'datto', 'note': 'Intune weigert, gaat via Datto.'}
         ok.append(x)
     kaal = ('id', 'name', 'org', 'via', 'note', 'why')
-    return {'ok': [{k: v for k, v in x.items() if k in kaal} for x in ok], 'not': [{k: v for k, v in x.items() if k in kaal} for x in niet], 'warn': let_op}
+    return {'ok': [{k: v for k, v in x.items() if k in kaal} for x in ok], 'not': [{k: v for k, v in x.items() if k in kaal} for x in niet], 'policy': [{k: v for k, v in x.items() if k in kaal} for x in beleid], 'warn': let_op}
 
 
 def _ronde_starten(c: Ctx, meta: dict, gekozen: list, comp: str) -> str:

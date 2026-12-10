@@ -62,6 +62,7 @@ $map = Split-Path -Parent $MyInvocation.MyCommand.Path
 function Schrijf($t) { Add-Content -Path (Join-Path $map 'logboek.txt') -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $t" -Encoding UTF8 }
 $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 $namen = 'ProductVersion', 'TargetReleaseVersion', 'TargetReleaseVersionInfo'
+$uitstel = @{}
 $oud = @{}
 try {
     if ([int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -ge 22000) { Schrijf 'Deze computer heeft al Windows 11.'; exit 0 }
@@ -72,6 +73,10 @@ try {
     New-ItemProperty $wu -Name ProductVersion -Value 'Windows 11' -PropertyType String -Force | Out-Null
     New-ItemProperty $wu -Name TargetReleaseVersion -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty $wu -Name TargetReleaseVersionInfo -Value $Versie -PropertyType String -Force | Out-Null
+    # uitstel van nieuwe Windows-versies (bijvoorbeeld uit het Windows Update-beleid van Datto) even opzij; wordt onderaan teruggezet
+    foreach ($n in 'DeferFeatureUpdates', 'DeferFeatureUpdatesPeriodInDays') {
+        if ($null -ne $nu.$n -and [int]$nu.$n -ne 0) { $uitstel[$n] = [int]$nu.$n; Set-ItemProperty $wu -Name $n -Value 0 }
+    }
     $sessie = New-Object -ComObject Microsoft.Update.Session
     $sessie.ClientApplicationID = 'Justdata beheer'
     $zoeker = $sessie.CreateUpdateSearcher()
@@ -90,7 +95,11 @@ try {
     $o = $sessie.CreateUpdateDownloader(); $o.Updates = $lijst
     $r = $o.Download()
     if ($r.ResultCode -notin 2, 3) { Schrijf "FOUT: downloaden mislukt (code $($r.ResultCode), 0x$('{0:X8}' -f $r.HResult))."; exit 1 }
-    $i = $sessie.CreateUpdateInstaller(); $i.Updates = $lijst
+    $i = $sessie.CreateUpdateInstaller()
+    $tot = (Get-Date).AddMinutes(90)
+    while ($i.IsBusy -and (Get-Date) -lt $tot) { Start-Sleep -Seconds 30 }   # Datto-patchbeheer of Windows is zelf bezig
+    if ($i.IsBusy) { Schrijf 'FOUT: er loopt al een installatie van updates op deze computer.'; exit 1 }
+    $i.Updates = $lijst
     $r = $i.Install()
     if ($r.ResultCode -notin 2, 3) { Schrijf "FOUT: installeren mislukt (code $($r.ResultCode), 0x$('{0:X8}' -f $r.HResult))."; exit 1 }
     Schrijf 'Geinstalleerd, herstart gepland binnen 24 uur.'
@@ -99,6 +108,7 @@ try {
     exit 0
 } catch { Schrijf "FOUT: $($_.Exception.Message)"; exit 1 }
 finally {
+    foreach ($n in @($uitstel.Keys)) { Set-ItemProperty $wu -Name $n -Value $uitstel[$n] -ErrorAction SilentlyContinue }
     # beleid terugzetten zoals het was, anders blijft de computer op deze versie staan
     if ($oud.Count) {
         foreach ($n in $namen) {

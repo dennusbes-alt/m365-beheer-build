@@ -2,6 +2,8 @@
 Datto RMM-component "Windows-update forceren" (PowerShell, draait als SYSTEM op de computer zelf).
 Installeert de beveiligingsupdates van Windows die nog ontbreken, rechtstreeks van Microsoft, en plant daarna een herstart
 als dat nodig is. De gebruiker krijgt daar een melding van. Servers worden altijd overgeslagen.
+Uitstel van updates (Windows Update-beleid van Datto) staat alleen tijdens het zoeken even op 0 en wordt daarna teruggezet.
+Is Datto-patchbeheer of Windows zelf al aan het installeren, dan wacht het script daar maximaal een uur op.
 
 Aanmaken in Datto RMM: Automation > Components > Create Component > Scripts > PowerShell, naam precies "Windows-update forceren",
 dit script plakken en deze variabele (type String) toevoegen:
@@ -27,6 +29,22 @@ function Plan-Herstart([int]$uren) {
     Write-Output 'HERSTART=ja'
 }
 
+$wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$uitstel = @{}
+function Uitstel-Opzij {
+    # alleen waarden die er al staan; wat er niet is, wordt ook niet gemaakt
+    $nu = Get-ItemProperty $wu -ErrorAction SilentlyContinue
+    if (-not $nu) { return }
+    foreach ($n in 'DeferQualityUpdates', 'DeferQualityUpdatesPeriodInDays') {
+        if ($null -ne $nu.$n -and [int]$nu.$n -ne 0) { $script:uitstel[$n] = [int]$nu.$n; Set-ItemProperty $wu -Name $n -Value 0 }
+    }
+    if ($script:uitstel.Count) { Write-Output "Uitstel van updates tijdelijk opzij gezet ($($nu.DeferQualityUpdatesPeriodInDays) dagen)." }
+}
+function Uitstel-Terug {
+    foreach ($n in @($script:uitstel.Keys)) { Set-ItemProperty $wu -Name $n -Value $script:uitstel[$n] }
+    $script:uitstel = @{}
+}
+
 $uren = 24
 if ("$env:RebootHours".Trim() -match '^\d+$') { $uren = [Math]::Min([int]"$env:RebootHours".Trim(), 48) }
 try {
@@ -40,7 +58,13 @@ try {
     $sessie.ClientApplicationID = 'Justdata beheer'
     $zoeker = $sessie.CreateUpdateSearcher()
     $zoeker.ServerSelection = 2     # rechtstreeks bij Windows Update, niet via een eigen updateserver (WSUS)
-    $gevonden = $zoeker.Search("IsInstalled=0 and IsHidden=0 and Type='Software'").Updates
+    $zetten = $sessie.CreateUpdateInstaller()
+    $tot = (Get-Date).AddMinutes(60)
+    while ($zetten.IsBusy -and (Get-Date) -lt $tot) { Start-Sleep -Seconds 30 }
+    if ($zetten.IsBusy) { Write-Output 'FOUT: er loopt al een installatie van updates op deze computer (Datto-patchbeheer of Windows zelf). Probeer het later opnieuw.'; exit 1 }
+    Uitstel-Opzij
+    try { $gevonden = $zoeker.Search("IsInstalled=0 and IsHidden=0 and Type='Software'").Updates }
+    finally { Uitstel-Terug }
 
     # Beveiligingsupdates en essentiele updates; nooit voorlopige (preview) updates of nieuwe Windows-versies
     $soorten = '0fa1201d-4330-4fa8-8ae9-b877473b6441', 'e6cf1350-c01b-414d-a61f-263d14d133b4'
@@ -69,7 +93,6 @@ try {
     $klaar = New-Object -ComObject Microsoft.Update.UpdateColl
     foreach ($u in $lijst) { if ($u.IsDownloaded) { [void]$klaar.Add($u) } }
     if ($klaar.Count -eq 0) { Write-Output 'FOUT: geen enkele update is gedownload.'; exit 1 }
-    $zetten = $sessie.CreateUpdateInstaller()
     $zetten.Updates = $klaar
     $r = $zetten.Install()
     $mis = 0

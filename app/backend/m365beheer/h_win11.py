@@ -76,12 +76,13 @@ def route(d: dict, lic, comp: str, gemeten: dict | None) -> None:
             '' if datto else ' Privéapparaat.' if prive else " Het Datto-component 'Windows 11-upgrade' is nog niet klaargezet." if d['uid'] and not comp
             else ' Staat uit of is offline.' if d['uid'] else ' Niet in Datto RMM; zet bij de klant Eindpuntanalyse aan in Intune.')
         return
-    if d['iid'] and not prive and lic is not False and d['entraId'] and d['trust'] in ('AzureAd', 'ServerAd'):
+    if d['beheer'] != 'datto' and d['iid'] and not prive and lic is not False and d['entraId'] and d['trust'] in ('AzureAd', 'ServerAd'):
         d['via11'] = 'intune'
     elif datto:
         d['via11'] = 'datto'
     else:
-        d['why11'] = ('Privéapparaat.' if prive else 'Niet via Intune te plannen en niet in Datto RMM.' if not d['uid']
+        d['why11'] = 'Datto-patchbeheer regelt deze computer, dus inplannen gaat via Datto. ' if d['beheer'] == 'datto' else ''
+        d['why11'] += ('Privéapparaat.' if prive else 'Niet via Intune te plannen en niet in Datto RMM.' if not d['uid']
                       else "Het Datto-component 'Windows 11-upgrade' is nog niet klaargezet." if not comp else 'Staat uit of is offline (Datto).')
 
 
@@ -249,6 +250,8 @@ def w11_plan(c: Ctx, b: dict) -> dict:
         if datetime.fromisoformat(start) <= datetime.now():
             raise ApiFout('Kies een moment in de toekomst.')
     gekozen, n = _keuze(c, b, 'via11')
+    from . import h_wupatch as PB
+    gekozen = [d for i, d in enumerate(gekozen) if i >= 100 or d['beheer'] != 'datto' or not PB.win11_via_beleid(d['uid'])]   # zelfde grens als wu.vooraf
     if not gekozen:
         raise ApiFout('Bij geen van de gekozen computers kan de upgrade worden ingepland.')
     rid = W._ronde_starten(c, {'kind': 'w11', 'release': '', 'version': versie, 'start': start}, gekozen, W._component(COMPONENT))

@@ -6093,7 +6093,7 @@ class _WuGraph:
                 raise ApiFout('Endpoint analytics is not enabled', 400)
             return [{'deviceId': d['id'], 'upgradeEligibility': 'notCapable' if i == 7 else 'capable', 'tpmCheckFailed': i == 7, 'processorFamilyCheckFailed': i == 7} for i, d in enumerate(self._pcs())]
         if pad.startswith('/deviceManagement/deviceConfigurations'):
-            return [{'@odata.type': '#microsoft.graph.windowsUpdateForBusinessConfiguration', 'displayName': 'Ring breed', 'featureUpdatesDeferralPeriodInDays': 30}] if self.tid == 't-1111' else []
+            return [{'@odata.type': '#microsoft.graph.windowsUpdateForBusinessConfiguration', 'displayName': 'Ring breed', 'featureUpdatesDeferralPeriodInDays': 30, 'assignments': [{'id': 'a1'}]}] if self.tid == 't-1111' else []
         for k in ('quality', 'feature'):
             if pad.startswith(f'/deviceManagement/windows{k.title()}UpdateProfiles'):
                 return list(self.beleid[k].values())
@@ -6172,12 +6172,14 @@ def _mock_winupdates():
     W._open = open_
     for i, (naam, site, os_, aan, extra) in enumerate([
             ('22-LT-003', 's-n', 'Microsoft Windows 10 Pro 10.0.19045', True, {}), ('22-LT-006', 's-n', 'Microsoft Windows 10 Pro 10.0.19045', True, {}),
-            ('22-LT-002', 's-n', 'Microsoft Windows 11 Pro 10.0.26200', True, {'rebootRequired': True}), ('22-LT-004', 's-n', 'Microsoft Windows 11 Pro 10.0.26100', False, {}),
-            ('33-LT-002', 's-t', 'Microsoft Windows 11 Pro 10.0.26200', True, {}), ('33-LT-003', 's-t', 'Microsoft Windows 10 Pro 10.0.19045', True, {}),
+            ('22-LT-002', 's-n', 'Microsoft Windows 11 Pro 10.0.26200', True, {'rebootRequired': True, 'patchManagement': {'patchStatus': 'NoPolicy'}}), ('22-LT-004', 's-n', 'Microsoft Windows 11 Pro 10.0.26100', False, {}),
+            ('33-LT-002', 's-t', 'Microsoft Windows 11 Pro 10.0.26200', True, {'patchManagement': {'patchStatus': 'NoPolicy'}}), ('33-LT-003', 's-t', 'Microsoft Windows 10 Pro 10.0.19045', True, {}),
             ('NOORD-SRV01', 's-n', 'Microsoft Windows Server 2022 Standard 10.0.20348', True, {'deviceType': {'category': 'Server'}, 'patchManagement': {'patchStatus': 'ApprovedPending'}}),
-            ('BOS-PC-010', 's-2', 'Microsoft Windows 10 Pro 10.0.19045', True, {}), ('BOS-PC-011', 's-2', 'Microsoft Windows 10 Enterprise LTSC 10.0.19044', True, {})]):
-        _NEP_DEV.append({'uid': f'wu-{i}', 'hostname': naam, 'siteName': {'s-n': 'Incassobureau Noord', 's-t': 'Tandartspraktijk Smit', 's-2': 'Installatiebedrijf Bos'}[site], 'siteUid': site, 'online': aan,
-                         'operatingSystem': os_, 'deviceType': {'category': 'Desktop'}, 'patchManagement': {'patchStatus': 'ApprovedPending'}, 'lastLoggedInUser': 'AzureAD\\gebruiker', **extra})
+            ('BOS-PC-010', 's-2', 'Microsoft Windows 10 Pro 10.0.19045', True, {}), ('BOS-PC-011', 's-2', 'Microsoft Windows 10 Enterprise LTSC 10.0.19044', True, {}),
+            ('11-LT-002', 's-1', 'Microsoft Windows 11 Pro 10.0.26200', True, {'patchManagement': {'patchStatus': 'FullyPatched', 'patchesNotApproved': 2}}),
+            ('11-LT-009', 's-1', 'Microsoft Windows 11 Pro 10.0.26300', True, {})]):
+        _NEP_DEV.append({'uid': f'wu-{i}', 'hostname': naam, 'siteName': {'s-n': 'Incassobureau Noord', 's-t': 'Tandartspraktijk Smit', 's-2': 'Installatiebedrijf Bos', 's-1': 'Bakkerij De Korenaar B.V.'}[site], 'siteUid': site, 'online': aan,
+                         'operatingSystem': os_, 'deviceType': {'category': 'Desktop'}, 'patchManagement': {'patchStatus': 'ApprovedPending', 'patchesApprovedPending': 3, 'patchesNotApproved': 0}, 'lastLoggedInUser': 'AzureAD\\gebruiker', **extra})
     oud = _HRMM._req
     comps = [{'uid': 'c-wu', 'name': 'Windows-update forceren', 'variables': [{'name': 'RebootHours'}]},
              {'uid': 'c-w11', 'name': 'Windows 11-upgrade', 'variables': [{'name': 'Mode'}, {'name': 'Version'}, {'name': 'StartAt'}]}]
@@ -6186,6 +6188,18 @@ def _mock_winupdates():
         if pad.startswith('/api/v2/account/components'):
             r = oud(methode, pad, sl, **kw) or {}
             return {**r, 'components': [*(r.get('components') or []), *comps]}
+        if pad.endswith('/policies/patch-management'):
+            u = pad.split('/')[4]
+            audit = next((d['hostname'] for d in _NEP_DEV if d['uid'] == u), '') == '11-LT-009'
+            return {'policies': [{'policyId': 1, 'policyName': 'Alleen controleren' if audit else 'Patchbeheer werkplekken', 'enabled': True,
+                                  'schedule': {'scheduleType': 'Weekly', 'daysOfWeek': 'TUESDAY,THURSDAY', 'startDate': '2026-01-06T12:00:00', 'duration': 4},
+                                  'approval': {'auditOnly': audit, 'allPatches': False}, 'rebootBehavior': {'forceReboot': False}}], 'pageDetails': {}}
+        if pad.endswith('/patches'):
+            naam = next((d['hostname'] for d in _NEP_DEV if d['uid'] == pad.split('/')[4]), '')
+            if kw['params'].get('installStatus') == 'NOT_APPROVED':
+                return {'patches': [{'title': 'Intel - Net - 12.19.2.65', 'category': ['Drivers'], 'releaseDate': '2026-10-01'}]}
+            return {'patches': [{'title': '2026-12 Cumulatieve update voor Windows (KB5135566)', 'kbArticleId': '5135566', 'category': ['Security Updates'], 'releaseDate': '2026-12-08'}]
+                    + ([{'title': 'Windows 11, version 25H2', 'category': ['Upgrades'], 'releaseDate': '2025-09-30'}] if naam == 'KOR-PC-RECEPTIE' else [])}
         if methode == 'PUT' and pad.endswith('/quickjob') and kw['json']['jobComponent']['componentUid'] in ('c-wu', 'c-w11'):
             jc = kw['json']['jobComponent']
             var = {v['name']: v['value'] for v in jc['variables']}
@@ -6210,12 +6224,12 @@ def _mock_winupdates():
         return oud(methode, pad, sl, **kw)
     _HRMM._req = req
     O._CACHE.pop('comp', None)
-    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.forceer', 'wu.opruimen', 'wu.w11.controle', 'wu.w11.plan'):
+    for n in ('wu.start', 'wu.stand', 'wu.overzicht', 'wu.script', 'wu.voortgang', 'wu.vooraf', 'wu.forceer', 'wu.opruimen', 'wu.patch', 'wu.w11.controle', 'wu.w11.plan'):
         if n in _ECHT_WU:
             API[n] = _ECHT_WU[n]
 
 
-from . import h_win11 as _HW11, h_winupdates as _HWU  # noqa: E402
-_ECHT_WU = {'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
+from . import h_win11 as _HW11, h_winupdates as _HWU, h_wupatch as _HWP  # noqa: E402
+_ECHT_WU = {'wu.patch': _HWP.wu_patch, 'wu.start': _HWU.wu_start, 'wu.stand': _HWU.wu_stand, 'wu.overzicht': _HWU.wu_overzicht, 'wu.script': _HWU.wu_script, 'wu.voortgang': _HWU.wu_voortgang,
             'wu.vooraf': _HWU.wu_vooraf, 'wu.forceer': _HWU.wu_forceer, 'wu.opruimen': _HWU.wu_opruimen, 'wu.w11.controle': _HW11.w11_controle, 'wu.w11.plan': _HW11.w11_plan}
 _mock_winupdates()

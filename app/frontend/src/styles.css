@@ -4674,3 +4674,8 @@ button.oa-samen-r:hover { background: #d4eef9 } button.oa-samen-r b { text-decor
 .wu-lijst div { padding: 6px 10px; border-bottom: 1px solid #edf2f6 }
 .wu-lijst div:last-child { border: 0 }
 .wu-lijst small { color: #66758a; display: block }
+.wu-info { all: unset; cursor: pointer; border-radius: 20px }
+.wu-info:hover { text-decoration: underline }
+.wu-info:focus-visible { outline: 2px solid var(--cy); outline-offset: 2px }
+.wu-beleid { border: 1px solid var(--bd); border-left: 4px solid #1b8a55; border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px }
+.wu-beleid summary { cursor: pointer; color: #5b6775; margin: 6px 0 }
