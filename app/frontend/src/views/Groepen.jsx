@@ -210,14 +210,15 @@ function Nieuw({ close, onDone }) {
   const [n, setN] = useState('');
   const [a, setA] = useState('');
   const [dom, setDom] = useState(info.defaultDomain);
+  const [bezig, setBezig] = useState(false);
   const exoNodig = k === 'Distributielijst' || k === 'Gedeeld';
   const ok = async () => {
     const alias = a.trim().toLowerCase();
     if (!n.trim() || !/^[a-z0-9._-]+$/.test(alias)) return toast('Vul een naam en een geldig adres in (kleine letters, cijfers, punt, streepje).', 'e');
-    close();
-    if (await act('group.create', { kind: k, name: n.trim(), alias, domain: dom }, { msg: 'Aanmaken...' })) {
-      clearCache('shared'); onDone();
-    }
+    setBezig(true);   // lukt het niet, dan blijft het venster open met alles wat is ingevuld
+    const r = await act('group.create', { kind: k, name: n.trim(), alias, domain: dom }, { msg: 'Aanmaken...' });
+    setBezig(false);
+    if (r) { close(); clearCache('shared'); onDone(); }
   };
   return (
     <>
@@ -231,9 +232,10 @@ function Nieuw({ close, onDone }) {
       <label className="f">E-mailadres / alias *</label>
       <div className="row"><input type="text" value={a} onChange={(e) => setA(e.target.value)} />
         <select value={dom} disabled={k === 'Beveiliging'} onChange={(e) => setDom(e.target.value)}>{info.domains.map((d) => <option key={d.id}>{d.id}</option>)}</select></div>
+      {exoNodig && a.trim() && <div className="hint">Het adres wordt <b>{a.trim().toLowerCase()}@{dom}</b>.</div>}
       <div className="hint">{HINT[k]}</div>
       {exoNodig && info.exo === false && <Msg kind="warn">Hiervoor is Exchange Online nodig, en dat is niet verbonden.</Msg>}
-      <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Plus} disabled={exoNodig && info.exo === false} onClick={ok}>Aanmaken</Btn></div>
+      <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Plus} disabled={bezig || (exoNodig && info.exo === false)} onClick={ok}>Aanmaken</Btn></div>
     </>
   );
 }

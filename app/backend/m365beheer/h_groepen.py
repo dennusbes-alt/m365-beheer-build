@@ -240,6 +240,40 @@ def group_delete(c: Ctx, b: dict) -> dict:
     return {}
 
 
+_BEZET = re.compile(r'al in gebruik|already being used|already exists|already (?:been )?taken|is used by another|not unique|already in use', re.I)
+
+
+def _exo_aanmaken(c: Ctx, cmdlet: str, naam: str, alias: str, domein: str, **extra) -> str:
+    """Postvak of distributielijst aanmaken op precies het gekozen adres; geeft de gebruikte alias terug.
+
+    Exchange maakt van de alias zelf ook een adres op het hoofddomein. Is jan@hoofddomein al bezet, dan weigert hij jan@ander-domein, terwijl
+    dat vrij is (v2.139.1). Dan opnieuw met een eigen interne naam; het gekozen adres en de weergavenaam blijven gelijk."""
+    from .h_gebruikers import _adres_bij
+    adres = f'{alias}@{domein}'.lower()
+    eigen = re.sub(r'[^a-z0-9]+', '', str(domein).lower().rsplit('.', 1)[0])[:20] or 'postvak'
+    pogingen = [(naam, alias)] + [(a, a) for a in (f'{alias[:40]}.{eigen}', f'{alias[:40]}.{eigen}2')]
+    for i, (intern, al) in enumerate(pogingen):
+        try:
+            c.x.run(cmdlet, Name=intern[:64], DisplayName=naam, Alias=al, PrimarySmtpAddress=adres, **extra)
+            return al
+        except ApiFout as e:
+            if not _BEZET.search(str(e)):
+                raise
+            if i == 0:
+                try:
+                    bij = _adres_bij(c, adres)
+                except ApiFout:
+                    bij = None
+                if bij:
+                    raise ApiFout(f"{adres} bestaat al: het hoort bij {bij['name']} ({bij['kind']})."
+                                  + ('' if bij['primary'] else ' Daar is het een extra adres (alias). Haal het daar eerst weg, dan kun je het hier aanmaken.')) from e
+            if adres in str(e).lower():
+                raise ApiFout(f'Exchange geeft aan dat {adres} al in gebruik is, maar het is niet te vinden bij wie. Kijk in het Exchange-beheercentrum, ook bij verwijderde postvakken.') from e
+            if i == len(pogingen) - 1:
+                raise ApiFout(f'{adres} aanmaken lukte niet. Exchange meldt: {e}') from e
+    return alias
+
+
 @api('group.create')
 def group_create(c: Ctx, b: dict) -> dict:
     naam, alias = b['name'], b['alias']
@@ -250,12 +284,12 @@ def group_create(c: Ctx, b: dict) -> dict:
     elif soort == 'Beveiliging':
         c.g.post('/groups', {'displayName': naam, 'mailNickname': alias, 'mailEnabled': False, 'securityEnabled': True, 'groupTypes': []})
     elif soort == 'Distributielijst':
-        c.x.run('New-DistributionGroup', Name=naam, DisplayName=naam, Alias=alias, PrimarySmtpAddress=adres, Type='Distribution')
+        _exo_aanmaken(c, 'New-DistributionGroup', naam, alias, b.get('domain'), Type='Distribution')
     elif soort == 'Gedeeld':
-        c.x.run('New-Mailbox', Shared=True, Name=naam, DisplayName=naam, Alias=alias, PrimarySmtpAddress=adres)
+        _exo_aanmaken(c, 'New-Mailbox', naam, alias, b.get('domain'), Shared=True)
     else:
         raise ApiFout('Onbekend type.')
-    c.L(f'{naam} aangemaakt.')
+    c.L(f"{naam} aangemaakt{' met adres ' + adres if soort in ('Distributielijst', 'Gedeeld') else ''}.")
     return {}
 
 
