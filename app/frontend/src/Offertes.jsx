@@ -234,7 +234,7 @@ function leesKopie(o) {
 const zetKopie = (o, w) => { try { if (w) localStorage.setItem(kopieSleutel(o.id), JSON.stringify({ ...w, stand: standVan(o) })); else localStorage.removeItem(kopieSleutel(o.id)); } catch { /* geen opslag */ } };
 
 // ---------------------------------------------------------------- detail met de acties van de stap
-function OfferteDetail({ o, d, onWijzig, sluit }) {
+export function OfferteDetail({ o, d, onWijzig, sluit }) {
   const [kopie, setKopie] = useState(() => (d.canSales ? leesKopie(o) : null));
   const [regels, setRegels] = useState(kopie?.regels || o.quote?.regels || []);
   const [tarieven, setTarieven] = useState(kopie?.tarieven || o.quote?.tarieven || {});

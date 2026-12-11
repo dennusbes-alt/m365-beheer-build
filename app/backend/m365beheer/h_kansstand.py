@@ -7,6 +7,8 @@ h_contractdocs + Signify) in één beeld, zodat in Sales > Verkoopkansen per kan
   'klaar' (getekend/akkoord) of ''.
 Contractdocumenten horen bij een kans via de index (opportunityId); zonder kans in de index bij de open kans van hetzelfde bedrijf,
 maar nooit bij een kans die uit een werkofferte komt (een offerte voor bijv. een telefoon staat los van NDA/SLA/VWO).
+v2.141: ook `quote` per kans = de offerte uit Contractdocumenten in het kort (nummer, titel, soort, bedragen, stand, al verwerkt), voor de
+werklijst van Sales: zo weet het scherm zonder extra vragen wat de ene volgende knop is.
 `werkplek(kansen)` -> {kansId: {kind: ticket|project, id, number, title, offer}}: waar het werk van een werkofferte loopt.
 Alleen lezen; een fout in een onderdeel laat de rest staan.
 """
@@ -69,7 +71,21 @@ def werkplek(kansen: list[dict]) -> dict:
     return uit
 
 
-def _documenten(per_kans: dict, kansen: list[dict]) -> None:
+def _kort(o: dict, st: dict | None) -> dict:
+    from .h_contractdocs_tekst import is_klus, klus_regels, offerte_totalen
+    regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
+    klus = is_klus(o)
+    k = o.get('contract') or {}
+    st = st or {}
+    sig = next((x for x in st.get('channels') or [] if x.get('via') == 'signify' and x.get('state') == 'wacht'), None)
+    return {'number': o.get('nummer') or '', 'title': o.get('titel') or '', 'kind': 'klus' if klus else 'contract', 'lines': len(regels),
+            'totals': offerte_totalen(klus_regels(regels) if klus else regels), 'state': st.get('state') or 'geen', 'label': st.get('label') or '',
+            'at': str(st.get('at') or ''), 'via': 'signify' if sig else st.get('via') or '', 'envelope': (sig or st).get('envelope'),
+            'done': bool(k), 'doneAt': k.get('at') or '', 'errors': len(k.get('errors') or []),
+            'ticket': k.get('workTicket') if not k.get('workTicketClosed') else None, 'project': k.get('project')}
+
+
+def _documenten(per_kans: dict, kansen: list[dict], quotes: dict) -> None:
     from . import h_contractdocs as CD
     idx = CD._json(CD.INDEX)
     try:
@@ -100,9 +116,11 @@ def _documenten(per_kans: dict, kansen: list[dict]) -> None:
         regels = []
         if kid is not None:
             regels += [(kid, key, st) for key, st in CD.doc_staat(*CD.bij_kans(rec, env, None)).items() if not (key == 'offerte' and per_kans_offerte)]
-        for k in CD.offertes_per_kans(rec):
+        for k, o in CD.offertes_per_kans(rec).items():
             if int(k) in ids:
                 st = CD.doc_staat(*CD.bij_kans(rec, env, k)).get('offerte')
+                if st or CD._heeft_regels(o):
+                    quotes[int(k)] = _kort(o, st)
                 if st:
                     regels.append((int(k), 'offerte', st))
         for kid, key, st in regels:
@@ -118,8 +136,9 @@ def _documenten(per_kans: dict, kansen: list[dict]) -> None:
 
 def stand(kansen: list[dict]) -> dict:
     per_kans: dict = {}
+    quotes: dict = {}
     ids = {k['id'] for k in kansen}
-    for naam, fn in (('werkoffertes', lambda: _offertes(per_kans, ids)), ('contractdocumenten', lambda: _documenten(per_kans, kansen))):
+    for naam, fn in (('werkoffertes', lambda: _offertes(per_kans, ids)), ('contractdocumenten', lambda: _documenten(per_kans, kansen, quotes))):
         try:
             fn()
         except Exception as e:  # noqa: BLE001 - stand is hulp, het overzicht moet altijd komen
@@ -132,4 +151,8 @@ def stand(kansen: list[dict]) -> dict:
         nu = {'text': tekst, 'wait': eerste['wait'], 'title': eerste['title']}
         uit[kid] = {'items': items, 'next': nu, 'waitCustomer': sum(1 for x in items if x['wait'] == 'klant'),
                     'action': sum(1 for x in items if x['wait'] == 'sales')}
+    for kid, q in quotes.items():
+        if kid not in uit:   # wel een offerte ingevuld, nog niets gemaakt of verstuurd
+            uit[kid] = {'items': [], 'next': {'text': 'Sales: offerte afmaken en versturen', 'wait': 'sales', 'title': 'Offerte'}, 'waitCustomer': 0, 'action': 1}
+        uit[kid]['quote'] = q
     return uit

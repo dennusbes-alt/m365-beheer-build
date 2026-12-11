@@ -1,115 +1,103 @@
-// Sales: verkoopkansen invoeren en definitief maken (sales), inzien en er een klantproject van maken (app-beheerder).
-// Zo komt elk project met een volledige aanlevering vanuit sales binnen.
-import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
-import Offertes from './Offertes.jsx';
-import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, FileText, FolderPlus, Paperclip, Pencil, Plus, Receipt, RefreshCw, Search, ShoppingCart, StickyNote, ThumbsDown, Trash2, TrendingUp, Upload } from 'lucide-react';
+// Sales (v2.141): één werklijst met wat je nu moet doen (SalesWerk.jsx) en de contractdocumenten.
+// De route is kort: offerte maken en versturen (OfferteMaken.jsx) -> wachten op de klant -> klant is akkoord, alles verwerken (Akkoord.jsx).
+// Dit bestand haalt de gegevens op, voert de knoppen uit en bevat de kanspagina en de vensters voor kans, definitief, project en nieuwe klant.
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { BriefcaseBusiness, Building2, CheckCircle2, ChevronLeft, FileText, FolderPlus, History, ListChecks, MonitorX, Paperclip, Pencil, Plus, Receipt, Search, StickyNote, ThumbsDown, ThumbsUp, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, Kies } from './ui.jsx';
-import { VervangKnop } from './Vervanging.jsx';
+import { Btn, Loading, SubNav, Kies } from './ui.jsx';
+import { openVervanging } from './Vervanging.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
 import { ContractDocsKaart, contractDocs, contractDocsKiezen } from './ContractDocs.jsx';
-import { OfferteKaart, offerteDefinitief, offerteMaken } from './Offerte.jsx';
-import { Traject, nieuwTraject, trajectStappen } from './Verkooptraject.jsx';
+import { OfferteKaart } from './Offerte.jsx';
+import { Voorbeeld, offerteMaken, offerteNieuw } from './OfferteMaken.jsx';
+import { klantAkkoord } from './Akkoord.jsx';
+import { OfferteDetail } from './Offertes.jsx';
+import { isKlus, klusRegels, offerteTotalen } from './OfferteRegels.jsx';
+import { Traject } from './Verkooptraject.jsx';
+import SalesWerk, { Meer, Voortgang, bedragTekst, herinnerKans, lopendeVerzending, volgende } from './SalesWerk.jsx';
+import { Hero } from './Rijk.jsx';
 import { doorgeven, openTicket, startTab } from './store.jsx';
-import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
 const ContractDocsOverzicht = lazy(() => import('./ContractDocs.jsx').then((m) => ({ default: m.ContractDocsOverzicht })));
 
 const eur = (v) => `€ ${nl(v, Number(v) % 1 ? 2 : 0)}`;   // centen tonen als ze er zijn (bijv. € 127,50)
 const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '-');
 
-// Sales in twee onderdelen: Verkoopkansen (pipeline, definitief, project) en Contractdocumenten (NDA, VWO, SLA: maken, laten tekenen, getekend)
 export default function Sales(props) {
-  const [deel, setDeel] = useState(() => { let w = 'kansen'; try { w = localStorage.getItem('sa.deel') || w; } catch { /* geen opslag */ } return doorgeven.kans ? 'kansen' : startTab('sales', w); });
+  // 'kansen' en 'offertes' zijn de oude tabbladen (snelzoeken, Mijn dag): die staan nu samen in de werklijst
+  const [begin] = useState(() => (doorgeven.kans || doorgeven.offerte ? 'werk' : startTab('sales', 'werk')));   // altijd beginnen bij de werklijst
+  const [deel, setDeel] = useState(begin === 'docs' ? 'docs' : 'werk');
   const [wacht, setWacht] = useState(null);
-  const [oa, setOa] = useState(0);
-  useEffect(() => { api('oa.lijst', {}, { quiet: true }).then((r) => setOa(r.myActions || 0)).catch(() => {}); }, []);
   useEffect(() => { api('sa.docs.overzicht', {}, { quiet: true }).then((r) => setWacht(r.counts?.tekenen || 0)).catch(() => {}); }, []);
-  const kies = (k) => { setDeel(k); try { localStorage.setItem('sa.deel', k); } catch { /* geen opslag */ } };
+
   return (
     <>
-      <SubNav los value={deel} onChange={kies} items={[['kansen', 'Verkoopkansen', TrendingUp, 0, 'Pipeline, definitief maken, contract en project'],
-        ['offertes', 'Offerteaanvragen', ClipboardList, oa || 0, 'Aanvragen van medewerkers vanuit tickets en projecten: offerte maken, versturen, akkoord'],
-        ['docs', 'Contractdocumenten', FileText, wacht ? `${wacht} wacht op handtekening` : 0, 'NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden']]}
-        extra={deel === 'offertes' ? 'Aanvragen van collega’s: wie is aan zet, offerte maken en versturen, klant akkoord en uitvoeren.' : deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
-      {deel === 'offertes' ? <div className="mg klanten breed"><Offertes sales /></div> : deel === 'docs'
-        ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
-        : <Verkoopkansen {...props} naarDocs={() => kies('docs')} naarOfferte={(id) => { doorgeven.offerte = id; kies('offertes'); }} />}
+      <SubNav los value={deel} onChange={setDeel} items={[['werk', 'Werklijst', ListChecks, 0, 'Alles wat op jou wacht: kansen, offertes en aanvragen van collega’s'],
+        ['docs', 'Contractdocumenten', FileText, wacht || 0, 'NDA, verwerkersovereenkomst en SLA: maken, laten tekenen en terugvinden']]}
+        extra={deel === 'docs' ? 'NDA, verwerkersovereenkomst en SLA per klant.' : 'Kansen, offertes en aanvragen van collega’s in één lijst.'} />
+      {deel === 'docs' ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
+        : <Werk {...props} startFilter={begin === 'offertes' ? 'aanvraag' : 'alles'} naarDocs={() => setDeel('docs')} />}
     </>);
 }
 
-function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte }) {
+function Werk({ beheerder, onProject, onVoorraad, naarDocs, startFilter }) {
   const [d, setD] = useState(null);
+  const [oa, setOa] = useState(null);   // offerteaanvragen van collega's
+  const [los, setLos] = useState([]);   // lopende offertes zonder kans
   const [opt, setOpt] = useState(null);
-  const [toon, setToon] = useState('open');
-  const [q, setQ] = useState('');
-  const [sel, setSel] = useState([]);
-  const [open, setOpen] = useState(() => { const x = doorgeven.kans; delete doorgeven.kans; return x || null; });   // id van de opengeklikte kans (ook vanuit Mijn dag)
-  const [startOfferte, setStartOfferte] = useState(null);   // nieuwe kans: kanspagina opent meteen de offerte ({id, soort})
   const [bestel, setBestel] = useState(null);   // aantal te bestellen producten (bestellijst Voorraad)
-  const [los, setLos] = useState([]);   // v2.123.2: lopende offertes zonder kans (oude losse Offerte-knop)
-  const laadLos = () => api('sa.offertes.los', { fresh: true }, { quiet: true }).then((r) => setLos(r.offers || [])).catch(() => {});
-  useEffect(() => { laadLos(); }, []);
-  const laad = (fresh) => lees('sa.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, opportunities: [], totals: {} }));
-  useEffect(() => { api('vr.overzicht', {}, { quiet: true }).then((r) => setBestel(r.totals?.toOrder || 0)).catch(() => {}); }, []);
-  useEffect(() => { laad(false); api('sa.opties', {}, { quiet: true }).then(setOpt).catch(() => setOpt({ stages: [], ratings: [], sources: [], canEdit: false })); }, []);
-  if (!d) return <div className="mg klanten breed"><Loading text="Saleskansen ophalen uit Autotask..." /></div>;
+  const [open, setOpen] = useState(() => { const x = doorgeven.kans; delete doorgeven.kans; return x || null; });   // kans (ook vanuit Mijn dag)
+  const [vraag, setVraag] = useState(() => { const x = doorgeven.offerte; delete doorgeven.offerte; return x || null; });   // offerteaanvraag
+  const laad = (fresh) => Promise.all([
+    lees('sa.overzicht', { fresh: !!fresh }, setD).catch((e) => setD((w) => ({ opportunities: [], totals: {}, ...(w || {}), error: e.message }))),
+    lees('oa.lijst', { fresh: !!fresh }, setOa).catch(() => setOa((w) => w || { requests: [] })),
+    api('sa.offertes.los', { fresh: !!fresh }, { quiet: true }).then((r) => setLos(r.offers || [])).catch(() => {}),
+  ]);
+  useEffect(() => {
+    laad(false);
+    api('sa.opties', {}, { quiet: true }).then(setOpt).catch(() => setOpt({ stages: [], ratings: [], sources: [], canEdit: false }));
+    api('vr.overzicht', {}, { quiet: true }).then((r) => setBestel(r.totals?.toOrder || 0)).catch(() => {});
+    const naar = () => { if (doorgeven.offerte) { setVraag(doorgeven.offerte); delete doorgeven.offerte; } };
+    window.addEventListener('jd-naar', naar);
+    return () => window.removeEventListener('jd-naar', naar);
+  }, []);
+  if (!d || !oa) return <div className="mg klanten breed"><Loading text="Werklijst ophalen uit Autotask..." /></div>;
+
+  // ---- kansen: gewonnen, verloren, verwijderen
   const bulk = async (actie, ids) => {
-    const tekst = { final: 'definitief maken (gewonnen)', lost: 'op verloren zetten', delete: 'verwijderen (in Autotask op Inactief; ze verdwijnen uit de lijst)' }[actie];
+    const tekst = { final: 'op gewonnen zetten', lost: 'op verloren zetten', delete: 'verwijderen (in Autotask op Inactief; ze verdwijnen uit de lijst)' }[actie];
     const uitleg = actie === 'lost' ? '\n\nWas het een nieuwe klant die alleen voor deze kans bestond (geen andere kansen, geen actief contract, geen open tickets), '
       + 'dan zet de app het bedrijf en de contactpersonen in Autotask op inactief en ruimt de lege site in Datto RMM op. Bestaande klanten blijven staan.' : '';
-    if (!await ask(`${ids.length} kans(en) ${tekst}?${uitleg}`, actie === 'lost' ? 'Verloren' : 'Doorgaan', actie === 'lost')) return false;
+    const knop = { final: 'Gewonnen', lost: 'Verloren', delete: 'Verwijderen' }[actie];
+    if (!await ask(`${ids.length === 1 ? 'Deze kans' : `${ids.length} kansen`} ${tekst}?${uitleg}`, knop, actie !== 'final')) return false;
     const x = await act('sa.status', { action: actie, ids }, { msg: actie === 'lost' ? 'Op verloren zetten en opruimen...' : 'Bijwerken in Autotask...' });
-    if (x) {
-      toast(`${x.ok} kans(en) bijgewerkt.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g');
-      setSel([]); laad(true);
-      return true;
-    }
-    return false;
+    if (!x) return false;
+    toast(`${x.ok} kans(en) bijgewerkt.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g');
+    laad(true);
+    return true;
   };
-  const t = d.totals || {};
-  const lijst = (d.opportunities || []).filter((o) => (toon === 'open' ? !o.final : toon === 'final' ? o.final && !o.project && !o.work : toon === 'project' ? !!o.project || !!o.work
-    : toon === 'klant' ? !!o.process?.waitCustomer : toon === 'sales' ? !!o.process?.action : true))
-    .filter((o) => !q || `${o.title} ${o.company} ${o.contact}`.toLowerCase().includes(q.toLowerCase()));
-
-  const bewerk = async (o) => {
-    const r = await openModal((close) => <KansVenster o={o} opt={opt} close={close} />, { wide: true });
+  const losseKans = async () => {
+    const r = await openModal((close) => <KansVenster o={null} opt={opt} close={close} />, { wide: true });
     if (!r) return;
     const { offerte, ...kans } = r;
-    const x = await act('sa.opslaan', kans, { msg: o ? 'Kans opslaan...' : 'Kans invoeren in Autotask...' });
+    const x = await act('sa.opslaan', kans, { msg: 'Kans invoeren in Autotask...' });
     if (!x) return;
-    toast(o ? 'Kans bijgewerkt.' : 'Kans ingevoerd.', 'g');
+    toast('Kans ingevoerd.', 'g');
+    if (offerte && x.id) await offerteMaken({ companyId: kans.companyId, company: kans.company, opportunityId: x.id });
     await laad(true);
-    // Nieuwe kans met offerte: kanspagina openen en meteen het offertevenster (pakket, licenties, producten, arbeid)
-    if (!o && offerte && x.id) { setStartOfferte({ id: x.id }); setOpen(x.id); }
+    if (x.id) setOpen(x.id);
   };
-  // v2.123: nieuw verkooptraject: klant (bestaand/prospect) -> wat verkoop je -> kans -> meteen de offerte met de gekozen soort
-  // Losse offerte -> verkooptraject: kans aanmaken; de kans neemt de offerte (met alle versies) vanzelf over
-  const vanOfferte = async (x) => {
-    const r = await act('sa.opslaan', { title: x.titel ? `${x.titel}` : `Offerte ${x.nummer || x.company}`, companyId: x.companyId, probability: 50, onetime: 0,
-      description: `Verkooptraject bij offerte ${x.nummer || ''} (${x.soort === 'klus' ? 'eenmalige opdracht' : 'servicecontract'}).`.replace('  ', ' ') }, { msg: 'Kans aanmaken in Autotask...' });
-    if (!r?.id) return;
-    await act('sa.offerte.koppel', { companyId: x.companyId, opportunityId: r.id }, { msg: 'Offerte aan de kans koppelen...' });
-    toast(`Verkooptraject gemaakt voor ${x.company}; de offerte hoort er nu bij.`, 'g');
-    await laad(true); laadLos(); setOpen(r.id);
-  };
-  const traject = async () => {
-    const r = await nieuwTraject();
-    if (!r?.id) return;
-    await laad(true);
-    setStartOfferte({ id: r.id, soort: r.soort }); setOpen(r.id);
-  };
-  // Definitief: definitief (eenmalig) bedrag, daarna het contract voor de maandabonnementen (Full Service of Time & Materials)
+  // Gewonnen zonder offerte in de app: bedrag vastleggen, daarna zo nodig het contract en het project
   const definitief = async (o) => {
     const r = await openModal((close) => <DefinitiefVenster o={o} close={close} />, { wide: true });
     if (!r) return false;
-    if (!await act('sa.definitief', { id: o.id, amount: r.amount }, { msg: 'Definitief maken...' })) return false;
-    toast(`Kans definitief voor ${eur(r.amount)}.`, 'g');
+    if (!await act('sa.definitief', { id: o.id, amount: r.amount }, { msg: 'Op gewonnen zetten...' })) return false;
+    toast(`Kans gewonnen voor ${eur(r.amount)}.`, 'g');
     laad(true);
-    if (r.contract === 'offerte') await offerteDefinitief({ o: { ...o, final: true }, s: r.docs });   // contract volgens de getekende offerte
+    if (r.contract === 'offerte') await klantAkkoord({ o: { ...o, final: true }, s: r.docs, onProject });   // contract volgens de offerte
     if (r.contract === 'full' || r.contract === 'tm') {
       await openModal((close) => (<>
         <h3>{r.contract === 'full' ? 'Full Service-contract' : 'Time & Materials-contract'} · {o.company}</h3>
@@ -118,17 +106,10 @@ function Verkoopkansen({ beheerder, onProject, onVoorraad, naarDocs, naarOfferte
         <FullService o={{ companyId: o.companyId, company: o.company }} pakket={r.contract === 'full'} close={(ok) => close(ok)} />
       </>), { wide: true });
     }
-    if (r.project) project({ ...o, final: true });
+    if (r.project) await project({ ...o, final: true });
+    laad(true);
     return true;
   };
-  const verloren = async (o) => {
-    if (!await ask(`"${o.title}" op verloren zetten?
-
-Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het bedrijf in Autotask op inactief en ruimt de lege site in Datto RMM op.`, 'Verloren', true)) return;
-    const x = await act('sa.verloren', { id: o.id }, { msg: 'Op verloren zetten en opruimen...' });
-    if (x) { toast(`Kans op verloren gezet.${x.cleaned?.length ? ` Opgeruimd: ${x.cleaned.join('; ')}.` : ''}${x.kept?.length ? ` ${x.kept.join('; ')}.` : ''}`, 'g'); laad(true); }
-  };
-  const details = (o) => openModal((close) => <KansDetail o={o} mag={d.canStatus} close={close} />, { wide: true });
   const project = async (o) => {
     if (!o.final) { await definitief({ ...o, _naarProject: true }); return; }
     const r = await openModal((close) => <ProjectVenster o={o} close={close} />, { wide: true });
@@ -141,107 +122,49 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
     }
   };
 
+  // ---- de knop van een regel
+  const doe = async (o, k) => {
+    const wie = { companyId: o.companyId, company: o.company, opportunityId: o.id };
+    if (k === 'bekijk') { setOpen(o.id); return; }
+    if (k === 'project') { project(o); return; }
+    if (!heeftKlant(o.companyId)) { toast('Bij deze kans staat geen klant. Vul die eerst in.', 'o'); setOpen(o.id); return; }
+    if (k === 'offerte') await offerteMaken(wie);
+    else if (k === 'herinneren') { if (!await herinnerKans(o)) return; } else if (k === 'verwerken') await klantAkkoord({ o, onProject }); else if (k === 'docs') await contractDocs(wie);
+    laad(true);
+  };
+  const doeAanvraag = async (r, k) => {
+    if (k === 'oppakken') {   // 'Offerte maken' bij een nieuwe aanvraag: meteen oppakken (de aanvrager krijgt bericht), geen aparte klik
+      if (await act('oa.oppakken', { id: r.id }, { msg: 'Aanvraag oppakken...' })) { toast('Aanvraag opgepakt: de aanvrager krijgt bericht.', 'g'); await laad(true); }
+      setVraag(r.id);
+      return;
+    }
+    const x = lopendeVerzending(r);
+    if (k !== 'herinneren' || !x) { setVraag(r.id); return; }
+    const u = await act('oa.verzend.herinneren', { id: r.id, sendId: x.id }, { msg: 'Herinnering sturen...' });
+    if (u) { toast(`Herinnering gestuurd naar ${u.to?.name || u.to || 'de klant'}.`, 'g'); laad(true); }
+  };
+  const nieuweOfferte = async () => { await offerteNieuw(); setTimeout(() => laad(true), 400); };
+
+  const aanvraag = vraag && (oa.requests || []).find((r) => r.id === vraag);
+  if (aanvraag) {
+    return (
+      <div className="mg klanten breed sw">
+        <div className="sw-terug"><Btn icon={ChevronLeft} onClick={() => { setVraag(null); laad(true); }}>Terug naar de werklijst</Btn></div>
+        <OfferteDetail key={aanvraag.id} o={aanvraag} d={oa} onWijzig={() => laad(true)} sluit={() => { setVraag(null); laad(true); }} />
+      </div>);
+  }
   const geopend = open && (d.opportunities || []).find((o) => o.id === open);
   if (geopend) {
-    return <KansPagina o={geopend} opt={opt} d={d} beheerder={beheerder} naarOfferte={naarOfferte} onTerug={() => setOpen(null)} onOpslaan={() => laad(true)}
-      startOfferte={startOfferte?.id === geopend.id ? startOfferte : null} onOfferteGestart={() => setStartOfferte(null)}
-      onBulk={async (a) => { if (a === 'final') { await definitief(geopend); return; } if (await bulk(a, [geopend.id]) && a === 'delete') setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
+    return <KansPagina key={geopend.id} o={geopend} opt={opt} d={d} beheerder={beheerder} naarOfferte={(id) => setVraag(id)} onTerug={() => setOpen(null)} herlaad={() => laad(true)} doe={doe}
+      onDefinitief={() => definitief(geopend)} onBulk={async (a) => { if (await bulk(a, [geopend.id])) setOpen(null); }} onProjectMaken={() => project(geopend)} onProject={onProject} />;
   }
-
-  const stapVan = (o) => (o.project || o.work ? 'project' : o.final ? 'final' : o.process?.waitCustomer ? 'klant' : o.process?.action ? 'sales' : 'open');
-  const STAP_TEKST = { project: 'Project of ticket loopt', final: 'Definitief, nog geen project', klant: 'Wacht op klant', sales: 'Sales aan zet', open: 'Open kans' };
-  const STAP_NR = { open: 1, sales: 2, klant: 2, final: 3, project: 4 };
-  const WERK = [['Klant', 'bestaande klant of nieuwe (prospect)', Building2], ['Wat verkoop je?', 'servicecontract of eenmalige opdracht', Plus], ['Offerte', 'maken, versturen, akkoord', FileText],
-    ['Na akkoord', 'klant, contract of opdracht, bestellen, licenties', CheckCircle2], ['Uitvoering', 'werkticket of project', FolderPlus]];
-  const FILTERS = [['open', 'Open', (d.opportunities || []).filter((o) => !o.final).length, TrendingUp], ['sales', 'Sales aan zet', t.action || 0, Pencil],
-    ['klant', 'Wacht op klant', t.waitCustomer || 0, Building2], ['final', 'Nog geen project', t.noProject || 0, FolderPlus], ['project', 'Project of ticket', null, BriefcaseBusiness], ['alle', 'Alle', (d.opportunities || []).length, null]];
-  return (
-    <div className="mg klanten breed sa-kansen">
-      <KpiRij>
-        <Kpi icon={TrendingUp} n={eur(t.pipeline || 0)} l="Open pipeline" s={`${t.open || 0} open kans(en)`} k="c" on={toon === 'open'} onClick={() => setToon('open')} />
-        <Kpi icon={Scale} n={eur(t.weighted || 0)} l="Gewogen" s="bedrag x slagingskans" k="b" />
-        <Kpi icon={Pencil} n={t.action || 0} l="Sales aan zet" s="offerte of document klaarzetten" k={t.action ? 'o' : 'n'} on={toon === 'sales'} onClick={() => setToon(toon === 'sales' ? 'open' : 'sales')} />
-        <Kpi icon={Building2} n={t.waitCustomer || 0} l="Wacht op klant" s="akkoord of handtekening" k="b" on={toon === 'klant'} onClick={() => setToon(toon === 'klant' ? 'open' : 'klant')} />
-        <Kpi icon={Trophy} n={eur(t.wonAmount || 0)} l="Definitief (12 mnd)" s={`${t.won || 0} kans(en) gewonnen`} k="g" on={toon === 'project'} onClick={() => setToon(toon === 'project' ? 'open' : 'project')} />
-        <Kpi icon={FolderPlus} n={t.noProject || 0} l="Nog geen project" s="definitief, wacht op project" k={t.noProject ? 'r' : 'g'} on={toon === 'final'} onClick={() => setToon(toon === 'final' ? 'open' : 'final')} />
-      </KpiRij>
-      <div className="cd-werk">
-        {WERK.map(([l, s2, I], i) => <div key={l} className="cd-werkstap"><span className="cd-werknr">{i + 1}</span><I size={18} /><span><b>{l}</b><small>{s2}</small></span></div>)}
-      </div>
-      {d.error && <Msg kind="warn">{d.error}</Msg>}
-      {bestel > 0 && <div className="msg warn" style={{ display: 'flex', gap: 10, alignItems: 'center' }}><ShoppingCart size={16} /><span style={{ flex: 1 }}><b>{bestel} product(en) te bestellen</b> op de bestellijst (niet op voorraad, aangevraagd door collega's).</span>
-        {onVoorraad && <Btn s v="p" onClick={onVoorraad}>Naar de bestellijst</Btn>}</div>}
-      <div className="cd-balk">
-        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek kans of klant..." /></div>
-        <span className="hint" style={{ margin: 0, flex: 1 }}>Stand {d.at} · {d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'}</span>
-        <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
-        <VervangKnop />
-        {d.canEdit && <Btn v="p" icon={Plus} onClick={traject} title="Klant, wat je verkoopt, kans en offerte in vaste stappen">Nieuw verkooptraject</Btn>}
-      </div>
-      {d.canEdit && (
-        <div className="sa-snel">
-          <span className="sa-snel-l">Zonder verkooptraject</span>
-          <button type="button" onClick={() => vastePrijsTicket()} title="Klant is al akkoord, bijv. nieuwe computer: product uit de voorraad + vaste prijs installatie"><Receipt size={15} />Vaste prijs-ticket</button>
-          <button type="button" onClick={async () => { await contractDocsKiezen(); naarDocs(); }} title="Alleen NDA, verwerkersovereenkomst en SLA (bijv. vernieuwen voor een bestaande klant)"><FileText size={15} />Alleen contractdocumenten</button>
-          <button type="button" onClick={losseKlant} title="Alleen een klant aanmaken in Autotask, met Datto RMM-site, zonder kans"><Building2 size={15} />Alleen klant aanmaken</button>
-          <button type="button" onClick={() => bewerk(null)} title="Losse kans zonder stappen (oude werkwijze)"><Plus size={15} />Losse kans</button>
-        </div>)}
-      {d.canEdit && los.length > 0 && (
-        <div className="mg-kaart" style={{ marginBottom: 12, borderLeft: '4px solid var(--or, #f59e0b)' }}>
-          <b style={{ color: 'var(--navy)' }}>Offertes zonder verkooptraject ({los.length})</b>
-          <div className="hint" style={{ margin: '2px 0 6px' }}>Gemaakt met de oude losse Offerte-knop, nog niet getekend of definitief. Maak er met één klik een verkooptraject van: de kans neemt de offerte met alle versies over, daarna zie je de volgende stappen.</div>
-          {los.map((x) => (
-            <div key={x.companyId} className="sdq-rij" style={{ alignItems: 'center', gap: 10 }}>
-              <Avatar t={x.company} />
-              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige opdracht, ${eur(x.totals.eenmalig)}${x.totals.maand ? ` + ${eur(x.totals.maand)} p/m` : ''}${x.totals.jaar ? ` + ${eur(x.totals.jaar)} per jaar` : ''}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
-              <Btn s v="p" onClick={() => vanOfferte(x)}>Verkooptraject maken</Btn>
-            </div>))}
-        </div>)}
-      <div className="rk-pills sa-filter">{FILTERS.map(([k, l, n, I]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{I && <I size={14} />}{l}{n != null && <span>{n}</span>}</button>)}</div>
-      {d.canStatus && lijst.length > 0 && (
-        <div className="sdq-bulk">
-          <AllesVink ids={lijst.map((o) => o.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
-          {sel.length > 0 && <>
-            <b>{sel.length} gekozen</b>
-            <Btn s v="p" icon={CheckCircle2} onClick={() => bulk('final', sel)}>Definitief</Btn>
-            <Btn s icon={ThumbsDown} onClick={() => bulk('lost', sel)}>Verloren</Btn>
-            <Btn s icon={Trash2} onClick={() => bulk('delete', sel)}>Verwijderen</Btn>
-          </>}
-        </div>)}
-      <div className="cd-lijst">
-        {!lijst.length && <div className="rk-leeg"><TrendingUp size={34} /><b>{(d.opportunities || []).length ? 'Geen kansen in deze selectie' : 'Nog geen verkoopkansen'}</b>
-          <span>{(d.opportunities || []).length ? 'Kies een andere tegel of filter, of wis het zoeken.' : d.canEdit ? 'Begin met Nieuwe kans.' : 'Sales voert de kansen in.'}</span></div>}
-        {lijst.map((o) => {
-          const st = stapVan(o);
-          return (
-            <div key={o.id} className={`cd-kaart sa-kaart s-${st}${sel.includes(o.id) ? ' gekozen' : ''}`}>
-              <div className="cd-rij" onClick={() => setOpen(o.id)} title="Openklikken: alles zien en bewerken">
-                {d.canStatus && <input type="checkbox" checked={sel.includes(o.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((x) => (e.target.checked ? [...x, o.id] : x.filter((y) => y !== o.id)))} />}
-                <Avatar t={o.company || o.title} />
-                <span className="cd-naam"><b>{o.title}</b><small>{o.company}{o.contact ? ` · ${o.contact}` : ''}{o.stageLabel ? ` · ${o.stageLabel}` : ''}</small></span>
-                <span className="sa-chips">
-                  {o.prospect && <Chip k="o" title="Nieuwe klant: wordt klant na akkoord">prospect</Chip>}
-                  {o.project ? <Chip k="g" title={o.project.name}>project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
-                </span>
-                <span className="sa-bedrag"><b>{eur(o.amount)}</b><small>{o.monthly ? `${eur(o.monthly)} p/m · ` : ''}{o.final ? `definitief ${datum(o.closed)}` : `verwacht ${datum(o.close)}`}</small></span>
-                <span className="sa-kans" title={`Slagingskans ${o.probability}%`}><i style={{ width: `${Math.max(0, Math.min(100, Number(o.probability) || 0))}%` }} /><small>{o.probability}%</small></span>
-                <span className="cd-stand"><span className="cd-stappen">{[1, 2, 3, 4].map((n) => <i key={n} className={n <= STAP_NR[st] ? 'a' : ''} />)}</span><small>{STAP_TEKST[st]}</small></span>
-                <span className="sa-acties" onClick={(e) => e.stopPropagation()}>
-                  {d.canStatus && !o.final && <Btn s icon={CheckCircle2} onClick={() => definitief(o)}>Definitief</Btn>}
-                  {d.canStatus && !o.final && <Btn s icon={ThumbsDown} onClick={() => bulk('lost', [o.id])} title="Kans verloren: op verloren zetten (nieuwe klant wordt opgeruimd)">Verloren</Btn>}
-                  {o.work?.kind === 'ticket' && <Btn s icon={BriefcaseBusiness} onClick={() => openTicket(o.work.id)} title="Het werk van deze werkofferte loopt in dit ticket">Ticket</Btn>}
-                  {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v="p" icon={FolderPlus} onClick={() => project(o)}
-                    title={o.final ? 'Klantproject maken' : 'Definitief maken en er meteen een klantproject van maken'}>Project maken</Btn>}
-                  {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Project</Btn>}
-                  <ChevronRight size={17} className="sa-pijl" onClick={() => setOpen(o.id)} />
-                </span>
-              </div>
-              {o.description && <div className="sa-omschr" onClick={() => setOpen(o.id)}>{o.description}</div>}
-              {o.process && <div className="sa-proces" onClick={() => setOpen(o.id)}><StandKort p={o.process} /></div>}
-            </div>);
-        })}
-      </div>
-    </div>);
+  return <SalesWerk d={d} aanvragen={oa.requests} los={los} bestel={bestel} beheerder={beheerder} onVoorraad={onVoorraad} startFilter={startFilter} verversen={() => { setD(null); laad(true); }} onBulk={bulk}
+    doe={doe} doeAanvraag={doeAanvraag} doeLos={async (x) => { await offerteMaken({ companyId: x.companyId, company: x.company }); setTimeout(() => laad(true), 400); }} nieuweOfferte={nieuweOfferte}
+    meer={[d.canEdit && ['Vaste prijs-ticket', Receipt, () => vastePrijsTicket(), { uitleg: 'Klant is al akkoord, bijvoorbeeld een pc met installatie' }],
+      d.canEdit && ['Kans zonder offerte', Plus, losseKans, { uitleg: 'Alvast vastleggen dat er iets speelt' }],
+      d.canEdit && ['Alleen een klant aanmaken', Building2, losseKlant, { uitleg: 'In Autotask, met Datto RMM en Pax8' }],
+      d.canEdit && ['Alleen contractdocumenten', FileText, async () => { await contractDocsKiezen(); naarDocs(); }, { uitleg: 'NDA, verwerkersovereenkomst en SLA' }],
+      ['Vervangingsrapport', MonitorX, () => openVervanging(), { uitleg: 'Verouderde computers van een klant, als PDF' }]]} />;
 }
 
 const heeftKlant = (id) => id !== null && id !== undefined && id !== '';   // Autotask-bedrijf 0 = Justdata zelf, ook een klant
@@ -306,7 +229,7 @@ function KansVenster({ o, opt, close }) {
         <div><label className="f">Kosten (optioneel)</label><input type="number" min={0} step="0.01" value={v.cost} onChange={z('cost')} style={{ width: 150 }} placeholder="inkoop / uren derden" /></div>
         {Number(v.cost) > 0 && totaal > 0 && <div style={{ alignSelf: 'flex-end', paddingBottom: 8 }} className="hint">marge {eur(totaal - Number(v.cost))} ({Math.round(((totaal - Number(v.cost)) / totaal) * 100)}%)</div>}
       </div>
-      <div className="hint" style={{ marginTop: 4 }}>Een los bedrag (bijv. migratie of inrichting) vul je hier in. Pakket, licenties, abonnementen, producten en arbeid zet je in de offerte bij deze kans; maandabonnementen komen na Definitief op het Full Service- of Time &amp; Materials-contract van de klant (Level 1 € 75, Level 2 € 127,50 per uur).</div>
+      <div className="hint" style={{ marginTop: 4 }}>Een los bedrag (bijv. migratie of inrichting) vul je hier in. Pakket, licenties, abonnementen, producten en arbeid zet je in de offerte bij deze kans; maandabonnementen komen na akkoord op het Full Service- of Time &amp; Materials-contract van de klant (Level 1 € 75, Level 2 € 127,50 per uur).</div>
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Slagingskans (%)</label><input type="number" min={0} max={100} value={v.probability} onChange={z('probability')} style={{ width: 110 }} /></div>
         <div><label className="f">Verwachte afsluitdatum</label><input type="date" value={v.close} onChange={z('close')} style={{ width: 170 }} /></div>
@@ -598,73 +521,71 @@ async function losseKlant() {
   else if (docs) contractDocs({ companyId: x.company.id, company: x.company.name });
 }
 
-// Een opengeklikte kans: alles zien en bewerken (gegevens, status, notities, bijlagen) en het project maken
-function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onBulk, onProjectMaken, onProject, startOfferte, onOfferteGestart }) {
+// Een kans op de hele breedte: bovenaan de ene volgende stap, daaronder de offerte, gegevens, contracten, notities en alle stappen
+function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, herlaad, doe, onDefinitief, onBulk, onProjectMaken, onProject }) {
+  const [tab, setTab] = useState('offerte');
   const [sleutel, setSleutel] = useState(0);   // formulier opnieuw opbouwen na opslaan
-  const [docs, setDocs] = useState(null);   // stand van offerte en contractdocumenten (salesstappen)
-  const [docsGen, setDocsGen] = useState(0);
-  const laadDocs = () => { setDocsGen((g) => g + 1); if (heeftKlant(o.companyId)) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch(() => setDocs({ error: true })); };
-  useEffect(() => { if (!o.offer) laadDocs(); }, [o.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Net ingevoerde kans met 'daarna direct de offerte maken'
-  useEffect(() => {
-    if (!startOfferte || !heeftKlant(o.companyId)) return;
-    onOfferteGestart();
-    offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id, soort: startOfferte.soort }).then(() => laadDocs());
-  }, [startOfferte]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [docs, setDocs] = useState(null);   // gegevens van offerte en contractdocumenten
+  const [gen, setGen] = useState(0);
+  const klant = heeftKlant(o.companyId);
+  const laadDocs = () => { setGen((g) => g + 1); if (klant && !o.offer) api('sa.docs.lees', { companyId: o.companyId, opportunityId: o.id }, { quiet: true }).then(setDocs).catch((e) => setDocs({ error: true, tekst: e.message })); };
+  useEffect(laadDocs, [o.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ververs = () => { laadDocs(); herlaad(); };
   const opslaan = async (r) => {
-    if (!r) { onTerug(); return; }
-    if (await act('sa.opslaan', r, { msg: 'Kans opslaan in Autotask...' })) { toast('Kans bijgewerkt.', 'g'); onOpslaan(); setSleutel((x) => x + 1); }
+    if (!r) { setTab('offerte'); return; }
+    if (await act('sa.opslaan', r, { msg: 'Kans opslaan in Autotask...' })) { toast('Kans bijgewerkt.', 'g'); ververs(); setSleutel((x) => x + 1); }
   };
-  // v2.123.5: met een offerte loopt definitief via de offerte (eenmalige opdracht = vaste prijs + werkticket, geen project nodig);
-  // de knoppen bovenin volgen dat, zodat niemand denkt dat er een project moet komen.
-  const tr = docs && !docs.error && !o.offer && heeftKlant(o.companyId) ? trajectStappen({ o, s: docs }) : null;
-  const metOfferte = !!tr && ['gemaakt', 'verstuurd', 'akkoord'].includes(tr.st.k);
-  const klus = metOfferte && tr.soort === 'klus';
-  const viaOfferte = async () => { if (await offerteDefinitief({ o, s: docs })) { laadDocs(); onOpslaan(); } };
+  const v = volgende(o);
+  const q = o.process?.quote;
+  const magProject = d.canProject ?? beheerder;
+  const nu = async (k) => { await doe(o, k); laadDocs(); };
+  const bedrag = bedragTekst(q?.totals).length ? bedragTekst(q.totals).join(' + ') : Number(o.amount) > 0 ? eur(o.amount) : '';
+  const off = docs?.data?.offerte || {};
+  const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
+  const klus = isKlus(off);
+  const geldend = klus ? klusRegels(regels) : regels;
+  const knop = v.k === 'bekijk' || (v.k === 'project' && !magProject) ? null : v;
+  const ticket = q?.ticket || (o.work?.kind === 'ticket' ? o.work : null);
+  const proj = o.project || q?.project;
+  const TABS = [['offerte', 'Offerte', Receipt], ['gegevens', 'Gegevens', Pencil], !o.offer && ['contract', 'Contract en documenten', FileText], ['notities', 'Notities en bijlagen', StickyNote], !o.offer && ['stappen', 'Alle stappen', History]].filter(Boolean);
   return (
-    <div className="mg klanten breed">
-      <div className="btns" style={{ alignItems: 'center', marginBottom: 10 }}>
-        <Btn s icon={ChevronLeft} onClick={onTerug}>Alle kansen</Btn>
-        <h2 style={{ margin: '0 0 0 6px', flex: 1, minWidth: 0 }}>{o.title}</h2>
-        {o.project ? <Chip k="g">project {o.project.number}</Chip> : o.work ? <WerkChip w={o.work} /> : o.final ? <Chip k="o">definitief</Chip> : <Chip>{o.status || 'open'}</Chip>}
-        {d.canStatus && !o.final && !o.offer && <><Btn s icon={ThumbsDown} onClick={() => onBulk('lost')}>Verloren</Btn>
-          {metOfferte ? !tr.def && <Btn s v="p" icon={CheckCircle2} onClick={viaOfferte} title={klus ? 'Vaste prijs-opdracht met werkticket (en hardware op de bestellijst); geen project nodig' : 'Contract in Autotask volgens de offerte'}>{klus ? 'Definitief: werkticket maken' : 'Definitief: contract maken'}</Btn>
-            : <Btn s icon={CheckCircle2} onClick={() => onBulk('final')}>Definitief</Btn>}</>}
-        {d.canStatus && <Btn s icon={Trash2} onClick={() => onBulk('delete')}>Verwijderen</Btn>}
-        {d.canStatus && heeftKlant(o.companyId) && /lost|verloren/i.test(o.status || '') && <Btn s v="d" icon={Trash2} onClick={() => bedrijfVerwijderen(o.companyId, o.company)}
-          title="Verloren kans: de klant (prospect) opruimen in Autotask en eventueel in Datto RMM">Klant verwijderen</Btn>}
-        {o.work?.kind === 'ticket' && <Btn s icon={BriefcaseBusiness} onClick={() => openTicket(o.work.id)}>Ticket openen</Btn>}
-        {!o.project && !o.offer && (d.canProject ?? beheerder) && <Btn s v={metOfferte ? undefined : 'p'} icon={FolderPlus} onClick={onProjectMaken}
-          title={klus ? 'Alleen bij groter werk met meerdere fasen; het werk loopt anders via het werkticket' : undefined}>{klus ? 'Toch een project' : 'Project maken'}</Btn>}
-        {o.project && onProject && <Btn s icon={BriefcaseBusiness} onClick={() => onProject(o.project.id)}>Naar project</Btn>}
-      </div>
-      {o.offer ? <WerkofferteKans o={o} naarOfferte={naarOfferte} /> : <Traject o={o} s={docs} herlaad={laadDocs} onOpslaan={onOpslaan} onProjectMaken={onProjectMaken} onProject={onProject} magProject={d.canProject ?? beheerder} />}
-      <KansStand p={o.process} naarOfferte={naarOfferte} />
-      <div className="sa-pagina">
-        <div className="mg-kaart">
-          <div className="hint" style={{ marginTop: 0 }}>{o.company}{o.contact ? ` · ${o.contact}` : ''} · {eur(o.amount)} · {o.probability}% · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}</div>
-          {d.canEdit ? <KansVenster key={sleutel} o={o} opt={opt} close={opslaan} inline /> : <div className="pr-omschrijving">{o.description || 'Geen omschrijving.'}</div>}
-        </div>
-        <div>{heeftKlant(o.companyId) && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><OfferteKaart o={o} s={docs} herlaad={laadDocs} /></div>}
-          {heeftKlant(o.companyId) && !o.offer && <div className="mg-kaart" style={{ marginBottom: 12 }}><ContractDocsKaart key={docsGen} o={o} /></div>}<div className="mg-kaart" style={{ marginBottom: 12 }}><ContractKaart o={o} mag={d.canEdit} /></div><div className="mg-kaart"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div></div>
-      </div>
-    </div>);
-}
-// ---------------------------------------------------------------- stand van werkoffertes en contractdocumenten per kans (h_kansstand.py)
-const WACHT = { sales: ['Sales aan zet', 'o'], klant: ['Wacht op klant', 'b'], klaar: ['Klaar', 'g'] };
+    <div className="mg klanten breed sw">
+      <div className="sw-terug"><Btn icon={ChevronLeft} onClick={onTerug}>Terug naar de werklijst</Btn></div>
+      <Hero icon={TrendingUp} titel={o.title} sub={[o.company, o.contact, bedrag].filter(Boolean).join(' · ')}
+        acties={<>
+          {!o.offer && knop && <Btn v="p" icon={v.k === 'verwerken' ? ThumbsUp : undefined} onClick={() => nu(v.k)}>{v.l}</Btn>}
+          {!o.offer && v.stap === 2 && <Btn icon={ThumbsUp} onClick={() => nu('verwerken')}>Klant is akkoord</Btn>}
+          {o.offer && <Btn v="p" icon={FileText} onClick={() => naarOfferte(o.offer.id)}>Naar de offerteaanvraag</Btn>}
+          {ticket && <Btn icon={BriefcaseBusiness} onClick={() => openTicket(ticket.id)}>Ticket openen</Btn>}
+          {proj && onProject && <Btn icon={BriefcaseBusiness} onClick={() => onProject(proj.id)}>Project openen</Btn>}
+          <Meer items={[
+            !o.offer && klant && q?.lines && v.k !== 'offerte' && ['Offerte aanpassen of opnieuw sturen', Receipt, () => nu('offerte'), { uitleg: 'Opent de offerte met alle eerdere versies' }],
+            !o.offer && d.canStatus && !o.final && !q?.lines && ['Gewonnen zonder offerte', CheckCircle2, onDefinitief, { uitleg: 'De afspraak is buiten de app gemaakt' }],
+            !o.offer && magProject && !proj && v.k !== 'project' && ['Project maken', FolderPlus, onProjectMaken, { uitleg: 'Voor groter werk met fasen en taken' }],
+            d.canStatus && !o.final && !o.offer && ['Verloren', ThumbsDown, () => onBulk('lost'), { uitleg: 'De klant gaat niet door' }],
+            d.canStatus && /lost|verloren/i.test(o.status || '') && klant && ['Klant verwijderen', Trash2, () => bedrijfVerwijderen(o.companyId, o.company), { gevaar: true, uitleg: 'Opruimen in Autotask en Datto RMM' }],
+            d.canStatus && ['Kans verwijderen', Trash2, () => onBulk('delete'), { gevaar: true, uitleg: 'Verdwijnt uit de lijst, in Autotask inactief' }]]} />
+        </>}>
+      </Hero>
+      {!o.offer && <div className="sw-nubalk"><Voortgang stap={v.stap} groot /><div className={`sw-nutekst g-${v.groep}`}><small>{v.groep === 'jij' ? 'Jij bent aan zet' : v.groep === 'klant' ? 'Wacht op de klant' : 'Stand'}</small><b>{v.t}</b></div></div>}
+      <div className="sw-filter sw-tabs" role="tablist">{TABS.map(([k, l, I]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><I size={15} />{l}</button>)}</div>
 
-function StandKort({ p }) {
-  const w = WACHT[p.next?.wait];
-  return (
-    <div className="sa-stand">
-      {w && <Chip k={w[1]}>{w[0]}</Chip>}
-      <span className="sa-nu">{p.next?.text}</span>{p.items.length > 1 && <span className="hint" style={{ margin: 0 }}>verder:</span>}
-      {p.items.slice(1).map((x, i) => <span key={i} className={`sa-punt ${x.color || 'mu'}`} title={x.who || ''}><b>{x.title}</b> {x.label}</span>)}
+      {tab === 'offerte' && (o.offer ? <WerkofferteKans o={o} naarOfferte={naarOfferte} />
+        : !klant ? <Msg kind="warn">Bij deze kans staat geen klant. Vul die in bij Gegevens, dan kun je een offerte maken.</Msg>
+          : !docs ? <Loading text="Offerte ophalen..." /> : docs.error ? <Msg kind="warn">De offerte kon niet worden opgehaald. {docs.tekst}</Msg>
+            : !docs.saved || !regels.length ? <div className="rk-leeg"><Receipt size={34} /><b>Er is nog geen offerte</b><span>Maken en versturen gaat in één scherm. De app vult de gegevens van de klant alvast in.</span>
+              {d.canEdit && <Btn v="p" icon={Receipt} onClick={() => nu('offerte')}>Offerte maken</Btn>}</div>
+              : <div className="sw-twee"><Voorbeeld v={docs.data} o={off} regels={geldend} klus={klus} tot={offerteTotalen(geldend)} aan={{ name: docs.data.ondertekenaar || '' }} titel={off.titel || 'Offerte'} />
+                <div className="mg-kaart"><OfferteKaart o={o} s={docs} herlaad={ververs} /></div></div>)}
+      {tab === 'gegevens' && <div className="mg-kaart sw-smal">
+        <div className="hint" style={{ marginTop: 0 }}>{o.company} · {eur(o.amount)} · {o.probability}% kans · verwacht {datum(o.close)}{o.owner ? ` · eigenaar ${o.owner}` : ''}. Het bedrag volgt vanzelf uit de offerte.</div>
+        {d.canEdit ? <KansVenster key={sleutel} o={o} opt={opt} close={opslaan} inline /> : <div className="pr-omschrijving">{o.description || 'Geen omschrijving.'}</div>}</div>}
+      {tab === 'contract' && <div className="sw-twee gelijk">
+        {klant && <div className="mg-kaart"><ContractDocsKaart key={gen} o={o} /></div>}
+        <div className="mg-kaart"><ContractKaart o={o} mag={d.canEdit} /></div></div>}
+      {tab === 'notities' && <div className="mg-kaart sw-smal"><KansDetail o={o} mag={d.canStatus} inline close={() => {}} /></div>}
+      {tab === 'stappen' && <Traject o={o} s={docs} herlaad={ververs} onOpslaan={herlaad} onProjectMaken={onProjectMaken} onProject={onProject} magProject={magProject} />}
     </div>);
-}
-
-function WerkChip({ w }) {
-  return <Chip k="g" title={w.title}>{w.kind === 'ticket' ? `ticket ${w.number || w.id}` : `project ${w.title || ''}`.trim()}</Chip>;
 }
 
 // Kans uit een werkofferte (bijv. één telefoon vanuit een ticket): alleen die offerte hoort erbij. Geen NDA, verwerkersovereenkomst of SLA
@@ -680,22 +601,5 @@ function WerkofferteKans({ o, naarOfferte }) {
       </div>
       {naarOfferte && <Btn s icon={FileText} onClick={() => naarOfferte(o.offer.id)}>Naar de offerte</Btn>}
       {w?.kind === 'ticket' && <Btn s v="p" icon={BriefcaseBusiness} onClick={() => openTicket(w.id)}>Ticket openen</Btn>}
-    </div>);
-}
-
-function KansStand({ p, naarOfferte }) {
-  if (!p?.items?.length) return null;
-  return (
-    <div className="mg-kaart sa-standkaart">
-      <b style={{ color: 'var(--navy)' }}>Waar staat deze kans?</b>
-      <span className="hint" style={{ margin: '0 0 0 8px' }}>Werkoffertes en contractdocumenten, wie aan zet is en wat er bij de klant ligt.</span>
-      <table style={{ width: '100%', marginTop: 6 }}><tbody>{p.items.map((x, i) => (
-        <tr key={i}>
-          <td style={{ width: 210 }}><b>{x.title}</b></td>
-          <td><Chip k={x.color || ''}>{x.label}</Chip></td>
-          <td>{WACHT[x.wait] && <Chip k={WACHT[x.wait][1]}>{WACHT[x.wait][0]}</Chip>}</td>
-          <td className="hint" style={{ margin: 0 }}>{x.who}</td>
-          <td style={{ textAlign: 'right' }}>{x.kind === 'offerte' && naarOfferte && <Btn s onClick={() => naarOfferte(x.id)}>Offerte openen</Btn>}</td>
-        </tr>))}</tbody></table>
     </div>);
 }

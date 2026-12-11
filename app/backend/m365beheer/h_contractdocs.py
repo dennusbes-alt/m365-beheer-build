@@ -322,6 +322,21 @@ def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | No
     return o
 
 
+NIEUWE_KANS = 999999999   # kijken als een kans die nog niet bestaat (sa.docs.lees {nieuw})
+
+
+def _vrij_nummer(rec: dict, nummer: str) -> str:
+    """v2.141: twee offertes op dezelfde dag voor dezelfde klant krijgen elk een eigen nummer (OF-..., OF-...-2)."""
+    in_gebruik = {str(o.get('nummer') or '') for o in offertes_per_kans(rec).values()}
+    lo = (rec.get('data') or {}).get('offerte') or {}
+    if _heeft_regels(lo):
+        in_gebruik.add(str(lo.get('nummer') or ''))
+    uit, n = nummer, 2
+    while uit in in_gebruik:
+        uit, n = f'{nummer}-{n}', n + 1
+    return uit
+
+
 def _is_hardware(r: dict) -> bool:
     """Product dat geleverd wordt. v2.139: een productregel per maand of per jaar is een abonnement (contract), geen levering."""
     return str(r.get('code') or '')[:1].upper() == 'P' and r.get('periode') not in ('maand', 'jaar')
@@ -769,8 +784,11 @@ def sa_docs_lees(c: Ctx, b: dict) -> dict:
             kans = (at.req('GET', f"Opportunities/{int(b['opportunityId'])}") or {}).get('item')
         except ApiFout:
             kans = None
-    opgeslagen, env = bij_kans(_json(f'contractdocs:{cid}'), _enveloppen(cid), b.get('opportunityId'))
+    rec = _json(f'contractdocs:{cid}')
+    # v2.141 nieuw: offerte waar nog geen kans bij is (die komt er pas bij opslaan of versturen): leeg, of de lopende offerte zonder kans
+    opgeslagen, env = bij_kans(rec, _enveloppen(cid), NIEUWE_KANS if b.get('nieuw') and not b.get('opportunityId') else b.get('opportunityId'))
     vers = _voorvullen(at, cid, kans)
+    vers['offerte']['nummer'] = _vrij_nummer(rec, vers['offerte']['nummer'])
     data = {**vers, **(opgeslagen.get('data') or {})} if opgeslagen.get('data') else vers
     data['beschikbareContacten'] = vers['beschikbareContacten']   # altijd actueel uit Autotask
     data['documentdatum'] = date.today().isoformat() if not opgeslagen.get('data') else data.get('documentdatum') or date.today().isoformat()
@@ -885,6 +903,29 @@ def sa_docs_opslaan(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     _bewaar(int(b['companyId']), b.get('data') or {}, kans=b.get('opportunityId'))
     return {'missing': ontbreekt(_schoon(b.get('data') or {}), instellingen(), list(DOCUMENTEN))}
+
+
+@api('sa.kans.bedrag')
+def sa_kans_bedrag(c: Ctx, b: dict) -> dict:
+    """{companyId, opportunityId}: v2.141 het bedrag van de kans volgt de offerte (eenmalig + per maand x 12 + per jaar), zoals bij een
+    offerteaanvraag. Alleen als er regels met een bedrag zijn; verder blijft de kans zoals hij is."""
+    from . import h_autotask as A
+    from .h_contractdocs_tekst import is_klus, klus_regels, offerte_totalen
+    _zet_auth(c)
+    if not is_sales(c.staat):
+        raise ApiFout('Alleen sales en de directie.')
+    k = _okey(b.get('opportunityId'))
+    o = offertes_per_kans(_json(f"contractdocs:{int(b['companyId'])}", vers=True)).get(k) or {}
+    regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
+    t = offerte_totalen(klus_regels(regels) if is_klus(o) else regels)
+    totaal = round(t['eenmalig'] + t['maand'] * 12 + t['jaar'], 2)
+    if not k or not totaal:
+        return {'amount': None}
+    A._at().req('PATCH', 'Opportunities', {'id': int(k), 'amount': totaal, 'onetimeRevenue': t['eenmalig'] or None,
+                                           'monthlyRevenue': round(t['maand'] + t['jaar'] / 12, 2) or None})
+    from .h_sales import vergeet
+    vergeet()
+    return {'amount': totaal}
 
 
 @api('sa.docs.instellingen')
@@ -1650,6 +1691,16 @@ def sa_docs_versie_weg(c: Ctx, b: dict) -> dict:
     return {'removed': gedaan, 'errors': fouten}
 
 
+def _mailtekst(c: Ctx, naam: str, namen: list, klant: str, van: str, herinnering: bool) -> str:
+    wie, wat = naam.split(' ')[0] or 'relatie', ', '.join(namen).lower()
+    if herinnering:
+        return (f"Beste {wie},\n\nEnige tijd geleden stuurden we je de {wat} voor {klant}. "
+                f"We hebben het getekende exemplaar nog niet ontvangen. Voor het gemak sturen we de documenten nogmaals mee. Wil je ze ondertekenen en "
+                f"terugsturen naar {van}? Heb je vragen, laat het ons gerust weten.\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata")
+    return (f"Beste {wie},\n\nIn de bijlage vind je de {wat} voor {klant}. "
+            f"Wil je de documenten ondertekenen en getekend terugsturen naar {van}?\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata")
+
+
 @api('sa.docs.mail')
 def sa_docs_mail(c: Ctx, b: dict) -> dict:
     """PDF's maken en per e-mail naar een contactpersoon van de klant sturen (om zelf te laten tekenen), namens de medewerker.
@@ -1665,6 +1716,8 @@ def sa_docs_mail(c: Ctx, b: dict) -> dict:
     if not docs:
         raise ApiFout('Kies minstens een document.')
     data = _schoon(b.get('data') or {})
+    if b.get('preview'):   # alleen de standaardtekst, voor het voorbeeld in het venster
+        return {'text': _mailtekst(c, '{naam}', [DOCUMENTEN[d][0] for d in docs], data.get('kort') or data.get('naam') or '', M.afzender(c.staat), bool(b.get('reminder')))}
     j = instellingen()
     mist = ontbreekt(data, j, docs)
     if mist:
@@ -1687,12 +1740,7 @@ def sa_docs_mail(c: Ctx, b: dict) -> dict:
     klant = k.get('kort') or k.get('naam') or ''
     herinnering = bool(b.get('reminder'))
     soort = 'De offerte' if docs == ['offerte'] else 'Contractdocumenten'
-    tekst = str(b.get('message') or '').strip() or ((
-        f"Beste {str(aan.get('name') or '').split(' ')[0] or 'relatie'},\n\nEnige tijd geleden stuurden we je de {', '.join(namen).lower()} voor {klant}. "
-        f"We hebben het getekende exemplaar nog niet ontvangen. Voor het gemak sturen we de documenten nogmaals mee. Wil je ze ondertekenen en "
-        f"terugsturen naar {van}? Heb je vragen, laat het ons gerust weten.\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata") if herinnering else (
-        f"Beste {str(aan.get('name') or '').split(' ')[0] or 'relatie'},\n\nIn de bijlage vind je de {', '.join(namen).lower()} voor {klant}. "
-        f"Wil je de documenten ondertekenen en getekend terugsturen naar {van}?\n\nMet vriendelijke groet,\n{_door(c)}\nJustdata"))
+    tekst = str(b.get('message') or '').strip() or _mailtekst(c, str(aan.get('name') or ''), namen, klant, van, herinnering)
     html_ = M.opmaak(f"{soort} {klant}", ('Herinnering, ter ondertekening: ' if herinnering else 'Ter ondertekening: ') + ', '.join(namen) + '.', tekst=tekst)
     M.verstuur(van, [mail], f"{'Herinnering: ' if herinnering else ''}{soort} {klant} ter ondertekening", html_, bijlagen=bijlagen)
     if b.get('saveContact'):

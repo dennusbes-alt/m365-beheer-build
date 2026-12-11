@@ -178,7 +178,7 @@ export function OfferteRegels({ v, setV }) {
         <button type="button" className="btn s d" onClick={() => antwoord(true)}>{vraag.ok}</button>
       </div>}
       <table className="tbl or-tabel" style={{ width: '100%', marginTop: 8 }}>
-        <thead><tr><th style={{ width: 84 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 68 }}>Aantal</th><th style={{ width: 92 }}>Prijs</th><th style={{ width: 130 }}>Periode</th><th style={{ width: 112, textAlign: 'right' }}>Totaal</th><th style={{ width: 36 }} /></tr></thead>
+        <thead><tr><th style={{ width: 84 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 82 }}>Aantal</th><th style={{ width: 92 }}>Prijs</th><th style={{ width: 130 }}>Periode</th><th style={{ width: 112, textAlign: 'right' }}>Totaal</th><th style={{ width: 36 }} /></tr></thead>
         <tbody>
           {namen.map((g) => {
             const sub = offerteTotalen(groepen[g].map(([, i]) => geldend[i]));

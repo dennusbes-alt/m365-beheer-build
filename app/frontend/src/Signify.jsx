@@ -90,6 +90,37 @@ export function contactVoorstel(data) {
   return cs.find((c) => (c.naam || '').trim().toLowerCase() === naam) || cs.find((c) => c.primary && c.email) || cs.find((c) => c.email) || null;
 }
 
+// Bericht aan de klant (v2.140.2): eigen tekst in een apart veld, de app zet die onder de aanhef van de standaardtekst; eronder de hele
+// e-mail zoals de klant hem krijgt. v = {eigen, heel}: heel != null = de hele tekst is met de hand aangepast.
+export const berichtTekst = (standaard, v) => {
+  if (v.heel != null) return v.heel;
+  const eigen = (v.eigen || '').trim();
+  if (!eigen) return standaard;
+  const [aanhef, ...rest] = standaard.split('\n\n');
+  return rest.length ? [aanhef, eigen, ...rest].join('\n\n') : `${eigen}\n\n${standaard}`;
+};
+export const BERICHT_MAX = 2000;   // Signify neemt niet meer tekens over
+
+export function KlantBericht({ voornaam, standaard, v, zet, max }) {
+  const tekst = berichtTekst(standaard, v);
+  const teLang = max > 0 && tekst.length > max;
+  return (
+    <div className="card kb-kaart">
+      <b style={{ color: 'var(--navy)' }}>Bericht aan {voornaam || 'de klant'} (optioneel)</b>
+      {v.heel == null ? <>
+        <div className="hint" style={{ margin: '2px 0 4px' }}>Wat je hier typt, staat bovenaan in de e-mail die de klant krijgt. Laat je het leeg, dan gaat alleen de standaardtekst mee.</div>
+        <textarea rows={3} value={v.eigen} onChange={(e) => zet({ ...v, eigen: e.target.value })} style={{ width: '100%' }}
+          placeholder="Bijv. Zoals net besproken hierbij de offerte. Ik heb de extra accu meteen meegenomen." />
+        <div className="kb-kop">Zo ziet de e-mail eruit <button type="button" className="linkknop" onClick={() => zet({ ...v, heel: tekst })}>Hele tekst aanpassen</button></div>
+        <div className="kb-mail">{tekst}</div>
+      </> : <>
+        <div className="kb-kop">Hele tekst van de e-mail <button type="button" className="linkknop" onClick={() => zet({ ...v, heel: null })}>Terug naar de standaardtekst</button></div>
+        <textarea rows={10} value={v.heel} onChange={(e) => zet({ ...v, heel: e.target.value })} style={{ width: '100%' }} />
+      </>}
+      {teLang && <Msg kind="warn">De tekst is te lang voor Signify ({tekst.length} tekens, maximaal {max}). Maak hem wat korter.</Msg>}
+    </div>);
+}
+
 export function ContactKeuze({ data, value, onChange }) {
   const cs = data.beschikbareContacten || [];
   const gekozen = cs.find((c) => c.id && c.id === value.contactId);
@@ -123,7 +154,7 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
   const c0 = contactVoorstel(data);
   const [o, setO] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '', mobile: '' });
   const [jd, setJd] = useState(true);
-  const [bericht, setBericht] = useState('');
+  const [bericht, setBericht] = useState({ eigen: '', heel: null });
   const [klaar, setKlaar] = useState(null);
   useEffect(() => { signifyStatus().then((r) => { setS(r); setJd(!!r.settings?.justdataTekent); }); }, []);
   if (!s) return <><h3>Ter ondertekening via Signify</h3><Loading /></>;
@@ -132,7 +163,7 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
   const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(o.email.trim());
   const jdMist = jd && (!s.justdataName || !s.settings?.justdataMail);
   const stuur = async () => {
-    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: { ...o, saveContact: o.saveContact !== false }, justdataSigns: jd, message: bericht.trim() || null, replaces: replaces || null },
+    const r = await act('sa.sign.versturen', { companyId, company, opportunityId, docs, data, signer: { ...o, saveContact: o.saveContact !== false }, justdataSigns: jd, message: berichtTekst(standaard, bericht).trim() || null, replaces: replaces || null },
       { msg: 'Documenten maken en naar Signify sturen...' });
     if (r) { setKlaar(r); toast('Verstuurd via Signify.', 'g'); }
   };
@@ -164,11 +195,10 @@ export function SignifyVersturen({ companyId, company, opportunityId, data, docs
         {jd && <div className="hint" style={{ marginTop: 4 }}>{s.orders?.[s.settings?.volgorde] || ''}. Wijzigen: Instellingen &gt; Signify.</div>}
         {jdMist && <Msg kind="warn">{!s.justdataName ? 'De naam van de ondertekenaar van Justdata ontbreekt (Gegevens van Justdata in dit venster).' : 'Het e-mailadres van de ondertekenaar van Justdata ontbreekt (Instellingen > Signify).'}</Msg>}
       </div>
-      <label className="f" style={{ marginTop: 8 }}>Bericht aan de ondertekenaar</label>
-      <textarea rows={6} value={bericht || standaard} onChange={(e) => setBericht(e.target.value)} style={{ width: '100%' }} />
+      <KlantBericht voornaam={(o.name || '').trim().split(' ')[0]} standaard={standaard} v={bericht} zet={setBericht} max={BERICHT_MAX} />
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <Btn v="p" icon={Send} disabled={!s.configured || !o.name.trim() || !mailOk || jdMist} onClick={stuur}>Versturen via Signify</Btn>
+        <Btn v="p" icon={Send} disabled={!s.configured || !o.name.trim() || !mailOk || jdMist || berichtTekst(standaard, bericht).length > BERICHT_MAX} onClick={stuur}>Versturen via Signify</Btn>
       </div>
     </>);
 }

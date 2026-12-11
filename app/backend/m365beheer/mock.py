@@ -2074,10 +2074,10 @@ API['ts.verwijder'] = lambda c, b: (_TS.__setitem__(slice(None), [e for e in _TS
 
 
 # ---------- v2.35: sales en projecten (nagebootst, in het geheugen) ----------
-_SA = [{'id': 401, 'title': 'Nieuwe inrichting Microsoft 365 + IMAP-migratie', 'company': 'Installatiebedrijf Bos', 'companyId': 102, 'contact': 'Jan Bos', 'contactId': None,
+_SA = [{'id': 401, 'title': 'Nieuwe inrichting Microsoft 365 + IMAP-migratie', 'company': 'Installatiebedrijf Bos', 'companyId': 103, 'contact': 'Jan Bos', 'contactId': None,
         'owner': 'Verkoper Test', 'amount': 6850.0, 'cost': 0, 'monthly': 0, 'probability': 70, 'close': '2026-12-15', 'closed': '', 'stage': 2, 'stageLabel': 'Offerte verstuurd',
         'status': 'Active', 'final': False, 'description': '12 gebruikers, mailboxen van de oude provider overzetten, Intune voor 10 laptops.', 'created': '2026-11-20', 'project': None},
-       {'id': 402, 'title': 'Back-up en monitoring (SaaS Protection)', 'company': 'Advocatenkantoor De Wit', 'companyId': 103, 'contact': '', 'contactId': None, 'owner': 'Verkoper Test',
+       {'id': 402, 'title': 'Back-up en monitoring (SaaS Protection)', 'company': 'Advocatenkantoor De Wit', 'companyId': 102, 'contact': '', 'contactId': None, 'owner': 'Verkoper Test',
         'amount': 2400.0, 'cost': 0, 'monthly': 200, 'probability': 40, 'close': '2027-01-10', 'closed': '', 'stage': 1, 'stageLabel': 'Kennismaking', 'status': 'Active', 'final': False,
         'description': '', 'created': '2026-11-22', 'project': None},
        {'id': 403, 'title': 'Migratie fileserver naar SharePoint', 'company': 'Bakkerij De Korenaar B.V.', 'companyId': 101, 'contact': 'Sanne Voorbeeld', 'contactId': 501,
@@ -2093,16 +2093,20 @@ def _sa_ov(c, b):
                        'won': sum(1 for x in _SA if x['final']), 'wonAmount': sum(x['amount'] for x in _SA if x['final']), 'noProject': sum(1 for x in _SA if x['final'] and not x['project'])}}
 
 
+_SA_NIEUW: dict = {}   # v2.141: net aangemaakte prospects {id: naam}; sa.klant.activeren haalt ze eruit
+
+
 def _sa_opslaan(c, b):
     if b.get('id'):
         for x in _SA:
             if x['id'] == b['id']:
                 x.update(title=b['title'], amount=b.get('amount', x['amount']), probability=b.get('probability', x['probability']), description=b.get('description', ''))
     else:
-        _SA.append({'id': 410 + len(_SA), 'title': b['title'], 'company': 'Stichting Zorgpunt', 'companyId': b['companyId'], 'contact': '', 'contactId': b.get('contactId'),
+        _naam = next((x.get('companyName') for x in _V.get('Companies', []) if str(x.get('id')) == str(b['companyId'])), None) or _SA_NIEUW.get(int(b['companyId'])) or 'Stichting Zorgpunt'
+        _SA.append({'id': 410 + len(_SA), 'title': b['title'], 'company': _naam, 'companyId': b['companyId'], 'contact': '', 'contactId': b.get('contactId'),
                     'owner': 'Beheerder Test', 'amount': b.get('onetime', 0) + b.get('monthly', 0) * b.get('months', 0), 'cost': b.get('cost', 0), 'monthly': b.get('monthly', 0),
                     'probability': b.get('probability', 50), 'close': b.get('close') or '2026-12-31', 'closed': '', 'stage': b.get('stage'), 'stageLabel': 'Kennismaking',
-                    'status': 'Active', 'final': False, 'description': b.get('description', ''), 'created': '2026-11-28', 'project': None})
+                    'status': 'Active', 'final': False, 'description': b.get('description', ''), 'created': '2026-11-28', 'project': None, 'prospect': int(b['companyId']) in _SA_NIEUW})
     c.L('(testmodus) Saleskans opgeslagen.')
     return {'id': b.get('id') or _SA[-1]['id']}
 
@@ -2268,7 +2272,9 @@ API['sa.notities'] = lambda c, b: {'notes': list(_SA_NOTES.get(int(b['id']), [])
 API['sa.notitie'] = _sa_notitie
 API['sa.bijlage'] = _sa_bijlage
 API['sa.bedrijf.nieuw'] = lambda c, b: (time.sleep(0.6), c.L(f"(testmodus) Klant {b['name']} aangemaakt (Customer) met primaire contactpersoon."),
-                                        {'company': {'id': 150, 'name': b['name']}, 'contact': {'id': 650, 'name': f"{b['firstName']} {b['lastName']}"}})[2]
+                                        _SA_NIEUW.update({150: b['name']}) if b.get('prospect') else None,
+                                        {'company': {'id': 150, 'name': b['name']}, 'contact': {'id': 650, 'name': f"{b['firstName']} {b['lastName']}"}})[3]
+API['sa.klant.activeren'] = lambda c, b: (_SA_NIEUW.pop(int(b['companyId']), None), [x.update(prospect=False) for x in _SA if x['companyId'] == b['companyId']], {'company': b.get('company') or ''})[2]
 API['sa.overzicht'] = (lambda f: lambda c, b: {**f(c, b), 'canStatus': True, 'canProject': True})(API['sa.overzicht'])
 
 
@@ -4808,13 +4814,30 @@ def _off_def(c, b):
     rec, _ = _HCD.bij_kans(_HCD._json(f'contractdocs:{cid}', vers=True), [], b.get('opportunityId'))
     data = dict(rec.get('data') or {})
     o = dict(data.get('offerte') or {})
-    calc, let_op = _HCD._offerte_calc(o, 'tm' if b.get('kind') == 'tm' else 'full')
     naam = data.get('naam') or 'Klant'
+    via = str(b.get('via') or '')
+    wie = _SD_MENSEN.get(int(b.get('assignee') or b.get('leadId') or 0), '')
+    werk = {'workTicket': {'id': 101, 'ticketNumber': 'T20261211.0009', 'title': f"Uitvoering offerte {o.get('nummer')}", 'assignee': wie}} if via == 'ticket' else \
+        {'project': {'id': 61, 'number': 'P20261211.0004', 'name': f"Offerte {o.get('nummer')} - {naam}"}} if via == 'project' else {}
+    if b.get('kind') == 'klus':   # v2.141: eenmalige opdracht (nagebootst): vaste prijs plus ticket of project
+        _HCD._uitvoering_eisen(b)
+        o['contract'] = {'at': time.strftime('%d-%m-%Y %H:%M'), 'by': 'Testgebruiker', 'kind': 'klus', 'contracts': [{'id': 904, 'name': f"Offerte {o.get('nummer')} - {naam}", 'kind': 'fixed'}],
+                         'errors': [], 'via': via, **werk}
+        data['offerte'] = o
+        _HCD._bewaar(cid, data=data, signed=None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': time.strftime('%d-%m-%Y'), 'by': 'Testgebruiker'}),
+                     kans=b.get('opportunityId'))
+        if b.get('won') and b.get('opportunityId'):
+            _mock_definitief(None, b['opportunityId'])
+        return {'contract': o['contract'], 'errors': [], 'won': bool(b.get('won')), 'ordered': sum(1 for r in o.get('regels') or [] if str(r.get('code') or '')[:1] == 'P'), 'fromStock': []}
+    calc, let_op = _HCD._offerte_calc(o, 'tm' if b.get('kind') == 'tm' else 'full')
+    let_op = [x for x in let_op if not x.startswith('#P ')]
     cons = [{'id': 901, 'name': f"Full Service - {naam}", 'kind': 'full'}] if b.get('kind') != 'tm' else \
         [{'id': 902, 'name': f"Time & Materials - {naam}", 'kind': 'tm'}] + ([{'id': 903, 'name': f'Diensten - {naam}', 'kind': 'services'}] if calc['lines'] else [])
     o['contract'] = {'at': time.strftime('%d-%m-%Y %H:%M'), 'by': 'Testgebruiker', 'kind': b.get('kind'), 'contracts': cons,
-                     'monthly': calc['monthly'], 'yearly': calc['yearly'], 'setup': calc['setup'], 'errors': let_op}
+                     'monthly': calc['monthly'], 'yearly': calc['yearly'], 'setup': calc['setup'], 'errors': let_op, **werk}
     data['offerte'] = o
+    if b.get('won') and b.get('opportunityId'):
+        _mock_definitief(None, b['opportunityId'])
     _HCD._bewaar(cid, data=data, signed=None if (rec.get('signed') or {}).get('offerte') else ('offerte', {'at': time.strftime('%d-%m-%Y'), 'by': 'Testgebruiker'}),
                  kans=b.get('opportunityId'))
     c.L(f"(testmodus) Offerte definitief: {', '.join(x['name'] for x in cons)} ({len(calc['lines'])} regel(s), € {calc['monthly']:.2f} p/m).")
@@ -4827,6 +4850,19 @@ API['abo.stand.set'] = _abo_stand_set
 API['abo.wijzig'] = _abo_wijzig
 API['abo.product.set'] = lambda c, b: {'items': _HABO.lijst(), 'autotaskError': ''}
 API['sa.offerte.definitief'] = _off_def
+
+
+def _sa_bedrag(c, b):
+    from .h_contractdocs_tekst import is_klus, klus_regels, offerte_totalen
+    o = _HCD.offertes_per_kans(_HCD._json(f"contractdocs:{int(b['companyId'])}", vers=True)).get(str(b.get('opportunityId'))) or {}
+    t = offerte_totalen(klus_regels(o.get('regels')) if is_klus(o) else o.get('regels'))
+    for x in _SA:
+        if x['id'] == b.get('opportunityId'):
+            x.update(amount=round(t['eenmalig'] + t['maand'] * 12 + t['jaar'], 2), monthly=t['maand'])
+    return {'amount': t['eenmalig']}
+
+
+API['sa.kans.bedrag'] = _sa_bedrag
 
 
 # ---------- v2.106: monitoring servicedesk (echte berekening op nep-tickets) ----------

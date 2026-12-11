@@ -5,7 +5,7 @@ import { BellRing, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileSi
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading } from './ui.jsx';
-import { ContactKeuze } from './Signify.jsx';
+import { BERICHT_MAX, berichtTekst, ContactKeuze, KlantBericht } from './Signify.jsx';
 
 const KLEUR = { verstuurd: 'b', SHARED: 'b', DRAFT: 'o', FINISHED: 'g', REJECTED: 'r', CANCELED: 'mu', EXPIRED: 'mu', vervangen: 'mu', ingetrokken: 'mu' };
 const ONTV_KLEUR = { FINISHED: 'g', REJECTED: 'r', PENDING_ON_USER: 'b', PENDING: 'mu' };
@@ -27,7 +27,7 @@ function VerstuurVenster({ o, replaces, close }) {
   const [via, setVia] = useState(replaces?.via === 'mail' ? 'mail' : null);
   const [aan, setAan] = useState({ contactId: null, name: '', email: '', mobile: '' });
   const [jd, setJd] = useState(false);
-  const [bericht, setBericht] = useState('');
+  const [bericht, setBericht] = useState({ eigen: '', heel: null });
   const [klaar, setKlaar] = useState(null);
   useEffect(() => {
     api('oa.verzend.opties', { id: o.id }).then((r) => {
@@ -47,8 +47,9 @@ function VerstuurVenster({ o, replaces, close }) {
   const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test((aan.email || '').trim());
   const sg = d.signify || {};
   const jdMist = via === 'signify' && jd && (!sg.justdataName || !sg.justdataMail);
+  const teLang = via === 'signify' && berichtTekst(standaard, bericht).length > BERICHT_MAX;
   const stuur = async () => {
-    const r = await act('oa.versturen', { id: o.id, via, to: { ...aan, saveContact: aan.saveContact !== false }, message: bericht.trim() || null, justdataSigns: jd, replaces: replaces?.id || null },
+    const r = await act('oa.versturen', { id: o.id, via, to: { ...aan, saveContact: aan.saveContact !== false }, message: berichtTekst(standaard, bericht).trim() || null, own: bericht.heel == null ? bericht.eigen.trim() : '', justdataSigns: jd, replaces: replaces?.id || null },
       { msg: via === 'signify' ? 'PDF maken en naar Signify sturen...' : 'PDF maken en mailen...' });
     if (r) { setKlaar(r); toast(via === 'signify' ? 'Verstuurd via Signify.' : 'Offerte gemaild.', 'g'); }
   };
@@ -84,16 +85,15 @@ function VerstuurVenster({ o, replaces, close }) {
         {via === 'signify' && <div style={{ marginTop: 6 }}><label className="f">Mobiel (optioneel, voor sms-code)</label>
           <input value={aan.mobile || ''} onChange={(e) => setAan({ ...aan, mobile: e.target.value })} style={{ width: 150 }} placeholder="+316..." /></div>}
       </div>
+      <KlantBericht voornaam={voornaam === '...' ? '' : voornaam} standaard={standaard} v={bericht} zet={setBericht} max={via === 'signify' ? BERICHT_MAX : 0} />
       {via === 'signify' && <div className="card" style={{ padding: '8px 12px', marginTop: 8 }}>
         <Check checked={jd} onChange={setJd}>Justdata tekent ook digitaal{sg.justdataName ? ` (${sg.justdataName}${sg.justdataMail ? `, ${sg.justdataMail}` : ''})` : ''}</Check>
         {jd && sg.order && <div className="hint" style={{ marginTop: 4 }}>{sg.order}. Wijzigen: Instellingen &gt; Signify.</div>}
         {jdMist && <Msg kind="warn">{!sg.justdataName ? 'De naam van de ondertekenaar van Justdata ontbreekt (Contractdocumenten > Gegevens van Justdata).' : 'Het e-mailadres van de ondertekenaar van Justdata ontbreekt (Instellingen > Signify).'}</Msg>}
       </div>}
-      <label className="f" style={{ marginTop: 8 }}>{via === 'signify' ? 'Bericht in de e-mail van Signify' : 'Tekst van de e-mail'}</label>
-      <textarea rows={8} value={bericht || standaard} onChange={(e) => setBericht(e.target.value)} style={{ width: '100%' }} />
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Annuleren</button>
-        <Btn v="p" icon={via === 'signify' ? FileSignature : Send} disabled={!via || !aan.name.trim() || !mailOk || jdMist || (via === 'signify' && !sg.configured)} onClick={stuur}>
+        <Btn v="p" icon={via === 'signify' ? FileSignature : Send} disabled={!via || !aan.name.trim() || !mailOk || jdMist || teLang || (via === 'signify' && !sg.configured)} onClick={stuur}>
           {via === 'signify' ? 'Versturen via Signify' : 'E-mail versturen'}</Btn>
       </div>
     </>);
@@ -143,6 +143,7 @@ export function Verzendingen({ o, canSales, onWijzig }) {
                 <Chip key={r.id || r.email} k={ONTV_KLEUR[r.status] || ''} title={r.email}>{r.name}: {r.statusText || 'verstuurd'}{r.at && r.status === 'FINISHED' ? ` ${tijdNl(r.at)}` : ''}</Chip>))}</div>}
             {x.status === 'REJECTED' && <Msg kind="warn">{x.rejectedBy || 'De klant'} weigerde te tekenen: {x.rejectReason || 'geen reden opgegeven'}</Msg>}
             {x.error && x.status === 'DRAFT' && <Msg kind="warn">{x.error}</Msg>}
+            {x.message && <div className="hint">Meegestuurd bericht: {x.message}</div>}
             {x.canceled && <div className="hint">Ingetrokken door {x.canceled.by}: {x.canceled.reason}</div>}
             {(x.notes || []).map((n) => <div key={n} className="hint">{n}</div>)}
             {x.archived && <div className="hint">{x.archived.errors?.length ? `Niet alles in Autotask: ${x.archived.errors.join('; ')}` : 'Getekende versie en bewijs van ondertekening staan als bijlage in Autotask.'}</div>}

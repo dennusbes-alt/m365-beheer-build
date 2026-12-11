@@ -170,6 +170,8 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
     send = {'id': uuid.uuid4().hex[:10], 'via': via, 'to': klant, 'at': nu, 'by': ik['name'], 'status': 'verstuurd', 'reminders': []}
     opmerkingen: list[str] = []
     bericht = str(b.get('message') or '').strip()
+    if str(b.get('own') or '').strip():   # eigen bericht van sales: terug te lezen bij de verzending
+        send['message'] = str(b['own']).strip()[:2000]
     if via == 'mail':
         naam, data = _pdf(o)
         tekst = bericht.replace('{naam}', klant['name'].split(' ')[0]) if bericht else _mailtekst(o, klant['name'], van, ik['name'])

@@ -3,11 +3,11 @@
 // vult aan wat ontbreekt (bijv. KvK-nummer en ondertekenaar) en maakt de documenten als PDF (om te tekenen) en/of Word (om te bewerken).
 import { useEffect, useRef, useState } from 'react';
 import { BellRing, CheckCircle2, ChevronDown, ChevronRight, ClipboardPen, FileSignature, FileText, FolderOpen, History, Mail, Pencil, Plus, RefreshCw, Search, Send, ShieldX, Trash2 } from 'lucide-react';
-import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
+import { Avatar, Hero, Kpi } from './Rijk.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
-import { ContactKeuze, SignifyLijst, SignifyVersturen, contactVoorstel, signifyStatus } from './Signify.jsx';
+import { berichtTekst, ContactKeuze, contactVoorstel, KlantBericht, SignifyLijst, signifyStatus, SignifyVersturen } from './Signify.jsx';
 import { OfferteRegels, eur as eurNl, offerteTotalen } from './OfferteRegels.jsx';
 
 const DOC_KORT = { offerte: 'Offerte', nda: 'NDA', vwo: 'Verwerkersovereenkomst', sla: 'SLA' };
@@ -458,11 +458,15 @@ function ContractDocsVenster({ companyId, company, opportunityId, close }) {
 export function MailVersturen({ companyId, company, opportunityId, data, docs, docNamen, close, reminder }) {
   const c0 = contactVoorstel(data);
   const [aan, setAan] = useState({ contactId: c0?.id || null, name: c0?.naam || data.ondertekenaar || '', email: c0?.email || '' });
-  const [bericht, setBericht] = useState('');
+  const [bericht, setBericht] = useState({ eigen: '', heel: null });
+  const [std, setStd] = useState('');
+  useEffect(() => { api('sa.docs.mail', { companyId, docs, data, reminder: !!reminder, preview: true }, { quiet: true }).then((r) => setStd(r.text || '')).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const voornaam = (aan.name || '').trim().split(' ')[0];
+  const standaard = std.replaceAll('{naam}', voornaam || '...');
   const namen = docs.map((d) => docNamen[d] || d);
   const mailOk = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(aan.email.trim());
   const stuur = async () => {
-    const r = await act('sa.docs.mail', { companyId, opportunityId, docs, data, to: aan, message: bericht.trim() || null, saveContact: aan.saveContact !== false, reminder: !!reminder },
+    const r = await act('sa.docs.mail', { companyId, opportunityId, docs, data, to: aan, message: std ? berichtTekst(standaard, bericht).trim() || null : null, saveContact: aan.saveContact !== false, reminder: !!reminder },
       { msg: 'Documenten maken en mailen...' });
     if (r) { toast(`Verstuurd naar ${r.to}.`, 'g'); close(r); }
   };
@@ -476,8 +480,7 @@ export function MailVersturen({ companyId, company, opportunityId, data, docs, d
         <b style={{ color: 'var(--navy)' }}>Aan</b>
         <ContactKeuze data={data} value={aan} onChange={setAan} />
       </div>
-      <label className="f" style={{ marginTop: 8 }}>Bericht (leeg = standaardtekst {reminder ? 'als herinnering' : 'met het verzoek te tekenen en terug te sturen'})</label>
-      <textarea rows={5} value={bericht} onChange={(e) => setBericht(e.target.value)} style={{ width: '100%' }} placeholder={`Beste ${(aan.name || '').split(' ')[0] || '...'},\n\nIn de bijlage vind je de ${namen.join(', ').toLowerCase()} ...`} />
+      {std && <KlantBericht voornaam={voornaam} standaard={standaard} v={bericht} zet={setBericht} />}
       <div className="foot">
         <button className="btn" onClick={() => close(null)}>Terug</button>
         <Btn v="p" icon={Send} disabled={!aan.name.trim() || !mailOk} onClick={stuur}>Versturen</Btn>
@@ -625,22 +628,16 @@ export function ContractDocsOverzicht({ onTelling }) {
   const nieuw = async () => { await contractDocsKiezen(); laad(false); };
   const KPI = { gegevens: [ClipboardPen, 'c', 'gegevens ingevuld of concept'], gemaakt: [FileText, 'b', 'klaar om te versturen'], tekenen: [FileSignature, 'o', 'verstuurd, nog niet getekend'],
     getekend: [CheckCircle2, 'g', 'Go: alles getekend'], mislukt: [ShieldX, 'r', 'opnieuw versturen'] };
-  const WERK = [['Gegevens invullen', 'Autotask vult voor; jij vult aan wat ontbreekt', ClipboardPen], ['Documenten maken', 'NDA, verwerkersovereenkomst en SLA als PDF/Word', FileText],
-    ['Laten tekenen', d.signify ? 'via Signify of per e-mail' : 'per e-mail', FileSignature], ['Getekend = Go', d.signify ? 'Signify zet het bewijs vanzelf in Autotask' : 'status bijwerken bij de klant', CheckCircle2]];
   return (
     <div className="cd">
-      <KpiRij>
+      <Hero icon={FileSignature} titel="Contractdocumenten" sub={`NDA, verwerkersovereenkomst en SLA: gegevens invullen, maken en laten tekenen${d.signify ? ' via Signify of per e-mail' : ' per e-mail'}.`}
+        acties={<><Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn><Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn></>}>
         <Kpi icon={FileText} n={d.customers.length} l="Klanten" s="met contractdocumenten" k="n" on={!filter} onClick={() => setFilter('')} />
         {STAPPEN.filter((s) => s.k).map((s) => { const [I, k, sub] = KPI[s.k] || [FileText, 'b', '']; return <Kpi key={s.k} icon={I} n={tel(s.k)} l={s.l} s={sub} k={k} on={filter === s.k} onClick={() => setFilter(filter === s.k ? '' : s.k)} />; })}
-      </KpiRij>
-      <div className="cd-werk">
-        {WERK.map(([l, s, I], i) => <div key={l} className="cd-werkstap"><span className="cd-werknr">{i + 1}</span><I size={18} /><span><b>{l}</b><small>{s}</small></span></div>)}
-      </div>
-      <div className="cd-balk">
-        <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
-        <span className="hint" style={{ margin: 0, flex: 1 }}>Verkeerd gemaakt? Klap de klant open en haal de versie of envelop weg; daarna opnieuw maken.</span>
-        <Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn>
-        <Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn>
+      </Hero>
+      <div className="sw-balk">
+        <div className="ts-zoek sw-zoek" style={{ marginLeft: 0 }}><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
+        <span className="hint" style={{ margin: 0, flex: 1 }}>Klik op een klant voor alle versies. Verkeerd gemaakt? Haal de versie daar weg en maak hem opnieuw.</span>
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
       <div className="cd-lijst">
@@ -650,7 +647,7 @@ export function ContractDocsOverzicht({ onTelling }) {
           <div key={x.companyId} className={`cd-kaart s-${x.step}${open === x.companyId ? ' open' : ''}`}>
             <div className="cd-rij" onClick={() => setOpen(open === x.companyId ? null : x.companyId)}>
               <Avatar t={x.company} />
-              <span className="cd-naam"><b>{x.company}</b><small>{x.step === 'getekend' ? 'Go: alles getekend' : x.stepText}{x.last ? ` · bijgewerkt ${datumNl(x.last)}` : ''}</small></span>
+              <span className="cd-naam"><b>{x.company}</b><small>{x.step === 'getekend' ? (['nda', 'vwo', 'sla'].every((k) => x.signed?.[k]) ? 'Go: alles getekend' : 'Wat verstuurd is, is getekend') : x.stepText}{x.last ? ` · bijgewerkt ${datumNl(x.last)}` : ''}</small></span>
               <span className="cd-docs">
                 {Object.keys(d.docs).map((k) => {
                   const env = x.envelopes.find((e) => (e.docs || []).includes(k));
