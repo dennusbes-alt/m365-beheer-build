@@ -360,7 +360,7 @@ def vpn_weg(c: Ctx, b: dict) -> dict:
         if j.get('state') != 'klaar' or (j.get('uitkomst') or {}).get('failed'):
             return   # de interface toont de fout; de stap blijft open
         try:
-            T._rond_stap_af(c, {'id': r['id'], 'ticketId': r['ticketId'], 'stap': 'vpn'}, {'vpn': {'tekst': f"{', '.join(namen)} verwijderd van {fw.get('name')}"}})
+            T._rond_stap_af(c, {'id': r['id'], 'ticketId': r['ticketId'], 'stap': 'vpn'}, {'vpn': {'weg': namen, 'tekst': f"{', '.join(namen)} verwijderd van {fw.get('name')}"}})
         except ApiFout as e:
             log.info('Procedure, stap VPN: %s', str(e)[:160])
     threading.Thread(target=achtergrond_fn(wacht), daemon=True, name='procedure-vpn').start()

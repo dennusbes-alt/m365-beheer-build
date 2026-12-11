@@ -52,7 +52,7 @@ function spelling(t) {
   const gevonden = [];
   let uit = t;
   for (const [fout, goed] of SPELLING) {
-    const re = new RegExp(`(^|[^A-Za-zÀ-ÿ])(${fout.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?=[^A-Za-zÀ-ÿ]|$)`, 'gi');
+    const re = new RegExp(`(^|[^A-Za-zÀ-ÿ-])(${fout.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?=[^A-Za-zÀ-ÿ]|$)`, 'gi');
     if (re.test(uit)) {
       gevonden.push([fout, goed]);
       uit = uit.replace(re, (m, voor, w) => voor + (w[0] === w[0].toUpperCase() ? goed[0].toUpperCase() + goed.slice(1) : goed));

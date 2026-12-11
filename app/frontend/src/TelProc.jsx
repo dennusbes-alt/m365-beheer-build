@@ -10,6 +10,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
 import { GegevensStap, ServerStap, ThuisStap, VpnWegStap } from './ServerProc.jsx';
+import ProcKlaar from './ProcKlaar.jsx';
 import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
 import { Btn, Card, Check, Chip, Loading } from './ui.jsx';
 
@@ -116,6 +117,7 @@ export function TelProcKaart({ t, gen, klaar, omg }) {
   const uit = d.expects ? d.expects === 'uit' : GAAT_UIT.test(t.title);
   const bezig = d.runs.some((r) => r.status === 'open');
   const naam = naamUitTitel(t.title);
+  const afronden = d.runs.length > 0 && !bezig && !d.runs.some((r) => r.ticketKlaar) && !/complete|afgerond|gesloten|invoice/i.test(t.status || '');   // alles klaar: klant inlichten en ticket dicht
   const nietNodig = async () => { if (await act('tel.proc.niet', { ticketId: t.id, reden: niet }, { msg: 'Vastleggen...' })) { setNiet(null); klaar(); } };
   return (
     <Card title={d.runs.length || d.expects ? `Procedure: ${d.runs.length ? 'in dienst en uit dienst' : WAT[uit ? 'uit' : 'nieuw'].toLowerCase()}` : 'Gaat iemand in of uit dienst?'} icon={ListChecks} className={`telp-kaart${bezig || (d.expects && !d.runs.length) ? ' bezig' : ''}`}
@@ -149,6 +151,8 @@ export function TelProcKaart({ t, gen, klaar, omg }) {
             {r.status !== 'klaar' && <Fasen run={r} />}
           </div>);
       })}
+      {afronden && <div className="telp-run pkl-kaart"><span className="telp-run-t"><b>Alles is gedaan. Nu het ticket nog.</b><small>Het bericht aan de klant staat al klaar.</small></span>
+        <Btn v="p" icon={Mail} onClick={() => open({ runId: d.runs[d.runs.length - 1].id })}>Klant inlichten en afronden</Btn></div>}
       {(bezig || (d.vast && d.expects && !d.runs.length)) && <div className="hint" style={{ margin: '8px 0 0' }}>Het ticket kan pas worden afgerond als alle stappen klaar zijn.</div>}
     </Card>);
 }
@@ -182,7 +186,7 @@ function Werkwijze({ t, o, close }) {
   if (!d) return <Loading text="Procedure openen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn p" onClick={dicht}>Sluiten</button></div></>;
   if (nieuw || !run) return <Starten t={t} d={d} soort0={o.soort} naam0={o.naam} zet={zet} close={close} dicht={dicht} />;
-  return <Stappen t={t} d={d} run={run} omg={o.omg} zet={zet} opnieuw={laad} kijk={kijk} dc={dc} dicht={dicht} close={close} />;
+  return <Stappen t={t} d={d} run={run} omg={o.omg} zet={zet} opnieuw={laad} kijk={kijk} dc={dc} dicht={dicht} close={close} naarRun={(id) => setRun(d.runs.find((x) => x.id === id) || run)} />;
 }
 
 function Starten({ t, d, soort0, naam0, zet, close, dicht }) {
@@ -228,7 +232,10 @@ function Kopie({ label, tekst }) {
 
 const SERVERSTAP = { server: ServerStap, thuis: ThuisStap, vpn: VpnWegStap, gegevens: GegevensStap };
 
-function Stappen({ t, d, run, omg, zet, opnieuw, kijk, dc, dicht, close }) {
+// Klaar: de stappen ingeklapt, zodat inlichten en afronden in beeld staat
+const Omhulsel = ({ klaar, children }) => (klaar ? <details className="pkl-stappen"><summary>Bekijk wat er per stap is gedaan</summary>{children}</details> : children);
+
+function Stappen({ t, d, run, omg, zet, opnieuw, kijk, dc, dicht, close, naarRun }) {
   const [stop, setStop] = useState(null);
   const klaar = run.status === 'klaar';
   const tel = run.variant === 'tel';
@@ -252,7 +259,8 @@ function Stappen({ t, d, run, omg, zet, opnieuw, kijk, dc, dicht, close }) {
       {klaar && !tel && <Msg kind="ok"><b>Alles is geregeld voor {run.naam}.</b> De samenvatting staat als notitie op het ticket.</Msg>}
       {klaar && tel && <Msg kind="ok"><b>Microsoft 365 en telefonie zijn allebei geregeld.</b> {run.soort === 'uit' ? `Extensie ${v.ext} staat op de lijst met vrije extensies. Er is niets opgezegd; dat doet de directie eind van de maand.`
         : run.bron === 'nieuw' ? "Het abonnement staat al op het contract en bij de maandwijzigingen; vul dat bij het afronden niet nog een keer in." : 'Er is niets besteld: de vrije extensie is hergebruikt.'} De samenvatting staat als notitie op het ticket.</Msg>}
-      <ol className="telp-stappen">
+      {klaar && <ProcKlaar key={run.id} t={t} naarRun={naarRun} dicht={() => close(true)} />}
+      <Omhulsel klaar={klaar}><ol className="telp-stappen">
         {run.stappen.map((s, i) => {
           const nu = (s.key === run.nu || s.key === run.naast) && !klaar;
           const Eigen = SERVERSTAP[s.key];
@@ -271,13 +279,13 @@ function Stappen({ t, d, run, omg, zet, opnieuw, kijk, dc, dicht, close }) {
         })}
         {tel && run.nu === 'm365' && <li className="later"><span className="telp-nr"><Lock size={13} /></span><div className="telp-in"><div className="telp-kop"><b>Telefonie gaat open als Microsoft 365 klopt</b></div></div></li>}
         {!run.compleet && run.nu !== 'm365' && <li className="later"><span className="telp-nr">…</span><div className="telp-in"><div className="telp-kop"><b>De volgende stappen hangen af van je antwoord</b></div></div></li>}
-      </ol>
+      </ol></Omhulsel>
       {stop !== null && <div className="telp-stop"><label className="f">Waarom hoeft de procedure niet verder?</label>
         <input type="text" value={stop} onChange={(e) => setStop(e.target.value)} autoFocus placeholder="Bijv. medewerker begint toch niet" />
         <div className="btns"><Btn s onClick={() => setStop(null)}>Toch doorgaan</Btn><Btn s v="d" disabled={stop.trim().length < 5} onClick={stoppen}>Procedure stoppen</Btn></div></div>}
       <div className="foot">{!klaar && stop === null && <button type="button" className="linkknop" style={{ marginRight: 'auto' }} onClick={() => setStop('')}>Procedure stoppen</button>}
         {!klaar && <span className="hint" style={{ margin: 0 }}>Je voortgang is bewaard; een collega kan verder waar jij was.</span>}
-        <button className={klaar ? 'btn p' : 'btn'} onClick={dicht}>{klaar ? 'Terug naar ticket' : 'Later verder'}</button></div>
+        <button className="btn" onClick={dicht}>{klaar ? 'Terug naar ticket' : 'Later verder'}</button></div>
     </div>);
 }
 

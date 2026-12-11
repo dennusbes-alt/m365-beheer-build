@@ -4905,3 +4905,17 @@ section:first-of-type > .unn-kop { margin-top: 0 }
 .vv-lijst small { display: block; color: #5b6b7a; font-size: 12px; overflow-wrap: anywhere }
 .vv-lijst select { width: 100%; font-weight: 700 } .vv-lijst select.nu { color: #c0392b } .vv-lijst select.plan { color: #a86400 } .vv-lijst select.bij { color: #1b7ea9 } .vv-lijst select.ok { color: #1b8a55 }
 @media (max-width: 820px) { .vv-vak { grid-template-columns: 1fr } .vv-kop { display: none } .vv-lijst > div { grid-template-columns: 1fr } }
+
+/* Procedure klaar: klant inlichten en ticket afronden */
+.pkl { border: 1px solid var(--bd); border-left: 4px solid var(--gr); border-radius: 10px; padding: 12px 16px 14px; margin: 10px 0 16px; background: #fff }
+.pkl h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 16px; color: var(--navy) }
+.pkl h4 svg { color: var(--gr) }
+.pkl textarea { width: 100% }
+.pkl-mail { margin: 6px 0 12px 26px }
+.pkl-mail textarea { margin-top: 6px }
+.pkl-op { margin: 4px 0 0 18px; padding: 0 }
+.pkl-rij { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px }
+.pkl-rij .niv { margin-top: 0 !important }
+.pkl-knop { margin-top: 14px; align-items: center }
+.pkl-stappen > summary { cursor: pointer; font-weight: 700; color: var(--hd); padding: 6px 0 }
+@media (max-width: 700px) { .pkl-mail { margin-left: 0 } }
