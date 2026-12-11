@@ -234,6 +234,26 @@ function leesKopie(o) {
 const zetKopie = (o, w) => { try { if (w) localStorage.setItem(kopieSleutel(o.id), JSON.stringify({ ...w, stand: standVan(o) })); else localStorage.removeItem(kopieSleutel(o.id)); } catch { /* geen opslag */ } };
 
 // ---------------------------------------------------------------- detail met de acties van de stap
+// v2.141.1: wie de offerte maakt aanpassen: overdragen aan een collega van sales of terugzetten naar open (per ongeluk opgepakt)
+function SalesWie({ o, d, doe }) {
+  const [open, setOpen] = useState(false);
+  const [mensen, setMensen] = useState(null);
+  const kan = d.canSales && ['aangevraagd', 'in_behandeling', 'verstuurd'].includes(o.status);
+  useEffect(() => { if (open && !mensen) api('oa.sales.mensen', {}, { quiet: true }).then((x) => setMensen(x.people || [])).catch(() => setMensen([])); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const naar = async (to, ok) => { if (await doe('oa.overdragen', { to }, to === 'open' ? 'Terugzetten...' : 'Overdragen...', ok)) setOpen(false); };
+  if (!open) return <span className="oa-wie"><b>{o.salesBy || (o.status === 'aangevraagd' ? 'Nog niemand' : '-')}</b>
+    {kan && <button type="button" className="linkknop" onClick={() => setOpen(true)}>{o.salesBy ? 'Wijzigen' : 'Toewijzen'}</button>}</span>;
+  return (
+    <div className="oa-wie-kies">
+      {!mensen ? <Loading text="Collega's ophalen..." /> : <>
+        {mensen.filter((m) => m.name !== o.salesBy).map((m) => <Btn s key={m.id} icon={UserCheck} onClick={() => naar(m.id, `Overgedragen aan ${m.name}: die krijgt een e-mail.`)}>{m.name}</Btn>)}
+        {o.status === 'in_behandeling' && <Btn s icon={RefreshCw} title="Terug naar de lijst met nieuwe aanvragen; wat al is ingevuld blijft bewaard" onClick={() => naar('open', 'Teruggezet: de aanvraag staat weer open om op te pakken.')}>Terugzetten naar open</Btn>}
+        {mensen.length === 0 && <small>Geen andere collega's van sales gevonden.</small>}
+      </>}
+      <button type="button" className="linkknop" onClick={() => setOpen(false)}>Annuleren</button>
+    </div>);
+}
+
 export function OfferteDetail({ o, d, onWijzig, sluit }) {
   const [kopie, setKopie] = useState(() => (d.canSales ? leesKopie(o) : null));
   const [regels, setRegels] = useState(kopie?.regels || o.quote?.regels || []);
@@ -299,7 +319,7 @@ export function OfferteDetail({ o, d, onWijzig, sluit }) {
         <div><small>Klant</small><b>{o.company}</b></div>
         <div><small>Gekoppeld aan</small>{o.ticketId ? <a href="#" onClick={(e) => { e.preventDefault(); openTicket(o.ticketId); }}>{waar(o)}</a> : <b>{waar(o)}</b>}</div>
         <div><small>Aanvrager</small><b>{o.by}</b></div>
-        <div><small>Sales</small><b>{o.salesBy || '-'}</b></div>
+        <div><small>Sales</small><SalesWie o={o} d={d} doe={doe} /></div>
         {o.wanted && <div><small>Gewenst</small><b>{o.wanted.split('-').reverse().join('-')}</b></div>}
       </div>
       <div className="oa-vraag"><small>Wat is er nodig</small><div>{o.need}</div>{o.subjects?.length > 0 && <div className="btns" style={{ marginTop: 4 }}>{o.subjects.map((s) => <Chip key={s} k="mu">{(ONDERWERP.find(([k]) => k === s) || [s, s])[1]}</Chip>)}</div>}</div>

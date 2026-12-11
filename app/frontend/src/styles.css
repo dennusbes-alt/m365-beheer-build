@@ -5138,3 +5138,49 @@ section:first-of-type > .unn-kop { margin-top: 0 }
   .so-vlak { grid-template-columns: minmax(0, 1fr) }
   .so-rechts { position: static }
 }
+
+/* v2.141.1 wie maakt de offerte */
+.oa-wie { display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.oa-wie-kies { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+
+/* v2.142 Voorraad als werklijst (vw-), rijen en groepen gebruiken de sw-opmaak van Sales */
+.vw .sw-doe { display: flex; gap: 6px; justify-content: flex-end; align-items: center }
+.vw .sw-doe > .btn { flex: 1 1 auto }
+.vw-logo { background: #5b6b7a }
+.vw-titel { cursor: default }
+.vw-titel:hover { text-decoration: none }
+.vw-extra small { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere }
+.vw-alles { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #eef7fc; border-top: 1px solid var(--bd); color: var(--navy) }
+.vw-alles span { flex: 1 }
+.vw-alles svg { color: var(--cy) }
+.vw-postvak { margin-top: 14px }
+.vw-postvak-in { padding: 4px 14px 14px }
+.vw-prod { padding: 14px 16px }
+.vw-prodbalk { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px }
+.vw-prodbalk select { width: auto; max-width: 200px }
+.vw-prodbalk .sw-zoek { margin-left: auto }
+.vw-tabel { width: 100% }
+.vw-tabel td { vertical-align: middle; padding-top: 9px; padding-bottom: 9px }
+.vw-tabel tr.gekozen { background: var(--acl) }
+.vw-tabel .vw-type { display: block; color: var(--mu); font-size: 12.5px }
+.vw-tabel .vw-inkoop { color: var(--mu) }
+.vw-tabel .vw-inkoop small { display: block; font-size: 12px }
+.vw-tabel td .sw-meer { margin-left: 6px }
+.vw-min { display: block; font-size: 11.5px; color: var(--mu); margin-top: 2px }
+.vw-min.onder { color: var(--or); font-weight: 700 }
+.vr-teller b.laag { color: var(--or) }
+@media (max-width: 900px) { .vw-tabel .vw-inkoop, .vw-tabel th:nth-last-child(2):not(:nth-child(3)) { display: none } .vw-tabel td:last-child .btn span, .vw-tabel td:last-child .btn { font-size: 13px } }
+
+.vw .sw-rij { grid-template-columns: auto minmax(170px, 1.5fr) 100px minmax(170px, 1fr) 130px 268px }
+@media (max-width: 1180px) {
+  .vw .sw-rij { grid-template-columns: auto minmax(0, 1fr) auto }
+  .vw .sw-bedrag { display: none }
+  .vw .sw-doe { grid-column: 3; grid-row: 1 / 3 }
+}
+@media (max-width: 900px) {
+  .vw .sw-rij { grid-template-columns: auto minmax(0, 1fr) }
+  .vw .sw-wat, .vw .sw-nu, .vw .sw-doe { grid-column: 2; grid-row: auto }
+  .vw .sw-rij > .px-logo { grid-row: 1 / 4 }
+  .vw .sw-doe { justify-content: flex-start }
+  .vw .sw-doe > .btn { flex: 0 1 auto }
+}

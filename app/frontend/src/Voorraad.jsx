@@ -1,16 +1,19 @@
 // Voorraad: producten (merk, product, inkoop- en verkoopprijs) uit Autotask met het aantal op voorraad, de bestellijst
 // (wat er besteld moet worden, voor sales duidelijk bovenaan) en producten op een ticket zetten.
 // v2.116.11: aantallen staan in Autotask Inventory, 'Besteld' maakt een inkooporder in Autotask en 'Binnen' ontvangt die.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { productenImporteren } from './ProductImport.jsx';
-import { Boxes, Euro, CheckCircle2, Eraser, FileUp, Mail, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Undo2 } from 'lucide-react';
+import { Boxes, Euro, CheckCircle2, Eraser, FileText, FileUp, Gauge, Hourglass, ListChecks, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Upload, UserCheck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
-import { Bestelproces } from './Bestelproces.jsx';
+import { PakbonKaart } from './Pakbonnen.jsx';
+import { Meer } from './SalesWerk.jsx';
+import VoorraadWerk, { telWerk } from './VoorraadWerk.jsx';
+import { startTab } from './store.jsx';
 
 export const eur = (v) => `€ ${nl(Number(v || 0), 2)}`;
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
@@ -24,7 +27,11 @@ export default function Voorraad() {
   const [merk, setMerk] = useState('');
   const [sel, setSel] = useState([]);
   const [psel, setPsel] = useState([]);   // gekozen producten (bulk)
-  const [tab, setTab] = useState('bestel');   // v2.121.10: bestellijst of voorraad (op een breed scherm naast elkaar)
+  const [deel, setDeel] = useState(() => (startTab('voorraad', 'werk') === 'producten' ? 'producten' : 'werk'));   // v2.142: werklijst of producten
+  const [groep, setGroep] = useState('');
+  const [postvak, setPostvak] = useState(0);   // pakbonnen/verzendmails uit het postvak te controleren
+  const [toonPostvak, setToonPostvak] = useState(false);
+  const inbox = useRef(null);
   const laad = (fresh) => lees('vr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
@@ -115,88 +122,113 @@ export default function Voorraad() {
     if (await act('vr.bestelling.weg', { id: o.id }, { msg: 'Bijwerken...' })) laad(true);
   };
 
+  const minimum = async (p) => {
+    const r = await openModal((close) => <MinVenster p={p} close={close} />);
+    if (r === null || r === undefined) return;
+    if (await act('vr.min', { id: p.id, min: r }, { msg: 'Opslaan...' })) { toast(r ? `Minimum ${r}: zakt de voorraad eronder, dan komt ${naam(p)} vanzelf op de bestellijst.` : 'Geen minimum meer.', 'g'); laad(true); }
+  };
+  const w = telWerk(d);
+  const kaart = (g) => { setDeel('werk'); setGroep(groep === g ? '' : g); };
+  const beheer = [
+    d.canEdit && ['Nieuw product', Plus, () => bewerk(null), { uitleg: 'Eén product toevoegen aan de lijst' }],
+    d.canEdit && ['Producten importeren', FileUp, async () => { const x = await productenImporteren(); if (x) laad(true); }, { uitleg: 'Uit een pakbon, factuur of Excel: ontbrekende producten in één keer' }],
+    d.canEdit && ['Voorraad invoeren (veel tegelijk)', Boxes, bulkNieuw, { uitleg: 'Aantallen en producten plakken uit Excel' }],
+    ['Postvak nalopen', RefreshCw, () => { setToonPostvak(true); setTimeout(() => inbox.current?.nalopen(), 50); }, { uitleg: 'Nieuwe pakbonnen, facturen en verzendmails nu ophalen (gaat ook vanzelf)' }],
+    d.canReset && ['Autotask-voorraad opschonen', Eraser, opschonen, { uitleg: 'Eenmalig: de huidige voorraadregels in Autotask weghalen', gevaar: true }],
+    ['Vernieuwen', RefreshCw, () => { setD(null); laad(true); }],
+  ];
+
   return (
-    <div className="mg klanten breed vr-pagina">
-      <Hero icon={Package} titel="Voorraad" sub="Producten en aantallen in Autotask (Inventory), inkoop via inkooporders en wat er besteld moet worden"
+    <>
+      <SubNav los value={deel} onChange={(x) => { setDeel(x); setGroep(''); }} items={[['werk', 'Werklijst', ListChecks, w.jij || 0, 'Wat moet er gebeuren: bestellen, binnen melden, leveren'],
+        ['producten', 'Producten', Package, 0, 'Alle producten met het aantal op voorraad']]}
+        extra={deel === 'werk' ? 'Van aanvraag tot binnen: per regel één knop.' : 'Wat er op de plank ligt.'} />
+    <div className="mg klanten breed vr-pagina sw">
+      <Hero icon={Package} titel="Voorraad" sub={deel === 'werk' ? 'Wat moet ik doen? Bovenaan staat wat op jou wacht, met per regel één knop voor de volgende stap.' : 'Zoek een product, zie hoeveel er ligt en laat bestellen wat op is.'}
         acties={<>
-            {d.canEdit && <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuw product</Btn>}
-            {d.canEdit && <Btn icon={FileUp} onClick={async () => { const r = await productenImporteren(); if (r) laad(true); }}
-              title="Pakbon, factuur, orderbevestiging of webshopbestelling (PDF, foto, Excel, CSV of tekst): ontbrekende producten in een keer aanmaken">Producten importeren</Btn>}
-            {d.canEdit && <Btn icon={Boxes} onClick={bulkNieuw} title="Veel producten en aantallen tegelijk, ook plakken uit Excel; bestaande producten krijgen er aantallen bij">Voorraad invoeren (bulk)</Btn>}
-            <Btn icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
-            {d.canReset && <Btn icon={Eraser} onClick={opschonen} title="Eenmalig: de huidige voorraadregels in Autotask weghalen">Autotask-voorraad opschonen</Btn>}
-            <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
-        <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s={`${t.ordered || 0} besteld, onderweg${t.delivered ? ` · ${t.delivered} bezorgd: meld Binnen` : ''} · klik: bestellijst`} k={t.toOrder ? 'o' : 'g'} onClick={() => setTab('bestel')} />
-        <Kpi icon={Package} n={t.products || 0} l="Producten" s={`${t.inStock || 0} op voorraad`} k="c" on={toon === 'op'} onClick={() => { setToon(toon === 'op' ? 'alle' : 'op'); setTab('voorraad'); }} />
-        <Kpi icon={Boxes} n={t.units || 0} l="Stuks op voorraad" s="alle producten samen" k="b" />
-        <Kpi icon={Euro} n={eur(t.value)} l="Waarde (inkoop)" s="excl. btw" k="g" />
+          <Btn v="p" icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
+          <Btn icon={Upload} onClick={() => { setToonPostvak(true); setTimeout(() => inbox.current?.inlezen(), 50); }} title="PDF of foto van een pakbon of factuur: de app koppelt hem aan de bestelling">Pakbon inlezen</Btn>
+          <Meer items={beheer} /></>}>
+        <Kpi icon={UserCheck} n={w.jij} l="Aan jou" s={w.jij ? 'hier kun je nu iets mee' : 'alles is bij'} k={w.jij ? 'o' : 'g'} on={deel === 'werk' && groep === 'jij'} onClick={() => kaart('jij')} />
+        {d.canEdit ? <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s="aangevraagd door collega's of automatisch" k={t.toOrder ? 'o' : 'g'} on={deel === 'werk' && groep === 'jij'} onClick={() => kaart('jij')} />
+          : <Kpi icon={Hourglass} n={w.wacht} l="Wacht op bestellen" s="sales bestelt het" k="b" on={groep === 'wacht'} onClick={() => kaart('wacht')} />}
+        <Kpi icon={Truck} n={w.onderweg} l="Onderweg" s={w.bezorgd ? `en ${w.bezorgd} bezorgd: meld binnen` : 'besteld, komt eraan'} k="c" on={groep === 'onderweg'} onClick={() => kaart('onderweg')} />
+        <Kpi icon={Boxes} n={t.units || 0} l="Op voorraad" s={`${t.inStock || 0} producten · ${eur(t.value)} inkoop`} k="g" on={deel === 'producten'} onClick={() => { setDeel('producten'); setToon('op'); }} />
       </Hero>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
-      {Object.keys(d.priceOpen || {}).length > 0 && <Msg kind="warn">
-        <b>Prijs nog invullen:</b> {Object.entries(d.priceOpen).map(([pid, x]) => <span key={pid} style={{ marginRight: 10 }}>{x.name} <span className="hint" style={{ display: 'inline', margin: 0 }}>(binnen gemeld door {x.by || 'een collega'}{x.tickets?.length ? `, op ${x.tickets.length} ticket(s)` : ''})</span>
-          {d.canPrice && <> <button className="linkknop" onClick={() => prijsInvullen(+pid, x.name)}>invullen</button></>}</span>)}
-        {!d.canPrice && <div className="hint" style={{ margin: '4px 0 0' }}>Sales of de administratie vult de prijs in; de tickets krijgen hem dan vanzelf.</div>}
-      </Msg>}
+      {postvak > 0 && !toonPostvak && <button type="button" className="bp-controle" onClick={() => setToonPostvak(true)}><FileText size={15} /> {postvak} pakbon(nen) of verzendbericht(en) uit het postvak te controleren <span>bekijken</span></button>}
 
-      <div className="vr-tabs" role="tablist">
-        <button type="button" role="tab" className={tab === 'bestel' ? 'on' : ''} onClick={() => setTab('bestel')}><ShoppingCart size={16} /> Bestellijst <span>{(d.orders || []).filter((o) => o.status !== 'binnen').length} open</span></button>
-        <button type="button" role="tab" className={tab === 'voorraad' ? 'on' : ''} onClick={() => setTab('voorraad')}><Package size={16} /> Voorraad <span>{d.products.length} producten · {d.products.filter((p) => p.stock > 0).length} op voorraad</span></button>
+      {deel === 'werk' ? <VoorraadWerk d={d} laad={laad} startGroep={groep} onFilter={setGroep}
+        acties={{ besteld, ontvangen, weg: bestellingWeg, bestellen, prijs: prijsInvullen }} />
+        : <Producten d={d} lijst={lijst} q={q} setQ={setQ} toon={toon} setToon={setToon} merk={merk} setMerk={setMerk} merken={merken} sorteer={sorteer} setSorteer={setSorteer}
+          psel={psel} setPsel={setPsel} acties={{ bewerk, weg, tel, bestellen, prijs: prijsInvullen, minimum, bulkWijzig, bulkWeg }} />}
+
+      <section className={`sw-groep vw-postvak${toonPostvak ? '' : ' dicht'}`}>
+        <button type="button" className="sw-kop" aria-expanded={toonPostvak} onClick={() => setToonPostvak(!toonPostvak)}><FileText size={17} /><b>Pakbonnen en verzendmails</b><em>{postvak}</em><small>Komen vanzelf binnen uit het postvak en worden aan de bestelling gekoppeld</small></button>
+        <div className="vw-postvak-in" hidden={!toonPostvak}><PakbonKaart ref={inbox} ingebed onChange={() => laad(true)} onTel={setPostvak} /></div>
+      </section>
+    </div>
+    </>);
+}
+
+// v2.142: rustige productenlijst. Inkoop en marge alleen voor wie producten beheert; acties onder Meer.
+function Producten({ d, lijst, q, setQ, toon, setToon, merk, setMerk, merken, sorteer, setSorteer, psel, setPsel, acties }) {
+  const op = d.products.filter((p) => p.stock > 0).length;
+  const laag = d.products.filter((p) => p.min > 0 && p.stock < p.min).length;
+  const pas = (p) => (toon === 'laag' ? p.min > 0 && p.stock < p.min : true);
+  const rijen = lijst.filter(pas);
+  return (
+    <div className="mg-kaart vr-producten vw-prod">
+      <div className="vw-prodbalk">
+        <div className="rk-pills" style={{ margin: 0 }}>{[['alle', `Alle (${d.products.length})`], ['op', `Op voorraad (${op})`], ['leeg', `Op (${d.products.length - op})`], laag > 0 && ['laag', `Onder minimum (${laag})`]].filter(Boolean).map(([k, l]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{l}</button>)}</div>
+        <div className="ts-zoek sw-zoek"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek merk, product of artikelnummer..." /></div>
+        {merken.length > 1 && <select value={merk} onChange={(e) => setMerk(e.target.value)} aria-label="Merk"><option value="">Alle merken</option>{merken.map((m) => <option key={m}>{m}</option>)}</select>}
+        <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} aria-label="Sorteren">
+          {[['merk', 'Merk (A-Z)'], ['naam', 'Product (A-Z)'], ['voorraadHoog', 'Meeste op voorraad'], ['voorraadLaag', 'Minste op voorraad'], ['verkoop', 'Hoogste prijs'], ...(d.canEdit ? [['marge', 'Hoogste marge']] : [])].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       </div>
-      <div className={`vr-twee vr-tab-${tab}`}>
-      <div className="vr-kol-bestel"><Bestelproces d={d} laad={laad} acties={{ besteld, ontvangen, weg: bestellingWeg }} /></div>
-
-      <div className="vr-kol-voorraad"><div className="mg-kaart vr-producten">
-        <div className="bp-kop" style={{ marginTop: 0 }}><Package size={16} /> Voorraad <span>{d.products.length} producten</span></div>
-        <div className="headrow" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-          <div className="rk-pills" style={{ margin: 0 }}>{[['alle', `Alle (${d.products.length})`], ['op', `Op voorraad (${d.products.filter((p) => p.stock > 0).length})`], ['leeg', `Niet op voorraad (${d.products.filter((p) => p.stock <= 0).length})`]].map(([k, l]) => <button type="button" key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{l}</button>)}</div>
-          <div className="btns" style={{ alignItems: 'center' }}>
-            {merken.length > 1 && <select value={merk} onChange={(e) => setMerk(e.target.value)} style={{ width: 'auto', maxWidth: 200 }}><option value="">Alle merken</option>{merken.map((m) => <option key={m}>{m}</option>)}</select>}
-            <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
-              {[['merk', 'Merk (A-Z)'], ['naam', 'Product (A-Z)'], ['voorraadHoog', 'Meeste op voorraad'], ['voorraadLaag', 'Minste op voorraad'], ['verkoop', 'Hoogste verkoopprijs'], ['inkoop', 'Hoogste inkoopprijs'], ['marge', 'Hoogste marge']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-            <div style={{ width: 280 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek merk, product of artikelnummer..." /></div>
-          </div>
-        </div>
-        {d.canEdit && <div className="sdq-bulk">
-          <AllesVink ids={lijst.map((p) => p.id)} value={psel} onChange={setPsel} label={`Alles selecteren (${lijst.length})`} />
-          {psel.length > 0 && <><b>{psel.length} gekozen</b>
-            <Btn s v="p" icon={Pencil} onClick={bulkWijzig}>Bewerken</Btn>
-            <Btn s v="d" icon={Trash2} onClick={bulkWeg}>Weghalen</Btn>
-            <button className="linkknop" onClick={() => setPsel([])}>selectie wissen</button></>}
-        </div>}
-        <table style={{ width: '100%' }}>
-          <thead><tr>{d.canEdit && <th style={{ width: 28 }} />}<th>Merk</th><th>Product</th><th>Type / artikelnr.</th><th style={{ textAlign: 'right' }}>Inkoop</th><th style={{ textAlign: 'right' }}>Verkoop</th>
-            <th style={{ textAlign: 'right' }}>Marge</th><th style={{ textAlign: 'center' }}>Op voorraad</th><th style={{ textAlign: 'right' }}>Acties</th></tr></thead>
-          <tbody>{lijst.map((p) => (
-            <tr key={p.id} style={psel.includes(p.id) ? { background: '#eef7fc' } : undefined}>
+      {d.canEdit && psel.length > 0 && <div className="sdq-bulk"><b>{psel.length} gekozen</b>
+        <Btn s v="p" icon={Pencil} onClick={acties.bulkWijzig}>Bewerken</Btn><Btn s v="d" icon={Trash2} onClick={acties.bulkWeg}>Weghalen</Btn>
+        <button className="linkknop" onClick={() => setPsel([])}>selectie wissen</button></div>}
+      <table className="vw-tabel">
+        <thead><tr>{d.canEdit && <th style={{ width: 28 }}><AllesVink ids={rijen.map((p) => p.id)} value={psel} onChange={setPsel} label="" /></th>}<th>Product</th><th style={{ textAlign: 'center' }}>Op voorraad</th>
+          <th style={{ textAlign: 'right' }}>Prijs</th>{d.canEdit && <th style={{ textAlign: 'right' }}>Inkoop · marge</th>}<th /></tr></thead>
+        <tbody>{rijen.map((p) => {
+          const onder = p.min > 0 && p.stock < p.min;
+          return (
+            <tr key={p.id} className={psel.includes(p.id) ? 'gekozen' : ''}>
               {d.canEdit && <td><input type="checkbox" checked={psel.includes(p.id)} onChange={(e) => setPsel(e.target.checked ? [...psel, p.id] : psel.filter((x) => x !== p.id))} /></td>}
-              <td>{p.brand || '-'}</td>
-              <td><b>{p.name}</b>{p.description && <div className="hint" style={{ margin: 0, maxWidth: 320, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.description}</div>}</td>
-              <td>{[p.model, p.sku].filter(Boolean).join(' · ') || '-'}</td>
-              <td style={{ textAlign: 'right' }}>{eur(p.cost)}</td>
-              <td style={{ textAlign: 'right' }}>{d.priceOpen?.[p.id] ? (d.canPrice ? <button className="linkknop" onClick={() => prijsInvullen(p.id, p.name, p)}><Chip k="o">prijs invullen</Chip></button> : <Chip k="o">prijs volgt</Chip>) : <b>{eur(p.price)}</b>}</td>
-              <td style={{ textAlign: 'right' }}>{p.price ? `${nl(((p.price - p.cost) / p.price) * 100, 0)}%` : '-'}</td>
+              <td><b>{naam(p)}</b><small className="vw-type">{[p.model, p.sku].filter(Boolean).join(' · ')}</small></td>
               <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                 <span className="vr-teller">
-                  <button type="button" onClick={() => tel(p, -1)} disabled={p.stock <= 0} title="Eén eraf"><Minus size={13} /></button>
-                  <b className={p.stock > 0 ? '' : 'leeg'} title="Aantal op voorraad in Autotask (volgt uit binnenmelden en leveren op tickets)">{p.stock}</b>
-                  <button type="button" onClick={() => tel(p, 1)} title="Eén erbij"><Plus size={13} /></button>
+                  <button type="button" onClick={() => acties.tel(p, -1)} disabled={p.stock <= 0} title="Eén eraf (bijv. meegenomen zonder ticket)"><Minus size={13} /></button>
+                  <b className={p.stock > 0 ? (onder ? 'laag' : '') : 'leeg'}>{p.stock}</b>
+                  <button type="button" onClick={() => acties.tel(p, 1)} title="Eén erbij"><Plus size={13} /></button>
                 </span>
+                {p.min > 0 && <small className={`vw-min${onder ? ' onder' : ''}`} title="Zakt de voorraad onder het minimum, dan komt het vanzelf op de bestellijst">min {p.min}</small>}
               </td>
-              <td style={{ textAlign: 'right' }}>
-                <div className="btns" style={{ justifyContent: 'flex-end', margin: 0 }}>
-                  <Btn s icon={ShoppingCart} onClick={() => bestellen(p)} title="Op de bestellijst" />
-                  {d.canEdit && <Btn s icon={Pencil} onClick={() => bewerk(p)} title="Bewerken" />}
-                  {d.canEdit && <Btn s icon={Trash2} onClick={() => weg(p)} title="Uit de lijst (inactief)" />}
-                </div>
+              <td style={{ textAlign: 'right' }}>{d.priceOpen?.[p.id] ? (d.canPrice ? <button className="linkknop" onClick={() => acties.prijs(p.id, p.name, p)}><Chip k="o">prijs invullen</Chip></button> : <Chip k="o">prijs volgt</Chip>) : <b>{eur(p.price)}</b>}</td>
+              {d.canEdit && <td style={{ textAlign: 'right' }} className="vw-inkoop">{eur(p.cost)}<small>{p.price ? `${nl(((p.price - p.cost) / p.price) * 100, 0)}%` : '-'}</small></td>}
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                <Btn s icon={ShoppingCart} onClick={() => acties.bestellen(p)}>Laten bestellen</Btn>
+                {d.canEdit && <Meer s label="" items={[['Bewerken', Pencil, () => acties.bewerk(p)], ['Minimumvoorraad', Gauge, () => acties.minimum(p), { uitleg: p.min ? `Nu ${p.min}. Daaronder komt het vanzelf op de bestellijst` : 'Daaronder komt het vanzelf op de bestellijst' }],
+                  ['Uit de lijst halen', Trash2, () => acties.weg(p), { gevaar: true, uitleg: 'Wordt inactief in Autotask' }]]} />}
               </td>
-            </tr>))}</tbody>
-        </table>
-        {!lijst.length && <div className="hint" style={{ padding: 10 }}>{d.products.length ? 'Geen producten in deze selectie.' : 'Nog geen producten. Voeg ze toe met Nieuw product.'}</div>}
-      </div></div>
-      </div>
-
+            </tr>);
+        })}</tbody>
+      </table>
+      {!rijen.length && <div className="sw-niets"><Package size={20} /><span>{d.products.length ? 'Geen producten in deze selectie.' : 'Nog geen producten.'}</span></div>}
     </div>);
+}
+
+function MinVenster({ p, close }) {
+  const [v, setV] = useState(String(p.min || ''));
+  return (<>
+    <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Gauge size={18} />Minimumvoorraad: {naam(p)}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Zakt de voorraad onder dit aantal, dan zet de app het product vanzelf op de bestellijst (aangevuld tot het minimum). Nu op voorraad: {p.stock}. Leeg of 0 = geen minimum.</div>
+    <label className="f">Minimum</label><input type="number" min={0} max={999} autoFocus value={v} onChange={(e) => setV(e.target.value)} style={{ width: 100 }} onKeyDown={(e) => e.key === 'Enter' && close(Math.max(0, +v || 0))} />
+    <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button><button className="btn p" onClick={() => close(Math.max(0, +v || 0))}>Opslaan</button></div>
+  </>);
 }
 
 function ProductVenster({ p, close }) {
@@ -269,9 +301,24 @@ function PrijsVenster({ name, p, close }) {
     </>);
 }
 
+// v2.142: bestaat het product (bijna) al in de lijst? Dan voorstellen, zodat er geen dubbele producten ontstaan.
+const woorden = (t) => String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+export function lijktOp(o, producten) {
+  const w = woorden(`${o.brand} ${o.name}`);
+  if (!w.length) return null;
+  let best = null;
+  for (const p of producten) {
+    const pw = new Set(woorden(`${p.brand} ${p.name} ${p.model}`));
+    const score = w.filter((x) => pw.has(x)).length / w.length;
+    if (score >= 0.75 && (!best || score > best.score)) best = { p, score };
+  }
+  return best?.p || null;
+}
+
 function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
   const bestaand = o.productId ? producten.find((p) => p.id === o.productId) : null;
-  const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : '');
+  const [voorstel] = useState(() => (bestaand ? null : lijktOp(o, producten)));
+  const [koppel, setKoppel] = useState(bestaand ? String(bestaand.id) : voorstel ? String(voorstel.id) : '');
   const [v, setV] = useState({ qty: o.qty, brand: o.brand || '', name: o.name || '', model: '', sku: '', cost: o.cost != null ? String(o.cost) : '', price: '' });
   const [hervat, setHervat] = useState(true);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
@@ -288,6 +335,7 @@ function BinnenVenster({ o, producten, close, uitVoorraad = false }) {
         <select value={koppel} onChange={(e) => setKoppel(e.target.value)} style={{ width: 'auto', minWidth: 320 }}>
           <option value="">Nieuw product aanmaken</option>{producten.map((p) => <option key={p.id} value={p.id}>{naam(p)}</option>)}
         </select>
+        {voorstel && koppel === String(voorstel.id) && <div className="hint" style={{ margin: '4px 0 0' }}>Voorgesteld: dit product staat al in de lijst. Klopt het niet? Kies Nieuw product aanmaken.</div>}
         {nieuw && <>
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
             <div><label className="f">Merk</label><input value={v.brand} onChange={z('brand')} style={{ width: 160 }} /></div>

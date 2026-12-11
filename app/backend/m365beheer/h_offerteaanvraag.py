@@ -765,6 +765,61 @@ def oa_afronden(c: Ctx, b: dict) -> dict:
     return {'request': _vorm(c, o, ik['mail'])}
 
 
+
+def _sales_mensen() -> list[dict]:
+    """v2.141.1: collega's die offertes mogen maken (sales/directie), herkend aan de hash van hun e-mailadres; verkoper eerst."""
+    import hashlib
+    from . import h_autotask as A
+    from .rechten import SALES_INVOEREN, SALES_INZIEN
+    h = lambda m: hashlib.sha256(str(m or '').strip().lower().encode('utf-8')).hexdigest()
+    uit = [{'id': r['id'], 'name': r['name'], 'mail': r['email'], 'seller': h(r['email']) in SALES_INVOEREN}
+           for r in A.echte_resources(A._at()) if r.get('email') and h(r['email']) in SALES_INZIEN]
+    return sorted(uit, key=lambda x: (not x['seller'], x['name'].lower()))
+
+
+@api('oa.sales.mensen')
+def oa_sales_mensen(c: Ctx, b: dict) -> dict:
+    _zet_auth(c)
+    _eis_sales(c)
+    return {'people': _sales_mensen()}
+
+
+@api('oa.overdragen')
+def oa_overdragen(c: Ctx, b: dict) -> dict:
+    """v2.141.1 {id, to}: per ongeluk of door de verkeerde opgepakt. to = 'open' zet de aanvraag terug op 'aangevraagd' (iedereen van sales
+    kan hem weer oppakken), anders een resource-id: die collega maakt de offerte. Wat al ingevuld is (offerte, kans) blijft staan."""
+    _zet_auth(c)
+    _eis_sales(c)
+    ik = _ik(c)
+    naar = b.get('to')
+    wie = None
+    if naar != 'open':
+        wie = next((m for m in _sales_mensen() if str(m['id']) == str(naar)), None)
+        if not wie:
+            raise ApiFout('Kies een collega van sales.')
+    with _lock:
+        lijst = _stand(True)
+        o = _zoek(lijst, b.get('id'))
+        if o['status'] not in ('aangevraagd', 'in_behandeling', 'verstuurd') or (naar == 'open' and o['status'] != 'in_behandeling'):
+            raise ApiFout(f"Kan niet: de aanvraag staat op '{STATUS.get(o['status'])}'.")
+        was = o.get('salesBy') or ''
+        if naar == 'open':
+            for k in ('salesBy', 'salesMail', 'salesId'):
+                o.pop(k, None)
+            _historie(o, ik, 'aangevraagd', f"Teruggezet naar open (was opgepakt door {was or 'onbekend'})")
+        else:
+            o.update(salesBy=wie['name'], salesMail=wie['mail'], salesId=wie['id'])
+            _historie(o, ik, 'in_behandeling' if o['status'] == 'aangevraagd' else o['status'], f"Overgedragen aan {wie['name']}" + (f" (was {was})" if was else ''))
+        _bewaar(lijst)
+    if wie:
+        _notitie(o, f"Offerteaanvraag {o['nr']} overgedragen", f"{wie['name']} maakt de offerte (overgedragen door {ik['name']}).")
+        if wie['mail'] != ik['mail']:
+            _mail_sturen(c, [wie['mail']], 'Offerteaanvraag aan jou overgedragen', f"{ik['name']} heeft de offerteaanvraag aan jou overgedragen.", o, str(b.get('note') or ''))
+        c.L(f"Offerteaanvraag {o['nr']} overgedragen aan {wie['name']}.")
+    else:
+        c.L(f"Offerteaanvraag {o['nr']} teruggezet naar open.")
+    return {'request': _vorm(c, o, ik['mail'])}
+
 @api('oa.intrekken')
 def oa_intrekken(c: Ctx, b: dict) -> dict:
     _zet_auth(c)

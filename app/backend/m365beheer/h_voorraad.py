@@ -50,7 +50,7 @@ def _stand(vers: bool = False) -> dict:
         d = {}
     # priceOpen (v2.124.3): binnen gemeld zonder prijs {productId: {name, by, at, tickets: [ticketId]}}; sales/administratie vult hem later in
     return {'orders': d.get('orders') or [], 'hidden': d.get('hidden') or [], 'priceOpen': d.get('priceOpen') or {},
-            'customPrice': d.get('customPrice') or {}}   # v2.126.3: ticketregels met een bewust afwijkende prijs {chargeId: prijs}   # aantallen: Autotask Inventory (INV.stand)
+            'customPrice': d.get('customPrice') or {}, 'min': d.get('min') or {}}   # v2.126.3: ticketregels met een bewust afwijkende prijs {chargeId: prijs}   # aantallen: Autotask Inventory (INV.stand)
 
 
 def _bewaar(d: dict) -> None:
@@ -184,7 +184,9 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
         voorraad = INV.stand(at, bool(b.get('fresh')))
     except ApiFout as e:
         fout = f'Voorraad uit Autotask niet gelezen: {str(e)[:200]}'
-    prods = [{**p, 'stock': voorraad.get(str(p['id']), 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
+    prods = [{**p, 'stock': voorraad.get(str(p['id']), 0), 'min': int(st['min'].get(str(p['id'])) or 0)} for p in producten(at, bool(b.get('fresh'))) if p['id'] not in st['hidden']]
+    if not fout and _minimum_aanvullen(prods):   # v2.142: onder de minimumvoorraad = vanzelf op de bestellijst
+        st = _stand(True)
     try:   # v2.123.7: bestellingen uit een offerte met het verkeerde product herstellen (eenmalig per 10 min)
         from .h_bestelproces import herstel_offerte_bestellingen
         if herstel_offerte_bestellingen({p['id']: p for p in prods}):
@@ -208,6 +210,53 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),
                        'ordered': sum(1 for o in orders if o['status'] == 'besteld'),
                        'delivered': sum(1 for o in orders if o['status'] == 'besteld' and o.get('stage') == 'bezorgd')}}
+
+
+
+def _minimum_aanvullen(prods: list) -> int:
+    """v2.142: producten met een minimumvoorraad die eronder zitten en nog niet op de bestellijst of onderweg zijn, komen er vanzelf op
+    (aangevuld tot het minimum). Geen e-mail: sales ziet het in de werklijst. Geeft het aantal nieuwe bestellingen."""
+    laag = [p for p in prods if p.get('min', 0) > 0 and p['stock'] < p['min']]
+    if not laag:
+        return 0
+    nieuw = 0
+    with _lock:
+        st = _stand(True)
+        voor = [o for o in st['orders'] if o.get('status') in ('open', 'besteld') and not o.get('ticketId') and not o.get('projectId')]
+        for p in laag:
+            if any(o.get('productId') == p['id'] and o['status'] == 'open' for o in voor):
+                continue   # staat al op de bestellijst
+            komt = sum(int(o.get('qty') or 0) for o in voor if o.get('productId') == p['id'])   # al onderweg voor de voorraad
+            tekort = p['min'] - max(0, p['stock']) - komt
+            if tekort <= 0:
+                continue
+            st['orders'].append({'id': uuid.uuid4().hex[:10], 'at': datetime.now().isoformat(timespec='minutes'), 'by': 'Automatisch (minimumvoorraad)',
+                                 'brand': p.get('brand') or '', 'name': p['name'], 'qty': tekort, 'productId': p['id'],
+                                 'note': f"Nog {max(0, p['stock'])} op voorraad{f' en {komt} onderweg' if komt else ''}, minimum is {p['min']}.", 'status': 'open', 'source': 'minimum',
+                                 'ticketId': None, 'ticketNumber': None, 'ticketTitle': None, 'company': '', 'charged': False, 'contactId': None})
+            nieuw += 1
+        if nieuw:
+            _bewaar(st)
+    if nieuw:
+        log.info('Voorraad: %d product(en) onder het minimum op de bestellijst gezet.', nieuw)
+    return nieuw
+
+
+@api('vr.min')
+def vr_min(c: Ctx, b: dict) -> dict:
+    """v2.142 {id, min}: minimumvoorraad van een product (0 = geen). Zakt de voorraad eronder, dan komt het vanzelf op de bestellijst."""
+    _zet_auth(c)
+    _eis_beheer(c)
+    pid, mn = int(b['id']), max(0, min(999, int(b.get('min') or 0)))
+    with _lock:
+        st = _stand(True)
+        if mn:
+            st['min'][str(pid)] = mn
+        else:
+            st['min'].pop(str(pid), None)
+        _bewaar(st)
+    c.L(f"Minimumvoorraad {'op ' + str(mn) if mn else 'uit'} gezet.")
+    return {'id': pid, 'min': mn}
 
 
 @api('vr.product.opslaan')

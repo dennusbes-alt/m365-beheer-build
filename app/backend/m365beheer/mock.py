@@ -2294,6 +2294,7 @@ def _sa_ov_stand(c, b):
 API['sa.overzicht'] = _sa_ov_stand
 from . import h_offerteaanvraag as _HOA2  # noqa: E402
 _HOA2._kans_maken = lambda at, o, ik: 900 + int(str(o['nr'])[-3:])   # nep-Autotask kent geen Opportunities POST: vast kansnummer per aanvraag
+_HOA2._sales_mensen = lambda: [{'id': 30, 'name': 'Beheerder Test', 'mail': 'beheerder@voorbeeld.nl', 'seller': True}, {'id': 31, 'name': 'Verkoper Twee', 'mail': 'verkoper2@voorbeeld.nl', 'seller': False}]   # v2.141.1
 from . import h_sales as _HSA2  # noqa: E402
 
 

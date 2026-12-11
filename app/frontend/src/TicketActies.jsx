@@ -10,6 +10,7 @@ import { LicentieBijKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, li
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { useM365 } from './koppelingen.js';
 import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
+import { ZelfInPax8 } from './Pax8Zelf.jsx';
 import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
@@ -203,6 +204,7 @@ function UitDienstVenster({ t, omg, opts, close }) {
           {(lic.row || lic.vrij) && <div className="btns" style={{ margin: '6px 0 0', alignItems: 'center' }}><span className="hint" style={{ margin: 0 }}>Aantal eraf</span>
             <input type="number" min={1} max={lic.row?.qty} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} />{lic.row && <span className="hint" style={{ margin: 0 }}>van {lic.row.qty}: daarna nog {Math.max(0, lic.row.qty - (+lic.qty || 0))}</span>}</div>}
           <LicentieOpzegUitleg v={lic} />
+          <div className="btns" style={{ margin: '8px 0 0' }}><ZelfInPax8 t={t} min sluit={() => close()} uitleg="Jij doet de Pax8-inkoop: zeg het meteen zelf op, dan hoeft er niets aangevraagd te worden." /></div>
         </div>}
       </div>}
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
@@ -350,6 +352,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
               <div><label className="f">Aantal</label><input type="number" min={1} value={lic.qty} onChange={(e) => setLic({ ...lic, qty: e.target.value })} style={{ width: 80 }} /></div>
             </div>
             <div className="hint">De directie bestelt in Pax8 en past het contract aan; het ticket wacht zolang op collega. Iedereen ziet in het ticket wie de bestelling oppakt.</div>
+            <div className="btns" style={{ margin: '6px 0 0' }}><ZelfInPax8 t={t} sluit={() => close()} uitleg="Jij doet de Pax8-inkoop: regel het meteen zelf, dan hoeft er niets aangevraagd te worden. Daarna maak je het account aan vanuit het ticket." /></div>
           </div>}
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}><Package size={14} /><span style={{ flex: 1 }}><b>Hardware nodig?</b> <span className="hint" style={{ margin: 0 }}>Bijv. laptop of headset: zoek in de voorraad of laat het bestellen.</span></span>
             <Btn s icon={Package} onClick={() => productenOpTicket(t)}>Voorraad / bestellen</Btn></div>}
