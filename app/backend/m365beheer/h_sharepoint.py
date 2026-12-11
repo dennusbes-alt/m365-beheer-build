@@ -117,7 +117,8 @@ def sp_sites(c: Ctx, b: dict) -> dict:
                     'usedMb': float(s.get('StorageUsage') or 0), 'maxMb': float(s.get('StorageMaximumLevel') or 0),
                     'sharing': s.get('SharingCapability'), 'sharingText': _naam_delen(s.get('SharingCapability')),
                     'modified': s.get('LastContentModifiedDate') or '', 'owner': s.get('OwnerEmail') or s.get('Owner') or '',
-                    'group': bool(s.get('GroupId')) and s.get('GroupId') != '00000000-0000-0000-0000-000000000000'})
+                    'group': bool(s.get('GroupId')) and s.get('GroupId') != '00000000-0000-0000-0000-000000000000',
+                    'groupId': '' if str(s.get('GroupId') or '').startswith('00000000-0000') else str(s.get('GroupId') or '').strip('{}')})
     uit.sort(key=lambda s: -s['usedMb'])
     tenant = {}
     try:

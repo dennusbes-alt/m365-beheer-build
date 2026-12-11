@@ -137,7 +137,7 @@ def _eigen_pakket(a: dict) -> bool:
 # ---------------------------------------------------------------- kandidaten
 def behouden(tid: str) -> dict:
     try:
-        return (GEDEELD.lees_raw(HOUDEN) or {}).get(tid) or {}
+        return GEDEELD.lees_json(HOUDEN).get(tid) or {}
     except ApiFout as e:
         log.info('Standaardinrichting: bewuste keuzes niet te lezen: %s', e)
         return {}
@@ -207,6 +207,18 @@ def _laden(pad: str) -> bytes | None:
     return _lees_bestand(pad)
 
 
+def gp_waarden(g, pad: str, velden: str = 'id,displayName') -> list[dict]:
+    """Instellingen van een beheersjabloon met hun waarden. Microsoft staat maar een niveau $expand toe, dus de waarden per instelling apart."""
+    l = g.all(f'{pad}/definitionValues?$expand=definition($select={velden})')
+    r = parallel({str(x['id']): (lambda i=x['id']: g.all(f'{pad}/definitionValues/{i}/presentationValues?$expand=presentation')) for x in l}) if l else {}
+    for x in l:
+        w = r[str(x['id'])]
+        if isinstance(w, Exception):
+            raise w
+        x['presentationValues'] = w
+    return l
+
+
 def _ophalen(c: Ctx, soort: str, oid: str) -> dict:
     """Het hele object zoals het nu bij Microsoft staat, met toewijzingen."""
     g, pad = c.g, f'{BASIS[soort]}/{oid}'
@@ -214,7 +226,7 @@ def _ophalen(c: Ctx, soort: str, oid: str) -> dict:
     if soort == 'sc':
         p['settings'] = g.all(f"{BASIS['sc']}('{oid}')/settings?$top=1000")
     elif soort == 'gp':
-        p['waarden'] = g.all(f'{pad}/definitionValues?$expand=definition($select=id,displayName),presentationValues($expand=presentation)')
+        p['waarden'] = gp_waarden(g, pad)
     elif soort == 'in':
         p['settings'], p['assignments'] = g.all(pad + '/settings'), g.all(pad + '/assignments')
     return p
@@ -230,14 +242,14 @@ def _kopie(c: Ctx, soort: str, oid: str, actie: str) -> tuple[dict, dict]:
 
 
 def _bijhouden(tid: str, fn) -> None:
-    d = GEDEELD.lees_raw(LOGBOEK, 0) or {}
+    d = GEDEELD.lees_json(LOGBOEK, 0)
     d[tid] = fn(list(d.get(tid) or []))[-200:]
     GEDEELD.schrijf_raw(LOGBOEK, d)
 
 
 def keuzes_onthouden(tid: str, keus: dict, namen: dict) -> None:
     """Bewust gehouden: de volgende keer niet opnieuw voorstellen."""
-    d = GEDEELD.lees_raw(HOUDEN, 0) or {}
+    d = GEDEELD.lees_json(HOUDEN, 0)
     oud = d.get(tid) or {}
     nu = {k: v for k, v in oud.items() if keus.get(k, 'houden') == 'houden'}
     for k, a in keus.items():
@@ -265,20 +277,34 @@ def _sc_body(p: dict, settings: list) -> dict:
 
 
 def _weghalen(c: Ctx, soort: str, oid: str, actie: str, deel: str) -> None:
-    """Eerst de kopie, dan pas weg."""
-    from . import h_klantstandaard as K
+    """Eerst de kopie en de regel in het logboek, dan pas weg: zo is het altijd terug te vinden."""
     p, regel = _kopie(c, soort, oid, actie)
+    _bijhouden(c.t.id, lambda l: l + [regel])
+    try:
+        heel = _echt_weg(c, soort, oid, actie, deel, p)
+    except Exception:
+        try:
+            _bijhouden(c.t.id, lambda l: [x for x in l if x['file'] != regel['file']])
+        except Exception as e:  # noqa: BLE001
+            log.warning('Standaardinrichting: regel over %s niet weggehaald: %s', oid, e)
+        raise
+    c.L(f"Intune: {SOORT[soort].lower()} '{regel['name']}' " + ('vervangen en weggehaald' if heel else 'niet meer toegewezen' if actie == 'los' else 'opgeschoond: wat dubbel stond is eruit') + ' (kopie bewaard).')
+
+
+def _echt_weg(c: Ctx, soort: str, oid: str, actie: str, deel: str, p: dict) -> bool:
+    from . import h_klantstandaard as K
     g, pad = c.g, f'{BASIS[soort]}/{oid}'
     heel = actie == 'weg'
     if actie == 'eruit':
-        weg = {K.staart(r['id']) for r in K.CATALOGUS[deel][1]}
+        weg = {'onedrivengsc_automountteamsites'} if deel == 'teams' else {K.staart(r['id']) for r in K.CATALOGUS[deel][1]}
         if soort == 'sc':
             rest = [{**s, 'settingInstance': i} for s in p['settings'] if (i := _filter(s.get('settingInstance') or {}, weg))]
             heel = not rest
             if rest:
                 g.req('PUT', pad, _sc_body(p, rest))
         else:
-            ids = [s['id'] for s in p['waarden'] if K._GP.get(str((s.get('definition') or {}).get('displayName') or '').lower()) in weg]
+            naam = lambda s: str((s.get('definition') or {}).get('displayName') or '').lower()   # noqa: E731
+            ids = [s['id'] for s in p['waarden'] if (naam(s).startswith('configure team site libraries') if deel == 'teams' else K._GP.get(naam(s)) in weg)]
             heel = len(ids) == len(p['waarden'])
             if not heel:
                 g.post(pad + '/updateDefinitionValues', {'added': [], 'updated': [], 'deletedIds': ids})
@@ -289,8 +315,7 @@ def _weghalen(c: Ctx, soort: str, oid: str, actie: str, deel: str) -> None:
             for a in p.get('assignments') or []:
                 g.delete(f"{pad}/assignments/{a['id']}")
         g.delete(pad)
-    _bijhouden(c.t.id, lambda l: l + [regel])
-    c.L(f"Intune: {SOORT[soort].lower()} '{regel['name']}' " + ('vervangen en weggehaald' if heel else 'niet meer toegewezen' if actie == 'los' else 'opgeschoond: wat dubbel stond is eruit') + ' (kopie bewaard).')
+    return heel
 
 
 def gekozen(f: dict, deel: str, keus: dict) -> dict:
@@ -367,14 +392,14 @@ def terugzetten(c: Ctx, d: dict) -> None:
 @api('std.vervangen')
 def std_vervangen(c: Ctx, b: dict) -> dict:
     """Wat de app bij deze klant heeft weggehaald, nieuwste eerst."""
-    return {'items': list(reversed((GEDEELD.lees_raw(LOGBOEK) or {}).get(c.t.id) or []))}
+    return {'items': list(reversed(GEDEELD.lees_json(LOGBOEK).get(c.t.id) or []))}
 
 
 @api('std.terug')
 def std_terug(c: Ctx, b: dict) -> dict:
     """{file}: een vervangen profiel of app weer terugzetten."""
     bestand = str(b.get('file') or '')
-    regel = next((x for x in (GEDEELD.lees_raw(LOGBOEK, 0) or {}).get(c.t.id) or [] if x['file'] == bestand), None)
+    regel = next((x for x in GEDEELD.lees_json(LOGBOEK, 0).get(c.t.id) or [] if x['file'] == bestand), None)
     if not regel or not regel.get('back') or regel.get('restored'):
         raise ApiFout('Dit is niet (meer) terug te zetten.')
     ruw = _laden(f'{MAP}/{c.t.id}/{bestand}')

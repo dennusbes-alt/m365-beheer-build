@@ -246,6 +246,7 @@ function Ronde({ r, open, wissel, may, klaar }) {
         <b>{r.n.klaar} van {tot}</b>
         {may && r.kind !== 'w11check' && !r.cleaned && r.n.klaar < tot && <Btn s icon={Undo2} onClick={(e) => { e.stopPropagation(); stop(); }}>Stoppen</Btn>}
       </div>
+      {(r.notes || []).map((n) => <div key={n} className="hint" style={{ margin: '0 14px 8px' }}>{n}</div>)}
       {open && (
         <>
           <div className="wu-filters" style={{ margin: '0 16px 10px' }}>

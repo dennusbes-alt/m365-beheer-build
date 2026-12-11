@@ -61,7 +61,8 @@ function Templates({ terug, onOpen }) {
           <Btn icon={RefreshCw} onClick={verwijzingen} title="Elke onboardingtaak in de templates in Autotask de regel 'In de app: ...' geven (alleen aanvullen)">Verwijzingen naar de app bijwerken</Btn></>} />
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <Msg kind="info">Elke taak in de onboardingtemplates (Basis, Extra Veilig, Extra Veilig++) verwijst naar het onderdeel van de app waar je hem afhandelt, en bij elke taak van elk project kun je informatie vastleggen die altijd naar IT Glue gaat.</Msg>
-      {[['compliance', 'Compliance (NIS2, NEN 7510)', 'Begeleide projecten: per taak een knop naar het onderdeel van de app, lijsten om informatie te verzamelen, een meting in Microsoft 365 als bewijs en complete documentatie in IT Glue.'],
+      {[['inrichting', 'Inrichting', 'Met een knop naar de Standaardinrichting bij de klant, lijsten voor de keuzes en de test, en een rapport in klanttaal.'],
+        ['compliance', 'Compliance (NIS2, NEN 7510)', 'Begeleide projecten: per taak een knop naar het onderdeel van de app, lijsten om informatie te verzamelen, een meting in Microsoft 365 als bewijs en complete documentatie in IT Glue.'],
         ['onboarding', 'Onboarding per pakket', '']].map(([g, kop, uitleg]) => <div key={g}>
       <h3 style={{ margin: '14px 0 0' }}>{kop}</h3>{uitleg && <div className="hint" style={{ margin: 0 }}>{uitleg}</div>}
       <div className="tp-raster">{std.filter((s) => (s.group || 'onboarding') === g).map((s) => (
@@ -267,7 +268,7 @@ function Project({ id, terug, template = false }) {
         <div className={'qd-tegel prd-tegel' + (laat ? ' rood' : '')}><AlertTriangle size={18} /><span className="l">Te laat</span><span className="n">{laat}</span><span className="s">{laat ? 'taken over de einddatum' : 'alles op schema'}</span></div>
       </div>
       {!template && v && v.total > 0 && <Voortgang d={d} v={v} opties={opties} onBericht={ctx.onBericht} onTaak={openTaak} />}
-      {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} />}
+      {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} tasks={d.tasks} phases={d.phases} />}
       {!template && <ProjectDocumentatie projectId={p.id} />}
       {!template && <ProjectProducten project={ctx.project} taken={d.tasks} />}
       {!template && <AfnameKaart project={ctx.project} />}
@@ -410,9 +411,9 @@ function ProjectVenster({ close, templateId = '' }) {
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div><label className="f">Start</label><input type="date" value={v.start} onChange={z('start')} style={{ width: 160 }} /></div>
         <div><label className="f">Einde</label><input type="date" value={v.end} onChange={z('end')} style={{ width: 160 }} /></div>
-        <div><label className="f">Projectleider</label><select value={v.leadId} onChange={z('leadId')} style={{ width: 'auto', minWidth: 180 }}>
+        <div><label className="f">Projectleider</label><select value={v.leadId} onChange={z('leadId')} style={{ width: 180 }}>
           <option value="">Ik</option>{(opties.people || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-        {(opties.templates || []).length > 0 && <div><label className="f">Fasen en taken uit template (optioneel)</label><select value={v.templateId} onChange={z('templateId')} style={{ width: 'auto', minWidth: 220 }}>
+        {(opties.templates || []).length > 0 && <div style={{ flex: '1 1 260px', minWidth: 0 }}><label className="f">Fasen en taken uit template (optioneel)</label><select value={v.templateId} onChange={z('templateId')} style={{ width: '100%' }}>
           <option value="">Leeg project</option>{opties.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.std ? ' (wordt aangemaakt)' : ''}</option>)}</select></div>}
       </div>
       <label className="f">Omschrijving (optioneel)</label><textarea rows={3} value={v.description} onChange={z('description')} />

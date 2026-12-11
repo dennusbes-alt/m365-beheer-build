@@ -16,7 +16,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from .clients import ApiFout, achtergrond_fn
+from .clients import ApiFout, Draden as ThreadPoolExecutor, achtergrond_fn
 from .context import Ctx, api
 from .h_backup import _zet_auth
 
@@ -29,7 +29,10 @@ _LOOP: dict = {'bezig': False, 'klaar': 0, 'totaal': 0, 'fout': ''}
 _SITE: dict = {}       # uid -> organisatie in Datto
 _ANDERE: dict = {}     # organisatie -> beleid, als alle gelezen computers daar hetzelfde beeld geven: niets installeren
 _SLOT = threading.Lock()
+_TEL = threading.Lock()
 _LAATST = [0.0]
+SNEL = 0.15           # als iemand erop wacht (kort, voor een klant): hooguit 400 per minuut
+_VOOR = [0]           # zoveel mensen wachten er nu op beleid; het rustige lezen op de achtergrond laat dan voorgaan
 _GELOGD: set = set()
 DAGEN = {'mon': 'ma', 'tue': 'di', 'wed': 'wo', 'thu': 'do', 'fri': 'vr', 'sat': 'za', 'sun': 'zo'}
 
@@ -45,7 +48,7 @@ def vergeet() -> None:
 def _vraag(pad: str, **params) -> dict:
     from . import h_rmm as R
     with _SLOT:
-        wacht = _LAATST[0] + TUSSEN - time.time()
+        wacht = _LAATST[0] + (SNEL if _VOOR[0] else TUSSEN) - time.time()
         if wacht > 0:
             time.sleep(wacht)
         _LAATST[0] = time.time()
@@ -101,19 +104,35 @@ def _bekend(uid: str) -> list[dict] | None:
     return x[1] if x and time.time() - x[0] < TTL else None
 
 
-def haal(uids: list, maximaal: int = 60, seconden: float = 0) -> None:
+def haal(uids: list, maximaal: int = 60, seconden: float = 0, stap=None) -> None:
     """Beleid van een paar computers nu ophalen (voor het venster Toepassen). Lukt het niet, dan telt de patchstatus.
-    seconden: hooguit zo lang bezig blijven; Datto staat maar een paar aanvragen per seconde toe."""
+    seconden: hooguit zo lang bezig blijven; Datto staat maar een paar aanvragen per seconde toe. stap(klaar, totaal): voortgang."""
     eind = time.time() + seconden if seconden else 0
-    for u in [u for u in uids if u and _bekend(u) is None][:maximaal]:
-        if eind and time.time() > eind:
+    rij = [u for u in dict.fromkeys(uids) if u and _bekend(u) is None][:maximaal]
+    if not rij:
+        return
+    stoppen, klaar = [], []
+
+    def een(u: str) -> None:
+        if stoppen or eind and time.time() > eind:
             return
         try:
             _ophalen(u)
         except ApiFout as e:
             log.info('Datto-patchbeleid: %s', str(e)[:120])
             if e.status in (401, 403, 429):
-                return
+                stoppen.append(e.status)
+        klaar.append(u)
+        if stap:
+            stap(len(klaar), len(rij))
+    with _TEL:
+        _VOOR[0] += 1
+    try:
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix='wuhaal') as ex:
+            list(ex.map(een, rij))
+    finally:
+        with _TEL:
+            _VOOR[0] -= 1
 
 
 def verrijken(datto: list) -> None:
@@ -131,6 +150,8 @@ def verrijken(datto: list) -> None:
         mis = 0
         try:
             for x in rij:
+                while _VOOR[0] and _LOOP['totaal']:   # iemand wacht op het beleid van zijn eigen klant: die eerst
+                    time.sleep(0.5)
                 if not _LOOP['totaal']:   # afgemeld
                     return
                 try:

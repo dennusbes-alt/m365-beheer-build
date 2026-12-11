@@ -56,7 +56,8 @@ export const FUNCTIES = [
   { l: 'Anti-phishing', v: 'bedreiging', t: 'phish', k: 'phishing anti-phishing impersonatie spoofing', h: '' },
   { l: 'DKIM', v: 'bedreiging', t: 'dkim', k: 'dkim ondertekenen cname selector', h: '' },
   // ---------- Apparaten
-  { l: 'Standaardinrichting (Intune in één keer goed)', v: 'istandaard', k: 'standaard inrichting intune nieuwe klant business premium onedrive office edge foxit bitlocker windows hello autopilot updates inrichten automatisch datto rmm agent computernaam naam sjabloon desktop hernoemen', h: 'Controleren en ontbrekende onderdelen inrichten' },
+  { l: 'Standaardinrichting (Intune in één keer goed)', v: 'istandaard', k: 'standaard inrichting intune nieuwe klant business premium onedrive office edge foxit bitlocker windows hello autopilot updates inrichten automatisch datto rmm agent computernaam naam sjabloon desktop hernoemen google zoekmachine bing favorietenbalk', h: 'Controleren en ontbrekende onderdelen inrichten' },
+  { l: 'Teams-mappen in Verkenner (OneDrive)', v: 'istandaard', k: 'teams mappen verkenner onedrive synchroniseren sync bibliotheek sharepoint automatisch koppelen team site', h: 'Per team kiezen welke mappen vanzelf in Verkenner komen' },
   { l: 'Apparaten (Intune)', v: 'apparaten', k: 'apparaten laptop pc telefoon intune devices synchroniseren', h: '' },
   { l: 'BitLocker-herstelsleutel', v: 'apparaten', k: 'bitlocker herstelsleutel recovery key sleutel blauw scherm versleuteling', h: 'Zoek op sleutel-ID of kies het apparaat' },
   { l: 'Apparaat herstarten, wissen of verwijderen', v: 'apparaten', k: 'herstarten reboot wissen wipe verwijderen retire buiten gebruik', h: 'Kies het apparaat of vink er meerdere aan' },
@@ -120,6 +121,8 @@ export const FUNCTIES = [
   { l: 'Bestellijst (te bestellen)', v: 'start:voorraad', k: 'bestellen bestellijst besteld bestelling binnen ontvangen post niet op voorraad inkoop', h: 'Wat besteld moet worden, besteld zetten, binnen melden' },
   { l: 'Offerte aanvragen bij sales', v: 'start:servicedesk', t: 'offertes', k: 'offerte aanvragen offertetraject sales prijs klant wil afnemen wifi hardware telefoon yealink access point licentie telefonie abonnement arbeid', h: 'Vanuit een ticket (Klant wil iets afnemen) of projecttaak; stand onder Servicedesk > Offertes' },
   { l: 'Offerteaanvragen (overzicht, wie is aan zet)', v: 'start:servicedesk', t: 'offertes', k: 'offertes offerteaanvragen overzicht status goedkeuren akkoord klant sales directie', h: 'Servicedesk > Offertes' },
+  { l: 'Vervangingsrapport: verouderde computers van een klant', v: 'start:sales', k: 'verouderde oude computers laptops vervangen vervanging rapport pdf klant hardware leeftijd garantie windows 10 verkopen lifecycle', h: 'Sales > Vervangingsrapport, of in het bedrijfsvenster: de staat van alle computers met uitleg voor de klant' },
+  { l: 'Projecttemplate Intune-inrichting', v: 'start:projecten', k: 'intune project template standaard uren taken fasen inrichting autopilot rapport klant', h: 'Projecten > Templates > Intune-inrichting' },
   { l: 'Offerteaanvragen behandelen (sales)', v: 'start:sales', t: 'offertes', k: 'offerte maken offerteaanvraag oppakken goedkeuring indienen versturen akkoord klant', h: 'Sales > Offerteaanvragen' },
   { l: 'Vaste prijs-ticket (sales)', v: 'start:sales', k: 'vaste prijs fixed price contract nieuwe computer installatie ticket product sales', h: 'Product + vaste prijs installatie, contract en ticket in één keer' },
   { l: 'Full Service-contract / vaste prijs project', v: 'start:sales', k: 'full service recurring contract contractklant vaste prijs migratie project after hours emergency', h: 'Bij een saleskans: contracten van de klant' },

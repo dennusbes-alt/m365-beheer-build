@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from types import SimpleNamespace
 
 from .context import API, Ctx
@@ -1081,7 +1082,7 @@ API['sd.zoek'] = lambda c, b: (time.sleep(0.4), {
     'tickets': [t for t in [{'id': 9001, 'number': 'T20261126.0042', 'title': 'Nieuwe medewerker verkoop', 'status': 'New', 'company': 'Bakkerij De Korenaar B.V.', 'url': ''},
                             {'id': 9002, 'number': 'T20261125.0013', 'title': 'Licenties controleren', 'status': 'In Progress', 'company': 'Advocatenkantoor De Wit', 'url': ''}]
                 if str(b.get('q') or '').lower() in (t['number'] + ' ' + t['title']).lower()],
-    'companies': [x for x in [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.'}, {'id': 102, 'name': 'Installatiebedrijf Bos'}] if str(b.get('q') or '').lower() in x['name'].lower()]})[1]
+    'companies': [x for x in [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.'}, {'id': 103, 'name': 'Installatiebedrijf Bos'}] if str(b.get('q') or '').lower() in x['name'].lower()]})[1]
 API['at.opties'] = lambda c, b: {'status': [{'value': 1, 'label': 'Nieuw'}, {'value': 5, 'label': 'Afgehandeld'}], 'priority': [{'value': 2, 'label': 'Normaal'}],
                                   'queueID': [{'value': 29682833, 'label': 'Servicedesk'}], 'issueType': [{'value': 7, 'label': 'Microsoft 365'}],
                                   'subIssueType': [{'value': 70, 'label': 'Gebruikersbeheer', 'parent': 7}], 'source': [{'value': 4, 'label': 'Intern'}],
@@ -1282,7 +1283,7 @@ _STD_UPD = {'ok': False}
 
 def _std_ctx(c):
     g = _STD.setdefault(c.tid, _MI.NepIntune())
-    return SimpleNamespace(g=g, L=c.L, tid=c.tid, naam=c.naam, t=SimpleNamespace(id=c.tid, naam='Testklant', cache=lambda k, fn, ttl=0, vers=False: fn(), weg=lambda *a: None, rechten_nu=lambda: ''),
+    return SimpleNamespace(g=g, L=c.L, tid=c.tid, naam=c.naam, t=SimpleNamespace(id=str(uuid.uuid5(uuid.NAMESPACE_DNS, c.tid or 'test')), naam='Testklant', cache=lambda k, fn, ttl=0, vers=False: fn(), weg=lambda *a: None, rechten_nu=lambda: ''),
                            staat=c.staat)
 
 
@@ -1314,6 +1315,26 @@ def _std_hernoem(c, b):
 
 
 API['std.hernoem'] = _std_hernoem
+from . import h_klantteams as _KT, h_spmappen as _KTS  # noqa: E402
+_KT._sites = lambda c: _MI.sites(c.g)
+_kts_req = _KTS._req
+
+
+def _kt_req(c, site, methode, pad, **k):
+    if not isinstance(c.g, _MI.NepIntune):
+        return _kts_req(c, site, methode, pad, **k)
+    if not _SPM_KLANT['acc'] and not _SPM_APP['active']:
+        raise _HSPM.KlantLoginNodig('Microsoft laat je Justdata-account niet in de inhoud van SharePoint-sites.', 403)
+    time.sleep(0.3)
+    return _MI.sp_req(c, site, methode, pad, **k)
+
+
+_KTS._req = _kt_req
+_KT_DOE = _KT._uitvoeren
+_KT._uitvoeren = lambda c, k: (time.sleep(1), _KT_DOE(_std_ctx(c), k))[1]
+API['std.teams.stand'] = lambda c, b: (time.sleep(0.4), _KT.std_teams_stand(_std_ctx(c), b))[1]
+API['std.teams.libs'] = lambda c, b: (time.sleep(0.3), _KT.std_teams_libs(_std_ctx(c), b))[1]
+API['std.teams.zet'] = lambda c, b: _KT.std_teams_zet(_std_ctx(c), b)
 API['in.android.qr'] = lambda c, b: {'name': 'Volledig beheerd', 'token': 'ABCDEFGH', 'expires': '2027-01-20T08:00:00Z', 'qr': ''}
 
 # ---------- Back-upcontrole als sessie (v2.19)
@@ -1685,8 +1706,8 @@ def _sd_ticket(c, b):
 
 
 API['sd.ticket'] = _sd_ticket
-API['sd.bedrijven'] = lambda c, b: {'companies': [x for x in [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.'}, {'id': 102, 'name': 'Installatiebedrijf Bos'},
-                                                              {'id': 103, 'name': 'Advocatenkantoor De Wit'}] if str(b.get('q') or '').lower() in x['name'].lower()]}
+API['sd.bedrijven'] = lambda c, b: {'companies': [x for x in [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.'}, {'id': 103, 'name': 'Installatiebedrijf Bos'},
+                                                              {'id': 102, 'name': 'Advocatenkantoor De Wit'}] if str(b.get('q') or '').lower() in x['name'].lower()]}
 
 
 # Contractdocumenten (v2.94): in testmodus naar TEMP en geen Verkenner openen
@@ -1782,8 +1803,8 @@ from . import h_sdniveau as _HSDN
 from . import h_facturatie as _HFA
 _RAW: dict = {'servicedesk-inrichting': _json.dumps({'l1Queue': 29682833, 'l2Queue': 29682834, 'monQueue': 29682835, 'l1': [33, 34, 35], 'l1Leads': [30], 'l2': [31, 32],
                                                      'approvers': [30], 'tariefL1': 75, 'tariefL2': 115, 'doelL1': 85, 'triageMin': 15, 'escalatieMax': 15})}
-_HBK.GEDEELD.lees_raw = lambda titel, ttl=600: _RAW.get(titel)
-_HBK.GEDEELD.schrijf_raw = lambda titel, waarde: (_RAW.pop(titel, None) if waarde is None else _RAW.__setitem__(titel, waarde))
+_HBK.GEDEELD.lees_raw = lambda titel, ttl=600: (lambda w: w if w is None or isinstance(w, str) else __import__('json').dumps(w, ensure_ascii=False))(_RAW.get(titel))
+_HBK.GEDEELD.schrijf_raw = lambda titel, waarde: (_RAW.pop(titel, None) if waarde is None else _RAW.__setitem__(titel, waarde if isinstance(waarde, str) else __import__('json').dumps(waarde, ensure_ascii=False)))   # net als echt: altijd tekst
 _SD_MENSEN = {30: 'Beheerder Test', 31: 'Tweede Lijn A', 32: 'Tweede Lijn B', 33: 'Servicedesk C', 34: 'Servicedesk D', 35: 'Stagiair E'}
 
 
@@ -3569,7 +3590,7 @@ def _tpl_lijst(c, b):
     return {'templates': std + [t for t in _TPL if t not in std], 'canEdit': True,
             'standard': [{'key': k, 'name': n, 'phases': len(_HPT.inhoud(k)), 'tasks': sum(len(f['tasks']) for f in _HPT.inhoud(k)),
                           'hours': sum(t['hours'] for f in _HPT.inhoud(k) for t in f['tasks']), 'about': _HPT.OVER.get(k, ''),
-                          'group': 'compliance' if k in _HPT.COMPLIANCE else 'onboarding'} for k, n in _HPT.NAMEN.items()]}
+                          'group': _HPT.groep(k)} for k, n in _HPT.NAMEN.items()]}
 
 
 API['pr.template.lijst'] = _tpl_lijst
@@ -4958,7 +4979,7 @@ def _pr_nieuw2(c, b):
     for t in [t for t in _PR_TAKEN if t['p'] == bron_id]:
         _PR_TAKEN.append({**t, 'id': 60000 + len(_PR_TAKEN), 'p': r['id'], 'phaseId': kaart.get(t['phaseId']), 'statusId': 1})
         n += 1
-    soort = s[4:] if s.startswith('std:') and s[4:] in _HPT.COMPLIANCE else next((k for k, v in _HPT.COMPLIANCE.items()
+    soort = s[4:] if s.startswith('std:') and s[4:] in _HPT.BEGELEID else next((k for k, v in _HPT.BEGELEID.items()
                                                                                   if any(t['id'] == bron_id and t['name'] == v[0] for t in _TPL)), None)
     _HPW.zet_soort(r['id'], soort)
     return {**r, 'phases': len(kaart), 'tasks': n}
@@ -6340,6 +6361,8 @@ class _WuGraph:
                 assert body['@odata.type'] == f'#microsoft.graph.windows{k.title()}UpdateProfile'
                 if k == 'quality':
                     u = body['expeditedUpdateSettings']
+                    if u['qualityUpdateRelease'][:10] in WU_WEIGER:
+                        raise ApiFout('Unknown quality update release date: ' + u['qualityUpdateRelease'][:10], 400)
                     assert u['daysUntilForcedReboot'] in (0, 1, 2) and u['qualityUpdateRelease'].endswith('T00:00:00Z')
                 else:
                     assert body['featureUpdateVersion'].startswith('Windows 11, version ')
@@ -6380,6 +6403,7 @@ class _WuGraph:
         return {}
 
 
+WU_WEIGER: set = set()   # updates die Intune (nog) niet versneld aanbiedt
 _WU_GRAPH: dict = {}
 _WU_JOBS: dict = {}
 _WU_HOME = ['wu-15']   # computer met Windows Home
@@ -6590,3 +6614,32 @@ _mock_draytek()
 _ALIAS_GOED = API['user.alias']
 API['user.alias'] = lambda c, b: {'conflict': {'alias': b['alias'], 'name': 'Petra Voorbeeld', 'kind': 'gebruiker', 'primary': True, 'next': 'petra@voorbeeld.nl', 'on': False, 'can': True, 'why': '', 'login': True}} \
     if b.get('action') == 'add' and str(b.get('alias') or '').startswith('bezet') else _ALIAS_GOED(c, b)
+
+
+# ---------------------------------------------------------------- v2.137.1 vervangingsrapport en Intune-project (testmodus)
+from . import h_projecttemplates_intune as _HPTI, h_vervanging as _HVV  # noqa: E402
+_HPTI._klant_stand = lambda c, cid, b: _HPTI._vorm(API['std.stand'](c, {'fresh': True}), lambda: API['std.teams.stand'](c, {}))
+_VV = [('KOR-LT-001', 'Intel(R) Core(TM) i5-1245U CPU @ 1.60GHz', 'Dell Inc.', 'Latitude 5430', 16, '2022-08-01', '2027-08-01'), ('KOR-PC-RECEPTIE', 'Intel(R) Core(TM) i5-9500 CPU @ 3.00GHz', 'HP', 'ProDesk 600 G5', 8, '2019-11-01', '2022-11-01'),
+       ('11-LT-002', 'Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz', 'LENOVO', 'ThinkPad L14', 8, '2020-09-15', '2023-09-15'), ('BOS-PC-010', 'Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz', 'Hewlett-Packard', 'EliteDesk 800 G2', 4, '2016-03-01', '2019-03-01'),
+       ('BOS-LT-007', 'AMD Ryzen 5 PRO 4650U with Radeon Graphics', 'LENOVO', 'ThinkPad T14', 16, '2020-10-01', '')]
+_vv_req = _HRMM._req
+
+
+def _nep_rmm_audit(methode, pad, sl=None, **kw):
+    if not pad.startswith('/api/v2/audit/device/'):
+        return _vv_req(methode, pad, sl, **kw)
+    time.sleep(0.15)
+    naam = next((d['hostname'] for d in _NEP_DEV if d['uid'] == pad.rsplit('/', 1)[1]), '')
+    x = next((v for v in _VV if v[0] == naam), None)
+    if not x:
+        return {}
+    return {'systemInfo': {'manufacturer': x[2], 'model': x[3], 'totalPhysicalMemory': x[4] * 1073741824}, 'processors': [{'name': x[1]}], 'bios': {'releaseDate': x[5] + 'T00:00:00Z', 'serialNumber': 'SN' + naam},
+            'logicalDisks': [{'diskIdentifier': 'C:', 'size': 256 * 1073741824, 'freespace': (12 if x[4] == 4 else 90) * 1073741824}]}
+
+
+_HRMM._req = _nep_rmm_audit
+for _d in _NEP_DEV:
+    _x = next((v for v in _VV if v[0] == _d['hostname']), None)
+    if _x:
+        _d.setdefault('warrantyDate', _x[6])
+_HVV._uit_intune = lambda c, comp, naam: []

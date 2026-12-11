@@ -25,9 +25,9 @@ import logging
 import re
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
-from .clients import ApiFout, Draden as ThreadPoolExecutor, achtergrond_fn, parallel
+from .clients import ApiFout, Draden as ThreadPoolExecutor, achtergrond_fn, ms_tekst, parallel
 from .context import Ctx, api
 from .h_backup import GEDEELD, _zet_auth
 from .h_compliance import WINDOWS, _dt, _versie
@@ -50,6 +50,9 @@ _JOB: dict = {'bezig': False, 'start': 0.0, 'eind': 0.0, 'totaal': 0, 'klaar': 0
               'fouten': {}, 'zonder': {}, 'catalogus': [], 'versies': []}
 _FORCEER: dict = {'bezig': False, 'tekst': '', 'klaar': 0, 'totaal': 0, 'fout': '', 'ronde': '', 'wat': 'computers', 'uitslag': []}
 _DATTO_BUILD: dict = {}    # uid -> (build, ubr) uit de uitvoer van het component
+_ONBEKEND = 'unknown quality update release'
+_GEWEIGERD: dict = {}      # update die Intune (nog) niet versneld aanbiedt -> wanneer gemerkt
+WEIGER_SEC = 6 * 3600      # daarna weer proberen: Microsoft voegt hem meestal binnen een paar dagen toe
 _lock = threading.Lock()
 _schrijf = threading.Lock()
 
@@ -157,13 +160,13 @@ def _intune_klant(staat, k: dict) -> dict:
     return {'devices': list(per.values()), 'lic': lic, 'bron': bron, 'ring': None if bron is None else [x['name'] for x in bron], 'meting': MT.meting(r['ring'], r['w11'])}
 
 
-def _datto() -> list[dict]:
+def _datto(vers: bool = True) -> list[dict]:
     from . import h_rmm as R
     from .h_apparatenrapport import _patch, _telt
     if not R._sleutels():
         raise ApiFout('Datto RMM is niet gekoppeld.')
     uit = []
-    for d in R._apparaten(True):
+    for d in R._apparaten(vers):
         if not _telt(d) or 'windows' not in str(d['os']).lower():
             continue
         try:
@@ -265,11 +268,22 @@ def wu_stand(c: Ctx, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- beoordelen
+def _mag(r: dict) -> bool:
+    """Is deze update versneld te installeren? De catalogus zegt soms ja terwijl Intune hem nog weigert (gezien bij 10-12-2026)."""
+    return bool(r['expedite']) and time.time() - _GEWEIGERD.get(r['release'], 0) > WEIGER_SEC
+
+
+def _vorige(rel: str) -> dict | None:
+    """De nieuwste update voor `rel` die wel versneld kan, hooguit twee maanden ouder."""
+    grens = (date.fromisoformat(rel) - timedelta(days=62)).isoformat()
+    return next((x for x in _JOB['catalogus'] if grens <= x['release'] < rel and _mag(x)), None)
+
+
 def _maatstaf(release: str = '') -> tuple[dict, dict | None]:
     """({build: [toegestane patchniveaus]}, update). Zonder catalogus: het hoogste niveau bij alle klanten samen."""
     cat = _JOB['catalogus']
     if cat:
-        r = next((x for x in cat if x['release'] == release), None) or next((x for x in cat if x['expedite']), cat[0])
+        r = next((x for x in cat if x['release'] == release), None) or next((x for x in cat if _mag(x)), cat[0])
         return r['builds'], r
     hoog: dict = {}
     for k in _JOB['intune'].values():
@@ -602,6 +616,13 @@ def _ronde_zetten(rid: str, wijzig) -> None:
     _doc_zetten(zet)
 
 
+def _fouttekst(t: str) -> str:
+    t = ms_tekst(t)
+    if _ONBEKEND in t.lower():
+        return 'Intune biedt deze update nog niet versneld aan. Kies de vorige update, of probeer het over een paar dagen opnieuw.'
+    return t
+
+
 def _rondes_met_stand(lijst: list[dict]) -> list[dict]:
     """Per ronde de stand van nu, beoordeeld op de update van die ronde."""
     from . import h_win11 as W11
@@ -616,7 +637,7 @@ def _rondes_met_stand(lijst: list[dict]) -> list[dict]:
         for d in r.get('devices') or []:
             x = nu.get(d['id'])
             if d.get('error'):
-                st, tekst = 'fout', d['error']
+                st, tekst = 'fout', _fouttekst(d['error'])
             elif kind != 'update':
                 st, tekst = W11.stand(r, d, x)
             elif x and x['status'] == 'ok' or d.get('done'):
@@ -841,13 +862,23 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
             _FORCEER['tekst'] = f"Intune: {dev[0]['orgName']}"
             try:
                 cx = _open(staat, tid, dev[0]['orgName'])
-                mis = _intune_forceer(cx, dev, meta['release'], meta['days']) if update else W11.intune_plan(cx, dev, meta)
+                if update:
+                    gevraagd = meta['release']
+                    mis, rel = _met_vorige(cx, dev, gevraagd, meta['days'])
+                    meta['used'] = sorted({*(meta.get('used') or []), rel})
+                    if rel != gevraagd:   # geldt voor heel Microsoft: de rest van de ronde gaat meteen met deze update
+                        x = next(y for y in _JOB['catalogus'] if y['release'] == rel)
+                        meta.update(release=rel, name=x['name'])
+                        opm.append(f"Intune biedt de update van {_dagtekst(gevraagd)} nog niet versneld aan. Daarom is de update van {_dagtekst(rel)} gebruikt.")
+                        log.info('Windows-update forceren: %s geweigerd, %s gebruikt', gevraagd, rel)
+                else:
+                    mis = W11.intune_plan(cx, dev, meta)
                 for i, tekst in mis.items():
                     regels[i]['error'] = tekst
             except Exception as e:  # noqa: BLE001
                 log.warning('Windows-update forceren bij %s: %s', dev[0]['orgName'], e)
                 for d in dev:
-                    regels[d['id']]['error'] = 'Intune: ' + str(e)[:220]
+                    regels[d['id']]['error'] = 'Intune: ' + _fouttekst(str(e))[:220]
             for d in dev:   # Intune lukte niet: Datto neemt het over als de computer daar online is
                 r = regels[d['id']]
                 if r.get('error') and d['uid'] and d['online'] and comp:
@@ -873,7 +904,7 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
         opm.append(str(e)[:200])
     finally:
         try:
-            _ronde_zetten(rid, lambda r: r.update(devices=list(regels.values()), notes=opm))
+            _ronde_zetten(rid, lambda r: r.update({k: meta[k] for k in ('release', 'name', 'used') if update and k in meta}, devices=list(regels.values()), notes=opm))
         except Exception as e:  # noqa: BLE001
             _FORCEER['fout'] = 'De uitkomst kon niet worden opgeslagen: ' + str(e)[:150]
         _FORCEER.update(bezig=False, tekst='')
@@ -947,22 +978,49 @@ def _intune_forceer(c: Ctx, dev: list, rel: str, dagen: int) -> dict:
     Geeft {id: fouttekst} van computers die niet zijn toegevoegd."""
     from .h_intune import _probeer
     g, naam = c.g, _naam(rel)
-    gid, mis = _groep(c, dev, naam, 'Gemaakt door Justdata beheer: computers die deze beveiligingsupdate versneld krijgen. Mag weg als de update overal op staat.')
     inst = {'@odata.type': 'microsoft.graph.expeditedWindowsQualityUpdateSettings', 'qualityUpdateRelease': f'{rel}T00:00:00Z', 'daysUntilForcedReboot': dagen}
 
-    def beleid() -> None:
+    def beleid() -> tuple[str, bool]:
         p = next((x for x in g.all(PROFIEL) if x.get('displayName') == naam), None)
-        if p:
-            if (p.get('expeditedUpdateSettings') or {}).get('daysUntilForcedReboot') != dagen:
-                g.patch(f"{PROFIEL}/{p['id']}", {'@odata.type': '#microsoft.graph.windowsQualityUpdateProfile', 'displayName': naam, 'expeditedUpdateSettings': inst})
-        else:
-            p = g.post(PROFIEL, {'@odata.type': '#microsoft.graph.windowsQualityUpdateProfile', 'displayName': naam,
-                                 'description': 'Gemaakt door Justdata beheer (Windows-updates). Versneld: gaat voor het uitstel in update-ringen.',
-                                 'expeditedUpdateSettings': inst, 'roleScopeTagIds': ['0']})
-        _toewijzen(g, PROFIEL, p['id'], gid, 'windowsQualityUpdateProfile')
-    _probeer(c, beleid)
+        if not p:
+            return g.post(PROFIEL, {'@odata.type': '#microsoft.graph.windowsQualityUpdateProfile', 'displayName': naam,
+                                    'description': 'Gemaakt door Justdata beheer (Windows-updates). Versneld: gaat voor het uitstel in update-ringen.',
+                                    'expeditedUpdateSettings': inst, 'roleScopeTagIds': ['0']})['id'], True
+        if (p.get('expeditedUpdateSettings') or {}).get('daysUntilForcedReboot') != dagen:
+            g.patch(f"{PROFIEL}/{p['id']}", {'@odata.type': '#microsoft.graph.windowsQualityUpdateProfile', 'displayName': naam, 'expeditedUpdateSettings': inst})
+        return p['id'], False
+    pid, nieuw = _probeer(c, beleid)   # eerst het beleid: weigert Microsoft de update, dan blijft er geen lege groep achter
+    try:
+        gid, mis = _groep(c, dev, naam, 'Gemaakt door Justdata beheer: computers die deze beveiligingsupdate versneld krijgen. Mag weg als de update overal op staat.')
+        _toewijzen(g, PROFIEL, pid, gid, 'windowsQualityUpdateProfile')
+    except Exception:
+        if nieuw:
+            try:
+                g.delete(f'{PROFIEL}/{pid}')
+            except ApiFout as e:
+                log.info('Versneld beleid zonder groep niet weggehaald: %s', e)
+        raise
     _sync(g, [d for d in dev if d['id'] not in mis])
     return mis
+
+
+def _dagtekst(rel: str) -> str:
+    return f'{int(rel[8:])} {MAANDEN[int(rel[5:7]) - 1]}'
+
+
+def _met_vorige(c: Ctx, dev: list, rel: str, dagen: int) -> tuple[dict, str]:
+    """Als _intune_forceer, maar kent Intune de update nog niet, dan de vorige. Geeft ook welke update het geworden is."""
+    while True:
+        try:
+            return _intune_forceer(c, dev, rel, dagen), rel
+        except ApiFout as e:
+            if _ONBEKEND not in str(e).lower():
+                raise
+            _GEWEIGERD[rel] = time.time()
+            vorige = _vorige(rel)
+            if not vorige:
+                raise
+            rel = vorige['release']
 
 
 @api('wu.opruimen')
@@ -979,7 +1037,7 @@ def wu_opruimen(c: Ctx, b: dict) -> dict:
     if not r or kind == 'w11check' or kind == 'update' and not re.fullmatch(r'\d{4}-\d\d-\d\d', r.get('release') or ''):
         raise ApiFout('Deze ronde is niet gevonden.')
     namen = {d['org'] for d in r['devices'] if d['via'] == 'intune'}
-    naam, pad, weg, fouten = (_naam(r['release']), PROFIEL, 0, []) if kind == 'update' else (W11.naam(r), W11.PROFIEL, 0, [])
+    onze, pad, weg, fouten = ({_naam(x) for x in {*(r.get('used') or []), r['release']}}, PROFIEL, 0, []) if kind == 'update' else ({W11.naam(r)}, W11.PROFIEL, 0, [])
     gevonden = {k['orgName'] for k in _JOB['intune'].values()}
     fouten += [f'{n}: niet in het overzicht (vernieuw eerst)' for n in sorted(namen - gevonden)]
     for tid, k in list(_JOB['intune'].items()):
@@ -988,11 +1046,12 @@ def wu_opruimen(c: Ctx, b: dict) -> dict:
         try:
             g = _open(c.staat, tid, k['name']).g
             for p in g.all(pad):
-                if p.get('displayName') == naam:   # alleen wat de app zelf heeft gemaakt
+                if p.get('displayName') in onze:   # alleen wat de app zelf heeft gemaakt
                     g.delete(f"{pad}/{p['id']}")
-            for x in g.all(f"/groups?$filter=displayName eq '{naam}'&$select=id,displayName"):
-                if x.get('displayName') == naam:
-                    g.delete(f"/groups/{x['id']}")
+            for naam in onze:
+                for x in g.all(f"/groups?$filter=displayName eq '{naam}'&$select=id,displayName"):
+                    if x.get('displayName') == naam:
+                        g.delete(f"/groups/{x['id']}")
             weg += 1
         except Exception as e:  # noqa: BLE001
             fouten.append(f"{k['orgName']}: {str(e)[:140]}")

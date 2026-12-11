@@ -263,7 +263,7 @@ def in_app_assign(c: Ctx, b: dict) -> dict:
             raise ApiFout('Onbekende bedoeling.')
         lijst.append({'@odata.type': '#microsoft.graph.mobileAppAssignment', 'intent': intent, 'target': _doel(t)})
     try:
-        c.g.post(f"/deviceAppManagement/mobileApps/{b['id']}/assign", {'mobileAppAssignments': lijst})
+        c.g.post(f"{BETA}/deviceAppManagement/mobileApps/{b['id']}/assign", {'mobileAppAssignments': lijst})
     except ApiFout as e:
         raise _fout(e)
     c.L(f"Toewijzingen van app '{b.get('name', b['id'])}' bijgewerkt ({len(lijst)} doel(en)).")
@@ -273,7 +273,7 @@ def in_app_assign(c: Ctx, b: dict) -> dict:
 @api('in.app.delete')
 def in_app_delete(c: Ctx, b: dict) -> dict:
     try:
-        c.g.delete(f"/deviceAppManagement/mobileApps/{b['id']}")
+        c.g.delete(f"{BETA}/deviceAppManagement/mobileApps/{b['id']}")
     except ApiFout as e:
         raise _fout(e)
     c.L(f"App '{b.get('name', b['id'])}' verwijderd uit Intune.")
@@ -326,7 +326,7 @@ def in_app_add(c: Ctx, b: dict) -> dict:
     else:
         raise ApiFout('Onbekende soort app.')
     try:
-        app = c.g.post('/deviceAppManagement/mobileApps', body)
+        app = c.g.post(BETA + '/deviceAppManagement/mobileApps', body)   # v1.0 kent winGetApp niet: 'Invalid OData type specified'
     except ApiFout as e:
         raise _fout(e)
     c.L(f"App '{body['displayName']}' toegevoegd aan Intune.")

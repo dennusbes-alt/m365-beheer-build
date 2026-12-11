@@ -9,6 +9,7 @@ import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
 import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { VervangKnop } from './Vervanging.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { dashboardVoor } from './KlantDashboard.jsx';
@@ -307,6 +308,7 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
             title="Overzicht van de hele organisatie: tickets en blokuren">Klantdashboard {k.name}</Btn> : null; })()}
           <Btn s icon={Users} disabled={!m365?.ok} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title={m365?.ok ? 'De Microsoft 365-omgeving van deze klant openen' : m365?.reason || 'Controleren...'}>Microsoft 365</Btn>
           {d.site && <Btn s icon={Server} disabled={!d.site.uid} onClick={() => naarDatto(d.site.name)} title={d.site.uid ? 'Apparaten van deze klant in Datto RMM' : 'Deze klant staat niet in Datto RMM'}>Apparaten (Datto)</Btn>}
+          {d.canSales && <VervangKnop s klant={{ companyId: b.id, company: b.companyName }} />}
           <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" />
           <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
           {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}

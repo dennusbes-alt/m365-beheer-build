@@ -131,7 +131,7 @@ def _lang(s: str) -> str:
 
 
 # ---------------------------------------------------------------- PDF
-def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info: dict | None) -> tuple[bytes, str]:
+def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info: dict | None, inricht: dict | None = None) -> tuple[bytes, str]:
     """Rapport als PDF. fase_id None = hele project. info = {taskId: [{text, by, at}]} als die mee moet."""
     from fpdf import FPDF
 
@@ -309,6 +309,33 @@ def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info:
                + (f" · gepland klaar {_datum(f['end'])}" if f['end'] and f['state'] != 'af' else ''))
         p.set_y(y + 12)
 
+    if inricht and inricht['items'] and not fase:
+        kop('Wat er voor u is ingericht')
+        p.set_font('Lato', '', 9.6)
+        p.set_text_color(*LEI)
+        p.multi_cell(W, 5.2, 'Per onderdeel leest u wat het voor uw organisatie doet en wat uw medewerkers ervan merken.'
+                     + (' ' + ', '.join(f'{a.lower()}: {b}' for a, b in inricht['numbers']).capitalize() + '.' if inricht['numbers'] else ''), new_x='LMARGIN', new_y='NEXT')
+        p.ln(2)
+        for x in inricht['items']:
+            lab, kl = {'klaar': ('Klaar', groen), 'deels': ('Bezig', BLAUW)}.get(x['state'], ('Gepland', GRIJS))
+            merkt = f"Wat merkt u ervan: {x['notice'][:1].lower() + x['notice'][1:]}"
+            p.set_font('Lato', '', 9)
+            ruimte(8 + sum(len(p.multi_cell(W - 24, 4.6, r, dry_run=True, output='LINES')) * 4.6 for r in (x['what'], merkt)))
+            y = p.get_y()
+            chip(L, y + 0.3, lab, kl)
+            p.set_xy(L + 24, y)
+            p.set_font('Lato', 'B', 10)
+            p.set_text_color(*NAVY)
+            p.multi_cell(W - 24, 5.2, x['title'], new_x='LEFT', new_y='NEXT')
+            p.set_font('Lato', '', 9)
+            p.set_text_color(*LEI)
+            p.multi_cell(W - 24, 4.6, x['what'], align='L', new_x='LEFT', new_y='NEXT')
+            p.set_text_color(*GRIJS)
+            p.multi_cell(W - 24, 4.6, merkt, align='L', new_x='LMARGIN', new_y='NEXT')
+            p.set_draw_color(*rand)
+            p.line(L + 24, p.get_y() + 1.3, R, p.get_y() + 1.3)
+            p.ln(3)
+
     # taken van de fase (of alle fasen)
     def taken_van(f: dict) -> None:
         tk = [t for t in d['tasks'] if (t.get('phaseId') == f['id']) or (f['id'] is None and not any(x['id'] == t.get('phaseId') for x in d['phases']))]
@@ -465,11 +492,18 @@ def pr_klant_opties(c: Ctx, b: dict) -> dict:
     return {'contacts': contacten, 'me': _ik(c), 'history': list(reversed(d['comm'][-100:])), 'taskInfo': d['taken'], 'kinds': SOORTEN}
 
 
+def ingericht(c: Ctx, pid: int, d: dict) -> dict | None:
+    """Alleen bij een Intune-project: wat er bij de klant is ingericht, in klanttaal."""
+    from .h_projecttemplates_intune import onderdelen
+    from .h_projectwerk import soort_van
+    return onderdelen(c, d) if soort_van(_lees(pid), d['project'].get('name') or '', d['tasks']) == 'intune' else None
+
+
 def _rapport(c: Ctx, pid: int, r: dict, door: dict) -> tuple[bytes, str]:
     d = _project(c, pid)
     info = _lees(pid)['taken'] if r.get('info') else None
     fase = r.get('phaseId')
-    return maak_pdf(d, None if fase in (None, '', 'project') else fase, str(r.get('intro') or ''), door, bool(r.get('descriptions')), info)
+    return maak_pdf(d, None if fase in (None, '', 'project') else fase, str(r.get('intro') or ''), door, bool(r.get('descriptions')), info, ingericht(c, pid, d) if fase in (None, '', 'project') else None)
 
 
 @api('pr.rapport')

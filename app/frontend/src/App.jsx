@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { KlusDock } from './Klus.jsx';
 import { ClipboardCheck, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
@@ -637,7 +638,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   const klantMidden = info ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>{klantKnop}
     <button type="button" className="tswitch-toegang" onClick={toegangControleren} title="Toegang bij deze klant controleren: GDAP-rollen, toewijzingen, app-koppeling en Exchange (en herstellen)"><ShieldCheck size={17} /></button></span> : null;
   const topbarProps = { zoek, midden: fase === 'app' ? klantMidden : null, rechts: bel, user, versie, onAct: () => setActOpen(true), onLogout: afmelden, onRefresh: verversen };
-  const strips = <>{justdata && !alleenAdm && <KlokBalk strip />}{justdata && <Suspense fallback={null}><MeekijkBalk /></Suspense>}</>;
+  const strips = <>{justdata && !alleenAdm && <KlokBalk strip />}{justdata && <Suspense fallback={null}><MeekijkBalk /></Suspense>}<KlusDock /></>;
 
   if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
   if (typeof window !== 'undefined') window.__jdTerug = terugNaar;

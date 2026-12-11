@@ -23,15 +23,18 @@ from .rechten import is_sales
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
-from .h_projecttemplates_compliance import TEMPLATES as COMPLIANCE  # noqa: E402
+from .h_projecttemplates_compliance import TEMPLATES as _COMPLIANCE  # noqa: E402
+from .h_projecttemplates_intune import TEMPLATES as _INTUNE  # noqa: E402
+
+BEGELEID = {**_INTUNE, **_COMPLIANCE}   # met lijsten, knoppen naar de app en eigen documenten
 
 NAMEN = {'none': 'Onboarding Basis', 'extra': 'Onboarding Extra Veilig', 'extraPlus': 'Onboarding Extra Veilig++',
-         **{k: v[0] for k, v in COMPLIANCE.items()}}
+         **{k: v[0] for k, v in BEGELEID.items()}}
 VOLGORDE = ['none', 'extra', 'extraPlus']   # onboarding: elk pakket bevat alles van het pakket eronder
 OVER = {'none': 'Alles van Basis: beheer en monitoring, updates, antivirus en EDR, back-up, MFA en documentatie.',
         'extra': 'Alles van Basis, plus Intune, voorwaardelijke toegang, DMARC, SaaS Alerts, awareness en vulnerability scan.',
         'extraPlus': 'Alles van Extra Veilig, plus UniFi-firewall, Managed SOC, password manager en pentest.',
-        **{k: v[1] for k, v in COMPLIANCE.items()}}
+        **{k: v[1] for k, v in BEGELEID.items()}}
 # (fase, vanaf dag, tot dag, [(niveau, taak, uren, uitleg)])
 FASEN = [
     ('1. Voorbereiding en overdracht van sales', 0, 2, [
@@ -138,14 +141,18 @@ _T = [
 TAAK_APP: dict[str, list[str]] = {n.lower(): k.split() for n, k in _T}
 
 
+def groep(k: str) -> str:
+    return 'inrichting' if k in _INTUNE else 'compliance' if k in _COMPLIANCE else 'onboarding'
+
+
 def inhoud(niveau: str) -> list[dict]:
     """Fasen met taken van een template. Onboarding: alles van het pakket eronder zit erin. Omschrijving met de markeringen
     voor de app (koppeling naar het onderdeel, gegevens verzamelen, meting)."""
     from .h_projectwerk import markeer, raad
-    if niveau in COMPLIANCE:
+    if niveau in BEGELEID:
         return [{'title': titel, 'from': van, 'to': tot,
                  'tasks': [{'title': n, 'hours': u, 'description': markeer(d, app, info, meting)} for n, u, d, app, info, meting in taken]}
-                for titel, van, tot, taken in COMPLIANCE[niveau][2]]
+                for titel, van, tot, taken in BEGELEID[niveau][2]]
     mag = set(VOLGORDE[:VOLGORDE.index(niveau) + 1])
     uit = []
     for titel, van, tot, taken in FASEN:
@@ -234,7 +241,7 @@ def zorg_voor(at, niveau: str) -> dict:
         b = next((x for x in lijst(at) if x['name'].strip().lower() == NAMEN[niveau].lower()), None)
         if b:
             return {**b, 'bestond': True}
-        oms = OVER[niveau] if niveau in COMPLIANCE else f'Standaard-onboarding van Justdata voor het pakket {NAMEN[niveau][11:]}: alles wat bij dit pakket hoort, in logische fasen.'
+        oms = OVER[niveau] if niveau in BEGELEID else f'Standaard-onboarding van Justdata voor het pakket {NAMEN[niveau][11:]}: alles wat bij dit pakket hoort, in logische fasen.'
         return _maak(at, NAMEN[niveau], oms, inhoud(niveau), A._ik(at))
 
 
@@ -242,12 +249,12 @@ def soort_van_template(at, w) -> str | None:
     """Soort project (nis2 / nen7510) bij een gekozen template ('std:nis2' of een template met die naam)."""
     s = str(w or '')
     if s.startswith('std:'):
-        return s[4:] if s[4:] in COMPLIANCE else None
+        return s[4:] if s[4:] in BEGELEID else None
     try:
         naam = next((x['name'] for x in lijst(at) if str(x['id']) == s), '')
     except Exception:  # noqa: BLE001
         return None
-    return next((k for k, v in COMPLIANCE.items() if naam.strip().lower() == v[0].lower()), None)
+    return next((k for k, v in BEGELEID.items() if naam.strip().lower() == v[0].lower()), None)
 
 
 def template_id(at, w) -> int:
@@ -263,7 +270,7 @@ def pr_template_lijst(c: Ctx, b: dict) -> dict:
     return {'templates': keuzes(A._at()),
             'standard': [{'key': k, 'name': n, 'phases': len(inhoud(k)), 'tasks': sum(len(f['tasks']) for f in inhoud(k)),
                           'hours': sum(t['hours'] for f in inhoud(k) for t in f['tasks']), 'about': OVER.get(k, ''),
-                          'group': 'compliance' if k in COMPLIANCE else 'onboarding'} for k, n in NAMEN.items()],
+                          'group': groep(k)} for k, n in NAMEN.items()],
             'canEdit': is_sales(c.staat)}
 
 

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FolderKanban, Users, Building2, Check as CheckIcon, ChevronLeft, ChevronRight, Clock, Link2, ListChecks, RefreshCw, Search, Settings, SkipForward, Ticket, Trash2, User, UserPlus, UserX, Wand, X } from 'lucide-react';
 import { vergeetAtNamen } from './koppelingen.js';
 import { act, api } from './api.js';
+import { useActief } from './ActiefTicket.jsx';
 import { getUsers } from './store.jsx';
 import { TijdKlok, boekTimer, klokGeboekt } from './Klok.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -51,6 +52,7 @@ function Afronden({ licentie, t, W, close }) {   // W = Wijzigingen.jsx (pas gel
 
 // ---------------------------------------------------------------- Ticketbalk (boven elk scherm bij een klant)
 export function TicketBalk({ info }) {
+  const actief = useActief();
   const [st, setSt] = useState(null);
   const timer = useRef(null);
   const laad = async () => {
@@ -128,6 +130,10 @@ export function TicketBalk({ info }) {
     inhoud = <><Wand size={16} /><span className="tb-t"><b>Automatisch ticket</b>{s.ticket ? ` · ${s.ticket.number}` : ' · wordt bij je eerste handeling aangemaakt'}</span></>;
   } else if (s.mode === 'skip') {
     inhoud = <><SkipForward size={16} /><span className="tb-t">Niet registreren in Autotask</span></>;
+  } else if (actief && !open.length) {   // bovenin al gekoppeld (bijv. vanuit een project): daar komen de acties
+    inhoud = actief.soort === 'taak'
+      ? <><FolderKanban size={16} /><span className="tb-t">Je acties komen op <b>{actief.project || 'project'}</b> · taak: {actief.title}</span></>
+      : <><Ticket size={16} /><span className="tb-t">Je acties komen op <b>{actief.number}</b> {actief.title}</span></>;
   } else {
     inhoud = <><Ticket size={16} /><span className="tb-t">{open.length ? <b>{open.length} actie(s) wachten op een ticket</b> : 'Geen ticket gekozen'}</span></>;
   }
@@ -148,7 +154,7 @@ export function TicketBalk({ info }) {
           <Btn s v={open.length > 0 ? 'p' : undefined} icon={CheckIcon} onClick={afronden}
             title="Boeken en het ticket afronden: Afgerond, of Afgerond met een licentie-/telefoniewijziging (Ready to Invoice)">
             {s.licentie ? 'Afronden: klaar voor facturatie' : 'Ticket afronden'}</Btn>)}
-        <Btn s icon={Link2} onClick={kiezen}>{s.mode ? 'Wijzigen' : 'Ticket kiezen'}</Btn>
+        <Btn s icon={Link2} onClick={kiezen}>{s.mode || (actief && !open.length) ? 'Wijzigen' : 'Ticket kiezen'}</Btn>
         {!s.mode && <Btn s icon={SkipForward} onClick={skip} title="Regulier beheer zonder ticket">Overslaan</Btn>}
       </span>
     </div>

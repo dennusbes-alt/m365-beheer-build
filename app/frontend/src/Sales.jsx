@@ -6,6 +6,7 @@ import { ClipboardList, Scale, Trophy, Building2, BriefcaseBusiness, CheckCircle
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, Kies } from './ui.jsx';
+import { VervangKnop } from './Vervanging.jsx';
 import { nl } from './Grafiek.jsx';
 import { ContractKaart, FullService, STANDAARD_CFG, Samensteller, vastePrijsTicket } from './Contracten.jsx';
 import { bedrijfVerwijderen } from './Bedrijven.jsx';
@@ -174,6 +175,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
         <div className="ts-zoek cd-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek kans of klant..." /></div>
         <span className="hint" style={{ margin: 0, flex: 1 }}>Stand {d.at} · {d.canEdit ? 'invoeren en definitief maken' : 'inzien en er een project van maken'}</span>
         <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <VervangKnop />
         {d.canEdit && <Btn v="p" icon={Plus} onClick={traject} title="Klant, wat je verkoopt, kans en offerte in vaste stappen">Nieuw verkooptraject</Btn>}
       </div>
       {d.canEdit && (

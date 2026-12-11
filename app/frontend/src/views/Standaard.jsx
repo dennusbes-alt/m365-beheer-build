@@ -6,6 +6,8 @@ import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, Check, Kies, Loading, Picker } from '../ui.jsx';
 import { Hero, Kpi } from '../Rijk.jsx';
 import { toonKlus } from '../Klus.jsx';
+import { Toestemming } from '../Toestemming.jsx';
+import TeamsMappen from './TeamsMappen.jsx';
 
 const ICOON = { updates: RefreshCw, autopilot: Rocket, rmm: MonitorCheck, office: AppWindow, foxit: FileText, edge: Globe, onedrive: Cloud, officebeleid: Mail, edgebeleid: UserCheck, hello: Fingerprint, bitlocker: LockKeyhole };
 const STAAT = { ok: ['ok', 'In orde'], deels: ['deels', 'Deels geregeld'], mist: ['mist', 'Nog inrichten'], anders: ['anders', 'Wijkt af'], onbekend: ['anders', 'Niet te lezen'] };
@@ -182,7 +184,12 @@ function Vervangen({ n, klaar }) {
 export default function Standaard() {
   const [d, setD] = useState(null);
   const laad = (fresh) => api('std.stand', { fresh }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
-  useEffect(() => { laad(false); }, []);
+  useEffect(() => {
+    laad(false);
+    const klaar = (e) => { if (/Standaardinrichting|Computernamen|Teams-mappen/.test(e.detail.titel || '')) laad(true); };   // ook als het venster al dicht is
+    window.addEventListener('jd-klus-klaar', klaar);
+    return () => window.removeEventListener('jd-klus-klaar', klaar);
+  }, []);
   if (!d) return <Loading text="Kijken wat er al goed staat bij deze klant..." />;
   const ververs = <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Opnieuw controleren</Btn>;
   if (d.error) return <><Hero icon={ClipboardCheck} titel="Standaardinrichting" sub="Intune in één keer goed." acties={ververs} /><Msg kind="warn">{d.error}</Msg></>;
@@ -200,7 +207,7 @@ export default function Standaard() {
     const k = await act('std.zet', b, { msg: 'Inrichten starten...' });
     if (!k) return;
     await toonKlus(k, { kolommen: [['tekst', 'Klaar']] });
-    setD(null); laad(true);
+    laad(true);
   };
   const hernoem = async () => {
     const items = await openModal((close) => <Namen d={d} close={close} />, { wide: true });
@@ -222,6 +229,7 @@ export default function Standaard() {
       <Kpi icon={HardDrive} n={bl.total ? `${bl.encrypted} van ${bl.total}` : '-'} l="schijven versleuteld" k={bl.encrypted === bl.total ? 'g' : 'o'} />
       <Kpi icon={KeyRound} n={bl.readable ? bl.noKey.length : '?'} l="zonder herstelsleutel" s={bl.noKey.length ? 'klik om op te lossen' : bl.readable ? 'elke sleutel staat in Entra' : 'niet te lezen'} k={bl.noKey.length ? 'r' : 'g'} onClick={bl.noKey.length ? sleutels : undefined} />
     </Hero>
+    {d.rights && <Toestemming klaar={() => laad(true)} tekst="In jullie eigen Justdata-omgeving mist de app nog een nieuw recht (scripts in Intune). Dat is nodig voor Datto RMM en voor Teams-mappen. Een Global Administrator werkt het hier één keer bij; bij klanten gaat dit vanzelf." />}
     {d.names.bad > 0 && <Msg kind="info"><span>{d.names.bad === 1 ? '1 computer heeft' : `${d.names.bad} computers hebben`} nog een nietszeggende naam, zoals DESKTOP-4F7K2LQ. <button type="button" className="linkknop" onClick={hernoem}>Duidelijke namen geven</button></span></Msg>}
     {d.unread.length > 0 && <Msg kind="info">Deze profielen kon de app niet lezen, kijk zelf of ze iets hiervan regelen: {d.unread.join(', ')}.</Msg>}
     {Object.entries(UITLEG).map(([g, u]) => (
@@ -229,6 +237,7 @@ export default function Standaard() {
         <div className="stdi-raster">{d.parts.filter((p) => p.group === g).map((p) => <Deel key={p.key} d={p} mag={mag(p)} inrichten={inrichten} />)}</div>
         {g === 'Basis' && !d.parts.some((p) => p.key === 'rmm') && <div className="hint">Deze klant heeft geen site in Datto RMM, dus dat onderdeel staat er niet bij.</div>}
       </section>))}
+    <TeamsMappen />
     {d.parts.some((p) => p.state === 'anders' || p.points.some((x) => x.s === 'anders')) && <div className="hint">Wijkt af: iets wat er bij deze klant al stond, regelt dit anders. Kies Inrichten om het te vervangen. Staat er Bewust anders, dan is eerder gekozen om het te laten staan; met Inrichten kun je dat veranderen.</div>}
     <Vervangen n={goed} klaar={() => laad(true)} />
   </>);

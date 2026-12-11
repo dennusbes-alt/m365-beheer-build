@@ -198,8 +198,11 @@ def ophalen(at, van: datetime, tot: datetime) -> dict:
             rij[wk] += float(x.get('hoursWorked') or 0)
     klaar_t = A._klaar(at, 'Tickets')   # noqa: SLF001
     open_t: dict = {}
+    from .h_sdniveau import is_levering
     for x in at.query('Tickets', [{'op': 'notIn', 'field': 'status', 'value': sorted(klaar_t)}, {'op': 'exist', 'field': 'assignedResourceID'}],
-                      ['id', 'assignedResourceID'] + ([rol_ticket] if rol_ticket else []), 5000, 10000):
+                      ['id', 'title', 'companyID', 'assignedResourceID'] + ([rol_ticket] if rol_ticket else []), 5000, 10000):
+        if is_levering(x):   # hardware en projectwerk: geen ticketwerk
+            continue
         k = str(sleutel(x['assignedResourceID'], x.get(rol_ticket) if rol_ticket else None))
         open_t[k] = open_t.get(k, 0) + 1
     return {

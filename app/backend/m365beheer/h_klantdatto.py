@@ -133,7 +133,8 @@ def oordeel(f: dict) -> list[dict]:
     from .h_klantstandaard import _dubbel, _punt, _voor
     tekst = 'Nieuwe computers krijgen vanzelf Datto RMM'
     if 'datto' in f['fouten'] or 'scripts' in f['fouten']:
-        return [_punt(tekst, 'onbekend', 'Niet te lezen: ' + (f['fouten'].get('datto') or f['fouten']['scripts'])[:140])]
+        w = f['fouten'].get('datto') or f['fouten']['scripts']
+        return [_punt(tekst, 'onbekend', w if 'scripts' in f.get('recht', []) and 'datto' not in f['fouten'] else 'Niet te lezen: ' + w[:140])]
     mijn, uit, sets, beste = {s['uid']: s['name'] for s in f['datto']}, [], [], ('mist', '')
     for soort, lijst in (('scr', f['scripts']), ('app', [a for a in f['apps'] if is_app(a)])):
         for x in lijst:
@@ -269,7 +270,14 @@ def zet_sjabloon(c: Ctx, p: dict, sj: str) -> bool:
     if domein(p) or (p.get('deviceNameTemplate') or '') == sj:
         return False
     from .h_klantstandaard import AUTOPILOT
-    c.g.patch(f"{AUTOPILOT}/{p['id']}", {'@odata.type': p.get('@odata.type') or '#microsoft.graph.azureADWindowsAutopilotDeploymentProfile', 'deviceNameTemplate': sj})
+    pad, klein = f"{AUTOPILOT}/{p['id']}", {'@odata.type': p.get('@odata.type') or '#microsoft.graph.azureADWindowsAutopilotDeploymentProfile', 'deviceNameTemplate': sj}
+    try:
+        c.g.patch(pad, klein)
+    except ApiFout as e:   # sommige omgevingen willen het hele profiel terugzien
+        if e.status not in (400, 500):
+            raise
+        log.info('Autopilot-naamsjabloon: los wijzigen geweigerd (%s), nu met het hele profiel', str(e)[:120])
+        c.g.patch(pad, {**{k: p[k] for k in ('displayName', 'description', 'locale', 'deviceType', 'hardwareHashExtractionEnabled', 'preprovisioningAllowed', 'roleScopeTagIds', 'outOfBoxExperienceSetting') if k in p}, **klein})
     c.L(f"Nieuwe computers heten voortaan volgens {sj}.")
     return True
 

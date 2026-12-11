@@ -586,8 +586,9 @@ def _hardware_naar(c: Ctx, cid: int, klant: str, nummer: str, b: dict, regels: l
 
 def werk_naar_project(c: Ctx, at, cid: int, kans, pid: int) -> dict:
     """v2.123.14: project OF ticket. Wordt van een kans met een werkticket ('Uitvoering offerte ...') alsnog een project gemaakt, dan neemt het
-    project het werk over: bestellingen die nog moeten komen gaan naar het project en het werkticket wordt gesloten met een notitie. Staat er
-    al tijd of hardware op het ticket, dan blijft het open (alleen de notitie) en zegt de uitkomst waarom."""
+    project het werk over: bestellingen die nog moeten komen gaan naar het project en het werkticket wordt gesloten met een notitie (geboekte tijd
+    blijft er gewoon op staan). Staat er al hardware op het ticket, dan blijft het in Autotask open voor de facturatie; in de app is het
+    daarna nergens meer als ticket te zien (h_uitvoering)."""
     from . import h_autotask as A
     rec, _ = bij_kans(_json(f'contractdocs:{int(cid)}', vers=True), [], kans)
     data = dict(rec.get('data') or {})
@@ -611,20 +612,19 @@ def werk_naar_project(c: Ctx, at, cid: int, kans, pid: int) -> dict:
                 verplaatst += 1
         if verplaatst:
             v_bewaar(st)
-    tijd = at.query('TimeEntries', [{'op': 'eq', 'field': 'ticketID', 'value': tid}], ['id'], 5)
     hw = at.query('TicketCharges', [{'op': 'eq', 'field': 'ticketID', 'value': tid}], ['id'], 5)
     pnaam = f"{proj['number']} {proj['name']}".strip()
     tekst = f"Het werk van offerte {o.get('nummer') or ''} loopt via project {pnaam}. Boek tijd en plan het werk daar.".replace('  ', ' ')
     closed, reden = False, ''
-    if tijd or hw:
-        reden = 'er staat al tijd op het ticket' if tijd else 'er staat al hardware op het ticket'
+    if hw:
+        reden = 'er staat al hardware op het ticket'
         tekst += f" Dit ticket blijft open omdat {reden}."
     inst = A._instellingen()
     try:
         A._notitie(at, tid, 'Werk loopt via het project', tekst, inst)
     except ApiFout as e:
         log.info('Notitie werkticket %s: %s', tid, e)
-    if not (tijd or hw):
+    if not hw:
         klaar = A.eindstatussen(at, inst).get('complete')
         try:
             at.req('PATCH', 'Tickets', {'id': tid, 'status': klaar, 'resolution': tekst[:3000]})
@@ -633,6 +633,8 @@ def werk_naar_project(c: Ctx, at, cid: int, kans, pid: int) -> dict:
             reden = f'sluiten lukte niet: {str(e)[:140]}'
     o['werkNaarProject'] = {'project': proj, 'closed': closed, 'reason': reden, 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'moved': verplaatst}
     o['werkProject'] = proj
+    from .h_uitvoering import vergeet
+    vergeet()
     if o.get('contract'):
         o['contract'] = {**o['contract'], 'project': proj, 'via': 'project', 'workTicketClosed': closed}
         if (o['contract'].get('deliveryTicket') or {}).get('id') == tid and not hw:

@@ -5,7 +5,7 @@
 // - Metingen: NEN 7510- of NIS2-meting in de tenant van de klant als bewijs (momentopname).
 // - Wat er in IT Glue komt (per soort project een vaste set documenten plus de verzamelde informatie).
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, NotebookPen, Plus, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, NotebookPen, Plus, Trash2, Wand2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip } from './ui.jsx';
@@ -87,7 +87,7 @@ export function TaakActies({ w, t, ctx, laad, groot = false }) {
 }
 
 // Paneel bovenaan het project: lijsten, metingen en wat er naar IT Glue gaat
-export function WerkPaneel({ w, ctx, laad }) {
+export function WerkPaneel({ w, ctx, laad, tasks = [], phases = [] }) {
   const [open, setOpen] = useState(false);
   if (!w) return null;
   const m = w.measurements[0];
@@ -100,6 +100,9 @@ export function WerkPaneel({ w, ctx, laad }) {
 De lijst verdwijnt uit dit project, telt niet meer als open punt en gaat niet naar IT Glue.${n ? ` De ${n} ingevulde antwoord(en) blijven bewaard.` : ''} Terugzetten kan via '+ Lijst toevoegen'.`, 'Niet van toepassing')) return;
     if (await act('pr.info.weg', { projectId: ctx.project.id, set: s.key }, { msg: 'Bijwerken...' })) { toast(`${s.title}: niet van toepassing.`, 'g'); laad(); }
   };
+  // grote knop: de tijd hoort bij de eerste open taak waar dat onderdeel bij staat
+  const rang = Object.fromEntries(phases.map((f, i) => [f.id, i]));
+  const startTaak = w.start && tasks.filter((t) => !t.done && (w.tasks[t.id]?.links || []).some((l) => l.key === w.start.key)).sort((a, b) => (rang[a.phaseId] ?? 99) - (rang[b.phaseId] ?? 99))[0];
   const catalogus = [...(w.notApplicable || []).map((c) => ({ ...c, title: `${c.title} (was niet van toepassing)` })), ...w.catalog];
   if (!w.sets.length && !w.measure && !w.measurements.length) {
     return (
@@ -113,6 +116,12 @@ De lijst verdwijnt uit dit project, telt niet meer als open punt en gaat niet na
           <div className="hint" style={{ margin: 0 }}>Vul de lijsten in tijdens het project; ze komen letterlijk en verwerkt in de documentatie in IT Glue.{w.missing ? ` Nog ${w.missing} verplicht(e) punt(en) open.` : ' Alle verplichte punten zijn ingevuld.'}</div></div>
         <select value="" onChange={(e) => toevoegen(e.target.value)} style={{ width: 'auto' }} title="Extra lijst aan dit project toevoegen"><option value="">+ Lijst toevoegen...</option>{catalogus.map((c) => <option key={c.key} value={c.key}>{c.title}</option>)}</select>
       </div>
+      {w.start && (
+        <div className="pw-meting">
+          <Wand2 size={18} />
+          <div className="pw-meting-t"><b>{w.start.label}</b><span className="hint" style={{ margin: 0 }}>Per onderdeel zien wat al goed staat bij deze klant, en inrichten wat ontbreekt.{startTaak && <> Je tijd komt op de taak <b>{startTaak.title}</b>; wissel van taak met de knop bij die taak.</>}</span></div>
+          <div className="btns" style={{ margin: 0 }}><Btn s v="p" icon={ArrowUpRight} onClick={() => openKoppeling(w.start, { ...ctx, task: startTaak })}>Openen bij deze klant</Btn></div>
+        </div>)}
       {(w.measure || m) && (
         <div className="pw-meting">
           <Gauge size={18} />

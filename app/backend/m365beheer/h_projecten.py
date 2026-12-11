@@ -582,6 +582,8 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     from . import h_sales
     h_sales.vergeet()
     meld_leider(c, at, int(pid), b['leadId'], naam)
+    from .h_uitvoering import vergeet
+    vergeet()
     werk = {}
     try:   # v2.123.14: project OF ticket: had de opdracht al een werkticket, dan neemt het project het werk over
         from .h_contractdocs import werk_naar_project

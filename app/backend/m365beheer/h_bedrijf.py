@@ -143,7 +143,7 @@ def bd_detail(c: Ctx, b: dict) -> dict:
         fb = ex.submit(lambda: at.req('GET', f'Companies/{cid}').get('item') or {})
         fc = ex.submit(at.query, 'Contacts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], None, 500)
         fk = ex.submit(at.query, 'Contracts', [{'op': 'eq', 'field': 'companyID', 'value': cid}], None, 300)
-        ft = ex.submit(lambda: _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 200))
+        ft = ex.submit(lambda: [x for x in _tickets(at, [{'op': 'eq', 'field': 'companyID', 'value': cid}], 200) if not x.get('delivery')])
         bd = fb.result()
         if not bd:
             raise ApiFout('Bedrijf niet gevonden.')

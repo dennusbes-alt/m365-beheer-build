@@ -417,13 +417,15 @@ def _een(staat, tid: str, body: dict) -> int:
     return len(wel)
 
 
-def _klant_instellen(staat, key: str, body: dict, rij: dict, instel: str, comp: str) -> str:
+def _klant_instellen(staat, key: str, body: dict, rij: dict, instel: str, comp: str, stap=None) -> str:
     """Intune en Datto samen voor een klant; geeft de uitslag in gewone taal, of een fout."""
     from . import h_winupdates as W
     o = _org(key)
-    PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 1500)
+    stap = stap or (lambda *a: None)
+    PB.haal([d['uid'] for d in o['devices'] if PB.onzeker(d)], 1500, stap=lambda n, t: stap(f'Patchbeleid in Datto RMM lezen: {n} van {t} computers', 0.3 + 0.4 * n / t))
     o = _org(key)
     delen = []
+    stap('Update-ring in Intune instellen', 0.75)
     if o['tid'] and (_verdeel(o)[0] or NAAM in (W._JOB['intune'].get(o['tid']) or {}).get('ring', [])):
         n = _een(staat, o['tid'], body)
         delen.append(f'Via Intune ingesteld voor {_pl(n)}.')

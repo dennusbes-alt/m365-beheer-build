@@ -65,6 +65,9 @@ class NepIntune:
         self.d['scr'] = {'s1': {'id': 's1', '@odata.type': G + 'deviceManagementScript', 'displayName': 'RMM installeren', 'fileName': 'rmm.ps1', 'runAsAccount': 'system', 'assignments': [copy.deepcopy(ALLE)],
                                 'scriptContent': base64.b64encode(b'iwr https://pinotage.centrastage.net/csm/profile/downloadAgent/99999999-0000-4000-8000-000000000009 -OutFile a.exe; ./a.exe').decode()}}
         self.keys = [{'deviceId': 'e0'}, {'deviceId': 'e1'}]
+        for i, (n, v, s) in enumerate([('Directie', 'Private', False), ('Bakkerij', 'Private', False), ('Administratie', 'Private', True), ('Iedereen', 'Public', False)], 1):
+            gid = f'aaaaaaaa-0000-4000-8000-00000000000{i}'
+            self.d['groepen'][gid] = {'id': gid, 'displayName': n, 'visibility': v, 'securityEnabled': s, 'resourceProvisioningOptions': ['Team'], 'leden': i * 3}
 
     # ---- pad ontleden
     def _pad(self, p: str) -> tuple:
@@ -78,6 +81,15 @@ class NepIntune:
         return p, '', '', vraag
 
     def _check(self, m: str, p: str, body=None) -> None:
+        if re.search(r'expand=[^&]*\([^)]*\$expand', p):   # net als Microsoft
+            raise ApiFout('The query specified in the URI is not valid. The request includes a $expand path which is too deep. The maximum depth allowed is 1.', 400)
+        if 'AutopilotDeploymentProfiles' in p and (body or {}).get('displayName') and re.search(r'[^\w :"?.@$&\[\]{}|\\]', body['displayName']):
+            raise ApiFout('An error has occurred', 500)   # Intune weigert o.a. een streepje in de naam
+        if '/beta/' not in p:   # net als Microsoft: deze onderdelen kent v1.0 niet
+            if str((body or {}).get('@odata.type') or '').endswith('winGetApp'):
+                raise ApiFout('Invalid OData type specified: "microsoft.graph.winGetApp".', 400)
+            if re.search(r'configurationPolicies|groupPolicy|deviceManagementScripts|/intents|AutopilotDeploymentProfiles|rotateBitLocker|setDeviceName', p):
+                raise ApiFout('Resource not found for the segment ' + p, 400)
         for (mm, stuk), (st, tekst) in self.weiger.items():
             if mm == m and stuk in p:
                 raise ApiFout(tekst, st)
@@ -102,7 +114,13 @@ class NepIntune:
         if sub == 'settings':
             return copy.deepcopy(self._een(soort, oid).get('settings') or [])
         if sub == 'definitionValues':
-            return copy.deepcopy(self._een(soort, oid).get('waarden') or [])
+            return [{k: v for k, v in w.items() if k != 'presentationValues'} for w in copy.deepcopy(self._een(soort, oid).get('waarden') or [])]
+        if sub.startswith('definitionValues/') and sub.endswith('/presentationValues'):
+            return copy.deepcopy(next(w for w in self._een(soort, oid)['waarden'] if w['id'] == sub.split('/')[1]).get('presentationValues') or [])
+        if soort == 'groepen' and "'Team'" in vraag:
+            return [copy.deepcopy(g) for g in self.d['groepen'].values() if g.get('resourceProvisioningOptions')]
+        if soort == 'groepen' and sub == 'members':
+            return [{'id': f'u{i}'} for i in range(self._een(soort, oid).get('leden') or 0)]
         if soort == 'groepen' and 'displayName eq' in vraag:
             naam = re.search(r"displayName eq '([^']+)'", vraag)[1]
             return [copy.deepcopy(g) for g in self.d['groepen'].values() if g['displayName'] == naam]
@@ -182,3 +200,23 @@ class NepIntune:
             raise ApiFout('Profile is assigned', 400)
         self.d[soort].pop(oid)
         return {}
+
+
+# ---------------------------------------------------------------- SharePoint (nummers van sites en bibliotheken)
+TEAMSITE = 'https://voorbeeld.sharepoint.com/sites/'
+
+
+def sites(g: NepIntune) -> dict:
+    return {i: TEAMSITE + x['displayName'] for i, x in g.d['groepen'].items() if x.get('resourceProvisioningOptions')}
+
+
+def sp_req(c, site: str, methode: str, pad: str, params=None, **_) -> dict:
+    """Nagebootste SharePoint-REST voor h_klantteams: twee bibliotheken per team, plus wat Teams zelf aanmaakt."""
+    naam = site.rstrip('/').split('/')[-1]
+    nr = next(i for i, x in c.g.d['groepen'].items() if x['displayName'] == naam)[-1]
+    if pad == '/_api/web':
+        return {'Id': f'bbbbbbbb-0000-4000-8000-00000000000{nr}', 'Title': naam, 'Url': site}
+    if pad == '/_api/site':
+        return {'Id': f'cccccccc-0000-4000-8000-00000000000{nr}', 'Url': site}
+    lijst = lambda k, t, n, m: {'Id': f'dddddddd-000{k}-4000-8000-00000000000{nr}', 'Title': t, 'ItemCount': n, 'RootFolder': {'ServerRelativeUrl': f'/sites/{naam}/{m}'}}  # noqa: E731
+    return {'value': [lijst(3, 'Siteactiva', 4, 'SiteAssets'), lijst(2, 'Archief', 12840, 'Archief'), lijst(1, 'Documenten', 640 * int(nr), 'Gedeelde documenten')]}

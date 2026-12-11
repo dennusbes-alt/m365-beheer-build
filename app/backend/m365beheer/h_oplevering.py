@@ -95,6 +95,10 @@ def _gegevens(c: Ctx, pid: int, d: dict) -> dict:
             g['metingen'] = w['metingen']
     except Exception as e:  # noqa: BLE001
         log.info('Oplevering %s: verzamelde informatie niet gelezen (%s)', pid, e)
+    from .h_projectklant import ingericht
+    o = ingericht(c, pid, d)
+    if o:
+        g['ingericht'] = o
     g['klantcommunicatie'] = [f"{x['at']} {x['subject']}: {str(x.get('message') or '')[:500]}" for x in (st.get('comm') or [])[-15:]]
     g['documentatieInItGlue'] = _docs(pid)
     return g
@@ -118,6 +122,8 @@ def _sjabloon(d: dict, g: dict) -> dict:
     stand = (f"Alle {len(d['tasks'])} taken in {len(fasen)} fase(n) zijn uitgevoerd en afgerond." if len(taken) == len(d['tasks'])
              else f"Van de {len(d['tasks'])} taken zijn er {len(taken)} afgerond; de overige staan bij de afspraken na de oplevering.")
     oms = (g.get('omschrijving') or g.get('sales') or '').strip()
+    from .h_projecttemplates_intune import sjabloon
+    eigen = {k: v for k, v in sjabloon(g['ingericht']).items() if v} if g.get('ingericht') else {}
     return {
         'samenvatting': (f"Met dit document leveren wij het project '{p.get('name') or ''}' op aan {klant}. {stand}\n\nIn dit document leest u wat er is opgeleverd, hoe het project is "
                          'uitgevoerd, hoe de omgeving wordt beheerd en waar u terecht kunt met vragen. Wij vragen u de oplevering te bevestigen '
@@ -133,6 +139,7 @@ def _sjabloon(d: dict, g: dict) -> dict:
         'afspraken': ('- Na de oplevering geldt een nazorgperiode van twee weken: meldingen over dit project krijgen in die periode voorrang.\n'
                       + ('- Er staan geen restpunten open.' if len(taken) == len(d['tasks'])
                          else '\n'.join(f"- Nog af te ronden: {t['title']}" for t in d['tasks'] if not t.get('done')))),
+        **eigen,
     }
 
 
@@ -152,7 +159,8 @@ def concept(c: Ctx, pid: int, d: dict) -> tuple[dict, bool]:
 
 
 # ---------------------------------------------------------------- PDF
-def maak_pdf(d: dict, teksten: dict, door: dict) -> tuple[bytes, str]:
+def maak_pdf(d: dict, teksten: dict, door: dict, vast: bool = False) -> tuple[bytes, str]:
+    """vast = project voor een vaste prijs (Intune-inrichting): dan staan er geen bestede uren in."""
     from fpdf import FPDF
 
     from .h_projectklant import _datum, _justdata, _lang, voortgang
@@ -338,7 +346,7 @@ def maak_pdf(d: dict, teksten: dict, door: dict) -> tuple[bytes, str]:
                 ('Projectleider', leider), ('Startdatum', _lang(p_.get('start')) or '-'), ('Geplande einddatum', _lang(p_.get('end')) or '-'),
                 ('Laatste taak afgerond', _lang(opgeleverd) or '-'), ('Fasen', f"{len(v['phases'])} (alle afgerond)" if v['pct'] == 100 else f"{len(v['phases'])}"),
                 ('Taken', f"{v['done']} van {v['total']} afgerond")]
-    if uren:
+    if uren and not vast:
         gegevens.append(('Bestede uren', f'{uren:g} uur'.replace('.', ',')))
     for i, (k, w) in enumerate(gegevens):
         y0 = p.get_y()
@@ -527,7 +535,8 @@ def _teksten(c: Ctx, pid: int, d: dict, b: dict) -> dict:
 def pdf_voor(c: Ctx, pid: int, b: dict, door: dict) -> tuple[bytes, str, dict]:
     d = API['pr.project'](c, {'id': pid})
     tk = _teksten(c, pid, d, b)
-    data, naam = maak_pdf(d, tk, door)
+    from .h_projectwerk import lees, soort_van
+    data, naam = maak_pdf(d, tk, door, soort_van(lees(pid), d['project'].get('name') or '', d['tasks']) == 'intune')
     return data, naam, tk
 
 

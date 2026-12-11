@@ -37,6 +37,7 @@ LINKS: dict[str, tuple] = {
     'mfa': ('Gebruikers en MFA', 'm365', 'cgebruikers', None),
     'bitlocker': ('Apparaten: versleuteling en updates', 'm365', 'capparaten', None),
     'intune': ('Apparaten (Intune)', 'm365', 'apparaten', None),
+    'istandaard': ('Standaardinrichting van Intune', 'm365', 'istandaard', None),
     'iprofielen': ('Intune-configuratieprofielen', 'm365', 'iprofielen', None),
     'iinschrijving': ('Intune-inschrijving en Windows Hello', 'm365', 'iinschrijving', None),
     'iapps': ('Intune-apps', 'm365', 'iapps', None),
@@ -221,6 +222,19 @@ SETS: dict[str, dict] = {
         _v('afwijkingen', 'Afwijkingen van de scope (wat en waarom)', 'tabel', kolommen=['Onderdeel', 'Afwijking', 'Reden']),
         _v('vervolg', 'Aanbevolen vervolgmaatregelen (buiten scope)', 'lang', verplicht=True),
         _v('akkoord', 'Akkoord van de klant (rol en datum)', verplicht=True)]},
+    # ---- Intune-inrichting
+    'intune-keuzes': {'title': 'Keuzes voor de inrichting', 'intro': 'Wat de klant wil en wat afwijkt van de standaard. Hiermee richt je in een keer goed in.', 'fields': [
+        _v('proefgroep', 'Proefgroep (namen of afdelingen)', verplicht=True), _v('uitroldatum', 'Afgesproken datum van de uitrol', 'datum', verplicht=True),
+        _v('programmas', 'Programma\'s die op elke computer moeten staan', 'tabel', verplicht=True, kolommen=['Programma', 'Voor wie', 'Wie levert de licentie']),
+        _v('teams', 'Teams-mappen die in Verkenner moeten komen', 'tabel', kolommen=['Team', 'Map of bibliotheek', 'Bijzonderheden']),
+        _v('updates', 'Moment waarop computers mogen herstarten', help_='Bijvoorbeeld: niet tijdens openingstijden.'),
+        _v('afwijkingen', 'Afwijkingen van de standaard (wat en waarom)', 'lang')]},
+    'intune-controle': {'title': 'Testresultaten', 'intro': 'Nalopen bij de proefgroep en bij een nieuwe computer.', 'fields': [
+        _v('nieuw', 'Nieuwe computer richt zichzelf helemaal in', 'jn', verplicht=True), _v('bitlocker', 'Schijf versleuteld en herstelsleutel terug te vinden', 'jn', verplicht=True),
+        _v('updates', 'Windows-updates komen binnen', 'jn', verplicht=True), _v('onedrive', 'Bureaublad, Documenten en Afbeeldingen staan in OneDrive', 'jn', verplicht=True),
+        _v('teams', 'Teams-mappen staan in Verkenner', 'jn'), _v('hello', 'Inloggen met pincode, gezicht of vinger werkt', 'jn', verplicht=True),
+        _v('programmas', 'Alle programma\'s starten en zijn geactiveerd', 'jn', verplicht=True), _v('printen', 'Printen werkt', 'jn'),
+        _v('bevindingen', 'Bevindingen en oplossing', 'tabel', kolommen=['Computer', 'Bevinding', 'Oplossing'])]},
     # ---- NEN 7510
     'nen-audit': {'title': 'Auditbevindingen en scope (NEN 7510)', 'intro': 'Uitgangspunt van het traject: wat de auditor vond en wat er nodig is voor de heraudit.', 'fields': [
         _v('auditdatum', 'Datum (her)audit', 'datum'), _v('instelling', 'Certificerende instelling / auditor (organisatie)'),
@@ -282,15 +296,24 @@ SETS: dict[str, dict] = {
 
 # Welke lijsten standaard bij een soort project horen (ook als geen taak ernaar verwijst)
 KIND_SETS = {
+    'intune': ['intake', 'intune-keuzes', 'intune-controle', 'oplevering'],
     'nen7510': ['intake', 'nen-audit', 'nen-gegevens', 'nen-beleid', 'm365', 'beheerders', 'endpoints', 'mail', 'data', 'logging', 'procedures', 'oplevering'],
     'nis2': ['intake', 'nis2-intake', 'nis2-zorgplicht', 'm365', 'beheerders', 'mail', 'keten', 'mdr', 'baseline', 'pentest', 'wachtwoorden', 'awareness', 'grc',
              'procedures', 'oplevering'],
 }
-KIND_NAAM = {'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
+KIND_NAAM = {'intune': 'Intune-inrichting', 'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
 KIND_METING = {'nen7510': 'nen', 'nis2': 'nis2'}
 
 # Documenten in IT Glue per soort project (sleutel, titel, wat erin moet)
+KIND_START = {'intune': 'istandaard'}   # grote knop bovenaan het project
 DOCSETS = {
+    'intune': [
+        ('inrichting', 'Inrichting Intune', 'Wat is ingericht, per onderdeel: inschrijving en Autopilot, Windows-updates, BitLocker, Windows Hello, beheer, programma\'s, OneDrive, Teams-mappen, '
+         'Office en Edge. Met de gemaakte keuzes, voor wie het geldt en de afwijkingen van de standaard.'),
+        ('werkinstructie', 'Werkinstructie nieuwe computer', 'Stap voor stap: een nieuwe computer registreren, uitgeven en controleren; wat te doen als het niet lukt.'),
+        ('beheer', 'Beheer na oplevering', 'Terugkerend werk: nieuwe en vertrokken medewerkers, achterblijvende computers, herstelsleutels, updates en wijzigingen in programma\'s.'),
+        ('verslag', 'Projectverslag', 'Verloop per fase: wat is gedaan, status, afwijkingen, open punten en volgende stappen.'),
+    ],
     'nen7510': [
         ('gap', 'Gap-analyse en prioriteitenlijst', 'Bevindingen per domein (organisatie, identiteit en toegang, endpoints, e-mail, gegevens, logging, monitoring) ten opzichte van '
          'NEN 7510, met normverwijzing, wat ontbreekt en de aanbevolen volgorde van maatregelen. Gebruik de auditbevindingen, de beleidsstatus en de meting.'),
@@ -377,11 +400,15 @@ def soort_van(d: dict, naam: str, taken: list[dict]) -> str | None:
         return 'nen7510'
     if re.search(r'nis ?2', n):
         return 'nis2'
+    if 'intune' in n and re.search(r'inricht|uitrol', n):
+        return 'intune'
     sets = {k for t in taken for k in _marks(t)['info']}
     if sets & {'nen-audit', 'nen-gegevens', 'nen-beleid'}:
         return 'nen7510'
     if sets & {'nis2-intake', 'nis2-zorgplicht'}:
         return 'nis2'
+    if sets & {'intune-keuzes', 'intune-controle'}:
+        return 'intune'
     return None
 
 
@@ -440,6 +467,7 @@ def pr_werk(c: Ctx, b: dict) -> dict:
     if sets:
         docs.append('Verzamelde informatie en metingen')
     return {'docs': docs, 'missing': sum(len(voortgang(d['info'], k)['missing']) for k in sets), 'kind': soort, 'kindName': KIND_NAAM.get(soort, ''), 'measure': KIND_METING.get(soort),
+            'start': link_info(KIND_START[soort]) if soort in KIND_START else None,
             'sets': [{'key': k, 'title': SETS[k]['title'], 'intro': SETS[k]['intro'], 'fields': SETS[k]['fields'], 'answers': d['info'].get(k) or {},
                       'who': d['wie'].get(k) or {}, 'progress': voortgang(d['info'], k)} for k in sets],
             'catalog': [{'key': k, 'title': s['title']} for k, s in SETS.items() if k not in sets],

@@ -35,7 +35,7 @@ AUTOPILOT = BETA + '/deviceManagement/windowsAutopilotDeploymentProfiles'
 G = '#microsoft.graph.'
 ALLE = {'kind': 'all_devices'}
 FOXIT = 'XPFCG5NRKXQPKT'
-AP_NAAM = VOOR + 'Autopilot'
+AP_NAAM = 'Justdata Autopilot'   # zonder streepje: Intune weigert dat in een Autopilot-profiel, met alleen 'An error has occurred'
 AP_GROEP = VOOR + 'Autopilot-computers'
 NIEUW_GROEP = VOOR + 'Nieuwe computers'
 
@@ -75,12 +75,23 @@ OFFICE = [
     R('Geen privacyvragen bij de eerste keer openen', _U + 'office16v2~policy~l_microsoftofficesystem~l_privacy~l_trustcenter_l_disableoptinwizard', gp='Disable Opt-in Wizard on first run'),
 ]
 _E = _D + 'microsoft_edge'
+_Z = _E + '~policy~microsoft_edge~defaultsearchprovider_defaultsearchprovider'
 EDGE = [
     R('Automatisch aanmelden met het werkaccount', _E + 'v78diff~policy~microsoft_edge_nonremovableprofileenabled',
       gp='Configure whether a user always has a default profile automatically signed in with their work or school account'),
     R('Aanmelden in Edge staat aan', _E + '~policy~microsoft_edge_browsersignin', {'_browsersignin': '_1'}, gp='Browser sign-in settings'),
     R('Synchroniseren staat altijd aan, zonder vraag', _E + 'v86~policy~microsoft_edge_forcesync', gp='Force synchronization of browser data and do not show the sync consent prompt'),
     R('Geen welkomstscherm', _E + 'v80diff~policy~microsoft_edge_hidefirstrunexperience', gp='Hide the First-run experience and splash screen'),
+    R('Favorietenbalk is altijd te zien', _E + '~policy~microsoft_edge_favoritesbarenabled', gp='Enable favorites bar'),
+    # Google overal (v2.137.1): vast ingesteld, dus niet terug te zetten naar Bing. De eerste vier horen bij elkaar; Edge negeert ze als er een ontbreekt.
+    R('Zoeken gaat met een vaste zoekmachine', _Z + 'enabled', gp='Enable the default search provider'),
+    R('Die zoekmachine is Google', _Z + 'name', {'_defaultsearchprovidername': '=Google'}),
+    R('Zoeken in de adresbalk gaat naar Google', _Z + 'searchurl', {'_defaultsearchprovidersearchurl': '={google:baseURL}search?q={searchTerms}&ie={inputEncoding}'}),
+    R('Zoeksuggesties komen van Google', _Z + 'suggesturl', {'_defaultsearchprovidersuggesturl': '={google:baseURL}complete/search?output=chrome&q={searchTerms}'}),
+    R('Zoekvak op een nieuw tabblad gebruikt ook Google', _E + 'v85diff~policy~microsoft_edge~defaultsearchprovider_newtabpagesearchbox', {'_newtabpagesearchbox': '_redirect'}),
+    R('Geen suggesties van Bing in de adresbalk', _E + 'v81diff~policy~microsoft_edge_addressbarmicrosoftsearchinbingproviderenabled', v='_0'),
+    R('Geen zoeken met Bing in de zijbalk', _E + 'v110~policy~microsoft_edge_searchinsidebarenabled', {'_searchinsidebarenabled': '_2'}),
+    R('Geen Bing-knop op afbeeldingen', _E + 'v95~policy~microsoft_edge_visualsearchenabled', v='_0'),
 ]
 BITLOCKER = [
     R('Schijf wordt automatisch versleuteld', _BL + 'requiredeviceencryption'),
@@ -131,7 +142,7 @@ DELEN = [
     ('edge', 'Apps', 'Microsoft Edge', 'De browser, altijd de nieuwste versie.', 'Niets: Edge staat meestal al op de computer.'),
     ('onedrive', 'Instellingen', 'OneDrive', 'Meldt zich zelf aan en bewaart Bureaublad, Documenten en Afbeeldingen veilig in de cloud.', 'Mappen verhuizen op de achtergrond naar OneDrive. Bij veel bestanden duurt dat even.'),
     ('officebeleid', 'Instellingen', 'Office en Outlook', 'Meldt zich zelf aan en bewaart bestanden altijd als .docx, .xlsx en .pptx.', 'Geen vragen meer bij de eerste keer openen.'),
-    ('edgebeleid', 'Instellingen', 'Edge-synchronisatie', 'Favorieten en wachtwoorden volgen het werkaccount.', 'Edge is aangemeld met het werkaccount.'),
+    ('edgebeleid', 'Instellingen', 'Edge instellen', 'Aangemeld met het werkaccount, zoeken altijd met Google en de favorietenbalk in beeld.', 'Edge zoekt overal met Google in plaats van Bing. Dat staat vast.'),
     ('hello', 'Instellingen', 'Windows Hello', 'Inloggen met gezicht, vinger of pincode in plaats van steeds het wachtwoord.', 'Elke gebruiker stelt bij de eerstvolgende keer inloggen een pincode in.'),
     ('bitlocker', 'Instellingen', 'BitLocker', 'De schijf is versleuteld en de herstelsleutel staat in Entra. Je vindt hem terug bij Apparaten.', 'Niets: versleutelen gebeurt op de achtergrond.'),
 ]
@@ -261,9 +272,12 @@ def _gezet(c: Ctx, f: dict) -> dict:
     return uit
 
 
+_AANGEVULD: dict = {}   # klant -> wanneer de rechten voor het laatst zijn aangevuld
+
+
 def _feiten(c: Ctx) -> dict:
     g = c.g
-    r = parallel({
+    taken = {
         'sku': lambda: g.all('/subscribedSkus'),
         'sc': lambda: g.all(CAT + '?$expand=assignments&$top=100'),
         'dc': lambda: g.all(BETA + '/deviceManagement/deviceConfigurations?$expand=assignments'),
@@ -278,12 +292,24 @@ def _feiten(c: Ctx) -> dict:
         'scripts': lambda: D.lezen(c),
         'datto': lambda: D.sites(c.t.id, c.t.naam),
         'keys': lambda: g.all('/informationProtection/bitlocker/recoveryKeys?$select=deviceId'),
-    })
+    }
+    r = parallel(taken)
+    recht = [k for k, v in r.items() if isinstance(v, ApiFout) and v.status in (401, 403) and 'scope' in str(v).lower()]   # de app mist een recht, niet de beheerder
+    thuis = c.t.id == c.staat.auth.home_tenant
+    if recht and not thuis and time.time() - _AANGEVULD.get(c.t.id, 0) > 600:   # nieuw recht in deze versie: bij de klant aanvullen en dat deel opnieuw lezen
+        _AANGEVULD[c.t.id] = time.time()
+        log.info('Standaardinrichting bij %s: recht ontbreekt (%s), koppeling: %s', c.t.naam, ', '.join(recht), c.t.rechten_nu())
+        c.staat.auth.vergeet(c.t.id)
+        r.update(parallel({k: taken[k] for k in recht}))
+        recht = [k for k in recht if isinstance(r[k], ApiFout)]
     for k in ('sc', 'dc', 'apps', 'conf'):   # zonder deze is er geen eerlijk oordeel te geven
         if isinstance(r[k], Exception):
             raise r[k]
     f = {k: (v if not isinstance(v, Exception) else ([] if k not in ('join',) else {})) for k, v in r.items()}
     f['fouten'] = {k: str(v)[:200] for k, v in r.items() if isinstance(v, Exception)}
+    f['recht'] = recht
+    for k in recht:
+        f['fouten'][k] = 'De app mist hier nog een recht. ' + ('Bovenaan dit scherm kan het worden bijgewerkt.' if thuis else 'Meestal is dat binnen een paar minuten vanzelf aangevuld; vernieuw daarna dit scherm.')
     f['nietGelezen'] = []
     f['groepen'] = _groepnamen(c, {(a.get('target') or {}).get('groupId') for k in ('sc', 'dc', 'gp', 'apps', 'ap', 'scripts') for p in f[k] for a in p.get('assignments') or []})
     f['tenant'], f['prof'], f['bewust'] = c.t.id, {}, V.behouden(c.t.id)
@@ -299,6 +325,8 @@ def _punt(tekst: str, s: str, uitleg: str = '', pid: str = '') -> dict:
 
 def _goed(r: dict, rij: dict, tenant: str) -> bool:
     def gelijk(wil: str, v: str) -> bool:
+        if str(wil).startswith('='):
+            return v.strip().lower() == wil[1:].lower()
         return v.strip('{}').lower() in (tenant.lower(), '%organizationid%') if wil == '{tenant}' else v == str(wil)
     if r['v'].isdigit():   # minimumlengte: langer mag ook
         return rij['v'].isdigit() and int(rij['v']) >= int(r['v'])
@@ -523,7 +551,7 @@ def _stand(c: Ctx) -> dict:
         delen.append({'key': k, 'group': groep, 'title': titel, 'what': wat, 'notice': merkt, 'state': _samen(p), 'points': p, 'todo': sum(x['s'] in ('mist', 'deels', 'dubbel') or x['s'] == 'anders' and x['pid'] in kan for x in p)})
     from .rechten import is_directie
     return {'license': lic, 'parts': delen, 'devices': len([d for d in f['dev'] if str(d.get('managedDeviceOwnerType') or '').lower() != 'personal']), 'bitlocker': _sleutels(f),
-            'datto': f['datto'], 'names': D.namen_stand(c, f), 'unread': f['nietGelezen'], 'existing': f['kand'], 'mayUpdates': is_directie(c.staat)}
+            'datto': f['datto'], 'names': D.namen_stand(c, f), 'unread': f['nietGelezen'], 'rights': bool(f['recht']) and c.t.id == c.staat.auth.home_tenant, 'existing': f['kand'], 'mayUpdates': is_directie(c.staat)}
 
 
 @api('std.stand')
@@ -573,7 +601,7 @@ def _getal(did: str, v: int, vsj: str | None = None) -> dict:
 
 
 def _inst(r: dict, tenant: str) -> dict:
-    kids = [_tekst(_kid(r, k), tenant) if v == '{tenant}' else _getal(_kid(r, k), v) if isinstance(v, int) else _keuze(_kid(r, k), v) for k, v in r['kids'].items()]
+    kids = [_tekst(_kid(r, k), tenant) if v == '{tenant}' else _tekst(_kid(r, k), v[1:]) if str(v).startswith('=') else _getal(_kid(r, k), v) if isinstance(v, int) else _keuze(_kid(r, k), v) for k, v in r['kids'].items()]
     isj, vsj = SJ.get(r['id'].replace(_BL, ''), (None, None)) if r['id'].startswith(_BL) else (None, None)
     return _keuze(r['id'], r['v'], kids, isj, vsj)
 
@@ -731,7 +759,7 @@ def _autopilot_zet(c: Ctx, f: dict, sjabloon: str, beheerder: bool) -> str:
 
 
 def _autopilot_profiel(c: Ctx, f: dict, sjabloon: str, beheerder: bool) -> None:
-    body = {'@odata.type': G + 'azureADWindowsAutopilotDeploymentProfile', 'displayName': AP_NAAM, 'description': UITLEG, 'locale': 'nl-NL', 'deviceType': 'windowsPc',
+    body = {'@odata.type': G + 'azureADWindowsAutopilotDeploymentProfile', 'displayName': AP_NAAM, 'description': 'Gemaakt door Justdata beheer', 'roleScopeTagIds': [], 'locale': 'nl-NL', 'deviceType': 'windowsPc',
             'hardwareHashExtractionEnabled': True, 'preprovisioningAllowed': True, 'deviceNameTemplate': sjabloon,
             'outOfBoxExperienceSetting': {'privacySettingsHidden': True, 'eulaHidden': True, 'userType': 'administrator' if beheerder else 'standard', 'deviceUsageType': 'singleUser',
                                           'keyboardSelectionPageSkipped': True, 'escapeLinkHidden': True}}
@@ -785,13 +813,18 @@ def _updates_zet(c: Ctx, f: dict) -> str:
     if W._JOB['bezig'] or W._FORCEER['bezig']:
         raise ApiFout('De updatecijfers worden net opgehaald. Probeer dit onderdeel over een paar minuten opnieuw.')
     staat, tid, naam = c.staat, c.t.id, c.t.naam
+    stap = lambda tekst, deel=None: klussen.stap(c, tekst, deel)   # noqa: E731
+    if B._BIJ.locked():
+        stap('Wachten tot de vorige updatewijziging klaar is')
     with B._BIJ:
+        stap('Computers van deze klant ophalen', 0.1)
         if f['dev'] and tid not in W._JOB['intune']:   # cijfers van deze klant zijn er nog niet: zelf ophalen
             W._lees(staat, {'id': tid, 'name': naam}, W._JOB['fouten'], W._JOB['zonder'])
         B._opnieuw_lezen(c, tid)   # een net vervangen ring telt niet meer mee
-        if f['dev'] and W._JOB['datto'] is None:
-            W._JOB['datto'] = W._datto()
-            PB.verrijken(W._JOB['datto'])
+        los = f['dev'] and W._JOB['datto'] is None
+        if los:   # Windows-updates nog niet geopend: de bekende apparatenlijst is genoeg, het beleid van deze klant wordt zo vers gelezen
+            stap('Computers in Datto RMM opzoeken', 0.2)
+            W._JOB['datto'] = W._datto(False)
         try:
             o = B._org(tid)
         except ApiFout:
@@ -803,8 +836,11 @@ def _updates_zet(c: Ctx, f: dict) -> str:
         rij = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': _wie() or str((staat.auth.account or {}).get('name') or ''), 'level': stand, 'from': van, 'to': tot,
                'drivers': drivers, 'server': server, 'set': instel}
         if o and o['devices']:
-            tekst = B._klant_instellen(staat, o['key'], body, rij, instel, W._component_stand(LO.COMPONENT)[1])
+            tekst = B._klant_instellen(staat, o['key'], body, rij, instel, W._component_stand(LO.COMPONENT)[1], stap)
+            stap('Afronden', 0.9)
             LO.sturen(staat)
+            if los:
+                PB.verrijken(W._JOB['datto'])   # de andere klanten rustig op de achtergrond
             return tekst
         if f['dev']:
             raise ApiFout('De computers van deze klant zijn niet te lezen. Stel het in bij Bewaking > Windows-updates.')
@@ -819,7 +855,9 @@ def _updates_zet(c: Ctx, f: dict) -> str:
 
 def _uitvoeren(c: Ctx, sleutel: str, b: dict) -> dict:
     """Een onderdeel. Leest de stand steeds vers: een collega of een vorig onderdeel kan net iets gewijzigd hebben."""
+    klussen.stap(c, 'Kijken wat er nu staat', 0.05)
     f = _probeer(c, lambda: _feiten(c))
+    klussen.stap(c, 'Inrichten', 0.3 if sleutel != 'updates' else None)
     doel = b['doel']
     # vervangen alleen als de standaard voor iedereen geldt; anders zou de rest van de klant ineens zonder zitten
     heel = doel['kind'] == 'all_devices' and not (sleutel == 'office' and b['office'] == 'nieuw')
@@ -842,6 +880,7 @@ def _uitvoeren(c: Ctx, sleutel: str, b: dict) -> dict:
             doel = {'kind': 'group', 'groupId': _groep_op_regel(c, NIEUW_GROEP, f'(device.enrollmentProfileName -eq "{profiel}")')}
         t = _probeer(c, lambda: _app(c, f, sleutel, doel))
     if doen:
+        klussen.stap(c, 'Het oude weghalen (kopie wordt bewaard)', 0.8)
         t += _probeer(c, lambda: V.opruimen(c, f, sleutel, doen, b['later'](sleutel) if b.get('later') else set()))
     c.t.weg('std.stand', 'in.profielen', 'in.apps', 'in.inschrijving', 'autopilot')
     return {'tekst': t}

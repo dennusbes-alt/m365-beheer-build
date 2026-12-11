@@ -129,7 +129,8 @@ def in_profile_detail(c: Ctx, b: dict) -> dict:
         p = r['p']
         return {'kind': soort, 'name': p.get('name') or '', 'desc': p.get('description') or '', 'platforms': p.get('platforms') or '', 'technologies': p.get('technologies') or '',
                 'settings': rijen, 'top': top, 'templated': bool((p.get('templateReference') or {}).get('templateId'))}
-    l = _probeer(c, lambda: c.g.all(f'{PADB[soort]}/{pid}/definitionValues?$expand=definition($select=id,displayName,classType,categoryPath,explainText),presentationValues($expand=presentation)'))
+    from .h_klantvervang import gp_waarden
+    l = _probeer(c, lambda: gp_waarden(c.g, f'{PADB[soort]}/{pid}', 'id,displayName,classType,categoryPath,explainText'))
     p = _probeer(c, lambda: c.g.get(f'{PADB[soort]}/{pid}?$select=displayName,description'))
     uit = []
     for x in l:

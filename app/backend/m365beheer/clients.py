@@ -63,6 +63,19 @@ class ApiFout(Exception):
         self.status = status
 
 
+def ms_tekst(t) -> str:
+    """Intune verpakt een fout als JSON-tekst in de foutmelding ({"_version": 3, "Message": "... - Operation ID (for customer support): ..."}): alleen de zin zelf."""
+    t = str(t or '')
+    m = re.search(r'\{\s*"_version"\s*:.*?"Message"\s*:\s*"((?:[^"\\]|\\.)*)', t, re.S)
+    if not m:
+        return t
+    zin = re.sub(r'\\(.)', lambda x: {'r': ' ', 'n': ' ', 't': ' '}.get(x[1], x[1]), re.sub(r'\\u([0-9a-fA-F]{4})', lambda x: chr(int(x[1], 16)), m[1]))
+    zin = re.split(r'\s+-\s+Operation ID', zin)[0].strip()
+    if 'scope' in zin.lower():   # de lijst met rechten achteraan zegt een beheerder niets
+        zin = re.split(r'(?<=scopes):', zin)[0].strip()
+    return (t[:m.start()] + (zin or 'onbekende fout van Intune')).strip()
+
+
 _SESSIES: dict[bool, requests.Session] = {}
 _sessie_lock = threading.Lock()
 _LOKAAL = threading.local()
@@ -227,7 +240,7 @@ class Graph:
                 tekst = e.get('message') or e.get('code') or r.text
             except ValueError:
                 tekst = r.text or r.reason
-            raise ApiFout(tekst, r.status_code)
+            raise ApiFout(ms_tekst(tekst), r.status_code)
         if r.status_code == 204 or not r.content:
             return {}
         try:

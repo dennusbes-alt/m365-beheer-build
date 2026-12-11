@@ -276,7 +276,7 @@ td.r, th.r { text-align: right }
 .loading { display: flex; gap: 12px; align-items: center; color: var(--mu); padding: 30px; justify-content: center }
 
 /* ---------- overlays ---------- */
-.toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 90; max-width: 460px }
+.toasts { position: fixed; right: 20px; bottom: calc(20px + var(--klus-h, 0px)); display: flex; flex-direction: column; gap: 8px; z-index: 90; max-width: 460px }
 .toast { background: var(--sl); color: #fff; padding: 11px 14px; border-radius: 10px; box-shadow: var(--sh2); font-size: 13.5px; border-left: 5px solid var(--cy); display: flex; gap: 10px; align-items: flex-start; animation: inn .2s ease-out }
 .toast.e { background: var(--rd); border-color: #fff }
 .toast.g { background: var(--gr); border-color: #b8f0d2 }
@@ -4858,6 +4858,50 @@ section:first-of-type > .unn-kop { margin-top: 0 }
 .stdi-log { margin-top: 16px; font-size: 13.5px } .stdi-log summary { cursor: pointer; color: var(--mu); display: inline-flex; align-items: center; gap: 7px } .stdi-log > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--bd) } .stdi-log small { display: block; color: var(--mu) }
 @media (max-width: 640px) { .stdi-oud > div { flex-direction: column; align-items: stretch } .stdi-oud select { width: 100% } }
 .stdi-naam { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 14px; color: var(--mu) } .stdi-naam input { flex: 1 1 260px } .stdi-naam input.kort { flex: 0 0 130px; width: 130px } .stdi-naam b { color: var(--navy) } .stdi-naam .fout { color: var(--rd) }
+.stdi-deel.tmap { max-width: 980px }
+.tmap-vak { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 16px; margin-top: 12px }
+.tmap-lijst { max-height: 46vh; overflow: auto; border: 1px solid var(--bd); border-radius: 10px; margin-top: 8px }
+.tmap-team { border-bottom: 1px solid var(--bd); padding: 9px 13px } .tmap-team:last-child { border-bottom: 0 } .tmap-team.aan { background: #f2f9fd }
+.tmap-kop { display: flex; align-items: center; gap: 10px } .tmap-kop > label { flex: 1; min-width: 0 } .tmap-kop .linkknop { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 13px }
+.tmap-libs { padding: 8px 0 4px 26px; display: grid; gap: 7px } .tmap-libs small { color: var(--mu); font-size: 12.5px } .tmap-libs small.let { display: block; color: #8a5a00 } .tmap-leden { display: flex; align-items: center; gap: 6px }
+.tmap-voorbeeld { background: #f5f9fc; border: 1px solid var(--bd); border-radius: 12px; padding: 13px 15px; align-self: start } .tmap-voorbeeld > b { color: var(--navy); font-size: 14px } .tmap-voorbeeld small { color: var(--mu); line-height: 1.45; display: block }
+.tmap-voorbeeld ul { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; font-size: 13.5px } .tmap-voorbeeld li { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere } .tmap-voorbeeld li svg { flex: none; color: var(--hd) } .tmap-voorbeeld li.sub { padding-left: 22px } .tmap-voorbeeld li.sub svg { color: #d99a1c } .tmap-voorbeeld li.leeg { color: var(--mu) }
+@media (max-width: 760px) { .tmap-vak { grid-template-columns: 1fr } }
 .stdi-nkop { display: flex; gap: 8px 22px; flex-wrap: wrap; margin: 14px 0 8px }
 .stdi-namen { border: 1px solid var(--bd); border-radius: 10px; max-height: 340px; overflow: auto } .stdi-namen > div { display: grid; grid-template-columns: minmax(190px, 1.2fr) 1fr 1.3fr; gap: 12px; align-items: center; padding: 9px 13px; border-bottom: 1px solid var(--bd); font-size: 14px } .stdi-namen > div:last-child { border-bottom: 0 } .stdi-namen small { color: var(--mu); font-size: 13px } .stdi-namen span b { color: var(--navy) }
 @media (max-width: 640px) { .stdi-namen > div { grid-template-columns: 1fr; gap: 3px } }
+
+/* Klussen op de achtergrond (v2.137.1): rechtsonder, op elk scherm */
+.klus-dock { position: fixed; right: 20px; bottom: 16px; z-index: 89; display: grid; gap: 8px; width: min(360px, calc(100vw - 40px)) }
+.klus-chip { display: flex; align-items: center; background: var(--card, #fff); border: 1px solid var(--bd); border-radius: 14px; box-shadow: 0 6px 22px rgba(0, 40, 70, .16); min-height: 60px }
+.klus-chip.fout { border-color: var(--rd) }
+.klus-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 14px }
+.klus-open:hover { background: var(--acl) }
+.klus-ring { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--cy) calc(var(--p) * 1%), var(--bd) 0) }
+.klus-ring > b { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--card, #fff); font-size: 12px }
+.klus-chip.ok .klus-ring { background: var(--gr) } .klus-chip.ok .klus-ring > b { color: var(--gr) }
+.klus-chip.fout .klus-ring { background: var(--rd) } .klus-chip.fout .klus-ring > b { color: var(--rd) }
+.klus-t { min-width: 0; display: grid }
+.klus-t b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px }
+.klus-t small { color: var(--mu); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.klus-x { flex: none; border: 0; background: none; padding: 10px; cursor: pointer; color: var(--mu) }
+.klus-kop { display: flex; justify-content: space-between; gap: 12px; color: var(--mu) } .klus-kop b { color: var(--tx, inherit) }
+.klus-draai { flex: none; width: 15px; height: 15px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--bd); border-top-color: var(--cy); animation: klusdraai .9s linear infinite }
+@keyframes klusdraai { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .klus-draai { animation-duration: 4s } }
+
+/* Vervangingsrapport (sales) */
+.vv-tel { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px }
+.vv-tel button { flex: 1 1 120px; text-align: left; border: 1px solid var(--bd); border-left: 4px solid #8a97a5; border-radius: 10px; background: #fff; padding: 8px 12px; font: inherit; font-size: 12.5px; color: #323841; cursor: pointer }
+.vv-tel button b { display: block; font-size: 21px; line-height: 1.15; color: var(--navy, #003f6b) }
+.vv-tel button.nu { border-left-color: #c0392b } .vv-tel button.plan { border-left-color: #a86400 } .vv-tel button.bij { border-left-color: #1b7ea9 } .vv-tel button.ok { border-left-color: #1b8a55 }
+.vv-tel button:hover, .vv-tel button.on { background: #f2f9fd; border-top-color: #00aeef; border-right-color: #00aeef; border-bottom-color: #00aeef }
+.vv-vak { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 18px }
+.vv-vak aside textarea, .vv-vak aside input { width: 100% }
+.vv-kop, .vv-lijst > div { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) 168px; gap: 12px; align-items: center }
+.vv-kop { font-size: 12px; font-weight: 700; color: #5b6b7a; padding: 0 12px 6px }
+.vv-lijst { max-height: 48vh; overflow: auto; border: 1px solid var(--bd); border-radius: 10px }
+.vv-lijst > div { padding: 9px 12px; border-bottom: 1px solid var(--bd) } .vv-lijst > div:last-child { border-bottom: 0 } .vv-lijst > div.uit { opacity: .5 }
+.vv-lijst small { display: block; color: #5b6b7a; font-size: 12px; overflow-wrap: anywhere }
+.vv-lijst select { width: 100%; font-weight: 700 } .vv-lijst select.nu { color: #c0392b } .vv-lijst select.plan { color: #a86400 } .vv-lijst select.bij { color: #1b7ea9 } .vv-lijst select.ok { color: #1b8a55 }
+@media (max-width: 820px) { .vv-vak { grid-template-columns: 1fr } .vv-kop { display: none } .vv-lijst > div { grid-template-columns: 1fr } }

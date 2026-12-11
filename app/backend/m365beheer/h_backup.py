@@ -395,22 +395,32 @@ _DATTO_SESSIE = _datto_sessie()
 _DATTO_SLOT = threading.BoundedSemaphore(3)   # maximaal 3 aanvragen tegelijk naar Datto
 
 
+STORING = 'Storing bij Datto zelf. Je ziet de laatst bekende stand; de app probeert het elke paar minuten vanzelf opnieuw.'
+
+
 def _datto_get(pad: str, params: dict | None = None, sleutels=None) -> Any:
     sl = sleutels or _sleutels('datto')
     if not sl:
         raise ApiFout('Geen Datto-sleutels ingesteld.')
     # Datto breekt verbindingen af als er te veel tegelijk lopen (SSL EOF). Dan kort wachten en opnieuw (max. 5 keer), zonder lange pauzes.
-    with _DATTO_SLOT:
-        for poging in range(5):
-            try:
+    # Een storing bij Datto zelf (5xx, gezien bij Endpoint Backup) duurt meestal maar even: ook dan opnieuw, met wat meer tijd ertussen.
+    for poging in range(5):
+        wacht = 0.4 * (poging + 1)
+        try:
+            with _DATTO_SLOT:
                 r = _DATTO_SESSIE.get(DATTO + pad, params=params or {}, auth=sl, headers={'Accept': 'application/json'}, timeout=60)
+            if r.status_code < 500 or poging == 4:
                 break
-            except requests.exceptions.RequestException as e:
-                if poging == 4:
-                    raise ApiFout(f'Datto is niet bereikbaar: {type(e).__name__}') from None
-                time.sleep(0.4 * (poging + 1))
+            wacht = 2.0 * (poging + 1)
+        except requests.exceptions.RequestException as e:
+            if poging == 4:
+                raise ApiFout(f'Datto is niet bereikbaar: {type(e).__name__}') from None
+        time.sleep(wacht)
     if r.status_code in (401, 403):
         raise ApiFout(f'Datto weigert de toegang ({r.status_code}). Controleer de API-sleutels.', r.status_code)
+    if r.status_code >= 500:
+        log.info('Datto %s bij %s: %s', r.status_code, pad, r.text[:200])
+        raise ApiFout(STORING, r.status_code)
     if r.status_code >= 400:
         raise ApiFout(f'Datto {r.status_code}: {r.text[:200]}', r.status_code)
     return r.json() if r.content else {}
@@ -1029,6 +1039,7 @@ def _uniview_epb(nu: datetime) -> list[dict]:
 _CACHE: dict = {}
 _JOB: dict = {'bezig': False, 'start': 0.0, 'eind': 0.0, 'bronnen': {}}
 _job_lock = threading.Lock()
+OPNIEUW, OPNIEUW_SEC = 5, 180   # na een storing bij de bron: zo vaak en met zoveel seconden ertussen
 VERS_SEC = 300   # zolang wordt een afgerond overzicht hergebruikt (Vernieuwen haalt altijd opnieuw op)
 
 
@@ -1055,7 +1066,7 @@ def _start() -> None:
         try:
             items = fn(nu)
             with _job_lock:
-                _JOB['bronnen'][naam].update(status='klaar', items=items, sec=round(time.time() - begin))
+                _JOB['bronnen'][naam].update(status='klaar', fout='', items=items, sec=round(time.time() - begin))
             try:
                 _dagen_bewaren(items)
             except Exception as e:  # noqa: BLE001
@@ -1073,6 +1084,17 @@ def _start() -> None:
         finally:
             with _job_lock:
                 _JOB.update(bezig=False, eind=time.time())
+                gestart = _JOB['start']
+                kapot = [k for k, v in _JOB['bronnen'].items() if v['fout'] == STORING]
+        for _ in range(OPNIEUW):   # alleen de bron met een storing opnieuw, tot hij het weer doet
+            if not kapot:
+                return
+            time.sleep(OPNIEUW_SEC)
+            if _JOB['start'] != gestart or _JOB['bezig']:   # intussen vernieuwd of afgemeld
+                return
+            for naam in kapot:
+                achtergrond_fn(lambda n=naam: een(n, taken[n]))()
+            kapot = [k for k in kapot if (_JOB['bronnen'].get(k) or {}).get('fout') == STORING]
     threading.Thread(target=alles, daemon=True, name='backup').start()
 
 

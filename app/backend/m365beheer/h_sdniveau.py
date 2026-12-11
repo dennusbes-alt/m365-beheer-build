@@ -238,8 +238,10 @@ LEVERING = re.compile(r'^\s*Levering hardware offerte\b', re.I)
 
 def is_levering(t: dict) -> bool:
     """v2.123.15: hardwareticket uit een offerte (tot v2.123.14 door de app gemaakt): geen servicedeskwerk, dus niet in de queue,
-    triage, Monitoring, SLA en klantcijfers. Bij de klant en in Voorraad blijft het te vinden."""
-    return bool(LEVERING.match(str((t or {}).get('title') or '')))
+    triage, Monitoring, SLA en klantcijfers. In Voorraad en met zoeken blijft het te vinden.
+    v2.137.1: ook een ticket 'Uitvoering offerte ...' waarvan het werk via een project loopt (h_uitvoering)."""
+    from .h_uitvoering import via_project
+    return bool(LEVERING.match(str((t or {}).get('title') or ''))) or via_project(t)
 
 
 def _queue_tickets(queue, max_: int = 300) -> list[dict]:
