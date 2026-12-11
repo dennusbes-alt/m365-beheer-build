@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
-import { Msg, openModal, toast } from './overlays.jsx';
+import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { LicentieBijKeuze, LicentieOpzegKeuze, LicentieOpzegUitleg, licKlaar, licVelden, opzegKlaar, opzegVelden } from './Licenties.jsx';
@@ -146,6 +146,17 @@ function UitDienstVenster({ t, omg, opts, close }) {
     close(true);
   };
   const kan = naam && !bezig && (doen.lic || doen.server || (doen.m365 && kanM365)) && (!doen.lic || opzegKlaar(lic)) && (!doen.server || (srv.sam && (!onbekend || srv.zeker)));
+  // In de procedure: de medewerker staat niet (meer) op de server, dus deze stap meteen afronden
+  const geenAccount = async () => {
+    const delen = v.sur.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+    const lijkt = adLijst.filter((u) => delen.some((w) => `${u.name} ${u.sam}`.toLowerCase().includes(w)));
+    if (lijkt.length && !await ask(`In de lijst ${lijkt.length === 1 ? 'staat' : 'staan'} wel ${lijkt.slice(0, 3).map((u) => `${u.name} (${u.sam})`).join(', ')}.\n\nIs dat iemand anders dan ${naam}? Dan kun je deze stap afronden.`, 'Ja, iemand anders')) return;
+    setBezig(true);
+    const r = await act('tel.proc.server', { id: opts.runId, ticketId: t.id, hoe: `Geen actief serveraccount gevonden voor ${naam} in de lijst van ${cfg.dc || 'de server'} (${adLijst.length} gebruikers)` }, { msg: 'Stap afronden...' });
+    setBezig(false);
+    if (r) { toast('Stap Serveraccount is afgerond.', 'g'); close(true); }
+  };
+  const kanZonder = opts.alleenServer && opts.runId && adLijst && (!srv.sam || onbekend);
   const start = async () => {
     setBezig(true);
     const gedaan = [];
@@ -202,9 +213,10 @@ function UitDienstVenster({ t, omg, opts, close }) {
             onAuto={(u) => { if (!srv.hand) setSrv((o) => ({ ...o, sam: u.sam })); if (u.upn) setV((o) => (o.email ? o : { ...o, email: u.upn })); }} /></div>
           <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
         </div>}
-        {doen.server && adLijst && !srv.sam && <Msg kind="info">Kies het account van {naam || 'de medewerker'} uit de lijst. Staat het er niet in, dan is er geen actief serveraccount{opts.alleenServer ? ': sluit dit venster en leg dat in de procedure vast' : ': haal dan het vinkje weg'}.</Msg>}
+        {doen.server && adLijst && !srv.sam && <Msg kind="info">Kies het account van {naam || 'de medewerker'} uit de lijst. Staat het er niet in, dan is er geen actief serveraccount{opts.alleenServer ? ', of is het al uitgeschakeld' : ': haal dan het vinkje weg'}.</Msg>}
         {doen.server && onbekend && <><Msg kind="warn"><b>{srv.sam} staat niet in de lijst met actieve gebruikers van de server.</b> Kies het account uit de lijst. Staat de medewerker er niet in, dan is er geen serveraccount of is het al uitgeschakeld.</Msg>
           <Check checked={srv.zeker} onChange={(x) => setSrv({ ...srv, zeker: x })}>Ik heb op de server gekeken: dit account bestaat wel</Check></>}
+        {doen.server && kanZonder && <div className="btns" style={{ marginTop: 8 }}><Btn icon={CheckCircle2} disabled={bezig || !naam} onClick={geenAccount}>Staat niet in de lijst: stap afronden</Btn></div>}
       </div>}
       {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>
