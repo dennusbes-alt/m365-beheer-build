@@ -887,6 +887,7 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
                 else:
                     _FORCEER['klaar'] += 1
         from .h_omgevingen import _quickjob
+        veel = sum(1 for d in gekozen if d['via'] == 'datto') > 40   # Datto staat 100 opdrachten per minuut toe en blokkeert anders het adres
         for d in gekozen:
             if d['via'] != 'datto':
                 continue
@@ -898,6 +899,8 @@ def _uitvoeren(staat, rid: str, regels: dict, gekozen: list, meta: dict, comp: s
             except Exception as e:  # noqa: BLE001
                 regels[d['id']]['error'] = 'Datto: ' + str(e)[:220]
             _FORCEER['klaar'] += 1
+            if veel:
+                time.sleep(LO.TUSSEN)
     except Exception as e:  # noqa: BLE001
         log.exception('Windows-update forceren')
         _FORCEER['fout'] = str(e)[:200]

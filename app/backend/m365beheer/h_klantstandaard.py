@@ -794,6 +794,17 @@ def _hello_zet(c: Ctx, f: dict, doel: dict) -> str:
     return tekst
 
 
+def _wacht_op_cijfers(c: Ctx, hooguit: int = 1800) -> None:
+    """Loopt Windows-updates net alle klanten na, dan wachten in plaats van weigeren. Een update forceren zit niet in de weg: dat gaat over ander beleid."""
+    from . import h_winupdates as W
+    eind = time.time() + hooguit
+    while W._JOB['bezig']:
+        if time.time() > eind:
+            raise ApiFout('Het ophalen van de updatecijfers van alle klanten duurt te lang. Er is niets gewijzigd bij deze klant.')
+        klussen.stap(c, f"Wachten tot de updatecijfers van alle klanten binnen zijn: {W._JOB['klaar']} van {W._JOB['totaal']}")
+        time.sleep(1)
+
+
 def _updates_vervang(c: Ctx, f: dict, doen: dict) -> str:
     weg = V.ringen_weg(c, f, doen)
     try:
@@ -810,8 +821,7 @@ def _updates_zet(c: Ctx, f: dict) -> str:
     from . import h_winupdates as W, h_wubeheer as B, h_wulokaal as LO, h_wupatch as PB
     from .h_omgevingen import _wie
     B._eis(c)
-    if W._JOB['bezig'] or W._FORCEER['bezig']:
-        raise ApiFout('De updatecijfers worden net opgehaald. Probeer dit onderdeel over een paar minuten opnieuw.')
+    _wacht_op_cijfers(c)
     staat, tid, naam = c.staat, c.t.id, c.t.naam
     stap = lambda tekst, deel=None: klussen.stap(c, tekst, deel)   # noqa: E731
     if B._BIJ.locked():
@@ -855,6 +865,8 @@ def _updates_zet(c: Ctx, f: dict) -> str:
 
 def _uitvoeren(c: Ctx, sleutel: str, b: dict) -> dict:
     """Een onderdeel. Leest de stand steeds vers: een collega of een vorig onderdeel kan net iets gewijzigd hebben."""
+    if sleutel == 'updates':   # voor het weghalen van een oude ring: de klant zit dan nooit zonder terwijl er gewacht wordt
+        _wacht_op_cijfers(c)
     klussen.stap(c, 'Kijken wat er nu staat', 0.05)
     f = _probeer(c, lambda: _feiten(c))
     klussen.stap(c, 'Inrichten', 0.3 if sleutel != 'updates' else None)
