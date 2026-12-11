@@ -67,7 +67,7 @@ function VerstuurVenster({ o, replaces, close }) {
   return (
     <>
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Send size={18} />{replaces ? 'Opnieuw versturen' : 'Naar de klant sturen'}: offerte {o.nr}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>{o.company} · {o.title}. De app maakt de PDF van de goedgekeurde offerte en stuurt hem naar de gekozen persoon.
+      <div className="hint" style={{ marginTop: 0 }}>{o.company} · {o.title}. De app maakt de PDF van de offerte en stuurt hem naar de gekozen persoon.
         {replaces ? ' De vorige verzending wordt ingetrokken (Signify) of vervalt (e-mail).' : ''}</div>
       {d.error && <Msg kind="err">{d.error}</Msg>}
       <div className="oa-via">

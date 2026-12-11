@@ -3,7 +3,7 @@ h_contractdocs + Signify) in één beeld, zodat in Sales > Verkoopkansen per kan
 
 `stand(kansen)` -> {kansId: {items: [{kind, title, label, color, who, wait}], next: {text, who, wait}, waitCustomer, action}}
 - kind 'offerte' = werkofferte (OA...), 'docs' = een contractdocument (ook de offerte uit Contractdocumenten).
-- wait: 'klant' (ligt bij de klant: verstuurd, ter ondertekening), 'intern' (interne goedkeuring), 'sales' (sales moet iets doen),
+- wait: 'klant' (ligt bij de klant: verstuurd, ter ondertekening), 'sales' (sales moet iets doen),
   'klaar' (getekend/akkoord) of ''.
 Contractdocumenten horen bij een kans via de index (opportunityId); zonder kans in de index bij de open kans van hetzelfde bedrijf,
 maar nooit bij een kans die uit een werkofferte komt (een offerte voor bijv. een telefoon staat los van NDA/SLA/VWO).
@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 
 log = logging.getLogger('m365beheer')
-VOLGORDE = {'sales': 0, 'klant': 1, 'intern': 2, 'klaar': 3, '': 4}   # wat bovenaan de kans komt als 'nu'
+VOLGORDE = {'sales': 0, 'klant': 1, 'klaar': 2, '': 3}   # wat bovenaan de kans komt als 'nu'
 
 
 def _offertes(per_kans: dict, ids: set) -> None:
@@ -38,8 +38,8 @@ def _offertes(per_kans: dict, ids: set) -> None:
             label, kleur, wait = 'Geen lopende verzending: opnieuw versturen of afgewezen vastleggen', 'o', 'sales'
         else:
             label = OA.STATUS.get(s, s or '')
-            kleur = {'aangevraagd': 'o', 'in_behandeling': 'o', 'ter_goedkeuring': 'o', 'goedgekeurd': 'b', 'in_uitvoering': 'g', 'afgerond': 'g', 'afgewezen': 'r'}.get(s, '')
-            wait = {'aangevraagd': 'sales', 'in_behandeling': 'sales', 'ter_goedkeuring': 'intern', 'goedgekeurd': 'sales', 'in_uitvoering': 'klaar',
+            kleur = {'aangevraagd': 'o', 'in_behandeling': 'o', 'in_uitvoering': 'g', 'afgerond': 'g', 'afgewezen': 'r'}.get(s, '')
+            wait = {'aangevraagd': 'sales', 'in_behandeling': 'sales', 'in_uitvoering': 'klaar',
                     'afgerond': 'klaar', 'afgewezen': ''}.get(s, '')
         per_kans.setdefault(int(kid), []).append({'kind': 'offerte', 'id': o.get('id'), 'title': f"Werkofferte {o.get('nr')}", 'label': label, 'color': kleur,
                                                   'wait': wait, 'who': OA.actiepunt(o).get('text') or ''})
@@ -128,7 +128,7 @@ def stand(kansen: list[dict]) -> dict:
     for kid, items in per_kans.items():
         items.sort(key=lambda x: (VOLGORDE.get(x['wait'], 9), x['kind'] != 'offerte'))
         eerste = items[0]
-        tekst = eerste['who'] if eerste['wait'] in ('sales', 'intern') and eerste['who'] else f"{eerste['title']}: {eerste['label']}"
+        tekst = eerste['who'] if eerste['wait'] == 'sales' and eerste['who'] else f"{eerste['title']}: {eerste['label']}"
         nu = {'text': tekst, 'wait': eerste['wait'], 'title': eerste['title']}
         uit[kid] = {'items': items, 'next': nu, 'waitCustomer': sum(1 for x in items if x['wait'] == 'klant'),
                     'action': sum(1 for x in items if x['wait'] == 'sales')}

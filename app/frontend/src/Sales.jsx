@@ -32,9 +32,9 @@ export default function Sales(props) {
   return (
     <>
       <SubNav los value={deel} onChange={kies} items={[['kansen', 'Verkoopkansen', TrendingUp, 0, 'Pipeline, definitief maken, contract en project'],
-        ['offertes', 'Offerteaanvragen', ClipboardList, oa || 0, 'Aanvragen van medewerkers vanuit tickets en projecten: offerte maken, goedkeuren, versturen, akkoord'],
+        ['offertes', 'Offerteaanvragen', ClipboardList, oa || 0, 'Aanvragen van medewerkers vanuit tickets en projecten: offerte maken, versturen, akkoord'],
         ['docs', 'Contractdocumenten', FileText, wacht ? `${wacht} wacht op handtekening` : 0, 'NDA, verwerkersovereenkomst en SLA: maken, laten tekenen (Signify of e-mail) en terugvinden']]}
-        extra={deel === 'offertes' ? 'Aanvragen van collega’s: wie is aan zet, offerte maken, interne goedkeuring, klant akkoord en uitvoeren.' : deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
+        extra={deel === 'offertes' ? 'Aanvragen van collega’s: wie is aan zet, offerte maken en versturen, klant akkoord en uitvoeren.' : deel === 'docs' ? 'Van gegevens tot getekend (Go), alle versies en de stand bij Signify.' : 'Kansen uit Autotask: invoeren, definitief, contract en project.'} />
       {deel === 'offertes' ? <div className="mg klanten breed"><Offertes sales /></div> : deel === 'docs'
         ? <div className="mg klanten breed"><Suspense fallback={<Loading text="Laden..." />}><ContractDocsOverzicht onTelling={setWacht} /></Suspense></div>
         : <Verkoopkansen {...props} naarDocs={() => kies('docs')} naarOfferte={(id) => { doorgeven.offerte = id; kies('offertes'); }} />}
@@ -651,7 +651,7 @@ function KansPagina({ o, opt, d, beheerder, naarOfferte, onTerug, onOpslaan, onB
     </div>);
 }
 // ---------------------------------------------------------------- stand van werkoffertes en contractdocumenten per kans (h_kansstand.py)
-const WACHT = { sales: ['Sales aan zet', 'o'], klant: ['Wacht op klant', 'b'], intern: ['Wacht op interne goedkeuring', 'o'], klaar: ['Klaar', 'g'] };
+const WACHT = { sales: ['Sales aan zet', 'o'], klant: ['Wacht op klant', 'b'], klaar: ['Klaar', 'g'] };
 
 function StandKort({ p }) {
   const w = WACHT[p.next?.wait];

@@ -4,8 +4,7 @@ Rond proces, overal zichtbaar met duidelijke actiepunten:
   aangevraagd     medewerker (iedereen met Justdata-login), sales krijgt een bel + e-mail
   in_behandeling  sales heeft hem opgepakt en stelt de offerte samen (regels zoals in Sales: producten, licenties (Pax8),
                   abonnementen, telefonie (IPOne), arbeid L1/L2, eenmalige kosten) en kiest arbeid: vaste prijs of nacalculatie
-  ter_goedkeuring wacht op interne goedkeuring door de directie (nooit door wie de offerte maakte)
-  goedgekeurd     sales stuurt hem naar de klant (PDF in Downloads)
+                  en stuurt hem daarna meteen naar de klant (v2.140: geen interne goedkeuring meer, dat kostte alleen tijd)
   verstuurd       wacht op akkoord van de klant
   in_uitvoering   akkoord: alles volgt de facturatiebepalingen
                   - producten (P) naar de bestellijst met het ticket/project als bestemming en de offerteprijs
@@ -14,7 +13,7 @@ Rond proces, overal zichtbaar met duidelijke actiepunten:
                   - arbeid vaste prijs + eenmalige kosten: Fixed Price-contract met mijlpaal (uren worden dan niet nog eens gefactureerd)
                   - arbeid nacalculatie: ticket/project op het Time & Materials-contract van de klant (uren via Facturatie)
   afgerond / afgewezen (klant) / ingetrokken
-Bij afkeuren door de directie gaat de aanvraag terug naar sales (in_behandeling, met de reden).
+Oude standen 'ter_goedkeuring' en 'goedgekeurd' (voor v2.140) leest `_stand` als 'in_behandeling'.
 Gedeeld in GEDEELD 'offerte-aanvragen'. Het ticket of de projecttaak blijft de werkplek; bij een ticket kan er een project van worden gemaakt.
 NIET getest met een echte Autotask: PATCH contractID op Tickets/Projects, Opportunity-velden, ProjectNotes.
 """
@@ -30,7 +29,7 @@ from datetime import datetime, timedelta
 from .clients import ApiFout
 from .context import API, Ctx, api
 from .h_backup import GEDEELD, _zet_auth
-from .rechten import is_beheerder, is_directie, is_sales, is_verkoper
+from .rechten import is_sales, is_verkoper
 
 log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
@@ -39,16 +38,14 @@ SLEUTEL = 'offerte-aanvragen'
 STATUS = {
     'aangevraagd': 'Aangevraagd, wacht op sales',
     'in_behandeling': 'Sales maakt de offerte',
-    'ter_goedkeuring': 'Wacht op interne goedkeuring',
-    'goedgekeurd': 'Goedgekeurd, klaar om te versturen',
     'verstuurd': 'Bij de klant, wacht op akkoord',
     'in_uitvoering': 'Akkoord klant, wordt in gang gezet',
     'afgerond': 'Akkoord klant, afgerond (werk loopt in ticket/project)',
     'afgewezen': 'Klant heeft afgezien',
     'ingetrokken': 'Ingetrokken',
 }
-OPEN = ('aangevraagd', 'in_behandeling', 'ter_goedkeuring', 'goedgekeurd', 'verstuurd', 'in_uitvoering')
-STAP = ['aangevraagd', 'in_behandeling', 'ter_goedkeuring', 'goedgekeurd', 'verstuurd', 'in_uitvoering', 'afgerond']
+OPEN = ('aangevraagd', 'in_behandeling', 'verstuurd', 'in_uitvoering')
+STAP = ['aangevraagd', 'in_behandeling', 'verstuurd', 'in_uitvoering', 'afgerond']
 SOORT = {'P': 'product', 'M': 'licentie', 'A': 'abonnement', 'D': 'abonnement', 'T': 'telefonie', 'B': 'pakket', 'V': 'pakket', 'E': 'pakket',
          'L': 'arbeid', 'S': 'eenmalig', 'X': 'eenmalig'}
 ONDERWERPEN = {'product': 'Producten / hardware', 'licentie': 'Licenties', 'abonnement': 'Abonnementen', 'telefonie': 'Telefonie',
@@ -81,6 +78,9 @@ def _stand(vers: bool = False) -> list:
         lijst = json.loads(w) if w else []
     except ValueError:
         return []
+    for o in lijst if isinstance(lijst, list) else []:   # v2.140: de interne goedkeuring is vervallen, die offertes mogen meteen naar de klant
+        if isinstance(o, dict) and o.get('status') in ('ter_goedkeuring', 'goedgekeurd'):
+            o['status'] = 'in_behandeling'
     for o in lijst if isinstance(lijst, list) else []:   # oude offertes met het hele contact als naam
         if isinstance(o, dict) and o.get('contactName') and not isinstance(o['contactName'], str) or (isinstance(o, dict) and str(o.get('contactName') or '').startswith('{')):
             o['contactName'] = contact_naam(o['contactName'])
@@ -169,11 +169,7 @@ def actiepunt(o: dict) -> dict:
     if s == 'aangevraagd':
         return {'who': 'sales', 'text': 'Sales: aanvraag oppakken'}
     if s == 'in_behandeling':
-        return {'who': 'sales', 'text': 'Sales: offerte samenstellen en ter goedkeuring indienen' + (' (afgekeurd: aanpassen)' if o.get('rejected') else '')}
-    if s == 'ter_goedkeuring':
-        return {'who': 'directie', 'text': 'Directie: offerte intern goedkeuren'}
-    if s == 'goedgekeurd':
-        return {'who': 'sales', 'text': 'Sales: offerte naar de klant sturen (e-mail of Signify)'}
+        return {'who': 'sales', 'text': 'Sales: offerte naar de klant sturen (e-mail of Signify)' if (o.get('quote') or {}).get('regels') else 'Sales: offerte maken en naar de klant sturen'}
     if s == 'verstuurd':
         if o.get('signed'):
             return {'who': 'sales', 'text': f"Sales: getekend via Signify door {o['signed'].get('by') or 'de klant'}, akkoord uitvoeren"}
@@ -189,10 +185,8 @@ def actiepunt(o: dict) -> dict:
 
 def _mag_actie(c: Ctx, o: dict, mail: str) -> bool:
     p = actiepunt(o)['who']
-    # De app-beheerder mag alles, ook een eigen offerte goedkeuren (testen en ingrijpen); anderen keuren hun eigen offerte nooit zelf goed.
     # v2.123.10: sales-stappen zijn altijd van de verkoper (niet van de rest van de directie)
-    return (p == 'sales' and is_verkoper(c.staat)) or (p == 'directie' and is_directie(c.staat) and (o.get('salesMail') != mail or is_beheerder(c.staat))) \
-        or (p == 'aanvrager' and (o.get('byMail') == mail or is_sales(c.staat)))
+    return (p == 'sales' and is_verkoper(c.staat)) or (p == 'aanvrager' and (o.get('byMail') == mail or is_sales(c.staat)))
 
 
 def _vorm(c: Ctx, o: dict, mail: str) -> dict:
@@ -264,14 +258,13 @@ def _notitie(o: dict, titel: str, tekst: str) -> None:
 def meldingen(c: Ctx) -> list[dict]:
     """Voor het meldingencentrum: wat op jou wacht en wat er met je eigen aanvragen gebeurde (laatste 3 dagen)."""
     mail = _mail(c)
-    _onthoud_directie(c)
     grens = (datetime.now() - timedelta(days=3)).strftime('%Y-%m-%d %H:%M')
     uit = []
     for o in _stand():
         if o.get('status') in OPEN and _mag_actie(c, o, mail) and actiepunt(o)['who'] != 'aanvrager':
             uit.append({'id': f"oa-{o['id']}-{o['status']}", 'kind': 'offerte', 'title': actiepunt(o)['text'],
                         'text': f"{o.get('nr')} {o.get('title')} · {o.get('company')}", 'at': str(o.get('statusAt') or '')[11:16], 'go': 'offertes',
-                        'offerId': o['id'], 'urgent': actiepunt(o)['who'] == 'directie'})
+                        'offerId': o['id'], 'urgent': False})
         elif o.get('byMail') == mail and str(o.get('statusAt') or '') >= grens and (o.get('history') or [{}])[-1].get('by') != o.get('by') \
                 and o.get('status') != 'aangevraagd':
             uit.append({'id': f"oa-{o['id']}-{o['status']}", 'kind': 'offerte', 'title': f"Je offerteaanvraag: {STATUS.get(o['status'], '')}",
@@ -297,27 +290,6 @@ def voor_mijn_dag(c: Ctx) -> dict:
     return {'mine': eigen, 'todo': actie}
 
 
-def _goedkeurders() -> list[str]:
-    """E-mailadressen van de directie die de app gebruiken. In de code staan alleen hashes (openbare bouwrepo); daarom onthoudt de app
-    het adres zodra een directielid de offertes opent (GEDEELD 'offerte-goedkeurders')."""
-    try:
-        return list(json.loads(GEDEELD.lees_raw('offerte-goedkeurders', 300) or '[]'))
-    except ValueError:
-        return []
-
-
-def _onthoud_directie(c: Ctx) -> None:
-    mail = _mail(c)
-    if not mail or not is_directie(c.staat) or mail in _goedkeurders():
-        return
-    try:
-        lijst = json.loads(GEDEELD.lees_raw('offerte-goedkeurders', 0) or '[]')
-        if mail not in lijst:
-            GEDEELD.schrijf_raw('offerte-goedkeurders', json.dumps(sorted(set(lijst) | {mail})))
-    except Exception as e:  # noqa: BLE001
-        log.info('Goedkeurder onthouden: %s', e)
-
-
 # ---------------------------------------------------------------- API
 def _klaar_zonder_fout(o: dict) -> bool:
     e = o.get('execution') or {}
@@ -340,7 +312,6 @@ def oa_lijst(c: Ctx, b: dict) -> dict:
     """{ticketId? | projectId? | id?}: alle aanvragen (iedereen ziet alles: overzicht), met actiepunt en of jij aan zet bent."""
     _zet_auth(c)
     mail = _mail(c)
-    _onthoud_directie(c)
     lijst = _stand(bool(b.get('fresh')))
     if any(_klaar_zonder_fout(x) for x in lijst):
         lijst = _oude_afronden()
@@ -354,7 +325,7 @@ def oa_lijst(c: Ctx, b: dict) -> dict:
     uit.sort(key=lambda x: (0 if x['myAction'] else 1, 0 if x['status'] in OPEN else 1, -(STAP.index(x['status']) if x['status'] in STAP else 9), x.get('at') or ''), reverse=False)
     tel = {s: sum(1 for x in uit if x['status'] == s) for s in STATUS}
     return {'requests': uit, 'counts': tel, 'myActions': sum(1 for x in uit if x['myAction'] and x['status'] in OPEN),
-            'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat), 'me': mail, 'statuses': STATUS, 'subjects': ONDERWERPEN}
+            'canSales': is_sales(c.staat), 'me': mail, 'statuses': STATUS, 'subjects': ONDERWERPEN}
 
 
 def vastleggen(c, o: dict, ik: dict, inleiding: str = '') -> str:
@@ -505,7 +476,7 @@ def _quote(o: dict, b: dict, ik: dict) -> dict:
 
 @api('oa.opslaan')
 def oa_opslaan(c: Ctx, b: dict) -> dict:
-    """Sales: {id, regels[], labour: vast|nacalculatie, intro, validDays, tarieven}. Alleen zolang hij niet ter goedkeuring/verstuurd is."""
+    """Sales: {id, regels[], labour: vast|nacalculatie, intro, validDays, tarieven}. Alleen zolang hij niet bij de klant ligt."""
     _zet_auth(c)
     _eis_sales(c)
     ik = _ik(c)
@@ -518,15 +489,16 @@ def oa_opslaan(c: Ctx, b: dict) -> dict:
             raise ApiFout('De klant heeft deze offerte al ondertekend: leg het akkoord vast (Akkoord uitvoeren) in plaats van hem te wijzigen.')
         if o['status'] == 'verstuurd' and loopt:
             raise ApiFout('De offerte ligt nog bij de klant. Trek de verzending eerst in (Verzendingen) en pas hem dan aan.')
-        if o['status'] not in ('aangevraagd', 'in_behandeling', 'goedgekeurd', 'verstuurd') or o.get('execution'):
+        if o['status'] not in ('aangevraagd', 'in_behandeling', 'verstuurd') or o.get('execution'):
             raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}' en kan niet meer worden gewijzigd.")
         if o['status'] == 'aangevraagd':
             o.update(salesBy=ik['name'], salesMail=ik['mail'], salesId=ik['id'])
             _historie(o, ik, 'in_behandeling', 'Opgepakt door sales')
-        if o['status'] in ('goedgekeurd', 'verstuurd'):   # na goedkeuring (of na weigering door de klant) wijzigen = opnieuw goedkeuren
+        o.pop('rejected', None)
+        if o['status'] == 'verstuurd':   # na weigering door de klant of een ingetrokken verzending: aanpassen en opnieuw versturen
             o.pop('signRejected', None)
             o.pop('signed', None)
-            _historie(o, ik, 'in_behandeling', 'Gewijzigd na goedkeuring: opnieuw goedkeuren')
+            _historie(o, ik, 'in_behandeling', 'Offerte aangepast: opnieuw naar de klant sturen')
         o['quote'] = _quote(o, b, ik)
         _bewaar(lijst)
     try:
@@ -550,62 +522,9 @@ def _controleer(o: dict) -> None:
         raise ApiFout(f"Vul de prijs in bij: {', '.join(nul[:5])}.")
 
 
-@api('oa.indienen')
-def oa_indienen(c: Ctx, b: dict) -> dict:
-    _zet_auth(c)
-    _eis_sales(c)
-    ik = _ik(c)
-    with _lock:
-        lijst = _stand(True)
-        o = _zoek(lijst, b.get('id'))
-        if o['status'] != 'in_behandeling':
-            raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}'.")
-        _controleer(o)
-        o.pop('rejected', None)
-        _historie(o, ik, 'ter_goedkeuring', str(b.get('note') or 'Ter goedkeuring ingediend'))
-        _bewaar(lijst)
-    aan = [a for a in _goedkeurders() if a != ik['mail']]
-    fout = _mail_sturen(c, aan, 'Offerte ter goedkeuring', f"{ik['name']} vraagt je de offerte intern goed te keuren.", o, str(b.get('note') or ''))
-    c.L(f"Offerte {o['nr']} ter goedkeuring ingediend.")
-    return {'request': _vorm(c, o, ik['mail']), 'mailError': fout}
-
-
-@api('oa.beoordelen')
-def oa_beoordelen(c: Ctx, b: dict) -> dict:
-    """Directie: {id, ok: bool, note}. Wie de offerte maakte, keurt hem niet zelf goed."""
-    _zet_auth(c)
-    if not is_directie(c.staat):
-        raise ApiFout('Alleen de directie keurt offertes intern goed.')
-    ik = _ik(c)
-    ok = bool(b.get('ok'))
-    note = str(b.get('note') or '').strip()
-    if not ok and len(note) < 3:
-        raise ApiFout('Geef bij afkeuren aan wat er anders moet.')
-    with _lock:
-        lijst = _stand(True)
-        o = _zoek(lijst, b.get('id'))
-        if o['status'] != 'ter_goedkeuring':
-            raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}'.")
-        eigen = o.get('salesMail') == ik['mail']
-        if eigen and not is_beheerder(c.staat):
-            raise ApiFout('Je maakte deze offerte zelf: een ander lid van de directie keurt hem goed.')
-        extra = ' (eigen offerte, als app-beheerder)' if eigen else ''
-        o['approval'] = {'by': ik['name'], 'at': _nu(), 'ok': ok, 'note': note[:600], **({'self': True} if eigen else {})}
-        if ok:
-            _historie(o, ik, 'goedgekeurd', (note or 'Intern goedgekeurd') + extra)
-        else:
-            o['rejected'] = note[:600]
-            _historie(o, ik, 'in_behandeling', f'Intern afgekeurd: {note}{extra}')
-        _bewaar(lijst)
-    _mail_sturen(c, [o.get('salesMail')], 'Offerte goedgekeurd' if ok else 'Offerte afgekeurd',
-                 f"{ik['name']} heeft de offerte {'goedgekeurd: stuur hem naar de klant' if ok else 'afgekeurd: pas hem aan en dien opnieuw in'}.", o, note)
-    c.L(f"Offerte {o['nr']} intern {'goedgekeurd' if ok else 'afgekeurd'}.")
-    return {'request': _vorm(c, o, ik['mail'])}
-
-
 @api('oa.pdf')
 def oa_pdf(c: Ctx, b: dict) -> dict:
-    """Offerte als PDF (Downloads) en openen. Alleen na interne goedkeuring (of als concept met concept=true)."""
+    """Offerte als PDF (Downloads) en openen. Zolang hij nog niet compleet is (regels, prijzen, keuze arbeid) staat er 'concept' op."""
     from .h_offerteaanvraag_pdf import maak_pdf
     from .h_rapport import _openen
     from pathlib import Path
@@ -613,7 +532,12 @@ def oa_pdf(c: Ctx, b: dict) -> dict:
     _zet_auth(c)
     _eis_sales(c)
     o = _zoek(_stand(), b.get('id'))
-    concept = o['status'] not in ('goedgekeurd', 'verstuurd', 'in_uitvoering', 'afgerond')
+    concept = False
+    if o['status'] not in ('verstuurd', 'in_uitvoering', 'afgerond'):
+        try:
+            _controleer(o)
+        except ApiFout:
+            concept = True
     data = maak_pdf(o, totalen(o), concept)
     map_ = Path.home() / 'Downloads'
     if not map_.is_dir():
@@ -634,8 +558,9 @@ def oa_verstuurd(c: Ctx, b: dict) -> dict:
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
-        if o['status'] != 'goedgekeurd':
-            raise ApiFout('Alleen een intern goedgekeurde offerte gaat naar de klant.')
+        if o['status'] != 'in_behandeling':
+            raise ApiFout(f"De offerte staat op '{STATUS.get(o['status'])}'.")
+        _controleer(o)
         o['sent'] = {'at': _nu(), 'by': ik['name'], 'to': str(b.get('to') or '')[:200], 'via': 'handmatig'}
         o.setdefault('sends', []).append({'id': uuid.uuid4().hex[:10], 'via': 'handmatig', 'to': {'name': o['sent']['to'], 'email': ''},
                                           'at': datetime.now().isoformat(timespec='seconds'), 'by': ik['name'], 'status': 'verstuurd', 'reminders': []})
@@ -658,7 +583,7 @@ def oa_reactie(c: Ctx, b: dict) -> dict:
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
-        if o['status'] != 'verstuurd' and not (ok and o['status'] == 'goedgekeurd' and b.get('direct')):
+        if o['status'] != 'verstuurd' and not (ok and o['status'] == 'in_behandeling' and b.get('direct')):
             raise ApiFout('Leg de reactie van de klant vast nadat de offerte is verstuurd.')
         if o.get('execution'):
             raise ApiFout('Deze offerte is al uitgevoerd.')
@@ -979,7 +904,7 @@ def oa_afname(c: Ctx, b: dict) -> dict:
                             'offer': '', 'at': z['at'], 'contract': z['contract']})
         except Exception as e:  # noqa: BLE001
             log.info('Maandwijzigingen bij ticket %s: %s', tid, str(e)[:160])
-    return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat), 'canApprove': is_directie(c.staat),
+    return {'offers': offertes, 'orders': orders, 'licenses': lic, 'canSales': is_sales(c.staat),
             **(_ticket_contract(int(tid)) if tid else {})}
 
 

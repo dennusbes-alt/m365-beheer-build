@@ -2,7 +2,7 @@
 // keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
@@ -12,9 +12,8 @@ import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
 import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
 
-export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['ter_goedkeuring', 'Interne goedkeuring'],
-  ['goedgekeurd', 'Klaar om te versturen'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
-const KLEUR = { aangevraagd: 'o', in_behandeling: '', ter_goedkeuring: 'o', goedgekeurd: '', verstuurd: '', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
+export const STAPPEN = [['aangevraagd', 'Aangevraagd'], ['in_behandeling', 'Sales maakt offerte'], ['verstuurd', 'Bij de klant'], ['afgerond', 'Akkoord: afgerond']];
+const KLEUR = { aangevraagd: 'o', in_behandeling: '', verstuurd: '', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
 const ONDERWERP = [['product', 'Producten / hardware'], ['licentie', 'Licenties'], ['abonnement', 'Abonnementen'], ['telefonie', 'Telefonie'],
   ['pakket', 'Beheerpakket'], ['arbeid', 'Arbeid'], ['anders', 'Iets anders']];
 const SOORT = { P: 'product', M: 'licentie', A: 'abonnement', D: 'abonnement', T: 'telefonie', B: 'pakket', V: 'pakket', E: 'pakket', L: 'arbeid', S: 'eenmalig', X: 'eenmalig' };
@@ -187,7 +186,7 @@ export default function Offertes({ sales = false }) {
     && (!q || `${o.nr} ${o.title} ${o.company} ${o.ticketNumber || ''} ${o.projectName || ''} ${o.by}`.toLowerCase().includes(q.toLowerCase())));
   const gekozen = open && d.requests.find((o) => o.id === open);
   const tel = d.counts || {};
-  const nSales = (tel.aangevraagd || 0) + (tel.in_behandeling || 0) + (tel.goedgekeurd || 0) + (tel.verstuurd || 0);
+  const nSales = (tel.aangevraagd || 0) + (tel.in_behandeling || 0);
   const nOpen = d.requests.filter(open_).length;
   const stapNr = (o) => Math.max(0, STAPPEN.findIndex(([k]) => k === (o.status === 'in_uitvoering' ? 'afgerond' : o.status)));
   return (
@@ -195,8 +194,8 @@ export default function Offertes({ sales = false }) {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <KpiRij>
         <Kpi icon={UserCheck} n={d.myActions || 0} l="Aan jou" s={d.myActions ? 'jij bent aan zet' : 'niets voor jou'} k={d.myActions ? 'r' : 'g'} on={f === 'mij'} onClick={() => setFilter('mij')} />
-        <Kpi icon={ClipboardList} n={nSales} l="Bij sales" s="maken, versturen, wacht op klant" k="b" on={f === 'open'} onClick={() => setFilter('open')} />
-        <Kpi icon={ShieldCheck} n={tel.ter_goedkeuring || 0} l="Interne goedkeuring" s="wacht op de directie" k="o" onClick={() => setFilter('open')} />
+        <Kpi icon={ClipboardList} n={nSales} l="Bij sales" s="offerte maken en versturen" k="b" on={f === 'open'} onClick={() => setFilter('open')} />
+        <Kpi icon={Hourglass} n={tel.verstuurd || 0} l="Bij de klant" s="wacht op akkoord" k="o" onClick={() => setFilter('open')} />
         <Kpi icon={Wrench} n={tel.in_uitvoering || 0} l="Uitvoering controleren" s="akkoord, iets ging mis" k="p" onClick={() => setFilter('open')} />
         <Kpi icon={FileText} n={d.requests.length} l="Alle aanvragen" s={`${nOpen} open`} k="c" on={f === 'alle'} onClick={() => setFilter('alle')} />
       </KpiRij>
@@ -244,8 +243,8 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
   const [vraag, setVraag] = useState(null);   // {soort, tekst}: reden/notitie inline (een tweede venster zou dit sluiten)
   const [bericht, setBericht] = useState('');
   const [uitkomst, setUitkomst] = useState(o.execution && !o.execution.busy ? o.execution : null);
-  // Na weigering door de klant (geen lopende verzending meer) mag sales de offerte aanpassen: daarna opnieuw intern goedkeuren
-  const bewerk = d.canSales && !o.execution && (['aangevraagd', 'in_behandeling', 'goedgekeurd'].includes(o.status) || (o.status === 'verstuurd' && !o.signed && !(o.sends || []).some(loopt)));
+  // Na weigering door de klant (geen lopende verzending meer) mag sales de offerte aanpassen en opnieuw versturen
+  const bewerk = d.canSales && !o.execution && (['aangevraagd', 'in_behandeling'].includes(o.status) || (o.status === 'verstuurd' && !o.signed && !(o.sends || []).some(loopt)));
   const invoer = { regels, labour, intro, tarieven };
   const verstuurd = useRef('');   // wat er het laatst is opgeslagen
   const vanServer = () => { setRegels(o.quote?.regels || []); setTarieven(o.quote?.tarieven || {}); setLabour(o.quote?.labour || ''); setIntro(o.quote?.intro || ''); setKopie(null); };
@@ -271,7 +270,17 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
     return x;
   };
   const opslaan = () => bewaar('oa.opslaan', 'Offerte opslaan...', 'Offerte opgeslagen.');
-  const indienen = async () => { if (gewijzigd && !await opslaan()) return; doe('oa.indienen', {}, 'Ter goedkeuring indienen...', 'Ingediend: de directie krijgt een melding.'); };
+  const oppakken = () => bewaar('oa.oppakken', 'Oppakken...', `Opgepakt${gewijzigd ? ' en wat je al invulde is opgeslagen' : ''}: de aanvrager krijgt bericht. Er staat ook een kans in de pipeline.`);
+  // v2.140: in één keer naar de klant; nog niet opgepakt of opgeslagen gaat vanzelf mee. Geeft de bewaarde offerte, of null als er nog iets ontbreekt.
+  const klaarmaken = async () => {
+    const leeg = regels.filter((r) => String(r.naam || '').trim() && !['arbeid', 'pakket'].includes(soortRegel(r)) && !Number(r.prijs)).map((r) => r.naam);
+    if (leeg.length) { toast(`Vul eerst de prijs in bij: ${leeg.slice(0, 5).join(', ')}.`, 'e'); return null; }
+    if (heeftArbeid && !labour) { toast('Kies bij Arbeid eerst vaste prijs of nacalculatie.', 'e'); return null; }
+    if (o.status !== 'aangevraagd' && !gewijzigd) return o;
+    const x = await (o.status === 'aangevraagd' ? oppakken() : opslaan());
+    return x ? x.request : null;
+  };
+  const naarKlant = async () => { const x = await klaarmaken(); if (x && await offerteVersturen(x)) onWijzig(); };
   const reactie = async (ok, tekst, wie) => {
     const x = await doe('oa.reactie', { ok, note: tekst || '', who: wie || '' }, ok ? 'Akkoord vastleggen en uitvoeren...' : 'Vastleggen...');
     setVraag(null);
@@ -285,7 +294,7 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
       <Stappen o={o} />
       {o.next?.text && !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status) && (
         <div className={`oa-nu${o.myAction ? ' jij' : ''}`}><ArrowRight size={15} /> {o.myAction ? <b>Jij bent aan zet: </b> : 'Nu: '}{o.next.text}</div>)}
-      {o.rejected && o.status === 'in_behandeling' && <Msg kind="warn">Intern afgekeurd: {o.rejected}</Msg>}
+      {o.rejected && o.status === 'in_behandeling' && <Msg kind="warn">Opmerking van de directie: {o.rejected}</Msg>}
       <div className="oa-gegevens">
         <div><small>Klant</small><b>{o.company}</b></div>
         <div><small>Gekoppeld aan</small>{o.ticketId ? <a href="#" onClick={(e) => { e.preventDefault(); openTicket(o.ticketId); }}>{waar(o)}</a> : <b>{waar(o)}</b>}</div>
@@ -320,8 +329,8 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
         <span style={{ flex: 1 }}><b>Digitaal ondertekend via Signify</b> door {o.signed.by} ({o.signed.at}). Leg het akkoord vast: daarna regelt de app bestellen, contract en licentieaanvragen.</span>
         {d.canSales && <Btn s v="p" icon={ThumbsUp} onClick={() => reactie(true, `Digitaal ondertekend via Signify door ${o.signed.by}`, o.signed.signer || o.signed.by)}>Akkoord uitvoeren</Btn>}</div>}
       {o.status === 'verstuurd' && o.signRejected && <Msg kind="warn">{o.signRejected.by || 'De klant'} weigerde te tekenen{o.signRejected.reason ? `: ${o.signRejected.reason}` : ''}.
-        Pas de offerte aan (daarna opnieuw intern goedkeuren) en verstuur opnieuw, of leg vast dat de klant ervan afziet.</Msg>}
-      {((o.sends || []).length > 0 || ['goedgekeurd', 'verstuurd'].includes(o.status)) && <Verzendingen o={o} canSales={d.canSales} onWijzig={onWijzig} />}
+        Pas de offerte aan en verstuur opnieuw, of leg vast dat de klant ervan afziet.</Msg>}
+      {((o.sends || []).length > 0 || o.status === 'verstuurd') && <Verzendingen o={o} canSales={d.canSales} onWijzig={onWijzig} />}
 
       {uitkomst && <div className="oa-gevolgen"><b>Uitgevoerd na akkoord:</b><ul>{(uitkomst.steps || []).map((s) => <li key={s}>{s}</li>)}</ul>
         {(uitkomst.errors || []).length > 0 && <Msg kind="err">Niet gelukt: {uitkomst.errors.join(' · ')}. Los dit op in Autotask of vraag de directie (Servicedesk &gt; Licenties).</Msg>}</div>}
@@ -334,21 +343,14 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
       </div>}
 
       <div className="btns oa-knoppen">
-        {d.canSales && o.status === 'aangevraagd' && <Btn v="p" icon={CheckCircle2} onClick={() => bewaar('oa.oppakken', 'Oppakken...', `Opgepakt${gewijzigd ? ' en wat je al invulde is opgeslagen' : ''}: de aanvrager krijgt bericht. Er staat ook een kans in de pipeline.`)}>Oppakken</Btn>}
+        {d.canSales && o.status === 'aangevraagd' && <Btn v={regels.length ? undefined : 'p'} icon={CheckCircle2} onClick={oppakken}>Oppakken</Btn>}
         {bewerk && <Btn icon={Check} disabled={!gewijzigd} onClick={opslaan}>Opslaan</Btn>}
-        {d.canSales && o.status === 'in_behandeling' && <Btn v="p" icon={ShieldCheck} disabled={!regels.length || (heeftArbeid && !labour)} onClick={indienen}>Ter goedkeuring indienen</Btn>}
-        {d.canApprove && o.status === 'ter_goedkeuring' && (o.myAction
-          ? <><Btn v="p" icon={ThumbsUp} onClick={() => doe('oa.beoordelen', { ok: true }, 'Goedkeuren...', 'Goedgekeurd: sales stuurt hem naar de klant.')}>Goedkeuren</Btn>
-            <Btn icon={ThumbsDown} onClick={() => setVraag({ label: 'Wat moet er anders?', tekst: '', knop: 'Afkeuren', verplicht: true, gevaar: true,
-              ok: (tk) => { doe('oa.beoordelen', { ok: false, note: tk }, 'Afkeuren...', 'Afgekeurd: terug naar sales.'); setVraag(null); } })}>Afkeuren</Btn>
-            {o.salesMail && o.salesMail === d.me && <span className="hint" style={{ margin: 0 }}>Eigen offerte: je keurt hem goed als app-beheerder (staat zo in de historie).</span>}</>
-          : <span className="hint" style={{ margin: 0 }}>Je maakte deze offerte zelf: een ander lid van de directie keurt hem goed.</span>)}
-        {d.canSales && (regels.length > 0) && <Btn icon={FileText} onClick={() => act('oa.pdf', { id: o.id }, { msg: 'PDF maken...' }).then((x) => x && toast(x.concept ? 'Concept-PDF in Downloads (nog niet goedgekeurd).' : 'PDF staat in Downloads.', 'g'))}>
-          {['goedgekeurd', 'verstuurd', 'in_uitvoering', 'afgerond'].includes(o.status) ? 'PDF' : 'Concept-PDF'}</Btn>}
-        {d.canSales && o.status === 'goedgekeurd' && <>
-          <Btn v="p" icon={Send} onClick={async () => { if (await offerteVersturen(o)) onWijzig(); }}>Naar de klant sturen</Btn>
+        {d.canSales && (regels.length > 0) && <Btn icon={FileText} onClick={async () => (o.status === 'in_behandeling' && gewijzigd && !await opslaan() ? null : act('oa.pdf', { id: o.id }, { msg: 'PDF maken...' }).then((x) => x && toast(x.concept ? 'Concept-PDF in Downloads: er ontbreken nog regels of prijzen.' : 'PDF staat in Downloads.', 'g')))}>
+          PDF bekijken</Btn>}
+        {d.canSales && ['aangevraagd', 'in_behandeling'].includes(o.status) && regels.length > 0 && <>
+          <Btn v="p" icon={Send} onClick={naarKlant}>Naar de klant sturen</Btn>
           <Btn icon={Check} title="Je stuurde de offerte zelf (bijv. vanuit Outlook of op papier)" onClick={() => setVraag({ label: 'Zelf verstuurd (buiten de app): aan wie en hoe? De app kan dan geen herinnering sturen; liever via Naar de klant sturen.', tekst: '', knop: 'Vastleggen als verstuurd', verplicht: true,
-            ok: (tk) => { doe('oa.verstuurd', { to: tk }, 'Vastleggen...', 'Vastgelegd: de offerte is bij de klant.'); setVraag(null); } })}>Al zelf verstuurd</Btn></>}
+            ok: async (tk) => { if (await klaarmaken()) doe('oa.verstuurd', { to: tk }, 'Vastleggen...', 'Vastgelegd: de offerte is bij de klant.'); setVraag(null); } })}>Al zelf verstuurd</Btn></>}
         {d.canSales && o.status === 'verstuurd' && !o.execution && !o.signed && !(o.sends || []).some(loopt) && <Btn icon={Send} onClick={async () => { if (await offerteVersturen(o)) onWijzig(); }}>Opnieuw naar de klant</Btn>}
         {d.canSales && o.status === 'verstuurd' && !o.signed && <>
           <Btn v="p" icon={ThumbsUp} onClick={() => setVraag({ label: 'Akkoord van de klant: wie gaf akkoord en hoe (optioneel)? Daarna regelt de app bestellen, contract en licentieaanvragen.', tekst: '', knop: 'Akkoord klant: uitvoeren', ok: (tk) => reactie(true, tk) })}>Klant akkoord</Btn>

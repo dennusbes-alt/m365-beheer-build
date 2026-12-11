@@ -12,7 +12,7 @@
   rechten van een medewerker, dus één klik in de app), geweigerd -> `o['signRejected']`; sales en de aanvrager krijgen mail.
 - `oa.verzend.herinneren {id, sendId}` (Signify via sa.sign.herinneren, e-mail = opnieuw met de PDF en een herinnering),
   `oa.verzend.intrekken {id, sendId, message}` (Signify-envelop intrekken; geen lopende verzending meer = terug naar
-  'goedgekeurd'), `oa.verzending {id, fresh}` (stand, met fresh eerst bij Signify ophalen).
+  'in_behandeling'), `oa.verzending {id, fresh}` (stand, met fresh eerst bij Signify ophalen).
 NIET getest met een echte Signify-omgeving (zelfde API-aanroepen als de contractdocumenten).
 """
 from __future__ import annotations
@@ -162,10 +162,9 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
     if not klant['name'] or not M.ADRES.match(klant['email']):
         raise ApiFout('Kies de contactpersoon van de klant (naam en een geldig e-mailadres).')
     o = OA._zoek(OA._stand(True), b.get('id'))
-    if o['status'] not in ('goedgekeurd', 'verstuurd') or o.get('execution'):
-        raise ApiFout('Alleen een intern goedgekeurde offerte (die nog niet is uitgevoerd) gaat naar de klant.')
-    if not OA.totalen(o) or not (o.get('quote') or {}).get('regels'):
-        raise ApiFout('De offerte heeft geen regels.')
+    if o['status'] not in ('in_behandeling', 'verstuurd') or o.get('execution'):
+        raise ApiFout(f"De offerte staat op '{OA.STATUS.get(o['status'])}' en kan nu niet naar de klant.")
+    OA._controleer(o)   # regels, prijzen en bij arbeid de keuze vaste prijs/nacalculatie
     van = M.afzender(c.staat)
     nu = datetime.now().isoformat(timespec='seconds')
     send = {'id': uuid.uuid4().hex[:10], 'via': via, 'to': klant, 'at': nu, 'by': ik['name'], 'status': 'verstuurd', 'reminders': []}
@@ -254,7 +253,7 @@ def oa_versturen(c: Ctx, b: dict) -> dict:
                     s['replacedBy'] = send['id']
         x.setdefault('sends', []).append(send)
         x.pop('signRejected', None)
-        eerste = x['status'] == 'goedgekeurd'
+        eerste = x['status'] != 'verstuurd'
         x['sent'] = {'at': OA._nu(), 'by': ik['name'], 'to': f"{klant['name']} <{klant['email']}>", 'via': via}
         if klant.get('contactId') and not x.get('contactId'):
             x['contactId'], x['contactName'] = klant['contactId'], klant['name']
@@ -353,7 +352,7 @@ def oa_verzend_intrekken(c: Ctx, b: dict) -> dict:
         y = _vind_send(x, s['id'])
         y.update(status='CANCELED' if y.get('documentId') else 'ingetrokken', canceled={'at': OA._nu(), 'by': ik['name'], 'reason': reden})
         nog = any(_actief(z) for z in x.get('sends') or [])
-        OA._historie(x, ik, x['status'] if nog or x['status'] != 'verstuurd' else 'goedgekeurd',
+        OA._historie(x, ik, x['status'] if nog or x['status'] != 'verstuurd' else 'in_behandeling',
                      f"Verzending aan {s['to']['name']} ({VIA_NL.get(s.get('via'), '')}) ingetrokken: {reden}" + ('' if nog else '. Klaar om opnieuw te versturen.'))
         OA._bewaar(lijst)
         o = x
@@ -394,10 +393,10 @@ def signify_bijgewerkt(rec: dict) -> None:
             OA._historie(o, wie, o['status'], f"Ondertekening geweigerd in Signify door {rec.get('rejectedBy') or 'de klant'}"
                          + (f": {rec.get('rejectReason')}" if rec.get('rejectReason') else ''))
             melding = ('Offerte geweigerd', f"{rec.get('rejectedBy') or 'De klant'} ({o.get('company')}) weigerde offerte {o['nr']} in Signify"
-                       + (f": {rec.get('rejectReason')}" if rec.get('rejectReason') else '') + '. Pas de offerte aan (daarna opnieuw intern goedkeuren) en verstuur opnieuw, of leg vast dat de klant afziet.')
+                       + (f": {rec.get('rejectReason')}" if rec.get('rejectReason') else '') + '. Pas de offerte aan en verstuur opnieuw, of leg vast dat de klant afziet.')
         elif status in ('EXPIRED', 'CANCELED') and o['status'] == 'verstuurd':
             nog = any(_actief(z) for z in o.get('sends') or [])
-            OA._historie(o, wie, 'verstuurd' if nog else 'goedgekeurd', ('Signify-envelop verlopen zonder handtekening.' if status == 'EXPIRED' else
+            OA._historie(o, wie, 'verstuurd' if nog else 'in_behandeling', ('Signify-envelop verlopen zonder handtekening.' if status == 'EXPIRED' else
                          f"Signify-envelop ingetrokken{(' door ' + rec['canceledBy']) if rec.get('canceledBy') else ''}.")
                          + ('' if nog else ' Geen lopende verzending meer: klaar om opnieuw te versturen.'))
         OA._bewaar(lijst)

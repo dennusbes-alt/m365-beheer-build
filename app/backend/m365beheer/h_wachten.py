@@ -171,7 +171,7 @@ def _wis() -> None:
 
 # ---------------------------------------------------------------- automatisch (v2.121.5)
 # Wat buiten het ticket loopt bepaalt de status: een bestelling onderweg = wachten op leverancier (bestaat die status niet: derde
-# partij), iets wat een collega nog moet doen (sales bestellen, offerte maken/goedkeuren/versturen, licentieaanvraag bij de
+# partij), iets wat een collega nog moet doen (sales bestellen, offerte maken/versturen, licentieaanvraag bij de
 # directie) = wachten op collega, een offerte bij de klant = wachten op de klant. Is alles klaar, dan gaat het ticket terug naar
 # In Progress, maar alleen als het nog op de door de app gezette wachtstatus staat. De app past de status alleen aan als de
 # gewenste stand verandert: zet een medewerker hem zelf anders, dan blijft dat zo tot er weer iets verandert (bijv. besteld -> binnen).
@@ -211,10 +211,6 @@ def gewenst() -> dict:
         s, nr = o.get('status'), f"Offerte {o.get('nr') or ''}".strip()
         if s in ('aangevraagd', 'in_behandeling'):
             zet(o.get('ticketId'), 'collega', f'{nr}: sales maakt de offerte')
-        elif s == 'ter_goedkeuring':
-            zet(o.get('ticketId'), 'collega', f'{nr}: wacht op interne goedkeuring')
-        elif s == 'goedgekeurd':
-            zet(o.get('ticketId'), 'collega', f'{nr}: sales stuurt hem naar de klant')
         elif s == 'verstuurd':
             zet(o.get('ticketId'), 'klant', f'{nr}: bij de klant, wacht op akkoord')
         elif s == 'in_uitvoering':
