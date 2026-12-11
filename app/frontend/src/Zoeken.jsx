@@ -81,11 +81,12 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
     if (!justdata || q.trim().length < 2) { setAt({ q: '', bezig: false }); return undefined; }
     const z = q.trim();
     setAt((a) => ({ ...a, bezig: true }));
+    let oud = false;   // intussen verder getypt: dit antwoord niet meer gebruiken
     const t = setTimeout(() => {
       act('zk.zoek', { q: z, open: alleenOpen }, { quiet: true, nobusy: true })
-        .then((r) => setAt((a) => (z === q.trim() ? { ...(r || {}), q: z, bezig: false } : a)));
+        .then((r) => { if (!oud) setAt({ ...(r || { failed: ['Autotask'] }), q: z, bezig: false }); });
     }, 300);
-    return () => clearTimeout(t);
+    return () => { oud = true; clearTimeout(t); };
   }, [q, justdata, alleenOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Alle treffers als groepen: [sleutel, titel, items]; elk item {key, icon, label, sub, ts, run, open?}
@@ -104,35 +105,49 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
       }
       return uit.filter(([, , l]) => l.length);
     }
+    let fun = null;
+    let funEerst = false;
     if (['alles', 'functies'].includes(filter)) {
       const f = functies.filter((x) => past(z, x.label, x.keywords, x.sub)).sort((a, b) => (past(z, b.label) - past(z, a.label))).slice(0, 12);
       const s = schermen.filter((x) => past(z, x.label, x.group) && !f.some((y) => y.label === x.label)).slice(0, 8);
       const l = [...f.map((x) => ({ key: 'f' + x.key, icon: x.icon || LayoutGrid, label: x.label, sub: x.sub, run: x.run })),
         ...s.map((x) => ({ key: 's' + x.key, icon: x.icon || LayoutGrid, label: x.label, sub: x.group, run: x.run }))];
-      if (l.length) uit.push(['functies', 'Functies en schermen', l]);
+      if (l.length) fun = ['functies', 'Functies en schermen', l];
+      funEerst = l.some((x) => norm(x.label).startsWith(norm(z)));   // je typt de naam van een scherm: dat bovenaan; anders eerst de tickets
     }
-    if (justdata && ['alles', 'tickets'].includes(filter) && at.tickets?.length) {
-      uit.push(['tickets', 'Tickets', at.tickets.filter((x) => !alleenOpen || x.open).map((x) => ({
-        key: 't' + x.id, icon: Ticket, label: `${x.number} ${x.title}`, ts: x.ts, open: x.open,
-        sub: [x.company, x.contact, x.status, x.assigned && `bij ${x.assigned}`].filter(Boolean).join(' · '), run: () => openTicket(x.id) }))]);
+    if (fun && funEerst) uit.push(fun);
+    if (justdata && ['alles', 'tickets'].includes(filter)) {
+      // je eigen open en recent geopende tickets staan er meteen; zolang Autotask nog zoekt blijven de vorige treffers die nog passen
+      const l = (at.tickets || []).filter((x) => (!alleenOpen || x.open) && (at.q === z || past(z, x.number, x.title, x.company, x.contact, x.assigned))).map((x) => ({
+        key: 't' + x.id, id: x.id, icon: Ticket, label: `${x.number} ${x.title}`, ts: x.ts, open: x.open,
+        sub: [x.company, x.contact, x.status, x.assigned && `bij ${x.assigned}`, x.inText && 'gevonden in de omschrijving'].filter(Boolean).join(' · '), run: () => openTicket(x.id) }));
+      const heb = new Set(l.map((x) => String(x.id)));
+      const eigen = [];
+      [...(rec?.mine || []), ...(rec?.recent || []).filter((x) => x.kind === 'ticket' && !alleenOpen)].forEach((x) => {
+        if (heb.has(String(x.id)) || !past(z, x.label, x.sub)) return;
+        heb.add(String(x.id));
+        eigen.push({ key: 't' + x.id, icon: Ticket, label: x.label, sub: [x.sub, x.open ? 'jouw ticket' : 'recent geopend'].filter(Boolean).join(' · '), ts: x.ts, late: x.late, run: () => openTicket(x.id) });
+      });
+      if (l.length || eigen.length) uit.push(['tickets', 'Tickets', [...eigen, ...l]]);
     }
     const k = (klanten || []).filter((x) => past(z, x.name, x.domain, atNaam[x.id] || '', 'klant'));
     if (['alles', 'companies'].includes(filter)) {
       const l = k.slice(0, 20).map((x) => ({ key: 'k' + x.id, icon: Building2, label: x.name, sub: ['Microsoft 365', x.domain].filter(Boolean).join(' · '), run: () => onKlant(x) }));
-      const extra = (at.companies || []).filter((c) => !k.some((x) => bedrijf(x.name) === bedrijf(c.name)));
+      const extra = (at.companies || []).filter((c) => past(z, c.name) && !k.some((x) => bedrijf(x.name) === bedrijf(c.name)));
       l.push(...extra.map((c) => ({ key: 'c' + c.id, icon: Building2, label: c.name, sub: ['Klantkaart', c.sub].filter(Boolean).join(' · '), ts: c.ts, run: () => openBedrijf(c.id) })));
       if (l.length) uit.push(['companies', 'Bedrijven', l]);
     }
+    if (fun && !funEerst) uit.push(fun);
     if (justdata && ['alles', 'contacts'].includes(filter) && at.contacts?.length) {
-      uit.push(['contacts', 'Contactpersonen', at.contacts.map((x) => ({ key: 'p' + x.id, icon: ContactRound, label: x.name, ts: x.ts,
+      uit.push(['contacts', 'Contactpersonen', at.contacts.filter((x) => at.q === z || past(z, x.name, x.company, x.sub)).map((x) => ({ key: 'p' + x.id, icon: ContactRound, label: x.name, ts: x.ts,
         sub: [x.company, x.sub].filter(Boolean).join(' · '), run: x.companyId != null ? () => openBedrijf(x.companyId) : null }))]);
     }
     if (justdata && ['alles', 'projects'].includes(filter) && at.projects?.length) {
-      uit.push(['projects', 'Projecten', at.projects.map((x) => ({ key: 'j' + x.id, icon: FolderKanban, label: x.name, ts: x.ts,
+      uit.push(['projects', 'Projecten', at.projects.filter((x) => at.q === z || past(z, x.name, x.number, x.company)).map((x) => ({ key: 'j' + x.id, icon: FolderKanban, label: x.name, ts: x.ts,
         sub: [x.number, x.company, x.status].filter(Boolean).join(' · '), run: () => naarProject(x.id) }))]);
     }
     if (justdata && ['alles', 'orders'].includes(filter) && at.orders?.length) {
-      uit.push(['orders', 'Bestellingen', at.orders.map((x) => ({ key: 'o' + x.id, icon: PackagePlus, label: x.what, ts: x.ts, open: x.status !== 'binnen',
+      uit.push(['orders', 'Bestellingen', at.orders.filter((x) => at.q === z || past(z, x.what, x.ticketNumber, x.company, x.track)).map((x) => ({ key: 'o' + x.id, icon: PackagePlus, label: x.what, ts: x.ts, open: x.status !== 'binnen',
         sub: [x.statusLabel, x.ticketNumber && `ticket ${x.ticketNumber}`, x.company, x.track && `track & trace ${x.track}`].filter(Boolean).join(' · '),
         run: x.ticketId ? () => openTicket(x.ticketId) : naarVoorraad }))]);
     }
@@ -146,7 +161,7 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
         ...d.map((x) => ({ key: 'd' + x.id, icon: MonitorSmartphone, label: x.name, sub: ['Apparaat', x.user || x.upn, x.serial].filter(Boolean).join(' · '), run: () => onOpen('apparaten', { soort: 'device', id: x.id, q: x.name }) }))];
       if (l.length) uit.push(['m365', `Microsoft 365 bij ${naam}`, l]);
     }
-    return uit;
+    return uit.filter(([, , l]) => l.length);
   }, [q, schermen, functies, klanten, tid, data, at, justdata, atNaam, filter, alleenOpen, rec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // sorteren binnen elke groep; bij 'Alles' per groep de eerste 5 met 'alle tonen'
@@ -155,8 +170,9 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
     if (sort === 'recent') r.sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')));
     else if (sort === 'oud') r.sort((a, b) => String(a.ts || '9').localeCompare(String(b.ts || '9')));
     else if (sort === 'az') r.sort((a, b) => String(a.label).localeCompare(String(b.label), 'nl'));
-    const kort = filter === 'alles' && r.length > PER_GROEP + 1;
-    return [s, titel, kort ? r.slice(0, PER_GROEP) : r, r.length, kort];
+    const max = s === 'tickets' ? 8 : s === 'functies' ? 4 : PER_GROEP;
+    const kort = filter === 'alles' && r.length > max + 1;
+    return [s, titel, kort ? r.slice(0, max) : r, r.length, kort];
   }), [groepen, sort, filter]);
   const tellers = useMemo(() => {
     if (!q.trim()) return {};
@@ -221,7 +237,8 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
               </div>
             ))}
             {laadt && <div className="gz-leeg"><span className="spin" style={{ width: 12, height: 12, borderWidth: 2 }} /> Nog aan het zoeken...</div>}
-            {!laadt && q.trim() && !groepen.length && <div className="gz-leeg">Niets gevonden voor "{q.trim()}"{filter !== 'alles' ? ' in dit onderdeel' : ''}.{filter !== 'alles' && <button type="button" className="gz-meer" onMouseDown={(e) => e.preventDefault()} onClick={() => setFilter('alles')}>Overal zoeken</button>}</div>}
+            {!laadt && q.trim() && at.failed?.length > 0 && <div className="gz-leeg">Niet alles kon worden doorzocht ({at.failed.join(', ')}). Probeer het zo nog eens.</div>}
+            {!laadt && q.trim() && !at.failed?.length && !groepen.length && <div className="gz-leeg">Niets gevonden voor "{q.trim()}"{filter !== 'alles' ? ' in dit onderdeel' : ''}.{filter !== 'alles' && <button type="button" className="gz-meer" onMouseDown={(e) => e.preventDefault()} onClick={() => setFilter('alles')}>Overal zoeken</button>}</div>}
             {!q.trim() && !groepen.length && <div className="gz-leeg">{rec ? 'Nog niets recent geopend.' : 'Ophalen...'}</div>}
             {q.trim() && !tid && filter === 'm365' && <div className="gz-leeg" style={{ fontSize: 12 }}>Gebruikers, groepen en apparaten vind je hier zodra je een klant hebt geopend.</div>}
           </div>

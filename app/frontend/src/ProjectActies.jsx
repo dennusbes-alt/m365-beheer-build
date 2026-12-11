@@ -99,7 +99,7 @@ export function TaakActiesKnop({ project, t, taken }) {
       [Server, 'Serveraccount aanmaken', 'Active Directory-account op de domeincontroller van de klant via Datto RMM', via((tk) => nieuweGebruiker(tk, omg, { alleenServer: true }))],
       [UserMinus, 'Medewerker uit dienst', 'Blokkeren, postvak, licenties en serveraccount uitschakelen', via((tk) => uitDienst(tk, omg))]]],
     ['Klant wil iets afnemen', [
-      [ClipboardList, 'Offerte aanvragen bij sales', 'Prijs nog afspreken: sales maakt de offerte (gekoppeld aan deze taak), de directie keurt goed, na akkoord regelt de app bestellen, contract en facturatie',
+      [ClipboardList, 'Offerte aanvragen bij sales', 'Prijs nog afspreken: sales maakt de offerte (gekoppeld aan deze taak) en stuurt hem naar de klant, na akkoord regelt de app bestellen, contract en facturatie',
         () => offerteAanvragen({ projectId: project.id, projectName: project.name, taskId: t.id, taskTitle: t.title, companyId: project.companyId, company: project.company })],
       [KeyRound, 'Licentie aanvragen (Pax8)', '', via((tk) => licentieAanvragen(tk, 1))],
       [KeyRound, 'Licentie opzeggen (Pax8)', '', via((tk) => licentieAanvragen(tk, -1))],

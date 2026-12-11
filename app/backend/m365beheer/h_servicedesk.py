@@ -248,50 +248,17 @@ def sd_zoek(c: Ctx, b: dict) -> dict:
     if len(q) < 3 or A._sleutel() is None:
         return {'tickets': [], 'companies': []}
     at = A._at()
-    nummer = re.fullmatch(r'[tT]?\d{8}\.\d{1,4}', q)
-    flt = ([{'op': 'eq', 'field': 'ticketNumber', 'value': q.upper() if q[0] in 'tT' else 'T' + q}] if nummer
-           else [{'op': 'contains', 'field': 'title', 'value': q}])
-
-    velden = ['id', 'ticketNumber', 'title', 'status', 'companyID', 'createDate', 'contactID']
-
-    def via_contact() -> list[dict]:
-        """Tickets van contactpersonen met deze naam of dit e-mailadres (je weet de klant niet altijd). Nieuwste eerst."""
-        if nummer:
-            return []
-        woorden = q.split()
-        if '@' in q:
-            cf = [{'op': 'contains', 'field': 'emailAddress', 'value': q}]
-        elif len(woorden) >= 2:
-            cf = [{'op': 'contains', 'field': 'firstName', 'value': woorden[0]}, {'op': 'contains', 'field': 'lastName', 'value': ' '.join(woorden[1:])}]
-        else:
-            cf = [{'op': 'or', 'items': [{'op': 'contains', 'field': 'firstName', 'value': q}, {'op': 'contains', 'field': 'lastName', 'value': q},
-                                         {'op': 'contains', 'field': 'emailAddress', 'value': q}]}]
-        ids = [x['id'] for x in at.query('Contacts', cf, ['id'], 25, 25)]
-        if not ids:
-            return []
-        r = at.query('Tickets', [{'op': 'in', 'field': 'contactID', 'value': ids}], velden, 60, 60)
-        r.sort(key=lambda t: str(t.get('createDate') or ''), reverse=True)
-        return r[:8]
+    from .h_zoeken import NUMMER, zoek_tickets
+    nummer = NUMMER.search(q)
 
     def tickets():
-        with ThreadPoolExecutor(max_workers=2) as ex2:
-            f1, f2 = ex2.submit(at.query, 'Tickets', flt, velden, 8, 8), ex2.submit(via_contact)
-            r = f1.result()
-            try:
-                extra = f2.result()
-            except ApiFout as e:
-                log.info('Zoeken op contactpersoon: %s', str(e)[:120])
-                extra = []
-        gezien = {t['id'] for t in r}
-        r += [t for t in extra if t['id'] not in gezien]
-        r = [t for t in r if not str(t.get('title') or '').startswith('Zelftest Justdata beheer')]   # intern testticket van de zelftest: nooit tonen
-        from .h_management import _in
-        bedrijven = {x['id']: x.get('companyName') or '' for x in _in(at, 'Companies', {t.get('companyID') for t in r}, ['id', 'companyName'])}
-        cts = {x['id']: f"{x.get('firstName') or ''} {x.get('lastName') or ''}".strip() for x in _in(at, 'Contacts', {t.get('contactID') for t in r}, ['id', 'firstName', 'lastName'])}
+        """Zelfde zoekmachine als de zoekbalk bovenin: open en nieuwste tickets eerst (Autotask geeft zelf de oudste eerst)."""
+        fout: list = []
+        z = zoek_tickets(at, q, fouten=fout)
         st = {str(p['value']): p['label'] for p in at.picklists('Tickets').get('status', [])}
-        r.sort(key=lambda t: str(t.get('createDate') or ''), reverse=True)
         return [{'id': t['id'], 'number': t.get('ticketNumber') or '', 'title': t.get('title') or '', 'status': st.get(str(t.get('status')), ''),
-                 'company': bedrijven.get(t.get('companyID'), ''), 'contact': cts.get(t.get('contactID'), ''), 'url': _link(at, t['id'])} for t in r[:12]]
+                 'company': z['names'].get(t.get('companyID'), ''), 'contact': z['contacts'].get(t.get('contactID'), ''),
+                 'assigned': z['staff'].get(t.get('assignedResourceID'), ''), 'url': _link(at, t['id'])} for t in z['tickets'][:15]]
 
     def bedrijven():
         if nummer:

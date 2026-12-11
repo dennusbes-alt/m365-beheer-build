@@ -1094,6 +1094,23 @@ API['sd.zoek'] = lambda c, b: (time.sleep(0.4), {
                             {'id': 9002, 'number': 'T20261125.0013', 'title': 'Licenties controleren', 'status': 'In Progress', 'company': 'Advocatenkantoor De Wit', 'url': ''}]
                 if str(b.get('q') or '').lower() in (t['number'] + ' ' + t['title']).lower()],
     'companies': [x for x in [{'id': 101, 'name': 'Bakkerij De Korenaar B.V.'}, {'id': 103, 'name': 'Installatiebedrijf Bos'}] if str(b.get('q') or '').lower() in x['name'].lower()]})[1]
+
+
+def _zk_zoek(c, b):
+    from .h_zoeken import _bestellingen, _plat, _woorden
+    time.sleep(0.5)
+    q = str(b.get('q') or '')
+    al = [(9001, 'Printer storing begane grond', 'New', 'Bakkerij De Korenaar B.V.', 0), (9002, 'Printer vervangen', 'Complete', 'Bakkerij De Korenaar B.V.', 6),
+          (9003, 'Nieuwe medewerker verkoop', 'In Progress', 'Bakkerij De Korenaar B.V.', 2), (9004, 'Scannen naar mail via printer', 'Waiting Customer', 'Installatiebedrijf Bos', 1),
+          (9005, 'Licenties controleren', 'In Progress', 'Advocatenkantoor De Wit', 3)]
+    tk = [{'id': i, 'number': f'T20261126.{i - 9000:04d}', 'title': t, 'status': s, 'open': s != 'Complete', 'company': k, 'contact': 'Sanne Voorbeeld', 'assigned': 'Collega Test',
+           'ts': time.strftime('%Y-%m-%dT09:15:00Z', time.gmtime(time.time() - d * 86400)), 'inText': False} for i, t, s, k, d in al]
+    w = [_plat(x) for x in _woorden(q)]
+    return {'q': q, 'failed': ['tickets'] if 'storingtest' in q else [], 'companies': [], 'contacts': [], 'projects': [], 'orders': _bestellingen(q),
+            'tickets': [t for t in tk if all(x in _plat(f"{t['number']} {t['title']} {t['company']} {t['contact']}") for x in w) and (t['open'] or not b.get('open'))]}
+
+
+API['zk.zoek'] = _zk_zoek
 API['at.opties'] = lambda c, b: {'status': [{'value': 1, 'label': 'Nieuw'}, {'value': 5, 'label': 'Afgehandeld'}], 'priority': [{'value': 2, 'label': 'Normaal'}],
                                   'queueID': [{'value': 29682833, 'label': 'Servicedesk'}], 'issueType': [{'value': 7, 'label': 'Microsoft 365'}],
                                   'subIssueType': [{'value': 70, 'label': 'Gebruikersbeheer', 'parent': 7}], 'source': [{'value': 4, 'label': 'Intern'}],

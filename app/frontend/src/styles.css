@@ -4930,3 +4930,5 @@ section:first-of-type > .unn-kop { margin-top: 0 }
 .pkl-knop { margin-top: 14px; align-items: center }
 .pkl-stappen > summary { cursor: pointer; font-weight: 700; color: var(--hd); padding: 6px 0 }
 @media (max-width: 700px) { .pkl-mail { margin-left: 0 } }
+/* v2.140.1: zoekvenster niet buiten beeld naast het zijmenu */
+@media (min-width: 761px) and (max-width: 1100px) { .gz-res.gz-groot { width: min(860px, calc(100vw - 225px)) } }

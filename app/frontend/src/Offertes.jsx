@@ -1,5 +1,5 @@
 // Offerteaanvragen (v2.118): een medewerker vraagt vanuit een ticket of project een offerte aan bij sales; sales maakt hem, de directie
-// keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
+// stuurt hem naar de klant, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
@@ -40,7 +40,7 @@ function AanvraagVenster({ t, close }) {
       <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><ClipboardList size={18} />Offerte aanvragen bij sales</h3>
       <div className="hint" style={{ marginTop: 0 }}>{t.number ? `Ticket ${t.number}` : t.projectName ? `Project ${t.projectName}` : ''}{t.taskTitle ? ` · taak ${t.taskTitle}` : ''} · {t.company}.
         Gebruik dit als de prijs eerst met de klant moet worden afgesproken. Weet je de prijs al en is de klant akkoord? Gebruik dan direct Voorraad / bestellen, Licentie of Telefonie.</div>
-      <div className="oa-flow">{['Jij vraagt aan', 'Sales maakt de offerte', 'Directie keurt goed', 'Klant akkoord', 'Bestellen, contract en facturatie gaan vanzelf goed'].map((s, i) => (
+      <div className="oa-flow">{['Jij vraagt aan', 'Sales maakt de offerte', 'Klant akkoord', 'Bestellen, contract en facturatie gaan vanzelf goed'].map((s, i) => (
         <span key={s}>{i > 0 && <ArrowRight size={13} />}{s}</span>))}</div>
       <label className="f">Korte titel</label>
       <input autoFocus value={v.title} onChange={z('title')} placeholder="Bijv. Wifi kantoor 1e verdieping, of 1 Yealink-telefoon voor de receptie" style={{ width: '100%' }} />
@@ -81,7 +81,7 @@ export function AfnameKaart({ t, project, onActie }) {
       className={lopend ? 'oa-lopend' : ''}
       right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}<Btn s v="p" icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
       {lopend > 0 ? <div className="hint" style={{ marginTop: 0 }}>Dit loopt nog buiten {project ? 'het project' : 'het ticket'} om; hieronder de stand en wie aan zet is.</div> :
-      <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, de directie keurt goed en na akkoord
+      <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, stuurt hem naar de klant en na akkoord
         van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>}
       {!d ? <Loading text="Ophalen..." /> : leeg ? <div className="hint">Nog niets aangevraagd of besteld voor {project ? 'dit project' : 'dit ticket'}.</div> : (
         <div className="oa-afname">
