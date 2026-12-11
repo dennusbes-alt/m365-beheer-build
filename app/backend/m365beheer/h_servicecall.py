@@ -92,14 +92,21 @@ def _graph(methode: str, pad: str, body=None) -> dict:
     return r.json() if r.content else {}
 
 
-def _afspraak(mail: str, t: dict, start: datetime, eind: datetime, tekst: str, wie: str, event_id: str | None = None) -> str:
+def _afspraak(mail: str, t: dict, start: datetime, eind: datetime, tekst: str, wie: str, event_id: str | None = None,
+              invite: list[str] | None = None, teams: bool = False, plek: str = '') -> str:
     body = {'subject': f"{t.get('number')} {t.get('company') or ''}: {t.get('title') or ''}".strip()[:250],
             'body': {'contentType': 'text', 'content': f"{tekst}\n\nTicket {t.get('number')} - {t.get('title')}\nKlant: {t.get('company') or '-'}\n"
                                                          f"Ingepland door {wie}." + (f"\n{t['url']}" if t.get('url') else '')},
             'start': {'dateTime': start.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
             'end': {'dateTime': eind.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': 'UTC'},
-            'location': {'displayName': t.get('company') or ''}, 'showAs': 'busy', 'isReminderOn': True, 'reminderMinutesBeforeStart': 15,
+            'location': {'displayName': plek or t.get('company') or ''}, 'showAs': 'busy', 'isReminderOn': True, 'reminderMinutesBeforeStart': 15,
             'categories': ['Service call']}
+    if invite:   # v2.143: klant uitnodigen; Outlook stuurt de uitnodiging. Geen interne ticketlink in de tekst voor de klant.
+        body['attendees'] = [{'emailAddress': {'address': a}, 'type': 'required'} for a in invite]
+        body['subject'] = f"{t.get('company') or 'Justdata'}: {t.get('title') or ''} (ticket {t.get('number')})"[:250]
+        body['body']['content'] = f"{tekst}\n\nTicket {t.get('number')} - {t.get('title')}\nWie van Justdata: {wie}\n\nJustdata - Full service ICT-beheer"
+    if teams:
+        body.update({'isOnlineMeeting': True, 'onlineMeetingProvider': 'teamsForBusiness'})
     if event_id:
         _graph('PATCH', f'/users/{mail}/events/{event_id}', body)
         return event_id
@@ -212,9 +219,19 @@ def sc_lijst(c: Ctx, b: dict) -> dict:
     for r in res:
         wie.setdefault(per_sct.get(r['serviceCallTicketID']), []).append(namen.get(r.get('resourceID'), ''))
     eigen = _calls()
+    nu = datetime.now(timezone.utc)
+    for x in calls:   # v2.143: voorbij en daarna tijd op het ticket geschreven = uitgevoerd: service call afronden
+        if not x.get('isComplete') and x.get('endDateTime') and _utc(_lokaal(x['endDateTime'])) < nu:
+            try:
+                if at.query('TimeEntries', [{'op': 'eq', 'field': 'ticketID', 'value': tid}, {'op': 'gte', 'field': 'dateWorked', 'value': _lokaal(x.get('startDateTime'))[:10]}], ['id'], 1):
+                    at.req('PATCH', 'ServiceCalls', {'id': x['id'], 'isComplete': 1})
+                    x['isComplete'] = 1
+            except ApiFout as e:
+                log.info('Uitgevoerde service call %s afronden: %s', x['id'], e)
     uit = [{'id': x['id'], 'start': _lokaal(x.get('startDateTime')), 'end': _lokaal(x.get('endDateTime')), 'description': x.get('description') or '',
             'done': bool(x.get('isComplete')), 'who': (eigen.get(str(x['id'])) or {}).get('name') or ', '.join(w for w in wie.get(x['id'], []) if w),
-            'calendar': bool((eigen.get(str(x['id'])) or {}).get('eventId'))} for x in calls]
+            'calendar': bool((eigen.get(str(x['id'])) or {}).get('eventId')), 'invite': (eigen.get(str(x['id'])) or {}).get('invite') or [],
+            'teams': bool((eigen.get(str(x['id'])) or {}).get('teams'))} for x in calls]
     return {'calls': sorted(uit, key=lambda x: x['start'])}
 
 
@@ -253,21 +270,32 @@ def sc_nieuw(c: Ctx, b: dict) -> dict:
                 gepland = True
             except ApiFout as e:
                 log.info('Ticket op Gepland zetten: %s', e)
+    invite = [str(x).strip().lower() for x in b.get('invite') or [] if '@' in str(x)][:30]
+    teams = bool(b.get('teams'))
+    plek = str(b.get('address') or '').strip()[:200]
     event_id, agenda_fout = '', None
     if m['mail']:
         try:
-            event_id = _afspraak(m['mail'], t, start, eind, tekst, ik['name'])
+            event_id = _afspraak(m['mail'], t, start, eind, tekst, ik['name'], invite=invite, teams=teams, plek=plek)
         except ApiFout as e:
             agenda_fout = str(e)
     else:
         agenda_fout = f"Geen e-mailadres bekend voor {m['name']} (Servicedesk > Instellingen > Agenda)."
     d = _calls(True)
-    d[str(sid)] = {'ticketId': t['id'], 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'by': ik['name'], 'at': datetime.now().isoformat(timespec='minutes')}
+    d[str(sid)] = {'ticketId': t['id'], 'mail': m['mail'], 'eventId': event_id, 'name': m['name'], 'by': ik['name'], 'at': datetime.now().isoformat(timespec='minutes'),
+                   'invite': invite, 'teams': teams, 'address': plek}
     _calls_bewaar(d)
     A.lijst_wissen(t['companyId'], ('t',))
     c.L(f"Service call voor ticket {t['number']} ingepland: {m['name']}, {start.astimezone():%d-%m %H:%M}-{eind.astimezone():%H:%M}"
-        + (' (in de agenda)' if event_id else '') + (', ticket op Gepland' if gepland else '') + '.')
-    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'planned': gepland}
+        + (' (in de agenda' + (f', {len(invite)} uitgenodigd' if invite else '') + ')' if event_id else '') + (', ticket op Gepland' if gepland else '') + '.')
+    if invite and event_id:   # ook als notitie op het ticket, zodat de communicatie met de klant in het ticket staat
+        try:
+            at.req('POST', f"Tickets/{t['id']}/Notes", {'ticketID': t['id'], 'title': f"Uitnodiging verstuurd: {start.astimezone():%d-%m-%Y %H:%M}-{eind.astimezone():%H:%M}",
+                                                          'description': f"Aan: {', '.join(invite)}{' (Teams)' if teams else ''}{chr(10) + 'Waar: ' + plek if plek else ''}\n\n{tekst}"[:3000],
+                                                          'noteType': 1, 'publish': 1})
+        except ApiFout as e:
+            log.info('Notitie bij uitnodiging: %s', e)
+    return {'id': sid, 'calendar': bool(event_id), 'calendarError': agenda_fout, 'planned': gepland, 'invited': len(invite) if event_id else 0}
 
 
 @api('sc.wijzig')
@@ -283,7 +311,8 @@ def sc_wijzig(c: Ctx, b: dict) -> dict:
     e = _calls().get(str(sid)) or {}
     if e.get('eventId') and e.get('mail'):
         try:
-            _afspraak(e['mail'], _ticket(at, int(e['ticketId'])), start, eind, tekst, A._ik(at)['name'], e['eventId'])
+            _afspraak(e['mail'], _ticket(at, int(e['ticketId'])), start, eind, tekst, A._ik(at)['name'], e['eventId'],
+                      invite=e.get('invite'), teams=bool(e.get('teams')), plek=e.get('address') or '')
         except ApiFout as x:
             return {'calendarError': str(x)}
     c.L('Service call verplaatst.')
@@ -306,7 +335,10 @@ def sc_verwijder(c: Ctx, b: dict) -> dict:
     e = d.pop(str(sid), None) or {}
     if e.get('eventId') and e.get('mail'):
         try:
-            _graph('DELETE', f"/users/{e['mail']}/events/{e['eventId']}")
+            if e.get('invite'):   # genodigden krijgen een annulering van Outlook (verwijdert ook de afspraak)
+                _graph('POST', f"/users/{e['mail']}/events/{e['eventId']}/cancel", {'comment': str(b.get('reason') or 'De afspraak is geannuleerd.')[:500]})
+            else:
+                _graph('DELETE', f"/users/{e['mail']}/events/{e['eventId']}")
         except ApiFout as x:
             log.info('Agenda-afspraak verwijderen: %s', x)
     _calls_bewaar(d)

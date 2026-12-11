@@ -25,8 +25,9 @@ log = logging.getLogger('m365beheer')
 _lock = threading.Lock()
 from .h_projecttemplates_compliance import TEMPLATES as _COMPLIANCE  # noqa: E402
 from .h_projecttemplates_intune import TEMPLATES as _INTUNE  # noqa: E402
+from .h_projecttemplates_unifi import TEMPLATES as _UNIFI  # noqa: E402
 
-BEGELEID = {**_INTUNE, **_COMPLIANCE}   # met lijsten, knoppen naar de app en eigen documenten
+BEGELEID = {**_INTUNE, **_UNIFI, **_COMPLIANCE}   # met lijsten, knoppen naar de app en eigen documenten
 
 NAMEN = {'none': 'Onboarding Basis', 'extra': 'Onboarding Extra Veilig', 'extraPlus': 'Onboarding Extra Veilig++',
          **{k: v[0] for k, v in BEGELEID.items()}}
@@ -120,8 +121,8 @@ _T = [
     ('Patchbeleid (Windows- en Microsoft-updates) instellen', 'rmm bitlocker'), ('Antivirus, anti-malware, EDR en ransomware-detectie uitrollen', 'edr'),
     ('Lokaal beheeraccount justdata instellen', 'rmm documentatie'), ('Back-up inrichten en testrestore uitvoeren', 'backup'),
     ('Microsoft 365-tenant koppelen aan het Autotask-bedrijf', 'klanten bedrijf'), ('Beheeraccounts en noodaccount vastleggen', 'users documentatie'),
-    ('MFA voor alle gebruikers', 'mfa ca'), ('Intune inrichten (configuratieprofielen, apps, inschrijving)', 'iprofielen iinschrijving'),
-    ('Voorwaardelijke toegang inrichten', 'ca'), ('Teams en SharePoint: structuur, rechten en delen', 'sharepoint spmappen'),
+    ('MFA voor alle gebruikers', 'mfa cstandaard'), ('Intune inrichten (configuratieprofielen, apps, inschrijving)', 'iprofielen iinschrijving'),
+    ('Voorwaardelijke toegang inrichten', 'ca cstandaard'), ('Teams en SharePoint: structuur, rechten en delen', 'sharepoint spmappen'),
     ('BitLocker-audit: alles versleuteld en sleutels in Entra', 'bitlocker'), ('Windows policy audit uitvoeren', 'iprofielen bitlocker'),
     ('SPF, DKIM en DMARC inrichten en monitoring aanzetten', 'dmarc domeinen'), ('E-mailbeveiliging (INKY) inrichten als de klant die afneemt', 'inky'),
     ('SaaS Alerts koppelen', 'siem'), ('Security awareness-training inrichten', 'bullphish'),
@@ -142,7 +143,7 @@ TAAK_APP: dict[str, list[str]] = {n.lower(): k.split() for n, k in _T}
 
 
 def groep(k: str) -> str:
-    return 'inrichting' if k in _INTUNE else 'compliance' if k in _COMPLIANCE else 'onboarding'
+    return 'netwerk' if k in _UNIFI else 'inrichting' if k in _INTUNE else 'compliance' if k in _COMPLIANCE else 'onboarding'
 
 
 def inhoud(niveau: str) -> list[dict]:
@@ -249,18 +250,84 @@ def soort_van_template(at, w) -> str | None:
     """Soort project (nis2 / nen7510) bij een gekozen template ('std:nis2' of een template met die naam)."""
     s = str(w or '')
     if s.startswith('std:'):
-        return s[4:] if s[4:] in BEGELEID else None
+        return ('unifi' if s[4:] in _UNIFI else s[4:]) if s[4:] in BEGELEID else None
     try:
         naam = next((x['name'] for x in lijst(at) if str(x['id']) == s), '')
     except Exception:  # noqa: BLE001
         return None
-    return next((k for k, v in BEGELEID.items() if naam.strip().lower() == v[0].lower()), None)
+    k = next((k for k, v in BEGELEID.items() if naam.strip().lower() == v[0].lower()), None)
+    return 'unifi' if k in _UNIFI else k
 
 
 def template_id(at, w) -> int:
     """Keuze uit de lijst ('std:extra' of een project-id) -> project-id van het template."""
     s = str(w)
     return int(zorg_voor(at, s[4:])['id']) if s.startswith('std:') else int(s)
+
+
+def _taak_info(at, titel, oms, uren, wie=None) -> dict:
+    """Een taak zoals een medewerker hem moet zien: wat het inhoudt, hoeveel tijd, wie, en waar in de app."""
+    from .h_projectwerk import link_info, markeringen, vaste_links
+    tekst, marks = markeringen(oms or '')
+    app = [x['label'] for x in (link_info(k) for k in (marks['app'] or vaste_links(titel))) if x]
+    return {'title': titel or 'Taak', 'description': tekst, 'hours': float(uren) if uren not in (None, '') else None, 'who': wie, 'app': app,
+            'collect': bool(marks['info']), 'measure': bool(marks['meting'])}
+
+
+def inhoud_van(at, w) -> dict:
+    """v2.142.1: fasen en taken van een template (ook een standaardtemplate dat nog niet in Autotask staat), met sleutels op titel
+    zodat de medewerker bij het maken van een project fasen of taken kan uitvinken."""
+    from .h_projecten import WEG, _mensen, fase_sleutel, taak_sleutel
+    s = str(w or '')
+    fasen: list[dict] = []
+    if s.startswith('std:'):
+        niveau = s[4:]
+        if niveau not in NAMEN:
+            raise ApiFout('Onbekend standaardtemplate.')
+        bestaand = next((x for x in lijst(at) if x['name'].strip().lower() == NAMEN[niveau].lower()), None)
+        if bestaand:
+            return inhoud_van(at, bestaand['id'])
+        for f in inhoud(niveau):
+            fasen.append({'title': f['title'], 'description': '', 'days': f'dag {f["from"]} tot {f["to"]}',
+                          'tasks': [_taak_info(at, t['title'], t['description'], t['hours']) for t in f['tasks']]})
+        naam, oms = NAMEN[niveau], OVER.get(niveau, '')
+    else:
+        tid = int(s)
+        tpl = at.req('GET', f'Projects/{tid}').get('item') or {}
+        naam, oms = tpl.get('projectName') or 'Template', tpl.get('description') or ''
+        rf = at.query('Phases', [{'op': 'eq', 'field': 'projectID', 'value': tid}], ['id', 'title', 'description', 'startDate', 'dueDate', 'parentPhaseID'], 500)
+        rt = at.query('Tasks', [{'op': 'eq', 'field': 'projectID', 'value': tid}],
+                      ['id', 'title', 'description', 'phaseID', 'estimatedHours', 'assignedResourceID', 'startDateTime'], 2000)
+        rf = sorted([f for f in rf if not str(f.get('title') or '').startswith(WEG)], key=lambda f: (str(f.get('startDate') or ''), str(f.get('title') or '')))
+        rt = sorted([t for t in rt if not str(t.get('title') or '').startswith(WEG)], key=lambda t: (str(t.get('startDateTime') or ''), t['id']))
+        mensen = {m['id']: m['name'] for m in _mensen(at)}
+        for f in rf:
+            fasen.append({'title': f.get('title') or 'Fase', 'description': f.get('description') or '', 'id': f['id'], 'parent': f.get('parentPhaseID'),
+                          'tasks': [_taak_info(at, t.get('title'), t.get('description'), t.get('estimatedHours'), mensen.get(t.get('assignedResourceID')))
+                                    for t in rt if t.get('phaseID') == f['id']]})
+        los = [_taak_info(at, t.get('title'), t.get('description'), t.get('estimatedHours'), mensen.get(t.get('assignedResourceID')))
+               for t in rt if t.get('phaseID') not in {f['id'] for f in rf}]
+        if los:
+            fasen.append({'title': '', 'description': '', 'loose': True, 'tasks': los})
+        namen = {f['id']: f['title'] for f in fasen if f.get('id')}
+        for f in fasen:   # subfase: sleutel van de ouder erbij, zodat uitvinken van de ouder haar meeneemt
+            f['parentKey'] = fase_sleutel(namen.get(f.pop('parent', None))) if f.get('parent') in namen else None
+            f.pop('id', None)
+    for f in fasen:
+        f['key'] = fase_sleutel(f['title'])
+        f.setdefault('parentKey', None)
+        for t in f['tasks']:
+            t['key'] = taak_sleutel(f['title'], t['title'])
+    return {'name': naam, 'description': oms, 'phases': fasen, 'hours': round(sum(t['hours'] or 0 for f in fasen for t in f['tasks']), 2),
+            'tasks': sum(len(f['tasks']) for f in fasen)}
+
+
+@api('pr.template.inhoud')
+def pr_template_inhoud(c: Ctx, b: dict) -> dict:
+    """{templateId}: welke fasen en taken er in het template zitten en wat ze inhouden (alleen lezen)."""
+    from . import h_autotask as A
+    _zet_auth(c)
+    return inhoud_van(A._at(), b.get('templateId'))
 
 
 @api('pr.template.lijst')

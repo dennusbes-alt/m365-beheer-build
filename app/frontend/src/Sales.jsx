@@ -1,6 +1,7 @@
 // Sales (v2.141): één werklijst met wat je nu moet doen (SalesWerk.jsx) en de contractdocumenten.
 // De route is kort: offerte maken en versturen (OfferteMaken.jsx) -> wachten op de klant -> klant is akkoord, alles verwerken (Akkoord.jsx).
 // Dit bestand haalt de gegevens op, voert de knoppen uit en bevat de kanspagina en de vensters voor kans, definitief, project en nieuwe klant.
+import TemplateInhoud, { LEEG_PLAN, planLeeg } from './TemplateInhoud.jsx';
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BriefcaseBusiness, Building2, CheckCircle2, ChevronLeft, FileText, FolderPlus, History, ListChecks, MonitorX, Paperclip, Pencil, Plus, Receipt, Search, StickyNote, ThumbsDown, ThumbsUp, Trash2, TrendingUp, Upload } from 'lucide-react';
 import { act, api, lees } from './api.js';
@@ -294,6 +295,7 @@ function ProjectVenster({ o, close }) {
   const [v, setV] = useState({ name: o.title, templateId: '', start: vandaag, end: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), leadId: '', description: o.description || '',
     vast: false, contractId: null, amount: '', hours: '' });
   useEffect(() => { api('pr.templates', { opportunityId: o.id }, { quiet: true }).then(setT).catch((e) => setT({ templates: [], people: [], error: e.message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [plan, setPlan] = useState(LEEG_PLAN);
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   return (
     <>
@@ -306,6 +308,7 @@ function ProjectVenster({ o, close }) {
         <select value={v.templateId} onChange={z('templateId')} style={{ width: 'auto', minWidth: 320 }}>
           <option value="">Geen template (leeg project)</option>{t.templates.map((x) => <option key={x.id} value={x.id}>{x.name}{x.std ? ' (wordt aangemaakt)' : ''}</option>)}
         </select>
+        <TemplateInhoud templateId={v.templateId} plan={plan} onPlan={setPlan} />
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <div><label className="f">Start</label><input type="date" value={v.start} onChange={z('start')} style={{ width: 170 }} /></div>
           <div><label className="f">Gepland klaar</label><input type="date" value={v.end} onChange={z('end')} style={{ width: 170 }} /></div>
@@ -331,7 +334,7 @@ function ProjectVenster({ o, close }) {
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         {t && !v.leadId && <span className="hint" style={{ marginRight: 'auto' }}>Kies eerst de projectleider: die krijgt een e-mail en ziet het project bij Mijn projecten.</span>}
         <button className="btn p" disabled={!t || !v.leadId || !v.name.trim() || !v.start || !v.end || v.end < v.start || (v.vast && !(Number(v.amount) > 0))}
-          onClick={() => close({ name: v.name.trim(), templateId: v.templateId || null, start: v.start, end: v.end, leadId: v.leadId ? +v.leadId : null, description: v.description,
+          onClick={() => close({ name: v.name.trim(), templateId: v.templateId || null, plan: planLeeg(plan) ? null : plan, start: v.start, end: v.end, leadId: v.leadId ? +v.leadId : null, description: v.description,
             contractId: v.contractId || null, fixedAmount: v.vast ? Number(v.amount) : null, fixedHours: v.vast ? Number(v.hours || 0) : null })}>Project maken</button></div>
     </>);
 }

@@ -1,5 +1,6 @@
 // Projecten: actieve projecten met voortgang; per project de fasen en taken. Taken oppakken, toewijzen, status wijzigen,
 // tijd boeken (Autotask-tijdregel op de taak), taken toevoegen, notities en de projectstatus. Sneller dan door Autotask klikken.
+import TemplateInhoud, { LEEG_PLAN, planLeeg } from './TemplateInhoud.jsx';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarClock, Gauge, Mail, Archive, ArrowLeft, BriefcaseBusiness, CheckCircle2, Clock, ExternalLink, FolderPlus, Hand, LayoutTemplate, Layers, ListChecks, Plus, RefreshCw, Search, StickyNote, Trash2, UserCheck } from 'lucide-react';
 import { act, api, lees } from './api.js';
@@ -11,6 +12,7 @@ import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
 import { TaakActies, useWerk, WerkPaneel } from './ProjectWerk.jsx';
+import { ProjectKompas } from './ProjectKompas.jsx';
 import { Communicatie, FaseBalk, klantBericht, openTaakInfo, STAND, taakStand, useKlantOpties, useVoortgang, Voortgang } from './ProjectKlant.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { ProjectProducten, TaakActiesKnop } from './ProjectActies.jsx';
@@ -254,8 +256,8 @@ function Project({ id, terug, template = false }) {
           </select>
           {!template && <Btn s v="p" icon={Mail} onClick={() => ctx.onBericht({ kind: 'voortgang' })} title="E-mail aan de klant vanuit je eigen mailbox, met het voortgangs- of faserapport als PDF">Klant informeren</Btn>}
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
-          <Btn s icon={FolderPlus} onClick={nieuweFase}>Fase</Btn>
-          <Btn s icon={Plus} onClick={() => nieuweTaak(null)}>Taak</Btn>
+          <Btn s icon={FolderPlus} onClick={nieuweFase} title="Nieuwe fase in dit project">Fase toevoegen</Btn>
+          <Btn s icon={Plus} onClick={() => nieuweTaak(null)} title="Nieuwe taak in dit project">Taak toevoegen</Btn>
           <Btn s icon={CheckCircle2} onClick={async () => { if (await afsluiten([p.id], 'complete')) terug(); }} title="Project afronden">Afronden</Btn>
           <Btn s icon={Archive} onClick={async () => { if (await afsluiten([p.id], 'inactive')) terug(); }} title="Staat er ten onrechte: op inactief, weg uit het overzicht">Ten onrechte</Btn>
           {p.url && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: p.url }, { nobusy: true, quiet: true })} title="Openen in Autotask" />}
@@ -267,6 +269,7 @@ function Project({ id, terug, template = false }) {
         <div className="qd-tegel prd-tegel"><Layers size={18} /><span className="l">Fasen</span><span className="n">{d.phases.length}</span><span className="s">eind {datum(p.end)}</span></div>
         <div className={'qd-tegel prd-tegel' + (laat ? ' rood' : '')}><AlertTriangle size={18} /><span className="l">Te laat</span><span className="n">{laat}</span><span className="s">{laat ? 'taken over de einddatum' : 'alles op schema'}</span></div>
       </div>
+      {!template && <ProjectKompas ctx={ctx} d={d} w={w} opties={opties} laadOpties={laadOpties} laadWerk={laadWerk} laad={laad} />}
       {!template && v && v.total > 0 && <Voortgang d={d} v={v} opties={opties} onBericht={ctx.onBericht} onTaak={openTaak} />}
       {!template && <WerkPaneel w={w} ctx={ctx} laad={laadWerk} tasks={d.tasks} phases={d.phases} />}
       {!template && <ProjectDocumentatie projectId={p.id} />}
@@ -279,8 +282,8 @@ function Project({ id, terug, template = false }) {
       {groepen.map(([f, l]) => (
         <div key={f ? f.id : 'los'} className="pr-fase prd-fase">
           <div className="pr-fase-kop prd-fase-kop"><span className="prd-fase-icoon"><Layers size={14} /></span><b>{f ? f.title : 'Zonder fase'}</b>{pctFase(f) && <span className="pk-kop-pct"><FaseBalk pct={pctFase(f).pct} af={pctFase(f).state === 'af'} /><b>{pctFase(f).pct}%</b><span className="hint" style={{ margin: 0 }}>{pctFase(f).done}/{pctFase(f).total} af</span></span>}{f && f.end && <span className="hint" style={{ margin: 0 }}>klaar op {datum(f.end)}</span>}
-            <button type="button" className="linkknop" onClick={() => nieuweTaak(f)}><Plus size={13} /> taak</button>
-            {f && <button type="button" className="linkknop" style={{ color: 'var(--rd)' }} onClick={() => faseWeg(f)} title="Fase verwijderen"><Trash2 size={13} /> fase</button>}</div>
+            <button type="button" className="linkknop" onClick={() => nieuweTaak(f)}><Plus size={13} /> taak toevoegen</button>
+            {f && <button type="button" className="linkknop" style={{ color: 'var(--rd)' }} onClick={() => faseWeg(f)} title="Fase verwijderen (met haar taken)"><Trash2 size={13} /> fase verwijderen</button>}</div>
           {l.map((t) => (
             <div key={t.id} className={'sdq-rij pk-taak s-' + taakStand(t) + (t.late ? ' laat' : '') + (t.done ? ' grijs' : '')}>
               <input type="checkbox" checked={t.done} title={t.done ? 'Afgerond' : 'Afronden'} onChange={(e) => wijzig(t, { status: e.target.checked ? statusKlaar : (bezig || 1) }, e.target.checked ? 'Afgerond' : 'Heropend')} />
@@ -388,6 +391,7 @@ function ProjectVenster({ close, templateId = '' }) {
   const [q, setQ] = useState('');
   const [lijst, setLijst] = useState([]);
   const [opties, setOpties] = useState({ templates: [], people: [] });
+  const [plan, setPlan] = useState(LEEG_PLAN);
   useEffect(() => { api('pr.templates', {}, { quiet: true }).then(setOpties).catch(() => {}); }, []);
   useEffect(() => {
     if (bedrijf || q.trim().length < 2) { setLijst([]); return undefined; }
@@ -417,9 +421,10 @@ function ProjectVenster({ close, templateId = '' }) {
           <option value="">Leeg project</option>{opties.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.std ? ' (wordt aangemaakt)' : ''}</option>)}</select></div>}
       </div>
       <label className="f">Omschrijving (optioneel)</label><textarea rows={3} value={v.description} onChange={z('description')} />
+      <TemplateInhoud templateId={v.templateId} plan={plan} onPlan={setPlan} />
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!klant || v.name.trim().length < 3 || !v.start}
-          onClick={() => close({ ...v, name: v.name.trim(), companyId: klant.id, companyName: klant.name, leadId: v.leadId || null, templateId: v.templateId || null })}>Project aanmaken</button></div>
+          onClick={() => close({ ...v, name: v.name.trim(), companyId: klant.id, companyName: klant.name, leadId: v.leadId || null, templateId: v.templateId || null, plan: planLeeg(plan) ? null : plan })}>Project aanmaken</button></div>
     </>);
 }
 

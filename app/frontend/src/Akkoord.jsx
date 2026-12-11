@@ -3,6 +3,7 @@
 // Autotask (met ticket of project en hardware), NDA/VWO/SLA laten tekenen, project voor een contract. Lukt een onderdeel niet, dan gaat de rest door
 // waar dat kan en blijft alleen dat onderdeel open: 'Opnieuw proberen' slaat over wat al gelukt is.
 // Licenties bestellen in Pax8 blijft een eigen knop daarna: dat kost geld en vraagt een eigen controle.
+import TemplateInhoud, { LEEG_PLAN, planLeeg } from './TemplateInhoud.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, Circle, FileSignature, FileText, FolderPlus, KeyRound, ThumbsUp, Wrench, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
@@ -61,6 +62,7 @@ function useUitvoering(o, nodig, { std = 'ticket', vast = false, opt = false } =
   const [via, setVia] = useState(opt ? '' : std);
   const [wie, setWie] = useState('');
   const [tpl, setTpl] = useState('');
+  const [plan, setPlan] = useState(LEEG_PLAN);
   const [eind, setEind] = useState('');
   const [keuzes, setKeuzes] = useState(null);
   useEffect(() => { if (nodig) api('pr.templates', { opportunityId: o.id || null }, { quiet: true }).then(setKeuzes).catch(() => setKeuzes({ templates: [], people: [] })); }, [nodig]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -80,8 +82,9 @@ function useUitvoering(o, nodig, { std = 'ticket', vast = false, opt = false } =
             {(keuzes.templates || []).map((x) => <option key={x.id} value={x.id}>{x.name}{x.std ? ' (wordt aangemaakt)' : ''}</option>)}</select></div>}
         {via === 'project' && <div><label className="f">Klaar op (optioneel)</label><input type="date" value={eind} onChange={(e) => setEind(e.target.value)} style={{ width: 160 }} /></div>}
       </div>)}
+      {via === 'project' && keuzes && <TemplateInhoud templateId={tpl} plan={plan} onPlan={setPlan} />}
     </>);
-  const body = nodig && via ? { via, assignee: via === 'ticket' ? wie : null, leadId: via === 'project' ? wie : null, templateId: via === 'project' ? tpl || null : null, end: via === 'project' ? eind || null : null } : {};
+  const body = nodig && via ? { via, assignee: via === 'ticket' ? wie : null, leadId: via === 'project' ? wie : null, templateId: via === 'project' ? tpl || null : null, plan: via === 'project' && !planLeeg(plan) ? plan : null, end: via === 'project' ? eind || null : null } : {};
   return { blok, body, via: nodig ? via : '', klaar: !nodig || (opt && !via) || (!!via && !!wie) };
 }
 
@@ -214,7 +217,7 @@ function Verwerken({ o, s, onProject, close }) {
     } },
     optProject && pv.via === 'project' && { k: 'project', l: 'Project voor de uitvoering', na: ['opdracht'], doe: async () => {
       const r = await api('pr.vankans', { opportunityId: o.id, name: o.title || off.titel || `Offerte ${off.nummer}`, start, end: pv.body.end || new Date(new Date(start).getTime() + 30 * 864e5).toISOString().slice(0, 10), leadId: Number(pv.body.leadId),
-        templateId: pv.body.templateId, description: o.description || '', contractId: null, fixedAmount: null, fixedHours: null }, { quiet: true });
+        templateId: pv.body.templateId, plan: pv.body.plan, description: o.description || '', contractId: null, fixedAmount: null, fixedHours: null }, { quiet: true });
       setProj(r); return { t: 'Project gemaakt', let: r.errors || [] };
     } },
     metDocs && docsKan && { k: 'docs', l: 'Contractdocumenten laten tekenen', doe: async () => {

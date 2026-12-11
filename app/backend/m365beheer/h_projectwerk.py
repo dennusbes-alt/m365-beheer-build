@@ -44,6 +44,7 @@ LINKS: dict[str, tuple] = {
     'autopilot': ('Autopilot', 'm365', 'autopilot', None),
     'securescore': ('Secure Score', 'm365', 'securescore', None),
     'nen7510': ('NEN 7510-check', 'm365', 'nen7510', None),
+    'cstandaard': ('Inrichting NEN 7510 / NIS2 in Microsoft 365', 'm365', 'cstandaard', None),
     'domeinen': ('Domeinen en DNS (SPF, DKIM)', 'm365', 'domeinen', None),
     'exchange': ('Exchange (transportregels, connectors)', 'm365', 'exchange', None),
     'bedreiging': ('Bedreigingsbeheer (spam, phishing, malware)', 'm365', 'bedreiging', None),
@@ -72,11 +73,16 @@ LINKS: dict[str, tuple] = {
     'klanten': ('Microsoft 365: klantenoverzicht en onboardinglink', 'start', 'technisch', None),
     'klantbericht': ('Klant informeren (vanuit dit project)', 'comm', '', None),
     'vastleggen': ('Informatie vastleggen (gaat naar IT Glue)', 'taakinfo', '', None),
+    # v2.143
+    'unifi': ('Netwerk (UniFi)', 'start', 'unifi', None),
+    'producten': ('Producten op dit project', 'producten', '', None),
+    'afspraak': ('Afspraak inplannen (service call en agenda)', 'afspraak', '', None),
 }
 METINGEN = {'nen': 'NEN 7510-meting', 'nis2': 'NIS2-meting'}
 
 # Voorstel op basis van de taaktitel (voor taken zonder markering, bijv. uit oudere templates): eerste treffers tellen
 RADEN: list[tuple[str, list[str]]] = [
+    (r'(inricht|hardening|baseline|maatregelen).*(nen ?7510|nis ?2|microsoft 365)|(nen ?7510|nis ?2).*(inricht|maatregel|technisch)', ['cstandaard']),
     (r'voorwaardelijke toegang|conditional access', ['ca']),
     (r'\bmfa\b|meervoudig|aanmeldbeveiliging', ['mfa', 'auth']),
     (r'legacy|verouderde aanmeld', ['ca']),
@@ -222,6 +228,24 @@ SETS: dict[str, dict] = {
         _v('afwijkingen', 'Afwijkingen van de scope (wat en waarom)', 'tabel', kolommen=['Onderdeel', 'Afwijking', 'Reden']),
         _v('vervolg', 'Aanbevolen vervolgmaatregelen (buiten scope)', 'lang', verplicht=True),
         _v('akkoord', 'Akkoord van de klant (rol en datum)', verplicht=True)]},
+    # ---- UniFi-netwerk (v2.143); veldnamen van de tabellen worden gelezen door h_projecttemplates_unifi.ontwerp_pdf
+    'unifi-ontwerp': {'title': 'Netwerkontwerp', 'intro': 'Wat er nu is en wat er komt. Hieruit maakt de app het netwerkontwerp voor de klant. Wachtwoorden horen in IT Glue, niet hier.', 'fields': [
+        _v('huidig', 'Huidig netwerk (router, provider, switches, wifi, bijzonderheden)', 'lang', verplicht=True),
+        _v('internet', 'Internetverbinding (provider, snelheid, vast IP, PPPoE of modem in bridge)', 'lang', verplicht=True),
+        _v('netwerken', 'Indeling in netwerken', 'tabel', verplicht=True, kolommen=['Netwerk', 'Voor', 'Adresbereik', 'VLAN']),
+        _v('vast', 'Apparaten met een vast adres', 'tabel', kolommen=['Apparaat', 'IP-adres', 'Netwerk']),
+        _v('switches', 'Switches: aantal poorten, PoE, plaats in de kast', 'lang'),
+        _v('wifi', 'Wifi-netwerken', 'tabel', kolommen=['Wifi-naam', 'Voor', 'Netwerk']),
+        _v('dekking', 'Wifi-dekking: ruimtes, aantal en plaats van de access points', 'lang'),
+        _v('vpn', 'VPN (thuiswerkers, andere locaties)', 'lang'),
+        _v('overstap', 'Moment van overstappen (datum en tijd)', verplicht=True, help_='Bijvoorbeeld: vrijdag na 17:00 uur.'),
+        _v('bijzonderheden', 'Bijzonderheden en afspraken met de klant', 'lang')]},
+    'unifi-controle': {'title': 'Testresultaten netwerk', 'intro': 'Nalopen na de installatie.', 'fields': [
+        _v('internet', 'Internet werkt op de afgesproken snelheid', 'jn', verplicht=True), _v('netwerken', 'Netwerken zijn gescheiden (gasten niet bij kantoor)', 'jn', verplicht=True),
+        _v('vast', 'Printers, server en apparaten met een vast adres werken', 'jn', verplicht=True), _v('poorten', 'Alle aansluitingen en PoE werken', 'jn'),
+        _v('wifi', 'Wifi-dekking in elke ruimte goed', 'jn'), _v('vpn', 'VPN werkt', 'jn'), _v('firmware', 'Alle apparaten hebben de nieuwste firmware', 'jn', verplicht=True),
+        _v('bewaking', 'Bewaking en meldingen staan aan', 'jn', verplicht=True),
+        _v('bevindingen', 'Bevindingen en oplossing', 'tabel', kolommen=['Onderdeel', 'Bevinding', 'Oplossing'])]},
     # ---- Intune-inrichting
     'intune-keuzes': {'title': 'Keuzes voor de inrichting', 'intro': 'Wat de klant wil en wat afwijkt van de standaard. Hiermee richt je in een keer goed in.', 'fields': [
         _v('proefgroep', 'Proefgroep (namen of afdelingen)', verplicht=True), _v('uitroldatum', 'Afgesproken datum van de uitrol', 'datum', verplicht=True),
@@ -297,16 +321,23 @@ SETS: dict[str, dict] = {
 # Welke lijsten standaard bij een soort project horen (ook als geen taak ernaar verwijst)
 KIND_SETS = {
     'intune': ['intake', 'intune-keuzes', 'intune-controle', 'oplevering'],
+    'unifi': ['intake', 'unifi-ontwerp', 'unifi-controle', 'oplevering'],
     'nen7510': ['intake', 'nen-audit', 'nen-gegevens', 'nen-beleid', 'm365', 'beheerders', 'endpoints', 'mail', 'data', 'logging', 'procedures', 'oplevering'],
     'nis2': ['intake', 'nis2-intake', 'nis2-zorgplicht', 'm365', 'beheerders', 'mail', 'keten', 'mdr', 'baseline', 'pentest', 'wachtwoorden', 'awareness', 'grc',
              'procedures', 'oplevering'],
 }
-KIND_NAAM = {'intune': 'Intune-inrichting', 'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
+KIND_NAAM = {'intune': 'Intune-inrichting', 'unifi': 'UniFi-netwerk', 'nen7510': 'NEN 7510 / HKZ readiness', 'nis2': 'NIS2-securitypakket'}
 KIND_METING = {'nen7510': 'nen', 'nis2': 'nis2'}
 
 # Documenten in IT Glue per soort project (sleutel, titel, wat erin moet)
-KIND_START = {'intune': 'istandaard'}   # grote knop bovenaan het project
+KIND_START = {'intune': 'istandaard', 'unifi': 'unifi'}   # grote knop bovenaan het project
 DOCSETS = {
+    'unifi': [
+        ('netwerk', 'Netwerkdocumentatie', 'Het netwerk zoals opgeleverd: internetverbinding, router, switches, access points (model, plaats, adres, firmware), netwerken en VLAN\'s, '
+         'DHCP en vaste adressen, wifi-netwerken (zonder wachtwoorden), firewallregels, VPN en de UniFi-console. Gebruik de UniFi-gegevens en het netwerkontwerp.'),
+        ('beheer', 'Beheer na oplevering', 'Terugkerend werk: firmware, nieuwe aansluitingen en apparaten met een vast adres, wifi-wachtwoord wijzigen, storing aan internet of apparaten, contact met de provider.'),
+        ('verslag', 'Projectverslag', 'Verloop per fase: wat is gedaan, status, afwijkingen, open punten en volgende stappen.'),
+    ],
     'intune': [
         ('inrichting', 'Inrichting Intune', 'Wat is ingericht, per onderdeel: inschrijving en Autopilot, Windows-updates, BitLocker, Windows Hello, beheer, programma\'s, OneDrive, Teams-mappen, '
          'Office en Edge. Met de gemaakte keuzes, voor wie het geldt en de afwijkingen van de standaard.'),
@@ -402,6 +433,8 @@ def soort_van(d: dict, naam: str, taken: list[dict]) -> str | None:
         return 'nis2'
     if 'intune' in n and re.search(r'inricht|uitrol', n):
         return 'intune'
+    if re.search(r'\bunifi\b', n):
+        return 'unifi'
     sets = {k for t in taken for k in _marks(t)['info']}
     if sets & {'nen-audit', 'nen-gegevens', 'nen-beleid'}:
         return 'nen7510'
@@ -409,6 +442,8 @@ def soort_van(d: dict, naam: str, taken: list[dict]) -> str | None:
         return 'nis2'
     if sets & {'intune-keuzes', 'intune-controle'}:
         return 'intune'
+    if sets & {'unifi-ontwerp', 'unifi-controle'}:
+        return 'unifi'
     return None
 
 
@@ -463,6 +498,14 @@ def pr_werk(c: Ctx, b: dict) -> dict:
         sets += [k for k in m['info'] if k in SETS and k not in sets]
     sets += [k for k in d['info'] if k in SETS and k not in sets]   # ook handmatig toegevoegde lijsten
     sets = [k for k in sets if k not in d['nvt']]                    # weggeklikt: niet van toepassing bij deze klant
+    try:   # v2.143: stand bij de klant per taak die iets inricht (laatste meting + bijbehorende vragen)
+        from .h_projectkompas import taak_stand
+        laatste = d['metingen'][-1] if d['metingen'] else None
+        for t in taken:
+            x = per_taak[str(t['id'])]
+            x['stand'] = taak_stand([l_['key'] for l_ in x['links']], laatste, d['info'], sets)
+    except Exception as e:  # noqa: BLE001 - de stand is extra
+        log.info('Stand per taak: %s', e)
     docs = [t for _, t, _ in DOCSETS[soort]] if soort in DOCSETS else ['Functioneel ontwerp', 'Technisch ontwerp', 'Beheerdocumentatie', 'Projectverslag']
     if sets:
         docs.append('Verzamelde informatie en metingen')
@@ -473,6 +516,75 @@ def pr_werk(c: Ctx, b: dict) -> dict:
             'catalog': [{'key': k, 'title': s['title']} for k, s in SETS.items() if k not in sets],
             'notApplicable': [{'key': k, 'title': SETS[k]['title']} for k in d['nvt'] if k in SETS],
             'tasks': per_taak, 'measurements': d['metingen'][-8:][::-1], 'jn': JN}
+
+
+# v2.143: wat de app al weet, als voorstel bij het invullen van een lijst. (lijst, veld) -> controles uit de laatste meting (jn-vragen)
+VOORSTEL_METING = {
+    ('logging', 'ual'): ['ual'], ('logging', 'mbaudit'): ['mbaudit'], ('data', 'extern'): ['sp', 'od'], ('data', 'gasten'): ['gasten'],
+    ('data', 'openlinks'): ['linktype'], ('endpoints', 'bitlocker'): ['bitlocker'], ('endpoints', 'updates'): ['patch', 'os'],
+    ('beheerders', 'breakglass'): ['breakglass'], ('nis2-zorgplicht', 'h'): ['bitlocker'], ('nis2-zorgplicht', 'j'): ['mfa_enf', 'admins_mfa', 'dmarc'],
+    ('nis2-zorgplicht', 'i'): ['inactief', 'gasten', 'admin_apart', 'intune'], ('nis2-zorgplicht', 'e'): ['os', 'patch'], ('nis2-zorgplicht', 'b'): ['ual', 'mbaudit'],
+    ('nen-gegevens', 'classificatie'): [], ('oplevering', 'baseline'): [],
+}
+
+
+def _jn_uit(checks: list[dict]) -> dict | None:
+    if not checks or any(c['status'] == 'unknown' for c in checks):
+        return None
+    st = 'ja' if all(c['status'] == 'ok' for c in checks) else 'nee' if all(c['status'] == 'err' for c in checks) else 'deels'
+    return {'s': st, 't': '; '.join(f"{c['title']}: {c.get('text') or STATUS_NL.get(c['status'], '')}"[:140] for c in checks)}
+
+
+def voorstel_waarden(sk: str, d: dict, contacten: list[dict], apparaten: int | None) -> dict:
+    """Puur rekenwerk: {veld: (waarde, bron)} voor velden die nog leeg zijn."""
+    s = SETS.get(sk)
+    if not s:
+        return {}
+    a = d['info'].get(sk) or {}
+    m = d['metingen'][-1] if d['metingen'] else None
+    per = {x['key']: x for x in (m or {}).get('checks') or []}
+    uit = {}
+    for v in s['fields']:
+        if _gevuld(v, a.get(v['k'])):
+            continue
+        keys = VOORSTEL_METING.get((sk, v['k']))
+        if v['t'] == 'jn' and keys and m:
+            w = _jn_uit([per[k] for k in keys if k in per])
+            if w:
+                uit[v['k']] = (w, f"meting {m['at'][:10]}")
+        if sk == 'intake' and v['k'] == 'contact' and contacten:
+            c0 = contacten[0]
+            uit[v['k']] = (f"{c0['name']}{' (' + c0['title'] + ')' if c0.get('title') else ''}", 'Autotask (primaire contactpersoon)')
+        if sk in ('intake', 'm365', 'endpoints') and v['k'] in ('werkplekken', 'beheerd', 'aantal') and apparaten:
+            uit[v['k']] = (str(apparaten) if v['k'] != 'aantal' else f'{apparaten} / {apparaten}', 'Datto RMM (apparaten van de klant)')
+        if sk == 'procedures' and v['k'] == 'contacten' and contacten:
+            uit[v['k']] = ([{'Rol': c.get('title') or 'Contactpersoon', 'Naam of functie': c['name'], 'Bereikbaar': c.get('email') or ''} for c in contacten[:4]],
+                           'Autotask (contactpersonen)')
+    return uit
+
+
+@api('pr.info.voorstel')
+def pr_info_voorstel(c: Ctx, b: dict) -> dict:
+    """{projectId, set, companyId, company}: voorstel voor lege velden uit de meting, Autotask en Datto RMM. Slaat niets op."""
+    _zet_auth(c)
+    pid = int(b['projectId'])
+    d = lees(pid)
+    contacten, apparaten = [], None
+    try:
+        from .h_projectklant import _contacten
+        contacten = _contacten(b.get('companyId'))
+    except Exception as e:  # noqa: BLE001
+        log.info('Voorstel lijst: contactpersonen %s', e)
+    if b.get('set') in ('intake', 'm365', 'endpoints'):
+        try:
+            from .context import API
+            r = API['rmm.siteapparaten'](c, {'companyId': b.get('companyId'), 'companyName': b.get('company')})
+            lijst = r.get('devices') if isinstance(r, dict) else r
+            apparaten = len([x for x in lijst or [] if not re.search(r'server|network|printer', str(x.get('os') or ''), re.I)]) or None
+        except Exception as e:  # noqa: BLE001
+            log.info('Voorstel lijst: Datto RMM %s', e)
+    w = voorstel_waarden(str(b.get('set') or ''), d, contacten, apparaten)
+    return {'values': {k: v for k, (v, _) in w.items()}, 'sources': {k: bron for k, (_, bron) in w.items()}}
 
 
 def _schoon_waarde(veld: dict, w):
@@ -689,12 +801,51 @@ def feitendocument(naam: str, klant: str, d: dict, sets: list[str]) -> str:
             else:
                 r.append(f"- {veld['l']}: {regels[0]}{door}")
         r.append('')
+    r += extra_hoofdstukken(d)
     for m in d['metingen'][-3:][::-1]:
         r.append(f"# {m['name']} {m['at']} ({m.get('tenant') or ''}): score {m.get('score')}%")
         for x in m['checks']:
             r.append(f"- {x['title']}{(' (' + x['ref'] + ')') if x.get('ref') else ''}: {STATUS_NL.get(x['status'], x['status'])}. {x['text']}")
         r.append('')
     return '\n'.join(r)
+
+
+def extra_hoofdstukken(d: dict, auditd: dict | None = None) -> list[str]:
+    """v2.143: auditdossier per onderdeel, planning met akkoord, labelplan en communicatie met de klant (alles terug te vinden in IT Glue)."""
+    r = []
+    if auditd:
+        r.append(f"# {auditd['name']}: {auditd['complete']} van {auditd['total']} onderdelen compleet")
+        for x in auditd['parts']:
+            r.append(f"## {x['title']} ({x['norm']}): {x['state']}, {x['pct']}%")
+            r += [f"- {v['title']}: {v['text'] or STATUS_NL.get(v['status'], '')}" for v in x['questions']]
+            r += [f"- Gemeten: {c_['title']}: {STATUS_NL.get(c_['status'], c_['status'])}" for c_ in x['checks']]
+            r += [f"- Taak: {t['title']} ({'afgerond' if t['done'] else 'open'})" for t in x['tasks']]
+            r += [f"- Bewijs: {e['text']} ({e.get('by') or ''}, {e.get('at') or ''})" for e in x['evidence']]
+            r += [f"- Nog aan te vullen: {m_['text']}" for m_ in x['missing']]
+        r.append('')
+    pl = (d.get('planning') or {}).get('versions') or []
+    if pl:
+        r.append('# Planning en akkoord van de klant')
+        for v in pl:
+            r.append(f"## Versie {v['nr']} ({v.get('at')}, door {v.get('by')}): {v.get('status')}"
+                     + (f", {v.get('name')} op {v.get('answeredAt')}" if v.get('answeredAt') else ''))
+            r += [f"- {f['title']}: {f['start']} t/m {f['end']}{(' - ' + f['note']) if f.get('note') else ''}" for f in v.get('phases') or []]
+            if v.get('reply'):
+                r.append(f"- Reactie klant: {v['reply']}")
+        r.append('')
+    try:
+        from .h_labelplan import tekst
+        r += tekst(d.get('labels') or {})
+    except Exception:  # noqa: BLE001
+        pass
+    comm = d.get('comm') or []
+    if comm:
+        r.append('# Communicatie met de klant')
+        for x in comm[-60:]:
+            r.append(f"- {x.get('at')} {x.get('by') or ''}{' (ontvangen)' if x.get('incoming') else ''}: {x.get('subject')}"
+                     f"{' - aan ' + ', '.join(x.get('to') or []) if x.get('to') else ''}{' - bijlage ' + x['report'] if x.get('report') else ''}")
+        r.append('')
+    return r
 
 
 def voor_doc(pid: int, naam: str, klant: str, taken: list[dict]) -> dict:
@@ -717,11 +868,25 @@ def voor_doc(pid: int, naam: str, klant: str, taken: list[dict]) -> dict:
                  'controles': [f"{x['title']} ({x.get('ref') or ''}): {STATUS_NL.get(x['status'], x['status'])} - {x['text']}" for x in m['checks']]}
                 for m in d['metingen'][-2:]]
     heeft = bool(sets and (any(d['info'].get(k) for k in sets) or d['metingen']))
+    auditd = None
+    try:
+        from .h_projectkompas import audit
+        tk = [{'id': t.get('id'), 'title': t.get('title') or t.get('titel') or '', 'done': bool(t.get('done') or t.get('gereed'))} for t in taken]
+        auditd = audit(soort or '', d['info'], sets, d['metingen'], tk, d.get('taken') or {}, [])
+    except Exception as e:  # noqa: BLE001
+        log.info('Auditdossier voor IT Glue: %s', e)
     # v2.115: informatie die bij een taak is vastgelegd (elke taak van elk project) gaat altijd mee naar IT Glue
     titels = {str(t.get('id')): str(t.get('title') or t.get('titel') or '') for t in taken}
     per_taak = {titels.get(tid) or f'Taak {tid}': [f"{x.get('text')} ({x.get('by') or 'onbekend'}, {x.get('at') or ''})" for x in lijst]
                 for tid, lijst in (d.get('taken') or {}).items() if lijst}
     feiten = feitendocument(naam, klant, d, sets) if heeft else ''
+    extra = extra_hoofdstukken({**d, 'planning': {}, 'labels': None, 'comm': []}, auditd)   # (planning, labels en communicatie staan al in het feitendocument)
+    if not heeft:
+        extra = extra_hoofdstukken(d, auditd)
+        heeft_extra = any(x.startswith('#') for x in extra)
+        feiten = '\n'.join([f'# {naam}', f'Klant: {klant}', ''] + extra) if heeft_extra else ''
+    elif auditd:
+        feiten += '\n' + '\n'.join(extra)
     if per_taak:
         regels = [f'# {naam}', f'Klant: {klant}', ''] if not feiten else ['']
         regels.append('# Vastgelegd bij de taken')
@@ -730,4 +895,5 @@ def voor_doc(pid: int, naam: str, klant: str, taken: list[dict]) -> dict:
             regels += [f'- {x}' for x in items]
         feiten = (feiten + '\n' if feiten else '') + '\n'.join(regels)
     return {'kind': soort, 'kindName': KIND_NAAM.get(soort, ''), 'sets': sets, 'verzameld': verzameld, 'open': open_punten[:60], 'metingen': metingen,
-            'feiten': feiten, 'taakinfo': per_taak}
+            'feiten': feiten, 'taakinfo': per_taak,
+            'audit': {x['title']: {'stand': x['state'], 'pct': x['pct'], 'ontbreekt': [m_['text'] for m_ in x['missing']]} for x in auditd['parts']} if auditd else {}}

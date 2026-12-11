@@ -122,7 +122,10 @@ def _sjabloon(d: dict, g: dict) -> dict:
     stand = (f"Alle {len(d['tasks'])} taken in {len(fasen)} fase(n) zijn uitgevoerd en afgerond." if len(taken) == len(d['tasks'])
              else f"Van de {len(d['tasks'])} taken zijn er {len(taken)} afgerond; de overige staan bij de afspraken na de oplevering.")
     oms = (g.get('omschrijving') or g.get('sales') or '').strip()
-    from .h_projecttemplates_intune import sjabloon
+    if g.get('ingericht', {}).get('kind') == 'unifi':
+        from .h_projecttemplates_unifi import sjabloon
+    else:
+        from .h_projecttemplates_intune import sjabloon
     eigen = {k: v for k, v in sjabloon(g['ingericht']).items() if v} if g.get('ingericht') else {}
     return {
         'samenvatting': (f"Met dit document leveren wij het project '{p.get('name') or ''}' op aan {klant}. {stand}\n\nIn dit document leest u wat er is opgeleverd, hoe het project is "

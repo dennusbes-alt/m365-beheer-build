@@ -7,6 +7,7 @@ import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, openTicket, useApp } from '../store.jsx';
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
+import { beschrijf, naamVolgens, standaard, wijktAf } from '../weergavenaam.js';
 
 const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
@@ -130,10 +131,13 @@ function Een({ info, props, gemeen, kopieer, reset }) {
   const [pw, setPw] = useState(() => (vooraf && vooraf.pw) || genPw());
   const [hand, setHand] = useState({ name: false, alias: false });
   const [res, setRes] = useState(null);
+  const [std, setStd] = useState(null);   // weergavenaam-standaard van deze klant (uit de bestaande medewerkers)
+  useEffect(() => { getUsers().then((u) => setStd(standaard(u))).catch(() => {}); }, []);
+  useEffect(() => { if (std && !hand.name) setF((x) => (x.given ? { ...x, name: naamVolgens(std, x.given, x.sur) } : x)); }, [std]); // eslint-disable-line react-hooks/exhaustive-deps
   const zet = (k) => (v) => setF((x) => {
     const n = { ...x, [k]: v };
     if (k === 'given' || k === 'sur') {
-      if (!hand.name) n.name = [n.given.trim(), n.sur.trim()].filter(Boolean).join(' ');
+      if (!hand.name) n.name = naamVolgens(std, n.given, n.sur);
       if (!hand.alias) n.alias = aliasVan(n.given, n.sur);
     }
     return n;
@@ -190,6 +194,10 @@ function Een({ info, props, gemeen, kopieer, reset }) {
         <Card title="Gegevens" icon={UserPlus} right={<Btn s icon={Copy} onClick={() => kopieer(setF)}>Kopiëren van medewerker</Btn>}>
           <div className="row"><Field label="Voornaam *" value={f.given} onChange={zet('given')} autoFocus /><Field label="Achternaam *" value={f.sur} onChange={zet('sur')} /></div>
           <Field label="Weergavenaam" value={f.name} onChange={(v) => { setHand((h) => ({ ...h, name: true })); zet('name')(v); }} />
+          {std && <div className={'wn-std' + (wijktAf(std, f.name) ? ' af' : '')}>
+            {wijktAf(std, f.name) ? <>Wijkt af van de standaard bij deze klant: <b>{beschrijf(std)}</b>.</> : <>Volgens de standaard bij deze klant: <b>{beschrijf(std)}</b> ({std.count} van {std.total} medewerkers, bijv. {std.voorbeeld}).</>}
+            {f.given && f.name !== naamVolgens(std, f.given, f.sur) && <button type="button" className="linkknop" onClick={() => { setHand((h) => ({ ...h, name: false })); setF((x) => ({ ...x, name: naamVolgens(std, x.given, x.sur) })); }}>Standaard gebruiken: {naamVolgens(std, f.given, f.sur)}</button>}
+          </div>}
           <label className="f">Inlognaam *</label>
           <div className="row">
             <input type="text" value={f.alias} onChange={(e) => { setHand((h) => ({ ...h, alias: true })); zet('alias')(e.target.value); }} />
@@ -233,6 +241,8 @@ function Plakken({ close }) {
 function Bulk({ info, props, gemeen, kopieer }) {
   const vast = useProcedure(info.tenant);
   const [rijen, setRijen] = useState([leegRij(), leegRij(), leegRij()]);
+  const [std, setStd] = useState(null);
+  useEffect(() => { getUsers().then((u) => setStd(standaard(u))).catch(() => {}); }, []);
   const [dom, setDom] = useState(info.defaultDomain);
   const [loc, setLoc] = useState('NL');
   const [force, setForce] = useState(true);
@@ -262,7 +272,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
     if (dubbel) return toast(`Inlognaam komt twee keer voor: ${dubbel}`, 'e');
     if (!await ask(`${geldig.length} gebruiker(s) aanmaken in ${info.tenant}?\n\nDomein: ${dom}\nLicenties: ${gemeen.skus.length}\nGroepen: ${gemeen.groups.length}\nGedeelde postvakken: ${gemeen.shared.length}\n\nIeder krijgt een eigen willekeurig wachtwoord; na afloop kun je die exporteren.`, 'Aanmaken')) return;
     const rows = geldig.map((r) => ({
-      ...gemeen, given: r.given.trim(), sur: r.sur.trim(), name: `${r.given.trim()} ${r.sur.trim()}`, alias: r.alias.trim(), domain: dom,
+      ...gemeen, given: r.given.trim(), sur: r.sur.trim(), name: naamVolgens(std, r.given.trim(), r.sur.trim()), alias: r.alias.trim(), domain: dom,
       title: r.title || algemeen.title, dept: r.dept || algemeen.dept, office: algemeen.office, mobile: r.mobile, loc, force,
     }));
     const k = await toonKlus(await act('users.bulkcreate', { rows }, { msg: 'Starten...' }),
@@ -290,6 +300,7 @@ function Bulk({ info, props, gemeen, kopieer }) {
             </table>
           </div>
           <div style={{ marginTop: 8 }}><Btn s icon={Plus} onClick={() => setRijen((rs) => [...rs, leegRij()])}>Regel toevoegen</Btn></div>
+          {std && <div className="wn-std">Weergavenaam volgens de standaard bij deze klant: <b>{beschrijf(std)}</b>{geldig[0] ? <>, bijv. {naamVolgens(std, geldig[0].given.trim(), geldig[0].sur.trim())}</> : null}.</div>}
         </Card>
         <Card title="Voor alle gebruikers">
           <div className="row">

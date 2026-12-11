@@ -523,6 +523,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
       </Groep>
       <Groep titel="Status en afronden">
         <div className="btns" style={{ margin: '2px 0 6px' }}>
+          <Btn s v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))} title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>
           <WachtKnop t={t} onKlaar={klaar} />
           <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
           {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}

@@ -51,6 +51,39 @@ if ($actie === 'dbevestigd' || $actie === 'dgesloten') {
     });
     antwoord(['ok' => true]);
 }
+// Planning met akkoordknop (planning.php): pzet {pid, nr, inhoud}, pklaar -> {pklaar: {"pid-nr": {status, naam, tekst, at}}}, pbevestigd {pids}
+if ($actie === 'pzet') {
+    $pid = (int)($b['pid'] ?? 0); $nr = (int)($b['nr'] ?? 0); $inh = $b['inhoud'] ?? null;
+    if ($pid <= 0 || $nr <= 0 || !is_array($inh)) { antwoord(['ok' => false], 400); }
+    $fasen = [];
+    foreach (array_slice((array)($inh['fasen'] ?? []), 0, 60) as $f) {
+        $fasen[] = ['title' => mb_substr((string)($f['title'] ?? ''), 0, 200), 'start' => substr((string)($f['start'] ?? ''), 0, 10),
+                    'end' => substr((string)($f['end'] ?? ''), 0, 10), 'note' => mb_substr((string)($f['note'] ?? ''), 0, 300)];
+    }
+    $schoon = ['project' => mb_substr((string)($inh['project'] ?? ''), 0, 200), 'klant' => mb_substr((string)($inh['klant'] ?? ''), 0, 200),
+               'bericht' => mb_substr((string)($inh['bericht'] ?? ''), 0, 2000), 'van' => mb_substr((string)($inh['van'] ?? ''), 0, 120), 'fasen' => $fasen, 'at' => time()];
+    todo_stand(function ($d) use ($pid, $nr, $schoon) {
+        $d += ['plan' => [], 'pkl' => [], 'pgesl' => []];
+        $d['plan']["$pid-$nr"] = $schoon;
+        $grens = time() - 120 * 86400;
+        foreach ($d['plan'] as $k => $v) { if (($v['at'] ?? 0) < $grens) { unset($d['plan'][$k]); } }
+        foreach ($d['pgesl'] as $k => $t) { if ($t < $grens) { unset($d['pgesl'][$k]); } }
+        return [$d, null];
+    });
+    antwoord(['ok' => true]);
+}
+if ($actie === 'pklaar') {
+    antwoord(['ok' => true, 'pklaar' => todo_stand(function ($d) { $d += ['plan' => [], 'pkl' => [], 'pgesl' => []]; return [$d, (object)$d['pkl']]; })]);
+}
+if ($actie === 'pbevestigd') {
+    $pids = array_values(array_filter(array_map('strval', (array)($b['pids'] ?? [])), fn($x) => (bool)preg_match('/^\d{1,10}-\d{1,4}$/', $x)));
+    todo_stand(function ($d) use ($pids) {
+        $d += ['plan' => [], 'pkl' => [], 'pgesl' => []];
+        foreach ($pids as $x) { unset($d['pkl'][$x]); $d['pgesl'][$x] = time(); }
+        return [$d, null];
+    });
+    antwoord(['ok' => true]);
+}
 if ($actie === 'bevestigd' || $actie === 'gesloten') {
     todo_stand(function ($d) use ($ids) {
         foreach ($ids as $i) { unset($d['klaar'][(string)$i]); $d['gesloten'][(string)$i] = time(); }

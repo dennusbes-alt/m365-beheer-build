@@ -192,7 +192,7 @@ def pr_project(c: Ctx, b: dict) -> dict:
                         'companyId': p.get('companyID'), 'statusId': p.get('status'), 'start': str(p.get('startDateTime') or '')[:10], 'end': str(p.get('endDateTime') or '')[:10],
                         'leadId': p.get('projectLeadResourceID'), 'description': p.get('description') or '',
                         'url': f'{web}/Mvc/Projects/ProjectDetail.mvc?projectId={pid}' if web else ''},
-            'phases': sorted([{'id': f['id'], 'title': f.get('title') or '', 'end': str(f.get('dueDate') or '')[:10]} for f in fasen], key=lambda f: f['end'] or f['title']),
+            'phases': sorted([{'id': f['id'], 'title': f.get('title') or '', 'start': str(f.get('startDate') or '')[:10], 'end': str(f.get('dueDate') or '')[:10]} for f in fasen], key=lambda f: f['end'] or f['title']),
             'tasks': taken_uit, 'notes': notities, 'people': _mensen(at),
             'taskStatuses': [{'value': p_['value'], 'label': p_['label']} for p_ in at.picklists('Tasks').get('status', [])],
             'projectStatuses': [{'value': p_['value'], 'label': p_['label']} for p_ in at.picklists('Projects').get('status', [])], '_link': bool(_link)}
@@ -480,6 +480,20 @@ def pr_status(c: Ctx, b: dict) -> dict:
     return {}
 
 
+def _post_notitie(at, pid: int, titel: str, tekst: str) -> None:
+    from . import h_autotask as A
+    inst = A._instellingen()
+    pl = at.picklists('ProjectNotes')
+    body = {'projectID': pid, 'title': str(titel or 'Notitie')[:250], 'description': str(tekst)[:3200], 'isAnnouncement': False,
+            'noteType': (pl.get('noteType') or [{'value': inst.get('noteType') or 1}])[0]['value'], 'publish': inst.get('publish') or 1}
+    try:
+        at.req('POST', f'Projects/{pid}/Notes', body)
+    except ApiFout as e:
+        if e.status not in (404, 405):
+            raise
+        at.req('POST', 'ProjectNotes', body)
+
+
 @api('pr.notitie')
 def pr_notitie(c: Ctx, b: dict) -> dict:
     from . import h_autotask as A
@@ -489,16 +503,7 @@ def pr_notitie(c: Ctx, b: dict) -> dict:
     if not tekst:
         raise ApiFout('Schrijf de notitie.')
     pid = int(b['projectId'])
-    inst = A._instellingen()
-    pl = at.picklists('ProjectNotes')
-    body = {'projectID': pid, 'title': str(b.get('title') or 'Notitie')[:250], 'description': tekst[:3200], 'isAnnouncement': False,
-            'noteType': (pl.get('noteType') or [{'value': inst.get('noteType') or 1}])[0]['value'], 'publish': inst.get('publish') or 1}
-    try:
-        at.req('POST', f'Projects/{pid}/Notes', body)
-    except ApiFout as e:
-        if e.status not in (404, 405):
-            raise
-        at.req('POST', 'ProjectNotes', body)
+    _post_notitie(at, pid, str(b.get('title') or 'Notitie'), tekst)
     c.L('Projectnotitie toegevoegd.')
     try:
         from .h_documentatie import plan
@@ -572,11 +577,8 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     pid = (r or {}).get('itemId')
     if not pid:
         raise ApiFout('Autotask gaf geen projectnummer terug.')
-    fasen_n = taken_n = 0
-    fouten = []
+    fasen_n, taken_n, fouten = maak_inhoud(at, int(pid), b, start)
     if b.get('templateId'):
-        from .h_projecttemplates import template_id
-        fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
         _soort_vastleggen(at, b['templateId'], int(pid))
     _CACHE.pop('ov', None)
     from . import h_sales
@@ -590,7 +592,7 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
         werk = werk_naar_project(c, at, int(kans['companyID']), kans['id'], int(pid))
     except Exception as e:  # noqa: BLE001 - het project staat er; dit mag het nooit tegenhouden
         log.info('Werkticket naar project %s: %s', pid, e)
-    c.L(f"Project '{naam}' aangemaakt van saleskans" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
+    c.L(f"Project '{naam}' aangemaakt van saleskans" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken' if fasen_n or taken_n else '') + '.')
     try:
         from .h_documentatie import plan
         plan(int(pid), 'nieuw project')
@@ -599,8 +601,70 @@ def pr_vankans(c: Ctx, b: dict) -> dict:
     return {'id': pid, 'phases': fasen_n, 'tasks': taken_n, 'errors': fouten[:10], 'workTicket': werk or None}
 
 
-def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:
-    """Fasen en taken van templateproject tid naar project pid; datums schuiven mee met het verschil in startdatum."""
+def fase_sleutel(titel) -> str:
+    """v2.142.1: fasen en taken van een template worden op titel aangewezen (ook bij een standaardtemplate dat nog niet in Autotask staat)."""
+    return re.sub(r'\s+', ' ', str(titel or '').strip().lower())
+
+
+def taak_sleutel(fase_titel, titel) -> str:
+    return f'{fase_sleutel(fase_titel)}|{fase_sleutel(titel)}'
+
+
+def _plan(b: dict) -> dict:
+    """Keuze bij het maken van een project: {skipPhases: [sleutel], skipTasks: [sleutel], addTasks: {fasesleutel: [{title, hours, description}]},
+    addPhases: [{title, description, tasks: [...]}]}. Leeg = het hele template."""
+    p = b.get('plan') or {}
+    schoon = lambda l: [{'title': str(t.get('title') or '').strip()[:255], 'hours': float(t['hours']) if t.get('hours') not in (None, '') else None,  # noqa: E731
+                         'description': str(t.get('description') or '').strip()[:7900] or None} for t in (l or []) if len(str(t.get('title') or '').strip()) >= 2]
+    return {'skipPhases': {str(x) for x in p.get('skipPhases') or []}, 'skipTasks': {str(x) for x in p.get('skipTasks') or []},
+            'addTasks': {str(k): schoon(v) for k, v in (p.get('addTasks') or {}).items()},
+            'addPhases': [{'title': str(f.get('title') or '').strip()[:255], 'description': str(f.get('description') or '').strip()[:7900] or None, 'tasks': schoon(f.get('tasks'))}
+                          for f in p.get('addPhases') or [] if len(str(f.get('title') or '').strip()) >= 2]}
+
+
+def _extra(at, pid: int, plan: dict, kaart_titel: dict, basis: dict) -> tuple[int, int, list]:
+    """Zelf toegevoegde fasen en taken (bij het maken van het project)."""
+    nf = nt = 0
+    fouten: list = []
+
+    def taak(t, fase_id):
+        nonlocal nt
+        body = {'title': t['title'], 'description': t['description'], 'estimatedHours': t['hours'], 'phaseID': fase_id, **basis}
+        try:
+            _post_taak(at, pid, body)
+            nt += 1
+        except ApiFout as e:
+            fouten.append(f"Taak {t['title']}: {str(e)[:120]}")
+    for k, lijst in plan['addTasks'].items():
+        for t in lijst:
+            taak(t, kaart_titel.get(k))
+    for f in plan['addPhases']:
+        try:
+            fid = _post_fase(at, pid, {'title': f['title'], 'description': f['description']})
+            nf += 1
+        except ApiFout as e:
+            fouten.append(f"Fase {f['title']}: {str(e)[:120]}")
+            fid = None
+        for t in f['tasks']:
+            taak(t, fid)
+    return nf, nt, fouten
+
+
+def maak_inhoud(at, pid: int, b: dict, start: datetime) -> tuple[int, int, list]:
+    """Fasen en taken van een nieuw project: uit het template (zonder wat is uitgevinkt) plus wat er zelf bij kwam."""
+    plan = _plan(b)
+    if b.get('templateId'):
+        from .h_projecttemplates import template_id
+        return _kopieer(at, template_id(at, b['templateId']), pid, start, plan)
+    if not (plan['addPhases'] or plan['addTasks']):
+        return 0, 0, []
+    return _extra(at, pid, plan, {}, _taak_basis(at))
+
+
+def _kopieer(at, tid: int, pid: int, start: datetime, plan: dict | None = None) -> tuple[int, int, list]:
+    """Fasen en taken van templateproject tid naar project pid; datums schuiven mee met het verschil in startdatum.
+    v2.142.1: `plan` = uitgevinkte fasen/taken (op titel) worden overgeslagen, zelf toegevoegde komen erbij."""
+    plan = plan or _plan({})
     tpl = at.req('GET', f'Projects/{tid}').get('item') or {}
     t_start = _tijd(tpl.get('startDateTime')) or start
     schuif = start - t_start
@@ -610,6 +674,15 @@ def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:
                       'priorityLabel', 'isVisibleInClientPortal'], 2000)
     fasen = [f for f in fasen if not str(f.get('title') or '').startswith(WEG)]
     taken = [t for t in taken if not str(t.get('title') or '').startswith(WEG)]
+    titel_van = {f['id']: f.get('title') for f in fasen}
+    weg = {f['id'] for f in fasen if fase_sleutel(f.get('title')) in plan['skipPhases']}
+    while True:   # een uitgevinkte fase neemt haar onderliggende fasen mee
+        meer = {f['id'] for f in fasen if f.get('parentPhaseID') in weg and f['id'] not in weg}
+        if not meer:
+            break
+        weg |= meer
+    fasen = [f for f in fasen if f['id'] not in weg]
+    taken = [t for t in taken if t.get('phaseID') not in weg and taak_sleutel(titel_van.get(t.get('phaseID'), ''), t.get('title')) not in plan['skipTasks']]
     laatste = max([x for x in [_tijd(f.get('dueDate')) for f in fasen] + [_tijd(t.get('endDateTime')) for t in taken] if x], default=None)
     project = at.req('GET', f'Projects/{pid}').get('item') or {}
     eind = _tijd(project.get('endDateTime'))
@@ -662,9 +735,12 @@ def _kopieer(at, tid: int, pid: int, start: datetime) -> tuple[int, int, list]:
             n_taken += 1
         except ApiFout as e:
             fouten.append(f"Taak {t.get('title')}: {str(e)[:120]}")
+    kaart_titel = {fase_sleutel(f.get('title')): kaart.get(f['id']) for f in fasen}
+    ef, et, ex = _extra(at, pid, plan, kaart_titel, {'status': nieuw_status, 'taskType': basis['taskType']})
+    fouten += ex
     if fouten:
         log.info('Template kopiëren: %d fout(en): %s', len(fouten), fouten[:3])
-    return len([v for v in kaart.values() if v]), n_taken, fouten
+    return len([v for v in kaart.values() if v]) + ef, n_taken + et, fouten
 
 
 def vergeet() -> None:
@@ -716,15 +792,12 @@ def pr_nieuw(c: Ctx, b: dict) -> dict:
     pid = (r or {}).get('itemId')
     if not pid:
         raise ApiFout('Autotask gaf geen projectnummer terug.')
-    fasen_n = taken_n = 0
-    fouten: list = []
+    fasen_n, taken_n, fouten = maak_inhoud(at, int(pid), b, start)
     if b.get('templateId'):
-        from .h_projecttemplates import template_id
-        fasen_n, taken_n, fouten = _kopieer(at, template_id(at, b['templateId']), int(pid), start)
         _soort_vastleggen(at, b['templateId'], int(pid))
     _CACHE.pop('ov', None)
     meld_leider(c, at, int(pid), body['projectLeadResourceID'], naam)
-    c.L(f"Project '{naam}' aangemaakt" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken uit het template' if b.get('templateId') else '') + '.')
+    c.L(f"Project '{naam}' aangemaakt" + (f' met {fasen_n} fase(n) en {taken_n} taak/taken' if fasen_n or taken_n else '') + '.')
     try:
         from .h_documentatie import plan
         plan(int(pid), 'nieuw project')

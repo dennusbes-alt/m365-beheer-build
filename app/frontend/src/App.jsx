@@ -66,6 +66,7 @@ const [Gebruikers, NieuweGebruiker, UitDienst, Licenties, Agenda, Groepen, Oprui
 const intune = () => import('./views/Intune.jsx');
 VIEW_IMPORTS.push(intune);
 const Standaardinrichting = lazy(() => import('./views/Standaard.jsx'));
+const M365Standaard = lazy(() => import('./views/M365Standaard.jsx'));
 const Profielen = lazy(() => intune().then((m) => ({ default: m.Profielen })));
 const IntuneApps = lazy(() => intune().then((m) => ({ default: m.Apps })));
 const mappenImport = () => import('./views/Mappen.jsx');
@@ -126,6 +127,7 @@ const MENU = [
     ['cgebruikers', 'Gebruikers en MFA', UserCheck, ComplianceGebruikers],
     ['copilot', 'Copilot-readiness', Bot, CopilotView],
     ['nen7510', 'NEN 7510', Stethoscope, Nen7510],
+    ['cstandaard', 'Inrichting NEN 7510 / NIS2', ClipboardCheck, M365Standaard],
   ]],
   ['Migratie', [
     ['migratie', 'Migratie', Truck, MigratieView],
@@ -144,7 +146,7 @@ const VOORAF = {
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
   istandaard: [['std.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],
-  afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']],
+  afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]],
 };
 const vooraf = (k) => (VOORAF[k] || []).forEach(([n, b]) => act(n, b || {}, { nobusy: true, quiet: true }));
 const VIEWS = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , , C]) => [k, C])));

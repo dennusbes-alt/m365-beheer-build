@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, CircleDot, FileText, History, Mail, NotebookPen, PackageCheck, PlayCircle, Save, Send, Sparkles, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
-import { ContactSnel } from './Contact.jsx';
+import { adressen, beginOntvangers, Ontvangers } from './Ontvangers.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading } from './ui.jsx';
 
@@ -150,6 +150,21 @@ function voorstel(kind, d, v, fase) {
         + '\n\nVanaf nu helpt onze servicedesk u verder met vragen en storingen.'];
     case 'vrij':
       return [`${p.name}`, 'Beste klant,\n\n'];
+    case 'audit':
+      return [`${p.name}: stand van zaken per onderdeel`,
+        `Beste klant,\n\nIn de bijlage vindt u het dossier van het project ${p.name}: per onderdeel van de norm wat er is ingericht, hoe het is vastgelegd en wat er nog aangevuld wordt. U kunt dit dossier ook gebruiken bij een audit.\n\nHeeft u vragen? Beantwoord dan gerust deze e-mail.`];
+    case 'labels':
+      return [`${p.name}: voorstel gevoeligheidslabels`,
+        `Beste klant,\n\nIn de bijlage vindt u het voorstel voor de gevoeligheidslabels: welke labels er komen, wat ze doen, wat uw medewerkers ervan merken en hoe de invoering verloopt.\n\nWilt u het doorlezen en laten weten of u akkoord bent? Daarna richten wij de labels in en ontvangen uw medewerkers een duidelijke instructie.`];
+    case 'netwerk-ontwerp':
+      return [`${p.name}: netwerkontwerp`,
+        `Beste klant,\n\nIn de bijlage vindt u het ontwerp van uw nieuwe netwerk: welke apparatuur er komt, hoe het netwerk is ingedeeld en beveiligd, en hoe de overstap verloopt.\n\nWilt u het doorlezen en laten weten of u akkoord bent? Dan plannen wij de installatie in en informeren wij uw medewerkers vooraf over het moment van overstappen.`];
+    case 'netwerk':
+      return [`${p.name}: uw netwerk zoals opgeleverd`,
+        `Beste klant,\n\nIn de bijlage vindt u het overzicht van uw netwerk zoals het is opgeleverd: de internetverbinding, de apparatuur, de netwerken en de wifi. Wachtwoorden staan bewust niet in dit document.\n\nHet netwerk staat vanaf nu in ons beheer. Merkt u een storing of wilt u iets wijzigen, neem dan contact op met onze servicedesk.`];
+    case 'labels-mw':
+      return [`Nieuw: gevoeligheidslabels voor documenten en e-mail`,
+        `Beste collega's,\n\nVanaf nu geven we documenten en e-mails een label dat aangeeft hoe gevoelig de inhoud is. In de bijlage staat welk label je wanneer kiest en hoe je dat doet in Outlook, Word, Excel en Teams.\n\nTwijfel je? Kies dan het zwaardere label of neem contact op met de servicedesk.`];
     default:
       return [`${p.name}: voortgang`,
         `Beste klant,\n\nHierbij een update over het project ${p.name}. Het project is nu voor ${v.pct}% gereed (${v.done} van ${v.total} taken afgerond).`
@@ -165,12 +180,10 @@ export function KlantBericht({ d, v, opties, start, close }) {
   const [kind, setKind] = useState(start.kind || 'voortgang');
   const [fase, setFase] = useState(start.phaseId ?? (start.kind === 'oplevering' && v.klaar ? 'oplevering' : start.kind === 'fase' ? (v.phases.filter((f) => f.state === 'af').slice(-1)[0]?.id ?? 'project') : 'project'));
   const fObj = v.phases.find((f) => String(f.id) === String(fase));
-  const [aan, setAan] = useState(() => { const c = (opties.contacts || []).find((x) => x.primary) || (opties.contacts || [])[0]; return c ? [c.email] : []; });
-  const [contacten, setContacten] = useState(opties.contacts || []);
-  const [erbij, setErbij] = useState(false);
-  const [extra, setExtra] = useState('');
-  const [cc, setCc] = useState('');
+  const [ont, setOnt] = useState(() => beginOntvangers(opties.contacts));
   const [rap, setRap] = useState(!['vraag', 'planning', 'vrij'].includes(start.kind || 'voortgang'));
+  const extraBijlage = { audit: 'Auditdossier per onderdeel (PDF)', 'labels-klant': 'Labelplan voor de klant (PDF)', 'labels-medewerkers': 'Instructie gevoeligheidslabels voor medewerkers (PDF)',
+    'netwerk-ontwerp': 'Netwerkontwerp (PDF)', netwerk: 'Netwerkdocument, live uit UniFi (PDF)' };
   const [oms, setOms] = useState(false);
   const [info, setInfo] = useState(false);
   const [toon, setToon] = useState(true);
@@ -185,18 +198,19 @@ export function KlantBericht({ d, v, opties, start, close }) {
     setRap(!['vraag', 'planning', 'vrij'].includes(k));
     setBericht(voorstel(k, d, v, f || fObj));
   };
-  const losse = (s) => s.split(/[;, \n]+/).map((x) => x.trim()).filter(Boolean);
-  const ontvangers = [...new Set([...aan, ...losse(extra)])];
-  const fout = [...losse(extra), ...losse(cc)].filter((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x));
+  const { to: ontvangers, cc: ccLijst, fout } = adressen(ont);
   const rapport = rap ? { phaseId: fase, intro: '', descriptions: oms, info } : null;
   const voorbeeld = async () => {
     const x = fase === 'oplevering' ? await act('pr.oplevering.pdf', { projectId: p.id }, { msg: 'Opleveringsdocument opbouwen...' })
+      : fase === 'audit' ? await act('pr.audit.pdf', { projectId: p.id }, { msg: 'Auditdossier opbouwen...' })
+      : String(fase).startsWith('netwerk') ? await act('pr.netwerk.pdf', { projectId: p.id, kind: fase }, { msg: 'Netwerkdocument opbouwen...' })
+      : String(fase).startsWith('labels-') ? await act('pr.labels.pdf', { projectId: p.id, kind: fase === 'labels-medewerkers' ? 'medewerkers' : 'klant' }, { msg: 'PDF opbouwen...' })
       : await act('pr.rapport', { projectId: p.id, ...rapport }, { msg: 'Rapport opbouwen...' });
     if (x) toast(`Geopend: ${x.name} (ook in Downloads).`, 'g');
   };
   const stuur = async () => {
     setBezig(true);
-    const x = await act('pr.bericht', { projectId: p.id, kind, to: ontvangers, cc: losse(cc), subject: ond.trim(), message: tekst.trim(), progress: toon, report: rapport },
+    const x = await act('pr.bericht', { projectId: p.id, kind, to: ontvangers, cc: ccLijst, subject: ond.trim(), message: tekst.trim(), progress: toon, report: rapport },
       { msg: rapport ? 'Rapport maken en e-mail versturen...' : 'E-mail versturen...' });
     setBezig(false);
     if (x) close(x.sent);
@@ -208,28 +222,17 @@ export function KlantBericht({ d, v, opties, start, close }) {
       <div className="pk-soorten">{SOORT.map(([k, l]) => <button key={k} type="button" className={kind === k ? 'aan' : ''} onClick={() => kiesSoort(k)}>{l}</button>)}</div>
       <div className="pk-2">
         <div>
-          <label className="f">Aan</label>
-          {contacten.length ? (
-            <div className="pk-aan">{contacten.map((c) => (
-              <label key={c.id} className={aan.includes(c.email) ? 'aan' : ''}><input type="checkbox" checked={aan.includes(c.email)} onChange={(e) => setAan(e.target.checked ? [...aan, c.email] : aan.filter((x) => x !== c.email))} />
-                <span><b>{c.name}</b>{c.primary && <Chip k="b">primair</Chip>}<br /><small>{c.email}{c.title ? ` · ${c.title}` : ''}</small></span></label>))}</div>)
-            : <div className="hint">Geen contactpersonen met een e-mailadres bij {p.company || 'deze klant'}; vul hieronder een adres in.</div>}
-          {erbij ? <ContactSnel mailNodig bedrijf={{ id: p.companyId, name: p.company }} onAnnuleer={() => setErbij(false)}
-            onKlaar={(c) => { setContacten((l) => [...l.filter((x) => x.id !== c.id), c]); setAan((l) => [...new Set([...l, c.email])]); setErbij(false); }} />
-            : p.companyId != null && <button type="button" className="linkknop" onClick={() => setErbij(true)}>Nieuwe contactpersoon aanmaken</button>}
-          <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Ander e-mailadres (meerdere met ; of ,)" style={{ marginTop: 6 }} />
-          <label className="f">Cc</label>
-          <input value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Bijv. een collega" />
-          {fout.length > 0 && <Msg kind="warn">Geen geldig e-mailadres: {fout.join(', ')}</Msg>}
+          <Ontvangers value={ont} onChange={setOnt} contacts={opties.contacts} bedrijf={{ id: p.companyId, name: p.company }} />
           <label className="f">Bijlage</label>
           <label className="check"><input type="checkbox" checked={rap} onChange={(e) => setRap(e.target.checked)} /> Rapport als PDF meesturen</label>
           {rap && <>
-            <select value={String(fase)} onChange={(e) => setFase(e.target.value === 'project' ? 'project' : +e.target.value)}>
+            <select value={String(fase)} onChange={(e) => setFase(/^\d+$/.test(e.target.value) ? +e.target.value : e.target.value)}>
               {v.klaar && <option value="oplevering">Opleveringsdocument (alle fasen en taken af)</option>}
+              {Object.entries(extraBijlage).filter(([k]) => (start.bijlagen || []).includes(k) || fase === k).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               <option value="project">Voortgangsrapport van het hele project</option>
               {v.phases.filter((f) => f.id !== null).map((f) => <option key={f.id} value={f.id}>Faserapport: {f.title} ({f.pct}%{f.state === 'af' ? ', afgerond' : ''})</option>)}
             </select>
-            {fase === 'oplevering' ? <div className="hint" style={{ margin: '4px 0 0' }}>De teksten van het opleveringsdocument pas je aan via de knop Opleveringsdocument bij de voortgang. Na versturen komt het ook in IT Glue (8. Projectdocumentatie).</div> : <>
+            {(fase === 'audit' || String(fase).startsWith('labels-') || String(fase).startsWith('netwerk')) ? null : fase === 'oplevering' ? <div className="hint" style={{ margin: '4px 0 0' }}>De teksten van het opleveringsdocument pas je aan via de knop Opleveringsdocument bij de voortgang. Na versturen komt het ook in IT Glue (8. Projectdocumentatie).</div> : <>
             <label className="check"><input type="checkbox" checked={oms} onChange={(e) => setOms(e.target.checked)} /> Omschrijving van de taken tonen</label>
             <label className="check"><input type="checkbox" checked={info} onChange={(e) => setInfo(e.target.checked)} /> Vastgelegde informatie bij de taken tonen</label></>}
             {info && fase !== 'oplevering' && <div className="hint" style={{ margin: '2px 0 0' }}>Controleer dat er geen interne gegevens (wachtwoorden, IP-adressen) in staan: bekijk eerst het voorbeeld.</div>}

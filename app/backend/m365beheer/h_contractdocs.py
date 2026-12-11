@@ -638,7 +638,7 @@ def _uitvoering(c: Ctx, at, b: dict, cid: int, klant: str, nummer: str, o: dict,
     else:
         from .h_projecten import pr_vankans
         try:
-            pr = pr_vankans(c, {'opportunityId': b['opportunityId'], 'leadId': b['leadId'], 'templateId': b.get('templateId') or None,
+            pr = pr_vankans(c, {'opportunityId': b['opportunityId'], 'leadId': b['leadId'], 'templateId': b.get('templateId') or None, 'plan': b.get('plan'),
                                 'name': b.get('projectName') or f'Offerte {nummer} - {klant}'.strip(' -'), 'start': start.strftime('%Y-%m-%d'),
                                 'end': b.get('end') or None, 'description': omschrijving})
             pj = (at.req('GET', f"Projects/{int(pr['id'])}") or {}).get('item') or {}

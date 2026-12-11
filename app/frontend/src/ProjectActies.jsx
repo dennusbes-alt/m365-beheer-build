@@ -22,6 +22,11 @@ export function ProjectProducten({ project, taken }) {
   const laad = () => api('vr.project', { projectId: project.id }, { quiet: true }).then(setD).catch((e) => setD({ error: e.message, charges: [], orders: [], products: [] }));
   useEffect(() => { laad(); }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = async (taak = null) => { if (await openModal((close) => <ProductenVenster project={project} taken={taken} taak={taak} close={close} />, { wide: true })) laad(); };
+  useEffect(() => {   // v2.143: knop 'Producten op dit project' bij een taak
+    const h = (e) => { if (String(e.detail?.projectId) === String(project.id)) open(e.detail.taskId ? String(e.detail.taskId) : null); };
+    window.addEventListener('jd-producten', h);
+    return () => window.removeEventListener('jd-producten', h);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null;
   const onderweg = d.orders.filter((o) => o.status !== 'binnen');
   return (

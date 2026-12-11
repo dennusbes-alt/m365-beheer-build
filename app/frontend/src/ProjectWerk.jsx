@@ -39,6 +39,8 @@ export async function openKoppeling(l, ctx) {
   if (l.kind === 'bedrijf') { if (p.companyId != null) openBedrijf(p.companyId); return; }
   if (l.kind === 'comm') { if (ctx.onBericht) ctx.onBericht({ kind: 'voortgang' }); return; }
   if (l.kind === 'taakinfo') { if (ctx.onInfo && t) ctx.onInfo(t); return; }
+  if (l.kind === 'producten') { if (ctx.onMin) ctx.onMin(); window.dispatchEvent(new CustomEvent('jd-producten', { detail: { projectId: p.id, taskId: t?.id } })); return; }
+  if (l.kind === 'afspraak') { if (ctx.onMin) ctx.onMin(); window.dispatchEvent(new CustomEvent('jd-afspraak', { detail: { projectId: p.id, taskId: t?.id } })); return; }
   if (t && !t.done) await zetActiefTicket({ id: t.id, soort: 'taak', number: '', title: t.title, project: p.name, projectId: p.id, company: p.company });
   if (ctx.onMin) ctx.onMin();
   if (l.kind === 'm365') { naarM365({ companyId: p.companyId, company: p.company, view: l.target }); return; }
@@ -57,7 +59,7 @@ export async function meten(ctx, profiel, laad) {
 }
 
 export async function openLijst(ctx, set, laad) {
-  const r = await openModal((close) => <LijstVenster set={set} close={close} />, { xl: true });
+  const r = await openModal((close) => <LijstVenster set={set} ctx={ctx} close={close} />, { xl: true });
   if (!r) return;
   const x = await act('pr.info.zet', { projectId: ctx.project.id, set: set.key, values: r }, { msg: 'Opslaan...' });
   if (x) { toast(x.changed ? `${set.title}: ${x.changed} veld(en) opgeslagen (${x.progress.done}/${x.progress.total}).` : 'Niets gewijzigd.', 'g'); if (laad) laad(); }
@@ -82,8 +84,21 @@ export function TaakActies({ w, t, ctx, laad, groot = false }) {
       {ctx.onInfo && (
         <button type="button" className={'pw-info' + (x.notes ? ' gevuld' : '')} onClick={() => ctx.onInfo(t)} title="Informatie bij deze taak vastleggen: gaat altijd mee naar IT Glue (projectdocumentatie)">
           <NotebookPen size={12} /> {x.notes ? `Vastgelegd (${x.notes})` : 'Informatie vastleggen'}</button>)}
+      {x.stand && <Stand s={x.stand} />}
       {x.meting.map((k) => <button key={k} type="button" className="pw-meet" onClick={() => meten(ctx, k, laad)} title="Meting in Microsoft 365 van de klant vastleggen als bewijs"><Gauge size={12} /> {METING[k]}</button>)}
     </div>);
+}
+
+// v2.143: hoe staat het bij de klant voor wat deze taak inricht (laatste meting + bijbehorende vragen)
+function Stand({ s }) {
+  const [open, setOpen] = useState(false);
+  if (s.pending) return <span className="pw-stand mu" title={s.text}><Gauge size={12} /> Nog niet gemeten</span>;
+  const k = { ok: 'g', warn: 'o', err: 'r' }[s.state];
+  return (<span className="pw-stand-w">
+    <button type="button" className={`pw-stand ${k}`} onClick={() => setOpen(!open)} title="Stand bij de klant (laatste meting en ingevulde lijsten)"><Gauge size={12} /> Bij de klant: {s.ok}/{s.total} in orde</button>
+    {open && <span className="pw-stand-lijst">{s.items.map((x, i) => <span key={i}><Chip k={ST[x.status]?.[0]}>{ST[x.status]?.[1]}</Chip> {x.title}{x.text ? <small> {x.text}</small> : null}</span>)}
+      {s.at && <small>Meting van {s.at}</small>}</span>}
+  </span>);
 }
 
 // Paneel bovenaan het project: lijsten, metingen en wat er naar IT Glue gaat
@@ -154,18 +169,32 @@ De lijst verdwijnt uit dit project, telt niet meer als open punt en gaat niet na
 }
 
 // Eén lijst invullen. Tabellen: regels toevoegen/verwijderen; plakken uit Excel vult meerdere cellen.
-function LijstVenster({ set, close }) {
+function LijstVenster({ set, ctx, close }) {
   const [a, setA] = useState(() => JSON.parse(JSON.stringify(set.answers || {})));
-  const zet = (k, v) => setA((o) => ({ ...o, [k]: v }));
+  const [bron, setBron] = useState({});
+  const [zoekt, setZoekt] = useState(false);
+  const zet = (k, v) => { setA((o) => ({ ...o, [k]: v })); setBron((b) => { const n = { ...b }; delete n[k]; return n; }); };
+  const voorstel = async () => {   // v2.143: lege velden invullen met wat de app al weet (meting, Autotask, Datto RMM)
+    setZoekt(true);
+    try {
+      const r = await api('pr.info.voorstel', { projectId: ctx.project.id, set: set.key, companyId: ctx.project.companyId, company: ctx.project.company }, { quiet: true });
+      const n = Object.keys(r.values).length;
+      setA((o) => ({ ...o, ...r.values }));
+      setBron((b) => ({ ...b, ...r.sources }));
+      toast(n ? `${n} veld(en) ingevuld als voorstel. Controleer ze voor je opslaat.` : 'De app weet nog niets wat hier past. Voer eerst een meting uit.', n ? 'g' : undefined);
+    } catch (e) { toast(e.message, 'r'); } finally { setZoekt(false); }
+  };
   const gewijzigd = () => Object.fromEntries(Object.entries(a).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((set.answers || {})[k])));
   return (
     <>
       <h3><ClipboardList size={18} style={{ verticalAlign: -3 }} /> {set.title}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{set.intro} Verplichte velden hebben een *. Geen wachtwoorden invullen.</div>
+      {ctx && <div className="pw-voorstel"><Wand2 size={15} /> <span>Lege velden invullen met wat de app al weet uit de meting, Autotask en Datto RMM.</span><Btn s disabled={zoekt} onClick={voorstel}>{zoekt ? 'Zoeken...' : 'Vul in wat de app al weet'}</Btn></div>}
       <div className="pw-velden">{set.fields.map((f) => (
         <div key={f.k} className={'pw-veld' + (f.t === 'tabel' || f.t === 'lang' ? ' breed' : '')}>
           <label className="f">{f.l}{f.req ? ' *' : ''}{set.who?.[f.k]?.[0] && <span className="hint" style={{ margin: '0 0 0 6px', fontWeight: 400 }}>{set.who[f.k][0]}, {set.who[f.k][1]}</span>}</label>
           {f.h && <div className="hint" style={{ margin: '0 0 4px' }}>{f.h}</div>}
+          {bron[f.k] && <div className="pw-bron">Voorstel uit {bron[f.k]}</div>}
           <Veld f={f} v={a[f.k]} zet={(v) => zet(f.k, v)} />
         </div>))}</div>
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>

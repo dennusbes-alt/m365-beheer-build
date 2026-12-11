@@ -875,7 +875,7 @@ def oa_project(c: Ctx, b: dict) -> dict:
     if o.get('byMail') != ik['mail'] and not is_sales(c.staat):
         raise ApiFout('Alleen de aanvrager of sales maakt hier een project van.')
     r = API['pr.nieuw'](c, {'companyId': o['companyId'], 'name': str(b.get('name') or o['title'])[:100], 'kind': 'client', 'start': b.get('start'),
-                            'end': b.get('end'), 'templateId': b.get('templateId'),
+                            'end': b.get('end'), 'templateId': b.get('templateId'), 'plan': b.get('plan'),
                             'description': f"Vanuit ticket {o.get('ticketNumber')} en offerte {o['nr']}.\n\n{o.get('need') or ''}"})
     pid = r.get('id') or r.get('projectId')
     con = ((o.get('execution') or {}).get('contract') or {}).get('id')

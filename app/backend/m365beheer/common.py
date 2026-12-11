@@ -119,7 +119,7 @@ def rechten_bijwerken(c: Ctx, mail: str, wie: str, full: bool, send: bool, erbij
             (r[soort].add if erbij else r[soort].discard)(wie.lower())
 
 
-_G_VELDEN = 'id,displayName,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType'
+_G_VELDEN = 'id,displayName,givenName,surname,userPrincipalName,accountEnabled,assignedLicenses,jobTitle,department,userType'
 _GEWIJZIGD: dict = {}      # (tenant, gebruiker) -> tijd van de wijziging
 NALOOP_SEC = 3600
 
@@ -138,7 +138,7 @@ def gebruiker_gewijzigd(tid: str, *ids) -> None:
 def _gebruiker_rij(u: dict) -> dict:
     return {'id': u['id'], 'name': u.get('displayName') or '', 'upn': u['userPrincipalName'], 'on': u.get('accountEnabled') is not False,
             'lic': [x['skuId'] for x in u.get('assignedLicenses') or []], 'title': u.get('jobTitle') or '',
-            'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest'}
+            'dept': u.get('department') or '', 'guest': u.get('userType') == 'Guest', 'given': u.get('givenName') or '', 'sur': u.get('surname') or ''}
 
 
 def _gebruikers_ophalen(g, tid: str = '') -> list[dict]:

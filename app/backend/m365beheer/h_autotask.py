@@ -54,7 +54,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'dom.add': ('Domein toegevoegd', 10), 'dom.verify': ('Domein geverifieerd', 5), 'dom.default': ('Standaarddomein gewijzigd', 3),
     'dom.exotype': ('Exchange-domeintype gewijzigd', 3), 'dom.delete': ('Domein verwijderd', 5),
     'dkim.create': ('DKIM ingericht', 5), 'dkim.set': ('DKIM aan/uit gezet', 3), 'dkim.rotate': ('DKIM-sleutel vernieuwd', 3),
-    'ss.apply': ('Beveiligingsmaatregel toegepast (Secure Score)', 5), 'rd.apply': ('Beveiligingsmaatregel toegepast (compliance)', 5),
+    'ss.apply': ('Beveiligingsmaatregel toegepast (Secure Score)', 5), 'rd.apply': ('Beveiligingsmaatregel toegepast (compliance)', 5), 'cstd.zet': ('Microsoft 365 ingericht volgens NEN 7510 / NIS2', 15), 'cstd.aanzetten': ('Voorwaardelijke toegang aangezet', 5),
     'rd.nen.pdf': ('NEN 7510-rapport opgesteld', 10), 'cd.cleanup': ('Apparaten opgeschoond', 5),
     'dev.sync': ('Apparaat gesynchroniseerd', 2), 'dev.restart': ('Apparaat herstart', 2), 'dev.wipe': ('Apparaat gewist', 5),
     'dev.retire': ('Apparaat buiten gebruik gesteld', 5), 'dev.delete': ('Apparaat verwijderd', 3), 'dev.deletemany': ('Apparaten verwijderd (meerdere)', 5), 'dev.restartmany': ('Apparaten herstart (meerdere)', 3), 'dev.apreset': ('Autopilot Reset gestart', 5),

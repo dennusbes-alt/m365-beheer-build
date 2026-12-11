@@ -199,11 +199,19 @@ def publiceren(args) -> None:
     s.ssh(f'chmod 775 {WEBROOT}/updates {WEBROOT}/updates/* {WEBROOT}/download && chmod 664 {WEBROOT}/download/*')
     print('Installers en downloadpagina bijgewerkt.')
     # 3b. To-do-pagina's (knop Afgehandeld in de e-mail); gegevens in htdocs/todo-data, buiten de webroot
-    s.ssh(f'mkdir -p {WEBROOT}/todo htdocs/todo-data && chmod 770 htdocs/todo-data')
-    for p in sorted((HIER / 'server' / 'todo').glob('*.php')):
+    php = sorted((HIER / 'server' / 'todo').glob('*.php'))
+    # nooit niet-gecommitte of nieuwe (onbekende) serverpagina's online zetten: die horen bij een versie die nog niet 'mag online' is
+    los = subprocess.run(['git', 'status', '--porcelain', '--', 'server/todo'], cwd=HIER, capture_output=True, text=True, timeout=30).stdout.strip()
+    if los:
+        print("To-do-pagina's NIET bijgewerkt: er zijn niet-gecommitte wijzigingen in server/todo:\n" + los)
+        php = []
+    if php:
+        s.ssh(f'mkdir -p {WEBROOT}/todo htdocs/todo-data && chmod 770 htdocs/todo-data')
+    for p in php:
         s.upload(p, f'{WEBROOT}/todo/{p.name}')
-    s.ssh(f'chmod 775 {WEBROOT}/todo && chmod 664 {WEBROOT}/todo/*.php')
-    print("To-do-pagina's bijgewerkt.")
+    if php:
+        s.ssh(f'chmod 775 {WEBROOT}/todo && chmod 664 {WEBROOT}/todo/*.php')
+        print("To-do-pagina's bijgewerkt.")
     # 3c. Doorgeefluik van de console; gegevens in htdocs/console-data, buiten de webroot
     s.ssh(f'mkdir -p {WEBROOT}/console htdocs/console-data && chmod 770 htdocs/console-data')
     s.upload(HIER / 'server' / 'console' / 'relay.php', f'{WEBROOT}/console/relay.php')

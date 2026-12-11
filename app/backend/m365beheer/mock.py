@@ -35,8 +35,9 @@ def _users(dom: str) -> list[dict]:
     for i, n in enumerate(NAMEN):
         v, *r = n.split(' ')
         upn = f"{v.lower()}.{r[-1].lower()}@{dom}"
-        l.append({'id': f'u{i}', 'name': n, 'upn': upn, 'on': i != 5, 'lic': ['sku-bp'] if i % 4 else ['sku-bs'], 'title': 'Medewerker',
-                  'dept': 'Kantoor', 'guest': False})
+        naam = f"{v} | Bakkerij De Korenaar" if dom.startswith('korenaar') else n   # v2.143: voorbeeld van een weergavenaam-standaard
+        l.append({'id': f'u{i}', 'name': naam, 'upn': upn, 'on': i != 5, 'lic': ['sku-bp'] if i % 4 else ['sku-bs'], 'title': 'Medewerker',
+                  'dept': 'Kantoor', 'guest': False, 'given': v, 'sur': ' '.join(r)})
     l.append({'id': 'g1', 'name': 'Extern Adviseur', 'upn': 'adviseur_extern.nl#EXT#@x.onmicrosoft.com', 'on': True, 'lic': [], 'title': '', 'dept': '', 'guest': True})
     return l
 
@@ -5005,6 +5006,7 @@ API['lic.klant'] = (lambda f: lambda c, b: (lambda r: {**r, 'licenses': [{**x, '
 
 # ---------- v2.111: projectwerk (koppelingen per taak, informatie verzamelen, metingen) ----------
 from . import h_projectwerk as _HPW  # noqa: E402
+from . import h_projecten as _HPR  # noqa: E402
 
 
 def _tpl_maak2(c, naam, niveau=None):
@@ -5037,12 +5039,27 @@ def _pr_nieuw2(c, b):
     else:
         bron_id = int(s)
     kaart = {}
-    for f in [f for f in _PR_FASEN if f['p'] == bron_id]:
+    plan = _HPR._plan(b)   # v2.142.1: uitgevinkte fasen/taken overslaan, zelf toegevoegde erbij (zelfde sleutels als de echte)
+    titel = {f['id']: f['title'] for f in _PR_FASEN if f['p'] == bron_id}
+    for f in [f for f in _PR_FASEN if f['p'] == bron_id and _HPR.fase_sleutel(f['title']) not in plan['skipPhases']]:
         kaart[f['id']] = 3000 + r['id'] * 40 + len(kaart)
         _PR_FASEN.append({**f, 'id': kaart[f['id']], 'p': r['id']})
     n = 0
     for t in [t for t in _PR_TAKEN if t['p'] == bron_id]:
+        if (t['phaseId'] and t['phaseId'] not in kaart) or _HPR.taak_sleutel(titel.get(t['phaseId'], ''), t['title']) in plan['skipTasks']:
+            continue
         _PR_TAKEN.append({**t, 'id': 60000 + len(_PR_TAKEN), 'p': r['id'], 'phaseId': kaart.get(t['phaseId']), 'statusId': 1})
+        n += 1
+    nieuw_fase = {_HPR.fase_sleutel(titel[k]): v for k, v in kaart.items()}
+    extra = [(nieuw_fase.get(k), t) for k, l in plan['addTasks'].items() for t in l]
+    for f in plan['addPhases']:
+        fid = 3000 + r['id'] * 40 + len(kaart)
+        kaart[f'x{fid}'] = fid
+        _PR_FASEN.append({'id': fid, 'p': r['id'], 'title': f['title'], 'end': '2026-12-20'})
+        extra += [(fid, t) for t in f['tasks']]
+    for fid, t in extra:
+        _PR_TAKEN.append({'id': 60000 + len(_PR_TAKEN), 'p': r['id'], 'title': t['title'], 'phaseId': fid, 'statusId': 1, 'assignedId': None,
+                          'estimated': t['hours'] or 0, 'worked': 0, 'end': '2026-12-20', 'description': t['description'] or ''})
         n += 1
     soort = s[4:] if s.startswith('std:') and s[4:] in _HPT.BEGELEID else next((k for k, v in _HPT.BEGELEID.items()
                                                                                   if any(t['id'] == bron_id and t['name'] == v[0] for t in _TPL)), None)
@@ -5072,6 +5089,31 @@ _HPW._meet = _pr_meet
 API['pr.template.standaard'] = _tpl_std2
 API['pr.template.nieuw'] = lambda c, b: _tpl_maak2(c, b['name'], str(b.get('van'))[4:] if str(b.get('van')).startswith('std:') else None)
 API['pr.nieuw'] = _pr_nieuw2
+
+
+def _tpl_inhoud(c, b):
+    s = str(b.get('templateId') or '')
+    if s.startswith('std:'):
+        bestaand = next((t for t in _TPL if t['name'] == _HPT.NAMEN[s[4:]]), None)
+        if not bestaand:
+            fasen = [{'title': f['title'], 'description': '', 'days': f"dag {f['from']} tot {f['to']}",
+                      'tasks': [_HPT._taak_info(None, t['title'], t['description'], t['hours']) for t in f['tasks']]} for f in _HPT.inhoud(s[4:])]
+            naam = _HPT.NAMEN[s[4:]]
+        s = str(bestaand['id']) if bestaand else ''
+    if s:
+        tid = int(s)
+        naam = next((t['name'] for t in _TPL if t['id'] == tid), 'Template')
+        fasen = [{'title': f['title'], 'description': '', 'tasks': [_HPT._taak_info(None, t['title'], t.get('description'), t.get('estimated'),
+                                                                             _SD_MENSEN.get(t.get('assignedId'))) for t in _PR_TAKEN if t['p'] == tid and t['phaseId'] == f['id']]}
+                 for f in _PR_FASEN if f['p'] == tid]
+    for f in fasen:
+        f['key'], f['parentKey'] = _HPR.fase_sleutel(f['title']), None
+        for t in f['tasks']:
+            t['key'] = _HPR.taak_sleutel(f['title'], t['title'])
+    return {'name': naam, 'description': '', 'phases': fasen, 'hours': sum(t['hours'] or 0 for f in fasen for t in f['tasks']), 'tasks': sum(len(f['tasks']) for f in fasen)}
+
+
+API['pr.template.inhoud'] = _tpl_inhoud
 API['pr.project'] = _pr_project2
 API['doc.project'] = lambda c, b: (time.sleep(1), {'project': _PR[int(b['projectId'])]['name'], 'company': _PR[int(b['projectId'])]['company'],
                                                    'docs': [{'soort': d, 'url': ''} for d in _HPW.pr_werk(c, {'projectId': b['projectId'], 'name': _PR[int(b['projectId'])]['name'],
@@ -6724,3 +6766,105 @@ for _d in _NEP_DEV:
     if _x:
         _d.setdefault('warrantyDate', _x[6])
 _HVV._uit_intune = lambda c, comp, naam: []
+
+
+# ---------- Inrichting NEN 7510 / NIS2 (v2.143): de echte code op de nagebootste tenant ----------
+from . import h_m365standaard as _CSTD  # noqa: E402
+_CSTD_CA: list = []
+_CSTD_SD = {'on': False}
+
+
+def _cstd_ctx(c):
+    n = _rd_ctx(c)
+    n.t.cache = lambda k, fn, ttl=0, vers=False: fn()
+    n.staat, n.naam, n.tid = c.staat, c.naam, c.tid
+    n.klus = getattr(c, 'klus', None)
+    return n
+
+
+_CSTD_DOE = _CSTD._uitvoeren
+
+
+def _cstd_post(c, pid, body):
+    if pid:
+        p = next(x for x in _CSTD_CA if x['id'] == pid)
+        p.update(body)
+    else:
+        _CSTD_CA.append(dict(body, id=f'jd-{len(_CSTD_CA) + 1}'))
+
+
+def _cstd_fix(c, k):
+    _rd_apply(c, {'key': k}) if k in ('autoforward', 'attachments') else None
+    if k == 'ual':
+        _EXO_STAND.setdefault('_ual', True)
+
+
+_CSTD._rapport = lambda c, profiel, vers: _HR._rapport(_rd_ctx(c), profiel)
+_CSTD._ca_beleid = lambda c: [dict(x) for x in _CSTD_CA] + [{'displayName': 'MFA voor beheerders', 'state': 'enabled'}]
+_CSTD._security_defaults = lambda c: _CSTD_SD['on']
+_CSTD._gebruikers = lambda c: [{'id': u['id'], 'displayName': u['name'], 'userPrincipalName': u['upn'], 'accountEnabled': u['on']} for u in _users(_dom())] + [
+    {'id': 'u-nood', 'displayName': 'Noodaccount Justdata', 'userPrincipalName': 'nood.justdata@' + _dom(), 'accountEnabled': True}]
+_CSTD._ca_post = _cstd_post
+_CSTD._fix = lambda c, k: (time.sleep(0.4), _cstd_fix(c, k))[1]
+API['cstd.stand'] = lambda c, b: (time.sleep(0.5), _CSTD.cstd_stand(_cstd_ctx(c), b))[1]
+_CSTD._uitvoeren = lambda c, k, keus: (time.sleep(0.5), _CSTD_DOE(_cstd_ctx(c), k, keus))[1]
+API['cstd.zet'] = lambda c, b: _CSTD.cstd_zet(_cstd_ctx(c), b)
+API['cstd.aanzetten'] = lambda c, b: _CSTD.cstd_aanzetten(_cstd_ctx(c), b)
+
+
+# ---------- v2.143: planning met akkoordknop (testmodus: de klant geeft na 20 s vanzelf akkoord) ----------
+_PLAN_SRV: dict = {'plan': {}, 'pkl': {}}
+_htd_post_oud = _HTD._post
+
+
+def _htd_post_plan(body, ondertekend=True):
+    a = body.get('actie')
+    if a == 'pzet':
+        _PLAN_SRV['plan'][f"{body['pid']}-{body['nr']}"] = dict(body['inhoud'], t=time.time())
+        return {'ok': True}
+    if a == 'pklaar':
+        for k, v in _PLAN_SRV['plan'].items():
+            if time.time() - v['t'] > 20 and k not in _PLAN_SRV['pkl'] and not v.get('klaar'):
+                _PLAN_SRV['pkl'][k] = {'status': 'akkoord', 'naam': 'Contact Directie', 'tekst': '', 'at': int(time.time())}
+        return {'ok': True, 'pklaar': dict(_PLAN_SRV['pkl'])}
+    if a == 'pbevestigd':
+        for k in body.get('pids') or []:
+            _PLAN_SRV['pkl'].pop(k, None)
+            if k in _PLAN_SRV['plan']:
+                _PLAN_SRV['plan'][k]['klaar'] = True
+        return {'ok': True}
+    return _htd_post_oud(body, ondertekend)
+
+
+_HTD._post = _htd_post_plan
+
+
+# ---------- v2.143: afspraken in projecten (service call op een projecttaak, nep-agenda) ----------
+from . import h_projectafspraak as _HPA  # noqa: E402
+_V.update({'ServiceCallTasks': [], 'ServiceCallTaskResources': []})
+
+
+def _hpa_post(at, pad, los, body):
+    ent = 'ServiceCallTasks' if pad.endswith('/Tasks') else 'ServiceCallTaskResources'
+    return _v_req('POST', f'{ent}', body).get('itemId')
+
+
+def _hpa_project(at, pid):
+    p = _PR.get(int(pid))
+    if not p:
+        raise ApiFout('Project niet gevonden.')
+    return {'id': p['id'], 'name': p['name'], 'number': p.get('number') or '', 'companyId': p.get('companyId'), 'company': p.get('company') or ''}
+
+
+def _hpa_taak(at, pid, tid):
+    t = next((x for x in _PR_TAKEN if x['id'] == int(tid)), None)
+    if not t:
+        raise ApiFout('Taak niet gevonden.')
+    return {'id': t['id'], 'title': t.get('title') or '', 'status': t.get('statusId')}
+
+
+_HPA._post_kind = _hpa_post
+_HPA._project = _hpa_project
+_HPA._taak = _hpa_taak
+_HPA._tijd_na = lambda at, tid, datum: False
+_HPA._registreer()

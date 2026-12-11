@@ -33,6 +33,13 @@ SOORTEN = {
     'planning': 'Planning en afspraken',
     'vraag': 'Vraag aan de klant',
     'oplevering': 'Oplevering',
+    'audit': 'Auditdossier',
+    'labels': 'Gevoeligheidslabels',
+    'labels-mw': 'Instructie medewerkers',
+    'uitleg': 'Uitleg nieuwe maatregelen',
+    'afspraak': 'Uitnodiging afspraak',
+    'netwerk-ontwerp': 'Netwerkontwerp',
+    'netwerk': 'Netwerkdocument',
     'vrij': 'Bericht',
 }
 BEZIG = re.compile(r'in progress|bezig|in behandeling|started|gestart', re.I)
@@ -131,7 +138,8 @@ def _lang(s: str) -> str:
 
 
 # ---------------------------------------------------------------- PDF
-def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info: dict | None, inricht: dict | None = None) -> tuple[bytes, str]:
+def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info: dict | None, inricht: dict | None = None,
+             auditd: dict | None = None) -> tuple[bytes, str]:
     """Rapport als PDF. fase_id None = hele project. info = {taskId: [{text, by, at}]} als die mee moet."""
     from fpdf import FPDF
 
@@ -336,6 +344,32 @@ def maak_pdf(d: dict, fase_id, intro: str, door: dict, omschrijving: bool, info:
             p.line(L + 24, p.get_y() + 1.3, R, p.get_y() + 1.3)
             p.ln(3)
 
+    # v2.143: stand per onderdeel van NIS2 / NEN 7510 (voortgangs- en faserapport)
+    if auditd:
+        kop(f"Stand {auditd['name'].replace('-dossier', '')} per onderdeel")
+        p.set_font('Lato', '', 9.2)
+        p.set_text_color(*LEI)
+        m_ = auditd.get('measurement')
+        p.multi_cell(W, 4.8, f"{auditd['complete']} van de {auditd['total']} onderdelen zijn volledig ingericht en onderbouwd."
+                     + (f" De laatste technische meting ({m_['at'][:10]}) geeft een score van {m_['score']}%." if m_ else ''), new_x='LMARGIN', new_y='NEXT')
+        p.ln(2)
+        AST = {'compleet': ('Compleet', groen), 'deels': ('Bezig', BLAUW), 'leeg': ('Nog te doen', GRIJS)}
+        for x in auditd['parts']:
+            ruimte(8)
+            y = p.get_y()
+            lab, kl = AST[x['state']]
+            chip(L, y + 0.4, lab, kl)
+            p.set_xy(L + 26, y)
+            p.set_font('Lato', 'B', 9.2)
+            p.set_text_color(*LEI)
+            p.cell(W - 80, 5.8, x['title'])
+            balk(R - 50, y + 1.6, 36, x['pct'], groen if x['state'] == 'compleet' else BLAUW)
+            p.set_xy(R - 12, y)
+            p.set_font('Lato', 'B', 8.6)
+            p.set_text_color(*NAVY)
+            p.cell(12, 5.8, f"{x['pct']}%", align='R', new_x='LMARGIN', new_y='NEXT')
+            p.ln(0.8)
+
     # taken van de fase (of alle fasen)
     def taken_van(f: dict) -> None:
         tk = [t for t in d['tasks'] if (t.get('phaseId') == f['id']) or (f['id'] is None and not any(x['id'] == t.get('phaseId') for x in d['phases']))]
@@ -493,17 +527,31 @@ def pr_klant_opties(c: Ctx, b: dict) -> dict:
 
 
 def ingericht(c: Ctx, pid: int, d: dict) -> dict | None:
-    """Alleen bij een Intune-project: wat er bij de klant is ingericht, in klanttaal."""
-    from .h_projecttemplates_intune import onderdelen
+    """Bij een Intune- of UniFi-project: wat er bij de klant is ingericht, in klanttaal (met 'kind')."""
     from .h_projectwerk import soort_van
-    return onderdelen(c, d) if soort_van(_lees(pid), d['project'].get('name') or '', d['tasks']) == 'intune' else None
+    soort = soort_van(_lees(pid), d['project'].get('name') or '', d['tasks'])
+    if soort == 'intune':
+        from .h_projecttemplates_intune import onderdelen
+    elif soort == 'unifi':
+        from .h_projecttemplates_unifi import onderdelen
+    else:
+        return None
+    return {**onderdelen(c, d), 'kind': soort}
 
 
 def _rapport(c: Ctx, pid: int, r: dict, door: dict) -> tuple[bytes, str]:
     d = _project(c, pid)
     info = _lees(pid)['taken'] if r.get('info') else None
     fase = r.get('phaseId')
-    return maak_pdf(d, None if fase in (None, '', 'project') else fase, str(r.get('intro') or ''), door, bool(r.get('descriptions')), info, ingericht(c, pid, d) if fase in (None, '', 'project') else None)
+    auditd = None
+    try:   # v2.143: stand per NIS2/NEN-onderdeel in het rapport
+        from .h_projectkompas import audit_voor
+        a = audit_voor(c, pid)
+        auditd = a[1] if a else None
+    except Exception as e:  # noqa: BLE001
+        log.info('Auditstand in rapport: %s', e)
+    return maak_pdf(d, None if fase in (None, '', 'project') else fase, str(r.get('intro') or ''), door, bool(r.get('descriptions')), info,
+                    ingericht(c, pid, d) if fase in (None, '', 'project') else None, auditd)
 
 
 @api('pr.rapport')
@@ -551,6 +599,25 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
         from . import h_oplevering as OPL
         data, bijlage, opl = OPL.pdf_voor(c, pid, rap, door)
         bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
+    elif rap and rap.get('phaseId') == 'audit':   # v2.143: auditdossier
+        from .h_projectkompas import audit_voor, maak_pdf as audit_pdf
+        a = audit_voor(c, pid)
+        if not a:
+            raise ApiFout('Dit project heeft geen auditdossier.')
+        data, bijlage = audit_pdf(a[0], a[1], door)
+        bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
+    elif rap and str(rap.get('phaseId') or '').startswith('labels-'):   # v2.143: labelplan of instructie medewerkers
+        from .h_labelplan import pdf_voor
+        data, bijlage = pdf_voor(c, pid, 'medewerkers' if rap['phaseId'] == 'labels-medewerkers' else 'klant', door)
+        bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
+    elif rap and rap.get('phaseId') in ('netwerk', 'netwerk-ontwerp'):   # v2.143: UniFi-netwerkdocument of netwerkontwerp
+        from .h_projecttemplates_unifi import pdf_voor as netwerk_pdf
+        data, bijlage = netwerk_pdf(c, pid, rap['phaseId'], door)
+        bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
+    elif rap and rap.get('phaseId') == 'uitleg':   # v2.143: uitleg per onderdeel voor de klant of de medewerkers
+        from .h_uitleg import pdf_voor as uitleg_pdf
+        data, bijlage = uitleg_pdf(c, pid, rap.get('keys') or [], 'klant' if rap.get('audience') == 'klant' else 'medewerkers', door)
+        bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
     elif rap:
         data, bijlage = _rapport(c, pid, rap, door)
         bijlagen.append({'name': bijlage, 'type': 'application/pdf', 'data': base64.b64encode(data).decode('ascii')})
@@ -559,12 +626,17 @@ def pr_bericht(c: Ctx, b: dict) -> dict:
     nu = datetime.now().strftime('%Y-%m-%d %H:%M')
     fase = rap.get('phaseId') if rap else None
     item = {'at': nu, 'by': door.get('name') or door['mail'], 'from': door['mail'], 'kind': soort, 'to': aan, 'cc': cc, 'subject': onderwerp,
-            'message': bericht[:4000], 'report': bijlage, 'phaseId': fase if fase not in ('', 'project', 'oplevering') else None, 'pct': voortgang(d)['pct'],
+            'message': bericht[:4000], 'report': bijlage, 'network': fase if fase in ('netwerk', 'netwerk-ontwerp') else None, 'phaseId': fase if fase not in ('', 'project', 'oplevering', 'audit', 'uitleg', 'netwerk', 'netwerk-ontwerp') and not str(fase or '').startswith('labels-') else None, 'pct': voortgang(d)['pct'],
             'delivery': bool(opl)}
     from .h_projectwerk import _lock
     with _lock:
         st = _lees(pid, True)
         st['comm'] = (st['comm'] + [item])[-200:]
+        if fase == 'labels-medewerkers' and st.get('labels'):   # v2.143: instructie verstuurd = medewerkers geïnstrueerd
+            st['labels']['status'] = 'geinstrueerd'
+        if fase == 'uitleg':   # v2.143: per onderdeel onthouden dat de uitleg verstuurd is
+            from .h_uitleg import markeer
+            markeer(st, [str(k) for k in rap.get('keys') or []], door, aan, rap.get('audience') or 'medewerkers')
         _bewaar(pid, st)
     try:   # ook in Autotask, zodat het in het project terug te vinden is
         API['pr.notitie'](c, {'projectId': pid, 'title': f'E-mail aan klant: {onderwerp}'[:250],

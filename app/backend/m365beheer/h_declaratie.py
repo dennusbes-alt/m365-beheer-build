@@ -582,5 +582,11 @@ def start_sync(staat) -> None:
                     achtergrond(staat)
             except Exception as e:  # noqa: BLE001
                 log.info('Declaraties naar Autotask: %s', e)
+            try:   # v2.143: antwoorden van klanten op een projectplanning (akkoordknop)
+                if is_justdata(staat):
+                    from .h_projectplanning import sync_klaar
+                    sync_klaar()
+            except Exception as e:  # noqa: BLE001
+                log.info('Planning-antwoorden: %s', e)
             time.sleep(60)
     threading.Thread(target=lus, daemon=True, name='declaraties').start()

@@ -1,6 +1,6 @@
 // Ticket: invoervak bovenaan (wisselknoppen: notitie, tijd, klant informeren, to-do, service call, oplossing vastleggen, afronden)
 // en 'Nog af te handelen' (open service calls en to-do's van dit ticket). Zo hoef je niet te scrollen naar de acties.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, ListTodo, Mail, Send, StickyNote } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, toast } from './overlays.jsx';
@@ -53,6 +53,19 @@ export function Invoer({ d, t, klaar, acties }) {
     }
     if (m === 'oplossing') setX((o) => ({ titel: o.titel || t.title, ...o }));
   };
+  // v2.142.1: knop 'Afronden' bij Status en afronden (Acties) zet dit vak op Afronden en scrollt erheen
+  const vak = useRef(null);
+  const kiesRef = useRef(kies);
+  kiesRef.current = kies;
+  useEffect(() => {
+    const h = (e) => {
+      if (e.detail?.id !== t.id) return;
+      kiesRef.current(e.detail.modus || 'afronden');
+      setTimeout(() => { vak.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); vak.current?.querySelector('textarea')?.focus(); }, 60);
+    };
+    window.addEventListener('jd-invoer', h);
+    return () => window.removeEventListener('jd-invoer', h);
+  }, [t.id]);
   // Ready to Invoice = afgerond met een licentie-/telefoniewijziging: dan moet ingevuld zijn welke (of het ticket heeft er al een)
   const wijzigingNodig = (modus === 'afronden' || (modus === 'tijd' && x.afrond)) && x.end === 'invoice';
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
@@ -107,7 +120,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus]
     + (tmin > 0 ? ` + ${tmin} min` : '');
   return (
-    <Card title="Wat wil je doen?" icon={CheckCircle2}>
+    <div ref={vak}><Card title="Wat wil je doen?" icon={CheckCircle2}>
       <div className="tv-modi">{MODI.map(([k, l, I]) => <button key={k} type="button" className={modus === k ? 'on' : ''} onClick={() => kies(k)}><I size={14} />{l}</button>)}</div>
       {modus === 'notitie' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel (optioneel)" style={{ width: '100%', marginBottom: 6 }} />}
       {modus === 'oplossing' && <input value={x.titel || ''} onChange={(e) => zet('titel', e.target.value)} placeholder="Titel van de werkinstructie" style={{ width: '100%', marginBottom: 6 }} />}
@@ -156,7 +169,7 @@ export function Invoer({ d, t, klaar, acties }) {
       {wijzigingNodig && <WijzigingInvoer t={t} value={x.wijz} onChange={(v) => zet('wijz', v)} />}
       {modus === 'oplossing' && <div className="hint" style={{ margin: '4px 0 0' }}>Wordt een werkinstructie bij {t.company}; eerst nagelezen op inhoud en spelling.</div>}
       {acties && <div className="tv-meer">{acties}</div>}
-    </Card>);
+    </Card></div>);
 }
 
 // Wanneer was het? Standaard 'tot nu'; 'Andere datum/tijd' = achteraf boeken met datum en begintijd (bijv. 9-11 13:00).
