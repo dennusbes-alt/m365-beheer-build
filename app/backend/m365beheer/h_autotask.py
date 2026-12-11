@@ -45,7 +45,7 @@ MINUTEN: dict[str, tuple[str, int]] = {
     'user.revoke': ('Sessies afgemeld', 2), 'user.mfareset': ('MFA opnieuw ingesteld', 5), 'user.alias': ('E-mailalias gewijzigd', 3),
     'user.delete': ('Gebruiker verwijderd', 3), 'users.bulkdelete': ('Gebruikers verwijderd (bulk)', 5), 'offboard': ('Medewerker uit dienst gemeld', 20),
     'inactive.delete': ('Inactieve gebruikers opgeruimd', 5), 'user.onedrive': ('OneDrive ingericht', 3), 'users.bulkonedrive': ('OneDrive ingericht (bulk)', 5),
-    'group.add': ('Lid/rechten toegevoegd', 2), 'group.remove': ('Lid/rechten verwijderd', 2), 'group.create': ('Groep/postvak aangemaakt', 5),
+    'group.add': ('Lid/rechten toegevoegd', 2), 'group.remove': ('Lid/rechten verwijderd', 2), 'group.create': ('Groep/postvak aangemaakt', 5), 'group.rename': ('Naam groep/postvak gewijzigd', 2),
     'group.delete': ('Groep/postvak verwijderd', 3), 'group.deletemany': ('Groepen verwijderd', 5), 'shared.member.set': ('Postvakrechten gewijzigd', 3),
     'cal.set': ('Agendarechten ingesteld', 3), 'cal.remove': ('Agendarechten verwijderd', 2),
     'ar.set': ('Automatisch antwoord ingesteld', 3), 'fwd.set': ('Doorsturen ingesteld', 3), 'cu.forward.off': ('Doorsturen uitgezet', 2),

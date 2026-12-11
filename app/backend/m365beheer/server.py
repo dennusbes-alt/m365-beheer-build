@@ -40,7 +40,7 @@ ONGELDIG = {
     'user.update': ('users',), 'user.block': ('users',), 'inactive.delete': ('users',),
     'user.license': ('users', 'skus'), 'user.create': ('users', 'skus'),
     'offboard': ('users', 'skus', 'gedeeld', 'gedeeldrechten'),
-    'group.create': ('groepen', 'gedeeld'), 'group.delete': ('groepen', 'gedeeld', 'gedeeldrechten'),
+    'group.create': ('groepen', 'gedeeld'), 'group.rename': ('groepen', 'gedeeld'), 'group.delete': ('groepen', 'gedeeld', 'gedeeldrechten'),
     'dev.delete': ('apparaten', 'autopilot'), 'shared.member.set': ('gedeeldrechten',), 'ap.delete': ('apparaten', 'autopilot'), 'ap.tag': ('apparaten', 'autopilot'),
     'ap.sync': ('autopilot',), 'ap.import': ('autopilot',), 'dev.apreset': ('apparaten',),
 }

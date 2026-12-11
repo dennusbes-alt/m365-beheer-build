@@ -60,6 +60,7 @@ WAAROM = ('Deze offerte is gebaseerd op actuele marktprijzen, bewezen technologi
           'transparant: u weet vooraf wat u per maand betaalt en wat eenmalig is.')
 WAAROM_KLUS = ('Deze offerte is gebaseerd op actuele marktprijzen, bewezen apparatuur en onze ervaring in het MKB. U weet vooraf wat de '
                'levering en de werkzaamheden kosten; er is geen doorlopend contract.')
+WAAROM_KLUS_ABO = WAAROM_KLUS.replace('; er is geen doorlopend contract.', ', en wat het abonnement per maand of per jaar kost.')
 PILLS = ('ICT', 'Voip', 'Cloud', 'Web', 'Security')
 
 
@@ -389,7 +390,10 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
         p.cell(rw, 6, 'In deze offerte')
         yy = yk + 8
         for i, g in enumerate(o['groepen']):
-            if yy + 6.2 > grens1 and i < len(o['groepen']) - 1 or yy + 5.6 > grens1:
+            p.set_font('Lato', 'B', 8.4)
+            bedragen = [g['subtotaal']] if p.get_string_width(g['subtotaal']) < rw - 56 else g['subtotaal'].split(' + ')   # te breed: onder elkaar
+            gh = 5.6 + 4.6 * (len(bedragen) - 1)
+            if yy + gh + 0.6 > grens1 and i < len(o['groepen']) - 1 or yy + gh > grens1:
                 p.set_font('Lato', '', 8)
                 p.set_text_color(*GRIJS)
                 p.set_xy(rx, yy)
@@ -397,7 +401,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
                 break
             if i % 2 == 0:
                 p.set_fill_color(*LICHT)
-                p.rect(rx, yy - 0.2, rw, 6.1, style='F', round_corners=True, corner_radius=1.2)
+                p.rect(rx, yy - 0.2, rw, gh + 0.5, style='F', round_corners=True, corner_radius=1.2)
             p.set_fill_color(*CYAAN)
             p.rect(rx + 2.5, yy + 2.1, 1.8, 1.8, style='F')
             p.set_font('Lato', 'B', 9)
@@ -406,16 +410,18 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
             p.cell(46, 5.6, g['titel'])
             p.set_font('Lato', 'B', 8.4)
             p.set_text_color(*NAVY)
-            p.set_xy(rx + 52, yy)
-            p.cell(rw - 54, 5.6, g['subtotaal'], align='R')
-            yy += 6.1
+            for bi, bedrag in enumerate(bedragen):
+                p.set_xy(rx + 52, yy + 4.6 * bi)
+                p.cell(rw - 54, 5.6, bedrag, align='R')
+            yy += gh + 0.5
     p.set_auto_page_break(True, margin=onder_marge)
 
     # ------------------------------------------------------------ pagina 2: kostenopbouw, per groep een eigen blok
     p.add_page()
     kop('Kostenopbouw')
     tekst('Alle onderdelen van deze eenmalige opdracht per groep. Hardware wordt bij levering gefactureerd, werkzaamheden na uitvoering. '
-          'Er is geen contract met een looptijd of verlenging.' if o.get('klus') else
+          + ('Abonnementen worden per maand, of per jaar vooraf, gefactureerd.' if o.get('abo') else 'Er is geen contract met een looptijd of verlenging.')
+          if o.get('klus') else
           'Alle onderdelen van deze offerte per groep. Maandbedragen worden maandelijks gefactureerd, jaarbedragen eens per jaar '
           'vooraf, eenmalige kosten na levering of oplevering. Arbeid wordt gefactureerd op de werkelijk bestede tijd.', 8.8, GRIJS, 4.5)
     p.ln(3)
@@ -460,7 +466,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
                 r = t.row(style=FontFace(family='Lato', size_pt=8.4, color=NAVY, fill_color=IJS))
                 r.cell(f"Subtotaal {g['titel'][:1].lower() + g['titel'][1:] if not g['titel'].startswith('Microsoft') else g['titel']}",
                        colspan=4, align='RIGHT')
-                r.cell(g['subtotaal'], style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=NAVY, fill_color=IJS))
+                r.cell(g['subtotaal'].replace(' + ', '\n'), style=FontFace(family='Lato', emphasis='B', size_pt=8.6, color=NAVY, fill_color=IJS))
         p.ln(4)
     if not o['groepen']:
         tekst('Nog geen regels.', 9, GRIJS)
@@ -584,7 +590,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
 
     # waarom Justdata (kader)
     p.set_font('Lato', '', 9.2)
-    regels_w = len(p.multi_cell(W - 14, 4.8, (WAAROM_KLUS if o.get('klus') else WAAROM), dry_run=True, output='LINES'))
+    regels_w = len(p.multi_cell(W - 14, 4.8, (WAAROM_KLUS_ABO if o.get('abo') else WAAROM_KLUS if o.get('klus') else WAAROM), dry_run=True, output='LINES'))
     hw = 14 + regels_w * 4.8
     ruimte(hw + 6)
     p.ln(3)
@@ -600,7 +606,7 @@ def maak_offerte_pdf(doc: dict, j: dict, anker: bool = False, paraaf: tuple = ()
     p.set_font('Lato', '', 9.2)
     p.set_text_color(*LEI)
     p.set_xy(L + 7, y + 10.5)
-    p.multi_cell(W - 14, 4.8, (WAAROM_KLUS if o.get('klus') else WAAROM), new_x='LMARGIN', new_y='NEXT')
+    p.multi_cell(W - 14, 4.8, (WAAROM_KLUS_ABO if o.get('abo') else WAAROM_KLUS if o.get('klus') else WAAROM), new_x='LMARGIN', new_y='NEXT')
     p.set_y(y + hw + 4)
 
     # Voorwaarden en ondertekening blijven samen: nooit een pagina met alleen de handtekening

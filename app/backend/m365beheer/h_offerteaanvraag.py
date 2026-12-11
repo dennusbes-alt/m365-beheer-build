@@ -434,6 +434,8 @@ def oa_oppakken(c: Ctx, b: dict) -> dict:
             raise ApiFout(f"Deze aanvraag staat al op '{STATUS.get(o['status'])}'.")
         o.update(salesBy=ik['name'], salesMail=ik['mail'], salesId=ik['id'])
         _historie(o, ik, 'in_behandeling', 'Opgepakt door sales')
+        if isinstance(b.get('regels'), list) or str(b.get('intro') or '').strip():   # v2.139: al ingevuld voor het oppakken: meteen mee bewaren
+            o['quote'] = _quote(o, b, ik)
         _bewaar(lijst)
     kans_fout = ''
     if b.get('opportunity', True) and not o.get('opportunityId') and o.get('companyId') is not None:
@@ -448,6 +450,8 @@ def oa_oppakken(c: Ctx, b: dict) -> dict:
         except ApiFout as e:
             kans_fout = str(e)[:200]
             log.info('Kans bij offerteaanvraag: %s', e)
+    if (o.get('quote') or {}).get('regels'):
+        _kans_bedrag(A._at(), o)
     _notitie(o, f"Offerteaanvraag {o['nr']} opgepakt door sales", f"{ik['name']} maakt de offerte.")
     _mail_sturen(c, [o.get('byMail')], 'Offerteaanvraag opgepakt', f"{ik['name']} (sales) maakt de offerte voor je aanvraag.", o)
     c.L(f"Offerteaanvraag {o['nr']} opgepakt.")
@@ -489,6 +493,16 @@ def _kans_bedrag(at, o: dict) -> None:
         log.info('Bedrag kans %s: %s', o.get('opportunityId'), e)
 
 
+def _quote(o: dict, b: dict, ik: dict) -> dict:
+    """De ingevulde offerte zoals hij bewaard wordt. rev: telt op bij elke keer opslaan (het scherm ziet zo of het de nieuwste stand heeft)."""
+    regels = [r for r in (b.get('regels') or []) if isinstance(r, dict) and str(r.get('naam') or '').strip()]
+    return {'regels': [{k: r.get(k) for k in ('code', 'naam', 'omschrijving', 'aantal', 'prijs', 'periode', 'productId', 'serviceId', 'iponeKey',
+                                              'aboKey', 'unit', 'kost', 'abo', 'bij', 'eerst', 'productNaam', 'productOms') if r.get(k) not in (None, '')} for r in regels][:200],
+            'labour': b.get('labour') if b.get('labour') in ('vast', 'nacalculatie') else '', 'intro': str(b.get('intro') or '')[:3000],
+            'validDays': int(b.get('validDays') or 30), 'tarieven': b.get('tarieven') if isinstance(b.get('tarieven'), dict) else {},
+            'savedAt': _nu(), 'savedBy': ik['name'], 'rev': int((o.get('quote') or {}).get('rev') or 0) + 1}
+
+
 @api('oa.opslaan')
 def oa_opslaan(c: Ctx, b: dict) -> dict:
     """Sales: {id, regels[], labour: vast|nacalculatie, intro, validDays, tarieven}. Alleen zolang hij niet ter goedkeuring/verstuurd is."""
@@ -496,7 +510,6 @@ def oa_opslaan(c: Ctx, b: dict) -> dict:
     _eis_sales(c)
     ik = _ik(c)
     regels = [r for r in (b.get('regels') or []) if isinstance(r, dict) and str(r.get('naam') or '').strip()]
-    labour = b.get('labour') if b.get('labour') in ('vast', 'nacalculatie') else ''
     with _lock:
         lijst = _stand(True)
         o = _zoek(lijst, b.get('id'))
@@ -514,10 +527,7 @@ def oa_opslaan(c: Ctx, b: dict) -> dict:
             o.pop('signRejected', None)
             o.pop('signed', None)
             _historie(o, ik, 'in_behandeling', 'Gewijzigd na goedkeuring: opnieuw goedkeuren')
-        o['quote'] = {'regels': [{k: r.get(k) for k in ('code', 'naam', 'omschrijving', 'aantal', 'prijs', 'periode', 'productId', 'serviceId', 'iponeKey',
-                                                         'aboKey', 'unit', 'kost') if r.get(k) not in (None, '')} for r in regels][:200],
-                      'labour': labour, 'intro': str(b.get('intro') or '')[:3000], 'validDays': int(b.get('validDays') or 30),
-                      'tarieven': b.get('tarieven') if isinstance(b.get('tarieven'), dict) else {}, 'savedAt': _nu(), 'savedBy': ik['name']}
+        o['quote'] = _quote(o, b, ik)
         _bewaar(lijst)
     try:
         from . import h_autotask as A
@@ -765,7 +775,7 @@ def uitvoeren(c: Ctx, at, o: dict, ik: dict) -> dict:
                 body.update(soort='telefonie', iponeKey=r['iponeKey'])
             elif r.get('serviceId'):
                 body['serviceId'] = int(r['serviceId'])
-            elif r.get('aboKey'):
+            elif r.get('aboKey') and r.get('periode') != 'jaar':   # de vaste dienst is per maand
                 from .h_abonnementen import dienst_voor
                 body['serviceId'] = dienst_voor(at, str(r['aboKey']))
             uit = API['lic.aanvragen'](c, body)

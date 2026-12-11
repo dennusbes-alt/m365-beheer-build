@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Mail, Mailbox, ShieldCheck, Plus, RefreshCw, Trash2, UserPlus, UsersRound } from 'lucide-react';
+import { Layers, Mail, Mailbox, ShieldCheck, Pencil, Plus, RefreshCw, Trash2, UserPlus, UsersRound } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
@@ -18,7 +18,9 @@ export default function Groepen() {
   const [vink, setVink] = useState([]);
   // Net verwijderd: direct uit de lijst, ook als Microsoft ze nog even teruggeeft
   const weg = useRef(new Map());
-  const filter = (l) => { const nu = Date.now(); return l.filter((g) => !(weg.current.get(g.id) > nu)); };
+  // Net hernoemd: de nieuwe naam direct tonen, ook als Microsoft de oude nog even teruggeeft
+  const naam = useRef(new Map());
+  const filter = (l) => { const nu = Date.now(); return l.filter((g) => !(weg.current.get(g.id) > nu)).map((g) => { const n = naam.current.get(g.id); return n && n.tot > nu ? { ...g, name: n.naam } : g; }); };
   const laad = async (fresh) => {
     const d = await act('groups.list', { fresh: !!fresh }, { msg: 'Groepen en postvakken ophalen...' });
     setGr(d ? filter(d.groups) : []);
@@ -28,6 +30,7 @@ export default function Groepen() {
     setGr((l) => (l ? filter(l) : l));
     laad(true);
   };
+  const hernoemd = (id, n) => { naam.current.set(id, { naam: n, tot: Date.now() + 600000 }); clearCache('shared'); setGr((l) => (l ? filter(l) : l)); };
   // Nieuw aangemaakt: direct live ophalen, en nog eens zodra Microsoft het overal heeft verwerkt
   const aangemaakt = () => { laad(true); setTimeout(() => laad(true), 8000); };
   useEffect(() => { laad(false); }, []);
@@ -86,14 +89,21 @@ export default function Groepen() {
           </div>
           <div className="count" style={{ marginTop: 8 }}>{shown.length} items. Grijs = niet te wijzigen (dynamisch of on-premises).</div>
         </div>
-        <div>{g ? <Detail key={g.id} g={g} onDeleted={() => { setSel(null); verwijderd([g.id]); }} />
+        <div>{g ? <Detail key={g.id} g={g} onHernoemd={(n) => hernoemd(g.id, n)} onDeleted={() => { setSel(null); verwijderd([g.id]); }} />
           : <div className="card muted"><UsersRound size={18} />Kies links een groep of postvak.</div>}</div>
       </div>
     </>
   );
 }
 
-function Detail({ g, onDeleted }) {
+function Detail({ g, onDeleted, onHernoemd }) {
+  const [naam, setNaam] = useState(null);   // null = niet aan het wijzigen
+  const naamOk = naam !== null && naam.trim() && naam.trim() !== g.name;
+  const hernoem = async () => {
+    if (!naamOk) return;
+    const x = await act('group.rename', { type: g.type, id: g.id, mail: g.mail, name: g.name, newName: naam.trim() }, { msg: 'Naam wijzigen...' });
+    if (x) { toast(`De naam is nu ${x.name}.`, 'g'); setNaam(null); onHernoemd(x.name); }
+  };
   const [d, setD] = useState(null);
   const [users, setUsers] = useState([]);
   const [vink, setVink] = useState([]);
@@ -116,7 +126,11 @@ function Detail({ g, onDeleted }) {
     <>
       <div className="card">
         <div className="headrow">
-          <div className="m"><h3>{g.name}</h3><div className="hint" style={{ margin: 0 }}>{g.mail} {typeChip(g.type)} {g.sync && <Chip k="o">on-premises</Chip>}</div></div>
+          <div className="m">{naam === null ? <h3>{g.name}</h3> : (
+            <div className="gr-naam"><input autoFocus value={naam} maxLength={256} aria-label="Nieuwe naam" onChange={(e) => setNaam(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') hernoem(); if (e.key === 'Escape') { e.stopPropagation(); setNaam(null); } }} />
+              <Btn s v="p" disabled={!naamOk} onClick={hernoem}>Opslaan</Btn><Btn s onClick={() => setNaam(null)}>Annuleren</Btn></div>)}
+            {naam !== null && <div className="hint" style={{ margin: '0 0 4px' }}>Alleen de naam verandert. Het e-mailadres, de {sh ? 'rechten en de e-mail' : 'leden'} blijven zoals ze zijn. In Outlook is de nieuwe naam soms pas na een dag te zien.</div>}<div className="hint" style={{ margin: 0 }}>{g.mail} {typeChip(g.type)} {g.sync && <Chip k="o">on-premises</Chip>}</div></div>
+          {naam === null && <Btn icon={Pencil} disabled={g.sync} title={g.sync ? 'Komt van de eigen server van de klant: wijzig de naam daar' : undefined} onClick={() => setNaam(g.name)}>Naam wijzigen</Btn>}
           <Btn v="dl" icon={Trash2} disabled={g.sync} onClick={verwijder}>{g.type} verwijderen</Btn>
         </div>
       </div>

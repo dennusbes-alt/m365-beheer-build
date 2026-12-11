@@ -322,6 +322,58 @@ def _offerte_voorstel(cid: int, cfg: dict | None, contact: dict, kans: dict | No
     return o
 
 
+def _is_hardware(r: dict) -> bool:
+    """Product dat geleverd wordt. v2.139: een productregel per maand of per jaar is een abonnement (contract), geen levering."""
+    return str(r.get('code') or '')[:1].upper() == 'P' and r.get('periode') not in ('maand', 'jaar')
+
+
+def _dienstnaam(naam: str, periode) -> str:
+    """Naam van de Autotask-dienst: per jaar apart, want een dienst heeft in Autotask een vaste periode (anders wordt een jaarbedrag per maand
+    gefactureerd of andersom)."""
+    naam = str(naam or '').strip()
+    return f'{naam[:138]} (per jaar)' if periode == 'jaar' and not re.search(r'jaar|year|annual', naam, re.I) else naam[:150]
+
+
+def _abos_op_contract(at, cid: int, klant: str, nummer: str, regels: list[dict], o: dict, fouten: list) -> list[dict]:
+    """v2.139: abonnementen uit een eenmalige opdracht op het standaard servicedeskcontract van de klant, tegen de offerteprijs (nooit op de
+    vaste prijs). Komt vanzelf bij de maandwijzigingen voor Exact. Opnieuw definitief maken zet ze nooit dubbel (o['aboOpContract'])."""
+    from .h_abonnementen import dienst_voor, op_standaard
+    from .h_prijzen import _dienst
+    from .h_wijzigingen import ticket_context
+    gedaan = dict(o.get('aboOpContract') or {})
+    uit = []
+    for i, r in enumerate(regels):
+        naam, code, per = str(r.get('naam') or '').strip(), str(r.get('code') or ''), r.get('periode')
+        sleutel = f'{code or i}|{naam}'
+        if sleutel in gedaan:
+            fouten.append(f'{naam}: stond al op het contract van de vorige keer, niet nog eens gezet')
+            uit.append(gedaan[sleutel])
+            continue
+        if code[:1].upper() == 'T':
+            fouten.append(f'{naam}: telefonie gaat via IPOne; vraag het aan via Servicedesk > Licenties (telefonie)')
+            continue
+        try:
+            prijs, aantal = round(float(r.get('prijs') or 0), 2), float(r.get('aantal') or 0)
+            if aantal < 1 or not aantal.is_integer():
+                raise ApiFout('het aantal moet een heel getal zijn')
+            if r.get('serviceId'):
+                sid = int(r['serviceId'])
+            elif r.get('aboKey') and per == 'maand':
+                sid = dienst_voor(at, str(r['aboKey']))
+            else:
+                sid = _dienst(at, {'name': _dienstnaam(naam, per), 'price': prijs, 'unit': str(r.get('unit') or 'stuk'),
+                                   **({'period': 'year'} if per == 'jaar' else {})}, {})
+            with ticket_context(kind='licentie' if code[:1].upper() == 'M' else 'abonnement', source='offerte',
+                                forWho=f"offerte {nummer}, per {'jaar vooraf' if per == 'jaar' else 'maand'}".replace('  ', ' ')):
+                waar = op_standaard(at, int(cid), 'service', sid, int(aantal), prijs, klant)
+            gedaan[sleutel] = {'name': naam, 'qty': int(aantal), 'price': prijs, 'period': per, 'where': waar}
+            uit.append(gedaan[sleutel])
+        except (ApiFout, TypeError, ValueError) as e:
+            fouten.append(f'abonnement {naam} staat NIET op het contract: {str(e)[:160]}. Zet het er zelf op in het bedrijfsvenster')
+    o['aboOpContract'] = gedaan
+    return uit
+
+
 def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
     """Berekening (zoals h_prijzen.bereken) uit de regels van de offerte, met de prijzen en aantallen zoals de klant ze tekende.
     Pakketregels (B/V/E-codes of base./extra.-sleutels) vormen bij Full Service het pakket (Service Bundle); maand- en jaarregels zijn losse
@@ -338,7 +390,7 @@ def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
         if not naam or not prijs or not aantal:
             continue
         code = str(r.get('code') or '')[:1].upper()
-        if code == 'P':   # v2.109: hardware gaat niet op het contract (levering via Voorraad / vaste prijs-ticket)
+        if _is_hardware(r):   # v2.109: hardware gaat niet op het contract (levering via Voorraad / vaste prijs-ticket)
             let_op.append(f'#P {naam}')   # v2.116.20: gaat bij definitief maken vanzelf op de bestellijst in Voorraad (uit_offerte)
             continue
         if code == 'L' and r.get('periode') == 'eenmalig':   # arbeid: op nacalculatie via tijdregels, niet als setup
@@ -350,6 +402,9 @@ def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
         if r.get('periode') == 'eenmalig':
             setup += prijs * aantal
             continue
+        eigen = r.get('serviceId') or (r.get('aboKey') and r.get('periode') != 'jaar')   # vaste dienst in Autotask (eigen abonnement: per maand)
+        if code in ('A', 'P') and not eigen:
+            naam = _dienstnaam(naam, r.get('periode'))
         key = str(r.get('key') or '') or {'B': f'base.r{i}', 'V': f'{niveau}.r{i}', 'E': f'dmarc.r{i}', 'M': f'lic.r{i}', 'A': f'abo.r{i}'}.get(code, f'los.r{i}')
         pakketregel = key.split('.')[0] in ('base', 'extra', 'extraPlus')
         if pakketregel and soort == 'tm':
@@ -357,7 +412,7 @@ def _offerte_calc(o: dict, soort: str) -> tuple[dict, list[str]]:
             continue
         lines.append({'key': key, 'name': naam[:150], 'qty': int(aantal) if float(aantal).is_integer() else aantal, 'price': round(prijs, 2),
                       'unit': str(r.get('unit') or 'stuk'), 'amount': round(prijs * aantal, 2),
-                      **({'period': 'year'} if r.get('periode') == 'jaar' else {}), **{k: r[k] for k in ('serviceId', 'aboKey') if r.get(k)}})
+                      **({'period': 'year'} if r.get('periode') == 'jaar' else {}), **{k: r[k] for k in ('serviceId', 'aboKey') if eigen and r.get(k)}})
     calc = {'lines': lines, 'monthly': round(sum(x['amount'] for x in lines if x.get('period') != 'year'), 2),
             'yearly': round(sum(x['amount'] for x in lines if x.get('period') == 'year'), 2), 'setup': round(setup, 2),
             'countedUsers': int(o.get('gebruikers') or 0) or None, 'level': niveau if soort == 'full' else 'geen',
@@ -397,7 +452,7 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
     if heeft_hw and not (o.get('werkTicket') or o.get('werkProject')):   # v2.123.15: hardware altijd via een ticket of project, eerst maken
         from datetime import timezone
         _uitvoering_eisen(b)
-        hwr = [r for r in o.get('regels') or [] if str(r.get('code') or '')[:1].upper() == 'P' and str(r.get('naam') or '').strip()]
+        hwr = [r for r in o.get('regels') or [] if _is_hardware(r) and str(r.get('naam') or '').strip()]
         hw_fout = _uitvoering(c, A._at(), b, cid, str(data.get('naam') or ''), str(o.get('nummer') or ''), o, datetime.now(timezone.utc),
                               f"Levering en installatie volgens offerte {o.get('nummer') or ''} (akkoord klant).\n\n" + '\n'.join(f"- {r.get('aantal') or 1}x {r.get('naam')}" for r in hwr))
         data['offerte'] = o
@@ -413,7 +468,7 @@ def sa_offerte_definitief(c: Ctx, b: dict) -> dict:
     besteld = {'ordered': 0, 'already': 0}
     fouten += hw_fout
     if heeft_hw:   # hardware van de offerte: op de bestellijst, via het gekozen ticket of project
-        besteld = _hardware_naar(c, cid, str(data.get('naam') or ''), nummer, b, o.get('regels') or [], o, fouten)
+        besteld = _hardware_naar(c, cid, str(data.get('naam') or ''), nummer, b, [r for r in o.get('regels') or [] if _is_hardware(r)], o, fouten)
     ik = str((c.staat.auth.account or {}).get('name') or '')
     o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': soort,
                      'contracts': [{'id': x['id'], 'name': x['name'], 'kind': x.get('kind')} for x in uit.get('contracts') or []],
@@ -443,15 +498,18 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     """v2.122.11: eenmalige opdracht (producten, werk, inrichting): GEEN contract met looptijd of verlenging en niet het standaardcontract.
     - Werk en eenmalige kosten (arbeid L, S/X): een vaste prijs-contract (Fixed Price, mijlpaal = het offertebedrag) met een werkticket
       'Uitvoering offerte <nr>' in de L1-queue; uren op dat ticket vallen onder de vaste prijs.
+    - Abonnementen die bij een product horen (v2.139, klus_abo): op het standaardcontract van de klant, per maand of per jaar (_abos_op_contract).
     - Hardware (P): op de bestellijst met het leverticket (bij binnenkomst op het ticket tegen de offerteprijs, gefactureerd na levering)."""
     from datetime import timezone
     from . import h_autotask as A
     from .h_contracten import vast_contract
-    from .h_contractdocs_tekst import klus_regels
+    from .h_contractdocs_tekst import klus_abo, klus_regels
     at = A._at()
     nummer = str(o.get('nummer') or '')
     klant = str(data.get('naam') or '')
-    regels = klus_regels([r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()])
+    alle = klus_regels([r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()])
+    abos = [r for r in alle if klus_abo(r)]
+    regels = [r for r in alle if not klus_abo(r)]
     werk = [r for r in regels if str(r.get('code') or '')[:1].upper() != 'P']
     hw = [r for r in regels if str(r.get('code') or '')[:1].upper() == 'P']
 
@@ -498,9 +556,14 @@ def _definitief_klus(c: Ctx, b: dict, cid: int, rec: dict, data: dict, o: dict) 
     besteld = {'ordered': 0, 'already': 0}
     if hw:
         besteld = _hardware_naar(c, cid, klant, nummer, b, regels, o, fouten)
+    op_contract = _abos_op_contract(at, cid, klant, nummer, abos, o, fouten) if abos else []
+    if op_contract:   # direct bewaren: nog een keer proberen zet ze nooit dubbel op het contract
+        data['offerte'] = o
+        _bewaar(cid, data=data, kans=b.get('opportunityId'))
     ik = str((c.staat.auth.account or {}).get('name') or '')
     o['contract'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': ik, 'kind': 'klus', 'contracts': contracten,
-                     'monthly': 0, 'yearly': 0, 'setup': round(werk_bedrag + sum(bedrag(r) for r in hw), 2), 'errors': fouten[:20],
+                     'monthly': round(sum(bedrag(r) for r in abos if r['periode'] == 'maand'), 2),
+                     'yearly': round(sum(bedrag(r) for r in abos if r['periode'] == 'jaar'), 2), 'abos': op_contract, 'setup': round(werk_bedrag + sum(bedrag(r) for r in hw), 2), 'errors': fouten[:20],
                      'workTicket': o.get('werkTicket'), 'project': o.get('werkProject'),
                      'via': 'project' if o.get('werkProject') else 'ticket' if o.get('werkTicket') else '',
                      'deliveryTicket': o.get('leverTicket') or (o.get('werkTicket') if hw and not o.get('werkProject') else None)}
@@ -1299,7 +1362,7 @@ def op_orde(cids: list | None = None) -> dict:
 def sa_offertes_los(c: Ctx, b: dict) -> dict:
     """v2.123.2: lopende offertes zonder kans (gemaakt met de oude losse Offerte-knop): regels, niet getekend, niet definitief en bij geen
     kans. Verkoopkansen toont ze met 'Verkooptraject maken'; de nieuwe kans neemt de offerte dan vanzelf over (_oude_hoort_bij)."""
-    from .h_contractdocs_tekst import is_klus, offerte_totalen
+    from .h_contractdocs_tekst import is_klus, klus_regels, offerte_totalen
     _zet_auth(c)
     if not is_sales(c.staat):
         return {'offers': []}
@@ -1314,7 +1377,7 @@ def sa_offertes_los(c: Ctx, b: dict) -> dict:
             continue
         regels = [r for r in o.get('regels') or [] if str(r.get('naam') or '').strip()]
         klus = is_klus(o)
-        t = offerte_totalen([{**r, 'periode': 'eenmalig'} for r in regels] if klus else regels)
+        t = offerte_totalen(klus_regels(regels) if klus else regels)
         hist = [h for h in rec.get('history') or [] if 'offerte' in (h.get('docs') or [])]
         uit.append({'companyId': int(cid), 'company': (rec.get('data') or {}).get('naam') or i.get('company') or f'Bedrijf {cid}',
                     'nummer': o.get('nummer') or '', 'titel': o.get('titel') or '', 'soort': 'klus' if klus else 'contract', 'regels': len(regels),
@@ -1427,6 +1490,7 @@ def sa_offerte_definitief_terug(c: Ctx, b: dict) -> dict:
     o.pop('contract', None)
     data['offerte'] = o
     _bewaar(cid, data=data, kans=b.get('opportunityId'))
+    fouten += [f"abonnement {x.get('name')} staat nog op {x.get('where')}; haal het er zelf af in het bedrijfsvenster als het niet doorgaat" for x in k.get('abos') or []]
     tickets = [t for t in (k.get('workTicket'), k.get('deliveryTicket')) if t]
     c.L(f"Definitieve offerte {o.get('nummer') or ''} teruggedraaid" + (f"; op inactief: {', '.join(uit)}" if uit else '') + '.')
     return {'inactive': uit, 'errors': fouten, 'tickets': tickets, 'ordered': bool(k.get('ordered') or tickets)}

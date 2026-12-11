@@ -22,6 +22,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraa
     parafeervakjes onderaan elke pagina behalve de laatste."""
     from fpdf import FPDF
     from .h_contractdocs_pdf import ANKER, PARAAF
+    from .h_contractdocs_tekst import bij_tekst
     from .h_offerteaanvraag import soort_regel
     nu = datetime.now()
     q = o.get('quote') or {}
@@ -99,6 +100,7 @@ def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraa
     kol = [('Omschrijving', 92), ('Aantal', 18), ('Prijs', 28)]
     kol.append(('Totaal', B - sum(w for _, w in kol)))
     regels = [r for r in q.get('regels') or [] if str(r.get('naam') or '').strip()]
+    producten = {str(r.get('code') or ''): r for r in regels if soort_regel(r) == 'product'}   # v2.139: 'Abonnement per jaar bij <product>'
     for sleutel, titel in GROEP:
         rijen = [r for r in regels if soort_regel(r) == sleutel]
         if not rijen:
@@ -117,7 +119,8 @@ def maak_pdf(o: dict, t: dict, concept: bool = False, anker: bool = False, paraa
             p.cell(w, 6.5, ' ' + k, fill=True, align='L' if k == 'Omschrijving' else 'R')
         p.ln(6.5)
         for n, r in enumerate(rijen):
-            tekst = str(r['naam']) + (f"\n{r['omschrijving']}" if r.get('omschrijving') else '')
+            oms = bij_tekst(r, producten.get(str(r.get('bij') or '')))
+            tekst = str(r['naam']) + (f"\n{oms}" if oms else '')
             p.set_font('Lato', '', 8.6)
             lijnen = p.multi_cell(kol[0][1] - 2, 4.3, tekst, dry_run=True, output='LINES')
             h = max(6.5, 4.3 * len(lijnen) + 2)

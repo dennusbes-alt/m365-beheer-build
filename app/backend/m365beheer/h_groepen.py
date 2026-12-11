@@ -1,6 +1,8 @@
 """Agendarechten, groepen en gedeelde postvakken."""
 from __future__ import annotations
 
+import re
+
 from . import common as C
 from .clients import ApiFout, parallel, hashtabel
 from .context import Ctx, api
@@ -77,7 +79,7 @@ def cal_remove(c: Ctx, b: dict) -> dict:
 def groups_list(c: Ctx, b: dict) -> dict:
     l = list(C.groepen(c, vers=bool(b.get('fresh'))))
     s = [{'id': m['mail'], 'name': m['name'], 'mail': m['mail'], 'type': 'Gedeeld postvak', 'sync': False, 'edit': True}
-         for m in C.gedeeld_lijst(c)]
+         for m in C.gedeeld_lijst(c, vers=bool(b.get('fresh')))]
     return {'groups': l + s}
 
 
@@ -196,6 +198,31 @@ def group_remove(c: Ctx, b: dict) -> dict:
         r = uitkomst[str(i)]
         c.L(f"FOUT {m.get('name')}: {r}" if isinstance(r, Exception) else f"{m.get('name')} verwijderd.")
     return {}
+
+
+@api('group.rename')
+def group_rename(c: Ctx, b: dict) -> dict:
+    """v2.139: weergavenaam van een groep of gedeeld postvak wijzigen. Het e-mailadres, de leden en de rechten blijven zoals ze zijn."""
+    naam, ty = ' '.join(str(b.get('newName') or '').split()), b.get('type')
+    if not naam:
+        raise ApiFout('Vul een naam in.')
+    if len(naam) > 256:
+        raise ApiFout('De naam is te lang (maximaal 256 tekens).')
+    try:
+        if ty in ('M365', 'Beveiliging', 'Dynamisch'):
+            c.g.patch(f"/groups/{b['id']}", {'displayName': naam})
+        elif ty in ('Distributielijst', 'Mail-beveiliging'):
+            c.x.run('Set-DistributionGroup', Identity=b['mail'], DisplayName=naam, BypassSecurityGroupManagerCheck=True)
+        elif ty == 'Gedeeld postvak':
+            c.x.run('Set-Mailbox', Identity=b['mail'], DisplayName=naam)
+        else:
+            raise ApiFout('Van dit type kan de naam hier niet gewijzigd worden.')
+    except ApiFout as e:
+        if re.search(r'on-premises|write scope|dirsync|synchroni[sz]ed', str(e), re.I):
+            raise ApiFout('Deze komt van de eigen server van de klant (Active Directory). Wijzig de naam daar; na de synchronisatie staat hij ook in Microsoft 365.')
+        raise
+    c.L(f"{b.get('name')} heet nu {naam}.")
+    return {'name': naam}
 
 
 @api('group.delete')

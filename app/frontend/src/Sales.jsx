@@ -193,7 +193,7 @@ Was het een nieuwe klant die alleen voor deze kans bestond, dan zet de app het b
           {los.map((x) => (
             <div key={x.companyId} className="sdq-rij" style={{ alignItems: 'center', gap: 10 }}>
               <Avatar t={x.company} />
-              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige opdracht, ${eur(x.totals.eenmalig)}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
+              <span style={{ flex: 1, minWidth: 0 }}><b>{x.company}</b> <span className="hint" style={{ margin: 0 }}>{[x.nummer, x.titel].filter(Boolean).join(' · ')} · {x.regels} regel(s) · {x.soort === 'klus' ? `eenmalige opdracht, ${eur(x.totals.eenmalig)}${x.totals.maand ? ` + ${eur(x.totals.maand)} p/m` : ''}${x.totals.jaar ? ` + ${eur(x.totals.jaar)} per jaar` : ''}` : `servicecontract, ${eur(x.totals.maand)} p/m${x.totals.eenmalig ? ` + ${eur(x.totals.eenmalig)} eenmalig` : ''}`}{x.last ? ` · gemaakt ${datum(x.last)}` : ' · nog niet gemaakt'}</span></span>
               <Btn s v="p" onClick={() => vanOfferte(x)}>Verkooptraject maken</Btn>
             </div>))}
         </div>)}

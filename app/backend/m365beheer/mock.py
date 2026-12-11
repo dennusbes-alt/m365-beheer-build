@@ -148,6 +148,16 @@ API['shared.list'] = lambda c, b: {'shared': [{'name': 'Info', 'mail': 'info@' +
                                                {'name': 'Planning', 'mail': 'planning@' + _dom()}, {'name': 'Sollicitaties', 'mail': 'hr@' + _dom()}]}
 
 
+_HERNOEMD: dict = {}
+
+
+@m('group.rename')
+def _group_rename(c, b):
+    _HERNOEMD[b['id']] = b['newName']
+    c.L(f"{b.get('name')} heet nu {b['newName']}.")
+    return {'name': b['newName']}
+
+
 @m('user.get')
 def _ug(c, b):
     u = next(x for x in _users(_dom()) if x['id'] == b['id'])
@@ -166,6 +176,7 @@ GROEPEN = [
 ]
 API['user.groups'] = lambda c, b: {'groups': GROEPEN[:2] + GROEPEN[3:4], 'all': GROEPEN}
 API['groups.list'] = lambda c, b: {'groups': GROEPEN + [{'id': s['mail'], 'name': s['name'], 'mail': s['mail'], 'type': 'Gedeeld postvak', 'sync': False, 'edit': True} for s in API['shared.list'](c, b)['shared']]}
+API['groups.list'] = (lambda f: lambda c, b: {'groups': [{**g, 'name': _HERNOEMD.get(g['id'], g['name'])} for g in f(c, b)['groups']]})(API['groups.list'])
 API['group.members'] = lambda c, b: (time.sleep(0.3), {'members': [{'id': 'u1', 'key': 'bram.jansen@' + _dom(), 'name': 'Bram Jansen', 'info': 'Gebruiker', 'full': True, 'send': True},
                                                                    {'id': 'u2', 'key': 'chantal.bakker@' + _dom(), 'name': 'Chantal Bakker', 'info': 'Gebruiker', 'full': True, 'send': False}]})[1]
 API['user.mfa'] = lambda c, b: {'methods': [{'id': 'm1', 'type': 'microsoftAuthenticatorAuthenticationMethod', 'name': 'Microsoft Authenticator-app (iPhone 15)', 'supported': True},

@@ -12,7 +12,7 @@ import { Btn, Chip, Loading } from './ui.jsx';
 import { SignifyVersturen, signifyStatus } from './Signify.jsx';
 import { openTicket } from './store.jsx';
 import { DocStatus, MailVersturen, contractDocs, klantKiezenOfNieuw } from './ContractDocs.jsx';
-import { OfferteRegels, isKlus, offerteTotalen } from './OfferteRegels.jsx';
+import { OfferteRegels, isKlus, klusAbo, klusRegels, naarKlus, offerteTotalen, productVan } from './OfferteRegels.jsx';
 
 const eur = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const datumNl = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('-') : '');
@@ -87,7 +87,7 @@ export function OfferteKaart({ o, s, herlaad }) {
   const st = offerteStand(s);
   const off = s?.data?.offerte || {};
   const klus = isKlus(off);
-  const t = offerteTotalen(off.regels);
+  const t = offerteTotalen(klus ? klusRegels(off.regels) : off.regels);
   const open = async () => { await offerteMaken({ companyId: o.companyId, company: o.company, opportunityId: o.id }); herlaad(); };
   const akkoord = async (aan) => {
     if (!aan && !await ask('Akkoord op de offerte weer weghalen?', 'Weghalen')) return;
@@ -249,8 +249,9 @@ function DefinitiefKlus({ o, s, close }) {
   const off = s?.data?.offerte || {};
   const regels = (off.regels || []).filter((r) => String(r.naam || '').trim());
   const bedrag = (r) => (Number(r.prijs) || 0) * (Number(r.aantal) || 0);
-  const hw = regels.filter((r) => String(r.code || '').toUpperCase().startsWith('P'));
-  const werk = regels.filter((r) => !String(r.code || '').toUpperCase().startsWith('P'));
+  const abos = regels.filter(klusAbo);   // v2.139: per maand / per jaar: op het standaardcontract, niet op de vaste prijs of de bestellijst
+  const hw = regels.filter((r) => !klusAbo(r) && String(r.code || '').toUpperCase().startsWith('P'));
+  const werk = regels.filter((r) => !klusAbo(r) && !String(r.code || '').toUpperCase().startsWith('P'));
   const [start, setStart] = useState(String(off.uitvoerdatum || new Date().toISOString()).slice(0, 10));
   const [won, setWon] = useState(!!o.id && !o.final);
   const [uit, setUit] = useState(null);
@@ -276,6 +277,7 @@ function DefinitiefKlus({ o, s, close }) {
           {c.workTicket && <div className="li" onClick={() => openTicket(c.workTicket.id)}><FileText size={15} /><span className="m"><b>{c.workTicket.ticketNumber} {c.workTicket.title}</b><div className="hint" style={{ margin: 0 }}>Ticket{c.workTicket.assignee ? ` op naam van ${c.workTicket.assignee}` : ''}{(c.contracts || []).length ? '; uren hierop vallen onder de vaste prijs' : ''}{hw.length ? '. De hardware komt op dit ticket.' : ''}</div></span></div>}
           {c.deliveryTicket && c.deliveryTicket.id !== c.workTicket?.id && <div className="li" onClick={() => openTicket(c.deliveryTicket.id)}><FileText size={15} /><span className="m"><b>{c.deliveryTicket.ticketNumber} {c.deliveryTicket.title}</b><div className="hint" style={{ margin: 0 }}>Leverticket: hardware komt hierop bij binnenkomst</div></span></div>}
         </div>
+        {(c.abos || []).length > 0 && <Msg kind="ok">Op het contract en bij Facturatie &gt; Abonnementswijzigingen (voor Exact): {c.abos.map((x) => `${x.qty}x ${x.name}, ${eur(x.price)} per ${x.period === 'jaar' ? 'jaar' : 'maand'}, op ${x.where}`).join('; ')}.</Msg>}
         {uit.fromStock?.length > 0 && <Msg kind="ok">Uit de voorraad op het ticket: {uit.fromStock.map((x) => `${x.qty}x ${x.name}`).join(', ')}.</Msg>}
         {uit.ordered > 0 && <Msg kind="info">{uit.ordered} hardwareproduct(en) staan op de bestellijst in Voorraad, gekoppeld aan deze offerte.</Msg>}
         {(uit.errors || []).length > 0 && <Msg kind="warn">Controleer in Autotask: {uit.errors.join('; ')}</Msg>}
@@ -285,13 +287,15 @@ function DefinitiefKlus({ o, s, close }) {
   return (
     <>
       <h3>Opdracht definitief maken: {o.company}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige opdracht</b> ({off.nummer || 'offerte'}): er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.</div>
+      <div className="hint" style={{ marginTop: 0 }}>Dit is een <b>eenmalige opdracht</b> ({off.nummer || 'offerte'}): {abos.length ? <>er komt geen nieuw contract met een looptijd of verlenging. De abonnementen komen op het <b>standaardcontract</b> van de klant.</> : 'er komt geen contract met een looptijd of verlenging, en het standaardcontract van de klant blijft zoals het is.'}</div>
       <div className="list" style={{ margin: '8px 0' }}>
         <div className="li"><Receipt size={15} /><span className="m"><b>Werk en eenmalige kosten: {eur(werk.reduce((a, r) => a + bedrag(r), 0))}</b>
           <div className="hint" style={{ margin: 0 }}>{werk.length ? `Vaste prijs-opdracht in Autotask (${werk.map((r) => r.naam).join(', ')})` : 'Geen werk in de offerte'}</div></span></div>
         <div className="li"><Receipt size={15} /><span className="m"><b>Hardware: {eur(hw.reduce((a, r) => a + bedrag(r), 0))}</b>
           <div className="hint" style={{ margin: 0 }}>{!hw.length ? 'Geen hardware in de offerte'
             : `Op de bestellijst; bij binnenkomst ${via === 'project' ? 'op het project' : via === 'ticket' ? 'op het ticket' : 'op het ticket of project dat je hieronder kiest'} (${hw.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})`}</div></span></div>
+        {abos.length > 0 && <div className="li"><Receipt size={15} /><span className="m"><b>Abonnementen: {[['maand', 'per maand'], ['jaar', 'per jaar']].map(([k, l]) => [abos.filter((r) => r.periode === k).reduce((a, r) => a + bedrag(r), 0), l]).filter(([n]) => n > 0).map(([n, l]) => `${eur(n)} ${l}`).join(' + ') || eur(0)}</b>
+          <div className="hint" style={{ margin: 0 }}>Vanaf vandaag op het standaardcontract van de klant en bij de abonnementswijzigingen voor Exact ({abos.map((r) => `${r.aantal}x ${r.naam}`).join(', ')})</div></span></div>}
       </div>
       {uv.blok}
       {hv.blok}
@@ -313,7 +317,7 @@ function DefinitiefContract({ o, s, close }) {
   const [won, setWon] = useState(!!o.id && !o.final);
   const [uit, setUit] = useState(null);
   const t = offerteTotalen(regels);
-  const hwRegels = regels.filter((r) => String(r.code || '').toUpperCase().startsWith('P'));
+  const hwRegels = regels.filter((r) => String(r.code || '').toUpperCase().startsWith('P') && !['maand', 'jaar'].includes(r.periode));
   const hv = useHardwareVoorraad(hwRegels);
   const uv = useUitvoering(o, hwRegels.length > 0, { hw: true });   // v2.123.15: hardware altijd via een ticket of project
   const maak = async () => {
@@ -383,7 +387,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
       setS(x); bewaard.current = JSON.stringify(x.data);
       const off = x.data?.offerte || {};
       if (!off.soort && soortVooraf) {   // v2.123: soort al gekozen in het verkooptraject (Nieuw verkooptraject)
-        setV({ ...x.data, offerte: { ...off, soort: soortVooraf, ...(soortVooraf === 'klus' ? { verlengen: false, regels: (off.regels || []).map((r) => ({ ...r, periode: 'eenmalig' })) } : {}) } });
+        setV({ ...x.data, offerte: { ...off, soort: soortVooraf, ...(soortVooraf === 'klus' ? { verlengen: false, regels: naarKlus(off.regels) } : {}) } });
         setDeel('klant');
         return;
       }
@@ -402,7 +406,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
   const o = v.offerte || {};
   const klus = isKlus(o);
   // klus: alles eenmalig, geen verlenging. Contract: verlenging bewust kiezen in stap 4 (niet stil op 'verlengen').
-  const zetSoort = (soort) => setV({ ...v, offerte: { ...o, soort, ...(soort === 'klus' ? { verlengen: false, regels: (o.regels || []).map((r) => ({ ...r, periode: 'eenmalig' })) }
+  const zetSoort = (soort) => setV({ ...v, offerte: { ...o, soort, ...(soort === 'klus' ? { verlengen: false, regels: naarKlus(o.regels) }
     : { verlengen: o.soort === 'contract' && typeof o.verlengen === 'boolean' ? o.verlengen : undefined }) } });
   const zo = (k) => (w) => setV({ ...v, offerte: { ...o, [k]: w } });
   const z = (k) => (w) => setV({ ...v, [k]: w });
@@ -498,8 +502,9 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
   const STAPPEN = [{ k: 'soort', l: 'Soort offerte' }, { k: 'klant', l: 'Klant' }, { k: 'regels', l: 'Producten en diensten' }, { k: 'afspraken', l: klus ? 'Uitvoering' : 'Looptijd en ingang' }, { k: 'controle', l: 'Controleren en maken' }];
   const nu = Math.max(0, STAPPEN.findIndex((x) => x.k === deel));
   const eur2 = (n) => `€ ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const tot = offerteTotalen(klus ? regels.map((r) => ({ ...r, periode: 'eenmalig' })) : regels);
-  const doorlopend = regels.filter((r) => String(r.naam || '').trim() && ['B', 'V', 'E', 'M', 'A', 'T', 'D'].includes(String(r.code || '').slice(0, 1).toUpperCase()));
+  const tot = offerteTotalen(klus ? klusRegels(regels) : regels);
+  const doorlopend = regels.filter((r) => String(r.naam || '').trim() && !klusAbo(r) && ['B', 'V', 'E'].includes(String(r.code || '').slice(0, 1).toUpperCase()));   // pakket hoort in een contract
+  const metAbo = klus && regels.some((r) => String(r.naam || '').trim() && klusAbo(r));
   const stapKlaar = {
     soort: !!o.soort,
     klant: !leeg(v.naam) && !leeg(v.ondertekenaar),
@@ -510,7 +515,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
   if (!o.soort) mist.unshift('soort offerte (eenmalige opdracht of doorlopend contract)');
   if (!klus && o.soort && !stapKlaar.afspraken) mist.push('ingangsdatum, looptijd en verlenging (stap 4)');
   const signalen = [];
-  if (klus && doorlopend.length) signalen.push(`Er staan doorlopende regels in een eenmalige opdracht (${doorlopend.map((r) => r.naam).join(', ')}). Is dit toch een contract? Kies dan bij stap 1 'Doorlopend contract', of haal deze regels weg.`);
+  if (klus && doorlopend.length) signalen.push(`Er staat een beheerpakket in een eenmalige opdracht (${doorlopend.map((r) => r.naam).join(', ')}). Is dit toch een contract? Kies dan bij stap 1 'Doorlopend contract', of haal deze regels weg.`);
   const geenDoorlopend = o.soort === 'contract' && klus;
   if (geenDoorlopend) signalen.push('Je koos een doorlopend contract, maar er staat geen enkele regel per maand of per jaar in (alleen eenmalige regels zoals arbeid en producten). Daarom wordt dit een eenmalige opdracht: geen looptijd, ingangsdatum of verlenging. Is het toch een contract? Voeg dan het pakket, een licentie of een abonnement toe.');
   const allesNu = [...mist, ...jMist];
@@ -534,7 +539,7 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
         <div className="hint" style={{ marginTop: 2 }}>Dit bepaalt wat er in de offerte staat. Kies bewust: een eenmalige opdracht heeft nooit een looptijd of verlenging.</div>
         <div className="sm-pakketten" style={{ margin: '8px 0 4px' }}>
           <button type="button" className={`sm-pakket${o.soort === 'klus' ? ' on' : ''}`} onClick={() => zetSoort('klus')}>
-            <b>Eenmalige opdracht</b><span>Producten, hardware, werk of inrichting (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren: geen looptijd, ingangsdatum of verlenging. Alles is eenmalig.</span></button>
+            <b>Eenmalige opdracht</b><span>Producten, hardware, werk of inrichting (bijv. wifi, router, pc, uren Level 1/2). Eén keer leveren en uitvoeren: geen looptijd, ingangsdatum of verlenging. Een abonnement bij een product (per maand of per jaar) kan er gewoon bij.</span></button>
           <button type="button" className={`sm-pakket${o.soort === 'contract' ? ' on' : ''}`} onClick={() => zetSoort('contract')}>
             <b>Doorlopend contract</b><span>Beheerpakket, Microsoft-licenties en abonnementen: maandelijks gefactureerd, met een ingangsdatum, looptijd en (eventueel) verlenging.</span></button>
         </div>
@@ -565,14 +570,14 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
       </div>}
 
       {deel === 'regels' && <div className="card" style={{ padding: '8px 12px' }}>
-        <b style={{ color: 'var(--navy)' }}>{klus ? 'Wat lever en doe je? (alles eenmalig)' : 'Producten, diensten en arbeid'}</b>
+        <b style={{ color: 'var(--navy)' }}>{klus ? 'Wat lever en doe je?' : 'Producten, diensten en arbeid'}</b>
         <OfferteRegels v={v} setV={setV} />
       </div>}
 
       {deel === 'afspraken' && <div className="card" style={{ padding: '8px 12px' }}>
         {klus ? <>
           <b style={{ color: 'var(--navy)' }}>Wanneer wordt het uitgevoerd?</b>
-          <div className="hint" style={{ marginTop: 2 }}>Eenmalige opdracht: er komt <b>geen</b> looptijd, ingangsdatum of verlenging in de offerte. Hardware wordt na akkoord besteld; het werk komt als vaste prijs op een werkticket.</div>
+          <div className="hint" style={{ marginTop: 2 }}>Eenmalige opdracht: er komt <b>geen</b> looptijd, ingangsdatum of verlenging in de offerte. Hardware wordt na akkoord besteld; het werk komt als vaste prijs op een werkticket.{metAbo ? ' De abonnementen lopen door en komen na akkoord op het standaardcontract van de klant.' : ''}</div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{fld('Gewenste uitvoering (optioneel)', o.uitvoerdatum, zo('uitvoerdatum'), { type: 'date', w: 190 })}</div>
         </> : <>
           <b style={{ color: 'var(--navy)' }}>Wanneer gaat het contract in en hoe lang loopt het?</b>
@@ -602,21 +607,22 @@ function OfferteVenster({ companyId, company, opportunityId, soort: soortVooraf,
         <div className="card" style={{ padding: '8px 12px' }}>
           <b style={{ color: 'var(--navy)' }}>Zo komt het in de offerte</b>
           <table style={{ marginTop: 4, fontSize: 13 }}><tbody>
-            <Rij l="Soort" w={!o.soort ? 'nog niet gekozen' : klus ? `Eenmalige opdracht (geen looptijd of verlenging)${o.soort === 'contract' ? ': er staan geen doorlopende regels in' : ''}` : 'Doorlopend contract'} sterk />
+            <Rij l="Soort" w={!o.soort ? 'nog niet gekozen' : klus ? `Eenmalige opdracht ${metAbo ? 'met abonnement' : '(geen looptijd of verlenging)'}${o.soort === 'contract' ? ': er staan geen doorlopende regels in' : ''}` : 'Doorlopend contract'} sterk />
             <Rij l="Aan" w={`${v.naam || '—'}${v.ondertekenaar ? `, t.a.v. ${v.ondertekenaar}` : ''}`} />
             <Rij l="Titel / nummer" w={`${o.titel || '—'} · ${o.nummer || '—'}`} />
             {klus ? <Rij l="Gewenste uitvoering" w={o.uitvoerdatum ? datumNl(o.uitvoerdatum) : 'niet ingevuld (staat niet in de offerte)'} />
               : <><Rij l="Ingangsdatum" w={v.ingangsdatum ? datumNl(v.ingangsdatum) : 'niet ingevuld'} sterk />
                 <Rij l="Looptijd" w={Number(o.looptijdMaanden) > 0 ? `${o.looptijdMaanden} maanden` : 'niet ingevuld'} sterk />
                 <Rij l="Verlenging" w={o.verlengen === true ? 'stilzwijgend met dezelfde periode' : o.verlengen === false ? 'niet verlengen' : 'nog niet gekozen'} sterk /></>}
-            {klus ? <Rij l="Totaal" w={`${eur2(tot.eenmalig)} eenmalig (excl. btw)`} sterk />
+            {klus ? <Rij l="Totaal" w={`${[`${eur2(tot.eenmalig)} eenmalig`, tot.maand && `${eur2(tot.maand)} per maand`, tot.jaar && `${eur2(tot.jaar)} per jaar`].filter(Boolean).join(' · ')} (excl. btw)`} sterk />
               : <Rij l="Totaal" w={[tot.eenmalig && `${eur2(tot.eenmalig)} eenmalig`, `${eur2(tot.maand)} per maand`, tot.jaar && `${eur2(tot.jaar)} per jaar`].filter(Boolean).join(' · ')} sterk />}
           </tbody></table>
           <table className="tbl" style={{ width: '100%', marginTop: 8 }}>
             <thead><tr><th>Regel</th><th style={{ width: 70 }}>Aantal</th><th style={{ width: 110 }}>Prijs</th><th style={{ width: 130, textAlign: 'right' }}>Totaal</th></tr></thead>
             <tbody>{regels.filter((r) => !leeg(r.naam)).map((r, i) => {
-              const per = klus || r.periode === 'eenmalig' ? '' : r.periode === 'jaar' ? '/jaar' : '/mnd';
-              return <tr key={i}><td>{r.code ? `${r.code} ` : ''}{r.naam}</td><td>{r.aantal}{String(r.code || '').toUpperCase().startsWith('L') ? ' uur' : ''}</td><td>{eur2(r.prijs)}</td><td style={{ textAlign: 'right' }}>{eur2((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{per}</td></tr>;
+              const per = (klus && !klusAbo(r)) || r.periode === 'eenmalig' ? '' : r.periode === 'jaar' ? '/jaar' : '/mnd';
+              const bij = productVan(r, regels);
+              return <tr key={i}><td>{r.code ? `${r.code} ` : ''}{r.naam}{bij ? <div className="hint" style={{ margin: 0 }}>Hoort bij {bij.naam}</div> : null}</td><td>{r.aantal}{String(r.code || '').toUpperCase().startsWith('L') ? ' uur' : ''}</td><td>{eur2(r.prijs)}</td><td style={{ textAlign: 'right' }}>{eur2((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{per}</td></tr>;
             })}</tbody>
           </table>
         </div>

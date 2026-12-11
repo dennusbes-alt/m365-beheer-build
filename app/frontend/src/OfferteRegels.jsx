@@ -24,6 +24,15 @@ const EENMALIG = [
 const GROEP = { B: 'Beheerpakket', V: 'Beheerpakket', E: 'Beheerpakket', M: 'Microsoft 365-licenties', A: 'Abonnementen', T: 'Telefonie',
   D: 'Overige diensten', L: 'Arbeid', P: 'Hardware en producten', S: 'Eenmalige kosten', X: 'Eenmalige kosten' };
 const VOLGORDE = ['Beheerpakket', 'Microsoft 365-licenties', 'Abonnementen', 'Telefonie', 'Overige diensten', 'Arbeid', 'Hardware en producten', 'Eenmalige kosten'];
+const letter = (r) => String(r?.code || '').slice(0, 1).toUpperCase();
+// v2.139: abonnement (per maand / per jaar) in een eenmalige opdracht, bijv. een beveiligingsabonnement bij een router. Alleen met het merkteken
+// abo (bewust gekozen); pakketregels en arbeid niet. Zelfde regel als h_contractdocs_tekst.klus_abo.
+export const klusAbo = (r) => !!r.abo && ['maand', 'jaar'].includes(r.periode) && !['B', 'V', 'E', 'L'].includes(letter(r));
+export const klusRegels = (regels) => (regels || []).map((r) => (klusAbo(r) ? r : { ...r, periode: 'eenmalig' }));
+// Offerte wordt een eenmalige opdracht: abonnementen, licenties en telefonie per maand/jaar blijven doorlopen, de rest wordt eenmalig
+export const naarKlus = (regels) => klusRegels((regels || []).map((r) => (['A', 'M', 'T', 'D'].includes(letter(r)) && ['maand', 'jaar'].includes(r.periode) ? { ...r, abo: true } : r)));
+// Het product waar een abonnement bij hoort (bij = artikelcode van het product)
+export const productVan = (r, regels) => (r.bij ? (regels || []).find((x) => x !== r && !x.bij && letter(x) === 'P' && x.code === r.bij) : null) || null;
 export function groepVan(r) {
   const c = String(r.code || '').slice(0, 1).toUpperCase();
   if (['P', 'T', 'L'].includes(c)) return GROEP[c];
@@ -48,7 +57,7 @@ export function isKlus(o) {
   const r = (o?.regels || []).filter((x) => String(x.naam || '').trim());
   if (o?.soort === 'klus') return true;
   if (o?.soort === 'contract') return r.length > 0 && r.every((x) => x.periode === 'eenmalig');   // v2.123: zonder doorlopende regel nooit een contract
-  return r.length > 0 && r.every((x) => ['P', 'L', 'S', 'X'].includes(String(x.code || '').slice(0, 1).toUpperCase()) || x.periode === 'eenmalig');
+  return r.some((x) => !klusAbo(x)) && r.every((x) => ['P', 'L', 'S', 'X'].includes(letter(x)) || x.periode === 'eenmalig' || klusAbo(x));
 }
 
 const SOORTEN = [
@@ -81,20 +90,49 @@ export function OfferteRegels({ v, setV }) {
   const woorden = (t) => String(t || '').toLowerCase().match(/[a-z0-9]+/g)?.filter((x) => x.length > 1) || [];
   const past = (naam, pnaam) => { const pw = woorden(pnaam); if (!pw.length) return true; const rw = new Set(woorden(naam)); const s = pw.filter((x) => rw.has(x)).length; return s >= Math.max(1, Math.ceil(pw.length * 0.75)) || (s >= 2 && s >= Math.ceil(rw.size * 0.75)); };
   const zetRegel = (i, k, w) => zetRegels(regels.map((r, j) => {
-    if (j !== i) return r;
+    if (j !== i) return k === 'code' && r.bij && productVan(r, regels) === regels[i] ? { ...r, bij: w } : r;   // andere artikelcode: de koppeling gaat mee
     const n = { ...r, [k]: w };
     if (k === 'naam' && r.productId && !past(w, r.productNaam || r.naam)) { delete n.productId; delete n.productNaam; if (r.productOms && r.omschrijving === r.productOms) n.omschrijving = ''; delete n.productOms; }
     return n;
   }));
-  const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...(klus ? { periode: 'eenmalig' } : {}), code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
+  // In een eenmalige opdracht is alles eenmalig, behalve wat echt doorloopt (abonnement, licentie, telefonie)
+  const inSoort = (r, pre) => (!klus ? {} : ['A', 'M', 'T', 'D'].includes(pre) && ['maand', 'jaar'].includes(r.periode) ? { abo: true } : { periode: 'eenmalig' });
+  const erbij = (r, pre) => { zetRegels([...regels, { omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...inSoort(r, pre), code: volgendeCode(regels, pre) }]); toast(`${r.naam} toegevoegd.`, 'g'); };
+  // v2.139: eenmalig / per maand / per jaar. Een product per maand of per jaar is een abonnement: eigen artikelcode (A), zodat het op het contract
+  // komt en niet op de bestellijst, en gekoppeld aan het product erboven. Terug naar eenmalig = weer de oude artikelcode.
+  const zetPeriode = (i, w) => {
+    const r = regels[i]; const c = letter(r); const n = { ...r, periode: w };
+    let lijst = regels;
+    if (w === 'eenmalig') {
+      delete n.abo; delete n.bij;
+      if (n.eerst) { n.code = regels.some((x, j) => j !== i && x.code === n.eerst) ? volgendeCode(regels, letter({ code: n.eerst }) || 'P') : n.eerst; delete n.eerst; }
+    } else if (!['B', 'V', 'E', 'L'].includes(c)) {
+      n.abo = true;
+      if (['P', 'S', 'X', ''].includes(c)) {
+        const erboven = c === 'P' ? regels.slice(0, i).filter((x) => letter(x) === 'P' && !x.bij && x.code !== r.code).pop() : null;
+        if (r.code) n.eerst = r.code;
+        n.code = volgendeCode(regels, 'A');
+        if (erboven) n.bij = erboven.code;
+        lijst = regels.map((x) => (c === 'P' && x.bij === r.code ? { ...x, bij: erboven?.code || '' } : x));
+      }
+    }
+    zetRegels(lijst.map((x, j) => (j === i ? n : x)));
+  };
+  const [nieuw, setNieuw] = useState(-1);   // net toegevoegde regel: cursor in de naam
+  const aboBij = (p) => {
+    setNieuw(regels.length);
+    zetRegels([...regels, { code: volgendeCode(regels, 'A'), naam: '', omschrijving: '', aantal: Number(p.aantal) || 1, prijs: 0, periode: 'maand', abo: true, bij: p.code }]);
+  };
+  const producten = regels.filter((r) => letter(r) === 'P' && !r.bij && r.code && !leeg(r.naam));
   // meerdere regels tegelijk (import): elke regel een eigen volgnummer
   const erbijMeer = (lijst, pre) => {
     const n = [...regels];
-    lijst.forEach((r) => n.push({ omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...(klus ? { periode: 'eenmalig' } : {}), code: volgendeCode(n, pre) }));
+    lijst.forEach((r) => n.push({ omschrijving: '', aantal: 1, periode: stdPeriode, ...r, ...inSoort(r, pre), code: volgendeCode(n, pre) }));
     zetRegels(n);
   };
   const tarieven = { ...TARIEVEN, ...Object.fromEntries(Object.entries(o.tarieven || {}).filter(([, w]) => Number(w) > 0)) };
-  const t = offerteTotalen(regels);
+  const geldend = klus ? klusRegels(regels) : regels;   // periode zoals hij telt
+  const t = offerteTotalen(geldend);
   const allesWeg = async () => {
     if (!await bevestig(`Alle ${regels.length} regel(s) uit de offerte verwijderen? De samenstelling van het pakket blijft bewaard.`, 'Alles verwijderen')) return;
     zetRegels([]); toast('Alle offerteregels verwijderd.', 'g');
@@ -106,7 +144,13 @@ export function OfferteRegels({ v, setV }) {
   };
   // regels per groep (de index blijft die van de echte lijst)
   const groepen = {};
-  regels.forEach((r, i) => { (groepen[groepVan(r)] ||= []).push([r, i]); });
+  // een abonnement dat bij een product hoort staat direct onder dat product
+  regels.forEach((r, i) => {
+    if (productVan(r, regels)) return;
+    const g = (groepen[groepVan(geldend[i])] ||= []);
+    g.push([r, i]);
+    regels.forEach((x, j) => { if (productVan(x, regels) === r) g.push([x, j, r]); });
+  });
   const namen = [...VOLGORDE.filter((g) => groepen[g]), ...Object.keys(groepen).filter((g) => !VOLGORDE.includes(g))];
   return (
     <>
@@ -134,25 +178,30 @@ export function OfferteRegels({ v, setV }) {
         <button type="button" className="btn s d" onClick={() => antwoord(true)}>{vraag.ok}</button>
       </div>}
       <table className="tbl or-tabel" style={{ width: '100%', marginTop: 8 }}>
-        <thead><tr><th style={{ width: 80 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 70 }}>Aantal</th><th style={{ width: 100 }}>Prijs</th><th style={{ width: 120 }}>Periode</th><th style={{ width: 120, textAlign: 'right' }}>Totaal</th><th style={{ width: 30 }} /></tr></thead>
+        <thead><tr><th style={{ width: 84 }}>Artikel</th><th>Omschrijving</th><th style={{ width: 68 }}>Aantal</th><th style={{ width: 92 }}>Prijs</th><th style={{ width: 130 }}>Periode</th><th style={{ width: 112, textAlign: 'right' }}>Totaal</th><th style={{ width: 36 }} /></tr></thead>
         <tbody>
           {namen.map((g) => {
-            const sub = offerteTotalen(groepen[g].map(([r]) => r));
+            const sub = offerteTotalen(groepen[g].map(([, i]) => geldend[i]));
             return [
-              <tr key={`g-${g}`} className="or-groep"><td colSpan={5}><b>{g}</b></td>
-                <td style={{ textAlign: 'right' }}>{[sub.eenmalig && `${eur(sub.eenmalig)}${g === 'Eenmalige kosten' ? '' : ' eenmalig'}`, sub.maand && `${eur(sub.maand)}/mnd`, sub.jaar && `${eur(sub.jaar)}/jaar`].filter(Boolean).join(' + ') || ''}</td>
+              <tr key={`g-${g}`} className="or-groep"><td colSpan={3}><b>{g}</b></td>
+                <td colSpan={3} style={{ textAlign: 'right' }}>{[sub.eenmalig && `${eur(sub.eenmalig)}${g === 'Eenmalige kosten' ? '' : ' eenmalig'}`, sub.maand && `${eur(sub.maand)}/mnd`, sub.jaar && `${eur(sub.jaar)}/jaar`].filter(Boolean).join(' + ') || ''}</td>
                 <td><button type="button" className="ib" title={`Alle regels van ${g} weghalen`} onClick={() => groepWeg(g, groepen[g])}><Trash2 size={14} /></button></td></tr>,
-              ...groepen[g].map(([r, i]) => (
-                <tr key={i}>
+              ...groepen[g].map(([r, i, product]) => (
+                <tr key={i} className={product ? 'or-bij' : undefined}>
                   <td><input value={r.code || ''} onChange={(e) => zetRegel(i, 'code', e.target.value)} style={{ width: '100%' }} title="De eerste letter bepaalt de groep in de offerte" /></td>
-                  <td><input value={r.naam || ''} onChange={(e) => zetRegel(i, 'naam', e.target.value)} placeholder="Product of dienst" style={{ width: '100%' }} />
-                    <input value={r.omschrijving || ''} onChange={(e) => zetRegel(i, 'omschrijving', e.target.value)} placeholder="Toelichting (optioneel)" style={{ width: '100%', marginTop: 3, fontSize: 12 }} /></td>
+                  <td><input value={r.naam || ''} autoFocus={i === nieuw} onChange={(e) => zetRegel(i, 'naam', e.target.value)} placeholder={product ? 'Naam van het abonnement' : 'Product of dienst'} style={{ width: '100%' }} />
+                    <input value={r.omschrijving || ''} onChange={(e) => zetRegel(i, 'omschrijving', e.target.value)} placeholder="Toelichting (optioneel)" style={{ width: '100%', marginTop: 3, fontSize: 12 }} />
+                    {geldend[i].periode !== 'eenmalig' && !['B', 'V', 'E', 'L', 'P'].includes(letter(r)) && (product || producten.length > 0) && <label className="or-hoort">Hoort bij
+                      <select value={product ? r.bij : ''} onChange={(e) => zetRegel(i, 'bij', e.target.value)}><option value="">geen product (los abonnement)</option>
+                        {producten.map((x) => <option key={x.code} value={x.code}>{x.naam}</option>)}</select></label>}
+                    {letter(r) === 'P' && !r.bij && r.code && !leeg(r.naam) && <button type="button" className="linkknop or-aboknop" onClick={() => aboBij(r)} title="Bijv. een beveiligingsabonnement of onderhoud bij dit apparaat, per maand of per jaar">
+                      <Plus size={12} /> Abonnement bij dit product</button>}</td>
                   <td><input type="number" min="0" step={g === 'Arbeid' ? 0.25 : 1} value={r.aantal ?? ''} onChange={(e) => zetRegel(i, 'aantal', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} />
                     {g === 'Arbeid' && <div className="hint" style={{ margin: 0 }}>uur</div>}</td>
                   <td><input type="number" step="0.01" value={r.prijs ?? ''} onChange={(e) => zetRegel(i, 'prijs', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '100%' }} /></td>
-                  <td><select value={klus ? 'eenmalig' : r.periode || 'maand'} disabled={klus} title={klus ? 'Eenmalige opdracht: alles is eenmalig' : undefined} onChange={(e) => zetRegel(i, 'periode', e.target.value)} style={{ width: '100%' }}>
+                  <td><select value={geldend[i].periode || 'maand'} disabled={klus && ['B', 'V', 'E', 'L'].includes(letter(r))} title={klus && ['B', 'V', 'E', 'L'].includes(letter(r)) ? 'In een eenmalige opdracht zijn pakket en arbeid eenmalig; per maand kan in een doorlopend contract' : 'Per maand of per jaar = abonnement'} onChange={(e) => (letter(r) === 'L' || ['B', 'V', 'E'].includes(letter(r)) ? zetRegel(i, 'periode', e.target.value) : zetPeriode(i, e.target.value))} style={{ width: '100%' }}>
                     <option value="maand">per maand</option><option value="jaar">per jaar</option><option value="eenmalig">eenmalig</option></select></td>
-                  <td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{PER[r.periode || 'maand']}</td>
+                  <td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{PER[geldend[i].periode || 'maand']}</td>
                   <td><button type="button" className="ib" title="Regel weghalen" onClick={() => zetRegels(regels.filter((_, j) => j !== i))}><Trash2 size={14} /></button></td>
                 </tr>))];
           })}
@@ -160,7 +209,7 @@ export function OfferteRegels({ v, setV }) {
         </tbody>
       </table>
       <div style={{ display: 'flex', gap: 18, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 8, fontWeight: 700, color: 'var(--navy)' }}>
-        {klus ? <span>Totaal eenmalig {eur(t.eenmalig + t.maand + t.jaar)}</span>
+        {klus ? <><span>Totaal eenmalig {eur(t.eenmalig)}</span>{t.maand > 0 && <span>Per maand {eur(t.maand)}</span>}{t.jaar > 0 && <span>Per jaar {eur(t.jaar)}</span>}</>
           : <>{t.eenmalig > 0 && <span>Eenmalig {eur(t.eenmalig)}</span>}<span>Maandelijks {eur(t.maand)}</span>{t.jaar > 0 && <span>Jaarlijks {eur(t.jaar)}</span>}</>}
         <span className="hint" style={{ margin: 0, fontWeight: 400 }}>excl. btw · arbeid buiten de offerte: L1 {eur(tarieven.l1)} / L2 {eur(tarieven.l2)} per uur</span>
       </div>

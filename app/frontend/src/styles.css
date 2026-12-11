@@ -2731,6 +2731,17 @@ small.rood { color: #c0392b; font-weight: 700 }
 .or-tabel .or-groep td { background: var(--acl); color: var(--navy); font-size: 12.5px; padding-top: 6px; padding-bottom: 6px; }
 .or-tabel .or-groep td:nth-child(2) { font-weight: 700; }
 .or-tabel .or-groep td:nth-child(2) { white-space: nowrap; }
+/* v2.139: naam van een groep of gedeeld postvak wijzigen */
+.gr-naam { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.gr-naam input { flex: 1; min-width: 220px; font-weight: 700; }
+/* v2.139: abonnement dat bij een product hoort, direct onder dat product */
+.or-tabel .or-bij td { border-top: 0; }
+.or-tabel .or-bij td:nth-child(2) { padding-left: 22px; border-left: 3px solid var(--cy, #27aae1); }
+.or-tabel { table-layout: fixed; }
+.or-tabel .or-groep td { white-space: normal; }
+.or-hoort { display: flex; flex-wrap: wrap; align-items: center; white-space: nowrap; gap: 6px; margin-top: 3px; font-size: 12px; color: #6b7785; }
+.or-hoort select { font-size: 12px; padding: 2px 6px; flex: 1 1 130px; min-width: 0; max-width: 320px; width: auto; text-overflow: ellipsis; }
+.or-aboknop { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; font-size: 12px; }
 /* v2.110.4 Ready to Invoice: per ticket wat er is gewijzigd */
 .rti-det { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .rti-regel { display: flex; align-items: center; gap: 8px; padding: 5px 8px; background: var(--acl, #eef6fb); border-radius: 6px; }

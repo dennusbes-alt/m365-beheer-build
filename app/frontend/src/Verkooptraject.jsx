@@ -40,7 +40,7 @@ export function trajectStappen({ o, s, soort: soortIn, nieuw: nieuwIn }) {
   const stappen = [
     { k: 'kans', l: 'Kans in Autotask', klaar: true, t: 'Klant, titel, verwachte datum en de aanlevering voor de uitvoering.' },
     { k: 'offerte', l: soort ? `Offerte (${soort === 'klus' ? 'eenmalige opdracht' : 'servicecontract'})` : 'Offerte: kies wat je verkoopt', klaar: gemaakt,
-      t: soort === 'klus' ? 'Wat je levert en doet, alles eenmalig. Geen looptijd of verlenging.' : soort === 'contract' ? 'Pakket, licenties en abonnementen per maand, met ingangsdatum, looptijd en verlenging.'
+      t: soort === 'klus' ? 'Wat je levert en doet, zonder looptijd of verlenging. Een abonnement bij een product kan erbij.' : soort === 'contract' ? 'Pakket, licenties en abonnementen per maand, met ingangsdatum, looptijd en verlenging.'
         : 'Kies in de offerte eerst: doorlopend servicecontract of eenmalige opdracht. Dat bepaalt de rest van het traject.' },
     { k: 'versturen', l: 'Naar de klant', klaar: ['verstuurd', 'akkoord'].includes(st.k) || akkoord, na: true, t: 'Via Signify laten tekenen of per e-mail versturen.' },
     { k: 'akkoord', l: 'Akkoord van de klant', klaar: akkoord, na: true, t: 'Getekend via Signify werkt zichzelf bij; akkoord per mail of telefoon leg je zelf vast.' },

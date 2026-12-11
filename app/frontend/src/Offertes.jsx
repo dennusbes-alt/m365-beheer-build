@@ -1,12 +1,12 @@
 // Offerteaanvragen (v2.118): een medewerker vraagt vanuit een ticket of project een offerte aan bij sales; sales maakt hem, de directie
 // keurt intern goed, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ShieldCheck, ThumbsDown, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
-import { OfferteRegels, eur } from './OfferteRegels.jsx';
+import { OfferteRegels, eur, productVan } from './OfferteRegels.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
@@ -225,26 +225,52 @@ export default function Offertes({ sales = false }) {
     </div>);
 }
 
+// ---------------------------------------------------------------- bewaarkopie (v2.139)
+// Wat je invult en nog niet opsloeg, staat meteen op deze computer: ander scherm, update of herstart = gewoon verder waar je was.
+const kopieSleutel = (id) => `oa.kopie.${id}`;
+const standVan = (o) => `${o.quote?.rev || 0}|${o.quote?.savedAt || ''}`;
+function leesKopie(o) {
+  try { const k = JSON.parse(localStorage.getItem(kopieSleutel(o.id)) || 'null'); return k && k.stand === standVan(o) ? k : null; } catch { return null; }
+}
+const zetKopie = (o, w) => { try { if (w) localStorage.setItem(kopieSleutel(o.id), JSON.stringify({ ...w, stand: standVan(o) })); else localStorage.removeItem(kopieSleutel(o.id)); } catch { /* geen opslag */ } };
+
 // ---------------------------------------------------------------- detail met de acties van de stap
 function OfferteDetail({ o, d, onWijzig, sluit }) {
-  const [regels, setRegels] = useState(o.quote?.regels || []);
-  const [tarieven, setTarieven] = useState(o.quote?.tarieven || {});
-  const [labour, setLabour] = useState(o.quote?.labour || '');
-  const [intro, setIntro] = useState(o.quote?.intro || '');
+  const [kopie, setKopie] = useState(() => (d.canSales ? leesKopie(o) : null));
+  const [regels, setRegels] = useState(kopie?.regels || o.quote?.regels || []);
+  const [tarieven, setTarieven] = useState(kopie?.tarieven || o.quote?.tarieven || {});
+  const [labour, setLabour] = useState(kopie ? kopie.labour || '' : o.quote?.labour || '');
+  const [intro, setIntro] = useState(kopie ? kopie.intro || '' : o.quote?.intro || '');
   const [vraag, setVraag] = useState(null);   // {soort, tekst}: reden/notitie inline (een tweede venster zou dit sluiten)
   const [bericht, setBericht] = useState('');
   const [uitkomst, setUitkomst] = useState(o.execution && !o.execution.busy ? o.execution : null);
   // Na weigering door de klant (geen lopende verzending meer) mag sales de offerte aanpassen: daarna opnieuw intern goedkeuren
   const bewerk = d.canSales && !o.execution && (['aangevraagd', 'in_behandeling', 'goedgekeurd'].includes(o.status) || (o.status === 'verstuurd' && !o.signed && !(o.sends || []).some(loopt)));
-  // Na opslaan/indienen bewaart de server de regels opgeschoond: dan de eigen invoer gelijkzetten met wat er echt staat
-  useEffect(() => {
-    setRegels(o.quote?.regels || []); setTarieven(o.quote?.tarieven || {}); setLabour(o.quote?.labour || ''); setIntro(o.quote?.intro || '');
-  }, [o.quote?.savedAt, o.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const invoer = { regels, labour, intro, tarieven };
+  const verstuurd = useRef('');   // wat er het laatst is opgeslagen
+  const vanServer = () => { setRegels(o.quote?.regels || []); setTarieven(o.quote?.tarieven || {}); setLabour(o.quote?.labour || ''); setIntro(o.quote?.intro || ''); setKopie(null); };
   const gewijzigd = bewerk && (JSON.stringify(regels) !== JSON.stringify(o.quote?.regels || []) || labour !== (o.quote?.labour || '') || intro !== (o.quote?.intro || '')
     || JSON.stringify(tarieven) !== JSON.stringify(o.quote?.tarieven || {}));
+  // Na opslaan/indienen bewaart de server de regels opgeschoond: dan de eigen invoer gelijkzetten met wat er echt staat. Staat er iets wat nog
+  // niet is opgeslagen (v2.139: bijv. ingevuld voor 'Oppakken'), dan blijft dat altijd staan.
+  useEffect(() => {
+    if (gewijzigd && JSON.stringify(invoer) !== verstuurd.current) return;
+    verstuurd.current = '';
+    vanServer();
+  }, [o.quote?.savedAt, o.quote?.rev, o.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (gewijzigd) zetKopie(o, invoer); else if (bewerk) zetKopie(o, null);
+  }, [JSON.stringify(invoer), gewijzigd, bewerk]); // eslint-disable-line react-hooks/exhaustive-deps
   const heeftArbeid = regels.some((r) => soortRegel(r) === 'arbeid' && String(r.naam || '').trim());
   const doe = async (naam, body, msg, ok) => { const x = await act(naam, { id: o.id, ...body }, { msg }); if (x) { if (ok) toast(ok, 'g'); onWijzig(); } return x; };
-  const opslaan = () => doe('oa.opslaan', { regels, labour, intro, tarieven }, 'Offerte opslaan...', 'Offerte opgeslagen.');
+  const bewaar = async (naam, msg, ok) => {   // opslaan of oppakken: in beide gevallen gaat mee wat er nu in beeld staat
+    const was = verstuurd.current;
+    verstuurd.current = JSON.stringify(invoer);
+    const x = await doe(naam, gewijzigd || naam === 'oa.opslaan' ? invoer : {}, msg, ok);
+    if (!x) verstuurd.current = was;
+    return x;
+  };
+  const opslaan = () => bewaar('oa.opslaan', 'Offerte opslaan...', 'Offerte opgeslagen.');
   const indienen = async () => { if (gewijzigd && !await opslaan()) return; doe('oa.indienen', {}, 'Ter goedkeuring indienen...', 'Ingediend: de directie krijgt een melding.'); };
   const reactie = async (ok, tekst, wie) => {
     const x = await doe('oa.reactie', { ok, note: tekst || '', who: wie || '' }, ok ? 'Akkoord vastleggen en uitvoeren...' : 'Vastleggen...');
@@ -271,6 +297,7 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
 
       {(bewerk || regels.length > 0) && <>
         <h4 className="oa-kop">Offerte</h4>
+        {bewerk && kopie && gewijzigd && <Msg kind="info">Je was hier nog niet klaar: wat je eerder invulde en niet opsloeg staat er weer. <button type="button" className="linkknop" onClick={() => { zetKopie(o, null); vanServer(); }}>Toch weggooien</button></Msg>}
         {bewerk ? <>
           <label className="f">Inleiding op de offerte (optioneel)</label>
           <textarea rows={2} value={intro} onChange={(e) => setIntro(e.target.value)} style={{ width: '100%' }} placeholder="Bijv. Naar aanleiding van uw vraag bieden wij het volgende aan." />
@@ -307,7 +334,7 @@ function OfferteDetail({ o, d, onWijzig, sluit }) {
       </div>}
 
       <div className="btns oa-knoppen">
-        {d.canSales && o.status === 'aangevraagd' && <Btn v="p" icon={CheckCircle2} onClick={() => doe('oa.oppakken', {}, 'Oppakken...', 'Opgepakt: de aanvrager krijgt bericht. Er staat ook een kans in de pipeline.')}>Oppakken</Btn>}
+        {d.canSales && o.status === 'aangevraagd' && <Btn v="p" icon={CheckCircle2} onClick={() => bewaar('oa.oppakken', 'Oppakken...', `Opgepakt${gewijzigd ? ' en wat je al invulde is opgeslagen' : ''}: de aanvrager krijgt bericht. Er staat ook een kans in de pipeline.`)}>Oppakken</Btn>}
         {bewerk && <Btn icon={Check} disabled={!gewijzigd} onClick={opslaan}>Opslaan</Btn>}
         {d.canSales && o.status === 'in_behandeling' && <Btn v="p" icon={ShieldCheck} disabled={!regels.length || (heeftArbeid && !labour)} onClick={indienen}>Ter goedkeuring indienen</Btn>}
         {d.canApprove && o.status === 'ter_goedkeuring' && (o.myAction
@@ -351,7 +378,7 @@ function OfferteAlleenLezen({ regels }) {
     <table className="tbl" style={{ width: '100%', marginTop: 6 }}>
       <thead><tr><th>Omschrijving</th><th style={{ width: 70, textAlign: 'right' }}>Aantal</th><th style={{ width: 100, textAlign: 'right' }}>Prijs</th><th style={{ width: 120, textAlign: 'right' }}>Totaal</th></tr></thead>
       <tbody>{regels.map((r, i) => (
-        <tr key={i}><td>{r.naam}{r.omschrijving ? <div className="hint" style={{ margin: 0 }}>{r.omschrijving}</div> : null}</td><td style={{ textAlign: 'right' }}>{r.aantal}</td>
+        <tr key={i}><td>{r.naam}{productVan(r, regels) ? <div className="hint" style={{ margin: 0 }}>Hoort bij {productVan(r, regels).naam}</div> : null}{r.omschrijving ? <div className="hint" style={{ margin: 0 }}>{r.omschrijving}</div> : null}</td><td style={{ textAlign: 'right' }}>{r.aantal}</td>
           <td style={{ textAlign: 'right' }}>{eur(r.prijs)}</td><td style={{ textAlign: 'right' }}>{eur((Number(r.prijs) || 0) * (Number(r.aantal) || 0))}{r.periode && r.periode !== 'eenmalig' ? (r.periode === 'jaar' ? ' p/j' : ' p/m') : ''}</td></tr>))}</tbody>
     </table>);
 }
