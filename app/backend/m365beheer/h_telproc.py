@@ -202,11 +202,12 @@ def _beeld(r: dict, abo: dict | None) -> dict:
     for s in st:
         s['klaar'] = (r.get('klaar') or {}).get(s['key'])
     nu = next((s['key'] for s in st if not s['klaar']), None)
-    from .h_svproc import JOB_MAX, stand_fasen, van
+    from .h_svproc import server_beeld, stand_fasen, stand_server, van
+    naast, nu = (stand_server(r, st, nu) if nu == 'server' else ('', nu))   # de server werkt zelf: intussen mag de volgende stap
     vast = r['soort'] == 'uit' or bool(r.get('bron')) or van(r) != 'tel'
     m, sv, t = r.get('m365') or {}, r.get('server') or {}, datetime.now().timestamp()
-    return {**r, 'variant': van(r), 'fasen': stand_fasen(r, st), 'server': {**sv, 'bezig': (sv.get('bezig') or 0) > t - JOB_MAX} if sv else None, 'm365': {**m, 'bezig': (m.get('bezig') or 0) > datetime.now().timestamp() - 300} if m else None,
-            'stappen': st, 'nu': nu, 'compleet': vast, 'gedaan': sum(1 for s in st if s['klaar'])}
+    return {**r, 'variant': van(r), 'fasen': stand_fasen(r, st, naast, nu), 'server': server_beeld(sv, t) if sv else None, 'm365': {**m, 'bezig': (m.get('bezig') or 0) > datetime.now().timestamp() - 300} if m else None,
+            'stappen': st, 'nu': nu, 'naast': naast, 'compleet': vast, 'gedaan': sum(1 for s in st if s['klaar'])}
 
 
 def _run(d: dict, rid: str, ticket_id=None) -> dict:
@@ -551,7 +552,7 @@ def _rond_stap_af(c: Ctx, b: dict, extra: dict | None = None) -> dict:
         r = _run(d, b['id'], b.get('ticketId'))
         abo = abonnement(r['companyId'], r['company'], d) if (r.get('variant') or 'tel') == 'tel' else None
         beeld = _beeld(r, abo)
-        if beeld['nu'] != b.get('stap'):
+        if b.get('stap') not in (beeld['nu'], beeld['naast'] or beeld['nu']):
             raise ApiFout('Deze stap is al gedaan of nog niet aan de beurt (misschien door een collega). Het overzicht is bijgewerkt.')
         s = next(x for x in beeld['stappen'] if x['key'] == b['stap'])
         if s.get('keuze') == 'bron':

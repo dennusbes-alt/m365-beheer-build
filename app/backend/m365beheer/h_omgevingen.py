@@ -287,7 +287,7 @@ def omg_servergebruiker(c: Ctx, b: dict) -> dict:
     inlog = nieuw_server(b.get('ticketId'), str(b.get('ticketNumber') or ''), weergave, sam, pw, s.get('domain') or '', str(s.get('deviceName') or ''), tpl)
     if b.get('procRun'):   # stap van de vaste procedure op het ticket: die volgt de job tot hij klaar is
         from .h_svproc import server_gestart
-        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'])
+        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'], s['deviceUid'], str(s.get('deviceName') or ''))
     c.L(f"Servergebruiker {sam} aangevraagd op {s.get('deviceName')} (Datto-job).")
     return {'job': job, 'device': s.get('deviceName'), 'domain': s.get('domain') or 'domein van de server', 'inlog': inlog}
 
@@ -485,6 +485,15 @@ def omg_adusers(c: Ctx, b: dict) -> dict:
     return {'available': True, 'busy': True, 'dc': s.get('deviceName'), 'since': int(time.time() - job.get('start', time.time()))}
 
 
+def _bekende_gebruikers(cid: str) -> set[str]:
+    """Gebruikersnamen uit de laatst opgehaalde lijst van deze klant; leeg = niet bekend."""
+    with _lock:
+        users = (_ADL.get(cid) or {}).get('users')
+    if users is None:
+        users = (_ad_gedeeld(cid) or {}).get('users')
+    return {u['sam'].lower() for u in users or []}
+
+
 @api('omg.serveruitschakelen')
 def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
     """{companyId, ticketId?, ticketNumber?, sam, name?, resetPassword?, removeGroups?}: AD-account van een medewerker die uit dienst
@@ -501,6 +510,10 @@ def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
     sam = str(b.get('sam') or '').strip()
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,20}', sam):
         raise ApiFout('Vul de gebruikersnaam op de server in (sAMAccountName, maximaal 20 tekens: letters, cijfers, punt, streepje).')
+    bekend = _bekende_gebruikers(str(b.get('companyId') or ''))   # meteen weten in plaats van na een paar minuten van de server
+    if bekend and sam.lower() not in bekend and not b.get('zeker'):
+        raise ApiFout(f"{sam} staat niet in de lijst met actieve gebruikers van {s.get('deviceName') or 'de server'}. Kies het account uit de lijst. Staat de medewerker er niet in, "
+                      'dan is er geen serveraccount of is het al uitgeschakeld.')
     nr = str(b.get('ticketNumber') or '').strip()
     oms = f"Uit dienst {time.strftime('%d-%m-%Y')}" + (f' (ticket {nr})' if nr else '')
     job = _quickjob(s['deviceUid'], f"Uit dienst: AD-account {sam} uitschakelen" + (f' - {nr}' if nr else ''), comp,
@@ -509,7 +522,7 @@ def omg_serveruitschakelen(c: Ctx, b: dict) -> dict:
     _JOBS[job['uid']] = {'device': s['deviceUid'], 'ticketId': b.get('ticketId'), 'wat': f"AD-account {sam} uitgeschakeld op {s.get('deviceName')}", 'door': _wie(), 'notitie': False}
     if b.get('procRun'):
         from .h_svproc import server_gestart
-        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'])
+        server_gestart(c, str(b['procRun']), b.get('ticketId'), sam, job['uid'], s['deviceUid'], str(s.get('deviceName') or ''))
     c.L(f"AD-account {sam} uitschakelen aangevraagd op {s.get('deviceName')} (Datto-job).")
     return {'job': job, 'device': s.get('deviceName')}
 

@@ -27,7 +27,9 @@ function Anders({ vraag, label, voorbeeld, knop = 'Vastleggen', min = 8, doe, ki
       <div className="btns"><Btn s onClick={() => setX(null)}>Annuleren</Btn><Btn s v="p" disabled={x.trim().length < min} onClick={() => doe(x.trim())}>{knop}</Btn></div></div>);
 }
 
-export function ServerStap({ s, run, t, omg, doe, opnieuw, close }) {
+const duur = (n) => (n < 60 ? `${n} seconden` : `${Math.floor(n / 60)} min${n % 60 ? ` ${n % 60} s` : ''}`);
+
+export function ServerStap({ s, run, t, omg, doe, kijk, dc, close }) {
   const uit = run.soort === 'uit';
   const v = run.server || {};
   const [sam, setSam] = useState('');
@@ -41,18 +43,24 @@ export function ServerStap({ s, run, t, omg, doe, opnieuw, close }) {
     await (uit ? a.uitDienst : a.nieuweGebruiker)(t, om, { runId: run.id, alleenServer: true, vooraf });
     terug(run);
   };
+  const zelf = (
+      <Anders vraag={uit ? 'Er is geen serveraccount, of het is al uitgeschakeld' : 'Het serveraccount is al gemaakt, of niet nodig'} label="Wat is de situatie? Dit komt op het ticket."
+        voorbeeld={uit ? 'Bijv. medewerker werkte alleen in Microsoft 365' : 'Bijv. zelf aangemaakt op de server'} doe={(hoe) => doe('tel.proc.server', { sam, hoe }, 'Vastleggen...')}
+        kinderen={!uit && <><label className="f" htmlFor="sv-sam">Gebruikersnaam op de server (als er een account is)</label><input type="text" id="sv-sam" value={sam} onChange={(e) => setSam(e.target.value)} /></>} />);
   if (v.bezig) return (
-    <div className="telp-stap"><Msg kind="info"><Loader2 size={15} className="draai" /> <b>De server {uit ? 'schakelt' : 'maakt'} het account {v.sam} {uit ? 'uit' : 'aan'}.</b> Dat duurt meestal een paar minuten. De stap gaat vanzelf af; je kunt dit venster sluiten.</Msg>
-      <button type="button" className="linkknop" onClick={opnieuw}>Nu kijken of het klaar is</button></div>);
+    <div className="telp-stap"><Msg kind="info"><Loader2 size={15} className="draai" /> <b>De server {uit ? 'schakelt' : 'maakt'} het account {v.sam} {uit ? 'uit' : 'aan'}.</b> Bezig: {duur(v.sec || 0)}. Meestal duurt het een halve tot twee minuten.
+      {run.nu !== 'server' ? ' Je hoeft niet te wachten: ga hieronder verder met de volgende stap.' : ' De stap gaat vanzelf af; je kunt dit venster sluiten.'}</Msg>
+      {dc?.online === false ? <Msg kind="warn"><b>{dc.name || v.dc || 'De server'} is volgens Datto RMM nu offline</b>{dc.seen ? ` (laatst gezien ${dc.seen})` : ''}. De opdracht wordt uitgevoerd zodra de server weer online is.</Msg>
+        : v.sec > 180 && <Msg kind="warn"><b>Dit duurt langer dan normaal.</b> De opdracht is verstuurd, maar Datto RMM heeft nog geen uitslag{dc?.online ? ` van ${dc.name}, die wel online is` : ''}. Heb je haast? {uit ? 'Schakel het account dan zelf uit' : 'Kijk dan zelf of het account er staat'} op de server en leg dat hieronder vast.</Msg>}
+      <div className="btns telp-knop"><button type="button" className="linkknop" onClick={kijk}>Nu kijken of het klaar is</button></div>
+      {(dc?.online === false || v.sec > 180) && zelf}</div>);
   return (
     <div className="telp-stap">
       <Uitleg s={s} />
-      {v.fout && <Msg kind="warn"><b>Het is op de server niet gelukt.</b> {v.fout}</Msg>}
+      {v.fout && <Msg kind="warn"><b>Het is op de server niet gelukt.</b> {v.fout}{/bestaat niet in het domein/i.test(v.fout) && (uit ? ' Klik op Opnieuw proberen en kies het account uit de lijst. Heeft de medewerker geen serveraccount, leg dat dan hieronder vast; daarna ga je verder met de volgende stap.' : ' Klik op Opnieuw proberen en kies de collega uit de lijst.')}</Msg>}
       {kan === false && <Msg kind="warn">De app weet nog niet op welke server dit moet. De directie stelt dat in bij Instellingen &gt; Datto RMM &gt; Klantomgevingen. Heb je het zelf op de server gedaan, leg dat dan hieronder vast.</Msg>}
       <div className="btns telp-knop"><Btn v="p" icon={Server} disabled={!kan} onClick={naar}>{v.fout ? 'Opnieuw proberen' : uit ? 'Serveraccount uitschakelen' : 'Serveraccount aanmaken'}</Btn></div>
-      <Anders vraag={uit ? 'Er is geen serveraccount, of het is al uitgeschakeld' : 'Het serveraccount is al gemaakt, of niet nodig'} label="Wat is de situatie? Dit komt op het ticket."
-        voorbeeld={uit ? 'Bijv. medewerker werkte alleen in Microsoft 365' : 'Bijv. zelf aangemaakt op de server'} doe={(hoe) => doe('tel.proc.server', { sam, hoe }, 'Vastleggen...')}
-        kinderen={!uit && <><label className="f" htmlFor="sv-sam">Gebruikersnaam op de server (als er een account is)</label><input type="text" id="sv-sam" value={sam} onChange={(e) => setSam(e.target.value)} /></>} />
+      {zelf}
     </div>);
 }
 

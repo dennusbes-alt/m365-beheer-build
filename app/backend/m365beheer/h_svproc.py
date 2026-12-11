@@ -34,7 +34,11 @@ SERVER = {'32a6582dbbc37aab52cc2c11c4d4410c5165e125c1f2eab7d1165b60063a33ea',
           '286cf2731b3cbc9893e4182db5efbb14efd1f181e69f518e4b99dc1025096d2a'}
 EIGEN_KNOP = {'server': 'serveraccount', 'thuis': 'thuiswerken', 'vpn': 'VPN-gebruiker', 'gegevens': 'inloggegevens'}
 JOB_MAX = 30 * 60   # s: zo lang blijft de app kijken of Datto het serveraccount heeft verwerkt
-JOB_STAP = 10
+JOB_STAP = 4        # s tussen twee keer kijken; na vijf minuten rustiger (RUSTIG)
+RUSTIG = 12
+GEEN_ANTWOORD = 'De server gaf binnen een half uur geen antwoord. Kijk in Datto RMM of de server online is.'
+_VOLGT: set[str] = set()   # opdrachten die deze app zelf volgt
+_ONLINE: dict = {}
 
 
 def variant(naam: str) -> str:
@@ -114,9 +118,26 @@ def stappen(r: dict) -> list[dict]:
     return [{**alle[f['deel']], 'deel': f['deel']} for f in fasen(van(r), r['soort'], bool(r.get('sync')))]
 
 
-def stand_fasen(r: dict, st: list[dict]) -> list[dict]:
+def stand_server(r: dict, st: list[dict], nu: str) -> tuple[str, str]:
+    """(naast, nu): zolang de server bezig is, is de volgende stap (VPN, thuiswerken) ook open. Ging het mis, dan staat de server voorop
+    en blijft de andere stap open: die kan al half gedaan zijn."""
+    open_ = [s['key'] for s in st if not s['klaar']]
+    sv = r.get('server') or {}
+    if len(open_) < 2 or open_[1] not in ('vpn', 'thuis') or not (sv.get('bezig') or sv.get('fout')):
+        return '', nu
+    return ('server', open_[1]) if (sv.get('bezig') or 0) > time.time() - JOB_MAX else (open_[1], 'server')
+
+
+def server_beeld(sv: dict, t: float) -> dict:
+    begin = sv.get('bezig') or 0
+    bezig = begin > t - JOB_MAX
+    return {**sv, 'bezig': bezig, 'sec': int(t - begin) if bezig else 0, 'fout': sv.get('fout') or (GEEN_ANTWOORD if begin and not bezig else '')}
+
+
+def stand_fasen(r: dict, st: list[dict], naast: str = '', nu_stap: str = '') -> list[dict]:
     """De onderdelen met hun stand voor de kaart: af, nu of slot."""
     f, uit, nu = fasen(van(r), r['soort'], bool(r.get('sync'))), [], False
+    beide = {naast, nu_stap} if naast else set()
     kort = lambda s: f'{s[8:10]}-{s[5:7]} {s[11:16]}' if s else ''  # noqa: E731
     for x in f:
         s = [y for y in st if y['deel'] == x['deel']]
@@ -128,8 +149,8 @@ def stand_fasen(r: dict, st: list[dict]) -> list[dict]:
             tekst = 'Niet nodig' if x['deel'] == 'thuis' and (r.get('thuis') or {}).get('nee') else f"Klaar: {k['by']}, {kort(k['at'])}" if k else 'Klaar'
         elif not nu:
             bezig = (r.get('m365') or {}).get('bezig') if x['deel'] == 'm365' else (r.get('server') or {}).get('bezig') if x['deel'] == 'server' else 0
-            tekst = 'De app controleert of het klopt...' if (bezig or 0) > time.time() - (300 if x['deel'] == 'm365' else JOB_MAX) else f"{n} stap{'' if n == 1 else 'pen'} gedaan" if n else x['tekst'] if x['deel'] != 'tel' else 'Nu aan de beurt'
-        uit.append({**x, 'tekst': tekst, 'stand': 'af' if af else 'slot' if nu else 'nu'})
+            tekst = ('De server is ermee bezig...' if x['deel'] == 'server' else 'De app controleert of het klopt...') if (bezig or 0) > time.time() - (300 if x['deel'] == 'm365' else JOB_MAX) else f"{n} stap{'' if n == 1 else 'pen'} gedaan" if n else x['tekst'] if x['deel'] != 'tel' else 'Nu aan de beurt'
+        uit.append({**x, 'tekst': tekst, 'stand': 'af' if af else 'slot' if nu and x['deel'] not in beide else 'nu'})
         nu = nu or not af
     return uit
 
@@ -151,7 +172,8 @@ def samenvatting(r: dict) -> list[str]:
 def _open(rid: str, tid, stap: str) -> dict:
     """De lopende procedure, als deze stap aan de beurt is."""
     r = T._run(T._lees(True), rid, tid)
-    if T._beeld(r, None)['nu'] != stap:
+    x = T._beeld(r, None)
+    if stap not in (x['nu'], x['naast'] or x['nu']):
         raise ApiFout('Deze stap is al gedaan of nog niet aan de beurt (misschien door een collega). Het overzicht is bijgewerkt.')
     return r
 
@@ -166,35 +188,92 @@ def _bewaar(rid: str, stap: str, veld: str, w: dict) -> None:
 
 
 # ---------------------------------------------------------------- Serveraccount
-def server_gestart(c: Ctx, rid: str, ticket_id, sam: str, job_uid: str) -> None:
+def server_gestart(c: Ctx, rid: str, ticket_id, sam: str, job_uid: str, device: str = '', naam: str = '') -> None:
     """Vanuit h_omgevingen: de Datto-job loopt. Op de achtergrond kijken tot hij klaar is en dan de stap afronden."""
     if not rid:
         return
-    _bewaar(rid, 'server', 'server', {'sam': sam, 'bezig': time.time(), 'fout': '', 'job': job_uid})
+    _bewaar(rid, 'server', 'server', {'sam': sam, 'bezig': time.time(), 'fout': '', 'job': job_uid, 'device': device, 'dc': naam})
+    _VOLGT.add(job_uid)
     threading.Thread(target=achtergrond_fn(lambda: _volg_job(c, rid, ticket_id, sam, job_uid)), daemon=True, name='procedure-server').start()
 
 
 def _volg_job(c: Ctx, rid: str, ticket_id, sam: str, job_uid: str) -> None:
-    from .h_omgevingen import omg_job
-    eind = time.time() + JOB_MAX
-    while time.time() < eind:
-        time.sleep(JOB_STAP)
+    begin = time.time()
+    try:
+        while time.time() < begin + JOB_MAX:
+            time.sleep(JOB_STAP if time.time() < begin + 300 else RUSTIG)
+            try:
+                if _verwerk(c, rid, ticket_id, sam, job_uid):
+                    log.info('Procedure, serveraccount: uitslag van Datto na %d s', time.time() - begin)
+                    return None
+            except Exception as e:  # noqa: BLE001 - Datto of de opslag even niet bereikbaar
+                log.info('Procedure, serveraccount volgen: %s', str(e)[:160])
+        return _bewaar(rid, 'server', 'server', {'bezig': 0, 'fout': GEEN_ANTWOORD})
+    finally:
+        _VOLGT.discard(job_uid)
+
+
+def _verwerk(c: Ctx, rid: str, ticket_id, sam: str, job_uid: str) -> bool:
+    """Een keer kijken bij Datto; is de opdracht klaar, dan de stap afronden (of de fout bewaren). True = er valt niets meer te volgen."""
+    from . import h_omgevingen as O
+    j = (O.omg_job(c, {'jobs': [{'uid': job_uid}]}).get('jobs') or [{}])[0]
+    if not j.get('done'):
+        return False
+    if j.get('ok') is False or j.get('status') in ('expired', 'failed'):
+        regels = [x.strip() for x in str(j.get('output') or '').splitlines() if x.strip() and not x.strip().startswith('{')]
+        _bewaar(rid, 'server', 'server', {'bezig': 0, 'fout': (next((x for x in regels if x.startswith('FOUT')), '') or (regels or ['De server gaf een fout.'])[-1])[:300]})
+        return True
+    if j.get('ok') is not True:   # Datto noemt de opdracht klaar, maar de uitslag is er nog niet: nooit 'uitgeschakeld' melden zonder bewijs
+        return False
+    r = next((x for x in T._lees(True)['runs'] if x['id'] == rid), {})
+    if r.get('status') != 'open' or 'server' in r['klaar']:   # een collega was eerder, of de procedure is gestopt
+        return True
+    T._rond_stap_af(c, {'id': rid, 'ticketId': ticket_id, 'stap': 'server'}, {'server': {'sam': sam, 'bezig': 0, 'fout': ''}})
+    return True
+
+
+def _online(uid: str) -> dict | None:
+    """Is de server volgens Datto RMM online? Halve minuut onthouden; None = niet te zeggen."""
+    from . import h_rmm as R
+    al = _ONLINE.get(uid)
+    if al and time.time() - al[0] < 30:
+        return al[1]
+    try:
+        d = R._vorm(R._req('GET', f'/api/v2/device/{uid}'))
+        w = {'name': d['name'], 'online': d['online'], 'seen': R._laatst(d['lastSeen'])}
+    except Exception as e:  # noqa: BLE001 - alleen extra uitleg op het scherm
+        log.info('Procedure, server online: %s', str(e)[:160])
+        w = None
+    _ONLINE[uid] = (time.time(), w)
+    return w
+
+
+@api('tel.proc.server.kijk')
+def server_kijk(c: Ctx, b: dict) -> dict:
+    """{id, ticketId}: de stand nu. Is de app die de opdracht gaf intussen gestopt, dan neemt deze app het volgen over."""
+    _zet_auth(c)
+    from . import h_omgevingen as O
+
+    def lees() -> dict:
+        r = next((x for x in T._lees(True)['runs'] if x['id'] == b['id'] and x['ticketId'] == int(b['ticketId'])), None)
+        if not r:
+            raise ApiFout('Deze procedure bestaat niet meer. Open het ticket opnieuw.')
+        return r
+    r = lees()
+    sv = r.get('server') or {}
+    begin = sv.get('bezig') or 0
+    loopt = r['status'] == 'open' and 'server' not in r['klaar'] and begin > time.time() - JOB_MAX
+    if not loopt:
+        return {'run': T._beeld(r, None), 'dc': None}
+    uid = sv.get('device') or ((O.voor_bedrijf(r['companyId']).get('server') or {}).get('deviceUid') or '')
+    if uid and sv.get('job') and sv['job'] not in _VOLGT and time.time() - begin > 45:
+        O._JOBS.setdefault(sv['job'], {'device': uid})
         try:
-            j = (omg_job(c, {'jobs': [{'uid': job_uid}]}).get('jobs') or [{}])[0]
-        except Exception as e:  # noqa: BLE001 - Datto even niet bereikbaar
-            log.info('Procedure, serveraccount volgen: %s', str(e)[:160])
-            continue
-        if not j.get('done'):
-            continue
-        if j.get('ok') is False or j.get('status') in ('expired', 'failed'):
-            regels = [x.strip() for x in str(j.get('output') or '').splitlines() if x.strip() and not x.strip().startswith('{')]
-            return _bewaar(rid, 'server', 'server', {'bezig': 0, 'fout': (next((x for x in regels if x.startswith('FOUT')), '') or (regels or ['De server gaf een fout.'])[-1])[:300]})
-        try:
-            T._rond_stap_af(c, {'id': rid, 'ticketId': ticket_id, 'stap': 'server'}, {'server': {'sam': sam, 'bezig': 0, 'fout': ''}})
-        except ApiFout as e:   # een collega was eerder, of de procedure is gestopt
-            log.info('Procedure, stap serveraccount: %s', str(e)[:160])
-        return None
-    return _bewaar(rid, 'server', 'server', {'bezig': 0, 'fout': 'De server gaf binnen een half uur geen antwoord. Kijk in Datto RMM of de server online is.'})
+            if _verwerk(c, r['id'], r['ticketId'], sv.get('sam') or '', sv['job']):
+                r = lees()
+        except ApiFout as e:   # volgende keer weer
+            log.info('Procedure, serveraccount overnemen: %s', str(e)[:160])
+    return {'run': T._beeld(r, None), 'dc': _online(uid) if uid else None}
 
 
 @api('tel.proc.server')

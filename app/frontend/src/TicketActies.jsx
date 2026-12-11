@@ -25,7 +25,7 @@ export function useOmgevingen() {
 
 const sam = (v, a) => `${v}.${a}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9.]/g, '').slice(0, 20);
 
-// Status van Datto-jobs, ververst elke 8 s tot alles klaar is
+// Status van Datto-jobs, ververst elke 4 s tot alles klaar is
 function JobStatus({ jobs }) {
   const [st, setSt] = useState({});
   const t = useRef(null);
@@ -35,7 +35,7 @@ function JobStatus({ jobs }) {
         const r = await api('omg.job', { jobs: jobs.map((j) => ({ uid: j.uid })) }, { quiet: true });
         const m = Object.fromEntries(r.jobs.map((x) => [x.uid, x]));
         setSt(m);
-        if (r.jobs.some((x) => !x.done)) t.current = setTimeout(vraag, 8000);
+        if (r.jobs.some((x) => !x.done)) t.current = setTimeout(vraag, 4000);
       } catch { t.current = setTimeout(vraag, 15000); }
     };
     vraag();
@@ -65,7 +65,7 @@ function JobStatus({ jobs }) {
 // Keuzelijst met de echte AD-gebruikers van de klant (Datto-job 'AD-gebruikers lijst' op de DC). v2.87: gedeeld bewaard en altijd direct;
 // ververst op de achtergrond. Alleen de allereerste keer per klant wacht je op de server.
 // Typen mag altijd; de lijst filtert mee. naam: bij precies één gebruiker met die naam wordt hij vanzelf gekozen (onAuto).
-export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeholder = 'Kies of typ de gebruikersnaam', width = 260 }) {
+export function AdKiezer({ companyId, value, onChange, naam = '', email = '', onAuto, onLijst, placeholder = 'Kies of typ de gebruikersnaam', width = 260 }) {
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(false);
   const [ou, setOu] = useState('');
@@ -79,13 +79,18 @@ export function AdKiezer({ companyId, value, onChange, naam = '', onAuto, placeh
   const users = d?.users || [];
   const ous = [...new Set(users.map((u) => u.ou).filter(Boolean))].sort();
   useEffect(() => {
-    if (!onAuto || !users.length || !naam.trim()) return;
+    if (onLijst && users.length) onLijst(users);
+    if (!onAuto || !users.length || !(naam.trim() || email.trim())) return;
     const n = naam.trim().toLowerCase();
-    const hit = users.filter((u) => u.name.toLowerCase() === n);
+    const m = email.trim().toLowerCase();
+    let hit = m ? users.filter((u) => u.upn.toLowerCase() === m) : [];   // zelfde adres is zekerder dan zelfde naam
+    if (hit.length !== 1) hit = users.filter((u) => u.name.toLowerCase() === n);
     if (hit.length === 1 && (!auto.current || auto.current !== hit[0].sam)) { auto.current = hit[0].sam; onAuto(hit[0]); }
-  }, [d, naam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, naam, email]); // eslint-disable-line react-hooks/exhaustive-deps
   const zoek = String(value || '').toLowerCase();
-  const passend = users.filter((u) => (!ou || u.ou === ou) && (!zoek || `${u.name} ${u.sam} ${u.upn} ${u.title}`.toLowerCase().includes(zoek))).slice(0, 80);
+  const woorden = naam.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const lijkt = (u) => woorden.filter((w) => `${u.name} ${u.sam}`.toLowerCase().includes(w)).length;
+  const passend = [...users].sort((a, b) => lijkt(b) - lijkt(a)).filter((u) => (!ou || u.ou === ou) && (!zoek || `${u.name} ${u.sam} ${u.upn} ${u.title}`.toLowerCase().includes(zoek))).slice(0, 80);
   const gekozen = users.find((u) => u.sam.toLowerCase() === zoek);
   return (
     <div style={{ position: 'relative', width }}>
@@ -127,27 +132,30 @@ function UitDienstVenster({ t, omg, opts, close }) {
   const m365 = useM365({ companyId: t.companyId, company: t.company, email: t.contact?.email });
   const kanM365 = m365 === undefined || m365.ok;
   const tp = useTelProc(t);
-  const [srv, setSrv] = useState({ sam: vo.given && vo.sur ? sam(vo.given, vo.sur) : '', hand: false, groups: false });
+  const [srv, setSrv] = useState({ sam: '', hand: false, groups: false, zeker: false });   // nooit zelf een naam bedenken: het account moet echt op de server staan
+  const [adLijst, setAdLijst] = useState(null);
+  const onbekend = !!adLijst && !!srv.sam && !adLijst.some((u) => u.sam.toLowerCase() === srv.sam.toLowerCase());
   const [bezig, setBezig] = useState(false);
   const [jobs, setJobs] = useState(null);
   const [klaar, setKlaar] = useState(null);
-  const z = (k) => (e) => { const n = { ...v, [k]: e.target.value }; setV(n); if (!srv.hand && (k === 'given' || k === 'sur')) setSrv((x) => ({ ...x, sam: n.given && n.sur ? sam(n.given, n.sur) : '' })); };
+  const z = (k) => (e) => { const n = { ...v, [k]: e.target.value }; setV(n); };
   const naam = `${v.given.trim()} ${v.sur.trim()}`.trim();
   const naarM365 = () => {
     window.dispatchEvent(new CustomEvent('jd-m365-nieuw', { detail: { view: 'uit', companyId: t.companyId, company: t.company, ticket: { id: t.id, number: t.number, title: t.title },
       user: { name: naam, email: v.email.trim(), runId: run.current, company: t.company } } }));
     close(true);
   };
-  const kan = naam && !bezig && (doen.lic || doen.server || (doen.m365 && kanM365)) && (!doen.lic || opzegKlaar(lic)) && (!doen.server || srv.sam);
+  const kan = naam && !bezig && (doen.lic || doen.server || (doen.m365 && kanM365)) && (!doen.lic || opzegKlaar(lic)) && (!doen.server || (srv.sam && (!onbekend || srv.zeker)));
   const start = async () => {
     setBezig(true);
     const gedaan = [];
     run.current = opts.runId || await telStart(tp, t, 'uit', naam, v.email);
     try {
       if (doen.server) {
-        const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, name: naam, removeGroups: srv.groups, procRun: opts.alleenServer ? opts.runId : '' },
+        const r = await act('omg.serveruitschakelen', { companyId: t.companyId, ticketId: t.id, ticketNumber: t.number, sam: srv.sam, zeker: srv.zeker, name: naam, removeGroups: srv.groups, procRun: opts.alleenServer ? opts.runId : '' },
           { msg: 'Datto-job starten op de domeincontroller...' });
         if (r) { setJobs([{ ...r.job, component: `AD-account ${srv.sam} uitschakelen op ${r.device}` }]); gedaan.push('server'); }
+        if (opts.alleenServer) { if (r) close(true); return; }   // de procedure laat zien hoe ver de server is en je kunt daar verder
       }
       if (doen.lic) {
         const r = await act('lic.aanvragen', { ...opzegVelden(lic), qty: -(Math.abs(+lic.qty) || 1), wait: true, note: `Uit dienst: ${naam}`, ticketId: t.id,
@@ -189,11 +197,14 @@ function UitDienstVenster({ t, omg, opts, close }) {
       {heeftServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.server} onChange={(x) => setDoen({ ...doen, server: x })}><b><Server size={14} /> Serveraccount uitschakelen</b><div className="hint" style={{ margin: 0 }}>AD-account op {cfg.dc || 'de domeincontroller'} uitschakelen via Datto RMM (niet verwijderen, dus terug te draaien), met een willekeurig nieuw wachtwoord.</div></Check>
         {doen.server && <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '4px 0 0 26px', alignItems: 'flex-end' }}>
-          <div style={{ flex: '0 0 auto' }}><label className="f">Gebruiker op de server</label><AdKiezer companyId={t.companyId} value={srv.sam} naam={naam}
-            onChange={(x, u) => { setSrv({ ...srv, sam: x, hand: true }); if (u && !v.email && u.upn) setV((o) => ({ ...o, email: u.upn })); }}
+          <div style={{ flex: '0 0 auto' }}><label className="f">Gebruiker op de server</label><AdKiezer companyId={t.companyId} value={srv.sam} naam={naam} email={v.email} onLijst={setAdLijst} placeholder="Kies het account uit de lijst"
+            onChange={(x, u) => { setSrv({ ...srv, sam: x, hand: true, zeker: false }); if (u && !v.email && u.upn) setV((o) => ({ ...o, email: u.upn })); }}
             onAuto={(u) => { if (!srv.hand) setSrv((o) => ({ ...o, sam: u.sam })); if (u.upn) setV((o) => (o.email ? o : { ...o, email: u.upn })); }} /></div>
           <Check checked={srv.groups} onChange={(x) => setSrv({ ...srv, groups: x })}>Ook uit alle groepen halen</Check>
         </div>}
+        {doen.server && adLijst && !srv.sam && <Msg kind="info">Kies het account van {naam || 'de medewerker'} uit de lijst. Staat het er niet in, dan is er geen actief serveraccount{opts.alleenServer ? ': sluit dit venster en leg dat in de procedure vast' : ': haal dan het vinkje weg'}.</Msg>}
+        {doen.server && onbekend && <><Msg kind="warn"><b>{srv.sam} staat niet in de lijst met actieve gebruikers van de server.</b> Kies het account uit de lijst. Staat de medewerker er niet in, dan is er geen serveraccount of is het al uitgeschakeld.</Msg>
+          <Check checked={srv.zeker} onChange={(x) => setSrv({ ...srv, zeker: x })}>Ik heb op de server gekeken: dit account bestaat wel</Check></>}
       </div>}
       {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8 }}>
         <Check checked={doen.m365 && kanM365} disabled={!kanM365} onChange={(x) => setDoen({ ...doen, m365: x })}><b><Cloud size={14} /> Microsoft 365 uit dienst</b><div className="hint" style={{ margin: 0 }}>{!kanM365 ? m365.reason : <>Daarna opent het scherm 'Medewerker uit dienst' bij deze klant, met de medewerker al gekozen.</>}</div></Check>

@@ -6268,6 +6268,22 @@ def _mock_telproc():
             p += [(True, 'Er is een licentie toegewezen'), (keer[n] > 2, 'Het postvak en e-mailadres werken' if keer[n] > 2 else 'Het postvak bestaat nog niet. Na het toewijzen van de licentie duurt dat meestal enkele minuten')]
         return {'ok': all(x[0] for x in p), 'punten': [{'ok': a, 'tekst': t} for a, t in p], 'email': email or daan.get(n, '')}
     T.m365_stand = stand
+    # v2.137.2: serveraccount uitschakelen in de testmodus; de nep-server antwoordt na 25 seconden
+    srv = {}
+
+    def uitschakelen(c, b):
+        if b['sam'] not in ('s.voorbeeld', 'p.test', 'j.jansen', 'a.devries') and not b.get('zeker'):
+            raise ApiFout(f"{b['sam']} staat niet in de lijst met actieve gebruikers van KOR-DC01. Kies het account uit de lijst.")
+        uid = f'srvjob-{len(srv) + 1}'
+        srv[uid] = time.time()
+        if b.get('procRun'):
+            S.server_gestart(c, str(b['procRun']), b.get('ticketId'), b['sam'], uid, 'kor-dc', 'KOR-DC01')
+        return {'job': {'uid': uid, 'name': 'AD-account uitschakelen'}, 'device': 'KOR-DC01'}
+    API['omg.serveruitschakelen'] = uitschakelen
+    from . import h_omgevingen as O
+    echt = O.omg_job
+    O.omg_job = lambda c, b: {'jobs': [{'uid': j['uid'], 'done': time.time() - srv[j['uid']] > 25, 'ok': True, 'status': 'completed', 'output': 'KLAAR'} for j in b['jobs']]} if b['jobs'][0]['uid'] in srv else echt(c, b)
+    S._online = lambda uid: {'name': 'KOR-DC01', 'online': True, 'seen': ''}
     L.afronden_vastleggen = lambda c, at, tid, ch: [f"+{x['qty']} {x['product']} op 'Diensten' (testmodus)" for x in ch]
 
 

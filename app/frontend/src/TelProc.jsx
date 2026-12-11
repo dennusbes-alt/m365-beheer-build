@@ -25,7 +25,8 @@ export function useTelProc(t, gen = 0) {
   useEffect(() => {
     let weg = false;
     let tm;
-    haalInfo(t, gen > 0 || tel > 0).then((r) => {
+    const loopt = tel > 0 && d?.runs?.find((x) => x.status === 'open' && x.server?.bezig);
+    (loopt ? api('tel.proc.server.kijk', { id: loopt.id, ticketId: loopt.ticketId }, { quiet: true }).catch(() => {}) : Promise.resolve()).then(() => haalInfo(t, gen > 0 || tel > 0)).then((r) => {
       if (weg) return;
       setD(r);
       if ((r.runs || []).some((x) => x.status === 'open' && (x.m365?.bezig || x.server?.bezig))) tm = setTimeout(() => setTel((n) => n + 1), 6000);   // de app controleert Microsoft 365
@@ -141,7 +142,7 @@ export function TelProcKaart({ t, gen, klaar, omg }) {
           <div key={r.id} className="telp-blok">
             <div className="telp-run">
               {r.soort === 'uit' ? <UserMinus size={18} /> : <UserPlus size={18} />}
-              <span className="telp-run-t"><b>{r.naam}</b><small>{WAT[r.soort]}{r.status === 'klaar' ? ` · klaar op ${moment(r.doneAt)}` : s ? ` · nu: ${s.titel}` : ''}</small></span>
+              <span className="telp-run-t"><b>{r.naam}</b><small>{WAT[r.soort]}{r.status === 'klaar' ? ` · klaar op ${moment(r.doneAt)}` : s ? ` · nu: ${s.titel}` : ''}{r.server?.bezig && r.nu !== 'server' ? ' · de server werkt nog aan het account' : ''}</small></span>
               {r.status === 'klaar' && <Chip k="g">Helemaal geregeld</Chip>}
               <Btn s={r.status === 'klaar'} v={r.status === 'klaar' ? '' : 'p'} onClick={() => open({ runId: r.id })}>{r.status === 'klaar' ? 'Bekijken' : r.nu === 'm365' ? 'Verder met Microsoft 365' : r.variant === 'tel' ? 'Verder met telefonie' : 'Verder met de volgende stap'}</Btn>
             </div>
@@ -159,6 +160,7 @@ function Werkwijze({ t, o, close }) {
   const [d, setD] = useState(null);
   const [run, setRun] = useState(null);
   const [nieuw, setNieuw] = useState(!o.runId);
+  const [dc, setDc] = useState(null);   // is de server online, zolang hij met het account bezig is
   const gewijzigd = useRef(false);
   const laad = () => haalInfo(t, true).then((r) => {
     setD(r);
@@ -168,10 +170,11 @@ function Werkwijze({ t, o, close }) {
     const x = id ? r.runs.find((y) => y.id === id) : !o.nieuw && lopend.length === 1 ? lopend[0] : null;
     setRun(x || null); if (x) setNieuw(false);
   }).catch((e) => setD({ error: e.message }));
+  const kijk = () => api('tel.proc.server.kijk', { id: run.id, ticketId: run.ticketId }, { quiet: true }).then((r) => { setDc(r.dc); setRun(r.run); if (r.run.status !== 'open') gewijzigd.current = true; }).catch(laad);
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {   // de app controleert Microsoft 365 op de achtergrond: meekijken tot het klaar is
-    if (run?.status !== 'open' || !((run.nu === 'm365' && run.m365?.bezig) || (run.nu === 'server' && run.server?.bezig))) return undefined;
-    const tm = setTimeout(laad, 5000);
+    if (run?.status !== 'open' || !((run.nu === 'm365' && run.m365?.bezig) || run.server?.bezig)) return undefined;
+    const tm = run.server?.bezig ? setTimeout(kijk, dc ? 4000 : 800) : setTimeout(laad, 5000);
     return () => clearTimeout(tm);
   }, [run, d]); // eslint-disable-line react-hooks/exhaustive-deps
   const zet = (r) => { gewijzigd.current = true; setRun(r); setNieuw(false); };
@@ -179,7 +182,7 @@ function Werkwijze({ t, o, close }) {
   if (!d) return <Loading text="Procedure openen..." />;
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><button className="btn p" onClick={dicht}>Sluiten</button></div></>;
   if (nieuw || !run) return <Starten t={t} d={d} soort0={o.soort} naam0={o.naam} zet={zet} close={close} dicht={dicht} />;
-  return <Stappen t={t} d={d} run={run} omg={o.omg} zet={zet} opnieuw={laad} dicht={dicht} close={close} />;
+  return <Stappen t={t} d={d} run={run} omg={o.omg} zet={zet} opnieuw={laad} kijk={kijk} dc={dc} dicht={dicht} close={close} />;
 }
 
 function Starten({ t, d, soort0, naam0, zet, close, dicht }) {
@@ -225,7 +228,7 @@ function Kopie({ label, tekst }) {
 
 const SERVERSTAP = { server: ServerStap, thuis: ThuisStap, vpn: VpnWegStap, gegevens: GegevensStap };
 
-function Stappen({ t, d, run, omg, zet, opnieuw, dicht, close }) {
+function Stappen({ t, d, run, omg, zet, opnieuw, kijk, dc, dicht, close }) {
   const [stop, setStop] = useState(null);
   const klaar = run.status === 'klaar';
   const tel = run.variant === 'tel';
@@ -251,7 +254,7 @@ function Stappen({ t, d, run, omg, zet, opnieuw, dicht, close }) {
         : run.bron === 'nieuw' ? "Het abonnement staat al op het contract en bij de maandwijzigingen; vul dat bij het afronden niet nog een keer in." : 'Er is niets besteld: de vrije extensie is hergebruikt.'} De samenvatting staat als notitie op het ticket.</Msg>}
       <ol className="telp-stappen">
         {run.stappen.map((s, i) => {
-          const nu = s.key === run.nu && !klaar;
+          const nu = (s.key === run.nu || s.key === run.naast) && !klaar;
           const Eigen = SERVERSTAP[s.key];
           if (s.deel === 'tel' && run.nu === 'm365') return null;   // pas in beeld als Microsoft 365 klopt
           return (
@@ -262,7 +265,7 @@ function Stappen({ t, d, run, omg, zet, opnieuw, dicht, close }) {
                   {s.klaar && <small>{s.klaar.by}, {moment(s.klaar.at)}</small>}
                   {s.klaar && !klaar && i > besteld && s.key !== 'm365' && <button type="button" className="linkknop" onClick={() => doe('tel.proc.terug', { stap: s.key }, 'Terug naar deze stap...')}>opnieuw doen</button>}</div>
                 {s.key === 'm365' && s.klaar && run.m365?.reden && <small className="telp-reden">Doorgegaan zonder goedgekeurde controle: {run.m365.reden}</small>}
-                {nu && (s.key === 'm365' ? <M365Stap s={s} run={run} t={t} omg={omg} doe={doe} opnieuw={opnieuw} close={close} /> : SERVERSTAP[s.key] ? <Eigen s={s} run={run} t={t} omg={omg} doe={doe} opnieuw={opnieuw} close={close} /> : <Stap key={s.key} s={s} run={run} d={d} t={t} doe={doe} />)}
+                {nu && (s.key === 'm365' ? <M365Stap s={s} run={run} t={t} omg={omg} doe={doe} opnieuw={opnieuw} close={close} /> : SERVERSTAP[s.key] ? <Eigen s={s} run={run} t={t} omg={omg} doe={doe} opnieuw={opnieuw} kijk={kijk} dc={dc} close={close} /> : <Stap key={s.key} s={s} run={run} d={d} t={t} doe={doe} />)}
               </div>
             </li>);
         })}
