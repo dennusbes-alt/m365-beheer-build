@@ -661,15 +661,29 @@ def tenant_van(staat, company_id=None, naam: str = '', email: str = '', tid: str
     per_id = {k['id']: k for k in klanten}
     if tid:
         return per_id.get(tid)
+    eigen = next((k for k in klanten if k.get('own')), None)
     if company_id not in (None, ''):
         for t, k in A._klanten().items():
             if k.get('companyId') is not None and int(k['companyId']) == int(company_id):
                 if t in per_id:
                     return per_id[t]
+        if str(company_id) == '0' and eigen:   # Autotask-bedrijf 0 = Justdata zelf = de eigen tenant (geen GDAP)
+            return eigen
+    if naam and eigen:
+        from .h_rmm import naam_woorden as _nw
+        if _nw(naam) == {'justdata'}:   # 'Justdata' / 'Justdata B.V.' = eigen tenant (geen GDAP), ook met een andere weergavenaam
+            return eigen
     if naam:
         l = [k for k in klanten if zelfde_naam(naam, k.get('name') or '')]
         if len(l) == 1:
             return l[0]
+        if len(l) > 1:   # meerdere treffers ('Justdata' past ook in 'Justdata test'): precies dezelfde naam gaat voor, daarna de eigen tenant
+            from .h_rmm import naam_woorden
+            gelijk = [k for k in l if naam_woorden(k.get('name') or '') == naam_woorden(naam)]
+            if len(gelijk) == 1:
+                return gelijk[0]
+            if eigen in l:
+                return eigen
     if '@' in (email or ''):
         dom = email.split('@')[1].lower()
         l = [k for k in klanten if not k.get('own') and str(k.get('domain') or '').lower() == dom]

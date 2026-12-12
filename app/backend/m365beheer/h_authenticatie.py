@@ -101,6 +101,17 @@ def sspr(c: Ctx, b: dict) -> dict:
             'registratie': f'https://portal.azure.com/#@{tid}/view/Microsoft_AAD_IAM/PasswordResetMenuBlade/~/AuthenticationMethods'}
 
 
+def _merksite(host: str) -> bool:
+    """Driver- en supportsites van printermerken (h_printbeheer.MERKEN): ricoh.com, support.hp.com, canon.nl ..."""
+    from urllib.parse import urlparse
+    from .h_printbeheer import MERKEN
+    for _merk, adres in MERKEN.values():
+        basis = '.'.join((urlparse(adres).hostname or '').split('.')[-2:])
+        if basis and (host == basis or host.endswith('.' + basis)):
+            return True
+    return False
+
+
 @api('open.url')
 def open_url(c: Ctx, b: dict) -> dict:
     """Een Microsoft-beheerpagina openen in de standaardbrowser (alleen Microsoft-domeinen)."""
@@ -114,6 +125,7 @@ def open_url(c: Ctx, b: dict) -> dict:
                   'compliance.microsoft.com', 'learn.microsoft.com', 'unifi.ui.com', 'kubus.justdata.nl'}
     # Servicedesk: tickets in Autotask en kennisdocumenten in IT Glue
     if u.scheme != 'https' or not (host in toegestaan or host.endswith(('.sharepoint.com', '.autotask.net', '.itglue.com', '.centrastage.net', '.datto.com', '.infocyte.com', '.dattobackup.com', '.backup.net', '.inkyphishfence.com', '.backupify.com', '.signifyapp.com', 'postnl.nl', '.postnl.nl', '.dhl.com', '.dhl.nl', '.dhl.de', '.dpd.nl', '.dpd.com', '.ups.com', '.gls-info.nl', '.gls-group.eu', '.gls-group.com', '.fedex.com', '.trunkrs.nl', '.budbee.com', '.dhlparcel.nl', '.dhlecommerce.nl', '.sendcloud.sc', '.sendcloud.com', '.myparcel.me', '.myparcel.nl'))):
-        raise ApiFout('Deze link mag de app niet openen.')
+        if u.scheme != 'https' or not _merksite(host):
+            raise ApiFout('Deze link mag de app niet openen.')
     webbrowser.open(url)
     return {}
