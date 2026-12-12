@@ -1,6 +1,8 @@
 // Projectkompas (v2.143): per project wat compleet is en wat de volgende stap is, planning met akkoordknop, auditdossier per onderdeel en labelplan.
 import { useEffect, useState } from 'react';
-import { CalendarCheck, CalendarClock, CheckCircle2, Network, ChevronDown, ChevronRight, CircleDashed, ClipboardCheck, Compass, FileText, Gauge, Megaphone, Plus, Send, ShieldCheck, Tag, Trash2 } from 'lucide-react';
+import { CalendarCheck, CalendarClock, CheckCircle2, Network, ChevronDown, ChevronRight, CircleDashed, ClipboardCheck, Compass, FileText, Gauge, Megaphone, Plus, Send, ShieldCheck, Tag, Trash2, Wand2 } from 'lucide-react';
+import { doorgeven } from './store.jsx';
+import { naarM365 } from './koppelingen.js';
 import { adressen, beginOntvangers, Ontvangers } from './Ontvangers.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -175,6 +177,10 @@ function LabelVenster({ ctx, doe, close }) {
       <Btn disabled={bezig} onClick={() => bewaar()}>Opslaan</Btn>
       {pl.status === 'concept' && <Btn v="p" icon={Send} disabled={bezig} onClick={() => bewaar('concept', { kind: 'bericht', start: { kind: 'labels', phaseId: 'labels-klant', bijlagen: ['labels-klant'] } })}>Opslaan en naar de klant</Btn>}
       {pl.status === 'concept' && d.plan && <Btn disabled={bezig} onClick={() => bewaar('akkoord')}>Klant is akkoord</Btn>}
+      <Btn icon={Wand2} disabled={bezig || !d.plan || !['akkoord', 'geinstrueerd'].includes(d.plan.status)}
+        title={d.plan && ['akkoord', 'geinstrueerd'].includes(d.plan.status) ? 'Labels en labelbeleid in Microsoft 365 van de klant zetten (Compliance > Gevoeligheidslabels)' : 'Kan pas na akkoord van de klant'}
+        onClick={() => { doorgeven.labelsProject = { projectId: ctx.project.id, name: ctx.project.name }; close(); naarM365({ companyId: ctx.project.companyId, company: ctx.project.company, view: 'labels' }); }}>
+        {d.plan?.applied?.ok ? 'Opnieuw in Microsoft 365 zetten' : 'In Microsoft 365 zetten'}</Btn>
       {pl.status === 'akkoord' && <Btn v="p" icon={Send} disabled={bezig} onClick={() => bewaar('akkoord', { kind: 'bericht', start: { kind: 'labels-mw', phaseId: 'labels-medewerkers', bijlagen: ['labels-medewerkers'] } })}>Instructie naar de medewerkers</Btn>}
     </div>
   </>);
@@ -365,7 +371,9 @@ export function ProjectKompas({ ctx, d, w, opties, laadOpties, laadWerk, laad })
   useEffect(() => {   // v2.143: knop 'Afspraak inplannen' bij een taak
     const h = (e) => { if (String(e.detail?.projectId) === String(pid)) doe({ kind: 'afspraak', id: e.detail.taskId }); };
     window.addEventListener('jd-afspraak', h);
-    return () => window.removeEventListener('jd-afspraak', h);
+    const hl = (e) => { if (String(e.detail?.projectId) === String(pid)) doe({ kind: 'labels' }); };   // v2.145: knop 'Labelplan' bij een taak
+    window.addEventListener('jd-labels', hl);
+    return () => { window.removeEventListener('jd-afspraak', h); window.removeEventListener('jd-labels', hl); };
   }); // eslint-disable-line react-hooks/exhaustive-deps
   const doe = async (a) => {
     if (!a) return;

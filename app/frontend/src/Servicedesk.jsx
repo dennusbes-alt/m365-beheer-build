@@ -429,7 +429,7 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
         <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
         {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
         <WachtKnop t={t} onKlaar={onGewijzigd} />
-        <Btn s icon={KeyRound} onClick={() => licentieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie (Pax8) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Licentie</Btn>
+        <Btn s icon={KeyRound} onClick={() => import('./LicentieRegelen.jsx').then((m) => m.licentieRegelen(t)).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra">Licentie of abonnement</Btn>
         <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Vaste telefonie of mobiel (IPOne) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Telefonie</Btn>
         <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
         <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>

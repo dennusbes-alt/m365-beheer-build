@@ -13,7 +13,7 @@ import { productenOpTicket } from './Voorraad.jsx';
 import { contactInfo } from './Contact.jsx';
 import { WachtChip, WachtKnop } from './Wachten.jsx';
 import { LopendChips } from './Lopend.jsx';
-import { licentieAanvragen, telefonieAanvragen } from './Licenties.jsx';
+import { telefonieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { QueueDashboard } from './QueueDashboard.jsx';
@@ -172,7 +172,7 @@ export function Queue({ level, rol, me, onAfronden }) {
               <Btn s v="p" icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
               <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres">Contact</Btn>
               <WachtKnop t={t} onKlaar={klaar} />
-              <Btn s icon={KeyRound} onClick={async () => { if (await licentieAanvragen(t, 1)) klaar(); }} title="Licentie (Pax8) aanvragen">Licentie</Btn>
+              <Btn s icon={KeyRound} onClick={async () => { const m = await import('./LicentieRegelen.jsx'); if (await m.licentieRegelen(t)) klaar(); }} title="Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra">Licentie of abonnement</Btn>
               <Btn s icon={Phone} onClick={async () => { if (await telefonieAanvragen(t, 1)) klaar(); }} title="Vaste telefonie of mobiel (IPOne) aanvragen">Telefonie</Btn>
               <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Voorraad zoeken, product op dit ticket of laten bestellen">Voorraad / bestellen</Btn>
               <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>

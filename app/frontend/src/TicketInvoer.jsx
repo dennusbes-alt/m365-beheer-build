@@ -5,7 +5,7 @@ import { BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, Lightbulb, 
 import { act, api, lees } from './api.js';
 import { Msg, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Kies, Tijd } from './ui.jsx';
-import { serviceCall } from './Planning.jsx';
+import { WAAR_LEEG, WaarKeuze, serviceCall, waarGegevens } from './Planning.jsx';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { MON_MIN, klokGeboekt, klokMinuten } from './Klok.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
@@ -70,7 +70,7 @@ export function Invoer({ d, t, klaar, acties }) {
   const wijzigingNodig = (modus === 'afronden' || (modus === 'tijd' && x.afrond)) && x.end === 'invoice';
   const leeg = tekst.trim().length < (modus === 'afronden' || modus === 'tijd' ? 0 : 3);
   const [naar, setNaar] = useTicketContact(t);
-  const kan = !bezig && !leeg && (modus !== 'klant' || naar?.email) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van))
+  const kan = !bezig && !leeg && (modus !== 'klant' || naar?.email) && (modus !== 'todo' || x.for) && (modus !== 'call' || (x.who && x.datum && x.van && x.tot > x.van && waarGegevens(x.waar || WAAR_LEEG).ok))
     && (modus !== 'tijd' || x.min > 0) && (modus !== 'afronden' || x.min >= 0) && !(wijzigingNodig && !wijzigingOk(x.wijz));
   const tmin = MET_TIJD.includes(modus) ? (x.tmin ?? standaardTijd(t, d.session)) : 0;
   const verstuur = async () => {
@@ -90,7 +90,12 @@ export function Invoer({ d, t, klaar, acties }) {
           when: new Date(x.when).toISOString(), started: opties.todo?.started, companyId: t.companyId ?? null, companyName: t.company || '', contactId: t.contactId || null,
           ticketId: t.id, ticketNumber: t.number }, { msg: 'To-do aanmaken en doorgeven...' });
       }
-      if (modus === 'call') r = await act('sc.nieuw', { ticketId: t.id, who: x.who, start: `${x.datum}T${x.van}`, end: `${x.datum}T${x.tot}`, description: tk }, { msg: 'Service call inplannen...' });
+      if (modus === 'call') {
+        const wg = waarGegevens(x.waar || WAAR_LEEG);
+        r = await act('sc.nieuw', { ticketId: t.id, who: x.who, start: `${x.datum}T${x.van}`, end: `${x.datum}T${x.tot}`, description: tk, invite: wg.invite, teams: wg.teams, address: wg.address }, { msg: wg.invite.length ? 'Service call inplannen en de klant uitnodigen...' : 'Service call inplannen...' });
+        if (r?.invited) toast(`${r.invited} genodigde(n) krijgen een Outlook-uitnodiging.`, 'g');
+        if (r?.calendarError) toast(`Niet in de agenda: ${r.calendarError}`, 'e');
+      }
       if (modus === 'oplossing') {
         r = await act('ig.vastleggen', { title: (x.titel || t.title).trim(), problem: t.description || '', solution: tk, keywords: (x.trefwoorden || '').trim(), company: t.company,
           ticket: `${t.number} ${t.title}`, ticketId: t.id }, { msg: 'Nalezen en vastleggen in IT Glue...' });
@@ -114,7 +119,7 @@ export function Invoer({ d, t, klaar, acties }) {
     if (['notitie', 'klant', 'todo', 'call'].includes(modus)) toast({ notitie: 'Notitie toegevoegd.', klant: 'Klant geïnformeerd (ook als notitie op het ticket).', todo: "To-do aangemaakt en doorgegeven.", call: 'Service call ingepland.' }[modus] + geboekt, 'g');
     else if (modus === 'oplossing' && geboekt) toast(geboekt.trim(), 'g');
     setTekst('');
-    setX((o) => ({ ...o, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false, wijz: null, tmin: undefined }));
+    setX((o) => ({ ...o, waar: WAAR_LEEG, titel: '', note: false, status: '', afrond: false, trefwoorden: '', eerder: false, outside: false, wijz: null, tmin: undefined }));
     klaar();
   };
   const knop = { notitie: 'Notitie toevoegen', tijd: x.afrond ? 'Tijd boeken en afronden' : 'Tijd boeken', klant: 'Versturen', todo: 'To-do aanmaken', call: 'Inplannen', oplossing: 'Vastleggen in IT Glue', afronden: 'Afronden' }[modus]
@@ -161,6 +166,7 @@ export function Invoer({ d, t, klaar, acties }) {
           <Tijd value={x.tot || ''} onChange={(e) => zet('tot', e.target.value)} style={{ width: 'auto' }} />
           <Btn s onClick={() => serviceCall(t).then(klaar)} title="Bestaande service calls van dit ticket bekijken of verplaatsen">Alle service calls</Btn>
         </>)}
+        {modus === 'call' && !opties.call?.error && <div style={{ flexBasis: '100%' }}><span className="hint" style={{ margin: '0 0 4px', display: 'block' }}>Waar</span><WaarKeuze t={t} value={x.waar || WAAR_LEEG} onChange={(w) => zet('waar', w)} /></div>}
         {modus === 'oplossing' && <input value={x.trefwoorden || ''} onChange={(e) => zet('trefwoorden', e.target.value)} placeholder="Trefwoorden (optioneel)" style={{ width: 220 }} />}
         {MET_TIJD.includes(modus) && <TijdErbij t={t} value={tmin} onChange={(v) => zet('tmin', v)} label="Tijd" />}
         <span style={{ marginLeft: 'auto' }} />

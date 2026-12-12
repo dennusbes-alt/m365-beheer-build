@@ -50,7 +50,8 @@ NEN7510 = [
     ('6. Compliance en logging', 16, 22, [
         ('Unified Audit Log controleren en aanzetten', 1, 'Auditlog aan en de bewaartermijn bekend.', ['nen7510'], ['logging'], []),
         ('Aanmeldlogging, beheerdersactiviteiten en mailactiviteiten controleren', 1.5, 'Postvak-auditing aan; beschikbare logs per soort.', ['nen7510', 'exchange'], ['logging'], []),
-        ('Dataclassificatie adviseren (Openbaar, Intern, Vertrouwelijk, Medisch)', 1.5, 'Basisadvies: wat valt waaronder en waar staat het.', [], ['nen-gegevens'], []),
+        ('Dataclassificatie adviseren (Openbaar, Intern, Vertrouwelijk, Medisch)', 1.5, 'Basisadvies: wat valt waaronder en waar staat het. Leg het vast in het labelplan en stuur het naar de klant.', ['labels'], ['nen-gegevens'], []),
+        ('Gevoeligheidslabels in Microsoft 365 zetten (na akkoord van de klant)', 1, 'Labels en labelbeleid volgens het goedgekeurde labelplan, met één klik vanuit het labelplan; daarna de instructie naar de medewerkers.', ['labels', 'mlabels'], [], []),
         ('Logs en rapportages voor incidentonderzoek vastleggen', 1, 'Welke logs en rapportages beschikbaar zijn voor incidentonderzoek en auditvragen.', [], ['logging'], []),
         ('Tweede NEN 7510-meting na de inrichting', 1, 'Meting opnieuw vastleggen als bewijs van de verbetering.', ['nen7510'], [], ['nen']),
     ]),

@@ -60,6 +60,8 @@ SCOPES = {
     'graph': ['https://graph.microsoft.com/.default'],
     'partner': ['https://graph.microsoft.com/.default'],
     'exo': ['https://outlook.office365.com/.default'],
+    'ipps': ['https://ps.compliance.protection.outlook.com/.default'],   # Security & Compliance PowerShell (v2.145, gevoeligheidslabels)
+    'mde': ['https://api.securitycenter.microsoft.com/.default'],   # Defender for Endpoint/Business-API (v2.146, AI-domeinen blokkeren)
     'pc': ['https://api.partnercenter.microsoft.com/.default'],
 }
 

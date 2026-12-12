@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { KlusDock } from './Klus.jsx';
-import { ClipboardCheck, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp } from 'lucide-react';
+import { ClipboardCheck, Tag, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -67,6 +67,9 @@ const intune = () => import('./views/Intune.jsx');
 VIEW_IMPORTS.push(intune);
 const Standaardinrichting = lazy(() => import('./views/Standaard.jsx'));
 const M365Standaard = lazy(() => import('./views/M365Standaard.jsx'));
+const LabelsView = lazy(() => import('./views/Labels.jsx'));
+const PrintersView = lazy(() => import('./views/Printers.jsx'));
+const AiBeheerView = lazy(() => import('./views/AiBeheer.jsx'));
 const Profielen = lazy(() => intune().then((m) => ({ default: m.Profielen })));
 const IntuneApps = lazy(() => intune().then((m) => ({ default: m.Apps })));
 const mappenImport = () => import('./views/Mappen.jsx');
@@ -119,6 +122,7 @@ const MENU = [
     ['iprofielen', 'Configuratieprofielen', SlidersHorizontal, Profielen],
     ['iapps', 'Apps', AppWindow, IntuneApps],
     ['iinschrijving', 'Inschrijving en Windows Hello', LogIn, Inschrijving],
+    ['printers', 'Printers: status en uitrol', Printer, PrintersView],
     ['print', 'Universal Print', Printer, Printen],
   ]],
   ['Compliance', [
@@ -128,6 +132,8 @@ const MENU = [
     ['copilot', 'Copilot-readiness', Bot, CopilotView],
     ['nen7510', 'NEN 7510', Stethoscope, Nen7510],
     ['cstandaard', 'Inrichting NEN 7510 / NIS2', ClipboardCheck, M365Standaard],
+    ['labels', 'Gevoeligheidslabels', Tag, LabelsView],
+    ['aibeheer', 'AI buiten Copilot', Bot, AiBeheerView],
   ]],
   ['Migratie', [
     ['migratie', 'Migratie', Truck, MigratieView],
@@ -146,7 +152,7 @@ const VOORAF = {
   groepen: [['groups.list', { fresh: false }]], sharepoint: [['sp.sites', { fresh: false }]], bedreiging: [['threat.list', { kind: 'spam' }]], opruim: [['skus'], ['inactive', { days: 90 }]],
   istandaard: [['std.stand', { fresh: false }]], apparaten: [['dev.list', { fresh: false }]], autopilot: [['ap.list', { fresh: false }]], iprofielen: [['in.profiles', { fresh: false }]], iapps: [['in.apps', { fresh: false }]], iinschrijving: [['in.enroll', { fresh: false }]], migratie: [['mig.batches']],
   health: [['health.overview']], huisstijl: [['brand.get']], automatisering: [['auto.blokken'], ['auto.lijst']],
-  afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]],
+  afwezig: [['users'], ['shared.list']], securescore: [['ss.list']], capparaten: [['cd.devices']], cgebruikers: [['cu.users']], copilot: [['rd.copilot']], archief: [['ret.list']], nen7510: [['rd.nen']], cstandaard: [['cstd.stand', { profile: 'nen', fresh: false }]], labels: [['lab.stand']], printers: [['prt.status', { fresh: false }]], aibeheer: [['ai.stand']],
 };
 const vooraf = (k) => (VOORAF[k] || []).forEach(([n, b]) => act(n, b || {}, { nobusy: true, quiet: true }));
 const VIEWS = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , , C]) => [k, C])));

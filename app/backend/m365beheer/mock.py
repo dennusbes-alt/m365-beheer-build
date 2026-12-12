@@ -1104,7 +1104,7 @@ def _zk_zoek(c, b):
     al = [(9001, 'Printer storing begane grond', 'New', 'Bakkerij De Korenaar B.V.', 0), (9002, 'Printer vervangen', 'Complete', 'Bakkerij De Korenaar B.V.', 6),
           (9003, 'Nieuwe medewerker verkoop', 'In Progress', 'Bakkerij De Korenaar B.V.', 2), (9004, 'Scannen naar mail via printer', 'Waiting Customer', 'Installatiebedrijf Bos', 1),
           (9005, 'Licenties controleren', 'In Progress', 'Advocatenkantoor De Wit', 3)]
-    tk = [{'id': i, 'number': f'T20261126.{i - 9000:04d}', 'title': t, 'status': s, 'open': s != 'Complete', 'company': k, 'contact': 'Sanne Voorbeeld', 'assigned': 'Collega Test',
+    tk = [{'id': i, 'number': f'T20261126.{i - 9000:04d}', 'title': t, 'status': s, 'open': s != 'Complete', 'company': k, 'contact': 'Medewerker Receptie', 'assigned': 'Collega Test',
            'ts': time.strftime('%Y-%m-%dT09:15:00Z', time.gmtime(time.time() - d * 86400)), 'inText': False} for i, t, s, k, d in al]
     w = [_plat(x) for x in _woorden(q)]
     return {'q': q, 'failed': ['tickets'] if 'storingtest' in q else [], 'companies': [], 'contacts': [], 'projects': [], 'orders': _bestellingen(q),
@@ -1408,7 +1408,7 @@ API['spm.folders'] = lambda c, b: {'folders': [] if b['path'].count('/') > 4 els
     {'name': 'Financieel', 'path': b['path'] + '/Financieel', 'count': 860, 'itemId': 12, 'unique': True},
     {'name': 'Projecten', 'path': b['path'] + '/Projecten', 'count': 3100, 'itemId': 13, 'unique': False}]}
 API['spm.perms'] = lambda c, b: {'unique': b.get('itemId') in (11, 12), 'perms': _SPM_PERMS.get(b.get('itemId'), _SPM_PERMS[None]), 'levels': _SPM_LEVELS}
-API['spm.groupusers'] = lambda c, b: {'users': [{'name': 'Piet Jansen', 'email': ''}, {'name': 'Klaas Bakker', 'email': ''}]}
+API['spm.groupusers'] = lambda c, b: {'users': [{'name': 'Medewerker Magazijn', 'email': ''}, {'name': 'Klaas Bakker', 'email': ''}]}
 for _k in ('spm.grant', 'spm.revoke', 'spm.inherit'):
     API[_k] = (lambda k: lambda c, b: (c.L(f'{k} uitgevoerd (testmodus).'), {})[1])(_k)
 API['spm.zoals'] = lambda c, b: (c.L('Maptoegang gekopieerd (testmodus).'), {'folders': ['/Directie', '/Financieel'], 'checked': 2})[1]
@@ -1556,7 +1556,7 @@ def _kr_ophalen(company, van, tot):
                    'Laptop traag', 'Toegang tot gedeelde map', 'Licentie toevoegen', 'Telefoon koppelen aan e-mail', 'Back-up controle', 'VPN maakt geen verbinding',
                    'Medewerker uit dienst', 'Phishingmail ontvangen', 'Nieuwe laptop klaarzetten', 'Excel-bestand beschadigd']
     mensen = {30: 'Beheerder Test', 31: 'Servicedesk Medewerker', 32: 'Collega Test'}
-    contacten = {501: 'Sanne Voorbeeld', 502: 'Pieter Test', 504: 'Fatima Jansen', 505: 'Kees de Vries'}
+    contacten = {501: 'Medewerker Receptie', 502: 'Pieter Test', 504: 'Fatima Jansen', 505: 'Kees de Vries'}
     tickets, tijd, tid, eid = [], [], 9000, 1
     dag = start
     while dag < nu:
@@ -1885,7 +1885,7 @@ API['sd.snel'] = lambda c, b: {'me': {'id': 30, 'name': 'Beheerder Test'}, 'l1Qu
 API['sd.escaleren'] = lambda c, b: (_sd_wijzig('Geëscaleerd naar L2')(c, b) if len(str(b.get('reason') or '').strip()) >= 10
                                     else (_ for _ in ()).throw(ApiFout('Schrijf kort waarom het naar L2 moet en wat je al hebt geprobeerd.')))
 API['sd.terugnaarl1'] = _sd_wijzig('Terug naar L1')
-API['sd.melding'] = lambda c, b: {'tickets': [{'id': 101, 'number': 'T20261128.0101', 'title': 'Wachtwoord vergeten, kan niet inloggen', 'company': 'Bakkerij De Korenaar', 'created': '', 'isNew': True, 'unassigned': True, 'hours': 0.4, 'contact': 'Sanne Voorbeeld'},
+API['sd.melding'] = lambda c, b: {'tickets': [{'id': 101, 'number': 'T20261128.0101', 'title': 'Wachtwoord vergeten, kan niet inloggen', 'company': 'Bakkerij De Korenaar', 'created': '', 'isNew': True, 'unassigned': True, 'hours': 0.4, 'contact': 'Medewerker Receptie'},
                                               {'id': 102, 'number': 'T20261128.0102', 'title': 'Outlook vraagt steeds om wachtwoord', 'company': 'Advocatenkantoor De Wit', 'created': '', 'isNew': False, 'unassigned': True, 'hours': 3.2},
                                               {'id': 105, 'number': 'T20261128.0105', 'title': 'Datto: back-up mislukt op SRV-APP01', 'company': 'Bakkerij De Korenaar', 'created': '', 'isNew': True, 'unassigned': True, 'hours': 26}]
                                   + ([{'id': 900 + int(time.time() // 120) % 50, 'number': f'T20261128.{900 + int(time.time() // 120) % 50:04d}', 'title': 'Nieuwe melding (testmodus)',
@@ -2081,7 +2081,7 @@ _SA = [{'id': 401, 'title': 'Nieuwe inrichting Microsoft 365 + IMAP-migratie', '
        {'id': 402, 'title': 'Back-up en monitoring (SaaS Protection)', 'company': 'Advocatenkantoor De Wit', 'companyId': 102, 'contact': '', 'contactId': None, 'owner': 'Verkoper Test',
         'amount': 2400.0, 'cost': 0, 'monthly': 200, 'probability': 40, 'close': '2027-01-10', 'closed': '', 'stage': 1, 'stageLabel': 'Kennismaking', 'status': 'Active', 'final': False,
         'description': '', 'created': '2026-11-22', 'project': None},
-       {'id': 403, 'title': 'Migratie fileserver naar SharePoint', 'company': 'Bakkerij De Korenaar B.V.', 'companyId': 101, 'contact': 'Sanne Voorbeeld', 'contactId': 501,
+       {'id': 403, 'title': 'Migratie fileserver naar SharePoint', 'company': 'Bakkerij De Korenaar B.V.', 'companyId': 101, 'contact': 'Medewerker Receptie', 'contactId': 501,
         'owner': 'Verkoper Test', 'amount': 4200.0, 'cost': 0, 'monthly': 0, 'probability': 100, 'close': '2026-11-25', 'closed': '2026-11-26', 'stage': 3, 'stageLabel': 'Akkoord',
         'status': 'Closed', 'final': True, 'description': 'Mappen per afdeling, rechten via groepen, oude schijf daarna alleen-lezen.', 'created': '2026-11-01', 'project': None}]
 
@@ -3417,7 +3417,7 @@ def _bd_detail(c, b):
     x = next((y for y in _BD if y['id'] == int(b['id'])), _BD[0])
     return {'company': {'id': x['id'], 'active': x['active'], 'type': 'Customer', 'typeId': x['typeId'], 'companyName': x['name'], 'city': x['city'], 'phone': x['phone'],
                         'webAddress': '', 'address1': 'Voorbeeldstraat 1', 'postalCode': '8200 AA'},
-            'contacts': [{'id': 501, 'name': 'Sanne Voorbeeld', 'firstName': 'Sanne', 'lastName': 'Voorbeeld', 'active': True, 'primary': True, 'emailAddress': 'sanne@voorbeeld.nl', 'title': 'Directeur', 'mobilePhone': '0612345678', 'phone': ''},
+            'contacts': [{'id': 501, 'name': 'Medewerker Receptie', 'firstName': 'Sanne', 'lastName': 'Voorbeeld', 'active': True, 'primary': True, 'emailAddress': 'sanne@voorbeeld.nl', 'title': 'Directeur', 'mobilePhone': '0612345678', 'phone': ''},
                          {'id': 502, 'name': 'Pieter Test', 'firstName': 'Pieter', 'lastName': 'Test', 'active': True, 'primary': False, 'emailAddress': 'pieter@voorbeeld.nl', 'title': 'Office manager', 'mobilePhone': '', 'phone': '0320123456'},
                          {'id': 503, 'name': 'Anna Oud', 'firstName': 'Anna', 'lastName': 'Oud', 'active': False, 'primary': False, 'emailAddress': '', 'title': '', 'mobilePhone': '', 'phone': ''}],
             'contracts': [{'id': 1, 'name': 'Full Service - ' + x['name'], 'type': 'Recurring Service', 'status': 'Active', 'active': True, 'start': '2025-01-01', 'end': '2026-12-31', 'default': True, 'old': False, 'number': 'C-1'},
@@ -3440,7 +3440,7 @@ def _bd_tk(cid):
         uit.append({'id': 7000 + cid * 1000 + i, 'number': f"T{dag.strftime('%Y%m%d')}.{g.randrange(1, 99):04d}", 'title': g.choice(['Outlook start niet', 'Nieuwe medewerker', 'Printer offline', 'Wachtwoord vergeten', 'Teams-telefonie', 'Laptop traag', 'Licentie aanvragen', 'VPN werkt niet']),
                     'status': s, 'done': klaar, 'priority': g.choice(['Low', 'Medium', 'High']), 'type': g.choice(['Incident', 'Service Request']), 'queue': 'Level I Support',
                     'created': dag.isoformat() + 'T09:00:00', 'completed': (dag.isoformat() + 'T15:00:00') if klaar else '', 'last': dag.isoformat() + 'T15:00:00', 'due': '',
-                    'assigned': g.choice(wie), 'assignedId': 30, 'contact': g.choice(['Sanne Voorbeeld', 'Pieter Test', '']), 'hours': uren, 'mine': mine,
+                    'assigned': g.choice(wie), 'assignedId': 30, 'contact': g.choice(['Medewerker Receptie', 'Pieter Test', '']), 'hours': uren, 'mine': mine,
                     'workers': ['Beheerder Test'] if mine else (['Collega Test'] if uren else []), 'overdue': False})
     return uit
 
@@ -3546,7 +3546,7 @@ def _sd_detail(c, b):
     tid = int(b['id'])
     alle = {t['id']: t for q in (29682833, 29682834) for t in _sdq(q)}
     t = alle.get(tid) or alle[101]
-    return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Sanne Voorbeeld', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
+    return {'ticket': {**t, 'id': tid, 'priorityId': 2, 'type': 'Incident', 'kind': 'incident', 'contactId': 501, 'contact': {'name': 'Medewerker Receptie', 'email': 'sanne@voorbeeld.nl', 'phone': '', 'mobile': '0612345678'},
                        'assignedRoleId': None, 'resolution': '', 'waiting': '', 'longRunning': False, 'checklist': False, 'license': None, 'hours': 0.5,
                        'orders': __import__('m365beheer.h_voorraad', fromlist=['x']).voor_tickets().get(tid),
                        'offers': __import__('m365beheer.h_offerteaanvraag', fromlist=['x']).voor_tickets().get(tid)},
@@ -3817,7 +3817,7 @@ _UP = {
     'shares': [{'id': 'sh1', 'name': 'Receptie', 'printerId': 'pr1', 'printer': 'HP LaserJet Receptie', 'allowAll': True, 'created': '2026-03-02T10:00:00Z'},
                {'id': 'sh3', 'name': 'Magazijn labels', 'printerId': 'pr3', 'printer': 'Magazijn Zebra', 'allowAll': False, 'created': '2026-09-20T10:00:00Z'}],
     'connectors': [{'id': 'cn1', 'name': 'SRV-PRINT01', 'version': '1.92.8962.37287', 'host': 'srv-print01.klant.local', 'os': 'Windows Server 2022', 'registered': '2026-03-01T09:00:00Z'}],
-    'toegang': {'sh3': {'users': [{'id': 'u2', 'name': 'Piet Jansen', 'upn': 'piet@voorbeeld.nl'}], 'groups': [{'id': 'grp1', 'name': 'Magazijn'}]}},
+    'toegang': {'sh3': {'users': [{'id': 'u2', 'name': 'Medewerker Magazijn', 'upn': 'piet@voorbeeld.nl'}], 'groups': [{'id': 'grp1', 'name': 'Magazijn'}]}},
     'conv': True,
 }
 
@@ -3861,7 +3861,7 @@ def _up_toegang_weg(c, b):
 API['print.overzicht'] = _up_overzicht
 API['print.jobs'] = lambda c, b: {'jobs': [] if b.get('printerId') == 'pr1' else [
     {'id': 'j1', 'created': '2026-12-02T09:12:00Z', 'state': 'stopped', 'stateNl': 'Gestopt', 'description': 'Papier op', 'by': 'Anna de Vries', 'name': 'Offerte Bos.pdf'},
-    {'id': 'j2', 'created': '2026-12-02T08:40:00Z', 'state': 'completed', 'stateNl': 'Klaar', 'description': '', 'by': 'Piet Jansen', 'name': 'Pakbon 4411'}]}
+    {'id': 'j2', 'created': '2026-12-02T08:40:00Z', 'state': 'completed', 'stateNl': 'Klaar', 'description': '', 'by': 'Medewerker Magazijn', 'name': 'Pakbon 4411'}]}
 API['print.job.cancel'] = ok('Afdruktaak geannuleerd (testmodus).')
 API['print.printer.save'] = lambda c, b: ([p.update(name=b.get('name') or p['name']) for p in _UP['printers'] if p['id'] == b['id']], c.L('Printer bijgewerkt (testmodus).'), {})[2]
 API['print.printer.delete'] = lambda c, b: (_UP['printers'].__setitem__(slice(None), [p for p in _UP['printers'] if p['id'] != b['id']]), {})[1]
@@ -3917,8 +3917,8 @@ API['apps.sp.detail'] = lambda c, b: {
     'visible': True, 'notes': '', 'homepage': '', 'loginUrl': '', 'logo': '', 'own': b['id'] == 'sp1', 'publisher': 'Onbekende uitgever', 'sso': '', 'type': 'Application',
     'appRoles': [{'id': '00000000-0000-0000-0000-000000000000', 'name': 'Standaardtoegang'}],
     'assignments': [{'id': 'as1', 'principalId': 'grp1', 'name': 'Marketing', 'type': 'Groep', 'role': 'Standaardtoegang', 'created': '2025-02-01T08:00:00Z'}],
-    'delegated': [{'grantId': 'g1', 'scope': 'Mail.ReadWrite', 'name': 'Read and write access to user mail', 'resource': 'Microsoft Graph', 'risk': True, 'who': 'Piet Jansen'},
-                  {'grantId': 'g1', 'scope': 'User.Read', 'name': 'Sign in and read user profile', 'resource': 'Microsoft Graph', 'risk': False, 'who': 'Piet Jansen'}],
+    'delegated': [{'grantId': 'g1', 'scope': 'Mail.ReadWrite', 'name': 'Read and write access to user mail', 'resource': 'Microsoft Graph', 'risk': True, 'who': 'Medewerker Magazijn'},
+                  {'grantId': 'g1', 'scope': 'User.Read', 'name': 'Sign in and read user profile', 'resource': 'Microsoft Graph', 'risk': False, 'who': 'Medewerker Magazijn'}],
     'application': [{'id': 'ra1', 'value': 'Mail.ReadWrite', 'name': 'Read and write mail in all mailboxes', 'desc': '', 'resource': 'Office 365 Exchange Online', 'risk': True, 'created': ''}],
     'owners': [], 'consentUrl': 'https://login.microsoftonline.com/', 'portal': 'https://entra.microsoft.com/'}
 API['apps.apis'] = lambda c, b: {'apis': [{'appId': '00000003-0000-0000-c000-000000000000', 'name': 'Microsoft Graph',
@@ -4043,7 +4043,7 @@ API['ct.prepare'] = _ct_prepare
 API['ct.mailboxes'] = lambda c, b: {'mailboxes': [
     {'name': 'Anna de Vries', 'alias': 'anna', 'mail': 'anna@oudbedrijf.nl', 'upn': 'anna@oudbedrijf.nl', 'guid': '11111111-1111-4111-8111-111111111111', 'archive': '22222222-2222-4222-8222-222222222222', 'legacyDN': '/o=ExchangeLabs/cn=anna', 'x500': [], 'type': 'UserMailbox', 'inScope': True},
     {'name': 'Info', 'alias': 'info', 'mail': 'info@oudbedrijf.nl', 'upn': 'info@oudbedrijf.nl', 'guid': '33333333-3333-4333-8333-333333333333', 'archive': '', 'legacyDN': '/o=ExchangeLabs/cn=info', 'x500': [], 'type': 'SharedMailbox', 'inScope': False},
-    {'name': 'Piet Jansen', 'alias': 'piet', 'mail': 'piet@oudbedrijf.nl', 'upn': 'piet@oudbedrijf.nl', 'guid': '44444444-4444-4444-8444-444444444444', 'archive': '', 'legacyDN': '/o=ExchangeLabs/cn=piet', 'x500': [], 'type': 'UserMailbox', 'inScope': True}],
+    {'name': 'Medewerker Magazijn', 'alias': 'piet', 'mail': 'piet@oudbedrijf.nl', 'upn': 'piet@oudbedrijf.nl', 'guid': '44444444-4444-4444-8444-444444444444', 'archive': '', 'legacyDN': '/o=ExchangeLabs/cn=piet', 'x500': [], 'type': 'UserMailbox', 'inScope': True}],
     'target': {'piet@justdata.nl': {'type': 'UserMailbox', 'guid': 'x'}}, 'domains': ['justdata.nl', 'justdatabv.onmicrosoft.com']}
 API['ct.users'] = lambda c, b: {'results': [{'mail': r['mail'], 'target': r['target'], 'ok': not r['target'].startswith('piet'), 'text': 'e-mailgebruiker aangemaakt, GUID en x500-adressen gezet'
                                              if not r['target'].startswith('piet') else 'Heeft in het doel al een postvak. Haal de Exchange-licentie weg en verwijder het postvak, of kies een ander adres.'} for r in b.get('rows') or []]}
@@ -4734,7 +4734,7 @@ def _sdq2(queue, max_=300):
     for i, x in enumerate(_sdq_oud(queue, max_)):
         x = dict(x)
         wid = x.get('assignedId')
-        x.update({'contact': ['Sanne Voorbeeld', 'Pieter Test', 'Fatima Demo', ''][i % 4], 'type': ['Incident', 'Service Request', 'Incident', 'Change Request'][i % 4],
+        x.update({'contact': ['Medewerker Receptie', 'Pieter Test', 'Fatima Demo', ''][i % 4], 'type': ['Incident', 'Service Request', 'Incident', 'Change Request'][i % 4],
                   'kind': ['incident', 'service', 'incident', 'change'][i % 4], 'source': ['E-mail', 'Telefoon', 'Monitoring', 'Klantportaal'][i % 4],
                   'createdAt': (nu - timedelta(hours=x['hours'])).isoformat(), 'lastActivity': (nu - timedelta(hours=x['hours'] / (i % 3 + 2))).isoformat(),
                   'dueAt': (nu + timedelta(hours=(i % 5) * 9 - 12)).isoformat(), 'due': (nu + timedelta(hours=(i % 5) * 9 - 12)).astimezone().strftime('%d-%m-%Y'),
@@ -6868,3 +6868,212 @@ _HPA._project = _hpa_project
 _HPA._taak = _hpa_taak
 _HPA._tijd_na = lambda at, tid, datum: False
 _HPA._registreer()
+
+
+# ---- v2.145: Security & Compliance (gevoeligheidslabels) nagebootst
+from . import h_labelsm365 as _HLAB  # noqa: E402
+
+
+class _NepIpps:
+    labels: dict = {'vertrouwelijk': {'Name': 'Vertrouwelijk', 'DisplayName': 'Vertrouwelijk', 'Guid': 'g-oud-1', 'AdvancedSettings': {'color': '#c87800'}, 'EncryptionEnabled': False}}
+    beleid: dict = {}
+
+    def run(self, cmdlet, **p):
+        import uuid as _u
+        if cmdlet == 'Get-Label':
+            return list(self.labels.values())
+        if cmdlet in ('New-Label', 'Set-Label'):
+            naam = p.get('Name') or next((x['Name'] for x in self.labels.values() if x['Guid'] == p.get('Identity')), p.get('Identity'))
+            x = self.labels.get(naam.lower()) or {'Name': naam, 'Guid': 'g-' + _u.uuid4().hex[:8]}
+            x.update({k: v for k, v in p.items() if k not in ('Identity', 'Name')})
+            self.labels[naam.lower()] = x
+            return [x]
+        if cmdlet == 'Get-LabelPolicy':
+            if p.get('Identity'):
+                if p['Identity'] not in self.beleid:
+                    raise ApiFout("The operation couldn't be performed because object couldn't be found (ManagementObjectNotFound).")
+                return [self.beleid[p['Identity']]]
+            return list(self.beleid.values())
+        if cmdlet == 'New-LabelPolicy':
+            self.beleid[p['Name']] = {'Name': p['Name'], 'Labels': list(p.get('Labels') or []), 'Settings': p.get('Settings'), 'AdvancedSettings': p.get('AdvancedSettings')}
+            return [self.beleid[p['Name']]]
+        if cmdlet == 'Set-LabelPolicy':
+            b = self.beleid[p['Identity']]
+            b['Labels'] = sorted(set(b['Labels']) | set(p.get('AddLabels') or []))
+            b.update(Settings=p.get('Settings'), AdvancedSettings=p.get('AdvancedSettings'))
+            return [b]
+        return []
+
+
+_NEP_IPPS = _NepIpps()
+_HLAB._ipps = lambda c: _NEP_IPPS
+
+
+# ---- v2.146: printers (status, printserver via Datto, uitrol via Intune) nagebootst
+from . import h_printbeheer as _HPB  # noqa: E402
+
+_PB = {'groups': [{'id': 'pg1', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': ['u1', 'u2']},
+                  {'id': 'pg2', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': ['d1']}],
+       'pol': [], 'scr': [], 'srv': None, 'jobs': {}, 'n': 0}
+_PB_SRV_UIT = '\n'.join([
+    'PSRV|{"host":"SRV-PRINT01","spooler":"Running","spoolerStart":"Automatic","connector":"Running","connectorName":"Print Connector Service","spoolFiles":3,"spoolOld":2,"diskFreeGb":41.5,"uptimeH":312.4,"os":"Windows Server 2022 Standard"}',
+    'PPRN|{"name":"Magazijn Zebra","share":"Magazijn labels","shared":true,"driver":"ZDesigner ZD420-203dpi ZPL","driverVersion":"8.6.4","driverType":"v3","port":"IP_192.168.10.41","ip":"192.168.10.41","ping":true,"tcp":true,"tcpPort":9100,"status":"Normal","location":"Magazijn","comment":"","jobs":0,"jobsProblem":0}',
+    'PPRN|{"name":"HP Kantoor 1","share":"HP-Kantoor-1","shared":true,"driver":"HP Universal Printing PCL 6","driverVersion":"7.3.0","driverType":"v3","port":"IP_192.168.10.31","ip":"192.168.10.31","ping":true,"tcp":true,"tcpPort":9100,"status":"Normal","location":"Kantoor","comment":"","jobs":1,"jobsProblem":0}',
+    'PPRN|{"name":"HP Kantoor 2","share":"HP-Kantoor-2","shared":true,"driver":"HP Universal Printing PCL 6","driverVersion":"7.3.0","driverType":"v3","port":"IP_192.168.10.32","ip":"192.168.10.32","ping":false,"tcp":false,"tcpPort":null,"status":"Offline","location":"Kantoor","comment":"","jobs":2,"jobsProblem":2}',
+    'PPRN|{"name":"HP Directie","share":"HP-Directie","shared":true,"driver":"HP Universal Printing PCL 6","driverVersion":"7.3.0","driverType":"v3","port":"IP_192.168.10.33","ip":"192.168.10.33","ping":true,"tcp":true,"tcpPort":9100,"status":"Paused","location":"Directie","comment":"","jobs":0,"jobsProblem":0}',
+    'PPRN|{"name":"Labelprinter groot 1","share":"Label-Groot-1","shared":true,"driver":"Brady BBP85","driverVersion":"2.1","driverType":"v3","port":"IP_192.168.10.51","ip":"192.168.10.51","ping":true,"tcp":true,"tcpPort":9100,"status":"Normal","location":"Productie","comment":"","jobs":0,"jobsProblem":0}',
+    'PPRN|{"name":"Labelprinter groot 2","share":"Label-Groot-2","shared":true,"driver":"Brady BBP85","driverVersion":"2.1","driverType":"v3","port":"IP_192.168.10.52","ip":"192.168.10.52","ping":true,"tcp":false,"tcpPort":null,"status":"Normal","location":"Productie","comment":"","jobs":0,"jobsProblem":0}',
+    'PJOB|{"printer":"HP Kantoor 2","id":12,"document":"Factuur 2026-118.pdf","user":"magazijn","status":"Error, Printing","minutes":47,"pages":2,"size":81234}',
+    'PEVT|{"time":"2026-12-12 08:14","id":372,"level":"Error","message":"The document Factuur 2026-118.pdf, owned by magazijn, failed to print on printer HP Kantoor 2."}',
+    'KLAAR'])
+_HPB._connector_info = lambda c: ({'pr3': ['cn1']}, {'cn1': '2026-12-12T00:00:00Z'})
+_HPB._uitrol_lezen = lambda c: ([dict(x) for x in _PB['pol']], [dict(x) for x in _PB['scr']])
+_HPB._groepen_lezen = lambda c: [{k: g[k] for k in ('id', 'name', 'kind')} | {'count': len(g['members'])} for g in _PB['groups']]
+_HPB._groep_leden = lambda c, gid: [{'id': m, 'name': f'Lid {m}', 'upn': '', 'type': 'user'} for m in next(g for g in _PB['groups'] if g['id'] == gid)['members']]
+
+
+def _pb_groep_maken(c, naam, soort):
+    _PB['n'] += 1
+    g = {'id': f"pgn{_PB['n']}", 'name': naam, 'kind': soort, 'count': 0, 'members': []}
+    _PB['groups'].append(g)
+    return {k: g[k] for k in ('id', 'name', 'kind', 'count')}
+
+
+def _pb_lid(c, gid, oid, erbij):
+    g = next(x for x in _PB['groups'] if x['id'] == gid)
+    if erbij and oid not in g['members']:
+        g['members'].append(oid)
+    if not erbij and oid in g['members']:
+        g['members'].remove(oid)
+
+
+def _pb_beleid(c, naam, waarden, groepen, bestaand):
+    x = next((p for p in _PB['pol'] if p['id'] == bestaand), None)
+    if not x:
+        x = {'id': f"pol{len(_PB['pol']) + 1}", 'name': naam, 'groups': [], 'values': waarden}
+        _PB['pol'].append(x)
+    x['groups'] = list(groepen)
+    return x['id']
+
+
+def _pb_script(c, naam, inhoud, als, groepen, bestaand):
+    x = next((p for p in _PB['scr'] if p['id'] == bestaand), None)
+    if not x:
+        x = {'id': f"scr{len(_PB['scr']) + 1}", 'name': naam, 'runAs': als, 'groups': []}
+        _PB['scr'].append(x)
+    x.update(groups=list(groepen), content=inhoud)
+    return x['id']
+
+
+def _pb_job(device_uid, naam, comp_re, comp_naam, var):
+    _PB['n'] += 1
+    uid = f"job{_PB['n']}"
+    _PB['jobs'][uid] = {'start': time.time(), 'comp': comp_naam, 'var': var}
+    return {'uid': uid, 'name': naam}
+
+
+def _pb_resultaat(uid, dev):
+    j = _PB['jobs'].get(uid) or {}
+    if time.time() - j.get('start', 0) < 2:
+        return {'status': 'active', 'ok': None, 'output': ''}
+    if j.get('comp') == 'Printserver controle':
+        return {'status': 'completed', 'ok': True, 'output': _PB_SRV_UIT}
+    v = j.get('var') or {}
+    return {'status': 'completed', 'ok': True, 'output': f"OK {v.get('Actie') or 'klaar'} uitgevoerd {v.get('Printer') or v.get('Pad') or ''} (testmodus)"}
+
+
+_HPB._groep_maken = _pb_groep_maken
+_HPB._lid = _pb_lid
+_HPB._beleid_zet = _pb_beleid
+_HPB._script_zet = _pb_script
+_HPB._datto_job = _pb_job
+_HPB._datto_resultaat = _pb_resultaat
+_HPB._datto_apparaten = lambda: [{'uid': 'dsrv', 'name': 'SRV-PRINT01', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows Server 2022', 'type': 'Server'},
+                                 {'uid': 'dpc1', 'name': 'PC-RECEPTIE', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
+                                 {'uid': 'dpc2', 'name': 'PC-KANTOOR-01', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
+                                 {'uid': 'dpc3', 'name': 'LT-NIEUW-07', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Laptop'},
+                                 {'uid': 'dpc4', 'name': 'PC-MAGAZIJN', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': False, 'os': 'Windows 10', 'type': 'Desktop'}]
+_PB_INV = {
+    'dpc1': ['PINV|{"name":"HP Kantoor 1","kind":"ip","ip":"192.168.10.31","port":"IP_192.168.10.31","path":"","driver":"HP Universal Printing PCL 6","driverVersion":"7.3.0.25919","manufacturer":"HP","inf":"hpcu270u.inf","shared":false,"location":"Kantoor","default":true,"scope":"computer","user":""}',
+             r'PINV|{"name":"\\\\SRV-PRINT01\\Label-Groot-1","kind":"share","ip":"","port":"","path":"\\\\SRV-PRINT01\\Label-Groot-1","driver":"Brady BBP85","driverVersion":"","manufacturer":"","inf":"","shared":false,"location":"","default":false,"scope":"user","user":"KORENAAR\\receptie"}',
+             'PCMP|{"host":"PC-RECEPTIE","os":"Windows 11 Pro","build":"26100","user":"KORENAAR\\receptie"}', 'KLAAR'],
+    'dpc2': ['PINV|{"name":"HP Kantoor","kind":"ip","ip":"192.168.10.31","port":"IP_192.168.10.31","path":"","driver":"HP Universal Printing PCL 6","driverVersion":"7.2.0.25780","manufacturer":"HP","inf":"hpcu270u.inf","shared":false,"location":"Kantoor","default":false,"scope":"computer","user":""}',
+             'PINV|{"name":"Zebra ZD420","kind":"ip","ip":"192.168.10.41","port":"IP_192.168.10.41","path":"","driver":"ZDesigner ZD420-203dpi ZPL","driverVersion":"8.6.4.0","manufacturer":"Zebra","inf":"zdesigner.inf","shared":false,"location":"","default":true,"scope":"computer","user":""}',
+             'PINV|{"name":"HP DeskJet USB","kind":"usb","ip":"","port":"USB001","path":"","driver":"HP DeskJet 2700 series","driverVersion":"","manufacturer":"HP","inf":"","shared":false,"location":"","default":false,"scope":"computer","user":""}',
+             'PCMP|{"host":"PC-KANTOOR-01","os":"Windows 11 Pro","build":"26100","user":"KORENAAR\\kantoor"}', 'KLAAR'],
+    'dpc3': ['PCMP|{"host":"LT-NIEUW-07","os":"Windows 11 Pro","build":"26100","user":""}', 'KLAAR'],
+}
+_pb_res_oud = _pb_resultaat
+
+
+def _pb_resultaat2(uid, dev):
+    j = _PB['jobs'].get(uid) or {}
+    if j.get('comp') == 'Printers inventaris' and time.time() - j.get('start', 0) >= 2:
+        return {'status': 'completed', 'ok': True, 'output': '\n'.join(_PB_INV.get(dev, ['KLAAR']))}
+    if j.get('comp') == 'Printer installeren' and time.time() - j.get('start', 0) >= 2:
+        import base64 as _b64
+        lijst = json.loads(_b64.b64decode((j.get('var') or {}).get('Printers') or 'W10=').decode())
+        return {'status': 'completed', 'ok': True, 'output': '\n'.join(f"OK {x['name']} geinstalleerd (testmodus)" if x.get('kind') == 'share' or x.get('driverUrl') or x.get('driver', '').startswith('HP')
+                                                                      else f"FOUT {x['name']}: driver '{x.get('driver')}' staat niet op deze computer en er is geen downloadlink ingesteld" for x in lijst)}
+    return _pb_res_oud(uid, dev)
+
+
+_HPB._datto_resultaat = _pb_resultaat2
+_HPB._kandidaten = lambda c, soort: ([{'id': 'd1', 'name': 'PC-MAGAZIJN', 'sub': '10.0.26100'}, {'id': 'd2', 'name': 'PC-RECEPTIE', 'sub': '10.0.26100'}] if soort == 'devices'
+                                     else [{'id': 'u1', 'name': 'Medewerker Receptie', 'sub': 'receptie@voorbeeld.test'}, {'id': 'u2', 'name': 'Medewerker Magazijn', 'sub': 'magazijn@voorbeeld.test'}])
+_HPB._intune_apparaat = lambda c, naam: {'id': 'm1', 'deviceName': naam, 'userId': 'u1', 'userPrincipalName': 'receptie@voorbeeld.test', 'userDisplayName': 'Medewerker Receptie'}
+_HPB._sync = lambda c, mid: None
+_PB_GED: dict = {}
+_HPB._gedeeld = lambda k: dict(_PB_GED.get(k) or {})
+_HPB._gedeeld_zet = lambda k, tid, w: _PB_GED.setdefault(k, {}).__setitem__(tid, w)
+
+
+# ---- v2.146: AI buiten Copilot nagebootst
+from . import h_aibeheer as _HAI  # noqa: E402
+
+_AI = {'consent': 'all', 'pol': None, 'apps': {'sp-otter': True, 'sp-gpt': True}, 'group': [], 'ind': []}
+_HAI._apps = lambda c: [
+    {'id': 'sp-otter', 'appId': 'a-otter', 'name': 'Otter.ai', 'service': 'notulen', 'enabled': _AI['apps']['sp-otter'], 'publisher': 'Otter.ai, Inc.', 'verified': True, 'created': '2026-09-03T10:00:00Z',
+     'scopes': ['Calendars.Read', 'OnlineMeetings.Read', 'User.Read', 'offline_access'], 'risky': ['Calendars.Read', 'OnlineMeetings.Read'], 'everyone': False, 'users': 3},
+    {'id': 'sp-gpt', 'appId': 'a-gpt', 'name': 'ChatGPT', 'service': 'chatgpt', 'enabled': _AI['apps']['sp-gpt'], 'publisher': 'OpenAI', 'verified': True, 'created': '2026-05-12T10:00:00Z',
+     'scopes': ['Files.Read.All', 'Sites.Read.All', 'User.Read'], 'risky': ['Files.Read.All', 'Sites.Read.All'], 'everyone': False, 'users': 5}]
+_HAI._aanmeldingen = lambda c, apps: {'a-otter': {'count': 14, 'users': ['receptie@voorbeeld.test', 'kantoor@voorbeeld.test'], 'last': '2026-12-11T15:02:00Z'},
+                                      'a-gpt': {'count': 41, 'users': ['kantoor@voorbeeld.test', 'magazijn@voorbeeld.test', 'directie@voorbeeld.test'], 'last': '2026-12-12T08:40:00Z'}}
+_HAI._programmas = lambda c: [{'id': 'd1', 'name': 'ChatGPT', 'version': '1.2026.330', 'devices': 3, 'service': 'chatgpt', 'deviceNames': ['PC-KANTOOR-01', 'LT-NIEUW-07', 'PC-RECEPTIE']},
+                              {'id': 'd2', 'name': 'Ollama', 'version': '0.13.1', 'devices': 1, 'service': 'lokaal', 'deviceNames': ['PC-MAGAZIJN']}]
+_HAI._licenties = lambda c: {'businessPremium': True, 'copilot': 2, 'skus': ['SPB', 'Microsoft_365_Copilot']}
+_HAI._toestemming = lambda c: _AI['consent']
+
+
+def _ai_consent(c, stand):
+    _AI['consent'] = stand
+
+
+def _ai_app(c, spid, aan):
+    _AI['apps'][spid] = aan
+
+
+def _ai_groep(c, maken):
+    if not _AI['group'] and not maken and not _AI.get('gmade'):
+        return None
+    _AI['gmade'] = True
+    return {'id': 'g-ai', 'name': 'AI - Uitzondering', 'members': [{'id': m, 'name': {'u1': 'Medewerker Receptie', 'u2': 'Medewerker Magazijn'}.get(m, m), 'upn': ''} for m in _AI['group']]}
+
+
+def _ai_beleid_zet(c, doms, gid):
+    _AI['pol'] = {'id': 'pol-ai', 'modified': '2026-12-12T09:00:00Z', 'assignments': 2 if gid else 1, 'domains': doms} if doms else None
+    return 'pol-ai' if doms else ''
+
+
+_HAI._toestemming_zet = _ai_consent
+_HAI._lid = lambda c, gid, oid, erbij: (_AI['group'].append(oid) if erbij and oid not in _AI['group'] else (_AI['group'].remove(oid) if not erbij and oid in _AI['group'] else None))
+_HAI._app_aan = _ai_app
+_HAI._groep = _ai_groep
+_HAI._beleid = lambda c: _AI['pol']
+_HAI._beleid_zet = _ai_beleid_zet
+_HAI._indicatoren = lambda c: [{'id': v, 'value': v, 'action': 'Block'} for v in _AI['ind']]
+_HAI._indicator_zet = lambda c, dm, dienst: _AI['ind'].append(dm)
+_HAI._indicator_weg = lambda c, iid: _AI['ind'].remove(iid) if iid in _AI['ind'] else None
+_AI_GED: dict = {}
+_HAI._gedeeld = lambda: dict(_AI_GED)
+_HAI._gedeeld_zet = lambda tid, w: _AI_GED.__setitem__(tid, w)

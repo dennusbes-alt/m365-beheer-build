@@ -40,6 +40,7 @@ export async function openKoppeling(l, ctx) {
   if (l.kind === 'comm') { if (ctx.onBericht) ctx.onBericht({ kind: 'voortgang' }); return; }
   if (l.kind === 'taakinfo') { if (ctx.onInfo && t) ctx.onInfo(t); return; }
   if (l.kind === 'producten') { if (ctx.onMin) ctx.onMin(); window.dispatchEvent(new CustomEvent('jd-producten', { detail: { projectId: p.id, taskId: t?.id } })); return; }
+  if (l.kind === 'labels') { window.dispatchEvent(new CustomEvent('jd-labels', { detail: { projectId: p.id } })); return; }
   if (l.kind === 'afspraak') { if (ctx.onMin) ctx.onMin(); window.dispatchEvent(new CustomEvent('jd-afspraak', { detail: { projectId: p.id, taskId: t?.id } })); return; }
   if (t && !t.done) await zetActiefTicket({ id: t.id, soort: 'taak', number: '', title: t.title, project: p.name, projectId: p.id, company: p.company });
   if (ctx.onMin) ctx.onMin();

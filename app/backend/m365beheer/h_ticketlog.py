@@ -330,6 +330,7 @@ ACTIES = {
     'px.inkoop.opzeggen': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement opgezegd.'),
     'px.inkoop.opzeg.uitvoeren': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 400) or 'Pax8-licenties opgezegd of verlaagd.'),
     'lic.aanvragen': ('ticketId', lambda b, d, r: f"{'Telefonie' if b.get('soort') == 'telefonie' else 'Licentie'} {'opzeggen ' if int(b.get('qty') or 0) < 0 else ''}aangevraagd: {b.get('qty')} x {_kort(b.get('product'), 120)}" + (f" ({_kort(b.get('note'), 150)})" if b.get('note') else '')),
+    'lic.regelen': ('ticketId', lambda b, d, r: 'Licenties en abonnementen geregeld: ' + '; '.join(f"{x['title']}{'' if x['ok'] else ' (niet gelukt)'}" for x in (d or {}).get('results') or [])),
     'lic.oppakken': ('ticketId', lambda b, d, r: f"{'Telefonie' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Licentie'}{'' if (d.get('request') or {}).get('qty', 0) > 0 else ' opzegging'} in behandeling genomen: "
                      f"{abs((d.get('request') or {}).get('qty', 0))}x {(d.get('request') or {}).get('product', '')}."),
     'lic.afronden': ('ticketId', lambda b, d, r: f"{'Telefonie' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Licentie'} {'besteld' if (d.get('request') or {}).get('qty', 0) > 0 else 'afgezegd'} in {'IPOne' if (d.get('request') or {}).get('soort') == 'telefonie' else 'Pax8'} en verwerkt: "
@@ -517,7 +518,7 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 # documentatie, Microsoft 365 zonder ticketbalk-keuze, ...) met tekst en tijd in dat ticket. Alleen in het geheugen (per sessie).
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
-KOPPEL = ('bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.')
+KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.')
 NIET_KOPPELEN = ('oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.update.kijk', 'pf.vpn.klant', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web', 'ob.lijst', 'ob.status', 'ob.script', 'pf.script', 'ob.lezen', 'ob.meten')
 

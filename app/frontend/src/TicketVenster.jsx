@@ -5,7 +5,7 @@
 import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
-  SquareTerminal, ArrowLeft, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
+  SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
   ClipboardList, Laptop, Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
@@ -445,6 +445,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
   const cfg = (omg?.detail || {})[String(t.companyId)] || {};
   const heeftServer = (omg?.server || []).includes(String(t.companyId));
   const heeftInstall = (omg?.install || []).includes(String(t.companyId));
+  const [meerLic, setMeerLic] = useState(false);   // v2.144: losse licentieknoppen achter 'Meer'
   // Klant met een domeincontroller: AD-gebruikers alvast op de achtergrond ophalen (Nieuwe gebruiker / Uit dienst zijn dan direct klaar)
   useEffect(() => { if (heeftServer) api('omg.adusers', { companyId: t.companyId, vooraf: true }, { quiet: true, nobusy: true }).catch(() => {}); }, [heeftServer, t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   const tijd = () => boekTicketTijd(t, d.session, null, klaar);
@@ -497,10 +498,14 @@ function Acties({ d, t, omg, klaar, onClose }) {
         {t.kind === 'problem' && <div className="hint" style={{ margin: '2px 0 6px' }}>Dit is een problem: koppel incidenten en rond af in de kaart 'Incidenten van dit problem'.</div>}
       </Groep>}
       <Groep titel="Klant wil iets afnemen">
+        <Actie icon={KeyRound} v="p" titel="Licentie of abonnement regelen" uitleg="Nieuwe medewerker, medewerker weg, telefoon of tablet of iets extra: de app stelt voor wat er moet gebeuren (licentie, pakket, telefonie, abonnement) en regelt het in één keer"
+          onClick={() => { api('tl.open', { id: t.id }, { quiet: true }).catch(() => {}); import('./LicentieRegelen.jsx').then((m) => m.licentieRegelen(t)).then((r) => r && klaar()); }} />
         <Actie icon={Receipt} titel="Vaste prijs maken van dit ticket" uitleg="Prijs is al afgesproken met de klant (bijv. installatie of een klus): de app maakt een vaste prijs-contract en zet dit ticket daarop, eventueel met producten"
           onClick={() => import('./Contracten.jsx').then((m) => m.vastePrijsTicket({ id: t.companyId, name: t.company, contactId: t.contactId || '', ticket: { id: t.id, number: t.number, title: t.title } })).then((x) => x && klaar())} />
         <Actie icon={ClipboardList} titel="Offerte aanvragen bij sales" v="p" uitleg="Prijs nog afspreken of een grotere klus (producten, licenties, telefonie, abonnementen, arbeid): sales maakt de offerte en stuurt hem naar de klant, na akkoord van de klant regelt de app bestellen, contract en facturatie"
           onClick={() => offerteAanvragen(t).then((x) => x && klaar())} />
+        <Actie icon={meerLic ? ChevronUp : ChevronDown} titel={meerLic ? 'Minder' : 'Meer: losse licentieknoppen'} uitleg="De losse knoppen voor Pax8, IPOne en abonnementen (zoals eerder)" onClick={() => setMeerLic(!meerLic)} />
+        {meerLic && <>
         <Actie icon={KeyRound} titel="Vrije licenties bij de klant" uitleg="Eerst kijken: is er in Microsoft 365 nog een licentie vrij (niet toegewezen)? Dan hoeft er niets besteld te worden"
           onClick={() => openModal((close) => <><h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><KeyRound size={18} />Licenties van {t.company}</h3>
             <VrijeLicenties companyId={t.companyId} company={t.company} /><div className="foot"><button className="btn p" onClick={() => close(null)}>Sluiten</button></div></>, { wide: true })} />
@@ -517,6 +522,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
         <Actie icon={Phone} titel="Telefonie opzeggen (IPOne)" uitleg="Bijv. uit dienst: de directie zegt op bij IPOne en past het contract aan" onClick={() => telefonieAanvragen(t, -1).then(klaar)} />
         <Actie icon={Smartphone} titel="Abonnement of pakket +/-" uitleg="Telefoon- en tabletbeheer (Intune), Secudoc of een gebruiker erbij/eraf in het pakket: direct op het standaardcontract en naar Exact"
           onClick={() => abonnementWijzigen({ id: t.id, number: t.number, companyId: t.companyId, company: t.company }).then(klaar)} />
+        </>}
         <Actie icon={PackagePlus} titel="Voorraad / bestellen" uitleg="Product van de voorraad op het ticket, of laten bestellen" onClick={() => productenOpTicket(t).then(klaar)} />
         <Actie icon={Receipt} titel="Zelf gekocht (declaratie)" uitleg="Iets voor deze klant gekocht, bijv. een kabel in de winkel? Zet je declaratie als kosten op dit ticket (optioneel)"
           onClick={async () => { const m = await import('./Declaraties.jsx'); if (await m.gekochtVoorTicket({ id: t.id, number: t.number, title: t.title, company: t.company })) klaar(); }} />

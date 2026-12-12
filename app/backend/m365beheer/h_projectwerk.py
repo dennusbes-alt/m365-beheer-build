@@ -45,6 +45,8 @@ LINKS: dict[str, tuple] = {
     'securescore': ('Secure Score', 'm365', 'securescore', None),
     'nen7510': ('NEN 7510-check', 'm365', 'nen7510', None),
     'cstandaard': ('Inrichting NEN 7510 / NIS2 in Microsoft 365', 'm365', 'cstandaard', None),
+    'labels': ('Labelplan (na akkoord van de klant: in Microsoft 365 zetten)', 'labels', '', None),   # v2.145
+    'mlabels': ('Gevoeligheidslabels in Microsoft 365', 'm365', 'labels', None),
     'domeinen': ('Domeinen en DNS (SPF, DKIM)', 'm365', 'domeinen', None),
     'exchange': ('Exchange (transportregels, connectors)', 'm365', 'exchange', None),
     'bedreiging': ('Bedreigingsbeheer (spam, phishing, malware)', 'm365', 'bedreiging', None),
@@ -82,6 +84,7 @@ METINGEN = {'nen': 'NEN 7510-meting', 'nis2': 'NIS2-meting'}
 
 # Voorstel op basis van de taaktitel (voor taken zonder markering, bijv. uit oudere templates): eerste treffers tellen
 RADEN: list[tuple[str, list[str]]] = [
+    (r'gevoeligheidslabel|sensitivity label|classificatie', ['labels']),
     (r'(inricht|hardening|baseline|maatregelen).*(nen ?7510|nis ?2|microsoft 365)|(nen ?7510|nis ?2).*(inricht|maatregel|technisch)', ['cstandaard']),
     (r'voorwaardelijke toegang|conditional access', ['ca']),
     (r'\bmfa\b|meervoudig|aanmeldbeveiliging', ['mfa', 'auth']),

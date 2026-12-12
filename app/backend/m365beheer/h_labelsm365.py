@@ -1,0 +1,297 @@
+"""Gevoeligheidslabels in Microsoft 365 zetten volgens het labelplan (v2.145, 'lab.', Microsoft 365 > Compliance > Gevoeligheidslabels).
+
+Microsoft heeft geen Graph-API om gevoeligheidslabels aan te maken; dat kan alleen met Security & Compliance PowerShell (New-Label,
+New-LabelPolicy). De app gebruikt daarvoor dezelfde REST-route als de ExchangeOnlineManagement-module (Connect-IPPSSession):
+POST https://ps.compliance.protection.outlook.com/adminapi/beta/{tenant}/InvokeCommand met een token voor
+https://ps.compliance.protection.outlook.com (zelfde app-registratie en GDAP-rollen; Compliance Administrator of Security Administrator).
+Een doorverwijzing naar de regio van de klant (301/302/307/308) wordt opnieuw gepost.
+
+- `lab.stand`: labels en labelbeleid in de tenant (Security & Compliance; lukt dat niet, dan alleen-lezen via Graph beta).
+- `lab.plan {projectId?, profile?}`: het plan om toe te passen: het labelplan van het project (moet akkoord van de klant hebben) of het
+  standaardvoorstel ('algemeen' / 'zorg'), met de stappen die de app gaat doen (`stappen`).
+- `lab.toepassen {projectId?, profile?}`: per label New-Label of Set-Label (kleur, uitleg, markering, versleuteling, alleen binnen de
+  organisatie, labels voor Teams en sites), daarna één labelbeleid 'Justdata - Gevoeligheidslabels' voor iedereen met standaardlabel,
+  verplicht labelen en reden bij verlagen. Nog een keer uitvoeren werkt bij (niets dubbel). Met projectId: het plan krijgt `applied`
+  (kompasstap), de projecttaak voor de labels wordt afgerond en er komt een notitie bij die taak.
+Microsoft publiceert labels en beleid binnen 24 uur bij de gebruikers. NIET getest met een echte tenant (REST-route, hashtabellen als JSON).
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from datetime import datetime
+from typing import Any
+
+from .clients import NULL, ApiFout, _exo_fout, _sessie, _verstuur
+from .context import Ctx, api
+
+log = logging.getLogger('m365beheer')
+BELEID = 'Justdata - Gevoeligheidslabels'
+RECHTEN = 'VIEW,VIEWRIGHTSDATA,DOCEDIT,EDIT,PRINT,EXTRACT,REPLY,REPLYALL,FORWARD,OBJMODEL'
+TAAK_RE = r'gevoeligheidslabel|sensitivity label|\blabels?\b|classificatie'
+
+
+class Compliance:
+    """Security & Compliance-cmdlets via de REST-API van Connect-IPPSSession (zelfde vorm als clients.Exchange)."""
+
+    def __init__(self, tenant_id: str, token):
+        self.url = f'https://ps.compliance.protection.outlook.com/adminapi/beta/{tenant_id}/InvokeCommand'
+        self._token = token
+        self.s = _sessie()
+
+    def run(self, cmdlet: str, **params: Any) -> list[dict]:
+        body = {'CmdletInput': {'CmdletName': cmdlet, 'Parameters': {k: (None if v is NULL else v) for k, v in params.items() if v is not None}}}
+        uit, url = [], self.url
+        while url:
+            for _ in range(4):
+                h = {'Authorization': 'Bearer ' + self._token(), 'Content-Type': 'application/json', 'X-CmdletName': cmdlet,
+                     'X-ClientApplication': 'ExoManagementModule', 'Prefer': 'odata.maxpagesize=1000'}
+                r = _verstuur(self.s, 'POST', url, json=body, headers=h, timeout=180, allow_redirects=False)
+                if r.status_code in (301, 302, 307, 308) and r.headers.get('Location'):   # regio van de klant
+                    self.url = url = r.headers['Location']
+                    continue
+                if r.status_code in (429, 503):
+                    time.sleep(3)
+                    continue
+                break
+            if r.status_code >= 400:
+                raise ApiFout(_exo_fout(r), r.status_code)
+            if not r.content:
+                break
+            j = r.json()
+            v = j.get('value')
+            uit.extend(v if isinstance(v, list) else [j] if j else [])
+            url = j.get('@odata.nextLink')
+        return uit
+
+
+def _ipps(c: Ctx) -> Compliance:
+    return Compliance(c.t.id, lambda: c.t._auth.token(c.t.id, 'ipps'))
+
+
+def _naam(x: dict) -> str:
+    return str(x.get('DisplayName') or x.get('Name') or x.get('displayName') or x.get('name') or '')
+
+
+# ---------------------------------------------------------------- van labelplan naar cmdlet-parameters (los te testen)
+def _markering(tekst: str) -> tuple[bool, bool, str]:
+    """'Voettekst "Intern"' / 'Kop- en voettekst "X"' -> (kop, voet, tekst)."""
+    t = str(tekst or '').strip()
+    if not t:
+        return False, False, ''
+    m = re.search(r'["“”\']([^"“”\']+)["“”\']', t)
+    tekst_ = m.group(1) if m else t
+    laag = t.lower()
+    kop = bool(re.search(r'\bkop', laag))
+    voet = 'voet' in laag or not kop
+    return kop, voet, tekst_[:100]
+
+
+def label_params(x: dict, domeinen: list[str], containers: bool) -> dict:
+    """Parameters voor New-Label / Set-Label uit een label van het plan."""
+    p: dict[str, Any] = {'DisplayName': x['name'], 'Tooltip': (x.get('when') or x['name'])[:1000],
+                         'Comment': f"Labelplan Justdata. Voorbeelden: {x.get('examples') or '-'}"[:1000],
+                         'AdvancedSettings': {'color': x.get('color') or '#00aeef'},
+                         'ContentType': 'File, Email, Site, UnifiedGroup' if containers else 'File, Email'}
+    kop, voet, tekst = _markering(x.get('marking') or '')
+    p['ApplyContentMarkingFooterEnabled'] = voet and bool(tekst)
+    p['ApplyContentMarkingHeaderEnabled'] = kop and bool(tekst)
+    if voet and tekst:
+        p.update(ApplyContentMarkingFooterText=tekst, ApplyContentMarkingFooterFontSize=10, ApplyContentMarkingFooterFontColor='#000000', ApplyContentMarkingFooterAlignment='Center')
+    if kop and tekst:
+        p.update(ApplyContentMarkingHeaderText=tekst, ApplyContentMarkingHeaderFontSize=10, ApplyContentMarkingHeaderFontColor='#be2828', ApplyContentMarkingHeaderAlignment='Center')
+    if x.get('encrypt') or x.get('internalOnly'):
+        wie = [f'{d}:{RECHTEN}' for d in domeinen] if x.get('internalOnly') and domeinen else [f'AuthenticatedUsers:{RECHTEN}']
+        p.update(EncryptionEnabled=True, EncryptionProtectionType='Template', EncryptionRightsDefinitions=';'.join(wie),
+                 EncryptionContentExpiredOnDateInDaysOrNever='Never', EncryptionOfflineAccessDays=-1)
+    else:
+        p['EncryptionEnabled'] = False
+    if containers:   # Teams, groepen en sites: privacy en extern delen volgens het label
+        p.update(SiteAndGroupProtectionEnabled=True, SiteAndGroupProtectionPrivacy='Private' if (x.get('encrypt') or x.get('internalOnly')) else 'Unspecified',
+                 SiteAndGroupProtectionAllowGuestsToAccess=not x.get('internalOnly'))
+    return p
+
+
+def stappen(pl: dict, bestaand: list[str]) -> list[dict]:
+    """Wat de app gaat doen, in gewone taal (voor de controle vooraf)."""
+    best = {b.lower() for b in bestaand}
+    s = pl.get('settings') or {}
+    uit = []
+    for x in pl.get('labels') or []:
+        bits = [x.get('marking') or '', 'versleuteld' if x.get('encrypt') else '', 'alleen binnen de organisatie' if x.get('internalOnly') else '']
+        uit.append({'key': 'label:' + x['name'], 'title': f"Label '{x['name']}' {'bijwerken' if x['name'].lower() in best else 'aanmaken'}",
+                    'text': ', '.join(b for b in bits if b) or 'alleen het label (geen markering of versleuteling)', 'color': x.get('color')})
+    inst = [f"standaardlabel documenten: {s.get('defaultDoc') or 'geen'}", f"standaardlabel e-mail: {s.get('defaultMail') or 'geen'}",
+            'labelen verplicht' if s.get('mandatory') else 'labelen niet verplicht', 'reden vragen bij een lager label' if s.get('justify') else '']
+    uit.append({'key': 'beleid', 'title': f"Labelbeleid '{BELEID}' voor alle medewerkers", 'text': '; '.join(i for i in inst if i)})
+    if s.get('auto'):
+        uit.append({'key': 'auto', 'title': 'Automatisch labelen', 'text': 'Kan de app niet aanzetten (vraagt E5 of Purview); in Purview instellen.', 'manual': True})
+    return uit
+
+
+# ---------------------------------------------------------------- uitlezen
+def _labels(c: Ctx) -> tuple[list[dict], list[dict], str]:
+    """(labels, beleid, bron). Eerst Security & Compliance, anders Graph beta (alleen-lezen)."""
+    try:
+        cp = _ipps(c)
+        labels = cp.run('Get-Label')
+        try:
+            beleid = cp.run('Get-LabelPolicy')
+        except ApiFout as e:
+            log.info('Get-LabelPolicy: %s', e)
+            beleid = []
+        return labels, beleid, 'ipps'
+    except Exception as e:  # noqa: BLE001
+        log.info('Security & Compliance (Get-Label) bij %s: %s', c.t.id, e)
+        fout = str(e)
+    try:
+        from .h_readiness import BETA
+        v = c.g.get(BETA + '/security/informationProtection/sensitivityLabels').get('value', [])
+        return [{'DisplayName': x.get('name') or x.get('displayName'), 'Guid': x.get('id'), 'Tooltip': x.get('description') or x.get('toolTip') or '',
+                 'AdvancedSettings': {'color': x.get('color') or ''}, 'Disabled': not x.get('isActive', True)} for x in v], [], 'graph:' + fout[:200]
+    except Exception as e:  # noqa: BLE001
+        raise ApiFout(f'De gevoeligheidslabels van deze klant zijn niet te lezen: {fout[:200]}') from e
+
+
+def _kleur(x: dict) -> str:
+    a = x.get('AdvancedSettings') or x.get('Settings') or {}
+    if isinstance(a, dict):
+        return str(a.get('color') or a.get('Color') or '')
+    m = re.search(r'color\s*[,=]\s*\]?\s*(#[0-9a-fA-F]{6})', str(a))
+    return m.group(1) if m else ''
+
+
+@api('lab.stand')
+def lab_stand(c: Ctx, b: dict) -> dict:
+    labels, beleid, bron = _labels(c)
+    lijst = [{'name': _naam(x), 'id': str(x.get('Guid') or x.get('ImmutableId') or ''), 'color': _kleur(x), 'tooltip': str(x.get('Tooltip') or '')[:200],
+              'encrypt': bool(x.get('EncryptionEnabled')), 'disabled': bool(x.get('Disabled'))} for x in labels if _naam(x)]
+    bel = [{'name': _naam(x), 'labels': [str(y) for y in (x.get('Labels') or x.get('ScopedLabels') or [])], 'ours': _naam(x) == BELEID,
+            'mode': str(x.get('Mode') or '')} for x in beleid if _naam(x)]
+    return {'labels': lijst, 'policies': bel, 'source': 'ipps' if bron == 'ipps' else 'graph',
+            'reason': '' if bron == 'ipps' else ('Security & Compliance PowerShell is nu niet bereikbaar; alleen lezen via Graph. Toepassen lukt dan waarschijnlijk ook niet. '
+                                                 'Controleer of de GDAP-relatie de rol Compliance Administrator bevat. Melding: ' + bron[6:])}
+
+
+def _plan(c: Ctx, b: dict) -> tuple[dict, int | None, str]:
+    from .h_labelplan import INSTELLINGEN, VOORSTEL
+    if b.get('projectId'):
+        from .h_projectwerk import lees
+        pid = int(b['projectId'])
+        pl = lees(pid).get('labels')
+        if not pl:
+            raise ApiFout('Dit project heeft nog geen labelplan.')
+        if pl.get('status') not in ('akkoord', 'geinstrueerd'):
+            raise ApiFout('De klant heeft het labelplan nog niet goedgekeurd. Stuur het eerst naar de klant en zet het op "Klant is akkoord".')
+        return pl, pid, str(b.get('projectName') or '')
+    prof = 'zorg' if b.get('profile') == 'zorg' else 'algemeen'
+    return {'labels': VOORSTEL[prof], 'settings': dict(INSTELLINGEN), 'profile': prof}, None, ''
+
+
+@api('lab.plan')
+def lab_plan(c: Ctx, b: dict) -> dict:
+    pl, pid, _ = _plan(c, b)
+    try:
+        bestaand = [_naam(x) for x in _labels(c)[0]]
+    except ApiFout:
+        bestaand = []
+    return {'plan': pl, 'projectId': pid, 'steps': stappen(pl, bestaand), 'existing': bestaand}
+
+
+def _domeinen(c: Ctx) -> list[str]:
+    try:
+        return [d['id'] for d in c.t.domeinen if not str(d['id']).endswith('.mail.onmicrosoft.com')][:20]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+@api('lab.toepassen')
+def lab_toepassen(c: Ctx, b: dict) -> dict:
+    pl, pid, pnaam = _plan(c, b)
+    cp = _ipps(c)
+    s = pl.get('settings') or {}
+    containers = bool(s.get('containers'))
+    try:
+        bestaand = {(_naam(x)).lower(): x for x in cp.run('Get-Label')}
+    except ApiFout as e:
+        raise ApiFout(f'Security & Compliance PowerShell van deze klant is niet bereikbaar: {e}. Controleer of de GDAP-relatie de rol Compliance Administrator '
+                      'bevat; anders de labels in Microsoft Purview aanmaken volgens het labelplan.') from e
+    dom = _domeinen(c)
+    uit, guids = [], {}
+    for x in pl.get('labels') or []:
+        p = label_params(x, dom, containers)
+        oud = bestaand.get(x['name'].lower())
+        try:
+            try:
+                r = cp.run('Set-Label', Identity=str(oud.get('Guid') or oud.get('Name')), **p) if oud else cp.run('New-Label', Name=x['name'][:64], **p)
+            except ApiFout as e:
+                if not containers or not re.search(r'site|group|container|unified', str(e), re.I):
+                    raise
+                # labels voor Teams en sites staan bij deze klant (nog) niet aan in Entra: zonder die onderdelen
+                p = label_params(x, dom, False)
+                r = cp.run('Set-Label', Identity=str(oud.get('Guid') or oud.get('Name')), **p) if oud else cp.run('New-Label', Name=x['name'][:64], **p)
+                x = {**x, 'note': 'zonder Teams en sites (staat bij de klant niet aan)'}
+            g = (r[0] if r else {}).get('Guid') or (r[0] if r else {}).get('ImmutableId') or (oud or {}).get('Guid')
+            guids[x['name'].lower()] = str(g or '')
+            uit.append({'title': f"Label '{x['name']}'", 'ok': True, 'text': ('bijgewerkt' if oud else 'aangemaakt') + (f" ({x['note']})" if x.get('note') else '')})
+        except ApiFout as e:
+            uit.append({'title': f"Label '{x['name']}'", 'ok': False, 'text': str(e)[:300]})
+    namen = [x['name'] for x in pl.get('labels') or [] if guids.get(x['name'].lower()) is not None and any(u['ok'] and u['title'] == f"Label '{x['name']}'" for u in uit)]
+    if namen:
+        inst = {'requiredowngradejustification': 'true' if s.get('justify') else 'false', 'mandatory': 'true' if s.get('mandatory') else 'false'}
+        if s.get('defaultDoc') and guids.get(str(s['defaultDoc']).lower()):
+            inst['defaultlabelid'] = guids[str(s['defaultDoc']).lower()]
+        adv = {'OutlookDefaultLabel': guids.get(str(s.get('defaultMail') or '').lower()) or 'None'}
+        try:
+            try:
+                cp.run('Get-LabelPolicy', Identity=BELEID)
+                cp.run('Set-LabelPolicy', Identity=BELEID, AddLabels=namen, Settings=inst, AdvancedSettings=adv)
+                wat = 'bijgewerkt'
+            except ApiFout as e:
+                if not re.search(r'not found|niet gevonden|couldn.t be found|ManagementObjectNotFound', str(e), re.I):
+                    raise
+                cp.run('New-LabelPolicy', Name=BELEID, Labels=namen, ExchangeLocation='All', Comment='Labelplan Justdata', Settings=inst, AdvancedSettings=adv)
+                wat = 'aangemaakt'
+            uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': True, 'text': f"{wat} voor alle medewerkers; Microsoft zet het binnen 24 uur bij iedereen klaar."})
+        except ApiFout as e:
+            uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': False, 'text': str(e)[:300]})
+    if s.get('auto'):
+        uit.append({'title': 'Automatisch labelen', 'ok': False, 'manual': True, 'text': 'Niet door de app: vraagt E5 of Purview. Stel het in Microsoft Purview in.'})
+    goed = sum(1 for u in uit if u['ok'])
+    c.L(f"Gevoeligheidslabels toegepast{f' (project {pnaam or pid})' if pid else ''}: " + '; '.join(f"{u['title']} {'ok' if u['ok'] else 'NIET gelukt'}" for u in uit))
+    if pid:
+        _na_project(c, pid, uit)
+    return {'results': uit, 'ok': goed, 'failed': sum(1 for u in uit if not u['ok'] and not u.get('manual'))}
+
+
+def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:
+    """Plan krijgt 'applied' (kompas), projecttaak voor de labels afgerond + notitie (alleen als alles gelukt is)."""
+    from .h_projectklant import _ik
+    from .h_projectwerk import _bewaar, _lock, lees
+    alles = all(u['ok'] or u.get('manual') for u in uit)
+    try:
+        door = (_ik(c) or {}).get('name') or ''
+    except Exception:  # noqa: BLE001
+        door = ''
+    with _lock:
+        st = lees(pid, True)
+        if st.get('labels'):
+            st['labels']['applied'] = {'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'by': door, 'ok': alles, 'tenant': str(getattr(c.t, 'id', '') or ''),
+                                       'results': [{k: u.get(k) for k in ('title', 'ok', 'text')} for u in uit]}
+            _bewaar(pid, st)
+    try:
+        from . import h_autotask as A
+        from .context import API
+        d = API['pr.project'](c, {'id': pid})
+        taak = next((t for t in d.get('tasks') or [] if re.search(TAAK_RE, str(t.get('title') or ''), re.I) and not t.get('done')), None)
+        if taak:
+            tekst = 'Gevoeligheidslabels in Microsoft 365 gezet door de app:\n' + '\n'.join(f"- {u['title']}: {u['text'] if u['ok'] else 'NIET gelukt: ' + u['text']}" for u in uit)
+            try:
+                A._notitie(A._at(), int(taak['id']), 'Gevoeligheidslabels in Microsoft 365', tekst[:3000], A._instellingen(), soort='taak')
+            except ApiFout as e:
+                log.info('Notitie bij labeltaak %s: %s', taak['id'], e)
+            if alles:
+                API['pr.taak'](c, {'projectId': pid, 'id': taak['id'], 'status': 5})
+    except Exception as e:  # noqa: BLE001 - de labels staan er; taak bijwerken is bijzaak
+        log.info('Labeltaak afronden (project %s): %s', pid, e)

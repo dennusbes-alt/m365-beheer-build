@@ -13,6 +13,37 @@ const pad = (n) => String(n).padStart(2, '0');
 const lokaal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const toon = (s) => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
 
+// v2.145: waar en de klant uitnodigen, los te gebruiken (ook direct in het ticket, zonder 'Alle service calls')
+export const WAAR_LEEG = { plek: 'locatie', adres: '', uitnodigen: false, ont: { aan: [], cc: [], aanExtra: '', ccExtra: '' } };
+const PLEKKEN = [['locatie', 'Op locatie bij de klant'], ['online', 'Online (Teams)'], ['afstand', 'Op afstand (zonder de klant)'], ['kantoor', 'Bij Justdata']];
+export function waarGegevens(w) {
+  const { to, cc, fout } = adressen(w.ont);
+  const invite = w.uitnodigen && w.plek !== 'afstand' ? [...to, ...cc] : [];
+  return { invite, teams: w.plek === 'online', address: { locatie: w.adres.trim() || 'Op locatie bij de klant', online: 'Online (Teams)', afstand: 'Op afstand', kantoor: 'Bij Justdata' }[w.plek],
+    ok: !w.uitnodigen || w.plek === 'afstand' || (invite.length > 0 && !fout.length) };
+}
+export function WaarKeuze({ t, value: w, onChange }) {
+  const [contacten, setContacten] = useState(null);
+  const bedrijf = t.companyId ?? t.companyID;
+  const zet = (k, v) => onChange({ ...w, [k]: v });
+  useEffect(() => {
+    if (!w.uitnodigen || contacten || bedrijf == null) return;
+    api('at.contacten', { companyId: bedrijf, companyName: t.company || '' }, { quiet: true }).then((r) => {
+      const l = (r.contacts || []).filter((c) => c.email);
+      setContacten(l);
+      const eigen = l.find((c) => String(c.id) === String(t.contactId ?? t.contactID ?? ''));
+      if (!w.ont.aan.length) onChange({ ...w, ont: { ...w.ont, aan: eigen ? [eigen.email] : beginOntvangers(l).aan } });
+    }).catch(() => setContacten([]));
+  }, [w.uitnodigen]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (<div className="sc-waar">
+    <div className="pk-soorten">{PLEKKEN.map(([k, l]) => <button key={k} type="button" className={w.plek === k ? 'aan' : ''} onClick={() => zet('plek', k)}>{l}</button>)}</div>
+    {w.plek === 'locatie' && <input value={w.adres} onChange={(e) => zet('adres', e.target.value)} placeholder="Adres of ruimte (optioneel)" />}
+    {w.plek !== 'afstand' && <label className="check" style={{ marginTop: 6 }}><input type="checkbox" checked={w.uitnodigen} onChange={(e) => zet('uitnodigen', e.target.checked)} /> De klant uitnodigen (Outlook-uitnodiging{w.plek === 'online' ? ' met Teams-link' : ''}; komt ook als notitie op het ticket)</label>}
+    {w.uitnodigen && w.plek !== 'afstand' && (contacten ? <Ontvangers value={w.ont} onChange={(o) => zet('ont', o)} contacts={contacten} bedrijf={{ id: bedrijf, name: t.company }} ccHint="Bijv. een collega van de klant (optioneel)" />
+      : bedrijf == null ? <div className="hint">Geen klant op dit ticket: kies eerst een klant om iemand uit te nodigen.</div> : <Loading text="Contactpersonen ophalen..." />)}
+  </div>);
+}
+
 export function serviceCall(t) {
   return openModal((close) => <ServiceCall t={t} close={close} />, { xl: true });
 }
@@ -24,23 +55,9 @@ function ServiceCall({ t, close }) {
   const [v, setV] = useState({ who: '', datum: lokaal(morgen).slice(0, 10), van: '09:00', tot: '10:00', description: '' });
   const [bewerk, setBewerk] = useState(null);   // id van een bestaande service call
   const [gewijzigd, setGewijzigd] = useState(false);
-  const [plek, setPlek] = useState('locatie');   // v2.143: waar, en de klant uitnodigen
-  const [adres, setAdres] = useState('');
-  const [uitnodigen, setUitnodigen] = useState(false);
-  const [contacten, setContacten] = useState(null);
-  const [ont, setOnt] = useState({ aan: [], cc: [], aanExtra: '', ccExtra: '' });
-  const bedrijf = t.companyId ?? t.companyID;
-  useEffect(() => {
-    if (!uitnodigen || contacten || bedrijf == null) return;
-    api('at.contacten', { companyId: bedrijf, companyName: t.company || '' }, { quiet: true }).then((r) => {
-      const l = (r.contacts || []).filter((c) => c.email);
-      setContacten(l);
-      const eigen = l.find((c) => String(c.id) === String(t.contactId ?? t.contactID ?? ''));
-      setOnt((o) => ({ ...o, aan: eigen ? [eigen.email] : beginOntvangers(l).aan }));
-    }).catch(() => setContacten([]));
-  }, [uitnodigen]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { to: inTo, cc: inCc, fout: inFout } = adressen(ont);
-  const genodigden = uitnodigen && plek !== 'afstand' ? [...inTo, ...inCc] : [];
+  const [waar, setWaar] = useState(WAAR_LEEG);   // v2.143: waar, en de klant uitnodigen
+  const wg = waarGegevens(waar);
+  const genodigden = wg.invite;
   const laad = () => api('sc.lijst', { ticketId: t.id }, { quiet: true }).then((r) => setLijst(r.calls)).catch(() => setLijst([]));
   useEffect(() => {
     api('sc.opties', {}, { quiet: true }).then((r) => { setO(r); setV((x) => ({ ...x, who: x.who || r.me || '' })); }).catch((e) => setO({ error: e.message, people: [] }));
@@ -48,7 +65,7 @@ function ServiceCall({ t, close }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const z = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const duur = (u) => { const [h, m] = v.van.split(':').map(Number); const e = h * 60 + m + u * 60; setV({ ...v, tot: `${pad(Math.floor(e / 60) % 24)}:${pad(e % 60)}` }); };
-  const ok = v.who && v.datum && v.van && v.tot && v.tot > v.van && v.description.trim() && (bewerk || !uitnodigen || plek === 'afstand' || (genodigden.length && !inFout.length));
+  const ok = v.who && v.datum && v.van && v.tot && v.tot > v.van && v.description.trim() && (bewerk || wg.ok);
   const opslaan = async () => {
     const body = { start: `${v.datum}T${v.van}`, end: `${v.datum}T${v.tot}`, description: v.description.trim() };
     if (bewerk) {
@@ -56,8 +73,7 @@ function ServiceCall({ t, close }) {
       if (x) { toast(x.calendarError ? `Verplaatst in Autotask; agenda niet bijgewerkt: ${x.calendarError}` : 'Service call verplaatst (ook in de agenda).', x.calendarError ? 'e' : 'g'); setBewerk(null); setGewijzigd(true); laad(); }
       return;
     }
-    const waar = { locatie: adres.trim() || 'Op locatie bij de klant', online: 'Online (Teams)', afstand: 'Op afstand', kantoor: 'Bij Justdata' }[plek];
-    const x = await act('sc.nieuw', { ticketId: t.id, who: v.who, ...body, invite: genodigden, teams: plek === 'online', address: waar }, { msg: 'Service call inplannen...' });
+    const x = await act('sc.nieuw', { ticketId: t.id, who: v.who, ...body, invite: wg.invite, teams: wg.teams, address: wg.address }, { msg: 'Service call inplannen...' });
     if (x) {
       toast(`Service call ingepland${x.calendar ? ' en in de agenda gezet' : ''}${x.invited ? `; ${x.invited} genodigde(n) krijgen een uitnodiging` : ''}${x.planned ? '; ticket staat op Gepland' : ''}.`, 'g');
       if (x.calendarError) toast(`Niet in de agenda: ${x.calendarError}`, 'e');
@@ -108,12 +124,7 @@ function ServiceCall({ t, close }) {
         <textarea rows={3} value={v.description} onChange={z('description')} placeholder="Bijv. Laptop ophalen voor reparatie scherm, of: nieuwe pc installeren op locatie" />
         {!bewerk && <>
           <label className="f">Waar</label>
-          <div className="pk-soorten">{[['locatie', 'Op locatie bij de klant'], ['online', 'Online (Teams)'], ['afstand', 'Op afstand (zonder de klant)'], ['kantoor', 'Bij Justdata']].map(([k, l]) =>
-            <button key={k} type="button" className={plek === k ? 'aan' : ''} onClick={() => setPlek(k)}>{l}</button>)}</div>
-          {plek === 'locatie' && <input value={adres} onChange={(e) => setAdres(e.target.value)} placeholder="Adres of ruimte (optioneel)" />}
-          {plek !== 'afstand' && <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={uitnodigen} onChange={(e) => setUitnodigen(e.target.checked)} /> De klant uitnodigen (Outlook-uitnodiging{plek === 'online' ? ' met Teams-link' : ''}; komt ook als notitie op het ticket)</label>}
-          {uitnodigen && plek !== 'afstand' && (contacten ? <Ontvangers value={ont} onChange={setOnt} contacts={contacten} bedrijf={{ id: bedrijf, name: t.company }} ccHint="Bijv. een collega van de klant (optioneel)" />
-            : <Loading text="Contactpersonen ophalen..." />)}
+          <WaarKeuze t={t} value={waar} onChange={setWaar} />
         </>}
         {bewerk && lijst?.find((s) => s.id === bewerk)?.invite?.length > 0 && <div className="hint">De genodigden krijgen de nieuwe tijd van Outlook.</div>}
       </>}

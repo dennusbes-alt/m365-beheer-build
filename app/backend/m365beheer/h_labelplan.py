@@ -95,12 +95,20 @@ def stand(st: dict, kind: str | None, taken: list[dict]) -> dict | None:
     detail = [f"{len(pl.get('labels') or [])} labels: {', '.join(x['name'] for x in pl.get('labels') or [])}"] + ([f'{len(imp_open)} impactvraag/-vragen open'] if imp_open else [])
     if lab:
         detail.append(f"In de tenant: {lab['text']}")
+    ap = pl.get('applied') or {}
+    if ap:
+        detail.append(f"In Microsoft 365 gezet door de app op {ap.get('at')} ({ap.get('by')})" + ('' if ap.get('ok') else ', niet alles gelukt'))
+    if pl.get('status') == 'geinstrueerd' and ap.get('ok'):
+        return {'relevant': True, 'state': 'ok', 'text': 'Labels staan in Microsoft 365 en de medewerkers hebben de instructie gekregen.', 'detail': detail, 'action': 'Labelplan bekijken'}
+    if pl.get('status') == 'akkoord' and not ap.get('ok'):
+        return {'relevant': True, 'state': 'bezig', 'text': 'De klant is akkoord. Zet de labels met één klik in Microsoft 365 en stuur de medewerkers de instructie.', 'detail': detail,
+                'action': 'Labels in Microsoft 365 zetten'}
     if pl.get('status') == 'geinstrueerd' and lab and lab['status'] == 'ok':
         return {'relevant': True, 'state': 'ok', 'text': 'Labels staan in de tenant en de medewerkers hebben de instructie gekregen.', 'detail': detail, 'action': 'Labelplan bekijken'}
     if pl.get('status') == 'geinstrueerd':
         return {'relevant': True, 'state': 'bezig', 'text': 'Medewerkers zijn geïnstrueerd; controleer met een meting of de labels in de tenant staan.', 'detail': detail}
     if pl.get('status') == 'akkoord':
-        return {'relevant': True, 'state': 'bezig', 'text': 'De klant is akkoord. Zet de labels in Purview en stuur de medewerkers de instructie.', 'detail': detail,
+        return {'relevant': True, 'state': 'bezig', 'text': 'De labels staan in Microsoft 365. Stuur de medewerkers nu de instructie.', 'detail': detail,
                 'action': 'Instructie medewerkers'}
     return {'relevant': True, 'state': 'open' if imp_open else 'bezig', 'text': ('Beantwoord de impactvragen en ' if imp_open else '') + 'stuur het labelplan naar de klant voor akkoord.',
             'detail': detail, 'action': 'Labelplan afmaken'}
@@ -143,6 +151,8 @@ def pr_labels_zet(c: Ctx, b: dict) -> dict:
               'status': status, 'by': door.get('name') or '', 'at': datetime.now().strftime('%d-%m-%Y %H:%M')}
     with _lock:
         st = lees(pid, True)
+        if (st.get('labels') or {}).get('applied'):   # v2.145: in Microsoft 365 gezet blijft bewaard
+            schoon['applied'] = st['labels']['applied']
         st['labels'] = schoon
         _bewaar(pid, st)
     try:
