@@ -348,6 +348,7 @@ function BijComputers() {
       laad();
     } finally { setBezig(''); }
   };
+  const massa = (keys) => openModal((close) => <Massa d={d} keys={keys} close={close} />).then((r) => { if (r) laad(); });
   const linkZetten = async (driver, huidig) => {
     const url = window.prompt(`Downloadlink (https, zip met .inf) voor de driver '${driver}'.\nNodig als een nieuwe computer deze driver nog niet heeft. Leeg = weghalen.`, huidig || '');
     if (url === null) return;
@@ -366,7 +367,7 @@ function BijComputers() {
 
     {d.printers.length > 0 && <>
       <h3>Printers bij deze klant ({d.printers.length})</h3>
-      <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Adres</th><th>Driver</th><th>Op computers</th></tr></thead><tbody>
+      <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Adres</th><th>Driver</th><th>Op computers</th><th /></tr></thead><tbody>
         {d.printers.map((p) => <tr key={p.key}>
           <td><b>{p.name}</b>{p.names.length > 1 && <div className="hint" style={{ margin: 0 }}>ook: {p.names.filter((n) => n !== p.name).join(', ')}</div>}</td>
           <td>{SOORT_PC[p.kind] || p.kind}</td>
@@ -374,6 +375,7 @@ function BijComputers() {
           <td>{p.drivers.map((x) => <div key={x.name}>{x.name}{x.versions.length ? <small> ({x.versions.join(', ')}{x.versions.length > 1 ? ' - verschillende versies' : ''})</small> : ''}
             {p.kind === 'ip' && <> {x.url ? <Chip k="g" title={x.url}>downloadlink</Chip> : null} <button type="button" className="lnk" onClick={() => linkZetten(x.name, x.url)}>{x.url ? 'wijzigen' : 'downloadlink'}</button></>}</div>)}</td>
           <td title={p.computers.join(', ')}>{p.count} {p.defaultOn ? <small>(standaard op {p.defaultOn})</small> : ''}{!p.installable && <div className="hint" style={{ margin: 0 }}>niet op afstand te installeren</div>}</td>
+          <td>{p.installable && p.count < d.devices.length && <Btn s icon={Users} disabled={!!bezig} onClick={() => massa([p.key])} title="Op alle computers van deze klant zetten die hem nog niet hebben">Op alle computers</Btn>}</td>
         </tr>)}
       </tbody></table>
     </>}
@@ -392,7 +394,8 @@ function BijComputers() {
         <input type="checkbox" checked={kies.includes(p.key)} onChange={(e) => setKies(e.target.checked ? [...kies, p.key] : kies.filter((k) => k !== p.key))} />
         <span>{p.name} <small>{SOORT_PC[p.kind]} · {p.ip || p.path}{p.kind === 'ip' && p.drivers[0] && !p.drivers[0].url ? ' · zonder downloadlink' : ''}</small></span></label>)}
         {!d.printers.some((p) => p.installable) && <div className="hint">Nog geen printers om te installeren (eerst de computers uitlezen).</div>}</div>
-      <div className="btns"><Btn v="p" icon={Printer} disabled={!doel || !kies.length || !!bezig} onClick={installeer}>Installeren</Btn></div>
+      <div className="btns"><Btn v="p" icon={Printer} disabled={!doel || !kies.length || !!bezig} onClick={installeer}>Installeren</Btn>
+        <Btn icon={Users} disabled={!kies.length || !!bezig} onClick={() => massa(kies)} title="Deze printers op alle (of gekozen) computers van de klant zetten">Op alle computers zetten</Btn></div>
     </div>
 
     {d.devices.length > 0 && <>
@@ -405,4 +408,52 @@ function BijComputers() {
     </>}
     <div className="hint" style={{ marginTop: 14 }}>Nodig in Datto RMM (eenmalig): de componenten 'Printers inventaris' en 'Printer installeren' met de scripts uit server/datto/.</div>
   </div>);
+}
+
+// ---------------------------------------------------------------- massaal uitrollen (Datto)
+function Massa({ d, keys, close }) {
+  const heeft = Object.fromEntries(d.computers.map((c) => [c.name, new Set(c.printers)]));
+  const mist = (x) => keys.some((k) => !heeft[x.name]?.has(k));
+  const [kies, setKies] = useState(d.devices.filter((x) => x.online && mist(x)).map((x) => x.uid));
+  const [stand, setStand] = useState(null);
+  const namen = d.printers.filter((p) => keys.includes(p.key)).map((p) => p.name);
+  const start = async () => {
+    const r = await act('prt.installeer.massa', { printers: keys, devices: kies }, { msg: 'Printers uitrollen via Datto...' });
+    if (!r) return;
+    const st = { totaal: r.jobs.length, klaar: [], fout: [...(r.errors || [])], offline: r.offline || [] };
+    setStand({ ...st });
+    let open = [...r.jobs];
+    for (let i = 0; i < 60 && open.length; i += 1) {
+      await wacht(5000);
+      const res = await Promise.all(open.map((j) => api('prt.job', { job: j.job, device: j.device }, { quiet: true }).catch(() => null)));
+      open = open.filter((j, n) => {
+        const x = res[n];
+        if (!x?.done) return true;
+        if (x.ok) st.klaar.push(j.name); else st.fout.push(`${j.name}: ${x.text || 'niet gelukt'}`);
+        return false;
+      });
+      setStand({ ...st, bezig: open.length });
+    }
+    st.fout.push(...open.map((j) => `${j.name}: nog geen antwoord (kijk later bij de computer)`));
+    setStand({ ...st, bezig: 0, klaarAlles: true });
+    if (r.jobs.length) api('prt.inventaris.start', { devices: r.jobs.map((j) => j.device) }, { quiet: true }).catch(() => null);
+  };
+  return (<>
+    <h3>Uitrollen: {namen.join(', ')}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Via Datto RMM op elke gekozen computer. Computers die de printer al hebben, worden overgeslagen. Offline computers kunnen later (of via Servicedesk &gt; Apparaten &gt; Printer toevoegen).</div>
+    {!stand && <>
+      <div className="btns" style={{ margin: '4px 0' }}><button type="button" className="lnk" onClick={() => setKies(d.devices.filter((x) => x.online && mist(x)).map((x) => x.uid))}>alle die hem missen</button>
+        <button type="button" className="lnk" onClick={() => setKies([])}>niets</button></div>
+      <div className="prb-keuze" style={{ maxHeight: 320, overflow: 'auto' }}>{d.devices.map((x) => <label key={x.uid} className="chk">
+        <input type="checkbox" disabled={!x.online || !mist(x)} checked={kies.includes(x.uid)} onChange={(e) => setKies(e.target.checked ? [...kies, x.uid] : kies.filter((u) => u !== x.uid))} />
+        <span>{x.name}{x.user ? <small> ({x.user})</small> : ''}{!mist(x) ? <small> - heeft hem al</small> : !x.online ? <small> - offline</small> : !x.read ? <small> - nog niet uitgelezen</small> : ''}</span></label>)}</div>
+    </>}
+    {stand && <Msg kind={stand.klaarAlles ? (stand.fout.length ? 'warn' : 'ok') : 'info'}>
+      {stand.klaarAlles ? 'Klaar.' : `Bezig: ${stand.totaal - (stand.bezig ?? stand.totaal)} van ${stand.totaal} computer(s) klaar...`} Gelukt: {stand.klaar.length}{stand.klaar.length ? ` (${stand.klaar.join(', ')})` : ''}.
+      {stand.fout.length > 0 && <div>Niet gelukt: {stand.fout.join('; ')}</div>}
+      {stand.offline.length > 0 && <div>Offline (niet gedaan): {stand.offline.join(', ')}</div>}
+    </Msg>}
+    <div className="foot">{!stand ? <><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Users} disabled={!kies.length} onClick={start}>Op {kies.length} computer(s) zetten</Btn></>
+      : <Btn v="p" disabled={!stand.klaarAlles} onClick={() => close(true)}>Sluiten</Btn>}</div>
+  </>);
 }

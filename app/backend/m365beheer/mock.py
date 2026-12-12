@@ -129,7 +129,7 @@ def _t(c, b):
         VOORTGANG.pop(b['id'], None)
     time.sleep(0.8)
     STAAT['tenant'] = b['id']
-    c.staat.tenants[b['id']] = SimpleNamespace(naam=next(k['name'] for k in KLANTEN if k['id'] == b['id']))
+    c.staat.tenants[b['id']] = SimpleNamespace(id=b['id'], naam=next(k['name'] for k in KLANTEN if k['id'] == b['id']))
     return _info(b['id'])
 
 
@@ -7026,6 +7026,9 @@ _HPB._sync = lambda c, mid: None
 _PB_GED: dict = {}
 _HPB._gedeeld = lambda k: dict(_PB_GED.get(k) or {})
 _HPB._gedeeld_zet = lambda k, tid, w: _PB_GED.setdefault(k, {}).__setitem__(tid, w)
+# Servicedesk > Apparaten > Printer toevoegen: KOR-LT-001 = de nieuwe laptop, KOR-PC-RECEPTIE = de receptie-pc van de printertest
+_PB_SD = {'d-1': 'dpc3', 'd-2': 'dpc1'}
+_HPB._apparaat_ctx = lambda c, uid: (next(x for x in _HPB._datto_apparaten() if x['uid'] == _PB_SD.get(str(uid), 'dpc3')), {'uid': 'site1', 'name': 'Bakkerij De Korenaar'}, 't-1111')
 
 
 # ---- v2.146: AI buiten Copilot nagebootst

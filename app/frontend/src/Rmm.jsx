@@ -2,12 +2,13 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useState } from 'react';
-import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
 import { act, api, lees, rust } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
 import { naarM365, useM365 } from './koppelingen.js';
 import { EdrBlok } from './Edr.jsx';
+import { printerToevoegen } from './PrintersApparaat.jsx';
 import { ApparaatKiezer } from './Apparaatkiezer.jsx';
 import { openConsole, useConsole } from './consoleKnop.js';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
@@ -358,6 +359,7 @@ export function Apparaten() {
               <Btn icon={KeyRound} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => justdataAccount([x])}
                 title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Wachtwoord van het lokale beheeraccount justdata opnieuw instellen (of het account aanmaken als het ontbreekt)'}>Wachtwoord justdata resetten</Btn>
               <Btn icon={Play} onClick={() => componentUitvoeren(null, [x])}>Datto-component uitvoeren</Btn>
+              <Btn icon={Printer} disabled={!!x.os && !/windows/i.test(x.os)} onClick={() => printerToevoegen(x)} title={x.os && !/windows/i.test(x.os) ? 'Alleen voor Windows-computers' : 'Een printer van dit bedrijf op deze computer zetten (zelfde printers als bij de collega\'s)'}>Printer toevoegen</Btn>
               {x.siteUid && <Btn icon={Download} onClick={() => openAgent(x.siteUid, x.site)} title="Agent van deze klant: voor een nieuwe computer bij dezelfde klant">Agent van deze klant</Btn>}
             </div>
             {det && !det.window && <div className="hint">Web remote opent in de browser; klik onderin op Klaar als je klaar bent.</div>}

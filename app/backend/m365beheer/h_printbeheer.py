@@ -838,9 +838,8 @@ def samenvoegen(computers: dict, links: dict) -> list[dict]:
     return sorted(uit, key=lambda x: (not x['installable'], -x['count'], x['name'].lower()))
 
 
-def _inv_verwerken(c: Ctx) -> dict:
-    """Lopende uitleesjobs nalopen; klaar = in de gedeelde inventaris."""
-    tid = _tid(c)
+def _inv_verwerken(tid: str) -> dict:
+    """Lopende uitleesjobs nalopen; klaar = in de gedeelde inventaris. tid = tenant-ID, of 'site:<uid>' voor een klant zonder Microsoft 365."""
     st = _gedeeld('printer-inventaris').get(tid) or {'computers': {}}
     jobs = dict((_JOBS.get(tid) or {}).get('inv') or {})
     if not jobs:
@@ -883,7 +882,11 @@ def prt_inventaris(c: Ctx, b: dict) -> dict:
         log.info('Datto-site voor printers: %s', e)
     if not site:
         return {'site': None, 'printers': [], 'computers': [], 'devices': []}
-    st = _inv_verwerken(c)
+    return _inventaris(_tid(c), site)
+
+
+def _inventaris(tid: str, site: dict) -> dict:
+    st = _inv_verwerken(tid)
     links = {k: v for k, v in _gedeeld('printer-drivers').items() if v}
     comps = st.get('computers') or {}
     devs = []
@@ -901,10 +904,15 @@ def prt_inventaris_start(c: Ctx, b: dict) -> dict:
     site = _site(c)
     if not site:
         raise ApiFout('Kies eerst de Datto-site van deze klant.')
-    devs = [d for d in _site_apparaten(site) if d.get('online') and (not b.get('devices') or d['uid'] in b['devices'])]
+    gestart = _inv_start(_tid(c), site, b.get('devices'))
+    c.L(f"Printers uitlezen op {gestart} computer(s) van {site.get('name')} (Datto, alleen lezen).")
+    return {'started': gestart, 'offline': len(_site_apparaten(site)) - len([d for d in _site_apparaten(site) if d.get('online')])}
+
+
+def _inv_start(tid: str, site: dict, alleen: list | None = None) -> int:
+    devs = [d for d in _site_apparaten(site) if d.get('online') and (not alleen or d['uid'] in alleen)]
     if not devs:
         raise ApiFout('Er staat nu geen enkele computer van deze klant online in Datto RMM.')
-    tid = _tid(c)
     gestart = 0
     for d in devs[:150]:
         if d['uid'] in ((_JOBS.get(tid) or {}).get('inv') or {}):
@@ -915,8 +923,7 @@ def prt_inventaris_start(c: Ctx, b: dict) -> dict:
             t.setdefault('inv', {})[d['uid']] = {'job': j['uid'], 'name': d['name'], 'start': time.time()}
             t['invTotal'] = len(t['inv'])
         gestart += 1
-    c.L(f"Printers uitlezen op {gestart} computer(s) van {site.get('name')} (Datto, alleen lezen).")
-    return {'started': gestart, 'offline': len(_site_apparaten(site)) - len([d for d in _site_apparaten(site) if d.get('online')])}
+    return gestart
 
 
 @api('prt.site.kies')
@@ -953,17 +960,130 @@ def prt_installeer(c: Ctx, b: dict) -> dict:
     dev = next((d for d in inv['devices'] if d['uid'] == b.get('device')), None)
     if not dev:
         raise ApiFout('Kies een computer van deze klant.')
+    return _installeer(c, dev, inv, b.get('printers') or [])
+
+
+def _te_installeren(inv: dict, keys: list) -> list[dict]:
     per = {p['key']: p for p in inv['printers']}
     lijst = []
-    for k in b.get('printers') or []:
+    for k in keys:
         p = per.get(k)
         if not p or not p['installable']:
             continue
         d = p['drivers'][0] if p['drivers'] else {}
         lijst.append({'name': p['name'], 'kind': p['kind'], 'ip': p['ip'], 'path': p['path'], 'driver': d.get('name') or '', 'driverUrl': d.get('url') or ''})
+    return lijst
+
+
+def _installeer(c: Ctx, dev: dict, inv: dict, keys: list) -> dict:
+    lijst = _te_installeren(inv, keys)
     if not lijst:
         raise ApiFout('Kies minstens een printer die te installeren is (netwerkprinter of printer van een printserver).')
     var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
     j = _datto_job(dev['uid'], f"Printer installeren: {len(lijst)} printer(s) op {dev['name']}", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
     c.L(f"Printers op {dev['name']} zetten via Datto: {', '.join(x['name'] for x in lijst)}.")
     return {'job': j['uid'], 'device': dev['uid'], 'text': f"{len(lijst)} printer(s) worden op {dev['name']} gezet."}
+
+
+def massa_plan(inv: dict, keys: list, alleen: list | None) -> dict:
+    """Pure functie: per computer welke van de gekozen printers er nog niet op staan. {doen: [(dev, [keys])], offline: [naam], al: n}"""
+    heeft = {x['name']: set(x['printers']) for x in inv.get('computers') or []}
+    doen, offline, al = [], [], 0
+    for d in inv.get('devices') or []:
+        if alleen and d['uid'] not in alleen:
+            continue
+        mist = [k for k in keys if k not in heeft.get(d['name'], set())]
+        if not mist:
+            al += 1
+            continue
+        if not d.get('online'):
+            offline.append(d['name'])
+            continue
+        doen.append((d, mist))
+    return {'doen': doen, 'offline': offline, 'al': al}
+
+
+@api('prt.installeer.massa')
+def prt_installeer_massa(c: Ctx, b: dict) -> dict:
+    """{printers: [key], devices?: [uid]}: printers op alle (of de gekozen) computers van de klant zetten waar ze nog niet staan (Datto)."""
+    inv = prt_inventaris(c, {})
+    if not inv.get('site'):
+        raise ApiFout('Kies eerst de Datto-site van deze klant.')
+    keys = [p['key'] for p in inv['printers'] if p['key'] in set(b.get('printers') or []) and p['installable']]
+    if not keys:
+        raise ApiFout('Kies minstens een printer die te installeren is.')
+    plan = massa_plan(inv, keys, b.get('devices'))
+    jobs, fouten = [], []
+    for d, mist in plan['doen'][:150]:
+        lijst = _te_installeren(inv, mist)
+        try:
+            var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
+            j = _datto_job(d['uid'], f"Printer installeren: {len(lijst)} printer(s) op {d['name']}", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
+            jobs.append({'job': j['uid'], 'device': d['uid'], 'name': d['name']})
+        except ApiFout as e:
+            if not jobs and 'ComStore' in str(e):
+                raise
+            fouten.append(f"{d['name']}: {e}")
+    namen = ', '.join(p['name'] for p in inv['printers'] if p['key'] in keys)
+    c.L(f"Printers massaal uitrollen via Datto ({namen}): {len(jobs)} computer(s) gestart, {len(plan['offline'])} offline, {plan['al']} hadden ze al.")
+    return {'jobs': jobs, 'offline': plan['offline'], 'already': plan['al'], 'errors': fouten}
+
+
+# ================================================================ printers vanuit Servicedesk > Apparaten (zonder gekozen klant)
+def _sleutel_van_site(c: Ctx, site_uid: str, site_naam: str) -> str:
+    """Welke klant hoort bij deze Datto-site: zelf gekozen site, anders via het Autotask-bedrijf; zonder Microsoft 365 'site:<uid>'."""
+    for tid, s in (_gedeeld('printer-sites') or {}).items():
+        if isinstance(s, dict) and s.get('uid') == site_uid:
+            return tid
+    try:
+        from . import h_rmm as R
+        from .h_koppel import klant
+        bedr = R._bedrijf(site_uid, site_naam)
+        if bedr:
+            if int(bedr['id']) == 0:
+                return str(c.staat.auth.home_tenant or f'site:{site_uid}')
+            tid = klant(c.staat, companyId=bedr['id']).get('tid')
+            if tid:
+                return tid
+    except Exception as e:  # noqa: BLE001
+        log.info('Klant bij Datto-site %s: %s', site_naam, str(e)[:150])
+    return f'site:{site_uid}'
+
+
+def _apparaat_ctx(c: Ctx, uid: str) -> tuple[dict, dict, str]:
+    d = next((x for x in _datto_apparaten() if x['uid'] == str(uid)), None)
+    if not d or not d.get('siteUid'):
+        raise ApiFout('Dit apparaat staat niet (meer) in Datto RMM.')
+    site = {'uid': d['siteUid'], 'name': d.get('site') or ''}
+    return d, site, _sleutel_van_site(c, site['uid'], site['name'])
+
+
+@api('rmm.printers')
+def rmm_printers(c: Ctx, b: dict) -> dict:
+    """Printers van het bedrijf van dit apparaat (uit de uitgelezen computers) en welke er al op dit apparaat staan."""
+    d, site, tid = _apparaat_ctx(c, b['uid'])
+    inv = _inventaris(tid, site)
+    heeft = set(next((x['printers'] for x in inv['computers'] if x['name'] == d['name']), []))
+    gelezen = next((x['at'] for x in inv['computers'] if x['name'] == d['name']), '')
+    printers = [{'key': p['key'], 'name': p['name'], 'kind': p['kind'], 'ip': p['ip'], 'path': p['path'], 'count': p['count'], 'has': p['key'] in heeft,
+                 'noLink': p['kind'] == 'ip' and bool(p['drivers']) and not p['drivers'][0].get('url')} for p in inv['printers'] if p['installable']]
+    return {'site': site, 'at': inv.get('at') or '', 'running': inv.get('running', 0), 'total': inv.get('total', 0), 'read': gelezen,
+            'computers': len([x for x in inv['computers'] if x['printers']]), 'online': bool(d.get('online')), 'windows': 'windows' in str(d.get('os') or '').lower(),
+            'printers': printers}
+
+
+@api('rmm.printers.uitlezen')
+def rmm_printers_uitlezen(c: Ctx, b: dict) -> dict:
+    """Alle online computers van dit bedrijf uitlezen (alleen lezen), zodat de app weet welke printers er zijn."""
+    d, site, tid = _apparaat_ctx(c, b['uid'])
+    n = _inv_start(tid, site, None)
+    c.L(f"Printers uitlezen op {n} computer(s) van {site['name']} (Datto, alleen lezen), vanuit apparaat {d['name']}.")
+    return {'started': n}
+
+
+@api('rmm.printers.installeer')
+def rmm_printers_installeer(c: Ctx, b: dict) -> dict:
+    d, site, tid = _apparaat_ctx(c, b['uid'])
+    if not d.get('online'):
+        raise ApiFout(f"{d['name']} staat offline in Datto RMM.")
+    return _installeer(c, {'uid': d['uid'], 'name': d['name']}, _inventaris(tid, site), b.get('printers') or [])
