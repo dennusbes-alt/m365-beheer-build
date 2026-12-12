@@ -2958,6 +2958,11 @@ _EDR_AGENTS.extend([
     {'id': 'g7', 'hostname': 'VB-DC01', 'ipstring': '10.3.0.2', 'active': True, 'heartbeat': '2026-12-12T08:21:00Z', 'isolated': False, 'locationId': 'l2',
      'os': 'Windows Server 2022', 'licenses': ['EDR', 'AV']}])
 _EDR_EXT.append({'id': 'e6', 'name': 'Evidence Collector', 'type': 'response', 'description': 'Verzamelt forensische gegevens van het apparaat.'})
+# zoals in de echte omgeving: sommige extensies staan er dubbel in (oude en nieuwe versie)
+_EDR_EXT += [{'id': 'e7', 'name': 'Delete File', 'type': 'response', 'description': 'Deletes a file by path', 'args': {'path': ''}, 'updatedOn': '2025-01-01T00:00:00Z'},
+             {'id': 'e8', 'name': 'Evidence Collector', 'type': 'response', 'description': 'Collects raw event logs.', 'updatedOn': '2024-01-01T00:00:00Z'},
+             {'id': 'e9', 'name': 'Quarantine File', 'type': 'response', 'description': 'Quarantines a file by path', 'args': {'path': ''}},
+             {'id': 'e10', 'name': 'Force System Reboot', 'type': 'response', 'description': 'Forces system reboot after delay'}]
 _EDR_TAKEN: dict = {}
 _EDR_Q = [{'id': f'q{_i}', 'agentId': 'g6', 'hostname': 'VB-RDS01', 'path': _TMP_ASP + f'app_web_logon.aspx.{_i}.dll', 'threatName': 'TR/Dropper.Gen',
            'quarantinedOn': f'2026-12-12T07:{11 + _i:02d}:05Z', 'status': 'quarantined', 'sha256': f'{_i}' * 64} for _i in range(6)]

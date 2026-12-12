@@ -147,6 +147,17 @@ function Meldingen({ kop, openApparaat }) {
     });
   const filtersAan = Object.entries(f).filter(([k, w]) => k !== 'sorteer' && w).length + (org ? 1 : 0) + (ernst ? 1 : 0);
   const kiesMelding = (id) => { setOpenHost(null); setOpen(id); };
+  const bulk = async (actie) => {
+    const gekozen = alle.filter((a) => sel.includes(a.id));
+    const hosts = [...new Set(gekozen.map((a) => a.hostname))];
+    const t = BULK_TEKST[actie];
+    if (!await ask(`${t.vraag(gekozen.length, hosts.length)}\n\n${t.uitleg}\n\nApparaten: ${hosts.slice(0, 6).join(', ')}${hosts.length > 6 ? ` en nog ${hosts.length - 6}` : ''}.`, t.knop, t.gevaar)) return;
+    const r = await act('edr.bulk', { ids: sel, action: actie }, { msg: `${t.knop}: ${gekozen.length} melding(en)...` });
+    if (!r) return;
+    const reden = [...new Set((r.skipped || []).map((x) => x.why))];
+    toast(`${t.knop}: ${r.ok} aangevraagd${r.skipped?.length ? `, ${r.skipped.length} overgeslagen (${reden.slice(0, 2).join('; ')})` : ''}${r.errors?.length ? `, mislukt: ${r.errors.slice(0, 2).join('; ')}` : ''}. De status volg je bij Acties en isolatie.`, r.errors?.length || !r.ok ? 'e' : 'g');
+    setSel([]); laad(true);
+  };
   const afhandelen = async (ids, undo = false) => {
     const gekozen = alle.filter((a) => ids.includes(a.id));
     const r = undo ? { note: '' } : await openModal((close) => <Afhandelen n={ids.length} meldingen={gekozen} close={close} />, { wide: true });
@@ -234,6 +245,11 @@ function Meldingen({ kop, openApparaat }) {
               {archief ? <Btn s icon={RotateCcw} onClick={() => afhandelen(sel, true)}>Weer openzetten</Btn>
                 : <><Btn s v="p" icon={CheckCircle2} onClick={() => afhandelen(sel)}>Afhandelen</Btn>
                   <Btn s icon={UserCheck} onClick={() => oppakken(sel)}>Ik pak dit op</Btn>
+                  <span className="edr-bulk-sep" />
+                  <Btn s icon={Archive} onClick={() => bulk('quarantaine')} title="Bestand van elke gekozen melding in quarantaine zetten">In quarantaine</Btn>
+                  <Btn s icon={RotateCcw} onClick={() => bulk('terugzetten')} title="Bestand van elke gekozen melding terugzetten uit quarantaine (vals alarm)">Terugzetten</Btn>
+                  <Btn s v="d" icon={Trash2} onClick={() => bulk('verwijderen')} title="Bestand van elke gekozen melding definitief verwijderen (uit quarantaine of van het apparaat)">Bestand verwijderen</Btn>
+                  <Btn s icon={XCircle} onClick={() => bulk('stoppen')} title="Proces van elke gekozen melding stoppen">Proces stoppen</Btn>
                   <Btn s icon={MessageSquare} onClick={async () => { const t = await openModal((close) => <NotitieVenster n={sel.length} close={close} />); if (t && await act('edr.notitie', { ids: sel, text: t }, { msg: 'Notitie opslaan...' })) { toast('Notitie opgeslagen.', 'g'); laad(true); } }}>Notitie</Btn></>}</>}
           </div>
           <div className="sdq-lijst">
@@ -370,6 +386,20 @@ const SNEL = [
   [/delete file|remove file|verwijder/i, 'Bestand verwijderen', Trash2, 'Verwijdert het bestand van de melding definitief.'],
   [/reboot|restart/i, 'Herstarten', Power, 'Herstart het apparaat geforceerd (de gebruiker verliest niet-opgeslagen werk).'],
 ];
+// Respons-acties in gewone taal (de Engelse naam van Datto EDR staat er klein onder)
+const NAMEN = [
+  [/^host isolation$/i, 'Apparaat isoleren', Lock, 'Haalt het apparaat van het netwerk; alleen nog verbinding met Datto EDR.'],
+  [/isolation restore/i, 'Isolatie opheffen', Unlock, 'Het apparaat krijgt weer gewoon netwerktoegang.'],
+  [/evidence|collect/i, 'Bewijs verzamelen', FileSearch, 'Verzamelt logboeken, gebeurtenissen en geschiedenis van het apparaat in een zip voor onderzoek.'],
+  [/terminate|kill/i, 'Proces stoppen', XCircle, 'Beëindigt het proces van de melding.'],
+  [/quarantin/i, 'In quarantaine zetten', Archive, 'Zet het bestand van de melding apart, zodat het niet meer kan starten.'],
+  [/restore file|release/i, 'Terugzetten uit quarantaine', RotateCcw, 'Zet een bestand uit quarantaine terug op zijn plek.'],
+  [/delete|remove/i, 'Bestand verwijderen', Trash2, 'Verwijdert het bestand van de melding definitief van het apparaat.'],
+  [/reboot|restart/i, 'Apparaat herstarten', Power, 'Herstart het apparaat geforceerd; de gebruiker verliest niet-opgeslagen werk.'],
+  [/scan/i, 'Apparaat scannen', ShieldCheck, 'Start een scan op het apparaat.'],
+];
+export const actieNaam = (naam) => { const x = NAMEN.find(([re]) => re.test(naam || '')); return x ? { label: x[1], icon: x[2], uitleg: x[3] } : { label: naam, icon: Zap, uitleg: '' }; };
+
 const STATE = { bezig: ['b', 'loopt'], klaar: ['g', 'klaar'], mislukt: ['r', 'mislukt'], onbekend: ['mu', 'status onbekend'] };
 
 function Tijdlijn({ d, a }) {
@@ -382,8 +412,8 @@ function Tijdlijn({ d, a }) {
   (d.comments || []).forEach((n) => items.push({ at: n.at, k: 'b', t: `Opmerking in Datto EDR van ${n.by}`, x: n.t }));
   (d.acties || []).forEach((x) => {
     const [kl, lab] = STATE[x.state] || STATE.onbekend;
-    items.push({ at: x.at, k: kl, bezig: x.state === 'bezig', t: `${x.extension} (${lab}) · gestart door ${x.by}${x.origin === 'edr' ? ' in Datto EDR' : ''}`,
-      x: [x.status && x.status !== lab ? `Status: ${x.status}` : '', x.done ? `Klaar: ${x.done}` : '', x.message].filter(Boolean).join(' · '), out: x.output, link: x.link });
+    items.push({ at: x.at, k: kl, bezig: x.state === 'bezig', t: `${actieNaam(x.extension).label} (${lab}) · gestart door ${x.by}${x.origin === 'edr' ? ' in Datto EDR' : ''}`,
+      x: [x.status && x.status !== lab ? `Status: ${x.status}` : '', x.done ? `Klaar: ${x.done}` : '', x.message].filter(Boolean).join(' · '), actie: x });
   });
   if (d.dossier?.handledAt) items.push({ at: d.dossier.handledAt, k: 'g', t: `Afgehandeld door ${d.dossier.handledBy}: ${d.dossier.reason || ''}`, x: d.dossier.handledNote });
   const sleutel = (t) => { const m = String(t || '').match(/(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]} ${m[4]}:${m[5]}` : String(t || ''); };
@@ -392,9 +422,19 @@ function Tijdlijn({ d, a }) {
     <div className="edr-tijdlijn">{items.map((it, i) => (
       <div key={i} className="edr-tl"><i className={(it.k || '') + (it.bezig ? ' bezig' : '')} />
         <div className="m"><b>{it.t}</b><small>{nlTijd(it.at)}</small>{it.x && <div>{it.x}</div>}
-          {it.out && <pre>{it.out}</pre>}
-          {it.link && <button type="button" className="linkknop" onClick={() => openUrl(it.link)}><ExternalLink size={12} /> Resultaat openen</button>}</div></div>))}</div>);
+          {it.actie && <Uitvoer x={it.actie} />}</div></div>))}</div>);
 }
+
+const BULK_TEKST = {
+  quarantaine: { knop: 'In quarantaine', gevaar: false, vraag: (n, h) => `Het bestand van ${n} melding(en) op ${h} apparaat/apparaten in quarantaine zetten?`,
+    uitleg: 'Bestanden die al in quarantaine staan worden overgeslagen. Het gebeurt bij de volgende check-in van de agent.' },
+  terugzetten: { knop: 'Terugzetten', gevaar: false, vraag: (n, h) => `Het bestand van ${n} melding(en) op ${h} apparaat/apparaten terugzetten uit quarantaine?`,
+    uitleg: 'Doe dit alleen als het om vals alarm gaat. Het bestand komt terug op de oorspronkelijke plek; maak ook een exclusion, anders meldt Datto AV het opnieuw.' },
+  verwijderen: { knop: 'Bestand verwijderen', gevaar: true, vraag: (n, h) => `Het bestand van ${n} melding(en) op ${h} apparaat/apparaten definitief verwijderen?`,
+    uitleg: 'Staat het in quarantaine, dan wordt het daar verwijderd; anders van het apparaat zelf. Dit kan niet ongedaan worden gemaakt.' },
+  stoppen: { knop: 'Proces stoppen', gevaar: true, vraag: (n, h) => `Het proces van ${n} melding(en) op ${h} apparaat/apparaten stoppen?`,
+    uitleg: 'De gebruiker kan niet-opgeslagen werk in dat programma verliezen.' },
+};
 
 function AlertDetail({ id, onKlaar, onWijzig, openApparaat }) {
   const [d, setD] = useState(null);
@@ -564,15 +604,22 @@ function ActieKiezen({ lijst, alert, close }) {
     (e.args || []).forEach((k) => { v[k] = /path|file|bestand/i.test(k) ? alert.path : /process|proces|pid/i.test(k) ? alert.process.split(' ')[0] : ''; });
     setKies(e); setArgs(v);
   };
+  const gezien = new Set();
+  const uniek = lijst.filter((e) => { const k = e.name.trim().toLowerCase(); if (gezien.has(k)) return false; gezien.add(k); return true; });
+  const nk = kies && actieNaam(kies.name);
   return (
     <>
       <h3><Zap size={18} style={{ verticalAlign: -3 }} /> Respons-actie op {alert.hostname}</h3>
-      <div className="hint" style={{ marginTop: 0 }}>Dit zijn de respons-acties die in jullie Datto EDR-omgeving actief zijn.</div>
-      <div className="list" style={{ maxHeight: 300 }}>{lijst.map((e) => (
-        <div key={e.id} className={'li' + (kies?.id === e.id ? ' on' : '')} onClick={() => voorinvullen(e)}>
-          <ShieldCheck size={15} /><span className="m"><b>{e.name}</b>{e.description && <small>{e.description}</small>}</span></div>))}</div>
+      <div className="hint" style={{ marginTop: 0 }}>Kies wat er op het apparaat moet gebeuren. De actie start bij de volgende check-in van de agent.</div>
+      <div className="edr-keus">{uniek.map((e) => {
+        const n = actieNaam(e.name); const I = n.icon;
+        return (
+          <button type="button" key={e.id} className={'edr-keus-k' + (kies?.id === e.id ? ' on' : '')} onClick={() => voorinvullen(e)} title={e.description || ''}>
+            <I size={18} /><span><b>{n.label}</b>{n.label !== e.name && <small>{e.name}</small>}</span></button>);
+      })}</div>
+      {kies && <div className="edr-keus-uitleg"><b>{nk.label}</b><p>{nk.uitleg || kies.description}</p>{nk.uitleg && kies.description && <small>{kies.description}</small>}</div>}
       {kies && (kies.args || []).map((k) => (
-        <div key={k}><label className="f">{k}</label><input value={args[k] || ''} onChange={(ev) => setArgs({ ...args, [k]: ev.target.value })} style={{ width: '100%' }} /></div>))}
+        <div key={k}><label className="f">{/path|file/i.test(k) ? 'Bestand (pad)' : /process|pid/i.test(k) ? 'Proces' : k}</label><input value={args[k] || ''} onChange={(ev) => setArgs({ ...args, [k]: ev.target.value })} style={{ width: '100%' }} /></div>))}
       <div className="foot"><button className="btn" onClick={() => close(null)}>Annuleren</button>
         <button className="btn p" disabled={!kies} onClick={() => close({ name: kies.name, args })}>Uitvoeren</button></div>
     </>);
@@ -757,6 +804,25 @@ function ApparaatDetail({ hostname, naarMelding, onWijzig }) {
     </div>);
 }
 
+// Wat een actie opleverde: eerst in gewone taal, dan de volledige uitvoer (log) inklapbaar, kopiëren en opslaan in Downloads.
+function Uitvoer({ x }) {
+  const [open, setOpen] = useState(false);
+  const uitleg = x.uitleg || [];
+  if (!uitleg.length && !x.output && !x.link) return null;
+  const opslaan = async () => { const r = await act('edr.uitvoer.opslaan', { id: x.origin === 'edr' ? '' : x.id, task: x.task }, { msg: 'Opslaan...' }); if (r) toast(`Opgeslagen in Downloads: ${r.name}`, 'g'); };
+  return (
+    <div className="edr-uitvoer">
+      {uitleg.length > 0 && <ul>{uitleg.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      <div className="btns" style={{ gap: 10 }}>
+        {x.link && <button type="button" className="linkknop" onClick={() => openUrl(x.link)}><ExternalLink size={12} /> Resultaat openen (bewijspakket)</button>}
+        {x.output && <button type="button" className="linkknop" onClick={() => setOpen(!open)}>{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Volledige uitvoer (log)</button>}
+        {x.output && open && <button type="button" className="linkknop" onClick={() => navigator.clipboard?.writeText(x.output).then(() => toast('Gekopieerd.', 'g'))}>Kopiëren</button>}
+        {x.output && open && x.origin !== 'edr' && <button type="button" className="linkknop" onClick={opslaan}>Opslaan in Downloads</button>}
+      </div>
+      {x.output && open && <pre>{x.output}</pre>}
+    </div>);
+}
+
 function ActieLijst({ acties, toonHost, openApparaat }) {
   if (!acties.length) return <div className="hint" style={{ margin: 0 }}>Nog geen respons-acties vanuit de app gestart. Acties die je hier start, zie je met hun status (loopt / klaar / mislukt) en wie ze startte.</div>;
   return (
@@ -765,12 +831,11 @@ function ActieLijst({ acties, toonHost, openApparaat }) {
       return (
         <div key={x.id} className="edr-tl"><i className={kl + (x.state === 'bezig' ? ' bezig' : '')} />
           <div className="m">
-            <b>{x.extension} <Chip k={kl}>{lab}</Chip>{toonHost && x.host && <> op <button type="button" className="linkknop" onClick={() => openApparaat && openApparaat(x.host)}>{x.host}</button></>}</b>
+            <b>{actieNaam(x.extension).label} <Chip k={kl}>{lab}</Chip>{toonHost && x.host && <> op <button type="button" className="linkknop" onClick={() => openApparaat && openApparaat(x.host)}>{x.host}</button></>}</b>
             <small>{nlTijd(x.at)} · gestart door {x.by}{x.origin === 'edr' ? ' (in Datto EDR)' : ''}{x.done ? ` · klaar ${nlTijd(x.done)}` : ''}</small>
             {(x.status && x.status !== lab) || x.message ? <div>{[x.status && x.status !== lab ? `Status: ${x.status}` : '', x.message].filter(Boolean).join(' · ')}</div> : null}
             {x.args && Object.keys(x.args).length > 0 && <div className="hint" style={{ margin: 0 }}>{Object.entries(x.args).map(([k, v]) => `${k}=${Array.isArray(v) ? v.length + ' item(s)' : v}`).join(', ')}</div>}
-            {x.output && <pre>{x.output}</pre>}
-            {x.link && <button type="button" className="linkknop" onClick={() => openUrl(x.link)}><ExternalLink size={12} /> Resultaat openen</button>}
+            <Uitvoer x={x} />
             {x.extension === ISOLEER && x.state !== 'mislukt' && !acties.some((y) => y.extension === HERSTEL && hostKey(y.host) === hostKey(x.host) && String(y.at || '') >= String(x.at || '') && y.state !== 'mislukt')
               && <div className="hint" style={{ margin: 0 }}>Vergeet niet de isolatie op te heffen als het apparaat schoon is.</div>}
           </div></div>);

@@ -5621,3 +5621,16 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .edr-q { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e3ecf2; font-size: 13px }
 .edr-q:last-child { border-bottom: 0 }
 .edr-q .m { flex: 1; min-width: 0; word-break: break-all }
+
+/* Datto EDR: keuze respons-actie, uitvoer in gewone taal, bulk */
+.edr-keus { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin: 8px 0 }
+.edr-keus-k { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border: 1px solid #dbe6ee; border-radius: 10px; background: #fff; cursor: pointer; font: inherit; color: var(--tx, #1f2d3a) }
+.edr-keus-k:hover { border-color: var(--cy); background: #f4fafd }
+.edr-keus-k.on { border-color: var(--cy); background: #e9f6fc; box-shadow: 0 0 0 1px var(--cy) }
+.edr-keus-k svg { flex: none; color: #1b7ea9 }
+.edr-keus-k b { display: block; font-size: 13.5px; font-weight: 600 }
+.edr-keus-k small { display: block; color: var(--mu); font-size: 11.5px }
+.edr-keus-uitleg { background: #f4f8fb; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px }
+.edr-keus-uitleg p { margin: 2px 0 } .edr-keus-uitleg small { color: var(--mu) }
+.edr-uitvoer { margin-top: 4px } .edr-uitvoer ul { margin: 2px 0 4px; padding-left: 18px } .edr-uitvoer li { margin: 1px 0 }
+.edr-bulk-sep { width: 1px; align-self: stretch; background: #d6e4ee; margin: 0 4px }
