@@ -543,10 +543,18 @@ def prt_server_kies(c: Ctx, b: dict) -> dict:
     return {}
 
 
+def _connectors(c: Ctx) -> list[dict]:
+    """Universal Print-connectors als dat lukt; zonder Universal Print (of zonder klantaccount) gewoon geen: de printserver werkt via Datto."""
+    try:
+        return (API['print.overzicht'](c, {}) or {}).get('connectors') or []
+    except Exception as e:  # noqa: BLE001
+        log.info('Printserver zonder Universal Print-gegevens: %s', str(e)[:160])
+        return []
+
+
 @api('prt.server.controle')
 def prt_server_controle(c: Ctx, b: dict) -> dict:
-    ov = API['print.overzicht'](c, {})
-    srv = _server(c, ov.get('connectors') or [])
+    srv = _server(c, _connectors(c))
     if not srv:
         raise ApiFout('Kies eerst de printserver (de computer in Datto RMM waar de printers op staan).')
     with _lock:
@@ -576,7 +584,7 @@ def prt_oplossen(c: Ctx, b: dict) -> dict:
         actie = str(b.get('actie') or '')
         if actie not in ('spooler', 'taken', 'alletaken', 'connector', 'hervatten'):
             raise ApiFout('Onbekende actie.')
-        srv = _server(c, (API['print.overzicht'](c, {}).get('connectors') or []))
+        srv = _server(c, _connectors(c))
         if not srv:
             raise ApiFout('Kies eerst de printserver.')
         uitleg = {'spooler': 'spooler herstarten', 'taken': 'vastgelopen taken weghalen', 'alletaken': 'alle taken weghalen', 'connector': 'connector herstarten', 'hervatten': 'printer hervatten'}[actie]
