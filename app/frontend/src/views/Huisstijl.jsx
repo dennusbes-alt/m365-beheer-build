@@ -130,7 +130,7 @@ export default function Huisstijl() {
       try {
         await api('brand.image', { kind: soort, data: r.url }, { msg: `${s[1]} plaatsen...`, quiet: true });
       } catch (e) {   // weigert Microsoft toch op grootte: een keer opnieuw met de helft van de grens
-        if (!/size|groot|large|kb|bytes|limit/i.test(e.message || '')) throw e;
+        if (!/size|groot|large|kb|bytes|limit/i.test(e.techniek || e.message || '')) throw e;
         r = await opMaat(bestand, s[3], s[4], s[5] / 2, s[6], s[7]);
         setF((o) => ({ ...o, images: { ...o.images, [soort]: r.url } })); setInfo((o) => ({ ...o, [soort]: r }));
         await api('brand.image', { kind: soort, data: r.url }, { msg: `${s[1]} plaatsen...`, quiet: true });

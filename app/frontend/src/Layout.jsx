@@ -3,12 +3,12 @@
 // Voorkeuren (ingeklapt, geopende groep) staan lokaal in voorkeuren.json (prefs.ui): localStorage is na een herstart leeg.
 // Ctrl+klik / middenklik op een menu-item opent het onderdeel in een nieuw venster (data-naast, api.js).
 import { Component, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, BarChart3, Briefcase, ChevronDown, ChevronRight, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, RefreshCw, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, BarChart3, Briefcase, ChevronDown, ChevronRight, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, RefreshCw, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import logo from './assets/logo-wit.png';   // wit/cyaan logo voor de navy zijbalk
 import { act, api } from './api.js';
 
 const NAAST_TIP = 'Ctrl+klik of middenklik: in een nieuw venster';
-export const GROEP_ICOON = { Werk: Briefcase, Klanten: Users, Bewaking: ShieldCheck, Commercieel: BarChart3, Beheer: Settings2, Administratie: Receipt };
+export const GROEP_ICOON = { 'Mijn werk': Briefcase, Werk: Briefcase, Klanten: Users, Bewaking: Activity, Beveiliging: ShieldCheck, Commercieel: BarChart3, Beheer: Settings2, Administratie: Receipt };
 
 // ---------------------------------------------------------------- voorkeuren
 let _prefs = null;

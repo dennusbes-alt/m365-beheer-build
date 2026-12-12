@@ -1,10 +1,10 @@
 // To-do's (Autotask ToDos): terugbelverzoeken en losse vragen zonder ticket voor een collega (bijv. directie).
 // Aanmaken stuurt de ontvanger een e-mail met een knop 'Afgehandeld' (zonder inloggen) en boekt de tijd intern onder Justdata.
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, RefreshCw, Search, Ticket } from 'lucide-react';
+import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, Search, Ticket } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Kies } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Kies, Vernieuw } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
 
 const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -168,7 +168,7 @@ export default function Todos() {
       </KpiRij>}
       <div className="mt-balk" style={{ marginBottom: 10 }}>
         <Btn v="p" icon={Plus} onClick={async () => { if (await nieuweTodo()) laad(); }}>Nieuwe to-do</Btn>
-        <Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn>
+        <Vernieuw onClick={() => laad()} />
         <div className="mt-balk-t" />
         <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
           <option value="oud">Oudste eerst</option><option value="nieuw">Nieuwste eerst</option><option value="klant">Klant (A-Z)</option></select>

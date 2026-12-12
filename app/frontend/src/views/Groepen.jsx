@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Mail, Mailbox, ShieldCheck, Pencil, Plus, RefreshCw, Trash2, UserPlus, UsersRound } from 'lucide-react';
+import { Layers, Mail, Mailbox, ShieldCheck, Pencil, Plus, RefreshCw, Trash2, UserPlus, UsersRound, SearchX } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import { clearCache, doorgeven, getUsers, useApp } from '../store.jsx';
-import { AllesVink, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
+import { AllesVink, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
 import { typeChip } from './Gebruikers.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 
@@ -84,7 +84,8 @@ export default function Groepen() {
                 <span className="m"><b>{x.name}</b><small>{x.mail || '—'}</small></span>{typeChip(x.type)}
               </div>
             ))}
-            {!shown.length && <div className="li empty">Niets gevonden</div>}
+            {!shown.length && <Leeg klein icon={SearchX} titel={q ? `Geen groep gevonden voor '${q}'` : 'Geen groepen in deze selectie'} uitleg="Zoek op een deel van de naam of het e-mailadres van de groep.">
+              <Btn s onClick={() => { setQ(''); setType(''); }}>Alle groepen tonen</Btn></Leeg>}
             <Meer totaal={shown.length} />
           </div>
           <div className="count" style={{ marginTop: 8 }}>{shown.length} items. Grijs = niet te wijzigen (dynamisch of on-premises).</div>

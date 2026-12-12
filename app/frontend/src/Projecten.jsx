@@ -7,7 +7,7 @@ import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, Kies } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, Kies, Vernieuw } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
@@ -141,7 +141,7 @@ function Lijst({ onOpen, onTemplates }) {
       <Hero icon={BriefcaseBusiness} titel="Projecten" sub={`Actieve projecten en projecttaken: oppakken, toewijzen, status wijzigen en tijd boeken. Stand ${d.at}.`}
         acties={<><Btn v="p" icon={Plus} onClick={async () => { const r = await nieuwProject(); if (r) onOpen(r); }}>Nieuw project</Btn>
           <Btn icon={LayoutTemplate} onClick={onTemplates}>Templates</Btn>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+          <Vernieuw onClick={() => laad(true)} /></>}>
         <Kpi icon={UserCheck} n={tel('mijn')} l="Mijn projecten" s="projectleider of taken op mij" k="c" on={toon === 'mijn'} onClick={() => kies('mijn')} />
         <Kpi icon={BriefcaseBusiness} n={d.projects.length} l="Alle actieve" s={`${klanten.length} klant(en)`} k="b" on={toon === 'alle'} onClick={() => kies('alle')} />
         {tel('geen') > 0 && <Kpi icon={AlertTriangle} n={tel('geen')} l="Zonder projectleider" s="niemand ziet dit als eigen project: wijs iemand toe" k="r" on={toon === 'geen'} onClick={() => kies(toon === 'geen' ? 'alle' : 'geen')} />}

@@ -18,10 +18,11 @@ export function Hero({ icon: I, titel, sub, acties, children }) {
 }
 
 // k: kleur (b blauw, c cyaan, g groen, o oranje, r rood, p paars, n navy)
-export function Kpi({ icon: I, n, l, s, k = 'b', on, onClick }) {
+// stil: niets te doen (bijv. 0): de tegel treedt terug, zodat het oog naar de tegels met werk gaat (v2.157)
+export function Kpi({ icon: I, n, l, s, k = 'b', on, onClick, stil }) {
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag type={onClick ? 'button' : undefined} className={cx('rk-kpi', `k-${k}`, on && 'on', onClick && 'klik')} onClick={onClick}>
+    <Tag type={onClick ? 'button' : undefined} className={cx('rk-kpi', `k-${k}`, on && 'on', onClick && 'klik', stil && !on && 'stil')} onClick={onClick}>
       {I && <span className="rk-kpi-ic"><I size={17} /></span>}
       <span className="rk-kpi-tx"><span className="rk-kpi-n">{n}</span><span className="rk-kpi-l">{l}</span>{s && <span className="rk-kpi-s">{s}</span>}</span>
     </Tag>);

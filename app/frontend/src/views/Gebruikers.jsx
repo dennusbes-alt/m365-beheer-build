@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { inAutotask } from '../KoppelVensters.jsx';
-import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X } from 'lucide-react';
+import { UserCheck, UserX, Globe2, AtSign, Ban, Cloud, ExternalLink, FileText, Fingerprint, IdCard, KeyRound, LockKeyhole, LogOut, Mailbox, Plus, RefreshCw, Save, Trash2, Unlock, UserPlus, Users, X, SearchX } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { toonKlus } from '../Klus.jsx';
 import MedewerkersRapport from './MedewerkersRapport.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
-import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
+import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
 
 export const freeTxt = (s) => (s.kind === 'gratis' && s.total >= 1000 ? <Chip>geen limiet</Chip>
   : s.free < 0 ? <><b style={{ color: 'var(--rd)' }}>{s.free}</b> <Chip k="r">tekort</Chip></>
@@ -78,7 +78,8 @@ export default function Gebruikers() {
                 {u.guest && <Chip k="mu">gast</Chip>}
               </div>
             ))}
-            {users && !lijst.length && <div className="li empty">Niemand gevonden</div>}
+            {users && !lijst.length && <Leeg klein icon={SearchX} titel={q ? `Niemand gevonden voor '${q}'` : 'Niemand in deze selectie'} uitleg="Zoek op voornaam, achternaam, e-mailadres of functie.">
+              <Btn s onClick={() => { setQ(''); setToon('alle'); }}>Iedereen tonen</Btn></Leeg>}
             <Meer totaal={users ? lijst.length : 0} />
           </div>
           <div className="count">{users ? `${lijst.length} van ${users.length} gebruikers` : ''}</div>
@@ -577,7 +578,7 @@ function PostvakRechten({ u, info }) {
     try {
       const x = await api('group.members', { type: 'Gedeeld postvak', mail: mb, ...(fresh === true ? { fresh: true } : {}) }, { quiet: true });
       setD(x ? x.members.filter((m) => m.key.toLowerCase() !== mb.toLowerCase()) : []);
-    } catch (e) { setFout(e.message || String(e)); setD([]); }
+    } catch (e) { setFout(/mailbox|couldn.t be found/i.test(e.techniek || "") ? "niet gevonden" : e.message || String(e)); setD([]); }
   };
   useEffect(() => { if (info.exo !== false) { laad(); getUsers().then(setUsers).catch(() => {}); } }, [mb]); // eslint-disable-line react-hooks/exhaustive-deps
   if (info.exo === false) return <Msg kind="err">Exchange Online is niet verbonden bij deze klant.</Msg>;

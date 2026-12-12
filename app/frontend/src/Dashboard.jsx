@@ -6,7 +6,7 @@ import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCi
 function naarOfferte(id) { doorgeven.offerte = id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'offertes' } })); }
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, toast } from './overlays.jsx';
-import { Btn, Chip, Loading, useVulHoogte } from './ui.jsx';
+import { Btn, Chip, Loading, useVulHoogte, Leeg } from './ui.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { StatusChip } from './TicketStatus.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
@@ -15,8 +15,10 @@ import { usePrefs, zetPrefs } from './Layout.jsx';
 // naar een onderdeel van het startscherm (App luistert naar 'jd-start')
 const naar = (tab, extra = {}) => window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab, ...extra } }));
 
+const DEEL_NAAM = { tickets: 'tickets', todos: "to-do's", calls: 'service calls', tasks: 'projecttaken', licenses: 'licenties', orders: 'bestellingen', klant: 'klantdashboard', offers: 'offerteaanvragen', sales: 'sales', planning: 'planning' };
+
 function Tegel({ icon, n, label, sub, rood, kleur = 'c', onClick }) {
-  return <Kpi icon={icon} n={n} l={label} s={sub} k={rood ? 'r' : kleur} onClick={onClick} />;
+  return <Kpi icon={icon} n={n} l={label} s={sub} k={rood ? 'r' : kleur} onClick={onClick} stil={n === 0 || n === '0'} />;
 }
 
 // v2.156: een leeg blok is één rustige regel en schuift naar achteren, zodat de blokken met werk vooraan staan.
@@ -256,7 +258,8 @@ export default function Dashboard() {
   useEffect(() => { const w = () => laad(true); window.addEventListener('jd-ticket-dicht', w); return () => window.removeEventListener('jd-ticket-dicht', w); }, []);
   useEffect(() => opWijziging((x) => laad(!!x.laat)), []);   // backend markeert het als verouderd: werkt op de achtergrond bij // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Jouw dag ophalen..." /></div>;
-  if (d.error) return <div className="klanten breed"><Msg kind="warn">{d.error}</Msg></div>;
+  if (d.error) return <div className="klanten breed"><Leeg icon={AlertTriangle} titel="Mijn dag kon niet worden opgehaald" uitleg={d.error}>
+    <Btn s v="p" icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Opnieuw proberen</Btn></Leeg></div>;
   if (d.configured === false) return <div className="klanten breed"><Msg kind={d.problem ? 'warn' : 'info'}>{d.problem || 'Autotask is nog niet gekoppeld; daarna staat hier alles wat jij moet opvolgen.'}</Msg></div>;
   const c = d.counts || {};
   const t = [...(d.tickets || [])].sort((a, b) => (b.overdue - a.overdue) || (!!a.waiting - !!b.waiting) || ((b.age || 0) - (a.age || 0)));
@@ -286,7 +289,10 @@ export default function Dashboard() {
         <Tegel icon={KeyRound} n={(lic.toPick || []).length + (lic.mine || []).length + (lic.createUser || []).length} label="Licenties" sub={(lic.toPick || []).length ? `${lic.toPick.length} op te pakken` : ''} rood={(lic.toPick || []).length > 0} onClick={() => naar('servicedesk', { sd: 'licenties' })} />
         <Tegel icon={Package} n={(ord.toOrder || []).length + (ord.orderedByMe || []).length} label="Bestellingen" sub={(ord.toOrder || []).length ? `${ord.toOrder.length} te bestellen` : (ord.orderedByMe || []).length ? `${ord.orderedByMe.length} nog binnen melden` : ''} rood={(ord.toOrder || []).length > 0} onClick={() => naar('voorraad')} />
       </Hero>
-      {Object.keys(d.errors || {}).length > 0 && <Msg kind="warn">Niet alles kon worden opgehaald: {Object.entries(d.errors).map(([k, v]) => `${k} (${v})`).join('; ')}</Msg>}
+      {/* v2.157: welke onderdelen misten in gewone taal; de technische reden staat in de tooltip */}
+      {Object.keys(d.errors || {}).length > 0 && <div title={Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join('\n')}><Msg kind="warn">
+        <b>Een deel van Mijn dag kon niet worden opgehaald</b> ({Object.keys(d.errors).map((k) => DEEL_NAAM[k] || k).join(', ')}). De rest is wel actueel;
+        Mijn dag probeert het vanzelf opnieuw bij de volgende verversing (elke 90 seconden).</Msg></div>}
 
       {sales && <SalesBlokken d={d} />}
       {sales && <div className="dp-alles">Ook voor jou: tickets, to-do's en planning</div>}

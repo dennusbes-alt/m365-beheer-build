@@ -241,7 +241,7 @@ export function ControleVenster({ id, kan, close }) {
     }).catch((e) => setD({ error: e.message }));
   }, [id]);
   if (!d) return <div style={{ minWidth: 500 }}><Loading text="Document ophalen en vergelijken met de bestellijst..." /></div>;
-  if (d.error) return <div><Msg kind="error">{d.error}</Msg><div className="btns"><Btn onClick={() => close(null)}>Sluiten</Btn></div></div>;
+  if (d.error) return <div><Msg kind="err">{d.error}</Msg><div className="btns"><Btn onClick={() => close(null)}>Sluiten</Btn></div></div>;
   const doc = d.doc;
   const alleen = doc.status !== 'controle' || !kan;
   const zet = (i, k, v) => setRegels((rs) => rs.map((r) => (r.i === i ? { ...r, [k]: v } : r)));

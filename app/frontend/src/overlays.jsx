@@ -8,10 +8,13 @@ const set = (p) => { st = { ...st, ...p }; subs.forEach((f) => f()); };
 const useStore = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => st);
 
 let tid = 0;
+// v2.157: soorten gelijkgetrokken: 'r'/'err'/'error' = fout (rood), 'o'/'w'/'warn' = let op (oranje); die bestonden niet en werden grijs
+const TOAST_SOORT = { r: 'e', err: 'e', error: 'e', o: 'o', w: 'o', warn: 'o', b: '', ok: 'g' };
 export function toast(text, kind = '') {
+  kind = TOAST_SOORT[kind] ?? kind;
   const id = ++tid;
   set({ toasts: [...st.toasts, { id, text, kind }].slice(-6) });
-  setTimeout(() => set({ toasts: st.toasts.filter((t) => t.id !== id) }), kind === 'e' ? 9000 : 4500);
+  setTimeout(() => set({ toasts: st.toasts.filter((t) => t.id !== id) }), kind === 'e' ? 9000 : kind === 'o' ? 7000 : 4500);
 }
 export function busy(on, msg) {
   const n = Math.max(0, st.busyN + (on ? 1 : -1));

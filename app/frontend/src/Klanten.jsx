@@ -1,6 +1,6 @@
 // Klantenoverzicht: eerste scherm na inloggen, en (compact) het wisselvenster.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, Clock, History, Home, RefreshCw, ShieldAlert, ShieldCheck, ShieldPlus, ShieldX, Star, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronRight, Clock, History, Home, RefreshCw, ShieldAlert, ShieldCheck, ShieldPlus, ShieldX, Star, Users, X, SearchX } from 'lucide-react';
 import { Hero, Kpi } from './Rijk.jsx';
 import { act } from './api.js';
 import { useAtNamen } from './koppelingen.js';
@@ -9,7 +9,7 @@ const gdap = () => import('./GdapNieuw.jsx');
 const nieuweGdap = (x) => gdap().then((m) => m.nieuweGdap(x));
 const onboarding = (x) => gdap().then((m) => m.onboarding(x));
 const Ontbrekend = lazy(() => gdap().then((m) => ({ default: m.Ontbrekend })));
-import { Avatar, Btn, Chip, SearchBox, cx, datum } from './ui.jsx';
+import { Avatar, Btn, Chip, SearchBox, cx, datum, Leeg } from './ui.jsx';
 
 const FILTERS = [
   ['alle', 'Alle klanten'],
@@ -144,7 +144,9 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
       {tussen}
       <div className="klist" ref={lijstRef} style={compact ? { maxHeight: '52vh', overflow: 'auto' } : undefined}>
         {lijst.map(rij)}
-        {!lijst.length && <div className="krow" style={{ cursor: 'default', color: 'var(--mu)' }}>Geen klanten gevonden.</div>}
+        {!lijst.length && <Leeg icon={SearchX} titel={q ? `Geen klant gevonden voor '${q}'` : 'Geen klanten in deze selectie'}
+          uitleg={q ? 'Zoek op een deel van de naam, het domein (bijv. voorbeeld.nl) of de tenant-ID. Staat de klant er echt niet bij, dan heeft Justdata nog geen GDAP-relatie: de directie maakt die met de Onboardinglink.' : 'Kies een andere tegel bovenin om alle klanten te zien.'}>
+          <Btn s onClick={() => { setQ(''); setFilter('alle'); }}>Alle klanten tonen</Btn></Leeg>}
       </div>
       <div className="kbd-hint"><span><kbd>↑</kbd> <kbd>↓</kbd> kiezen</span><span><kbd>Enter</kbd> openen</span><span><kbd>Esc</kbd> sluiten</span>
         <span style={{ marginLeft: 'auto' }}>{ververst && <span className="ververst"><span className="spin" />Lijst bijwerken... </span>}{klanten.length - 1} klanten met een GDAP-relatie</span></div>
@@ -199,7 +201,8 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           <div><b>Bij {klus.fouten.length} klant(en) lukte het niet:</b>{klus.fouten.slice(0, 8).map((f) => <div key={f.name}>{f.name}: {f.error}</div>)}</div>
         </div>
       )}
-      <Suspense fallback={null}><Ontbrekend gen={gen} /></Suspense>
+      {/* v2.157: ontbrekende klanten oplossen (nieuwe GDAP-relatie) kan alleen de directie: voor de rest is het ruis bij het kiezen */}
+      {magOnboarden && <Suspense fallback={null}><Ontbrekend gen={gen} /></Suspense>}
       </div>)}
     </div>
   );

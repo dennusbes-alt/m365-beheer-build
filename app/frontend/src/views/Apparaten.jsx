@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
 import { naarDatto } from '../koppelingen.js';
-import { CheckCircle2, XCircle, HelpCircle, Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound , ExternalLink } from 'lucide-react';
+import { CheckCircle2, XCircle, HelpCircle, Copy, HardDrive, Info, KeyRound, Laptop, Power, RefreshCw, RotateCcw, Search, Rocket, Save, Trash2, UsersRound, ExternalLink, SearchX } from 'lucide-react';
 import { act } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
-import { AllesVink, Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer } from '../ui.jsx';
+import { AllesVink, Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
 import { doorgeven } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
 
@@ -60,7 +60,8 @@ export default function Apparaten() {
                 <span className="m"><b>{x.name}</b><small>{x.user || x.upn || 'Geen gebruiker'} · {x.os} {x.osv}</small></span>{compChip(x.comp)}
               </div>
             ))}
-            {!shown.length && <div className="li empty">Geen apparaten gevonden</div>}
+            {!shown.length && <Leeg klein icon={SearchX} titel={q ? `Geen apparaat gevonden voor '${q}'` : 'Geen apparaten in deze selectie'} uitleg="Zoek op computernaam, gebruiker, serienummer of model. Een nieuwe computer verschijnt pas na de inschrijving in Intune.">
+              <Btn s onClick={() => { setQ(''); setOs(''); setComp(''); }}>Alle apparaten tonen</Btn></Leeg>}
             <Meer totaal={shown.length} />
           </div>
           <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>

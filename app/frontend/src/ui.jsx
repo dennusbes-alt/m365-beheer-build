@@ -1,6 +1,6 @@
 // Herbruikbare bouwstenen voor de schermen.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Inbox, RefreshCw } from 'lucide-react';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
@@ -98,6 +98,28 @@ export function SubNav({ items, value, onChange, los, extra, style }) {
       {extra && <span className="subnav-extra">{extra}</span>}
     </nav>);
   return los ? <div className="subnav-wrap" style={style}>{balk}</div> : balk;
+}
+
+/** v2.157: Vernieuwen zonder dat de lijst verdwijnt: de oude gegevens blijven staan, het icoon draait tot het klaar is. */
+export function Vernieuw({ onClick, s: klein, label = 'Vernieuwen', title }) {
+  const [bezig, setBezig] = useState(false);
+  const klik = async () => {
+    if (bezig) return;
+    setBezig(true);
+    const min = new Promise((r) => setTimeout(r, 600));
+    try { await Promise.all([Promise.resolve(onClick && onClick()).catch(() => {}), min]); } finally { setBezig(false); }
+  };
+  return <Btn s={klein} icon={RefreshCw} onClick={klik} disabled={bezig} v={bezig ? 'draait' : ''} title={title || 'Opnieuw ophalen; je houdt de huidige lijst in beeld'}>{bezig ? 'Bijwerken...' : label}</Btn>;
+}
+
+/** v2.157: lege staat met uitleg en een vervolgstap (in plaats van alleen 'Geen ...').
+ *  titel = wat er aan de hand is, uitleg = waarom / wat je kunt doen, children = knoppen. klein = in een lijst of kaart. */
+export function Leeg({ icon: I = Inbox, titel, uitleg, children, klein, style }) {
+  return (
+    <div className={`leeg-staat${klein ? ' klein' : ''}`} style={style}>
+      {I && <span className="ls-ic"><I size={klein ? 18 : 22} /></span>}
+      <div className="ls-tx"><b>{titel}</b>{uitleg && <p>{uitleg}</p>}{children && <div className="ls-act">{children}</div>}</div>
+    </div>);
 }
 
 export const Loading = ({ text = 'Laden...' }) => <div className="loading"><span className="spin" />{text}</div>;

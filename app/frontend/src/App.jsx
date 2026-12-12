@@ -9,6 +9,7 @@ import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
 import { Btn, Loading } from './ui.jsx';
+import { menselijk } from './fouten.js';
 import { AppLayout, Breadcrumbs, Foutgrens } from './Layout.jsx';
 import Klanten from './Klanten.jsx';
 // Meekijkbalk uitgesteld: Rmm.jsx trekt Datto RMM/EDR-code mee die bij het starten niet nodig is
@@ -33,9 +34,13 @@ const START_IMPORTS = {
   documentatie: () => import('./Documentatie.jsx'), voorraad: () => import('./Voorraad.jsx'), backup: () => import('./Backup.jsx'),
   dmarc: () => import('./Dmarc.jsx'), edr: () => import('./Edr.jsx'), winupdates: () => import('./WinUpdates.jsx'), unifi: () => import('./Unifi.jsx'), siem: () => import('./Siem.jsx'), darkweb: () => import('./DarkWeb.jsx'), bullphish: () => import('./BullPhish.jsx'), sales: () => import('./Sales.jsx'), management: () => import('./Management.jsx'),
   facturatie: () => import('./Facturatie.jsx'), pax8: () => import('./Pax8Inkoop.jsx'), instellingen: () => import('./Instellingen.jsx'), declaraties: () => import('./Declaraties.jsx'), wachtwoord: () => import('./Wachtwoordmanager.jsx'),
+  timesheet: () => import('./Timesheet.jsx'), rmm: () => import('./Rmm.jsx').then((m) => ({ default: m.Apparaten })),
 };
 const [Servicedesk, Bedrijven, Projecten, Documentatie, Voorraad, Backup, Dmarc, Edr, Siem, DarkWeb, BullPhish, Sales, Management, Facturatie, Instellingen, Declaraties, Pax8Inkoop, Unifi, WinUpdates, Wachtwoordmanager] =
   ['servicedesk', 'bedrijven', 'projecten', 'documentatie', 'voorraad', 'backup', 'dmarc', 'edr', 'siem', 'darkweb', 'bullphish', 'sales', 'management', 'facturatie', 'instellingen', 'declaraties', 'pax8', 'unifi', 'winupdates', 'wachtwoord'].map((k) => lazy(START_IMPORTS[k]));
+const [TimesheetStart, RmmStart] = ['timesheet', 'rmm'].map((k) => lazy(START_IMPORTS[k]));   // v2.157: eigen plek in het menu (was een tabblad van Servicedesk)
+// Onderdelen die vroeger een Servicedesk-tabblad waren: oude links (meldingen, zoekfuncties, koppelingen) gaan naar de nieuwe plek
+const SD_NAAR_START = { timesheet: 'timesheet', apparaten: 'rmm' };
 const ServicedeskIcon = Headset;
 const Scherm = lazy(() => import('./Scherm.jsx'));   // dashboard op de tv (v2.129.0)
 const SchermLogin = lazy(() => import('./Scherm.jsx').then((m) => ({ default: m.SchermLogin })));
@@ -359,7 +364,7 @@ export default function App() {
 
   // Duidelijke uitleg als een klant (nog) niet geopend kan worden, met de goedkeuringslink voor de klant
   const gdapMelding = (k, e) => {
-    const tekst = e.message === 'Failed to fetch' ? 'De verbinding met het programma is verbroken.' : e.message || String(e);
+    const tekst = menselijk(e.message || String(e));
     if (!e.link) { toast(tekst, 'e'); return; }
     const klant = e.gdap === 'approvalPending' || e.gdap === 'consent';
     const toestemming = e.gdap === 'consent';
@@ -550,7 +555,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
 
   // Zoekbalk bovenin: schermen van de klant (alleen als er een klant open is), tabbladen van het startscherm, klanten, gegevens, tickets
   const starttabs = [['technisch', 'Microsoft 365 beheer (klantenoverzicht)', Wrench], ...(justdata ? [['servicedesk', 'Servicedesk', ServicedeskIcon], ['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck]] : []),
-    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8 (licenties bestellen)', KeyRound]] : []),
+    ...(justdata ? [['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock], ['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['voorraad', 'Voorraad', Package]] : []), ...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8 (licenties bestellen)', KeyRound]] : []),
     ...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])];
   // Bel bovenin: nieuwe tickets in de servicedeskqueue die nog niemand heeft opgepakt (triage)
   const naarL1 = () => { zetTab('servicedesk', 'l1'); try { localStorage.setItem('sd.tab', 'l1'); } catch { /* geen opslag */ } setEerste('servicedesk'); setFase('klanten'); };
@@ -570,7 +575,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     if (x.go === 'draytek' || x.go === 'orbi' || x.go === 'pfsense') { localStorage.setItem('net.soort', x.go); window.dispatchEvent(new CustomEvent('jd-net', { detail: x.go })); setEerste('unifi'); return; }
     if (x.go === 'offertes') { doorgeven.offerte = x.offerId || null; }
     if (x.go === 'bedrijf' && x.companyId != null) { openBedrijf(x.companyId, 'contracten'); return; }
-    const tab = x.go === 'licenties' || x.go === 'todo' || x.go === 'timesheet' || x.go === 'offertes' ? x.go : x.go === 'tijdgoedkeuring' ? 'tijd' : 'mijn';
+    if (x.go === 'timesheet') { setEerste('timesheet'); if (x.ticketId) setTimeout(() => openTicket(x.ticketId), 50); return; }
+    const tab = x.go === 'licenties' || x.go === 'todo' || x.go === 'offertes' ? x.go : x.go === 'tijdgoedkeuring' ? 'tijd' : 'mijn';
     zetTab('servicedesk', tab); try { localStorage.setItem('sd.tab', tab); } catch { /* geen opslag */ }
     if (x.requestId) doorgeven.licentie = x.requestId;
     setEerste('servicedesk');
@@ -582,7 +588,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   // Mijn dag: naar een onderdeel (met eventueel servicedesk-tabblad of project)
   useEffect(() => {
     const ga = (e) => {
-      const x = e.detail || {};
+      const x = { ...(e.detail || {}) };
+      if (x.tab === 'servicedesk' && SD_NAAR_START[x.sd]) { x.tab = SD_NAAR_START[x.sd]; x.sd = undefined; }
       setFase('klanten');
       if (x.sd) { zetTab('servicedesk', x.sd); try { localStorage.setItem('sd.tab', x.sd); } catch { /* geen opslag */ } }
       if (x.project) { doorgeven.project = x.project; setProjectGen((g) => g + 1); }
@@ -600,13 +607,14 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     ...(info ? MENU.flatMap(([g, items]) => items.map(([k, l, I]) => ({ key: k, label: l, group: `${g} · ${info.tenant}`, icon: I, run: () => { setView(k); setFase('app'); } }))) : []),
   ];
   // Alle functies uit functies.js: startscherm-onderdelen alleen als je ze mag zien; functies bij een klant vragen eerst om een klant
-  const startMag = { dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
+  const startMag = { timesheet: justdata, rmm: justdata, dashboard: justdata, technisch: true, servicedesk: justdata, bedrijven: justdata, projecten: justdata, documentatie: justdata, voorraad: justdata, sales: justdata && sales, backup: justdata, dmarc: justdata, edr: justdata, unifi: justdata, siem: justdata, darkweb: justdata, bullphish: justdata, management: justdata && directie, facturatie: justdata && billing, instellingen: justdata && directie, declaraties: justdata && (administratie || directie) };
   const menuIcoon = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , I]) => [k, I])));
   const menuNaam = Object.fromEntries(MENU.flatMap(([g, items]) => items.map(([k, l]) => [k, `${g} › ${l}`])));
   const functies = FUNCTIES.filter((f) => !f.v.startsWith('start:') || startMag[f.v.slice(6)]).map((f, i) => {
     const start = f.v.startsWith('start:') ? f.v.slice(6) : null;
     if (f.v === 'mark') return { key: i, label: f.l, keywords: f.k, icon: LayoutGrid, sub: f.h, run: () => window.dispatchEvent(new CustomEvent('jd-mark', { detail: { on: true } })) };
     const open = () => {
+      if (start === 'servicedesk' && SD_NAAR_START[f.t]) { setEerste(SD_NAAR_START[f.t]); setFase('klanten'); return; }
       if (f.t) zetTab(start || f.v, f.t);
       if (f.d) zetTab(f.v === 'apparaten' ? 'dev-detail' : 'users-detail', f.d);
       if (start) { setEerste(start); setFase('klanten'); return; }
@@ -626,9 +634,11 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
 
   // Zijbalk: menugroepen met alleen de onderdelen waarvoor je rechten hebt (zelfde voorwaarden als de schermen hieronder)
   const groepen = alleenAdm ? [['Administratie', [['facturatie', 'Facturatie', Receipt], ['voorraad', 'Voorraad', Package], ['declaraties', 'Declaraties', Receipt]]]] : [
-    ['Werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness]] : [])]],
-    ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['documentatie', 'Documentatie', BookOpen], ['wachtwoord', 'Wachtwoordmanager', LockKeyhole]] : [])]],
-    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['dmarc', 'E-mailbeveiliging', MailCheck], ['edr', 'Datto EDR', ShieldAlert], ['winupdates', 'Windows-updates', MonitorUp], ['unifi', 'Netwerk', Network], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
+    // v2.157: ingedeeld naar wat je komt doen (mijn werk, een klant, gezondheid van omgevingen, dreigingen, geld), niet naar koppeling of leverancier
+    ['Mijn werk', [...(justdata ? [['dashboard', 'Mijn dag', CalendarCheck], ['servicedesk', 'Servicedesk', ServicedeskIcon], ['projecten', 'Projecten', BriefcaseBusiness], ['timesheet', 'Timesheet', CalendarClock]] : [])]],
+    ['Klanten', [...(justdata ? [['bedrijven', 'Bedrijven', Building2]] : []), ['technisch', 'Microsoft 365 beheer', Wrench], ...(justdata ? [['rmm', 'Computers (Datto RMM)', MonitorSmartphone], ['documentatie', 'Documentatie', BookOpen], ['wachtwoord', 'Wachtwoordmanager', LockKeyhole]] : [])]],
+    ['Bewaking', justdata ? [['backup', 'Back-up', DatabaseBackup], ['winupdates', 'Windows-updates', MonitorUp], ['unifi', 'Netwerk', Network]] : []],
+    ['Beveiliging', justdata ? [['edr', 'Datto EDR', ShieldAlert], ['dmarc', 'E-mailbeveiliging', MailCheck], ['siem', 'Kaseya SIEM', ShieldHalf], ['darkweb', 'Dark Web ID', KeyRound], ['bullphish', 'BullPhish ID', GraduationCap]] : []],
     ['Commercieel', [...(justdata && sales ? [['sales', 'Sales', TrendingUp]] : []), ...(justdata && pax8Inkoop ? [['pax8', 'Pax8', KeyRound]] : []), ...(justdata ? [['voorraad', 'Voorraad', Package]] : []), ...(justdata && billing ? [['facturatie', 'Facturatie', Receipt]] : []), ...(justdata && (administratie || directie) ? [['declaraties', 'Declaraties', Receipt]] : [])]],
     ['Beheer', [...(justdata && directie ? [['management', 'Management', BarChart3]] : []), ...(justdata && appBeheer ? [['instellingen', 'Instellingen', Settings]] : [])]],
   ];
@@ -671,6 +681,8 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : !klanten ? <Loading text="Klanten ophalen..." />
             : eerste === 'servicedesk' && justdata ? <Servicedesk />
             : eerste === 'dashboard' && justdata ? <Dashboard />
+            : eerste === 'timesheet' && justdata ? <div className="klanten breed"><TimesheetStart /></div>
+            : eerste === 'rmm' && justdata ? <div className="klanten breed"><RmmStart /></div>
             : eerste === 'bedrijven' && justdata ? <Bedrijven />
             : eerste === 'backup' && justdata ? <Backup />
             : eerste === 'dmarc' && justdata ? <Dmarc />

@@ -222,8 +222,8 @@ function SaasSeats({ id, klant }) {
         <input type="text" placeholder="Zoek naam of adres..." value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
         <Btn s icon={RefreshCw} onClick={() => { setR(null); laad(true); }}>Vernieuwen</Btn>
       </div>
-      {fout && <Msg k="e">{fout}</Msg>}
-      {(r.errors || []).map((e) => <Msg key={e} k="w">{e}</Msg>)}
+      {fout && <Msg kind="err">{fout}</Msg>}
+      {(r.errors || []).map((e) => <Msg key={e} kind="warn">{e}</Msg>)}
       {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal: Datto doet dat zelf als een gebruiker uit Microsoft 365 verwijderd is. Automatisch gelijk houden met de mailboxlicenties: knop 'SaaS per gebruiker' bovenaan. Datto geeft geen resultaat per gebruiker: actieve onderdelen tonen de status en de week van hun dienst (gebruiker = Exchange + OneDrive, gedeeld postvak = Exchange, site = SharePoint, team = Teams).</div>}
       {gekozen.length > 0 && <div className="sdq-bulk"><b>{gekozen.length} gekozen</b>
         <Btn s v="p" icon={ShieldPlus} onClick={() => seatActie(gekozen, 'activeren')}>Beschermen (actief)</Btn>

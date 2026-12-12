@@ -23,6 +23,9 @@ from .context import API, Ctx, Staat, VERS
 from .rechten import (alleen_administratie, DIRECTIE_MELDING, FACTURATIE_MELDING, JUSTDATA_ACTIES, JUSTDATA_MELDING, SALES_MELDING, is_directie, is_facturatie, is_justdata,
                       is_sales, is_scherm, SCHERM_ACTIES, SCHERM_MELDING)
 
+# Fouten in de code zelf (nooit een bewuste melding): de interface vertaalt ze naar gewone taal (frontend/src/fouten.js)
+PROGRAMMAFOUT = (KeyError, TypeError, AttributeError, IndexError, NameError, ZeroDivisionError, UnboundLocalError)
+
 log = logging.getLogger('m365beheer')
 
 # Acties die het venster naar voren moeten halen (na inloggen in de browser)
@@ -263,7 +266,10 @@ class App:
                 log.info('Verkenner (%s): niet gelukt (%s)', naam, e.__class__.__name__)   # bestandsnamen van klanten nooit in het logboek
             else:
                 log.error('FOUT (%s): %s\n%s', naam, e, traceback.format_exc())
-            res = {'ok': False, 'error': str(e) or e.__class__.__name__, 'log': c.log}
+            tekst = str(e) or e.__class__.__name__
+            if isinstance(e, PROGRAMMAFOUT):   # v2.157: soort meesturen, zodat de interface er een begrijpelijke melding van maakt
+                tekst = f'{e.__class__.__name__}: {tekst}'
+            res = {'ok': False, 'error': tekst, 'log': c.log}
             from .auth import AANMELD_TEKST
             if AANMELD_TEKST in res['error'] or 'AADSTS70043' in res['error'] or 'interaction_required' in res['error']:
                 res.update(error=AANMELD_TEKST, relogin=True)   # aanmelding verlopen door het aanmeldbeleid: balk 'Opnieuw aanmelden'

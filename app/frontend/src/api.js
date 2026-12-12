@@ -1,4 +1,5 @@
 // Verbinding met de lokale Python-backend.
+import { fout, menselijk } from './fouten.js';
 import { busy, toast, werk } from './overlays.jsx';
 
 const q = new URLSearchParams(location.search);
@@ -97,13 +98,17 @@ async function uitvoeren(name, body, opts) {
   const klaar = !opts.nobusy && !blok ? werk(opts.msg) : null;
   if (blok) busy(true, opts.msg);
   try {
-    const r = await fetch('/api/' + name, {
+    let r;
+    try {
+      r = await fetch('/api/' + name, {
       method: 'POST',
       headers: { 'X-Token': TOKEN, 'X-Tenant': tenant, 'Content-Type': 'application/json', ...(opts.achter ? { 'X-Achter': '1' } : {}) },
       body: JSON.stringify(body || {}),
-    });
+      });
+    } catch (e) { throw fout(e?.message || 'Failed to fetch'); }   // v2.157: netwerkfout in gewone taal
     if (r.status === 403) throw new Error('Geen toegang tot de lokale server. Start het programma opnieuw.');
-    const j = await r.json();
+    let j;
+    try { j = await r.json(); } catch (e) { throw fout(r.ok ? `Unexpected token: ${e?.message || ''}` : `HTTP ${r.status} ${r.statusText || ''}`); }
     // Antwoord van een andere klant dan de huidige (je bent tussendoor gewisseld): stil negeren. Het scherm van die
     // klant is al weg, dus de belofte blijft gewoon openstaan (geen melding "Klant gewisseld" meer).
     // Algemene verzoeken (startscherm, zonder klant) blijven altijd geldig.
@@ -113,7 +118,7 @@ async function uitvoeren(name, body, opts) {
     }
     toonLog(j.log);
     if (!j.ok && j.relogin) window.dispatchEvent(new Event('jd-aanmelden'));   // aanmelding verlopen: balk 'Opnieuw aanmelden'
-    if (!j.ok) throw Object.assign(new Error(j.error || 'Onbekende fout'), { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
+    if (!j.ok) throw fout(j.error || 'Onbekende fout', { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
     if (TICKET_WIJZIGING.has(name)) gewijzigd(name);
     if (name === 'sd.ticket' || name === 'ts.ticket' || name === 'rmm.ticket') setTimeout(() => gewijzigd(name, true), 8000);   // v2.126.5: Autotask zoekt een net aangemaakt ticket soms pas na een paar seconden
     if (j.stale && opts.onVers) {   // bekend antwoord direct getoond; het verse antwoord erachteraan (achtergrond)
@@ -121,7 +126,7 @@ async function uitvoeren(name, body, opts) {
     }
     return j.data;
   } catch (e) {
-    if (!opts.quiet && !e.stale) toast(e.message === 'Failed to fetch' ? 'De verbinding met het programma is verbroken.' : e.message || String(e), 'e');
+    if (!opts.quiet && !e.stale) toast(menselijk(e.message || String(e)), 'e');
     throw e;
   } finally {
     if (blok) busy(false);

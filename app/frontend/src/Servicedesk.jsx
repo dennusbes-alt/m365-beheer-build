@@ -5,13 +5,13 @@ import Offertes from './Offertes.jsx';
 import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, ChevronDown, ClipboardList, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, RefreshCw, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, ChevronDown, ClipboardList, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users, PartyPopper } from 'lucide-react';
 import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel, Vernieuw, Leeg } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
@@ -27,25 +27,25 @@ import Licenties, { licentieAanvragen, telefonieAanvragen } from './Licenties.js
 import { nieuweGebruiker, useOmgevingen } from './TicketActies.jsx';
 import { componentUitvoeren } from './DattoJobs.jsx';
 import { doorgeven, openTicket } from './store.jsx';
-import Timesheet from './Timesheet.jsx';
 import TijdGoedkeuring from './TijdGoedkeuring.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import KlantDashboards from './KlantDashboard.jsx';
 import Capaciteit from './Capaciteit.jsx';
 import MailInrichten from './MailInrichten.jsx';
 import { AgendaKoppeling, serviceCall } from './Planning.jsx';
-import { Apparaten, meekijkenTicket } from './Rmm.jsx';
+import { meekijkenTicket } from './Rmm.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
-// v2.156: tabbladen van de servicedesk per soort werk (volgorde = belangrijkste eerst)
+// v2.156: tabbladen van de servicedesk per soort werk (volgorde = belangrijkste eerst).
+// v2.157: Timesheet en Apparaten (Datto RMM) staan in het hoofdmenu (Mijn werk / Klanten); oude links gaan daarheen (App.jsx SD_NAAR_START)
 const SD_GROEPEN = [
   ['Tickets', ['l1', 'l2', 'mijn', 'todo']],
   ['Aanvragen', ['licenties', 'offertes']],
-  ['Tijd en planning', ['timesheet', 'tijd', 'capaciteit']],
-  ['Klanten en omgeving', ['apparaten', 'klant', 'changes', 'monitor']],
+  ['Planning', ['tijd', 'capaciteit']],
+  ['Overzicht', ['klant', 'changes', 'monitor']],
 ];
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
@@ -75,7 +75,7 @@ export default function Servicedesk() {
   // Tabbladen per rol: L1 werkt vanuit de servicedeskqueue, L2 vanuit de escalaties; changes en monitoring alleen voor wie dat doet
   const tabs = [['nieuw', 'Nieuw ticket', Plus], ['l1', 'Servicedesk (L1)', Headset],
     ...(rol.niveau === 'l2' || rol.monitor ? [['l2', 'Escalaties (L2)', ArrowUpFromLine]] : []),
-    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['offertes', 'Offertes', ClipboardList], ['timesheet', 'Timesheet', CalendarClock], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['apparaten', 'Apparaten', MonitorSmartphone], ['capaciteit', 'Capaciteit', Gauge],
+    ['mijn', 'Mijn tickets', ListChecks], ['todo', "To-do's", ListTodo], ['licenties', 'Licenties', KeyRound], ['offertes', 'Offertes', ClipboardList], ...(tg !== false ? [['tijd', tg ? `Tijd goedkeuren (${tg})` : 'Tijd goedkeuren', CalendarCheck]] : []), ['capaciteit', 'Capaciteit', Gauge],
     ...(kd ? [['klant', kd, LayoutDashboard]] : []),
     ...(rol.changes ? [['changes', 'Changes', ShieldCheck]] : []),
     ...(rol.monitor ? [['monitor', 'Monitoring', BarChart3]] : [])];
@@ -93,15 +93,13 @@ export default function Servicedesk() {
           <div style={{ marginTop: 14 }}>
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
-                : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} />
+                : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} queue={rol.niveau === 'l2' ? 'l2' : 'l1'} />
                   : actief === 'todo' ? <Todos key={gen} />
                   : actief === 'licenties' ? <Licenties key={gen} />
                   : actief === 'offertes' ? <Offertes key={gen} />
                   : actief === 'klant' ? <KlantDashboards key={gen} />
                   : actief === 'capaciteit' ? <Capaciteit key={gen} />
-                  : actief === 'timesheet' ? <Timesheet key={gen} />
                   : actief === 'tijd' ? <TijdGoedkeuring key={gen} />
-                    : actief === 'apparaten' ? <Apparaten />
                     : actief === 'changes' ? <Changes />
                       : actief === 'monitor' ? <Monitoring />
                         : <NieuwTicket o={o} itglue={o.itglue} />}
@@ -712,7 +710,7 @@ const MT_KOLOMMEN = [   // [label, sorteersleutel, klasse]
 ];
 const MT_GROEP = [['', 'Niet groeperen'], ['bak', 'Groeperen: werkvoorraad'], ['klant', 'Groeperen: klant'], ['prio', 'Groeperen: prioriteit'], ['status', 'Groeperen: status']];
 
-function MijnTickets({ itglue, ai }) {
+function MijnTickets({ itglue, ai, queue = 'l1' }) {
   const [sortering, setSortering, omgekeerd, setOmgekeerd] = useSortering('mijn', 'aandacht');
   const [zq, setZq] = useState('');
   const [d, setD] = useState(null);
@@ -767,9 +765,15 @@ function MijnTickets({ itglue, ai }) {
       {fout && <Msg kind="warn">{fout}</Msg>}
       <div className="mt-balk">
         <div className="mt-balk-t"><b>Mijn tickets</b> · {alle.length} open op jouw naam{laat ? ` · ${laat} te laat` : ' · alles binnen de deadline'} · {klanten.length} klant(en)</div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad(true)} />
       </div>
       {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
+      {/* v2.157: niets op jouw naam = geen lege tegels en filters, maar een vervolgstap */}
+      {!alle.length && !focus && !fout && <Leeg icon={PartyPopper} titel="Je hebt geen open tickets. Lekker bezig!"
+        uitleg="Tickets die aan jou worden toegewezen verschijnen hier vanzelf. Tijd over? Pak er een op uit de queue.">
+        <Btn s v="p" onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: queue } }))}>Naar de queue</Btn>
+        <Btn s icon={Plus} onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: 'nieuw' } }))}>Nieuw ticket</Btn></Leeg>}
+      {(alle.length > 0 || focus) && <>
       {/* Werkvoorraad: elk ticket staat in precies één bak, van boven naar beneden in de volgorde waarin je ze oppakt */}
       <div className="mt-bord">
         {MT_BAKKEN.map(([k, l, s, I, kl]) => {
@@ -796,7 +800,7 @@ function MijnTickets({ itglue, ai }) {
         <span className="mt-sep" />
         <SorteerKeuze value={sortering} onChange={(v) => { setSortering(v); setOmgekeerd(false); }} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
         <select className={'mt-f' + (groep ? ' on' : '')} value={groep} onChange={(e) => setGroep(e.target.value)}>{MT_GROEP.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-      </div>
+      </div></>}
       {(filters || sel.length > 0) && (
         <div className="mt-selectie">
           {filters && <span className="mt-filter">{lijst.length} van {alle.length} tickets
@@ -862,7 +866,7 @@ function MijnTickets({ itglue, ai }) {
               })}
             </div>))}
         </div>)}
-      {!lijst.length && <div className="mt-leeg">{alle.length ? 'Geen tickets met deze filters.' : 'Je hebt geen open tickets. Lekker bezig!'}{filters && <> <button className="linkknop" onClick={wis}>Filters wissen</button></>}</div>}
+      {!lijst.length && alle.length > 0 && <div className="mt-leeg">{'Geen tickets met deze filters.'}{filters && <> <button className="linkknop" onClick={wis}>Filters wissen</button></>}</div>}
       <TicketZoekAlles q={zq} bekend={alle.map((t) => t.id)} />
     </>);
 }
@@ -890,7 +894,7 @@ function EersteLijn({ admin, itglue, ai, naarInstellingen }) {
           {d.ai ? ' (beoordeeld door AI en IT Glue).' : ' (op basis van IT Glue).'} Klik op "Hoe los ik dit op?" voor een stappenplan in gewone taal.
           {d.triageBusy && <b> De AI is de tickets nog aan het beoordelen...</b>}
           {!d.ai && admin && <> AI-advies zet je aan bij Instellingen.</>}</div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad(true)} />
       </div>
       <div style={{ display: 'grid', gap: 10 }}>{d.tickets.map((t) => <TicketKaart key={t.id} t={t} itglue={itglue} ai={ai} eersteLijn onGewijzigd={() => laad(true)} />)}</div>
       {!d.tickets.length && !d.triageBusy && <Msg kind="ok">Geen tickets gevonden die de eerste lijn zelf kan oppakken.</Msg>}

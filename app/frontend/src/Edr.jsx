@@ -7,7 +7,7 @@ import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight,
   MonitorSmartphone, Power, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, ShieldOff, Ticket, Trash2, Unlock, UserCheck, XCircle, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav, Vernieuw } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
@@ -202,7 +202,7 @@ function Meldingen({ kop, openApparaat }) {
           <Btn s v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
           <Btn s v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
           <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+          <Vernieuw onClick={() => laad(true)} /></>}>
         {ERNST.map(([k, l]) => (
           <button key={k} type="button" className={'db-tegel' + (k === 'critical' && c[k] ? ' rood' : '') + (ernst === k ? ' on' : '')} onClick={() => setErnst(ernst === k ? '' : k)}>
             <ShieldAlert size={20} /><b>{c[k] || 0}</b><span>{l}</span></button>))}
@@ -648,7 +648,7 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
   return (
     <div className="klanten breed">
       <Hero icon={Laptop} titel="Datto EDR · Per klant en apparaat" sub={`Per klant (locatie in Datto EDR) de apparaten met een EDR-agent. Bijgewerkt ${d.at}.`}
-        acties={<Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>}>
+        acties={<Vernieuw onClick={() => laad(true)} />}>
         <div className="db-tegel" style={{ cursor: 'default' }}><Building2 size={20} /><b>{c.klanten || 0}</b><span>Klanten</span></div>
         <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.devices || 0}</b><span>Apparaten</span>{c.offline ? <small>{c.offline} agent offline</small> : null}</div>
         <button type="button" className={'db-tegel' + (c.withAlerts ? ' rood' : '') + (alleenMeldingen ? ' on' : '')} onClick={() => setAlleenMeldingen(!alleenMeldingen)}>
@@ -860,7 +860,7 @@ function Acties({ kop, openApparaat, naarMelding }) {
   return (
     <div className="klanten breed">
       <Hero icon={History} titel="Datto EDR · Acties en isolatie" sub={`Alle respons-acties die vanuit de app zijn gestart (door iedereen), met live status. Bijgewerkt ${d.at}.`}
-        acties={<><Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn><Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></>}>
+        acties={<><Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn><Vernieuw onClick={() => laad(true)} /></>}>
         {[['bezig', 'Lopen nog', RefreshCw], ['klaar', 'Klaar', CheckCircle2], ['mislukt', 'Mislukt', XCircle]].map(([k, l, I]) => (
           <button key={k} type="button" className={'db-tegel' + (k === 'mislukt' && c[k] ? ' rood' : '') + (f === k ? ' on' : '')} onClick={() => setF(f === k ? '' : k)}><I size={20} /><b>{c[k] || 0}</b><span>{l}</span></button>))}
         <div className={'db-tegel' + ((d.isolated || []).length ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{(d.isolated || []).length}</b><span>Nu geïsoleerd</span></div>

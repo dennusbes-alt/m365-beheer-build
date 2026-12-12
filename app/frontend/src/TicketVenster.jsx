@@ -4,12 +4,10 @@
 // Elke actie komt via de backend (h_ticketlog) als tekst + tijd in het ticket: één tijdregel per werksessie, per kwartier.
 import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
-import {
-  SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
+import { SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, Leeg } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
 import { ContactSnel, MailNaar, contactBewerken, contactInfo, useTicketContact } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
@@ -89,7 +87,10 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   if (!d) {
     return (
       <div className="tv"><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
-        <div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Ticket openen..." />}</div></div>);
+        <div className="tv-body">{fout
+          ? <Leeg icon={AlertTriangle} titel="Dit ticket kon niet worden geopend" uitleg={fout}>
+              <Btn s v="p" icon={RefreshCw} onClick={() => { setFout(''); laad(); }}>Opnieuw proberen</Btn><Btn s onClick={onClose}>Terug</Btn></Leeg>
+          : <Loading text="Ticket openen..." />}</div></div>);
   }
   const t = d.ticket;
   const tk = { ...t };   // vorm die de bestaande acties verwachten
@@ -98,6 +99,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
     if (r) { if (r.changed) toast(`Bijgewerkt: ${r.what.join('; ')}.`, 'g'); ververs(); }
     return r;
   };
+  const mijn = !!d.me && t.assignedId != null && String(t.assignedId) === String(d.me.id);
   return (
     <div className="tv">
       <div className="tv-kop">
@@ -113,8 +115,12 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
           </div>
         </div>
         <div className="btns">
-          <Btn v="p tv-meekijk" icon={MonitorPlay} onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(ververs); }}
+          {/* v2.157: de hoofdknop volgt de stand van het ticket: nog niet van mij = Oppakken (in SnelActies) valt op;
+              wel van mij = Meekijken (werken) en Afronden (de laatste stap stond eerst verstopt onder Acties > Status en afronden) */}
+          <Btn icon={MonitorPlay} onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(ververs); }}
             title="Meekijken op de computer van de klant (Datto RMM web remote); de timer van dit ticket loopt mee">Meekijken</Btn>
+          {mijn && <Btn v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))}
+            title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>}
           <SnelActies t={t} klaar={ververs} openen={false} />
           <Btn s icon={Link2} onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId })}
             title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>

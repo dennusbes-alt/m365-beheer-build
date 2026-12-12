@@ -3,11 +3,11 @@
 // v2.116.11: aantallen staan in Autotask Inventory, 'Besteld' maakt een inkooporder in Autotask en 'Binnen' ontvangt die.
 import { useEffect, useRef, useState } from 'react';
 import { productenImporteren } from './ProductImport.jsx';
-import { Boxes, Euro, CheckCircle2, Eraser, FileText, FileUp, Gauge, Hourglass, ListChecks, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Upload, UserCheck } from 'lucide-react';
+import { Boxes, Euro, CheckCircle2, Eraser, FileText, FileUp, Gauge, Hourglass, ListChecks, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Upload, UserCheck, SearchX } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, Leeg } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Hero, Kpi } from './Rijk.jsx';
 import { PakbonKaart } from './Pakbonnen.jsx';
@@ -135,7 +135,7 @@ export default function Voorraad() {
     d.canEdit && ['Voorraad invoeren (veel tegelijk)', Boxes, bulkNieuw, { uitleg: 'Aantallen en producten plakken uit Excel' }],
     ['Postvak nalopen', RefreshCw, () => { setToonPostvak(true); setTimeout(() => inbox.current?.nalopen(), 50); }, { uitleg: 'Nieuwe pakbonnen, facturen en verzendmails nu ophalen (gaat ook vanzelf)' }],
     d.canReset && ['Autotask-voorraad opschonen', Eraser, opschonen, { uitleg: 'Eenmalig: de huidige voorraadregels in Autotask weghalen', gevaar: true }],
-    ['Vernieuwen', RefreshCw, () => { setD(null); laad(true); }],
+    ['Vernieuwen', RefreshCw, () => laad(true)],
   ];
 
   return (
@@ -217,7 +217,9 @@ function Producten({ d, lijst, q, setQ, toon, setToon, merk, setMerk, merken, so
             </tr>);
         })}</tbody>
       </table>
-      {!rijen.length && <div className="sw-niets"><Package size={20} /><span>{d.products.length ? 'Geen producten in deze selectie.' : 'Nog geen producten.'}</span></div>}
+      {!rijen.length && (d.products.length
+        ? <Leeg icon={SearchX} titel="Geen producten in deze selectie" uitleg="Het zoekwoord, merk of filter verbergt de producten."><Btn s onClick={() => { setQ(''); setMerk(''); setToon('alle'); }}>Alle producten tonen</Btn></Leeg>
+        : <Leeg icon={Package} titel="Nog geen producten" uitleg={d.canEdit ? 'Voeg een product toe, of lees ze in één keer in uit een pakbon, factuur of Excel (knoppen bovenin).' : 'Sales of de directie voegt producten toe. Iets nodig? Gebruik Iets laten bestellen.'} />)}
     </div>);
 }
 

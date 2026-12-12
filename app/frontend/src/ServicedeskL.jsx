@@ -1,13 +1,13 @@
 // Servicedesk in twee niveaus: L1 (servicedesk, triage) en L2 (escalaties), change approvals en monitoring.
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState, Fragment } from 'react';
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, RefreshCw, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
-import { TicketFilterBalk, behKey, filterTickets, useTicketFilter } from './TicketFilter.jsx';
+import { LEEG, TicketFilterBalk, behKey, filterTickets, useTicketFilter } from './TicketFilter.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, csv, Leeg, Vernieuw } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { contactInfo } from './Contact.jsx';
@@ -115,7 +115,7 @@ export function Queue({ level, rol, me, onAfronden }) {
           <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek nummer, onderwerp, klant, contact, behandelaar..." /></div>
           <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Belangrijkste eerst (nieuw, te laat, prioriteit)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
           <span className="hint" style={{ margin: 0 }}>live · {d.at}</span>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+          <Vernieuw s onClick={() => laad(true)} />
         </div>
       </div>
       <TicketFilterBalk lijst={basis} f={tf} setF={setTf} mijnKey={mijnKey} />
@@ -182,7 +182,10 @@ export function Queue({ level, rol, me, onAfronden }) {
               {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask">Autotask</Btn>}
             </div>
           </div></Fragment>))}
-        {!lijst.length && <div className="hint" style={{ padding: 14 }}>{d.tickets.length ? 'Geen tickets in deze selectie.' : 'De queue is leeg. Mooi werk!'}</div>}
+        {!lijst.length && (d.tickets.length
+          ? <Leeg icon={Filter} titel="Geen tickets in deze selectie" uitleg={`Er staan ${d.tickets.length} tickets in de queue, maar het filter of de zoekterm verbergt ze.`}>
+              <Btn s onClick={() => { setQ(''); setF('alle'); setTf({ ...LEEG }); }}>Alle tickets tonen</Btn></Leeg>
+          : <Leeg icon={PartyPopper} titel="De queue is leeg. Mooi werk!" uitleg="Nieuwe tickets verschijnen hier vanzelf (elke 30 seconden bijgewerkt). Intussen: kijk bij Mijn tickets of To-do's of er nog iets op je wacht." />)}
       </div>
       <TicketZoekAlles q={q} bekend={d.tickets.map((t) => t.id)} />
     </>);
@@ -271,7 +274,7 @@ export function Changes() {
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <div className="headrow" style={{ marginBottom: 8 }}>
         <div className="hint" style={{ margin: 0 }}><b>{wacht.length}</b> change(s) wachten op jouw besluit · {d.tickets.length - wacht.length} al beoordeeld</div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad()} />
       </div>
       <div className="sdq-bulk">
         <AllesVink ids={wacht.map((t) => t.id)} value={sel} onChange={setSel} label={`Alle openstaande selecteren (${wacht.length})`} />

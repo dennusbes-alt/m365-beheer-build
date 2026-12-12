@@ -280,6 +280,7 @@ td.r, th.r { text-align: right }
 .toast { background: var(--sl); color: #fff; padding: 11px 14px; border-radius: 10px; box-shadow: var(--sh2); font-size: 13.5px; border-left: 5px solid var(--cy); display: flex; gap: 10px; align-items: flex-start; animation: inn .2s ease-out }
 .toast.e { background: var(--rd); border-color: #fff }
 .toast.g { background: var(--gr); border-color: #b8f0d2 }
+.toast.o { background: #b45309; border-color: #ffd08a }
 .toast button { background: none; border: 0; color: inherit; opacity: .7; cursor: pointer; padding: 0; margin-left: auto }
 @keyframes inn { from { transform: translateY(8px); opacity: 0 } }
 .busy { position: fixed; inset: 0; background: rgba(0, 40, 70, .3); display: flex; align-items: center; justify-content: center; z-index: 80; backdrop-filter: blur(1px) }
@@ -5649,3 +5650,21 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .kmeld { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px }
 .kmeld:empty { display: none }
 .kmeld > .updbalk, .kmeld > .msg { margin: 0 }
+
+/* v2.157: kerncijfer zonder werk treedt terug (5-secondentest: het oog gaat naar wat aandacht vraagt) */
+.rk-kpi.stil { opacity: .5; background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .08) }
+.rk-kpi.stil:hover { opacity: .85 }
+
+/* v2.157: lege staat (gedeeld) */
+.leeg-staat { display: flex; gap: 14px; align-items: flex-start; padding: 22px 20px; margin: 8px 0; border: 1px dashed #cfdde8; border-radius: 12px; background: #f8fbfd; color: var(--sl) }
+.leeg-staat .ls-ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--acl, #e3f3fb); color: var(--hd); flex: none }
+.leeg-staat .ls-tx b { display: block; color: var(--navy); font-size: 14.5px }
+.leeg-staat .ls-tx p { margin: 3px 0 0; color: var(--mu); font-size: 13px; line-height: 1.45; max-width: 640px }
+.leeg-staat .ls-act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px }
+.leeg-staat.klein { padding: 12px 14px; gap: 10px; margin: 6px }
+.leeg-staat.klein .ls-ic { width: 32px; height: 32px; border-radius: 9px }
+.leeg-staat.klein .ls-tx b { font-size: 13.5px }
+.leeg-staat.klein .ls-act { margin-top: 7px }
+
+/* v2.157: Vernieuwen: icoon draait, lijst blijft staan */
+.btn.draait svg { animation: rot 1s linear infinite }
