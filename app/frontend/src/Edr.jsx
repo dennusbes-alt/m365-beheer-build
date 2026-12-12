@@ -3,7 +3,7 @@
 // Koppeling met Datto RMM op computernaam: vanuit een melding naar het apparaat (meekijken, componenten, bedrijf) en vanuit
 // Datto RMM naar de meldingen hier (EdrBlok, naarEdr in koppelingen.js).
 import { useEffect, useRef, useState } from 'react';
-import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileSearch, History, Info, Laptop, ListChecks, Lock, MessageSquare, MonitorPlay,
+import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, FileSearch, History, Info, Laptop, ListChecks, Lock, MessageSquare, MonitorPlay,
   MonitorSmartphone, Power, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, ShieldOff, Ticket, Trash2, Unlock, UserCheck, XCircle, Zap } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
@@ -26,6 +26,14 @@ const VOLG = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const GENERIEK = /^(security|alert|melding|detection|threat|suspicious|unknown|-)?$/i;
 export const titelVan = (a) => (GENERIEK.test(String(a.name || '').trim()) && a.description ? String(a.description).split(/\r?\n|\. /)[0].slice(0, 140) : a.name || 'Melding');
 const tijdVan = (a) => { const t = Date.parse(a.createdRaw || ''); if (!isNaN(t)) return t; const n = Number(a.createdRaw); return n ? (n < 1e12 ? n * 1000 : n) : 0; };
+// hoe lang geleden, in gewone taal (de lijst wordt elke minuut opnieuw getekend, dus dit loopt vanzelf mee)
+const geleden = (t) => { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); if (m < 1) return 'net binnen'; if (m < 60) return `${m} min geleden`;
+  const u = Math.floor(m / 60); if (u < 24) return `${u} uur geleden`; const dg = Math.floor(u / 24); return dg === 1 ? 'gisteren' : `${dg} dagen geleden`; };
+const nlKort = (t) => new Date(t).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+const Tijd = ({ a }) => { const t = tijdVan(a); if (!a.created && !t) return null;
+  const anders = a.event && a.event !== a.created;
+  return <span className={'edr-tijd' + (t && Date.now() - t < 3600000 ? ' vers' : '')} title={`Melding gemaakt door Datto EDR: ${a.created}${anders ? `\nGebeurd op de computer: ${a.event}` : ''}`}>
+    <Clock size={11} /> {a.created}{t ? ` · ${geleden(t)}` : ''}{anders ? ` · gebeurd ${a.event}` : ''}</span>; };
 const PERIODE = [['', 'Hele periode'], ['1', 'Laatste 24 uur'], ['3', 'Laatste 3 dagen'], ['7', 'Laatste 7 dagen'], ['14', 'Laatste 14 dagen']];
 const SORTEER = [['nieuw', 'Nieuwste eerst'], ['oud', 'Oudste eerst'], ['ernst', 'Ernst (kritiek eerst)'], ['score', 'Hoogste score'], ['apparaat', 'Apparaat (A-Z)'], ['klant', 'Klant (A-Z)']];
 
@@ -122,6 +130,7 @@ function Meldingen({ kop, openApparaat }) {
   const soorten = waarden((a) => a.type); const vlaggen = waarden((a) => a.flag); const gebruikers = waarden((a) => a.user); const apparaten = waarden((a) => a.hostname);
   const uitkomsten = waarden((a) => a.uitkomst?.label);
   const grens = f.periode ? Date.now() - Number(f.periode) * 86400000 : 0;
+  const nieuwste = alle.reduce((m, a) => (tijdVan(a) > (m ? tijdVan(m) : 0) ? a : m), null);
   const lijst = alle.filter((a) => (!ernst || a.severity === ernst) && (!org || a.org === org)
     && (!grens || tijdVan(a) >= grens) && (!f.soort || a.type === f.soort) && (!f.vlag || a.flag === f.vlag) && (!f.gebruiker || a.user === f.gebruiker)
     && (!f.apparaat || a.hostname === f.apparaat) && (!f.rmm || (f.rmm === 'ja' ? !!a.rmm : !a.rmm)) && (!f.iso || (f.iso === 'ja' ? !!a.isolated : !a.isolated))
@@ -165,7 +174,7 @@ function Meldingen({ kop, openApparaat }) {
           <Uitkomst u={a.uitkomst} />
           {a.threat && <span className="edr-dreiging" title={a.dreiging?.uitleg || ''}>{a.threat}</span>}
           {!groeperen && <b>{a.hostname || 'onbekend apparaat'}</b>}{!groeperen && a.org && <span>{a.org}</span>}
-          <span>{a.created}</span>{a.source && <span>{a.source}</span>}
+          <Tijd a={a} />{a.source && <span>{a.source}</span>}
           {a.user && <span>{a.user}</span>}{a.flag && <Chip k="mu">{a.flag}</Chip>}
           {a.isolated && !groeperen && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
           <DossierChip x={a.dossier} />
@@ -189,6 +198,8 @@ function Meldingen({ kop, openApparaat }) {
         {!archief && <button type="button" className={'db-tegel' + (c.todo ? ' rood' : '') + (f.uitkomst === 'Alleen gemeld, nog niets gedaan' ? ' on' : '')}
           onClick={() => zetF('uitkomst', f.uitkomst === 'Alleen gemeld, nog niets gedaan' ? '' : 'Alleen gemeld, nog niets gedaan')} title="Datto heeft hier zelf nog niets mee gedaan (geen quarantaine of blokkade)">
           <Zap size={20} /><b>{c.todo || 0}</b><span>Nog niets gedaan</span></button>}
+        {nieuwste && <button type="button" className="db-tegel edr-laatst" onClick={() => { setOpenHost(null); setOpen(nieuwste.id); }} title={`${titelVan(nieuwste)}\n${nieuwste.hostname || ''}${nieuwste.org ? ' · ' + nieuwste.org : ''}\n${nieuwste.created}`}>
+          <Clock size={20} /><b>{geleden(tijdVan(nieuwste)) || nieuwste.created}</b><span>{archief ? 'Laatst afgehandeld' : 'Laatst binnengekomen'}: {nieuwste.hostname || titelVan(nieuwste)}</span></button>}
         <div className="db-tegel" style={{ cursor: 'default' }}><Laptop size={20} /><b>{c.hosts || 0}</b><span>Apparaten met meldingen</span></div>
         <div className={'db-tegel' + (c.isolated ? ' rood' : '')} style={{ cursor: 'default' }}><Lock size={20} /><b>{c.isolated || 0}</b><span>Geïsoleerd</span></div>
         {c.running > 0 && <div className="db-tegel" style={{ cursor: 'default' }}><RefreshCw size={20} /><b>{c.running}</b><span>Acties lopen</span></div>}
@@ -232,6 +243,8 @@ function Meldingen({ kop, openApparaat }) {
               const isOpen = !dicht.has(g.k) && (groepen.length <= 8 || ids.includes(open) || q || dicht.has('~' + g.k));
               const iso = g.items.some((a) => a.isolated);
               const r = g.items[0].rmm;
+              const tijden = g.items.map(tijdVan).filter(Boolean);
+              const laatst = tijden.length ? Math.max(...tijden) : 0; const eerst = tijden.length ? Math.min(...tijden) : 0;
               return (
                 <div key={g.k} className="edr-groep">
                   <div className={'edr-groep-kop' + ` edr-${ergste}` + (openHost === g.host ? ' gekozen' : '')} onClick={() => setDicht((s) => { const t = new Set(s); if (isOpen) { t.add(g.k); t.delete('~' + g.k); } else { t.delete(g.k); t.add('~' + g.k); } return t; })}>
@@ -240,6 +253,8 @@ function Meldingen({ kop, openApparaat }) {
                     {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                     <Laptop size={15} /><b className="h">{g.host}</b>{g.org && <span className="sub">{g.org}</span>}
                     <Chip k={KLEUR[ergste]}>{g.items.length} melding{g.items.length === 1 ? '' : 'en'}</Chip>
+                    {laatst > 0 && <span className={'edr-tijd' + (Date.now() - laatst < 3600000 ? ' vers' : '')} title={g.items.length > 1 ? `Eerste melding: ${nlKort(eerst)}\nLaatste melding: ${nlKort(laatst)}` : ''}>
+                      <Clock size={11} /> laatste {nlKort(laatst)} · {geleden(laatst)}{g.items.length > 1 && laatst - eerst >= 60000 ? ` (eerste ${nlKort(eerst)})` : ''}</span>}
                     {samenvatting(g.items).map(([l, n]) => <span key={l} className={'edr-uitkomst ' + (/nog niets/.test(l) ? 'o' : /mislukt/.test(l) ? 'r' : /Teruggezet/.test(l) ? 'b' : 'g')}>{n}× {l}</span>)}
                     {iso && <Chip k="r"><Lock size={11} /> geïsoleerd</Chip>}
                     {loopt[g.k] > 0 && <Chip k="b"><RefreshCw size={11} /> {loopt[g.k]} actie(s) lopen</Chip>}

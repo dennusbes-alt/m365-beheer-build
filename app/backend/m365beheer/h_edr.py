@@ -254,7 +254,8 @@ def _vorm_alert(a: dict) -> dict:
            'score': _v(a, 'threatScore', 'score', standaard=None),
            'flag': str(_v(a, 'flagName', 'flagname', standaard='') or ''),
            'created': _tijd(_v(a, 'createdOn', 'created', 'createdAt', 'eventTime', 'timestamp')), 'createdRaw': str(_v(a, 'createdOn', 'created', 'createdAt', standaard='')),
-           'event': _tijd(a.get('eventTime')) if a.get('eventTime') else '',
+           # eventTime = wanneer het op de computer gebeurde; createdOn = wanneer Datto EDR de melding maakte (kan later zijn, bijv. na een scan)
+           'event': _tijd(_v(a, 'eventTime', 'data.eventTime', standaard='')) if _v(a, 'eventTime', 'data.eventTime', standaard='') else '',
            'archived': bool(_v(a, 'archived', standaard=False)), 'agentId': str(_v(a, 'agentId', 'hostId', standaard='') or ''),
            'locationId': str(_v(a, 'locationId', 'location.id', standaard='') or ''),
            'targetGroupId': str(_v(a, 'targetGroupId', 'targetId', standaard='') or ''),

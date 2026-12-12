@@ -5591,6 +5591,9 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .edr-uitkomst { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap }
 .edr-uitkomst.g { background: #e3f4ea; color: #1d6b3f } .edr-uitkomst.o { background: #fff1dc; color: #8a4b00 } .edr-uitkomst.r { background: #fde6e3; color: #9b2316 }
 .edr-uitkomst.b { background: #e2f1fb; color: #0b5a8c } .edr-uitkomst.mu { background: #eef2f5; color: #4b5967 }
+.edr-tijd { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: #33475b; background: #eef2f5; border-radius: 999px; padding: 2px 8px; white-space: nowrap }
+.edr-tijd.vers { background: #e2f1fb; color: #0b5a8c }
+.db-tegel.edr-laatst span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .edr-dreiging { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; background: #eef3f7; color: #24384a; border-radius: 6px; padding: 1px 6px }
 .edr-sectie { margin-top: 12px; border-radius: 12px; padding: 10px 12px; background: #f6fafd; border: 1px solid #dbe8f1 }
 .edr-sectie > h4 { margin: 0 0 6px; font-size: 13.5px; color: var(--navy); display: flex; align-items: center; gap: 6px }
