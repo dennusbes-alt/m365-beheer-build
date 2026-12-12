@@ -1,13 +1,14 @@
 // Management (alleen directie): organisatiebrede inzichten en per klant een kwartaalrapportage in gewone taal.
 // Eigen uitstraling (hero + grafieken uit Grafiek.jsx); export naar PDF (organisatie of klant) en CSV.
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Scale, Building2, MonitorSmartphone, CheckCircle2, Clock, DatabaseBackup, Download, FileText, Gauge, Info, KeyRound, MailCheck,
-  RefreshCw, Search, Ticket, TrendingUp, Trophy, Users, Wallet } from 'lucide-react';
+  RefreshCw, Search, Ticket, TrendingUp, Trophy, Users, Wallet, ShieldCheck } from 'lucide-react';
 import { act, api } from './api.js';
 import MgApparaten from './MgApparaten.jsx';
 import LicentieVergelijk from './LicentieVergelijk.jsx';
 import ContractControle from './ContractControle.jsx';
 import Klantrapportages from './Klantrapportages.jsx';
+const Alignement = lazy(() => import('./Alignement.jsx'));
 import { Financieel, Klanten as MgKlanten, Medewerkers, Punten } from './MgInzicht.jsx';
 import { MgSales } from './MgVerdienen.jsx';
 import { toast } from './overlays.jsx';
@@ -68,6 +69,7 @@ const Tabs = ({ tab, setTab }) => (
     <button type="button" className={tab === 'klanten' ? 'aan' : ''} onClick={() => setTab('klanten')}><TrendingUp size={15} />Klanten</button>
     <span className="mg-tabs-tus" />
     <button type="button" className={tab === 'rapportages' ? 'aan' : ''} onClick={() => setTab('rapportages')}><FileText size={15} />Klantrapportages</button>
+    <button type="button" className={tab === 'alignement' ? 'aan' : ''} onClick={() => setTab('alignement')}><ShieldCheck size={15} />Jaarlijks alignement</button>
     <button type="button" className={tab === 'klant' ? 'aan' : ''} onClick={() => setTab('klant')}><Building2 size={15} />Kwartaalrapport</button>
     <button type="button" className={tab === 'apparaten' ? 'aan' : ''} onClick={() => setTab('apparaten')}><MonitorSmartphone size={15} />Apparaten</button>
     <button type="button" className={tab === 'licenties' ? 'aan' : ''} onClick={() => setTab('licenties')}><KeyRound size={15} />Licenties</button>
@@ -87,7 +89,7 @@ export default function Management({ klanten }) {
   }
   return (
     <div className="mg">
-      {tab === 'contract' ? <ContractControle tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'rapportages' ? <Klantrapportages tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} ga={ga} />}
+      {tab === 'alignement' ? <Suspense fallback={<div className="hint">Laden...</div>}><Alignement tabs={<Tabs tab={tab} setTab={setTab} />} /></Suspense> : tab === 'contract' ? <ContractControle tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'licenties' ? <LicentieVergelijk tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'apparaten' ? <MgApparaten klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'klant' ? <KlantRapport tabs={<Tabs tab={tab} setTab={setTab} />} /> : tab === 'rapportages' ? <Klantrapportages tabs={<Tabs tab={tab} setTab={setTab} />} /> : <Organisatie klanten={klanten} tabs={<Tabs tab={tab} setTab={setTab} />} ga={ga} />}
     </div>);
 }
 
@@ -195,6 +197,7 @@ function Organisatie({ klanten, tabs, ga }) {
         <button type="button" onClick={() => ga('medewerkers')}><Users size={20} /><b>Medewerkers</b><span>productiviteit en toegevoegde waarde per medewerker</span></button>
         <button type="button" onClick={() => ga('klanten')}><TrendingUp size={20} /><b>Klanten</b><span>omzet, dekking en toegevoegde waarde per klant</span></button>
         <button type="button" onClick={() => ga('rapportages')}><FileText size={20} /><b>Klantrapportages</b><span>rapportage per klant als PDF</span></button>
+        <button type="button" onClick={() => ga('alignement')}><ShieldCheck size={20} /><b>Jaarlijks alignement</b><span>NIS2, ISO 27001 en AVG per klant, met rapport naar de klant</span></button>
       </div>
       <div className="mg-kaart mgi-kaart mgi-rood">
         <h3><span><AlertTriangle size={17} />Aandachtspunten</span><span className="hint" style={{ margin: 0 }}>{d.points.length} punt(en) · klik voor details</span></h3>

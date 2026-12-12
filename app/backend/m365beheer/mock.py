@@ -7249,3 +7249,8 @@ class _MiG:
 _MI_G = _MiG()
 _HMI._cx = lambda c, b: SimpleNamespace(g=_MI_G, L=lambda *a: None)
 _HMI._bundel_id = lambda: 'com.itglue.myglue.test'
+
+# ---------------------------------------------------------------- v2.150 Jaarlijks alignement (testmodus)
+from . import h_alignement as _HAL  # noqa: E402
+_HAL.met_pakket = lambda: [{'companyId': 1, 'name': 'Bakkerij De Korenaar B.V.', 'package': 'Extra Veilig'},
+                           {'companyId': 2, 'name': 'Advocatenkantoor De Wit', 'package': 'Extra Veilig++'}]
