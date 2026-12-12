@@ -76,6 +76,63 @@ def pr_planning(c: Ctx, b: dict) -> dict:
             'versions': list(reversed((st.get('planning') or {}).get('versions') or []))}
 
 
+KLEUREN = ['#1b7ea9', '#00aeef', '#2e9e6b', '#e08a1e', '#7b5cc4', '#d0457a', '#4b6584', '#3fa7a0']
+MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+
+
+def tijdlijn_html(fasen: list[dict]) -> str:
+    """v2.154: visuele tijdlijn voor in een e-mail (alleen tabellen en inline stijl, werkt ook in Outlook): per fase een gekleurde balk over de weken."""
+    from datetime import date as _date, timedelta
+    e = html.escape
+
+    def d(x):
+        try:
+            return datetime.strptime(str(x)[:10], '%Y-%m-%d').date()
+        except ValueError:
+            return None
+    geldig = [f for f in fasen if d(f.get('start')) and d(f.get('end'))]
+    if not geldig:
+        return ''
+    begin = min(d(f['start']) for f in geldig)
+    eind = max(d(f['end']) for f in geldig)
+    ma = begin - timedelta(days=begin.weekday())
+    weken = max(1, ((eind - ma).days // 7) + 1)
+    stap = 1 if weken <= 14 else 2 if weken <= 28 else 4   # nooit meer dan ~14 kolommen
+    kolommen = []
+    k = ma
+    while k <= eind:
+        kolommen.append((k, k + timedelta(days=7 * stap - 1)))
+        k += timedelta(days=7 * stap)
+    breed = max(26, int(400 / len(kolommen)))
+    kop = ''.join(f'<td style="padding:0 0 4px;font-size:10px;color:#6b7785;text-align:center;width:{breed}px;border-left:1px solid #e4eaf0">'
+                  f'{a.day} {MAANDEN[a.month - 1]}</td>' for a, _ in kolommen)
+    rijen = ''
+    for i, f in enumerate(geldig):
+        kleur = KLEUREN[i % len(KLEUREN)]
+        fa, fb = d(f['start']), d(f['end'])
+        cellen = ''
+        for a, b in kolommen:
+            raak = fa <= b and fb >= a
+            links = raak and fa >= a
+            rechts = raak and fb <= b
+            rond = f"border-radius:{'6px' if links else '0'} {'6px' if rechts else '0'} {'6px' if rechts else '0'} {'6px' if links else '0'};"
+            cellen += (f'<td style="padding:5px 0;border-left:1px solid #eef2f5">'
+                       + (f'<div style="height:16px;background:{kleur};{rond}margin:0 {"2px" if rechts else "0"} 0 {"2px" if links else "0"}">&nbsp;</div>' if raak else '&nbsp;')
+                       + '</td>')
+        rijen += (f'<tr><td style="padding:5px 10px 5px 0;font-size:13px;color:#323841;white-space:nowrap;border-top:1px solid #eef2f5">'
+                  f'<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:{kleur};margin-right:6px"></span><b>{e(f.get("title") or "")}</b>'
+                  f'<br><span style="font-size:11px;color:#6b7785;padding-left:16px">{e(_lang(f["start"]))} t/m {e(_lang(f["end"]))}</span>'
+                  + (f'<br><span style="font-size:11px;color:#6b7785;padding-left:16px">{e(f["note"])}</span>' if f.get('note') else '')
+                  + f'</td>{cellen}</tr>')
+    vandaag = _date.today()
+    nu = next((i for i, (a, b) in enumerate(kolommen) if a <= vandaag <= b), None)
+    voet = (f'<p style="margin:6px 0 0;font-size:11px;color:#6b7785">Elke kolom is {"een week" if stap == 1 else f"{stap} weken"}. '
+            f'Totale doorlooptijd: {_lang(begin.isoformat())} t/m {_lang(eind.isoformat())}.</p>')
+    _ = nu
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0 4px;border-collapse:collapse">'
+            f'<tr><td></td>{kop}</tr>{rijen}</table>{voet}')
+
+
 def _mail_html(project: dict, fasen: list[dict], bericht: str, door: dict, url: str, nr: int) -> str:
     from .h_mail import DONKER, KLEUR, LEI
     from .h_projectklant import _justdata
@@ -102,7 +159,7 @@ def _mail_html(project: dict, fasen: list[dict], bericht: str, door: dict, url: 
             f'<tr><td style="background:{KLEUR};padding:18px 24px;color:#ffffff;font-size:20px;font-weight:bold">Justdata'
             f'<span style="float:right;font-size:12px;font-weight:normal;opacity:.85;padding-top:5px">{e(project.get("name") or "")}</span></td></tr>'
             f'<tr><td style="padding:24px"><h1 style="margin:0 0 14px;font-size:19px;color:{DONKER}">Planning voor uw akkoord{f" (versie {nr})" if nr > 1 else ""}</h1>'
-            f'{alinea}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px">{rijen}</table>{knop}{onder}</td></tr>'
+            f'{alinea}{tijdlijn_html(fasen) or ("<table role=presentation width=100% cellpadding=0 cellspacing=0 style=margin-top:8px>" + rijen + "</table>")}{knop}{onder}</td></tr>'
             f'</table></td></tr></table></body></html>')
 
 

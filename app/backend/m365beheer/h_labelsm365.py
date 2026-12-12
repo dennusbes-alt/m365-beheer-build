@@ -70,7 +70,10 @@ class Compliance:
                     continue
                 break
             if r.status_code >= 400:
-                raise ApiFout(_exo_fout(r), r.status_code)
+                fout = _exo_fout(r)
+                # v2.154: de volledige melding van Microsoft in het logboek (bij 'Invalid Operation' staat de echte reden vaak dieper)
+                log.info('Security & Compliance %s: HTTP %s %s | %s', cmdlet, r.status_code, fout[:300], (r.text or '')[:1500].replace('\n', ' '))
+                raise ApiFout(_diep(r) or fout, r.status_code)
             if not r.content:
                 break
             j = r.json()
@@ -78,6 +81,37 @@ class Compliance:
             uit.extend(v if isinstance(v, list) else [j] if j else [])
             url = j.get('@odata.nextLink')
         return uit
+
+
+def _diep(r) -> str:
+    """De meest concrete melding uit het foutantwoord (InnerError/details/Message), zonder technische voorvoegsels."""
+    import json as _j
+    try:
+        j = r.json()
+    except ValueError:
+        return ''
+    teksten: list[str] = []
+
+    def loop(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k.lower() in ('message', 'value') and isinstance(v, str) and v.strip():
+                    teksten.append(v.strip())
+                else:
+                    loop(v)
+        elif isinstance(x, list):
+            for y in x:
+                loop(y)
+        elif isinstance(x, str) and x.lstrip().startswith('{'):
+            try:
+                loop(_j.loads(x))
+            except ValueError:
+                pass
+    loop(j)
+    schoon = [t.split('|')[-1].strip() for t in teksten]
+    schoon = [t for t in schoon if t and t.lower() not in ('invalid operation', 'invalidoperation') and not t.startswith('{')]
+    beste = max(schoon, key=len) if schoon else ''
+    return beste[:500]
 
 
 def _ipps(c: Ctx) -> Compliance:
@@ -288,6 +322,135 @@ def _domeinen(c: Ctx) -> list[str]:
         return []
 
 
+GROEPEN = [   # (naam, sleutels uit label_params) - na een minimaal label los bijgewerkt, zodat één onderdeel de rest niet tegenhoudt
+    ('markering', ('ApplyContentMarkingFooterEnabled', 'ApplyContentMarkingHeaderEnabled', 'ApplyContentMarkingFooterText', 'ApplyContentMarkingFooterFontSize',
+                   'ApplyContentMarkingFooterFontColor', 'ApplyContentMarkingFooterAlignment', 'ApplyContentMarkingHeaderText', 'ApplyContentMarkingHeaderFontSize',
+                   'ApplyContentMarkingHeaderFontColor', 'ApplyContentMarkingHeaderAlignment')),
+    ('versleuteling', ('EncryptionEnabled', 'EncryptionProtectionType', 'EncryptionRightsDefinitions', 'EncryptionContentExpiredOnDateInDaysOrNever', 'EncryptionOfflineAccessDays')),
+    ('kleur', ('AdvancedSettings',)),
+    ('Teams en sites', ('ContentType', 'SiteAndGroupProtectionEnabled', 'SiteAndGroupProtectionPrivacy', 'SiteAndGroupProtectionAllowGuestsToAccess')),
+    ('omschrijving', ('Comment',)),
+]
+MINIMAAL = ('DisplayName', 'Tooltip')
+
+
+def _ik_anker(c: Ctx | None) -> str:
+    try:
+        u = str((c.staat.auth.account or {}).get('username') or '') if c else ''
+    except Exception:  # noqa: BLE001
+        u = ''
+    return f'UPN:{u}' if '@' in u else ''
+
+
+def _met_anker(cp: Compliance, anker: str, fn):
+    oud = cp.anker
+    cp.anker = anker
+    try:
+        return fn()
+    finally:
+        cp.anker = oud
+
+
+def label_maken(cp: Compliance, x: dict, dom: list[str], containers: bool, oud: dict | None, c: Ctx | None = None) -> dict:
+    """Eén label aanmaken of bijwerken (v2.154). 'Invalid Operation' van Microsoft zei niet welk onderdeel; nu: eerst alles in één keer,
+    lukt dat niet dan een minimaal label (naam, weergavenaam, uitleg) en daarna per onderdeel Set-Label. Lukt zelfs het minimale label
+    niet, dan nog een keer met het eigen account als anker (schrijven kan per regio anders gerouteerd worden).
+    Geeft {ok, guid, text} met per onderdeel wat er wel en niet lukte."""
+    p = label_params(x, dom, containers)
+    naam = x['name'][:64]
+
+    def nieuw(params):
+        return cp.run('New-Label', Name=naam, **params)
+
+    def zet(params):
+        return cp.run('Set-Label', Identity=str((oud or {}).get('Guid') or (oud or {}).get('Name') or naam), **params)
+
+    def guid(r):
+        return str((r[0] if r else {}).get('Guid') or (r[0] if r else {}).get('ImmutableId') or (oud or {}).get('Guid') or '')
+    try:
+        r = zet(p) if oud else nieuw(p)
+        return {'ok': True, 'guid': guid(r), 'text': 'bijgewerkt' if oud else 'aangemaakt'}
+    except ApiFout as e:
+        eerste = str(e)
+    log.info("Label '%s' in één keer lukte niet (%s); nu minimaal en per onderdeel", naam, eerste[:200])
+    basis = {k: p[k] for k in MINIMAAL if k in p}
+    g = ''
+    if not oud:
+        try:
+            g = guid(nieuw(basis))
+        except ApiFout as e2:
+            anker = _ik_anker(c)
+            if not anker:
+                return {'ok': False, 'guid': '', 'text': f'{eerste[:250]} (ook een label met alleen de naam lukte niet: {str(e2)[:200]})'}
+            try:
+                g = guid(_met_anker(cp, anker, lambda: nieuw(basis)))
+                cp.anker = anker   # dit anker werkt voor schrijven: daarmee verder
+                log.info('Security & Compliance: schrijven lukt met het eigen account als anker')
+            except ApiFout as e3:
+                return {'ok': False, 'guid': '', 'text': f'{eerste[:250]} (ook een label met alleen de naam lukte niet: {str(e3)[:200]})'}
+        oud = {'Guid': g, 'Name': naam}
+    goed, mis = [], []
+    for titel, sleutels in GROEPEN:
+        deel = {k: p[k] for k in sleutels if k in p}
+        if not deel or (titel == 'versleuteling' and deel == {'EncryptionEnabled': False} and not g):
+            continue
+        try:
+            zet(deel)
+            goed.append(titel)
+        except ApiFout as e4:
+            if titel == 'kleur':   # andere schrijfwijze van een hashtable via REST
+                try:
+                    zet({'AdvancedSettings': [f"color={x.get('color') or '#00aeef'}"]})
+                    goed.append(titel)
+                    continue
+                except ApiFout:
+                    pass
+            mis.append(f'{titel}: {str(e4)[:150]}')
+    tekst = ('aangemaakt' if g else 'bijgewerkt') + (f" ({', '.join(goed)} gezet)" if goed else '')
+    if mis:
+        tekst += '; niet gelukt: ' + '; '.join(mis)
+    return {'ok': True, 'guid': g or str(oud.get('Guid') or ''), 'text': tekst, 'partial': bool(mis)}
+
+
+def beleid_maken(cp: Compliance, namen: list[str], inst: dict, adv: dict) -> dict:
+    """Labelbeleid aanmaken/bijwerken (v2.154): eerst alles, anders zonder instellingen en die daarna los (Settings, AdvancedSettings)."""
+    bestaat = True
+    try:
+        cp.run('Get-LabelPolicy', Identity=BELEID, _timeout=_LEES)
+    except ApiFout as e:
+        if not re.search(r'not found|niet gevonden|couldn.t be found|ManagementObjectNotFound|doesn.t exist', str(e), re.I):
+            log.info('Get-LabelPolicy %s: %s', BELEID, e)
+        bestaat = False
+
+    def basis(extra):
+        if bestaat:
+            return cp.run('Set-LabelPolicy', Identity=BELEID, AddLabels=namen, **extra)
+        return cp.run('New-LabelPolicy', Name=BELEID, Labels=namen, ExchangeLocation='All', Comment='Labelplan Justdata', **extra)
+    wat = 'bijgewerkt' if bestaat else 'aangemaakt'
+    klaar = f"{wat} voor alle medewerkers; Microsoft zet het binnen 24 uur bij iedereen klaar."
+    try:
+        basis({'Settings': inst, 'AdvancedSettings': adv})
+        return {'ok': True, 'text': klaar}
+    except ApiFout as e:
+        eerste = str(e)
+    try:
+        basis({})
+    except ApiFout as e2:
+        return {'ok': False, 'text': f'{eerste[:250]} (ook zonder instellingen: {str(e2)[:200]})'}
+    bestaat = True
+    mis = []
+    for titel, kw in (('instellingen (standaardlabel, verplicht, reden)', {'Settings': inst}), ('standaardlabel e-mail', {'AdvancedSettings': adv})):
+        try:
+            cp.run('Set-LabelPolicy', Identity=BELEID, **kw)
+        except ApiFout as e3:
+            vorm = {k: [f'{a}={b}' for a, b in v.items()] for k, v in kw.items()}   # andere schrijfwijze van een hashtable
+            try:
+                cp.run('Set-LabelPolicy', Identity=BELEID, **vorm)
+            except ApiFout:
+                mis.append(f'{titel}: {str(e3)[:150]}')
+    return {'ok': True, 'text': klaar + (f" Niet gelukt: {'; '.join(mis)}. Zet dat in Microsoft Purview bij het labelbeleid." if mis else '')}
+
+
 @api('lab.toepassen')
 def lab_toepassen(c: Ctx, b: dict) -> dict:
     pl, pid, pnaam = _plan(c, b)
@@ -302,51 +465,30 @@ def lab_toepassen(c: Ctx, b: dict) -> dict:
     dom = _domeinen(c)
     uit, guids = [], {}
     for x in pl.get('labels') or []:
-        p = label_params(x, dom, containers)
-        oud = bestaand.get(x['name'].lower())
-        try:
-            try:
-                r = cp.run('Set-Label', Identity=str(oud.get('Guid') or oud.get('Name')), **p) if oud else cp.run('New-Label', Name=x['name'][:64], **p)
-            except ApiFout as e:
-                if not containers or not re.search(r'site|group|container|unified', str(e), re.I):
-                    raise
-                # labels voor Teams en sites staan bij deze klant (nog) niet aan in Entra: zonder die onderdelen
-                p = label_params(x, dom, False)
-                r = cp.run('Set-Label', Identity=str(oud.get('Guid') or oud.get('Name')), **p) if oud else cp.run('New-Label', Name=x['name'][:64], **p)
-                x = {**x, 'note': 'zonder Teams en sites (staat bij de klant niet aan)'}
-            g = (r[0] if r else {}).get('Guid') or (r[0] if r else {}).get('ImmutableId') or (oud or {}).get('Guid')
-            guids[x['name'].lower()] = str(g or '')
-            uit.append({'title': f"Label '{x['name']}'", 'ok': True, 'text': ('bijgewerkt' if oud else 'aangemaakt') + (f" ({x['note']})" if x.get('note') else '')})
-        except ApiFout as e:
-            uit.append({'title': f"Label '{x['name']}'", 'ok': False, 'text': str(e)[:300]})
+        r_ = label_maken(cp, x, dom, containers, bestaand.get(x['name'].lower()), c)
+        guids[x['name'].lower()] = r_['guid']
+        uit.append({'title': f"Label '{x['name']}'", 'ok': r_['ok'], 'text': r_['text']})
     namen = [x['name'] for x in pl.get('labels') or [] if guids.get(x['name'].lower()) is not None and any(u['ok'] and u['title'] == f"Label '{x['name']}'" for u in uit)]
     if namen:
         inst = {'requiredowngradejustification': 'true' if s.get('justify') else 'false', 'mandatory': 'true' if s.get('mandatory') else 'false'}
         if s.get('defaultDoc') and guids.get(str(s['defaultDoc']).lower()):
             inst['defaultlabelid'] = guids[str(s['defaultDoc']).lower()]
         adv = {'OutlookDefaultLabel': guids.get(str(s.get('defaultMail') or '').lower()) or 'None'}
-        try:
-            try:
-                cp.run('Get-LabelPolicy', Identity=BELEID)
-                cp.run('Set-LabelPolicy', Identity=BELEID, AddLabels=namen, Settings=inst, AdvancedSettings=adv)
-                wat = 'bijgewerkt'
-            except ApiFout as e:
-                if not re.search(r'not found|niet gevonden|couldn.t be found|ManagementObjectNotFound', str(e), re.I):
-                    raise
-                cp.run('New-LabelPolicy', Name=BELEID, Labels=namen, ExchangeLocation='All', Comment='Labelplan Justdata', Settings=inst, AdvancedSettings=adv)
-                wat = 'aangemaakt'
-            uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': True, 'text': f"{wat} voor alle medewerkers; Microsoft zet het binnen 24 uur bij iedereen klaar."})
-        except ApiFout as e:
-            uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': False, 'text': str(e)[:300]})
+        r_ = beleid_maken(cp, namen, inst, adv)
+        uit.append({'title': f"Labelbeleid '{BELEID}'", 'ok': r_['ok'], 'text': r_['text']})
     if s.get('auto'):
         uit.append({'title': 'Automatisch labelen', 'ok': False, 'manual': True, 'text': 'Niet door de app: vraagt E5 of Purview. Stel het in Microsoft Purview in.'})
     with _SLOT:
         _KLAAR.pop(c.t.id, None)   # daarna de echte stand tonen
+    if any(u['ok'] for u in uit):   # v2.154: voor de uitleg en handleiding aan de medewerkers (met deze labels)
+        from .h_labeluitleg import bewaar
+        bewaar(c.t.id, pl)
     goed = sum(1 for u in uit if u['ok'])
     c.L(f"Gevoeligheidslabels toegepast{f' (project {pnaam or pid})' if pid else ''}: " + '; '.join(f"{u['title']} {'ok' if u['ok'] else 'NIET gelukt'}" for u in uit))
     if pid:
         _na_project(c, pid, uit)
-    return {'results': uit, 'ok': goed, 'failed': sum(1 for u in uit if not u['ok'] and not u.get('manual'))}
+    return {'results': uit, 'ok': goed, 'failed': sum(1 for u in uit if not u['ok'] and not u.get('manual')),
+            'plan': {k: pl.get(k) for k in ('labels', 'settings', 'rollout') if pl.get(k) is not None}}
 
 
 def _na_project(c: Ctx, pid: int, uit: list[dict]) -> None:

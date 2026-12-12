@@ -5530,3 +5530,39 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .ak-pdf-tabs button { border: 1px solid #d5dce4 !important; background: #fff !important; border-radius: 14px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
 .ak-pdf-tabs button.aan { background: #1b7ea9 !important; color: #fff; border-color: #1b7ea9 !important; }
 .ak-pdf-knoppen { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* v2.154 planbord (PlanningBord.jsx) */
+.pb-kop { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap }
+.pb-kop h3 { display: flex; gap: 8px; align-items: center; margin: 0 }
+.pb-sam { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--mu) } .pb-sam b { color: var(--navy) } .pb-let { color: #b46b00 }
+.pb-inst { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; margin: 6px 0 10px; padding: 10px 12px; background: #f4f7fa; border-radius: 8px }
+.pb-inst label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mu) } .pb-inst label b { color: var(--navy) }
+.pb-inst input[type=range] { width: 170px }
+.pb-raster { display: grid; grid-template-columns: 300px 1fr; border: 1px solid #e3e9ee; border-radius: 8px; overflow: hidden; background: #fff }
+.pb-links { border-right: 1px solid #e3e9ee; background: #fbfcfd }
+.pb-rechts { overflow-x: auto; overflow-y: hidden }
+.pb-hk, .pb-as { height: 34px; box-sizing: border-box; border-bottom: 1px solid #e3e9ee; font-size: 11px; color: var(--mu); text-transform: uppercase; font-weight: 700; display: flex; align-items: center; padding: 0 10px }
+.pb-as { padding: 0; text-transform: none; font-weight: 400 } .pb-as span { flex: 0 0 auto; text-align: center; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 3px; box-sizing: border-box; border-left: 1px solid transparent; position: relative }
+.pb-as span.ma { border-left-color: #d5dee6 } .pb-as span b { position: absolute; top: 3px; left: 3px; white-space: nowrap; color: var(--navy); font-size: 11px } .pb-as span.nu { color: #d0457a; font-weight: 700 }
+.pb-fase { height: 30px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 10px; background: #eef3f7; font-weight: 700; color: var(--navy); font-size: 13px; border-bottom: 1px solid #e3e9ee; position: relative }
+.pb-faseband { padding: 0 } .pb-fasebalk { position: absolute; top: 11px; height: 8px; border-radius: 4px; background: #9fb6c8 }
+.pb-plus { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #c9d6e0; background: #fff; border-radius: 6px; font-size: 11px; padding: 2px 6px; cursor: pointer; color: var(--hd) }
+.pb-rij { min-height: 32px; box-sizing: border-box; border-bottom: 1px solid #f0f3f6; position: relative }
+.pb-rij.open { min-height: 168px; background: #f6fafd }
+.pb-tt { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pb-tt i { flex: 0 0 9px; height: 9px; border-radius: 3px }
+.pb-bewerk { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 10px 8px; font-size: 12px }
+.pb-bewerk select, .pb-bewerk > input { grid-column: 1 / -1 } .pb-bewerk label { display: flex; flex-direction: column; gap: 2px; color: var(--mu) }
+.pb-bewerk input, .pb-bewerk select { font-size: 12px; padding: 4px 6px } .pb-bewerk .lnk { grid-column: 1 / -1; justify-self: start; display: inline-flex; gap: 4px; align-items: center } .pb-bewerk .rood { color: var(--rd) }
+.pb-lijn { background-image: repeating-linear-gradient(90deg, transparent 0 149px, #eef2f5 149px 150px) }
+.pb-balk { position: absolute; top: 5px; height: 22px; border-radius: 6px; color: #fff; font-size: 11px; display: flex; align-items: center; padding: 0 8px; box-sizing: border-box; cursor: grab; user-select: none; touch-action: none; box-shadow: 0 1px 2px rgba(0,0,0,.15) }
+.pb-balk:active { cursor: grabbing } .pb-balk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 3px } .pb-balk.klaar { opacity: .55; cursor: default }
+.pb-rand { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; border-radius: 0 6px 6px 0; background: rgba(255,255,255,.25) }
+.pb-nu { position: absolute; top: 0; bottom: 0; width: 2px; background: #d0457a; opacity: .6; pointer-events: none; z-index: 1 }
+.pb-last { margin-top: 12px; border: 1px solid #e3e9ee; border-radius: 8px; overflow-x: auto; background: #fff }
+.pb-lrij { display: flex; align-items: center; border-top: 1px solid #f0f3f6; min-height: 30px } .pb-lrij > span { flex: 0 0 290px; padding: 0 10px; font-size: 13px; display: flex; gap: 6px; align-items: center }
+.pb-lrij > span i { width: 9px; height: 9px; border-radius: 3px } .pb-lweken { display: flex; gap: 4px }
+.pb-lw { height: 16px; background: #eef2f5; border-radius: 4px; position: relative; overflow: hidden } .pb-lw > div { height: 100% } .pb-lw.rood { outline: 1px solid #d0453a }
+.pb-lw em { position: absolute; left: 4px; top: 0; font-size: 10px; font-style: normal; color: #fff; line-height: 16px; text-shadow: 0 0 2px rgba(0,0,0,.4) }
+.pb-weg { margin-top: 10px; font-size: 13px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center } .pb-weg span { background: #fbeaea; border-radius: 6px; padding: 2px 8px; text-decoration: line-through }
+.pb-weg .lnk { text-decoration: none; margin-left: 6px; display: inline-flex; gap: 3px; align-items: center }

@@ -71,6 +71,7 @@ function Venster({ product: begin, products: beginLijst, klant, extra, begin: be
     if (!heeft || d) return;
     api('ak.voorbereiden', { products: keuze, ...klant }, { quiet: true }).then((r) => {
       setD(r);
+      if (r.labelplan) setVelden((v) => (v.labelplan ? v : { ...v, labelplan: r.labelplan }));   // v2.154: uitleg met de echte labels van de klant
       const voor = (aanBegin || []).map((m) => m.toLowerCase());
       if (voor.length) {
         const bekend = r.medewerkers.filter((m) => voor.includes(m.mail.toLowerCase())).map((m) => m.mail);

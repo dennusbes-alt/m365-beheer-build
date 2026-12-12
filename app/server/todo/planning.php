@@ -34,6 +34,11 @@ function pagina(string $titel, string $inhoud, string $kleur = '#1b7ea9'): void 
        . 'label{font-size:14px;color:#5b6672;display:block;margin-top:10px}input,textarea{width:100%;box-sizing:border-box;border:1px solid #cfd8e0;border-radius:6px;padding:10px;font:inherit;font-size:15px}'
        . 'textarea{min-height:90px}button{margin-top:12px;width:100%;background:#1b8a55;color:#fff;border:0;border-radius:8px;padding:14px;font-size:17px;font-weight:bold;cursor:pointer}'
        . 'button.w{background:#fff;color:#1b7ea9;border:2px solid #1b7ea9}.sep{margin:24px 0 6px;border-top:1px solid #e3e9ee}'
+       . '.tl{margin:10px 0 6px;overflow-x:auto}.tl .r{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #eef2f5}.tl .n{flex:0 0 38%;font-size:14px}'
+       . '.tl .n small{display:block}.tl .s{position:relative;flex:1;height:22px;background:repeating-linear-gradient(90deg,#f4f7fa 0,#f4f7fa calc(var(--w) - 1px),#e4eaf0 calc(var(--w) - 1px),#e4eaf0 var(--w))}'
+       . '.tl .bar{position:absolute;top:3px;height:16px;border-radius:6px}.tl .kop{display:flex;gap:10px;font-size:11px;color:#6b7785}.tl .kop .n{flex:0 0 38%}'
+       . '.tl .kop .s{background:none;height:auto;display:flex;justify-content:space-between}.tl .nu{position:absolute;top:-3px;bottom:-3px;width:2px;background:#d0457a}'
+       . '@media(max-width:520px){.tl .n,.tl .kop .n{flex-basis:44%}}'
        . '.v{padding:14px 24px;background:#f7f9fb;color:#8a96a3;font-size:12px}</style></head><body><div class="k"><div class="b">Justdata</div>'
        . '<div class="i"><h1>' . htmlspecialchars($titel) . '</h1>' . $inhoud . '</div><div class="v">Justdata · projectplanning</div></div></body></html>';
     exit;
@@ -92,11 +97,38 @@ foreach ((array)($inhoud['fasen'] ?? []) as $f) {
     $rijen .= '<tr><td><b>' . $h($f['title'] ?? '') . '</b>' . (!empty($f['note']) ? '<small>' . $h($f['note']) . '</small>' : '') . '</td><td class="d">'
             . $h($datum((string)($f['start'] ?? ''))) . ' t/m ' . $h($datum((string)($f['end'] ?? ''))) . '</td></tr>';
 }
+// v2.154: visuele tijdlijn (balk per fase over de weken), met de datums eronder; de tabel blijft als terugval
+$kleuren = ['#1b7ea9', '#00aeef', '#2e9e6b', '#e08a1e', '#7b5cc4', '#d0457a', '#4b6584', '#3fa7a0'];
+$geldigeF = array_values(array_filter((array)($inhoud['fasen'] ?? []), fn($f) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($f['start'] ?? '')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($f['end'] ?? ''))));
+$tijdlijn = '';
+if ($geldigeF) {
+    $b0 = min(array_map(fn($f) => strtotime($f['start']), $geldigeF));
+    $e0 = max(array_map(fn($f) => strtotime($f['end']), $geldigeF)) + 86400;
+    $ma = $b0 - ((int)date('N', $b0) - 1) * 86400;
+    $weken = max(1, (int)ceil(($e0 - $ma) / (7 * 86400)));
+    $tot = $weken * 7 * 86400;
+    $kmaand = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+    $stap = $weken <= 8 ? 1 : ($weken <= 20 ? 2 : 4);
+    $labels = '';
+    for ($w = 0; $w < $weken; $w += $stap) { $t = $ma + $w * 7 * 86400; $labels .= '<span>' . (int)date('j', $t) . ' ' . $kmaand[(int)date('n', $t) - 1] . '</span>'; }
+    $breed = round(100 / $weken, 4) . '%';
+    $tijdlijn = '<div class="tl"><div class="kop"><span class="n"></span><span class="s">' . $labels . '</span></div>';
+    $nu = time();
+    foreach ($geldigeF as $i => $f) {
+        $a = strtotime($f['start']); $b = strtotime($f['end']) + 86400;
+        $l = round(($a - $ma) / $tot * 100, 3); $wd = max(1.5, round(($b - $a) / $tot * 100, 3));
+        $nuLijn = ($nu >= $ma && $nu <= $ma + $tot) ? '<i class="nu" title="Vandaag" style="left:' . round(($nu - $ma) / $tot * 100, 3) . '%"></i>' : '';
+        $tijdlijn .= '<div class="r"><div class="n"><b>' . $h($f['title'] ?? '') . '</b><small>' . $h($datum($f['start'])) . ' t/m ' . $h($datum($f['end'])) . '</small>'
+            . (!empty($f['note']) ? '<small>' . $h($f['note']) . '</small>' : '') . '</div><div class="s" style="--w:' . $breed . '">'
+            . '<div class="bar" style="left:' . $l . '%;width:' . $wd . '%;background:' . $kleuren[$i % count($kleuren)] . '"></div>' . $nuLijn . '</div></div>';
+    }
+    $tijdlijn .= '</div><p style="font-size:12px;color:#6b7785;margin:4px 0 16px">Totale doorlooptijd: ' . $h($datum(date('Y-m-d', $b0))) . ' t/m ' . $h($datum(date('Y-m-d', $e0 - 86400))) . '. De roze lijn is vandaag.</p>';
+}
 $velden = '';
 foreach (['p' => $pid, 'n' => $nr, 'e' => $e, 's' => $s] as $k => $w) { $velden .= '<input type="hidden" name="' . $k . '" value="' . $h($w) . '">'; }
 $kop = '<p><b>' . $h($inhoud['project'] ?? '') . '</b>' . (!empty($inhoud['klant']) ? ' · ' . $h($inhoud['klant']) : '') . '</p>'
      . (!empty($inhoud['bericht']) ? '<div class="m">' . $h($inhoud['bericht']) . '</div>' : '')
-     . '<table>' . $rijen . '</table>';
+     . ($tijdlijn ?: '<table>' . $rijen . '</table>');
 $akkoord = '<form method="post" action="planning.php">' . $velden . '<input type="hidden" name="a" value="akkoord">'
     . '<label for="n1">Uw naam</label><input id="n1" name="naam" maxlength="120" required minlength="2" autocomplete="name">'
     . '<button type="submit">Akkoord met deze planning</button></form>';

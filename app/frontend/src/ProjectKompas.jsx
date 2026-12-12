@@ -1,5 +1,5 @@
 // Projectkompas (v2.143): per project wat compleet is en wat de volgende stap is, planning met akkoordknop, auditdossier per onderdeel en labelplan.
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { CalendarCheck, CalendarClock, CheckCircle2, Network, ChevronDown, ChevronRight, CircleDashed, ClipboardCheck, Compass, FileText, Gauge, Megaphone, Plus, Send, ShieldCheck, Tag, Trash2, Wand2 } from 'lucide-react';
 import { doorgeven } from './store.jsx';
 import { naarM365 } from './koppelingen.js';
@@ -15,8 +15,16 @@ const VST = { verstuurd: ['b', 'wacht op akkoord'], akkoord: ['g', 'akkoord'], w
 const AST = { compleet: ['g', 'Compleet'], deels: ['b', 'Bezig'], leeg: ['mu', 'Nog te doen'] };
 const CST = { ok: ['g', 'in orde'], warn: ['o', 'aandacht'], err: ['r', 'actie nodig'], unknown: ['mu', 'onbekend'] };
 
+// ---------------------------------------------------------------- planning: planbord (v2.154), daarna voorleggen aan de klant
+const PlanningBord = lazy(() => import('./PlanningBord.jsx'));
+function PlanningHost({ project, opties, close }) {
+  const [klant, setKlant] = useState(null);
+  if (klant) return <PlanningVenster project={project} opties={opties} close={close} voorstel={klant} terug={() => setKlant(null)} />;
+  return <Suspense fallback={<Loading />}><PlanningBord project={project} close={close} voorleggen={setKlant} /></Suspense>;
+}
+
 // ---------------------------------------------------------------- planning voorleggen
-function PlanningVenster({ project, opties, close }) {
+function PlanningVenster({ project, opties, close, voorstel, terug }) {
   const [d, setD] = useState(null);
   const [fasen, setFasen] = useState([]);
   const [ont, setOnt] = useState(() => beginOntvangers(opties?.contacts));
@@ -26,7 +34,7 @@ function PlanningVenster({ project, opties, close }) {
     api('pr.planning', { projectId: project.id }, { quiet: true }).then((x) => {
       setD(x);
       const v = x.versions.find((y) => y.status !== 'vervangen');
-      setFasen(x.phases.map((f) => ({ ...f, note: (v?.phases || []).find((y) => y.id === f.id)?.note || '' })));
+      setFasen(x.phases.map((f) => { const n = (voorstel || []).find((y) => y.id === f.id); return { ...f, ...(n ? { start: n.start, end: n.end } : {}), note: (v?.phases || []).find((y) => y.id === f.id)?.note || '' }; }));
       setBericht(`Beste klant,\n\nHierbij de planning van het project ${x.project.name}. Per fase ziet u wanneer we eraan werken. Klopt dit voor u? Met de knop in deze e-mail geeft u in één keer akkoord, of laat u weten wat er anders moet.`);
     }).catch((e) => setD({ error: e.message }));
   }, [project.id]);
@@ -43,7 +51,7 @@ function PlanningVenster({ project, opties, close }) {
   if (d.error) return <><Msg kind="warn">{d.error}</Msg><div className="foot"><Btn onClick={() => close()}>Sluiten</Btn></div></>;
   return (<>
     <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CalendarCheck size={18} />Planning voorleggen aan de klant</h3>
-    <div className="hint" style={{ marginTop: 0 }}>De klant krijgt de planning als tabel in de e-mail, met de knop <b>Planning bekijken en akkoord geven</b>. Akkoord of een gevraagde wijziging komt vanzelf terug in dit project, in Autotask en in je mail. Bij akkoord worden de fasedata in Autotask gezet zoals hier voorgelegd.</div>
+    <div className="hint" style={{ marginTop: 0 }}>De klant krijgt de planning als tijdlijn (een gekleurde balk per fase over de weken) in de e-mail, met de knop <b>Planning bekijken en akkoord geven</b>. Akkoord of een gevraagde wijziging komt vanzelf terug in dit project, in Autotask en in je mail. Bij akkoord worden de fasedata in Autotask gezet zoals hier voorgelegd.</div>
     {d.versions.length > 0 && <div className="kp-versies">{d.versions.map((v) => (
       <div key={v.nr}><b>Versie {v.nr}</b><Chip k={VST[v.status]?.[0]}>{VST[v.status]?.[1] || v.status}</Chip><span>{v.at} · {v.by} · aan {(v.to || []).join(', ')}</span>
         {v.answeredAt && <span>{v.name} op {v.answeredAt}{v.reply ? `: "${v.reply}"` : ''}</span>}</div>))}</div>}
@@ -68,7 +76,7 @@ function PlanningVenster({ project, opties, close }) {
         <div className="hint" style={{ margin: '2px 0 0' }}>De planning en de knop komen er automatisch onder, met je naam en de gegevens van Justdata.</div>
       </div>
     </div>
-    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn>
+    <div className="foot">{terug ? <Btn onClick={terug}>Terug naar het planbord</Btn> : <Btn onClick={() => close()}>Annuleren</Btn>}
       <Btn v="p" icon={Send} disabled={bezig || !fasen.length || !!datumFout || !ontvangers.length || fout.length > 0} onClick={stuur}>{d.versions.length ? `Versie ${d.versions.length + 1} versturen` : 'Versturen voor akkoord'}</Btn></div>
   </>);
 }
@@ -182,6 +190,8 @@ function LabelVenster({ ctx, doe, close }) {
         onClick={() => { doorgeven.labelsProject = { projectId: ctx.project.id, name: ctx.project.name }; close(); naarM365({ companyId: ctx.project.companyId, company: ctx.project.company, view: 'labels' }); }}>
         {d.plan?.applied?.ok ? 'Opnieuw in Microsoft 365 zetten' : 'In Microsoft 365 zetten'}</Btn>
       {pl.status === 'akkoord' && <Btn v="p" icon={Send} disabled={bezig} onClick={() => bewaar('akkoord', { kind: 'bericht', start: { kind: 'labels-mw', phaseId: 'labels-medewerkers', bijlagen: ['labels-medewerkers'] } })}>Instructie naar de medewerkers</Btn>}
+      {d.plan && ['akkoord', 'geinstrueerd'].includes(d.plan.status) && <Btn icon={Megaphone} title="Aankondiging aan alle medewerkers met een complete handleiding (PDF) met deze labels, voorbeelden en schermen van Word en Outlook; ook in te plannen"
+        onClick={async () => { const m = await import('./Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', klant: { companyId: ctx.project.companyId, company: ctx.project.company }, velden: { labelplan: { labels: pl.labels, settings: pl.settings, rollout: pl.rollout } } }); }}>Aankondiging met handleiding</Btn>}
     </div>
   </>);
 }
@@ -378,7 +388,7 @@ export function ProjectKompas({ ctx, d, w, opties, laadOpties, laadWerk, laad })
   const doe = async (a) => {
     if (!a) return;
     if (a.kind === 'unifi') { window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'unifi' } })); return; }
-    if (a.kind === 'planning') { if (await openModal((close) => <PlanningVenster project={ctx.project} opties={opties} close={close} />, { xl: true })) na(); return; }
+    if (a.kind === 'planning') { if (await openModal((close) => <PlanningHost project={ctx.project} opties={opties} close={close} />, { xl: true })) na(); return; }
     if (a.kind === 'audit') { await openModal((close) => <AuditVenster ctx={ctx} doe={doe} close={close} />, { xl: true }); na(); return; }
     if (a.kind === 'afspraak') { if (await openModal((close) => <AfspraakVenster ctx={ctx} d={d} opties={opties} taakId={a.id} close={close} />, { xl: true })) { setVersie((x) => x + 1); na(); } return; }
     if (a.kind === 'uitleg') { if (await openModal((close) => <UitlegVenster ctx={ctx} opties={opties} close={close} />, { xl: true })) na(); return; }

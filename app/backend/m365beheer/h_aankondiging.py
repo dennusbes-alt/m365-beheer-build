@@ -180,6 +180,9 @@ def tekst_van(p: dict, waarden: dict, extra: str = '', bijlage: bool = False) ->
     """Pure functie: de teksten met ingevulde waarden. waarden: klant, servicedesk, deadline, start, extensie.
     bijlage = er gaat een handleiding (PDF) mee; de mail verwijst ernaar."""
     w = waarden_van(waarden)
+    if p['key'] == 'u:labels' and isinstance(w.get('labelplan'), dict) and (w['labelplan'].get('labels')):   # v2.154: labels van de klant
+        from .h_labeluitleg import aankondiging
+        p = {**p, **aankondiging(w['labelplan'])}
     inl = _vul(p['inleiding'], w) + (f" Dat begint {w['start']}." if w.get('start') and p['key'] == 'phishing' else '')
     return {'onderwerp': _vul(p['onderwerp'], w), 'inleiding': inl, 'wat': _vul(p['wat'], w), 'waarom': _vul(p['waarom'], w), 'merk': _vul(p['merk'], w),
             'doe': [y for y in (_vul(x, w) for x in p['doe']) if y.strip()], 'hulp': _vul(p['hulp'], w), 'extra': extra.strip(),
@@ -499,8 +502,13 @@ def ak_voorbereiden(c: Ctx, b: dict) -> dict:
     from .h_handleiding import heeft
     return {'product': {'key': p['key'], 'title': p['title'] if len(ps) == 1 else f'{len(ps)} onderwerpen', 'velden': velden_van(ps), 'handleiding': any(heeft(x['key']) for x in ps)},
             'products': [{'key': x['key'], 'title': x['title'], 'handleiding': heeft(x['key'])} for x in ps],
-            'klant': klant, 'tid': cx.t.id, 'medewerkers': mw, 'contact': con,
+            'klant': klant, 'tid': cx.t.id, 'medewerkers': mw, 'contact': con, 'labelplan': _labelplan(cx.t.id),
             'tekst': t, 'eerder': sorted(eerder, key=lambda x: -float(x.get('when') or 0))[:5]}
+
+
+def _labelplan(tid: str) -> dict | None:
+    from .h_labeluitleg import van
+    return van(tid)
 
 
 @api('ak.voorbeeld')

@@ -351,6 +351,9 @@ def inhoud(key: str, w: dict) -> dict | None:
     """Pure functie: de handleiding met ingevulde waarden (zelfde waarden als de aankondiging), of None."""
     from .h_aankondiging import _vul
     h = HANDLEIDINGEN.get(key)
+    if key == 'u:labels' and isinstance(w.get('labelplan'), dict):   # v2.154: de echte labels van de klant
+        from .h_labeluitleg import handleiding
+        h = handleiding(w['labelplan']) or h
     if not h:
         return None
 

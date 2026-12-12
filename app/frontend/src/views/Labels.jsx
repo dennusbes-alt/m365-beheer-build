@@ -1,7 +1,7 @@
 // Compliance > Gevoeligheidslabels (lab.*, v2.145): wat er nu in Microsoft 365 staat, en het labelplan in één keer toepassen
 // (labels + labelbeleid). Vanuit een project (na akkoord van de klant) komt het labelplan van dat project mee via doorgeven.labelsProject.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, Lock, RefreshCw, Tag, Wand2 } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Lock, Megaphone, RefreshCw, Tag, Wand2 } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { Btn, Loading } from '../ui.jsx';
@@ -67,5 +67,11 @@ export default function Labels() {
         {uit && <div className="lab-uit">{uit.results.map((u, i) => (
           <div key={i} className={u.ok ? 'ok' : u.manual ? 'hand' : 'fout'}>{u.ok ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}<span><b>{u.title}</b> {u.text}</span></div>))}</div>}
       </section>
+
+      {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart" style={{ borderLeft: '4px solid var(--cy)' }}>
+        <h3 style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={17} />Uitleg aan de medewerkers</h3>
+        <div className="hint" style={{ marginTop: 0 }}>Labels veranderen het werk van iedereen. Stuur de medewerkers een aankondiging met een complete handleiding (PDF): per label wanneer je het gebruikt, met voorbeelden, wat je ziet in Word en Outlook, het standaardlabel, verplicht kiezen en wat versleuteling betekent. Met de labels die hier zijn ingesteld; je kunt hem ook inplannen op de dag dat de labels live gaan.</div>
+        <div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Megaphone} onClick={async () => { const m = await import('../Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', velden: uit?.plan ? { labelplan: uit.plan } : {} }); }}>Aankondiging met handleiding</Btn></div>
+      </section>}
     </div>);
 }
