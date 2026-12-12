@@ -8,6 +8,7 @@ import { clearCache, doorgeven, getShared, getSkus, getUsers, openTicket, useApp
 import { Btn, Card, Check, CheckList, Field, Loading, Picker, Tabs, genPw, normAlias } from '../ui.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { beschrijf, naamVolgens, standaard, wijktAf } from '../weergavenaam.js';
+import { MyGlueStap, UitlegVoorstel, useMyGlue } from '../NieuwAfronden.jsx';
 
 const LEEG = { given: '', sur: '', name: '', alias: '', title: '', dept: '', office: '', mobile: '', loc: 'NL', force: true };
 const aliasVan = (g, s) => [normAlias(g || ''), normAlias(s || '')].filter(Boolean).join('.');
@@ -133,6 +134,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
   const [res, setRes] = useState(null);
   const [std, setStd] = useState(null);   // weergavenaam-standaard van deze klant (uit de bestaande medewerkers)
   useEffect(() => { getUsers().then((u) => setStd(standaard(u))).catch(() => {}); }, []);
+  const mg = useMyGlue({ tid: info.tenantId, company: vooraf?.company || info.tenant, email: res?.upn || "" });
   useEffect(() => { if (std && !hand.name) setF((x) => (x.given ? { ...x, name: naamVolgens(std, x.given, x.sur) } : x)); }, [std]); // eslint-disable-line react-hooks/exhaustive-deps
   const zet = (k) => (v) => setF((x) => {
     const n = { ...x, [k]: v };
@@ -157,7 +159,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
       { msg: wacht ? 'Gebruiker aanmaken en wachten tot Microsoft het postvak heeft aangemaakt (meestal 1 tot 5 minuten, hooguit 10). Daarna volgen de distributielijsten en gedeelde postvakken.' : 'Gebruiker aanmaken...' });
     if (!d) return;
     clearCache('users', 'skus');
-    setRes({ ...d, pw });
+    setRes({ ...d, pw, office: postvak && gemeen.skus.length > 0 });
     if (vooraf?.licId) act('lic.gebruiker.klaar', { id: vooraf.licId }, { quiet: true, nobusy: true });
   };
   if (res) {
@@ -183,6 +185,9 @@ function Een({ info, props, gemeen, kopieer, reset }) {
               <div className="hint" style={{ margin: 0 }}>Werkt deze klant met één SharePoint-site met mappen per afdeling (bijv. site Data)? Vink daar aan welke mappen {res.upn} nodig heeft; de app zet de medewerker in de juiste SharePoint-groepen.</div></div>
             <Btn v="p" icon={FolderLock} onClick={() => { doorgeven.mappenGebruiker = res.upn; app.setView('spmappen'); }}>Mappen kiezen</Btn>
           </div>)}
+        <MyGlueStap mg={mg} soort="nieuw" email={res.upn} naam={res.name || f.name || `${f.given} ${f.sur}`} ticketId={vooraf?.ticket?.id} />
+        <UitlegVoorstel klant={{ tid: info.tenantId }} naam={res.name || f.name || `${f.given} ${f.sur}`} email={res.upn} office={res.office !== false}
+          server={!!vooraf?.server} myglue={!!mg?.myglue} ticket={vooraf?.ticket ? { id: vooraf.ticket.id, number: vooraf.ticket.number } : undefined} />
         <div>
         </div>
       </Card>

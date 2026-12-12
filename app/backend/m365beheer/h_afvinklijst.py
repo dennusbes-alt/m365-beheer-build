@@ -47,6 +47,9 @@ UIT = [('blokkeren', 'Aanmelden geblokkeerd'), ('sessies', 'Alle sessies afgemel
 
 # alleen bij klanten met een vaste telefonie-werkwijze (h_telproc); vinkt zichzelf af als die werkwijze klaar is
 TELEFONIE = ('telefonie', 'Telefonie geregeld volgens de vaste procedure (bovenaan in het ticket)')
+# alleen bij klanten met de wachtwoordmanager (h_wachtwoord, MyGlue)
+MYGLUE_NIEUW = ('myglue', 'MyGlue: medewerker uitgenodigd en in de juiste afdelingen (groepen)')
+MYGLUE_UIT = ('myglue', 'MyGlue: medewerker uit de groepen en het MyGlue-account verwijderd')
 SERVERKLANT = ('telefonie', 'Serveraccount en thuiswerken (VPN) geregeld volgens de vaste procedure (bovenaan in het ticket)')   # zelfde sleutel: vinkt zichzelf af
 
 
@@ -212,8 +215,14 @@ def maak(staat, tid: str, soort: str, medewerker: str, gedaan: set, email: str =
                 gedaan = gedaan | {'telefonie'}
     except Exception as e:  # noqa: BLE001
         log.info('Afvinklijst, telefonie-werkwijze: %s', e)
+    try:   # klant met de wachtwoordmanager: MyGlue-stap erbij
+        from .h_wachtwoord import klant_bij
+        if klant_bij(tid, (t_obj.naam if t_obj else '') or klant.get('name') or '')[0]:
+            sjabloon = [*sjabloon, MYGLUE_NIEUW if soort == 'nieuw' else MYGLUE_UIT]
+    except Exception as e:  # noqa: BLE001
+        log.info('Afvinklijst, wachtwoordmanager: %s', e)
     l = {'ticketId': int(ticket['id']), 'ticketNumber': ticket.get('number', ''), 'tid': tid, 'soort': soort, 'medewerker': medewerker,
-         'company': klant.get('name') or '', 'org': (t_obj.naam if t_obj else '') or klant.get('name') or '', 'at': datetime.now().isoformat(timespec='minutes'),
+         'email': email, 'company': klant.get('name') or '', 'org': (t_obj.naam if t_obj else '') or klant.get('name') or '', 'at': datetime.now().isoformat(timespec='minutes'),
          'items': [{'key': k, 'tekst': tekst, 'done': k in gedaan, 'atId': None} for k, tekst in sjabloon]}
     for n, i in enumerate(l['items']):
         try:
@@ -279,6 +288,16 @@ def _sync_een(at, l: dict) -> bool:
         return False
     per_id = {x['id']: bool(x.get('isCompleted')) for x in r}
     anders = False
+    mg = next((i for i in l['items'] if i['key'] == 'myglue' and not i['done']), None)
+    if mg and l.get('soort') == 'nieuw' and l.get('email'):
+        try:   # uitnodiging geaccepteerd: groepen bijwerken en afvinken
+            from .h_wachtwoord import myglue_bijwerken
+            if myglue_bijwerken(l.get('tid') or '', l.get('org') or l.get('company') or '', l['email']):
+                mg['done'] = anders = True
+                if mg.get('atId'):
+                    at.req('PATCH', 'TicketChecklistItems', {'id': mg['atId'], 'isCompleted': True})
+        except Exception as e:  # noqa: BLE001
+            log.info('Afvinklijst MyGlue: %s', e)
     for i in l['items']:
         if i.get('atId') in per_id and per_id[i['atId']] != i['done']:
             i['done'] = per_id[i['atId']]

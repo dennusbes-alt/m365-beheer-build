@@ -5,6 +5,7 @@ import { Msg, ask, toast } from '../overlays.jsx';
 import { clearCache, doorgeven, getUsers, naast, openTicket, useApp } from '../store.jsx';
 import { useProcedure, verderMetProcedure } from '../TelProc.jsx';
 import { Avatar, Btn, Card, Check, CheckList, Loading, Picker } from '../ui.jsx';
+import { MyGlueStap, useMyGlue } from '../NieuwAfronden.jsx';
 
 const START = { debtt: false, ren: false, pre: '_Archief_ ', shared: true, block: true, revoke: true, groups: true, licenses: true };
 
@@ -29,6 +30,7 @@ export default function UitDienst() {
     if (opMail || opNaam.length === 1) setSel(opMail || opNaam[0]);
   }, [users]);   // eslint-disable-line react-hooks/exhaustive-deps
   const proc = useProcedure(vooraf?.company || info.tenant);
+  const mg = useMyGlue({ tid: info.tenantId, company: vooraf?.company || info.tenant, email: klaar && sel ? sel.upn : '' });
   const verder = proc || (vooraf?.runId ? 'm365' : '');   // hierna volgt nog een stap van de procedure
   const hierna = proc === 'tel' ? 'telefonie' : 'de procedure';
   const vast = proc === 'tel';   // klant met vaste afspraken: de keuzes staan vast, daarna volgt telefonie
@@ -81,6 +83,7 @@ export default function UitDienst() {
         {terug && <div className="btns" style={{ marginTop: 6 }}>{terug}</div>}
         {verder && (vooraf?.ticket ? <div style={{ marginTop: 8 }}><b>Je bent er nog niet: ga verder met {hierna}.</b><div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={ListChecks} onClick={() => verderMetProcedure(vooraf.ticket.id, vooraf.runId)}>Verder met {hierna}</Btn></div></div>
           : <div style={{ marginTop: 8 }}><b>Je bent er nog niet: maak de vaste procedure af.</b> De app zet de procedure klaar op het ticket van deze medewerker (onderwerp 'Uit dienst: {klaar}', of het ticket waar je aan werkt).</div>)}</Msg>}
+      {klaar && sel && <MyGlueStap mg={mg} soort="uit" email={sel.upn} naam={klaar} ticketId={vooraf?.ticket?.id} />}
       <div className="cols">
         <div>
           <Card title="1. Medewerker" icon={UserRound}>

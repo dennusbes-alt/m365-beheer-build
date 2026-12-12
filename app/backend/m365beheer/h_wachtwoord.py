@@ -71,6 +71,23 @@ def ledenplan(keuzes: dict, users: list[dict]) -> dict:
     return plan
 
 
+def medewerker_keuzes(keuzes: dict, email: str, afdelingen: list[str] | None, soort: str) -> dict:
+    """Nieuwe medewerker erbij (in 'Iedereen' en de gekozen afdelingen) of uit dienst eruit (overal). Geeft nieuwe keuzes."""
+    k = json.loads(json.dumps(keuzes or {}))
+    mail = str(email or '').strip().lower()
+    iedereen = [x for x in k.get('iedereen') or [] if str(x).lower() != mail]
+    kies = {str(a).strip().lower() for a in afdelingen or []}
+    for a in k.get('afdelingen') or []:
+        leden = [x for x in a.get('leden') or [] if str(x).lower() != mail]
+        if soort == 'nieuw' and a.get('naam', '').lower() in kies:
+            leden.append(mail)
+        a['leden'] = sorted(set(leden))
+    if soort == 'nieuw':
+        iedereen.append(mail)
+    k['iedereen'] = sorted(set(iedereen))
+    return k
+
+
 def stappen_van(d: dict) -> list[dict]:
     """Het stappenplan met per stap de stand: 'ok', 'open', 'bezig' of 'let' (aandacht). d = opgeslagen klant + live gegevens."""
     k = d.get('keuzes') or {}
@@ -522,3 +539,101 @@ def wm_stoppen(c: Ctx, b: dict) -> dict:
     if x:
         c.L(f"Wachtwoordmanager {x.get('name')}: uit het overzicht gehaald (IT Glue ongewijzigd).")
     return {}
+
+
+# ---------------------------------------------------------------- nieuwe medewerker / uit dienst (v2.153)
+def klant_bij(tid: str = '', naam: str = '') -> tuple[str, dict] | tuple[None, None]:
+    """Heeft deze klant de wachtwoordmanager (in de app ingericht)? Op tenant-ID, anders op naam. (orgId, stand) of (None, None)."""
+    try:
+        alles = _alles()
+    except Exception:  # noqa: BLE001
+        return None, None
+    ingericht = {k: v for k, v in alles.items() if isinstance(v, dict) and v.get('keuzes')}
+    for k, v in ingericht.items():
+        if tid and str(v.get('tid') or '') == str(tid):
+            return k, v
+    if naam:
+        from .h_rmm import zelfde_naam
+        for k, v in ingericht.items():
+            if v.get('name') and zelfde_naam(str(v['name']), str(naam)):
+                return k, v
+    return None, None
+
+
+def _naam_van(tid: str, company: str, c: Ctx | None) -> str:
+    if company:
+        return company
+    try:
+        t = c.staat.tenants.get(tid) if c is not None and tid else None
+        return (t.naam if t else '') or ''
+    except Exception:  # noqa: BLE001
+        return ''
+
+
+@api('wm.medewerker.opties')
+def wm_medewerker_opties(c: Ctx, b: dict) -> dict:
+    """{tid?, company?, email?}: heeft de klant MyGlue, welke afdelingen zijn er, en waar staat deze medewerker nu."""
+    tid = str(b.get('tid') or '')
+    org_id, d = klant_bij(tid, _naam_van(tid, str(b.get('company') or ''), c))
+    if not org_id:
+        return {'myglue': False}
+    k = d.get('keuzes') or {}
+    mail = str(b.get('email') or '').lower()
+    return {'myglue': True, 'orgId': org_id, 'name': d.get('name') or '', 'afdelingen': [a['naam'] for a in k.get('afdelingen') or []],
+            'in': {'iedereen': mail in (k.get('iedereen') or []), 'afdelingen': [a['naam'] for a in k.get('afdelingen') or [] if mail in (a.get('leden') or [])]}}
+
+
+@api('wm.medewerker')
+def wm_medewerker(c: Ctx, b: dict) -> dict:
+    """{orgId, email, naam, afdelingen, soort: nieuw|uit, ticketId?}: medewerker in de keuzes zetten (of eruit) en de groepen bijwerken.
+    Het MyGlue-account zelf (uitnodigen / verwijderen) kan niet via de API: de app zegt precies wat je in IT Glue doet."""
+    org_id, soort = str(b['orgId']), str(b.get('soort') or 'nieuw')
+    mail = str(b.get('email') or '').strip().lower()
+    if '@' not in mail or soort not in ('nieuw', 'uit'):
+        raise ApiFout('Geef het e-mailadres van de medewerker.')
+    d = _alles(True).get(org_id) or {}
+    if not d.get('keuzes'):
+        raise ApiFout('De wachtwoordmanager is voor deze klant nog niet ingericht in de app.')
+    keuzes = medewerker_keuzes(d['keuzes'], mail, b.get('afdelingen') or [], soort)
+    _bewaar(org_id, lambda x: x.update(keuzes=keuzes))
+    leden = _leden_bijwerken(org_id)
+    users = _users(True)
+    bestaat = next((u for u in users if u['email'] == mail), None)
+    naam = str(b.get('naam') or mail)
+    afd = [a['naam'] for a in keuzes.get('afdelingen') or [] if mail in a.get('leden', [])]
+    if soort == 'nieuw':
+        stap = ({'where': 'IT Glue > Admin > Users > MyGlue > Invite User', 'fields': [['MyGlue Account', d.get('name') or ''], ['E-mail', mail], ['Groepen', 'leeg laten: de app zet de medewerker zelf in de juiste groepen zodra de uitnodiging is geaccepteerd']]}
+                if not bestaat else None)
+        tekst = f"MyGlue {d.get('name')}: {naam} toegevoegd (Iedereen{', ' + ', '.join(afd) if afd else ''})" + ('; nog uitnodigen in IT Glue.' if not bestaat else '; staat al in IT Glue, groepen bijgewerkt.')
+    else:
+        stap = {'where': 'IT Glue > Admin > Users > MyGlue', 'fields': [['Zoek', mail], ['Actie', 'de gebruiker verwijderen (Delete) of op inactief zetten']]} if bestaat else None
+        tekst = f"MyGlue {d.get('name')}: {naam} uit alle groepen gehaald" + ('; account nog verwijderen in IT Glue.' if bestaat else '; heeft geen MyGlue-account (meer).')
+    c.L(tekst)
+    if b.get('ticketId') and (soort == 'uit' or bestaat):
+        try:
+            from .h_afvinklijst import vink_sleutel
+            if soort == 'nieuw' or not bestaat:
+                vink_sleutel(c, b['ticketId'], 'myglue')
+        except Exception as e:  # noqa: BLE001
+            log.info('MyGlue: afvinklijst niet bijgewerkt: %s', e)
+    return {'ok': True, 'exists': bool(bestaat), 'step': stap, 'afdelingen': afd, 'lines': leden['lines'], 'errors': leden['errors']}
+
+
+@api('wm.medewerker.klaar')
+def wm_medewerker_klaar(c: Ctx, b: dict) -> dict:
+    """{ticketId}: de handmatige stap in IT Glue is gedaan (uitgenodigd / verwijderd): afvinken op het ticket."""
+    from .h_afvinklijst import vink_sleutel
+    vink_sleutel(c, b['ticketId'], 'myglue')
+    return {}
+
+
+def myglue_bijwerken(tid: str, naam: str, email: str) -> bool:
+    """Voor de afvinklijst (elke 15 min): staat de nieuwe medewerker inmiddels in IT Glue? Dan groepen bijwerken en True."""
+    org_id, d = klant_bij(tid, naam)
+    if not org_id or not email:
+        return False
+    if not any(u['email'] == email.lower() for u in _users(True)):
+        return False
+    _leden_bijwerken(org_id)
+    return True
+

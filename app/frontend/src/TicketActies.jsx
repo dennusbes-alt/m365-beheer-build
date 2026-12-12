@@ -12,6 +12,7 @@ import { useM365 } from './koppelingen.js';
 import { LicentiesNu, useLicentiesNu } from './LicentiesNu.jsx';
 import { ZelfInPax8 } from './Pax8Zelf.jsx';
 import { TelProcHint, telStart, useTelProc, viaProcedure } from './TelProc.jsx';
+import { UitlegVoorstel, useMyGlue } from './NieuwAfronden.jsx';
 
 // Welke klanten hebben servergebruikers / computerinstallatie (1 min onthouden)
 let _omg = null; let _omgT = 0;
@@ -254,6 +255,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
   const tpW = useTelProc(t);
   const tp = opts.alleenServer ? null : tpW;
   const m365 = m365W && kanM365;
+  const mg = useMyGlue({ company: t.company });
   const [srv, setSrv] = useState({ template: cfg.template || '', sam: vo.given ? sam(vo.given, vo.sur || '') : '', samHand: false, pw: genPw() });
   const [lic, setLic] = useState({ product: '', qty: 1 });
   const [vrij, vrijOpnieuw] = useLicentiesNu(t, !opts.alleenServer);   // live uit Microsoft: zo weet de medewerker wat er vrij is
@@ -303,7 +305,8 @@ function NieuweGebruiker({ t, omg, opts, close }) {
         {klaar.includes('lic') && <Msg kind="ok">Bestelling doorgegeven ({lic.qty}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). Het ticket wacht op de directie. Zodra de licentie besteld is krijg je een melding;
           open dan het ticket en klik op <b>Gebruiker nu aanmaken</b> (alles staat dan al ingevuld).</Msg>}
         {cfg.sync && klaar.includes('server') && <Msg kind="info">Deze klant synchroniseert met Microsoft 365 (Entra Connect): het Microsoft 365-account verschijnt na de synchronisatie vanzelf. Wijs daarna de licentie toe.</Msg>}
-        {!opts.alleenServer && <UitlegNieuw t={t} naam={`${v.given.trim()} ${v.sur.trim()}`} />}
+        {!opts.alleenServer && <UitlegVoorstel klant={{ companyId: t.companyId, company: t.company }} naam={`${v.given.trim()} ${v.sur.trim()}`} office={m365 || licKeuze === 'bestellen'}
+          server={klaar.includes('server')} myglue={!!mg?.myglue} ticket={{ id: t.id, number: t.number }} />}
         <div className="foot"><button className={inProc ? 'btn p' : 'btn'} onClick={() => close(true)}>{inProc ? 'Terug naar de procedure' : 'Sluiten'}</button>
           {licKeuze === 'vrij' && m365 && <button className="btn p" onClick={naarM365}><Cloud size={14} /> Verder: Microsoft 365-account</button>}</div>
       </> : <>
@@ -364,25 +367,6 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           <button className="btn p" disabled={!kan} onClick={uitvoeren}><Play size={14} /> {knop}</button></div>
       </>}
     </>);
-}
-
-// Na een nieuwe gebruiker: welkomstmail met handleidingen (optioneel; standaard ingepland op de eerste werkdag kan in het venster)
-function UitlegNieuw({ t, naam }) {
-  const [mail, setMail] = useState('');
-  const [klaar, setKlaar] = useState(false);
-  const open = async () => {
-    const m = await import('./Aankondigen.jsx');
-    const info = await m.productInfo();
-    const r = await m.uitlegTicket(t, { products: info.nieuw || [], aan: mail.trim() ? [mail.trim()] : [] });
-    if (r) setKlaar(true);
-  };
-  return <div className="card" style={{ padding: 10, marginTop: 8 }}>
-    <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={14} /> Uitleg aan {naam || 'de nieuwe medewerker'} (optioneel)</b>
-    {klaar ? <Msg kind="ok">Uitleg verstuurd of ingepland; dat staat ook als notitie in het ticket.</Msg> : <>
-      <div className="hint" style={{ margin: '2px 0 6px' }}>Eén welkomstmail met per onderwerp een duidelijke uitleg en een handleiding stap voor stap (PDF). Je kiest zelf de onderwerpen (bijv. ook VPN en de server) en kunt hem inplannen op de eerste werkdag.</div>
-      <div className="btns" style={{ margin: 0 }}><input type="text" value={mail} onChange={(e) => setMail(e.target.value)} placeholder="E-mailadres van de nieuwe medewerker (als het er al is)" style={{ flex: 1, minWidth: 260 }} />
-        <Btn s v="p" icon={Megaphone} onClick={open}>Uitleg kiezen en versturen</Btn></div></>}
-  </div>;
 }
 
 // ================================================================ Computerinstallatie

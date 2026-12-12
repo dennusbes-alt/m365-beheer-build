@@ -21,7 +21,7 @@ export const FORMULIEREN = {
       { k: 'beheer', l: 'Beheeradres (intern)', p: 'bijv. https://192.168.1.1:4443' },
       { k: 'firmware', l: 'Firmwareversie', p: 'bijv. 7.4.3' },
       { k: 'cloud', l: 'Beheerd via', f: 'k', o: ['Lokaal', 'FortiCloud', 'Sophos Central', 'UniFi Site Manager', 'WatchGuard Cloud', 'Provider'] },
-      { k: 'vpn', l: 'VPN', f: 'k', o: ['Geen', 'SSL-VPN / FortiClient', 'IPsec (site-to-site)', 'WireGuard', 'Sophos Connect', 'Anders'] },
+      { k: 'vpn', l: 'VPN', f: 'k', o: ['Geen', 'OpenVPN', 'SSL-VPN / FortiClient', 'IPsec (site-to-site)', 'WireGuard', 'Sophos Connect', 'Anders'] },
       { k: 'licentie', l: 'Licentie / support tot', p: 'bijv. 01-03-2027' },
     ] },
     { k: 'lan', t: 'Netwerk (LAN)', I: Network, u: 'De adressen in het kantoornetwerk. Kijk op de firewall of de DHCP-server.', v: [
@@ -157,7 +157,7 @@ function Veld({ id, v, waarde, zet }) {
       <div className="df-stappen">
         {lijst.map((x, i) => (
           <div key={i} className="df-stap"><span className="df-stapnr">{i + 1}</span>
-            <input value={x} placeholder={i === 0 ? 'bijv. Open de app FortiClient' : 'Volgende stap...'} onChange={(e) => zet(lijst.map((y, j) => (j === i ? e.target.value : y)))}
+            <input value={x} placeholder={i === 0 ? 'bijv. Open de app OpenVPN Connect' : 'Volgende stap...'} onChange={(e) => zet(lijst.map((y, j) => (j === i ? e.target.value : y)))}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); zet([...lijst.slice(0, i + 1), '', ...lijst.slice(i + 1)]); } }} />
             {lijst.length > 1 && <button type="button" className="df-weg" title="Stap weghalen" onClick={() => zet(lijst.filter((_, j) => j !== i))}><Trash2 size={14} /></button>}
           </div>))}

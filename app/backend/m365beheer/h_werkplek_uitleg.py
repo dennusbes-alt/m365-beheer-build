@@ -19,7 +19,7 @@ GROEP_VAN = {'u:mfa': 'veilig', 'u:hello': 'veilig', 'phishing': 'veilig', 'trai
              'u:telefoon': 'werken', 'u:intune': 'werken', 'u:delen': 'werken', 'u:labels': 'werken', 'u:melden': 'veilig', 'u:updates': 'werken',
              'u:bitlocker': 'overig', 'u:wifi': 'thuis', 'u:backup': 'overig'}
 
-VPN = ['FortiClient', 'WatchGuard', 'OpenVPN', 'Windows (ingebouwd)', 'Anders']
+VPN = ['OpenVPN', 'FortiClient', 'WatchGuard', 'Windows (ingebouwd)', 'Anders']   # Justdata gebruikt OpenVPN: standaard
 
 
 def afgeleid(w: dict) -> None:
@@ -29,7 +29,7 @@ def afgeleid(w: dict) -> None:
     w['server_tekst'] = f' ({srv})' if srv else ''
     acc = str(w.get('account') or '').strip()
     w['account_tekst'] = acc or 'je nieuwe e-mailadres (bijvoorbeeld voornaam@bedrijf.nl)'
-    v = str(w.get('vpn') or 'FortiClient')
+    v = str(w.get('vpn') or 'OpenVPN')
     w['vpn_naam'] = 'de VPN-app' if v in ('Anders', '') else v
     w['vpn_installeren'] = {
         'FortiClient': 'Download "FortiClient VPN" (gratis) via fortinet.com/support/product-downloads of krijg hem via de servicedesk. Installeer met de standaardinstellingen.',
