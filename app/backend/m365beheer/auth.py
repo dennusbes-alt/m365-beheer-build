@@ -53,6 +53,8 @@ GRAPH_RECHTEN = [
     'DeviceManagementScripts.ReadWrite.All',
 ]
 GRAPH_SCOPES = ['https://graph.microsoft.com/' + r for r in GRAPH_RECHTEN]   # voor opzetten_app.py
+MDE_ID = 'fc780465-2017-40d4-a0c5-307022471b92'   # WindowsDefenderATP (Defender for Endpoint/Business-API)
+MDE_RECHTEN = ['Ti.ReadWrite']   # aangepaste indicatoren (v2.146.1, AI-domeinen blokkeren); optioneel: niet elke klant heeft Defender
 SHAREPOINT_RECHTEN = ['AllSites.FullControl']   # SharePoint-beheer (sites, delen) via de SharePoint-beheer-API
 
 # Met .default krijg je precies de rechten waarvoor toestemming is gegeven (in Justdata of via de koppeling)

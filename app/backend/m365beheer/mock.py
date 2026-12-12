@@ -7071,6 +7071,7 @@ _HAI._app_aan = _ai_app
 _HAI._groep = _ai_groep
 _HAI._beleid = lambda c: _AI['pol']
 _HAI._beleid_zet = _ai_beleid_zet
+_HAI._mde_app_ok = lambda c: False
 _HAI._indicatoren = lambda c: [{'id': v, 'value': v, 'action': 'Block'} for v in _AI['ind']]
 _HAI._indicator_zet = lambda c, dm, dienst: _AI['ind'].append(dm)
 _HAI._indicator_weg = lambda c, iid: _AI['ind'].remove(iid) if iid in _AI['ind'] else None

@@ -5,6 +5,7 @@ import { AlertTriangle, Bot, CheckCircle2, FileDown, Info, RefreshCw, ShieldChec
 import { act, api } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
+import { Toestemming } from '../Toestemming.jsx';
 
 const NIV = { err: [XCircle, 'r'], warn: [AlertTriangle, 'o'], info: [Info, 'b'] };
 const CONSENT = { all: ['Iedereen mag elke app toegang geven', 'r'], low: ['Alleen geverifieerde apps met weinig rechten', 'o'], none: ['Alleen beheerders', 'g'] };
@@ -127,6 +128,7 @@ function Beleid({ d, klaar }) {
     <h3>{n.apps && d.apps.length ? '4' : '3'}. Extra</h3>
     <label className="chk"><input type="checkbox" checked={defender} onChange={(e) => setDefender(e.target.checked)} />
       <span>Ook buiten de browser blokkeren met Microsoft Defender (Firefox, desktop-apps zoals ChatGPT). <small>Werkt alleen als netwerkbeveiliging in Defender aan staat (blokkeermodus); geldt voor alle computers, zonder uitzonderingen per persoon.</small></span></label>
+    {defender && d.mdeApp === false && <Toestemming tekst="De app-registratie van Justdata heeft het recht voor de Defender-API (Ti.ReadWrite) nog niet. Een Global Administrator van Justdata zet het er eenmalig op; daarna krijgen klantkoppelingen het vanzelf." klaar={() => toast('Defender-recht ingesteld')} />}
     <label className="f">Reden of verzoek van de klant (komt in het rapport)</label>
     <input value={noot} onChange={(e) => setNoot(e.target.value)} placeholder="Bijv. op verzoek van de directie: alleen Copilot, ChatGPT Enterprise toegestaan" />
     <div className="btns" style={{ marginTop: 12 }}><Btn v="p" icon={ShieldCheck} onClick={pas}>Toepassen</Btn></div>

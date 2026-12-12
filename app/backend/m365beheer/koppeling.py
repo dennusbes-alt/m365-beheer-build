@@ -12,7 +12,7 @@ import logging
 import time
 import uuid
 
-from .auth import CLIENT_ID, GRAPH_RECHTEN, SHAREPOINT_RECHTEN, KoppelingNodig, LoginFout
+from .auth import CLIENT_ID, GRAPH_RECHTEN, MDE_ID, MDE_RECHTEN, SHAREPOINT_RECHTEN, KoppelingNodig, LoginFout
 from .clients import ApiFout, _sessie, _verstuur
 
 log = logging.getLogger('m365beheer')
@@ -26,6 +26,9 @@ GRANTS = [
     {'enterpriseApplicationId': EXO_ID, 'scope': 'Exchange.Manage'},
     {'enterpriseApplicationId': SP_ID, 'scope': ','.join(SHAREPOINT_RECHTEN)},
 ]
+# Optioneel (v2.146.1): Defender-API voor 'AI buiten Copilot'. Eerst met dit recht koppelen; weigert Partner Center dat (bijv. geen
+# Defender in de tenant), dan zonder, zodat de koppeling zelf nooit stukgaat. Telt niet mee in rechten_compleet.
+GRANT_MDE = {'enterpriseApplicationId': MDE_ID, 'scope': ','.join(MDE_RECHTEN)}
 
 
 def rechten_compleet(graph) -> bool:
@@ -60,10 +63,14 @@ def _melding(r) -> str:
 def toestemming_geven(auth, tid: str) -> None:
     """Toestemming voor de app in de klant-tenant via Partner Center. Bestaat die al, dan wordt hij vernieuwd."""
     body = {'applicationId': CLIENT_ID, 'applicationGrants': GRANTS, 'displayName': 'Justdata M365 Beheer'}
-    r = _pc(auth, 'POST', tid, body)
+    met_mde = {**body, 'applicationGrants': GRANTS + [GRANT_MDE]}
+    r = _pc(auth, 'POST', tid, met_mde)
     if r.status_code == 409:   # bestaat al (mogelijk met te weinig rechten): opnieuw aanmaken
         _pc(auth, 'DELETE', tid, pad='/' + CLIENT_ID)
         time.sleep(2)
+        r = _pc(auth, 'POST', tid, met_mde)
+    if r.status_code not in (200, 201, 409):   # Defender-recht geweigerd: zonder dat recht (de rest moet altijd werken)
+        log.info('Partner Center koppeling met Defender-recht voor tenant %s: %s %s; opnieuw zonder', tid, r.status_code, _melding(r))
         r = _pc(auth, 'POST', tid, body)
     if r.status_code == 400:   # sommige tenants willen één resource per aanvraag
         for g in GRANTS:

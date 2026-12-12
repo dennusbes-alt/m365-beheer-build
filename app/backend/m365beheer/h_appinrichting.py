@@ -189,7 +189,13 @@ def ontbrekende_scopes(c: Ctx) -> list[str]:
     tok = c.staat.auth.token(c.staat.auth.home_tenant, 'graph', interactief=False)
     deel = tok.split('.')[1]
     scp = set((json.loads(base64.urlsafe_b64decode(deel + '=' * (-len(deel) % 4))).get('scp') or '').split())
-    return [r for r in GRAPH_RECHTEN if r not in scp]
+    mist = [r for r in GRAPH_RECHTEN if r not in scp]
+    try:   # Defender-API (v2.146.1): staat het recht op de app-registratie en is er toestemming in Justdata?
+        c.staat.auth.token(c.staat.auth.home_tenant, 'mde', interactief=False)
+    except Exception as e:  # noqa: BLE001
+        if 'AADSTS' in str(e):
+            mist.append('Defender: Ti.ReadWrite')
+    return mist
 
 
 @api('app.rechten.status')
@@ -277,4 +283,41 @@ def _rechten_bijwerken() -> None:
         g('PATCH', f"/oauth2PermissionGrants/{alle[0]['id']}", {'scope': scope})
     else:
         g('POST', '/oauth2PermissionGrants', {'clientId': sp['id'], 'consentType': 'AllPrincipals', 'resourceId': graph['id'], 'scope': scope})
-    stap(f'Beheerderstoestemming bijgewerkt ({len(set(GRAPH_RECHTEN) - oud)} nieuw). Klaar: de app haalt nu een nieuw token op.')
+    stap(f'Beheerderstoestemming bijgewerkt ({len(set(GRAPH_RECHTEN) - oud)} nieuw).')
+    _mde_recht(g, app_obj, sp, stap)
+    stap('Klaar: de app haalt nu een nieuw token op.')
+
+
+def _mde_recht(g, app_obj: dict, sp: dict, stap) -> None:
+    """Defender-API (WindowsDefenderATP, gedelegeerd Ti.ReadWrite) op de app-registratie, zodat klantkoppelingen het recht krijgen
+    (AI buiten Copilot: AI-domeinen blokkeren met indicatoren). Lukt het niet, dan gaat de rest gewoon door."""
+    from .auth import MDE_ID, MDE_RECHTEN
+    try:
+        v = g('GET', f"/servicePrincipals?$filter=appId eq '{MDE_ID}'&$select=id,oauth2PermissionScopes")['value']
+        mde = v[0] if v else g('POST', '/servicePrincipals', {'appId': MDE_ID})
+        ids = {x['value'].lower(): x['id'] for x in mde.get('oauth2PermissionScopes') or []}
+        if not all(r.lower() in ids for r in MDE_RECHTEN):
+            stap('Defender-API: recht Ti.ReadWrite niet gevonden in deze tenant; overgeslagen.')
+            return
+        app_nu = g('GET', f"/applications/{app_obj['id']}?$select=requiredResourceAccess")
+        toegang = app_nu.get('requiredResourceAccess') or []
+        blok = next((x for x in toegang if x.get('resourceAppId') == MDE_ID), None)
+        if not blok:
+            blok = {'resourceAppId': MDE_ID, 'resourceAccess': []}
+            toegang.append(blok)
+        heeft = {a['id'] for a in blok['resourceAccess']}
+        nieuw = [r for r in MDE_RECHTEN if ids[r.lower()] not in heeft]
+        for r in nieuw:
+            blok['resourceAccess'].append({'id': ids[r.lower()], 'type': 'Scope'})
+        if nieuw:
+            g('PATCH', f"/applications/{app_obj['id']}", {'requiredResourceAccess': toegang})
+        w = g('GET', f"/oauth2PermissionGrants?$filter=clientId eq '{sp['id']}' and resourceId eq '{mde['id']}'")['value']
+        alle = [x for x in w if x.get('consentType') == 'AllPrincipals']
+        scope = ' '.join(sorted(set((alle[0].get('scope') or '').split()) | set(MDE_RECHTEN))) if alle else ' '.join(MDE_RECHTEN)
+        if alle:
+            g('PATCH', f"/oauth2PermissionGrants/{alle[0]['id']}", {'scope': scope})
+        else:
+            g('POST', '/oauth2PermissionGrants', {'clientId': sp['id'], 'consentType': 'AllPrincipals', 'resourceId': mde['id'], 'scope': scope})
+        stap('Defender-API: Ti.ReadWrite op de app-registratie en toestemming gegeven' + ('' if nieuw else ' (stond er al)') + '.')
+    except Exception as e:  # noqa: BLE001
+        stap(f'Defender-API: niet gelukt ({str(e)[:160]}); de rest is wel bijgewerkt.')

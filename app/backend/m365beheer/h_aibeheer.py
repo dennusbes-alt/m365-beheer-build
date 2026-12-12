@@ -293,8 +293,45 @@ def _beleid_zet(c: Ctx, doms: list[str], groep_id: str | None) -> str:
 
 
 # ---- Defender for Business (aangepaste indicatoren)
+_MDE_GEKOPPELD: set = set()
+
+
+def _mde_app_ok(c: Ctx) -> bool:
+    """Staat het Defender-recht op de app-registratie in de Justdata-tenant? (Anders kan geen klantkoppeling het krijgen.)"""
+    try:
+        from .h_appinrichting import ontbrekende_scopes
+        return 'Defender: Ti.ReadWrite' not in ontbrekende_scopes(c)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _mde_token(c: Ctx) -> str:
+    """Token voor de Defender-API. Ontbreekt de toestemming (oudere koppeling zonder Defender-recht), dan één keer per klant per
+    sessie opnieuw koppelen via Partner Center (koppeling.toestemming_geven vraagt het Defender-recht nu mee) en opnieuw proberen."""
+    from .auth import KoppelingNodig, LoginFout
+    try:
+        return c.t._auth.token(c.t.id, 'mde', interactief=False)
+    except (KoppelingNodig, LoginFout) as e:
+        if c.t.id in _MDE_GEKOPPELD:
+            raise ApiFout('Geen toestemming voor de Defender-API bij deze klant (heeft de klant Defender for Business en de GDAP-rol '
+                          f'Security Administrator?): {str(e)[:200]}') from e
+        _MDE_GEKOPPELD.add(c.t.id)
+        log.info('Defender-API zonder toestemming bij %s; koppeling vernieuwen met het Defender-recht', c.t.id)
+        from . import koppeling
+        koppeling.koppelen(c.t._auth, c.t.id, max_sec=150)
+        for _ in range(6):
+            try:
+                c.t._auth.vergeet(c.t.id)
+                return c.t._auth.token(c.t.id, 'mde', interactief=False)
+            except (KoppelingNodig, LoginFout):
+                import time
+                time.sleep(10)
+        raise ApiFout('De koppeling is vernieuwd, maar de Defender-API geeft nog geen toegang. Heeft de klant Defender for Business? '
+                      'Probeer het over een paar minuten opnieuw.') from e
+
+
 def _mde(c: Ctx, methode: str, pad: str, body=None):
-    tok = c.t._auth.token(c.t.id, 'mde')
+    tok = _mde_token(c)
     r = _sessie().request(methode, MDE + pad, json=body, headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}, timeout=60)
     if r.status_code >= 400:
         raise ApiFout(f'Defender-API {r.status_code}: {r.text[:300]}')
@@ -357,7 +394,7 @@ def ai_stand(c: Ctx, b: dict) -> dict:
                          'allowed': d['key'] in (keuze.get('allowed') or []), 'forced': d['key'] in (keuze.get('blocked') or [])})
     bevind = bevindingen(apps, pcs, consent, beleid, groep, keuze, lic)
     return {'services': diensten, 'apps': apps, 'programs': pcs, 'license': lic, 'consent': consent, 'policy': beleid, 'group': groep,
-            'indicators': len(ind), 'indicatorError': e_ind, 'choice': keuze, 'level': niveau, 'levels': [{'key': k, **v} for k, v in NIVEAUS.items()],
+            'indicators': len(ind), 'indicatorError': e_ind, 'mdeApp': _mde_app_ok(c), 'choice': keuze, 'level': niveau, 'levels': [{'key': k, **v} for k, v in NIVEAUS.items()],
             'findings': bevind, 'errors': {k: v for k, v in (('apps', e_apps), ('programs', e_pcs), ('license', e_lic), ('consent', e_con), ('policy', e_bel), ('signins', e_aan)) if v},
             'at': _nu(), 'kinds': SOORTEN}
 

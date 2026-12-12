@@ -25,7 +25,7 @@ import msal
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'backend'))
-from m365beheer.auth import GRAPH_SCOPES, SHAREPOINT_RECHTEN  # noqa: E402
+from m365beheer.auth import GRAPH_SCOPES, MDE_ID, MDE_RECHTEN, SHAREPOINT_RECHTEN  # noqa: E402
 
 NAAM = 'Justdata M365 Beheer'   # 'Microsoft' mag niet in de naam van een app-registratie
 GRAPH_CLI = '14d82eec-204b-4c2f-b7e8-296a70dab67e'   # alleen voor dit opzetscript, in de eigen tenant
@@ -44,7 +44,8 @@ APP_RECHT = 'Calendars.ReadWrite'                           # toepassingsrecht v
 APP_RECHTEN_EXTRA = ['Mail.Send']                            # e-mail namens medewerkers (bestelmeldingen, berichten aan ticketcontacten)
 GEHEIM_NAAM = 'Agenda (service calls)'
 SLEUTELLIJST = 'M365BeheerKoppelingen'                       # verborgen lijst van de app op de Justdata-rootsite
-RECHTEN = {GRAPH_ID: GRAPH_RECHTEN, EXO_ID: ['Exchange.Manage'], PC_ID: ['user_impersonation'], SP_ID: SHAREPOINT_RECHTEN}
+RECHTEN = {GRAPH_ID: GRAPH_RECHTEN, EXO_ID: ['Exchange.Manage'], PC_ID: ['user_impersonation'], SP_ID: SHAREPOINT_RECHTEN, MDE_ID: MDE_RECHTEN}
+OPTIONEEL = {MDE_ID}   # Defender-API: overslaan als het recht in deze tenant niet bestaat
 
 
 def stap(t: str) -> None:
@@ -85,9 +86,13 @@ def main() -> None:
         stap(f"API gevonden: {sps[api_id].get('displayName')}")
 
     toegang = []
-    for api_id, rechten in RECHTEN.items():
+    for api_id, rechten in list(RECHTEN.items()):
         scopes = {s['value'].lower(): (s['value'], s['id']) for s in sps[api_id].get('oauth2PermissionScopes') or []}
         ontbreekt = [r for r in rechten if r.lower() not in scopes]
+        if ontbreekt and api_id in OPTIONEEL:
+            stap(f"Optioneel recht overgeslagen bij {sps[api_id].get('displayName')}: {ontbreekt}")
+            RECHTEN.pop(api_id)
+            continue
         if ontbreekt:
             raise SystemExit(f"Rechten niet gevonden bij {sps[api_id].get('displayName')}: {ontbreekt}")
         RECHTEN[api_id] = [scopes[r.lower()][0] for r in rechten]   # exacte schrijfwijze van Microsoft
