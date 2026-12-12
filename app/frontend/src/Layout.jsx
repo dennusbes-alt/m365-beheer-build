@@ -227,14 +227,18 @@ export class Foutgrens extends Component {
 
 // ---------------------------------------------------------------- geheel
 // sidebarProps: alles voor <Sidebar> behalve compact/mobiel; topbarProps: alles voor <Topbar> behalve mobiel/onMenu
-export function AppLayout({ sidebarProps, topbarProps, strips, children }) {
+export function AppLayout({ sidebarProps, topbarProps, strips, children, binnenKlant }) {
   const p = usePrefs();
   const w = useBreedte();
   const mobiel = w < MOBIEL;
-  const compact = !mobiel && (p.compact === true || (p.compact == null && w < TABLET));   // tablet: standaard compact, tenzij zelf uitgeklapt
+  // v2.156: bij een geopende klant heeft het klantmenu (Gebruikers, Licenties, ...) de ruimte nodig: dan is het hoofdmenu
+  // standaard ingeklapt (eigen voorkeur compactKlant, apart van het startscherm), zodat er geen twee brede menu's naast elkaar staan.
+  const sleutel = binnenKlant ? 'compactKlant' : 'compact';
+  const keuze = p[sleutel];
+  const compact = !mobiel && (keuze === true || (keuze == null && (binnenKlant || w < TABLET)));   // tablet: standaard compact, tenzij zelf uitgeklapt
   const [menu, setMenu] = useState(false);
   useEffect(() => { if (!mobiel) setMenu(false); }, [mobiel]);
-  const sb = (m) => <Sidebar {...sidebarProps} compact={m ? false : compact} mobiel={m} onSluit={() => setMenu(false)} onToggle={() => zetPrefs({ compact: !compact })} />;
+  const sb = (m) => <Sidebar {...sidebarProps} compact={m ? false : compact} mobiel={m} onSluit={() => setMenu(false)} onToggle={() => zetPrefs({ [sleutel]: !compact })} />;
   return (
     <div className={`applayout${compact ? ' sb-compact' : ''}${mobiel ? ' is-mobiel' : ''}`}>
       {!mobiel && sb(false)}

@@ -6,7 +6,8 @@ import { Btn, cx } from './ui.jsx';
 
 export function Hero({ icon: I, titel, sub, acties, children }) {
   return (
-    <div className="rk-hero">
+    // v2.156: zonder kerncijfers is de kop alleen een titel (eventueel met knoppen): dan compact, zodat de inhoud hoger in beeld staat
+    <div className={cx('rk-hero', !children && 'kort')}>
       <div className="rk-hero-kop">
         {I && <span className="rk-hero-ic"><I size={22} /></span>}
         <div className="rk-hero-t"><h2>{titel}</h2>{sub && <div className="rk-hero-sub">{sub}</div>}</div>

@@ -701,7 +701,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
     const mg = MENU.find(([, items]) => items.some(([k]) => k === view));
     const vl = mg && mg[1].find(([k]) => k === view);
     inhoud = (
-      <AppLayout sidebarProps={sidebarProps} topbarProps={topbarProps} strips={strips}>
+      <AppLayout sidebarProps={sidebarProps} topbarProps={topbarProps} strips={strips} binnenKlant>
         <div className="body">
           <aside className="nav">
             <div className="nav-klant" title={`${info.tenant} · ${info.defaultDomain || ''}`}><b>{info.tenant}</b><span>{info.defaultDomain}</span></div>

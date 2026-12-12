@@ -1,6 +1,6 @@
 // Mijn dag: persoonlijk dashboard (startpagina). Alles wat jij moet opvolgen: tickets, to-do's, service calls, projecttaken,
 // licenties en bestellingen. Te laat = rood bovenaan. Klik = naar het ticket (ticketvenster) of het juiste onderdeel.
-import { useEffect, useRef, useState } from 'react';
+import { Children, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BriefcaseBusiness, CalendarCheck, CalendarClock, CheckCircle2, Circle, Star, Clock, Hourglass, LayoutDashboard, KeyRound, ListTodo, Package, RefreshCw, Ticket, ClipboardList, TrendingUp, Euro, Headset } from 'lucide-react';
 // v2.124.3: niet uit Offertes.jsx importeren (dat trok offertes, contracten, voorraad en pakbonnen (~270 kB) in het startbestand)
 function naarOfferte(id) { doorgeven.offerte = id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'offertes' } })); }
@@ -19,12 +19,16 @@ function Tegel({ icon, n, label, sub, rood, kleur = 'c', onClick }) {
   return <Kpi icon={icon} n={n} l={label} s={sub} k={rood ? 'r' : kleur} onClick={onClick} />;
 }
 
+// v2.156: een leeg blok is één rustige regel en schuift naar achteren, zodat de blokken met werk vooraan staan.
+// (Children.toArray: een lijst als [[], false] telde eerder als gevuld en gaf een lege kaart zonder tekst.)
 function Blok({ icon: I, titel, n, children, leeg, actie, laadt }) {
+  const gevuld = Children.toArray(children).length > 0;
   if (laadt) leeg = 'Ophalen...';
   return (
-    <div className="card db-blok">
-      <div className="db-kop"><I size={17} /><b>{titel}</b>{n != null && <Chip k="mu">{n}</Chip>}<span style={{ marginLeft: 'auto' }}>{actie}</span></div>
-      {children && (Array.isArray(children) ? children.length : true) ? <div className="db-body">{children}</div> : <div className="hint" style={{ margin: '4px 0' }}>{leeg || 'Niets, mooi zo.'}</div>}
+    <div className={'card db-blok' + (gevuld || laadt ? '' : ' leeg')}>
+      <div className="db-kop"><I size={17} /><b>{titel}</b>{n != null && <Chip k="mu">{n}</Chip>}
+        {!gevuld && !laadt && <span className="db-leeg-t">{leeg || 'Niets, mooi zo.'}</span>}<span style={{ marginLeft: 'auto' }}>{actie}</span></div>
+      {gevuld ? <div className="db-body">{children}</div> : laadt ? <div className="hint" style={{ margin: '4px 0' }}>{leeg}</div> : null}
     </div>);
 }
 

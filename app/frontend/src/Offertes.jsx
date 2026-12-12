@@ -67,7 +67,7 @@ export function Stappen({ o }) {
 }
 
 // ---------------------------------------------------------------- per ticket of project: alles wat de klant afneemt
-export function AfnameKaart({ t, project, onActie }) {
+export function AfnameKaart({ t, project, onActie, verbergLeeg }) {
   const [d, setD] = useState(null);
   const laad = () => api('oa.afname', project ? { projectId: project.id } : { ticketId: t.id }, { quiet: true }).then(setD).catch(() => setD({ offers: [], orders: [], licenses: [] }));
   useEffect(() => { laad(); }, [t?.id, project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,6 +76,8 @@ export function AfnameKaart({ t, project, onActie }) {
   const leeg = d && !d.offers.length && !d.orders.length && !d.licenses.length;
   const lopend = d ? d.orders.filter((x) => x.status !== 'binnen').length + d.licenses.filter((x) => x.status !== 'afgerond').length
     + d.offers.filter((o) => !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status)).length : 0;
+  // v2.156: in het ticketvenster staat 'nog niets' al in de strook bovenaan en de knoppen onder Acties > Klant wil iets afnemen
+  if (verbergLeeg && (!d || leeg)) return null;
   return (
     <Card title={leeg || !d ? 'Klant wil iets afnemen' : `Loopt buiten dit ${project ? 'project' : 'ticket'}: bestellingen, offertes en licenties`} icon={PackagePlus}
       className={lopend ? 'oa-lopend' : ''}

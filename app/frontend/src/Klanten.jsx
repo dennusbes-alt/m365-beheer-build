@@ -129,7 +129,8 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
     );
   };
 
-  const inhoud = (
+  // v2.156: kijkpad 'kies een klant': eerst zoeken, dan meldingen (tussen), dan de lijst (meldingen stonden eerst boven het zoekveld)
+  const inhoud = (tussen) => (
     <>
       <div className="kzoek">
         <SearchBox value={q} onChange={setQ} placeholder="Zoek klant op naam, domein of tenant-ID..." autoFocus onKeyDown={toets} />
@@ -140,6 +141,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<span>{telling[k]}</span></button>
         ))}
       </div>
+      {tussen}
       <div className="klist" ref={lijstRef} style={compact ? { maxHeight: '52vh', overflow: 'auto' } : undefined}>
         {lijst.map(rij)}
         {!lijst.length && <div className="krow" style={{ cursor: 'default', color: 'var(--mu)' }}>Geen klanten gevonden.</div>}
@@ -157,7 +159,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           {onOverzicht && <Btn s onClick={onOverzicht}>Volledig overzicht</Btn>}
           <Btn s onClick={onClose} icon={X}>Sluiten</Btn>
         </div>
-        {inhoud}
+        {inhoud(null)}
       </div>
     );
   }
@@ -175,8 +177,9 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         <Kpi icon={ShieldAlert} n={telling.beperkt} l="beperkte rechten" k={telling.beperkt ? 'o' : 'g'} on={filter === 'beperkt'} onClick={() => setFilter(filter === 'beperkt' ? 'alle' : 'beperkt')} />
         <Kpi icon={ShieldX} n={telling.geen} l="geen toegang" k={telling.geen ? 'r' : 'g'} on={filter === 'geen'} onClick={() => setFilter(filter === 'geen' ? 'alle' : 'geen')} />
       </Hero>
+      {inhoud(<div className="kmeld">
       {klus && klus.bezig ? (
-        <div className="updbalk" style={{ marginTop: 16 }}>
+        <div className="updbalk">
           <span className="spin" />
           <div style={{ flex: 1 }}>
             <b>Toegang regelen: {klus.klaar} van {klus.totaal} klanten</b> (3 tegelijk, per klant 1 tot 2 minuten). Je kunt intussen gewoon verder werken.
@@ -184,7 +187,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
           </div>
         </div>
       ) : regelbaar > 0 && onRegelAlles ? (
-        <div className="updbalk" style={{ marginTop: 16 }}>
+        <div className="updbalk">
           <ShieldAlert size={18} style={{ flex: 'none' }} />
           <div style={{ flex: 1 }}><b>Bij {regelbaar} {regelbaar === 1 ? 'klant' : 'klanten'} heb je nog geen toegang.</b> De app kan de GDAP-toewijzing (AdminAgents, zonder Global Administrator) en de koppeling voor je regelen.</div>
           <Btn s v="p" icon={ShieldAlert} onClick={onRegelAlles}>Toegang regelen voor {regelbaar}</Btn>
@@ -197,7 +200,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
         </div>
       )}
       <Suspense fallback={null}><Ontbrekend gen={gen} /></Suspense>
-      {inhoud}
+      </div>)}
     </div>
   );
 }

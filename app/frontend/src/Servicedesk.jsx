@@ -11,7 +11,7 @@ import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Tabs, Kies } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
@@ -39,6 +39,14 @@ import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { Hero, Kpi, KpiRij } from './Rijk.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
+
+// v2.156: tabbladen van de servicedesk per soort werk (volgorde = belangrijkste eerst)
+const SD_GROEPEN = [
+  ['Tickets', ['l1', 'l2', 'mijn', 'todo']],
+  ['Aanvragen', ['licenties', 'offertes']],
+  ['Tijd en planning', ['timesheet', 'tijd', 'capaciteit']],
+  ['Klanten en omgeving', ['apparaten', 'klant', 'changes', 'monitor']],
+];
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
@@ -75,11 +83,13 @@ export default function Servicedesk() {
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
     <div className="klanten breed">
-      <Hero icon={Headset} titel="Servicedesk" sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
+      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={actief === 'nieuw' ? 'p' : ''} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
-          <Tabs value={actief} onChange={setTab} tabs={tabs} scherm="servicedesk" />
+          {/* v2.156: tabbladen in groepen (eerst 14 gelijke tabbladen in twee rijen); 'Nieuw ticket' is een actie en staat als knop in de kop */}
+          <GroepTabs value={actief} onChange={setTab} naast={(k) => naastDoel('servicedesk', k)}
+            groepen={SD_GROEPEN.map(([g, ks]) => [g, ks.map((k) => tabs.find(([x]) => x === k)).filter(Boolean)])} />
           <div style={{ marginTop: 14 }}>
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
