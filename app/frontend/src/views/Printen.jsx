@@ -17,6 +17,7 @@ export default function Printen() {
   // vers = true na een wijziging of Vernieuwen; bij het openen mag het antwoord van de laatste 30 s
   const laad = async (vers = true) => { setFout(''); try { setD(await api('print.overzicht', vers ? { fresh: true } : {}, { quiet: true })); } catch (e) { setFout(e.message); setD((x) => x || null); } };
   useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (fout && fout.startsWith('KLANTLOGIN: ')) return <><Kop laad={laad} /><KlantLogin tekst={fout.slice(12)} klaar={() => laad(true)} /><Uitleg /></>;
   if (fout && fout.startsWith('TOESTEMMING: ')) return <><Kop laad={laad} /><Toestemming tekst={fout.slice(13)} klaar={() => laad(true)} /><Uitleg /></>;
   if (fout && !d) return <><Kop laad={laad} /><Msg kind="err">{fout}</Msg><Uitleg /></>;
   if (!d) return <Loading text="Universal Print ophalen..." />;
@@ -25,6 +26,7 @@ export default function Printen() {
   return (
     <>
       <Kop laad={laad} portal={d.portal} />
+      {d.account && <div className="hint">Universal Print via het klantaccount <b>{d.account}</b> (alleen deze sessie). <a className="lnk" onClick={async () => { if (await act('print.klantlogout', {})) laad(true); }}>Afmelden</a></div>}
       {d.license === false && <Msg kind="warn">Er is geen licentie met Universal Print gevonden bij deze klant (zit in Microsoft 365 Business Premium, E3 en E5). Zonder licentie kunnen gebruikers niet printen.</Msg>}
       {fout && <Msg kind="err">{fout}</Msg>}
       <div className="qd-tegels mt-tegels">
@@ -212,4 +214,19 @@ function Instellingen({ d, laad }) {
     <Uitleg />
     {d.license && <div className="hint"><CheckCircle2 size={13} style={{ verticalAlign: -2, color: 'var(--gr)' }} /> Licentie met Universal Print gevonden.</div>}
   </>;
+}
+
+// v2.146.2: Universal Print werkt niet via GDAP (licentie op het account van de beheerder vereist): inloggen met een beheeraccount van de klant.
+export function KlantLogin({ tekst, klaar }) {
+  const [bezig, setBezig] = useState(false);
+  const log = async () => {
+    setBezig(true);
+    const r = await act('print.klantlogin', {}, { msg: 'Inloggen met een beheeraccount van de klant (browser)...' });
+    setBezig(false);
+    if (r) klaar();
+  };
+  return <div className="ap-blok">
+    <Msg kind="warn">{tekst}</Msg>
+    <div className="btns"><Btn v="p" icon={ShieldCheck} disabled={bezig} onClick={log}>{bezig ? 'Log in in de browser...' : 'Inloggen met beheeraccount van de klant'}</Btn></div>
+  </div>;
 }

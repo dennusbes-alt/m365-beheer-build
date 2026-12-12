@@ -6,6 +6,7 @@ import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
 import { useApp } from '../store.jsx';
+import { KlantLogin } from './Printen.jsx';
 
 const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server] };
 const NIV = { err: [XCircle, 'r', 'Fout'], warn: [AlertTriangle, 'o', 'Aandacht'], info: [Info, 'b', 'Info'], ok: [CheckCircle2, 'g', 'In orde'] };
@@ -65,7 +66,8 @@ export default function Printers() {
       {bezig && <Msg kind="info">{bezig} loopt...</Msg>}
       {d.serverState?.error && <Msg kind="warn">{d.serverState.error}</Msg>}
       {d.rolloutError && <Msg kind="warn">Uitrol via Intune is niet te lezen: {d.rolloutError}</Msg>}
-      {d.upError && <div className="hint" style={{ margin: 0 }}>Universal Print is bij deze klant niet beschikbaar ({d.upError.replace(/^TOESTEMMING: /, '')}). Printers bij de computers werkt via Datto RMM.</div>}
+      {d.upError?.startsWith('KLANTLOGIN: ') && <KlantLogin tekst={'Universal Print: ' + d.upError.slice(12) + ' Printers bij de computers werkt los daarvan via Datto RMM.'} klaar={() => laad(true)} />}
+      {d.upError && !d.upError.startsWith('KLANTLOGIN: ') && <div className="hint" style={{ margin: 0 }}>Universal Print is bij deze klant niet beschikbaar ({d.upError.replace(/^TOESTEMMING: /, '')}). Printers bij de computers werkt via Datto RMM.</div>}
       <Tabs value={tab} onChange={setTab} tabs={[['computers', 'Bij de computers', Monitor], ['status', 'Status', Printer], ['problemen', `Problemen (${d.problems.length})`, Wrench], ['groepen', 'Groepen en uitrol', Users], ['server', 'Printserver', Server]]} />
       {tab === 'status' && <div className="prb-kaarten">{d.printers.map((p) => <Kaart key={p.key} p={p} d={d} oplossen={oplossen} laad={laad} />)}
         {!d.printers.length && <div className="hint">Geen printers gevonden in Universal Print{d.server ? ' en nog geen controle van de printserver' : ''}.</div>}</div>}
