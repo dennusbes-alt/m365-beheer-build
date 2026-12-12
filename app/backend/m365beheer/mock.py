@@ -7081,3 +7081,102 @@ _HAI._indicator_weg = lambda c, iid: _AI['ind'].remove(iid) if iid in _AI['ind']
 _AI_GED: dict = {}
 _HAI._gedeeld = lambda: dict(_AI_GED)
 _HAI._gedeeld_zet = lambda tid, w: _AI_GED.__setitem__(tid, w)
+
+
+# ---------------------------------------------------------------- v2.148 uitleg aan medewerkers, wachtwoordmanager, printers (testmodus)
+from types import SimpleNamespace as _NS148  # noqa: E402
+from . import h_aankondiging as _HAK, h_wachtwoord as _HWM  # noqa: E402
+
+_MW148 = [{'id': f'u{i}', 'name': n, 'mail': f"{n.split()[0].lower()}@voorbeeld.test", 'department': d, 'job': ''} for i, (n, d) in enumerate([
+    ('Anna Bakker', 'Administratie'), ('Bram Visser', 'Administratie'), ('Carla Smit', 'Verkoop'), ('Daan Mulder', 'Verkoop'), ('Eva de Boer', 'Verkoop'),
+    ('Frank Dekker', 'Productie'), ('Gina Vos', 'Productie'), ('Hugo Peters', ''), ('Iris Jansen', 'Directie')])]
+
+
+def _ak_klant(c, b):
+    naam = str(b.get('company') or '') or 'Bakkerij De Korenaar B.V.'
+    return _NS148(t=_NS148(id='t-1111', naam=naam), g=None, staat=c.staat), naam, b.get('companyId') or 501
+
+
+_HAK._klant = _ak_klant
+_HAK._medewerkers = lambda cx: [dict(m) for m in _MW148]
+_HAK._contact = lambda cid: {'name': 'Contactpersoon Klant', 'mail': 'contact@voorbeeld.test'}
+_HAK._ik_naam = lambda c: ('Medewerker Justdata', 'medewerker@voorbeeld.test')
+
+_IGW = {'folders': {}, 'groups': [], 'n': 900, 'access': []}
+_nep_ig_req_v148 = _HIG._req
+
+
+def _nep_ig_req5(methode, pad, params=None, body=None, sleutel=None):
+    m = re.match(r'^/organizations/(\w+)/relationships/password_folders$', pad)
+    if m:
+        lijst = _IGW['folders'].setdefault(m.group(1), [])
+        if methode == 'GET':
+            return {'data': lijst}
+        _IGW['n'] += 1
+        lijst.append({'id': str(_IGW['n']), 'attributes': dict(body['data']['attributes'])})
+        return {'data': lijst[-1]}
+    if pad == '/groups':
+        if methode == 'GET':
+            return {'data': _IGW['groups']}
+        _IGW['n'] += 1
+        _IGW['groups'].append({'id': str(_IGW['n']), 'attributes': {**body['data']['attributes'], 'accounts-user-ids': []}})
+        return {'data': _IGW['groups'][-1]}
+    m = re.match(r'^/groups/(\w+)$', pad)
+    if m and methode == 'PATCH':
+        g = next(x for x in _IGW['groups'] if x['id'] == m.group(1))
+        g['attributes']['accounts-user-ids'] = body['data']['attributes'].get('accounts_user_ids') or []
+        return {'data': g}
+    if 'resource_accesses' in pad:
+        _IGW['access'].append(pad)
+        return {'data': {'id': '1'}}
+    if pad == '/users':
+        return {'data': [{'id': '71', 'attributes': {'email': 'anna@voorbeeld.test', 'name': 'Anna Bakker', 'role-name': 'MyGlue User', 'last-sign-in-at': '2026-12-01T09:00:00Z'}},
+                         {'id': '72', 'attributes': {'email': 'carla@voorbeeld.test', 'name': 'Carla Smit', 'role-name': 'MyGlue User', 'invitation-sent-at': '2026-12-02T09:00:00Z'}},
+                         {'id': '73', 'attributes': {'email': 'oud@voorbeeld.test', 'name': 'Oud Medewerker', 'role-name': 'MyGlue User'}},
+                         {'id': '5', 'attributes': {'email': 'collega@justdata.test', 'name': 'Collega Justdata', 'role-name': 'Administrator'}}]}
+    m = re.match(r'^/organizations/(\w+)/relationships/passwords$', pad)
+    if m:
+        f = _IGW['folders'].get(m.group(1)) or []
+        uit = [{'id': '1', 'attributes': {'name': 'Wifi', 'password-folder-id': int(f[0]['id']) if f else None, 'password-updated-at': '2026-11-01'}},
+               {'id': '2', 'attributes': {'name': 'Leverancier', 'password-folder-id': None, 'password-updated-at': '2024-05-01'}}]
+        return {'data': uit if f else []}
+    return _nep_ig_req_v148(methode, pad, params, body, sleutel)
+
+
+_HIG._req = _nep_ig_req5
+_HIG._alle = lambda pad, params=None, max_=20000: (_nep_ig_req5('GET', pad).get('data') or [])
+_HIG.orgs_snel = lambda: [{'id': '1', 'name': 'Bakkerij De Korenaar B.V.', 'status': 'Active'}, {'id': '2', 'name': 'Advocatenkantoor De Wit', 'status': 'Active'},
+                          {'id': '3', 'name': 'Justdata', 'status': 'Active'}]
+
+# printers: WSD-Ricoh met algemene driver en software-printers op de receptie-pc; drivers bewaren zonder echte SharePoint
+_PB_INV['dpc1'] = _PB_INV['dpc1'][:2] + [
+    'PINV|{"name":"RICOH IM C3000 [58387969069B]","kind":"wsd","ip":"192.168.10.55","port":"WSD-5b8c","path":"","driver":"Microsoft IPP Class Driver","driverVersion":"10.0.26100.9711","manufacturer":"Microsoft","inf":"","shared":false,"location":"","default":false,"scope":"computer","user":""}',
+    'PINV|{"name":"Foxit PDF Editor Printer","kind":"overig","ip":"","port":"FOXIT_PDF:","path":"","driver":"Foxit PDF Editor Printer driver","driverVersion":"2025.3.10000.0","manufacturer":"Foxit","inf":"","shared":false,"location":"","default":false,"scope":"computer","user":""}',
+    'PINV|{"name":"Print to Evernote","kind":"overig","ip":"","port":"nul:","path":"","driver":"Print to Evernote Driver","driverVersion":"0.0.0.0","manufacturer":"","inf":"","shared":false,"location":"","default":false,"scope":"computer","user":""}',
+] + _PB_INV['dpc1'][2:]
+
+
+class _DrvG:
+    def post(self, pad, body=None):
+        return {'uploadUrl': 'https://voorbeeld.test/upload-sessie'}
+
+    def get(self, pad):
+        return {'id': 'drv-' + str(abs(hash(pad)) % 1000), 'size': 18_400_000, '@microsoft.graph.downloadUrl': 'https://voorbeeld.test/download'}
+
+
+_HPB._drv_graph = lambda: (_DrvG(), '/sites/x/drive')
+_pb_res_v148 = _HPB._datto_resultaat
+
+
+def _pb_resultaat3(uid, dev):
+    j = _PB['jobs'].get(uid) or {}
+    if j.get('comp') == 'Printerdriver bewaren':
+        if time.time() - j.get('start', 0) < 3:
+            return {'status': 'running', 'ok': None}
+        return {'status': 'completed', 'ok': True, 'output': f"OK {(j.get('var') or {}).get('Driver')} bewaard (17968 kB, versie 1, pakket x)"}
+    return _pb_res_v148(uid, dev)
+
+
+_HPB._datto_resultaat = _pb_resultaat3
+_HPB._groep_computers = lambda g, groepen: {'pcreceptie', 'ltnieuw07', 'pcmagazijn', 'pconbekend'}
+_HPB._site_via_autotask = lambda c, R: {'uid': 'site1', 'name': 'Bakkerij De Korenaar', 'auto': True}

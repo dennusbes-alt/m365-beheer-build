@@ -518,7 +518,7 @@ def tl_stand(c: Ctx, b: dict) -> dict:
 # documentatie, Microsoft 365 zonder ticketbalk-keuze, ...) met tekst en tijd in dat ticket. Alleen in het geheugen (per sessie).
 _ACTIEF: dict = {'ticket': None}
 # Voorvoegsels van acties die gekoppeld mogen worden (geen lees- en instelacties; die komen via LEES/NIET niet hier)
-KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.')
+KOPPEL = ('prt.', 'bd.', 'abo.', 'oa.', 'vr.', 'rmm.', 'omg.', 'doc.', 'pr.', 'sa.', 'bk.', 'dm.', 'lic.', 'sc.', 'sd.', 'mail.', 'ig.', 'kd.', 'edr.', 'un.', 'pf.', 'dt.', 'ob.', 'siem.', 'dw.', 'ak.', 'wm.')
 NIET_KOPPELEN = ('oa.lijst', 'oa.afname', 'oa.pdf', 'oa.verzend.opties', 'oa.verzending', 'omg.adusers', 'rmm.agent', 'sd.merge', 'sd.problem', 'sd.tijd', 'sd.afsluiten', 'ts.', 'sd.ticket', 'sd.snel', 'rmm.sessie', 'edr.keys', 'edr.status', 'sd.todo.melding', 'sd.melding', 'tl.', 'dash.', 'meld.', 'bk.keys', 'at.keys', 'mail.instellingen', 'mail.test',
                  'sd.inrichting', 'kd.opslaan', 'omg.opslaan', 'omg.componenten', 'rmm.keys', 'ig.keys', 'adv.keys', 'pf.lijst', 'pf.overzicht', 'pf.ververs', 'pf.status', 'pf.job', 'pf.update.kijk', 'pf.vpn.klant', 'pf.backups', 'pf.vpn.opslaan', 'pf.vpn.tonen', 'dt.lijst', 'dt.status', 'dt.backups', 'dt.firmware.vooraf', 'dt.web', 'ob.lijst', 'ob.status', 'ob.script', 'pf.script', 'ob.lezen', 'ob.meten')
 

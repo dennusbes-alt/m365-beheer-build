@@ -5,11 +5,12 @@
 // - Metingen: NEN 7510- of NIS2-meting in de tenant van de klant als bewijs (momentopname).
 // - Wat er in IT Glue komt (per soort project een vaste set documenten plus de verzamelde informatie).
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, NotebookPen, Plus, Trash2, Wand2, X } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, FileText, Gauge, ListPlus, Mail, Megaphone, NotebookPen, Plus, Trash2, Wand2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Chip } from './ui.jsx';
 import { openBedrijf } from './store.jsx';
+import { aankondigen, productVoorTaak, producten } from './Aankondigen.jsx';
 import { naarM365 } from './koppelingen.js';
 import { zetActiefTicket } from './ActiefTicket.jsx';
 import { klantBericht, openTaakInfo, useKlantOpties } from './ProjectKlant.jsx';
@@ -85,9 +86,19 @@ export function TaakActies({ w, t, ctx, laad, groot = false }) {
       {ctx.onInfo && (
         <button type="button" className={'pw-info' + (x.notes ? ' gevuld' : '')} onClick={() => ctx.onInfo(t)} title="Informatie bij deze taak vastleggen: gaat altijd mee naar IT Glue (projectdocumentatie)">
           <NotebookPen size={12} /> {x.notes ? `Vastgelegd (${x.notes})` : 'Informatie vastleggen'}</button>)}
+      <UitlegKnop t={t} ctx={ctx} />
       {x.stand && <Stand s={x.stand} />}
       {x.meting.map((k) => <button key={k} type="button" className="pw-meet" onClick={() => meten(ctx, k, laad)} title="Meting in Microsoft 365 van de klant vastleggen als bewijs"><Gauge size={12} /> {METING[k]}</button>)}
     </div>);
+}
+
+// v2.148: taak over phishing, training, wachtwoordmanager of een andere verandering: uitleg aan de medewerkers van de klant sturen
+function UitlegKnop({ t, ctx }) {
+  const [p, setP] = useState(null);
+  useEffect(() => { let weg = false; producten().then((l) => { if (!weg) setP(productVoorTaak(l, t.title) || null); }); return () => { weg = true; }; }, [t.title]);
+  if (!p || ctx?.project?.companyId == null || ctx.project.companyId === '') return null;
+  return <button type="button" className="pw-link pw-eigen" onClick={() => aankondigen({ product: p.key, klant: { companyId: ctx.project.companyId, company: ctx.project.company }, extra: { projectId: ctx.project.id, taskId: t.id } })}
+    title={`Uitleg over "${p.title}" naar de medewerkers van de klant sturen (nu of ingepland)`}><Megaphone size={12} /> Uitleg aan medewerkers</button>;
 }
 
 // v2.143: hoe staat het bij de klant voor wat deze taak inricht (laatste meting + bijbehorende vragen)

@@ -4,7 +4,10 @@ computer voor iedereen die er inlogt, zoals ze op andere computers van dezelfde 
 Microsoft 365 > Printers > Bij de computers > Op een computer zetten).
 
 Aanmaken in Datto RMM: Components > New Component > Scripts > PowerShell, naam precies "Printer installeren", dit script plakken.
-Variabele (String): Printers = base64 van JSON [{name, kind: ip|share, ip, path, driver, driverUrl}] (vult de app).
+Variabele (String): Printers = base64 van JSON [{name, kind: ip|wsd|ipp|share, ip, path, driver, driverUrl}] (vult de app).
+
+v2.148: WSD/IPP-printers via hun adres; de driver van het merk uit het pakket (staat de exacte naam er niet in, dan het model dat
+het best bij de printernaam past); met alleen de algemene Microsoft IPP-driver via IPP (http://adres:631/ipp/print).
 
 Netwerkprinter (ip): driver al aanwezig > driver uit de Windows-driveropslag > downloadlink van de driver (zip met .inf, ingesteld
 in de app) > anders FOUT met uitleg. Daarna de TCP/IP-poort en de printer.
@@ -44,9 +47,25 @@ foreach ($p in @($lijst)) {
                 $infs = Get-ChildItem (Join-Path $map 'uit') -Recurse -Filter *.inf
                 if (-not $infs) { throw "het driverpakket bevat geen .inf-bestand (alleen zip met .inf wordt ondersteund, geen setup.exe)" }
                 foreach ($inf in $infs) { & pnputil.exe /add-driver $inf.FullName /install | Out-Null }
-                Add-PrinterDriver -Name $driver -ErrorAction Stop
+                try { Add-PrinterDriver -Name $driver -ErrorAction Stop } catch {
+                    # exacte naam niet in het pakket: het model kiezen dat het best bij de printer past (namen uit de INF-bestanden)
+                    $modellen = @($infs | ForEach-Object { Select-String -Path $_.FullName -Pattern '^\s*"([^"]+)"\s*=' -AllMatches } | ForEach-Object { $_.Matches.Groups[1].Value } | Sort-Object -Unique)
+                    $woorden = @(("$naam $driver" -replace '\[[^\]]*\]', ' ') -split '[^A-Za-z0-9]+' | Where-Object { $_.Length -ge 2 })
+                    $best = $modellen | Sort-Object { $m = $_; -(@($woorden | Where-Object { $m -match [regex]::Escape($_) }).Count) }, { $_.Length } | Select-Object -First 1
+                    if (-not $best) { throw "het driverpakket bevat geen printermodel dat bij '$naam' past" }
+                    Add-PrinterDriver -Name $best -ErrorAction Stop
+                    Write-Output "LET OP driver '$driver' niet in het pakket; gekozen model: $best"
+                    $driver = $best
+                }
                 Remove-Item $map -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+        if ($driver -match 'IPP Class Driver' -and $p.kind -ne 'ip') {
+            try {
+                Add-Printer -Name $naam -IppURL "http://${ip}:631/ipp/print" -ErrorAction Stop
+                Write-Output "OK $naam geinstalleerd via IPP ($ip, algemene Microsoft-driver; beter: de driver van het merk instellen in de app)"
+                continue
+            } catch { Write-Output "LET OP IPP lukte niet ($($_.Exception.Message)); via TCP/IP" }
         }
         $poort = "IP_$ip"
         if (-not (Get-PrinterPort -Name $poort -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $poort -PrinterHostAddress $ip }

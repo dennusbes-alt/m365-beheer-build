@@ -1377,6 +1377,16 @@ def opwarmen(staat) -> None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        try:
+            from .h_aankondiging import planner as akplanner
+            akplanner(staat)   # geplande aankondigingen aan medewerkers van klanten versturen (elke 5 minuten kijken)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from .h_printbeheer import planner as printerplanner
+            printerplanner(staat)   # uitgelezen printers naar nieuwe groepsleden en eerder offline computers (elk uur)
+        except Exception:  # noqa: BLE001
+            pass
         from .h_wulokaal import planner as updateplanner
         updateplanner(staat)   # patchbeheer instellen op computers die eerder uit stonden (elk uur)
     except Exception:  # noqa: BLE001

@@ -8,7 +8,7 @@ import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
 import { useApp } from '../store.jsx';
 import { KlantLogin } from './Printen.jsx';
 
-const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server] };
+const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server], lokaal: ['Uitgelezen bij de computers (Datto)', Monitor] };
 const NIV = { err: [XCircle, 'r', 'Fout'], warn: [AlertTriangle, 'o', 'Aandacht'], info: [Info, 'b', 'Info'], ok: [CheckCircle2, 'g', 'In orde'] };
 const wacht = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -138,7 +138,8 @@ function Problemen({ lijst, oplossen }) {
 function Groepen({ d, laad }) {
   return (<div className="prb-groepen">
     <div className="hint" style={{ marginTop: 0 }}>Maak groepen (bijv. 'Receptie' of 'Magazijn') en kies per printer welke groepen hem krijgen. Intune zet de printer daarna vanzelf op de computers.
-      <b> Universal Print-printers gaan per gebruiker</b> (zo werkt het bij Microsoft); printers van de printserver kunnen per gebruiker én per apparaat.</div>
+      <b> Universal Print-printers gaan per gebruiker</b> (zo werkt het bij Microsoft); printers van de printserver kunnen per gebruiker én per apparaat.
+      Uitgelezen netwerkprinters (en zelf toegevoegde, bijv. net geleverd) gaan via Datto naar de computers van de groep, met de driver van het merk; offline computers en nieuwe leden krijgen hem later vanzelf.</div>
     <div className="btns" style={{ margin: '0 0 10px' }}><Btn v="p" icon={Plus} onClick={() => nieuweGroep().then((r) => r && laad(true))}>Nieuwe printergroep</Btn></div>
     <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
       {d.groups.map((g) => <tr key={g.id}>
@@ -152,7 +153,7 @@ function Groepen({ d, laad }) {
     </tbody></table>
     <h3 style={{ marginTop: 18 }}>Per printer</h3>
     <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Uitgerold naar</th><th /></tr></thead><tbody>
-      {d.printers.map((p) => <tr key={p.key}><td><b>{p.name}</b></td><td>{(SOORT[p.kind] || [''])[0]}</td>
+      {[...d.printers, ...(d.local || [])].map((p) => <tr key={p.key}><td><b>{p.name}</b>{p.status === 'standaard' && <> <Chip k="g">standaard</Chip></>}{p.kind === 'lokaal' && p.ip && <div className="hint" style={{ margin: 0 }}>{p.ip}</div>}</td><td>{(SOORT[p.kind] || [''])[0]}</td>
         <td>{(p.rollout || []).map((g) => g.name.replace(/^Printers - /, '')).join(', ') || <span className="hint" style={{ margin: 0 }}>nog nergens</span>}</td>
         <td><Btn s onClick={() => uitrolKiezen(p, d).then((r) => r && laad(true))}>Groepen kiezen</Btn></td></tr>)}
     </tbody></table>
@@ -215,15 +216,18 @@ function uitrolKiezen(p, d) {
 
 function Uitrol({ p, d, close }) {
   const alleenGebruikers = !!p.up && !p.path;
+  const lokaal = p.kind === 'lokaal';
   const [gekozen, setGekozen] = useState(() => (p.rollout || []).map((g) => g.id));
   const bewaar = async () => {
-    const groups = d.groups.filter((g) => gekozen.includes(g.id)).map((g) => ({ id: g.id, kind: g.kind }));
-    const r = await act('prt.uitrol.zet', { printerKey: p.key, groups }, { msg: 'Uitrol in Intune bijwerken...' });
+    const groups = d.groups.filter((g) => gekozen.includes(g.id)).map((g) => ({ id: g.id, kind: g.kind, name: g.name.replace(/^Printers - /, '') }));
+    const r = lokaal ? await act('prt.uitrol.lokaal', { printerKey: p.key, groups }, { msg: 'Uitrollen via Datto...' })
+      : await act('prt.uitrol.zet', { printerKey: p.key, groups }, { msg: 'Uitrol in Intune bijwerken...' });
     if (r) { toast(`${p.name}: ${r.text}.`, 'g'); close(true); }
   };
   return (<>
     <h3>Welke groepen krijgen {p.name}?</h3>
     <div className="hint" style={{ marginTop: 0 }}>{alleenGebruikers ? 'Dit is een Universal Print-printer: Intune kan hem alleen per gebruiker uitrollen. De gekozen groepen krijgen ook toegang tot de printer.'
+      : lokaal ? `Netwerkprinter (${p.ip}). Apparaatgroepen: die computers; gebruikersgroepen: de computers van die gebruikers. Installeren gaat via Datto, voor iedereen op de computer.`
       : p.up ? 'Gebruikersgroepen krijgen hem via Universal Print, apparaatgroepen via de printserver.' : `Printer van de printserver (${p.path}). Gebruikersgroepen: per medewerker; apparaatgroepen: voor iedereen op die computers.`}</div>
     <div className="prb-keuze">{d.groups.map((g) => {
       const uit = alleenGebruikers && g.kind === 'devices';
@@ -232,7 +236,7 @@ function Uitrol({ p, d, close }) {
         <span>{g.kind === 'devices' ? <Monitor size={13} /> : <Users size={13} />} {g.name.replace(/^Printers - /, '')} <small>({g.count ?? '?'} {g.kind === 'devices' ? 'apparaten' : 'gebruikers'})</small></span></label>);
     })}
     {!d.groups.length && <div className="hint">Nog geen printergroepen: maak er eerst een (tabblad Groepen en uitrol).</div>}</div>
-    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" onClick={bewaar}>Opslaan in Intune</Btn></div>
+    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" onClick={bewaar}>{lokaal ? 'Opslaan en uitrollen' : 'Opslaan in Intune'}</Btn></div>
   </>);
 }
 
@@ -306,7 +310,7 @@ function PrintServer({ d, laad, controle }) {
 }
 
 // ---------------------------------------------------------------- printers bij de computers (Datto RMM, ook zonder Universal Print)
-const SOORT_PC = { ip: 'Netwerkprinter (IP)', share: 'Printserver', usb: 'USB (lokaal)', wsd: 'WSD (netwerk, automatisch)', overig: 'Overig' };
+const SOORT_PC = { ip: 'Netwerkprinter (IP)', share: 'Printserver', usb: 'USB (lokaal)', wsd: 'WSD (netwerk, automatisch)', ipp: 'IPP (netwerk)', overig: 'Overig' };
 
 function BijComputers() {
   const [d, setD] = useState(null);
@@ -314,6 +318,7 @@ function BijComputers() {
   const [doel, setDoel] = useState('');
   const [kies, setKies] = useState([]);
   const [bron, setBron] = useState('');
+  const [toonOud, setToonOud] = useState(false);
   const [bezig, setBezig] = useState('');
   const tm = useRef(null);
   const laad = () => api('prt.inventaris', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
@@ -355,6 +360,12 @@ function BijComputers() {
     if (await act('prt.driverlink', { driver, url }, { msg: 'Opslaan...' })) laad();
   };
   const nieuw = d.devices.filter((x) => x.read && !x.printers);
+  const status = async (p, st) => {
+    let replacedBy;
+    if (st === 'vervangen') { replacedBy = window.prompt(`Door welke printer is ${p.name} vervangen? (optioneel)`, '') ?? ''; }
+    if (await act('prt.klant.zet', { key: p.key, name: p.name, status: st, ...(replacedBy !== undefined ? { replacedBy } : {}) }, { msg: 'Opslaan...' })) laad();
+  };
+  const weg = async (p) => { if (await ask(`${p.name} uit de printerlijst van de klant halen? Op de computers verandert niets.`, 'Weghalen', true) && await act('prt.klant.weg', { key: p.key, name: p.name })) laad(); };
   return (<div className="prb-pc">
     <div className="btns" style={{ margin: 0 }}>
       <span><b>Datto-site:</b> {d.site.name}{d.site.auto ? ' (automatisch gevonden)' : ''}{d.at ? ` · uitgelezen ${d.at}` : ''}</span>
@@ -365,20 +376,35 @@ function BijComputers() {
     {!d.computers.length && !d.running && <Msg kind="info">Nog niet uitgelezen. Klik op 'Computers uitlezen': de app kijkt op alle computers die nu online zijn welke printers en drivers erop staan (alleen lezen).</Msg>}
     {bezig && <Msg kind="info">{bezig} Even geduld...</Msg>}
 
-    {d.printers.length > 0 && <>
-      <h3>Printers bij deze klant ({d.printers.length})</h3>
-      <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Adres</th><th>Driver</th><th>Op computers</th><th /></tr></thead><tbody>
-        {d.printers.map((p) => <tr key={p.key}>
-          <td><b>{p.name}</b>{p.names.length > 1 && <div className="hint" style={{ margin: 0 }}>ook: {p.names.filter((n) => n !== p.name).join(', ')}</div>}</td>
-          <td>{SOORT_PC[p.kind] || p.kind}</td>
-          <td>{p.ip || p.path || '-'}</td>
-          <td>{p.drivers.map((x) => <div key={x.name}>{x.name}{x.versions.length ? <small> ({x.versions.join(', ')}{x.versions.length > 1 ? ' - verschillende versies' : ''})</small> : ''}
-            {p.kind === 'ip' && <> {x.url ? <Chip k="g" title={x.url}>downloadlink</Chip> : null} <button type="button" className="lnk" onClick={() => linkZetten(x.name, x.url)}>{x.url ? 'wijzigen' : 'downloadlink'}</button></>}</div>)}</td>
-          <td title={p.computers.join(', ')}>{p.count} {p.defaultOn ? <small>(standaard op {p.defaultOn})</small> : ''}{!p.installable && <div className="hint" style={{ margin: 0 }}>niet op afstand te installeren</div>}</td>
-          <td>{p.installable && p.count < d.devices.length && <Btn s icon={Users} disabled={!!bezig} onClick={() => massa([p.key])} title="Op alle computers van deze klant zetten die hem nog niet hebben">Op alle computers</Btn>}</td>
-        </tr>)}
-      </tbody></table>
-    </>}
+    <div className="btns" style={{ margin: '14px 0 0' }}>
+      <h3 style={{ margin: 0, flex: 1 }}>Printers van deze klant ({d.printers.filter((p) => p.status !== 'vervangen').length})</h3>
+      {d.printers.some((p) => p.status === 'vervangen') && <label className="chk"><input type="checkbox" checked={toonOud} onChange={(e) => setToonOud(e.target.checked)} /> Vervangen printers tonen</label>}
+      <Btn s v="p" icon={Plus} onClick={() => openModal((close) => <PrinterBewerken close={close} />).then((r) => r && laad())}>Nieuwe printer</Btn>
+    </div>
+    <div className="hint" style={{ marginTop: 4 }}>Geef per printer aan wat geldt: <b>standaard</b> (de printer van de klant), <b>actief</b> of <b>vervangen</b> (wordt niet meer uitgerold).
+      Een net geleverde printer voeg je toe met <b>Nieuwe printer</b> en rol je daarna uit (Op alle computers, of per groep bij Groepen en uitrol). Gebruik altijd de driver van het merk voor het juiste model.</div>
+    {d.hidden?.length > 0 && <div className="hint">Niet getoond (software-printers, nooit uitrollen): {d.hidden.join(', ')}.</div>}
+    {d.printers.length > 0 && <table className="prb-tabel"><thead><tr><th>Printer</th><th>Status</th><th>Adres</th><th>Driver</th><th>Op computers</th><th /></tr></thead><tbody>
+      {d.printers.filter((p) => toonOud || p.status !== 'vervangen').map((p) => <tr key={p.key} className={p.status === 'vervangen' ? 'prb-oud' : ''}>
+        <td><b>{p.name}</b>{p.manual && <> <Chip k="b">zelf toegevoegd</Chip></>}
+          <div className="hint" style={{ margin: 0 }}>{[SOORT_PC[p.kind] || p.kind, p.brand && `${p.brand} ${p.model}`.trim()].filter(Boolean).join(' · ')}</div>
+          {p.names.length > 1 && <div className="hint" style={{ margin: 0 }}>ook: {p.names.filter((n) => n !== p.name).join(', ')}</div>}
+          {p.status === 'vervangen' && p.replacedBy && <div className="hint" style={{ margin: 0 }}>vervangen door {p.replacedBy}</div>}</td>
+        <td><select value={p.status} onChange={(e) => status(p, e.target.value)} style={{ width: 'auto' }} aria-label="Status">
+          <option value="">-</option><option value="standaard">Standaard</option><option value="actief">Actief</option><option value="vervangen">Vervangen / niet meer</option></select></td>
+        <td>{p.ip || p.path || '-'}{p.wsdNoIp && <div className="hint" style={{ margin: 0 }}>adres onbekend: werk het component 'Printers inventaris' bij en lees opnieuw uit</div>}</td>
+        <td>{p.drivers.slice(0, 2).map((x) => <div key={x.name}>{x.name}{x.versions.length ? <small> ({x.versions.join(', ')}{x.versions.length > 1 ? ' - verschillende versies' : ''})</small> : ''}
+          {x.own && <> <Chip k="g">driver van het merk</Chip></>}
+          {p.kind !== 'share' && (d.stored?.[x.name] === 'bewaard' ? <> <Chip k="g" title="Het driverpakket staat in de SharePoint van Justdata en kan altijd naar andere computers">bewaard</Chip></>
+            : d.stored?.[x.name] === 'bezig' ? <> <Chip k="b">wordt bewaard</Chip></> : d.stored?.[x.name] ? <> <Chip k="o" title={d.stored[x.name]}>bewaren mislukt</Chip></> : x.url ? <> <Chip k="g" title={x.url}>downloadlink</Chip></> : null)}</div>)}
+          {p.genericDriver && <div className="prb-advies">Algemene Windows-driver. Beter: de driver van {p.brand || 'het merk'}{p.model ? ` voor de ${p.model}` : ''}.
+            {p.vendorUrl && <> <button type="button" className="lnk" onClick={() => api('open.url', { url: p.vendorUrl }, { quiet: true }).catch(() => null)}>Drivers van {p.brand}</button></>}</div>}
+          {p.kind !== 'share' && <button type="button" className="lnk" onClick={() => openModal((close) => <PrinterBewerken p={p} close={close} />).then((r) => r && laad())}>{p.drivers.some((x) => x.own) ? 'driver wijzigen' : 'driver van het merk instellen'}</button>}</td>
+        <td title={p.computers.join(', ')}>{p.count} {p.defaultOn ? <small>(standaard op {p.defaultOn})</small> : ''}{!p.installable && p.status !== 'vervangen' && <div className="hint" style={{ margin: 0 }}>niet op afstand te installeren</div>}</td>
+        <td>{p.installable && p.count < d.devices.length && <Btn s icon={Users} disabled={!!bezig} onClick={() => massa([p.key])} title="Op alle computers van deze klant zetten die hem nog niet hebben">Op alle computers</Btn>}
+          {p.manual && <button type="button" className="lnk" onClick={() => weg(p)}>weghalen</button>}</td>
+      </tr>)}
+    </tbody></table>}
 
     <h3>Op een computer zetten</h3>
     <div className="hint" style={{ marginTop: 0 }}>Bijvoorbeeld een nieuwe laptop die net in Datto staat, of een medewerker die een printer mist. Netwerkprinters krijgen dezelfde driver als op de andere computers; staat die er nog niet op, dan gebruikt de app de downloadlink van die driver.</div>
@@ -455,5 +481,36 @@ function Massa({ d, keys, close }) {
     </Msg>}
     <div className="foot">{!stand ? <><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" icon={Users} disabled={!kies.length} onClick={start}>Op {kies.length} computer(s) zetten</Btn></>
       : <Btn v="p" disabled={!stand.klaarAlles} onClick={() => close(true)}>Sluiten</Btn>}</div>
+  </>);
+}
+
+// v2.148: nieuwe printer (bijv. net geleverd) of de driver van het merk instellen bij een bestaande printer
+function PrinterBewerken({ p, close }) {
+  const nieuw = !p;
+  const own = p?.drivers?.find((x) => x.own);
+  const [f, setF] = useState({ name: p?.name || '', ip: p?.ip || '', brand: p?.brand || '', model: p?.model || '', driver: own?.name || '', driverUrl: own?.url || '', location: '', status: 'actief' });
+  const zet = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const opslaan = async () => {
+    const r = nieuw ? await act('prt.klant.nieuw', f, { msg: 'Opslaan...' })
+      : await act('prt.klant.zet', { key: p.key, name: p.name, brand: f.brand, model: f.model, driver: f.driver, driverUrl: f.driverUrl }, { msg: 'Opslaan...' });
+    if (r) { toast(nieuw ? `${f.name} staat in de printerlijst; rol hem uit met 'Op alle computers' of per groep.` : 'Driver opgeslagen; nieuwe installaties gebruiken deze driver.', 'g'); close(true); }
+  };
+  return (<>
+    <h3>{nieuw ? 'Nieuwe printer' : `Driver van het merk: ${p.name}`}</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Gebruik de driver van het merk voor het juiste model (niet de algemene Windows-driver): download het driverpakket bij de fabrikant
+      (zip met .inf, geen setup.exe) en zet het bijvoorbeeld in SharePoint of OneDrive met een downloadlink. De drivernaam staat in het pakket (bijv. "RICOH IM C3000 PCL 6");
+      klopt hij niet precies, dan kiest de app het model in het pakket dat het best bij de printer past.</div>
+    <div className="prb-form">
+      {nieuw && <><label className="f">Naam (zoals medewerkers hem zien)</label><input value={f.name} onChange={zet('name')} placeholder="Bijv. Ricoh Kantoor" autoFocus />
+        <label className="f">IP-adres of hostnaam</label><input value={f.ip} onChange={zet('ip')} placeholder="192.168.1.50" />
+        <label className="f">Plek (optioneel)</label><input value={f.location} onChange={zet('location')} placeholder="Bijv. 1e verdieping" /></>}
+      <label className="f">Merk</label><input value={f.brand} onChange={zet('brand')} placeholder="Bijv. Ricoh" />
+      <label className="f">Model</label><input value={f.model} onChange={zet('model')} placeholder="Bijv. IM C3000" />
+      <label className="f">Drivernaam (uit het pakket van het merk)</label><input value={f.driver} onChange={zet('driver')} placeholder="Bijv. RICOH IM C3000 PCL 6" />
+      <label className="f">Downloadlink driverpakket (https, zip)</label><input value={f.driverUrl} onChange={zet('driverUrl')} placeholder="https://..." />
+      {nieuw && <><label className="f">Status</label><select value={f.status} onChange={zet('status')}><option value="actief">Actief</option><option value="standaard">Standaard (de printer van de klant)</option></select></>}
+    </div>
+    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn>
+      <Btn v="p" disabled={nieuw ? !f.name || !f.ip || !f.driver : !f.driver} onClick={opslaan}>Opslaan</Btn></div>
   </>);
 }

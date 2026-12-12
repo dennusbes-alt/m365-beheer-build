@@ -3,6 +3,7 @@
 // d = tabblad bij de eerstvolgende gebruiker/apparaat die je opent, k = extra zoekwoorden (synoniemen, Engels), h = korte uitleg.
 export const FUNCTIES = [
   // ---------- Gebruikers
+  { l: 'Uitleg aan medewerkers sturen (phishing, training, wachtwoordmanager, MFA ...)', v: 'uitleg', k: 'uitleg aankondiging aankondigen mail medewerkers communicatie klant phishing simulatie bullphish training myglue wachtwoordmanager mfa uitleggen informeren', h: 'Persoonlijke e-mail aan de medewerkers, nu of gepland' },
   { l: 'Nieuwe medewerker aanmaken', v: 'nieuw', k: 'nieuwe gebruiker account aanmaken onboarding indienst in dienst nieuw personeel user create toevoegen', h: 'Account, licentie, groepen en gedeelde postvakken' },
   { l: 'Meerdere medewerkers tegelijk aanmaken (bulk)', v: 'nieuw', t: 'bulk', k: 'bulk csv excel import veel gebruikers aanmaken onboarding', h: 'Uit een lijst of CSV' },
   { l: 'Medewerker uit dienst', v: 'uit', k: 'offboarding uitdienst vertrek ontslag account blokkeren licenties weghalen archiveren gedeeld postvak omzetten', h: 'Blokkeren, licenties eraf, postvak omzetten' },
@@ -57,6 +58,7 @@ export const FUNCTIES = [
   { l: 'DKIM', v: 'bedreiging', t: 'dkim', k: 'dkim ondertekenen cname selector', h: '' },
   // ---------- Apparaten
   { l: 'AI buiten Copilot: monitoren, beperken en rapport voor de klant', v: 'aibeheer', k: 'ai chatgpt claude gemini perplexity deepseek grok otter fireflies notulist kunstmatige intelligentie llm blokkeren beperken shadow ai copilot alleen copilot rapport bewijs beleid', h: 'Compliance > AI buiten Copilot' },
+  { l: 'Printers van de klant: standaard, vervangen, nieuwe printer, driver van het merk', v: 'printers', k: 'printerlijst standaardprinter actieve printer vervangen nieuwe printer geleverd driver merk model ricoh hp kyocera canon driver bewaren wsd', h: 'Apparaten > Printers > Bij de computers' },
   { l: 'Printers: status, problemen oplossen en uitrol per groep', v: 'printers', k: 'printers bij de computers drivers installeren nieuwe laptop printer mist printer printers printserver spooler universal print connector storing papier toner zebra labelprinter afdrukken printen vastgelopen uitrollen groep apparaatgroep gebruikersgroep intune printer toevoegen', h: 'Apparaten > Printers: status en uitrol' },
   { l: 'Gevoeligheidslabels (labelplan in Microsoft 365 zetten)', v: 'labels', k: 'gevoeligheidslabels sensitivity labels purview classificatie labelplan labelbeleid label policy vertrouwelijk intern openbaar versleutelen information protection', h: 'Compliance > Gevoeligheidslabels: labels en labelbeleid in één keer' },
   { l: 'Inrichting NEN 7510 / NIS2 (Microsoft 365 in één keer goed)', v: 'cstandaard', k: 'nen 7510 nis2 inrichting compliance norm mfa voorwaardelijke toegang security defaults dkim audit log logging delen sharepoint onedrive extern doorsturen bijlagen noodaccount break glass baseline hardening', h: 'Wat de norm vraagt in Microsoft 365 automatisch goed zetten' },

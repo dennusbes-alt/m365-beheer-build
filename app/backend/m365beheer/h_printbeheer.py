@@ -482,7 +482,19 @@ def prt_status(c: Ctx, b: dict) -> dict:
         p['state'], p['stateText'] = _staat(p)
     printers.sort(key=lambda p: ({'err': 0, 'warn': 1, 'ok': 2}.get(p['state'], 3), p['name'].lower()))
     probl = problemen(printers, srv, server, ov.get('license'))
-    return {'upError': up_fout, 'printers': printers, 'problems': probl, 'server': server, 'serverState': srv, 'groups': groepen, 'license': ov.get('license'),
+    lokaal = []
+    try:   # v2.148: uitgelezen en zelf toegevoegde printers (Datto) ook per groep uitrollen
+        site = _site(c)
+        if site:
+            inv = _inventaris(_tid(c), site)
+            regels = lokale_uitrol(_tid(c))
+            for x in inv['printers']:
+                if x['installable'] and x['kind'] != 'share':   # printserver-printers staan al in de lijst (via de printserver)
+                    lokaal.append({'key': x['key'], 'name': x['name'], 'kind': 'lokaal', 'sub': x['kind'], 'ip': x['ip'] or x['path'], 'status': x['status'], 'count': x['count'],
+                                   'rollout': (regels.get(x['key']) or {}).get('groups') or []})
+    except Exception as e:  # noqa: BLE001
+        log.info('Uitgelezen printers voor de uitrol: %s', e)
+    return {'upError': up_fout, 'printers': printers, 'local': lokaal, 'problems': probl, 'server': server, 'serverState': srv, 'groups': groepen, 'license': ov.get('license'),
             'connectors': [{**x, 'seen': gezond.get(x['id']) or ''} for x in conns], 'rolloutError': str(r['uitrol']) if isinstance(r['uitrol'], Exception) else ''}
 
 
@@ -810,11 +822,39 @@ def printer_sleutel(p: dict, pc: str) -> str:
     return f"lokaal:{pc.lower()}:{str(p.get('name') or '').lower()}"
 
 
+# v2.148: software-printers (PDF, OneNote, Evernote, fax, Snagit ...) zijn geen echte printers en worden nooit uitgerold
+VIRTUEEL = re.compile(r'pdf|xps|onenote|evernote|\bfax\b|send to|snagit|nitro|bullzip|novapdf|dopdf|cutepdf|pdfcreator|print to|image writer|paperport|'
+                      r'anydesk|teamviewer|easy print|redirected|root print|docuworks|kofax|zoom|webex|camtasia|microsoft shared fax|document writer', re.I)
+POORT_VIRTUEEL = re.compile(r'^(portprompt:|nul:?|file:|xpsport|shrfax|ts\d{3}|tsx\d|onenote|evernote|pdf)', re.I)
+INBOX = re.compile(r'^(microsoft (ipp class driver|pcl6 class driver|ps class driver|print to pdf|xps document writer.*|enhanced point and print.*|software printer driver|mopria.*)'
+                   r'|generic / text only|remote desktop easy print)$', re.I)
+
+
+def is_virtueel(p: dict) -> bool:
+    """Pure functie: software-printer (naam, driver of poort)."""
+    if p.get('kind') == 'share':
+        return False
+    return bool(VIRTUEEL.search(str(p.get('name') or '')) or VIRTUEEL.search(str(p.get('driver') or '')) or POORT_VIRTUEEL.match(str(p.get('port') or '')))
+
+
+def is_installeerbaar(x: dict) -> bool:
+    """Pure functie: printer van een printserver, of een netwerkprinter (IP, WSD of IPP) met adres en driver."""
+    if x.get('kind') == 'share':
+        return bool(x.get('path'))
+    return x.get('kind') in ('ip', 'wsd', 'ipp') and bool(x.get('ip')) and bool(x.get('drivers') or x.get('driver'))
+
+
+def virtueel_namen(computers: dict) -> list[str]:
+    return sorted({str(p.get('name') or '') for i in computers.values() for p in i.get('printers') or [] if is_virtueel(p)})
+
+
 def samenvoegen(computers: dict, links: dict) -> list[dict]:
-    """Pure functie: unieke printers over alle computers (zelfde share-pad of zelfde IP = dezelfde printer)."""
+    """Pure functie: unieke echte printers over alle computers (zelfde share-pad of zelfde IP = dezelfde printer); software-printers vallen weg."""
     per: dict = {}
     for pc, info in computers.items():
         for p in info.get('printers') or []:
+            if is_virtueel(p):
+                continue
             k = printer_sleutel(p, pc)
             x = per.setdefault(k, {'key': k, 'kind': p.get('kind'), 'names': {}, 'ip': p.get('ip') or '', 'path': p.get('path') or '', 'drivers': {}, 'computers': [], 'users': set(), 'defaultOn': 0, 'location': ''})
             x['names'][p.get('name') or k] = x['names'].get(p.get('name') or k, 0) + 1
@@ -829,12 +869,16 @@ def samenvoegen(computers: dict, links: dict) -> list[dict]:
                 x['users'].add(p['user'])
             x['defaultOn'] += 1 if p.get('default') else 0
             x['location'] = x['location'] or p.get('location') or ''
+            if p.get('kind') in ('ip', 'wsd', 'ipp') and x['kind'] != p.get('kind') and x['kind'] in ('ip', 'wsd', 'ipp'):
+                x['kind'] = 'ip' if 'ip' in (x['kind'], p.get('kind')) else x['kind']   # dezelfde printer via TCP/IP en WSD: TCP/IP gaat voor
     uit = []
     for x in per.values():
         naam = max(x['names'].items(), key=lambda i: i[1])[0]
         drivers = sorted(({**d, 'versions': sorted(d['versions']), 'url': links.get(d['name'], '')} for d in x['drivers'].values()), key=lambda d: -d['count'])
         uit.append({**x, 'name': naam, 'names': list(x['names']), 'drivers': drivers, 'driver': drivers[0]['name'] if drivers else '', 'users': sorted(x['users']),
-                    'installable': x['kind'] in ('ip', 'share') and (x['kind'] == 'share' or bool(drivers)), 'count': len(x['computers'])})
+                    'count': len(x['computers'])})
+        uit[-1]['installable'] = is_installeerbaar(uit[-1])
+        uit[-1]['wsdNoIp'] = uit[-1]['kind'] == 'wsd' and not uit[-1]['ip']
     return sorted(uit, key=lambda x: (not x['installable'], -x['count'], x['name'].lower()))
 
 
@@ -869,6 +913,9 @@ def _inv_verwerken(tid: str) -> dict:
             _gedeeld_zet('printer-inventaris', tid, st)
         except Exception as e:  # noqa: BLE001
             log.info('Printerinventaris bewaren: %s', e)
+        if klaar:
+            from .clients import achtergrond_fn
+            threading.Thread(target=achtergrond_fn(lambda: _drivers_bewaren(tid)), daemon=True).start()
     over = len((_JOBS.get(tid) or {}).get('inv') or {})
     return {**st, 'running': over, 'total': (_JOBS.get(tid) or {}).get('invTotal', 0) if over else 0}
 
@@ -889,13 +936,17 @@ def _inventaris(tid: str, site: dict) -> dict:
     st = _inv_verwerken(tid)
     links = {k: v for k, v in _gedeeld('printer-drivers').items() if v}
     comps = st.get('computers') or {}
+    try:
+        _drv_verwerken(tid)
+    except Exception as e:  # noqa: BLE001
+        log.info('Printerdrivers bewaren (stand): %s', e)
     devs = []
     for d in _site_apparaten(site):
         i = comps.get(d['name']) or {}
         devs.append({'uid': d['uid'], 'name': d['name'], 'online': d.get('online'), 'read': i.get('at') or '', 'user': i.get('user') or '',
                      'printers': len(i.get('printers') or []), 'error': (st.get('errors') or {}).get(d['name'], '')})
     return {'site': site, 'at': st.get('at') or '', 'running': st.get('running', 0), 'total': st.get('total', 0),
-            'printers': samenvoegen(comps, links), 'devices': devs,
+            'printers': klant_overlay(samenvoegen(comps, links), _kp(tid)), 'devices': devs, 'rules': lokale_uitrol(tid), 'hidden': virtueel_namen(comps), 'stored': _drv_stand(tid),
             'computers': [{'name': n, 'at': i.get('at'), 'user': i.get('user') or '', 'printers': [printer_sleutel(p, n) for p in i.get('printers') or []]} for n, i in sorted(comps.items())]}
 
 
@@ -971,7 +1022,13 @@ def _te_installeren(inv: dict, keys: list) -> list[dict]:
         if not p or not p['installable']:
             continue
         d = p['drivers'][0] if p['drivers'] else {}
-        lijst.append({'name': p['name'], 'kind': p['kind'], 'ip': p['ip'], 'path': p['path'], 'driver': d.get('name') or '', 'driverUrl': d.get('url') or ''})
+        url = d.get('url') or ''
+        if not url and p['kind'] != 'share' and d.get('name') and not INBOX.match(d['name']):
+            try:
+                url = _drv_downloadlink(d['name'])
+            except Exception as e:  # noqa: BLE001
+                log.info('Bewaarde printerdriver %s ophalen: %s', d['name'], e)
+        lijst.append({'name': p['name'], 'kind': p['kind'], 'ip': p['ip'], 'path': p['path'], 'driver': d.get('name') or '', 'driverUrl': url})
     return lijst
 
 
@@ -1066,7 +1123,7 @@ def rmm_printers(c: Ctx, b: dict) -> dict:
     heeft = set(next((x['printers'] for x in inv['computers'] if x['name'] == d['name']), []))
     gelezen = next((x['at'] for x in inv['computers'] if x['name'] == d['name']), '')
     printers = [{'key': p['key'], 'name': p['name'], 'kind': p['kind'], 'ip': p['ip'], 'path': p['path'], 'count': p['count'], 'has': p['key'] in heeft,
-                 'noLink': p['kind'] == 'ip' and bool(p['drivers']) and not p['drivers'][0].get('url')} for p in inv['printers'] if p['installable']]
+                 'noLink': p['kind'] != 'share' and bool(p['drivers']) and not p['drivers'][0].get('url') and p['drivers'][0]['name'] not in (inv.get('stored') or {})} for p in inv['printers'] if p['installable']]
     return {'site': site, 'at': inv.get('at') or '', 'running': inv.get('running', 0), 'total': inv.get('total', 0), 'read': gelezen,
             'computers': len([x for x in inv['computers'] if x['printers']]), 'online': bool(d.get('online')), 'windows': 'windows' in str(d.get('os') or '').lower(),
             'printers': printers}
@@ -1087,3 +1144,442 @@ def rmm_printers_installeer(c: Ctx, b: dict) -> dict:
     if not d.get('online'):
         raise ApiFout(f"{d['name']} staat offline in Datto RMM.")
     return _installeer(c, {'uid': d['uid'], 'name': d['name']}, _inventaris(tid, site), b.get('printers') or [])
+
+
+# ================================================================ v2.148 drivers centraal bewaren (ook later nog uit te rollen)
+# Na het uitlezen pakt de app per driver van een echte netwerkprinter (geen Windows-standaarddriver) het driverpakket in op een
+# computer die hem heeft (Datto-component 'Printerdriver bewaren') en zet het als zip in de SharePoint van Justdata
+# (rootsite > Documenten > Justdata beheer/Printerdrivers). De computer uploadt via een upload-sessie van Graph (geen sleutels op de
+# computer). Bij installeren krijgt de computer een tijdelijke downloadlink (1 uur). Gedeeld: 'printer-driverpakketten'
+# {drivernaam: {item, size, at, pc, version}}. NIET getest met echte Datto/SharePoint: lengte van de upload-URL als Datto-variabele.
+DRV = 'printer-driverpakketten'
+DRV_TTL = 1800
+
+
+def _drv_graph():
+    from .h_backup import GEDEELD, _root_site
+    g = GEDEELD._g()
+    return g, f"/sites/{_root_site(g)}/drive"
+
+
+def _veilig(naam: str) -> str:
+    return re.sub(r'[^\w\-. ]', '_', str(naam))[:100].strip() or 'driver'
+
+
+def _drv_downloadlink(naam: str) -> str:
+    x = _gedeeld(DRV).get(naam)
+    if not x or not x.get('item'):
+        return ''
+    g, drive = _drv_graph()
+    return str(g.get(f"{drive}/items/{x['item']}").get('@microsoft.graph.downloadUrl') or '')
+
+
+def _drv_stand(tid: str) -> dict:
+    """{drivernaam: 'bewaard' | 'bezig' | foutmelding} voor het scherm."""
+    uit = {n: 'bewaard' for n, x in _gedeeld(DRV).items() if x and x.get('item')}
+    for n in ((_JOBS.get(tid) or {}).get('drv') or {}):
+        uit.setdefault(n, 'bezig')
+    for n, f in ((_JOBS.get(tid) or {}).get('drvErr') or {}).items():
+        uit.setdefault(n, f)
+    return uit
+
+
+def drivers_nodig(computers: dict, bewaard: set, links: dict) -> dict:
+    """Pure functie: per driver van een echte netwerkprinter (niet ingebouwd, niet bewaard, geen eigen downloadlink) de computers die hem hebben."""
+    nodig: dict = {}
+    for pc, i in computers.items():
+        for p in i.get('printers') or []:
+            n = str(p.get('driver') or '')
+            if not n or p.get('kind') == 'share' or is_virtueel(p) or INBOX.match(n) or n in bewaard or links.get(n):
+                continue
+            if p.get('kind') not in ('ip', 'wsd', 'ipp', 'usb'):
+                continue
+            nodig.setdefault(n, []).append({'pc': pc, 'uid': i.get('uid'), 'version': p.get('driverVersion') or ''})
+    return nodig
+
+
+def _drivers_bewaren(tid: str, alleen: str = '') -> list[str]:
+    st = _gedeeld('printer-inventaris').get(tid) or {}
+    bewaard = {n for n, x in _gedeeld(DRV).items() if x and x.get('item')}
+    links = {k: v for k, v in _gedeeld('printer-drivers').items() if v}
+    nodig = drivers_nodig(st.get('computers') or {}, bewaard, links)
+    lopend = set()
+    for t in list(_JOBS.values()):
+        if isinstance(t, dict):
+            lopend |= set((t.get('drv') or {}).keys())
+    online = {d['uid'] for d in _datto_apparaten() if d.get('online')}
+    gestart = []
+    for n, pcs in nodig.items():
+        if (alleen and n != alleen) or n in lopend or len(gestart) >= 10:
+            continue
+        bron = next((x for x in pcs if x['uid'] in online), None)
+        if not bron:
+            continue
+        try:
+            g, drive = _drv_graph()
+            pad = f"{drive}/root:/Justdata beheer/Printerdrivers/{_veilig(n)}.zip"
+            s = g.post(f'{pad}:/createUploadSession', {'item': {'@microsoft.graph.conflictBehavior': 'replace'}})
+            j = _datto_job(bron['uid'], f"Printerdriver bewaren: {n} ({bron['pc']})", r'^printerdriver\s*bewaren', 'Printerdriver bewaren', {'Driver': n, 'UploadUrl': s['uploadUrl']})
+        except ApiFout as e:
+            with _lock:
+                _JOBS.setdefault(tid, {}).setdefault('drvErr', {})[n] = str(e)[:200]
+            log.info('Printerdriver %s bewaren niet gestart: %s', n, e)
+            continue
+        with _lock:
+            _JOBS.setdefault(tid, {}).setdefault('drv', {})[n] = {'job': j['uid'], 'uid': bron['uid'], 'pc': bron['pc'], 'start': time.time(), 'pad': pad, 'version': bron['version']}
+            ((_JOBS.get(tid) or {}).get('drvErr') or {}).pop(n, None)
+        gestart.append(n)
+        log.info('Printerdriver %s wordt bewaard vanaf %s', n, bron['pc'])
+    return gestart
+
+
+def _drv_verwerken(tid: str) -> None:
+    jobs = dict((_JOBS.get(tid) or {}).get('drv') or {})
+    for n, j in jobs.items():
+        r = _datto_resultaat(j['job'], j['uid'])
+        if r.get('ok') is None and time.time() - j['start'] < DRV_TTL:
+            continue
+        fout = ''
+        if r.get('ok') is None:
+            fout = 'geen antwoord binnen 30 minuten'
+        elif 'OK' not in (r.get('output') or ''):
+            fout = (r.get('output') or 'geen uitvoer').strip()[-200:]
+        else:
+            try:
+                g, _drive = _drv_graph()
+                it = g.get(j['pad'])
+                _gedeeld_zet(DRV, n, {'item': it['id'], 'size': it.get('size'), 'at': datetime.now().strftime('%d-%m-%Y %H:%M'), 'pc': j['pc'], 'version': j['version']})
+                log.info('Printerdriver %s bewaard (%s kB, van %s)', n, round((it.get('size') or 0) / 1024), j['pc'])
+            except ApiFout as e:
+                fout = f'opslaan in SharePoint: {e}'
+        with _lock:
+            ((_JOBS.get(tid) or {}).get('drv') or {}).pop(n, None)
+            if fout:
+                _JOBS.setdefault(tid, {}).setdefault('drvErr', {})[n] = fout
+
+
+@api('prt.driver.bewaren')
+def prt_driver_bewaren(c: Ctx, b: dict) -> dict:
+    """{driver?}: driverpakket(ten) nu bewaren (gebeurt ook vanzelf na het uitlezen)."""
+    n = _drivers_bewaren(_tid(c), str(b.get('driver') or ''))
+    if not n:
+        raise ApiFout('Niets te bewaren: de driver is al bewaard, het is een Windows-driver, of geen computer met deze driver staat online.')
+    c.L(f"Printerdriver(s) bewaren: {', '.join(n)} (Datto, daarna in SharePoint van Justdata).")
+    return {'text': f"{len(n)} driver(s) worden ingepakt en bewaard; dat duurt een paar minuten."}
+
+
+# ================================================================ v2.148 uitgelezen printers per groep uitrollen (Datto)
+# Echte printers uit de uitlezing (netwerk/IP, WSD, IPP, printserver) gaan naar de computers van de gekozen groepen: apparaatgroep =
+# die computers, gebruikersgroep = de computers van die gebruikers in Intune. Installeren via Datto ('Printer installeren', met de
+# bewaarde driver). Offline computers en nieuwe leden van de groep krijgen hem later vanzelf (planner, elk uur, alleen met een
+# Justdata-login). Gedeeld 'printer-uitrol' {tid: {printerKey: {name, groups: [{id, kind, name}], site, started: {pc: ts}, at, by}}}.
+UITROL = 'printer-uitrol'
+OPNIEUW_SEC = 7 * 86400
+
+
+def _groep_computers(g, groepen: list[dict]) -> set:
+    g = g() if callable(g) else g   # Graph pas ophalen als het nodig is
+    namen = set()
+    for x in groepen:
+        if x.get('kind') == 'devices':
+            for m in g.all(f"/groups/{x['id']}/members/microsoft.graph.device?$select=displayName"):
+                namen.add(_kort(m.get('displayName') or ''))
+        else:
+            for u in g.all(f"/groups/{x['id']}/members/microsoft.graph.user?$select=id"):
+                try:
+                    for d in g.all(f"/users/{u['id']}/managedDevices?$select=deviceName"):
+                        namen.add(_kort(d.get('deviceName') or ''))
+                except ApiFout:
+                    pass
+    namen.discard('')
+    return namen
+
+
+def uitrol_plan(doelen: set, devices: list[dict], heeft: set, gestart: dict, nu: float) -> dict:
+    """Pure functie: {doen: [device], al: [naam], offline: [naam], weg: [naam]} voor één printer.
+    doelen = verkorte computernamen uit de groepen, devices = Datto-apparaten van de site, heeft = computers die hem al hebben (uitlezing)."""
+    per = {_kort(d['name']): d for d in devices}
+    uit = {'doen': [], 'al': [], 'offline': [], 'weg': sorted(n for n in doelen if n not in per)}
+    for n in sorted(doelen):
+        d = per.get(n)
+        if not d:
+            continue
+        if d['name'] in heeft or nu - float(gestart.get(d['name']) or 0) < OPNIEUW_SEC:
+            uit['al'].append(d['name'])
+        elif d.get('online'):
+            uit['doen'].append(d)
+        else:
+            uit['offline'].append(d['name'])
+    return uit
+
+
+def _uitrol_toepassen(g, tid: str, key: str) -> dict:
+    regel = (_gedeeld(UITROL).get(tid) or {}).get(key) or {}
+    site = regel.get('site')
+    if not site or not regel.get('groups'):
+        return {'started': [], 'already': [], 'offline': [], 'missing': []}
+    inv = _inventaris(tid, site)
+    p = next((x for x in inv['printers'] if x['key'] == key), None)
+    if not p or not p['installable']:
+        raise ApiFout('Deze printer staat niet (meer) in de uitlezing of is niet op afstand te installeren.')
+    heeft = {c['name'] for c in inv['computers'] if key in c['printers']}
+    plan = uitrol_plan(_groep_computers(g, regel['groups']), _site_apparaten(site), heeft, regel.get('started') or {}, time.time())
+    gestart, fouten = [], []
+    for d in plan['doen'][:100]:
+        try:
+            lijst = _te_installeren(inv, [key])
+            var = base64.b64encode(json.dumps(lijst).encode('utf-8')).decode()
+            _datto_job(d['uid'], f"Printer installeren: {p['name']} op {d['name']} (uitrol per groep)", r'^printer\s*installeren', 'Printer installeren', {'Printers': var})
+            gestart.append(d['name'])
+        except ApiFout as e:
+            fouten.append(f"{d['name']}: {e}")
+    if gestart:
+        alles = _gedeeld(UITROL)
+        t = dict(alles.get(tid) or {})
+        r = dict(t.get(key) or regel)
+        r['started'] = {**(r.get('started') or {}), **{n: time.time() for n in gestart}}
+        t[key] = r
+        _gedeeld_zet(UITROL, tid, t)
+    return {'started': gestart, 'already': plan['al'], 'offline': plan['offline'], 'missing': plan['weg'], 'errors': fouten}
+
+
+@api('prt.uitrol.lokaal')
+def prt_uitrol_lokaal(c: Ctx, b: dict) -> dict:
+    """{printerKey, groups: [{id, kind, name}]}: uitgelezen printer naar deze groepen (lege lijst = niet meer automatisch)."""
+    tid, key = _tid(c), str(b['printerKey'])
+    site = _site(c)
+    if not site:
+        raise ApiFout('Kies eerst de Datto-site van deze klant (tabblad Bij de computers).')
+    inv = _inventaris(tid, site)
+    p = next((x for x in inv['printers'] if x['key'] == key), None)
+    if not p or not p['installable']:
+        raise ApiFout('Deze printer is niet op afstand te installeren.')
+    groepen = [{'id': x['id'], 'kind': 'devices' if x.get('kind') == 'devices' else 'users', 'name': str(x.get('name') or '')} for x in b.get('groups') or [] if x.get('id')]
+    from .h_mail import afzender
+    alles = _gedeeld(UITROL)
+    t = dict(alles.get(tid) or {})
+    if groepen:
+        t[key] = {**(t.get(key) or {}), 'name': p['name'], 'groups': groepen, 'site': {'uid': site['uid'], 'name': site.get('name')}, 'at': time.time(), 'by': afzender(c.staat)}
+    else:
+        t.pop(key, None)
+    _gedeeld_zet(UITROL, tid, t)
+    if not groepen:
+        c.L(f"Printer {p['name']}: automatische uitrol per groep gestopt (geïnstalleerde printers blijven staan).")
+        return {'text': 'Niet meer automatisch uitrollen'}
+    r = _uitrol_toepassen(lambda: c.g, tid, key)
+    delen = [f"op {len(r['started'])} computer(s) gestart"] if r['started'] else []
+    if r['already']:
+        delen.append(f"{len(r['already'])} hebben hem al")
+    if r['offline']:
+        delen.append(f"{len(r['offline'])} offline (komt later vanzelf)")
+    if r['missing']:
+        delen.append(f"{len(r['missing'])} niet in Datto: {', '.join(r['missing'][:5])}")
+    if r.get('errors'):
+        delen.append('niet gelukt: ' + '; '.join(r['errors'][:3]))
+    c.L(f"Printer {p['name']} uitgerold naar {', '.join(g['name'] for g in groepen)}: {'; '.join(delen) or 'geen computers in de groepen'}.")
+    return {'text': '; '.join(delen) or 'Er zitten (nog) geen computers in deze groepen; nieuwe leden krijgen hem vanzelf', **r}
+
+
+def lokale_uitrol(tid: str) -> dict:
+    return _gedeeld(UITROL).get(tid) or {}
+
+
+_PLANNER: dict = {}
+
+
+def planner(staat) -> None:
+    """Elk uur: uitgelezen printers naar nieuwe leden van de groepen en naar computers die eerder offline waren."""
+    _PLANNER['staat'] = staat
+    if _PLANNER.get('gestart'):
+        return
+    _PLANNER['gestart'] = True
+    from .clients import achtergrond_fn
+    from .rechten import is_justdata
+
+    def ronde():
+        from .h_omgevingen import graph_stil
+        st = _PLANNER['staat']
+        for tid, regels in (_gedeeld(UITROL) or {}).items():
+            if tid.startswith('site:') or not regels:
+                continue
+            for key in list(regels):
+                try:
+                    r = _uitrol_toepassen(graph_stil(st, tid), tid, key)
+                    if r['started']:
+                        log.info('Printeruitrol %s: gestart op %s', regels[key].get('name'), ', '.join(r['started']))
+                except Exception as e:  # noqa: BLE001
+                    log.info('Printeruitrol %s: %s', (regels.get(key) or {}).get('name'), str(e)[:160])
+
+    def loop():
+        while True:
+            time.sleep(3600)
+            st = _PLANNER['staat']
+            try:
+                if st.auth.ingelogd and is_justdata(st):
+                    ronde()
+            except Exception as e:  # noqa: BLE001
+                log.info('Printeruitrol planner: %s', str(e)[:160])
+    threading.Thread(target=achtergrond_fn(loop), daemon=True, name='printeruitrol').start()
+
+
+# ================================================================ v2.148 printers van de klant: standaard, actief, vervangen, nieuw
+# Per klant legt de servicedesk vast welke printers gelden: 'standaard' (de printer van de klant, staat bovenaan en is voorgeselecteerd),
+# 'actief', of 'vervangen' (niet meer uitrollen; eventueel door welke printer). Nieuwe printers (bijv. net geleverd) voeg je toe met
+# adres, merk, model en de driver van het merk; daarna centraal uitrollen. Per printer kun je de driver van het merk instellen (naam
+# zoals in het driverpakket + downloadlink of bewaarde driver): de app raadt dat aan als er nu een algemene Windows-driver op staat.
+# Gedeeld 'printer-klant' {tid: {key: {status, note, replacedBy, brand, model, driver, driverUrl, manual, name, ip, at, by}}}.
+KLANT = 'printer-klant'
+MERKEN = {
+    'ricoh': ('Ricoh', 'https://support.ricoh.com/'), 'hp': ('HP', 'https://support.hp.com/nl-nl/drivers'), 'hewlett': ('HP', 'https://support.hp.com/nl-nl/drivers'),
+    'canon': ('Canon', 'https://www.canon.nl/support/'), 'kyocera': ('Kyocera', 'https://www.kyoceradocumentsolutions.eu/nl/support/downloads.html'),
+    'konica': ('Konica Minolta', 'https://www.konicaminolta.nl/nl-nl/support/download-centre'), 'brother': ('Brother', 'https://support.brother.com/'),
+    'xerox': ('Xerox', 'https://www.support.xerox.com/'), 'epson': ('Epson', 'https://www.epson.nl/nl_NL/support'), 'sharp': ('Sharp', 'https://www.sharp.nl/support'),
+    'lexmark': ('Lexmark', 'https://support.lexmark.com/'), 'zebra': ('Zebra', 'https://www.zebra.com/nl/nl/support-downloads.html'),
+    'oki': ('OKI', 'https://www.oki.com/eu/printing/support/'), 'toshiba': ('Toshiba', 'https://www.toshibatec.eu/support/drivers/'), 'samsung': ('HP', 'https://support.hp.com/nl-nl/drivers'),
+    'dymo': ('DYMO', 'https://www.dymo.com/support'), 'brady': ('Brady', 'https://www.bradyid.com/support'),
+}
+ALGEMEEN = re.compile(r'class driver|universal|generic|mopria|\bwsd\b|ms publisher|ipp', re.I)
+
+
+def merk_model(p: dict) -> tuple[str, str, str]:
+    """Pure functie: (merk, model, downloadpagina) uit printernaam, driver en fabrikant. 'RICOH IM C3000 [5838...]' -> ('Ricoh', 'IM C3000', ...)."""
+    bronnen = [str(p.get('name') or ''), str(p.get('driver') or ''), str((p.get('drivers') or [{}])[0].get('manufacturer') or '')]
+    gevonden = None
+    for tekst in bronnen:
+        t = re.sub(r'\[[^\]]*\]|\([^)]*\)|^\\\\[^\\]+\\', ' ', tekst)
+        for sleutel, (merk, url) in MERKEN.items():
+            m = re.search(rf'\b{sleutel}\w*\b\s*(.*)', t, re.I)
+            if m and (not gevonden or gevonden[0] == merk):
+                model = re.sub(r'\b(pcl ?6?|pcl5e?|ps|postscript|xl|driver|series|printer|class|universal|printing)\b', ' ', m.group(1), flags=re.I)
+                model = re.sub(r'\s+', ' ', model).strip(' -_')
+                if re.search(r'\d', model):   # een model heeft (bijna) altijd een cijfer; 'HP Kantoor' heeft geen model
+                    return merk, model, url
+                gevonden = gevonden or (merk, url)
+                break
+    return (gevonden[0], '', gevonden[1]) if gevonden else ('', '', '')
+
+
+def is_algemene_driver(naam: str) -> bool:
+    return bool(INBOX.match(naam or '') or ALGEMEEN.search(naam or ''))
+
+
+def klant_overlay(printers: list[dict], kp: dict) -> list[dict]:
+    """Pure functie: status, eigen driver en handmatig toegevoegde printers over de uitlezing heen; standaard bovenaan, vervangen onderaan."""
+    uit = []
+    gezien = set()
+    for p in printers:
+        x = dict(p)
+        i = kp.get(p['key']) or {}
+        gezien.add(p['key'])
+        uit.append(_overlay_een(x, i))
+    for k, i in kp.items():
+        if k in gezien or not i.get('manual'):
+            continue
+        x = {'key': k, 'name': i.get('name') or k, 'kind': 'ip', 'ip': i.get('ip') or '', 'path': '', 'names': [i.get('name') or k], 'drivers': [], 'driver': '',
+             'computers': [], 'users': [], 'defaultOn': 0, 'location': i.get('location') or '', 'count': 0, 'manual': True}
+        uit.append(_overlay_een(x, i))
+    volg = {'standaard': 0, 'actief': 1, '': 2, 'vervangen': 3}
+    return sorted(uit, key=lambda x: (volg.get(x['status'], 2), not x['installable'], -x['count'], x['name'].lower()))
+
+
+def _overlay_een(x: dict, i: dict) -> dict:
+    x['status'] = i.get('status') or ''
+    x['note'] = i.get('note') or ''
+    x['replacedBy'] = i.get('replacedBy') or ''
+    if i.get('driver'):
+        eigen = {'name': i['driver'], 'versions': [], 'count': 0, 'manufacturer': i.get('brand') or '', 'url': i.get('driverUrl') or '', 'own': True}
+        x['drivers'] = [eigen] + [d for d in x.get('drivers') or [] if d['name'] != i['driver']]
+        x['driver'] = i['driver']
+    merk, model, url = merk_model(x)
+    x['brand'] = i.get('brand') or merk
+    x['model'] = i.get('model') or model
+    x['vendorUrl'] = url or next((u for k, (m, u) in MERKEN.items() if m.lower() == str(x['brand']).lower()), '')
+    x['genericDriver'] = bool(x.get('driver')) and is_algemene_driver(x['driver']) and x['kind'] != 'share'
+    x['installable'] = is_installeerbaar(x) and x['status'] != 'vervangen'
+    return x
+
+
+def _kp(tid: str) -> dict:
+    return _gedeeld(KLANT).get(tid) or {}
+
+
+def _kp_zet(c: Ctx, key: str, fn) -> dict:
+    from .h_mail import afzender
+    tid = _tid(c)
+    t = dict(_gedeeld(KLANT).get(tid) or {})   # _gedeeld_zet leest vers vóór schrijven; hier de eigen klant bijwerken
+    i = dict(t.get(key) or {})
+    fn(i)
+    i.update(at=time.time(), by=afzender(c.staat))
+    t[key] = i
+    _gedeeld_zet(KLANT, tid, t)
+    return i
+
+
+def _url_ok(url: str) -> str:
+    url = str(url or '').strip()
+    if url and not re.match(r'^https://', url, re.I):
+        raise ApiFout('Gebruik een https-link naar het driverpakket (zip met .inf) van de fabrikant.')
+    return url
+
+
+@api('prt.klant.zet')
+def prt_klant_zet(c: Ctx, b: dict) -> dict:
+    """{key, status?: standaard|actief|vervangen|'', note?, replacedBy?, brand?, model?, driver?, driverUrl?}"""
+    key = str(b['key'])
+    st = b.get('status')
+    if st is not None and st not in ('standaard', 'actief', 'vervangen', ''):
+        raise ApiFout('Onbekende status.')
+
+    def zet(i):
+        for k in ('note', 'replacedBy', 'brand', 'model', 'driver'):
+            if k in b:
+                i[k] = str(b[k] or '').strip()[:200]
+        if 'driverUrl' in b:
+            i['driverUrl'] = _url_ok(b['driverUrl'])
+        if st is not None:
+            i['status'] = st
+    if st == 'standaard':   # één standaardprinter per klant
+        tid = _tid(c)
+        t = dict(_gedeeld(KLANT).get(tid) or {})
+        for k, i in t.items():
+            if k != key and i.get('status') == 'standaard':
+                t[k] = {**i, 'status': 'actief'}
+        _gedeeld_zet(KLANT, tid, t)
+    i = _kp_zet(c, key, zet)
+    tekst = {'standaard': 'standaardprinter van de klant', 'actief': 'actief', 'vervangen': 'vervangen (wordt niet meer uitgerold)', '': 'zonder status'}
+    c.L(f"Printer {b.get('name') or key}: " + (tekst[st] if st is not None else 'gegevens bijgewerkt') + (f" door {i.get('replacedBy')}" if st == 'vervangen' and i.get('replacedBy') else '') + '.')
+    if st == 'vervangen':   # niet meer automatisch uitrollen
+        t = dict(lokale_uitrol(_tid(c)))
+        if t.pop(key, None) is not None:
+            _gedeeld_zet(UITROL, _tid(c), t)
+    return {}
+
+
+@api('prt.klant.nieuw')
+def prt_klant_nieuw(c: Ctx, b: dict) -> dict:
+    """{name, ip, brand, model, driver, driverUrl, location, status}: nieuwe printer (bijv. net geleverd) voor centrale uitrol."""
+    naam, ip = str(b.get('name') or '').strip(), str(b.get('ip') or '').strip()
+    if not naam or not ip:
+        raise ApiFout('Vul de naam en het IP-adres (of de hostnaam) van de printer in.')
+    if not re.match(r'^[A-Za-z0-9.\-]{3,100}$', ip):
+        raise ApiFout('Ongeldig adres: alleen een IP-adres of hostnaam (geen http://).')
+    if not str(b.get('driver') or '').strip():
+        raise ApiFout('Vul de naam van de driver in, precies zoals in het driverpakket van het merk (bijv. "RICOH IM C3000 PCL 6").')
+    key = 'ip:' + ip
+    url = _url_ok(b.get('driverUrl'))
+    _kp_zet(c, key, lambda i: i.update(manual=True, name=naam[:100], ip=ip, brand=str(b.get('brand') or '')[:60], model=str(b.get('model') or '')[:60],
+                                        driver=str(b['driver']).strip()[:200], driverUrl=url, location=str(b.get('location') or '')[:100], status=b.get('status') or 'actief'))
+    c.L(f"Nieuwe printer {naam} ({ip}) vastgelegd voor centrale uitrol.")
+    return {'key': key}
+
+
+@api('prt.klant.weg')
+def prt_klant_weg(c: Ctx, b: dict) -> dict:
+    tid, key = _tid(c), str(b['key'])
+    t = dict(_gedeeld(KLANT).get(tid) or {})
+    if not (t.get(key) or {}).get('manual'):
+        raise ApiFout('Alleen zelf toegevoegde printers kunnen weg; zet een uitgelezen printer op Vervangen.')
+    t.pop(key)
+    _gedeeld_zet(KLANT, tid, t)
+    c.L(f"Printer {b.get('name') or key} uit de printerlijst van de klant gehaald.")
+    return {}
