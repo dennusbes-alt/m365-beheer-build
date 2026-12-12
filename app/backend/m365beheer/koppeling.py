@@ -12,6 +12,7 @@ import logging
 import time
 import uuid
 
+from .appid import PARTNER_TENANT
 from .auth import CLIENT_ID, GRAPH_RECHTEN, MDE_ID, MDE_RECHTEN, SHAREPOINT_RECHTEN, KoppelingNodig, LoginFout
 from .clients import ApiFout, _sessie, _verstuur
 
@@ -62,6 +63,12 @@ def _melding(r) -> str:
 
 def toestemming_geven(auth, tid: str) -> None:
     """Toestemming voor de app in de klant-tenant via Partner Center. Bestaat die al, dan wordt hij vernieuwd."""
+    if str(tid).lower() in (str(getattr(auth, 'home_tenant', '') or '').lower(), str(PARTNER_TENANT).lower()):
+        # NOOIT in de eigen Justdata-tenant: Partner Center vervangt dan de toestemming van de app door alleen de klantrechten,
+        # waardoor o.a. de GDAP-relaties en de gedeelde lijst niet meer te lezen zijn (gebeurd in v2.146.1). Herstel: opzetten_app.py.
+        log.warning('Koppelen via Partner Center geweigerd voor de eigen tenant %s', tid)
+        raise ApiFout('De eigen Justdata-tenant wordt nooit via Partner Center gekoppeld. Rechten hier bijwerken gaat met "Toestemming bijwerken" '
+                      '(Global Administrator) of opzetten_app.py.')
     body = {'applicationId': CLIENT_ID, 'applicationGrants': GRANTS, 'displayName': 'Justdata M365 Beheer'}
     met_mde = {**body, 'applicationGrants': GRANTS + [GRANT_MDE]}
     r = _pc(auth, 'POST', tid, met_mde)

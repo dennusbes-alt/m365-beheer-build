@@ -312,6 +312,9 @@ def _mde_token(c: Ctx) -> str:
     try:
         return c.t._auth.token(c.t.id, 'mde', interactief=False)
     except (KoppelingNodig, LoginFout) as e:
+        if c.t.id == c.staat.auth.home_tenant:   # eigen tenant: nooit via Partner Center (zie koppeling.toestemming_geven)
+            raise ApiFout("In de eigen Justdata-tenant heeft de app nog geen toestemming voor de Defender-API. Gebruik 'Toestemming bijwerken' "
+                          '(Global Administrator).') from e
         if c.t.id in _MDE_GEKOPPELD:
             raise ApiFout('Geen toestemming voor de Defender-API bij deze klant (heeft de klant Defender for Business en de GDAP-rol '
                           f'Security Administrator?): {str(e)[:200]}') from e
