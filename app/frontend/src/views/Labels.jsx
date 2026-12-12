@@ -14,12 +14,12 @@ export default function Labels() {
   const [plan, setPlan] = useState(null);
   const [bezig, setBezig] = useState(false);
   const [uit, setUit] = useState(null);
-  const lees = () => { setD(null); api('lab.stand', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); };
+  const lees = (vers) => { setD(null); api('lab.stand', vers === true ? { fresh: true } : {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message })); };
   const leesPlan = () => {
     setPlan(null);
     api('lab.plan', bron === 'project' ? { projectId: proj.projectId, projectName: proj.name } : { profile: bron }, { quiet: true }).then(setPlan).catch((e) => setPlan({ error: e.message }));
   };
-  useEffect(lees, []);
+  useEffect(() => lees(), []);
   useEffect(leesPlan, [bron]); // eslint-disable-line react-hooks/exhaustive-deps
   const toepassen = async () => {
     if (!await ask(`${plan.steps.filter((s) => !s.manual).length} stappen uitvoeren in Microsoft 365 van deze klant? Labels die al bestaan worden bijgewerkt; Microsoft zet ze binnen 24 uur bij alle medewerkers klaar.`, 'Toepassen')) return;
@@ -27,13 +27,13 @@ export default function Labels() {
     const r = await act('lab.toepassen', bron === 'project' ? { projectId: proj.projectId, projectName: proj.name } : { profile: bron }, { msg: 'Gevoeligheidslabels in Microsoft 365 zetten...' });
     setBezig(false);
     if (!r) return;
-    setUit(r); lees();
+    setUit(r); lees(true);
     toast(r.failed ? `${r.ok} gelukt, ${r.failed} niet gelukt: zie het overzicht.` : `Labels en labelbeleid staan in Microsoft 365${bron === 'project' ? '; de projecttaak is afgerond' : ''}.`, r.failed ? 'e' : 'g');
   };
   return (
     <div className="lab">
       <div className="lab-kop"><Tag size={20} /><div><h2>Gevoeligheidslabels</h2><span>Labels op documenten en mail (bijv. Intern, Vertrouwelijk) volgens het labelplan dat de klant heeft goedgekeurd.</span></div>
-        <Btn s icon={RefreshCw} onClick={lees}>Vernieuwen</Btn></div>
+        <Btn s icon={RefreshCw} onClick={() => lees(true)}>Vernieuwen</Btn></div>
 
       <section className="lab-kaart">
         <h3>Nu in Microsoft 365</h3>

@@ -49,6 +49,19 @@ function Venster({ product: begin, products: beginLijst, klant, extra, begin: be
   const [wanneer, setWanneer] = useState('nu');
   const [moment, setMoment] = useState(isoLokaal(morgen9()));
   const [voorbeeld, setVoorbeeld] = useState(null);
+  const [pdfs, setPdfs] = useState(null);   // {files: [{name, url}], i}: handleidingen in het voorbeeldvenster (niet in Adobe)
+  const pdfSluiten = () => { pdfs?.files.forEach((f) => URL.revokeObjectURL(f.url)); setPdfs(null); };
+  const pdfBekijken = async () => {
+    const r = await act('ak.handleiding', { products: ordenen(keuze), klant: d.klant, velden, preview: true }, { quiet: true, label: 'Handleiding maken' });
+    if (!r?.files) return;
+    pdfs?.files.forEach((f) => URL.revokeObjectURL(f.url));
+    setVoorbeeld(null);
+    setPdfs({ i: 0, files: r.files.map((f) => ({ name: f.name, url: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], { type: 'application/pdf' })) })) });
+  };
+  const pdfOpslaan = async () => {
+    const r = await act('ak.handleiding', { products: ordenen(keuze), klant: d.klant, velden }, { label: 'Handleiding opslaan' });
+    if (r?.names) toast(`${r.names.length === 1 ? r.names[0] : r.names.length + ' handleidingen'} opgeslagen in Downloads.`, 'g');
+  };
   const [bezig, setBezig] = useState(false);
   const [bevestig, setBevestig] = useState('');   // één venster tegelijk: bevestigen gebeurt in dit venster zelf
   useEffect(() => { productInfo().then(setInfo); }, []);
@@ -79,7 +92,7 @@ function Venster({ product: begin, products: beginLijst, klant, extra, begin: be
   const body = () => ({ products: ordenen(keuze), velden, extra: tekst, handleiding: hl, subject: keuze.length > 1 ? subject : '' });
   const toon = async () => {
     const r = await act('ak.voorbeeld', { ...body(), klant: d.klant }, { quiet: true });
-    if (r) setVoorbeeld(r);
+    if (r) { pdfSluiten(); setVoorbeeld(r); }
   };
   const losErbij = () => {
     const m = losNieuw.trim().toLowerCase();
@@ -159,11 +172,15 @@ function Venster({ product: begin, products: beginLijst, klant, extra, begin: be
               <small>Stap voor stap, met plaatjes van het scherm, voorbeelden en veelgestelde vragen. De mail zelf blijft de duidelijke aankondiging.</small>
             </div>}
             <div className="ak-hl-knoppen"><Btn s icon={Eye} onClick={toon}>Voorbeeld bekijken</Btn>
-              {metHl > 0 && <Btn s icon={FileText} onClick={() => act('ak.handleiding', { products: ordenen(keuze), klant: d.klant, velden }, { label: 'Handleiding maken' })}>{metHl > 1 ? 'Handleidingen bekijken' : 'Handleiding bekijken'}</Btn>}</div>
+              {metHl > 0 && <Btn s icon={FileText} onClick={pdfBekijken}>{metHl > 1 ? 'Handleidingen bekijken' : 'Handleiding bekijken'}</Btn>}</div>
           </div>
         </div>
         {voorbeeld && <div className="ak-vb"><div className="ak-vb-kop"><span>Voorbeeld: <b>{voorbeeld.onderwerp}</b>{voorbeeld.attachments ? ` · ${voorbeeld.attachments} bijlage(n)` : ''}</span><button type="button" onClick={() => setVoorbeeld(null)}><X size={14} /></button></div>
           <iframe title="Voorbeeld" sandbox="" srcDoc={voorbeeld.html} /></div>}
+        {pdfs && <div className="ak-vb ak-pdfvb"><div className="ak-vb-kop">
+          <span className="ak-pdf-tabs">{pdfs.files.map((f, i) => <button type="button" key={f.url} className={i === pdfs.i ? 'aan' : ''} onClick={() => setPdfs({ ...pdfs, i })}>{f.name.replace(/^Handleiding - /, '').replace(/\.pdf$/, '')}</button>)}</span>
+          <span className="ak-pdf-knoppen"><Btn s icon={FileText} onClick={pdfOpslaan}>Opslaan in Downloads</Btn><button type="button" onClick={pdfSluiten}><X size={14} /></button></span></div>
+          <iframe title="Handleiding" src={pdfs.files[pdfs.i].url} /></div>}
         <div className="ak-wanneer">
           <label><input type="radio" checked={wanneer === 'nu'} onChange={() => setWanneer('nu')} /> Nu versturen</label>
           <label><input type="radio" checked={wanneer === 'gepland'} onChange={() => setWanneer('gepland')} /> Inplannen op</label>

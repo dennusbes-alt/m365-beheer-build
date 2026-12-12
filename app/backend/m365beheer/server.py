@@ -383,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         if type_.startswith('text/') or type_ in ('application/javascript', 'image/svg+xml'):
             type_ += '; charset=utf-8'
         extra = {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://aadcdn.msftauthimages.net https://aadcdn.msauthimages.net https://secure.aadcdn.microsoftonline-p.com; style-src 'self' 'unsafe-inline'; "
-                                            "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"} if pad == '/index.html' else None
+                                            "font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; frame-ancestors 'none'"} if pad == '/index.html' else None
         if cookie_zetten:  # zodat verversen (F5) blijft werken; alleen geldig voor deze lokale sessie
             extra['Set-Cookie'] = f'm365t={self.app.token}; HttpOnly; SameSite=Strict; Path=/'
         self._stuur(200, type_, bestand.read_bytes(), extra)

@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
+from concurrent.futures import Future
 from datetime import datetime
 from typing import Any
 
@@ -40,14 +42,15 @@ class Compliance:
         self._token = token
         self.s = _sessie()
 
-    def run(self, cmdlet: str, **params: Any) -> list[dict]:
+    def run(self, cmdlet: str, _timeout: Any = (10, 120), **params: Any) -> list[dict]:
         body = {'CmdletInput': {'CmdletName': cmdlet, 'Parameters': {k: (None if v is NULL else v) for k, v in params.items() if v is not None}}}
         uit, url = [], self.url
         while url:
+            r = None
             for _ in range(4):
                 h = {'Authorization': 'Bearer ' + self._token(), 'Content-Type': 'application/json', 'X-CmdletName': cmdlet,
                      'X-ClientApplication': 'ExoManagementModule', 'Prefer': 'odata.maxpagesize=1000'}
-                r = _verstuur(self.s, 'POST', url, json=body, headers=h, timeout=180, allow_redirects=False)
+                r = _verstuur(self.s, 'POST', url, json=body, headers=h, timeout=_timeout, allow_redirects=False)
                 if r.status_code in (301, 302, 307, 308) and r.headers.get('Location'):   # regio van de klant
                     self.url = url = r.headers['Location']
                     continue
@@ -133,20 +136,75 @@ def stappen(pl: dict, bestaand: list[str]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- uitlezen
-def _labels(c: Ctx) -> tuple[list[dict], list[dict], str]:
-    """(labels, beleid, bron). Eerst Security & Compliance, anders Graph beta (alleen-lezen)."""
+# v2.151.1: het scherm bleef eindeloos laden (Justdata-tenant): Security & Compliance gaf geen antwoord en elke poging mocht
+# 180 s duren (met herhalingen minutenlang), en lab.stand en lab.plan vroegen het tegelijk twee keer. Nu: korte tijdslimieten,
+# een totale grens (`MAX_SEC`), daarna direct de terugval op Graph met een duidelijke melding; één ophaalactie per klant
+# tegelijk en het antwoord 60 s hergebruikt (`_KLAAR`).
+MAX_SEC = 45
+_LEES = (8, 35)
+_BEZIG: dict[str, Future] = {}
+_KLAAR: dict[str, tuple[float, tuple]] = {}
+_SLOT = threading.Lock()
+
+
+def _ipps_lezen(c: Ctx) -> tuple[list[dict], list[dict]]:
+    cp = _ipps(c)
+    labels = cp.run('Get-Label', _timeout=_LEES)
     try:
-        cp = _ipps(c)
-        labels = cp.run('Get-Label')
-        try:
-            beleid = cp.run('Get-LabelPolicy')
-        except ApiFout as e:
-            log.info('Get-LabelPolicy: %s', e)
-            beleid = []
-        return labels, beleid, 'ipps'
+        beleid = cp.run('Get-LabelPolicy', _timeout=_LEES)
     except Exception as e:  # noqa: BLE001
-        log.info('Security & Compliance (Get-Label) bij %s: %s', c.t.id, e)
-        fout = str(e)
+        log.info('Get-LabelPolicy: %s', e)
+        beleid = []
+    return labels, beleid
+
+
+def _labels(c: Ctx, vers: bool = False) -> tuple[list[dict], list[dict], str]:
+    """(labels, beleid, bron). Eerst Security & Compliance, anders Graph beta (alleen-lezen)."""
+    tid = c.t.id
+    with _SLOT:
+        k = _KLAAR.get(tid)
+        if k and not vers and time.time() - k[0] < 60:
+            return k[1]
+        fut = _BEZIG.get(tid)
+        eigen = fut is None
+        if eigen:
+            fut = _BEZIG[tid] = Future()
+    if not eigen:
+        return fut.result(timeout=MAX_SEC + 40)
+    try:
+        uit = _labels_ophalen(c)
+        with _SLOT:
+            _KLAAR[tid] = (time.time(), uit)
+        fut.set_result(uit)
+        return uit
+    except BaseException as e:
+        fut.set_exception(e)
+        raise
+    finally:
+        with _SLOT:
+            _BEZIG.pop(tid, None)
+
+
+def _labels_ophalen(c: Ctx) -> tuple[list[dict], list[dict], str]:
+    t0 = time.time()
+    res: Future = Future()
+
+    def werk():
+        try:
+            res.set_result(_ipps_lezen(c))
+        except BaseException as e:  # noqa: BLE001
+            res.set_exception(e)
+    threading.Thread(target=werk, daemon=True, name='labels-ipps').start()
+    try:
+        labels, beleid = res.result(timeout=MAX_SEC)
+        log.info('Gevoeligheidslabels bij %s: Security & Compliance in %.1f s (%d labels)', c.t.id, time.time() - t0, len(labels))
+        return labels, beleid, 'ipps'
+    except TimeoutError:
+        fout = f'Security & Compliance PowerShell gaf binnen {MAX_SEC} seconden geen antwoord'
+        log.info('Security & Compliance (Get-Label) bij %s: geen antwoord binnen %d s', c.t.id, MAX_SEC)
+    except Exception as e:  # noqa: BLE001
+        log.info('Security & Compliance (Get-Label) bij %s na %.1f s: %s', c.t.id, time.time() - t0, e)
+        fout = str(e) or type(e).__name__
     try:
         from .h_readiness import BETA
         v = c.g.get(BETA + '/security/informationProtection/sensitivityLabels').get('value', [])
@@ -166,7 +224,7 @@ def _kleur(x: dict) -> str:
 
 @api('lab.stand')
 def lab_stand(c: Ctx, b: dict) -> dict:
-    labels, beleid, bron = _labels(c)
+    labels, beleid, bron = _labels(c, vers=bool(b.get('fresh')))
     lijst = [{'name': _naam(x), 'id': str(x.get('Guid') or x.get('ImmutableId') or ''), 'color': _kleur(x), 'tooltip': str(x.get('Tooltip') or '')[:200],
               'encrypt': bool(x.get('EncryptionEnabled')), 'disabled': bool(x.get('Disabled'))} for x in labels if _naam(x)]
     bel = [{'name': _naam(x), 'labels': [str(y) for y in (x.get('Labels') or x.get('ScopedLabels') or [])], 'ours': _naam(x) == BELEID,

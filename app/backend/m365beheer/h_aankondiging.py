@@ -67,13 +67,13 @@ PRODUCTEN = [
              'Op je iPhone of iPad: installeer de app MyGlue uit de App Store (link hieronder) en log in. Op Android is er geen MyGlue-app: open MyGlue in de browser van je telefoon{adres_tekst}.',
              'Zet wachtwoorden die je nu in de browser of in een bestand bewaart over naar MyGlue (daar sturen we een aparte handleiding over), en verwijder ze daarna uit de browser.'],
      'hulp': 'Hulp bij het instellen of overzetten? Neem contact op met de servicedesk: {servicedesk}.',
-     'links': [('MyGlue-extensie voor Microsoft Edge', 'https://microsoftedge.microsoft.com/addons/detail/cmlcidhhlakmcjlleagkjefaolnggpgh'),
+     'links': [('MyGlue openen (inloggen)', 'https://app.eu.myglue.com'),
+               ('MyGlue-extensie voor Microsoft Edge', 'https://microsoftedge.microsoft.com/addons/detail/cmlcidhhlakmcjlleagkjefaolnggpgh'),
                ('MyGlue-extensie voor Google Chrome', 'https://chromewebstore.google.com/detail/myglue-chrome-extension/bfcdaalpeodhimbiipneeaoeogkkminc'),
                ('MyGlue-add-on voor Firefox', 'https://addons.mozilla.org/firefox/addon/myglue-add-on-for-firefox/'),
                ('MyGlue-app voor iPhone en iPad (App Store)', 'https://apps.apple.com/nl/app/myglue/id1334883072')],
      'taak': r'wachtwoordmanager|myglue|kluis|kluizen|wachtwoorden migreren',
-     'velden': [{'k': 'extensie', 'l': 'Extensie en app worden via Intune geïnstalleerd', 'opties': ['nee', 'ja']},
-                {'k': 'adres', 'l': 'MyGlue-adres van de klant (optioneel, bijv. https://klant.myglue.com)'}]},
+     'velden': [{'k': 'extensie', 'l': 'Extensie en app worden via Intune geïnstalleerd', 'opties': ['nee', 'ja']}]},
     {'key': 'myglue-import', 'title': 'Wachtwoorden importeren in MyGlue',
      'onderwerp': 'Handleiding: je wachtwoorden overzetten naar MyGlue',
      'inleiding': 'Met deze handleiding zet je bestaande wachtwoorden (uit je browser of een Excel-bestand) in één keer over naar MyGlue, de wachtwoordmanager van {klant}.',
@@ -148,6 +148,9 @@ def _vul(t: str, w: dict) -> str:
     return re.sub(r'\{(\w+)\}', lambda m: str(w.get(m.group(1), m.group(0))), t)
 
 
+MYGLUE_ADRES = 'https://app.eu.myglue.com'
+
+
 def waarden_van(waarden: dict) -> dict:
     """Pure functie: de invulwaarden (ook afgeleide zoals extensie_stap en voor_stap) voor aankondiging en handleiding."""
     w = dict(waarden)
@@ -158,7 +161,9 @@ def waarden_van(waarden: dict) -> dict:
     w['extensie_tekst'] = '; dat doet de servicedesk automatisch op je werkplek' if auto else ''
     w['extensie_stap'] = ('De MyGlue-extensie komt vanzelf in Edge en Chrome op je werkcomputer (dat regelt de servicedesk). Zie je hem na een dag nog niet? Installeer hem dan zelf via de link hieronder.'
                           if auto else 'Installeer de MyGlue-extensie in je browser via de link hieronder: Microsoft Edge, Google Chrome of Firefox. Klik op "Toevoegen" of "Downloaden".')
-    w['adres_tekst'] = f" ({w['adres']})" if str(w.get('adres') or '').startswith('http') else ''
+    # MyGlue heeft geen adres per klant: de inlogpagina is vast per regio (Justdata werkt in de EU-omgeving van IT Glue)
+    w['adres'] = MYGLUE_ADRES
+    w['adres_tekst'] = f' (via {MYGLUE_ADRES})'
     voor = str(w.get('voor') or 'organisatie')
     m = str(w.get('map') or '').strip() or 'je afdeling of team'
     w['voor_wat'] = {'organisatie': 'de map Algemeen, voor iedereen in de organisatie.', 'afdeling': f'de map {m}, alleen voor die afdeling of dat team.',
@@ -498,24 +503,27 @@ def ak_voorbeeld(c: Ctx, b: dict) -> dict:
 
 @api('ak.handleiding')
 def ak_handleiding(c: Ctx, b: dict) -> dict:
-    """{product, klant, velden}: de handleiding als PDF in Downloads, en openen."""
+    """{product(s), klant, velden, preview?, open?}: de handleiding(en) als PDF.
+    preview: alleen de PDF's teruggeven (base64) voor het voorbeeldvenster in de app (v2.151.2: openen in Adobe liep vast/duurde minuten).
+    Anders opslaan in Downloads; alleen met open ook openen in de PDF-lezer."""
+    import base64
     from pathlib import Path
     from .h_rapport import _openen
     w = {**(b.get('velden') or {}), 'klant': str(b.get('klant') or ''), 'servicedesk': _servicedesk()}
+    pdfs = [r for r in (handleiding_pdf(product(k), w) for k in keys_van(b)[:8]) if r]
+    if not pdfs:
+        raise ApiFout('Voor dit onderwerp is er nog geen handleiding.')
+    if b.get('preview'):
+        return {'files': [{'name': n, 'data': base64.b64encode(d).decode()} for n, d in pdfs]}
     map_ = Path.home() / 'Downloads'
     map_.mkdir(exist_ok=True)
-    namen = []
-    for k in keys_van(b)[:8]:
-        r = handleiding_pdf(product(k), w)
-        if not r:
-            continue
-        pad = map_ / r[0]
-        pad.write_bytes(r[1])
-        _openen(pad)
-        namen.append(r[0])
-    if not namen:
-        raise ApiFout('Voor dit onderwerp is er nog geen handleiding.')
-    return {'names': namen, 'name': namen[0]}
+    for n, d in pdfs:
+        pad = map_ / n
+        pad.write_bytes(d)
+        if b.get('open'):
+            _openen(pad)
+    namen = [n for n, _ in pdfs]
+    return {'names': namen, 'name': namen[0], 'folder': str(map_)}
 
 
 @api('ak.versturen')
