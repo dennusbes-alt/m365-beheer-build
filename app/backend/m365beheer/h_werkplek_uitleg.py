@@ -19,7 +19,7 @@ GROEP_VAN = {'u:mfa': 'veilig', 'u:hello': 'veilig', 'phishing': 'veilig', 'trai
              'u:telefoon': 'werken', 'u:intune': 'werken', 'u:delen': 'werken', 'u:labels': 'werken', 'u:melden': 'veilig', 'u:updates': 'werken',
              'u:bitlocker': 'overig', 'u:wifi': 'thuis', 'u:backup': 'overig'}
 
-VPN = ['OpenVPN', 'FortiClient', 'WatchGuard', 'Windows (ingebouwd)', 'Anders']   # Justdata gebruikt OpenVPN: standaard
+VPN = ['OpenVPN']   # Justdata gebruikt alleen OpenVPN (nooit FortiClient, WatchGuard, WireGuard of de Windows-VPN)
 
 
 def afgeleid(w: dict) -> None:
@@ -29,22 +29,14 @@ def afgeleid(w: dict) -> None:
     w['server_tekst'] = f' ({srv})' if srv else ''
     acc = str(w.get('account') or '').strip()
     w['account_tekst'] = acc or 'je nieuwe e-mailadres (bijvoorbeeld voornaam@bedrijf.nl)'
-    v = str(w.get('vpn') or 'OpenVPN')
-    w['vpn_naam'] = 'de VPN-app' if v in ('Anders', '') else v
-    # v2.155: welke echte schermvoorbeelden (vpn-<key>-installeren e.d.); bij 'Anders' bestaan ze niet en blijft de stap zonder beeld
-    w['vpn_key'] = {'OpenVPN': 'openvpn', 'FortiClient': 'forticlient', 'WatchGuard': 'watchguard', 'Windows (ingebouwd)': 'windows'}.get(v, 'anders')
-    w['vpn_installeren'] = {
-        'FortiClient': 'Download "FortiClient VPN" (gratis) via fortinet.com/support/product-downloads of krijg hem via de servicedesk. Installeer met de standaardinstellingen.',
-        'WatchGuard': 'Installeer de WatchGuard Mobile VPN-app die je van de servicedesk kreeg (of via de link in de mail met het VPN-bestand).',
-        'OpenVPN': 'Download "OpenVPN Connect" via openvpn.net/client en installeer hem. Open daarna het VPN-bestand (.ovpn) dat je van de servicedesk kreeg: de verbinding staat er dan in.',
-        'Windows (ingebouwd)': 'Je hoeft niets te installeren: de VPN zit in Windows. De servicedesk zet de verbinding klaar of stuurt je de gegevens.',
-    }.get(v, 'Installeer de VPN-app die je van de servicedesk kreeg, met de standaardinstellingen.')
-    w['vpn_verbinden'] = {
-        'FortiClient': 'Open FortiClient, kies de verbinding van {klant}, vul je gebruikersnaam en wachtwoord in en klik op "Verbinden".',
-        'WatchGuard': 'Klik rechtsonder op het WatchGuard-pictogram, kies "Connect", vul je gebruikersnaam en wachtwoord in en klik op "Connect".',
-        'OpenVPN': 'Open OpenVPN Connect en zet het schuifje bij de verbinding van {klant} aan. Vul je gebruikersnaam en wachtwoord in.',
-        'Windows (ingebouwd)': 'Klik rechtsonder op het netwerk-pictogram, kies "VPN", klik op de verbinding van {klant} en op "Verbinden".',
-    }.get(v, 'Open de VPN-app, kies de verbinding van {klant}, vul je gegevens in en klik op Verbinden.').replace('{klant}', str(w.get('klant') or 'je organisatie'))
+    # alleen OpenVPN: oude opgeslagen keuzes (FortiClient e.d.) tellen niet meer mee
+    w['vpn'] = 'OpenVPN'
+    w['vpn_naam'] = 'OpenVPN Connect'
+    w['vpn_key'] = 'openvpn'
+    w['vpn_installeren'] = ('Download "OpenVPN Connect" via openvpn.net/client en installeer hem. Open daarna het VPN-bestand (.ovpn) dat je van '
+                            'de servicedesk kreeg: de verbinding staat er dan in.')
+    w['vpn_verbinden'] = ('Open OpenVPN Connect en zet het schuifje bij de verbinding van {klant} aan. Vul je gebruikersnaam en wachtwoord in.'
+                          .replace('{klant}', str(w.get('klant') or 'je organisatie')))
 
 
 PRODUCTEN = [
@@ -116,7 +108,7 @@ PRODUCTEN = [
      'waarom': 'Zonder VPN kan niemand van buitenaf bij de server. Zo blijven de gegevens van {klant} beschermd.',
      'merk': 'Na het verbinden zie je een melding "Verbonden". Daarna open je het extern bureaublad of de gedeelde mappen zoals op kantoor.',
      'doe': ['Installeer {vpn_naam} (eenmalig, zie de handleiding).', 'Verbind met de VPN.', 'Open daarna de verbinding met de server.', 'Klaar? Verbreek de VPN.'],
-     'hulp': HULP, 'taak': r'vpn|thuiswerk', 'velden': [{'k': 'vpn', 'l': 'Welke VPN?', 'opties': VPN}, {'k': 'server', 'l': 'Naam of adres van de server (optioneel)'}]},
+     'hulp': HULP, 'taak': r'vpn|thuiswerk', 'velden': [{'k': 'server', 'l': 'Naam of adres van de server (optioneel)'}]},
     {'key': 'w:printer', 'groep': 'werken', 'title': 'Printen en een printer toevoegen',
      'onderwerp': 'Printen: zo voeg je de printer toe',
      'inleiding': 'Op kantoor staan de printers van {klant} meestal al klaar op je laptop. Staat er een niet bij? In de handleiding zie je hoe je hem toevoegt.',

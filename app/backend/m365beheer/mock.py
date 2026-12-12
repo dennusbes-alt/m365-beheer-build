@@ -1685,7 +1685,7 @@ def _ig_index():
         d(1, 'Outlook start niet op: profiel herstellen', 'Bakkerij De Korenaar', 'Outlook blijft hangen bij laden profiel. Oplossing: Outlook /safe, daarna nieuw profiel via Configuratiescherm > E-mail. OST-bestand verwijderen.'),
         d(2, 'Printer werkt niet na Windows-update', 'Justdata', 'Printer offline of afdrukken blijft in wachtrij. Spooler herstarten, driver opnieuw installeren via Intune (Win32-app).', 'Procedure'),
         d(3, 'Nieuwe medewerker: Teams en gedeelde mappen', 'Bakkerij De Korenaar', 'Nieuwe gebruiker aanmaken, licentie Business Premium, toevoegen aan Teams Algemeen en de SharePoint-groepen per map.'),
-        d(4, 'VPN maakt geen verbinding (FortiClient)', 'Advocatenkantoor De Wit', 'VPN-verbinding faalt met fout -14. Certificaat vernieuwen, FortiClient opnieuw installeren.', 'Kennisbank'),
+        d(4, 'VPN maakt geen verbinding (OpenVPN)', 'Advocatenkantoor De Wit', 'OpenVPN Connect blijft op Verbinden staan. VPN-bestand (.ovpn) opnieuw importeren, OpenVPN Connect opnieuw installeren.', 'Kennisbank'),
         d(5, 'Wachtwoord vergeten: zelf herstellen (SSPR)', 'Justdata', 'Gebruiker kan wachtwoord zelf herstellen via aka.ms/sspr. Anders wachtwoord opnieuw instellen in Microsoft 365 beheer.'),
         d(6, 'Phishingmail ontvangen: wat te doen', 'Justdata', 'Phishingmail melden, afzender blokkeren in Bedreigingsbeheer, sessies afmelden en wachtwoord resetten als er is geklikt.', 'Procedure'),
     ], 'orgs': [{'id': '1', 'name': 'Bakkerij De Korenaar B.V.'}, {'id': '2', 'name': 'Advocatenkantoor De Wit'}, {'id': '3', 'name': 'Justdata'}]}
@@ -1708,7 +1708,7 @@ def _sd_tickets(at, filters, max_=500):
             t(2, 'Nieuwe medewerker per 1 december', 'Bakkerij De Korenaar', 'Beheerder Test', 30, 3, 'Graag account, Teams en mappen voor Sanne'),
             t(3, 'Offerte nieuwe firewall', 'Installatiebedrijf Bos', 'Beheerder Test', 30, 9, prio='Low'),
             t(4, 'Printer op de werkplaats drukt niet meer af', 'Installatiebedrijf Bos', 'Tweede Lijn A', 31, 2, 'Sinds de update van gisteren'),
-            t(5, 'VPN werkt niet thuis', 'Advocatenkantoor De Wit', 'Tweede Lijn B', 32, 1, 'FortiClient geeft fout'),
+            t(5, 'VPN werkt niet thuis', 'Advocatenkantoor De Wit', 'Tweede Lijn B', 32, 1, 'OpenVPN Connect geeft fout'),
             t(6, 'Migratie fileserver naar SharePoint', 'Stichting Zorgpunt', 'Tweede Lijn A', 31, 20),
             t(7, 'Wachtwoord vergeten', 'Adviesbureau Meijer', '', None, 0)]
     f = filters[0]
