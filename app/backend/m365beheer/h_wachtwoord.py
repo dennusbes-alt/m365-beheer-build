@@ -111,6 +111,10 @@ def stappen_van(d: dict) -> list[dict]:
              extra={'manual': True, 'missing': missend}),
         stap('leden', 'Medewerkers in de juiste groep', 'ok' if totaal and d.get('membersSynced') and not missend else 'open',
              'De app zet medewerkers in hun groepen zodra ze in IT Glue staan (knop "Groepen bijwerken").', auto=True),
+        stap('intune', 'Extensie en app via Intune (optioneel)', 'ok' if d.get('intune') else 'open',
+             (f"Uitgerold op {time.strftime('%d-%m-%Y', time.localtime(d['intune']['at']))}: {', '.join(d['intune'].get('what') or [])}." if d.get('intune')
+              else 'De MyGlue-extensie in Edge en Chrome en de app op iPhone/iPad automatisch installeren. Zonder Intune installeren medewerkers het zelf via de links in de uitleg.'),
+             extra={'optional': True}),
         stap('aankondiging', 'Uitleg naar de medewerkers', 'ok' if d.get('announced') else 'open',
              (f"Verstuurd op {d['announced'].get('date')} aan {d['announced'].get('n')} medewerker(s)." if d.get('announced')
               else 'Stuur de uitleg: wat MyGlue is, hoe je je account maakt en de extensie installeert.')),
@@ -145,7 +149,8 @@ def signalen_van(d: dict) -> list[dict]:
 
 
 def voortgang(stappen: list[dict]) -> int:
-    return round(100 * sum(1 for s in stappen if s['state'] == 'ok') / max(1, len(stappen)))
+    tel = [s for s in stappen if not s.get('optional')]
+    return round(100 * sum(1 for s in tel if s['state'] == 'ok') / max(1, len(tel)))
 
 
 # ---------------------------------------------------------------- opslag

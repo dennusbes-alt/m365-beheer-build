@@ -7180,3 +7180,72 @@ def _pb_resultaat3(uid, dev):
 _HPB._datto_resultaat = _pb_resultaat3
 _HPB._groep_computers = lambda g, groepen: {'pcreceptie', 'ltnieuw07', 'pcmagazijn', 'pconbekend'}
 _HPB._site_via_autotask = lambda c, R: {'uid': 'site1', 'name': 'Bakkerij De Korenaar', 'auto': True}
+
+# ---------------------------------------------------------------- v2.149 SaaS Protection per gebruiker (testmodus)
+from . import h_saasbeleid as _HSB  # noqa: E402
+_EXO149 = [{'service': 'exchange', 'capabilityStatus': 'Enabled'}]
+_SB_USERS = [{'id': f'g{i}', 'displayName': n, 'userPrincipalName': m, 'mail': m, 'assignedPlans': p, 'accountEnabled': a, 'userType': 'Member', 'createdDateTime': '2026-12-10T08:00:00Z'}
+             for i, (n, m, p, a) in enumerate([('Anna Bakker', 'anna@voorbeeld.test', _EXO149, True), ('Bram Visser', 'bram@voorbeeld.test', [], True),
+                                              ('Carla Smit', 'carla@voorbeeld.test', _EXO149, True), ('Daan Mulder', 'daan@voorbeeld.test', _EXO149, False),
+                                              ('Eva de Boer', 'eva@voorbeeld.test', _EXO149, True), ('Frank Dekker', 'frank@voorbeeld.test', [], True)])]
+_SB_SEATS = {'g0': 'Active', 'g1': 'Active', 'g2': 'Unprotected', 'g3': 'Active', 'g5': 'Paused', 'gx': 'Active', 'sm1': 'Unprotected', 'ga': 'Archived'}
+_SB_ADRES = {'gx': 'oud@voorbeeld.test', 'sm1': 'info@voorbeeld.test', 'ga': 'vertrokken@voorbeeld.test'}
+
+
+def _sb_seats(sid):
+    uit = []
+    for rid, st in _SB_SEATS.items():
+        u = next((x for x in _SB_USERS if x['id'] == rid), None)
+        adres = u['mail'] if u else _SB_ADRES[rid]
+        uit.append({'name': u['displayName'] if u else adres, 'address': adres, 'type': 'SharedMailbox' if rid.startswith('sm') else 'User', 'typeLabel': '',
+                    'state': st, 'status': '', 'remoteId': rid, 'billable': st in ('Active', 'Paused')})
+    return uit
+
+
+def _sb_wijzig(klant, soort, actie, ids):
+    for i in ids:
+        _SB_SEATS[i] = {'License': 'Active', 'Pause': 'Paused', 'Unlicense': 'Unprotected'}[actie]
+    return len(ids)
+
+
+_HSB._klanten = lambda: [{'sid': '9001', 'name': 'Bakkerij De Korenaar', 'domain': 'voorbeeld.test', 'sub': 'sub-1', 'product': 'Office365'},
+                         {'sid': '9002', 'name': 'Advocatenkantoor De Wit', 'domain': 'dewit-advocaten.nl', 'sub': 'sub-2', 'product': 'Office365'}]
+_HSB._seats = _sb_seats
+_HSB._gebruikers = lambda staat, tid: [dict(u) for u in _SB_USERS] if tid == 't-1111' else None
+_HSB._tenant = lambda staat, klant, beleid, seats: beleid.get('tid') or ('t-1111' if klant['sid'] == '9001' else '')
+_HSB._wijzig = _sb_wijzig
+
+# ---------------------------------------------------------------- v2.149 MyGlue via Intune (testmodus)
+from . import h_myglue_intune as _HMI  # noqa: E402
+
+
+class _MiG:
+    def __init__(self):
+        self.s, self.a = [], []
+
+    def all(self, url):
+        if 'deviceManagementScripts' in url:
+            return list(self.s)
+        if 'mobileApps' in url:
+            return list(self.a)
+        return [{'id': 'grp-1', 'displayName': 'Alle medewerkers'}, {'id': 'grp-2', 'displayName': 'Administratie'}]
+
+    def get(self, url):
+        return {'successDeviceCount': 7, 'errorDeviceCount': 1}
+
+    def post(self, url, body):
+        if url.endswith('/deviceManagementScripts'):
+            self.s.append({'id': 'scr-1', 'displayName': body['displayName']})
+            return {'id': 'scr-1'}
+        if url.endswith('/mobileApps'):
+            self.a.append({'id': 'app-1', 'displayName': body['displayName'], 'appStoreUrl': body['appStoreUrl']})
+            return {'id': 'app-1'}
+        return {}
+
+    def patch(self, url, body):
+        return {}
+
+
+_MI_G = _MiG()
+_HMI._cx = lambda c, b: SimpleNamespace(g=_MI_G, L=lambda *a: None)
+_HMI._bundel_id = lambda: 'com.itglue.myglue.test'

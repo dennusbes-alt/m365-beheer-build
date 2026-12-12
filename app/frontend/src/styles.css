@@ -5467,3 +5467,12 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .wm-mapuitleg span, .wm-afd span { color: #5b6573; font-size: 12px; }
 .wm-afd { border: 1px solid #d8e6ef; cursor: pointer; width: 100%; } .wm-afd:hover { border-color: #1b7ea9; }
 .wm-afd-knoppen { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+
+/* v2.149 SaaS Protection per gebruiker (SaasBeheer.jsx) */
+.saas-form { display: grid; grid-template-columns: minmax(170px, 230px) 1fr; gap: 8px 12px; align-items: start; margin: 8px 0; }
+.saas-form .f { margin: 4px 0 0; }
+.saas-keus { display: flex; flex-direction: column; gap: 4px; }
+.saas-blok { background: #fff; border: 1px solid #e3e7ec; border-left: 4px solid #a3adb9; border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.saas-blok.r { border-left-color: var(--rd, #d63b3b); } .saas-blok.o { border-left-color: var(--or, #e08a00); } .saas-blok.b { border-left-color: #1b7ea9; }
+.saas-blok-kop { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; color: #323841; }
+.saas-rij { cursor: pointer; } .saas-rij:hover td { background: #f4f8fb; }

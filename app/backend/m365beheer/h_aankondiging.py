@@ -57,15 +57,40 @@ PRODUCTEN = [
     {'key': 'myglue', 'title': 'Wachtwoordmanager (MyGlue)',
      'onderwerp': 'Je nieuwe wachtwoordmanager: MyGlue',
      'inleiding': '{klant} gaat werken met de wachtwoordmanager MyGlue. Daarin bewaar je wachtwoorden veilig, en deel je wachtwoorden van het team zonder ze rond te mailen.',
-     'wat': 'MyGlue is een beveiligde kluis voor wachtwoorden. Er zijn gedeelde mappen voor je team of afdeling, en een persoonlijk deel dat alleen jij kunt zien.',
+     'wat': 'MyGlue is een beveiligde kluis voor wachtwoorden. Er zijn gedeelde mappen voor je team of afdeling, en persoonlijke wachtwoorden die alleen jij kunt zien.',
      'waarom': 'Wachtwoorden in de browser, in een Excel-bestand of op een briefje zijn makkelijk te stelen. In MyGlue zijn ze versleuteld, beveiligd met een tweede stap, en alleen zichtbaar voor wie ze nodig heeft.',
-     'merk': 'Je krijgt een uitnodiging per e-mail van MyGlue (IT Glue). Daarna log je in met je werkadres en stel je een tweede stap in. Met de browserextensie vul je wachtwoorden met één klik in.',
+     'merk': 'Je krijgt een uitnodiging per e-mail van MyGlue (IT Glue). Daarna log je in met je werkadres en stel je een tweede stap in. Met de browserextensie vul je wachtwoorden met één klik in op websites; op je iPhone of iPad gebruik je de MyGlue-app.',
      'doe': ['Open de uitnodiging van MyGlue en maak je account aan (gebruik een nieuw, sterk wachtwoord dat je nergens anders gebruikt).',
              'Stel de tweede stap in met de Authenticator-app op je telefoon.',
-             'Installeer de MyGlue-extensie in je browser (Edge of Chrome){extensie_tekst}.',
-             'Zet wachtwoorden die je nu in de browser of in een bestand bewaart over naar MyGlue, en verwijder ze daarna uit de browser.'],
+             '{extensie_stap}',
+             'Klik op het puzzelstukje rechtsboven in de browser en zet MyGlue vast (punaise), zodat het pictogram altijd zichtbaar is. Klik erop en log in met je MyGlue-account{adres_tekst}.',
+             'Op je iPhone of iPad: installeer de app MyGlue uit de App Store (link hieronder) en log in. Op Android is er geen MyGlue-app: open MyGlue in de browser van je telefoon{adres_tekst}.',
+             'Zet wachtwoorden die je nu in de browser of in een bestand bewaart over naar MyGlue (daar sturen we een aparte handleiding over), en verwijder ze daarna uit de browser.'],
      'hulp': 'Hulp bij het instellen of overzetten? Neem contact op met de servicedesk: {servicedesk}.',
-     'taak': r'wachtwoordmanager|myglue|kluis|kluizen|wachtwoorden migreren', 'velden': [{'k': 'extensie', 'l': 'Extensie wordt automatisch geïnstalleerd (ja/nee)'}]},
+     'links': [('MyGlue-extensie voor Microsoft Edge', 'https://microsoftedge.microsoft.com/addons/detail/cmlcidhhlakmcjlleagkjefaolnggpgh'),
+               ('MyGlue-extensie voor Google Chrome', 'https://chromewebstore.google.com/detail/myglue-chrome-extension/bfcdaalpeodhimbiipneeaoeogkkminc'),
+               ('MyGlue-add-on voor Firefox', 'https://addons.mozilla.org/firefox/addon/myglue-add-on-for-firefox/'),
+               ('MyGlue-app voor iPhone en iPad (App Store)', 'https://apps.apple.com/nl/app/myglue/id1334883072')],
+     'taak': r'wachtwoordmanager|myglue|kluis|kluizen|wachtwoorden migreren',
+     'velden': [{'k': 'extensie', 'l': 'Extensie en app worden via Intune geïnstalleerd', 'opties': ['nee', 'ja']},
+                {'k': 'adres', 'l': 'MyGlue-adres van de klant (optioneel, bijv. https://klant.myglue.com)'}]},
+    {'key': 'myglue-import', 'title': 'Wachtwoorden importeren in MyGlue',
+     'onderwerp': 'Handleiding: je wachtwoorden overzetten naar MyGlue',
+     'inleiding': 'Met deze handleiding zet je bestaande wachtwoorden (uit je browser of een Excel-bestand) in één keer over naar MyGlue, de wachtwoordmanager van {klant}.',
+     'wat': 'Je maakt een bestand (CSV) met je wachtwoorden en leest dat in MyGlue in. Daarna staan ze in de juiste map: {voor_wat}',
+     'waarom': 'Zo hoef je niet alles over te typen, en staan de wachtwoorden daarna niet meer onbeveiligd in je browser of in een bestand.',
+     'merk': 'Na het inlezen krijg je een e-mail van IT Glue met de uitkomst. Inlezen kan als je in MyGlue mag bewerken; lukt het niet, dan doet de servicedesk het voor je.',
+     'doe': ['Wachtwoorden uit Microsoft Edge: open edge://wallet/passwords, klik op de drie puntjes bij Wachtwoorden en kies "Wachtwoorden exporteren". Uit Google Chrome: open chrome://password-manager/settings en kies "Wachtwoorden exporteren". Uit Excel: zet de kolommen naam, gebruikersnaam, wachtwoord, website en notities naast elkaar en sla op als "CSV UTF-8".',
+             'Open MyGlue, ga naar {klant} en klik links op Passwords (Wachtwoorden). Klik op Import en kies je bestand.',
+             'Zet "Allow partial import" aan (dan gaan de goede regels door als er één niet klopt). Koppel de kolommen: name = naam, username = gebruikersnaam, password = wachtwoord, url = website, notes = notities. Kolommen die er niet bij horen zet je op Ignore. Klik op Run Import.',
+             '{voor_stap}',
+             'Verwijder het CSV-bestand meteen (ook uit Downloads en de prullenbak): er staan je wachtwoorden leesbaar in.',
+             'Verwijder de wachtwoorden daarna uit je browser en zet "Aanbieden om wachtwoorden op te slaan" uit. Vanaf nu vult de MyGlue-extensie ze in.'],
+     'hulp': 'Liever dat wij het doen, of gaat er iets mis? Neem contact op met de servicedesk: {servicedesk}.',
+     'links': [('Uitleg van IT Glue over het importeren', 'https://help.itglue.kaseya.com/help/Content/1-admin/import-and-export/importing-passwords.html')],
+     'taak': r'wachtwoorden (importeren|overzetten|migreren)|import.*myglue',
+     'velden': [{'k': 'voor', 'l': 'Voor wie zijn de wachtwoorden?', 'opties': ['organisatie', 'afdeling', 'persoon']},
+                {'k': 'map', 'l': 'Naam van de map (bij afdeling of team, bijv. Administratie)'}]},
 ]
 
 
@@ -99,10 +124,22 @@ def tekst_van(p: dict, waarden: dict, extra: str = '') -> dict:
     """Pure functie: de teksten met ingevulde waarden. waarden: klant, servicedesk, deadline, start, extensie."""
     w = dict(waarden)
     w['deadline_tekst'] = f" vóór {w['deadline']}" if w.get('deadline') else ''
-    w['extensie_tekst'] = '; dat doet de servicedesk automatisch op je werkplek' if str(w.get('extensie') or '').lower().startswith('j') else ''
+    auto = str(w.get('extensie') or '').lower().startswith('j')
+    w['extensie_tekst'] = '; dat doet de servicedesk automatisch op je werkplek' if auto else ''
+    w['extensie_stap'] = ('De MyGlue-extensie komt vanzelf in Edge en Chrome op je werkcomputer (dat regelt de servicedesk). Zie je hem na een dag nog niet? Installeer hem dan zelf via de link hieronder.'
+                          if auto else 'Installeer de MyGlue-extensie in je browser via de link hieronder: Microsoft Edge, Google Chrome of Firefox. Klik op "Toevoegen" of "Downloaden".')
+    w['adres_tekst'] = f" ({w['adres']})" if str(w.get('adres') or '').startswith('http') else ''
+    voor = str(w.get('voor') or 'organisatie')
+    m = str(w.get('map') or '').strip() or 'je afdeling of team'
+    w['voor_wat'] = {'organisatie': 'de map Algemeen, voor iedereen in de organisatie.', 'afdeling': f'de map {m}, alleen voor die afdeling of dat team.',
+                     'persoon': 'je persoonlijke wachtwoorden, die alleen jij ziet.'}.get(voor, '')
+    w['voor_stap'] = {'organisatie': 'Selecteer de nieuwe wachtwoorden en zet ze in de map Algemeen (voor iedereen in de organisatie). Controleer of er geen persoonlijke wachtwoorden tussen zitten.',
+                      'afdeling': f'Selecteer de nieuwe wachtwoorden en zet ze in de map {m}: dan zien alleen collega\'s van {m} ze. Maak per afdeling of team een eigen bestand.',
+                      'persoon': 'Let op: persoonlijke wachtwoorden kun je niet importeren. Voeg ze toe met de MyGlue-extensie (bij het opslaan "Personal Password" op Yes) of in MyGlue met "Only me" bij de beveiliging. Importeer alleen wachtwoorden die je met collega\'s deelt.'}.get(voor, '')
     inl = _vul(p['inleiding'], w) + (f" Dat begint {w['start']}." if w.get('start') and p['key'] == 'phishing' else '')
     return {'onderwerp': _vul(p['onderwerp'], w), 'inleiding': inl, 'wat': _vul(p['wat'], w), 'waarom': _vul(p['waarom'], w), 'merk': _vul(p['merk'], w),
-            'doe': [_vul(x, w) for x in p['doe']], 'hulp': _vul(p['hulp'], w), 'extra': extra.strip()}
+            'doe': [y for y in (_vul(x, w) for x in p['doe']) if y.strip()], 'hulp': _vul(p['hulp'], w), 'extra': extra.strip(),
+            'links': [{'label': a, 'url': b} for a, b in p.get('links') or []]}
 
 
 def html_van(t: dict, klant: str, afzender: str) -> str:
@@ -116,6 +153,8 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
     doe = ''.join(f'<li style="margin:0 0 6px">{e(x)}</li>' for x in t['doe'])
     extra = (f'<tr><td style="padding:14px 0 0"><div style="padding:12px 14px;background:#f2f6f9;border-left:3px solid {KLEUR};color:{LEI};font-size:14px;line-height:1.5">'
              f"{'<br>'.join(e(x) for x in t['extra'].splitlines())}</div></td></tr>") if t.get('extra') else ''
+    links = blok('Downloaden en meer informatie', ''.join(
+        f'<div style="margin:6px 0"><a href="{e(x["url"])}" style="color:{KLEUR};font-weight:bold;text-decoration:underline">{e(x["label"])}</a></div>' for x in t['links'])) if t.get('links') else ''
     return (f'<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(t["onderwerp"])}</title></head>'
             f'<body style="margin:0;padding:0;background:#eef2f5"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f5">'
             f'<tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" '
@@ -126,7 +165,7 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
             f'<p style="margin:8px 0 0;color:{LEI};font-size:14px;line-height:1.55">{e(t["inleiding"])}</p>'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
             f'{blok("Wat is het?", e(t["wat"]))}{blok("Waarom?", e(t["waarom"]))}{blok("Wat merk je?", e(t["merk"]))}'
-            f'{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
+            f'{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{links}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
             f'<p style="margin:22px 0 0;color:{LEI};font-size:14px">Met vriendelijke groet,<br><b>{e(afzender)}</b><br>Justdata ICT, namens {e(klant)}</p></td></tr>'
             f'</table></td></tr></table></body></html>')
 

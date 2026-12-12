@@ -2,12 +2,13 @@
 // Automatisch via de IT Glue-API: mappen, groepen en groepsleden. Handmatig in IT Glue (geen API): MyGlue-account, MFA,
 // uitnodigen; de app zegt precies wat je invult (kopieerknoppen) en je vinkt het af. Uitleg aan medewerkers via Aankondigen.jsx.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Circle, CircleAlert, Copy, KeyRound, ListChecks, Megaphone, Plus, RefreshCw, Search, Settings2, Trash2, Users, Wand2, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Circle, CircleAlert, Copy, KeyRound, ListChecks, Megaphone, MonitorDown, Plus, RefreshCw, Search, Settings2, Trash2, Upload, Users, Wand2, X } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, CheckList, Chip, Loading } from './ui.jsx';
 import { Avatar, Hero, Kpi } from './Rijk.jsx';
 import { aankondigen } from './Aankondigen.jsx';
+import { intuneUitrollen } from './MyGlueIntune.jsx';
 
 const kopieer = (t) => navigator.clipboard?.writeText(t).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren lukte niet.', 'e'));
 const LEVEL = { kritiek: 'r', aandacht: 'o', info: 'b' };
@@ -91,9 +92,11 @@ function Klant({ org, terug }) {
   };
   const stap = async (s, klaar, afdeling) => { const r = await act('wm.stap', { orgId: org.id, stap: s, klaar, afdeling }); if (r) setD(r); };
   const uitleg = async () => {
-    const r = await aankondigen({ product: 'myglue', klant: { company: d.name, tid: d.tid } });
+    const r = await aankondigen({ product: 'myglue', klant: { company: d.name, tid: d.tid }, velden: { extensie: d.intune ? 'ja' : 'nee' } });
     if (r) { await act('wm.aangekondigd', { orgId: org.id, n: r.n, planned: r.planned }, { quiet: true }); lees(); }
   };
+  const importUitleg = () => aankondigen({ product: 'myglue-import', klant: { company: d.name, tid: d.tid } });
+  const intune = async () => { if (await intuneUitrollen({ orgId: org.id, tid: d.tid, naam: d.name })) lees(true); };
   const stoppen = async () => {
     if (!await ask(`${d.name} uit het overzicht halen? In IT Glue verandert er niets (mappen, groepen en wachtwoorden blijven).`, 'Uit overzicht', true)) return;
     if (await act('wm.stoppen', { orgId: org.id })) terug();
@@ -109,6 +112,7 @@ function Klant({ org, terug }) {
         <Avatar t={d.name} /><div className="wm-titel"><h2>{d.name}</h2><span>Wachtwoordmanager MyGlue · {d.progress}% ingericht</span></div>
         <div className="wm-acties"><Btn s icon={RefreshCw} onClick={() => { setD(null); lees(true); }}>Vernieuwen</Btn>
           {ingericht && <Btn s icon={Megaphone} onClick={uitleg}>Uitleg sturen</Btn>}
+          {ingericht && <Btn s icon={Upload} onClick={importUitleg} title="Handleiding: wachtwoorden importeren, voor de hele organisatie, een afdeling of een persoon">Handleiding importeren</Btn>}
           {ingericht && <Btn s icon={Trash2} onClick={stoppen}>Uit overzicht</Btn>}</div></div>
       <div className="wm-balk groot"><span style={{ width: `${d.progress}%` }} /></div>
       {live.error && <Msg kind="err">IT Glue: {live.error}</Msg>}
@@ -129,6 +133,8 @@ function Klant({ org, terug }) {
                   {s.key === 'keuzes' && <Btn s v={ingericht ? '' : 'p'} icon={Settings2} onClick={keuzes}>{ingericht ? 'Keuzes wijzigen' : 'Keuzes maken'}</Btn>}
                   {(s.key === 'mappen' || s.key === 'groepen') && ingericht && s.state !== 'ok' && <Btn s v="p" icon={Wand2} disabled={!!bezig} onClick={opnieuw}>Nu in IT Glue zetten</Btn>}
                   {s.key === 'leden' && ingericht && <Btn s icon={Users} disabled={!!bezig} onClick={leden}>Groepen bijwerken</Btn>}
+                  {s.key === 'intune' && ingericht && <Btn s v={s.state === 'ok' ? '' : 'p'} icon={MonitorDown} onClick={intune}>{s.state === 'ok' ? 'Opnieuw of bijwerken' : 'Via Intune uitrollen'}</Btn>}
+                  {s.key === 'aankondiging' && ingericht && s.state === 'ok' && <Btn s icon={Upload} onClick={importUitleg}>Handleiding importeren sturen</Btn>}
                   {s.key === 'aankondiging' && ingericht && <Btn s v={s.state === 'ok' ? '' : 'p'} icon={Megaphone} onClick={uitleg}>{s.state === 'ok' ? 'Opnieuw of herinnering sturen' : 'Uitleg sturen'}</Btn>}
                   {['account', 'mfa', 'toegang'].includes(s.key) && ingericht && (s.state === 'ok'
                     ? <button type="button" className="wm-terug" onClick={() => stap(s.key, false)}>Terugzetten</button>

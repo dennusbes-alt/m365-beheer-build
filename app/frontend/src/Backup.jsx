@@ -1,6 +1,6 @@
 // Back-up (servicedesk): status van Datto BCDR, Datto Endpoint Backup, Datto SaaS Protection en Unitrends per klant,
 // met een gedeelde afvinklijst (SharePoint Justdata). Vervangt de Excel-lijst.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, KeyRound, RefreshCw, Search, Settings, ShieldCheck, ShieldPlus, Ticket, UserCheck, Undo2 } from 'lucide-react';
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
@@ -8,6 +8,7 @@ import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading, csv, dt, Kies } from './ui.jsx';
 import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
 
+const SaasBeheer = lazy(() => import('./SaasBeheer.jsx'));
 const ST = { ok: ['Goed', 'g'], warn: ['Waarschuwing', 'o'], err: ['Fout', 'r'], unknown: ['Onbekend', 'mu'], paused: ['Pauze', 'mu'], archived: ['Gearchiveerd', 'mu'], unprotected: ['Niet beschermd', 'mu'] };
 const DAGKLEUR = { ok: 'var(--gr)', warn: 'var(--or)', err: 'var(--rd)', '': '#d5dee6' };
 // Afgelopen 7 dagen als blokjes (groen = geslaagd, oranje = gedeeltelijk, rood = mislukt, grijs = geen back-up, gestreept = niet bekend)
@@ -190,8 +191,8 @@ function SaasSeats({ id, klant }) {
   const seatActie = async (lijst2, actie) => {
     const per = {};
     lijst2.forEach((s) => { (per[s.type] = per[s.type] || []).push(s.remoteId); });
-    const wat = { activeren: 'beschermen (actief; kost per gebruiker een SaaS-licentie)', archiveren: 'archiveren (gegevens blijven bewaard, geen nieuwe back-ups)', pauzeren: 'pauzeren' }[actie];
-    if (!await ask(`${lijst2.length} onderdeel/onderdelen ${wat}?\n\n${lijst2.slice(0, 10).map((s) => s.name).join('\n')}${lijst2.length > 10 ? `\n... en ${lijst2.length - 10} meer` : ''}`, 'Doorgaan')) return;
+    const wat = { activeren: 'beschermen (actief; kost per gebruiker een SaaS-licentie)', stoppen: 'uit de back-up halen (geen kosten meer; Datto WIST de bestaande back-ups na 30 dagen)', pauzeren: 'pauzeren (gegevens blijven bewaard, telt nog als licentie)' }[actie];
+    if (!await ask(`${lijst2.length} onderdeel/onderdelen ${wat}?\n\n${lijst2.slice(0, 10).map((s) => s.name).join('\n')}${lijst2.length > 10 ? `\n... en ${lijst2.length - 10} meer` : ''}`, 'Doorgaan', actie === 'stoppen')) return;
     for (const [type, ids] of Object.entries(per)) {
       if (!await act('bk.saas.seat', { id, type, ids, actie }, { msg: 'Wijzigen in Datto SaaS Protection...' })) return;
     }
@@ -223,10 +224,10 @@ function SaasSeats({ id, klant }) {
       </div>
       {fout && <Msg k="e">{fout}</Msg>}
       {(r.errors || []).map((e) => <Msg key={e} k="w">{e}</Msg>)}
-      {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal (bijv. uit dienst). Datto geeft geen resultaat per gebruiker: actieve onderdelen tonen de status en de week van hun dienst (gebruiker = Exchange + OneDrive, gedeeld postvak = Exchange, site = SharePoint, team = Teams).</div>}
+      {r.licenseChecked && <div className="hint" style={{ marginTop: 0 }}>Gecontroleerd met de Microsoft 365-licenties van de klant: alleen niet beschermde gebruikers mét licentie zijn een melding. Gearchiveerd is normaal: Datto doet dat zelf als een gebruiker uit Microsoft 365 verwijderd is. Automatisch gelijk houden met de mailboxlicenties: knop 'SaaS per gebruiker' bovenaan. Datto geeft geen resultaat per gebruiker: actieve onderdelen tonen de status en de week van hun dienst (gebruiker = Exchange + OneDrive, gedeeld postvak = Exchange, site = SharePoint, team = Teams).</div>}
       {gekozen.length > 0 && <div className="sdq-bulk"><b>{gekozen.length} gekozen</b>
         <Btn s v="p" icon={ShieldPlus} onClick={() => seatActie(gekozen, 'activeren')}>Beschermen (actief)</Btn>
-        <Btn s icon={Archive} onClick={() => seatActie(gekozen, 'archiveren')}>Archiveren</Btn>
+        <Btn s icon={Archive} onClick={() => seatActie(gekozen, 'stoppen')} title="Niet beschermd: geen kosten, Datto wist de back-ups na 30 dagen">Uit back-up</Btn>
         <Btn s icon={Pause} onClick={() => seatActie(gekozen, 'pauzeren')}>Pauzeren</Btn>
         <Btn s onClick={() => setKies([])}>Selectie opheffen</Btn></div>}
       {!r.statusKnown && r.seats.length > 0 && <div className="hint">Datto geeft voor deze klant geen back-upstatus per onderdeel door; je ziet wel welke onderdelen beschermd, gepauzeerd of niet beschermd zijn. Het totaal hierboven (x van y volledig) komt van Datto zelf.</div>}
@@ -245,7 +246,6 @@ function SaasSeats({ id, klant }) {
               <td><small>{s.message}</small></td>
               <td style={{ whiteSpace: 'nowrap' }}>
                 {(['unprotected', 'archived', 'paused'].includes(s.status) || s.licensed) && s.remoteId && <Btn s v={s.licensed ? 'p' : ''} icon={ShieldPlus} onClick={() => seatActie([s], 'activeren')} title="Beschermen in Datto SaaS Protection">Beschermen</Btn>}
-                {s.licensed && <Btn s icon={Archive} onClick={() => seatActie([s], 'archiveren')} title="Medewerker uit dienst: archiveren">Archiveren</Btn>}
                 {!['unprotected'].includes(s.status) && <Btn s icon={History} onClick={() => restoreStarten({ source: 'Datto SaaS Protection', name: s.name + (s.address ? ` (${s.address})` : ''), customer: klant || '', kind: s.typeLabel, saasId: id, restore: 'saas', seatType: s.type, address: s.address || s.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}
               </td>
             </tr>))}</tbody>
@@ -268,6 +268,7 @@ export default function Backup() {
   const [kiesItem, setKiesItem] = useState([]);   // onderdelen (sleutels) om aan een klant toe te wijzen
   const [instellen, setInstellen] = useState(false);
   const [sessieTik, setSessieTik] = useState(0);
+  const [saas, setSaas] = useState(false);   // v2.149: SaaS Protection per gebruiker
 
   const [admin, setAdmin] = useState(false);
   const laadKeys = async () => { try { const x = await api('bk.keys.status', {}, { quiet: true }); setKeys(x.sources); setAdmin(!!x.admin); } catch (e) { setFout(e.message); } };
@@ -338,6 +339,7 @@ export default function Backup() {
       return [k.name, i.source, i.name, i.kind, ST[i.status]?.[0] || i.status, tijd(i.lastOk), tijd(i.last), i.message, c.at ? dt(c.at) : '', c.by || '', c.result || ''];
     }))]);
 
+  if (saas) return <Suspense fallback={<div className="hint">Laden...</div>}><SaasBeheer terug={() => setSaas(false)} /></Suspense>;
   return (
     <div className="klanten breed">
       {kies.length > 0 && <div className="sdq-bulk"><b>{kies.length} klant(en) gekozen</b>
@@ -349,7 +351,7 @@ export default function Backup() {
               {v.status === 'bezig' ? <span className="spin" style={{ width: 10, height: 10, borderWidth: 2, display: 'inline-block', verticalAlign: -1, marginRight: 5 }} /> : null}
               {k.replace('Datto ', '')}{v.status === 'klaar' ? ` · ${v.count} · ${v.sec}s` : v.status === 'fout' ? ' · fout' : ''}</Chip>))}
             {admin && !keys.find((x) => x.key === 'unitrends')?.set && <Chip k="mu" title="Koppel UniView via Koppelingen">Unitrends: niet gekoppeld</Chip>}</div></>}
-        acties={<><Btn onClick={export_}>CSV</Btn>
+        acties={<><Btn icon={UserCheck} onClick={() => setSaas(true)} title="Datto SaaS Protection gelijk houden met de mailboxlicenties">SaaS per gebruiker</Btn><Btn onClick={export_}>CSV</Btn>
           <Btn icon={RefreshCw} disabled={d.busy} onClick={() => { laad(true); laadChecks(); }}>{d.busy ? 'Bezig...' : 'Vernieuwen'}</Btn></>}>
         <Tegel icon={ShieldCheck} label="Klanten" n={klanten.length} sub={`${klanten.reduce((s, k) => s + k.items.length, 0)} onderdelen`} on={filter === 'alle'} onClick={() => setFilter('alle')} />
         <Tegel icon={XCircle} label="Met fouten" n={tel.err} kleur={tel.err ? 'rd' : 'gr'} sub="mislukt of te oud" on={filter === 'err'} onClick={() => setFilter(filter === 'err' ? 'alle' : 'err')} />

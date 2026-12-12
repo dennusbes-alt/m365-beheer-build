@@ -816,7 +816,10 @@ def _gelicentieerd(c: Ctx, sid: str, seats: list[dict]) -> tuple[set, str]:
 
 
 _LIC: dict = {}
-SEAT_ACTIE = {'activeren': ('License', 'beschermd (actief)'), 'archiveren': ('Unlicense', 'gearchiveerd'), 'pauzeren': ('Pause', 'gepauzeerd')}
+# v2.149: 'Unlicense' is NIET archiveren: de seat wordt 'niet beschermd' en Datto wist de back-ups na 30 dagen (archiveren kan niet via de API;
+# Datto archiveert zelf als de gebruiker uit Microsoft 365 verwijderd is). 'archiveren' blijft als oude naam voor 'stoppen'.
+SEAT_ACTIE = {'activeren': ('License', 'beschermd (actief)'), 'stoppen': ('Unlicense', 'uit de back-up gehaald (Datto wist de gegevens na 30 dagen)'),
+              'archiveren': ('Unlicense', 'uit de back-up gehaald (Datto wist de gegevens na 30 dagen)'), 'pauzeren': ('Pause', 'gepauzeerd (gegevens blijven bewaard, telt nog als licentie)')}
 
 
 @api('bk.saas.seat')
@@ -927,7 +930,7 @@ def bk_saas_seats(c: Ctx, b: dict) -> dict:
         if s['status'] == 'unprotected' and s['type'] == 'User':
             adres = str(s['address'] or s['name']).lower()
             if adres in met_lic:
-                s.update(status='err', licensed=True, message='Niet beschermd, maar heeft wel een Microsoft 365-licentie: beveiligen (actief) of archiveren als de medewerker uit dienst is.')
+                s.update(status='err', licensed=True, message='Niet beschermd, maar heeft wel een Microsoft 365-licentie: beschermen. Uit dienst? Dan eerst de licentie eraf halen.')
             elif tid:
                 s['message'] = 'Niet beschermd (geen Microsoft 365-licentie): geen actie nodig.'
     _dienst_status(sid, seats, nu)
@@ -1380,6 +1383,11 @@ def opwarmen(staat) -> None:
         try:
             from .h_aankondiging import planner as akplanner
             akplanner(staat)   # geplande aankondigingen aan medewerkers van klanten versturen (elke 5 minuten kijken)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from .h_saasbeleid import planner as saasplanner
+            saasplanner(staat)   # Datto SaaS Protection gelijk houden met de mailboxlicenties (klanten met beleid 'automatisch')
         except Exception:  # noqa: BLE001
             pass
         try:

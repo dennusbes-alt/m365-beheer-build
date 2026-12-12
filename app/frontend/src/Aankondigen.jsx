@@ -20,18 +20,18 @@ const morgen9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setH
 const isoLokaal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 // klant: {companyId?, company?, tid?} (leeg = de geopende klant in Microsoft 365 beheer); extra: {projectId, taskId}
-export function aankondigen({ product, klant = {}, extra = {} }) {
-  return openModal((close) => <Venster product={product} klant={klant} extra={extra} close={close} />, { wide: true });
+export function aankondigen({ product, klant = {}, extra = {}, velden = {} }) {
+  return openModal((close) => <Venster product={product} klant={klant} extra={extra} begin={velden} close={close} />, { wide: true });
 }
 
-function Venster({ product: begin, klant, extra, close }) {
+function Venster({ product: begin, klant, extra, begin: beginVelden, close }) {
   const [lijst, setLijst] = useState([]);
   const [product, setProduct] = useState(begin || '');
   const [d, setD] = useState(null);
   const [aan, setAan] = useState([]);
   const [afd, setAfd] = useState('');
   const [cc, setCc] = useState(true);
-  const [velden, setVelden] = useState({});
+  const [velden, setVelden] = useState(beginVelden || {});
   const [tekst, setTekst] = useState('');
   const [wanneer, setWanneer] = useState('nu');
   const [moment, setMoment] = useState(isoLokaal(morgen9()));
@@ -93,7 +93,8 @@ function Venster({ product: begin, klant, extra, close }) {
             <div className="ak-sub"><Eye size={14} /> Wat er in staat</div>
             <div className="ak-samen"><b>{d.tekst.onderwerp}</b><p>{d.tekst.inleiding}</p><small>Wat is het? · Waarom? · Wat merk je? · Wat moet je doen? · Hulp nodig?</small></div>
             {d.product.velden.map((v) => <label key={v.k} className="ak-rij"><span>{v.l}</span>
-              <input value={velden[v.k] || ''} onChange={(e) => setVelden({ ...velden, [v.k]: e.target.value })} /></label>)}
+              {v.opties ? <select value={velden[v.k] || v.opties[0]} onChange={(e) => setVelden({ ...velden, [v.k]: e.target.value })}>{v.opties.map((o) => <option key={o}>{o}</option>)}</select>
+                : <input value={velden[v.k] || ''} onChange={(e) => setVelden({ ...velden, [v.k]: e.target.value })} />}</label>)}
             <label className="ak-rij kol"><span>Eigen toevoeging (optioneel)</span>
               <textarea rows={3} value={tekst} onChange={(e) => setTekst(e.target.value)} placeholder="Bijv. 'Donderdag om 10:00 lopen we langs om te helpen.'" /></label>
             <Btn s icon={Eye} onClick={toon}>Voorbeeld bekijken</Btn>
