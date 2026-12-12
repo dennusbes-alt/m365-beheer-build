@@ -106,7 +106,35 @@ def _uitleg_producten() -> list[dict]:
 
 
 def producten() -> list[dict]:
-    return PRODUCTEN + _uitleg_producten()
+    from .h_werkplek_uitleg import PRODUCTEN as WERKPLEK
+    return PRODUCTEN + WERKPLEK + _uitleg_producten()
+
+
+def groep_van(p: dict) -> str:
+    from .h_werkplek_uitleg import GROEP_VAN
+    return p.get('groep') or GROEP_VAN.get(p['key']) or 'overig'
+
+
+def keys_van(b: dict) -> list[str]:
+    """De gekozen onderwerpen: {products: [...]} of {product}; dubbele weg, volgorde zoals gekozen."""
+    ks = [str(x) for x in (b.get('products') or []) if str(x)] or ([str(b['product'])] if b.get('product') else [])
+    uit = list(dict.fromkeys(ks))
+    if not uit:
+        raise ApiFout('Kies minstens één onderwerp.')
+    if len(uit) > 25:
+        raise ApiFout('Maximaal 25 onderwerpen in één mail.')
+    return uit
+
+
+def velden_van(ps: list[dict]) -> list[dict]:
+    """Invulvelden van alle gekozen onderwerpen samen (zelfde veld één keer)."""
+    gezien, uit = set(), []
+    for p in ps:
+        for v in p.get('velden') or []:
+            if v['k'] not in gezien:
+                gezien.add(v['k'])
+                uit.append(v)
+    return uit
 
 
 def product(key: str) -> dict:
@@ -120,9 +148,11 @@ def _vul(t: str, w: dict) -> str:
     return re.sub(r'\{(\w+)\}', lambda m: str(w.get(m.group(1), m.group(0))), t)
 
 
-def tekst_van(p: dict, waarden: dict, extra: str = '') -> dict:
-    """Pure functie: de teksten met ingevulde waarden. waarden: klant, servicedesk, deadline, start, extensie."""
+def waarden_van(waarden: dict) -> dict:
+    """Pure functie: de invulwaarden (ook afgeleide zoals extensie_stap en voor_stap) voor aankondiging en handleiding."""
     w = dict(waarden)
+    from .h_werkplek_uitleg import afgeleid
+    afgeleid(w)
     w['deadline_tekst'] = f" vóór {w['deadline']}" if w.get('deadline') else ''
     auto = str(w.get('extensie') or '').lower().startswith('j')
     w['extensie_tekst'] = '; dat doet de servicedesk automatisch op je werkplek' if auto else ''
@@ -136,10 +166,30 @@ def tekst_van(p: dict, waarden: dict, extra: str = '') -> dict:
     w['voor_stap'] = {'organisatie': 'Selecteer de nieuwe wachtwoorden en zet ze in de map Algemeen (voor iedereen in de organisatie). Controleer of er geen persoonlijke wachtwoorden tussen zitten.',
                       'afdeling': f'Selecteer de nieuwe wachtwoorden en zet ze in de map {m}: dan zien alleen collega\'s van {m} ze. Maak per afdeling of team een eigen bestand.',
                       'persoon': 'Let op: persoonlijke wachtwoorden kun je niet importeren. Voeg ze toe met de MyGlue-extensie (bij het opslaan "Personal Password" op Yes) of in MyGlue met "Only me" bij de beveiliging. Importeer alleen wachtwoorden die je met collega\'s deelt.'}.get(voor, '')
+    return w
+
+
+def tekst_van(p: dict, waarden: dict, extra: str = '', bijlage: bool = False) -> dict:
+    """Pure functie: de teksten met ingevulde waarden. waarden: klant, servicedesk, deadline, start, extensie.
+    bijlage = er gaat een handleiding (PDF) mee; de mail verwijst ernaar."""
+    w = waarden_van(waarden)
     inl = _vul(p['inleiding'], w) + (f" Dat begint {w['start']}." if w.get('start') and p['key'] == 'phishing' else '')
     return {'onderwerp': _vul(p['onderwerp'], w), 'inleiding': inl, 'wat': _vul(p['wat'], w), 'waarom': _vul(p['waarom'], w), 'merk': _vul(p['merk'], w),
             'doe': [y for y in (_vul(x, w) for x in p['doe']) if y.strip()], 'hulp': _vul(p['hulp'], w), 'extra': extra.strip(),
-            'links': [{'label': a, 'url': b} for a, b in p.get('links') or []]}
+            'links': [{'label': a, 'url': b} for a, b in p.get('links') or []], 'bijlage': bool(bijlage)}
+
+
+def handleiding_pdf(p: dict, waarden: dict) -> tuple[str, bytes] | None:
+    """(bestandsnaam, PDF) van de uitgebreide handleiding bij dit onderwerp, of None als er geen is."""
+    from . import h_handleiding as H
+    from .h_handleiding_pdf import maak_pdf
+    w = waarden_van(waarden)
+    h = H.inhoud(p['key'], w)
+    if not h:
+        return None
+    t = tekst_van(p, waarden)
+    naam = re.sub(r'[^A-Za-z0-9 -]+', '', t['onderwerp']).strip()[:70] or 'Handleiding'
+    return f'Handleiding - {naam}.pdf', maak_pdf(h, t, str(waarden.get('klant') or ''))
 
 
 def html_van(t: dict, klant: str, afzender: str) -> str:
@@ -153,6 +203,8 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
     doe = ''.join(f'<li style="margin:0 0 6px">{e(x)}</li>' for x in t['doe'])
     extra = (f'<tr><td style="padding:14px 0 0"><div style="padding:12px 14px;background:#f2f6f9;border-left:3px solid {KLEUR};color:{LEI};font-size:14px;line-height:1.5">'
              f"{'<br>'.join(e(x) for x in t['extra'].splitlines())}</div></td></tr>") if t.get('extra') else ''
+    bijl = (f'<tr><td style="padding:16px 0 0"><div style="padding:12px 14px;background:#e6f5ec;border-left:3px solid #2e9e5b;color:{LEI};font-size:14px;line-height:1.5">'
+            f'<b>In de bijlage: een handleiding stap voor stap.</b> Met plaatjes van wat je op je scherm ziet en voorbeelden. Open de PDF en volg de stappen in je eigen tempo.</div></td></tr>') if t.get('bijlage') else ''
     links = blok('Downloaden en meer informatie', ''.join(
         f'<div style="margin:6px 0"><a href="{e(x["url"])}" style="color:{KLEUR};font-weight:bold;text-decoration:underline">{e(x["label"])}</a></div>' for x in t['links'])) if t.get('links') else ''
     return (f'<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(t["onderwerp"])}</title></head>'
@@ -165,9 +217,70 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
             f'<p style="margin:8px 0 0;color:{LEI};font-size:14px;line-height:1.55">{e(t["inleiding"])}</p>'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
             f'{blok("Wat is het?", e(t["wat"]))}{blok("Waarom?", e(t["waarom"]))}{blok("Wat merk je?", e(t["merk"]))}'
-            f'{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{links}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
+            f'{bijl}{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{links}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
             f'<p style="margin:22px 0 0;color:{LEI};font-size:14px">Met vriendelijke groet,<br><b>{e(afzender)}</b><br>Justdata ICT, namens {e(klant)}</p></td></tr>'
             f'</table></td></tr></table></body></html>')
+
+
+def samen_html(ts: list[dict], klant: str, afzender: str, onderwerp: str, extra: str = '', bijlagen: int = 0) -> str:
+    """Pure functie: één mail met meerdere onderwerpen, elk volledig uitgelegd (wat, waarom, wat merk je, wat doe je, links)."""
+    from .h_mail import DONKER, KLEUR, LEI
+    e = html.escape
+
+    def blok(kop, tekst):
+        return (f'<div style="margin-top:10px"><div style="font-size:12px;font-weight:bold;color:{KLEUR};text-transform:uppercase;letter-spacing:.4px">{e(kop)}</div>'
+                f'<div style="margin-top:3px;color:{LEI};font-size:14px;line-height:1.55">{tekst}</div></div>')
+    inhoud = ''.join(f'<li style="margin:0 0 4px">{e(t["onderwerp"])}</li>' for t in ts)
+    delen = ''
+    for i, t in enumerate(ts, 1):
+        doe = ''.join(f'<li style="margin:0 0 6px">{e(x)}</li>' for x in t['doe'])
+        links = ''.join(f'<div style="margin:4px 0"><a href="{e(x["url"])}" style="color:{KLEUR};font-weight:bold;text-decoration:underline">{e(x["label"])}</a></div>' for x in t.get('links') or [])
+        delen += (f'<tr><td style="padding:22px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+                  f'<td width="34" valign="top"><div style="width:28px;height:28px;border-radius:14px;background:{KLEUR};color:#fff;font-weight:bold;font-size:14px;line-height:28px;text-align:center">{i}</div></td>'
+                  f'<td valign="top"><div style="font-size:17px;font-weight:bold;color:{DONKER};line-height:1.3;padding-top:3px">{e(t["onderwerp"])}</div>'
+                  f'<div style="margin-top:6px;color:{LEI};font-size:14px;line-height:1.55">{e(t["inleiding"])}</div>'
+                  f'{blok("Wat is het?", e(t["wat"]))}{blok("Waarom?", e(t["waarom"]))}{blok("Wat merk je?", e(t["merk"]))}'
+                  f'{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}'
+                  f'{blok("Links", links) if links else ""}'
+                  f'{blok("Handleiding", "In de bijlage: <b>Handleiding - " + e(t["onderwerp"]) + "</b> (stap voor stap, met plaatjes).") if t.get("bijlage") else ""}'
+                  f'</td></tr></table></td></tr>')
+    bijl = (f'<tr><td style="padding:16px 0 0"><div style="padding:12px 14px;background:#e6f5ec;border-left:3px solid #2e9e5b;color:{LEI};font-size:14px;line-height:1.5">'
+            f'<b>In de bijlage: {bijlagen} handleiding{"en" if bijlagen != 1 else ""} stap voor stap.</b> Eén per onderwerp, met plaatjes van wat je op je scherm ziet en voorbeelden. '
+            f'Neem ze rustig door, in de volgorde hieronder.</div></td></tr>') if bijlagen else ''
+    ext = (f'<tr><td style="padding:14px 0 0"><div style="padding:12px 14px;background:#f2f6f9;border-left:3px solid {KLEUR};color:{LEI};font-size:14px;line-height:1.5">'
+           f"{'<br>'.join(e(x) for x in extra.splitlines())}</div></td></tr>") if extra.strip() else ''
+    hulp = ts[0]['hulp'] if ts else ''
+    return (f'<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(onderwerp)}</title></head>'
+            f'<body style="margin:0;padding:0;background:#eef2f5"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f5">'
+            f'<tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" '
+            f'style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;overflow:hidden;font-family:Lato,Segoe UI,Arial,sans-serif">'
+            f'<tr><td style="background:{KLEUR};padding:16px 24px;color:#ffffff;font-size:13px">Namens <b>{e(klant)}</b> &middot; Justdata ICT</td></tr>'
+            f'<tr><td style="padding:24px"><h1 style="margin:0 0 12px;font-size:20px;color:{DONKER}">{e(onderwerp)}</h1>'
+            f'<p style="margin:0 0 4px;color:{LEI};font-size:14px">Beste {{voornaam}},</p>'
+            f'<p style="margin:8px 0 0;color:{LEI};font-size:14px;line-height:1.55">Hieronder lees je per onderwerp wat het is, waarom het belangrijk is en wat je moet doen. Het gaat om:</p>'
+            f'<ol style="margin:8px 0 0;padding-left:22px;color:{LEI};font-size:14px;line-height:1.5">{inhoud}</ol>'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{bijl}{ext}{delen}'
+            f'<tr><td style="padding:22px 0 0"><div style="font-size:13px;font-weight:bold;color:{KLEUR};text-transform:uppercase;letter-spacing:.4px">Hulp nodig?</div>'
+            f'<div style="margin-top:4px;color:{LEI};font-size:14px;line-height:1.55">{e(hulp)}</div></td></tr></table>'
+            f'<p style="margin:22px 0 0;color:{LEI};font-size:14px">Met vriendelijke groet,<br><b>{e(afzender)}</b><br>Justdata ICT, namens {e(klant)}</p></td></tr>'
+            f'</table></td></tr></table></body></html>')
+
+
+def opbouw(keys: list[str], waarden: dict, extra: str, afzender: str, met_handleiding: bool = True, onderwerp: str = '') -> dict:
+    """De mail (onderwerp + html) voor één of meer onderwerpen, plus de handleidingen die meegaan."""
+    from .h_handleiding import heeft
+    ps = [product(k) for k in keys]
+    klant = str(waarden.get('klant') or '')
+    hl = [p['key'] for p in ps if met_handleiding and heeft(p['key'])]
+    if len(ps) == 1:
+        t = tekst_van(ps[0], waarden, extra, bijlage=bool(hl))
+        ond, body = t['onderwerp'], html_van(t, klant, afzender)
+    else:
+        ts = [tekst_van(p, waarden, bijlage=p['key'] in hl) for p in ps]
+        ond = onderwerp.strip() or (f'Welkom bij {klant}: alles om goed te starten ({len(ps)} onderwerpen)' if any(p['key'] == 'w:welkom' for p in ps)
+                                    else f'Uitleg voor je werk bij {klant}: {len(ps)} onderwerpen')
+        body = samen_html(ts, klant, afzender, ond, extra, len(hl))
+    return {'onderwerp': ond, 'html': body, 'handleidingen': [{'product': k, 'waarden': waarden} for k in hl]}
 
 
 def _voornaam(naam: str, mail: str) -> str:
@@ -293,14 +406,36 @@ def _antwoordadres() -> str:
         return ''
 
 
+def _bijlagen(inhoud: dict) -> list[dict]:
+    """De handleiding (PDF) als bijlage, op het moment van versturen gemaakt (ook bij geplande aankondigingen)."""
+    import base64
+    lijst = list(inhoud.get('handleidingen') or []) + ([inhoud['handleiding']] if inhoud.get('handleiding') else [])
+    uit, totaal = [], 0
+    for hl in lijst:
+        try:
+            r = handleiding_pdf(product(hl['product']), hl.get('waarden') or {})
+        except Exception as e:  # noqa: BLE001
+            log.warning('Handleiding bij aankondiging niet gemaakt: %s', e)
+            continue
+        if not r:
+            continue
+        totaal += len(r[1])
+        if totaal > 2_700_000:   # grens van één mail via Graph (bijlagen inline)
+            log.warning('Handleidingen bij aankondiging: te groot, %s niet meegestuurd', r[0])
+            continue
+        uit.append({'name': r[0], 'type': 'application/pdf', 'data': base64.b64encode(r[1]).decode()})
+    return uit
+
+
 def _versturen(van: str, inhoud: dict, aan: list[dict], cc: list[str]) -> tuple[int, list[str]]:
     """Per ontvanger een persoonlijke mail; de kopie-ontvangers krijgen één mail met de lijst. (aantal gelukt, fouten)"""
     from .h_mail import verstuur
     antw = _antwoordadres()
+    bijl = _bijlagen(inhoud)
     goed, fout = 0, []
     for o in aan:
         try:
-            verstuur(van, [o['mail']], inhoud['onderwerp'], inhoud['html'].replace('{voornaam}', html.escape(_voornaam(o.get('name'), o['mail']))), antwoord=antw)
+            verstuur(van, [o['mail']], inhoud['onderwerp'], inhoud['html'].replace('{voornaam}', html.escape(_voornaam(o.get('name'), o['mail']))), antwoord=antw, bijlagen=bijl)
             goed += 1
         except ApiFout as e:
             if not goed and e.status in (401, 403) or 'mag de app nog niet' in str(e):
@@ -314,7 +449,7 @@ def _versturen(van: str, inhoud: dict, aan: list[dict], cc: list[str]) -> tuple[
             f'border:1px solid #f0d58a;border-radius:8px;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#323841">Ter informatie: deze aankondiging is '
             f'persoonlijk verstuurd aan {goed} medewerker(s):<br>{lijst}</div>', 1)
         try:
-            verstuur(van, cc, 'Kopie: ' + inhoud['onderwerp'], kopie, antwoord=antw)
+            verstuur(van, cc, 'Kopie: ' + inhoud['onderwerp'], kopie, antwoord=antw, bijlagen=bijl)
         except ApiFout as e:
             fout.append(f"kopie: {str(e)[:120]}")
     return goed, fout
@@ -329,34 +464,65 @@ def _ik_naam(c: Ctx) -> tuple[str, str]:
 # ---------------------------------------------------------------- API
 @api('ak.producten')
 def ak_producten(c: Ctx, b: dict) -> dict:
-    return {'items': [{'key': p['key'], 'title': p['title'], 'taak': p['taak'], 'velden': p['velden'], 'eigen': not p['key'].startswith('u:')} for p in producten()]}
+    from .h_handleiding import heeft
+    from .h_werkplek_uitleg import GROEPEN, NIEUW
+    return {'items': [{'key': p['key'], 'title': p['title'], 'taak': p['taak'], 'velden': p['velden'], 'eigen': not p['key'].startswith('u:'), 'handleiding': heeft(p['key']),
+                       'groep': groep_van(p)} for p in producten()],
+            'groups': [{'k': k, 'l': l} for k, l in GROEPEN], 'nieuw': NIEUW}
 
 
 @api('ak.voorbereiden')
 def ak_voorbereiden(c: Ctx, b: dict) -> dict:
     """{product, companyId?, company?}: medewerkers, contactpersoon en de tekst (voorbeeld)."""
-    p = product(str(b.get('product') or ''))
+    ps = [product(k) for k in keys_van(b)]
+    p = ps[0]
     cx, klant, cid = _klant(c, b)
     mw = _medewerkers(cx)
     con = _contact(cid)
     t = tekst_van(p, {'klant': klant, 'servicedesk': _servicedesk()})
     eerder = [x for x in _lees().values() if x.get('tid') == cx.t.id and x.get('product') == p['key']]
-    return {'product': {'key': p['key'], 'title': p['title'], 'velden': p['velden']}, 'klant': klant, 'tid': cx.t.id, 'medewerkers': mw, 'contact': con,
+    from .h_handleiding import heeft
+    return {'product': {'key': p['key'], 'title': p['title'] if len(ps) == 1 else f'{len(ps)} onderwerpen', 'velden': velden_van(ps), 'handleiding': any(heeft(x['key']) for x in ps)},
+            'products': [{'key': x['key'], 'title': x['title'], 'handleiding': heeft(x['key'])} for x in ps],
+            'klant': klant, 'tid': cx.t.id, 'medewerkers': mw, 'contact': con,
             'tekst': t, 'eerder': sorted(eerder, key=lambda x: -float(x.get('when') or 0))[:5]}
 
 
 @api('ak.voorbeeld')
 def ak_voorbeeld(c: Ctx, b: dict) -> dict:
-    p = product(str(b.get('product') or ''))
     naam, _ = _ik_naam(c)
-    t = tekst_van(p, {**(b.get('velden') or {}), 'klant': str(b.get('klant') or ''), 'servicedesk': _servicedesk()}, str(b.get('extra') or ''))
-    return {'html': html_van(t, str(b.get('klant') or ''), naam or 'Justdata').replace('{voornaam}', 'Anna'), 'onderwerp': t['onderwerp']}
+    o = opbouw(keys_van(b), {**(b.get('velden') or {}), 'klant': str(b.get('klant') or ''), 'servicedesk': _servicedesk()}, str(b.get('extra') or ''),
+               naam or 'Justdata', b.get('handleiding', True) is not False, str(b.get('subject') or ''))
+    return {'html': o['html'].replace('{voornaam}', 'Anna'), 'onderwerp': o['onderwerp'], 'attachments': len(o['handleidingen'])}
+
+
+@api('ak.handleiding')
+def ak_handleiding(c: Ctx, b: dict) -> dict:
+    """{product, klant, velden}: de handleiding als PDF in Downloads, en openen."""
+    from pathlib import Path
+    from .h_rapport import _openen
+    w = {**(b.get('velden') or {}), 'klant': str(b.get('klant') or ''), 'servicedesk': _servicedesk()}
+    map_ = Path.home() / 'Downloads'
+    map_.mkdir(exist_ok=True)
+    namen = []
+    for k in keys_van(b)[:8]:
+        r = handleiding_pdf(product(k), w)
+        if not r:
+            continue
+        pad = map_ / r[0]
+        pad.write_bytes(r[1])
+        _openen(pad)
+        namen.append(r[0])
+    if not namen:
+        raise ApiFout('Voor dit onderwerp is er nog geen handleiding.')
+    return {'names': namen, 'name': namen[0]}
 
 
 @api('ak.versturen')
 def ak_versturen(c: Ctx, b: dict) -> dict:
     """{product, companyId?|geopende klant, aan: [{mail, name}], cc: [mail], velden, extra, when?: epoch-seconden, projectId?, taskId?}"""
-    p = product(str(b.get('product') or ''))
+    keys = keys_van(b)
+    p = product(keys[0])
     cx, klant, cid = _klant(c, b)
     aan = [{'mail': str(x['mail']).strip(), 'name': str(x.get('name') or '')} for x in b.get('aan') or [] if str(x.get('mail') or '').strip()]
     if not aan:
@@ -367,22 +533,40 @@ def ak_versturen(c: Ctx, b: dict) -> dict:
     naam, van = _ik_naam(c)
     if not van:
         raise ApiFout('Je e-mailadres is niet bekend; log opnieuw in.')
-    t = tekst_van(p, {**(b.get('velden') or {}), 'klant': klant, 'servicedesk': _servicedesk()}, str(b.get('extra') or ''))
-    inhoud = {'onderwerp': t['onderwerp'], 'html': html_van(t, klant, naam or 'Justdata')}
+    waarden = {**(b.get('velden') or {}), 'klant': klant, 'servicedesk': _servicedesk()}
+    o = opbouw(keys, waarden, str(b.get('extra') or ''), naam or 'Justdata', b.get('handleiding', True) is not False, str(b.get('subject') or ''))
+    inhoud = {'onderwerp': o['onderwerp'], 'html': o['html'], 'handleidingen': o['handleidingen']}
+    t = {'onderwerp': o['onderwerp']}
+    titel = p['title'] if len(keys) == 1 else f"{len(keys)} onderwerpen: " + ', '.join(product(k)['title'] for k in keys)
     when = float(b.get('when') or 0)
     ak_id = uuid.uuid4().hex[:12]
-    meta = {'id': ak_id, 'tid': cx.t.id, 'klant': klant, 'companyId': cid, 'product': p['key'], 'title': p['title'], 'onderwerp': t['onderwerp'],
+    meta = {'id': ak_id, 'tid': cx.t.id, 'klant': klant, 'companyId': cid, 'product': p['key'], 'products': keys, 'title': titel[:300], 'onderwerp': t['onderwerp'], 'ticketId': b.get('ticketId'),
             'aan': aan, 'cc': cc, 'van': van, 'by': naam or van, 'at': time.time(), 'projectId': b.get('projectId'), 'taskId': b.get('taskId')}
     if when > time.time() + 120:
         _inhoud_zet(ak_id, inhoud)
         _zet(ak_id, {**meta, 'when': when, 'status': 'gepland'})
         moment = datetime.fromtimestamp(when).strftime('%d-%m-%Y %H:%M')
-        c.L(f"Aankondiging '{p['title']}' gepland op {moment} voor {len(aan)} medewerker(s) van {klant.rstrip('.')}.")
+        _ticket_notitie(b, f"Uitleg gepland op {moment} voor {', '.join(x['mail'] for x in aan[:10])}", titel, len(o['handleidingen']))
+        c.L(f"Aankondiging '{titel[:120]}' gepland op {moment} voor {len(aan)} medewerker(s) van {klant.rstrip('.')}.")
         return {'text': f'Gepland op {moment} voor {len(aan)} medewerker(s). De app van een ingelogde collega verstuurt hem op dat moment.', 'id': ak_id}
     goed, fout = _versturen(van, inhoud, aan, cc)
     _zet(ak_id, {**meta, 'when': time.time(), 'status': 'verstuurd' if goed else 'fout', 'sent': goed, 'errors': fout[:20]})
-    c.L(f"Aankondiging '{p['title']}' verstuurd aan {goed} medewerker(s) van {klant.rstrip('.')}" + (f'; {len(fout)} niet gelukt' if fout else '') + '.')
+    if goed:
+        _ticket_notitie(b, f"Uitleg verstuurd aan {', '.join(x['mail'] for x in aan[:10])}", titel, len(o['handleidingen']))
+    c.L(f"Aankondiging '{titel[:120]}' verstuurd aan {goed} medewerker(s) van {klant.rstrip('.')}" + (f'; {len(fout)} niet gelukt' if fout else '') + '.')
     return {'text': f'Verstuurd aan {goed} medewerker(s)' + (f'; niet gelukt: {"; ".join(fout[:3])}' if fout else '.'), 'sent': goed, 'errors': fout}
+
+
+def _ticket_notitie(b: dict, kop: str, titel: str, n: int) -> None:
+    """Vanuit een ticket: notitie met wat er verstuurd of gepland is (fout = alleen logboek)."""
+    if not b.get('ticketId'):
+        return
+    try:
+        from . import h_autotask as A
+        tekst = f"{kop}.\nOnderwerp(en): {titel}." + (f"\nMet {n} handleiding(en) als bijlage (PDF)." if n else '')
+        A._notitie(A._at(), int(b['ticketId']), 'Uitleg aan medewerker', tekst, A._instellingen())
+    except Exception as e:  # noqa: BLE001
+        log.info('Notitie uitleg op ticket niet gelukt: %s', str(e)[:150])
 
 
 @api('ak.lijst')

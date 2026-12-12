@@ -5407,6 +5407,20 @@ button.prb-tegel:not(:disabled) { cursor: pointer; }
 .ak-cc { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; margin-top: 6px; }
 .ak-samen { background: #f4f8fb; border-left: 3px solid #1b7ea9; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 8px; }
 .ak-samen p { margin: 4px 0; } .ak-samen small { color: #5b6573; }
+.ak-hl { background: #e6f5ec; border-left: 3px solid #2e9e5b; padding: 8px 12px; border-radius: 6px; margin: 8px 0; font-size: 13px; }
+.ak-hl label { display: flex; align-items: center; gap: 6px; cursor: pointer; } .ak-hl small { display: block; color: #5b6573; margin-top: 3px; }
+.ak-hl-knoppen { display: flex; gap: 8px; flex-wrap: wrap; }
+.ak-onderwerpen { margin-bottom: 10px; }
+.ak-link { border: 0; background: none; color: #1b7ea9; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; margin-left: 8px; padding: 0; }
+.ak-groepen { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; max-height: 300px; overflow: auto; padding: 8px; border: 1px solid #e1e7ee; border-radius: 8px; background: #fafcfd; }
+.ak-groep { display: flex; flex-direction: column; gap: 2px; } .ak-groep > b { font-size: 12px; color: #003f6b; text-transform: uppercase; letter-spacing: .3px; margin-bottom: 2px; }
+.ak-groep label { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.ak-groep label:hover { background: #eef5fa; } .ak-groep label.aan { background: #e3f4fb; font-weight: 600; }
+.ak-groep label span { flex: 1; } .ak-pdf { color: #2e9e5b; flex: 0 0 auto; }
+.ak-los { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.ak-los input { flex: 1; min-width: 200px; } .ak-los .chip { display: inline-flex; gap: 4px; align-items: center; background: #e3f4fb; border-radius: 12px; padding: 2px 8px; font-size: 12px; }
+.ak-los .chip button { border: 0; background: none; cursor: pointer; padding: 0; display: inline-flex; }
+.ak-samen ol { margin: 4px 0 4px 18px; padding: 0; }
 .ak-vb { border: 1px solid #d5dce4; border-radius: 8px; overflow: hidden; }
 .ak-vb-kop { display: flex; justify-content: space-between; padding: 6px 10px; background: #eef2f5; font-size: 13px; } .ak-vb-kop button { border: 0; background: none; cursor: pointer; }
 .ak-vb iframe { width: 100%; height: 420px; border: 0; background: #eef2f5; }

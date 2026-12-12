@@ -325,6 +325,7 @@ ACTIES = {
     'sd.contact.mail': ('id', lambda b, d, r: _log(r)),
     'pf.vpn.mail': ('ticketId', lambda b, d, r: _log(r)),
     'sd.todo.nieuw': ('ticketId', lambda b, d, r: _log(r)),
+    'ak.versturen': ('ticketId', lambda b, d, r: _log(r) or 'Uitleg aan medewerker verstuurd.'),
     'px.inkoop.bestel': ('ticketId', lambda b, d, r: f"Zelf besteld in Pax8 voor {_kort(b.get('companyName'), 80)}: {_kort((d or {}).get('what'), 200)}."),
     'px.inkoop.wijzig': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement aangepast.'),
     'px.inkoop.opzeggen': ('ticketId', lambda b, d, r: _kort((d or {}).get('what'), 200) or 'Pax8-abonnement opgezegd.'),

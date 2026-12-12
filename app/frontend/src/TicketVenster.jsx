@@ -6,7 +6,7 @@ import { functiesVoorAi } from './functies.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo,
-  ClipboardList, Laptop, Mail, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
+  ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Card, Chip, Loading } from './ui.jsx';
@@ -486,6 +486,8 @@ function Acties({ d, t, omg, klaar, onClose }) {
         {heeftServer && <Actie icon={Server} titel="Serveraccount aanmaken" uitleg={`Kopie van een bestaande gebruiker op ${cfg.dc}${cfg.domain ? ` (${cfg.domain})` : ''}, via Datto RMM${cfg.auto ? ' (domeincontroller automatisch herkend)' : ''}`} onClick={() => nieuweGebruiker(t, omg, { alleenServer: true }).then(klaar)} />}
         <Actie icon={Laptop} titel="Thuiswerken (VPN en server)" uitleg="VPN-gebruiker aanmaken of kiezen en de contactpersoon van het ticket het VPN-bestand en de verbinding met de server (.rdp) mailen"
           onClick={() => vpnMailen({ ticket: t }).then(klaar)} />
+        <Actie icon={Megaphone} titel="Uitleg aan medewerker" uitleg="Duidelijke mail met per onderwerp een handleiding stap voor stap (PDF): bijv. MFA, Windows Hello, VPN en de server, Outlook, Teams. Meerdere onderwerpen samen in één mail"
+          onClick={() => import('./Aankondigen.jsx').then((m) => m.uitlegTicket(t)).then((x) => x && klaar())} />
         <Actie icon={MonitorDown} titel="Datto-component uitvoeren" uitleg={heeftInstall ? `Op gekozen computer(s), bijv. de vaste set ${cfg.installLabel ? `'${cfg.installLabel}' ` : ''}van deze klant: ${cfg.install.join(', ')}` : 'Een of meer componenten (bijv. Office, printer) op gekozen computer(s) via Datto RMM'}
           onClick={() => componentUitvoeren(t, [], heeftInstall ? cfg.install : [], heeftInstall ? cfg.installLabel : '').then(klaar)} />
         {!heeftServer && <OmgevingInrichten t={t} omg={omg} directie={d.directie} />}

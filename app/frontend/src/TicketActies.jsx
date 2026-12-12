@@ -1,7 +1,7 @@
 // Acties vanuit een ticket: nieuwe gebruiker (servergebruiker via Datto op de domeincontroller + Microsoft 365-account + licentie)
 // en computerinstallatie (Datto-componenten van de klant op een gekozen pc). Instellen per klant: Instellingen > Datto RMM.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus, XCircle } from 'lucide-react';
+import { CheckCircle2, Cloud, HardDrive, KeyRound, Loader2, Megaphone, MonitorDown, Package, Play, RefreshCw, Search, Server, UserMinus, UserPlus, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { Btn, Check, Chip, Loading, genPw } from './ui.jsx';
@@ -303,6 +303,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
         {klaar.includes('lic') && <Msg kind="ok">Bestelling doorgegeven ({lic.qty}x {lic.product}{lic.termLabel ? `, ${lic.termLabel}` : ''}). Het ticket wacht op de directie. Zodra de licentie besteld is krijg je een melding;
           open dan het ticket en klik op <b>Gebruiker nu aanmaken</b> (alles staat dan al ingevuld).</Msg>}
         {cfg.sync && klaar.includes('server') && <Msg kind="info">Deze klant synchroniseert met Microsoft 365 (Entra Connect): het Microsoft 365-account verschijnt na de synchronisatie vanzelf. Wijs daarna de licentie toe.</Msg>}
+        {!opts.alleenServer && <UitlegNieuw t={t} naam={`${v.given.trim()} ${v.sur.trim()}`} />}
         <div className="foot"><button className={inProc ? 'btn p' : 'btn'} onClick={() => close(true)}>{inProc ? 'Terug naar de procedure' : 'Sluiten'}</button>
           {licKeuze === 'vrij' && m365 && <button className="btn p" onClick={naarM365}><Cloud size={14} /> Verder: Microsoft 365-account</button>}</div>
       </> : <>
@@ -354,6 +355,7 @@ function NieuweGebruiker({ t, omg, opts, close }) {
             <div className="hint">De directie bestelt in Pax8 en past het contract aan; het ticket wacht zolang op collega. Iedereen ziet in het ticket wie de bestelling oppakt.</div>
             <div className="btns" style={{ margin: '6px 0 0' }}><ZelfInPax8 t={t} sluit={() => close()} uitleg="Jij doet de Pax8-inkoop: regel het meteen zelf, dan hoeft er niets aangevraagd te worden. Daarna maak je het account aan vanuit het ticket." /></div>
           </div>}
+          {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}><Megaphone size={14} /><span style={{ flex: 1 }}><b>Uitleg aan de nieuwe medewerker (optioneel)</b> <span className="hint" style={{ margin: 0 }}>Na het aanmaken: één duidelijke welkomstmail met handleidingen stap voor stap (aanmelden, wachtwoord, MFA, Windows Hello, Outlook, Teams, bestanden; naar keuze ook VPN, server, printer). Ook later via de knop Uitleg aan medewerker in het ticket.</span></span></div>}
           {!opts.alleenServer && <div className="card" style={{ padding: 10, marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}><Package size={14} /><span style={{ flex: 1 }}><b>Hardware nodig?</b> <span className="hint" style={{ margin: 0 }}>Bijv. laptop of headset: zoek in de voorraad of laat het bestellen.</span></span>
             <Btn s icon={Package} onClick={() => productenOpTicket(t)}>Voorraad / bestellen</Btn></div>}
         </>}
@@ -362,6 +364,25 @@ function NieuweGebruiker({ t, omg, opts, close }) {
           <button className="btn p" disabled={!kan} onClick={uitvoeren}><Play size={14} /> {knop}</button></div>
       </>}
     </>);
+}
+
+// Na een nieuwe gebruiker: welkomstmail met handleidingen (optioneel; standaard ingepland op de eerste werkdag kan in het venster)
+function UitlegNieuw({ t, naam }) {
+  const [mail, setMail] = useState('');
+  const [klaar, setKlaar] = useState(false);
+  const open = async () => {
+    const m = await import('./Aankondigen.jsx');
+    const info = await m.productInfo();
+    const r = await m.uitlegTicket(t, { products: info.nieuw || [], aan: mail.trim() ? [mail.trim()] : [] });
+    if (r) setKlaar(true);
+  };
+  return <div className="card" style={{ padding: 10, marginTop: 8 }}>
+    <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={14} /> Uitleg aan {naam || 'de nieuwe medewerker'} (optioneel)</b>
+    {klaar ? <Msg kind="ok">Uitleg verstuurd of ingepland; dat staat ook als notitie in het ticket.</Msg> : <>
+      <div className="hint" style={{ margin: '2px 0 6px' }}>Eén welkomstmail met per onderwerp een duidelijke uitleg en een handleiding stap voor stap (PDF). Je kiest zelf de onderwerpen (bijv. ook VPN en de server) en kunt hem inplannen op de eerste werkdag.</div>
+      <div className="btns" style={{ margin: 0 }}><input type="text" value={mail} onChange={(e) => setMail(e.target.value)} placeholder="E-mailadres van de nieuwe medewerker (als het er al is)" style={{ flex: 1, minWidth: 260 }} />
+        <Btn s v="p" icon={Megaphone} onClick={open}>Uitleg kiezen en versturen</Btn></div></>}
+  </div>;
 }
 
 // ================================================================ Computerinstallatie

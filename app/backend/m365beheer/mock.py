@@ -6912,7 +6912,7 @@ _HLAB._ipps = lambda c: _NEP_IPPS
 # ---- v2.146: printers (status, printserver via Datto, uitrol via Intune) nagebootst
 from . import h_printbeheer as _HPB  # noqa: E402
 
-_PB = {'groups': [{'id': 'pg1', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': ['u1', 'u2']},
+_PRB = {'groups': [{'id': 'pg1', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': ['u1', 'u2']},
                   {'id': 'pg2', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': ['d1']}],
        'pol': [], 'scr': [], 'srv': None, 'jobs': {}, 'n': 0}
 _PB_SRV_UIT = '\n'.join([
@@ -6927,20 +6927,20 @@ _PB_SRV_UIT = '\n'.join([
     'PEVT|{"time":"2026-12-12 08:14","id":372,"level":"Error","message":"The document Factuur 2026-118.pdf, owned by magazijn, failed to print on printer HP Kantoor 2."}',
     'KLAAR'])
 _HPB._connector_info = lambda c: ({'pr3': ['cn1']}, {'cn1': '2026-12-12T00:00:00Z'})
-_HPB._uitrol_lezen = lambda c: ([dict(x) for x in _PB['pol']], [dict(x) for x in _PB['scr']])
-_HPB._groepen_lezen = lambda c: [{k: g[k] for k in ('id', 'name', 'kind')} | {'count': len(g['members'])} for g in _PB['groups']]
-_HPB._groep_leden = lambda c, gid: [{'id': m, 'name': f'Lid {m}', 'upn': '', 'type': 'user'} for m in next(g for g in _PB['groups'] if g['id'] == gid)['members']]
+_HPB._uitrol_lezen = lambda c: ([dict(x) for x in _PRB['pol']], [dict(x) for x in _PRB['scr']])
+_HPB._groepen_lezen = lambda c: [{k: g[k] for k in ('id', 'name', 'kind')} | {'count': len(g['members'])} for g in _PRB['groups']]
+_HPB._groep_leden = lambda c, gid: [{'id': m, 'name': f'Lid {m}', 'upn': '', 'type': 'user'} for m in next(g for g in _PRB['groups'] if g['id'] == gid)['members']]
 
 
 def _pb_groep_maken(c, naam, soort):
-    _PB['n'] += 1
-    g = {'id': f"pgn{_PB['n']}", 'name': naam, 'kind': soort, 'count': 0, 'members': []}
-    _PB['groups'].append(g)
+    _PRB['n'] += 1
+    g = {'id': f"pgn{_PRB['n']}", 'name': naam, 'kind': soort, 'count': 0, 'members': []}
+    _PRB['groups'].append(g)
     return {k: g[k] for k in ('id', 'name', 'kind', 'count')}
 
 
 def _pb_lid(c, gid, oid, erbij):
-    g = next(x for x in _PB['groups'] if x['id'] == gid)
+    g = next(x for x in _PRB['groups'] if x['id'] == gid)
     if erbij and oid not in g['members']:
         g['members'].append(oid)
     if not erbij and oid in g['members']:
@@ -6948,32 +6948,32 @@ def _pb_lid(c, gid, oid, erbij):
 
 
 def _pb_beleid(c, naam, waarden, groepen, bestaand):
-    x = next((p for p in _PB['pol'] if p['id'] == bestaand), None)
+    x = next((p for p in _PRB['pol'] if p['id'] == bestaand), None)
     if not x:
-        x = {'id': f"pol{len(_PB['pol']) + 1}", 'name': naam, 'groups': [], 'values': waarden}
-        _PB['pol'].append(x)
+        x = {'id': f"pol{len(_PRB['pol']) + 1}", 'name': naam, 'groups': [], 'values': waarden}
+        _PRB['pol'].append(x)
     x['groups'] = list(groepen)
     return x['id']
 
 
 def _pb_script(c, naam, inhoud, als, groepen, bestaand):
-    x = next((p for p in _PB['scr'] if p['id'] == bestaand), None)
+    x = next((p for p in _PRB['scr'] if p['id'] == bestaand), None)
     if not x:
-        x = {'id': f"scr{len(_PB['scr']) + 1}", 'name': naam, 'runAs': als, 'groups': []}
-        _PB['scr'].append(x)
+        x = {'id': f"scr{len(_PRB['scr']) + 1}", 'name': naam, 'runAs': als, 'groups': []}
+        _PRB['scr'].append(x)
     x.update(groups=list(groepen), content=inhoud)
     return x['id']
 
 
 def _pb_job(device_uid, naam, comp_re, comp_naam, var):
-    _PB['n'] += 1
-    uid = f"job{_PB['n']}"
-    _PB['jobs'][uid] = {'start': time.time(), 'comp': comp_naam, 'var': var}
+    _PRB['n'] += 1
+    uid = f"job{_PRB['n']}"
+    _PRB['jobs'][uid] = {'start': time.time(), 'comp': comp_naam, 'var': var}
     return {'uid': uid, 'name': naam}
 
 
 def _pb_resultaat(uid, dev):
-    j = _PB['jobs'].get(uid) or {}
+    j = _PRB['jobs'].get(uid) or {}
     if time.time() - j.get('start', 0) < 2:
         return {'status': 'active', 'ok': None, 'output': ''}
     if j.get('comp') == 'Printserver controle':
@@ -7007,7 +7007,7 @@ _pb_res_oud = _pb_resultaat
 
 
 def _pb_resultaat2(uid, dev):
-    j = _PB['jobs'].get(uid) or {}
+    j = _PRB['jobs'].get(uid) or {}
     if j.get('comp') == 'Printers inventaris' and time.time() - j.get('start', 0) >= 2:
         return {'status': 'completed', 'ok': True, 'output': '\n'.join(_PB_INV.get(dev, ['KLAAR']))}
     if j.get('comp') == 'Printer installeren' and time.time() - j.get('start', 0) >= 2:
@@ -7169,7 +7169,7 @@ _pb_res_v148 = _HPB._datto_resultaat
 
 
 def _pb_resultaat3(uid, dev):
-    j = _PB['jobs'].get(uid) or {}
+    j = _PRB['jobs'].get(uid) or {}
     if j.get('comp') == 'Printerdriver bewaren':
         if time.time() - j.get('start', 0) < 3:
             return {'status': 'running', 'ok': None}
