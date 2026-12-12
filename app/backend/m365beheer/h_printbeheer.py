@@ -735,16 +735,48 @@ def _site(c: Ctx) -> dict | None:
     if gekozen:
         return gekozen
     from . import h_rmm as R
-    naam = str(getattr(c.t, 'naam', '') or '')
-    if not naam:
-        return None
-    sites = {}
-    for d in _datto_apparaten():
-        if d.get('siteUid') and R.zelfde_naam(naam, d.get('site') or ''):
-            sites[d['siteUid']] = d.get('site') or ''
-    if len(sites) == 1:
-        uid, n = next(iter(sites.items()))
-        return {'uid': uid, 'name': n, 'auto': True}
+    # v2.146.4: eerst via Autotask: het Autotask-bedrijf van deze tenant = het bedrijf dat in Datto aan de site hangt
+    try:
+        s = _site_via_autotask(c, R)
+        if s:
+            return s
+    except Exception as e:  # noqa: BLE001
+        log.info('Datto-site via Autotask niet gelukt: %s', str(e)[:150])
+    namen = [n for n in {str(getattr(c.t, 'naam', '') or ''), str(getattr(c.t, 'name', '') or '')} if n]
+    try:
+        from .h_koppel import klant
+        k = klant(c.staat, tid=_tid(c))
+        if k.get('company'):
+            namen.append(k['company'])
+    except Exception:  # noqa: BLE001
+        pass
+    for naam in namen:
+        sites = {}
+        for d in _datto_apparaten():
+            if d.get('siteUid') and R.zelfde_naam(naam, d.get('site') or ''):
+                sites[d['siteUid']] = d.get('site') or ''
+        if len(sites) == 1:
+            uid, n = next(iter(sites.items()))
+            return {'uid': uid, 'name': n, 'auto': True}
+    return None
+
+
+def _site_via_autotask(c: Ctx, R) -> dict | None:
+    from .h_koppel import klant
+    cid = klant(c.staat, tid=_tid(c)).get('companyId')
+    eigen = _tid(c) == str(getattr(c.staat.auth, 'home_tenant', '') or '')
+    met_apparaten = {d.get('siteUid') for d in _datto_apparaten() if d.get('siteUid')}
+    treffers = []
+    for uid, st in (R._sites() or {}).items():
+        sc = st.get('autotaskCompanyId', st.get('psaCompanyId'))
+        if sc in (None, ''):
+            continue
+        if (cid is not None and int(sc) == int(cid)) or (eigen and int(sc) == 0):   # 0 = intern bedrijf (Justdata zelf)
+            treffers.append((uid, st.get('name') or ''))
+    if len(treffers) > 1:   # meerdere sites bij hetzelfde bedrijf: alleen die met apparaten
+        treffers = [t for t in treffers if t[0] in met_apparaten]
+    if len(treffers) == 1:
+        return {'uid': treffers[0][0], 'name': treffers[0][1], 'auto': True}
     return None
 
 
