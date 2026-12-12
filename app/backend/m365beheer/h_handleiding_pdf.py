@@ -1,4 +1,4 @@
-"""Handleiding voor medewerkers als PDF (h_handleiding): voorblad, in het kort, stap voor stap met nagetekende schermvoorbeelden,
+"""Handleiding voor medewerkers als PDF (h_handleiding): voorblad, in het kort, stap voor stap met echte schermvoorbeelden (h_handleiding_beeld),
 voorbeelden goed/fout, veelgestelde vragen en hulp. Justdata-huisstijl (Lato), groot en rustig, voor mensen die niet technisch zijn."""
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ LICHT = (244, 247, 250)
 ACCENT = (227, 244, 251)
 RAND = (205, 214, 223)
 WIT = (255, 255, 255)
-MELD = {'g': ((230, 245, 236), GROEN), 'o': ((255, 243, 224), ORANJE), 'r': ((253, 232, 232), ROOD), 'b': (ACCENT, BLAUW)}
 
 
 def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
@@ -78,25 +77,6 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
         p.multi_cell(B - 14, 5.4, tekst, align='L', new_x='LMARGIN', new_y='NEXT')
         p.set_y(y + hoog + 4)
 
-    # ---------------------------------------------------------------- scherm natekenen (v2.152: zoals het echte programma, h_handleiding_scherm)
-    def scherm(s):
-        from .h_handleiding_scherm import Scherm
-        Scherm(p, regels, pijl).teken(s, 20, B, ruimte)
-
-    def pijl(x, y, ruimte_mm, woord='klik'):
-        if ruimte_mm < 14:
-            return
-        p.set_draw_color(*ORANJE)
-        p.set_fill_color(*ORANJE)
-        p.set_line_width(0.8)
-        p.line(x + 3, y, x + 9, y)
-        p.polygon([(x, y), (x + 3.5, y - 2), (x + 3.5, y + 2)], style='F')
-        p.set_line_width(0.2)
-        p.set_xy(x + 10, y - 2.5)
-        p.set_font('Lato', 'B', 8)
-        p.set_text_color(*ORANJE)
-        p.cell(ruimte_mm - 10, 5, woord)
-
     # ---------------------------------------------------------------- voorblad
     p.add_page()
     p.set_fill_color(*BLAUW)
@@ -128,9 +108,10 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
     p.set_font('Lato', 'B', 12)
     p.set_text_color(*NAVY)
     p.multi_cell(45, 6, h.get('duur') or '', align='L')
-    nodig = h.get('nodig') or []
+    nodig = h.get('nodig') or ['Niets bijzonders']
+    n_regels = sum(regels(B - 66, 5.2, '•  ' + n, 10, 'B') for n in nodig)   # lange regels afbreken binnen het kader
     p.set_fill_color(*LICHT)
-    hn = max(24, 10 + len(nodig) * 5.5)
+    hn = max(24, 12 + n_regels * 5.2)
     p.rect(76, y, B - 56, hn, style='F', round_corners=True, corner_radius=2)
     p.set_xy(81, y + 4)
     p.set_font('Lato', '', 9)
@@ -139,10 +120,10 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
     p.set_font('Lato', 'B', 10)
     p.set_text_color(*LEI)
     yy = y + 10
-    for n in nodig or ['Niets bijzonders']:
+    for n in nodig:
         p.set_xy(81, yy)
-        p.cell(B - 66, 5.5, '•  ' + n)
-        yy += 5.5
+        p.multi_cell(B - 66, 5.2, '•  ' + n, align='L')
+        yy = p.get_y()
     p.set_y(y + hn + 6)
     kop('In het kort')
     for k, v in (('Wat is het?', t['wat']), ('Waarom?', t['waarom'])):
@@ -157,9 +138,15 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
     # ---------------------------------------------------------------- stappen
     p.add_page()
     kop('Stap voor stap')
+    from . import h_handleiding_beeld as beeld
     for i, s in enumerate(h['stappen'], 1):
-        n = regels(B - 16, 5.8, s['x'], 11)
-        ruimte(n * 5.8 + 22 + (40 if s.get('s') else 0))
+        b = beeld.kies(s.get('b'))                    # v2.155: echt schermvoorbeeld (PNG); geen afbeelding = alleen tekst
+        tel = bool(b) and beeld.is_tel(b[0])
+        tw = B - 15 - (beeld.TEL_MM + 6 if tel else 0)
+        n = regels(tw, 5.8, s['x'], 11)
+        th = regels(tw, 7, s['t'], 13, 'B') * 7 + n * 5.8 + 6
+        bh = beeld.hoogte(b[0]) if b else 0
+        ruimte(max(th, bh) + 6 if tel else th + bh + 6)
         y = p.get_y()
         p.set_fill_color(*BLAUW)
         p.ellipse(20, y, 11, 11, style='F')
@@ -170,14 +157,20 @@ def maak_pdf(h: dict, t: dict, klant: str) -> bytes:
         p.set_xy(35, y + 1.6)
         p.set_font('Lato', 'B', 13)
         p.set_text_color(*NAVY)
-        p.multi_cell(B - 15, 7, s['t'], align='L', new_x='LMARGIN', new_y='NEXT')
+        p.multi_cell(tw, 7, s['t'], align='L', new_x='LMARGIN', new_y='NEXT')
         p.set_x(35)
         p.set_font('Lato', '', 11)
         p.set_text_color(*LEI)
-        p.multi_cell(B - 15, 5.8, s['x'], align='L', new_x='LMARGIN', new_y='NEXT')
+        p.multi_cell(tw, 5.8, s['x'], align='L', new_x='LMARGIN', new_y='NEXT')
         p.ln(2)
-        if s.get('s'):
-            scherm(s['s'])
+        if b and tel:
+            beeld.plaats(p, b[0], 20 + B - beeld.TEL_MM, y, b[1])
+            p.set_y(max(p.get_y(), y + bh + 2))
+        elif b:
+            y2 = p.get_y()
+            bw = beeld.breedte(b[0])
+            beeld.plaats(p, b[0], 20 + (B - bw) / 2, y2, b[1])
+            p.set_y(y2 + bh + 1)
         if s.get('tip'):
             kader(s['tip'], 'Tip', (255, 248, 230), ORANJE)
         p.ln(3)

@@ -2938,6 +2938,110 @@ def _nep_edr2(methode, pad, sl=None, params=None, body=None, **_kw):
 
 _HEDR._req = _nep_edr2
 
+# v2.155: meldingen in de echte vorm (type 'epp', details in data/responseData, agents zonder targetGroupId maar met locationId),
+# respons-acties die even lopen (usertasks: eerst Running, dan Completed met uitvoer) en quarantaine (nagebootst).
+_TMP_ASP = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\Temporary ASP.NET Files\\rdweb\\3f1c2a9b\\8d2e41c0\\'
+for _i in range(6):
+    _EDR_ALERTS.append({'id': f'b{_i}', 'name': f'app_web_logon.aspx.{"cdcab7d2"[_i:] + "a1b2"[:_i]}.dll', 'severity': 'high', 'hostname': 'VB-RDS01',
+                        'organizationName': 'Default RMM Org', 'type': 'epp', 'sourceName': 'Datto AV', 'sourceType': 'epp', 'signal': 'file',
+                        'createdOn': f'2026-12-12T07:{11 + _i:02d}:00Z', 'eventTime': f'2026-12-12T07:{10 + _i:02d}:30Z', 'archived': False, 'agentId': 'g6',
+                        'data': {'threatName': 'TR/Dropper.Gen', 'filePath': _TMP_ASP + f'app_web_logon.aspx.{_i}.dll', 'processName': 'w3wp.exe',
+                                 'sha256': f'{_i}' * 64, 'action': 'quarantined'},
+                        'responseData': {'action': 'Quarantine', 'status': 'Success'}, 'avRatio': '23/71', 'signed': False, 'mitreTactic': 'persistence', 'mitreId': 'T1505.003'})
+_EDR_ALERTS.append({'id': 'c1', 'name': 'TR/W32.Agent', 'severity': 'high', 'hostname': 'VB-DC01', 'organizationName': 'Default RMM Org', 'type': 'epp',
+                    'sourceName': 'Datto AV TR/W32.Agent', 'sourceType': 'epp', 'createdOn': '2026-12-12T08:11:00Z', 'archived': False, 'agentId': 'g7',
+                    'data': {'threatName': 'TR/W32.Agent', 'filePath': 'C:\\Users\\Public\\Downloads\\setup_x64.exe', 'user': 'VOORBEELD\\beheer', 'sha1': 'ab' * 20},
+                    'responseData': {}, 'avRatio': '41/71', 'signed': False})
+_EDR_AGENTS.extend([
+    {'id': 'g6', 'hostname': 'VB-RDS01', 'ipstring': '10.3.0.10', 'active': True, 'heartbeat': '2026-12-12T08:20:00Z', 'isolated': False, 'locationId': 'l2',
+     'os': 'Windows Server 2019', 'licenses': ['EDR', 'AV']},
+    {'id': 'g7', 'hostname': 'VB-DC01', 'ipstring': '10.3.0.2', 'active': True, 'heartbeat': '2026-12-12T08:21:00Z', 'isolated': False, 'locationId': 'l2',
+     'os': 'Windows Server 2022', 'licenses': ['EDR', 'AV']}])
+_EDR_EXT.append({'id': 'e6', 'name': 'Evidence Collector', 'type': 'response', 'description': 'Verzamelt forensische gegevens van het apparaat.'})
+_EDR_TAKEN: dict = {}
+_EDR_Q = [{'id': f'q{_i}', 'agentId': 'g6', 'hostname': 'VB-RDS01', 'path': _TMP_ASP + f'app_web_logon.aspx.{_i}.dll', 'threatName': 'TR/Dropper.Gen',
+           'quarantinedOn': f'2026-12-12T07:{11 + _i:02d}:05Z', 'status': 'quarantined', 'sha256': f'{_i}' * 64} for _i in range(6)]
+
+
+_EDR_RESP: dict = {}
+_EDR_COMM: dict = {}
+
+
+def _nep_edr3(methode, pad, sl=None, params=None, body=None, **_kw):
+    import json as _j
+    import datetime as _d
+    flt = _j.loads((params or {}).get('filter') or '{}')
+    w = flt.get('where') or {}
+    nu = _d.datetime.now(_d.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if pad == '/explorer/openapi.json':
+        return {'paths': {p: {} for p in ('/api/Alerts', '/api/Alerts/archive', '/api/Alerts/unarchive', '/api/Agents', '/api/Agents/toggleIsolation',
+                                           '/api/ExtensionResponses/execute', '/api/ExtensionResponseDetails', '/api/QuarantinedFiles',
+                                           '/api/QuarantinedFiles/createRestoreFileJobs', '/api/QuarantinedFiles/createDeleteFileJobs',
+                                           '/api/Agents/assignLicense', '/api/Agents/unassignLicense', '/api/Policies', '/api/Policies/{id}')}}
+    if pad == '/api/Agents/toggleIsolation':
+        for g in _EDR_AGENTS:
+            if g['id'] in ((body or {}).get('ids') or []):
+                g['_wil'] = bool((body or {}).get('isolated'))
+                g['_n'] = 0
+        return {}
+    if pad == '/api/Agents':   # isolatie gaat pas in bij de 'check-in' (tweede keer ophalen)
+        for g in _EDR_AGENTS:
+            if '_wil' in g:
+                g['_n'] += 1
+                if g['_n'] >= 2:
+                    g['isolated'] = g.pop('_wil')
+        return [{k: v for k, v in g.items() if not k.startswith('_')} for g in _EDR_AGENTS]
+    if pad == '/api/ExtensionResponses/execute':
+        rid = f'resp-{len(_EDR_RESP) + 1}'
+        _EDR_RESP[rid] = {'id': rid, 'n': 0, 'extensionId': (body or {}).get('extensionId'), 'hostId': (body or {}).get('hostId') or (body or {}).get('agentId'),
+                          'alertId': (body or {}).get('alertId'), 'args': (body or {}).get('args'), 'createdOn': nu}
+        return {'id': rid, 'status': 'Queued'}
+    if pad.startswith('/api/ExtensionResponses/') or pad.startswith('/api/ExtensionResponseQueues/'):
+        r = _EDR_RESP.get(pad.split('/')[3])
+        if not r:
+            raise ApiFout('(testmodus) onbekend', 404)
+        r['n'] += 1
+        uit = {'id': r['id'], 'extensionId': r['extensionId'], 'hostId': r['hostId'], 'alertId': r['alertId'], 'createdOn': r['createdOn']}
+        if r['n'] < 3:
+            return {**uit, 'status': 'Queued' if r['n'] == 1 else 'Running'}
+        out = ('Evidence collected: 412 processen, 88 netwerkverbindingen, 3 eventlogs. Upload: https://voorbeeld.infocyte.com/recovery/evidence.zip'
+               if r['extensionId'] == 'e6' else 'Klaar.')
+        return {**uit, 'status': 'Completed', 'success': True, 'endedOn': nu, 'outputString': out}
+    if pad == '/api/ExtensionResponseDetails':   # ook een in de console gestarte actie (door een collega)
+        uit = [{'id': 'console-1', 'extensionName': 'Kill Process', 'email': 'collega@voorbeeld.nl', 'hostId': 'g7', 'hostname': 'VB-DC01', 'alertId': 'c1',
+                'status': 'Completed', 'success': True, 'createdOn': '2026-12-12T08:20:00Z', 'endedOn': '2026-12-12T08:21:00Z', 'outputString': 'Proces setup_x64.exe (PID 4120) beeindigd.'}]
+        return [x for x in uit if all(x.get(k) == v for k, v in w.items() if k in ('hostId', 'alertId', 'extensionId'))]
+    if pad == '/api/ExtensionResponseQueueDetails':
+        return []
+    if pad == '/api/QuarantinedFiles' and methode == 'GET':
+        uit = [{**q, 'status': {'quarantined': 'Quarantined', 'restored': 'Restored', 'deleted': 'Deleted'}[q['status']], 'alertId': f"b{q['id'][1:]}", 'threat': q['threatName']}
+               for q in _EDR_Q]
+        return [x for x in uit if not w.get('agentId') or x['agentId'] == w['agentId']]
+    if pad in ('/api/QuarantinedFiles/createRestoreFileJobs', '/api/QuarantinedFiles/createDeleteFileJobs'):
+        wh = _j.loads((params or {}).get('where') or '{}').get('id')
+        ids = wh.get('inq') if isinstance(wh, dict) else [wh]
+        for q in _EDR_Q:
+            if q['id'] in ids:
+                q['status'] = 'restored' if 'Restore' in pad else 'deleted'
+        return {}
+    if pad in ('/api/Alerts/archive', '/api/Alerts/unarchive'):
+        wh = _j.loads((params or {}).get('where') or '{}').get('id')
+        for x in _EDR_ALERTS:
+            if x['id'] == wh or (isinstance(wh, dict) and x['id'] in wh.get('inq', [])):
+                x['archived'] = pad.endswith('/archive')
+        return {}
+    if pad.startswith('/api/Alerts/') and pad.endswith('/comments'):
+        aid = pad.split('/')[3]
+        if methode == 'POST':
+            _EDR_COMM.setdefault(aid, []).append({'id': str(len(_EDR_COMM)), 'value': (body or {}).get('value'), 'createdOn': nu})
+            return _EDR_COMM[aid][-1]
+        return ([{'id': 'k0', 'value': 'Gebruiker gebeld, onderzoekt de downloadmap.', 'createdOn': '2026-12-12T08:30:00Z', 'author': {'email': 'collega@voorbeeld.nl'}}]
+                if aid == 'c1' else []) + _EDR_COMM.get(aid, [])
+    return _nep_edr2(methode, pad, sl, params, body)
+
+
+_HEDR._req = _nep_edr3
+
 
 
 # ---------- v2.59: Pax8 en ontbrekende klanten (nagebootst) ----------

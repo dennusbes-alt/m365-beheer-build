@@ -1,0 +1,2228 @@
+{
+"bp-klaar": {
+"w": 1000,
+"h": 636,
+"soort": "pc",
+"slots": []
+},
+"bp-oefenmail": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 454.6,
+"y": 151.1,
+"w": 320,
+"h": 31.2,
+"px": 25,
+"gewicht": 600,
+"kleur": "rgb(36, 41, 47)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"bp-portal-video": {
+"w": 1000,
+"h": 650,
+"soort": "pc",
+"slots": []
+},
+"bp-quiz": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"edge-addons-myglue": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"edge-extensie-vastzetten": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"edge-wachtwoorden-export": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"edge-wachtwoorden-uit": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"excel-csv-opslaan": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ms-authenticator-qr": {
+"w": 900,
+"h": 660,
+"soort": "pc",
+"slots": []
+},
+"ms-beveiligingsgegevens": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ms-beveiligingsgegevens-nieuw": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ms-getal-tonen": {
+"w": 900,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ms-goedkeuring-nodig": {
+"w": 900,
+"h": 680,
+"soort": "pc",
+"slots": []
+},
+"ms-meer-info": {
+"w": 900,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ms-mijn-account-wachtwoord": {
+"w": 1000,
+"h": 660,
+"soort": "pc",
+"slots": []
+},
+"ms-wachtwoord-bijwerken": {
+"w": 900,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ms-wachtwoord-vergeten": {
+"w": 900,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"myglue-extensie-invullen": {
+"w": 980,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 146,
+"y": 440.2,
+"w": 230,
+"h": 17,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(119, 119, 119)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"myglue-import-knop": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 58,
+"y": 161,
+"w": 128,
+"h": 18,
+"px": 15,
+"gewicht": 700,
+"kleur": "rgb(33, 33, 33)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"myglue-import-kolommen": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 58,
+"y": 161,
+"w": 128,
+"h": 18,
+"px": 15,
+"gewicht": 700,
+"kleur": "rgb(33, 33, 33)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"myglue-login": {
+"w": 940,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"myglue-map": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 58,
+"y": 161,
+"w": 128,
+"h": 18,
+"px": 15,
+"gewicht": 700,
+"kleur": "rgb(33, 33, 33)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"myglue-mfa": {
+"w": 940,
+"h": 652,
+"soort": "pc",
+"slots": []
+},
+"myglue-wachtwoord": {
+"w": 940,
+"h": 650,
+"soort": "pc",
+"slots": []
+},
+"od-code-ontvanger": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"od-delen-collega": {
+"w": 1000,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"od-delen-extern": {
+"w": 1000,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"od-delen-knop": {
+"w": 1000,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-afzender-controleren": {
+"w": 1060,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ol-agenda-teams": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": []
+},
+"ol-agenda-toevoegen": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ol-bijlage-geblokkeerd": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-druk-haast": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-extern-label": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-gedeeld-postvak": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-handtekening": {
+"w": 1060,
+"h": 620,
+"soort": "pc",
+"slots": []
+},
+"ol-label-nieuw": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 512.1,
+"y": 214,
+"w": 220,
+"h": 17,
+"px": 13,
+"gewicht": 600,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"ol-label-nieuw-versleuteld": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 512.1,
+"y": 214,
+"w": 220,
+"h": 17,
+"px": 13,
+"gewicht": 600,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"ol-link-controleren": {
+"w": 1060,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ol-myglue-uitnodiging": {
+"w": 1060,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 511.8,
+"y": 432.1,
+"w": 220,
+"h": 22.5,
+"px": 14.5,
+"gewicht": 600,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"ol-ndr-doorsturen": {
+"w": 1060,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"ol-nieuw-app": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "servicedesk",
+"x": 479.2,
+"y": 213.5,
+"w": 230,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "servicedesk@voorbeeld.nl",
+"achter": ""
+}
+]
+},
+"ol-nieuw-hulp": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "servicedesk",
+"x": 479.2,
+"y": 213.5,
+"w": 230,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "servicedesk@voorbeeld.nl",
+"achter": ""
+}
+]
+},
+"ol-nieuw-melding": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "servicedesk",
+"x": 479.2,
+"y": 213.5,
+"w": 230,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "servicedesk@voorbeeld.nl",
+"achter": ""
+}
+]
+},
+"ol-nieuw-terugzetten": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "servicedesk",
+"x": 479.2,
+"y": 213.5,
+"w": 230,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "servicedesk@voorbeeld.nl",
+"achter": ""
+}
+]
+},
+"ol-rapporteren": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ol-training-knop": {
+"w": 1060,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 521.1,
+"y": 583.5,
+"w": 220,
+"h": 18.6,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(97, 97, 97)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"ol-training-mail": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ol-van-gedeeld": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"ol-welkom": {
+"w": 1000,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"ol-werkt": {
+"w": 1060,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"rdp-afmelden": {
+"w": 1000,
+"h": 650,
+"soort": "pc",
+"slots": [
+{
+"k": "server_naam",
+"x": 328,
+"y": 23,
+"w": 286,
+"h": 19,
+"px": 14,
+"gewicht": 600,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "SRV01",
+"achter": ""
+}
+]
+},
+"rdp-referenties": {
+"w": 980,
+"h": 580,
+"soort": "pc",
+"slots": [
+{
+"k": "server_naam",
+"x": 247,
+"y": 184.5,
+"w": 240,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "SRV01",
+"achter": ""
+},
+{
+"k": "server_naam",
+"x": 416,
+"y": 177.6,
+"w": 150,
+"h": 20.3,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "SRV01",
+"achter": ""
+}
+]
+},
+"rdp-sessie": {
+"w": 1000,
+"h": 630,
+"soort": "pc",
+"slots": [
+{
+"k": "server_naam",
+"x": 328,
+"y": 23,
+"w": 286,
+"h": 19,
+"px": 14,
+"gewicht": 600,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "SRV01",
+"achter": ""
+}
+]
+},
+"rdp-verbinden": {
+"w": 980,
+"h": 510,
+"soort": "pc",
+"slots": [
+{
+"k": "server_naam",
+"x": 383,
+"y": 204.5,
+"w": 240,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "SRV01",
+"achter": ""
+}
+]
+},
+"teams-delen": {
+"w": 1000,
+"h": 560,
+"soort": "pc",
+"slots": []
+},
+"teams-kanaal-bestanden": {
+"w": 1000,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"teams-nieuwe-chat": {
+"w": 1000,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"teams-prejoin": {
+"w": 1000,
+"h": 540,
+"soort": "pc",
+"slots": []
+},
+"teams-snelkoppeling": {
+"w": 1060,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"teams-start": {
+"w": 1000,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"tel-appstore-authenticator": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"tel-appstore-myglue": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"tel-appstore-outlook": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"tel-authenticator-afwijzen": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": [
+{
+"k": "klant",
+"x": 99,
+"y": 165.8,
+"w": 170,
+"h": 20,
+"px": 16,
+"gewicht": 600,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 95,
+"y": 126.6,
+"w": 170,
+"h": 17.5,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"tel-authenticator-getal": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": [
+{
+"k": "klant",
+"x": 99,
+"y": 165.8,
+"w": 170,
+"h": 20,
+"px": 16,
+"gewicht": 600,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 95,
+"y": 126.6,
+"w": 170,
+"h": 17.5,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"tel-authenticator-vpn": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": [
+{
+"k": "klant",
+"x": 99,
+"y": 165.8,
+"w": 170,
+"h": 20,
+"px": 16,
+"gewicht": 600,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 95,
+"y": 264.6,
+"w": 170,
+"h": 17.5,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"tel-outlook-account": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"tel-outlook-pincode": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"tel-wifi": {
+"w": 360,
+"h": 656,
+"soort": "tel",
+"slots": []
+},
+"vpn-forticlient-installeren": {
+"w": 900,
+"h": 566,
+"soort": "pc",
+"slots": []
+},
+"vpn-forticlient-verbinden": {
+"w": 960,
+"h": 588,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 370,
+"y": 209,
+"w": 250,
+"h": 20,
+"px": 14.5,
+"gewicht": 400,
+"kleur": "rgb(31, 41, 51)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-forticlient-verbonden": {
+"w": 960,
+"h": 588,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 454,
+"y": 278,
+"w": 220,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(31, 41, 51)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-openvpn-installeren": {
+"w": 960,
+"h": 572,
+"soort": "pc",
+"slots": []
+},
+"vpn-openvpn-verbinden": {
+"w": 1000,
+"h": 536,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 137,
+"y": 185.6,
+"w": 250,
+"h": 21,
+"px": 15.5,
+"gewicht": 600,
+"kleur": "rgb(27, 42, 71)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 635,
+"y": 185.6,
+"w": 250,
+"h": 21,
+"px": 15.5,
+"gewicht": 600,
+"kleur": "rgb(27, 42, 71)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-openvpn-verbonden": {
+"w": 960,
+"h": 592,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 253,
+"y": 189.6,
+"w": 250,
+"h": 21,
+"px": 15.5,
+"gewicht": 600,
+"kleur": "rgb(27, 42, 71)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-watchguard-installeren": {
+"w": 900,
+"h": 566,
+"soort": "pc",
+"slots": []
+},
+"vpn-watchguard-verbinden": {
+"w": 960,
+"h": 588,
+"soort": "pc",
+"slots": []
+},
+"vpn-watchguard-verbonden": {
+"w": 960,
+"h": 412,
+"soort": "pc",
+"slots": []
+},
+"vpn-windows-installeren": {
+"w": 960,
+"h": 590,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 392,
+"y": 221.5,
+"w": 260,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-windows-verbinden": {
+"w": 960,
+"h": 470,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 577,
+"y": 199,
+"w": 260,
+"h": 20,
+"px": 15,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"vpn-windows-verbonden": {
+"w": 960,
+"h": 470,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 577,
+"y": 181,
+"w": 260,
+"h": 20,
+"px": 15,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-aanmelden": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-afdrukken": {
+"w": 1060,
+"h": 660,
+"soort": "pc",
+"slots": []
+},
+"win-bedrijfsportal-apps": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 75,
+"y": 76,
+"w": 170,
+"h": 20,
+"px": 15,
+"gewicht": 600,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-bedrijfsportal-installeren": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 75,
+"y": 76,
+"w": 170,
+"h": 20,
+"px": 15,
+"gewicht": 600,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-bedrijfsportal-zoeken": {
+"w": 1000,
+"h": 670,
+"soort": "pc",
+"slots": []
+},
+"win-bitlocker": {
+"w": 980,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"win-ctrl-alt-del": {
+"w": 980,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"win-defender-melding": {
+"w": 980,
+"h": 440,
+"soort": "pc",
+"slots": []
+},
+"win-hello-intro": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-hello-pin": {
+"w": 980,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"win-knipprogramma": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-oobe-esp": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-oobe-regio": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-oobe-welkom": {
+"w": 980,
+"h": 600,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 77.7,
+"y": 308.1,
+"w": 360,
+"h": 33.8,
+"px": 27,
+"gewicht": 600,
+"kleur": "rgb(26, 26, 26)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": "!"
+}
+]
+},
+"win-printers-kies": {
+"w": 1000,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"win-printers-toevoegen": {
+"w": 1000,
+"h": 600,
+"soort": "pc",
+"slots": []
+},
+"win-start": {
+"w": 980,
+"h": 680,
+"soort": "pc",
+"slots": []
+},
+"win-update-herstart": {
+"w": 1040,
+"h": 652,
+"soort": "pc",
+"slots": []
+},
+"win-vergrendeld": {
+"w": 980,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"win-verkenner-gedeeld": {
+"w": 1000,
+"h": 630,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 64,
+"y": 34.6,
+"w": 150,
+"h": 17,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 229,
+"y": 73,
+"w": 170,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 762.4,
+"y": 74.3,
+"w": 160,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(107, 107, 107)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 144.6,
+"y": 221.8,
+"w": 112,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 76,
+"y": 250.8,
+"w": 150,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-verkenner-onedrive": {
+"w": 1000,
+"h": 630,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 130.1,
+"y": 34.6,
+"w": 104,
+"h": 17,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 300.9,
+"y": 73,
+"w": 130,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 831.0,
+"y": 74.3,
+"w": 84,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(107, 107, 107)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 144.6,
+"y": 221.8,
+"w": 112,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 76,
+"y": 366.8,
+"w": 150,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-verkenner-status": {
+"w": 1000,
+"h": 630,
+"soort": "pc",
+"slots": [
+{
+"k": "klant",
+"x": 300.9,
+"y": 73,
+"w": 128,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 144.6,
+"y": 221.8,
+"w": 112,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+},
+{
+"k": "klant",
+"x": 76,
+"y": 395.8,
+"w": 150,
+"h": 18,
+"px": 13.5,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Voorbeeld BV",
+"achter": ""
+}
+]
+},
+"win-wifi": {
+"w": 940,
+"h": 640,
+"soort": "pc",
+"slots": []
+},
+"word-gevoeligheid-knop": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": []
+},
+"word-gevoeligheid-menu-1": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-2": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-3": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-4": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l3",
+"x": 783,
+"y": 300,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Strikt vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-5": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l3",
+"x": 783,
+"y": 300,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Strikt vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l4",
+"x": 783,
+"y": 335,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Intern",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-6": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l3",
+"x": 783,
+"y": 300,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Strikt vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l4",
+"x": 783,
+"y": 335,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Intern",
+"achter": ""
+},
+{
+"k": "l5",
+"x": 783,
+"y": 370,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Persoonlijk",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-7": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l3",
+"x": 783,
+"y": 300,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Strikt vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l4",
+"x": 783,
+"y": 335,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Intern",
+"achter": ""
+},
+{
+"k": "l5",
+"x": 783,
+"y": 370,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Persoonlijk",
+"achter": ""
+},
+{
+"k": "l6",
+"x": 783,
+"y": 405,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Zeer geheim",
+"achter": ""
+}
+]
+},
+"word-gevoeligheid-menu-8": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "l0",
+"x": 783,
+"y": 195,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Openbaar",
+"achter": ""
+},
+{
+"k": "l1",
+"x": 783,
+"y": 230,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Algemeen",
+"achter": ""
+},
+{
+"k": "l2",
+"x": 783,
+"y": 265,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l3",
+"x": 783,
+"y": 300,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Strikt vertrouwelijk",
+"achter": ""
+},
+{
+"k": "l4",
+"x": 783,
+"y": 335,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Intern",
+"achter": ""
+},
+{
+"k": "l5",
+"x": 783,
+"y": 370,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Persoonlijk",
+"achter": ""
+},
+{
+"k": "l6",
+"x": 783,
+"y": 405,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Zeer geheim",
+"achter": ""
+},
+{
+"k": "l7",
+"x": 783,
+"y": 440,
+"w": 200,
+"h": 19,
+"px": 14,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Extern",
+"achter": ""
+}
+]
+},
+"word-label": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-b": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-geen-toegang": {
+"w": 1060,
+"h": 520,
+"soort": "pc",
+"slots": []
+},
+"word-label-kop": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 368.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(190, 40, 40)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-kop-b": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 414.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(190, 40, 40)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-kopvoet": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 306.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 371.9,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(190, 40, 40)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-kopvoet-b": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 352.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 417.9,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(190, 40, 40)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-reden": {
+"w": 1060,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"word-label-standaard": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-verplicht": {
+"w": 1060,
+"h": 580,
+"soort": "pc",
+"slots": []
+},
+"word-label-voet": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 306.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+},
+"word-label-voet-b": {
+"w": 1060,
+"h": 560,
+"soort": "pc",
+"slots": [
+{
+"k": "label",
+"x": 462.1,
+"y": 31,
+"w": 150,
+"h": 16,
+"px": 12,
+"gewicht": 400,
+"kleur": "rgb(36, 36, 36)",
+"uitlijn": "L",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+},
+{
+"k": "markering",
+"x": 364,
+"y": 352.0,
+"w": 320,
+"h": 20.1,
+"px": 13,
+"gewicht": 400,
+"kleur": "rgb(0, 0, 0)",
+"uitlijn": "C",
+"vorm": "tekst",
+"tekst": "Vertrouwelijk",
+"achter": ""
+}
+]
+}
+}

@@ -82,7 +82,7 @@ PRODUCTEN = [
      'wat': 'Je maakt een bestand (CSV) met je wachtwoorden en leest dat in MyGlue in. Daarna staan ze in de juiste map: {voor_wat}',
      'waarom': 'Zo hoef je niet alles over te typen, en staan de wachtwoorden daarna niet meer onbeveiligd in je browser of in een bestand.',
      'merk': 'Na het inlezen krijg je een e-mail van IT Glue met de uitkomst. Inlezen kan als je in MyGlue mag bewerken; lukt het niet, dan doet de servicedesk het voor je.',
-     'doe': ['Wachtwoorden uit Microsoft Edge: open edge://wallet/passwords, klik op de drie puntjes bij Wachtwoorden en kies "Wachtwoorden exporteren". Uit Google Chrome: open chrome://password-manager/settings en kies "Wachtwoorden exporteren". Uit Excel: zet de kolommen naam, gebruikersnaam, wachtwoord, website en notities naast elkaar en sla op als "CSV UTF-8".',
+     'doe': ['Wachtwoorden uit Microsoft Edge: open edge://settings/autofill/passwords, klik op de drie puntjes bij Wachtwoorden en kies "Wachtwoorden exporteren". Uit Google Chrome: open chrome://password-manager/settings en kies "Wachtwoorden exporteren". Uit Excel: zet de kolommen naam, gebruikersnaam, wachtwoord, website en notities naast elkaar en sla op als "CSV UTF-8".',
              'Open MyGlue, ga naar {klant} en klik links op Passwords (Wachtwoorden). Klik op Import en kies je bestand.',
              'Zet "Allow partial import" aan (dan gaan de goede regels door als er één niet klopt). Koppel de kolommen: name = naam, username = gebruikersnaam, password = wachtwoord, url = website, notes = notities. Kolommen die er niet bij horen zet je op Ignore. Klik op Run Import.',
              '{voor_stap}',
@@ -162,7 +162,7 @@ def waarden_van(waarden: dict) -> dict:
     auto = str(w.get('extensie') or '').lower().startswith('j')
     w['extensie_tekst'] = '; dat doet de servicedesk automatisch op je werkplek' if auto else ''
     w['extensie_stap'] = ('De MyGlue-extensie komt vanzelf in Edge en Chrome op je werkcomputer (dat regelt de servicedesk). Zie je hem na een dag nog niet? Installeer hem dan zelf via de link hieronder.'
-                          if auto else 'Installeer de MyGlue-extensie in je browser via de link hieronder: Microsoft Edge, Google Chrome of Firefox. Klik op "Toevoegen" of "Downloaden".')
+                          if auto else 'Installeer de MyGlue-extensie in je browser via de link hieronder: Microsoft Edge, Google Chrome of Firefox. Klik in Edge op "Downloaden" en daarna op "Extensie toevoegen" (in Chrome: "Toevoegen aan Chrome").')
     # MyGlue heeft geen adres per klant: de inlogpagina is vast per regio (Justdata werkt in de EU-omgeving van IT Glue)
     w['adres'] = MYGLUE_ADRES
     w['adres_tekst'] = f' (via {MYGLUE_ADRES})'
@@ -170,8 +170,8 @@ def waarden_van(waarden: dict) -> dict:
     m = str(w.get('map') or '').strip() or 'je afdeling of team'
     w['voor_wat'] = {'organisatie': 'de map Algemeen, voor iedereen in de organisatie.', 'afdeling': f'de map {m}, alleen voor die afdeling of dat team.',
                      'persoon': 'je persoonlijke wachtwoorden, die alleen jij ziet.'}.get(voor, '')
-    w['voor_stap'] = {'organisatie': 'Selecteer de nieuwe wachtwoorden en zet ze in de map Algemeen (voor iedereen in de organisatie). Controleer of er geen persoonlijke wachtwoorden tussen zitten.',
-                      'afdeling': f'Selecteer de nieuwe wachtwoorden en zet ze in de map {m}: dan zien alleen collega\'s van {m} ze. Maak per afdeling of team een eigen bestand.',
+    w['voor_stap'] = {'organisatie': 'Vink de nieuwe wachtwoorden aan, klik op het pijltje naast het vinkvak en kies Move; kies de map Algemeen (voor iedereen in de organisatie). Controleer of er geen persoonlijke wachtwoorden tussen zitten.',
+                      'afdeling': f'Vink de nieuwe wachtwoorden aan, klik op het pijltje naast het vinkvak en kies Move; kies de map {m}: dan zien alleen collega\'s van {m} ze. Maak per afdeling of team een eigen bestand.',
                       'persoon': 'Let op: persoonlijke wachtwoorden kun je niet importeren. Voeg ze toe met de MyGlue-extensie (bij het opslaan "Personal Password" op Yes) of in MyGlue met "Only me" bij de beveiliging. Importeer alleen wachtwoorden die je met collega\'s deelt.'}.get(voor, '')
     return w
 

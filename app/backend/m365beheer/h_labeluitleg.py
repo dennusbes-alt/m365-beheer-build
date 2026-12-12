@@ -96,49 +96,41 @@ def handleiding(pl: dict) -> dict:
     if not ls:
         return {}
     midden = ls[min(2, len(ls) - 1)]
+    menu = ls[:8]                       # v2.155: echte schermen, het menu toont de labels van de klant (max. 8)
     stappen = [
-        {'t': 'Vind de knop Gevoeligheid', 'x': 'Open een document in Word, Excel of PowerPoint. Op het tabblad Start staat rechts de knop "Gevoeligheid" (een schildje). '
+        {'t': 'Vind de knop Gevoeligheid', 'x': 'Open een document in Word, Excel of PowerPoint. Op het tabblad Start staat rechts de knop "Gevoeligheid" (een labeltje). '
          'Zie je hem niet? Klik dan bovenaan op de drie puntjes of maak het venster breder.',
-         's': {'app': 'Word - Offerte nieuwe website.docx', 'r': [('k', 'Plakken'), ('k', 'Lettertype'), ('k', 'Alinea'), ('K', 'Gevoeligheid')]}},
-        {'t': 'Kies het label', 'x': f'Klik op Gevoeligheid. Je ziet de {len(ls)} labels van {{klant}}. Klik op het label dat past bij de inhoud. Het label staat daarna in de balk bovenaan het document.',
-         's': {'app': 'Word - Gevoeligheid', 'r': [('K' if x is midden else 't', x['name']) for x in ls]}},
+         'b': 'word-gevoeligheid-knop'},
+        {'t': 'Kies het label', 'x': f'Klik op Gevoeligheid. Je ziet de {len(ls)} labels van {{klant}}. Klik op het label dat past bij de inhoud. Het label staat daarna bovenaan in de titelbalk, naast de naam van het document.',
+         'b': {'n': f'word-gevoeligheid-menu-{len(menu)}', 'v': {f'l{k}': x['name'] for k, x in enumerate(menu)}}},
     ]
     for x in ls:
-        rijen = [('h', x['name'])]
-        if x.get('when'):
-            rijen.append(('t', x['when']))
-        if _voorbeeld(x):
-            rijen.append(('t', 'Bijvoorbeeld: ' + _voorbeeld(x)))
-        if x.get('marking'):
-            rijen.append(('m', x['marking'], 'b'))
-        if x.get('internalOnly'):
-            rijen.append(('m', 'Alleen te openen door collega\'s van {klant}', 'o'))
-        elif x.get('encrypt'):
-            rijen.append(('m', 'Versleuteld: alleen bevoegden kunnen openen', 'o'))
+        from .h_labelsm365 import _markering
+        kop, voet, mtekst = _markering(x.get('marking') or '')
+        soort = ('kop' if kop else '') + ('voet' if voet else '') if mtekst else ''
+        beeld = 'word-label' + (f'-{soort}' if soort else '') + ('-b' if x.get('encrypt') or x.get('internalOnly') else '')
         stappen.append({'t': f"Label {x['name']}", 'x': f"{x.get('when') or ''} Wat er gebeurt: {_effect(x)}.".strip(),
-                        's': {'app': f"Word - label {x['name']}", 'r': rijen}})
+                        'b': {'n': beeld, 'v': {'label': x['name'], 'markering': mtekst}}})
     stappen.append({'t': 'Een label op een e-mail', 'x': 'Maak in Outlook een nieuw bericht. Klik bovenaan op "Gevoeligheid" (in het lint, of bij de drie puntjes) en kies het label. '
                     + ('Het standaardlabel voor mail is ' + s['defaultMail'] + '.' if s.get('defaultMail') else 'Een gewone mail aan een collega of klant heeft meestal het lichtste label nodig.'),
-                    's': {'app': 'Outlook - Nieuw bericht', 'r': [('v', 'Aan', 'klant@voorbeeld.nl'), ('v', 'Onderwerp', 'Offerte en contract'), ('K', f"Gevoeligheid: {midden['name']}")]
-                          + ([('m', 'Dit bericht is versleuteld', 'o')] if midden.get('encrypt') or midden.get('internalOnly') else [])}})
+                    'b': {'n': 'ol-label-nieuw' + ('-versleuteld' if midden.get('encrypt') or midden.get('internalOnly') else ''), 'v': {'label': midden['name']}}})
     if s.get('defaultDoc'):
         stappen.append({'t': 'Nieuwe documenten krijgen al een label', 'x': f"Maak je een nieuw document, dan staat het label al op {s['defaultDoc']}. "
                         'Controleer of dat past. Is de inhoud gevoeliger? Kies dan een zwaarder label.',
-                        's': {'app': 'Word - Nieuw document', 'r': [('m', f"Gevoeligheid: {s['defaultDoc']}", 'b'), ('t', 'Dit label is automatisch gekozen.')]}})
+                        'b': {'n': 'word-label-standaard', 'v': {'label': s['defaultDoc']}}})
     if s.get('mandatory'):
-        stappen.append({'t': 'Kiezen is verplicht', 'x': 'Heeft een document of mail nog geen label, dan vraagt Office er een te kiezen voordat je opslaat of verstuurt. Kies het label dat past en ga verder.',
-                        's': {'app': 'Word - Opslaan', 'r': [('m', 'Kies een gevoeligheidslabel voordat je dit document opslaat', 'o'), ('K', 'Label kiezen')]}})
+        stappen.append({'t': 'Kiezen is verplicht', 'x': 'Heeft een document of mail nog geen label, dan vraagt Office er een te kiezen voordat je opslaat of verstuurt. Bij "Gevoeligheid" staat dan "Selecteer een label". Kies het label dat past en ga verder.',
+                        'b': 'word-label-verplicht'})
     if s.get('justify'):
         hoog, laag = ls[-1], ls[0]
         stappen.append({'t': 'Een label lager zetten? Geef een reden', 'x': f"Verander je bijvoorbeeld {hoog['name']} in {laag['name']}, dan vraagt Office waarom. "
                         'Kies een reden. Dit wordt bijgehouden, zodat er later duidelijkheid is.',
-                        's': {'app': 'Reden voor wijziging', 'r': [('t', 'Waarom verander je het label?'), ('x', 'Vorig label is niet meer van toepassing', True),
-                                                                  ('x', 'Vorig label was onjuist', False), ('x', 'Andere reden', False), ('K', 'Wijzigen')]}})
+                        'b': 'word-label-reden'})
     vers = [x for x in ls if x.get('encrypt') or x.get('internalOnly')]
     if vers:
         stappen.append({'t': 'Versleuteld document delen', 'x': f"Bij {', '.join(x['name'] for x in vers)} kan niet iedereen het bestand openen. "
                         'Iemand zonder rechten ziet een melding in plaats van de inhoud. Moet een externe partij het lezen? Kies dan een lichter label als dat mag, of vraag de servicedesk.',
-                        's': {'app': 'Word (bij de ontvanger)', 'r': [('m', 'Je hebt geen toestemming om dit document te openen', 'r'), ('t', 'Vraag de eigenaar om toegang.')]}})
+                        'b': 'word-label-geen-toegang'})
     if s.get('containers'):
         stappen.append({'t': 'Labels op Teams en sites', 'x': 'Bij een nieuw team of een nieuwe SharePoint-site kies je ook een label. Dat bepaalt of het team privé is en of gasten erbij mogen.'})
     goed = [f"{_voorbeeld(x).split(',')[0].strip()}: {x['name']}" for x in ls if _voorbeeld(x)][:6]
