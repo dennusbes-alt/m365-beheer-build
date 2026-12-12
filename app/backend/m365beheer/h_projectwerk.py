@@ -286,7 +286,7 @@ SETS: dict[str, dict] = {
         _v('opdrachtgevers', 'Opdrachtgevers die NIS2-maatregelen eisen', 'tabel', kolommen=['Opdrachtgever (soort)', 'Wat vragen ze aan', 'Wanneer']),
         _v('verantwoordelijk', 'Verantwoordelijke voor NIS2 bij de klant (rol)', verplicht=True),
         _v('bestuur', 'Bestuur kent zijn NIS2-verantwoordelijkheid (training bestuurders)', 'jn')]},
-    'nis2-zorgplicht': {'title': 'NIS2-zorgplicht (art. 21) en meldplicht', 'intro': 'Per maatregel de stand. "Ja" alleen als het ook aantoonbaar is.', 'fields': [
+    'nis2-zorgplicht': {'title': 'NIS2-zorgplicht: beveiligingsmaatregelen (art. 21) en meldplicht', 'intro': 'Zorgplicht is de NIS2-term voor de verplichte beveiligingsmaatregelen (niets met de zorgsector te maken). Per maatregel de stand. "Ja" alleen als het ook aantoonbaar is.', 'fields': [
         _v('a', 'a. Risicoanalyse en beveiligingsbeleid', 'jn', verplicht=True), _v('b', 'b. Incidentbehandeling', 'jn', verplicht=True),
         _v('c', 'c. Bedrijfscontinuïteit (back-up, herstel, crisisbeheer)', 'jn', verplicht=True), _v('d', 'd. Beveiliging van de toeleveringsketen', 'jn', verplicht=True),
         _v('e', 'e. Beveiliging bij aanschaf en onderhoud, kwetsbaarheden', 'jn', verplicht=True), _v('f', 'f. Beoordelen of de maatregelen werken', 'jn', verplicht=True),

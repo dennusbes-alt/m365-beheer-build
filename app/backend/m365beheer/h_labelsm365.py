@@ -67,7 +67,9 @@ class Compliance:
 
 
 def _ipps(c: Ctx) -> Compliance:
-    return Compliance(c.t.id, lambda: c.t._auth.token(c.t.id, 'ipps'))
+    # v2.146.3: nooit interactief. In de eigen Justdata-tenant opende dit een browserlogin die niemand zag, waardoor het scherm
+    # eindeloos bleef laden. Zonder geldig token: direct een fout (terugval op Graph, alleen lezen, met de echte melding).
+    return Compliance(c.t.id, lambda: c.t._auth.token(c.t.id, 'ipps', interactief=False))
 
 
 def _naam(x: dict) -> str:

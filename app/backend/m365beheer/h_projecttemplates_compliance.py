@@ -91,7 +91,7 @@ NIS2 = [
         ('Beheerdersaccounts en noodaccount inventariseren', 0.5, 'Wie heeft beheerrechten, MFA, aparte accounts, noodaccount in IT Glue.', ['users'], ['beheerders'], []),
         ('E-maildomeinen inventariseren', 0.5, 'Alle domeinen en welke mail versturen; diensten die namens de klant mailen.', ['domeinen'], ['mail'], []),
         ('Ketenpartners en leveranciers inventariseren', 0.75, 'Partijen, diensten, afspraken en beveiligingseisen (art. 21 d).', [], ['keten'], []),
-        ('Zorgplicht per maatregel beoordelen (art. 21)', 1, 'Stand per maatregel a t/m j en de meldplicht.', [], ['nis2-zorgplicht'], []),
+        ('NIS2-zorgplicht per beveiligingsmaatregel beoordelen (art. 21)', 1, 'Stand per beveiligingsmaatregel a t/m j en de meldplicht (zorgplicht = de NIS2-term, niet de zorgsector).', [], ['nis2-zorgplicht'], []),
     ]),
     ('3. Microsoft 365 Business Premium en security-inrichting', 7, 21, [
         ('Licenties upgraden naar Business Premium', 0.5, 'Bestellen via Pax8; oude licenties opzeggen.', ['pax8', 'lic'], ['m365'], []),

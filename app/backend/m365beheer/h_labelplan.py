@@ -77,8 +77,12 @@ def leeg(kind: str | None) -> dict:
             'status': 'concept', 'by': '', 'at': ''}
 
 
+def _labeltaak(taken: list[dict]) -> bool:
+    return any(re.search(r'gevoeligheidslabel|sensitivity label|\blabels?\b|classific', str(t.get('title') or ''), re.I) for t in taken)
+
+
 def relevant(st: dict, kind: str | None, taken: list[dict]) -> bool:
-    return bool(st.get('labels')) or kind in ('nen7510', 'nis2') or any(re.search(r'gevoeligheidslabel|sensitivity label|\blabels?\b|classific', str(t.get('title') or ''), re.I) for t in taken)
+    return bool(st.get('labels')) or kind in ('nen7510', 'nis2') or _labeltaak(taken)
 
 
 def stand(st: dict, kind: str | None, taken: list[dict]) -> dict | None:
@@ -88,6 +92,11 @@ def stand(st: dict, kind: str | None, taken: list[dict]) -> dict | None:
     pl = st.get('labels')
     m = (st.get('metingen') or [])[-1:] or [None]
     lab = next((x for x in (m[0] or {}).get('checks') or [] if x['key'] == 'labels'), None)
+    if not pl and kind == 'nis2' and not _labeltaak(taken):
+        # v2.146.3: NIS2 verplicht geen gevoeligheidslabels (wel beheer van bedrijfsmiddelen en versleuteling, art. 21 lid 2 h en i).
+        # Daarom bij NIS2 geen verplichte stap; wel te openen via 'Ook wat later komt tonen'.
+        return {'relevant': True, 'state': 'nvt', 'text': 'Optioneel bij NIS2: gevoeligheidslabels zijn niet verplicht, maar helpen bij '
+                'informatieclassificatie en versleuteling (art. 21 lid 2 h en i). Alleen als de klant dat wil.', 'action': 'Labelplan maken'}
     if not pl:
         return {'relevant': True, 'state': 'open', 'text': 'Nog geen labelplan. Begin met het voorstel (labels, wat ze doen, voor wie) en bespreek het met de klant.',
                 'action': 'Labelplan maken'}
