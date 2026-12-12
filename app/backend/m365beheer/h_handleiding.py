@@ -66,9 +66,11 @@ HANDLEIDINGEN: dict = {
     # ------------------------------------------------------------------ MyGlue
     'myglue': {
         'doel': 'Je hebt een MyGlue-account met een tweede stap, de extensie in je browser en (op iPhone/iPad) de app.',
-        'duur': '15 minuten', 'nodig': ['Je werkcomputer', 'Je telefoon met de app Microsoft Authenticator', 'De uitnodiging van MyGlue in je mail'],
+        'duur': '15 minuten', 'nodig': ['Je werkcomputer', 'Je telefoon met de app Microsoft Authenticator', 'De uitnodiging van MyGlue in je mail (alleen als je nog geen account hebt)'],
         'stappen': [
-            {'t': 'Open de uitnodiging van MyGlue', 'x': 'Je krijgt een mail van MyGlue (IT Glue). Klik op de knop om je account aan te maken.',
+            {'t': 'Al een MyGlue-account? Sla stap 2 en 3 over', 'x': 'Heb je al eerder een MyGlue-account gemaakt (ook bij een andere organisatie)? Dan maak je niets nieuws aan. Ga naar {adres}, log in met je werkadres en je wachtwoord, en ga verder bij stap 4. {klant} staat er vanzelf bij. Wachtwoord kwijt? Klik op "Forgot password".',
+             's': {'app': 'MyGlue - Inloggen', 'r': [('h', 'Sign in to MyGlue'), ('V', 'Email', 'anna@voorbeeld.nl'), ('v', 'Password', '••••••••••••'), ('K', 'Sign In'), ('t', 'Forgot password?')]}},
+            {'t': 'Nieuw: open de uitnodiging van MyGlue', 'x': 'Zoek in je mailbox op "MyGlue" (kijk ook in Ongewenste e-mail). Open de uitnodiging en klik op de knop om de uitnodiging te accepteren. Alleen met deze uitnodiging kun je een account aanmaken; geen uitnodiging gekregen? Laat het de servicedesk weten.',
              's': {'app': 'Outlook', 'r': [('mail', 'MyGlue <noreply@myglue.com>', 'You have been invited to MyGlue', True), ('K', 'Accept invitation')]}},
             {'t': 'Kies een nieuw, sterk wachtwoord', 'x': 'Dit is het enige wachtwoord dat je nog hoeft te onthouden. Gebruik het nergens anders. Tip: maak een zin van vier losse woorden, bijvoorbeeld "fiets-wolk-tafel-zomer".',
              's': {'app': 'MyGlue', 'r': [('v', 'E-mailadres', 'anna@voorbeeld.nl'), ('V', 'Nieuw wachtwoord', '••••••••••••••••'), ('K', 'Create account')]},

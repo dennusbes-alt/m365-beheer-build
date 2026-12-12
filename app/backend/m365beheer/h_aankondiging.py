@@ -59,8 +59,10 @@ PRODUCTEN = [
      'inleiding': '{klant} gaat werken met de wachtwoordmanager MyGlue. Daarin bewaar je wachtwoorden veilig, en deel je wachtwoorden van het team zonder ze rond te mailen.',
      'wat': 'MyGlue is een beveiligde kluis voor wachtwoorden. Er zijn gedeelde mappen voor je team of afdeling, en persoonlijke wachtwoorden die alleen jij kunt zien.',
      'waarom': 'Wachtwoorden in de browser, in een Excel-bestand of op een briefje zijn makkelijk te stelen. In MyGlue zijn ze versleuteld, beveiligd met een tweede stap, en alleen zichtbaar voor wie ze nodig heeft.',
-     'merk': 'Je krijgt een uitnodiging per e-mail van MyGlue (IT Glue). Daarna log je in met je werkadres en stel je een tweede stap in. Met de browserextensie vul je wachtwoorden met één klik in op websites; op je iPhone of iPad gebruik je de MyGlue-app.',
-     'doe': ['Open de uitnodiging van MyGlue en maak je account aan (gebruik een nieuw, sterk wachtwoord dat je nergens anders gebruikt).',
+     'merk': 'MyGlue stuurt je een aparte uitnodiging per e-mail (afzender MyGlue of IT Glue). Daarmee maak je je account aan. Daarna log je altijd in via {adres} met je werkadres en een tweede stap. Met de browserextensie vul je wachtwoorden met één klik in op websites; op je iPhone of iPad gebruik je de MyGlue-app.',
+     'knop': ('Naar MyGlue: inloggen', '{adres}', 'Nog geen account? Gebruik eerst de knop in de uitnodiging van MyGlue (zie stap 1).'),
+     'doe': ['Nieuw bij MyGlue: zoek in je mailbox de uitnodiging van MyGlue (zoek op "MyGlue", kijk ook in Ongewenste e-mail). Klik in die mail op de knop om de uitnodiging te accepteren en maak je account aan met een nieuw, sterk wachtwoord dat je nergens anders gebruikt. Zonder die uitnodiging kun je geen account aanmaken; geen uitnodiging gekregen? Laat het de servicedesk weten, dan sturen we hem opnieuw.',
+             'Heb je al een MyGlue-account (bijvoorbeeld van eerder of bij een andere organisatie)? Dan maak je niets nieuws aan: log in via de knop "Naar MyGlue: inloggen" met je werkadres. {klant} staat er dan vanzelf bij. Wachtwoord kwijt? Klik op de inlogpagina op "Forgot password".',
              'Stel de tweede stap in met de Authenticator-app op je telefoon.',
              '{extensie_stap}',
              'Klik op het puzzelstukje rechtsboven in de browser en zet MyGlue vast (punaise), zodat het pictogram altijd zichtbaar is. Klik erop en log in met je MyGlue-account{adres_tekst}.',
@@ -181,7 +183,8 @@ def tekst_van(p: dict, waarden: dict, extra: str = '', bijlage: bool = False) ->
     inl = _vul(p['inleiding'], w) + (f" Dat begint {w['start']}." if w.get('start') and p['key'] == 'phishing' else '')
     return {'onderwerp': _vul(p['onderwerp'], w), 'inleiding': inl, 'wat': _vul(p['wat'], w), 'waarom': _vul(p['waarom'], w), 'merk': _vul(p['merk'], w),
             'doe': [y for y in (_vul(x, w) for x in p['doe']) if y.strip()], 'hulp': _vul(p['hulp'], w), 'extra': extra.strip(),
-            'links': [{'label': a, 'url': b} for a, b in p.get('links') or []], 'bijlage': bool(bijlage)}
+            'links': [{'label': a, 'url': b} for a, b in p.get('links') or []], 'bijlage': bool(bijlage),
+            'knop': {'label': _vul(p['knop'][0], w), 'url': _vul(p['knop'][1], w), 'onder': _vul(p['knop'][2], w) if len(p['knop']) > 2 else ''} if p.get('knop') else None}
 
 
 def handleiding_pdf(p: dict, waarden: dict) -> tuple[str, bytes] | None:
@@ -210,6 +213,12 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
              f"{'<br>'.join(e(x) for x in t['extra'].splitlines())}</div></td></tr>") if t.get('extra') else ''
     bijl = (f'<tr><td style="padding:16px 0 0"><div style="padding:12px 14px;background:#e6f5ec;border-left:3px solid #2e9e5b;color:{LEI};font-size:14px;line-height:1.5">'
             f'<b>In de bijlage: een handleiding stap voor stap.</b> Met plaatjes van wat je op je scherm ziet en voorbeelden. Open de PDF en volg de stappen in je eigen tempo.</div></td></tr>') if t.get('bijlage') else ''
+    def knop(k):
+        if not k:
+            return ''
+        return (f'<tr><td style="padding:16px 0 4px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:{KLEUR};border-radius:6px">'
+                f'<a href="{e(k["url"])}" style="display:inline-block;padding:12px 22px;color:#ffffff;font-size:15px;font-weight:bold;text-decoration:none">{e(k["label"])}</a>'
+                f'</td></tr></table>' + (f'<div style="margin-top:6px;color:{LEI};font-size:12.5px">{e(k["onder"])}</div>' if k.get('onder') else '') + '</td></tr>')
     links = blok('Downloaden en meer informatie', ''.join(
         f'<div style="margin:6px 0"><a href="{e(x["url"])}" style="color:{KLEUR};font-weight:bold;text-decoration:underline">{e(x["label"])}</a></div>' for x in t['links'])) if t.get('links') else ''
     return (f'<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(t["onderwerp"])}</title></head>'
@@ -220,9 +229,9 @@ def html_van(t: dict, klant: str, afzender: str) -> str:
             f'<tr><td style="padding:24px"><h1 style="margin:0 0 12px;font-size:20px;color:{DONKER}">{e(t["onderwerp"])}</h1>'
             f'<p style="margin:0 0 4px;color:{LEI};font-size:14px">Beste {{voornaam}},</p>'
             f'<p style="margin:8px 0 0;color:{LEI};font-size:14px;line-height:1.55">{e(t["inleiding"])}</p>'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{knop(t.get("knop"))}'
             f'{blok("Wat is het?", e(t["wat"]))}{blok("Waarom?", e(t["waarom"]))}{blok("Wat merk je?", e(t["merk"]))}'
-            f'{bijl}{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{links}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
+            f'{bijl}{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}{knop(t.get("knop"))}{links}{extra}{blok("Hulp nodig?", e(t["hulp"]))}</table>'
             f'<p style="margin:22px 0 0;color:{LEI};font-size:14px">Met vriendelijke groet,<br><b>{e(afzender)}</b><br>Justdata ICT, namens {e(klant)}</p></td></tr>'
             f'</table></td></tr></table></body></html>')
 
@@ -246,7 +255,8 @@ def samen_html(ts: list[dict], klant: str, afzender: str, onderwerp: str, extra:
                   f'<div style="margin-top:6px;color:{LEI};font-size:14px;line-height:1.55">{e(t["inleiding"])}</div>'
                   f'{blok("Wat is het?", e(t["wat"]))}{blok("Waarom?", e(t["waarom"]))}{blok("Wat merk je?", e(t["merk"]))}'
                   f'{blok("Wat moet je doen?", f"<ol style=\'margin:4px 0 0;padding-left:20px\'>{doe}</ol>")}'
-                  f'{blok("Links", links) if links else ""}'
+                  + (f'<div style="margin-top:12px"><a href="{e(t["knop"]["url"])}" style="display:inline-block;padding:10px 18px;background:{KLEUR};border-radius:6px;color:#ffffff;font-size:14px;font-weight:bold;text-decoration:none">{e(t["knop"]["label"])}</a></div>' if t.get('knop') else '')
+                  + f'{blok("Links", links) if links else ""}'
                   f'{blok("Handleiding", "In de bijlage: <b>Handleiding - " + e(t["onderwerp"]) + "</b> (stap voor stap, met plaatjes).") if t.get("bijlage") else ""}'
                   f'</td></tr></table></td></tr>')
     bijl = (f'<tr><td style="padding:16px 0 0"><div style="padding:12px 14px;background:#e6f5ec;border-left:3px solid #2e9e5b;color:{LEI};font-size:14px;line-height:1.5">'

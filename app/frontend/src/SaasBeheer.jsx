@@ -104,7 +104,8 @@ function Klant({ sid, terug, tenants, kanBeleid }) {
     <Lijst titel={`Licentie eraf, wachttijd voorbij: ${pol.bijLeaver === 'stoppen' ? 'uit de back-up' : pol.bijLeaver === 'pauzeren' ? 'pauzeren' : 'alleen gemeld'}`} items={p.leaver} kleur="o" icon={UserX} kies={kies} setKies={setKies} kiesbaar={pol.bijLeaver !== 'melden' && kanBeleid} extra={(r) => `sinds ${datum(r.sinds)}`} />
     <Lijst titel="Licentie eraf, nog in de wachttijd" items={p.wachten} kleur="b" icon={Clock} extra={(r) => `nog ${r.over} dag(en)`} />
     <Lijst titel="Gepauzeerd zonder licentie (kost nog een licentie)" items={p.zonderLicentie.filter((r) => r.stand === 'pauze')} kleur="mu" icon={PauseCircle} uitleg="Kies bij Beleid 'uit de back-up halen' als deze gegevens niet bewaard hoeven te worden." />
-    <Lijst titel="Uit Microsoft 365 verwijderd" items={p.verwijderd} kleur="mu" icon={History} uitleg="Datto archiveert deze zelf (gegevens blijven bewaard, apart gefactureerd)." />
+    <Lijst titel="Niet meer in Microsoft 365, nog beschermd (kost nog een licentie)" items={p.zonderLicentie.filter((r) => r.stand !== 'pauze')} kleur="o" icon={UserX} uitleg="Normaal archiveert Datto deze zelf. Staan ze hier langer dan een paar dagen, archiveer ze dan in Datto." />
+    <Lijst titel="Uit Microsoft 365 verwijderd" items={p.verwijderd.filter((r) => r.stand !== 'actief')} kleur="mu" icon={History} uitleg="Datto archiveert deze zelf (gegevens blijven bewaard, apart gefactureerd)." />
     <Lijst titel="Uitzonderingen: altijd beschermd" items={p.uitzondering} kleur="mu" icon={ShieldCheck} />
     {teDoen === 0 && !p.ontbreekt.length && !p.wachten.length && <Msg kind="ok">Alles klopt: iedereen met een mailboxlicentie is beschermd en niemand kost onnodig.</Msg>}
     <h3 style={{ marginTop: 18 }}>Logboek</h3>

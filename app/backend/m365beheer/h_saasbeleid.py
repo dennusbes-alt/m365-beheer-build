@@ -47,11 +47,31 @@ _LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- pure functies (getest in Scripts/tests/test_saasbeleid.py)
-def heeft_mailbox(u: dict) -> bool:
-    """Mailboxlicentie = een ingeschakeld Exchange-onderdeel in assignedPlans (bijv. Business Basic/Standard/Premium, E3, Exchange Online Plan 1)."""
+# Exchange-onderdelen ZONDER postvak (v2.151.3). Ze staan in assignedPlans ook als service 'exchange', maar zitten in gratis of
+# aanvullende licenties (Power Automate Free, Teams Exploratory, Power BI (free), MyAnalytics, archief-, EOP- en Defender-add-ons).
+# Zonder deze uitzondering telde iemand met alleen zo'n licentie als 'heeft een mailboxlicentie' en verscheen nooit bij onnodige kosten.
+GEEN_POSTVAK_ID = {
+    '113feb6c-3fe4-4440-bddc-54d774bf0318',   # EXCHANGE_S_FOUNDATION
+    '34c0d7a0-a70f-4668-9238-47f9fc208882',   # EXCHANGE_ANALYTICS (MyAnalytics)
+    '176a09a6-7ec5-4039-ac02-b2791c6ba793',   # EXCHANGEARCHIVE_ADDON
+    '326e2b78-9d27-42c9-8509-46c827743a17',   # EOP_ENTERPRISE
+    'f20fedf3-f3c3-43c3-8267-2bfdd51c0939',   # ATP_ENTERPRISE (Defender voor Office 365 P1)
+    '8e0c0a52-6a6c-4d40-8370-dd62790dcd70',   # THREAT_INTELLIGENCE (Defender P2)
+    '9f431833-0334-42de-a7dc-70aa40db46db',   # LOCKBOX_ENTERPRISE
+}
+GEEN_POSTVAK_NAAM = re.compile(r'FOUNDATION|ANALYTICS|ARCHIVE|^EOP|^ATP|THREAT|LOCKBOX|MIP_|BARRIER|INSIGHTS|PAM_', re.I)
+
+
+def heeft_mailbox(u: dict, plannamen: dict | None = None) -> bool:
+    """Mailboxlicentie = een ingeschakeld Exchange-onderdeel MET postvak in assignedPlans (Business Basic/Standard/Premium, E3/E5,
+    F3, Exchange Online Plan 1/2). plannamen = {servicePlanId: servicePlanName} uit subscribedSkus (als bekend, extra zeker)."""
     for p in u.get('assignedPlans') or []:
-        if str(p.get('service') or '').lower() == 'exchange' and str(p.get('capabilityStatus') or '').lower() == 'enabled':
-            return True
+        if str(p.get('service') or '').lower() != 'exchange' or str(p.get('capabilityStatus') or '').lower() != 'enabled':
+            continue
+        pid = str(p.get('servicePlanId') or '').lower()
+        if pid in GEEN_POSTVAK_ID or GEEN_POSTVAK_NAAM.search(str((plannamen or {}).get(pid) or '')):
+            continue
+        return True
     return False
 
 
@@ -73,13 +93,14 @@ def seat_stand(s: dict) -> str:
     return 'actief'
 
 
-def plan_van(seats: list[dict], users: list[dict] | None, beleid: dict, gemist: dict, nu: float) -> dict:
+def plan_van(seats: list[dict], users: list[dict] | None, beleid: dict, gemist: dict, nu: float, plannamen: dict | None = None) -> dict:
     """Wat er moet gebeuren. seats = Datto-seats (type User/SharedMailbox, name, address, remoteId, state/status, billable);
     users = Microsoft 365-gebruikers (None = niet te lezen); gemist = {seatsleutel: eerste keer zonder mailboxlicentie}.
     Geeft {beschermen, leaver, wachten, ontbreekt, ok, uitzondering, verwijderd, archief, gedeeld, gemist (nieuw), veilig, reden}."""
     b = {**STANDAARD, **(beleid or {})}
     uitz = {str(x).strip().lower() for x in b.get('uitzonderingen') or [] if str(x).strip()}
-    uit = {k: [] for k in ('beschermen', 'leaver', 'wachten', 'ontbreekt', 'ok', 'uitzondering', 'verwijderd', 'archief', 'gedeeld', 'zonderLicentie')}
+    uit = {k: [] for k in ('beschermen', 'leaver', 'wachten', 'ontbreekt', 'ok', 'uitzondering', 'verwijderd', 'archief', 'gedeeld', 'zonderLicentie', 'geenKosten')}
+    mb = lambda u: heeft_mailbox(u, plannamen)  # noqa: E731
     nieuw_gemist: dict = {}
     if users is None:
         return {**uit, 'gemist': dict(gemist or {}), 'veilig': False, 'reden': 'De Microsoft 365-licenties van deze klant konden niet gelezen worden: de app doet niets.'}
@@ -115,10 +136,12 @@ def plan_van(seats: list[dict], users: list[dict] | None, beleid: dict, gemist: 
                 uit['beschermen'].append({**regel, 'reden': 'uitzondering: altijd beschermen'})
             continue
         if not u:
-            # niet (meer) in Microsoft 365: Datto archiveert de seat zelf; niets doen
+            # niet (meer) in Microsoft 365: Datto archiveert de seat normaal zelf. Staat hij nog op beschermd, dan kost hij nog geld.
             uit['verwijderd'].append(regel)
+            if stand == 'actief' and op_id:
+                uit['zonderLicentie'].append({**regel, 'reden': 'niet meer in Microsoft 365, nog beschermd'})
             continue
-        actief_lic = heeft_mailbox(u) and (u.get('accountEnabled', True) or not b.get('geblokkeerdIsLeaver'))
+        actief_lic = mb(u) and (u.get('accountEnabled', True) or not b.get('geblokkeerdIsLeaver'))
         regel['user'] = u.get('displayName') or ''
         if actief_lic:
             if stand in ('niet', 'pauze'):
@@ -127,8 +150,11 @@ def plan_van(seats: list[dict], users: list[dict] | None, beleid: dict, gemist: 
                 uit['ok'].append(regel)
             continue
         # beschermd (of gepauzeerd) zonder mailboxlicentie
-        reden = 'geen mailboxlicentie meer' if not heeft_mailbox(u) else 'aanmelden geblokkeerd'
-        if stand == 'niet' or (stand == 'pauze' and b.get('bijLeaver') != 'stoppen'):
+        reden = 'geen mailboxlicentie meer' if not mb(u) else 'aanmelden geblokkeerd'
+        if stand == 'niet':
+            uit['geenKosten'].append({**regel, 'reden': reden})   # niet beschermd en geen licentie: klopt, kost niets
+            continue
+        if stand == 'pauze' and b.get('bijLeaver') != 'stoppen':
             uit['zonderLicentie'].append({**regel, 'reden': reden})
             continue
         eerst = float((gemist or {}).get(sleutel) or nu)
@@ -141,7 +167,7 @@ def plan_van(seats: list[dict], users: list[dict] | None, beleid: dict, gemist: 
     for u in users:
         if str(u.get('id')) in gezien_users or str(u.get('userType') or 'Member') == 'Guest':
             continue
-        if heeft_mailbox(u) and u.get('accountEnabled', True):
+        if mb(u) and u.get('accountEnabled', True):
             uit['ontbreekt'].append({'name': u.get('displayName') or '', 'address': str(u.get('mail') or u.get('userPrincipalName') or '').lower(),
                                      'created': u.get('createdDateTime') or ''})
     beschermd = sum(1 for s in seats if s.get('type') == 'User' and seat_stand(s) == 'actief')
@@ -248,6 +274,17 @@ def _tenant(staat, klant: dict, beleid: dict, seats: list[dict]) -> str:
     return next(iter(gevonden)) if len(gevonden) == 1 else ''   # meerdere = niet zeker: dan zelf kiezen
 
 
+def _plannamen(staat, tid: str) -> dict:
+    """{servicePlanId: servicePlanName} van de licenties van de klant (subscribedSkus); leeg als het niet lukt."""
+    try:
+        g = Graph(lambda: staat.auth.token(tid, 'graph', interactief=False))
+        return {str(p.get('servicePlanId') or '').lower(): str(p.get('servicePlanName') or '')
+                for sku in g.all('/subscribedSkus') for p in sku.get('servicePlans') or []}
+    except Exception as e:  # noqa: BLE001
+        log.info('SaaS-beleid: licentieonderdelen van %s niet te lezen: %s', tid, str(e)[:160])
+        return {}
+
+
 def _gebruikers(staat, tid: str) -> list[dict] | None:
     if not tid:
         return None
@@ -288,7 +325,11 @@ def analyse(staat, klant: dict, vers: bool = False) -> dict:
     seats = _seats(sid)
     tid = _tenant(staat, klant, beleid, seats)
     users = _gebruikers(staat, tid)
-    plan = plan_van(seats, users, beleid, beleid.get('gemist') or {}, time.time())
+    namen = _plannamen(staat, tid) if users is not None else {}
+    plan = plan_van(seats, users, beleid, beleid.get('gemist') or {}, time.time(), namen)
+    log.info('SaaS-beleid %s: %d seats, %d M365-gebruikers; beschermen %d, onnodig %d, wachttijd %d, niet in M365 %d, zonder licentie en niet beschermd %d',
+             klant.get('name'), len(seats), len(users or []), len(plan['beschermen']), len(plan['leaver']) + len(plan['zonderLicentie']),
+             len(plan['wachten']), len(plan['verwijderd']), len(plan['geenKosten']))
     if not tid:
         plan.update(veilig=False, reden='Niet zeker welke Microsoft 365-klant hierbij hoort: kies de klant bij het beleid.')
     if users is not None and plan['gemist'] != (beleid.get('gemist') or {}):
@@ -303,7 +344,7 @@ def analyse(staat, klant: dict, vers: bool = False) -> dict:
         'archief': sum(1 for s in seats if seat_stand(s) == 'archief'),
         'gedeeldActief': sum(1 for s in seats if s['type'] == 'SharedMailbox' and seat_stand(s) == 'actief'),
         'betaald': sum(1 for s in seats if s.get('billable')) if any(s.get('billable') is not None for s in seats) else None,
-        'mailbox': sum(1 for u in users or [] if heeft_mailbox(u) and u.get('accountEnabled', True)) if users is not None else None,
+        'mailbox': sum(1 for u in users or [] if heeft_mailbox(u, namen) and u.get('accountEnabled', True)) if users is not None else None,
     }
     uitkomst = {'sid': sid, 'name': klant['name'], 'domain': klant.get('domain'), 'tid': tid, 'licensesRead': users is not None,
                 'policy': {k: v for k, v in beleid.items() if k != 'gemist'}, 'plan': {k: v for k, v in plan.items() if k != 'gemist'}, 'counts': tel, 'at': time.time()}
