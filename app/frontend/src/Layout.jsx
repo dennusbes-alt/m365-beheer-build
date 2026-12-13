@@ -108,8 +108,9 @@ export function Sidebar({ groepen, actief, onKies, onHome, naast, compact, onTog
       <div className="sb-top">
         <button type="button" className="sb-logo" onClick={() => { onHome(); if (mobiel) onSluit(); }} title="Naar het startscherm"><img src={logo} alt="Justdata" /></button>
         {mobiel ? <button type="button" className="sb-toggle" onClick={onSluit} aria-label="Menu sluiten"><X size={18} /></button>
-          : <SidebarToggle compact={compact} onClick={onToggle} />}
+          : !compact && <SidebarToggle compact={compact} onClick={onToggle} />}
       </div>
+      {compact && !mobiel && <div className="sb-toggle-rij"><SidebarToggle compact={compact} onClick={onToggle} /></div>}
       <nav className="sb-nav">
         {zicht.map(([g, items]) => (compact
           ? <CompactGroep key={g} naam={g} items={items} actief={actief} onKies={kies} naast={naast} />

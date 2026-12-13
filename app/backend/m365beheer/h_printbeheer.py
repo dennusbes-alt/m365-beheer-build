@@ -538,19 +538,24 @@ def prt_status(c: Ctx, b: dict) -> dict:
         p['state'], p['stateText'] = _staat(p)
     printers.sort(key=lambda p: ({'err': 0, 'warn': 1, 'ok': 2}.get(p['state'], 3), p['name'].lower()))
     probl = problemen(printers, srv, server, ov.get('license'))
-    lokaal = []
-    try:   # v2.148: uitgelezen en zelf toegevoegde printers (Datto) ook per groep uitrollen
+    lokaal, site = [], None
+    from .h_printgroepen import intune_stand, naam_per_printer
+    intune = intune_stand(c, _tid(c))
+    try:   # v2.148: uitgelezen en zelf toegevoegde printers per groep uitrollen; v2.161.1: via Intune of Datto RMM, ook zonder uitlezing
         site = _site(c)
-        if site:
-            inv = _inventaris(_tid(c), site)
-            regels = lokale_uitrol(_tid(c))
-            for x in inv['printers']:
-                if x['installable'] and x['kind'] != 'share':   # printserver-printers staan al in de lijst (via de printserver)
-                    lokaal.append({'key': x['key'], 'name': x['name'], 'kind': 'lokaal', 'sub': x['kind'], 'ip': x['ip'] or x['path'], 'status': x['status'], 'count': x['count'],
-                                   'rollout': (regels.get(x['key']) or {}).get('groups') or []})
+        bron = _inventaris(_tid(c), site)['printers'] if site else klant_overlay([], _kp(_tid(c)))
+        regels = lokale_uitrol(_tid(c))
+        for x in bron:
+            if x['installable'] and x['kind'] not in ('share', 'up') and x.get('status') != 'vervangen':   # printserver-printers staan al in de lijst
+                sc = next((y for y in scr if y['name'] == naam_per_printer(x['name'])), None)
+                rol = [{**g, 'via': 'datto'} for g in (regels.get(x['key']) or {}).get('groups') or []]
+                rol += [{'id': g, 'name': (gnaam.get(g) or {}).get('name') or g, 'kind': (gnaam.get(g) or {}).get('kind') or 'devices', 'via': 'intune'} for g in (sc or {}).get('groups') or []]
+                lokaal.append({'key': x['key'], 'name': x['name'], 'kind': 'lokaal', 'sub': x['kind'], 'ip': x['ip'] or x['path'], 'status': x['status'], 'count': x['count'],
+                               'manual': bool(x.get('manual')), 'method': x.get('method') or 'auto', 'rollout': rol})
     except Exception as e:  # noqa: BLE001
-        log.info('Uitgelezen printers voor de uitrol: %s', e)
+        log.warning('Eigen printers voor de uitrol: %s', e)
     return {'upError': up_fout, 'printers': printers, 'local': lokaal, 'problems': probl, 'server': server, 'serverState': srv, 'groups': groepen, 'license': ov.get('license'),
+            'intune': intune, 'site': bool(site),
             'connectors': [{**x, 'seen': gezond.get(x['id']) or ''} for x in conns], 'rolloutError': str(r['uitrol']) if isinstance(r['uitrol'], Exception) else ''}
 
 

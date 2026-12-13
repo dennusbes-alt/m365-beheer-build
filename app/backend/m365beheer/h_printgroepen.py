@@ -697,3 +697,58 @@ def pg_uitrol(c: Ctx, b: dict) -> dict:
     P._gedeeld_wijzig(PG, tid, wijzig)
     c.L(f"Printergroep '{g['name']}' uitgerold: {tekst}" + (f". Niet gelukt: {'; '.join(fouten[:5])}" if fouten else '') + '.')
     return {'text': tekst, 'errors': fouten, 'jobs': (rd or {}).get('jobs') or [], 'via': sorted(m for m in via if via[m])}
+
+
+# ================================================================ per printer (zonder printergroep)
+def naam_per_printer(naam: str) -> str:
+    """Pure functie: naam van het Intune-script voor één eigen printer naar gekozen Entra-groepen."""
+    return f"{P.VOOR}{naam} (per printer)"
+
+
+def intune_driver(p: dict) -> str:
+    """Pure functie: driverlink voor uitrol via Intune; ApiFout als een netwerkprinter geen vaste downloadlink heeft
+    (behalve de drivers die Windows zelf meebrengt)."""
+    drv = p['drivers'][0] if p.get('drivers') else {}
+    url = drv.get('url') or ''
+    if (p.get('conn') or 'tcp') == 'tcp' and not url and not P.INBOX.match(drv.get('name') or ''):
+        raise ApiFout(f"{p['name']}: voor uitrol via Intune is een vaste downloadlink van de driver nodig (bewerk de printer: Driver-URL), "
+                      'of kies Datto RMM.')
+    return url
+
+
+@api('prt.uitrol.printer')
+def pg_uitrol_printer(c: Ctx, b: dict) -> dict:
+    """{printerKey, groups: [{id, kind, name}], method: intune|datto}: een eigen of uitgelezen printer (geen Universal Print) per printer
+    naar Entra-groepen. Intune = een script op die groepen; Datto RMM = installeren op de computers van die groepen (en later op nieuwe leden).
+    De andere manier wordt voor deze printer opgeheven, zodat hij nooit dubbel wordt uitgerold. Lege lijst = niet meer uitrollen."""
+    tid, st, site = _context(c)
+    key = str(b.get('printerKey') or '')
+    p = next((x for x in catalogus(c, tid, st['ok'], site) if x['key'] == key), None)
+    if not p or p.get('kind') == 'up':
+        raise ApiFout('Printer niet gevonden in de printerlijst van deze klant; vernieuw het overzicht.')
+    if not p.get('installable'):
+        raise ApiFout(f"{p['name']} is niet op afstand te installeren: {P._reden_niet(p)}.")
+    via, reden = kies_methode(str(b.get('method') or p.get('method') or 'auto'), p.get('conn') or 'tcp', st['ok'], bool(site))
+    if not via:
+        raise ApiFout(reden[:1].upper() + reden[1:] + '.')
+    groepen = [{'id': str(x['id']), 'kind': 'devices' if x.get('kind') == 'devices' else 'users', 'name': str(x.get('name') or '')}
+               for x in b.get('groups') or [] if x.get('id')]
+    gids = [g['id'] for g in groepen]
+    scr = P._uitrol_lezen(c)[1] if st['ok'] else []
+    x = next((s for s in scr if s['name'] == naam_per_printer(p['name'])), None)
+    if via == 'intune':
+        if gids:
+            url = intune_driver(p)
+            P._script_zet(c, naam_per_printer(p['name']), intune_script([P.installatie_item(p, url, False)]), 'system', gids, x and x['id'])
+        elif x and x['groups']:
+            _script_toewijzen(c, x['id'], [])
+        if key in P.lokale_uitrol(tid) and site:   # niet ook nog via Datto
+            API['prt.uitrol.lokaal'](c, {'printerKey': key, 'groups': []})
+        tekst = (f"via Intune naar {', '.join(g['name'] for g in groepen)} (bij de volgende synchronisatie)" if gids
+                 else 'niet meer automatisch uitrollen (geïnstalleerde printers blijven staan)')
+        c.L(f"Printer {p['name']}: {tekst}.")
+        return {'text': tekst[:1].upper() + tekst[1:], 'via': 'intune'}
+    if x and x['groups']:   # niet ook nog via Intune
+        _script_toewijzen(c, x['id'], [])
+    r = API['prt.uitrol.lokaal'](c, {'printerKey': key, 'groups': groepen})
+    return {**r, 'text': ('Via Datto RMM: ' if gids else '') + r['text'], 'via': 'datto'}

@@ -56,7 +56,7 @@ export default function Printers() {
     <div className="prb">
       <Kop laad={laad} />
       <div className="prb-tegels">
-        <Tegel n={d.printers.length} l="printers" k="" />
+        <Tegel n={d.printers.length + (d.local || []).length} l="printers" k="" />
         <Tegel n={fouten} l="fouten" k={fouten ? 'r' : 'g'} onClick={() => setTab('problemen')} />
         <Tegel n={aandacht} l="aandacht" k={aandacht ? 'o' : 'g'} onClick={() => setTab('problemen')} />
         <div className={`prb-tegel ${!d.server ? '' : sv.spooler && sv.spooler !== 'Running' ? 'r' : sv.spooler ? 'g' : ''}`}>
@@ -70,7 +70,7 @@ export default function Printers() {
       {d.rolloutError && <Msg kind="warn">Uitrol via Intune is niet te lezen: {d.rolloutError}</Msg>}
       {d.upError?.startsWith('KLANTLOGIN: ') && <KlantLogin tekst={'Universal Print: ' + d.upError.slice(12) + ' Printers bij de computers werkt los daarvan via Datto RMM.'} klaar={() => laad(true)} />}
       {d.upError && !d.upError.startsWith('KLANTLOGIN: ') && <div className="hint" style={{ margin: 0 }}>Universal Print is bij deze klant niet beschikbaar ({d.upError.replace(/^TOESTEMMING: /, '')}). Printers bij de computers werkt via Datto RMM.</div>}
-      <Tabs value={tab} onChange={setTab} tabs={[['computers', 'Bij de computers', Monitor], ['status', 'Status', Printer], ['problemen', `Problemen (${d.problems.length})`, Wrench], ['groepen', 'Groepen en uitrol', Users], ['server', 'Printserver', Server]]} />
+      <Tabs value={tab} onChange={(t) => { setTab(t); if (t === 'groepen') laad(false); }} tabs={[['computers', 'Bij de computers', Monitor], ['status', 'Status', Printer], ['problemen', `Problemen (${d.problems.length})`, Wrench], ['groepen', 'Groepen en uitrol', Users], ['server', 'Printserver', Server]]} />
       {tab === 'status' && <div className="prb-kaarten">{d.printers.map((p) => <Kaart key={p.key} p={p} d={d} oplossen={oplossen} laad={laad} />)}
         {!d.printers.length && <div className="hint">Geen printers gevonden in Universal Print{d.server ? ' en nog geen controle van de printserver' : ''}.</div>}</div>}
       {tab === 'problemen' && <Problemen lijst={d.problems} oplossen={oplossen} />}
@@ -137,32 +137,42 @@ function Problemen({ lijst, oplossen }) {
 }
 
 // ---------------------------------------------------------------- groepen
+// v2.161.1: eigen netwerkprinters eerst (bijna geen klant heeft Universal Print); per printer via Intune of Datto RMM
+const soortVan = (p) => (p.kind === 'lokaal' ? `${p.manual ? 'Zelf toegevoegd' : 'Uitgelezen'} · ${p.sub === 'share' ? 'printserver' : 'netwerkprinter'}` : (SOORT[p.kind] || [''])[0]);
+const kortNaam = (n) => n.replace(/^Printers - /, '');
+
 function Groepen({ d, laad }) {
-  const entra = d.groups.length > 0 || d.printers.length > 0;
+  const alle = [...(d.local || []), ...d.printers];
+  const intune = !!d.intune?.ok;
   return (<div className="prb-groepen">
     <AppGroepen />
-    {entra && <>
-      <h3 style={{ marginTop: 22 }}>Per printer via Intune (Entra-groepen)</h3>
-      <div className="hint" style={{ marginTop: 0 }}>De bestaande manier voor Universal Print en de printserver: kies per printer welke Entra-groepen hem krijgen. Intune zet de printer daarna vanzelf op de computers.
-        <b> Universal Print-printers gaan per gebruiker</b>; printers van de printserver per gebruiker en per apparaat. Nieuwe afdelingen en locaties maak je hierboven als printergroep.</div>
-      <div className="btns" style={{ margin: '0 0 10px' }}><Btn s icon={Plus} onClick={() => nieuweGroep().then((r) => r && laad(true))}>Losse Entra-groep maken</Btn></div>
-      <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
-        {d.groups.map((g) => <tr key={g.id}>
-          <td><b>{g.name.replace(/^Printers - /, '')}</b></td>
-          <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
-          <td>{g.count ?? '?'}</td>
-          <td>{d.printers.filter((p) => (p.rollout || []).some((r) => r.id === g.id)).map((p) => p.name).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
-          <td><Btn s onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Leden</Btn></td>
-        </tr>)}
-        {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen Entra-groepen voor printers.</td></tr>}
-      </tbody></table>
-      <h3 style={{ marginTop: 18 }}>Per printer</h3>
-      <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Uitgerold naar</th><th /></tr></thead><tbody>
-        {[...d.printers, ...(d.local || [])].map((p) => <tr key={p.key}><td><b>{p.name}</b>{p.status === 'standaard' && <> <Chip k="g">standaard</Chip></>}{p.kind === 'lokaal' && p.ip && <div className="hint" style={{ margin: 0 }}>{p.ip}</div>}</td><td>{(SOORT[p.kind] || [''])[0]}</td>
-          <td>{(p.rollout || []).map((g) => g.name.replace(/^Printers - /, '')).join(', ') || <span className="hint" style={{ margin: 0 }}>nog nergens</span>}</td>
-          <td><Btn s onClick={() => uitrolKiezen(p, d).then((r) => r && laad(true))}>Groepen kiezen</Btn></td></tr>)}
-      </tbody></table>
-    </>}
+    <h3 style={{ marginTop: 22 }}>Per printer naar Entra-groepen</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Zonder printergroep: kies per printer welke Entra-groepen hem krijgen.{' '}
+      {intune ? <>Eigen netwerkprinters gaan per printer via <b>Intune</b> (script op de groep) of via <b>Datto RMM</b> (op de computers van de groep).</>
+        : d.site ? <>Eigen netwerkprinters gaan via <b>Datto RMM</b> op de computers van de groep ({d.intune?.reason?.replace(/:.*$/, '') || 'geen Intune'}).</>
+          : <>Kies eerst de Datto-site (tabblad Bij de computers) om eigen printers uit te rollen.</>}
+      {' '}Universal Print gaat alleen via Intune, per gebruiker.</div>
+    <div className="btns" style={{ margin: '0 0 10px' }}><Btn s icon={Plus} onClick={() => nieuweGroep().then((r) => r && laad(true))}>Losse Entra-groep maken</Btn></div>
+    <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Uitgerold naar</th><th /></tr></thead><tbody>
+      {alle.map((p) => {
+        const vias = [...new Set((p.rollout || []).map((g) => g.via || 'intune'))];
+        return (<tr key={p.key}><td><b>{p.name}</b>{p.status === 'standaard' && <> <Chip k="g">standaard</Chip></>}{p.kind === 'lokaal' && p.ip && <div className="hint" style={{ margin: 0 }}>{p.ip}</div>}</td><td>{soortVan(p)}</td>
+          <td>{(p.rollout || []).length ? <>{vias.map((v) => <ViaBadge key={v} via={v} />)} {p.rollout.map((g) => kortNaam(g.name)).join(', ')}</> : <span className="hint" style={{ margin: 0 }}>nog nergens</span>}</td>
+          <td><Btn s icon={Users} onClick={() => uitrolKiezen(p, d).then((r) => r && laad(true))}>{p.kind === 'lokaal' ? 'Uitrollen' : 'Groepen kiezen'}</Btn></td></tr>);
+      })}
+      {!alle.length && <tr><td colSpan={4} className="hint">Nog geen printers. Voeg ze toe met Nieuwe printer of lees de computers uit (tabblad Bij de computers).</td></tr>}
+    </tbody></table>
+    <h3 style={{ marginTop: 18 }}>Entra-groepen voor printers</h3>
+    <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
+      {d.groups.map((g) => <tr key={g.id}>
+        <td><b>{kortNaam(g.name)}</b></td>
+        <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
+        <td>{g.count ?? '?'}</td>
+        <td>{alle.filter((p) => (p.rollout || []).some((r) => r.id === g.id)).map((p) => p.name).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
+        <td><Btn s onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Leden</Btn></td>
+      </tr>)}
+      {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen Entra-groepen voor printers: maak er een met Losse Entra-groep maken.</td></tr>}
+    </tbody></table>
   </div>);
 }
 
@@ -374,26 +384,38 @@ function uitrolKiezen(p, d) {
 function Uitrol({ p, d, close }) {
   const alleenGebruikers = !!p.up && !p.path;
   const lokaal = p.kind === 'lokaal';
+  const intune = !!d.intune?.ok;
   const [gekozen, setGekozen] = useState(() => (p.rollout || []).map((g) => g.id));
+  const [via, setVia] = useState(() => (p.rollout || [])[0]?.via || (['intune', 'datto'].includes(p.method) ? p.method : intune ? 'intune' : 'datto'));
+  const weg = lokaal ? (via === 'intune' ? (intune ? '' : 'Deze klant heeft geen Intune; kies Datto RMM.') : (d.site ? '' : 'Kies eerst de Datto-site van deze klant (tabblad Bij de computers).')) : '';
   const bewaar = async () => {
-    const groups = d.groups.filter((g) => gekozen.includes(g.id)).map((g) => ({ id: g.id, kind: g.kind, name: g.name.replace(/^Printers - /, '') }));
-    const r = lokaal ? await act('prt.uitrol.lokaal', { printerKey: p.key, groups }, { msg: 'Uitrollen via Datto...' })
+    const groups = d.groups.filter((g) => gekozen.includes(g.id)).map((g) => ({ id: g.id, kind: g.kind, name: kortNaam(g.name) }));
+    const r = lokaal ? await act('prt.uitrol.printer', { printerKey: p.key, groups, method: via }, { msg: via === 'intune' ? 'Uitrol in Intune bijwerken...' : 'Uitrollen via Datto RMM...' })
       : await act('prt.uitrol.zet', { printerKey: p.key, groups }, { msg: 'Uitrol in Intune bijwerken...' });
-    if (r) { toast(`${p.name}: ${r.text}.`, 'g'); close(true); }
+    if (r) { if (!lokaal) toast(`${p.name}: ${r.text}.`, 'g'); close(true); }   // eigen printers: de server meldt het al (geen dubbele melding)
   };
   return (<>
-    <h3>Welke groepen krijgen {p.name}?</h3>
+    <h3>{p.name} uitrollen</h3>
+    {lokaal && <div className="prb-keuze" style={{ marginBottom: 8 }}>
+      {[['intune', 'Via Intune', 'Een script in Intune installeert de printer op de computers van de gekozen groepen (bij de volgende synchronisatie). Nodig: een vaste downloadlink van de driver.'],
+        ['datto', 'Via Datto RMM', 'Datto installeert de printer nu op de computers van de gekozen groepen; nieuwe leden en computers die offline waren krijgen hem later vanzelf.']].map(([v, l, u]) => (
+        <label key={v} className={`chk ${(v === 'intune' && !intune) || (v === 'datto' && !d.site) ? 'uit' : ''}`} title={u}>
+          <input type="radio" name="prb-via" checked={via === v} disabled={(v === 'intune' && !intune) || (v === 'datto' && !d.site)} onChange={() => setVia(v)} />
+          <span><ViaBadge via={v} /> {l}</span></label>))}
+    </div>}
     <div className="hint" style={{ marginTop: 0 }}>{alleenGebruikers ? 'Dit is een Universal Print-printer: Intune kan hem alleen per gebruiker uitrollen. De gekozen groepen krijgen ook toegang tot de printer.'
-      : lokaal ? `Netwerkprinter (${p.ip}). Apparaatgroepen: die computers; gebruikersgroepen: de computers van die gebruikers. Installeren gaat via Datto, voor iedereen op de computer.`
+      : lokaal ? `${p.sub === 'share' ? 'Printer van de printserver' : 'Netwerkprinter'} (${p.ip}). Apparaatgroepen: die computers; gebruikersgroepen: de computers van die gebruikers. De printer komt voor iedereen op de computer. `
+        + (via === 'intune' ? 'Stond hij via Datto RMM uitgerold, dan stopt dat (geïnstalleerde printers blijven staan).' : 'Stond hij via Intune uitgerold, dan haalt de app die toewijzing weg.')
       : p.up ? 'Gebruikersgroepen krijgen hem via Universal Print, apparaatgroepen via de printserver.' : `Printer van de printserver (${p.path}). Gebruikersgroepen: per medewerker; apparaatgroepen: voor iedereen op die computers.`}</div>
+    {weg && <Msg kind="warn">{weg}</Msg>}
     <div className="prb-keuze">{d.groups.map((g) => {
       const uit = alleenGebruikers && g.kind === 'devices';
       return (<label key={g.id} className={`chk ${uit ? 'uit' : ''}`} title={uit ? 'Universal Print-printers gaan per gebruiker' : ''}>
         <input type="checkbox" disabled={uit} checked={gekozen.includes(g.id)} onChange={(e) => setGekozen(e.target.checked ? [...gekozen, g.id] : gekozen.filter((x) => x !== g.id))} />
         <span>{g.kind === 'devices' ? <Monitor size={13} /> : <Users size={13} />} {g.name.replace(/^Printers - /, '')} <small>({g.count ?? '?'} {g.kind === 'devices' ? 'apparaten' : 'gebruikers'})</small></span></label>);
     })}
-    {!d.groups.length && <div className="hint">Nog geen printergroepen: maak er eerst een (tabblad Groepen en uitrol).</div>}</div>
-    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" onClick={bewaar}>{lokaal ? 'Opslaan en uitrollen' : 'Opslaan in Intune'}</Btn></div>
+    {!d.groups.length && <div className="hint">Nog geen Entra-groepen voor printers: maak er eerst een met Losse Entra-groep maken, of gebruik een printergroep (bovenaan).</div>}</div>
+    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" disabled={!!weg} onClick={bewaar}>{lokaal ? (via === 'intune' ? 'Opslaan in Intune' : 'Opslaan en uitrollen') : 'Opslaan in Intune'}</Btn></div>
   </>);
 }
 

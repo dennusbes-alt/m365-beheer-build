@@ -166,7 +166,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus, select:foc
 
 /* ---------- zijbalk (navy, inklapbaar) ---------- */
 .sb-top { height: 56px }
-.sidebar.compact .sb-top { min-height: 56px }
+.sidebar.compact .sb-top { height: 56px; min-height: 56px; flex-direction: row; justify-content: center; padding: 0 }   /* v2.161.1: alleen het logo (paste niet en schoof onder de bovenbalk) */
+.sb-toggle-rij { flex: none; display: flex; justify-content: center; padding: 8px 0 2px }
 .sb-kop { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, .88); border-radius: 4px }
 .sb-kop > svg:first-child { width: 18px; height: 18px; color: rgba(255, 255, 255, .7) }
 .sb-groep.heeft:not(.open) .sb-kop, .sb-groep.heeft:not(.open) .sb-kop > svg:first-child { color: var(--cy) }
