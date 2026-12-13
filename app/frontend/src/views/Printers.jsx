@@ -162,17 +162,7 @@ function Groepen({ d, laad }) {
       })}
       {!alle.length && <tr><td colSpan={4} className="hint">Nog geen printers. Voeg ze toe met Nieuwe printer of lees de computers uit (tabblad Bij de computers).</td></tr>}
     </tbody></table>
-    <h3 style={{ marginTop: 18 }}>Entra-groepen voor printers</h3>
-    <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
-      {d.groups.map((g) => <tr key={g.id}>
-        <td><b>{kortNaam(g.name)}</b></td>
-        <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
-        <td>{g.count ?? '?'}</td>
-        <td>{alle.filter((p) => (p.rollout || []).some((r) => r.id === g.id)).map((p) => p.name).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
-        <td><Btn s onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Leden</Btn></td>
-      </tr>)}
-      {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen Entra-groepen voor printers: maak er een met Losse Entra-groep maken.</td></tr>}
-    </tbody></table>
+    <EntraGroepen d={d} alle={alle} laad={laad} />
   </div>);
 }
 
@@ -352,6 +342,62 @@ function NieuweGroep({ close }) {
   </>);
 }
 
+// v2.161.2: Entra-groepen voor printers bewerken (naam en leden), verwijderen en dubbele lege groepen opruimen
+const printersVan = (alle, gid) => alle.filter((p) => (p.rollout || []).some((r) => r.id === gid)).map((p) => p.name);
+
+async function groepWeg(g) {
+  if (!await ask(`Entra-groep '${kortNaam(g.name)}' verwijderen?\n\nDe groep verdwijnt uit Entra ID. Printers die al op computers staan, blijven staan.`, 'Verwijderen')) return false;
+  let r = await act('prt.groep.weg', { id: g.id, name: g.name }, { msg: 'Groep verwijderen...' });
+  if (r && !r.deleted) {
+    if (!await ask(`'${kortNaam(g.name)}' wordt nog gebruikt voor:\n- ${r.used.join('\n- ')}\n\nDe app haalt die uitrol eerst weg en verwijdert daarna de groep. Printers die al op computers staan, blijven staan.`, 'Toch verwijderen')) return false;
+    r = await act('prt.groep.weg', { id: g.id, name: g.name, force: true }, { msg: 'Groep verwijderen...' });
+  }
+  return !!r?.deleted;
+}
+
+function EntraGroepen({ d, alle, laad }) {
+  const [bezig, setBezig] = useState(false);
+  const telNaam = {};
+  d.groups.forEach((g) => { telNaam[g.name.toLowerCase()] = (telNaam[g.name.toLowerCase()] || 0) + 1; });
+  // dubbele namen: houd de groep die iets doet (printergroep, uitrol of leden), anders de eerste; lege, ongebruikte kopieën mogen weg
+  const overbodig = [];
+  Object.keys(telNaam).filter((n) => telNaam[n] > 1).forEach((n) => {
+    const zelfde = d.groups.filter((g) => g.name.toLowerCase() === n);
+    const nuttig = (g) => g.pg || g.count > 0 || printersVan(alle, g.id).length;
+    const houd = zelfde.find(nuttig) || zelfde[0];
+    zelfde.filter((g) => g !== houd && !nuttig(g)).forEach((g) => overbodig.push(g));
+  });
+  const opruimen = async () => {
+    if (!await ask(`${overbodig.length} lege dubbele Entra-groep(en) verwijderen (${[...new Set(overbodig.map((g) => kortNaam(g.name)))].join(', ')})? Van elke naam blijft er één over.`, 'Opruimen')) return;
+    setBezig(true);
+    let n = 0;
+    try {
+      for (const g of overbodig) { const r = await act('prt.groep.weg', { id: g.id, name: g.name }, { msg: `${kortNaam(g.name)} opruimen...` }); if (r?.deleted) n += 1; }
+    } finally { setBezig(false); }
+    toast(`${n} dubbele groep(en) verwijderd.`, n ? 'g' : 'o');
+    laad(true);
+  };
+  return (<>
+    <h3 style={{ marginTop: 18 }}>Entra-groepen voor printers</h3>
+    <div className="hint" style={{ marginTop: 0 }}>Groepen in Entra ID waarvan de naam begint met 'Printers - '. Bewerken = naam en leden; verwijderen haalt eerst de uitrol weg (printers op de computers blijven staan).</div>
+    {overbodig.length > 0 && <Msg kind="warn">Er staan groepen met dezelfde naam ({[...new Set(overbodig.map((g) => kortNaam(g.name)))].join(', ')}), leeg en nergens gebruikt.{' '}
+      <Btn s icon={Trash2} disabled={bezig} onClick={opruimen}>{overbodig.length} dubbele opruimen</Btn></Msg>}
+    <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
+      {d.groups.map((g) => <tr key={g.id}>
+        <td><b>{kortNaam(g.name)}</b>{telNaam[g.name.toLowerCase()] > 1 && <> <Chip k="o">dubbel</Chip></>}{g.pg && <div className="hint" style={{ margin: 0 }}>hoort bij printergroep {g.pg}</div>}</td>
+        <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
+        <td>{g.count ?? '?'}</td>
+        <td>{printersVan(alle, g.id).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
+        <td><div className="prb-acties">
+          <Btn s icon={Pencil} disabled={bezig} onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Bewerken</Btn>
+          <Btn s icon={Trash2} disabled={bezig || !!g.pg} title={g.pg ? `Hoort bij printergroep ${g.pg}: beheer die bovenaan` : 'Groep verwijderen'} onClick={() => groepWeg(g).then((ok) => ok && laad(true))}>Verwijderen</Btn>
+        </div></td>
+      </tr>)}
+      {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen Entra-groepen voor printers: maak er een met Losse Entra-groep maken.</td></tr>}
+    </tbody></table>
+  </>);
+}
+
 function ledenBeheren(g) {
   return openModal((close) => <Leden g={g} close={close} />, { xl: true });
 }
@@ -360,18 +406,25 @@ function Leden({ g, close }) {
   const [items, setItems] = useState(null);
   const [oud, setOud] = useState(null);
   const [nu, setNu] = useState([]);
+  const [naam, setNaam] = useState(kortNaam(g.name));
   useEffect(() => {
     api('prt.kandidaten', { kind: g.kind }, { quiet: true }).then((r) => setItems(r.items)).catch(() => setItems([]));
     api('prt.groep.leden', { id: g.id }, { quiet: true }).then((r) => { const ids = r.members.map((m) => m.id); setOud(ids); setNu(ids); }).catch(() => { setOud([]); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const bewaar = async () => {
     const add = nu.filter((x) => !oud.includes(x)); const remove = oud.filter((x) => !nu.includes(x));
-    if (!add.length && !remove.length) { close(); return; }
-    if (await act('prt.groep.leden', { id: g.id, name: g.name, add, remove }, { msg: 'Leden bijwerken...' })) { toast(`${g.name}: ${add.length} erbij, ${remove.length} eraf.`, 'g'); close(true); }
+    const hernoem = naam.trim() && naam.trim() !== kortNaam(g.name);
+    if (!add.length && !remove.length && !hernoem) { close(); return; }
+    if (hernoem && !await act('prt.groep.wijzig', { id: g.id, name: naam.trim() }, { msg: 'Naam wijzigen...' })) return;
+    if ((add.length || remove.length) && !await act('prt.groep.leden', { id: g.id, name: hernoem ? `Printers - ${naam.trim()}` : g.name, add, remove }, { msg: 'Leden bijwerken...' })) { if (hernoem) close(true); return; }
+    close(true);
   };
   return (<>
-    <h3>{g.name}</h3>
-    <div className="hint" style={{ marginTop: 0 }}>{g.kind === 'devices' ? 'Computers in deze groep' : 'Medewerkers in deze groep'}. Wijzigingen komen bij de volgende Intune-synchronisatie op de computers.</div>
+    <h3>Entra-groep bewerken</h3>
+    <label className="f">Naam (wordt 'Printers - {naam.trim() || '...'}')</label>
+    <input value={naam} onChange={(e) => setNaam(e.target.value)} maxLength={100} disabled={!!g.pg} title={g.pg ? `Hoort bij printergroep ${g.pg}: de naam volgt die printergroep` : ''} />
+    <label className="f">{g.kind === 'devices' ? 'Computers' : 'Medewerkers'} in deze groep ({nu.length})</label>
+    <div className="hint" style={{ marginTop: 0 }}>Wijzigingen komen bij de volgende Intune-synchronisatie op de computers; bij uitrol via Datto RMM krijgen nieuwe leden de printer binnen een uur.</div>
     {items && oud ? <CheckList items={items.map((x) => ({ v: x.id, l: x.name, s: x.sub }))} value={nu} onChange={setNu} height={360} /> : <Loading />}
     <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" disabled={!oud} onClick={bewaar}>Opslaan</Btn></div>
   </>);

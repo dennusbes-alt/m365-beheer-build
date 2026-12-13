@@ -752,3 +752,80 @@ def pg_uitrol_printer(c: Ctx, b: dict) -> dict:
         _script_toewijzen(c, x['id'], [])
     r = API['prt.uitrol.lokaal'](c, {'printerKey': key, 'groups': groepen})
     return {**r, 'text': ('Via Datto RMM: ' if gids else '') + r['text'], 'via': 'datto'}
+
+
+# ================================================================ Entra-groepen voor printers beheren (v2.161.2)
+def entra_gebruik(gid: str, pol: list, scr: list, regels: dict) -> list[str]:
+    """Pure functie: waar een Entra-groep nog voor printeruitrol wordt gebruikt (Intune-beleid, Intune-scripts, Datto-uitrol per printer)."""
+    uit = [f"Intune: {x['name'][len(P.VOOR):] if x['name'].startswith(P.VOOR) else x['name']}" for x in pol + scr if gid in (x.get('groups') or [])]
+    uit += [f"Datto RMM: {r.get('name') or k}" for k, r in (regels or {}).items() if any(g.get('id') == gid for g in r.get('groups') or [])]
+    return uit
+
+
+def _entra_controle(c: Ctx, gid: str) -> None:
+    if not P.GUID.match(gid):
+        raise ApiFout('Onbekende groep; vernieuw het overzicht.')
+    if not P._groep_naam(c, gid).startswith(P.GROEP):
+        raise ApiFout('Dit is geen printergroep (de naam begint niet met \'Printers - \'); die beheer je bij Groepen.')
+
+
+@api('prt.groep.wijzig')
+def prt_groep_wijzig(c: Ctx, b: dict) -> dict:
+    """{id, name}: Entra-groep voor printers hernoemen (blijft 'Printers - ...'). Leden wijzigen gaat met prt.groep.leden."""
+    gid = str(b.get('id') or '')
+    _entra_controle(c, gid)
+    naam = str(b.get('name') or '').strip()
+    if naam.startswith(P.GROEP):
+        naam = naam[len(P.GROEP):].strip()
+    if not naam or len(naam) > 100 or re.search(r'[\x00-\x1f<>]', naam):
+        raise ApiFout('Geef de groep een naam van hooguit 100 tekens (bijv. Receptie of Magazijn).')
+    vol = P.GROEP + naam
+    if [x for x in P._groep_op_naam(c, vol) if x != gid]:
+        raise ApiFout(f"Er bestaat al een Entra-groep '{vol}'. Kies een andere naam.")
+    P._groep_hernoem(c, gid, vol)
+    c.L(f"Entra-groep voor printers hernoemd naar '{vol}'.")
+    return {'name': vol}
+
+
+@api('prt.groep.weg')
+def prt_groep_weg(c: Ctx, b: dict) -> dict:
+    """{id, force}: Entra-groep voor printers verwijderen. Wordt hij nog gebruikt (Intune of Datto), dan zonder force alleen de lijst
+    ({deleted: False, used}); met force eerst die toewijzingen weg. Hoort hij bij een printergroep van de app, dan weigeren:
+    die beheer je bovenaan. Geïnstalleerde printers blijven op de computers staan."""
+    tid, st, site = _context(c)
+    gid = str(b.get('id') or '')
+    _entra_controle(c, gid)
+    app = next((g for g in _groepen(tid).values() if g.get('entraId') == gid), None)
+    if app:
+        raise ApiFout(f"Deze Entra-groep hoort bij de printergroep '{app['name']}' (bovenaan). Verwijder of bewerk die printergroep; "
+                      'de app ruimt de Entra-groep dan zelf op.')
+    pol, scr = P._uitrol_lezen(c) if st['ok'] else ([], [])
+    regels = P.lokale_uitrol(tid)
+    gebruik = entra_gebruik(gid, pol, scr, regels)
+    if gebruik and not b.get('force'):
+        return {'deleted': False, 'used': gebruik}
+    for x in pol:
+        if gid in x['groups']:
+            P._beleid_zet(c, x['name'], {}, [y for y in x['groups'] if y != gid], x['id'])
+    for x in scr:
+        if gid in x['groups']:
+            _script_toewijzen(c, x['id'], [y for y in x['groups'] if y != gid])
+    if any(any(g.get('id') == gid for g in r.get('groups') or []) for r in regels.values()):
+        def zonder(t):
+            t = dict(t or {})
+            for k in list(t):
+                rest = [g for g in t[k].get('groups') or [] if g.get('id') != gid]
+                if rest:
+                    t[k] = {**t[k], 'groups': rest}
+                else:
+                    t.pop(k)
+            return t
+        P._gedeeld_wijzig(P.UITROL, tid, zonder)
+    try:
+        P._groep_weg(c, gid)
+    except ApiFout as e:
+        if not P.bestaat_niet(e):
+            raise
+    c.L(f"Entra-groep voor printers {b.get('name') or gid} verwijderd" + (f" (eerst weggehaald bij: {', '.join(gebruik)})" if gebruik else '')
+        + '; geïnstalleerde printers blijven staan.')
+    return {'deleted': True, 'used': gebruik}

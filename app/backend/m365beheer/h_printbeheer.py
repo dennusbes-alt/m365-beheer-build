@@ -191,6 +191,20 @@ def _groep_weg(c: Ctx, gid: str) -> None:
     c.g.delete(f'/groups/{gid}')
 
 
+def _groep_hernoem(c: Ctx, gid: str, naam: str) -> None:
+    c.g.patch(f'/groups/{gid}', {'displayName': naam})
+
+
+def _groep_naam(c: Ctx, gid: str) -> str:
+    return str((c.g.get(f'/groups/{gid}?$select=id,displayName') or {}).get('displayName') or '')
+
+
+def _groep_op_naam(c: Ctx, naam: str) -> list[str]:
+    """ID's van Entra-groepen met precies deze naam (v2.161.2: nooit twee groepen met dezelfde naam)."""
+    q = naam.replace("'", "''")
+    return [g['id'] for g in c.g.all(f"/groups?$filter=displayName eq '{q}'&$select=id,displayName&$top=50") if g.get('displayName') == naam]
+
+
 def _kandidaten(c: Ctx, soort: str) -> list[dict]:
     if soort == 'devices':
         return [{'id': d['id'], 'name': d.get('displayName') or '', 'sub': d.get('operatingSystemVersion') or ''}
@@ -492,6 +506,13 @@ def prt_status(c: Ctx, b: dict) -> dict:
     toegang = r['toegang'] if not isinstance(r['toegang'], Exception) else {}
     pol, scr = r['uitrol'] if not isinstance(r['uitrol'], Exception) else ([], [])
     groepen = r['groepen'] if not isinstance(r['groepen'], Exception) else []
+    try:   # v2.161.2: Entra-groepen die bij een printergroep van de app horen
+        from .h_printgroepen import _groepen as _app_groepen
+        bij = {str(x.get('entraId')): x.get('name') for x in _app_groepen(_tid(c)).values() if x.get('entraId')}
+        for g in groepen:
+            g['pg'] = bij.get(g['id']) or ''
+    except Exception as e:  # noqa: BLE001
+        log.info('Printergroepen bij Entra-groepen: %s', e)
     gnaam = {g['id']: g for g in groepen}
     con_naam = {x['id']: x.get('host') or x.get('name') for x in conns}
     server = None
@@ -717,6 +738,8 @@ def prt_groep_nieuw(c: Ctx, b: dict) -> dict:
     if not naam.startswith(GROEP):
         naam = GROEP + naam
     soort = 'devices' if b.get('kind') == 'devices' else 'users'
+    if _groep_op_naam(c, naam[:120]):
+        raise ApiFout(f"Er bestaat al een Entra-groep '{naam[:120]}'. Kies een andere naam of bewerk de bestaande groep.")
     leden = [str(x) for x in dict.fromkeys(b.get('members') or [])]
     if leden:
         ok = _bestaande_ids(c, leden)

@@ -7126,7 +7126,10 @@ from . import h_printbeheer as _HPB  # noqa: E402
 _PG_U1, _PG_U2, _PG_D1, _PG_D2 = ('7e57a000-0000-4000-8000-0000000000a1', '7e57a000-0000-4000-8000-0000000000a2',
                                   '7e57a000-0000-4000-8000-0000000000d1', '7e57a000-0000-4000-8000-0000000000d2')
 _PRB = {'groups': [{'id': '7e57a000-0000-4000-8000-000000000001', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': [_PG_U1, _PG_U2]},
-                  {'id': '7e57a000-0000-4000-8000-000000000002', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': [_PG_D1]}],
+                  {'id': '7e57a000-0000-4000-8000-000000000002', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': [_PG_D1]},
+                  # v2.161.2: twee lege kopieen met dezelfde naam (zoals na de oude Graph-fout), om 'dubbele opruimen' te testen
+                  {'id': '7e57a000-0000-4000-8000-0000000000e1', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 0, 'members': []},
+                  {'id': '7e57a000-0000-4000-8000-0000000000e2', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 0, 'members': []}],
        'pol': [], 'scr': [], 'srv': None, 'jobs': {}, 'n': 0}
 _PB_SRV_UIT = '\n'.join([
     'PSRV|{"host":"SRV-PRINT01","spooler":"Running","spoolerStart":"Automatic","connector":"Running","connectorName":"Print Connector Service","spoolFiles":3,"spoolOld":2,"diskFreeGb":41.5,"uptimeH":312.4,"os":"Windows Server 2022 Standard"}',
@@ -7260,6 +7263,9 @@ def _pb_gedeeld_wijzig(k, tid, fn):
 _HPB._gedeeld_wijzig = _pb_gedeeld_wijzig
 _HPB._bestaande_ids = lambda c, ids: {i for i in ids if any(i == x['id'] for x in _PG_KAND['devices'] + _PG_KAND['users'] + _PRB['groups'])}
 _HPB._groep_weg = lambda c, gid: _PRB['groups'].__setitem__(slice(None), [g for g in _PRB['groups'] if g['id'] != gid])
+_HPB._groep_op_naam = lambda c, naam: [g['id'] for g in _PRB['groups'] if g['name'] == naam]
+_HPB._groep_naam = lambda c, gid: next((g['name'] for g in _PRB['groups'] if g['id'] == gid), '')
+_HPB._groep_hernoem = lambda c, gid, naam: [g.update(name=naam) for g in _PRB['groups'] if g['id'] == gid] and None
 _HPB._toegang = lambda c, sid: (_UP.get('toegang') or {}).get(sid) or {}
 # Servicedesk > Apparaten > Printer toevoegen: KOR-LT-001 = de nieuwe laptop, KOR-PC-RECEPTIE = de receptie-pc van de printertest
 _PB_SD = {'d-1': 'dpc3', 'd-2': 'dpc1'}
