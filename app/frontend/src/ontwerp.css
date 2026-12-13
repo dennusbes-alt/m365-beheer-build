@@ -199,6 +199,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):focus, select:foc
 .meer-menu { position: absolute; z-index: 400; top: calc(100% + 4px); right: 0; min-width: 230px; max-height: 380px; overflow: auto;
   background: #fff; border: 1px solid var(--bd); border-radius: 6px; box-shadow: var(--sh2); padding: 4px }
 .meer-menu.links { right: auto; left: 0 }
+/* v2.158.1: een open menu valt nooit meer achter de tegels eronder. De kop van een paginablok heeft z-index 1 en de tegels
+   ernaast ook, en het blok knipt af (overflow: hidden, alleen nodig voor de oude cirkel, die hier al uit staat). */
+.rk-hero { overflow: visible }
+.rk-hero-kop:has(.meer-menu), .rk-hero:has(.meer-menu) { z-index: 60 }
 .meer-menu button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px;
   border-radius: 4px; cursor: pointer; color: var(--tx); font: inherit; font-size: 14px; white-space: nowrap }
 .meer-menu button svg { width: 16px; height: 16px; color: var(--mu); flex: none }

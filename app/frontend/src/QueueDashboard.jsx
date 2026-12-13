@@ -2,7 +2,7 @@
 // onderdeel klikbaar naar een groot overzicht (sorteren, filteren, selecteren en bulkacties).
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, EyeOff, Flame, GitMerge, Hand, Hourglass, Inbox, ListChecks, Puzzle, Timer, UserCheck, UserX, Users, X, SearchX } from 'lucide-react';
-import { LEEG, TicketFilterBalk, filterTickets, useTicketFilter } from './TicketFilter.jsx';
+import { LEEG, TicketFilterBalk, filterTickets } from './TicketFilter.jsx';
 import { openModal, toast } from './overlays.jsx';
 import { act } from './api.js';
 import { AllesVink, Btn, Chip, SearchBox, csv, Leeg } from './ui.jsx';
@@ -45,12 +45,13 @@ export function QueueDashboard({ level, d, ander, acties }) {
   const mon = tickets.filter((t) => t.monitoring);
   const triageMin = d.triageMin || 15;
   const nieuw = echt.filter((t) => t.isNew || t.unassigned || t.escalated);   // L2: nieuw, geëscaleerd en nog open
-  const triageLaat = nieuw.filter((t) => t.hours > triageMin / 60);
+  // v2.158.1: wachtende en langlopende tickets tellen niet als 'te laat verdeeld' (zoals de uitleg zegt)
+  const triageLaat = nieuw.filter((t) => t.hours > triageMin / 60 && !t.waiting && !t.longRunning);
   const laat = echt.filter((t) => t.overdue);
   const prio = echt.filter((t) => hoog(t.priority));
   const wacht = echt.filter((t) => t.waiting);
   const lang = echt.filter((t) => t.longRunning);
-  const kritiek = echt.filter((t) => t.overdue || (hoog(t.priority) && (t.isNew || t.unassigned)) || ((t.isNew || t.unassigned) && t.hours > triageMin / 60));
+  const kritiek = echt.filter((t) => t.overdue || (hoog(t.priority) && (t.isNew || t.unassigned)) || triageLaat.includes(t));
   const toon = (titel, lijst, opts = {}) => overzicht({ titel, lijst, level: opts.level || level, acties, ...opts });
   const eigen = perPersoon(echt, d.members);
   const andere = ander ? perPersoon((ander.tickets || []).filter((t) => !t.monitoring && zichtbaar(t)), ander.members) : null;
@@ -268,7 +269,9 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState([]);
-  const [tf, setTf] = useTicketFilter(`overzicht-${level}`);
+  // v2.158.1: altijd zonder filters openen. Het filter werd onthouden voor alle tegels (bijv. 'Alleen van mij' of een behandelaar),
+  // waardoor de lijst onder 'Nieuw / te verdelen' veel minder tickets toonde dan de tegel telde.
+  const [tf, setTf] = useState({ ...LEEG });
   const naZoeken = lijst.filter((t) => !q || `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned} ${t.assignedRole || ''} ${t.status} ${t.type || ''} ${t.description || ''}`.toLowerCase().includes(q.toLowerCase()));
   const rijen = filterTickets(naZoeken, tf)
     .sort((a, b) => { const [k, r] = s; const va = a[k] ?? ''; const vb = b[k] ?? ''; if (va === '' && vb !== '') return 1; if (vb === '' && va !== '') return -1; return (typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'nl', { numeric: true })) * r; });
@@ -285,6 +288,9 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
         <Btn s onClick={() => csv(`${titel.replace(/[^\w-]+/g, '-')}.csv`, [[...KOLOM.map(([, l]) => l), 'Rol', 'Omschrijving'], ...rijen.map((t) => [...KOLOM.map(([k]) => (k === 'hours' ? duur(t.hours) : k === 'dueAt' ? (datumTijd(t.dueAt) || t.due || '') : k === 'lastActivity' ? datumTijd(t.lastActivity) : t[k] ?? '')), t.assignedRole || '', t.description || ''])])}>CSV</Btn>
       </div>
       <TicketFilterBalk lijst={naZoeken} f={tf} setF={setTf} />
+      {rijen.length < lijst.length && (
+        <div className="hint" style={{ margin: '0 0 8px' }}>Je ziet {nl(rijen.length)} van de {nl(lijst.length)} tickets: een zoekterm of filter verbergt de rest.{' '}
+          <button type="button" className="linkknop" onClick={() => { setQ(''); setTf({ ...LEEG }); }}>Alles tonen</button></div>)}
       {sel.length > 0 && acties && (
         <div className="sdq-bulk"><b>{sel.length} gekozen</b>
           {acties.oppakken && <Btn s v="p" icon={Hand} onClick={() => { close(true); acties.oppakken(ids); }} title="Aan mij, op In Progress en het ticket openen">Oppakken</Btn>}

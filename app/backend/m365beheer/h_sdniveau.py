@@ -289,7 +289,7 @@ def sd_queue(c: Ctx, b: dict) -> dict:
     tel = {'open': len(echt), 'new': sum(1 for t in echt if t.get('isNew')), 'unassigned': sum(1 for t in echt if t.get('unassigned')),
            'escalated': sum(1 for t in echt if t.get('escalated')),
            'overdue': sum(1 for t in echt if t.get('overdue')),
-           'triageLate': sum(1 for t in echt if (t.get('isNew') or t.get('unassigned')) and (t.get('hours') or 0) > grens),
+           'triageLate': sum(1 for t in echt if (t.get('isNew') or t.get('unassigned')) and (t.get('hours') or 0) > grens and not t.get('waiting') and not t.get('longRunning')),
            'monitoring': len(mon), 'monitoringOpen': sum(1 for t in mon if t.get('isNew') or t.get('unassigned'))}
     return {'tickets': lijst, 'counts': tel, 'level': welke, 'triageMin': i['triageMin'], 'at': datetime.now().strftime('%H:%M'),
             'members': _leden(welke), 'hidden': verborgen(), 'problems': _problemen()}
