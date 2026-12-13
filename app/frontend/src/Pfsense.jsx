@@ -161,7 +161,7 @@ function CijferOverzicht({ blok, open, sluit, herlaad }) {
   return (
     <div className="card pf-overzicht">
       <div className="pf-kop"><div className="pf-kop-t"><h3>{titel}</h3><div className="hint" style={{ margin: 0 }}>Laatst uitgelezen stand van elke firewall. Klik op een regel om de firewall te openen.</div></div>
-        <div className="pf-kop-a">{loopt && <span className="pf-bezig"><RefreshCw size={13} className="spin-ic" /> bijwerken...</span>}<Btn s icon={RefreshCw} disabled={loopt} onClick={ververs}>Alles opnieuw uitlezen</Btn><Btn s onClick={sluit}>Sluiten</Btn></div></div>
+        <div className="pf-kop-a">{loopt && <span className="pf-bezig"><RefreshCw size={13} className="spin-ic" /> bijwerken...</span>}<Btn s icon={RefreshCw} disabled={loopt} onClick={ververs}>Alles opnieuw uitlezen</Btn><Btn s data-paneel onClick={sluit}>Sluiten</Btn></div></div>
       {!o ? <Loading text="Overzicht ophalen..." /> : o.error ? <Msg kind="warn">{o.error}</Msg> : <><SearchBox value={q} onChange={setQ} placeholder="Zoek klant, firewall of gebruiker..." /><div className="pf-olijst">{inhoud}</div></>}
     </div>);
 }

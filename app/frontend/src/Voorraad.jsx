@@ -3,13 +3,13 @@
 // v2.116.11: aantallen staan in Autotask Inventory, 'Besteld' maakt een inkooporder in Autotask en 'Binnen' ontvangt die.
 import { useEffect, useRef, useState } from 'react';
 import { productenImporteren } from './ProductImport.jsx';
-import { Boxes, Euro, CheckCircle2, Eraser, FileText, FileUp, Gauge, Hourglass, ListChecks, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Upload, UserCheck, SearchX } from 'lucide-react';
+import { Boxes, Euro, CheckCircle2, Eraser, FileText, FileUp, Gauge, ListChecks, Minus, Package, PackageCheck, PackagePlus, Pencil, Plus, RefreshCw, ShoppingCart, Trash2, Truck, Upload, SearchX } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { GebruikerKiezen } from './Contact.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, Leeg } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
-import { Hero, Kpi } from './Rijk.jsx';
+import { KpiStrook } from './Rijk.jsx';
 import { PakbonKaart } from './Pakbonnen.jsx';
 import { Meer } from './SalesWerk.jsx';
 import VoorraadWerk, { telWerk } from './VoorraadWerk.jsx';
@@ -32,6 +32,7 @@ export default function Voorraad() {
   const [postvak, setPostvak] = useState(0);   // pakbonnen/verzendmails uit het postvak te controleren
   const [toonPostvak, setToonPostvak] = useState(false);
   const inbox = useRef(null);
+  const postvakRef = useRef(null);
   const laad = (fresh) => lees('vr.overzicht', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message, products: [], orders: [], totals: {} }));
   useEffect(() => { laad(false); }, []);
   if (!d) return <div className="mg klanten breed"><Loading text="Voorraad ophalen..." /></div>;
@@ -133,6 +134,7 @@ export default function Voorraad() {
   };
   const w = telWerk(d);
   const kaart = (g) => { setDeel('werk'); setGroep(groep === g ? '' : g); };
+  const naarPostvak = () => { setToonPostvak(true); setTimeout(() => postvakRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
   const beheer = [
     d.canEdit && ['Nieuw product', Plus, () => bewerk(null), { uitleg: 'Eén product toevoegen aan de lijst' }],
     d.canEdit && ['Producten importeren', FileUp, async () => { const x = await productenImporteren(); if (x) laad(true); }, { uitleg: 'Uit een pakbon, factuur of Excel: ontbrekende producten in één keer' }],
@@ -148,27 +150,35 @@ export default function Voorraad() {
         ['producten', 'Producten', Package, 0, 'Alle producten met het aantal op voorraad']]}
         extra={deel === 'werk' ? 'Van aanvraag tot binnen: per regel één knop.' : 'Wat er op de plank ligt.'} />
     <div className="mg klanten breed vr-pagina sw">
-      <Hero icon={Package} titel="Voorraad" sub={deel === 'werk' ? 'Wat moet ik doen? Bovenaan staat wat op jou wacht, met per regel één knop voor de volgende stap.' : 'Zoek een product, zie hoeveel er ligt en laat bestellen wat op is.'}
-        acties={<>
+      {/* v2.161: geen aparte paginakop meer (het kruimelpad noemt Voorraad al): kerncijfers en de knoppen staan samen in één rij */}
+      <h2 className="vw-kop-h">Voorraad</h2>
+      <div className="vw-top">
+        <KpiStrook label="Voorraad in cijfers" items={[
+          { key: 'jij', l: 'Aan jou', n: w.jij, s: w.jij ? 'hier kun je nu iets mee' : 'alles is bij', k: w.jij ? 'o' : 'g', stil: !w.jij, on: deel === 'werk' && groep === 'jij', onClick: () => kaart('jij'), title: 'Alleen tonen wat op jou wacht' },
+          d.canEdit ? { key: 'best', l: 'Te bestellen', n: t.toOrder || 0, s: "aangevraagd of automatisch", k: t.toOrder ? 'o' : 'g', stil: !t.toOrder, on: deel === 'werk' && groep === 'jij', onClick: () => kaart('jij'), title: 'Aangevraagd door collega\'s of automatisch onder het minimum' }
+            : { key: 'wacht', l: 'Wacht op bestellen', n: w.wacht, s: 'sales bestelt het', k: 'b', stil: !w.wacht, on: deel === 'werk' && groep === 'wacht', onClick: () => kaart('wacht') },
+          { key: 'onder', l: 'Onderweg', n: w.onderweg, s: w.bezorgd ? `en ${w.bezorgd} bezorgd: meld binnen` : 'besteld, komt eraan', k: 'b', stil: !w.onderweg, on: deel === 'werk' && groep === 'onderweg', onClick: () => kaart('onderweg') },
+          { key: 'op', l: 'Op voorraad', n: t.units || 0, s: `${t.inStock || 0} producten · ${eur(t.value)} inkoop`, k: 'g', stil: !t.units, on: deel === 'producten' && toon === 'op',
+            onClick: () => { if (deel === 'producten' && toon === 'op') setToon('alle'); else { setDeel('producten'); setToon('op'); } }, title: 'Producten die op voorraad liggen' },
+        ]} />
+        <div className="vw-top-acties">
           <Btn v="p" icon={ShoppingCart} onClick={() => bestellen(null)}>Iets laten bestellen</Btn>
           <Btn icon={Upload} onClick={() => { setToonPostvak(true); setTimeout(() => inbox.current?.inlezen(), 50); }} title="PDF of foto van een pakbon of factuur: de app koppelt hem aan de bestelling">Pakbon inlezen</Btn>
-          <Meer items={beheer} /></>}>
-        <Kpi icon={UserCheck} n={w.jij} l="Aan jou" s={w.jij ? 'hier kun je nu iets mee' : 'alles is bij'} k={w.jij ? 'o' : 'g'} on={deel === 'werk' && groep === 'jij'} onClick={() => kaart('jij')} />
-        {d.canEdit ? <Kpi icon={ShoppingCart} n={t.toOrder || 0} l="Te bestellen" s="aangevraagd door collega's of automatisch" k={t.toOrder ? 'o' : 'g'} on={deel === 'werk' && groep === 'jij'} onClick={() => kaart('jij')} />
-          : <Kpi icon={Hourglass} n={w.wacht} l="Wacht op bestellen" s="sales bestelt het" k="b" on={groep === 'wacht'} onClick={() => kaart('wacht')} />}
-        <Kpi icon={Truck} n={w.onderweg} l="Onderweg" s={w.bezorgd ? `en ${w.bezorgd} bezorgd: meld binnen` : 'besteld, komt eraan'} k="c" on={groep === 'onderweg'} onClick={() => kaart('onderweg')} />
-        <Kpi icon={Boxes} n={t.units || 0} l="Op voorraad" s={`${t.inStock || 0} producten · ${eur(t.value)} inkoop`} k="g" on={deel === 'producten'} onClick={() => { setDeel('producten'); setToon('op'); }} />
-      </Hero>
+          <Meer items={beheer} /></div>
+      </div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.stockError && <Msg kind="warn">{d.stockError}</Msg>}
-      {postvak > 0 && !toonPostvak && <button type="button" className="bp-controle" onClick={() => setToonPostvak(true)}><FileText size={15} /> {postvak} pakbon(nen) of verzendbericht(en) uit het postvak te controleren <span>bekijken</span></button>}
+      {/* v2.161: te controleren pakbonnen en verzendmails: rustige balk bovenaan; bij 0 staat het blok ingeklapt onderaan */}
+      {postvak > 0 && <div className="vw-controle" role="status"><FileText size={16} aria-hidden="true" />
+        <span><b>{postvak} {postvak === 1 ? 'pakbon of verzendbericht' : 'pakbonnen of verzendberichten'} te controleren.</b> De app verwerkt alleen zelf wat zeker is; de rest wacht op een mens.</span>
+        <Btn s icon={ListChecks} onClick={naarPostvak}>Nalopen</Btn></div>}
 
       {deel === 'werk' ? <VoorraadWerk d={d} laad={laad} startGroep={groep} onFilter={setGroep}
         acties={{ besteld, ontvangen, weg: bestellingWeg, bestellen, prijs: prijsInvullen }} />
         : <Producten d={d} lijst={lijst} q={q} setQ={setQ} toon={toon} setToon={setToon} merk={merk} setMerk={setMerk} merken={merken} sorteer={sorteer} setSorteer={setSorteer}
           psel={psel} setPsel={setPsel} acties={{ bewerk, weg, tel, bestellen, prijs: prijsInvullen, minimum, bulkWijzig, bulkWeg }} />}
 
-      <section className={`sw-groep vw-postvak${toonPostvak ? '' : ' dicht'}`}>
+      <section ref={postvakRef} className={`sw-groep vw-postvak${toonPostvak ? '' : ' dicht'}`}>
         <button type="button" className="sw-kop" aria-expanded={toonPostvak} onClick={() => setToonPostvak(!toonPostvak)}><FileText size={17} /><b>Pakbonnen en verzendmails</b><em>{postvak}</em><small>Komen vanzelf binnen uit het postvak en worden aan de bestelling gekoppeld</small></button>
         <div className="vw-postvak-in" hidden={!toonPostvak}><PakbonKaart ref={inbox} ingebed onChange={() => laad(true)} onTel={setPostvak} /></div>
       </section>

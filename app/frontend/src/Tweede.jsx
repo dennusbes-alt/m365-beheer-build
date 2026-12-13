@@ -61,7 +61,7 @@ export function TweedeBehandelaars({ ticketId, assignedId, resources = [], me })
   const ikErbij = (l || []).some((x) => x.resourceId === me);
   const kandidaten = resources.filter((r) => r.id !== assignedId && !(l || []).some((x) => x.resourceId === r.id) && !r.shared);
   return (
-    <div className="tv-veld"><label>Tweede behandelaars <span className="hint" style={{ margin: 0, fontWeight: 400 }}>(meewerken, optioneel)</span></label>
+    <div className="tv-veld"><label title="Meewerken zonder het ticket over te nemen (optioneel)">Tweede behandelaars <span className="hint tv-veld-x" style={{ margin: 0, fontWeight: 400 }}>(meewerken, optioneel)</span></label>
       {l == null ? <span className="hint" style={{ margin: 0 }}>Ophalen...</span> : (
         <div className="tb-lijst">
           {l.length === 0 && <span className="hint" style={{ margin: 0 }}>Niemand werkt mee.</span>}

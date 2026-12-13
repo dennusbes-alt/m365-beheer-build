@@ -63,3 +63,24 @@ export function vertaalFouten(x, diepte = 0) {
   }
   return x;
 }
+
+// v2.161: fout bij het aanmelden als nette melding op het inlogscherm: een titel, wat je nu kunt doen, en de technische tekst
+// apart (inklapbaar, voor de app-beheerder). De Microsoft-codes (AADSTS...) komen uit de browserlogin via auth.py.
+const LOGIN = [
+  [/geannuleerd|access_denied|AADSTS65004|cancel/i, 'Inloggen is geannuleerd', 'Het browservenster is gesloten of je koos Annuleren. Klik op Nu aanmelden om het opnieuw te proberen.'],
+  [/failed to fetch|networkerror|load failed|err_connection|verbinding met het programma/i, 'Geen verbinding met het programma', 'Justdata beheer reageert niet. Wacht even en probeer het opnieuw; blijft het, sluit het programma en start het opnieuw.'],
+  [/timed? ?out|timeout|duurde te lang|verlopen voordat/i, 'Het inloggen duurde te lang', 'Het browservenster bleef te lang open zonder dat het inloggen werd afgerond. Klik op Nu aanmelden en rond het inloggen in de browser af.'],
+  [/AADSTS50020|AADSTS50177|AADSTS90072|geen toegang tot deze klant|niet bij Justdata/i, 'Dit account hoort niet bij Justdata', 'Log in met je Justdata-beheerdersaccount (je eigen account bij Justdata), niet met een account van een klant of een privéaccount.'],
+  [/AADSTS50126|AADSTS50034|invalid username or password|onjuist wachtwoord/i, 'Gebruikersnaam of wachtwoord klopt niet', 'Controleer je gebruikersnaam en wachtwoord en probeer het opnieuw.'],
+  [/AADSTS50053|AADSTS50057|locked|disabled|geblokkeerd|uitgeschakeld/i, 'Je account is geblokkeerd of uitgeschakeld', 'Neem contact op met de beheerder van Justdata om je account vrij te geven.'],
+  [/AADSTS50055|AADSTS50173|password.*expired|wachtwoord.*verlopen/i, 'Je wachtwoord is verlopen', 'Wijzig je wachtwoord via office.com en meld daarna opnieuw aan.'],
+  [/AADSTS5307\d|AADSTS53000|AADSTS53003|conditional access|voorwaardelijke toegang/i, 'Deze aanmelding wordt geblokkeerd door beleid', 'Het beveiligingsbeleid (voorwaardelijke toegang) staat deze aanmelding nu niet toe, bijvoorbeeld door je locatie of apparaat. Neem contact op met de beheerder.'],
+  [/AADSTS50076|AADSTS50079|AADSTS50074|mfa|meervoudige|tweestaps/i, 'Extra controle (MFA) is niet afgerond', 'Rond de controle met de Authenticator-app of sms af in het browservenster en probeer het opnieuw.'],
+  [/AADSTS700016|AADSTS7000215|app-registratie|appid/i, 'De koppeling met Microsoft ontbreekt', 'De app-registratie van Justdata beheer is niet gevonden. Neem contact op met de app-beheerder.'],
+  [/AADSTS65001|consent|toestemming/i, 'Toestemming voor de app ontbreekt', 'Een beheerder van Justdata moet de app eerst toestemming geven. Neem contact op met de app-beheerder.'],
+];
+export function loginFout(tekst) {
+  const t = String(tekst ?? '').trim();
+  for (const [re, titel, uitleg] of LOGIN) if (re.test(t)) return { titel, uitleg, detail: t };
+  return { titel: 'Inloggen is niet gelukt', uitleg: 'Probeer het opnieuw. Lukt het nog steeds niet, stuur dan de details hieronder naar de app-beheerder.', detail: t };
+}

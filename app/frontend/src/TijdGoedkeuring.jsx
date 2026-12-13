@@ -4,10 +4,11 @@
 // goedkeuren. Autotask heeft geen API om timesheets goed te keuren: deze goedkeuring vervangt die in Autotask.
 // Directie: inrichten wie wie goedkeurt, en herstellen van tijd die te vroeg was goedgekeurd.
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, Clock, RefreshCw, RotateCcw, Settings, ShieldAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock, RefreshCw, RotateCcw, Settings, ShieldAlert, XCircle } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading } from './ui.jsx';
+import { Btn, Card, Chip, Loading, Vernieuw } from './ui.jsx';
+import { Filterbalk, KpiStrook, Uitlegblok, UitlegKnop } from './Rijk.jsx';
 import { openTicket } from './store.jsx';
 
 const nr = (w) => +String(w).slice(6);
@@ -241,36 +242,41 @@ function Overzicht({ d, laad, opt, setOpt }) {
   };
   const open = (p, week) => openModal((close) => <Timesheet p={p} week={week} close={close} laad={() => laad(true)} deze={d.current} />, { wide: true });
 
-  const Tegel = ({ lijst, titel, k, uitleg }) => (
-    <button type="button" className={`tg-tegel ${k}${lijst.length ? '' : ' leeg'}`} disabled={!lijst.length} onClick={() => kies(lijst)} title={lijst.length ? 'Klik om deze weken te selecteren' : undefined}>
-      <b>{lijst.length}</b><span>{titel}</span><small>{lijst.length ? `${uur(urenVan(lijst))} uur · klik = selecteren` : uitleg}</small></button>);
+  // v2.161: de vier tegels zijn een tellerstrook; klik selecteert die weken (zoals de tegels deden)
+  const tegel = (key, lijst, l, k, uitleg) => ({ key, l, n: lijst.length, k, stil: !lijst.length, s: lijst.length ? `${uur(urenVan(lijst))} uur` : uitleg,
+    on: lijst.length > 0 && gekozen.length === lijst.length && alleAan(lijst), onClick: lijst.length ? () => (gekozen.length === lijst.length && alleAan(lijst) ? setVink(new Set()) : kies(lijst)) : undefined,
+    title: lijst.length ? 'Klik om deze weken te selecteren' : undefined });
+  const [uitleg, setUitleg] = useState(false);
+  const zetAlle = (all) => setOpt({ ...opt, all });
 
   return (
-    <>
-      <div className="mt-hero" style={{ marginTop: 0 }}>
-        <div className="mt-hero-tekst"><h2>Timesheets goedkeuren</h2>
-          <div className="mt-hero-sub">Vink weken aan en keur ze in één keer goed of af. Een goedgekeurde week ligt vast; daarna kan Facturatie de uren goedkeuren en boeken (Approve &amp; Post).{d.since ? ` Telt vanaf week ${nr(d.since)}.` : ''}</div></div>
-        <div className="mt-hero-acties">
-          <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
-          {d.canSetup && <Btn s icon={Settings} onClick={async () => { if (await openModal((close) => <Inrichten close={close} />, { wide: true })) laad(true); }}>Inrichten</Btn>}
-          {d.canSetup && <Btn s icon={ShieldAlert} onClick={() => openModal((close) => <Herstel close={close} />, { wide: true })}>Te vroeg goedgekeurd herstellen</Btn>}
-        </div>
-      </div>
+    <div className="tg-pagina">
+      {d.isApprover && <KpiStrook className="tg-strook" label="Timesheets in cijfers" items={[
+        tegel('wacht', tel.wacht, 'Ingediend, wacht op jou', 'o', 'niets ingediend'),
+        tegel('open', tel.open, 'Nog niet beoordeeld', 'b', 'alles beoordeeld'),
+        tegel('gewijzigd', tel.gewijzigd, 'Gewijzigd na goedkeuren', 'o', 'geen wijzigingen'),
+        tegel('af', tel.af, 'Afgekeurd, wacht op aanpassing', 'r', 'geen'),
+      ]} rechts={<UitlegKnop open={uitleg} onClick={() => setUitleg(!uitleg)} label="Hoe werkt goedkeuren?" />} />}
+      {(uitleg || !d.isApprover) && <Uitlegblok regels={[
+        ['Goedkeuren', 'Vink weken aan en keur ze in één keer goed of af. Een goedgekeurde week ligt vast; daarna kan Facturatie de uren goedkeuren en boeken (Approve & Post).'],
+        d.since ? ['Vanaf', `Telt vanaf week ${nr(d.since)}.`] : null,
+        ['Tellers', 'Klik op een teller om die weken te selecteren; daarna goedkeuren, afkeuren of intrekken in de balk boven de tabel.'],
+        d.canSetup ? ['Autotask', "Autotask kan timesheets niet via een koppeling goedkeuren; deze goedkeuring vervangt die in Autotask. Zet daarom in Autotask per medewerker 'Resource is not required to Submit Timesheets' aan (Admin > Resources > medewerker > Security), dan blijven daar geen open timesheets hangen. Approve & Post loopt via Facturatie."] : null,
+      ]} />}
+      <Filterbalk className="tg-werkbalk tg-opties" label="Timesheets: weergave en beheer" rechts={<>
+        <Vernieuw s label="" title="Vernieuwen" onClick={() => laad(true)} />
+        {d.canSetup && <Btn s icon={Settings} onClick={async () => { if (await openModal((close) => <Inrichten close={close} />, { wide: true })) laad(true); }}>Inrichten</Btn>}
+        {d.canSetup && <Btn s icon={ShieldAlert} title="Te vroeg goedgekeurde tijd herstellen" onClick={() => openModal((close) => <Herstel close={close} />, { wide: true })}>Te vroeg goedgekeurd herstellen</Btn>}
+      </>}>
+        <b className="tg-werkbalk-t">{d.all ? 'Timesheets van iedereen' : 'Timesheets van jouw medewerkers'}</b>
+        {d.isApprover && d.canSetup && <span className="seg"><button type="button" className={!opt.all ? 'on' : ''} aria-pressed={!opt.all} onClick={() => zetAlle(false)}>Mijn medewerkers</button>
+          <button type="button" className={opt.all ? 'on' : ''} aria-pressed={!!opt.all} onClick={() => zetAlle(true)}>Iedereen</button></span>}
+        {d.isApprover && <span className="seg">{[4, 8, 12].map((n) => <button key={n} type="button" className={opt.weeks === n ? 'on' : ''} aria-pressed={opt.weeks === n} onClick={() => setOpt({ ...opt, weeks: n })}>{n} weken</button>)}</span>}
+      </Filterbalk>
       {!d.setup && <Msg kind="info">Nog niet ingericht wie wie goedkeurt.{d.canSetup ? ' Klik op Inrichten.' : ' De directie richt dit in.'}</Msg>}
       {d.setup && !d.isApprover && <Msg kind="info">Jij keurt geen timesheets van collega's goed.</Msg>}
       {d.isApprover && <>
-        <div className="tg-tegels">
-          <Tegel lijst={tel.wacht} titel="Ingediend, wacht op jou" k="o" uitleg="niets ingediend" />
-          <Tegel lijst={tel.open} titel="Nog niet beoordeeld" k="" uitleg="alles beoordeeld" />
-          <Tegel lijst={tel.gewijzigd} titel="Gewijzigd na goedkeuren" k="o" uitleg="geen wijzigingen" />
-          <Tegel lijst={tel.af} titel="Afgekeurd, wacht op aanpassing" k="r" uitleg="geen" />
-        </div>
-        <Card title={d.all ? 'Timesheets van iedereen' : 'Timesheets van jouw medewerkers'} icon={CalendarCheck}
-          right={<span className="tg-opties">
-            {d.canSetup && <span className="seg"><button type="button" className={!opt.all ? 'on' : ''} onClick={() => setOpt({ ...opt, all: false })}>Mijn medewerkers</button>
-              <button type="button" className={opt.all ? 'on' : ''} onClick={() => setOpt({ ...opt, all: true })}>Iedereen</button></span>}
-            <span className="seg">{[4, 8, 12].map((n) => <button key={n} type="button" className={opt.weeks === n ? 'on' : ''} onClick={() => setOpt({ ...opt, weeks: n })}>{n} weken</button>)}</span>
-          </span>}>
+        <div className="tg-kaart">
           <div className={`btns sdq-bulk tg-bulk${gekozen.length ? ' aan' : ''}`}>
             {gekozen.length ? <>
               <b>{weken(gekozen.length)} gekozen · {uur(urenVan(gekozen))} uur</b>
@@ -333,11 +339,9 @@ function Overzicht({ d, laad, opt, setOpt }) {
             <span className="rood">rood = minder dan de contracturen</span><span>grijs = voor het begin (alleen inzien)</span>
             <span>Klik op uren of een naam voor de tijdregels.</span>{d.hiddenCount ? <span>{d.hiddenCount} medewerker(s) verborgen (Inrichten).</span> : null}
           </div>
-        </Card>
-        {d.canSetup && <div className="hint" style={{ marginTop: 10 }}>Autotask kan timesheets niet via een koppeling goedkeuren; deze goedkeuring vervangt die in Autotask. Zet daarom in Autotask per medewerker
-          'Resource is not required to Submit Timesheets' aan (Admin &gt; Resources &gt; medewerker &gt; Security), dan blijven daar geen open timesheets hangen. Approve &amp; Post loopt via Facturatie.</div>}
+        </div>
       </>}
-    </>);
+    </div>);
 }
 
 export default function TijdGoedkeuring() {

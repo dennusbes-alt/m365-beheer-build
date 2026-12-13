@@ -1,7 +1,7 @@
 // Microsoft 365 > Apparaten > Printers: status en uitrol (prt.*, v2.146). Universal Print + printserver (Datto) in één overzicht,
 // problemen met uitleg en een knop 'Oplossen', printers per gebruikers- of apparaatgroep uitrollen via Intune, en op één computer zetten.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Cloud, Info, Laptop, MapPin, Monitor, Plus, Printer, RefreshCw, Server, Users, Wrench, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cloud, Info, Laptop, MapPin, Monitor, Pencil, Plus, Printer, RefreshCw, Send, Server, Trash2, Users, Wrench, XCircle } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
@@ -11,6 +11,8 @@ import { KlantLogin } from './Printen.jsx';
 const SOORT = { 'up-direct': ['Universal Print (direct)', Cloud], 'up-connector': ['Universal Print via printserver', Cloud], server: ['Printserver', Server], lokaal: ['Uitgelezen bij de computers (Datto)', Monitor] };
 const NIV = { err: [XCircle, 'r', 'Fout'], warn: [AlertTriangle, 'o', 'Aandacht'], info: [Info, 'b', 'Info'], ok: [CheckCircle2, 'g', 'In orde'] };
 const wacht = (ms) => new Promise((r) => setTimeout(r, ms));
+// v2.161: rustige badge met de uitrolweg (Intune of Datto RMM)
+const ViaBadge = ({ via, title }) => (via ? <span className={`prb-via ${via}`} title={title}>{via === 'intune' ? 'Intune' : 'Datto RMM'}</span> : null);
 
 export default function Printers() {
   const app = useApp();
@@ -136,28 +138,183 @@ function Problemen({ lijst, oplossen }) {
 
 // ---------------------------------------------------------------- groepen
 function Groepen({ d, laad }) {
+  const entra = d.groups.length > 0 || d.printers.length > 0;
   return (<div className="prb-groepen">
-    <div className="hint" style={{ marginTop: 0 }}>Maak groepen (bijv. 'Receptie' of 'Magazijn') en kies per printer welke groepen hem krijgen. Intune zet de printer daarna vanzelf op de computers.
-      <b> Universal Print-printers gaan per gebruiker</b> (zo werkt het bij Microsoft); printers van de printserver kunnen per gebruiker én per apparaat.
-      Uitgelezen netwerkprinters (en zelf toegevoegde, bijv. net geleverd) gaan via Datto naar de computers van de groep, met de driver van het merk; offline computers en nieuwe leden krijgen hem later vanzelf.</div>
-    <div className="btns" style={{ margin: '0 0 10px' }}><Btn v="p" icon={Plus} onClick={() => nieuweGroep().then((r) => r && laad(true))}>Nieuwe printergroep</Btn></div>
-    <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
-      {d.groups.map((g) => <tr key={g.id}>
-        <td><b>{g.name.replace(/^Printers - /, '')}</b></td>
-        <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
-        <td>{g.count ?? '?'}</td>
-        <td>{d.printers.filter((p) => (p.rollout || []).some((r) => r.id === g.id)).map((p) => p.name).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
-        <td><Btn s onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Leden</Btn></td>
-      </tr>)}
-      {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen printergroepen.</td></tr>}
-    </tbody></table>
-    <h3 style={{ marginTop: 18 }}>Per printer</h3>
-    <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Uitgerold naar</th><th /></tr></thead><tbody>
-      {[...d.printers, ...(d.local || [])].map((p) => <tr key={p.key}><td><b>{p.name}</b>{p.status === 'standaard' && <> <Chip k="g">standaard</Chip></>}{p.kind === 'lokaal' && p.ip && <div className="hint" style={{ margin: 0 }}>{p.ip}</div>}</td><td>{(SOORT[p.kind] || [''])[0]}</td>
-        <td>{(p.rollout || []).map((g) => g.name.replace(/^Printers - /, '')).join(', ') || <span className="hint" style={{ margin: 0 }}>nog nergens</span>}</td>
-        <td><Btn s onClick={() => uitrolKiezen(p, d).then((r) => r && laad(true))}>Groepen kiezen</Btn></td></tr>)}
-    </tbody></table>
+    <AppGroepen />
+    {entra && <>
+      <h3 style={{ marginTop: 22 }}>Per printer via Intune (Entra-groepen)</h3>
+      <div className="hint" style={{ marginTop: 0 }}>De bestaande manier voor Universal Print en de printserver: kies per printer welke Entra-groepen hem krijgen. Intune zet de printer daarna vanzelf op de computers.
+        <b> Universal Print-printers gaan per gebruiker</b>; printers van de printserver per gebruiker en per apparaat. Nieuwe afdelingen en locaties maak je hierboven als printergroep.</div>
+      <div className="btns" style={{ margin: '0 0 10px' }}><Btn s icon={Plus} onClick={() => nieuweGroep().then((r) => r && laad(true))}>Losse Entra-groep maken</Btn></div>
+      <table className="prb-tabel"><thead><tr><th>Groep</th><th>Soort</th><th>Leden</th><th>Printers</th><th /></tr></thead><tbody>
+        {d.groups.map((g) => <tr key={g.id}>
+          <td><b>{g.name.replace(/^Printers - /, '')}</b></td>
+          <td>{g.kind === 'devices' ? <><Monitor size={13} /> apparaten</> : <><Users size={13} /> gebruikers</>}</td>
+          <td>{g.count ?? '?'}</td>
+          <td>{d.printers.filter((p) => (p.rollout || []).some((r) => r.id === g.id)).map((p) => p.name).join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
+          <td><Btn s onClick={() => ledenBeheren(g).then((r) => r && laad(true))}>Leden</Btn></td>
+        </tr>)}
+        {!d.groups.length && <tr><td colSpan={5} className="hint">Nog geen Entra-groepen voor printers.</td></tr>}
+      </tbody></table>
+      <h3 style={{ marginTop: 18 }}>Per printer</h3>
+      <table className="prb-tabel"><thead><tr><th>Printer</th><th>Soort</th><th>Uitgerold naar</th><th /></tr></thead><tbody>
+        {[...d.printers, ...(d.local || [])].map((p) => <tr key={p.key}><td><b>{p.name}</b>{p.status === 'standaard' && <> <Chip k="g">standaard</Chip></>}{p.kind === 'lokaal' && p.ip && <div className="hint" style={{ margin: 0 }}>{p.ip}</div>}</td><td>{(SOORT[p.kind] || [''])[0]}</td>
+          <td>{(p.rollout || []).map((g) => g.name.replace(/^Printers - /, '')).join(', ') || <span className="hint" style={{ margin: 0 }}>nog nergens</span>}</td>
+          <td><Btn s onClick={() => uitrolKiezen(p, d).then((r) => r && laad(true))}>Groepen kiezen</Btn></td></tr>)}
+      </tbody></table>
+    </>}
   </div>);
+}
+
+// v2.161: printergroepen in de app zelf (afdelingen en locaties): leden (computers en/of gebruikers), standaardprinter, extra printers en
+// uitrol met één klik. Zonder Intune altijd via Datto RMM; met Intune per groep of per printer te kiezen.
+const tel = (g) => [g.devices && `${g.devices} computer(s)`, g.users && `${g.users} gebruiker(s)`].filter(Boolean).join(' en ') || 'niemand';
+
+function AppGroepen() {
+  const [d, setD] = useState(null);
+  const [bezig, setBezig] = useState('');
+  const laad = () => api('prt.pg.lijst', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { laad(); }, []);
+  if (!d) return <Loading text="Printergroepen ophalen..." />;
+  if (d.error) return <Msg kind="err">Printergroepen zijn niet te lezen: {d.error}</Msg>;
+  const volg = async (naam, jobs) => {
+    setBezig(`${naam}: ${jobs.length} computer(s) krijgen de printers via Datto RMM...`);
+    let open = [...jobs];
+    const goed = []; const fout = [];
+    for (let i = 0; i < 60 && open.length; i += 1) {
+      await wacht(5000);
+      const res = await Promise.all(open.map((j) => api('prt.job', { job: j.job, device: j.device }, { quiet: true }).catch(() => null)));
+      open = open.filter((j, n) => {
+        const x = res[n];
+        if (!x?.done) return true;
+        if (x.ok) goed.push(j.name); else fout.push(`${j.name}: ${x.text || 'niet gelukt'}`);
+        return false;
+      });
+    }
+    setBezig('');
+    toast(`${naam}: op ${goed.length} computer(s) gelukt${fout.length ? `; niet gelukt: ${fout.join('; ')}` : ''}${open.length ? `; ${open.length} nog geen antwoord` : ''}.`, fout.length ? 'e' : 'g');
+  };
+  const uitrol = async (g, vragen = true) => {
+    if (vragen && !await ask(`Printers van '${g.name}' uitrollen naar ${tel(g)}?\n\n${[g.defaultName && `Standaardprinter: ${g.defaultName}`, g.printerNames.length && `Extra: ${g.printerNames.join(', ')}`].filter(Boolean).join('\n')}`, 'Uitrollen')) return;
+    const r = await act('prt.pg.uitrol', { id: g.id }, { msg: `${g.name} uitrollen...` });
+    if (!r) return;   // de uitkomst staat al als melding in beeld (activiteitregel van de server)
+    laad();
+    if (r.jobs?.length) volg(g.name, r.jobs);
+  };
+  const bewerk = (g) => openModal((close) => <GroepBewerken g={g} d={d} close={close} />, { xl: true }).then((r) => {
+    if (!r) return;
+    laad();
+    if (r.uitrol) uitrol(r.group, false);
+  });
+  const weg = async (g) => {
+    if (!await ask(`Printergroep '${g.name}' verwijderen?\n\nDe printers blijven op de computers staan.${g.entra ? ' De groep en de toewijzingen in Intune worden ook weggehaald.' : ''}`, 'Verwijderen', true)) return;
+    const r = await act('prt.pg.weg', { id: g.id }, { msg: 'Groep verwijderen...' });
+    if (r) laad();
+  };
+  return (<div className="prb-appgroepen">
+    <div className="btns" style={{ margin: '0 0 6px' }}>
+      <h3 style={{ margin: 0, flex: 1 }}>Printergroepen ({d.groups.length})</h3>
+      <span className="prb-via-uitleg">{d.intune?.ok ? <>Uitrol: <ViaBadge via="intune" /> of <ViaBadge via="datto" />, per groep of printer te kiezen</> : <>Uitrol via <ViaBadge via="datto" title={d.intune?.reason} /></>}</span>
+      <Btn v="p" icon={Plus} onClick={() => bewerk(null)}>Nieuwe printergroep</Btn>
+    </div>
+    <div className="hint" style={{ marginTop: 0 }}>Een printergroep is een afdeling of locatie (bijv. Receptie of Vestiging Noord) met een standaardprinter en eventueel extra printers.
+      Leden zijn computers en/of gebruikers. {d.intune?.ok ? 'Bij deze klant kan de uitrol via Intune of via Datto RMM.' : d.intune?.reason || 'Uitrol via Datto RMM.'}</div>
+    {!d.site && !d.intune?.ok && <Msg kind="warn">Er is nog geen Datto-site voor deze klant: kies die eerst op het tabblad Bij de computers.</Msg>}
+    {bezig && <Msg kind="info">{bezig}</Msg>}
+    {d.groups.length > 0 ? <table className="prb-tabel"><thead><tr><th>Groep</th><th>Leden</th><th>Standaardprinter</th><th>Extra printers</th><th>Uitrol</th><th /></tr></thead><tbody>
+      {d.groups.map((g) => <tr key={g.id}>
+        <td><b>{g.name}</b><div className="hint" style={{ margin: 0 }}>{g.kind === 'locatie' ? 'locatie' : 'afdeling'}</div></td>
+        <td>{tel(g)}</td>
+        <td>{g.defaultName || <span className="hint" style={{ margin: 0 }}>geen</span>}</td>
+        <td>{g.printerNames.join(', ') || <span className="hint" style={{ margin: 0 }}>geen</span>}
+          {g.missing.length > 0 && <div className="hint" style={{ margin: 0 }}>{g.missing.length} printer(s) staan niet meer in de lijst</div>}</td>
+        <td>{g.via.map((v) => <ViaBadge key={v} via={v} />)}
+          {g.cannot.length > 0 && <div className="hint" style={{ margin: 0 }}>{g.cannot.join('; ')}</div>}
+          {g.last && <div className="hint" style={{ margin: 0 }} title={g.last.text}>laatst {dt(g.last.at * 1000)}{g.last.errors?.length ? ` · ${g.last.errors.length} niet gelukt` : ''}</div>}</td>
+        <td className="prb-acties"><Btn s icon={Send} disabled={!!bezig || !g.members.length || (!g.default && !g.printers.length)} title={!g.members.length ? 'Nog geen leden' : (!g.default && !g.printers.length) ? 'Nog geen printers' : 'Naar alle leden uitrollen'} onClick={() => uitrol(g)}>Uitrollen</Btn>
+          <Btn s icon={Pencil} onClick={() => bewerk(g)}>Bewerken</Btn>
+          <button type="button" className="lnk prb-lnk" onClick={() => weg(g)} title="Groep verwijderen (printers blijven op de computers)"><Trash2 size={13} /></button></td>
+      </tr>)}
+    </tbody></table>
+      : <div className="prb-leeg"><b>Nog geen printergroepen</b><span>Maak een groep per afdeling of locatie, kies de standaardprinter en de leden, en rol met één klik uit.</span></div>}
+  </div>);
+}
+
+function GroepBewerken({ g, d, close }) {
+  const intune = !!d.intune?.ok;
+  const [f, setF] = useState({ name: g?.name || '', kind: g?.kind || 'afdeling', method: g?.method || 'auto', default: g?.default || '', printers: g?.printers || [] });
+  const [leden, setLeden] = useState(() => (g?.members || []).map((m) => m.id));
+  const [kand, setKand] = useState(null);
+  const [poging, setPoging] = useState(false);
+  useEffect(() => { api('prt.pg.kandidaten', {}, { quiet: true }).then(setKand).catch((e) => setKand({ error: e.message, devices: [], users: [] })); }, []);
+  const zet = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const per = Object.fromEntries(d.printers.map((p) => [p.key, p]));
+  const devIds = new Set((kand?.devices || []).map((x) => x.id));
+  const userIds = new Set((kand?.users || []).map((x) => x.id));
+  const verdwenen = kand && !kand.error ? (g?.members || []).filter((m) => leden.includes(m.id) && !devIds.has(m.id) && !userIds.has(m.id)) : [];
+  const via = (p) => {
+    if (!p) return '';
+    if (p.conn === 'up') return intune ? 'intune' : '';
+    if (!intune) return d.site ? 'datto' : '';
+    const m = p.method && p.method !== 'auto' ? p.method : f.method;
+    return m === 'datto' ? (d.site ? 'datto' : '') : 'intune';
+  };
+  const controleer = () => {
+    const n = f.name.trim();
+    if (!n) return 'Geef de groep een naam (bijv. Receptie, Magazijn of Vestiging Noord).';
+    if (n.length > 60) return 'De naam mag hooguit 60 tekens hebben.';
+    if (verdwenen.length) return `Haal eerst de leden weg die niet meer bestaan: ${verdwenen.map((m) => m.name).join(', ')}.`;
+    if (f.method === 'datto' && !d.site) return 'Er is nog geen Datto-site voor deze klant; kies die eerst op het tabblad Bij de computers.';
+    const kan = [f.default, ...f.printers].filter(Boolean).map((k) => per[k]).filter((p) => p && !via(p));
+    if (kan.length) return `${kan.map((p) => p.name).join(', ')}: ${kan[0].conn === 'up' ? 'Universal Print kan alleen via Intune' : 'kan bij deze klant niet worden uitgerold'}.`;
+    return '';
+  };
+  const fout = poging ? controleer() : '';
+  const opslaan = async (uitrol) => {
+    setPoging(true);
+    if (controleer()) return;
+    const alle = [...(kand?.devices || []), ...(kand?.users || []), ...(g?.members || [])];
+    const members = leden.map((id) => ({ id, name: alle.find((x) => x.id === id)?.name || id }));
+    const r = await act('prt.pg.zet', { id: g?.id, ...f, name: f.name.trim(), members, printers: f.printers.filter((k) => k !== f.default) }, { msg: 'Printergroep opslaan...' });
+    if (r) close({ group: r.group, uitrol });
+  };
+  const extra = d.printers.filter((p) => p.key !== f.default);
+  return (<>
+    <h3>{g ? `Printergroep: ${g.name}` : 'Nieuwe printergroep'}</h3>
+    <div className="prb-form">
+      <label className="f" htmlFor="pg-naam">Naam</label>
+      <input id="pg-naam" value={f.name} maxLength={60} onChange={(e) => zet('name', e.target.value)} placeholder="Bijv. Receptie, Magazijn of Vestiging Noord" autoFocus />
+      <span className="f">Soort</span>
+      <div className="pk-soorten" style={{ margin: 0 }}>{[['afdeling', 'Afdeling'], ['locatie', 'Locatie']].map(([k, l]) => <button key={k} type="button" className={f.kind === k ? 'aan' : ''} onClick={() => zet('kind', k)}>{l}</button>)}</div>
+      <label className="f" htmlFor="pg-std">Standaardprinter</label>
+      <select id="pg-std" value={f.default} onChange={(e) => { zet('default', e.target.value); zet('printers', f.printers.filter((k) => k !== e.target.value)); }}>
+        <option value="">Geen (standaardprinter niet wijzigen)</option>
+        {d.printers.map((p) => <option key={p.key} value={p.key}>{p.name}{p.status === 'standaard' ? ' (standaard van de klant)' : ''}{via(p) ? '' : ' - kan hier niet'}</option>)}</select>
+      {intune && <><span className="f">Uitrollen via</span>
+        <div><div className="pk-soorten" style={{ margin: 0 }}>{[['auto', 'Automatisch (Intune)'], ['intune', 'Intune'], ['datto', 'Datto RMM']].map(([k, l]) => <button key={k} type="button" className={f.method === k ? 'aan' : ''} disabled={k === 'datto' && !d.site} title={k === 'datto' && !d.site ? 'Nog geen Datto-site voor deze klant' : ''} onClick={() => zet('method', k)}>{l}</button>)}</div>
+          <div className="hint" style={{ margin: '4px 0 0' }}>Een printer met een eigen keuze (bij Bij de computers &gt; bewerken) gaat voor. Universal Print gaat altijd via Intune.</div></div></>}
+    </div>
+    {!intune && <div className="hint">Uitrol via <ViaBadge via="datto" />: {d.intune?.reason || 'deze klant heeft geen Intune.'}</div>}
+    <label className="f">Extra printers ({f.printers.filter((k) => k !== f.default).length})</label>
+    <div className="prb-keuze prb-extra">{extra.map((p) => <label key={p.key} className={`chk ${via(p) ? '' : 'uit'}`}>
+      <input type="checkbox" disabled={!via(p)} checked={f.printers.includes(p.key)} onChange={(e) => zet('printers', e.target.checked ? [...f.printers, p.key] : f.printers.filter((k) => k !== p.key))} />
+      <span>{p.name} <ViaBadge via={via(p)} /> <small>{[p.ip || p.path, [p.brand, p.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}{via(p) ? '' : ` · ${p.reason || 'kan hier niet'}`}</small></span></label>)}
+      {!extra.length && <div className="hint">Nog geen (andere) printers in de lijst van deze klant. Voeg ze toe op het tabblad Bij de computers.</div>}</div>
+    <label className="f">Leden</label>
+    {!kand ? <Loading text="Computers en gebruikers ophalen..." /> : kand.error ? <Msg kind="err">Leden zijn niet te lezen: {kand.error}</Msg> : <>
+      <div className="hint" style={{ marginTop: 0 }}>{kand.source === 'intune' ? 'Computers uit Datto RMM en Entra ID, gebruikers uit Microsoft 365.' : 'Zonder Intune komen computers en gebruikers uit Datto RMM (de gebruiker die laatst op een computer was aangemeld). Een gebruiker krijgt de printers op die computer(s).'}</div>
+      {verdwenen.length > 0 && <Msg kind="warn">Niet meer gevonden: {verdwenen.map((m) => m.name).join(', ')}. <button type="button" className="lnk prb-lnk" onClick={() => setLeden(leden.filter((id) => !verdwenen.some((m) => m.id === id)))}>Uit de groep halen</button></Msg>}
+      <div className="prb-leden">
+        <div><b className="prb-lk"><Monitor size={13} /> Computers</b>
+          <CheckList items={kand.devices.map((x) => ({ v: x.id, l: x.name, s: x.sub }))} value={leden.filter((id) => devIds.has(id))} onChange={(v) => setLeden([...leden.filter((id) => !devIds.has(id)), ...v])} height={220} placeholder="Zoek een computer..." /></div>
+        <div><b className="prb-lk"><Users size={13} /> Gebruikers</b>
+          <CheckList items={kand.users.map((x) => ({ v: x.id, l: x.name, s: x.sub }))} value={leden.filter((id) => userIds.has(id))} onChange={(v) => setLeden([...leden.filter((id) => !userIds.has(id)), ...v])} height={220} placeholder="Zoek een gebruiker..." /></div>
+      </div></>}
+    {fout && <Msg kind="err">{fout}</Msg>}
+    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn>
+      <Btn icon={Send} disabled={!kand} onClick={() => opslaan(true)} title="Opslaan en meteen naar alle leden uitrollen">Opslaan en uitrollen</Btn>
+      <Btn v="p" disabled={!kand} onClick={() => opslaan(false)}>Opslaan</Btn></div>
+  </>);
 }
 
 function nieuweGroep() {
@@ -319,6 +476,7 @@ function BijComputers() {
   const [kies, setKies] = useState([]);
   const [bron, setBron] = useState('');
   const [toonOud, setToonOud] = useState(false);
+  const [std, setStd] = useState('');
   const [bezig, setBezig] = useState('');
   const tm = useRef(null);
   const laad = () => api('prt.inventaris', {}, { quiet: true }).then(setD).catch((e) => setD({ error: e.message }));
@@ -340,8 +498,9 @@ function BijComputers() {
   const vanBron = (naam) => { setBron(naam); const c = d.computers.find((x) => x.name === naam); const ok = new Set(d.printers.filter((p) => p.installable).map((p) => p.key)); setKies((c?.printers || []).filter((k) => ok.has(k))); };
   const installeer = async () => {
     const dev = d.devices.find((x) => x.uid === doel);
-    if (!await ask(`${kies.length} printer(s) op ${dev?.name} zetten?\n\n${d.printers.filter((p) => kies.includes(p.key)).map((p) => `- ${p.name}`).join('\n')}`, 'Installeren')) return;
-    const r = await act('prt.installeer', { device: doel, printers: kies }, { msg: 'Printers installeren via Datto...' });
+    const sd = kies.includes(std) ? std : '';
+    if (!await ask(`${kies.length} printer(s) op ${dev?.name} zetten?\n\n${d.printers.filter((p) => kies.includes(p.key)).map((p) => `- ${p.name}${p.key === sd ? ' (standaardprinter)' : ''}`).join('\n')}`, 'Installeren')) return;
+    const r = await act('prt.installeer', { device: doel, printers: kies, default: sd || undefined }, { msg: 'Printers installeren via Datto...' });
     if (!r) return;
     setBezig(r.text);
     try {
@@ -380,8 +539,9 @@ function BijComputers() {
     <div className="btns" style={{ margin: '14px 0 0' }}>
       <h3 style={{ margin: 0, flex: 1 }}>Printers van deze klant ({d.printers.filter((p) => p.status !== 'vervangen').length})</h3>
       {d.printers.some((p) => p.status === 'vervangen') && <label className="chk"><input type="checkbox" checked={toonOud} onChange={(e) => setToonOud(e.target.checked)} /> Vervangen printers tonen</label>}
-      <Btn s v="p" icon={Plus} onClick={() => openModal((close) => <PrinterBewerken close={close} />).then((r) => r && laad())}>Nieuwe printer</Btn>
+      <Btn s v="p" icon={Plus} onClick={() => openModal((close) => <PrinterBewerken intune={!!d.intune?.ok} close={close} />, { wide: true }).then((r) => r && laad())}>Nieuwe printer</Btn>
     </div>
+    {d.intune && <div className="hint" style={{ marginTop: 4 }}>{d.intune.ok ? <>Uitrol per printer via <ViaBadge via="intune" /> of <ViaBadge via="datto" /> (kies bij bewerken; automatisch = Intune).</> : <>Uitrol via <ViaBadge via="datto" title={d.intune.reason} />: {d.intune.reason}</>}</div>}
     <div className="hint" style={{ marginTop: 4 }}>Geef per printer aan wat geldt: <b>standaard</b> (de printer van de klant), <b>actief</b> of <b>vervangen</b> (wordt niet meer uitgerold).
       Een net geleverde printer voeg je toe met <b>Nieuwe printer</b> en rol je daarna uit (Op alle computers, of per groep bij Groepen en uitrol). Gebruik altijd de driver van het merk voor het juiste model.</div>
     {d.hidden?.length > 0 && <div className="hint">Niet getoond (software-printers, nooit uitrollen): {d.hidden.join(', ')}.</div>}
@@ -392,15 +552,16 @@ function BijComputers() {
           {p.names.length > 1 && <div className="hint" style={{ margin: 0 }}>ook: {p.names.filter((n) => n !== p.name).join(', ')}</div>}
           {p.status === 'vervangen' && p.replacedBy && <div className="hint" style={{ margin: 0 }}>vervangen door {p.replacedBy}</div>}</td>
         <td><select value={p.status} onChange={(e) => status(p, e.target.value)} style={{ width: 'auto' }} aria-label="Status">
-          <option value="">-</option><option value="standaard">Standaard</option><option value="actief">Actief</option><option value="vervangen">Vervangen / niet meer</option></select></td>
-        <td>{p.ip || p.path || '-'}{p.wsdNoIp && <div className="hint" style={{ margin: 0 }}>adres onbekend: werk het component 'Printers inventaris' bij en lees opnieuw uit</div>}</td>
+          <option value="">-</option><option value="standaard">Standaard</option><option value="actief">Actief</option><option value="vervangen">Vervangen / niet meer</option></select>
+          {p.via && p.status !== 'vervangen' && <div style={{ marginTop: 4 }}><ViaBadge via={p.via} title={p.method && p.method !== 'auto' ? 'Zelf gekozen bij deze printer' : 'Automatisch'} /></div>}</td>
+        <td>{p.ip || p.path || '-'}{p.conn === 'tcp' && p.port && p.port !== `IP_${p.ip}` && <div className="hint" style={{ margin: 0 }}>poort {p.port}</div>}{p.prefs && <div><Chip k="b" title="Standaard afdrukvoorkeuren worden bij installeren gezet">voorkeuren</Chip></div>}{p.wsdNoIp && <div className="hint" style={{ margin: 0 }}>adres onbekend: werk het component 'Printers inventaris' bij en lees opnieuw uit</div>}</td>
         <td>{p.drivers.slice(0, 2).map((x) => <div key={x.name}>{x.name}{x.versions.length ? <small> ({x.versions.join(', ')}{x.versions.length > 1 ? ' - verschillende versies' : ''})</small> : ''}
           {x.own && <> <Chip k="g">driver van het merk</Chip></>}
           {p.kind !== 'share' && (d.stored?.[x.name] === 'bewaard' ? <> <Chip k="g" title="Het driverpakket staat in de SharePoint van Justdata en kan altijd naar andere computers">bewaard</Chip></>
             : d.stored?.[x.name] === 'bezig' ? <> <Chip k="b">wordt bewaard</Chip></> : d.stored?.[x.name] ? <> <Chip k="o" title={d.stored[x.name]}>bewaren mislukt</Chip> <button type="button" className="lnk" title="Het driverpakket opnieuw via Datto ophalen en in de SharePoint van Justdata bewaren" onClick={() => opnieuwBewaren(x.name)}>opnieuw</button></> : x.url ? <> <Chip k="g" title={x.url}>downloadlink</Chip></> : null)}</div>)}
           {p.genericDriver && <div className="prb-advies">Algemene Windows-driver. Beter: de driver van {p.brand || 'het merk'}{p.model ? ` voor de ${p.model}` : ''}.
             {p.vendorUrl && <> <button type="button" className="lnk" onClick={() => api('open.url', { url: p.vendorUrl }).catch(() => null)}>Drivers van {p.brand}</button></>}</div>}
-          {p.kind !== 'share' && <button type="button" className="lnk" onClick={() => openModal((close) => <PrinterBewerken p={p} close={close} />).then((r) => r && laad())}>{p.drivers.some((x) => x.own) ? 'driver wijzigen' : 'driver van het merk instellen'}</button>}</td>
+          {!['usb', 'overig'].includes(p.kind) && <button type="button" className="lnk" onClick={() => openModal((close) => <PrinterBewerken p={p} intune={!!d.intune?.ok} close={close} />, { wide: true }).then((r) => r && laad())}>{p.kind === 'share' || p.drivers.some((x) => x.own) ? 'bewerken' : 'driver van het merk instellen'}</button>}</td>
         <td title={p.computers.join(', ')}>{p.count} {p.defaultOn ? <small>(standaard op {p.defaultOn})</small> : ''}{!p.installable && p.status !== 'vervangen' && <div className="hint" style={{ margin: 0 }}>niet op afstand te installeren</div>}</td>
         <td>{p.installable && p.count < d.devices.length && <Btn s icon={Users} disabled={!!bezig} onClick={() => massa([p.key])} title="Op alle computers van deze klant zetten die hem nog niet hebben">Op alle computers</Btn>}
           {p.manual && <button type="button" className="lnk" onClick={() => weg(p)}>weghalen</button>}</td>
@@ -421,6 +582,9 @@ function BijComputers() {
         <input type="checkbox" checked={kies.includes(p.key)} onChange={(e) => setKies(e.target.checked ? [...kies, p.key] : kies.filter((k) => k !== p.key))} />
         <span>{p.name} <small>{SOORT_PC[p.kind]} · {p.ip || p.path}{p.kind === 'ip' && p.drivers[0] && !p.drivers[0].url ? ' · zonder downloadlink' : ''}</small></span></label>)}
         {!d.printers.some((p) => p.installable) && <div className="hint">Nog geen printers om te installeren (eerst de computers uitlezen).</div>}</div>
+      {kies.length > 0 && <><label className="f" htmlFor="prb-pc-std">Als standaardprinter instellen</label>
+        <select id="prb-pc-std" value={kies.includes(std) ? std : ''} onChange={(e) => setStd(e.target.value)}><option value="">Nee, standaardprinter niet wijzigen</option>
+          {d.printers.filter((p) => kies.includes(p.key)).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select></>}
       <div className="btns"><Btn v="p" icon={Printer} disabled={!doel || !kies.length || !!bezig} onClick={installeer}>Installeren</Btn>
         <Btn icon={Users} disabled={!kies.length || !!bezig} onClick={() => massa(kies)} title="Deze printers op alle (of gekozen) computers van de klant zetten">Op alle computers zetten</Btn></div>
     </div>
@@ -485,33 +649,135 @@ function Massa({ d, keys, close }) {
   </>);
 }
 
-// v2.148: nieuwe printer (bijv. net geleverd) of de driver van het merk instellen bij een bestaande printer
-function PrinterBewerken({ p, close }) {
+// v2.148: nieuwe printer (bijv. net geleverd) of de driver van het merk instellen bij een bestaande printer.
+// v2.161: volledig formulier: verbindingstype (TCP/IP, printserver, Universal Print), poortnaam (IP_<adres>), RAW/LPR, driver-URL, uitrolweg
+// en standaard afdrukvoorkeuren (Set-PrintConfiguration). De backend controleert alles nog een keer (prt.klant.nieuw / prt.klant.zet).
+const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+const POORTNAAM = /^[A-Za-z0-9_.:-]{1,64}$/;
+const WACHTRIJ = /^[A-Za-z0-9_.-]{1,64}$/;
+const UNCPAD = /^\\\\[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\[^\\/:*?"<>|]{1,80}$/;
+const stuurteken = (t) => [...String(t || '')].some((ch) => ch.charCodeAt(0) < 32);
+const VK = { duplex: [['', 'Standaard van de driver'], ['OneSided', 'Enkelzijdig'], ['TwoSidedLongEdge', 'Dubbelzijdig (lange zijde)'], ['TwoSidedShortEdge', 'Dubbelzijdig (korte zijde)']],
+  color: [['', 'Standaard van de driver'], ['mono', 'Zwart-wit'], ['color', 'Kleur']],
+  paper: [['', 'Standaard van de driver'], ['A4', 'A4'], ['A3', 'A3'], ['A5', 'A5'], ['Letter', 'Letter'], ['Legal', 'Legal']],
+  tray: [['', 'Standaard van de driver'], ['AutoSelect', 'Automatisch kiezen'], ['Manual', 'Handmatige invoer']] };
+
+function adresFout(a) {
+  if (!a) return 'Vul het IP-adres of de hostnaam in.';
+  if (!HOST.test(a)) return 'Alleen een IP-adres of hostnaam (geen http://, spaties of poortnummer).';
+  if (/^[\d.]+$/.test(a)) {
+    const delen = a.split('.');
+    if (delen.length !== 4 || delen.some((x) => !x || +x > 255)) return 'Geen geldig IP-adres (vier getallen van 0 tot 255, bijv. 192.168.1.50).';
+  }
+  return '';
+}
+
+function xmlFout(x) {
+  if (!x) return '';
+  if (x.length > 8000) return 'Maximaal 8000 tekens.';
+  if (/<!(DOCTYPE|ENTITY)/i.test(x)) return 'Geen DOCTYPE of ENTITY toegestaan.';
+  const doc = new DOMParser().parseFromString(x, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return 'Geen geldige XML.';
+  if (doc.documentElement.localName !== 'PrintTicket') return 'Moet een PrintTicket zijn (<psf:PrintTicket ...>), bijv. uit Get-PrintConfiguration.';
+  return '';
+}
+
+function PrinterBewerken({ p, intune, close }) {
   const nieuw = !p;
   const own = p?.drivers?.find((x) => x.own);
-  const [f, setF] = useState({ name: p?.name || '', ip: p?.ip || '', brand: p?.brand || '', model: p?.model || '', driver: own?.name || '', driverUrl: own?.url || '', location: '', status: 'actief' });
-  const zet = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const pr = p?.prefs || {};
+  const conn0 = p ? (p.conn || (p.kind === 'share' ? 'unc' : p.kind === 'up' ? 'up' : 'tcp')) : 'tcp';
+  const [f, setF] = useState({ name: p?.name || '', conn: conn0, ip: p?.ip || '', port: p?.port || '', protocol: p?.protocol || 'raw', rawPort: String(p?.rawPort || 9100),
+    lprQueue: p?.lprQueue || '', path: p?.path || '', upShare: p?.upShare || '', brand: p?.brand || '', model: p?.model || '', driver: own?.name || '', driverUrl: own?.url || '',
+    location: p?.location || '', status: 'actief', method: p?.method || 'auto', duplex: pr.duplex || '', color: pr.color || '', paper: pr.paper || '', tray: pr.tray || '', ticketXml: pr.ticketXml || '' });
+  const [eigenPoort, setEigenPoort] = useState(!!(p?.port && p.port !== `IP_${p.ip}`));
+  const [poging, setPoging] = useState(false);
+  const zet = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const zetIp = (e) => { const ip = e.target.value.trim(); setF((x) => ({ ...x, ip, port: eigenPoort ? x.port : (ip ? `IP_${ip}` : '') })); };
+  const zetPoort = (e) => { const v = e.target.value; setEigenPoort(!!v && v !== `IP_${f.ip}`); setF((x) => ({ ...x, port: v })); };
+  const tcp = f.conn === 'tcp';
+  const fouten = {};
+  if (nieuw) {
+    const n = f.name.trim();
+    if (!n) fouten.name = 'Vul de printernaam in (zoals medewerkers hem zien).';
+    else if (n.length > 100 || /[\\,]/.test(n) || stuurteken(n)) fouten.name = 'Geen \\ of komma, hooguit 100 tekens.';
+  }
+  if (tcp) {
+    const af = adresFout(f.ip);
+    if (af) fouten.ip = af;
+    if (!POORTNAAM.test(f.port || (f.ip ? `IP_${f.ip}` : ''))) fouten.port = 'Alleen letters, cijfers, _ . : en - (maximaal 64 tekens).';
+    if (f.protocol === 'raw' && !(+f.rawPort >= 1 && +f.rawPort <= 65535 && /^\d+$/.test(f.rawPort))) fouten.rawPort = 'Poortnummer tussen 1 en 65535 (meestal 9100).';
+    if (f.protocol === 'lpr' && !WACHTRIJ.test(f.lprQueue.trim())) fouten.lprQueue = 'Vul de wachtrij in (bijv. lp of PASSTHRU).';
+    if (nieuw && !f.driver.trim() && !f.driverUrl.trim()) fouten.driver = 'Vul de drivernaam of de downloadlink van het driverpakket in.';
+    const xf = xmlFout(f.ticketXml.trim());
+    if (xf) fouten.ticketXml = xf;
+  }
+  if (f.driverUrl.trim() && !/^https:\/\/\S+$/i.test(f.driverUrl.trim())) fouten.driverUrl = 'Gebruik een https-link naar het driverpakket (zip).';
+  if (f.conn === 'unc' && nieuw && !UNCPAD.test(f.path.trim())) fouten.path = 'Vul het pad in als \\\\SERVER\\Printernaam (bijv. \\\\SERVER01\\Receptie-Ricoh).';
+  if (f.conn === 'up') {
+    const sh = f.upShare.trim();
+    if (!sh || sh.length > 300 || stuurteken(sh)) fouten.upShare = 'Vul de share-link of de sharenaam in.';
+    else if (sh.includes('://') && !/^https:\/\//i.test(sh)) fouten.upShare = 'Gebruik een https-link.';
+  }
+  const fout = (k) => (poging && fouten[k] ? <><span /><small className="prb-fout">{fouten[k]}</small></> : null);
   const opslaan = async () => {
-    const r = nieuw ? await act('prt.klant.nieuw', f, { msg: 'Opslaan...' })
-      : await act('prt.klant.zet', { key: p.key, name: p.name, brand: f.brand, model: f.model, driver: f.driver, driverUrl: f.driverUrl }, { msg: 'Opslaan...' });
-    if (r) { toast(nieuw ? `${f.name} staat in de printerlijst; rol hem uit met 'Op alle computers' of per groep.` : 'Driver opgeslagen; nieuwe installaties gebruiken deze driver.', 'g'); close(true); }
+    setPoging(true);
+    if (Object.keys(fouten).length) return;
+    const basis = { brand: f.brand.trim(), model: f.model.trim(), location: f.location.trim(), ...(intune && f.conn !== 'up' ? { method: f.method } : {}) };
+    const tcpDeel = tcp ? { ip: f.ip.trim(), port: (f.port || `IP_${f.ip.trim()}`).trim(), protocol: f.protocol, rawPort: f.protocol === 'raw' ? +f.rawPort : undefined,
+      lprQueue: f.protocol === 'lpr' ? f.lprQueue.trim() : '', driver: f.driver.trim(), driverUrl: f.driverUrl.trim(),
+      prefs: { duplex: f.duplex, color: f.color, paper: f.paper, tray: f.tray, ticketXml: f.ticketXml.trim() } } : {};
+    const r = nieuw
+      ? await act('prt.klant.nieuw', { name: f.name.trim(), conn: f.conn, status: f.status, ...basis, ...tcpDeel, ...(f.conn === 'unc' ? { path: f.path.trim() } : {}), ...(f.conn === 'up' ? { upShare: f.upShare.trim() } : {}) }, { msg: 'Opslaan...' })
+      : await act('prt.klant.zet', { key: p.key, name: p.name, ...basis, ...tcpDeel, ...(f.conn === 'up' ? { upShare: f.upShare.trim() } : {}) }, { msg: 'Opslaan...' });
+    if (r) { if (nieuw) toast(`Uitrollen: met 'Op alle computers' of via een printergroep (Groepen en uitrol).`); close(true); }
   };
   return (<>
-    <h3>{nieuw ? 'Nieuwe printer' : `Driver van het merk: ${p.name}`}</h3>
-    <div className="hint" style={{ marginTop: 0 }}>Gebruik de driver van het merk voor het juiste model (niet de algemene Windows-driver): download het driverpakket bij de fabrikant
-      (zip met .inf, geen setup.exe) en zet het bijvoorbeeld in SharePoint of OneDrive met een downloadlink. De drivernaam staat in het pakket (bijv. "RICOH IM C3000 PCL 6");
-      klopt hij niet precies, dan kiest de app het model in het pakket dat het best bij de printer past.</div>
+    <h3>{nieuw ? 'Nieuwe printer toevoegen' : `Printer bewerken: ${p.name}`}</h3>
     <div className="prb-form">
-      {nieuw && <><label className="f">Naam (zoals medewerkers hem zien)</label><input value={f.name} onChange={zet('name')} placeholder="Bijv. Ricoh Kantoor" autoFocus />
-        <label className="f">IP-adres of hostnaam</label><input value={f.ip} onChange={zet('ip')} placeholder="192.168.1.50" />
-        <label className="f">Plek (optioneel)</label><input value={f.location} onChange={zet('location')} placeholder="Bijv. 1e verdieping" /></>}
-      <label className="f">Merk</label><input value={f.brand} onChange={zet('brand')} placeholder="Bijv. Ricoh" />
-      <label className="f">Model</label><input value={f.model} onChange={zet('model')} placeholder="Bijv. IM C3000" />
-      <label className="f">Drivernaam (uit het pakket van het merk)</label><input value={f.driver} onChange={zet('driver')} placeholder="Bijv. RICOH IM C3000 PCL 6" />
-      <label className="f">Downloadlink driverpakket (https, zip)</label><input value={f.driverUrl} onChange={zet('driverUrl')} placeholder="https://..." />
-      {nieuw && <><label className="f">Status</label><select value={f.status} onChange={zet('status')}><option value="actief">Actief</option><option value="standaard">Standaard (de printer van de klant)</option></select></>}
+      {nieuw && <><label className="f" htmlFor="pb-naam">Printernaam</label><input id="pb-naam" value={f.name} onChange={zet('name')} placeholder="Bijv. Receptie Ricoh (zoals medewerkers hem zien)" autoFocus />{fout('name')}</>}
+      <label className="f" htmlFor="pb-merk">Merk en model</label>
+      <div className="prb-twee"><input id="pb-merk" value={f.brand} onChange={zet('brand')} placeholder="Merk, bijv. Ricoh" /><input value={f.model} onChange={zet('model')} placeholder="Model, bijv. IM C3000" aria-label="Model" /></div>
+      <span className="f">Verbindingstype</span>
+      {nieuw ? <div className="pk-soorten" style={{ margin: 0 }}>{[['tcp', 'TCP/IP'], ['unc', 'Printserver'], ['up', 'Universal Print']].map(([k, l]) => <button key={k} type="button" className={f.conn === k ? 'aan' : ''}
+        disabled={k === 'up' && !intune} title={k === 'up' && !intune ? 'Alleen bij klanten met Intune' : ''} onClick={() => setF((x) => ({ ...x, conn: k }))}>{l}</button>)}</div>
+        : <span>{{ tcp: 'TCP/IP', unc: 'Printserver', up: 'Universal Print' }[f.conn]}</span>}
+      {tcp && <>
+        <label className="f" htmlFor="pb-ip">IP-adres of hostnaam</label><input id="pb-ip" value={f.ip} onChange={zetIp} placeholder="Bijv. 192.168.1.50" />{fout('ip')}
+        <label className="f" htmlFor="pb-poort">Poortnaam</label><input id="pb-poort" value={f.port} onChange={zetPoort} placeholder={f.ip ? `IP_${f.ip}` : 'IP_<adres>'} />{fout('port')}
+        <span className="f">Protocol</span>
+        <div className="prb-twee"><div className="pk-soorten" style={{ margin: 0 }}>{[['raw', 'RAW'], ['lpr', 'LPR']].map(([k, l]) => <button key={k} type="button" className={f.protocol === k ? 'aan' : ''} onClick={() => setF((x) => ({ ...x, protocol: k }))}>{l}</button>)}</div>
+          {f.protocol === 'raw' ? <input value={f.rawPort} onChange={zet('rawPort')} inputMode="numeric" aria-label="RAW-poortnummer" placeholder="9100" style={{ maxWidth: 110 }} />
+            : <input value={f.lprQueue} onChange={zet('lprQueue')} aria-label="LPR-wachtrij" placeholder="Wachtrij, bijv. lp" style={{ maxWidth: 200 }} />}</div>
+        {fout('rawPort')}{fout('lprQueue')}
+        <label className="f" htmlFor="pb-drv">Drivernaam</label><input id="pb-drv" value={f.driver} onChange={zet('driver')} placeholder={p?.drivers?.[0]?.name || 'Bijv. RICOH IM C3000 PCL 6 (zoals in het pakket)'} />{fout('driver')}
+        <label className="f" htmlFor="pb-url">Driver-URL</label><input id="pb-url" value={f.driverUrl} onChange={zet('driverUrl')} placeholder="https://... (zip met .inf, van het merk)" />{fout('driverUrl')}
+      </>}
+      {f.conn === 'unc' && <><label className="f" htmlFor="pb-pad">Pad op de printserver</label>
+        {nieuw ? <input id="pb-pad" value={f.path} onChange={zet('path')} placeholder="\\SERVER01\Receptie-Ricoh" /> : <code>{f.path}</code>}{fout('path')}</>}
+      {f.conn === 'up' && <><label className="f" htmlFor="pb-up">Universal Print-share</label><input id="pb-up" value={f.upShare} onChange={zet('upShare')} placeholder="Sharenaam of https-link" />{fout('upShare')}</>}
+      {!tcp && f.driverUrl && fout('driverUrl')}
+      <label className="f" htmlFor="pb-plek">Plek (optioneel)</label><input id="pb-plek" value={f.location} onChange={zet('location')} placeholder="Bijv. 1e verdieping, bij de receptie" />
+      {nieuw && <><label className="f" htmlFor="pb-st">Status</label><select id="pb-st" value={f.status} onChange={zet('status')}><option value="actief">Actief</option><option value="standaard">Standaard (de printer van de klant)</option></select></>}
+      {intune && f.conn !== 'up' && <><span className="f">Uitrollen via</span>
+        <div className="pk-soorten" style={{ margin: 0 }}>{[['auto', 'Automatisch (groep)'], ['intune', 'Intune'], ['datto', 'Datto RMM']].map(([k, l]) => <button key={k} type="button" className={f.method === k ? 'aan' : ''} onClick={() => setF((x) => ({ ...x, method: k }))}>{l}</button>)}</div></>}
     </div>
-    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn>
-      <Btn v="p" disabled={nieuw ? !f.name || !f.ip || !f.driver : !f.driver} onClick={opslaan}>Opslaan</Btn></div>
+    {!intune && <div className="hint">Deze klant heeft geen Intune: de printer gaat via <ViaBadge via="datto" />.</div>}
+    {tcp && <details className="prb-vk" open={!!(f.duplex || f.color || f.paper || f.tray || f.ticketXml)}>
+      <summary>Standaard afdrukvoorkeuren (optioneel)</summary>
+      <div className="prb-form">
+        <label className="f" htmlFor="pb-dup">Dubbelzijdig</label><select id="pb-dup" value={f.duplex} onChange={zet('duplex')}>{VK.duplex.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <label className="f" htmlFor="pb-kl">Kleurmodus</label><select id="pb-kl" value={f.color} onChange={zet('color')}>{VK.color.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <label className="f" htmlFor="pb-pap">Papierformaat</label><select id="pb-pap" value={f.paper} onChange={zet('paper')}>{VK.paper.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <label className="f" htmlFor="pb-lade">Papierlade</label><select id="pb-lade" value={f.tray} onChange={zet('tray')}>{VK.tray.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <label className="f" htmlFor="pb-xml">Geavanceerd: PrintTicket-XML</label>
+        <textarea id="pb-xml" rows={4} value={f.ticketXml} onChange={zet('ticketXml')} placeholder="<psf:PrintTicket ...> (bijv. uit Get-PrintConfiguration). Leeg laten als je het niet nodig hebt." spellCheck={false} />{fout('ticketXml')}
+      </div>
+      <div className="hint" style={{ margin: 0 }}>Wordt na het installeren gezet met Set-PrintConfiguration. Kent de driver een keuze niet, dan meldt de installatie dat (LET OP) en blijft de printer gewoon werken.</div>
+    </details>}
+    {tcp && <div className="hint">Gebruik de driver van het merk voor het juiste model (niet de algemene Windows-driver): het driverpakket van de fabrikant (zip met .inf, geen setup.exe), bijvoorbeeld via een downloadlink in SharePoint.
+      Klopt de drivernaam niet precies, dan kiest de installatie het model in het pakket dat het best bij de printer past.</div>}
+    {poging && Object.keys(fouten).length > 0 && <Msg kind="err">Controleer de gemarkeerde velden; er is nog niets opgeslagen.</Msg>}
+    <div className="foot"><Btn onClick={() => close()}>Annuleren</Btn><Btn v="p" onClick={opslaan}>Opslaan</Btn></div>
   </>);
 }

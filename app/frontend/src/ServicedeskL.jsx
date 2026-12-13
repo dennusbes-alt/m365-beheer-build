@@ -1,7 +1,7 @@
 // Servicedesk in twee niveaus: L1 (servicedesk, triage) en L2 (escalaties), change approvals en monitoring.
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState, Fragment } from 'react';
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper, PauseCircle } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, ListChecks, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper, PauseCircle } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
@@ -16,7 +16,8 @@ import { LopendChips } from './Lopend.jsx';
 import { telefonieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
-import { QueueDashboard } from './QueueDashboard.jsx';
+import { QueueDashboard, overzicht, strookFilter, strookTitel, useQueueCijfers, useVerborgen } from './QueueDashboard.jsx';
+import { Filterbalk, KpiStrook } from './Rijk.jsx';
 import { SnelActies, escalerenTickets } from './SnelActies.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 
@@ -32,10 +33,12 @@ const openUrl = (u) => u && act('open.url', { url: u }, { nobusy: true, quiet: t
 const hoog = (p) => /crit|high|hoog|urgent|p1|p2/i.test(p || '');
 
 // ================================================================ Queue (L1 of L2)
+const LEGE_QUEUE = { tickets: [] };
+
 export function Queue({ level, rol, me, onAfronden }) {
   const [d, setD] = useState(null);
   const [fout, setFout] = useState('');
-  const [f, setF] = useState(level === 'l1' ? 'triage' : 'alle');
+  const [f, setF] = useState(level === 'l1' ? 'triage' : 'alle');   // snelfilter = keuze in de tellerstrook ('alle' = niets gekozen)
   const [q, setQ] = useState('');
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(null);
@@ -59,20 +62,23 @@ export function Queue({ level, rol, me, onAfronden }) {
   useEffect(() => opWijziging(() => laad(true)), [level]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sortering, setSortering, omgekeerd, setOmgekeerd] = useSortering(`queue-${level}`, 'aandacht');
   const [tf, setTf] = useTicketFilter(`queue-${level}`);
+  const [verborgen, verberg] = useVerborgen(d);
+  const c = useQueueCijfers(level, d || LEGE_QUEUE, verborgen, ander);
   if (!d) return <Loading text={level === 'l1' ? 'Servicedeskqueue ophalen...' : 'Escalaties ophalen...'} />;
   if (d.needSetup) return <Msg kind="info">De app vond in Autotask geen queue voor {level === 'l1' ? 'Level 1' : 'Level 2'} (gezocht op 'Level 1/2 Support', 'L1/L2', 'eerste/tweede lijn'). {rol.monitor ? 'Kies de queue onder Servicedesk > Instellingen > Inrichting servicedesk (bovenaan).' : 'Vraag de app-beheerder dit in te richten.'}</Msg>;
   const mijnId = me && me.id;
   const heeftMon = d.tickets.some((t) => t.monitoring);
-  const snel = (t, k) => (k === 'mon' ? t.monitoring : k === 'echt' ? !t.monitoring : k === 'triage' ? ((t.isNew || t.unassigned || t.escalated) && !(level === 'l1' && t.longRunning)) : k === 'mij' ? t.assignedId === mijnId
-    : k === 'laat' ? t.overdue : k === 'wacht' ? !!t.waiting : k === 'hoog' ? hoog(t.priority) : true);
+  // v2.161: de snelfilters zijn de tellers van de strook (zelfde regels, zonder verborgen bedrijven); 'alle' = alles in de queue
+  const F = strookFilter(level, d.triageMin || 15);
+  const snel = (t, k) => (F[k] ? c.zichtbaar(t) && F[k](t) : true);
   const zoekTekst = (t) => `${t.number} ${t.title} ${t.company} ${t.contact || ''} ${t.contactEmail || ''} ${t.assigned} ${t.assignedRole || ''} ${t.type || ''} ${t.status || ''}`.toLowerCase();
   const naZoeken = d.tickets.filter((t) => !q || zoekTekst(t).includes(q.toLowerCase()));
   const basis = naZoeken.filter((t) => snel(t, f));   // voor de aantallen in de filterkeuzes
   const gefilterd = filterTickets(basis, tf);
   const gesorteerd = sortering === 'queue' ? (omgekeerd ? [...gefilterd].reverse() : gefilterd) : sorteerTickets(gefilterd, sortering, omgekeerd);   // 'queue' = triagevolgorde van de server
   const mijnKey = mijnId ? (d.tickets.find((t) => t.assignedId === mijnId)?.assignedKey || String(mijnId)) : '';
-  const SNEL = [['triage', level === 'l1' ? 'Nieuw / te verdelen' : 'Op te pakken'], ['alle', 'Alle'], ...(heeftMon ? [['echt', 'Alleen tickets'], ['mon', 'Alleen monitoring']] : []),
-    ['mij', 'Van mij'], ['laat', 'Over de deadline'], ['hoog', 'Hoge prioriteit'], ['wacht', 'Wacht']];
+  const kies = (k) => { setF(f === k ? 'alle' : k); setSel([]); };
+  const verborgenWeg = F[f] ? naZoeken.filter((t) => F[f](t) && !c.zichtbaar(t)).length : 0;
   // Echte tickets altijd boven de monitoring-alerts (die hebben minder haast); binnen elke groep de gekozen sortering
   const lijst = [...gesorteerd.filter((t) => !t.monitoring), ...gesorteerd.filter((t) => t.monitoring)];
   const eersteMon = lijst.findIndex((t) => t.monitoring);
@@ -101,58 +107,62 @@ export function Queue({ level, rol, me, onAfronden }) {
   };
   const afronden = async (tickets) => { if (await onAfronden(tickets)) klaar(); };
   const acties = { oppakken: mijnId ? oppakken : null, toewijzen, prioriteit, escaleren: level === 'l1' ? escaleren : null, afronden, members: d.members || [], priorities: pl.priorities, klaar };
+  // Volledig overzicht: de grote tabel met dezelfde keuze uit de strook, zoekterm en filters (daar weer los te halen)
+  const volledig = () => overzicht({ titel: strookTitel(f, c), lijst: d.tickets.filter((t) => snel(t, f)), level, acties, q0: q, tf0: tf });
+  const L = (s) => <span className="sa-lbl">{s}</span>;
+  const teller = gefilterd.length === d.tickets.length ? `${d.tickets.length} tickets` : `${gefilterd.length} van ${d.tickets.length} tickets`;
 
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <QueueDashboard level={level} d={d} ander={ander} acties={acties} />
-      <h3 className="qd-lijstkop"><TicketIcoon size={17} /> {level === 'l1' ? 'Tickets van de servicedesk' : 'Alle escalaties'}</h3>
-      <div className="tf-kop">
-        <div className="rk-pills" style={{ margin: 0 }}>
-          {SNEL.map(([k, l]) => <button type="button" key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l} <span>{naZoeken.filter((t) => snel(t, k)).length}</span></button>)}
-        </div>
-        <div className="btns" style={{ alignItems: 'center', margin: 0 }}>
-          <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek nummer, onderwerp, klant, contact, behandelaar..." /></div>
-          <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Belangrijkste eerst (nieuw, te laat, prioriteit)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
-          <span className="hint" style={{ margin: 0 }}>live · {d.at}</span>
-          <Vernieuw s onClick={() => laad(true)} />
-        </div>
-      </div>
-      <TicketFilterBalk lijst={basis} f={tf} setF={setTf} mijnKey={mijnKey} />
-      <div className="tf-teller">{gefilterd.length === d.tickets.length ? `${d.tickets.length} tickets` : `${gefilterd.length} van ${d.tickets.length} tickets`}</div>
+      <QueueDashboard level={level} c={c} ander={ander} acties={acties} f={f} kies={kies} verborgen={verborgen} verberg={verberg} />
+      <h3 className="qd-lijstkop sr-tekst">{level === 'l1' ? 'Tickets van de servicedesk' : 'Alle escalaties'}</h3>
+      {/* v2.161: één werkbalk boven de lijst: zoeken, filters, sorteren; rechts het aantal, vernieuwen en het volledige overzicht */}
+      <Filterbalk className="qd-werkbalk" label={level === 'l1' ? 'Tickets van de servicedesk filteren' : 'Escalaties filteren'} rechts={<>
+        <span className="qd-teller" aria-live="polite">{teller}{f !== 'alle' && <> · <button type="button" className="linkknop" onClick={() => kies(f)} title={`Keuze '${strookTitel(f, c).split(':')[0]}' in de tellerstrook opheffen`}>alles tonen</button></>}</span>
+        <Vernieuw s label="" title={`Opnieuw ophalen (live, bijgewerkt ${d.at || ''}); je houdt de huidige lijst in beeld`} onClick={() => laad(true)} />
+        <Btn s icon={ListChecks} onClick={volledig} title="Grote tabel met deze tickets: sorteren op elke kolom, CSV, samenvoegen, problem en bulkacties">Volledig overzicht</Btn>
+      </>}>
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek nummer, onderwerp, klant, contact..." />
+        <TicketFilterBalk lijst={basis} f={tf} setF={setTf} mijnKey={mijnKey} />
+        <SorteerKeuze value={sortering} onChange={setSortering} extra={[['queue', 'Belangrijkste eerst (nieuw, te laat, prioriteit)']]} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
+      </Filterbalk>
+      {verborgenWeg > 0 && <div className="hint qd-verborgen">{verborgenWeg} {verborgenWeg === 1 ? 'ticket' : 'tickets'} van verborgen bedrijven niet in deze selectie. <button type="button" className="linkknop" onClick={() => kies(f)}>Alle tickets tonen</button></div>}
 
-      {/* Bulkbalk */}
-      <div className="sdq-bulk" style={lijst.length < 2 && !sel.length ? { display: 'none' } : undefined}>
-        <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
-        {sel.length > 0 && <>
-          <b>{sel.length} gekozen</b>
-          {mijnId && <Btn s v="p" icon={Hand} onClick={() => oppakken(sel)}>Oppakken</Btn>}
-          <select defaultValue="" onChange={(e) => { toewijzen(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }}>
-            <option value="">Toewijzen aan...</option>
-            {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}{m.lead ? ' (verdeelt tickets)' : ''}</option>)}
-          </select>
-          <select defaultValue="" onChange={(e) => { prioriteit(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }}>
-            <option value="">Prioriteit...</option>
-            {pl.priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
-          {level === 'l1' && <Btn s icon={ArrowUpFromLine} onClick={() => escaleren(gekozen)}>Escaleren naar L2</Btn>}
-          <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten(gekozen, true)) klaar(); }} title="Langlopend: geen incident, buiten de SLA">Langlopend</Btn>
-          <Btn s icon={CheckCircle2} onClick={() => afronden(gekozen)}>Afronden</Btn>
-        </>}
-      </div>
+      {/* Bulkbalk: alles selecteren staat bij de kop van de lijst; met een selectie blijft de balk in beeld */}
+      {lijst.length > 0 && (
+        <div className="sdq-bulk qd-bulk">
+          {lijst.length > 1 ? <AllesVink ids={lijst.map((t) => t.id)} value={sel} onChange={setSel} label={<span className={sel.length || (heeftMon && echtAantal > 0) ? 'sr-tekst' : undefined}>Alles selecteren ({lijst.length})</span>} /> : null}
+          {heeftMon && echtAantal > 0 && !sel.length && <span className="qd-groepnaam"><TicketIcoon size={15} /> Tickets van klanten <b>{echtAantal}</b><span>eerst toewijzen</span></span>}
+          {sel.length > 0 && <>
+            <b>{sel.length} gekozen</b>
+            {mijnId && <Btn s v="p" icon={Hand} onClick={() => oppakken(sel)}>Oppakken</Btn>}
+            <select defaultValue="" onChange={(e) => { toewijzen(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }} aria-label="Toewijzen aan">
+              <option value="">Toewijzen aan...</option>
+              {(d.members || []).map((m) => <option key={m.id} value={m.id}>{m.name}{m.lead ? ' (verdeelt tickets)' : ''}</option>)}
+            </select>
+            <select defaultValue="" onChange={(e) => { prioriteit(sel, e.target.value); e.target.value = ''; }} style={{ width: 'auto' }} aria-label="Prioriteit">
+              <option value="">Prioriteit...</option>
+              {pl.priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            {level === 'l1' && <Btn s icon={ArrowUpFromLine} onClick={() => escaleren(gekozen)}>Escaleren naar L2</Btn>}
+            <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten(gekozen, true)) klaar(); }} title="Langlopend: geen incident, buiten de SLA">Langlopend</Btn>
+            <Btn s icon={CheckCircle2} onClick={() => afronden(gekozen)}>Afronden</Btn>
+            <Btn s icon={X} onClick={() => setSel([])}>Selectie opheffen</Btn>
+          </>}
+        </div>)}
 
-      <div className="sdq-lijst">
-        {heeftMon && echtAantal > 0 && <div className="sdq-groep echt"><TicketIcoon size={15} /> Tickets van klanten <b>{echtAantal}</b><span>eerst toewijzen</span></div>}
+      <div className="sdq-lijst qlijst">
         {lijst.map((t, i) => (<Fragment key={t.id}>
           {i === eersteMon && <div className="sdq-groep mon"><Activity size={15} /> Monitoring-alerts <b>{lijst.length - eersteMon}</b><span>automatische meldingen · na de tickets oppakken</span></div>}
           <div className={'sdq-rij' + (t.monitoring ? ' mon' : '') + (t.overdue ? ' laat' : '') + (sel.includes(t.id) ? ' gekozen' : '')}>
-            <input type="checkbox" checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
+            <input type="checkbox" aria-label={`${t.number} selecteren`} checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} />}<button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
+              <div className="sdq-titel">{hoog(t.priority) && <AlertTriangle size={14} style={{ color: 'var(--rd)', flex: 'none' }} aria-label="hoge prioriteit" />}<button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button><span className="sdq-nr">{t.number}</span></div>
               <div className="sdq-meta">
-                {t.monitoring ? <Chip k="pu" title="Uit de monitoring-queue (automatische melding)"><Activity size={11} /> monitoring</Chip>
-                  : heeftMon && <Chip k="b" title="Echt ticket van een klant: eerst toewijzen">ticket</Chip>}
-                <span>{t.number}</span><b>{t.company}</b>
+                {/* v2.161: 'ticket' of 'monitoring' staat al in de groepskop boven de rijen; de paarse chip blijft voor alerts */}
+                {t.monitoring && <Chip k="pu" title="Uit de monitoring-queue (automatische melding)"><Activity size={11} /> monitoring</Chip>}
+                <b>{t.company}</b>
                 <span className={(t.isNew || t.unassigned) && t.hours > (d.triageMin || 15) / 60 ? 'rood' : ''}><Clock size={12} /> {duur(t.hours)}</span>
                 {t.isNew && <Chip k="o">nieuw</Chip>}{t.escalated && <Chip k="o"><ArrowUpFromLine size={11} /> geëscaleerd</Chip>}
                 {t.priority && <Chip k={hoog(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
@@ -167,13 +177,14 @@ export function Queue({ level, rol, me, onAfronden }) {
               {open === t.id && t.description && <div className="sdq-tekst">{t.description}</div>}
             </div>
             <div className="btns sdq-acties">
-              {/* v2.158: per ticket de vaste stappen zichtbaar (oppakken, toewijzen, escaleren, openen, afronden); de rest onder Meer */}
-              <SnelActies t={t} klaar={klaar} escaleren={level === 'l1'} hoofd={false} mee={false} />
-              {level === 'l2' && <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">Terug naar L1</Btn>}
-              <Btn s icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
-              <Btn s icon={CheckCircle2} onClick={() => afronden([t])} title="Oplossing, tijd en afronden (eventueel als licentie-/telefoniewijziging)">Afronden</Btn>
+              {/* v2.158: per ticket de vaste stappen zichtbaar (oppakken, toewijzen, escaleren, openen, afronden); de rest onder Meer.
+                  v2.161: op één regel rechts; in een smalle lijst alleen de iconen (de naam staat in de tooltip en voor schermlezers) */}
+              <SnelActies t={t} klaar={klaar} escaleren={level === 'l1'} hoofd={false} mee={false} kort />
+              {level === 'l2' && <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie" aria-label="Terug naar L1">{L('Terug naar L1')}</Btn>}
+              <Btn s icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties" aria-label="Openen">{L('Openen')}</Btn>
+              <Btn s icon={CheckCircle2} onClick={() => afronden([t])} title="Oplossing, tijd en afronden (eventueel als licentie-/telefoniewijziging)" aria-label="Afronden">{L('Afronden')}</Btn>
               {t.waiting && <WachtKnop t={t} onKlaar={klaar} />}
-              <MeerMenu items={[
+              <MeerMenu label={L('Meer')} items={[
                 { icon: ContactIcoon, label: 'Contact', onClick: () => contactInfo(t), title: 'Telefoon, mobiel, e-mail en adres' },
                 { icon: MonitorPlay, label: 'Meekijken', onClick: () => meekijkenTicket(t), title: 'Meekijken (Datto RMM web remote)' },
                 { icon: PauseCircle, label: 'Wachten', hidden: !!t.waiting, onClick: async () => { if (await laatWachten(t)) klaar(); }, title: 'Wachten op leverancier of derde partij (SLA staat stil)' },
@@ -187,7 +198,7 @@ export function Queue({ level, rol, me, onAfronden }) {
             </div>
           </div></Fragment>))}
         {!lijst.length && (d.tickets.length
-          ? <Leeg icon={Filter} titel="Geen tickets in deze selectie" uitleg={`Er staan ${d.tickets.length} tickets in de queue, maar het filter of de zoekterm verbergt ze.`}>
+          ? <Leeg icon={Filter} titel="Geen tickets in deze selectie" uitleg={`Er staan ${d.tickets.length} tickets in de queue, maar de keuze in de strook, het filter of de zoekterm verbergt ze.`}>
               <Btn s onClick={() => { setQ(''); setF('alle'); setTf({ ...LEEG }); }}>Alle tickets tonen</Btn></Leeg>
           : <Leeg icon={PartyPopper} titel="De queue is leeg. Mooi werk!" uitleg="Nieuwe tickets verschijnen hier vanzelf (elke 45 seconden bijgewerkt). Intussen: kijk bij Mijn tickets of To-do's of er nog iets op je wacht." />)}
       </div>
@@ -252,6 +263,7 @@ export function Changes() {
   const [d, setD] = useState(null);
   const [sel, setSel] = useState([]);
   const [open, setOpen] = useState(null);
+  const [toon, setToon] = useState('');
   const laad = () => api('sd.changes', {}, { quiet: true }).then(setD).catch((e) => setD({ tickets: [], error: e.message }));
   useEffect(() => { laad(); }, []);
   if (!d) return <Loading text="Change requests ophalen..." />;
@@ -273,14 +285,20 @@ export function Changes() {
     } else toast(`${r.ok} change(s) ${ja ? 'goedgekeurd' : 'afgekeurd'}.`, 'g');
     setSel([]); laad();
   };
+  // v2.161: tellerstrook (Wacht op jouw besluit / Al beoordeeld) die de lijst filtert; rijen van twee regels met Goed, Af en Autotask rechts
+  const klaar = d.tickets.filter((t) => t.myVote != null);
+  const lijst = toon === 'wacht' ? wacht : toon === 'klaar' ? klaar : d.tickets;
+  const stemmen = (t) => (t.votes || []).map((v, i) => (
+    <span key={i} className="chg-stem" title={v.note || undefined}>{v.vote == null ? <Clock size={12} /> : v.vote ? <Check size={12} className="g" /> : <X size={12} className="r" />} {v.name}{v.note ? `: ${v.note}` : ''}</span>));
   return (
-    <>
+    <div className="chg">
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="hint" style={{ margin: 0 }}><b>{wacht.length}</b> change(s) wachten op jouw besluit · {d.tickets.length - wacht.length} al beoordeeld</div>
-        <Vernieuw s onClick={() => laad()} />
-      </div>
-      <div className="sdq-bulk">
+      <KpiStrook className="chg-strook" label="Change requests in cijfers" items={[
+        { key: 'wacht', l: 'Wacht op jouw besluit', n: wacht.length, k: wacht.length ? 'o' : 'g', stil: !wacht.length, on: toon === 'wacht', onClick: () => setToon(toon === 'wacht' ? '' : 'wacht'), title: 'Klik: alleen de changes waar jij nog over moet beslissen' },
+        { key: 'klaar', l: 'Al beoordeeld', n: klaar.length, k: 'g', stil: !klaar.length, on: toon === 'klaar', onClick: () => setToon(toon === 'klaar' ? '' : 'klaar'), title: 'Klik: alleen de changes waar jij al over stemde' },
+        { key: 'alle', l: 'Open changes', n: d.tickets.length, on: !toon && !!d.tickets.length, onClick: () => setToon(''), title: 'Klik: alle open change requests' },
+      ]} rechts={<Vernieuw s label="" title="Vernieuwen" onClick={() => laad()} />} />
+      <div className="sdq-bulk chg-bulk">
         <AllesVink ids={wacht.map((t) => t.id)} value={sel} onChange={setSel} label={`Alle openstaande selecteren (${wacht.length})`} />
         {sel.length > 0 && <>
           <b>{sel.length} gekozen</b>
@@ -288,21 +306,20 @@ export function Changes() {
           <Btn s icon={ThumbsDown} onClick={() => stem(sel, false)}>Afkeuren</Btn>
         </>}
       </div>
-      <div className="sdq-lijst">
-        {d.tickets.map((t) => (
+      <div className="sdq-lijst qlijst chg-lijst">
+        {lijst.map((t) => (
           <div key={t.id} className={'sdq-rij' + (sel.includes(t.id) ? ' gekozen' : '') + (t.myVote != null ? ' grijs' : '')}>
-            <input type="checkbox" disabled={t.myVote != null} checked={sel.includes(t.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
+            <input type="checkbox" disabled={t.myVote != null} checked={sel.includes(t.id)} aria-label={`${t.number} selecteren`} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} />
             <div className="sdq-hoofd" onClick={() => setOpen(open === t.id ? null : t.id)}>
-              <div className="sdq-titel"><button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{t.title}</button></div>
+              <div className="sdq-titel"><span className="sdq-nr">{t.number}</span><button type="button" className="tv-open" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title="Ticket openen">{t.title}</button></div>
               <div className="sdq-meta">
-                <span>{t.number}</span><b>{t.company}</b><span>{t.created}</span>
+                <b>{t.company}</b><span>{t.created}</span>
                 <Chip k={/partial|gedeelt/i.test(t.approval) ? 'o' : 'mu'}>{t.approval || 'wacht op besluit'}</Chip>
                 {t.priority && <Chip k={hoog(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}
                 {t.assigned && <span><UserCheck size={12} /> {t.assigned}</span>}
                 {t.myVote === true && <Chip k="g">door jou goedgekeurd</Chip>}{t.myVote === false && <Chip k="r">door jou afgekeurd</Chip>}
+                {stemmen(t)}
               </div>
-              {(t.votes || []).length > 0 && <div className="sdq-meta">{t.votes.map((v, i) => (
-                <span key={i}>{v.vote == null ? <Clock size={12} /> : v.vote ? <Check size={12} style={{ color: 'var(--gr)' }} /> : <X size={12} style={{ color: 'var(--rd)' }} />} {v.name}{v.note ? `: ${v.note}` : ''}</span>))}</div>}
               {open === t.id && <div className="sdq-tekst">{[t.description, ...(t.info || [])].filter(Boolean).join('\n') || 'Geen omschrijving.'}</div>}
             </div>
             <div className="btns sdq-acties">
@@ -310,9 +327,10 @@ export function Changes() {
               {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask" />}
             </div>
           </div>))}
-        {!d.tickets.length && <div className="hint" style={{ padding: 14 }}>Er wachten geen change requests op een besluit.</div>}
+        {!d.tickets.length && <Leeg klein icon={ShieldCheck} titel="Er wachten geen change requests op een besluit" uitleg="Een change request verschijnt hier zodra een engineer hem in Autotask indient." />}
+        {d.tickets.length > 0 && !lijst.length && <Leeg klein icon={ShieldCheck} titel={toon === 'wacht' ? 'Niets wacht op jouw besluit' : 'Je hebt nog niet over een change gestemd'}><Btn s onClick={() => setToon('')}>Alle changes tonen</Btn></Leeg>}
       </div>
-    </>);
+    </div>);
 }
 
 // Monitoring staat in Monitoring.jsx (servicedeskdoelen en productiviteit)

@@ -1901,6 +1901,31 @@ def _sdq(queue, max_=300):
 
 
 _HSDN._queue_tickets = _sdq
+
+
+# v2.161: Mijn tickets in de testmodus: tickets op jouw naam in alle zes bakken (te laat, binnen 24 uur, nog oppakken, mee bezig,
+# stil, geparkeerd), zodat de tellerstrook, het uitklapmenu en de filters te testen zijn. De nep-Autotask kent de echte opvraging niet.
+def _mijn_test(at, ik):
+    from datetime import datetime, timedelta, timezone
+    nu = datetime.now(timezone.utc)
+    iso = lambda uur: (nu + timedelta(hours=uur)).strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+    t = lambda i, titel, bedrijf, st='In Progress', prio='Medium', due=72, act=-2, oud=48, **x: {  # noqa: E731
+        'id': i, 'number': f'T20261129.{i:04d}', 'title': titel, 'description': 'Melding via e-mail van de klant.', 'company': bedrijf, 'companyId': 101,
+        'status': st, 'priority': prio, 'assigned': 'Beheerder Test', 'assignedId': 30, 'isNew': st == 'New', 'overdue': due < 0, 'dueAt': iso(due),
+        'lastActivity': iso(act), 'createdAt': iso(-oud), 'age': oud // 24, 'hours': oud, 'type': 'Incident', 'contact': 'Medewerker Receptie', 'url': '', **x}
+    return [t(401, 'Server start niet meer na stroomstoring', 'Bakkerij De Korenaar', prio='High', due=-5),
+            t(402, 'Mailbox vol: archief aanzetten', 'Advocatenkantoor De Wit', due=-30, act=-40),
+            t(403, 'Laptop nieuwe medewerker klaarzetten', 'Installatiebedrijf Bos', due=6),
+            t(404, 'Gedeelde agenda niet zichtbaar', 'Stichting Zorgpunt', st='New', due=60, act=-1, oud=3),
+            t(405, 'Scanner mailt niet meer naar Outlook', 'Bakkerij De Korenaar', st='New', prio='Low', due=90, oud=5),
+            t(406, 'Teams-licentie toevoegen voor stagiair', 'Adviesbureau Meijer', st='New', due=100, oud=8, type='Service Request'),
+            t(407, 'Wifi valt weg in vergaderruimte', 'Installatiebedrijf Bos', due=80, act=-6),
+            t(408, 'Back-up NAS controleren', 'Advocatenkantoor De Wit', due=200, act=-30, oud=200, prio='Low'),
+            t(409, 'Oude printer vervangen', 'Stichting Zorgpunt', due=400, act=-24 * 8, oud=24 * 12),
+            t(410, 'Wacht op levering nieuwe switch', 'Bakkerij De Korenaar', due=-2, waiting='leverancier', overdue=False)]
+
+
+_HSD._mijn = _mijn_test
 _HSDN._leden = lambda welke: ([{'id': 30, 'name': 'Beheerder Test', 'lead': True}, {'id': 33, 'name': 'Servicedesk C', 'lead': False},
                                {'id': 34, 'name': 'Servicedesk D', 'lead': False}, {'id': 35, 'name': 'Stagiair E', 'lead': False}] if welke == 'l1'
                               else [{'id': 31, 'name': 'Tweede Lijn A', 'lead': False}, {'id': 32, 'name': 'Tweede Lijn B', 'lead': False}])
@@ -2490,6 +2515,10 @@ def _v_q(entiteit, filters, velden=None, max_=500, limiet=2000):
             uit = [x for x in uit if x.get(veld) in w]
         elif f['op'] == 'exist':
             uit = [x for x in uit if x.get(veld) is not None]
+        elif f['op'] == 'notExist':
+            uit = [x for x in uit if x.get(veld) in (None, '')]
+        elif f['op'] == 'noteq':
+            uit = [x for x in uit if x.get(veld) != w and str(x.get(veld)).lower() != str(w).lower()]
         elif f['op'] == 'gte':
             uit = [x for x in uit if str(x.get(veld) or '') >= str(w)]
         elif f['op'] in ('contains', 'beginsWith'):
@@ -2830,7 +2859,26 @@ _V['TicketNotes'] = [{'id': 7001, 'ticketID': 2, 'title': 'Reactie klant', 'desc
 _V['TimeEntries'] = [{'id': 8001, 'ticketID': 2, 'resourceID': 30, 'startDateTime': '2026-11-28T09:15:00Z', 'endDateTime': '2026-11-28T09:30:00Z', 'hoursWorked': 0.25,
                       'summaryNotes': 'Ticket aangemaakt en de vraag vastgelegd.'}]
 _V['Contacts'] = _NEP_AT.contacten
-_V['CompanyToDos'] = []
+# v2.161: to-do's in de testmodus (voor mij open en afgehandeld, door mij gemaakt), met verzonnen namen
+def _todos_test():
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    nu = _dt.now(_tz.utc)
+    iso = lambda uur: (nu + _td(hours=uur)).strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+    t = lambda i, tekst, voor, door, bedrijf, start, klaar=None, contact=None, ticket=None, soort=1: {  # noqa: E731
+        'id': i, 'activityDescription': tekst, 'actionType': soort, 'assignedToResourceID': voor, 'creatorResourceID': door, 'companyID': bedrijf,
+        'contactID': contact, 'ticketID': ticket, 'startDateTime': iso(start), 'endDateTime': iso(start + 0.5), 'createDateTime': iso(min(start, 0) - 2),
+        'completedDate': iso(klaar) if klaar is not None else None}
+    return [t(9101, 'Terugbellen: Sanne Voorbeeld (020 123 4567)\nVraag over de offerte voor de nieuwe laptops.\n\nAangemaakt door Collega Test.', 30, 31, 101, -26, contact=501),
+            t(9102, 'Vraag: Pieter Test\nWil weten of de back-up van vannacht gelukt is.\n\nAangemaakt door Collega Test.', 30, 31, 102, -3, soort=2),
+            t(9103, 'Terugbellen: Medewerker Receptie (06 1234 5678)\nPrinter op de werkplaats.\n\nAangemaakt door Collega Test.', 30, 31, 103, 20, ticket=4),
+            t(9104, 'Vraag\nLicentie-overzicht doorsturen naar de directie.\n\nAangemaakt door Collega Test.', 30, 31, 0, -60, klaar=-30, soort=2),
+            t(9105, 'Terugbellen: Lotte Voorbeeld (06 8765 4321)\nWachtwoord resetten na vakantie.\n\nAangemaakt door Collega Test.', 30, 31, 101, -100, klaar=-90),
+            t(9106, 'Terugbellen: Directie Voorbeeld\nGraag vandaag nog bellen over het contract.\n\nAangemaakt door Beheerder Test.', 31, 30, 102, -5),
+            t(9107, 'Vraag\nKan jij de nieuwe switch inmeten?\n\nAangemaakt door Beheerder Test.', 31, 30, 103, 30, soort=2),
+            t(9108, 'Terugbellen: Pieter Test\nVPN thuis werkt niet.\n\nAangemaakt door Beheerder Test.', 31, 30, 102, -50, klaar=-20)]
+
+
+_V['CompanyToDos'] = _todos_test()
 _V_PL['Tickets'].update({'ticketType': [{'value': 1, 'label': 'Service Request'}, {'value': 2, 'label': 'Incident'}, {'value': 4, 'label': 'Change Request'}],
                          'priority': [{'value': 1, 'label': 'High'}, {'value': 2, 'label': 'Medium'}, {'value': 3, 'label': 'Low'}],
                          'queueID': [{'value': 29682833, 'label': 'Level I Support'}, {'value': 29682834, 'label': 'Level II Support'}]})
@@ -4369,7 +4417,7 @@ def _tg_installeer():
         return uit
     _TG._week_regels = lambda at, rid, week, rol=None: regels(at, rid, week)
 
-    def ruw(at, rids, van):   # alle tijdregels per week (zoals de echte TimeEntries-opvraging)
+    def ruw(at, rids, van, streng=False):   # alle tijdregels per week (zoals de echte TimeEntries-opvraging)
         uit, d = [], van.astimezone()
         while d < _dt.now().astimezone() + _td(days=7):
             for rid in rids:
@@ -7075,8 +7123,10 @@ _HLAB._ipps = lambda c: _NEP_IPPS
 # ---- v2.146: printers (status, printserver via Datto, uitrol via Intune) nagebootst
 from . import h_printbeheer as _HPB  # noqa: E402
 
-_PRB = {'groups': [{'id': 'pg1', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': ['u1', 'u2']},
-                  {'id': 'pg2', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': ['d1']}],
+_PG_U1, _PG_U2, _PG_D1, _PG_D2 = ('7e57a000-0000-4000-8000-0000000000a1', '7e57a000-0000-4000-8000-0000000000a2',
+                                  '7e57a000-0000-4000-8000-0000000000d1', '7e57a000-0000-4000-8000-0000000000d2')
+_PRB = {'groups': [{'id': '7e57a000-0000-4000-8000-000000000001', 'name': 'Printers - Receptie', 'kind': 'users', 'count': 2, 'members': [_PG_U1, _PG_U2]},
+                  {'id': '7e57a000-0000-4000-8000-000000000002', 'name': 'Printers - Magazijn pc', 'kind': 'devices', 'count': 1, 'members': [_PG_D1]}],
        'pol': [], 'scr': [], 'srv': None, 'jobs': {}, 'n': 0}
 _PB_SRV_UIT = '\n'.join([
     'PSRV|{"host":"SRV-PRINT01","spooler":"Running","spoolerStart":"Automatic","connector":"Running","connectorName":"Print Connector Service","spoolFiles":3,"spoolOld":2,"diskFreeGb":41.5,"uptimeH":312.4,"os":"Windows Server 2022 Standard"}',
@@ -7097,13 +7147,17 @@ _HPB._groep_leden = lambda c, gid: [{'id': m, 'name': f'Lid {m}', 'upn': '', 'ty
 
 def _pb_groep_maken(c, naam, soort):
     _PRB['n'] += 1
-    g = {'id': f"pgn{_PRB['n']}", 'name': naam, 'kind': soort, 'count': 0, 'members': []}
+    g = {'id': f"7e57a000-0000-4000-8000-{_PRB['n']:012d}", 'name': naam, 'kind': soort, 'count': 0, 'members': [], 'nieuw': time.time()}
     _PRB['groups'].append(g)
     return {k: g[k] for k in ('id', 'name', 'kind', 'count')}
 
 
 def _pb_lid(c, gid, oid, erbij):
-    g = next(x for x in _PRB['groups'] if x['id'] == gid)
+    g = next((x for x in _PRB['groups'] if x['id'] == gid), None)
+    if g is None or (erbij and time.time() - g.get('nieuw', 0) < 1.5 and not g.get('gezien')):
+        if g is not None:
+            g['gezien'] = True   # nagebootst: een net gemaakte groep is de eerste seconden nog niet overal bekend (replicatie)
+        raise ApiFout(f"Resource '{gid}' does not exist or one of its queried reference-property objects are not present.", 404)
     if erbij and oid not in g['members']:
         g['members'].append(oid)
     if not erbij and oid in g['members']:
@@ -7152,10 +7206,10 @@ _HPB._script_zet = _pb_script
 _HPB._datto_job = _pb_job
 _HPB._datto_resultaat = _pb_resultaat
 _HPB._datto_apparaten = lambda: [{'uid': 'dsrv', 'name': 'SRV-PRINT01', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows Server 2022', 'type': 'Server'},
-                                 {'uid': 'dpc1', 'name': 'PC-RECEPTIE', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
-                                 {'uid': 'dpc2', 'name': 'PC-KANTOOR-01', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
+                                 {'uid': 'dpc1', 'user': 'KORENAAR\\receptie', 'name': 'PC-RECEPTIE', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
+                                 {'uid': 'dpc2', 'user': 'KORENAAR\\kantoor', 'name': 'PC-KANTOOR-01', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Desktop'},
                                  {'uid': 'dpc3', 'name': 'LT-NIEUW-07', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': True, 'os': 'Windows 11', 'type': 'Laptop'},
-                                 {'uid': 'dpc4', 'name': 'PC-MAGAZIJN', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': False, 'os': 'Windows 10', 'type': 'Desktop'}]
+                                 {'uid': 'dpc4', 'user': 'KORENAAR\\magazijn', 'name': 'PC-MAGAZIJN', 'site': 'Bakkerij De Korenaar', 'siteUid': 'site1', 'online': False, 'os': 'Windows 10', 'type': 'Desktop'}]
 _PB_INV = {
     'dpc1': ['PINV|{"name":"HP Kantoor 1","kind":"ip","ip":"192.168.10.31","port":"IP_192.168.10.31","path":"","driver":"HP Universal Printing PCL 6","driverVersion":"7.3.0.25919","manufacturer":"HP","inf":"hpcu270u.inf","shared":false,"location":"Kantoor","default":true,"scope":"computer","user":""}',
              r'PINV|{"name":"\\\\SRV-PRINT01\\Label-Groot-1","kind":"share","ip":"","port":"","path":"\\\\SRV-PRINT01\\Label-Groot-1","driver":"Brady BBP85","driverVersion":"","manufacturer":"","inf":"","shared":false,"location":"","default":false,"scope":"user","user":"KORENAAR\\receptie"}',
@@ -7182,13 +7236,31 @@ def _pb_resultaat2(uid, dev):
 
 
 _HPB._datto_resultaat = _pb_resultaat2
-_HPB._kandidaten = lambda c, soort: ([{'id': 'd1', 'name': 'PC-MAGAZIJN', 'sub': '10.0.26100'}, {'id': 'd2', 'name': 'PC-RECEPTIE', 'sub': '10.0.26100'}] if soort == 'devices'
-                                     else [{'id': 'u1', 'name': 'Medewerker Receptie', 'sub': 'receptie@voorbeeld.test'}, {'id': 'u2', 'name': 'Medewerker Magazijn', 'sub': 'magazijn@voorbeeld.test'}])
-_HPB._intune_apparaat = lambda c, naam: {'id': 'm1', 'deviceName': naam, 'userId': 'u1', 'userPrincipalName': 'receptie@voorbeeld.test', 'userDisplayName': 'Medewerker Receptie'}
+_PG_KAND = {'devices': [{'id': _PG_D1, 'name': 'PC-MAGAZIJN', 'sub': '10.0.26100'}, {'id': _PG_D2, 'name': 'PC-RECEPTIE', 'sub': '10.0.26100'}],
+            'users': [{'id': _PG_U1, 'name': 'Medewerker Receptie', 'sub': 'receptie@voorbeeld.test'}, {'id': _PG_U2, 'name': 'Medewerker Magazijn', 'sub': 'magazijn@voorbeeld.test'}]}
+_HPB._kandidaten = lambda c, soort: [dict(x) for x in _PG_KAND[soort]]
+_HPB._intune_apparaat = lambda c, naam: {'id': 'm1', 'deviceName': naam, 'userId': _PG_U1, 'userPrincipalName': 'receptie@voorbeeld.test', 'userDisplayName': 'Medewerker Receptie'}
 _HPB._sync = lambda c, mid: None
 _PB_GED: dict = {}
 _HPB._gedeeld = lambda k: dict(_PB_GED.get(k) or {})
 _HPB._gedeeld_zet = lambda k, tid, w: _PB_GED.setdefault(k, {}).__setitem__(tid, w)
+
+
+def _pb_gedeeld_wijzig(k, tid, fn):
+    import copy as _copy
+    nieuw = fn(_copy.deepcopy((_PB_GED.get(k) or {}).get(tid)))
+    t = _PB_GED.setdefault(k, {})
+    if nieuw is None:
+        t.pop(tid, None)
+    else:
+        t[tid] = nieuw
+    return nieuw
+
+
+_HPB._gedeeld_wijzig = _pb_gedeeld_wijzig
+_HPB._bestaande_ids = lambda c, ids: {i for i in ids if any(i == x['id'] for x in _PG_KAND['devices'] + _PG_KAND['users'] + _PRB['groups'])}
+_HPB._groep_weg = lambda c, gid: _PRB['groups'].__setitem__(slice(None), [g for g in _PRB['groups'] if g['id'] != gid])
+_HPB._toegang = lambda c, sid: (_UP.get('toegang') or {}).get(sid) or {}
 # Servicedesk > Apparaten > Printer toevoegen: KOR-LT-001 = de nieuwe laptop, KOR-PC-RECEPTIE = de receptie-pc van de printertest
 _PB_SD = {'d-1': 'dpc3', 'd-2': 'dpc1'}
 _HPB._apparaat_ctx = lambda c, uid: (next(x for x in _HPB._datto_apparaten() if x['uid'] == _PB_SD.get(str(uid), 'dpc3')), {'uid': 'site1', 'name': 'Bakkerij De Korenaar'}, 't-1111')
@@ -7344,6 +7416,14 @@ _HPB._datto_resultaat = _pb_resultaat3
 _HPB._groep_computers = lambda g, groepen: {'pcreceptie', 'ltnieuw07', 'pcmagazijn', 'pconbekend'}
 _HPB._site_via_autotask = lambda c, R: {'uid': 'site1', 'name': 'Bakkerij De Korenaar', 'auto': True}
 
+# ---- v2.161: printergroepen in de app (Intune of Datto RMM) nagebootst; tenant met Intune
+from . import h_printgroepen as _HPG  # noqa: E402
+_HPG._intune_lezen = lambda c: _PRB.get('intune', True)
+_HPG._entra_bestaat = lambda c, gid: any(g['id'] == gid for g in _PRB['groups'])
+_HPG._entra_op_naam = lambda c, naam: next((g['id'] for g in _PRB['groups'] if g['name'] == naam), '')
+_HPG._entra_apparaat = lambda c, naam: next((x['id'] for x in _PG_KAND['devices'] if x['name'] == naam), '')
+_HPG._script_toewijzen = lambda c, sid, groepen: next((x for x in _PRB['scr'] if x['id'] == sid), {}).__setitem__('groups', list(groepen))
+
 # ---------------------------------------------------------------- v2.149 SaaS Protection per gebruiker (testmodus)
 from . import h_saasbeleid as _HSB  # noqa: E402
 _EXO149 = [{'service': 'exchange', 'capabilityStatus': 'Enabled'}]
@@ -7457,3 +7537,58 @@ def _test_vink(c, b):
 
 API['lijst.ticket'] = lambda c, b: {'list': _test_lijsten(int(b['ticketId']))[0], 'lists': _test_lijsten(int(b['ticketId']))}
 API['lijst.vink'] = _test_vink
+
+
+# v2.161: historie bij een paar testbestellingen (Meer > Historie in Voorraad en bij de bestelling in het ticketvenster)
+def _mock_historie():
+    import json as _j
+    vr = _j.loads(_HBK.GEDEELD.lees_raw('voorraad', 0) or '{}')
+    for o in vr.get('orders', []):
+        if o.get('id') == 'o3' and not o.get('history'):
+            o['history'] = [{'at': o.get('at') or '2026-12-01T10:15', 'what': 'aangevraagd', 'text': '3 stuks voor het ticket', 'by': 'Servicedesk Medewerker'},
+                            {'at': '2026-12-02T09:30', 'what': 'besteld', 'text': 'bij Voorbeeld Distributie inkooporder PO-1001', 'by': 'Sales Medewerker'},
+                            {'at': '2026-12-03T16:05', 'what': 'levering', 'text': 'PostNL: onderweg, verwacht morgen', 'doc': 'pb4'}]
+        if o.get('id') == 'o23' and not o.get('history'):
+            o['history'] = [{'at': '2026-12-04T09:00', 'what': 'besteld', 'text': 'bij Voorbeeld Distributie, order SO-450200', 'by': 'Sales Medewerker'},
+                            {'at': '2026-12-05T11:20', 'what': 'gekoppeld', 'text': 'aan ticket T20261127.0003', 'by': 'Servicedesk Medewerker'}]
+    _HBK.GEDEELD.schrijf_raw('voorraad', _j.dumps(vr))
+
+
+_mock_historie()
+
+# ---------- v2.161: offerteaanvragen in de testmodus (verzonnen), zodat Servicedesk > Offertes een tabel met alle statussen toont ----------
+def _oa_test():
+    def o(i, nr, titel, bedrijf, cid, status, door, mail, at, regels=None, **x):
+        return {'id': f'oa-test-{i}', 'nr': nr, 'title': titel, 'company': bedrijf, 'companyId': cid, 'ticketId': 4 if i % 2 else None,
+                'ticketNumber': 'T20261128.0004' if i % 2 else '', 'projectName': '' if i % 2 else 'Werkplekken vervangen', 'by': door, 'byMail': mail,
+                'status': status, 'at': at, 'need': titel, 'quote': {'regels': regels or [], 'labour': 'vast'}, 'history': [], **x}
+    return [
+        o(1, 'OA-2026-031', 'Vijf laptops voor nieuwe medewerkers', 'Bakkerij De Korenaar', 101, 'aangevraagd', 'Collega Test', 'collega@voorbeeld.nl', '2026-12-09 10:12'),
+        o(2, 'OA-2026-030', 'Microsoft 365 Business Premium voor 8 gebruikers', 'Advocatenkantoor De Wit', 102, 'in_behandeling', 'Beheerder Test', 'beheerder@voorbeeld.nl',
+          '2026-12-08 14:40', [{'naam': 'Microsoft 365 Business Premium', 'code': 'M-BP', 'prijs': 20.6, 'aantal': 8, 'periode': 'maand'}]),
+        o(3, 'OA-2026-028', 'Nieuwe firewall met installatie', 'Installatiebedrijf Bos', 103, 'verstuurd', 'Collega Test', 'collega@voorbeeld.nl', '2026-12-02 09:05',
+          [{'naam': 'Firewall', 'code': 'P-FW', 'prijs': 645, 'aantal': 1, 'periode': 'eenmalig'}, {'naam': 'Installatie', 'code': 'L-INST', 'prijs': 95, 'aantal': 3, 'periode': 'eenmalig'}]),
+        o(4, 'OA-2026-027', 'Drie extra telefoontoestellen', 'Advocatenkantoor De Wit', 102, 'in_uitvoering', 'Beheerder Test', 'beheerder@voorbeeld.nl', '2026-11-28 16:20',
+          [{'naam': 'Telefoontoestel', 'code': 'T-TEL', 'prijs': 89, 'aantal': 3, 'periode': 'eenmalig'}], execution={'errors': ['Bestelling kon niet worden aangemaakt (test)'], 'at': '2026-12-01 10:00'}),
+        o(5, 'OA-2026-022', 'Back-up voor de server', 'Bakkerij De Korenaar', 101, 'afgerond', 'Collega Test', 'collega@voorbeeld.nl', '2026-11-14 11:00',
+          [{'naam': 'Back-up server', 'code': 'A-BK', 'prijs': 39, 'aantal': 1, 'periode': 'maand'}]),
+    ]
+
+
+_RAW.setdefault('offerte-aanvragen', json.dumps(_oa_test(), ensure_ascii=False))
+
+# v2.161: een verzonnen klantdashboard, zodat Servicedesk > Klantdashboard in de testmodus gegevens toont
+_RAW.setdefault('klantdashboards', json.dumps([{'id': 'kdtest01', 'name': 'Bakkerij De Korenaar', 'parentId': 101, 'parentName': 'Bakkerij De Korenaar',
+                                                 'prefix': '', 'extra': [], 'viewers': []}], ensure_ascii=False))
+
+# v2.161: verzonnen contractdocumenten in drie stappen, zodat Sales > Contractdocumenten in de testmodus rijen toont
+_RAW.setdefault('contractdocs-index', json.dumps({'101': {'company': 'Bakkerij De Korenaar B.V.', 'opportunityId': None, 'at': '2026-12-10T10:00'},
+                                                  '102': {'company': 'Advocatenkantoor De Wit', 'opportunityId': None, 'at': '2026-12-08T14:00'},
+                                                  '103': {'company': 'Installatiebedrijf Bos', 'opportunityId': None, 'at': '2026-11-30T09:00'}}))
+_RAW.setdefault('contractdocs:101', json.dumps({'data': {'naam': 'Bakkerij De Korenaar B.V.'}, 'history': [
+    {'id': 'v101a', 'at': '2026-12-10T10:00', 'by': 'Beheerder Test', 'docs': ['nda', 'vwo'], 'formats': ['pdf']}]}))
+_RAW.setdefault('contractdocs:102', json.dumps({'data': {'naam': 'Advocatenkantoor De Wit'}, 'history': [
+    {'id': 'v102a', 'at': '2026-12-08T14:00', 'by': 'Beheerder Test', 'docs': ['nda', 'vwo', 'sla'], 'formats': ['pdf', 'mail'], 'mailedTo': {'name': 'Contact Voorbeeld', 'email': 'contact@voorbeeld.nl'}}]}))
+_RAW.setdefault('contractdocs:103', json.dumps({'data': {'naam': 'Installatiebedrijf Bos'}, 'history': [
+    {'id': 'v103a', 'at': '2026-11-30T09:00', 'by': 'Collega Test', 'docs': ['nda', 'vwo', 'sla'], 'formats': ['pdf']}],
+    'signed': {'nda': {'at': '2026-12-02', 'via': 'e-mail'}, 'vwo': {'at': '2026-12-02', 'via': 'e-mail'}, 'sla': {'at': '2026-12-03', 'via': 'post'}}}))

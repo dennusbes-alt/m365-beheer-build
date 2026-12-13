@@ -2,12 +2,12 @@
 // scholenkoepel met de scholen als aparte bedrijven). Nieuwe tickets, lopende tickets (binnen de SLA), langlopende tickets
 // (buiten de SLA, apart), per onderdeel, en het blokurencontract (ingekocht, gebruikt, beschikbaar). Inrichten: Instellingen.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Building2, Clock, Hourglass, LayoutDashboard, Plus, RefreshCw, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Building2, Hourglass, LayoutDashboard, Plus, Save, Search, Sparkles, Ticket, Trash2, X } from 'lucide-react';
 import { act, api, opWijziging, rust } from './api.js';
 import { Msg, ask, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, useVulHoogte, Kies } from './ui.jsx';
+import { Btn, Card, Chip, Loading, useVulHoogte, Kies, Vernieuw } from './ui.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
-import { Hero } from './Rijk.jsx';
+import { Filterbalk, KpiStrook } from './Rijk.jsx';
 
 const uur = (n) => `${Number(n || 0).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} uur`;
 const datum = (d) => (d ? d.split('-').reverse().join('-') : '');
@@ -58,19 +58,23 @@ function KlantDashboard({ id }) {
     </div>);
   return (
     <>
-      <Hero icon={LayoutDashboard} titel={d.name} sub={<>{d.companies.length} locaties · bijgewerkt {d.at}{filter ? <> · alleen <b>{filter}</b> <button className="linkknop" onClick={() => setFilter('')}>alles tonen</button></> : ''}</>}
-        acties={<Btn icon={RefreshCw} onClick={() => laad(true)}>{d.refreshing ? 'Bijwerken...' : 'Vernieuwen'}</Btn>}>
-        <div className="db-tegel" style={{ cursor: 'default' }}><Sparkles size={20} /><b>{c.new}</b><span>Nieuwe tickets</span></div>
-        <div className={'db-tegel' + (c.late ? ' rood' : '')} style={{ cursor: 'default' }}><Ticket size={20} /><b>{c.open}</b><span>Lopend (binnen SLA)</span>{c.late ? <small>{c.late} te laat{c.lateNew ? ` (waarvan ${c.lateNew} nieuw)` : ''}</small> : null}</div>
-        <div className="db-tegel" style={{ cursor: 'default' }}><Hourglass size={20} /><b>{c.long}</b><span>Langlopend (buiten SLA)</span></div>
-        {d.blocks.map((b) => (
-          <div key={b.id} className={'db-tegel kd-blok' + (b.left < 0 ? ' rood' : '')} style={{ cursor: 'default' }} title={`${b.name} · ${datum(b.from)} t/m ${datum(b.to)}`}>
-            <Clock size={20} /><b>{uur(b.left)}</b><span>Blokuren beschikbaar</span>
-            <small>{uur(b.used)} van {uur(b.bought)} gebruikt ({b.pct ?? 0}%) · t/m {datum(b.to)}</small>
-            <div className="pr-balk" style={{ marginTop: 6 }}><i style={{ width: `${Math.min(100, b.pct || 0)}%`, background: (b.pct || 0) > 90 ? 'var(--rd)' : (b.pct || 0) > 75 ? 'var(--or)' : undefined }} /></div>
-          </div>))}
-      </Hero>
-      {!d.blocks.length && <div className="hint" style={{ marginBottom: 12 }}>Geen lopend blokurencontract (Block Hours) gevonden bij deze organisatie.</div>}
+      {/* v2.161: geen tweede kop; naam, Vernieuwen en 'alles tonen' in de werkbalk, de tegels als tellerstrook (blokuren met balk) */}
+      <Filterbalk className="kd-werkbalk" label="Klantdashboard" rechts={<>
+        <span className="kd-stand">{d.refreshing ? 'wordt bijgewerkt...' : `bijgewerkt ${d.at}`}</span>
+        <Vernieuw s label="" title="Vernieuwen (opnieuw ophalen uit Autotask)" onClick={() => laad(true)} />
+      </>}>
+        <b className="kd-werkbalk-t"><LayoutDashboard size={16} /> {d.name}</b>
+        <span className="kd-stand">{d.companies.length} locaties</span>
+        {filter && <span className="kd-filter">alleen <b>{filter}</b> <button type="button" className="linkknop" onClick={() => setFilter('')}>alles tonen</button></span>}
+      </Filterbalk>
+      <KpiStrook className="kd-strook" label={`${d.name} in cijfers`} items={[
+        { key: 'new', l: 'Nieuwe tickets', n: c.new, k: 'b', stil: !c.new },
+        { key: 'open', l: 'Lopend (binnen SLA)', n: c.open, k: c.late ? 'r' : 'g', s: c.late ? `${c.late} te laat${c.lateNew ? ` (waarvan ${c.lateNew} nieuw)` : ''}` : 'niets te laat' },
+        { key: 'long', l: 'Langlopend (buiten SLA)', n: c.long, stil: !c.long, title: 'Bijv. reparaties of projecten: tellen niet mee voor de SLA' },
+        ...d.blocks.map((b) => ({ key: `blok${b.id}`, l: 'Blokuren beschikbaar', n: uur(b.left), k: b.left < 0 || (b.pct || 0) > 90 ? 'r' : (b.pct || 0) > 75 ? 'o' : 'g',
+          s: `${uur(b.used)} van ${uur(b.bought)} gebruikt (${b.pct ?? 0}%) · t/m ${datum(b.to)}`, balk: Math.min(100, b.pct || 0), groep: true, title: `${b.name} · ${datum(b.from)} t/m ${datum(b.to)}` })),
+        ...(d.blocks.length ? [] : [{ key: 'geenblok', l: 'Blokuren', n: '-', stil: true, s: 'geen lopend blokurencontract', groep: true, title: 'Geen lopend blokurencontract (Block Hours) gevonden bij deze organisatie.' }]),
+      ]} />
       <div className="db-raster vul kd" ref={vul}>
         <Blok titel="Nieuwe tickets" icon={Sparkles} lijst={f(d.new)} rij={rij} leeg="Geen nieuwe tickets." />
         <Blok titel="Lopende tickets (binnen de SLA)" icon={Ticket} lijst={f(d.open)} rij={rij} leeg="Geen lopende tickets." />

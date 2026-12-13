@@ -304,7 +304,11 @@ def vr_overzicht(c: Ctx, b: dict) -> dict:
                           'supplier': x.get('supplierMatch') or x.get('supplier') or ''} for x in _lees()['docs'] if x.get('id') in nodig}
     except Exception as e:  # noqa: BLE001
         log.info('Documenten bij bestellingen: %s', e)
-    return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_voorraadbeheer(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout,
+    try:   # v2.161: wie er kijkt (filter 'Alleen mijn acties': aangevraagd of besteld door mij)
+        ik = _wie()['name']
+    except Exception:  # noqa: BLE001
+        ik = ''
+    return {'products': prods, 'orders': orders, 'docs': docs, 'canEdit': is_voorraadbeheer(c.staat), 'canReset': is_directie(c.staat), 'stockError': fout, 'me': ik,
             'priceOpen': st.get('priceOpen') or {}, 'canPrice': mag_prijs(c),
             'totals': {'products': len(prods), 'inStock': sum(1 for p in prods if p['stock'] > 0), 'units': sum(max(0, p['stock']) for p in prods),
                        'value': round(sum(max(0, p['stock']) * p['cost'] for p in prods), 2), 'toOrder': len(open_),

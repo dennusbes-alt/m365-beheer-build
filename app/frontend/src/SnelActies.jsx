@@ -55,16 +55,20 @@ export const kanEscaleren = (t, o) => !!o?.l2Queue && String(t.queueId ?? '') !=
 // De drie knoppen. t = ticket {id, assignedId, queueId, escalated, ...}; klaar = na een actie (lijst verversen)
 // v2.158: hoofd = Oppakken als hoofdknop (alleen waar het de enige is, bijv. het ticketvenster); in lijsten secundair.
 // mee = knop Meewerken (in het ticketvenster staat dat al bij Gegevens > Tweede behandelaars; Toewijzen kent ook 'mee').
-export function SnelActies({ t, klaar, openen = true, compact = false, escaleren = true, hoofd = true, mee = true }) {
+// v2.161: kort = de knoptekst staat in een span.sa-lbl die de opmaak kan verbergen (alleen het icoon, bijv. in een smalle rij);
+// de naam blijft voor schermlezers (aria-label) en als tooltip.
+export function SnelActies({ t, klaar, openen = true, compact = false, escaleren = true, hoofd = true, mee = true, kort = false }) {
   const o = useOpties();
   const mijn = o?.me && String(t.assignedId) === String(o.me.id);
   const na = (ok) => { if (ok && klaar) klaar(); };
+  const L = (s, h) => (kort ? <span className={h ? 'sa-lbl sa-hoofd' : 'sa-lbl'}>{s}</span> : s);
+  const esc = compact ? 'Escaleren' : 'Escaleren naar L2';
   return (
     <span className={`snelacties${compact ? ' compact' : ''}`} onClick={(e) => e.stopPropagation()}>
-      {!mijn && <Btn s v={hoofd ? 'p' : ''} icon={Hand} onClick={async () => na(await oppakkenTickets([t.id], { openen }))} title="Aan mij toewijzen, op In Progress en openen">Oppakken</Btn>}
-      <ToewijzenKnop o={o} t={t} onKies={async (m) => na(await toewijzenTickets([t.id], m.id, m.name))} compact={compact} />
+      {!mijn && <Btn s v={hoofd ? 'p' : ''} icon={Hand} onClick={async () => na(await oppakkenTickets([t.id], { openen }))} title="Aan mij toewijzen, op In Progress en openen" aria-label={kort ? 'Oppakken' : undefined}>{L('Oppakken', true)}</Btn>}
+      <ToewijzenKnop o={o} t={t} onKies={async (m) => na(await toewijzenTickets([t.id], m.id, m.name))} compact={compact || kort} label={L('Toewijzen')} />
       {mee && <MeewerkenKnop t={t} klaar={klaar} compact={compact} />}
-      {escaleren && kanEscaleren(t, o) && <Btn s v="esc" icon={ArrowUpFromLine} onClick={async () => na(await escalerenTickets([t]))} title="Naar Level 2, met de reden als notitie (status Escalated)">{compact ? 'Escaleren' : 'Escaleren naar L2'}</Btn>}
+      {escaleren && kanEscaleren(t, o) && <Btn s v="esc" icon={ArrowUpFromLine} onClick={async () => na(await escalerenTickets([t]))} title="Naar Level 2, met de reden als notitie (status Escalated)" aria-label={kort ? esc : undefined}>{L(esc)}</Btn>}
     </span>);
 }
 
@@ -106,7 +110,8 @@ export function ToewijzenKnop({ o: o0, t, onKies, compact = false, label = 'Toew
   const totaal = (o?.l1?.length || 0) + (o?.l2?.length || 0);
   return (
     <span className="wijs" ref={ref}>
-      <Btn s icon={UserPlus} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} title="Toewijzen aan een collega" disabled={!o}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
+      <Btn s icon={UserPlus} onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 340); setOpen(!open); }} title="Toewijzen aan een collega" disabled={!o}
+        aria-haspopup="menu" aria-expanded={open} aria-label={typeof label === 'string' ? undefined : 'Toewijzen'}>{label}{!compact && <ChevronDown size={12} style={{ marginLeft: 2 }} />}</Btn>
       {open && (
         <div className={`wijs-menu${links ? ' links' : ''}`} role="menu">
           {totaal > 8 && <div className="wijs-zoek"><Search size={13} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek collega..." /></div>}

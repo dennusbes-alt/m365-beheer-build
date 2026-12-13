@@ -11,7 +11,7 @@ import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel, Vernieuw, Leeg, MeerMenu } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, naastDoel, Vernieuw, Leeg, MeerMenu } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
@@ -36,7 +36,7 @@ import { AgendaKoppeling, serviceCall } from './Planning.jsx';
 import { meekijkenTicket } from './Rmm.jsx';
 import { problemMaken, samenvoegen } from './Problem.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
-import { Hero, Kpi, KpiRij } from './Rijk.jsx';
+import { Filterbalk, KpiStrook, WbSchakel } from './Rijk.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
 
 // v2.156: tabbladen van de servicedesk per soort werk (volgorde = belangrijkste eerst).
@@ -47,6 +47,23 @@ const SD_GROEPEN = [
   ['Planning', ['tijd', 'capaciteit']],
   ['Overzicht', ['klant', 'changes', 'monitor']],
 ];
+
+// v2.161: tabbladen van de servicedesk in één rij van ca. 40 px. De groepen (Tickets, Aanvragen, Planning, Overzicht) staan als
+// scheiding met een kleine naam in de rij. Ctrl+klik / middenklik opent een tabblad in een nieuw venster (data-naast), net als GroepTabs.
+const NAAST_TIP = 'Ctrl+klik of middenklik: in een nieuw venster';
+function SdTabs({ groepen, value, onChange }) {
+  const zicht = groepen.filter(([, l]) => l.length);
+  return (
+    <div className="sd-tabs" role="tablist" aria-label="Onderdelen van de servicedesk">
+      {zicht.map(([g, l]) => (
+        <div key={g} className="sd-tabgroep" role="presentation">
+          <span className="sd-tabnaam" aria-hidden="true">{g}</span>
+          {l.map(([k, lab]) => (
+            <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}
+              data-naast={naastDoel('servicedesk', k)} title={`${g}: ${lab}. ${NAAST_TIP}`}>{lab}</button>))}
+        </div>))}
+    </div>);
+}
 
 const open = (url) => url && act('open.url', { url }, { nobusy: true });
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
@@ -82,15 +99,24 @@ export default function Servicedesk() {
   const standaard = rol.niveau === 'l2' ? 'l2' : rol.ingericht ? 'l1' : 'nieuw';
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
-    <div className="klanten breed">
-      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={/* v2.159: een tabblad met een eigen hoofdknop (to-do, capaciteit, klantdashboard) houdt die als enige blauw */ ['nieuw', 'todo', 'capaciteit', 'klant'].includes(actief) ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
+    <div className="klanten breed sd-pagina">
+      {/* v2.161: één kopregel van ca. 44 px (titel, stand van de koppelingen, Nieuw ticket) in plaats van de grote kop */}
+      <div className="sd-kop">
+        <h2>Servicedesk</h2>
+        <span className="sd-kop-stand">
+          <span title={o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'}><i className={o.configured ? 'ok' : 'uit'} />{o.me ? `Autotask: ${o.me.name}` : 'Autotask'}</span>
+          <span><i className={o.itglue ? 'ok' : 'uit'} />IT Glue {o.itglue ? 'gekoppeld' : 'niet gekoppeld'}</span>
+          {rol.niveau && <span title={`Jij werkt als ${rol.niveau.toUpperCase()}`}>Jij: {rol.niveau.toUpperCase()}</span>}
+        </span>
+        {o.configured && <Btn v={/* v2.159: een tabblad met een eigen hoofdknop (to-do, capaciteit, klantdashboard) houdt die als enige blauw */ ['nieuw', 'todo', 'capaciteit', 'klant'].includes(actief) ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn>}
+      </div>
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
-          {/* v2.156: tabbladen in groepen (eerst 14 gelijke tabbladen in twee rijen); 'Nieuw ticket' is een actie en staat als knop in de kop */}
-          <GroepTabs value={actief} onChange={setTab} naast={(k) => naastDoel('servicedesk', k)}
+          {/* v2.161: één rij tabbladen; de groepsnamen staan als scheiding in de rij zelf. 'Nieuw ticket' is een actie en staat als knop in de kop */}
+          <SdTabs value={actief} onChange={setTab}
             groepen={SD_GROEPEN.map(([g, ks]) => [g, ks.map((k) => tabs.find(([x]) => x === k)).filter(Boolean)])} />
-          <div style={{ marginTop: 14 }}>
+          <div className="sd-inhoud">
             {actief === 'l1' ? <Queue key="l1" level="l1" rol={rol} me={o.me} onAfronden={afrondenTickets} />
               : actief === 'l2' ? <Queue key="l2" level="l2" rol={rol} me={o.me} onAfronden={afrondenTickets} />
                 : actief === 'mijn' ? <MijnTickets key={gen} itglue={o.itglue} ai={o.ai} queue={rol.niveau === 'l2' ? 'l2' : 'l1'} />
@@ -779,50 +805,51 @@ function MijnTickets({ itglue, ai, queue = 'l1' }) {
   const met = alle.filter((t) => (t.knowledge || []).length).length;
   const laat = alle.filter((t) => t.overdue).length;
   const kies = (id, v) => setSel((s) => (v ? [...s, id] : s.filter((x) => x !== id)));
-  const keuze = (waarde, zet, leeg, opties) => (
-    <select className={'mt-f' + (waarde ? ' on' : '')} value={waarde} onChange={(e) => zet(e.target.value)}>
+  const keuze = (waarde, zet, leeg, opties, label) => (
+    <select className={'mt-f wb-keuze' + (waarde ? ' on' : '')} value={waarde} onChange={(e) => zet(e.target.value)} aria-label={label} title={waarde ? `${label}: ${waarde}` : label}>
       <option value="">{leeg}</option>{opties.map(([k, n]) => <option key={k} value={k}>{k} ({n})</option>)}</select>);
+  // v2.161: de zes bakken zijn één tellerstrook (klik = filter, zoals de bakken); het pijltje toont de eerste tickets van die bak
+  const KLEUR = { r: 'r', o: 'o', c: 'b', b: 'b', pu: 'pu' };
+  const strook = MT_BAKKEN.map(([k, l, s, , kl]) => {
+    const inBak = sorteerTickets(alle.filter((t) => t.bak === k), 'aandacht');
+    return {
+      key: k, l, n: inBak.length, s, k: KLEUR[kl], on: bak === k, stil: !inBak.length, onClick: () => setBak(bak === k ? '' : k),
+      title: bak === k ? `${l}: filter opheffen` : `Alleen '${l}' tonen`,
+      menu: inBak.length ? [...inBak.slice(0, 5).map((t) => ({ label: t.title, sub: `${t.number} · ${t.company}`, title: 'Ticket openen', onClick: () => openTicket(t.id) })),
+        ...(inBak.length > 5 ? [{ label: `Alle ${inBak.length} tonen`, sub: `filter op '${l}'`, onClick: () => setBak(k) }] : [])] : null,
+    };
+  });
   return (
     <>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <div className="mt-balk">
-        <div className="mt-balk-t"><b>Mijn tickets</b> · {alle.length} open op jouw naam{laat ? ` · ${laat} te laat` : ' · alles binnen de deadline'} · {klanten.length} klant(en)</div>
-        <Vernieuw s onClick={() => laad(true)} />
-      </div>
       {focus && <Msg kind="info">{lijst.length ? 'Het ticket uit de melding.' : 'Dit ticket staat niet (meer) open op jouw naam.'} <button className="linkknop" onClick={() => setFocus(null)}>Al je tickets tonen</button></Msg>}
       {/* v2.157: niets op jouw naam = geen lege tegels en filters, maar een vervolgstap */}
-      {!alle.length && !focus && !fout && <Leeg icon={PartyPopper} titel="Je hebt geen open tickets. Lekker bezig!"
-        uitleg="Tickets die aan jou worden toegewezen verschijnen hier vanzelf. Tijd over? Pak er een op uit de queue.">
-        {/* v2.159: 'Nieuw ticket' staat al blauw in de kop */}
-        <Btn s onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: queue } }))}>Naar de queue</Btn></Leeg>}
+      {!alle.length && !focus && !fout && <>
+        <div className="mt-balk">
+          <div className="mt-balk-t"><b>Mijn tickets</b> · geen open tickets op jouw naam</div>
+          <Vernieuw s onClick={() => laad(true)} />
+        </div>
+        <Leeg icon={PartyPopper} titel="Je hebt geen open tickets. Lekker bezig!"
+          uitleg="Tickets die aan jou worden toegewezen verschijnen hier vanzelf. Tijd over? Pak er een op uit de queue.">
+          {/* v2.159: 'Nieuw ticket' staat al blauw in de kop */}
+          <Btn s onClick={() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { tab: queue } }))}>Naar de queue</Btn></Leeg></>}
       {(alle.length > 0 || focus) && <>
-      {/* Werkvoorraad: elk ticket staat in precies één bak, van boven naar beneden in de volgorde waarin je ze oppakt */}
-      <div className="mt-bord">
-        {MT_BAKKEN.map(([k, l, s, I, kl]) => {
-          const inBak = sorteerTickets(alle.filter((t) => t.bak === k), 'aandacht');
-          return (
-            <div key={k} role="button" tabIndex={0} className={`mt-bak k-${kl}${bak === k ? ' on' : ''}${inBak.length ? '' : ' leeg'}`}
-              onClick={() => setBak(bak === k ? '' : k)} onKeyDown={(e) => e.key === 'Enter' && setBak(bak === k ? '' : k)} title={bak === k ? 'Filter opheffen' : `Alleen '${l}' tonen`}>
-              <div className="mt-bak-kop"><I size={15} /><span>{l}</span><b>{inBak.length}</b></div>
-              <div className="mt-bak-sub">{s}</div>
-              {inBak.slice(0, 2).map((t) => (
-                <button key={t.id} type="button" className="mt-bak-t" {...naast('ticket', t.id)} onClick={(e) => { e.stopPropagation(); openTicket(t.id); }} title={`${t.number} · ${t.company}`}>{t.title}</button>))}
-              {inBak.length > 2 && <div className="mt-bak-meer">+{inBak.length - 2} meer</div>}
-            </div>);
-        })}
-      </div>
-      {/* Filteren en sorteren */}
-      <div className="mt-filters">
-        <div className="mt-zoek"><SearchBox value={zq} onChange={setZq} placeholder="Zoek nummer, onderwerp, klant, contact..." /></div>
-        {keuze(klant, setKlant, `Alle klanten (${klanten.length})`, klanten)}
-        {keuze(prio, setPrio, 'Alle prioriteiten', prios)}
-        {soorten.length > 1 && keuze(soort, setSoort, 'Alle soorten', soorten)}
-        {keuze(status, setStatus, 'Alle statussen', statussen)}
-        {itglue && <button type="button" className={'mt-toggle' + (kennis ? ' on' : '')} onClick={() => setKennis(!kennis)} title="Alleen tickets met een eerdere oplossing in IT Glue"><Lightbulb size={13} /> Met oplossing ({met})</button>}
-        <span className="mt-sep" />
+      {/* Werkvoorraad: elk ticket staat in precies één bak, van links naar rechts in de volgorde waarin je ze oppakt */}
+      <KpiStrook className="mt-strook" label="Mijn werkvoorraad" items={strook} rechts={<>
+        <span className="mt-telling" title={`${alle.length} open op jouw naam · ${klanten.length} klant(en)`}>{alle.length} open{laat ? <> · <b className="rood">{laat} te laat</b></> : ''} · {klanten.length} {klanten.length === 1 ? 'klant' : 'klanten'}</span>
+        <Vernieuw s label="" title="Vernieuwen" onClick={() => laad(true)} />
+      </>} />
+      {/* Filteren en sorteren: één regel die bovenaan blijft staan bij scrollen */}
+      <Filterbalk className="mt-filters mt-werkbalk" label="Mijn tickets filteren en sorteren">
+        <SearchBox value={zq} onChange={setZq} placeholder="Zoek nummer, onderwerp, klant..." />
+        {keuze(klant, setKlant, 'Klant', klanten, `Klant (${klanten.length})`)}
+        {keuze(prio, setPrio, 'Prioriteit', prios, 'Prioriteit')}
+        {soorten.length > 1 && keuze(soort, setSoort, 'Soort', soorten, 'Soort')}
+        {keuze(status, setStatus, 'Status', statussen, 'Status')}
+        {itglue && <WbSchakel on={kennis} onChange={setKennis} icon={Lightbulb} title="Alleen tickets met een eerdere oplossing in IT Glue">Met oplossing ({met})</WbSchakel>}
         <SorteerKeuze value={sortering} onChange={(v) => { setSortering(v); setOmgekeerd(false); }} omgekeerd={omgekeerd} onOmkeren={setOmgekeerd} />
-        <select className={'mt-f' + (groep ? ' on' : '')} value={groep} onChange={(e) => setGroep(e.target.value)}>{MT_GROEP.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-      </div></>}
+        <select className={'mt-f wb-keuze mt-groepkeuze' + (groep ? ' on' : '')} value={groep} onChange={(e) => setGroep(e.target.value)} aria-label="Groeperen">{MT_GROEP.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </Filterbalk></>}
       {(filters || sel.length > 0) && (
         <div className="mt-selectie">
           {filters && <span className="mt-filter">{lijst.length} van {alle.length} tickets

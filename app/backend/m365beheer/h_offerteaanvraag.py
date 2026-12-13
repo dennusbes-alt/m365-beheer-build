@@ -935,7 +935,7 @@ def oa_afname(c: Ctx, b: dict) -> dict:
                            'orderedBy': x.get('orderedBy') or '', 'orderedAt': dt(x.get('orderedAt')), 'supplier': x.get('supplier') or '',
                            'po': x.get('poNumber') or '', 'supplierRef': x.get('supplierRef') or x.get('kenmerk') or '',
                            'expected': dt(x.get('expected') or lev.get('date')), 'delivery': lev or None, 'receivedBy': x.get('receivedBy') or '', 'receivedAt': dt(x.get('receivedAt')),
-                           'note': x.get('note') or '', 'contactId': x.get('contactId'),
+                           'note': x.get('note') or '', 'contactId': x.get('contactId'), 'history': x.get('history') or [],
                            'next': 'Sales: bestellen' if x.get('status') == 'open' else 'Melden als binnen (Voorraad)' if x.get('status') == 'besteld' else ''})
     orders.sort(key=lambda o: ({'open': 0, 'besteld': 1}.get(o['status'], 2)))
     lic = []

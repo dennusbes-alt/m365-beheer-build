@@ -1,12 +1,12 @@
 // Licentieaanvragen (Pax8-abonnementen): aanvragen vanuit een ticket (+N of -N), de directie pakt op, bestelt in Pax8 en rondt af
 // door de dienst of het pakket op het standaard-servicedeskcontract van de klant te plussen of te minnen.
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { CalendarRange, CheckCircle2, Hand, KeyRound, ShoppingCart, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
+import { CalendarRange, CheckCircle2, ChevronDown, ChevronRight, Hand, KeyRound, ShoppingCart, Minus, Phone, Plus, RefreshCw, Smartphone, Sparkles, Ticket, Trash2 } from 'lucide-react';
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees, opWijziging } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Vernieuw } from './ui.jsx';
-import { Kpi, KpiRij } from './Rijk.jsx';
+import { Btn, Chip, Leeg, Loading, SearchBox, Vernieuw } from './ui.jsx';
+import { Filterbalk, KpiStrook, StatusPill, Uitlegblok, UitlegKnop, WbKeuze } from './Rijk.jsx';
 import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
 const isTel = (x) => x && x.soort === 'telefonie';
@@ -567,10 +567,10 @@ function AfrondenKeuze({ x, close, force = false }) {
     </>);
 }
 
+// v2.161: een aanvraag als tabelregel: soort · omschrijving · klant + ticket · status · acties (alle knoppen van voorheen)
 function Rij({ x, d, laad, focus }) {
-  const status = x.status === 'open' ? <Chip k="r">Te bestellen</Chip> : x.status === 'opgepakt' ? <Chip k="o">Opgepakt door {x.pickedBy}</Chip>
-    : <Chip k="g">{x.qty > 0 ? 'Besteld' : 'Afgezegd'} door {x.doneBy}</Chip>;
-  const soortChip = isTel(x) ? <Chip k="b"><Phone size={11} /> Telefonie (IPOne)</Chip> : <Chip k="mu"><KeyRound size={11} /> Licentie (Pax8)</Chip>;
+  const status = x.status === 'open' ? <StatusPill k="r">Te bestellen</StatusPill> : x.status === 'opgepakt' ? <StatusPill k="o" title={`Opgepakt door ${x.pickedBy}`}>Opgepakt door {x.pickedBy}</StatusPill>
+    : <StatusPill k="g" title={`${x.qty > 0 ? 'Besteld' : 'Afgezegd'} door ${x.doneBy}`}>{x.qty > 0 ? 'Besteld' : 'Afgezegd'} door {x.doneBy}</StatusPill>;
   const oppakken = async () => { if (await act('lic.oppakken', { id: x.id }, { msg: 'Oppakken...' })) { toast('Opgepakt; er staat een notitie op het ticket.', 'g'); laad(); } };
   const afronden = async () => {
     const r = await openModal((close) => (isTel(x) ? <TelefonieAfronden x={x} close={close} /> : <Afronden x={x} close={close} />), { wide: true });
@@ -587,13 +587,19 @@ function Rij({ x, d, laad, focus }) {
     if (lopend ? await m.opzeggen([{ id: lopend, remove: -x.qty }], { ...ref, titel }) : await m.zelfOpzeggen({ ...ref, id: x.ticketId, number: x.ticketNumber, companyId: x.companyId, company: x.company })) laad();
   };
   const weg = async () => { if (await ask(`Aanvraag ${wat(x)} intrekken?`, 'Intrekken') && await act('lic.weg', { id: x.id }, { msg: 'Intrekken...' })) laad(); };
+  const sub = [`aangevraagd door ${x.by} op ${x.at}`, x.note].filter(Boolean).join(' · ');
   return (
-    <div className="li" id={`lic-${x.id}`} style={{ cursor: 'default', alignItems: 'flex-start', ...(focus ? { outline: '2px solid var(--cy)', background: '#f0f9ff' } : {}) }}>
-      <span className="m">{soortChip} <b>{wat(x)}</b> · {x.company}{x.newUser ? ` · nieuwe medewerker ${x.newUser.given} ${x.newUser.sur}` : ''}
-        <div className="hint" style={{ margin: '3px 0 0' }}>{x.ticketNumber ? `Ticket ${x.ticketNumber} · ` : ''}aangevraagd door {x.by} op {x.at}{x.note ? ` · ${x.note}` : ''}</div>
-        {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
-      <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
-        {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
+    <tr id={`lic-${x.id}`} className={focus ? 'kt-focus' : undefined}>
+      <td>{isTel(x) ? <StatusPill k="b" icon={Phone}>Telefonie (IPOne)</StatusPill> : <StatusPill k="mu" icon={KeyRound}>Licentie (Pax8)</StatusPill>}</td>
+      <td><div className="kt-hoofd"><b title={wat(x)}>{wat(x)}</b>
+        {x.newUser && <span className="kt-sub">nieuwe medewerker {x.newUser.given} {x.newUser.sur}</span>}
+        <span className="kt-sub" title={sub}>{sub}</span>
+        {x.result && <span className="kt-sub" title={x.result}>{x.result}</span>}</div></td>
+      <td><div className="kt-hoofd"><span>{x.company}</span>
+        {x.ticketId ? <button type="button" className="linkknop kt-ticket" {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)} title="Ticket openen"><Ticket size={12} />{x.ticketNumber || 'Ticket openen'}</button>
+          : x.ticketNumber ? <span className="kt-sub">{x.ticketNumber}</span> : null}</div></td>
+      <td>{status}</td>
+      <td className="kt-acties"><div className="kt-knoppen">
         {d.canOrder && x.status === 'open' && <Btn s icon={Hand} onClick={oppakken}>Oppakken</Btn>}
         {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && lopend && <Btn s icon={Plus} onClick={hoogOp}>Ophogen in Pax8 ({x.subscription.qty} naar {x.subscription.qty + x.qty})</Btn>}
         {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) < 0 && !x.pax8Order && <Btn s icon={Minus} onClick={minder}>{x.subscription?.qty > -x.qty ? `Minderen in Pax8 (${x.subscription.qty} naar ${x.subscription.qty + x.qty})` : 'Opzeggen in Pax8'}</Btn>}
@@ -604,7 +610,18 @@ function Rij({ x, d, laad, focus }) {
         {x.pax8Order && <Chip k="g" title={`Door ${x.pax8Order.by} op ${x.pax8Order.at}: ${x.pax8Order.what || ''}`}>Verwerkt in Pax8</Chip>}
         {d.canOrder && x.status !== 'afgerond' && <Btn s v={x.status === 'opgepakt' ? 'p' : ''} icon={CheckCircle2} onClick={afronden}>{isTel(x) ? 'Besteld bij IPOne' : 'Licentie besteld'}</Btn>}
         {x.status !== 'afgerond' && (x.byMail === d.me || d.canOrder) && <Btn s icon={Trash2} onClick={weg} title="Intrekken" />}
-      </span>
+      </div></td>
+    </tr>);
+}
+
+function Tabel({ rijen, d, focus, laad, label }) {
+  return (
+    <div className="kt-wrap">
+      <table className="kt" aria-label={label}>
+        <colgroup><col style={{ width: 146 }} /><col /><col style={{ width: '19%' }} /><col style={{ width: 150 }} /><col style={{ width: '32%' }} /></colgroup>
+        <thead><tr><th>Soort</th><th>Aanvraag</th><th>Klant en ticket</th><th>Status</th><th className="kt-acties">Acties</th></tr></thead>
+        <tbody>{rijen.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={laad} />)}</tbody>
+      </table>
     </div>);
 }
 
@@ -612,58 +629,83 @@ function Rij({ x, d, laad, focus }) {
 const Maandwijzigingen = lazy(() => import('./Wijzigingen.jsx'));
 const VrijeExtensies = lazy(() => import('./TelProc.jsx').then((m) => ({ default: m.VrijeExtensies })));
 
+// v2.161: de drie onderdelen zijn een schakelaar in de werkbalk (bij Aanvragen) of in een smalle regel erboven (de andere twee)
+const WEERGAVEN = [['open', 'Aanvragen', KeyRound, 'Licenties en telefonie'], ['maand', 'Maandwijzigingen', CalendarRange, 'Maandwijzigingen (Exact)'], ['vrij', 'Vrije extensies', Phone, 'Vrije extensies (telefonie)']];
 export default function Licenties() {
   const [weergave, setWeergave] = useState('open');
+  const schakel = (
+    <div className="rk-pills lic-schakel" role="group" aria-label="Onderdeel van Licenties">
+      {WEERGAVEN.map(([k, l, I, t]) => <button key={k} type="button" className={weergave === k ? 'on' : ''} aria-pressed={weergave === k} title={t} onClick={() => setWeergave(k)}><I size={13} /> {l}</button>)}
+    </div>);
+  if (weergave === 'open') return <Aanvragen schakel={schakel} />;
   return (
     <>
-      <div className="rk-pills" style={{ margin: '0 0 10px' }}>
-        <button type="button" className={weergave === 'open' ? 'on' : ''} onClick={() => setWeergave('open')}><KeyRound size={13} /> Aanvragen (licenties en telefonie)</button>
-        <button type="button" className={weergave === 'maand' ? 'on' : ''} onClick={() => setWeergave('maand')}><CalendarRange size={13} /> Maandwijzigingen (Exact)</button>
-        <button type="button" className={weergave === 'vrij' ? 'on' : ''} onClick={() => setWeergave('vrij')}><Phone size={13} /> Vrije extensies</button>
-      </div>
-      {weergave === 'vrij' ? <Suspense fallback={<Loading text="Laden..." />}><VrijeExtensies /></Suspense> : weergave === 'maand' ? <Suspense fallback={<Loading text="Laden..." />}><Maandwijzigingen /></Suspense> : <Aanvragen />}
+      <div className="lic-boven">{schakel}</div>
+      <Suspense fallback={<Loading text="Laden..." />}>{weergave === 'vrij' ? <VrijeExtensies /> : <Maandwijzigingen />}</Suspense>
     </>);
 }
 
-function Aanvragen() {
+function Aanvragen({ schakel }) {
   const [d, setD] = useState(null);
   const [toon, setToon] = useState('');
   const [soort, setSoort] = useState('');
   const [q, setQ] = useState('');
+  const [uitleg, setUitleg] = useState(false);
+  const [klaarOpen, setKlaarOpen] = useState(false);
   const [focus] = useState(() => { const f = doorgeven.licentie; delete doorgeven.licentie; return f || null; });   // vanuit een melding
-  useEffect(() => { if (d && focus) setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }, [d, focus]);
+  useEffect(() => {
+    if (!d || !focus) return;
+    if (d.requests?.some((x) => x.id === focus && x.status === 'afgerond')) setKlaarOpen(true);   // melding over een afgeronde aanvraag: sectie open
+    setTimeout(() => document.getElementById(`lic-${focus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+  }, [d, focus]);
   const laad = (fresh) => lees('lic.lijst', { fresh: !!fresh }, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(true); const t = setInterval(() => laad(false), 60000); return () => clearInterval(t); }, []);
   useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <Loading text="Aanvragen ophalen..." />;
-  if (d.error) return <Msg kind="warn">{d.error}</Msg>;
+  if (!d) return <><Filterbalk className="lic-werkbalk" label="Licenties">{schakel}</Filterbalk><Loading text="Aanvragen ophalen..." /></>;
+  if (d.error) return <><Filterbalk className="lic-werkbalk" label="Licenties">{schakel}</Filterbalk><Msg kind="warn">{d.error}</Msg></>;
   const ql = q.trim().toLowerCase();
   const past = (x) => (!soort || (soort === 'tel' ? isTel(x) : !isTel(x))) && (!ql || JSON.stringify([x.company, x.what, x.name, x.by, x.pickedBy, x.ticketNumber, x.product]).toLowerCase().includes(ql));
   const alleOpen = d.requests.filter((x) => x.status !== 'afgerond');
   const open = alleOpen.filter((x) => past(x) && (!toon || x.status === toon));
-  const klaar = d.requests.filter((x) => x.status === 'afgerond' && past(x) && !toon);
+  const klaarAlle = d.requests.filter((x) => x.status === 'afgerond');
+  const klaar = klaarAlle.filter((x) => past(x) && !toon);
+  const nOpen = alleOpen.filter((x) => x.status === 'open').length;
+  const nOpgepakt = alleOpen.filter((x) => x.status === 'opgepakt').length;
+  const nTel = alleOpen.filter(isTel).length;
+  const filter = toon || soort || ql;
+  const wis = () => { setToon(''); setSoort(''); setQ(''); };
+  const items = [
+    { key: 'open', l: 'Te bestellen', n: nOpen, s: 'nog niemand heeft hem opgepakt', k: nOpen ? 'r' : 'g', stil: !nOpen, on: toon === 'open', onClick: () => setToon(toon === 'open' ? '' : 'open'), title: 'Klik: alleen deze aanvragen tonen' },
+    { key: 'opgepakt', l: 'Opgepakt', n: nOpgepakt, s: 'wordt besteld', k: 'o', stil: !nOpgepakt, on: toon === 'opgepakt', onClick: () => setToon(toon === 'opgepakt' ? '' : 'opgepakt'), title: 'Klik: alleen opgepakte aanvragen tonen' },
+    { key: 'tel', l: 'Telefonie open', n: nTel, s: 'IPOne', k: 'b', stil: !nTel, on: soort === 'tel', onClick: () => setSoort(soort === 'tel' ? '' : 'tel'), title: 'Klik: alleen telefonie (zelfde filter als de keuzelijst Soort)' },
+    { key: 'klaar', l: 'Afgerond', n: klaarAlle.length, s: 'laatste 30 dagen', k: 'g', stil: !klaarAlle.length, on: klaarOpen, onClick: () => setKlaarOpen(!klaarOpen), title: 'Klik: de afgeronde aanvragen onderaan open- of dichtklappen' },
+  ];
   return (
-    <>
-      <KpiRij>
-        <Kpi icon={KeyRound} n={alleOpen.filter((x) => x.status === 'open').length} l="Te bestellen" s="nog niemand heeft hem opgepakt" k={alleOpen.some((x) => x.status === 'open') ? 'r' : 'g'} on={toon === 'open'} onClick={() => setToon(toon === 'open' ? '' : 'open')} />
-        <Kpi icon={Hand} n={alleOpen.filter((x) => x.status === 'opgepakt').length} l="Opgepakt" s="wordt besteld" k="o" on={toon === 'opgepakt'} onClick={() => setToon(toon === 'opgepakt' ? '' : 'opgepakt')} />
-        <Kpi icon={Phone} n={alleOpen.filter(isTel).length} l="Telefonie open" s="IPOne" k="b" on={soort === 'tel'} onClick={() => setSoort(soort === 'tel' ? '' : 'tel')} />
-        <Kpi icon={CheckCircle2} n={d.requests.filter((x) => x.status === 'afgerond').length} l="Afgerond" s="laatste 30 dagen" k="g" />
-      </KpiRij>
-      <div className="mt-balk" style={{ marginBottom: 10 }}>
-        <div className="mt-balk-t" />
-        <select value={soort} onChange={(e) => setSoort(e.target.value)} style={{ width: 'auto' }}><option value="">Licenties en telefonie</option><option value="lic">Alleen licenties (Pax8)</option><option value="tel">Alleen telefonie (IPOne)</option></select>
-        <div className="mt-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek klant, licentie, aanvrager of ticket..." /></div>
-      </div>
-      <div className="headrow" style={{ marginBottom: 8 }}>
-        <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 (licenties) of het IPOne-portaal (telefonie) en rond af: het contract wordt aangepast. Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
-          : 'Alle open licentie- en telefonieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket (knop Licentie of Telefonie).'}</div>
-        <Vernieuw s onClick={() => laad(true)} />
-      </div>
-      <Card title={`Open (${open.length})`} icon={KeyRound}>
-        {open.length ? <div className="list">{open.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div> : <div className="hint" style={{ margin: 0 }}>Geen open aanvragen. Een aanvraag doe je vanuit een ticket met de knop Licentie of Telefonie.</div>}
-      </Card>
-      {klaar.length > 0 && <><div style={{ height: 14 }} /><Card title="Afgerond (laatste 30 dagen)" icon={CheckCircle2}>
-        <div className="list">{klaar.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div></Card></>}
-    </>);
+    <div className="lic-pagina">
+      <KpiStrook className="lic-strook" label="Licentieaanvragen in cijfers" items={items} rechts={<UitlegKnop open={uitleg} onClick={() => setUitleg(!uitleg)} label="Hoe werken licentieaanvragen?" />} />
+      {uitleg && <Uitlegblok regels={[
+        d.canOrder ? ['Wat doe jij', 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 (licenties) of het IPOne-portaal (telefonie) en rond af: het contract wordt aangepast.']
+          : ['Wat zie je', 'Alle open licentie- en telefonieaanvragen en wie ze oppakt, plus je eigen afgeronde.'],
+        ['Aanvragen', 'Een aanvraag doe je in een ticket met de knop Licentie of Telefonie. Het ticket wacht dan op een collega.'],
+        d.canOrder ? ['Tijd', 'Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'] : null,
+        ['Tellers', 'Klik op een teller om de lijst daarop te filteren; nog een keer klikken toont weer alles. Afgerond klapt de afgeronde aanvragen onderaan open.'],
+      ]} />}
+      <Filterbalk className="lic-werkbalk" label="Licentieaanvragen filteren" rechts={<>
+        <span className="lic-teller">{open.length}{filter ? ` van ${alleOpen.length}` : ''} open</span>
+        <Vernieuw s label="" title="Vernieuwen" onClick={() => laad(true)} />
+      </>}>
+        {schakel}
+        <WbKeuze value={soort} onChange={setSoort} leeg="Soort" label="Soort aanvraag" opties={[['lic', 'Alleen licenties (Pax8)'], ['tel', 'Alleen telefonie (IPOne)']]} />
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek klant, licentie, aanvrager of ticket..." />
+      </Filterbalk>
+      {open.length ? <Tabel rijen={open} d={d} focus={focus} laad={() => laad(true)} label="Open aanvragen" />
+        : filter && alleOpen.length ? <Leeg klein icon={KeyRound} titel="Geen open aanvraag past bij dit filter" uitleg={alleOpen.length === 1 ? 'Er staat 1 aanvraag open.' : `Er staan ${alleOpen.length} aanvragen open.`}><Btn s onClick={wis}>Filter wissen</Btn></Leeg>
+          : <Leeg klein icon={CheckCircle2} titel="Geen open aanvragen" uitleg="Een aanvraag doe je vanuit een ticket met de knop Licentie of Telefonie." />}
+      {klaar.length > 0 && (
+        <section className="lic-klaar">
+          <button type="button" className="inklap-kop" aria-expanded={klaarOpen} onClick={() => setKlaarOpen(!klaarOpen)}>
+            {klaarOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<CheckCircle2 size={15} /> Afgerond (laatste 30 dagen) <em>{klaar.length}</em></button>
+          {klaarOpen && <Tabel rijen={klaar} d={d} focus={focus} laad={() => laad(true)} label="Afgeronde aanvragen" />}
+        </section>)}
+    </div>);
 }

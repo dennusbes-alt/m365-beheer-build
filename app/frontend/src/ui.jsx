@@ -115,6 +115,17 @@ export function Vernieuw({ onClick, s: klein, label = 'Vernieuwen', title }) {
 /** v2.158: minder knoppen tegelijk: de belangrijkste acties blijven zichtbaar, de rest staat onder 'Meer'.
  *  items = [{ icon, label, onClick, title, v: 'd' (rood), hidden, disabled }]; s = klein; label = tekst van de knop;
  *  disabled = het hele menu even niet (bijv. niets geselecteerd of een opdracht loopt). */
+// v2.161: past het menu rechts uitgelijnd niet binnen het vlak waarin de knop staat (zijpaneel, venster met scroll), dan links uitlijnen.
+function naarRechts(el) {
+  const r = el.getBoundingClientRect();
+  let rand = 0;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const o = getComputedStyle(p);
+    if (/(auto|scroll|hidden|clip)/.test(o.overflowX + o.overflowY)) { rand = p.getBoundingClientRect().left; break; }
+  }
+  return r.right - rand < 250;
+}
+
 export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer acties', disabled }) {
   const [open, setOpen] = useState(false);
   const [links, setLinks] = useState(false);
@@ -134,7 +145,7 @@ export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer
   return (
     <span className="meer-knop" ref={ref} onClick={(e) => e.stopPropagation()}>
       <Btn s={klein} icon={MoreHorizontal} disabled={disabled} aria-haspopup="menu" aria-expanded={open} title={title}
-        onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 260); setOpen(!open); }}>{label}</Btn>
+        onClick={() => { setLinks(!!ref.current && naarRechts(ref.current)); setOpen(!open); }}>{label}</Btn>
       {open && (
         <div className={`meer-menu${links ? ' links' : ''}`} role="menu">
           {lijst.map(({ icon: I, label: l, onClick, title: t, v, disabled: uit }) => (

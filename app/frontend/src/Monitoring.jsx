@@ -1,11 +1,12 @@
 // Monitoring servicedesk: servicedeskdoelen en productiviteit per medewerker en per klant (sd.kpi).
 // Niet voor management maar voor de dagelijkse sturing: halen we de deadlines, wie loopt achter, welke klant vraagt veel.
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDownToLine, BarChart3, Building2, CalendarClock, Clock, Gauge, LayoutDashboard, RefreshCw, Target, TrendingUp, Users } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, BarChart3, Building2, CalendarClock, Clock, Gauge, LayoutDashboard, Target, TrendingUp, Users } from 'lucide-react';
 import { api } from './api.js';
 import { openTicket } from './store.jsx';
 import { Msg } from './overlays.jsx';
-import { Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Vernieuw, csv } from './ui.jsx';
+import { Filterbalk, KpiStrook } from './Rijk.jsx';
 import { Donut, Kolommen, Lijn, Meter, Spark, Staven, nl } from './Grafiek.jsx';
 
 const pc = (v) => (v == null ? '-' : `${nl(v, v % 1 ? 1 : 0)}%`);
@@ -48,9 +49,6 @@ const Kaart = ({ icon: I, titel, uitleg, rechts, children }) => (
     {uitleg ? <p className="mg-uitleg">{uitleg}</p> : <div style={{ height: 10 }} />}
     {children}
   </div>);
-const Kpi = ({ l, n, s, k, onClick }) => (
-  <div className="mg-kpi" style={onClick ? { cursor: 'pointer' } : undefined} onClick={onClick}>
-    <div className="l">{l}</div><div className="n" style={k ? { color: k === 'rd' ? 'var(--rd)' : k === 'or' ? '#b86e00' : k === 'gr' ? 'var(--gr)' : undefined } : undefined}>{n}</div><div className="s"><span>{s}</span></div></div>);
 // Percentagebalk met doelstreep
 const Doel = ({ v, doel, sub, breed = 120 }) => (
   <div className="mon-doel" title={v == null ? 'Geen tickets met een deadline' : `doel ${doel}%`}>
@@ -132,7 +130,7 @@ export function Monitoring() {
   const laad = (fresh, p = periode, e = eigen) => {
     const [van, tot] = p === 'eigen' ? e : bereik(p).map(isoD);
     setBezig(true);
-    api('sd.kpi', { from: van, to: tot, fresh: !!fresh }, { quiet: true }).then((x) => { setD(x); setBezig(false); })
+    return api('sd.kpi', { from: van, to: tot, fresh: !!fresh }, { quiet: true }).then((x) => { setD(x); setBezig(false); })
       .catch((err) => { setD({ error: err.message }); setBezig(false); });
   };
   useEffect(() => { laad(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -151,26 +149,26 @@ export function Monitoring() {
   };
 
   const periodeTekst = d && d.from ? `${new Date(d.from).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })} t/m ${new Date(d.to).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })} · ${d.workdays} werkdagen` : '';
+  // v2.161: geen eigen kop meer; periode, eigen datums, CSV en Vernieuwen staan in de werkbalk (alleen binnen .mon, Management verandert niet)
   const hero = (inhoud) => (
-    <div className="mg-hero" style={{ marginTop: 0 }}>
-      <div className="mg-top">
-        <div><h2>Servicedesk: doelen en productiviteit</h2>
-          <div className="mg-sub">{d && d.kpi ? `${periodeTekst} · stand ${d.at}` : 'Deadlines, SLA, reactietijd en werk per medewerker en per klant, uit Autotask'}</div></div>
-        <div className="mg-acties">
-          <select value={periode} onChange={(e) => kiesPeriode(e.target.value)} style={{ width: 'auto' }}>
-            {PERIODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
-          {periode === 'eigen' && <>
-            <input type="date" value={eigen[0]} onChange={(e) => setEigen([e.target.value, eigen[1]])} className="mon-datum" />
-            <span>t/m</span>
-            <input type="date" value={eigen[1]} onChange={(e) => setEigen([eigen[0], e.target.value])} className="mon-datum" />
-            <Btn v="p" onClick={() => laad(false, 'eigen', eigen)}>Toon</Btn></>}
-          {d && d.kpi && <Btn icon={ArrowDownToLine} onClick={exporteer} title={tab === 'klanten' ? 'Klanten als CSV' : 'Medewerkers als CSV'}>CSV</Btn>}
-          <Btn icon={RefreshCw} onClick={() => laad(true)} disabled={bezig}>{bezig ? 'Bezig...' : 'Vernieuwen'}</Btn>
-        </div>
-      </div>
+    <>
+      <Filterbalk className="mon-werkbalk" label="Monitoring: periode en export" rechts={<>
+        {d && d.kpi && <Btn s icon={ArrowDownToLine} onClick={exporteer} title={tab === 'klanten' ? 'Klanten als CSV' : 'Medewerkers als CSV'}>CSV</Btn>}
+        <Vernieuw s label="" title="Vernieuwen (opnieuw uit Autotask)" onClick={() => laad(true)} />
+      </>}>
+        <b className="mon-werkbalk-t"><Gauge size={16} /> Doelen en productiviteit</b>
+        <select className="wb-keuze" value={periode} onChange={(e) => kiesPeriode(e.target.value)} aria-label="Periode" title="Periode">
+          {PERIODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        {periode === 'eigen' && <>
+          <input type="date" value={eigen[0]} onChange={(e) => setEigen([e.target.value, eigen[1]])} className="mon-datum" aria-label="Van" />
+          <span className="mon-stand">t/m</span>
+          <input type="date" value={eigen[1]} onChange={(e) => setEigen([eigen[0], e.target.value])} className="mon-datum" aria-label="Tot en met" />
+          <Btn s v="p" onClick={() => laad(false, 'eigen', eigen)}>Toon</Btn></>}
+        <span className="mon-stand" title={d && d.kpi ? `${periodeTekst} · stand ${d.at}` : undefined}>{d && d.kpi ? `${periodeTekst} · stand ${d.at}` : 'Deadlines, SLA, reactietijd en werk per medewerker en per klant, uit Autotask'}</span>
+      </Filterbalk>
       {inhoud}
-    </div>);
+    </>);
   if (!d) return <>{hero(null)}<Loading text="Cijfers berekenen uit Autotask..." /></>;
   if (d.error) return <>{hero(null)}<Msg kind="warn">{d.error}</Msg></>;
 
@@ -184,15 +182,16 @@ export function Monitoring() {
       {[['overzicht', 'Overzicht', LayoutDashboard], ['medewerkers', 'Medewerkers', Users], ['klanten', 'Klanten', Building2], ['trend', 'Trend en drukte', TrendingUp]].map(([kk, l, I]) => (
         <button key={kk} type="button" className={tab === kk ? 'aan' : ''} onClick={() => setTab(kk)}><I size={15} />{l}</button>))}
     </div>);
+  const KK = { gr: 'g', or: 'o', rd: 'r' };
   const tegels = (
-    <div className="mg-kpis mon-kpis">
-      <Kpi l="Deadlines gehaald" n={pc(k.deadlinePct)} s={`doel ${g.deadline}% · ${nl(k.late)} te laat${k.lateMedianH ? ` (mediaan ${duur(k.lateMedianH)})` : ''}`} k={kleur(k.deadlinePct, g.deadline)} onClick={() => naar('medewerkers')} />
-      <Kpi l="SLA gehaald" n={pc(k.slaPct)} s={`${nl(k.resolved)} afgerond`} k={kleur(k.slaPct, g.deadline)} />
-      <Kpi l={`Eerste reactie binnen ${g.firstResponseMin} min`} n={pc(k.firstResponseGoalPct)} s={`mediaan ${duur(k.firstResponseMedianH)}`} k={kleur(k.firstResponseGoalPct, 80)} />
-      <Kpi l="Afgehandeld door L1" n={pc(k.l1Pct)} s={`doel ${g.l1}% · ${nl(k.escalated)} naar L2 (${pc(k.escalationPct)})`} k={kleur(k.l1Pct, g.l1)} />
-      <Kpi l="Afgerond" n={nl(k.resolved)} s={`${nl(k.resolvedPerDay, 1)} per werkdag · ${nl(k.created)} nieuw`} />
-      <Kpi l="Open nu" n={nl(k.open)} s={`${nl(k.overdue)} te laat · ${nl(k.dueSoon)} binnen 24 u · ${nl(k.unassigned)} zonder behandelaar`} k={k.overdue ? 'or' : 'gr'} />
-    </div>);
+    <KpiStrook className="mon-strook" label="Servicedesk in cijfers" items={[
+      { key: 'deadline', l: 'Deadlines gehaald', n: pc(k.deadlinePct), s: `doel ${g.deadline}% · ${nl(k.late)} te laat${k.lateMedianH ? ` (mediaan ${duur(k.lateMedianH)})` : ''}`, k: KK[kleur(k.deadlinePct, g.deadline)], onClick: () => naar('medewerkers'), title: 'Klik: per medewerker bekijken' },
+      { key: 'sla', l: 'SLA gehaald', n: pc(k.slaPct), s: `${nl(k.resolved)} afgerond`, k: KK[kleur(k.slaPct, g.deadline)] },
+      { key: 'reactie', l: `Eerste reactie binnen ${g.firstResponseMin} min`, n: pc(k.firstResponseGoalPct), s: `mediaan ${duur(k.firstResponseMedianH)}`, k: KK[kleur(k.firstResponseGoalPct, 80)] },
+      { key: 'l1', l: 'Afgehandeld door L1', n: pc(k.l1Pct), s: `doel ${g.l1}% · ${nl(k.escalated)} naar L2 (${pc(k.escalationPct)})`, k: KK[kleur(k.l1Pct, g.l1)] },
+      { key: 'af', l: 'Afgerond', n: nl(k.resolved), s: `${nl(k.resolvedPerDay, 1)} per werkdag · ${nl(k.created)} nieuw` },
+      { key: 'open', l: 'Open nu', n: nl(k.open), s: `${nl(k.overdue)} te laat · ${nl(k.dueSoon)} binnen 24 u · ${nl(k.unassigned)} zonder behandelaar`, k: k.overdue ? 'o' : 'g' },
+    ]} />);
 
   // ---------- medewerkerstabel
   const mwKol = [
@@ -244,7 +243,7 @@ export function Monitoring() {
     </div>);
 
   return (
-    <div className="mg">
+    <div className="mg mon">
       {hero(<>{tegels}{tabs}</>)}
       {bezig && <div className="hint" style={{ marginTop: -8 }}>Bijwerken...</div>}
 

@@ -1,7 +1,7 @@
 // v2.104.2: gedeelde bouwstenen voor rijkere overzichten in de Justdata-huisstijl (Bedrijven, Microsoft 365 klantkeuze, Documentatie):
 // een kopband in navy met kerncijfers, klikbare tegels als filter en een plakkende bulkbalk.
-import { useState } from 'react';
-import { CheckCircle2, ListTodo } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ChevronDown, CircleHelp, ListTodo } from 'lucide-react';
 import { Btn, cx } from './ui.jsx';
 
 export function Hero({ icon: I, titel, sub, acties, children }) {
@@ -26,6 +26,109 @@ export function Kpi({ icon: I, n, l, s, k = 'b', on, onClick, stil }) {
       {I && <span className="rk-kpi-ic"><I size={17} /></span>}
       <span className="rk-kpi-tx"><span className="rk-kpi-n">{n}</span><span className="rk-kpi-l">{l}</span>{s && <span className="rk-kpi-s">{s}</span>}</span>
     </Tag>);
+}
+
+// v2.161: één rij kerncijfers van ca. 44 px in plaats van grote tegels. items: [{key, l, n, s, k, on, onClick, title, stil, balk, groep, menu}]
+// k: kleur van de stip voor het label (o amber, r rood, g groen, b blauw, pu paars); stil: niets te doen, het getal wordt grijs.
+// Met onClick een snelfilter (aria-pressed toont de stand); een tweede klik zet het filter uit (regelt de aanroeper in onClick).
+// Zonder onClick een gewone teller. balk: 0-100, een dun balkje onder het getal. groep: begint een nieuwe groep (dikkere scheiding).
+// menu: [{label, sub, onClick, title}] = een klein uitklapmenu met een pijltje naast de teller (bijv. de eerste tickets in die bak).
+// rechts: iets aan het eind van de strook (bijv. een ?-knop).
+export function KpiStrook({ items, label = 'Kerncijfers', className, rechts }) {
+  const lijst = (items || []).filter(Boolean);
+  if (!lijst.length) return null;
+  const inhoud = (x) => <>
+    <span className="ks-l">{x.l}</span>
+    <b className="ks-n">{x.n}</b>
+    {x.s && <small className="ks-s">{x.s}</small>}
+    {x.balk != null && <span className="ks-balk" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, x.balk))}%` }} /></span>}
+  </>;
+  const klassen = (x, extra) => cx('ks-it', extra, x.k && `k-${x.k}`, x.on && 'on', x.onClick && 'klik', x.stil && !x.on && 'stil', x.groep && 'groep');
+  const tip = (x) => [x.title, x.s].filter(Boolean).join('. ') || undefined;
+  return (
+    <div className={cx('kpi-strook', className, lijst.some((x) => x.menu?.length) && 'met-menu')} role="group" aria-label={label}>
+      {lijst.map((x) => {
+        if (x.menu?.length) {
+          return (
+            <div key={x.key || x.l} className={klassen(x, 'ks-cel')}>
+              {x.onClick ? <button type="button" className="ks-hoofd" onClick={x.onClick} title={tip(x)} aria-pressed={!!x.on}>{inhoud(x)}</button>
+                : <div className="ks-hoofd" title={tip(x)}>{inhoud(x)}</div>}
+              <KsMenu items={x.menu} label={`${x.l}: eerste items tonen`} />
+            </div>);
+        }
+        const Tag = x.onClick ? 'button' : 'div';
+        return (
+          <Tag key={x.key || x.l} type={x.onClick ? 'button' : undefined} onClick={x.onClick} title={tip(x)}
+            aria-pressed={x.onClick ? !!x.on : undefined} className={klassen(x)}>{inhoud(x)}</Tag>);
+      })}
+      {rechts && <div className="ks-rechts">{rechts}</div>}
+    </div>);
+}
+
+// Klein uitklapmenu bij een teller in de KpiStrook (pijltje): de eerste items, klik = openen.
+function KsMenu({ items, label }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const weg = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('mousedown', weg);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('mousedown', weg); document.removeEventListener('keydown', esc, true); };
+  }, [open]);
+  return (
+    <span className="ks-menu" ref={ref}>
+      <button type="button" className="ks-pijl" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}><ChevronDown size={14} /></button>
+      {open && (
+        <div className="meer-menu ks-menu-lijst" role="menu">
+          {items.map((m, i) => (
+            <button key={i} type="button" role="menuitem" title={m.title} onClick={() => { setOpen(false); m.onClick?.(); }}>
+              <span><b>{m.label}</b>{m.sub && <small>{m.sub}</small>}</span></button>))}
+        </div>)}
+    </span>);
+}
+
+// v2.161: zacht gekleurd statuslabel, optioneel met icoon en een klik (bijv. track & trace volgen). Vervangt de stappenstreepjes.
+// k: o amber, b blauw, gb grijsblauw, lg lichtgroen, g groen, r rood, mu grijs
+export function StatusPill({ k = 'gb', icon: I, children, onClick, title }) {
+  const inhoud = <>{I && <I size={13} aria-hidden="true" />}<span>{children}</span></>;
+  if (onClick) return <button type="button" className={cx('spill', `k-${k}`, 'klik')} title={title} onClick={(e) => { e.stopPropagation(); onClick(e); }}>{inhoud}</button>;
+  return <span className={cx('spill', `k-${k}`)} title={title}>{inhoud}</span>;
+}
+
+// v2.161: ?-knop (in een tellerstrook of werkbalk) die een uitlegblok open- en dichtklapt; vervangt lange uitlegteksten boven lijsten.
+export function UitlegKnop({ open, onClick, label = 'Hoe werkt dit?' }) {
+  return <button type="button" className={cx('ks-knop', open && 'on')} onClick={onClick} aria-expanded={!!open} aria-label={label} title={label}><CircleHelp size={16} /></button>;
+}
+// regels: [[kop, tekst], ...]; zelfde opmaak als de uitleg bij Servicedesk L1/L2
+export function Uitlegblok({ regels, className }) {
+  const lijst = (regels || []).filter(Boolean);
+  if (!lijst.length) return null;
+  return <div className={cx('qd-uitlegblok', 'uitleg-los', className)}>{lijst.map(([kop, tekst]) => <div key={kop}><b>{kop}</b><span>{tekst}</span></div>)}</div>;
+}
+
+// v2.161: één filterbalk boven een lijst (zoeken, keuzelijsten, schakelaars); rechts eventueel knoppen of een uitleg.
+export function Filterbalk({ children, rechts, className, label = 'Filters' }) {
+  return (
+    <div className={cx('fbalk', className)} role="group" aria-label={label}>
+      {children}
+      {rechts && <div className="fb-rechts">{rechts}</div>}
+    </div>);
+}
+
+// Keuzelijst in de werkbalk; een gekozen waarde (niet leeg) is zichtbaar actief
+export function WbKeuze({ value, onChange, opties, leeg, label, title }) {
+  return (
+    <select className={cx('wb-keuze', value && 'on')} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} title={title || label}>
+      <option value="">{leeg}</option>
+      {opties.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{o}</option>))}
+    </select>);
+}
+
+// Aan/uit-filter in de werkbalk (knop met aria-pressed)
+export function WbSchakel({ on, onChange, children, title, icon: I }) {
+  return <button type="button" className={cx('wb-schakel', on && 'on')} aria-pressed={!!on} onClick={() => onChange(!on)} title={title}>{I && <I size={14} aria-hidden="true" />}{children}</button>;
 }
 
 // v2.122.1: logo met initialen en een vaste kleur per naam (klanten, leveranciers)

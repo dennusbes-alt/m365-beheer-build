@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, Search, Ticket, SearchX, PartyPopper } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Kies, Vernieuw, Leeg } from './ui.jsx';
-import { Kpi, KpiRij } from './Rijk.jsx';
+import { Btn, Chip, Loading, SearchBox, Kies, Vernieuw, Leeg } from './ui.jsx';
+import { Filterbalk } from './Rijk.jsx';
+import { openTicket } from './store.jsx';
 
 const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const lokaal = (d) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
@@ -121,70 +122,102 @@ function Afhandelen({ t, close }) {
     </>);
 }
 
-function Kaart({ t, mijn, onKlaar }) {
+// v2.161: één rij per to-do in een compacte tabel; lang verhaal = klik om alles te lezen
+function Rij({ t, tab, klaarVan, uit, onUit, onKlaar, nu }) {
   const [kop, ...rest] = t.text.split('\n\nAangemaakt door')[0].split('\n');
   const c = t.contact || {};
+  const bellen = /^terugbellen/i.test(kop || '');
+  const tel = c.mobile || c.phone;
+  const verlopen = !t.done && t.start && new Date(t.start).getTime() < nu;
+  const mijn = tab === 'mij' || (tab === 'klaar' && klaarVan === 'mij');
+  const lang = rest.join('\n').trim();
   return (
-    <div className="li" style={{ cursor: 'default', alignItems: 'flex-start' }}>
-      <span className="m">
-        <b>{kop}</b>
-        {rest.length > 0 && <div style={{ whiteSpace: 'pre-line', marginTop: 2 }}>{rest.join('\n')}</div>}
-        <div className="hint" style={{ margin: '4px 0 0' }}>
-          {mijn ? `Van ${t.byName || 'onbekend'}` : `Voor ${t.forName}`} · {tijd(t.start)}{t.company ? ` · ${t.company}` : ''}
-          {c.name ? ` · ${c.name}` : ''}{c.mobile || c.phone ? ` · ${c.mobile || c.phone}` : ''}
-        </div>
-      </span>
-      <span className="btns" style={{ margin: 0 }}>
+    <tr className={verlopen ? 'td-verlopen' : undefined}>
+      <td className="td-wat">
+        <button type="button" className={'td-wat-k' + (uit ? ' uit' : '')} onClick={onUit} aria-expanded={lang ? uit : undefined}
+          title={lang ? (uit ? 'Inklappen' : 'Klik om alles te lezen') : undefined} disabled={!lang}>
+          <span className="td-ico" aria-hidden="true">{bellen ? <Phone size={14} /> : <ListTodo size={14} />}</span>
+          <span className="td-tekst"><b>{kop}</b>{lang && <span className="td-rest">{lang}</span>}</span>
+        </button>
+      </td>
+      <td className="td-klant">
+        {t.company ? <b>{t.company}</b> : <span className="td-mu">intern</span>}
+        {t.ticketId ? <button type="button" className="linkknop td-ticket" onClick={() => openTicket(t.ticketId)} title="Ticketvenster openen"><Ticket size={12} /> ticket</button> : null}
+        {(c.name || tel) && <small>{[c.name, tel].filter(Boolean).join(' · ')}</small>}
+      </td>
+      <td className="td-wie">{mijn ? <>Van <b>{t.byName || 'onbekend'}</b></> : <>Voor <b>{t.forName}</b></>}</td>
+      <td className={'td-datum' + (verlopen ? ' laat' : '')} title={verlopen ? 'Het gevraagde moment is voorbij' : undefined}>
+        {verlopen && <Clock size={13} aria-hidden="true" />}{tijd(t.start) || '-'}</td>
+      <td className="td-actie">
         {t.done ? <Chip k="g">Afgehandeld {tijd(t.done)}</Chip>
           : mijn ? <Btn s icon={CheckCircle2} onClick={async () => { if (await afhandelen(t)) onKlaar(); }}>Afgehandeld</Btn>
             : <Chip k="o">Open</Chip>}
-      </span>
-    </div>);
+      </td>
+    </tr>);
 }
+
+const TODO_TABS = [
+  ['mij', 'Open voor mij', 'Open, af te handelen door jou'],
+  ['open', 'Door mij gemaakt (open)', 'Wacht op een collega'],
+  ['klaar', 'Afgerond', "Afgehandeld in de laatste 14 dagen"]];
 
 export default function Todos() {
   const [d, setD] = useState(null);
-  const [toon, setToon] = useState('alle');
+  const [toon, setToon] = useState('mij');
+  const [klaarVan, setKlaarVan] = useState('door');
   const [q, setQ] = useState('');
   const [sorteer, setSorteer] = useState('oud');
+  const [uit, setUit] = useState([]);
   const laad = () => lees('sd.todo.lijst', {}, (x) => setD(x)).catch((e) => setD({ error: e.message }));
   useEffect(() => { laad(); const t = setInterval(() => { if (rust(1) === 1) laad(); }, 60000); return () => clearInterval(t); }, []);
   useEffect(() => opWijziging(() => laad(true)), []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="To-do's ophalen uit Autotask..." />;
+  const nu = Date.now();
   const ql = q.trim().toLowerCase();
   const zoek = (x) => !ql || `${x.text} ${x.company || ''} ${x.byName || ''} ${x.forName || ''} ${x.contact?.name || ''}`.toLowerCase().includes(ql);
   const SORT = { oud: (a, b) => String(a.start || '').localeCompare(String(b.start || '')), nieuw: (a, b) => String(b.start || '').localeCompare(String(a.start || '')),
     klant: (a, b) => String(a.company || '').localeCompare(String(b.company || ''), 'nl') };
-  const mine = (d.mine || []).filter(zoek).sort(SORT[sorteer]);
-  const byMe = (d.byMe || []).filter(zoek).filter((x) => (toon === 'open' ? !x.done : toon === 'klaar' ? !!x.done : true))
-    .sort((a, b) => (!!a.done - !!b.done) || SORT[sorteer](a, b));
-  const openByMe = (d.byMe || []).filter((x) => !x.done).length;
+  const mine = d.mine || [];
+  const mineDone = d.mineDone || [];
+  const byMe = d.byMe || [];
+  const openByMe = byMe.filter((x) => !x.done);
+  const doneByMe = byMe.filter((x) => x.done);
+  const tel = { mij: mine.length, open: openByMe.length, klaar: mineDone.length + doneByMe.length };
+  const bron = toon === 'mij' ? mine : toon === 'open' ? openByMe : klaarVan === 'mij' ? mineDone : doneByMe;
+  const rijen = bron.filter(zoek).sort(SORT[sorteer]);
+  const verlopen = mine.filter((x) => x.start && new Date(x.start).getTime() < nu).length;
+  const leeg = ql ? <Leeg klein icon={SearchX} titel={`Geen to-do gevonden voor '${q}'`} uitleg="Zoek op tekst, klant, collega of contactpersoon."><Btn s onClick={() => setQ('')}>Zoekterm wissen</Btn></Leeg>
+    : toon === 'mij' ? <Leeg klein icon={PartyPopper} titel="Geen open to-do's voor jou" uitleg="Stuurt een collega je een to-do (bijvoorbeeld een terugbelverzoek), dan zie je die hier en krijg je een melding." />
+      : toon === 'open' ? <Leeg klein icon={Send} titel={byMe.length ? 'Alles wat je maakte is afgehandeld' : "Je hebt nog geen to-do's voor collega's gemaakt"}
+        uitleg="Een terugbelverzoek of losse vraag voor een collega? Maak een to-do: die krijgt een e-mail met een knop Afgehandeld." />
+        : <Leeg klein icon={CheckCircle2} titel="Niets afgehandeld in de laatste 14 dagen" uitleg={klaarVan === 'mij' ? "To-do's die jij afhandelt staan hier nog 14 dagen." : "To-do's die je voor collega's maakte en die zij afhandelden, staan hier nog 14 dagen."} />;
   return (
     <>
-      {!d.error && <KpiRij>
-        <Kpi icon={ListTodo} n={(d.mine || []).length} l="Voor mij" s="open, af te handelen" k={(d.mine || []).length ? 'o' : 'g'} on={toon === 'mij'} onClick={() => setToon(toon === 'mij' ? 'alle' : 'mij')} />
-        <Kpi icon={Send} n={openByMe} l="Door mij gemaakt, open" s="wacht op een collega" k="c" on={toon === 'open'} onClick={() => setToon(toon === 'open' ? 'alle' : 'open')} />
-        <Kpi icon={CheckCircle2} n={(d.byMe || []).length - openByMe} l="Afgehandeld" s="door collega's, laatste 14 dagen" k="g" on={toon === 'klaar'} onClick={() => setToon(toon === 'klaar' ? 'alle' : 'klaar')} />
-      </KpiRij>}
-      <div className="mt-balk" style={{ marginBottom: 10 }}>
-        <Btn v="p" icon={Plus} onClick={async () => { if (await nieuweTodo()) laad(); }}>Nieuwe to-do</Btn>
-        <Vernieuw onClick={() => laad()} />
-        <div className="mt-balk-t" />
-        <select value={sorteer} onChange={(e) => setSorteer(e.target.value)} style={{ width: 'auto' }} aria-label="Sorteren">
-          <option value="oud">Oudste eerst</option><option value="nieuw">Nieuwste eerst</option><option value="klant">Klant (A-Z)</option></select>
-        <div className="mt-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek in to-do, klant, collega of contactpersoon..." /></div>
+      <div className="tabs td-tabs" role="tablist" aria-label="To-do's">
+        {TODO_TABS.map(([k, l, u]) => (
+          <button key={k} type="button" role="tab" aria-selected={toon === k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)} title={u}>
+            {l}<em className={k === 'mij' && verlopen ? 'rood' : undefined}>{tel[k]}</em></button>))}
       </div>
-      {d.error ? <Msg kind="warn">{d.error}</Msg> : <>
-        {toon !== 'open' && toon !== 'klaar' && <Card title={`Voor mij (${mine.length})`} icon={ListTodo}>
-          {mine.length ? <div className="list">{mine.map((t) => <Kaart key={t.id} t={t} mijn onKlaar={laad} />)}</div>
-            : ql ? <Leeg klein icon={SearchX} titel={`Geen to-do gevonden voor '${q}'`} uitleg="Zoek op tekst, klant, collega of contactpersoon."><Btn s onClick={() => setQ('')}>Zoekterm wissen</Btn></Leeg>
-              : <Leeg klein icon={PartyPopper} titel="Geen open to-do's voor jou" uitleg="Stuurt een collega je een to-do (bijvoorbeeld een terugbelverzoek), dan zie je die hier en krijg je een melding." />}
-        </Card>}
-        {toon === 'alle' && <div style={{ height: 14 }} />}
-        {toon !== 'mij' && <Card title={`Door mij gemaakt: ${openByMe} open, ${(d.byMe || []).length - openByMe} afgehandeld (laatste 14 dagen)`} icon={Phone}>
-          {byMe.length ? <div className="list">{byMe.map((t) => <Kaart key={t.id} t={t} onKlaar={laad} />)}</div>
-            : <div className="hint" style={{ margin: 0 }}>{ql || toon !== 'alle' ? 'Niets in deze selectie.' : 'Je hebt nog geen to-do\'s voor collega\'s gemaakt.'}</div>}
-        </Card>}
-      </>}
+      <Filterbalk className="td-werkbalk" label="To-do's zoeken en sorteren" rechts={<>
+        <span className="td-teller">{rijen.length === bron.length ? `${bron.length}` : `${rijen.length} van ${bron.length}`} {bron.length === 1 ? 'to-do' : "to-do's"}{toon === 'mij' && verlopen ? <> · <b className="rood">{verlopen} verlopen</b></> : ''}{toon === 'klaar' ? ' · laatste 14 dagen' : ''}</span>
+        <Vernieuw s label="" title="Vernieuwen" onClick={() => laad()} />
+        <Btn v="p" icon={Plus} onClick={async () => { if (await nieuweTodo()) laad(); }}>Nieuwe to-do</Btn>
+      </>}>
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek in to-do, klant, collega of contactpersoon..." />
+        <select className="wb-keuze" value={sorteer} onChange={(e) => setSorteer(e.target.value)} aria-label="Sorteren">
+          <option value="oud">Oudste eerst</option><option value="nieuw">Nieuwste eerst</option><option value="klant">Klant (A-Z)</option></select>
+        {toon === 'klaar' && <div className="rk-pills td-van" role="group" aria-label="Afgerond: voor of door mij">
+          {[['door', `Door mij gemaakt (${doneByMe.length})`, "To-do's die je voor een collega maakte"], ['mij', `Voor mij (${mineDone.length})`, "To-do's die jij afhandelde"]].map(([k, l, u]) => (
+            <button key={k} type="button" className={klaarVan === k ? 'on' : ''} aria-pressed={klaarVan === k} onClick={() => setKlaarVan(k)} title={u}>{l}</button>))}
+        </div>}
+      </Filterbalk>
+      {d.error ? <Msg kind="warn">{d.error}</Msg> : rijen.length ? (
+        <div className="td-wrap mg-kaart">
+          <table className="td-tabel">
+            <thead><tr><th>Wat</th><th>Klant en ticket</th><th>{toon === 'mij' || (toon === 'klaar' && klaarVan === 'mij') ? 'Van' : 'Voor'}</th><th>Wanneer</th><th className="td-actie"><span className="sr-tekst">Afhandelen</span></th></tr></thead>
+            <tbody>{rijen.map((t) => <Rij key={t.id} t={t} tab={toon} klaarVan={klaarVan} nu={nu} onKlaar={laad}
+              uit={uit.includes(t.id)} onUit={() => setUit((u) => (u.includes(t.id) ? u.filter((x) => x !== t.id) : [...u, t.id]))} />)}</tbody>
+          </table>
+        </div>) : leeg}
     </>);
 }

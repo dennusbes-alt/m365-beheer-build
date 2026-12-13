@@ -2,15 +2,16 @@
 // stuurt hem naar de klant, de klant geeft akkoord en daarna gaat elke regel zijn eigen, factuurveilige weg (zie h_offerteaanvraag.py).
 // Eén overzicht voor iedereen (Servicedesk > Offertes en Sales > Offerteaanvragen) met per aanvraag wie aan zet is.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, UserCheck, Wrench, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
+import { ArrowRight, Ban, Check, CheckCircle2, ClipboardList, FileText, FolderPlus, Hourglass, MessageSquare, PackagePlus, Phone, Plus, RefreshCw, Send, ThumbsUp, Ticket, UserCheck, X, KeyRound, Package, ScrollText, Truck } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Card, Chip, Leeg, Loading, SearchBox, Vernieuw } from './ui.jsx';
 import { OfferteRegels, eur, productVan } from './OfferteRegels.jsx';
 import { doorgeven, openTicket } from './store.jsx';
 import { Verzendingen, loopt, offerteVersturen } from './OfferteVerzend.jsx';
 import { Levering } from './Pakbonnen.jsx';
-import { Avatar, Kpi, KpiRij } from './Rijk.jsx';
+import { historieTonen } from './BestelHistorie.jsx';
+import { Filterbalk, KpiStrook, StatusPill } from './Rijk.jsx';
 
 // audit C10: 'wordt uitgevoerd' na 10 minuten nog niet klaar = vastgelopen (app gesloten of onverwachte fout); dan met de hand afronden
 const blijftHangen = (o) => !!(o.execution?.busy && Date.now() - new Date(String(o.execution.at || '').replace(' ', 'T')).getTime() > 600000);
@@ -105,7 +106,8 @@ export function AfnameKaart({ t, project, onActie, verbergLeeg }) {
                 {x.delivery && <Levering d={x.delivery} />}
                 {!x.delivery?.code && <Btn s icon={Truck} onClick={async () => { if (await ttInvullen(x)) { laad(); if (onActie) onActie(); } }}>{x.delivery ? 'Track & trace aanvullen' : 'Track & trace invullen'}</Btn>}</span>}
               {x.note && <small>Opmerking: {x.note}</small>}
-              <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}</small></span>
+              <small>{x.next ? `Volgende stap: ${x.next}` : x.status === 'binnen' ? (x.charged ? 'Staat op het ' + (project ? 'project' : 'ticket') + ' en wordt gefactureerd na afronden' : 'Op voorraad') : ''}{x.price != null ? ` · offerteprijs ${eur(x.price)}` : ''}
+                {x.history?.length > 0 && <>{' · '}<button type="button" className="linkknop" onClick={() => historieTonen(x.what, x.history)} title="Wat er met deze bestelling gebeurde, wanneer en door wie">Historie</button></>}</small></span>
               <Chip k={x.color || (x.status === 'binnen' ? 'g' : x.status === 'open' ? 'o' : '')}>{x.statusLabel}</Chip></div>))}
           {d.licenses.map((x) => (
             <div key={x.id} className="oa-regel">{/telefonie/i.test(x.what) ? <Phone size={15} /> : <KeyRound size={15} />}<span className="oa-wat"><b>{x.what}</b>{x.offer ? ` · offerte ${x.offer}` : ''}
@@ -176,6 +178,13 @@ export function naarOfferte(id) {
 }
 
 // ---------------------------------------------------------------- overzicht
+// v2.161: één tellerstrook (filtert de lijst) in plaats van tegels + pillen; de aanvragen als tabel. Het detailvak ernaast is ongewijzigd.
+const PILL = { aangevraagd: 'o', in_behandeling: 'b', verstuurd: 'o', in_uitvoering: 'g', afgerond: 'mu', afgewezen: 'r', ingetrokken: 'mu' };
+const FILTERS = {
+  mij: (o, open_) => o.myAction && open_(o), mijn: (o) => o.mine, sales: (o) => ['aangevraagd', 'in_behandeling'].includes(o.status),
+  klant: (o) => o.status === 'verstuurd', uitvoering: (o) => o.status === 'in_uitvoering', open: (o, open_) => open_(o), alle: () => true,
+};
+const FILTER_NAAM = { mij: 'aan jou', mijn: 'mijn aanvragen', sales: 'bij sales', klant: 'bij de klant', uitvoering: 'uitvoering controleren', open: 'alle open', alle: 'alles' };
 export default function Offertes({ sales = false }) {
   const [d, setD] = useState(null);
   const [filter, setFilter] = useState(null);
@@ -185,44 +194,69 @@ export default function Offertes({ sales = false }) {
   useEffect(() => { laad(false); const t = setInterval(() => laad(true), 60000); return () => clearInterval(t); }, []);
   useEffect(() => { const naar = () => { if (doorgeven.offerte) { setOpen(doorgeven.offerte); doorgeven.offerte = null; } }; window.addEventListener('jd-naar', naar); return () => window.removeEventListener('jd-naar', naar); }, []);
   if (!d) return <Loading text="Offerteaanvragen ophalen..." />;
-  const f = filter || (d.myActions ? 'mij' : sales ? 'open' : 'mijn');
+  const standaard = d.myActions ? 'mij' : sales ? 'open' : 'mijn';
+  const f = filter || standaard;
   const open_ = (o) => !['afgerond', 'afgewezen', 'ingetrokken'].includes(o.status);
-  const lijst = d.requests.filter((o) => (f === 'mij' ? o.myAction && open_(o) : f === 'mijn' ? o.mine : f === 'open' ? open_(o) : true)
-    && (!q || `${o.nr} ${o.title} ${o.company} ${o.ticketNumber || ''} ${o.projectName || ''} ${o.by}`.toLowerCase().includes(q.toLowerCase())));
+  const ql = q.trim().toLowerCase();
+  const lijst = d.requests.filter((o) => FILTERS[f](o, open_)
+    && (!ql || `${o.nr} ${o.title} ${o.company} ${o.ticketNumber || ''} ${o.projectName || ''} ${o.by}`.toLowerCase().includes(ql)));
   const gekozen = open && d.requests.find((o) => o.id === open);
   const tel = d.counts || {};
   const nSales = (tel.aangevraagd || 0) + (tel.in_behandeling || 0);
   const nOpen = d.requests.filter(open_).length;
+  const nMijn = d.requests.filter((o) => o.mine).length;
   const stapNr = (o) => Math.max(0, STAPPEN.findIndex(([k]) => k === (o.status === 'in_uitvoering' ? 'afgerond' : o.status)));
+  const kies = (k) => setFilter(k === f && k !== standaard ? standaard : k);   // nog een klik = terug naar de standaardweergave
+  const it = (key, l, n, extra) => ({ key, l, n, stil: !n, on: f === key, onClick: () => kies(key), ...extra });
+  const items = [
+    it('mij', 'Aan jou', d.myActions || 0, { k: d.myActions ? 'r' : 'g', s: d.myActions ? 'jij bent aan zet' : 'niets voor jou', title: 'Klik: alleen aanvragen waar jij aan zet bent' }),
+    it('mijn', 'Mijn aanvragen', nMijn, { title: 'Klik: de aanvragen die jij deed' }),
+    it('sales', 'Bij sales', nSales, { k: 'b', s: 'offerte maken en versturen', groep: true, title: 'Klik: aanvragen waar sales een offerte voor maakt' }),
+    it('klant', 'Bij de klant', tel.verstuurd || 0, { k: 'o', s: 'wacht op akkoord', title: 'Klik: offertes die bij de klant liggen' }),
+    it('uitvoering', 'Uitvoering controleren', tel.in_uitvoering || 0, { k: 'r', s: 'akkoord, iets ging mis', title: 'Klik: akkoord gegeven, maar de uitvoering moet nagekeken worden' }),
+    it('open', 'Alle open', nOpen, { groep: true, title: 'Klik: alle open aanvragen' }),
+    it('alle', 'Alles', d.requests.length, { title: 'Klik: alle aanvragen, ook afgerond' }),
+  ];
+  const openRij = (o) => setOpen(o.id === open ? null : o.id);
   return (
-    <div className="oa">
+    <div className="oa oa-nieuw">
       {d.error && <Msg kind="warn">{d.error}</Msg>}
-      <KpiRij>
-        <Kpi icon={UserCheck} n={d.myActions || 0} l="Aan jou" s={d.myActions ? 'jij bent aan zet' : 'niets voor jou'} k={d.myActions ? 'r' : 'g'} on={f === 'mij'} onClick={() => setFilter('mij')} />
-        <Kpi icon={ClipboardList} n={nSales} l="Bij sales" s="offerte maken en versturen" k="b" on={f === 'open'} onClick={() => setFilter('open')} />
-        <Kpi icon={Hourglass} n={tel.verstuurd || 0} l="Bij de klant" s="wacht op akkoord" k="o" onClick={() => setFilter('open')} />
-        <Kpi icon={Wrench} n={tel.in_uitvoering || 0} l="Uitvoering controleren" s="akkoord, iets ging mis" k="p" onClick={() => setFilter('open')} />
-        <Kpi icon={FileText} n={d.requests.length} l="Alle aanvragen" s={`${nOpen} open`} k="c" on={f === 'alle'} onClick={() => setFilter('alle')} />
-      </KpiRij>
-      <div className="oa-balk">
-        <div className="rk-pills" style={{ margin: 0 }}>{[['mij', 'Aan mij', d.myActions || 0], ['mijn', 'Mijn aanvragen', d.requests.filter((o) => o.mine).length], ['open', 'Alle open', nOpen], ['alle', 'Alles', d.requests.length]].map(([k, l, n]) => (
-          <button key={k} type="button" className={f === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<span>{n}</span></button>))}</div>
-        <div className="oa-zoek"><SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer, klant, ticket of titel..." /></div>
-        <Btn s icon={RefreshCw} onClick={() => laad(true)}>Vernieuwen</Btn>
-      </div>
+      <KpiStrook className="oa-strook" label="Offerteaanvragen in cijfers" items={items} />
+      <Filterbalk className="oa-werkbalk" label="Offerteaanvragen zoeken" rechts={<>
+        <span className="oa-teller">{lijst.length} {lijst.length === 1 ? 'aanvraag' : 'aanvragen'} · {FILTER_NAAM[f]}</span>
+        <Vernieuw s label="" title="Vernieuwen" onClick={() => laad(true)} />
+      </>}>
+        <SearchBox value={q} onChange={setQ} placeholder="Zoek op nummer, klant, ticket of titel..." />
+      </Filterbalk>
       <div className={`oa-split${gekozen ? ' met' : ''}`}>
         <div className="oa-lijst">
-          {!lijst.length && <div className="rk-leeg"><ClipboardList size={34} /><b>{f === 'mij' ? 'Er wacht niets op jou' : 'Geen aanvragen'}</b>
-            <span>Een offerte vraag je aan vanuit een ticket (Klant wil iets afnemen) of een project. Sales ziet hem dan hier.</span></div>}
-          {lijst.map((o) => (
-            <button key={o.id} type="button" className={`oa-rij${o.id === open ? ' on' : ''}${o.myAction && open_(o) ? ' actie' : ''}`} onClick={() => setOpen(o.id)}>
-              <Avatar t={o.company} />
-              <span className="oa-wat"><span className="oa-titel"><span className="oa-nr">{o.nr}</span><b>{o.title}</b></span><small>{o.company} · {waar(o)} · aangevraagd door {o.by}</small>
-                {open_(o) && o.next?.text && <small className={`oa-volgende${o.myAction ? ' oa-jij' : ''}`}>{o.myAction ? <UserCheck size={12} /> : <Hourglass size={12} />}{o.myAction ? 'Jij: ' : ''}{o.next.text}</small>}
-                {open_(o) && <span className="oa-voortgang" title={`Stap ${stapNr(o) + 1} van ${STAPPEN.length}`}>{STAPPEN.map(([k], i) => <i key={k} className={i < stapNr(o) ? 'af' : i === stapNr(o) ? 'nu' : ''} />)}</span>}</span>
-              <span className="oa-rechts"><Chip k={KLEUR[o.status]}>{o.statusLabel}</Chip>
-                {(o.totals.eenmalig > 0 || o.totals.maand > 0) && <b className="oa-bedrag">{[o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ')}</b>}</span>
-            </button>))}
+          {!lijst.length ? (ql ? <Leeg klein icon={ClipboardList} titel={`Geen aanvraag gevonden voor '${q.trim()}'`}><Btn s onClick={() => setQ('')}>Zoekterm wissen</Btn></Leeg>
+            : <Leeg klein icon={ClipboardList} titel={f === 'mij' ? 'Er wacht niets op jou' : 'Geen aanvragen'} uitleg="Een offerte vraag je aan vanuit een ticket (Klant wil iets afnemen) of een project. Sales ziet hem dan hier.">
+              {f !== 'alle' && d.requests.length > 0 && <Btn s onClick={() => setFilter('alle')}>Alles tonen ({d.requests.length})</Btn>}</Leeg>)
+            : (
+              <div className="kt-wrap">
+                <table className="kt oa-tabel" aria-label="Offerteaanvragen">
+                  <colgroup><col style={{ width: 88 }} /><col /><col style={{ width: '18%' }} /><col style={{ width: '13%' }} /><col style={{ width: 150 }} /><col style={{ width: 120 }} /></colgroup>
+                  <thead><tr><th>Nummer</th><th>Aanvraag</th><th>Klant</th><th>Aanvrager</th><th>Status</th><th className="kt-num">Bedrag</th></tr></thead>
+                  <tbody>{lijst.map((o) => {
+                    const bedrag = [o.totals.eenmalig > 0 && eur(o.totals.eenmalig), o.totals.maand > 0 && `${eur(o.totals.maand)} p/m`].filter(Boolean).join(' + ');
+                    const stap = open_(o) ? `Stap ${stapNr(o) + 1} van ${STAPPEN.length}: ${STAPPEN[stapNr(o)][1]}` : o.statusLabel;
+                    return (
+                      <tr key={o.id} className={`klik${o.id === open ? ' kt-focus' : ''}`} tabIndex={0} aria-selected={o.id === open}
+                        onClick={() => openRij(o)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRij(o); } }}>
+                        <td><span className="oa-nr">{o.nr}</span></td>
+                        <td><div className="kt-hoofd"><b title={o.title}>{o.title}</b>
+                          {open_(o) && o.next?.text && <span className={`kt-sub oa-volgende${o.myAction ? ' oa-jij' : ''}`} title={o.next.text}>{o.myAction ? <UserCheck size={12} /> : <Hourglass size={12} />}{o.myAction ? 'Jij: ' : ''}{o.next.text}</span>}</div></td>
+                        <td><div className="kt-hoofd"><span>{o.company}</span>
+                          {o.ticketId ? <button type="button" className="linkknop kt-ticket" title="Ticket openen" onClick={(e) => { e.stopPropagation(); openTicket(o.ticketId); }}><Ticket size={12} />{o.ticketNumber || 'Ticket'}</button>
+                            : waar(o) ? <span className="kt-sub" title={waar(o)}>{waar(o)}</span> : null}</div></td>
+                        <td><span className="kt-sub oa-door" title={`Aangevraagd door ${o.by}`}>{o.by}</span></td>
+                        <td><StatusPill k={PILL[o.status] || 'gb'} title={stap}>{o.statusLabel}</StatusPill></td>
+                        <td className="kt-num">{bedrag ? <b>{bedrag}</b> : <span className="kt-sub">nog geen bedrag</span>}</td>
+                      </tr>);
+                  })}</tbody>
+                </table>
+              </div>)}
         </div>
         {gekozen && <OfferteDetail key={gekozen.id} o={gekozen} d={d} onWijzig={() => laad(true)} sluit={() => setOpen(null)} />}
       </div>

@@ -2,11 +2,11 @@
 // service calls, Outlook-agenda, afwezigheid) en 'Wanneer past het?': zoeken waar nieuw werk past en het direct inplannen
 // (Outlook-reservering, service call op een ticket, of een projecttaak toewijzen met start/einde). Rekenwerk in h_capaciteit.py.
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BriefcaseBusiness, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Eye, EyeOff, Plane, RefreshCw, Search, Settings, Sparkles, UserCheck, Users } from 'lucide-react';
+import { AlertTriangle, BriefcaseBusiness, CalendarClock, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Plane, Search, Settings, Sparkles, UserCheck, Users } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading } from './ui.jsx';
-import { Kpi, KpiRij } from './Rijk.jsx';
+import { Btn, Chip, Loading, Vernieuw } from './ui.jsx';
+import { Filterbalk, KpiStrook, Uitlegblok, UitlegKnop } from './Rijk.jsx';
 
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
 const zet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* geen opslag */ } };
@@ -33,6 +33,8 @@ export default function Capaciteit() {
   const [bezig, setBezig] = useState(false);
   const [alles, setAlles] = useState(false);
   const [zoekVoor, setZoekVoor] = useState(null);   // vooraf ingevuld vanuit een taak
+  const [planOpen, setPlanOpen] = useState(false);   // v2.161: planner ingeklapt; Inplannen klapt hem open
+  const [uitleg, setUitleg] = useState(false);
   const planRef = useRef(null);
   const laad = async (vers) => {
     setBezig(true);
@@ -50,30 +52,32 @@ export default function Capaciteit() {
   const twee = (p) => Math.max(0, p.weeks[0].free) + Math.max(0, p.weeks[1]?.free || 0);
   const ruimst = [...echt].sort((a, b) => twee(b) - twee(a))[0];
   const krap = echt.filter((p) => p.weeks.slice(0, 2).some((w) => w.free < -2));
-  const inplannen = (voor) => { setZoekVoor({ ...voor, k: Date.now() }); setTimeout(() => planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
+  const inplannen = (voor) => { setZoekVoor({ ...voor, k: Date.now() }); setPlanOpen(true); setTimeout(() => planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
   return (
     <div className="cap">
-      <div className="cap-kop">
-        <div>
-          <h3><CalendarClock size={18} /> Capaciteit en planning</h3>
-          <p className="sub">Per medewerker per dag hoeveel tijd er echt vrij is: contracturen min afwezigheid, min verwacht ticketwerk, projecttaken, service calls en afspraken in de Outlook-agenda. Zoek hieronder wanneer nieuw werk past en plan het direct in.</p>
-        </div>
-        <div className="cap-knoppen">
-          <select value={weken} onChange={(e) => setWeken(Number(e.target.value))} title="Hoe ver vooruit">
-            {[2, 4, 6, 8].map((n) => <option key={n} value={n}>{n} weken vooruit</option>)}
-          </select>
-          <Btn icon={Plane} onClick={async () => { if (await afwezigheid(d)) ververs(); }}>Afwezigheid</Btn>
-          <Btn icon={RefreshCw} onClick={ververs} disabled={bezig}>{bezig ? 'Bezig...' : 'Vernieuwen'}</Btn>
-        </div>
-      </div>
+      {/* v2.161: geen tweede paginakop; weken, Afwezigheid en Vernieuwen in de werkbalk, de uitleg achter het ?-icoon */}
+      <Filterbalk className="cap-werkbalk" label="Capaciteit: weergave" rechts={<>
+        <Btn s icon={Plane} onClick={async () => { if (await afwezigheid(d)) ververs(); }}>Afwezigheid</Btn>
+        <Vernieuw s label="" title="Vernieuwen (Autotask en agenda's opnieuw ophalen)" onClick={ververs} />
+      </>}>
+        <b className="cap-werkbalk-t"><CalendarClock size={16} /> Capaciteit en planning</b>
+        <select className="wb-keuze" value={weken} onChange={(e) => setWeken(Number(e.target.value))} title="Hoe ver vooruit" aria-label="Hoe ver vooruit">
+          {[2, 4, 6, 8].map((n) => <option key={n} value={n}>{n} weken vooruit</option>)}
+        </select>
+      </Filterbalk>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <KpiRij>
-        <Kpi icon={CalendarClock} k={w0.free > 8 ? 'g' : 'o'} n={u(w0.free)} l={`Team vrij ${w0.label || 'deze week'}`} s={`van ${u(w0.cap)} beschikbaar`} />
-        <Kpi icon={CalendarClock} k={w1.free > 8 ? 'g' : 'o'} n={u(w1.free)} l={`Team vrij ${w1.label || 'volgende week'}`} s={`van ${u(w1.cap)} beschikbaar`} />
-        <Kpi icon={Sparkles} k="b" n={ruimst ? ruimst.name.split(' ')[0] : '-'} l="Meeste ruimte (2 weken)" s={ruimst ? `${u(twee(ruimst))} vrij` : ''} />
-        <Kpi icon={AlertTriangle} k={krap.length ? 'r' : 'g'} n={krap.length} l="Meer werk dan tijd" s={krap.length ? krap.map((p) => p.name.split(' ')[0]).join(', ') : 'niemand, komende 2 weken'} />
-      </KpiRij>
-      <div ref={planRef}><Planner key={zoekVoor?.k || 'leeg'} d={d} mensen={echt} voor={zoekVoor} weken={weken} klaar={() => { setZoekVoor({ k: Date.now() }); ververs(); }} /></div>
+      <KpiStrook className="cap-strook" label="Capaciteit in cijfers" items={[
+        { key: 'w0', l: `Team vrij ${w0.label || 'deze week'}`, n: u(w0.free), k: w0.free > 8 ? 'g' : 'o', s: `van ${u(w0.cap)} beschikbaar` },
+        { key: 'w1', l: `Team vrij ${w1.label || 'volgende week'}`, n: u(w1.free), k: w1.free > 8 ? 'g' : 'o', s: `van ${u(w1.cap)} beschikbaar` },
+        { key: 'ruim', l: 'Meeste ruimte (2 weken)', n: ruimst ? ruimst.name.split(' ')[0] : '-', k: 'b', s: ruimst ? `${u(twee(ruimst))} vrij` : '' },
+        { key: 'krap', l: 'Meer werk dan tijd', n: krap.length, k: krap.length ? 'r' : 'g', s: krap.length ? krap.map((p) => p.name.split(' ')[0]).join(', ') : 'niemand, komende 2 weken' },
+      ]} rechts={<UitlegKnop open={uitleg} onClick={() => setUitleg(!uitleg)} label="Hoe wordt de capaciteit berekend?" />} />
+      {uitleg && <Uitlegblok regels={[
+        ['Vrije tijd', 'Per medewerker per dag hoeveel tijd er echt vrij is: contracturen min afwezigheid, min verwacht ticketwerk, projecttaken, service calls en afspraken in de Outlook-agenda.'],
+        ['Wanneer past het?', 'Zoek wanneer nieuw werk past en plan het direct in. Bij Projecttaken zonder behandelaar vult Inplannen de zoekvraag al in.'],
+        ['Stand', `Stand van ${d.at}; Autotask en agenda's worden 10 minuten hergebruikt (Vernieuwen haalt alles opnieuw op).`],
+      ]} />}
+      <div ref={planRef}><Planner key={zoekVoor?.k || 'leeg'} d={d} mensen={echt} voor={zoekVoor} weken={weken} open={planOpen} setOpen={setPlanOpen} klaar={() => { setZoekVoor({ k: Date.now() }); ververs(); }} /></div>
       <Raster d={d} mensen={mensen} ververs={ververs} />
       <div className="cap-voet">
         {d.agendaError && <span> {d.agendaError}</span>}
@@ -102,7 +106,7 @@ export default function Capaciteit() {
 }
 
 // ---------------------------------------------------------------- Wanneer past het?
-function Planner({ d, mensen, voor, weken, klaar }) {
+function Planner({ d, mensen, voor, weken, klaar, open = true, setOpen }) {
   const [f, setF] = useState(() => ({
     wat: voor?.title || '', uren: voor?.hours ? String(voor.hours) : '', mode: voor?.mode || 'werk', wie: [],
     van: voor?.from && voor.from > vandaagIso() ? voor.from : '', tot: voor?.until || '' }));
@@ -117,9 +121,14 @@ function Planner({ d, mensen, voor, weken, klaar }) {
   };
   useEffect(() => { if (voor?.hours) zoek(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wissel = (id) => setF((x) => ({ ...x, wie: x.wie.includes(id) ? x.wie.filter((y) => y !== id) : [...x.wie, id] }));
+  if (!open) {
+    return (
+      <button type="button" className="cap-plan-dicht" aria-expanded="false" onClick={() => setOpen?.(true)}>
+        <Search size={15} /><b>Wanneer past het?</b><span>Zoek ruimte voor nieuw werk en plan het direct in</span><ChevronRight size={15} /></button>);
+  }
   return (
     <section className="cap-plan">
-      <h3><Search size={17} /> Wanneer past het?</h3>
+      <h3><button type="button" className="inklap-kop cap-plan-kop" aria-expanded="true" onClick={() => setOpen?.(false)} title="Planner inklappen"><ChevronDown size={15} /><Search size={17} /> Wanneer past het?</button></h3>
       {voor?.taskId && <div className="cap-voor"><BriefcaseBusiness size={14} /> Projecttaak <b>{voor.title}</b> ({voor.project}{voor.company ? `, ${voor.company}` : ''}){voor.until ? `, uiterlijk ${nl(voor.until)}` : ''}</div>}
       <div className="cap-plan-form">
         <label className="breed">Wat moet er gebeuren<input value={f.wat} onChange={ver('wat')} placeholder="Bijv. laptops uitrollen bij klant X" /></label>

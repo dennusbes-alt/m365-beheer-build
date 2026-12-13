@@ -40,6 +40,7 @@ import { SnelActies } from './SnelActies.jsx';
 import Schrijfhulp from './Schrijfhulp.jsx';
 import { TelProcKaart } from './TelProc.jsx';
 import { TijdErbij, boekErbij, standaardTijd } from './TijdErbij.jsx';
+import { usePrefs, zetPrefs } from './Layout.jsx';
 
 // Tijd boeken op een ticket (knop, timer of balk bovenin); minuten = vooraf ingevuld (timer)
 export async function boekTicketTijd(t, sessie, minuten = null, klaar = null, vanTimer = false) {
@@ -113,17 +114,20 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
         <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" aria-label="Vernieuwen" />
         {!onMin && <Btn s icon={X} onClick={onClose} title="Sluiten (Esc)" aria-label="Sluiten" />}
       </div>
+      {/* v2.161: compacte vaste kop (was 224 px van de 768): titel en labels links, acties en de registratie (timer, 'wat is er gedaan?',
+          niveau) rechts. Alles blijft altijd in beeld; alleen het werkvlak eronder scrolt. */}
       <div className="tv-kop">
-        <div style={{ minWidth: 0, flex: 1 }}>
+        <div className="tv-kop-l">
           <Titel t={t} wijzig={wijzig} />
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+          <div className="tv-chips">
             {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
             {t.priority && <Chip k={/high|hoog|crit/i.test(t.priority) ? 'r' : 'mu'}>{t.priority}</Chip>}{t.type && <Chip k="mu">{t.type}</Chip>}
             {t.longRunning && <Chip k="mu">langlopend</Chip>}<LicChip l={t.license} /><LopendChips t={t} />
             <Chip k="mu">{t.hours} uur geboekt</Chip><ProblemChip t={t} />
           </div>
         </div>
-        <div className="btns">
+        <div className="tv-kop-r">
+          <div className="btns">
           {/* v2.157: de hoofdknop volgt de stand van het ticket: nog niet van mij = Oppakken (in SnelActies) valt op;
               wel van mij = Meekijken (werken) en Afronden (de laatste stap stond eerst verstopt onder Acties > Status en afronden) */}
           <Btn icon={MonitorPlay} onClick={() => { zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }); meekijkenTicket(t).then(ververs); }}
@@ -136,27 +140,29 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
             { icon: Link2, label: 'Hieraan werk ik', onClick: () => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }), title: 'Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)' },
             { icon: ExternalLink, label: 'Openen in Autotask', hidden: !t.url, onClick: () => openUrl(t.url) },
           ]} />
+          </div>
+          <Registratie s={d.session} t={t} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} boek={(m) => boekTicketTijd(t, d.session, m, ververs)} />
         </div>
       </div>
-      <Registratie s={d.session} t={t} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} boek={(m) => boekTicketTijd(t, d.session, m, ververs)} />
       <div className="tv-body">
         <div className="tv-links">
-          {/* v2.116: beschrijving (ingekort) en alle acties bovenaan, zodat je niet hoeft te scrollen; daarna invoer, advies en tijdlijn */}
-          {/* v2.124.8: één regel met wat er aan het ticket hangt (contract, producten, bestelling, licentie, offerte); de kaarten zelf onder Acties */}
+          {/* v2.124.8: één regel met wat er aan het ticket hangt (contract, producten, bestelling, licentie, offerte); de kaarten zelf onder Acties.
+              v2.161: daarna lopende procedures, dan direct 'Wat wil je doen?' (stond 700 px diep), de beschrijving ingeklapt tot ~4 regels,
+              de acties en de rest zoals het was. Er gaat niets weg, alleen de volgorde verandert. */}
           <AfnameStrip t={tk} gen={gen} />
           <LicentieKaart t={tk} l={t.license} omg={omg} />{/* alleen bij een actie die nu kan (bijv. gebruiker aanmaken): blijft boven */}
           <TelProcKaart t={tk} gen={gen} klaar={klaar} omg={omg} />{/* alleen bij een klant met een vaste procedure (Microsoft 365 + telefonie) */}
+          <Invoer d={d} t={tk} klaar={klaar} />
           <Beschrijving t={t} wijzig={wijzig} />
           <Card title="Acties" icon={ListChecks} className="tv-acties-kaart"><Acties d={d} t={tk} omg={omg} klaar={klaar} onClose={onClose} /></Card>
           <AfnameKaart key={`af-${gen || 0}`} t={tk} onActie={klaar} verbergLeeg />
-          <Invoer d={d} t={tk} klaar={klaar} />
           <OpenPunten t={t} gen={gen} klaar={klaar} />
           <ProblemKaart t={t} klaar={klaar} />
           <HoeOplossen t={tk} />
           <Tijdlijn d={d} t={t} opnieuw={ververs} />
         </div>
         <div className="tv-rechts">
-          <Gegevens d={d} t={t} wijzig={wijzig} />
+          <Gegevens d={d} t={t} wijzig={wijzig} />{/* v2.161: scrolt los van het werkvlak; smal venster: één kolom, Gegevens bovenaan en inklapbaar */}
           <Koppelingen t={t} />
         </div>
       </div>
@@ -170,27 +176,53 @@ function LicChip({ l }) {
   return <Chip k="g" title={l.doneAt}><KeyRound size={11} /> licentie {l.qty > 0 ? 'besteld' : 'afgezegd'} door {l.doneBy}</Chip>;
 }
 
-// Lopende registratie: wat er in dit ticket wordt geboekt
+// Lopende registratie: wat er in dit ticket wordt geboekt.
+// v2.161: compact rechts in de kop (timer, korte stand, 'wat is er gedaan?' als uitklapper, niveau); de volledige tekst staat in de tooltip.
 function Registratie({ s, t, id, zet, boek }) {
   const klok = <TijdKlok soort="ticket" id={id} label={`${t.number} · ${t.title}`.trim()} sessie={s} onBoek={boek} exact={!!t.monitoring} />;
   const [uit, setUit] = useState(false);
   const [keuze, setKeuze] = useState('');
+  const wat = useRef(null);
+  useEffect(() => {   // uitklapper sluit bij klikken ernaast
+    if (!uit) return undefined;
+    const op = (e) => { if (wat.current && !wat.current.contains(e.target)) setUit(false); };
+    document.addEventListener('mousedown', op);
+    return () => document.removeEventListener('mousedown', op);
+  }, [uit]);
   const kies = async (v) => {
     setKeuze(v);
     const r = await act('tl.niveau', { id, niveau: v }, { quiet: true, nobusy: true });
     if (r) { if (r.session) zet(r.session); toast(`Deze registratie wordt geboekt als ${v === 'l1' ? 'Level 1' : 'Level 2'}.`, 'g'); }
   };
-  if (!s) return <div className="tv-reg">{klok}<span>Start de timer als je aan dit ticket werkt. Meekijken, Datto, EDR en andere activiteiten starten hem vanzelf. Er wordt pas tijd geboekt als jij op <b>Boeken</b> klikt.</span>
-    <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={keuze} onChange={kies} compact /></span></div>;
+  const niveau = <NiveauKeuze value={(s && s.niveau) || keuze} onChange={kies} compact />;
+  if (!s) {
+    return (
+      <div className="tv-reg tv-reg-kop">{klok}
+        <span className="tv-reg-t" title="Start de timer als je aan dit ticket werkt. Meekijken, Datto, EDR en andere activiteiten starten hem vanzelf. Er wordt pas tijd geboekt als jij op Boeken klikt.">Pas geboekt na <b>Boeken</b></span>
+        {niveau}</div>);
+  }
+  const volledig = s.concept
+    ? `Concept · ${s.count} handeling(en) sinds ${s.start}${s.timer ? ` · timer: ${s.minutes} min (per kwartier)` : ' · nog geen tijd'} · wordt pas geboekt als je op Boeken klikt`
+    : `Registratie sinds ${s.start} · ${s.count} actie(s) · ${s.minutes} min (per kwartier) ${s.error ? `· nog niet in Autotask (${s.error}); wordt opnieuw geprobeerd` : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}`;
   return (
-    <div className={'tv-reg aan' + (s.error ? ' fout' : '')}>
-      {klok}{s.concept
-        ? <span><b>Concept</b> · {s.count} handeling(en) sinds {s.start}{s.timer ? ` · timer: ${s.minutes} min (per kwartier)` : ' · nog geen tijd'} · <b>wordt pas geboekt als je op Boeken klikt</b></span>
-        : <><b>Registratie</b> sinds {s.start} · {s.count} actie(s) · <b>{s.minutes} min</b> (per kwartier) {s.error ? <span>· nog niet in Autotask ({s.error}); wordt opnieuw geprobeerd</span> : s.saved ? '· staat in Autotask' : '· wordt opgeslagen'}</>}
-      {s.warning && <span style={{ color: 'var(--or)' }}> · {s.warning}</span>}
-      <button className="linkknop" onClick={() => setUit(!uit)}>{uit ? 'verbergen' : 'wat is er gedaan?'}</button>
-      <span style={{ marginLeft: 'auto' }}><NiveauKeuze value={s.niveau || keuze} onChange={kies} compact /></span>
-      {uit && <ul>{s.items.map((x, i) => <li key={i}><b>{x.at}</b> {x.text}</li>)}</ul>}
+    <div className={'tv-reg tv-reg-kop aan' + (s.error ? ' fout' : '')}>
+      {klok}
+      <span className="tv-reg-t" title={volledig + (s.warning ? ` · ${s.warning}` : '')}>
+        {s.concept
+          ? <><b>Concept</b> · {s.count} handeling(en){s.timer ? ` · ${s.minutes} min` : ''}</>
+          : <><b>{s.minutes} min</b> · {s.count} actie(s) · {s.error ? 'nog niet in Autotask' : s.saved ? 'in Autotask' : 'wordt opgeslagen'}</>}
+        {s.warning && <span className="tv-reg-let"> · {s.warning}</span>}
+      </span>
+      <span className="tv-reg-wat" ref={wat}>
+        <button type="button" className="linkknop" aria-expanded={uit} onClick={() => setUit(!uit)}>wat is er gedaan?</button>
+        {uit && (
+          <div className="tv-reg-pop">
+            <div className="tv-reg-pop-kop">{volledig}</div>
+            {s.warning && <div className="tv-reg-pop-let">{s.warning}</div>}
+            {s.items?.length ? <ul>{s.items.map((x, i) => <li key={i}><b>{x.at}</b> {x.text}</li>)}</ul> : <div className="hint" style={{ margin: 0 }}>Nog geen handelingen vastgelegd.</div>}
+          </div>)}
+      </span>
+      {niveau}
     </div>);
 }
 
@@ -210,7 +242,7 @@ function Beschrijving({ t, wijzig }) {
   const [e, setE] = useState(null);
   return (
     <Card title="Beschrijving" icon={StickyNote} right={e === null && <Btn s icon={Pencil} onClick={() => setE(t.description)}>Bewerken</Btn>}>
-      {e === null ? (t.description ? <LangeTekst tekst={t.description} /> : <div className="tv-tekst"><span className="hint">Geen beschrijving.</span></div>) : <>
+      {e === null ? (t.description ? <LangeTekst tekst={t.description} kort /> : <div className="tv-tekst"><span className="hint">Geen beschrijving.</span></div>) : <>
         <><textarea rows={10} value={e} onChange={(x) => setE(x.target.value)} autoFocus style={{ width: '100%' }} /><Schrijfhulp tekst={e} soort={'notitie'} titel={''} onVervang={setE} /></>
         <div className="btns" style={{ marginTop: 6 }}><Btn s v="p" icon={Save} onClick={async () => { if (await wijzig({ description: e })) setE(null); }}>Opslaan</Btn>
           <Btn s onClick={() => setE(null)}>Annuleren</Btn></div>
@@ -219,13 +251,14 @@ function Beschrijving({ t, wijzig }) {
     </Card>);
 }
 
-// Lange tekst ingekort tot ~8 regels met 'Alles tonen' (een lange mail van de klant duwde alle acties naar beneden)
-function LangeTekst({ tekst }) {
+// Lange tekst ingekort tot ~8 regels met 'Alles tonen' (een lange mail van de klant duwde alle acties naar beneden).
+// v2.161: kort = ingeklapt tot ~4 regels (de beschrijving staat nu onder 'Wat wil je doen?').
+function LangeTekst({ tekst, kort = false }) {
   const [uit, setUit] = useState(false);
-  const lang = tekst.length > 600 || tekst.split('\n').length > 9;
+  const lang = kort ? (tekst.length > 320 || tekst.split('\n').length > 4) : (tekst.length > 600 || tekst.split('\n').length > 9);
   return (
     <div>
-      <div className={'tv-tekst' + (lang && !uit ? ' tv-kort' : '')}>{tekst}</div>
+      <div className={'tv-tekst' + (lang && !uit ? (kort ? ' tv-kort tv-kort4' : ' tv-kort') : '')}>{tekst}</div>
       {lang && <button className="linkknop" style={{ marginTop: 4 }} onClick={() => setUit(!uit)}>{uit ? 'Minder tonen' : 'Alles tonen'}</button>}
     </div>);
 }
@@ -329,6 +362,8 @@ function TijdBewerken({ x, close }) {
 function Gegevens({ d, t, wijzig }) {
   const [contacten, setContacten] = useState(null);
   const [klantZoek, setKlantZoek] = useState(false);
+  // v2.161: in een smal venster (laptop, half scherm) staat Gegevens bovenaan en begint ingeklapt; de knop is alleen daar zichtbaar
+  const [dicht, setDicht] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 900px)').matches);
   useEffect(() => {
     if (t.companyId == null) return;
     api('at.contacten', { companyId: t.companyId, companyName: t.company }, { quiet: true }).then((r) => setContacten(r.contacts || [])).catch(() => setContacten([]));
@@ -350,7 +385,10 @@ function Gegevens({ d, t, wijzig }) {
         {opties.map((o) => <option key={o.value} value={o.value}>{o.label}{o.done && String(o.value) !== String(waarde) ? ' (via afronden)' : ''}</option>)}
       </select></div>);
   return (
-    <Card title="Gegevens" icon={Settings}>
+    <Card title="Gegevens" icon={Settings} className={'tv-geg' + (dicht ? ' dicht' : '')}
+      right={<button type="button" className="linkknop tv-geg-knop" aria-expanded={!dicht} onClick={() => setDicht(!dicht)}>
+        {dicht ? <>{t.status || 'Status'} · {t.assigned || 'nog niemand'} <ChevronDown size={13} /></> : <>Inklappen <ChevronUp size={13} /></>}</button>}>
+      <div className="tv-geg-in">
       <div className="tv-veld"><label>Klant</label>
         <div className="btns" style={{ margin: 0 }}><button type="button" className="tv-open" style={{ flex: 1 }} {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)} title="Bedrijf openen: gegevens, contactpersonen, contracten">{t.company}</button><Btn s onClick={() => setKlantZoek(true)} title="Het ticket staat bij de verkeerde klant">Wijzigen</Btn></div></div>
       {klantZoek && <KlantWijzigen t={t} wijzig={wijzig} sluit={() => setKlantZoek(false)} />}
@@ -399,6 +437,7 @@ function Gegevens({ d, t, wijzig }) {
           {SOORTEN.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select></div>
       {sel('Queue', t.queueId, d.queues, 'queueId', 'Geen queue')}
+      </div>
     </Card>);
 }
 
@@ -658,9 +697,15 @@ function Koppelingen({ t }) {
   const m365 = async (zoek) => { await actief(); naarM365({ companyId: t.companyId, company: t.company, email: t.contact?.email || '', view: 'users', ...(zoek ? { zoek } : {}) }); };
   const mail = t.contact?.email || '';
   const apparaten = edr?.devices || [];
+  // v2.161: standaard ingeklapt tot één regel; open of dicht wordt onthouden (voorkeur tvDirect)
+  const open = !!usePrefs().tvDirect;
+  const samen = [tenant === undefined ? 'Microsoft 365 controleren...' : tenant?.ok ? `Microsoft 365${tenant.name ? `: ${tenant.name}` : ''}` : 'Microsoft 365 niet gekoppeld',
+    mail && tenant?.userOk ? 'gebruiker' : '', apparaten.length ? `${apparaten.length} apparaat${apparaten.length === 1 ? '' : 'en'} in het ticket` : ''].filter(Boolean).join(' · ');
   return (
-    <Card title="Direct naar" icon={Link2}>
-      <div className="tv-koppel">
+    <Card title="Direct naar" icon={Link2} className={'tv-direct' + (open ? '' : ' dicht')}
+      right={<button type="button" className="linkknop" aria-expanded={open} onClick={() => zetPrefs({ tvDirect: !open })}>{open ? <>Inklappen <ChevronUp size={13} /></> : <>Tonen <ChevronDown size={13} /></>}</button>}>
+      {!open && <button type="button" className="tv-direct-samen" onClick={() => zetPrefs({ tvDirect: true })} title="Knoppen naar Microsoft 365, de gebruiker en Datto EDR / RMM tonen">{samen}</button>}
+      {open && <div className="tv-koppel">
         <div className="hint" style={{ margin: 0 }}>Microsoft 365{tenant === undefined ? ' · controleren...' : tenant.ok && tenant.name ? <> · <b>{tenant.name}</b></> : ''}</div>
         <div className="btns" style={{ margin: 0 }}>
           <Btn s icon={Cloud} disabled={!tenant?.ok} onClick={() => m365(null)} title={tenant?.ok ? `Microsoft 365 van ${t.company} openen` : tenant?.reason || 'Controleren...'}>{t.company}</Btn>
@@ -679,7 +724,7 @@ function Koppelingen({ t }) {
             </div>))}
         </>}
         <div className="hint" style={{ margin: '4px 0 0', fontSize: 11.5 }}>De timer van dit ticket loopt door: wat je daar doet komt in dit ticket. Terug via de timer bovenin.</div>
-      </div>
+      </div>}
     </Card>);
 }
 

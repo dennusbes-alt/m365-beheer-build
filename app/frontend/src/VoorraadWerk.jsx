@@ -3,27 +3,23 @@
 // producten die aandacht vragen (prijs nog invullen). Onder de minimumvoorraad komt een product vanzelf op de bestellijst (backend).
 // Rechten: iedereen vraagt aan en meldt binnen; bestellen en prijzen doen sales/administratie (d.canEdit / d.canPrice).
 import { useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, Euro, FileText, Hourglass, Link2, Mail, Package, PackageCheck, Search, ShoppingCart, Ticket, Trash2, Truck, Undo2, UserCheck, Warehouse, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Euro, FileText, History, Hourglass, Link2, Mail, Package, PackageCheck, Search, ShoppingCart, Split, Ticket, Trash2, Truck, Undo2, UserCheck, Zap } from 'lucide-react';
 import { act } from './api.js';
 import { openModal, toast } from './overlays.jsx';
-import { openTicket } from './store.jsx';
+import { openBedrijf, openTicket } from './store.jsx';
 import { Btn, Chip } from './ui.jsx';
-import { Avatar } from './Rijk.jsx';
+import { Filterbalk, StatusPill, WbKeuze, WbSchakel } from './Rijk.jsx';
 import { Meer } from './SalesWerk.jsx';
 import { KoppelVenster, bestemming, fase } from './Bestelproces.jsx';
 import { ControleVenster, meldLevering } from './Pakbonnen.jsx';
+import { historieTonen } from './BestelHistorie.jsx';
 
 const naam = (p) => `${p.brand ? `${p.brand} ` : ''}${p.name}`;
 const dag = (s) => (s ? `${String(s).slice(8, 10)}-${String(s).slice(5, 7)}` : '');
 const DOCSOORT = { pakbon: 'Pakbon', factuur: 'Factuur', orderbevestiging: 'Orderbevestiging', orderoverzicht: 'Orderoverzicht', zending: 'Verzendmail', anders: 'Document' };
-export const STAPPEN = ['Aangevraagd', 'Besteld', 'Onderweg', 'Binnen'];
 const STAP = { aangevraagd: 1, besteld: 2, bevestigd: 2, onderweg: 3, bezorgd: 4, binnen: 5 };
 const dagenSinds = (s) => (s ? Math.max(0, Math.floor((Date.now() - new Date(s).getTime()) / 86400000)) : null);
-const dagen = (n) => (n === null ? '' : n === 0 ? 'vandaag' : n === 1 ? 'gisteren' : `${n} dagen`);
 
-export function Streep({ stap }) {
-  return <span className="sw-streep" title={stap >= 5 ? 'Binnen' : `Nu: ${STAPPEN[Math.min(stap, 4) - 1]}`}>{STAPPEN.map((l, i) => <i key={l} className={i < stap - 1 || stap >= 5 ? 'af' : i === stap - 1 ? 'nu' : ''} />)}</span>;
-}
 
 // De ene volgende stap van een bestelling: {groep, k, l, t (in gewone taal), stap}
 export function volgendeBestelling(o, d, voorraad) {
@@ -41,6 +37,24 @@ export function volgendeBestelling(o, d, voorraad) {
   return { groep: 'onderweg', k: 'binnen', l: 'Binnen melden', stap, t: `${waar}${o.expected ? `, verwacht ${dag(o.expected)}` : ''}` };
 }
 
+// v2.161: de stand als pill in plaats van 4 streepjes (bij 'Bezorgd' stond het streepje 'Binnen' al aan). Kleur per fase;
+// deellevering, 'ligt al op voorraad' en 'binnen, maar niet op het ticket' apart. De volledige uitleg (v.t) staat in de tooltip.
+const PIL = { aangevraagd: ['Te bestellen', 'o'], besteld: ['Besteld', 'gb'], bevestigd: ['Bevestigd', 'gb'], onderweg: ['Onderweg', 'b'], bezorgd: ['Bezorgd: meld binnen', 'lg'], binnen: ['Binnengekomen', 'g'] };
+export function statusPil(r) {
+  if (r.soort === 'prijs') return { l: 'Prijs ontbreekt', k: 'o', I: Euro };
+  const { o, v } = r;
+  const f = fase(o);
+  if (f === 'binnen' && o.chargeError && !o.charged) return { l: o.ticketId ? 'Binnen, niet op ticket' : 'Binnen, niet op project', k: 'r', I: AlertTriangle };
+  if (o.partOf && o.status !== 'binnen') return { l: 'Deellevering', k: 'o', I: Split };
+  if (v.k === 'uitvoorraad') return { l: 'Ligt op voorraad', k: 'lg', I: Package };
+  const [l, k] = PIL[f] || PIL.besteld;
+  return { l, k, I: f === 'onderweg' ? Truck : f === 'bezorgd' ? PackageCheck : f === 'binnen' ? CheckCircle2 : null };
+}
+const looptijd = (n) => (n === null ? '' : n === 0 ? 'sinds vandaag' : n === 1 ? 'sinds gisteren' : `al ${n} dagen`);
+const VOORRAAD = '__voorraad';   // klantfilter: bestellingen zonder klant (voor de voorraad)
+const openUrl = (url) => url && act('open.url', { url }, { nobusy: true, quiet: true });
+const sorteerNl = (a, b) => String(a).localeCompare(String(b), 'nl');
+
 const GROEPEN = [
   ['jij', 'Jij bent aan zet', UserCheck, 'Doe eerst dit'],
   ['wacht', 'Wacht op bestellen', Hourglass, 'Sales of de administratie bestelt het'],
@@ -51,8 +65,12 @@ const MAX = 8;
 
 export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) {
   const [q, setQ] = useState('');
+  const [klant, setKlant] = useState('');   // v2.161: filters klant, leverancier en 'alleen mijn acties'
+  const [lev, setLev] = useState('');
+  const [mijn, setMijn] = useState(false);
   const [dicht, setDicht] = useState({ klaar: true });
   const [alle, setAlle] = useState({});
+  const me = d.me || '';
   const docs = d.docs || {};
   const voorraad = Object.fromEntries((d.products || []).map((p) => [p.id, p.stock]));
   const maand = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 16);
@@ -76,7 +94,18 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
       v: d.canPrice ? { groep: 'jij', k: 'prijs', l: 'Prijs invullen', stap: 5, t: 'Nieuw product: verkoopprijs ontbreekt' } : { groep: 'wacht', k: '', l: '', stap: 5, t: 'Sales vult de prijs in' }, dagen: null, zoek: '' })),
   ];
   const zoek = q.trim().toLowerCase();
-  const lijst = regels.filter((r) => !zoek || `${r.titel} ${r.sub} ${r.zoek}`.toLowerCase().includes(zoek));
+  const klanten = [...new Set(orders.map((o) => o.company).filter(Boolean))].sort(sorteerNl);
+  const heeftVoorraad = orders.some((o) => bestemming(o)[0] === 'los');
+  const leveranciers = [...new Set(orders.map((o) => o.supplier).filter(Boolean))].sort(sorteerNl);
+  const past = (r) => {
+    if (klant && (r.soort !== 'order' || (klant === VOORRAAD ? r.bk !== 'los' : r.o.company !== klant))) return false;
+    if (lev && (r.soort !== 'order' || r.o.supplier !== lev)) return false;
+    if (mijn && !(r.v.groep === 'jij' || (me && r.o && (r.o.by === me || r.o.orderedBy === me)))) return false;
+    return true;
+  };
+  const lijst = regels.filter((r) => (!zoek || `${r.titel} ${r.sub} ${r.zoek}`.toLowerCase().includes(zoek)) && past(r));
+  const filt = !!(zoek || klant || lev || mijn);
+  const wis = () => { setQ(''); setKlant(''); setLev(''); setMijn(false); if (onFilter) onFilter(''); };
   const groepen = GROEPEN.filter(([g]) => g !== 'wacht' || !d.canEdit);   // wie bestelt, ziet niets 'wachten op bestellen': dat staat bij jou
   const volgorde = (a, b) => (a.v.groep === 'jij' ? (b.v.k === 'binnen') - (a.v.k === 'binnen') || (b.dagen ?? -1) - (a.dagen ?? -1)
     : a.v.groep === 'klaar' ? String(b.o?.receivedAt || '').localeCompare(String(a.o?.receivedAt || '')) : (b.dagen ?? -1) - (a.dagen ?? -1));
@@ -115,46 +144,71 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
       d.canEdit && o.status === 'besteld' && ['Terug naar te bestellen', Undo2, () => acties.besteld([o.id], true)],
       ...(o.docs || []).filter((id) => docs[id]).map((id) => [`${DOCSOORT[docs[id].kind] || 'Document'}${docs[id].number ? ` ${docs[id].number}` : ''}`, FileText, () => openDoc(id), { uitleg: `${docs[id].supplier || ''}` }]),
       o.ticketId && v.k !== 'ticket' && ['Ticket openen', Ticket, () => openTicket(o.ticketId)],
+      ['Historie', History, () => historieTonen(r.titel, o.history, openDoc), { uitleg: 'Wat er met deze bestelling gebeurde, wanneer en door wie' }],
       o.status !== 'binnen' && ['Van de lijst halen', Trash2, () => acties.weg(o), { gevaar: true }],
     ] : [];
+    const p = statusPil(r);
+    const lv2 = o?.delivery;   // track & trace
+    const stand = r.soort === 'prijs' ? (d.canPrice ? 'verkoopprijs invullen' : 'sales vult de prijs in')
+      : v.groep === 'klaar' ? v.t.replace(/^Binnen /, 'binnen ')
+        : o.chargeError && !o.charged ? o.chargeError
+          : [looptijd(r.dagen), o.expected && fase(o) !== 'bezorgd' && `verwacht ${dag(o.expected)}`, v.k === 'uitvoorraad' && 'niets bestellen'].filter(Boolean).join(' · ');
+    const [bk, bl, bs] = o ? bestemming(o) : ['los', '', ''];
+    const info1 = o ? [o.supplier, o.poNumber && `inkooporder ${o.poNumber}`].filter(Boolean).join(' · ') || (o.by ? `aangevraagd door ${o.by}` : '') : '';
     return (
-      <div key={r.id} className={`sw-rij g-${v.groep}`}>
-        {r.bk === 'los' ? <span className="px-logo vw-logo"><Warehouse size={17} /></span> : <Avatar t={o?.company || r.titel} />}
-        <div className="sw-wat">
-          <b className="sw-titel vw-titel">{r.titel}</b>
-          <small>{r.sub}</small>
+      <div key={r.id} className={`vw-rij g-${v.groep}`}>
+        <div className="vw-wat">
+          <span className="vw-titel1"><b title={r.titel}>{r.titel}</b>
+            {o?.source === 'minimum' && <Chip k="b" title="Automatisch op de lijst: de voorraad zakte onder het minimum">automatisch</Chip>}
+            {o && !o.productId && <Chip k="mu" title="Nog geen product in de lijst; bij binnenkomst vul je de prijzen in">nieuw product</Chip>}</span>
+          <span className="vw-sub">{!o ? r.sub : <>
+            {bk === 'ticket' ? <button type="button" className="vw-link" onClick={() => openTicket(o.ticketId)} title="Ticket openen">{bl}</button> : bk === 'los' ? 'Voor de voorraad' : bl}
+            {o.company && <>{' · '}{o.companyId != null ? <button type="button" className="vw-link" onClick={() => openBedrijf(o.companyId)} title="Bedrijf openen">{o.company}</button> : o.company}</>}
+            {bs && ` · ${bs}`}</>}</span>
         </div>
-        <span className="sw-chips">
-          {o?.source === 'minimum' && <Chip k="b" title="Automatisch op de lijst: de voorraad zakte onder het minimum">automatisch</Chip>}
-          {o && !o.productId && <Chip k="mu" title="Nog geen product in de lijst; bij binnenkomst vul je de prijzen in">nieuw product</Chip>}
-          {o?.partOf && o.status !== 'binnen' && <Chip k="o" title="Deellevering: dit deel moet nog komen">deellevering</Chip>}
+        <span className="vw-stand">
+          <StatusPill k={p.k} icon={p.I} title={v.t} onClick={fase(o || {}) === 'onderweg' && lv2?.url ? () => openUrl(lv2.url) : undefined}>{p.l}</StatusPill>
+          {stand && <small className={lang || (o?.chargeError && !o.charged) ? 'lang' : ''} title={v.t}>{stand}</small>}
         </span>
-        <span className="sw-nu"><span className={lang ? 'lang' : ''}>{v.t}{r.dagen !== null && v.groep !== 'klaar' ? `, ${dagen(r.dagen)}` : ''}</span><Streep stap={v.stap} /></span>
-        <span className="sw-bedrag vw-extra">{o?.delivery?.code ? <small title="Track & trace">{o.delivery.carrier || 'track & trace'} {o.delivery.code}</small> : o?.poNumber ? <small>inkooporder {o.poNumber}</small> : o?.by ? <small>{o.by}</small> : null}</span>
-        <span className="sw-doe">
-          {v.l && <Btn icon={lv ? PackageCheck : I} onClick={() => doe(r, v.k)}>{lv ? `Hele levering binnen (${lv.mee.length})` : v.l}</Btn>}
+        <span className="vw-info">
+          {info1 && <span title={info1}>{info1}</span>}
+          {lv2?.code ? (lv2.url ? <button type="button" className="vw-tt" onClick={() => openUrl(lv2.url)} title={`Track & trace${lv2.carrier ? ` van ${lv2.carrier}` : ''} volgen`}><Truck size={12} aria-hidden="true" /> {lv2.carrier || 'track & trace'} {lv2.code}</button>
+            : <small title="Track & trace">{lv2.carrier || 'track & trace'} {lv2.code}</small>)
+            : (o?.supplierRef || o?.kenmerk) ? <small>kenmerk {o.supplierRef || o.kenmerk}</small>
+              : o?.by && info1 && !info1.startsWith('aangevraagd') ? <small>aangevraagd door {o.by}</small> : null}
+        </span>
+        <span className="vw-doe">
+          {v.l && <Btn s icon={lv ? PackageCheck : I} onClick={() => doe(r, v.k)}>{lv ? `Hele levering binnen (${lv.mee.length})` : v.l}</Btn>}
           <Meer s items={meer} label="" />
         </span>
       </div>);
   };
+  const zichtbaar = lijst.filter((r) => !startGroep || r.v.groep === startGroep).length;
 
   return (
     <div className="vw">
-      <div className="sw-balk">
-        <div className="ts-zoek sw-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, ticket, klant, leverancier of track & trace..." /></div>
-      </div>
+      <Filterbalk label="Werklijst filteren" rechts={(filt || startGroep) && <><span>{zichtbaar} van {regels.length} regels</span><button type="button" className="linkknop" onClick={wis}>Filters wissen</button></>}>
+        <div className="ts-zoek sw-zoek"><Search size={15} aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek product, ticket, klant, leverancier of track & trace..." aria-label="Zoeken in de werklijst" /></div>
+        {(klanten.length > 0 || heeftVoorraad || klant) && <WbKeuze label="Klant" leeg="Alle klanten" value={klant} onChange={setKlant} opties={[...(heeftVoorraad ? [[VOORRAAD, 'Voor de voorraad']] : []), ...klanten]} />}
+        {(leveranciers.length > 0 || lev) && <WbKeuze label="Leverancier" leeg="Alle leveranciers" value={lev} onChange={setLev} opties={leveranciers} />}
+        <WbSchakel on={mijn} onChange={setMijn} icon={UserCheck} title="Alleen wat op jou wacht en wat jij aanvroeg of bestelde">Alleen mijn acties</WbSchakel>
+      </Filterbalk>
       {groepen.filter(([g]) => !startGroep || startGroep === g).map(([g, l, Icoon, u]) => {
         const rs = lijst.filter((r) => r.v.groep === g).sort(volgorde);
         if (!rs.length && g !== 'jij' && startGroep !== g) return null;
-        const isDicht = dicht[g] && !zoek && startGroep !== g;
-        const toon = alle[g] || zoek ? rs : rs.slice(0, MAX);
+        const isDicht = dicht[g] && !filt && startGroep !== g;
+        const toon = alle[g] || filt ? rs : rs.slice(0, MAX);
         return (
           <section key={g} className={`sw-groep g-${g}`}>
-            <button type="button" className="sw-kop" aria-expanded={!isDicht} onClick={() => setDicht({ ...dicht, [g]: !isDicht })}><Icoon size={17} /><b>{l}</b><em>{rs.length}</em><small>{u}</small>{isDicht ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</button>
+            {/* v2.161: 'Alles bestellen' staat in de kop van de sectie in plaats van een eigen balk boven de eerste regel */}
+            <div className="vw-kopregel">
+              <button type="button" className="sw-kop" aria-expanded={!isDicht} onClick={() => setDicht({ ...dicht, [g]: !isDicht })}><Icoon size={17} /><b>{l}</b><em>{rs.length}</em><small>{u}</small>{isDicht ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</button>
+              {g === 'jij' && teBestellen.length > 1 && <Btn s icon={Zap} onClick={() => acties.besteld(teBestellen)}
+                title={`${teBestellen.length} producten te bestellen: bestel ze in één keer bij dezelfde leverancier`}>Alles bestellen ({teBestellen.length})</Btn>}
+            </div>
             {!isDicht && <div className="sw-lijst">
-              {g === 'jij' && teBestellen.length > 1 && <div className="vw-alles"><Zap size={15} /><span><b>{teBestellen.length} producten te bestellen.</b> Bestel ze in één keer bij dezelfde leverancier.</span><Btn s icon={Truck} onClick={() => acties.besteld(teBestellen)}>Alles bestellen</Btn></div>}
               {toon.map(rij)}
-              {!rs.length && <div className="sw-niets"><CheckCircle2 size={20} /><span>{zoek ? 'Niets gevonden met deze zoekterm.' : g === 'jij' ? 'Er wacht niets op jou.' : 'Hier staat nu niets.'}</span>{g === 'jij' && !zoek && <Btn s icon={ShoppingCart} onClick={() => acties.bestellen(null)}>Iets laten bestellen</Btn>}</div>}
+              {!rs.length && <div className="sw-niets"><CheckCircle2 size={20} /><span>{filt ? 'Niets gevonden met deze zoekterm of filters.' : g === 'jij' ? 'Er wacht niets op jou.' : 'Hier staat nu niets.'}</span>{g === 'jij' && !filt && <Btn s icon={ShoppingCart} onClick={() => acties.bestellen(null)}>Iets laten bestellen</Btn>}</div>}
               {toon.length < rs.length && <button type="button" className="sw-alles" onClick={() => setAlle({ ...alle, [g]: true })}>Alle {rs.length} tonen</button>}
             </div>}
           </section>);

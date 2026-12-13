@@ -235,6 +235,12 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
     _sync(at)
     sinds = (datetime.now(timezone.utc) - timedelta(days=14)).strftime('%Y-%m-%dT%H:%M:%SZ')
     voor = at.query('CompanyToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'notExist', 'field': 'completedDate'}], VELDEN, 200)
+    try:   # v2.161: ook wat ik zelf de laatste 14 dagen afhandelde (tabblad Afgerond > voor mij)
+        klaar = at.query('CompanyToDos', [{'op': 'eq', 'field': 'assignedToResourceID', 'value': ik['id']}, {'op': 'gte', 'field': 'completedDate', 'value': sinds}],
+                         VELDEN, 200)
+    except ApiFout as e:
+        log.info("To-do's voor mij afgehandeld: %s", e)
+        klaar = []
     try:
         door = at.query('CompanyToDos', [{'op': 'eq', 'field': 'creatorResourceID', 'value': ik['id']}, {'op': 'noteq', 'field': 'assignedToResourceID', 'value': ik['id']},
                                   {'op': 'gte', 'field': 'createDateTime', 'value': sinds}], VELDEN, 200)
@@ -257,13 +263,16 @@ def todo_lijst(c: Ctx, b: dict) -> dict:
             except ApiFout as e:
                 log.info("To-do's door mij (ids): %s", e)
     door = [t for t in door if t.get('assignedToResourceID') != ik['id']]
-    alles = _verrijk(at, voor + door)
+    al_voor = {t['id'] for t in voor}
+    klaar = [t for t in klaar if t['id'] not in al_voor and t.get('completedDate')]
+    alles = _verrijk(at, voor + klaar + door)
     for x in alles:
         if not x['byName'] and x['for'] != ik['id']:
             x['byName'] = ik['name']
-    mijn = [x for x in alles if x['for'] == ik['id']]
-    return {'mine': sorted(mijn, key=lambda x: x['start']), 'byMe': sorted([x for x in alles if x['for'] != ik['id']], key=lambda x: x['created'], reverse=True),
-            'me': ik['name']}
+    mijn = [x for x in alles if x['for'] == ik['id'] and not x['done']]
+    mijn_klaar = [x for x in alles if x['for'] == ik['id'] and x['done']]
+    return {'mine': sorted(mijn, key=lambda x: x['start']), 'mineDone': sorted(mijn_klaar, key=lambda x: x['done'], reverse=True),
+            'byMe': sorted([x for x in alles if x['for'] != ik['id']], key=lambda x: x['created'], reverse=True), 'me': ik['name']}
 
 
 # Geen eigen actie meer (audit X2): het meldingencentrum (meld.lijst) roept dit elke minuut aan.

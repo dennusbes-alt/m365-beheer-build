@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { KlusDock } from './Klus.jsx';
 import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon } from 'lucide-react';
-import logo from './assets/logo.png';
+import logoWit from './assets/logo-wit.png';   // v2.161: inlogscherm in het Justdata-donkerblauw (zoals het tv-aanmeldscherm)
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
 import { AppCtx, doorgeven, openBedrijf, openTicket, resetCache, zetTab } from './store.jsx';
@@ -9,6 +9,7 @@ import { MeldingenKnop, useMeldingCentrum } from './Meldingen.jsx';
 import Zoeken from './Zoeken.jsx';
 import { FUNCTIES } from './functies.js';
 import { Btn, Loading } from './ui.jsx';
+import { loginFout } from './fouten.js';
 import { menselijk } from './fouten.js';
 import { AppLayout, Breadcrumbs, Foutgrens } from './Layout.jsx';
 import Klanten from './Klanten.jsx';
@@ -164,41 +165,49 @@ const VOORAF = {
 const vooraf = (k) => (VOORAF[k] || []).forEach(([n, b]) => act(n, b || {}, { nobusy: true, quiet: true }));
 const VIEWS = Object.fromEntries(MENU.flatMap(([, items]) => items.map(([k, , , C]) => [k, C])));
 
+// v2.161: het echte startscherm in de Justdata-kleursignatuur (donkerblauw verloop, wit logo, cyaan knop 'Nu aanmelden'),
+// met de twee stappen en bij een fout een nette melding in gewone taal (technische tekst inklapbaar voor de app-beheerder).
 function Login({ onDone, versie }) {
   const [stap, setStap] = useState(0);
-  const [fout, setFout] = useState('');
+  const [fout, setFout] = useState(null);
   const start = async () => {
-    setFout(''); setStap(1);
+    setFout(null); setStap(1);
     try {
       const r = await api('auth.login', {}, { nobusy: true, quiet: true });
       setStap(3);
       onDone(r.user);
-    } catch (e) { setFout(e.message); setStap(0); }
+    } catch (e) { setFout(loginFout(e?.techniek || e?.message)); setStap(0); }
   };
   const S = ({ n, t, d }) => (
-    <div className={'step ' + (stap > n ? 'done' : stap >= n && stap ? 'on' : '')}>
-      <span className="nr">{stap > n ? <CheckIcon size={14} /> : n}</span>
-      <div><b>{t}</b><div style={{ fontSize: 12.5 }}>{d}</div></div>
-      {stap === n && <span className="spin" style={{ marginLeft: 'auto' }} />}
-    </div>
+    <li className={'jdl-stap' + (stap > n ? ' klaar' : stap >= n && stap ? ' bezig' : '')}>
+      <span className="jdl-nr">{stap > n ? <CheckIcon size={15} /> : n}</span>
+      <span className="jdl-st"><b>{t}</b><small>{d}</small></span>
+      {stap === n && <span className="jdl-spin" aria-label="Bezig" />}
+    </li>
   );
   return (
-    <div className="splash">
-      <div className="box">
-        <img src={logo} alt="Justdata" />
+    <main className="jdlogin">
+      <div className="jdl-box">
+        <img src={logoWit} alt="Justdata" className="jdl-logo" />
         <h1>Justdata beheer</h1>
-        <p className="sub" style={{ margin: 0 }}>Log in met je Justdata-account. Daarna kies je de klant die je wilt beheren.</p>
-        <div className="steps">
+        <p className="jdl-sub">Log in met je Justdata-account. Daarna kies je de klant die je wilt beheren.</p>
+        <ol className="jdl-stappen">
           <S n={1} t="Inloggen bij Microsoft" d="In je browser, met je Justdata-beheerdersaccount" />
           <S n={2} t="Exchange Online" d="Meestal automatisch, zonder opnieuw je wachtwoord" />
-        </div>
-        {stap ? <Msg kind="info">Rond het inloggen af in het browservenster dat nu opent en kom daarna hier terug.</Msg>
-          : <Btn v="p lg" w onClick={start} icon={ShieldCheck}>Inloggen met je Justdata-account</Btn>}
-        {fout && <Msg kind="err">{fout}</Msg>}
-        <p className="hint" style={{ marginTop: 18 }}>Er wordt niets opgeslagen op deze computer. Als je het programma sluit, ben je automatisch afgemeld.</p>
-        {versie && <p className="hint" style={{ margin: 0, color: 'var(--mu2)' }}>Versie {versie}</p>}
+        </ol>
+        {stap
+          ? <p className="jdl-wacht" role="status">Rond het inloggen af in het browservenster dat nu opent en kom daarna hier terug.</p>
+          : <button type="button" className="jdl-knop" autoFocus onClick={start}>Nu aanmelden</button>}
+        {fout && (
+          <div className="jdl-fout" role="alert">
+            <ShieldAlert size={20} />
+            <div><b>{fout.titel}</b><span>{fout.uitleg}</span>
+              {fout.detail && <details><summary>Details voor de app-beheerder</summary><code>{fout.detail}</code></details>}</div>
+          </div>)}
+        <p className="jdl-stil">Er wordt niets opgeslagen op deze computer. Als je het programma sluit, ben je automatisch afgemeld.</p>
+        {versie && <p className="jdl-stil jdl-versie">Versie {versie}</p>}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -664,7 +673,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
   if (typeof window !== 'undefined') window.__jdPlek = fase === 'app' && info ? `m365:${info.tenantId}:${view}` : fase === 'klanten' ? `start:${eerste}` : '';
   if (typeof window !== 'undefined') window.__jdTerug = terugNaar;
   let inhoud;
-  if (fase === 'boot') inhoud = <div className="splash"><Loading text="Starten..." /></div>;
+  if (fase === 'boot') inhoud = <main className="jdlogin"><div className="jdl-box"><img src={logoWit} alt="Justdata" className="jdl-logo" /><p className="jdl-wacht" role="status">Starten...</p></div></main>;
   else if (fase === 'scherm') inhoud = <Suspense fallback={null}><Scherm tv={!!tv} /></Suspense>;
   else if (fase === 'login' && tv) inhoud = <Suspense fallback={null}><SchermLogin bekend={tv.bekend} /></Suspense>;
   else if (fase === 'login') inhoud = <><Login onDone={(u) => { setUser(u); setFase(u?.scherm ? 'scherm' : 'klanten'); }} versie={versie} />{balk && <div className="updfloat">{balk}</div>}</>;

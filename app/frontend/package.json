@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "node controle-sluitknoppen.mjs && vite build"
   },
   "dependencies": {
     "@fontsource/lato": "5.1.0",

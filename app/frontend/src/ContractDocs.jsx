@@ -2,11 +2,11 @@
 // Alles wat Autotask al weet staat voorgevuld (bedrijf, contactpersonen, kans, pakket uit de contractsamenstelling); de medewerker
 // vult aan wat ontbreekt (bijv. KvK-nummer en ondertekenaar) en maakt de documenten als PDF (om te tekenen) en/of Word (om te bewerken).
 import { useEffect, useRef, useState } from 'react';
-import { BellRing, CheckCircle2, ChevronDown, ChevronRight, ClipboardPen, FileSignature, FileText, FolderOpen, History, Mail, Pencil, Plus, RefreshCw, Search, Send, ShieldX, Trash2 } from 'lucide-react';
-import { Avatar, Hero, Kpi } from './Rijk.jsx';
+import { BellRing, CheckCircle2, ChevronDown, ChevronRight, FileSignature, FileText, FolderOpen, History, Mail, Pencil, Plus, Search, Send, Trash2 } from 'lucide-react';
+import { Filterbalk, KpiStrook, StatusPill } from './Rijk.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Chip, Loading } from './ui.jsx';
+import { Btn, Chip, Leeg, Loading, Vernieuw } from './ui.jsx';
 import { berichtTekst, ContactKeuze, contactVoorstel, KlantBericht, SignifyLijst, signifyStatus, SignifyVersturen } from './Signify.jsx';
 import { OfferteRegels, eur as eurNl, offerteTotalen } from './OfferteRegels.jsx';
 
@@ -600,13 +600,9 @@ const STAPPEN = [
 const STAP_NR = { gegevens: 1, concept: 1, gemaakt: 2, tekenen: 3, mislukt: 3, getekend: 4 };
 const STAP_KLEUR = { getekend: 'g', tekenen: 'b', mislukt: 'o', gemaakt: '', concept: '', gegevens: '' };
 
-function StapBalk({ stap }) {
-  const n = STAP_NR[stap] || 1;
-  return (
-    <span className="cd-stappen" title="Gegevens · gemaakt · verstuurd · getekend">
-      {[1, 2, 3, 4].map((i) => <i key={i} className={i > n ? '' : stap === 'getekend' ? 'g' : stap === 'mislukt' && i === n ? 'r' : 'a'} />)}
-    </span>);
-}
+// v2.161: één statuslabel per klant in plaats van vier streepjes (zelfde stappen)
+const STAP_PILL = { gegevens: ['mu', 'Gegevens ingevuld'], concept: ['mu', 'Concept'], gemaakt: ['b', 'Gemaakt, niet verstuurd'], tekenen: ['o', 'Wacht op ondertekening'],
+  getekend: ['g', 'Getekend (Go)'], mislukt: ['r', 'Geweigerd / ingetrokken'] };
 
 export function ContractDocsOverzicht({ onTelling }) {
   const [d, setD] = useState(null);
@@ -626,42 +622,44 @@ export function ContractDocsOverzicht({ onTelling }) {
   const zoek = q.trim().toLowerCase();
   const lijst = d.customers.filter((x) => stapIn(x, filter) && (!zoek || x.company.toLowerCase().includes(zoek)));
   const nieuw = async () => { await contractDocsKiezen(); laad(false); };
-  const KPI = { gegevens: [ClipboardPen, 'c', 'gegevens ingevuld of concept'], gemaakt: [FileText, 'b', 'klaar om te versturen'], tekenen: [FileSignature, 'o', 'verstuurd, nog niet getekend'],
-    getekend: [CheckCircle2, 'g', 'Go: alles getekend'], mislukt: [ShieldX, 'r', 'opnieuw versturen'] };
+  const KPI = { gegevens: ['', 'gegevens ingevuld of concept', 'Gegevens'], gemaakt: ['b', 'klaar om te versturen', 'Gemaakt'], tekenen: ['o', 'verstuurd, nog niet getekend', 'Tekenen'],
+    getekend: ['g', 'Go: alles getekend', 'Getekend'], mislukt: ['r', 'opnieuw versturen', 'Mislukt'] };
   return (
-    <div className="cd">
-      <Hero icon={FileSignature} titel="Contractdocumenten" sub={`NDA, verwerkersovereenkomst en SLA: gegevens invullen, maken en laten tekenen${d.signify ? ' via Signify of per e-mail' : ' per e-mail'}.`}
-        acties={<><Btn v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn><Btn icon={RefreshCw} onClick={() => laad(true)} title="Ook de stand bij Signify opnieuw ophalen">Vernieuwen</Btn></>}>
-        <Kpi icon={FileText} n={d.customers.length} l="Klanten" s="met contractdocumenten" k="n" on={!filter} onClick={() => setFilter('')} />
-        {STAPPEN.filter((s) => s.k).map((s) => { const [I, k, sub] = KPI[s.k] || [FileText, 'b', '']; return <Kpi key={s.k} icon={I} n={tel(s.k)} l={s.l} s={sub} k={k} on={filter === s.k} onClick={() => setFilter(filter === s.k ? '' : s.k)} />; })}
-      </Hero>
-      <div className="sw-balk">
-        <div className="ts-zoek sw-zoek" style={{ marginLeft: 0 }}><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>
-        <span className="hint" style={{ margin: 0, flex: 1 }}>Klik op een klant voor alle versies. Verkeerd gemaakt? Haal de versie daar weg en maak hem opnieuw.</span>
-      </div>
+    <div className="cd cd-overzicht">
+      <KpiStrook className="cd-strook" label="Contractdocumenten per stap" items={[
+        { key: 'alle', l: 'Klanten', n: d.customers.length, s: 'met contractdocumenten', on: !filter, onClick: () => setFilter(''), title: 'Klik: alle klanten' },
+        ...STAPPEN.filter((s) => s.k).map((s) => { const [k, sub, kort] = KPI[s.k] || ['b', '', s.l]; const n = tel(s.k); return { key: s.k, l: kort, n, s: sub, k: k || undefined, stil: !n, on: filter === s.k, onClick: () => setFilter(filter === s.k ? '' : s.k), title: `${s.l}. Klik: alleen deze stap` }; }),
+      ]} rechts={<><Btn s v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn><Vernieuw s label="" title="Vernieuwen (ook de stand bij Signify opnieuw ophalen)" onClick={() => laad(true)} /></>} />
+      <Filterbalk className="cd-werkbalk" label="Contractdocumenten zoeken">
+        <div className="ts-zoek sw-zoek"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." aria-label="Zoek klant" /></div>
+        <span className="cd-tip">{lijst.length} {lijst.length === 1 ? 'klant' : 'klanten'}{filter ? ` · ${STAPPEN.find((s) => s.k === filter)?.l.toLowerCase()}` : ''} · klik op een klant voor alle versies; verkeerd gemaakt? Haal de versie daar weg en maak hem opnieuw.</span>
+      </Filterbalk>
       {fout && <Msg kind="warn">{fout}</Msg>}
       <div className="cd-lijst">
-        {!lijst.length && <div className="rk-leeg"><FileSignature size={34} /><b>{d.customers.length ? 'Geen klanten in deze stap' : 'Nog geen contractdocumenten'}</b>
-          <span>{d.customers.length ? 'Kies een andere tegel of wis het zoeken.' : 'Begin met Nieuwe documenten (of vanuit een kans).'}</span></div>}
-        {lijst.map((x) => (
+        {!lijst.length && (d.customers.length
+          ? <Leeg icon={FileSignature} titel="Geen klanten in deze stap" uitleg={zoek ? 'Niets gevonden met deze zoekterm.' : 'Kies een andere stap in de strook.'}><Btn s onClick={() => { setFilter(''); setQ(''); }}>Alles tonen</Btn></Leeg>
+          : <Leeg icon={FileSignature} titel="Nog geen contractdocumenten" uitleg="Begin met Nieuwe documenten (of vanuit een kans)."><Btn s v="p" icon={Plus} onClick={nieuw}>Nieuwe documenten</Btn></Leeg>)}
+        {lijst.map((x) => {
+          const [pk, pl] = STAP_PILL[x.step] || ['mu', x.stepText || 'Gegevens'];
+          return (
           <div key={x.companyId} className={`cd-kaart s-${x.step}${open === x.companyId ? ' open' : ''}`}>
-            <div className="cd-rij" onClick={() => setOpen(open === x.companyId ? null : x.companyId)}>
-              <Avatar t={x.company} />
+            <div className="cd-rij cd-rij2" role="button" tabIndex={0} aria-expanded={open === x.companyId} onClick={() => setOpen(open === x.companyId ? null : x.companyId)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(open === x.companyId ? null : x.companyId); } }}>
               <span className="cd-naam"><b>{x.company}</b><small>{x.step === 'getekend' ? (['nda', 'vwo', 'sla'].every((k) => x.signed?.[k]) ? 'Go: alles getekend' : 'Wat verstuurd is, is getekend') : x.stepText}{x.last ? ` · bijgewerkt ${datumNl(x.last)}` : ''}</small></span>
+              <span className="cd-pill"><StatusPill k={pk} title={`Stap ${STAP_NR[x.step] || 1} van 4: gegevens · gemaakt · verstuurd · getekend`}>{pl}</StatusPill></span>
               <span className="cd-docs">
                 {Object.keys(d.docs).map((k) => {
                   const env = x.envelopes.find((e) => (e.docs || []).includes(k));
-                  const [st, t, I] = x.signed?.[k] ? ['g', `Getekend ${x.signed[k].at || ''}`, CheckCircle2] : env?.status === 'SHARED' ? ['b', 'Wacht op ondertekening', FileSignature]
+                  const [st, tt, I] = x.signed?.[k] ? ['g', `Getekend ${x.signed[k].at || ''}`, CheckCircle2] : env?.status === 'SHARED' ? ['b', 'Wacht op ondertekening', FileSignature]
                     : x.versions.some((v) => (v.docs || []).includes(k)) ? ['m', 'Gemaakt, niet verstuurd', FileText] : ['x', 'Nog niet gemaakt', null];
-                  return <span key={k} className={`cd-doc d-${st}`} title={`${DOC_KORT[k]}: ${t}`}>{I && <I size={12} />}{DOC_KORT[k]}</span>;
+                  return <span key={k} className={`cd-doc d-${st}`} title={`${DOC_KORT[k]}: ${tt}`}>{I && <I size={12} />}{k === 'vwo' ? 'VWO' : DOC_KORT[k]}</span>;
                 })}
               </span>
-              {x.missing > 0 && <Chip k="o">{x.missing} ontbreekt</Chip>}
-              <span className="cd-stand"><StapBalk stap={x.step} /><small>stap {STAP_NR[x.step] || 1} van 4</small></span>
+              <span className="cd-mist">{x.missing > 0 && <Chip k="o">{x.missing} ontbreekt</Chip>}</span>
               {open === x.companyId ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
             </div>
             {open === x.companyId && <KlantDocs x={x} d={d} gen={gen} herlaad={() => laad(false)} />}
-          </div>))}
+          </div>);
+        })}
       </div>
     </div>);
 }

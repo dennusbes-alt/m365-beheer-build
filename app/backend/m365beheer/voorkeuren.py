@@ -48,7 +48,7 @@ def recent(c: Ctx, b: dict) -> dict:
 
 
 # Weergave van de zijbalk (ingeklapt, geopende menugroep). Lokaal bestand: localStorage is na een herstart leeg (andere poort).
-_UI_SLEUTELS = {'compact': (bool, type(None)), 'groep': (str,)}
+_UI_SLEUTELS = {'compact': (bool, type(None)), 'groep': (str,), 'sdMeer': (bool,), 'salesWeergave': (str,), 'tvDirect': (bool,)}   # sdMeer: Servicedesk L1/L2 'Meer inzicht' open; salesWeergave: lijst|pipeline; tvDirect: ticketvenster 'Direct naar' open (v2.161)
 
 
 @api('prefs.ui')
