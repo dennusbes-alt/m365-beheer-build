@@ -5,7 +5,7 @@ import { AlertTriangle, XCircle, Archive, History, Pause, Play, Square, Timer, C
 import { zetActiefTicket, TicketKiezen } from './ActiefTicket.jsx';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, csv, dt, Kies } from './ui.jsx';
+import { Btn, Card, Chip, Loading, csv, dt, Kies, Vernieuw } from './ui.jsx';
 import { Avatar, Hero, TegelKpi } from './Rijk.jsx';
 
 const SaasBeheer = lazy(() => import('./SaasBeheer.jsx'));
@@ -197,7 +197,7 @@ function SaasSeats({ id, klant }) {
       if (!await act('bk.saas.seat', { id, type, ids, actie }, { msg: 'Wijzigen in Datto SaaS Protection...' })) return;
     }
     toast(`${lijst2.length} onderdeel/onderdelen bijgewerkt in Datto.`, 'g');
-    setKies([]); setR(null); laad(true);
+    setKies([]); laad(true);
   };
   const toon = alles || lijst.length <= 30 ? lijst : [...problemen, ...lijst.filter((s) => !problemen.includes(s))].slice(0, Math.max(30, problemen.length));
   const n = r.counts || {};
@@ -220,7 +220,7 @@ function SaasSeats({ id, klant }) {
           {Object.entries(r.perType || {}).map(([k, v]) => <option key={k} value={k}>{k} ({v})</option>)}
         </select>
         <input type="text" placeholder="Zoek naam of adres..." value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
-        <Btn s icon={RefreshCw} onClick={() => { setR(null); laad(true); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad(true)} />
       </div>
       {fout && <Msg kind="err">{fout}</Msg>}
       {(r.errors || []).map((e) => <Msg key={e} kind="warn">{e}</Msg>)}
@@ -245,7 +245,7 @@ function SaasSeats({ id, klant }) {
               <td><small>{tijd(s.last)}</small></td>
               <td><small>{s.message}</small></td>
               <td style={{ whiteSpace: 'nowrap' }}>
-                {(['unprotected', 'archived', 'paused'].includes(s.status) || s.licensed) && s.remoteId && <Btn s v={s.licensed ? 'p' : ''} icon={ShieldPlus} onClick={() => seatActie([s], 'activeren')} title="Beschermen in Datto SaaS Protection">Beschermen</Btn>}
+                {(['unprotected', 'archived', 'paused'].includes(s.status) || s.licensed) && s.remoteId && <Btn s icon={ShieldPlus} onClick={() => seatActie([s], 'activeren')} title="Beschermen in Datto SaaS Protection">Beschermen</Btn>}
                 {!['unprotected'].includes(s.status) && <Btn s icon={History} onClick={() => restoreStarten({ source: 'Datto SaaS Protection', name: s.name + (s.address ? ` (${s.address})` : ''), customer: klant || '', kind: s.typeLabel, saasId: id, restore: 'saas', seatType: s.type, address: s.address || s.name })} title="Restore starten (in de Datto-portal, met ticket en tijd)">Restore</Btn>}
               </td>
             </tr>))}</tbody>
@@ -394,7 +394,7 @@ export default function Backup() {
                   <span className="bk-controle">{c ? <><b className={`bk-uitkomst k-${KLEUR[c.result] || 'mu'}`}>{c.result}</b><small>{dt(c.at)} · {c.by}</small></> : <small>nog nooit gecontroleerd</small>}</span>
                   <span className="bk-acties" onClick={(e) => e.stopPropagation()}>
                     {gedaan ? <span className="bk-gedaan"><CheckCircle2 size={16} />vandaag gedaan</span> : <>
-                      <Btn s v="p" icon={ClipboardCheck} onClick={() => afvinken([k.name])}>Afvinken</Btn>
+                      <Btn s icon={ClipboardCheck} onClick={() => afvinken([k.name])}>Afvinken</Btn>
                       <Btn s onClick={() => afvinken([k.name], true)} title="Afvinken met afwijking of opmerking">...</Btn></>}
                   </span>
                   {isOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}

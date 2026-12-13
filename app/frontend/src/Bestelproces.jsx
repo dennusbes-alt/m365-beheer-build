@@ -111,7 +111,7 @@ export function Bestelproces({ d, laad, acties }) {
               </div>
             </div>
             {o.status !== 'binnen' && <div className="btns" style={{ margin: 0 }}>
-              {d.canEdit && o.status === 'open' && <Btn s v="p" icon={Truck} onClick={() => acties.besteld([o.id])}>Besteld</Btn>}
+              {d.canEdit && o.status === 'open' && <Btn s icon={Truck} onClick={() => acties.besteld([o.id])}>Besteld</Btn>}
               {d.canEdit && o.status === 'besteld' && <Btn s icon={Undo2} onClick={() => acties.besteld([o.id], true)} title="Terug naar te bestellen" />}
               {o.status === 'open' && <Btn s icon={Mail} onClick={async () => { if (await act('vr.bestelmail', { id: o.id }, { msg: 'E-mail aan sales versturen...' })) toast('Sales is per e-mail ingelicht.', 'g'); }} title="Sales (opnieuw) per e-mail inlichten" />}
               <Btn s icon={Link2} onClick={() => koppel(o)} title="Koppelen aan ticket, project(taak), offerte of voorraad" />

@@ -276,7 +276,7 @@ export default function LicentieVergelijk({ tabs }) {
         {d.tasks?.length > 0 && <Card title={`In Pax8 aanpassen (${d.tasks.length})`} icon={ClipboardCheck}>
           <div className="hint" style={{ marginTop: 0 }}>Doe dit in het Pax8-portaal en vink het daarna af. Autotask is al aangepast.</div>
           {d.tasks.map((t) => <div key={t.id} className="lv-taak"><span><b>{t.company}</b> · {t.name} ({t.short}): <b>{t.from} → {t.to}</b><small>{t.by}, {t.at}</small></span>
-            <Btn s v="p" icon={CheckCircle2} onClick={() => taak(t)}>Gedaan in Pax8</Btn></div>)}
+            <Btn s icon={CheckCircle2} onClick={() => taak(t)}>Gedaan in Pax8</Btn></div>)}
         </Card>}
         <div ref={lijstRef} className="lv-balk-acties">
           <div className="ts-zoek" style={{ margin: 0, flex: 1 }}><Search size={14} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek klant..." /></div>

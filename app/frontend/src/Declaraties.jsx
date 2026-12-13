@@ -210,7 +210,7 @@ export default function Declaraties() {
               <td>{x.files.map((f) => <button key={f.idx} type="button" className="dc-bijl" onClick={() => open(x, f)} title="Openen"><Paperclip size={12} />{f.name}</button>)}</td>
               <td><Chip k={STATUS[x.status]?.[1]}>{STATUS[x.status]?.[0]}</Chip></td>
               <td style={{ whiteSpace: 'nowrap' }}>{x.status === 'open' && <div className="btns" style={{ margin: 0 }}>
-                <Btn s v="p" icon={Check} onClick={() => klaar([x.id])}>Afgehandeld</Btn><Btn s icon={XCircle} onClick={() => afwijzen(x)}>Afwijzen</Btn></div>}</td>
+                <Btn s icon={Check} onClick={() => klaar([x.id])}>Afgehandeld</Btn><Btn s icon={XCircle} onClick={() => afwijzen(x)}>Afwijzen</Btn></div>}</td>
             </tr>))}</tbody></table>
         {!lijst.length && <div className="hint" style={{ padding: 10 }}>{st === 'open' ? 'Geen open declaraties.' : 'Niets gevonden.'}</div>}
       </Card>

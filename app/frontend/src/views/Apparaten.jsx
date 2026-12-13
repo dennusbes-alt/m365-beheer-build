@@ -204,7 +204,7 @@ function DBit({ d }) {
                 {sleutels[k.id] && (
                   <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
                     <div className="pw" style={{ fontSize: 17, letterSpacing: 1 }}>{sleutels[k.id]}</div>
-                    <div className="n"><Btn s v="p" icon={Copy} onClick={() => navigator.clipboard.writeText(sleutels[k.id]).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt, selecteer de sleutel handmatig.', 'e'))}>Kopieer</Btn></div>
+                    <div className="n"><Btn s icon={Copy} onClick={() => navigator.clipboard.writeText(sleutels[k.id]).then(() => toast('Gekopieerd.', 'g'), () => toast('Kopiëren is niet gelukt, selecteer de sleutel handmatig.', 'e'))}>Kopieer</Btn></div>
                   </div>
                 )}
               </td>
@@ -326,7 +326,7 @@ function BitlockerZoeken({ onOpen }) {
                     {sleutels[k.id] && (
                       <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
                         <div className="pw" style={{ fontSize: 17, letterSpacing: 1 }}>{sleutels[k.id]}</div>
-                        <div className="n"><Btn s v="p" icon={Copy} onClick={() => navigator.clipboard.writeText(sleutels[k.id]).then(() => toast('Gekopieerd.', 'g'))}>Kopieer</Btn></div>
+                        <div className="n"><Btn s icon={Copy} onClick={() => navigator.clipboard.writeText(sleutels[k.id]).then(() => toast('Gekopieerd.', 'g'))}>Kopieer</Btn></div>
                       </div>
                     )}
                   </td>

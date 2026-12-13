@@ -79,7 +79,7 @@ export default function Readiness({ naam, titel, intro, scoreLabel, refLabel, pd
         <Card title="Per onderdeel">
           {d.categories.map((c) => (
             <div key={c.name} style={{ marginBottom: 9 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><b>{c.name}</b><span style={{ color: `var(--${kleur(c.score)})`, fontWeight: 900 }}>{c.score}%</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><b>{c.name}</b><span style={{ color: `var(--${kleur(c.score)})`, fontWeight: 700 }}>{c.score}%</span></div>
               <div className="bar"><i style={{ width: `${c.score}%`, background: `var(--${kleur(c.score)})` }} /></div>
             </div>))}
         </Card>
@@ -99,7 +99,7 @@ export default function Readiness({ naam, titel, intro, scoreLabel, refLabel, pd
                   <br /><small className="hint">{x.category}{x.ref ? ` · ${refLabel} ${x.ref}` : ''}</small></td>
                 <td><Chip k={k}>{lbl}</Chip></td>
                 <td className="r">{x.gainPct ? <b>+{x.gainPct}%</b> : '-'}</td>
-                <td onClick={(e) => e.stopPropagation()}>{x.fix ? <Btn s v="p" icon={Zap} onClick={() => toepassen(x)}>Toepassen</Btn> : <small className="hint">{x.status === 'ok' ? '' : 'handmatig'}</small>}</td>
+                <td onClick={(e) => e.stopPropagation()}>{x.fix ? <Btn s icon={Zap} onClick={() => toepassen(x)}>Toepassen</Btn> : <small className="hint">{x.status === 'ok' ? '' : 'handmatig'}</small>}</td>
               </tr>,
               isOpen && (
                 <tr key={x.key + '-d'}><td /><td colSpan={4} style={{ background: 'var(--bg)' }}>

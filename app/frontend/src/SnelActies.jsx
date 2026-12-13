@@ -53,15 +53,17 @@ export async function escalerenTickets(tickets) {
 export const kanEscaleren = (t, o) => !!o?.l2Queue && String(t.queueId ?? '') !== String(o.l2Queue) && !t.escalated;
 
 // De drie knoppen. t = ticket {id, assignedId, queueId, escalated, ...}; klaar = na een actie (lijst verversen)
-export function SnelActies({ t, klaar, openen = true, compact = false, escaleren = true }) {
+// v2.158: hoofd = Oppakken als hoofdknop (alleen waar het de enige is, bijv. het ticketvenster); in lijsten secundair.
+// mee = knop Meewerken (in het ticketvenster staat dat al bij Gegevens > Tweede behandelaars; Toewijzen kent ook 'mee').
+export function SnelActies({ t, klaar, openen = true, compact = false, escaleren = true, hoofd = true, mee = true }) {
   const o = useOpties();
   const mijn = o?.me && String(t.assignedId) === String(o.me.id);
   const na = (ok) => { if (ok && klaar) klaar(); };
   return (
     <span className={`snelacties${compact ? ' compact' : ''}`} onClick={(e) => e.stopPropagation()}>
-      {!mijn && <Btn s v="p" icon={Hand} onClick={async () => na(await oppakkenTickets([t.id], { openen }))} title="Aan mij toewijzen, op In Progress en openen">Oppakken</Btn>}
+      {!mijn && <Btn s v={hoofd ? 'p' : ''} icon={Hand} onClick={async () => na(await oppakkenTickets([t.id], { openen }))} title="Aan mij toewijzen, op In Progress en openen">Oppakken</Btn>}
       <ToewijzenKnop o={o} t={t} onKies={async (m) => na(await toewijzenTickets([t.id], m.id, m.name))} compact={compact} />
-      <MeewerkenKnop t={t} klaar={klaar} compact={compact} />
+      {mee && <MeewerkenKnop t={t} klaar={klaar} compact={compact} />}
       {escaleren && kanEscaleren(t, o) && <Btn s v="esc" icon={ArrowUpFromLine} onClick={async () => na(await escalerenTickets([t]))} title="Naar Level 2, met de reden als notitie (status Escalated)">{compact ? 'Escaleren' : 'Escaleren naar L2'}</Btn>}
     </span>);
 }

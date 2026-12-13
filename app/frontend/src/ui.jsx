@@ -1,6 +1,6 @@
 // Herbruikbare bouwstenen voor de schermen.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Search, Inbox, RefreshCw } from 'lucide-react';
+import { Search, Inbox, RefreshCw, MoreHorizontal } from 'lucide-react';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
@@ -110,6 +110,37 @@ export function Vernieuw({ onClick, s: klein, label = 'Vernieuwen', title }) {
     try { await Promise.all([Promise.resolve(onClick && onClick()).catch(() => {}), min]); } finally { setBezig(false); }
   };
   return <Btn s={klein} icon={RefreshCw} onClick={klik} disabled={bezig} v={bezig ? 'draait' : ''} title={title || 'Opnieuw ophalen; je houdt de huidige lijst in beeld'}>{bezig ? 'Bijwerken...' : label}</Btn>;
+}
+
+/** v2.158: minder knoppen tegelijk: de belangrijkste acties blijven zichtbaar, de rest staat onder 'Meer'.
+ *  items = [{ icon, label, onClick, title, v: 'd' (rood), hidden }]; s = klein; label = tekst van de knop. */
+export function MeerMenu({ items, s: klein = true, label = 'Meer', title = 'Meer acties' }) {
+  const [open, setOpen] = useState(false);
+  const [links, setLinks] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const weg = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const dicht = () => setOpen(false);
+    document.addEventListener('mousedown', weg);
+    document.addEventListener('keydown', esc, true);
+    ['jd-ticket', 'jd-taak', 'jd-bedrijf', 'jd-start'].forEach((n) => window.addEventListener(n, dicht));
+    return () => { document.removeEventListener('mousedown', weg); document.removeEventListener('keydown', esc, true); ['jd-ticket', 'jd-taak', 'jd-bedrijf', 'jd-start'].forEach((n) => window.removeEventListener(n, dicht)); };
+  }, [open]);
+  const lijst = (items || []).filter((x) => x && !x.hidden);
+  if (!lijst.length) return null;
+  return (
+    <span className="meer-knop" ref={ref} onClick={(e) => e.stopPropagation()}>
+      <Btn s={klein} icon={MoreHorizontal} aria-haspopup="menu" aria-expanded={open} title={title}
+        onClick={() => { const r = ref.current?.getBoundingClientRect(); setLinks(!!r && r.right < 260); setOpen(!open); }}>{label}</Btn>
+      {open && (
+        <div className={`meer-menu${links ? ' links' : ''}`} role="menu">
+          {lijst.map(({ icon: I, label: l, onClick, title: t, v }) => (
+            <button key={l} type="button" role="menuitem" className={v === 'd' ? 'd' : undefined} title={t}
+              onClick={() => { setOpen(false); if (onClick) onClick(); }}>{I && <I size={16} />}<span>{l}</span></button>))}
+        </div>)}
+    </span>);
 }
 
 /** v2.157: lege staat met uitleg en een vervolgstap (in plaats van alleen 'Geen ...').

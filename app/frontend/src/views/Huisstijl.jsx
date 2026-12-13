@@ -197,7 +197,7 @@ function Beeld({ k, naam, uitleg, url, info, onKies, onWeg }) {
     <div className="hs-beeld" onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} style={over ? { background: '#eaf6fc' } : undefined}
       onDrop={(e) => { e.preventDefault(); setOver(false); const x = e.dataTransfer.files?.[0]; if (x) onKies(x); }}>
       <div style={{ flex: '0 0 110px' }}>
-        <div style={{ width: 110, height: 52, border: '1px dashed var(--bd)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        <div style={{ width: 110, height: 52, border: '1px dashed var(--bd)', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: 'repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px', overflow: 'hidden' }}>
           {url ? <img src={url} alt="" style={{ maxWidth: '100%', maxHeight: '100%' }} /> : <span className="hint" style={{ margin: 0 }}>geen</span>}
         </div>
@@ -229,7 +229,7 @@ function Voorbeeld({ f }) {
     </div>
   );
   return (
-    <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--bd)' }}>
+    <div style={{ borderRadius: 6, overflow: 'hidden', border: '1px solid var(--bd)' }}>
       <div style={{ height: 360, display: 'flex', ...(split ? { background: '#fff' } : achter) }}>
         {split && <div style={{ flex: 1, ...achter }} />}
         <div style={{ flex: split ? 'none' : 1, width: split ? 290 : undefined, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{vak}</div>

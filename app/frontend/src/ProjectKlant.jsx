@@ -90,7 +90,7 @@ export function Voortgang({ d, v, opties, onBericht, onTaak }) {
               {f.state === 'af' && f.id !== null && (
                 g ? <button type="button" className="pk-gestuurd" onClick={() => onBericht({ kind: 'fase', phaseId: f.id })} title={`Verstuurd op ${g.at} door ${g.by} aan ${g.to.join(', ')}. Klik om opnieuw te sturen.`}>
                   <CheckCircle2 size={13} /> Rapport verstuurd {g.at.slice(0, 10).split('-').reverse().join('-')}</button>
-                  : <Btn s v="p" icon={Send} onClick={() => onBericht({ kind: 'fase', phaseId: f.id })} title="Fase afgerond: rapport (PDF) van deze fase per e-mail naar de klant">Rapport naar klant</Btn>)}
+                  : <Btn s icon={Send} onClick={() => onBericht({ kind: 'fase', phaseId: f.id })} title="Fase afgerond: rapport (PDF) van deze fase per e-mail naar de klant">Rapport naar klant</Btn>)}
             </div>);
         })}
       </div>
@@ -106,7 +106,7 @@ export function Communicatie({ opties, onBericht }) {
   return (
     <div className="mg-kaart pk-comm">
       <h3><span><History size={17} />Communicatie met de klant</span>
-        <Btn s v="p" icon={Mail} onClick={() => onBericht({ kind: 'voortgang' })}>Klant informeren</Btn></h3>
+        <Btn s icon={Mail} onClick={() => onBericht({ kind: 'voortgang' })}>Klant informeren</Btn></h3>
       {!h.length && <div className="hint">Nog niets naar de klant gestuurd vanuit dit project. Stuur bij de start de planning, tussendoor een voortgangsupdate en per afgeronde fase het rapport.</div>}
       {lijst.map((x, i) => (
         <div key={i} className="pk-comm-r">

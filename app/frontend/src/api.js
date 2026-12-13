@@ -1,5 +1,5 @@
 // Verbinding met de lokale Python-backend.
-import { fout, menselijk } from './fouten.js';
+import { fout, menselijk, vertaalFouten } from './fouten.js';
 import { busy, toast, werk } from './overlays.jsx';
 
 const q = new URLSearchParams(location.search);
@@ -119,6 +119,7 @@ async function uitvoeren(name, body, opts) {
     toonLog(j.log);
     if (!j.ok && j.relogin) window.dispatchEvent(new Event('jd-aanmelden'));   // aanmelding verlopen: balk 'Opnieuw aanmelden'
     if (!j.ok) throw fout(j.error || 'Onbekende fout', { link: j.link || '', gdap: j.gdap || '', klantLogin: !!j.klantLogin });
+    if (j.data && typeof j.data === 'object') vertaalFouten(j.data);   // v2.157.1: fouten in het antwoord zelf ook in gewone taal
     if (TICKET_WIJZIGING.has(name)) gewijzigd(name);
     if (name === 'sd.ticket' || name === 'ts.ticket' || name === 'rmm.ticket') setTimeout(() => gewijzigd(name, true), 8000);   // v2.126.5: Autotask zoekt een net aangemaakt ticket soms pas na een paar seconden
     if (j.stale && opts.onVers) {   // bekend antwoord direct getoond; het verse antwoord erachteraan (achtergrond)

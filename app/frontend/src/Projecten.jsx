@@ -7,7 +7,7 @@ import { act, api, lees } from './api.js';
 import { Wanneer } from './TicketInvoer.jsx';
 import { BuitenContract } from './Niveau.jsx';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, Kies, Vernieuw } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, Kies, MeerMenu, Vernieuw } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { doorgeven } from './store.jsx';
 import { ProjectDocumentatie } from './Documentatie.jsx';
@@ -71,16 +71,16 @@ function Templates({ terug, onOpen }) {
         <div key={s.key} className="tp-kaart"><b>{s.name}</b>
           <div className="hint" style={{ margin: 0 }}>{s.about}</div>
           <div className="sdq-meta"><span>{s.phases} fasen</span><span>{s.tasks} taken</span><span>{nl(s.hours, 1)} uur</span>{s.t && !s.t.std ? <Chip k="g">in Autotask</Chip> : <Chip k="o">nog niet aangemaakt</Chip>}</div>
-          <div className="btns">{s.t && !s.t.std ? <><Btn s v="p" onClick={() => gebruik(s.t)}>Project maken</Btn><Btn s onClick={() => onOpen(s.t.id)}>Openen en aanpassen</Btn></>
-            : d.canEdit && <Btn s v="p" onClick={() => klaarzetten([s.key])}>Klaarzetten in Autotask</Btn>}</div>
+          <div className="btns">{s.t && !s.t.std ? <><Btn s onClick={() => gebruik(s.t)}>Project maken</Btn><Btn s onClick={() => onOpen(s.t.id)}>Openen en aanpassen</Btn></>
+            : d.canEdit && <Btn s onClick={() => klaarzetten([s.key])}>Klaarzetten in Autotask</Btn>}</div>
         </div>))}</div></div>)}
       <h3 style={{ margin: 0 }}>Eigen templates ({eigen.length})</h3>
       <div className="tp-raster">{eigen.map((t) => (
         <div key={t.id} className="tp-kaart"><b>{t.name}</b><div className="hint" style={{ margin: 0 }}>{t.description}</div>
-          <div className="btns"><Btn s v="p" onClick={() => gebruik(t)}>Project maken</Btn><Btn s onClick={() => onOpen(t.id)}>Openen en aanpassen</Btn>
+          <div className="btns"><Btn s onClick={() => gebruik(t)}>Project maken</Btn><Btn s onClick={() => onOpen(t.id)}>Openen en aanpassen</Btn>
             {d.canEdit && <Btn s onClick={() => nieuw(String(t.id), `${t.name} (kopie)`)}>Kopie</Btn>}{d.canEdit && <Btn s icon={Archive} onClick={() => weg(t)} title="Op inactief: verdwijnt uit de lijst">Weghalen</Btn>}</div>
         </div>))}
-        {!eigen.length && <div className="hint">Nog geen eigen templates.</div>}</div>
+        {!eigen.length && <div className="hint">Nog geen eigen templates.{d.canEdit ? ' Maak er een met Nieuw template bovenin; daarna kun je er met één klik een project van maken.' : ''}</div>}</div>
     </div>);
 }
 
@@ -254,13 +254,16 @@ function Project({ id, terug, template = false }) {
           <select value={p.leadId || ''} onChange={(e) => e.target.value && projectWijzig({ leadId: +e.target.value })} title="Projectleider" style={{ width: 'auto' }}>
             <option value="">Geen projectleider: kies wie het uitvoert...</option>{d.people.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
-          {!template && <Btn s v="p" icon={Mail} onClick={() => ctx.onBericht({ kind: 'voortgang' })} title="E-mail aan de klant vanuit je eigen mailbox, met het voortgangs- of faserapport als PDF">Klant informeren</Btn>}
+          {!template && <Btn s icon={Mail} onClick={() => ctx.onBericht({ kind: 'voortgang' })} title="E-mail aan de klant vanuit je eigen mailbox, met het voortgangs- of faserapport als PDF">Klant informeren</Btn>}
           <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
-          <Btn s icon={FolderPlus} onClick={nieuweFase} title="Nieuwe fase in dit project">Fase toevoegen</Btn>
           <Btn s icon={Plus} onClick={() => nieuweTaak(null)} title="Nieuwe taak in dit project">Taak toevoegen</Btn>
           <Btn s icon={CheckCircle2} onClick={async () => { if (await afsluiten([p.id], 'complete')) terug(); }} title="Project afronden">Afronden</Btn>
-          <Btn s icon={Archive} onClick={async () => { if (await afsluiten([p.id], 'inactive')) terug(); }} title="Staat er ten onrechte: op inactief, weg uit het overzicht">Ten onrechte</Btn>
-          {p.url && <Btn s icon={ExternalLink} onClick={() => act('open.url', { url: p.url }, { nobusy: true, quiet: true })} title="Openen in Autotask" />}
+          {/* v2.158: zelden nodig, dus onder Meer (de kop past zo op een laptop op een regel) */}
+          <MeerMenu items={[
+            { icon: FolderPlus, label: 'Fase toevoegen', title: 'Nieuwe fase in dit project', onClick: nieuweFase },
+            { icon: Archive, label: 'Ten onrechte (op inactief)', title: 'Staat er ten onrechte: op inactief, weg uit het overzicht', onClick: async () => { if (await afsluiten([p.id], 'inactive')) terug(); } },
+            { icon: ExternalLink, label: 'Openen in Autotask', hidden: !p.url, onClick: () => act('open.url', { url: p.url }, { nobusy: true, quiet: true }) },
+          ]} />
         </div>
       </div>
       <div className="qd-tegels mt-tegels prd-tegels">

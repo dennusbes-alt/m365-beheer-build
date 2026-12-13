@@ -263,7 +263,7 @@ function KlantKiezen({ d, q, setQ, kies, nieuw, ververs }) {
   }, [d, q, f]); // eslint-disable-line react-hooks/exhaustive-deps
   const n = (k) => d.companies.filter(FILTER[k]).length;
   return (
-    <Card title="Voor welke klant bestel je?" icon={Building2} right={<div className="btns"><Btn s icon={RefreshCw} onClick={ververs}>Vernieuwen</Btn><Btn s v="p" icon={Plus} onClick={nieuw}>Nieuw Pax8-bedrijf</Btn></div>}>
+    <Card title="Voor welke klant bestel je?" icon={Building2} right={<div className="btns"><Btn s icon={RefreshCw} onClick={ververs}>Vernieuwen</Btn><Btn s icon={Plus} onClick={nieuw}>Nieuw Pax8-bedrijf</Btn></div>}>
       <div className="px-zoekrij">
         <SearchBox value={q} onChange={setQ} placeholder="Zoek de klant in Pax8 (naam, plaats, website)..." autoFocus />
         <Pills v={f} set={setF} opties={[['alle', 'Alle', n('alle')], ['met', 'Met licenties', n('met')], ['zonder', 'Zonder abonnement', n('zonder')], ['los', 'Niet gekoppeld', n('los')], ['inact', 'Niet actief', n('inact')]].filter(([k, , c]) => k === 'alle' || c)} />
@@ -367,7 +367,7 @@ function Catalogus({ lopend = [], hoogOp, klant, vooraf, voegToe, offer = null, 
                 {p.desc && <div className="px-prod-desc">{p.desc.slice(0, 140)}</div>}
               </div>
               {p.customerQty > 0 && <div className="px-prod-klant"><b>{p.customerQty}</b><span>bij {klant.name}</span><Termen lijst={p.customerTerms} r /></div>}
-              <Btn s v="p" icon={Plus} onClick={(e) => { e.stopPropagation(); kies(p); }}>Kiezen</Btn>
+              <Btn s icon={Plus} onClick={(e) => { e.stopPropagation(); kies(p); }}>Kiezen</Btn>
             </div>))}
           {!rijen.length && <div className="px-leeg"><Search size={28} /><b>{q.length < 2 && d.source === 'zoeken' ? 'Typ om te zoeken' : 'Niets gevonden'}</b>{toon !== 'alle' && <span>Zoek eventueel in 'Alle producten'.</span>}</div>}
         </div>)}

@@ -3,11 +3,10 @@
 // Koppeling met Datto RMM op computernaam: vanuit een melding naar het apparaat (meekijken, componenten, bedrijf) en vanuit
 // Datto RMM naar de meldingen hier (EdrBlok, naarEdr in koppelingen.js).
 import { useEffect, useRef, useState } from 'react';
-import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, FileSearch, History, Info, Laptop, ListChecks, Lock, MessageSquare, MonitorPlay,
-  MonitorSmartphone, Power, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, ShieldOff, Ticket, Trash2, Unlock, UserCheck, XCircle, Zap } from 'lucide-react';
+import { Archive, BarChart3, Building2, CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, FileSearch, History, Info, Laptop, ListChecks, Lock, MessageSquare, MonitorPlay, MonitorSmartphone, Power, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, ShieldOff, Ticket, Trash2, Unlock, UserCheck, XCircle, Zap, SearchX, PartyPopper, Inbox } from 'lucide-react';
 import { act, api } from './api.js';
 import { ask, Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav, Vernieuw } from './ui.jsx';
+import { AllesVink, Btn, Check, Chip, Loading, SearchBox, SubNav, Vernieuw, Leeg } from './ui.jsx';
 import { Hero } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
 import { naarDatto, naarEdr } from './koppelingen.js';
@@ -103,6 +102,7 @@ function samenvatting(lijst) {
 function Meldingen({ kop, openApparaat }) {
   const [d, setD] = useState(null);
   const [archief, setArchief] = useState(false);
+  const [wissel, setWissel] = useState(false);   // v2.157.1: open/afgehandeld wisselen: oude lijst gedimd
   const [ernst, setErnst] = useState('');
   const [org, setOrg] = useState('');
   const [f, setF] = useState({ periode: '', soort: '', vlag: '', gebruiker: '', apparaat: '', rmm: '', iso: '', uitkomst: '', stand: '', sorteer: 'nieuw' });
@@ -120,7 +120,7 @@ function Meldingen({ kop, openApparaat }) {
       .then((x) => setD(x)).catch((e) => setD((o) => o || { error: e.message, alerts: [] }))
       .finally(() => { tm.current = setTimeout(() => { if (!document.hidden) laad(false); }, 60000); });   // live: elke minuut
   };
-  useEffect(() => { setD(null); setSel([]); laad(false); return () => clearTimeout(tm.current); }, [archief]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSel([]); setWissel(true); laad(false).finally(() => setWissel(false)); return () => clearTimeout(tm.current); }, [archief]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <div className="klanten breed"><Loading text="Meldingen ophalen uit Datto EDR..." /></div>;
   if (d.configured === false) return <div className="klanten breed"><h2>Datto EDR</h2><Msg kind="info">Datto EDR is nog niet gekoppeld. De app-beheerder doet dit onder Instellingen &gt; Datto EDR (adres van de omgeving + API-token).</Msg></div>;
   const c = d.counts || {};
@@ -199,8 +199,11 @@ function Meldingen({ kop, openApparaat }) {
     <div className="klanten breed">
       <Hero icon={ShieldAlert} titel="Datto EDR" sub={`Meldingen van Datto EDR: wat is er gevonden, wat heeft Datto al gedaan en wat moet jij nog doen. Bijgewerkt ${d.at} · elke minuut live.`}
         acties={<>
-          <Btn s v={!archief ? 'p' : ''} onClick={() => setArchief(false)}>Open meldingen</Btn>
-          <Btn s v={archief ? 'p' : ''} icon={Archive} onClick={() => setArchief(true)}>Afgehandeld (30 dagen)</Btn>
+          {/* v2.158: keuzeschakelaar (welke meldingen) in plaats van twee knoppen */}
+          <span className="schakel" role="group" aria-label="Welke meldingen">
+            <button type="button" className={!archief ? 'on' : ''} aria-pressed={!archief} onClick={() => setArchief(false)}>Open meldingen</button>
+            <button type="button" className={archief ? 'on' : ''} aria-pressed={archief} onClick={() => setArchief(true)}><Archive size={14} /> Afgehandeld (30 dagen)</button>
+          </span>
           <Btn icon={ExternalLink} onClick={() => openUrl(d.url)}>Datto EDR openen</Btn>
           <Vernieuw onClick={() => laad(true)} /></>}>
         {ERNST.map(([k, l]) => (
@@ -237,7 +240,7 @@ function Meldingen({ kop, openApparaat }) {
         <div style={{ width: 320 }}><SearchBox value={q} onChange={setQ} placeholder="Zoek melding, dreiging, computer, klant, bestand, hash..." /></div>
       </div>
       <div className="sd-twee edr-twee">
-        <div>
+        <div className={wissel ? 'bijwerken' : undefined}>
           <div className="sdq-bulk">
             <AllesVink ids={lijst.map((a) => a.id)} value={sel} onChange={setSel} label={`Alles selecteren (${lijst.length})`} />
             <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 8, cursor: 'pointer' }}><input type="checkbox" checked={groeperen} onChange={(e) => setGroeperen(e.target.checked)} /> Per apparaat</label>
@@ -277,13 +280,16 @@ function Meldingen({ kop, openApparaat }) {
                     {r ? <Chip k="g" title={`In Datto RMM: ${r.site}`}><MonitorSmartphone size={11} /> RMM</Chip> : null}
                     <span className="rechts">
                       <Btn s icon={Laptop} onClick={(e) => { e.stopPropagation(); setOpenHost(g.host); }} title="Alles van dit apparaat: meldingen, acties, isolatie, quarantaine">Apparaat</Btn>
-                      {!archief && <Btn s v="p" icon={CheckCircle2} onClick={(e) => { e.stopPropagation(); afhandelen(ids); }}>{g.items.length > 1 ? `Alle ${g.items.length} afhandelen` : 'Afhandelen'}</Btn>}
+                      {!archief && <Btn s icon={CheckCircle2} onClick={(e) => { e.stopPropagation(); afhandelen(ids); }}>{g.items.length > 1 ? `Alle ${g.items.length} afhandelen` : 'Afhandelen'}</Btn>}
                     </span>
                   </div>
                   {isOpen && <div className="sdq-lijst">{g.items.map(rij)}</div>}
                 </div>);
             }) : lijst.map(rij)}
-            {!lijst.length && <div className="hint" style={{ padding: 14 }}>{archief ? 'Geen afgehandelde meldingen in de laatste 30 dagen.' : (d.alerts || []).length ? 'Geen meldingen in deze selectie.' : 'Geen open meldingen. Mooi zo.'}</div>}
+            {!lijst.length && (archief ? <Leeg klein icon={Inbox} titel="Geen afgehandelde meldingen in de laatste 30 dagen" />
+              : (d.alerts || []).length ? <Leeg klein icon={SearchX} titel="Geen meldingen in deze selectie" uitleg={`Er staan ${(d.alerts || []).length} meldingen open, maar het filter of de zoekterm verbergt ze.`}>
+                  <Btn s onClick={() => { setQ(''); setErnst(''); setOrg(''); setF((o) => ({ ...Object.fromEntries(Object.keys(o).map((k) => [k, ''])), sorteer: o.sorteer })); }}>Alle meldingen tonen</Btn></Leeg>
+              : <Leeg klein icon={PartyPopper} titel="Geen open meldingen. Mooi zo." uitleg="Nieuwe meldingen van Datto EDR verschijnen hier vanzelf (elke minuut bijgewerkt)." />)}
           </div>
         </div>
         <div>{openHost ? <ApparaatDetail key={'h-' + openHost} hostname={openHost} naarMelding={kiesMelding} onWijzig={() => laad(true)} />
@@ -697,7 +703,8 @@ function Apparaten({ kop, gekozen, setGekozen, naarMelding }) {
                     </div>))}</div>}
                 </div>);
             })}
-            {!namen.length && <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>}
+            {!namen.length && <Leeg klein icon={SearchX} titel={q ? `Geen apparaat gevonden voor '${q}'` : 'Geen apparaten in deze selectie'} uitleg="Zoek op computernaam, klant of gebruiker. Staat een computer er niet bij, dan draait de Datto EDR-agent er (nog) niet.">
+              <Btn s onClick={() => { setQ(''); setAlleenMeldingen(false); setLicFilter(''); }}>Alle apparaten tonen</Btn></Leeg>}
           </div>
         </div>
         <div>{gekozen ? <ApparaatDetail key={gekozen} hostname={gekozen} naarMelding={naarMelding} onWijzig={() => laad(true)} />
@@ -873,7 +880,7 @@ function Acties({ kop, openApparaat, naarMelding }) {
         {d.isolated.map((g) => (
           <div key={g.id} className="db-regel"><Lock size={14} /><span className="m"><b>{g.hostname}</b><small>{[g.since && `geïsoleerd sinds ${nlTijd(g.since)}`, g.lastSeen && `laatst gezien ${g.lastSeen}`].filter(Boolean).join(' · ') || 'in Datto EDR geïsoleerd'}</small></span>
             <Btn s icon={Laptop} onClick={() => openApparaat(g.hostname)}>Apparaat</Btn>
-            <Btn s v="p" icon={Unlock} onClick={async () => { if (await responsActie(g.hostname, HERSTEL)) laad(true); }}>Isolatie opheffen</Btn></div>))}
+            <Btn s icon={Unlock} onClick={async () => { if (await responsActie(g.hostname, HERSTEL)) laad(true); }}>Isolatie opheffen</Btn></div>))}
       </div>}
       <div className="card" style={{ padding: 14 }}>
         <h3 style={{ marginTop: 0 }}><History size={17} style={{ verticalAlign: -3 }} /> Gestarte acties{f ? ` (${f === 'bezig' ? 'lopen nog' : f})` : ''}</h3>

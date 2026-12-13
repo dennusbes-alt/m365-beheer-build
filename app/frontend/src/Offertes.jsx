@@ -81,7 +81,7 @@ export function AfnameKaart({ t, project, onActie, verbergLeeg }) {
   return (
     <Card title={leeg || !d ? 'Klant wil iets afnemen' : `Loopt buiten dit ${project ? 'project' : 'ticket'}: bestellingen, offertes en licenties`} icon={PackagePlus}
       className={lopend ? 'oa-lopend' : ''}
-      right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}<Btn s v="p" icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
+      right={<div className="btns">{lopend > 0 && <Chip k="o">{lopend} lopend</Chip>}<Btn s icon={ClipboardList} onClick={aanvragen}>Offerte aanvragen</Btn></div>}>
       {lopend > 0 ? <div className="hint" style={{ marginTop: 0 }}>Dit loopt nog buiten {project ? 'het project' : 'het ticket'} om; hieronder de stand en wie aan zet is.</div> :
       <div className="hint" style={{ marginTop: 0 }}>Prijs nog afspreken of een grotere klus? <b>Offerte aanvragen</b>: sales maakt de offerte, stuurt hem naar de klant en na akkoord
         van de klant regelt de app bestellen, contract en facturatie. Prijs bekend en klant akkoord? {project ? 'Zet producten via Voorraad op het project' : 'Gebruik Voorraad / bestellen, Licentie of Telefonie bij Acties'}.</div>}

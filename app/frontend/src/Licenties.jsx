@@ -5,7 +5,7 @@ import { CalendarRange, CheckCircle2, Hand, KeyRound, ShoppingCart, Minus, Phone
 import { doorgeven, naast, openTicket } from './store.jsx';
 import { act, api, lees, opWijziging } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Vernieuw } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
 import { VrijWaarschuwing } from './VrijeLicenties.jsx';
 
@@ -249,7 +249,7 @@ const dmj = (d) => String(d || '').slice(0, 10).split('-').reverse().join('-');
 export function LicentieOpzegKeuze({ t, value, onChange }) {
   const [d, setD] = useState(null);
   const [vrij, setVrij] = useState(false);
-  const laad = (fresh) => { setD(null); api('lic.klant', { companyId: t.companyId, company: t.company || '', email: t.contact?.email || '', fresh }, { quiet: true }).then(setD).catch((e) => setD({ licenses: [], messages: [e.message] })); };
+  const laad = (fresh) => { api('lic.klant', { companyId: t.companyId, company: t.company || '', email: t.contact?.email || '', fresh }, { quiet: true }).then(setD).catch((e) => setD({ licenses: [], messages: [e.message] })); };
   useEffect(() => { laad(true); }, [t.companyId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text={`Licenties van ${t.company || 'de klant'} ophalen uit Microsoft 365 en Pax8...`} />;
   // meest gebruikt bovenaan: de licentie die de meeste medewerkers hebben (vaak die van een medewerker die uit dienst gaat)
@@ -575,9 +575,9 @@ function Rij({ x, d, laad, focus }) {
         {x.result && <div className="hint" style={{ margin: '3px 0 0' }}>{x.result}</div>}</span>
       <span className="btns" style={{ margin: 0, alignItems: 'center' }}>{status}
         {x.ticketId && <Btn s icon={Ticket} {...naast('ticket', x.ticketId)} onClick={() => openTicket(x.ticketId)}>Ticket openen</Btn>}
-        {d.canOrder && x.status === 'open' && <Btn s v="p" icon={Hand} onClick={oppakken}>Oppakken</Btn>}
-        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && lopend && <Btn s v="p" icon={Plus} onClick={hoogOp}>Ophogen in Pax8 ({x.subscription.qty} naar {x.subscription.qty + x.qty})</Btn>}
-        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) < 0 && !x.pax8Order && <Btn s v="p" icon={Minus} onClick={minder}>{x.subscription?.qty > -x.qty ? `Minderen in Pax8 (${x.subscription.qty} naar ${x.subscription.qty + x.qty})` : 'Opzeggen in Pax8'}</Btn>}
+        {d.canOrder && x.status === 'open' && <Btn s icon={Hand} onClick={oppakken}>Oppakken</Btn>}
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && lopend && <Btn s icon={Plus} onClick={hoogOp}>Ophogen in Pax8 ({x.subscription.qty} naar {x.subscription.qty + x.qty})</Btn>}
+        {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) < 0 && !x.pax8Order && <Btn s icon={Minus} onClick={minder}>{x.subscription?.qty > -x.qty ? `Minderen in Pax8 (${x.subscription.qty} naar ${x.subscription.qty + x.qty})` : 'Opzeggen in Pax8'}</Btn>}
         {d.pax8Inkoop && !isTel(x) && x.status !== 'afgerond' && (x.qty || 0) > 0 && !x.pax8Order && !lopend && <Btn s icon={ShoppingCart} title="Naar Pax8 > Bestellen, klant en product al ingevuld" onClick={() => {
           doorgeven.pax8 = { autotaskId: x.companyId, productId: x.productId || '', qty: x.qty, what: wat(x), requestId: x.id };
           window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn>}
@@ -638,10 +638,10 @@ function Aanvragen() {
       <div className="headrow" style={{ marginBottom: 8 }}>
         <div className="hint" style={{ margin: 0 }}>{d.canOrder ? 'Aanvragen van collega\'s: pak er een op (iedereen ziet dan dat jij hem doet), bestel in Pax8 (licenties) of het IPOne-portaal (telefonie) en rond af: het contract wordt aangepast. Je tijd komt als tijdregel in het ticket; het ticket blijft op naam van de behandelaar.'
           : 'Alle open licentie- en telefonieaanvragen en wie ze oppakt, plus je eigen afgeronde. Aanvragen doe je in een ticket (knop Licentie of Telefonie).'}</div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad(true)} />
       </div>
       <Card title={`Open (${open.length})`} icon={KeyRound}>
-        {open.length ? <div className="list">{open.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div> : <div className="hint" style={{ margin: 0 }}>Geen open aanvragen.</div>}
+        {open.length ? <div className="list">{open.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div> : <div className="hint" style={{ margin: 0 }}>Geen open aanvragen. Een aanvraag doe je vanuit een ticket met de knop Licentie of Telefonie.</div>}
       </Card>
       {klaar.length > 0 && <><div style={{ height: 14 }} /><Card title="Afgerond (laatste 30 dagen)" icon={CheckCircle2}>
         <div className="list">{klaar.map((x) => <Rij key={x.id} x={x} d={d} focus={focus === x.id} laad={() => laad(true)} />)}</div></Card></>}

@@ -131,7 +131,7 @@ export default function MappenOnboarding({ site, vooraf, onTerug }) {
             </table>
             {!zicht.length && <div className="hint">Geen mappen met eigen machtigingen gevonden.</div>}
           </Card>
-          <div className="card" style={{ position: 'sticky', bottom: 0, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: '0 -6px 20px rgba(0,63,107,.08)' }}>
+          <div className="card" style={{ position: 'sticky', bottom: 0, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: 'var(--sh2)' }}>
             <Users size={18} style={{ color: 'var(--hd)' }} />
             <div style={{ flex: 1, minWidth: 220, fontSize: 13 }}>
               {!wie ? 'Kies eerst de medewerker.' : !gekozen.length ? 'Vink de mappen aan die de medewerker nodig heeft.' : (

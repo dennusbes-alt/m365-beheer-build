@@ -10,7 +10,7 @@ const BL = { on: ['Versleuteld', 'g'], off: ['Niet versleuteld', 'r'], key: ['Sl
 const Tegel = ({ label, n, kleur, sub, on, onClick }) => (
   <div className={'card tegelklik'} onClick={onClick} style={on ? { borderColor: 'var(--cy)', boxShadow: '0 0 0 2px rgba(0,174,239,.25)' } : undefined}>
     <div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
+    <div style={{ fontSize: 24, fontWeight: 700, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
     {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}
   </div>
 );

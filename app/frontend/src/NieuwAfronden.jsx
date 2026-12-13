@@ -41,7 +41,7 @@ export function UitlegVoorstel({ klant = {}, naam, email, office = true, server 
     if (r) setKlaar(true);
   };
   return (
-    <div className="card" style={{ padding: 12, marginTop: 12, borderLeft: '4px solid var(--cy)' }}>
+    <div className="card" style={{ padding: 12, marginTop: 12 }}>
       <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={16} /> Ter afronding: uitleg aan {naam || 'de nieuwe medewerker'}</b>
       {klaar ? <Msg kind="ok">Uitleg verstuurd of ingepland{ticket ? '; dat staat ook als notitie in het ticket' : ''}.</Msg> : <>
         <div className="hint" style={{ margin: '2px 0 8px' }}>Eén welkomstmail met per onderwerp een korte uitleg en een handleiding stap voor stap (PDF). Voorgesteld op wat je net hebt ingericht; je kunt hem ook inplannen op de eerste werkdag.</div>
@@ -81,7 +81,7 @@ export function MyGlueStap({ mg, soort = 'nieuw', email, naam, ticketId }) {
     setHandKlaar(true);
   };
   return (
-    <div className="card" style={{ padding: 12, marginTop: 12, borderLeft: '4px solid #009193' }}>
+    <div className="card" style={{ padding: 12, marginTop: 12 }}>
       <b style={{ display: 'flex', gap: 6, alignItems: 'center' }}><KeyRound size={16} /> Wachtwoordmanager (MyGlue) van {mg.name}</b>
       {!res ? <>
         <div className="hint" style={{ margin: '2px 0 8px' }}>{soort === 'nieuw'

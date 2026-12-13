@@ -29,7 +29,7 @@ export default function Wachtwoordmanager() {
   return (
     <div className="wm">
       <Hero icon={KeyRound} titel="Wachtwoordmanager (MyGlue)" sub="Per klant inrichten in IT Glue, uitleg naar de medewerkers en zien of het echt gebruikt wordt."
-        acties={<><Btn s icon={RefreshCw} onClick={() => { setD(null); lees(true); }}>Vernieuwen</Btn><Btn v="p" icon={Plus} disabled={!d || d.error} onClick={nieuw}>Klant inrichten</Btn></>}>
+        acties={<><Btn s icon={RefreshCw} onClick={() => { setD(null); lees(true); }}>Vernieuwen</Btn><Btn v={k.length ? 'p' : undefined} icon={Plus} disabled={!d || d.error} onClick={nieuw}>Klant inrichten</Btn></>}>
         {d && !d.error && <>
           <Kpi icon={ListChecks} n={k.length} l="Klanten" s={`${k.filter((x) => x.progress >= 100).length} helemaal klaar`} />
           <Kpi icon={Users} n={`${actief}/${totaal}`} l="Medewerkers in gebruik" s={totaal ? `${Math.round((100 * actief) / totaal)}% heeft ingelogd` : ''} k={totaal && actief / totaal < 0.6 ? 'o' : 'g'} />
@@ -131,14 +131,14 @@ function Klant({ org, terug }) {
                   <div className="wm-stap-m"><b>{s.title}</b>{s.auto && <Chip k="b">automatisch</Chip>}{s.manual && s.state !== 'ok' && <Chip k="o">in IT Glue</Chip>}<small>{s.text}</small></div></div>
                 <div className="wm-stap-doe">
                   {s.key === 'keuzes' && <Btn s v={ingericht ? '' : 'p'} icon={Settings2} onClick={keuzes}>{ingericht ? 'Keuzes wijzigen' : 'Keuzes maken'}</Btn>}
-                  {(s.key === 'mappen' || s.key === 'groepen') && ingericht && s.state !== 'ok' && <Btn s v="p" icon={Wand2} disabled={!!bezig} onClick={opnieuw}>Nu in IT Glue zetten</Btn>}
+                  {(s.key === 'mappen' || s.key === 'groepen') && ingericht && s.state !== 'ok' && <Btn s icon={Wand2} disabled={!!bezig} onClick={opnieuw}>Nu in IT Glue zetten</Btn>}
                   {s.key === 'leden' && ingericht && <Btn s icon={Users} disabled={!!bezig} onClick={leden}>Groepen bijwerken</Btn>}
                   {s.key === 'intune' && ingericht && <Btn s v={s.state === 'ok' ? '' : 'p'} icon={MonitorDown} onClick={intune}>{s.state === 'ok' ? 'Opnieuw of bijwerken' : 'Via Intune uitrollen'}</Btn>}
                   {s.key === 'aankondiging' && ingericht && s.state === 'ok' && <Btn s icon={Upload} onClick={importUitleg}>Handleiding importeren sturen</Btn>}
                   {s.key === 'aankondiging' && ingericht && <Btn s v={s.state === 'ok' ? '' : 'p'} icon={Megaphone} onClick={uitleg}>{s.state === 'ok' ? 'Opnieuw of herinnering sturen' : 'Uitleg sturen'}</Btn>}
                   {['account', 'mfa', 'toegang'].includes(s.key) && ingericht && (s.state === 'ok'
                     ? <button type="button" className="wm-terug" onClick={() => stap(s.key, false)}>Terugzetten</button>
-                    : <Btn s v="p" icon={CheckCircle2} onClick={() => stap(s.key, true)}>Gedaan</Btn>)}
+                    : <Btn s icon={CheckCircle2} onClick={() => stap(s.key, true)}>Gedaan</Btn>)}
                 </div>
                 {instr && ingericht && s.state !== 'ok' && instr.fields?.length > 0 && <Instructie i={instr} />}
                 {s.key === 'uitnodigen' && s.missing?.length > 0 && <>

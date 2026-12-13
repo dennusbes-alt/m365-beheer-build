@@ -239,7 +239,7 @@ export default function Zoeken({ schermen, functies = [], klanten, klant, justda
             {laadt && <div className="gz-leeg"><span className="spin" style={{ width: 12, height: 12, borderWidth: 2 }} /> Nog aan het zoeken...</div>}
             {!laadt && q.trim() && at.failed?.length > 0 && <div className="gz-leeg">Niet alles kon worden doorzocht ({at.failed.join(', ')}). Probeer het zo nog eens.</div>}
             {!laadt && q.trim() && !at.failed?.length && !groepen.length && <div className="gz-leeg">Niets gevonden voor "{q.trim()}"{filter !== 'alles' ? ' in dit onderdeel' : ''}.{filter !== 'alles' && <button type="button" className="gz-meer" onMouseDown={(e) => e.preventDefault()} onClick={() => setFilter('alles')}>Overal zoeken</button>}</div>}
-            {!q.trim() && !groepen.length && <div className="gz-leeg">{rec ? 'Nog niets recent geopend.' : 'Ophalen...'}</div>}
+            {!q.trim() && !groepen.length && <div className="gz-leeg">{rec ? 'Nog niets recent geopend. Typ een klant, ticketnummer, bedrijf of functie (bijvoorbeeld: wachtwoord resetten).' : 'Ophalen...'}</div>}
             {q.trim() && !tid && filter === 'm365' && <div className="gz-leeg" style={{ fontSize: 12 }}>Gebruikers, groepen en apparaten vind je hier zodra je een klant hebt geopend.</div>}
           </div>
         </div>

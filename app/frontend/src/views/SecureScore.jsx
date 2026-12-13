@@ -13,7 +13,7 @@ const IMPACT = { Low: ['Laag', 'g'], Moderate: ['Gemiddeld', 'o'], High: ['Hoog'
 const STATUS = { Ignored: 'Genegeerd', ThirdParty: 'Opgelost via derde partij', Reviewed: 'Beoordeeld', Default: '' };
 const Tegel = ({ label, n, kleur, sub }) => (
   <div className="card"><div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
+    <div style={{ fontSize: 24, fontWeight: 700, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
     {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}</div>
 );
 
@@ -198,7 +198,7 @@ export default function SecureScore() {
                     {a.remediation && <div><label>Uitleg van Microsoft (Engels)</label><div style={{ fontWeight: 400, whiteSpace: 'pre-line', maxHeight: 220, overflow: 'auto' }}><small>{a.remediation}</small></div></div>}
                   </div>
                   <div className="btns" style={{ marginBottom: 6 }}>
-                    {kan && a.fix.applied !== true && <Btn s v="p" icon={Zap} onClick={() => toepassen([a])}>Direct toepassen</Btn>}
+                    {kan && a.fix.applied !== true && <Btn s icon={Zap} onClick={() => toepassen([a])}>Direct toepassen</Btn>}
                     {fort && !a.done && !reg[a.id] && <><Btn s v={kan ? '' : 'p'} icon={ShieldHalf} onClick={() => viaFortify([a])}>Via Fortify toepassen</Btn>
                       <Btn s icon={XCircle} onClick={() => negeren([a])}>In Fortify negeren</Btn></>}
                     {reg[a.id] && <><span className="hint" style={{ margin: 0 }}>{reg[a.id].how === 'dismiss' ? 'Genegeerd' : 'Via Fortify'} door {reg[a.id].by} op {reg[a.id].at}{reg[a.id].note ? ` · ${reg[a.id].note}` : ''}</span>

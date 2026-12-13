@@ -114,7 +114,7 @@ function MsDnsBalk({ g }) {
       De DNS van dit domein staat bij Microsoft 365 (nameservers {g.nameservers.join(', ')}). Microsoft heeft geen API om deze records te wijzigen;
       toevoegen, wijzigen en verwijderen gaat in het Microsoft 365-beheercentrum van de klant onder Instellingen &gt; Domeinen &gt; {g.id} &gt; DNS-records.
       <div className="btns" style={{ marginTop: 8 }}>
-        {g.links?.dns && <Btn s v="p" icon={ExternalLink} onClick={() => portaal(g.links.dns)}>DNS-records openen in beheercentrum</Btn>}
+        {g.links?.dns && <Btn s icon={ExternalLink} onClick={() => portaal(g.links.dns)}>DNS-records openen in beheercentrum</Btn>}
         <Btn s icon={ExternalLink} onClick={() => portaal(g.links.klant)}>Beheercentrum van de klant</Btn>
         <Btn s icon={Copy} onClick={() => kopieer(g.id)}>Domeinnaam kopiëren</Btn>
       </div>

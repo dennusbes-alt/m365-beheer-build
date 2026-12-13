@@ -10,7 +10,7 @@ const ELKE = 5 * 60 * 1000;   // automatisch verversen
 const Status = ({ s }) => <Chip k={s.kind}>{s.text}</Chip>;
 const Tegel = ({ label, n, kleur, sub }) => (
   <Card><div className="hint" style={{ margin: 0 }}>{label}</div>
-    <div style={{ fontSize: 26, fontWeight: 900, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
+    <div style={{ fontSize: 24, fontWeight: 700, color: kleur ? `var(--${kleur})` : 'var(--navy)' }}>{n}</div>
     {sub && <div className="hint" style={{ margin: 0 }}>{sub}</div>}</Card>
 );
 const Onderdelen = ({ parts }) => (

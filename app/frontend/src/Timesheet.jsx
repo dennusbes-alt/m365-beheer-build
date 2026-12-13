@@ -2,12 +2,11 @@
 // zijbalk naar het schema, schuif blokken naar een andere tijd (of dag) en maak ze langer/korter aan de onderrand.
 // Alles per kwartier. Wijzigingen gaan direct naar Autotask.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, FolderKanban, GripVertical, Lock, Plus, RefreshCw,
-  Search, Ticket, Trash2 } from 'lucide-react';
+import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, FolderKanban, GripVertical, Lock, Plus, Search, Ticket, Trash2 } from 'lucide-react';
 import { BuitenContract, NiveauKeuze } from './Niveau.jsx';
 import { act, api, lees as leesDirect } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Loading, Kies, Tijd } from './ui.jsx';
+import { Btn, Loading, Kies, Tijd, Vernieuw } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { doorgeven, naast, openTicket } from './store.jsx';
@@ -22,7 +21,8 @@ const openBron = (e) => {
 const PX = 72;            // pixels per uur (15 min = 18 px: tijd en ticketnummer blijven leesbaar en klikbaar)
 const KW = PX / 4;        // pixels per kwartier
 const DAGNAAM = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
-const KLEUR = { ticket: 'var(--hd)', taak: 'var(--navy)', algemeen: '#7a8796' };
+// v2.158: lichte vlakken met donkere tekst (zoals een agenda); de soort staat ook als klasse op het blok (rand en tekstkleur in ontwerp.css)
+const KLEUR = { ticket: '#e4f1f8', taak: '#e7ecf3', algemeen: '#eff1f3' };
 const lees = (k, s) => { try { return localStorage.getItem(k) || s; } catch { return s; } };
 const zet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { /* geen opslag */ } };
 
@@ -40,6 +40,7 @@ export default function Timesheet() {
   const setModus = (m) => { setModusS(m); zet('ts.modus', m); };
   const [datum, setDatum] = useState(() => dagStart(new Date()));
   const [entries, setEntries] = useState(null);
+  const [bezig, setBezig] = useState(false);   // v2.157.1: andere week/vernieuwen: het schema blijft staan (gedimd)
   const [fout, setFout] = useState('');
   const [bronnen, setBronnen] = useState(null);
   const [norm, setNorm] = useState(null);   // contracturen per week (null = onbekend: geen 'nog te boeken')
@@ -54,12 +55,13 @@ export default function Timesheet() {
   const laad = async () => {
     const van = week[0];
     const tot = plusDagen(week[week.length - 1], 1);
+    setBezig(true);
     try {
       const r = await api('ts.periode', { from: van.toISOString(), to: tot.toISOString() }, { quiet: true });
       setEntries(r.entries); setNorm(r.norm ?? null); setFout('');
-    } catch (e) { setFout(e.message); setEntries([]); }
+    } catch (e) { setFout(e.message); setEntries((o) => o || []); } finally { setBezig(false); }
   };
-  useEffect(() => { setEntries(null); laad(); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { laad(); }, [week]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { leesDirect('ts.bronnen', {}, (x) => setBronnen(x)).catch((e) => setBronnen({ tickets: [], tasks: [], codes: [], error: e.message })); }, []);
 
   // Hele dag in het schema (00-24); bij openen scrollt het naar de werkdag (07:00) of, vandaag, naar een uur voor nu
@@ -135,12 +137,12 @@ export default function Timesheet() {
             <button type="button" className={modus === 'dag' ? 'on' : ''} onClick={() => setModus('dag')}>Dag</button>
             <button type="button" className={modus === 'week' ? 'on' : ''} onClick={() => setModus('week')}>Week</button>
           </div>
-          <Btn s icon={RefreshCw} onClick={() => { setEntries(null); laad(); }}>Vernieuwen</Btn>
-          <Btn s v="p" icon={Plus} onClick={() => snelTicket()} title="Ticket vergeten aan te maken? Maak het hier achteraf, met tijd en eventueel meteen afgerond">Snel ticket</Btn>
+          <Vernieuw s onClick={laad} />
+          <Btn s icon={Plus} onClick={() => snelTicket()} title="Ticket vergeten aan te maken? Maak het hier achteraf, met tijd en eventueel meteen afgerond">Snel ticket</Btn>
         </div>
       </div>
       {fout && <Msg kind="warn">{fout}</Msg>}
-      <WeekBalk datum={datum} onWissel={(d) => { setModus('week'); setDatum(d); }} onGewijzigd={() => { setEntries(null); laad(); }} />
+      <WeekBalk datum={datum} onWissel={(d) => { setModus('week'); setDatum(d); }} onGewijzigd={() => laad()} />
 
       {modus === 'week' && entries && norm > 0 && (() => {
         const ma = [0, 1, 2, 3, 4].reduce((s, i) => s + totaal(week[i]), 0);
@@ -149,7 +151,7 @@ export default function Timesheet() {
       })()}
       <div className="ts-raam">
         <Zijbalk bronnen={bronnen} onKlik={(b) => { const n = new Date(); const s = dagStart(dagen[0]); s.setHours(n.getHours(), naarKwartier(n.getMinutes())); nieuw(b, s); }} />
-        <div className="ts-schema">
+        <div className={'ts-schema' + (bezig && entries ? ' bijwerken' : '')}>
           <div className="ts-koppen" style={{ gridTemplateColumns: `52px repeat(${dagen.length}, 1fr)` }}>
             <div />
             {dagen.map((d) => {
@@ -300,7 +302,7 @@ function Raster({ dagen, vanUur, totUur, entries, onDrop, onWijzig, onBewerk }) 
             const top = (p.startMin / 60) * PX, h = Math.max(KW, (p.duur / 60) * PX - 2);
             const vs = tijd(i, p.startMin), ve = new Date(vs.getTime() + p.duur * 60000);
             return (
-              <div key={e.id} className={'ts-blok' + (sleep && sleep.id === e.id ? ' sleept' : '') + (e.locked ? ' slot' : '')}
+              <div key={e.id} className={'ts-blok ' + (e.kind || '') + (sleep && sleep.id === e.id ? ' sleept' : '') + (e.locked ? ' slot' : '')}
                 style={{ top, height: h, background: KLEUR[e.kind] }} onPointerDown={(ev) => begin(ev, e, 'schuif')}
                 title={`${hhmm(vs)}-${hhmm(ve)} · ${e.title}${e.company ? ' · ' + e.company : ''}${e.notes ? '\n' + e.notes : ''}\n\nKlik: tijd aanpassen · klik op het nummer: ${e.kind === 'taak' ? 'project' : 'ticket'} openen · slepen: verschuiven`}>
                 <div className="ts-blok-t">{e.locked && <Lock size={11} />}<b>{hhmm(vs)}-{hhmm(ve)}</b> {e.ref && ((e.kind === 'ticket' && e.refId) || (e.kind === 'taak' && e.projectId)
@@ -368,7 +370,7 @@ function Zijbalk({ bronnen, onKlik }) {
               <div className="ts-item-t"><b>{x.title}</b><small>{[x.ref, x.company].filter(Boolean).join(' · ')}{x.kind === 'ticket' && x.mine === false ? ' · recent gewerkt' : ''}</small></div>
               <button type="button" className="ts-plus" onClick={() => onKlik(x)} title="Nu boeken (begint op dit moment)"><Plus size={14} /></button>
             </div>))}
-          {!lijst.length && <div className="hint">{tab === 'algemeen' ? 'Geen interne codes gevonden in Autotask.' : 'Niets gevonden.'}</div>}
+          {!lijst.length && <div className="hint">{tab === 'algemeen' ? "Geen interne codes gevonden in Autotask (werksoort 'Regular (Internal) Time'). Vraag de app-beheerder die in Autotask aan te maken." : 'Niets gevonden. Zoek op ticketnummer, onderwerp of klant.'}</div>}
         </div>)}
     </div>);
 }

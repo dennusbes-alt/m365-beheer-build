@@ -78,7 +78,7 @@ export default function Instellingen({ klanten }) {
           </div>
           {!zichtbaar.length && <div className="hint" style={{ padding: '4px 8px' }}>Niets gevonden voor '{q}'.</div>}
           {zichtbaar.map(([k, l, I]) => (
-            <button key={k} type="button" onClick={() => kies(k)} className="li" style={{ width: '100%', border: 0, gap: 8, cursor: 'pointer', borderRadius: 8, justifyContent: 'flex-start', textAlign: 'left',
+            <button key={k} type="button" onClick={() => kies(k)} className="li" style={{ width: '100%', border: 0, gap: 8, cursor: 'pointer', borderRadius: 6, justifyContent: 'flex-start', textAlign: 'left',
               background: deel === k ? '#e6f3fa' : 'transparent', color: deel === k ? '#003f6b' : '#323841', fontWeight: deel === k ? 700 : 400 }}>
               <I size={16} />{l}</button>))}
         </div>

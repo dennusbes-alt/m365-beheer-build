@@ -129,7 +129,7 @@ function Problemen({ lijst, oplossen }) {
     return (<div key={x.key} className={`prb-probleem ${k}`}>
       <I size={18} /><div><b>{x.title}</b><p>{x.text}</p>
         {x.steps.length > 0 && <ol>{x.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}</div>
-      {x.fix && <Btn v="p" s icon={Wrench} onClick={() => oplossen(x.fix)}>{x.fix.label}</Btn>}
+      {x.fix && <Btn s icon={Wrench} onClick={() => oplossen(x.fix)}>{x.fix.label}</Btn>}
     </div>);
   })}</div>);
 }

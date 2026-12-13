@@ -44,7 +44,7 @@ function WeekDetail({ x, onData }) {
             <span className={`tg-uren${e.hours >= 10 ? ' tg-lang' : ''}`} title={e.hours >= 10 ? 'Erg lange tijdregel: controleren' : undefined}>{uur(e.hours)}</span>
             {e.kind === 'ticket' && e.refId && <Btn s onClick={() => openTicket(e.refId)}>Ticket</Btn>}
           </div>))}
-        {!d.entries.length && <div className="hint">Geen tijd geboekt in deze week.</div>}
+        {!d.entries.length && <div className="hint">Geen tijd geboekt in deze week: er is niets goed te keuren.</div>}
       </div>
     </div>);
 }

@@ -343,7 +343,7 @@ function Connectors() {
   };
   return (
     <Card title={`Connectors (${d.length})`} icon={Cable}
-      right={<div className="btns"><Btn s v="p" icon={ArrowDownToLine} onClick={() => nieuw('Inkomend')}>Inkomend</Btn><Btn s v="p" icon={ArrowUpFromLine} onClick={() => nieuw('Uitgaand')}>Uitgaand</Btn><Btn s icon={RefreshCw} onClick={laad} /></div>}>
+      right={<div className="btns"><Btn s icon={ArrowDownToLine} onClick={() => nieuw('Inkomend')}>Inkomend</Btn><Btn s icon={ArrowUpFromLine} onClick={() => nieuw('Uitgaand')}>Uitgaand</Btn><Btn s icon={RefreshCw} onClick={laad} /></div>}>
       <table>
         <thead><tr><th>Naam</th><th>Richting</th><th>Domeinen / IP</th><th>Status</th><th /></tr></thead>
         <tbody>{d.map((x) => (

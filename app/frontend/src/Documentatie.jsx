@@ -8,7 +8,7 @@ import { Msg, askType, openModal, toast } from './overlays.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { AutoAlle, Dossier, Verloopt, Vraag } from './DocTools.jsx';
 import { DocFormulier, FORMULIEREN, structHtml, structTekst, telIngevuld } from './DocFormulier.jsx';
-import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv } from './ui.jsx';
+import { AllesVink, Avatar, Btn, Chip, Loading, SearchBox, csv, Vernieuw } from './ui.jsx';
 
 const LABEL = { titel: 'Titel', 'vraag-of-probleem': 'Vraag of probleem', oplossing: 'Oplossing', ticket: 'Ticket', trefwoorden: 'Trefwoorden',
   project: 'Project', soort: 'Soort', inhoud: 'Inhoud', bijgewerkt: 'Bijgewerkt', medewerker: 'Medewerker', status: 'Status', afvinklijst: 'Afvinklijst', 'gekoppeld-aan': 'Gekoppeld aan' };
@@ -95,7 +95,7 @@ export default function Documentatie() {
   return (
     <div className="klanten breed">
       <Hero icon={BookOpen} titel="Documentatie" sub={<>Uit IT Glue{d.loading ? ' · wordt geladen...' : ''}. Projectdocumentatie en kennis worden automatisch aangevuld.</>}
-        acties={<><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw document</Btn><Btn icon={RefreshCw} onClick={() => { setD(null); laad(); }}>Vernieuwen</Btn></>}>
+        acties={<><Btn v="p" icon={Plus} onClick={nieuw}>Nieuw document</Btn><Vernieuw onClick={() => laad()} /></>}>
         <Kpi icon={FileText} n={d.total ?? 0} l="documenten" k="c" />
         <Kpi icon={BriefcaseBusiness} n={d.orgs.length} l="klanten" k="b" />
         <Kpi icon={Layers} n={(d.types || []).length} l="soorten" k="p" />

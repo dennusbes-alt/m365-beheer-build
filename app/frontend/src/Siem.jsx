@@ -464,7 +464,7 @@ function Onderdrukt({ kop }) {
                 <span className="bk-controle"><b>{r.from} t/m {r.until || 'onbepaald'}</b><small>{r.expired ? 'verlopen' : r.active ? 'actief' : 'gepland'}</small></span>
                 <span className="bk-acties" onClick={(e) => e.stopPropagation()}>
                   {r.portalDone ? <span className="bk-gedaan"><CheckCircle2 size={15} />in portaal</span>
-                    : <Btn s v="p" onClick={() => wijzig(r, { portalDone: true }, 'Vastleggen...')} title="In het portaal gezet (Events > Suppression Rules)">In portaal gedaan</Btn>}
+                    : <Btn s onClick={() => wijzig(r, { portalDone: true }, 'Vastleggen...')} title="In het portaal gezet (Events > Suppression Rules)">In portaal gedaan</Btn>}
                   <Btn s icon={Trash2} title="Uit het register halen" onClick={async () => { if (await ask(`Onderdrukking voor ${r.user || r.customer} uit het register halen?\n\nHaal hem ook weg in het portaal (Events > Suppression Rules > prullenbak), anders blijven de meldingen daar onderdrukt.`, 'Weghalen', true)) wijzig(r, { remove: true }, 'Weghalen...'); }} />
                 </span>
                 {open === r.id ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
@@ -593,7 +593,7 @@ function Fortify({ kop, st }) {
               <span className="bk-controle">{x.tid ? <><b>{x.tenant || 'gekoppeld'}</b><small>Microsoft 365{x.manual ? ' · handmatig gekoppeld' : ''}</small></> : <><b className="bk-uitkomst k-o">Niet gekoppeld</b><small>Microsoft 365-klant onbekend</small></>}</span>
               <span className="sm-fortify">{x.applied || x.dismissed ? <><b>{x.applied || 0}</b><small>toegepast{x.dismissed ? ` · ${x.dismissed} genegeerd` : ''}{x.last ? ` · ${x.last}` : ''}</small></> : <small>nog niets via Fortify</small>}</span>
               <span className="bk-acties">
-                {x.tid && <Btn s v="p" icon={ShieldCheck} onClick={() => naarM365({ tid: x.tid, company: x.tenant || x.name, view: 'securescore' })} title="Secure Score van deze klant met de Fortify-acties">Secure Score</Btn>}
+                {x.tid && <Btn s icon={ShieldCheck} onClick={() => naarM365({ tid: x.tid, company: x.tenant || x.name, view: 'securescore' })} title="Secure Score van deze klant met de Fortify-acties">Secure Score</Btn>}
                 <Btn s icon={ExternalLink} onClick={() => openUrl(x.actionsUrl)}>Fortify</Btn>
                 {(st.directie || st.admin) && <Btn s icon={Link2} onClick={() => koppel(x)}>{x.tid ? 'Koppeling' : 'Koppelen'}</Btn>}
               </span>

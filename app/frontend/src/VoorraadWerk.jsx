@@ -130,7 +130,7 @@ export default function VoorraadWerk({ d, laad, acties, startGroep, onFilter }) 
         <span className="sw-nu"><span className={lang ? 'lang' : ''}>{v.t}{r.dagen !== null && v.groep !== 'klaar' ? `, ${dagen(r.dagen)}` : ''}</span><Streep stap={v.stap} /></span>
         <span className="sw-bedrag vw-extra">{o?.delivery?.code ? <small title="Track & trace">{o.delivery.carrier || 'track & trace'} {o.delivery.code}</small> : o?.poNumber ? <small>inkooporder {o.poNumber}</small> : o?.by ? <small>{o.by}</small> : null}</span>
         <span className="sw-doe">
-          {v.l && <Btn v={v.groep === 'jij' ? 'p' : undefined} icon={lv ? PackageCheck : I} onClick={() => doe(r, v.k)}>{lv ? `Hele levering binnen (${lv.mee.length})` : v.l}</Btn>}
+          {v.l && <Btn icon={lv ? PackageCheck : I} onClick={() => doe(r, v.k)}>{lv ? `Hele levering binnen (${lv.mee.length})` : v.l}</Btn>}
           <Meer s items={meer} label="" />
         </span>
       </div>);

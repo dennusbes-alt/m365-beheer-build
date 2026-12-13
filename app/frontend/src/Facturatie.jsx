@@ -4,10 +4,10 @@
 // Per klant één totaalfactuur, of onderdelen (ticket / project / vaste prijs) los of deels samen. Per factuur: goedkeuren ->
 // in Exact -> 'Verwerkt in Exact' -> PDF. Regels: niet factureren (€ 0) of afkeuren (terug naar de medewerker).
 import { Fragment, Suspense, lazy, useEffect, useState } from 'react';
-import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, FileText, History, Layers, Package, Receipt, RefreshCw, Scissors, ThumbsDown, Undo2, X } from 'lucide-react';
+import { ArrowLeftRight, Ban, CheckCircle2, Clock, Euro, Hourglass, ChevronDown, ChevronRight, Download, FileText, History, Layers, Package, Receipt, Scissors, ThumbsDown, Undo2, X, SearchX, PartyPopper } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv, Kies } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, SubNav, csv, Kies, Leeg, Vernieuw } from './ui.jsx';
 import { nl } from './Grafiek.jsx';
 import { Kpi } from './Rijk.jsx';
 import { openTicket } from './store.jsx';
@@ -63,7 +63,7 @@ function FacturatieUren() {
         <div className="mg-acties">
           {d && d.customers && d.customers.length > 0 && <Btn icon={Download} onClick={() => exporteer(d)}>CSV</Btn>}
           <Btn icon={History} onClick={() => setHist(!hist)}>Verwerkt</Btn>
-          <Btn icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+          <Vernieuw onClick={() => laad(true)} />
         </div>
       </div>
       {inhoud}
@@ -171,7 +171,7 @@ function FacturatieUren() {
               <tbody>{d.history.map((b) => (
                 <tr key={b.id}><td><b>{b.name}</b></td><td>{b.label || 'Totaalfactuur'}</td><td>{b.period || ''}</td><td>{b.at.replace('T', ' ')}</td><td>{b.by}</td><td>{b.ref || '-'}</td><td style={{ textAlign: 'right' }}>{eur(b.total)}</td>
                   <td style={{ textAlign: 'right' }}><Btn s icon={Undo2} onClick={() => terug(b)}>Terugzetten</Btn></td></tr>))}</tbody>
-            </table>) : <div className="hint">Nog niets verwerkt.</div>}
+            </table>) : <div className="hint">Nog niets verwerkt. Keur een klant goed en zet hem daarna op Verwerkt in Exact; dan staat hij hier.</div>}
         </div>)}
 
       <div className="mg-kaart">
@@ -210,9 +210,9 @@ function FacturatieUren() {
                 <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                   <div className="btns" style={{ justifyContent: 'flex-end', margin: 0 }}>
                     {k.invoices.length === 1 && <Btn s icon={FileText} onClick={() => pdf(k, k.invoices[0])} title="Factuurspecificatie als PDF">PDF</Btn>}
-                    {k.invoices.length === 1 && (!goedF(k.invoices[0]) ? <Btn s v="p" icon={CheckCircle2} onClick={() => goedkeuren([{ k, f: k.invoices[0] }])}>Goedkeuren</Btn>
+                    {k.invoices.length === 1 && (!goedF(k.invoices[0]) ? <Btn s icon={CheckCircle2} onClick={() => goedkeuren([{ k, f: k.invoices[0] }])}>Goedkeuren</Btn>
                       : <><Btn s icon={Undo2} onClick={() => goedkeuren([{ k, f: k.invoices[0] }], true)} title="Goedkeuring intrekken" />
-                        <Btn s v="p" icon={Receipt} onClick={() => verwerkt(k, k.invoices[0])}>Verwerkt in Exact</Btn></>)}
+                        <Btn s icon={Receipt} onClick={() => verwerkt(k, k.invoices[0])}>Verwerkt in Exact</Btn></>)}
                     {k.invoices.length > 1 && <Btn s onClick={() => setOpen({ ...open, [k.id]: true })}>{k.invoices.length} facturen bekijken</Btn>}
                   </div>
                 </td>
@@ -223,7 +223,9 @@ function FacturatieUren() {
                 </td></tr>)}
             </Fragment>))}</tbody>
         </table>
-        {!lijst.length && <div className="hint" style={{ padding: 10 }}>{(d.customers || []).length ? 'Geen klanten in deze selectie.' : 'Er staat niets klaar om te factureren.'}</div>}
+        {!lijst.length && ((d.customers || []).length
+          ? <Leeg klein icon={SearchX} titel="Geen klanten in deze selectie" uitleg="Het filter of de zoekterm verbergt de klanten."><Btn s onClick={() => { setQ(''); setToon('alle'); }}>Alle klanten tonen</Btn></Leeg>
+          : <Leeg icon={PartyPopper} titel="Er staat niets klaar om te factureren" uitleg="Hier komen factureerbare uren buiten contracten, producten en vaste-prijsmijlpalen van de gekozen maand. Kies bovenin een andere maand om die te bekijken." />)}
       </div>
 
       {(d.running || []).length > 0 && (
@@ -298,7 +300,7 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
           <span className="hint" style={{ margin: 0 }}>of per onderdeel kiezen op welke factuur het komt (bijv. een paar samen en eentje los)</span>
         </div>)}
       {k.invoices.map((f) => (
-        <div key={f.n} className="fa-factuur" style={{ border: '1px solid var(--line, #dde3ea)', borderRadius: 8, padding: 10, margin: '0 0 10px', background: 'var(--card, #fff)' }}>
+        <div key={f.n} className="fa-factuur" style={{ border: '1px solid var(--line, #dde3ea)', borderRadius: 6, padding: 10, margin: '0 0 10px', background: 'var(--card, #fff)' }}>
           <div className="headrow" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
             <div><b style={{ fontSize: 15 }}>{meer ? `Factuur ${f.n}: ` : ''}{f.label}</b>
               <div className="hint" style={{ margin: 0 }}>{f.lines.length} regel(s){f.hours ? ` · ${nl(f.hours, 2)} uur` : ''} · {eur(f.subtotal)} excl. btw · btw {eur(f.vat)} · <b>{eur(f.total)}</b> incl. btw
@@ -307,9 +309,9 @@ function KlantFacturen({ k, lSel, setLSel, goedkeuren, verwerkt, pdf, indeling, 
               {goedF(f) ? <Chip k="g" title={String(f.approved.at || '').replace('T', ' ')}>goedgekeurd · {f.approved.by}</Chip>
                 : f.approved ? <Chip k="o" title="Er zijn regels bijgekomen of weggevallen">gewijzigd na goedkeuring</Chip> : <Chip k="mu">nog goedkeuren</Chip>}
               <Btn s icon={FileText} onClick={() => pdf(k, f)} title="Factuurspecificatie van deze factuur als PDF">PDF</Btn>
-              {!goedF(f) ? <Btn s v="p" icon={CheckCircle2} onClick={() => goedkeuren([{ k, f }])}>Goedkeuren</Btn>
+              {!goedF(f) ? <Btn s icon={CheckCircle2} onClick={() => goedkeuren([{ k, f }])}>Goedkeuren</Btn>
                 : <><Btn s icon={Undo2} onClick={() => goedkeuren([{ k, f }], true)} title="Goedkeuring intrekken" />
-                  <Btn s v="p" icon={Receipt} onClick={() => verwerkt(k, f)}>Verwerkt in Exact</Btn></>}
+                  <Btn s icon={Receipt} onClick={() => verwerkt(k, f)}>Verwerkt in Exact</Btn></>}
             </div>
           </div>
           {f.groups.map((key) => {

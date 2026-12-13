@@ -181,7 +181,7 @@ export function Punten({ punten, onItem, onGo, leeg = 'Geen aandachtspunten.' })
               {p.items?.map((x, j) => (
                 <button type="button" key={j} className={onItem && (x.customer != null || x.employee != null) ? 'klik' : ''} onClick={() => onItem && onItem(x, p)}>
                   <b>{x.label}</b><span>{x.sub}</span>{onItem && (x.customer != null || x.employee != null) && <ChevronRight size={14} />}</button>))}
-              {(p.go || p.tab) && onGo && <div className="btns" style={{ margin: '8px 0 0' }}><Btn s v="p" icon={ExternalLink} onClick={() => onGo(p)}>{GA_NAAR[p.go || p.tab] || 'Openen'}</Btn></div>}
+              {(p.go || p.tab) && onGo && <div className="btns" style={{ margin: '8px 0 0' }}><Btn s icon={ExternalLink} onClick={() => onGo(p)}>{GA_NAAR[p.go || p.tab] || 'Openen'}</Btn></div>}
             </div>)}
         </div>);
     })}</div>);

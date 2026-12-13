@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SquareTerminal, ArrowLeft, ChevronDown, ChevronUp, Link2, BookOpen, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Hourglass, KeyRound, Lightbulb, ListChecks, ListTodo, ClipboardList, Laptop, Mail, Megaphone, MonitorDown, MonitorPlay, PackagePlus, Pencil, RefreshCw, Save, Search, Server, Settings, StickyNote, Trash2, UserMinus, UserPlus, X, Copy, Cloud, User, ShieldAlert, Monitor, Phone, Smartphone, GitMerge, Puzzle, Receipt, Users, AlertTriangle } from 'lucide-react';
 import { act, api, lees } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, Leeg } from './ui.jsx';
+import { Btn, Card, Chip, Loading, Leeg, MeerMenu } from './ui.jsx';
 import { Advies, Notitie, TijdBoeken, Vastleggen, afrondenTickets, afvinklijst } from './Servicedesk.jsx';
 import { ContactSnel, MailNaar, contactBewerken, contactInfo, useTicketContact } from './Contact.jsx';
 import { WachtKnop } from './Wachten.jsx';
@@ -86,7 +86,7 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   useEffect(() => { if (onInfo && d?.ticket) onInfo({ number: d.ticket.number, title: d.ticket.title }); }, [d?.ticket?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) {
     return (
-      <div className="tv"><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
+      <div className="tv"><div className="tv-balk"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div>
         <div className="tv-body">{fout
           ? <Leeg icon={AlertTriangle} titel="Dit ticket kon niet worden geopend" uitleg={fout}>
               <Btn s v="p" icon={RefreshCw} onClick={() => { setFout(''); laad(); }}>Opnieuw proberen</Btn><Btn s onClick={onClose}>Terug</Btn></Leeg>
@@ -102,10 +102,17 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
   const mijn = !!d.me && t.assignedId != null && String(t.assignedId) === String(d.me.id);
   return (
     <div className="tv">
-      <div className="tv-kop">
+      {/* v2.158: bovenbalk in Justdata-blauw (zoals de app): terug, ticketnummer en klant, vernieuwen en sluiten.
+          Daaronder een witte kop met de titel, de labels en de acties (één hoofdknop: Oppakken of Afronden). */}
+      <div className="tv-balk">
         <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
+        <div className="tv-nr">{t.number} · <button type="button" className="tv-open" {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
+        <span style={{ flex: 1 }} />
+        <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" aria-label="Vernieuwen" />
+        <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+      </div>
+      <div className="tv-kop">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="tv-nr">{t.number} · <button type="button" className="tv-open" style={{ fontWeight: 700 }} {...naast('bedrijf', t.companyId)} onClick={() => openBedrijf(t.companyId)}>{t.company}</button>{t.created ? ` · aangemaakt ${t.created}` : ''}{t.due ? ` · deadline ${t.due}` : ''}</div>
           <Titel t={t} wijzig={wijzig} />
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
             {t.status && <Chip>{t.status}</Chip>}{t.waiting && <Chip k="o"><Hourglass size={11} /> {WACHT[t.waiting]}</Chip>}
@@ -121,12 +128,12 @@ export default function TicketVenster({ id, vers, onClose, onMin, onInfo }) {
             title="Meekijken op de computer van de klant (Datto RMM web remote); de timer van dit ticket loopt mee">Meekijken</Btn>
           {mijn && <Btn v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))}
             title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>}
-          <SnelActies t={t} klaar={ververs} openen={false} />
-          <Btn s icon={Link2} onClick={() => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId })}
-            title="Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)">Hieraan werk ik</Btn>
-          <Btn s icon={RefreshCw} onClick={ververs} title="Vernieuwen" />
-          {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)}>Autotask</Btn>}
-          <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+          {/* v2.158: Meewerken staat bij Gegevens (Tweede behandelaars); 'Hieraan werk ik' en Autotask onder Meer */}
+          <SnelActies t={t} klaar={ververs} openen={false} mee={false} />
+          <MeerMenu items={[
+            { icon: Link2, label: 'Hieraan werk ik', onClick: () => zetActiefTicket({ id: t.id, number: t.number, title: t.title, company: t.company, companyId: t.companyId }), title: 'Koppel je verdere werk in de app aan dit ticket (bovenin zichtbaar, ontkoppelen met het kruisje)' },
+            { icon: ExternalLink, label: 'Openen in Autotask', hidden: !t.url, onClick: () => openUrl(t.url) },
+          ]} />
         </div>
       </div>
       <Registratie s={d.session} t={t} id={t.id} zet={(s) => setD((o) => ({ ...o, session: s }))} boek={(m) => boekTicketTijd(t, d.session, m, ververs)} />
@@ -229,7 +236,7 @@ function HoeOplossen({ t }) {
   };
   // Alleen op een klik: vanzelf openen liet de pagina verspringen terwijl je al aan het typen was (feedback servicedesk)
   return (
-    <Card title="Hoe los ik dit op?" icon={Lightbulb} right={a ? <Btn s onClick={() => setA(null)}>Sluiten</Btn> : <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>Advies en bekende oplossingen</Btn>}>
+    <Card title="Hoe los ik dit op?" icon={Lightbulb} right={a ? <Btn s onClick={() => setA(null)}>Sluiten</Btn> : <Btn s icon={Lightbulb} onClick={() => hoe(false)}>Advies en bekende oplossingen</Btn>}>
       {!a ? <div className="hint" style={{ margin: 0 }}>Zoekt in IT Glue (oplossingen van deze klant en interne kennis) en geeft een stappenplan.</div> : <Advies a={a} t={t} opnieuw={() => hoe(true)} />}
     </Card>);
 }
@@ -262,7 +269,7 @@ function Tijdlijn({ d, t, opnieuw }) {
   return (
     <Card title={`Tijdlijn (${d.notes.length} notities, ${d.times.length} tijdregels)`} icon={ListChecks}
       right={<div className="tv-filter">{[['alles', 'Alles'], ['notitie', 'Notities'], ['tijd', 'Tijd']].map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>}>
-      {!zicht.length && <div className="hint">Nog niets.</div>}
+      {!zicht.length && <div className="hint">{filter === 'alles' ? 'Nog geen notities of tijd op dit ticket. Werk je eraan, dan legt de app de tijd vanzelf vast.' : <>Niets in deze selectie. <button type="button" className="linkknop" onClick={() => setFilter('alles')}>Alles tonen</button></>}</div>}
       {zicht.map((x) => (
         <div key={`${x.soort}${x.id}`} className={'tv-item ' + x.soort + (x.customer ? ' klant' : '')}>
           <div className="tv-item-kop">
@@ -540,7 +547,7 @@ function Acties({ d, t, omg, klaar, onClose }) {
           <Btn s v="p" icon={CheckCircle2} onClick={() => window.dispatchEvent(new CustomEvent('jd-invoer', { detail: { id: t.id, modus: 'afronden' } }))} title="Oplossing en tijd, daarna Afgerond (Complete) of Ready to Invoice">Afronden</Btn>
           <WachtKnop t={t} onKlaar={klaar} />
           <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title="Langlopend (bijv. reparatie): geen incident, buiten de SLA">{t.longRunning ? 'Niet meer langlopend' : 'Langlopend'}</Btn>
-          {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
+          {t.checklist && <Btn s icon={ListChecks} onClick={() => afvinklijst(t)}>Afvinklijst</Btn>}
         </div>
       </Groep>
     </ActieTabs>);
@@ -644,7 +651,7 @@ function Koppelingen({ t }) {
         <div className="hint" style={{ margin: 0 }}>Microsoft 365{tenant === undefined ? ' · controleren...' : tenant.ok && tenant.name ? <> · <b>{tenant.name}</b></> : ''}</div>
         <div className="btns" style={{ margin: 0 }}>
           <Btn s icon={Cloud} disabled={!tenant?.ok} onClick={() => m365(null)} title={tenant?.ok ? `Microsoft 365 van ${t.company} openen` : tenant?.reason || 'Controleren...'}>{t.company}</Btn>
-          {mail && <Btn s v={tenant?.userOk ? 'p' : ''} icon={User} disabled={!tenant?.userOk} onClick={() => m365({ soort: 'user', q: mail })} title={tenant?.userOk ? `${mail} direct openen in Microsoft 365` : tenant?.reason || 'Controleren...'}>{t.contact?.name || mail}</Btn>}
+          {mail && <Btn s icon={User} disabled={!tenant?.userOk} onClick={() => m365({ soort: 'user', q: mail })} title={tenant?.userOk ? `${mail} direct openen in Microsoft 365` : tenant?.reason || 'Controleren...'}>{t.contact?.name || mail}</Btn>}
         </div>
         {tenant && tenant.reason && <div className="hint" style={{ margin: 0 }}>{tenant.reason}</div>}
         {!mail && t.contactId == null && <div className="hint" style={{ margin: 0 }}>Kies een contactpersoon om direct naar de gebruiker in Microsoft 365 te gaan.</div>}

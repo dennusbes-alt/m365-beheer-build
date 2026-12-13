@@ -50,7 +50,7 @@ const Kaart = ({ icon: I, titel, uitleg, rechts, children }) => (
   </div>);
 const Kpi = ({ l, n, s, k, onClick }) => (
   <div className="mg-kpi" style={onClick ? { cursor: 'pointer' } : undefined} onClick={onClick}>
-    <div className="l">{l}</div><div className="n" style={k ? { color: k === 'rd' ? '#ffb3a8' : k === 'or' ? '#ffd28a' : k === 'gr' ? '#9ff0c2' : undefined } : undefined}>{n}</div><div className="s"><span>{s}</span></div></div>);
+    <div className="l">{l}</div><div className="n" style={k ? { color: k === 'rd' ? 'var(--rd)' : k === 'or' ? '#b86e00' : k === 'gr' ? 'var(--gr)' : undefined } : undefined}>{n}</div><div className="s"><span>{s}</span></div></div>);
 // Percentagebalk met doelstreep
 const Doel = ({ v, doel, sub, breed = 120 }) => (
   <div className="mon-doel" title={v == null ? 'Geen tickets met een deadline' : `doel ${doel}%`}>

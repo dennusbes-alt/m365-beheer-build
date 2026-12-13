@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { KlusDock } from './Klus.jsx';
-import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp } from 'lucide-react';
+import { ClipboardCheck, Tag, LockKeyhole, Megaphone, Network, Headset, CalendarCheck, Printer, FileKey2, Blocks, ArrowLeftRight, Building2, CalendarDays, Download, History, KeyRound, LayoutGrid, MonitorSmartphone, ShieldCheck, Sparkles, BarChart3, Bell, Receipt, CalendarClock, BriefcaseBusiness, TrendingUp, UserMinus, UserPlus, Users, UsersRound, X, Fingerprint, Globe, Mail, ShieldAlert, Rocket, AtSign, Wrench, Truck, HeartPulse, Palette, Workflow, MailX, ShieldHalf, Laptop, UserCheck, Bot, Stethoscope, Archive, DatabaseBackup, Ticket, MailCheck, SlidersHorizontal, AppWindow, LogIn, FolderLock, Package, BookOpen, ListTodo, Settings, GraduationCap, MonitorUp, CheckIcon } from 'lucide-react';
 import logo from './assets/logo.png';
 import { act, api, bye, kijkOpen, ping, setTenant, startOpen } from './api.js';
 import { Msg, Overlays, ask, busyText, openModal, toast } from './overlays.jsx';
@@ -177,7 +177,7 @@ function Login({ onDone, versie }) {
   };
   const S = ({ n, t, d }) => (
     <div className={'step ' + (stap > n ? 'done' : stap >= n && stap ? 'on' : '')}>
-      <span className="nr">{stap > n ? '✓' : n}</span>
+      <span className="nr">{stap > n ? <CheckIcon size={14} /> : n}</span>
       <div><b>{t}</b><div style={{ fontSize: 12.5 }}>{d}</div></div>
       {stap === n && <span className="spin" style={{ marginLeft: 'auto' }} />}
     </div>
@@ -695,7 +695,7 @@ GDAP-toewijzing en koppeling worden automatisch gemaakt. Dit kan 1 tot 3 minuten
             : eerste === 'management' && justdata && directie ? <Management klanten={klanten} />
             : eerste === 'facturatie' && justdata && billing ? <Facturatie />
             : eerste === 'documentatie' && justdata ? <Documentatie />
-            : eerste === 'wachtwoord' && justdata ? <Wachtwoordmanager />
+            : eerste === 'wachtwoord' && justdata ? <div className="klanten breed"><Wachtwoordmanager /></div>
             : eerste === 'projecten' && justdata ? <Projecten key={projectGen} />
             : eerste === 'voorraad' && justdata ? <Voorraad />
             : eerste === 'pax8' && justdata && pax8Inkoop ? <Pax8Inkoop />

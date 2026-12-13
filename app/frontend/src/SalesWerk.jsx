@@ -187,7 +187,7 @@ export default function SalesWerk({ d, aanvragen, los, bestel, beheerder, doe, d
         <span className="sw-nu"><span className={lang ? 'lang' : ''}>{v.t}{r.dagen !== null ? `, ${dagenTekst(r.dagen)}` : ''}</span><Voortgang stap={v.stap} /></span>
         <span className="sw-bedrag">{r.bedrag.length ? r.bedrag.map((x, i) => <b key={x} className={i ? 'klein' : ''}>{x}</b>) : <small>nog geen bedrag</small>}</span>
         <span className="sw-doe" onClick={(e) => e.stopPropagation()}>
-          <Btn v={v.groep === 'jij' ? 'p' : undefined} icon={I} onClick={() => uitvoeren(r, v.k)}>{v.l}</Btn>
+          <Btn icon={I} onClick={() => uitvoeren(r, v.k)}>{v.l}</Btn>
           {v.groep === 'klant' && v.stap === 2 && <button type="button" className="linkknop" onClick={() => uitvoeren(r, r.soort === 'aanvraag' ? 'open' : 'verwerken')}>Klant is akkoord</button>}
           {v.groep === 'klaar' && (b.process?.quote?.ticket || b.work?.kind === 'ticket') && <button type="button" className="linkknop" onClick={() => openTicket((b.process?.quote?.ticket || b.work).id)}>Ticket openen</button>}
         </span>

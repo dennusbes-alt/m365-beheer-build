@@ -1,7 +1,6 @@
 // App-registraties en Enterprise-apps (v2.89): overzicht met tegels, filters en bulkacties; per app alles bewerken (backend h_apps.py).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, AppWindow, Ban, BadgeCheck, Building2, CheckCircle2, Clock, Copy, Download, ExternalLink, Eye, EyeOff, FileKey2, Globe, KeyRound, Link2, Lock,
-  Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Store, Trash2, UserPlus, Users, UsersRound, X } from 'lucide-react';
+import { AlertTriangle, AppWindow, Ban, BadgeCheck, Building2, CheckCircle2, Clock, Copy, Download, ExternalLink, Eye, EyeOff, FileKey2, Globe, KeyRound, Link2, Lock, Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Store, Trash2, UserPlus, Users, UsersRound, X, CheckIcon } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, askType, openModal, toast } from '../overlays.jsx';
 import { AllesVink, Btn, Chip, Loading, Picker, SearchBox, Tabs, csv, dt } from '../ui.jsx';
@@ -428,7 +427,7 @@ export function EnterpriseApps() {
           <div key={a.id} className={`li${vink.includes(a.id) ? ' on' : ''}${a.enabled ? '' : ' grey'}`} onClick={() => detail(a)}>
             <input type="checkbox" checked={vink.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={() => setVink((v) => (v.includes(a.id) ? v.filter((x) => x !== a.id) : [...v, a.id]))} />
             {a.logo ? <img className="ap-logo" src={a.logo} alt="" /> : <AppWindow size={16} />}
-            <span className="m"><b>{a.name}</b><small>{a.publisher ? <>{a.publisher}{a.verified ? ' ✓' : ''} · </> : ''}{a.appId}</small></span>
+            <span className="m"><b>{a.name}</b><small>{a.publisher ? <>{a.publisher}{a.verified ? <span title="Geverifieerde uitgever"> <CheckIcon size={13} style={{ verticalAlign: -2, color: 'var(--gr)' }} /></span> : ''} · </> : ''}{a.appId}</small></span>
             <span className="ap-feiten">
               <Chip k={KIND[a.kind][1]}>{KIND[a.kind][0]}</Chip>
               {!a.enabled && <Chip k="r">uitgeschakeld</Chip>}{a.assignmentRequired && <Chip k="mu"><Lock size={11} /> toewijzing</Chip>}{!a.visible && <Chip k="mu"><EyeOff size={11} /> verborgen</Chip>}

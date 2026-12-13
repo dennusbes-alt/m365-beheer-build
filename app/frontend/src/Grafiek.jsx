@@ -186,7 +186,7 @@ export function Staven({ rijen, eenheid = '', kleur = 'hd', dec = 0, leeg = 'Gee
         <div key={`${l}${i}`} className="mg-staaf">
           <span className="mg-rang">{i + 1}</span>
           <span className="mg-sl" title={l}>{l}</span>
-          <span className="mg-sb"><i style={{ width: `${((v || 0) * 100) / mx}%`, background: `linear-gradient(90deg, ${kv(kleur)}, color-mix(in srgb, ${kv(kleur)} 65%, #fff))` }} /></span>
+          <span className="mg-sb"><i style={{ width: `${((v || 0) * 100) / mx}%`, background: kv(kleur) }} /></span>
           <b>{nl(v, dec)}{eenheid}</b>
         </div>))}
     </div>);

@@ -476,11 +476,11 @@ function OpTicket({ t, d, weg, klaar }) {
               {!komt && op > 0 && g.productId && <span className="vrk-tel"><Chip k="mu">uit de voorraad</Chip></span>}
             </div>
             {spook.map((o) => <Msg key={o.id} kind="warn">De bestelling van {o.qty}x zonder leverancier en zonder inkooporder is waarschijnlijk dubbel ingevoerd (als 'al besteld' bij het aanmaken van het ticket); de echte bestelling staat eronder of erboven. Er hoeft niets afgezegd te worden.
-              {' '}<Btn s v="p" onClick={() => bestellingWeg(o)}>Deze dubbele bestelling weghalen</Btn></Msg>)}
+              {' '}<Btn s onClick={() => bestellingWeg(o)}>Deze dubbele bestelling weghalen</Btn></Msg>)}
             {g.charges.length > 1 && <Msg kind="warn">Dit product staat {g.charges.length} keer op het ticket (samen {nl(op, 0)}). Haal de regel weg die te veel is.</Msg>}
             {komt > 0 && op > komt && <Msg kind="warn">Er staan er {nl(op, 0)} op het ticket, maar er komen er {komt} via bestellingen. Klopt het aantal op het ticket?</Msg>}
             {komt > 0 && op === 0 && g.productId && <Msg kind="warn">Er {komt === 1 ? 'komt' : 'komen'} er {komt} via bestellingen voor dit ticket, maar het product staat nog niet op het ticket (wordt dus niet gefactureerd).
-              {' '}<Btn s v="p" onClick={async () => { if (await act('vr.bestelling.koppel', { ticketId: t.id, orderId: g.orders[0].id, charge: true, qty: komt }, { msg: 'Op het ticket zetten...' })) klaar(); }}>{komt}x op het ticket zetten</Btn>
+              {' '}<Btn s onClick={async () => { if (await act('vr.bestelling.koppel', { ticketId: t.id, orderId: g.orders[0].id, charge: true, qty: komt }, { msg: 'Op het ticket zetten...' })) klaar(); }}>{komt}x op het ticket zetten</Btn>
               {g.orders.length > 1 && ' Of haal eerst de bestelling weg die dubbel is.'}</Msg>}
             {komt > op && op > 0 && <Msg kind="warn">Er {komt === 1 ? 'komt' : 'komen'} er {komt} via bestellingen, maar er {op === 1 ? 'staat' : 'staan'} er {nl(op, 0)} op het ticket. Pas het aantal op het ticket aan, of haal de bestelling weg die te veel is.</Msg>}
             {g.charges.map((c) => (
@@ -490,7 +490,7 @@ function OpTicket({ t, d, weg, klaar }) {
                 <b>{eur(c.amount)}</b>
                 {!c.billed && <Btn s icon={Trash2} onClick={() => weg(c, komt > 0)} title="Deze regel van het ticket halen" />}
                 {c.current && <div className="vrk-oud">In de voorraad heet dit nu <b>{c.current.name}</b> ({eur(c.current.price)} per stuk).
-                  {' '}<Btn s v="p" onClick={() => bijwerken(c)}>Ticketregel bijwerken</Btn></div>}
+                  {' '}<Btn s onClick={() => bijwerken(c)}>Ticketregel bijwerken</Btn></div>}
               </div>))}
             {g.orders.map((o) => (
               <div key={o.id} className="vrk-regel">

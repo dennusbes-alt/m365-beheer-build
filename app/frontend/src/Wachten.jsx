@@ -31,7 +31,7 @@ export async function hervatten(t) {
 // Knop in een ticketkaart of queue-rij: Wachten of (als het ticket wacht) Hervatten
 export function WachtKnop({ t, onKlaar, klein }) {
   if (t.waiting) {
-    return <Btn s v="p" icon={Play} title={`${WACHT[t.waiting] || 'Wacht'}: weer oppakken (terug naar de vorige status)`}
+    return <Btn s icon={Play} title={`${WACHT[t.waiting] || 'Wacht'}: weer oppakken (terug naar de vorige status)`}
       onClick={async () => { if (await hervatten(t) && onKlaar) onKlaar(); }}>{klein ? '' : 'Hervatten'}</Btn>;
   }
   return <Btn s icon={PauseCircle} title="Wachten op leverancier of derde partij (SLA staat stil)"

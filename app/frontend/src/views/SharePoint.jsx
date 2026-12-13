@@ -25,10 +25,10 @@ export default function SharePoint() {
       <h2>SharePoint</h2>
       <p className="sub">Actieve sites met gebruikte opslag en de deelinstelling per site.</p>
       <div className="row" style={{ marginBottom: 16 }}>
-        <Card><div className="hint" style={{ margin: 0 }}>Actieve sites</div><div style={{ fontSize: 26, fontWeight: 900, color: 'var(--navy)' }}>{d.sites.length}</div></Card>
-        <Card><div className="hint" style={{ margin: 0 }}>Gebruikte opslag (sites)</div><div style={{ fontSize: 26, fontWeight: 900, color: 'var(--navy)' }}>{gb(totaal)}</div>
+        <Card><div className="hint" style={{ margin: 0 }}>Actieve sites</div><div style={{ fontSize: 24, fontWeight: 700, color: 'var(--navy)' }}>{d.sites.length}</div></Card>
+        <Card><div className="hint" style={{ margin: 0 }}>Gebruikte opslag (sites)</div><div style={{ fontSize: 24, fontWeight: 700, color: 'var(--navy)' }}>{gb(totaal)}</div>
           {d.tenantQuotaMb ? <div className="hint" style={{ margin: 0 }}>van {gb(d.tenantQuotaMb)} voor de organisatie</div> : null}</Card>
-        <Card><div className="hint" style={{ margin: 0 }}>Delen op organisatieniveau</div><div style={{ fontSize: 16, fontWeight: 900, color: 'var(--navy)', marginTop: 6 }}>{d.tenantSharingText || '-'}</div>
+        <Card><div className="hint" style={{ margin: 0 }}>Delen op organisatieniveau</div><div style={{ fontSize: 16, fontWeight: 700, color: 'var(--navy)', marginTop: 6 }}>{d.tenantSharingText || '-'}</div>
           <div className="hint" style={{ margin: 0 }}>Een site kan niet ruimer delen dan dit.</div></Card>
       </div>
       <Card title={`Sites (${shown.length})`} icon={Globe}

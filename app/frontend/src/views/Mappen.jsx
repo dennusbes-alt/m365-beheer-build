@@ -86,7 +86,7 @@ export default function Mappen() {
   const AppKaart = () => {
     if (!appSt || !appSt.allowed || !site) return null;
     return (
-      <div className="card" style={{ marginTop: 10, borderLeft: '4px solid var(--cy)' }}>
+      <div className="card" style={{ marginTop: 10 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           <ShieldCheck size={22} style={{ color: 'var(--hd)', flex: 'none', marginTop: 2 }} />
           <div style={{ flex: 1 }}>
@@ -166,7 +166,7 @@ export default function Mappen() {
         {kruimel}
         <KlantChip /><AppChip /><Fout />
         {libs && libs.length > 0 && (
-          <div className="card" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', borderLeft: '4px solid var(--cy)' }}>
+          <div className="card" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <UserPlus size={22} style={{ color: 'var(--hd)' }} />
             <div style={{ flex: 1, minWidth: 240 }}><b>Nieuwe medewerker toegang geven</b>
               <div className="hint" style={{ margin: 0 }}>Alle mappen met eigen machtigingen in deze site in één lijst: vink aan wat de medewerker nodig heeft, de app zet hem in de juiste groepen.{nieuweMedewerker ? ` (${nieuweMedewerker})` : ''}</div></div>

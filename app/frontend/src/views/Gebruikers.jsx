@@ -8,7 +8,7 @@ import { toonKlus } from '../Klus.jsx';
 import MedewerkersRapport from './MedewerkersRapport.jsx';
 import { clearCache, doorgeven, getShared, getSkus, getUsers, useApp, useVers } from '../store.jsx';
 import { Kpi, KopTegels } from '../Rijk.jsx';
-import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer, Leeg } from '../ui.jsx';
+import { AllesVink, Avatar, Btn, Card, Check, Chip, Field, Loading, Picker, SearchBox, Tabs, useFilter, MAX_RIJEN, Meer, Leeg, Vernieuw } from '../ui.jsx';
 
 export const freeTxt = (s) => (s.kind === 'gratis' && s.total >= 1000 ? <Chip>geen limiet</Chip>
   : s.free < 0 ? <><b style={{ color: 'var(--rd)' }}>{s.free}</b> <Chip k="r">tekort</Chip></>
@@ -38,7 +38,7 @@ export default function Gebruikers() {
   const lijst = gefilterd.filter((u) => toon === 'alle' || (toon === 'gast' ? u.guest : toon === 'blok' ? !u.on : !u.lic.length && !u.guest));
   const zichtbaar = lijst.slice(0, MAX_RIJEN);
   const alles = zichtbaar.length > 0 && zichtbaar.every((u) => vink.includes(u.id));
-  const naBulk = () => { setVink([]); clearCache('users', 'skus'); setUsers(null); laad(true); };
+  const naBulk = () => { setVink([]); clearCache('users', 'skus'); laad(true); };
 
   return (
     <>
@@ -59,7 +59,7 @@ export default function Gebruikers() {
             {[['alle', 'Alle'], ['blok', 'Geblokkeerd'], ['zonder', 'Zonder licentie'], ['gast', 'Gasten']].map(([k, l]) => (
               <button key={k} className={toon === k ? 'on' : ''} onClick={() => setToon(k)}>{l}</button>
             ))}
-            <button style={{ marginLeft: 'auto' }} title="Lijst opnieuw ophalen bij Microsoft" onClick={() => { setUsers(null); laad(true); }}><RefreshCw size={13} />Vernieuwen</button>
+            <button style={{ marginLeft: 'auto' }} title="Lijst opnieuw ophalen bij Microsoft" onClick={(e) => { const b = e.currentTarget; b.classList.add('draait'); b.disabled = true; laad(true).finally(() => { b.classList.remove('draait'); b.disabled = false; }); }}><RefreshCw size={13} />Vernieuwen</button>
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 360px)' }}>
             {users && zichtbaar.length > 0 && (
@@ -438,7 +438,7 @@ async function wachtwoordReset(u) {
       <h3>Nieuw wachtwoord voor {u.name}</h3>
       <div className="hint" style={{ marginTop: 0 }}>{u.upn}</div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}>
-        <code style={{ fontSize: 18, padding: '6px 10px', borderRadius: 8, background: 'var(--acl)', userSelect: 'all' }}>{r.password}</code>
+        <code style={{ fontSize: 18, padding: '6px 10px', borderRadius: 6, background: 'var(--acl)', userSelect: 'all' }}>{r.password}</code>
         <Btn s onClick={() => { navigator.clipboard?.writeText(r.password); toast('Gekopieerd.', 'g'); }}>Kopieren</Btn>
       </div>
       <div className="hint">{k.force ? 'De gebruiker moet het wachtwoord bij de volgende aanmelding zelf wijzigen.' : 'De gebruiker kan dit wachtwoord blijven gebruiken (niet verplicht wijzigen).'}
@@ -604,7 +604,7 @@ function PostvakRechten({ u, info }) {
         <>
           <div className="headrow" style={{ margin: '6px 0' }}>
             <b>Wie heeft toegang ({d.length})</b>
-            <span className="btns"><Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn></span>
+            <span className="btns"><Vernieuw s onClick={() => laad(true)} /></span>
           </div>
           {vink.length > 0 && <div className="sdq-bulk"><b>{vink.length} gekozen</b><Btn s v="d" icon={Trash2} onClick={weg}>{vink.length} intrekken</Btn><Btn s onClick={() => setVink([])}>Selectie opheffen</Btn></div>}
           {!d.length ? <div className="hint">Niemand anders heeft rechten op dit postvak.</div> : (

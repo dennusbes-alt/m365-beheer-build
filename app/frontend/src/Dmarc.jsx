@@ -28,7 +28,7 @@ function Verdeling({ passed, failed, pct, breed }) {
   const fout = Math.round((100 - pct) * 10) / 10;
   return (
     <div style={{ minWidth: breed ? 320 : 220 }}>
-      <div style={{ display: 'flex', height: breed ? 14 : 10, borderRadius: 7, overflow: 'hidden', background: 'var(--bg)' }}>
+      <div style={{ display: 'flex', height: breed ? 14 : 10, borderRadius: 6, overflow: 'hidden', background: 'var(--bg)' }}>
         <i style={{ width: `${pct}%`, background: 'var(--gr)' }} title={`${nl(passed)} geslaagd`} />
         <i style={{ width: `${fout}%`, background: 'var(--rd)' }} title={`${nl(failed)} gefaald`} />
       </div>
@@ -92,7 +92,7 @@ function Dmarc() {
     titel: p.code === 'falen' && x.failPct != null ? `${pc(x.failPct)} van de mail faalt DMARC` : TITEL[p.code] || p.text,
     waar: `${o.name} · ${x.domain}`, tekst: p.text, actie: p.action,
     knoppen: [
-      p.code === 'falen' && { l: 'Wie faalt er?', icon: Users, v: 'p', onClick: () => afzenders(o, x, d.days) },
+      p.code === 'falen' && { l: 'Wie faalt er?', icon: Users, onClick: () => afzenders(o, x, d.days) },
       (p.code === 'dkim' || p.code === 'dkimwarn') && { l: 'DKIM in Microsoft 365', icon: KeyRound, title: 'Opent Bedreigingsbeheer > DKIM bij deze klant', onClick: () => { zetTab('bedreiging', 'dkim'); naarM365({ company: o.name, email: `postmaster@${x.domain}`, view: 'bedreiging' }); } },
       (p.code === 'dmarc' || p.code === 'spf' || p.code === 'beleid') && { l: 'Kopiëren', icon: Copy, onClick: () => kopieer(p.action) },
       { l: 'Ticket', icon: Ticket, title: 'Nieuw ticket voor deze klant, ingevuld', onClick: () => nieuwTicketSnel({ klant: o.name, soort: 'service',

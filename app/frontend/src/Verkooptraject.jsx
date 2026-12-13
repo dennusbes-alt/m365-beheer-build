@@ -122,7 +122,7 @@ export function Traject({ o, s, herlaad, onProjectMaken, onOpslaan, magProject, 
       {!nu && <Msg kind="ok">Alle stappen van dit traject zijn klaar.</Msg>}
       <div className="sa-trajectlijst">
         {stappen.map((x, i) => (
-          <div key={x.k} className={`sa-tstap${x.klaar ? ' klaar' : x.k === huidig ? ' nu' : ''}`} style={x.warn ? { background: 'var(--oranje-l, #fff4e5)', borderRadius: 8 } : undefined}>
+          <div key={x.k} className={`sa-tstap${x.klaar ? ' klaar' : x.k === huidig ? ' nu' : ''}`} style={x.warn ? { background: 'var(--oranje-l, #fff4e5)', borderRadius: 6 } : undefined}>
             <span className="nr">{x.klaar ? <CheckCircle2 size={14} /> : i + 1}</span>
             <span className="m"><b>{x.l}</b>{x.opt && !x.klaar && <span className="hint" style={{ margin: '0 0 0 6px' }}>optioneel</span>}<small>{x.t}</small></span>
             <span className="a">

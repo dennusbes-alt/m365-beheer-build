@@ -3,12 +3,12 @@
 // bewerken (en oude contracten opruimen, de Datto-site aanmaken) kan alleen de directie. Openen: openBedrijf(id) of event 'jd-bedrijf'.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactBewerken } from './Contact.jsx';
-import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight } from 'lucide-react';
+import { Network, Copy, AppWindow, Clock, UserCheck, Activity, Moon, Sparkles, MapPin, Phone, Globe, ChevronRight, SearchX } from 'lucide-react';
 import { Archive, ArrowLeft, LayoutDashboard, Building2, RotateCcw, Tags, Download, CheckCircle2, ExternalLink, FileText, Lock, Minus, Pencil, Plus, RefreshCw, Save, Search, Server, Ticket, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { act, api, nieuwVenster, lees } from './api.js';
 import { Msg, ask, askType, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv } from './ui.jsx';
+import { AllesVink, Avatar, Btn, Card, Chip, Loading, csv, Leeg, MeerMenu, Tabs } from './ui.jsx';
 import { VervangKnop } from './Vervanging.jsx';
 import { BulkBalk, Hero, Kpi, relatief } from './Rijk.jsx';
 import { doorgeven, naast, openBedrijf, openTicket } from './store.jsx';
@@ -188,9 +188,13 @@ export default function Bedrijven() {
       <Hero icon={Building2} titel="Bedrijven"
         sub={<>Alle bedrijven uit Autotask. Open een bedrijf voor gegevens, contactpersonen, contracten en tickets.{d && !d.canEdit ? ' Je kunt alles inzien; het bedrijf en de contracten bewerkt de directie.' : ''}</>}
         acties={<>{d?.canEdit && <Btn v="p" icon={Plus} onClick={nieuw}>Nieuw bedrijf</Btn>}
-          {d?.canEdit && <Btn icon={FileText} onClick={() => openModal((close) => <FullServiceVoorAlle close={close} />, { wide: true })}
-            title="Elke klant met een Recurring Service-contract als standaardcontract een nieuw, leeg Full Service-contract geven (bestaande contracten blijven zoals ze zijn)">Full Service voor alle klanten</Btn>}
-          <Btn icon={Download} onClick={export_}>CSV</Btn><Btn icon={RefreshCw} onClick={() => laad()} title="Vernieuwen" /></>}>
+          <Btn icon={RefreshCw} onClick={() => laad()} title="Vernieuwen" aria-label="Vernieuwen" />
+          {/* v2.158: zelden gebruikte acties onder Meer; Nieuw bedrijf is de enige hoofdknop */}
+          <MeerMenu s={false} items={[
+            { icon: Download, label: 'CSV exporteren', onClick: export_ },
+            { icon: FileText, label: 'Full Service voor alle klanten', hidden: !d?.canEdit, onClick: () => openModal((close) => <FullServiceVoorAlle close={close} />, { wide: true }),
+              title: 'Elke klant met een Recurring Service-contract als standaardcontract een nieuw, leeg Full Service-contract geven (bestaande contracten blijven zoals ze zijn)' },
+          ]} /></>}>
         <Kpi icon={Building2} n={d ? lijst.length : '…'} l={status === 'inactief' ? 'inactieve bedrijven' : 'bedrijven'} s={type ? (d?.types || []).find((t) => String(t.value) === String(type))?.label : 'alle typen'} k="c" on={!kpi} onClick={() => setKpi('')} />
         <Kpi icon={UserCheck} n={d ? telKpi('klant') : '…'} l={KPI.klant.l} s={KPI.klant.s} k="b" on={kpi === 'klant'} onClick={() => setKpi(kpi === 'klant' ? '' : 'klant')} />
         <Kpi icon={Activity} n={d ? telKpi('recent') : '…'} l={KPI.recent.l} s={KPI.recent.s} k="g" on={kpi === 'recent'} onClick={() => setKpi(kpi === 'recent' ? '' : 'recent')} />
@@ -291,28 +295,32 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
   useEffect(() => { laad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (onMin) return undefined; const esc = (e) => { if (e.key === 'Escape' && !document.querySelector('.modal')) onClose(); }; window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc); }, [onClose, onMin]);
   useEffect(() => { if (d?.company && onInfo) onInfo({ number: '', title: d.company.companyName }); }, [d?.company?.companyName]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-kop"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
+  if (!d) return <div className="tv" style={{ zIndex: 67 }}><div className="tv-balk"><button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button></div><div className="tv-body">{fout ? <Msg kind="warn">{fout}</Msg> : <Loading text="Bedrijf openen..." />}</div></div>;
   const b = d.company;
   const oud = d.contracts.filter((k) => k.old);
   return (
     <div className="tv" style={{ zIndex: 67 }}>
-      <div className="tv-kop">
+      {/* v2.158: zelfde opbouw als het ticketvenster: blauwe balk met de vensterknoppen, daaronder een witte kop met naam en acties */}
+      <div className="tv-balk">
         <button className="btn" onClick={onClose}><ArrowLeft size={15} /> Terug</button>
+        <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
+        <span style={{ flex: 1 }} />
+        <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" aria-label="Vernieuwen" />
+        <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
+        {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
+        <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn>
+      </div>
+      <div className="tv-kop">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="tv-nr">{b.type || 'Bedrijf'}{b.city ? ` · ${b.city}` : ''}{!d.canEdit && <> · <Lock size={11} /> alleen inzien (bedrijf en contracten bewerkt de directie)</>}</div>
           <h2 className="tv-titel" style={{ cursor: 'default' }}>{b.companyName}</h2>
           {!b.active && <div style={{ display: 'flex', gap: 5, marginTop: 4, flexWrap: 'wrap' }}><Chip k="mu">inactief</Chip></div>}
         </div>
         <div className="btns">
-          {(() => { const k = dashboardVoor(kds, b); return k ? <Btn s v="p" icon={LayoutDashboard} onClick={() => { doorgeven.klantdashboard = k.id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'klant' } })); onClose(); }}
+          {(() => { const k = dashboardVoor(kds, b); return k ? <Btn s icon={LayoutDashboard} onClick={() => { doorgeven.klantdashboard = k.id; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'servicedesk', sd: 'klant' } })); onClose(); }}
             title="Overzicht van de hele organisatie: tickets en blokuren">Klantdashboard {k.name}</Btn> : null; })()}
           <Btn s icon={Users} disabled={!m365?.ok} onClick={() => naarM365({ companyId: b.id, company: b.companyName, view: 'users' })} title={m365?.ok ? 'De Microsoft 365-omgeving van deze klant openen' : m365?.reason || 'Controleren...'}>Microsoft 365</Btn>
           {d.site && <Btn s icon={Server} disabled={!d.site.uid} onClick={() => naarDatto(d.site.name)} title={d.site.uid ? 'Apparaten van deze klant in Datto RMM' : 'Deze klant staat niet in Datto RMM'}>Apparaten (Datto)</Btn>}
-          {d.canSales && <VervangKnop s klant={{ companyId: b.id, company: b.companyName }} />}
-          <Btn s icon={RefreshCw} onClick={laad} title="Vernieuwen" />
-          <Btn s icon={AppWindow} onClick={() => nieuwVenster(`bedrijf:${b.id}:${tab}`)} title="Deze klantkaart in een nieuw venster (naast je ticket); zelfde login">Nieuw venster</Btn>
-          {onMin && <Btn s icon={Minus} onClick={onMin} title="Minimaliseren (Esc): de klantkaart blijft onderin staan">Minimaliseren</Btn>}
-          <Btn s icon={X} onClick={onClose} title="Sluiten">Sluiten</Btn></div>
+          {d.canSales && <VervangKnop s klant={{ companyId: b.id, company: b.companyName }} />}</div>
         <div className="rk-kpis">
           <Kpi icon={Building2} n={b.active ? 'Actief' : 'Inactief'} l="Gegevens" s={[b.phone, b.city].filter(Boolean).join(' · ') || 'adres en telefoon'} k={b.active ? 'c' : 'o'} on={tab === 'gegevens'} onClick={() => setTab('gegevens')} />
           <Kpi icon={Users} n={d.contacts.filter((c) => c.active).length} l="Contactpersonen" s={`${d.contacts.filter((c) => !c.active).length} inactief`} k="b" on={tab === 'contacten'} onClick={() => setTab('contacten')} />
@@ -326,9 +334,9 @@ export function BedrijfVenster({ id, tab: tab0, onClose, onMin, onInfo }) {
           {d.site && <Kpi icon={Server} n={d.site.uid ? 'Gekoppeld' : 'Ontbreekt'} l="Datto RMM" s={d.site.uid ? `${d.site.name} · klik: apparaten` : 'niet in Datto RMM'} k={d.site.uid ? 'g' : 'o'} onClick={d.site.uid ? () => naarDatto(d.site.name) : undefined} />}
         </div>
       </div>
-      <div style={{ padding: '10px 22px 0', background: '#fff', borderBottom: '1px solid var(--bd)' }}>
-        <div className="tv-filter" style={{ marginBottom: 10 }}>{[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ...(d.canSales ? [['documenten', 'Contractdocumenten']] : []), ['tickets', 'Tickets']].map(([k, l]) =>
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+      <div className="bv-tabs">
+        <Tabs value={tab} onChange={setTab} naast={(k) => `bedrijf:${b.id}:${k}`}
+          tabs={[['gegevens', 'Gegevens'], ['contacten', 'Contactpersonen'], ['contracten', 'Contracten'], ...(d.canSales ? [['documenten', 'Contractdocumenten']] : []), ['tickets', 'Tickets']]} />
       </div>
       <div className="tv-body" style={{ gridTemplateColumns: '1fr' }}>
         {tab === 'gegevens' ? <Gegevens d={d} laad={laad} />
@@ -381,7 +389,7 @@ function DattoKaart({ d, laad }) {
         : s?.error ? <Msg kind="warn">{s.error}</Msg>
           : s?.uid ? <><div><b>{s.name}</b>{s.devices != null ? ` · ${s.devices} apparaten` : ''}</div><div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={Download} onClick={() => openAgent(s.uid, s.name)} title="Agent downloaden, link delen of installatieopdracht kopiëren (Windows, macOS, Linux)">Agent installeren</Btn>{s.url && <Btn s icon={ExternalLink} onClick={() => openUrl(s.url)}>Openen in Datto RMM</Btn>}</div></>
             : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf heeft nog geen site in Datto RMM.</div>
-              {d.canEdit ? <Btn s v="p" icon={Plus} onClick={maak}>Aanmaken in Datto RMM</Btn> : <div className="hint" style={{ margin: 0 }}>De directie kan de site aanmaken.</div>}</>}
+              {d.canEdit ? <Btn s icon={Plus} onClick={maak}>Aanmaken in Datto RMM</Btn> : <div className="hint" style={{ margin: 0 }}>De directie kan de site aanmaken.</div>}</>}
     </Card>);
 }
 
@@ -414,7 +422,9 @@ function Contacten({ d, laad }) {
             <td>{c.phone}{c.extension ? ` (${c.extension})` : ''}</td><td style={{ whiteSpace: 'nowrap' }}>
               {c.emailAddress && <AccountKnop bedrijf={d.company} mail={c.emailAddress} />}
               <Btn s icon={Pencil} onClick={(e) => { e.stopPropagation(); bewerk(c); }} title="Bewerken" /></td></tr>))}</tbody></table>
-      {!zicht.length && <div className="hint">Geen contactpersonen.</div>}
+      {!zicht.length && (q ? <Leeg klein icon={SearchX} titel={`Geen contactpersoon gevonden voor '${q}'`} uitleg="Zoek op naam, functie, e-mailadres of telefoonnummer."><Btn s onClick={() => setQ('')}>Zoekterm wissen</Btn></Leeg>
+        : <Leeg klein icon={UserPlus} titel={alle ? 'Nog geen contactpersonen' : 'Geen actieve contactpersonen'} uitleg="Contactpersonen heb je nodig voor tickets, to-do's en het informeren van de klant.">
+            <Btn s v="p" icon={UserPlus} onClick={() => bewerk(null)}>Nieuwe contactpersoon</Btn>{!alle && <Btn s onClick={() => setAlle(true)}>Ook inactieve tonen</Btn>}</Leeg>)}
     </Card>);
 }
 
@@ -449,7 +459,7 @@ function Contracten({ d, laad }) {
   return (
     <Card title="Contracten" icon={FileText} right={<div className="btns" style={{ margin: 0 }}>
       <label className="chk"><input type="checkbox" checked={alle} onChange={(e) => setAlle(e.target.checked)} /><span>Ook inactieve</span></label>
-      {d.canEdit && oud.length > 0 && <Btn s v="p" icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
+      {d.canEdit && oud.length > 0 && <Btn s icon={Trash2} onClick={() => opruimen(oud)}>{oud.length} verlopen opruimen</Btn>}
       {d.canEdit && !nieuw && <Btn s v="p" icon={Plus} onClick={() => setNieuw('keuze')}>Nieuw contract</Btn>}
       {d.canEdit && <Btn s onClick={async () => { if (await kaseyaOpContract(d.contracts.filter((k) => k.active && !k.old && !/fixed|vaste|block|blok/i.test(k.type || '')).map((k) => ({ id: k.id, name: k.name, default: k.default, type: k.type })), { id: d.company.id, name: d.company.companyName })) laad(); }} title="Losse Kaseya-diensten (Datto RMM, Datto EDR, Inky, alleen back-up) op een contract">Kaseya-diensten</Btn>}</div>}>
       <Pax8Klant companyId={d.company.id} companyName={d.company.companyName} />
@@ -475,8 +485,10 @@ function Contracten({ d, laad }) {
             {d.canEdit && <td><input type="checkbox" checked={sel.includes(k.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel(e.target.checked ? [...sel, k.id] : sel.filter((x) => x !== k.id))} /></td>}
             <td><b>{k.name}</b>{k.old && <Chip k="o">verlopen</Chip>}</td><td>{k.type}</td><td><Chip k={k.active ? '' : 'mu'}>{k.status}</Chip></td>
             <td>{nlDatum(k.start)}</td><td>{nlDatum(k.end) || 'doorlopend'}</td><td>{k.number}</td><td>{k.default && <Chip k="g" title="Nieuwe tickets en tijd komen op dit contract">standaard</Chip>}</td>
-            {d.canEdit && <td onClick={(e) => e.stopPropagation()}><Btn s icon={Copy} v={k.old ? 'p' : ''} onClick={async () => { if (await contractKopie(k.id)) laad(); }} title="Nieuw contract met alles van dit contract: diensten, pakketten, aantallen, prijzen, uitsluitingen en tarieven">{k.old ? 'Verlengen' : 'Kopie'}</Btn></td>}</tr>))}</tbody></table>
-      {!zicht.length && <div className="hint">Geen contracten{q || soort ? ' die passen bij je zoekopdracht' : ''}.</div>}
+            {d.canEdit && <td onClick={(e) => e.stopPropagation()}><Btn s icon={Copy} onClick={async () => { if (await contractKopie(k.id)) laad(); }} title="Nieuw contract met alles van dit contract: diensten, pakketten, aantallen, prijzen, uitsluitingen en tarieven">{k.old ? 'Verlengen' : 'Kopie'}</Btn></td>}</tr>))}</tbody></table>
+      {!zicht.length && (q || soort ? <Leeg klein icon={SearchX} titel="Geen contracten die passen bij je zoekopdracht"><Btn s onClick={() => { setQ(''); setSoort(''); }}>Alle contracten tonen</Btn></Leeg>
+        : <Leeg klein icon={FileText} titel={alle ? 'Nog geen contracten' : 'Geen actieve contracten'} uitleg={d.canEdit ? 'Maak er een met Nieuw contract (Full Service of Time & Materials).' : 'Contracten maakt de directie aan.'}>
+            {!alle && <Btn s onClick={() => setAlle(true)}>Ook oude contracten tonen</Btn>}</Leeg>)}
     </Card>);
 }
 
@@ -664,7 +676,7 @@ function Tickets({ d }) {
                 {r.me && <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{t.mine ? <b style={{ color: 'var(--hd)' }}>{uren(t.mine)}</b> : <span className="hint" style={{ margin: 0 }}>-</span>}</td>}
               </tr>))}</tbody>
           </table>
-          {!lijst.length && !bezig && <div className="hint" style={{ padding: 10 }}>{alle.length ? 'Geen tickets met deze filters.' : status === 'open' ? 'Geen open tickets.' : `Geen tickets in de ${PERIODE[dagen] || 'gekozen periode'}.`}</div>}
+          {!lijst.length && !bezig && <div className="hint" style={{ padding: 10 }}>{alle.length ? <>Geen tickets met deze filters. <button type="button" className="linkknop" onClick={() => { setQ(''); setTijd(''); setWie(''); setSoort(''); setPrio(''); }}>Filters wissen</button></> : status === 'open' ? 'Geen open tickets.' : `Geen tickets in de ${PERIODE[dagen] || 'gekozen periode'}.`}</div>}
         </div>
         <div className="btns" style={{ marginTop: 8, alignItems: 'center' }}>
           {lijst.length > toon && <Btn s onClick={() => setToon((n) => n + PER_PAGINA)}>Volgende {Math.min(PER_PAGINA, lijst.length - toon)} tonen ({toon} van {lijst.length})</Btn>}

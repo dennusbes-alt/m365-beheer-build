@@ -305,7 +305,7 @@ function Locaties({ d, laad }) {
         <tbody>
           {d.locations.map((l) => (
             <tr key={l.id}>
-              <td><button className="linkknop" style={{ fontWeight: 800 }} onClick={() => bewerk(l)}>{l.name}</button>{l.trusted && <> <Chip k="g">Vertrouwd</Chip></>}</td>
+              <td><button className="linkknop" style={{ fontWeight: 700 }} onClick={() => bewerk(l)}>{l.name}</button>{l.trusted && <> <Chip k="g">Vertrouwd</Chip></>}</td>
               <td>{l.type === 'ip' ? 'IP-adressen' : 'Landen'}</td>
               <td className="hint">{l.type === 'ip' ? l.ranges.join(', ') : l.countries.map(landNaam).join(', ') + (l.unknown ? ' + onbekende landen' : '')}</td>
               <td className="r" style={{ whiteSpace: 'nowrap' }}><Btn s icon={Pencil} onClick={() => bewerk(l)}>Bewerken</Btn><Btn s v="dl" icon={Trash2} onClick={() => weg(l)} /></td>

@@ -185,8 +185,8 @@ export const PakbonKaart = forwardRef(function PakbonKaart({ onChange, ingebed, 
         </div>
       </div>
       <div className="btns" style={{ margin: 0 }}>
-        {knop && <Btn s v="p" icon={CheckCircle2} onClick={() => nalopen(x)}>Nalopen</Btn>}
-        {x.openOrders > 0 && <Btn s v={x.delivery?.status === 'bezorgd' ? 'p' : undefined} icon={PackageCheck} onClick={() => binnen(x)}
+        {knop && <Btn s icon={CheckCircle2} onClick={() => nalopen(x)}>Nalopen</Btn>}
+        {x.openOrders > 0 && <Btn s icon={PackageCheck} onClick={() => binnen(x)}
           title="Alles uit deze levering in één keer binnen melden (afvinken wat er in de doos zit)">Binnen melden ({x.openOrders})</Btn>}
         {x.status === 'verwerkt' && <Btn s icon={FileText} onClick={() => nalopen(x)} title="Bekijken" />}
         {x.status === 'verwerkt' && d.canProcess && <Btn s icon={Undo2} onClick={() => ongedaan(x)} title="Verwerking ongedaan maken" />}

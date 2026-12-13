@@ -1,3 +1,5 @@
+/* v2.158: in dezelfde laag als styles.css */
+@layer oud {
 /* Schermdashboard (tv). --u schaalt alles mee: 1920x1080 = 10px. Licht vlak, navy kop en een navy vlak voor wat nog verdeeld moet worden.
    Stapkleuren gecontroleerd op kleurenblindheid (wit vlak); grijs = wacht op een ander, en elk getal staat er ook als tekst naast. */
 .jdtv { --u: min(.5208vw, .9259vh); --in: #0d2b40; --in2: #4d6a7d; --navy: #003f6b; --lijn: #dde7ee; --todo: #c98500; --busy: #0079b5; --planned: #5b3fa8; --waiting: #8fa9ba;
@@ -70,4 +72,5 @@
 @media (max-width: 1000px), (max-aspect-ratio: 5/4) {
   .jdtv { --u: 8px; display: block; overflow: auto } .jdtv-kop { flex-wrap: wrap } .jdtv-hoofd, .jdtv-onder { grid-template-columns: minmax(0, 1fr) }
   .jdtv-ploeg { overflow-x: auto } .jdtv-team { min-width: 900px } .jdtv-tb { grid-template-rows: repeat(var(--rijen), 48px) } .jdtv-trend { height: 180px } .jdtv-voet { flex-wrap: wrap }
+}
 }

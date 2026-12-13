@@ -277,7 +277,7 @@ function AboPaneel({ erbij }) {
       <div key={a.key} className="or-keuze" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <span style={{ flex: 1 }}><b>{a.name}</b><div className="hint" style={{ margin: 0 }}>{eur(a.price)} {a.unitLabel} per maand{a.note ? ` · ${a.note}` : ''}</div></span>
         <Aantal value={n[a.key] ?? 1} onChange={(w) => setN({ ...n, [a.key]: w })} />
-        <Btn s v="p" onClick={() => erbij({ naam: a.name, omschrijving: a.unitLabel, aantal: Number(n[a.key] ?? 1) || 1, prijs: a.price, periode: 'maand', aboKey: a.key, unit: a.unit }, 'A')}>Toevoegen</Btn>
+        <Btn s onClick={() => erbij({ naam: a.name, omschrijving: a.unitLabel, aantal: Number(n[a.key] ?? 1) || 1, prijs: a.price, periode: 'maand', aboKey: a.key, unit: a.unit }, 'A')}>Toevoegen</Btn>
       </div>))}
       {!lijst.length && <div className="hint">Nog geen abonnementen (Instellingen &gt; Abonnementen).</div>}</div>);
 }

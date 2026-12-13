@@ -33,7 +33,7 @@ export function ProjectProducten({ project, taken }) {
     <div className="mg-kaart prd-producten">
       <div className="headrow" style={{ marginBottom: 6 }}>
         <h3 style={{ margin: 0 }}><span><Boxes size={17} />Producten en bestellingen</span></h3>
-        <Btn s v="p" icon={PackagePlus} onClick={() => open()}>Product / bestellen</Btn></div>
+        <Btn s icon={PackagePlus} onClick={() => open()}>Product / bestellen</Btn></div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       {d.deliveryTicket?.id && <div className="hint" style={{ margin: '0 0 6px' }}>Hardware uit de offerte loopt via ticket{' '}
         <button type="button" className="linkknop" onClick={() => openTicket(d.deliveryTicket.id)}>{d.deliveryTicket.ticketNumber || d.deliveryTicket.title}</button>: bij binnenkomst komt het daarop en wordt het gefactureerd.</div>}

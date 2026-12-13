@@ -447,7 +447,7 @@ function Toewijzen({ d, inplannen }) {
               <button type="button" className="linkknop" onClick={() => naarProject(t.projectId)}><b>{t.title}</b></button>
               <small><BriefcaseBusiness size={12} /> {t.project}{t.company ? ` · ${t.company}` : ''}{t.endDate ? ` · einde ${nl(t.endDate)}` : ' · geen einddatum'}{t.late ? ' (te laat)' : ''} · {t.remaining != null ? `${u(t.remaining)} werk` : 'geen schatting'}</small>
             </div>
-            <Btn s v="p" icon={CalendarPlus} disabled={!t.remaining} title={t.remaining ? '' : 'Vul eerst een schatting in (onderaan)'}
+            <Btn s icon={CalendarPlus} disabled={!t.remaining} title={t.remaining ? '' : 'Vul eerst een schatting in (onderaan)'}
               onClick={() => inplannen({ taskId: t.id, projectId: t.projectId, title: t.title, project: t.project, company: t.company, hours: t.remaining, mode: 'werk',
                 from: t.start ? String(t.start).slice(0, 10) : '', until: t.late ? '' : t.endDate, inProject: t.inProject })}>Inplannen</Btn>
           </div>))}
@@ -483,7 +483,7 @@ function TeRegelen({ d, ververs }) {
                 {t.soort === 'est'
                   ? <><Chip k="o">geen schatting</Chip><input type="number" min="0.5" step="0.5" placeholder="uren" value={waarde[k] || ''} onChange={(e) => setWaarde((x) => ({ ...x, [k]: e.target.value }))} /></>
                   : <><Chip k="r">einde was {nl(t.endDate)}{t.remaining ? `, nog ${u(t.remaining)}` : ''}</Chip><input type="date" value={waarde[k] || ''} min={vandaagIso()} onChange={(e) => setWaarde((x) => ({ ...x, [k]: e.target.value }))} /></>}
-                <Btn s v="p" disabled={!waarde[k]} onClick={() => opslaan(t)}>Opslaan</Btn>
+                <Btn s disabled={!waarde[k]} onClick={() => opslaan(t)}>Opslaan</Btn>
               </div>
             </div>);
         })}

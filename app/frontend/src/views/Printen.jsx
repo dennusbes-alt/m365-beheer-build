@@ -93,7 +93,7 @@ function Printers({ d, laad }) {
               <div className="up-feit"><MapPin size={13} />{p.location || <span className="hint" style={{ margin: 0 }}>geen locatie ingevuld</span>}</div>
               <div className="up-feit"><Share2 size={13} />{p.shares.length ? p.shares.map((s) => <Chip key={s.id} k="b">{s.name}{s.allowAll ? ' · iedereen' : ''}</Chip>) : <span className="up-niet">nog niet gedeeld: niemand kan erop printen</span>}</div>
               <div className="btns up-knoppen">
-                {!p.shares.length ? <Btn s v="p" icon={Share2} onClick={() => delen(p)}>Delen</Btn> : <Btn s icon={Plus} onClick={() => delen(p)} title="Nog een share (bijv. voor een andere groep)">Delen</Btn>}
+                {!p.shares.length ? <Btn s icon={Share2} onClick={() => delen(p)}>Delen</Btn> : <Btn s icon={Plus} onClick={() => delen(p)} title="Nog een share (bijv. voor een andere groep)">Delen</Btn>}
                 <Btn s icon={Printer} onClick={() => taken(p)}>Afdruktaken</Btn>
                 <Btn s icon={Pencil} onClick={() => bewerk(p)}>Naam en locatie</Btn>
                 <Btn s v="dl" icon={Trash2} onClick={() => weg(p)} title="Uit Universal Print verwijderen" />

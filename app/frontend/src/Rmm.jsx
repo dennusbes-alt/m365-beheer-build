@@ -2,7 +2,7 @@
 // Meekijken gaat altijd op een ticket (bestaand of nieuw); de tijd van de sessie wordt geboekt (per kwartier naar boven) met een
 // omschrijving van de medewerker, daarna afronden of open laten.
 import { useEffect, useState } from 'react';
-import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, RefreshCw, Search, Server, Ticket, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { Cog, Database, Download, ListTree, FolderOpen, MonitorUp, SquareTerminal, Terminal, Building2, CheckCircle2, ChevronDown, KeyRound, ChevronRight, ExternalLink, Laptop, MonitorPlay, Pencil, Play, Printer, Trash2, RotateCcw, MonitorSmartphone, Search, Server, Ticket, UserPlus, Wifi, WifiOff, SearchX } from 'lucide-react';
 import { act, api, lees, rust } from './api.js';
 import { ContactSnel } from './Contact.jsx';
 import { componentUitvoeren, hernoemen, justdataAccount, uitRmm, verplaatsen } from './DattoJobs.jsx';
@@ -14,7 +14,7 @@ import { openConsole, useConsole } from './consoleKnop.js';
 import { doorgeven, naast, openBedrijf } from './store.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { openAgent } from './Agent.jsx';
-import { Btn, Chip, Loading, SearchBox } from './ui.jsx';
+import { Btn, Chip, Loading, SearchBox, Leeg, Vernieuw } from './ui.jsx';
 
 // ---------------------------------------------------------------- lopende sessies (balk onderin, ook als je verder werkt)
 // Alleen LOPENDE sessies; de backend is de bron (rmm.sessies). Klaar (knop of venster dicht) = sessie weg en de tijd staat op de timer
@@ -198,7 +198,7 @@ function ApparaatKiezen({ t, close, console: con = false }) {
 }
 
 function ApparaatLijst({ lijst, onKies, gekozen, kaal, vink, onVink }) {
-  if (!lijst.length) return <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>;
+  if (!lijst.length) return <Leeg klein icon={SearchX} titel="Geen apparaten gevonden" uitleg="Zoek op computernaam, ingelogde gebruiker, klant of IP-adres. Staat een computer er niet bij, installeer dan de Datto-agent (Agent installeren)." />;
   return (
     <div className="list" style={kaal ? { border: 0, borderRadius: 0, margin: 0 } : { maxHeight: 420, marginTop: 6 }}>{lijst.map((x) => (
       <div key={x.uid} className={`li${gekozen === x.uid ? ' on' : ''}`} onClick={() => onKies(x)}>
@@ -217,7 +217,7 @@ function ApparaatGroepen({ lijst, zoekt, onKies, gekozen, vink, onVink }) {
   const namen = Object.keys(groepen).sort((a, b) => a.localeCompare(b, 'nl'));
   const allesOpen = zoekt && lijst.length <= 60;
   const wissel = (n) => setOpen((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
-  if (!lijst.length) return <div className="hint" style={{ padding: 10 }}>Geen apparaten gevonden.</div>;
+  if (!lijst.length) return <Leeg klein icon={SearchX} titel="Geen apparaten gevonden" uitleg="Zoek op computernaam, ingelogde gebruiker, klant of IP-adres. Staat een computer er niet bij, installeer dan de Datto-agent (Agent installeren)." />;
   return (
     <>
       <div className="hint mk-telling">{namen.length} klant(en) · {lijst.length} apparaat/apparaten{zoekt ? ' gevonden' : ''}
@@ -302,7 +302,7 @@ export function Apparaten() {
         <div className="mt-hero-acties">
           <div className="mt-zoek breed"><SearchBox value={q} onChange={setQ} placeholder="Zoek op computernaam, ingelogde gebruiker, klant of IP..." autoFocus /></div>
           <Btn s icon={Download} onClick={() => openAgent()} title="Datto-agent voor een klant downloaden, de link delen of de installatieopdracht kopiëren (Windows, macOS, Linux)">Agent installeren</Btn>
-          <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+          <Vernieuw s onClick={() => laad(true)} />
         </div>
       </div>
       <div className="qd-tegels mt-tegels">

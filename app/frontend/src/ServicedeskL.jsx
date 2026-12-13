@@ -1,17 +1,17 @@
 // Servicedesk in twee niveaus: L1 (servicedesk, triage) en L2 (escalaties), change approvals en monitoring.
 // Sneller dan Autotask: alles in één lijst, bulkacties, en de belangrijkste stap (oppakken, toewijzen, escaleren) met één klik.
 import { useEffect, useRef, useState, Fragment } from 'react';
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, BarChart3, CalendarPlus, Check, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, Gauge, Hand, Hourglass, KeyRound, MonitorPlay, PackagePlus, Phone, ShieldCheck, Target, ThumbsDown, ThumbsUp, Ticket as TicketIcoon, UserCheck, Users, X, Filter, PartyPopper, PauseCircle } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { naast, openTicket } from './store.jsx';
 import { SorteerKeuze, TicketZoekAlles, sorteerTickets, useSortering } from './sorteren.jsx';
 import { LEEG, TicketFilterBalk, behKey, filterTickets, useTicketFilter } from './TicketFilter.jsx';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Chip, Loading, SearchBox, csv, Leeg, Vernieuw } from './ui.jsx';
+import { AllesVink, Btn, Chip, Loading, SearchBox, csv, Leeg, MeerMenu, Vernieuw } from './ui.jsx';
 import { Donut, Kolommen, Lijn, Meter, Staven, nl } from './Grafiek.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { contactInfo } from './Contact.jsx';
-import { WachtChip, WachtKnop } from './Wachten.jsx';
+import { WachtChip, WachtKnop, laatWachten } from './Wachten.jsx';
 import { LopendChips } from './Lopend.jsx';
 import { telefonieAanvragen } from './Licenties.jsx';
 import { serviceCall } from './Planning.jsx';
@@ -167,19 +167,23 @@ export function Queue({ level, rol, me, onAfronden }) {
               {open === t.id && t.description && <div className="sdq-tekst">{t.description}</div>}
             </div>
             <div className="btns sdq-acties">
-              <SnelActies t={t} klaar={klaar} escaleren={level === 'l1'} />
+              {/* v2.158: per ticket de vaste stappen zichtbaar (oppakken, toewijzen, escaleren, openen, afronden); de rest onder Meer */}
+              <SnelActies t={t} klaar={klaar} escaleren={level === 'l1'} hoofd={false} mee={false} />
               {level === 'l2' && <Btn s icon={ArrowDownToLine} onClick={() => terug(t)} title="Terug naar de servicedesk met instructie">Terug naar L1</Btn>}
-              <Btn s v="p" icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
-              <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres">Contact</Btn>
-              <WachtKnop t={t} onKlaar={klaar} />
-              <Btn s icon={KeyRound} onClick={async () => { const m = await import('./LicentieRegelen.jsx'); if (await m.licentieRegelen(t)) klaar(); }} title="Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra">Licentie of abonnement</Btn>
-              <Btn s icon={Phone} onClick={async () => { if (await telefonieAanvragen(t, 1)) klaar(); }} title="Vaste telefonie of mobiel (IPOne) aanvragen">Telefonie</Btn>
-              <Btn s icon={PackagePlus} onClick={() => productenOpTicket(t)} title="Voorraad zoeken, product op dit ticket of laten bestellen">Voorraad / bestellen</Btn>
-              <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t)) klaar(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
-              <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken (Datto RMM web remote)">Meekijken</Btn>
-              <Btn s icon={Hourglass} onClick={async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend: geen incident, buiten de SLA'} v={t.longRunning ? 'p' : ''}>{t.longRunning ? 'Langlopend' : 'Langlopend maken'}</Btn>
+              <Btn s icon={TicketIcoon} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
               <Btn s icon={CheckCircle2} onClick={() => afronden([t])} title="Oplossing, tijd en afronden (eventueel als licentie-/telefoniewijziging)">Afronden</Btn>
-              {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask">Autotask</Btn>}
+              {t.waiting && <WachtKnop t={t} onKlaar={klaar} />}
+              <MeerMenu items={[
+                { icon: ContactIcoon, label: 'Contact', onClick: () => contactInfo(t), title: 'Telefoon, mobiel, e-mail en adres' },
+                { icon: MonitorPlay, label: 'Meekijken', onClick: () => meekijkenTicket(t), title: 'Meekijken (Datto RMM web remote)' },
+                { icon: PauseCircle, label: 'Wachten', hidden: !!t.waiting, onClick: async () => { if (await laatWachten(t)) klaar(); }, title: 'Wachten op leverancier of derde partij (SLA staat stil)' },
+                { icon: CalendarPlus, label: 'Service call', onClick: async () => { if (await serviceCall(t)) klaar(); }, title: 'Service call inplannen (ook in de Outlook-agenda)' },
+                { icon: KeyRound, label: 'Licentie of abonnement', onClick: async () => { const m = await import('./LicentieRegelen.jsx'); if (await m.licentieRegelen(t)) klaar(); }, title: 'Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra' },
+                { icon: Phone, label: 'Telefonie', onClick: async () => { if (await telefonieAanvragen(t, 1)) klaar(); }, title: 'Vaste telefonie of mobiel (IPOne) aanvragen' },
+                { icon: PackagePlus, label: 'Voorraad / bestellen', onClick: () => productenOpTicket(t), title: 'Voorraad zoeken, product op dit ticket of laten bestellen' },
+                { icon: Hourglass, label: t.longRunning ? 'Niet meer langlopend' : 'Langlopend maken', onClick: async () => { if (await langlopendZetten([t], !t.longRunning)) klaar(); }, title: t.longRunning ? 'Telt weer mee in de cijfers' : 'Langlopend: geen incident, buiten de SLA' },
+                { icon: ExternalLink, label: 'Openen in Autotask', hidden: !t.url, onClick: () => openUrl(t.url) },
+              ]} />
             </div>
           </div></Fragment>))}
         {!lijst.length && (d.tickets.length
@@ -302,7 +306,7 @@ export function Changes() {
               {open === t.id && <div className="sdq-tekst">{[t.description, ...(t.info || [])].filter(Boolean).join('\n') || 'Geen omschrijving.'}</div>}
             </div>
             <div className="btns sdq-acties">
-              {t.myVote == null && <><Btn s v="p" icon={ThumbsUp} onClick={() => stem([t.id], true)}>Goed</Btn><Btn s icon={ThumbsDown} onClick={() => stem([t.id], false)}>Af</Btn></>}
+              {t.myVote == null && <><Btn s icon={ThumbsUp} onClick={() => stem([t.id], true)}>Goed</Btn><Btn s icon={ThumbsDown} onClick={() => stem([t.id], false)}>Af</Btn></>}
               {t.url && <Btn s icon={ExternalLink} onClick={() => openUrl(t.url)} title="Openen in Autotask" />}
             </div>
           </div>))}

@@ -1,7 +1,7 @@
 // Microsoft 365 > Compliance > AI buiten Copilot (ai.*, v2.146): zien welke AI er gebruikt wordt, beperken in niveaus, uitzonderingen,
 // logboek en een PDF-rapport voor de klant (bewijs). Backend: h_aibeheer.py.
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Bot, CheckCircle2, FileDown, Info, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, FileDown, Info, RefreshCw, ShieldCheck, Users, XCircle, CheckIcon } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, toast } from '../overlays.jsx';
 import { Btn, CheckList, Chip, Loading, Tabs, dt } from '../ui.jsx';
@@ -66,7 +66,7 @@ function Gebruik({ d }) {
     </tbody></table>
     <h3>AI-apps gekoppeld aan Microsoft 365</h3>
     {d.apps.length ? <table className="prb-tabel"><thead><tr><th>App</th><th>Uitgever</th><th>Mag lezen</th><th>Aanmeldingen 30 d.</th><th>Status</th></tr></thead><tbody>
-      {d.apps.map((a) => <tr key={a.id}><td><b>{a.name}</b>{a.everyone && <> <Chip k="o">voor iedereen</Chip></>}</td><td>{a.publisher}{a.verified ? ' ✓' : ''}</td>
+      {d.apps.map((a) => <tr key={a.id}><td><b>{a.name}</b>{a.everyone && <> <Chip k="o">voor iedereen</Chip></>}</td><td>{a.publisher}{a.verified ? <span title="Geverifieerde uitgever"> <CheckIcon size={13} style={{ verticalAlign: -2, color: 'var(--gr)' }} /></span> : ''}</td>
         <td>{a.risky.length ? <Chip k="r">{a.risky.join(', ')}</Chip> : (a.scopes.join(', ') || 'alleen aanmelden')}</td>
         <td title={(a.signins.users || []).join('\n')}>{a.signins.count} ({a.signins.users.length} gebr.){a.signins.last ? ` · laatst ${dt(a.signins.last)}` : ''}</td>
         <td>{a.enabled ? <Chip k="o">aan</Chip> : <Chip k="g">uitgeschakeld</Chip>}</td></tr>)}

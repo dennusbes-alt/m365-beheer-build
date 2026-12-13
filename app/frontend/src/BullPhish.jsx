@@ -263,7 +263,7 @@ function Campagnes({ items, laad, bewerk }) {
             </div>
             {o && <div className="cd-detail">
               <div className="btns" style={{ margin: '0 0 10px' }}>
-                {p.setupDue.length > 0 && <Btn s v="p" icon={CheckCircle2} onClick={() => ingericht(p, p.setupDue)}>In BullPhish ingericht</Btn>}
+                {p.setupDue.length > 0 && <Btn s icon={CheckCircle2} onClick={() => ingericht(p, p.setupDue)}>In BullPhish ingericht</Btn>}
                 <Btn s icon={Pencil} onClick={() => bewerk(p)}>Bewerken</Btn>
                 <Btn s v="d" icon={Trash2} onClick={() => weg(p)}>Uit planning</Btn>
                 <span className="hint" style={{ margin: '0 0 0 auto' }}>Gepland door {p.createdBy || 'onbekend'}{p.updated ? ` · bijgewerkt ${p.updated}` : ''}</span>

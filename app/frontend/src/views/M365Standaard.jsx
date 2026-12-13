@@ -28,7 +28,7 @@ function Deel({ p, inrichten, naar }) {
       <small>{p.notice}</small>
       <span className="cstd-knoppen">
         {p.link && <Btn s onClick={() => naar(p.link)}>{LINK_NL[p.link] || 'Openen'}</Btn>}
-        {p.canApply && <Btn s v={p.state === 'ok' ? undefined : 'p'} icon={Sparkles} onClick={() => inrichten([p.key])}>{p.state === 'ok' ? 'Opnieuw toepassen' : 'Inrichten'}</Btn>}
+        {p.canApply && <Btn s icon={Sparkles} onClick={() => inrichten([p.key])}>{p.state === 'ok' ? 'Opnieuw toepassen' : 'Inrichten'}</Btn>}
       </span>
     </footer>
   </div>);

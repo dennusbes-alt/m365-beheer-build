@@ -333,7 +333,7 @@ function PlanForm({ opties, start, klaar }) {
       <div className="modal-body">
         <h3>Voorbeeld e-mail</h3>
         <div className="hint" style={{ margin: '0 0 8px' }}>Onderwerp: <b>{r.subject}</b> · met het rapport als PDF-bijlage</div>
-        <iframe title="Voorbeeld e-mail" srcDoc={r.html} sandbox="" style={{ width: '100%', height: 520, border: '1px solid var(--bd)', borderRadius: 8, background: '#eef2f5' }} />
+        <iframe title="Voorbeeld e-mail" srcDoc={r.html} sandbox="" style={{ width: '100%', height: 520, border: '1px solid var(--bd)', borderRadius: 6, background: '#eef2f5' }} />
         <div className="btns" style={{ marginTop: 12 }}><Btn onClick={() => close()}>Sluiten</Btn></div>
       </div>), { wide: true });
   };

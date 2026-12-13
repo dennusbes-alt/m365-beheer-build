@@ -1,7 +1,7 @@
 // Contracten vanuit Sales (snelle invoer): vaste prijs-ticket (product + vaste prijs installatie), vaste prijs bij een project
 // (bijv. migratie) en Full Service (Recurring Service-contract waar alles onder valt behalve after hours / emergency).
 import { useEffect, useRef, useState } from 'react';
-import { FileSignature, PackagePlus, Plus, Receipt, Search, ShieldCheck, Ticket, Trash2 } from 'lucide-react';
+import { FileSignature, PackagePlus, Plus, Receipt, Search, ShieldCheck, Ticket, Trash2, CheckIcon } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
 import { Btn, Chip, Loading, Kies } from './ui.jsx';
@@ -557,7 +557,7 @@ export function Samensteller({ cfg, onChange, periode, onPeriode }) {
         {pakket && <><div className="sm-kop" style={{ marginTop: 10 }}>Inbegrepen</div>
         {['org', 'user', 'server'].filter((k) => inbegrepen[k]).map((k) => (
           <div key={k} style={{ marginBottom: 6 }}><div className="hint" style={{ margin: 0 }}>{{ org: 'Per organisatie', user: 'Per gebruiker', server: 'Per server' }[k]}</div>
-            {inbegrepen[k].map((x) => <div key={x} className="sm-incl">✓ {x}</div>)}</div>))}
+            {inbegrepen[k].map((x) => <div key={x} className="sm-incl"><CheckIcon size={14} style={{ verticalAlign: -2, color: 'var(--gr)' }} /> {x}</div>)}</div>))}
         {cfg.level !== 'none' && <div className="hint">Plus alles uit het Basis pakket.</div>}
         <div className="hint">After hours / emergency vallen buiten het contract en kies je bij tijd boeken (Soort werk).</div></>}
       </div>

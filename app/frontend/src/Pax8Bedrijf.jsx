@@ -84,9 +84,9 @@ export function Pax8Kaart({ companyId, naam }) {
       {s.linked ? <><div><b>{s.linked.name}</b> <Chip k={s.linked.status === 'Active' ? 'g' : 'o'}>{s.linked.status === 'Active' ? 'actief' : s.linked.status}</Chip></div>
         <div className="btns" style={{ marginTop: 8 }}><Btn s v="p" icon={ShoppingCart} onClick={() => { doorgeven.pax8 = { pax8Id: s.linked.id }; window.dispatchEvent(new CustomEvent('jd-start', { detail: { tab: 'pax8' } })); setTimeout(() => window.dispatchEvent(new CustomEvent('jd-naar', { detail: { pax8: 'bestellen' } })), 50); }}>Bestellen in Pax8</Btn></div></>
         : s.match ? <><div className="hint" style={{ marginTop: 0 }}>In Pax8 staat <b>{s.match.name}</b>, maar nog niet gekoppeld aan dit bedrijf.</div>
-          <div className="btns"><Btn s v="p" onClick={koppel}>Koppelen</Btn><Btn s icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam })) laad(); }}>Toch nieuw aanmaken</Btn></div></>
+          <div className="btns"><Btn s onClick={koppel}>Koppelen</Btn><Btn s icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam })) laad(); }}>Toch nieuw aanmaken</Btn></div></>
           : <><div className="hint" style={{ marginTop: 0 }}>Dit bedrijf staat nog niet in Pax8.</div>
-            <Btn s v="p" icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam })) laad(); }}>Aanmaken in Pax8</Btn></>}
+            <Btn s icon={Plus} onClick={async () => { if (await pax8BedrijfMaken({ autotaskCompanyId: companyId, naam })) laad(); }}>Aanmaken in Pax8</Btn></>}
     </Card>);
 }
 

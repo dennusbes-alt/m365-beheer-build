@@ -1,10 +1,10 @@
 // Intune-beheer: configuratieprofielen, apps en inschrijving (Windows, Windows Hello, Android).
 import { useEffect, useMemo, useState } from 'react';
 import { startTab } from '../store.jsx';
-import { AppWindow, Fingerprint, KeyRound, Laptop, Plus, QrCode, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, Users } from 'lucide-react';
+import { AppWindow, Fingerprint, KeyRound, Laptop, Plus, QrCode, Save, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, Users } from 'lucide-react';
 import { act, api } from '../api.js';
 import { Msg, ask, openModal, toast } from '../overlays.jsx';
-import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer, Kies } from '../ui.jsx';
+import { Btn, Card, Check, Chip, Loading, Picker, SearchBox, Tabs, dt, useFilter, MAX_RIJEN, Meer, Kies, Vernieuw } from '../ui.jsx';
 
 const INTENT = { required: ['Verplicht', 'g'], available: ['Beschikbaar', ''], uninstall: ['Verwijderen', 'r'], availableWithoutEnrollment: ['Beschikbaar (zonder inschrijving)', ''] };
 
@@ -73,9 +73,9 @@ export function Profielen() {
           <SearchBox value={q} onChange={setQ} placeholder="Zoek profiel..." />
           <div className="row" style={{ marginTop: 8 }}>
             <select value={plat} onChange={(e) => setPlat(e.target.value)}><option value="">Alle platforms</option>{plats.map((x) => <option key={x}>{x}</option>)}</select>
-            <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+            <Vernieuw s onClick={() => laad(true)} />
             <Btn s v="p" icon={Plus} onClick={async () => { const { NieuwProfiel } = await import('./ProfielEditor.jsx'); const r = await openModal((close) => <NieuwProfiel profielen={d.profiles} close={close} />, { wide: true });
-              if (r) { setD(null); await laad(true); if (r.id) setSel(r.id); } }}>Nieuw profiel</Btn>
+              if (r) { await laad(true); if (r.id) setSel(r.id); } }}>Nieuw profiel</Btn>
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 330px)' }}>
             {shown.slice(0, MAX_RIJEN).map((x) => (
@@ -138,7 +138,7 @@ export function Apps() {
   const shown = useFilter(d?.apps || [], q, (p) => [p.name, p.publisher, p.type]).filter((p) => !plat || p.platform === plat);
   if (!d) return <Loading text="Apps ophalen..." />;
   const a = sel && d.apps.find((x) => x.id === sel);
-  const toevoegen = async () => { const r = await openModal((close) => <AppToevoegen close={close} />, { wide: true }); if (r) { setD(null); laad(true); } };
+  const toevoegen = async () => { const r = await openModal((close) => <AppToevoegen close={close} />, { wide: true }); if (r) laad(true); };
   return (
     <>
       <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Apps</h2>
@@ -150,7 +150,7 @@ export function Apps() {
           <SearchBox value={q} onChange={setQ} placeholder="Zoek app..." />
           <div className="row" style={{ marginTop: 8 }}>
             <select value={plat} onChange={(e) => setPlat(e.target.value)}><option value="">Alle platforms</option>{plats.map((x) => <option key={x}>{x}</option>)}</select>
-            <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+            <Vernieuw s onClick={() => laad(true)} />
           </div>
           <div className="list" style={{ maxHeight: 'calc(100vh - 330px)' }}>
             {shown.slice(0, MAX_RIJEN).map((x) => (
@@ -261,7 +261,7 @@ export function Inschrijving() {
     <>
       <div className="headrow"><div className="m"><h2 style={{ margin: 0 }}>Inschrijving</h2>
         <p className="sub">Hoe apparaten in Intune komen: automatische inschrijving, beperkingen, Windows Hello for Business, inschrijvingsstatuspagina en Android Enterprise.</p></div>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); ververs(); }}>Vernieuwen</Btn></div>
+        <Vernieuw s onClick={() => ververs()} /></div>
       {d.error && <Msg kind="warn">{d.error}</Msg>}
       <Tabs value={tab} onChange={setTab} scherm="iinschrijving" tabs={[['windows', 'Windows', Laptop], ['hello', 'Windows Hello', Fingerprint], ['android', 'Android', Smartphone], ['beperking', 'Beperkingen', ShieldCheck]]} />
       {tab === 'windows' && <><Mdm d={d} ververs={ververs} />{d.esp.map((e) => <Esp key={e.id} e={e} ververs={ververs} />)}</>}

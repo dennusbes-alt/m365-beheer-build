@@ -72,7 +72,7 @@ function Postvakken({ d, herlaad }) {
       <Btn s onClick={() => csv('archief-retentie.csv', [['Naam', 'Postvak', 'Soort', 'Retentiebeleid', 'Archief', 'Automatisch uitbreiden', 'Retentie gepauzeerd'],
         ...d.mailboxes.map((m) => [m.name, m.mail, m.type, m.policy, m.archive ? 'Ja' : 'Nee', m.autoExpand ? 'Ja' : 'Nee', m.hold ? 'Ja' : 'Nee'])])}>CSV</Btn>
       <Btn s icon={RefreshCw} onClick={herlaad}>Vernieuwen</Btn></div>}>
-      <div className="bulkbalk" style={{ background: "var(--bg)", borderRadius: 8, padding: "8px 10px", display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+      <div className="bulkbalk" style={{ background: "var(--bg)", borderRadius: 6, padding: "8px 10px", display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
         <b style={{ fontSize: 13 }}>{kies.length} geselecteerd:</b>
         <select value={beleid} onChange={(e) => setBeleid(e.target.value)} style={{ width: 'auto' }}>
           <option value="">Retentiebeleid kiezen...</option>{d.policies.map((p) => <option key={p.name}>{p.name}</option>)}

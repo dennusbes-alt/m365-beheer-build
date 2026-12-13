@@ -157,7 +157,7 @@ De lijst verdwijnt uit dit project, telt niet meer als open punt en gaat niet na
             : <div className="pw-meting-t"><b>Nog geen meting</b><span className="hint" style={{ margin: 0 }}>Leg aan het begin een nulmeting vast en aan het eind een eindmeting: dat is het bewijs van de verbetering.</span></div>}
           <div className="btns" style={{ margin: 0 }}>
             {m && <Btn s onClick={() => setOpen(!open)}>{open ? 'Verbergen' : 'Resultaten'}</Btn>}
-            <Btn s v="p" icon={Gauge} onClick={() => meten(ctx, w.measure || m.profile, laad)}>{m ? 'Opnieuw meten' : `${METING[w.measure]} uitvoeren`}</Btn></div>
+            <Btn s icon={Gauge} onClick={() => meten(ctx, w.measure || m.profile, laad)}>{m ? 'Opnieuw meten' : `${METING[w.measure]} uitvoeren`}</Btn></div>
         </div>)}
       {open && m && (
         <div className="pw-checks">{m.checks.map((c) => (

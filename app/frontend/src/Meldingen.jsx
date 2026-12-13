@@ -77,7 +77,7 @@ export function MeldingenKnop({ centrum, naar }) {
       <button className="topbtn bel" onClick={() => setOpen(!open)} title={n ? `${n} nieuwe melding(en)` : 'Meldingen'}>
         <BellRing size={16} />{n > 0 && <span className="sdq-teller">{n > 99 ? '99+' : n}</span>}</button>
       {open && (
-        <div className="card" style={{ position: 'fixed', right: 12, top: 58, width: 'min(420px, calc(100vw - 24px))', maxHeight: 'calc(100vh - 80px)', overflow: 'auto', zIndex: 60, padding: 10, background: '#fff', color: '#323841', boxShadow: '0 8px 28px rgba(0,0,0,.18)' }}>
+        <div className="card" style={{ position: 'fixed', right: 12, top: 58, width: 'min(420px, calc(100vw - 24px))', maxHeight: 'calc(100vh - 80px)', overflow: 'auto', zIndex: 60, padding: 10, background: '#fff', color: '#323841', boxShadow: 'var(--sh2)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 0 6px', gap: 8 }}><b style={{ fontSize: 15, color: 'var(--hd, #003f6b)' }}>Meldingen</b>
             <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{n > 0 && <button className="linkknop" onClick={() => { markeer(items.map((x) => x.id)); setOpen(false); setOud(false); }}><Check size={12} /> Alles gelezen</button>}
               <button className="linkknop" onClick={() => setOpen(false)} title="Sluiten"><X size={14} /></button></span></div>
@@ -86,7 +86,7 @@ export function MeldingenKnop({ centrum, naar }) {
             const nieuw = !gezien.has(x.id);
             return (
               <button key={x.id} type="button" onClick={() => ga(x)} title="Openen"
-                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 8, background: nieuw ? '#eef7fc' : '#fff', color: '#323841', cursor: 'pointer', border: 0, marginBottom: 2 }}>
+                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 6, background: nieuw ? '#eef7fc' : '#fff', color: '#323841', cursor: 'pointer', border: 0, marginBottom: 2 }}>
                 <I size={16} style={{ flex: 'none', marginTop: 2, color: x.urgent ? 'var(--r, #b42318)' : 'var(--hd, #1b7ea9)' }} />
                 <span style={{ flex: 1, minWidth: 0 }}><b style={{ display: 'block', color: '#003f6b', fontSize: 13.5 }}>{x.title}</b>{x.text && <small style={{ display: 'block', whiteSpace: 'normal', color: '#5b6672', fontSize: 12.5 }}>{x.text}</small>}</span>
                 {x.at && <small style={{ flex: 'none', color: '#8a97a5' }}>{x.at}</small>}

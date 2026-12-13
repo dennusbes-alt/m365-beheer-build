@@ -171,8 +171,8 @@ export function Ontbrekend({ gen = 0 }) {
   const pax8 = d.missing.filter((x) => x.source === 'pax8').length;
   const verlopen = d.missing.filter((x) => x.source === 'verlopen').length;
   return (
-    <div className="card" style={{ padding: '10px 14px', marginTop: 14, borderLeft: '4px solid var(--or)' }}>
-      <button type="button" className="linkknop" style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 800, color: 'var(--tx)' }} onClick={() => setOpen(!open)}>
+    <div className="card" style={{ padding: '10px 14px', marginTop: 14 }}>
+      <button type="button" className="linkknop" style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, color: 'var(--tx)' }} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<AlertTriangle size={16} style={{ color: 'var(--or)' }} />
         {d.missing.length} klant(en) ontbreken in de app
         <span className="hint" style={{ margin: 0, fontWeight: 400 }}>{[pax8 && `${pax8} wel in Pax8, geen GDAP-relatie`, verlopen && `${verlopen} met een verlopen GDAP-relatie`].filter(Boolean).join(' · ')}</span>
@@ -183,7 +183,7 @@ export function Ontbrekend({ gen = 0 }) {
           <div key={x.key} className="li" style={{ cursor: 'default' }}>
             <span className="m"><b>{x.name}</b><small>{x.reason}</small></span>
             <Chip k={x.source === 'pax8' ? 'b' : 'o'}>{x.source === 'pax8' ? 'Pax8' : 'verlopen'}</Chip>
-            {d.canCreate && <Btn s v="p" icon={ShieldPlus} onClick={async () => { if (await nieuweGdap({ name: x.name, tenantId: x.tenantId, domain: x.domain })) laad(true); }}>Nieuwe GDAP-relatie</Btn>}
+            {d.canCreate && <Btn s icon={ShieldPlus} onClick={async () => { if (await nieuweGdap({ name: x.name, tenantId: x.tenantId, domain: x.domain })) laad(true); }}>Nieuwe GDAP-relatie</Btn>}
             {d.canCreate && <Btn s onClick={async () => { if (await act('gdap.verberg', { keys: [x.key] }, { quiet: true })) laad(true); }} title="Geen klant meer van Justdata: niet meer tonen (voor iedereen)">Geen klant meer</Btn>}
           </div>))}</div>
         {!d.canCreate && <div className="hint">Een nieuwe GDAP-relatie aanmaken doet de directie.</div>}

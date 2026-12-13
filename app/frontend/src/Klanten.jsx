@@ -170,7 +170,7 @@ export default function Klanten({ klanten, huidig, onPick, onRefresh, onTerug, o
       <Hero icon={Users} titel="Microsoft 365 beheer: kies een klant"
         sub={<>{user && user.name ? `Welkom ${user.name.split(' ')[0]}. ` : ''}De klanten waarmee Justdata een actieve GDAP-relatie heeft (zoals in het Microsoft 365-partnerportaal).</>}
         acties={<>{onTerug && <Btn icon={ArrowLeft} onClick={onTerug}>Terug naar huidige klant</Btn>}
-          {magOnboarden && <Btn v="p" icon={ShieldPlus} onClick={async () => { if (await onboarding({ sales })) { setGen((g) => g + 1); onRefresh?.(); } }}
+          {magOnboarden && <Btn icon={ShieldPlus} onClick={async () => { if (await onboarding({ sales })) { setGen((g) => g + 1); onRefresh?.(); } }}
             title="GDAP-link voor een nieuwe klant (definitief, 2 jaar en automatisch verlengd) of tijdelijke toegang (3 maanden)">Onboardinglink</Btn>}</>}>
         <Kpi icon={Users} n={telling.alle} l="klanten" s="met GDAP-relatie" k="c" on={filter === 'alle'} onClick={() => setFilter('alle')} />
         <Kpi icon={Star} n={telling.fav} l="favorieten" k="o" on={filter === 'fav'} onClick={() => setFilter(filter === 'fav' ? 'alle' : 'fav')} />

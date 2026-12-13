@@ -275,7 +275,7 @@ export function SignifyLijst({ companyId, kaal, opnieuw, onWijzig }) {
             {x.status === 'SHARED' && <Btn s icon={Undo2} onClick={() => intrekken(x)}>Intrekken</Btn>}
             {(x.status !== 'FINISHED' || d.canForce) && <Btn s icon={Trash2} onClick={() => weg(x)} title="Uit de app én uit Signify (verstuurd: eerst ingetrokken)">Weghalen</Btn>}
             <Btn s icon={Download} onClick={() => download(x)}>{x.status === 'FINISHED' ? 'Getekende versie downloaden' : 'Downloaden'}</Btn>
-            {x.status === 'FINISHED' && (!x.archived || x.archived.errors?.length > 0) && <Btn s v="p" onClick={() => verwerk(x)}>Nu in Autotask zetten</Btn>}
+            {x.status === 'FINISHED' && (!x.archived || x.archived.errors?.length > 0) && <Btn s onClick={() => verwerk(x)}>Nu in Autotask zetten</Btn>}
           </div>
         </div>))}
     </div>);

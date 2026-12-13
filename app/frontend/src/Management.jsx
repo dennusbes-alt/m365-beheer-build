@@ -39,7 +39,7 @@ const Kaart = ({ icon: I, titel, uitleg, extra, children, style, pdf }) => (
     {children}
   </div>);
 const Sectie = ({ children, sub }) => <div className="mg-sectie">{children}{sub && <small>{sub}</small>}</div>;
-const Niet = ({ children }) => <div className="hint" style={{ background: 'var(--bg)', padding: '12px 14px', borderRadius: 10, margin: 0 }}>{children}</div>;
+const Niet = ({ children }) => <div className="hint" style={{ background: 'var(--bg)', padding: '12px 14px', borderRadius: 6, margin: 0 }}>{children}</div>;
 const Kpi = ({ l, n, s, delta, spark }) => (
   <div className="mg-kpi">
     <div className="l">{l}</div>

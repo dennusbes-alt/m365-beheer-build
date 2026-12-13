@@ -1,11 +1,11 @@
 // Dashboard boven de L1-queue (triage) en de L2-queue (escalaties), v2.71: alles wat je moet weten in één oogopslag en elk
 // onderdeel klikbaar naar een groot overzicht (sorteren, filteren, selecteren en bulkacties).
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, EyeOff, Flame, GitMerge, Hand, Hourglass, Inbox, ListChecks, Puzzle, Timer, UserCheck, UserX, Users, X } from 'lucide-react';
-import { TicketFilterBalk, filterTickets, useTicketFilter } from './TicketFilter.jsx';
+import { Activity, AlertTriangle, ArrowUpFromLine, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, EyeOff, Flame, GitMerge, Hand, Hourglass, Inbox, ListChecks, Puzzle, Timer, UserCheck, UserX, Users, X, SearchX } from 'lucide-react';
+import { LEEG, TicketFilterBalk, filterTickets, useTicketFilter } from './TicketFilter.jsx';
 import { openModal, toast } from './overlays.jsx';
 import { act } from './api.js';
-import { AllesVink, Btn, Chip, SearchBox, csv } from './ui.jsx';
+import { AllesVink, Btn, Chip, SearchBox, csv, Leeg } from './ui.jsx';
 import { naast, openTicket } from './store.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { nl } from './Grafiek.jsx';
@@ -218,7 +218,7 @@ function MiniRij({ t, rood, acties }) {
     <div className={`qd-mini${rood ? ' rood' : ''}`}>
       <button type="button" className="qd-mini-t" {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen">{hoog(t.priority) && <AlertTriangle size={12} style={{ color: 'var(--rd)' }} />} {t.title}</button>
       <span className="hint" style={{ margin: 0 }}>{t.company} · {duur(t.hours)}{t.escalated ? ' · geëscaleerd' : ''}{t.overdue ? ' · te laat' : ''}</span>
-      <span className="qd-mini-knop"><SnelActies t={t} klaar={acties?.klaar} compact escaleren={!!acties?.escaleren} /></span>
+      <span className="qd-mini-knop"><SnelActies t={t} klaar={acties?.klaar} compact escaleren={!!acties?.escaleren} hoofd={false} mee={false} /></span>
     </div>);
 }
 
@@ -321,7 +321,7 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
                 <td><small>{duur(t.hours)}</small></td>
                 <td><small className={t.overdue ? 'rood' : ''}>{datumTijd(t.dueAt) || t.due || ''}</small></td>
                 <td><small title={datumTijd(t.lastActivity)}>{geleden(t.lastActivity)}</small></td>
-                <td><SnelActies t={t} klaar={acties?.klaar} compact escaleren={level === 'l1'} openen={(id) => { close(null); openTicket(id); }} /></td>
+                <td><SnelActies t={t} klaar={acties?.klaar} compact escaleren={level === 'l1'} hoofd={false} mee={false} openen={(id) => { close(null); openTicket(id); }} /></td>
               </tr>
               {uit && <tr className="qd-detail"><td colSpan={KOLOM.length + 3}>
                 <div className="qd-detail-in">
@@ -332,7 +332,8 @@ function Overzicht({ titel, lijst, level, acties, sort = 'hours', richting = -1,
                 </div></td></tr>}
             </Fragment>); })}</tbody>
         </table>
-        {!rijen.length && <div className="hint" style={{ padding: 10 }}>Niets gevonden{tf && Object.values(tf).some(Boolean) ? ' met deze filters' : ''}.</div>}
+        {!rijen.length && <Leeg klein icon={SearchX} titel={`Niets gevonden${(tf && Object.values(tf).some(Boolean)) || q ? ' met deze filters' : ''}`} uitleg="Het filter of de zoekterm verbergt alle tickets.">
+          <Btn s onClick={() => { setQ(''); setTf({ ...LEEG }); }}>Filters wissen</Btn></Leeg>}
       </div>
       <div className="foot"><button className="btn p" onClick={() => close(null)}>Sluiten</button></div>
     </>);

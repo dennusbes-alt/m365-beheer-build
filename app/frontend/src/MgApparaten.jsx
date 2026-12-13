@@ -76,15 +76,15 @@ export default function MgApparaten({ klanten, tabs }) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 12, marginTop: 12 }}>
           <div className="card">
             <h3 style={{ marginTop: 0 }}><ShieldCheck size={18} /> Datto RMM <span className="hint" style={{ margin: 0 }}>· {d.datto.total} apparaten</span></h3>
-            <div style={{ display: 'flex', gap: 24, marginBottom: 10 }}><div><div style={{ fontSize: 26, fontWeight: 900 }}>{pct(d.datto.protectedPct)}</div><small>beschermd met Datto AV/EDR</small></div>
-              <div><div style={{ fontSize: 26, fontWeight: 900 }}>{pct(d.datto.patchedPct)}</div><small>volledig gepatcht</small></div></div>
+            <div style={{ display: 'flex', gap: 24, marginBottom: 10 }}><div><div style={{ fontSize: 24, fontWeight: 700 }}>{pct(d.datto.protectedPct)}</div><small>beschermd met Datto AV/EDR</small></div>
+              <div><div style={{ fontSize: 24, fontWeight: 700 }}>{pct(d.datto.patchedPct)}</div><small>volledig gepatcht</small></div></div>
             <Verdeling titel="Antivirus / EDR" data={d.datto.av} def={AV} totaal={d.datto.total} />
             <Verdeling titel="Updatepolicy" data={d.datto.patch} def={PATCH} totaal={d.datto.total} />
           </div>
           <div className="card">
             <h3 style={{ marginTop: 0 }}><MonitorSmartphone size={18} /> Microsoft Intune <span className="hint" style={{ margin: 0 }}>· {d.intune.total} apparaten</span></h3>
-            <div style={{ display: 'flex', gap: 24, marginBottom: 10 }}><div><div style={{ fontSize: 26, fontWeight: 900 }}>{pct(d.intune.compliantPct)}</div><small>compliant</small></div>
-              <div><div style={{ fontSize: 26, fontWeight: 900 }}>{pct(d.intune.upToDatePct)}</div><small>up-to-date</small></div></div>
+            <div style={{ display: 'flex', gap: 24, marginBottom: 10 }}><div><div style={{ fontSize: 24, fontWeight: 700 }}>{pct(d.intune.compliantPct)}</div><small>compliant</small></div>
+              <div><div style={{ fontSize: 24, fontWeight: 700 }}>{pct(d.intune.upToDatePct)}</div><small>up-to-date</small></div></div>
             <Verdeling titel="Compliance" data={d.intune.comp} def={COMP} totaal={d.intune.total} />
             <Verdeling titel="Updates" data={d.intune.upd} def={UPD} totaal={d.intune.total} />
           </div>

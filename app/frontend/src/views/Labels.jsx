@@ -50,11 +50,11 @@ export default function Labels() {
 
       <section className="lab-kaart">
         <h3>Labelplan toepassen</h3>
-        <div className="btns" style={{ margin: '0 0 8px' }}>
-          {proj && <button type="button" className={`btn s${bron === 'project' ? ' p' : ''}`} onClick={() => setBron('project')}>Labelplan van project {proj.name}</button>}
-          <button type="button" className={`btn s${bron === 'algemeen' ? ' p' : ''}`} onClick={() => setBron('algemeen')}>Standaard (algemeen)</button>
-          <button type="button" className={`btn s${bron === 'zorg' ? ' p' : ''}`} onClick={() => setBron('zorg')}>Standaard (zorg, NEN 7510)</button>
-        </div>
+        <span className="schakel" role="group" aria-label="Welk labelplan" style={{ margin: '0 0 8px' }}>
+          {proj && <button type="button" className={bron === 'project' ? 'on' : ''} aria-pressed={bron === 'project'} onClick={() => setBron('project')}>Labelplan van project {proj.name}</button>}
+          <button type="button" className={bron === 'algemeen' ? 'on' : ''} aria-pressed={bron === 'algemeen'} onClick={() => setBron('algemeen')}>Standaard (algemeen)</button>
+          <button type="button" className={bron === 'zorg' ? 'on' : ''} aria-pressed={bron === 'zorg'} onClick={() => setBron('zorg')}>Standaard (zorg, NEN 7510)</button>
+        </span>
         {bron !== 'project' && <div className="hint" style={{ marginTop: 0 }}>Het standaardvoorstel zonder aanpassingen. Beter: maak het labelplan in het project, laat de klant akkoord geven en zet het daar vandaan in Microsoft 365 (dan krijgen de medewerkers ook de instructie).</div>}
         {!plan && <Loading />}
         {plan?.error && <Msg kind="warn">{plan.error}</Msg>}
@@ -68,7 +68,7 @@ export default function Labels() {
           <div key={i} className={u.ok ? 'ok' : u.manual ? 'hand' : 'fout'}>{u.ok ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}<span><b>{u.title}</b> {u.text}</span></div>))}</div>}
       </section>
 
-      {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart" style={{ borderLeft: '4px solid var(--cy)' }}>
+      {((d && !d.error && d.labels.length > 0) || uit?.ok > 0) && <section className="lab-kaart">
         <h3 style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Megaphone size={17} />Uitleg aan de medewerkers</h3>
         <div className="hint" style={{ marginTop: 0 }}>Labels veranderen het werk van iedereen. Stuur de medewerkers een aankondiging met een complete handleiding (PDF): per label wanneer je het gebruikt, met voorbeelden, wat je ziet in Word en Outlook, het standaardlabel, verplicht kiezen en wat versleuteling betekent. Met de labels die hier zijn ingesteld; je kunt hem ook inplannen op de dag dat de labels live gaan.</div>
         <div className="btns" style={{ marginTop: 6 }}><Btn v="p" icon={Megaphone} onClick={async () => { const m = await import('../Aankondigen.jsx'); m.aankondigen({ product: 'u:labels', velden: uit?.plan ? { labelplan: uit.plan } : {} }); }}>Aankondiging met handleiding</Btn></div>

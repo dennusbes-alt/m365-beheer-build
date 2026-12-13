@@ -97,7 +97,7 @@ export function Pax8Diensten() {
                     {d.services.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                   </select>) : (t.service ? t.service.name : <span className="hint">niet gekoppeld</span>)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{d.canEdit && <>
-                  {!t.service && t.suggest && <Btn s v="p" onClick={() => koppel([{ serviceId: t.suggest.id, productId: p.id, productName: p.name, term: t.term }])}>Koppelen</Btn>}
+                  {!t.service && t.suggest && <Btn s onClick={() => koppel([{ serviceId: t.suggest.id, productId: p.id, productName: p.name, term: t.term }])}>Koppelen</Btn>}
                   {!t.service && t.found && <Btn s onClick={() => nieuwe(p, t)} title={`Autotask-dienst '${p.name} (${t.short})' aanmaken met deze prijzen`}>Dienst aanmaken</Btn>}
                   {t.service && t.differs && <Btn s onClick={() => bijwerken(false, [t.service.id])}>Overnemen</Btn>}</>}</td>
               </tr>))])}</tbody>

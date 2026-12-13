@@ -6,10 +6,10 @@
 // - Maandwijzigingen (Facturatie en Servicedesk > Licenties): alles wat op contracten wijzigde, af te vinken als verwerkt in Exact;
 //   daarna gaat het ticket van Ready to Invoice naar Complete.
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, ExternalLink, KeyRound, Minus, Package, Phone, Plus, Smartphone, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, ExternalLink, KeyRound, Minus, Package, Phone, Plus, Smartphone, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { act, api } from './api.js';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, Chip, Loading, Kies } from './ui.jsx';
+import { AllesVink, Btn, Card, Chip, Loading, Kies, Vernieuw } from './ui.jsx';
 import { openTicket } from './store.jsx';
 import { LicentieKeuze, TelefonieKeuze, licKlaar, licVelden } from './Licenties.jsx';
 import { AbonnementKeuze } from './Abonnementen.jsx';
@@ -90,7 +90,8 @@ export default function Maandwijzigingen() {
   const [sel, setSel] = useState([]);
   const [sluit, setSluit] = useState(true);
   const laad = (fresh) => api('lic.mw.lijst', { month: maand, fresh: !!fresh }, { quiet: true }).then((r) => { setD(r); setSel([]); }).catch((e) => setD({ error: e.message }));
-  useEffect(() => { setD(null); laad(false); }, [maand]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [wissel, setWissel] = useState(false);   // v2.157.1: andere maand: oude lijst gedimd i.p.v. leeg
+  useEffect(() => { setWissel(true); laad(false).finally(() => setWissel(false)); }, [maand]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Loading text="Maandwijzigingen ophalen..." />;
   if (d.error) return <Msg kind="warn">{d.error}</Msg>;
   const exact = async (ids, done) => {
@@ -112,10 +113,11 @@ export default function Maandwijzigingen() {
           <option value="open">Nog niet in Exact (alle maanden)</option>
           {d.months.map((m) => <option key={m} value={m}>{MAAND(m)}</option>)}
         </select>
-        <Btn s icon={RefreshCw} onClick={() => { setD(null); laad(true); }}>Vernieuwen</Btn>
+        <Vernieuw s onClick={() => laad(true)} />
         {d.canCheck && <Btn s icon={Plus} onClick={() => nieuw(null)} title="Iets wat buiten de app is gewijzigd en nog in Exact moet">Wijziging zelf vastleggen</Btn>}
         <span className="hint" style={{ margin: '0 0 0 auto' }}>{d.totals.open} wijziging(en) nog niet in Exact</span>
       </div>
+      <div className={wissel ? 'bijwerken' : undefined}>
       <div className="hint" style={{ marginTop: 0 }}>Alles wat via de app op contracten is gewijzigd (licenties, telefonie, pakketten, abonnementen en diensten), plus wat bij het afronden van tickets is opgegeven.
         Vink af wat in Exact is verwerkt. Zijn alle wijzigingen van een ticket verwerkt, dan gaat het ticket van Ready to Invoice naar Complete.</div>
 
@@ -149,7 +151,7 @@ export default function Maandwijzigingen() {
                 <td className="hint">{x.by}{x.by ? ' · ' : ''}{dmj(x.at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{x.exact ? <span title={x.exact.note || ''}><Chip k="g">in Exact</Chip> <span className="hint" style={{ margin: 0 }}>{x.exact.by} {dmj(x.exact.at)}</span>
                   {d.canCheck && <Btn s icon={RotateCcw} title="Terugzetten: nog niet in Exact" onClick={() => exact([x.id], false)} />}</span>
-                  : d.canCheck ? <><Btn s v="p" icon={CheckCircle2} onClick={() => exact([x.id], true)}>In Exact</Btn><Btn s icon={Trash2} title="Verkeerd vastgelegd: weghalen" onClick={() => weg(x)} /></> : <Chip k="o">nog in Exact</Chip>}</td>
+                  : d.canCheck ? <><Btn s icon={CheckCircle2} onClick={() => exact([x.id], true)}>In Exact</Btn><Btn s icon={Trash2} title="Verkeerd vastgelegd: weghalen" onClick={() => weg(x)} /></> : <Chip k="o">nog in Exact</Chip>}</td>
               </tr>))}</tbody></table>
           </div>))}
       </Card>
@@ -174,6 +176,7 @@ export default function Maandwijzigingen() {
             <RtiDetails t={t} kinds={d.kinds} />
           </div>))}</div>
       </Card>
+      </div>
     </div>);
 }
 

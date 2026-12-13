@@ -96,7 +96,7 @@ function Bibliotheek({ meta, lijst, opslag, onOpen, onVernieuw }) {
       <div className="hint" style={{ margin: '6px 0 10px' }}>{(p.steps || []).length} stappen
         {!sjabloon && gedeeld && p.owner ? ` · gemaakt door ${p.mine ? 'jou' : p.owner}` : ''}{p.by && p.by !== p.owner ? ` · gewijzigd door ${p.by}` : ''}</div>
       <div className="btns">
-        <Btn s v="p" icon={Play} onClick={() => onOpen(sjabloon ? { ...kopie(p), id: undefined } : p, 'uitvoeren')}>Uitvoeren</Btn>
+        <Btn s icon={Play} onClick={() => onOpen(sjabloon ? { ...kopie(p), id: undefined } : p, 'uitvoeren')}>Uitvoeren</Btn>
         <Btn s icon={sjabloon ? Copy : Workflow} onClick={() => onOpen(sjabloon ? { ...kopie(p), id: undefined, template: undefined, scope: gedeeld ? soort : 'team', name: `${p.name} (aangepast)` } : p, 'bouwer')}>{sjabloon ? 'Kopiëren en aanpassen' : 'Bewerken'}</Btn>
         {!sjabloon && <Btn s icon={Copy} onClick={() => onOpen({ ...kopie(p), id: undefined, mine: true, owner: undefined, name: `${p.name} (kopie)` }, 'bouwer')} title="Dupliceren" />}
         {!sjabloon && gedeeld && p.mine && <Btn s icon={p.scope === 'eigen' ? UsersRound : Lock} onClick={() => verplaats(p)}

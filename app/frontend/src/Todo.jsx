@@ -1,10 +1,10 @@
 // To-do's (Autotask ToDos): terugbelverzoeken en losse vragen zonder ticket voor een collega (bijv. directie).
 // Aanmaken stuurt de ontvanger een e-mail met een knop 'Afgehandeld' (zonder inloggen) en boekt de tijd intern onder Justdata.
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, Search, Ticket } from 'lucide-react';
+import { Clock, Send, CheckCircle2, ListTodo, Phone, Plus, Search, Ticket, SearchX, PartyPopper } from 'lucide-react';
 import { act, api, lees, opWijziging, rust } from './api.js';
 import { Msg, openModal, toast } from './overlays.jsx';
-import { Btn, Card, Chip, Loading, SearchBox, Kies, Vernieuw } from './ui.jsx';
+import { Btn, Card, Chip, Loading, SearchBox, Kies, Vernieuw, Leeg } from './ui.jsx';
 import { Kpi, KpiRij } from './Rijk.jsx';
 
 const tijd = (s) => { if (!s) return ''; const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -136,7 +136,7 @@ function Kaart({ t, mijn, onKlaar }) {
       </span>
       <span className="btns" style={{ margin: 0 }}>
         {t.done ? <Chip k="g">Afgehandeld {tijd(t.done)}</Chip>
-          : mijn ? <Btn s v="p" icon={CheckCircle2} onClick={async () => { if (await afhandelen(t)) onKlaar(); }}>Afgehandeld</Btn>
+          : mijn ? <Btn s icon={CheckCircle2} onClick={async () => { if (await afhandelen(t)) onKlaar(); }}>Afgehandeld</Btn>
             : <Chip k="o">Open</Chip>}
       </span>
     </div>);
@@ -177,7 +177,8 @@ export default function Todos() {
       {d.error ? <Msg kind="warn">{d.error}</Msg> : <>
         {toon !== 'open' && toon !== 'klaar' && <Card title={`Voor mij (${mine.length})`} icon={ListTodo}>
           {mine.length ? <div className="list">{mine.map((t) => <Kaart key={t.id} t={t} mijn onKlaar={laad} />)}</div>
-            : <div className="hint" style={{ margin: 0 }}>{ql ? 'Niets gevonden.' : 'Geen open to-do\'s voor jou.'}</div>}
+            : ql ? <Leeg klein icon={SearchX} titel={`Geen to-do gevonden voor '${q}'`} uitleg="Zoek op tekst, klant, collega of contactpersoon."><Btn s onClick={() => setQ('')}>Zoekterm wissen</Btn></Leeg>
+              : <Leeg klein icon={PartyPopper} titel="Geen open to-do's voor jou" uitleg="Stuurt een collega je een to-do (bijvoorbeeld een terugbelverzoek), dan zie je die hier en krijg je een melding." />}
         </Card>}
         {toon === 'alle' && <div style={{ height: 14 }} />}
         {toon !== 'mij' && <Card title={`Door mij gemaakt: ${openByMe} open, ${(d.byMe || []).length - openByMe} afgehandeld (laatste 14 dagen)`} icon={Phone}>

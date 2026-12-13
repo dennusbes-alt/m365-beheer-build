@@ -179,7 +179,7 @@ function Een({ info, props, gemeen, kopieer, reset }) {
           <Btn onClick={() => { setRes(null); setF(LEEG); setPw(genPw()); setHand({ name: false, alias: false }); reset(); }}>Nieuwe gebruiker vanaf leeg</Btn>
         </div>
         {app && (
-          <div className="card" style={{ marginTop: 16, display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', borderLeft: '4px solid var(--cy)' }}>
+          <div className="card" style={{ marginTop: 16, display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <FolderLock size={22} style={{ color: 'var(--hd)' }} />
             <div style={{ flex: 1, minWidth: 240 }}><b>Volgende stap: toegang tot mappen</b>
               <div className="hint" style={{ margin: 0 }}>Werkt deze klant met één SharePoint-site met mappen per afdeling (bijv. site Data)? Vink daar aan welke mappen {res.upn} nodig heeft; de app zet de medewerker in de juiste SharePoint-groepen.</div></div>

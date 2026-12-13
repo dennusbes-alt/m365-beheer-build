@@ -1,0 +1,760 @@
+/* v2.158 ontwerp: rustige, zakelijke opmaak binnen de Justdata-huisstijl.
+   - Kader blijft huisstijl: navy zijbalk, bovenbalk in Justdata-blauw, cyaan voor actief en focus, leisteen voor tekst, Lato.
+   - Inhoud: lichte achtergrond, witte vlakken met een rand van 1px, afronding max. 6px, geen schaduwen of verlopen.
+   - Eén hoofdknop (Justdata-blauw) per scherm of sectie; secundair wit met rand; destructief als ghost.
+   - Cijfers overal even breed (tabular-nums); KPI's: klein grijs label boven een navy getal, zonder icoon.
+   Deze file heeft GEEN cascade-laag; styles.css staat in @layer oud. Daardoor winnen deze regels altijd, ongeacht hoe specifiek
+   een oude regel is (behalve een !important in de oude laag). Eerst de basis (geldt overal), daarna per scherm een eigen blok
+   voor wat in de nieuwe opmaak anders moet dan de oude regels van dat scherm. */
+
+:root {
+  --navy: #003f6b; --hd: #1b7ea9; --cy: #00aeef; --sl: #323841;
+  --bg: #f2f6f9; --card: #fff; --tx: #323841; --mu: #5d6b7a; --mu2: #8a97a5;
+  --bd: #dfe6ec; --bd2: #c9d5de; --acl: #e8f5fb; --vlak: #eef2f5;
+  --r: 6px; --sh: none; --sh2: 0 4px 12px rgba(0, 40, 70, .10);
+  --focus: 0 0 0 3px rgba(0, 174, 239, .28);
+}
+
+/* ---------- typografie en ruimte ---------- */
+body { font-size: 14px; line-height: 1.5; color: var(--tx); background: var(--bg); font-variant-numeric: tabular-nums }
+.lucide { stroke-width: 1.75 }
+h2 { font-size: 20px; font-weight: 700; color: var(--navy); letter-spacing: -.01em }
+h3 { font-weight: 700 }
+.hint { color: var(--mu) }
+th { font-size: 12px; font-weight: 700; color: var(--mu); text-transform: none; letter-spacing: 0; background: #f7f9fb; border-bottom: 1px solid var(--bd) }
+thead th { background: #f7f9fb; color: var(--mu) }
+
+/* ---------- knoppen ---------- */
+.btn { min-height: 36px; padding: 0 14px; gap: 8px; font-size: 14px; font-weight: 700; line-height: 1.2; border-radius: 6px;
+  border: 1px solid var(--bd2); background: #fff; color: var(--tx); box-shadow: none; filter: none;
+  transition: background .12s, border-color .12s, color .12s }
+.btn svg { width: 16px; height: 16px; flex: none; color: var(--mu) }
+.btn:hover:not(:disabled) { background: #f4f7fa; border-color: #b3c3cf; color: var(--navy); box-shadow: none; filter: none; transform: none }
+.btn:hover:not(:disabled) svg { color: var(--navy) }
+.btn:focus-visible { outline: 0; border-color: var(--cy); box-shadow: var(--focus) }
+.btn:disabled { opacity: .5; filter: none }
+.btn.p { background: var(--hd); border-color: var(--hd); color: #fff; font-weight: 700 }
+.btn.p svg, .btn.p:hover:not(:disabled) svg { color: #fff }
+.btn.p:hover:not(:disabled) { background: var(--navy); border-color: var(--navy); color: #fff }
+.btn.d, .btn.dl { background: transparent; border-color: transparent; color: var(--rd) }
+.btn.d svg, .btn.dl svg, .btn.d:hover:not(:disabled) svg, .btn.dl:hover:not(:disabled) svg { color: currentColor }
+.btn.d:hover:not(:disabled), .btn.dl:hover:not(:disabled) { background: var(--rdl); border-color: transparent; color: #a93226 }
+.btn.esc { background: #fff; border-color: var(--bd2); color: var(--or) }
+.btn.esc svg { color: var(--or) }
+.btn.s { min-height: 32px; padding: 0 10px; gap: 6px; font-size: 13px }
+.btn.lg { min-height: 36px; padding: 0 18px; font-size: 14px }
+.linkknop { color: var(--hd) }
+
+/* ---------- kaarten en vensters ---------- */
+.card { background: #fff; border: 1px solid var(--bd); border-radius: 6px; box-shadow: none; padding: 16px 20px }
+.card h3 { font-size: 15px; font-weight: 700; color: var(--navy); gap: 8px }
+.card > h3:first-child { padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--bd) }
+.card h3 > svg:first-child, .card > h3:first-child > svg:first-child, .modal h3 > svg:first-child, .modal > div > h3:first-of-type > svg:first-child {
+  background: none; color: var(--mu); padding: 0; width: 18px; height: 18px; border-radius: 0; box-sizing: border-box }
+.modal { background: rgba(0, 30, 50, .4) }
+.modal > div { border: 1px solid var(--bd); border-radius: 6px; box-shadow: none; padding: 24px }
+.modal h3 { font-size: 17px; color: var(--navy) }
+.modal-x { border-radius: 6px }
+
+/* ---------- invoer ---------- */
+input:not([type=checkbox]):not([type=radio]):not([type=range]):focus, select:focus, textarea:focus { border-color: var(--cy); box-shadow: var(--focus); outline: 0 }
+
+/* ---------- labels (chips): neutraal met een statusstip ---------- */
+.chip { background: var(--vlak); color: var(--tx); border-radius: 4px; font-size: 12px; font-weight: 700; padding: 2px 8px; gap: 6px }
+.chip.mu { color: var(--mu) }
+.chip:is(.r, .g, .o, .b, .pu, .p):not(:has(svg))::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--hd) }
+.chip.r:not(:has(svg))::before { background: var(--rd) } .chip.g:not(:has(svg))::before { background: var(--gr) }
+.chip.o:not(:has(svg))::before { background: var(--or) } .chip:is(.pu, .p):not(:has(svg))::before { background: #7d3c98 }
+.chip.r svg { color: var(--rd) } .chip.g svg { color: var(--gr) } .chip.o svg { color: var(--or) } .chip.b svg { color: var(--hd) }
+.chip svg { width: 13px; height: 13px }
+
+/* ---------- meldingen ---------- */
+.msg { border: 1px solid transparent; border-radius: 6px; font-size: 14px }
+.msg.info { background: #f0f8fc; color: #0a5a80; border-color: #d3e9f4 }
+.msg.ok { background: #f0f8f3; color: var(--gr); border-color: #cfe9da }
+.msg.warn { background: #fdf6ea; color: #8a5300; border-color: #f2ddb8 }
+.msg.err { background: #fcf1ef; color: #a93226; border-color: #f2d0cb }
+.toast { background: #fff; color: var(--tx); border: 1px solid var(--bd); border-left: 3px solid var(--hd); border-radius: 6px; box-shadow: var(--sh2) }
+.toast.e { background: #fff; border-color: var(--bd); border-left-color: var(--rd) }
+.toast.g { background: #fff; border-color: var(--bd); border-left-color: var(--gr) }
+.toast.o { background: #fff; border-color: var(--bd); border-left-color: var(--or) }
+.toast.e > svg:first-child { color: var(--rd) } .toast.g > svg:first-child { color: var(--gr) } .toast.o > svg:first-child { color: var(--or) }
+.toast button { color: var(--mu) }
+
+/* ---------- lege staat ---------- */
+.leeg-staat .ls-ic { background: none; color: var(--mu2); width: auto; height: auto; border-radius: 0 }
+
+/* ---------- tabbladen: tekst met een streep eronder ---------- */
+.tabs, .gtabs { border-bottom: 1px solid var(--bd) }
+.tabs { gap: 4px; margin: 0 0 16px }
+.tabs button, .gtab-rij button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; background: none;
+  padding: 8px 12px; font-size: 14px; font-weight: 700; color: var(--mu) }
+.tabs button:hover, .gtab-rij button:hover { color: var(--navy); background: none }
+.tabs button.on, .gtab-rij button.on { color: var(--navy); border-bottom-color: var(--cy); background: none }
+.tabs button svg, .gtab-rij button svg { width: 16px; height: 16px; color: var(--mu2) }
+.tabs button.on svg, .gtab-rij button.on svg { color: var(--hd) }
+.gtab-naam { font-size: 11px; color: var(--mu2) }
+/* onderdelen van een scherm (was een navy balk): dezelfde tabbladen */
+.subnav { background: none; padding: 0; border-radius: 0; border-bottom: 1px solid var(--bd); box-shadow: none; gap: 4px }
+.subnav button { color: var(--mu); background: none; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px; font-weight: 700 }
+.subnav button:hover { background: none; color: var(--navy) }
+.subnav button.on { background: none; color: var(--navy); border-bottom-color: var(--cy); box-shadow: none }
+.subnav button svg { opacity: 1; color: var(--mu2); width: 16px; height: 16px }
+.subnav button.on svg { color: var(--hd) }
+.subnav button em { background: var(--vlak); color: var(--tx) }
+.subnav button.on em { background: var(--acl); color: var(--navy) }
+.subnav-extra { color: var(--mu) }
+/* keuzes en filters (waren navy balken): licht segment, gekozen = wit met rand */
+.kies, :is(.rk-pills, .filters, .bh-filters, .mon-filters, .vr-tabs) { background: var(--vlak); box-shadow: none }
+:is(.rk-pills, .filters, .bh-filters, .mon-filters, .vr-tabs) { padding: 3px; border-radius: 6px }
+.kies > span, :is(.rk-pills, .filters, .bh-filters, .mon-filters, .vr-tabs) button { color: var(--mu); background: transparent; border-radius: 4px; font-weight: 700 }
+.kies:hover > span, :is(.rk-pills, .filters, .bh-filters, .mon-filters, .vr-tabs) button:hover { background: rgba(0, 63, 107, .06); color: var(--navy) }
+.kies.on > span, :is(.rk-pills, .filters, .bh-filters, .vr-tabs) button.on, .mon-filters button.aan {
+  background: #fff; color: var(--navy); box-shadow: 0 0 0 1px var(--bd2) }
+.kies > span svg, :is(.rk-pills, .filters, .bh-filters, .mon-filters, .vr-tabs) button svg { color: var(--mu2); opacity: 1; background: none }
+.kies.on > span svg, :is(.rk-pills, .filters, .bh-filters, .vr-tabs) button.on svg, .mon-filters button.aan svg { color: var(--hd) }
+:is(.rk-pills, .filters, .vr-tabs) button span, .bh-filters button em { background: rgba(0, 63, 107, .08); color: var(--tx) }
+:is(.rk-pills, .filters, .vr-tabs) button.on span, .bh-filters button.on em { background: var(--acl); color: var(--navy) }
+
+/* ---------- paginakop (was een navy kopband): titel, één regel uitleg, acties rechts ---------- */
+.rk-hero, .mg-hero, .mt-hero,
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) {
+  background: none; color: var(--tx); border-radius: 0; box-shadow: none; padding: 0; margin-bottom: 16px }
+.rk-hero::after, .rk-hero::before { display: none }
+.rk-hero.kort { padding: 0; margin-bottom: 16px }
+.rk-hero-ic { display: none }
+.rk-hero h2, .mg-hero h2, .mt-hero h2,
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) h2 {
+  color: var(--navy); font-size: 20px; font-weight: 700; letter-spacing: -.01em }
+.rk-hero.kort h2 { font-size: 20px }
+.rk-hero-sub, .rk-hero.kort .rk-hero-sub, .mg-hero .mg-sub, .mt-hero-sub { color: var(--mu); font-size: 14px }
+.rk-hero-act .check, .rk-hero-act label { color: var(--tx) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.hint, .sub, p, small) { color: var(--mu) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.hint, .sub, p) :is(b, strong) { color: var(--tx) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(.linkknop, a) { color: var(--hd); text-decoration: none }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) :is(input, select, textarea) { border-color: var(--bd2) }
+:is(.klanten > .headrow:first-child:not(:has(+ .tabs)), .klanten > .tabs + div > .headrow:first-child, .klanten > .tabs + div > div:first-child > .headrow:first-child, .page > .headrow:first-child, .page > .ticketbalk + .headrow, .page > div:first-child + .headrow):has(h2):not(.modal *) .chip { background: var(--vlak) }
+.page > h2:first-of-type { background: none; color: var(--navy); padding: 0; margin: 0 0 4px; font-size: 20px; border-radius: 0; box-shadow: none }
+.page > h2:first-of-type:not(:has(+ p.sub)) { margin-bottom: 16px; padding: 0 }
+.page > h2:first-of-type + p.sub { background: none; color: var(--mu); padding: 0; margin: 0 0 16px; border-radius: 0; box-shadow: none }
+.page > h2:first-of-type + p.sub :is(b, strong) { color: var(--tx) }
+.page > h2:first-of-type + p.sub :is(a, .linkknop) { color: var(--hd); text-decoration: none }
+.page > h2:first-of-type svg { color: var(--mu) }
+.page > .kop-tegels, .rk-kpis.kop-tegels { background: none; box-shadow: none; padding: 0; border-radius: 0 }
+
+/* ---------- kerncijfers: klein label boven een navy getal, geen icoon, status als stip ---------- */
+.rk-kpis { gap: 8px; margin-top: 12px }
+.rk-kpis.licht { margin: 8px 0 16px }
+.rk-kpi, .rk-kpis.licht .rk-kpi { background: #fff; border: 1px solid var(--bd); border-radius: 6px; color: var(--tx); padding: 10px 14px; gap: 0; box-shadow: none; transform: none; opacity: 1 }
+.rk-kpi-ic { display: none }
+.rk-kpi-tx { line-height: 1.25; gap: 2px }
+.rk-kpi-l { order: -1; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--mu); opacity: 1 }
+.rk-kpi-n { font-size: 24px; font-weight: 700; color: var(--navy); letter-spacing: -.01em; line-height: 1.2 }
+.rk-kpi-s, .rk-kpis.licht .rk-kpi-s { font-size: 12px; color: var(--mu); opacity: 1 }
+.rk-kpi.klik:hover, .rk-kpis.licht .rk-kpi.klik:hover { background: #f7fafc; border-color: var(--bd2); transform: none }
+.rk-kpi.on, .rk-kpi.klik.on:hover, .rk-kpis.licht .rk-kpi.on { background: #fff; color: var(--tx); border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.rk-kpi.stil { opacity: 1; background: #fff; border-color: var(--bd) }
+.rk-kpi.stil .rk-kpi-n { color: var(--mu2) }
+.rk-kpi:is(.k-r, .k-o, .k-g):not(.stil) .rk-kpi-l::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--rd) }
+.rk-kpi.k-o:not(.stil) .rk-kpi-l::before { background: var(--or) }
+.rk-kpi.k-g:not(.stil) .rk-kpi-l::before { background: var(--gr) }
+/* tegels van Mijn dag en het Management-overzicht in dezelfde vorm */
+.mg-kpi { background: #fff; border: 1px solid var(--bd); border-radius: 6px; color: var(--tx) }
+.mg-kpi:hover { background: #f7fafc }
+.mg-kpi .n { color: var(--navy); font-size: 24px }
+.mg-kpi .l { color: var(--mu); font-size: 12px }
+
+/* ---------- zijbalk (navy, inklapbaar) ---------- */
+.sb-top { height: 56px }
+.sidebar.compact .sb-top { min-height: 56px }
+.sb-kop { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, .88); border-radius: 4px }
+.sb-kop > svg:first-child { width: 18px; height: 18px; color: rgba(255, 255, 255, .7) }
+.sb-groep.heeft:not(.open) .sb-kop, .sb-groep.heeft:not(.open) .sb-kop > svg:first-child { color: var(--cy) }
+.sb-item { font-size: 14px; font-weight: 400; color: rgba(255, 255, 255, .82); border-radius: 4px }
+.sb-item svg { width: 18px; height: 18px; color: rgba(255, 255, 255, .7) }
+.sb-item:hover { background: rgba(255, 255, 255, .07); color: #fff }
+.sb-item:hover svg { color: #fff }
+.sb-item.on { background: rgba(0, 174, 239, .16); color: #fff; font-weight: 700 }
+.sb-item.on svg { color: var(--cy) }
+.sb-item.on::before { width: 2px; border-radius: 0; background: var(--cy) }
+.sb-cknop { width: 40px; height: 40px; border-radius: 6px; color: rgba(255, 255, 255, .78) }
+.sb-cknop svg { width: 20px; height: 20px }
+.sb-cknop:hover { background: rgba(255, 255, 255, .08); color: #fff }
+.sb-cknop.on { background: rgba(0, 174, 239, .18); color: var(--cy) }
+.sb-cknop.on::before { width: 2px; border-radius: 0 }
+.sb-fly { border-radius: 6px; box-shadow: var(--sh2) }
+.sb-fly-kop { font-size: 11px }
+.sb-toggle { border-radius: 6px }
+
+/* ---------- bovenbalk (Justdata-blauw) ---------- */
+.tbar { height: 56px; background: var(--hd); box-shadow: none }
+.tbar .topbtn { border-radius: 6px; font-size: 13px }
+.tbar .topbtn svg { width: 16px; height: 16px }
+.tbar .topbtn.snel-tk { background: transparent; border: 1px solid rgba(255, 255, 255, .5); color: #fff }
+.tbar .topbtn.snel-tk:hover { background: rgba(255, 255, 255, .14); border-color: #fff; color: #fff }
+.tbar .gzoek input { border-radius: 6px }
+
+/* ---------- uitklapmenu's: Meer, Toewijzen, Meewerken ---------- */
+.meer-knop { position: relative; display: inline-flex }
+.meer-menu { position: absolute; z-index: 400; top: calc(100% + 4px); right: 0; min-width: 230px; max-height: 380px; overflow: auto;
+  background: #fff; border: 1px solid var(--bd); border-radius: 6px; box-shadow: var(--sh2); padding: 4px }
+.meer-menu.links { right: auto; left: 0 }
+.meer-menu button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px;
+  border-radius: 4px; cursor: pointer; color: var(--tx); font: inherit; font-size: 14px; white-space: nowrap }
+.meer-menu button svg { width: 16px; height: 16px; color: var(--mu); flex: none }
+.meer-menu button:hover, .meer-menu button:focus-visible { background: var(--vlak); color: var(--navy); outline: 0 }
+.meer-menu button:hover svg { color: var(--navy) }
+.meer-menu button.d, .meer-menu button.d svg { color: var(--rd) }
+.wijs-menu { border: 1px solid var(--bd); border-radius: 6px; box-shadow: var(--sh2); padding: 4px }
+.wijs-menu button { border-radius: 4px; color: var(--tx); font-size: 14px }
+.wijs-menu button:hover { background: var(--vlak); color: var(--navy) }
+.wijs-groep { font-size: 11px; color: var(--mu2) }
+
+/* statusstip (rood = te laat / actie nodig, oranje = binnenkort) in plaats van gekleurde zijstrepen */
+.db-regel:is(.rood, .oranje) .m b::before, .sdq-rij.laat:not(.edr-rij) .sdq-titel::before, .tk.laat .tk-titel::before,
+.qd-mini.rood .qd-mini-t::before, .qd-punt:is(.st-actie, .st-let) .qd-punt-t::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rd); margin-right: 8px; vertical-align: 2px; flex: none }
+.db-regel.oranje .m b::before, .qd-punt.st-let .qd-punt-t::before { background: var(--or) }
+
+/* ---------- Mijn dag ---------- */
+.db-blok { padding: 16px 20px }
+.db-kop { gap: 8px; color: var(--navy); font-size: 15px; padding-bottom: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--bd) }
+.db-kop > svg:first-child { color: var(--mu); width: 16px; height: 16px; background: none; padding: 0 }
+.db-sub, .dp-alles { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 700; color: var(--mu) }
+.db-regel { border-left: 0; padding: 8px; border-radius: 4px }
+.db-regel.rood, .db-regel.oranje { background: none; border-left: 0 }
+.db-regel[role=button]:hover { background: #f7fafc }
+.db-regel .m b { font-size: 14px }
+.db-raster > .db-blok.leeg { background: #fff; padding: 12px 20px }
+.db-blok.leeg .db-kop { border: 0; padding: 0; margin: 0 }
+
+/* ---------- Servicedesk: overzicht van de queue ---------- */
+.qd-nu { border: 1px solid var(--bd); border-radius: 6px; padding: 16px 20px; margin-bottom: 16px }
+.qd-nu-kop > b, .qd-groepkop { text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 700; color: var(--navy) }
+.qd-groepkop { margin: 8px 0 8px }
+.qd-groepkop span { font-size: 13px; font-weight: 400; color: var(--mu) }
+.qd-punt { border: 1px solid var(--bd); border-radius: 6px; background: #fff; padding: 12px 14px; grid-template-columns: 22px 18px minmax(0, 1fr) auto auto }
+.qd-punt.st-actie, .qd-punt.st-let, .qd-punt.ok { border-left-color: var(--bd); background: #fff }
+.qd-punt:hover { border-color: var(--bd2); background: #f7fafc }
+.qd-punt.ok:hover { border-color: var(--bd); background: #fff }
+.qd-punt-nr { width: auto; height: auto; background: none; color: var(--mu2); font-size: 13px; font-weight: 700; border-radius: 0 }
+.qd-punt.ok .qd-punt-nr { color: var(--gr) }
+.qd-punt-ic, .qd-punt.ok .qd-punt-ic { color: var(--mu); width: 16px; height: 16px }
+.qd-punt-t { display: inline-flex; align-items: center; font-size: 14px }
+.qd-punt-balk { height: 4px; background: var(--vlak); border-radius: 2px }
+.qd-punt-balk i { background: var(--bd2) }
+.qd-punt-balk i.d { background: var(--navy) }
+.qd-punt.st-actie .qd-punt-balk i.d { background: var(--rd) }
+.qd-punt.st-let .qd-punt-balk i.d { background: var(--or) }
+.qd-punt-n { font-size: 24px; color: var(--navy) }
+.qd-punt.ok .qd-punt-n { color: var(--mu2); font-size: 20px }
+/* kleine cijfertegels (queue, monitoring, projecten, licenties): dezelfde vorm als de kerncijfers */
+.qd-tegels { gap: 8px }
+.qd-tegel { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: 10px 14px; background: #fff; border: 1px solid var(--bd); border-radius: 6px; box-shadow: none }
+.qd-tegel:is(.st-ok, .st-let, .st-actie, .st-info, .prd-tegel, .lv-tegel), .qd-tegel.prd-tegel.rood, .qd-tegel.lv-tegel:is(.rood, .oranje, .blauw) { border-top: 1px solid var(--bd); background: #fff }
+.qd-tegel:hover { border-color: var(--bd2); background: #f7fafc }
+.qd-tegel > svg { display: none }
+.qd-tegel .l { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--mu) }
+.qd-tegel .n, .qd-tegel:is(.st-let, .st-actie) .n, .qd-tegel:is(.prd-tegel, .lv-tegel):is(.rood, .oranje) .n { font-size: 24px; font-weight: 700; color: var(--navy); line-height: 1.2 }
+.qd-tegel .s { font-size: 12px; color: var(--mu) }
+.qd-tegel .l em, .qd-tegel:is(.st-ok, .st-let, .st-actie) .l em { background: none; padding: 0; margin-left: 2px; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--mu) }
+.qd-tegel.st-actie .l em { color: var(--rd) } .qd-tegel.st-let .l em { color: #a35f00 } .qd-tegel.st-ok .l em { color: var(--gr) }
+.qd-tegel:is(.st-actie, .rood) .l::before, .qd-tegel:is(.st-let, .oranje) .l::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--rd); flex: none }
+.qd-tegel:is(.st-let, .oranje) .l::before { background: var(--or) }
+.qd-tegel.mt-tegel.on { background: #fff; border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.qd-kaart { padding: 16px 20px }
+.qd-kaart > h3 { font-size: 15px }
+.qd-mini { border-bottom-color: var(--bd) }
+.qd-mini.rood { box-shadow: none; padding-left: 0 }
+.qd-mini .qd-mini-t { display: flex; align-items: center; gap: 4px }
+.qd-lijstkop { font-size: 16px; margin: 16px 0 4px }
+.qd-lijstkop svg { color: var(--mu) }
+
+/* ---------- Servicedesk: ticketlijsten (L1, L2, monitoring) ---------- */
+.sdq-lijst { gap: 8px }
+.sdq-rij:not(.edr-rij):not(.pk-taak) { border: 1px solid var(--bd); border-left: 1px solid var(--bd); border-radius: 6px; background: #fff; padding: 12px 14px }
+.sdq-rij.mon:not(.edr-rij) { border-left: 1px solid var(--bd); background: #fff }
+.sdq-rij:not(.edr-rij):not(.pk-taak):hover { border-color: var(--bd2) }
+.sdq-rij.gekozen:not(.edr-rij) { background: #f0f8fc; border-color: #b9e3f6 }
+.sdq-titel { font-size: 14px }
+.sdq-meta { font-size: 13px; color: var(--mu); gap: 12px }
+.sdq-meta b { color: var(--tx) }
+.sdq-soort { background: var(--vlak); border-radius: 4px; font-size: 12px; color: var(--tx) }
+.sdq-acties { gap: 6px; margin-top: 8px }
+.sdq-groep, .sdq-groep.echt, .sdq-groep.mon { background: none; border: 0; border-bottom: 1px solid var(--bd); border-radius: 0; padding: 8px 0; margin: 16px 0 8px; color: var(--navy); font-size: 15px }
+.sdq-groep svg { color: var(--mu) }
+.sdq-groep b { background: var(--vlak); color: var(--tx); border-radius: 4px; font-size: 12px }
+.sdq-groep span { color: var(--mu); font-weight: 400; opacity: 1 }
+.sdq-bulk, .bulkbalk, .bd-bulk, .sd-twee .sdq-bulk { background: #fff; color: var(--tx); border: 1px solid var(--bd); border-radius: 6px; padding: 8px 12px; min-height: 48px }
+.sd-twee .sdq-bulk :is(label, b) { color: var(--tx) }
+/* Mijn tickets (kaarten) */
+.tk { border: 1px solid var(--bd); border-left: 1px solid var(--bd); border-radius: 6px; background: #fff; overflow: visible }
+.tk.laat, .tk.kennis { border-left-color: var(--bd) }
+.tk.gekozen { border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.tk > .tk-kop, .tk.laat > .tk-kop { background: #fff; padding: 14px 16px 8px }
+.tk-titel { display: inline-flex; align-items: center; font-size: 15px }
+.tk-nr { font-family: inherit; font-size: 13px; background: none; color: var(--mu); padding: 0; font-weight: 700 }
+.tk-meta { font-size: 13px }
+.tk-meta b { color: var(--tx) }
+.tk-oms { font-size: 13px; color: var(--tx); padding: 0 16px 10px }
+.tk-kennis { margin: 0 16px 10px; background: #f3faf6; border-color: #d3ecdd }
+.tk-kennis, .tk > .card { margin-left: 16px }
+.btns.tk-acties { background: #fafbfc; border-top: 1px solid var(--bd); padding: 10px 16px; gap: 6px }
+.tk-acties .btn { background: #fff }
+
+/* ---------- ticketvenster ---------- */
+.tv { background: var(--bg) }
+.tv-balk { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 22px; background: var(--hd); color: #fff }
+.tv-balk .btn { background: transparent; border-color: rgba(255, 255, 255, .5); color: #fff }
+.tv-balk .btn svg, .tv-balk .btn:hover:not(:disabled) svg { color: #fff }
+.tv-balk .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .14); border-color: #fff; color: #fff }
+.tv-balk .tv-nr { min-width: 0; color: rgba(255, 255, 255, .88); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tv-balk .tv-open { color: #fff; font-weight: 700 }
+.tv-balk .tv-open:hover { color: #fff }
+.tv-kop { background: #fff; color: var(--tx); border-bottom: 1px solid var(--bd); padding: 16px 22px; gap: 16px; align-items: flex-start }
+.tv-kop .tv-titel { color: var(--navy); font-size: 20px; font-weight: 700 }
+.tv-kop .tv-titel .tv-pen { color: var(--mu) }
+.tv-kop > .btns { gap: 8px; align-items: center }
+.tv-kop > .btns .btn { min-height: 36px; font-size: 14px }
+.tv-groep-kop { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--mu) }
+.tv-actie { border-color: var(--bd) }
+.tv-actie:hover { border-color: var(--bd2); background: #f7fafc }
+.tv-actie svg { color: var(--mu) }
+.tv-body { padding: 16px 22px 40px }
+/* tabbladen met acties in het ticketvenster: dezelfde tabbladen als elders (tekst met een cyaan streep) */
+.tv-groeptabs, .tv-acttabs .tv-groeptabs { gap: 4px; margin: 0 0 12px; padding: 0; border-bottom: 1px solid var(--bd) }
+.tv-groeptabs button, .tv-acttabs .tv-groeptabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  padding: 8px 12px; font-size: 14px; font-weight: 700; color: var(--mu) }
+.tv-groeptabs button:hover, .tv-acttabs .tv-groeptabs button:hover { background: none; color: var(--navy) }
+.tv-groeptabs button.on, .tv-acttabs .tv-groeptabs button.on { background: none; color: var(--navy); border: 0; border-bottom: 2px solid var(--cy); padding: 8px 12px }
+/* registratiebalk: rustig wit, de klok valt op */
+.tv-reg, .tv-reg.aan { background: #fff; color: var(--tx); font-weight: 400; border-bottom: 1px solid var(--bd); padding: 8px 22px }
+.tv-reg.fout { background: #fdf6ea; color: #8a5300 }
+.tv-groep-paneel { border: 0; border-radius: 0; padding: 4px 0 0; background: none }
+.tv-groep-kop { color: var(--mu) }
+/* Mijn dag > Plan je dag: cijfers als kleine kerncijfers, werkvolgorde als rustige lijst met een statusstip */
+.dp-cijfers > div { background: #fff; border: 1px solid var(--bd); border-radius: 6px; padding: 10px 14px }
+.dp-cijfers b { font-size: 20px; color: var(--navy) }
+.dp-cijfers .mu b { color: var(--navy) }
+.dp-item, .dp-item.rood, .dp-item.oranje { border: 1px solid var(--bd); border-left: 1px solid var(--bd); border-radius: 6px; padding: 8px 10px }
+.dp-item:hover { border-color: var(--bd2) }
+.dp-item:is(.rood, .oranje) .dp-m b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rd); margin-right: 8px; vertical-align: 2px }
+.dp-item.oranje .dp-m b::before { background: var(--or) }
+.dp-m b { font-size: 14px }
+
+/* ===== Klanten: Bedrijven, bedrijfsvenster, klantkeuze Microsoft 365 ===== */
+/* Kerncijfers: zes passen op een laptop op een regel */
+.rk-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) }
+/* Initialen in een rustig vlak in plaats van een willekeurige kleur per naam */
+.avatar { background: #e9eff4 !important; color: var(--navy); font-weight: 700; box-shadow: inset 0 0 0 1px var(--bd) }
+/* Bedrijvenlijst */
+.bd-rij:hover { border-color: var(--bd2) }
+.bd-rij.gekozen { background: #f2f9fd; border-color: var(--hd) }
+.bd-type, .bd-type.klant { background: none; color: var(--sl); border: 1px solid var(--bd); border-radius: 4px; padding: 0 6px; font-weight: 700 }
+.bd-letter { color: var(--mu); font-size: 12px; letter-spacing: .06em; margin: 12px 4px 2px }
+.bd-letter::after { background: var(--bd) }
+.bd-knoppen button { color: var(--mu) }
+.bd-knoppen button:hover { background: var(--vlak); color: var(--navy) }
+/* Bedrijfsvenster: tabbladen onder de kop als gewone tabbladen */
+.bv-tabs { flex: none; background: #fff; padding: 0 22px; border-bottom: 1px solid var(--bd) }
+.bv-tabs .tabs { margin: 0; border-bottom: 0 }
+/* Klantkeuze: geen gekleurde zijstreep per klant; de labels rechts zeggen al hoe het met de toegang zit */
+.klanten.breed .krow, .klanten.breed .krow:is(.st-g, .st-o, .st-r) { border: 1px solid var(--bd); border-left-width: 1px }
+.klanten.breed .krow:hover, .klanten.breed .krow.kb { border-color: var(--bd2); background: #fafcfd; box-shadow: none }
+.klanten.breed .krow.cur { background: #f2f9fd; border-color: var(--hd) }
+.krow.kb { box-shadow: none }
+.krow .star { color: var(--mu2) }
+.kst.g { background: none; padding: 2px 0; color: var(--gr) }
+/* Meldbalk (o.a. 'toegang regelen' en nieuwe versie): wit met rand in plaats van lichtblauw vlak */
+.updbalk { background: #fff; border-color: var(--bd); color: var(--tx) }
+.updbalk > svg { color: var(--hd) }
+.krow .star.on { color: var(--or) }
+/* Ticketbalk boven de Microsoft 365-schermen: geen gekleurde zijstreep; bij 'let op' een licht vlak met oranje icoon */
+.ticketbalk, .ticketbalk.uit { border: 1px solid var(--bd); border-left-width: 1px; background: #fff }
+.ticketbalk > svg { color: var(--mu) }
+.ticketbalk.let { border: 1px solid #f0d3a3; border-left-width: 1px; background: #fffaf2 }
+.ticketbalk .tb-chip { background: var(--vlak); color: var(--navy) }
+.ticketbalk .tb-chip:hover { background: #e3e9ee }
+/* Voortgang- en gebruiksbalken: dunner, standaard in Justdata-blauw (cyaan blijft voor actief en focus) */
+.bar { height: 6px; border-radius: 3px; background: #e6ecf1 }
+.bar i { background: var(--hd); border-radius: 3px }
+.bar.full i { background: var(--or) }
+.bar.over i { background: var(--rd) }
+
+/* ===== Timesheet en tijd goedkeuren ===== */
+/* Tijdblokken: licht vlak, dunne rand, donkere tekst; de soort (ticket, projecttaak, algemeen) aan rand en vlak te zien */
+.ts-blok { color: var(--navy); border: 1px solid #a9d0e4; border-radius: 4px; box-shadow: none }
+.ts-blok.taak { border-color: #b3c1d1 }
+.ts-blok.algemeen { border-color: #cfd5db; color: var(--sl) }
+.ts-blok:hover { border-color: var(--hd) }
+.ts-blok.slot { opacity: .7 }
+.ts-blok-t span, .ts-blok-o { opacity: 1; color: var(--sl) }
+.ts-ref { background: #fff; color: var(--navy); border: 1px solid var(--bd); border-radius: 4px }
+.ts-rek:hover { background: rgba(0, 63, 107, .1) }
+/* Lijst links: geen gekleurde zijstreep, tabbladen als rustige keuze */
+.ts-item, .ts-item.taak, .ts-item.algemeen { border: 1px solid var(--bd); border-left-width: 1px; padding: 6px 8px 6px 4px }
+.ts-item:hover { background: #f7fafc; border-color: var(--bd2) }
+.ts-tabs button { background: #fff; color: var(--sl) }
+.ts-tabs button:hover { border-color: var(--bd2); color: var(--navy) }
+.ts-tabs button.on { background: #fff; color: var(--navy); border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.ts-proj:hover { border-color: var(--bd2) }
+/* Dag/week en andere keuzeschakelaars: actief = licht vlak met donkere tekst, niet vol blauw */
+.ts-schakel button, .tg-opties .seg button { font-weight: 700; color: var(--sl) }
+.ts-schakel button:hover:not(.on) { background: #f7fafc }
+.ts-schakel button.on, .tg-opties .seg button.on { background: var(--acl); color: var(--navy) }
+.ts-kop.vandaag { background: #f2f9fd }
+/* Weekbalk (indienen): geen gekleurde zijstreep, de stand als stip voor de titel */
+.tg-balk, .tg-balk.o, .tg-balk.g, .tg-balk.r { border: 1px solid var(--bd); border-left-width: 1px; background: #fff; padding: 10px 14px }
+.tg-balk:is(.o, .g, .r) .m > b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; vertical-align: 2px; background: var(--or) }
+.tg-balk.g .m > b::before { background: var(--gr) }
+.tg-balk.r .m > b::before { background: var(--rd) }
+.tg-balk small { color: var(--mu) }
+.tg-stappen > div { border: 1px solid var(--bd); border-top-width: 1px }
+.tg-dagen span { background: var(--vlak) }
+.tg-dagen span.tot { background: var(--acl) }
+/* Een scherm met eigen 'klanten breed'-omhulling binnen een tabblad kreeg dubbele rand (bijv. Timesheet) */
+.klanten.breed .klanten.breed { padding: 0 }
+
+/* ===== Projecten ===== */
+/* Kaarten wit met dunne rand; 'over de einddatum' staat al als label op de kaart, dus geen rood vlak of streep */
+.pr-kaart, .pr-kaart.laat { background: #fff; border: 1px solid var(--bd); border-left-width: 1px; border-radius: 6px; padding: 14px 16px; box-shadow: none }
+.pr-kaart:hover { border-color: var(--bd2); box-shadow: none }
+.pr-kop b { font-size: 15px }
+.pr-kop svg { color: var(--mu) }
+.pr-balk { height: 6px; background: #e6ecf1; border-radius: 3px }
+.pr-balk i { background: var(--hd); border-radius: 3px }
+.pr-doc, .prd .pr-doc { background: #fff; border: 1px solid var(--bd) }
+/* Projectpagina: kop */
+.prd-hero-label { color: var(--mu); text-transform: none; letter-spacing: 0; font-size: 12px }
+.prd-voortgang { color: var(--mu) }
+.prd-balk { height: 6px; border-radius: 3px; background: #e6ecf1 }
+.prd-balk i { background: var(--hd); border-radius: 3px }
+.prd-omschrijving { background: #fff; border: 1px solid var(--bd); border-left-width: 1px; color: var(--tx) }
+/* Fasen en taken: geen gekleurde zijstrepen of vlakken; de stand staat al als label (Bezig, te laat) bij de taak */
+.prd-fase-kop { background: #fafbfc; border-bottom: 1px solid var(--bd) }
+.prd-fase-icoon { background: none; color: var(--mu); width: auto; height: auto }
+.prd-fase .sdq-rij, .prd-fase .sdq-rij.laat, .sdq-rij.pk-taak:is(.s-bezig, .s-af, .s-open, .s-laat) { border: 0; border-bottom: 1px solid var(--bd); border-left: 0; border-radius: 0; background: #fff }
+.prd-fase .sdq-rij:last-child { border-bottom: 0 }
+.prd-fase .sdq-rij:hover { background: #fafcfd }
+.prd-filter { border-color: var(--bd) }
+/* Faseoverzicht */
+.pk-overzicht { box-shadow: none }
+.pk-fase, .pk-fase.s-af { background: #fff; border-color: var(--bd) }
+.pk-fase.s-bezig { background: #fff; border-color: var(--hd) }
+.pk-nr { background: var(--vlak); color: var(--sl) }
+.pk-fase.s-bezig .pk-nr { background: #fff; color: var(--hd); box-shadow: inset 0 0 0 1.5px var(--hd) }
+.pk-fase.s-af .pk-nr { background: #fff; color: var(--gr); box-shadow: inset 0 0 0 1.5px var(--gr) }
+.pk-balk { height: 6px; border-radius: 3px; background: #e6ecf1 }
+.pk-balk i { background: var(--hd); border-radius: 3px }
+.pk-balk.af i { background: var(--gr) }
+.pk-nu { color: var(--navy) }
+.pk-comm-i { background: none; color: var(--mu) }
+.pk-soorten button.aan { background: var(--acl); border-color: var(--hd); color: var(--navy); font-weight: 700 }
+.pk-info-r { border-left-width: 1px }
+/* Projectkompas */
+.kp-titel span { text-transform: none; letter-spacing: 0; padding: 0; font-weight: 400; font-size: 13px; color: var(--mu) }
+.kp-titel svg { color: var(--mu) }
+.kp-volgende { background: #f7fafc; border-color: var(--bd) }
+.kp-volgende small { text-transform: none; letter-spacing: 0; color: var(--mu) }
+.kp-volgende > svg { color: var(--hd) }
+.kp-stap.volgende { background: #f7fafc }
+.kp-af.voorbij { background: #fffaf2 }
+/* Taakregels: keuzelijsten voor status en behandelaar wit (de lichtblauwe 'filter actief'-kleur hoort alleen bij filters) */
+:is(.sdq-acties, .prd-hero-acties, .tv-veld) select:not([multiple]) { background-color: #fff; border-color: var(--bd2) }
+/* Koppelingen per taak (naar Intune e.d.): gewone kleine knoppen, niet vol blauw */
+.pw-acties button { border-radius: 4px; min-height: 28px }
+.pw-acties .pw-link { background: #fff; border-color: var(--bd2); color: var(--navy); font-weight: 700 }
+.pw-acties .pw-link svg { color: var(--hd) }
+.pw-acties .pw-link:hover { background: #f7fafc; border-color: var(--hd); color: var(--navy) }
+.pw-acties .pw-eigen { border-color: var(--bd2); color: var(--navy) }
+.pw-acties .pw-lijst.af, .pw-acties .pw-info.gevuld { background: #fff }
+
+/* ===== Bewaking en beveiliging ===== */
+/* Kerncijfers als tegel in de kop (Datto EDR, Kaseya SIEM, klantdashboard): waren wit op navy, nu zoals de andere kerncijfers */
+.rk-kpis > .db-tegel { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: #fff; border: 1px solid var(--bd); border-radius: 6px; color: var(--tx); padding: 10px 14px; box-shadow: none; transform: none; opacity: 1; text-align: left }
+.rk-kpis > .db-tegel > svg { display: none }
+.rk-kpis > .db-tegel span { order: -1; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--mu); opacity: 1 }
+.rk-kpis > .db-tegel b { font-size: 24px; font-weight: 700; color: var(--navy); line-height: 1.2 }
+.rk-kpis > .db-tegel small, .rk-kpis > .db-tegel.rood small { font-size: 12px; color: var(--mu) }
+.rk-kpis > .db-tegel.rood { background: #fff; border-color: var(--bd) }
+.rk-kpis > .db-tegel.rood span::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--rd) }
+.rk-kpis > button.db-tegel:hover { background: #f7fafc; border-color: var(--bd2); transform: none; box-shadow: none }
+.rk-kpis > .db-tegel.on, .rk-kpis > button.db-tegel.on:hover { background: #fff; border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.rk-kpis > .db-tegel.on b { color: var(--navy) }
+.rk-kpis > .db-tegel.on span { color: var(--mu) }
+/* Keuzeschakelaar (bijv. open / afgehandeld) */
+.schakel { display: inline-flex; height: 36px; border: 1px solid var(--bd2); border-radius: 6px; overflow: hidden; background: #fff; flex: none }
+.schakel button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: #fff; color: var(--sl); padding: 0 12px; font: 700 13px Lato, sans-serif; cursor: pointer; white-space: nowrap }
+.schakel button + button { border-left: 1px solid var(--bd2) }
+.schakel button:hover:not(.on) { background: #f7fafc }
+.schakel button.on { background: var(--acl); color: var(--navy) }
+.schakel button:focus-visible { outline: 2px solid var(--cy); outline-offset: -2px }
+/* Statuskaarten (Back-up, E-mailbeveiliging, Inky, SIEM, BullPhish, Dark Web, contracten): geen gekleurde zijstreep; de stand staat als label op de kaart */
+.cd-kaart, .cd-kaart:is(.s-getekend, .s-tekenen, .s-gemaakt, .s-mislukt, .s-plus, .s-min, .s-gelijk, .s-leeg), .bk-kaart:is(.b-ok, .b-warn, .b-err), .sa-kaart, .px-abokaart { border-left: 1px solid var(--bd); box-shadow: none }
+.cd-kaart.open { border-color: var(--hd) }
+.bk-kaart.gekozen { background: #f7fbfd; border-color: var(--cy) }
+.cd-kaart .cd-rij:hover, .cd-rij:hover { background: #fafcfd }
+.cd-detail { background: #fafbfc }
+.cd-kop svg { color: var(--mu) }
+/* Letterlogo's van klanten en leveranciers: rustig grijs vlak in plaats van een kleur per naam */
+.px-logo { background: #e9eff4 !important; color: var(--navy); box-shadow: inset 0 0 0 1px var(--bd) }
+/* Back-up: verdeling goed / waarschuwing / fout */
+.bk-balk { height: 6px; border-radius: 3px; background: #e6ecf1 }
+.bk-verdeling em { font-size: 11.5px; padding: 1px 7px; border-radius: 4px }
+.bk-verdeling em.v-ok { background: #e7f4ec; color: #1d6b3f }
+.bk-verdeling em.v-warn { background: #fdf1df; color: #8a4b00 }
+.bk-verdeling em.v-err { background: #fbe9e6; color: #9b2316 }
+.bk-verdeling em.v-mu { background: #eef2f5; color: var(--sl) }
+/* Bulkbalken: wit met rand (geen lichtblauw of navy vlak) */
+.bulkrij, tr.bulkrij-th > th { background: #fff }
+.bulkrij { border-color: var(--bd) }
+.rk-bulk, .sd-twee .sdq-bulk { background: #fff; color: var(--tx); border: 1px solid var(--bd); border-radius: 6px; box-shadow: none }
+.rk-bulk .btn:not(.d) { background: #fff; border-color: var(--bd2); color: var(--navy) }
+.rk-bulk .btn:not(.d):hover { background: #f7fafc; border-color: var(--hd) }
+.rk-bulk .btn.p { background: var(--hd); border-color: var(--hd); color: #fff }
+.rk-bulk-wis { color: var(--hd) }
+/* Datto EDR: meldingen per apparaat zonder gekleurde strepen of vlakken; de ernst staat als label met stip */
+.edr-groep { border-color: var(--bd) }
+.edr-groep-kop, .edr-groep-kop:is(.edr-critical, .edr-high, .edr-medium) { background: #fafbfc; border-left: 0; border-bottom: 1px solid var(--bd) }
+.edr-groep .sdq-lijst { background: #fff }
+.edr-rij, .edr-rij:is(.edr-critical, .edr-high, .edr-medium, .edr-low) { border: 1px solid var(--bd) !important; border-left: 1px solid var(--bd) !important; background: #fff; border-radius: 6px; box-shadow: none }
+.edr-rij:hover { border-color: var(--bd2) !important }
+.edr-rij.gekozen { background: #f0f8fc; border-color: #b9e3f6 !important; box-shadow: none }
+.edr-rij.rustig { background: #fafbfc; opacity: 1 }
+.edr-sectie { background: #fafbfc; border-color: var(--bd) }
+.edr-blok { background: #fafbfc }
+.edr-dreiging { background: var(--vlak); color: var(--sl) }
+.edr-keuze label.on, .edr-keus-k.on { background: #f0f8fc; box-shadow: inset 0 0 0 1px var(--cy) }
+/* 'Wat speelt er' en 'Wat moet er gebeuren' (gedeeld, Rijk.jsx): geen gekleurde zijstreep en geen icoon in een gekleurd blok */
+.wsp, .wsp:is(.k-r, .k-o, .k-g) { border-left: 1px solid var(--bd) }
+.wsp-ic, .wsp:is(.k-r, .k-o, .k-g) .wsp-ic, .tdn-ic, .tdn-ic:is(.k-r, .k-o, .k-g) { background: none; width: 20px; height: 20px; margin-top: 1px }
+.wsp-ic, .tdn-ic { color: var(--mu) }
+.wsp.k-r .wsp-ic, .tdn-ic.k-r { color: var(--rd) }
+.wsp.k-o .wsp-ic, .tdn-ic.k-o { color: var(--or) }
+.wsp.k-g .wsp-ic, .tdn-ic.k-g { color: var(--gr) }
+.tdn-stip, .tdn-rij:is(.l-err, .l-warn, .l-info) .tdn-stip { width: 8px; height: 8px; margin-top: 6px; box-shadow: none }
+.tdn-actie { background: #f7f9fb; border: 1px solid var(--bd); color: var(--tx) }
+.tdn-actie b { color: var(--navy) }
+.tdn-pil.on:is(.l-err, .l-warn, .l-info) { background: var(--vlak) }
+.rk-kpis > .db-tegel.edr-laatst span { max-width: 100% }
+.rk-kpis > .db-tegel.edr-laatst b { font-size: 17px; line-height: 1.35; white-space: nowrap }
+/* Filterbalk (o.a. Datto EDR, Kaseya SIEM): wit, filters met hoeken van 6px; een actief filter is lichtblauw met donkere tekst (niet vol navy) */
+.rk-filterbalk { background: #fff; border-color: var(--bd) }
+.rk-filterbalk select { border-radius: 6px; border-color: var(--bd2); min-height: 32px }
+.rk-filterbalk select:has(option:checked:not([value=""])) { background-color: var(--acl); border-color: var(--hd); color: var(--navy) }
+
+/* ===== Commercieel en beheer ===== */
+/* Werklijsten Sales en Voorraad: groepskoppen licht (ook 'Jij bent aan zet'), aantallen als licht label */
+.sw-kop, .sw-groep.g-jij .sw-kop { background: #fafbfc; color: var(--navy); border-bottom: 1px solid var(--bd) }
+.sw-kop:hover, .sw-groep.g-jij .sw-kop:hover { background: #f4f7f9 }
+.sw-groep.g-jij .sw-kop small { color: var(--mu) }
+.sw-kop em { background: var(--vlak); color: var(--sl) }
+.sw-groep.g-jij .sw-kop em { background: var(--acl); color: var(--navy) }
+.sw-rij:hover { background: #fafcfd }
+.sw-bestel, .bp-controle { background: #fffaf2; border-color: #f0d3a3; color: var(--tx) }
+.sw-bestel svg, .bp-controle svg { color: var(--or) }
+.bp-controle span { color: var(--hd) }
+.vw-alles { background: #fafbfc }
+.vw-alles svg { color: var(--mu) }
+/* Bedragen en aantallen in tabellen niet over twee regels ('EUR' boven het bedrag) */
+td[style*="text-align: right"]:not(:has(button, .btn, select, input)) { white-space: nowrap; font-variant-numeric: tabular-nums }
+/* Management: tabbladen als gewone tabbladen (waren gemaakt voor de navy kop en daardoor slecht leesbaar) */
+.mg-tabs { display: flex; flex-wrap: wrap; background: none; border-radius: 0; padding: 0; margin: 12px 0 16px; border-bottom: 1px solid var(--bd); gap: 0 }
+.mg-tabs button { background: none; color: var(--mu); border-radius: 0; padding: 9px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 700 }
+.mg-tabs button:hover { color: var(--navy); background: none }
+.mg-tabs button.aan { background: none; color: var(--navy); border-bottom-color: var(--cy) }
+.mg-tabs button svg { color: var(--mu2) }
+.mg-tabs button.aan svg { color: var(--hd) }
+.mg-tabs-tus { width: 1px; background: var(--bd); margin: 8px 6px }
+/* Management: snelkoppelingen als witte kaarten, kaarten zonder gekleurde bovenrand */
+.mgi-snel button, .mgi-snel button:nth-child(n) { background: #fff; color: var(--navy); border: 1px solid var(--bd); box-shadow: none }
+.mgi-snel button:hover { border-color: var(--bd2); background: #fafcfd }
+.mgi-snel button svg { color: var(--mu) }
+.mgi-snel span { color: var(--mu); opacity: 1 }
+.mg .mg-kaart, .mgi-detail .mg-kaart { border: 1px solid var(--bd); border-top-width: 1px }
+.mg .mg-kaart h3 svg, .mg-kaart h3 svg { color: var(--mu) }
+/* Aandachtspunten: geen gekleurd vlak of zijstreep per punt; de ernst als stip en een licht aantal */
+.mgi-punt, .mgi-punt:is(.mgi-err, .mgi-warn, .mgi-info) { background: #fff; border: 1px solid var(--bd); border-left-width: 1px }
+.mgi-pkop:hover { background: #fafcfd }
+.mgi-pkop svg { color: var(--mu) }
+.mgi-pkop b { display: inline-flex; align-items: center; gap: 7px }
+.mgi-pkop b::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--pk) }
+.mgi-pkop em { background: var(--vlak); color: var(--sl) }
+.mgi-err .mgi-pkop em { background: #fbe9e6; color: #9b2316 }
+.mgi-warn .mgi-pkop em { background: #fdf1df; color: #8a4b00 }
+/* Jaarlijks alignement: tegels zonder gekleurde zijstreep, label boven het getal */
+.al-tegel, .al-tegel:is(.r, .o, .b, .g) { border: 1px solid var(--bd); border-left-width: 1px }
+.al-tegel span { order: -1; font-weight: 700; color: var(--mu) }
+.al-tegel b { color: var(--navy) }
+.mg-sectie { font-size: 17px; padding-bottom: 6px; border-bottom: 1px solid var(--bd) }
+.mg-sectie::before { display: none }
+
+/* ===== Microsoft 365 beheer (bij een klant) ===== */
+/* Voorwaardelijke toegang, printers, AI-tegels: geen gekleurde zijstreep; de stand staat als label */
+.ca-kaart, .ca-kaart:is(.enabled, .enabledForReportingButNotEnforced) { border: 1px solid var(--bd); border-left-width: 1px }
+.prb-tegel, .prb-tegel:is(.r, .o, .g, .b), .prb-kaart, .prb-kaart:is(.warn, .err) { border: 1px solid var(--bd); border-left-width: 1px }
+.prb-tegel span { order: -1; font-weight: 700; color: var(--mu) }
+.prb-tegel b { color: var(--navy) }
+.prb-tegel:is(.r, .o) span::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--rd) }
+.prb-tegel.o span::before { background: var(--or) }
+.lab-kaart { border-color: var(--bd) }
+.schakel { flex-wrap: wrap; height: auto; min-height: 36px }
+.schakel button { min-height: 34px }
+/* Documentatie: gekozen klant links (was witte tekst op een licht vlak door botsende oude regels), iconen zonder gekleurd blok */
+.dc-org.on, .list .li.dc-org.on { background: var(--acl); color: var(--tx); box-shadow: inset 3px 0 var(--cy) }
+.dc-org.on b { color: var(--navy) }
+.dc-org.on .hint, .dc-org.on .dc-oporde { color: var(--mu) }
+.dc-org.on .dc-dubbel { color: var(--or) }
+.dc-org-ic, .dc-org.on .dc-org-ic { background: none; color: var(--mu); width: 22px }
+.dc-org.on .dc-tel { background: #fff; color: var(--navy) }
+.dc-type-ic, .dc-rij-ic, :is(.k-o, .k-g, .k-p, .k-c, .k-n) :is(.dc-type-ic, .dc-rij-ic), .rk-pills button.k-o svg { background: none; color: var(--mu) }
+.dc-rij-ic { width: 26px; height: 26px }
+.dc-rij:hover { border-color: var(--bd2) }
+.dc-rij.gekozen { background: #f0f8fc; border-color: #b9e3f6 }
+/* Computers (Datto RMM): klantkop zonder blauw blokje, lege staat zonder gekleurd vlak achter het icoon */
+.mk-badge { background: none; color: var(--mu); width: 20px }
+.ap-leeg svg { background: none; color: var(--mu2); padding: 0; width: 36px; height: 36px }
+.wm-leeg svg { color: var(--mu2) }
+.wm-leeg b { color: var(--navy) }
+/* Voorwaardelijke toegang: icoon zonder gekleurd blok, stand als licht getinte keuze */
+.ca-ic, .ca-ic.blok { background: none; color: var(--mu); width: 22px; height: 22px }
+.ca-ic.blok { color: var(--rd) }
+.ca-stand button.enabled.on { background: #e7f4ec; color: #146c43 }
+.ca-stand button.enabledForReportingButNotEnforced.on { background: #fdf1df; color: #8a4b00 }
+.ca-stand button.disabled.on { background: var(--vlak); color: var(--sl) }
+.prb-ic { background: none; color: var(--mu) }
+
+/* ===== Laatste ronde: overgebleven navy koppen, iconblokken en zijstrepen ===== */
+/* Koppen in vensters en kaarten: licht vlak met donkere tekst in plaats van navy/blauw */
+.pv-blokkop, .df-vb-kop { background: #fafbfc; color: var(--tx); border-bottom: 1px solid var(--bd) }
+.pv-blokkop > svg { color: var(--mu) }
+.pv-blokkop b, .df-vb-kop b { color: var(--navy) }
+.pv-blokkop span, .df-vb-kop span { color: var(--mu); opacity: 1 }
+.ap-detail-kop, .ap-detail-kop.aan { background: #fafbfc; color: var(--tx); border-bottom: 1px solid var(--bd) }
+.ap-detail-kop h3 { color: var(--navy) }
+.ap-detail-sub { color: var(--mu) }
+.ap-ikoon { background: none; color: var(--mu); width: 28px }
+.ap-stand { background: var(--vlak); color: var(--sl) }
+.ap-stand.aan { background: #e7f4ec; color: #146c43 }
+/* Migratie: van/naar-kop */
+.ct-kop { background: #fff; color: var(--tx); border: 1px solid var(--bd) }
+.ct-kop > svg { color: var(--mu) }
+.ct-tenant, .ct-tenant.doel { background: var(--vlak) }
+.ct-tenant.doel { background: var(--acl) }
+.ct-tenant small { color: var(--mu) }
+.ct-tenant b { color: var(--navy) }
+.ct-kop .btn:not(.p) { background: #fff; border-color: var(--bd2); color: var(--navy) }
+.ct-nr { background: var(--vlak); color: var(--sl) }
+/* Pax8: ticketbalk, meest gekozen, productkop, totaal en werkstap */
+.px-ticketbalk { background: var(--acl); color: var(--tx); border: 1px solid #b9e3f6 }
+.px-ticketbalk > svg { color: var(--hd) }
+.px-ticketbalk b { color: var(--navy) }
+.px-ticketbalk .btn { background: #fff; color: var(--navy); border-color: var(--bd2) }
+.px-ticketbalk .btn.p { background: var(--hd); border-color: var(--hd); color: #fff; padding: 0 14px; font-size: 13px }
+.px-top { background: #fafbfc; color: var(--tx); border: 1px solid var(--bd) }
+.px-top-kop { color: var(--navy) }
+.px-top-kop svg { color: var(--mu) }
+.px-top-kop span { color: var(--mu); opacity: 1 }
+.px-top-kaart { background: #fff; border: 1px solid var(--bd); color: var(--tx) }
+.px-top-kaart:hover { background: #fff; border-color: var(--bd2) }
+.px-top-nr { background: var(--vlak); color: var(--sl) }
+.px-top-aantal { color: var(--navy) }
+.px-top .px-term, .px-top .px-termen .px-term { background: var(--vlak); color: var(--sl) }
+.px-top .px-term.t-jj { background: #e7f4ec; color: #146c43 }
+.px-top .px-term.t-jm { background: var(--acl); color: var(--navy) }
+.px-top .px-term.t-mm { background: #fdf1df; color: #8a4b00 }
+.px-vkop { background: #fff; color: var(--tx); border: 1px solid var(--bd) }
+.px-vkop h3 { color: var(--navy) }
+.px-vkop-sub { color: var(--mu) }
+.px-vkop-sub b { color: var(--tx) }
+.px-vkop .px-cijfer { background: #fafbfc; color: var(--navy); border: 1px solid var(--bd) }
+.px-vkop .px-cijfer span { color: var(--mu) }
+.px-totaal { background: #fafbfc; color: var(--tx); border: 1px solid var(--bd) }
+.px-totaal span:first-child { color: var(--mu); opacity: 1 }
+.px-totaal b { color: var(--navy); font-variant-numeric: tabular-nums }
+.px-totaal span:last-child { color: var(--mu); opacity: 1 }
+.cd-werkstap { background: #fff; color: var(--tx); border: 1px solid var(--bd) }
+.cd-werkstap > svg { color: var(--mu) }
+.cd-werkstap b { color: var(--navy) }
+.cd-werkstap small { color: var(--mu); opacity: 1 }
+/* Mark (AI-hulp): witte kop, eigen berichten licht */
+.mark-kop { background: #fff; color: var(--tx); border-bottom: 1px solid var(--bd) }
+.mark-kop .mark-gezicht { border-color: var(--bd) }
+.mark-naam b { color: var(--navy) }
+.mark-naam span { color: var(--mu); opacity: 1 }
+.mark-knop { background: none; color: var(--mu) }
+.mark-knop:hover { background: var(--vlak); color: var(--navy) }
+.mark-msg.u { background: var(--acl); color: var(--tx) }
+.mark-msg.m { box-shadow: none; border: 1px solid var(--bd) }
+.mark-msg.fout { border-left-width: 1px; border-color: #f0d3a3; background: #fffaf2 }
+/* Iconen zonder gekleurd blok */
+.ag-ic, .up-ic, .ap-dic, .bp-soort, .bp-soort.training, .df-kaart.gevuld .df-ic { background: none; color: var(--mu) }
+.ag-ic, .up-ic, .ap-dic, .bp-soort { width: 28px; height: 28px }
+.up-kaart.stopped .up-ic { background: none; color: var(--rd) }
+.df-kaart.gevuld .df-ic { color: var(--gr) }
+.df-ic { background: none; color: var(--mu2) }
+.df-stapnr { background: var(--vlak); color: var(--sl) }
+.um-av { background: #e9eff4; color: var(--navy) }
+.oz-meest { background: var(--acl); color: var(--navy) }
+/* Management: tabelkop licht */
+.mgi-scroll th { background: #fafbfc; color: var(--mu); border-bottom: 1px solid var(--bd) }
+.mgi-scroll th.aan { background: var(--acl); color: var(--navy) }
+/* Mijn tickets: werkvoorraad en tickets zonder gekleurde zijstreep; te laat = rode stip */
+.mt-item::before, .mt-bak::before { display: none }
+.mt-bak { padding-left: 12px; border-color: var(--bd) }
+.mt-bak.on { border-color: var(--cy); box-shadow: inset 0 0 0 1px var(--cy) }
+.mt-item.gekozen > .mt-rij { background: #f0f8fc }
+.mt-item.open > .mt-rij { background: #fafcfd }
+.mt-item.b-laat .mt-titel::before, .mt-item.b-vandaag .mt-titel::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rd); margin-right: 8px; vertical-align: 2px }
+.mt-item.b-vandaag .mt-titel::before { background: var(--or) }
+.mt-bak:is(.k-r, .k-o) b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--rd); margin-right: 6px; vertical-align: 2px }
+.mt-bak.k-o b::before { background: var(--or) }
+/* Ticketvenster: tijdlijn als nette regels zonder zijstreep, klantreactie warm getint */
+.tv-item, .tv-item.tijd { border: 1px solid var(--bd); border-left-width: 1px; border-radius: 6px; background: #fff; padding: 10px 12px }
+.tv-item-kop > svg { color: var(--mu); flex: none }
+.tv-item.tijd .tv-item-kop > svg { color: var(--hd) }
+.tv-item.klant { background: #fffaf2; border-color: #f0d3a3 }
+.tv-item.klant .tv-item-kop > svg { color: var(--or) }
+.tv-item-kop b { color: var(--navy); font-variant-numeric: tabular-nums }
+.tv-lic { border: 1px solid #f0d3a3; border-left-width: 1px; background: #fffaf2 }
+.tv-lic.klaar { border-color: #c9e7d4; background: #f3faf6 }
+/* Afname-strook: wit met dunne rand, labels gewoon (geen hoofdletters), oranje = stip */
+.oa-samen { background: #fff; border-color: var(--bd) }
+.oa-samen-r { border-left-color: var(--bd) }
+.oa-samen-r > i { color: var(--mu) }
+.oa-samen-r small { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--mu) }
+.oa-samen-r.o::before { display: none }
+.oa-samen-r.o small::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--or); margin-left: 6px; vertical-align: 1px }
+button.oa-samen-r:hover { background: #fafcfd }
+button.oa-samen-r b { text-decoration-color: var(--bd2) }
+/* ABC-klassen (Management): licht getint in plaats van gevuld */
+.mgi-abc-A { background: var(--acl); color: var(--navy) }
+.mgi-abc-B { background: var(--vlak); color: var(--navy) }
+.mgi-abc-C { background: var(--vlak); color: var(--mu) }
+/* Periodekiezer Management: was wit op de oude navy kop */
+.mgi-periode { background: #fff; border: 1px solid var(--bd2); color: var(--tx); min-height: 36px }
+.mgi-periode > svg { color: var(--mu) }
+.mgi-periode select, .mgi-periode input { color: var(--navy); color-scheme: light; font-weight: 700 }
+.mgi-periode span { color: var(--mu); opacity: 1 }
+/* Tijd goedkeuren: tegels zonder zijstreep, status als stip bij het label */
+.tg-tegel, .tg-tegel:is(.o, .r) { border: 1px solid var(--bd); border-left-width: 1px }
+.tg-tegel span { order: -1; color: var(--mu) }
+.tg-tegel:is(.o, .r) span::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--rd); margin-right: 6px; vertical-align: 1px }
+.tg-tegel.o span::before { background: var(--or) }
+.tg-tegel:hover:not(:disabled) { background: #fafcfd; border-color: var(--bd2) }
+/* Capaciteit: planblok en signalen zonder zijstreep */
+.cap-plan { border: 1px solid var(--bd); border-left-width: 1px; box-shadow: none }
+.cap-sig, .cap-sig:is(.r, .o, .g) { border: 1px solid var(--bd); border-left-width: 1px; background: #fff }
+.cap-sig.r { background: #fdf5f4; border-color: #f2c9c3 }
+.cap-sig.o { background: #fffaf2; border-color: #f0d3a3 }
+.cap-sig.g { background: #f3faf6; border-color: #c9e7d4 }
+/* Pax8 bestellen: product dat de klant al heeft zonder groene zijstreep (het aantal staat er al) */
+.px-prod.heeft { border-left: 1px solid var(--bd) }
+/* Pax8 abonnementen: blok 'Wat er nog gaat gebeuren' met lichte kop */
+.tk-blok { border-color: var(--bd) }
+.tk-blok .tk-kop { background: #fafbfc; color: var(--navy); border-bottom: 1px solid var(--bd) }
+.tk-blok .tk-kop span { color: var(--mu) }
+.tk-blok .tk-kop svg { color: var(--mu) }
+/* Pax8 bestelhistorie: geen gekleurde zijstreep per bestelling */
+.ph-order, .ph-order:is(.w-app, .w-systeem, .w-persoon) { border-left: 1px solid var(--bd) }

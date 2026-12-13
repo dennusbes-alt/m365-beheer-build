@@ -5,13 +5,13 @@ import Offertes from './Offertes.jsx';
 import { FUNCTIES, functiesVoorAi, openFunctie } from './functies.js';
 import { naarM365 } from './koppelingen.js';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpFromLine, ChevronDown, ClipboardList, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users, PartyPopper } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, ChevronDown, ClipboardList, BarChart3, BookOpen, Gauge, Building2, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Clock, Contact as ContactIcoon, ExternalLink, GitMerge, Headset, Hourglass, Inbox, KeyRound, LayoutDashboard, Lightbulb, ListChecks, ListTodo, MonitorDown, MonitorPlay, MonitorSmartphone, PackagePlus, Phone, Plus, Puzzle, Save, Search, Settings, ShieldCheck, Sparkles, StickyNote, Ticket, UserPlus, Users, PartyPopper, PauseCircle } from 'lucide-react';
 import { act, api, lees as leesDirect, opWijziging } from './api.js';
 import { MON_MIN, klokMinuten, klokGeboekt } from './Klok.jsx';
 import { SnelActies } from './SnelActies.jsx';
 import { Wanneer } from './TicketInvoer.jsx';
 import { Msg, ask, openModal, toast } from './overlays.jsx';
-import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel, Vernieuw, Leeg } from './ui.jsx';
+import { AllesVink, Btn, Card, CheckList, Chip, Loading, SearchBox, Kies, GroepTabs, naastDoel, Vernieuw, Leeg, MeerMenu } from './ui.jsx';
 import { EIND, EindKeuze } from './Autotask.jsx';
 import { WijzigingInvoer, wijzigingOk, wijzigingVelden } from './Wijzigingen.jsx';
 import { BuitenContract, NiveauKeuze, useNiveau } from './Niveau.jsx';
@@ -19,7 +19,7 @@ import { naast, startTab, zetTab } from './store.jsx';
 import { Changes, Inrichting, Monitoring, Queue, RmmKoppeling, langlopendZetten } from './ServicedeskL.jsx';
 import { productenOpTicket } from './Voorraad.jsx';
 import { ContactSnel, MailNaar, contactInfo, useTicketContact } from './Contact.jsx';
-import { WachtKnop } from './Wachten.jsx';
+import { WachtKnop, laatWachten } from './Wachten.jsx';
 import { LopendChips } from './Lopend.jsx';
 import { StatusChip } from './TicketStatus.jsx';
 import Todos, { nieuweTodo } from './Todo.jsx';
@@ -83,7 +83,7 @@ export default function Servicedesk() {
   const actief = tabs.some(([k]) => k === tab) ? tab : standaard;
   return (
     <div className="klanten breed">
-      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={actief === 'nieuw' ? 'p' : ''} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
+      <Hero icon={Headset} titel="Servicedesk" acties={o.configured ? <Btn v={actief === 'nieuw' ? '' : 'p'} icon={Plus} onClick={() => setTab('nieuw')}>Nieuw ticket</Btn> : null} sub={`${o.me ? `Ingelogd in Autotask als ${o.me.name}` : 'Autotask'} · IT Glue ${o.itglue ? 'gekoppeld' : 'niet gekoppeld'}${rol.niveau ? ` · jij werkt als ${rol.niveau.toUpperCase()}` : ''}`} />
       {!o.configured ? <Msg kind="info">Autotask is nog niet gekoppeld. De app-beheerder koppelt dit onder het tabblad Autotask.</Msg> : (
         <>
           {o.error && <Msg kind="warn">{o.error}</Msg>}
@@ -172,7 +172,7 @@ function NieuwTicket({ o, itglue }) {
               </div>
               <div className="list" style={{ maxHeight: 200 }}>
                 {lijst.map((b) => <div key={b.id} className="li" onClick={() => kiesBedrijf(b)}><span className="m"><b>{b.name}</b></span></div>)}
-                {!lijst.length && <div className="li empty">{gevonden ? 'Niets gevonden.' : 'Typ minstens twee letters.'}</div>}
+                {!lijst.length && <div className="li empty">{gevonden ? 'Geen klant gevonden. Zoek op een deel van de naam zoals die in Autotask staat.' : 'Typ minstens twee letters van de klantnaam.'}</div>}
               </div>
             </>)}
           {bedrijf && (
@@ -275,7 +275,7 @@ function KennisUitleg({ k, t, close }) {
           {ai.letOp && <Msg kind="info">{ai.letOp}</Msg>}
         </> : <>
           {d.aiError && <div className="hint">AI niet beschikbaar ({d.aiError}); de tekst uit IT Glue:</div>}
-          <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, maxHeight: 360, overflow: 'auto', background: 'var(--bg)', padding: 10, borderRadius: 8 }}>{d.text}</div>
+          <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, maxHeight: 360, overflow: 'auto', background: 'var(--bg)', padding: 10, borderRadius: 6 }}>{d.text}</div>
         </>}
       </>}
       <div className="foot">{k.url && <button className="btn" onClick={() => open(k.url)}><ExternalLink size={14} /> Openen in IT Glue</button>}<button className="btn p" onClick={() => close()}>Sluiten</button></div>
@@ -347,7 +347,7 @@ function Kennis({ lijst, compact, t }) {
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       {lijst.map((k) => (
-        <div key={k.id} style={{ background: 'var(--bg)', borderRadius: 8, padding: compact ? '7px 10px' : '9px 12px', borderLeft: '3px solid var(--cy)' }}>
+        <div key={k.id} style={{ background: 'var(--bg)', borderRadius: 6, padding: compact ? '7px 10px' : '9px 12px', border: '1px solid var(--bd)' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
             <b style={{ fontSize: 13.5 }}>{k.title}</b>
             <span style={{ display: 'flex', gap: 10, whiteSpace: 'nowrap' }}>
@@ -429,26 +429,30 @@ function TicketKaart({ t, itglue, ai, eersteLijn, onGewijzigd, gekozen, onKies }
           <Kennis lijst={t.knowledge} compact={eersteLijn} t={t} />
         </div>)}
       <div className="btns tk-acties">
-        {(ai || advies || (t.knowledge || []).length > 0) && <Btn s v="p" icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
-        <Btn s v="p" icon={Ticket} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
-        <SnelActies t={t} klaar={onGewijzigd} openen={false} />
-        <Btn s icon={ContactIcoon} onClick={() => contactInfo(t)} title="Telefoon, mobiel, e-mail en adres van de contactpersoon en klant">Contact</Btn>
-        <Btn s icon={ListTodo} onClick={() => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' })} title="To-do (bijv. terugbelverzoek) voor een collega bij dit ticket">To-do</Btn>
-        <Btn s icon={UserPlus} onClick={() => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie">Nieuwe gebruiker</Btn>
-        {omgK && omgK.install?.length > 0 && <Btn s icon={MonitorDown} onClick={() => componentUitvoeren(t, [], omgK.install, omgK.installLabel)} title={`Via Datto RMM: ${omgK.install.join(', ')}`}>{omgK.installLabel || 'Computerinstallatie'}</Btn>}
-        <WachtKnop t={t} onKlaar={onGewijzigd} />
-        <Btn s icon={KeyRound} onClick={() => import('./LicentieRegelen.jsx').then((m) => m.licentieRegelen(t)).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra">Licentie of abonnement</Btn>
-        <Btn s icon={Phone} onClick={() => telefonieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd())} title="Vaste telefonie of mobiel (IPOne) aanvragen: de directie bestelt; het ticket wacht tot het besteld is">Telefonie</Btn>
+        {/* v2.158: de stappen die je bij je eigen tickets het vaakst doet zijn zichtbaar, de rest staat onder Meer */}
+        <Btn s icon={Ticket} {...naast('ticket', t.id)} onClick={() => openTicket(t.id)} title="Ticket openen: alles bekijken, bewerken en alle acties">Openen</Btn>
+        {(ai || advies || (t.knowledge || []).length > 0) && <Btn s icon={Lightbulb} onClick={() => hoe(false)}>{advies ? 'Advies sluiten' : 'Hoe los ik dit op?'}</Btn>}
         <Btn s icon={Clock} onClick={tijd}>Tijd boeken</Btn>
         <Btn s icon={StickyNote} onClick={notitie}>Notitie</Btn>
-        <Btn s icon={PackagePlus} onClick={async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }} title="Zoek in de voorraad, zet een product op dit ticket of laat het bestellen">Voorraad / bestellen</Btn>
-        {t.checklist && <Btn s v="p" icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
-        <Btn s icon={CalendarPlus} onClick={async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }} title="Service call inplannen (ook in de Outlook-agenda)">Service call</Btn>
-        <Btn s icon={MonitorPlay} onClick={() => meekijkenTicket(t)} title="Meekijken op de computer (Datto RMM web remote); de timer van het ticket loopt mee">Meekijken</Btn>
-        <Btn s icon={Hourglass} v={t.longRunning ? 'p' : ''} onClick={async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }} title={t.longRunning ? 'Niet meer langlopend' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA'}>{t.longRunning ? 'Langlopend' : null}</Btn>
+        {t.checklist && <Btn s icon={ListChecks} onClick={() => afvinklijst(t)} title="Afvinklijst nieuwe medewerker / uit dienst (Autotask + IT Glue)">Afvinklijst</Btn>}
+        {t.waiting && <WachtKnop t={t} onKlaar={onGewijzigd} />}
+        <SnelActies t={t} klaar={onGewijzigd} openen={false} hoofd={false} mee={false} />
         {!eersteLijn && <Btn s icon={CheckCircle2} onClick={afronden} title="Oplossing, tijd en afronden: Afgerond, of Afgerond met een licentie-/telefoniewijziging (Ready to Invoice)">Afronden</Btn>}
-        {t.url && <Btn s icon={ExternalLink} onClick={() => open(t.url)} title="Openen in Autotask" />}
-        {itglue && <Btn s icon={BookOpen} onClick={vastleggen} title="Oplossing vastleggen in IT Glue">IT Glue</Btn>}
+        <MeerMenu items={[
+          { icon: ContactIcoon, label: 'Contact', onClick: () => contactInfo(t), title: 'Telefoon, mobiel, e-mail en adres van de contactpersoon en klant' },
+          { icon: MonitorPlay, label: 'Meekijken', onClick: () => meekijkenTicket(t), title: 'Meekijken op de computer (Datto RMM web remote); de timer van het ticket loopt mee' },
+          { icon: ListTodo, label: 'To-do', onClick: () => nieuweTodo({ ticketId: t.id, ticketNumber: t.number, companyId: t.companyId ?? null, companyName: t.company || '' }), title: 'To-do (bijv. terugbelverzoek) voor een collega bij dit ticket' },
+          { icon: PauseCircle, label: 'Wachten', hidden: !!t.waiting, onClick: async () => { if (await laatWachten(t) && onGewijzigd) onGewijzigd(); }, title: 'Wachten op leverancier of derde partij (SLA staat stil)' },
+          { icon: CalendarPlus, label: 'Service call', onClick: async () => { if (await serviceCall(t) && onGewijzigd) onGewijzigd(); }, title: 'Service call inplannen (ook in de Outlook-agenda)' },
+          { icon: UserPlus, label: 'Nieuwe gebruiker', onClick: () => nieuweGebruiker(t, omg).then((ok) => ok && onGewijzigd && onGewijzigd()), title: 'Nieuwe gebruiker: servergebruiker (Datto), Microsoft 365-account en licentie' },
+          { icon: MonitorDown, label: omgK?.installLabel || 'Computerinstallatie', hidden: !(omgK && omgK.install?.length > 0), onClick: () => componentUitvoeren(t, [], omgK.install, omgK.installLabel), title: omgK?.install ? `Via Datto RMM: ${omgK.install.join(', ')}` : undefined },
+          { icon: KeyRound, label: 'Licentie of abonnement', onClick: () => import('./LicentieRegelen.jsx').then((m) => m.licentieRegelen(t)).then((ok) => ok && onGewijzigd && onGewijzigd()), title: 'Licentie of abonnement regelen: nieuwe medewerker, weg, telefoon of tablet, iets extra' },
+          { icon: Phone, label: 'Telefonie', onClick: () => telefonieAanvragen(t, 1).then((ok) => ok && onGewijzigd && onGewijzigd()), title: 'Vaste telefonie of mobiel (IPOne) aanvragen: de directie bestelt; het ticket wacht tot het besteld is' },
+          { icon: PackagePlus, label: 'Voorraad / bestellen', onClick: async () => { if (await productenOpTicket(t) && onGewijzigd) onGewijzigd(); }, title: 'Zoek in de voorraad, zet een product op dit ticket of laat het bestellen' },
+          { icon: Hourglass, label: t.longRunning ? 'Niet meer langlopend' : 'Langlopend maken', onClick: async () => { if (await langlopendZetten([t], !t.longRunning) && onGewijzigd) onGewijzigd(); }, title: t.longRunning ? 'Telt weer mee in de cijfers' : 'Langlopend (bijv. reparatie): geen incident, buiten de SLA' },
+          { icon: BookOpen, label: 'Oplossing vastleggen in IT Glue', hidden: !itglue, onClick: vastleggen },
+          { icon: ExternalLink, label: 'Openen in Autotask', hidden: !t.url, onClick: () => open(t.url) },
+        ]} />
       </div>
     </div>);
 }
@@ -460,7 +464,7 @@ export function Advies({ a, opnieuw, t }) {
   if (a === 'laden') return <div style={{ marginTop: 10 }}><Loading text="Advies opstellen..." /></div>;
   const ai = a.ai;
   return (
-    <div style={{ marginTop: 10, background: 'var(--acl)', borderRadius: 10, padding: '12px 14px', display: 'grid', gap: 10 }}>
+    <div style={{ marginTop: 10, background: 'var(--acl)', borderRadius: 6, padding: '12px 14px', display: 'grid', gap: 10 }}>
       {ai ? (
         <div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
@@ -472,7 +476,7 @@ export function Advies({ a, opnieuw, t }) {
             <button className="linkknop" style={{ marginLeft: a.savedAt ? 8 : 'auto' }} onClick={opnieuw}>opnieuw</button>
           </div>
           <div style={{ fontSize: 13.5 }}>{ai.samenvatting}</div>
-          {ai.uitleg && <div style={{ fontSize: 13, marginTop: 6, background: 'var(--card)', borderRadius: 8, padding: '8px 10px' }}><b>Waarom dit gebeurt:</b> {ai.uitleg}</div>}
+          {ai.uitleg && <div style={{ fontSize: 13, marginTop: 6, background: 'var(--card)', borderRadius: 6, padding: '8px 10px' }}><b>Waarom dit gebeurt:</b> {ai.uitleg}</div>}
           {ai.vragenAanKlant?.length > 0 && <><div style={{ fontWeight: 700, fontSize: 13, marginTop: 8 }}>Vraag eerst aan de klant</div>
             <ul style={{ margin: '2px 0 0 18px', fontSize: 13 }}>{ai.vragenAanKlant.map((v) => <li key={v}>{v}</li>)}</ul></>}
           {ai.inDeApp?.length > 0 && <div className="adv-app">

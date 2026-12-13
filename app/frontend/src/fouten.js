@@ -44,3 +44,22 @@ export function menselijk(tekst) {
 export function fout(tekst, extra) {
   return Object.assign(new Error(menselijk(tekst)), { techniek: String(tekst ?? '') }, extra || {});
 }
+
+// v2.157.1: fouten die de server als gegevens terugstuurt (ok, maar met error/errors/problem erin, bijv. per klant of per
+// ticket in een bulkactie) ook in gewone taal. Loopt het antwoord tot 4 niveaus diep na; alleen tekst wordt vertaald.
+const FOUTVELD = new Set(['error', 'problem', 'stockError', 'bundleError', 'fout', 'message_error']);
+export function vertaalFouten(x, diepte = 0) {
+  if (!x || typeof x !== 'object' || diepte > 4) return x;
+  if (Array.isArray(x)) {
+    for (let i = 0; i < x.length && i < 600; i++) if (x[i] && typeof x[i] === 'object') vertaalFouten(x[i], diepte + 1);
+    return x;
+  }
+  for (const k of Object.keys(x)) {
+    const v = x[k];
+    if (FOUTVELD.has(k) && typeof v === 'string' && v) x[k] = menselijk(v);
+    else if (k === 'errors' && Array.isArray(v)) x[k] = v.map((e) => (typeof e === 'string' ? menselijk(e) : vertaalFouten(e, diepte + 1)));
+    else if (k === 'errors' && v && typeof v === 'object') { for (const e of Object.keys(v)) if (typeof v[e] === 'string') v[e] = menselijk(v[e]); }
+    else if (v && typeof v === 'object') vertaalFouten(v, diepte + 1);
+  }
+  return x;
+}
